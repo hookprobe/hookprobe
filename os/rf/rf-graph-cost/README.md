@@ -146,6 +146,16 @@ These are the model's findings. The decisions are the operator's.
 - **A model of the rules, not the table.** Placement uses the graph table's mixing
   function but is not bit-exact with it, and the table's network rules (port cap, name
   cap) are not here.
+- **One order of steps differs from the table, on purpose.** An edge that is pushed out to
+  make room may be the last one at a node the new edge needs. The ledger takes hold of
+  both nodes before any edge goes, so the node stays, charged to the writer that brought
+  it, with the time it was first seen; and a write that finds no place for a node costs
+  nobody an edge. The graph table checks the nodes first and takes hold of them last, as
+  this ledger did until [`rf-fuzz`](../rf-fuzz/)'s `graph_ledger` check showed what
+  follows: tried on a copy of the table, a device at its edge quota that reaches an
+  address it already holds on a second port loses the address's first-seen time, and the
+  address is charged anew. Whether the table should change is not decided here. None of
+  the figures above moved.
 - **Stated scenes.** How many bands, windows, flights and conditions a real site has is
   not known. One detection per flight firing on one aggregate per window is an assumption.
 - **Not modelled:** assessments, provisional alerts and peers. Nothing in this workspace

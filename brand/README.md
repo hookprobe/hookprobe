@@ -6,7 +6,7 @@ One source, checked on every change.
 | File | What it is | Who edits it |
 |---|---|---|
 | [`tokens.json`](../tokens.json) | Colour, type, space, shape, motion and component recipes (W3C Design Tokens 2025.10) | People |
-| [`rules.json`](rules.json) | Names, banned words, approved text, personas, scenarios | People |
+| [`rules.json`](rules.json) | Names, banned words, approved text, personas, scenarios, the rules of the check | People |
 | [`DESIGN.md`](../DESIGN.md) | The short brief that people and agents read first | People; its tables are generated |
 | [`01-strategy.md`](01-strategy.md) | Mission, vision, values, audience, messages | People; tables generated |
 | [`02-voice.md`](02-voice.md) | How we write | People; tables generated |
@@ -14,8 +14,9 @@ One source, checked on every change.
 | [`04-applications.md`](04-applications.md) | Website, product, decks, social, docs, diagrams, command line | People; tables generated |
 | [`05-governance.md`](05-governance.md) | Checks, who approves, what is not built yet | People |
 | [`06-audit-and-benchmark.md`](06-audit-and-benchmark.md) | What was wrong, what others do, decisions waiting for the operator | People |
+| [`07-factory.md`](07-factory.md) | How the software factory manages the brand: the steps, the routes, instructions for an agent | People |
 | [`templates/`](templates/) | Component sheet, web page, slides, social card, one-pager. Open in a browser | People |
-| [`golden-tests.md`](golden-tests.md) | Three briefs that test a new contributor or agent | People |
+| [`golden-tests.md`](golden-tests.md) | Briefs, questions and drafts that test a new contributor, an agent or the guide itself | People |
 | [`briefs/`](briefs/) | Requests for pictures: what to show, never how it looks | People |
 | [`assets.json`](assets.json), `logo/`, `dist/` | Approved assets with checksums, logo files, CSS, pictures made from briefs, the design-tool script | Nobody: generated |
 
@@ -43,4 +44,4 @@ python3 tools/brand/lint.py
 Edit `tokens.json` or `rules.json`, run both, and commit the inputs and outputs together.
 
 **Status: proposed.** The palette, the taglines and the messages take effect when the operator approves the pull request
-that adds them. Mission Control does not use these tokens yet.
+that adds them. Mission Control has loaded these tokens since 2026-12-28; `python3 tools/brand/lint.py --drift` counts what is left.

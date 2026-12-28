@@ -5,7 +5,7 @@
 
 use sensor_ingest::{UpdateState, UpdateStatus};
 use sensor_update::store::{load, next, Loaded, Read, COPY_LEN};
-use sensor_update::{abandon, at_start, confirm, offer, stage, Found, Start, Stored};
+use sensor_update::{abandon, at_start, confirm, offer, receive, stage, Found, Start, Stored};
 
 const GOOD: fn(u32) -> Found = |version_counter| Found::Verified { version_counter };
 const STARTS: u8 = 3;
@@ -126,6 +126,12 @@ fn a_unit_that_loses_power_while_it_writes_keeps_to_the_rules() {
             0 | 1 => {
                 let version_counter = highest_floor.saturating_sub(1) + unit.rng.next(4) as u32;
                 if let Ok(target) = offer(&stored, version_counter) {
+                    // the mark that the slot holds nothing proven is stored before the image is written
+                    let marked = receive(stored, version_counter).expect("what is offered can be received").0;
+                    if marked != stored && !unit.save(marked) {
+                        continue;
+                    }
+                    stored = marked;
                     slots[target as usize] = if unit.rng.next(8) == 0 { Found::Refused } else { GOOD(version_counter) };
                     trial_starts = 0;
                     stored = stage(stored, version_counter, STARTS).expect("what was offered can be staged").0;
@@ -168,8 +174,8 @@ fn a_unit_that_loses_power_while_it_writes_keeps_to_the_rules() {
         unit.writes, unit.cuts, unit.cuts_that_left_the_new_state
     );
     // the figures the README states
-    assert_eq!((starts, unit.writes, unit.cuts, unit.cuts_that_left_the_new_state), (159_890, 299_941, 59_866, 16));
-    assert_eq!((lost_before_start, kept, recoveries, highest_floor, settled_at_power_on), (40_110, 10_586, 12_640, 10_710, 94_692));
+    assert_eq!((starts, unit.writes, unit.cuts, unit.cuts_that_left_the_new_state), (159_921, 308_739, 61_713, 18));
+    assert_eq!((lost_before_start, kept, recoveries, highest_floor, settled_at_power_on), (40_079, 9_846, 40_752, 9_710, 97_315));
 }
 
 #[test]

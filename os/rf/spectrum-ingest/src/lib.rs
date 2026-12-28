@@ -44,6 +44,11 @@
 //!   why, and not who. The schema fixes the wording as "reception degraded in band X".
 //! - The noise floor follows a sudden rise only after a delay (the extractor first treats
 //!   the rise as a signal), so a reception event lags the change by a window or more.
+//! - **A frame's time is taken as stated.** A window ends when a frame is stamped a
+//!   window's length after the window's first frame, or when its list of bursts is full.
+//!   A clock that steps back makes the window it steps back in longer, counted in frames;
+//!   at the end of the time counter times stay at its end and the window in progress
+//!   stays open. Neither stops the pipeline, and neither is reported.
 //! - **Tested on synthetic spectra only**, like the crates underneath it.
 //!
 //! `no_std`, no heap, integer arithmetic only.
@@ -421,7 +426,7 @@ impl<const N: usize, const M: usize> Ingest<N, M> {
         }
 
         if self.window.is_full() {
-            self.close(t_us + self.cfg.spectrum.frame_us as u64, &mut sink);
+            self.close(t_us.saturating_add(self.cfg.spectrum.frame_us as u64), &mut sink);
         }
         Ok(())
     }
@@ -431,14 +436,14 @@ impl<const N: usize, const M: usize> Ingest<N, M> {
         let window = &mut self.window;
         self.extractor.flush(|e| window.push_wide(e.burst(), e.bandwidth_hz));
         if self.window_start.is_some() && self.frames > 0 {
-            self.close(self.last_frame_us + self.cfg.spectrum.frame_us as u64, &mut sink);
+            self.close(self.last_frame_us.saturating_add(self.cfg.spectrum.frame_us as u64), &mut sink);
         }
     }
 
     /// End the window in progress at `end_us`: detect, report, and start afresh.
     fn close(&mut self, end_us: u64, sink: &mut impl FnMut(Event)) {
         let Some(start_us) = self.window_start.take() else { return };
-        let wref = WindowRef { seq: self.seq, start_us, length_us: core::cmp::min(end_us - start_us, u32::MAX as u64) as u32 };
+        let wref = WindowRef { seq: self.seq, start_us, length_us: core::cmp::min(end_us.saturating_sub(start_us), u32::MAX as u64) as u32 };
         self.seq = self.seq.wrapping_add(1);
 
         // bursts → per-emitter groups → detectors
@@ -456,7 +461,7 @@ impl<const N: usize, const M: usize> Ingest<N, M> {
         sink(Event::Window(WindowReport {
             window: wref,
             frames: self.frames,
-            mean_level_db10: self.level_sum.checked_div(readings).unwrap_or(0) as i16,
+            mean_level_db10: self.level_sum.checked_div_euclid(readings).unwrap_or(0) as i16,
             floor_db10: floor,
             bursts: bursts.len() as u16,
             groups: classified.groups,
@@ -498,7 +503,7 @@ impl<const N: usize, const M: usize> Ingest<N, M> {
         };
         if floor < low || floor > high {
             let since = *self.out_of_range_since.get_or_insert(start_us);
-            if !self.degraded_reported && end_us - since >= self.cfg.degraded_after_us as u64 {
+            if !self.degraded_reported && end_us.saturating_sub(since) >= self.cfg.degraded_after_us as u64 {
                 self.degraded_reported = true;
                 sink(Event::ReceptionDegraded(band(since)));
             }
@@ -552,6 +557,95 @@ mod tests {
     }
     fn reports(events: &[Event]) -> Vec<WindowReport> {
         events.iter().filter_map(|e| if let Event::Window(w) = e { Some(*w) } else { None }).collect()
+    }
+
+    /// The hopper's frames with each frame's time given by `at`, to the end of the capture.
+    fn timed(frames: u64, at: impl Fn(u64) -> u64) -> (Vec<Detection>, Vec<WindowReport>) {
+        let mut ing = Ingest::<BINS, 256>::new(cfg()).unwrap();
+        let mut events = Vec::new();
+        for f in 0..frames {
+            let mut bins = [0i16; BINS];
+            for (i, b) in bins.iter_mut().enumerate() {
+                *b = hopper(f, i);
+            }
+            ing.push_frame(at(f), &bins, |e| events.push(e)).unwrap();
+        }
+        ing.finish(|e| events.push(e));
+        (detections(&events), reports(&events))
+    }
+
+    #[test]
+    fn a_frame_time_that_goes_back_or_stands_at_the_end_of_the_counter_stops_nothing() {
+        // as stated: three windows of 4 000 frames and a little more
+        let (dets, wins) = timed(12_100, |f| f * FRAME_US);
+        assert_eq!(wins.iter().map(|w| (w.frames, w.window.length_us)).collect::<Vec<_>>(), [(4_000, 200_000), (4_000, 200_000), (4_000, 200_000), (100, 5_000)]);
+        assert_eq!(dets.len(), 3);
+
+        // the clock set back 30 ms after 5 000 frames: the window it happens in lasts
+        // 600 frames longer, and every frame is still in one window
+        let (dets, wins) = timed(12_100, |f| f * FRAME_US - if f >= 5_000 { 30_000 } else { 0 });
+        assert_eq!(wins.iter().map(|w| (w.frames, w.window.length_us)).collect::<Vec<_>>(), [(4_000, 200_000), (4_600, 200_000), (3_500, 175_000)]);
+        assert_eq!(wins.iter().map(|w| w.window.start_us).collect::<Vec<_>>(), [0, 200_000, 400_000]);
+        // the packets after the step are 30 ms earlier, which is half a packet interval
+        // off the lattice of those before it: the hopper is two groups in that window
+        assert_eq!(dets.iter().map(|d| (d.window.seq, d.group.interval_us)).collect::<Vec<_>>(), [(0, 4_000), (1, 4_000), (1, 4_000), (2, 4_000)]);
+        assert!(dets.iter().all(|d| d.evidence.source == Source::UnknownHopper));
+
+        // 300 ms before the end of the counter: one window, then times that stay at the
+        // end, where no frame is a window's length after the window's first
+        let from = u64::MAX - 300_000;
+        let (dets, wins) = timed(12_100, |f| from.saturating_add(f * FRAME_US));
+        assert_eq!(wins.iter().map(|w| w.frames).sum::<u32>(), 12_100);
+        assert_eq!((wins[0].frames, wins[0].window.start_us, wins[0].window.length_us), (4_000, from, 200_000));
+        assert_eq!((wins[1].window.start_us, wins.last().unwrap().window.start_us.saturating_add(wins.last().unwrap().window.length_us as u64)), (from + 200_000, u64::MAX));
+        assert_eq!(dets.first().map(|d| d.window.seq), Some(0));
+
+        // a window that fills at the end of the counter ends there: sixteen bursts a
+        // window, every frame stamped with the last time there is
+        let mut ing = Ingest::<BINS, 16>::new(cfg()).unwrap();
+        let mut wins = Vec::new();
+        for f in 0..12_100u64 {
+            let mut bins = [0i16; BINS];
+            bins.iter_mut().enumerate().for_each(|(i, b)| *b = hopper(f, i));
+            ing.push_frame(u64::MAX, &bins, |e| if let Event::Window(w) = e { wins.push(w) }).unwrap();
+        }
+        ing.finish(|e| if let Event::Window(w) = e { wins.push(w) });
+        assert_eq!(wins.iter().map(|w| w.frames).sum::<u32>(), 12_100);
+        assert!(wins.len() == 10 && wins[..9].iter().all(|w| (w.bursts, w.window.start_us, w.window.length_us) == (16, u64::MAX, 0)), "{wins:?}");
+
+        // a floor outside its range for 200 ms of the 300 ms it must last, and then a
+        // clock set back 600 ms: the time it has lasted is none, not a number below zero
+        let mut c = cfg();
+        (c.floor_range_db10, c.degraded_after_us) = (Some((0, 10)), 300_000);
+        let mut ing = Ingest::<BINS, 256>::new(c).unwrap();
+        let mut events = Vec::new();
+        for f in 0..4_200u64 {
+            let t_us = 1_000_000 + f * FRAME_US - if f >= 4_100 { 600_000 } else { 0 };
+            ing.push_frame(t_us, &[FLOOR; BINS], |e| events.push(e)).unwrap();
+        }
+        ing.finish(|e| events.push(e));
+        assert_eq!(reports(&events).iter().map(|w| (w.window.start_us, w.window.length_us, w.frames)).collect::<Vec<_>>(), [(1_000_000, 200_000, 4_000), (1_200_000, 0, 200)]);
+        assert!(!events.iter().any(|e| matches!(e, Event::ReceptionDegraded(_) | Event::ReceptionRestored(_))));
+    }
+
+    #[test]
+    fn a_window_s_levels_are_the_same_whatever_the_reference_of_the_levels() {
+        // The hopper, with every other bin a tenth of a dB lower so that no mean over the
+        // band is a whole number, on references above zero, below it and across it.
+        let run = |base: i16| {
+            let mut ing = Ingest::<BINS, 256>::new(cfg()).unwrap();
+            let events = feed(&mut ing, 0, 8_100, |f, i| hopper(f, i) - FLOOR + base - (i % 2) as i16);
+            let wins = reports(&events);
+            assert_eq!(wins.len(), 2);
+            (wins.iter().map(|w| (w.mean_level_db10 - base, w.floor_db10 - base, w.bursts, w.detections)).collect::<Vec<_>>(), detections(&events).iter().map(|d| d.group).collect::<Vec<_>>())
+        };
+        let above = run(FLOOR);
+        // the floor is half a tenth under the reference and is rounded down; the mean
+        // level has the hopper's packets in it, a twentieth of a bin's time at 20 dB
+        assert_eq!(above.0.iter().map(|w| (w.1, w.2, w.3)).collect::<Vec<_>>(), [(-1, 48, 1), (-1, 50, 1)]);
+        for base in [1, 0, -1, -100, -1_000] {
+            assert_eq!(run(base), above, "on a reference {base} tenths of a dB");
+        }
     }
 
     #[test]

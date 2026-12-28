@@ -22,6 +22,10 @@ and never looks at what a transmission carries.
   widened it, the next was measured from the new edge, and in time it covered the band
   and took every burst for part of itself. With a carrier 1.7 MHz from a hopping link in
   one synthetic sample stream, the link was found in the first 400 ms and never again.
+- The shortest burst can be set in frames (`min_frames`, three by default) and as a time
+  (`min_duration_us`, none by default): the frames a burst was seen in, times the frame
+  period. Both apply. Three frames are 48 µs at one frame period and 384 µs at another, so
+  a caller whose frame period follows from a sample rate should set the time.
 - `Window<M>` keeps the most recent bursts in time order, as the detectors need them, and
   beside each the bandwidth it was measured with (`push_wide`, `widths`; 0 where it is
   not known). The detectors take a burst as a time and a frequency; the width is for the
@@ -38,5 +42,7 @@ good to one frame, two when a noise spike directly precedes it, so the frame per
 well under the detectors' 100–150 µs timing tolerance. A burst within the merge margin of
 a continuous carrier is taken for part of it, and one under the carrier cannot be seen by
 energy at all. A signal that takes longer than the settling time to show its full width,
-and is wider than the margin, is reported as more than one burst. The thresholds are
+and is wider than the margin, is reported as more than one burst. A frame's time is taken as stated: frames are counted
+to say when a burst has ended, so a clock that steps back shortens the burst it steps back
+in and stops nothing. The thresholds are
 starting points; no false-alarm or detection rate is claimed.

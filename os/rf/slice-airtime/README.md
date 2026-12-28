@@ -61,6 +61,15 @@ Every choice goes toward the smaller figure:
 Over 24 made-up scenes with one record in eight lost, the sum was never above what was
 on air in the stretch it names, and that stretch never longer than the hour.
 
+[`rf-fuzz`](../rf-fuzz/)'s `airtime` check holds the tally to this in a world it keeps:
+what is truly on air, with readings that are true measurements of their windows or state
+less, reported twice, late, overlapping, from another boot and across restarts. The sum
+was never above what was truly on air in its stretch, and the stretch never longer than
+the hour. It found no defect. A second check, `airtime_meter`, does the same for the
+`meter`, over spectra it makes: the share of a window is never more than was truly on air
+in the slice, and a bin that reaches over the slice's edge is not counted. Neither check
+has the detector in it: the meter is handed the reports a detector would give.
+
 ## What it is not
 
 - **Not a breach.** The limit is for one device. A receiver cannot tell two devices on

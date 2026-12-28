@@ -15,6 +15,7 @@ with it the alternatives it could not rule out and what it rests on.
 | `ControlLinkWithoutBroadcast` | An ExpressLRS control link has been on air for some time and no location broadcast was received |
 | `ControlLinkWithSteadyEmitter` | An ExpressLRS control link and a steady emitter that was seen to come on air have been on air together for some time, and are two links of one system |
 | `ControlLinkWithPeriodicEmitter` | The same, for an emitter that switches on and off at a fixed period |
+| `EmitterAtTwoReceivers` | The firings of one rule with matching settings at two receivers, on air together for some time, are one transmitter that both heard |
 
 **What a hypothesis is not.** It is never grounds for an alert: in the evidence graph it is
 `Inferred`, and an `Inferred` record opens no incident and feeds no enforcement decision
@@ -36,12 +37,37 @@ candidate. Nothing is read from either signal: the pairing rests on times alone.
 **Nor is an emitter that keeps a period.** The periodic rule matches every transmitter
 with a fixed frame timing, and there are more of those than of transmitters that never
 pause. The fifth hypothesis pairs one with a link on the same two conditions, halved in
-the same two cases, under the lowest ceiling of the five (16). No frame timing is
+the same two cases, under the lowest ceiling of all (16). No frame timing is
 compared with anything: the period only tells one such emitter from another where two
 receivers measured it. A steady emitter and a periodic one that both came on air beside a
 link are two candidates for one place, so each pairing is made at half its confidence
 (method version 5; before it, a periodic firing was not taken, and a steady emitter was
 counted only against other steady ones).
+
+**Nor have two receivers that hear matching settings been shown to hear one
+transmitter.** The sixth hypothesis proposes it once the two activities have surely been
+on air together for two seconds, with both receivers' bounds against them. It rests on
+each receiver's firings apart (`emitter` and `elsewhere`) and joins nothing: both stay
+activities of their own, with their own hypotheses, and no record is made for "the
+transmitter". Two transmitters with the same settings, one near each receiver, give the
+same hypothesis; that is the first of its alternatives. Its ceiling is 20 for a rule that
+names a protocol and half of that for a hopper of unknown protocol, halved when the two
+were not first heard within three seconds of each other, and halved when either receiver
+had two firings with these settings in one window, which shows that more than one
+transmitter has them. It is made once for a pair of activities (method version 6).
+
+| Two receivers, the same link, 137 ms apart on the shared timeline | Proposed |
+|---|---|
+| Times good to 2 ms | Once, 2.5 s in, confidence 20 |
+| Times good to 1 s | Once, 4.4 s in, confidence 20 |
+| Times good to 5 s | Not in eight seconds: no two seconds are sure |
+| A hopper of unknown protocol | Once, confidence 10 |
+| The second receiver first hears it four seconds after the first | Once, confidence 10 |
+| First heard 2.9 s apart, each time good to 100 ms: they may have been 3.1 s apart | Once, confidence 10 |
+| One receiver has two firings with these settings in each window | Once, confidence 10 |
+| Three receivers | Three times, once for each pair, confidence 20 |
+| Another packet interval at the second receiver | Never |
+| The second receiver's link stops, is dropped, and one begins there again | Again, for the new activity, confidence 10 |
 
 | Beside a link heard from 2.0 s | Proposed |
 |---|---|
@@ -91,7 +117,8 @@ receiver 0, known exactly).
   each stating in `receivers` how many receivers had a matching activity that may have
   been on air at the same time. Nothing joins them: matching settings are a similarity
   inside a hypothesis, not a key. Where a pairing asks how many links there are, one link
-  heard twice is counted once. Handed over as one receiver's, the same firings are two
+  heard twice is counted once. That the two are one transmitter is itself only proposed,
+  by `EmitterAtTwoReceivers`. Handed over as one receiver's, the same firings are two
   transmitters at once, at half the confidence.
 - A steady emitter another receiver measured comes in with `steady_placed`: its first
   sighting and its latest window, each placed on the shared timeline with a bound, the
@@ -126,4 +153,8 @@ like the others. A period is good to one frame of the receiver that measured it,
 receivers with frames longer than the tolerance can measure one emitter and count it
 twice; the error is towards less confidence. Which of several emitters beside a link
 belongs to it, if any, is not decided here: each is proposed, and says by its confidence
-that there were others. Tested on synthetic detections and synthetic spectra only.
+that there were others. `EmitterAtTwoReceivers` compares settings and times and nothing
+else: no level, no bearing and no place of a receiver enters it, so it cannot tell one
+transmitter between two receivers from two alike, one beside each. It is for firings of
+the hop rules only; one steady or periodic emitter at two receivers is counted once where
+a pairing asks, and is not proposed as one. Tested on synthetic detections and synthetic spectra only.

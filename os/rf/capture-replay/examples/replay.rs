@@ -105,7 +105,7 @@ fn run<const N: usize>(args: &Args) {
     let mut replay = Box::new(Replay::<N, 256>::new(settings).unwrap_or_else(|e| usage(&format!("this recording cannot be set up: {e:?}"))));
     let Some(mut score) = Score::<32>::new(&args.expected) else { usage("at most 32 statements, each ending after it begins") };
     let (first_bin_hz, bin_hz, frame_us) = replay.geometry();
-    println!("spectra: {N} bins of {bin_hz} Hz from {first_bin_hz} Hz, a frame every {frame_us} µs, a burst seen in at least {} frames", settings.pipeline.spectrum.min_frames);
+    println!("spectra: {N} bins of {bin_hz} Hz from {first_bin_hz} Hz, a frame every {frame_us} µs, a burst seen in at least {} frames and for at least {} µs", settings.pipeline.spectrum.min_frames, settings.pipeline.spectrum.min_duration_us);
 
     let start_us = args.capture.start_us;
     let ms = move |t_us: u64| t_us.saturating_sub(start_us) / 1_000;

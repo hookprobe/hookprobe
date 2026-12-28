@@ -512,9 +512,18 @@ fn the_stage_after_this_one_follows_each_sensors_firings_apart_and_says_who_else
     assert_eq!(seen.fired.len(), 17);
     let (got, unplaced) = hypotheses(&seen, false);
     // One hypothesis for each sensor's run of firings: the same rule, window after
-    // window. The first to be formed did not yet know of the other sensor's.
+    // window. The first to be formed did not yet know of the other sensor's. Then, once
+    // the two have surely been on air together for two seconds, a third: that they are
+    // one transmitter, which joins nothing.
     let said: Vec<_> = got.iter().map(|h| (h.candidate, h.emitter.receiver, h.receivers, h.concurrent, h.confidence_pct)).collect();
-    assert_eq!((said, unplaced), (vec![(Candidate::ContinuingEmitter, 1, 1, 1, 30), (Candidate::ContinuingEmitter, 0, 2, 1, 30)], 0));
+    assert_eq!(
+        (said, unplaced),
+        (vec![(Candidate::ContinuingEmitter, 1, 1, 1, 30), (Candidate::ContinuingEmitter, 0, 2, 1, 30), (Candidate::EmitterAtTwoReceivers, 0, 2, 1, 10)], 0)
+    );
+    // at half of that hypothesis's most, since the rule that fired names no protocol;
+    // the two sensors' first windows lie 263 ms apart, which is together
+    let both = got[2];
+    assert_eq!((both.emitter.source, both.elsewhere.map(|s| s.receiver), both.emitter.first_seen_us.abs_diff(both.elsewhere.unwrap().first_seen_us)), (rf_evidence::Source::UnknownHopper, Some(1), 263_000));
     // each rests on times in common time, with its sensor's bound
     let e = got[1].emitter;
     assert_eq!((e.first_seen_us, e.first_bound_us, e.sightings), (EPOCH + 2_000_000, 2_000 + 64 + 40, 3));

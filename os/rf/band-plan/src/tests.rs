@@ -177,6 +177,15 @@ fn a_span_meets_every_band_it_reaches_into() {
 }
 
 #[test]
+fn a_span_cut_at_zero_reaches_no_higher() {
+    // 200 MHz, 1 GHz wide: it ends at 700 MHz, below the mobile downlinks
+    assert_eq!(names(meeting(200_000_000, 1_000_000_000)), names(BANDS.iter().filter(|b| b.low_hz < 700_000_000)));
+    assert!(covering(200_000_000, 1_000_000_000).all(|c| c.hz <= 700_000_000));
+    // 100 MHz, 220 MHz wide, ends at 210 MHz and holds the three ship frequencies and one more
+    assert_eq!(covering(100_000_000, 220_000_000).count(), 4);
+}
+
+#[test]
 fn a_span_covers_the_stated_frequencies_inside_it() {
     let covered = |centre: u64, width: u64| covering(centre, width).map(|c| c.hz).collect::<Vec<_>>();
     // a receiver 2 MHz wide on the first navigation frequency; 20 MHz wide takes in the next one down

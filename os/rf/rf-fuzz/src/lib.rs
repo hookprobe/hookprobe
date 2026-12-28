@@ -10,8 +10,15 @@
 //! count of what the scans see, the reader and table for records from a sensor unit,
 //! the unit's reader of commands from its node, the reader of the lines a receiver of
 //! ships' position broadcasts hands over, and the reader of the frames aircraft broadcast.
-//! One check is for code a step further in: the sorter of a list of bursts and the two
-//! detectors of hoppers behind it, on whatever times and frequencies a band holds.
+//! Two checks are for code a step further in: the sorter of a list of bursts and the two
+//! detectors of hoppers behind it, on whatever times and frequencies a band holds; and
+//! the whole path from spectra to events, on whatever levels a band holds at whatever
+//! times a front end states. A third is for the stage that forms hypotheses, which takes
+//! times from several clocks, each with a bound its caller states. And one is for the
+//! step before all of them, which reads the samples of a recording in whatever format
+//! and length its file has. The last is for the arithmetic that says where an emitter
+//! is: it is held to the two promises that crate makes, on scenes worked out here from
+//! a place the check knows.
 //!
 //! Each check takes any byte string, runs that code on it, and panics when something
 //! that must hold for every input does not. "It did not crash" is the least of them;
@@ -50,7 +57,7 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 11] = [
+pub const TARGETS: [(&str, Check); 22] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
@@ -62,6 +69,17 @@ pub const TARGETS: [(&str, Check); 11] = [
     ("ais_line", ais_line),
     ("adsb_frame", adsb_frame),
     ("burst_list", burst_list),
+    ("spectra", spectra),
+    ("correlate", correlate),
+    ("iq_samples", iq_samples),
+    ("emitter_area", emitter_area),
+    ("update_store", update_store),
+    ("track_pair", track_pair),
+    ("clock_life", clock_life),
+    ("airtime", airtime),
+    ("airtime_meter", airtime_meter),
+    ("graph_ledger", graph_ledger),
+    ("band_lookup", band_lookup),
 ];
 
 const SENSOR: u32 = 7;
@@ -1827,4 +1845,3364 @@ pub fn burst_list(data: &[u8]) {
     if let Some(d) = elrs_detector::detect(whole, &elrs_cfg) {
         assert!(d.bursts_used as usize <= whole.len() && d.distinct_channels >= 3);
     }
+}
+
+/// Bins in each spectrum of the [`spectra`] check.
+pub const SPECTRA_BINS: usize = 64;
+/// Frames one input may describe. What is written after them is not read.
+pub const SPECTRA_FRAMES: u32 = 3_000;
+/// Time from one frame to the next, microseconds, where nothing is odd about it.
+pub const SPECTRA_FRAME_US: u32 = 250;
+/// The level of a bin with nothing on it, tenths of a decibel, before its noise.
+pub const SPECTRA_QUIET_DB10: i16 = -900;
+/// Bursts a window of the pipeline under the check holds.
+pub const SPECTRA_WINDOW_BURSTS: usize = 128;
+/// The calibrated range of the floor, where the set-up asks for one.
+pub const SPECTRA_FLOOR_RANGE_DB10: (i16, i16) = (-930, -870);
+
+/// The pipeline [`spectra`] runs, from an input's first byte.
+///
+/// Bit 0 chooses the band: clear, 64 bins of 1 MHz from 2 400.4 MHz, each one channel of
+/// the ExpressLRS 2.4 GHz plan; set, 64 bins of 105 kHz from 863.065 MHz, where every
+/// fifth bin from the third is a channel of the 868 MHz plan. Bit 1 gives the floor a
+/// calibrated range, so that reception events can come. Windows are 100 ms, for the
+/// bursts and for what stays on air alike.
+pub fn spectra_config(setup: u8) -> spectrum_ingest::Config {
+    let (first_bin_hz, bin_hz) = if setup & 0x01 == 0 { (2_400_400_000, 1_000_000) } else { (863_065_000, 105_000) };
+    let spectrum = burst_extract::Config::new(first_bin_hz, bin_hz, SPECTRA_FRAME_US);
+    let mut cfg = spectrum_ingest::Config::new(spectrum, SENSOR, UNCERTAINTY_US);
+    cfg.window_us = 100_000;
+    if let Some(steady) = cfg.steady.as_mut() {
+        steady.window_frames = 400;
+        if setup & 0x01 != 0 {
+            // eight bins are 840 kHz: narrower spans than the default's megahertz count
+            (steady.min_width_hz, steady.merge_hz) = (300_000, 105_000);
+        }
+    }
+    if setup & 0x02 != 0 {
+        cfg.floor_range_db10 = Some(SPECTRA_FLOOR_RANGE_DB10);
+        cfg.degraded_after_us = 150_000;
+    }
+    cfg
+}
+
+/// How [`spectra`] reads bytes as frames of spectra. Calls `each` with the time and the
+/// levels of every frame, in the order written, and returns how many there were.
+///
+/// The first byte is the set-up ([`spectra_config`] reads bits 0 and 1; bit 2 puts the
+/// first frame two seconds before the end of the time counter; bit 3 raises every level
+/// by 5 dB after the first 1 000 frames, as a floor that moves). Then a list of steps:
+///
+/// - a byte under 0x40: that many frames and one more go by;
+/// - a byte from 0x40 to 0x7F: eight times that many (8 to 512);
+/// - a byte from 0x80, with two more: one of four emitters is set. Bits 4 and 5 say
+///   which. The second byte gives its first bin (low six bits) and its level over the
+///   quiet level (15, 20, 30 or 6 dB, the last under every threshold). The third gives
+///   its width (low three bits, 1 to 8 bins) and for how many frames it stays on (1 to
+///   31, or 32 for "until it is set again"). Bits 2 and 3 say how many frames go by
+///   after it (0, 2, 8 or 16), and bits 0 and 1 what is odd about the time of the next
+///   frame: nothing, the same time as the frame before, 300 ms later, or 2.5 ms earlier.
+///
+/// Every bin has noise of ±1.5 dB that depends on the frame's number and the bin's and
+/// on nothing else. A time past the end of the counter stays at its end.
+pub fn frames_of(data: &[u8], each: &mut dyn FnMut(u64, &[i16; SPECTRA_BINS])) -> u32 {
+    #[derive(Clone, Copy)]
+    struct Emitter {
+        first: usize,
+        width: usize,
+        level: i16,
+        left: u16,
+    }
+    let Some((&setup, steps)) = data.split_first() else { return 0 };
+    let mut t_us = if setup & 0x04 != 0 { u64::MAX - 2_000_000 } else { 10_000_000 };
+    let mut emitters = [Emitter { first: 0, width: 0, level: 0, left: 0 }; 4];
+    let (mut frames, mut odd, mut i) = (0u32, 0u8, 0usize);
+    while i < steps.len() && frames < SPECTRA_FRAMES {
+        let b = steps[i];
+        i += 1;
+        let go_by = match b {
+            0..=0x3F => b as u32 + 1,
+            0x40..=0x7F => ((b & 0x3F) as u32 + 1) * 8,
+            _ => {
+                let (Some(&p), Some(&q)) = (steps.get(i), steps.get(i + 1)) else { break };
+                i += 2;
+                odd = b & 0x03;
+                emitters[(b >> 4 & 0x03) as usize] = Emitter {
+                    first: (p & 0x3F) as usize,
+                    width: (q & 0x07) as usize + 1,
+                    level: [150, 200, 300, 60][(p >> 6) as usize],
+                    left: if q >> 3 == 31 { u16::MAX } else { (q >> 3) as u16 + 1 },
+                };
+                [0, 2, 8, 16][(b >> 2 & 0x03) as usize]
+            }
+        };
+        for _ in 0..go_by.min(SPECTRA_FRAMES - frames) {
+            if frames > 0 {
+                t_us = match core::mem::take(&mut odd) {
+                    1 => t_us,
+                    2 => t_us.saturating_add(300_000),
+                    3 => t_us.saturating_sub(2_500),
+                    _ => t_us.saturating_add(SPECTRA_FRAME_US as u64),
+                };
+            }
+            let raised = if setup & 0x08 != 0 && frames >= 1_000 { 50 } else { 0 };
+            let mut bins = [0i16; SPECTRA_BINS];
+            for (bin, level) in bins.iter_mut().enumerate() {
+                let mut h = frames.wrapping_mul(0x9E37_79B1) ^ (bin as u32).wrapping_mul(0x85EB_CA6B);
+                h ^= h >> 15;
+                h = h.wrapping_mul(0x2C1B_3C6D);
+                h ^= h >> 12;
+                *level = SPECTRA_QUIET_DB10 + raised + (h % 31) as i16 - 15;
+            }
+            for e in emitters.iter_mut().filter(|e| e.left > 0) {
+                for level in bins.iter_mut().skip(e.first).take(e.width) {
+                    *level += e.level;
+                }
+                if e.left != u16::MAX {
+                    e.left -= 1;
+                }
+            }
+            each(t_us, &bins);
+            frames += 1;
+        }
+    }
+    frames
+}
+
+/// What one run of the pipeline came to, with times and levels taken back to where
+/// they would be had the input not been moved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpectraRun {
+    pub frames: u32,
+    pub windows: u32,
+    pub bursts: u64,
+    /// Firings on a group of bursts: as ExpressLRS, as a hopper of unknown protocol.
+    pub links: u32,
+    pub hoppers: u32,
+    pub spans: u32,
+    pub steady: u32,
+    pub periodic: u32,
+    pub degraded: u32,
+    pub restored: u32,
+    /// Every field of every event, folded together in order.
+    pub digest: u64,
+}
+
+/// Run the pipeline of `data`'s set-up on its frames, each `later_us` later and
+/// `higher_db10` higher than written, and check what must hold of every event.
+pub fn spectra_under(data: &[u8], later_us: u64, higher_db10: i16) -> SpectraRun {
+    use spectrum_ingest::{Event, Ingest, Reception, WindowRef};
+    let setup = data.first().copied().unwrap_or(0);
+    let mut cfg = spectra_config(setup);
+    if let Some((low, high)) = cfg.floor_range_db10.as_mut() {
+        (*low, *high) = (*low + higher_db10, *high + higher_db10);
+    }
+    let steady = cfg.steady.expect("the check runs the steady detector");
+    let (bin_hz, first_hz) = (cfg.spectrum.bin_hz as u64, cfg.spectrum.first_bin_hz);
+    let band = (first_hz - bin_hz / 2, first_hz + (SPECTRA_BINS as u64 - 1) * bin_hz + bin_hz / 2);
+    let mut ingest = Ingest::<SPECTRA_BINS, SPECTRA_WINDOW_BURSTS>::new(cfg).expect("a set-up of the check's own was refused");
+
+    let mut run = SpectraRun { frames: 0, windows: 0, bursts: 0, links: 0, hoppers: 0, spans: 0, steady: 0, periodic: 0, degraded: 0, restored: 0, digest: 0xCBF2_9CE4_8422_2325 };
+    let fold = |digest: &mut u64, values: &[u64]| {
+        for v in values {
+            *digest = (*digest ^ v).wrapping_mul(0x0000_0100_0000_01B3);
+        }
+    };
+    // what was fed: its lowest and highest level, whether a time went back, and the
+    // counts the reports must add up to
+    let (mut lowest, mut highest) = (i16::MAX, i16::MIN);
+    let (mut in_order, mut even, mut last_t) = (true, true, None::<u64>);
+    let mut reported_frames = 0u64;
+    // since the last window's report
+    let (mut detections, mut spans, mut steadies, mut periodics, mut grouped) = (0u32, 0u32, 0u32, 0u32, 0u32);
+    let mut open: Option<WindowRef> = None;
+    let mut last_report: Option<WindowRef> = None;
+    let mut last_span: Option<(u64, u64, u32)> = None;
+    let mut is_degraded = false;
+
+    let mut on_event = |e: Event, lowest: i16, highest: i16, (in_order, even): (bool, bool), run: &mut SpectraRun| {
+        let back = |t: u64| t.wrapping_sub(later_us);
+        match e {
+            Event::Detection(d) => {
+                // every firing of a window names the same window, and the report that follows names it too
+                assert!(open.is_none_or(|w| w == d.window), "two windows' firings with no report between them");
+                open = Some(d.window);
+                detections += 1;
+                grouped += d.group.bursts as u32;
+                let ev = d.evidence;
+                let em = ev.emitter.expect("a firing names its rule");
+                assert!(ev.stage == Stage::Detection && !ev.raises_threat_alert_alone() && !ev.establishes_identity() && !ev.contains_personal_data());
+                assert!(ev.drone_position.is_none() && ev.aircraft_id.is_none() && !ev.integrity_verified);
+                assert_eq!((ev.provenance.sensor_id, ev.provenance.time_uncertainty_us), (SENSOR, UNCERTAINTY_US + SPECTRA_FRAME_US));
+                assert!(d.group.bursts as usize >= cfg.sorter.min_bursts as usize && d.group.bursts as usize <= SPECTRA_WINDOW_BURSTS);
+                assert!(band.0 <= d.group.low_hz && d.group.low_hz <= d.group.high_hz && d.group.high_hz <= band.1, "a group outside the band the spectra cover");
+                assert!(d.group.fill_pct <= 100 && d.group.interval_us > 0);
+                match ev.source {
+                    Source::ElrsSignature => {
+                        run.links += 1;
+                        assert!(em.confidence_pct <= elrs_detector::MAX_CONFIDENCE && em.interval_us > 0 && !em.domain.is_empty());
+                    }
+                    Source::UnknownHopper => {
+                        run.hoppers += 1;
+                        assert!(em.confidence_pct <= hop_detector::MAX_CONFIDENCE && em.interval_us > 0 && em.domain.is_empty());
+                        assert!(d.group.low_hz <= em.band_low_hz && em.band_low_hz < em.band_high_hz && em.band_high_hz <= d.group.high_hz, "a hopper outside its group");
+                    }
+                    other => panic!("a group of bursts fired as {other:?}"),
+                }
+                if even {
+                    // the time is that of the group's first burst, which may have begun
+                    // before the window did and ended in it: by no more than a burst may last
+                    let end = d.window.start_us.saturating_add(d.window.length_us as u64);
+                    let reach = cfg.spectrum.max_duration_us as u64 + (cfg.spectrum.max_gap_frames as u64 + 1) * SPECTRA_FRAME_US as u64;
+                    assert!(d.window.start_us <= ev.provenance.rx_time_us.saturating_add(reach) && ev.provenance.rx_time_us <= end, "a firing timed outside its window");
+                }
+                fold(&mut run.digest, &[1, d.window.seq as u64, back(d.window.start_us), d.window.length_us as u64, d.group.bursts as u64, d.group.interval_us as u64, d.group.fill_pct as u64, d.group.low_hz, d.group.high_hz]);
+                fold(&mut run.digest, &[ev.source as u64, em.confidence_pct as u64, em.band_low_hz, em.band_high_hz, em.interval_us as u64, em.hop_interval as u64, em.rate_candidates as u64, back(ev.provenance.rx_time_us)]);
+            }
+            Event::Span(s) => {
+                spans += 1;
+                run.spans += 1;
+                let half = (s.width_hz / 2) as u64;
+                assert!(s.width_hz as u64 >= bin_hz && s.width_hz as u64 <= SPECTRA_BINS as u64 * bin_hz, "a span narrower than a bin or wider than the band");
+                assert!(band.0 <= s.centre_hz - half && s.centre_hz + half <= band.1, "a span outside the band");
+                assert!(s.windows >= 1 && s.duty_pct.is_none_or(|d| d <= 100) && s.period_us.is_none_or(|p| p > 0));
+                assert!(s.duty_pct.is_some() || (s.starts == 0 && s.period_us.is_none()), "starts counted where the time on air is not known");
+                last_span = Some((s.window_start_us, s.centre_hz, s.width_hz));
+                fold(&mut run.digest, &[2, back(s.window_start_us), s.centre_hz, s.width_hz as u64, s.level_db10 as u64, s.duty_pct.map_or(u64::MAX, u64::from), s.clipped as u64, s.windows as u64, s.starts as u64, s.period_us.map_or(u64::MAX, u64::from)]);
+            }
+            Event::Steady(f) => {
+                steadies += 1;
+                run.steady += 1;
+                let (d, ev) = (f.found, f.evidence);
+                assert_eq!(last_span.take(), Some((d.window_start_us, d.centre_hz, d.width_hz)), "a rule on a span that was not reported just before");
+                assert!(d.steady_windows >= steady.min_windows && d.duty_pct >= steady.min_duty_pct && d.duty_pct <= 100 && d.width_hz <= steady.max_width_hz);
+                assert!(!in_order || d.first_seen_us <= d.window_start_us, "first seen after it fired");
+                assert!(ev.source == Source::SteadyEmitter && ev.stage == Stage::Detection);
+                assert!(!ev.raises_threat_alert_alone() && !ev.establishes_identity() && !ev.contains_personal_data());
+                assert!(ev.emitter.expect("a firing names its rule").confidence_pct <= steady_detector::MAX_CONFIDENCE);
+                assert_eq!((ev.provenance.sensor_id, ev.provenance.rx_time_us), (SENSOR, d.window_start_us));
+                fold(&mut run.digest, &[3, back(d.window_start_us), back(d.first_seen_us), d.centre_hz, d.width_hz as u64, d.level_db10 as u64, d.duty_pct as u64, d.steady_windows as u64, d.confidence.pct() as u64]);
+            }
+            Event::Periodic(f) => {
+                periodics += 1;
+                run.periodic += 1;
+                let (d, ev) = (f.found, f.evidence);
+                assert_eq!(last_span.take(), Some((d.window_start_us, d.centre_hz, d.width_hz)), "a rule on a span that was not reported just before");
+                assert!(d.periodic_windows >= steady.min_windows && d.width_hz <= steady.max_width_hz);
+                assert!(d.duty_pct >= steady.periodic_min_duty_pct && d.duty_pct < steady.min_duty_pct);
+                assert!(d.starts >= steady.min_starts && d.period_us > 0 && (!in_order || d.first_seen_us <= d.window_start_us));
+                assert!(ev.source == Source::PeriodicEmitter && ev.stage == Stage::Detection);
+                assert!(!ev.raises_threat_alert_alone() && !ev.establishes_identity() && !ev.contains_personal_data());
+                assert!(ev.emitter.expect("a firing names its rule").confidence_pct <= steady_detector::PERIODIC_MAX_CONFIDENCE);
+                assert_eq!((ev.provenance.sensor_id, ev.provenance.rx_time_us), (SENSOR, d.window_start_us));
+                fold(&mut run.digest, &[4, back(d.window_start_us), back(d.first_seen_us), d.centre_hz, d.width_hz as u64, d.level_db10 as u64, d.duty_pct as u64, d.period_us as u64, d.starts as u64, d.periodic_windows as u64, d.confidence_pct() as u64]);
+            }
+            Event::Window(w) => {
+                assert!(open.take().is_none_or(|named| named == w.window), "a report for another window than its firings named");
+                assert_eq!(w.window.seq, run.windows, "windows are numbered in order from 0");
+                if let (Some(before), true) = (last_report, in_order) {
+                    let ended = before.start_us.saturating_add(before.length_us as u64);
+                    assert!(w.window.start_us.saturating_add(SPECTRA_FRAME_US as u64) >= ended, "a window that begins before the one before it ended");
+                }
+                last_report = Some(w.window);
+                run.windows += 1;
+                run.bursts += w.bursts as u64;
+                reported_frames += w.frames as u64;
+                // the counts of a report are the events sent since the report before
+                assert_eq!((w.detections as u32, w.occupied_spans as u32, w.steady as u32, w.periodic as u32), (detections, spans, steadies, periodics));
+                assert!(w.frames >= 1 && w.bursts as usize <= SPECTRA_WINDOW_BURSTS && w.groups as usize <= burst_sorter::MAX_GROUPS);
+                assert!(w.detections <= w.groups && w.unassigned <= w.bursts && w.set_aside <= w.bursts && grouped <= (w.bursts - w.unassigned) as u32);
+                assert!(steadies + periodics <= spans, "more firings on spans than spans");
+                assert!(lowest <= w.mean_level_db10 && w.mean_level_db10 <= highest, "a mean level outside what was fed");
+                assert!(lowest <= w.floor_db10 && w.floor_db10 <= highest, "a floor outside what was fed");
+                (detections, spans, steadies, periodics, grouped) = (0, 0, 0, 0, 0);
+                last_span = None;
+                fold(&mut run.digest, &[5, w.window.seq as u64, back(w.window.start_us), w.window.length_us as u64, w.frames as u64, (w.mean_level_db10 - higher_db10) as u64, (w.floor_db10 - higher_db10) as u64]);
+                fold(&mut run.digest, &[w.bursts as u64, w.groups as u64, w.unassigned as u64, w.detections as u64, w.too_short as u64, w.carriers as u64, w.lost as u64, w.set_aside as u64, w.occupied_spans as u64, w.steady as u64, w.periodic as u64]);
+            }
+            Event::ReceptionDegraded(r) | Event::ReceptionRestored(r) => {
+                let now_degraded = matches!(e, Event::ReceptionDegraded(_));
+                let (low, high) = cfg.floor_range_db10.expect("a reception event with no calibrated range");
+                assert_ne!(now_degraded, is_degraded, "degraded twice, or restored with nothing degraded");
+                is_degraded = now_degraded;
+                let Reception { low_hz, high_hz, floor_db10, since_us, at_us } = r;
+                assert_eq!((low_hz, high_hz), band);
+                assert_eq!(floor_db10 < low || floor_db10 > high, now_degraded, "the floor a reception event states is on the wrong side of the range");
+                // it is established by the window just reported
+                let w = last_report.expect("a reception event before any window");
+                assert!(open.is_none(), "a reception event between a window's firings and its report");
+                assert!(!in_order || (w.start_us <= at_us && since_us <= at_us), "a reception event from before its window, or one that began after it was established");
+                if now_degraded {
+                    run.degraded += 1;
+                    assert!(!in_order || at_us - since_us >= cfg.degraded_after_us as u64, "degraded before the time it must last");
+                } else {
+                    run.restored += 1;
+                }
+                fold(&mut run.digest, &[6 + now_degraded as u64, (floor_db10 - higher_db10) as u64, back(since_us), back(at_us)]);
+            }
+        }
+    };
+
+    run.frames = frames_of(data, &mut |t_us, bins| {
+        let t_us = t_us.saturating_add(later_us);
+        let mut moved = *bins;
+        for level in moved.iter_mut() {
+            *level += higher_db10;
+            (lowest, highest) = (lowest.min(*level), highest.max(*level));
+        }
+        in_order &= last_t.is_none_or(|last| t_us >= last);
+        even &= last_t.is_none_or(|last| t_us.checked_sub(last) == Some(SPECTRA_FRAME_US as u64));
+        last_t = Some(t_us);
+        let pushed = ingest.push_frame(t_us, &moved, |e| on_event(e, lowest, highest, (in_order, even), &mut run));
+        assert_eq!(pushed, Ok(()), "a frame of the right length was refused");
+    });
+    ingest.finish(|e| on_event(e, lowest, highest, (in_order, even), &mut run));
+    // a frame of another length is refused and changes nothing
+    assert!(ingest.push_frame(last_t.unwrap_or(0), &[0; SPECTRA_BINS - 1], |_| panic!("an event from a refused frame")).is_err());
+    ingest.finish(|_| panic!("an event after the end, with no frame since"));
+
+    assert_eq!(reported_frames, run.frames as u64, "the windows' frames do not add up to the frames fed");
+    assert!((detections, spans, steadies, periodics) == (0, 0, 0, 0) && open.is_none(), "events after the last report");
+    assert_eq!(run.windows == 0, run.frames == 0);
+    assert!(run.restored <= run.degraded && run.degraded <= run.restored + 1);
+    run
+}
+
+/// The whole path from spectra to events (`spectrum-ingest`, with `burst-extract`,
+/// `burst-sorter`, the two detectors of hoppers and `steady-detector` inside it), on
+/// whatever levels a band holds at whatever times a front end states. [`frames_of`]
+/// says how bytes are read as frames, [`spectra_config`] how the pipeline is set up.
+///
+/// - Every frame of the right length is taken, whatever its time: the same as the one
+///   before, far later, or earlier. Nothing stops.
+/// - The reports' frames add up to the frames fed, windows are numbered from 0, and a
+///   report's counts are the events sent since the report before, all naming its window.
+/// - A firing on a group of bursts is as ExpressLRS or as a hopper of unknown protocol,
+///   a Detection that is never an identity and never an alert alone, under its rule's
+///   most, of a group inside the band the spectra cover; a hopper lies inside its group.
+/// - A span lies inside the band; a rule for what stays on air fires only on the span
+///   reported just before it, inside that rule's thresholds.
+/// - Mean level and floor lie between the lowest and highest level fed.
+/// - Reception events come only with a calibrated range, in turn, after the report of
+///   the window that establishes them, with a floor on the side of the range they say.
+/// - While no time goes back: a window does not begin before the one before it ended,
+///   and nothing is first seen after it fired. While every frame is one frame period
+///   after the last: a firing is timed inside its window, or before it by no more than
+///   a burst may last (its first burst may have begun in the window before).
+/// - The same frames give the same events twice; one second later they give the same
+///   events one second later; 40 dB higher, with the calibrated range moved as far,
+///   they give the same events with every absolute level 40 dB higher.
+pub fn spectra(data: &[u8]) {
+    let run = spectra_under(data, 0, 0);
+    assert_eq!(run, spectra_under(data, 0, 0), "the same frames, other events");
+    assert_eq!(run, spectra_under(data, 0, 400), "40 dB higher, other events");
+    if data.first().is_some_and(|setup| setup & 0x04 == 0) {
+        assert_eq!(run, spectra_under(data, 1_000_000, 0), "a second later, other events");
+    }
+}
+
+/// The most steps a [`correlate()`] run takes.
+pub const CORRELATE_STEPS: usize = 300;
+/// Activities the correlator of a [`correlate()`] run can follow at once.
+pub const CORRELATE_SLOTS: usize = 8;
+/// Where a run's time begins, unless its set-up puts it at the end of the counter.
+pub const CORRELATE_T0_US: u64 = 100_000_000;
+/// How far a time may be from the truth, by a step's code. No larger than
+/// [`CORRELATE_T0_US`], so that no time less its bound is cut off at zero.
+pub const CORRELATE_BOUNDS_US: [u64; 8] = [0, 500, 2_000, 20_000, 100_000, 1_000_000, 3_000_000, 5_000_000];
+
+/// The two set-ups a [`correlate()`] run uses: the correlator's own, and one that
+/// decides sooner, so that a short input reaches every hypothesis.
+pub fn correlate_configs() -> [rf_correlate::Config; 2] {
+    let quick = rf_correlate::Config {
+        emitter_gap_us: 1_500_000,
+        broadcast_gap_us: 3_000_000,
+        min_firings: 2,
+        min_broadcasts: 1,
+        min_overlap_us: 400_000,
+        no_broadcast_after_us: 2_000_000,
+        interval_tol_us: 50,
+        onset_guard_us: 500_000,
+        onset_tol_us: 1_000_000,
+    };
+    [rf_correlate::Config::default(), quick]
+}
+
+/// What one run of the correlator came to, with times taken back to where they would
+/// be had the input not been moved, and receivers to the numbers the input gives them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CorrelateRun {
+    pub steps: u32,
+    /// Hypotheses formed, by candidate in the order the crate declares them.
+    pub formed: [u32; 6],
+    /// Activities followed when the input ended, and inputs that found no slot.
+    pub live: u32,
+    pub dropped: u32,
+    /// Every field of every hypothesis, folded together in order.
+    pub digest: u64,
+}
+
+fn stir(digest: &mut u64, values: &[u64]) {
+    for v in values {
+        *digest = (*digest ^ v).wrapping_mul(0x0000_0100_0000_01B3).rotate_left(29) ^ 0x9E37_79B9_7F4A_7C15;
+    }
+}
+
+/// Pairs already seen: `put` is false for one that was. Past its room it remembers no
+/// more and calls every pair new.
+struct Pairs<const K: usize> {
+    keys: [[u32; 4]; K],
+    n: usize,
+}
+
+impl<const K: usize> Pairs<K> {
+    fn put(&mut self, key: [u32; 4]) -> bool {
+        if self.keys[..self.n].contains(&key) {
+            return false;
+        }
+        if self.n < K {
+            self.keys[self.n] = key;
+            self.n += 1;
+        }
+        true
+    }
+}
+
+const CORRELATE_ELRS: [&elrs_detector::Domain; 2] = [&elrs_detector::DOMAINS[9], &elrs_detector::DOMAINS[2]];
+const CORRELATE_INTERVALS_US: [u32; 4] = [4_000, 4_020, 2_000, 6_667];
+const CORRELATE_PERIODS_US: [u32; 4] = [2_500, 2_530, 40_000, 2_500];
+
+/// Run the correlator of `data`'s set-up on its steps, every time `later_us` later and
+/// receivers 1 and 2 under each other's numbers if `renamed`, checking every
+/// hypothesis as it is formed. What it returns is the same whatever the two are.
+///
+/// `data[0]` is the set-up: bit 0 chooses the set-up of [`correlate_configs`]; bit 1
+/// begins a minute before the end of the time counter and turns the two widest bounds
+/// into half the counter and all of it. Three bytes a step follow, at most
+/// [`CORRELATE_STEPS`]:
+///
+/// - byte 3 is how much later than the step before, in units of 20 ms;
+/// - byte 1, bits 0 to 2, is what is told: a firing of the ExpressLRS rule (0) or of
+///   the rule for a hopper of unknown protocol (1), the firing before it once more (2),
+///   a frame of a location broadcast (3), the rule for a steady emitter (4) or for a
+///   periodic one (5) on a span, nothing but the time (6), or nothing, with the time
+///   set back by byte 2 in units of 10 ms (7). Bits 3 and 4 are the receiver; bits 5 to
+///   7 the bound of its times, from [`CORRELATE_BOUNDS_US`];
+/// - byte 2 says which: for a firing, one of four packet intervals, one of two bands
+///   and one of four window lengths; for a frame, the transmitter's handle, which of
+///   the two broadcasts, and with bit 3 a source that is no broadcast; for a span, one
+///   of four places in the band, how long before now it was first seen, the run of its
+///   receiver's clock, since when that receiver's reports are whole, and for a periodic
+///   one its period.
+pub fn correlate_under(data: &[u8], later_us: u64, renamed: bool) -> CorrelateRun {
+    use rf_correlate::{Candidate, Correlator, Hypothesis, Placed, SteadyPlaced, Support};
+    use spectrum_ingest::{Detection, Group, PeriodicDetection, SteadyDetection, WindowRef};
+
+    let setup = data.first().copied().unwrap_or(0);
+    let cfg = correlate_configs()[(setup & 1) as usize];
+    let extreme = setup & 2 != 0;
+    let t0 = if extreme { u64::MAX - 60_000_000 } else { CORRELATE_T0_US.saturating_add(later_us) };
+    let name = |r: u8| if renamed { [0, 2, 1, 3][r as usize & 3] } else { r };
+    let Some(mut c) = Correlator::<CORRELATE_SLOTS>::new(cfg) else { unreachable!("eight slots") };
+
+    let mut run = CorrelateRun { steps: 0, formed: [0; 6], live: 0, dropped: 0, digest: 0 };
+    let mut continuing = Pairs::<512> { keys: [[0; 4]; 512], n: 0 };
+    let mut pairs = Pairs::<512> { keys: [[0; 4]; 512], n: 0 };
+
+    // how long two supports were surely on air together, by the times and bounds they state
+    let sure = |a: &Support, b: &Support| {
+        let last = core::cmp::min(a.last_seen_us.saturating_sub(a.last_bound_us), b.last_seen_us.saturating_sub(b.last_bound_us));
+        last.saturating_sub(core::cmp::max(a.first_seen_us.saturating_add(a.first_bound_us), b.first_seen_us.saturating_add(b.first_bound_us)))
+    };
+    let mut check = |h: Hypothesis| {
+        assert!(!h.may_open_alert() && !h.establishes_identity(), "{h:?}");
+        assert_eq!(h.method, rf_evidence::RuleRef { name: rf_correlate::METHOD_NAME, version: rf_correlate::METHOD_VERSION });
+        assert!(h.confidence_pct <= h.candidate.max_confidence() && h.candidate.max_confidence() <= rf_correlate::MAX_CONTINUING, "{h:?}");
+        assert!(!h.alternatives.is_empty() && h.alternatives == h.candidate.alternatives(), "{h:?}");
+        let e = h.emitter;
+        // it rests on firings of a rule for hoppers, in enough windows, and on what its kind names
+        assert!(matches!(e.source, Source::ElrsSignature | Source::UnknownHopper) && e.rule.is_some() && e.handle.is_none(), "{h:?}");
+        assert!(e.sightings >= cfg.min_firings && e.first_window <= e.last_window && h.receivers >= 1 && h.concurrent >= 1, "{h:?}");
+        let kind = match h.candidate {
+            Candidate::ContinuingEmitter => 0,
+            Candidate::BroadcastWithControlLink => 1,
+            Candidate::ControlLinkWithoutBroadcast => 2,
+            Candidate::ControlLinkWithSteadyEmitter => 3,
+            Candidate::ControlLinkWithPeriodicEmitter => 4,
+            Candidate::EmitterAtTwoReceivers => 5,
+        };
+        assert_eq!([h.broadcast.is_some(), h.steady.is_some(), h.periodic.is_some(), h.elsewhere.is_some()], [kind == 1, kind == 3, kind == 4, kind == 5], "{h:?}");
+        if (1..=4).contains(&kind) {
+            assert_eq!(e.source, Source::ElrsSignature, "only that rule is a control link: {h:?}");
+        }
+        let other = h.broadcast.or(h.steady).or(h.periodic).or(h.elsewhere);
+        if let Some(o) = other {
+            assert!(sure(&e, &o) >= cfg.min_overlap_us, "not surely on air together for long enough: {h:?}");
+        }
+        match (kind, other) {
+            (0, _) => assert!(continuing.put([e.receiver as u32, e.first_window, 0, 0]), "said twice of one activity: {h:?}"),
+            (1, Some(b)) => {
+                assert!(matches!(b.source, Source::RemoteId | Source::DjiDroneId) && b.handle.is_some() && b.rule.is_none() && b.sightings >= cfg.min_broadcasts, "{h:?}")
+            }
+            (2, _) => assert!(e.last_seen_us.saturating_sub(e.last_bound_us).saturating_sub(e.first_seen_us.saturating_add(e.first_bound_us)) >= cfg.no_broadcast_after_us, "{h:?}"),
+            (3, Some(s)) => assert!(s.source == Source::SteadyEmitter && s.rule.is_some() && s.handle.is_none(), "{h:?}"),
+            (4, Some(p)) => assert!(p.source == Source::PeriodicEmitter && p.rule.is_some() && p.handle.is_none(), "{h:?}"),
+            (5, Some(o)) => {
+                assert!(o.receiver != e.receiver && o.source == e.source && o.rule == e.rule && o.sightings >= cfg.min_firings, "{h:?}");
+                assert!(e.source == Source::ElrsSignature || h.confidence_pct <= rf_correlate::MAX_AT_TWO_RECEIVERS / 2, "{h:?}");
+                // an activity is known by its receiver and the window it began in, which
+                // no two of a run share; a pair is proposed once, from whichever side
+                let (mine, theirs) = ([e.receiver as u32, e.first_window], [o.receiver as u32, o.first_window]);
+                let (low, high) = if mine <= theirs { (mine, theirs) } else { (theirs, mine) };
+                assert!(pairs.put([low[0], low[1], high[0], high[1]]), "one pair proposed twice: {h:?}");
+            }
+            _ => unreachable!("{h:?}"),
+        }
+        run.formed[kind] += 1;
+        stir(&mut run.digest, &[kind as u64, h.confidence_pct as u64, h.concurrent as u64, h.receivers as u64, h.at_us.wrapping_sub(later_us)]);
+        for s in [Some(e), other].into_iter().flatten() {
+            stir(
+                &mut run.digest,
+                &[
+                    s.source as u64,
+                    s.rule.map_or(0, |r| r.version as u64 + r.name.len() as u64 * 65_536),
+                    s.handle.map_or(u64::MAX, |x| x as u64),
+                    name(s.receiver) as u64,
+                    s.first_seen_us.wrapping_sub(later_us),
+                    s.last_seen_us.wrapping_sub(later_us),
+                    s.first_bound_us,
+                    s.last_bound_us,
+                    s.sightings as u64,
+                    s.first_window as u64,
+                    s.last_window as u64,
+                ],
+            );
+        }
+    };
+
+    // The firings of a rule for hoppers that were followed after the step before, known
+    // by their receiver and first window. A transmitter's frames and a span have no
+    // such name: either can stop and begin again under the same one within a step.
+    let known = |s: &Support| matches!(s.source, Source::ElrsSignature | Source::UnknownHopper).then_some([s.receiver as u32, s.first_window]);
+    let mut followed: [Option<([u32; 2], Support)>; CORRELATE_SLOTS] = [None; CORRELATE_SLOTS];
+
+    let mut now = t0;
+    let mut again: Option<(Detection, Placed)> = None;
+    for (n, step) in data.get(1..).unwrap_or(&[]).as_chunks::<3>().0.iter().take(CORRELATE_STEPS).enumerate() {
+        let (what, which) = (step[0], step[1]);
+        now = now.saturating_add(step[2] as u64 * 20_000);
+        let receiver = name((what >> 3) & 3);
+        let bound_us = match (extreme, what >> 5) {
+            (true, 6) => u64::MAX / 2,
+            (true, 7) => u64::MAX,
+            (_, code) => CORRELATE_BOUNDS_US[code as usize],
+        };
+        let provenance = Provenance { sensor_id: SENSOR, rx_time_us: now, time_uncertainty_us: UNCERTAINTY_US };
+        match what & 7 {
+            rule @ (0 | 1) => {
+                let interval_us = CORRELATE_INTERVALS_US[(which & 3) as usize];
+                let evidence = if rule == 0 {
+                    let found = elrs_detector::Detection {
+                        domain: CORRELATE_ELRS[((which >> 2) & 1) as usize],
+                        domain_ambiguous: false,
+                        interval_us,
+                        hop_interval: 4,
+                        rate_candidates: 1,
+                        bursts_used: 100,
+                        distinct_channels: 13,
+                        interval_unit_pct: 100,
+                        cadence_pct: 100,
+                        confidence: elrs_detector::Confidence::Medium,
+                    };
+                    rf_evidence::from_elrs_detection(&found, provenance)
+                } else {
+                    let low_hz = if which & 4 == 0 { 2_402_000_000 } else { 863_000_000 };
+                    let found = hop_detector::Hopper {
+                        low_hz,
+                        high_hz: low_hz + 7_000_000,
+                        distinct_channels: 20,
+                        channel_changes: 50,
+                        bursts_used: 60,
+                        interval_us,
+                        interval_fit_pct: 100,
+                        spacing_hz: None,
+                        confidence: hop_detector::Confidence::Medium,
+                    };
+                    rf_evidence::from_hopper(&found, provenance)
+                };
+                let length_us = [400_000, 100_000, 1_000_000, 0][((which >> 3) & 3) as usize];
+                // every firing of a run has a window number of its own, the step's
+                let window = WindowRef { seq: n as u32, start_us: now, length_us };
+                let group = Group { bursts: 100, interval_us, fill_pct: 100, low_hz: 0, high_hz: 0 };
+                let told = (Detection { window, group, evidence }, Placed { receiver, at_us: now, bound_us });
+                c.detection_placed(&told.0, told.1, &mut check);
+                again = Some(told);
+            }
+            2 => {
+                // a second firing with the same settings in the same window, at the same time
+                if let Some((d, placed)) = again {
+                    c.detection_placed(&d, placed, &mut check);
+                }
+            }
+            3 => {
+                let source = if which & 8 != 0 {
+                    Source::SteadyEmitter
+                } else if which & 4 != 0 {
+                    Source::DjiDroneId
+                } else {
+                    Source::RemoteId
+                };
+                c.broadcast_placed(source, (which & 3) as u16, Placed { receiver, at_us: now, bound_us }, &mut check);
+            }
+            rule @ (4 | 5) => {
+                let centre_hz = 2_410_000_000 + (which & 3) as u64 * 20_000_000;
+                let first_seen_us = core::cmp::max(t0, now.saturating_sub(((which >> 2) & 3) as u64 * 1_000_000));
+                let whole_since_us = match (which >> 5) & 3 {
+                    0 => None,
+                    1 => Some(t0),
+                    2 => Some(core::cmp::max(t0, now.saturating_sub(2_000_000))),
+                    _ => Some(now),
+                };
+                let placed = SteadyPlaced { receiver, clock_run: ((which >> 4) & 1) as u32, first_seen_us, first_bound_us: bound_us, at_us: now, bound_us, whole_since_us };
+                let (level_db10, width_hz) = (200, 6_000_000);
+                if rule == 4 {
+                    let confidence = steady_detector::Confidence::Low;
+                    let found = steady_detector::Steady { window_start_us: now, first_seen_us, centre_hz, width_hz, level_db10, duty_pct: 100, steady_windows: 3, confidence, plan: None };
+                    let s = SteadyDetection { found, evidence: rf_evidence::from_steady(&found, provenance) };
+                    // receiver 0 is the node itself, whose spans come in as they stand
+                    match receiver {
+                        0 => c.steady(&s, &mut check),
+                        _ => c.steady_placed(&s, placed, &mut check),
+                    }
+                } else {
+                    let (period_us, confidence) = (CORRELATE_PERIODS_US[(which >> 6) as usize], steady_detector::Confidence::Low);
+                    let found = steady_detector::Periodic {
+                        window_start_us: now,
+                        first_seen_us,
+                        centre_hz,
+                        width_hz,
+                        level_db10,
+                        duty_pct: 60,
+                        period_us,
+                        starts: 100,
+                        periodic_windows: 3,
+                        confidence,
+                        plan: None,
+                    };
+                    let p = PeriodicDetection { found, evidence: rf_evidence::from_periodic(&found, provenance) };
+                    match receiver {
+                        0 => c.periodic(&p, &mut check),
+                        _ => c.periodic_placed(&p, placed, &mut check),
+                    }
+                }
+            }
+            6 => c.tick(now, &mut check),
+            _ => now = core::cmp::max(t0, now.saturating_sub(which as u64 * 10_000)),
+        }
+        run.steps += 1;
+        assert!(c.live() <= CORRELATE_SLOTS && c.activities().count() == c.live());
+        // what is followed is only added to
+        let mut next = [None; CORRELATE_SLOTS];
+        for (slot, s) in next.iter_mut().zip(c.activities()) {
+            let Some(key) = known(&s) else { continue };
+            if let Some((_, was)) = followed.iter().flatten().find(|(k, _)| *k == key) {
+                assert!(
+                    (s.first_seen_us, s.first_bound_us, s.first_window) == (was.first_seen_us, was.first_bound_us, was.first_window) && s.last_seen_us >= was.last_seen_us && s.sightings >= was.sightings,
+                    "{was:?} became {s:?}"
+                );
+            }
+            *slot = Some((key, s));
+        }
+        followed = next;
+    }
+    run.live = c.live() as u32;
+    run.dropped = c.dropped();
+    stir(&mut run.digest, &[run.live as u64, run.dropped as u64]);
+    run
+}
+
+/// Fuzz target `correlate`: the stage that forms hypotheses, on any order of firings,
+/// broadcast frames and spans from four receivers, at any times with any bounds.
+///
+/// What must hold, whatever the input:
+///
+/// - Nothing stops it: not a time at the end of the counter, not a bound as wide as the
+///   counter, not a time that goes back, not a table that is full.
+/// - Every hypothesis is `Inferred`: it may open no alert and establishes no identity,
+///   its confidence is no higher than its kind's most, it names its method and at least
+///   one alternative, and it rests on firings of a rule for hoppers in at least
+///   [`rf_correlate::Config::min_firings`] windows, and on exactly what its kind names.
+/// - Only a firing of the ExpressLRS rule is taken for a control link.
+/// - Whatever a hypothesis pairs was, by the times and bounds it states itself, surely
+///   on air together for [`rf_correlate::Config::min_overlap_us`]; "no broadcast" is said
+///   only of a link surely on air for the time set.
+/// - That one emitter stayed on air is said once of an activity, and that two
+///   receivers heard one transmitter once of a pair, between two receivers.
+/// - What is followed is only added to: while the firings of a rule for hoppers are
+///   followed, their first sighting stays what it was, their last never goes back, and
+///   their count never falls.
+/// - The same steps give the same hypotheses twice; with receivers 1 and 2 under each
+///   other's numbers they give the same hypotheses under those numbers; and, unless the
+///   run is at the end of the counter, a thousand seconds later they give the same
+///   hypotheses a thousand seconds later.
+pub fn correlate(data: &[u8]) {
+    let run = correlate_under(data, 0, false);
+    assert_eq!(run, correlate_under(data, 0, false), "the same steps, other hypotheses");
+    assert_eq!(run, correlate_under(data, 0, true), "two receivers renamed, other hypotheses");
+    if data.first().is_some_and(|setup| setup & 2 == 0) {
+        assert_eq!(run, correlate_under(data, 1_000_000_007, false), "a thousand seconds later, other hypotheses");
+    }
+}
+
+/// Samples in a frame of an [`iq_samples()`] run, and bursts its windows hold.
+pub const IQ_BINS: usize = 16;
+pub const IQ_WINDOW_BURSTS: usize = 64;
+/// Where a recording is stated to begin, unless its set-up puts it at the end of the
+/// time counter.
+pub const IQ_START_US: u64 = 10_000_000;
+/// The sample rates a set-up chooses from.
+pub const IQ_RATES_HZ: [u32; 4] = [8_000_000, 2_000_000, 1_000_000, 250_000];
+
+/// How the recording of an [`iq_samples()`] run is to be read, from its set-up byte:
+/// bits 0 and 1 are the format (unsigned bytes, signed bytes, 16-bit integers, 32-bit
+/// floating point); bit 2 overlaps frames by half; bit 3 leaves the window out; bit 4
+/// states that the recording began 300 µs before the end of the time counter; bits 5
+/// and 6 choose one of [`IQ_RATES_HZ`]. A window of the pipeline is 64 frames and one of
+/// its steady detector 16, and a span may be one bin wide: a recording of four
+/// thousand bytes is then long enough for a tone to be measured and ruled on.
+pub fn iq_settings(setup: u8) -> capture_replay::Settings {
+    use capture_replay::{Capture, Format, Settings, Window};
+    let format = [Format::U8, Format::I8, Format::I16Le, Format::F32Le][(setup & 3) as usize];
+    let start_us = if setup & 0x10 != 0 { u64::MAX - 300 } else { IQ_START_US };
+    let capture = Capture { format, centre_hz: 2_440_000_000, sample_rate_hz: IQ_RATES_HZ[((setup >> 5) & 3) as usize], start_us };
+    let (hop, window) = (if setup & 4 != 0 { IQ_BINS / 2 } else { IQ_BINS }, if setup & 8 != 0 { Window::Rectangular } else { Window::Hann });
+    let Ok(mut settings) = Settings::framed::<IQ_BINS>(capture, SENSOR, hop, window) else { unreachable!("a set-up of the check's own was refused") };
+    settings.pipeline.window_us = 64 * settings.pipeline.spectrum.frame_us;
+    if let Some(steady) = settings.pipeline.steady.as_mut() {
+        (steady.window_frames, steady.min_width_hz) = (16, settings.pipeline.spectrum.bin_hz);
+    }
+    settings
+}
+
+/// What one replay of a recording came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IqRun {
+    pub report: capture_replay::Report,
+    pub events: u32,
+    /// Every field of every event as it prints, folded together in order.
+    pub digest: u64,
+}
+
+struct Folded(u64);
+
+impl core::fmt::Write for Folded {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        for b in s.bytes() {
+            self.0 = (self.0 ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
+        }
+        Ok(())
+    }
+}
+
+/// Replay `data[1..]` as the recording `data[0]` describes, handed over in pieces of
+/// `piece` bytes (all at once if 0, and never more than 64 pieces of a changing length
+/// if `piece` is 1: their lengths are then taken from the recording's own bytes).
+pub fn iq_replay(data: &[u8], piece: usize) -> IqRun {
+    use core::fmt::Write;
+    let settings = iq_settings(data.first().copied().unwrap_or(0));
+    let recording = data.get(1..).unwrap_or(&[]);
+    let Ok(mut replay) = capture_replay::Replay::<IQ_BINS, IQ_WINDOW_BURSTS>::new(settings) else { unreachable!("a set-up of the check's own was refused") };
+    let (mut events, mut digest) = (0u32, Folded(0xCBF2_9CE4_8422_2325));
+    let mut seen = |e: spectrum_ingest::Event| {
+        events += 1;
+        let _ = write!(digest, "{e:?};");
+    };
+    match piece {
+        0 => replay.push_bytes(recording, &mut seen),
+        1 => {
+            let mut rest = recording;
+            for n in 0..64 {
+                let cut = (rest.first().copied().unwrap_or(0) as usize % 23 + n % 3).min(rest.len());
+                replay.push_bytes(&rest[..cut], &mut seen);
+                rest = &rest[cut..];
+            }
+            replay.push_bytes(rest, &mut seen);
+        }
+        size => recording.chunks(size).for_each(|bytes| replay.push_bytes(bytes, &mut seen)),
+    }
+    let report = replay.finish(&mut seen);
+    assert_eq!(replay.duration_us(), (report.samples as u128 * 1_000_000 / settings.capture.sample_rate_hz as u128) as u64);
+    IqRun { report, events, digest: digest.0 }
+}
+
+/// Fuzz target `iq_samples`: the bytes of a recording of complex samples, in each of
+/// the four formats, through `capture-replay` and `iq-spectrum` into the pipeline.
+///
+/// What must hold, whatever the bytes:
+///
+/// - Nothing stops it: not a sample at either end of its range in every place, not a
+///   floating-point value that is no number or is infinite, not a recording stated to
+///   begin at the end of the time counter, not a file that ends inside a sample.
+/// - The report's books are right: whole samples read and bytes left over add up to the
+///   bytes given; frames are what that many samples make at the frame length and hop
+///   set, and none is refused; only a floating-point recording has values that are not
+///   numbers, at most two a sample; no more samples are at full scale than there are;
+///   the mean of each branch is inside the format's range, and the level is no higher
+///   than both branches at full scale give. Nothing but zeros has no level.
+/// - However the bytes are cut into pieces, the events and the report are the same.
+/// - With I and Q exchanged in every sample, the books are the same the other way
+///   round: as many samples, as many at full scale, each branch's sums under the other's
+///   name, the same level, and the power of one branch against the other with its sign
+///   turned.
+/// - Read as 16-bit samples by `iq-spectrum` alone: a frame's time is the stated start
+///   plus the time its first sample lies into the recording, and never before the frame
+///   before it; every level is between nothing and both branches at full scale in one
+///   bin; a frame with enough in it has its strongest bin no higher than all of the
+///   frame's energy in one bin and, with no window, no lower than that energy spread
+///   evenly; a frame of nothing but zeros is flat; and a tone on the tuned frequency, a
+///   quarter of the rate above it, a quarter below it and at half the rate is strongest
+///   in the bin of that frequency, at whatever level the data sets.
+pub fn iq_samples(data: &[u8]) {
+    let settings = iq_settings(data.first().copied().unwrap_or(0));
+    let recording = data.get(1..).unwrap_or(&[]);
+    let whole = iq_replay(data, 0);
+    assert_eq!(whole, iq_replay(data, 0), "the same recording, other events");
+    for piece in [1, 3, 64] {
+        assert_eq!(whole, iq_replay(data, piece), "cut another way (pieces of {piece}), other events or another report");
+    }
+
+    let (r, format, hop) = (whole.report, settings.capture.format, settings.hop as u64);
+    let size = format.sample_bytes();
+    assert_eq!((r.samples, r.trailing_bytes as usize), ((recording.len() / size) as u64, recording.len() % size), "{r:?}");
+    let frames = if r.samples >= IQ_BINS as u64 { (r.samples - IQ_BINS as u64) / hop + 1 } else { 0 };
+    assert_eq!((r.frames, r.frames_refused, r.full_scale), (frames, 0, format.full_scale()), "{r:?}");
+    assert!(r.not_numbers <= 2 * r.samples && (format == capture_replay::Format::F32Le || r.not_numbers == 0), "{r:?}");
+    assert!(r.at_full_scale <= r.samples && r.at_full_scale_ppm().is_none_or(|ppm| ppm <= 1_000_000), "{r:?}");
+    assert_eq!(r.at_full_scale_ppm().is_some(), r.samples > 0);
+    let most = (format.full_scale() as i64 + 1) * 1_000;
+    assert!(r.dc_milli().is_none_or(|(i, q)| i.abs() <= most && q.abs() <= most), "{r:?}");
+    // both branches at full scale are 3.0 dB over a tone at full scale; a signed byte's
+    // lowest value is a little more, and the figure is good to three tenths
+    assert!(r.level_dbfs10().is_none_or(|level| level <= 35), "{r:?}");
+    assert_eq!(r.level_dbfs10().is_some(), r.sum_i2 + r.sum_q2 > 0, "{r:?}");
+    assert_eq!(r.firings.iter().map(|n| *n as u64).sum::<u64>() + r.spans as u64 + r.windows as u64 + r.reception_degraded as u64 + r.reception_restored as u64, whole.events as u64, "{r:?}");
+
+    // the two branches the other way round
+    let Ok(mut other) = capture_replay::Replay::<IQ_BINS, IQ_WINDOW_BURSTS>::new(settings) else { unreachable!("a set-up of the check's own was refused") };
+    let (samples, rest) = recording.split_at(recording.len() - recording.len() % size);
+    for sample in samples.chunks_exact(size) {
+        other.push_bytes(&sample[size / 2..], |_| {});
+        other.push_bytes(&sample[..size / 2], |_| {});
+    }
+    other.push_bytes(rest, |_| {});
+    let o = other.finish(|_| {});
+    assert_eq!((o.samples, o.trailing_bytes, o.frames, o.not_numbers, o.at_full_scale), (r.samples, r.trailing_bytes, r.frames, r.not_numbers, r.at_full_scale), "{o:?}");
+    assert_eq!((o.sum_i, o.sum_q, o.sum_i2, o.sum_q2), (r.sum_q, r.sum_i, r.sum_q2, r.sum_i2), "{o:?}");
+    assert_eq!((o.level_dbfs10(), o.i_over_q_db10()), (r.level_dbfs10(), r.i_over_q_db10().map(|d| -d)), "{o:?}");
+
+    // iq-spectrum alone, on the same bytes as 16-bit samples
+    let cfg = iq_spectrum::Config { centre_hz: settings.capture.centre_hz, sample_rate_hz: settings.capture.sample_rate_hz, hop: settings.hop, window: settings.window, start_us: settings.capture.start_us };
+    let Ok(mut spectrum) = iq_spectrum::Spectrum::<IQ_BINS>::new(cfg) else { unreachable!("a set-up of the check's own was refused") };
+    // 100 log10 of 2 (16 x 32768)^2 is 1174.0; the conversion is good to a tenth or two
+    const MOST_DB10: i16 = 1_176;
+    let (mut count, mut last, mut held, mut filled) = (0u64, 0u64, [[0i16; 2]; 64], 0usize);
+    let (rate, start_us) = (cfg.sample_rate_hz as u128, cfg.start_us);
+    let (samples, _) = recording.as_chunks::<4>();
+    let read = |raw: &[u8; 4]| [i16::from_le_bytes([raw[0], raw[1]]), i16::from_le_bytes([raw[2], raw[3]])];
+    // 100 log10 of a number too large for the extractor's conversion
+    let db10_of = |x: u64| {
+        let extra = (64 - x.leading_zeros()).saturating_sub(32);
+        burst_extract::power_to_db10((x >> extra) as u32) as i32 + (extra as i32 * 30_103 + 500) / 1_000
+    };
+    let mut frame = |t_us: u64, levels: &[i16; IQ_BINS]| {
+        let into = (count as u128 * hop as u128 * 1_000_000 / rate) as u64;
+        assert_eq!(t_us, start_us.saturating_add(into), "frame {count}");
+        assert!(t_us >= last, "frame {count} before the one before it");
+        assert!(levels.iter().all(|l| (0..=MOST_DB10).contains(l)), "frame {count}: {levels:?}");
+        // The powers of all bins add up to the frame length times the energy of its
+        // samples, so the strongest holds at most all of that and at least its share.
+        // (Only for a frame with enough in it that rounding inside the transform is
+        // far below a tenth of a decibel; a window takes energy away.)
+        let first = (count * hop) as usize;
+        let energy: u64 = samples[first..first + IQ_BINS].iter().map(&read).map(|[i, q]| (i as i64 * i as i64 + q as i64 * q as i64) as u64).sum();
+        let strongest = levels.iter().copied().max().unwrap_or(0) as i32;
+        if energy >= 1 << 20 {
+            assert!(strongest <= db10_of(energy * IQ_BINS as u64) + 3, "frame {count}: {strongest} from an energy of {energy}");
+            assert!(cfg.window != iq_spectrum::Window::Rectangular || strongest >= db10_of(energy) - 3, "frame {count}: {strongest} from an energy of {energy}");
+        }
+        (count, last) = (count + 1, t_us);
+    };
+    for raw in samples {
+        held[filled] = read(raw);
+        filled += 1;
+        if filled == held.len() {
+            spectrum.push(&held, &mut frame);
+            filled = 0;
+        }
+    }
+    spectrum.push(&held[..filled], &mut frame);
+    let expected = if samples.len() >= IQ_BINS { (samples.len() - IQ_BINS) as u64 / hop + 1 } else { 0 };
+    assert_eq!((spectrum.frames(), count), (expected, expected));
+    let flat = *spectrum.transform(&[[0; 2]; IQ_BINS]);
+    assert!(flat.iter().all(|l| *l == flat[0]), "nothing but zeros: {flat:?}");
+    // a tone that turns by `quarters` quarter turns a sample: on the tuned frequency, a
+    // quarter of the rate above it, at half the rate, and a quarter below
+    let amplitude = 64 + data.get(1).copied().unwrap_or(0) as i16 * 100;
+    for (quarters, bin) in [(0, IQ_BINS / 2), (1, 3 * IQ_BINS / 4), (2, 0), (3, IQ_BINS / 4)] {
+        let mut tone = [[0i16; 2]; IQ_BINS];
+        for (n, sample) in tone.iter_mut().enumerate() {
+            *sample = [[amplitude, 0], [0, amplitude], [-amplitude, 0], [0, -amplitude]][quarters * n % 4];
+        }
+        let levels = *spectrum.transform(&tone);
+        assert!((0..IQ_BINS).all(|i| i == bin || levels[i] < levels[bin]), "{quarters} quarter turns a sample, amplitude {amplitude}: {levels:?}");
+    }
+}
+
+/// Bursts an [`emitter_area()`] run sends at most, and the room for their arrivals.
+pub const AREA_BURSTS: usize = 8;
+pub const AREA_ARRIVALS: usize = AREA_BURSTS * emitter_position::MAX_RECEIVERS;
+/// Millimetres to one count of a coordinate, by two bits of the set-up.
+pub const AREA_UNITS_MM: [i64; 4] = [1, 1_000, 10_000, 100_000];
+/// How much slower than light a signal may be said to travel, by two bits of the set-up.
+pub const AREA_SLOWER_PPM: [u32; 4] = [0, 300, 10_000, emitter_position::MAX_SLOWER_PPM];
+/// How far off a receiver's clock may be, nanoseconds, by two bits of a burst.
+pub const AREA_CLOCK_BOUNDS_NS: [u64; 4] = [0, 10, 1_000, 100_000];
+/// The channels a burst is on, by two bits of a burst.
+pub const AREA_CHANNELS_HZ: [u64; 4] = [2_402_000_000, 2_440_000_000, 868_100_000, 5_800_000_000];
+/// When the first burst can be sent.
+pub const AREA_T0_NS: u64 = 1_000_000_000;
+/// Where everything is moved to, and by how much later, in the run that must give the
+/// same answer from another origin.
+pub const AREA_MOVED_MM: (i64, i64, i64) = (1_234_567, -7_654_321, 4_321);
+pub const AREA_MOVED_NS: u64 = 1_000_000_007;
+
+/// What one [`emitter_area()`] run came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AreaRun {
+    pub stations: u32,
+    pub bursts: u32,
+    pub arrivals: u32,
+    /// What became of the arrivals: groups given, arrivals in them, arrivals in knots
+    /// that left a choice, arrivals alone.
+    pub paired: (u32, u32, u32, u32),
+    /// Bursts, each located from its own arrivals: an area given; none for too few
+    /// receivers, for reaching the edge and for being too wide; and no place that fits.
+    pub within: u32,
+    pub too_few: u32,
+    pub reaches_edge: u32,
+    pub too_wide: u32,
+    pub inconsistent: u32,
+    /// Every group and every answer folded together, places as before any move.
+    pub digest: u64,
+}
+
+/// Run `data` as stations, a searched area and bursts through `emitter-position`: the
+/// arrivals through `pair`, and each burst's own arrivals and each group through
+/// `locate`. With `moved`, every place is [`AREA_MOVED_MM`] away and every time
+/// [`AREA_MOVED_NS`] later; with `turned`, the stations are handed in in the other
+/// order.
+///
+/// The form: byte 0 is the set-up (bits 0–2 the number of stations less one, bits 3–4
+/// one of [`AREA_UNITS_MM`], bits 5–6 one of [`AREA_SLOWER_PPM`], bit 7 the searched
+/// area reaches twice as far north and south as east and west); byte 1 how far it
+/// reaches east and west of the origin, in steps of 128 counts; byte 2 how far above and below zero
+/// an emitter may be, counts; byte 3 the deepest cut (taken modulo 25); byte 4 the
+/// smallest cell, the widest area given and how far apart two receivers may state one
+/// burst's centre. Then six bytes a station: x and y as 16-bit counts, z as an 8-bit
+/// count, and how far the antenna may be from there in quarter counts. Then eight bytes
+/// a burst, at most [`AREA_BURSTS`]: where its emitter is (x, y, z as for a station),
+/// when it was sent (bits 0–5, in steps of 50 µs) with one of [`AREA_CLOCK_BOUNDS_NS`]
+/// for the stations of odd number (bits 6–7), which stations heard it (a bit each), and
+/// a byte of flags: bits 0–1 one of [`AREA_CLOCK_BOUNDS_NS`] for the stations of even
+/// number; bit 2 the signal travels as much
+/// slower than light as is allowed; bit 3 every antenna is as far from its stated place
+/// as it may be; bits 4–5 one of [`AREA_CHANNELS_HZ`]; bit 6 each receiver states the
+/// centre 300 Hz further up than the one before; bit 7 the times are made up, 3 µs
+/// apart from station to station, and come from no place.
+pub fn area_under(data: &[u8], moved: bool, turned: bool) -> AreaRun {
+    use emitter_position::pair::{pair, travel_at_most_ns, Arrival, Group, Rule, Station};
+    use emitter_position::{locate, Limits, Outcome, Scene, Why, LIGHT_M_PER_S, MAX_DEPTH, MAX_RECEIVERS};
+
+    let byte = |at: usize| data.get(at).copied().unwrap_or(0);
+    let word = |at: usize| i16::from_le_bytes([byte(at), byte(at + 1)]) as i64;
+    let setup = byte(0);
+    let n = (setup & 7) as usize + 1;
+    let unit = AREA_UNITS_MM[((setup >> 3) & 3) as usize];
+    let slower_ppm = AREA_SLOWER_PPM[((setup >> 5) & 3) as usize];
+    let (dx, dy, dz, dt) = if moved { (AREA_MOVED_MM.0, AREA_MOVED_MM.1, AREA_MOVED_MM.2, AREA_MOVED_NS) } else { (0, 0, 0, 0) };
+    let half = (byte(1) as i64 + 1) * 128 * unit;
+    let half_north = if setup & 0x80 != 0 { 2 * half } else { half };
+    let high = byte(2) as i64 * unit;
+    let limits = Limits { max_depth: byte(3) % (MAX_DEPTH + 1), min_cell_mm: [0, 1, 1_000, 100_000][(byte(4) & 3) as usize], max_extent_mm: [u64::MAX, 1_000_000, 100_000, 1_000][((byte(4) >> 2) & 3) as usize] };
+    let rule = Rule { slower_ppm, max_offset_hz: [0, 1_000, 50_000, u64::MAX][((byte(4) >> 4) & 3) as usize] };
+    let scene = Scene { x_min_mm: dx - half, x_max_mm: dx + half, y_min_mm: dy - half_north, y_max_mm: dy + half_north, z_min_mm: dz - high, z_max_mm: dz + high, slower_ppm };
+
+    // a station's place in the list handed in
+    let slot = |i: usize| if turned { n - 1 - i } else { i };
+    let mut stations = [Station { x_mm: 0, y_mm: 0, z_mm: 0, position_bound_mm: 0 }; MAX_RECEIVERS];
+    for i in 0..n {
+        let at = 5 + 6 * i;
+        stations[slot(i)] = Station { x_mm: word(at) * unit + dx, y_mm: word(at + 2) * unit + dy, z_mm: byte(at + 4) as i8 as i64 * unit + dz, position_bound_mm: (byte(at + 5) as i64 * unit / 4) as u32 };
+    }
+    let stations = &stations[..n];
+
+    /// A burst as it was sent: where from, whether its arrivals follow from that place
+    /// within every stated bound, and which arrivals are its own.
+    #[derive(Clone, Copy)]
+    struct Sent {
+        x_mm: i64,
+        y_mm: i64,
+        inside: bool,
+        sound: bool,
+        /// The widest two of its receivers state its centre apart, Hz.
+        spread_hz: u64,
+        members: [Option<u16>; MAX_RECEIVERS],
+    }
+    let mut sent = [Sent { x_mm: 0, y_mm: 0, inside: false, sound: false, spread_hz: 0, members: [None; MAX_RECEIVERS] }; AREA_BURSTS];
+    let mut arrivals = [Arrival { station: 0, earliest_ns: 0, latest_ns: 0, centre_hz: 0 }; AREA_ARRIVALS];
+    let (mut bursts, mut count) = (0usize, 0usize);
+    let (records, _) = data.get(5 + 6 * n..).unwrap_or(&[]).as_chunks::<8>();
+    for (burst, raw) in sent.iter_mut().zip(records) {
+        let (x, y, z) = (i16::from_le_bytes([raw[0], raw[1]]) as i64 * unit, i16::from_le_bytes([raw[2], raw[3]]) as i64 * unit, raw[4] as i8 as i64 * unit);
+        let (t0, heard, flags) = (AREA_T0_NS + (raw[5] & 63) as u64 * 50_000, raw[6], raw[7]);
+        let bounds_ns = [AREA_CLOCK_BOUNDS_NS[(flags & 3) as usize], AREA_CLOCK_BOUNDS_NS[(raw[5] >> 6) as usize]];
+        let (slowest, off_its_place, stated_apart, made_up) = (flags & 4 != 0, flags & 8 != 0, flags & 0x40 != 0, flags & 0x80 != 0);
+        *burst = Sent { x_mm: x + dx, y_mm: y + dy, inside: x.abs() <= half && y.abs() <= half_north && z.abs() <= high, sound: !made_up, spread_hz: 0, members: [None; MAX_RECEIVERS] };
+        let bound_ns = |i: usize| bounds_ns[i % 2];
+        let (mut lowest, mut highest) = (u64::MAX, 0u64);
+        for i in (0..n).filter(|i| heard & (1 << i) != 0) {
+            let station = &stations[slot(i)];
+            // where the antenna really is: at its stated place, or as far east of it as it may be
+            let antenna_x = station.x_mm - dx + if off_its_place { station.position_bound_mm as i64 } else { 0 };
+            let square = |p: i64, q: i64| (p.abs_diff(q) as u128).pow(2);
+            let apart2 = square(antenna_x, x) + square(station.y_mm - dy, y) + square(station.z_mm - dz, z);
+            let (least_mm, most_mm) = (apart2.isqrt(), apart2.isqrt() + (apart2.isqrt().pow(2) < apart2) as u128);
+            // the time the signal takes, rounded down and up: millimetres over the speed, in nanoseconds
+            let per = LIGHT_M_PER_S as u128 * (1_000_000 - if slowest { slower_ppm } else { 0 } as u128);
+            let (soonest, latest) = if made_up { (i as u64 * 3_000, i as u64 * 3_000) } else { ((least_mm * 1_000_000_000_000 / per) as u64, (most_mm * 1_000_000_000_000).div_ceil(per) as u64) };
+            let centre_hz = AREA_CHANNELS_HZ[((flags >> 4) & 3) as usize] + if stated_apart { i as u64 * 300 } else { 0 };
+            (lowest, highest) = (lowest.min(centre_hz), highest.max(centre_hz));
+            arrivals[count] = Arrival { station: slot(i) as u8, earliest_ns: t0 + soonest - bound_ns(i) + dt, latest_ns: t0 + latest + bound_ns(i) + dt, centre_hz };
+            burst.members[slot(i)] = Some(count as u16);
+            count += 1;
+        }
+        burst.spread_hz = highest.saturating_sub(lowest);
+        bursts += 1;
+    }
+    let (sent, arrivals) = (&sent[..bursts], &arrivals[..count]);
+
+    let mut run = AreaRun { stations: n as u32, bursts: bursts as u32, arrivals: count as u32, paired: (0, 0, 0, 0), within: 0, too_few: 0, reaches_edge: 0, too_wide: 0, inconsistent: 0, digest: 0xCBF2_9CE4_8422_2325 };
+    let fold = |digest: &mut u64, values: &[u64]| {
+        for v in values {
+            *digest = (*digest ^ v).wrapping_mul(0x0000_0100_0000_01B3);
+        }
+    };
+
+    // ---- which arrivals can be one burst ----
+    let mut groups = [Group { members: [None; MAX_RECEIVERS] }; AREA_ARRIVALS / 2];
+    let mut given = 0usize;
+    let Ok(summary) = pair::<AREA_ARRIVALS>(stations, arrivals, &rule, |g| {
+        assert!(given < groups.len(), "more groups than half the arrivals");
+        groups[given] = g;
+        given += 1;
+    }) else {
+        unreachable!("arrivals of the check's own were refused")
+    };
+    run.paired = (summary.groups, summary.grouped, summary.unclear, summary.alone);
+    assert_eq!((summary.groups as usize, summary.grouped + summary.unclear + summary.alone), (given, count as u32), "{summary:?}");
+    let mut in_a_group = 0u64;
+    for g in &groups[..given] {
+        assert!(g.stations() >= 2, "a group of one: {g:?}");
+        for (s, at) in g.members.iter().enumerate().filter_map(|(s, m)| m.map(|at| (s, at as usize))) {
+            assert!(at < count && arrivals[at].station as usize == s, "{g:?}");
+            assert!(in_a_group & (1 << at) == 0, "arrival {at} in two groups");
+            in_a_group |= 1 << at;
+            // every two of a group can be one burst, by the rule as the crate states it
+            for other in g.members.iter().flatten().map(|o| &arrivals[*o as usize]).filter(|o| o.station as usize != s) {
+                let a = &arrivals[at];
+                let travel_ns = travel_at_most_ns(&stations[s], &stations[other.station as usize], rule.slower_ppm);
+                assert!(a.earliest_ns <= other.latest_ns.saturating_add(travel_ns) && other.earliest_ns <= a.latest_ns.saturating_add(travel_ns), "{a:?} and {other:?} cannot be one burst");
+                assert!(a.centre_hz.abs_diff(other.centre_hz) <= rule.max_offset_hz, "{a:?} and {other:?} are further apart in frequency than allowed");
+            }
+        }
+        // The promise: a burst whose arrivals follow from one place within every stated
+        // bound, and whose centres are stated no further apart than allowed, is never split.
+        for burst in sent.iter().filter(|b| b.sound && b.spread_hz <= rule.max_offset_hz) {
+            let held = (0..n).filter(|s| burst.members[*s].is_some() && burst.members[*s] == g.members[*s]).count();
+            assert!(held == 0 || held == burst.members.iter().flatten().count(), "a burst was split: {burst_members:?} in {g:?}", burst_members = burst.members);
+        }
+        // as the stations were numbered before any turning
+        let mut members = [u64::MAX; MAX_RECEIVERS];
+        for i in 0..n {
+            members[i] = g.members[slot(i)].map_or(u64::MAX, u64::from);
+        }
+        fold(&mut run.digest, &members);
+    }
+    assert_eq!(in_a_group.count_ones(), summary.grouped);
+    // The promise again, for a burst split into single arrivals, which no group shows:
+    // only an arrival that is its burst's one, or whose burst promises nothing, can be alone.
+    let may_be_alone: u32 = sent.iter().map(|b| (b.members.iter().flatten().count() as u32, b.sound && b.spread_hz <= rule.max_offset_hz)).map(|(heard, kept_whole)| if kept_whole && heard > 1 { 0 } else { heard }).sum();
+    assert!(summary.alone <= may_be_alone, "{summary:?}: more arrivals alone than the {may_be_alone} that can be");
+    fold(&mut run.digest, &[summary.groups as u64, summary.grouped as u64, summary.unclear as u64, summary.alone as u64]);
+
+    // ---- where each burst's emitter is, and each group's ----
+    let answer = |members: [Option<u16>; MAX_RECEIVERS], truth: Option<&Sent>, run: &mut AreaRun| {
+        let (receivers, heard) = Group { members }.receivers(stations, arrivals);
+        let receivers = &receivers[..heard];
+        let (Ok(coarse), Ok(fine)) = (locate::<16>(receivers, &scene, &limits), locate::<64>(receivers, &scene, &limits)) else { unreachable!("a scene of the check's own was refused") };
+        for (outcome, room) in [(coarse, 16u32), (fine, 64)] {
+            assert_eq!(matches!(outcome, Outcome::NoBound(Why::TooFewReceivers)), heard < 3, "{outcome:?} from {heard} receivers");
+            match outcome {
+                Outcome::Within(a) => {
+                    assert!(scene.x_min_mm <= a.x_min_mm && a.x_min_mm < a.x_max_mm && a.x_max_mm <= scene.x_max_mm && scene.y_min_mm <= a.y_min_mm && a.y_min_mm < a.y_max_mm && a.y_max_mm <= scene.y_max_mm, "{a:?} in {scene:?}");
+                    // a cell at the first or second cut touches the edge
+                    assert!((2..=limits.max_depth).contains(&a.depth) && (1..=room).contains(&a.cells), "{a:?}");
+                    assert!(a.x_extent_mm() <= limits.max_extent_mm && a.y_extent_mm() <= limits.max_extent_mm, "{a:?} is wider than {limits:?}");
+                    // no cell of it is at the edge: it keeps clear by a cell's side, rounded down
+                    let (clear_x, clear_y) = (((2 * half) >> a.depth), ((2 * half_north) >> a.depth));
+                    assert!(scene.x_min_mm + clear_x <= a.x_min_mm && a.x_max_mm <= scene.x_max_mm - clear_x && scene.y_min_mm + clear_y <= a.y_min_mm && a.y_max_mm <= scene.y_max_mm - clear_y, "{a:?} reaches the edge of {scene:?}");
+                    // The promise: if every stated bound holds and the emitter is in the
+                    // searched area and height range, it is in the area given.
+                    assert!(truth.is_none_or(|t| !(t.sound && t.inside) || a.contains(t.x_mm, t.y_mm)), "{a:?} does not hold the emitter");
+                }
+                Outcome::NoBound(Why::TooWide { x_extent_mm, y_extent_mm }) => assert!(x_extent_mm.max(y_extent_mm) > limits.max_extent_mm, "{outcome:?} under {limits:?}"),
+                Outcome::NoBound(_) => {}
+                Outcome::Inconsistent => assert!(truth.is_none_or(|t| !(t.sound && t.inside)), "times that follow from a place in the area were called inconsistent"),
+            }
+        }
+        // more room gives a tighter area or finds that no place fits, never another promise
+        match (coarse, fine) {
+            (Outcome::Within(wide), Outcome::Within(tight)) => assert!(wide.x_min_mm <= tight.x_min_mm && tight.x_max_mm <= wide.x_max_mm && wide.y_min_mm <= tight.y_min_mm && tight.y_max_mm <= wide.y_max_mm && wide.depth <= tight.depth, "{wide:?} then {tight:?}"),
+            (Outcome::Within(_), other) => assert_eq!(other, Outcome::Inconsistent, "an area with room for 16 cells, and with room for 64"),
+            (Outcome::Inconsistent, other) => assert_eq!(other, Outcome::Inconsistent, "no place with room for 16 cells, and with room for 64"),
+            _ => {}
+        }
+        if truth.is_some() {
+            match coarse {
+                Outcome::Within(_) => run.within += 1,
+                Outcome::NoBound(Why::TooFewReceivers) => run.too_few += 1,
+                Outcome::NoBound(Why::ReachesEdge) => run.reaches_edge += 1,
+                Outcome::NoBound(Why::TooWide { .. }) => run.too_wide += 1,
+                Outcome::Inconsistent => run.inconsistent += 1,
+            }
+        }
+        for outcome in [coarse, fine] {
+            match outcome {
+                Outcome::Within(a) => fold(&mut run.digest, &[1, (a.x_min_mm - dx) as u64, (a.x_max_mm - dx) as u64, (a.y_min_mm - dy) as u64, (a.y_max_mm - dy) as u64, a.depth as u64, a.cells as u64]),
+                Outcome::NoBound(Why::TooFewReceivers) => fold(&mut run.digest, &[2]),
+                Outcome::NoBound(Why::ReachesEdge) => fold(&mut run.digest, &[3]),
+                Outcome::NoBound(Why::TooWide { x_extent_mm, y_extent_mm }) => fold(&mut run.digest, &[4, x_extent_mm, y_extent_mm]),
+                Outcome::Inconsistent => fold(&mut run.digest, &[5]),
+            }
+        }
+    };
+    for burst in sent {
+        answer(burst.members, Some(burst), &mut run);
+    }
+    for g in &groups[..given] {
+        answer(g.members, None, &mut run);
+    }
+    run
+}
+
+/// Fuzz target `emitter_area`: stations, a searched area and bursts through
+/// `emitter-position`, which says which arrivals can be one burst and in what area the
+/// emitter of a burst lies.
+///
+/// The arrivals are worked out here from a place the check knows, with whole numbers:
+/// the distance rounded down and up, the time light or the slowest signal allowed takes
+/// for it, and the receiver's clock bound either side. So the conditions the crate's
+/// promises rest on hold by construction, and the promises can be held to:
+///
+/// - Nothing stops it, whatever the places, bounds and times.
+/// - `pair`: the books add up; a group has at least two arrivals, one a station, each
+///   in no other group, and every two of them can be one burst by the rule as stated;
+///   and **a burst whose centres are stated no further apart than allowed is never
+///   split**: no group holds some of its arrivals and not all, and none of them is left
+///   alone while another was handed in.
+/// - `locate`: fewer than three receivers give no area and say so, and only they; an
+///   area given lies in the searched area and clear of its edge, is no wider than the
+///   limit, was cut at least twice and no deeper than allowed, and has no more cells than there was room for;
+///   "too wide" is wider than the limit; **if the emitter is in the searched area and
+///   height range, the answer is never "inconsistent", and an area given holds it**;
+///   and with room for 64 cells in place of 16 the area is inside the first, or no
+///   place fits, never anything else.
+/// - The same stations handed in in the other order, and everything moved to another
+///   origin and a later time, give the same groups and the same areas.
+pub fn emitter_area(data: &[u8]) {
+    let run = area_under(data, false, false);
+    assert_eq!(run, area_under(data, false, false), "the same scene, another answer");
+    assert_eq!(run, area_under(data, true, false), "moved to another origin and a later time, another answer");
+    assert_eq!(run, area_under(data, false, true), "the stations in the other order, another answer");
+}
+
+/// Steps an [`update_store()`] run takes at most.
+pub const UPDATE_STEPS: usize = 300;
+/// The version counter a unit leaves the factory with in an [`update_store()`] run.
+pub const UPDATE_FIRST_VERSION: u32 = 100;
+/// The number of the last write its store then holds, by one bit of the set-up: an
+/// ordinary one, or one three writes before the store is spent.
+pub const UPDATE_FIRST_WRITES: [u32; 2] = [2, u32::MAX - 4];
+
+/// What one [`update_store()`] run came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UpdateRun {
+    pub steps: u32,
+    /// Starts: of an image not on trial, of an image on trial, of the recovery image.
+    pub kept_starts: u32,
+    pub trial_starts: u32,
+    pub recovery_starts: u32,
+    /// Images staged, kept after their trial, and given up by their own report.
+    pub staged: u32,
+    pub kept: u32,
+    pub given_up: u32,
+    /// Offers refused.
+    pub refused: u32,
+    /// Writes to the store that were whole, that were cut short, and that it refused
+    /// for being spent.
+    pub writes: u32,
+    pub cut: u32,
+    pub spent: u32,
+    /// The floor at the end, if the store can be read.
+    pub floor: Option<u32>,
+    /// Every decision, state and status folded together.
+    pub digest: u64,
+}
+
+/// How a write to the store ended.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wrote {
+    Whole,
+    /// Cut short, and whether the store holds the new state all the same.
+    Cut { holds_new: bool },
+    /// The store took no write: it is spent, or holds a contradiction.
+    Not,
+}
+
+/// One sensor unit as an [`update_store()`] run follows it.
+struct Unit {
+    copies: [[u8; sensor_update::store::COPY_LEN]; 2],
+    /// What the verifier finds in each slot.
+    slots: [sensor_update::Found; 2],
+    /// Nothing was written to the slot since it left the factory, or what it holds was
+    /// kept after a trial.
+    proven: [bool; 2],
+    running: sensor_update::Start,
+    /// The store was given as found, not written by this code alone.
+    as_found: bool,
+    /// The highest floor any read of the store has shown, and the highest version
+    /// counter of an image that was kept.
+    highest_floor: u32,
+    kept_version: u32,
+    /// Starts the image on trial has had, of how many it was given.
+    trial_starts: u32,
+    trial_allowed: u32,
+    /// The next write is cut after this many bytes.
+    cut_at: Option<usize>,
+    run: UpdateRun,
+}
+
+impl Unit {
+    fn fold(&mut self, values: &[u64]) {
+        for v in values {
+            self.run.digest = (self.run.digest ^ v).wrapping_mul(0x0000_0100_0000_01B3);
+        }
+    }
+
+    fn fold_state(&mut self, s: &sensor_update::Stored) {
+        self.fold(&[s.active as u64, s.floor as u64, s.unproven as u64, s.trial.map_or(u64::MAX, |t| (t.slot as u64) << 40 | (t.starts_left as u64) << 32 | t.offered as u64)]);
+    }
+
+    /// What the store holds. A copy is whole only as the one form its state has; the
+    /// floor only rises; and this code's own writes leave no contradiction and never
+    /// nothing.
+    fn read(&mut self) -> sensor_update::store::Read {
+        use sensor_update::store::{decode, encode, load, Read, COPY_LEN};
+        for copy in &self.copies {
+            if let Some((number, stored)) = decode(copy) {
+                assert!(number != 0 && number != u32::MAX && stored.readable(), "a whole copy with the number {number} and {stored:?}");
+                // a kept slot that is there, and a trial only in the other one
+                assert!(stored.active < 2 && stored.trial.is_none_or(|t| t.slot == 1 - stored.active && stored.unproven), "a whole copy with {stored:?}");
+                assert_eq!(encode(number, &stored), Some(*copy), "a whole copy that is not the one form of its state");
+            }
+            assert_eq!(decode(&copy[..COPY_LEN - 1]), None, "a copy a byte short was read");
+        }
+        let held = load([&self.copies[0], &self.copies[1]]);
+        // Two whole copies are taken only as this code would have left them: numbers
+        // that are neighbours, and the newer floor not the lower. One whole copy is
+        // taken; none is nothing.
+        match (decode(&self.copies[0]), decode(&self.copies[1])) {
+            (Some(first), Some(second)) => {
+                let (newer, older) = if first.0 > second.0 { (first, second) } else { (second, first) };
+                assert_eq!(matches!(held, Read::Loaded(_)), newer.0 - older.0 == 1 && newer.1.floor >= older.1.floor, "{first:?} and {second:?} read as {held:?}");
+                assert!(matches!(held, Read::Loaded(l) if (l.seq, l.stored) == newer) || held == Read::Contradiction, "{held:?}");
+            }
+            (None, None) => assert_eq!(held, Read::Nothing),
+            _ => assert!(matches!(held, Read::Loaded(l) if !l.settled), "{held:?}"),
+        }
+        match held {
+            Read::Loaded(l) => {
+                assert_eq!(decode(&self.copies[l.copy as usize]), Some((l.seq, l.stored)), "{l:?}");
+                assert_eq!(l.settled, decode(&self.copies[1 - l.copy as usize]).is_some_and(|(_, other)| other == l.stored), "{l:?}");
+                assert!(l.stored.floor >= self.highest_floor, "the floor fell from {}: {l:?}", self.highest_floor);
+                self.highest_floor = l.stored.floor;
+            }
+            Read::Contradiction | Read::Nothing => assert!(self.as_found, "this code's own writes left {held:?}"),
+        }
+        held
+    }
+
+    /// Store `state` after what the store holds: whole, or cut short if a cut is due.
+    fn write(&mut self, state: &sensor_update::Stored) -> Wrote {
+        use sensor_update::store::{decode, next, Read, Refusal, COPY_LEN};
+        let before = self.read();
+        // what the store takes no write of: a state it could not read back, and a floor
+        // below the one it holds
+        assert_eq!(next(&before, &sensor_update::Stored { active: 2, ..*state }), Err(Refusal::NotReadable));
+        if let Read::Loaded(held) = before {
+            if let Some(lower) = held.stored.floor.checked_sub(1) {
+                assert_eq!(next(&before, &sensor_update::Stored { floor: lower, ..held.stored }), Err(Refusal::FloorWouldFall), "{held:?}");
+            }
+        }
+        let named = match next(&before, state) {
+            Ok(named) => named,
+            Err(Refusal::Spent) => {
+                self.run.spent += 1;
+                return Wrote::Not;
+            }
+            Err(Refusal::Contradiction) => {
+                assert_eq!(before, Read::Contradiction);
+                return Wrote::Not;
+            }
+            Err(refusal) => panic!("a state the rules gave was refused: {refusal:?} for {state:?} after {before:?}"),
+        };
+        // to the copy that does not hold the newest state, with the next number; to the
+        // first copy of a store that holds nothing
+        assert!(named.copy < 2 && !matches!(before, Read::Loaded(l) if l.copy == named.copy) && (before != Read::Nothing || named.copy == 0), "{named:?} after {before:?}");
+        let number = match before {
+            Read::Loaded(l) => l.seq + 1,
+            _ => 1,
+        };
+        assert_eq!(decode(&named.bytes), Some((number, *state)), "{named:?}");
+        // What is promised of a cut write is promised over a whole copy or an erased one.
+        // A copy that is neither (cut before, or found so) is erased first, as a store
+        // that has to be erased before it is written would be; it was not whole, so
+        // nothing is lost with it.
+        let at = named.copy as usize;
+        if decode(&self.copies[at]).is_none() && self.copies[at] != [0; COPY_LEN] {
+            self.copies[at] = [0xFF; COPY_LEN];
+            assert_eq!(self.read(), before, "erasing a copy that was not whole changed what the store holds");
+        }
+        let upto = self.cut_at.take().unwrap_or(COPY_LEN);
+        self.copies[at][..upto].copy_from_slice(&named.bytes[..upto]);
+        let after = self.read();
+        let holds = |r: &Read, s: &sensor_update::Stored| matches!(r, Read::Loaded(l) if l.stored == *s);
+        if upto == COPY_LEN {
+            self.run.writes += 1;
+            assert!(matches!(after, Read::Loaded(l) if l.stored == *state && l.copy == named.copy && l.seq == number), "a whole write is not what the store holds: {after:?}");
+            return Wrote::Whole;
+        }
+        self.run.cut += 1;
+        // The promise: after a write cut at any byte the store holds the state before the
+        // write, from the copy it was in, or the state being written.
+        let as_before = match (&before, &after) {
+            (Read::Loaded(b), Read::Loaded(a)) => (a.stored, a.seq, a.copy) == (b.stored, b.seq, b.copy),
+            (b, a) => b == a,
+        };
+        let as_written = matches!(after, Read::Loaded(l) if l.stored == *state && l.copy == named.copy && l.seq == number);
+        assert!(as_before || as_written, "a write cut after {upto} bytes left {after:?}: neither {before:?} nor {state:?}");
+        Wrote::Cut { holds_new: holds(&after, state) }
+    }
+
+    /// The unit starts: the store is read, the decision made and stored, the image run.
+    /// A write cut short is power lost, and the unit starts again.
+    fn start(&mut self) {
+        use sensor_ingest::UpdateState;
+        use sensor_update::store::Read;
+        use sensor_update::{at_start, Found, Start};
+        // a cut is used up by the write it cuts, so the second pass is whole
+        for _ in 0..3 {
+            let Read::Loaded(loaded) = self.read() else {
+                // nothing that can be read: the recovery image
+                self.running = Start::Recovery;
+                self.run.recovery_starts += 1;
+                self.fold(&[10]);
+                return;
+            };
+            let (stored, slots) = (loaded.stored, self.slots);
+            let decision = at_start(stored, slots);
+            assert!(decision.stored.readable() && decision.stored.floor == stored.floor, "{decision:?} from {stored:?}");
+            let runnable = |slot: u8| matches!(slots[slot as usize], Found::Verified { version_counter } if version_counter >= stored.floor);
+            match decision.start {
+                Start::Slot { slot, version_counter, on_trial } => {
+                    // Nothing starts that the verifier refused, nothing below the floor,
+                    // and nothing older than an image that was kept.
+                    assert_eq!(slots.get(slot as usize), Some(&Found::Verified { version_counter }), "{decision:?} with {slots:?}");
+                    assert!(version_counter >= stored.floor && version_counter >= self.kept_version, "{decision:?} under the floor {} or the kept version {}", stored.floor, self.kept_version);
+                    if on_trial {
+                        let Some(trial) = stored.trial else { panic!("{decision:?} on trial, and none was stored") };
+                        assert!(trial.slot == slot && slot != stored.active && trial.starts_left > 0, "{decision:?} from {stored:?}");
+                        assert_eq!(decision.stored, sensor_update::Stored { trial: Some(sensor_update::Trial { starts_left: trial.starts_left - 1, ..trial }), ..stored });
+                        assert_eq!(decision.report.map(|r| (r.state, r.slot, r.version_counter)), Some((UpdateState::Trial, slot, version_counter)));
+                    } else {
+                        // a trial is over once another image starts; the image started is the kept one
+                        assert!(decision.stored.trial.is_none() && decision.stored.active == slot, "{decision:?}");
+                        // and is not the one whose trial ends at this start
+                        assert!(stored.trial.is_none_or(|t| t.slot != slot), "the image whose trial just ended was started: {decision:?} from {stored:?}");
+                        assert!(slot == stored.active || !runnable(stored.active), "the kept image could run and was passed over: {decision:?}");
+                    }
+                }
+                Start::Recovery => {
+                    // only when the kept image cannot run, and the other cannot or was offered and never kept
+                    let other = 1 - stored.active;
+                    assert!(!runnable(stored.active) && (!runnable(other) || !self.proven[other as usize]), "recovery with an image that could run: {stored:?} {slots:?}");
+                    assert!(decision.stored.trial.is_none(), "{decision:?}");
+                }
+            }
+            // what the store says of the other slot is what this unit knows of it, and no start changes it
+            assert_eq!((stored.unproven, decision.stored.unproven), (!self.proven[1 - stored.active as usize], !self.proven[1 - decision.stored.active as usize]), "{decision:?} from {stored:?}");
+            // A trial that ends without a start says why: its image is refused, is below
+            // the floor, or has had its starts. With no trial there is nothing to say.
+            if !matches!(decision.start, Start::Slot { on_trial: true, .. }) {
+                let why = stored.trial.map(|t| match slots[t.slot as usize] {
+                    Found::Refused => (UpdateState::RefusedSignature, t.slot, t.offered),
+                    Found::Verified { version_counter } if version_counter < stored.floor => (UpdateState::RefusedVersion, t.slot, version_counter),
+                    Found::Verified { version_counter } => {
+                        assert_eq!(t.starts_left, 0, "a trial with starts left and an image that can run did not start: {decision:?}");
+                        (UpdateState::ReturnedToPrevious, t.slot, version_counter)
+                    }
+                });
+                assert_eq!(decision.report.map(|r| (r.state, r.slot, r.version_counter)), why, "{decision:?} from {stored:?} with {slots:?}");
+            }
+            // "To be stored before the image is started."
+            let wrote = if decision.stored == stored { Wrote::Whole } else { self.write(&decision.stored) };
+            self.running = match (wrote, decision.start) {
+                (Wrote::Cut { .. }, _) => continue,
+                // a store that takes no write cannot count a trial's starts down: no trial runs from it
+                (Wrote::Not, Start::Slot { on_trial: true, .. }) => Start::Recovery,
+                (_, start) => start,
+            };
+            match self.running {
+                Start::Slot { on_trial: true, .. } => {
+                    self.run.trial_starts += 1;
+                    self.trial_starts += 1;
+                    // An image on trial starts no more often than it was given starts.
+                    assert!(self.trial_starts <= self.trial_allowed, "an image on trial was started {} times of {}", self.trial_starts, self.trial_allowed);
+                }
+                Start::Slot { slot, .. } => {
+                    self.run.kept_starts += 1;
+                    // An image is started off trial only if it left the factory in its
+                    // slot or was kept: never one that was offered and not kept.
+                    assert!(self.proven[slot as usize], "an image that was never kept was started off trial, from {stored:?}");
+                }
+                Start::Recovery => self.run.recovery_starts += 1,
+            }
+            let started = match self.running {
+                Start::Slot { slot, version_counter, on_trial } => (slot as u64) << 40 | (on_trial as u64) << 32 | version_counter as u64,
+                Start::Recovery => u64::MAX,
+            };
+            self.fold(&[0, started, decision.report.map_or(u64::MAX, |r| (r.state as u64) << 40 | (r.slot as u64) << 32 | r.version_counter as u64)]);
+            self.fold_state(&decision.stored);
+            return;
+        }
+        unreachable!("three starts in a row were cut short by one cut");
+    }
+}
+
+fn unit_as_found(setup: u8) -> bool {
+    setup & 1 != 0
+}
+
+/// Run `data` as the life of one sensor unit through `sensor-update`: the rules for
+/// which image starts, and the store of two copies their state is kept in.
+///
+/// The form: byte 0 is the set-up. Bit 0 clear, the unit is as it left the factory:
+/// slot 0 holds an image with the version counter [`UPDATE_FIRST_VERSION`], slot 1
+/// nothing, and the store holds that state in both copies (bit 1 chooses one of
+/// [`UPDATE_FIRST_WRITES`]). Bit 0 set, the store holds the 48 bytes that follow,
+/// whatever they are, and both slots hold an image of the factory's version. The unit
+/// starts. Then two bytes a step, at most [`UPDATE_STEPS`]: what happens (the first
+/// byte modulo 8) and with what.
+///
+/// 0. The unit starts again.
+/// 1. An image is offered and, if the offer is taken, the store is told that the slot
+///    named holds nothing proven, the image is written there, and it is staged. The second byte gives the version counter it is offered with (bits 0–3:
+///    the factory's less 3 to plus 12), how many starts it gets (bits 4–5), whether
+///    what was written is something the verifier refuses (bit 6), and whether the
+///    image's own counter is one below the one it was offered with (bit 7).
+/// 2. The running image reports its handshake (bit 0) and its self-test (bit 1).
+/// 3. The running image fails its self-test and gives its trial up; the unit then
+///    starts again.
+/// 4. The next write to the store is cut short after as many bytes as the second byte
+///    says, modulo 25 (24 is a whole write): power is lost there, and the unit starts
+///    again.
+/// 5. The image in the slot the second byte names is damaged.
+/// 6. The state the store holds is written once more, to settle it. A store that holds
+///    nothing is written for the first time, with the state a unit leaves the factory
+///    with, and the unit starts.
+/// 7. Nothing.
+///
+/// The unit here is a careful one: it reads the store back after every write, erases a
+/// copy that is neither whole nor erased before it writes there, starts its recovery
+/// image from a store it cannot read, and starts no trial from a store that takes no
+/// write, since the count of its starts could not be kept.
+pub fn update_under(data: &[u8]) -> UpdateRun {
+    use sensor_ingest::UpdateState;
+    use sensor_update::store::{encode, Read, COPY_LEN};
+    use sensor_update::{abandon, confirm, offer, receive, stage, Found, OfferRefusal, Start, Stored};
+
+    let setup = data.first().copied().unwrap_or(0);
+    let mut unit = Unit {
+        copies: [[0; COPY_LEN]; 2],
+        slots: [Found::Verified { version_counter: UPDATE_FIRST_VERSION }, Found::Refused],
+        proven: [true, true],
+        running: Start::Recovery,
+        as_found: unit_as_found(setup),
+        highest_floor: 0,
+        kept_version: 0,
+        trial_starts: 0,
+        trial_allowed: 0,
+        cut_at: None,
+        run: UpdateRun { steps: 0, kept_starts: 0, trial_starts: 0, recovery_starts: 0, staged: 0, kept: 0, given_up: 0, refused: 0, writes: 0, cut: 0, spent: 0, floor: None, digest: 0xCBF2_9CE4_8422_2325 },
+    };
+    let mut steps = data.get(1..).unwrap_or(&[]);
+    if unit.as_found {
+        for (at, byte) in steps.iter().take(2 * COPY_LEN).enumerate() {
+            unit.copies[at / COPY_LEN][at % COPY_LEN] = *byte;
+        }
+        steps = steps.get(2 * COPY_LEN..).unwrap_or(&[]);
+        unit.slots[1] = unit.slots[0];
+        if let Read::Loaded(found) = unit.read() {
+            unit.trial_allowed = found.stored.trial.map_or(0, |t| t.starts_left as u32);
+            // a store found with the mark says the other slot's image is not a proven one
+            unit.proven[1 - found.stored.active as usize] = !found.stored.unproven;
+        }
+    } else {
+        unit.kept_version = UPDATE_FIRST_VERSION;
+        let first = Stored::first(UPDATE_FIRST_VERSION);
+        let last = UPDATE_FIRST_WRITES[((setup >> 1) & 1) as usize];
+        let (Some(older), Some(newer)) = (encode(last - 1, &first), encode(last, &first)) else { unreachable!("the factory's state cannot be stored") };
+        unit.copies = [older, newer];
+    }
+    unit.start();
+
+    let (pairs, _) = steps.as_chunks::<2>();
+    for &[what, with] in pairs.iter().take(UPDATE_STEPS) {
+        unit.run.steps += 1;
+        // the state the running image sees, where one is needed
+        let read = match what % 8 {
+            1 | 2 | 3 | 6 => Some(unit.read()),
+            _ => None,
+        };
+        let held = match read {
+            Some(Read::Loaded(loaded)) => Some(loaded.stored),
+            _ => None,
+        };
+        match (what % 8, held) {
+            (0, _) => unit.start(),
+            (1, Some(stored)) => {
+                let offered = UPDATE_FIRST_VERSION - 3 + (with & 15) as u32;
+                let starts = (with >> 4) & 3;
+                match offer(&stored, offered) {
+                    Ok(slot) => {
+                        // never the kept slot, never while a trial runs, never below the floor
+                        assert!(slot == 1 - stored.active && stored.trial.is_none() && offered >= stored.floor, "an offer of {offered} taken into slot {slot}: {stored:?}");
+                        // Before the first byte of the image is written, the store is told
+                        // that the slot holds nothing proven. Power lost in that write, or a
+                        // store that takes none, and no image is written.
+                        assert_eq!(receive(stored, offered), Ok((Stored { unproven: true, ..stored }, slot)));
+                        let before_the_mark = stored;
+                        let stored = Stored { unproven: true, ..stored };
+                        match if held == Some(stored) { Wrote::Whole } else { unit.write(&stored) } {
+                            Wrote::Whole => {}
+                            Wrote::Cut { holds_new } => {
+                                unit.proven[slot as usize] &= !holds_new;
+                                unit.start();
+                                continue;
+                            }
+                            Wrote::Not => continue,
+                        }
+                        unit.slots[slot as usize] = if with & 0x40 != 0 { Found::Refused } else { Found::Verified { version_counter: offered - (with >> 7) as u32 } };
+                        unit.proven[slot as usize] = false;
+                        let Some((staged, status)) = stage(stored, offered, starts) else {
+                            assert_eq!(starts, 0, "an offer that was taken could not be staged");
+                            continue;
+                        };
+                        assert!(starts > 0, "a trial with no start was staged");
+                        assert_eq!(staged, Stored { trial: Some(sensor_update::Trial { slot, starts_left: starts, offered }), unproven: true, ..stored });
+                        assert_eq!((status.state, status.slot, status.version_counter), (UpdateState::Verifying, slot, offered));
+                        // staging marks the slot by itself, for a caller that left the mark out;
+                        // and a trial of an image that counts as proven is no state of this code's
+                        assert_eq!(stage(before_the_mark, offered, starts), Some((staged, status)), "staged from before the mark");
+                        assert_eq!(offer(&Stored { unproven: false, ..staged }, offered), Err(OfferRefusal::Unreadable), "a trial of a proven image was read");
+                        let wrote = unit.write(&staged);
+                        if matches!(wrote, Wrote::Whole | Wrote::Cut { holds_new: true }) {
+                            unit.run.staged += 1;
+                            (unit.trial_starts, unit.trial_allowed) = (0, starts as u32);
+                            unit.fold(&[1, slot as u64, offered as u64, starts as u64]);
+                        }
+                        if matches!(wrote, Wrote::Cut { .. }) {
+                            unit.start();
+                        }
+                    }
+                    Err(refusal) => {
+                        unit.run.refused += 1;
+                        assert_eq!(stage(stored, offered, starts), None, "an offer that was refused was staged");
+                        assert_eq!(receive(stored, offered), Err(refusal), "an offer that was refused was received");
+                        match refusal {
+                            OfferRefusal::OnTrial => assert!(stored.trial.is_some()),
+                            OfferRefusal::BelowFloor { offered: o, floor } => assert!(stored.trial.is_none() && (o, floor) == (offered, stored.floor) && offered < floor, "{refusal:?} for {stored:?}"),
+                            OfferRefusal::Unreadable => panic!("a state read from the store is not readable: {stored:?}"),
+                        }
+                        unit.fold(&[2, offered as u64]);
+                    }
+                }
+            }
+            (2 | 3, Some(stored)) => {
+                let (keeping, handshake, self_test) = (what % 8 == 2, with & 1 != 0, with & 2 != 0);
+                let running = unit.running;
+                // a report from the slot that is not the one on trial changes nothing
+                if let Some(trial) = stored.trial {
+                    let not_it = Start::Slot { slot: 1 - trial.slot, version_counter: trial.offered, on_trial: true };
+                    assert_eq!((confirm(stored, not_it, true, true), abandon(stored, not_it)), ((stored, None), (stored, None)), "{stored:?}");
+                }
+                let (after, status) = if keeping { confirm(stored, running, handshake, self_test) } else { abandon(stored, running) };
+                let on_trial = matches!((running, stored.trial), (Start::Slot { slot, on_trial: true, .. }, Some(t)) if t.slot == slot);
+                let Some(status) = status else {
+                    assert_eq!(after, stored, "nothing was reported and the state changed");
+                    assert!(!on_trial || (keeping && !(handshake && self_test)), "an image on trial did all it was asked and nothing happened");
+                    continue;
+                };
+                let Start::Slot { slot, version_counter, on_trial: true } = running else { panic!("{status:?} for an image that is not on trial: {running:?}") };
+                assert!(on_trial && (status.slot, status.version_counter) == (slot, version_counter), "{status:?} for {running:?}");
+                if keeping {
+                    // kept only after both; its slot is the kept one and the floor rises to its counter
+                    assert!(handshake && self_test && status.state == UpdateState::Kept, "{status:?}");
+                    // the other slot now holds the image kept before this one: proven
+                    assert_eq!(after, Stored { active: slot, floor: stored.floor.max(version_counter), trial: None, unproven: false });
+                } else {
+                    assert_eq!((status.state, after), (UpdateState::ReturnedToPrevious, Stored { trial: None, ..stored }));
+                }
+                let wrote = unit.write(&after);
+                if matches!(wrote, Wrote::Whole | Wrote::Cut { holds_new: true }) {
+                    if keeping {
+                        unit.run.kept += 1;
+                        unit.proven[slot as usize] = true;
+                        unit.kept_version = unit.kept_version.max(version_counter);
+                        unit.running = Start::Slot { slot, version_counter, on_trial: false };
+                    } else {
+                        unit.run.given_up += 1;
+                    }
+                    unit.fold(&[3, status.state as u64, slot as u64, version_counter as u64]);
+                    unit.fold_state(&after);
+                }
+                // power lost in the write, or an image that gave its trial up: the unit starts again
+                if matches!(wrote, Wrote::Cut { .. }) || (!keeping && wrote == Wrote::Whole) {
+                    unit.start();
+                }
+            }
+            (4, _) => unit.cut_at = Some(with as usize % (COPY_LEN + 1)),
+            (5, _) => unit.slots[(with & 1) as usize] = Found::Refused,
+            (6, Some(stored)) => {
+                if matches!(unit.write(&stored), Wrote::Cut { .. }) {
+                    unit.start();
+                }
+            }
+            // a store with nothing in it is written for the first time, as at the factory
+            (6, None) if read == Some(Read::Nothing) => {
+                let wrote = unit.write(&Stored::first(UPDATE_FIRST_VERSION));
+                if wrote != Wrote::Not {
+                    unit.start();
+                }
+            }
+            _ => {}
+        }
+    }
+    unit.run.floor = match unit.read() {
+        Read::Loaded(l) => Some(l.stored.floor),
+        _ => None,
+    };
+    let floor = unit.run.floor.map_or(u64::MAX, u64::from);
+    unit.fold(&[floor]);
+    unit.run
+}
+
+/// Fuzz target `update_store`: the life of one sensor unit through `sensor-update`,
+/// with images offered, staged, kept, given up and damaged, the unit started again and
+/// again, and writes to its store cut short at any byte.
+///
+/// What must hold, whatever the steps:
+///
+/// - Nothing stops it.
+/// - **Nothing starts that the verifier refused, nothing below the floor, and nothing
+///   older than an image that was kept.** The floor the store shows never falls.
+/// - An image on trial starts no more often than it was given starts, and only from a
+///   store that took the count; it is kept only after its handshake and its self-test,
+///   and the floor then rises to its counter. An offer is never taken into the kept
+///   slot, while a trial runs, or below the floor.
+/// - The recovery image starts only when the kept image cannot run and the other
+///   cannot either, or was offered and never kept; and what the store says of the
+///   other slot is what the unit knows of it.
+/// - The store: a copy is whole only as the one form its state has; a whole write is
+///   what the store then holds, in the copy that did not hold the newest state, under
+///   the next number; it takes no state it could not read back and none with a lower
+///   floor; two whole copies are taken only when their numbers are neighbours and the
+///   newer floor is not the lower; **after a write cut at any byte it holds the state before the
+///   write or the state being written**; erasing a copy that is not whole changes
+///   nothing; and this code's own writes never leave a contradiction or nothing to
+///   read.
+/// - A trial that ends without a start says why: its image is refused, is below the
+///   floor, or has had its starts.
+/// - **An image is started off trial only if it left the factory in its slot or was
+///   kept.** When the kept image cannot run, the other slot's is started only if it is
+///   such a one; an image that was offered and never kept is not, whatever became of
+///   its trial and wherever power was lost.
+/// - The same steps give the same life twice.
+pub fn update_store(data: &[u8]) {
+    assert_eq!(update_under(data), update_under(data), "the same steps, another life");
+}
+
+/// Steps to the degree in a [`track_pair()`] run: a place is a whole number of
+/// thousandths of a degree each way, which both units used here write exactly.
+pub const TRACK_STEPS_PER_DEGREE: i64 = 1_000;
+/// The error allowed for each place in a [`track_pair()`] run, metres, by two bits of
+/// the set-up.
+pub const TRACK_ERRORS_M: [u32; 4] = [0, 10, 100, 1_852];
+/// The speed that is not passed, tenths of a knot, by two bits of the set-up: a ship's
+/// 50 knots, 100 knots, an airliner's 600 and 3 000.
+pub const TRACK_MAX_KNOTS10: [u32; 4] = [500, 1_000, 6_000, 30_000];
+
+/// What one [`track_pair()`] run came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrackRun {
+    /// The two places, thousandths of a degree north and east.
+    pub from: (i32, i32),
+    pub to: (i32, i32),
+    /// The distance they are at least apart, metres; `None` off the globe.
+    pub metres: Option<u64>,
+    pub verdict: track_check::Verdict,
+}
+
+/// π in thousand-millionths, rounded down; one more is above it.
+const TRACK_PI_E9: u128 = 3_141_592_653;
+const TRACK_E9: u128 = 1_000_000_000;
+
+/// Run `data` as two position reports of one sender through `track-check`.
+///
+/// The form: byte 0 is the set-up. Bit 0, the second place is given as a step or two
+/// from the first, not as a place of its own; bits 1–2, one of [`TRACK_ERRORS_M`];
+/// bits 3–4, one of [`TRACK_MAX_KNOTS10`]; bit 5, the time is in seconds, not
+/// milliseconds. Bytes 1–4, the first place: north and east, 16 bits each, in steps of
+/// 3 and of 6 thousandths of a degree from 98.304° south and 196.608° west, so that
+/// some places are off the globe. Bytes 5–8, the second place the same way, or two
+/// signed bytes of thousandths of a degree from the first. Bytes 9–12, the longest the
+/// time between the two reports can have been. What is not there is zero.
+pub fn track_under(data: &[u8]) -> TrackRun {
+    use track_check::{metres_at_least, verdict, Limits, Place, Verdict, RADIUS_LOW_M};
+    let byte = |at: usize| data.get(at).copied().unwrap_or(0);
+    let word = |at: usize| u16::from_le_bytes([byte(at), byte(at + 1)]) as i32 - 32_768;
+    let setup = byte(0);
+    let from = (word(1) * 3, word(3) * 6);
+    let to = if setup & 1 != 0 { (from.0 + byte(5) as i8 as i32, from.1 + byte(6) as i8 as i32) } else { (word(5) * 3, word(7) * 6) };
+    let at_most_ms = u32::from_le_bytes([byte(9), byte(10), byte(11), byte(12)]) as u64 * [1, 1_000][(setup >> 5 & 1) as usize];
+    let limits = Limits { place_error_m: TRACK_ERRORS_M[(setup >> 1 & 3) as usize], max_knots10: TRACK_MAX_KNOTS10[(setup >> 3 & 3) as usize] };
+
+    // the two units the decoders here carry: degrees × 10⁷, and ten-thousandths of a minute
+    let fine = |p: (i32, i32)| Place::<10_000_000> { lat: p.0 * 10_000, lon: p.1 * 10_000 };
+    let coarse = |p: (i32, i32)| Place::<600_000> { lat: p.0 * 600, lon: p.1 * 600 };
+    let on_globe = |p: (i32, i32)| p.0.abs() <= 90_000 && p.1.abs() <= 180_000;
+    let apart = |a: (i32, i32), b: (i32, i32)| metres_at_least(fine(a), fine(b));
+    for p in [from, to] {
+        assert_eq!((fine(p).is_on_globe(), coarse(p).is_on_globe()), (on_globe(p), on_globe(p)), "{p:?}");
+    }
+    let metres = apart(from, to);
+    // a distance for two places on the globe, and for no others
+    assert_eq!(metres.is_some(), on_globe(from) && on_globe(to), "{from:?} {to:?}");
+    // the same either way round, and the same in either unit
+    assert_eq!(apart(to, from), metres, "{from:?} {to:?}");
+    assert_eq!(metres_at_least(coarse(from), coarse(to)), metres, "{from:?} {to:?}: another distance in another unit");
+
+    if let Some(metres) = metres {
+        // an angle of so many steps as a length on the low sphere, rounded up; and the
+        // same less its cube over 24, which twice the sine of half of it is never under
+        let length_up = |steps: u128| (steps * (TRACK_PI_E9 + 1) * RADIUS_LOW_M as u128).div_ceil(180 * TRACK_STEPS_PER_DEGREE as u128 * TRACK_E9);
+        let chord_low = |steps: u128| {
+            let y = steps * TRACK_PI_E9 / (180 * TRACK_STEPS_PER_DEGREE as u128);
+            let cube = (y * y).div_ceil(TRACK_E9) * y;
+            (y.saturating_sub(cube.div_ceil(TRACK_E9 * 24) + 1) * RADIUS_LOW_M as u128 / TRACK_E9) as u64
+        };
+        let north = (from.0 - to.0).unsigned_abs() as u128;
+        let around = (from.1 - to.1).unsigned_abs() as u128;
+        let east = around.min(360_000 - around);
+        let higher = from.0.abs().max(to.0.abs()) as u128;
+        if from == to {
+            assert_eq!(metres, 0, "{from:?} is apart from itself");
+        }
+        // Never above a way between the two, since none is shorter than the shortest:
+        // along a meridian and then along the parallel nearer a pole, or over either
+        // pole. The cosine of that parallel's latitude is at most
+        // 1 − x²/2 + x⁴/24 − x⁶/720 + x⁸/40320.
+        let x = higher * TRACK_PI_E9 / (180 * TRACK_STEPS_PER_DEGREE as u128);
+        let x2 = x * x / TRACK_E9;
+        let x4 = (x2 + 1) * (x2 + 1) / TRACK_E9 + 1;
+        let (x6, x8) = (x2 * x2 / TRACK_E9 * x2 / TRACK_E9, x4 * x4 / TRACK_E9 + 1);
+        // (the terms that add first: up to a quarter turn the sum stays above nothing)
+        let cosine_up = TRACK_E9 + x4.div_ceil(24) + x8.div_ceil(40_320) + 1 - x2 / 2 - x6 / 720;
+        let along = (length_up(east) * cosine_up).div_ceil(TRACK_E9);
+        let over_a_pole = |sign: i32| length_up((90_000 - sign * from.0) as u128 + (90_000 - sign * to.0) as u128);
+        let way = (length_up(north) + along).min(over_a_pole(1)).min(over_a_pole(-1)) + 1;
+        assert!(metres as u128 <= way, "{from:?} and {to:?} are said to be {metres} m apart, more than the {way} m of a way between them");
+        // never above half the way round
+        assert!(metres as u128 <= length_up(180_000), "{metres} m is further than anything is");
+        // On one meridian, and on the equator, the answer is known: the chord of the
+        // angle between the two, which lies between the angle less its cube over 24
+        // and that with its fifth power over 1920 added. It is within rounding of the
+        // first and not above the second.
+        let chord_up = |steps: u128| {
+            let y = (steps * (TRACK_PI_E9 + 1)).div_ceil(180 * TRACK_STEPS_PER_DEGREE as u128);
+            let (cube, fifth) = (y * y / TRACK_E9 * y / TRACK_E9, (y * y).div_ceil(TRACK_E9) * (y * y).div_ceil(TRACK_E9) / TRACK_E9 * y / TRACK_E9 + 1);
+            ((y + fifth.div_ceil(1_920) - cube / 24) * RADIUS_LOW_M as u128).div_ceil(TRACK_E9) as u64
+        };
+        for (angle, what) in [(north, east == 0), (east, from.0 == 0 && to.0 == 0)] {
+            if what {
+                assert!(metres + 3 >= chord_low(angle) && metres <= chord_up(angle) + 3, "{from:?} and {to:?}: {metres} m, outside {} m to {} m", chord_low(angle), chord_up(angle));
+            }
+        }
+        // On one meridian a place a step further away is no nearer, up to 160° apart
+        // (past that the lower bound of a sine used here falls, and the answer with it).
+        let (nearer, step) = ((to.0, from.1), if to.0 >= from.0 { 1 } else { -1 });
+        let further = (to.0 + step, from.1);
+        if on_globe(further) && north < 160_000 {
+            assert!(apart(from, further) >= apart(from, nearer), "{from:?}: {further:?} is nearer than {nearer:?}");
+        }
+    }
+
+    let said = verdict(fine(from), fine(to), at_most_ms, &limits);
+    assert_eq!(verdict(coarse(to), coarse(from), at_most_ms, &limits), said, "another verdict the other way round in the other unit");
+    match (metres, said) {
+        // no verdict without two places on the globe and a time that can have passed
+        (None, v) => assert_eq!(v, Verdict::Unknown),
+        (Some(_), Verdict::Unknown) => assert_eq!(at_most_ms, 0, "no verdict on {from:?} {to:?}"),
+        (Some(metres), Verdict::Possible { at_least_knots10 } | Verdict::ImplausibleTrack { at_least_knots10 }) => {
+            assert!(at_most_ms > 0);
+            // The speed is the distance less both errors over the time, rounded down:
+            // tenths of a knot, a knot being 1852 m an hour.
+            let moved = metres.saturating_sub(2 * limits.place_error_m as u64) as u128 * 36_000_000;
+            let hour = at_most_ms as u128 * 1_852;
+            assert!(at_least_knots10 as u128 * hour <= moved, "{at_least_knots10} tenths of a knot is more than {metres} m in {at_most_ms} ms");
+            assert!(at_least_knots10 == u32::MAX || (at_least_knots10 as u128 + 1) * hour > moved, "{at_least_knots10} tenths of a knot is less than {metres} m in {at_most_ms} ms");
+            // implausible when over the limit and only then
+            assert_eq!(matches!(said, Verdict::ImplausibleTrack { .. }), at_least_knots10 > limits.max_knots10, "{said:?} at a limit of {}", limits.max_knots10);
+            // more time, or more room for error, never makes it faster
+            let speed = |v: Verdict| match v {
+                Verdict::Possible { at_least_knots10 } | Verdict::ImplausibleTrack { at_least_knots10 } => at_least_knots10,
+                Verdict::Unknown => panic!("a verdict was lost"),
+            };
+            assert!(speed(verdict(fine(from), fine(to), at_most_ms + 1, &limits)) <= at_least_knots10);
+            assert!(speed(verdict(fine(from), fine(to), at_most_ms, &Limits { place_error_m: limits.place_error_m + 1, ..limits })) <= at_least_knots10);
+            // and at a limit of its own speed it is possible
+            assert_eq!(verdict(fine(from), fine(to), at_most_ms, &Limits { max_knots10: at_least_knots10, ..limits }), Verdict::Possible { at_least_knots10 });
+        }
+    }
+    TrackRun { from, to, metres, verdict: said }
+}
+
+/// Fuzz target `track_pair`: two position reports of one sender through `track-check`,
+/// which says how far apart they are at least and whether joining them needs a speed
+/// no sender makes.
+///
+/// What must hold, whatever the bytes:
+///
+/// - Nothing stops it. There is a distance for two places on the globe and for no
+///   others, the same either way round and the same in both units a place is carried
+///   in; a place is no distance from itself.
+/// - **The distance is never above a way between the two places** on the low sphere:
+///   along a meridian and then along the parallel nearer a pole, or over either pole;
+///   and never above half the way round. So a track is not called implausible by
+///   arithmetic alone.
+/// - It is not far under either: on one meridian and on the equator it is the chord of
+///   the angle between the two, within rounding of a lower bound of it and not above an
+///   upper one; and on one meridian a place a step further away is no nearer.
+/// - The verdict: none without two places on the globe and a time that can have passed;
+///   the speed is the distance less both errors over the time, rounded down; it is an
+///   implausible track when that is over the limit and only then; more time or more
+///   room for error never makes it faster.
+pub fn track_pair(data: &[u8]) {
+    let _ = track_under(data);
+}
+
+// ---- the clock evidence is timed by ---------------------------------------------------
+
+/// The most a life's oscillator drifts, parts per million, by two bits of the set-up: a
+/// very good one, a crystal's order, a poor one, and the most a configuration may state.
+pub const CLOCK_DRIFT_PPM: [u32; 4] = [1, 100, 5_000, evidence_time::MAX_DRIFT_PPM];
+/// The largest step a synchronised clock takes, µs: none, a millisecond, an hour, any.
+pub const CLOCK_MAX_STEP_US: [u64; 4] = [0, 1_000, 3_600_000_000, evidence_time::UNBOUNDED];
+/// The bound above which the clock reports itself too uncertain, µs.
+pub const CLOCK_LIMIT_US: [u64; 2] = [250_000, 60_000_000];
+/// Where a life starts, as the oscillator's count and the common time, µs: late in 2026
+/// from a count of nothing and of ten seconds; five microseconds after the epoch on an
+/// oscillator that has counted long; and some two years before the last time there is.
+pub const CLOCK_STARTS: [(u64, u64); 4] = [(0, 1_798_200_000_000_000), (10_000_000, 1_798_200_000_000_000), (1 << 40, 5), (5, u64::MAX - (1 << 46))];
+/// What the oscillator counts in one step of time passing, µs: up to a year.
+pub const CLOCK_ADVANCE_US: [u64; 8] = [0, 1, 999, 1_000_000, 60_000_000, 3_600_000_000, 86_400_000_000, 31_536_000_000_000];
+/// What a reading states it is true to within, µs.
+pub const CLOCK_WITHIN_US: [u64; 8] = [0, 1, 500, 20_000, 2_000_000, 3_600_000_000, 1 << 50, u64::MAX - 1];
+/// How far beyond what it states a false reading is off, µs.
+pub const CLOCK_FALSE_BY_US: [u64; 4] = [1, 1_000, 3_600_000_001, 1 << 52];
+/// How closely an event is timed on the sensor's own clock, µs.
+pub const CLOCK_MEASURED_US: [u32; 4] = [0, 1, 10_000, u32::MAX];
+/// The steps of one life.
+pub const CLOCK_STEPS: usize = 200;
+/// The moments kept to ask the clock about: the newest of the life.
+const CLOCK_MOMENTS: usize = 8;
+
+/// What one [`clock_life()`] run came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClockRun {
+    pub steps: u32,
+    /// Readings taken with a bound; taken with none; and, of the first, those found
+    /// too far from the clock for both to be true.
+    pub taken: u32,
+    pub provisional: u32,
+    pub disagreements: u32,
+    /// Readings refused: no source, not authenticated, too large a step, no better.
+    pub refused: [u32; 4],
+    pub state: evidence_time::State,
+    /// Whether the clock's bounds hold at the end: the last reading it took with a
+    /// bound was true, or was found apart from a clock whose bounds held.
+    pub sound: bool,
+    /// The bound at the end, at the oscillator's last count. `u64::MAX` for none.
+    pub bound_us: u64,
+    /// Every answer to a reading and the stamp after it, folded together.
+    pub digest: u64,
+}
+
+/// One life of one sensor's clock through `evidence-time`, in a world this check keeps:
+/// the oscillator's count and the common time, which the clock is never told.
+///
+/// Byte 0 is the set-up: bits 0 and 1 the stated drift ([`CLOCK_DRIFT_PPM`]), bits 2
+/// and 3 the largest step ([`CLOCK_MAX_STEP_US`]), bit 4 the limit ([`CLOCK_LIMIT_US`]),
+/// bits 5 and 6 where the life starts ([`CLOCK_STARTS`]). Then two bytes a step, up to
+/// [`CLOCK_STEPS`]; the first byte, modulo 4, says what happens and the second how:
+///
+/// 0. Time passes. The oscillator counts [`CLOCK_ADVANCE_US`] (bits 0 to 2) while
+///    running true, as slow as the stated drift allows (bits 3 and 4 are 1) or as fast
+///    (2). The moment is kept; the life ends where a time would not fit.
+/// 1. A reading that is true: off by no more than it states ([`CLOCK_WITHIN_US`], bits
+///    0 to 2), early by all of it, exact, late by all of it or by half (bits 3 and 4),
+///    from one of four sources (bits 5 and 6), authenticated unless bit 7 is set.
+/// 2. A reading that is off by more than it states ([`CLOCK_FALSE_BY_US`], bits 3 and
+///    4; early with bit 5), stating no bound with bit 6, authenticated with bit 7.
+/// 3. A reading that names no source.
+///
+/// After every step the clock is asked for the stamp of each kept moment, timed exactly
+/// and early and late by each of [`CLOCK_MEASURED_US`], and each pair of moments is
+/// compared. Panics where a property in [`clock_life`] does not hold.
+pub fn clock_under(data: &[u8]) -> ClockRun {
+    use evidence_time::{
+        relate, Clock, Condition, Config as ClockConfig, Overlap, Reading as TimeReading, Refusal as TimeRefusal, Relation, Source as TimeSource, Span as TimeSpan,
+        SpanOverlap, Stamp, State as ClockState, Stats as ClockStats, Taken, UNBOUNDED,
+    };
+    fn fold(digest: &mut u64, value: u64) {
+        for byte in value.to_le_bytes() {
+            *digest = (*digest ^ byte as u64).wrapping_mul(0x0000_0100_0000_01B3);
+        }
+    }
+    let setup = data.first().copied().unwrap_or(0);
+    let cfg = ClockConfig {
+        drift_ppm: CLOCK_DRIFT_PPM[(setup & 3) as usize],
+        max_resync_step_us: CLOCK_MAX_STEP_US[((setup >> 2) & 3) as usize],
+        limit_us: CLOCK_LIMIT_US[((setup >> 4) & 1) as usize],
+    };
+    let mut clock = Clock::new(cfg).expect("a configuration that states a drift and a limit");
+    assert_eq!(clock.config(), cfg);
+    // The world. The clock is handed the count and the readings, never the common time.
+    let (mut mono, mut truth) = CLOCK_STARTS[((setup >> 5) & 3) as usize];
+    let mut moments = [(mono, truth); CLOCK_MOMENTS];
+    let mut known = 1usize;
+    // What this check knows of the clock without asking it: whether it was set, whether
+    // its bounds hold, and when, how closely and from where it was last set.
+    let (mut state, mut sound, mut set_at, mut set_within, mut set_from) = (ClockState::Never, true, mono, UNBOUNDED, TimeSource::None);
+    let mut tally = ClockStats::default();
+    let mut run = ClockRun { steps: 0, taken: 0, provisional: 0, disagreements: 0, refused: [0; 4], state, sound, bound_us: UNBOUNDED, digest: 0xcbf2_9ce4_8422_2325 };
+
+    for &[what, with] in data.get(1..).unwrap_or(&[]).as_chunks::<2>().0.iter().take(CLOCK_STEPS) {
+        let what = what % 4;
+        run.steps += 1;
+        if what == 0 {
+            let counted = CLOCK_ADVANCE_US[(with & 7) as usize];
+            let (ppm, million) = (cfg.drift_ppm as u128, 1_000_000u128);
+            // a slow oscillator counts less than has passed, a fast one more: never by
+            // more than the drift the configuration states
+            let passed = match (with >> 3) & 3 {
+                1 => counted as u128 * million / (million - ppm),
+                2 => (counted as u128 * million).div_ceil(million + ppm),
+                _ => counted as u128,
+            };
+            let (Some(count), Some(time)) = (mono.checked_add(counted), u64::try_from(passed).ok().and_then(|passed| truth.checked_add(passed))) else { break };
+            (mono, truth) = (count, time);
+            if known == CLOCK_MOMENTS {
+                moments.rotate_left(1);
+                known -= 1;
+            }
+            moments[known] = (mono, truth);
+            known += 1;
+        } else {
+            let within = if what == 2 && with & 0x40 != 0 { UNBOUNDED } else { CLOCK_WITHIN_US[(with & 7) as usize] };
+            let (wall, authenticated, source) = match what {
+                1 => {
+                    let wall = match (with >> 3) & 3 {
+                        0 => truth.saturating_sub(within),
+                        1 => truth,
+                        2 => truth.saturating_add(within),
+                        _ => truth.saturating_add(within / 2),
+                    };
+                    (wall, with & 0x80 == 0, [TimeSource::Sntp, TimeSource::Ptp, TimeSource::Gnss, TimeSource::Rtc][((with >> 5) & 3) as usize])
+                }
+                2 => {
+                    let by = within.saturating_add(CLOCK_FALSE_BY_US[((with >> 3) & 3) as usize]);
+                    (if with & 0x20 != 0 { truth.saturating_sub(by) } else { truth.saturating_add(by) }, with & 0x80 != 0, TimeSource::Sntp)
+                }
+                _ => (truth, with & 1 != 0, TimeSource::None),
+            };
+            // what the reading claims, and whether the claim is true in this world
+            let bounded = authenticated && within != UNBOUNDED;
+            let is_true = bounded && wall.abs_diff(truth) <= within;
+            let now = clock.stamp(mono, 0);
+            let step_us = now.wall_us.map(|estimate| (wall as i128 - estimate as i128).clamp(i64::MIN as i128, i64::MAX as i128) as i64);
+            let got = clock.offer(mono, TimeReading { wall_us: wall, uncertainty_us: within, source, authenticated });
+            let expected = if source == TimeSource::None {
+                tally.refused_no_source += 1;
+                Err(TimeRefusal::NoSource)
+            } else if !bounded {
+                if state == ClockState::Synchronised {
+                    // nothing without a bound moves a clock that has one
+                    tally.refused_not_authenticated += 1;
+                    Err(TimeRefusal::NotAuthenticated)
+                } else {
+                    tally.taken_provisional += 1;
+                    (state, set_at, set_within, set_from) = (ClockState::Provisional, mono, UNBOUNDED, source);
+                    Ok(Taken { step_us, provisional: true, disagreed: false })
+                }
+            } else if state != ClockState::Synchronised {
+                // the first reading with a bound is taken whatever it says
+                tally.taken += 1;
+                (state, sound, set_at, set_within, set_from) = (ClockState::Synchronised, is_true, mono, within, source);
+                Ok(Taken { step_us, provisional: false, disagreed: false })
+            } else {
+                let step = step_us.expect("a clock that was set has an estimate");
+                let moved = step.unsigned_abs();
+                if moved > cfg.max_resync_step_us {
+                    tally.refused_step += 1;
+                    Err(TimeRefusal::StepTooLarge { step_us: step })
+                } else if moved > now.uncertainty_us.saturating_add(within) {
+                    // A clock whose bound holds and a reading that is true are never
+                    // found apart. And found apart, the clock is right afterwards if
+                    // either was: its new bound holds both.
+                    assert!(!(sound && is_true), "a true reading {wall} within {within} and a true clock {now:?} were found apart at {truth}");
+                    tally.taken += 1;
+                    tally.disagreements += 1;
+                    (sound, set_at, set_within, set_from) = (sound || is_true, mono, within.max(moved.saturating_add(now.uncertainty_us)), source);
+                    Ok(Taken { step_us, provisional: false, disagreed: true })
+                } else if within >= now.uncertainty_us {
+                    tally.refused_not_better += 1;
+                    Err(TimeRefusal::NotBetter)
+                } else {
+                    // only a reading that states less than the clock's bound narrows it
+                    tally.taken += 1;
+                    (sound, set_at, set_within, set_from) = (is_true, mono, within, source);
+                    Ok(Taken { step_us, provisional: false, disagreed: false })
+                }
+            };
+            assert_eq!(got, expected, "a reading of {wall} within {within} from {source:?}, authenticated {authenticated}, to a clock at {now:?}");
+            // a reading taken is what the clock then says of that moment; one refused leaves it as it was
+            let after = clock.stamp(mono, 0);
+            match got {
+                Ok(_) => assert_eq!(after, Stamp { mono_us: mono, wall_us: Some(wall), uncertainty_us: set_within, source }),
+                Err(_) => assert_eq!(after, now, "a refused reading changed the clock"),
+            }
+            fold(&mut run.digest, match got {
+                Ok(taken) => 1 + taken.provisional as u64 + 2 * taken.disagreed as u64,
+                Err(TimeRefusal::NoSource) => 5,
+                Err(TimeRefusal::NotAuthenticated) => 6,
+                Err(TimeRefusal::StepTooLarge { .. }) => 7,
+                Err(TimeRefusal::NotBetter) => 8,
+            });
+            fold(&mut run.digest, after.wall_us.unwrap_or(u64::MAX));
+            fold(&mut run.digest, after.uncertainty_us);
+        }
+        assert_eq!((clock.state(), clock.stats()), (state, tally));
+        let synchronised = state == ClockState::Synchronised;
+
+        // Each kept moment, timed exactly, early and late.
+        for &(count, time) in &moments[..known] {
+            for measured in CLOCK_MEASURED_US {
+                for timed in [Some(count), count.checked_sub(measured as u64), count.checked_add(measured as u64)].into_iter().flatten() {
+                    let stamp = clock.stamp(timed, measured);
+                    assert_eq!(stamp, clock.stamp_of(&Provenance { sensor_id: SENSOR, rx_time_us: timed, time_uncertainty_us: measured }));
+                    assert_eq!((stamp.mono_us, stamp.source, stamp.wall_us.is_some()), (timed, set_from, state != ClockState::Never));
+                    // never narrower than when the clock was set, nor than the timing
+                    assert!(stamp.uncertainty_us >= set_within.saturating_add(measured as u64), "{stamp:?} is narrower than the clock was set to, {set_within}");
+                    match stamp.interval() {
+                        None => assert_eq!(stamp.uncertainty_us, UNBOUNDED, "a stamp with a bound and no interval"),
+                        Some(interval) => {
+                            assert!(synchronised && stamp.uncertainty_us != UNBOUNDED, "an interval from a clock with no bound");
+                            // THE promise: if the drift is within what was stated and
+                            // the readings were true, the moment is in the interval.
+                            assert!(
+                                !sound || (interval.earliest_us <= time && time <= interval.latest_us),
+                                "the moment {time} at count {count}, timed as {timed} within {measured}, is outside {interval:?} of {stamp:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        // Each pair of kept moments.
+        for a in 0..known {
+            for b in 0..known {
+                let ((count_a, time_a), (count_b, time_b)) = (moments[a], moments[b]);
+                // on one clock, the time between two counts, set or not
+                let (gap, off_by) = cfg.gap(count_a, count_b);
+                assert!(gap == count_a.abs_diff(count_b) && time_a.abs_diff(time_b).abs_diff(gap) <= off_by, "between {count_a} and {count_b} passed {}, not {gap} within {off_by}", time_a.abs_diff(time_b));
+                let (stamp_a, stamp_b) = (clock.stamp(count_a, 0), clock.stamp(count_b, 0));
+                // D2: the further from when the clock was set, the wider
+                assert!(count_a.abs_diff(set_at) > count_b.abs_diff(set_at) || stamp_a.uncertainty_us <= stamp_b.uncertainty_us, "{stamp_a:?} is wider than {stamp_b:?}, further from {set_at}");
+                // D3: in order only if the bounds say so, and then truly in order
+                let (ab, ba) = (relate(&stamp_a, &stamp_b), relate(&stamp_b, &stamp_a));
+                assert_eq!(ab == Relation::Unknown, stamp_a.interval().is_none() || stamp_b.interval().is_none());
+                match ab {
+                    Relation::Unknown => assert_eq!(ba, Relation::Unknown),
+                    Relation::Before => assert!(ba == Relation::After && (!sound || time_a < time_b), "{stamp_a:?} is not before {stamp_b:?}"),
+                    Relation::After => assert!(ba == Relation::Before && (!sound || time_a > time_b), "{stamp_a:?} is not after {stamp_b:?}"),
+                    Relation::Overlapping(o) => {
+                        assert!(o.from_us <= o.until_us && (o.a_uncertainty_us, o.b_uncertainty_us) == (stamp_a.uncertainty_us, stamp_b.uncertainty_us), "{o:?}");
+                        // the stretch is all that the two intervals share, and no more
+                        let (Some(ia), Some(ib)) = (stamp_a.interval(), stamp_b.interval()) else { panic!("an overlap of a stamp with no interval") };
+                        assert_eq!((o.from_us, o.until_us), (ia.earliest_us.max(ib.earliest_us), ia.latest_us.min(ib.latest_us)), "{o:?} of {ia:?} and {ib:?}");
+                        assert_eq!(ba, Relation::Overlapping(Overlap { a_uncertainty_us: o.b_uncertainty_us, b_uncertainty_us: o.a_uncertainty_us, ..o }));
+                        // if the two were one moment, it is in the stretch given
+                        assert!(!sound || time_a != time_b || (o.from_us <= time_a && time_a <= o.until_us), "{time_a} is outside {o:?}");
+                    }
+                }
+                // two things that lasted from one kept moment to the next
+                if a + 1 < known && b + 1 < known {
+                    let ((_, end_a), (_, end_b)) = (moments[a + 1], moments[b + 1]);
+                    let span_a = TimeSpan::new(&stamp_a, &clock.stamp(moments[a + 1].0, 0));
+                    let span_b = TimeSpan::new(&stamp_b, &clock.stamp(moments[b + 1].0, 0));
+                    assert_eq!(span_a.is_none(), stamp_a.interval().is_none() || clock.stamp(moments[a + 1].0, 0).interval().is_none());
+                    if let (Some(span_a), Some(span_b)) = (span_a, span_b) {
+                        let both = span_a.overlap(&span_b);
+                        let truly = end_a.min(end_b).saturating_sub(time_a.max(time_b));
+                        assert_eq!(both, span_b.overlap(&span_a));
+                        assert!(both.certain_us <= both.possible_us && (!sound || (both.certain_us <= truly && truly <= both.possible_us)), "{truly} is outside {both:?}");
+                        // two things were not both there for longer than either can have
+                        // lasted; and a thing is there with itself for as long as it lasted
+                        let longest = |span: &TimeSpan| span.end.latest_us.saturating_sub(span.start.earliest_us);
+                        assert!(both.possible_us <= longest(&span_a).min(longest(&span_b)), "{both:?} is longer than {span_a:?} or {span_b:?}");
+                        if a == b {
+                            assert_eq!(both, SpanOverlap { certain_us: span_a.end.earliest_us.saturating_sub(span_a.start.latest_us), possible_us: longest(&span_a) });
+                        }
+                    }
+                }
+            }
+        }
+
+        // OP-04: unsynchronised, or above the limit with the bound it has now
+        let bound = clock.stamp(mono, 0).uncertainty_us;
+        let condition = if !synchronised {
+            Some(Condition::Unsynchronised)
+        } else {
+            (bound > cfg.limit_us).then_some(Condition::AboveLimit { uncertainty_us: bound })
+        };
+        assert_eq!(clock.condition(mono), condition);
+    }
+
+    run.taken = tally.taken;
+    run.provisional = tally.taken_provisional;
+    run.disagreements = tally.disagreements;
+    run.refused = [tally.refused_no_source, tally.refused_not_authenticated, tally.refused_step, tally.refused_not_better];
+    (run.state, run.sound, run.bound_us) = (state, sound, clock.stamp(mono, 0).uncertainty_us);
+    run
+}
+
+/// A sensor's clock as `evidence-time` keeps it, held to what that crate says a stamp's
+/// bound rests on. What must hold, for any life [`clock_under`] can read:
+///
+/// - **A stamp holds its moment.** While the oscillator drifts no more than stated and
+///   the last reading taken with a bound was true, the common time of every moment is
+///   inside its stamp's interval: timed exactly, or early or late by as much as the
+///   caller says it may be; before the clock was set or after; near the epoch and near
+///   the last time there is.
+/// - **Found apart, the clock is right if either was.** A true reading and a clock whose
+///   bound holds are never found apart; a reading found apart is taken with a bound that
+///   holds what the clock said as well.
+/// - **The bound only widens** away from where the clock was set, and is never under
+///   what the reading stated or what the timing adds. Only a reading with a bound that
+///   states less narrows it; nothing without one moves a clock that has one; a reading
+///   that is refused changes nothing.
+/// - **Order is said only where the bounds say it**, and is then the true order; the
+///   other way round gives the mirror answer; one moment seen twice lies in the stretch
+///   given; two things that lasted overlapped for no less than is called certain and no
+///   more than is called possible.
+/// - Between two counts of one oscillator, the time that passed is the difference to
+///   within the drift over it, whether or not the clock was ever set.
+/// - OP-04 is reported exactly when the clock is not synchronised or its bound is above
+///   the limit; the counts are of what happened; and the same bytes give the same life.
+pub fn clock_life(data: &[u8]) {
+    let first = clock_under(data);
+    assert_eq!(first, clock_under(data), "the same life came out differently");
+}
+
+// ---- time on air in a slice within an hour --------------------------------------------
+
+/// The slices of a life: three of the plan's that state a limit for one device, at 1,
+/// 0.1 and 10 per cent, as `slice-airtime`'s own tests name them.
+pub const AIRTIME_SLICES: [slice_airtime::Slice; 3] = [
+    slice_airtime::Slice { low_hz: 868_600_000, high_hz: 868_700_000, limit_pm: 10 },
+    slice_airtime::Slice { low_hz: 869_250_000, high_hz: 869_300_000, limit_pm: 1 },
+    slice_airtime::Slice { low_hz: 869_650_000, high_hz: 869_700_000, limit_pm: 100 },
+];
+/// How many times one device's limit is reported, by two bits of the set-up.
+pub const AIRTIME_FACTORS: [u16; 4] = [1, 2, 5, 9];
+/// What is truly on air in every slice of a life, by two bits of the set-up: on for the
+/// first so many microseconds of every so many. A thousandth of the time, a tenth, half
+/// of it in stretches of 3.5 s, and all of it.
+pub const AIRTIME_ON_AIR_US: [(u64, u64); 4] = [(1_000, 1_000_000), (100_000, 1_000_000), (3_500_000, 7_000_000), (1, 1)];
+/// The lengths of a window, µs. One is not a whole number of milliseconds, one is a
+/// microsecond longer than a part and one is none.
+pub const AIRTIME_WINDOW_US: [u32; 8] = [1_999, 100_000, 1_000_000, 10_000_000, 30_000_000, 60_000_000, 60_000_001, 0];
+/// The time between the end of one window and the start of the next, µs.
+pub const AIRTIME_GAP_US: [u64; 4] = [0, 1, 60_000_000, 1_200_000_000];
+/// The time that passes with no reading, µs: up to two hours.
+pub const AIRTIME_TICK_US: [u64; 4] = [60_000_000, 600_000_000, 3_540_000_000, 7_200_000_000];
+/// How long ago a window began that is reported late, µs: up to 61 minutes.
+pub const AIRTIME_LATE_US: [u64; 4] = [120_000_000, 1_800_000_000, 3_480_000_000, 3_660_000_000];
+/// The steps of one life.
+pub const AIRTIME_STEPS: usize = 200;
+
+/// What one [`airtime()`] run came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AirtimeRun {
+    pub steps: u32,
+    /// Windows counted, and of the readings those that named a window already counted.
+    pub counted: u32,
+    pub again: u32,
+    /// Readings that counted for nothing: of a span in no slice; of a window of no
+    /// length, too long, or with a share above the whole; of an older boot or of a
+    /// window that began before the last one ended; of a window older than the hour;
+    /// with no share measured.
+    pub dropped: [u64; 5],
+    pub restarts: u64,
+    /// Times a slice's sum went above the factor times its limit, and came back.
+    pub above: u64,
+    pub no_longer: u64,
+    /// Each slice's sum at the end, µs.
+    pub on_air_us: [u64; 3],
+    /// Every change reported, folded together.
+    pub digest: u64,
+}
+
+/// What is truly on air from `from_us` to `until_us` on a unit's clock, µs: on for the
+/// first `on.0` of every `on.1`.
+fn airtime_truly(on: (u64, u64), from_us: u64, until_us: u64) -> u64 {
+    let up_to = |t: u64| (t / on.1) * on.0 + (t % on.1).min(on.0);
+    up_to(until_us) - up_to(from_us)
+}
+
+/// One life of one receiver's slices through `slice-airtime`'s tally, in a world this
+/// check keeps: what is truly on air, which the tally is never told. Every reading it
+/// is handed is a true measurement of its window or states less.
+///
+/// Byte 0 is the set-up: bits 0 and 1 the factor ([`AIRTIME_FACTORS`]), bits 2 and 3
+/// what is on air ([`AIRTIME_ON_AIR_US`]). Then two bytes a step, up to
+/// [`AIRTIME_STEPS`]. The first byte names the slice (bits 3 and up, modulo 3) and,
+/// modulo 8, what happens; the second says how:
+///
+/// 0. A window that begins now is measured: its length ([`AIRTIME_WINDOW_US`], bits 0
+///    to 2); the share stated, which is the true one, cut to a whole per cent, a
+///    thousandth less, or none (bits 3 and 4), or not measured (bit 5); and the time
+///    to the next window ([`AIRTIME_GAP_US`], bits 6 and 7).
+/// 1. The window last reported for the slice is reported again, over another length
+///    or with another share: another span of the slice, or the slice as a whole.
+/// 2. A window that began a microsecond after that one did.
+/// 3. Time passes with no reading ([`AIRTIME_TICK_US`], bits 0 and 1) and the tally is
+///    told the time; with bit 2, the time of a boot that is not the unit's.
+/// 4. The unit starts again: a new boot, and its clock near nothing.
+/// 5. A reading from the boot before.
+/// 6. A reading that should count for nothing: a span that reaches over the slice's
+///    edge, a span in no slice, or a share above the whole; or (bits 0 and 1 are 3)
+///    the whole slice as a sensor unit reports it, which counts.
+/// 7. A window reported late: it began [`AIRTIME_LATE_US`] ago (bits 6 and 7).
+///
+/// Panics where a property in [`airtime`] does not hold.
+pub fn airtime_under(data: &[u8]) -> AirtimeRun {
+    use slice_airtime::{Above, Change, Config as AirConfig, NoLonger, Reading as AirReading, Stats as AirStats, Tally, PARTS, PART_US, PERIOD_US};
+    /// What this check keeps of one slice, worked out its own way: every window
+    /// counted, with its start, not a ring of parts.
+    #[derive(Clone, Copy)]
+    struct Kept {
+        boot: Option<u32>,
+        newest: u64,
+        /// The last window counted: its start, its end, its time on air.
+        last: Option<(u64, u64, u32)>,
+        above: bool,
+        windows: [(u64, u32); AIRTIME_STEPS],
+        count: usize,
+        /// The start of the window last reported for the slice, counted or not.
+        reported: Option<u64>,
+    }
+    impl Kept {
+        fn sum(&self) -> u64 {
+            self.windows[..self.count].iter().filter(|w| self.newest.saturating_sub(w.0 / PART_US) < PARTS as u64).map(|w| w.1 as u64).sum()
+        }
+        fn begins_us(&self) -> u64 {
+            self.newest.saturating_sub(PARTS as u64 - 1) * PART_US
+        }
+    }
+    fn fold(digest: &mut u64, value: u64) {
+        for byte in value.to_le_bytes() {
+            *digest = (*digest ^ byte as u64).wrapping_mul(0x0000_0100_0000_01B3);
+        }
+    }
+    /// What the tally should now say of a slice, if anything changed.
+    fn say(kept: &mut Kept, slice: slice_airtime::Slice, factor: u16, boot: u32, at_us: u64, tally: &mut AirStats) -> Option<Change> {
+        let (on_air_us, limit_us) = (kept.sum(), slice.limit_us());
+        if !kept.above && on_air_us > limit_us * factor as u64 {
+            kept.above = true;
+            tally.above += 1;
+            Some(Change::Above(Above { slice, boot, on_air_us, limit_us, from_us: kept.begins_us(), until_us: kept.last.map_or(at_us, |l| l.1) }))
+        } else if kept.above && on_air_us <= limit_us {
+            kept.above = false;
+            tally.no_longer += 1;
+            Some(Change::NoLonger(NoLonger { slice, boot, on_air_us, at_us, restarted: false }))
+        } else {
+            None
+        }
+    }
+
+    let setup = data.first().copied().unwrap_or(0);
+    let factor = AIRTIME_FACTORS[(setup & 3) as usize];
+    let on = AIRTIME_ON_AIR_US[((setup >> 2) & 3) as usize];
+    // what a tally will not be made of
+    assert!(Tally::<3>::new(AirConfig { factor: 0 }, &AIRTIME_SLICES).is_none() && Tally::<3>::new(AirConfig { factor }, &[]).is_none());
+    assert!(Tally::<2>::new(AirConfig { factor }, &AIRTIME_SLICES).is_none() && Tally::<3>::new(AirConfig { factor: 10 }, &AIRTIME_SLICES).is_none());
+    assert!(Tally::<3>::new(AirConfig { factor }, &[AIRTIME_SLICES[0], AIRTIME_SLICES[0]]).is_none());
+    assert!(AIRTIME_SLICES.iter().all(|s| slice_airtime::slices().any(|of_the_plan| of_the_plan == *s)), "a slice that is not the plan's");
+    let mut tally = Tally::<3>::new(AirConfig { factor }, &AIRTIME_SLICES).expect("three slices of the plan and a factor that can be reached");
+    assert_eq!(tally.config(), AirConfig { factor });
+
+    let (mut boot, mut now) = (1u32, 0u64);
+    let mut kept = [Kept { boot: None, newest: 0, last: None, above: false, windows: [(0, 0); AIRTIME_STEPS], count: 0, reported: None }; 3];
+    let mut counts = AirStats::default();
+    let mut run = AirtimeRun { steps: 0, counted: 0, again: 0, dropped: [0; 5], restarts: 0, above: 0, no_longer: 0, on_air_us: [0; 3], digest: 0xcbf2_9ce4_8422_2325 };
+
+    for &[what, with] in data.get(1..).unwrap_or(&[]).as_chunks::<2>().0.iter().take(AIRTIME_STEPS) {
+        run.steps += 1;
+        let at = (what >> 3) as usize % 3;
+        let slice = AIRTIME_SLICES[at];
+        let middle = (slice.low_hz + slice.high_hz) / 2;
+        // what the tally says, and what it should
+        let (mut said, mut says) = ([None; 3], 0usize);
+        let (mut expected, mut expects) = ([None; 3], 0usize);
+        // a true measurement of a window, with the share the second byte asks for
+        let measure = |start_us: u64, window_us: u32, cut: u8| {
+            let truly = airtime_truly(on, start_us, start_us + window_us as u64);
+            let share = if window_us == 0 { 0 } else { (truly * 1_000 / window_us as u64) as u16 };
+            match cut & 3 {
+                0 => share,
+                1 => share / 10 * 10,
+                2 => share.saturating_sub(1),
+                _ => 0,
+            }
+        };
+        let reading = match what % 8 {
+            3 => {
+                now += AIRTIME_TICK_US[(with & 3) as usize];
+                let told = if with & 4 != 0 { boot + 1 } else { boot };
+                tally.on_time(told, now, |change| {
+                    said[says.min(2)] = Some(change);
+                    says += 1;
+                });
+                for (kept, slice) in kept.iter_mut().zip(AIRTIME_SLICES).filter(|(kept, _)| kept.boot == Some(told)) {
+                    kept.newest = kept.newest.max(now / PART_US);
+                    if let Some(change) = say(kept, slice, factor, told, now, &mut counts) {
+                        expected[expects] = Some(change);
+                        expects += 1;
+                    }
+                }
+                None
+            }
+            4 => {
+                (boot, now) = (boot + 1, AIRTIME_GAP_US[(with & 3) as usize]);
+                kept.iter_mut().for_each(|kept| kept.reported = None);
+                None
+            }
+            5 => Some(AirReading { boot: boot - 1, start_us: now, window_us: 1_000_000, centre_hz: middle, width_hz: 25_000, on_air_pm: Some(measure(now, 1_000_000, 0)) }),
+            6 => Some(match with & 3 {
+                0 => AirReading { boot, start_us: now, window_us: 1_000_000, centre_hz: slice.high_hz, width_hz: 25_000, on_air_pm: Some(measure(now, 1_000_000, 0)) },
+                1 => AirReading { boot, start_us: now, window_us: 1_000_000, centre_hz: 1_000_000_000, width_hz: 25_000, on_air_pm: Some(measure(now, 1_000_000, 0)) },
+                2 => AirReading { boot, start_us: now, window_us: 1_000_000, centre_hz: middle, width_hz: 25_000, on_air_pm: Some(1_001) },
+                _ => {
+                    let whole = AirReading::of_aggregate(boot, now, 1_000_000, (middle / 1_000) as u32, ((slice.high_hz - slice.low_hz) / 1_000) as u32, measure(now, 1_000_000, 0));
+                    // a band in whole kilohertz is that band in hertz: the slice, edge to edge
+                    assert_eq!((whole.centre_hz - whole.width_hz as u64 / 2, whole.centre_hz + whole.width_hz as u64 / 2), (slice.low_hz, slice.high_hz), "{whole:?}");
+                    assert_eq!((whole.boot, whole.start_us, whole.window_us), (boot, now, 1_000_000));
+                    kept[at].reported = Some(now);
+                    now += 1_000_000;
+                    whole
+                }
+            }),
+            kind => {
+                let window_us = AIRTIME_WINDOW_US[(with & 7) as usize];
+                let start_us = match kind {
+                    1 => kept[at].reported.unwrap_or(now),
+                    2 => kept[at].reported.map_or(now, |start| start + 1),
+                    7 => now.saturating_sub(AIRTIME_LATE_US[((with >> 6) & 3) as usize]),
+                    _ => now,
+                };
+                let on_air_pm = (with & 0x20 == 0).then(|| measure(start_us, window_us, with >> 3));
+                if kind == 0 {
+                    now += window_us as u64 + AIRTIME_GAP_US[((with >> 6) & 3) as usize];
+                }
+                if kind == 0 || kind == 7 {
+                    kept[at].reported = Some(start_us);
+                }
+                Some(AirReading { boot, start_us, window_us, centre_hz: middle, width_hz: 25_000, on_air_pm })
+            }
+        };
+
+        if let Some(r) = reading {
+            tally.on_reading(&r, |change| {
+                said[says.min(2)] = Some(change);
+                says += 1;
+            });
+            // The same reading through the rules as the crate states them, with the
+            // windows kept one by one.
+            counts.readings += 1;
+            let low = r.centre_hz.saturating_sub(r.width_hz as u64 / 2);
+            let high = low.saturating_add(r.width_hz as u64);
+            let within = AIRTIME_SLICES.iter().position(|s| s.low_hz <= low && high <= s.high_hz);
+            'rules: {
+                let Some(at) = within else {
+                    counts.outside += 1;
+                    break 'rules;
+                };
+                let (kept, slice) = (&mut kept[at], AIRTIME_SLICES[at]);
+                if r.window_us == 0 || r.window_us as u64 > PART_US || r.on_air_pm.is_some_and(|pm| pm > 1_000) {
+                    counts.refused += 1;
+                    break 'rules;
+                }
+                match kept.boot {
+                    Some(counted_in) if r.boot < counted_in => {
+                        counts.out_of_order += 1;
+                        break 'rules;
+                    }
+                    Some(counted_in) if r.boot > counted_in => {
+                        // a new clock: nothing counted on the old one can be set beside it
+                        counts.restarts += 1;
+                        if kept.above {
+                            counts.no_longer += 1;
+                            expected[expects] = Some(Change::NoLonger(NoLonger { slice, boot: r.boot, on_air_us: 0, at_us: r.start_us, restarted: true }));
+                            expects += 1;
+                        }
+                        (kept.newest, kept.last, kept.above, kept.count) = (0, None, false, 0);
+                    }
+                    _ => {}
+                }
+                kept.boot = Some(r.boot);
+                let again = kept.last.filter(|last| last.0 == r.start_us);
+                if again.is_none() && kept.last.is_some_and(|last| r.start_us < last.1) {
+                    counts.out_of_order += 1;
+                    break 'rules;
+                }
+                let part = r.start_us / PART_US;
+                if kept.newest.saturating_sub(part) >= PARTS as u64 {
+                    counts.too_old += 1;
+                    break 'rules;
+                }
+                kept.newest = kept.newest.max(part);
+                match r.on_air_pm {
+                    None => counts.not_measured += 1,
+                    Some(share) => {
+                        let on_air_us = (r.window_us as u64 * share as u64 / 1_000) as u32;
+                        let end_us = r.start_us + r.window_us as u64;
+                        match again {
+                            // two readings of one window count once, by the larger
+                            Some(last) => {
+                                run.again += 1;
+                                kept.windows[kept.count - 1].1 = on_air_us.max(last.2);
+                                kept.last = Some((r.start_us, end_us.max(last.1), on_air_us.max(last.2)));
+                            }
+                            None => {
+                                run.counted += 1;
+                                kept.windows[kept.count] = (r.start_us, on_air_us);
+                                kept.count += 1;
+                                kept.last = Some((r.start_us, end_us, on_air_us));
+                            }
+                        }
+                    }
+                }
+                if let Some(change) = say(kept, slice, factor, r.boot, r.start_us, &mut counts) {
+                    expected[expects] = Some(change);
+                    expects += 1;
+                }
+            }
+        }
+
+        assert_eq!((says, said), (expects, expected), "after {reading:?} at {now} in boot {boot}");
+        assert_eq!(tally.stats(), counts);
+        for change in said.iter().flatten() {
+            match change {
+                Change::Above(above) => {
+                    // THE promise: that much was truly on air, inside one continuous hour
+                    let truly = airtime_truly(on, above.from_us, above.until_us.max(above.from_us));
+                    assert!(above.on_air_us <= truly && above.until_us.saturating_sub(above.from_us) <= PERIOD_US, "{above:?}, and {truly} was on air");
+                    assert!(above.on_air_us > above.limit_us * factor as u64 && above.limit_us == PERIOD_US / 1_000 * above.slice.limit_pm as u64, "{above:?}");
+                    fold(&mut run.digest, 1 + above.on_air_us);
+                }
+                Change::NoLonger(no_longer) => {
+                    assert!(no_longer.on_air_us <= no_longer.slice.limit_us() && (!no_longer.restarted || no_longer.on_air_us == 0), "{no_longer:?}");
+                    fold(&mut run.digest, no_longer.on_air_us << 1 | no_longer.restarted as u64);
+                }
+            }
+        }
+        // What the tally knows of each slice.
+        let mut slices = 0;
+        for (status, (kept, slice)) in tally.status().zip(kept.iter().zip(AIRTIME_SLICES)) {
+            slices += 1;
+            assert_eq!(
+                (status.slice, status.boot, status.on_air_us, status.limit_us, status.from_us, status.last_end_us),
+                (slice, kept.boot, kept.sum(), slice.limit_us(), kept.begins_us(), kept.last.map(|last| last.1)),
+                "the slice at {}",
+                slice.low_hz
+            );
+            assert_eq!(status.above_since_us.is_some(), kept.above);
+            // THE promise again, of the sum as it stands: never more than was truly on
+            // air from where the sum begins to the end of the last window counted, and
+            // that stretch is never longer than the hour.
+            let until_us = status.last_end_us.unwrap_or(0).max(status.from_us);
+            let truly = airtime_truly(on, status.from_us, until_us);
+            assert!(status.on_air_us <= truly && until_us - status.from_us <= PERIOD_US, "{status:?} says more than the {truly} that was on air");
+            // while it stands above, it is above one device's limit
+            assert!(!kept.above || status.on_air_us > slice.limit_us(), "{status:?}");
+        }
+        assert_eq!(slices, 3);
+    }
+
+    (run.dropped, run.restarts, run.above, run.no_longer) = ([counts.outside, counts.refused, counts.out_of_order, counts.too_old, counts.not_measured], counts.restarts, counts.above, counts.no_longer);
+    run.on_air_us = [kept[0].sum(), kept[1].sum(), kept[2].sum()];
+    run
+}
+
+/// The time something was on air in a slice within an hour, as `slice-airtime` adds it
+/// up, held to that crate's promise that the sum is never too high. What must hold,
+/// for any life [`airtime_under`] can read:
+///
+/// - **The sum is never more than was truly on air** from where it begins to the end
+///   of the last window counted, and that stretch is never longer than the hour:
+///   whatever the windows' lengths and order, with windows reported twice, late, from
+///   another boot or overlapping, with time passing unreported, and across restarts.
+///   The same holds of every report that a sum is above.
+/// - **The sum is what a second count gives**, kept window by window and not in parts
+///   of the hour: so it is not too low either, by this crate's own rules.
+/// - **What is said changes only when it should**: above when the sum passes the
+///   factor times one device's limit, no longer when it is back at or under the limit
+///   or the unit started again, each once; and the counts are of what happened.
+/// - A reading of a span in no slice, of a window of no length or longer than a part,
+///   with a share above the whole, from an older boot, of a window that began before
+///   the last one ended or older than the hour, counts for nothing.
+/// - The same bytes give the same life.
+pub fn airtime(data: &[u8]) {
+    let first = airtime_under(data);
+    assert_eq!(first, airtime_under(data), "the same life came out differently");
+}
+
+// ---- the share of a window something was on air in a slice, counted from spectra ------
+
+/// The spectra a meter is made for, by two bits of the set-up: the centre of bin 0 in
+/// hertz, the spacing, and how many bins. In the first, bins end on the slices' edges
+/// and every slice is watched whole (four, two and two bins). In the second they are
+/// half a bin off (three, one and one). In the third one bin fits the widest slice and
+/// none the two others. In the fourth the edges lie on half hertz.
+pub const METER_GEOMETRY: [(u64, u32, usize); 4] = [(868_012_500, 25_000, 80), (868_000_000, 25_000, 80), (868_050_000, 60_000, 30), (868_000_000, 33_333, 60)];
+/// How far above the floor is on air, tenths of a decibel, by two bits of the set-up.
+/// The last is reached only by a level near the highest there is, and by none when the
+/// floor is above zero.
+pub const METER_THRESHOLD_DB10: [i16; 4] = [60, 150, 0, i16::MAX];
+/// The frames of a window, by two bits of the set-up.
+pub const METER_WINDOW_FRAMES: [u32; 4] = [1, 3, 8, 40];
+/// The floor a window's report states, tenths of a decibel.
+pub const METER_FLOOR_DB10: [i16; 4] = [-900, -895, -600, i16::MAX];
+/// The level of what is on air in a frame, against the limit: at it, a tenth of a
+/// decibel under it, 30 dB over it, and as high as a level goes.
+pub const METER_LEVEL_DB10: [i32; 4] = [0, -1, 300, 70_000];
+/// From one frame to the next, µs.
+pub const METER_FRAME_US: u32 = 10_000;
+/// The windows of one life: with a minute between each they stay inside one hour.
+pub const METER_WINDOWS: usize = 40;
+
+/// What one [`airtime_meter`] run came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MeterRun {
+    pub windows: u32,
+    /// Slices that hold a whole bin.
+    pub watched: u32,
+    /// Windows that gave a share, and those that gave none: for want of a floor, for
+    /// a floor that moved, for frames that were not the ones the detector counted.
+    pub measured: u32,
+    pub unmeasured: [u32; 3],
+    /// Frames in measured windows in which a bin wholly in the slice was on air, and
+    /// those in which anything in the slice was.
+    pub on_frames: [u32; 3],
+    pub true_frames: [u32; 3],
+    /// What a tally fed with the readings holds for each slice at the end, µs.
+    pub on_air_us: [u64; 3],
+    /// Every share reported, folded together.
+    pub digest: u64,
+}
+
+/// One life of `slice-airtime`'s meter, which counts from the spectra themselves the
+/// share of a window in which anything was on air in a slice, over spectra this check
+/// makes: it knows in which frames something was on air in each slice, and where.
+///
+/// Byte 0 is the set-up: bits 0 and 1 the spectra ([`METER_GEOMETRY`]), 2 and 3 the
+/// threshold ([`METER_THRESHOLD_DB10`]), 4 and 5 the frames of a window
+/// ([`METER_WINDOW_FRAMES`]). Then, up to [`METER_WINDOWS`] times, one byte for a
+/// window and one for each of its frames.
+///
+/// A window's byte: bits 0 and 1 the floor its report states ([`METER_FLOOR_DB10`]);
+/// bit 2, the floor moved; bit 3, the report counts one frame more than there were;
+/// bit 5, the meter is not given the last frame (with bit 3: it is given none, and the
+/// report counts none); bit 4, the meter is also handed two spectra of another length,
+/// loud in every bin; bit 6, a minute passes after the window; bit 7, the unit starts
+/// again after it.
+///
+/// A frame's byte: two bits for each slice (off; on in the lowest bin that lies wholly
+/// in the slice; on in the highest; on in the bin below the lowest, which reaches over
+/// the slice's edge or lies outside it), and bits 6 and 7 the level of whatever is on
+/// ([`METER_LEVEL_DB10`]). Every other bin is 2 dB under the limit.
+///
+/// Panics where a property in [`airtime_meter`] does not hold.
+pub fn meter_under(data: &[u8]) -> MeterRun {
+    use slice_airtime::meter::{Meter, Watched};
+    use slice_airtime::{Config as AirConfig, Slice, Tally};
+    use steady_detector::{Config as SteadyConfig, WindowReport};
+    fn fold(digest: &mut u64, value: u64) {
+        for byte in value.to_le_bytes() {
+            *digest = (*digest ^ byte as u64).wrapping_mul(0x0000_0100_0000_01B3);
+        }
+    }
+    let level = |db10: i32| db10.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+
+    let setup = data.first().copied().unwrap_or(0);
+    let (first_bin_hz, bin_hz, bins) = METER_GEOMETRY[(setup & 3) as usize];
+    let threshold = METER_THRESHOLD_DB10[((setup >> 2) & 3) as usize];
+    let frames = METER_WINDOW_FRAMES[((setup >> 4) & 3) as usize];
+    let window_us = frames * METER_FRAME_US;
+    let cfg = SteadyConfig { peak_threshold_db10: threshold, ..SteadyConfig::narrow(first_bin_hz, bin_hz, METER_FRAME_US) };
+
+    // Where the bins lie, worked out here from their centres, in half hertz.
+    let edges2 = |bin: usize| {
+        let centre2 = 2 * (first_bin_hz + bin as u64 * bin_hz as u64);
+        (centre2 - bin_hz as u64, centre2 + bin_hz as u64)
+    };
+    // the lowest and the highest bin that lie wholly in a slice
+    let whole = |s: &Slice| {
+        let inside = |bin: &usize| 2 * s.low_hz <= edges2(*bin).0 && edges2(*bin).1 <= 2 * s.high_hz;
+        Some(((0..bins).find(inside)?, (0..bins).rfind(inside)?))
+    };
+    let placed: [Option<(usize, usize)>; 3] = [whole(&AIRTIME_SLICES[0]), whole(&AIRTIME_SLICES[1]), whole(&AIRTIME_SLICES[2])];
+    let watched = placed.iter().flatten().count();
+
+    // what a meter is not made of
+    let far = Slice { low_hz: 1_000_000_000, high_hz: 1_000_100_000, limit_pm: 10 };
+    let no_width = SteadyConfig { bin_hz: 0, first_bin_hz: 868_650_000, ..cfg };
+    assert!(Meter::<3>::new(&no_width, bins, &AIRTIME_SLICES).is_none() && Meter::<2>::new(&cfg, bins, &AIRTIME_SLICES).is_none());
+    assert!(Meter::<3>::new(&cfg, 0, &AIRTIME_SLICES).is_none() && Meter::<3>::new(&cfg, bins, &[]).is_none() && Meter::<3>::new(&cfg, bins, &[far]).is_none());
+    let (backwards, too_wide) = (Slice { low_hz: 868_700_000, high_hz: 868_600_000, limit_pm: 10 }, Slice { low_hz: 868_600_000, high_hz: 868_600_000 + (1 << 32), limit_pm: 10 });
+    assert!(Meter::<3>::new(&cfg, bins, &[AIRTIME_SLICES[0], backwards]).is_none() && Meter::<3>::new(&cfg, bins, &[AIRTIME_SLICES[0], too_wide]).is_none());
+    // a bin that only reaches into a slice is not one in it
+    let (first, _) = placed[0].expect("every set of spectra here has a bin in the widest slice");
+    assert!(Meter::<3>::new(&cfg, first, &AIRTIME_SLICES[..1]).is_none() && Meter::<3>::new(&cfg, first + 1, &AIRTIME_SLICES[..1]).is_some());
+
+    let mut meter = Meter::<3>::new(&cfg, bins, &AIRTIME_SLICES).expect("a slice that holds a whole bin");
+    // The part of each slice it says it watches is the bins that lie wholly in it.
+    let mut says = meter.metered();
+    for (slice, (first, last)) in AIRTIME_SLICES.iter().zip(placed).filter_map(|(slice, bins)| Some((slice, bins?))) {
+        assert_eq!(says.next(), Some(Watched { slice: *slice, low_hz: edges2(first).0 / 2, high_hz: edges2(last).1 / 2 }));
+    }
+    assert_eq!(says.next(), None);
+    drop(says);
+    // the order the slices are given in decides nothing: one that holds no whole bin does
+    // not hide those after it
+    let mut turned = AIRTIME_SLICES;
+    turned.reverse();
+    let turned = Meter::<3>::new(&cfg, bins, &turned).expect("the same slices");
+    assert_eq!(turned.metered().count(), watched);
+    assert!(turned.metered().all(|w| meter.metered().any(|of_the_first| of_the_first == w)));
+
+    let mut tally = Tally::<3>::new(AirConfig { factor: 1 }, &AIRTIME_SLICES).expect("three slices of the plan");
+    let (mut boot, mut now, mut floor) = (1u32, 0u64, None::<i16>);
+    // what this boot's windows came to, by this check's own count
+    let (mut counted_us, mut truly_us) = ([0u64; 3], [0u64; 3]);
+    let (mut readings, mut not_measured, mut restarts, mut restarted) = (0u64, 0u64, 0u64, false);
+    let mut run = MeterRun { windows: 0, watched: watched as u32, measured: 0, unmeasured: [0; 3], on_frames: [0; 3], true_frames: [0; 3], on_air_us: [0; 3], digest: 0xcbf2_9ce4_8422_2325 };
+    let mut spectrum = [0i16; 81];
+
+    for window in data.get(1..).unwrap_or(&[]).chunks_exact(1 + frames as usize).take(METER_WINDOWS) {
+        run.windows += 1;
+        let about = window[0];
+        // on air is at or above the floor of the window before and the threshold
+        let limit = floor.map(|floor| floor as i32 + threshold as i32);
+        let (one_more, one_less) = (about & 0x08 != 0, about & 0x20 != 0);
+        let given = match (one_more, one_less) {
+            (true, true) => 0,
+            (false, true) => frames - 1,
+            _ => frames,
+        };
+        let (mut inside_on, mut truly_on) = ([0u32; 3], [0u32; 3]);
+        for (at, frame) in window[1..].iter().take(given as usize).enumerate() {
+            let quiet = level(limit.unwrap_or(-840) - 20);
+            let loud = level(limit.unwrap_or(-840) + METER_LEVEL_DB10[(frame >> 6) as usize]);
+            spectrum[..bins].fill(quiet);
+            for (slice, (which, placed)) in AIRTIME_SLICES.iter().zip(placed.iter().enumerate()) {
+                let on_air = limit.is_some_and(|limit| loud as i32 >= limit);
+                let position = (frame >> (2 * which)) & 3;
+                let bin = match (position, placed) {
+                    (0, _) => continue,
+                    (1, Some((first, _))) => *first,
+                    (2, Some((_, last))) => *last,
+                    (_, Some((first, _))) => first - 1,
+                    // no whole bin in the slice: the bin its lower edge is in
+                    (_, None) => ((2 * slice.low_hz - edges2(0).0) / (2 * bin_hz as u64)) as usize,
+                };
+                spectrum[bin] = loud;
+                // the bin below the lowest reaches into the slice unless it ends on its edge
+                let in_the_slice = position != 3 || edges2(bin).1 > 2 * slice.low_hz;
+                inside_on[which] += (on_air && position != 3 && placed.is_some()) as u32;
+                truly_on[which] += (on_air && in_the_slice) as u32;
+            }
+            assert!(meter.push_frame(&spectrum[..bins]));
+            if about & 0x10 != 0 && at == 0 {
+                // spectra of another length are not counted, as frames or as on air
+                spectrum.fill(i16::MAX);
+                assert!(!meter.push_frame(&spectrum[..bins - 1]) && !meter.push_frame(&spectrum[..bins + 1]) && !meter.push_frame(&[]));
+            }
+        }
+
+        let report = WindowReport { start_us: now, frames: if one_more && !one_less { frames + 1 } else if one_more { 0 } else { frames }, floor_db10: METER_FLOOR_DB10[(about & 3) as usize], floor_moved: about & 4 != 0, spans: 0, detections: 0, lost: 0 };
+        let why_not = if floor.is_none() {
+            Some(0)
+        } else if report.floor_moved {
+            Some(1)
+        } else if given != report.frames || given == 0 {
+            Some(2)
+        } else {
+            None
+        };
+        match why_not {
+            Some(why) => run.unmeasured[why] += 1,
+            None => run.measured += 1,
+        }
+        let (mut out, mut count) = ([None; 3], 0usize);
+        meter.close(boot, &report, window_us, |reading| {
+            out[count.min(2)] = Some(reading);
+            count += 1;
+        });
+        // One reading for each slice watched, in the slices' order, and none for another.
+        assert_eq!(count, watched, "{out:?}");
+        let mut out = out.iter().flatten();
+        for (which, slice) in AIRTIME_SLICES.iter().enumerate().filter(|(which, _)| placed[*which].is_some()) {
+            let reading = *out.next().expect("as many readings as slices watched");
+            // it is of the slice, edge to edge, and of this window
+            assert_eq!((reading.centre_hz - reading.width_hz as u64 / 2, reading.centre_hz - reading.width_hz as u64 / 2 + reading.width_hz as u64), (slice.low_hz, slice.high_hz), "{reading:?}");
+            assert_eq!((reading.boot, reading.start_us, reading.window_us), (boot, now, window_us), "{reading:?}");
+            // The share is the frames in which a bin wholly in the slice was at or above
+            // the limit, of the frames given, cut to a whole thousandth: or none.
+            let share = why_not.is_none().then(|| (inside_on[which] as u64 * 1_000 / given.max(1) as u64) as u16);
+            assert_eq!(reading.on_air_pm, share, "{reading:?} with {} of {given} frames on air in window {}", inside_on[which], run.windows);
+            readings += 1;
+            match share {
+                None => not_measured += 1,
+                Some(share) => {
+                    // THE promise: never more than was truly on air in the slice
+                    assert!(share as u64 * given as u64 <= truly_on[which] as u64 * 1_000, "{reading:?} and {} frames were on air", truly_on[which]);
+                    run.on_frames[which] += inside_on[which];
+                    run.true_frames[which] += truly_on[which];
+                    counted_us[which] += window_us as u64 * share as u64 / 1_000;
+                    truly_us[which] += truly_on[which] as u64 * METER_FRAME_US as u64;
+                }
+            }
+            fold(&mut run.digest, (which as u64) << 32 | share.map_or(0xFFFF, u64::from));
+            tally.on_reading(&reading, |_| ());
+        }
+        restarts += if restarted { watched as u64 } else { 0 };
+        restarted = false;
+        // A tally takes every one of them as a reading of its slice, and its sum is the
+        // shares' and never more than was truly on air.
+        let stats = tally.stats();
+        assert_eq!((stats.readings, stats.not_measured, stats.restarts), (readings, not_measured, restarts));
+        assert_eq!((stats.outside, stats.refused, stats.out_of_order, stats.too_old), (0, 0, 0, 0), "{stats:?}");
+        for (which, status) in tally.status().enumerate() {
+            assert_eq!(status.on_air_us, counted_us[which], "{status:?}");
+            assert!(status.on_air_us <= truly_us[which], "{status:?} says more than the {} that was on air", truly_us[which]);
+            assert_eq!(status.boot, placed[which].map(|_| boot));
+        }
+
+        floor = Some(report.floor_db10);
+        now += window_us as u64 + if about & 0x40 != 0 { 60_000_000 } else { 0 };
+        if about & 0x80 != 0 {
+            (boot, now, restarted) = (boot + 1, 0, true);
+            (counted_us, truly_us) = ([0; 3], [0; 3]);
+        }
+    }
+    let mut sums = tally.status().map(|status| status.on_air_us);
+    run.on_air_us = [sums.next().unwrap_or(0), sums.next().unwrap_or(0), sums.next().unwrap_or(0)];
+    run
+}
+
+/// The share of a window in which anything was on air in a slice, as `slice-airtime`'s
+/// meter counts it from the spectra themselves. What must hold, for any life
+/// [`meter_under`] can read:
+///
+/// - **The share is never more than was truly on air in the slice**, and it is exactly
+///   the frames in which a bin that lies wholly in the slice was at or above the limit,
+///   of the frames given, cut to a whole thousandth. A bin that reaches over the
+///   slice's edge is not counted, whatever is in it; a level a tenth of a decibel
+///   under the limit is not on air and one at the limit is.
+/// - **The limit is the floor of the window before**, not of the one being counted;
+///   there is no share before a first floor, when the floor moved, or when the meter
+///   was not given exactly the frames the detector counted, or none.
+/// - A spectrum of another length is refused and counts for nothing.
+/// - There is one reading for each slice that holds a whole bin, of the slice edge to
+///   edge and of the window as given, and the part the meter says it watches is those
+///   bins. A meter is not made of a bin of no width, of more slices than it has room
+///   for, of a slice that is no span, or when no slice holds a whole bin.
+/// - **A tally takes every reading as one of its slice**, counts none as outside,
+///   refused or out of order, and its sum is the shares' and never more than was truly
+///   on air.
+/// - The same bytes give the same life.
+pub fn airtime_meter(data: &[u8]) {
+    let first = meter_under(data);
+    assert_eq!(first, meter_under(data), "the same life came out differently");
+}
+
+// ---- what records would cost the evidence graph: the ledger's rules -------------------
+
+/// The storage of a life, by two bits of the set-up: places for nodes and for edges. With
+/// 16 places there are two buckets or two sets, so every entry is within reach of every
+/// other and "the least recently seen" can be checked against all of them.
+pub const LEDGER_PLACES: [(usize, usize); 4] = [(16, 16), (16, 64), (64, 16), (64, 64)];
+/// The most a writer may hold, nodes and edges. Bits 2 and 3 of the set-up say which one
+/// the first writer has; the next writer has the next.
+pub const LEDGER_QUOTA: [(u16, u16); 4] = [(64, 64), (4, 64), (64, 3), (6, 5)];
+/// The window after which an entry not seen is gone, seconds, by bits 4 and 5.
+pub const LEDGER_WINDOW_S: [u32; 4] = [1, 100, 3_600, rf_graph_cost::A2_WINDOW_S];
+/// The writers of a life.
+pub const LEDGER_OWNERS: [u8; 4] = [1, 2, 3, 255];
+/// The steps of one life.
+pub const LEDGER_STEPS: usize = 160;
+
+/// What one [`graph_ledger`] run came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LedgerRun {
+    pub steps: u32,
+    /// Writes that stored an edge, that found it there, and that stored nothing: for the
+    /// writer's node quota, for want of a place for a node, for its edge quota.
+    pub stored: u32,
+    pub seen: u32,
+    pub refused: [u32; 3],
+    /// Edges that made room for another: a writer's own at its quota, and the least
+    /// recently seen of two full sets; of those, the ones still inside the window.
+    pub replaced: u32,
+    pub evicted: u32,
+    pub premature: u32,
+    /// Edges gone because they were not seen for the window.
+    pub expired: u32,
+    /// Nodes and edges held at the end.
+    pub nodes: u32,
+    pub edges: u32,
+    /// What the ledger held at the end, folded together.
+    pub digest: u64,
+}
+
+/// One life of `rf-graph-cost`'s ledger: records turned into graph writes by its `plan`
+/// and stored under the rules it states, beside a second account kept here of who is
+/// charged for what.
+///
+/// Byte 0 is the set-up: bits 0 and 1 the storage ([`LEDGER_PLACES`]), 2 and 3 the quotas
+/// ([`LEDGER_QUOTA`]), 4 and 5 the window ([`LEDGER_WINDOW_S`]). Then three bytes a step,
+/// up to [`LEDGER_STEPS`]. The first: bits 0 and 1 the writer ([`LEDGER_OWNERS`]), bits 2
+/// to 4 the record, bits 5 to 7 the time since the step before (none, a second, half a
+/// window, a second less than a window, a window, a second more). The two others name
+/// sensors, bands, windows and ids, few of each so that they meet again. The records: an
+/// aggregate stored every window, an aggregate stored on use, a change, a Remote ID
+/// sender, a detection on up to three aggregates, a hypothesis on two supports, an
+/// operational condition with or without its aggregate; and last, by the third byte, a
+/// sweep or an edge of one of two kinds between two nodes that stand for what others
+/// hold, which may be one node twice.
+///
+/// Time does not run backwards. Panics where a property in [`graph_ledger`] does not hold.
+pub fn ledger_under(data: &[u8]) -> LedgerRun {
+    use rf_graph_cost::{plan, EdgeKind, EdgeSlot, EdgeView, Form, Item, Ledger, NodeKind, NodeRef, NodeSlot, Outcome, Quota, Reason, Support, Window, Write, ENTRY_BYTES};
+    const PLACES: usize = 64;
+    type Edges = [Option<EdgeView>; PLACES];
+    /// A node as this check accounts for it: who is charged for it, and since when.
+    #[derive(Clone, Copy)]
+    struct Charged {
+        node: NodeRef,
+        by: u8,
+        first_s: u32,
+    }
+    fn list(ledger: &Ledger<'_>) -> Edges {
+        let mut out = [None; PLACES];
+        let mut held = ledger.edges();
+        for place in out.iter_mut() {
+            *place = held.next();
+        }
+        assert!(held.next().is_none(), "more edges than places");
+        out
+    }
+    fn find(edges: &Edges, w: &Write) -> Option<EdgeView> {
+        edges.iter().flatten().find(|e| e.kind == w.kind && e.from == w.from && e.to == w.to).copied()
+    }
+    let touches = |edges: &Edges, node: NodeRef| edges.iter().flatten().any(|e| e.from == node || e.to == node);
+    fn fold(digest: &mut u64, value: u64) {
+        for byte in value.to_le_bytes() {
+            *digest = (*digest ^ byte as u64).wrapping_mul(0x0000_0100_0000_01B3);
+        }
+    }
+
+    let setup = data.first().copied().unwrap_or(0);
+    let (node_places, edge_places) = LEDGER_PLACES[(setup & 3) as usize];
+    let window_s = LEDGER_WINDOW_S[((setup >> 4) & 3) as usize];
+    let quota = |at: usize| {
+        let (nodes, edges) = LEDGER_QUOTA[(at + (setup >> 2) as usize) & 3];
+        Quota { nodes, edges }
+    };
+    let (mut node_store, mut edge_store) = ([NodeSlot::EMPTY; PLACES], [EdgeSlot::EMPTY; PLACES]);
+    // what a ledger is not made over
+    assert!(Ledger::new(&mut node_store[..8], &mut edge_store, window_s).is_none() && Ledger::new(&mut node_store, &mut edge_store[..20], window_s).is_none());
+    assert!(Ledger::new(&mut node_store, &mut edge_store, 0).is_none());
+    let mut ledger = Ledger::new(&mut node_store[..node_places], &mut edge_store[..edge_places], window_s).expect("whole buckets and sets");
+    for (at, owner) in LEDGER_OWNERS.iter().enumerate() {
+        ledger.set_quota(*owner, quota(at));
+    }
+
+    let mut run = LedgerRun { steps: 0, stored: 0, seen: 0, refused: [0; 3], replaced: 0, evicted: 0, premature: 0, expired: 0, nodes: 0, edges: 0, digest: 0xcbf2_9ce4_8422_2325 };
+    let mut charged: [Option<Charged>; PLACES] = [None; PLACES];
+    let mut refused_of = [0u32; 4];
+    let mut created = 0u64;
+    let mut now = 0u32;
+
+    for &[what, a, b] in data.get(1..).unwrap_or(&[]).as_chunks::<3>().0.iter().take(LEDGER_STEPS) {
+        run.steps += 1;
+        let at = (what & 3) as usize;
+        let owner = LEDGER_OWNERS[at];
+        now += [0, 0, 1, 1, window_s / 2, window_s - 1, window_s, window_s + 1][(what >> 5) as usize];
+        let window_of = |a: u8, b: u8| Window { sensor: (a & 3) as u32, band: ((a >> 2) & 3) as u32, window: (b & 15) as u64 };
+        let form = if b & 0x80 != 0 { Form::OnUse } else { Form::EveryWindow };
+        let on = [window_of(a, b), window_of(a, b.wrapping_add(1)), window_of(a.wrapping_add(4), b)];
+        let supports = [Support::Detection((b & 7) as u64), Support::RemoteId((a & 7) as u64)];
+        let record = (what >> 2) & 7;
+        let item = match record {
+            0 | 1 => Some(Item::Aggregate(on[0])),
+            2 => Some(Item::Change(on[0])),
+            3 => Some(Item::RemoteId { sensor: (a & 3) as u32, key: (b & 7) as u64 }),
+            4 => Some(Item::Detection { id: ((a >> 4) & 7) as u64, on: &on[..1 + (b >> 4 & 3) as usize % 3] }),
+            5 => Some(Item::Hypothesis { id: ((a >> 4) & 7) as u64, rests_on: &supports }),
+            6 => Some(Item::Operational { sensor: (a & 3) as u32, condition: 1 + ((a >> 2) & 7), since_s: (b & 3) as u32, on: (b & 0x40 != 0).then_some(on[0]) }),
+            _ => None,
+        };
+        let form = match record {
+            0 => Form::EveryWindow,
+            1 => Form::OnUse,
+            _ => form,
+        };
+        // The writes the record causes: as many as stated, and only of the kinds stated.
+        let (mut writes, mut count) = ([None; 8], 0usize);
+        if let Some(item) = &item {
+            let said = plan(item, form, |w| {
+                writes[count.min(7)] = Some(w);
+                count += 1;
+            });
+            let expected = match (*item, form) {
+                (Item::Change(_), Form::OnUse) => 2,
+                (Item::Aggregate(_) | Item::Change(_) | Item::RemoteId { .. }, _) => 1,
+                (Item::Detection { on, .. }, _) => 2 * on.len(),
+                (Item::Hypothesis { rests_on, .. }, _) => rests_on.len(),
+                (Item::Operational { on, .. }, _) => if on.is_some() { 3 } else { 1 },
+            };
+            assert_eq!((said, count), (expected, expected), "{item:?}");
+            for w in writes.iter().flatten() {
+                let kinds = matches!(
+                    (w.kind, w.from.kind, w.to.kind),
+                    (EdgeKind::ObservedBy, NodeKind::Observation | NodeKind::Band | NodeKind::RemoteId, NodeKind::Sensor)
+                        | (EdgeKind::FiredOn, NodeKind::Detection, NodeKind::Observation)
+                        | (EdgeKind::RestsOn, NodeKind::Explanation, NodeKind::Detection | NodeKind::RemoteId)
+                        | (EdgeKind::About, NodeKind::OperationalAlert, NodeKind::Sensor | NodeKind::Observation)
+                );
+                assert!(kinds, "{w:?}");
+            }
+            // an aggregate nothing refers to is a node of its own only in the first form
+            if let Item::Aggregate(_) = item {
+                assert_eq!(writes[0].map(|w| w.from.kind), Some(if form == Form::OnUse { NodeKind::Band } else { NodeKind::Observation }));
+            }
+        } else if b & 1 != 0 {
+            let kind = if b & 2 != 0 { EdgeKind::RestsOn } else { EdgeKind::Other };
+            writes[0] = Some(Write { kind, from: NodeRef::other((a & 15) as u64), to: NodeRef::other((a >> 4) as u64) });
+        } else {
+            // A sweep takes every edge not seen for the window and nothing else.
+            let before = list(&ledger);
+            ledger.sweep(now);
+            let after = list(&ledger);
+            let mut left = before.iter().flatten().filter(|e| now - e.last_s < window_s);
+            for e in after.iter().flatten() {
+                assert_eq!(left.next(), Some(e));
+            }
+            assert!(left.next().is_none(), "a sweep took an edge inside the window");
+            run.expired += (before.iter().flatten().count() - after.iter().flatten().count()) as u32;
+            for place in charged.iter_mut() {
+                if place.is_some_and(|c| !touches(&after, c.node)) {
+                    *place = None;
+                }
+            }
+        }
+
+        for w in writes.iter().flatten() {
+            let before = list(&ledger);
+            let counters = ledger.counters();
+            let outcome = ledger.write(owner, *w, now);
+            let after = list(&ledger);
+            let there = find(&before, w);
+            let stale = there.is_some_and(|e| now - e.last_s >= window_s);
+            // What stands once an entry of the same name that was not seen for a window is gone.
+            let mut standing = before;
+            if stale {
+                run.expired += 1;
+                for place in standing.iter_mut() {
+                    if place.is_some_and(|e| e.kind == w.kind && e.from == w.from && e.to == w.to) {
+                        *place = None;
+                    }
+                }
+                for place in charged.iter_mut() {
+                    if place.is_some_and(|c| !touches(&standing, c.node)) {
+                        *place = None;
+                    }
+                }
+            }
+            let is_charged = |node: NodeRef| charged.iter().flatten().any(|c| c.node == node);
+            let held_nodes = charged.iter().flatten().count();
+            let own_nodes = charged.iter().flatten().filter(|c| c.by == owner).count();
+            let own_edges = standing.iter().flatten().filter(|e| e.by == owner).count();
+            let needed = !is_charged(w.from) as usize + (w.to != w.from && !is_charged(w.to)) as usize;
+            // Of the edges that stood, which went; the rest are as they were.
+            let mut gone: Option<EdgeView> = None;
+            for e in standing.iter().flatten() {
+                let key = Write { kind: e.kind, from: e.from, to: e.to };
+                match find(&after, &key) {
+                    None => {
+                        assert!(gone.is_none(), "one write took two edges: {gone:?} and {e:?}");
+                        gone = Some(*e);
+                    }
+                    Some(now_is) => assert!(now_is == *e || key == *w, "{w:?} changed {e:?} to {now_is:?}"),
+                }
+            }
+            let now_there = find(&after, w);
+            match outcome {
+                Outcome::Seen => {
+                    let was = there.filter(|_| !stale).expect("seen, and it was not there");
+                    assert_eq!(now_there, Some(EdgeView { count: was.count.saturating_add(1), last_s: now, ..was }));
+                    assert!(gone.is_none());
+                    run.seen += 1;
+                }
+                Outcome::Stored => {
+                    assert!(there.is_none() || stale, "{w:?} was there");
+                    assert_eq!(now_there, Some(EdgeView { kind: w.kind, from: w.from, to: w.to, by: owner, class: w.kind.class(), count: 1, last_s: now, first_h: (now / 3_600) as u16 }));
+                    let at_quota = own_edges >= quota(at).edges as usize;
+                    match gone {
+                        None => assert!(!at_quota, "{w:?} was stored above the quota"),
+                        Some(e) if at_quota => {
+                            assert_eq!(e.by, owner, "at its quota a writer took another's edge");
+                            run.replaced += 1;
+                        }
+                        Some(e) => {
+                            assert!(standing.iter().flatten().count() >= 16, "an edge was pushed out of a set that had room");
+                            run.evicted += 1;
+                            run.premature += (now - e.last_s < window_s) as u32;
+                        }
+                    }
+                    // with two sets every edge is in reach, and the one that went was the oldest
+                    if let Some(e) = gone.filter(|_| edge_places == 16) {
+                        assert!(standing.iter().flatten().filter(|o| !at_quota || o.by == owner).all(|o| o.last_s >= e.last_s), "{e:?} went and was not the least recently seen");
+                    }
+                    run.stored += 1;
+                }
+                Outcome::Refused(why) => {
+                    // A refused write stores nothing, and takes nothing from anyone.
+                    assert!(there.is_none() || stale);
+                    assert!(now_there.is_none() && gone.is_none(), "{w:?} was refused ({why:?}) and {gone:?} went for it");
+                    let over = own_nodes + needed > quota(at).nodes as usize;
+                    match why {
+                        Reason::NodeQuota => assert!(needed > 0 && over),
+                        Reason::Bucket => assert!(needed > 0 && !over && held_nodes + needed > 16),
+                        // the last of the three: only when there was a place for a node
+                        Reason::EdgeQuota => assert!(own_edges >= quota(at).edges as usize && edge_places > 16 && !(needed > 0 && (over || node_places == 16 && held_nodes == 16))),
+                    }
+                    run.refused[why as usize] += 1;
+                    refused_of[at] += 1;
+                }
+            }
+            if !matches!(outcome, Outcome::Refused(_)) && !matches!(outcome, Outcome::Seen) {
+                assert!(needed == 0 || own_nodes + needed <= quota(at).nodes as usize, "{w:?} was stored above the node quota");
+            }
+            // Who is charged: a node that was there stays with the writer that brought it; one
+            // that was not is charged to this one; one without an edge is gone.
+            for place in charged.iter_mut() {
+                if place.is_some_and(|c| !touches(&after, c.node)) {
+                    *place = None;
+                }
+            }
+            for node in [w.from, w.to] {
+                if touches(&after, node) && !charged.iter().flatten().any(|c| c.node == node) {
+                    let free = charged.iter_mut().find(|c| c.is_none()).expect("no more nodes than places");
+                    *free = Some(Charged { node, by: owner, first_s: now });
+                    created += 1;
+                }
+            }
+            let c = ledger.counters();
+            assert_eq!((c.nodes_created, c.edges_created), (created, run.stored as u64), "after {w:?}: {outcome:?}");
+            assert_eq!((c.quota_replacements, c.evictions, c.premature), (run.replaced as u64, run.evicted as u64, run.premature as u64), "after {w:?}: {outcome:?}, before {counters:?}");
+            assert_eq!([c.node_quota_drop, c.bucket_drop, c.edge_quota_drop], run.refused.map(u64::from));
+            assert_eq!(ledger.has(w.from), touches(&after, w.from));
+            assert_eq!(ledger.has(w.to), touches(&after, w.to));
+        }
+
+        // The ledger's own account against the one kept here.
+        let held = list(&ledger);
+        let edges = held.iter().flatten().count();
+        let nodes = charged.iter().flatten().count();
+        assert_eq!((ledger.nodes_held() as usize, ledger.edges_held() as usize), (nodes, edges));
+        assert_eq!(ledger.bytes_held(), ((nodes + edges) * ENTRY_BYTES) as u64);
+        for c in charged.iter().flatten() {
+            assert!(touches(&held, c.node) && ledger.has(c.node), "{:?} is held and no edge points at it", c.node);
+            assert_eq!(ledger.first_seen(c.node), Some(c.first_s), "{:?}", c.node);
+        }
+        for e in held.iter().flatten() {
+            assert!(charged.iter().flatten().any(|c| c.node == e.from) && charged.iter().flatten().any(|c| c.node == e.to), "{e:?} points at a node that is not held");
+            assert_eq!(e.class, e.kind.class());
+        }
+        for (at, owner) in LEDGER_OWNERS.iter().enumerate() {
+            let is = Quota { nodes: charged.iter().flatten().filter(|c| c.by == *owner).count() as u16, edges: held.iter().flatten().filter(|e| e.by == *owner).count() as u16 };
+            assert_eq!(ledger.held(*owner), is, "writer {owner}");
+            // THE promise: no writer holds more than its quota
+            assert!(is.nodes <= quota(at).nodes && is.edges <= quota(at).edges, "writer {owner} holds {is:?} and may hold {:?}", quota(at));
+            assert_eq!(ledger.refused(*owner), refused_of[at]);
+        }
+        for kind in [NodeKind::Sensor, NodeKind::Band, NodeKind::Observation, NodeKind::RemoteId, NodeKind::Detection, NodeKind::Explanation, NodeKind::OperationalAlert, NodeKind::Other] {
+            assert_eq!(ledger.count_nodes(kind) as usize, charged.iter().flatten().filter(|c| c.node.kind == kind).count());
+        }
+        for kind in [EdgeKind::ObservedBy, EdgeKind::FiredOn, EdgeKind::RestsOn, EdgeKind::About, EdgeKind::Other] {
+            assert_eq!(ledger.count_edges(kind) as usize, held.iter().flatten().filter(|e| e.kind == kind).count());
+        }
+    }
+
+    // A writer that was given no quota stores nothing.
+    let last = Write { kind: EdgeKind::Other, from: NodeRef::other(1_000), to: NodeRef::other(1_001) };
+    assert_eq!((ledger.write(9, last, now), ledger.held(9), ledger.refused(9)), (Outcome::Refused(Reason::NodeQuota), Quota::default(), 1));
+
+    (run.nodes, run.edges) = (ledger.nodes_held(), ledger.edges_held());
+    for e in ledger.edges() {
+        fold(&mut run.digest, (e.kind as u64) << 56 | (e.by as u64) << 48 | (e.count as u64) << 32 | e.last_s as u64);
+        fold(&mut run.digest, e.from.id ^ e.to.id.rotate_left(32));
+    }
+    run
+}
+
+/// Records as writes to an evidence graph, and the ledger that stores them under the
+/// graph's rules, as `rf-graph-cost` models them. What must hold, for any life
+/// [`ledger_under`] can read:
+///
+/// - **No writer ever holds more than its quota**, of nodes or of edges, and what the
+///   ledger says a writer holds is what a second account gives.
+/// - **A node lives only while an edge points at it**, stays charged to the writer that
+///   brought it, with the time it was first written, until its last edge is gone; and no
+///   edge points at a node that is not held.
+/// - **A write that is refused stores nothing and takes nothing**: no edge goes to make
+///   room for one that is not stored. A write that is stored takes at most one edge: the
+///   writer's own when it is at its quota, and otherwise one of at least sixteen. Where
+///   every edge is in reach it is the least recently seen of them.
+/// - A repeated edge adds one to its count and renews its time and nothing else; one not
+///   seen for a window counts as gone and is stored as new. No other edge is changed.
+/// - A sweep takes every edge not seen for the window and nothing else.
+/// - Every refusal has the reason stated for it, and the counters are of what happened.
+/// - A record causes as many writes as stated, of the kinds stated. None is of the kinds
+///   that stand for what others hold.
+/// - The same bytes give the same life.
+pub fn graph_ledger(data: &[u8]) {
+    let first = ledger_under(data);
+    assert_eq!(first, ledger_under(data), "the same life came out differently");
+}
+
+// ---- where a span lies in the band plan -----------------------------------------------
+
+/// How far from a band's edge a span's edge is put, Hz.
+pub const SPAN_OFF_HZ: [i64; 8] = [0, -1, 1, 0, -12_500, 12_500, -40_000_000, 300_000_000];
+/// The spans of one input.
+pub const SPAN_STEPS: usize = 64;
+
+/// What one [`band_lookup`] run came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpanRun {
+    pub spans: u32,
+    /// Bands that hold a span whole, bands a span reaches into, and stated frequencies a
+    /// span covers.
+    pub contained: u32,
+    pub met: u32,
+    pub covered: u32,
+    /// Spans whose lower edge would lie below zero.
+    pub clipped: u32,
+    /// Every answer, folded together.
+    pub digest: u64,
+}
+
+/// Spans looked up in `band-plan`, four bytes each, up to [`SPAN_STEPS`]. The first byte,
+/// modulo 4, says how the three others are read:
+///
+/// 0. From an edge of one band to an edge of another: the second and the third byte name
+///    the bands, bits 2 and 3 of the first which edges, and the fourth how far from each
+///    ([`SPAN_OFF_HZ`]). A name with its highest bit set is a stated frequency instead.
+/// 1. One frequency: that first edge.
+/// 2. A centre that is an edge of a band and a width of a power of two, from 1 Hz to the
+///    widest there is.
+/// 3. A low or a very high centre: a power of two, with a width of another.
+///
+/// Panics where a property in [`band_lookup`] does not hold.
+pub fn spans_under(data: &[u8]) -> SpanRun {
+    use band_plan::{containing, covering, meeting, Mhz, BANDS, CENTRES};
+    use core::fmt::Write as _;
+    fn fold(digest: &mut u64, value: u64) {
+        for byte in value.to_le_bytes() {
+            *digest = (*digest ^ byte as u64).wrapping_mul(0x0000_0100_0000_01B3);
+        }
+    }
+    /// Text of a frequency: twenty digits and a point at the most.
+    struct Text {
+        bytes: [u8; 24],
+        len: usize,
+    }
+    impl core::fmt::Write for Text {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            for b in s.bytes() {
+                *self.bytes.get_mut(self.len).ok_or(core::fmt::Error)? = b;
+                self.len += 1;
+            }
+            Ok(())
+        }
+    }
+    let edge = |name: u8, upper: bool, off: u8| {
+        let band = &BANDS[name as usize % BANDS.len()];
+        let hz = match (name & 0x80 != 0, upper) {
+            (true, _) => CENTRES[(name & 0x7F) as usize % CENTRES.len()].hz,
+            (false, true) => band.high_hz,
+            (false, false) => band.low_hz,
+        };
+        hz.saturating_add_signed(SPAN_OFF_HZ[(off & 7) as usize])
+    };
+
+    let mut run = SpanRun { spans: 0, contained: 0, met: 0, covered: 0, clipped: 0, digest: 0xcbf2_9ce4_8422_2325 };
+    for &[how, a, b, c] in data.as_chunks::<4>().0.iter().take(SPAN_STEPS) {
+        run.spans += 1;
+        let one = edge(a, how & 4 != 0, c);
+        let (centre_hz, width_hz) = match how & 3 {
+            0 => {
+                let other = edge(b, how & 8 != 0, c >> 3);
+                let (low, high) = (one.min(other), one.max(other));
+                (low + (high - low) / 2, high - low)
+            }
+            1 => (one, 0),
+            2 => (one, u64::MAX >> (b & 63)),
+            _ => (u64::MAX >> (a & 63), u64::MAX >> (b & 63)),
+        };
+        // The span as stated: half its width below its centre and the rest above. Worked
+        // out in 128 bits, where neither edge can run into an end.
+        let low = centre_hz as i128 - (width_hz / 2) as i128;
+        let high = low + width_hz as i128;
+        run.clipped += (low < 0) as u32;
+        let holds = |b: &band_plan::Band| b.low_hz as i128 <= low && high <= b.high_hz as i128;
+        let meets = |b: &band_plan::Band| if width_hz == 0 { holds(b) } else { (b.low_hz as i128) < high && low < b.high_hz as i128 };
+
+        // Every band that holds the whole span, once each, the narrowest first and two of
+        // one width in the table's order; and then no more, however often one asks.
+        let mut found = containing(centre_hz, width_hz);
+        let (mut count, mut last) = (0usize, None::<(u64, usize)>);
+        for _ in 0..BANDS.len() {
+            let Some(band) = found.next() else { break };
+            let place = BANDS.iter().position(|b| b == band).expect("a band of the table");
+            assert!(holds(band), "{centre_hz} Hz, {width_hz} Hz wide, is not in {band:?}");
+            let key = (band.high_hz - band.low_hz, place);
+            assert!(last.is_none_or(|last| last < key), "{band:?} after a wider one, or twice");
+            last = Some(key);
+            count += 1;
+            fold(&mut run.digest, place as u64);
+        }
+        assert_eq!(count, BANDS.iter().filter(|b| holds(b)).count(), "{centre_hz} Hz, {width_hz} Hz wide");
+        assert!((0..3).all(|_| found.next().is_none()));
+        run.contained += count as u32;
+
+        // Every band it reaches into, in the table's order.
+        assert!(meeting(centre_hz, width_hz).eq(BANDS.iter().filter(|b| meets(b))), "{centre_hz} Hz, {width_hz} Hz wide, runs from {low} to {high}");
+        assert!(containing(centre_hz, width_hz).all(|held| meeting(centre_hz, width_hz).any(|met| held == met)));
+        run.met += meeting(centre_hz, width_hz).count() as u32;
+        // Every stated frequency it covers, lowest first.
+        assert!(covering(centre_hz, width_hz).eq(CENTRES.iter().filter(|c| low <= c.hz as i128 && c.hz as i128 <= high)), "{centre_hz} Hz, {width_hz} Hz wide, runs from {low} to {high}");
+        run.covered += covering(centre_hz, width_hz).count() as u32;
+        fold(&mut run.digest, (run.met as u64) << 32 | run.covered as u64);
+
+        // A slice of `slice-airtime` holds a span when the band it was made from does.
+        if let Ok(width) = u32::try_from(width_hz) {
+            for slice in slice_airtime::slices() {
+                assert_eq!(slice.holds(centre_hz, width), slice.low_hz as i128 <= low && high <= slice.high_hz as i128, "{slice:?}");
+            }
+        }
+
+        // A frequency printed in megahertz reads back as itself, with no decimal it does
+        // not need.
+        for hz in [centre_hz, width_hz] {
+            let mut text = Text { bytes: [0; 24], len: 0 };
+            assert!(write!(text, "{}", Mhz(hz)).is_ok(), "{hz} takes more than 24 characters");
+            let text = &text.bytes[..text.len];
+            let point = text.iter().position(|b| *b == b'.').unwrap_or(text.len());
+            let digits = |s: &[u8]| s.iter().fold(0u128, |n, d| {
+                assert!(d.is_ascii_digit());
+                n * 10 + (d - b'0') as u128
+            });
+            let part = text.get(point + 1..).unwrap_or(&[]);
+            assert!(part.len() <= 6 && part.last() != Some(&b'0') && (part.is_empty() == (point == text.len())));
+            assert_eq!(digits(&text[..point]) * 1_000_000 + digits(part) * 10u128.pow(6 - part.len() as u32), hz as u128);
+        }
+    }
+    run
+}
+
+/// Where a span lies, as `band-plan` looks it up. What must hold, for any span a centre
+/// and a width of 64 bits can state:
+///
+/// - **`containing` gives every band that holds the whole span** and no other, once each,
+///   the narrowest first, and ends.
+/// - **`meeting` gives every band the span reaches into**, in the table's order, and
+///   **`covering` every stated frequency in it**, lowest first: also for a span whose lower
+///   edge would lie below zero, which reaches no higher for that.
+/// - A band that holds a span is one it meets.
+/// - `slice-airtime`'s slices hold the spans their bands hold.
+/// - A frequency printed in megahertz reads back as itself.
+///
+/// A label is where a frequency lies in a published plan. Nothing here says what was
+/// transmitting.
+pub fn band_lookup(data: &[u8]) {
+    let first = spans_under(data);
+    assert_eq!(first, spans_under(data), "the same spans came out differently");
 }

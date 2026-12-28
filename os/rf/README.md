@@ -28,7 +28,7 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`rf-evidence/`](rf-evidence/) | — | Maps every layer's output into one `RfEvidence` value | — |
 | [`rid-ingest/`](rid-ingest/) | 1, front end | Reads Bluetooth LE advertising reports, Broadcom Wi-Fi scan results and Wi-Fi NAN action frames, extracts Remote ID, joins fragmented Bluetooth 5 reports under limits no sender can push back, and joins one transmitter's frames and authentication pages into a track | Linux and Zephyr headers, cross-checked against heqk's own CYW43455 drivers |
 | [`spectrum-ingest/`](spectrum-ingest/) | 3 | The Layer-3 crates as one pipeline, with one path for bursts and one for what stays on air: spectra in; per-window measurements, occupied spans, rule firings and reception-quality facts out | None needed |
-| [`rf-fuzz/`](rf-fuzz/) | 1, 2 | Checks for the code that reads bytes from the air, and for the sorter and the hop detectors on any list of bursts: what must hold for any input, run by this workspace's tests with a fixed seed and by libFuzzer (`tools/fuzz/heqk-rf`) | — |
+| [`rf-fuzz/`](rf-fuzz/) | 1, 2 | Checks for the code that reads bytes from the air, for the sorter and the hop detectors on any list of bursts, for the path from spectra to events on any frames, for the correlator on any order of inputs at any times, for the reader of a recording of samples on any bytes, for the position arithmetic on any scene, for the update rules with their store on any life of a unit, for the track check on any two reports, for the clock that evidence is timed by on any life of it, for the tally of time on air in a slice on any readings, for the meter that counts that time from any spectra, for the model of the evidence graph's tables on any records, and for the band plan's lookups on any span: what must hold for any input, run by this workspace's tests with a fixed seed and by libFuzzer (`tools/fuzz/heqk-rf`) | — |
 | [`radio-environment/`](radio-environment/) | — | Counts what the Bluetooth and Wi-Fi scans see, by kind of address and by band, keeps no address, and reports a change once it has held for several scan passes (backlog R0-4). `own_name` says when one of the node's own network names is seen from an address outside its own set over several passes, and keeps no foreign address (backlog U-6, host tests) | Address kinds and the chanspec band field |
 | [`evidence-time/`](evidence-time/) | — | A sensor's time as an estimate of common time with a bound that widens until the clock is set again; puts two events in order only when their bounds allow it (backlog T-1, to ADR draft 0092, which is not ratified) | None needed |
 | [`rf-graph-cost/`](rf-graph-cost/) | — | A host model of what RF records would cost the evidence graph: the writes a record causes, and a ledger under ADR 0089 Amendment A2's rules that counts what is held and what is refused (backlog G-2; adds no kind to the graph) | None needed |
@@ -37,18 +37,18 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`sensor-command/`](sensor-command/) | — | The six commands a node may send a sensor unit, as bytes: the unit's strict reader, the node's writer and its numbering (the layout is a proposal) | An Ethernet sensor unit, which does not exist |
 | [`sensor-update/`](sensor-update/) | — | Which image a sensor unit starts: two slots, a trial that must be confirmed, a version floor that only rises, a recovery image when neither slot can run (backlog B-3, the part with no cryptography in it; the signature check is the caller's). `store` keeps that state in two copies, so a write cut short by a power loss is not read as a whole one | An Ethernet sensor unit, which does not exist |
 | [`sensor-detect/`](sensor-detect/) | — | What a node does with an observation it has taken from a sensor unit: bursts, one to a record or in lists, into windows and the hopping detectors, broadcast messages into the Remote ID and DroneID decoders, spans that stay on air followed across windows and through the two rules for them, each result with the time the unit stated and its bound, and with what is known not to have arrived (record numbers passed over, observations the unit says it dropped); a watch that says when a band's noise floor, as the unit reports it, has been outside its calibrated range for longer than a set time (the fact behind OP-12, with no cause named); a comparison that lays the firings of several sensors of a site side by side in common time and says, for each, which other sensors fired the same and which listened and did not, with every reason a sensor's silence says nothing told apart; with a test that runs the whole chain from synthetic spectra through a simulated unit and a link to a hypothesis (the part of backlog I-1 after a record is taken; not the service). `place` names the published band an event lies in: a label, which no rule reads | An Ethernet sensor unit, which does not exist |
-| [`rf-correlate/`](rf-correlate/) | all | Connects rule firings, steady and periodic emitters and location broadcasts into hypotheses, each with the alternatives it could not rule out; takes firings and broadcasts from several receivers, each placed on one timeline with a bound, and says two things overlapped only for the time they surely did; takes a steady or periodic emitter a sensor unit measured, and pairs it only if the unit was seen to have been watching before it came on air; a hypothesis never opens an alert | None needed |
+| [`rf-correlate/`](rf-correlate/) | all | Connects rule firings, steady and periodic emitters and location broadcasts into hypotheses, each with the alternatives it could not rule out; takes firings and broadcasts from several receivers, each placed on one timeline with a bound, and says two things overlapped only for the time they surely did; takes a steady or periodic emitter a sensor unit measured, and pairs it only if the unit was seen to have been watching before it came on air; proposes, and joins nothing, that matching firings at two receivers are one transmitter; a hypothesis never opens an alert | None needed |
 
 ```
-cargo test --workspace --release --locked      # 716 tests, on the host
+cargo test --workspace --release --locked      # 745 tests, on the host
 ```
 
 ## Verification status — read before relying on it
 
 | Claim | Status | Evidence |
 |---|---|---|
-| The code matches the references it was written from | **unit-tested on the host** | 716 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
-| Bytes a sender chose cannot break the parsers' stated properties | **fuzzed on the host**; two defects found and fixed | [`rf-fuzz`](rf-fuzz/): fixed-seed mutation tests in `cargo test`, and eleven libFuzzer targets run for 300 s each on a development machine without the address sanitizer; the first eight also ran in CI with it, 60 s each (the last three changes to the checks of `sensor_ingest` and `sensor_detect` have not, nor have the ninth to eleventh targets, `ais_line`, `adsb_frame` and `burst_list`, the last of which is not a parser: it holds the sorter and the hop detectors to a well-formed result on any list of bursts). Seeds are made up. A pass is not a proof |
+| The code matches the references it was written from | **unit-tested on the host** | 745 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
+| Bytes a sender chose cannot break the parsers' stated properties | **fuzzed on the host**; nine defects found and fixed | [`rf-fuzz`](rf-fuzz/): fixed-seed mutation tests in `cargo test`, and twenty-two libFuzzer targets run for 300 s each on a development machine without the address sanitizer; the first eight also ran in CI with it, 60 s each (the last three changes to the checks of `sensor_ingest` and `sensor_detect` have not, nor have the ninth to twenty-second targets, `ais_line`, `adsb_frame`, `burst_list`, `spectra`, `correlate`, `iq_samples`, `emitter_area`, `update_store`, `track_pair`, `clock_life`, `airtime`, `airtime_meter`, `graph_ledger` and `band_lookup`; the last twelve are not parsers of bytes from the air: they hold the sorter with the hop detectors to a well-formed result on any list of bursts, the path from spectra to events to its own books on any frames at any times, the correlator to well-formed hypotheses that rest on what they name, whatever the times and bounds, the reader of a recording with the transform behind it to a report whose books add up and levels that stay in range, whatever the file holds, the position arithmetic to its two promises on scenes where their conditions hold, the update rules with their store to what they promise through any life of one unit, power lost in any write, the track check to a distance never above a way between two places, a sensor's clock to stamps that hold their moment while the drift and the readings are what they were stated to be, the tally of time on air to a sum never above what was truly on air within one hour, the meter to a share never above it in one window, the graph model's ledger to its quotas and to a second account of who is charged for what, and the band plan's lookups to what exact arithmetic gives). Seeds are made up. A pass is not a proof |
 | It builds for heqk's target | **compile check only**, run by hand, not gated | `cargo check -Zbuild-std=core --target aarch64-unknown-none-softfloat` |
 | It decodes or detects a real signal | **not tested** | No over-the-air capture and no real transmitter has been used. No detection rate, false-alarm rate or range is claimed. [`capture-replay`](capture-replay/) is the way a recording gets in, and has read only recordings its own tests made |
 | It runs on a device | **not tested** | Not wired into the kernel; no hardware run of any kind |
@@ -120,7 +120,9 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   set" and no more: an extender the owner did not enter is outside, and a network that
   copies our address as well as our name is taken for ours.
 - `evidence-time`: a model of an ADR draft that is not ratified; its bounds rest on a drift
-  figure nobody has measured and on readings the caller vouches for; `sensor-detect` puts a
+  figure nobody has measured and on readings the caller vouches for (until 2026-12-28 the
+  bound of an event timed early was short by the drift over the timing error; `rf-fuzz`
+  found it and it is fixed); `sensor-detect` puts a
   stamp on what a sensor's records give and compares several sensors' firings within the
   bounds, and `rf-correlate` takes a time with its bound from the caller; not called by the
   kernel.
@@ -148,7 +150,9 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   verifier in its tests is a stand-in. The signing identity for sensor firmware is not
   decided, the recovery image is not designed, and B-3's own acceptance is not met by it.
   Its two-copy store was cut at every byte on arrays in a test; no storage part was
-  written, and the checksum is against accidents, not against a writer.
+  written, and the checksum is against accidents, not against a writer. An image that
+  was offered and never kept is not started off trial, on the condition that the caller
+  stores the mark before it writes the image; nothing here can see that order.
 - `sensor-detect`: one sensor's path, tested behind a simulated unit on spectra with no
   noise and one stand-in transmitter; with one burst a record, a unit allowed fewer records
   a second than a link sends packets still makes the rule fire, with a packet interval that
@@ -172,7 +176,7 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   and, for what stays on air, on three simulated units whose clocks agree exactly; not
   called by the kernel.
 - `rf-fuzz`: checks only the properties it states, on made-up seeds; covers the code that
-  reads bytes from the air (Layers 1 and 2), the count of the scans, the sensor unit's records and commands, the lines from a receiver of ships' broadcasts and the frames aircraft broadcast; of the Layer-3 crates only the sorter and the hop detectors, on a list of bursts, where it says a result is well formed and not that it is right (31 of 57 faults put into the sorter pass it); the libFuzzer run
+  reads bytes from the air (Layers 1 and 2), the count of the scans, the sensor unit's records and commands, the lines from a receiver of ships' broadcasts and the frames aircraft broadcast; of the Layer-3 crates the sorter and the hop detectors on a list of bursts, where it says a result is well formed and not that it is right (31 of 57 faults put into the sorter pass it), the path from spectra to events on frames built from four rectangular emitters over a flat floor, the correlator on made-up firings, where it says a hypothesis is well formed and not that it is true, the reader of a recording with `iq-spectrum` on a recording's bytes, where it says the report's books add up and levels are in range and not that a level is right, and the position arithmetic on scenes worked out from one place, a straight path and clocks inside their bounds, where it says the crate's two promises hold and nothing about a reflection or a bound stated too small, the update rules with their store on the life of one careful unit whose verifier is a flag in the input, the track check against a way between two places worked out on the same low sphere, the clock in one made-up world where the oscillator's rate changes only between steps, the tally of time on air on three of the plan's slices with one repeating pattern truly on air, the meter on four sets of spectra with at most one loud bin in a slice and no detector beside it, and the graph model's ledger on tables of 16 and 64 places with time that never runs backwards; the libFuzzer run
   recorded there had no address sanitizer, and the CI fuzz job does not start on a change
   to `os/rf` alone.
 - `dji-droneid-decoder`: the CRC algorithm is unknown, so integrity is not checked (a
@@ -225,7 +229,10 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   on air and cannot tell a transmitter that was off from a rule that failed.
 - `burst-extract`: `min_frames` counts frames, so the shortest burst it accepts changes with
   the frame period: at 32 µs frames the default of three let noise chains through (26 stray
-  bursts in 20.8 million readings of the `iq-spectrum` test), six did not (none); start times are good to one frame, two when a noise spike directly
+  bursts in 20.8 million readings of the `iq-spectrum` test), six did not (none). A shortest
+  time, `min_duration_us`, means the same at every frame period, but it is off by default
+  and only `capture-replay` sets it (192 µs): what the right time is for a given receiver
+  has not been measured; start times are good to one frame, two when a noise spike directly
   precedes a burst; overlapping transmissions within the merge margin are one burst, so a
   burst that close to a continuous carrier is taken for part of it; a carrier holds one of
   the sixteen burst slots for as long as it stays; the thresholds are starting points, not
@@ -250,7 +257,9 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   not mean none was sent; it believes the bound it is given for each time, and a clock
   further off than its bound gives a wrong pairing; two receivers that hear one link give
   two hypotheses that nothing joins, and the count of receivers each states is the count
-  when it was formed; a steady emitter another receiver measured is paired only on the
+  when it was formed; that the two are one transmitter is a third hypothesis, made from
+  settings and times alone, which two transmitters alike, one beside each receiver,
+  would also give; a steady emitter another receiver measured is paired only on the
   caller's statement of since when that receiver's reports are whole, which rests on the
   receiver having measured every window;
   the comparison of several sensors in `sensor-detect` is not an input to it.

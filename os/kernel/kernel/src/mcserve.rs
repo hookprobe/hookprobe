@@ -544,20 +544,38 @@ impl McNode {
                     self.alert_cursor = Some(newest.unwrap_or(0)); // first look: history never alerts
                     return;
                 }
-                let Some((seq, rule, src, dst, dport, verdict)) = pick else { return };
-                // one detection per step, oldest first: below-threshold and gated-out ones advance the cursor too
-                self.alert_cursor = Some(seq);
-                let info = crate::rulecat::lookup_or_generic(rule);
-                if info.severity > hook.min_sev {
-                    return;
-                }
-                let Some(held) = (unsafe { (*core::ptr::addr_of_mut!(ALERT_GATE)).admit(rule, src, now_ms as u64) }) else {
-                    unsafe { (*core::ptr::addr_of_mut!(ah::STATS_HELD)) += 1 };
-                    return;
+                let mut mb = [0u8; 64];
+                let n = if let Some((seq, rule, src, dst, dport, verdict)) = pick {
+                    // one detection per step, oldest first: below-threshold and gated-out ones advance the cursor too
+                    self.alert_cursor = Some(seq);
+                    let info = crate::rulecat::lookup_or_generic(rule);
+                    if info.severity > hook.min_sev {
+                        return;
+                    }
+                    let Some(held) = (unsafe { (*core::ptr::addr_of_mut!(ALERT_GATE)).admit(rule, src, now_ms as u64) }) else {
+                        unsafe { (*core::ptr::addr_of_mut!(ah::STATS_HELD)) += 1 };
+                        return;
+                    };
+                    let a = ah::Alert { seq, rule_id: crate::rulecat::HEQK_RULE_BAND + rule as u32, msg: info.msg, severity: info.severity, src, dst, dport,
+                        action: if verdict == 2 { "dropped" } else { "observed" }, held_back: held };
+                    ah::request(&hook, &a, unsafe { &mut *core::ptr::addr_of_mut!(ALERT_REQ) })
+                } else {
+                    // D-01: no detection is waiting: one notice per new restricted device, through the same storm gate
+                    // (once an hour per device, MAX_PER_HOUR in all). Owner policy, not a detection: `action` = its policy.
+                    use crate::devpolicy as dp;
+                    if dp::NEW_ALERT_SEVERITY > hook.min_sev {
+                        return;
+                    }
+                    let Some((mac, pol)) = dp::take_new_alert() else { return };
+                    let Some(held) = (unsafe { (*core::ptr::addr_of_mut!(ALERT_GATE)).admit(dp::NEW_ALERT_RULE, u32::from_be_bytes([mac[2], mac[3], mac[4], mac[5]]), now_ms as u64) }) else {
+                        unsafe { (*core::ptr::addr_of_mut!(ah::STATS_HELD)) += 1 };
+                        return;
+                    };
+                    let src = st.lease_table().0.iter().find(|l| l.used && l.mac == mac).map_or(0, |l| u32::from_be_bytes(l.ip));
+                    let a = ah::Alert { seq: 0, rule_id: crate::rulecat::HEQK_RULE_BAND + dp::NEW_ALERT_RULE as u32, msg: dp::new_alert_msg(&mac, &mut mb), severity: dp::NEW_ALERT_SEVERITY, src, dst: 0, dport: 0,
+                        action: pol.name(), held_back: held };
+                    ah::request(&hook, &a, unsafe { &mut *core::ptr::addr_of_mut!(ALERT_REQ) })
                 };
-                let a = ah::Alert { seq, rule_id: crate::rulecat::HEQK_RULE_BAND + rule as u32, msg: info.msg, severity: info.severity, src, dst, dport,
-                    action: if verdict == 2 { "dropped" } else { "observed" }, held_back: held };
-                let n = ah::request(&hook, &a, unsafe { &mut *core::ptr::addr_of_mut!(ALERT_REQ) });
                 if n == 0 {
                     return;
                 }

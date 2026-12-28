@@ -23,7 +23,7 @@
 .tb-icon { position: relative; display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; background: none; border: 0; color: var(--hp-text-secondary); cursor: pointer; border-radius: var(--hp-radius); }
 .tb-icon:hover { color: var(--hp-text-primary); background: rgba(255,255,255,.04); }
 .tb-menu { display: none; }
-.tb-count { position: absolute; top: 6px; right: 6px; min-width: 16px; padding: 0 4px; border-radius: 999px; background: var(--hp-amber); color: #111; font: 700 10px/16px var(--hp-font-mono); text-align: center; }
+.tb-count { position: absolute; top: 6px; right: 6px; min-width: 16px; padding: 0 4px; border-radius: 999px; background: var(--hp-amber); color: #111; font: 700 11px/16px var(--hp-font-mono); text-align: center; }
 .tb-scope select { font: inherit; font-size: 13px; min-height: 36px; padding: 4px 10px; background: var(--hp-surface); color: var(--hp-text-primary); border: 1px solid var(--hp-border); border-radius: var(--hp-radius); }
 .tb-mode { white-space: nowrap; }
 .tb-mode--degraded { color: var(--hp-amber); border-color: var(--hp-amber); }
@@ -60,7 +60,7 @@
 .shell-rail-pro .hp-switch { margin-left: auto; }
 .shell-rail-qcard { display: flex; flex-direction: column; gap: 2px; padding: 12px; border-radius: var(--hp-radius-lg); border: 1px solid rgba(0,255,157,.18); background: linear-gradient(180deg, rgba(0,255,157,.07), rgba(0,0,0,.2)); text-decoration: none; }
 .shell-rail-qlabel { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--hp-text-secondary); }
-.shell-rail-qscore { font: 800 26px/1.1 var(--hp-font-mono); color: var(--hp-green); }
+.shell-rail-qscore { font: 700 24px/1.1 var(--hp-font-mono); color: var(--hp-green); }
 .shell-rail-tenant { margin: 0; padding: 0 4px; display: flex; flex-direction: column; font-size: 13px; color: var(--hp-text-primary); }
 .shell-rail-tenant em { font-style: normal; font-size: 10px; color: var(--hp-text-muted); }
 .shell-rail-back { background: none; border: 0; padding: 8px 4px; text-align: left; font: inherit; font-size: 12px; color: var(--hp-text-secondary); cursor: pointer; min-height: 36px; }

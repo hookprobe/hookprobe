@@ -109,6 +109,37 @@ word for the rest. For charts they use steps of one hue, a pattern on one part, 
 legend (**P**). None of them caps the number of series: the limit of three is HookProbe's own choice, taken because the
 palette tells three apart and no more.
 
+### How others keep agents on brand
+
+Read on 2026-12-28 from the companies' own pages and repositories (**P**), except where a row says otherwise. A number is theirs,
+with the method they give. Nobody we found publishes a measured result for AI that enforces a brand.
+
+| Who | What they do | HookProbe |
+|---|---|---|
+| [Adobe Spectrum](https://github.com/adobe/spectrum-design-data/blob/main/tools/design-data-mcp-eval/README.md) | Questions with required facts. One check needs no model: it proves that the guidance holds the answer | Taken: the questions in the [golden tests](golden-tests.md), checked by gate g0 |
+| [IBM Carbon Monitor](https://github.com/carbon-design-system/Carbon-Monitor/blob/main/evals/caic/manifest.json) | Test changes with one planted fault each, and clean ones, to test the reviewer. Every rule names its source | Taken for the gate: each rule carries a wrong and a right example, and both are run |
+| [NVIDIA](https://developer.nvidia.com/blog/evaluating-ai-agent-skill-performance-with-nvidia-skillevaluator/) | The same task with and without the guidance. Correctness 46 without and 87 with, on product skills; 85 % ran once per task | Taken: the drafts test in the golden tests |
+| [NVIDIA](https://developer.nvidia.com/blog/building-a-generative-ai-openusd-app-for-brand-accurate-marketing-visuals/) | People approve the product image; a mask protects it and AI paints only around it. The blueprint is retired | Have it: the logo and the parts of a picture are placed by the build, never drawn by a model |
+| [Sanity](https://sanity.io/engineering/design-system-evals) | Counts clean builds per design system, 30 runs each. More documentation stopped helping and became noise | Taken: a size limit on `DESIGN.md` |
+| [Vercel](https://vercel.com/blog/teaching-agents-product-design-at-vercel) | Tests on screens the guide does not mention. A person turns collected evidence into a rule, an example or nothing | Taken: step 7 of [the loop](07-factory.md) |
+| [Shopify](https://shopify.engineering/building-production-ready-agentic-systems) | Tuned a model that judges against people's labels: agreement (kappa) from 0.02 to 0.61, people among themselves 0.69. Not brand work | Not yet: it needs a record of reviews to compare with |
+| [IBM marketing](https://www.ibm.com/case-studies/ibm-creative-assistant) | An assistant with the brand guidelines drafts client stories; writers and editors check them. 10 days became about 5, by IBM's estimate | Have it: a person reviews every change |
+| [CircleCI](https://github.com/CircleCI-Public/evals-orb/wiki/FAQ) | A failed model evaluation does not stop the pipeline, because the results vary | Have it: only checks with one right answer stop a merge |
+| [Circle](https://circle.com/en/pressroom), the payments company | A brand kit and a use policy for people. We found nothing about AI or automatic checks | Nothing to take |
+
+What published studies say, each read at its source. All are preprints, and none tests a brand guide.
+
+| Finding | Source | What we do about it |
+|---|---|---|
+| The best model agreed with people on 70 % of pairs of web designs; people agreed with each other on 85 % | [WebDevJudge](https://arxiv.org/html/2510.18560) | No model's score passes or fails work |
+| Twenty professional designers, 12,000 comparisons: they agreed little beyond chance (alpha 0.248) | [DesignPref](https://arxiv.org/html/2511.20513v1) | One person decides matters of taste |
+| About one in four design reasons that a tool stated did not fully appear in its result | [Design Theater](https://arxiv.org/html/2607.22928v2) | The reviewer judges the change, not the author's account of it |
+| Context files written by a model raised cost by 20 to 23 % and did not raise success | [Evaluating AGENTS.md](https://arxiv.org/html/2602.11988v3) | `DESIGN.md` is written by people, kept short, and tested |
+
+Left out on purpose: a server for the design system (a file does the job), a search index over the brand, a brand score, a
+second model as a gate, and a check that fails when a count has fallen below its allowance. That last one would fail every run
+that pays debt down, because no run can lower the allowance.
+
 ## 4. What HookProbe takes, changes and leaves
 
 | From | Adopted | Changed for HookProbe | Left out |

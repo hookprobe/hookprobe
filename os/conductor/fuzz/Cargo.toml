@@ -1,0 +1,83 @@
+[package]
+name = "conductor-fuzz"
+version = "0.0.26"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Coverage-guided libFuzzer targets for what the Conductor's protocol crates read from a sender they do not
+# trust. A workspace of its own: it needs a nightly toolchain and `cargo install cargo-fuzz`, and nothing in
+# `os/conductor` builds it or depends on it. See README.md.
+[dependencies]
+libfuzzer-sys = "0.4"
+htp-wire = { path = "../htp-wire" }
+hsp-wire = { path = "../hsp-wire" }
+hsp-link = { path = "../hsp-link" }
+hsp-core = { path = "../hsp-core" }
+hsp-client = { path = "../hsp-client" }
+hpsf = { path = "../hpsf", features = ["sim"] }
+sha2 = { version = "0.10", default-features = false }
+
+[workspace]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "htp_control"
+path = "fuzz_targets/htp_control.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "htp_pair"
+path = "fuzz_targets/htp_pair.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "htp_inner"
+path = "fuzz_targets/htp_inner.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hsp_cbor"
+path = "fuzz_targets/hsp_cbor.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "link_node"
+path = "fuzz_targets/link_node.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "link_device"
+path = "fuzz_targets/link_device.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hsp_index"
+path = "fuzz_targets/hsp_index.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hsp_command"
+path = "fuzz_targets/hsp_command.rs"
+test = false
+doc = false
+bench = false

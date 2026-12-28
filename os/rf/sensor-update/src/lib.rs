@@ -28,14 +28,17 @@
 //!    not below the floor, and it has a start left. Each such start uses one up.
 //! 2. Otherwise the trial is over, and the kept slot is started if the verifier
 //!    accepted it and it is not below the floor.
-//! 3. Otherwise the other slot is, on the same two conditions.
+//! 3. Otherwise the other slot is, on the same two conditions, unless what it holds was
+//!    offered and has never been kept ([`Stored::unproven`]).
 //! 4. Otherwise the recovery image is.
 //!
 //! While running: an offer below the floor is refused, and so is any offer while a
 //! trial runs ([`offer`]); a new image is only ever written to the slot that is not
-//! kept; and the floor rises to an image's version counter when that image is kept
-//! ([`confirm`]), not before. So a trial that fails can still go back, and an image
-//! that was kept cannot be replaced by an older one.
+//! kept, and before its first byte is written that slot is marked as holding nothing
+//! proven ([`receive`]); the mark goes, and the floor rises to an image's version
+//! counter, when that image is kept ([`confirm`]), not before. So a trial that fails
+//! can still go back, an image that was kept cannot be replaced by an older one, and an
+//! image is started off trial only if it left the factory in its slot or was kept.
 //!
 //! ## What this is not, and what it rests on
 //!
@@ -65,6 +68,13 @@ pub struct Stored {
     /// No image with a version counter below this starts. It only rises.
     pub floor: u32,
     pub trial: Option<Trial>,
+    /// What the slot that is not kept holds was offered and has never been kept: an
+    /// image on trial, one whose trial ended, or one that was being written. Set
+    /// before the first byte of a new image is written ([`receive`]) and cleared only
+    /// when an image is kept ([`confirm`]), after which the other slot holds the image
+    /// that was kept before it. While it is set, that slot is started on trial or not
+    /// at all.
+    pub unproven: bool,
 }
 
 /// An image waiting to prove itself.
@@ -82,12 +92,14 @@ pub struct Trial {
 impl Stored {
     /// As a unit leaves the factory: slot 0 kept, with the version counter of its image.
     pub const fn first(version_counter: u32) -> Stored {
-        Stored { active: 0, floor: version_counter, trial: None }
+        Stored { active: 0, floor: version_counter, trial: None, unproven: false }
     }
 
-    /// Whether this can be something [`at_start`], [`stage`] or [`confirm`] wrote.
+    /// Whether this can be something [`at_start`], [`receive`], [`stage`] or
+    /// [`confirm`] wrote: a kept slot that exists, a trial only in the other one, and
+    /// no trial of an image that counts as proven.
     pub fn readable(&self) -> bool {
-        self.active < 2 && self.trial.is_none_or(|t| t.slot < 2 && t.slot != self.active)
+        self.active < 2 && self.trial.is_none_or(|t| t.slot < 2 && t.slot != self.active && self.unproven)
     }
 }
 
@@ -158,9 +170,9 @@ pub fn at_start(stored: Stored, slots: [Found; 2]) -> Decision {
     let other = 1 - stored.active;
     let start = if let Some(version_counter) = runnable(stored.active) {
         Start::Slot { slot: stored.active, version_counter, on_trial: false }
-    } else if let Some(version_counter) = runnable(other).filter(|_| stored.trial.is_none_or(|t| t.slot != other)) {
-        // The kept image is gone and the other slot holds one that is not older than
-        // anything that was kept.
+    } else if let Some(version_counter) = runnable(other).filter(|_| !stored.unproven) {
+        // The kept image is gone and the other slot holds one that left the factory
+        // there or was kept once, and is not older than anything that was kept.
         next.active = other;
         Start::Slot { slot: other, version_counter, on_trial: false }
     } else {
@@ -194,21 +206,30 @@ pub fn offer(stored: &Stored, version_counter: u32) -> Result<u8, OfferRefusal> 
     Ok(1 - stored.active)
 }
 
-/// The image on offer has been written to the slot [`offer`] named. It will be started
-/// on trial, at most `starts` times, from the next start on. `None` if [`offer`] would
-/// refuse it or `starts` is zero.
+/// An offer [`offer`] would take is about to be written to the slot it names. What is
+/// given back is to be stored **before the first byte of the image is written**: from
+/// then on the slot counts as holding nothing proven, whatever becomes of the write.
+pub fn receive(stored: Stored, version_counter: u32) -> Result<(Stored, u8), OfferRefusal> {
+    let slot = offer(&stored, version_counter)?;
+    Ok((Stored { unproven: true, ..stored }, slot))
+}
+
+/// The image on offer has been written to the slot [`offer`] named, after what
+/// [`receive`] gave was stored. It will be started on trial, at most `starts` times,
+/// from the next start on. `None` if [`offer`] would refuse it or `starts` is zero.
 pub fn stage(stored: Stored, version_counter: u32, starts: u8) -> Option<(Stored, UpdateStatus)> {
     let slot = offer(&stored, version_counter).ok()?;
     if starts == 0 {
         return None;
     }
-    let next = Stored { trial: Some(Trial { slot, starts_left: starts, offered: version_counter }), ..stored };
+    let next = Stored { trial: Some(Trial { slot, starts_left: starts, offered: version_counter }), unproven: true, ..stored };
     Some((next, status(UpdateState::Verifying, slot, version_counter)))
 }
 
 /// The image `running` has completed a handshake with its node and passed its
 /// self-test, or has not yet. An image on trial that has done both is kept: its slot
-/// becomes the kept one and the floor rises to its version counter. Anything else
+/// becomes the kept one, the floor rises to its version counter, and the other slot,
+/// which now holds the image kept before it, counts as proven again. Anything else
 /// changes nothing.
 pub fn confirm(stored: Stored, running: Start, handshake: bool, self_test: bool) -> (Stored, Option<UpdateStatus>) {
     let (Start::Slot { slot, version_counter, on_trial: true }, Some(trial)) = (running, stored.trial) else {
@@ -217,13 +238,13 @@ pub fn confirm(stored: Stored, running: Start, handshake: bool, self_test: bool)
     if !stored.readable() || trial.slot != slot || !(handshake && self_test) {
         return (stored, None);
     }
-    let kept = Stored { active: slot, floor: stored.floor.max(version_counter), trial: None };
+    let kept = Stored { active: slot, floor: stored.floor.max(version_counter), trial: None, unproven: false };
     (kept, Some(status(UpdateState::Kept, slot, version_counter)))
 }
 
 /// The image `running` on trial failed its self-test: the trial is over now, without
-/// waiting for its starts to run out. The next start is the kept slot's. Anything but
-/// an image on trial changes nothing.
+/// waiting for its starts to run out. The next start is the kept slot's, and the image
+/// that gave up stays unproven. Anything but an image on trial changes nothing.
 pub fn abandon(stored: Stored, running: Start) -> (Stored, Option<UpdateStatus>) {
     match (running, stored.trial) {
         (Start::Slot { slot, version_counter, on_trial: true }, Some(trial)) if stored.readable() && trial.slot == slot => {

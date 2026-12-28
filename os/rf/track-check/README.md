@@ -36,6 +36,10 @@ Over 20 000 pairs of places the bound was never above the distance on that spher
 for places 100 m to about 50 km apart below 70° of latitude it lost under 2 % and 2 m.
 The same places in two units gave distances within a metre of each other.
 
+[`rf-fuzz`](../rf-fuzz/)'s `track_pair` check holds the bound, for any two places bytes
+can spell, under a way between them that it works out itself with whole numbers on the
+same sphere, and the verdict to the speed the distance and the time give.
+
 ## "Implausible track" and nothing more
 
 The wording is fixed. A jump can come from a receiver's error, two transmitters set up

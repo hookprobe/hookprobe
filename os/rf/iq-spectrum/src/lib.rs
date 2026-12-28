@@ -246,9 +246,11 @@ impl<const N: usize> Spectrum<N> {
         self.filled
     }
 
-    /// The time of sample number `index` of the stream, microseconds.
+    /// The time of sample number `index` of the stream, microseconds. The start is the
+    /// caller's statement: a stream said to begin so late that its samples pass the end
+    /// of the time counter has them all at the end, and stops nothing.
     fn time_of(&self, index: u64) -> u64 {
-        self.cfg.start_us + (index as u128 * 1_000_000 / self.cfg.sample_rate_hz as u128) as u64
+        self.cfg.start_us.saturating_add((index as u128 * 1_000_000 / self.cfg.sample_rate_hz as u128) as u64)
     }
 
     /// Feed samples as they arrive, `[i, q]` each, in any chunk size. `sink` is called
@@ -439,6 +441,16 @@ mod tests {
             let next_best = bins.iter().enumerate().filter(|&(i, _)| i != at).map(|(_, &b)| b).max().unwrap();
             assert!(level - next_best > 500, "a tone on a bin centre leaks little: {next_best}");
         }
+    }
+
+    #[test]
+    fn a_stream_said_to_begin_at_the_end_of_the_time_counter_stops_nothing() {
+        // a frame every 64 µs, the first 100 µs before the end of the counter
+        let c = Config { start_us: u64::MAX - 100, ..cfg(1_000_000, 64, Window::Hann) };
+        let mut s = Spectrum::<64>::new(c).unwrap();
+        let mut times = Vec::new();
+        s.push(&vec![[100, -100]; 64 * 5], |t, _| times.push(u64::MAX - t));
+        assert_eq!(times, [100, 36, 0, 0, 0], "microseconds before the end");
     }
 
     #[test]

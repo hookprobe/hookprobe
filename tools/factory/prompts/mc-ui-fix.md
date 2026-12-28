@@ -59,12 +59,16 @@ title: {{ISSUE_TITLE}}
 8. Keep it small and on topic: at most {{MAX_LINES}} changed lines in at most {{MAX_FILES}} files. Follow the
    style of the code around your change. No reformatting, no renaming, no refactoring of code the issue does
    not concern, no new screens unless the issue is about a missing one.
-9. The brand. A colour, font, size, spacing, radius or duration you write is a `var(--hp-...)` name, never a
-   literal value. Use only names that `brand/dist/tokens.css` or `brand/dist/legacy-bridge.css` defines; search
-   those files for the name before you write it, and never define a new one. Choose the name by its meaning
-   (attention, selected, danger), not by its present colour. If no defined name fits, declare `manual` and say
-   which one is missing. Words follow `brand/rules.json` (names and banned words). You cannot change a brand
-   file: they are protected. Gate g0 checks this (rules D1, S1 to S6, N1 and W1).
+9. Follow the brand; you cannot change it. Gate g0 refuses a patch that breaks one of these:
+   - Colours, sizes, spacing, radii and durations come from the variables in `brand/dist/tokens.css`
+     (`var(--hp-color-...)`, `var(--hp-space-...)`). Never write a raw colour, a colour name or a size off the scale,
+     and never make up a variable name: search that file for it.
+   - Choose a variable by what the thing means, never by the nearest colour. Text on a dark surface takes a
+     `--hp-color-text-...` or `-fg` name; a border a `-border` name; a tinted area a `-subtle` name. A fill, such as
+     `--hp-color-status-critical`, is too faint to be text.
+   - Names and words: `brand/rules.json` lists the right names (`terms`) and the banned words (`banned`).
+   - No emoji or text symbols as icons, no removed focus outline, and colour is never the only sign of a state.
+   - When no variable fits, do not pick a close one. Declare `manual` and say what is missing.
 10. No host names, addresses, email addresses, secrets or personal data in anything you write.
 11. Do not commit, push, create branches or open pull requests. The harness does that after the checks pass.
 

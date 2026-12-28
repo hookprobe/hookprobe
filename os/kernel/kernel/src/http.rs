@@ -628,6 +628,21 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
             .with_status(403),
         };
     }
+    if req.post && req.path == "/api/new-devices" {
+        // D-01: the owner's policy for new devices (owner-write guards + re-auth; `dry_run=1` previews the known devices)
+        let c = crate::actionapi::Ctx { session: req.session, origin: req.origin, host: req.host, csrf: req.csrf, now_ms };
+        let (leases, lease_now) = st.lease_table();
+        let a = crate::ownerapi::Asker { peer: req.peer, leases, lease_now };
+        return match crate::ownerapi::new_devices(&c, req.body, auth, &a) {
+            Ok(o) => json(scratch, |w| crate::ownerapi::render_new_dev(&o, req.body, &a, w)),
+            Err(why) => json(scratch, |w| {
+                w.raw("{\"ok\":false,\"refused\":");
+                w.string(why);
+                w.raw("}");
+            })
+            .with_status(if matches!(why, "origin" | "csrf" | "re-authentication failed") { 403 } else if why == "replay" { 409 } else { 400 }),
+        };
+    }
     if req.post && (req.path == "/api/owner-rules" || req.path == "/api/owner-rules/revoke-all") {
         // ADR 0055: durable owner rules (journal). Same guards as the actions + re-auth on every write.
         let c = crate::actionapi::Ctx { session: req.session, origin: req.origin, host: req.host, csrf: req.csrf, now_ms };
@@ -755,6 +770,7 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
         }),
         "/api/actions" => json(scratch, render_actions),
         "/api/owner-rules" => json(scratch, crate::ownerapi::render),
+        "/api/new-devices" => json(scratch, crate::ownerapi::render_new_devices),
         "/api/alert-hook" => json(scratch, |w| {
             use core::fmt::Write;
             let st = crate::alerthook::stats();
