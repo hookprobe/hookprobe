@@ -26,6 +26,8 @@ cargo os/build/heqk-sign
 cargo onboarding/enrollment/evidence-export
 cargo onboarding/enrollment/responder-sim
 cargo onboarding/enrollment/superpop
+cargo os/kernel/idstore
+cargo onboarding/identity-store
 npm   os/mission-control
 npm   os/kernel/tools/mc-e2e
 cargo os/build/kem-diff

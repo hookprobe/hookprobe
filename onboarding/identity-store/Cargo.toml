@@ -1,0 +1,21 @@
+[package]
+name = "identity-store"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+description = "The connector between heqk and the identity database (ADR 0092 D9). Host program, never on a device."
+publish = false
+
+# Standalone workspace: never part of the kernel's.
+[workspace]
+
+[dependencies]
+heqk-idstore = { path = "../../os/kernel/idstore" }
+htp-noise = { path = "../../os/kernel/htp-noise", default-features = false, features = ["noise", "node-static"] }
+getrandom = "0.2"
+# TLS through the system's OpenSSL. The `rustls` features would bring a certificate list under a licence that
+# tools/ci/deny.toml does not allow.
+mysql = { version = "28", default-features = false, features = ["minimal-rust", "native-tls"] }
+
+[lints.clippy]
+unwrap_used = "deny"

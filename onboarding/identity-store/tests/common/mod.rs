@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! heqk's side of the channel, for the tests.
+#![allow(dead_code)]
+use heqk_idstore::*;
+use htp_noise::{initiator_read_msg2, initiator_write_msg1, InitiatorRandomness, KeyPair, ResponderPub, ResponderStatic};
+use identity_store::{run, OsEntropy, Store};
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::time::Duration;
+
+pub fn heqk() -> KeyPair {
+    KeyPair::from_seed([5; 32].into())
+}
+pub fn connector() -> ResponderStatic {
+    ResponderStatic::from_seeds(&[1; 32], &[2; 32], &[3; 32])
+}
+
+pub fn start<S: Store + 'static>(open: impl Fn() -> S + Send + Sync + 'static) -> SocketAddr {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = l.local_addr().unwrap();
+    std::thread::spawn(move || run(l, connector(), *heqk().pk, open));
+    at
+}
+
+pub fn dial(at: SocketAddr) -> TcpStream {
+    let s = TcpStream::connect(at).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    s
+}
+pub fn send(s: &mut TcpStream, b: &[u8]) {
+    let _ = s.write_all(&[&(b.len() as u16).to_be_bytes(), b].concat());
+}
+/// `None`: the connector ended the connection.
+pub fn receive(s: &mut TcpStream) -> Option<Vec<u8>> {
+    let mut n = [0; 2];
+    s.read_exact(&mut n).ok()?;
+    let mut b = vec![0; u16::from_be_bytes(n).into()];
+    s.read_exact(&mut b).ok()?;
+    Some(b)
+}
+
+pub struct Client {
+    pub s: TcpStream,
+    pub link: Link,
+}
+impl Client {
+    pub fn with(at: SocketAddr, me: &KeyPair, to: &ResponderPub, hello: &[u8]) -> Option<Client> {
+        let mut s = dial(at);
+        let random = InitiatorRandomness::from_entropy(&mut OsEntropy).unwrap();
+        let (msg1, pending) = initiator_write_msg1(me, to, &random, hello).unwrap();
+        send(&mut s, msg1.as_slice());
+        let (session, _) = initiator_read_msg2(pending, &receive(&mut s)?).ok()?;
+        Some(Client { s, link: Link::new(session) })
+    }
+    pub fn new(at: SocketAddr) -> Client {
+        Self::with(at, &heqk(), &connector().public(), HELLO).unwrap()
+    }
+    pub fn sealed(&mut self, q: &Request) -> Vec<u8> {
+        let (mut plain, mut out) = (vec![0; MAX_REQUEST], vec![0; MAX_REQUEST + TAG]);
+        let n = q.encode(&mut plain).unwrap();
+        let n = self.link.seal(&plain[..n], &mut out).unwrap();
+        out.truncate(n);
+        out
+    }
+    pub fn reply(&mut self) -> Option<Vec<u8>> {
+        let b = receive(&mut self.s)?;
+        let mut out = vec![0; MAX_REPLY];
+        let n = self.link.open(&b, &mut out).unwrap();
+        out.truncate(n);
+        Some(out)
+    }
+    pub fn ask(&mut self, q: &Request) -> Vec<u8> {
+        let b = self.sealed(q);
+        send(&mut self.s, &b);
+        self.reply().unwrap()
+    }
+    pub fn add(&mut self, tenant: u8, number: u64, record: &[u8]) -> Reply<'static> {
+        match Reply::decode(&self.ask(&Request::Add { tenant: [tenant; 16], number, record })).unwrap() {
+            Reply::Kept => Reply::Kept,
+            Reply::Taken => Reply::Taken,
+            Reply::Gap => Reply::Gap,
+            Reply::Unavailable => Reply::Unavailable,
+            Reply::Page(_) => panic!("a page for an added record"),
+        }
+    }
+    /// Everything of a customer, page by page. `None`: unavailable.
+    pub fn all(&mut self, tenant: u8) -> Option<Vec<Vec<u8>>> {
+        let mut out: Vec<Vec<u8>> = vec![];
+        loop {
+            let r = self.ask(&Request::Read { tenant: [tenant; 16], from: out.len() as u64 + 1 });
+            let Some(Reply::Page(p)) = Reply::decode(&r) else { return None };
+            let before = out.len();
+            out.extend(p.map(<[u8]>::to_vec));
+            if out.len() == before {
+                return Some(out);
+            }
+        }
+    }
+}
+
+/// What every store must do.
+pub fn behaves(at: SocketAddr) {
+    let mut c = Client::new(at);
+    assert_eq!(c.all(1), Some(vec![]));
+    assert_eq!((c.add(1, 0, b"zero"), c.add(1, 2, b"two")), (Reply::Gap, Reply::Gap));
+    assert_eq!(c.add(1, 1, b"one"), Reply::Kept);
+    assert_eq!(c.add(1, 1, b"one"), Reply::Kept); // asked again after a lost answer
+    assert_eq!(c.add(1, 1, b"other"), Reply::Taken);
+    assert_eq!(c.add(1, u64::MAX, b"far"), Reply::Gap);
+    // every byte value survives, up to the longest record, over several pages
+    let long: Vec<u8> = (0..MAX_RECORD).map(|i| i as u8).collect();
+    let mut want = vec![b"one".to_vec()];
+    for n in 2..=90 {
+        let r = if n % 9 == 0 { long.clone() } else { vec![n as u8; 150] };
+        assert_eq!(c.add(1, n, &r), Reply::Kept);
+        want.push(r);
+    }
+    assert_eq!(c.all(1), Some(want.clone()));
+    // another customer has none of it
+    assert_eq!(c.all(2), Some(vec![]));
+    assert_eq!(c.add(2, 91, b"x"), Reply::Gap);
+    // six writers want number 91 at the same time: one gets it
+    let won: Vec<Reply> = (0..6u8).map(|i| std::thread::spawn(move || {
+        let mut c = Client::new(at);
+        loop {
+            match c.add(1, 91, &[i + 1; 40]) {
+                Reply::Unavailable => {} // the database gave up on a deadlock: ask again
+                r => return r,
+            }
+        }
+    })).collect::<Vec<_>>().into_iter().map(|t| t.join().unwrap()).collect();
+    assert_eq!(won.iter().filter(|r| **r == Reply::Kept).count(), 1, "{won:?}");
+    assert_eq!(won.iter().filter(|r| **r == Reply::Taken).count(), 5, "{won:?}");
+    assert_eq!(c.all(1).map(|a| a.len()), Some(91));
+}

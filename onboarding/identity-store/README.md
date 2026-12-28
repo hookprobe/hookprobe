@@ -1,0 +1,43 @@
+# identity-store: the connector between heqk and the identity database
+
+A small host program (ADR 0092 D9). It is used by the cloud service only: a HookProbe device keeps its own accounts on
+its own disk and never needs it.
+
+heqk decides who may do what and checks every change (`os/kernel/idlog`). The database only keeps the signed changes.
+heqk cannot open a TLS connection to a database, so this program stands next to the database and passes the changes on.
+
+| Side | How |
+|---|---|
+| heqk to the connector | heqk's own channel (`os/kernel/htp-noise`) over TCP. Each knows the other's public key. No password |
+| the connector to MySQL | TLS, always. The certificate and the name of the server are always checked |
+
+**What it can do:** add a change, and read a customer's changes. Its database user has `SELECT` and `INSERT` on one table,
+so it can neither change nor delete anything. The table's primary key keeps two writers from adding the same number.
+
+**What somebody who takes it over gets:** the records, which hold no personal data in clear, and the power to hide or
+withhold them. heqk notices both. It gets no key that signs or decrypts a change.
+
+## Set up
+
+1. As the database's administrator, run `schema.sql` and create the user as its last lines show.
+2. `identity-store keygen connector.key` makes the key and prints its public half. That goes to heqk.
+3. Write the settings and start it with `identity-store run connector.conf`, as a user of its own:
+
+```
+# an address only heqk can reach
+listen = ADDRESS:PORT
+# heqk's public key
+heqk = HEX
+# readable by this user only
+key_file = connector.key
+# as in the database's certificate
+db_host = NAME
+db_port = 3306
+db_user = connector
+# readable by this user only
+db_password_file = FILE
+# leave out when the system knows the authority
+db_ca = FILE
+```
+
+Tests: `tests/with-mysql.sh cargo test` starts a MySQL in a container and throws it away afterwards.

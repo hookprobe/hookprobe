@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! Against a real MySQL. tests/with-mysql.sh starts one and runs these; without it they are skipped and say so.
+mod common;
+use common::*;
+use heqk_idstore::{Reply, HELLO};
+use htp_noise::ResponderPub;
+use identity_store::db::{Config, Mysql};
+use std::process::Command;
+
+fn config() -> Option<Config> {
+    let port = std::env::var("IDSTORE_TEST_PORT").ok()?.parse().unwrap();
+    Some(Config { host: "localhost".into(), port, user: "connector".into(), password: "test-only".into(), ca: Some(std::env::var("IDSTORE_TEST_CA").unwrap().into()) })
+}
+fn with(change: impl Fn(&mut Config)) -> Option<Client> {
+    let mut c = config()?;
+    change(&mut c);
+    Some(Client::new(start(move || Mysql::new(c.clone()))))
+}
+
+#[test]
+fn mysql_behaves() {
+    let Some(c) = config() else { return println!("skipped: no MySQL") };
+    behaves(start(move || Mysql::new(c.clone())));
+}
+
+/// The database is only spoken to when it proves who it is.
+#[test]
+fn a_false_database() {
+    let Some(mut right) = with(|_| ()) else { return };
+    assert_eq!(right.add(9, 1, b"one"), Reply::Kept);
+    let refused = |mut c: Client| assert_eq!(c.add(9, 2, b"two"), Reply::Unavailable);
+    refused(with(|c| c.ca = None).unwrap()); // an authority the system does not know
+    refused(with(|c| c.ca = Some(std::env::var("IDSTORE_TEST_OTHER_CA").unwrap().into())).unwrap());
+    refused(with(|c| c.host = "127.0.0.1".into()).unwrap()); // a certificate for another name
+    refused(with(|c| c.password = "wrong".into()).unwrap());
+    refused(with(|c| c.port = 1).unwrap());
+    assert_eq!(right.all(9), Some(vec![b"one".to_vec()]));
+}
+
+/// The program itself: its key, its settings, and one customer through all of it.
+#[test]
+fn the_program() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("idstore-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let at = |f: &str| dir.join(f).to_str().unwrap().to_string();
+    let run = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_identity-store")).args(args).output().unwrap();
+    let mode = |f: &str, m| std::fs::set_permissions(at(f), std::fs::Permissions::from_mode(m)).unwrap();
+
+    let made = run(&["keygen", &at("key")]);
+    assert!(made.status.success());
+    assert_eq!(std::fs::metadata(at("key")).unwrap().permissions().mode() & 0o777, 0o600);
+    let hex = String::from_utf8(made.stdout).unwrap();
+    let public: Vec<u8> = (0..hex.trim().len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect();
+    let public = ResponderPub::from_provisioned(public[..32].try_into().unwrap(), &public[32..]).unwrap();
+    assert!(!run(&["keygen", &at("key")]).status.success()); // never over an old key
+
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let db = config();
+    let me: String = heqk().pk.iter().map(|b| format!("{b:02x}")).collect();
+    let good = format!(
+        "# test\nlisten = {port}\nheqk = {me}\nkey_file = {}\ndb_host = localhost\ndb_port = {}\ndb_user = connector\ndb_password_file = {}\n{}",
+        at("key"), db.as_ref().map_or(1, |d| d.port), at("password"),
+        db.as_ref().map_or(String::new(), |d| format!("db_ca = {}\n", d.ca.as_ref().unwrap().display()))
+    );
+    std::fs::write(at("password"), "test-only\n").unwrap();
+    mode("password", 0o600);
+    let refused = |text: &str, why: &str| {
+        std::fs::write(at("conf"), text).unwrap();
+        let r = run(&["run", &at("conf")]);
+        let said = String::from_utf8(r.stderr).unwrap();
+        assert!(!r.status.success() && said.contains(why), "{why}: {said}");
+    };
+    refused(&good.replace("db_user", "db_usr"), "missing: db_user");
+    refused(&format!("{good}tls = off\n"), "unknown: tls");
+    refused(&format!("{good}db_port = 2\n"), "twice: db_port");
+    refused(&good.replace(&me, "00"), "heqk");
+    for f in ["key", "password"] {
+        mode(f, 0o640);
+        refused(&good, "others can read it");
+        mode(f, 0o600);
+    }
+    if db.is_some() {
+        std::fs::write(at("conf"), &good).unwrap();
+        let mut program = Command::new(env!("CARGO_BIN_EXE_identity-store")).args(["run", &at("conf")]).spawn().unwrap();
+        for _ in 0..100 {
+            if std::net::TcpStream::connect(port).is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let mut c = Client::with(port, &heqk(), &public, HELLO).unwrap();
+        assert_eq!((c.add(8, 1, b"one"), c.all(8)), (Reply::Kept, Some(vec![b"one".to_vec()])));
+        program.kill().unwrap();
+        program.wait().unwrap();
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -76,6 +76,8 @@ jobs:
             os/kernel/tlsprov -> target/ci
             onboarding/enrollment/responder-sim -> target/ci
             onboarding/enrollment/superpop -> target/ci
+            os/kernel/idstore -> target/ci
+            onboarding/identity-store -> target/ci
             os/build/heqk-sign -> target/ci
             os/conductor -> target/ci
             os/rf -> target/ci
