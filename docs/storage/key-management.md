@@ -238,7 +238,7 @@ thing, 55 characters. `enrol` no longer asks for the `ROSTER` line; `members` an
   record; `new-recovery` is the repair.
 - Tested in loopback (`hsp-sync/tests/sync.rs`,
   `the_recovery_key_alone_refuses_a_roster_the_node_made_up_around_it`) and bit by bit
-  (`hsp-client/tests/keys.rs`). No byte-level vector from the independent script yet. Not audited.
+  (`hsp-client/tests/keys.rs`). Byte for byte against the independent script since 2026-12-28 (`hsp-vectors.md` section 4). Not audited.
 
 **A revocation hidden from a device that was away (`hsp-sync`, 2026-12-27).** A device keeps the roster's
 length and head and refuses a chain that does not pass through them. A device that has not run since a
