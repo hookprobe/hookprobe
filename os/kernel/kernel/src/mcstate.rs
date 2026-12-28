@@ -502,6 +502,11 @@ impl McState {
         self.change += 1;
     }
 
+    /// The lease table as last copied, and the DHCP server's clock at that moment (D-01: who is asking, what is known).
+    pub fn lease_table(&self) -> (&[arch_aarch64::dhcpd::Lease], u64) {
+        (&self.leases[..self.nleases], self.lease_now)
+    }
+
     fn render_lease_devices(&self, limit: usize, out: &mut JsonBuf) {
         use arch_aarch64::dhcpd::{mac_is_private, os_guess};
         let mut idx = [0u16; arch_aarch64::dhcpd::LEASES];
@@ -560,10 +565,11 @@ impl McState {
                 }
                 None => out.raw("null"),
             }
-            let pol = crate::devpolicy::policy_of(&l.mac);
+            // D-01: `policy_basis` tells "restricted because new" (new_device) from "restricted by a rule" (signed / owner_rule)
+            let (pol, basis) = crate::devpolicy::policy_basis(&l.mac);
             let mut lb = [0u8; 31];
             let ll = crate::devpolicy::label_of(&l.mac, &mut lb);
-            let _ = write!(out, ",\"private_mac\":{},\"active\":{},\"source\":\"dhcp\",\"policy\":\"{}\",\"shield_profile\":\"{}\",\"label\":", mac_is_private(&l.mac), l.expires > self.lease_now, pol.name(), crate::devpolicy::shield_profile(&l.mac).name());
+            let _ = write!(out, ",\"private_mac\":{},\"active\":{},\"source\":\"dhcp\",\"policy\":\"{}\",\"policy_basis\":\"{}\",\"shield_profile\":\"{}\",\"label\":", mac_is_private(&l.mac), l.expires > self.lease_now, pol.name(), basis.name(), crate::devpolicy::shield_profile(&l.mac).name());
             if ll > 0 {
                 out.string(core::str::from_utf8(&lb[..ll]).unwrap_or(""));
             } else {

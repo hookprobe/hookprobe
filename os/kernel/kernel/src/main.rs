@@ -8802,6 +8802,8 @@ pub extern "C" fn kmain() -> ! {
         let _ = seal::nonce_selftest(); // W4: HQKSEAL1 nonce uniqueness across reboots / key lifecycles
         let _ = artstore::cfgseal_selftest(); // sealed-config step 5: migration + scrub + crash injection
         #[cfg(feature = "netsvc")]
+        let _ = ownerapi::newdev_selftest(); // [P-newdev] finding D-01: the owner setting for new devices
+        #[cfg(feature = "netsvc")]
         let _ = ownerapi::selftest();
         #[cfg(feature = "netsvc")]
         let _ = ownerapi::rotate_selftest();
@@ -8817,6 +8819,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = rules::spec_selftest(); // [P-ps30]
         let _ = behavioral::beacon_busy_selftest();
         let _ = devpolicy::selftest();
+        let _ = apcore::newdev_selftest(); // [P-newdev-fwd] finding D-01 on the forwarding paths
         let _ = wificfg::selftest();
         let _ = rulepack::selftest();
         let _ = rulepack::guard_selftest();
