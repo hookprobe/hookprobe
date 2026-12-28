@@ -128,7 +128,8 @@ such services for one advert name and two names of block tests, once each:
 
 - Three block the advert name, and all three answer `0.0.0.0`: AdGuard, Control D (76.76.2.2) and 86.54.11.13. That is no NXDOMAIN, so this rule does not count it. Rule 151 does (doc 119 §5.3).
 - Quad9 answers NXDOMAIN, but for its malware test name, not for the advert. A device that asks for 20 such names is worth a report.
-- **Still open:** some filters can be set to answer NXDOMAIN, for example one that the owner runs at home. There the rule may report blocked adverts. This was not tested.
+- **Still open:** some filters can be set to answer NXDOMAIN, for example one that the owner runs at home. There the rule would report blocked adverts:
+  estimated in [doc 130](130_AN_OWN_FILTER_THAT_SAYS_NO_SUCH_NAME.md), two of five smart TVs would raise it.
 
 **To do before computers and phones:** harmless lookups of modern ones. The 14-day test (doc 118) could count the highest reading per
 device and day, as totals only, without a name.
