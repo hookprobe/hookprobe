@@ -2090,7 +2090,7 @@ fn restart_seeds(out: &mut Vec<Seed>) {
     life("it-takes-and-keeps", normal, &[vec![whole], arrive(3), vec![keeps, whole]]);
     life("in-the-other-place", setup(false, 1), &[vec![whole], arrive(3), vec![keeps, it_measures, it_sends, other_hears, whole]]);
     life("an-answer-waits-for-the-store", normal, &[vec![whole], arrive(2), vec![a_while, other_hears, keeps, it_sends, other_hears, whole]]);
-    life("the-power-goes-before-anything-was-kept", normal, &[vec![whole], arrive(2), vec![power_goes, whole]]);
+    life("the-power-goes-with-a-record-in-no-place", normal, &[vec![whole], arrive(2), vec![power_goes, whole]]);
     life("the-power-goes-after-the-record-and-before-the-place", normal, &[vec![whole], arrive(2), vec![cut(0), a_while, other_sends, comes, comes, whole]]);
     life("a-write-cut-in-its-middle", normal, &[vec![whole], arrive(2), vec![cut(128), whole], arrive(1), vec![whole]]);
     life("a-write-cut-before-its-last-byte", normal, &[vec![whole], arrive(2), vec![cut(255), whole]]);
@@ -2139,16 +2139,17 @@ fn restart_seeds(out: &mut Vec<Seed>) {
     // a record's write, or after one was handed on and before its place is erased
     let cut_in_its_place = |after: u8| [16u8, after];
     let handed_on_and_the_power_goes = [17u8, 0];
-    let (handed_on, once_more) = ([18u8, 0], [18u8, 1]);
+    // the oldest record is handed on, if it may go; or the one thing that is due is done
+    let (handed_on, one_thing) = ([18u8, 0], [18u8, 1]);
     for (name, after) in [("a-record-cut-in-its-place", 128), ("a-record-cut-before-its-last-byte", 255), ("a-record-cut-before-its-first-byte", 0)] {
         life(name, normal, &[vec![whole], arrive(2), vec![cut_in_its_place(after), whole]]);
     }
-    life("handed-on-once-both-copies-stand-past-it", normal, &[vec![whole], arrive(3), vec![keeps, handed_on, keeps, handed_on, once_more, keeps, handed_on, handed_on, handed_on]]);
+    life("handed-on-once-both-copies-stand-past-it", normal, &[vec![whole], arrive(3), vec![keeps, handed_on, keeps, handed_on, handed_on, handed_on, keeps]]);
     // the older copy stands at the second record, not past it: the first goes and the second stays
-    life("handed-on-while-one-copy-stands-at-it", normal, &[vec![whole], arrive(1), vec![keeps], arrive(1), vec![keeps, handed_on, handed_on, once_more, keeps, handed_on]]);
-    let all_handed_on = [keeps, once_more, keeps, handed_on, handed_on, handed_on];
-    life("handed-on-and-the-power-goes-before-its-place-is-erased", normal, &[vec![whole], arrive(2), vec![keeps, once_more, keeps, handed_on_and_the_power_goes], arrive(1), vec![whole]]);
-    life("the-same-with-a-copy-lost-then", normal, &[vec![whole], arrive(2), vec![keeps, once_more, keeps, handed_on_and_the_power_goes, copy_lost(0, ones)], arrive(1), vec![whole]]);
+    life("handed-on-while-one-copy-stands-at-it", normal, &[vec![whole], arrive(1), vec![keeps], arrive(1), vec![keeps, handed_on, handed_on, keeps, handed_on, keeps]]);
+    let all_handed_on = [keeps, handed_on, keeps, handed_on, handed_on, handed_on, keeps];
+    life("handed-on-and-the-power-goes-before-its-place-is-erased", normal, &[vec![whole], arrive(2), vec![keeps, handed_on, keeps, handed_on_and_the_power_goes], arrive(1), vec![whole]]);
+    life("the-same-with-a-copy-lost-then", normal, &[vec![whole], arrive(2), vec![keeps, handed_on, keeps, handed_on_and_the_power_goes, copy_lost(0, ones)], arrive(1), vec![whole]]);
     life("no-place-is-left", normal, &[vec![whole], arrive(8), vec![keeps, it_sends, other_hears], arrive(3), vec![keeps, whole]]);
     life("enrolled-anew-with-every-place-taken", normal, &[vec![whole], arrive(8), vec![keeps, enrolled_anew], arrive(2), vec![keeps, power_goes, whole]]);
     life("enrolled-anew-with-records-held-and-the-power-goes", setup(false, 1), &[vec![whole], arrive(2), vec![keeps, enrolled_anew], arrive(2), vec![keeps, power_goes], arrive(1), vec![whole]]);
@@ -2156,5 +2157,27 @@ fn restart_seeds(out: &mut Vec<Seed>) {
     for (name, copy) in [("a-copy-lost-after-records-were-handed-on", 0), ("the-other-copy-lost-after-records-were-handed-on", 1)] {
         life(name, normal, &[vec![whole], arrive(3), all_handed_on.to_vec(), vec![copy_lost(copy, zeros)], arrive(2), vec![whole]]);
     }
+    // one thing at a time, and the power gone between any two
+    life("a-record-in-its-place-and-the-power-goes-before-any-copy", normal, &[vec![whole], arrive(1), vec![one_thing, power_goes, whole]]);
+    life("enrolled-anew-and-the-power-goes-before-the-mark", normal, &[vec![whole], arrive(2), vec![keeps, enrolled_anew, power_goes], arrive(1), vec![whole]]);
+    life("enrolled-anew-and-the-power-goes-after-the-mark", normal, &[vec![whole], arrive(2), vec![keeps, enrolled_anew, one_thing, power_goes], arrive(1), vec![whole]]);
+    life("a-mark-cut-in-its-place", normal, &[vec![whole], arrive(2), vec![keeps, enrolled_anew, cut_in_its_place(128)], arrive(1), vec![whole]]);
+    // the record a mark was owed for goes before the mark is written: none is, then or later
+    life("a-mark-that-is-owed-no-longer", normal, &[vec![whole], arrive(1), vec![keeps, handed_on, keeps, enrolled_anew, handed_on, keeps], arrive(2), vec![keeps, power_goes, whole]]);
+    // a life that has written nothing yet lets go of the enrolment before, and of nothing else
+    life("let-go-of-before-a-life-knows-both-copies", normal, &[vec![whole], arrive(1), vec![keeps, enrolled_anew, keeps, keeps], arrive(1), vec![keeps, power_goes, handed_on, handed_on, handed_on, whole]]);
+    // what was written does not read back: it counts for nothing, and the place is erased first
+    let misses = [18u8, 2];
+    life("a-record-does-not-read-back", normal, &[vec![whole], arrive(1), vec![misses, keeps, whole]]);
+    life("a-mark-does-not-read-back", normal, &[vec![whole], arrive(2), vec![keeps, enrolled_anew, misses, keeps], arrive(1), vec![whole]]);
+    life("an-erasure-leaves-a-bit", normal, &[vec![whole], arrive(1), vec![keeps, handed_on, keeps, handed_on, misses, one_thing], arrive(1), vec![whole]]);
+    // places taken again: the newest records are in the lowest places when the power goes,
+    // before the store was written, and the start is told them first
+    life("newer-records-in-lower-places-and-the-power-goes", normal, &[vec![whole], arrive(3), vec![keeps, handed_on, keeps, handed_on, handed_on], arrive(2), vec![one_thing, power_goes, whole]]);
+    // a mark in a lower place than the records it sets apart, all let go of, and the power
+    // gone after one place was erased
+    life("a-mark-in-a-lower-place-than-its-records", normal, &[vec![whole], arrive(3), vec![keeps, handed_on, keeps, handed_on, one_thing, enrolled_anew, keeps, keeps, handed_on, handed_on, handed_on, one_thing, power_goes, whole]]);
+    // a record handed in, and a peer enrolled anew, while the record before is in no place
+    life("enrolled-anew-with-a-record-in-no-place", normal, &[vec![whole], arrive(2), vec![enrolled_anew], arrive(1), vec![whole]]);
     life("nothing-at-all", normal, &[]);
 }

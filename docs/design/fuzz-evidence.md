@@ -533,3 +533,24 @@ seed 5: 518615 runs in 61 s, cov 1076 to 1511
 ```
 
 It has not run in CI, and nothing has been written to a store.
+
+The node, its store and its places then became one value (the crate's module `station`) that names the one thing to write
+next, and the check does what it names in place of choosing the order itself. Random lives found two faults in `station`
+before any was put in: a mark written after the records it was owed for had gone, and a life that let go of nothing before
+it had written a copy. Both are corrected. Of 35 faults put into `station` the first run stopped 26; after four changes to
+the check, one rule removed and two faults left to the crate's own tests, all 30 left were stopped by a stated property, and
+so were the lists from before but for one fault of `life` that the crate's own tests now stop (`os/rf/rf-fuzz/README.md`).
+The first five runs by hand then stopped twice on a third fault, which no fault list and no random life had shown: a mark's
+place erased before the places of the records it sets apart. The places are now erased in the order their entries were kept,
+and two faults for it are in the list of `held`. Run by hand again the same way from sixty-four seeds; no crash:
+
+```
+seed 1: 402609 runs in 61 s, cov 1447 to 2070
+seed 2: 399394 runs in 61 s, cov 1447 to 2059
+seed 3: 389354 runs in 61 s, cov 1447 to 2066
+seed 4: 378285 runs in 61 s, cov 1447 to 2079
+seed 5: 378070 runs in 61 s, cov 1447 to 2063
+```
+
+The same five again, which the fuzzer takes much the same way: 1,935,663 runs, no crash.
+It has not run in CI, and nothing has been written to a store.

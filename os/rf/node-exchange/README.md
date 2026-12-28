@@ -166,12 +166,46 @@ each place holds.
 - **A place that gets another enrolment is marked.** The records of the enrolment before
   stay until they are handed on, and are no longer said to be held: the new enrolment's
   numbers are other numbers.
+- **Places are erased in the order their entries were kept** (`Ring::to_erase`), and no
+  other erasure counts. A mark erased ahead of the records it sets apart would, with the
+  power gone in between, leave them as records of the enrolment the place has now.
 
 A record can be handed on sooner than its place may be erased, and it can be handed on
 twice: the power can go between the two. Whoever takes the records compares peer, epoch
 and number. What becomes of a record once it is handed on is not decided here.
 
+## A node with its store
+
+The node, the two copies of its store and the places of its records as one value is
+[`station`](src/station.rs). The order between the three is no longer the caller's:
+`Station::todo` names the one thing to write or erase next, and `Station::done` takes
+what was read back.
+
+- **The order is fixed:** a place that is not erased, the oldest entry let go of first, then the record that was taken, then
+  the mark of another enrolment, and only then a copy of the node's own store. No copy
+  stands past a record that is in no place, and none names an enrolment its places are not
+  marked for.
+- **One record at a time.** A record is handed to the node only when a place is free and
+  no record or mark waits to be written. Otherwise `Station::on_datagram` says `Busy` or `Full` and
+  takes nothing: the same datagram can be handed in again, or the peer sends it again.
+- **A place changes hands the same way.** `enroll` and `withdraw` wait while a record or
+  a mark is to be written, and while a mark is owed and no place is free for it. An
+  enrolment that is refused leaves no mark to write.
+- **A start reads both and says what is held** (`Begin::read`, `Begin::resume`). A node
+  that knows nothing does not begin until what its places held is handed on and let go of
+  (`Begin::left`, `Begin::forget`).
+- **Letting go asks for what it needs.** `Station::release` holds a record to both copies
+  of the store and, when one is behind, asks for the write that brings it up. A mark whose
+  records have all gone is not written, then or later. Until a life has written a copy it
+  lets go only of what no enrolment of its own covers.
+
 ## What the caller has to do
+
+With `station`, the points below about keeping a record, marking a place, erasing and
+saying what is held come down to one: **do what `Station::todo` names, to that place or
+copy and no other, read it back and tell `Station::done`.** They stay as written for a
+caller that uses the parts.
+
 
 - **Open the datagram.** The peer's channel authenticates and decrypts. That a record came
   from that peer is the caller's word.
@@ -224,10 +258,15 @@ and number. What becomes of a record once it is handed on is not decided here.
   more than stated, gives a wrong proposal, and nothing here can tell. A window's length is taken as stated. Its
   thresholds have no default, because nothing has been measured. An emitter that pauses
   for more than about half the time is never proposed, however often both nodes hear it.
-- `held` has kept records in arrays only, for one peer, erased at once when let go of.
-  That a spent place is not written, that a write which did not read back spends its
-  place, and that one peer's mark leaves another's records alone are held by the crate's
-  own tests only. The last records a node took stay in their places until its store is
+- `station` has run against arrays only, with one peer. It takes one record, writes its
+  place, and takes the next: how many records a second that allows on a flash part has not
+  been measured. `withdraw`, and an enrolment refused because no epoch is left, are held
+  by the crate's own tests only. One line cannot be reached and is held by nothing: what
+  `todo` does when a mark is owed and no place is free for it, which `enroll` and
+  `withdraw` do not let happen.
+- `held` has kept records in arrays only, for one peer. That a spent place is not written,
+  that an erasure of another place than the one named counts for nothing, and that one
+  peer's mark leaves another's records alone are held by the crate's own tests only. The last records a node took stay in their places until its store is
   written once more. If a peer is enrolled anew under a lower epoch than it had, and the
   newer copy of the store is then lost, a record already let go of can be taken again
   once the caller has enrolled the peer again.

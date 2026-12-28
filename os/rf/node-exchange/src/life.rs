@@ -265,7 +265,9 @@ mod tests {
         let mut writes = 0;
         while let Some(w) = life.write().unwrap() {
             store[w.copy as usize] = w.bytes;
-            assert!(life.written(&w));
+            // the write to the other copy was not asked for, and this one counts once
+            assert!(!life.written(&crate::kept::Write { copy: 1 - w.copy, ..w }));
+            assert!(life.written(&w) && !life.written(&w));
             writes += 1;
         }
         writes

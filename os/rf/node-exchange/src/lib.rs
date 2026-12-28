@@ -42,6 +42,7 @@ pub mod held;
 pub mod kept;
 pub mod life;
 pub mod node;
+pub mod station;
 pub mod together;
 
 use sensor_ingest::{Observation, TimeSource, Unit};

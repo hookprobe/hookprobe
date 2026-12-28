@@ -172,6 +172,9 @@ enum Place {
     Erased,
     /// Neither erased nor an entry that counts: to be erased before anything is written.
     Spent,
+    /// An entry that was let go of, in its place until that is erased: with the power gone
+    /// before, it is an entry again.
+    Gone { seq: u64 },
     Record { seq: u64, slot: u8, epoch: u32, number: u64 },
     Anew { seq: u64, slot: u8 },
 }
@@ -255,16 +258,24 @@ impl<const R: usize> Ring<R> {
         self.places.iter().filter(|p| p.seq().is_some()).count()
     }
 
-    /// A place to erase: one that holds neither an entry nor erased bytes. Erase it,
-    /// read it back and tell [`Ring::erased`].
+    /// The place to erase next: one whose entry was let go of, in the order the entries
+    /// were kept, and then one that holds neither an entry nor erased bytes. Erase it,
+    /// read it back and tell [`Ring::erased`]. The order is part of the promise: a mark
+    /// erased ahead of the records it sets apart would, with the power gone in between,
+    /// leave them as records of the enrolment the place has now.
     pub fn to_erase(&self) -> Option<usize> {
-        self.places.iter().position(|p| *p == Place::Spent)
+        let gone = |at: &usize| match self.places[*at] {
+            Place::Gone { seq } => Some(seq),
+            _ => None,
+        };
+        (0..R).filter(|at| gone(at).is_some()).min_by_key(gone).or_else(|| self.places.iter().position(|p| *p == Place::Spent))
     }
 
-    /// A place [`Ring::to_erase`] named was erased, and read back as these bytes.
-    /// `false`, and nothing changes, unless they are all zeros or all ones.
+    /// The place [`Ring::to_erase`] names was erased, and read back as these bytes.
+    /// `false`, and nothing changes, for another place, and unless they are all zeros
+    /// or all ones.
     pub fn erased(&mut self, place: usize, read_back: &[u8]) -> bool {
-        let fits = self.places.get(place) == Some(&Place::Spent) && erased(read_back);
+        let fits = self.to_erase() == Some(place) && erased(read_back);
         if fits {
             self.places[place] = Place::Erased;
         }
@@ -359,7 +370,7 @@ impl<const R: usize> Ring<R> {
             }
             _ => return Err(NotYet::Nothing),
         }
-        self.places[place] = Place::Spent;
+        self.places[place] = Place::Gone { seq: self.places[place].seq().unwrap_or(0) };
         Ok(())
     }
 
@@ -367,11 +378,11 @@ impl<const R: usize> Ring<R> {
     /// begins knowing nothing, before it enrols anyone: no enrolment it has is the
     /// record's. Anywhere else the node may take the record again.
     pub fn forget(&mut self, place: usize) -> bool {
-        let held = self.places.get(place).is_some_and(|p| p.seq().is_some());
-        if held {
-            self.places[place] = Place::Spent;
+        let held = self.places.get(place).and_then(|p| p.seq());
+        if let Some(seq) = held {
+            self.places[place] = Place::Gone { seq };
         }
-        held
+        held.is_some()
     }
 }
 
@@ -567,5 +578,46 @@ mod tests {
         assert_eq!(ring.release(3, nobody), Ok(()));
         // and with the mark gone the record after it is still the only one of its place
         assert_eq!(ring.holds().collect::<Vec<_>>(), [(1, 3, 0), (0, 1, 0)]);
+    }
+
+    #[test]
+    fn a_mark_is_erased_after_the_records_it_sets_apart() {
+        let mut store = [[0u8; PLACE_LEN]; 3];
+        let mut ring = read(&store);
+        for number in 0..3 {
+            let write = ring.put(0, &taken(3, number)).unwrap();
+            done(&mut ring, &mut store, write);
+        }
+        // the first record goes, so that the mark comes to lie in a lower place than the others
+        let past = stands(0, 3, 1);
+        assert_eq!(ring.release(0, [&past, &past]), Ok(()));
+        store[0] = [0xFF; PLACE_LEN];
+        assert!(ring.erased(0, &store[0]));
+        let mark = ring.enrolled(0).unwrap().unwrap();
+        assert_eq!(mark.place, 0);
+        done(&mut ring, &mut store, mark);
+        let nobody = Kept { epoch: 1, peers: [None; crate::kept::PEERS] };
+        for place in [1, 2, 0] {
+            assert_eq!(ring.release(place, [&nobody, &nobody]), Ok(()));
+        }
+        assert_eq!((ring.entries(), ring.free()), (0, 0));
+        // the places are erased in the order their entries were kept, and no other counts
+        for place in [1, 2, 0] {
+            // with the power gone here, no record is back without its mark
+            assert_eq!(read(&store).holds().count(), 0);
+            assert_eq!(ring.to_erase(), Some(place));
+            let other = (place + 1) % 3;
+            assert!(!ring.erased(other, &[0xFF; PLACE_LEN]) && !ring.erased(place, &store[place]));
+            store[place] = [0xFF; PLACE_LEN];
+            assert!(ring.erased(place, &store[place]));
+        }
+        assert_eq!((ring.to_erase(), ring.free()), (None, 3));
+        // a place that holds neither comes after those that were let go of
+        let write = ring.put(0, &taken(3, 5)).unwrap();
+        assert!(!ring.written(&write, &[1; PLACE_LEN]));
+        let write = ring.put(0, &taken(3, 5)).unwrap();
+        done(&mut ring, &mut store, write);
+        let past = stands(0, 3, 6);
+        assert_eq!((ring.release(write.place, [&past, &past]), ring.to_erase()), (Ok(()), Some(write.place)));
     }
 }

@@ -54,7 +54,7 @@ same way. This crate and
 | `heard_by_both` | `node-exchange`, module `together`: up to 64 windows of two nodes with two receivers each, on made-up air of which every 10 ms is known: spans that pause, windows of four lengths told in any order, frequencies measured a little or far apart, clocks off by as much as they say, shares on air rounded either way or not measured | Nothing stops it. What is said to have been surely on air at once was, for each pair of windows and for all that a proposal adds up, each moment counted once. A pair was never longer at once than the most that is said. The overlap of two windows is what the corners of its line give. A proposal is made once for a series, when the time and the pairs asked for are there and not before, and names the records and frequencies it rests on; it opens no alert, establishes no identity and claims no confidence. A record that comes after what it may have matched was let go is counted. A noise floor is no span. The same bytes give the same air twice |
 | `peer_clock` | `node-exchange`, module `clocks`: up to 128 steps of two nodes whose oscillators change their rate as they like within what is stated, from the start of the count to late in it, over a link that keeps, loses and repeats questions and answers, with either node starting again | Nothing stops it. The place given to a record holds the moment it was measured, before an answer and long after, whatever the link did. An answer counts once and only to the question that waits. Honest answers are never said to disagree. A record of a life not measured has no place. Where an oscillator drifts more than stated or an answer was changed no place is promised to be true, and every answer, refusal, bound, place and count is still the one a second account comes to. The same bytes give the same link twice |
 | `two_nodes` | `node-exchange`, module `node`: up to 96 steps of two whole nodes with two receivers each, on made-up air of which every 10 ms is known, with oscillators that drift as far as is stated, over a link that keeps, loses, repeats and reorders, with either node starting again knowing where it stood or not, one of them perhaps never told the time, beside a peer that lies | Nothing stops it. What a node says both heard for so long, both did. Every span taken comes to the end a second account gives it: told with a good place, told with a poor one when no answer can better it or room is needed, or counted as without a place; and every proposal is the one that account makes. Once the link is whole nothing waits, and each clock is measured to 10 µs. A question for a clock leaves when it is due and at no other time. A node that says it has nothing before a time has nothing before it and something then. A peer that lies changes nothing between the other two |
-| `node_restarts` | `node-exchange`, modules `life` and `held` with `kept` and `node` behind them: up to 128 steps of one life after another of a node with a store of two copies and eight places for the records it took, and a node that stays, over a link that keeps, loses, repeats and reorders: the power goes at any moment, after any number of bytes of a write to a copy or to a place, and after a record was handed on and before its place is erased; a copy is lost to zeros, to ones or to one bit turned, both are lost, the other node starts again, and the two enrol each other anew while the node runs | Nothing stops it. No epoch is used twice between two enrolments. Nothing leaves before the epoch it is sent under is whole in both copies. An acknowledgement leaves only when what it speaks for is held for good and its place is whole in the store, ahead of anything else, and never for an enrolment that is gone. A peer enrolled anew after the node has spoken gets the next epoch, and only then. No record that is held is taken again. Between two records held in a row the later says exactly how many are missing; the first of a new life of the other node says that it is one, and counts its own numbers before it and of the lives before no more than a datagram showed. A cut write to the store leaves the state before it or the new one, and a write that was not asked for counts for nothing. A place is written only when erased; a cut write there leaves nothing or the record; every record kept is read again at each start as it was taken. What the places say to be held is what was kept since the peer was enrolled, and a mark is written exactly when such records are in a place. A record leaves in the order it was kept, exactly when both copies stand past it or it is of an enrolment before; it is handed on twice only where the power went before its place was erased, and in the end every record kept was handed on. With both copies lost the node knows it, and begins anew only over two erased copies. Once the link is whole and the power stays, nothing waits and the newest record has arrived |
+| `node_restarts` | `node-exchange`, module `station` with `life`, `held`, `kept` and `node` behind it: up to 128 steps of one life after another of a node with a store of two copies and eight places for the records it took, and a node that stays, over a link that keeps, loses, repeats and reorders: the power goes at any moment, between any two things the node was told to write, after any number of bytes of a write to a copy or to a place, and after a record was handed on and before its place is erased; a copy is lost to zeros, to ones or to one bit turned, both are lost, the other node starts again, and the two enrol each other anew while the node runs | Nothing stops it. No epoch is used twice between two enrolments. Nothing leaves before the epoch it is sent under is whole in both copies. An acknowledgement leaves only when what it speaks for is held for good and its place is whole in the store, ahead of anything else, and never for an enrolment that is gone. A peer enrolled anew after the node has spoken gets the next epoch, and only then. No record that is held is taken again. Between two records held in a row the later says exactly how many are missing; the first of a new life of the other node says that it is one, and counts its own numbers before it and of the lives before no more than a datagram showed. A cut write to the store leaves the state before it or the new one, and a write that was not asked for counts for nothing. The node names one thing to write at a time, and another counts for nothing: no copy of the store is written while a record that was taken is in no place, before a place is marked for another enrolment, or while a place waits to be erased; while a record is in no place no second one is taken; with a place free and nothing waiting, a record is never turned away. A place is written only when erased; a cut write there leaves nothing or the record; every record kept is read again at each start as it was taken. What the places say to be held is what was kept since the peer was enrolled, and a mark is the next thing written exactly when such records are in a place, and is not written once they have gone. A record leaves in the order it was kept, exactly when both copies stand past it or it is of an enrolment before, and when it has to stay the write that lets it go is asked for; it is handed on twice only where the power went before its place was erased, and in the end every record kept was handed on. With both copies lost the node knows it, and begins anew only over two erased copies. Once the link is whole and the power stays, nothing waits and the newest record has arrived |
 
 Every record made along the way is also checked against the evidence rules: an Observation
 of low confidence, never marked verified, never an identity, never an alert on its own, and
@@ -89,7 +89,7 @@ cargo run -p rf-fuzz --example seeds -- <directory>    # write the seed corpus
 
 ## The seed corpus
 
-579 inputs, written by `examples/seeds.rs` and never stored in the repository:
+591 inputs, written by `examples/seeds.rs` and never stored in the repository:
 the fixed replay sequence of `rid-ingest`, whole and in parts, with clocks that jump and go
 back; every layer found inside it (events, advertisements, elements, payloads, single
 messages); a message pack with one message of every kind and a two-page authentication
@@ -240,9 +240,9 @@ with records on their way, forgetting everything, or after questions that were l
 answer that comes again; an emitter one hears and one does not, on half the time out of
 step, on nine tenths of it; two frequencies and unlike ones; a silence; a noise floor; a
 peer that says it heard it too, floods, or speaks for another; a long silence of the
-other). A test pins what each node measured, took, placed and proposed. And fifty-two lives of a
+other). A test pins what each node measured, took, placed and proposed. And sixty-four lives of a
 node that loses its power for `node_restarts` (it takes and keeps; an answer that waits for
-the store; the power gone before anything was kept, and after the record and before its
+the store; the power gone with a record in no place, and after the record and before its
 place; a write cut at its start, in its middle and before its last byte; a start cut in
 its first write and in its second; lives that never get to speak; records overwritten
 while the power was off; a count of missing records, and the mark of a peer that started
@@ -259,7 +259,13 @@ record handed on once both copies stand past it, and one that stays while the ol
 stands at it; the power gone after a record was handed on and before its place was
 erased, and a copy lost besides; no place left; an enrolment anew with every place
 taken, and one with records held when the power goes; both copies lost with records
-held; either copy lost after records were handed on). A test pins
+held; either copy lost after records were handed on; one thing written and the power
+gone before the next: a record in its place before any copy, an enrolment anew before its
+mark and after it, and a mark cut in its place; a mark whose record went before it was
+written; a life that lets go before it has written a copy; a record, a mark and an
+erasure that do not read back; newer records in lower places when the power goes; a mark
+in a lower place than the records it sets apart, with the power gone after one erasure; an
+enrolment anew while a record is in no place). A test pins
 the lives, the enrolments, the writes, the records, the answers and the places of each, and that the
 lives named for something owed began owing it. And twenty-four pairs
 of position reports for the track check (the same place; six degrees along the equator
@@ -816,6 +822,26 @@ seed 5: 518615 runs in 61 s, cov 1076 to 1511
 
 It has not run in CI.
 
+The node, its store and its places then became one value (module `station`), and the
+check does what that value names in place of choosing the order of the writes itself.
+What random lives and the faults found is under "What the `node_restarts` check stops".
+The first five runs by hand stopped twice, on a third fault: a mark's place erased before
+the places of the records it sets apart, so that with the power gone in between the
+records were said to be held under the enrolment the place had by then. `held` now names
+the places to erase in the order their entries were kept. Run by hand again from
+sixty-four seeds, the same way; no crash:
+
+```
+seed 1: 402609 runs in 61 s, cov 1447 to 2070
+seed 2: 399394 runs in 61 s, cov 1447 to 2059
+seed 3: 389354 runs in 61 s, cov 1447 to 2066
+seed 4: 378285 runs in 61 s, cov 1447 to 2079
+seed 5: 378070 runs in 61 s, cov 1447 to 2063
+```
+
+The same five again, which the fuzzer takes much the same way: 1,935,663 runs, no crash.
+It has not run in CI.
+
 `two_nodes` was written beside the module it checks and found nothing in it. Run by hand
 from twenty-seven seeds, five runs of 60 s side by side, without the sanitizer, each under
 a memory limit of 2048 MB; no crash:
@@ -897,6 +923,51 @@ stopped the first by chance among random lives, and the other two because it tol
 records newest first, which the places did not. It tells them last place first again,
 and two seeds were added for the cases. After that all 25, all 7, and all of the 35, 22
 and 5 from before were stopped, each by a stated property.
+
+With `station` under the check, the check no longer chooses the order of the writes: it
+does what the node names. Random lives then found two faults in `station` before any
+fault was put in. A mark owed for records that were let go of before it was written was
+written later, where it set apart the records of the enrolment the place then had. And a
+life that had not written a copy yet let go of nothing, though a record of an enrolment
+before, or a mark, may always go. Both are corrected, with a test of the crate for each.
+
+35 faults were then put into `station` (a start that does not say what is held, or
+begins with records in its places; a place written or a copy written out of its turn; a
+place not erased first; something else than what was named counted; what did not read
+back counted; a record or a mark forgotten once written, or not; a place that changes
+hands, or a record taken, while a record or a mark waits; a record taken with no place
+free, or turned away with one free; a mark not owed when it is, or owed when it is not;
+a record let go of against what the node is about to write, or kept when both copies
+stand past it; the write that lets a record go not asked for). The first run stopped 26.
+What that showed:
+
+- The check always did what was due before it handed the node anything, so a node that
+  took a record while another waited was never seen. It now hands in first and expects
+  to be told to wait.
+- No write in the check ever failed to read back. One now can, for a place and for an
+  erasure, with three seeds.
+- A copy of the store offered while a place was due was refused by the parts beneath,
+  whatever `station` did. The check now offers the copy the life would write next.
+- One rule was stricter than anything needs: no record while a place waits to be
+  erased. The place is erased first in any case. The rule was removed, and its fault
+  with it.
+- Two faults differ only where the check never goes: a peer withdrawn, and an enrolment
+  refused because no epoch is left. A test of the crate stops each, run by hand on a
+  scratch copy. Two more change a line that cannot be reached, and were dropped.
+
+After that all 30 left were stopped, each by a stated property, and the lists from before
+were run again on the check as it now is. Two faults were no longer stopped by a stated
+property. One, a start that believes the record it is told last, was stopped by pinned
+values alone: the places now say what is held in their own order, and no seed had a newer
+record in a lower place. One was added. The other, a write to the store counted whatever
+the keeper says of it, cannot be seen through `station`, which offers `life` only the
+write it asked for; the crate's own tests stop it, with one line added to them.
+
+The fuzzer then found what neither the faults nor forty seconds of random lives had: the
+order of two erasures (above). Two faults for it were added to the list of `held`: the
+lowest place erased first, and a place that holds nothing erased ahead of those let go
+of. With that, all 35, 7, 5 and 27 of `kept`, what is owed and `held`, all 30 of
+`station`, and 21 of the 22 of `life`, are stopped by a stated property of the check.
 
 ### What the `two_nodes` check stops
 
@@ -1135,9 +1206,9 @@ Limits:
   does when its power goes is not in it. The node that loses its power has one peer, and
   the other node keeps nothing and never forgets. When the power goes before an enrolment
   is kept, the check enrols again, as the crate asks of its caller. Its places are arrays
-  too, never damaged once written, and erased at once when a record is let go of: that a
-  spent place is not written, and that a write which did not read back spends its place,
-  are not in it. A peer withdrawn, and
+  too, never damaged once written. A write that does not read back is one bit turned in a
+  place, or one bit left by an erasure; a copy of the store that does not read back is not
+  in it. A peer withdrawn, an enrolment refused because no epoch is left, and
   the time the node says it is next due, are not in it. Records measured and not yet sent
   are lost with the power, as the crate says.
 - `two_nodes` has two nodes of the same code, so a mistake both share in how they read a
