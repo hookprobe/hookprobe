@@ -439,3 +439,75 @@ fn an_envelope_is_stored_as_the_vectors_say() {
     let newer = Key::new([9; 32]);
     assert_eq!(link::seal(1, 3, &opened, &newer), link::seal(1, 3, &key, &newer));
 }
+
+/// An enrolment sent again is refused wherever it is put: after the device was revoked, at the end of the
+/// chain it came from, in the same chain begun anew, and in another node's or namespace's roster.
+#[test]
+fn an_enrolment_replayed_is_refused() {
+    let (a, b, r) = (device(1), device(2), Keys::recovery(&[9; 32]));
+    let mut roster = Roster::new(NODE, 1);
+    let first = Entry::sign(&roster, Kind::Add, &a.public(), &a);
+    roster.take(&first).unwrap();
+    roster.take(&Entry::sign(&roster, Kind::Recovery, &r.public(), &a)).unwrap();
+    let enrolment = Entry::sign(&roster, Kind::Add, &b.public(), &a);
+    roster.take(&enrolment).unwrap();
+    assert!(roster.member(&b.public().sign));
+    // Sent again while the device is a member: it is not entry 3.
+    assert_eq!(roster.take(&enrolment), Err(Error::Chain));
+    roster.take(&Entry::sign(&roster, Kind::Revoke, &b.public(), &a)).unwrap();
+    assert!(!roster.member(&b.public().sign));
+    // Sent again after the revocation, and the first device's own enrolment with it.
+    assert_eq!(roster.take(&enrolment), Err(Error::Chain));
+    assert_eq!(roster.take(&first), Err(Error::Chain));
+    assert!(!roster.member(&b.public().sign));
+    // A chain begun anew with the same first entry does not take it as entry 1 (the recovery entry stood there).
+    let mut anew = Roster::new(NODE, 1);
+    anew.take(&first).unwrap();
+    assert_eq!(anew.take(&enrolment), Err(Error::Chain));
+    // Another node's roster, and another namespace's, take neither.
+    for mut other in [Roster::new([8; 32], 1), Roster::new(NODE, 2)] {
+        assert_eq!(other.take(&first), Err(Error::Chain));
+        assert_eq!(other.take(&enrolment), Err(Error::Chain));
+        assert_eq!(other.head().0, 0);
+    }
+    // Enrolled again properly, by a new entry at the end: that is the only way back in.
+    roster.take(&Entry::sign(&roster, Kind::Add, &b.public(), &a)).unwrap();
+    assert!(roster.member(&b.public().sign));
+}
+
+/// Secret bytes are gone from a key's memory once it is dropped: a namespace or object key, and a member's
+/// two secret keys. The memory is looked at in place, in a slot the test still owns.
+#[test]
+fn secret_keys_are_wiped_when_dropped() {
+    use core::mem::{size_of, ManuallyDrop};
+    fn holds(memory: &[u8], secret: &[u8]) -> bool {
+        memory.windows(secret.len()).any(|w| w == secret)
+    }
+    let secret: [u8; 32] = core::array::from_fn(|i| 0xa0 ^ (i as u8).wrapping_mul(13));
+    let mut key = ManuallyDrop::new(Key::new(secret));
+    let at = (&*key as *const Key).cast::<u8>();
+    // SAFETY: `key`'s slot is owned by this function until it returns, dropped or not, and is `size_of::<Key>()` bytes.
+    let memory = |at: *const u8, len: usize| unsafe { core::slice::from_raw_parts(at, len) }.to_vec();
+    assert!(holds(&memory(at, size_of::<Key>()), &secret), "the test sees the key while it lives");
+    // SAFETY: dropped once, and not used as a `Key` again.
+    unsafe { ManuallyDrop::drop(&mut key) };
+    assert!(!holds(&memory(at, size_of::<Key>()), &secret));
+    assert!(memory(at, size_of::<Key>()).iter().all(|b| *b == 0));
+
+    // A member's keys: the Ed25519 seed and the X25519 secret, both derived from the device's 32 bytes.
+    // What they are is taken from the vectors' script (`hsp-vectors.py`, `member`), not from this code.
+    let mut keys = ManuallyDrop::new(Keys::device(&[1; 32]));
+    let public = keys.public();
+    let at = (&*keys as *const Keys).cast::<u8>();
+    let before = memory(at, size_of::<Keys>());
+    let seed = hex::<32>("cf2f878ee6a2405e94b0ed622597634328a7780420d5e2f812721d8902aeb3dd");
+    let kex = hex::<32>("68a06bda595c8f778f9dfa077c22994508c127cd0b7b720a42b9b9a0f454bf5d");
+    assert!(holds(&before, &seed) && holds(&before, &kex), "the test sees both secrets while they live");
+    // SAFETY: as above.
+    unsafe { ManuallyDrop::drop(&mut keys) };
+    let after = memory(at, size_of::<Keys>());
+    assert!(!holds(&after, &seed) && !holds(&after, &kex));
+    // No half of either is left.
+    assert!(!holds(&after, &seed[..16]) && !holds(&after, &seed[16..]) && !holds(&after, &kex[..16]) && !holds(&after, &kex[16..]));
+    let _ = public;
+}
