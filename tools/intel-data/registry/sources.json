@@ -2,6 +2,56 @@
  "schema": "heqk.source/1",
  "entries": [
   {
+   "id": "1hosts-blocklist",
+   "name": "1Hosts",
+   "organisation": "badmojr",
+   "country": null,
+   "geographic_coverage": "global",
+   "source_url": "https://github.com/badmojr/1Hosts",
+   "download_url": null,
+   "api_endpoint": null,
+   "description": "Combined block list, 'Lite' and 'Xtra'.",
+   "category": "threat_intel",
+   "subcategories": [
+    "dns",
+    "adverts",
+    "trackers"
+   ],
+   "data_format": [
+    "TXT"
+   ],
+   "machine_readable": true,
+   "records": null,
+   "collection_period": null,
+   "publication_date": null,
+   "last_update": null,
+   "update_frequency": null,
+   "labels_available": null,
+   "label_quality": null,
+   "known_limitations": "A block list, not a list of malicious domains.",
+   "license_id": "1hosts-terms",
+   "license_class": "UNKNOWN",
+   "commercial_use": "unclear",
+   "training_use": "unclear",
+   "redistribution": "unclear",
+   "attribution": "MPL-2.0 notice",
+   "personal_data": "none",
+   "sensitivity": "low",
+   "access": "public_download",
+   "collaboration_route": null,
+   "recommended_use": "do not ship; an owner may choose it",
+   "collections": [],
+   "priority": 3,
+   "acquisition": null,
+   "verified_on": "2026-12-28",
+   "verification_status": "partially_verified",
+   "evidence": [
+    "https://github.com/badmojr/1Hosts",
+    "https://github.com/badmojr/1Hosts/blob/master/-data/lists/assets.txt"
+   ],
+   "notes": "MPL-2.0 on the repository. Its published file of about 320 inputs names MVPS and someonewhocares.org (non-commercial), abuse.ch URLhaus, oisd, hagezi and EasyList. Last push seen: 2026-09-03. Not acquired."
+  },
+  {
    "id": "abusech-feodotracker",
    "name": "abuse.ch Feodo Tracker",
    "organisation": "abuse.ch (Bern University of Applied Sciences origin; operated with Spamhaus)",
@@ -347,6 +397,54 @@
    "notes": "Community YARA rules each carry their author's licence; hunting requires authentication. Platform terms as in abusech-urlhaus notes (non-profit free tier; commercial via Spamhaus; s.7.3 AI-training ban without Spamhaus written consent; Auth-Key mandatory since 2025-06-30)."
   },
   {
+   "id": "adguard-cname-trackers",
+   "name": "AdGuard CNAME-cloaked trackers",
+   "organisation": "AdGuard",
+   "country": null,
+   "geographic_coverage": "global",
+   "source_url": "https://github.com/AdguardTeam/cname-trackers",
+   "download_url": null,
+   "api_endpoint": null,
+   "description": "Names that hide a tracker behind an alias (CNAME), found by AdGuard's own DNS service.",
+   "category": "threat_intel",
+   "subcategories": [
+    "dns",
+    "trackers"
+   ],
+   "data_format": [
+    "TXT"
+   ],
+   "machine_readable": true,
+   "records": null,
+   "collection_period": null,
+   "publication_date": null,
+   "last_update": null,
+   "update_frequency": null,
+   "labels_available": null,
+   "label_quality": null,
+   "known_limitations": "A block list, not a list of malicious domains.",
+   "license_id": "mit",
+   "license_class": "OPEN",
+   "commercial_use": "yes",
+   "training_use": "unclear",
+   "redistribution": "yes",
+   "attribution": "keep the copyright and permission notice",
+   "personal_data": "none",
+   "sensitivity": "low",
+   "access": "public_download",
+   "collaboration_route": null,
+   "recommended_use": "candidate for Shield: may be shipped with the MIT notice",
+   "collections": [],
+   "priority": 3,
+   "acquisition": null,
+   "verified_on": "2026-12-28",
+   "verification_status": "verified",
+   "evidence": [
+    "https://github.com/AdguardTeam/cname-trackers"
+   ],
+   "notes": "MIT (licence file, 'Copyright 2021 Adguard Software Ltd'). By the README the names come from AdGuard DNS itself; no other list is named as an input. The README warns that blocking the 'clickthroughs' and 'microsites' groups can break pages: take 'ads' and 'trackers' first. Not acquired."
+  },
+  {
    "id": "adguard-dns-filter",
    "name": "AdGuard DNS filter",
    "organisation": "AdGuard",
@@ -392,9 +490,10 @@
    "verification_status": "partially_verified",
    "evidence": [
     "https://github.com/AdguardTeam/AdGuardSDNSFilter",
-    "https://github.com/AdguardTeam/HostlistsRegistry"
+    "https://github.com/AdguardTeam/HostlistsRegistry",
+    "https://easylist.to/pages/licence.html"
    ],
-   "notes": "GitHub's licence field says GPL-3.0 for both repositories (read 2026-12-28); the licences of the composed lists were not checked one by one. filter_1.txt is 5,070,369 bytes in the repository on 2026-12-28. Acquired 2026-12-28 by Neuro on the operator's words in its session, \"Yes, run it\", into Neuro's cache m129/list: version 1.0.91.59, 5,070,369 bytes, SHA-256 032ed6f36d6f0dad32bd1783ac7d2d4d8f057f5a3aadc58f0c6a9da609188cd0 (intel-data hashed it, equal). For docs 129 and 130 only."
+   "notes": "GitHub's licence field says GPL-3.0 for both repositories (read 2026-12-28); its inputs by its own configuration are AdGuard's filters (GPL-3.0) and EasyList/EasyPrivacy (GPL-3.0-or-later or CC BY-SA 3.0-or-later), which fit together; smaller inputs were not checked one by one. filter_1.txt is 5,070,369 bytes in the repository on 2026-12-28. Acquired 2026-12-28 by Neuro on the operator's words in its session, \"Yes, run it\", into Neuro's cache m129/list: version 1.0.91.59, 5,070,369 bytes, SHA-256 032ed6f36d6f0dad32bd1783ac7d2d4d8f057f5a3aadc58f0c6a9da609188cd0 (intel-data hashed it, equal). For measuring only: docs 129, 130 and 132."
   },
   {
    "id": "alienvault-otx",
@@ -913,6 +1012,58 @@
     "https://www.blocklist.de/en/terms.html"
    ],
    "notes": "Terms/Privacy page read 2026-12-10 (German only). It covers reporter accounts and report handling: the service is free for reporters (except list downloads at excessive volume); attacker IPs are shown publicly for up to 14 days, the export list holds the last 48 hours; logs are forwarded to abuse desks, StopForumSpam and AbuseIPDB; deletion on request after the risk is fixed. It grants no licence for using, redistributing or training on the lists, and activating an account creates no rights or duties either way. German volunteer service: GDPR considerations for IP data. 48-hour window, regenerated every 30 minutes."
+  },
+  {
+   "id": "blocklistproject-lists",
+   "name": "The Block List Project",
+   "organisation": "blocklistproject",
+   "country": null,
+   "geographic_coverage": "global",
+   "source_url": "https://github.com/blocklistproject/Lists",
+   "download_url": null,
+   "api_endpoint": null,
+   "description": "Block lists by category: adverts, trackers, malware, phishing, gambling and others.",
+   "category": "threat_intel",
+   "subcategories": [
+    "dns",
+    "adverts",
+    "trackers",
+    "malware",
+    "phishing"
+   ],
+   "data_format": [
+    "TXT"
+   ],
+   "machine_readable": true,
+   "records": null,
+   "collection_period": null,
+   "publication_date": null,
+   "last_update": null,
+   "update_frequency": null,
+   "labels_available": null,
+   "label_quality": null,
+   "known_limitations": "A block list, not a list of malicious domains.",
+   "license_id": "blocklistproject-terms",
+   "license_class": "UNKNOWN",
+   "commercial_use": "unclear",
+   "training_use": "unclear",
+   "redistribution": "unclear",
+   "attribution": null,
+   "personal_data": "none",
+   "sensitivity": "low",
+   "access": "public_download",
+   "collaboration_route": null,
+   "recommended_use": "do not use: archived",
+   "collections": [],
+   "priority": 3,
+   "acquisition": null,
+   "verified_on": "2026-12-28",
+   "verification_status": "partially_verified",
+   "evidence": [
+    "https://github.com/blocklistproject/Lists",
+    "https://github.com/blocklistproject/Lists/blob/main/config/lists.yml"
+   ],
+   "notes": "Unlicense on the repository, which is ARCHIVED on GitHub (last push 2026-10-27): no updates. Its configuration takes entries from hagezi (GPL-3.0), ShadowWhisperer and zachlagden's collection, so the Unlicense cannot be right for every entry. Not acquired."
   },
   {
    "id": "bot-iot",
@@ -1697,7 +1848,7 @@
     "https://github.com/GintsEngelen/WTMC2021-Code",
     "https://intrusion-detection.distrinet-research.be/WTMC2021/"
    ],
-   "notes": "The licence section on the dataset page only says the data is 'publicly available for researchers' and asks for citation of the ICISSP paper. UNB CIC FAQ (datasets index page), answering the question 'What is your policy of using your dataset collections by private companies, for commercial use?', says: 'You may redistribute, republish, and mirror our datasets in any form; however, any use or redistribution of the data must include a citation to the dataset and the research paper listed on the webpage.' This is permissive in practice but is not a formal licence and does not expressly grant commercial or model-training rights, so it is classed RESEARCH/unclear. Get written confirmation from CIC before commercial training. The download link leads to a registration form. Kaggle re-uploads carry conflicting licence fields (chethuhn/network-intrusion-dataset says 'CC0: Public Domain'; dhoogla/cicids2017 says 'CC BY-NC-SA 4.0'). Neither overrides UNB's terms. READ 2026-12-28 (planned before the read): all five days once for doc 127 (many ports of an inside device without an answer), 0 alerts in 19.94 device-days on machines that count; the machine taken over on Thursday alerted 12 times. Now spent for it. Evaluation only. Earlier reads: see sealed.json. Doc 129 (2026-12-28, operator: yes): DNS packets of all five days read once; with an advert filter an office computer would get a median of 50 to 58 events a working day. Doc 130, from the same saved lookups: the missing-names rule would alert in 311 hours of 16.58 device-days. Estimates on scripted users; no rule was tuned. Evaluation only.",
+   "notes": "The licence section on the dataset page only says the data is 'publicly available for researchers' and asks for citation of the ICISSP paper. UNB CIC FAQ (datasets index page), answering the question 'What is your policy of using your dataset collections by private companies, for commercial use?', says: 'You may redistribute, republish, and mirror our datasets in any form; however, any use or redistribution of the data must include a citation to the dataset and the research paper listed on the webpage.' This is permissive in practice but is not a formal licence and does not expressly grant commercial or model-training rights, so it is classed RESEARCH/unclear. Get written confirmation from CIC before commercial training. The download link leads to a registration form. Kaggle re-uploads carry conflicting licence fields (chethuhn/network-intrusion-dataset says 'CC0: Public Domain'; dhoogla/cicids2017 says 'CC BY-NC-SA 4.0'). Neither overrides UNB's terms. READ 2026-12-28 (planned before the read): all five days once for doc 127 (many ports of an inside device without an answer), 0 alerts in 19.94 device-days on machines that count; the machine taken over on Thursday alerted 12 times. Now spent for it. Evaluation only. Earlier reads: see sealed.json. Doc 129 (2026-12-28, operator: yes): DNS packets of all five days read once; with an advert filter an office computer would get a median of 50 to 58 events a working day. Doc 130, from the same saved lookups: the missing-names rule would alert in 310 hours of 16.58 device-days (first published as 311; corrected the same day, exceptions of the list not read). Estimates on scripted users; no rule was tuned. Evaluation only. Doc 132 (2026-12-28) used the names in these saved files once more, as questions to filter programs on the Mac; no rule tested, entered afterwards.",
    "adapter": "cicflowmeter_csv"
   },
   {
@@ -4477,6 +4628,59 @@
     "https://api.github.com/repos/GTFOBins/GTFOBins.github.io"
    ],
    "notes": "GitHub licence detection GPL-3.0; same caveat as LOLBAS."
+  },
+  {
+   "id": "hagezi-dns-blocklists",
+   "name": "HaGeZi DNS blocklists",
+   "organisation": "HaGeZi",
+   "country": null,
+   "geographic_coverage": "global",
+   "source_url": "https://github.com/hagezi/dns-blocklists",
+   "download_url": null,
+   "api_endpoint": null,
+   "description": "Block lists in several strengths: adverts, trackers, scam, malware, phishing.",
+   "category": "threat_intel",
+   "subcategories": [
+    "dns",
+    "adverts",
+    "trackers",
+    "malware",
+    "phishing"
+   ],
+   "data_format": [
+    "TXT"
+   ],
+   "machine_readable": true,
+   "records": null,
+   "collection_period": null,
+   "publication_date": null,
+   "last_update": null,
+   "update_frequency": null,
+   "labels_available": null,
+   "label_quality": null,
+   "known_limitations": "A block list, not a list of malicious domains.",
+   "license_id": "gpl-3.0",
+   "license_class": "OPEN",
+   "commercial_use": "yes",
+   "training_use": "unclear",
+   "redistribution": "yes",
+   "attribution": "GPL-3.0 text and notices with every copy",
+   "personal_data": "none",
+   "sensitivity": "low",
+   "access": "public_download",
+   "collaboration_route": null,
+   "recommended_use": "possible for Shield only as a GPL-3.0 file of its own; lawyer first",
+   "collections": [],
+   "priority": 3,
+   "acquisition": null,
+   "verified_on": "2026-12-28",
+   "verification_status": "partially_verified",
+   "evidence": [
+    "https://github.com/hagezi/dns-blocklists",
+    "https://github.com/hagezi/dns-blocklists/blob/main/sources.md",
+    "https://github.com/hagezi/dns-blocklists/blob/main/README.md#disclaimer"
+   ],
+   "notes": "GPL-3.0. The project publishes its inputs with a licence each and says it aims at GPL-compatible ones; for collected lists only their own stated licence was checked, not what they collect. To companies and security vendors it says: make sure your use is covered by the GPL and by the upstream terms, 'I can't grant rights to third-party data'. Its FAQ asks products to fetch once and hand the lists out themselves, and not to add restrictions through product or customer terms. Using the lists means accepting its disclaimer (German law); access may be limited at excessive volume. Not acquired."
   },
   {
    "id": "hf-all-cve-records",
@@ -8263,6 +8467,58 @@
    "notes": "IPR policy s.14.1: documents may be copied and derivative works that implement them distributed, but the document itself may not be modified. Licence of oasis-tcs/cti-stix2-json-schemas repo not checked (GitHub API returned Not Found for that repo path)."
   },
   {
+   "id": "oisd-blocklist",
+   "name": "oisd domain blocklist",
+   "organisation": "oisd (one maintainer)",
+   "country": null,
+   "geographic_coverage": "global",
+   "source_url": "https://oisd.nl/",
+   "download_url": null,
+   "api_endpoint": null,
+   "description": "Combined block list, 'big' and 'small'.",
+   "category": "threat_intel",
+   "subcategories": [
+    "dns",
+    "adverts",
+    "trackers",
+    "malware"
+   ],
+   "data_format": [
+    "TXT"
+   ],
+   "machine_readable": true,
+   "records": null,
+   "collection_period": null,
+   "publication_date": null,
+   "last_update": null,
+   "update_frequency": null,
+   "labels_available": null,
+   "label_quality": null,
+   "known_limitations": "A block list, not a list of malicious domains.",
+   "license_id": "oisd-terms",
+   "license_class": "UNKNOWN",
+   "commercial_use": "unclear",
+   "training_use": "unclear",
+   "redistribution": "unclear",
+   "attribution": "GPL-3.0 notice",
+   "personal_data": "none",
+   "sensitivity": "low",
+   "access": "public_download",
+   "collaboration_route": null,
+   "recommended_use": "do not ship; an owner may choose it",
+   "collections": [],
+   "priority": 3,
+   "acquisition": null,
+   "verified_on": "2026-12-28",
+   "verification_status": "partially_verified",
+   "evidence": [
+    "https://oisd.nl/faq",
+    "https://oisd.nl/includedlists/big",
+    "https://github.com/sjhgvr/oisd"
+   ],
+   "notes": "The FAQ and the repository name GPL-3.0. The site's page of included lists shows abuse.ch URLhaus as used, directly and through other lists, and disconnect.me lists; their terms are not passed on by oisd. Not acquired."
+  },
+  {
    "id": "openintel",
    "name": "OpenINTEL active DNS measurements",
    "organisation": "OpenINTEL (University of Twente, SURF, SIDN Labs)",
@@ -8693,19 +8949,19 @@
    "sensitivity": "low",
    "access": "public_download",
    "collaboration_route": null,
-   "recommended_use": "Phishing-domain positives only after checking upstream sources.",
+   "recommended_use": "Candidate for Shield after a word with the project; phishing-domain positives only after checking upstream sources.",
    "collections": [
     "dns_intelligence"
    ],
    "priority": 3,
    "acquisition": null,
-   "verified_on": "2026-11-21",
+   "verified_on": "2026-12-28",
    "verification_status": "partially_verified",
    "evidence": [
     "https://github.com/Phishing-Database/Phishing.Database",
     "https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/README.md"
    ],
-   "notes": "Repo MIT (GitHub detection) but data aggregates upstream feeds (upstream terms not assessed) - commercial/training unclear. README counter showed 497,247 domains captured. Old URL mitchellkrogza/Phishing.Database redirects here."
+   "notes": "Read again 2026-12-28. MIT licence file and README, for the project and its contributors. The README adds: 'We don't keep origin records for every entry, so we can't guarantee that none of them are subject to third-party terms.' New contributions must be the sender's own or shareable under MIT. It asks apps and services to 'download the lists once and distribute them from your own server'. So shipping is welcome, but the origin of old entries is not known: stays UNKNOWN. README counter earlier showed 497,247 domains. Old URL mitchellkrogza/Phishing.Database redirects here."
   },
   {
    "id": "phishstats",
@@ -8907,19 +9163,19 @@
    "commercial_use": "yes",
    "training_use": "yes",
    "redistribution": "unclear",
-   "attribution": "required",
+   "attribution": "not required; no hint of endorsement",
    "personal_data": "none",
    "sensitivity": "low",
    "access": "public_download",
    "collaboration_route": null,
-   "recommended_use": "Phishing-domain labels (positives) for URL/DNS classifier training and on-device RPZ blocking.",
+   "recommended_use": "Candidate for Shield (phishing), for any purpose by its policy; ask CERT Polska about passing it on. Also phishing-domain labels.",
    "collections": [
     "dns_intelligence",
     "live_intel"
    ],
    "priority": 3,
    "acquisition": null,
-   "verified_on": "2026-11-21",
+   "verified_on": "2026-12-28",
    "verification_status": "verified",
    "evidence": [
     "https://cert.pl/en/warning-list/",
@@ -10223,6 +10479,58 @@
    "notes": "Active (last push 2026-11-18). Large files via Git LFS."
   },
   {
+   "id": "stevenblack-hosts",
+   "name": "StevenBlack/hosts (unified)",
+   "organisation": "Steven Black and contributors",
+   "country": null,
+   "geographic_coverage": "global",
+   "source_url": "https://github.com/StevenBlack/hosts",
+   "download_url": "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
+   "api_endpoint": null,
+   "description": "Hosts file merged from 15 lists: adverts, trackers, scam, malware.",
+   "category": "threat_intel",
+   "subcategories": [
+    "dns",
+    "adverts",
+    "trackers"
+   ],
+   "data_format": [
+    "TXT"
+   ],
+   "machine_readable": true,
+   "records": null,
+   "collection_period": null,
+   "publication_date": null,
+   "last_update": null,
+   "update_frequency": null,
+   "labels_available": null,
+   "label_quality": null,
+   "known_limitations": "A block list, not a list of malicious domains.",
+   "license_id": "stevenblack-hosts-terms",
+   "license_class": "RESTRICTED",
+   "commercial_use": "no",
+   "training_use": "unclear",
+   "redistribution": "unclear",
+   "attribution": "per collected list",
+   "personal_data": "none",
+   "sensitivity": "low",
+   "access": "public_download",
+   "collaboration_route": null,
+   "recommended_use": "local measurement only; not in the product as a whole",
+   "collections": [],
+   "priority": 3,
+   "acquisition": null,
+   "verified_on": "2026-12-28",
+   "verification_status": "partially_verified",
+   "evidence": [
+    "https://github.com/StevenBlack/hosts",
+    "https://someonewhocares.org/hosts/zero/",
+    "https://winhelp2002.mvps.org/hosts.htm",
+    "https://github.com/FiltersHeroes/KADhosts"
+   ],
+   "notes": "GitHub shows MIT, which covers the project, not every list in it. Terms of the parts, from the project's update.json files, with the lines of each part in the file of 2026-12-26 (86,048 names): someonewhocares.org 11,487, 'free to copy and distribute this file for non-commercial uses' (its own header); MVPS 6,799, CC BY-NC-SA; KADhosts 46,221, CC BY-SA 4.0; adaway.org 7,192, CC BY 3.0; tiuxo 1,363, CC BY 4.0; yoyo.org 2,711, no licence stated by the project; StevenBlack's own 2,954, FadeMind's, Badd-Boyz-Hosts and hostsVN, MIT; minecraft-hosts 9, CC0. So the non-commercial parts are 18,286 lines, about a fifth. Parts can be taken from their own makers instead. Acquired 2026-12-28 by Neuro for doc 132, measurement only, kept on the Mac: SHA-256 12cb67399844e296c5b9b73ce7e139131f248d887a4909e296b6098ab9e03dd5 (intel-data hashed it, equal)."
+  },
+  {
    "id": "stratosphere-mcfp-captures",
    "name": "Stratosphere / Malware Capture Facility Project captures (CTU-Malware-Capture-Botnet-*, Normal, Mixed)",
    "organisation": "Stratosphere Laboratory, CTU Prague",
@@ -11250,7 +11558,7 @@
     "https://datadryad.org/api/v2/versions/392848/files",
     "https://datadryad.org/dataset/doi:10.5061/dryad.w0vt4b94b"
    ],
-   "notes": "Licence checked 2026-11-22 on the pages. The Dryad API licence field and the dataset page both say CC0 1.0. The README asks only for a citation. personal_data: full payloads, lab devices (judgement). Recorded in place 2026-12-13 (operator: \"Yes, register it\"): the operator's copy in Neuro's cache. pcaps.zip (13,919,387,057 bytes) matches Dryad's published sha-256 feb647d4…0e68 (version 392848); the 27 extracted pcaps match the zip's names, sizes and CRC-32; per-file SHA-256 in intel-data raw/unsw-iotraffic/SHA256SUMS; audit acquisition feb647d4…. Moved 2026-12-25 (operator, in the Neuro session): pcaps.zip is now at /Volumes/THINKPAD/hookprobe-archive/neuro/dna-v2/data/unsw-iotraffic/pcaps.zip, re-hashed there by intel-data, equal; the 26 extracted .pcap files were deleted, the one .pcapng was moved with the zip. Used for training: 301 anonymised benign windows in Neuro's mixF (ftFg), see RELEASE-DATA-REVIEW-2026-12-13.md. Not sealed. Frame headers counted 2026-12-26: of 95,543,405 frames none has a public IPv6 address, IP length 0 or a second VLAN tag; 7 are cut short. READS (\"halves\" = each device's days before and after its cut; recounted by intel-data, equal, from doc 120 on, where doc 127's homes were rescored only). Second half used before by docs 61, 98-105. Docs 110, 111 (2026-12-25): first half dev, second half once, 0 alerts in 1,053 device-days. 2026-12-27: doc 115 all days, rules 117 and 118, 0 alerts in 1,497.03 device-days (117 not tested: no inside admin connection); docs 117, 119 first half (web rules v6; DNS answers, inside contacts); doc 120 first half, minutes with a sent frame; doc 122 uploads to new places, doc 123 missing names (0 in 583.9), doc 124 many places (0 in 769.5): first half dev, second half once, PASS on used data. 2026-12-28: doc 127 ports without answer, all days once, 0 in 1,497.03, PASS; doc 128 hours at a new place, first half only, FAIL, second half unread for it. Spent for each of these questions. Docs 129 and 130 (2026-12-28), saved name tables, both halves, estimates of what an advert filter would cause: 23 blocked lookups in all, from 2 of 27 devices; missing-names rule 0 hours with an alert in 1,567.46 device-days. No rule was tuned."
+   "notes": "Licence checked 2026-11-22 on the pages. The Dryad API licence field and the dataset page both say CC0 1.0. The README asks only for a citation. personal_data: full payloads, lab devices (judgement). Recorded in place 2026-12-13 (operator: \"Yes, register it\"): the operator's copy in Neuro's cache. pcaps.zip (13,919,387,057 bytes) matches Dryad's published sha-256 feb647d4…0e68 (version 392848); the 27 extracted pcaps match the zip's names, sizes and CRC-32; per-file SHA-256 in intel-data raw/unsw-iotraffic/SHA256SUMS; audit acquisition feb647d4…. Moved 2026-12-25 (operator, in the Neuro session): pcaps.zip is now at /Volumes/THINKPAD/hookprobe-archive/neuro/dna-v2/data/unsw-iotraffic/pcaps.zip, re-hashed there by intel-data, equal; the 26 extracted .pcap files were deleted, the one .pcapng was moved with the zip. Used for training: 301 anonymised benign windows in Neuro's mixF (ftFg), see RELEASE-DATA-REVIEW-2026-12-13.md. Not sealed. Frame headers counted 2026-12-26: of 95,543,405 frames none has a public IPv6 address, IP length 0 or a second VLAN tag; 7 are cut short. READS (\"halves\" = each device's days before and after its cut; recounted by intel-data, equal, from doc 120 on, where doc 127's homes were rescored only). Second half used before by docs 61, 98-105. Docs 110, 111 (2026-12-25): first half dev, second half once, 0 alerts in 1,053 device-days. 2026-12-27: doc 115 all days, rules 117 and 118, 0 alerts in 1,497.03 device-days (117 not tested: no inside admin connection); docs 117, 119 first half (web rules v6; DNS answers, inside contacts); doc 120 first half, minutes with a sent frame; doc 122 uploads to new places, doc 123 missing names (0 in 583.9), doc 124 many places (0 in 769.5): first half dev, second half once, PASS on used data. 2026-12-28: doc 127 ports without answer, all days once, 0 in 1,497.03, PASS; doc 128 hours at a new place, first half only, FAIL, second half unread for it. Spent for each of these questions. Docs 129 and 130 (2026-12-28), saved name tables, both halves, estimates of what an advert filter would cause: 23 blocked lookups in all, from 2 of 27 devices; missing-names rule 0 hours with an alert in 1,567.46 device-days. No rule was tuned. Doc 132 (2026-12-28) used the names in these saved files once more, as questions to filter programs on the Mac; no rule tested, entered afterwards."
   },
   {
    "id": "unsw-nb15",
@@ -11507,7 +11815,7 @@
     "https://zenodo.org/api/records/22709549",
     "https://watchingthewatchers.github.io/watchingthewatchers/paper.pdf"
    ],
-   "notes": "All eleven Zenodo records read by intel-data on 2026-12-27: licence field cc-by-4.0, open access. Paper: PoPETs 2027, CC BY 4.0. Other records of the same project (raw captures) carry cc-zero or no licence field: check each before use. personal_data is a judgement: lab TVs, no residents; device addresses are in the files. Acquired 2026-12-27 by Neuro on the operator's words in its session, \"Yes, download them\" (11 files, 6.9 GB, Hugging Face, to the Mac), into Neuro's cache tv-watchers-2026. Those are re-packed copies (Zenodo-ML), smaller than the originals, some with the licence tag \"other\": their published sums prove the copy, not equality with the Zenodo files. Six of the files are sealed, see sealed.json. Read for doc 125 on 2026-12-27: the five development files in full by Neuro and by intel-data (own program, equal figures); the six once, for one rule. Facts for users: Sony (both) and Hisense use encrypted DNS (port 853), so 51 to 82% of their bytes have no name; Sony and Fire each hold two network addresses that never send in the same hour; exact repeated rows occur (13.0 million in Fire, 5.7 million in Sony); Roku, TCL (Roku OS) and Xumo hold no DNS answer with code 3. Read again on 2026-12-27 for doc 126 (upload volume): the five development files only, by Neuro and by intel-data with its own program, equal figures; no rule came of it. The exact repeats are on the outgoing side only (26% of outgoing rows in Sony, 51% in Fire): drop them before any upload count. Docs 129 and 130 (2026-12-28), name tables of the five development files, estimates of what an advert filter would cause: 20 to 120 events a day; missing-names rule 21 hours with an alert in 35.58 device-days (Fire 17, TCL 4). No rule was tuned. The six sealed files stay closed."
+   "notes": "All eleven Zenodo records read by intel-data on 2026-12-27: licence field cc-by-4.0, open access. Paper: PoPETs 2027, CC BY 4.0. Other records of the same project (raw captures) carry cc-zero or no licence field: check each before use. personal_data is a judgement: lab TVs, no residents; device addresses are in the files. Acquired 2026-12-27 by Neuro on the operator's words in its session, \"Yes, download them\" (11 files, 6.9 GB, Hugging Face, to the Mac), into Neuro's cache tv-watchers-2026. Those are re-packed copies (Zenodo-ML), smaller than the originals, some with the licence tag \"other\": their published sums prove the copy, not equality with the Zenodo files. Six of the files are sealed, see sealed.json. Read for doc 125 on 2026-12-27: the five development files in full by Neuro and by intel-data (own program, equal figures); the six once, for one rule. Facts for users: Sony (both) and Hisense use encrypted DNS (port 853), so 51 to 82% of their bytes have no name; Sony and Fire each hold two network addresses that never send in the same hour; exact repeated rows occur (13.0 million in Fire, 5.7 million in Sony); Roku, TCL (Roku OS) and Xumo hold no DNS answer with code 3. Read again on 2026-12-27 for doc 126 (upload volume): the five development files only, by Neuro and by intel-data with its own program, equal figures; no rule came of it. The exact repeats are on the outgoing side only (26% of outgoing rows in Sony, 51% in Fire): drop them before any upload count. Docs 129 and 130 (2026-12-28), name tables of the five development files, estimates of what an advert filter would cause: 20 to 120 events a day; missing-names rule 19 hours with an alert in 35.58 device-days (Fire 15, TCL 4; first published as 21, corrected the same day). No rule was tuned. The six sealed files stay closed. Doc 132 (2026-12-28) used the names in these saved files once more, as questions to filter programs on the Mac; no rule tested, entered afterwards."
   },
   {
    "id": "yara-forge",

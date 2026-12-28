@@ -7,6 +7,8 @@
   an SOA record, a filter's does not.
 - **The idea as it stood fails, a sharper one holds so far.**
 
+- **Later the same day:** AdGuard Home, blocky and Pi-hole were run after all, and the sign holds for all three ([doc 132](132_SHIELD_AGAINST_OTHER_FILTERS.md)). The text below is from before.
+
 ## 1. The sign
 
 A real NXDOMAIN carries in its authority section the SOA record of the zone that knows the name does not exist (RFC 2308). That zone lies **above** the name: for `zz1.example.de` it is `example.de` or `de`. It cannot be the name itself, because a

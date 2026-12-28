@@ -5,7 +5,7 @@
 > RESEARCH = research/non-commercial; COMMERCIAL = paid licence; RESTRICTED = agreement/membership; UNKNOWN = not verified.
 > Gate columns are `licensing.decide()` for each purpose: ✅ allowed, — denied.
 
-Sources: COMMERCIAL 18, OPEN 100, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — total 224.
+Sources: COMMERCIAL 18, OPEN 102, RESEARCH 23, RESTRICTED 33, UNKNOWN 54 — total 230.
 
 ## attack_simulation
 
@@ -251,13 +251,17 @@ Sources: COMMERCIAL 18, OPEN 100, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tot
 | `spamhaus-drop` | [Spamhaus DROP / DROPv6 / ASN-DROP](https://www.spamhaus.org/blocklists/do-not-route-or-peer/) | The Spamhaus Project / Spamhaus Technolo / GB | RESTRICTED | — | — | — | public_download | 5 | verified |
 | `lu-circl-hashlookup` | [CIRCL hashlookup](https://circl.lu/services/hashlookup/) | CIRCL / LU | OPEN | ✅ | ✅ | ✅ | public_download | 4 | verified |
 | `ro-bitdefender-malware-ioc` | [Bitdefender Labs malware-ioc repository](https://github.com/bitdefender/malware-ioc) | Bitdefender / RO | UNKNOWN | — | — | — | public_download | 4 | verified |
+| `1hosts-blocklist` | [1Hosts](https://github.com/badmojr/1Hosts) | badmojr / - | UNKNOWN | — | — | — | public_download | 3 | partially_verified |
+| `adguard-cname-trackers` | [AdGuard CNAME-cloaked trackers](https://github.com/AdguardTeam/cname-trackers) | AdGuard / - | OPEN | — | ✅ | ✅ | public_download | 3 | verified |
 | `adguard-dns-filter` | [AdGuard DNS filter](https://github.com/AdguardTeam/AdGuardSDNSFilter) | AdGuard / - | OPEN | — | ✅ | ✅ | public_download | 3 | partially_verified |
+| `blocklistproject-lists` | [The Block List Project](https://github.com/blocklistproject/Lists) | blocklistproject / - | UNKNOWN | — | — | — | public_download | 3 | partially_verified |
 | `certfr-avis-alertes-ioc` | [CERT-FR advisories, alerts, CTI reports and IoC feeds](https://cert.cyber.gouv.fr/) | CERT-FR (ANSSI) / FR | OPEN | ✅ | ✅ | ✅ | public_download | 3 | verified |
 | `ch-govcert-cti-github` | [GovCERT.ch CTI repository (IOC lists and reports)](https://github.com/govcert-ch/CTI) | GovCERT.ch (operational CERT within BACS / CH | UNKNOWN | — | — | — | public_download | 3 | verified |
 | `cins-army` | [CINS Army list (ci-badguys)](https://cinsscore.com/) | Sentinel IPS (Collective Intelligence Ne / US | UNKNOWN | — | — | — | public_download | 3 | partially_verified |
 | `digitalside-threat-intel` | [DigitalSide Threat-Intel](https://osint.digitalside.it/) | DigitalSide (Davide Baglieri) / IT | OPEN | ✅ | ✅ | ✅ | public_download | 3 | partially_verified |
 | `eset-malware-ioc` | [ESET malware-ioc](https://github.com/eset/malware-ioc) | ESET / SK | OPEN | ✅ | ✅ | ✅ | public_download | 3 | verified |
 | `greynoise-community` | [GreyNoise Community API](https://docs.greynoise.io/docs/using-the-greynoise-community-api) | GreyNoise Intelligence / US | COMMERCIAL | — | — | — | api_key | 3 | unverified |
+| `hagezi-dns-blocklists` | [HaGeZi DNS blocklists](https://github.com/hagezi/dns-blocklists) | HaGeZi / - | OPEN | — | ✅ | ✅ | public_download | 3 | partially_verified |
 | `int-shadowserver-reports` | [Shadowserver network reports and public dashboard](https://www.shadowserver.org/what-we-do/network-reporting/get-reports/) | The Shadowserver Foundation / INT | RESTRICTED | — | — | — | eligibility_restricted | 3 | verified |
 | `ipinfo-lite` | [IPinfo Lite](https://ipinfo.io/lite) | IPinfo / US | OPEN | — | ✅ | ✅ | registration | 3 | verified |
 | `ipsum-stamparm` | [IPsum threat-IP aggregate](https://github.com/stamparm/ipsum) | Miroslav Stampar (stamparm) / HR | UNKNOWN | — | — | — | public_download | 3 | partially_verified |
@@ -266,11 +270,13 @@ Sources: COMMERCIAL 18, OPEN 100, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tot
 | `maltrail-trails` | [Maltrail static trails](https://github.com/stamparm/maltrail) | Miroslav Stampar (stamparm) / HR | UNKNOWN | — | — | — | public_download | 3 | partially_verified |
 | `misp-default-feeds` | [MISP default feed list (feed-metadata/defaults.json)](https://github.com/MISP/MISP/blob/2.5/app/files/feed-metadata/defaults.json) | MISP Project (CIRCL) / LU | UNKNOWN | — | — | — | public_download | 3 | verified |
 | `misp-feed-botvrij` | [botvrij.eu OSINT feed](https://www.botvrij.eu/) | botvrij.eu (Koen Van Impe) / BE | UNKNOWN | — | — | — | public_download | 3 | verified |
+| `oisd-blocklist` | [oisd domain blocklist](https://oisd.nl/) | oisd (one maintainer) / - | UNKNOWN | — | — | — | public_download | 3 | partially_verified |
 | `ransomware-live` | [Ransomware.live](https://www.ransomware.live/) | Ransomware.live (Julien Mousqueton) / FR | RESTRICTED | — | — | — | api_key | 3 | verified |
 | `ransomwhere` | [Ransomwhere ransomware payment tracker](https://ransomwhe.re/) | Ransomwhere (Jack Cable) / US | UNKNOWN | — | — | — | public_download | 3 | partially_verified |
 | `ro-bitdefender-matter-iot` | [Bitdefender Matter IoT dataset (benign traffic)](https://github.com/bitdefender/matter-iot-dataset) | Bitdefender / RO | OPEN | — | ✅ | — | public_download | 3 | verified |
 | `ro-roedunet-simargl2021` | [RoEduNet-SIMARGL2021 network intrusion dataset](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC8272217/) | University Politehnica of Bucharest (CS  / RO | UNKNOWN | — | — | — | public_download | 3 | partially_verified |
 | `routeviews` | [University of Oregon RouteViews](https://www.routeviews.org/routeviews/) | University of Oregon RouteViews Project / US | UNKNOWN | — | — | — | public_download | 3 | partially_verified |
+| `stevenblack-hosts` | [StevenBlack/hosts (unified)](https://github.com/StevenBlack/hosts) | Steven Black and contributors / - | RESTRICTED | — | — | — | public_download | 3 | partially_verified |
 | `team-cymru-ip-asn` | [Team Cymru IP-to-ASN mapping and Bogon Reference](https://team-cymru.com/ip-asn-mapping) | Team Cymru / US | UNKNOWN | — | — | — | public_download | 3 | partially_verified |
 | `tor-collector-exit-lists` | [Tor Metrics CollecTor (exit lists, relay descriptors)](https://metrics.torproject.org/collector.html) | The Tor Project / US | OPEN | ✅ | ✅ | ✅ | public_download | 3 | partially_verified |
 | `volexity-threat-intel` | [Volexity threat-intel IoCs](https://github.com/volexity/threat-intel) | Volexity, Inc. / US | OPEN | ✅ | ✅ | ✅ | public_download | 3 | verified |
@@ -335,6 +341,7 @@ Sources: COMMERCIAL 18, OPEN 100, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tot
 
 | licence | class | commercial | training | redistribution | share-alike | notes |
 |---|---|---|---|---|---|---|
+| `1hosts-terms` | UNKNOWN | unclear | unclear | unclear | no | The repository's list of inputs contains MVPS and someonewhocares.org (non-commercial) and URLhaus (abuse.ch terms). |
 | `abusech-cc0-ai-clause` | OPEN | yes | requires_agreement | yes | no | Data stated as CC0, but ToU section 7.3 bans AI training on any abuse.ch Data without Spamhaus written consent: ship as live intel, do not train. |
 | `abusech-platforms-tou` | RESTRICTED | requires_agreement | requires_agreement | no | no | Free tier is non-profit only; commercial use needs an abuse.ch-Spamhaus Alliance subscription; section 7.3 forbids AI training without Spamhaus written consent. |
 | `alienvault-otx-terms` | RESTRICTED | no | unclear | no | no | Per-source terms from the feeds research pass. |
@@ -346,6 +353,7 @@ Sources: COMMERCIAL 18, OPEN 100, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tot
 | `bccc-cira-cic-dohbrw-2020-terms` | UNKNOWN | unclear | unclear | unclear | no | Per-source terms from the academic research pass. |
 | `bccc-cse-cic-ids2018-terms` | UNKNOWN | unclear | unclear | unclear | no | Per-source terms from the academic research pass. |
 | `blocklist-de-terms` | UNKNOWN | unclear | unclear | unclear | no | Terms page (2026-12-10) covers reporter accounts only; no grant for list use, redistribution or training. |
+| `blocklistproject-terms` | UNKNOWN | unclear | unclear | unclear | no | Unlicense on the repository, but its configuration takes entries from hagezi (GPL-3.0) and from another collection. |
 | `bot-iot-terms` | RESEARCH | requires_agreement | requires_agreement | unclear | no | Per-source terms from the academic research pass. |
 | `caida-anonymized-passive-traces-terms` | RESTRICTED | no | requires_agreement | no | no | Per-source terms from the academic research pass. |
 | `cc-by-4.0` | OPEN | yes | yes | yes | no | Training permitted; attribution is kept in the dataset manifest and model card. |
@@ -443,6 +451,7 @@ Sources: COMMERCIAL 18, OPEN 100, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tot
 | `nl-ncsc-csaf-terms` | UNKNOWN | unclear | unclear | unclear | no | Per-source terms from the CIRCL-like sources research pass (2026-11-21); see the source entry's evidence. |
 | `nvd-cpe-dictionary-terms` | OPEN | yes | yes | yes | no | Per-source terms from the feeds research pass. |
 | `oasis-stix-taxii-terms` | OPEN | yes | yes | yes | no | Per-source terms from the feeds research pass. |
+| `oisd-terms` | UNKNOWN | unclear | unclear | unclear | no | The FAQ names GPL v3.0. The site's own list of inputs contains abuse.ch URLhaus, whose terms restrict commercial use. |
 | `openintel-terms` | RESEARCH | requires_agreement | requires_agreement | no | no | Per-source terms from the CIRCL-like sources research pass (2026-11-21); see the source entry's evidence. |
 | `openphish-community-terms` | RESTRICTED | no | no | no | no | Per-source terms from the feeds research pass. |
 | `osv-dev-terms` | UNKNOWN | unclear | unclear | unclear | no | Per-source terms from the feeds research pass. |
@@ -469,6 +478,7 @@ Sources: COMMERCIAL 18, OPEN 100, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tot
 | `sorel-20m-terms` | UNKNOWN | unclear | unclear | unclear | no | Per-source terms from the CIRCL-like sources research pass (2026-11-21); see the source entry's evidence. |
 | `spamhaus-dnsbl-dqs-terms` | COMMERCIAL | requires_agreement | requires_agreement | no | no | Per-source terms from the feeds research pass. |
 | `spamhaus-drop-terms` | RESTRICTED | yes | unclear | unclear | no | Per-source terms from the feeds research pass. |
+| `stevenblack-hosts-terms` | RESTRICTED | no | unclear | unclear | yes | MIT covers the project. The unified file contains lists for non-commercial use only (someonewhocares.org; MVPS, CC BY-NC-SA) and one under CC BY-SA 4.0 (KADhost |
 | `stratosphere-mcfp-captures-terms` | UNKNOWN | unclear | unclear | unclear | no | Per-source terms from the academic research pass. |
 | `team-cymru-ip-asn-terms` | UNKNOWN | unclear | unclear | unclear | no | Per-source terms from the CIRCL-like sources research pass (2026-11-21); see the source entry's evidence. |
 | `ton-iot-terms` | RESEARCH | requires_agreement | requires_agreement | unclear | no | Per-source terms from the academic research pass. |

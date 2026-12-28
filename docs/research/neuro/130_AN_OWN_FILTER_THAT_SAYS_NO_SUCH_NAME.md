@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # 130: An advert filter at home that answers "no such name", and the missing-names rule (2026-12-28)
 
+- **Corrected on 2026-12-28, after the result (§7): most of the list's exceptions had not been read. Two TV hours and one office hour fewer, no conclusion changes.**
 - **Status:** counted (§6). **With such a filter the rule would report two of five smart TVs and all ten office computers.** Smart-home devices stay quiet. §1 to §5 are as written before the count.
 - **Why:** the missing-names rule (doc 123) reports a device that asks for 20 different registered domains in 10 minutes or an hour, or 26 in a day, which the upstream DNS service says do not exist. An owner can
   run an advert filter of their own and set it to answer blocked names with NXDOMAIN. Shield's own answers of that kind are never counted, but those of another filter would be. HomePods left this as an open point for us to
@@ -67,3 +68,16 @@ One run, 13:16 UTC, after intel-data's agreement and after doc 129's office scor
 **Next:** [doc 131](131_TELLING_A_FILTERS_NO_FROM_A_REAL_ONE.md). The missing SOA record alone (§4) is not enough, because two filter programs add one; a sharper sign holds so far. Until it is tested with the programs themselves the message should name the other explanation: "or a filter on your network blocks these names".
 
 **Recount:** intel-data's own program gave the same for all 85 lines and the four sums. The step from the recordings to the saved files was not recounted, because the drive was read only once; the registered-domain function is shared.
+
+## 7. Correction after the result (2026-12-28)
+
+The counter had not read most of the list's exceptions; [doc 129](129_HOW_OFTEN_A_FILTER_ANSWERS_ZERO.md) §8 says how and who found it. The same files, counted once more:
+
+| Kind | Hours with an alert, as published | Corrected | A device-day, as published | Corrected | Bar |
+|---|---|---|---|---|---|
+| Smart-home devices | 0 | 0 | 0 | 0 | 0.01: kept |
+| Smart TVs | 21 (Fire TV 17, TCL 4) | 19 (Fire TV 15, TCL 4) | 0.59 | 0.53 | 0.14: broken |
+| Office computers | 311 | 310 | 18.75 | 18.69 | 0.14: broken |
+| Office servers | 32 | 32 | 9.14 | 9.14 | 0.14: broken |
+
+Highest number of different blocked domains in 10 minutes: 177 instead of 178. Output `eb1c5131129aeb6f446dd458b0951a17a05ce4711b03a93013c8a81e1fe60d35`; `filter_missing.py` is unchanged and uses the repaired reader of `filter_answers.py`. **Recount of the corrected figures:** equal, by intel-data with its own list reader: all 85 lines and the four sums.
