@@ -20,6 +20,8 @@ Every table here is generated from `tokens.json`. To change a value, change it t
 - **Place it** top left, or centred on a cover. Once per view.
 - **Never** recolour it, stretch it, rotate it, outline it, add a glow or gradient, set it on a busy picture, retype the
   letters in a font, or use the emblem as a bullet or pattern.
+- **The metal pin** is the one exception: gold lines on Jet Black enamel, because gold is its metal. On its card the pin
+  is the logo of the front, so nothing else is printed there but the brand line.
 
 The files are cut to the original artwork. The older `assets/hookprobe-logo.svg` is the source and should not be placed
 directly: about two thirds of its artwork falls outside its frame, and it is white only.
