@@ -23,6 +23,7 @@ import colorlab  # noqa: E402
 import export  # noqa: E402
 import lint  # noqa: E402
 import make  # noqa: E402
+import records  # noqa: E402
 import source  # noqa: E402
 import tokens as tk  # noqa: E402
 import work  # noqa: E402
@@ -31,6 +32,7 @@ ROOT = tk.repo_root()
 TREE = tk.load(ROOT)
 with open(os.path.join(ROOT, "brand/rules.json"), encoding="utf-8") as _fh:
     RULES = json.load(_fh)
+PROOFS = sorted({e["file"] for rec in records.load(ROOT)[0].get("claims", {}).values() for e in rec["evidence"]} - {"README.md"})      # the claims are checked in the copy too
 LIMITS = make.limits(tk.Tokens(TREE), RULES, build.type_parts)
 
 
@@ -260,7 +262,7 @@ class Repository(unittest.TestCase):
         for d in ("brand", "tools/brand", "os/mission-control/src/styles", "os/mission-control/src/store"):
             shutil.copytree(os.path.join(ROOT, d), os.path.join(self.root, d), ignore=shutil.ignore_patterns("__pycache__"))
         os.makedirs(os.path.join(self.root, "assets"))
-        for f in ("tokens.json", "DESIGN.md", "README.md", "assets/hookprobe-logo.svg", *lint.LOGO_COPIES, *build.DEVICE_PAGES, *build.SCRIPTS):
+        for f in ("tokens.json", "DESIGN.md", "README.md", "assets/hookprobe-logo.svg", *lint.LOGO_COPIES, *build.DEVICE_PAGES, *build.SCRIPTS, *PROOFS):
             os.makedirs(os.path.dirname(os.path.join(self.root, f)), exist_ok=True)
             shutil.copy(os.path.join(ROOT, f), os.path.join(self.root, f))
 
@@ -270,6 +272,11 @@ class Repository(unittest.TestCase):
 
     def test_clean_copy_passes(self):
         self.assertEqual(lint.check(self.root), [])
+
+    def test_a_public_sentence_loses_its_proof(self):
+        os.remove(os.path.join(self.root, next(f for f in PROOFS if "metal-evidence" in f)))
+        errs = lint.check(self.root)
+        self.assertEqual(rules_hit(errs), {"K3"}, errs)
 
     def test_a_name_with_no_value_or_a_retired_one_fails(self):
         self.assertEqual(lint.ui_names(self.root), ({}, {}))             # the real stylesheets, as copied
@@ -841,7 +848,7 @@ class Guidance(unittest.TestCase):
 
     def test_every_rule_the_code_reports_has_a_card(self):
         code = ""
-        for f in ("lint.py", "tokens.py", "styles.py", "channels.py"):
+        for f in ("lint.py", "tokens.py", "styles.py", "channels.py", "records.py"):
             with open(os.path.join(ROOT, "tools/brand", f), encoding="utf-8") as fh:
                 code += fh.read()
         self.assertEqual(sorted(c["id"] for c in RULES["checks"]), sorted(set(re.findall(r"[\"']([A-Z]\d)(?=[ \"'])", code))))

@@ -172,7 +172,9 @@ The system is deep; a screen, a page or a diagram is not. In this order:
 - The brand line is a long-term aim: never put it beside a claim that devices share detections today.
 - A claim carries a number and a source. The licence is source-available. The product is in pre-release until the
   release notes say otherwise.
-- Give each capability its true status, in these words. If you do not know the status, ask:
+- State a capability only with an approved sentence from the table "What we may say today" in `brand/02-voice.md`: word for
+  word, with its status. If there is none, propose a record with its proof. Do not write your own.
+- These are the statuses:
 
 <!-- BEGIN GENERATED:claims -->
 | Claim status | Write | What it means |

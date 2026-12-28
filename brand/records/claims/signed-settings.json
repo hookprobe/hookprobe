@@ -1,0 +1,14 @@
+{
+  "id": "signed-settings",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "390ad3001c957cd0"},
+  "claim": "Once you enrol your key, internet settings must carry its signature, and a change that breaks the connection reverts by itself.",
+  "status": "Proven on hardware",
+  "evidence": [
+    {"file": "docs/design/metal-evidence/20261111-batch59-63.md", "ref": "**Config journey (ADR 0058): PASS (20/20).**", "shows": "hardware"},
+    {"file": "docs/design/metal-evidence/20261128-postsoak-r0-setup-w04-j5.md", "ref": "Dead-gateway bundle, never confirmed", "shows": "hardware"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["nobody can ever change your settings"],
+  "about": "AEGIS"
+}

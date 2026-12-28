@@ -1,0 +1,13 @@
+{
+  "id": "observe-by-default",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "5292e22985bcc605"},
+  "claim": "HookProbe OS observes by default, and one separate decision limits or blocks only clear cases such as a confirmed port scan.",
+  "status": "Proven on hardware",
+  "evidence": [
+    {"file": "docs/design/metal-evidence/20261203-gate-r-ap-full-rows.txt", "ref": "GATE-R[ap]: PASS (31/31 heqk-owned rows proven", "shows": "hardware"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["never blocks legitimate traffic", "zero false positives", "autonomous protection"],
+  "about": "HookProbe OS"
+}

@@ -1,0 +1,14 @@
+{
+  "id": "health-score",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "7872f3b80160e1a4"},
+  "claim": "QSecBit turns recent alerts and their severity into one score for your network.",
+  "status": "Tested in QEMU",
+  "evidence": [
+    {"file": "os/kernel/validate.sh", "ref": "[P-mc] PASS", "shows": "qemu"},
+    {"file": "os/kernel/validate.sh", "ref": "[P8-plane] PASS", "shows": "qemu"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["measures how secure you are", "predicts attacks"],
+  "about": "QSecBit"
+}

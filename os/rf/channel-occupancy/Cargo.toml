@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "channel-occupancy"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+description = "The share of the time each 2.4 GHz 802.15.4 channel was occupied, from energy readings a radio took on one channel at a time; no frame is read"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+# the observation a figure is handed on as: a band aggregate, or a noise floor
+sensor-ingest = { path = "../sensor-ingest" }
+
+[dev-dependencies]
+# the published bands, to show every channel lies in one of them
+band-plan = { path = "../band-plan" }

@@ -2,7 +2,7 @@
 # How the software factory manages the brand
 
 For everyone who works in the factory: the operator, a reviewer, an agent on a run. The decision behind it is
-[ADR 0090](../docs/adr/0090-brand-factory.md) (proposed). The factory itself is described in
+[ADR 0090](../docs/adr/0090-brand-factory.md). The factory itself is described in
 [`docs/factory/README.md`](../docs/factory/README.md).
 
 **In one line:** people decide the brand, the build makes it, the gate holds it, and the factory brings the rest of the
@@ -30,7 +30,7 @@ repository into line. A run follows the brand. It never changes it.
 | A picture for a social page, a video or paper; a profile text; a new place | [`channels.json`](channels.json) and a template, by pull request. How: [Everywhere people meet us](09-channels.md) | The reviewer; the operator before it is posted or printed |
 | A new text in `rules.json`, a rule, a recipe, a template | A pull request by a person | The reviewer |
 | The palette, logo, brand line, a name, a font, licence wording | A proposal. Work on it stops until there is an answer | The operator |
-| The website | Not in this repository, so nothing here checks it | The operator |
+| The website or the documentation site | They have their own repository. Check the folder with `python3 tools/brand/lint.py --site DIR` ([how](09-channels.md)) | The operator |
 
 ## Instructions for an agent
 
@@ -49,8 +49,9 @@ repository into line. A run follows the brand. It never changes it.
 
 4. **Use only names that exist.** Search `brand/dist/tokens.css`. A name that nothing defines fails.
 5. **Reuse before you build.** Take the recipe, the icon and the component that are there.
-6. **Give each capability its true status,** in the words of the [claim table](02-voice.md). Planned work is never in the
-   present tense.
+6. **State a capability only with an approved claim.** Take the sentence word for word from
+   [What we may say today](02-voice.md#what-we-may-say-today), with its status. Planned work is never in the present tense. If
+   no claim fits, name the proof and propose a record in the state `review`. Never change an approved one.
 7. **When nothing fits, stop.** Say what is missing and propose an answer. A close colour, a new name or an invented
    claim is worse than no change.
 8. **Run the check if you have a shell.** It prints what to do for each rule it finds broken;
@@ -97,6 +98,6 @@ goes into the gate, and a matter of taste goes to one person: the operator. The 
 - **The numbers to watch** are in the drift report: the share of colours that come from a token, the count per rule, and the
   counts that a merge has made too high.
 
-How the factory will also hold claims, assets, productions and pages is in the [build plan](../docs/factory/brand-factory-plan.md) (proposed).
+How the factory will also hold claims, assets, productions and pages is in the [build plan](../docs/factory/brand-factory-plan.md). Claims are built; the rest is planned.
 
 What other companies do, and what we took from them, is in the [benchmark](06-audit-and-benchmark.md).

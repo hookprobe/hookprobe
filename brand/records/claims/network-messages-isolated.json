@@ -1,0 +1,14 @@
+{
+  "id": "network-messages-isolated",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "be2032294ea4c1d7"},
+  "claim": "HookProbe OS reads DNS, DHCP and Wi-Fi sign-in messages in a separate process without kernel rights.",
+  "status": "Proven on hardware",
+  "evidence": [
+    {"file": "docs/design/metal-evidence/20261111-batch59-63.md", "ref": "This includes D4 step 3b", "shows": "hardware"},
+    {"file": "docs/design/metal-evidence/20261114-evening.md", "ref": "'sae_frames_el0': 8", "shows": "hardware"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["all drivers are isolated", "cannot be exploited"],
+  "about": "heqk"
+}

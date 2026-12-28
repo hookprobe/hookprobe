@@ -1,0 +1,13 @@
+{
+  "id": "inspection-cost",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "73a0630eb572d81b"},
+  "claim": "Inspecting a packet with all detection tiers took about 0.3 µs on one core of a Compute Module 5.",
+  "status": "Proven on hardware",
+  "evidence": [
+    {"file": "docs/design/metal-evidence/20261121-metal-timing-am30s.md", "ref": "ids.mix = 276 ns", "shows": "hardware"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["no performance impact", "faster than other products", "wire speed"],
+  "about": "heqk"
+}

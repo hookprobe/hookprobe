@@ -1,0 +1,13 @@
+{
+  "id": "works-without-internet",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "7954a2dc9cd1b2e0"},
+  "claim": "When the internet connection fails, HookProbe OS keeps the local network and Mission Control running.",
+  "status": "Proven on hardware",
+  "evidence": [
+    {"file": "docs/design/metal-evidence/20261110-batch30.md", "ref": "WAN-OUTAGE: PASS (7/7)", "shows": "hardware"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["backup internet", "never goes down"],
+  "about": "HookProbe OS"
+}

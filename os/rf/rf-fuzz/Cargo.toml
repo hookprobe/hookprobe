@@ -39,6 +39,7 @@ slice-airtime = { path = "../slice-airtime" }
 rf-graph-cost = { path = "../rf-graph-cost" }
 band-plan = { path = "../band-plan" }
 node-exchange = { path = "../node-exchange" }
+channel-occupancy = { path = "../channel-occupancy" }
 
 [dev-dependencies]
 # the fixed replay sequence is where the seed corpus comes from

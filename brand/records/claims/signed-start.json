@@ -1,0 +1,14 @@
+{
+  "id": "signed-start",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "1089399c820ca0da"},
+  "claim": "HookProbe OS checks two signatures, Ed25519 and SLH-DSA, on its image at every start, and refuses a corrupted update.",
+  "status": "Proven on hardware",
+  "evidence": [
+    {"file": "docs/design/metal-evidence/20261110-ota-a1.md", "ref": "secure boot: PASS (ed25519 AND SLH-DSA, svn OK)", "shows": "hardware"},
+    {"file": "docs/design/metal-evidence/20261113-mb16-ota.md", "ref": "a corrupted image is refused at finish", "shows": "hardware"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["hardware secure boot", "tamper-proof", "certified"],
+  "about": "HookProbe OS"
+}

@@ -35,6 +35,13 @@
 //!   32-byte records as `CMD_WALK`: what the table holds about one device and one address
 //!   (`GraphTab::explain`), for the incident view. `others`: how many other devices hold a connection to
 //!   the address. It reads; it decides nothing.
+//! - `CMD_ACCESS_EVENTS` IN = n x 24-byte records `[session u64][target u64][ts u32][kind u8][target kind u8]
+//!   [act u8][result u8]`: who signed in, from where, and what they did (ADR 0089 A5, `accesstab`). OUT =
+//!   nothing. A bad record is refused and counted, the good ones are applied. **Only the kernel sends it.** After
+//!   a restart or a reset the kernel sends the sign-ins of the sessions that still live, with their own times.
+//! - `CMD_ACCESS`  IN = `[question u8][target kind u8][0; 2][skip u32][id u64]` (`accesstab::Q_*`). OUT = `[total u32]
+//!   [next u32][bad u32][unknown u32][sessions out u32][refused out u32][over u32][0 u32]` then 32-byte records
+//!   `[session u64][target u64][first u32][last u32][count u16][kind][target kind][act][result][class][0]`.
 //! - `CMD_DEVICE`  IN = `[dev u8]`. OUT = `[edges u16][addrs u16][names u16][0 u16][refused u32]`.
 //! - `CMD_STATS`   OUT = 112 bytes (`Stats`).
 //! - `CMD_INFO`    OUT = 40 bytes (`Info`).
@@ -72,10 +79,11 @@
 //! Time: `ts` and `now` are seconds on one clock the kernel chooses. The table does not order events; an
 //! event older than one already stored only fails to refresh it.
 use crate::labeltab::{class_of, LabelTab, Rec};
+use crate::accesstab::{Acc, AccessTab, K_DID, K_REFUSED_AT, K_SIGNED_IN, Q_TARGET};
 use crate::graphtab::{EdgeView, GraphTab, Hop, Kind, Params, Proto, CLASS_INFERRED, CLASS_OBSERVED};
 
 pub const ABI_MAJOR: u16 = 0;
-pub const ABI_MINOR: u16 = 9; // 0.2: `answers_unused` at the end of STATS. 0.3: walk records carry the class (no byte moves). 0.4: `EV_NAME_SAID`, `EV_NAME_JOINED`. 0.5: kind 2 (`EV_ANSWERED`) is refused. 0.6: `CMD_EVENTS_INFERRED`; `events_refused` at the end of STATS. 0.7: `CMD_LABEL`, `CMD_OUTCOME`, `CMD_LABELS`. 0.8: `CMD_EXPLAIN`. 0.9: `CMD_LABELS_LOAD`
+pub const ABI_MINOR: u16 = 10; // 0.2: `answers_unused` at the end of STATS. 0.3: walk records carry the class (no byte moves). 0.4: `EV_NAME_SAID`, `EV_NAME_JOINED`. 0.5: kind 2 (`EV_ANSWERED`) is refused. 0.6: `CMD_EVENTS_INFERRED`; `events_refused` at the end of STATS. 0.7: `CMD_LABEL`, `CMD_OUTCOME`, `CMD_LABELS`. 0.8: `CMD_EXPLAIN`. 0.9: `CMD_LABELS_LOAD`. 0.10: `CMD_ACCESS_EVENTS`, `CMD_ACCESS`
 /// Bump when `graphtab`'s rules change (the golden files pin them).
 pub const ENGINE_REV: u32 = 1;
 
@@ -117,6 +125,8 @@ pub const CMD_OUTCOME: u32 = 10;
 pub const CMD_LABELS: u32 = 11;
 pub const CMD_EXPLAIN: u32 = 12;
 pub const CMD_LABELS_LOAD: u32 = 13;
+pub const CMD_ACCESS_EVENTS: u32 = 14;
+pub const CMD_ACCESS: u32 = 15;
 /// Test only, handled by the shell: the server panics, so the kernel can show fault containment.
 pub const CMD_SELFTEST_FAULT: u32 = 99;
 
@@ -157,6 +167,10 @@ pub const EXPLAIN_HDR: usize = 12;
 pub const LABEL_IN: usize = 16;
 pub const LABELS_HDR: usize = 24;
 pub const LABEL_REC: usize = 24;
+pub const ACCESS_EV: usize = 24;
+pub const ACCESS_IN: usize = 16;
+pub const ACCESS_HDR: usize = 32;
+pub const ACCESS_REC: usize = 32;
 pub const DEVICE_LEN: usize = 12;
 pub const STATS_LEN: usize = 112;
 pub const INFO_LEN: usize = 40;
@@ -321,6 +335,8 @@ pub struct Server<const E: usize, const N: usize> {
     pub tab: GraphTab<E, N>,
     /// The learning record (ADR 0089 D6). All-zero bytes are an empty one.
     pub labels: LabelTab,
+    /// Who signed in, from where, and what they did (ADR 0089 A5). All-zero bytes are an empty one.
+    pub access: AccessTab,
     ready: bool,
     /// A label or an outcome was written since the start or the last reset: loading is over.
     labels_live: bool,
@@ -336,7 +352,7 @@ pub struct Server<const E: usize, const N: usize> {
 
 impl<const E: usize, const N: usize> Server<E, N> {
     pub const fn zeroed() -> Self {
-        Server { tab: GraphTab::zeroed(), labels: LabelTab::zeroed(), ready: false, labels_live: false, events_ok: 0, events_bad: 0, batches_bad: 0, sweeps: 0, last_ts: 0, resets: 0, answers_unused: 0, events_refused: 0 }
+        Server { tab: GraphTab::zeroed(), labels: LabelTab::zeroed(), access: AccessTab::zeroed(), ready: false, labels_live: false, events_ok: 0, events_bad: 0, batches_bad: 0, sweeps: 0, last_ts: 0, resets: 0, answers_unused: 0, events_refused: 0 }
     }
 
     /// `inferred_only`: the writer holds only the `Inferred` capability (`CMD_EVENTS_INFERRED`).
@@ -446,6 +462,7 @@ impl<const E: usize, const N: usize> Server<E, N> {
             CMD_SWEEP if inb.len() == 4 => {
                 let now = le32(inb);
                 self.tab.sweep(now);
+                self.access.sweep(now, p.window_s);
                 self.sweeps = self.sweeps.wrapping_add(1);
                 self.last_ts = self.last_ts.max(now);
                 (ST_OK, 0)
@@ -548,14 +565,46 @@ impl<const E: usize, const N: usize> Server<E, N> {
                 }
                 (ST_OK, LABELS_HDR + n * LABEL_REC)
             }
+            CMD_ACCESS_EVENTS => {
+                let (recs, rest) = inb.as_chunks::<ACCESS_EV>();
+                let mut bad = !rest.is_empty();
+                for r in recs {
+                    bad |= !self.access.event(Acc { session: le64(r), target: le64(&r[8..]), last: le32(&r[16..]), kind: r[20], okind: r[21], act: r[22], res: r[23], ..Acc::default() });
+                }
+                (if bad { ST_BAD_INPUT } else { ST_OK }, 0)
+            }
+            CMD_ACCESS if inb.len() == ACCESS_IN && inb[0] <= Q_TARGET && inb[2..4] == [0; 2] && out.len() >= ACCESS_HDR => {
+                let (skip, room) = (le32(&inb[4..]), (out.len() - ACCESS_HDR) / ACCESS_REC);
+                let (hdr, body) = out.split_at_mut(ACCESS_HDR);
+                let (mut total, mut put) = (0u32, 0usize);
+                self.access.each(inb[0], inb[1], le64(&inb[8..]), |r| {
+                    if total >= skip && put < room {
+                        let o = &mut body[put * ACCESS_REC..(put + 1) * ACCESS_REC];
+                        o[0..8].copy_from_slice(&r.session.to_le_bytes());
+                        o[8..16].copy_from_slice(&r.target.to_le_bytes());
+                        o[16..20].copy_from_slice(&r.first.to_le_bytes());
+                        o[20..24].copy_from_slice(&r.last.to_le_bytes());
+                        o[24..26].copy_from_slice(&r.count.to_le_bytes());
+                        o[26..32].copy_from_slice(&[r.kind, r.okind, r.act, r.res, crate::accesstab::class_of(r.kind), 0]);
+                        put += 1;
+                    }
+                    total += 1;
+                });
+                let c = self.access.c;
+                for (i, v) in [total, skip.min(total) + put as u32, c.bad, c.unknown, c.sessions_out, c.refused_out, c.over, 0].iter().enumerate() {
+                    hdr[4 * i..4 * i + 4].copy_from_slice(&v.to_le_bytes());
+                }
+                (ST_OK, ACCESS_HDR + put * ACCESS_REC)
+            }
             CMD_RESET if inb.is_empty() => {
                 self.labels.clear();
                 self.labels_live = false;
+                self.access.clear();
                 self.tab.init(p);
                 self.resets = self.resets.wrapping_add(1);
                 (ST_OK, 0)
             }
-            CMD_SWEEP..=CMD_RESET | CMD_LABEL..=CMD_EXPLAIN => (ST_BAD_INPUT, 0), // a known command with the wrong lengths
+            CMD_SWEEP..=CMD_RESET | CMD_LABEL..=CMD_EXPLAIN | CMD_ACCESS => (ST_BAD_INPUT, 0), // a known command with the wrong lengths
             _ => (ST_BAD_CMD, 0),
         }
     }
@@ -564,6 +613,25 @@ impl<const E: usize, const N: usize> Server<E, N> {
 /// One record of `CMD_LABELS`, with its class.
 pub fn decode_label(b: &[u8]) -> Option<(Rec, u8)> {
     (b.len() == LABEL_REC && b[17..] == [0; 7]).then(|| (Rec { target: le64(b), ts: le32(&b[8..]), tkind: b[12], what: b[13], verdict: b[14], reason: b[15] }, b[16]))
+}
+
+/// One record of `CMD_ACCESS`, with its class (the kernel side: what the server returns is untrusted).
+pub fn decode_access(b: &[u8]) -> Option<(Acc, u8)> {
+    if b.len() != ACCESS_REC || b[31] != 0 || !(K_SIGNED_IN..=K_DID).contains(&b[26]) || b[30] != crate::accesstab::class_of(b[26]) {
+        return None;
+    }
+    let r = Acc { session: le64(b), target: le64(&b[8..]), first: le32(&b[16..]), last: le32(&b[20..]), count: le16(&b[24..]), kind: b[26], okind: b[27], act: b[28], res: b[29], pad: [0; 2] };
+    (r.count > 0 && (r.session == 0) == (r.kind == K_REFUSED_AT)).then_some((r, b[30]))
+}
+
+/// One record of `CMD_ACCESS_EVENTS`.
+pub fn encode_access(kind: u8, session: u64, okind: u8, target: u64, act: u8, res: u8, ts: u32) -> [u8; ACCESS_EV] {
+    let mut b = [0u8; ACCESS_EV];
+    b[0..8].copy_from_slice(&session.to_le_bytes());
+    b[8..16].copy_from_slice(&target.to_le_bytes());
+    b[16..20].copy_from_slice(&ts.to_le_bytes());
+    b[20..24].copy_from_slice(&[kind, okind, act, res]);
+    b
 }
 
 /// The IN of `CMD_LABEL`.

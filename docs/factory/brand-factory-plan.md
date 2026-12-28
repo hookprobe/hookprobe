@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # How the software factory takes in the brand factory: build plan
 
-**Status:** proposed 2026-12-28, for the operator. Nothing here is built. It carries out [ADR 0091](../adr/0091-brand-brain.md). The formats
+**Status:** accepted by the operator 2026-12-28. Built: BF-1, BF-2, BF-3 and BF-10. It carries out [ADR 0091](../adr/0091-brand-brain.md). The formats
 are in [the brand brain](../../brand/08-brand-brain.md), the evidence is in the [discovery report](../research/brand-factory-discovery-2026-12.md).
 
 **In one line:** the factory keeps its queue, judge, reviewer, traces and limits. It gains one folder of records, one check, and later two task types.
@@ -41,8 +41,8 @@ A rule never changes because of one observation. Seen twice, it may be proposed,
 | Approved logo | L1 | - |
 | Names, banned words | V1, V2, W1 | BF-5 for the website |
 | Asset fields, licence, name, size, format | Bitmaps are looked at by a person (P2) | BF-4 |
-| Claims are verified | Status words in briefs (rule B1 of the brand lint) | BF-1, BF-2 |
-| Approval state | None | BF-1 |
+| Claims are verified | K2 and K3: every claim has its proof. B1: the status words in briefs | - |
+| Approval state | K2: an approved claim names its pull request and is sealed | BF-4 for assets |
 | Page title, description, canonical address, links, sitemap, structured data | None | BF-7 |
 | Meaning, tone, taste | A person | Stays with a person |
 
@@ -57,17 +57,20 @@ A rule never changes because of one observation. Seen twice, it may be proposed,
 `brand/rules.json`. Standard library only, like the rest of `tools/brand/`.
 *Build:* read `brand/records/<kind>/*.json`; check fields, ids, states, links between records, that evidence files hold their `ref`, and that the evidence fits the
 status. `--root` reads another repository. `--due` lists claims past their date and exits 0.
+*Built 2026-12-28:* rules K2 (the record) and K3 (the proof). The list of texts that still use a retired claim comes with the first records that name claims (BF-4).
 *Done when* each rule has a wrong example that fails and a right one that passes; an empty folder passes; a claim of "Proven on hardware" with only
 QEMU evidence fails; the check takes under one second for 200 records.
 
 **BF-2. The first claims.** After BF-1. Files: `brand/records/claims/*.json`, a generated table in `brand/02-voice.md`.
 *Build:* about 25 claims, from the detectors in `os/kernel/kernel/src/rulecat.rs`, the gap register and the README. State `review`.
+*Built 2026-12-28:* 39 claims: 25 proven on hardware, 9 tested in QEMU, 1 built, 4 planned. The operator approved all of them the same day ([pull request 3187](https://github.com/hookprobe/hookprobe/pull/3187)).
 *Done when* every sentence on the new website that states a capability has a record, and the operator has approved or refused each one.
 
 ### P1 · Core
 
 **BF-3. Agents read the claims.** After BF-2. Files: `DESIGN.md`, `brand/07-factory.md`, the prompts of `docs-fix` and `mc-ui-feature`.
-*Build:* one instruction: state a capability only with an approved claim, in its words. *Done when* the golden tests hold a question about it and `DESIGN.md`
+*Build:* one instruction: state a capability only with an approved claim, in its words.
+*Built 2026-12-28:* in `DESIGN.md`, the instructions for an agent and both prompts. *Done when* the golden tests hold a question about it and `DESIGN.md`
 is still under 32 KB.
 
 **BF-4. Asset records.** After BF-1. Files: `brand/records/assets/*.json`, `tools/brand/build.py`, `tools/brand/records.py`.
@@ -144,14 +147,14 @@ grow", or a reason in ADR 0091.
 | A production has a brief, sets, scenes, shots, stages, results | BF-9 |
 | All pages are listed; findings have evidence | The website audit of 2026-12-28; BF-7 |
 | No publishing without approval | BF-0, BF-8 |
-| Brand checks run in the existing CI and say what to do | Today for look and words; BF-1, BF-7 |
+| Brand checks run in the existing CI and say what to do | Today for look, words and claims; BF-7 for pages |
 | Protected paths stay protected | BF-6: its drill |
 | No second orchestrator | ADR 0091 D1, D6 |
 | Approval can be traced | BF-0, BF-1 |
 
 ## For the operator
 
-1. Accept ADR 0091, or say what to change.
-2. Do BF-0, or say who does.
-3. Name who builds BF-1 and BF-2.
-4. The other questions are at the end of ADR 0091. None of them blocks BF-1.
+1. Do BF-0, or say who does.
+2. Answer points 2 to 6 at the end of ADR 0091. None of them blocks the next order.
+
+Done: ADR 0091 and this plan are accepted, and the first 39 claims are approved (2026-12-28).

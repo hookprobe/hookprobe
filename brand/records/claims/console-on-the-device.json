@@ -1,0 +1,13 @@
+{
+  "id": "console-on-the-device",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "c698f704132b81b5"},
+  "claim": "Mission Control is served by the device itself and opens in your browser.",
+  "status": "Proven on hardware",
+  "evidence": [
+    {"file": "docs/design/metal-evidence/20261129-sec03-mc-e2e.md", "ref": "17 passed / 0 failed on each path", "shows": "hardware"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["manage it from anywhere", "mobile app"],
+  "about": "Mission Control"
+}

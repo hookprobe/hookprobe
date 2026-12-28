@@ -1,0 +1,14 @@
+{
+  "id": "dns-filter-bypass-detection",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "3d64df6b5bc00b9a"},
+  "claim": "HookProbe OS notices a device that goes around the DNS filter to reach a blocked name.",
+  "status": "Proven on hardware",
+  "evidence": [
+    {"file": "docs/design/metal-evidence/20261108-lan-client-ja4.md", "ref": "rule 126 detection raised", "shows": "hardware"},
+    {"file": "docs/design/metal-evidence/20261209-osi-inspection-metal.md", "ref": "126 DNS bypass", "shows": "hardware"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["cannot be bypassed"],
+  "about": "NAPSE"
+}

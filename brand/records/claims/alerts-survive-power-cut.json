@@ -1,0 +1,14 @@
+{
+  "id": "alerts-survive-power-cut",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "8b6363afe88ec6ef"},
+  "claim": "The sealed alert log of HookProbe OS survives a power cut.",
+  "status": "Proven on hardware",
+  "evidence": [
+    {"file": "docs/design/metal-evidence/20261124-presoak-e2e-cand-e478bca62.md", "ref": "sealed evidence log across a power cycle", "shows": "hardware"},
+    {"file": "docs/design/metal-evidence/20261110-batch30.md", "ref": "EVLOG: PASS", "shows": "hardware"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["keeps everything forever", "unlimited history", "no data is ever lost"],
+  "about": "HookProbe OS"
+}

@@ -229,4 +229,6 @@ Nine are in the reference; the last three are not.
 
 In the visits with the twelve added the gate refused them 36 and 38 times, so the test did block what it was meant to.
 
-**Where this stands.** The twelve are a proposal and in no list. They have no fair measured gain: all three sets of websites helped to find them.
+**Where this stands.** The twelve have no fair measured gain: all three sets of websites helped to find them.
+
+**Decided by the operator (2026-12-28): the twelve go into the list as well.** `own_names.txt` now holds 33 names. The free list built with them: 8,339 names, sha256 `5d64e072eb2b4c2a4f3eccef001936813320ec723b8d16874857abba47367c86`. Shield's own reader takes every line, decides the twelve as blocked trackers and leaves open the names beside them (`connatix.com`, `cdn.jwplayer.com`, `video-player.arcpublishing.com`, `www.tiktok.com`, `dotmetrics.net`, `app.usercentrics.eu`) and the names left open above. This build has not run in QEMU or on a device.

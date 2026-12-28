@@ -177,6 +177,9 @@ pub fn seeds() -> Vec<Seed> {
     both_seeds(&mut out);
     link_seeds(&mut out);
     pair_seeds(&mut out);
+    restart_seeds(&mut out);
+    peers_seeds(&mut out);
+    channel_seeds(&mut out);
 
     // ---- the ingest path: the replay, whole and in parts, and clocks that misbehave ----
     add(&mut out, "rid_ingest", "replay".into(), &replay_events(&STEPS, 0));
@@ -2056,4 +2059,263 @@ fn pair_seeds(out: &mut Vec<Seed>) {
     pair("an-answer-that-comes-again-is-no-answer", normal, &[vec![sends(0), arrives(1), arrives_and_stays(0), pass(half), arrives(0), sends_all(0), pass(second), pass(half), sends_all(0), whole], both(0), vec![whole]]);
     pair("a-noise-floor-is-no-span", normal, &[vec![pass(three), [3, 0x1C], [3, 0x1D], whole], both(0), vec![whole], both(0), vec![whole]]);
     pair("long-silence-of-the-other", normal, &[vec![sends_all(0), pass(six), sends_all(0), lost, pass(six), sends_all(0), lost, pass(six), sends_all(0), lost], both(0), both(0), vec![whole]]);
+}
+
+fn restart_seeds(out: &mut Vec<Seed>) {
+    // a node that loses its power in the form `rf_fuzz::restart_under` reads: a set-up, then
+    // steps of two bytes
+    let setup = |much: bool, place: u8| much as u8 | place << 1;
+    let pass = |how_long: u8| [0u8, how_long];
+    let (a_moment, a_while, two_seconds) = (pass(1), pass(4), pass(7));
+    let (it_measures, other_measures) = ([2u8, 0], [3u8, 0]);
+    let (other_sends, it_sends) = ([4u8, 0], [5u8, 0]);
+    let (comes, comes_and_stays, any_comes) = ([6u8, 0], [6u8, 0x80], |place: u8| [6u8, 1 | place << 1]);
+    // the later ones of what is on its way, and not the first record among them
+    let later_ones_come = [any_comes(2), any_comes(3), any_comes(4)];
+    let other_hears = [7u8, 0];
+    let keeps = [8u8, 0];
+    // the power goes after so many 256ths of the write
+    let cut = |after: u8| [9u8, after];
+    let power_goes = [10u8, 0];
+    let (lost, whole) = ([11u8, 0], [11u8, 1]);
+    // a copy to zeros, to ones, or with one bit turned
+    let (zeros, ones, a_bit) = (0u8, 1u8, 2u8);
+    let copy_lost = |copy: u8, how: u8| [12u8, copy | how << 1 | 5 << 3];
+    let both_lost = [13u8, 0];
+    let other_starts_again = [14u8, 0];
+    let enrolled_anew = [15u8, 0];
+    let mut life = |name: &str, setup: u8, steps: &[Vec<[u8; 2]>]| add(out, "node_restarts", name.into(), &[&[setup][..], steps.concat().as_flattened()].concat());
+    let normal = setup(true, 0);
+    // the other measures so many records and sends them, and they arrive
+    let arrive = |n: usize| [vec![other_measures; n], vec![other_sends], vec![comes; n]].concat();
+
+    life("it-takes-and-keeps", normal, &[vec![whole], arrive(3), vec![keeps, whole]]);
+    life("in-the-other-place", setup(false, 1), &[vec![whole], arrive(3), vec![keeps, it_measures, it_sends, other_hears, whole]]);
+    life("an-answer-waits-for-the-store", normal, &[vec![whole], arrive(2), vec![a_while, other_hears, keeps, it_sends, other_hears, whole]]);
+    life("the-power-goes-with-a-record-in-no-place", normal, &[vec![whole], arrive(2), vec![power_goes, whole]]);
+    life("the-power-goes-after-the-record-and-before-the-place", normal, &[vec![whole], arrive(2), vec![cut(0), a_while, other_sends, comes, comes, whole]]);
+    life("a-write-cut-in-its-middle", normal, &[vec![whole], arrive(2), vec![cut(128), whole], arrive(1), vec![whole]]);
+    life("a-write-cut-before-its-last-byte", normal, &[vec![whole], arrive(2), vec![cut(255), whole]]);
+    life("a-start-cut-in-its-first-write", normal, &[vec![cut(40), cut(200), whole], arrive(1), vec![whole]]);
+    life("a-start-cut-in-its-second-write", normal, &[vec![keeps, cut(40), keeps, cut(250), whole], arrive(1), vec![whole]]);
+    life("lives-that-never-get-to-speak", normal, &[vec![whole, it_measures, power_goes, it_measures, power_goes, keeps, power_goes, it_measures, it_sends, whole]]);
+    life("a-word-in-every-life", normal, &[vec![whole, it_measures, it_sends, other_hears, power_goes, whole, it_measures, it_sends, other_hears, power_goes, whole, it_measures, whole]]);
+    life("records-overwritten-while-the-power-was-off", setup(false, 0), &[vec![whole], arrive(2), vec![keeps, power_goes], vec![other_measures; 7], vec![whole]]);
+    // one record is taken and its place kept; the other overwrites three, and the record that
+    // shows it comes out of its turn; that place is kept, and the power goes
+    life("what-is-owed-outlasts-the-power", setup(false, 0), &[vec![whole], arrive(1), vec![keeps, it_sends, other_hears], vec![other_measures; 7], [&[two_seconds, other_sends][..], &later_ones_come, &[keeps, power_goes, whole]].concat()]);
+    life("the-same-without-keeping-the-place", setup(false, 0), &[vec![whole], arrive(1), vec![keeps, it_sends, other_hears], vec![other_measures; 7], [&[two_seconds, other_sends][..], &later_ones_come, &[power_goes, whole]].concat()]);
+    life("one-copy-lost-to-zeros", normal, &[vec![whole], arrive(2), vec![keeps, copy_lost(0, zeros), whole], arrive(1), vec![whole]]);
+    life("the-other-copy-lost-to-ones", normal, &[vec![whole], arrive(2), vec![keeps, copy_lost(1, ones), whole], arrive(1), vec![whole]]);
+    life("the-newer-copy-lost-with-records-kept", normal, &[vec![whole], arrive(2), vec![keeps, it_sends, other_hears], arrive(2), vec![keeps, it_sends, other_hears, copy_lost(0, ones), copy_lost(1, a_bit), whole], arrive(1), vec![whole]]);
+    life("a-bit-turned-and-a-write-cut-over-it", normal, &[vec![whole], arrive(1), vec![keeps, copy_lost(0, a_bit), cut(200), copy_lost(1, a_bit), cut(200), whole]]);
+    life("both-copies-lost", normal, &[vec![whole], arrive(2), vec![it_measures, whole, both_lost], arrive(2), vec![it_measures, whole]]);
+    life("both-lost-one-after-the-other", normal, &[vec![whole], arrive(2), vec![whole, copy_lost(0, zeros), copy_lost(1, ones)], arrive(1), vec![whole]]);
+    life("everything-twice-and-out-of-its-turn", normal, &[vec![whole], vec![other_measures; 4], vec![other_sends, any_comes(3), any_comes(2), comes_and_stays, comes, comes_and_stays, comes, comes, keeps, it_sends, other_hears, other_hears, whole]]);
+    life("the-link-is-down-through-three-lives", setup(false, 0), &[vec![whole], vec![other_measures, it_measures, other_sends, it_sends, lost, power_goes, keeps, keeps, other_measures, it_measures, other_sends, it_sends, lost, power_goes, keeps, cut(100), other_measures, a_moment, whole]]);
+    life("it-keeps-after-every-record", normal, &[vec![whole], vec![other_measures, other_sends, comes, keeps, it_sends, other_hears, other_measures, other_sends, comes, keeps, it_sends, other_hears, power_goes, other_measures, whole]]);
+    life("the-other-starts-again", normal, &[vec![whole], arrive(2), vec![whole, other_starts_again], arrive(2), vec![whole]]);
+    // its new life shows in a record out of its turn; that place is kept, and the power goes
+    life("the-other-starts-again-and-the-power-goes-before-its-first-record", normal, &[vec![whole], arrive(2), vec![whole, other_starts_again], vec![other_measures; 3], [&[other_sends][..], &later_ones_come, &[keeps, power_goes, whole]].concat()]);
+    life("the-same-with-records-overwritten", setup(false, 0), &[vec![whole], arrive(2), vec![whole, other_starts_again], vec![other_measures; 7], [&[other_sends][..], &later_ones_come, &[keeps, power_goes, whole]].concat()]);
+    life("the-other-starts-again-while-the-power-is-off", normal, &[vec![whole], arrive(2), vec![keeps, power_goes, other_starts_again], arrive(1), vec![cut(100), other_starts_again], arrive(1), vec![whole]]);
+    life("both-start-again-with-records-on-their-way", normal, &[vec![whole], vec![other_measures; 3], vec![other_sends, comes, other_starts_again, power_goes, comes, comes, keeps, whole], arrive(1), vec![whole]]);
+    // two records of its new life are kept and their place is not, and the place in the store is
+    // further on in the old life than they are in the new
+    life("the-other-starts-again-and-the-place-of-its-new-life-is-not-kept", normal, &[vec![whole], arrive(3), vec![keeps, it_sends, other_hears, other_starts_again], arrive(2), vec![cut(0), whole], arrive(1), vec![whole]]);
+    life("enrolled-anew-before-it-spoke", normal, &[vec![keeps, keeps, enrolled_anew], arrive(1), vec![whole]]);
+    life("enrolled-anew-after-it-spoke", normal, &[vec![whole], arrive(2), vec![whole, enrolled_anew], arrive(1), vec![whole]]);
+    // a record was taken and its answer waits for the store
+    life("enrolled-anew-with-an-answer-held", normal, &[vec![whole], arrive(1), vec![enrolled_anew, keeps, keeps, it_sends, whole]]);
+    life("enrolled-anew-and-the-power-goes-before-it-is-kept", normal, &[vec![whole], arrive(2), vec![whole, enrolled_anew, power_goes], arrive(1), vec![whole]]);
+    life("enrolled-anew-and-the-power-goes-after-one-write", normal, &[vec![whole], arrive(1), vec![whole, enrolled_anew, keeps, power_goes, whole], arrive(1), vec![whole]]);
+    life("enrolled-anew-twice-with-records-of-the-first-kept", normal, &[vec![whole, enrolled_anew], arrive(2), vec![enrolled_anew, keeps], arrive(1), vec![whole]]);
+    life("enrolled-anew-and-a-write-cut", setup(false, 1), &[vec![whole], arrive(1), vec![whole, enrolled_anew, cut(120), whole], arrive(1), vec![whole]]);
+    // The store stands at the one record that was kept after it: the node begins behind
+    // that record, and not at it.
+    life("one-record-kept-after-the-place-and-the-power-goes", normal, &[vec![whole], arrive(1), vec![keeps], arrive(1), vec![cut(10), whole]]);
+    // In a new life nothing has left but the answer to a record that came a second time,
+    // which goes back at once: the enrolment anew still takes another epoch.
+    life("enrolled-anew-after-only-an-answer-left", normal, &[vec![whole, other_measures, other_sends, comes_and_stays, keeps, power_goes, keeps, keeps, comes, enrolled_anew, whole]]);
+    // the records it took, in the places of a store: the power goes after so many 256ths of
+    // a record's write, or after one was handed on and before its place is erased
+    let cut_in_its_place = |after: u8| [16u8, after];
+    let handed_on_and_the_power_goes = [17u8, 0];
+    // the oldest record is handed on, if it may go; or the one thing that is due is done
+    let (handed_on, one_thing) = ([18u8, 0], [18u8, 1]);
+    for (name, after) in [("a-record-cut-in-its-place", 128), ("a-record-cut-before-its-last-byte", 255), ("a-record-cut-before-its-first-byte", 0)] {
+        life(name, normal, &[vec![whole], arrive(2), vec![cut_in_its_place(after), whole]]);
+    }
+    life("handed-on-once-both-copies-stand-past-it", normal, &[vec![whole], arrive(3), vec![keeps, handed_on, keeps, handed_on, handed_on, handed_on, keeps]]);
+    // the older copy stands at the second record, not past it: the first goes and the second stays
+    life("handed-on-while-one-copy-stands-at-it", normal, &[vec![whole], arrive(1), vec![keeps], arrive(1), vec![keeps, handed_on, handed_on, keeps, handed_on, keeps]]);
+    let all_handed_on = [keeps, handed_on, keeps, handed_on, handed_on, handed_on, keeps];
+    life("handed-on-and-the-power-goes-before-its-place-is-erased", normal, &[vec![whole], arrive(2), vec![keeps, handed_on, keeps, handed_on_and_the_power_goes], arrive(1), vec![whole]]);
+    life("the-same-with-a-copy-lost-then", normal, &[vec![whole], arrive(2), vec![keeps, handed_on, keeps, handed_on_and_the_power_goes, copy_lost(0, ones)], arrive(1), vec![whole]]);
+    life("no-place-is-left", normal, &[vec![whole], arrive(8), vec![keeps, it_sends, other_hears], arrive(3), vec![keeps, whole]]);
+    life("enrolled-anew-with-every-place-taken", normal, &[vec![whole], arrive(8), vec![keeps, enrolled_anew], arrive(2), vec![keeps, power_goes, whole]]);
+    life("enrolled-anew-with-records-held-and-the-power-goes", setup(false, 1), &[vec![whole], arrive(2), vec![keeps, enrolled_anew], arrive(2), vec![keeps, power_goes], arrive(1), vec![whole]]);
+    life("both-copies-lost-with-records-held", normal, &[vec![whole], arrive(3), vec![keeps, both_lost], arrive(2), vec![whole]]);
+    for (name, copy) in [("a-copy-lost-after-records-were-handed-on", 0), ("the-other-copy-lost-after-records-were-handed-on", 1)] {
+        life(name, normal, &[vec![whole], arrive(3), all_handed_on.to_vec(), vec![copy_lost(copy, zeros)], arrive(2), vec![whole]]);
+    }
+    // one thing at a time, and the power gone between any two
+    life("a-record-in-its-place-and-the-power-goes-before-any-copy", normal, &[vec![whole], arrive(1), vec![one_thing, power_goes, whole]]);
+    life("enrolled-anew-and-the-power-goes-before-the-mark", normal, &[vec![whole], arrive(2), vec![keeps, enrolled_anew, power_goes], arrive(1), vec![whole]]);
+    life("enrolled-anew-and-the-power-goes-after-the-mark", normal, &[vec![whole], arrive(2), vec![keeps, enrolled_anew, one_thing, power_goes], arrive(1), vec![whole]]);
+    life("a-mark-cut-in-its-place", normal, &[vec![whole], arrive(2), vec![keeps, enrolled_anew, cut_in_its_place(128)], arrive(1), vec![whole]]);
+    // the record a mark was owed for goes before the mark is written: none is, then or later
+    life("a-mark-that-is-owed-no-longer", normal, &[vec![whole], arrive(1), vec![keeps, handed_on, keeps, enrolled_anew, handed_on, keeps], arrive(2), vec![keeps, power_goes, whole]]);
+    // a life that has written nothing yet lets go of the enrolment before, and of nothing else
+    life("let-go-of-before-a-life-knows-both-copies", normal, &[vec![whole], arrive(1), vec![keeps, enrolled_anew, keeps, keeps], arrive(1), vec![keeps, power_goes, handed_on, handed_on, handed_on, whole]]);
+    // what was written does not read back: it counts for nothing, and the place is erased first
+    let misses = [18u8, 2];
+    life("a-record-does-not-read-back", normal, &[vec![whole], arrive(1), vec![misses, keeps, whole]]);
+    life("a-mark-does-not-read-back", normal, &[vec![whole], arrive(2), vec![keeps, enrolled_anew, misses, keeps], arrive(1), vec![whole]]);
+    life("an-erasure-leaves-a-bit", normal, &[vec![whole], arrive(1), vec![keeps, handed_on, keeps, handed_on, misses, one_thing], arrive(1), vec![whole]]);
+    // places taken again: the newest records are in the lowest places when the power goes,
+    // before the store was written, and the start is told them first
+    life("newer-records-in-lower-places-and-the-power-goes", normal, &[vec![whole], arrive(3), vec![keeps, handed_on, keeps, handed_on, handed_on], arrive(2), vec![one_thing, power_goes, whole]]);
+    // a mark in a lower place than the records it sets apart, all let go of, and the power
+    // gone after one place was erased
+    life("a-mark-in-a-lower-place-than-its-records", normal, &[vec![whole], arrive(3), vec![keeps, handed_on, keeps, handed_on, one_thing, enrolled_anew, keeps, keeps, handed_on, handed_on, handed_on, one_thing, power_goes, whole]]);
+    // a record handed in, and a peer enrolled anew, while the record before is in no place
+    life("enrolled-anew-with-a-record-in-no-place", normal, &[vec![whole], arrive(2), vec![enrolled_anew], arrive(1), vec![whole]]);
+    life("nothing-at-all", normal, &[]);
+}
+
+fn peers_seeds(out: &mut Vec<Seed>) {
+    // a node with three peers in the form `rf_fuzz::peers_under` reads: which peers are enrolled
+    // at the start, then steps of two bytes whose second names a peer and a choice
+    let of = |peer: u8, choice: u8| peer + 3 * choice;
+    let measures = |peer: u8| [0u8, peer];
+    // the record so many after the oldest it holds
+    let sends = |peer: u8, which: u8| [1u8, of(peer, which)];
+    let lets_go = |peer: u8| [2u8, peer];
+    let starts_again = |peer: u8| [3u8, peer];
+    let (one_thing, misses, keeps, hands_on) = ([4u8, 0], [5u8, 0], [6u8, 0], [7u8, 0]);
+    let enrolled = |peer: u8| [8u8, of(peer, 0)];
+    let withdrawn = |peer: u8| [9u8, peer];
+    let power_goes = [10u8, 0];
+    // the power goes after so many 256ths of the write
+    let cut = |after: u8| [11u8, after];
+    let copy_lost = |copy: u8, ones: bool| [12u8, copy | (ones as u8) << 1];
+    let both_lost = [12u8, 0b1100];
+    let node_sends = [13u8, 0];
+    let (all, none) = (0b111u8, 0u8);
+    let mut life = |name: &str, at_start: u8, steps: &[Vec<[u8; 2]>]| add(out, "station_peers", name.into(), &[&[at_start][..], steps.concat().as_flattened()].concat());
+    // a peer measures so many records and sends them, and they arrive
+    let arrive = |peer: u8, n: u8| [vec![measures(peer); n as usize], (0..n).map(|k| sends(peer, k)).collect()].concat();
+    // everything due is written: each place, and both copies
+    let all_kept = vec![keeps, keeps, keeps];
+
+    life("nothing-at-all", none, &[]);
+    life("three-peers-take-turns", all, &[vec![measures(0), measures(1), measures(2), sends(0, 0), sends(1, 0), sends(2, 0), measures(2), measures(0), sends(2, 1), sends(0, 1)], all_kept.clone()]);
+    life("one-peer-of-three", 0b010, &[arrive(0, 2), arrive(1, 2), arrive(2, 2), all_kept.clone()]);
+    life("enrolled-after-the-start", none, &[vec![enrolled(2)], arrive(2, 2), all_kept.clone()]);
+    // handed in at once, with the peer in no copy of the store yet
+    life("a-record-while-one-copy-names-the-peer", 0b001, &[all_kept.clone(), vec![enrolled(1), one_thing], arrive(1, 1), all_kept.clone()]);
+    life("enrolled-twice-with-nothing-held", 0b001, &[all_kept.clone(), vec![enrolled(0)], all_kept.clone(), vec![enrolled(0)], arrive(0, 1)]);
+    life("a-place-changes-hands-with-records-held", all, &[arrive(0, 2), arrive(1, 1), all_kept.clone(), vec![enrolled(0)], arrive(0, 1), arrive(1, 1), all_kept.clone()]);
+    life("a-peer-withdrawn-with-records-held", all, &[arrive(1, 2), arrive(2, 1), all_kept.clone(), vec![withdrawn(1)], arrive(1, 1), arrive(2, 1), all_kept.clone()]);
+    life("withdrawn-and-enrolled-again", all, &[arrive(1, 2), all_kept.clone(), vec![withdrawn(1)], all_kept.clone(), vec![enrolled(1)], arrive(1, 2), all_kept.clone()]);
+    life("two-places-change-hands-and-records-between", all, &[arrive(0, 1), arrive(2, 1), all_kept.clone(), vec![enrolled(0)], arrive(1, 1), vec![enrolled(2)], arrive(0, 1), arrive(2, 1), all_kept.clone()]);
+    life("the-power-goes-before-an-enrolment-is-kept", 0b001, &[all_kept.clone(), vec![enrolled(1), power_goes], arrive(1, 1), all_kept.clone()]);
+    life("the-power-goes-with-an-enrolment-in-one-copy", 0b001, &[all_kept.clone(), vec![enrolled(1), keeps, power_goes], arrive(1, 1), all_kept.clone()]);
+    life("an-enrolment-in-one-copy-and-that-copy-lost", 0b001, &[all_kept.clone(), vec![enrolled(1), keeps, copy_lost(0, false)], arrive(1, 1), all_kept.clone()]);
+    life("the-same-with-the-other-copy-lost", 0b001, &[all_kept.clone(), vec![enrolled(1), keeps, copy_lost(1, true)], arrive(1, 1), all_kept.clone()]);
+    life("a-withdrawal-the-power-took", all, &[arrive(2, 1), all_kept.clone(), vec![withdrawn(2), power_goes], arrive(2, 1), all_kept.clone()]);
+    life("a-copy-cut-after-a-place-changed-hands", 0b011, &[all_kept.clone(), vec![enrolled(2), cut(128)], arrive(2, 1), all_kept.clone()]);
+    life("a-mark-cut-in-its-place", all, &[arrive(0, 1), arrive(1, 1), all_kept.clone(), vec![enrolled(0), cut(128)], arrive(0, 1), all_kept.clone()]);
+    life("a-mark-cut-before-its-last-byte", all, &[arrive(0, 1), arrive(1, 1), all_kept.clone(), vec![enrolled(0), cut(255)], arrive(0, 1), all_kept.clone()]);
+    life("the-power-goes-after-the-mark-and-before-the-copy", all, &[arrive(0, 1), arrive(1, 1), all_kept.clone(), vec![enrolled(0), one_thing, power_goes], arrive(0, 1), arrive(1, 1), all_kept.clone()]);
+    life("a-mark-does-not-read-back", all, &[arrive(0, 1), all_kept.clone(), vec![enrolled(0), misses, misses], arrive(0, 1), all_kept.clone()]);
+    life("a-record-does-not-read-back", all, &[arrive(1, 1), vec![misses, misses], arrive(2, 1), all_kept.clone()]);
+    life("a-record-cut-in-its-place", all, &[arrive(1, 1), vec![cut(100)], arrive(1, 1), arrive(2, 1), all_kept.clone()]);
+    life("the-power-goes-with-a-record-in-no-place", all, &[arrive(0, 1), arrive(2, 1), vec![power_goes, sends(0, 0), sends(2, 0)], all_kept.clone()]);
+    // seven records for six places
+    life("more-records-than-places", all, &[arrive(0, 3), arrive(1, 2), arrive(2, 2), all_kept.clone(), vec![sends(2, 1)]]);
+    life("a-place-changes-hands-with-every-place-taken", all, &[arrive(0, 2), arrive(1, 2), arrive(2, 2), all_kept.clone(), vec![enrolled(1)], arrive(1, 1), all_kept.clone()]);
+    life("handed-on-across-three-peers", all, &[arrive(0, 1), arrive(1, 1), arrive(2, 1), arrive(0, 1), all_kept.clone(), vec![hands_on, one_thing, hands_on, one_thing, hands_on, one_thing, hands_on, one_thing]]);
+    // the first asks for the other copy; with both written the oldest is let go of, and the
+    // power goes before its place is erased
+    life("handed-on-and-the-power-goes", all, &[arrive(0, 1), arrive(1, 1), all_kept.clone(), vec![hands_on, keeps, hands_on, power_goes, keeps, keeps, hands_on, one_thing, hands_on, one_thing]]);
+    life("an-erasure-cut-by-the-power", all, &[arrive(0, 1), arrive(1, 1), all_kept.clone(), vec![hands_on, keeps, hands_on, cut(100), keeps, keeps, hands_on, one_thing]]);
+    life("an-erasure-leaves-a-bit", all, &[arrive(2, 1), arrive(1, 1), all_kept.clone(), vec![hands_on, keeps, hands_on, misses, misses, one_thing, hands_on, one_thing]]);
+    life("the-oldest-has-to-stay", all, &[arrive(1, 2), vec![one_thing, hands_on, keeps, hands_on, keeps, hands_on]]);
+    life("a-mark-is-the-oldest-entry", all, &[arrive(0, 1), all_kept.clone(), vec![enrolled(0)], arrive(1, 1), all_kept.clone(), vec![hands_on, one_thing, hands_on, one_thing, hands_on, one_thing]]);
+    life("handed-on-while-a-place-changes-hands", all, &[arrive(0, 2), arrive(1, 1), all_kept.clone(), vec![enrolled(0), hands_on, one_thing, one_thing, hands_on, one_thing, hands_on], all_kept.clone()]);
+    life("both-copies-lost-with-records-of-three", all, &[arrive(0, 1), arrive(1, 1), arrive(2, 1), all_kept.clone(), vec![both_lost], arrive(0, 1), arrive(1, 1), all_kept.clone()]);
+    life("both-copies-lost-and-one-peer-withdrawn", all, &[arrive(0, 1), arrive(1, 1), all_kept.clone(), vec![withdrawn(1)], all_kept.clone(), vec![both_lost], arrive(0, 1), arrive(1, 1)]);
+    life("a-copy-lost-and-nothing-else", all, &[arrive(0, 1), arrive(1, 1), all_kept.clone(), vec![copy_lost(0, true)], arrive(0, 1), arrive(1, 1), all_kept.clone()]);
+    life("a-peer-starts-again", all, &[arrive(1, 2), all_kept.clone(), vec![starts_again(1)], arrive(1, 2), arrive(2, 1), all_kept.clone()]);
+    life("a-peer-starts-again-while-the-power-is-off", all, &[arrive(1, 2), all_kept.clone(), vec![power_goes, starts_again(1)], arrive(1, 1), arrive(0, 1), all_kept.clone()]);
+    life("records-out-of-their-turn-of-two-peers", all, &[vec![measures(0), measures(0), measures(1), measures(1), sends(0, 1), sends(1, 1), sends(0, 0), sends(1, 0), sends(0, 1), sends(0, 0), sends(1, 1)], all_kept.clone()]);
+    life("a-peer-lets-go-of-records-before-they-come", all, &[vec![measures(2), measures(2), measures(2), lets_go(2), lets_go(2), sends(2, 0)], arrive(0, 1), all_kept.clone()]);
+    life("the-node-answers-three-peers", all, &[arrive(0, 1), arrive(1, 1), arrive(2, 1), all_kept.clone(), vec![node_sends, node_sends, node_sends, node_sends]]);
+    // the store stands further on with one peer than the answer to another speaks of
+    life("an-answer-waits-though-another-peer-is-further-on", all, &[arrive(0, 3), all_kept.clone(), arrive(1, 1), vec![one_thing, node_sends, one_thing, node_sends], all_kept.clone(), vec![node_sends]]);
+    life("withdrawn-with-its-answer-waiting", all, &[arrive(2, 1), vec![one_thing, withdrawn(2)], all_kept.clone(), vec![node_sends]]);
+    life("three-lives-and-a-change-of-hands-in-each", all, &[arrive(0, 1), all_kept.clone(), vec![enrolled(0), power_goes], arrive(1, 1), vec![withdrawn(1), keeps, power_goes, enrolled(2), one_thing, power_goes], arrive(0, 1), arrive(2, 1), all_kept.clone()]);
+    life("every-place-spent-and-erased-again", all, &[arrive(0, 1), vec![misses, misses], arrive(1, 1), vec![misses, cut(60)], arrive(2, 1), vec![cut(200)], arrive(0, 1), arrive(1, 1), arrive(2, 1), all_kept.clone()]);
+}
+
+fn channel_seeds(out: &mut Vec<Seed>) {
+    // readings of the sixteen channels in the form `rf_fuzz::channels_under` reads: a
+    // set-up, then steps of six bytes
+    let setup = |window: u8, longest: u8, least: u8, many_samples: bool, level_zero: bool| window | longest << 2 | least << 4 | (many_samples as u8) << 6 | (level_zero as u8) << 7;
+    // how long after the last reading the next begins
+    let (at_once, a_moment, half_a_window, a_window, three_windows) = (0u8, 3u8, 5u8, 6u8, 7u8);
+    // a dwell, and the samples taken in it
+    let (shortest, ten_ms, longest, one_too_long, no_time, a_whole_window) = (0u8, 3u8, 4u8, 5u8, 6u8, 7u8);
+    let (one, three, sixteen, hundred, thousand, most, none) = (0u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8);
+    // a reading that fits: the channel, when, how long, how many samples, how many
+    // sixteenths of them at or above the level, and how far the levels lie from it
+    let reading = |channel: u8, when: u8, dwell: u8, samples: u8, sixteenths: u8, far: u8| [channel - 11, when, dwell, samples, sixteenths, far];
+    let heard = |channel: u8, sixteenths: u8| reading(channel, at_once, ten_ms, hundred, sixteenths, 2);
+    // what does not fit, by its number
+    let unfit = |channel: u8, sixteenths: u8, what: u8| [channel - 11, at_once, ten_ms, hundred, sixteenths, 0x80 | what << 3 | 2];
+    let asked = |when: u8| [0u8, 0x40 | when, 0, 0, 0, 0];
+    let mut life = |name: &str, setup: u8, steps: &[Vec<[u8; 6]>]| add(out, "channel_occupancy", name.into(), &[&[setup][..], steps.concat().as_flattened()].concat());
+    // a second, dwells of 20 ms at most, and any share of the window is enough
+    let usual = setup(1, 1, 0, false, false);
+    let round = |busy: &dyn Fn(u8) -> u8| (11..=26).map(|c| heard(c, busy(c))).collect::<Vec<_>>();
+    let quiet = |_: u8| 0u8;
+
+    life("nothing-at-all", usual, &[]);
+    life("one-reading", usual, &[vec![heard(11, 0)]]);
+    life("rounds-of-the-sixteen-channels", usual, &vec![round(&|c| if c == 15 { 4 } else if c == 20 { 16 } else { 0 }); 4]);
+    life("a-channel-heard-too-little", setup(1, 1, 2, false, false), &[vec![heard(11, 0)], vec![heard(12, 8); 12]]);
+    life("too-few-samples", setup(1, 1, 0, true, false), &[vec![heard(13, 0)], vec![heard(14, 8); 3], vec![heard(15, 0); 2]]);
+    life("busy-all-the-while", usual, &[vec![heard(19, 16); 5], vec![heard(20, 15); 5]]);
+    life("never-busy", usual, &[round(&quiet), round(&quiet)]);
+    life("a-window-closed-by-the-next-reading", usual, &[round(&quiet), vec![reading(11, a_window, ten_ms, hundred, 8, 2)], round(&quiet)]);
+    life("a-window-closed-when-asked", usual, &[round(&quiet), vec![asked(at_once), asked(half_a_window), asked(a_window), asked(a_window)], round(&|_| 16)]);
+    life("asked-with-no-window-open", usual, &[vec![asked(three_windows), asked(at_once)], round(&quiet), vec![asked(three_windows), asked(three_windows)]]);
+    life("a-dwell-that-runs-past-the-end", setup(0, 2, 1, false, false), &[vec![heard(11, 0), reading(12, half_a_window, a_whole_window, thousand, 8, 2), heard(13, 0)]]);
+    life("one-channel-the-whole-window", setup(0, 3, 3, false, false), &[vec![reading(18, at_once, a_whole_window, thousand, 16, 2), reading(18, at_once, a_whole_window, thousand, 0, 2), reading(18, at_once, a_whole_window, thousand, 5, 2)]]);
+    life("three-channels-share-the-window", setup(0, 1, 2, false, false), &[vec![reading(18, at_once, longest, thousand, 16, 2); 2], vec![reading(19, at_once, longest, thousand, 0, 2); 2], vec![heard(20, 4), heard(21, 4)]]);
+    life("three-windows-in-a-row", usual, &[round(&quiet), vec![reading(11, a_window, ten_ms, hundred, 16, 1)], round(&|c| c - 11), vec![reading(26, a_window, ten_ms, hundred, 1, 3)], round(&|_| 16)]);
+    life("a-long-silence-and-then-a-window", usual, &[round(&quiet), vec![reading(16, three_windows, ten_ms, hundred, 4, 2)], round(&quiet)]);
+    life("no-such-channel", usual, &[vec![heard(11, 0), [224, at_once, ten_ms, hundred, 0, 2], [239, at_once, ten_ms, hundred, 0, 2], [240, at_once, ten_ms, hundred, 0, 2], [255, at_once, ten_ms, hundred, 0, 2], heard(26, 0)]]);
+    life("readings-of-nothing", usual, &[vec![heard(11, 0), reading(12, at_once, ten_ms, none, 0, 2), reading(12, at_once, no_time, hundred, 0, 2), reading(12, at_once, no_time, none, 0, 2), heard(12, 0)]]);
+    life("a-dwell-too-long", usual, &[vec![heard(11, 0), reading(12, at_once, one_too_long, hundred, 0, 2), reading(12, at_once, a_whole_window, hundred, 0, 2), reading(12, at_once, longest, hundred, 0, 2)]]);
+    life("more-above-the-level-than-were-taken", usual, &[vec![heard(11, 0), unfit(12, 16, 1), unfit(12, 0, 1), heard(12, 16)]]);
+    life("a-mean-outside-its-levels", usual, &[vec![heard(11, 0), unfit(12, 8, 2), unfit(12, 8, 3), unfit(12, 0, 2), unfit(12, 16, 3), heard(12, 8)]]);
+    life("counts-the-levels-deny", usual, &[vec![heard(11, 0), unfit(12, 8, 4), unfit(12, 0, 5), unfit(12, 8, 6), unfit(12, 16, 7), unfit(12, 16, 4), unfit(12, 0, 6), heard(12, 8)]]);
+    // what is named as not fitting, and fits all the same
+    life("said-not-to-fit-and-fits", usual, &[vec![unfit(12, 8, 0), unfit(12, 8, 5), unfit(12, 8, 7), unfit(12, 0, 4), unfit(12, 16, 6)]]);
+    life("a-reading-before-the-last-ended", usual, &[vec![heard(11, 0), [1, 0x80, ten_ms, hundred, 0, 2], [1, 0x87, ten_ms, hundred, 0, 2], heard(12, 0), [2, 0x83, shortest, one, 0, 2], heard(13, 0)]]);
+    life("a-reading-that-ends-after-the-clock", usual, &[vec![heard(11, 0), [1, 0x20, ten_ms, hundred, 0, 2], [1, 0x27, ten_ms, hundred, 0, 2], heard(12, 0)]]);
+    life("a-window-at-the-end-of-the-clock", usual, &[vec![heard(11, 0), [1, 0x23, shortest, hundred, 8, 2], [1, 0x21, shortest, hundred, 8, 2], heard(12, 0), asked(three_windows)]]);
+    // each with two things wrong: the first that applies is the one counted
+    life("every-refusal-in-its-order", usual, &[vec![heard(11, 0), [230, at_once, no_time, none, 0, 2], [1, at_once, one_too_long, none, 0, 2], [1, at_once, one_too_long, hundred, 8, 0x80 | 2 << 3 | 2], [1, 0x80, ten_ms, hundred, 8, 0x80 | 3 << 3 | 2], [1, 0x80, ten_ms, hundred, 8, 2]]]);
+    life("refused-readings-between-good-ones", usual, &[vec![heard(11, 4), unfit(11, 8, 2), heard(11, 4), [250, at_once, ten_ms, hundred, 0, 2], heard(11, 4), reading(11, at_once, no_time, hundred, 0, 2), heard(11, 4), [0, 0x81, ten_ms, hundred, 0, 2], heard(11, 4)]]);
+    life("levels-near-the-level-and-far-from-it", usual, &[(0..8).map(|far| reading(11 + far, at_once, ten_ms, hundred, 8, far)).collect(), (0..8).map(|far| reading(19 + far, at_once, ten_ms, hundred, if far < 4 { 0 } else { 16 }, far)).collect()]);
+    life("a-level-of-nothing", setup(1, 1, 0, false, true), &[round(&|c| c - 11), vec![unfit(12, 8, 4), unfit(12, 8, 6)]]);
+    life("dwells-of-one-sample", usual, &[(0..32).map(|k| reading(11 + k % 4, a_moment, ten_ms, one, if k % 3 == 0 { 16 } else { 0 }, 1)).collect()]);
+    life("the-most-samples-there-are", usual, &[vec![reading(21, at_once, ten_ms, most, 16, 3); 8], vec![reading(22, at_once, ten_ms, most, 1, 3); 8]]);
+    life("shares-that-do-not-divide", usual, &[vec![reading(11, at_once, ten_ms, three, 6, 2); 3], vec![reading(12, at_once, ten_ms, sixteen, 5, 2); 3], vec![reading(13, at_once, ten_ms, three, 11, 0); 3]]);
+    life("the-shortest-dwells-are-too-little", setup(0, 0, 0, false, false), &[(0..48).map(|k| reading(11 + k % 16, at_once, shortest, sixteen, (k % 5) * 4, 1)).collect()]);
+    life("the-longest-window-and-the-least-share", setup(3, 2, 0, true, false), &[round(&|c| c % 3 * 8), round(&|c| c % 2 * 16), vec![asked(a_window)]]);
 }

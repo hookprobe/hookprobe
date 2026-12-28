@@ -1,0 +1,13 @@
+{
+  "id": "arp-spoofing-detection",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "dcb23ed2d945d460"},
+  "claim": "HookProbe OS notices ARP spoofing on your network and names the device behind it.",
+  "status": "Proven on hardware",
+  "evidence": [
+    {"file": "docs/design/metal-evidence/20261209-osi-inspection-metal.md", "ref": "127 ARP poisoning", "shows": "hardware"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["prevents ARP spoofing"],
+  "about": "NAPSE"
+}

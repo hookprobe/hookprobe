@@ -1,0 +1,13 @@
+{
+  "id": "brute-force-detection",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "060b22dbd9669ffb"},
+  "claim": "HookProbe OS notices repeated login attempts on a service.",
+  "status": "Proven on hardware",
+  "evidence": [
+    {"file": "docs/design/metal-evidence/20261108-lan-client-ja4.md", "ref": "rule 124 brute force: 30 attempts", "shows": "hardware"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["stops every brute-force attack", "protects weak passwords"],
+  "about": "NAPSE"
+}

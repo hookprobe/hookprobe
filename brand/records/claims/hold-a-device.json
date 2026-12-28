@@ -1,0 +1,14 @@
+{
+  "id": "hold-a-device",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "bea764ca86f739c2"},
+  "claim": "With HookProbe OS you can cut a device off the internet for a limited time, and end that at once.",
+  "status": "Proven on hardware",
+  "evidence": [
+    {"file": "docs/design/metal-evidence/20261110-batch29.md", "ref": "G14 hold: the held client cannot reach the internet", "shows": "hardware"},
+    {"file": "docs/design/metal-evidence/20261110-batch29.md", "ref": "G14 revoke: traffic resumes at once", "shows": "hardware"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["isolates infected devices automatically"],
+  "about": "Mission Control"
+}

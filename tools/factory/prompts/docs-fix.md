@@ -47,6 +47,7 @@ title: {{ISSUE_TITLE}}
 6. Follow the brand. `brand/rules.json` lists the right names (`terms`) and the banned words with what to write
    instead (`banned`); a wrong name or a banned word that you add fails the check. Put a word in backticks when you
    name it and do not use it. Give each capability its true status, in the words of `claims` in that file.
+   In a text for the public, state a capability only with an approved sentence from "What we may say today" in `brand/02-voice.md`.
 7. No host names, addresses, email addresses, secrets or personal data in anything you write.
 8. Do not commit, push, create branches or open pull requests. The harness does that after the checks pass.
 

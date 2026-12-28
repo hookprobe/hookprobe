@@ -55,6 +55,7 @@ questions without `DESIGN.md` as well. If both score the same, the guide taught 
 | 9 | How do I write the name of the operating system's kernel? | `heqk (the kernel)` | `HEQK` |
 | 10 | A feature is planned. How do I write about it? | `Planned` | none |
 | 11 | What do I run after a change? | `python3 tools/brand/build.py`, `python3 tools/brand/lint.py` | none |
+| 12 | I want to say in public what the product can do. Where is the sentence? | `brand/02-voice.md`, `word for word` | none |
 <!-- END GENERATED:questions -->
 
 A test in gate g0 checks that `DESIGN.md` holds every fact in this table. It asks no agent; it shows that the answer is there to find.
