@@ -326,3 +326,6 @@ pub mod modelregion;
 pub mod modelvol;
 /// What HBoot's EL2 mailbox proxy passes to the firmware (pure). Declared last, as above.
 pub mod mboxpolicy;
+
+/// This build takes the production boot trust root (`release_root`).
+pub const RELEASE_ROOT: bool = cfg!(feature = "release-root");

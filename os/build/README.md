@@ -31,6 +31,7 @@ HEQK_KEYDIR=os/build/.heqk-dev-keys FEATURES=prod-mc os/build/make-cm5-heqk-disk
 
 The production slot is empty today, so a release build stops with that message. `mkimage-hboot.sh` checks every
 finished image: HBoot holds the chosen root, nothing in the image holds the other one, and the pair that signs is the
-pair HBoot trusts. A release build stays refused while HBoot carries the shared development attestation key (F-13).
+pair HBoot trusts. A production HBoot also leaves out the attestation key that development images share (F-13), and the
+image is checked for it: a unit without a device secret then reports `NOT ATTESTED` and signs nothing.
 
 Platform profiles: [`appliance/`](../../appliance/). Flashing: [`tools/flash/`](../../tools/flash/).

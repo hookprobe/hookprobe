@@ -11,7 +11,7 @@
 //! derived from BCM2712 OTP is the follow-on that pairs with the secure-counter
 //! work — it would make the AK non-extractable and per-device.
 
-use crate::attest_keys;
+#[cfg(not(feature = "release-root"))] use crate::attest_keys;
 use crate::puthex;
 use crate::puts;
 use crate::rng;
@@ -193,4 +193,16 @@ pub fn emit_ephemeral_cert(
     puts(" attest : ephemeral key certified + published @ ");
     puthex(ATTEST_EPH_ADDR as u64);
     puts(" (AK then scrubbed)\n");
+}
+
+/// A production HBoot (`release-root`) on a unit without a device secret: there is no key to sign with, so there is no
+/// quote and no certificate (ADR draft 0093 D1, finding F-13). Both pages are cleared, because RAM can still hold those
+/// of an earlier boot, and `BootInfo` names neither.
+#[cfg(feature = "release-root")]
+pub fn withhold() {
+    unsafe {
+        core::ptr::write_bytes(ATTEST_QUOTE_ADDR as *mut u8, 0, core::mem::size_of::<AttestQuote>());
+        core::ptr::write_bytes(ATTEST_EPH_ADDR as *mut u8, 0, core::mem::size_of::<AttestEphemeral>());
+    }
+    puts(" attest : NOT ATTESTED (no device secret): no quote, no key certificate\n");
 }
