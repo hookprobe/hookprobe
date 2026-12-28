@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Against a real MySQL. tests/with-mysql.sh starts one and runs these; without it they are skipped and say so.
+//! IDSTORE_TEST_HOST and IDSTORE_TEST_PASSWORD point them at another one, such as the cloud service's test database.
 mod common;
 use common::*;
 use heqk_idstore::{Reply, HELLO};
@@ -8,8 +9,11 @@ use identity_store::db::{Config, Mysql};
 use std::process::Command;
 
 fn config() -> Option<Config> {
-    let port = std::env::var("IDSTORE_TEST_PORT").ok()?.parse().unwrap();
-    Some(Config { host: "localhost".into(), port, user: "connector".into(), password: "test-only".into(), ca: Some(std::env::var("IDSTORE_TEST_CA").unwrap().into()) })
+    let var = |name: &str| std::env::var(name).ok();
+    let port = var("IDSTORE_TEST_PORT")?.parse().unwrap();
+    let host = var("IDSTORE_TEST_HOST").unwrap_or("localhost".into());
+    let password = var("IDSTORE_TEST_PASSWORD").unwrap_or("test-only".into());
+    Some(Config { host, port, user: "connector".into(), password, ca: Some(var("IDSTORE_TEST_CA").unwrap().into()) })
 }
 fn with(change: impl Fn(&mut Config)) -> Option<Client> {
     let mut c = config()?;
@@ -37,6 +41,15 @@ fn a_false_database() {
     assert_eq!(right.all(9), Some(vec![b"one".to_vec()]));
 }
 
+/// Stopped at the end, also when the test fails.
+struct Running(std::process::Child);
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// The program itself: its key, its settings, and one customer through all of it.
 #[test]
 fn the_program() {
@@ -59,11 +72,11 @@ fn the_program() {
     let db = config();
     let me: String = heqk().pk.iter().map(|b| format!("{b:02x}")).collect();
     let good = format!(
-        "# test\nlisten = {port}\nheqk = {me}\nkey_file = {}\ndb_host = localhost\ndb_port = {}\ndb_user = connector\ndb_password_file = {}\n{}",
-        at("key"), db.as_ref().map_or(1, |d| d.port), at("password"),
+        "# test\nlisten = {port}\nheqk = {me}\nkey_file = {}\ndb_host = {}\ndb_port = {}\ndb_user = connector\ndb_password_file = {}\n{}",
+        at("key"), db.as_ref().map_or("localhost", |d| &d.host), db.as_ref().map_or(1, |d| d.port), at("password"),
         db.as_ref().map_or(String::new(), |d| format!("db_ca = {}\n", d.ca.as_ref().unwrap().display()))
     );
-    std::fs::write(at("password"), "test-only\n").unwrap();
+    std::fs::write(at("password"), db.as_ref().map_or("none", |d| &d.password)).unwrap();
     mode("password", 0o600);
     let refused = |text: &str, why: &str| {
         std::fs::write(at("conf"), text).unwrap();
@@ -82,7 +95,7 @@ fn the_program() {
     }
     if db.is_some() {
         std::fs::write(at("conf"), &good).unwrap();
-        let mut program = Command::new(env!("CARGO_BIN_EXE_identity-store")).args(["run", &at("conf")]).spawn().unwrap();
+        let _program = Running(Command::new(env!("CARGO_BIN_EXE_identity-store")).args(["run", &at("conf")]).spawn().unwrap());
         for _ in 0..100 {
             if std::net::TcpStream::connect(port).is_ok() {
                 break;
@@ -91,8 +104,6 @@ fn the_program() {
         }
         let mut c = Client::with(port, &heqk(), &public, HELLO).unwrap();
         assert_eq!((c.add(8, 1, b"one"), c.all(8)), (Reply::Kept, Some(vec![b"one".to_vec()])));
-        program.kill().unwrap();
-        program.wait().unwrap();
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }

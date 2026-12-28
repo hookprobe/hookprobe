@@ -39,6 +39,18 @@ pub fn receive(s: &mut TcpStream) -> Option<Vec<u8>> {
     Some(b)
 }
 
+/// Customers of this run only: a database may keep what earlier runs wrote.
+pub fn tenant(n: u8) -> [u8; 16] {
+    static RUN: std::sync::OnceLock<[u8; 16]> = std::sync::OnceLock::new();
+    let mut t = *RUN.get_or_init(|| {
+        let mut r = [0; 16];
+        getrandom::getrandom(&mut r).unwrap();
+        r
+    });
+    t[15] = n;
+    t
+}
+
 pub struct Client {
     pub s: TcpStream,
     pub link: Link,
@@ -75,7 +87,7 @@ impl Client {
         self.reply().unwrap()
     }
     pub fn add(&mut self, tenant: u8, number: u64, record: &[u8]) -> Reply<'static> {
-        match Reply::decode(&self.ask(&Request::Add { tenant: [tenant; 16], number, record })).unwrap() {
+        match Reply::decode(&self.ask(&Request::Add { tenant: self::tenant(tenant), number, record })).unwrap() {
             Reply::Kept => Reply::Kept,
             Reply::Taken => Reply::Taken,
             Reply::Gap => Reply::Gap,
@@ -87,7 +99,7 @@ impl Client {
     pub fn all(&mut self, tenant: u8) -> Option<Vec<Vec<u8>>> {
         let mut out: Vec<Vec<u8>> = vec![];
         loop {
-            let r = self.ask(&Request::Read { tenant: [tenant; 16], from: out.len() as u64 + 1 });
+            let r = self.ask(&Request::Read { tenant: self::tenant(tenant), from: out.len() as u64 + 1 });
             let Some(Reply::Page(p)) = Reply::decode(&r) else { return None };
             let before = out.len();
             out.extend(p.map(<[u8]>::to_vec));

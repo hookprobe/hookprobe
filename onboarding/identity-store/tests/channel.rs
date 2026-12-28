@@ -82,7 +82,7 @@ fn strangers() {
 #[test]
 fn on_the_wire() {
     let (at, m) = memory();
-    let q = |n| Request::Add { tenant: [1; 16], number: n, record: b"change" };
+    let q = |n| Request::Add { tenant: tenant(1), number: n, record: b"change" };
     let ended = |mut c: Client| assert!(c.reply().is_none());
     let mut c = Client::new(at);
     let good = c.sealed(&q(1));
@@ -128,7 +128,7 @@ fn a_database_that_is_away() {
     m.down.store(false, SeqCst);
     assert_eq!(c.add(1, 2, b"two"), Reply::Kept); // the same connection goes on
     // a row that is no record is an error, not the end of the list
-    m.rows.lock().unwrap().insert(([1; 16], 3), vec![0; MAX_RECORD + 1]);
+    m.rows.lock().unwrap().insert((tenant(1), 3), vec![0; MAX_RECORD + 1]);
     assert_eq!(c.all(1), None);
 }
 
