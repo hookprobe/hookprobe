@@ -56,7 +56,7 @@ viewer, analyst, responder, tenant-admin, admin. The default is no. Two addition
 
 Users, passkeys and roles become new record types in the owner journal of ADR 0055. There is no second store. Sign-in events go to the
 evidence graph, never to the journal. The journal holds about 500 entries, which suits one organisation and **not a public service with
-many customers.** That needs the storage service and is not part of this decision.
+many customers.** D9 says where their data is kept.
 
 ### D5. Higher rights only for a while
 
@@ -110,6 +110,41 @@ the supervisor itself.
 Events carry a user number, never a name, key or code. They observe; ADR 0023 decides about blocking. They count toward the security
 score only after their false alarms are measured. User, session and sign-in are new kinds of node, so ADR 0089 needs an amendment first.
 
+### D9. Where identity data is kept (added 2026-12-28)
+
+**heqk decides, the store only keeps.** Whoever controls the store must not be able to let anybody in.
+
+| Where | Main copy | Second copy |
+|---|---|---|
+| A standalone device | Its own owner journal (D4). No cloud, no account | None, unless the owner exports one |
+| The cloud service | An external database on a private network, reached only through a connector | The database's own backups |
+| A customer with a HookProbe device | *Proposed:* that device, with the cloud keeping a copy | The cloud's database |
+
+What a breach of the database or the connector must not achieve, and what prevents it:
+
+| Attack | Defence |
+|---|---|
+| Add a user, raise a role | **Every change is signed by the admin's passkey:** the challenge is the SHA-256 of the change, so one touch approves exactly that change. The signature is stored with it and checked at every load. The first admin of a tenant is signed by the owner key |
+| Bring a removed user back with an old copy | Each tenant has a change number inside the signed data, and each change names the one before it. heqk refuses a number lower than the highest it has seen |
+| Move a record to another customer | The tenant number is inside the signed data, and each tenant's records are encrypted under a key of its own |
+| Read names and addresses | They are encrypted before they leave heqk. Only record numbers, tenant numbers, sizes and times are visible |
+| Sign in with stolen data | Only the public half of a passkey is stored, and no password |
+| Delete or withhold records | **Not prevented.** Nobody gets in who should not; people may be kept out until the backup is back. It raises an alert |
+
+- **Deleting a customer** destroys their key, which makes every copy unreadable, backups included.
+- **The database is down:** heqk goes on with the verified copy in its memory. Nobody can be added or removed until it is back. After a
+  restart without the database only the owner key signs in.
+- **Records of who did what** are appended, never changed, and go to a second machine as well, so that an intruder on one cannot erase them.
+- **The connector** exists because heqk cannot open a secure outgoing connection yet. It passes records along and holds no key that signs
+  or decrypts them. It can go when heqk has a TLS client.
+
+**Open before real users:**
+
+- Where the encryption key comes from when a cloud machine starts. It has no security chip. Proposed: a device of the operator's hands it
+  over, with a second one in reserve; with both offline, a restarted server lets nobody in but the owner key.
+- After a restart heqk has forgotten the highest change number. The same device can keep it.
+- How long records of who did what are kept. Proposed: one year.
+
 ## Checked against Keycloak
 
 | Keycloak has | Here |
@@ -131,7 +166,7 @@ score only after their false alarms are measured. User, session and sign-in are 
 | 4. Roles, tenants, limited-time rights | A test for every role and action, in both directions, and across tenants |
 | 5. Move the users | Each person is invited and creates a passkey. Old passwords are not copied |
 
-**Before step 3 on a cloud machine:** a disk driver, and a secret of its own per machine. Today every build except the CM5's uses a fixed test
+**Before step 3 on a cloud machine:** the connector and the key of D9, and a secret of its own per machine. Today every build except the CM5's uses a fixed test
 key for HTTPS.
 
 ## Consequences
@@ -150,6 +185,7 @@ key for HTTPS.
 1. The direction is accepted.
 2. Step 1 may add a detection for many refused sign-ins. It reports and blocks nothing.
 3. Every admin gets a hardware security key (D2).
+4. The cloud service keeps its identity data in an external database (D9).
 
 ## Sources
 
