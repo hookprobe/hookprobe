@@ -104,6 +104,11 @@ lockfile. G4r: the shipped `prod` kernel must build bit-identically twice (ADR 0
    env allow-list, worktrees outside the repo, hooks off and a tamper snapshot. Every action in a
    privileged job is SHA-pinned (G0 W2b).
 
+**Added 2026-12-28 (operator): a draft waits for a person, everything else merges by itself.** `auto-merge.yml` turns
+GitHub's auto-merge on for every open pull request into main that is not a draft, workflow and ADR changes included. The
+merge happens only when `ci-ok` passes. Heal and the factory still open drafts, so marking one ready is the person's
+decision (the one exception stays ADR 0084 A1). To hold a pull request, make it a draft or turn its auto-merge off.
+
 ### D6 · L3 Watch / L4 Release / G6 Metal
 `nightly.yml` re-runs the whole ladder on `main` against today's advisory DB (new CVE, unchanged
 code), adds g2 unconditionally + g4r, and turns the validation-matrix refresh into a **PR** (never

@@ -1,0 +1,45 @@
+# =============================================================================
+# auto-merge.yml — a pull request that is not a draft merges by itself once ci-ok passes (operator, 2026-12-28).
+#
+# tools/ci/auto_merge.py turns GitHub's auto-merge on for every open pull request into main, except a draft, a fork,
+# canary/* and one whose auto-merge somebody turned off. A draft is the only thing a person has to review.
+#
+# It runs when a ci run of any pull request is requested (a new one, a new push), and every 15 minutes for a draft that
+# was marked ready, which starts no ci run. Both triggers use THIS file and THIS script from main: a pull request cannot
+# change what is run with the token. It looks at all open pull requests each time, so a missed run costs nothing.
+#
+# The token: AUTOFIX_TOKEN. With the workflow's own token GitHub would do the merge without starting main's checks.
+# =============================================================================
+name: auto-merge
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [requested]
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: auto-merge
+  cancel-in-progress: false
+
+jobs:
+  enable:
+    name: "auto-merge for every pull request that is not a draft"
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ secrets.AUTOFIX_TOKEN }}
+        run: |
+          [ -n "$GH_TOKEN" ] || { echo "::error::AUTOFIX_TOKEN is not set: nothing was changed"; exit 1; }
+          python3 -I tools/ci/auto_merge.py --repo "$GITHUB_REPOSITORY"
