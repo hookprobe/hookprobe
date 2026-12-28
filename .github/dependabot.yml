@@ -20,6 +20,7 @@ updates:
     directories:
       - "/os/kernel"
       - "/os/kernel/tlsprov"
+      - "/os/kernel/passkey"
       - "/os/kernel/el0-tlshost"
       - "/os/kernel/el0-wasmhost"
       - "/os/kernel/el0-lansvc"

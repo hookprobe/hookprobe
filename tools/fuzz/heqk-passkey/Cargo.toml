@@ -1,0 +1,22 @@
+[package]
+name = "heqk-passkey-fuzz"
+version = "0.0.26"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+heqk-passkey = { path = "../../../os/kernel/passkey" }
+
+[workspace]
+
+[[bin]]
+name = "passkey"
+path = "fuzz_targets/passkey.rs"
+test = false
+doc = false
+bench = false

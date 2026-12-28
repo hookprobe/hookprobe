@@ -159,6 +159,8 @@ gate_g1() {
   step "host tests: htp-noise suite 2 (msg1 with device signature suites, P-256)" bash -c "cd os/kernel/htp-noise && CARGO_TARGET_DIR=$(tdir htp-noise) cargo +stable test --release --features test-seeds,suite2 --target $HOST_TRIPLE suites"
   step "host tests: heqk-worker (SMP worker rings + jobs)" bash -c "cd os/kernel/worker && CARGO_TARGET_DIR=$(tdir worker) cargo +stable test --release --target $HOST_TRIPLE"
   step "host tests: heqk-tlsprov"      bash -c "cd os/kernel/tlsprov && CARGO_TARGET_DIR=$(tdir tlsprov) cargo +stable test --release --target $HOST_TRIPLE"
+  # ADR 0092 step 3: the passkey check; its lints (no indexing, no unwrap, no unchecked arithmetic) are in the crate.
+  step "host tests: passkey check (W3C examples + attacks)" bash -c "cd os/kernel/passkey && CARGO_TARGET_DIR=$(tdir passkey) cargo +stable clippy --release --locked --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir passkey) cargo +stable test --release --locked --target $HOST_TRIPLE"
   step "host tests: responder-sim"     bash -c "cd onboarding/enrollment/responder-sim && CARGO_TARGET_DIR=$(tdir responder-sim) cargo +stable test --release"
   step "host tests: superpop (G19)"    bash -c "cd onboarding/enrollment/superpop && CARGO_TARGET_DIR=$(tdir superpop) cargo +stable test --release"
   step "host tests: evidence-export"   bash -c "cd onboarding/enrollment/evidence-export && CARGO_TARGET_DIR=$(tdir evidence-export) cargo +stable test --release"
