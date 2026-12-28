@@ -85,6 +85,10 @@ table, binary search; duplicates removed; lines refused for syntax are counted, 
 section is walked (compression-aware, ≤ 32 RRs, bounded), and if any CNAME target is blocked (and the original name is
 not allowed by D4) the reply is rewritten to NXDOMAIN + EDE 15 before it reaches the client. No second upstream query
 (V1 doubled upstream load and added up to 10 s latency).
+*Amended 2026-12-28 (operator):* the alias gets the decision a direct query from that device gets (its level, the
+owner's allow and block, a pause). An allowed original name, by the owner or by the signed list, still loses an answer
+that leads into malware or phishing; ordinary categories pass. Names on the system floor are not checked further. To
+repair a wrong malware entry behind an alias, allow the alias itself.
 
 **D7 — Visibility (what the operator sees; fixes V1's broken stats).** Counters per verdict (allowed, blocked-list,
 blocked-cname, ddr, canary, relay-seen/blocked, dot-refused, doh-name, tcp53-refused, system-floor hits, unparsable).
