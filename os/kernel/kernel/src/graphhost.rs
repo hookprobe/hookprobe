@@ -705,6 +705,99 @@ pub fn explain(dev: u8, addr: u64, mut f: impl FnMut(gs::WalkRec)) -> Option<(u3
     Some((total, others, false))
 }
 
+/// `GET /api/graph/fullcost` (owner session; only in an image with both `graphsrv` and `graphtab`, never shipped):
+/// K-NIR's row 2, what `CMD_EXPLAIN` costs on a FULL table. **It empties the live graph, labels included, before and
+/// after.** It runs in the request, so it holds the AP loop while it fills the table.
+///
+/// 64 devices reach 900 addresses each of a pool of 8,000 (57,600 connections for 40,960 places: the table fills and
+/// drops its oldest). Then all 64 reach one address on 4 ports, and device 0 asks 1,000 names that this address was
+/// reached under: the largest answer this shape gives, 2,004 records in 4 pages. Every explain reads the edge table
+/// three times, whatever it finds. `worst_us` is one call to the server (one page); `query_us` a whole answer.
+///
+/// Then K-NIR's row 4, the sweep past the 7-day window, on the same full table: one with nothing old enough, one that
+/// removes a part, one that removes the rest. **The time is moved, not waited for** (`"time":"moved"`): `CMD_SWEEP` knows
+/// only the time it is handed, so this runs the code a real week would. The feed's own clock is not touched.
+/// On QEMU the times are a path check, not a measurement.
+#[cfg(feature = "graphtab")]
+pub fn render_fullcost(w: &mut crate::mcstate::JsonBuf) {
+    use core::fmt::Write;
+    const DEVS: u32 = 64;
+    const PER: u32 = 900;
+    const HOT: u64 = 0x5eed_0001_0000_0000;
+    let us = |t: u64| t.saturating_mul(1_000_000) / crate::clock::freq().max(1);
+    const PER_CALL: usize = 128; // 3 KiB on the request's stack, not the 12 KiB a call could take
+    let (mut b, mut n, mut sent_ok) = ([0u8; PER_CALL * gs::EV_SIZE], 0usize, forget() == Some(gs::ST_OK));
+    let t0 = crate::clock::ticks();
+    {
+        let mut put = |k: u8, dev: u8, port: u16, ts: u32, a: u64, x: u64, flush: bool| {
+            if !flush {
+                match gs::encode_event(k, dev, port, ts, a, x) {
+                    Some(e) => { b[n * gs::EV_SIZE..(n + 1) * gs::EV_SIZE].copy_from_slice(&e); n += 1; }
+                    None => sent_ok = false,
+                }
+            }
+            if n == PER_CALL || (flush && n > 0) {
+                sent_ok &= events(&b[..n * gs::EV_SIZE]) == Some(gs::ST_OK);
+                n = 0;
+            }
+        };
+        for i in 0..PER {
+            for d in 0..DEVS {
+                put(gs::EV_TCP, d as u8, 443, 1_000 + i, 0x5eed_0000_0000_0000 | ((d * 131 + i * 7_919) % 8_000) as u64, 0, false);
+            }
+        }
+        for d in 0..DEVS {
+            for p in 0..4 {
+                put(gs::EV_TCP, d as u8, 8_000 + p, 5_000, HOT, 0, false);
+            }
+        }
+        for i in 0..1_000u64 {
+            let name = 0xa5a5_0000_0000_0000 | i;
+            put(gs::EV_ASKED, 0, 0, 5_000, name, 0, false);
+            put(gs::EV_NAME_SAID, 0, 0, 5_000, name, HOT, false);
+        }
+        put(0, 0, 0, 0, 0, 0, true);
+    }
+    let fill = crate::clock::ticks().saturating_sub(t0);
+    let s = stats();
+    // The host keeps one worst figure for all commands: set aside, so that this one is explain's alone.
+    let kept = core::mem::take(&mut counts().worst_ticks);
+    let one = |dev: u8, addr: u64| {
+        let (mut ans, mut recs, mut worst, mut query) = (None, 0u32, 0u64, 0u64);
+        for _ in 0..8 {
+            recs = 0;
+            counts().worst_ticks = 0;
+            let t = crate::clock::ticks();
+            ans = explain(dev, addr, |_| recs += 1);
+            query = query.max(crate::clock::ticks().saturating_sub(t));
+            worst = worst.max(counts().worst_ticks);
+        }
+        (ans, recs, worst, query)
+    };
+    let rows = [("largest", one(0, HOT)), ("other_device", one(9, HOT)), ("not_held", one(9, HOT + 1))];
+    const WINDOW_S: u32 = 7 * 86_400;
+    let sweeps = [("nothing_old", 5_000), ("part", 1_600 + WINDOW_S), ("rest", 5_000 + WINDOW_S + 1)].map(|(name, at)| {
+        let t = crate::clock::ticks();
+        let ok = sweep(at) == Some(gs::ST_OK);
+        let took = crate::clock::ticks().saturating_sub(t);
+        (name, ok, took, stats())
+    });
+    counts().worst_ticks = kept;
+    let _ = write!(w, "{{\"places\":40960,\"filled\":{},\"edges\":{},\"addrs\":{},\"names\":{},\"fill_us\":{},\"budget_us\":{}",
+        sent_ok, s.map_or(0, |s| s.edges), s.map_or(0, |s| s.addrs), s.map_or(0, |s| s.names), us(fill), BUDGET_US);
+    for (name, (ans, recs, worst, query)) in rows {
+        let (total, others, whole) = ans.unwrap_or((0, 0, false));
+        let _ = write!(w, ",\"{}\":{{\"answered\":{},\"total\":{},\"served\":{},\"others\":{},\"complete\":{},\"runs\":8,\"worst_us\":{},\"query_us\":{}}}",
+            name, ans.is_some(), total, recs, others, whole, us(worst), us(query));
+    }
+    let _ = write!(w, ",\"sweep\":{{\"time\":\"moved\"");
+    for (name, ok, took, st) in sweeps {
+        let _ = write!(w, ",\"{}\":{{\"ok\":{},\"us\":{},\"edges_left\":{}}}", name, ok, us(took), st.map_or(-1, |s| s.edges as i64));
+    }
+    let _ = write!(w, "}}");
+    let _ = write!(w, ",\"emptied\":{}}}", forget() == Some(gs::ST_OK) && stats().is_some_and(|s| s.edges == 0));
+}
+
 /// `GET /api/graph/explain?det=<sequence>` (bench `graphsrv`, owner session): the incident view's join. For one
 /// detection: what the graph holds about its device (`slot`, the feed's slot, None when the feed has none for the
 /// detection's source) and its destination (`dst`, as `Det::dst`; 0 = the detection has none).

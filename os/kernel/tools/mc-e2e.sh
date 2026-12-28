@@ -444,6 +444,14 @@ case ",$FEATX," in *,graphsrv,*)
     [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 "$B/api/graph/explain?det=$DSEQ")" = 401 ] && ok "/api/graph/explain needs the owner session" || bad "/api/graph/explain reachable without a session" ;;
   *) echo "$CAP" | jget "'graph_labels' not in d" | grep -q True && ok "/api/capabilities: no graph_labels in a build without the label route" || bad "capabilities graph_labels without graphsrv: $CAP" ;;
 esac
+case ",$FEATX," in *,graphsrv,*) case ",$FEATX," in *,graphtab,*)
+    # K-NIR row 2: explain on a full table. It empties the live graph, so it runs after every other graph row.
+    FC=$(curl -s -m 120 $C "$B/api/graph/fullcost")
+    echo "$FC" | jget "d['filled'] is True and d['edges']>40900 and d['largest']['total']==2004 and d['largest']['served']==2004 and d['largest']['others']==63 and d['largest']['complete'] is True and d['other_device']['total']==1004 and d['other_device']['others']==63 and d['not_held']['answered'] is True and d['not_held']['total']==0 and d['emptied'] is True" | grep -q True && ok "GET /api/graph/fullcost: explain on a full table ($(echo "$FC" | jget "d['edges']") of 40960 places), the largest answer whole in 2004 records, the table emptied after (times are a path check on QEMU)" || bad "/api/graph/fullcost: $(echo "$FC" | cut -c1-600)"
+    echo "$FC" | jget "(lambda s: s['time']=='moved' and s['nothing_old']['ok'] is True and s['nothing_old']['edges_left']==d['edges'] and s['part']['ok'] is True and 0<s['part']['edges_left']<d['edges'] and s['rest']['ok'] is True and s['rest']['edges_left']==0)(d['sweep'])" | grep -q True && ok "/api/graph/fullcost: the sweep on a full table keeps what is inside the 7-day window and removes what is past it (time moved, not waited for)" || bad "graph sweep on a full table: $FC"
+    [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 "$B/api/graph/fullcost")" = 401 ] && ok "/api/graph/fullcost needs the owner session" || bad "/api/graph/fullcost reachable without a session" ;;
+  esac ;;
+esac
 # G28 logout: a second session ends only itself; the cookie is expired and refused afterwards.
 JAR3=$(mktemp); curl -s -o /dev/null -m 10 -d "token=$TOKEN" "$B/api/login" -c "$JAR3"
 LO=$(curl -s -m 10 -b "$JAR3" -c "$JAR3" -X POST -D - "$B/api/logout")
