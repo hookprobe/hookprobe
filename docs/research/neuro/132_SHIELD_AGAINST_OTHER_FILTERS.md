@@ -53,7 +53,7 @@ StevenBlack's list is one of dnsXai's sources and Pi-hole's standard list. It co
   list of this kind. Shield is stricter here than the list's makers meant.
 - **Room:** Shield holds 262,144 names and drops the end of a longer list. Both lists together have 295,408 lines with names; after leaving out names covered by a listed parent, 251,167 remain. For malware and phishing lists there is then little room.
 
-**Only the parts with free terms** (intel-data read the terms of each part, see §6), cut out of the same file:
+**Only the parts with free terms** (intel-data read the terms of each part, see §6), cut out of the same file. Counted with FadeMind and Badd-Boyz in, which turned out not to be free (§7):
 
 | Set | Names in Shield | Smart TVs | Office | Smart-home devices |
 |---|---|---|---|---|
@@ -95,7 +95,7 @@ It makes `BLOCK.TXT` and `ALLOW.TXT` out of local files, by category. It downloa
 ## 6. Open
 
 - **Which lists.** intel-data read the terms on 2026-12-28. This is what the texts say, not legal advice.
-  - **Free enough to ship:** AdGuard's list of disguised trackers (MIT; its names below other sites' own domains could not be tested here), and the free parts above: StevenBlack's own, FadeMind, hostsVN, Badd-Boyz, minecraft; adaway.org and tiuxo with credit (adaway.org: the authors named in
+  - **Free enough to ship:** AdGuard's list of disguised trackers (MIT; its names below other sites' own domains could not be tested here), and the free parts above: StevenBlack's own, hostsVN, minecraft; adaway.org and tiuxo with credit (adaway.org: the authors named in
     its header, the licence's link, and a note that the file was changed).
     CERT Polska's phishing list allows any use; whether it may be passed on needs a question to them.
   - **StevenBlack's file as a whole: no.** 18,286 of its 86,048 lines are for non-commercial use only, 46,221 more are under CC BY-SA. An earlier version of this text called it MIT; that covers the project, not the lines.
@@ -117,7 +117,7 @@ Two lists were built from files fetched that day. Neither is signed or on a devi
 | Build | Names | Televisions | Office | Smart home | May it ship? |
 |---|---|---|---|---|---|
 | AdGuard DNS filter alone, for comparison | | 18.3% | 37.1% | 0.0% | GPL-3.0 |
-| **Free:** AdAway, tiuxo, StevenBlack's own, FadeMind, Badd-Boyz, hostsVN, AdGuard's original trackers | 11,103 | 14.6% | 36.1% | 0.7% | yes, with credits (our reading of the terms, not legal advice) |
+| **Free, first build**, counted with FadeMind and Badd-Boyz in: AdAway, tiuxo, StevenBlack's own, hostsVN, AdGuard's original trackers and those two | 11,103 | 14.6% | 36.1% | 0.7% | no, see the correction below |
 | **Full:** the free list, StevenBlack unified, EasyList, EasyPrivacy, AdGuard | 262,144 | 20.1% | 45.0% | 0.7% | no: non-commercial and GPL parts |
 
 The shares are of lookups in the recordings of section 3. The full build fills Shield's table; 653 tracker names did not fit. Peter Lowe's list was not fetched.
@@ -144,6 +144,12 @@ Two earlier rounds do not count: one ran on a filtered line, in the other the br
 
 **Shield's own exceptions.** `tools/shield-lists/exceptions.txt` holds names a list must not block, each with the date and the test behind it. The first two are `tags.tiqcdn.com` and `cdn.cookielaw.org`. They cost 0.1 points of the office share (36.1% to 36.0%) and nothing elsewhere. This is where Shield can be better than a plain list: what broke once stays repaired. The lists in the table above were built before the exceptions; sums of the final builds: free `BLOCK.TXT` `46e47017aba9046271de1dfe61f2ba901b8c1f1b42dec72876b1ab7d0b52d9b8`, full `83daeb823ea26ac90b667cfd5bf0b5b36e1c007fff49411fb7fbdc442f89ccbd`.
 
+**Correction, later the same day: FadeMind and Badd-Boyz are out.** GitHub and StevenBlack's records call both MIT. FadeMind's README marks `add.2o7Net`, `add.Dead`, `add.Risk` and `add.Spam` as mirrors of GPL-3.0-or-later lists (found here). Badd-Boyz' README allows copying "for non-commercial uses", against its own licence file (found by intel-data); it stays out until the maker answers. The other sources hold after a second reading by intel-data.
+
+**The free list as it stands:** AdAway, tiuxo, StevenBlack's own, hostsVN and AdGuard's original trackers, 8,306 names, sha256 `9d7a78d578c48a1e9576957dab9a1fd9270e2508c32ff6b3c976721eaf055353`. It blocks **14.6% of television, 35.9% of office (2,600 different names) and 0.7% of smart-home lookups.** The office figure is one count agreed with intel-data beforehand. The site test ran with the older, larger list; the new one blocks nothing that one did not, and 95 instead of 96 of the 515 names the sites asked for.
+
+**Ready for a bench box:** `tools/shield-lists/check_box.py ADDRESS on|paused|off` asks a device's DNS whether an ad name, an exception, an ordinary site and a made-up malware name get the answer its state promises. It tells Shield's own refusal (Extended DNS Error 15) from any other "no such name". It has not run against a device yet.
+
 **Disclosure:** the shares were counted once before and once after the exceptions, on the names section 3 uses, the sealed office set among them. The second count was reported to intel-data only afterwards.
 
-**Credits a shipped free list needs:** AdAway (Kicelo, Dominik Schuermann and contributors, CC BY 3.0), tiuxo (CC BY 4.0), each with its licence link and "changed: merged, shortened"; the MIT notices of StevenBlack, FadeMind, Badd-Boyz-Hosts, hostsVN and AdGuard's cname-trackers.
+**Credits a shipped free list needs:** AdAway (Kicelo, Dominik Schuermann and contributors, CC BY 3.0), tiuxo (CC BY 4.0), each with its licence link and "changed: merged, shortened"; the MIT notices of StevenBlack, hostsVN and AdGuard's cname-trackers.
