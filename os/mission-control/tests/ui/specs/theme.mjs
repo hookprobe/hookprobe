@@ -22,6 +22,29 @@ export default async function (t) {
   ok(light.theme === 'light' && light.scheme === 'light' && light.page !== first.page, `Light draws the light theme (${first.page} to ${light.page})`);
   ok(light.bar === light.canvas && light.bar !== first.bar, `the browser's own bars follow (${first.bar} to ${light.bar})`);
 
+  // Emerald and Sunlit Clay are too pale for white (2.2:1 and 1.8:1), so a shape in one of them needs an edge of 3:1,
+  // and words never wear them. Drawn here in every state, since sample data shows only a few.
+  const pale = await page.evaluate(() => {
+    const rgb = (s) => (s.match(/rgba?\([^)]*\)/)?.[0].match(/[\d.]+/g) ?? [0, 0, 0, 0]).map(Number);
+    const lum = (c) => c.slice(0, 3).map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const ratio = (c, b) => { const [x, y] = [lum(c), lum(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    const white = [255, 255, 255], bad = [];
+    const box = document.createElement('div'); box.style.background = '#fff'; document.body.append(box);
+    for (const html of ['<i class="dev-dot">', '<i class="det-eng-dot">', '<i class="shell-rail-dot">', '<i class="shell-rail-dot is-degraded">', '<b class="tb-count">3</b>',
+      '<i class="qs-band-dot qs-band-dot--GREEN">', '<i class="qs-band-dot qs-band-dot--AMBER">', '<p class="qs-band qs-band--GREEN">x</p>', '<p class="qs-band qs-band--AMBER">x</p>',
+      '<i class="story-dot story-dot--detection">', '<i class="story-dot story-dot--response">', '<i class="setup-orb setup-orb--done">', '<div class="setup-meter"><span class="is-on">',
+      '<p class="organism-pill"><i class="organism-pill-dot">', '<p class="organism-pill organism-pill--needs-attention"><i class="organism-pill-dot">', '<p class="hp-banner hp-banner--sample">x</p>', '<b class="l0-chip is-on">x</b>']) {
+      box.innerHTML = html;
+      let e = box; while (e.firstElementChild) e = e.firstElementChild;
+      const s = getComputedStyle(e), fill = rgb(s.backgroundColor), side = s.borderLeftWidth !== '0px' ? rgb(s.borderLeftColor) : null, ring = /inset/.test(s.boxShadow) ? rgb(s.boxShadow) : null;
+      const best = Math.max(fill[3] === 0 ? 1 : ratio(fill, white), side ? ratio(side, white) : 1, ring ? ratio(ring, white) : 1);
+      if (best < 3) bad.push(`${html} ${best.toFixed(2)}`);
+      if (e.textContent && ratio(rgb(s.color), fill[3] === 0 || fill[3] < 1 ? white : fill) < 4.5) bad.push(`${html} words`);
+    }
+    box.remove(); return bad;
+  });
+  ok(pale.length === 0, `on white, every status shape has an edge that can be seen and every word can be read (${pale.join('; ') || 'all'})`);
+
   // Drawn by the script in the page's head (the build moves it to inline-*.js): the app itself is kept from loading.
   const app = /\/_astro\/(?!inline-)[^/]*\.js/;
   await page.route(app, (r) => r.abort());

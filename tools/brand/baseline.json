@@ -1,14 +1,9 @@
 {
   "$comment": "Brand debt left in Mission Control, per rule and file. Lower with tools/brand/lint.py --update-baseline; never raise. A rule stays here at zero.",
   "debt": {
-    "D1": {
-      "os/mission-control/src/styles/layer0.css": 2,
-      "os/mission-control/src/styles/shell.css": 3
-    },
+    "D1": {},
     "E1": {},
-    "S1": {
-      "os/mission-control/src/styles/layer0.css": 2
-    },
+    "S1": {},
     "S2": {},
     "S3": {},
     "S4": {},

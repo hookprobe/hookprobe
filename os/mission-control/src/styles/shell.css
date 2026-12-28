@@ -22,7 +22,7 @@
 .tb-icon { position: relative; display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; background: none; border: 0; color: var(--hp-text-secondary); cursor: pointer; border-radius: var(--hp-radius); }
 .tb-icon:hover { color: var(--hp-text-primary); background: var(--hp-color-state-hover); }
 .tb-menu { display: none; }
-.tb-count { position: absolute; top: 6px; right: 6px; min-width: 16px; padding: 0 4px; border-radius: var(--hp-radius-full); background: var(--hp-amber); color: var(--hp-color-status-on-attention); font: 700 11px/16px var(--hp-font-mono); text-align: center; }
+.tb-count { position: absolute; top: 6px; right: 6px; min-width: 16px; padding: 0 4px; border-radius: var(--hp-radius-full); background: var(--hp-amber); box-shadow: inset 0 0 0 1px var(--hp-color-status-attention-border); color: var(--hp-color-status-on-attention); font: 700 11px/16px var(--hp-font-mono); text-align: center; }
 .tb-scope select { font: inherit; font-size: 13px; min-height: 36px; padding: var(--hp-space-4) var(--hp-space-12); background: var(--hp-surface); color: var(--hp-text-primary); border: 1px solid var(--hp-border); border-radius: var(--hp-radius); }
 .tb-mode { white-space: nowrap; }
 .tb-mode--degraded { color: var(--hp-color-status-attention-fg); border-color: var(--hp-color-status-attention-border); }
@@ -113,7 +113,7 @@
 
 /* ── Banners ────────────────────────────────────────────────────────────── */
 .hp-banner { margin: 12px 20px 0; padding: var(--hp-space-8) var(--hp-space-16); border-radius: var(--hp-radius); font-size: 13px; line-height: 1.4; }
-.hp-banner--sample { background: rgba(255, 170, 0, 0.10); border: 1px solid rgba(255, 170, 0, 0.5); color: #ffd27a; }
+.hp-banner--sample { background: var(--hp-color-status-attention-subtle); border: 1px solid var(--hp-color-status-attention-border); color: var(--hp-color-status-attention-fg); }
 .hp-banner strong { margin-right: var(--hp-space-8); }
 
 /* ── Buttons shared by Drawer / PlanDiff ────────────────────────────────── */

@@ -102,7 +102,7 @@
 .l0-chips { display: flex; gap: 8px; flex-wrap: wrap; }
 .l0-chip { font: inherit; font-size: 13px; min-height: 36px; padding: 0 var(--hp-space-16); border-radius: var(--hp-radius-full); border: 1px solid var(--hp-border); background: none; color: var(--hp-text-secondary); cursor: pointer; }
 .l0-chip:hover { color: var(--hp-text-primary); }
-.l0-chip.is-on { background: rgba(0,180,255,.14); border-color: var(--hp-cyan); color: #fff; }
+.l0-chip.is-on { background: var(--hp-color-state-selected); border-color: var(--hp-cyan); color: var(--hp-color-text-strong); }
 
 /* Timeline */
 .tl { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: var(--hp-space-24); align-items: start; }
