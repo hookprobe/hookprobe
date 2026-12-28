@@ -1,6 +1,6 @@
-# HEQK Native Management Shell (`hsh`): architecture, command reference and implementation guide
+# The heqk native management shell (`hsh`): architecture, command reference and implementation guide
 
-**Component:** `hsh`, the HEQK native management shell.
+**Component:** `hsh`, the heqk native management shell.
 **Target:** Raspberry Pi CM5, AArch64, Rust `no_std`.
 **Runs at:** EL0. **Management authority:** `cfgd` (EL1).
 **Status:** Implementation specification (operator, 2026-11-10). It is MVP step 4 of ADR 0059's confirmed
@@ -20,7 +20,7 @@ code), [DESIGN] (a recommendation) or [DECISION] (needs the operator).
 |---|---|---|---|
 | R1 | `hsh` is a "low-priority EL0 component" | [VERIFIED] heqk EL0 components are **bounded excursions**, not processes. `el0-tlshost` "runs ONE command from the shared IO region (`hal::tlsabi`) and exits back to the kernel with `SYS_EXIT_USER`"; state lives in statics between excursions. There is no scheduler and no process priority. | [DESIGN] `hsh` is a new `os/kernel/el0-hsh/` excursion server with an `hal::hshabi` IO region. **Two-phase per command:** (1) the kernel passes one input line in; `hsh` returns either output text or one bounded `MgmtRequest`; (2) the kernel dispatches the request through `mgmtabi` (EL1) and re-enters `hsh` with the `MgmtReply`; `hsh` formats it. The excursion budget bounds execution time. A fault kills only the shell session (ADR 0050 D5). |
 | R2 | Interfaces `wan0`, `lan0`, `mgmt0`, `wlan0` | [VERIFIED] The kernel model is `hal::policy::If` = `Lan`, `Eth1`, `Wan`, `Mgmt` (`IF_N = 4`). Physically, `end0` is the RP1 GEM WAN and `eth1` is the RTL8111H LAN. | [DESIGN] Use the existing names (`wan`, `lan`, `eth1`, `mgmt`) and add **no aliases**: "do not introduce a parallel interface model" (§4.2). The Wi-Fi AP is reported under whatever `If` the kernel binds it to. |
-| R3 | Read-only commands "use existing inspection APIs" | [VERIFIED] Mission Control's read state comes from kernel producers behind `GET /api/*`. Examples: `/api/qsecbit`, `/api/capabilities`, `/api/dns`, `/api/devices`, `/api/detections`, `/api/incidents`, `/api/tls`, `/api/anchor`, `/api/upload`, and the network state behind `/api/network`. QSECBIT exists (`snapshot.rs`, `packet.rs`). | [DESIGN] `mgmtabi` `GET_*` messages are served by **those same producers**, returned as bounded fixed-layout structs (not JSON). This gives one data model, and Mission Control and `hsh` see identical numbers. Over time the HTTP JSON is formatted from the same structs. |
+| R3 | Read-only commands "use existing inspection APIs" | [VERIFIED] Mission Control's read state comes from kernel producers behind `GET /api/*`. Examples: `/api/qsecbit`, `/api/capabilities`, `/api/dns`, `/api/devices`, `/api/detections`, `/api/incidents`, `/api/tls`, `/api/anchor`, `/api/upload`, and the network state behind `/api/network`. QSecBit exists (`snapshot.rs`, `packet.rs`). | [DESIGN] `mgmtabi` `GET_*` messages are served by **those same producers**, returned as bounded fixed-layout structs (not JSON). This gives one data model, and Mission Control and `hsh` see identical numbers. Over time the HTTP JSON is formatted from the same structs. |
 | R4 | `config stage /management/new-config.hqcfg` | [VERIFIED] EL0 has no filesystem. Bundles reach the device through the ADR 0056 upload flow (`/api/upload/begin`/`chunk`/`finish` into the DataVolume Staging region). | [DESIGN] `config stage <upload-id>` stages a bundle that has already been uploaded and verified, by its handle. On a development UART build only: `config stage paste` reads base64 lines into a bounded 16 KiB buffer. No path syntax. |
 | R5 | Stage 1–2 (foundation + read-only) before Stage 3 (ABI) | Stage 2 itself requires "bounded management messages", so the ABI cannot come after it. | [DESIGN] Merge: **4a** = `mgmtabi` read messages + `hsh` foundation + read-only commands. **4b** = configuration commands (only after cfgd, MVP step 3). **4c** = owner commands. `owner status`/`enroll`/`rotate` can map to the backend that already exists (`/api/anchor*`, ADR 0058 (p1e)). `delegate`/`revoke`/`recovery` stay "not supported" until their backends exist (§7 already says so). |
 | R6 | UART RX off in production (`console-in`) | Then a production device has **no `hsh` transport at all**. | **[DECISION]** Choose one: (a) `hsh` in production only as a Mission Control web console over the authenticated TLS session, with UART RX off; (b) (a) plus UART RX enabled in production at `view` role only, with elevation by `K_own` challenge; (c) UART only, development builds only. **Recommended: (b).** Anyone at the UART already has physical access, the view role exposes no secrets, and an on-site technician gets a console without a laptop on the LAN. Changing ADR 0059 D9 needs the operator's word. **Decision 2026-11-12 (operator): R6 = D** — owner-key-signed command envelopes (HQMGMT1); the carrier carries no authority. Built: the web carrier `POST /api/hsh` (feature `hsh`, in the AP product) runs view commands on the owner session; every privileged command, from any client, needs an envelope signed off-device by `K_own` and bound to the device, the boot epoch, a fresh sequence and (confirm / rollback) the bundle in force. Session elevation (`owner elevate`) is retired. No UART carrier is built. Options and test criteria: `docs/design/hsh-r6-transport-options.md`. |
@@ -34,14 +34,14 @@ code), [DESIGN] (a recommendation) or [DECISION] (needs the operator).
 
 # 1. Purpose
 
-`hsh` is the native command-line management environment for HEQK.
+`hsh` is the native command-line management environment for heqk.
 
 It gives operators a small, deterministic, security-conscious interface for inspecting, diagnosing and managing
 the device.
 
 It is not Bash, BusyBox, a Linux shell or a general-purpose scripting environment.
 
-Its purpose is to expose HEQK capabilities through a consistent management interface without giving interactive
+Its purpose is to expose heqk capabilities through a consistent management interface without giving interactive
 users direct access to kernel internals.
 
 ```text
@@ -131,7 +131,7 @@ device state. Interface names follow R2.
 | Command | Description |
 |---|---|
 | `help` | Available commands (only those this build and role support) |
-| `version` | HEQK version and build |
+| `version` | heqk version and build |
 | `info` | Hardware and platform information |
 | `uptime` | Uptime |
 | `memory show` | Memory statistics |

@@ -36,7 +36,7 @@ about the HookProbe board below is at P0 or P1.
 
 ## 2. Capability matrix: CM5 bench platform
 
-| Component | Existing hardware | Driver status | HEQK support | Full Stack support | Upgrade needed |
+| Component | Existing hardware | Driver status | heqk support | Full Stack support | Upgrade needed |
 |---|---|---|---|---|---|
 | CPU | BCM2712, 4× Cortex-A76 | Kernel on core 0; three worker cores (`smp`, shipping) | P3 | Same | None |
 | WAN Ethernet | RP1 GEM, 1 GbE | `gem.rs`, in the kernel (EL1) | P3 (about 96 to 104 Mbit/s routed) | Same | None |
@@ -59,7 +59,7 @@ about the HookProbe board below is at P0 or P1.
 Sources: `hardware/hookprobe-sbc/schematic/build.py`, `design/allocation_check.py`, `docs/hookprobe-sbc-bom.csv`,
 `VALIDATION.md`, ADR 0064. "Driver status" is the state of heqk code for that part.
 
-| Component | Existing hardware (as designed) | Driver status | HEQK support | Full Stack support | Upgrade needed |
+| Component | Existing hardware (as designed) | Driver status | heqk support | Full Stack support | Upgrade needed |
 |---|---|---|---|---|---|
 | SoC | RK3588, 8 cores | No port; GICv3, DWC PCIe, clocks, RK806 all unwritten (ADR 0064 D4) | P0 | P0 | Gates H1, H2 |
 | RAM | 2× LPDDR4X, 8 GB total | Closed DDR training blob, recorded as unverifiable (D5) | P0 | P0 | None |

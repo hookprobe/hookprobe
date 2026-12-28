@@ -43,7 +43,7 @@ Legend — **Evidence** = what to capture into `~/heqk-metal-logs/<date>-<id>.tx
 | C3 | Beacon (G4): a client curls the same URL every 60 s for 10 min | **one** beacon detection per 5 min (cooldown), not one per packet | Detect feed count |
 | C4 | Long download (keep-alive) | no beacon detection (SYN-only observation) | Detect feed |
 | C5 | Exfil (G3): upload > 50 MB in a minute from one client | one `exfiltration` detection (observe-only), upload not interrupted | Detect feed |
-| C6 | QSECBIT (G5): run C2, then idle | orb rises to AMBER/RED during the scan, decays smoothly (≈ half after 5 min), GREEN after ~30 min | screenshots over time |
+| C6 | QSecBit (G5): run C2, then idle | orb rises to AMBER/RED during the scan, decays smoothly (≈ half after 5 min), GREEN after ~30 min | screenshots over time |
 | C7 | DGA (G8): `nslookup xjw3kq9vzt2lmpr8.com`, `goog1e.com` | `dns_dga` detection (observe-only); the names still resolve | Detect feed |
 
 ## D. Mission Control

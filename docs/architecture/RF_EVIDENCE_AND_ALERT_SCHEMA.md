@@ -37,7 +37,7 @@ that peer and never `Observed` here.
 
 ## 3. Alert kinds
 
-| Kind | Opened by | State when opened | May it feed `decide()`? | May it change Qsecbit? |
+| Kind | Opened by | State when opened | May it feed `decide()`? | May it change QSecBit? |
 |---|---|---|---|---|
 | `OperationalAlert` | A listed condition on an observation or on sensor health | open | No | No |
 | `ProvisionalThreatAlert` | A detection, through an authorised alert rule | provisional | No (section 6) | Proposed: no, while provisional |
@@ -165,7 +165,7 @@ None of these has run: there is no code.
 ## 10. Open decisions
 
 1. Does the five-stage progression apply to RF only (assumed here), or to network detections too?
-2. Does a provisional RF alert change Qsecbit? Proposed: no.
+2. Does a provisional RF alert change QSecBit? Proposed: no.
 3. Default expiry of a provisional alert.
 4. Who signs RF rule sets: the release key only, or also the owner?
 5. Where the rule path runs. ADR 0089 lets only the kernel write `Observed`; evaluating RF rules in an EL0 service

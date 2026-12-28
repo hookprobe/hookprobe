@@ -116,7 +116,7 @@ and engineers reach it through (c).
 
 ## 5. Phases
 
-### F0 — Platform dossier from the live box (now; zero risk; read-only)
+### F0 — Platform dossier from the live box (now; read-only)
 Operator-run root captures (one script; output reviewed and scrubbed of MACs, serials,
 IPs and hostnames before commit) into `os/kernel/arch-x86_64/fixtures/n100/`:
 - `acpidump` (all tables: DSDT/SSDT, MADT, MCFG, **DMAR**, HPET, FADT, TPM2, FPDT), `dmidecode`,

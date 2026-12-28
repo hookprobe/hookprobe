@@ -21,7 +21,7 @@ In concrete terms:
   - The kernel validates status, lengths and each record before keeping anything.
   - A reply that breaks the protocol is refused, journaled as a complaint, and the server is reset.
 - **Stage 1 output is evidence only.**
-  - It is never an alert, a notification, a Qsecbit penalty, a `decide()` input or a Shield action.
+  - It is never an alert, a notification, a QSecBit penalty, a `decide()` input or a Shield action.
   - Rationale: docs/research/neuro/20; ADR 0023 contract C9; D1 measured 72 benign deviations per device per week.
 - **No path from Neuro to enforcement exists today.**
   - §7 specifies the only acceptable future path: a deterministic policy compiler, then a signed proposal, then

@@ -68,7 +68,7 @@ is receive-only on both models, and the hardware split adds no transmit or count
 | Time: clock, SNTP | Yes | Yes | ships | kernel |
 | Packet filter by owner policy and the allow-list floor | Yes (to confirm) | Yes | ships | `verdict.rs`, `packet.rs` |
 | Malformed-frame and flood protection of the device itself | Yes (to confirm) | Yes | ships | `verdict.rs` (ADR 0023 D2, D3) |
-| Intrusion detection rules, incidents, Qsecbit score | No | Yes | ships, **compiled into the kernel, not separable today** | kernel |
+| Intrusion detection rules, incidents, QSecBit score | No | Yes | ships, **compiled into the kernel, not separable today** | kernel |
 | Neuro data plane and local explanation | No | Yes | ships (`neuro`) | `neuro-dp`, `el0-neuro` |
 | Conductor: model engine and signed-model load path | **Disputed, to decide.** First proposal here: no. The Conductor session's view (2026-12-24, its view, not a decision): yes, gated by capability such as RAM, not by profile name, since nothing in it needs anything but heqk | Yes | bench | `os/conductor`, `planner` features |
 | Conductor: harness, ledger, HP-EXEC | To sort from `os/conductor/STATUS.md` with its owner | Yes | bench / tested libraries | `os/conductor` |
@@ -184,9 +184,9 @@ Symbols in each image whose names contain the crate name (`nm`), as a check of r
 What this shows, and what it does not:
 
 - The kernel boots and passes its self-tests with every optional feature absent, and B boots and serves with no
-  Neuro, graph or lens code linked. HEQK does not need those HookProbe services to boot (rules I1 and I2, in
+  Neuro, graph or lens code linked. heqk does not need those HookProbe services to boot (rules I1 and I2, in
   emulation, for these feature lists).
-- **Gap G2 is visible in B:** its log reports "rule plane armed: 11 rules verified" and a Qsecbit value. Detection
+- **Gap G2 is visible in B:** its log reports "rule plane armed: 11 rules verified" and a QSecBit value. Detection
   and the score are in the kernel whether or not any HookProbe plane is built.
 - **Gap G1 is visible in B:** it had to embed a Mission Control bundle to have a management interface.
 - In B and C the management TLS host reported `ready=false` for the whole run. The cause was not investigated;
@@ -201,7 +201,7 @@ To repeat with the repository's toolchain: `cd os/kernel && cargo build -p kerne
 ## 9. Open decisions
 
 1. Who `hookprobe-full` is addressed to (section 2). The addressing of `heqk-only` is settled.
-2. Where the line of G2 is: are the packet filter and self-protection part of HEQK (proposed) and detection a
+2. Where the line of G2 is: are the packet filter and self-protection part of heqk (proposed) and detection a
    HookProbe service?
 3. One image with planes switched by manifest, or two feature lists of one lineage (depends on G4).
 4. Who signs a deployment-profile manifest: the release key, or the owner's key as well.

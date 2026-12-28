@@ -79,7 +79,7 @@ This contract is **the strongest, most-finished piece of the whole OS** (JSON Sc
 
 ## 5. The gaps that block "install on any machine → it detects itself"
 
-1. **No real prober** — the pipeline is fixture-fed. *Until the device can scan itself, nothing self-detects.* (Highest leverage; `install.sh` is the ready-made spec.)
+1. **No real prober** — the pipeline is fixture-fed. *Until the device can scan itself, nothing self-detects.* (Unblocks the most; `install.sh` is the ready-made spec.)
 2. **No buildable/bootable image** — needs a build host with `podman` + `bootc-image-builder` (this dev box can't). Without it there's no artifact to install.
 3. **Unsigned, identity-less** — cosign + TPM/software-PUF sealing are stubs → no trust chain, no device identity.
 4. **Thin board coverage** — 3 of ~8 real targets; the proven fleet (Pi4/N100/Ampere-cloud) isn't all profiled.

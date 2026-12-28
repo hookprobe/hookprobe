@@ -246,7 +246,7 @@ M3.0 multi-region guard.** Rationale:
    above it can prove *"persists across reboot,"* which is the entire M3 acceptance claim.
 2. **heqk already has the precedent** — `arch-aarch64/src/virtio.rs` is a working
    virtio-mmio (net) driver; virtio-blk is the same discovery/queue discipline over a
-   different device id. Low risk, high leverage.
+   different device id. Low risk, large effect.
 3. **It unlocks the whole stack for CI** — with a persistent QEMU block device behind the
    trait, M3.2 (FS), M3.3 (sealed volume), and M3.4 (OTA + evidence store) are **all
    QEMU-green**, each with a `validate.sh` gate, before any silicon is touched.

@@ -100,7 +100,7 @@ example only the Wi-Fi password), rebuild the bundle from what is in force, chan
 | `wifi_keys` | The wifi section's non-secret keys: any of `ssid`, `security`, `channel`, `max_clients`, in section order, plus `psk_set`. `null` when absent or refused by the Wi-Fi parser. |
 
 Secrets are never returned: `pppoe_pass` and `psk` appear only as `pppoe_pass_set` / `psk_set`. Keys are emitted
-from an explicit whitelist, so a key the device does not list here is never echoed. When rebuilding a section that
+from an explicit allowlist, so a key the device does not list here is never echoed. When rebuilding a section that
 has a secret, the owner re-enters it (the UI cannot read it back). An untouched section can be checked before
 staging: build it (one `key=value` per line, LF-terminated) and compare its SHA-256 with `sections.<…>.digest`
 (where the secret line sat is not reported, so a mismatch on a secret-bearing section can be ordering only).

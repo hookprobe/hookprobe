@@ -67,7 +67,7 @@ Milestones on the slider are fixed 20 % bands: Bring-Up 0–20, Datapath 20–40
 
 **Observability / ops**
 - REL-06 thermal in the enclosure; REL-07 client scale (2 bench clients so far); per-unit provisioning tool.
-- Pre-soak review rows still open (`docs/design/heqk-presoak-review-2026-11-22.md`): OTA upload stalls the AP loop ~5 s; 32-bit NAT counters wrap; Qsecbit saturation; IOC expiry clock.
+- Pre-soak review rows still open (`docs/design/heqk-presoak-review-2026-11-22.md`): OTA upload stalls the AP loop ~5 s; 32-bit NAT counters wrap; QSecBit saturation; IOC expiry clock.
 
 **Polish / docs**
 - `os/kernel/PRODUCTION_READINESS.md` headline still dated 2026-11-10; `heqk-gate-status.md` says REL-05 done, the release gate says MISSING (different evidence path and "final" wording) — one of them should be reconciled by the operator.

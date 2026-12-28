@@ -74,7 +74,7 @@ The names below identify responsibilities within one system, not separate produc
 |---|---|
 | **Senzorium** | Observation and telemetry collection: capture, flow facts, supported host/device events, and external log ingestion. |
 | **NAPSE** | Network threat detection: rules and analysis over supported traffic and normalized events. |
-| **QSecBit / QSECBIT** | A composite security and resilience posture signal derived from available evidence and health inputs. |
+| **QSecBit** (`QSECBIT` in older text) | A composite security and resilience posture signal derived from available evidence and health inputs. |
 | **HYDRA** | Threat-intelligence and enrichment: feeds, indicators, and context. It is not the automation/SOAR engine. |
 | **AEGIS** | Deterministic local desired-state reconciliation, plus an optional assistive planner that can translate operator intent into a reviewable plan. |
 | **Supervisor** | Resolves module requirements and capabilities, manages lifecycle, and contains or restarts supervised components where supported. |

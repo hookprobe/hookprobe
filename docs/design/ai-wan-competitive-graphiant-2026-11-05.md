@@ -90,7 +90,7 @@ ML-KEM data plane); Wi-Fi throughput leadership; multi-site fleet maturity.
   self-hostable super-PoP.
 
 ## Sources
-Graphiant: [next-gen WAN without tunnels](https://www.graphiant.com/resources/next-gen-wan-without-tunnels) ·
+Graphiant: ["next-gen WAN without tunnels"](https://www.graphiant.com/resources/next-gen-wan-without-tunnels) ·
 [docs](https://docs.graphiant.com/docs/what-is-graphiant.md) ·
 [Gina AI](https://www.newswire.com/news/graphiant-introduces-gina-ai-an-intelligent-network-assistant-woven-22667055) ·
 [native SASE](https://www.graphiant.com/resources/graphiant-commoditizes-sase-by-embedding-it-directly-into-its-naas-fabric) ·
