@@ -9,6 +9,7 @@ import { setDeployMode, setSubstrate, setDeviceStats, type DeployMode } from './
 import { setDeviceCapabilities, setBuildGrants, buildGrantsOf } from './capabilities';
 import { setWifiDriver, parseWifiDriver, setWifiSelfHeal, parseWifiSelfHeal } from './wifiDriver';
 import { setDeviceCert, parseDeviceCert } from './deviceCert';
+import { setDeviceHealth, parseDeviceHealth } from './deviceHealth';
 
 const MODES: readonly DeployMode[] = ['standalone', 'cloud-linked', 'self-hosted'];
 let once: Promise<void> | null = null;
@@ -55,6 +56,7 @@ async function readHealth(): Promise<'ok' | 'absent' | 'error'> {
     setWifiDriver(parseWifiDriver(h.wifi_driver));
     setWifiSelfHeal(parseWifiSelfHeal(h as unknown as Record<string, unknown>));
     setDeviceCert(parseDeviceCert(h.tls));
+    setDeviceHealth(parseDeviceHealth(h));
     if (h.mode && (MODES as readonly string[]).includes(h.mode)) setDeployMode(h.mode as DeployMode);
     if (typeof h.hosts_active === 'number' && typeof h.detections_cap === 'number') {
       setDeviceStats({
