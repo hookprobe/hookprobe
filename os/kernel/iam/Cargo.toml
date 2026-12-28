@@ -1,0 +1,18 @@
+[package]
+name = "heqk-iam"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+description = "Signing in, staying signed in, and approving changes (ADR 0092 D1, D5, D6)"
+publish = false
+
+[workspace]
+
+[dependencies]
+heqk-passkey = { path = "../passkey" }
+heqk-idlog = { path = "../idlog" }
+sha2 = { version = "0.11", default-features = false }
+
+[dev-dependencies]
+p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
+ed25519-compact = { version = "2", default-features = false }
