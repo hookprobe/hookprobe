@@ -12,8 +12,12 @@
 - Each lookup whose name AdGuard's public list blocks is taken as one NXDOMAIN from upstream. List, its version and the matching are those of doc 129.
 - On these the rule runs unchanged, with doc 123's program: alerts by window. Beside it the hours with at least one alert, because the kernel prints at most one line per device and hour, and the highest number of
   different domains in any 10 minutes, hour and day.
+- **"Every blocked lookup is one NXDOMAIN" is an assumption**, and the direction of its error is not known: a blocked name keeps others from being asked, and some programs ask again. Repeats do not matter here, because only
+  different domains count; so this count is steadier than doc 129's.
+- The highest numbers come from a sliding window. The rule's own window starts at its first missing name, so 20 can be printed without an alert.
 - **Real missing names are not added.** With them the count could only be higher.
-- Device-days are hours with traffic, divided by 24; in the office, hours with a lookup.
+- Device-days are hours with traffic, divided by 24; in the office, hours with a lookup. Doc 123 used hours with a
+  lookup for the smart-home devices too; here they have hours with a sent frame. It changes nothing, because they cannot reach 20.
 
 ## 2. Data
 
@@ -24,7 +28,10 @@ smart-home devices cannot reach 20, and neither can Sony and Hisense. **Open are
 
 ## 3. Bars and prediction
 
-- Bars of doc 123 and 125: 0.01 alerts a device-day for smart-home devices, 0.14 for a TV and for a computer. One device above its bar is enough to say that such a filter breaks the rule for that kind of device.
+- Bars of doc 123 and 125: 0.01 alerts a device-day for smart-home devices, 0.14 for a TV and for a computer.
+- **Held against the bar:** hours with at least one alert, because that is what an owner sees; one burst can alert in three windows. Over all devices of a kind together: smart-home devices, TVs, office computers, and the two
+  office servers apart. Single machines are named beside it.
+- **The office is short:** an office day is at most 0.33 device-days and a machine's whole week less than 2, so one alert in the week puts a single machine above 0.14. That is why the kind decides, not the machine.
 - **It works in one direction only.** A pass on scripted TVs and scripted office users does not show that homes are safe.
 - **Prediction:** Fire TV and TCL pass the limits and break the bar (80% sure); some office computers do too (60% sure).
 
@@ -36,5 +43,6 @@ smart-home devices cannot reach 20, and neither can Sony and Hisense. **Open are
 
 ## 5. Tool
 
-`tools/neuro-research/lab/filter_missing.py`, SHA-256 `7ebb563ecaf333137167fb07ccfa562495f596571a056e125112a50c3963d503`; it uses `filter_answers.py` (doc 129) and `failed_names.py` (doc 123) unchanged. Self-test: 19 and 20
-domains, 26 in a day, many hosts of one domain, names that are not blocked, window borders. **Order:** this plan is committed; intel-data reads it and notes the use; one run; a recount.
+`tools/neuro-research/lab/filter_missing.py`, SHA-256 `e82c7e1fa37d8bd0fd8f612ba2bb218b9ed8876192b7e4656029cca0115b484b`; it uses `filter_answers.py` (doc 129) and `failed_names.py` (doc 123) unchanged. Self-test: 19 and 20
+domains, 26 in a day, many hosts of one domain, names that are not blocked, window borders, the sums by kind. **Order:** this plan is committed; intel-data reads it and notes the use (done, with changes before any count); doc 129's office
+score first; then one run; a recount.
