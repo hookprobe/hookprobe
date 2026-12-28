@@ -374,7 +374,8 @@ class SchemaFile(unittest.TestCase):
         # decision events (its table), in the same closed list.
         a2_names = ["artifact.built", "artifact.signed", "session.started", "session.changed", "session.ended"]
         # Amendment A3.1 added human.approved to the closed list.
-        pending_adr = ["human.approved"]
+        # ADR 0084 Amendment A3 (2026-12-28) added pr.updated: a repair pushed to an existing pull request.
+        pending_adr = ["human.approved", "pr.updated"]
         self.assertLessEqual(set(pending_adr), set(tr.EVENT_NAMES))
         execution = [n for n in tr.EVENT_NAMES if n not in tr.DECISION_EVENTS and n not in pending_adr]
         self.assertEqual(sorted(adr_names + a2_names), sorted(execution))

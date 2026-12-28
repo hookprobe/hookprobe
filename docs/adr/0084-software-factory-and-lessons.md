@@ -85,6 +85,8 @@ that must pass and an eval fixture. A type is added by PR. The first types, in o
    except `docs/adr/`, `docs/factory/`, `docs/research/`; gate g0; at most 60 lines in 3 files), fixture
    `tools/factory/eval/cleanup.py` (docs-fix's `links`, `paths`, `scope`, plus `fewer`), and the weekly finder
    `.github/workflows/factory-cleanup.yml` that files the issues a person then labels.
+5. `mc-ui-test` — one new Mission Control unit test file: Amendment A2.
+6. `mc-ui-feature` — one small Mission Control feature from a reviewed backlog: Amendment A4.
 
 A claim is the issue assignment plus a declared path set. Two open claims may not overlap in paths. This
 replaces the hand-kept table in `OWNERSHIP.md` §5 once type 2 runs.
@@ -467,3 +469,49 @@ them; it is why forks and Dependabot are left out.
 
 ### To stop it
 Make a pull request a draft to keep the factory off it. `FACTORY_AGENTS=off` stops every model; the merges of main go on.
+
+## Amendment A4 · The factory builds features from a reviewed backlog (proposed 2026-12-28)
+
+**Status: proposed.** Asked for by the operator on 2026-12-28: "build a workflow for the software factory to start
+building features as per the gap list build plan and adr". Built, not yet run. Nothing starts until the operator
+sets a variable (below).
+
+### Why
+Every type so far repairs something that is wrong. The gap registers, the build plan, the dashboard spec and the
+ADRs also name things that are missing, and nothing turned those documents into work.
+
+### What changes
+1. **The backlog, `docs/factory/backlog.json`.** Each item names its source (a heading or a table row), what to build,
+   the acceptance points, the files it may touch, the device API it reads, and the items that must come first. It is
+   `ready`, or on `hold` with an owner and a reason. **Merging an item as `ready` is the decision to build it.** The
+   file is a protected path: no run can add to it. Gate g0 checks it (`tools/factory/plan.py check`): the source
+   exists, the files are in the type's scope, and the shipping kernel serves the API and writes every key named, so
+   an item cannot ask the UI for data the device does not have.
+2. **The planner, `tools/factory/plan.py`, once a day in `factory-plan.yml`.** No model. It files one issue for the
+   first `ready` item whose dependencies are merged, and only when no feature is in flight. It first asks the
+   claim's own code whether a run would be refused now, and files nothing if so.
+3. **The type `mc-ui-feature`.** Scope, gates, toolchain and evaluation fixture of `mc-ui-fix`; 350 lines in 8 files,
+   50 turns, 140 tool calls. It never merges by itself: a person looks at the screen.
+
+### Who decides
+For the other types a person applies the label. Here the planner applies it, with `AUTOFIX_TOKEN`, because a label
+set by the workflow token starts nothing. That departs from the decision of 2026-12-15 to keep a person at the
+label (D6 in the gap plan), for this one type. A person still decides three times: the merge of the item, the
+variable `FACTORY_FEATURES`, and the merge of the draft.
+
+### What this does not do
+- **No kernel features.** D5 is unchanged: no type but `gate-heal` may write `os/kernel`. Items that need the kernel,
+  `os/conductor` or the neuro work are in the backlog on hold, with the owner named, so the list is honest.
+- **No gate proves a new feature right.** The specs and unit tests are protected, so a run cannot add one. The gates
+  show that the UI builds and that nothing old broke; the reviewer and the person compare the screen with the
+  acceptance points. A unit test can follow as an `mc-ui-test`.
+- **It does not retry.** A run that ends without a pull request holds the queue until a person looks at its issue. An
+  issue closed without a merge is never filed again.
+
+### To use it
+1. `gh label create factory:mc-ui-feature`.
+2. `AUTOFIX_TOKEN` must be able to write issues. Not checked here.
+3. Readiness refuses a type with no live run of its own. As for A2, the first run is made with
+   `gh variable set FACTORY_READINESS --body report`, set back to `enforce` once the weekly archive holds it.
+4. `gh workflow run factory-plan.yml` prints what it would file; `gh variable set FACTORY_FEATURES --body on` lets it
+   file. Deleting that variable stops new features; `FACTORY_AGENTS=off` stops everything.
