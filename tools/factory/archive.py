@@ -1464,7 +1464,7 @@ def declared_invalid(archive: str) -> dict:
 
 
 INSTALLED_LAYOUT = (
-    re.compile(r"^[0-9]{4}-(?:0[1-9]|1[0-2])/index-[0-9]{4}-[0-9]{2}-[0-9]{2}\.jsonl$"),
+    re.compile(r"^[0-9]{4}-(?:0[1-9]|1[0-2])/index-[0-9]{4}-[0-9]{2}-[0-9]{2}(?:-[2-9])?\.jsonl$"),
 ) + LAYOUT[1:]
 
 
@@ -1537,14 +1537,17 @@ def verify(archive: str, traces_dir: str = None) -> tuple:
     return probs, n
 
 
-def index_name(date: str) -> str:
-    """Where a week's index.jsonl is installed: a file of the month directory, which checkpoint.py covers."""
-    return f"{date[:7]}/index-{date}.jsonl"
+def index_name(date: str, dest: str) -> str:
+    """Where a collection's index.jsonl is installed: a file of the month directory, which checkpoint.py covers. A
+    second collection with the same last day (one by hand, then the weekly one) gets `-2`, up to `-9`: no file is ever
+    overwritten, and when none is free the first name is returned, which install then refuses."""
+    names = [f"{date[:7]}/index-{date}{n}.jsonl" for n in ["", *(f"-{i}" for i in range(2, 10))]]
+    return next((n for n in names if not os.path.lexists(os.path.join(dest, *n.split("/")))), names[0])
 
 
 def install(src: str, dest: str, date: str, checkpoints_dir: str = None) -> tuple:
     """(exit code, message). Check src, then copy every file into dest (the archive) as a NEW file: an existing
-    file is never overwritten, and index.jsonl becomes <YYYY-MM>/index-<date>.jsonl. Nothing is written into a
+    file is never overwritten, and index.jsonl becomes <YYYY-MM>/index-<date>.jsonl (index_name). Nothing is written into a
     month that has a checkpoint (checkpoints_dir, by default the archive's sibling checkpoints/), and an
     append.jsonl is installed only beside a trace.jsonl (checkpoint.py refuses a trace directory without one).
     3 = nothing new, nothing written."""
@@ -1571,7 +1574,7 @@ def install(src: str, dest: str, date: str, checkpoints_dir: str = None) -> tupl
     for dirpath, _dirs, filenames in os.walk(src, followlinks=False):
         for fn in filenames:
             rel = os.path.relpath(os.path.join(dirpath, fn), src).replace(os.sep, "/")
-            to = index_name(date) if rel == "index.jsonl" else rel
+            to = index_name(date, dest_abs) if rel == "index.jsonl" else rel
             target = os.path.join(dest_abs, *to.split("/"))
             if to[:7] in sealed:
                 return 1, f"refused: {ARCHIVE_REL}/{to}: " + CHECKPOINTED.format(to[:7])

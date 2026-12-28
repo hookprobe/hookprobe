@@ -769,8 +769,32 @@ class Install(Base):
         code, msg = archive.install(self.out, self.arch, "2026-12-15")      # again: refuses to overwrite
         self.assertEqual(code, 1)
         self.assertIn("already exists", msg)
+        self.assertFalse(os.path.exists(os.path.join(self.arch, "2026-12", "index-2026-12-15-2.jsonl")))   # nothing written
         self.assertEqual(archive.install(self.out, os.path.join(self.t, "elsewhere"), "2026-12-15")[0], 1)
         self.assertEqual(archive.install(self.out, self.arch, "15-12-2026")[0], 1)
+
+    def test_a_second_collection_of_the_same_day_gets_its_own_index(self):
+        # 2026-12-28: the weekly run was refused because an archive made by hand had the same last day
+        self.good()
+        month = os.path.join(self.arch, "2026-12")
+        os.makedirs(month)
+        for n in ("", "-2"):
+            with open(os.path.join(month, f"index-2026-12-15{n}.jsonl"), "w") as f:
+                f.write("{}\n")
+        code, msg = archive.install(self.out, self.arch, "2026-12-15")
+        self.assertEqual(code, 0, msg)
+        with open(os.path.join(month, "index-2026-12-15-2.jsonl")) as f:
+            self.assertEqual(f.read(), "{}\n")                              # untouched
+        self.assertTrue(os.path.isfile(os.path.join(month, "index-2026-12-15-3.jsonl")))
+        self.assertEqual([p for p in archive.verify(self.arch)[0] if "index-" in p], [])
+        import liveness
+        import metrics
+        third = os.path.join(month, "index-2026-12-15-3.jsonl")
+        self.assertEqual(liveness.INDEX_RX.match("index-2026-12-15-3.jsonl")[1], "2026-12-15")
+        self.assertTrue(metrics._not_a_trace(third))
+        for n in range(3, 10):
+            open(os.path.join(month, f"index-2026-12-15-{n}.jsonl"), "a").close()
+        self.assertEqual(archive.index_name("2026-12-15", self.arch), "2026-12/index-2026-12-15.jsonl")   # then refused
 
     def test_install_refuses_a_planted_file_and_writes_nothing(self):
         self.good()
