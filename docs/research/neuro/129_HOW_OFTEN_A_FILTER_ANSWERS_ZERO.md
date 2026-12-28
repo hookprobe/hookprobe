@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
-# 129: How often does a home with an advert filter get the answer 0.0.0.0? (plan, 2026-12-28)
+# 129: How often does a home with an advert filter get the answer 0.0.0.0? (2026-12-28)
 
-- **Status:** plan. No name has been matched and no recording opened for this question.
+- **Status:** counted (§7). With such a filter an office computer would raise about 50 events in a working day and a smart TV 20 to 120 a day; smart-home devices almost none. §1 to §6 are as written before the count.
 - **Why:** rule 151 reports a public name that is answered with an inside address. Some DNS services answer blocked adverts with `0.0.0.0` (doc 119 §5.3, doc 123). HomePods asks how often that happens for
   computers and phones, and reports that the operator wants it investigated. The number decides whether the rule needs more than it has.
 - **This is a measurement, not a test.** There is no pass or fail and no limit is chosen here.
@@ -61,3 +61,45 @@ office: a few, among them the Windows connection test.
 `tools/neuro-research/lab/filter_answers.py`, SHA-256 `bf4c24612e28d2db57340f9708777d59e9917bc54179b3a7cbc7ff26db982e67`. Self-test: list lines, sub-domains, exceptions, copies, the 300 seconds, taken-over machines, a wrong file name, kinds of inside
 addresses, and a small made-up recording. **Order:** this plan; intel-data reads it and makes the register entry (done, with corrections to tool and text before any read); the operator's go for the
 read and the download ("Yes, run it", 2026-12-28); a second look at the changed tool; one run; a recount from the saved files.
+
+## 7. Result (2026-12-28)
+
+**Order:** the saved tables were scored first (12:45 UTC), after intel-data's agreement; the office later, when plan and register entry were on main (34725850c). The five recordings were read once, 12:56 to 13:16 UTC, no error; size
+and date were the same before and after. Their checksums are those of doc 127's run of the same morning and were not repeated. Tool and list did not change in between.
+Outputs: tables `0e49b5cab84693339855ab211e047094aef48df7817d2bb8fcdcd8bf560526f8`, office `bbbeb5ddbef45b072e6733cf21f2eb399692711c6c627eddf91ca769144d659c`.
+
+**Estimate: events with such a filter**
+
+| Office computers | Mon | Tue | Wed | Thu | Fri |
+|---|---|---|---|---|---|
+| Computers counted | 10 | 10 | 10 | 8 | 5 |
+| Lookups on the list | 42% | 36% | 39% | 35% | 37% |
+| Events a computer, median | 52 | 57 | 56 | 58 | 50 |
+| Events a computer, highest | 71 | 73 | 64 | 63 | 56 |
+| Minutes until the 5th different blocked domain of the office | 10 | 6 | 5 | 4 | 5 |
+
+| Smart TV | Events a day | Different blocked domains |
+|---|---|---|
+| Fire TV | 120 | 76 |
+| TCL | 90 | 62 |
+| Hisense, lookups mostly encrypted | 78 | 1 |
+| Sony, two recordings, lookups mostly encrypted | 70 and 20 | 3 and 1 |
+
+- A TV's "day" is a UTC day on which it sent anything, not 24 hours of use.
+- **Smart-home devices:** 25 of 27 none; a Belkin camera 0.8 a day, a Belkin switch one lookup in 105 days.
+- **So the event says nothing in a home with such a filter**, for computers and TVs. These are scripted users and scripted TVs, no home. Phones are missing.
+- **Recognising the filter by the number of different blocked domains** would be quick in the office, but would fail for the TVs that encrypt their lookups.
+- **The prediction was too low:** 5 to 15% of lookups and 10 to 40 events for the busiest computer were expected.
+
+**Decided meanwhile:** HomePods reports the operator's decision of today: `0.0.0.0` and `::` are reported at most once per device and day, and every one is counted. By these figures that is at most one event instead of about 50 for an office computer.
+
+**Observation: inside addresses that the office really got, without a known filter.** 4,209 answers in five days: 4,165 home addresses, 41 loopback, 3 times `0.0.0.0`.
+
+**One look afterwards, counts only, no name printed:** 4,162 of the 4,165 belong to **one domain with three names**, asked by all twelve machines. That fits a company's own domain, whose names look public and point to inside servers; we did not look it up. For
+rule 151 these answers, together with the loopback ones, would be 6 to 20 events a computer and working day, median 10.
+
+- **When this matters:** only where the router sees these answers, that is when the company's DNS server stands behind it, on another network or over a VPN. In this office the DNS server stood beside the computers, and a router would not have seen most of them.
+- For a home it hardly matters. For a business it does: the owner should be able to name the own domain. That is a proposal, not built.
+- Whether the Windows connection test is among the rest was not looked at.
+
+**Recount:** intel-data's own program gave the same for all 32 devices of the table part. The office part is open.
