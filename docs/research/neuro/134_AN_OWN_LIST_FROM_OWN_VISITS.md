@@ -150,3 +150,28 @@ All 149 websites were visited, 24 of them still loading after 15 seconds; 144 ca
 **Decided by the operator (2026-12-28): the eleven go into the list as well.** `own_names.txt` now holds 21 names. The free list built with them: 8,327 names, sha256 `804cf988e2239bd883db8ccbdcb8d9dd33c2761fed9e67764ce7667385682f76`. Shield's own reader takes every line, decides the eleven as blocked trackers and leaves the names beside them open (`clarity.ms`, `mediavine.com`, `usercentrics.eu` and the name that stores the cookie answer, `www.bing.com`, `www.facebook.com`, `r.stripe.com`). This build has not run in QEMU or on a device; the CM5 test keeps its list with the ten.
 
 Order of the work: the plan of section 10 was committed as `38a93856c` at 18:25 on 2026-12-28, before the visit; the result as `c6fb54cd8`. Both were moved onto a newer main afterwards, the text unchanged.
+
+## 12. A third set of websites, for the eleven (plan, 2026-12-28, before any visit)
+
+The eleven names of section 11 joined the list without a measured gain, because every website visited so far had helped to find them. A fair figure needs websites that had no part in it.
+
+**The set.** 150 well-known websites chosen by hand before any of them was opened, none of the 298 of this document or the 60 of doc 132. From a longer hand-written list the 150 with the lowest sum of their name were taken, so the choice among them was not mine.
+
+**One visit** with `follow.mjs`, no list in the way. It counts when at least 120 websites open. Read from it, in this order, with no mark set:
+
+1. Of the requests to names in the reference, the share stopped by the free list, by the free list and the ten, and by the free list and all 21. The first two figures were 72.7% and 75.4% on the second half; the eleven are expected to add less than the ten did, about one point.
+2. How many of the ten and of the eleven appear, and on how many websites.
+3. Only then, the rule with K = 2 over all three sets, for new candidates. As before they would be candidates only.
+
+If the eleven add nothing here, that is reported as it is; they stay in the list unless the operator takes them out, since they were judged safe and no website broke.
+
+Sums before the visit:
+
+```
+030f1dec786d19435912891d02b8fafcfbfe94021a781a51d40e6790fbdf9b6c  own/c.txt
+533f2b1a56e59c96fd4c47b76db9718b834bd299b96d894e261a9513f742ac5d  follow.mjs
+3f5304a825edfe3ac7b27356cd6e662573ae55f2b46ec42026d969da7afa5e9f  own_list.py
+4518fd4a625c3348c4e9edf8c6186ff79cbed063a0ca35b80dc11bc3a38f9340  own_names.txt
+38561198ea004e594a291b95de42ec138c62b26765cbc74333a7991dcc6d6035  free5.txt
+83daeb823ea26ac90b667cfd5bf0b5b36e1c007fff49411fb7fbdc442f89ccbd  full2.txt
+```
