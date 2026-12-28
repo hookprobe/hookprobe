@@ -9,6 +9,8 @@
 //! Rules that hold after every change:
 //! * only a permanent admin or the owner key gives anything: an invitation, a role, a loan, a recovery. Somebody who was
 //!   lent the admin role can only take away, and not from admins. Otherwise they could invite a second self and keep it;
+//! * the admin role takes two: the admin who gives it and a second one, or the owner key. That covers inviting an admin,
+//!   making or lending one, and recovering one, because whoever holds a recovery holds the account;
 //! * so nobody raises their own role, not even through another person's number;
 //! * an admin has only keys that cannot be synced (as far as the key says so, see `heqk_passkey`);
 //! * people cannot remove the last admin; the owner key can;
@@ -36,7 +38,7 @@
 
 mod wire;
 
-pub use wire::{decode, encode, record, MAX_CHANGE, MAX_RECORD};
+pub use wire::{decode, encode, record, split, MAX_CHANGE, MAX_RECORD};
 
 use heqk_passkey::{verify_sign_in, Credential, Expect, MAX_CREDENTIAL_ID};
 use sha2::{Digest, Sha256};
@@ -116,6 +118,8 @@ pub enum Proof<'a> {
     Touch(Touch<'a>),
     /// Enrolling: the invitation key's signature over the change, and a touch of the new passkey.
     Enrol([u8; 64], Touch<'a>),
+    /// The author's touch and that of a second admin, both for the same change.
+    Two(Touch<'a>, Touch<'a>),
 }
 
 /// The site the passkeys belong to. Passkeys do not move to another domain, so a chain has one site for life.
@@ -174,6 +178,10 @@ pub enum Refused {
     Duplicate,
     /// No room for one more person or key.
     Full,
+    /// The author has proven it, but the admin role takes a second admin as well.
+    SecondPerson,
+    /// There is no second admin: only the owner key can do this.
+    OwnerKey,
     /// The proof does not fit the change.
     Proof,
     /// The signature is good, but the passkey's counter or kind is not what it was: it may have been copied.
@@ -212,7 +220,7 @@ struct Examined<'a> {
     change: Change<'a>,
     digest: [u8; 32],
     /// The passkey that was touched, and its counter.
-    counted: Option<(&'a [u8], u32)>,
+    counted: [Option<(&'a [u8], u32)>; 2],
 }
 
 /// One customer after all changes so far, with room for `USERS` people and `KEYS` passkeys.
@@ -309,7 +317,29 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
         if change.time < self.time && change.author != OWNER {
             return Err(Refused::Time);
         }
-        self.allowed(change)
+        self.allowed(change)?;
+        if self.takes_two(change) && !self.users.iter().flatten().any(|u| self.second(change.author, u.number)) {
+            return Err(Refused::OwnerKey);
+        }
+        Ok(())
+    }
+
+    /// Does this change take a second admin, besides its author?
+    pub fn takes_two(&self, c: &Change) -> bool {
+        let admin = |user: u64| self.user(user).is_some_and(|u| u.role == Role::Admin);
+        c.author != OWNER
+            && match c.op {
+                Op::Invite { role, .. } => role == Role::Admin,
+                Op::SetRole { user, role } => role == Role::Admin && !admin(user),
+                Op::Lend { role, .. } => role == Role::Admin,
+                Op::Recover { user, .. } => admin(user),
+                _ => false,
+            }
+    }
+
+    /// May this person be the second one for a change of `author`? A permanent admin who can sign in, and not the author.
+    pub fn second(&self, author: u64, user: u64) -> bool {
+        user != author && self.active_admin(user)
     }
 
     /// Everything [`apply`](Self::apply) checks, except that the change was announced. A record that passes will be
@@ -323,7 +353,7 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
     pub fn apply<'a>(&mut self, record: &'a [u8], site: &Site) -> Result<Change<'a>, Refused> {
         let Examined { change, digest, counted } = self.examine(record, site, true)?;
         self.take_over(&change)?;
-        if let Some((id, counter)) = counted {
+        for (id, counter) in counted.into_iter().flatten() {
             self.seen(id, counter);
         }
         self.end_the_impossible(change.time);
@@ -468,17 +498,19 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
 
     /// If `user` is an admin who can sign in, another one must be left. The owner key may do without.
     fn other_admin(&self, c: &Change, user: u64) -> Result<(), Refused> {
-        let active = |u: &User| u.role == Role::Admin && self.keys_of(u.number).next().is_some();
-        let target_active = self.user(user).is_some_and(active);
-        let others = self.users.iter().flatten().any(|u| u.number != user && active(u));
-        if c.author != OWNER && target_active && !others {
+        let others = self.users.iter().flatten().any(|u| self.second(user, u.number));
+        if c.author != OWNER && self.active_admin(user) && !others {
             return Err(Refused::LastAdmin);
         }
         Ok(())
     }
 
-    /// Does the proof belong to this change and this author? Returns the passkey that was touched and its counter.
-    fn proven<'a>(&self, c: &Change, raw: &[u8], digest: &[u8; 32], proof: &Proof<'a>, site: &Site) -> Result<Option<(&'a [u8], u32)>, Refused> {
+    fn active_admin(&self, user: u64) -> bool {
+        self.user(user).is_some_and(|u| u.role == Role::Admin) && self.keys_of(user).next().is_some()
+    }
+
+    /// Does the proof belong to this change and this author? Returns the passkeys that were touched and their counters.
+    fn proven<'a>(&self, c: &Change, raw: &[u8], digest: &[u8; 32], proof: &Proof<'a>, site: &Site) -> Result<[Option<(&'a [u8], u32)>; 2], Refused> {
         let touched = |credential: &Credential, t: &Touch<'a>, device_bound: bool| {
             let expect = Expect { challenge: digest, origin: site.origin, rp_id_hash: site.rp_id_hash, user_verification: true, device_bound };
             verify_sign_in(credential, t.credential_id, t.client_data, t.auth_data, t.signature, &expect)
@@ -493,18 +525,24 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
                 let (invite, _) = self.user(c.author).and_then(|u| u.invite).ok_or(Refused::Proof)?;
                 signed(&invite, raw, sig)?;
                 let fresh = Credential { id: key.id, public_key: key.public_key, backup_eligible: !key.device_bound, counter: 0 };
-                touched(&fresh, touch, key.device_bound)
+                Ok([touched(&fresh, touch, key.device_bound)?, None])
             }
             (_, Op::Enrol { .. }) | (Proof::Enrol(..), _) => Err(Refused::Proof),
-            (Proof::Owner(sig), _) if c.author == OWNER => signed(&self.owner, raw, sig).map(|()| None),
-            (Proof::Touch(touch), _) => {
-                let (user, credential) = self.find(touch.credential_id).ok_or(Refused::Proof)?;
-                if user != c.author {
-                    return Err(Refused::Proof);
-                }
+            (Proof::Owner(sig), _) if c.author == OWNER => signed(&self.owner, raw, sig).map(|()| [None; 2]),
+            (Proof::Touch(first) | Proof::Two(first, _), _) => {
                 // Not asked for a hardware key here: whoever acts on others is an admin, and an admin has no other kind
                 // (`hardware_keys`, `new_key`). A key that is suddenly of another kind is refused either way.
-                touched(&credential, touch, false)
+                let by = |t: &Touch<'a>, who: &dyn Fn(u64) -> bool| {
+                    let (user, credential) = self.find(t.credential_id).ok_or(Refused::Proof)?;
+                    if who(user) { touched(&credential, t, false) } else { Err(Refused::Proof) }
+                };
+                let one = by(first, &|user| user == c.author)?;
+                match (proof, self.takes_two(c)) {
+                    (Proof::Two(_, second), true) => Ok([one, by(second, &|user| self.second(c.author, user))?]),
+                    (Proof::Two(..), false) => Err(Refused::Proof),
+                    (_, true) => Err(Refused::SecondPerson),
+                    (_, false) => Ok([one, None]),
+                }
             }
             (Proof::Owner(_), _) => Err(Refused::Proof),
         }

@@ -10,6 +10,7 @@
 //! |---|---|
 //! | sign in | [`Desk::ask_sign_in`], [`Desk::sign_in`] |
 //! | change people, roles or keys | [`Desk::ask_change`], [`Desk::approve`] |
+//! | give the admin role, which takes two admins | the same, then [`Desk::ask_second`], [`Desk::approve_second`] |
 //! | enrol with an invitation, or add a passkey | [`Desk::ask_new_key`], [`Desk::new_key`], [`Desk::approve`] |
 //! | do something dangerous, such as blocking | [`Desk::ask_confirm`], [`Desk::confirm`] |
 //!
@@ -20,6 +21,8 @@
 //! * call [`Session::check`] with the present state at every request, and never keep its answer;
 //! * after [`Desk::approve`]: keep the memory it returns, write the record, and only when the store says that it is kept
 //!   call `Log::apply` and keep the memory again. When the store does not answer, write the same record again;
+//! * on [`Step::Second`]: the first admin has proven the change. Keep what [`Waiting::new`] makes of the record, one per
+//!   customer, and show it to the other admins. Any other change of the customer makes it void;
 //! * have one writer per customer. If the store says that the number is taken, stop, raise an alert and load again;
 //! * tell the visitor only "refused", and write [`Refusal`] to the log. `CopiedKey` is an event of its own.
 //!
@@ -29,12 +32,14 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::arithmetic_side_effects)]
 
-use heqk_idlog::{decode, encode, record, Change, Key, Log, Memory, Op, Proof, Role, Site, Touch, MAX_CHANGE, OWNER};
+use heqk_idlog::{decode, encode, record, split, Change, Key, Log, Memory, Op, Proof, Role, Site, Touch, MAX_CHANGE, MAX_RECORD, OWNER};
 use heqk_passkey::{verify_registration, verify_sign_in, Expect};
 use sha2::{Digest, Sha256};
 
 /// A question is good for two minutes.
 pub const ANSWER_SECS: u64 = 120;
+/// A change waits ten minutes for the second admin.
+pub const SECOND_SECS: u64 = 600;
 /// Open questions of one address.
 pub const PER_ADDRESS: usize = 4;
 
@@ -189,6 +194,7 @@ enum Goal {
     Confirm { user: u64, action: [u8; 32] },
     NewKey { author: u64, enrol: bool },
     Change { raw: [u8; MAX_CHANGE], len: usize },
+    Second { user: u64 },
 }
 
 #[derive(Clone, Copy)]
@@ -209,6 +215,43 @@ pub struct Approved {
     pub len: usize,
     /// Keep this before the record is written.
     pub memory: Memory,
+}
+
+/// What comes after an author's proof.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Step {
+    Write(Approved),
+    /// The admin role takes a second admin. The record so far has this length in the caller's buffer, for
+    /// [`Waiting::new`]. It is not written.
+    Second(usize),
+}
+
+/// A change that its author has proven and that waits for a second admin.
+#[derive(Clone)]
+pub struct Waiting {
+    /// The record with the author's touch alone.
+    record: [u8; MAX_RECORD],
+    len: usize,
+    until: u64,
+}
+
+impl Waiting {
+    /// From the record of [`Step::Second`]. It is checked again, so nobody is asked for a second touch without a genuine
+    /// first one.
+    pub fn new<const U: usize, const K: usize>(log: &Log<U, K>, record: &[u8], time: Time, site: &Site) -> Option<Self> {
+        let mut w = Waiting { record: [0; MAX_RECORD], len: record.len(), until: time.up.saturating_add(SECOND_SECS) };
+        w.record.get_mut(..record.len())?.copy_from_slice(record);
+        (log.check(record, site) == Err(heqk_idlog::Refused::SecondPerson)).then_some(w)
+    }
+
+    /// What the second admin is asked to approve. Show it.
+    pub fn change(&self) -> Option<Change<'_>> {
+        decode(self.parts()?.0)
+    }
+
+    fn parts(&self) -> Option<(&[u8], Proof<'_>)> {
+        split(self.record.get(..self.len)?)
+    }
 }
 
 /// The open questions, at most `N`.
@@ -303,16 +346,42 @@ impl<const N: usize> Desk<N> {
 
     /// Check the proof of the change and write its record into `out`. From here on no other change of this customer is
     /// approved until this one has been applied. See the caller's duties for the order of the next steps.
-    pub fn approve<const U: usize, const K: usize>(&mut self, log: &mut Log<U, K>, visitor: Visitor, proof: &Proof, time: Time, site: &Site, out: &mut [u8]) -> Result<Approved, Refusal> {
+    pub fn approve<const U: usize, const K: usize>(&mut self, log: &mut Log<U, K>, visitor: Visitor, proof: &Proof, time: Time, site: &Site, out: &mut [u8]) -> Result<Step, Refusal> {
         let q = self.answered(visitor, log.tenant(), time)?;
         let Goal::Change { raw, len } = q.goal else { return Err(Why::NotAsked.into()) };
-        if log.memory().next.is_some() {
-            return Err(Why::Writing.into());
+        write(log, raw.get(..len).ok_or(Why::Space)?, proof, site, out)
+    }
+
+    /// The challenge for the second admin: the same change that the first one has touched for.
+    pub fn ask_second<const U: usize, const K: usize>(&mut self, log: &Log<U, K>, visitor: Visitor, session: &Session, w: &Waiting, time: Time) -> Result<[u8; 32], Refusal> {
+        let user = Author::Person(session).number(log.tenant())?;
+        let (raw, _) = w.parts().ok_or(Why::Space)?;
+        let change = decode(raw).ok_or(Why::Space)?;
+        if time.up >= w.until {
+            return Err(Why::TooLate.into());
         }
-        let raw = raw.get(..len).ok_or(Why::Space)?;
-        let n = record(raw, proof, out).ok_or(Why::Space)?;
-        let change = log.check(out.get(..n).ok_or(Why::Space)?, site)?;
-        Ok(Approved { number: change.number, len: n, memory: log.announce(raw) })
+        log.may(&change)?;
+        if !log.second(change.author, user) {
+            return Err(Refusal { why: Why::Change(heqk_idlog::Refused::NotAllowed), user: Some(user) });
+        }
+        self.ask(visitor, change.tenant, time, hash(raw), Goal::Second { user })
+    }
+
+    /// Like [`approve`](Self::approve), with the second admin's touch.
+    pub fn approve_second<const U: usize, const K: usize>(&mut self, log: &mut Log<U, K>, visitor: Visitor, w: &Waiting, touch: &Touch, time: Time, site: &Site, out: &mut [u8]) -> Result<Step, Refusal> {
+        let q = self.answered(visitor, log.tenant(), time)?;
+        let Goal::Second { user } = q.goal else { return Err(Why::NotAsked.into()) };
+        let Some((raw, Proof::Touch(first))) = w.parts() else { return Err(Why::Space.into()) };
+        if hash(raw) != q.challenge {
+            return Err(Why::NotAsked.into()); // another change waits by now
+        }
+        if time.up >= w.until {
+            return Err(Why::TooLate.into());
+        }
+        if log.credential(touch.credential_id).is_none_or(|(who, _)| who != user) {
+            return Err(Why::Unknown.into());
+        }
+        write(log, raw, &Proof::Two(first, *touch), site, out)
     }
 
     fn ask(&mut self, visitor: Visitor, tenant: [u8; 16], time: Time, challenge: [u8; 32], goal: Goal) -> Result<[u8; 32], Refusal> {
@@ -345,6 +414,19 @@ impl<const N: usize> Desk<N> {
             return Err(Why::Tenant.into());
         }
         Ok(q)
+    }
+}
+
+/// Make the record, check it completely, and announce it.
+fn write<const U: usize, const K: usize>(log: &mut Log<U, K>, raw: &[u8], proof: &Proof, site: &Site, out: &mut [u8]) -> Result<Step, Refusal> {
+    if log.memory().next.is_some() {
+        return Err(Why::Writing.into());
+    }
+    let len = record(raw, proof, out).ok_or(Why::Space)?;
+    match log.check(out.get(..len).ok_or(Why::Space)?, site) {
+        Ok(change) => Ok(Step::Write(Approved { number: change.number, len, memory: log.announce(raw) })),
+        Err(heqk_idlog::Refused::SecondPerson) => Ok(Step::Second(len)),
+        Err(e) => Err(e.into()),
     }
 }
 

@@ -9,8 +9,9 @@ const MAGIC: &[u8] = b"HQIDCHG1";
 const HEADER: usize = 8 + 16 + 8 + 32 + 8 + 8 + 1;
 /// The longest change: one that brings a passkey.
 pub const MAX_CHANGE: usize = HEADER + 1 + MAX_CREDENTIAL_ID + 64 + 1;
-/// The longest record: such a change with an enrolment's proof.
-pub const MAX_RECORD: usize = 2 + MAX_CHANGE + 1 + 64 + 1 + MAX_CREDENTIAL_ID + 2 + MAX_CLIENT_DATA + 2 + MAX_AUTH_DATA + 1 + MAX_SIGNATURE;
+const MAX_TOUCH: usize = 1 + MAX_CREDENTIAL_ID + 2 + MAX_CLIENT_DATA + 2 + MAX_AUTH_DATA + 1 + MAX_SIGNATURE;
+/// The longest record: such a change with two touches.
+pub const MAX_RECORD: usize = 2 + MAX_CHANGE + 1 + 2 * MAX_TOUCH;
 
 struct Reader<'a>(&'a [u8]);
 
@@ -189,18 +190,24 @@ pub fn record(change: &[u8], proof: &Proof, out: &mut [u8]) -> Option<usize> {
             w.put(sig)?;
             w.touch(t)?;
         }
+        Proof::Two(first, second) => {
+            w.put(&[4])?;
+            w.touch(first)?;
+            w.touch(second)?;
+        }
     }
     Some(w.len)
 }
 
-/// A record's change bytes and proof.
-pub(crate) fn split(record: &[u8]) -> Option<(&[u8], Proof<'_>)> {
+/// A record's change bytes and proof. It says nothing about whether they are good: `Log::check` does.
+pub fn split(record: &[u8]) -> Option<(&[u8], Proof<'_>)> {
     let mut r = Reader(record);
     let change = r.long(MAX_CHANGE)?;
     let proof = match r.u8()? {
         1 => Proof::Owner(r.array()?),
         2 => Proof::Touch(r.touch()?),
         3 => Proof::Enrol(r.array()?, r.touch()?),
+        4 => Proof::Two(r.touch()?, r.touch()?),
         _ => return None,
     };
     r.end()?;

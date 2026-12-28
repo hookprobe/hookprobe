@@ -96,7 +96,8 @@ impl World {
     fn finish(&mut self, visitor: Visitor, proof: &Proof) -> Result<u64, Refusal> {
         let mut out = [0; MAX_RECORD];
         let (head, rp) = (self.log.head(), self.rp);
-        let a = self.desk.approve(&mut self.log, visitor, proof, at(self.up), &site(&rp), &mut out).inspect_err(|_| assert_eq!(head, self.log.head()))?;
+        let step = self.desk.approve(&mut self.log, visitor, proof, at(self.up), &site(&rp), &mut out).inspect_err(|_| assert_eq!(head, self.log.head()))?;
+        let Step::Write(a) = step else { return Err(Why::Change(Refused::SecondPerson).into()) };
         assert_eq!((a.memory.head, self.log.memory()), (head, a.memory));
         self.written.push(out[..a.len].to_vec());
         assert_eq!(self.log.apply(&out[..a.len], &site(&rp)).unwrap().number, a.number);
@@ -326,7 +327,7 @@ fn changes() {
     let v2 = who(6);
     let c2 = w.desk.ask_change(&w.log, Author::Person(&a), v2, gone, at(w.up)).unwrap();
     let mut out = [0; MAX_RECORD];
-    let done = w.desk.approve(&mut w.log, v, &Proof::Touch(ana.get(&c1).touch()), at(w.up), &site(&rp), &mut out).unwrap();
+    let Step::Write(done) = w.desk.approve(&mut w.log, v, &Proof::Touch(ana.get(&c1).touch()), at(w.up), &site(&rp), &mut out).unwrap() else { panic!() };
     assert_eq!(why(w.desk.approve(&mut w.log, v2, &Proof::Touch(ana.get(&c2).touch()), at(w.up), &site(&rp), &mut [0; MAX_RECORD])), Why::Writing);
     assert_eq!(w.log.role(3, T0), Some(Role::Analyst)); // not before the store has kept it
     w.log.apply(&out[..done.len], &site(&rp)).unwrap();
@@ -445,4 +446,81 @@ fn many_strangers() {
         d.ask_confirm(who(n), &a, [0; 32], at(1), [n; 32]).unwrap();
     }
     assert_eq!(why(d.ask_sign_in(who(9), T, at(1), [9; 32])), Why::TooMany);
+}
+
+/// Ana gives Cid the admin role and Dan, the second admin, approves the same change.
+#[test]
+fn two_admins() {
+    let (mut w, ana, bob, a, b) = office();
+    let (cid, dan) = (pk(14), pk(15));
+    let mut join = |role, invite: u8, key: &Pk| {
+        let n = w.owner(Op::Invite { role, key: *ed(invite).pk, until: T0 + w.up + HOUR }).unwrap();
+        w.enrol(n, invite, key).unwrap();
+        (n, w.sign_in(key).unwrap().0)
+    };
+    let (cid_no, c) = join(Role::Viewer, 23, &cid);
+    let raise = Op::SetRole { user: cid_no, role: Role::Admin };
+    let (va, vd, rp) = (who(5), who(6), w.rp);
+    let s = site(&rp);
+    // alone: refused before she touches her key
+    assert_eq!(why(w.desk.ask_change(&w.log, Author::Person(&a), va, raise, at(w.up))), Why::Change(Refused::OwnerKey));
+    let mut join = |role, invite: u8, key: &Pk| {
+        let n = w.owner(Op::Invite { role, key: *ed(invite).pk, until: T0 + w.up + HOUR }).unwrap();
+        w.enrol(n, invite, key).unwrap();
+        (n, w.sign_in(key).unwrap().0)
+    };
+    let (_, d) = join(Role::Admin, 24, &dan);
+    let begin = |w: &mut World| {
+        let mut out = [0; MAX_RECORD];
+        let ch = w.desk.ask_change(&w.log, Author::Person(&a), va, raise, at(w.up)).unwrap();
+        let step = w.desk.approve(&mut w.log, va, &Proof::Touch(ana.get(&ch).touch()), at(w.up), &s, &mut out).unwrap();
+        let Step::Second(n) = step else { panic!("{step:?}") };
+        assert_eq!(w.log.memory().next, None); // nothing is announced yet
+        // only the genuine record becomes a request
+        let mut bad = out[..n].to_vec();
+        bad[n - 1] ^= 1;
+        assert!(Waiting::new(&w.log, &bad, at(w.up), &s).is_none());
+        assert!(Waiting::new(&w.log, &out[..n - 1], at(w.up), &s).is_none());
+        assert!(Waiting::new(&w.log, &out, at(w.up), &s).is_none());
+        Waiting::new(&w.log, &out[..n], at(w.up), &s).unwrap()
+    };
+    let w1 = begin(&mut w);
+    assert_eq!(w1.change().unwrap().op, raise);
+    let mut out = [0; MAX_RECORD];
+    // the author, an analyst, a person of another customer
+    for (who, x) in [(1, &a), (3, &b), (cid_no, &c)] {
+        assert_eq!(w.desk.ask_second(&w.log, vd, x, &w1, at(w.up)), Err(Refusal { why: Why::Change(Refused::NotAllowed), user: Some(who) }));
+    }
+    assert_eq!(why(w.desk.ask_second(&w.log, vd, &elsewhere(d), &w1, at(w.up))), Why::Tenant);
+    // somebody else touches; the touch was for a sign-in
+    for key in [&ana, &bob] {
+        let ch = w.desk.ask_second(&w.log, vd, &d, &w1, at(w.up)).unwrap();
+        assert_eq!(why(w.desk.approve_second(&mut w.log, vd, &w1, &key.get(&ch).touch(), at(w.up), &s, &mut out)), Why::Unknown);
+    }
+    w.desk.ask_second(&w.log, vd, &d, &w1, at(w.up)).unwrap();
+    assert_eq!(why(w.desk.approve_second(&mut w.log, vd, &w1, &dan.get(&[7; 32]).touch(), at(w.up), &s, &mut out)), Why::Change(Refused::Proof));
+    let ch = w.ask(vd);
+    assert_eq!(why(w.desk.approve_second(&mut w.log, vd, &w1, &dan.get(&ch).touch(), at(w.up), &s, &mut out)), Why::NotAsked);
+    // Dan is asked about one change and gets another one put under his touch
+    w.up += 1;
+    let w2 = begin(&mut w);
+    let ch = w.desk.ask_second(&w.log, vd, &d, &w1, at(w.up)).unwrap();
+    assert_eq!(why(w.desk.approve_second(&mut w.log, vd, &w2, &dan.get(&ch).touch(), at(w.up), &s, &mut out)), Why::NotAsked);
+    // ten minutes, to the second: for asking and for answering
+    let start = w.up;
+    w.up = start + SECOND_SECS - 1;
+    let ch = w.desk.ask_second(&w.log, vd, &d, &w2, at(w.up)).unwrap();
+    w.up += 1;
+    assert_eq!(why(w.desk.approve_second(&mut w.log, vd, &w2, &dan.get(&ch).touch(), at(w.up), &s, &mut out)), Why::TooLate);
+    assert_eq!(why(w.desk.ask_second(&w.log, vd, &d, &w2, at(w.up))), Why::TooLate);
+    // another change in between: it is void
+    let w3 = begin(&mut w);
+    w.change(&a, &ana, Op::RemoveUser { user: 3 }).unwrap();
+    assert_eq!(why(w.desk.ask_second(&w.log, vd, &d, &w3, at(w.up))), Why::Change(Refused::Order));
+    // and the good one
+    let w4 = begin(&mut w);
+    let ch = w.desk.ask_second(&w.log, vd, &d, &w4, at(w.up)).unwrap();
+    let Step::Write(done) = w.desk.approve_second(&mut w.log, vd, &w4, &dan.get(&ch).touch(), at(w.up), &s, &mut out).unwrap() else { panic!() };
+    w.log.apply(&out[..done.len], &s).unwrap();
+    assert_eq!(c.clone().check(&w.log, at(w.up)), Ok(Role::Admin));
 }

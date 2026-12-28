@@ -57,6 +57,8 @@ enum By<'a> {
     Owner,
     Key(u64, &'a Pk),
     Enrol(u64, u8, &'a Pk),
+    /// the author, and the second person's key
+    Two(u64, &'a Pk, &'a Pk),
 }
 
 fn bytes(c: &Change) -> Vec<u8> {
@@ -73,10 +75,14 @@ fn sealed(c: &Change, by: &By) -> Vec<u8> {
     let origin = "https://hookprobe.example";
     let n = match by {
         By::Owner => record(&raw, &Proof::Owner(ed(owner())), &mut out),
-        By::Key(_, k) | By::Enrol(_, _, k) => {
+        By::Key(_, k) | By::Enrol(_, _, k) | By::Two(_, k, _) => {
             let (client_data, auth_data, signature) = k.touch(&d, origin);
             let t = Touch { credential_id: &k.id, client_data: &client_data, auth_data: &auth_data, signature: &signature };
             match by {
+                By::Two(_, _, k) => {
+                    let (client_data, auth_data, signature) = k.touch(&d, origin);
+                    record(&raw, &Proof::Two(t, Touch { credential_id: &k.id, client_data: &client_data, auth_data: &auth_data, signature: &signature }), &mut out)
+                }
                 By::Enrol(_, i, _) => record(&raw, &Proof::Enrol(ed(invite(*i)), t), &mut out),
                 _ => record(&raw, &Proof::Touch(t), &mut out),
             }
@@ -98,7 +104,7 @@ impl World {
     fn change<'a>(&self, by: &By, op: Op<'a>) -> Change<'a> {
         let author = match by {
             By::Owner => OWNER,
-            By::Key(u, _) | By::Enrol(u, _, _) => *u,
+            By::Key(u, _) | By::Enrol(u, _, _) | By::Two(u, ..) => *u,
         };
         Change { tenant: T, number: self.log.head().number + 1, previous: self.log.head().digest, time: self.now, author, op }
     }
@@ -169,10 +175,10 @@ fn an_ordinary_life() {
     w.go(By::Enrol(5, 24, &cid2), Op::Enrol { key: cid2.key() }).unwrap();
     assert_eq!(w.go(By::Enrol(5, 24, &cid), Op::Enrol { key: cid.key() }), Err(Refused::NotAllowed));
     // Cid becomes admin, Ana leaves
-    w.go(By::Key(1, &ana), Op::SetRole { user: 5, role: Role::Admin }).unwrap();
+    w.go(By::Owner, Op::SetRole { user: 5, role: Role::Admin }).unwrap();
     w.go(By::Key(5, &cid2), Op::RemoveUser { user: 1 }).unwrap();
     assert_eq!((w.role(1), w.role(5)), (None, Some(Role::Admin)));
-    assert_eq!(w.go(By::Key(1, &ana), Op::SetRole { user: 3, role: Role::Admin }), Err(Refused::Unknown));
+    assert_eq!(w.go(By::Key(1, &ana), Op::SetRole { user: 3, role: Role::Viewer }), Err(Refused::Unknown));
     // the database gives the same answer after a restart
     let l = load(&w.records, w.log.memory()).unwrap();
     assert!(l.is_current());
@@ -184,18 +190,19 @@ fn an_ordinary_life() {
 fn every_role_and_every_change() {
     let ok = Ok(());
     let no = Err(Refused::NotAllowed);
+    let two = Err(Refused::SecondPerson); // allowed, with a second admin
     #[rustfmt::skip]
     let table: [(&str, [Result<(), Refused>; 6]); 16] = [
         // author:                 owner key, admin, lent admin, responder, analyst, viewer
         ("invite viewer",          [ok, ok, no, no, no, no]),
-        ("invite admin",           [ok, ok, no, no, no, no]),
+        ("invite admin",           [ok, two, no, no, no, no]),
         ("viewer to responder",    [ok, ok, no, no, no, no]),
-        ("viewer to admin",        [ok, ok, no, no, no, no]),
+        ("viewer to admin",        [ok, two, no, no, no, no]),
         ("admin to viewer",        [ok, ok, no, no, no, no]),
         ("lend responder",         [ok, ok, no, no, no, no]),
-        ("lend admin",             [ok, ok, no, no, no, no]),
+        ("lend admin",             [ok, two, no, no, no, no]),
         ("recover viewer",         [ok, ok, no, no, no, no]),
-        ("recover admin",          [ok, ok, no, no, no, no]),
+        ("recover admin",          [ok, two, no, no, no, no]),
         ("remove viewer",          [ok, ok, ok, no, no, no]),
         ("remove admin",           [ok, ok, no, no, no, no]),
         ("remove a viewer's key",  [ok, ok, ok, no, no, no]),
@@ -216,7 +223,7 @@ fn every_role_and_every_change() {
             for (u, i) in [(3, 1), (13, 6)] {
                 w.go(By::Key(u, &keys[i]), Op::AddKey { key: pk(80 + u as u8, true).key() }).unwrap();
             }
-            w.go(By::Key(1, &keys[0]), Op::Lend { user: 5, role: Role::Admin, until: T0 + HOUR }).unwrap();
+            w.go(By::Owner, Op::Lend { user: 5, role: Role::Admin, until: T0 + HOUR }).unwrap();
             let by = match who {
                 0 => By::Owner,
                 1 => By::Key(1, &keys[0]),
@@ -242,7 +249,15 @@ fn every_role_and_every_change() {
                 14 => Op::Lend { user: me, role: Role::Admin, until },
                 _ => Op::AddKey { key: more.key() },
             };
-            assert_eq!(w.go(by, op), *want, "{what}, author column {who}");
+            let mut start = World { log: w.log.clone(), now: w.now, records: vec![] };
+            let got = w.go(by, op);
+            assert_eq!(got, *want, "{what}, author column {who}");
+            if who == 1 && got != ok {
+                assert_eq!(w.go(By::Two(1, &keys[0], &keys[1]), op), if got == two { ok } else { got }, "{what}, two admins");
+            } else if who == 1 {
+                // a second signature where none is asked for is not the one form
+                assert_eq!(start.go(By::Two(1, &keys[0], &keys[1]), op), Err(Refused::Proof), "{what}, one too many");
+            }
         }
     }
 }
@@ -280,7 +295,7 @@ fn a_thief_of_the_database() {
     assert_eq!(load(&fork.records, m).err(), Some(Refused::OtherChain));
     // one more change at the end that nobody announced, back-dated so that an old right still counts
     let (mut late, ..) = office();
-    late.go(By::Key(1, &ana), Op::Lend { user: 5, role: Role::Admin, until: T0 + HOUR }).unwrap();
+    late.go(By::Owner, Op::Lend { user: 5, role: Role::Admin, until: T0 + HOUR }).unwrap();
     let m = late.log.memory();
     late.go(By::Key(5, &cid), Op::RemoveUser { user: 3 }).unwrap();
     assert_eq!(load(&late.records, m).err(), Some(Refused::Unannounced));
@@ -311,7 +326,8 @@ fn every_changed_bit() {
     w.go(by(), Op::Lend { user: 3, role: Role::Responder, until: T0 + HOUR }).unwrap();
     w.go(By::Key(3, &bob), Op::AddKey { key: pk(14, false).key() }).unwrap();
     w.go(by(), Op::RemoveKey { user: 3, id: &bob.id }).unwrap();
-    w.go(by(), Op::SetRole { user: 5, role: Role::Admin }).unwrap();
+    w.go(By::Owner, Op::SetRole { user: 5, role: Role::Admin }).unwrap();
+    w.go(By::Two(1, &ana, &cid), Op::Invite { role: Role::Admin, key: *invite(8).pk, until: T0 + HOUR }).unwrap();
     w.go(By::Key(5, &cid), Op::Recover { user: 3, key: *invite(9).pk, until: T0 + HOUR }).unwrap();
     w.go(by(), Op::RemoveUser { user: 5 }).unwrap();
     let site = Site { origin: "https://hookprobe.example", rp_id_hash: &rp() };
@@ -394,7 +410,7 @@ fn invitations() {
     let (mut w, ana, ..) = office();
     let (dan, thief) = (pk(40, true), pk(41, true));
     let until = w.now + 100;
-    w.go(By::Key(1, &ana), Op::Invite { role: Role::Admin, key: *invite(50).pk, until }).unwrap();
+    w.go(By::Owner, Op::Invite { role: Role::Admin, key: *invite(50).pk, until }).unwrap();
     assert_eq!(w.role(7), None); // invited is not in
     assert_eq!(w.go(By::Enrol(7, 51, &thief), Op::Enrol { key: thief.key() }), Err(Refused::Proof)); // without the invitation
     let c = w.change(&By::Enrol(7, 50, &thief), Op::Enrol { key: dan.key() });
@@ -429,14 +445,14 @@ fn limits_and_last_things() {
     assert_eq!(w.go(by(), Op::RemoveKey { user: 1, id: &ana.id }), Err(Refused::LastKey));
     assert_eq!(w.go(by(), Op::Recover { user: 1, key: k, until: T0 + 60 }), Err(Refused::NotAllowed));
     // an invited admin who has not enrolled does not count
-    w.go(by(), Op::Invite { role: Role::Admin, key: k, until: T0 + 60 }).unwrap();
+    w.go(By::Owner, Op::Invite { role: Role::Admin, key: k, until: T0 + 60 }).unwrap();
     assert_eq!(w.go(by(), Op::RemoveUser { user: 1 }), Err(Refused::LastAdmin));
     w.go(by(), Op::RemoveUser { user: 7 }).unwrap(); // an invitation can be withdrawn
     // synced keys and admins do not mix
     assert_eq!(w.go(by(), Op::SetRole { user: 3, role: Role::Admin }), Err(Refused::NeedsHardwareKey));
     assert_eq!(w.go(by(), Op::Lend { user: 3, role: Role::Admin, until: T0 + 60 }), Err(Refused::NeedsHardwareKey));
     assert_eq!(w.go(by(), Op::AddKey { key: pk(60, false).key() }), Err(Refused::NeedsHardwareKey));
-    w.go(by(), Op::Lend { user: 5, role: Role::Admin, until: T0 + 60 }).unwrap();
+    w.go(By::Owner, Op::Lend { user: 5, role: Role::Admin, until: T0 + 60 }).unwrap();
     assert_eq!(w.go(By::Key(5, &cid), Op::AddKey { key: pk(60, false).key() }), Err(Refused::NeedsHardwareKey));
     // with a lent admin role nobody makes something lasting for themselves
     assert_eq!(w.go(By::Key(5, &cid), Op::SetRole { user: 5, role: Role::Responder }), Err(Refused::NotAllowed));
@@ -452,7 +468,7 @@ fn limits_and_last_things() {
     assert_eq!(w.role(1), None);
     // while the only admin is away, a lent one can still do the small things
     let (mut away, _, _, cid) = office();
-    away.go(by(), Op::Lend { user: 5, role: Role::Admin, until: T0 + HOUR }).unwrap();
+    away.go(By::Owner, Op::Lend { user: 5, role: Role::Admin, until: T0 + HOUR }).unwrap();
     away.go(By::Owner, Op::Recover { user: 1, key: k, until: T0 + 60 }).unwrap();
     away.go(By::Key(5, &cid), Op::RemoveUser { user: 3 }).unwrap();
     let ana2 = pk(61, true);
@@ -528,9 +544,9 @@ fn one_form_only() {
 /// A loan of the admin role leaves nothing behind: no second self, no taken-over colleague, no lasting role.
 #[test]
 fn nothing_outlives_a_loan() {
-    let (mut w, ana, _, cid) = office();
+    let (mut w, _, _, cid) = office();
     let until = T0 + HOUR;
-    w.go(By::Key(1, &ana), Op::Lend { user: 5, role: Role::Admin, until }).unwrap();
+    w.go(By::Owner, Op::Lend { user: 5, role: Role::Admin, until }).unwrap();
     let k = *invite(90).pk;
     for op in [
         Op::Invite { role: Role::Viewer, key: k, until },
@@ -643,4 +659,56 @@ fn nothing_behind_the_proof() {
     assert_eq!(w.put(rec.clone()), Err(Refused::Malformed));
     rec.pop();
     assert_eq!(w.put(rec), Ok(()));
+}
+
+/// The admin role takes two people. Everything one of them could try alone, or with somebody who does not count.
+#[test]
+fn the_second_person() {
+    let (mut w, ana, bob, cid) = office();
+    let k = *invite(70).pk;
+    let until = T0 + HOUR;
+    let to_admin = Op::SetRole { user: 5, role: Role::Admin };
+    // Ana is the only admin: neither alone nor with somebody else, only the owner key
+    for op in [to_admin, Op::Invite { role: Role::Admin, key: k, until }, Op::Lend { user: 5, role: Role::Admin, until }] {
+        for by in [By::Key(1, &ana), By::Two(1, &ana, &bob), By::Two(1, &ana, &cid), By::Two(1, &ana, &ana)] {
+            assert_eq!(w.go(by, op), Err(Refused::OwnerKey), "{op:?}");
+        }
+    }
+    // somebody invited or only lent the role is not a second admin
+    w.go(By::Owner, Op::Invite { role: Role::Admin, key: k, until }).unwrap();
+    let dan_number = w.log.head().number;
+    w.go(By::Owner, Op::Lend { user: 5, role: Role::Admin, until }).unwrap();
+    assert_eq!(w.go(By::Two(1, &ana, &cid), to_admin), Err(Refused::OwnerKey));
+    // Dan is one, once he has enrolled
+    let dan = pk(71, true);
+    w.go(By::Enrol(dan_number, 70, &dan), Op::Enrol { key: dan.key() }).unwrap();
+    let mut before = World { log: w.log.clone(), now: w.now, records: vec![] };
+    assert_eq!(w.go(By::Key(1, &ana), to_admin), Err(Refused::SecondPerson));
+    let more = pk(72, true);
+    for second in [&ana, &bob, &cid, &pk(99, true)] {
+        assert_eq!(w.go(By::Two(1, &ana, second), to_admin), Err(Refused::Proof));
+    }
+    assert_eq!(w.go(By::Two(5, &cid, &dan), to_admin), Err(Refused::NotAllowed)); // a lent admin does not begin one
+    assert_eq!(w.go(By::Two(1, &dan, &ana), to_admin), Err(Refused::Proof)); // the author's touch comes first
+    w.go(By::Key(1, &ana), Op::AddKey { key: more.key() }).unwrap();
+    assert_eq!(w.go(By::Two(1, &ana, &more), to_admin), Err(Refused::Proof)); // her other key is not another person
+    // Dan's touch was for another change
+    let c = w.change(&By::Key(1, &ana), to_admin);
+    let other = w.change(&By::Key(1, &ana), Op::Invite { role: Role::Admin, key: k, until });
+    let (d, d2) = (Sha256::digest(bytes(&c)), Sha256::digest(bytes(&other)));
+    let (a, b) = (ana.touch(&d, "https://hookprobe.example"), dan.touch(&d2, "https://hookprobe.example"));
+    let t = |k: &'static [u8], x: &'static (Vec<u8>, Vec<u8>, Vec<u8>)| Touch { credential_id: k, client_data: &x.0, auth_data: &x.1, signature: &x.2 };
+    let (a, b): (&'static _, &'static _) = (Box::leak(Box::new(a)), Box::leak(Box::new(b)));
+    let (ai, di): (&'static [u8], &'static [u8]) = (ana.id.clone().leak(), dan.id.clone().leak());
+    let mut out = vec![0; MAX_RECORD];
+    let n = record(&bytes(&c), &Proof::Two(t(ai, a), t(di, b)), &mut out).unwrap();
+    assert_eq!(w.put(out[..n].to_vec()), Err(Refused::Proof));
+    // together
+    w.go(By::Two(1, &ana, &dan), to_admin).unwrap();
+    assert_eq!(w.role(5), Some(Role::Admin));
+    before.go(By::Two(dan_number, &dan, &ana), to_admin).unwrap(); // either may begin
+    // Ana cannot make herself the only admin and go on alone
+    w.go(By::Key(1, &ana), Op::RemoveUser { user: 5 }).unwrap();
+    w.go(By::Key(1, &ana), Op::SetRole { user: dan_number, role: Role::Viewer }).unwrap();
+    assert_eq!(w.go(By::Key(1, &ana), Op::SetRole { user: dan_number, role: Role::Admin }), Err(Refused::OwnerKey));
 }
