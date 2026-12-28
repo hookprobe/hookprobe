@@ -366,8 +366,9 @@ class Decision(Tmp):
         self_contained(self, page, 2)
 
     def test_the_committed_adr_0084(self):
+        # the one trace committed under docs/factory/decisions/, not the archive: these counts are exact
         out = os.path.join(self.tmp, "adr-0084.html")
-        view.decision("adr:0084", out, archive_dir=None, traces_dir=TRACES, decisions_dir=DECISIONS)
+        view.decision("adr:0084", out, archive_dir=None, traces_dir=None, decisions_dir=DECISIONS)
         with open(out, encoding="utf-8") as f:
             page = f.read()
         self.assertEqual(len(re.findall(r'<li class="dev prov-reconstructed"', page)), 59)
@@ -375,6 +376,20 @@ class Decision(Tmp):
         self.assertIn("<td>acceptance</td><td>1</td>", page)
         self.assertIn("by act: merge of", page)
         self.assertEqual(len(re.findall(r"<tr><td>(?:<a [^>]*>)?#\d+", page)), 49)
+        self_contained(self, page, 2)
+
+    def test_adr_0084_with_the_live_archive_shows_every_event_of_the_trace_it_chose(self):
+        # Each archive after a change to the ADR adds a longer trace of it, so nothing here is a fixed number
+        # (#3106 turned g0 red on main through a pinned count, 2026-12-28).
+        out = os.path.join(self.tmp, "adr-0084-live.html")
+        view.decision("adr:0084", out, archive_dir=None, traces_dir=TRACES, decisions_dir=DECISIONS)
+        with open(out, encoding="utf-8") as f:
+            page = f.read()
+        block = re.search(r'<script type="application/json" id="decision-data">(.*?)</script>', page, re.S).group(1)
+        events = json.loads(block)["events"]
+        self.assertGreaterEqual(len(events), 59)       # never less than the committed trace
+        self.assertEqual(len(re.findall(r'<li class="dev prov-', page)), len(events))
+        self.assertGreaterEqual(len(re.findall(r"<tr><td>(?:<a [^>]*>)?#\d+", page)), 49)
         self_contained(self, page, 2)
 
     def test_cli(self):
