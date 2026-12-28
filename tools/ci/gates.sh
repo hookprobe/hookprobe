@@ -114,10 +114,15 @@ gate_g0() {
   if need shellcheck; then
     step "shellcheck tools/ci"          shellcheck -S warning tools/ci/*.sh tools/ci/heal/*.sh
   fi
-  # Five of g0's six minutes when they ran one after another.
-  steps_together "CI tooling self-tests" "python3 -I -m unittest discover -s tools/ci/tests -t tools/ci -q" \
-    "factory tooling self-tests" "python3 -I -m unittest discover -s tools/factory/tests -t tools/factory -q" \
-    "brand tooling self-tests" "python3 -I -m unittest discover -s tools/brand/tests -t tools/brand -q"
+  # The tooling's own tests take four minutes, the checks above half a minute: a pull request runs them when it can
+  # change what they test.
+  local tests=()
+  in_scope tools "CI and factory tooling self-tests" && tests+=(
+    "CI tooling self-tests" "python3 -I -m unittest discover -s tools/ci/tests -t tools/ci -q"
+    "factory tooling self-tests" "python3 -I -m unittest discover -s tools/factory/tests -t tools/factory -q")
+  in_scope brand "brand tooling self-tests" && tests+=(
+    "brand tooling self-tests" "python3 -I -m unittest discover -s tools/brand/tests -t tools/brand -q")
+  if [ ${#tests[@]} -gt 0 ]; then steps_together "${tests[@]}"; fi
 }
 
 gate_g1() {
@@ -224,11 +229,15 @@ ensure_browser() {   # the real-browser leg (HTTP + HTTPS pinned to the device k
 }
 
 gate_g3() {
-  in_scope ui "Mission Control typecheck, UI suite and end-to-end test" || return 0
+  local UI=0 DEVICE=0
+  in_scope ui "Mission Control typecheck, unit tests and UI suite" && UI=1
+  in_scope device "Mission Control on the device (QEMU, browser)" && DEVICE=1
+  [ $((UI + DEVICE)) -gt 0 ] || return 0
   need qemu-system-aarch64 || return 0
   need mcopy || return 0
   step "build Mission Control UI"      ensure_ui
   ensure_browser || echo "  [skip] Playwright Chromium unavailable — browser/HTTPS leg will be skipped"
+  if [ $UI = 1 ]; then
   # The UI's own proofs, before the device e2e: types, then behaviour in preview mode (shell,
   # capability gating, drawers, PlanDiff states, filters, exports, phone layouts).
   step "Mission Control typecheck (astro check)" ui_typecheck
@@ -244,6 +253,8 @@ gate_g3() {
   else
     echo "  [skip] Mission Control UI suite: Playwright unavailable"
   fi
+  fi
+  [ $DEVICE = 1 ] || return 0
   step "mc-e2e (heqk serves Mission Control, QEMU)" run_mce2e
   # A skipped browser leg must never pass as green in CI: it is the only proof of the device TLS
   # stack (ECDSA P-256 cert key + X25519MLKEM768) against a real browser.
@@ -253,6 +264,8 @@ gate_g3() {
 }
 
 gate_g4() {
+  # A pull request that changes no manifest or lock file adds no dependency; a new advisory is found on main and nightly.
+  in_scope deps "advisories, licences and SBOM of every lock file" || return 0
   if need cargo-deny; then
     local d
     while read -r d; do

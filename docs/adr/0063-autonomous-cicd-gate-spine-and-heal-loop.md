@@ -60,8 +60,21 @@ go green by not running something.
 from the crates' `path` dependencies, a short table of folders, and every source that names a changed file; anything
 unknown runs all). Every pull request had run 24 minutes of g1, 15 of them the Conductor's tests, whatever it changed.
 Main, the nightly, a local run and the proposals of heal and the factory (`autofix/*`) still run everything, so a
-wrong answer shows on main. g0 and g4 always run in full. The fuzzers get 10 s a target on a pull request and a merge,
+wrong answer shows on main. The fuzzers get 10 s a target on a pull request and a merge,
 and 60 s in the nightly. A closed pull request's checks are stopped (`pr-closed.yml`).
+
+**Extended the same day**, because a change of brand pictures still booted the kernel in QEMU. The same script now also
+decides for the QEMU gate and the fuzzers (`build-heqk.yml`, job `scope`), the supply-chain gate (g4: only when a
+manifest or lock file changes; main and the nightly find new advisories), the tooling's own tests in g0, and the two
+halves of g3 (Mission Control on sample data; Mission Control served by the kernel). g0's short checks always run. An
+optional dependency of the kernel counts only for the builds that switch it on, read from the build scripts. A step
+that gets no answer runs. Replayed on 349 failed g0 to g4 jobs of earlier pull requests, the rules drop 2 failed steps
+that were not also red on an unrelated pull request within a day; neither was caused by its change. Method: the
+dependency graph picks the checks of a change and main runs them all, as in
+[Uber's changed-target calculation](https://www.uber.com/blog/how-we-halved-go-monorepo-ci-build-time),
+[Wix's Bazel monorepo](https://www.wix.engineering/post/from-60-repos-to-one-how-wix-tackled-monorepo-migration-part-2)
+and [`determinator`](https://docs.rs/determinator/) for Rust. Choosing tests by a trained model
+([Meta](https://arxiv.org/pdf/1810.05286.pdf)) needs far more history than this repository has.
 
 ### D2 · G0 — "a gate that is not wired is not a gate"
 `tools/ci/g0_wiring.py` fails on: a nested live `.github/` (W1); a workflow without top-level
