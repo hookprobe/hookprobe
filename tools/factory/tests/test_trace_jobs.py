@@ -270,7 +270,8 @@ class Commands(Scratch):
     def test_verdicts_are_read_from_the_checks_output(self):
         self.assertEqual(TR.guard_verdicts("autofix guard: x\n  BLOCK A1 .github/x: protected\n  BLOCK A3 y: z\n  REJECTED\n"),
                          {"verdict": "rejected", "rules": {"A1": "block", "A2": "pass", "A3": "block", "A4": "pass",
-                                                           "A5": "pass", "A6": "pass", "A7": "pass"},
+                                                           "A5": "pass", "A6": "pass", "A7": "pass",
+                                                           "A8": "pass"},
                           "blocks": ["A1 .github/x: protected", "A3 y: z"], "flags": 0})
         self.assertEqual(TR.guard_verdicts("FAIL: empty diff")["verdict"], "error")
         self.assertEqual(TR.guard_verdicts("")["verdict"], "not_run")
