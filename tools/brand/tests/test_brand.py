@@ -255,7 +255,7 @@ class Repository(unittest.TestCase):
         for d in ("brand", "tools/brand", "os/mission-control/src/styles", "os/mission-control/src/store"):
             shutil.copytree(os.path.join(ROOT, d), os.path.join(self.root, d), ignore=shutil.ignore_patterns("__pycache__"))
         os.makedirs(os.path.join(self.root, "assets"))
-        for f in ("tokens.json", "DESIGN.md", "README.md", "assets/hookprobe-logo.svg") + lint.LOGO_COPIES:
+        for f in ("tokens.json", "DESIGN.md", "README.md", "assets/hookprobe-logo.svg", *lint.LOGO_COPIES):
             os.makedirs(os.path.dirname(os.path.join(self.root, f)), exist_ok=True)
             shutil.copy(os.path.join(ROOT, f), os.path.join(self.root, f))
 
@@ -358,7 +358,8 @@ class Repository(unittest.TestCase):
             path = os.path.join(self.root, rel)
             with open(path, encoding="utf-8") as fh:
                 was = fh.read()
-            for now in (was.replace("1579.57", "1580.57", 1), was.replace("</svg>", '<path d="M 0 0 L 10 10 L 20 20 L 30 30 Z"/></svg>'), None):
+            letter = "41.4913" if "41.4913" in was else "1579.57"      # LogoMark.tsx draws the letters too
+            for now in (was.replace("1579.57", "1580.57", 1), was.replace(letter, "40.5", 1), was.replace("</svg>", '<path d="M 0 0 L 10 10 L 20 20 L 30 30 Z"/></svg>'), None):
                 self.assertNotEqual(now, was)
                 os.remove(path)
                 if now is not None:

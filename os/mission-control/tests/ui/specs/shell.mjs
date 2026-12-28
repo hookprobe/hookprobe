@@ -8,6 +8,11 @@ export default async function (t) {
   ok(await vis(page.locator('.shell-rail:not(.shell-rail--pro)')), 'standalone default: the Layer 0 rail');
   ok(await page.locator('.shell-rail-item').filter({ hasText: /^(Home|Shield|My Network|Get Online|Timeline & Export)$/ }).count() === 5, 'five pillars');
   ok(await vis(page.getByText('Sample data')), 'Sample-data banner when no device answers');
+  const logo = await page.locator('.shell-rail-logo').boundingBox();
+  ok(logo && logo.width >= 120 && await page.locator('.shell-rail-logo path').count() === 10 && !(await vis(page.locator('.shell-rail-mark'))), `the rail shows the whole logo, the emblem between HOOK and PROBE (${logo?.width}px)`);
+  await page.setViewportSize({ width: 1100, height: 900 });
+  ok(await vis(page.locator('.shell-rail-mark')) && !(await vis(page.locator('.shell-rail-logo'))), 'the narrow rail shows the emblem alone');
+  await page.setViewportSize({ width: 1440, height: 900 });
 
   await page.click('.shell-rail-pro');
   await page.reload({ waitUntil: 'load' }); await page.waitForTimeout(500);
