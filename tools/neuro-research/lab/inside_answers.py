@@ -9,7 +9,9 @@ import ipaddress, os, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gap_cases as G  # noqa: E402
 HEX = "0123456789abcdef0123456789abcdef"
-# case: (should it be reported?, name, answers, what it is)
+# Harmless, but reported on purpose (HomePods, 2026-12-28): a rule that keeps them quiet would let an attacker through (doc 119, section 5.3)
+KNOWN = ("plex-own", "mail-list", "filter-v4", "filter-v6")
+# case: (is it an attack or a look-alike that must be reported?, name, answers, what it is)
 CASES = {
     "win-test": (False, "dns.msftncsi.com", ["fd3e:4f5a:5b81::1"], "Windows tests its connection; this is Microsoft's fixed answer"),
     "win-other": (True, "dns.msftncsi.com", ["fd00::1"], "the same name with another inside address"),
@@ -41,16 +43,17 @@ def make(d):
 
 
 def check(text):
-    T = G.tables(text); assert len(T) == 2, "the report has no second pass"; bad = 0
+    T = G.tables(text); assert len(T) == 2, "the report has no second pass"; bad = acc = 0
     for n, (must, q, ans, what) in CASES.items():
-        got = T[1].get(151, {}).get(n, 0); ok = (got > 0) == must; bad += not ok; print("%-11s wanted %-6s got %-6s %-5s %s" % (n, "report" if must else "quiet", "report" if got else "quiet", "ok" if ok else "WRONG", what))
-    print("%d of %d as wanted (the router's own path)" % (len(CASES) - bad, len(CASES))); return bad
+        got = T[1].get(151, {}).get(n, 0); ok = (got > 0) == must; known = not ok and n in KNOWN; bad += not ok and not known
+        print("%-11s wanted %-6s got %-6s %-5s %s" % (n, "report" if must else "quiet", "report" if got else "quiet", "ok" if ok else "known" if known else "WRONG", what)); acc += known
+    print("%d of %d as wanted, %d harmless ones reported on purpose, %d wrong (the router's own path)" % (len(CASES) - bad - acc, len(CASES), acc, bad)); return bad
 
 
 def selftest():
     f = case("win-test", 0)[2][1]; assert f.endswith(ipaddress.ip_address("fd3e:4f5a:5b81::1").packed) and G.csum(f[14:34]) == 0 and G.csum(f[26:34] + struct.pack(">BBH", 0, 17, len(f) - 34) + f[34:]) == 0
     row = lambda on: "| rule | %s |\n|---|\n| 151 x | %s |" % (" | ".join(CASES), " | ".join(str(int(n in on)) for n in CASES)); good = row({n for n, c in CASES.items() if c[0]})
-    assert check(good + "\n## AP-path pass\n" + good) == 0 and check(good + "\n## AP-path pass\n" + row(set(CASES))) == 5; print("PASS")
+    assert check(good + "\n## AP-path pass\n" + good) == 0 and check(good + "\n## AP-path pass\n" + row(set(CASES))) == 1 and check(good + "\n## AP-path pass\n" + row(set())) == 4 and set(KNOWN) < {n for n, c in CASES.items() if not c[0]}; print("PASS")
 
 
 if __name__ == "__main__":

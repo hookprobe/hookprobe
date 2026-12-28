@@ -201,11 +201,22 @@ Our count of 741,136 answers was on smart-home devices. Computers and media serv
 1. **Windows test:** quiet for exactly this name with exactly this address. No attacker chooses that answer.
 2. **Plex:** quiet when the answer is the address written in the first part of a name under `plex.direct`. This leaves a hole: the name works for any inside address, so an attacker could use it. The
    alternative is to keep the report and say "often a media server".
-3. **Block lists of mail servers:** quiet when the name starts with four numbers and the answer lies in 127.0.0.0/8, except 127.0.0.1.
+3. **Block lists of mail servers:** quiet when the name starts with four numbers and the answer lies in 127.0.0.0/8, except 127.0.0.1. *This proposal was wrong, see below.*
 4. **`0.0.0.0` and `::`:** when several unrelated names in the home get only this answer, the DNS service is a filter; from then on count them and do not report. Until then report. The number of names is
    not measured; 3 is our guess. It hides an attack with `0.0.0.0` in homes with such a service.
 
 `tools/neuro-research/lab/inside_answers.py` holds nine cases: the five above, and four that must still be reported, among them the same names with another address. 15a4eae81: 4 of 9 as wanted.
+
+**HomePods' answer (2026-12-28):**
+
+- **Windows test: taken**, in a small change after the pull request.
+- **Plex: still reported**, because of the hole named above.
+- **Block lists: not taken, and rightly.** An attacker can choose both the name and the answer: `1.2.3.4.evil.com` with `127.0.0.2` would have been quiet. On Linux that address reaches every service on the
+  device that listens on all addresses, for example Android debugging on port 5555. We had missed that.
+- **`0.0.0.0` and `::`: still reported** until the number of names is measured; a rule that learns this is the operator's decision.
+
+So four harmless lookups stay reported on purpose. The tool lists them as "known" and does not call them right. The price stays too: such a report starts the waiting time in which a real attack by the same
+device raises no event.
 
 ## 6. What we should say openly
 
