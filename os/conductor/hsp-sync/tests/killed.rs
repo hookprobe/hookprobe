@@ -3,9 +3,10 @@
 //! finishes the work, no key is lost, nothing is reported wrong, and every file is whole.
 use hsp_core::{Rights, Volume};
 use hsp_measure::Shell;
-use hsp_sync::files::{die_after, Killed};
+use hsp_sync::files::{die_after, power_out, watch, Killed};
 use hsp_sync::members::{admit, enrol, join, new_recovery, recover, request, revoke};
 use hsp_sync::{check, init, pull, push, put_back, remove, snapshot};
+use std::cell::Cell;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
@@ -15,11 +16,28 @@ use served::{big, cfg, entropy, number_of, Dir, Served};
 
 const ALL: Rights = Rights { read: true, write: true, delete: true, status: true };
 
-/// `f`, killed in its `at`-th change to a file (`None`), or its result if it makes fewer.
+thread_local! {
+    /// The case this thread runs: 0 the program is killed; 1 the computer loses its power in that moment and
+    /// the disk everything it may lose; more: some of it, drawn from this number.
+    static POWER: Cell<u64> = const { Cell::new(0) };
+}
+
+/// `f`, killed in its `at`-th change to a file (`None`), or its result if it makes fewer. The power may go in
+/// that moment, or right after `f` is done ([`POWER`]).
 fn killed<T>(at: usize, f: impl FnOnce() -> T) -> Option<T> {
+    watch();
     die_after(at);
     let r = catch_unwind(AssertUnwindSafe(f));
     die_after(usize::MAX);
+    let mut seed = POWER.get();
+    match seed {
+        0 => {}
+        1 => drop(power_out(&mut |_| 0)),
+        _ => drop(power_out(&mut |n| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % n
+        })),
+    }
     match r {
         Ok(r) => Some(r),
         Err(e) if e.is::<Killed>() => None,
@@ -27,16 +45,22 @@ fn killed<T>(at: usize, f: impl FnOnce() -> T) -> Option<T> {
     }
 }
 
-/// `case` for every place, several at once, until a run is not killed any more (`case` returns true).
+/// How many ways each place is tried: a kill, all lost, and some of it lost.
+const WAYS: usize = 4;
+
+/// `case` for every place and way, several at once, until a run is not killed any more (`case` returns true).
 fn every(what: &str, least: usize, case: impl Fn(usize) -> bool + Sync) {
-    let (next, whole) = (AtomicUsize::new(1), AtomicUsize::new(usize::MAX));
+    let (next, whole) = (AtomicUsize::new(WAYS), AtomicUsize::new(usize::MAX));
     std::thread::scope(|t| {
         for _ in 0..12 {
             t.spawn(|| loop {
-                let at = next.fetch_add(1, Relaxed);
-                if at >= whole.load(Relaxed) {
+                let n = next.fetch_add(1, Relaxed);
+                let (at, way) = (n / WAYS, n % WAYS);
+                // The run that is not killed any more is done in every way too: the power goes after it.
+                if at > whole.load(Relaxed) {
                     break;
                 }
+                POWER.set(if way < 2 { way } else { n } as u64);
                 assert!(at < 2_000, "it never ends");
                 if case(at) {
                     whole.fetch_min(at, Relaxed);
@@ -91,6 +115,14 @@ fn once(what: &str, node: &Served, state: &Dir, names: &[&str]) {
     }
     let p = run(node, 1, |s| push(s, &cfg(&state.0), &next.0, &mut entropy())).unwrap();
     assert!(p.stored.len() == names.len() && p.skipped.is_empty(), "{what}: {p:?}");
+}
+
+/// Device 2 becomes a member and joins.
+fn joined(node: &Served, state: &Dir, second: &Dir) -> String {
+    let (keys, print) = request(&second.0, &mut entropy()).unwrap();
+    run(node, 1, |s| admit(s, &cfg(&state.0), &keys, &print, &mut entropy())).unwrap();
+    run(node, 2, |s| join(s, &cfg(&second.0))).unwrap();
+    print
 }
 
 /// A first device that is enrolled and has stored `a`.
@@ -163,20 +195,29 @@ fn a_push_and_a_removal() {
 fn a_pull_and_a_file_put_back() {
     let big = big();
     every("pull", 10, |at| {
-        let (node, folder, to) = (node(), Dir::new("kill-folder"), Dir::new("kill-into"));
+        let (node, folder, to, second) = (node(), Dir::new("kill-folder"), Dir::new("kill-into"), Dir::new("kill-second"));
         let (state, _) = first(&node);
+        joined(&node, &state, &second);
         run(&node, 1, |s| pull(s, &cfg(&state.0), &to.0)).unwrap();
+        run(&node, 2, |s| pull(s, &cfg(&second.0), &folder.0)).unwrap();
         folder.write("a", b"a, the second version");
         folder.write("b", &big);
-        run(&node, 1, |s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+        run(&node, 2, |s| push(s, &cfg(&second.0), &folder.0, &mut entropy())).unwrap();
         let work = || run(&node, 1, |s| pull(s, &cfg(&state.0), &to.0));
         let r = killed(at, work);
         // Whatever is in the folder under a file's name is one whole version.
         assert!([&b"a"[..], b"a, the second version"].contains(&&to.read("a")[..]), "{at}");
         assert!(!to.0.join("b").exists() || to.read("b") == big, "{at}");
+        // The folder is stored before it is fetched again: an old version left in it must not go over the new one.
+        run(&node, 1, |s| push(s, &cfg(&state.0), &to.0, &mut entropy())).unwrap_or_else(|e| panic!("{at}: {e}"));
+        holds(&format!("push after pull {at}"), &node, 2, &second, &[("a", b"a, the second version"), ("b", &big)]);
         work().unwrap_or_else(|e| panic!("{at}: {e}"));
         assert!(to.read("a") == folder.read("a") && to.read("b") == big, "{at}");
         assert_eq!(std::fs::read_dir(&to.0).unwrap().count(), 2, "{at}: something is left in the folder");
+        // And this device goes on from what it fetched.
+        to.write("a", b"a, the third version");
+        let p = run(&node, 1, |s| push(s, &cfg(&state.0), &to.0, &mut entropy())).unwrap();
+        assert_eq!(p.stored, vec![("a".to_string(), 1, 3, 20)], "{at}: {p:?}");
         r.is_some()
     });
     every("put-back", 10, |at| {
@@ -221,9 +262,7 @@ fn a_second_device_comes_and_goes() {
     every("revoke", 10, |at| {
         let (node, second) = (node(), Dir::new("kill-second"));
         let (state, _) = first(&node);
-        let (keys, print) = request(&second.0, &mut entropy()).unwrap();
-        run(&node, 1, |s| admit(s, &cfg(&state.0), &keys, &print, &mut entropy())).unwrap();
-        run(&node, 2, |s| join(s, &cfg(&second.0))).unwrap();
+        let print = joined(&node, &state, &second);
         let work = || run(&node, 1, |s| revoke(s, &cfg(&state.0), &print, &mut entropy()));
         let r = killed(at, work);
         work().unwrap_or_else(|e| panic!("{at}: {e}"));

@@ -673,7 +673,7 @@ pub fn enrol(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, entropy: &mut dyn Entr
 
 /// A new device draws its keys: its public keys as text, and their fingerprint.
 pub fn request(state: &Path, entropy: &mut dyn EntropySource) -> Result<(String, String), String> {
-    std::fs::create_dir_all(state).map_err(|e| format!("{}: {e}", state.display()))?;
+    crate::files::folders(state).map_err(|e| format!("{}: {e}", state.display()))?;
     if state.join("key").exists() {
         return Err("this state holds a namespace key already: it is enrolled".into());
     }
