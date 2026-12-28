@@ -8,7 +8,7 @@
 use core::arch::global_asm;
 use core::fmt::{self, Write};
 
-mod uart;
+mod uart; pub mod mmio;
 mod exception;
 pub mod crashrec;
 pub mod bpf_jit;

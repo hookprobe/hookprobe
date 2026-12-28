@@ -11,7 +11,7 @@
 //! The split-virtqueue memory layout, buffers and all DEVICE-supplied-value bounds checks
 //! stay in the drivers — only register plumbing lives here.
 
-use core::ptr::{read_volatile, write_volatile};
+use crate::mmio;
 
 // ---- virtio-mmio (v2) ----
 const MMIO_BASE: usize = 0x0a00_0000;
@@ -38,11 +38,11 @@ const M_CONFIG: usize = 0x100;
 
 #[inline]
 unsafe fn r32(a: usize) -> u32 {
-    read_volatile(a as *const u32)
+    mmio::r32(a)
 }
 #[inline]
 unsafe fn w32(a: usize, v: u32) {
-    write_volatile(a as *mut u32, v)
+    mmio::w32(a, v)
 }
 
 /// virtio-pci modern register windows, as kernel VAs.
@@ -180,7 +180,7 @@ impl Transport {
             match self {
                 Transport::Mmio(b) => w32(b + M_STATUS, v as u32),
                 #[cfg(feature = "pci")]
-                Transport::Pci(p) => write_volatile((p.common + cc::STATUS) as *mut u8, v),
+                Transport::Pci(p) => mmio::w8(p.common + cc::STATUS, v),
             }
         }
     }
@@ -190,7 +190,7 @@ impl Transport {
             match self {
                 Transport::Mmio(b) => r32(b + M_STATUS) as u8,
                 #[cfg(feature = "pci")]
-                Transport::Pci(p) => read_volatile((p.common + cc::STATUS) as *const u8),
+                Transport::Pci(p) => mmio::r8(p.common + cc::STATUS),
             }
         }
     }
@@ -248,19 +248,19 @@ impl Transport {
                 #[cfg(feature = "pci")]
                 Transport::Pci(p) => {
                     let c = p.common;
-                    write_volatile((c + cc::Q_SELECT) as *mut u16, q);
-                    let max = read_volatile((c + cc::Q_SIZE) as *const u16);
+                    mmio::w16(c + cc::Q_SELECT, q);
+                    let max = mmio::r16(c + cc::Q_SIZE);
                     if max == 0 || max < size {
                         return false; // queue absent or too small
                     }
-                    write_volatile((c + cc::Q_SIZE) as *mut u16, size);
-                    write_volatile((c + cc::Q_MSIX) as *mut u16, NO_VECTOR); // poll mode
+                    mmio::w16(c + cc::Q_SIZE, size);
+                    mmio::w16(c + cc::Q_MSIX, NO_VECTOR); // poll mode
                     // 64-bit fields written as two 32-bit halves (permitted by the spec).
                     for (off, a) in [(cc::Q_DESC, desc), (cc::Q_DRIVER, avail), (cc::Q_DEVICE, used)] {
                         w32(c + off, a as u32);
                         w32(c + off + 4, (a >> 32) as u32);
                     }
-                    write_volatile((c + cc::Q_ENABLE) as *mut u16, 1);
+                    mmio::w16(c + cc::Q_ENABLE, 1);
                     true
                 }
             }
@@ -273,12 +273,12 @@ impl Transport {
                 Transport::Mmio(b) => w32(b + M_QUEUE_NOTIFY, q as u32),
                 #[cfg(feature = "pci")]
                 Transport::Pci(p) => {
-                    write_volatile((p.common + cc::Q_SELECT) as *mut u16, q);
-                    let off = read_volatile((p.common + cc::Q_NOTIFY_OFF) as *const u16) as usize;
+                    mmio::w16(p.common + cc::Q_SELECT, q);
+                    let off = mmio::r16(p.common + cc::Q_NOTIFY_OFF) as usize;
                     // Bounded by the 4 KiB notify window we mapped (device-supplied offset).
                     let a = p.notify + off * p.notify_mult as usize;
                     if a + 2 <= p.notify + 0x1000 {
-                        write_volatile(a as *mut u16, q);
+                        mmio::w16(a, q);
                     }
                 }
             }
@@ -289,9 +289,9 @@ impl Transport {
     pub fn config_u8(&self, off: usize) -> u8 {
         unsafe {
             match self {
-                Transport::Mmio(b) => read_volatile((b + M_CONFIG + off) as *const u8),
+                Transport::Mmio(b) => mmio::r8(b + M_CONFIG + off),
                 #[cfg(feature = "pci")]
-                Transport::Pci(p) => read_volatile((p.device + off) as *const u8),
+                Transport::Pci(p) => mmio::r8(p.device + off),
             }
         }
     }
