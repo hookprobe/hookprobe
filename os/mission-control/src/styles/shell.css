@@ -146,12 +146,12 @@
 .plan-diff-line--changed { background: rgba(0,180,255,.06); color: var(--hp-text-primary); }
 .plan-diff-mark { width: 10px; flex: 0 0 auto; font-weight: 700; }
 .plan-diff-line--added .plan-diff-mark { color: var(--hp-green); }
-.plan-diff-line--removed .plan-diff-mark { color: var(--hp-red); }
+.plan-diff-line--removed .plan-diff-mark { color: var(--hp-color-status-critical-fg); }
 .plan-diff-line--changed .plan-diff-mark { color: var(--hp-cyan); }
 .plan-diff-warn { margin: 0; font-size: 13px; color: var(--hp-amber); }
 .plan-diff-status { margin: 0; font-size: 14px; color: var(--hp-text-secondary); min-height: 1em; }
 .plan-diff--verified .plan-diff-status { color: var(--hp-green); font-weight: 600; }
-.plan-diff--failed .plan-diff-status { color: var(--hp-red); }
+.plan-diff--failed .plan-diff-status { color: var(--hp-color-status-critical-fg); }
 .plan-diff-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .plan-steps { list-style: none; margin: 0; padding: 0; display: flex; gap: 6px; flex-wrap: wrap; font-size: 12px; }
 .plan-step { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--hp-border); color: var(--hp-text-muted); }
@@ -160,7 +160,7 @@
 .plan-step--now::before { content: '● '; }
 .plan-step--done { border-color: rgba(0,255,157,.4); color: var(--hp-green); }
 .plan-step--done::before { content: '✓ '; }
-.plan-step--failed { border-color: rgba(255,107,107,.4); color: var(--hp-red); }
+.plan-step--failed { border-color: var(--hp-color-status-critical-border); color: var(--hp-color-status-critical-fg); }
 .plan-step--failed::before { content: '✕ '; }
 
 /* ── Gate (greyed with a reason) ────────────────────────────────────────── */

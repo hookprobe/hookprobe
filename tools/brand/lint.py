@@ -371,6 +371,18 @@ NAME_SET = re.compile(r"(--hp-[a-z0-9-]+)\s*:\s*([^;]+);")
 NAME_OWN = re.compile(r"(--hp-[a-z0-9-]+)[\"']?\s*:")
 
 
+def ui_texts(root) -> dict:
+    """{file: its text, comments blanked} for every Mission Control source file."""
+    texts = {}
+    for dirpath, dirs, files in os.walk(os.path.join(root, UI)):
+        dirs.sort()
+        for f in sorted(files):
+            if f.endswith((".css", ".tsx", ".ts", ".astro")):
+                rel = os.path.relpath(os.path.join(dirpath, f), root)
+                texts[rel] = blank(read(root, rel), COMMENT)
+    return texts
+
+
 def ui_names(root) -> tuple:
     """({name: [file]} nothing defines, {name: [file]} the bridge retires) for each --hp-* name Mission Control reads.
 
@@ -382,20 +394,15 @@ def ui_names(root) -> tuple:
             known.add(name)
             if rel.endswith("legacy-bridge.css") and value.strip() == build.RETIRED:
                 retired.add(name)
-    unknown, gone, texts = {}, {}, {}
-    for dirpath, dirs, files in os.walk(os.path.join(root, UI)):
-        dirs.sort()
-        for f in sorted(files):
-            if f.endswith((".css", ".tsx", ".ts", ".astro")):
-                rel = os.path.relpath(os.path.join(dirpath, f), root)
-                texts[rel] = blank(read(root, rel), COMMENT)
-                known |= set(NAME_OWN.findall(texts[rel]))
+    unknown, gone, texts = {}, {}, ui_texts(root)
+    for text in texts.values():
+        known |= set(NAME_OWN.findall(text))
     for rel, text in texts.items():
-                for name in sorted(set(NAME_USE.findall(text))):
-                    if name not in known:
-                        unknown.setdefault(name, []).append(rel)
-                    elif name in retired:
-                        gone.setdefault(name, []).append(rel)
+        for name in sorted(set(NAME_USE.findall(text))):
+            if name not in known:
+                unknown.setdefault(name, []).append(rel)
+            elif name in retired:
+                gone.setdefault(name, []).append(rel)
     return dict(sorted(unknown.items())), dict(sorted(gone.items()))
 
 
@@ -406,6 +413,40 @@ def check_names(root) -> list:
              for name, files in unknown.items() for f in files]
             + [f"N1 {f}: reads {name}, which is retired (the bridge sets it to none). Delete the use"
                for name, files in gone.items() for f in files])
+
+
+TEXT_USE = re.compile(r"(?<![\w-])color[\"']?\s*:\s*[\"']?var\(\s*(--hp-[a-z0-9-]+)")
+SURFACES = ("surface.sunken", "surface.canvas", "surface.raised", "surface.overlay")
+UI_THEME, TEXT_MIN = "dark", 4.5        # Mission Control is served dark (Shell.astro); WCAG 2.2 SC 1.4.3
+
+
+def faint_fills(t) -> dict:
+    """{--hp-* name: contrast} for each status or severity fill too faint to be text on a Mission Control surface.
+
+    Old names the bridge maps to such a fill are included. The fills come from the tokens, so the list follows them."""
+    faint, head = {}, f"color.{UI_THEME}."
+    for path in t.index:
+        group, _, key = path[len(head):].partition(".")
+        if (not path.startswith(head) or group not in ("status", "severity") or key.startswith("on-")
+                or key.endswith(("-fg", "-subtle", "-border"))):
+            continue
+        c = min(colorlab.contrast(t.opaque(UI_THEME, f"{group}.{key}"), t.opaque(UI_THEME, s)) for s in SURFACES)
+        if c < TEXT_MIN:
+            faint[path] = c
+    names = {t.css_var(path): c for path, c in faint.items()}
+    names.update({old: faint[m["becomes"]] for old, m in t.ext["legacy"].items() if m["becomes"] in faint})
+    return names
+
+
+def check_text_colour(root, t) -> list:
+    """C3: no allowance. A fill is for shapes and borders; text takes the -fg name, which rule C1 holds at 4.5:1."""
+    faint, out = faint_fills(t), []
+    for rel, text in ui_texts(root).items():
+        for m in TEXT_USE.finditer(text):
+            if m.group(1) in faint:
+                out.append(f"C3 {rel}:{text.count(chr(10), 0, m.start()) + 1}: text in {m.group(1)}, a fill that is "
+                           f"{faint[m.group(1)]:.2f}:1 on a dark surface (text needs {TEXT_MIN}:1). Use the -fg name of that status")
+    return out
 
 
 def lowerable(root, counts) -> list:
@@ -445,7 +486,7 @@ def check(root) -> list:
     errs += check_themes(t) + check_palette(t) + check_contrast(t) + check_separation(t) + check_recipes(t) + check_pictures(root) + check_briefs(root, rules)
     for rel in public_files(root):
         errs += check_text(read(root, rel), rules, rel)
-    return errs + check_logos(root) + check_templates(root, t) + check_debt(root, t) + check_names(root)
+    return errs + check_logos(root) + check_templates(root, t) + check_debt(root, t) + check_names(root) + check_text_colour(root, t)
 
 
 def main(argv=None) -> int:

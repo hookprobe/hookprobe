@@ -42,7 +42,7 @@
 .home-verdict h1 { margin: 0; font-size: 36px; font-weight: 700; letter-spacing: -.02em; color: var(--hp-text-primary); }
 .home-verdict--protected h1 { color: var(--hp-green); }
 .home-verdict--needs-attention h1 { color: var(--hp-amber); }
-.home-verdict--critical h1 { color: var(--hp-red); }
+.home-verdict--critical h1 { color: var(--hp-color-status-critical-fg); }
 .home-verdict p { margin: 0; }
 .home-verdict .home-lead { font-size: 18px; color: var(--hp-text-primary); }
 .home-verdict .home-meta { font-size: 13px; color: var(--hp-text-muted); display: flex; align-items: center; gap: 10px; }
@@ -118,7 +118,7 @@
 .go-link-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
 .go-link-name { font-size: 16px; font-weight: 600; color: var(--hp-text-primary); }
 .go-state--up { color: var(--hp-green); font-size: 13px; }
-.go-state--down { color: var(--hp-red); font-size: 13px; }
+.go-state--down { color: var(--hp-color-status-critical-fg); font-size: 13px; }
 .go-adv { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
 .go-adv > div { padding: 14px; border: 1px solid var(--hp-border); border-radius: var(--hp-radius); font-size: 14px; color: var(--hp-text-secondary); }
 .go-adv b { display: block; color: var(--hp-text-primary); font-weight: 600; margin-bottom: 2px; }
