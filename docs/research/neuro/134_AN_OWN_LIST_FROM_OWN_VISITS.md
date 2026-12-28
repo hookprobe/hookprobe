@@ -129,3 +129,22 @@ Sums before the visit:
 38561198ea004e594a291b95de42ec138c62b26765cbc74333a7991dcc6d6035  free5.txt
 83daeb823ea26ac90b667cfd5bf0b5b36e1c007fff49411fb7fbdc442f89ccbd  full2.txt
 ```
+
+## 11. The unopened half: result (2026-12-28)
+
+All 149 websites were visited, 24 of them still loading after 15 seconds; 144 called names outside their own: 878 outside names, 8,633 requests, 2,142 of them to names in the reference. Sum of the visit: `83faa2d13f1b37269b8e1fdd3e9c4f62c6783a646597884b606af9581ee6bf15`.
+
+**1. The gain.** The free list stops 72.7% of the requests to names in the reference (1,557), the free list with the ten 75.4% (1,614): **2.7 points more**, on websites that had no part in finding the names. That is a little more than on the finding half (2.3), not less as expected.
+
+**2. Five of the ten appear**, on 33 of the 144 websites: the collecting address of Google Analytics and Piano's collector on 11 each, DoubleVerify on 8, Marfeel on 6, InMobi's visit counter on 3. The other five, among them the two regional names, were not called here.
+
+**3. New candidates.** Over both halves the rule with K = 2 proposes 85 names. 24 of them are in neither the free list nor the ten nor the eight already left out. Judged one by one:
+
+- **Eleven look safe to block:** Microsoft's advertising beacon (`bat.bing.net`) and its session recorder's collector (`s.clarity.ms`), the two Mediavine advertising names, Assertive Yield's advertising statistics (`event.ay.delivery`), FreeWheel's pixel (`p2.fwpixel.com`), GfK's audience measurement (`es1-s2s.sensic.net`), the collectors of Schibsted and DPG Media, Viafoura's beacon, and Usercentrics' counting pixel. All eleven also stand in the reference; they were judged by what they did and who runs them.
+- **Thirteen stay open:** `www.facebook.com`; payment and subscription names (`r.stripe.com`, a Chargebee name); comments and forums (`engage.vanilla.tools`); content that pages show (a stories service, a radio service, a video marketplace); the name that stores the answer to the cookie question (`consent-api.service.consent.usercentrics.eu`); `contributor.google.com`; and four whose purpose could not be found out, three of them in the reference.
+
+**Do websites still open with the eleven?** The 26 websites that call one of them, twice with the free list and the ten and twice with the eleven added, the same mark as in section 9, written down first: none harmed. Five could not be judged because a visit without the eleven came back empty.
+
+**Where this stands.** The eleven are a proposal. They have no measured gain: no unseen half is left, and a fair figure needs new websites. They are not in `own_names.txt` and in no list.
+
+Order of the work: the plan of section 10 was committed as `38a93856c` at 18:25 on 2026-12-28, before the visit; the result as `c6fb54cd8`. Both were moved onto a newer main afterwards, the text unchanged.
