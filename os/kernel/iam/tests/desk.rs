@@ -434,9 +434,10 @@ fn many_strangers() {
     assert_eq!(why(w.answer(same(100), &ana.get(&c))), Why::NotAsked);
     w.finish(me, &Proof::Touch(ana.get(&c).touch())).unwrap();
     // and they are forgotten after two minutes
-    w.up += ANSWER_SECS;
-    for n in 100..104 {
+    w.up += 1;
+    for n in 100..108 {
         w.ask(same(n));
+        w.up += if n == 103 { ANSWER_SECS } else { 0 };
     }
     // a table full of work of people inside is not touched
     let mut d: Desk<4> = Desk::new();
