@@ -25,6 +25,8 @@
 - The tables that doc 122 saved from these recordings are on the Mac. No recording is opened again.
 - **Both parts are used data.** Doc 122 counted the bytes sent to new places, doc 124 the places a day. Known from there: 437 full names over all devices and the whole time, learning included, and
   that the highest device met 22 registered domains in a day. **Nobody looked at how long a device keeps using a new place.** So a pass confirms on used data; it is not an unseen test.
+- **Known from doc 122 §8 for the development part:** 959 device-days after learning; new places met after it: 1,775 by /24, 105 by full name, 76 by registered domain. For the bar, at most 9 of them may reach
+  H hours. By /24 that looks out of reach.
 - Smart-home devices only. Not smart TVs (doc 125 showed 12 new places with 1 MB or more in 23 days), not computers, not phones.
 
 ## 3. Choice and bars, fixed now
