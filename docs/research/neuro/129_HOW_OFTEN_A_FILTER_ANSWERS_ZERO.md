@@ -122,4 +122,4 @@ because its program had the same gap. The counter is repaired, and the same save
 | The other three TVs, all smart-home devices | | the same |
 
 Outputs: tables `83308ef9f6fb8b7b1a250a962a55dbc57ed77ee44160ee7e4b0868f1ff06ba47`, office `d782910cf593054727e6ba4f22109018661d650d888e650478b3cfc3e9891acd`; counter `14834f34139f4d07d9de20dc3c7019c8ea0fa9fa32bcf4bd89923110e0f6a953`.
-**Recount of the corrected figures:** open.
+**Recount of the corrected figures:** equal, by intel-data with its own list reader: all 32 devices, all ten office groups, the minutes and the inside answers.

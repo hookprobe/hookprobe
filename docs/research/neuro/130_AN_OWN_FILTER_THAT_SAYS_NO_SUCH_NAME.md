@@ -80,4 +80,4 @@ The counter had not read most of the list's exceptions; [doc 129](129_HOW_OFTEN_
 | Office computers | 311 | 310 | 18.75 | 18.69 | 0.14: broken |
 | Office servers | 32 | 32 | 9.14 | 9.14 | 0.14: broken |
 
-Highest number of different blocked domains in 10 minutes: 177 instead of 178. Output `eb1c5131129aeb6f446dd458b0951a17a05ce4711b03a93013c8a81e1fe60d35`; `filter_missing.py` is unchanged and uses the repaired reader of `filter_answers.py`. **Recount of the corrected figures:** open.
+Highest number of different blocked domains in 10 minutes: 177 instead of 178. Output `eb1c5131129aeb6f446dd458b0951a17a05ce4711b03a93013c8a81e1fe60d35`; `filter_missing.py` is unchanged and uses the repaired reader of `filter_answers.py`. **Recount of the corrected figures:** equal, by intel-data with its own list reader: all 85 lines and the four sums.
