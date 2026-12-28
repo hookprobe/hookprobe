@@ -284,8 +284,9 @@ pub fn dns_reply(dns: &[u8], client: u32) -> Option<()> {
 }
 
 fn sent(dev: u32, addr: u64, net: u64, bytes: u64, show: core::fmt::Arguments) {
-    // single-purpose devices only (the device baseline's class); the others are counted and left alone
-    if dev == 0 || crate::devbase::kind_of(dev) != 1 {
+    // single-purpose devices only (the device baseline's class), without smart TVs and streaming boxes (doc 125);
+    // the others are counted and left alone
+    if dev == 0 || crate::devbase::kind_of(dev) != 1 || crate::devbase::is_tv(dev) {
         unsafe { OTHER += 1 };
         return;
     }
@@ -326,6 +327,25 @@ pub fn sent6(dev: u32, dst: &[u8; 16], bytes: u64) {
         return;
     }
     sent(dev, addr_key6(dst), net_key6(dst), bytes, format_args!("{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}::/48", dst[0], dst[1], dst[2], dst[3], dst[4], dst[5]));
+}
+
+/// Bench `devcounts`: the key of the registered domain of the name `dev` resolved for `addr`, if it has one.
+#[cfg(feature = "devcounts")]
+pub fn domain_of(dev: u32, addr: u64) -> Option<u64> {
+    // SAFETY: as in `dns_reply`.
+    let m = unsafe { &*core::ptr::addr_of!(M) };
+    m.text(dev as u64, addr).map(|x| name_key(crate::devcounts::registered(x)))
+}
+/// Self-test hooks of `devcounts`: one answer, and nothing left behind.
+#[cfg(all(feature = "devcounts", not(feature = "cm5")))]
+pub fn learn(dev: u32, addr: u64, name: &[u8]) {
+    unsafe { &mut *core::ptr::addr_of_mut!(M) }.answer(0, dev as u64, addr, name_key(name), name)
+}
+#[cfg(all(feature = "devcounts", not(feature = "cm5")))]
+pub fn forget() {
+    let m = unsafe { &mut *core::ptr::addr_of_mut!(M) };
+    m.restart();
+    m.n = Count::default();
 }
 
 /// `[P-newplace]`: the model's 17 sequences (`newplace --cases`) with the results written there, the DNS reply

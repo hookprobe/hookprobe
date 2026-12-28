@@ -129,3 +129,23 @@ pub fn kind_of(ip: u32) -> u8 {
     let t = unsafe { &*core::ptr::addr_of!(T) };
     t.iter().find(|d| d.ip == ip && d.first != 0).map_or(0, |d| d.kind)
 }
+
+/// Bench `newplace`: the devices identified as a smart TV or a streaming box (Neuro doc 125: left out of two rules).
+#[cfg(feature = "newplace")]
+static mut TV: [u32; DEVS] = [0; DEVS];
+
+/// The device identification gave `ip` this category (asked once per device, see [`observe`]).
+#[cfg(feature = "newplace")]
+pub fn note_class(ip: u32, category: &str) {
+    let t = unsafe { &mut *core::ptr::addr_of_mut!(TV) };
+    t.iter_mut().filter(|x| **x == ip).for_each(|x| *x = 0);
+    if matches!(category, "tv" | "media") {
+        // full: the oldest mark goes (the table is as long as the baseline's own)
+        let i = t.iter().position(|&x| x == 0).unwrap_or_else(|| { t.rotate_left(1); DEVS - 1 });
+        t[i] = ip;
+    }
+}
+#[cfg(feature = "newplace")]
+pub fn is_tv(ip: u32) -> bool {
+    unsafe { &*core::ptr::addr_of!(TV) }.contains(&ip)
+}

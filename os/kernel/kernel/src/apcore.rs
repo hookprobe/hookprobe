@@ -633,7 +633,7 @@ pub fn wan4<N: ApNic>(f: &[u8], inside_macs: [&[u8; 6]; 2], v6: &V6Us, pol: &mut
     crate::rules::scan_response_hook(&nbuf[..m]);
     #[cfg(feature = "httplens")]
     crate::httplens::tap(&nbuf[..m], false); // bench HTTP lens: the inbound IPv4 frame after un-NAT
-    let m = crate::shield::on_reply_frame(nbuf, m, nic.ticks());
+    let m = crate::shield::on_reply_frame(nbuf, m, nic.ticks()); #[cfg(feature = "devcounts")] crate::devcounts::inbound4(&nbuf[..m]);
     if in_if == nat::IF_ETH1 {
         return Wan4::Deliver { len: m, eth1: true };
     }
@@ -939,7 +939,7 @@ pub fn client4<N: ApNic>(
             let dport = u16::from_be_bytes([frame[l4 + 2], frame[l4 + 3]]);
             let single = || {
                 dh.leases.iter().find(|l| l.used && l.mac == smac).is_some_and(|l| {
-                    let id = crate::devid::classify(&smac, &l.host[..l.hlen as usize], &l.vendor[..l.vlen as usize], &l.prl[..l.plen as usize]);
+                    let id = crate::devid::classify(&smac, &l.host[..l.hlen as usize], &l.vendor[..l.vlen as usize], &l.prl[..l.plen as usize]); #[cfg(feature = "newplace")] crate::devbase::note_class(u32::from_be_bytes(sip), id.category);
                     crate::devbase::is_single_purpose(id.category)
                 })
             };
@@ -1685,7 +1685,7 @@ pub fn wan6(frame: &[u8], v6: &mut arch_aarch64::ip6lan::V6Lan, now_ms: u64, pol
                 Wan6::IdsDrop
             } else {
                 // F-14: Shield's reply check (a CNAME into a blocked name), as `wan4` does for IPv4
-                Wan6::Deliver(crate::shield::on_reply_frame6(v6buf, k, attrib, crate::clock::ticks()))
+                #[cfg(feature = "devcounts")] crate::devcounts::inbound6(&v6buf[..k], attrib); Wan6::Deliver(crate::shield::on_reply_frame6(v6buf, k, attrib, crate::clock::ticks()))
             }
         }
     }
