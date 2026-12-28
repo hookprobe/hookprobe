@@ -246,12 +246,16 @@ CBOR through `hsp-wire`'s strict profile (at most 4 KiB, nesting 3). Key 0 is th
 
 | Type | Name | Keys |
 |---|---|---|
-| 1 | `CONFIG` | 1 IPv6 `[address, prefix]`; 2 IPv4 `[address, prefix]`; 3 DNS servers (at most 4); 4 routes, `[address, prefix]` each (at most 32); 5 MTU (1,280 to 9,000, required); 6 full tunnel (bool) |
+| 1 | `CONFIG` | 1 IPv6 `[address, prefix]`; 2 IPv4 `[address, prefix]`; 3 DNS servers (at most 4); 4 routes, `[address, prefix]` each (at most 32); 5 MTU (1,280 to 9,000, required); 6 full tunnel (bool, required) |
 | 2 | `PATH` | none |
 | 3 | `CLOSE` | 1 reason: 0 normal, 1 revoked, 2 shutdown, 3 handshake again |
 | 4 | `WAIT` | 1 what for: 0 the owner's confirmation |
 
 - A `CONFIG` must give at least one address.
+- The MTU and the full-tunnel flag are always sent. A list with no entry is sent by leaving its key out, never as
+  an empty list. So one message has one encoding: what a reader accepts, written again, is the same bytes. (Until
+  2026-12-28 the reader took a `CONFIG` without key 6 as a full tunnel, and took empty lists; no writer sent either.
+  Found by `htp-wire/tests/mutate.rs`.)
 - An address is 4 or 16 bytes, and its prefix must fit it.
 - A key this version does not know is refused, not skipped: the protocol is not frozen.
 
