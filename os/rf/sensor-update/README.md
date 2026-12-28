@@ -73,7 +73,7 @@ input or output: it gives the bytes of a copy (`encode`), says what two copies h
 - `next` refuses a state with a lower floor than the one the store holds.
 
 **Promised**, if a write changes no byte outside its copy and a copy is written from its
-first byte to its last, over a whole copy or over erased bytes: after a write cut at any
+first byte to its last, over a whole copy or over bytes erased to all zeros or all ones: after a write cut at any
 byte, `load` gives the state before the write or the state being written, and nothing
 else. Tested at every cut point of 3,000 made-up writes in three kinds of store.
 
@@ -105,6 +105,35 @@ and at every power-on: the store held a state; that state was the one before the
 write or the one being written; the floor read was never lower than one read before;
 nothing was started that the stand-in verifier had not accepted or that was under the
 floor; no trial ran more than its three starts.
+
+[`rf-fuzz`](../rf-fuzz/)'s `update_store` check runs the rules and the store together
+through any life of one unit that bytes can spell, and holds them to what is said above.
+
+## An image that was never kept can start without a trial
+
+Rule 3 starts the other slot when the kept image cannot run, and asks of it only what is
+asked of any image: the verifier accepted it and it is not below the floor. It does not
+ask where the image came from. So the other slot's image is started, not on trial, and
+becomes the kept one, when it is
+
+- an image whose trial ended on an earlier start: it ran out of starts or gave itself up.
+  Only on the start where the trial ends is it passed over; one start later nothing
+  remembers it;
+- an image written to its slot and never staged, because power went between the two or
+  it was given no starts.
+
+Neither completed a handshake or passed a self-test, which requirement 5 asks of an
+image before it is kept. The floor does not rise for it, so a kept-grade image can still
+replace it. `rf-fuzz` found this (its seeds
+`an-image-that-gave-its-trial-up-and-the-kept-one-is-damaged`,
+`damaged-during-a-trial` and `the-kept-image-is-damaged-and-the-other-runs` show it, and
+its check counts such starts and does not forbid them).
+
+**It is left as it is, for a decision.** Starting the recovery image there instead needs
+the store to remember that the other slot's image is unproven, from before the image is
+written until it is kept: one more thing stored, and one more write in an update's
+steps. Dropping rule 3 would do it with nothing stored, and would also take away the
+start of a second copy of the factory's image when the first is damaged.
 
 ## Limits
 

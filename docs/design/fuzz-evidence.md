@@ -50,7 +50,7 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 
 ## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
 
-`tools/fuzz/heqk-rf`, five targets (a sixth to a fifteenth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
+`tools/fuzz/heqk-rf`, five targets (a sixth to a seventeenth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
 inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`, and
 `radio_environment` (the count of what the Bluetooth and Wi-Fi scans see, added later the same day). Each
 target is one call into `os/rf/rf-fuzz`, which states the properties and whose README holds the detail, the two
@@ -270,6 +270,46 @@ a memory limit of 2048 MB, **without the address sanitizer**:
 
 ```
 emitter_area:  Done 418710 runs in 301 second(s)   0 crashes
+```
+
+It has not run in CI.
+
+A sixteenth target, `update_store`, followed: the life of one sensor unit through `os/rf/sensor-update`, the rules
+for which image a unit starts and the store of two copies their state is kept in. Bytes spell the life: images
+offered, written, staged, kept, given up and damaged, the unit started again and again, and writes to the store cut
+short at any byte; or the store is taken as the 48 bytes found. The check holds the crate to what it states: nothing
+starts that the verifier refused, that is below the floor or that is older than an image that was kept; the floor
+never falls; an image on trial starts no more often than it was given starts and is kept only after its handshake
+and its self-test; and after a write cut at any byte the store holds the state before the write or the state being
+written. It broke none of that. It did show one thing the rules allow and the requirement they follow does not:
+when the kept image cannot run, the other slot's image is started and becomes the kept one even if it was offered
+and never kept (its trial ran out or was given up on an earlier start, or it was written and never staged). That is
+written down in `os/rf/sensor-update/README.md` and left for a decision; the check counts such starts and does not
+forbid them. The crate's statement of when a cut write is safe was also made exact (over bytes erased to all zeros
+or all ones, not to any one value). Of 57 faults put into the crate one at a time, the tests of
+`os/rf/rf-fuzz` stop 56, 51 by a stated property and 5 only by the test that pins the seeds; the one left changes
+nothing (`os/rf/rf-fuzz/README.md`). Run by hand on the same development machine, 300 s from its
+forty-five seeds (lives made up here), under a memory limit of 2048 MB, **without the address sanitizer**:
+
+```
+update_store:  Done 2853012 runs in 301 second(s)   0 crashes
+```
+
+It has not run in CI.
+
+A seventeenth target, `track_pair`, came with it: two position reports of one sender through `os/rf/track-check`,
+which the two decoders of position broadcasts hand their reports to. The crate gives a distance two places are at
+least apart, every rounding toward the smaller, and calls a track implausible when joining them needs more than the
+caller's limit. The check works out, with whole numbers, a way between the two places on the same sphere (along a
+meridian and then along the parallel nearer a pole, or over either pole) and holds the distance under it; on one
+meridian and on the equator, where the answer is a chord, it holds it between a lower and an upper bound of that
+chord; and it holds the verdict to the speed the distance and the time give. It found no defect. Of 32 faults put into the
+crate one at a time, the tests stop all, 28 by a stated property and 4 only by the test that pins the seeds. Run
+by hand, 300 s from its twenty-four seeds (places made up here), under a memory limit of 2048 MB, **without the
+address sanitizer**:
+
+```
+track_pair:  Done 95852201 runs in 301 second(s)   0 crashes
 ```
 
 It has not run in CI.

@@ -150,8 +150,10 @@ dependencies = [
  "sensor-detect",
  "sensor-ingest",
  "sensor-unit",
+ "sensor-update",
  "spectrum-ingest",
  "steady-detector",
+ "track-check",
 ]
 
 [[package]]

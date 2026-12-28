@@ -38,10 +38,13 @@
 //!
 //! **If** a write changes no byte outside the copy it is aimed at, and the bytes of a
 //! copy are written from the first to the last, over a whole copy or over bytes all
-//! erased to one value, **then** after a write cut at any byte [`load`] gives the state
-//! before the write or the state being written, and nothing else. In those cases a cut
-//! copy is whole only if it is byte for byte the old copy or the new one: the number
-//! stands at both ends, and the two must agree.
+//! erased to zeros or all to ones, **then** after a write cut at any byte [`load`]
+//! gives the state before the write or the state being written, and nothing else. In
+//! those cases a cut copy is whole only if it is byte for byte the old copy or the new
+//! one: the number stands at both ends, and the two must agree. (Zeros and ones are the
+//! two numbers no write has. Over bytes erased to another value the write whose number
+//! is that byte four times would find its number standing at the end before it got
+//! there, and only the checksum would be left.)
 //!
 //! For anything else in a cut copy (a cut over an earlier cut, an erase that stopped
 //! half way, bytes that decayed) only the checksum stands in the way: random bytes pass

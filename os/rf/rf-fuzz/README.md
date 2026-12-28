@@ -1,11 +1,13 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # rf-fuzz
 
-Checks for the code in this workspace that reads bytes an unknown sender chose, and five
+Checks for the code in this workspace that reads bytes an unknown sender chose, and seven
 for code a step further in: the reader of a recording of samples with the transform
 behind it, the sorter of a list of bursts with the two detectors of hoppers behind it,
 the whole path from spectra to events, the stage that forms hypotheses from times of
-several clocks, and the arithmetic that says in what area an emitter lies. Each check takes any byte string, runs the code on it, and panics when
+several clocks, the arithmetic that says in what area an emitter lies, the rules for
+which image a sensor unit starts with the store their state is kept in, and the check on
+two position reports of one sender. Each check takes any byte string, runs the code on it, and panics when
 something that must hold for every input does not. See the workspace
 [README](../README.md).
 
@@ -35,6 +37,8 @@ same way. This crate and
 | `correlate` | `rf-correlate`: firings of the two rules for hoppers, frames of location broadcasts and spans from four receivers, in any order, at any times, each with whatever bound its caller states (a set-up byte, then three bytes a step, at most 300 steps; a time may be the same again, go back, or stand at the end of the counter, and a bound may be as wide as the counter) | Nothing stops it; every hypothesis is `Inferred`, may open no alert, establishes no identity, stays under its kind's most and rests on exactly what its kind names, on firings in enough windows; only the ExpressLRS rule is a control link; what is paired was, by the times and bounds the hypothesis itself states, surely on air together for the time set; one emitter is said to have stayed on air once, and two receivers to have heard one transmitter once for the pair; what is followed is only added to; the same steps give the same hypotheses twice, with two receivers under each other's numbers, and a thousand seconds later |
 | `iq_samples` | `capture-replay` and `iq-spectrum`: the bytes of a recording of complex samples in each of four formats (a set-up byte chooses the format, the sample rate, whether frames overlap, whether there is a window, and a start at the end of the time counter), through the transform into the pipeline | Nothing stops it. The report's books are right: whole samples and bytes left over add up to the bytes given, frames are what that many samples make and none is refused, only floating point has values that are no number, no more samples are at full scale than there are, each branch's mean is inside the format's range and the level no higher than both branches at full scale give. Cut into pieces any way, the events and the report are the same. With I and Q exchanged, the books are the same the other way round. Through `iq-spectrum` alone as 16-bit samples: a frame's time is the stated start plus its first sample's time into the recording and never before the frame before it, every level is between nothing and both branches at full scale in one bin, and zeros are flat |
 | `emitter_area` | `emitter-position`: up to eight stations, a searched area and up to eight bursts. The arrivals are worked out by the check from a place it knows, with whole numbers: the distance rounded down and up, the time light or the slowest signal allowed takes for it, and the receiver's clock bound either side (or, on a flag, times from no place at all) | Nothing stops it. `pair`: the books add up; a group has at least two arrivals, one a station, each in no other group, and every two of them can be one burst by the rule as stated; a burst whose centres are stated no further apart than allowed is never split, into groups or into single arrivals. `locate`: fewer than three receivers give no area and say so, and only they; an area given lies in the searched area and clear of its edge, is no wider than the limit, was cut at least twice and no deeper than allowed, and has no more cells than there was room for; "too wide" is wider than the limit; if the emitter is in the searched area and height range the answer is never "inconsistent" and an area given holds it; with room for 64 cells in place of 16 the area is inside the first, or no place fits. The stations in the other order, and everything moved to another origin and a later time, give the same groups and areas |
+| `update_store` | `sensor-update`: the life of one sensor unit. Images are offered, written, staged, kept, given up and damaged; the unit starts again and again; writes to its store of two copies are cut short at any byte; or the store is taken as the 48 bytes found | Nothing stops it. Nothing starts that the verifier refused, nothing below the floor, nothing older than an image that was kept; the floor the store shows never falls. An image on trial starts no more often than it was given starts; it is kept only after its handshake and its self-test, and the floor then rises to its counter; an offer is never taken into the kept slot, during a trial or below the floor; a trial that ends without a start says why. The recovery image starts only when the kept image cannot run and the other cannot or is the one whose trial just ended. The store: a copy is whole only as the one form of its state; a whole write is what the store then holds, in the copy that did not hold the newest state, under the next number; after a write cut at any byte it holds the state before the write or the state being written; it takes no state it could not read back and none with a lower floor; this code's own writes never leave a contradiction or nothing to read. The same steps give the same life twice |
+| `track_pair` | `track-check`: two position reports of one sender, some off the globe, the longest time between them and the caller's limits, in both units a place is carried in | Nothing stops it. There is a distance for two places on the globe and for no others, the same either way round and in either unit; a place is no distance from itself. The distance is never above a way between the two on the low sphere (along a meridian and then the parallel nearer a pole, or over either pole) and never above half the way round. On one meridian and on the equator it is the chord of the angle between them, within rounding of a lower bound of it and not above an upper one; on one meridian a place a step further away is no nearer. The verdict: none without two places on the globe and a time that can have passed; the speed is the distance less both errors over the time, rounded down; an implausible track when that is over the limit and only then; more time or more room for error never makes it faster |
 
 Every record made along the way is also checked against the evidence rules: an Observation
 of low confidence, never marked verified, never an identity, never an alert on its own, and
@@ -49,7 +53,8 @@ free of personal data after `minimised()`.
   than a parser's check and gets a fiftieth of those numbers; `spectra`, which runs some
   thousand frames four times over, a two-hundredth; `correlate` a twentieth; `iq_samples`,
   which replays a recording six times, a fiftieth, and so does `emitter_area`, which
-  locates every burst and every group twice, three times over.
+  locates every burst and every group twice, three times over; `update_store`, which
+  reads its store several times a step, a twentieth.
 - **With libFuzzer** (`tools/fuzz/heqk-rf`, one target per check, run by
   `tools/fuzz/run.sh` beside the kernel's targets), which is coverage-guided.
 
@@ -60,7 +65,7 @@ cargo run -p rf-fuzz --example seeds -- <directory>    # write the seed corpus
 
 ## The seed corpus
 
-248 inputs, written by `examples/seeds.rs` and never stored in the repository:
+317 inputs, written by `examples/seeds.rs` and never stored in the repository:
 the fixed replay sequence of `rid-ingest`, whole and in parts, with clocks that jump and go
 back; every layer found inside it (events, advertisements, elements, payloads, single
 messages); a message pack with one message of every kind and a two-page authentication
@@ -129,7 +134,26 @@ is stated; times that come from no place, cut and not cut; an area not cut at al
 one cut as deep as may be; an area that is not square, with small cells and with cells
 of 100 m; a bench in millimetres and a region in hundreds of metres; and eight bursts
 each heard by some of eight stations). A test pins what became of the arrivals and what
-each burst's own arrivals gave.
+each burst's own arrivals gave. And forty-five lives of a sensor unit for the update
+rules and their store (as it left the factory; an update kept, never confirmed, failing
+its self-test, with a handshake and no self-test; an offer during a trial, an older
+image after one was kept, two updates one after the other; an image the verifier
+refuses and one older than it says; the kept image damaged, the trial image damaged,
+the kept image damaged during a trial and after a trial was given up; every kind of
+write cut short at every field of a copy; a store three writes from spent; and stores
+as found: zeros, erased, one whole copy, a trial, numbers that are not neighbours, a
+newer copy with the lower floor, a floor above every image, a bit changed, six copies
+with a right checksum that are not the one form of any state, two copies written out
+byte by byte from the layout and not by the crate, and a store written for the first
+time). A test pins each life's starts, images, writes and floor. And twenty-four pairs
+of position reports for the track check (the same place; six degrees along the equator
+and three along a meridian; pole to pole, half way round the equator and the other side
+of the earth; across the date line, on the equator and off it, and across the prime
+meridian; round a pole; from the equator to 60° north half way round; a place off the
+globe to the north and one to the east; no time, the longest time and one millisecond;
+a ship under way, one that jumps and one that takes a day over the same jump; an
+airliner and one that jumps; and an error larger than the distance). A test pins each
+pair's distance and verdict.
 
 **Every seed is made up**, from the layouts the parsers read. None is a recording of a real
 controller, chip, aircraft, receiver or vessel.
@@ -424,6 +448,73 @@ it. The nine that only the pinned seeds stop make an area wider or move its box 
 breaking a promise: the properties say an area holds the emitter, not that it is as
 small as it can be.
 
+`update_store` and `track_pair` came together, with forty-five and twenty-four seeds.
+`track_pair` found no defect in `track-check`. `update_store` broke nothing that
+`sensor-update` states, and showed one thing its rules allow that the requirement they
+follow does not: when the kept image cannot run, the other slot's image is started and
+becomes the kept one even if it was offered and never kept. That is written down in
+[`sensor-update`'s README](../sensor-update/README.md) and left for a decision; the
+check counts such starts and does not forbid them. Run by hand, 300 s each, without the
+sanitizer, under a memory limit of 2048 MB:
+
+```
+update_store:  Done 2853012 runs in 301 second(s)    cov 232 -> 260   0 crashes
+track_pair:    Done 95852201 runs in 301 second(s)   cov 61 -> 83     0 crashes
+```
+
+Neither has run in CI.
+
+### What the `update_store` check stops
+
+57 faults were put into `sensor-update`, one at a time: in the rules, a condition for a
+start, an offer, a keeping or a giving up left out or turned round, a count of starts
+not used up, the floor not raised, a report of the wrong kind; in the store, a field
+not written or written elsewhere, a number allowed that no write has, a copy taken as
+whole without the comparison that makes it so, the older copy taken for the newer, a
+contradiction read as a state, a write aimed at the copy that holds the newest state.
+
+| | Faults |
+|---|---|
+| A test of this crate failed | 56 |
+| of those, a stated property failed (on seeds, on mutations or on random bytes) | 51 |
+| of those, only the test that pins the forty-five seeds | 5 |
+| Nothing here failed | 1 |
+
+The first run stopped 55, 45 of them by a property. Six properties were added for what
+only the pinned seeds had stopped or nothing had: a whole copy's form stated here and
+not asked of the crate, which two whole copies are taken, the image whose trial ends at
+a start not being started at it, no trial staged without a start, and a report from the
+slot that is not on trial changing nothing. That last one nothing in `sensor-update`'s
+own tests stopped either; it has a test there now. The five that only the pinned seeds
+stop change the layout of a copy and nothing else (the layout byte, the number written
+once, three changes to the checksum): a store written and read by the same code works
+as before, and two seeds written out byte by byte from the layout, not by the crate,
+are what notices. The one fault nothing stops changes nothing: it lets the write's
+number wrap where it cannot reach the end, since a copy with the last number is never
+whole.
+
+### What the `track_pair` check stops
+
+32 faults were put into `track-check`: a place off the globe let through, an angle or
+its half taken for the other, π or the radius raised, a sine or a cosine replaced by
+something above it or by less of its sum, the long way round, the hemisphere left out
+of a difference, the root of a sum of squares replaced, an error taken off once or not
+at all, a unit of speed changed, the speed rounded up or let wrap, the limit met taken
+for the limit passed.
+
+| | Faults |
+|---|---|
+| A test of this crate failed | 32 |
+| of those, a stated property failed (on seeds, on mutations or on random bytes) | 28 |
+| of those, only the test that pins the twenty-four seeds | 4 |
+| Nothing here failed | 0 |
+
+The four that only the pinned seeds stop: a cosine cut down to two terms and the larger
+of two parts taken for the root of their squares, which lower the distance and so
+break no promise, only make it worth less; the two parts added, which stays under the
+way the check measures against (along a meridian and then a parallel is that sum); and
+the radius raised, since the check measures on the crate's own sphere.
+
 ### What the `burst_list` check stops, and what it does not
 
 57 faults were put into `burst-sorter`, one at a time (a threshold moved, a condition
@@ -457,8 +548,19 @@ Limits:
   chose, the sorter and the two detectors of hoppers have a check on a list of bursts,
   the path from spectra to events one on frames of levels, and the correlator one on
   steps told to it, and the reader of a recording with the step from samples to spectra
-  one on a recording's bytes, and the position arithmetic one on scenes. The track
-  crate and the store of updates have none.
+  one on a recording's bytes, and the position arithmetic one on scenes. The rules for
+  which image a unit starts, with their store, have one on a unit's life, and the track
+  check one on a pair of reports.
+- `track_pair` holds the distance under a way between the two places that it works out
+  itself, on the same low sphere and with the crate's own radius: it says the arithmetic
+  never goes above that, and on a meridian or the equator that it is the chord. It does
+  not say the sphere is the earth, and it says nothing of which reports are paired or of
+  what a limit should be.
+- `update_store` follows one careful unit: it reads back what it wrote, erases a copy
+  that is neither whole nor erased before writing there, and loses power only during a
+  write. It says nothing of a store that loses a copy, decays, is written by something
+  else or reports a write that did not happen, where `sensor-update` promises nothing;
+  its verifier is a flag in the input; and no part, processor or image is in it.
 - `emitter_area` works its arrivals out from one place, a straight path and clocks
   inside their bounds: the conditions under which the crate promises anything. It says
   the promises hold there. It says nothing about a reflection, two emitters taken for

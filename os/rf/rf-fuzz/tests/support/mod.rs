@@ -166,6 +166,8 @@ pub fn seeds() -> Vec<Seed> {
     correlate_seeds(&mut out);
     iq_seeds(&mut out);
     area_seeds(&mut out);
+    update_seeds(&mut out);
+    track_seeds(&mut out);
 
     // ---- the ingest path: the replay, whole and in parts, and clocks that misbehave ----
     add(&mut out, "rid_ingest", "replay".into(), &replay_events(&STEPS, 0));
@@ -1382,4 +1384,149 @@ fn area_seeds(out: &mut Vec<Seed>) {
     // eight bursts, each heard by some of eight stations
     let many: Vec<_> = (0..8i16).map(|k| (k * 150 - 500, 400 - k * 110, (k * 9) as i8, c10ns.0 | (k * 7) as u8, [0xFFu8, 0x0F, 0xF0, 0x55, 0xAA, 0x07, 0x81, 0x7E][k as usize], c10ns.1)).collect();
     scene("eight-bursts-heard-by-some", area_scene(metres, 0, half, high, depth, tuning, &ring, &many));
+}
+
+fn update_seeds(out: &mut Vec<Seed>) {
+    use sensor_update::store::encode;
+    use sensor_update::{Stored, Trial};
+    // steps of a unit's life, in the form `rf_fuzz::update_under` reads
+    let (start, report, fail, settle) = ([0u8, 0u8], |handshake: bool, self_test: bool| [2u8, handshake as u8 | (self_test as u8) << 1], [3u8, 0u8], [6u8, 0u8]);
+    let cut = |after: u8| [4u8, after];
+    let damage = |slot: u8| [5u8, slot];
+    // an image offered with a version counter of 97 to 112 and so many starts
+    let offer = |version: u8, starts: u8| [1u8, (version - 97) | starts << 4];
+    let (refused_by_the_verifier, older_than_it_says) = (0x40u8, 0x80u8);
+    let with = |step: [u8; 2], flag: u8| [step[0], step[1] | flag];
+    let mut life = |name: &str, setup: u8, found: &[u8], steps: &[[u8; 2]]| add(out, "update_store", name.into(), &[vec![setup], found.to_vec(), steps.concat()].concat());
+    let keep_105 = [offer(105, 2), start, report(true, true), start];
+
+    life("as-it-left-the-factory", 0, &[], &[start, start, settle]);
+    life("an-update-kept", 0, &[], &keep_105);
+    life("an-update-never-confirmed", 0, &[], &[offer(105, 2), start, start, start, start]);
+    life("an-update-that-fails-its-self-test", 0, &[], &[offer(105, 3), start, fail, start, start]);
+    life("a-handshake-and-no-self-test", 0, &[], &[offer(105, 1), start, report(true, false), report(false, true), start, start]);
+    life("a-report-from-an-image-not-on-trial", 0, &[], &[report(true, true), fail, start]);
+    life("no-starts-given", 0, &[], &[offer(105, 0), start]);
+    life("an-offer-during-a-trial", 0, &[], &[offer(105, 2), offer(106, 2), start, offer(107, 1), report(true, true), offer(107, 1)]);
+    life("an-older-image-after-one-was-kept", 0, &[], &[keep_105.to_vec(), vec![offer(101, 2), offer(104, 2), start, offer(105, 1), start]].concat());
+    life("two-updates-one-after-the-other", 0, &[], &[keep_105.to_vec(), vec![offer(110, 1), start, report(true, true), start, offer(105, 2), start]].concat());
+    life("an-image-the-verifier-refuses", 0, &[], &[with(offer(105, 2), refused_by_the_verifier), start, start]);
+    life("an-image-older-than-it-says", 0, &[], &[keep_105.to_vec(), vec![with(offer(105, 2), older_than_it_says), start, start]].concat());
+    life("older-than-it-says-and-not-below-the-floor", 0, &[], &[keep_105.to_vec(), vec![with(offer(107, 1), older_than_it_says), start, start, start]].concat());
+    life("the-kept-image-is-damaged", 0, &[], &[damage(0), start, start, offer(105, 1), start, report(true, true), start]);
+    life("the-kept-image-is-damaged-and-the-other-runs", 0, &[], &[offer(105, 0), damage(0), start, start, offer(108, 1), start]);
+    life("damaged-during-a-trial", 0, &[], &[offer(105, 2), start, damage(0), start, start, start]);
+    // the kept image goes after a trial was given up: the image that gave up is started, and not on trial
+    life("an-image-that-gave-its-trial-up-and-the-kept-one-is-damaged", 0, &[], &[offer(105, 3), start, fail, damage(0), start, start]);
+    life("the-trial-image-is-damaged", 0, &[], &[offer(105, 3), start, damage(1), start, start]);
+    // power lost during a write, at the first byte, inside each field and at the last
+    // byte: of every kind of write in turn (the count of a trial's starts, the keeping,
+    // a settling), and of the staging
+    let at = [0u8, 1, 4, 5, 6, 7, 9, 13, 17, 19, 20, 23];
+    let cuts: Vec<[u8; 2]> = at.iter().zip(101u8..).flat_map(|(k, version)| [offer(version, 3), cut(*k), start, cut(*k), report(true, true), report(true, true), cut(*k), settle]).collect();
+    life("every-kind-of-write-cut-at-every-field", 0, &[], &cuts);
+    let cut_stagings: Vec<[u8; 2]> = at.iter().flat_map(|k| [cut(*k), offer(105, 2), settle]).collect();
+    life("stagings-cut-at-every-field", 0, &[], &[cut_stagings, vec![offer(105, 2), start, report(true, true)]].concat());
+    life("the-keeping-cut-short", 0, &[], &[offer(105, 2), start, cut(10), report(true, true), report(true, true), start]);
+    life("the-keeping-cut-after-its-last-byte", 0, &[], &[offer(105, 2), start, cut(24), report(true, true), start]);
+    life("the-staging-cut-short", 0, &[], &[cut(3), offer(105, 2), start, offer(105, 2), start]);
+    life("a-start-cut-short", 0, &[], &[offer(105, 1), cut(8), start, start, start]);
+    life("settled-twice", 0, &[], &[keep_105.to_vec(), vec![settle, settle, cut(12), settle, start]].concat());
+    // three writes before the store is spent
+    life("a-store-nearly-spent", 2, &[], &[offer(105, 2), start, report(true, true), start, offer(108, 2), start, settle]);
+
+    // stores as found: nothing, erased, one whole copy, and pairs this code did not write
+    let copy = |number: u32, state: Stored| encode(number, &state).expect("a state of the seeds' own").to_vec();
+    let kept = |floor: u32| Stored { active: 0, floor, trial: None };
+    let on_trial = Stored { active: 0, floor: 100, trial: Some(Trial { slot: 1, starts_left: 2, offered: 100 }) };
+    let life_as_found = [start, offer(105, 2), start, report(true, true), start];
+    life("a-store-of-zeros", 1, &[0; 48], &life_as_found);
+    life("a-store-erased-to-ones", 1, &[0xFF; 48], &life_as_found);
+    life("one-whole-copy-and-one-erased", 1, &[copy(7, kept(100)), vec![0xFF; 24]].concat(), &life_as_found);
+    life("one-erased-and-one-whole-copy", 1, &[vec![0xFF; 24], copy(7, kept(100))].concat(), &life_as_found);
+    life("a-trial-as-found", 1, &[copy(7, kept(100)), copy(8, on_trial)].concat(), &life_as_found);
+    life("two-copies-whose-numbers-are-not-neighbours", 1, &[copy(5, kept(100)), copy(9, kept(100))].concat(), &life_as_found);
+    life("the-newer-copy-has-the-lower-floor", 1, &[copy(8, kept(99)), copy(7, kept(100))].concat(), &life_as_found);
+    life("a-floor-above-every-image", 1, &[copy(7, kept(200)), copy(8, kept(200))].concat(), &life_as_found);
+    let mut one_bit_off = copy(8, kept(105));
+    one_bit_off[9] ^= 0x10;
+    life("a-copy-with-one-bit-changed", 1, &[copy(7, kept(100)), one_bit_off].concat(), &life_as_found);
+    // copies with a right checksum that are not the one form of any state: a slot that
+    // is not there, starts left where there is no trial, and the numbers no write has
+    let summed = |change: &dyn Fn(&mut Vec<u8>)| {
+        let mut bytes = copy(8, kept(105));
+        change(&mut bytes);
+        let sum = crc32_of(&bytes[..20]).to_le_bytes();
+        bytes[20..].copy_from_slice(&sum);
+        bytes
+    };
+    life("a-right-checksum-over-a-slot-that-is-not-there", 1, &[copy(7, kept(100)), summed(&|b| b[5] = 2)].concat(), &life_as_found);
+    life("a-right-checksum-over-starts-left-and-no-trial", 1, &[copy(7, kept(100)), summed(&|b| b[7] = 2)].concat(), &life_as_found);
+    life("a-right-checksum-over-the-number-zero", 1, &[copy(7, kept(100)), summed(&|b| (b[0], b[16]) = (0, 0))].concat(), &life_as_found);
+    life("a-right-checksum-over-a-trial-in-the-kept-slot", 1, &[copy(7, kept(100)), summed(&|b| b[6] = 1)].concat(), &life_as_found);
+    life("a-right-checksum-over-another-layout", 1, &[copy(7, kept(100)), summed(&|b| b[4] = 2)].concat(), &life_as_found);
+    life("a-right-checksum-and-the-number-not-the-same-at-both-ends", 1, &[copy(7, kept(100)), summed(&|b| b[16] = 9)].concat(), &life_as_found);
+    // copies written out here byte by byte from the layout, not by the crate: the write's
+    // number, the layout, the kept slot, the trial and its starts, the floor, the version
+    // the trial was offered with, the number again, the checksum
+    let by_hand = |number: u8, trial: u8, starts: u8, offered: u8| {
+        let mut bytes = vec![number, 0, 0, 0, 1, 0, trial, starts, 100, 0, 0, 0, offered, 0, 0, 0, number, 0, 0, 0];
+        let sum = crc32_of(&bytes).to_le_bytes();
+        bytes.extend(sum);
+        bytes
+    };
+    // (other numbers than the copies above have: a seed with the bytes of another is left out)
+    life("a-copy-written-out-byte-by-byte", 1, &[by_hand(9, 0, 0, 0), vec![0xFF; 24]].concat(), &life_as_found);
+    life("a-trial-written-out-byte-by-byte", 1, &[by_hand(9, 0, 0, 0), by_hand(10, 2, 2, 100)].concat(), &life_as_found);
+    // a store with nothing in it, written for the first time; and that write cut short
+    life("a-store-written-for-the-first-time", 1, &[0xFF; 48], &[settle, offer(105, 2), start, report(true, true), start]);
+    life("the-first-write-cut-short", 1, &[0xA5; 48], &[cut(17), settle, settle, settle, start]);
+}
+
+/// CRC-32 with the reflected polynomial `EDB88320`, started and finished with all ones:
+/// the sum a copy of the update store ends with, worked out here bit by bit.
+fn crc32_of(bytes: &[u8]) -> u32 {
+    let mut sum = u32::MAX;
+    for byte in bytes {
+        sum ^= *byte as u32;
+        for _ in 0..8 {
+            sum = (sum >> 1) ^ (0xEDB8_8320 * (sum & 1));
+        }
+    }
+    !sum
+}
+
+fn track_seeds(out: &mut Vec<Seed>) {
+    // two reports in the form `rf_fuzz::track_under` reads: places in thousandths of a
+    // degree north and east (north in threes, east in sixes), and the longest time between
+    let place = |north: i32, east: i32| [((north / 3 + 32_768) as u16).to_le_bytes(), ((east / 6 + 32_768) as u16).to_le_bytes()].concat();
+    let (error_10_m, error_1852_m, ship, airliner, seconds) = (1u8 << 1, 3u8 << 1, 0u8, 2u8 << 3, 1u8 << 5);
+    let mut pair = |name: &str, setup: u8, from: (i32, i32), to: (i32, i32), time: u32| add(out, "track_pair", name.into(), &[vec![setup], place(from.0, from.1), place(to.0, to.1), time.to_le_bytes().to_vec()].concat());
+    let harbour = (45_000, 9_000);
+    pair("the-same-place", ship, harbour, harbour, 1_000);
+    pair("six-degrees-along-the-equator", ship | seconds, (0, 0), (0, 6_000), 86_400);
+    pair("three-degrees-along-a-meridian", ship | seconds, (30_000, 12_000), (33_000, 12_000), 86_400);
+    pair("pole-to-pole", airliner | seconds, (90_000, 0), (-90_000, 0), 86_400);
+    pair("half-way-round-the-equator", airliner | seconds, (0, 0), (0, 180_000), 86_400);
+    pair("the-other-side-of-the-earth", airliner | seconds, (30_000, 60_000), (-30_000, -120_000), 86_400);
+    pair("across-the-date-line", ship | seconds, (10_002, 179_994), (10_002, -179_994), 600);
+    pair("across-the-date-line-on-the-equator", ship | seconds, (0, 179_994), (0, -179_994), 600);
+    pair("across-the-prime-meridian-on-the-equator", ship | seconds, (0, -3_000), (0, 3_000), 86_400);
+    pair("from-the-equator-to-60-north-half-way-round", airliner | seconds, (0, 0), (60_000, 180_000), 86_400);
+    pair("the-other-side-of-the-earth-in-a-millisecond", airliner, (30_000, 60_000), (-30_000, -120_000), 1);
+    pair("round-a-pole", ship | seconds, (89_700, 0), (89_700, 180_000), 86_400);
+    pair("off-the-globe-to-the-north", ship, (93_000, 0), (0, 0), 1_000);
+    pair("off-the-globe-to-the-east", ship, (0, 0), (0, 186_000), 1_000);
+    pair("no-time-can-have-passed", ship, harbour, (45_003, 9_000), 0);
+    pair("the-longest-time", ship | seconds, harbour, (45_900, 9_000), u32::MAX);
+    pair("a-ship-that-jumps", ship | error_10_m | seconds, harbour, (45_900, 9_000), 60);
+    pair("a-ship-that-takes-a-day-over-it", ship | error_10_m | seconds, harbour, (45_900, 9_000), 86_400);
+    // the second place a step or two from the first: (set-up, place, steps north and east, two bytes not read, time)
+    let mut near = |name: &str, setup: u8, steps: (i8, i8), time: u32| add(out, "track_pair", name.into(), &[vec![setup | 1], place(harbour.0, harbour.1), vec![steps.0 as u8, steps.1 as u8, 0, 0], time.to_le_bytes().to_vec()].concat());
+    near("a-ship-under-way", ship | error_10_m | seconds, (3, 0), 60);
+    near("a-step-north-and-a-step-east", ship | seconds, (1, 1), 10);
+    near("an-airliner", airliner | error_10_m | seconds, (23, 0), 10);
+    near("an-airliner-that-jumps", airliner | error_10_m | seconds, (120, 0), 10);
+    near("an-error-larger-than-the-distance", ship | error_1852_m | seconds, (1, 0), 1);
+    near("a-millisecond-apart", ship, (0, -6), 1);
 }

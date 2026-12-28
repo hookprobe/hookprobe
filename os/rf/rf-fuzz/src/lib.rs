@@ -57,7 +57,7 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 15] = [
+pub const TARGETS: [(&str, Check); 17] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
@@ -73,6 +73,8 @@ pub const TARGETS: [(&str, Check); 15] = [
     ("correlate", correlate),
     ("iq_samples", iq_samples),
     ("emitter_area", emitter_area),
+    ("update_store", update_store),
+    ("track_pair", track_pair),
 ];
 
 const SENSOR: u32 = 7;
@@ -3027,4 +3029,674 @@ pub fn emitter_area(data: &[u8]) {
     assert_eq!(run, area_under(data, false, false), "the same scene, another answer");
     assert_eq!(run, area_under(data, true, false), "moved to another origin and a later time, another answer");
     assert_eq!(run, area_under(data, false, true), "the stations in the other order, another answer");
+}
+
+/// Steps an [`update_store()`] run takes at most.
+pub const UPDATE_STEPS: usize = 300;
+/// The version counter a unit leaves the factory with in an [`update_store()`] run.
+pub const UPDATE_FIRST_VERSION: u32 = 100;
+/// The number of the last write its store then holds, by one bit of the set-up: an
+/// ordinary one, or one three writes before the store is spent.
+pub const UPDATE_FIRST_WRITES: [u32; 2] = [2, u32::MAX - 4];
+
+/// What one [`update_store()`] run came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UpdateRun {
+    pub steps: u32,
+    /// Starts: of an image not on trial, of an image on trial, of the recovery image.
+    pub kept_starts: u32,
+    pub trial_starts: u32,
+    pub recovery_starts: u32,
+    /// Of the starts not on trial, those of an image that was offered and never kept:
+    /// the kept image could not run, and the other slot held it.
+    pub unproven_starts: u32,
+    /// Images staged, kept after their trial, and given up by their own report.
+    pub staged: u32,
+    pub kept: u32,
+    pub given_up: u32,
+    /// Offers refused.
+    pub refused: u32,
+    /// Writes to the store that were whole, that were cut short, and that it refused
+    /// for being spent.
+    pub writes: u32,
+    pub cut: u32,
+    pub spent: u32,
+    /// The floor at the end, if the store can be read.
+    pub floor: Option<u32>,
+    /// Every decision, state and status folded together.
+    pub digest: u64,
+}
+
+/// How a write to the store ended.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wrote {
+    Whole,
+    /// Cut short, and whether the store holds the new state all the same.
+    Cut { holds_new: bool },
+    /// The store took no write: it is spent, or holds a contradiction.
+    Not,
+}
+
+/// One sensor unit as an [`update_store()`] run follows it.
+struct Unit {
+    copies: [[u8; sensor_update::store::COPY_LEN]; 2],
+    /// What the verifier finds in each slot.
+    slots: [sensor_update::Found; 2],
+    /// The image in each slot left the factory there or was kept after a trial.
+    proven: [bool; 2],
+    running: sensor_update::Start,
+    /// The store was given as found, not written by this code alone.
+    as_found: bool,
+    /// The highest floor any read of the store has shown, and the highest version
+    /// counter of an image that was kept.
+    highest_floor: u32,
+    kept_version: u32,
+    /// Starts the image on trial has had, of how many it was given.
+    trial_starts: u32,
+    trial_allowed: u32,
+    /// The next write is cut after this many bytes.
+    cut_at: Option<usize>,
+    run: UpdateRun,
+}
+
+impl Unit {
+    fn fold(&mut self, values: &[u64]) {
+        for v in values {
+            self.run.digest = (self.run.digest ^ v).wrapping_mul(0x0000_0100_0000_01B3);
+        }
+    }
+
+    fn fold_state(&mut self, s: &sensor_update::Stored) {
+        self.fold(&[s.active as u64, s.floor as u64, s.trial.map_or(u64::MAX, |t| (t.slot as u64) << 40 | (t.starts_left as u64) << 32 | t.offered as u64)]);
+    }
+
+    /// What the store holds. A copy is whole only as the one form its state has; the
+    /// floor only rises; and this code's own writes leave no contradiction and never
+    /// nothing.
+    fn read(&mut self) -> sensor_update::store::Read {
+        use sensor_update::store::{decode, encode, load, Read, COPY_LEN};
+        for copy in &self.copies {
+            if let Some((number, stored)) = decode(copy) {
+                assert!(number != 0 && number != u32::MAX && stored.readable(), "a whole copy with the number {number} and {stored:?}");
+                // a kept slot that is there, and a trial only in the other one
+                assert!(stored.active < 2 && stored.trial.is_none_or(|t| t.slot == 1 - stored.active), "a whole copy with {stored:?}");
+                assert_eq!(encode(number, &stored), Some(*copy), "a whole copy that is not the one form of its state");
+            }
+            assert_eq!(decode(&copy[..COPY_LEN - 1]), None, "a copy a byte short was read");
+        }
+        let held = load([&self.copies[0], &self.copies[1]]);
+        // Two whole copies are taken only as this code would have left them: numbers
+        // that are neighbours, and the newer floor not the lower. One whole copy is
+        // taken; none is nothing.
+        match (decode(&self.copies[0]), decode(&self.copies[1])) {
+            (Some(first), Some(second)) => {
+                let (newer, older) = if first.0 > second.0 { (first, second) } else { (second, first) };
+                assert_eq!(matches!(held, Read::Loaded(_)), newer.0 - older.0 == 1 && newer.1.floor >= older.1.floor, "{first:?} and {second:?} read as {held:?}");
+                assert!(matches!(held, Read::Loaded(l) if (l.seq, l.stored) == newer) || held == Read::Contradiction, "{held:?}");
+            }
+            (None, None) => assert_eq!(held, Read::Nothing),
+            _ => assert!(matches!(held, Read::Loaded(l) if !l.settled), "{held:?}"),
+        }
+        match held {
+            Read::Loaded(l) => {
+                assert_eq!(decode(&self.copies[l.copy as usize]), Some((l.seq, l.stored)), "{l:?}");
+                assert_eq!(l.settled, decode(&self.copies[1 - l.copy as usize]).is_some_and(|(_, other)| other == l.stored), "{l:?}");
+                assert!(l.stored.floor >= self.highest_floor, "the floor fell from {}: {l:?}", self.highest_floor);
+                self.highest_floor = l.stored.floor;
+            }
+            Read::Contradiction | Read::Nothing => assert!(self.as_found, "this code's own writes left {held:?}"),
+        }
+        held
+    }
+
+    /// Store `state` after what the store holds: whole, or cut short if a cut is due.
+    fn write(&mut self, state: &sensor_update::Stored) -> Wrote {
+        use sensor_update::store::{decode, next, Read, Refusal, COPY_LEN};
+        let before = self.read();
+        // what the store takes no write of: a state it could not read back, and a floor
+        // below the one it holds
+        assert_eq!(next(&before, &sensor_update::Stored { active: 2, ..*state }), Err(Refusal::NotReadable));
+        if let Read::Loaded(held) = before {
+            if let Some(lower) = held.stored.floor.checked_sub(1) {
+                assert_eq!(next(&before, &sensor_update::Stored { floor: lower, ..held.stored }), Err(Refusal::FloorWouldFall), "{held:?}");
+            }
+        }
+        let named = match next(&before, state) {
+            Ok(named) => named,
+            Err(Refusal::Spent) => {
+                self.run.spent += 1;
+                return Wrote::Not;
+            }
+            Err(Refusal::Contradiction) => {
+                assert_eq!(before, Read::Contradiction);
+                return Wrote::Not;
+            }
+            Err(refusal) => panic!("a state the rules gave was refused: {refusal:?} for {state:?} after {before:?}"),
+        };
+        // to the copy that does not hold the newest state, with the next number; to the
+        // first copy of a store that holds nothing
+        assert!(named.copy < 2 && !matches!(before, Read::Loaded(l) if l.copy == named.copy) && (before != Read::Nothing || named.copy == 0), "{named:?} after {before:?}");
+        let number = match before {
+            Read::Loaded(l) => l.seq + 1,
+            _ => 1,
+        };
+        assert_eq!(decode(&named.bytes), Some((number, *state)), "{named:?}");
+        // What is promised of a cut write is promised over a whole copy or an erased one.
+        // A copy that is neither (cut before, or found so) is erased first, as a store
+        // that has to be erased before it is written would be; it was not whole, so
+        // nothing is lost with it.
+        let at = named.copy as usize;
+        if decode(&self.copies[at]).is_none() && self.copies[at] != [0; COPY_LEN] {
+            self.copies[at] = [0xFF; COPY_LEN];
+            assert_eq!(self.read(), before, "erasing a copy that was not whole changed what the store holds");
+        }
+        let upto = self.cut_at.take().unwrap_or(COPY_LEN);
+        self.copies[at][..upto].copy_from_slice(&named.bytes[..upto]);
+        let after = self.read();
+        let holds = |r: &Read, s: &sensor_update::Stored| matches!(r, Read::Loaded(l) if l.stored == *s);
+        if upto == COPY_LEN {
+            self.run.writes += 1;
+            assert!(matches!(after, Read::Loaded(l) if l.stored == *state && l.copy == named.copy && l.seq == number), "a whole write is not what the store holds: {after:?}");
+            return Wrote::Whole;
+        }
+        self.run.cut += 1;
+        // The promise: after a write cut at any byte the store holds the state before the
+        // write, from the copy it was in, or the state being written.
+        let as_before = match (&before, &after) {
+            (Read::Loaded(b), Read::Loaded(a)) => (a.stored, a.seq, a.copy) == (b.stored, b.seq, b.copy),
+            (b, a) => b == a,
+        };
+        let as_written = matches!(after, Read::Loaded(l) if l.stored == *state && l.copy == named.copy && l.seq == number);
+        assert!(as_before || as_written, "a write cut after {upto} bytes left {after:?}: neither {before:?} nor {state:?}");
+        Wrote::Cut { holds_new: holds(&after, state) }
+    }
+
+    /// The unit starts: the store is read, the decision made and stored, the image run.
+    /// A write cut short is power lost, and the unit starts again.
+    fn start(&mut self) {
+        use sensor_ingest::UpdateState;
+        use sensor_update::store::Read;
+        use sensor_update::{at_start, Found, Start};
+        // a cut is used up by the write it cuts, so the second pass is whole
+        for _ in 0..3 {
+            let Read::Loaded(loaded) = self.read() else {
+                // nothing that can be read: the recovery image
+                self.running = Start::Recovery;
+                self.run.recovery_starts += 1;
+                self.fold(&[10]);
+                return;
+            };
+            let (stored, slots) = (loaded.stored, self.slots);
+            let decision = at_start(stored, slots);
+            assert!(decision.stored.readable() && decision.stored.floor == stored.floor, "{decision:?} from {stored:?}");
+            let runnable = |slot: u8| matches!(slots[slot as usize], Found::Verified { version_counter } if version_counter >= stored.floor);
+            match decision.start {
+                Start::Slot { slot, version_counter, on_trial } => {
+                    // Nothing starts that the verifier refused, nothing below the floor,
+                    // and nothing older than an image that was kept.
+                    assert_eq!(slots.get(slot as usize), Some(&Found::Verified { version_counter }), "{decision:?} with {slots:?}");
+                    assert!(version_counter >= stored.floor && version_counter >= self.kept_version, "{decision:?} under the floor {} or the kept version {}", stored.floor, self.kept_version);
+                    if on_trial {
+                        let Some(trial) = stored.trial else { panic!("{decision:?} on trial, and none was stored") };
+                        assert!(trial.slot == slot && slot != stored.active && trial.starts_left > 0, "{decision:?} from {stored:?}");
+                        assert_eq!(decision.stored, sensor_update::Stored { trial: Some(sensor_update::Trial { starts_left: trial.starts_left - 1, ..trial }), ..stored });
+                        assert_eq!(decision.report.map(|r| (r.state, r.slot, r.version_counter)), Some((UpdateState::Trial, slot, version_counter)));
+                    } else {
+                        // a trial is over once another image starts; the image started is the kept one
+                        assert!(decision.stored.trial.is_none() && decision.stored.active == slot, "{decision:?}");
+                        // and is not the one whose trial ends at this start
+                        assert!(stored.trial.is_none_or(|t| t.slot != slot), "the image whose trial just ended was started: {decision:?} from {stored:?}");
+                        assert!(slot == stored.active || !runnable(stored.active), "the kept image could run and was passed over: {decision:?}");
+                    }
+                }
+                Start::Recovery => {
+                    // only when the kept image cannot run, and the other cannot or is the one whose trial just ended
+                    let other = 1 - stored.active;
+                    assert!(!runnable(stored.active) && (!runnable(other) || stored.trial.is_some_and(|t| t.slot == other)), "recovery with an image that could run: {stored:?} {slots:?}");
+                    assert!(decision.stored.trial.is_none(), "{decision:?}");
+                }
+            }
+            // A trial that ends without a start says why: its image is refused, is below
+            // the floor, or has had its starts. With no trial there is nothing to say.
+            if !matches!(decision.start, Start::Slot { on_trial: true, .. }) {
+                let why = stored.trial.map(|t| match slots[t.slot as usize] {
+                    Found::Refused => (UpdateState::RefusedSignature, t.slot, t.offered),
+                    Found::Verified { version_counter } if version_counter < stored.floor => (UpdateState::RefusedVersion, t.slot, version_counter),
+                    Found::Verified { version_counter } => {
+                        assert_eq!(t.starts_left, 0, "a trial with starts left and an image that can run did not start: {decision:?}");
+                        (UpdateState::ReturnedToPrevious, t.slot, version_counter)
+                    }
+                });
+                assert_eq!(decision.report.map(|r| (r.state, r.slot, r.version_counter)), why, "{decision:?} from {stored:?} with {slots:?}");
+            }
+            // "To be stored before the image is started."
+            let wrote = if decision.stored == stored { Wrote::Whole } else { self.write(&decision.stored) };
+            self.running = match (wrote, decision.start) {
+                (Wrote::Cut { .. }, _) => continue,
+                // a store that takes no write cannot count a trial's starts down: no trial runs from it
+                (Wrote::Not, Start::Slot { on_trial: true, .. }) => Start::Recovery,
+                (_, start) => start,
+            };
+            match self.running {
+                Start::Slot { on_trial: true, .. } => {
+                    self.run.trial_starts += 1;
+                    self.trial_starts += 1;
+                    // An image on trial starts no more often than it was given starts.
+                    assert!(self.trial_starts <= self.trial_allowed, "an image on trial was started {} times of {}", self.trial_starts, self.trial_allowed);
+                }
+                Start::Slot { slot, .. } => {
+                    self.run.kept_starts += 1;
+                    self.run.unproven_starts += !self.proven[slot as usize] as u32;
+                }
+                Start::Recovery => self.run.recovery_starts += 1,
+            }
+            let started = match self.running {
+                Start::Slot { slot, version_counter, on_trial } => (slot as u64) << 40 | (on_trial as u64) << 32 | version_counter as u64,
+                Start::Recovery => u64::MAX,
+            };
+            self.fold(&[0, started, decision.report.map_or(u64::MAX, |r| (r.state as u64) << 40 | (r.slot as u64) << 32 | r.version_counter as u64)]);
+            self.fold_state(&decision.stored);
+            return;
+        }
+        unreachable!("three starts in a row were cut short by one cut");
+    }
+}
+
+fn unit_as_found(setup: u8) -> bool {
+    setup & 1 != 0
+}
+
+/// Run `data` as the life of one sensor unit through `sensor-update`: the rules for
+/// which image starts, and the store of two copies their state is kept in.
+///
+/// The form: byte 0 is the set-up. Bit 0 clear, the unit is as it left the factory:
+/// slot 0 holds an image with the version counter [`UPDATE_FIRST_VERSION`], slot 1
+/// nothing, and the store holds that state in both copies (bit 1 chooses one of
+/// [`UPDATE_FIRST_WRITES`]). Bit 0 set, the store holds the 48 bytes that follow,
+/// whatever they are, and both slots hold an image of the factory's version. The unit
+/// starts. Then two bytes a step, at most [`UPDATE_STEPS`]: what happens (the first
+/// byte modulo 8) and with what.
+///
+/// 0. The unit starts again.
+/// 1. An image is offered and, if the offer is taken, written to the slot named and
+///    staged. The second byte gives the version counter it is offered with (bits 0–3:
+///    the factory's less 3 to plus 12), how many starts it gets (bits 4–5), whether
+///    what was written is something the verifier refuses (bit 6), and whether the
+///    image's own counter is one below the one it was offered with (bit 7).
+/// 2. The running image reports its handshake (bit 0) and its self-test (bit 1).
+/// 3. The running image fails its self-test and gives its trial up; the unit then
+///    starts again.
+/// 4. The next write to the store is cut short after as many bytes as the second byte
+///    says, modulo 25 (24 is a whole write): power is lost there, and the unit starts
+///    again.
+/// 5. The image in the slot the second byte names is damaged.
+/// 6. The state the store holds is written once more, to settle it. A store that holds
+///    nothing is written for the first time, with the state a unit leaves the factory
+///    with, and the unit starts.
+/// 7. Nothing.
+///
+/// The unit here is a careful one: it reads the store back after every write, erases a
+/// copy that is neither whole nor erased before it writes there, starts its recovery
+/// image from a store it cannot read, and starts no trial from a store that takes no
+/// write, since the count of its starts could not be kept.
+pub fn update_under(data: &[u8]) -> UpdateRun {
+    use sensor_ingest::UpdateState;
+    use sensor_update::store::{encode, Read, COPY_LEN};
+    use sensor_update::{abandon, confirm, offer, stage, Found, OfferRefusal, Start, Stored};
+
+    let setup = data.first().copied().unwrap_or(0);
+    let mut unit = Unit {
+        copies: [[0; COPY_LEN]; 2],
+        slots: [Found::Verified { version_counter: UPDATE_FIRST_VERSION }, Found::Refused],
+        proven: [true, unit_as_found(setup)],
+        running: Start::Recovery,
+        as_found: unit_as_found(setup),
+        highest_floor: 0,
+        kept_version: 0,
+        trial_starts: 0,
+        trial_allowed: 0,
+        cut_at: None,
+        run: UpdateRun { steps: 0, kept_starts: 0, trial_starts: 0, recovery_starts: 0, unproven_starts: 0, staged: 0, kept: 0, given_up: 0, refused: 0, writes: 0, cut: 0, spent: 0, floor: None, digest: 0xCBF2_9CE4_8422_2325 },
+    };
+    let mut steps = data.get(1..).unwrap_or(&[]);
+    if unit.as_found {
+        for (at, byte) in steps.iter().take(2 * COPY_LEN).enumerate() {
+            unit.copies[at / COPY_LEN][at % COPY_LEN] = *byte;
+        }
+        steps = steps.get(2 * COPY_LEN..).unwrap_or(&[]);
+        unit.slots[1] = unit.slots[0];
+        if let Read::Loaded(found) = unit.read() {
+            unit.trial_allowed = found.stored.trial.map_or(0, |t| t.starts_left as u32);
+        }
+    } else {
+        unit.kept_version = UPDATE_FIRST_VERSION;
+        let first = Stored::first(UPDATE_FIRST_VERSION);
+        let last = UPDATE_FIRST_WRITES[((setup >> 1) & 1) as usize];
+        let (Some(older), Some(newer)) = (encode(last - 1, &first), encode(last, &first)) else { unreachable!("the factory's state cannot be stored") };
+        unit.copies = [older, newer];
+    }
+    unit.start();
+
+    let (pairs, _) = steps.as_chunks::<2>();
+    for &[what, with] in pairs.iter().take(UPDATE_STEPS) {
+        unit.run.steps += 1;
+        // the state the running image sees, where one is needed
+        let read = match what % 8 {
+            1 | 2 | 3 | 6 => Some(unit.read()),
+            _ => None,
+        };
+        let held = match read {
+            Some(Read::Loaded(loaded)) => Some(loaded.stored),
+            _ => None,
+        };
+        match (what % 8, held) {
+            (0, _) => unit.start(),
+            (1, Some(stored)) => {
+                let offered = UPDATE_FIRST_VERSION - 3 + (with & 15) as u32;
+                let starts = (with >> 4) & 3;
+                match offer(&stored, offered) {
+                    Ok(slot) => {
+                        // never the kept slot, never while a trial runs, never below the floor
+                        assert!(slot == 1 - stored.active && stored.trial.is_none() && offered >= stored.floor, "an offer of {offered} taken into slot {slot}: {stored:?}");
+                        // the image is written to its slot before anything is stored about it
+                        unit.slots[slot as usize] = if with & 0x40 != 0 { Found::Refused } else { Found::Verified { version_counter: offered - (with >> 7) as u32 } };
+                        unit.proven[slot as usize] = false;
+                        let Some((staged, status)) = stage(stored, offered, starts) else {
+                            assert_eq!(starts, 0, "an offer that was taken could not be staged");
+                            continue;
+                        };
+                        assert!(starts > 0, "a trial with no start was staged");
+                        assert_eq!(staged, Stored { trial: Some(sensor_update::Trial { slot, starts_left: starts, offered }), ..stored });
+                        assert_eq!((status.state, status.slot, status.version_counter), (UpdateState::Verifying, slot, offered));
+                        let wrote = unit.write(&staged);
+                        if matches!(wrote, Wrote::Whole | Wrote::Cut { holds_new: true }) {
+                            unit.run.staged += 1;
+                            (unit.trial_starts, unit.trial_allowed) = (0, starts as u32);
+                            unit.fold(&[1, slot as u64, offered as u64, starts as u64]);
+                        }
+                        if matches!(wrote, Wrote::Cut { .. }) {
+                            unit.start();
+                        }
+                    }
+                    Err(refusal) => {
+                        unit.run.refused += 1;
+                        assert_eq!(stage(stored, offered, starts), None, "an offer that was refused was staged");
+                        match refusal {
+                            OfferRefusal::OnTrial => assert!(stored.trial.is_some()),
+                            OfferRefusal::BelowFloor { offered: o, floor } => assert!(stored.trial.is_none() && (o, floor) == (offered, stored.floor) && offered < floor, "{refusal:?} for {stored:?}"),
+                            OfferRefusal::Unreadable => panic!("a state read from the store is not readable: {stored:?}"),
+                        }
+                        unit.fold(&[2, offered as u64]);
+                    }
+                }
+            }
+            (2 | 3, Some(stored)) => {
+                let (keeping, handshake, self_test) = (what % 8 == 2, with & 1 != 0, with & 2 != 0);
+                let running = unit.running;
+                // a report from the slot that is not the one on trial changes nothing
+                if let Some(trial) = stored.trial {
+                    let not_it = Start::Slot { slot: 1 - trial.slot, version_counter: trial.offered, on_trial: true };
+                    assert_eq!((confirm(stored, not_it, true, true), abandon(stored, not_it)), ((stored, None), (stored, None)), "{stored:?}");
+                }
+                let (after, status) = if keeping { confirm(stored, running, handshake, self_test) } else { abandon(stored, running) };
+                let on_trial = matches!((running, stored.trial), (Start::Slot { slot, on_trial: true, .. }, Some(t)) if t.slot == slot);
+                let Some(status) = status else {
+                    assert_eq!(after, stored, "nothing was reported and the state changed");
+                    assert!(!on_trial || (keeping && !(handshake && self_test)), "an image on trial did all it was asked and nothing happened");
+                    continue;
+                };
+                let Start::Slot { slot, version_counter, on_trial: true } = running else { panic!("{status:?} for an image that is not on trial: {running:?}") };
+                assert!(on_trial && (status.slot, status.version_counter) == (slot, version_counter), "{status:?} for {running:?}");
+                if keeping {
+                    // kept only after both; its slot is the kept one and the floor rises to its counter
+                    assert!(handshake && self_test && status.state == UpdateState::Kept, "{status:?}");
+                    assert_eq!(after, Stored { active: slot, floor: stored.floor.max(version_counter), trial: None });
+                } else {
+                    assert_eq!((status.state, after), (UpdateState::ReturnedToPrevious, Stored { trial: None, ..stored }));
+                }
+                let wrote = unit.write(&after);
+                if matches!(wrote, Wrote::Whole | Wrote::Cut { holds_new: true }) {
+                    if keeping {
+                        unit.run.kept += 1;
+                        unit.proven[slot as usize] = true;
+                        unit.kept_version = unit.kept_version.max(version_counter);
+                        unit.running = Start::Slot { slot, version_counter, on_trial: false };
+                    } else {
+                        unit.run.given_up += 1;
+                    }
+                    unit.fold(&[3, status.state as u64, slot as u64, version_counter as u64]);
+                    unit.fold_state(&after);
+                }
+                // power lost in the write, or an image that gave its trial up: the unit starts again
+                if matches!(wrote, Wrote::Cut { .. }) || (!keeping && wrote == Wrote::Whole) {
+                    unit.start();
+                }
+            }
+            (4, _) => unit.cut_at = Some(with as usize % (COPY_LEN + 1)),
+            (5, _) => unit.slots[(with & 1) as usize] = Found::Refused,
+            (6, Some(stored)) => {
+                if matches!(unit.write(&stored), Wrote::Cut { .. }) {
+                    unit.start();
+                }
+            }
+            // a store with nothing in it is written for the first time, as at the factory
+            (6, None) if read == Some(Read::Nothing) => {
+                let wrote = unit.write(&Stored::first(UPDATE_FIRST_VERSION));
+                if wrote != Wrote::Not {
+                    unit.start();
+                }
+            }
+            _ => {}
+        }
+    }
+    unit.run.floor = match unit.read() {
+        Read::Loaded(l) => Some(l.stored.floor),
+        _ => None,
+    };
+    let floor = unit.run.floor.map_or(u64::MAX, u64::from);
+    unit.fold(&[floor]);
+    unit.run
+}
+
+/// Fuzz target `update_store`: the life of one sensor unit through `sensor-update`,
+/// with images offered, staged, kept, given up and damaged, the unit started again and
+/// again, and writes to its store cut short at any byte.
+///
+/// What must hold, whatever the steps:
+///
+/// - Nothing stops it.
+/// - **Nothing starts that the verifier refused, nothing below the floor, and nothing
+///   older than an image that was kept.** The floor the store shows never falls.
+/// - An image on trial starts no more often than it was given starts, and only from a
+///   store that took the count; it is kept only after its handshake and its self-test,
+///   and the floor then rises to its counter. An offer is never taken into the kept
+///   slot, while a trial runs, or below the floor.
+/// - The recovery image starts only when the kept image cannot run and the other
+///   cannot either, or is the one whose trial just ended.
+/// - The store: a copy is whole only as the one form its state has; a whole write is
+///   what the store then holds, in the copy that did not hold the newest state, under
+///   the next number; it takes no state it could not read back and none with a lower
+///   floor; two whole copies are taken only when their numbers are neighbours and the
+///   newer floor is not the lower; **after a write cut at any byte it holds the state before the
+///   write or the state being written**; erasing a copy that is not whole changes
+///   nothing; and this code's own writes never leave a contradiction or nothing to
+///   read.
+/// - A trial that ends without a start says why: its image is refused, is below the
+///   floor, or has had its starts.
+///
+/// One thing it counts and does not forbid ([`UpdateRun::unproven_starts`]): when the
+/// kept image cannot run, the rules start the other slot, and that slot can hold an
+/// image that was offered and never kept. See `sensor-update`'s README.
+/// - The same steps give the same life twice.
+pub fn update_store(data: &[u8]) {
+    assert_eq!(update_under(data), update_under(data), "the same steps, another life");
+}
+
+/// Steps to the degree in a [`track_pair()`] run: a place is a whole number of
+/// thousandths of a degree each way, which both units used here write exactly.
+pub const TRACK_STEPS_PER_DEGREE: i64 = 1_000;
+/// The error allowed for each place in a [`track_pair()`] run, metres, by two bits of
+/// the set-up.
+pub const TRACK_ERRORS_M: [u32; 4] = [0, 10, 100, 1_852];
+/// The speed that is not passed, tenths of a knot, by two bits of the set-up: a ship's
+/// 50 knots, 100 knots, an airliner's 600 and 3 000.
+pub const TRACK_MAX_KNOTS10: [u32; 4] = [500, 1_000, 6_000, 30_000];
+
+/// What one [`track_pair()`] run came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrackRun {
+    /// The two places, thousandths of a degree north and east.
+    pub from: (i32, i32),
+    pub to: (i32, i32),
+    /// The distance they are at least apart, metres; `None` off the globe.
+    pub metres: Option<u64>,
+    pub verdict: track_check::Verdict,
+}
+
+/// π in thousand-millionths, rounded down; one more is above it.
+const TRACK_PI_E9: u128 = 3_141_592_653;
+const TRACK_E9: u128 = 1_000_000_000;
+
+/// Run `data` as two position reports of one sender through `track-check`.
+///
+/// The form: byte 0 is the set-up. Bit 0, the second place is given as a step or two
+/// from the first, not as a place of its own; bits 1–2, one of [`TRACK_ERRORS_M`];
+/// bits 3–4, one of [`TRACK_MAX_KNOTS10`]; bit 5, the time is in seconds, not
+/// milliseconds. Bytes 1–4, the first place: north and east, 16 bits each, in steps of
+/// 3 and of 6 thousandths of a degree from 98.304° south and 196.608° west, so that
+/// some places are off the globe. Bytes 5–8, the second place the same way, or two
+/// signed bytes of thousandths of a degree from the first. Bytes 9–12, the longest the
+/// time between the two reports can have been. What is not there is zero.
+pub fn track_under(data: &[u8]) -> TrackRun {
+    use track_check::{metres_at_least, verdict, Limits, Place, Verdict, RADIUS_LOW_M};
+    let byte = |at: usize| data.get(at).copied().unwrap_or(0);
+    let word = |at: usize| u16::from_le_bytes([byte(at), byte(at + 1)]) as i32 - 32_768;
+    let setup = byte(0);
+    let from = (word(1) * 3, word(3) * 6);
+    let to = if setup & 1 != 0 { (from.0 + byte(5) as i8 as i32, from.1 + byte(6) as i8 as i32) } else { (word(5) * 3, word(7) * 6) };
+    let at_most_ms = u32::from_le_bytes([byte(9), byte(10), byte(11), byte(12)]) as u64 * [1, 1_000][(setup >> 5 & 1) as usize];
+    let limits = Limits { place_error_m: TRACK_ERRORS_M[(setup >> 1 & 3) as usize], max_knots10: TRACK_MAX_KNOTS10[(setup >> 3 & 3) as usize] };
+
+    // the two units the decoders here carry: degrees × 10⁷, and ten-thousandths of a minute
+    let fine = |p: (i32, i32)| Place::<10_000_000> { lat: p.0 * 10_000, lon: p.1 * 10_000 };
+    let coarse = |p: (i32, i32)| Place::<600_000> { lat: p.0 * 600, lon: p.1 * 600 };
+    let on_globe = |p: (i32, i32)| p.0.abs() <= 90_000 && p.1.abs() <= 180_000;
+    let apart = |a: (i32, i32), b: (i32, i32)| metres_at_least(fine(a), fine(b));
+    for p in [from, to] {
+        assert_eq!((fine(p).is_on_globe(), coarse(p).is_on_globe()), (on_globe(p), on_globe(p)), "{p:?}");
+    }
+    let metres = apart(from, to);
+    // a distance for two places on the globe, and for no others
+    assert_eq!(metres.is_some(), on_globe(from) && on_globe(to), "{from:?} {to:?}");
+    // the same either way round, and the same in either unit
+    assert_eq!(apart(to, from), metres, "{from:?} {to:?}");
+    assert_eq!(metres_at_least(coarse(from), coarse(to)), metres, "{from:?} {to:?}: another distance in another unit");
+
+    if let Some(metres) = metres {
+        // an angle of so many steps as a length on the low sphere, rounded up; and the
+        // same less its cube over 24, which twice the sine of half of it is never under
+        let length_up = |steps: u128| (steps * (TRACK_PI_E9 + 1) * RADIUS_LOW_M as u128).div_ceil(180 * TRACK_STEPS_PER_DEGREE as u128 * TRACK_E9);
+        let chord_low = |steps: u128| {
+            let y = steps * TRACK_PI_E9 / (180 * TRACK_STEPS_PER_DEGREE as u128);
+            let cube = (y * y).div_ceil(TRACK_E9) * y;
+            (y.saturating_sub(cube.div_ceil(TRACK_E9 * 24) + 1) * RADIUS_LOW_M as u128 / TRACK_E9) as u64
+        };
+        let north = (from.0 - to.0).unsigned_abs() as u128;
+        let around = (from.1 - to.1).unsigned_abs() as u128;
+        let east = around.min(360_000 - around);
+        let higher = from.0.abs().max(to.0.abs()) as u128;
+        if from == to {
+            assert_eq!(metres, 0, "{from:?} is apart from itself");
+        }
+        // Never above a way between the two, since none is shorter than the shortest:
+        // along a meridian and then along the parallel nearer a pole, or over either
+        // pole. The cosine of that parallel's latitude is at most
+        // 1 − x²/2 + x⁴/24 − x⁶/720 + x⁸/40320.
+        let x = higher * TRACK_PI_E9 / (180 * TRACK_STEPS_PER_DEGREE as u128);
+        let x2 = x * x / TRACK_E9;
+        let x4 = (x2 + 1) * (x2 + 1) / TRACK_E9 + 1;
+        let (x6, x8) = (x2 * x2 / TRACK_E9 * x2 / TRACK_E9, x4 * x4 / TRACK_E9 + 1);
+        // (the terms that add first: up to a quarter turn the sum stays above nothing)
+        let cosine_up = TRACK_E9 + x4.div_ceil(24) + x8.div_ceil(40_320) + 1 - x2 / 2 - x6 / 720;
+        let along = (length_up(east) * cosine_up).div_ceil(TRACK_E9);
+        let over_a_pole = |sign: i32| length_up((90_000 - sign * from.0) as u128 + (90_000 - sign * to.0) as u128);
+        let way = (length_up(north) + along).min(over_a_pole(1)).min(over_a_pole(-1)) + 1;
+        assert!(metres as u128 <= way, "{from:?} and {to:?} are said to be {metres} m apart, more than the {way} m of a way between them");
+        // never above half the way round
+        assert!(metres as u128 <= length_up(180_000), "{metres} m is further than anything is");
+        // On one meridian, and on the equator, the answer is known: the chord of the
+        // angle between the two, which lies between the angle less its cube over 24
+        // and that with its fifth power over 1920 added. It is within rounding of the
+        // first and not above the second.
+        let chord_up = |steps: u128| {
+            let y = (steps * (TRACK_PI_E9 + 1)).div_ceil(180 * TRACK_STEPS_PER_DEGREE as u128);
+            let (cube, fifth) = (y * y / TRACK_E9 * y / TRACK_E9, (y * y).div_ceil(TRACK_E9) * (y * y).div_ceil(TRACK_E9) / TRACK_E9 * y / TRACK_E9 + 1);
+            ((y + fifth.div_ceil(1_920) - cube / 24) * RADIUS_LOW_M as u128).div_ceil(TRACK_E9) as u64
+        };
+        for (angle, what) in [(north, east == 0), (east, from.0 == 0 && to.0 == 0)] {
+            if what {
+                assert!(metres + 3 >= chord_low(angle) && metres <= chord_up(angle) + 3, "{from:?} and {to:?}: {metres} m, outside {} m to {} m", chord_low(angle), chord_up(angle));
+            }
+        }
+        // On one meridian a place a step further away is no nearer, up to 160° apart
+        // (past that the lower bound of a sine used here falls, and the answer with it).
+        let (nearer, step) = ((to.0, from.1), if to.0 >= from.0 { 1 } else { -1 });
+        let further = (to.0 + step, from.1);
+        if on_globe(further) && north < 160_000 {
+            assert!(apart(from, further) >= apart(from, nearer), "{from:?}: {further:?} is nearer than {nearer:?}");
+        }
+    }
+
+    let said = verdict(fine(from), fine(to), at_most_ms, &limits);
+    assert_eq!(verdict(coarse(to), coarse(from), at_most_ms, &limits), said, "another verdict the other way round in the other unit");
+    match (metres, said) {
+        // no verdict without two places on the globe and a time that can have passed
+        (None, v) => assert_eq!(v, Verdict::Unknown),
+        (Some(_), Verdict::Unknown) => assert_eq!(at_most_ms, 0, "no verdict on {from:?} {to:?}"),
+        (Some(metres), Verdict::Possible { at_least_knots10 } | Verdict::ImplausibleTrack { at_least_knots10 }) => {
+            assert!(at_most_ms > 0);
+            // The speed is the distance less both errors over the time, rounded down:
+            // tenths of a knot, a knot being 1852 m an hour.
+            let moved = metres.saturating_sub(2 * limits.place_error_m as u64) as u128 * 36_000_000;
+            let hour = at_most_ms as u128 * 1_852;
+            assert!(at_least_knots10 as u128 * hour <= moved, "{at_least_knots10} tenths of a knot is more than {metres} m in {at_most_ms} ms");
+            assert!(at_least_knots10 == u32::MAX || (at_least_knots10 as u128 + 1) * hour > moved, "{at_least_knots10} tenths of a knot is less than {metres} m in {at_most_ms} ms");
+            // implausible when over the limit and only then
+            assert_eq!(matches!(said, Verdict::ImplausibleTrack { .. }), at_least_knots10 > limits.max_knots10, "{said:?} at a limit of {}", limits.max_knots10);
+            // more time, or more room for error, never makes it faster
+            let speed = |v: Verdict| match v {
+                Verdict::Possible { at_least_knots10 } | Verdict::ImplausibleTrack { at_least_knots10 } => at_least_knots10,
+                Verdict::Unknown => panic!("a verdict was lost"),
+            };
+            assert!(speed(verdict(fine(from), fine(to), at_most_ms + 1, &limits)) <= at_least_knots10);
+            assert!(speed(verdict(fine(from), fine(to), at_most_ms, &Limits { place_error_m: limits.place_error_m + 1, ..limits })) <= at_least_knots10);
+            // and at a limit of its own speed it is possible
+            assert_eq!(verdict(fine(from), fine(to), at_most_ms, &Limits { max_knots10: at_least_knots10, ..limits }), Verdict::Possible { at_least_knots10 });
+        }
+    }
+    TrackRun { from, to, metres, verdict: said }
+}
+
+/// Fuzz target `track_pair`: two position reports of one sender through `track-check`,
+/// which says how far apart they are at least and whether joining them needs a speed
+/// no sender makes.
+///
+/// What must hold, whatever the bytes:
+///
+/// - Nothing stops it. There is a distance for two places on the globe and for no
+///   others, the same either way round and the same in both units a place is carried
+///   in; a place is no distance from itself.
+/// - **The distance is never above a way between the two places** on the low sphere:
+///   along a meridian and then along the parallel nearer a pole, or over either pole;
+///   and never above half the way round. So a track is not called implausible by
+///   arithmetic alone.
+/// - It is not far under either: on one meridian and on the equator it is the chord of
+///   the angle between the two, within rounding of a lower bound of it and not above an
+///   upper one; and on one meridian a place a step further away is no nearer.
+/// - The verdict: none without two places on the globe and a time that can have passed;
+///   the speed is the distance less both errors over the time, rounded down; it is an
+///   implausible track when that is over the limit and only then; more time or more
+///   room for error never makes it faster.
+pub fn track_pair(data: &[u8]) {
+    let _ = track_under(data);
 }

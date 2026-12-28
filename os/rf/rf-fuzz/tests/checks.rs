@@ -65,6 +65,14 @@ fn depth(target: &str, b: &[u8]) -> u32 {
             let run = rf_fuzz::area_under(b, false, false);
             run.paired.0 + run.within
         }
+        "update_store" => {
+            let run = rf_fuzz::update_under(b);
+            run.staged + run.kept + run.cut
+        }
+        "track_pair" => {
+            let run = rf_fuzz::track_under(b);
+            run.metres.is_some() as u32 + (run.verdict != track_check::Verdict::Unknown) as u32
+        }
         "adsb_frame" => b.chunks(14).filter(|frame| adsb_decoder::read(frame).is_ok()).count() as u32,
         "ais_line" => b.split_inclusive(|c| *c == b'\n').filter(|l| ais_decoder::parse(l).is_ok_and(|l| matches!(ais_decoder::decode(&l), Ok(ais_decoder::Report::ClassA(_) | ais_decoder::Report::ClassB(_))))).count() as u32,
         _ => dji_droneid_decoder::decode(b).is_ok_and(|d| rf_evidence::from_dji_droneid(&d, PROV).is_some()) as u32,
@@ -182,6 +190,8 @@ fn iters_for(target: &str) -> u64 {
         "iq_samples" => iters() / 50,
         // every burst located four times over, at up to 24 cuts
         "emitter_area" => iters() / 50,
+        // a unit's life twice over, with the store read several times a step
+        "update_store" => iters() / 20,
         _ => iters(),
     }
 }
@@ -1200,4 +1210,121 @@ fn the_seeds_for_the_areas_hold_the_scenes_they_are_named_for() {
         assert!(areas.iter().any(|s| [s.3 .0, s.3 .1, s.3 .2, s.3 .3, s.3 .4][at] > 0), "answer {at}");
     }
     assert!(areas.iter().any(|s| s.2 .2 > 0) && areas.iter().any(|s| s.2 .3 > 0));
+}
+
+#[test]
+fn the_seeds_for_the_updates_hold_the_lives_they_are_named_for() {
+    // (name, starts (of an image not on trial, of one on trial, of the recovery image, and
+    // of the first those of an image never kept), images (staged, kept, given up, offers
+    // refused), writes to the store (whole, cut short, refused for its being spent), the
+    // floor at the end, every decision folded together)
+    type Life = (&'static str, (u32, u32, u32, u32), (u32, u32, u32, u32), (u32, u32, u32), Option<u32>, u64);
+    let lives: [Life; 45] = [
+        ("as-it-left-the-factory", (3, 0, 0, 0), (0, 0, 0, 0), (1, 0, 0), Some(100), 0xd5323cf727ce9301),
+        ("an-update-kept", (2, 1, 0, 0), (1, 1, 0, 0), (3, 0, 0), Some(105), 0xf3a940761b768c0c),
+        ("an-update-never-confirmed", (3, 2, 0, 0), (1, 0, 0, 0), (4, 0, 0), Some(100), 0xc0039cbb6d1eb9d4),
+        ("an-update-that-fails-its-self-test", (4, 1, 0, 0), (1, 0, 1, 0), (3, 0, 0), Some(100), 0xf4772e2fee3fb252),
+        ("a-handshake-and-no-self-test", (3, 1, 0, 0), (1, 0, 0, 0), (3, 0, 0), Some(100), 0x336f228e6353bde8),
+        ("a-report-from-an-image-not-on-trial", (2, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0), Some(100), 0xd518f4e5774957ff),
+        ("no-starts-given", (2, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0), Some(100), 0xd518f4e5774957ff),
+        ("an-offer-during-a-trial", (1, 1, 0, 0), (2, 1, 0, 2), (4, 0, 0), Some(105), 0xa50dcc4107c53dc5),
+        ("an-older-image-after-one-was-kept", (3, 2, 0, 0), (2, 1, 0, 2), (5, 0, 0), Some(105), 0xec3b79474d238ec4),
+        ("two-updates-one-after-the-other", (4, 2, 0, 0), (2, 2, 0, 1), (6, 0, 0), Some(110), 0xfc63135e2b760f19),
+        ("an-image-the-verifier-refuses", (3, 0, 0, 0), (1, 0, 0, 0), (2, 0, 0), Some(100), 0x2ba373e19a82271c),
+        ("an-image-older-than-it-says", (4, 1, 0, 0), (2, 1, 0, 0), (5, 0, 0), Some(105), 0xf140531d1a4445ef),
+        ("older-than-it-says-and-not-below-the-floor", (4, 2, 0, 0), (2, 1, 0, 0), (6, 0, 0), Some(105), 0x4e81faeaf4a35b31),
+        ("the-kept-image-is-damaged", (2, 1, 2, 0), (1, 1, 0, 0), (3, 0, 0), Some(105), 0x16d5edd6cfbde369),
+        ("the-kept-image-is-damaged-and-the-other-runs", (3, 1, 0, 2), (1, 0, 0, 0), (3, 0, 0), Some(100), 0xee0bc7b46449df72),
+        ("damaged-during-a-trial", (2, 2, 1, 1), (1, 0, 0, 0), (5, 0, 0), Some(100), 0x1704fe1a0c33701f),
+        ("an-image-that-gave-its-trial-up-and-the-kept-one-is-damaged", (4, 1, 0, 2), (1, 0, 1, 0), (4, 0, 0), Some(100), 0x3890daeeaa980bda),
+        ("the-trial-image-is-damaged", (3, 1, 0, 0), (1, 0, 0, 0), (3, 0, 0), Some(100), 0x6c4facb5a548300e),
+        ("every-kind-of-write-cut-at-every-field", (13, 24, 0, 0), (12, 12, 0, 0), (48, 36, 0), Some(112), 0x7bcda1d21ec89ff1),
+        ("stagings-cut-at-every-field", (13, 1, 0, 0), (1, 1, 0, 0), (15, 12, 0), Some(105), 0xf728f7a88778b24d),
+        ("the-keeping-cut-short", (2, 2, 0, 0), (1, 1, 0, 0), (4, 1, 0), Some(105), 0xb13b4c54d0d5956d),
+        ("the-keeping-cut-after-its-last-byte", (2, 1, 0, 0), (1, 1, 0, 0), (3, 0, 0), Some(105), 0xf3a940761b768c0c),
+        ("the-staging-cut-short", (3, 1, 0, 0), (1, 0, 0, 0), (2, 1, 0), Some(100), 0x535a0b6bda242911),
+        ("a-start-cut-short", (3, 1, 0, 0), (1, 0, 0, 0), (3, 1, 0), Some(100), 0x336f228e6353bde8),
+        ("settled-twice", (4, 1, 0, 0), (1, 1, 0, 0), (5, 1, 0), Some(105), 0x9dd3e080c995b918),
+        ("a-store-nearly-spent", (3, 1, 0, 0), (1, 1, 0, 0), (3, 0, 2), Some(105), 0x874d3f31ccc6c1b1),
+        ("a-store-of-zeros", (0, 0, 4, 0), (0, 0, 0, 0), (0, 0, 0), None, 0x05c46dafc9fdb8ce),
+        ("a-store-erased-to-ones", (0, 0, 4, 0), (0, 0, 0, 0), (0, 0, 0), None, 0x05c46dafc9fdb8ce),
+        ("one-whole-copy-and-one-erased", (3, 1, 0, 0), (1, 1, 0, 0), (3, 0, 0), Some(105), 0x5b00481d67490352),
+        ("one-erased-and-one-whole-copy", (3, 1, 0, 0), (1, 1, 0, 0), (3, 0, 0), Some(105), 0x5b00481d67490352),
+        ("a-trial-as-found", (2, 2, 0, 0), (0, 0, 0, 1), (3, 0, 0), Some(100), 0xb5989c5dfc867735),
+        ("two-copies-whose-numbers-are-not-neighbours", (0, 0, 4, 0), (0, 0, 0, 0), (0, 0, 0), None, 0x05c46dafc9fdb8ce),
+        ("the-newer-copy-has-the-lower-floor", (0, 0, 4, 0), (0, 0, 0, 0), (0, 0, 0), None, 0x05c46dafc9fdb8ce),
+        ("a-floor-above-every-image", (0, 0, 4, 0), (0, 0, 0, 1), (0, 0, 0), Some(200), 0x954b973667c6aa64),
+        ("a-copy-with-one-bit-changed", (3, 1, 0, 0), (1, 1, 0, 0), (3, 0, 0), Some(105), 0x5b00481d67490352),
+        ("a-right-checksum-over-a-slot-that-is-not-there", (3, 1, 0, 0), (1, 1, 0, 0), (3, 0, 0), Some(105), 0x5b00481d67490352),
+        ("a-right-checksum-over-starts-left-and-no-trial", (3, 1, 0, 0), (1, 1, 0, 0), (3, 0, 0), Some(105), 0x5b00481d67490352),
+        ("a-right-checksum-over-the-number-zero", (3, 1, 0, 0), (1, 1, 0, 0), (3, 0, 0), Some(105), 0x5b00481d67490352),
+        ("a-right-checksum-over-a-trial-in-the-kept-slot", (3, 1, 0, 0), (1, 1, 0, 0), (3, 0, 0), Some(105), 0x5b00481d67490352),
+        ("a-right-checksum-over-another-layout", (3, 1, 0, 0), (1, 1, 0, 0), (3, 0, 0), Some(105), 0x5b00481d67490352),
+        ("a-right-checksum-and-the-number-not-the-same-at-both-ends", (3, 1, 0, 0), (1, 1, 0, 0), (3, 0, 0), Some(105), 0x5b00481d67490352),
+        ("a-copy-written-out-byte-by-byte", (3, 1, 0, 0), (1, 1, 0, 0), (3, 0, 0), Some(105), 0x5b00481d67490352),
+        ("a-trial-written-out-byte-by-byte", (2, 2, 0, 0), (0, 0, 0, 1), (3, 0, 0), Some(100), 0xb5989c5dfc867735),
+        ("a-store-written-for-the-first-time", (2, 1, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0x64cc9df5e847d144),
+        ("the-first-write-cut-short", (2, 0, 2, 0), (0, 0, 0, 0), (2, 1, 0), Some(100), 0x356bf981f53c468f),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "update_store").collect();
+    assert_eq!(seeds.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), lives.iter().map(|s| s.0).collect::<Vec<_>>());
+    for (seed, expected) in seeds.iter().zip(lives) {
+        let r = rf_fuzz::update_under(&seed.bytes);
+        let got: Life = (expected.0, (r.kept_starts, r.trial_starts, r.recovery_starts, r.unproven_starts), (r.staged, r.kept, r.given_up, r.refused), (r.writes, r.cut, r.spent), r.floor, r.digest);
+        assert_eq!(got, expected, "{:#018x}", r.digest);
+    }
+    let digest = |name: &str| lives.iter().find(|s| s.0 == name).unwrap().5;
+    // a write cut after its last byte is a whole write
+    assert_eq!(digest("the-keeping-cut-after-its-last-byte"), digest("an-update-kept"));
+    // a copy that is not whole is as good as an erased one, whatever its checksum
+    for name in ["one-erased-and-one-whole-copy", "a-copy-written-out-byte-by-byte", "a-right-checksum-over-a-trial-in-the-kept-slot", "a-copy-with-one-bit-changed", "a-right-checksum-over-a-slot-that-is-not-there", "a-right-checksum-over-starts-left-and-no-trial", "a-right-checksum-over-the-number-zero", "a-right-checksum-over-another-layout", "a-right-checksum-and-the-number-not-the-same-at-both-ends"] {
+        assert_eq!(digest(name), digest("one-whole-copy-and-one-erased"), "{name}");
+    }
+    assert_eq!(digest("a-trial-written-out-byte-by-byte"), digest("a-trial-as-found"));
+    // every count is above nothing in some seed
+    for (at, what) in ["recovery", "never kept", "given up", "refused", "cut", "spent"].iter().enumerate() {
+        assert!(lives.iter().any(|s| [s.1 .2, s.1 .3, s.2 .2, s.2 .3, s.3 .1, s.3 .2][at] > 0), "{what}");
+    }
+}
+
+#[test]
+fn the_seeds_for_the_tracks_hold_the_pairs_they_are_named_for() {
+    use track_check::Verdict as V;
+    // (name, metres the two places are at least apart, the verdict with the least speed
+    // that joins them in tenths of a knot)
+    type Pair = (&'static str, Option<u64>, V);
+    let pairs: [Pair; 24] = [
+        ("the-same-place", Some(0), V::Possible { at_least_knots10: 0 }),
+        ("six-degrees-along-the-equator", Some(659432), V::Possible { at_least_knots10: 148 }),
+        ("three-degrees-along-a-meridian", Some(329829), V::Possible { at_least_knots10: 74 }),
+        ("pole-to-pole", Some(11652886), V::Possible { at_least_knots10: 2621 }),
+        ("half-way-round-the-equator", Some(11652886), V::Possible { at_least_knots10: 2621 }),
+        ("the-other-side-of-the-earth", Some(11894560), V::Possible { at_least_knots10: 2676 }),
+        ("across-the-date-line", Some(1299), V::Possible { at_least_knots10: 42 }),
+        ("across-the-date-line-on-the-equator", Some(1319), V::Possible { at_least_knots10: 42 }),
+        ("across-the-prime-meridian-on-the-equator", Some(659432), V::Possible { at_least_knots10: 148 }),
+        ("from-the-equator-to-60-north-half-way-round", Some(8577931), V::Possible { at_least_knots10: 1929 }),
+        ("the-other-side-of-the-earth-in-a-millisecond", Some(11894560), V::ImplausibleTrack { at_least_knots10: 4294967295 }),
+        ("round-a-pole", Some(50863), V::Possible { at_least_knots10: 11 }),
+        ("off-the-globe-to-the-north", None, V::Unknown),
+        ("off-the-globe-to-the-east", None, V::Unknown),
+        ("no-time-can-have-passed", Some(329), V::Unknown),
+        ("the-longest-time", Some(98959), V::Possible { at_least_knots10: 0 }),
+        ("a-ship-that-jumps", Some(98959), V::ImplausibleTrack { at_least_knots10: 32053 }),
+        ("a-ship-that-takes-a-day-over-it", Some(98959), V::Possible { at_least_knots10: 22 }),
+        ("a-ship-under-way", Some(329), V::Possible { at_least_knots10: 100 }),
+        ("a-step-north-and-a-step-east", Some(134), V::Possible { at_least_knots10: 260 }),
+        ("an-airliner", Some(2528), V::Possible { at_least_knots10: 4875 }),
+        ("an-airliner-that-jumps", Some(13194), V::ImplausibleTrack { at_least_knots10: 25608 }),
+        ("an-error-larger-than-the-distance", Some(109), V::Possible { at_least_knots10: 0 }),
+        ("a-millisecond-apart", Some(466), V::ImplausibleTrack { at_least_knots10: 9058315 }),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "track_pair").collect();
+    assert_eq!(seeds.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), pairs.iter().map(|s| s.0).collect::<Vec<_>>());
+    for (seed, expected) in seeds.iter().zip(pairs) {
+        let r = rf_fuzz::track_under(&seed.bytes);
+        assert_eq!((expected.0, r.metres, r.verdict), expected);
+    }
+    // every verdict is among the seeds
+    assert!(pairs.iter().any(|s| s.2 == V::Unknown) && pairs.iter().any(|s| matches!(s.2, V::Possible { .. })) && pairs.iter().any(|s| matches!(s.2, V::ImplausibleTrack { .. })));
 }

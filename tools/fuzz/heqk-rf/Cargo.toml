@@ -119,3 +119,17 @@ path = "fuzz_targets/emitter_area.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "update_store"
+path = "fuzz_targets/update_store.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "track_pair"
+path = "fuzz_targets/track_pair.rs"
+test = false
+doc = false
+bench = false

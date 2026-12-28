@@ -145,6 +145,17 @@ fn an_unconfirmed_image_does_not_become_the_kept_one_by_default() {
 }
 
 #[test]
+fn a_report_from_the_slot_that_is_not_on_trial_changes_nothing() {
+    let (stored, _) = stage(Stored::first(3), 4, STARTS).unwrap();
+    assert_eq!(stored.trial.map(|t| t.slot), Some(1));
+    // an image that says it is on trial in the kept slot: nothing is kept, nothing given up
+    assert_eq!(confirm(stored, slot(0, 3, true), true, true), (stored, None));
+    assert_eq!(abandon(stored, slot(0, 3, true)), (stored, None));
+    // and the one that is on trial is still heard
+    assert_eq!(confirm(stored, slot(1, 4, true), true, true).1, said(UpdateState::Kept, 1, 4));
+}
+
+#[test]
 fn one_trial_at_a_time() {
     let (stored, _) = stage(Stored::first(3), 4, STARTS).unwrap();
     assert_eq!(offer(&stored, 5), Err(OfferRefusal::OnTrial));
