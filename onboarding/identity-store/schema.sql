@@ -5,7 +5,7 @@ CREATE DATABASE IF NOT EXISTS identity CHARACTER SET binary;
 CREATE TABLE IF NOT EXISTS identity.changes (
   tenant  BINARY(16)      NOT NULL,
   number  BIGINT UNSIGNED NOT NULL,
-  record  VARBINARY(5200) NOT NULL,
+  record  VARBINARY(5248) NOT NULL,
   -- the primary key is what keeps two writers from both adding the change with the same number
   PRIMARY KEY (tenant, number)
 ) ENGINE = InnoDB;

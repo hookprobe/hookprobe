@@ -14,19 +14,23 @@
 //!
 //! There are two requests: add one change, and read a customer's changes from a number on. Nothing can be changed or
 //! deleted. The connector does not understand the changes: whoever takes it over can hide or damage them, which
-//! heqk notices when it reads (`os/kernel/idlog`), and can see their bytes, which hold no personal data in clear.
+//! heqk notices when it reads (`os/kernel/idlog`). It sees numbers, sizes and times, and no content.
 //!
 //! `no_std`, no allocation, no panic.
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::arithmetic_side_effects)]
 
+mod seal;
+
+pub use seal::{CustomerKey, SEAL};
+
 use htp_noise::{CipherState, Session};
 
 /// Sent inside the first handshake message: which protocol the caller speaks.
 pub const HELLO: &[u8] = b"HQIDST01";
-/// Longest record (a change and its proof).
-pub const MAX_RECORD: usize = 5200;
+/// Longest record: a change and its proof, sealed ([`CustomerKey`]).
+pub const MAX_RECORD: usize = 5248;
 /// Longest request, before sealing.
 pub const MAX_REQUEST: usize = 1 + 16 + 8 + MAX_RECORD;
 /// Longest reply, before sealing. Three records of full length, or some sixty ordinary ones.
