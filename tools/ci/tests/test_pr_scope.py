@@ -27,20 +27,40 @@ class Scope(unittest.TestCase):
         return " ".join(a for a in s.AREAS if a in s.scope(ROOT, list(paths))) or "none"
 
     def test_real_files(self):
-        for path, want in (("docs/design/heqk-gate-status.md", "none"),
-                           ("docs/design/heqk-parity-gaps.md", "tools"),      # a factory test reads it
+        """The rules alone. Which sources name a file changes with any pull request, so that half has a test tree."""
+        unused = s.unused_edges(ROOT)
+        for path, want in (("docs/design/heqk-gate-status.md", ""),
                            ("docs/research/neuro/data/attack-ids.json", "conductor"),
-                           ("docs/hardware/RF_FREQUENCY_COVERAGE.md", "rf"),
                            ("os/rf/band-plan/src/tests.rs", "rf fuzz"),
                            ("os/mission-control/src/store/capabilities.ts", "ui device"),
                            ("os/mission-control/src/styles/shell.css", "ui brand"),
                            ("brand/dist/tokens.css", "ui brand"),
                            ("brand/02-voice.md", "brand"),
                            ("docs/factory/traces/archive/2026-12/index-2026-12-27.jsonl", "tools"),
-                           ("os/kernel/heqk-validation.html", "none"),
+                           ("os/kernel/heqk-validation.html", ""),
+                           ("os/conductor/hsp-link/src/lib.rs", "conductor"),
                            (".github/workflows/factory-plan.yml", "tools"),
                            ("tools/factory/find.py", "factory tools")):
-            self.assertEqual(self.scope(path), want, path)
+            self.assertEqual(s.place(path, self.graph, unused), set(want.split()), path)
+        self.assertIn("rf", s.scope(ROOT, ["docs/hardware/RF_FREQUENCY_COVERAGE.md"]))      # a test of os/rf reads it
+
+    def test_a_source_that_names_the_file_needs_its_area(self):
+        digest = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        with tempfile.TemporaryDirectory() as t:
+            for rel, text in (("os/rf/a/src/lib.rs", f'const T: &str = include_str!("table.md");\nconst H: &str = "{digest}";\n'),
+                              ("os/conductor/b/src/lib.rs", "// see table.md\n"),
+                              ("tools/ci/tests/test_x.py", 'EXAMPLE = "engine.rs"\n'),
+                              ("os/kernel/README.md", "table.md\n")):
+                os.makedirs(os.path.dirname(os.path.join(t, rel)), exist_ok=True)
+                with open(os.path.join(t, rel), "w") as f:
+                    f.write(text)
+            for cmd in (["init", "-q"], ["add", "-A"]):
+                subprocess.run(["git", "-C", t, *cmd], check=True)
+            for path, want in (("docs/table.md", {"rf"}),               # not the comment, not the document
+                               ("docs/other.md", set()),
+                               ("docs/factory/traces/" + digest, set()),
+                               ("os/kernel/z/src/engine.rs", set())):   # to a test of the tooling, an example
+                self.assertEqual(s.readers(t, [path]), want, path)
 
     def test_a_crate_needs_the_areas_of_everything_that_links_it(self):
         self.assertLessEqual({"kernel", "conductor", "device", "qemu"}, s.scope(ROOT, ["os/kernel/htp-noise/src/lib.rs"]))
@@ -63,7 +83,6 @@ class Scope(unittest.TestCase):
         link, core = (s.KERNEL, "os/conductor/hsp-link"), (s.KERNEL, "os/conductor/conductor-core")
         self.assertTrue(all(link in unused[a] for a in s.BUILDS))        # storage: behind `storsvc`, which no check builds
         self.assertNotIn(core, unused["qemu"])                           # validate.sh builds `smpboot`
-        self.assertEqual(s.scope(ROOT, ["os/conductor/hsp-link/src/lib.rs"]), {"conductor"})
         doc = {"features": {"default": ["a"], "a": ["dep:x", "b"], "b": ["y/feat", "z?/feat"], "c": ["dep:w"]}}
         on, deps = s.switched_on(doc, ["a"])
         self.assertLessEqual({"x", "y"}, deps)
