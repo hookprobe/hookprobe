@@ -13,8 +13,11 @@
 //!   [`TURN_MS`], or when its device begins a newer exchange. Progress is a part or an acknowledgement that is
 //!   new; a repeat is none, nor is a frame that does not read. A request cut that way waits again, behind the
 //!   others, and starts from its first part. An answer cut that way is not sent again.
-//! - **Rest.** A session whose turn was taken away for time or for no progress comes after every other that waits
-//!   for [`REST_MS`]. It is served at once if none does.
+//! - **Rest.** A session whose turn was taken away for time or for no progress, or that left a request
+//!   unfinished for a newer one, comes after every other for [`REST_MS`]: it gets the buffer only when nobody
+//!   else had it for [`GAP_MS`], which is longer than the pause between two requests of a device at work.
+//!   A session that ends takes its rest with it, so a device that connects anew has none: what bounds that is
+//!   the caller's limit on handshakes.
 //! - **While a command runs**, the parts of a newer exchange of the same session are dropped, and its device
 //!   sends them again. So the buffer never has a new request in it when the old one's answer is written.
 use crate::{write_ack, Error, Frame, Outgoing, Served, Server, Taken, STREAM_MAX};
@@ -28,10 +31,12 @@ pub const STALL_MS: i64 = 2_000;
 pub const TURN_MS: i64 = 10_000;
 /// How long a session whose turn was taken away comes after the others.
 pub const REST_MS: i64 = 10_000;
+/// How long the buffer has to be free before a resting session gets it.
+pub const GAP_MS: i64 = 250;
 /// How long the buffer is kept for a session that was called.
 pub const CALL_MS: i64 = 1_000;
 
-const _: () = assert!(QUIET_MS > crate::RTO_MAX_MS && CALL_MS < STALL_MS && STALL_MS < TURN_MS);
+const _: () = assert!(QUIET_MS > crate::RTO_MAX_MS && CALL_MS < STALL_MS && STALL_MS < TURN_MS && GAP_MS < STALL_MS);
 
 #[derive(Clone, Copy, Debug)]
 struct Turn {
@@ -53,6 +58,8 @@ pub struct Desk<const N: usize> {
     waits: [Option<(i64, i64)>; N],
     /// Until when a session comes after the others.
     rests: [i64; N],
+    /// When the last turn ended.
+    free: i64,
     /// The session the buffer is kept for, until when, and whether its call still has to be sent.
     called: Option<(usize, i64, bool)>,
 }
@@ -65,7 +72,7 @@ impl<const N: usize> Default for Desk<N> {
 
 impl<const N: usize> Desk<N> {
     pub const fn new() -> Desk<N> {
-        Desk { servers: [const { Server::new() }; N], turn: None, waits: [None; N], rests: [i64::MIN; N], called: None }
+        Desk { servers: [const { Server::new() }; N], turn: None, waits: [None; N], rests: [i64::MIN; N], free: i64::MIN, called: None }
     }
 
     /// The session whose exchange has the buffer.
@@ -114,7 +121,7 @@ impl<const N: usize> Desk<N> {
             let over = matches!(server.state, Served::Over(_));
             if mine {
                 if over && self.turn.is_some_and(|t| t.running.is_none()) {
-                    self.turn = None;
+                    self.over(now);
                 } else if let Some(t) = self.turn.as_mut().filter(|_| progress(&server.state) != before) {
                     t.moved = now;
                 }
@@ -127,12 +134,15 @@ impl<const N: usize> Desk<N> {
             }
             if !matches!(Frame::parse(frame), Ok(Frame::Part { exchange, .. }) if exchange == server.exchange) {
                 // A newer exchange: the turn was for the one before it.
-                self.turn = None;
+                if matches!(server.state, Served::Receiving(_)) {
+                    self.rests[who] = now.saturating_add(REST_MS);
+                }
+                self.over(now);
             }
         }
         if self.turn.is_none_or(|t| t.who != who) {
             let next = self.next(now);
-            if self.turn.is_some() || next.is_some_and(|n| n != who) {
+            if self.turn.is_some() || next.map_or(now < self.ready(who), |n| n != who) {
                 // Noted with its exchange, so that it can be called by it.
                 if let Ok(Frame::Part { exchange, .. }) = Frame::parse(frame) {
                     let server = &mut self.servers[who];
@@ -166,7 +176,7 @@ impl<const N: usize> Desk<N> {
         (t.since, t.moved) = (t.since.saturating_add(now.saturating_sub(from)), now);
         let r = if t.gone { Err(Error::Old) } else { self.servers[who].answer(message, total) };
         if r.is_err() {
-            self.turn = None;
+            self.over(now);
         }
         r
     }
@@ -183,7 +193,7 @@ impl<const N: usize> Desk<N> {
                 Ok(Some(n)) => return Some((t.who, n)),
                 Ok(None) => return None,
                 // The device stopped acknowledging: the exchange is over.
-                Err(_) => self.turn = None,
+                Err(_) => self.over(now),
             }
         }
         let who = self.next(now)?;
@@ -195,14 +205,25 @@ impl<const N: usize> Desk<N> {
     /// When to call [`Desk::poll`] again if nothing arrives.
     pub fn deadline(&self) -> Option<i64> {
         let Some(t) = self.turn else {
-            // Somebody waits and was not called yet: at once.
-            return self.called.map(|c| if c.2 { i64::MIN } else { c.1 }).or(self.waits.iter().any(Option::is_some).then_some(i64::MIN));
+            // Somebody waits and was not called yet: at once, or when its rest lets it.
+            let ready = (0..N).filter(|i| self.waits[*i].is_some()).map(|i| self.ready(i)).min();
+            return self.called.map(|c| if c.2 { i64::MIN } else { c.1 }).or(ready);
         };
         if t.running.is_some() {
             return None;
         }
         let end = (self.waiting() > 0).then(|| t.moved.saturating_add(STALL_MS).min(t.since.saturating_add(TURN_MS)));
         [end, self.servers[t.who].deadline()].into_iter().flatten().min()
+    }
+
+    /// The turn is over.
+    fn over(&mut self, now: i64) {
+        (self.turn, self.free) = (None, now);
+    }
+
+    /// From when on session `who` may have a free buffer.
+    fn ready(&self, who: usize) -> i64 {
+        self.rests[who].min(self.free.saturating_add(GAP_MS))
     }
 
     fn wait(&mut self, who: usize, now: i64) {
@@ -220,7 +241,7 @@ impl<const N: usize> Desk<N> {
         if !due || self.waiting() == 0 {
             return;
         }
-        self.turn = None;
+        self.over(now);
         self.rests[t.who] = now.saturating_add(REST_MS);
         let state = &mut self.servers[t.who].state;
         match state {
@@ -247,7 +268,7 @@ impl<const N: usize> Desk<N> {
         for w in &mut self.waits {
             *w = w.filter(|w| now < w.1.saturating_add(QUIET_MS));
         }
-        let who = (0..N).filter(|i| self.waits[*i].is_some()).min_by_key(|i| (now < self.rests[*i], self.waits[*i].map(|w| w.0)))?;
+        let who = (0..N).filter(|i| self.waits[*i].is_some() && now >= self.ready(*i)).min_by_key(|i| (now < self.rests[*i], self.waits[*i].map(|w| w.0)))?;
         self.called = Some((who, now.saturating_add(CALL_MS), true));
         Some(who)
     }

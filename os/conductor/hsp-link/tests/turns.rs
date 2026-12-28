@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Several devices at a node with one request buffer: who gets it, and for how long.
-use hsp_link::desk::{Desk, TURN_MS};
+use hsp_link::desk::{Desk, GAP_MS, TURN_MS};
 use hsp_link::{Call, Error, Path, Server, ACK, FRAME_MAX, STREAM_MAX};
 
 const ANSWER: u8 = 0xA5;
@@ -112,10 +112,12 @@ impl Node for Now {
 }
 
 /// What a device does.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Does {
     /// One request of 64 parts after another, without a pause.
     Uploads,
+    /// The same, with so many milliseconds between an answer and the next request.
+    Works(i64),
     /// Sends the first part of a request, and again every so many milliseconds.
     Repeats(i64),
     /// One new part of 64 every so many milliseconds.
@@ -124,6 +126,8 @@ enum Does {
     NeverAcknowledges,
     /// Bytes that are no frame, every so many milliseconds, after one good part.
     Noise(i64),
+    /// Begins a newer request every so many milliseconds and sends only its first three parts.
+    Restarts(i64),
 }
 
 #[derive(Default, Debug)]
@@ -144,6 +148,7 @@ fn play(node: &mut dyn Node, devices: &[Does], seconds: i64, lost: u32) -> Vec<D
     let mut calls: Vec<Option<(Call, i64, Vec<u8>)>> = devices.iter().map(|_| None).collect();
     let mut paths = vec![Path::new(); devices.len()];
     let mut exchange = vec![0u32; devices.len()];
+    let mut next = vec![0; devices.len()];
     let (mut up, mut down) = (std::collections::VecDeque::new(), std::collections::VecDeque::new());
     let (mut seed, mut answer) = (99u32, vec![0u8; STREAM_MAX]);
     let mut loses = move || {
@@ -170,7 +175,7 @@ fn play(node: &mut dyn Node, devices: &[Does], seconds: i64, lost: u32) -> Vec<D
             let Some((call, since, _)) = &mut calls[i] else { continue };
             let mut reply = [0u8; ACK];
             let Ok(t) = call.receive(now, &f, &mut answer, &mut reply) else { continue };
-            if t.reply_len > 0 && devices[i] == Does::Uploads {
+            if t.reply_len > 0 && devices[i] != Does::NeverAcknowledges {
                 send(i, reply[..t.reply_len].to_vec());
             }
             if let Some((_, total)) = t.whole {
@@ -179,6 +184,7 @@ fn play(node: &mut dyn Node, devices: &[Does], seconds: i64, lost: u32) -> Vec<D
                 did[i].longest = did[i].longest.max(now - *since);
                 paths[i] = call.path();
                 calls[i] = None;
+                next[i] = now + if let Does::Works(pause) = devices[i] { pause } else { 0 };
             }
         }
         for (i, d) in devices.iter().enumerate() {
@@ -206,12 +212,20 @@ fn play(node: &mut dyn Node, devices: &[Does], seconds: i64, lost: u32) -> Vec<D
                         send(i, part((n % 63) as u8, 1 + n / 63));
                     }
                 }
+                Does::Restarts(every) => {
+                    if (now - first) % every == 0 {
+                        (0..3).for_each(|n| send(i, part(n, 1 + ((now - first) / every) as u32)));
+                    }
+                }
                 Does::Noise(every) => {
                     if (now - first) % every == 0 {
                         send(i, if now == first { part(0, 1) } else { vec![9; 20] });
                     }
                 }
-                Does::Uploads | Does::NeverAcknowledges => {
+                Does::Uploads | Does::Works(_) | Does::NeverAcknowledges => {
+                    if calls[i].is_none() && now < next[i] {
+                        continue;
+                    }
                     if calls[i].is_none() {
                         exchange[i] += 1;
                         calls[i] = Some((Call::new(exchange[i], 100, STREAM_MAX, paths[i]).unwrap(), now, request(i, exchange[i])));
@@ -273,12 +287,20 @@ fn devices_that_upload_share_the_node() {
 fn a_device_that_means_harm_costs_the_others_seconds_and_not_the_node() {
     // The worst is a device that moves just enough to keep its ten seconds, then rests ten: half the node's time.
     // Without it each of the two has about 1,070 in a minute.
-    for bad in [Repeats(4_000), Repeats(100), Trickles(4_000), Trickles(1_000), Noise(4_000), Noise(10), NeverAcknowledges] {
+    for bad in [Repeats(4_000), Repeats(100), Trickles(4_000), Trickles(1_000), Noise(4_000), Noise(10), Restarts(300), Restarts(1_500), NeverAcknowledges] {
         let did = play(&mut Now::new(20), &[bad, Uploads, Uploads], 60, 0);
         println!("{did:?}");
         for d in &did[1..] {
             assert!(d.done >= 500 && d.gave_up == 0 && d.longest <= TURN_MS + 1_000, "{did:?}");
         }
+    }
+    // One device at work, with the pause between requests that a real one has: the buffer is free for that long
+    // after each of its turns, and who is in the way does not get it every time.
+    let alone = play(&mut Now::new(20), &[Works(30)], 60, 0)[0].done;
+    for bad in [Repeats(100), Trickles(1_000), Noise(10), Restarts(300), Restarts(1_500), NeverAcknowledges] {
+        let did = play(&mut Now::new(20), &[bad, Works(30)], 60, 0);
+        println!("alone {alone}, beside {bad:?}: {did:?}");
+        assert!(did[1].done * 100 >= alone * 45 && did[1].gave_up == 0 && did[1].longest <= TURN_MS + 1_000, "{did:?}");
     }
     // Seven of eight sessions stand in the way: slow, and never shut out.
     let did = play(&mut Now::new(20), &[vec![Repeats(1_000); 7], vec![Uploads]].concat(), 120, 0);
@@ -464,4 +486,26 @@ fn a_called_device_that_does_not_come_is_passed_over() {
     assert_eq!((desk.poll(1_009, &buf, &mut out), desk.deadline()), (None, Some(1_010)));
     assert_eq!(desk.poll(1_010, &buf, &mut out), Some((2, ACK)));
     assert!(desk.receive(2, 1_020, &parts(9, 1, 1)[0], &mut buf, &mut reply).unwrap().whole.is_some());
+}
+
+/// A session that left a request unfinished gets a free buffer once nobody had it for a while, and is called
+/// then, at a time the caller is told.
+#[test]
+fn a_resting_session_is_called_when_nobody_else_wants_the_node() {
+    let (mut desk, mut buf, mut out) = (Desk::<2>::new(), vec![0u8; STREAM_MAX], [0u8; FRAME_MAX]);
+    desk.receive(0, 1_000, &parts(1, 1, 3)[0], &mut buf, &mut out).unwrap();
+    // A newer request with the first unfinished: from now on it rests, and its part is noted and dropped.
+    assert_eq!(desk.receive(0, 1_100, &parts(2, 2, 3)[0], &mut buf, &mut out).err(), Some(Error::Busy));
+    assert!(desk.poll(1_100, &buf, &mut out).is_none() && desk.holder().is_none());
+    assert_eq!(desk.deadline(), Some(1_100 + GAP_MS));
+    // The other asks and is served at once.
+    desk.receive(1, 1_200, &parts(1, 3, 2)[0], &mut buf, &mut out).unwrap();
+    assert_eq!(desk.holder(), Some(1));
+    desk.ended(1);
+    let (who, _) = desk.poll(1_100 + GAP_MS, &buf, &mut out).unwrap();
+    assert_eq!(who, 0);
+    for p in &parts(2, 2, 3)[..2] {
+        assert!(desk.receive(0, 1_360, p, &mut buf, &mut out).unwrap().whole.is_none());
+    }
+    assert!(desk.receive(0, 1_361, &parts(2, 2, 3)[2], &mut buf, &mut out).unwrap().whole.is_some());
 }

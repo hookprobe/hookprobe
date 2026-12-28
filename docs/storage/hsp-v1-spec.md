@@ -97,7 +97,8 @@ A frame is the plaintext of one HTP v2 record after the type byte `0x03`:
     before 2026-12-28 a device ignored it, and such a device goes on with its timer.
   - **The end of a turn**, only while another device waits: 2 s without a new part or acknowledgement, 10 s in
     all without the time the command ran, or a newer exchange of the same session. A session whose turn was
-    taken away comes after the others for 10 s.
+    taken away, or that left a request unfinished for a newer one, comes after the others for 10 s: it gets
+    the buffer only when nobody had it for 250 ms.
   - While a command runs, parts of a newer exchange of its session are dropped and not acknowledged.
   - The rules are `hsp_link::desk`. The kernel's storage service has its own simpler rule and does not use
     them yet.

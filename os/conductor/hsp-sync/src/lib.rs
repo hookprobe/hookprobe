@@ -31,8 +31,10 @@
 //!
 //! What it does not do: it removes an object only when told to by name ([`remove`]), never because a file is
 //! missing from the folder; it does not take up a transfer that stopped (a file is
-//! sent again from its start, under a new key), it reads a file whole into memory, and two devices that store
-//! new files at the same moment can pick the same object number (the second is refused and says so).
+//! sent again from its start, under a new key), it reads a file whole into memory. Two devices that store
+//! new files at the same moment can pick the same object number: the later one is refused, takes another
+//! number and sends its file again. Two that change the same file: the first one's version is kept, and the
+//! other is told.
 use hsp_client::index::{self, Index, Refresh};
 use hsp_client::seal::{seal_manifest, sealed_len, Key, Opening, Place, Plain, Sealing, Wrap, CHUNK_MAX, CHUNK_OVERHEAD, MANIFEST_OVERHEAD};
 use hsp_client::{code, Client, Download, Finding, Got, Listing, Sent, Upload, BLOCK};
@@ -245,11 +247,16 @@ fn again(e: &hsp_client::Error, tries: &mut u32) -> bool {
 
 /// Take a listing of the namespace into the index: the root is checked, another device's new and replaced
 /// objects are taken, and an object listed older than the index holds, or not listed, is returned as a
-/// finding while the index keeps its generation. A listing that moved under it is taken again.
+/// finding while the index keeps its generation.
+///
+/// A listing that moved under it, because another device stored meanwhile, is taken again once. If that one
+/// moved too it is used: all it says is true, and what it can lack is a file stored while it was read, which
+/// the next run sees. A page is 8 objects, so beside a device that stores a folder of photos no listing of a
+/// large namespace would ever stand still.
 fn refresh(shell: &mut Shell<'_, '_>, client: &mut Client, index: &mut Index<'_>) -> Result<Vec<Finding>, String> {
     let mut msg = vec![0u8; MSG_MAX];
     let mut found = vec![];
-    for _ in 0..4 {
+    for last in [false, true] {
         found.clear();
         let (mut listing, mut refresh, mut tries) = (Listing::new(*client, 0), Refresh::new(0), 0);
         while let Some(len) = listing.next(&mut msg).map_err(|e| why("the listing", e))? {
@@ -262,11 +269,11 @@ fn refresh(shell: &mut Shell<'_, '_>, client: &mut Client, index: &mut Index<'_>
         }
         *client = listing.client();
         refresh.end(index, &mut |f| found.push(f));
-        if !refresh.moved() {
-            return Ok(found);
+        if last || !refresh.moved() {
+            break;
         }
     }
-    Err("the namespace changed under four listings in a row: another device is writing; run again".into())
+    Ok(found)
 }
 
 /// What a run found on the node against the index.
@@ -905,7 +912,7 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
     let mut table = open_table(cfg.state, "table")?;
     let fetched = open_table(cfg.state, "fetched")?;
     let mut client = Client::new(cfg.namespace);
-    let findings = refresh(shell, &mut client, &mut index)?;
+    let mut findings = refresh(shell, &mut client, &mut index)?;
     save_index(cfg, &index)?;
     // A newer epoch's key, if a member made one; a device that was revoked stops here.
     members::keep_up(shell, cfg, &mut client, &mut index)?;
@@ -949,7 +956,7 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
         };
         // A file this state did not store but fetched is the object it was fetched from: unchanged it is left,
         // changed it becomes that object's next generation.
-        let (object, base) = match table.get(&name).or_else(|| fetched.get(&name)) {
+        let (mut object, base) = match table.get(&name).or_else(|| fetched.get(&name)) {
             Some(row) => {
                 let held = index.floor(row.object);
                 if findings.iter().any(|f| matches!(f, Finding::Stale { object, .. } | Finding::Gone { object, .. } if *object == row.object)) {
@@ -1006,7 +1013,8 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
                 }
             }
         }
-        let place = Place { namespace: cfg.namespace, object, generation: base + 1 };
+        let mut place = Place { namespace: cfg.namespace, object, generation: base + 1 };
+        let mut races = 0;
         let plain = manifest_of(&name, len);
         let (result, root, resumed) = loop {
             let file = match std::fs::File::open(&path) {
@@ -1083,6 +1091,28 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
                 again_from = None;
                 forget_pending(cfg.state);
                 continue;
+            }
+            // Another device took this new file's number while it went up: the node keeps that one's file, and
+            // this one is stored under another number, sealed again under a new key. The step is drawn, so
+            // that devices that met once do not meet at every file.
+            if base == 0 && races < members::RACES && matches!(result, Err(Some(hsp_client::Error::Refused(code::CONFLICT, _)))) {
+                races += 1;
+                forget_pending(cfg.state);
+                again_from = None;
+                for f in refresh(shell, &mut client, &mut index)? {
+                    if !findings.contains(&f) {
+                        findings.push(f);
+                    }
+                }
+                save_index(cfg, &index)?;
+                let step = 1 + u32::from(entropy.fill_32().map_err(|_| "no random numbers")?[0] % 64);
+                let taken = index.known().iter().rev().find(|k| k.0 < members::RESERVED).map_or(0, |k| k.0).max(free);
+                let next = taken.checked_add(step).filter(|n| *n < members::RESERVED).or_else(|| (own.saturating_add(1)..members::RESERVED).find(|n| index.floor(*n) == 0));
+                if let Some(next) = next {
+                    (object, own, free) = (next, own.max(next), free.max(next));
+                    place = Place { namespace: cfg.namespace, object, generation: 1 };
+                    continue;
+                }
             }
             // A chunk holds a little less than its sealed size, so a file of exactly 32 sealed chunks' length is 33.
             let large = matches!(result, Err(Some(hsp_client::Error::Refused(code::TOO_LARGE, _)))).then(|| format!(". This file is {chunks} chunks of {} kB: a larger --chunk-kb makes fewer", cfg.chunk_blocks as usize * BLOCK / 1024));
