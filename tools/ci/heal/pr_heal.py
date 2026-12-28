@@ -7,6 +7,8 @@ job need for a failed `ci` run of a pull request. No model here.
                 update   main was red with the same gate when it was checked and is green now: merge main into it
                 wait     main is red with the same gate: nothing to repair here; `refresh` updates it later
                 no       left alone (a draft, a fork, Dependabot, canary/*, another base, a newer commit), with the reason
+    elsewhere (called by triage_run.py) did only tests fail that are outside what the pull request changes? Then the
+              failed jobs run once more before anything else: such a test is more often unsteady than broken by the change.
     base      the commit CI checked: the pull request's head with main merged in. The same inputs give the same commit
               id, so agent, judge, regate and propose each make it for themselves and compare.
     push      in the propose job: puts the repair on the pull request's own branch. Never forced: if somebody pushed in
@@ -146,6 +148,52 @@ def plan(repo: str, run: dict, gates: list, default_branch: str, run_fn=gh) -> d
         return out
     except Exception as e:  # noqa: BLE001
         return dict(out, route="no", why=f"the pull request could not be read ({type(e).__name__}: {str(e)[:200]})")
+
+
+# ---------------------------------------------------------------- a test that fails outside the change
+FAILED_RX = re.compile(r"^\s*\[FAIL\]\s+(\S.*?)\s*$", re.M)
+STEP_RX = re.compile(r'^\s*step "([^"]+)"\s+bash -c "cd ([\w./-]+) ', re.M)
+PATH_DEP_RX = re.compile(r'\bpath\s*=\s*"([^"]+)"')
+
+
+def built_from(root: str, folder: str) -> set:
+    """The folder and every folder of a crate it is built from, by the `path` entries of the Cargo.toml files."""
+    root, seen, todo = os.path.realpath(root), set(), [folder]
+    while todo:
+        rel = os.path.normpath(todo.pop())
+        if rel in seen or rel.startswith(".."):
+            continue
+        seen.add(rel)
+        for at, dirs, files in os.walk(os.path.join(root, rel)):
+            dirs[:] = [d for d in dirs if d != "target" and not d.startswith(".")]
+            if "Cargo.toml" in files:
+                with open(os.path.join(at, "Cargo.toml"), encoding="utf-8") as f:
+                    deps = [os.path.join(at, p) for p in PATH_DEP_RX.findall(f.read())]
+                todo += [os.path.relpath(p, root) for p in deps if os.path.isfile(os.path.join(p, "Cargo.toml"))]
+    return seen
+
+
+def elsewhere(decisions: list, changed: list, root: str) -> str:
+    """Why the failure is outside the change, or "". Every failed job must be a test failure whose failed steps are all
+    known, by name, from tools/ci/gates.sh of the default branch. Anything unknown is "": then nothing changes."""
+    failed = [d for d in decisions if d["action"] != "rerun"]
+    if not failed or not changed or any(d["category"] != "test_failure" or not d.get("steps") for d in failed):
+        return ""
+    with open(os.path.join(root, "tools", "ci", "gates.sh"), encoding="utf-8") as f:
+        folders = dict(STEP_RX.findall(f.read()))
+    steps = sorted({s for d in failed for s in d["steps"]})
+    if any(s not in folders for s in steps):
+        return ""
+    parts = set().union(*(built_from(root, folders[s]) for s in steps))
+    if any(c == p or c.startswith(p + "/") for c in changed for p in parts):
+        return ""
+    return f"the pull request changes nothing that `{'`, `'.join(steps)}` is built from"
+
+
+def changed_files(repo: str, number: str, run_fn=gh) -> list:
+    # both names of a renamed file
+    out = run_fn("api", "--paginate", f"repos/{repo}/pulls/{int(number)}/files?per_page=100", "-q", ".[] | .filename, (.previous_filename // empty)")
+    return [ln for ln in out.splitlines() if ln]
 
 
 # ---------------------------------------------------------------- the commit CI checked

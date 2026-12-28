@@ -338,5 +338,22 @@ class Triage(unittest.TestCase):
         )
 
 
+class Colour(unittest.TestCase):
+    def test_a_log_in_colour_is_read_like_a_plain_one(self):
+        """autoheal 52403508415: the heal job's own cargo printed in colour, and a clippy error went to a person."""
+        plain = "error: could not compile `heqk-idstore` (lib test) due to 8 previous errors\n  [FAIL] host tests: x\n"
+        colour = plain.replace("error:", "\x1b[0m\x1b[1m\x1b[38;5;9merror\x1b[0m\x1b[1m:")
+        for text in (plain, colour, "g1\tRun\t2026-12-28T22:41:50.8412120Z " + colour):
+            got = classify.classify_text(text, "g1")
+            self.assertEqual((got["category"], got["action"]), ("build_error", "autofix"))
+        self.assertEqual(classify.classify_text(plain, "g1")["signature"], classify.classify_text(colour, "g1")["signature"])
+
+    def test_every_workflow_that_runs_cargo_gates_turns_colour_off(self):
+        flows = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", ".github", "workflows")
+        for name in ("ci.yml", "autoheal.yml", "factory.yml", "nightly.yml", "build-heqk.yml"):
+            with open(os.path.join(flows, name), encoding="utf-8") as f:
+                self.assertRegex(f.read(), r"(?m)^  CARGO_TERM_COLOR: never\b", name)
+
+
 if __name__ == "__main__":
     unittest.main()

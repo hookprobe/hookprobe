@@ -160,6 +160,90 @@ class Base(unittest.TestCase):
             self.assertEqual(g(d + "/one", "show", made[0] + ":a"), "4")
 
 
+class Elsewhere(unittest.TestCase):
+    """A test that fails outside the change is run once more first (2026-12-28: one unsteady Conductor test turned three
+    unrelated pull requests red, and each went through the long way)."""
+    ROOT = os.path.normpath(os.path.join(HEAL, "..", "..", ".."))
+    LOG = ("2026-12-28T22:57:00.1Z test result: FAILED. 3 passed; 1 failed\n"
+           "2026-12-28T22:57:00.2Z   [FAIL] host tests: heqk Conductor (os/conductor)\n"
+           "2026-12-28T22:57:00.3Z   [ok]   host tests: heqk-tlsprov\n")
+
+    def decision(self, *steps, category="test_failure", action="autofix"):
+        return {"category": category, "action": action, "steps": list(steps)}
+
+    def why(self, decisions, *changed):
+        return ph.elsewhere(decisions, list(changed), self.ROOT)
+
+    def test_only_what_the_change_cannot_have_broken(self):
+        conductor = "host tests: heqk Conductor (os/conductor)"
+        d = [self.decision(conductor)]
+        self.assertIn(conductor, self.why(d, "docs/adr/a.md", "os/kernel/iam/src/lib.rs", "os/conductor-notes.md"))
+        for mine in ("os/conductor/hsp-sync/src/lib.rs", "os/neuro/neuro-l1/src/lib.rs"):   # its own, and a crate it is built from
+            self.assertEqual(self.why(d, "docs/adr/a.md", mine), "")
+        signed = self.decision("host tests: signed identity changes (ADR 0092 D9)")
+        self.assertEqual(self.why([signed], "os/kernel/passkey/src/lib.rs"), "")
+        self.assertTrue(self.why([signed], "os/kernel/tlsprov/src/lib.rs"))
+        # one of two is the change's own
+        self.assertEqual(self.why(d + [signed], "os/kernel/idlog/src/lib.rs"), "")
+        self.assertTrue(self.why(d + [self.decision(category="infra_transient", action="rerun")], "docs/a.md"))
+
+    def test_anything_not_understood_goes_the_usual_way(self):
+        d = self.decision("host tests: heqk Conductor (os/conductor)")
+        for decisions in ([], [self.decision()], [self.decision("a step nobody knows")], [d, self.decision("a step nobody knows")],
+                          [dict(d, category="build_error")], [d, self.decision(category="gate_step", action="human")],
+                          [self.decision(category="infra_transient", action="rerun")]):
+            self.assertEqual(self.why(decisions, "docs/a.md"), "", decisions)
+        self.assertEqual(self.why([d]), "")
+
+    def triage(self, attempt=1, changed="docs/a.md", main="green"):
+        import triage_run
+        run = {"id": 5, "name": "ci", "event": "pull_request", "head_sha": SHA, "head_branch": "feat", "run_attempt": attempt, "html_url": "u"}
+        jobs = [{"id": 1, "name": "g1 · tests"}]
+        plan = {"route": "repair" if main == "green" else "wait", "why": "", "pr": "7", "branch": "feat", "head": SHA, "main": SHA}
+
+        def gh(*a, input_text=None):
+            line = " ".join(a)
+            if "/files" in line:
+                if changed is None:
+                    raise RuntimeError("no answer")
+                return changed + "\n"
+            if "/jobs" in line:
+                return json.dumps(jobs)
+            if a[:2] == ("pr", "view"):
+                return json.dumps({"comments": []})
+            if "/actions/runs/5" in line:
+                return json.dumps(run)
+            return "[]"
+        got = {}
+        with tempfile.TemporaryDirectory() as d, patch.object(triage_run, "gh", gh), patch.object(triage_run.pr_heal, "plan", return_value=plan), \
+                patch.object(triage_run, "fetch_job_log", return_value=self.LOG), patch.object(triage_run, "write_outputs", got.update), \
+                patch.object(triage_run, "agents_allowed", return_value=(False, "off")), \
+                patch.object(sys, "argv", ["triage_run.py", "--repo", "o/r", "--run-id", "5", "--logs-dir", d]):
+            self.assertEqual(triage_run.main(), 0)
+        return got["action"]
+
+    def test_triage_uses_it_once(self):
+        self.assertEqual(self.triage(), "rerun")
+        self.assertEqual(self.triage(attempt=2), "autofix")          # it failed again: the usual way
+        self.assertEqual(self.triage(changed="os/conductor/x.rs"), "autofix")
+        self.assertEqual(self.triage(changed=None), "autofix")
+        self.assertEqual(self.triage(main="red"), "wait")
+
+    def test_the_trace_says_why(self):
+        import heal_trace
+        self.assertEqual(heal_trace.route({"action": "rerun"}, {}, {"elsewhere": "outside"})[0], "rerun")
+        self.assertIn("outside", heal_trace.route({"action": "rerun"}, {}, {"elsewhere": "outside"})[1])
+
+
+class Nudge(unittest.TestCase):
+    def test_a_restart_uses_the_jobs_own_token_and_an_update_does_not(self):
+        """AUTOFIX_TOKEN may not restart a run (autoheal 52403707409); a push with the job's own token starts no checks."""
+        with open(os.path.join(HEAL, "..", "..", "..", ".github", "workflows", "autoheal.yml"), encoding="utf-8") as f:
+            job = f.read().split("\n  nudge:\n")[1].split("\n  # ----")[0]
+        self.assertIn("GH_TOKEN: ${{ needs.agent.outputs.status == 'already_green' && github.token || secrets.AUTOFIX_TOKEN }}", job)
+        self.assertIn("actions: write", job)
+
+
 class Triage(unittest.TestCase):
     def test_a_merge_from_main_starts_no_model(self):
         import heal_trace
