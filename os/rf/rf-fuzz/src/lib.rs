@@ -57,7 +57,7 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 26] = [
+pub const TARGETS: [(&str, Check); 27] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
@@ -84,6 +84,7 @@ pub const TARGETS: [(&str, Check); 26] = [
     ("heard_by_both", heard_by_both),
     ("peer_clock", peer_clock),
     ("two_nodes", two_nodes),
+    ("node_restarts", node_restarts),
 ];
 
 const SENSOR: u32 = 7;
@@ -5266,7 +5267,8 @@ struct ExchangeModel {
 
 impl ExchangeModel {
     fn new(key_ref: u32, at: Option<node_exchange::Position>, now_us: u64) -> Self {
-        ExchangeModel { key_ref, at, used: 0, heard_us: now_us, gap: 0, first: false, restarted: false, stats: Default::default() }
+        let owed = at.map(|at| at.owed).unwrap_or_default();
+        ExchangeModel { key_ref, at, used: 0, heard_us: now_us, gap: owed.missing as u128, first: false, restarted: owed.restarted, stats: Default::default() }
     }
 
     /// Hands `bytes` to the table and holds the answer to what it must be. Gives the
@@ -5320,7 +5322,7 @@ impl ExchangeModel {
             self.stats.missing = self.stats.missing.saturating_add(waits_for - begins);
             let its_turn = h.number == waits_for;
             let next = waits_for + its_turn as u64;
-            self.at = Some(Position { epoch: h.epoch, next });
+            self.at = Some(Position { epoch: h.epoch, next, owed: Default::default() });
             let ack = Some(Ack { origin: h.origin, epoch: h.epoch, next });
             if !its_turn {
                 let early = h.number > waits_for;
@@ -5371,7 +5373,8 @@ impl ExchangeModel {
             }
             (verdict, expected) => panic!("{verdict:?} where {expected:?} was due"),
         }
-        assert_eq!((peers.stats(slot), peers.position(slot)), (Some(self.stats), self.at));
+        let owed = node_exchange::Owed { missing: self.gap.min(u64::MAX as u128) as u64, restarted: self.restarted };
+        assert_eq!((peers.stats(slot), peers.position(slot)), (Some(self.stats), self.at.map(|at| node_exchange::Position { owed, ..at })));
         (answer, lost)
     }
 }
@@ -5780,7 +5783,7 @@ fn exchange_life<const N: usize>(data: &[u8]) -> ExchangeRun {
     // node can say of every number what became of it.
     assert_eq!((a.count, a.oldest), ((total - base) as u64, a.count), "records still wait");
     if whole && a.count > 0 || held_at_the_end > 0 {
-        assert_eq!(b.position(0), Some(node_exchange::Position { epoch: a.epoch, next: a.count }));
+        assert_eq!(b.position(0).map(|at| (at.epoch, at.next)), Some((a.epoch, a.count)));
         if whole {
             let missing = became[base..total].iter().filter(|b| **b == Became::Missing).count() as u64;
             let open = became[base..total].iter().filter(|b| **b == Became::Open).count();
@@ -7092,4 +7095,493 @@ pub fn two_nodes(data: &[u8]) {
     let first = pair_under(data);
     let without = pair_with(data, false);
     assert_eq!(PairRun { lies: 0, ..first }, without, "a peer that lies changed what the other two found");
+}
+
+// ---- a node that loses its power ----------------------------------------------------------
+
+/// The steps of one [`node_restarts`] run.
+pub const RESTART_STEPS: usize = 128;
+/// How many milliseconds a step lets pass.
+pub const RESTART_PASS: [u16; 8] = [1, 10, 50, 100, 200, 400, 800, 2_000];
+const RESTART_KEYS: [u32; 2] = [0xC3, 0xD4];
+const RESTART_WIRE: usize = 24;
+const RESTART_PENDING: usize = 16;
+
+/// What one [`node_restarts`] run came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RestartRun {
+    /// Lives of the node that loses its power, and how often it began knowing nothing.
+    pub lives: u32,
+    pub fresh: u32,
+    /// Lives that began with something in the store that the next record has still to say.
+    pub owing: u32,
+    /// Writes to its store that were whole, and that were cut.
+    pub whole: u32,
+    pub cut: u32,
+    /// Records it took, and records it holds at the end.
+    pub taken: u32,
+    pub held: u32,
+    /// Records it took and lost before they were kept.
+    pub dropped: u32,
+    /// Answers that had to wait for the store.
+    pub waited: u32,
+    /// Records the other node took from it.
+    pub taken_of_it: u32,
+    pub digest: u64,
+}
+
+/// A record one node measured: in which enrolment and life, under which number.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RestartSent {
+    generation: u32,
+    epoch: u32,
+    number: u64,
+    /// What it holds: every record of a run has another.
+    mark: u16,
+}
+
+/// A record the node that loses its power took.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RestartHeld {
+    id: RestartSent,
+    missing_before: u64,
+    first: bool,
+    restarted: bool,
+}
+
+struct RestartWorld<const N: usize> {
+    setup: node_exchange::node::Setup,
+    now_us: u64,
+    /// The node that loses its power, the place the other has in it, and its store.
+    node: node_exchange::node::Node<2, N, 2, 2, 2>,
+    slot: usize,
+    keeper: node_exchange::kept::Keeper,
+    store: [[u8; node_exchange::kept::COPY_LEN]; 2],
+    /// What it took and has not kept yet, and what it keeps.
+    pending: [Option<RestartHeld>; RESTART_PENDING],
+    holds: [Option<RestartHeld>; RESTART_STEPS],
+    /// By the other node's epoch: the highest "oldest" a datagram handed to the node showed.
+    shown: [u64; RESTART_STEPS + 2],
+    /// How often the two were enrolled anew, and the highest epoch a frame of this node left
+    /// under since.
+    generation: u32,
+    used_epoch: u32,
+    measured: [Option<RestartSent>; RESTART_STEPS],
+    /// The other node, which never loses its power.
+    other: node_exchange::node::Node<2, N, 2, 2, 2>,
+    other_epoch: u32,
+    other_count: u64,
+    other_measured: [Option<RestartSent>; RESTART_STEPS],
+    other_took: [Option<RestartSent>; RESTART_STEPS],
+    to_node: [Option<node_exchange::node::Frame>; RESTART_WIRE],
+    to_other: [Option<node_exchange::node::Frame>; RESTART_WIRE],
+    marks: u16,
+    run: RestartRun,
+}
+
+fn restart_summary(mark: u16, now_us: u64) -> node_exchange::Summary {
+    use sensor_ingest::{TimeSource, Unit};
+    node_exchange::Summary { receiver: mark, start_us: 0, uncertainty_us: 0, source: TimeSource::None, steady_us: now_us, steady_within_us: 0, window_us: 1_000, centre_khz: 868_000, width_khz: 200, value_cdb: -9_000, uncertainty_cdb: 100, unit: Unit::CentiDbm, detail: node_exchange::Detail::Floor { covered_pm: 1_000 } }
+}
+
+fn restart_put<T: Copy>(all: &mut [Option<T>], one: T) -> bool {
+    all.iter_mut().find(|a| a.is_none()).map(|free| *free = Some(one)).is_some()
+}
+
+impl<const N: usize> RestartWorld<N> {
+    fn fresh_node(&self) -> node_exchange::node::Node<2, N, 2, 2, 2> {
+        node_exchange::node::Node::new(self.setup).expect("a set-up that can be")
+    }
+
+    /// A life of the node begins from what its store holds.
+    fn begin(&mut self) {
+        use node_exchange::kept::Keeper;
+        self.keeper = Keeper::start([&self.store[0], &self.store[1]]).expect("a store only this code wrote, cut or lost, can be read");
+        self.node = self.fresh_node();
+        self.pending = [None; RESTART_PENDING];
+        self.run.lives += 1;
+        assert!(!self.keeper.may_send(), "a life may send before its epoch is kept");
+        if self.keeper.fresh() {
+            // it knows nothing: the two enrol each other anew, over a channel set up anew
+            // and it erases what it could not read, so that no write lands on old bytes
+            self.store = [[0; node_exchange::kept::COPY_LEN]; 2];
+            self.run.fresh += 1;
+            self.generation += 1;
+            self.used_epoch = 0;
+            (self.to_node, self.to_other) = ([None; RESTART_WIRE], [None; RESTART_WIRE]);
+            self.other_epoch += 1;
+            self.other_count = 0;
+            assert!(self.other.enroll(0, RESTART_KEYS[0], self.other_epoch, None, self.now_us));
+            assert!(self.keeper.enrolled(self.slot, RESTART_KEYS[1]));
+        } else {
+            // it says what it holds, the newest first: no order is asked of it
+            for held in self.holds.iter().rev().flatten().filter(|h| h.id.generation == self.generation) {
+                self.keeper.holds(self.slot, held.id.epoch, held.id.number);
+            }
+            let owes = self.keeper.kept().peers[self.slot].and_then(|k| k.at).is_some_and(|at| at.owed != node_exchange::Owed::default());
+            self.run.owing += owes as u32;
+        }
+        let kept = *self.keeper.kept();
+        assert!(kept.epoch > self.used_epoch, "epoch {} comes again", kept.epoch);
+        // a life that never got to send may have had this number: what it measured went with it
+        let (generation, measured) = (self.generation, &mut self.measured);
+        measured.iter_mut().filter(|m| m.is_some_and(|m| (m.generation, m.epoch) == (generation, kept.epoch))).for_each(|m| *m = None);
+        for (slot, known) in kept.peers.iter().enumerate() {
+            let Some(known) = known else { continue };
+            assert_eq!((slot, known.key_ref), (self.slot, RESTART_KEYS[1]));
+            assert!(self.node.enroll(slot, known.key_ref, kept.epoch, known.at, self.now_us));
+        }
+    }
+
+    /// A frame leaves the node that loses its power.
+    fn leaves(&mut self, frame: node_exchange::node::Frame) {
+        use node_exchange::kept::{load, Read};
+        assert!(self.keeper.may_send(), "something left before the epoch was kept");
+        self.used_epoch = self.keeper.kept().epoch;
+        if let Some(ack) = node_exchange::Ack::decode(frame.as_bytes()).filter(|a| a.epoch == self.other_epoch) {
+            // Whatever the other node lets go of on this word, this node holds for good.
+            let held_from = self.other_count - self.other.waiting(0).expect("enrolled");
+            for number in held_from..ack.next {
+                let it = |h: &&RestartHeld| (h.id.generation, h.id.epoch, h.id.number) == (self.generation, ack.epoch, number);
+                assert!(self.holds.iter().flatten().any(|h| it(&h)), "record {number} is let go of and not held");
+            }
+            assert!(!self.pending.iter().flatten().any(|p| p.id.epoch == ack.epoch && p.id.number < ack.next), "an answer left before what it speaks for was kept");
+            // and the store says so, or nothing was taken yet
+            let stands = self.node.position(self.slot);
+            let Read::Loaded(l) = load([&self.store[0], &self.store[1]]) else { panic!("an answer left with nothing in the store") };
+            let stored = l.kept.peers[self.slot].and_then(|k| k.at);
+            assert!(stands.is_none() || stored.is_some_and(|at| (at.epoch, at.next) >= (ack.epoch, ack.next)), "an answer left before the store held its place");
+        }
+        restart_put(&mut self.to_other, frame);
+    }
+
+    fn node_sends(&mut self) -> bool {
+        let mut any = false;
+        while self.keeper.may_send() {
+            let Some((slot, frame)) = self.node.poll(self.now_us) else { break };
+            assert_eq!(slot, self.slot);
+            self.leaves(frame);
+            any = true;
+        }
+        any
+    }
+
+    fn other_sends(&mut self) -> bool {
+        let mut any = false;
+        while let Some((_, frame)) = self.other.poll(self.now_us) {
+            restart_put(&mut self.to_node, frame);
+            any = true;
+        }
+        any
+    }
+
+    fn at_node(&mut self, frame: node_exchange::node::Frame) {
+        use node_exchange::node::Came;
+        use node_exchange::{Refusal, Verdict};
+        if let Some(shown) = node_exchange::head(frame.as_bytes()).and_then(|h| Some((self.shown.get_mut(h.epoch as usize)?, h.oldest))) {
+            *shown.0 = (*shown.0).max(shown.1);
+        }
+        let (came, back) = self.node.on_datagram(self.slot, frame.as_bytes(), self.now_us, None, |_| ()).expect("enrolled");
+        match came {
+            Came::Record(Verdict::Taken(d)) => {
+                let sent = self.other_measured.iter().flatten().find(|m| (m.generation, m.epoch, m.number) == (self.generation, d.epoch, d.number)).expect("a record that was measured");
+                assert_eq!(d.summary.receiver, sent.mark, "another record than was measured under that number");
+                let held = RestartHeld { id: *sent, missing_before: d.missing_before, first: d.first, restarted: d.restarted };
+                assert!(!self.holds.iter().flatten().any(|h| h.id == held.id), "a record it holds was taken again");
+                self.run.taken += 1;
+                fold(&mut self.run.digest, d.number << 16 | d.missing_before << 4 | (d.first as u64) << 1 | d.restarted as u64);
+                if !restart_put(&mut self.pending, held) {
+                    self.keep();
+                    restart_put(&mut self.pending, held);
+                }
+            }
+            Came::Record(Verdict::Refused(why)) => assert!(matches!(why, Refusal::Repeated | Refusal::Early { .. } | Refusal::OldEpoch { .. }), "an honest record was refused: {why:?}"),
+            _ => {}
+        }
+        let (waits, stands) = (back.is_some(), self.node.position(self.slot));
+        match self.keeper.after(self.slot, stands, back) {
+            Some(frame) => self.leaves(frame),
+            // an answer that lets go of nothing has nothing to wait for
+            None => {
+                assert!(!waits || stands.is_some() || !self.keeper.may_send(), "an answer waits and nothing was taken");
+                self.run.waited += waits as u32;
+            }
+        }
+    }
+
+    fn at_other(&mut self, frame: node_exchange::node::Frame) {
+        use node_exchange::node::Came;
+        use node_exchange::{Refusal, Verdict};
+        let (came, back) = self.other.on_datagram(0, frame.as_bytes(), self.now_us, None, |_| ()).expect("enrolled");
+        match came {
+            Came::Record(Verdict::Taken(d)) => {
+                let sent = self.measured.iter().flatten().find(|m| (m.generation, m.epoch, m.number) == (self.generation, d.epoch, d.number)).expect("a record that was measured");
+                assert_eq!(d.summary.receiver, sent.mark, "another record than was measured under that number");
+                assert!(!self.other_took.iter().flatten().any(|t| t == sent), "taken twice");
+                restart_put(&mut self.other_took, *sent);
+                self.run.taken_of_it += 1;
+            }
+            Came::Record(Verdict::Refused(why)) => assert!(matches!(why, Refusal::Repeated | Refusal::Early { .. } | Refusal::OldEpoch { .. }), "an honest record was refused: {why:?}"),
+            _ => {}
+        }
+        if let Some(back) = back {
+            restart_put(&mut self.to_node, back);
+        }
+    }
+
+    /// What was taken is kept where it survives.
+    fn keep(&mut self) {
+        for held in core::mem::take(&mut self.pending).iter().flatten() {
+            assert!(restart_put(&mut self.holds, *held));
+        }
+    }
+
+    /// The node keeps what it took, and then where it stands. `cut` bytes of that write
+    /// arrive, or all of them.
+    fn stores(&mut self, cut: Option<usize>) -> bool {
+        use node_exchange::kept::{load, Read};
+        self.keep();
+        let Some(write) = self.keeper.write().expect("a store that is not spent") else { return false };
+        let before = load([&self.store[0], &self.store[1]]);
+        let copy = &mut self.store[write.copy as usize];
+        // what the promise is made on: a whole copy, or bytes all erased
+        let sound = node_exchange::kept::decode(copy).is_some() || copy.iter().all(|b| *b == 0) || copy.iter().all(|b| *b == 0xFF);
+        let Some(cut) = cut else {
+            *copy = write.bytes;
+            assert!(self.keeper.written(&write));
+            self.run.whole += 1;
+            while let Some((slot, frame)) = self.keeper.release() {
+                assert_eq!(slot, self.slot);
+                self.leaves(frame);
+            }
+            return true;
+        };
+        copy[..cut].copy_from_slice(&write.bytes[..cut]);
+        self.run.cut += 1;
+        // the state before, or the one being written
+        let after = load([&self.store[0], &self.store[1]]);
+        let new = node_exchange::kept::decode(&write.bytes).map(|(_, kept)| kept);
+        match (before, after) {
+            (_, Read::Contradiction) => panic!("a cut write left a store that cannot be read"),
+            (Read::Nothing, Read::Nothing) => {}
+            // over a copy that was damaged, a cut may bring back the state that copy held:
+            // one this node wrote, and newer than the other copy's
+            (Read::Loaded(b), Read::Loaded(a)) => assert!(a.kept == b.kept || Some(a.kept) == new || !sound && a.seq == b.seq + 1 && a.kept.epoch >= b.kept.epoch),
+            (_, Read::Loaded(a)) => assert_eq!(Some(a.kept), new),
+            (_, Read::Nothing) => panic!("a cut write lost the state before it"),
+        }
+        true
+    }
+
+    /// The link is whole and the node keeps what it takes at once: everything either has to
+    /// say arrives.
+    fn whole(&mut self) {
+        for rounds in 0.. {
+            assert!(rounds < 400, "the two never fall silent");
+            let mut quiet = !self.stores(None) & !self.node_sends() & !self.other_sends();
+            for at in 0..RESTART_WIRE {
+                if let Some(frame) = self.to_other[at].take() {
+                    self.at_other(frame);
+                    quiet = false;
+                }
+                if let Some(frame) = self.to_node[at].take() {
+                    self.at_node(frame);
+                    quiet = false;
+                }
+            }
+            if quiet {
+                return;
+            }
+        }
+    }
+
+    /// Between two records it holds in a row, the later one says exactly how many are missing.
+    fn holes(&self) {
+        let mut before: Option<&RestartHeld> = None;
+        for held in self.holds.iter().flatten() {
+            match before.filter(|b| b.id.generation == held.id.generation) {
+                None => assert!(held.first && !held.restarted && held.missing_before == 0, "the first record after an enrolment says more than it can know"),
+                // The other node started again: it numbers from zero, and the record says so.
+                // Its own numbers before this one are missing; of the lives before, no more
+                // than a datagram showed to be (a power cut may have taken that knowledge).
+                Some(b) if b.id.epoch != held.id.epoch => {
+                    assert!(held.restarted && !held.first && held.id.epoch > b.id.epoch, "a new life of the other node is not said to be one");
+                    let shown = |epoch: u32| self.shown[epoch as usize];
+                    let of_before = shown(b.id.epoch).saturating_sub(b.id.number + 1) + (b.id.epoch + 1..held.id.epoch).map(shown).sum::<u64>();
+                    let most = held.id.number + of_before;
+                    assert!((held.id.number..=most).contains(&held.missing_before), "a new life begins with {}, {} are called missing, and {most} can be", held.id.number, held.missing_before);
+                }
+                Some(b) => {
+                    assert!(!held.first && !held.restarted && held.id.number > b.id.number, "records out of their order");
+                    assert_eq!(held.missing_before, held.id.number - b.id.number - 1, "after {} comes {}", b.id.number, held.id.number);
+                }
+            }
+            before = Some(held);
+        }
+    }
+}
+
+/// One node with its store, whose power goes at any moment, and another that stays, over a
+/// link that keeps, loses, repeats and reorders. The first byte is the set-up: bit 0 whether
+/// each holds 16 records for the other or 4, bit 1 the place the other node has in the
+/// first. Then steps of two bytes, up to [`RESTART_STEPS`]; the first modulo 15:
+///
+/// 0 and 1: time passes ([`RESTART_PASS`]). 2 and 3: the node, or the other, measures
+/// something. 4 and 5: the other, or the node, sends all it has. 6 and 7: a datagram arrives
+/// at the node, or at the other: the first on its way, or any (bit 0; bit 7: and again
+/// later). 8: the node keeps what it took and where it stands. 9: it begins to, and the power
+/// goes after so many bytes of the write. 10: the power goes. 11: the link loses what it
+/// holds, or is whole for a moment (bit 0). 12: one copy of the store is lost, to zeros, ones
+/// or one bit turned, and the power goes. 13: both are, and it goes. 14: the other node
+/// starts again, knowing where it stood.
+///
+/// Panics where a property in [`node_restarts()`] does not hold.
+pub fn restart_under(data: &[u8]) -> RestartRun {
+    if data.first().unwrap_or(&0) & 1 == 0 { restart_world::<4>(data) } else { restart_world::<16>(data) }
+}
+
+fn restart_world<const N: usize>(data: &[u8]) -> RestartRun {
+    use node_exchange::clocks::Drifts;
+    use node_exchange::kept::{Keeper, COPY_LEN};
+    use node_exchange::node::{Node, Setup};
+    use node_exchange::{together, Limits, Waits};
+
+    let first = data.first().copied().unwrap_or(0);
+    let setup = |origin| Setup {
+        origin,
+        waits: Waits { first_us: 100_000, most_us: 800_000 },
+        limits: Limits { rate_per_s: 1_000, burst: 1_000, max_uncertainty_us: 0 },
+        drifts: Drifts { own_ppm: 100, peer_ppm: 100 },
+        ask_every_us: 2_000_000,
+        place_within_us: 5_000,
+        together: together::Config { min_together_us: 1_000_000, min_pairs: 2, gap_us: 1_000_000 },
+    };
+    let store = [[0u8; COPY_LEN]; 2];
+    let mut w = RestartWorld::<N> {
+        setup: setup(RESTART_KEYS[0]),
+        now_us: 1_000_000,
+        node: Node::new(setup(RESTART_KEYS[0])).expect("a set-up that can be"),
+        slot: (first >> 1 & 1) as usize,
+        keeper: Keeper::start([&store[0], &store[1]]).expect("an empty store"),
+        store,
+        pending: [None; RESTART_PENDING],
+        holds: [None; RESTART_STEPS],
+        shown: [0; RESTART_STEPS + 2],
+        generation: 0,
+        used_epoch: 0,
+        measured: [None; RESTART_STEPS],
+        other: Node::new(setup(RESTART_KEYS[1])).expect("a set-up that can be"),
+        other_epoch: 0,
+        other_count: 0,
+        other_measured: [None; RESTART_STEPS],
+        other_took: [None; RESTART_STEPS],
+        to_node: [None; RESTART_WIRE],
+        to_other: [None; RESTART_WIRE],
+        marks: 0,
+        run: RestartRun { lives: 0, fresh: 0, owing: 0, whole: 0, cut: 0, taken: 0, held: 0, dropped: 0, waited: 0, taken_of_it: 0, digest: 0xcbf2_9ce4_8422_2325 },
+    };
+    w.begin();
+
+    for &[op, how] in data.get(1..).unwrap_or(&[]).as_chunks::<2>().0.iter().take(RESTART_STEPS) {
+        match op % 15 {
+            0 | 1 => w.now_us += RESTART_PASS[(how & 7) as usize] as u64 * 1_000,
+            2 => {
+                let summary = restart_summary(w.marks, w.now_us);
+                let number = w.node.measured(&summary, |_| ()).expect("a record that can be");
+                restart_put(&mut w.measured, RestartSent { generation: w.generation, epoch: w.keeper.kept().epoch, number, mark: w.marks });
+                w.marks += 1;
+            }
+            3 => {
+                let summary = restart_summary(w.marks, w.now_us);
+                w.other.measured(&summary, |_| ()).expect("a record that can be");
+                restart_put(&mut w.other_measured, RestartSent { generation: w.generation, epoch: w.other_epoch, number: w.other_count, mark: w.marks });
+                w.other_count += 1;
+                w.marks += 1;
+            }
+            4 => {
+                w.other_sends();
+            }
+            5 => {
+                w.node_sends();
+            }
+            6 | 7 => {
+                let wire = if op % 15 == 6 { &mut w.to_node } else { &mut w.to_other };
+                let at = if how & 1 == 0 { wire.iter().position(Option::is_some) } else { Some((how >> 1 & 31) as usize % RESTART_WIRE) };
+                let Some((at, frame)) = at.and_then(|at| Some((at, wire[at]?))) else { continue };
+                if how & 0x80 == 0 {
+                    wire[at] = None;
+                }
+                if op % 15 == 6 { w.at_node(frame) } else { w.at_other(frame) }
+            }
+            8 => {
+                w.stores(None);
+            }
+            9 | 10 | 12 | 13 => {
+                match op % 15 {
+                    9 => {
+                        w.stores(Some(how as usize * COPY_LEN / 256));
+                    }
+                    12 => {
+                        let copy = &mut w.store[(how & 1) as usize];
+                        match how >> 1 & 3 {
+                            0 => *copy = [0; COPY_LEN],
+                            1 => *copy = [0xFF; COPY_LEN],
+                            _ => copy[(how >> 3) as usize * COPY_LEN / 32] ^= 1 << (how >> 1 & 7),
+                        }
+                    }
+                    13 => w.store = [[if how & 1 == 0 { 0 } else { 0xFF }; COPY_LEN]; 2],
+                    _ => {}
+                }
+                w.run.dropped += w.pending.iter().flatten().count() as u32;
+                w.begin();
+            }
+            14 => {
+                // what it had not sent is gone, and only its new epoch says so
+                let stood = w.other.position(0);
+                w.other_epoch += 1;
+                w.other_count = 0;
+                assert!(w.other.enroll(0, RESTART_KEYS[0], w.other_epoch, stood, w.now_us));
+            }
+            _ if how & 1 == 0 => (w.to_node, w.to_other) = ([None; RESTART_WIRE], [None; RESTART_WIRE]),
+            _ => w.whole(),
+        }
+        w.holes();
+    }
+
+    // The power stays and the link is whole from now on: everything either still holds
+    // arrives, and nothing is owed.
+    for _ in 0..6 {
+        w.now_us += 1_000_000;
+        w.whole();
+    }
+    w.holes();
+    assert_eq!((w.node.waiting(w.slot), w.other.waiting(0), w.keeper.write()), (Some(0), Some(0), Ok(None)), "something still waits");
+    assert!(w.pending.iter().all(Option::is_none) && w.keeper.release().is_none());
+    let last = w.holds.iter().flatten().rfind(|h| (h.id.generation, h.id.epoch) == (w.generation, w.other_epoch));
+    assert_eq!(last.map_or(0, |h| h.id.number + 1), w.other_count, "the newest record never arrived");
+    w.run.held = w.holds.iter().flatten().count() as u32;
+    let stats = w.node.stats(w.slot).expect("enrolled");
+    for v in [w.run.lives as u64, w.run.whole as u64, w.run.cut as u64, w.run.held as u64, w.run.taken_of_it as u64, stats.received.missing, w.keeper.kept().epoch as u64] {
+        fold(&mut w.run.digest, v);
+    }
+    w.run
+}
+
+/// A node of `node-exchange` with what it keeps across a restart (module `kept`), whose
+/// power goes at any moment and in any write, beside a node that stays. What must hold:
+///
+/// - **No epoch comes twice** between two enrolments, whatever was cut or lost.
+/// - **The other node never lets go of a record this one does not hold for good**: an answer
+///   leaves only when what it speaks for is kept, and its place is whole in the store.
+/// - Nothing leaves in a life before its epoch is kept.
+/// - **No record it holds is taken again, and none is called missing**: between two records
+///   held in a row, the later one says exactly how many are missing, across any restart.
+/// - A write cut at any byte leaves the state before it or the one being written.
+/// - A lost copy costs nothing; with both lost the node knows it, and begins anew.
+/// - That the other node started again is said by the first record taken of its new life,
+///   whenever the power went in between. That record calls missing its own numbers before
+///   it, and of the lives before no more than a datagram showed to be.
+/// - Once the power stays and the link is whole, everything arrives and nothing waits.
+pub fn node_restarts(data: &[u8]) {
+    restart_under(data);
 }

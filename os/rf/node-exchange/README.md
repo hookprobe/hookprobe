@@ -100,15 +100,51 @@ send. It settles what none of the parts does alone:
   node's steady clock. A record may state that its sender has no common time; such a
   record is not held to the limit on a stated time, and is said not to have been checked.
 
+## What a node keeps across a restart
+
+[`kept`](src/kept.rs) is the small state a node must still have after its power went: its
+own epoch, which peer is in which place, and where it stands with each. It holds no
+storage and does no input or output. It says which bytes to write to which of two copies,
+and reads what the two hold.
+
+- **No epoch is used twice.** A life begins one above the epoch in the store, and nothing
+  may leave (`Keeper::may_send`) until that number has been written whole to both copies.
+  A start that is cut short uses an epoch up and nothing else.
+- **An acknowledgement waits for the store.** The peer lets go of what is acknowledged.
+  `Keeper::after` holds an answer back until the store holds the position it speaks for,
+  and `Keeper::release` gives it out after the write. An answer for a peer that was
+  withdrawn or enrolled anew in between is dropped.
+- **A write cut at any byte leaves the state before it or the new one**, if a copy is
+  written from its first byte to its last over a whole copy or an erased one. Writes go to
+  the two copies in turn; each is numbered and ends in a CRC-32, and a copy counts as whole
+  only in the one form its state has.
+- **What the next record has still to say is part of the position** (`Owed`): how many
+  records are known to be missing, and that the peer started again. Before this change
+  both lived only in memory, so a restart between a datagram that showed them and the
+  next record taken lost them: the record then called nothing missing, or did not say
+  that its sender had started again.
+- **One copy lost can take a position back one write**, never the epoch. `Keeper::holds`,
+  told at the start which records the node holds, in any order, brings it past them.
+- **With both copies lost the node knows nothing** (`Keeper::fresh`). It erases both, begins
+  at epoch 1, and every peer has to be enrolled anew over a channel set up anew.
+
+The order for the caller: keep a record taken where it survives; ask `Keeper::write`; write
+those bytes and read them back; tell `Keeper::written`; send what `Keeper::release` gives.
+
 ## What the caller has to do
 
 - **Open the datagram.** The peer's channel authenticates and decrypts. That a record came
   from that peer is the caller's word.
 - **Keep an epoch across restarts**, and raise it each time. If one is used twice, the
-  peer refuses the new records as repeated; `Heard::NeverSent` is the sign of it.
+  peer refuses the new records as repeated; `Heard::NeverSent` is the sign of it. `kept`
+  does this, given two places to write to.
 - **Keep the record, then the position, then send the answer.** The peer lets go of what is
   acknowledged. If the power goes between the first two, the record comes again, with the
-  same peer, epoch and number.
+  same peer, epoch and number. `kept` holds the answer until the position is in the store;
+  keeping the record first is the caller's.
+- **Erase a copy before writing over one that is not whole**, read every write back, and
+  **say at each start which records are held** (`Keeper::holds`). A node that begins
+  knowing nothing erases both copies before its first write.
 - **Set up a new channel when the position was lost**, so that nothing sent before still
   comes in. Otherwise what the node had and forgot could be counted as missing.
 - **Set the limits**, and the drift of both oscillators. There is no default: nothing has
@@ -144,3 +180,12 @@ send. It settles what none of the parts does alone:
 - No oscillator's drift has been measured, and no clock of a device is read here.
 - The buffer is in memory. What a node had not sent when its power went is lost, and only
   the change of epoch says so.
+- `kept` has never written to a store. Its promise for a cut write rests on a write that
+  changes nothing outside its own copy and goes from the first byte to the last; how a
+  flash part behaves when its power goes has not been measured, and a write cut short over
+  a damaged copy has only the checksum against it. The checksum is against accidents: who
+  can write the store can set an epoch back. Every position kept is a write, and wear is
+  not counted. There is room for eight peers, and the layout is a proposal.
+- After a peer starts again, the first record taken of its new life counts as missing its
+  own numbers before it and what was known to be missing of the life before. How much
+  more that life still held is not known, and the record says so (`restarted`).

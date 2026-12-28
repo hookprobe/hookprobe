@@ -50,7 +50,7 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 
 ## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
 
-`tools/fuzz/heqk-rf`, five targets (a sixth to a twenty-sixth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
+`tools/fuzz/heqk-rf`, five targets (a sixth to a twenty-seventh are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
 inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`, and
 `radio_environment` (the count of what the Bluetooth and Wi-Fi scans see, added later the same day). Each
 target is one call into `os/rf/rf-fuzz`, which states the properties and whose README holds the detail, the two
@@ -479,3 +479,25 @@ seed 5: 205105 runs in 61 s, cov 662 to 931
 
 It has not run in CI. A record may state since then that its sender has no common time, so `node_exchange` and `heard_by_both`
 were run again the same way: 2,513,655 and 725,099 runs, no crash.
+
+A twenty-seventh target, `node_restarts`, followed: a node with what it keeps across a restart (`os/rf/node-exchange`, module
+`kept`: its epoch and where it stands with each peer, as bytes for two copies of a store), whose power goes at any moment and
+in any write, beside a node that stays. Writing it showed a defect in the code as merged: what the next record has still to
+say (how many are missing, and that the peer started again) was not part of the position kept, and a restart lost it. Its
+first runs failed three times on the store, and a node that knows nothing now erases both copies before its first write. Of
+31 faults put into the module and 5 into the lines for what is owed, the first run stopped 27 of 32 and 3 of 7; three seeds
+had not done what they were named for, and the check's own count after a restart of the other node was wrong. With that put
+right 30 of 31 and 5 of 5 were stopped by a stated property, and the one left by a test in the crate
+(`os/rf/rf-fuzz/README.md`). Run by hand, five runs of 60 s side by side from its thirty seeds (made up here), each under a
+memory limit of 2048 MB, **without the address sanitizer**; no crash:
+
+```
+seed 1: 831681 runs in 61 s, cov 678 to 1031
+seed 2: 814526 runs in 61 s, cov 678 to 1028
+seed 3: 811222 runs in 61 s, cov 678 to 1030
+seed 4: 803214 runs in 61 s, cov 678 to 1029
+seed 5: 776329 runs in 61 s, cov 678 to 1024
+```
+
+It has not run in CI, and nothing has been written to a store. `node_exchange` was run again the same way: 3,911,129
+runs, no crash.

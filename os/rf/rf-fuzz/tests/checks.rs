@@ -85,6 +85,10 @@ fn depth(target: &str, b: &[u8]) -> u32 {
             let run = rf_fuzz::meter_under(b);
             run.measured + run.on_frames.iter().sum::<u32>()
         }
+        "node_restarts" => {
+            let run = rf_fuzz::restart_under(b);
+            run.taken + run.taken_of_it + run.lives
+        }
         "two_nodes" => {
             let run = rf_fuzz::pair_under(b);
             run.taken[0] + run.taken[1] + run.proposals[0] + run.proposals[1]
@@ -246,6 +250,8 @@ fn iters_for(target: &str) -> u64 {
         "peer_clock" => iters() / 10,
         // two whole nodes over up to 80 seconds of air, twice
         "two_nodes" => iters() / 200,
+        // up to 128 steps of two nodes, with a store read at every start
+        "node_restarts" => iters() / 50,
         _ => iters(),
     }
 }
@@ -1905,4 +1911,66 @@ fn the_seeds_for_two_whole_nodes_hold_the_lives_they_are_named_for() {
         assert_eq!(life(apart).3, [0, 0], "{apart}");
     }
     assert!(life("a-peer-that-says-it-heard-it-too").4 > 0);
+}
+
+#[test]
+fn the_seeds_for_a_node_that_loses_its_power_hold_the_lives_they_are_named_for() {
+    // (name; lives, those begun knowing nothing and those begun owing; writes whole and cut; records taken, held
+    // at the end, and lost before they were kept; answers that waited and records the other
+    // node took; everything folded together)
+    type Life = (&'static str, (u32, u32, u32), (u32, u32), (u32, u32, u32), (u32, u32), u64);
+    let lives: [Life; 30] = [
+        ("it-takes-and-keeps", (1, 1, 0), (3, 0), (3, 3, 0), (4, 0), 0x0245497785f7c17c),
+        ("in-the-other-place", (1, 1, 0), (3, 0), (3, 3, 0), (4, 1), 0x19932e4dde6c6b5d),
+        ("an-answer-waits-for-the-store", (1, 1, 0), (3, 0), (2, 2, 0), (3, 0), 0x60be7db7e9de8eaf),
+        ("the-power-goes-before-anything-was-kept", (2, 1, 0), (6, 0), (4, 2, 2), (5, 0), 0xe134607205409841),
+        ("the-power-goes-after-the-record-and-before-the-place", (2, 1, 0), (4, 1), (2, 2, 0), (5, 0), 0x09d7b5b14f33c189),
+        ("a-write-cut-in-its-middle", (2, 1, 0), (5, 1), (3, 3, 0), (4, 0), 0xb73b310e6b827d1b),
+        ("a-write-cut-before-its-last-byte", (2, 1, 0), (4, 1), (2, 2, 0), (3, 0), 0x09d7b5b14f33c189),
+        ("a-start-cut-in-its-first-write", (3, 3, 0), (3, 2), (1, 1, 0), (2, 0), 0x3ea8351dc598b825),
+        ("a-start-cut-in-its-second-write", (3, 1, 0), (5, 2), (1, 1, 0), (2, 0), 0xc548ca918217b9e1),
+        ("lives-that-never-get-to-speak", (4, 1, 0), (5, 0), (0, 0, 0), (1, 1), 0x412f7d1f9bf718c6),
+        ("a-word-in-every-life", (3, 1, 0), (6, 0), (0, 0, 0), (2, 3), 0x0676107e9e8d4ca0),
+        ("records-overwritten-while-the-power-was-off", (2, 1, 0), (5, 0), (6, 6, 0), (7, 0), 0x0d77ac791aa0c632),
+        ("what-is-owed-outlasts-the-power", (2, 1, 1), (8, 0), (5, 5, 0), (10, 0), 0x179f3b8cee40005a),
+        ("the-same-without-keeping-the-place", (2, 1, 0), (7, 0), (5, 5, 0), (10, 0), 0x3d61a28a74ed0c56),
+        ("one-copy-lost-to-zeros", (2, 1, 0), (6, 0), (3, 3, 0), (4, 0), 0x1461e97d41fa86f9),
+        ("the-other-copy-lost-to-ones", (2, 1, 0), (6, 0), (3, 3, 0), (4, 0), 0x1461e97d41fa86f9),
+        ("the-newer-copy-lost-with-records-kept", (3, 2, 0), (7, 0), (5, 5, 0), (7, 0), 0x36fa63ebf08afde5),
+        ("a-bit-turned-and-a-write-cut-over-it", (5, 3, 0), (5, 2), (1, 1, 0), (3, 0), 0x9b8afeed5d8cf3e5),
+        ("both-copies-lost", (2, 2, 0), (5, 0), (4, 4, 0), (6, 2), 0x4480737e454e9ba5),
+        ("both-lost-one-after-the-other", (3, 2, 0), (5, 0), (3, 3, 0), (5, 0), 0x7f5278c28774a4e8),
+        ("everything-twice-and-out-of-its-turn", (1, 1, 0), (5, 0), (4, 4, 0), (7, 0), 0x4a30482fcf121906),
+        ("the-link-is-down-through-three-lives", (4, 1, 0), (9, 1), (3, 3, 0), (5, 0), 0x477b3e188b8c0f17),
+        ("it-keeps-after-every-record", (2, 1, 0), (6, 0), (3, 3, 0), (4, 0), 0x1461e97d41fa86f9),
+        ("the-other-starts-again", (1, 1, 0), (5, 0), (4, 4, 0), (5, 0), 0x8585a8e6a80712b7),
+        ("the-other-starts-again-and-the-power-goes-before-its-first-record", (2, 1, 1), (8, 0), (5, 5, 0), (9, 0), 0x6be593a801ee7409),
+        ("the-same-with-records-overwritten", (2, 1, 1), (8, 0), (6, 6, 0), (11, 0), 0x19d9927a59339855),
+        ("the-other-starts-again-while-the-power-is-off", (3, 1, 0), (5, 1), (4, 4, 0), (7, 0), 0x0cf73f170a75c2cf),
+        ("both-start-again-with-records-on-their-way", (2, 1, 0), (5, 0), (2, 1, 1), (5, 0), 0x7759d5a7aed39941),
+        ("the-other-starts-again-and-the-place-of-its-new-life-is-not-kept", (2, 1, 0), (6, 1), (6, 6, 0), (7, 0), 0x01806a68b76ae5d7),
+        ("nothing-at-all", (1, 1, 0), (2, 0), (0, 0, 0), (1, 0), 0x2126fa6322edc647),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "node_restarts").collect();
+    assert_eq!(seeds.len(), lives.len());
+    for (seed, expected) in seeds.iter().zip(lives.iter()) {
+        let r = rf_fuzz::restart_under(&seed.bytes);
+        let got: Life = (expected.0, (r.lives, r.fresh, r.owing), (r.whole, r.cut), (r.taken, r.held, r.dropped), (r.waited, r.taken_of_it), r.digest);
+        assert_eq!((seed.name.as_str(), got), (expected.0, *expected));
+    }
+    let life = |name: &str| *lives.iter().find(|l| l.0 == name).unwrap_or_else(|| panic!("no seed {name}"));
+    assert_eq!((life("nothing-at-all").1, life("nothing-at-all").2), ((1, 1, 0), (2, 0)));
+    // what the next record has still to say is in the store when the power goes
+    for owing in ["what-is-owed-outlasts-the-power", "the-other-starts-again-and-the-power-goes-before-its-first-record", "the-same-with-records-overwritten"] {
+        assert!(life(owing).1 .2 > 0, "{owing}");
+    }
+    assert_eq!(life("the-same-without-keeping-the-place").1 .2, 0);
+    assert!(life("an-answer-waits-for-the-store").4 .0 > 0);
+    assert!(life("the-power-goes-before-anything-was-kept").3 .2 == 2);
+    assert_eq!((life("both-copies-lost").1 .1, life("both-lost-one-after-the-other").1 .1), (2, 2));
+    for cut in ["a-write-cut-in-its-middle", "a-start-cut-in-its-first-write", "a-start-cut-in-its-second-write", "a-bit-turned-and-a-write-cut-over-it"] {
+        assert!(life(cut).2 .1 > 0, "{cut}");
+    }
+    // seven were measured while the power was off, and four of them could be kept
+    assert_eq!(life("records-overwritten-while-the-power-was-off").3 .1, 6);
 }

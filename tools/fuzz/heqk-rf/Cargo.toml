@@ -196,3 +196,10 @@ path = "fuzz_targets/two_nodes.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "node_restarts"
+path = "fuzz_targets/node_restarts.rs"
+test = false
+doc = false
+bench = false

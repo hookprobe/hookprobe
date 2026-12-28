@@ -60,6 +60,11 @@ impl Frame {
     pub fn as_bytes(&self) -> &[u8] {
         &self.bytes[..self.len]
     }
+
+    #[cfg(test)]
+    pub(crate) fn of_ack(ack: &Ack) -> Frame {
+        Frame::of(&ack.encode())
+    }
 }
 
 /// What a datagram was.
