@@ -40,6 +40,10 @@ class Scope(unittest.TestCase):
                            ("os/kernel/heqk-validation.html", ""),
                            ("os/conductor/hsp-link/src/lib.rs", "conductor"),
                            (".github/workflows/factory-plan.yml", "tools"),
+                           ("os/kernel/iam/tests/desk.rs", "kernel identity"),
+                           ("os/kernel/idlog/src/lib.rs", "kernel identity fuzz"),
+                           ("onboarding/identity-store/src/db.rs", "kernel identity"),
+                           ("tools/iam-e2e/browser.mjs", "identity"),
                            ("tools/factory/find.py", "factory tools")):
             self.assertEqual(s.place(path, self.graph, unused), set(want.split()), path)
         self.assertIn("rf", s.scope(ROOT, ["docs/hardware/RF_FREQUENCY_COVERAGE.md"]))      # a test of os/rf reads it
@@ -111,9 +115,21 @@ class Scope(unittest.TestCase):
     def test_what_is_not_known_needs_everything(self):
         for path in ("tools/ci/gates.sh", ".github/workflows/ci.yml", "os/kernel/rust-toolchain.toml", "deny.toml", "new/thing.x"):
             self.assertLessEqual({"kernel", "conductor", "device"}, s.scope(ROOT, [path]), path)
-        self.assertEqual(s.scope(ROOT, ["tools/ci/gates.sh"]), set(s.ALL))
+        self.assertEqual(s.scope(ROOT, ["tools/ci/results.py"]), set(s.ALL))
         self.assertEqual(s.scope(ROOT, ["docs/a.md", "new/thing.x"]), set(s.ALL))     # one unknown file is enough
         self.assertEqual(s.scope(ROOT, []), set(s.ALL))
+
+    def test_the_kernel_jobs_read_nothing_that_does_not_start_them(self):
+        """Every file of the CI that is placed without `qemu` or `fuzz` is named nowhere in what those jobs run."""
+        runs = [(".github", "workflows", "build-heqk.yml"), ("os", "kernel", "validate.sh"), ("tools", "detbench", "run.sh"), ("tools", "fuzz", "run.sh"),
+                ("os", "build", "make-cm5-heqk-image.sh"), ("os", "build", "make-cm5-heqk-disk.sh"), ("tools", "ci", "ap-size-gate.sh"), ("tools", "ci", "stage-firmware.sh")]
+        text = "\n".join(ln for f in runs for ln in read(*f).splitlines() if not s.COMMENT.match(ln))
+        files = [f for f in os.listdir(CI) if os.path.isfile(os.path.join(CI, f))]
+        elsewhere = [f for f in files if not {"qemu", "fuzz"} <= s.scope(ROOT, ["tools/ci/" + f]) and not f.endswith(".md")]
+        self.assertIn("gates.sh", elsewhere)
+        for f in elsewhere:
+            if f != "pr_scope.py":                           # it decides whether they run, and changes nothing in them
+                self.assertNotIn(f, text)
 
     def test_an_unreadable_diff_needs_everything(self):
         r = subprocess.run([sys.executable, "-I", os.path.join(CI, "pr_scope.py"), "--root", ROOT, "--base", "no-such-ref"],

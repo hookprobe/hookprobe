@@ -55,6 +55,8 @@ fuzz_one heqk-securechannel record_rx 4096
 fuzz_one heqk-passkey passkey 2048
 # a customer's chain of signed identity changes as a tampered database could return it (os/kernel/idlog, ADR 0092 D9)
 fuzz_one heqk-passkey idlog 3072
+# what a taken-over connector answers, and what it is asked (os/kernel/idstore, ADR 0092 D9)
+fuzz_one heqk-passkey idstore 6144
 # ADR 0089 D7 / KN-7: a client's QUIC Initials (hal::quicinit: header, AEAD, CRYPTO reassembly) into tlshello (JA4 'q')
 fuzz_one heqk-kernel quic_initial 8192
 # Receive-only RF sensing (os/rf; backlog R0-2 and "malformed event inputs"): the Remote ID message decoder, the

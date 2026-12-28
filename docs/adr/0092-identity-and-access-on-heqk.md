@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0092 — Identity and access on heqk, and every component watched
 
-**Status:** ✅ Accepted by the operator 2026-12-28 (proposed the same day), with the three answers at the end. It changes no code. `os/kernel/**` belongs to the kernel session, which reviewed the outline the
+**Status:** ✅ Accepted by the operator 2026-12-28 (proposed the same day), with the three answers at the end. What exists is under "State of the work". `os/kernel/**` belongs to the kernel session, which reviewed the outline the
 same day; its corrections are in D1, D2 and D4.
 **Direction given by the operator, 2026-12-28:** build identity and access management on heqk, in place of an external identity server;
 check it against the best in class (Keycloak, privileged access, RBAC); keep every component under the watch of our own security features.
@@ -63,11 +63,11 @@ many customers.** D9 says where their data is kept.
 | Practice | Here |
 |---|---|
 | Higher role for a limited time | An analyst asks for responder, for at most 4 hours; it ends by itself |
-| Second person | Needed for a higher role when the tenant has two admins or more. With one admin, the owner key |
+| Second person | The admin role takes two admins, or the owner key: inviting an admin, making or lending one, recovering one, and recovering somebody who was one in the last 90 days. With one admin only the owner key can. Only somebody who has enrolled can become admin, and the second admin is shown who last invited or recovered that person. For the lower roles the one who asks and the admin who agrees are the two people |
 | Check again before a dangerous action | A fresh passkey touch for users, roles, keys and blocking |
 | Stop someone now | Ending a user ends all their sessions at once |
 | Emergency access | The owner key, kept offline in two places, tested every 90 days. **Every use raises an alert** |
-| Review | Every 90 days a list of who can do what, confirmed by an admin; unconfirmed roles end |
+| Review | Every 90 days an admin confirms the list of who can do what, with a touch. Giving a role confirms it as well. Unconfirmed roles end. An unconfirmed admin can still get in, but only to look and to confirm the list, so a customer who forgot is not locked out |
 | Record of what was done | Every change: who, what, before, after |
 
 ### D6. Sessions
@@ -132,6 +132,10 @@ What a breach of the database or the connector must not achieve, and what preven
 | Delete or withhold records | **Not prevented.** Nobody gets in who should not; people may be kept out until the backup is back. It raises an alert |
 
 - **Deleting a customer** destroys their key, which makes every copy unreadable, backups included.
+- **Deleting one person.** The chain is never changed, so it holds numbers, roles and keys, and no names. Names and addresses are kept
+  apart, one sealed record per person, which can be replaced and deleted. The database's backups keep a deleted name until they expire,
+  so how long backups live is the longest time a deletion takes. The connector can delete a name and never a change. A thief of the
+  database can bring an older name back; a name decides nothing.
 - **The database is down:** heqk goes on with the verified copy in its memory. Nobody can be added or removed until it is back. After a
   restart without the database only the owner key signs in.
 - **Records of who did what** are appended, never changed, and go to a second machine as well, so that an intruder on one cannot erase them.
@@ -140,9 +144,61 @@ What a breach of the database or the connector must not achieve, and what preven
 
 **Open before real users:**
 
-- Where the encryption key comes from when a cloud machine starts. It has no security chip. Proposed: a device of the operator's hands it
-  over, with a second one in reserve; with both offline, a restarted server lets nobody in but the owner key.
-- After a restart heqk has forgotten the highest change number. The same device can keep it.
+- Where the encryption key comes from when a cloud machine starts, and who remembers the highest change number for it. The machine has no
+  security chip (checked 2026-12-29: the provider offers none for this type, and none to a system image of our own).
+
+| Choice | A stolen copy of the disk | The cloud provider | Restart with nobody there |
+|---|---|---|---|
+| On the machine's disk | Opens everything | Can read it | Works |
+| The provider's key vault | Opens nothing by itself | Can read it, and so can whoever takes over our account there | Works, once heqk has a TLS client |
+| **Proposed: a HookProbe device of the operator's hands it over** | Opens nothing without the operator's touch | Would have to read the running machine's memory | Waits for a touch. Until then only the owner key signs in |
+
+  The device gives the key over heqk's own channel, to a machine key it knows, after a touch for each start, and keeps the highest change
+  number as well, so both questions have one answer. A second device is the reserve. A request nobody expects is itself an alarm: somebody
+  runs a copy of the machine. The price is that a restart at night waits for a person.
+
+## State of the work, 2026-12-29
+
+Host-side code with its tests. **No image contains it yet and nobody signs in with it.** The kernel side is steps 3 and 4 below. The parts
+enter the component table of D7 with the image that contains them.
+
+| Part | Where | Proof |
+|---|---|---|
+| Passkey check | `os/kernel/passkey` | The examples of the W3C standard, attacks, fuzzing |
+| Signed changes of people, roles and keys; two people for the admin role | `os/kernel/idlog` | Every role against every change; every changed bit of a stored chain is refused; fuzzing |
+| Roles that end after 90 days unless an admin confirms them | `os/kernel/idlog` | Each role to the second, before and after; a clock years ahead does not make them last |
+| Limits against people inside who block others: 5 passkeys each, 6 changes of one's own passkeys a day, 2 open questions | `os/kernel/idlog`, `os/kernel/iam` | A person being removed cannot make the removal void by changing keys all the time, and an admin not by changing anything else |
+| Signing in, sessions, approvals | `os/kernel/iam` | Late, repeated, swapped and copied answers are refused; the limits of D6 to the second |
+| Records and names sealed with a key per customer | `os/kernel/idstore` | A record opens only in its place and with its key; the stored form agrees with a separate implementation |
+| The connector to the database | `onboarding/identity-store` | Against a real MySQL. On the operator's database service: encrypted, and changing or deleting is denied |
+| The owner's tool, which says in words what is being signed | `tools/owner-sign` | It reads the bytes with its own decoder and refuses what it does not fully understand, and an invitation whose key is not the one the invited person told the owner |
+| All of it together | `tools/iam-e2e` | Chromium with passkeys, from the first invitation to a removed person and their deleted name, a dead connector, a restart, a lost admin and a store that lost a change |
+
+**What the caller must do,** learned while building the proof:
+
+- Write the change to the store, and apply it only after the store has kept it. Nothing else is answered until then.
+- Keep the last change (`Memory`) before the write as well as after it. Without it, a store that lost its newest change is not noticed.
+- Keep only the hash of a session token, and look at the session again on every request.
+- When a person has just made a passkey, the page asks for exactly that one. Otherwise the browser may offer an older one of theirs.
+- Tell a stranger only "refused". The reason goes to the record.
+- When the store has given everything, let go of a change that was announced and never written. Otherwise a power cut at the wrong moment
+  ends all changes for that customer.
+- The invited person makes the invitation's key and gives only its public half. Whoever holds the secret half becomes that person.
+- Raise an alert whenever an admin or the admin role is taken away. One admin can still do that to all the others; it does not give
+  them a second admin, but it leaves them alone.
+- Begin a change for the owner key only for somebody who is at the device or has proven that key, never on the word of an admin. While
+  that question is open, nobody else changes anything for the customer: otherwise an admin who is to be removed could make the owner's
+  signature void again and again. It can be withdrawn.
+- Before letting go of a change that was never written, drop the record itself. Say "may still take effect", not "failed": a slow
+  database can still write it, and then the chain goes on with it.
+
+**An independent review on 2026-12-29** of the code above, by reading, found no way for somebody who has the database, the connector or
+the network to gain a role. It found that one admin could get a second admin account by taking a role, recovering the account and asking
+for the role back; that a power cut could end all changes; that a viewer could hold up everybody else's changes; and that strangers could fill the
+table of open questions. These are closed, each with a test that repeats the attack. The reviewer then attacked the repairs, found
+variants of two of them (an admin instead of a viewer, somebody inside instead of a stranger) and a mistake in a third, and these are
+closed as well. It was an AI review inside the project. It does not
+replace the outside review below.
 
 ## Checked against Keycloak
 
@@ -175,7 +231,9 @@ key for HTTPS.
 
 ## Not checked
 
-- Whether the CM5 has room in its address window for one more isolated server, and how large it would be.
+- Whether the CM5 has room in its address window for one more isolated server. Measured 2026-12-29 for ARM: the sign-in parts
+  together are about 111 KB of code, and 116 KB of memory for 64 people with 192 passkeys and 64 sign-ins under way. The server's own
+  frame comes on top.
 - The parts of Keycloak's guide on brute-force modes and events could not be read in full.
 - NIST's limit on failed attempts was read only in summary.
 

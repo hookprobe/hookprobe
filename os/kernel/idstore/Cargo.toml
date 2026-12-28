@@ -1,0 +1,18 @@
+[package]
+name = "heqk-idstore"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+description = "What heqk and the identity store's connector say to each other (ADR 0092 D9)"
+publish = false
+
+[workspace]
+
+[dependencies]
+boot-abi = { path = "../boot-abi" }
+chacha20poly1305 = { version = "0.10", default-features = false }
+zeroize = { version = "1", default-features = false }
+htp-noise = { path = "../htp-noise", default-features = false, features = ["noise"] }
+
+[dev-dependencies]
+htp-noise = { path = "../htp-noise", default-features = false, features = ["noise", "node-static"] }

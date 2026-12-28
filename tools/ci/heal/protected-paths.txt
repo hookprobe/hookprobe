@@ -18,6 +18,10 @@ os/kernel/tools/
 # the other scripts tools/ci/gates.sh executes (g0 W7 checks this list against gates.sh): the HTTP-lens
 # parity checkers and the reference rules they compare against (g1), the browser-flasher tests (g1), the Mission Control UI suite runner and the
 # package.json whose `test:unit` / `build` scripts g3 runs
+# the identity store: what its tests run against, and the rights of its database user (g1, ADR 0092 D9)
+onboarding/identity-store/tests/
+onboarding/identity-store/schema.sql
+tools/iam-e2e/
 tools/build/httplens-parity/check/*.py
 tools/neuro-research/lab/http_rules.py
 tools/neuro-research/lab/http_rules_v5.py
@@ -82,3 +86,4 @@ LICENSING.md
 SECURITY.md
 CLAUDE.md
 .claude/
+tools/owner-sign/
