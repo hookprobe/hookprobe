@@ -11,12 +11,21 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 heqk-passkey = { path = "../../../os/kernel/passkey" }
+heqk-idlog = { path = "../../../os/kernel/idlog" }
+ed25519-compact = { version = "2", default-features = false }
 
 [workspace]
 
 [[bin]]
 name = "passkey"
 path = "fuzz_targets/passkey.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "idlog"
+path = "fuzz_targets/idlog.rs"
 test = false
 doc = false
 bench = false

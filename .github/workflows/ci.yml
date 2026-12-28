@@ -75,6 +75,7 @@ jobs:
             os/kernel -> target/ci-clippy
             os/kernel/tlsprov -> target/ci
             os/kernel/passkey -> target/ci
+            os/kernel/idlog -> target/ci
             onboarding/enrollment/responder-sim -> target/ci
             onboarding/enrollment/superpop -> target/ci
             os/build/heqk-sign -> target/ci

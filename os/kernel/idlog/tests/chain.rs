@@ -1,0 +1,643 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! One customer's life, and then everything a thief of the database or a person inside could try.
+use heqk_idlog::*;
+use p256::ecdsa::{signature::hazmat::PrehashSigner, Signature, SigningKey};
+use sha2::{Digest, Sha256};
+
+const T: [u8; 16] = *b"customer-number1";
+const T0: u64 = 1_800_000_000;
+const HOUR: u64 = 3600;
+type Chain = Log<8, 12>;
+
+fn rp() -> [u8; 32] {
+    Sha256::digest(b"hookprobe.example").into()
+}
+fn owner() -> ed25519_compact::KeyPair {
+    ed25519_compact::KeyPair::from_seed([1; 32].into())
+}
+fn invite(n: u8) -> ed25519_compact::KeyPair {
+    ed25519_compact::KeyPair::from_seed([n; 32].into())
+}
+
+/// A passkey in software.
+#[derive(Clone)]
+struct Pk {
+    id: Vec<u8>,
+    k: SigningKey,
+    bound: bool,
+}
+fn pk(n: u8, bound: bool) -> Pk {
+    Pk { id: vec![n; 20], k: SigningKey::from_slice(&[n; 32]).unwrap(), bound }
+}
+impl Pk {
+    fn key(&self) -> Key<'_> {
+        Key { id: &self.id, public_key: self.k.verifying_key().to_sec1_point(false).as_bytes()[1..].try_into().unwrap(), device_bound: self.bound }
+    }
+    /// (client data, authenticator data, signature) for this challenge
+    fn touch(&self, challenge: &[u8], origin: &str) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        self.touch_with(challenge, origin, if self.bound { 5 } else { 13 })
+    }
+    fn touch_with(&self, challenge: &[u8], origin: &str, flags: u8) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        self.touch_counted(challenge, origin, flags, 0)
+    }
+    /// flags: 1 touched, 4 the key checked its owner (PIN or finger), 8 the key can be synced
+    fn touch_counted(&self, challenge: &[u8], origin: &str, flags: u8, counter: u32) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        const S: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        let bits: String = challenge.iter().map(|b| format!("{b:08b}")).collect();
+        let b64: String = bits.as_bytes().chunks(6).map(|c| S[usize::from_str_radix(&format!("{:0<6}", std::str::from_utf8(c).unwrap()), 2).unwrap()] as char).collect();
+        let c = format!(r#"{{"type":"webauthn.get","challenge":"{b64}","origin":"{origin}"}}"#).into_bytes();
+        let a = [&rp()[..], &[flags], &counter.to_be_bytes()].concat();
+        let h = Sha256::digest([&a[..], &Sha256::digest(&c)[..]].concat());
+        let s: Signature = self.k.sign_prehash(&h).unwrap();
+        (c, a, s.to_der().as_bytes().to_vec())
+    }
+}
+
+enum By<'a> {
+    Owner,
+    Key(u64, &'a Pk),
+    Enrol(u64, u8, &'a Pk),
+}
+
+fn bytes(c: &Change) -> Vec<u8> {
+    let mut b = vec![0; MAX_CHANGE];
+    let n = encode(c, &mut b).unwrap();
+    b.truncate(n);
+    b
+}
+fn sealed(c: &Change, by: &By) -> Vec<u8> {
+    let raw = bytes(c);
+    let d = Sha256::digest(&raw);
+    let ed = |k: ed25519_compact::KeyPair| *k.sk.sign(&raw, None);
+    let mut out = vec![0; MAX_RECORD];
+    let origin = "https://hookprobe.example";
+    let n = match by {
+        By::Owner => record(&raw, &Proof::Owner(ed(owner())), &mut out),
+        By::Key(_, k) | By::Enrol(_, _, k) => {
+            let (client_data, auth_data, signature) = k.touch(&d, origin);
+            let t = Touch { credential_id: &k.id, client_data: &client_data, auth_data: &auth_data, signature: &signature };
+            match by {
+                By::Enrol(_, i, _) => record(&raw, &Proof::Enrol(ed(invite(*i)), t), &mut out),
+                _ => record(&raw, &Proof::Touch(t), &mut out),
+            }
+        }
+    };
+    out.truncate(n.unwrap());
+    out
+}
+
+struct World {
+    log: Chain,
+    now: u64,
+    records: Vec<Vec<u8>>,
+}
+impl World {
+    fn empty() -> Self {
+        World { log: Log::new(T, *owner().pk), now: T0, records: vec![] }
+    }
+    fn change<'a>(&self, by: &By, op: Op<'a>) -> Change<'a> {
+        let author = match by {
+            By::Owner => OWNER,
+            By::Key(u, _) | By::Enrol(u, _, _) => *u,
+        };
+        Change { tenant: T, number: self.log.head().number + 1, previous: self.log.head().digest, time: self.now, author, op }
+    }
+    fn put(&mut self, rec: Vec<u8>) -> Result<(), Refused> {
+        let before = (self.log.head(), dump(&self.log, self.now));
+        let raw = &rec[2..2 + u16::from_be_bytes([rec[0], rec[1]]) as usize];
+        self.log.announce(raw);
+        let r = self.log.apply(&rec, &Site { origin: "https://hookprobe.example", rp_id_hash: &rp() }).map(|_| ());
+        match r {
+            Ok(()) => self.records.push(rec),
+            Err(_) => assert_eq!(before, (self.log.head(), dump(&self.log, self.now)), "a refused change left a trace"),
+        }
+        r
+    }
+    fn go(&mut self, by: By, op: Op) -> Result<(), Refused> {
+        self.put(sealed(&self.change(&by, op), &by))
+    }
+    fn role(&self, u: u64) -> Option<Role> {
+        self.log.role(u, self.now)
+    }
+}
+fn dump(l: &Chain, now: u64) -> Vec<(u64, Role, Option<Role>)> {
+    l.users().map(|(u, r)| (u, r, l.role(u, now))).collect()
+}
+
+/// Ana (1) permanent admin, Bob (3) analyst with a synced key, Cid (5) viewer with a hardware key.
+fn office() -> (World, Pk, Pk, Pk) {
+    let (mut w, ana, bob, cid) = (World::empty(), pk(11, true), pk(12, false), pk(13, true));
+    let soon = T0 + HOUR;
+    w.go(By::Owner, Op::Invite { role: Role::Admin, key: *invite(21).pk, until: soon }).unwrap();
+    w.go(By::Enrol(1, 21, &ana), Op::Enrol { key: ana.key() }).unwrap();
+    w.go(By::Key(1, &ana), Op::Invite { role: Role::Analyst, key: *invite(22).pk, until: soon }).unwrap();
+    w.go(By::Enrol(3, 22, &bob), Op::Enrol { key: bob.key() }).unwrap();
+    w.go(By::Key(1, &ana), Op::Invite { role: Role::Viewer, key: *invite(23).pk, until: soon }).unwrap();
+    w.go(By::Enrol(5, 23, &cid), Op::Enrol { key: cid.key() }).unwrap();
+    (w, ana, bob, cid)
+}
+fn load(records: &[Vec<u8>], memory: Memory) -> Result<Chain, Refused> {
+    let mut l = Log::new(T, *owner().pk);
+    l.remember(memory);
+    for r in records {
+        l.apply(r, &Site { origin: "https://hookprobe.example", rp_id_hash: &rp() })?;
+    }
+    Ok(l)
+}
+
+#[test]
+fn an_ordinary_life() {
+    let (mut w, ana, bob, cid) = office();
+    assert_eq!((w.role(1), w.role(3), w.role(5)), (Some(Role::Admin), Some(Role::Analyst), Some(Role::Viewer)));
+    assert_eq!(w.log.credential(&bob.id).map(|(u, c)| (u, c.backup_eligible)), Some((3, true)));
+    // four hours as responder, and it ends by itself
+    let until = w.now + MAX_LEND_SECS;
+    w.go(By::Key(1, &ana), Op::Lend { user: 3, role: Role::Responder, until }).unwrap();
+    assert_eq!((w.log.role(3, until - 1), w.log.role(3, until)), (Some(Role::Responder), Some(Role::Analyst)));
+    // a second key, then the first one goes
+    let bob2 = pk(14, false);
+    w.go(By::Key(3, &bob), Op::AddKey { key: bob2.key() }).unwrap();
+    w.go(By::Key(3, &bob2), Op::RemoveKey { user: 3, id: &bob.id }).unwrap();
+    assert_eq!(w.go(By::Key(3, &bob), Op::AddKey { key: pk(15, false).key() }), Err(Refused::Proof));
+    // Cid loses everything; the old key stops at once, the new invitation works once
+    w.go(By::Key(1, &ana), Op::Recover { user: 5, key: *invite(24).pk, until: w.now + 60 }).unwrap();
+    assert_eq!((w.role(5), w.log.credential(&cid.id)), (None, None));
+    let cid2 = pk(16, true);
+    w.go(By::Enrol(5, 24, &cid2), Op::Enrol { key: cid2.key() }).unwrap();
+    assert_eq!(w.go(By::Enrol(5, 24, &cid), Op::Enrol { key: cid.key() }), Err(Refused::NotAllowed));
+    // Cid becomes admin, Ana leaves
+    w.go(By::Key(1, &ana), Op::SetRole { user: 5, role: Role::Admin }).unwrap();
+    w.go(By::Key(5, &cid2), Op::RemoveUser { user: 1 }).unwrap();
+    assert_eq!((w.role(1), w.role(5)), (None, Some(Role::Admin)));
+    assert_eq!(w.go(By::Key(1, &ana), Op::SetRole { user: 3, role: Role::Admin }), Err(Refused::Unknown));
+    // the database gives the same answer after a restart
+    let l = load(&w.records, w.log.memory()).unwrap();
+    assert!(l.is_current());
+    assert_eq!((l.head(), dump(&l, w.now)), (w.log.head(), dump(&w.log, w.now)));
+}
+
+/// Who may do what: written down by hand, compared for every author and every kind of change.
+#[test]
+fn every_role_and_every_change() {
+    let ok = Ok(());
+    let no = Err(Refused::NotAllowed);
+    #[rustfmt::skip]
+    let table: [(&str, [Result<(), Refused>; 6]); 16] = [
+        // author:                 owner key, admin, lent admin, responder, analyst, viewer
+        ("invite viewer",          [ok, ok, no, no, no, no]),
+        ("invite admin",           [ok, ok, no, no, no, no]),
+        ("viewer to responder",    [ok, ok, no, no, no, no]),
+        ("viewer to admin",        [ok, ok, no, no, no, no]),
+        ("admin to viewer",        [ok, ok, no, no, no, no]),
+        ("lend responder",         [ok, ok, no, no, no, no]),
+        ("lend admin",             [ok, ok, no, no, no, no]),
+        ("recover viewer",         [ok, ok, no, no, no, no]),
+        ("recover admin",          [ok, ok, no, no, no, no]),
+        ("remove viewer",          [ok, ok, ok, no, no, no]),
+        ("remove admin",           [ok, ok, no, no, no, no]),
+        ("remove a viewer's key",  [ok, ok, ok, no, no, no]),
+        ("remove an admin's key",  [ok, ok, no, no, no, no]),
+        ("raise myself to admin",  [Err(Refused::Unknown), ok, no, no, no, no]), // a permanent admin already is one
+        ("lend myself admin",      [Err(Refused::Unknown), no, no, no, no, no]),
+        ("add my own key",         [no, ok, ok, ok, ok, ok]),
+    ];
+    for (row, (what, wants)) in table.iter().enumerate() {
+        for (who, want) in wants.iter().enumerate() {
+            // 1 Ana admin, 3 Eva admin with two keys, 5 lent admin, 7 responder, 9 analyst, 11 viewer, 13 viewer with two keys
+            let mut w = World { log: Log::new(T, *owner().pk), now: T0, records: vec![] };
+            let keys: Vec<Pk> = (0..7).map(|i| pk(30 + i, true)).collect();
+            for (i, role) in [Role::Admin, Role::Admin, Role::Viewer, Role::Responder, Role::Analyst, Role::Viewer, Role::Viewer].into_iter().enumerate() {
+                w.go(By::Owner, Op::Invite { role, key: *invite(60 + i as u8).pk, until: T0 + HOUR }).unwrap();
+                w.go(By::Enrol(2 * i as u64 + 1, 60 + i as u8, &keys[i]), Op::Enrol { key: keys[i].key() }).unwrap();
+            }
+            for (u, i) in [(3, 1), (13, 6)] {
+                w.go(By::Key(u, &keys[i]), Op::AddKey { key: pk(80 + u as u8, true).key() }).unwrap();
+            }
+            w.go(By::Key(1, &keys[0]), Op::Lend { user: 5, role: Role::Admin, until: T0 + HOUR }).unwrap();
+            let by = match who {
+                0 => By::Owner,
+                1 => By::Key(1, &keys[0]),
+                n => By::Key([5, 7, 9, 11][n - 2], &keys[[2, 3, 4, 5][n - 2]]),
+            };
+            let me = [OWNER, 1, 5, 7, 9, 11][who];
+            let (k, until, more) = (*invite(99).pk, T0 + HOUR, pk(98, true));
+            let op = match row {
+                0 => Op::Invite { role: Role::Viewer, key: k, until },
+                1 => Op::Invite { role: Role::Admin, key: k, until },
+                2 => Op::SetRole { user: 13, role: Role::Responder },
+                3 => Op::SetRole { user: 13, role: Role::Admin },
+                4 => Op::SetRole { user: 3, role: Role::Viewer },
+                5 => Op::Lend { user: 13, role: Role::Responder, until },
+                6 => Op::Lend { user: 13, role: Role::Admin, until },
+                7 => Op::Recover { user: 13, key: k, until },
+                8 => Op::Recover { user: 3, key: k, until },
+                9 => Op::RemoveUser { user: 13 },
+                10 => Op::RemoveUser { user: 3 },
+                11 => Op::RemoveKey { user: 13, id: &keys[6].id },
+                12 => Op::RemoveKey { user: 3, id: &keys[1].id },
+                13 => Op::SetRole { user: me, role: Role::Admin },
+                14 => Op::Lend { user: me, role: Role::Admin, until },
+                _ => Op::AddKey { key: more.key() },
+            };
+            assert_eq!(w.go(by, op), *want, "{what}, author column {who}");
+        }
+    }
+}
+
+#[test]
+fn a_thief_of_the_database() {
+    let (w, ana, _, cid) = office();
+    let (good, m) = (w.records.clone(), w.log.memory());
+    assert!(load(&good, m).unwrap().is_current());
+    // one record gone, twice, or two swapped
+    for i in 0..good.len() {
+        let mut r = good.clone();
+        r.remove(i);
+        assert!(load(&r, m).map(|l| l.is_current()) != Ok(true), "without {i}");
+        let mut r = good.clone();
+        r.insert(i, good[i].clone());
+        assert_eq!(load(&r, m).err(), Some(Refused::Order));
+        if i > 0 {
+            let mut r = good.clone();
+            r.swap(i - 1, i);
+            assert_eq!(load(&r, m).err(), Some(Refused::Order));
+        }
+    }
+    // an old copy in full order: valid as a chain, and still not accepted
+    let old = load(&good[..4], m).unwrap();
+    // a caller that forgets to ask gets no answer either
+    assert!(!old.is_current() && old.role(1, T0).is_none() && old.credential(&ana.id).is_none());
+    // another customer's records
+    let mut l: Chain = Log::new(*b"customer-number2", *owner().pk);
+    l.remember(m);
+    assert_eq!(l.apply(&good[0], &Site { origin: "https://hookprobe.example", rp_id_hash: &rp() }).err(), Some(Refused::Tenant));
+    // a chain with a different end of the same length, signed by a real admin
+    let mut fork = World { log: load(&good[..5], Memory { head: Head { number: 5, digest: Sha256::digest(&good[4][2..2 + good[4][1] as usize + 256 * good[4][0] as usize]).into() }, next: None }).unwrap(), now: T0, records: good[..5].to_vec() };
+    fork.go(By::Key(1, &ana), Op::RemoveUser { user: 3 }).unwrap();
+    assert_eq!(load(&fork.records, m).err(), Some(Refused::OtherChain));
+    // one more change at the end that nobody announced, back-dated so that an old right still counts
+    let (mut late, ..) = office();
+    late.go(By::Key(1, &ana), Op::Lend { user: 5, role: Role::Admin, until: T0 + HOUR }).unwrap();
+    let m = late.log.memory();
+    late.go(By::Key(5, &cid), Op::RemoveUser { user: 3 }).unwrap();
+    assert_eq!(load(&late.records, m).err(), Some(Refused::Unannounced));
+}
+
+/// A power cut between the announcement and the end of the write: both outcomes load, and nothing else does.
+#[test]
+fn power_cut_while_writing() {
+    let (mut w, ana, ..) = office();
+    let by = By::Key(1, &ana);
+    let c = w.change(&by, Op::RemoveUser { user: 3 });
+    let (rec, before) = (sealed(&c, &by), w.records.clone());
+    let m = w.log.announce(&bytes(&c));
+    assert!(load(&before, m).unwrap().is_current());
+    let after = [before.clone(), vec![rec]].concat();
+    let l = load(&after, m).unwrap();
+    assert!(l.is_current() && l.role(3, T0).is_none());
+    assert_eq!(l.memory(), Memory { head: l.head(), next: None });
+    let other = sealed(&w.change(&by, Op::RemoveUser { user: 5 }), &by);
+    assert_eq!(load(&[before, vec![other]].concat(), m).err(), Some(Refused::Unannounced));
+}
+
+/// Every single changed bit of a chain with every kind of change and proof is noticed.
+#[test]
+fn every_changed_bit() {
+    let (mut w, ana, bob, cid) = office();
+    let by = || By::Key(1, &ana);
+    w.go(by(), Op::Lend { user: 3, role: Role::Responder, until: T0 + HOUR }).unwrap();
+    w.go(By::Key(3, &bob), Op::AddKey { key: pk(14, false).key() }).unwrap();
+    w.go(by(), Op::RemoveKey { user: 3, id: &bob.id }).unwrap();
+    w.go(by(), Op::SetRole { user: 5, role: Role::Admin }).unwrap();
+    w.go(By::Key(5, &cid), Op::Recover { user: 3, key: *invite(9).pk, until: T0 + HOUR }).unwrap();
+    w.go(by(), Op::RemoveUser { user: 5 }).unwrap();
+    let site = Site { origin: "https://hookprobe.example", rp_id_hash: &rp() };
+    let mut before: Chain = Log::new(T, *owner().pk);
+    before.remember(w.log.memory());
+    let mut n = 0;
+    for (i, rec) in w.records.iter().enumerate() {
+        let change = 2 + u16::from_be_bytes([rec[0], rec[1]]) as usize;
+        for byte in 0..rec.len() {
+            // every bit of the change, and one bit in each byte of the proof (each costs a signature check)
+            for bit in (0..8).filter(|b| byte < change || *b == byte % 8) {
+                let mut r = rec.clone();
+                r[byte] ^= 1 << bit;
+                let mut l = before.clone();
+                // as if the thief had also got the changed bytes announced: the proof alone must refuse them
+                if let Some(raw) = r.get(2..change) {
+                    let start = l.head();
+                    l.remember(Memory { head: start, next: None });
+                    l.announce(raw);
+                }
+                assert!(l.apply(&r, &site).is_err(), "record {i} byte {byte} bit {bit}");
+                n += 1;
+            }
+        }
+        before.apply(rec, &site).unwrap();
+    }
+    assert!(n > 5000);
+}
+
+#[test]
+fn proofs_that_do_not_fit() {
+    let (w, ana, bob, cid) = office();
+    let try_it = |c: &Change, rec: Vec<u8>| {
+        let mut w = World { log: load(&w.records, w.log.memory()).unwrap(), now: c.time, records: vec![] };
+        w.put(rec)
+    };
+    let op = Op::RemoveUser { user: 5 };
+    let by_ana = By::Key(1, &ana);
+    let c = w.change(&by_ana, op);
+    assert_eq!(try_it(&c, sealed(&c, &by_ana)), Ok(()));
+    // Bob touches, or the owner key signs, in Ana's name; Ana touches in the owner's name
+    assert_eq!(try_it(&c, sealed(&c, &By::Key(1, &bob))), Err(Refused::Proof));
+    assert_eq!(try_it(&c, sealed(&c, &By::Owner)), Err(Refused::Proof));
+    let as_owner = w.change(&By::Owner, op);
+    assert_eq!(try_it(&as_owner, sealed(&as_owner, &by_ana)), Err(Refused::Proof));
+    // Ana's touch for another change
+    let other = w.change(&by_ana, Op::RemoveUser { user: 3 });
+    let (cd, ad, sig) = ana.touch(&Sha256::digest(bytes(&other)), "https://hookprobe.example");
+    let with = |raw: &[u8], p: Proof| {
+        let mut out = vec![0; MAX_RECORD];
+        let n = record(raw, &p, &mut out).unwrap();
+        out.truncate(n);
+        out
+    };
+    let t = Touch { credential_id: &ana.id, client_data: &cd, auth_data: &ad, signature: &sig };
+    assert_eq!(try_it(&c, with(&bytes(&c), Proof::Touch(t))), Err(Refused::Proof));
+    // a touch on a foreign site, and one with a key of somebody else's name on it
+    let (cd, ad, sig) = ana.touch(&Sha256::digest(bytes(&c)), "https://evil.example");
+    assert_eq!(try_it(&c, with(&bytes(&c), Proof::Touch(Touch { credential_id: &ana.id, client_data: &cd, auth_data: &ad, signature: &sig }))), Err(Refused::Proof));
+    assert_eq!(try_it(&c, sealed(&c, &By::Key(1, &Pk { id: cid.id.clone(), ..ana.clone() }))), Err(Refused::Proof));
+    // a wrong number, with everything else right and signed by Ana
+    for number in [c.number - 1, c.number + 1, 0, u64::MAX] {
+        let c = Change { number, ..c };
+        assert_eq!(try_it(&c, sealed(&c, &by_ana)), Err(Refused::Order), "number {number}");
+    }
+    // the right number, but made for another change before it
+    let c2 = Change { previous: [9; 32], ..w.change(&by_ana, op) };
+    assert_eq!(try_it(&c2, sealed(&c2, &by_ana)), Err(Refused::Order));
+    // a touch alone: the key did not check who touched it
+    for (flags, want) in [(5, Ok(())), (1, Err(Refused::Proof)), (4, Err(Refused::Proof))] {
+        let (cd, ad, sig) = ana.touch_with(&Sha256::digest(bytes(&c)), "https://hookprobe.example", flags);
+        assert_eq!(try_it(&c, with(&bytes(&c), Proof::Touch(Touch { credential_id: &ana.id, client_data: &cd, auth_data: &ad, signature: &sig }))), want, "flags {flags}");
+    }
+    // an enrolment proof on another kind of change, and the other way round
+    assert_eq!(try_it(&c, sealed(&c, &By::Enrol(1, 21, &ana))), Err(Refused::Proof));
+}
+
+#[test]
+fn invitations() {
+    let (mut w, ana, ..) = office();
+    let (dan, thief) = (pk(40, true), pk(41, true));
+    let until = w.now + 100;
+    w.go(By::Key(1, &ana), Op::Invite { role: Role::Admin, key: *invite(50).pk, until }).unwrap();
+    assert_eq!(w.role(7), None); // invited is not in
+    assert_eq!(w.go(By::Enrol(7, 51, &thief), Op::Enrol { key: thief.key() }), Err(Refused::Proof)); // without the invitation
+    let c = w.change(&By::Enrol(7, 50, &thief), Op::Enrol { key: dan.key() });
+    assert_eq!(w.put(sealed(&c, &By::Enrol(7, 50, &thief))), Err(Refused::Proof)); // a key one does not hold
+    assert_eq!(w.go(By::Key(7, &dan), Op::Enrol { key: dan.key() }), Err(Refused::Proof)); // a touch alone
+    assert_eq!(w.go(By::Enrol(7, 50, &pk(42, false)), Op::Enrol { key: pk(42, false).key() }), Err(Refused::NeedsHardwareKey));
+    assert_eq!(w.go(By::Enrol(7, 50, &ana), Op::Enrol { key: ana.key() }), Err(Refused::Duplicate));
+    assert_eq!(w.go(By::Enrol(3, 50, &dan), Op::Enrol { key: dan.key() }), Err(Refused::NotAllowed)); // not invited
+    w.now = until + 1;
+    assert_eq!(w.go(By::Enrol(7, 50, &dan), Op::Enrol { key: dan.key() }), Err(Refused::Expired));
+    w.now = until;
+    w.go(By::Enrol(7, 50, &dan), Op::Enrol { key: dan.key() }).unwrap();
+    assert_eq!(w.role(7), Some(Role::Admin));
+    w.now = T0;
+    assert_eq!(w.go(By::Key(1, &ana), Op::RemoveUser { user: 3 }), Err(Refused::Time)); // back-dated
+}
+
+#[test]
+fn limits_and_last_things() {
+    let (mut w, ana, bob, cid) = office();
+    let by = || By::Key(1, &ana);
+    let k = *invite(50).pk;
+    for (until, want) in [(T0, Err(Refused::Until)), (T0 - 1, Err(Refused::Until)), (T0 + MAX_LEND_SECS + 1, Err(Refused::Until)), (u64::MAX, Err(Refused::Until))] {
+        assert_eq!(w.go(by(), Op::Lend { user: 5, role: Role::Responder, until }), want);
+    }
+    assert_eq!(w.go(by(), Op::Invite { role: Role::Viewer, key: k, until: T0 + MAX_INVITE_SECS + 1 }), Err(Refused::Until));
+    assert_eq!(w.go(by(), Op::Recover { user: 5, key: k, until: T0 + MAX_INVITE_SECS + 1 }), Err(Refused::Until));
+    assert_eq!(w.go(by(), Op::Lend { user: 3, role: Role::Viewer, until: T0 + 1 }), Err(Refused::NotAllowed)); // not higher
+    // the last admin and the last key
+    assert_eq!(w.go(by(), Op::RemoveUser { user: 1 }), Err(Refused::LastAdmin));
+    assert_eq!(w.go(by(), Op::SetRole { user: 1, role: Role::Viewer }), Err(Refused::LastAdmin));
+    assert_eq!(w.go(by(), Op::RemoveKey { user: 1, id: &ana.id }), Err(Refused::LastKey));
+    assert_eq!(w.go(by(), Op::Recover { user: 1, key: k, until: T0 + 60 }), Err(Refused::NotAllowed));
+    // an invited admin who has not enrolled does not count
+    w.go(by(), Op::Invite { role: Role::Admin, key: k, until: T0 + 60 }).unwrap();
+    assert_eq!(w.go(by(), Op::RemoveUser { user: 1 }), Err(Refused::LastAdmin));
+    w.go(by(), Op::RemoveUser { user: 7 }).unwrap(); // an invitation can be withdrawn
+    // synced keys and admins do not mix
+    assert_eq!(w.go(by(), Op::SetRole { user: 3, role: Role::Admin }), Err(Refused::NeedsHardwareKey));
+    assert_eq!(w.go(by(), Op::Lend { user: 3, role: Role::Admin, until: T0 + 60 }), Err(Refused::NeedsHardwareKey));
+    assert_eq!(w.go(by(), Op::AddKey { key: pk(60, false).key() }), Err(Refused::NeedsHardwareKey));
+    w.go(by(), Op::Lend { user: 5, role: Role::Admin, until: T0 + 60 }).unwrap();
+    assert_eq!(w.go(By::Key(5, &cid), Op::AddKey { key: pk(60, false).key() }), Err(Refused::NeedsHardwareKey));
+    // with a lent admin role nobody makes something lasting for themselves
+    assert_eq!(w.go(By::Key(5, &cid), Op::SetRole { user: 5, role: Role::Responder }), Err(Refused::NotAllowed));
+    assert_eq!(w.go(By::Key(5, &cid), Op::Lend { user: 5, role: Role::Responder, until: T0 + HOUR }), Err(Refused::NotAllowed));
+    w.now += 60;
+    assert_eq!(w.go(By::Key(5, &cid), Op::RemoveUser { user: 3 }), Err(Refused::NotAllowed)); // the loan is over
+    // unknown people and keys
+    assert_eq!(w.go(by(), Op::SetRole { user: 99, role: Role::Viewer }), Err(Refused::Unknown));
+    assert_eq!(w.go(by(), Op::RemoveKey { user: 3, id: &cid.id }), Err(Refused::Unknown));
+    assert_eq!(w.go(By::Key(3, &bob), Op::AddKey { key: cid.key() }), Err(Refused::Duplicate));
+    // the owner key can recover even the last admin
+    w.go(By::Owner, Op::Recover { user: 1, key: k, until: w.now + 60 }).unwrap();
+    assert_eq!(w.role(1), None);
+    // while the only admin is away, a lent one can still do the small things
+    let (mut away, _, _, cid) = office();
+    away.go(by(), Op::Lend { user: 5, role: Role::Admin, until: T0 + HOUR }).unwrap();
+    away.go(By::Owner, Op::Recover { user: 1, key: k, until: T0 + 60 }).unwrap();
+    away.go(By::Key(5, &cid), Op::RemoveUser { user: 3 }).unwrap();
+    let ana2 = pk(61, true);
+    w.go(By::Enrol(1, 50, &ana2), Op::Enrol { key: ana2.key() }).unwrap();
+    assert_eq!(w.role(1), Some(Role::Admin));
+}
+
+#[test]
+fn full_tables() {
+    let (mut w, ana, ..) = office(); // 3 of 8 people, 3 of 12 keys
+    for i in 0..5 {
+        w.go(By::Key(1, &ana), Op::Invite { role: Role::Viewer, key: *invite(70 + i).pk, until: T0 + 60 }).unwrap();
+    }
+    assert_eq!(w.go(By::Key(1, &ana), Op::Invite { role: Role::Viewer, key: *invite(80).pk, until: T0 + 60 }), Err(Refused::Full));
+    for i in 0..9 {
+        w.go(By::Key(1, &ana), Op::AddKey { key: pk(100 + i, true).key() }).unwrap();
+    }
+    assert_eq!(w.go(By::Key(1, &ana), Op::AddKey { key: pk(120, true).key() }), Err(Refused::Full));
+}
+
+/// What is read is written back byte for byte, whatever comes in; nothing crashes.
+#[test]
+fn one_form_only() {
+    let (w, ..) = office();
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut rnd = move |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 16) as usize % n.max(1)
+    };
+    let site = Site { origin: "https://hookprobe.example", rp_id_hash: &rp() };
+    let mut read = 0;
+    for _ in 0..100_000 {
+        let mut r = w.records[rnd(w.records.len())].clone();
+        for _ in 0..=rnd(2) {
+            let most = if rnd(2) == 0 { 130 } else { usize::MAX };
+            let i = rnd(r.len().min(most));
+            match rnd(3) {
+                0 => r[i] = rnd(256) as u8,
+                1 => { r.remove(i); }
+                _ => r.insert(i, rnd(256) as u8),
+            }
+        }
+        if let Some(c) = r.get(2..).and_then(|b| (0..b.len().min(MAX_CHANGE)).rev().take(400).find_map(|n| decode(&b[..n]).map(|c| (c, n)))) {
+            assert_eq!(bytes(&c.0), r[2..2 + c.1]);
+            read += 1;
+        }
+        let mut l: Chain = Log::new(T, *owner().pk);
+        l.remember(w.log.memory());
+        if l.apply(&r, &site).is_ok() {
+            assert_eq!(r, w.records[0]);
+        }
+    }
+    assert!(read > 10_000);
+    let (mut c, mut small) = ([0; MAX_CHANGE], [0; 20]);
+    let id = [1; 255];
+    let key = Key { id: &id, public_key: [2; 64], device_bound: true };
+    let longest = Change { tenant: T, number: 1, previous: [0; 32], time: 0, author: 1, op: Op::Enrol { key } };
+    assert_eq!(encode(&longest, &mut c), Some(MAX_CHANGE));
+    assert_eq!(encode(&longest, &mut small), None);
+    // a key without an id: the shortest change that would hold one, cut by hand
+    let one = Change { op: Op::Enrol { key: Key { id: &[1], ..key } }, ..longest };
+    let mut b = bytes(&one);
+    assert!(decode(&b).is_some());
+    let at = b.len() - 1 - 64 - 2; // length, id, public key, kind
+    assert_eq!(b[at..at + 2], [1, 1]);
+    b[at] = 0;
+    b.remove(at + 1);
+    assert!(decode(&b).is_none());
+}
+
+/// A loan of the admin role leaves nothing behind: no second self, no taken-over colleague, no lasting role.
+#[test]
+fn nothing_outlives_a_loan() {
+    let (mut w, ana, _, cid) = office();
+    let until = T0 + HOUR;
+    w.go(By::Key(1, &ana), Op::Lend { user: 5, role: Role::Admin, until }).unwrap();
+    let k = *invite(90).pk;
+    for op in [
+        Op::Invite { role: Role::Viewer, key: k, until },
+        Op::Invite { role: Role::Responder, key: k, until },
+        Op::Recover { user: 3, key: k, until },
+        Op::SetRole { user: 3, role: Role::Responder },
+        Op::SetRole { user: 3, role: Role::Viewer },
+        Op::Lend { user: 3, role: Role::Responder, until },
+    ] {
+        assert_eq!(w.go(By::Key(5, &cid), op), Err(Refused::NotAllowed), "{op:?}");
+    }
+    w.go(By::Key(5, &cid), Op::RemoveUser { user: 3 }).unwrap(); // urgent work: lock somebody out
+    assert_eq!(w.log.role(5, until), Some(Role::Viewer));
+}
+
+/// One change from a wrong clock, years ahead, must not close the chain for ever.
+#[test]
+fn a_wrong_clock() {
+    let (mut w, ana, bob, _) = office();
+    let by = || By::Key(1, &ana);
+    let far = T0 + 10 * 365 * 24 * HOUR;
+    w.now = far;
+    w.go(by(), Op::Lend { user: 3, role: Role::Responder, until: far + HOUR }).unwrap();
+    w.go(by(), Op::Invite { role: Role::Viewer, key: *invite(91).pk, until: far + HOUR }).unwrap();
+    w.now = T0 + 60;
+    assert_eq!(w.go(by(), Op::RemoveUser { user: 5 }), Err(Refused::Time));
+    assert_eq!(w.role(3), Some(Role::Responder)); // the danger: a loan for ten years
+    w.go(By::Owner, Op::SetRole { user: 5, role: Role::Viewer }).unwrap();
+    assert_eq!(w.role(3), Some(Role::Analyst));
+    let dan = pk(43, true);
+    assert_eq!(w.go(By::Enrol(8, 91, &dan), Op::Enrol { key: dan.key() }), Err(Refused::NotAllowed));
+    w.go(by(), Op::RemoveUser { user: 5 }).unwrap();
+    w.go(By::Key(3, &bob), Op::AddKey { key: pk(44, false).key() }).unwrap();
+    assert!(load(&w.records, w.log.memory()).unwrap().is_current());
+    // what still has a sensible end stays, also when the owner key steps back a little
+    w.go(by(), Op::Lend { user: 3, role: Role::Responder, until: w.now + MAX_LEND_SECS }).unwrap();
+    w.go(by(), Op::Invite { role: Role::Viewer, key: *invite(92).pk, until: w.now + MAX_INVITE_SECS }).unwrap();
+    let invited = w.log.head().number;
+    w.go(By::Owner, Op::SetRole { user: 1, role: Role::Admin }).unwrap();
+    assert_eq!(w.role(3), Some(Role::Responder));
+    w.go(By::Enrol(invited, 92, &dan), Op::Enrol { key: dan.key() }).unwrap();
+}
+
+/// A copied key shows when its counter does not go up, also when it signs a change instead of a sign-in.
+#[test]
+fn a_copied_key() {
+    let (mut w, ana, ..) = office();
+    let change = |w: &mut World, counter: u32, flags: u8| {
+        let c = w.change(&By::Key(1, &ana), Op::Lend { user: 5, role: Role::Analyst, until: T0 + HOUR });
+        let (cd, ad, sig) = ana.touch_counted(&Sha256::digest(bytes(&c)), "https://hookprobe.example", flags, counter);
+        let mut out = vec![0; MAX_RECORD];
+        let n = record(&bytes(&c), &Proof::Touch(Touch { credential_id: &ana.id, client_data: &cd, auth_data: &ad, signature: &sig }), &mut out).unwrap();
+        out.truncate(n);
+        w.put(out)
+    };
+    assert_eq!(change(&mut w, 7, 5), Ok(()));
+    assert_eq!(w.log.credential(&ana.id).map(|(_, c)| c.counter), Some(7));
+    assert_eq!(change(&mut w, 7, 5), Err(Refused::CopiedKey));
+    assert_eq!(change(&mut w, 0, 5), Err(Refused::CopiedKey));
+    w.log.seen(&ana.id, 20); // a sign-in in between
+    w.log.seen(&ana.id, 9); // an older one that arrives late
+    assert_eq!(change(&mut w, 20, 5), Err(Refused::CopiedKey));
+    assert_eq!(change(&mut w, 21, 13), Err(Refused::CopiedKey)); // suddenly a key that can be synced
+    assert_eq!(change(&mut w, 21, 5), Ok(()));
+    let l = load(&w.records, w.log.memory()).unwrap();
+    assert_eq!(l.credential(&ana.id).map(|(_, c)| c.counter), Some(21));
+}
+
+/// The owner key may take the last admin away; people may not.
+#[test]
+fn the_owner_and_the_last_admin() {
+    for op in [Op::RemoveUser { user: 1 }, Op::SetRole { user: 1, role: Role::Viewer }] {
+        let (mut w, ana, ..) = office();
+        assert_eq!(w.go(By::Key(1, &ana), op), Err(Refused::LastAdmin));
+        w.go(By::Owner, op).unwrap();
+        assert_ne!(w.role(1), Some(Role::Admin));
+    }
+}
+
+/// Losing something is complete: a new role ends a loan, a recovery ends it too, and a removed person's keys are gone.
+#[test]
+fn what_is_taken_is_gone() {
+    let (mut w, ana, bob, cid) = office();
+    let by = || By::Key(1, &ana);
+    let lend = Op::Lend { user: 5, role: Role::Responder, until: T0 + HOUR };
+    w.go(by(), lend).unwrap();
+    w.go(by(), Op::SetRole { user: 5, role: Role::Viewer }).unwrap();
+    assert_eq!(w.role(5), Some(Role::Viewer));
+    w.go(by(), lend).unwrap();
+    w.go(by(), Op::Recover { user: 5, key: *invite(24).pk, until: T0 + HOUR }).unwrap();
+    w.go(By::Enrol(5, 24, &cid), Op::Enrol { key: cid.key() }).unwrap();
+    assert_eq!(w.role(5), Some(Role::Viewer));
+    assert!(w.log.credential(&bob.id).is_some());
+    w.go(by(), Op::RemoveUser { user: 3 }).unwrap();
+    assert!(w.log.credential(&bob.id).is_none());
+    // the key itself may come back with a new invitation
+    w.go(by(), Op::Invite { role: Role::Viewer, key: *invite(25).pk, until: T0 + HOUR }).unwrap();
+    let new = w.log.head().number;
+    w.go(By::Enrol(new, 25, &bob), Op::Enrol { key: bob.key() }).unwrap();
+    assert_eq!((w.role(3), w.role(new)), (None, Some(Role::Viewer)));
+}
+
+/// A record has one form: nothing may follow the proof.
+#[test]
+fn nothing_behind_the_proof() {
+    let (mut w, ana, ..) = office();
+    let by = By::Key(1, &ana);
+    let mut rec = sealed(&w.change(&by, Op::RemoveUser { user: 3 }), &by);
+    rec.push(0);
+    assert_eq!(w.put(rec.clone()), Err(Refused::Malformed));
+    rec.pop();
+    assert_eq!(w.put(rec), Ok(()));
+}
