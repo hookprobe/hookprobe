@@ -20,6 +20,8 @@ Every table here is generated from `tokens.json`. To change a value, change it t
 - **Place it** top left, or centred on a cover. Once per view.
 - **Never** recolour it, stretch it, rotate it, outline it, add a glow or gradient, set it on a busy picture, retype the
   letters in a font, or use the emblem as a bullet or pattern.
+- **The metal pin** is the one exception: gold lines on Jet Black enamel, because gold is its metal. On its card the pin
+  is the logo of the front, so nothing else is printed there but the brand line.
 
 The files are cut to the original artwork. The older `assets/hookprobe-logo.svg` is the source and should not be placed
 directly: about two thirds of its artwork falls outside its frame, and it is white only.
@@ -495,7 +497,7 @@ never for a series. Bars start at zero. No pie chart with more than two slices.
 | Making a key number stand out | Size and weight: the KPI type token in the strong text colour. | Coloured text, or a glow. | Colour is signal. A glow on a number says alert. |
 | A chart with three series | Series 1 to 3 in order, with a legend or direct labels. | Raspberry, or red for the competitor. | Raspberry means critical and nothing else. A fixed order keeps one colour for one entity. |
 | A chart with more than three series | Direct labels on the lines or bars, small multiples, or the smallest series merged into Other. | A fourth and fifth colour, or greys that differ only a little. | The palette tells three series apart and no more. A label never needs a legend. |
-| The logo on a background | White on dark, HookProbe Black on light, with clear space of one cap height. | A coloured or gradient logo, an outline, a shadow, or a busy photograph behind it. | One colour keeps the mark legible down to 20 px. |
+| The logo on a background | White on dark, Jet Black on light, with clear space of one cap height. | A coloured or gradient logo, an outline, a shadow, or a busy photograph behind it. | One colour keeps the mark legible down to 20 px. |
 | Raising a card in the dark theme | A tonal step, raised on canvas, plus a hairline border. | A drop shadow, or a glow. | Shadows barely show on a dark page, and a glow says alert. |
 | Showing the QSecBit score | The status colour of the score: Emerald, Sunlit Clay or Raspberry, with the number. | A gradient, a glow, or a colour of its own. | The score is a status, so it wears the status colour. There is no gradient in the brand. |
 | Keyboard focus | A 2 px focus ring with a 2 px offset on every interactive element. | `outline: none` with a colour change only. | Operators use keyboards, and a focus that cannot be seen fails WCAG 2.4.7. |

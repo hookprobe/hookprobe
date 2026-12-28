@@ -51,7 +51,7 @@ import {
 
 function toneVar(t: Tone): string {
   return {
-    green: 'var(--hp-green)', amber: 'var(--hp-amber)', red: 'var(--hp-red)',
+    green: 'var(--hp-color-status-ok-border)', amber: 'var(--hp-color-status-attention-border)', red: 'var(--hp-red)',
     blue: 'var(--hp-cyan)', cyan: 'var(--hp-cyan)', purple: 'var(--hp-purple)',
     orange: 'var(--hp-orange)', grey: 'var(--hp-grey)',
   }[t];

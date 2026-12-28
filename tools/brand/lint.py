@@ -48,8 +48,9 @@ SVG = "{http://www.w3.org/2000/svg}"
 SVG_ACTIVE = ("script", "foreignObject", "iframe", "image", "feImage", "audio", "video", "animate", "animateTransform", "animateMotion", "set")
 SVG_PROLOG = re.compile(r"<!DOCTYPE|<!ENTITY|<\?(?!xml\s)|<\?xml\s[^>]*encoding\s*=\s*[\"'](?!utf-8[\"'])|\0", re.I)
 CSS_LOADS = re.compile(r"@import|@font-face|@keyframes|\banimation\b|(?:url|src|image|image-set|cross-fade)\(")
-# The emblem is drawn again in the product: LogoMark.tsx takes the theme's colour, the favicon must stand alone.
-LOGO_COPIES = ("os/mission-control/src/components/LogoMark.tsx", "os/mission-control/public/favicon.svg")
+# The logo is drawn again in the product, with this many of its shapes: LogoMark.tsx takes the theme's colour and draws all
+# (the emblem, then nine letters); the favicon must stand alone and is the emblem.
+LOGO_COPIES = {"os/mission-control/src/components/LogoMark.tsx": 10, "os/mission-control/public/favicon.svg": 1}
 DRAWN = re.compile(r"[\"'`]\s*(M\s*-?\d[-\d\s.,MLCZHVSQTAmlczhvsqta]{20,})[\"'`]")
 CONTENT = re.compile(r"(?<![\w-])content\s*:\s*([^;}]+)")
 LOGO_REF = re.compile(r"[\w./-]*hookprobe-(?:logo|emblem|app-tile)[\w-]*\.(?:svg|png)")
@@ -303,11 +304,14 @@ def check_logos(root) -> list:
             target = os.path.normpath(os.path.join(os.path.dirname(rel), m.group(0)))
             if target not in approved:
                 out.append(f"L1 {rel}: uses {m.group(0)}, which is not in brand/assets.json")
-    emblem = "".join(re.findall(r'<path [^>]*? d="([^"]+)"', read(root, build.LOGO_SOURCE))[0].split())
-    for rel in LOGO_COPIES:
+    shapes = ["".join(d.split()) for d in re.findall(r'<path [^>]*? d="([^"]+)"', read(root, build.LOGO_SOURCE))]
+    for rel, n in LOGO_COPIES.items():
         drawn = [re.sub(r"\s+", "", d) for d in DRAWN.findall(read(root, rel))] if os.path.isfile(os.path.join(root, rel)) else []
-        if drawn != [emblem]:
-            out.append(f"L1 {rel}: must draw the approved emblem, the first path of {build.LOGO_SOURCE}, and no other shape")
+        if drawn != shapes[:n]:
+            out.append(f"L1 {rel}: must draw {'the approved emblem' if n == 1 else 'the approved logo'}, the first {n} path(s) of {build.LOGO_SOURCE}, and no other shape")
+    icon, ink = "os/mission-control/public/favicon.svg", tk.Tokens(tk.load(root)).hex("logo.ink").lower()
+    if os.path.isfile(os.path.join(root, icon)) and f'<rect width="32" height="32" rx="6" fill="{ink}"/>' not in read(root, icon):
+        out.append(f"L1 {icon}: the tile must be {ink}, the colour of the app tile (`logo.ink`)")
     return out
 
 

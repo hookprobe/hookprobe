@@ -9,7 +9,7 @@ import { qsecbit, qsecbitShown, qsecbitGauge, heartbeatShown, deployMode, substr
 import { degraded } from '../store/health';
 import { setProView } from '../store/layer';
 import Icon from './Icon';
-import LogoMark from './LogoMark';
+import LogoMark, { Logo } from './LogoMark';
 
 interface Item { label: string; href: string; icon: string; match: string[]; linkedOnly?: boolean }
 
@@ -44,9 +44,9 @@ const AppRail: Component<{ path: string }> = (props) => {
   const items = () => WORKSPACES.filter((w) => !w.linkedOnly || deployMode() !== 'standalone');
   return (
     <nav class="shell-rail shell-rail--pro" aria-label="Workspaces">
-      <a href="/mission" class="shell-rail-brand">
+      <a href="/mission" class="shell-rail-brand" aria-label="HookProbe OS">
+        <Logo class="shell-rail-logo" width={160} />
         <LogoMark class="shell-rail-mark" />
-        <span class="shell-rail-label shell-rail-name">HOOK<em>PROBE</em> OS</span>
       </a>
       <div class="shell-rail-items">
         <For each={items()}>{(w) => (
@@ -63,7 +63,7 @@ const AppRail: Component<{ path: string }> = (props) => {
           <span class="shell-rail-qlabel shell-rail-label">QSecBit</span>
           <span class="shell-rail-qscore">{qsecbitShown()}</span>
           <svg class="shell-rail-label" viewBox="0 0 160 24" width="100%" height="24" preserveAspectRatio="none" aria-hidden="true">
-            <path d={spark(heartbeatShown(), 160, 24)} fill="none" stroke="var(--hp-green)" stroke-width="1.5" />
+            <path d={spark(heartbeatShown(), 160, 24)} fill="none" stroke="var(--hp-color-status-ok-border)" stroke-width="1.5" />
           </svg>
         </a>
         <Show when={deployMode() !== 'standalone'}>

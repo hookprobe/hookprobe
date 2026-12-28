@@ -220,7 +220,7 @@ belongs to covers, social cards, slides and print. Inside Mission Control the sa
   colour for text on the fill. Text in a status colour always takes `-fg`: the fills are too pale to read on light.
 - **Information and AI have no colour.** They take the text colour; the icon and the label tell them apart.
 - **Two themes, one set of names.** Light is the default theme, for pages, documents and print. Dark is the theme Mission Control uses
-  today. Surfaces, text and borders change step by step; the five colours and their meanings do not. Light is not dark
+  until the operator chooses light or the system's own. Surfaces, text and borders change step by step; the five colours and their meanings do not. Light is not dark
   inverted, and a style is written once: it uses the names, and the theme supplies the values. In CSS a name
   leaves out the theme: `colors.dark.status.critical-fg` is `var(--hp-color-status-critical-fg)`.
 - **Contrast.** Text reaches 4.5:1 on every surface; large text and interface shapes reach 3:1.
@@ -282,7 +282,7 @@ on a 24 px grid with a 1.7 px stroke and no fill, take the text colour, and are 
 ## Logo
 
 - The lockup of emblem and wordmark; the emblem alone below 120 px; the app tile below 20 px. Print: 30 mm and 6 mm.
-- White on dark, HookProbe Black on light. The file follows the background, not the reader's setting: use `<picture>`
+- White on dark, Jet Black on light. The file follows the background, not the reader's setting: use `<picture>`
   where a page has both themes. Browser tabs and home screens use the app tile, which brings its own background.
 - Clear space is the height of the H on every side: 8% of the lockup's width, so 10 px at 120 px and 20 px at 240 px.
 - One colour: no gradient, outline, shadow, rotation or stretch. Top left, or centred on a cover; once per view.
@@ -364,7 +364,7 @@ or "Simulated data" next to it.
 | Making a key number stand out | Size and weight: the KPI type token in the strong text colour. | Coloured text, or a glow. | Colour is signal. A glow on a number says alert. |
 | A chart with three series | Series 1 to 3 in order, with a legend or direct labels. | Raspberry, or red for the competitor. | Raspberry means critical and nothing else. A fixed order keeps one colour for one entity. |
 | A chart with more than three series | Direct labels on the lines or bars, small multiples, or the smallest series merged into Other. | A fourth and fifth colour, or greys that differ only a little. | The palette tells three series apart and no more. A label never needs a legend. |
-| The logo on a background | White on dark, HookProbe Black on light, with clear space of one cap height. | A coloured or gradient logo, an outline, a shadow, or a busy photograph behind it. | One colour keeps the mark legible down to 20 px. |
+| The logo on a background | White on dark, Jet Black on light, with clear space of one cap height. | A coloured or gradient logo, an outline, a shadow, or a busy photograph behind it. | One colour keeps the mark legible down to 20 px. |
 | Raising a card in the dark theme | A tonal step, raised on canvas, plus a hairline border. | A drop shadow, or a glow. | Shadows barely show on a dark page, and a glow says alert. |
 | Showing the QSecBit score | The status colour of the score: Emerald, Sunlit Clay or Raspberry, with the number. | A gradient, a glow, or a colour of its own. | The score is a status, so it wears the status colour. There is no gradient in the brand. |
 | Keyboard focus | A 2 px focus ring with a 2 px offset on every interactive element. | `outline: none` with a colour change only. | Operators use keyboards, and a focus that cannot be seen fails WCAG 2.4.7. |

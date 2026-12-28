@@ -11,6 +11,7 @@ Start from one of these. They use the generated CSS, so a token change reaches t
 | Web page | [`landing.html`](templates/landing.html) |
 | Slides, six layouts | [`slides.html`](templates/slides.html) |
 | Social card, 1200 by 630 px | [`social-card.html`](templates/social-card.html) |
+| Card that holds the metal pin, 55 by 85 mm | [`pin-card.html`](templates/pin-card.html) |
 | One-pager, A4 or Letter | [`one-pager.html`](templates/one-pager.html) |
 
 ## Component recipes

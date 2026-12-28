@@ -116,7 +116,7 @@ const MissionControlApp: Component = () => {
                 <svg viewBox="0 0 100 100" aria-hidden="true">
                   <circle cx="50" cy="50" r={R} fill="none" stroke="var(--hp-color-data-grid)" stroke-width="6" />
                   <circle cx="50" cy="50" r={R} fill="none" stroke-width="6" stroke-linecap="round"
-                    stroke={protectionStatus() === 'protected' ? 'var(--hp-green)' : protectionStatus() === 'needs-attention' ? 'var(--hp-amber)' : protectionStatus() === 'unknown' ? 'var(--hp-text-muted)' : 'var(--hp-red)'}
+                    stroke={protectionStatus() === 'protected' ? 'var(--hp-color-status-ok-border)' : protectionStatus() === 'needs-attention' ? 'var(--hp-color-status-attention-border)' : protectionStatus() === 'unknown' ? 'var(--hp-text-muted)' : 'var(--hp-red)'}
                     stroke-dasharray={`${(qsecbitGauge() / 100) * C} ${C}`} />
                 </svg>
                 <b aria-hidden="true">{qsecbitShown()}</b>

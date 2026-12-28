@@ -73,7 +73,6 @@ sentence, 25 words at most. If a technical term is needed, explain it the first 
 | **HookProbe Home and Research License 1.0** | The licence of all HookProbe software. Short form HRL-1.0. The proper name keeps its own spelling. | HookProbe Home and Research Licence |
 | **source-available** | How the licence is described: the source can be read and audited; use is licensed. | none |
 | **Jet Black, Emerald Depths, Emerald, Sunlit Clay, Raspberry** | The five brand colours by name. Their values live in `tokens.json`; never write one from memory. | none |
-| **HookProbe Black** | The ink of the logo on a light background, until the logo colours are decided. Not a page or text colour. | none |
 <!-- END GENERATED:terms -->
 
 ## Words we do not use

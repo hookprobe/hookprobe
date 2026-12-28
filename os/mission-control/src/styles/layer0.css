@@ -85,8 +85,8 @@
 .dev-btn:hover { border-color: var(--hp-text-muted); }
 .dev-btn.is-selected { border-color: var(--hp-cyan); }
 .dev-btn .dev-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dev-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; background: var(--hp-green); }
-.dev-dot--off { background: none; border: 1.5px solid var(--hp-text-muted); box-sizing: border-box; }
+.dev-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; background: var(--hp-green); box-shadow: inset 0 0 0 1px var(--hp-color-status-ok-border); }
+.dev-dot--off { background: none; box-shadow: none; border: 1.5px solid var(--hp-text-muted); box-sizing: border-box; }
 .dev-flag { font-size: 11px; color: var(--hp-color-status-attention-fg); }
 .dev-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .dev-facts p { margin: 0; }
@@ -102,7 +102,7 @@
 .l0-chips { display: flex; gap: 8px; flex-wrap: wrap; }
 .l0-chip { font: inherit; font-size: 13px; min-height: 36px; padding: 0 var(--hp-space-16); border-radius: var(--hp-radius-full); border: 1px solid var(--hp-border); background: none; color: var(--hp-text-secondary); cursor: pointer; }
 .l0-chip:hover { color: var(--hp-text-primary); }
-.l0-chip.is-on { background: rgba(0,180,255,.14); border-color: var(--hp-cyan); color: #fff; }
+.l0-chip.is-on { background: var(--hp-color-state-selected); border-color: var(--hp-cyan); color: var(--hp-color-text-strong); }
 
 /* Timeline */
 .tl { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: var(--hp-space-24); align-items: start; }
@@ -140,12 +140,12 @@
 .setup-link { align-self: center; min-height: 44px; display: inline-flex; align-items: center; color: var(--hp-cyan); font-size: 14px; }
 .setup-orb { width: 72px; height: 72px; border-radius: 50%; border: 2px solid var(--hp-cyan); box-shadow: 0 0 0 6px var(--hp-color-state-selected); display: flex; align-items: center; justify-content: center; font-size: 32px; color: var(--hp-color-status-ok-fg); }
 .setup-orb--busy { border-style: dashed; animation: setup-spin var(--hp-motion-duration-pulse) linear infinite; }
-.setup-orb--done { border-color: var(--hp-green); box-shadow: 0 0 0 6px var(--hp-color-status-ok-subtle); }
+.setup-orb--done { border-color: var(--hp-color-status-ok-border); box-shadow: 0 0 0 6px var(--hp-color-status-ok-subtle); }
 @keyframes setup-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .setup-orb--busy { animation: none; } }
 .setup-meter { display: flex; gap: var(--hp-space-8); }
 .setup-meter span { flex: 1; height: 6px; border-radius: var(--hp-radius-full); background: var(--hp-color-data-grid); }
-.setup-meter span.is-on { background: var(--hp-green); }
+.setup-meter span.is-on { background: var(--hp-green); box-shadow: inset 0 0 0 1px var(--hp-color-status-ok-border); }
 .dev-name-input { font: inherit; font-size: 16px; min-height: 44px; padding: 0 12px; width: 100%; box-sizing: border-box; background: var(--hp-surface); color: var(--hp-text-primary); border: 1px solid var(--hp-border); border-radius: var(--hp-radius); }
 
 /* Advanced editors: form beside the draft on wide screens, stacked on tablets and phones (UX review P0-6) */

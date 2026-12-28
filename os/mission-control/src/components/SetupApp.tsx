@@ -28,6 +28,7 @@ import SampleDataNotice from './SampleDataNotice';
 import SigningKeyPanel from './SigningKeyPanel';
 import RestartButton from './RestartButton';
 import Icon from './Icon';
+import { Logo } from './LogoMark';
 
 type Step = 'hi' | 'internet' | 'wifi' | 'key' | 'review' | 'launch' | 'done';
 const ORDER: Step[] = ['hi', 'internet', 'wifi', 'key', 'review', 'launch', 'done'];
@@ -149,7 +150,7 @@ const SetupApp: Component = () => {
   return (
     <div class="setup-wrap">
       <header class="setup-head">
-        <Show when={idx() > 0 && idx() < 5} fallback={<span style={{ 'font-weight': 700 }}>HookProbe</span>}>
+        <Show when={idx() > 0 && idx() < 5} fallback={<span role="img" aria-label="HookProbe"><Logo width={128} /></span>}>
           <button class="hp-btn" style={{ 'min-height': '44px', border: 0, background: 'none' }} onClick={() => go(ORDER[idx() - 1])} aria-label="Back">← Back</button>
         </Show>
         <ol class="setup-dots" aria-label={`Step ${Math.min(Math.max(idx(), 1), 4)} of 4`}>

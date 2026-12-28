@@ -8,7 +8,7 @@
  */
 
 // The brand's values (generated from tokens.json; never edited here), then the bridge that gives them the names
-// these stylesheets use. Light is the brand default, so <html> says this page is dark.
+// these stylesheets use. Light is the brand default, so <html> says this page is dark until the operator chooses.
 import '../../../../brand/dist/tokens.css';
 import '../../../../brand/dist/legacy-bridge.css';
 import '../styles/global.css';
@@ -33,10 +33,16 @@ const {
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content={description} />
-    <!-- Dark mode only; never flash white -->
+    <!-- Dark unless this browser chose otherwise (store/theme.ts); the script runs before the first paint, so nothing flashes -->
     <meta name="color-scheme" content="dark" />
     <meta name="theme-color" content="#202020" />
     <title>{title}</title>
+    <script is:inline>
+      try {
+        var t = localStorage.getItem('hp.theme');
+        if (t === 'light' || (t === 'system' && matchMedia('(prefers-color-scheme: light)').matches)) document.documentElement.setAttribute('data-theme', 'light');
+      } catch (e) { /* storage blocked: dark */ }
+    </script>
     <!-- Favicon: the HookProbe hexagon mark -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   </head>

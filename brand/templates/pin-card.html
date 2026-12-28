@@ -1,0 +1,26 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+<!-- The card that holds the metal pin: 55 by 85 mm after cutting, with 3 mm of bleed on every side. Page 1 is the front. -->
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HookProbe pin card, 55 by 85 mm</title>
+<link rel="stylesheet" href="../dist/tokens.css"><link rel="stylesheet" href="../dist/type.css"><link rel="stylesheet" href="../dist/components.css"><link rel="stylesheet" href="layout.css">
+<style>
+@page { size: 61mm 91mm; margin: 0; }
+.card { width: 61mm; height: 91mm; padding: 9mm; display: flex; flex-direction: column; justify-content: space-between; break-after: page; }
+.front { background: var(--hp-color-surface-brand); color: var(--hp-color-text-on-brand); print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+.back { background: var(--hp-color-surface-raised); break-after: auto; }
+.pin { width: 20mm; height: 20mm; margin: 9mm auto 0; display: grid; place-items: center; border: 1px dashed currentColor; border-radius: var(--hp-radius-lg); }
+@media print { .pin { visibility: hidden; } }
+</style>
+</head>
+<body>
+<main class="row">
+<section class="card front"><div class="pin hp-type-product-caption">Pin</div><p class="hp-type-expressive-h4">One node's detection. Everyone's protection.</p></section>
+<section class="card back"><img src="../logo/hookprobe-logo-ink.svg" alt="HookProbe" style="width:32mm">
+<div class="stack-8 hp-type-product-caption"><p class="strong"><b>The AI-native security operating system.</b></p><p>One device observes the network, shows the evidence behind its alerts, and blocks only when policy says so.</p><p>Pre-release.</p></div>
+<p class="strong hp-type-product-body-sm"><b>hookprobe.com</b></p></section>
+</main>
+</body>
+</html>

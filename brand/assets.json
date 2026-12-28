@@ -18,7 +18,7 @@
       "use": "Light backgrounds and print",
       "minWidth": "120px",
       "source": "assets/hookprobe-logo.svg",
-      "sha256": "c40ee329a6453b5e989bcdbe747a2094d9b1824df2639ad2e8b9dfee49cebaea"
+      "sha256": "5799fc6c7b394d3dc07fb5a04e1a08dac935dcb887957e26045133098b9a0f84"
     },
     {
       "id": "hookprobe-emblem-white",
@@ -36,7 +36,7 @@
       "use": "Light backgrounds, where the name is already present",
       "minWidth": "20px",
       "source": "assets/hookprobe-logo.svg",
-      "sha256": "97973b5608986b8f96fe0bca5604793eb29605e74111e6a292c587a4e015f3f0"
+      "sha256": "159b4924b510bd87386a1bd35613ef7ae5a3687544b00d5d77fc152a85dd3783"
     },
     {
       "id": "hookprobe-app-tile",
@@ -45,7 +45,7 @@
       "use": "App icon, avatar, and any size below the emblem minimum",
       "minWidth": "16px",
       "source": "assets/hookprobe-logo.svg",
-      "sha256": "18dadcbc53d5baf1f8a9b92758b85df84a9a7a7d870bcb485fa191a6d47835b3"
+      "sha256": "8dbd6039664e81ecc7f44bd0ae85404429a7fed5e77e402257edfca15ce0fd7b"
     }
   ]
 }

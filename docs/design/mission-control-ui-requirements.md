@@ -453,7 +453,7 @@ Signature formats a browser must produce (all 512 B, zero-padded, Ed25519 — `o
 - **Mobile app.** Is a PWA acceptable, or is a native iOS and Android app required? Native would need its own requirements (store builds, push, device pairing).
 - **Mobile scope.** Is mobile for monitoring, approvals and the network only, as assumed here, or full parity including rule authoring?
 - **Reference mockup.** The spec points to `~/hookprobe-v2-dashboard.png`, which is not in the repo. Can it be added so the screens match it?
-- **Light theme.** The spec is dark only. Is a light theme in scope?
+- **Light theme.** The spec is dark only. Is a light theme in scope? Built as a choice on 2026-12-28 (system, light or dark in the account menu); dark stays the default.
 - **Workspaces to design first.** Business, Knowledge and Customers are large and only for linked mode. Should the first round cover the calm home, Mission Control, Investigate, Network/Gateway and setup?
 - **New endpoints.** Confirm the proposed endpoints in DR-04 and the JS budget in NFR-03.
 - **Automate and Intelligence bodies.** MissionControl.md notes these §7 and §8 sections still need updating after HYDRA moved to Intelligence.
