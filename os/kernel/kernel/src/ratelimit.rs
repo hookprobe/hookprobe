@@ -338,6 +338,22 @@ pub fn is_local_ip(ip: u32) -> bool {
     ip != 0 && LOCAL_IPS.iter().any(|a| a.load(Ordering::Relaxed) == ip as u64)
 }
 
+/// This device's own LAN hardware addresses (0 the Wi-Fi AP, 1 the wired LAN port, 2 self-tests), as [`mac_hash`] keys.
+static LOCAL_MACS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+
+/// Register (or clear with `None`) the device's own hardware address `i`.
+#[allow(dead_code)] // the AP, detbench and the SEPDIAG self-test; unused in the partial builds the lint ratchet checks
+pub fn set_local_mac(i: usize, mac: Option<&[u8; 6]>) {
+    if let Some(a) = LOCAL_MACS.get(i) {
+        a.store(mac.map_or(0, |m| mac_hash(m)), Ordering::Relaxed);
+    }
+}
+
+pub fn is_local_mac(mac: &[u8]) -> bool {
+    let h = mac_hash(mac);
+    mac.len() == 6 && LOCAL_MACS.iter().any(|a| a.load(Ordering::Relaxed) == h)
+}
+
 /// One of the device's own IPv4 addresses (self-tests).
 pub fn first_local_ip() -> Option<u32> {
     LOCAL_IPS.iter().map(|a| a.load(Ordering::Relaxed) as u32).find(|&ip| ip != 0)

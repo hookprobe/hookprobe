@@ -2860,9 +2860,31 @@ fn sepdiag_boot_selftests() -> bool {
         let proxy = rules::arp_binding_conflict(&arp(2, mr, v, mh, h), t + 11).is_some();
         let owner_after = rules::arp_binding_conflict(&arp(2, mv, v, mh, h), t + 12).is_some();
         rules::arp_binding_reset();
-        let pass = self_answer && !proxy && !owner_after;
-        kprint!("   [SEPDIAG-A4] rule 127: self-solicited forged reply fired={} (want true) | proxy answer fired={} | owner after the proxy fired={} => {}\n",
-            self_answer, proxy, owner_after, if pass { "PASS" } else { "FAIL" });
+        // Neuro doc 119: a station claims the router's own address. No binding was ever learnt for it (first claim),
+        // the claim answers a real question (solicited), and it is announced as well: all three are reported, and the
+        // claim never becomes the binding. The same frame on the WAN side is left to the gateway check.
+        let r = [10u8, 99, 0, 1];
+        ratelimit::set_local_ip(3, u32::from_be_bytes(r));
+        let own_first = rules::arp_binding_conflict(&arp(2, ma, r, [0xff; 6], r), t + 20).is_some();
+        let _ = rules::arp_binding_conflict(&arp(1, mh, h, [0; 6], r), t + 21); // a host asks for the router ...
+        let own_solicited = rules::arp_binding_conflict(&arp(2, ma, r, mh, h), t + 21).is_some(); // ... the attacker answers
+        let own_announce = rules::arp_binding_conflict(&arp(1, ma, r, [0; 6], r), t + 22).is_some();
+        let own_again = rules::arp_binding_conflict(&arp(2, ma, r, [0xff; 6], r), t + 23).is_some(); // still not bound
+        let other_ok = rules::arp_binding_conflict(&arp(2, mv, v, [0xff; 6], v), t + 24).is_none(); // another address learns as before
+        let wan_left = packet::with_ingress(packet::ING_WAN, || rules::arp_binding_conflict(&arp(2, ma, r, [0xff; 6], r), t + 24)).is_none();
+        // the device's own broadcast comes back (its true hardware address): quiet; another sender is still reported
+        let me = [2u8, 0, 0, 0, 0x99, 1];
+        ratelimit::set_local_mac(2, Some(&me));
+        let own_echo = rules::arp_binding_conflict(&arp(1, me, r, [0; 6], r), t + 24).is_none()
+            && rules::arp_binding_conflict(&arp(1, ma, r, [0; 6], r), t + 24).is_some();
+        ratelimit::set_local_mac(2, None);
+        ratelimit::set_local_ip(3, 0);
+        let own_cleared = rules::arp_binding_conflict(&arp(2, ma, r, [0xff; 6], r), t + 25).is_none(); // no longer the device's: a first binding
+        rules::arp_binding_reset();
+        let own = own_first && own_solicited && own_announce && own_again && other_ok && wan_left && own_echo && own_cleared;
+        let pass = self_answer && !proxy && !owner_after && own;
+        kprint!("   [SEPDIAG-A4] rule 127: self-solicited forged reply fired={} (want true) | proxy answer fired={} | owner after the proxy fired={} | the router's own address claimed by a station: first claim fired={} solicited answer fired={} announcement fired={} a second claim fired={} another address still learns silently={} the same frame on the WAN side is left to the gateway check={} its own echo stays quiet={} once it is no longer the device's it binds silently={} => {}\n",
+            self_answer, proxy, owner_after, own_first, own_solicited, own_announce, own_again, other_ok, wan_left, own_echo, own_cleared, if pass { "PASS" } else { "FAIL" });
         all &= pass;
     }
     // F4/F7/L1 structural + exemption: not host-frame-drivable (NICs pad runts to 60 B and enforce MTU 1522; L1 never
@@ -4193,7 +4215,7 @@ fn cm5_p10_probe() {
                         let offer_ip = [10u8, 99, 0, 10];
                         // ADR 0059 D7: the real management paths cfgd probes before staging a bundle
                         cfgd::set_path(hal::policy::If::Lan, our_ip, 24); // the AP (Mission Control is not served on eth1)
-                        ratelimit::set_local_ip(0, u32::from_be_bytes(our_ip)); // ADR 0049 D3: our own addresses
+                        ratelimit::set_local_ip(0, u32::from_be_bytes(our_ip)); ratelimit::set_local_mac(0, Some(&ap.bssid)); ratelimit::set_local_mac(1, Some(&uplink::ETH1_MAC)); // ADR 0049 D3: our own addresses
                         let mut rx = [0u8; 2048];
                         let mut wbuf = [0u8; 2048];
                         let mut nbuf = [0u8; 2048];
@@ -8905,7 +8927,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = rules::rm13_selftest();
         let _ = dhcpwatch::selftest(); // audit E1 (Neuro doc 103): DHCP starvation / rogue server events
         let _ = ndwatch::selftest(); // audit E3 (Neuro doc 104): redirects / IPv6 neighbour spoofing events
-        let _ = dnswatch::selftest(); #[cfg(feature = "ctlwatch")] let _ = ctlwatch::selftest(); // audit E7 (Neuro doc 105): DNS tunnelling volume events
+        let _ = dnswatch::selftest(); let _ = dnswatch::private_selftest(); #[cfg(feature = "ctlwatch")] let _ = ctlwatch::selftest(); // audit E7 (Neuro doc 105): DNS tunnelling volume events
         let _ = rules::rm4_selftest();
         let _ = arilog::selftest();
         let _ = securechannel::rekey_selftest(); // W4: in-session Noise rekey on the record layer
@@ -11237,10 +11259,22 @@ fn p8_l7behav() -> bool {
     let eext = ip(203, 0, 113, 200);
     let exfil_fired = rules::exfil_verdict(esrc, eext, behavioral::EXFIL_BYTES_THRESH + 1);
     let e_internal = rules::exfil_verdict(ip(10, 30, 0, 6), ip(10, 30, 0, 9), behavioral::EXFIL_BYTES_THRESH + 1);
-    let c_exfil = is_observe_pass(exfil_fired) && e_internal.is_none();
+    // IPv6 (2026-12-27): a device's upload to a global IPv6 address counts under its lease, an IPv6-only device under
+    // its own key; IPv4 and IPv6 halves of one device add up; a unique-local destination and an unknown device do not count.
+    let g6 = [0x20u8, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9];
+    let mut ula = g6;
+    ula[0] = 0xfd;
+    let half = behavioral::EXFIL_BYTES_THRESH / 2 + 1;
+    let e6 = is_observe_pass(rules::exfil_verdict6(ip(10, 30, 0, 21), &g6, behavioral::EXFIL_BYTES_THRESH + 1));
+    let e6_only = is_observe_pass(rules::exfil_verdict6(srckey::v6_only(&[2, 0, 0, 0, 0x30, 1]), &g6, behavioral::EXFIL_BYTES_THRESH + 1));
+    let e6_sum = rules::exfil_verdict(ip(10, 30, 0, 22), eext, half).is_none() && is_observe_pass(rules::exfil_verdict6(ip(10, 30, 0, 22), &g6, half));
+    let e6_quiet = rules::exfil_verdict6(ip(10, 30, 0, 23), &ula, behavioral::EXFIL_BYTES_THRESH + 1).is_none()
+        && rules::exfil_verdict6(0, &g6, behavioral::EXFIL_BYTES_THRESH + 1).is_none()
+        && rules::exfil_verdict6(ip(10, 30, 0, 24), &g6, 1500).is_none();
+    let c_exfil = is_observe_pass(exfil_fired) && e_internal.is_none() && e6 && e6_only && e6_sum && e6_quiet;
     ok &= c_exfil;
-    kprint!("   EXFIL bulk internal->external ({}B) -> {:?} wire PASS; internal->internal fired={} (must be None) [{}]\n",
-        behavioral::EXFIL_BYTES_THRESH + 1, exfil_fired, e_internal.is_some(), if c_exfil { "ok" } else { "BUG" });
+    kprint!("   EXFIL bulk internal->external ({}B) -> {:?} wire PASS; internal->internal fired={} (must be None) | IPv6: to a global address under the lease={} an IPv6-only device={} IPv4 and IPv6 halves add up={} unique-local destination, unknown device and one small packet stay quiet={} [{}]\n",
+        behavioral::EXFIL_BYTES_THRESH + 1, exfil_fired, e_internal.is_some(), e6, e6_only, e6_sum, e6_quiet, if c_exfil { "ok" } else { "BUG" });
     // G4 refire cooldown: a (rule, source) alerts once per window; other sources/rules are independent.
     rules::refire_reset();
     let src9 = ip(10, 30, 0, 9);

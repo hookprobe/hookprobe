@@ -1557,6 +1557,13 @@ pub fn client6<N: ApNic>(
                     } else {
                         0
                     };
+                    // Rule 118 (bulk upload) counts IPv6 as it counts IPv4: the datagram's length, under the device.
+                    // Not a datagram that is answered with an error (Packet Too Big, ...): it is not forwarded.
+                    if frame.len() >= 54 && !err {
+                        let mut d6 = [0u8; 16];
+                        d6.copy_from_slice(&frame[38..54]);
+                        let _ = crate::rules::exfil_verdict6(attr, &d6, 40 + u16::from_be_bytes([frame[18], frame[19]]) as u64);
+                    }
                     if crate::rules::with_v6_attr(attr, frame.len() >= 54, || crate::packet::verdict_lan(frame)).1 == crate::packet::DROP {
                         Client6::IdsDrop
                     } else if err {

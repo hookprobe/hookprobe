@@ -231,7 +231,10 @@ pub fn beacon_observe(src: u32, dst: u32, dst_port: u16) -> bool {
 
 /// Admin / remote-access ports lateral movement rides — SMB, RDP, VNC, WinRM(http/https),
 /// SSH. Parity with `napse_loader::lateral::LATERAL_PORTS`.
-pub const LATERAL_PORTS: &[u16] = &[22, 445, 3389, 5900, 5985, 5986];
+/// Neuro doc 119 (operator go 2026-12-27): Telnet (23, 2323) and the Android debug port (5555), the ports the Mirai
+/// family and Kimwolf spread on inside a home. Counted on 27 smart-home devices over 1,047 device-days: never more
+/// than one inside peer in five minutes.
+pub const LATERAL_PORTS: &[u16] = &[22, 23, 445, 2323, 3389, 5555, 5900, 5985, 5986];
 /// Distinct internal peers (on any tracked port) within the window that trigger the
 /// finding. Parity with `DEFAULT_LATERAL_THRESHOLD` (a normal client touches ONE file
 /// server / jump host → distinct==1, can never cross this).
@@ -342,6 +345,30 @@ pub fn exfil_observe(src: u32, dst: u32, bytes: u64) -> bool {
     if !is_internal(src) || is_internal(dst) {
         return false;
     }
+    exfil_count(src, dst, bytes)
+}
+
+/// The same meter for a device's IPv6 upload (operator go 2026-12-27; before, IPv6 was not counted at all, so a
+/// device that uploads over IPv6 never raised rule 118). `src` is the device's behavioural identity: its IPv4 lease,
+/// or its IPv6-only key in 248.0.0.0/5. `dst_key` is the outside address folded into 240.0.0.0/5
+/// (`srckey::v6_peer`), which no IPv4 destination uses. IPv4 and IPv6 bytes of one device add up in one window.
+pub fn exfil_observe6(src: u32, dst_key: u32, bytes: u64) -> bool {
+    if src == 0 || !(is_internal(src) || src >> 27 == 0x1f) || dst_key >> 27 != 0x1e {
+        return false;
+    }
+    exfil_count(src, dst_key, bytes)
+}
+
+/// Forget rule 118's byte counts (the replay's reset between its passes: the second pass added to the first, so
+/// 30 MB raised the rule on the router path; Neuro's gap cases, 2026-12-27).
+#[cfg_attr(not(feature = "detbench"), allow(dead_code))]
+pub fn exfil_reset() {
+    for a in EX_SRC.iter().chain(EX_BYTES.iter()).chain(EXS_KEY.iter()).chain(EXS_BYTES.iter()) {
+        a.store(0, Ordering::Relaxed);
+    }
+}
+
+fn exfil_count(src: u32, dst: u32, bytes: u64) -> bool {
     let s = crate::ratelimit::slot(src as u64, EXFIL_SRCS);
     let now = cntpct();
     let win = cntfrq().max(1).saturating_mul(EXFIL_WINDOW_SECS);

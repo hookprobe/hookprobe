@@ -93,6 +93,7 @@ fn pass(dev: &VirtioBlk, h: &[u8; 512], mut ap: Option<&mut ApReplay>) {
     let mut t0 = 0u64;
     crate::rules::refire_reset();
     crate::behavioral::brute_reset();
+    crate::behavioral::exfil_reset();
     crate::behavioral::beacon_reset_for_test();
     crate::rules::arp_binding_reset();
     crate::rules::ra_router_reset();
@@ -320,6 +321,10 @@ impl ApReplay {
         crate::shield::load_text(b"", b"");
         crate::devpolicy::load_text(b"");
         let wan = WanView { ip: [100, 64, 7, 9], mac: [0x02, 0x77, 0, 0, 0, 0x09], gw_mac: [0x02, 0x77, 0, 0, 0, 0x01], dns: [1, 1, 1, 1] };
+        // as the AP does at start-up: its own address and hardware addresses (rule 127, Neuro doc 119)
+        crate::ratelimit::set_local_ip(0, u32::from_be_bytes([10, 99, 0, 1]));
+        crate::ratelimit::set_local_mac(0, Some(&AP_MAC));
+        crate::ratelimit::set_local_mac(1, Some(&ETH1_MAC));
         ApReplay {
             dh: ApDhcp::new(),
             cfg: FwdCfg { our_ip: [10, 99, 0, 1], me: AP_MAC, inside_net: [10, 99, 0] },
@@ -414,6 +419,7 @@ impl ApReplay {
             return (P_DIRECT, crate::packet::verdict_wan(f).1 == crate::packet::DROP);
         }
         match [f[12], f[13]] {
+            [0x08, 0x06] if f[6..12] == AP_MAC => (P_OWN, false), // the AP's own ARP: sent by it, not inspected
             // ARP: a station's goes to the AP's L2 gate (PS-13: rules 101/102/110/127 judge it before the responder);
             // the WAN's is consumed by the uplink (gateway MAC learning, audit A2) and never reaches the IDS
             [0x08, 0x06] => {
