@@ -50,7 +50,7 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 
 ## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
 
-`tools/fuzz/heqk-rf`, five targets (a sixth to a twenty-second are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
+`tools/fuzz/heqk-rf`, five targets (a sixth to a twenty-sixth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
 inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`, and
 `radio_environment` (the count of what the Bluetooth and Wi-Fi scans see, added later the same day). Each
 target is one call into `os/rf/rf-fuzz`, which states the properties and whose README holds the detail, the two
@@ -408,3 +408,74 @@ seed 5: 478768 runs in 61 s, cov 173 to 178
 ```
 
 It has not run in CI.
+
+A twenty-third target, `node_exchange`, followed: the life of two nodes that tell each other what they measured
+(`os/rf/node-exchange`), over a link that loses, repeats and reorders, beside a peer that lies. It was written with the
+crate and found one defect in it before either was committed: records a node had taken and forgotten could be counted as
+missing. Of 75 faults put into the crate one at a time, all were stopped by a stated property, one of them only after a
+seed was added (`os/rf/rf-fuzz/README.md`). Run by hand, five runs of 60 s side by side from its twenty-eight seeds (lives
+made up here), each under a memory limit of 2048 MB, **without the address sanitizer**; no crash:
+
+```
+seed 1: 953947 runs in 61 s, cov 455 to 1172
+seed 2: 904708 runs in 61 s, cov 455 to 1164
+seed 3: 930270 runs in 61 s, cov 455 to 1156
+seed 4: 922185 runs in 61 s, cov 455 to 1168
+seed 5: 942396 runs in 61 s, cov 455 to 1163
+```
+
+It has not run in CI.
+
+A twenty-fourth target, `heard_by_both`, followed: what two nodes are said to have measured on the same frequencies at the
+same time (`os/rf/node-exchange`, module `together`), on made-up air of which every 10 ms is known. It found nothing. Of 61
+faults put into the module one at a time, the first run stopped 53; the check was widened, a condition that could never
+matter was taken out of the module, and all 60 of the list as it then stood were stopped, each by a stated property
+(`os/rf/rf-fuzz/README.md`). Run by hand, five runs of 60 s side by side from its twenty-eight seeds (made up here), each
+under a memory limit of 2048 MB, **without the address sanitizer**; no crash:
+
+```
+seed 1: 270272 runs in 61 s, cov 261 to 336
+seed 2: 245731 runs in 61 s, cov 261 to 336
+seed 3: 238506 runs in 61 s, cov 261 to 336
+seed 4: 256600 runs in 61 s, cov 261 to 336
+seed 5: 273856 runs in 61 s, cov 261 to 336
+```
+
+It has not run in CI.
+
+A twenty-fifth target, `peer_clock`, followed: how one node measures another's steady clock over their channel and places
+the other's records on its own (`os/rf/node-exchange`, module `clocks`), on two made-up oscillators and a link that delays,
+loses and repeats. It found nothing. Of 67 faults put into the module one at a time, the first run stopped 64, thirteen only
+by pinned values; the check was given a second account of every answer and place, and all 67 were stopped, each by a stated
+property (`os/rf/rf-fuzz/README.md`). Run by hand, five runs of 60 s side by side from its twenty-three seeds (made up here),
+each under a memory limit of 2048 MB, **without the address sanitizer**; no crash:
+
+```
+seed 1: 1956472 runs in 61 s, cov 133 to 146
+seed 2: 2136629 runs in 61 s, cov 133 to 146
+seed 3: 1780175 runs in 61 s, cov 133 to 146
+seed 4: 1934840 runs in 61 s, cov 133 to 146
+seed 5: 1934178 runs in 61 s, cov 133 to 146
+```
+
+It has not run in CI. The record and the comparison changed with it, so `node_exchange` and `heard_by_both` were run again the
+same way: 2,664,706 and 755,373 runs, no crash.
+
+A twenty-sixth target, `two_nodes`, followed: two whole nodes, from what their receivers measure to what they find that both
+heard (`os/rf/node-exchange`, module `node`), on made-up air, with oscillators that drift, over a link that loses, repeats and
+reorders, with either node starting again, beside a peer that lies. It found nothing. Of 49 faults put into the module one at
+a time, the first run stopped 41, nine only by pinned values; the check was given a second account of every span, proposal
+and time of the next thing to do, and all 49 were stopped, each by a stated property (`os/rf/rf-fuzz/README.md`). Run by hand,
+five runs of 60 s side by side from its twenty-seven seeds (made up here), each under a memory limit of 2048 MB, **without the
+address sanitizer**; no crash:
+
+```
+seed 1: 201387 runs in 61 s, cov 662 to 938
+seed 2: 202500 runs in 61 s, cov 662 to 927
+seed 3: 205545 runs in 61 s, cov 662 to 935
+seed 4: 201410 runs in 61 s, cov 662 to 932
+seed 5: 205105 runs in 61 s, cov 662 to 931
+```
+
+It has not run in CI. A record may state since then that its sender has no common time, so `node_exchange` and `heard_by_both`
+were run again the same way: 2,513,655 and 725,099 runs, no crash.

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+# HookProbe's own ad and tracker names: build_list.py build ... trackers:tools/shield-lists/own_names.txt
+# Found by own_list.py in our own visits (doc 134), then judged one by one by what they were seen to do. Nothing here is taken from another list.
+# A name comes in only when it serves the page nothing, nobody opens it as a website, and websites still open without it.
+# Piano (Cxense) audience data: a 43-byte picture and beacons, one cookie value on two unrelated websites
+comcluster.cxense.com
+# Marfeel reader statistics: one cookie value on four unrelated websites
+events.newsroom.bi
+icu.newsroom.bi
+# Google Analytics, the collecting address only; analytics.google.com is a website people open
+region1.analytics.google.com
+# Axel Springer reading-time beacon
+rusty-heartbeat.services.ps.axelspringer.de
+# Valnet advertising telemetry
+telemetry.adsninja.ca
+# InMobi: counts visits beside its cookie question; the question itself comes from another name
+visit-server.inmobi-choice.io
+# DoubleVerify advertising measurement, seven websites
+vtrk.dv.tech
+# visitor tracker on two Romanian news websites
+tracker.adh.reperio.news
+# Wirtualna Polska advertising auction
+ssp.wp.pl

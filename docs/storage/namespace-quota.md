@@ -237,7 +237,9 @@ shortens that wait to one minute after the node's last such walk (`RECOUNT_FLOOR
 request of 2026-12-27, so a push in the first minute after `drop-snapshot` can still be refused) (`what_a_snapshot_holds_of_a_removed_file_counts_until_the_snapshot_is_gone`). The removal
 takes the volume's snapshot right, so a device at its limit alone gains no walk by it; a device with that
 right can have the node walk once a minute at most by taking and removing snapshots. `Core::recount_wait` gives the
-service the time the wait ends.
+service the time the wait ends. (Corrected 2026-12-28: the floor held for one removal only. Each further
+removal took the difference off the wait again, so two in a row allowed a walk at once. It holds for any number
+now, `removing_many_snapshots_does_not_pass_the_floor`.)
 
 Still open: the kernel's service gives the memory (HomePods); the same command in Mission Control (waits for
 the operator); the cap on speed below.

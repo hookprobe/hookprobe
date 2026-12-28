@@ -1,0 +1,83 @@
+From aeadb3152cdad41532c741c5a52bcd6b97fae858 Mon Sep 17 00:00:00 2001
+From: homepods <3350272+homepods@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 09:05:54 +0000
+Subject: [PATCH] factory(mc-ui-test): issue #3110
+
+Proposed by tools/factory (ADR 0084). Notes are in the pull request.
+---
+ .../tests/unit/capabilities.test.ts           | 63 +++++++++++++++++++
+ 1 file changed, 63 insertions(+)
+ create mode 100644 os/mission-control/tests/unit/capabilities.test.ts
+
+diff --git a/os/mission-control/tests/unit/capabilities.test.ts b/os/mission-control/tests/unit/capabilities.test.ts
+new file mode 100644
+index 000000000..6864d15fc
+--- /dev/null
++++ b/os/mission-control/tests/unit/capabilities.test.ts
+@@ -0,0 +1,63 @@
++// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
++// Unit tests for src/store/capabilities.ts: granted, denied with a reason, or unknown.
++// The module keeps its state between calls, so these tests run in order.
++// Run: npm run test:unit
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { cap, capAll, capsSource, setDeviceCapabilities, setBuildGrants, buildGrantsOf } from '../../src/store/capabilities.ts';
++
++const NOTE = ' (Based on sample capabilities; this device has not reported its own yet.)';
++const OVS = 'Needs Open vSwitch, which this hardware does not provide.';
++const GRANTED = { state: 'granted', reason: '' };
++const UNKNOWN = { state: 'unknown', reason: '' };
++
++test('before the device answers, a denial says it rests on sample capabilities', () => {
++  assert.equal(capsSource(), 'sample');
++  assert.deepEqual(cap('ids'), GRANTED);
++  assert.deepEqual(cap('openvswitch'), { state: 'denied', reason: OVS + NOTE });
++});
++
++test('after the device answers, the source is the device and the sample note is gone', () => {
++  setDeviceCapabilities(['ids']);
++  assert.equal(capsSource(), 'device');
++  assert.deepEqual(cap('openvswitch'), { state: 'denied', reason: OVS });
++});
++
++test('the reason from the device is used instead of the default one', () => {
++  setDeviceCapabilities(['ids'], { openvswitch: 'Example reason from the device.', example_cap: 'Not fitted.' });
++  assert.deepEqual(cap('openvswitch'), { state: 'denied', reason: 'Example reason from the device.' });
++  assert.deepEqual(cap('example_cap'), { state: 'denied', reason: 'Not fitted.' });
++});
++
++test('an id neither granted nor denied, with no default reason, is unknown', () => {
++  assert.deepEqual(cap('example_cap'), { state: 'denied', reason: 'Not fitted.' });
++  assert.deepEqual(cap('made_up_cap'), UNKNOWN);
++});
++
++test('an empty granted list from the device replaces the earlier grants', () => {
++  setDeviceCapabilities([]);
++  assert.equal(capsSource(), 'device');
++  assert.deepEqual(cap('ids'), { state: 'denied', reason: 'The network sensor is not granted on this device.' });
++  assert.deepEqual(cap('dns'), UNKNOWN); // in the sample grants, and has no default reason
++});
++
++test('a build grant survives a later device answer', () => {
++  assert.deepEqual(cap('graph_labels'), UNKNOWN);
++  setBuildGrants(['graph_labels']);
++  assert.deepEqual(cap('graph_labels'), GRANTED);
++  setDeviceCapabilities(['wan']);
++  assert.deepEqual(cap('graph_labels'), GRANTED);
++});
++
++test('build grants are only the keys whose value is exactly true', () => {
++  const doc = { graph_labels: true, word: 'true', one: 1, off: false, list: ['x'], nested: {}, graph_explain: true };
++  assert.deepEqual(buildGrantsOf(doc), ['graph_labels', 'graph_explain']);
++  assert.deepEqual(buildGrantsOf(null), []);
++});
++
++test('capAll gives the first answer that is not granted', () => {
++  setDeviceCapabilities(['ids', 'wan']);
++  assert.deepEqual(capAll(['ids', 'wan', 'graph_labels']), GRANTED);
++  assert.deepEqual(capAll(['ids', 'multi_wan', 'made_up_cap']), { state: 'denied', reason: 'Needs a second WAN port.' });
++  assert.deepEqual(capAll(['ids', 'made_up_cap', 'multi_wan']), UNKNOWN);
++});
+-- 
+2.56.1
+

@@ -148,6 +148,8 @@ Two earlier rounds do not count: one ran on a filtered line, in the other the br
 
 **The free list as it stands:** AdAway, tiuxo, StevenBlack's own, hostsVN and AdGuard's original trackers, 8,306 names, sha256 `9d7a78d578c48a1e9576957dab9a1fd9270e2508c32ff6b3c976721eaf055353`. It blocks **14.6% of television, 35.9% of office (2,600 different names) and 0.7% of smart-home lookups.** The office figure is one count agreed with intel-data beforehand; intel-data recounted all three with its own reader, equal. Afterwards the names of section 3 went through the list once more by mistake, only to compare two sums; no figure came of it. The site test ran with the older, larger list; the new one blocks nothing that one did not, and 95 instead of 96 of the 515 names the sites asked for.
 
+**Since 2026-12-28 a sixth source:** ten tracker names of our own (doc 134, section 9), by the operator's decision. The recipe is in `tools/shield-lists/README.md`.
+
 **The credits travel inside the list.** `build_list.py build --credits FILE` writes the makers' credits and licence texts into `BLOCK.TXT` as comments, so they are signed with it and go wherever it goes. With them the same 8,306 names have sha256 `38561198ea004e594a291b95de42ec138c62b26765cbc74333a7991dcc6d6035`.
 
 **Tried in a virtual machine (2026-12-28).** heqk booted in QEMU on the Mac with this list and the exceptions on its disk, signed with a throwaway key. A temporary test, not in the tree, put DNS questions from one client through Shield's own packet code, for A, AAAA and HTTPS:
@@ -161,6 +163,19 @@ Two earlier rounds do not count: one ran on a filtered line, in the other the br
 | on again | 8,305 blocked, the 2 exceptions open | all open |
 
 A copy with one character changed after signing was refused; no name was loaded from it. Not covered: a real network with real answers, the pages of Mission Control, and aliases.
+
+**The second bench list, and answers that lead over an alias (2026-12-28).** The bench list with the ten own names (8,317 names, sha256 `af9a655c089ed0414829b1937704350cd00600e0ce90416517fcc7bae1980397`) went through the same QEMU test, with the same result as the table above. Eight made-up answers were added, each put through Shield's reply check on main `66bcb010b`, before HomePods' alias fix:
+
+| answer | on | paused | profile off | on again | wanted |
+|---|---|---|---|---|---|
+| address only | address | address | address | address | as it is |
+| alias to a listed ad name, to a name below one, or over two aliases | refused | address | **refused** | refused | open when off |
+| alias to the made-up malware name | refused | **address** | refused | refused | refused always |
+| alias to a name on the allow list | address | address | address | address | as it is |
+| allow-list name in front, alias to an ad name | address | address | address | address | as it is |
+| allow-list name in front, alias to the malware name | **address** | **address** | **address** | **address** | refused always |
+
+The three bold rows are the faults HomePods are repairing: a profile set to off does not open ad names behind an alias, a pause lets malware behind an alias through, and so does an allow-list name in front. A refused alias answer is a plain "no such name" without the Extended DNS Error 15, so `check_box.py` cannot tell it from a real one. The same eight answers are the test for the fix. `tools/shield-lists/alias_test.py` holds them for a real device: `serve` is a made-up upstream that knows only these names, `check ADDRESS on|paused|off` asks the device from a client and compares. Its self-test passes a model of the repaired device and fails a model of today's; it has not run against a device.
 
 **Ready for a bench box:** `tools/shield-lists/check_box.py ADDRESS on|paused|off` asks a device's DNS whether an ad name, an exception, an ordinary site and a made-up malware name get the answer its state promises. It tells Shield's own refusal (Extended DNS Error 15) from any other "no such name". It has not run against a device yet.
 

@@ -1,0 +1,5 @@
+**Behaviour that had no test.** `os/mission-control/src/store/capabilities.ts`, which decides whether a capability is granted, denied with a reason, or unknown. No unit test imported it.
+
+**What the new test asserts** (`os/mission-control/tests/unit/capabilities.test.ts`): the sample source and sample note before the device answers; the device source without the note afterwards; the device's reason overriding the default; `unknown` with an empty reason; an empty granted list replacing earlier grants; build grants surviving a later device answer; `buildGrantsOf` keeping only values that are exactly `true`; and `capAll` returning the first answer that is not granted. The module keeps state, so the tests depend on their order.
+
+**How the expected values were derived.** From reading `src/store/capabilities.ts`. I also read `tests/unit/ownerLabel.test.ts` for style, and `tools/ci/gates.sh` and `tools/factory/eval/mc_ui_test.py` for how the test is run and judged. I could not run the test; the gates will. It loads `solid-js` under Node, so it needs the installed dependencies (`ui_typecheck` in `gates.sh` runs `npm ci` when `node_modules` is missing).

@@ -168,3 +168,31 @@ path = "fuzz_targets/band_lookup.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "node_exchange"
+path = "fuzz_targets/node_exchange.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "heard_by_both"
+path = "fuzz_targets/heard_by_both.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "peer_clock"
+path = "fuzz_targets/peer_clock.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "two_nodes"
+path = "fuzz_targets/two_nodes.rs"
+test = false
+doc = false
+bench = false

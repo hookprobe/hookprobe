@@ -80,3 +80,29 @@ The first visit of the setting half was cut short: the browser stopped answering
 New sum of `follow.mjs`: `07a7fedae3ecca2e100c533538f046fa3803f5599a17698adb12bca95538b964`.
 
 After the visit that counted, both visit tools got a guard found missing in review: they refuse a profile folder that holds files they did not make. What they record is unchanged. Sum of `follow.mjs` since then: `533f2b1a56e59c96fd4c47b76db9718b834bd299b96d894e261a9513f742ac5d`.
+
+## 9. The 18 candidates, judged one by one (2026-12-28)
+
+With K = 2 the rule proposed 18 names the free list lacks. Each was judged by what it was seen to do in the visit, by who runs it, and by whether people need it. The rule for taking one: it serves the page nothing, nobody opens it as a website, and websites still open without it.
+
+**Ten taken**, in `tools/shield-lists/own_names.txt` with the reason beside each: Piano's audience collector, two Marfeel statistics names, the collecting address of Google Analytics, a reading-time beacon of Axel Springer, Valnet's advertising telemetry, InMobi's visit counter, DoubleVerify's advertising measurement, a visitor tracker on two Romanian news websites, and the advertising auction of Wirtualna Polska. Eight stand in the reference. Two do not: the Romanian tracker and the Polish auction, which the large lists have missed.
+
+**Eight left out:**
+
+| name | why it stays open |
+|---|---|
+| `www.google.ro` | the search page people open |
+| `www.recaptcha.net` | the "I am not a robot" check of sign-in pages |
+| `analytics.google.com` | the website where owners read their statistics |
+| `jnn-pa.googleapis.com` | part of the YouTube player; users report long videos stopping without it |
+| `publisher-assets.spot.im`, `realtime.openweb.com` | the readers' comments under articles |
+| `csp-reporting.cloudflare.com` | security reports for the website's owner, not about the visitor |
+| a service name of Future plc | what it does could not be found out |
+
+**Do websites still open?** The 29 websites of the setting half that call one of the ten were opened twice with the free list and twice with the free list and the ten, the mark written down first: harmed is a website with at least 200 letters in both visits without the ten and less than half of that in both with them. None was harmed; 21 showed the same amount of text both ways. Eight could not be judged because a visit without the ten already came back empty, three of them in all four visits. Three of the ten never fired in these visits, because the free list already stops the script that would call them.
+
+**In heqk.** The free list with the ten (8,316 names, and the made-up malware name for the test) was signed with a throwaway key and loaded by heqk in QEMU, as in doc 132 section 7: on 8,315 blocked and the 2 exceptions open, paused and off only the malware name blocked, back on as before, the 38 ordinary names open throughout.
+
+**What it brings.** On the websites that found them, the share of requests to known ad and tracker names that is stopped rises from 68.4% to 70.7%. That figure is flattering, since the same visits chose the names; the test half is still unopened and could measure it honestly. The gain is small. The worth of the method is the two names no large list has, both from our own region.
+
+**Decided by the operator (2026-12-28): the ten go into the list for devices.** `own_names.txt` is the sixth source of the free list (`tools/shield-lists/README.md`). Built with our own credit line: 8,316 names, sha256 `3d8c343aa352a3f371164651653a76eab8244cb21a6e6ccd5adc61ec58f6c161`; Shield's own reader takes every line and decides the ten as blocked trackers, `www.google.ro` and `www.recaptcha.net` as allowed. The shares of doc 132 on television, office and smart-home lookups were not counted again. The CM5 test uses a bench list with the ten (doc 132, section 7: sha256 `af9a655c…`), changed on the operator's word before the test began.
