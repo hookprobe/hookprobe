@@ -50,7 +50,7 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 
 ## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
 
-`tools/fuzz/heqk-rf`, five targets (a sixth to a twenty-sixth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
+`tools/fuzz/heqk-rf`, five targets (a sixth to a twenty-ninth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
 inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`, and
 `radio_environment` (the count of what the Bluetooth and Wi-Fi scans see, added later the same day). Each
 target is one call into `os/rf/rf-fuzz`, which states the properties and whose README holds the detail, the two
@@ -479,3 +479,118 @@ seed 5: 205105 runs in 61 s, cov 662 to 931
 
 It has not run in CI. A record may state since then that its sender has no common time, so `node_exchange` and `heard_by_both`
 were run again the same way: 2,513,655 and 725,099 runs, no crash.
+
+A twenty-seventh target, `node_restarts`, followed: a node with what it keeps across a restart (`os/rf/node-exchange`, module
+`kept`: its epoch and where it stands with each peer, as bytes for two copies of a store), whose power goes at any moment and
+in any write, beside a node that stays. Writing it showed a defect in the code as merged: what the next record has still to
+say (how many are missing, and that the peer started again) was not part of the position kept, and a restart lost it. Its
+first runs failed three times on the store, and a node that knows nothing now erases both copies before its first write. Of
+31 faults put into the module and 5 into the lines for what is owed, the first run stopped 27 of 32 and 3 of 7; three seeds
+had not done what they were named for, and the check's own count after a restart of the other node was wrong. With that put
+right 30 of 31 and 5 of 5 were stopped by a stated property, and the one left by a test in the crate
+(`os/rf/rf-fuzz/README.md`). Run by hand, five runs of 60 s side by side from its thirty seeds (made up here), each under a
+memory limit of 2048 MB, **without the address sanitizer**; no crash:
+
+```
+seed 1: 831681 runs in 61 s, cov 678 to 1031
+seed 2: 814526 runs in 61 s, cov 678 to 1028
+seed 3: 811222 runs in 61 s, cov 678 to 1030
+seed 4: 803214 runs in 61 s, cov 678 to 1029
+seed 5: 776329 runs in 61 s, cov 678 to 1024
+```
+
+It has not run in CI, and nothing has been written to a store. `node_exchange` was run again the same way: 3,911,129
+runs, no crash.
+
+The check then came to stand on the crate's module `life`, which puts a node and what it keeps together so that the order
+between them is not the caller's, and the two nodes enrol each other anew while one runs. Of 22 faults put into `life` and 4
+more into `kept`, the first run stopped 20 and all 4, one only by pinned values; three properties were stated that had not
+been, and all were stopped by a stated property (`os/rf/rf-fuzz/README.md`). Run by hand again the same way from thirty-seven
+seeds; no crash:
+
+```
+seed 1: 702493 runs in 61 s, cov 769 to 1130
+seed 2: 699152 runs in 61 s, cov 769 to 1125
+seed 3: 683425 runs in 61 s, cov 769 to 1131
+seed 4: 677745 runs in 61 s, cov 769 to 1128
+seed 5: 690262 runs in 61 s, cov 769 to 1131
+```
+
+It has not run in CI.
+
+The records the node took then went into places of a store (the crate's module `held`), and a record is let go of only when
+both copies of the node's own store stand past it. Of 25 faults put into `held` and 7 more into `kept`, the first run stopped
+24 and all 7; three faults from the lists before were no longer stopped by a stated property. Three seeds were added and the
+check tells the start what is held in the reverse order again; after that every fault of all five lists was stopped by a
+stated property (`os/rf/rf-fuzz/README.md`). Run by hand again the same way from fifty-two seeds; no crash:
+
+```
+seed 1: 519924 runs in 61 s, cov 1076 to 1504
+seed 2: 505020 runs in 61 s, cov 1076 to 1510
+seed 3: 520415 runs in 61 s, cov 1076 to 1508
+seed 4: 524282 runs in 61 s, cov 1076 to 1509
+seed 5: 518615 runs in 61 s, cov 1076 to 1511
+```
+
+It has not run in CI, and nothing has been written to a store.
+
+The node, its store and its places then became one value (the crate's module `station`) that names the one thing to write
+next, and the check does what it names in place of choosing the order itself. Random lives found two faults in `station`
+before any was put in: a mark written after the records it was owed for had gone, and a life that let go of nothing before
+it had written a copy. Both are corrected. Of 35 faults put into `station` the first run stopped 26; after four changes to
+the check, one rule removed and two faults left to the crate's own tests, all 30 left were stopped by a stated property, and
+so were the lists from before but for one fault of `life` that the crate's own tests now stop (`os/rf/rf-fuzz/README.md`).
+The first five runs by hand then stopped twice on a third fault, which no fault list and no random life had shown: a mark's
+place erased before the places of the records it sets apart. The places are now erased in the order their entries were kept,
+and two faults for it are in the list of `held`. Run by hand again the same way from sixty-four seeds; no crash:
+
+```
+seed 1: 402609 runs in 61 s, cov 1447 to 2070
+seed 2: 399394 runs in 61 s, cov 1447 to 2059
+seed 3: 389354 runs in 61 s, cov 1447 to 2066
+seed 4: 378285 runs in 61 s, cov 1447 to 2079
+seed 5: 378070 runs in 61 s, cov 1447 to 2063
+```
+
+The same five again, which the fuzzer takes much the same way: 1,935,663 runs, no crash.
+It has not run in CI, and nothing has been written to a store.
+
+A twenty-eighth target, `station_peers`, followed on 2026-12-28: the same module with three peers whose records go into the
+same six places, while places change hands and the power goes in any write. Writing it showed a gap in the module before any
+of it ran: a peer enrolled after the start was in one copy of the store when a record could be taken, and with that copy lost
+the records in the places were of a peer the node no longer knew. `station` now takes no record until both copies hold who
+the peers are. Random lives stopped on the first form of that rule (an enrolment that changes nothing asked for no write, and
+the node waited for one without end), which is corrected. Of 42 faults put into `station`, `held`, `life` and `kept` for what
+several peers add, the first run stopped 40 by a stated property; the check now says that in the end no answer waits, and all
+42 are stopped by one. Of the lists from before, two faults of `kept` can no longer be reached through `station` and are
+stopped by the crate's own tests, one with a test added (`os/rf/rf-fuzz/README.md`). Run by hand, five runs of 60 s side by
+side from its forty-four seeds (made up here), each under a memory limit of 2048 MB, **without the address sanitizer**; no
+crash:
+
+```
+seed 1: 383145 runs in 61 s, cov 913 to 1451
+seed 2: 371093 runs in 61 s, cov 913 to 1450
+seed 3: 362616 runs in 61 s, cov 913 to 1455
+seed 4: 374446 runs in 61 s, cov 913 to 1455
+seed 5: 379434 runs in 61 s, cov 913 to 1445
+```
+
+`node_restarts` was run again the same way with the rule in it, from its sixty-four seeds: 1,864,180 runs, no crash. Neither
+has run in CI in this form, and nothing has been written to a store.
+
+A twenty-ninth target, `channel_occupancy`, followed on 2026-12-28 (backlog U-8): the meter of `os/rf/channel-occupancy`, which
+adds up the energy readings a radio took on one 802.15.4 channel at a time and says what share of each channel's samples were
+at or above a set level. It reads no frame. The check holds each window to a second account worked out from the readings. It
+found nothing in the crate; its first random inputs stopped once on the check itself. All 52 faults put into the crate were
+stopped by a stated property in the first run (`os/rf/rf-fuzz/README.md`). Run by hand, five runs of 60 s side by side from
+its thirty-four seeds (made up here), each under a memory limit of 2048 MB, **without the address sanitizer**; no crash:
+
+```
+seed 1: 377167 runs in 61 s, cov 205 to 210
+seed 2: 486683 runs in 61 s, cov 205 to 212
+seed 3: 372466 runs in 61 s, cov 205 to 210
+seed 4: 351978 runs in 61 s, cov 205 to 210
+seed 5: 403932 runs in 61 s, cov 205 to 212
+```
+
+It has not run in CI. No radio was connected, and the form of a reading is a proposal.

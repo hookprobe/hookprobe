@@ -256,7 +256,7 @@ fn a_peer_that_starts_again_numbers_from_zero_and_its_old_records_are_refused() 
     assert_eq!((second.restarted, second.missing_before), (false, 0));
     let old = b.on_record(0, &frame(7, 2, 0, &floor(2)), 0, None);
     assert_eq!((why(old), old.ack), (Refusal::OldEpoch { epoch: 7 }, None));
-    assert_eq!(b.position(0), Some(Position { epoch: 8, next: 4 }));
+    assert_eq!(b.position(0), Some(Position { epoch: 8, next: 4, owed: Owed::default() }));
     assert_eq!(b.stats(0).unwrap(), Received { taken: 4, missing: 2, restarts: 1, old_epoch: 1, ..Received::default() });
 }
 

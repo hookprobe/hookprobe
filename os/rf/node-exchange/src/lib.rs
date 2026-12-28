@@ -5,6 +5,8 @@
 //! rejected; partition recovery". This is the part of it with no kernel, channel or key
 //! in it. [`Outbox`] is the sending side, one for each peer; [`Peers`] the receiving
 //! side. [`node::Node`] is one node's whole side, with the clocks and the comparison.
+//! [`kept`] is what a node keeps across a restart, and [`life`] is the two together: a
+//! node that sends only what its store lets it.
 //!
 //! - **Aggregates only.** A [`Summary`] is a band's occupancy, a band's noise floor or
 //!   one occupied span over one window. It has no field for an address, an identifier, a
@@ -36,7 +38,11 @@
 #![forbid(unsafe_code)]
 
 pub mod clocks;
+pub mod held;
+pub mod kept;
+pub mod life;
 pub mod node;
+pub mod station;
 pub mod together;
 
 use sensor_ingest::{Observation, TimeSource, Unit};
@@ -510,6 +516,18 @@ pub struct Limits {
 pub struct Position {
     pub epoch: u32,
     pub next: u64,
+    /// What the next record taken from the peer has still to say.
+    pub owed: Owed,
+}
+
+/// What is known of a peer's records and not yet said by one that was taken: it goes into
+/// the next [`Declared`], and until then it is part of where this node stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Owed {
+    /// Numbers that can never arrive.
+    pub missing: u64,
+    /// The peer began another epoch, and no record of it was taken yet.
+    pub restarted: bool,
 }
 
 /// This node's own estimate of common time, and how far off it may be.
@@ -639,7 +657,8 @@ impl<const N: usize> Peers<N> {
     pub fn enroll(&mut self, slot: usize, key_ref: u32, at: Option<Position>, now_us: u64) -> bool {
         let tokens = self.limits.burst as u64 * TOKEN;
         self.peers.get_mut(slot).is_some_and(|p| {
-            *p = Some(Peer { key_ref, at, gap: 0, first: false, restarted: false, tokens, filled_us: now_us, stats: Received::default() });
+            let owed = at.map(|at| at.owed).unwrap_or_default();
+            *p = Some(Peer { key_ref, at, gap: owed.missing, first: false, restarted: owed.restarted, tokens, filled_us: now_us, stats: Received::default() });
             true
         })
     }
@@ -652,7 +671,8 @@ impl<const N: usize> Peers<N> {
 
     /// What to keep across a restart.
     pub fn position(&self, slot: usize) -> Option<Position> {
-        self.peers.get(slot)?.as_ref()?.at
+        let p = self.peers.get(slot)?.as_ref()?;
+        Some(Position { owed: Owed { missing: p.gap, restarted: p.restarted }, ..p.at? })
     }
 
     pub fn stats(&self, slot: usize) -> Option<Received> {
@@ -731,7 +751,7 @@ impl<const N: usize> Peers<N> {
             next += 1;
             None
         };
-        p.at = Some(Position { epoch: head.epoch, next });
+        p.at = Some(Position { epoch: head.epoch, next, owed: Owed::default() });
         let ack = Some(Ack { origin: head.origin, epoch: head.epoch, next });
         if let Some(why) = why {
             return refused(why, ack);
