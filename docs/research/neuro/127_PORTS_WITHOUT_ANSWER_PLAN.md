@@ -124,7 +124,8 @@ The operator's go: "Yes, run it". One run, 06:18:01 to 06:49:02 UTC, no restart.
 
 These show that the count can see a real scan. **They are no detection rate**: it is one incident, and the published schedule was known beforehand.
 
-**Looks after the score**, for this text only: time and sender of the 13 alerts, and the largest number of waits a day. No limit was changed. That normal devices stayed at 2 invites a lower limit
+**Looks after the score**, for this text only: time and sender of the 13 alerts, and the largest number of waits a day. No limit was changed. intel-data looked at the same
+13 alerts (time, sender, number of ports) and at the days with 2 or more silent ports. That normal devices stayed at 2 invites a lower limit
 than 40. **These sets cannot test one any more**; it would need other data.
 
 **Recount:** intel-data counted the 14 phone files with its own counter before our score. It had read our program first, so the two are separate but not blind to each other. Homes and office were
