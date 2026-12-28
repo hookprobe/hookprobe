@@ -126,6 +126,10 @@ One run on 2026-12-27, 20:18:45 UTC, with the numbers of `dbbf53332` and the not
 **Test sequences for the kernel (2026-12-28).** `tools/neuro-research/lab/rule_cases.py` prints 13 made-up sequences for this rule and four points to check by hand, among them the
 window: ours starts at the first contact, a count over the last 24 hours reports in more cases.
 
+**A count over the last 24 hours would have stayed quiet too**, on the set-aside part of §8, and this needs no new reading. Our windows last 24 hours and do not overlap, so any span of 24 hours touches at most
+two of them. The highest window held 22 places, so no span held more than 44, below 48. Small print: a place counts from 500 bytes, and one that reached them only across the border of two
+windows is not in this sum. A count over two calendar days touches three windows, up to 66, and is **not** covered.
+
 ## 10. Smart TVs: the limit of 48 does not hold (added after the result, 2026-12-27)
 
 The operator asked for the published answer instead of a home measurement. Read on 2026-12-27:
