@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # rf-fuzz
 
-Checks for the code in this workspace that reads bytes an unknown sender chose, and thirteen
+Checks for the code in this workspace that reads bytes an unknown sender chose, and fourteen
 for code a step further in: the reader of a recording of samples with the transform
 behind it, the sorter of a list of bursts with the two detectors of hoppers behind it,
 the whole path from spectra to events, the stage that forms hypotheses from times of
@@ -9,9 +9,10 @@ several clocks, the arithmetic that says in what area an emitter lies, the rules
 which image a sensor unit starts with the store their state is kept in, the check on
 two position reports of one sender, the clock that evidence is timed by, the tally of time
 on air in a slice within an hour, the meter that counts that time from spectra, the
-model of the evidence graph's tables, the lookups of the band plan, and the exchange
-between two nodes. Each check takes any byte string, runs the code on it, and panics when something that must hold for every
-input does not. See the workspace [README](../README.md).
+model of the evidence graph's tables, the lookups of the band plan, the exchange between
+two nodes, and what the two are said to have measured at once. Each check takes any byte
+string, runs the code on it, and panics when something that must hold for every input
+does not. See the workspace [README](../README.md).
 
 Backlog item R0-2 of
 [`SPECTRUM_AWARE_BACKLOG.md`](../../../docs/roadmap/SPECTRUM_AWARE_BACKLOG.md) asks, at its
@@ -47,6 +48,7 @@ same way. This crate and
 | `graph_ledger` | `rf-graph-cost`: up to 160 records of every kind by four writers, turned into graph writes and stored in tables of 16 or 64 places under four quotas and four windows, with sweeps, edges of two kinds between nodes that stand for what others hold, and time that stands still, passes, or reaches the window to the second | Nothing stops it. No writer holds more than its quota, and what a writer is said to hold is what a second account gives. A node lives only while an edge points at it and stays charged to the writer that brought it, with its first-seen time, until its last edge is gone. A refused write stores nothing and takes nothing; a stored one takes at most one edge, the writer's own at its quota and otherwise one of at least sixteen, and where every edge is in reach the least recently seen. A repeated edge changes its count and time and nothing else. A sweep takes every edge not seen for the window and no other. Every refusal has the reason stated for it. A record causes as many writes as stated, of the kinds stated. The same bytes give the same life twice |
 | `band_lookup` | `band-plan`: up to 64 spans, from an edge of one band or a stated frequency to another, on it, a hertz off it or far off, one frequency, and centres and widths up to the highest 64 bits hold | Nothing stops it. `containing` gives every band that holds the whole span and no other, once each, the narrowest first, and ends. `meeting` gives every band the span reaches into, in the table's order, and `covering` every stated frequency in it, lowest first, also when the span's lower edge would lie below zero. A band that holds a span is one it meets. `slice-airtime`'s slices hold what their bands hold. A frequency printed in megahertz reads back as itself. The same bytes give the same answers twice |
 | `node_exchange` | `node-exchange`: up to 256 steps in the life of two nodes over a link that loses, repeats, holds back and reorders frames and answers, with either node starting again, clocks off by as much as they say, and a peer that lies beside them | Nothing stops it. What is taken is what the first node measured under that number, and no number is taken twice. What is said to be missing never came and is no longer held. Once the link has been whole for a while everything held has arrived and every number is taken, set aside or missing. A peer that does not answer gets one frame a wait, and the waits double; one that answers is not kept waiting. An honest record is not set aside as from the future. A peer that lies moves only its own place, counts and allowance. Every verdict, count, answer and wait is the one a second account comes to. The same bytes give the same life twice |
+| `heard_by_both` | `node-exchange`, module `together`: up to 64 windows of two nodes with two receivers each, on made-up air of which every 10 ms is known: spans that pause, windows of four lengths told in any order, frequencies measured a little or far apart, clocks off by as much as they say, shares on air rounded either way or not measured | Nothing stops it. What is said to have been surely on air at once was, for each pair of windows and for all that a proposal adds up, each moment counted once. A pair was never longer at once than the most that is said. The overlap of two windows is what the corners of its line give. A proposal is made once for a series, when the time and the pairs asked for are there and not before, and names the records and frequencies it rests on; it opens no alert, establishes no identity and claims no confidence. A record that comes after what it may have matched was let go is counted. A noise floor is no span. The same bytes give the same air twice |
 
 Every record made along the way is also checked against the evidence rules: an Observation
 of low confidence, never marked verified, never an identity, never an alert on its own, and
@@ -67,7 +69,8 @@ free of personal data after `minimised()`.
   `airtime_meter`, which makes up to 1 600 spectra; a hundredth for `graph_ledger`, which
   compares every edge held with every one before after each write; a twentieth for
   `band_lookup`, for `update_store`, which reads its store several times a step, and for
-  `node_exchange`, which lives each life twice.
+  `node_exchange`, which lives each life twice; a fiftieth for `heard_by_both`, which holds
+  each window to every one kept of the other node.
 - **With libFuzzer** (`tools/fuzz/heqk-rf`, one target per check, run by
   `tools/fuzz/run.sh` beside the kernel's targets), which is coverage-guided.
 
@@ -78,7 +81,7 @@ cargo run -p rf-fuzz --example seeds -- <directory>    # write the seed corpus
 
 ## The seed corpus
 
-446 inputs, written by `examples/seeds.rs` and never stored in the repository:
+474 inputs, written by `examples/seeds.rs` and never stored in the repository:
 the fixed replay sequence of `rid-ingest`, whole and in parts, with clocks that jump and go
 back; every layer found inside it (events, advertisements, elements, payloads, single
 messages); a message pack with one message of every kind and a two-page authentication
@@ -207,7 +210,14 @@ answers lost, repeated and out of order; a break longer and one shorter than the
 holds; the waits; a record overwritten on its way; either node starting again, knowing
 where it stood or not; times as far off as they may be and further; a peer over its rate;
 lies, a bit turned in each field, and another's record through the wrong channel). A test
-pins what became of the records of each. And twenty-four pairs
+pins what became of the records of each. And twenty-eight runs of two nodes' windows for
+`heard_by_both` (one emitter both hear, told turn by turn or one node after the other;
+clocks a tenth of a second off and clocks too far off; windows of unlike length; an
+emitter on for all, nine tenths, seven tenths, half and none of the time; a share not
+measured; frequencies a little apart, just under half apart, and half apart; two spans
+side by side; two receivers at each node; a silence longer and one shorter than the gap;
+a node whose measured frequencies slip; more windows and more series than are kept). A
+test pins the pairs, the proposals and what was let go in each. And twenty-four pairs
 of position reports for the track check (the same place; six degrees along the equator
 and three along a meridian; pole to pole, half way round the equator and the other side
 of the earth; across the date line, on the equator and off it, and across the prime
@@ -672,6 +682,35 @@ seed 5: 942396 runs in 61 s, cov 455 to 1163
 
 It has not run in CI.
 
+`heard_by_both` was written beside the module it checks and found nothing in it. Run by
+hand from twenty-eight seeds, five runs of 60 s side by side, without the sanitizer, each
+under a memory limit of 2048 MB; no crash:
+
+```
+seed 1: 270272 runs in 61 s, cov 261 to 336
+seed 2: 245731 runs in 61 s, cov 261 to 336
+seed 3: 238506 runs in 61 s, cov 261 to 336
+seed 4: 256600 runs in 61 s, cov 261 to 336
+seed 5: 273856 runs in 61 s, cov 261 to 336
+```
+
+It has not run in CI.
+
+### What the `heard_by_both` check stops
+
+61 faults were put into `together` one at a time (an uncertainty left out, or the larger
+taken for the sum; an overlap longer than either window; a pause not counted, or the
+rounding of a share; a share not measured taken as sure; frequencies that only touch, or
+have half in common, taken to match; a window let go in silence; series of two receivers,
+two frequencies or two times run together; a proposal too early, or made again; the wrong
+record or level named), in scratch copies. The first run stopped 53, one of them only by
+the test that pins the seeds. Two of the eight left showed a condition that could never
+matter, which was taken out of the module. The rest showed a check too narrow: a
+time asked for that no pair met exactly, records it did not hold a proposal to, windows
+met out of their turn, and one node's frequencies slipping while the other's stay. With
+those added, and the faults for the changed line written anew, the list had 60; all were
+run again and stopped, each by a stated property.
+
 ### What the `node_exchange` check stops
 
 75 faults were put into `node-exchange` one at a time (a field written or read wrongly, or
@@ -854,6 +893,11 @@ Limits:
 - `node_exchange` has two nodes and a link that are made up, and no channel: that a datagram
   comes from the peer it is said to come from is taken as given, and so is that a node
   which forgot where it stood hears nothing that was sent before.
+- `heard_by_both` has air that is made up, in steps of 10 ms, with emitters that pause once
+  a second or not at all, and clocks that stay within what they say. Once
+  more series are open than there is room for, it holds a proposal only to the time that
+  was truly spent at once and no longer to a second account. Two emitters on the same
+  frequencies, one near each node, are in it and give the same proposal, as the module says.
 - `band_lookup` holds the lookups to the table and says nothing about the table: whether an
   edge is the one its source states is `band-plan`'s own tests and a person's reading.
 - `graph_ledger` never lets time run backwards, sets each writer's quota once, and uses

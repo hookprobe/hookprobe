@@ -175,3 +175,10 @@ path = "fuzz_targets/node_exchange.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "heard_by_both"
+path = "fuzz_targets/heard_by_both.rs"
+test = false
+doc = false
+bench = false

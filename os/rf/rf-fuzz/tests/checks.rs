@@ -85,6 +85,10 @@ fn depth(target: &str, b: &[u8]) -> u32 {
             let run = rf_fuzz::meter_under(b);
             run.measured + run.on_frames.iter().sum::<u32>()
         }
+        "heard_by_both" => {
+            let run = rf_fuzz::both_under(b);
+            run.pairs + run.proposals + run.late + run.crowded_out
+        }
         "node_exchange" => {
             let run = rf_fuzz::exchange_under(b);
             run.taken + run.set_aside + run.missing + run.repeated + run.early + run.restarts + run.lies
@@ -228,6 +232,8 @@ fn iters_for(target: &str) -> u64 {
         "band_lookup" => iters() / 20,
         // up to 256 steps of two nodes and the rounds after them, twice
         "node_exchange" => iters() / 20,
+        // up to 64 windows, each against every one kept, twice
+        "heard_by_both" => iters() / 50,
         _ => iters(),
     }
 }
@@ -1731,4 +1737,60 @@ fn the_seeds_for_two_nodes_hold_the_lives_they_are_named_for() {
     assert_eq!(life("a-bit-turned-in-each-field-of-the-body").4, 2);
     assert_eq!(life("the-first-nodes-record-through-the-other-channel").4, 0);
     assert!(life("a-lie-is-taken-as-a-lie").4 > 0 && life("a-bit-turned-in-the-head").4 > 0);
+}
+
+#[test]
+fn the_seeds_for_what_both_nodes_heard_hold_the_air_they_are_named_for() {
+    // (name; spans of the node and of its peer; pairs surely on air at once, proposals; told
+    // too late, series crowded out; every proposal folded together)
+    type Heard = (&'static str, (u32, u32), (u32, u32), (u32, u32), u64);
+    let lives: [Heard; 28] = [
+        ("one-emitter-both-nodes-hear", (4, 4), (4, 1), (0, 0), 0xf3ec7ae2000dbec1),
+        ("at-the-least-a-proposal-asks", (1, 1), (1, 1), (0, 0), 0xf3ec7ae2000dbec1),
+        ("the-peers-records-come-after-a-break", (8, 8), (8, 1), (0, 0), 0x69565bad060ecdb5),
+        ("the-nodes-own-come-last", (8, 8), (8, 1), (0, 0), 0xce9ca983143b57b5),
+        ("clocks-a-tenth-of-a-second-off-either-way", (5, 5), (5, 1), (0, 0), 0x92ab0d6eecdbbd55),
+        ("clocks-too-far-off-to-be-sure", (6, 6), (0, 0), (0, 0), 0xcbf29ce484222325),
+        ("windows-of-different-length", (4, 20), (20, 1), (0, 0), 0x8ec380286d1fa06d),
+        ("on-nine-tenths-of-the-time", (5, 5), (5, 1), (0, 0), 0x5a46649b51309c25),
+        ("on-half-the-time-and-never-at-once", (5, 5), (0, 0), (0, 0), 0xcbf29ce484222325),
+        ("on-seven-tenths-each-so-four-at-least", (5, 5), (5, 1), (0, 0), 0x38341adc383b96cd),
+        ("a-share-not-measured", (3, 3), (0, 0), (0, 0), 0xcbf29ce484222325),
+        ("nothing-on-air", (3, 3), (0, 0), (0, 0), 0xcbf29ce484222325),
+        ("frequencies-a-little-apart", (3, 3), (3, 1), (0, 0), 0xf3ec7ae2000dbec1),
+        ("frequencies-just-under-half-apart", (3, 3), (3, 1), (0, 0), 0xf3ec7ae2000dbec1),
+        ("a-narrow-span-in-a-wide-one", (3, 3), (0, 0), (0, 0), 0xcbf29ce484222325),
+        ("two-spans-side-by-side", (6, 6), (6, 2), (0, 0), 0x67d755dd047911a5),
+        ("the-upper-and-the-lower", (3, 3), (0, 0), (0, 0), 0xcbf29ce484222325),
+        ("two-receivers-at-each-node", (4, 4), (8, 4), (0, 0), 0x1bde40d4c57193bd),
+        ("a-silence-begins-another-series", (5, 5), (5, 2), (0, 0), 0xa9f846e17ffb93b1),
+        ("a-short-silence-does-not", (5, 5), (5, 1), (0, 0), 0xf3ec7ae2000dbec1),
+        ("no-gap-allowed-and-a-tick-between", (4, 4), (4, 4), (0, 0), 0x9521d7f91ec711fd),
+        ("little-kept-and-a-late-peer", (8, 8), (3, 1), (5, 0), 0xc74d3b82fae51455),
+        ("more-series-than-places", (6, 6), (10, 7), (0, 5), 0xc1596a5c6b82686b),
+        ("an-earlier-window-is-met-last", (5, 1), (3, 1), (1, 0), 0x46784ffe966dd879),
+        ("an-earlier-window-is-met-last-and-stands-apart", (5, 1), (3, 3), (1, 1), 0xe197cf3213e27a9d),
+        ("the-nodes-span-slips-and-the-peers-stays", (2, 2), (2, 2), (0, 0), 0xdf46eeb8a996cec1),
+        ("the-peers-span-slips-and-the-nodes-stays", (2, 2), (2, 2), (0, 0), 0xdf46eeb8a996cec1),
+        ("noise-floors-are-not-spans", (0, 3), (0, 0), (0, 0), 0xcbf29ce484222325),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "heard_by_both").collect();
+    assert_eq!(seeds.len(), lives.len());
+    for (seed, expected) in seeds.iter().zip(lives.iter()) {
+        let r = rf_fuzz::both_under(&seed.bytes);
+        let got: Heard = (expected.0, (r.own, r.declared), (r.pairs, r.proposals), (r.late, r.crowded_out), r.digest);
+        assert_eq!((seed.name.as_str(), got), (expected.0, *expected));
+    }
+    let life = |name: &str| *lives.iter().find(|l| l.0 == name).unwrap_or_else(|| panic!("no seed {name}"));
+    for once in ["one-emitter-both-nodes-hear", "at-the-least-a-proposal-asks", "the-peers-records-come-after-a-break", "the-nodes-own-come-last", "clocks-a-tenth-of-a-second-off-either-way", "windows-of-different-length", "on-nine-tenths-of-the-time", "on-seven-tenths-each-so-four-at-least", "frequencies-a-little-apart", "frequencies-just-under-half-apart", "a-short-silence-does-not"] {
+        assert_eq!(life(once).2 .1, 1, "{once}");
+    }
+    for never in ["clocks-too-far-off-to-be-sure", "on-half-the-time-and-never-at-once", "a-share-not-measured", "nothing-on-air", "a-narrow-span-in-a-wide-one", "the-upper-and-the-lower", "noise-floors-are-not-spans"] {
+        assert_eq!(life(never).2, (0, 0), "{never}");
+    }
+    assert_eq!((life("two-spans-side-by-side").2 .1, life("a-silence-begins-another-series").2 .1, life("two-receivers-at-each-node").2 .1), (2, 2, 4));
+    // a window met out of its turn is of the series, or a series of its own
+    assert_eq!((life("an-earlier-window-is-met-last").2, life("an-earlier-window-is-met-last-and-stands-apart").2 .0), ((3, 1), 3));
+    assert_eq!((life("the-nodes-span-slips-and-the-peers-stays").2, life("the-peers-span-slips-and-the-nodes-stays").2), ((2, 2), (2, 2)));
+    assert!(life("little-kept-and-a-late-peer").3 .0 > 0 && life("more-series-than-places").3 .1 > 0);
 }

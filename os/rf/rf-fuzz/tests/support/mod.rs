@@ -174,6 +174,7 @@ pub fn seeds() -> Vec<Seed> {
     ledger_seeds(&mut out);
     span_seeds(&mut out);
     exchange_seeds(&mut out);
+    both_seeds(&mut out);
 
     // ---- the ingest path: the replay, whole and in parts, and clocks that misbehave ----
     add(&mut out, "rid_ingest", "replay".into(), &replay_events(&STEPS, 0));
@@ -1887,4 +1888,67 @@ fn exchange_seeds(out: &mut Vec<Seed>) {
     life("a-bit-turned-in-each-field-of-the-body", normal, &[&[lie(0, 0, 0)], &bodies, &[turn_bit(1, 0), turn_bit(62, 2), turn_bit(11, 6)]]);
     life("the-first-nodes-record-through-the-other-channel", normal, &[&[plain, send, through_the_other(64), through_the_other(63), through_the_other(1), through_the_other(65), arrives, answer]]);
     life("a-peer-that-claims-what-it-was-not-sent", normal, &[&[claims(5, false), claims(1, true), claims(1, false), claims(1, false), claims(4, false), claims(0, false), claims(4, false), pass(second), claims(63, false)]]);
+}
+
+fn both_seeds(out: &mut Vec<Seed>) {
+    // two nodes' windows in the form `rf_fuzz::both_under` reads: a set-up, then three bytes
+    // a window
+    let setup = |asks: u8, shift: u8, off: u8, little: bool| asks | shift << 2 | off << 4 | (little as u8) << 6;
+    let (own, peer) = (0u8, 1u8);
+    let (lower, upper, two, wide) = (0u8, 1u8, 2u8, 3u8);
+    let (half_a_second, second, two_seconds, longest) = (0u8, 1u8, 2u8, 3u8);
+    let (at_once, tick, later, much_later) = (0u8, 1u8, 2u8, 3u8);
+    #[derive(Clone, Copy)]
+    struct W {
+        side: u8,
+        receiver: u8,
+        what: u8,
+        len: u8,
+        pause: u8,
+        duty: u8,
+        phase: u8,
+        inward: u8,
+        error: u8,
+        share: u8,
+        own_off: u8,
+        floor: u8,
+    }
+    let w = |side: u8| W { side, receiver: 0, what: lower, len: two_seconds, pause: at_once, duty: 0, phase: 0, inward: 0, error: 0, share: 0, own_off: 0, floor: 0 };
+    let bytes = |w: W| [w.side | w.receiver << 1 | w.what << 2 | w.len << 4 | w.pause << 6, w.duty | w.phase << 3 | w.inward << 6, w.error | w.share << 2 | w.own_off << 4 | w.floor << 6];
+    let mut air = |name: &str, setup: u8, windows: &[W]| add(out, "heard_by_both", name.into(), &[&[setup][..], &windows.iter().flat_map(|w| bytes(*w)).collect::<Vec<u8>>()].concat());
+    // `n` windows of each, one after the other
+    let turns = |n: usize, a: W, b: W| -> Vec<W> { (0..n).flat_map(|_| [a, b]).collect() };
+
+    air("one-emitter-both-nodes-hear", setup(1, 0, 0, false), &turns(4, w(own), w(peer)));
+    air("at-the-least-a-proposal-asks", setup(0, 0, 0, false), &turns(1, w(own), w(peer)));
+    air("the-peers-records-come-after-a-break", setup(3, 0, 1, false), &[vec![w(own); 8], vec![w(peer); 8]].concat());
+    air("the-nodes-own-come-last", setup(3, 0, 1, false), &[vec![w(peer); 8], vec![w(own); 8]].concat());
+    air("clocks-a-tenth-of-a-second-off-either-way", setup(2, 0, 2, false), &turns(5, W { own_off: 2, error: 3, ..w(own) }, w(peer)));
+    air("clocks-too-far-off-to-be-sure", setup(0, 0, 3, false), &turns(6, W { len: second, own_off: 3, error: 3, ..w(own) }, W { len: second, ..w(peer) }));
+    air("windows-of-different-length", setup(2, 0, 1, false), &[[W { len: longest, ..w(own) }; 4].to_vec(), [W { len: half_a_second, ..w(peer) }; 20].to_vec()].concat());
+    air("on-nine-tenths-of-the-time", setup(2, 0, 0, false), &turns(5, W { duty: 3, share: 1, ..w(own) }, W { duty: 3, share: 2, ..w(peer) }));
+    air("on-half-the-time-and-never-at-once", setup(0, 0, 0, false), &turns(5, W { duty: 5, ..w(own) }, W { duty: 5, phase: 2, ..w(peer) }));
+    air("on-seven-tenths-each-so-four-at-least", setup(1, 0, 0, false), &turns(5, W { duty: 4, ..w(own) }, W { duty: 4, phase: 2, ..w(peer) }));
+    air("a-share-not-measured", setup(0, 0, 0, false), &turns(3, w(own), W { share: 3, ..w(peer) }));
+    air("nothing-on-air", setup(0, 0, 0, false), &turns(3, W { duty: 7, ..w(own) }, w(peer)));
+    air("frequencies-a-little-apart", setup(1, 1, 0, false), &turns(3, W { inward: 1, ..w(own) }, W { inward: 2, ..w(peer) }));
+    air("frequencies-just-under-half-apart", setup(1, 3, 0, false), &turns(3, w(own), w(peer)));
+    air("a-narrow-span-in-a-wide-one", setup(1, 0, 0, false), &turns(3, W { what: wide, ..w(own) }, W { what: lower, ..w(peer) }));
+    air("two-spans-side-by-side", setup(1, 0, 0, false), &turns(3, W { what: two, ..w(own) }, W { what: two, ..w(peer) }));
+    air("the-upper-and-the-lower", setup(0, 2, 0, false), &turns(3, W { what: upper, ..w(own) }, W { what: lower, ..w(peer) }));
+    air("two-receivers-at-each-node", setup(1, 0, 0, false), &[turns(2, w(own), w(peer)), turns(2, W { receiver: 1, ..w(own) }, W { receiver: 1, ..w(peer) })].concat());
+    air("a-silence-begins-another-series", setup(1, 0, 0, false), &[turns(2, w(own), w(peer)), turns(1, W { pause: much_later, ..w(own) }, W { pause: much_later, ..w(peer) }), turns(2, w(own), w(peer))].concat());
+    air("a-short-silence-does-not", setup(1, 0, 0, false), &[turns(2, w(own), w(peer)), turns(1, W { pause: later, ..w(own) }, W { pause: later, ..w(peer) }), turns(2, w(own), w(peer))].concat());
+    air("no-gap-allowed-and-a-tick-between", setup(0, 0, 0, false), &turns(4, W { pause: tick, ..w(own) }, W { pause: tick, ..w(peer) }));
+    air("little-kept-and-a-late-peer", setup(1, 0, 0, true), &[vec![w(own); 8], vec![w(peer); 8]].concat());
+    air("more-series-than-places", setup(1, 0, 0, true), &[turns(1, W { what: two, ..w(own) }, W { what: two, ..w(peer) }), turns(2, W { receiver: 1, ..w(own) }, W { receiver: 1, ..w(peer) }), turns(2, w(own), w(peer))].concat());
+    // the last three windows of the node are kept, the oldest of them in the last place
+    let late = [vec![W { len: half_a_second, pause: tick, ..w(own) }; 5], vec![W { len: longest, ..w(peer) }]].concat();
+    air("an-earlier-window-is-met-last", setup(2, 0, 0, true), &late);
+    air("an-earlier-window-is-met-last-and-stands-apart", setup(0, 0, 0, true), &late);
+    // one node's span has more than half in common with either of the other's, and they have
+    // not with each other
+    air("the-nodes-span-slips-and-the-peers-stays", setup(0, 2, 0, false), &[turns(1, w(own), w(peer)), turns(1, W { inward: 3, ..w(own) }, w(peer))].concat());
+    air("the-peers-span-slips-and-the-nodes-stays", setup(0, 2, 0, false), &[turns(1, W { inward: 3, ..w(own) }, w(peer)), turns(1, W { inward: 3, ..w(own) }, W { inward: 3, ..w(peer) })].concat());
+    air("noise-floors-are-not-spans", setup(0, 0, 0, false), &turns(3, W { floor: 1, ..w(own) }, w(peer)));
 }

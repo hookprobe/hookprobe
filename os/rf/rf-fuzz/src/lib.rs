@@ -57,7 +57,7 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 23] = [
+pub const TARGETS: [(&str, Check); 24] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
@@ -81,6 +81,7 @@ pub const TARGETS: [(&str, Check); 23] = [
     ("graph_ledger", graph_ledger),
     ("band_lookup", band_lookup),
     ("node_exchange", node_exchange),
+    ("heard_by_both", heard_by_both),
 ];
 
 const SENSOR: u32 = 7;
@@ -5816,4 +5817,355 @@ fn exchange_life<const N: usize>(data: &[u8]) -> ExchangeRun {
 pub fn node_exchange(data: &[u8]) {
     let first = exchange_under(data);
     assert_eq!(first, exchange_under(data), "the same life came out differently");
+}
+
+// ---- what two nodes measured at once --------------------------------------------------
+
+/// The steps of one [`heard_by_both`] run, and the ticks of 10 ms its world has.
+pub const BOTH_STEPS: usize = 64;
+const BOTH_TICKS: usize = 16_384;
+const BOTH_TICK_US: u64 = 10_000;
+/// Windows, and the time between one and the next, in ticks.
+pub const BOTH_WINDOWS: [u16; 4] = [50, 100, 200, 250];
+pub const BOTH_PAUSES: [u16; 4] = [0, 1, 30, 400];
+/// How many of a hundred ticks an emitter is on air.
+pub const BOTH_DUTY: [u16; 8] = [100, 100, 99, 90, 70, 50, 10, 0];
+/// How far off a node's clock may be, microseconds.
+pub const BOTH_OFF_US: [u32; 4] = [0, 2_000, 100_000, 600_000];
+
+/// What one [`heard_by_both`] run came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BothRun {
+    /// Spans of the node and of its peer.
+    pub own: u32,
+    pub declared: u32,
+    pub pairs: u32,
+    pub proposals: u32,
+    pub late: u32,
+    pub crowded_out: u32,
+    /// Every proposal and count, folded together.
+    pub digest: u64,
+}
+
+/// One span as it was: its summary, the ticks of its window, and when it was on air.
+#[derive(Clone, Copy)]
+struct BothSpan {
+    summary: node_exchange::Summary,
+    number: u64,
+    from: u16,
+    len: u16,
+    duty: u16,
+    phase: u16,
+}
+
+impl BothSpan {
+    fn on(&self, tick: u16) -> bool {
+        (self.from..self.from + self.len).contains(&tick) && (tick + self.phase) % 100 < self.duty
+    }
+
+    /// The edges in kHz, doubled.
+    fn edges(&self) -> (i64, i64) {
+        let (c, w) = (2 * self.summary.centre_khz as i64, self.summary.width_khz as i64);
+        (c - w, c + w)
+    }
+}
+
+/// Whether two spans have more than half of the wider in common.
+fn both_match(a: (i64, i64), b: (i64, i64)) -> bool {
+    2 * (a.1.min(b.1) - a.0.max(b.0)) > (a.1 - a.0).max(b.1 - b.0)
+}
+
+/// A series, kept a second time.
+#[derive(Clone, Copy)]
+struct BothSeries {
+    receivers: (u16, u16),
+    extents: ((i64, i64), (i64, i64)),
+    pairs: u32,
+    least_us: u64,
+    most_us: u64,
+    from_us: u64,
+    to_us: u64,
+    given: bool,
+}
+
+/// Two nodes measure the same air. The first byte is the set-up: bits 0 and 1 what a
+/// proposal needs, bits 2 and 3 how far the peer's frequencies lie from the node's, bits 4
+/// and 5 how far off the peer's clock may be ([`BOTH_OFF_US`]), bit 6 whether little is
+/// kept (3 spans a side and 2 series) or more (16 and 4). Then windows of three bytes, up
+/// to [`BOTH_STEPS`]:
+///
+/// - the first: bit 0 whose window, bit 1 which of its two receivers, bits 2 and 3 what is
+///   in it (the lower span, the upper, both, or one as wide as the two), bits 4 and 5 how
+///   long it is, bits 6 and 7 how long after that receiver's last one it begins;
+/// - the second: bits 0 to 2 how much of the time the emitter is on air ([`BOTH_DUTY`]),
+///   bits 3 to 5 its phase, bits 6 and 7 how far inward its edges are measured, or that
+///   everything in the window lies 6 MHz higher;
+/// - the third: bits 0 and 1 the clock's error, as thirds of what it may be to either side,
+///   bits 2 and 3 how the share on air is rounded, or that it was not measured, bits 4 and
+///   5 how far off the node's own clock may be, bit 6 whether it is a noise floor instead.
+///
+/// Panics where a property in [`heard_by_both()`] does not hold.
+pub fn both_under(data: &[u8]) -> BothRun {
+    if data.first().unwrap_or(&0) & 0x40 != 0 { both_world::<3, 2>(data) } else { both_world::<16, 4>(data) }
+}
+
+fn both_world<const K: usize, const N: usize>(data: &[u8]) -> BothRun {
+    use node_exchange::together::{on_air_together, windows_overlap, Bounds, Config, HeardByBoth, Together};
+    use node_exchange::{encode, Detail, Head, Limits, Peers, Summary, Verdict};
+    use sensor_ingest::{TimeSource, Unit};
+    const PEER: u32 = 0x77;
+    const BASE_US: u64 = 5_000_000_000;
+
+    let setup = data.first().copied().unwrap_or(0);
+    let cfg = [
+        Config { min_together_us: 1, min_pairs: 1, gap_us: 0 },
+        // what two windows of 2 s with nothing but on air in them come to
+        Config { min_together_us: 1_996_000, min_pairs: 1, gap_us: 1_000_000 },
+        Config { min_together_us: 1_400_000, min_pairs: 3, gap_us: 5_000_000 },
+        Config { min_together_us: 5_000_000, min_pairs: 2, gap_us: u64::MAX },
+    ][(setup & 3) as usize];
+    let shift_khz = [0u32, 400, 3_000, 4_999][(setup >> 2 & 3) as usize];
+    let peer_off = BOTH_OFF_US[(setup >> 4 & 3) as usize];
+
+    let mut both = Together::<K, N>::new(cfg).expect("a set-up that can be");
+    let mut peers = Peers::<1>::new(Limits { rate_per_s: 1_000, burst: 1_000, max_uncertainty_us: u32::MAX }).expect("limits that can be");
+    peers.enroll(0, PEER, None, 0);
+
+    // every span told, of the node and of its peer, two a window at the most
+    let mut told: [[Option<BothSpan>; 2 * BOTH_STEPS]; 2] = [[None; 2 * BOTH_STEPS]; 2];
+    let mut count = [0usize; 2];
+    let mut cursor = [[0usize; 2]; 2];
+    let mut series: [Option<BothSeries>; N] = [None; N];
+    let mut model = node_exchange::together::Stats::default();
+    let mut digest = 0xcbf2_9ce4_8422_2325;
+    let mut number = 0u64;
+
+    for &[a, b, c] in data.get(1..).unwrap_or(&[]).as_chunks::<3>().0.iter().take(BOTH_STEPS) {
+        let side = (a & 1) as usize;
+        let receiver = (a >> 1 & 1) as usize;
+        let len = BOTH_WINDOWS[(a >> 4 & 3) as usize];
+        let from = cursor[side][receiver] + BOTH_PAUSES[(a >> 6) as usize] as usize;
+        if from + len as usize > BOTH_TICKS {
+            continue;
+        }
+        cursor[side][receiver] = from + len as usize;
+        let (duty, phase) = (BOTH_DUTY[(b & 7) as usize], (b >> 3 & 7) as u16 * 25);
+        let within = if side == 0 { BOTH_OFF_US[(c >> 4 & 3) as usize] } else { peer_off };
+        let off = within as i64 * [-3i64, -1, 1, 3][(c & 3) as usize] / 3;
+        let on = (from as u16..from as u16 + len).filter(|t| (t + phase) % 100 < duty).count() as u32;
+        let share = match c >> 2 & 3 {
+            0 => Some(on * 1_000 / len as u32),
+            1 => Some((on * 1_000).div_ceil(len as u32)),
+            2 => Some((on * 1_000 + len as u32 / 2) / len as u32),
+            _ => None,
+        };
+        // the lower and the upper span lie edge to edge, and measured edges only move inward
+        let (inward, slip) = [(0u32, 0u32), (20, 0), (2_000, 0), (0, 6_000)][(b >> 6) as usize];
+        let shift = slip + if side == 0 { 0 } else { shift_khz };
+        let parts: &[(u32, u32)] = match a >> 2 & 3 {
+            0 => &[(5_005_000, 10_000)],
+            1 => &[(5_015_000, 10_000)],
+            2 => &[(5_005_000, 10_000), (5_015_000, 10_000)],
+            _ => &[(5_010_000, 20_000)],
+        };
+        for (part, (centre, width)) in parts.iter().enumerate() {
+            number += 1;
+            let floor = c & 0x40 != 0;
+            let summary = Summary {
+                receiver: receiver as u16,
+                start_us: (BASE_US + from as u64 * BOTH_TICK_US).saturating_add_signed(off),
+                uncertainty_us: within,
+                source: TimeSource::Ptp,
+                window_us: len as u32 * BOTH_TICK_US as u32,
+                centre_khz: centre + shift,
+                width_khz: width - 2 * inward,
+                value_cdb: -5_000 - number as i16,
+                uncertainty_cdb: 1,
+                unit: if side == 0 { Unit::CentiDbm } else { Unit::CentiDbfs },
+                detail: if floor { Detail::Floor { covered_pm: 1_000 } } else { Detail::Span { above_floor_cdb: 1, on_air_pm: share.map(|s| s as u16), clipped: false } },
+            };
+            let span = BothSpan { summary, number, from: from as u16, len, duty, phase: phase + part as u16 * 10 * (duty != 100) as u16 };
+            // the second part of a window has the same share, a little later
+            let on_here = (span.from..span.from + len).filter(|t| span.on(*t)).count() as u32;
+            let span = BothSpan { summary: Summary { detail: match summary.detail {
+                Detail::Span { on_air_pm: Some(_), above_floor_cdb, clipped } if part > 0 => Detail::Span { above_floor_cdb, on_air_pm: Some((on_here * 1_000 / len as u32) as u16), clipped },
+                detail => detail,
+            }, ..summary }, ..span };
+            let mut given: Option<HeardByBoth> = None;
+            let mut proposals = 0u64;
+            let mut last = None;
+            let mut sink = |h: HeardByBoth| {
+                proposals += 1;
+                given = given.or(Some(h));
+                last = Some(h);
+            };
+            let before = both.stats();
+            if side == 0 {
+                both.own(number, &span.summary, &mut sink);
+            } else {
+                let frame = encode(&Head { origin: PEER, epoch: 1, number, oldest: number }, &span.summary);
+                let Verdict::Taken(d) = peers.on_record(0, &frame, number * 1_000_000, None).verdict else { panic!("a good record was not taken") };
+                both.declared(&d, &mut sink);
+            }
+            if floor {
+                assert_eq!((proposals, both.stats()), (0, before), "a noise floor is no span");
+                continue;
+            }
+
+            // The second account: this span with every one of the other side that is kept,
+            // the oldest first or not, and with those that are not.
+            let others = &told[1 - side][..count[1 - side]];
+            let kept_from = others.len().saturating_sub(K);
+            let mut lost = false;
+            let mut expected = 0;
+            // the ring is walked from its first place, whatever is the oldest in it
+            for ring in 0..K {
+                let Some(at) = (kept_from..others.len()).find(|at| at % K == ring) else { continue };
+                let other = others[at].expect("told");
+                let (mine, theirs) = if side == 0 { (&span, &other) } else { (&other, &span) };
+                let sure = both_pair(mine, theirs);
+                assert_eq!(on_air_together(&mine.summary, &theirs.summary), sure);
+                assert_eq!(windows_overlap(&theirs.summary, &mine.summary), windows_overlap(&mine.summary, &theirs.summary));
+                let extents = (mine.edges(), theirs.edges());
+                if sure.at_least_us == 0 || !both_match(extents.0, extents.1) {
+                    continue;
+                }
+                model.pairs += 1;
+                if model.crowded_out > 0 {
+                    continue;
+                }
+                let (start, end) = (mine.summary.start_us, mine.summary.start_us + mine.summary.window_us as u64);
+                let receivers = (mine.summary.receiver, theirs.summary.receiver);
+                let found = series.iter().position(|s| s.is_some_and(|s| {
+                    s.receivers == receivers && both_match(s.extents.0, extents.0) && both_match(s.extents.1, extents.1)
+                        && start as u128 <= s.to_us as u128 + cfg.gap_us as u128
+                        && s.from_us as u128 <= end as u128 + cfg.gap_us as u128
+                }));
+                let Some(place) = found.or_else(|| series.iter().position(Option::is_none)) else {
+                    // no place: from here on only what must hold of any proposal is asked
+                    model.crowded_out += 1;
+                    continue;
+                };
+                let s = series[place].get_or_insert(BothSeries { receivers, extents, pairs: 0, least_us: 0, most_us: 0, from_us: start, to_us: end, given: false });
+                s.pairs += 1;
+                s.least_us += sure.at_least_us;
+                s.most_us += sure.at_most_us;
+                s.from_us = s.from_us.min(start);
+                s.to_us = s.to_us.max(end);
+                if !s.given && s.pairs >= cfg.min_pairs && s.least_us >= cfg.min_together_us {
+                    s.given = true;
+                    expected += 1;
+                    let h = last.expect("a proposal is due");
+                    if expected == proposals {
+                        assert_eq!((h.own_receiver, h.peer_receiver, h.pairs), (s.receivers.0, s.receivers.1, s.pairs));
+                        assert_eq!(h.together, Bounds { at_least_us: s.least_us, at_most_us: s.most_us });
+                        assert_eq!((h.from_us, h.to_us), (s.from_us, s.to_us));
+                        assert_eq!((h.own_level.0, h.peer_level.0), (mine.summary.value_cdb, theirs.summary.value_cdb));
+                        assert_eq!((h.own_number, h.theirs), (mine.number, node_exchange::together::Theirs { peer: PEER, epoch: 1, number: theirs.number }));
+                    }
+                }
+            }
+            for other in others[..kept_from].iter().flatten() {
+                lost |= windows_overlap(&span.summary, &other.summary).at_most_us > 0;
+            }
+            let after = both.stats();
+            assert_eq!((after.own + after.declared, after.pairs), (before.own + before.declared + 1, model.pairs));
+            assert_eq!(after.proposals, before.proposals + proposals);
+            // one it may have been on air with was let go: never passed over in silence
+            assert!(!lost || after.late == before.late + 1, "a record came too late and nothing says so");
+            assert!(after.late == before.late || kept_from > 0, "nothing was let go");
+            if model.crowded_out == 0 {
+                assert_eq!((proposals, after.crowded_out), (expected, 0));
+            } else {
+                assert!(after.crowded_out > 0);
+            }
+
+            told[side][count[side]] = Some(span);
+            count[side] += 1;
+            for h in [given, last].into_iter().flatten() {
+                assert_eq!((h.peer, h.may_open_alert(), h.establishes_identity(), h.confidence_pct()), (PEER, false, false, 0));
+                assert!(h.pairs >= cfg.min_pairs && h.together.at_least_us >= cfg.min_together_us && h.together.at_least_us <= h.together.at_most_us);
+                // the time added up is not more than the time both truly were on air at once
+                let truly = both_truly(&told, &h) as u64 * BOTH_TICK_US;
+                assert!(h.together.at_least_us <= truly, "surely {} us together, and truly {truly}", h.together.at_least_us);
+                fold(&mut digest, h.together.at_least_us);
+                fold(&mut digest, h.together.at_most_us ^ (h.pairs as u64) << 40);
+                fold(&mut digest, h.from_us ^ h.to_us << 20);
+                fold(&mut digest, h.own_number << 32 | h.theirs.number);
+            }
+        }
+    }
+    let s = both.stats();
+    BothRun { own: s.own as u32, declared: s.declared as u32, pairs: s.pairs as u32, proposals: s.proposals as u32, late: s.late as u32, crowded_out: s.crowded_out as u32, digest }
+}
+
+/// How long two spans were surely, and may have been, on air at once, worked out from what
+/// each states, and held to how long they were.
+fn both_pair(a: &BothSpan, b: &BothSpan) -> node_exchange::together::Bounds {
+    use node_exchange::{together::Bounds, Detail};
+    let (x, y) = (&a.summary, &b.summary);
+    let (len_x, len_y) = (x.window_us as i64, y.window_us as i64);
+    let begins = y.start_us as i64 - x.start_us as i64;
+    let off = x.uncertainty_us as i64 + y.uncertainty_us as i64;
+    // a line with four corners: its least and its most over a range are at an end or a corner
+    let overlap = |d: i64| (len_x.min(d + len_y) - d.max(0)).max(0);
+    let corners = [begins - off, begins + off, -len_y, 0, len_x - len_y, len_x];
+    let inside = corners.iter().filter(|d| (begins - off..=begins + off).contains(*d)).map(|d| overlap(*d));
+    let (least, most) = inside.fold((i64::MAX, 0), |(l, m), o| (l.min(o), m.max(o)));
+    let windows = node_exchange::together::windows_overlap(x, y);
+    assert_eq!((windows.at_least_us, windows.at_most_us), (least as u64, most as u64));
+    // what a share in per mille leaves open, in millionths of a second
+    let share = |s: &node_exchange::Summary| match s.detail {
+        Detail::Span { on_air_pm: Some(pm), .. } => {
+            let part = |pm: i64| s.window_us as i64 * pm;
+            ((part(1_000) - part((pm as i64 - 1).max(0)) + 999) / 1_000, (part((pm as i64 + 1).min(1_000)) + 999) / 1_000)
+        }
+        _ => (s.window_us as i64, s.window_us as i64),
+    };
+    let ((off_x, on_x), (off_y, on_y)) = (share(x), share(y));
+    let sure = Bounds { at_least_us: (least - off_x - off_y).max(0) as u64, at_most_us: most.min(on_x).min(on_y) as u64 };
+    if sure.at_most_us > 0 {
+        let (from, to) = (a.from.max(b.from), (a.from + a.len).min(b.from + b.len));
+        let truly = (from..to.max(from)).filter(|t| a.on(*t) && b.on(*t)).count() as u64 * BOTH_TICK_US;
+        assert!(sure.at_least_us <= truly && truly <= sure.at_most_us, "truly {truly} us at once, and said to be {sure:?}");
+    }
+    sure
+}
+
+/// The ticks in which a span of the node's and one of the peer's that a proposal can rest
+/// on were on air at once, each tick once.
+fn both_truly(told: &[[Option<BothSpan>; 2 * BOTH_STEPS]; 2], h: &node_exchange::together::HeardByBoth) -> u32 {
+    let mut air = [[0u64; BOTH_TICKS / 64]; 2];
+    for (side, (receiver, extent)) in [(h.own_receiver, h.own_extent), (h.peer_receiver, h.peer_extent)].into_iter().enumerate() {
+        // every width here is even, so no half is lost in what the proposal says
+        let edges = (2 * extent.low_khz() as i64, 2 * extent.high_khz() as i64);
+        for s in told[side].iter().flatten().filter(|s| s.summary.receiver == receiver && both_match(s.edges(), edges)) {
+            for t in (s.from..s.from + s.len).filter(|t| s.on(*t)) {
+                air[side][t as usize / 64] |= 1 << (t % 64);
+            }
+        }
+    }
+    air[0].iter().zip(&air[1]).map(|(a, b)| (a & b).count_ones()).sum()
+}
+
+/// What `node-exchange` says two nodes measured at once, on made-up air of which every tick
+/// is known: spans that pause, windows of any length in any order, clocks off by as much as
+/// they say. What must hold:
+///
+/// - **"Surely at once" was at once.** For each pair of windows, and for all a proposal adds
+///   up: never more than the time both spans truly were on air, each tick counted once.
+///   And "at most" is never less than it, for a pair.
+/// - The least and the most that two windows overlap are what the four corners of the
+///   overlap give.
+/// - **A proposal is made once for a series**, when the pairs and the time asked for are
+///   there and not before; it opens no alert, establishes no identity and claims no
+///   confidence.
+/// - **A match that came too late is not passed over in silence.**
+/// - Each pair is counted once, whichever of the two came first; a noise floor is no span.
+///
+/// Two emitters on the same frequencies, one near each node, are in these worlds too, and
+/// give the same proposal: that is what its alternatives say.
+pub fn heard_by_both(data: &[u8]) {
+    let first = both_under(data);
+    assert_eq!(first, both_under(data), "the same air came out differently");
 }

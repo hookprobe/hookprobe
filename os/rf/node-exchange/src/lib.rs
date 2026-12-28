@@ -34,6 +34,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod together;
+
 use sensor_ingest::{Observation, TimeSource, Unit};
 
 pub const VERSION: u8 = 0;

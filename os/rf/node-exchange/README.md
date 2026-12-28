@@ -35,6 +35,31 @@ record from a peer this node knows nothing of, how many went missing (`first`).
 **A node speaks for itself.** A record that names another origin than the peer whose
 channel it came through is refused, so nothing is passed on for a third node.
 
+## What two nodes measured at once
+
+Step M4 asks that "cross-node correlation produces Inferred edges with the time
+uncertainty of both sides". [`together`](src/together.rs) is the arithmetic for that, for
+occupied spans. `Together` is told this node's own spans and what its peers declared, in
+any order, and adds up for how long a span of each was **surely** on air at once on the
+same frequencies. Once that is long enough, and in enough pairs of windows, it gives one
+`HeardByBoth`: the proposal that both nodes heard one transmission.
+
+- **Everything not known counts against it.** Two windows overlap for the least their
+  starts allow, with both nodes' uncertainties against them. A pause may lie anywhere in a
+  window, so a span on air for nine tenths of it is sure of the overlap less a tenth. A
+  span whose share on air was not measured is sure of nothing, and two that were each on
+  for half the time are not either: they may never have been on air at once.
+- **It joins nothing.** The proposal is `Inferred`, opens no alert and establishes no
+  identity. Its confidence is 0, which the schema asks of anything not calibrated.
+- **It cannot rule out** two transmitters on the same frequencies, one near each node, nor a
+  peer that states what it did not measure. Both are named in its `ALTERNATIVES`.
+- **The levels are given and not compared.** Two receivers with unlike antennas and gains,
+  one of them perhaps uncalibrated, say nothing of distance by their levels.
+- A match that can no longer be looked for, because the other side's record was let go, is
+  counted as `late`.
+
+A silent peer is not evidence: nothing here says that a node did **not** hear something.
+
 ## What the caller has to do
 
 - **Open the datagram.** The peer's channel authenticates and decrypts. That a record came
@@ -58,7 +83,11 @@ channel it came through is refused, so nothing is passed on for a third node.
   own counts and its own allowance, and its records stay its word.
 - Rule firings are not exchanged. The schema has them recorded by the kernel's rule path,
   and what a peer's firing would be here is not decided.
-- Two nodes' records are not compared. Each carries its time and how far off that may be;
-  step M4 needs a time service on both sides.
+- `together` compares occupied spans only, not occupancy or noise floors. It writes no edge:
+  whether a proposal becomes one, and of what kind, is for the graph's owner. It rests on a
+  time service at both nodes, which no node has: a clock further off than it says gives a
+  wrong proposal, and nothing here can tell. A window's length is taken as stated. Its
+  thresholds have no default, because nothing has been measured. An emitter that pauses
+  for more than about half the time is never proposed, however often both nodes hear it.
 - The buffer is in memory. What a node had not sent when its power went is lost, and only
   the change of epoch says so.
