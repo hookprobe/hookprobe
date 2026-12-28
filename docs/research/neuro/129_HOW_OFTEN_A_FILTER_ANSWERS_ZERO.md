@@ -109,7 +109,7 @@ the minutes, the inside answers and the look afterwards. The step from the recor
 ## 8. Correction after the result (2026-12-28)
 
 **The fault:** AdGuard's list writes most of its exceptions as `@@||name^|` or `@@|name^|`. The counter read only `@@||name^`: 11 of 204. The rest stood among the "lines not used". intel-data found it while checking doc 132; its first recount was equal
-because its program had the same gap. The counter is repaired, and the same saved files were counted once more. Exceptions with a `*` (9) and one with a pattern are still not read.
+because its program had the same gap. The counter is repaired, and the same saved files were counted once more. Still not read: the 12 exceptions that are patterns, not names.
 
 | | As published | Corrected |
 |---|---|---|
