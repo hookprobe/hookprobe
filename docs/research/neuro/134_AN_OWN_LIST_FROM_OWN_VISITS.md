@@ -175,3 +175,23 @@ Sums before the visit:
 38561198ea004e594a291b95de42ec138c62b26765cbc74333a7991dcc6d6035  free5.txt
 83daeb823ea26ac90b667cfd5bf0b5b36e1c007fff49411fb7fbdc442f89ccbd  full2.txt
 ```
+
+## 13. The third set: result (2026-12-28)
+
+Of the 150 websites 114 opened, 34 were still loading after 15 seconds and 2 gave an error. Slow ones count as opened, as section 8 set it: 148. 146 called names outside their own: 986 outside names, 8,705 requests, 2,533 of them to names in the reference. Sum of the visit: `c70448a9e3952a71b4064ffb4fec4c0af0e1cc8868eaa77a97a5d752fe941a2c`.
+
+**1. The gain, on websites that had no part in finding any of the names.**
+
+| list | requests to names in the reference that it stops |
+|---|---|
+| the free list | 72.8% (1,843) |
+| with the ten | 75.1% (1,902), 2.3 points more |
+| with all 21 | 76.2% (1,929), 1.1 points more |
+
+The ten bring what they brought on the second half (2.7 there). The eleven bring about the one point that was expected. Together the 21 own names lift the free list by 3.4 points.
+
+**2. Which appear.** Five of the ten on 30 websites, the collecting address of Google Analytics alone on 18. Nine of the eleven on 14 websites, none on more than four. The eleven are real but rare: each is used by few websites.
+
+**3. New candidates.** Over all three sets the rule with K = 2 proposes 120 names; 23 of them were not proposed before. They are not judged or tested yet. At first sight about twelve are measurement and advertising names, one of them on 11 websites (`rm-script.dotmetrics.net`). Others are names people need, again: `play.google.com`, `t.co`, `raw.githubusercontent.com` and two Firebase names that apps depend on. The rule alone would have blocked them.
+
+**What follows.** The method keeps finding a handful of safe names per 150 websites, each worth a fraction of a point. The larger gap is elsewhere: about a quarter of the requests to known ad and tracker names still pass the free list with our names, and most of those names are called by one website only, where no rule of this kind can find them.
