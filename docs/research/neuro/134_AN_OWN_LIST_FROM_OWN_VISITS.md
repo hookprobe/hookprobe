@@ -106,3 +106,26 @@ With K = 2 the rule proposed 18 names the free list lacks. Each was judged by wh
 **What it brings.** On the websites that found them, the share of requests to known ad and tracker names that is stopped rises from 68.4% to 70.7%. That figure is flattering, since the same visits chose the names; the test half is still unopened and could measure it honestly. The gain is small. The worth of the method is the two names no large list has, both from our own region.
 
 **Decided by the operator (2026-12-28): the ten go into the list for devices.** `own_names.txt` is the sixth source of the free list (`tools/shield-lists/README.md`). Built with our own credit line: 8,316 names, sha256 `3d8c343aa352a3f371164651653a76eab8244cb21a6e6ccd5adc61ec58f6c161`; Shield's own reader takes every line and decides the ten as blocked trackers, `www.google.ro` and `www.recaptcha.net` as allowed. The shares of doc 132 on television, office and smart-home lookups were not counted again. The CM5 test uses a bench list with the ten (doc 132, section 7: sha256 `af9a655c…`), changed on the operator's word before the test began.
+
+## 10. The unopened half, for a new question (plan, 2026-12-28, before any visit)
+
+The test half was kept closed because the rule of section 3 did not reach its first mark. That question stays not settled. The half is now opened once for another one: **what do the ten names of section 9 bring on websites that had no part in finding them?**
+
+One visit of the 149 websites with `follow.mjs`, no list in the way. It counts when at least 120 open. Read from it, in this order:
+
+1. **The gain.** Of the requests to names in the reference: the share the free list stops, and the share the free list and the ten stop. No mark is set; the figure is reported as it comes. On the finding half it was 68.4% and 70.7%, so less than 2.3 points is expected here.
+2. **How many of the ten appear at all**, and on how many websites.
+3. **Only then, new candidates.** The rule with K = 2 runs over both halves together. Names it proposes that neither the free list nor the ten hold are judged one by one as in section 9. They are candidates for the operator, with no measured gain: after this visit there is no unseen half left to measure them on.
+
+Nothing here can bring a name into a device's list by itself.
+
+Sums before the visit:
+
+```
+8850151ba64bc75ae3a58b8dd4331a57d59e570e14f3bb89df5e40c6d21d6b24  own/b.txt
+533f2b1a56e59c96fd4c47b76db9718b834bd299b96d894e261a9513f742ac5d  follow.mjs
+3f5304a825edfe3ac7b27356cd6e662573ae55f2b46ec42026d969da7afa5e9f  own_list.py
+6bed5077e8f4ca06f79d19801276649bd9f1ae455499ed519f460d98f71cf860  own_names.txt
+38561198ea004e594a291b95de42ec138c62b26765cbc74333a7991dcc6d6035  free5.txt
+83daeb823ea26ac90b667cfd5bf0b5b36e1c007fff49411fb7fbdc442f89ccbd  full2.txt
+```
