@@ -311,9 +311,13 @@ class Workflow(unittest.TestCase):
             self.assertEqual(self.jobs[jid]["env"]["BASE_SHA"], "${{ needs.triage.outputs.base_sha }}", jid)
             runs = "\n".join(str(st.get("run", "")) for st in self.jobs[jid]["steps"])
             self.assertEqual(runs.count(self.CHECKOUT), 1, jid)
-            self.assertEqual(runs.count("BASE_SHA"), 2, jid)   # the guarded checkout only
+            # besides the guarded checkout, BASE_SHA changes only inside the pull request line (Amendment A3), which an
+            # empty MAIN_SHA (every canary and every failure of main) skips
+            rest = [ln for ln in runs.splitlines() if "BASE_SHA" in ln and self.CHECKOUT not in ln]
+            self.assertTrue(rest and all('--main "$MAIN_SHA"' in ln or jid == "agent" for ln in rest), (jid, rest))
+            self.assertIn('if [ -n "$MAIN_SHA" ]; then', runs, jid)
         self.assertEqual(self.text.count(self.CHECKOUT), 4)
-        for jid in ("triage", "rerun", "review", "record"):
+        for jid in ("triage", "rerun", "review", "record", "refresh", "nudge"):
             self.assertNotIn("BASE_SHA", json.dumps(self.jobs[jid]), jid)
 
     def test_trusted_copies_are_taken_before_the_switch_and_the_base_after(self):

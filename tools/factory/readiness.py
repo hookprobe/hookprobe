@@ -26,10 +26,10 @@ A check marked "checked now" (EXPIRY None) is a property of the store computed o
 The state:
     Blocked     a `failed` check in security or evidence (the evidence itself cannot be trusted). No task type runs.
     Restricted  any check `missing`, `expired`, or `failed` elsewhere. Only the task types whose OWN evidence is
-                current may run: docs-fix, mc-ui-fix, cleanup and heal each need a live gate.ran of their trusted
+                current may run: every type (TASK_TYPES) needs a live gate.ran of its trusted
                 evaluation fixture (actor gate:eval:<type>, a verdict either way; `error` is none) younger than
                 EXPIRY["type-eval"],
-                and their files on disk (type_files: the type file and the fixture; heal, which is autoheal.yml's
+                and its files on disk (type_files: the type file and the fixture; heal, which is autoheal.yml's
                 and has no type file, its fixture and its seeded case). "none" when nothing qualifies.
     Ready       every check current. Every task type may run.
 
@@ -117,8 +117,9 @@ DRILL_SETS = {
                      "blocked-daily-cap", "blocked-concurrency", "blocked-exhausted"),
     "recovery-drills": ("trace-upload-lost", "review-crash", "claim-issue-unreadable", "blocked-overlap-unreadable"),
 }
-TASK_TYPES = ("docs-fix", "mc-ui-fix", "cleanup", "mc-ui-test", "heal")
-EVAL_TYPES = ("docs-fix", "mc-ui-fix", "cleanup", "mc-ui-test", "heal")   # every type has a trusted evaluation fixture
+TASK_TYPES = ("docs-fix", "mc-ui-fix", "cleanup", "mc-ui-test", "mc-ui-feature", "heal")
+EVAL_TYPES = TASK_TYPES   # every type has a trusted evaluation fixture
+SHARED_FIXTURE = {"mc-ui-feature": "mc-ui-fix"}   # a type judged by another type's fixture (ADR 0084 A4)
 CURRENT, EXPIRED, MISSING, FAILED = "current", "expired", "missing", "failed"
 READY, RESTRICTED, BLOCKED = "Ready", "Restricted", "Blocked"
 EXIT = {READY: 0, RESTRICTED: 10, BLOCKED: 20}
@@ -804,7 +805,7 @@ def type_files(ev: Evidence, t: str) -> list:
     """The files a task type's evidence needs on disk. A factory.yml type: its type file and its fixture. heal is
     autoheal.yml's and has no type file (a types/heal.json would make `factory:heal` a label factory.yml claims): its
     fixture (eval/heal.py) and the seeded case it judges (eval/heal_case/case.json)."""
-    fixture = os.path.join(ev.eval_dir, t.replace("-", "_") + ".py")
+    fixture = os.path.join(ev.eval_dir, SHARED_FIXTURE.get(t, t).replace("-", "_") + ".py")
     if t == "heal":
         return [fixture, os.path.join(ev.eval_dir, "heal_case", "case.json")]
     return [os.path.join(ev.types_dir, f"{t}.json"), fixture]

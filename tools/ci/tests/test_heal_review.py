@@ -69,7 +69,7 @@ class ReviewJob(unittest.TestCase):
         r = self.jobs["review"]
         self.assertEqual(r["needs"], ["triage", "agent", "regate"])
         self.assertEqual(r["if"], "needs.regate.result == 'success' && needs.agent.outputs.proposed == 'true'")
-        self.assertEqual(list(self.jobs), ["triage", "rerun", "agent", "judge", "regate", "review", "propose", "record"])
+        self.assertEqual(list(self.jobs), ["triage", "rerun", "refresh", "nudge", "agent", "judge", "regate", "review", "propose", "record"])
 
     def test_privileges_equal_the_factory_review_job(self):
         r, f = self.jobs["review"], self.factory["review"]

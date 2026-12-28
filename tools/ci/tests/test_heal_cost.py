@@ -511,7 +511,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(set(re.findall(r"secrets\.(\w+)", json.dumps(self.jobs["agent"]))),
                          {"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "FACTORY_GATEWAY_TOKEN"})
         self.assertEqual(self.jobs["agent"]["permissions"], {"contents": "read"})
-        self.assertEqual(self.jobs["record"]["permissions"], {"issues": "write"})
+        self.assertEqual(self.jobs["record"]["permissions"], {"issues": "write", "pull-requests": "write"})   # A3: comments on both
 
     def record(self, cost_raw, **env):
         """Run the record job's script with a stand-in `gh`, and return the comment it would post."""

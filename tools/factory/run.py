@@ -2976,7 +2976,7 @@ def heal_propose_stop(jt, env=None, gh_fn=None) -> str:
     "" = go on. The failed run comes from the workflow_run event file, the gate from the step's GATE. A heal canary
     is never asked: the default branch is green by construction there. The trace never changes the answer."""
     env = os.environ if env is None else env
-    if env.get("CANARY_BRANCH"):
+    if env.get("CANARY_BRANCH") or env.get("PR_NUMBER"):   # nor a pull request: main green is no news there
         return ""
     gate, why, check = str(env.get("GATE") or ""), "", "unreadable"
     try:

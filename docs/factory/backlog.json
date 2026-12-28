@@ -1,0 +1,222 @@
+{
+  "schema": 1,
+  "items": [
+    {
+      "id": "device-restriction-reason",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "My Network: say why a device is restricted",
+      "source": {"file": "docs/architecture/MissionControl.md", "ref": "6b. Network / Gateway"},
+      "after": [],
+      "build": "The device drawer in My Network shows the zone a device is in, but not who put it there. The device reports it for every lease in /api/devices as `policy_basis`: `default` (no rule, full access), `signed` (a line in the signed DEVICES.TXT), `owner_rule` (a rule you made in Mission Control) or `new_device` (restricted because it is new and not approved yet). Show it as one plain sentence under the zone in the drawer.",
+      "accept": [
+        "The drawer of a device says in plain words why it is in its zone, one sentence for each of the four values.",
+        "A device record without `policy_basis` (an older device) shows no such sentence, and the drawer is otherwise unchanged.",
+        "A value the UI does not know is not guessed: the sentence is left out.",
+        "The labelled sample devices do not claim a basis."
+      ],
+      "paths": ["os/mission-control/src/components/NetworkLive.tsx", "os/mission-control/src/store/api.ts"],
+      "api": [{"path": "/api/devices", "file": "os/kernel/kernel/src/mcstate.rs", "keys": ["policy", "policy_basis"]}]
+    },
+    {
+      "id": "device-likely-same",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "My Network: show when a private address is probably a device you know",
+      "source": {"file": "docs/design/heqk-parity-gaps.md", "ref": "G32"},
+      "after": ["device-restriction-reason"],
+      "build": "Phones change their private hardware address, so one phone can appear as several devices. The device compares TLS fingerprints and, for a private address, reports in /api/devices `likely_same_as`: null, or an object with `mac` (the earlier address), `basis` (`ja4`), `common` (fingerprints in common) and `jaccard` (overlap in percent). It is a hint for the owner, never a merge. Show it in the device drawer as one line that names the earlier device (its name when it is in the list, else its hardware address) and says how sure it is.",
+      "accept": [
+        "The drawer says that this is probably the same device as the earlier one, with the number of fingerprints in common and the overlap in percent.",
+        "The line is worded as a guess (\"probably\"), and nothing is merged, hidden or renamed because of it.",
+        "When `likely_same_as` is null or absent, nothing is shown.",
+        "The existing line about a rotated private address (same `identity`) keeps working; a device that has both does not say the same thing twice."
+      ],
+      "paths": ["os/mission-control/src/components/NetworkLive.tsx", "os/mission-control/src/store/api.ts"],
+      "api": [{"path": "/api/devices", "file": "os/kernel/kernel/src/mcstate.rs", "keys": ["likely_same_as", "basis", "common", "jaccard"]}]
+    },
+    {
+      "id": "certificate-wrong-address",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "Say which address to use when this one is not on the device certificate",
+      "source": {"file": "docs/ux-discovery/2026-11-17-a01-l02-journeys.md", "ref": "L-02 guidance"},
+      "after": [],
+      "build": "When Mission Control is opened by an address that is not on the device certificate, the browser warns on every visit and people learn to click warnings away. The device reports the facts in /api/health as `tls`: null (no certificate loaded), or `names` and `ips` (what the certificate covers), `not_after`, `request_host` (the address this request used) and `request_host_covered` (true or false). Add a small store for `tls`, read from the /api/health answer the UI already fetches, and one banner beside the other device-wide banners that shows only when `request_host_covered` is false.",
+      "accept": [
+        "With `request_host_covered` false, every screen shows one calm banner: this address is not on the device certificate, use one of these instead, followed by the names and addresses from `names` and `ips`.",
+        "With `request_host_covered` true, `tls` null or `tls` absent, no banner is shown.",
+        "The banner lists only names and addresses the device reported; it never suggests one from the UI's own text.",
+        "No second request to /api/health is added.",
+        "The banner reads well at phone width and never causes sideways scrolling."
+      ],
+      "paths": ["os/mission-control/src/store/deviceCert.ts", "os/mission-control/src/store/health.ts", "os/mission-control/src/components/ConfigBanners.tsx"],
+      "api": [{"path": "/api/health", "file": "os/kernel/kernel/src/http.rs", "keys": ["tls", "names", "ips", "not_after", "request_host", "request_host_covered"]}]
+    },
+    {
+      "id": "certificate-facts-card",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "Configuration and keys: show the certificate names and expiry",
+      "source": {"file": "docs/ux-discovery/2026-11-17-a01-l02-journeys.md", "ref": "L-02 guidance"},
+      "after": ["certificate-wrong-address"],
+      "build": "Nobody can see when the Mission Control certificate of the device runs out. The store added by the item before this one holds `tls` from /api/health. Add a card \"Mission Control certificate\" to the Configuration and keys page with the names and addresses it covers and the day it expires. `not_after` is the ASN.1 time as text, `YYMMDDhhmmssZ` (years 50 to 99 are 19xx) or `YYYYMMDDhhmmssZ`, always UTC.",
+      "accept": [
+        "The card lists the names and addresses the certificate covers and its expiry as a date.",
+        "Both time formats are read correctly; text in any other form is shown as \"not recorded\", never as a wrong date.",
+        "When the certificate has expired, or expires within 30 days of the clock of the browser, the card says so in words, not by colour alone.",
+        "When `tls` is null or absent the card says the device reported no certificate.",
+        "With no device answering, the card says so or carries values that are labelled as a sample, as the other cards of the page do."
+      ],
+      "paths": ["os/mission-control/src/components/ConfigurationApp.tsx", "os/mission-control/src/store/deviceCert.ts"],
+      "api": [{"path": "/api/health", "file": "os/kernel/kernel/src/http.rs", "keys": ["tls", "names", "ips", "not_after"]}]
+    },
+    {
+      "id": "lan-access-blocked-list",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "Protect: list the connections refused to private networks upstream",
+      "source": {"file": "docs/ux-discovery/2026-11-17-a01-l02-journeys.md", "ref": "A-01 explanation"},
+      "after": [],
+      "build": "Devices on the LAN may not reach private networks upstream unless an exception allows it. When a printer or NAS on the other side stops working, nothing in Mission Control says why. The device records each refusal and serves it in /api/lan-access: `blocked`, a list of `device` (hardware address), `src`, `dst`, `dport`, `proto`, `count`, `first_seen_s_ago`, `last_seen_s_ago`; and `counts` with `refused`, `allowed_by_owner`, `allowed_by_policy`, `exception_refused_by_guardrail`. Show the list in Protect, on the Enforcement and isolation tab, read only.",
+      "accept": [
+        "The tab has a card that lists each refused connection: which device (its name when the UI already knows one for that hardware address, else the address), where it tried to go (address, port and protocol), how often, and how long ago it was last tried.",
+        "One sentence says why: private networks upstream are closed by default, and only the owner or a signed policy opens them.",
+        "The card says the list is kept in memory and starts empty after a restart.",
+        "An empty list says that nothing was refused. A device that does not serve /api/lan-access shows \"not reported\", never an empty list or a zero.",
+        "The card changes nothing on the device: no button creates an exception."
+      ],
+      "paths": ["os/mission-control/src/components/ProtectApp.tsx", "os/mission-control/src/components/LanAccessBlocked.tsx", "os/mission-control/src/store/ownerRules.ts"],
+      "api": [{"path": "/api/lan-access", "file": "os/kernel/kernel/src/http.rs", "keys": ["counts", "refused", "blocked", "device", "dst", "dport", "proto", "count", "last_seen_s_ago"]}]
+    },
+    {
+      "id": "new-devices-waiting",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "My Network: show the new devices that wait for approval",
+      "source": {"file": "docs/architecture/MissionControl.md", "ref": "6b. Network / Gateway"},
+      "after": ["device-restriction-reason"],
+      "build": "The device can hold back devices it has never seen (setting `new_devices`). /api/new-devices reports `setting` (`full`, `internet_only` or `quarantine`), `warning` (null or a sentence written by the device), and `waiting`: the new restricted devices seen, each with `mac`, `policy`, `private_mac` and `seen_s_ago`; `more` is true when there were more than it keeps. Mission Control shows none of it. Add a read-only card at the top of My Network. Approving stays where it is today: moving the device to a zone in its drawer.",
+      "accept": [
+        "When `setting` is `internet_only` or `quarantine`, a card says what happens to a new device and lists the waiting ones with how long ago each was seen.",
+        "Choosing a waiting device that is in the device list opens its drawer; one that is not in the list shows its hardware address and no dead link.",
+        "`warning`, when the device sends one, is shown as the device wrote it.",
+        "When `more` is true the card says that the list is not complete.",
+        "When `setting` is `full` and there is no warning, or the device does not serve /api/new-devices, the card is not shown.",
+        "The card writes nothing to the device and does not offer to change the setting."
+      ],
+      "paths": ["os/mission-control/src/components/NetworkLive.tsx", "os/mission-control/src/components/NewDevicesCard.tsx", "os/mission-control/src/store/newDevices.ts"],
+      "api": [{"path": "/api/new-devices", "file": "os/kernel/kernel/src/ownerapi.rs", "keys": ["setting", "warning", "waiting", "policy", "private_mac", "seen_s_ago", "more"]}]
+    },
+    {
+      "id": "device-health-page",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "Administration: a page for what the device repaired by itself",
+      "source": {"file": "docs/architecture/MissionControl.md", "ref": "12. Administration"},
+      "after": [],
+      "build": "The device restarts its own parts when one fails and keeps a journal of it. /api/recoveries serves `total`, `pending`, `by_outcome`, `last_boot` (`reason`, `culprit`, `detail`), `now_ms`, `recoveries` (newest first: `component`, `kind`, `rung`, `outcome`, `repeats`, `t_detect_ms`) and `previous_boot` (null, or the journal of the boot before). Mission Control never shows it. Add the page /admin/health (Administration, Operations, Monitoring in the dashboard spec) with why the device last started and the list of repairs.",
+      "accept": [
+        "The page /admin/health says in plain words why the device last started (`last_boot.reason`), and shows `detail` when there is one.",
+        "It lists the repairs of this boot, newest first: which part, what went wrong, whether it recovered, and how long ago (`now_ms` minus `t_detect_ms`). `repeats` is shown when it is above one.",
+        "It shows the repairs of the boot before in their own list, or says that none were kept.",
+        "An empty journal says that nothing had to be repaired since the start. A device that does not serve /api/recoveries shows \"not reported\".",
+        "An unknown `kind`, `outcome`, `reason` or part name is shown as the device wrote it, not dropped.",
+        "The Configuration and keys page links to it. The Administration tab strip keeps its three tabs: a spec counts them.",
+        "The page is registered in SampleDataNotice as a live route, and with no device answering it says so and invents no repairs."
+      ],
+      "paths": ["os/mission-control/src/pages/admin/health.astro", "os/mission-control/src/components/DeviceHealthApp.tsx", "os/mission-control/src/store/recoveries.ts", "os/mission-control/src/components/ConfigurationApp.tsx", "os/mission-control/src/components/SampleDataNotice.tsx"],
+      "api": [{"path": "/api/recoveries", "file": "os/kernel/kernel/src/superv.rs", "keys": ["total", "pending", "by_outcome", "last_boot", "reason", "culprit", "detail", "now_ms", "recoveries", "component", "kind", "rung", "outcome", "repeats", "t_detect_ms", "previous_boot"]}]
+    },
+    {
+      "id": "device-health-crash-memory",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "Device health: the last crash and how full the memory is",
+      "source": {"file": "docs/architecture/MissionControl.md", "ref": "12. Administration"},
+      "after": ["device-health-page"],
+      "build": "/api/health also reports `last_crash` (null, or `kind`, `message`, `esr`, `elr`, `far`), `restart_backoff` (`crashes_in_a_row`, `waited_s`) and `memory` (`heap_used`, `heap_cap`, `frames_used`, `frames_cap` in bytes, `pressure_pct`, `under_pressure`). Mission Control shows none of these. Add two cards to the page /admin/health: the last crash, and memory. Read them from the /api/health answer the UI already fetches.",
+      "accept": [
+        "The crash card shows the kind and the message of `last_crash`, with the three registers behind a \"Details\" disclosure. With `last_crash` null it says that the start before this one did not end in a crash.",
+        "When `crashes_in_a_row` is above zero the card says how many crashes came in a row and how long the device waited before it started again.",
+        "The memory card shows `pressure_pct` and what is used of what there is, for the heap and for pages, and says in words when `under_pressure` is true.",
+        "A key the device does not report reads \"not reported\", never zero.",
+        "No second request to /api/health is added."
+      ],
+      "paths": ["os/mission-control/src/components/DeviceHealthApp.tsx", "os/mission-control/src/store/health.ts", "os/mission-control/src/store/deviceHealth.ts"],
+      "api": [{"path": "/api/health", "file": "os/kernel/kernel/src/http.rs", "keys": ["last_crash", "kind", "message", "esr", "elr", "far", "restart_backoff", "crashes_in_a_row", "waited_s", "memory", "heap_used", "heap_cap", "frames_used", "frames_cap", "pressure_pct", "under_pressure"]}]
+    },
+    {
+      "id": "new-devices-setting",
+      "state": "hold",
+      "title": "My Network: change what happens to new devices, with a preview",
+      "source": {"file": "docs/adr/0055-owner-policy-journal.md", "ref": "Decision"},
+      "owner": "operator",
+      "reason": "The API exists (POST /api/new-devices with a dry run), but this setting can cut a home's devices off. A person designs the approve step first, and the read view (new-devices-waiting) comes before it."
+    },
+    {
+      "id": "behaviour-evidence-view",
+      "state": "hold",
+      "title": "Show the behaviour evidence the device collects",
+      "source": {"file": "docs/architecture/MissionControl.md", "ref": "4. Detect"},
+      "owner": "hookprobes",
+      "reason": "GET /api/neuro is served, but what its numbers mean and how they may be worded belongs to the neuro work."
+    },
+    {
+      "id": "setup-network-qr",
+      "state": "hold",
+      "title": "Show the setup network as a QR code",
+      "source": {"file": "docs/design/heqk-parity-gaps.md", "ref": "G12"},
+      "owner": "homepods (kernel)",
+      "reason": "Needs the kernel: no API gives the setup password, and no factory type may write os/kernel for a feature (ADR 0084 D5)."
+    },
+    {
+      "id": "owner-key-shipping",
+      "state": "hold",
+      "title": "Ship the owner configuration key",
+      "source": {"file": "docs/design/heqk-parity-gaps.md", "ref": "G46"},
+      "owner": "operator",
+      "reason": "Built. It waits for an independent security review and a recorded sign-off, which a run cannot give."
+    },
+    {
+      "id": "radio-calibration-metal",
+      "state": "hold",
+      "title": "Prove channel moves and width changes on the air",
+      "source": {"file": "docs/design/heqk-parity-gaps.md", "ref": "G55"},
+      "owner": "homepods (kernel)",
+      "reason": "Built; what is missing is a run on the bench hardware. The same holds for G54 and G61."
+    },
+    {
+      "id": "network-graph-view",
+      "state": "hold",
+      "title": "Draw the evidence graph of the device",
+      "source": {"file": "docs/adr/0089-evidence-graph-and-service-contracts.md", "ref": "D1. One graph"},
+      "owner": "homepods (kernel)",
+      "reason": "/api/graph and /api/svcdeps exist only in bench builds, not in the shipping image, so a screen would have nothing to read."
+    },
+    {
+      "id": "rule-builder",
+      "state": "hold",
+      "title": "Detect: build and test a rule",
+      "source": {"file": "docs/architecture/MissionControl.md", "ref": "4. Detect"},
+      "owner": "homepods (kernel)",
+      "reason": "Needs the kernel: the device loads signed rule packs and has no API to try a rule."
+    },
+    {
+      "id": "playbook-engine",
+      "state": "hold",
+      "title": "Automate: playbooks that run",
+      "source": {"file": "docs/architecture/MissionControl.md", "ref": "7. Automate"},
+      "owner": "hookprobes",
+      "reason": "Needs an engine (os/conductor and the kernel). The screen exists and says that nothing runs."
+    },
+    {
+      "id": "fleet-gitops",
+      "state": "hold",
+      "title": "Fleet: desired state from Git and staged rollout",
+      "source": {"file": "docs/roadmap/BuildPlan.md", "ref": "3 · Fleet"},
+      "owner": "operator",
+      "reason": "No part of it exists, and it was planned for the retired Linux tier: it needs a design decision for heqk first."
+    }
+  ]
+}

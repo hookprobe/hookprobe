@@ -92,6 +92,7 @@ gate_g0() {
   step "CI tooling self-tests"          python3 -I -m unittest discover -s tools/ci/tests -t tools/ci -q
   step "factory lessons (ADR 0084)"     python3 -I tools/factory/lessons.py check
   step "factory task types (ADR 0084)"  python3 -I tools/factory/run.py types check
+  step "factory feature backlog (ADR 0084 A4)" python3 -I tools/factory/plan.py check
   step "factory tooling self-tests"     python3 -I -m unittest discover -s tools/factory/tests -t tools/factory -q
   step "brand (tokens, contrast, names, logo)" python3 -I tools/brand/lint.py --root "$ROOT"
   step "brand tooling self-tests"       python3 -I -m unittest discover -s tools/brand/tests -t tools/brand -q

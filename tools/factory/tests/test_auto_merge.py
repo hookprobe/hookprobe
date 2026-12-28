@@ -23,8 +23,8 @@ def cleanup():
 
 class TypeRule(unittest.TestCase):
     def test_only_cleanup_states_it_today(self):
-        states = {n: run.load_type(n).get("auto_merge") for n in ("cleanup", "docs-fix", "mc-ui-fix")}
-        self.assertEqual(states, {"cleanup": True, "docs-fix": None, "mc-ui-fix": None})
+        states = {n: run.load_type(n).get("auto_merge") for n in ("cleanup", "docs-fix", "mc-ui-fix", "mc-ui-feature")}
+        self.assertEqual(states, {"cleanup": True, "docs-fix": None, "mc-ui-fix": None, "mc-ui-feature": None})
 
     def test_bounds_a_type_file_cannot_widen(self):
         t = cleanup()

@@ -18,9 +18,8 @@ name: CodeQL
 on:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
-    paths-ignore: ["docs/**", "legacy/**", "**/*.md"]   # nothing there is compiled or run; main is still analysed
+  # Not on pull requests (2026-12-28): five jobs each that decide no merge, while the required checks waited for a
+  # runner. Every merge is analysed on main, and an alert opens there. For one branch: run this workflow by hand.
   schedule:
     - cron: "23 3 * * 1"
   workflow_dispatch:

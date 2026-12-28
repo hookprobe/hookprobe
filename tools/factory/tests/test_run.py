@@ -2018,7 +2018,8 @@ class Defuse(unittest.TestCase):
     def test_autoheal_proposal_body_uses_it_for_notes_and_flags(self):
         with open(os.path.join(ROOT, ".github", "workflows", "autoheal.yml"), encoding="utf-8") as f:
             text = f.read()
-        self.assertEqual(text.count('factory_run.py" defuse'), 3)   # the agent's notes, the FLAG lines, the reviewer's notes
+        # the agent's notes, the FLAG lines, the reviewer's notes; the two notes again for a repair on a pull request (A3)
+        self.assertEqual(text.count('factory_run.py" defuse'), 5)
         self.assertNotIn("sed 's/@/(at)/g' > \"$RUNNER_TEMP/notes.md\"", text)
 
 
