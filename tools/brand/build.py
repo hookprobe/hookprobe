@@ -16,7 +16,7 @@ Outputs (never edit):       brand/dist/tokens.css         semantic tokens, dark 
                             brand/dist/palette.svg        the ramps as a picture
                             brand/dist/themes.svg         both themes as a picture
                             brand/logo/*.svg              the logo files, framed to the artwork in assets/hookprobe-logo.svg
-                            os/kernel/kernel/src/login.html  the sign-in page the device serves, from brand/templates/sign-in.html
+                            os/kernel/kernel/src/{login,unclaimed}.html  the pages the kernel serves, from brand/templates/
                             brand/assets.json             every approved asset with its use, limits and SHA-256
                             brand/dist/figcraft-*.json    scripts for the design tool: the variables alone, and the whole library
                             the YAML front matter of DESIGN.md
@@ -855,12 +855,13 @@ def small_path(shapes: list) -> str:
 
 
 SHAPE = re.compile(r' d="([^"]+)"')
-SIGN_IN = ("brand/templates/sign-in.html", "os/kernel/kernel/src/login.html")
+DEVICE_PAGES = {"os/kernel/kernel/src/login.html": "brand/templates/sign-in.html",
+                "os/kernel/kernel/src/unclaimed.html": "brand/templates/not-claimed.html"}
 
 
-def gen_sign_in(root: str, css: str, logos: dict) -> str:
-    """The template as one file for the kernel: token values in place of names, the logo in place of its file."""
-    with open(os.path.join(root, SIGN_IN[0]), encoding="utf-8") as fh:
+def gen_device_page(root: str, template: str, css: str, logos: dict) -> str:
+    """A template as one file for the kernel: token values in place of names, the logo in place of its file."""
+    with open(os.path.join(root, template), encoding="utf-8") as fh:
         page = re.sub(r"<!--.*?-->|<link [^>]*>| data-theme=\"dark\"", "", fh.read(), flags=re.S)
     values = {}
     for selector in (":root {", '[data-theme="dark"] {'):
@@ -1030,7 +1031,8 @@ def outputs(root: str) -> dict:
     logos = gen_logos(root, t)
     out.update(logos)
     out["brand/assets.json"] = gen_assets(t, logos)
-    out[SIGN_IN[1]] = gen_sign_in(root, out["brand/dist/tokens.css"], logos)
+    for rel, template in DEVICE_PAGES.items():
+        out[rel] = gen_device_page(root, template, out["brand/dist/tokens.css"], logos)
     out["brand/dist/figcraft-variables.json"] = gen_figcraft(t)
     out["brand/dist/figcraft-library.json"] = gen_figcraft_library(t)
     with open(os.path.join(root, "tokens.json"), "rb") as fh:
