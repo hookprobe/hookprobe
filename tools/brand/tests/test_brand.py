@@ -234,6 +234,20 @@ class Repository(unittest.TestCase):
         self.assertEqual(list(gone), ["--hp-glow-purple"])
         self.assertEqual(sum(e.startswith("N1 ") for e in lint.check(self.root)), 2)
 
+    def test_a_faint_fill_as_text_fails(self):
+        t = tk.Tokens(tk.load(self.root))
+        faint = lint.faint_fills(t)
+        self.assertIn("--hp-color-status-critical", faint)               # Raspberry is about 3:1 on a dark surface
+        self.assertIn("--hp-red", faint)                                 # the old name the bridge maps to it
+        self.assertNotIn("--hp-color-status-critical-fg", faint)
+        self.assertNotIn("--hp-color-status-ok", faint)
+        self.assertEqual(lint.check_text_colour(self.root, t), [])       # the real stylesheets, as copied
+        self.append("os/mission-control/src/styles/shell.css",
+                    ".x { color: var(--hp-red); border-color: var(--hp-red); background-color: var(--hp-red); }\n"
+                    ".y { color: var(--hp-color-status-critical-fg); }\n")
+        hits = [e for e in lint.check(self.root) if e.startswith("C3 ")]
+        self.assertEqual(len(hits), 1, hits)                             # the text only: a border or a fill may take it
+
     def test_a_paid_debt_shows_as_a_baseline_to_lower(self):
         t = tk.Tokens(tk.load(self.root))
         counts = lint.ui_debt(self.root, t)

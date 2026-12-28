@@ -168,7 +168,7 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
 }
 .organism-pill--needs-attention { color: var(--hp-amber); border-color: rgba(255, 170, 0, 0.3); background: rgba(255, 170, 0, 0.07); }
 .organism-pill--needs-attention .organism-pill-dot { background: var(--hp-amber); box-shadow: 0 0 6px var(--hp-amber); }
-.organism-pill--critical { color: var(--hp-red); border-color: rgba(255, 107, 107, 0.35); background: rgba(255, 107, 107, 0.08); }
+.organism-pill--critical { color: var(--hp-color-status-critical-fg); border-color: var(--hp-color-status-critical-border); background: var(--hp-color-status-critical-subtle); }
 .organism-pill--critical .organism-pill-dot { background: var(--hp-red); box-shadow: 0 0 6px var(--hp-red); }
 .organism-pill-dot {
   width: 6px;
@@ -655,7 +655,7 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
 .shield-cat-fill { display: block; height: 100%; background: var(--hp-text-secondary); border-radius: 999px; }
 .shield-cat-count { font-family: var(--hp-font-mono); color: var(--hp-text-secondary); font-size: 13px; min-width: 44px; text-align: right; }
 .shield-cat-row--threat .shield-cat-fill { background: var(--hp-red); }
-.shield-cat-row--threat .shield-cat-label { color: var(--hp-red); }
+.shield-cat-row--threat .shield-cat-label { color: var(--hp-color-status-critical-fg); }
 .shield-tabs { display: flex; gap: 8px; }
 .shield-tab { font: inherit; font-size: 14px; min-height: 40px; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--hp-border); background: transparent; color: var(--hp-text-secondary); cursor: pointer; }
 .shield-tab--active { background: var(--hp-text-primary); color: var(--hp-void); border-color: var(--hp-text-primary); }
@@ -707,8 +707,8 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
 
 /* incidents */
 
-.pri--critical { color: var(--hp-red); background: rgba(255,107,107,0.12); }
-.pri--high { color: var(--hp-orange); background: rgba(255,107,0,0.12); }
+.pri--critical { color: var(--hp-color-severity-on-critical); background: var(--hp-color-severity-critical); }
+.pri--high { color: var(--hp-color-severity-on-high); background: var(--hp-color-severity-high); }
 .pri--medium { color: var(--hp-amber); background: rgba(255,170,0,0.12); }
 
 /* autonomous actions */
@@ -857,7 +857,7 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
  * outcome column yet, so the live feed shows confidence instead of a fabricated blocked/alert verdict. */
 .v--conf-high { color: var(--hp-green); background: rgba(0,255,157,0.1); }
 .v--conf-med { color: var(--hp-amber); background: rgba(255,170,0,0.1); }
-.v--conf-low { color: var(--hp-grey);  background: rgba(148,163,184,0.08); }
+.v--conf-low { color: var(--hp-text-muted);  background: rgba(148,163,184,0.08); }
 .det-link { color: var(--hp-cyan); text-decoration: none; font-size: 13px; }
 
 .det-engines { list-style: none; display: flex; flex-direction: column; gap: 10px; }
@@ -923,9 +923,9 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
 
 .zone-quarantine-note {
   font-size: 12px;
-  color: var(--hp-red);
-  background: rgba(248, 113, 113, 0.07);
-  border: 1px solid rgba(248, 113, 113, 0.15);
+  color: var(--hp-color-status-critical-fg);
+  background: var(--hp-color-status-critical-subtle);
+  border: 1px solid var(--hp-color-status-critical-border);
   border-radius: var(--hp-radius-sm);
   padding: 6px 10px;
   line-height: 1.4;
@@ -1082,7 +1082,7 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
 .policy--amber { color: var(--hp-amber);  background: rgba(251, 191, 36, 0.08); }
 .policy--grey { color: var(--hp-text-muted); background: rgba(71, 85, 105, 0.10); }
 .policy--blue { color: var(--hp-blue);   background: rgba(96, 165, 250, 0.08); }
-.policy--red { color: var(--hp-red);    background: rgba(248, 113, 113, 0.08); }
+.policy--red { color: var(--hp-color-status-on-critical); background: var(--hp-color-status-critical); }
 
 /* ---------------------------------------------------------------------------
  * List view
@@ -1435,9 +1435,9 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
   width: 100%;
   padding: 9px;
   border-radius: 6px;
-  border: 1px solid rgba(248, 113, 113, 0.25);
-  background: rgba(248, 113, 113, 0.06);
-  color: var(--hp-red);
+  border: 1px solid var(--hp-color-status-critical-border);
+  background: var(--hp-color-status-critical-subtle);
+  color: var(--hp-color-status-critical-fg);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -1445,8 +1445,7 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
   font-family: var(--hp-font);
 }
 .drawer-block-btn:hover:not(:disabled) {
-  background: rgba(248, 113, 113, 0.12);
-  border-color: rgba(248, 113, 113, 0.40);
+  background: var(--hp-color-state-pressed);
 }
 .drawer-block-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
@@ -1639,18 +1638,18 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
  * grant is missing.
  * ======================================================================== */
 .hp-live-state { display: flex; align-items: flex-start; gap: 12px; padding: 14px 4px; }
-.hp-live-state-icon { font-size: 18px; color: var(--hp-grey); flex-shrink: 0; line-height: 1; margin-top: 2px; }
+.hp-live-state-icon { font-size: 18px; color: var(--hp-text-muted); flex-shrink: 0; line-height: 1; margin-top: 2px; }
 .hp-live-state-icon--spin { display: inline-block; animation: hp-live-spin 1.1s linear infinite; }
 @keyframes hp-live-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 .hp-live-state-body { display: flex; flex-direction: column; gap: 4px; }
 .hp-live-state-label { font-size: 12px; font-weight: 700; color: var(--hp-text-muted); letter-spacing: 0.02em; }
-.hp-live-state-reason { font-size: 11.5px; color: var(--hp-grey); line-height: 1.45; }
+.hp-live-state-reason { font-size: 11.5px; color: var(--hp-text-muted); line-height: 1.45; }
 @media (prefers-reduced-motion: reduce) {
   .hp-live-state-icon--spin { animation: none; }
 }
 
 /* My Network — TLS flags (rule 125 known-bad TLS client, rule 126 Shield bypass) */
-.net-flag { color: var(--hp-red); font-weight: 600; }
+.net-flag { color: var(--hp-color-status-critical-fg); font-weight: 600; }
 /* A device that has not reported a score yet: neutral, never green (mock.ts protectionStatus 'unknown'). */
 .organism-pill--unknown { color: var(--hp-text-secondary); border-color: var(--hp-border); background: transparent; }
 .organism-pill--unknown .organism-pill-dot { background: var(--hp-text-muted); box-shadow: none; }

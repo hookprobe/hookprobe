@@ -24,6 +24,7 @@ down what is missing, propose an answer, and wait.
 | **T6** | A colour outside the palette: a brand colour that is not one of the five named ones, a `color.palette` entry that is not a grey, or any other token with a colour of its own |
 | **C1** | A text, button or status pair is below its WCAG 2.2 contrast |
 | **C2** | Two colours that must be told apart are too close, including for colour-blind readers |
+| **C3** | Mission Control sets text in a status or severity fill that is below 4.5:1 on a dark surface. Text takes the `-fg` name |
 | **R1** | A component recipe uses a raw value where a token belongs |
 | **V1** | Public text uses a wrong name |
 | **V2** | Public text uses a banned word |
@@ -38,7 +39,7 @@ down what is missing, propose an answer, and wait.
 | **N1** | Mission Control reads a `--hp-*` name that nothing defines, or one the bridge retires |
 
 D1, S1 to S7, E1 and W1 count findings per file against `tools/brand/baseline.json`. A count may fall and never rise, and a new file
-starts at zero. After a clean-up run `python3 tools/brand/lint.py --update-baseline`; `--drift` lists a baseline that is above its count. N1 has no allowance. Files in `brand/templates/` get no allowance.
+starts at zero. After a clean-up run `python3 tools/brand/lint.py --update-baseline`; `--drift` lists a baseline that is above its count. N1 and C3 have no allowance. Files in `brand/templates/` get no allowance.
 
 To check a draft: `python3 tools/brand/lint.py --css page.css` for styles, `--text page.md` for wording.
 
