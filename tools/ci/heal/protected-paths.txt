@@ -75,6 +75,8 @@ os/build/gen-heqk-dev-keys.sh
 
 # governance
 docs/adr/
+# how every component is watched (ADR 0092 D7): an agent must not weaken an answer to pass g0
+docs/security/component-watch.toml
 LICENSE
 LICENSING.md
 SECURITY.md
