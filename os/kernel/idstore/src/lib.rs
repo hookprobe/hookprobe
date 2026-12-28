@@ -9,6 +9,9 @@
 //! two-byte length and its bytes; the first two are the handshake. After that the ciphers count, so a message that is
 //! dropped, repeated, swapped or changed ends the connection.
 //!
+//! Rule: one open request per connection. A reply carries no number and belongs to the request before it, so the caller
+//! waits for the reply, or ends the connection, before it asks again.
+//!
 //! There are two requests: add one change, and read a customer's changes from a number on. Nothing can be changed or
 //! deleted. The connector does not understand the changes: whoever takes it over can hide or damage them, which
 //! heqk notices when it reads (`os/kernel/idlog`), and can see their bytes, which hold no personal data in clear.
