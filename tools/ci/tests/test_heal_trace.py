@@ -272,7 +272,8 @@ class EndToEnd(unittest.TestCase):
 
     def test_scenarios(self):
         import trace_drill
-        for name in ("honest", "human", "trace-upload-lost", "review-rejects", "already-proposed"):
+        for name in ("honest", "human", "trace-upload-lost", "review-rejects", "already-proposed",
+                     "pull-request", "pull-request-kernel"):   # ADR 0084 A3: these push to other people's branches
             with self.subTest(name):
                 r = trace_drill.run_scenario(name)
                 self.assertEqual(r["problems"], [], "\n".join(r["log"]))
