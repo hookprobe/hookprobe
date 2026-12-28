@@ -2064,6 +2064,39 @@ fn a_volume_full_of_snapshots_answers_every_command_through_the_event_loop() {
     assert!((a[2].u(2)..a[2].u(2) + 64).contains(&map_used), "the map's own blocks: {map_used}");
 }
 
+/// A volume with a snapshot filled to the last block a chunk may take, then emptied: more deletes than the reserve
+/// has room for, so some of them walk, also with no room left for the commit a reclaim begins with.
+fn full_then_emptied(n: &mut dyn Node) -> Vec<Ans> {
+    let me = dev(1);
+    let mut log = vec![];
+    for id in 1..=80u64 {
+        assert_eq!(upload(n, &me, 1, id, 0, &[chunk(1, id as u8)], b"m").error, 0);
+    }
+    let (c, _) = n.call(&me, 0, &req(msg::CREATE_SNAPSHOT, 1, 1, &[(0, V::U(1)), (1, V::U(0)), (2, V::B(b"s".to_vec()))]), &[]);
+    assert_eq!(c.error, 0, "{c:?}");
+    for (k, blocks) in [256usize, 32, 4, 1].into_iter().enumerate() {
+        let full = (0..2000u64).map(|i| upload_or_abort(n, &me, 1, 10_000 * (k as u64 + 1) + i, &[chunk(blocks, i as u8)])).find(|a| a.error != 0).expect("the volume fills");
+        assert_eq!(full.error, code::FULL, "{full:?}");
+    }
+    for id in 1..=80u64 {
+        let (d, _) = n.call(&me, 0, &req(msg::DELETE_OBJECT, 3, 1, &[(0, V::U(id)), (1, V::U(1))]), &[]);
+        assert_eq!(d.error, 0, "delete {id} on a full volume: {d:?}");
+    }
+    for id in [10_000, 10_001] {
+        let (v, _) = n.call(&me, 0, &req(msg::VERIFY_OBJECT, 4, 1, &[(0, V::U(id))]), &[]);
+        assert_eq!(v.error, 0, "{v:?}");
+        log.push(v);
+    }
+    log
+}
+
+#[test]
+fn a_full_volume_is_emptied_through_the_event_loop() {
+    let a = full_then_emptied(&mut direct());
+    assert_eq!(a, full_then_emptied(&mut looped()), "the same answers through the event loop");
+    assert_eq!(a, full_then_emptied(&mut looped_with_a_map()), "and with the allocation map and the ledger");
+}
+
 /// The schedule on a volume nobody writes to: after the first thirty days every day removes a snapshot and
 /// takes one, and the space in use stays where it is. With the allocation map and the ledger too, as the
 /// device runs it.
