@@ -281,15 +281,13 @@ fn attestation_parts(raw: &[u8]) -> Option<(Option<&[u8]>, &[u8])> {
     let mut r = Reader(raw);
     let (mut fmt, mut statement, mut auth_data) = (None, None, None);
     r.expect(&[0xa3])?;
+    // Three members are read and all three are needed below, so a repeated one is refused: another is then missing.
     for _ in 0..3 {
-        let again = match r.text()? {
-            b"fmt" => fmt.replace(r.text()?).is_some(),
-            b"attStmt" => statement.replace(self_statement(&mut r)?).is_some(),
-            b"authData" => auth_data.replace(r.bytes()?).is_some(),
+        match r.text()? {
+            b"fmt" => fmt = Some(r.text()?),
+            b"attStmt" => statement = Some(self_statement(&mut r)?),
+            b"authData" => auth_data = Some(r.bytes()?),
             _ => return None,
-        };
-        if again {
-            return None;
         }
     }
     let statement = statement?;
