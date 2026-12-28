@@ -908,13 +908,13 @@ overlap check reads the paths an issue names); and someone to watch a 120-minute
 
 ## Running an mc-ui-test
 
-`mc-ui-test` is the fifth task type (ADR 0084 Amendment A2, built 2026-12-27, **not run live**): one new unit
+`mc-ui-test` is the fifth task type (ADR 0084 Amendment A2, built 2026-12-27, first live run the same day): one new unit
 test file for Mission Control's store logic. It is the only type that may write inside a protected path, and
 only a file that does not exist yet.
 
 | | |
 |---|---|
-| Label | `factory:mc-ui-test`. **It must exist before a live run**: `gh label create factory:mc-ui-test` (not created by this change) |
+| Label | `factory:mc-ui-test` (created 2026-12-27) |
 | Allowed | one new file `os/mission-control/tests/unit/<name>.test.ts`, directly in that directory |
 | Never | a change to, removal of or rename of any existing file (scope check `S5`, guard `A1`); a fixture; a sub-directory; the UI source |
 | Size | at most 150 lines in 1 file. These are the upper bounds for any `new_files_only` type |
@@ -924,7 +924,7 @@ only a file that does not exist yet.
 | Agent tools | read, search and write files (no edit tool: it changes no existing file). No shell, no network |
 | Run limits | at most 30 turns and 80 tool calls |
 | Draft PR | always a draft that a person merges (`auto_merge` is refused for the type). It opens with: "This adds a test and changes no UI source, so the CM5 shipping payload does not change. A unit test is how gate g3 judges the UI: read what it asserts before merging." |
-| First live run | readiness under `FACTORY_READINESS=enforce` refuses a type with no live evidence of its own. Set the variable to `report` for the first run and back to `enforce` once the weekly archive holds it |
+| First live run | done 2026-12-27: run 52128849257 on issue #3019, merged as #3032. Readiness under `FACTORY_READINESS=enforce` refuses a type with no live evidence of its own, so the variable was `report` for that run; the type is allowed again once an archive holds it |
 
 What the checks do not judge: whether the assertions are the right ones. The author is told to declare `manual`
 when the source looks wrong; the reviewer and the person who merges read the test.
@@ -1596,8 +1596,9 @@ chain intact). Refusals, each writing nothing:
 **In the weekly archive** (`archive.py collect --decisions`), when an ADR changed in the window and its
 `record.json` changed in the window too, emit runs on the reconstructed trace before it is archived, with the
 deny-list from `FACTORY_DENYLIST_FILE`. Unset, the index line says `"emit": {"status": "skipped", "reason":
-"no deny-list: emit skipped"}` and only the reconstruction is archived. The workflow sets it when the secret
-`FACTORY_DENYLIST` exists (one keyword per line; the operator creates it, and it is not set yet):
+"no deny-list: emit skipped"}` and only the reconstruction is archived. No ADR has a `record.json` yet, so nothing
+has been emitted so far. The workflow sets the variable when the secret `FACTORY_DENYLIST` exists (one keyword per
+line; set 2026-12-27):
 `.github/workflows/factory-archive.yml`, step `collect`, maps it in `env:` as
 `DENYLIST: ${{ secrets.FACTORY_DENYLIST }}` and, before `archive.py collect`, writes it to the runner's temporary
 directory, never the workspace and never the uploaded archive:
