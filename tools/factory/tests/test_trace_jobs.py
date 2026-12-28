@@ -349,6 +349,16 @@ class Finish(Scratch):
         self.assertEqual(TR.trace_line(res), f"trace: {res['head']} (complete)")
         self.assertEqual(TR.trace_marker(res), f"<!-- factory-trace {res['head']} -->")
 
+    def test_one_damaged_file_costs_only_its_own_job(self):
+        d, rec = self.build()
+        with open(os.path.join(d, "factory-trace-claim", "claim.jsonl"), "ab") as f:
+            f.write(b"\xe2\x82")                                         # killed in the middle of a character
+        res, out = self.finish(d, rec)
+        self.assertIsNotNone(res["head"])
+        self.assertFalse(res["complete"])
+        self.assertTrue(any("the claim job could not be read" in r for r in res["reasons"]), res["reasons"])
+        self.assertEqual({e["producer"] for e in events(os.path.join(out, "trace.jsonl"))}, {"agent", "record", "regate"})
+
     def test_a_job_whose_trace_is_missing_makes_it_incomplete(self):
         d, rec = self.build(skip=("regate",))
         res, out = self.finish(d, rec)

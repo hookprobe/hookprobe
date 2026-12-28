@@ -80,6 +80,25 @@ class NewFiles(unittest.TestCase):
         got = self.ev(binary)
         self.assertTrue([v for v in got if v.startswith("A1 ")] and [v for v in got if v.startswith("A7 ")], got)
 
+    def test_a_line_break_only_some_programs_see_hides_nothing(self):
+        for ch in ("\x0c", "\x0b", "\x1c", "\x85", "\u2028", "\u2029", "\r"):
+            files = g.parse_diff(edit("src/lib.rs", add=(f"// ok{ch}#[ignore]",), rm=()))
+            self.assertEqual(files["src/lib.rs"]["add"], [f"// ok{ch}#[ignore]"])
+            self.assertTrue([v for v in g.evaluate(files, []) if v.startswith("A8")], ascii(ch))
+
+    def test_characters_a_reviewer_cannot_see_are_refused(self):
+        for ch in ("\u202e", "\u200b", "\u2066", "\ufeff", "\x00", "\ue000"):
+            v = g.evaluate(g.parse_diff(edit("src/lib.rs", add=(f"let a{ch} = 1;",), rm=())), [])
+            self.assertEqual([x[:2] for x in v], ["A8"], ascii(ch))
+            self.assertTrue(v[0].isascii())
+        for ok in ("\tlet a = 1;", "let a = 1;\r", "caf\u00e9 \u2014 \u2713"):
+            self.assertEqual(g.evaluate(g.parse_diff(edit("src/lib.rs", add=(ok,), rm=())), []), [])
+
+    def test_a_changed_link_target_is_seen(self):
+        for mode in ("120000", "160000"):
+            d = f"diff --git a/l b/l\nindex 1111111..2222222 {mode}\n--- a/l\n+++ b/l\n@@ -1 +1 @@\n-x\n+../y\n"
+            self.assertTrue([v for v in g.evaluate(g.parse_diff(d), []) if v.startswith("A7")])
+
     def test_a_pattern_outside_the_list_grants_nothing(self):
         d = new("tools/ci/x.test.ts")
         self.assertTrue(self.ev(d, ("tools/ci/*.test.ts",)))

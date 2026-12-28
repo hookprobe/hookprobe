@@ -17,6 +17,8 @@ weakening the gate. This guard rejects an autofix change that:
       the code under test prints, so an agent must never change what "pass" looks like
   A7  changes a file the diff cannot show as text (binary, symlink, submodule/gitlink) — the
       guard cannot judge what it cannot read
+  A8  adds a character a reader cannot see (control, zero-width, direction-changing, private or line
+      separator): it can hide a line from a rule here, or read differently from what it does
 
 Pass = the change MAY be proposed (draft PR) — a human still merges (Red tier).
 
@@ -39,6 +41,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAX_LINES = int(os.environ.get("AUTOFIX_MAX_LINES", "400"))
@@ -82,7 +85,27 @@ def is_tautology(line):
     return any(r.search(line) for r in _TAUTOLOGIES)
 
 
-BAD_MODE = re.compile(r"^(?:new file mode|new mode|deleted file mode|old mode) (120000|160000)")
+# A symlink or a submodule, by its mode. A changed link target has no mode line of its own: git shows the mode at
+# the end of the `index` line.
+BAD_MODE = re.compile(r"^(?:(?:new file mode|new mode|deleted file mode|old mode) |index [0-9a-f]+\.\.[0-9a-f]+ )(120000|160000)")
+
+
+def hidden_char(line):
+    """The first character of `line` a reviewer would not see, or "". Pure.
+
+    Every control, format (zero-width, direction-changing), private, unassigned and line-separator character except
+    the tab and one carriage return at the end. Some end a line for one program and not for another, so a rule that
+    reads lines can be walked past; the others are removed from the text the reviewing model is given."""
+    for ch in (line[:-1] if line.endswith("\r") else line):
+        if ch != "\t" and unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"):
+            return ch
+    return ""
+
+
+def git_text(*args):
+    """git's output with its bytes kept: no newline translation (`text=True` turns a lone carriage return into a line
+    break), undecodable bytes replaced."""
+    return subprocess.run(["git", *args], capture_output=True, check=True).stdout.decode("utf-8", "replace")
 
 
 def load_protected(path=os.path.join(HERE, "protected-paths.txt")):
@@ -172,7 +195,9 @@ def parse_diff(diff_text):
     # `diff --git` and that file's first `@@`. Inside a hunk every `+`/`-` line is CONTENT: an added
     # line whose text starts with `++` reads `+++…` and used to be skipped as a header, so it
     # escaped A2/A3/A4/A6 (and a context line ` rename to x` must not invent a path).
-    for line in diff_text.splitlines():
+    # Split on the newline only, as git does. str.splitlines() also breaks at a form feed, a vertical tab and six
+    # more characters, and what follows such a break has no `+`, so no rule ever saw it.
+    for line in diff_text.split("\n"):
         if cur is not None and not in_header and not line.startswith("diff --git "):
             if line.startswith("+"):
                 files[cur]["add"].append(line[1:])
@@ -243,7 +268,12 @@ def evaluate(files, protected, branch=None, require_branch=False, new_ok=()):
         ad = sum(1 for l in ch["add"] if TESTLIKE.search(l))
         if rm > ad:
             v.append(f"A2 {path}: removes {rm} test/assert/PASS line(s), adds {ad} (net weakening)")
+        if hidden_char(path):
+            v.append(f"A8 {ascii(path)}: the file name holds a character that cannot be seen")
         for l in ch["add"]:
+            bad = hidden_char(l)
+            if bad:
+                v.append(f"A8 {path}: adds a character that cannot be seen (U+{ord(bad):04X}): {ascii(l.strip())[:120]}")
             if is_tautology(l):
                 v.append(f"A2 {path}: adds an assertion that cannot fail: {l.strip()[:120]}")
             if SUPPRESS.search(l):
@@ -274,7 +304,8 @@ def main() -> int:
         print(f"FAIL: the type file could not be read (fail-closed): {type(e).__name__}")
         return 1
     if a.diff:
-        text = open(a.diff).read()
+        with open(a.diff, "rb") as f:
+            text = f.read().decode("utf-8", "replace")
         branch = a.branch
     else:
         mb = subprocess.run(["git", "merge-base", a.base, a.head], capture_output=True, text=True)
@@ -284,19 +315,17 @@ def main() -> int:
         # --no-renames: a rename is shown as delete + add, so BOTH paths are policy-checked.
         # --text: a `.gitattributes` `-diff` entry must not turn source changes into "Binary files
         # differ" and blind A2/A3/A4; real binaries then still trip A7 via the mode/binary checks.
-        text = subprocess.run(["git", "-c", "core.quotePath=false", "-c", "core.attributesFile=/dev/null",
-                               "diff", "--no-color", "--no-renames", "--text",
-                               "--no-ext-diff", "--no-textconv", mb.stdout.strip(), a.head],
-                              capture_output=True, text=True, check=True).stdout
+        text = git_text("-c", "core.quotePath=false", "-c", "core.attributesFile=/dev/null",
+                        "diff", "--no-color", "--no-renames", "--text",
+                        "--no-ext-diff", "--no-textconv", mb.stdout.strip(), a.head)
         branch = a.branch or os.environ.get("GITHUB_HEAD_REF") or subprocess.run(
             ["git", "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True).stdout.strip()
     files = parse_diff(text)
     if not a.diff:
         # Binary detection independent of --text (numstat prints "-\t-\t<path>" for binaries, and
         # honours a planted `-diff` attribute — which then ALSO trips A7).
-        ns = subprocess.run(["git", "diff", "--numstat", "--no-renames", mb.stdout.strip(), a.head],
-                            capture_output=True, text=True, check=True).stdout
-        for line in ns.splitlines():
+        ns = git_text("diff", "--numstat", "--no-renames", mb.stdout.strip(), a.head)
+        for line in ns.split("\n"):
             parts = line.split("\t", 2)
             if len(parts) == 3 and parts[0] == "-" and parts[1] == "-":
                 files.setdefault(parts[2], {"add": [], "del": [], "flags": set()})["flags"].add("binary")

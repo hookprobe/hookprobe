@@ -67,12 +67,13 @@ HUNK_RX = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 # read as an import: `import a from 'x'`, `import {a} from 'x'`, `import type ... from`, `export ... from`,
 # `} from 'x'`, and `import 'x'` (side effect). The call forms anywhere: `import('x')`, `require('x')`.
 _Q = r"""(?P<q>['"`])(?P<spec>[^'"`\n]{1,300})(?P=q)"""
+_S = r"(?:\s|/\*(?:[^*]|\*(?!/))*\*/)*"                 # blanks and comments: `from /* */ 'x'` is an import too
 SPEC_RXS = (
-    re.compile(r"^\s*(?:import|export|\})\b[^'\"`]*?\bfrom\s*" + _Q),
-    re.compile(r"^\s*\}\s*from\s*" + _Q),
-    re.compile(r"^\s*import\s*" + _Q),                   # import 'x' (side effect)
-    re.compile(r"\bimport\s*\(\s*" + _Q),                # import('x')
-    re.compile(r"\brequire\s*\(\s*" + _Q),               # require('x')
+    re.compile(r"^\s*(?:import|export|\})\b[^'\"`]*?\bfrom" + _S + _Q),
+    re.compile(r"^\s*\}" + _S + "from" + _S + _Q),
+    re.compile(r"^\s*import" + _S + _Q),                 # import 'x' (side effect)
+    re.compile(r"\bimport" + _S + r"\(" + _S + _Q),      # import('x')
+    re.compile(r"\brequire" + _S + r"\(" + _S + _Q),     # require('x')
 )
 CSS_IMPORT_RX = re.compile(r"@import\s+(?:url\(\s*)?(?P<q>['\"]?)(?P<spec>[^'\")\s;]{1,300})(?P=q)")
 PKG_RX = re.compile(r"^(@[a-z0-9][\w.-]*/[a-z0-9][\w.-]*|[a-z0-9][\w.-]*)(?:/|$)", re.I)
@@ -110,7 +111,8 @@ def plain(text, cap: int = TEXT_CAP) -> str:
 def added_lines(diff: str) -> list:
     """[(line number in the new file, text)] of the `+` lines of a one-file unified diff."""
     out, n, in_hunk = [], 0, False
-    for line in diff.splitlines():
+    for line in diff.split("\n"):      # the newline only: splitlines() would lose text after a form feed (autofix_guard.py)
+        line = line.removesuffix("\r")
         m = HUNK_RX.match(line)
         if m:
             n, in_hunk = int(m.group(1)), True
@@ -244,11 +246,10 @@ def project_ctx(package_json: str, tsconfig: str, used) -> dict:
 
 # ---------------------------------------------------------------- git
 def git(root: str, *args, ok=(0,)) -> str:
-    p = subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=root, capture_output=True, text=True,
-                       errors="replace")
+    p = subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=root, capture_output=True)
     if p.returncode not in ok:
-        raise RuntimeError(f"git {args[0]} failed: {plain(p.stderr.strip(), 300)}")
-    return p.stdout
+        raise RuntimeError(f"git {args[0]} failed: {plain(p.stderr.decode('utf-8', 'replace').strip(), 300)}")
+    return p.stdout.decode("utf-8", "replace")      # bytes, so that no newline is translated
 
 
 def commit(root: str, ref: str) -> str:

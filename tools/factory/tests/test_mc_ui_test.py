@@ -167,7 +167,10 @@ class Fixture(unittest.TestCase):
                      "import { h } from '../../src/store/health';", "import { p } from '../../package.json';",
                      "import { x } from '../../../kernel/tools/mc-e2e/x.ts';", "import { o } from './old.test.ts';",
                      "const m = await import('../../src/store/health.ts');", "const c = require('node:child_process');",
-                     "import {\n  x,\n} from\n  'node:os';"):
+                     "import {\n  x,\n} from\n  'node:os';", "import { x } from /**/ 'node:child_process';",
+                     "import/* ' */'node:fs';", "import { x } from // y\n 'node:os';", "const m = await import /**/ ('node:fs');",
+                     "const c = require/**/('node:fs');", "import { x } from \"data:text/javascript,'a'\";",
+                     "import { x } from 'node:\\x66s';"):
             self.assertEqual(self.failing(self.judge(GOOD + line + "\n")), ["imports"], line)
         only_node = GOOD.replace("import {\n  health,\n} from '../../src/store/health.ts';\n", "const health = () => null;\n")
         self.assertEqual(self.failing(self.judge(only_node)), ["imports"])     # it tests nothing of the UI

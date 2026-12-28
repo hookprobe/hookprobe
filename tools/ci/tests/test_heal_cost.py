@@ -258,6 +258,26 @@ class Records(unittest.TestCase):
                 self.report_md = f.read()
         return own, report
 
+    def test_the_loop_stops_once_the_machinery_changed(self):
+        def tampers(d, log, args, state, out):
+            args.trusted_before = "before"
+            return {"status": "stopped_at_limit", "detail": "turn limit"}
+        d = decision()
+        with tempfile.TemporaryDirectory() as t:
+            gr = os.path.join(t, "gate-results.json")
+            with open(gr, "w") as f:
+                json.dump({"workflow": "ci", "run_id": 1, "ts": "2026-12-13T00:00:00+00:00", "gates": []}, f)
+            with patch.object(heal.classify, "classify_results", return_value=[dict(d), dict(d)]), \
+                    patch.object(heal, "autofix", side_effect=tampers) as fix, \
+                    patch.object(heal, "trusted_snapshot", return_value="after"), \
+                    patch.object(sys, "argv", ["heal.py", "--results", gr, "--agent", "cmd:true", "--out", t]), \
+                    patch.dict(os.environ), contextlib.redirect_stdout(io.StringIO()):
+                os.environ.pop("GITHUB_OUTPUT", None)
+                self.assertEqual(heal.main(), 3)
+            self.assertEqual(fix.call_count, 1)
+            with open(os.path.join(t, "report.json")) as f:
+                self.assertEqual([r["status"] for r in json.load(f)], ["tamper_detected"])
+
     def test_the_report_says_why_an_attempt_ended_without_a_proposal(self):
         self.events([
             {"status": "blocked_needs_human", "branch": "autofix/x-a1",
@@ -395,7 +415,7 @@ class TriageSpend(unittest.TestCase):
         run = {"name": "ci", "head_branch": "main", "event": event, "head_sha": "a" * 40, "run_attempt": 1,
                "html_url": "https://example.invalid/run", "repository": {"default_branch": "main"}}
         sig, calls = "test_failure-0123456789ab", []
-        mark = {"body": triage_run.ATTEMPT_MARK}
+        mark = {"body": triage_run.ATTEMPT_MARK, "author": {"login": "github-actions"}}
 
         def fake_gh(*args, input_text=None):
             calls.append(args)

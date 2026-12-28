@@ -273,6 +273,16 @@ class Concurrency(unittest.TestCase):
         self.assertEqual(busy, ["factory.yml#501", "autoheal.yml#601"])
         self.assertEqual(len(run.agent_runs_busy("o/r", Gh(runs=self.RUNS, jobs=self.JOBS))), 3)
 
+    def test_claims_that_decide_together_let_only_the_limit_through(self):
+        jobs = {n: {"claim": "in_progress"} for n in (901, 902, 903, 904)}
+        runs = {"factory.yml": list(jobs)}
+        busy = {n: len(run.agent_runs_busy("o/r", Gh(runs=runs, jobs=jobs), own_run_id=str(n))) for n in jobs}
+        self.assertEqual(busy, {901: 0, 902: 1, 903: 2, 904: 3})     # with a limit of 2, the first two start
+
+    def test_a_model_job_not_listed_yet_has_not_finished(self):
+        gh = Gh(runs={"factory.yml": [5]}, jobs={5: {"claim": "completed"}})
+        self.assertEqual(run.agent_runs_busy("o/r", gh, own_run_id="9"), ["factory.yml#5"])
+
     def test_at_the_limit_the_claim_stops(self):
         self.assertEqual(run.MAX_AGENT_RUNS_AT_ONCE, 2)
         res, facts = claim(Gh(runs=self.RUNS, jobs=self.JOBS), env={"GITHUB_RUN_ID": "777"})

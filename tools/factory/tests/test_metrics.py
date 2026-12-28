@@ -124,11 +124,22 @@ class Summaries(unittest.TestCase):
         with open(T2, encoding="utf-8") as f:
             lines = f.read().splitlines()
         with open(os.path.join(d, "broken.jsonl"), "w", encoding="utf-8") as f:
-            f.write("\n".join(lines[:3] + lines[4:]) + "\n")   # a line dropped: the hash chain breaks
+            f.write("\n".join(lines[:1] + lines[2:]) + "\n")   # a line dropped: the hash chain breaks
         found, bad = metrics.load([d])
         self.assertEqual(found, {})
         self.assertEqual(len(bad), 1)
         self.assertIn("Invalid traces, left out: 1", metrics.report("2026-12", found, bad, [], REPO))
+
+    def test_an_incomplete_trace_is_counted_and_marked(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        with open(T2, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        with open(os.path.join(d, "cut.jsonl"), "w", encoding="utf-8") as f:
+            f.write("\n".join(lines[:3] + lines[4:]) + "\n")   # the claim job's last event never arrived
+        found, bad = metrics.load([d])
+        self.assertEqual(bad, [])
+        self.assertEqual([s["complete"] for s in found.values()], [False])
 
     def test_pr_number_forms(self):
         self.assertEqual(metrics.pr_number("https://github.com/o/r/pull/12"), 12)

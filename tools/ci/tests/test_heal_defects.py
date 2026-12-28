@@ -180,7 +180,7 @@ class TriageDedup(unittest.TestCase):
     SIG = "test_failure-0123456789ab"
 
     def issues(self):
-        mark = {"body": triage_run.ATTEMPT_MARK + "\n**Autofix attempt**"}
+        mark = {"body": triage_run.ATTEMPT_MARK + "\n**Autofix attempt**", "author": {"login": "github-actions"}}
         return [
             # full-text search hit: another failure whose body quotes this signature
             {"number": 7, "state": "OPEN", "title": "[ci-autoheal] g2 unknown (unknown-g2)", "comments": [mark, mark]},
@@ -188,6 +188,12 @@ class TriageDedup(unittest.TestCase):
             {"number": 9, "state": "CLOSED", "title": f"[ci-autoheal] g1 test_failure ({self.SIG})", "comments": [mark]},
             {"number": 10, "state": "OPEN", "title": f"[ci-autoheal] g1 test_failure ({self.SIG})", "comments": []},
         ]
+
+    def test_a_strangers_marker_uses_up_no_attempt(self):
+        mark = triage_run.ATTEMPT_MARK
+        issues = [{"comments": [{"body": mark, "author": {"login": "someone"}}, {"body": mark}, {"body": mark, "author": None},
+                                {"body": mark, "author": {"login": "github-actions"}}]}, {"comments": None}]
+        self.assertEqual(triage_run.attempts_made(issues), 1)
 
     def test_only_issues_titled_with_the_exact_signature(self):
         self.assertEqual([i["number"] for i in triage_run.same_signature(self.issues(), self.SIG)], [9, 10])
