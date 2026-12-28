@@ -157,15 +157,17 @@ QEMU **without** the four points: **0 of 11 attacks seen, 8 of 8 look-alikes qui
 
 ### 5.2 The four points in the replay (2026-12-28)
 
-HomePods put them on the branch `fix/rule127-own-address` (8ca17dff8, not on main at the time of this test). Replayed through that kernel in QEMU:
+HomePods put them into hookprobe/hookprobe#3100 (branch `fix/rule127-own-address`, not on main at the time of this test). Replayed through that kernel in QEMU; the
+first version and the one of the pull request (5a4248097) gave the same alerts:
 
-| | Main, 818faa93c | The branch as it is | The branch, replay corrected |
+| | Main, ad1863ed7 | The branch as it is | The branch, replay corrected |
 |---|---|---|---|
 | Attacks seen, of 11 | 0 | 9 | **11** |
 | Harmless look-alikes quiet, of 8 | 8 | 8 | **8** |
 
 - **The two misses of the second column are the replay's, not the rule's.** Both are for rule 127, which must know the router's own address. The router registers it at
   start-up, the replay never did. The correction is two lines in the replay, made in a throwaway copy and proposed to HomePods.
+- The third column was measured on the first version; the pull request differs from it only by later changes on main.
 - **Recorded lab attacks** (§4): rule 117 now sees three spreads that were missed (one sweep and two spreads over ports 5555 and 23). With the corrected replay, rule 127 sees the lab's
   real ARP attack, which was missed before. No alert disappeared, and ordinary traffic raised none.
 - For that, the lab's own router was given the replay's hardware address in the recordings. Before, rule 127 rightly took it for an impostor.
