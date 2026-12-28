@@ -22,14 +22,16 @@ cp "$tmp/ca.pem" "$tmp/server.pem" "$tmp/server.key" "$tmp/tls/"
   echo "GRANT SELECT, INSERT ON identity.changes TO 'connector'@'%';"; } > "$tmp/init/schema.sql"
 chmod -R a+rX "$tmp/tls" "$tmp/init"; chmod a+x "$tmp"   # the server in the container is another user; test keys only
 
+# Under /etc/mysql, because a host with a MySQL of its own (GitHub's machines) has an AppArmor profile that also binds
+# the one in the container and lets it read little else.
 "$oci" run -d --name "$name" --memory 700m -p 127.0.0.1::3306 -e MYSQL_ALLOW_EMPTY_PASSWORD=yes \
-  -v "$tmp/tls:/tls:ro" -v "$tmp/init:/docker-entrypoint-initdb.d:ro" "$image" \
-  --ssl-ca=/tls/ca.pem --ssl-cert=/tls/server.pem --ssl-key=/tls/server.key --innodb-buffer-pool-size=64M --performance-schema=OFF --skip-log-bin --mysqlx=OFF >/dev/null
+  -v "$tmp/tls:/etc/mysql/tls:ro" -v "$tmp/init:/docker-entrypoint-initdb.d:ro" "$image" \
+  --ssl-ca=/etc/mysql/tls/ca.pem --ssl-cert=/etc/mysql/tls/server.pem --ssl-key=/etc/mysql/tls/server.key --innodb-buffer-pool-size=64M --performance-schema=OFF --skip-log-bin --mysqlx=OFF >/dev/null
 port=$("$oci" port "$name" 3306 | head -1); port=${port##*:}
-# The first start works on a socket only. Over TCP it answers when the schema is in.
+# The first start works on a socket only. Over TCP, and encrypted, it answers when the schema is in.
 for i in $(seq 1 90); do
-  "$oci" exec "$name" mysql -h127.0.0.1 -uroot -e 'SELECT 1 FROM identity.changes LIMIT 1' >/dev/null 2>&1 && break
-  [ "$i" = 90 ] && { "$oci" logs "$name" 2>&1 | tail -20 >&2; exit 1; }
+  "$oci" exec "$name" mysql -h127.0.0.1 --ssl-mode=REQUIRED -uroot -e 'SELECT 1 FROM identity.changes LIMIT 1' >/dev/null 2>&1 && break
+  [ "$i" = 90 ] && { "$oci" logs "$name" 2>&1 | tail -40 >&2; exit 1; }
   sleep 1
 done
 rights=$("$oci" exec "$name" mysql -h127.0.0.1 -uroot -N -e "SHOW GRANTS FOR 'connector'@'%'")
