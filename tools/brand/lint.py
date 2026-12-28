@@ -47,6 +47,7 @@ PICTURES = ("assets/*.svg", "docs/assets/*.svg", "docs/design/images/*.svg", "br
 # Pictures and pages that others see and that carry their colours in the file; and how a colour is written in them.
 SHOWN = ("assets/*.svg", "docs/assets/*.svg", "docs/design/images/*.svg", "os/kernel/heqk-validation.html")
 WRITTEN = re.compile(r"(?<!&)#(?:[0-9a-f]{6}\b|[0-9a-f]{3,8}(?=\s*[;}\"']))|\b(?:rgb|hsl)a?\([^)]*\)", re.I)
+BITMAP = re.compile(r"\.(?:png|jpe?g|gif|webp|avif|bmp|tiff?|ico)$", re.I)
 SVG = "{http://www.w3.org/2000/svg}"
 SVG_ACTIVE = ("script", "foreignObject", "iframe", "image", "feImage", "audio", "video", "animate", "animateTransform", "animateMotion", "set")
 SVG_PROLOG = re.compile(r"<!DOCTYPE|<!ENTITY|<\?(?!xml\s)|<\?xml\s[^>]*encoding\s*=\s*[\"'](?!utf-8[\"'])|\0", re.I)
@@ -255,6 +256,23 @@ def check_pictures(root) -> list:
                     k = k.rsplit("}", 1)[-1]
                     if k.startswith("on") or (k == "href" and not v.startswith("#")) or loads(v):
                         out.append(f"P1 {rel}: <{tag} {k}> runs code or loads from outside the file")
+    return out
+
+
+def check_bitmaps(root, rules) -> list:
+    """A bitmap cannot be read here, so a person looks at it once and the list keeps its fingerprint."""
+    seen, out = {p["file"]: p["sha256"] for p in rules["pictures"]}, []
+    for top in ("assets", "docs"):
+        for d, dirs, files in os.walk(os.path.join(root, top)):
+            where = os.path.relpath(d, root).replace(os.sep, "/") + "/"
+            dirs[:] = sorted(x for x in dirs if not (where + x + "/").startswith(RECORDS))
+            for f in sorted(filter(BITMAP.search, files)):
+                with open(os.path.join(d, f), "rb") as fh:
+                    now = hashlib.sha256(fh.read()).hexdigest()
+                if seen.get(where + f) != now:
+                    why = "changed since a person looked at it" if where + f in seen else "is not on the list of pictures a person has looked at"
+                    out.append(f"P2 {where}{f}: {why}. Draw it as an SVG, or look at its logo, colours, names and claims and "
+                               f"write it in `pictures`, brand/rules.json, with sha256 {now}")
     return out
 
 
@@ -597,7 +615,7 @@ def check(root) -> list:
     if errs:
         return errs         # nothing else can be trusted while the tokens do not resolve
     errs = [f"G1 {rel}: out of date. Run tools/brand/build.py and commit the result" for rel in build.stale(root)]
-    errs += check_strays(root) + check_themes(t) + check_palette(t) + check_contrast(t) + check_more_contrast(t) + check_separation(t) + check_recipes(t) + check_pictures(root) + check_briefs(root, rules)
+    errs += check_strays(root) + check_themes(t) + check_palette(t) + check_contrast(t) + check_more_contrast(t) + check_separation(t) + check_recipes(t) + check_pictures(root) + check_bitmaps(root, rules) + check_briefs(root, rules)
     for rel in documents(root):
         errs += check_text(read(root, rel), rules, rel)
     return errs + check_logos(root) + check_templates(root, t) + check_debt(root, t) + check_theme_colour(root, t) + check_shown_colours(root, t) + check_names(root) + check_text_colour(root, t)

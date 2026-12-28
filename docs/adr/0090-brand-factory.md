@@ -120,7 +120,7 @@ Gate g0 runs the brand lint. This record adds four rules:
 | **B1** | A brief is malformed, too long for its layout, or asks for a look; or a made picture has no brief |
 | **W1** | Mission Control source gains a wrong name or a banned word. The count per file may fall and never rise |
 
-**Added 2026-12-28.** Rules C3 and N1. Every rule is written once, in `checks` of `brand/rules.json`, with the reason, the
+**Added 2026-12-28.** Rules C3, N1 and P2. Every rule is written once, in `checks` of `brand/rules.json`, with the reason, the
 exception and, where it judges written work, a wrong and a right example that the tests run. A test also checks that
 `DESIGN.md` still answers a fixed list of questions. No model takes part in any check.
 
