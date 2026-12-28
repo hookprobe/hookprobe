@@ -22,6 +22,8 @@
 //!   stored or fetched. The run's end writes the files whole and removes these; after a run that was cut off, the
 //!   next command does.
 //!
+//! - `read`: the size, dates, number and hash of each file when it was last read, and the day ([`reading`]). It only
+//!   saves reading the folder.
 //! - `highest`: the highest object number this state has used, so the number of a removed object is not given
 //!   to a new one (another device would see the new object as an older version of the old one).
 //! - `removing`: the object and generation a `remove` asked the node to delete, until the answer is known.
@@ -52,8 +54,11 @@ use std::path::{Component, Path, PathBuf};
 #[doc(hidden)]
 pub mod files;
 pub mod members;
+#[doc(hidden)]
+pub mod reading;
 
 use files::{replace, replace_private};
+use reading::Reading;
 
 /// The most objects the index of this shell holds: 16 MB while a command runs.
 pub const ROOM: usize = 1 << 20;
@@ -77,6 +82,8 @@ pub struct Config<'a> {
     /// `push` stores nothing when it would replace this many files the node already holds, or more: the owner
     /// looks first ([`MASS`]). 0: no bound.
     pub mass: usize,
+    /// `push` and `pull` read every file of the folder, also those that nothing says have changed ([`reading`]).
+    pub full: bool,
 }
 
 /// The default of [`Config::mass`]: the node's own first value for one device's changes in an hour
@@ -994,6 +1001,9 @@ fn files(folder: &Path, under: &str, out: &mut Vec<(String, PathBuf)>, skipped: 
     let mut entries: Vec<_> = std::fs::read_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))?.filter_map(Result::ok).collect();
     entries.sort_by_key(std::fs::DirEntry::file_name);
     for e in entries {
+        if under.is_empty() && e.file_name() == reading::TRIAL {
+            continue;
+        }
         let Some(part) = e.file_name().to_str().map(str::to_string) else {
             skipped.push((e.path().display().to_string(), "a name that is not UTF-8".into()));
             continue;
@@ -1070,6 +1080,10 @@ pub struct Pushed {
     pub stored: Vec<(String, u32, u64, u64)>,
     /// Files the node already holds as they are.
     pub same: usize,
+    /// Of the files in the folder: taken as unchanged without reading them, and how many days ago the longest unread
+    /// of them was read.
+    pub unread: usize,
+    pub oldest: Option<u64>,
     /// Not stored, and why.
     pub skipped: Vec<(String, String)>,
     /// Of the stored: files that had another name before. The old name and the new one.
@@ -1116,6 +1130,9 @@ fn stored_after_all(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Cl
     forget_pending(cfg.state);
     Ok(Some(generation))
 }
+
+/// Why a file is neither stored nor taken as it was.
+const DAMAGED: &str = "its bytes changed, and its size, date and change time did not: the disk may have damaged it, or the system did not record a change. Not stored: the node has it as it was. Move the file away and run `pull` for that one, or save it again to store it as it is now";
 
 /// The hash of an empty file: two empty files are not one that was renamed.
 const EMPTY: [u8; 32] = [0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14, 0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f, 0xb9, 0x24, 0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c, 0xa4, 0x95, 0x99, 0x1b, 0x78, 0x52, 0xb8, 0x55];
@@ -1172,11 +1189,25 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
 
     // A first pass for the hashes alone: each says whether the file is the one already stored. All of them
     // before anything is stored, so that a folder rewritten as a whole is seen as that.
-    let list: Vec<_> = list.into_iter().map(|(name, path)| (digest(&path), name, path)).collect();
+    let mut reading = Reading::open(cfg.state, folder, cfg.full);
+    reading.only(&list.iter().map(|l| l.0.as_str()).collect());
+    let mut damaged = BTreeSet::new();
+    let list: Vec<_> = list.into_iter().map(|(name, path)| {
+        let stored = table.get(&name).or_else(|| fetched.get(&name)).map(|r| &r.sha);
+        let read = reading.read(&name, &path, stored).map(|r| {
+            if r.damaged {
+                damaged.insert(name.clone());
+            }
+            (r.sha, r.len, r.stamp)
+        });
+        (read, name, path)
+    }).collect();
+    reading.save();
+    (done.unread, done.oldest) = (reading.unread, reading.oldest());
     if cfg.mass > 0 {
         let replaced = list.iter().filter(|(d, name, _)| {
             let row = table.get(name).or_else(|| fetched.get(name));
-            d.as_ref().is_ok_and(|d| row.is_some_and(|r| index.floor(r.object) == r.generation && r.sha != d.0))
+            !damaged.contains(name) && d.as_ref().is_ok_and(|d| row.is_some_and(|r| index.floor(r.object) == r.generation && r.sha != d.0))
         }).count();
         if replaced >= cfg.mass {
             done.held_back = replaced;
@@ -1207,6 +1238,10 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
     };
     away.retain(|(_, r)| !findings.iter().any(|f| matches!(f, Finding::Stale { object, .. } | Finding::Gone { object, .. } if *object == r.object)));
     for (read, name, path) in list {
+        if damaged.contains(&name) {
+            done.skipped.push((name, DAMAGED.into()));
+            continue;
+        }
         let (sha, len, written) = match read {
             Ok(d) => d,
             Err(e) => {
@@ -1681,6 +1716,8 @@ pub struct Pulled {
     pub resumed: usize,
     /// Objects not fetched: the folder holds the file this state last fetched, at the generation the index holds.
     pub same: usize,
+    /// Of those: taken as unchanged without reading them.
+    pub unread: usize,
 }
 
 /// The file `name` under `to`, its folders made, with no link on the way.
@@ -1759,6 +1796,7 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
     let mut fetched = open_table(cfg.state, "fetched")?;
     let mut table = open_table(cfg.state, "table")?;
     let home = same_name(to).is_some_and(|p| stored_from(cfg.state) == Some(p));
+    let mut reading = Reading::open(cfg.state, to, cfg.full);
     // The bytes of the files in the folder no row names, once they are asked for.
     let mut unnamed: Option<BTreeSet<[u8; 32]>> = None;
 
@@ -1791,7 +1829,13 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
             }
             let path = to.join(&name);
             let plain = name_ok(&name) && std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());
-            let here = if plain { digest(&path).ok().map(|d| d.0) } else { None };
+            let read = if plain { reading.read(&name, &path, Some(&sha)).ok() } else { None };
+            if read.as_ref().is_some_and(|r| r.damaged) {
+                done.refused.push((object, format!("{name}: {DAMAGED}")));
+                continue;
+            }
+            // Before a file is written over, it is read, whatever this said.
+            let here = read.map(|r| r.sha);
             if here == Some(sha) {
                 if home && table.get(&name).is_some_and(|r| r.object == object && r.generation < held) {
                     // Fetched into another folder and put here by hand since.
@@ -1977,6 +2021,8 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
             }
         }
     }
+    reading.save();
+    done.unread = reading.unread;
     settle_table(cfg.state, "table", &mut table)?;
     settle_table(cfg.state, "fetched", &mut fetched)?;
     done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0, records: None, schedule_changed: None, schedule_broken: None };
