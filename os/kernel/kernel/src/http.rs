@@ -949,6 +949,11 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
                 }
                 None => w.raw(",\"last_crash\":null"),
             }
+            // Finding F-07 (additive): the crashes in a row counted at this boot and the seconds it waited before starting.
+            {
+                let (n, waited) = crate::rstbackoff::status();
+                let _ = write!(w, ",\"restart_backoff\":{{\"crashes_in_a_row\":{},\"waited_s\":{}}}", n, waited);
+            }
             // Audit A7: the Wi-Fi self-heal state (additive). "degraded: ..." = Wi-Fi is off after a failed recovery in
             // the boot after the one Wi-Fi reboot; wired LAN, WAN and management keep running.
             {

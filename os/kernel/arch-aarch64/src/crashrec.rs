@@ -367,6 +367,91 @@ pub fn take_planned() -> Option<u32> {
     valid.then_some(r.code)
 }
 
+// --- the restart-backoff counter (security finding F-07) ---
+// How many crashes in a row the slot named here has had (`kernel/src/rstbackoff.rs` owns the policy). A record of its
+// own, same page as the records above (CM5: +0x700, 24 bytes; the planned reason ends at +0x618 and the journal starts
+// at +0x800), same FNV check, the same DRAM-retention rules: a panic / fault / watchdog / planned reset keeps it, a
+// power cut does not. Unlike the records above it is READ at boot, not taken: the booting kernel rewrites it.
+const BACKOFF_MAGIC: u64 = 0x314b_4252_4b51_4548; // "HEQKRBK1"
+
+#[repr(C)]
+struct BackoffRec {
+    magic: u64,
+    /// the slot letter (b'a' / b'b') of the kernel that wrote the record
+    slot: u32,
+    count: u32,
+    sum: u64,
+}
+
+#[cfg(not(feature = "cm5"))]
+static mut QEMU_BACKOFF: BackoffRec = BackoffRec { magic: 0, slot: 0, count: 0, sum: 0 };
+
+fn backoff() -> *mut BackoffRec {
+    #[cfg(feature = "cm5")]
+    {
+        (REC_PA + 0x700) as *mut BackoffRec
+    }
+    #[cfg(not(feature = "cm5"))]
+    {
+        core::ptr::addr_of_mut!(QEMU_BACKOFF)
+    }
+}
+
+fn backoff_sum(slot: u32, count: u32) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in slot.to_le_bytes().iter().chain(count.to_le_bytes().iter()).chain(b"rbk1") {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+/// Write the restart-backoff counter (replaces the previous one): `slot` = the running slot's letter.
+pub fn write_backoff(slot: u8, count: u32) {
+    let s = slot as u32;
+    unsafe { core::ptr::write_volatile(backoff(), BackoffRec { magic: BACKOFF_MAGIC, slot: s, count, sum: backoff_sum(s, count) }) };
+    clean_range(backoff() as usize, core::mem::size_of::<BackoffRec>());
+}
+
+/// Read the restart-backoff counter: (slot letter, crashes in a row). Power-on garbage, a torn write, a flipped bit
+/// or a slot that is not a letter read as None (= no count).
+pub fn read_backoff() -> Option<(u8, u32)> {
+    let r = unsafe { core::ptr::read_volatile(backoff()) };
+    let valid = r.magic == BACKOFF_MAGIC && (r.slot == b'a' as u32 || r.slot == b'b' as u32) && r.sum == backoff_sum(r.slot, r.count);
+    valid.then_some((r.slot as u8, r.count))
+}
+
+/// Forget the restart-backoff counter (the running slot is not known).
+pub fn clear_backoff() {
+    unsafe {
+        core::ptr::write_volatile(core::ptr::addr_of_mut!((*backoff()).magic), 0);
+        core::ptr::write_volatile(core::ptr::addr_of_mut!((*backoff()).sum), 0);
+    }
+    clean_range(backoff() as usize, core::mem::size_of::<BackoffRec>());
+}
+
+/// `[P-restart-backoff]` part: the counter reads back as written (and again: it is not taken), a flipped count, a slot
+/// that is no letter, a bare magic and a cleared record read as none. Restores what was there.
+pub fn backoff_selftest() -> bool {
+    let saved = read_backoff();
+    write_backoff(b'b', 5);
+    let back = read_backoff() == Some((b'b', 5)) && read_backoff() == Some((b'b', 5));
+    unsafe { (*backoff()).count ^= 1 };
+    let torn = read_backoff().is_none();
+    write_backoff(b'c', 1);
+    let letter = read_backoff().is_none();
+    write_backoff(b'a', 2);
+    clear_backoff();
+    let cleared = read_backoff().is_none();
+    unsafe { (*backoff()).magic = BACKOFF_MAGIC };
+    let stale = read_backoff().is_none();
+    match saved {
+        Some((s, c)) => write_backoff(s, c),
+        None => clear_backoff(),
+    }
+    back && torn && letter && cleared && stale && read_backoff() == saved
+}
+
 /// `[P-superv]` part: the reason is taken once; a flipped code / a bare magic never reads back. Restores what was
 /// there (the boot already took the real one).
 pub fn planned_selftest() -> bool {
