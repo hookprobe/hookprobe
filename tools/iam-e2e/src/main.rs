@@ -197,7 +197,8 @@ impl Server {
                 break;
             }
         }
-        self.memory.keep(self.log.memory())?;
+        // The store has nothing more. A change that was announced and never written must not stand in the way.
+        self.memory.keep(self.log.settled())?;
         if self.log.is_current() { Ok(()) } else { Err("the chain is older than what is remembered".into()) }
     }
 
@@ -274,7 +275,7 @@ impl Server {
                     Ok(user) => Author::Invited(user),
                     Err(_) => Author::Person(s.as_ref().map_err(Clone::clone)?),
                 };
-                said(self.desk.ask_new_key(v, TENANT, author, time, random()).map_err(no)?)
+                said(self.desk.ask_new_key(&self.log, v, author, time, random()).map_err(no)?)
             }
             "/new-key" => {
                 let c = self.desk.new_key(&self.log, v, q.get("client")?, q.get("attestation")?, time, &site).map_err(no)?;
@@ -310,7 +311,13 @@ impl Server {
             "/ask-second" => {
                 let w = self.second.as_ref().ok_or("nothing waits")?;
                 let c = self.desk.ask_second(&self.log, v, &inside?, w, time).map_err(no)?;
-                (format!("challenge={}\nchange={}", hex(&c), hex(format!("{:?}", w.change().ok_or("change")?.op).as_bytes())), None)
+                let op = w.change().ok_or("change")?.op;
+                // who may hold the account of the person who becomes admin
+                let opened = match op {
+                    Op::SetRole { user, .. } | Op::Lend { user, .. } => self.log.opened(user),
+                    _ => None,
+                };
+                (format!("challenge={}\nchange={}\nopened={}", hex(&c), hex(format!("{op:?}").as_bytes()), opened.map_or(String::new(), |(by, _)| by.to_string())), None)
             }
             "/approve-second" => {
                 let (w, mut out) = (self.second.as_ref().ok_or("nothing waits")?, [0; MAX_RECORD]);

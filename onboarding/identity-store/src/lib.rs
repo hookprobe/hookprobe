@@ -147,8 +147,10 @@ pub fn serve(mut s: TcpStream, key: &ResponderStatic, heqk: &[u8; 32], store: &m
     s.set_nodelay(true)?;
     let mut link = handshake(&mut s, key, heqk)?;
     let (mut sealed, mut plain) = (vec![0; MAX_REPLY + TAG], vec![0; MAX_REPLY]);
+    // Somebody can repeat a first message of heqk's that they recorded. Only a genuine request earns the long wait.
+    let mut wait = PROMPT;
     loop {
-        let message = match read_message(&mut s, &mut sealed[..MAX_REQUEST + TAG], IDLE) {
+        let message = match read_message(&mut s, &mut sealed[..MAX_REQUEST + TAG], wait) {
             Ok(m) => m,
             Err(e) if e.kind() == ErrorKind::UnexpectedEof => return Ok(()),
             Err(e) => return Err(e),
@@ -156,6 +158,7 @@ pub fn serve(mut s: TcpStream, key: &ResponderStatic, heqk: &[u8; 32], store: &m
         let mut request = [0; MAX_REQUEST];
         let n = link.open(message, &mut request).ok_or(bad("not the next message of this connection"))?;
         let request = Request::decode(&request[..n]).ok_or(bad("not a request"))?;
+        wait = IDLE;
         let n = answer(store, &request, &mut plain).ok_or(bad("reply too long"))?;
         let n = link.seal(&plain[..n], &mut sealed).ok_or(bad("reply too long"))?;
         write_message(&mut s, &sealed[..n])?;

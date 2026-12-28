@@ -115,7 +115,7 @@ impl World {
     }
     fn enrol(&mut self, user: u64, invite: u8, key: &Pk) -> Result<u64, Refusal> {
         let (r, v, rp) = (self.random(), who(202), self.rp);
-        let c = self.desk.ask_new_key(v, T, Author::Invited(user), at(self.up), r)?;
+        let c = self.desk.ask_new_key(&self.log, v, Author::Invited(user), at(self.up), r)?;
         let (cd, att) = key.create(&c);
         let c = self.desk.new_key(&self.log, v, &cd, &att, at(self.up), &site(&rp))?;
         let sig = *ed(invite).sk.sign(self.desk.asked(v).unwrap().0, None);
@@ -172,7 +172,7 @@ fn an_ordinary_day() {
     // Bob adds a second passkey: a new key, and a touch of the old one
     let bob2 = pk(13);
     let (v, rp, r) = (who(4), w.rp, w.random());
-    let c = w.desk.ask_new_key(v, T, Author::Person(&b), at(w.up), r).unwrap();
+    let c = w.desk.ask_new_key(&w.log, v, Author::Person(&b), at(w.up), r).unwrap();
     let (cd, att) = bob2.create(&c);
     let c = w.desk.new_key(&w.log, v, &cd, &att, at(w.up), &site(&rp)).unwrap();
     assert!(matches!(w.desk.asked(v).unwrap().1.op, Op::AddKey { .. }));
@@ -265,7 +265,7 @@ fn kinds_do_not_mix() {
         match kind {
             0 => w.desk.ask_sign_in(v, T, at(w.up), r),
             1 => w.desk.ask_confirm(v, &a, [3; 32], at(w.up), r),
-            2 => w.desk.ask_new_key(v, T, Author::Person(&a), at(w.up), r),
+            2 => w.desk.ask_new_key(&w.log, v, Author::Person(&a), at(w.up), r),
             _ => w.desk.ask_change(&w.log, Author::Person(&a), v, Op::RemoveUser { user: 3 }, at(w.up)),
         }
         .unwrap()
@@ -350,22 +350,22 @@ fn enrolling() {
     let n = w.change(&a, &ana, Op::Invite { role: Role::Viewer, key: *ed(30).pk, until }).unwrap();
     assert_eq!(why(w.enrol(n, 31, &pk(40))), Why::Change(Refused::Proof)); // without the invitation
     assert_eq!(why(w.enrol(n, 30, &bob)), Why::Change(Refused::Duplicate));
-    assert_eq!(why(w.enrol(3, 30, &pk(40))), Why::Change(Refused::NotAllowed)); // Bob is in already
-    assert_eq!(why(w.enrol(99, 30, &pk(40))), Why::Change(Refused::Unknown));
+    assert_eq!(why(w.enrol(3, 30, &pk(40))), Why::Unknown); // Bob is in already
+    assert_eq!(why(w.enrol(99, 30, &pk(40))), Why::Unknown);
     // a passkey made for another question
     let (v, rp, r) = (who(5), w.rp, w.random());
-    w.desk.ask_new_key(v, T, Author::Invited(n), at(w.up), r).unwrap();
+    w.desk.ask_new_key(&w.log, v, Author::Invited(n), at(w.up), r).unwrap();
     let (cd, att) = pk(40).create(&[1; 32]);
     assert!(matches!(why(w.desk.new_key(&w.log, v, &cd, &att, at(w.up), &site(&rp))), Why::Answer(_)));
     // one key registered, another one touched
     let r = w.random();
-    let c = w.desk.ask_new_key(v, T, Author::Invited(n), at(w.up), r).unwrap();
+    let c = w.desk.ask_new_key(&w.log, v, Author::Invited(n), at(w.up), r).unwrap();
     let (cd, att) = pk(40).create(&c);
     let c = w.desk.new_key(&w.log, v, &cd, &att, at(w.up), &site(&rp)).unwrap();
     let sig = *ed(30).sk.sign(w.desk.asked(v).unwrap().0, None);
     assert_eq!(why(w.finish(v, &Proof::Enrol(sig, pk(41).get(&c).touch()))), Why::Change(Refused::Proof));
     w.enrol(n, 30, &pk(40)).unwrap();
-    assert_eq!(why(w.enrol(n, 30, &pk(41))), Why::Change(Refused::NotAllowed)); // an invitation works once
+    assert_eq!(why(w.enrol(n, 30, &pk(41))), Why::Unknown); // an invitation works once
 }
 
 #[test]
@@ -540,4 +540,168 @@ fn the_list_is_overdue() {
     w.change(&a, &ana, Op::Review).unwrap();
     assert_eq!(w.role(&mut a), Ok(Role::Admin));
     assert_eq!(w.sign_in(&bob).unwrap().1, Role::Analyst);
+}
+
+/// Strangers ask to enrol with a number they guessed. They must not take the places of people who are inside.
+#[test]
+fn many_strangers_with_a_guessed_invitation() {
+    let (mut w, ana, bob, a, _) = office();
+    let until = T0 + w.up + HOUR;
+    let n = w.change(&a, &ana, Op::Invite { role: Role::Viewer, key: *ed(30).pk, until }).unwrap();
+    let (v, rp) = (who(5), w.rp);
+    let asked = |w: &mut World, v, n| {
+        let r = w.random();
+        w.desk.ask_new_key(&w.log, v, Author::Invited(n), at(w.up), r)
+    };
+    for no in [0, 1, 3, 99] {
+        assert_eq!(why(asked(&mut w, v, no)), Why::Unknown); // nobody invited has this number
+    }
+    let c = asked(&mut w, v, n).unwrap();
+    let (cd, att) = pk(41).create(&c);
+    w.desk.new_key(&w.log, v, &cd, &att, at(w.up), &site(&rp)).unwrap(); // a stranger gets as far as this
+    w.up += 1;
+    for i in 100..150 {
+        asked(&mut w, who(i), n).unwrap();
+    }
+    // the first stranger's question is gone, and everybody else can work
+    assert!(w.desk.asked(v).is_none());
+    w.sign_in(&bob).unwrap();
+    w.change(&a, &ana, Op::RemoveUser { user: 3 }).unwrap();
+    w.enrol(n, 30, &pk(40)).unwrap();
+}
+
+/// Bob changes his own passkeys while Ana removes him. Her change goes first.
+#[test]
+fn a_change_of_ones_own_keys_waits() {
+    let (mut w, ana, bob, a, b) = office();
+    let (dan, extra, va, vb, vd, rp) = (pk(15), pk(50), who(6), who(5), who(7), w.rp);
+    let until = T0 + w.up + HOUR;
+    let n = w.owner(Op::Invite { role: Role::Admin, key: *ed(24).pk, until }).unwrap();
+    w.enrol(n, 24, &dan).unwrap();
+    let d = w.sign_in(&dan).unwrap().0;
+    let add = |w: &mut World, v, s: &Session| {
+        let r = w.random();
+        let c = w.desk.ask_new_key(&w.log, v, Author::Person(s), at(w.up), r).unwrap();
+        let (cd, att) = extra.create(&c);
+        w.desk.new_key(&w.log, v, &cd, &att, at(w.up), &site(&rp)).unwrap()
+    };
+    let gone = Op::RemoveUser { user: 3 };
+    let person = |w: &mut World, v, s: &Session, op| w.desk.ask_change(&w.log, Author::Person(s), v, op, at(w.up)).unwrap();
+    let start = |w: &World| World { desk: Desk::new(), log: w.log.clone(), n: w.n, written: vec![], ..*w };
+    let waits = Err(Refusal { why: Why::Writing, user: Some(3) });
+
+    // his question is older; it does not help him
+    let mut x = start(&w);
+    let his = add(&mut x, vb, &b);
+    let hers = person(&mut x, va, &a, gone);
+    assert_eq!(x.finish(vb, &Proof::Touch(bob.get(&his).touch())), waits);
+    x.finish(va, &Proof::Touch(ana.get(&hers).touch())).unwrap();
+
+    // her question ran out, and nobody has asked anything since: he can go on
+    let mut x = start(&w);
+    person(&mut x, va, &a, gone);
+    x.up += 100;
+    let his = add(&mut x, vb, &b);
+    x.up += ANSWER_SECS - 100;
+    x.finish(vb, &Proof::Touch(bob.get(&his).touch())).unwrap();
+
+    // the owner key's question counts as well, and lasts ten minutes
+    let mut x = start(&w);
+    x.desk.ask_change(&x.log, Author::Owner, va, gone, at(x.up)).unwrap();
+    let sig = *ed(1).sk.sign(x.desk.asked(va).unwrap().0, None);
+    x.up += SECOND_SECS - 1;
+    let his = add(&mut x, vb, &b);
+    assert_eq!(x.finish(vb, &Proof::Touch(bob.get(&his).touch())), waits);
+    let mut in_time = World { desk: Desk::new(), log: x.log.clone(), n: 0, written: vec![], ..x };
+    x.up += 1;
+    assert_eq!(why(x.finish(va, &Proof::Owner(sig))), Why::TooLate);
+    in_time.up -= SECOND_SECS - 1;
+    in_time.desk.ask_change(&in_time.log, Author::Owner, va, gone, at(in_time.up)).unwrap();
+    let sig = *ed(1).sk.sign(in_time.desk.asked(va).unwrap().0, None);
+    in_time.up += SECOND_SECS - 1;
+    in_time.finish(va, &Proof::Owner(sig)).unwrap();
+
+    // the second admin is about to approve
+    let mut x = start(&w);
+    let (mut out, s) = ([0; MAX_RECORD], site(&rp));
+    let c = person(&mut x, va, &a, Op::Invite { role: Role::Admin, key: *ed(25).pk, until });
+    let Step::Second(len) = x.desk.approve(&mut x.log, va, &Proof::Touch(ana.get(&c).touch()), at(x.up), &s, &mut out).unwrap() else { panic!() };
+    let wait = Waiting::new(&x.log, &out[..len], at(x.up), &s).unwrap();
+    x.desk.ask_second(&x.log, vd, &d, &wait, at(x.up)).unwrap();
+    let his = add(&mut x, vb, &b);
+    assert_eq!(x.finish(vb, &Proof::Touch(bob.get(&his).touch())), waits);
+
+    // an admin does not wait, people who are not admins do not wait for each other, nor for another customer
+    let mut x = start(&w);
+    x.desk.ask_change(&x.log, Author::Owner, va, gone, at(x.up)).unwrap();
+    let hers = add(&mut x, vd, &a);
+    x.finish(vd, &Proof::Touch(ana.get(&hers).touch())).unwrap();
+    let mut x = start(&w);
+    let other = Chain::new(*b"customer-number2", *ed(1).pk);
+    x.desk.ask_change(&other, Author::Owner, va, Op::Invite { role: Role::Admin, key: *ed(25).pk, until }, at(x.up)).unwrap();
+    let c = add(&mut x, vd, &b); // Bob in a second browser
+    let his = add(&mut x, vb, &b);
+    assert_ne!(vb.id, vd.id);
+    x.finish(vb, &Proof::Touch(bob.get(&his).touch())).unwrap();
+    assert_eq!(why(x.finish(vd, &Proof::Touch(bob.get(&c).touch()))), Why::Change(Refused::Order));
+
+    // somebody who enrols does it once, and does not wait
+    let mut y = start(&w);
+    let n = y.owner(Op::Invite { role: Role::Viewer, key: *ed(26).pk, until }).unwrap();
+    person(&mut y, va, &a, gone);
+    y.enrol(n, 26, &pk(51)).unwrap();
+
+    // taking his own key away waits as well
+    let away = person(&mut x, vb, &b, Op::RemoveKey { user: 3, id: &extra.id });
+    person(&mut x, va, &a, gone);
+    assert_eq!(x.finish(vb, &Proof::Touch(bob.get(&away).touch())), waits);
+}
+
+/// The first admin goes on using the passkey while the change waits for the second one, and while it is written.
+#[test]
+fn a_passkey_that_goes_on_counting() {
+    let (mut w, ana, _, a, _) = office();
+    let (dan, rp, va, vd) = (pk(15), w.rp, who(5), who(6));
+    let s = site(&rp);
+    let until = T0 + w.up + HOUR;
+    let n = w.owner(Op::Invite { role: Role::Admin, key: *ed(24).pk, until }).unwrap();
+    w.enrol(n, 24, &dan).unwrap();
+    let d = w.sign_in(&dan).unwrap().0;
+    let count = |k: &Pk, counter| Pk { counter, ..k.clone() };
+    let mut out = [0; MAX_RECORD];
+    let c = w.desk.ask_change(&w.log, Author::Person(&a), va, Op::Invite { role: Role::Admin, key: *ed(25).pk, until }, at(w.up)).unwrap();
+    let Step::Second(len) = w.desk.approve(&mut w.log, va, &Proof::Touch(count(&ana, 5).get(&c).touch()), at(w.up), &s, &mut out).unwrap() else { panic!() };
+    let wait = Waiting::new(&w.log, &out[..len], at(w.up), &s).unwrap();
+    // from the first touch on, an older copy is noticed
+    assert_eq!(why(w.sign_in(&count(&ana, 5))), Why::CopiedKey);
+    w.sign_in(&count(&ana, 6)).unwrap();
+    let c = w.desk.ask_second(&w.log, vd, &d, &wait, at(w.up)).unwrap();
+    let Step::Write(done) = w.desk.approve_second(&mut w.log, vd, &wait, &count(&dan, 3).get(&c).touch(), at(w.up), &s, &mut out).unwrap() else { panic!() };
+    // both sign in again before the store has answered
+    w.sign_in(&count(&ana, 7)).unwrap();
+    w.sign_in(&count(&dan, 4)).unwrap();
+    w.log.apply(&out[..done.len], &s).unwrap();
+    for (k, last) in [(&ana, 7), (&dan, 4)] {
+        assert_eq!(why(w.sign_in(&count(k, last))), Why::CopiedKey);
+    }
+}
+
+/// After a power cut the announced change is not in the store: the next one must be possible.
+#[test]
+fn after_a_change_was_lost() {
+    let (mut w, ana, _, a, _) = office();
+    let (v, rp) = (who(5), w.rp);
+    let c = w.desk.ask_change(&w.log, Author::Person(&a), v, Op::Review, at(w.up)).unwrap();
+    let mut out = [0; MAX_RECORD];
+    let Step::Write(lost) = w.desk.approve(&mut w.log, v, &Proof::Touch(ana.get(&c).touch()), at(w.up), &site(&rp), &mut out).unwrap() else { panic!() };
+    // another one has to wait until the store has answered
+    assert_eq!(why(w.change(&a, &ana, Op::RemoveUser { user: 3 })), Why::Writing);
+    let mut l = Chain::new(T, *ed(1).pk);
+    l.remember(lost.memory);
+    for r in &w.written {
+        l.apply(r, &site(&rp)).unwrap();
+    }
+    l.settled();
+    w.log = l;
+    w.change(&a, &ana, Op::RemoveUser { user: 3 }).unwrap();
 }

@@ -10,30 +10,39 @@
 //! * only a permanent admin or the owner key gives anything: an invitation, a role, a loan, a recovery. Somebody who was
 //!   lent the admin role can only take away, and not from admins. Otherwise they could invite a second self and keep it;
 //! * the admin role takes two: the admin who gives it and a second one, or the owner key. That covers inviting an admin,
-//!   making or lending one, and recovering one, because whoever holds a recovery holds the account;
+//!   making or lending one, and recovering one, because whoever holds a recovery holds the account. It also covers
+//!   recovering somebody who was an admin in the last 90 days: otherwise one admin could take the role away, recover the
+//!   account for themselves, and ask for the role back;
+//! * the admin role is given only to somebody who has enrolled, never to an open invitation;
 //! * so nobody raises their own role, not even through another person's number;
 //! * an admin has only keys that cannot be synced (as far as the key says so, see `heqk_passkey`);
 //! * people cannot remove the last admin; the owner key can;
+//! * a person has at most [`MAX_KEYS_EACH`] passkeys and changes their own at most [`OWN_CHANGES`] times a day. Every
+//!   change makes the ones that wait void, so without a limit a viewer could keep others from ever changing anything;
 //! * every 90 days an admin confirms who has which role ([`Op::Review`]). Whoever was not confirmed has no role any more
 //!   until an admin gives it again or confirms the list. An admin who was not confirmed can look and confirm, nothing else,
 //!   so a customer who forgot is not locked out;
 //! * a person's number is the number of the change that invited them, so it is never used twice.
 //!
 //! What the CALLER must do, because this crate cannot:
-//! * [`Log::check`] a new record before it is written;
+//! * [`Log::accept`] a new record before it is written;
 //! * keep the [`Memory`] outside the database: [`Log::announce`] a change and store the memory, write the record, then
 //!   [`Log::apply`] it and store the memory again. When loading, [`Log::remember`] comes first. That is what tells the
 //!   real chain from an older copy, from one that ends differently, and from one that somebody made longer with a
-//!   back-dated change;
+//!   back-dated change. When the store has given everything it has, call [`Log::settled`] and store the memory: a change
+//!   that was lost before it was written must not stand in the way of the next one;
 //! * set `time` from its own clock when it writes a change, and only when that clock is set and plausible: after a change
 //!   from the far future only the owner key can write until that day. Pass the present time to [`Log::role`];
 //! * give every accepted sign-in's counter to [`Log::seen`], keep it, and give it again after loading;
-//! * make a fresh Ed25519 key for every invitation, give its secret to the invited person only, and store it nowhere;
+//! * have the invited person make a fresh Ed25519 key for every invitation, and take only its public half. Whoever holds
+//!   the secret becomes that person. When the role is admin, the second admin compares the key with that person;
+//! * show the second admin who opened the account of the person who is to become admin, and when ([`Log::opened`]);
 //! * refuse a credential id that another customer already uses;
 //! * show an admin the whole list ([`Log::users`]) before asking for the touch of a review, and remind them in time
 //!   ([`Log::confirmed`]);
 //! * report [`Refused::CopiedKey`] as an event of its own;
-//! * raise an event for every change; one signed by the owner key always raises an alert.
+//! * raise an event for every change; one signed by the owner key, and one that takes the admin role or an admin away,
+//!   always raises an alert. One admin can still take the role from all the others.
 //!
 //! What this does not protect against: a sign-in server that is itself taken over. A passkey shows no text, so such a
 //! server could present a change as a sign-in and obtain the touch.
@@ -54,6 +63,11 @@ pub const MAX_LEND_SECS: u64 = 4 * 3600;
 pub const MAX_INVITE_SECS: u64 = 7 * 24 * 3600;
 /// Roles are confirmed at least this often: 90 days.
 pub const REVIEW_SECS: u64 = 90 * 24 * 3600;
+/// Passkeys of one person.
+pub const MAX_KEYS_EACH: usize = 5;
+/// Changes of a person's own passkeys within [`OWN_SECS`].
+pub const OWN_CHANGES: u8 = 6;
+pub const OWN_SECS: u64 = 24 * 3600;
 /// The author number of the owner key.
 pub const OWNER: u64 = 0;
 
@@ -179,6 +193,10 @@ pub enum Refused {
     LastKey,
     /// An admin needs keys that cannot be synced.
     NeedsHardwareKey,
+    /// Only somebody who has enrolled can become admin.
+    NotEnrolled,
+    /// This person has changed their own passkeys too often today.
+    TooOften,
     /// The end is not after the change, or too far away.
     Until,
     /// The invitation has run out.
@@ -205,6 +223,20 @@ struct User {
     invite: Option<([u8; 32], u64)>,
     /// When an admin last gave or confirmed this person's role.
     confirmed: u64,
+    /// Who last invited or recovered this person, and when.
+    opened: (u64, u64),
+    /// When the admin role was last taken from this person.
+    was_admin: Option<u64>,
+    /// Changes of their own passkeys: since when, and how many.
+    own: (u64, u8),
+}
+
+/// The touches of a change that was checked and is not in the chain yet. Their owner may use the same passkey meanwhile,
+/// and its counter goes on; these touches are still good, for this change only.
+#[derive(Clone, Copy)]
+struct Held {
+    digest: [u8; 32],
+    touches: [Option<([u8; 32], u32)>; 2],
 }
 
 #[derive(Clone, Copy)]
@@ -246,13 +278,14 @@ pub struct Log<const USERS: usize, const KEYS: usize> {
     time: u64,
     users: [Option<User>; USERS],
     keys: [Option<Stored>; KEYS],
+    held: Option<Held>,
 }
 
 impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
     /// An empty chain. `owner` is the customer's Ed25519 owner key and comes from outside the database.
     pub const fn new(tenant: [u8; 16], owner: [u8; 32]) -> Self {
         let start = Head { number: 0, digest: [0; 32] };
-        Log { tenant, owner, head: start, memory: Memory { head: start, next: None }, time: 0, users: [const { None }; USERS], keys: [const { None }; KEYS] }
+        Log { tenant, owner, head: start, memory: Memory { head: start, next: None }, time: 0, users: [const { None }; USERS], keys: [const { None }; KEYS], held: None }
     }
 
     /// Say what was kept outside the database. Call it before the first [`apply`](Self::apply).
@@ -263,6 +296,15 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
     /// A change with these bytes comes next. Store the returned memory before the record is written.
     pub fn announce(&mut self, change: &[u8]) -> Memory {
         self.memory.next = Some(Sha256::digest(change).into());
+        self.memory
+    }
+
+    /// The store has given everything it has. If that ends where the memory ends, the announced change was never written:
+    /// it is forgotten, and another one may be made. If it turns up after all, it is refused. Store the returned memory.
+    pub fn settled(&mut self) -> Memory {
+        if self.head == self.memory.head {
+            self.memory.next = None;
+        }
         self.memory
     }
 
@@ -320,6 +362,17 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
         self.user(user).map(|u| u.confirmed)
     }
 
+    /// Who last invited or recovered this person ([`OWNER`]: the owner key), and when. Whoever that was may hold the
+    /// account, so show it to the second admin before this person becomes one.
+    pub fn opened(&self, user: u64) -> Option<(u64, u64)> {
+        self.user(user).map(|u| u.opened)
+    }
+
+    /// Does this person have an invitation or a recovery that can still be used?
+    pub fn invited(&self, user: u64, now: u64) -> bool {
+        self.is_current() && self.user(user).and_then(|u| u.invite).is_some_and(|(_, until)| now <= until)
+    }
+
     /// The ids of a person's passkeys, as far as the chain has been read.
     pub fn keys(&self, user: u64) -> impl Iterator<Item = &[u8]> {
         self.keys_of(user).map(Stored::id)
@@ -337,7 +390,7 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
             return Err(Refused::Time);
         }
         self.allowed(change)?;
-        if self.takes_two(change) && !self.users.iter().flatten().any(|u| self.second(change.author, u.number)) {
+        if self.takes_two(change) && !self.users.iter().flatten().any(|u| self.second(change.author, u.number, change.time)) {
             return Err(Refused::OwnerKey);
         }
         Ok(())
@@ -351,21 +404,48 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
                 Op::Invite { role, .. } => role == Role::Admin,
                 Op::SetRole { user, role } => role == Role::Admin && !admin(user),
                 Op::Lend { role, .. } => role == Role::Admin,
-                Op::Recover { user, .. } => admin(user),
+                Op::Recover { user, .. } => admin(user) || self.user(user).and_then(|u| u.was_admin).is_some_and(|t| c.time.saturating_sub(t) < REVIEW_SECS),
                 _ => false,
             }
     }
 
-    /// May this person be the second one for a change of `author`? A permanent admin who can sign in, and not the author.
-    pub fn second(&self, author: u64, user: u64) -> bool {
-        user != author && self.active_admin(user)
+    /// May this person be the second one for a change of `author`? A permanent admin who can sign in and is confirmed, and
+    /// not the author.
+    pub fn second(&self, author: u64, user: u64, now: u64) -> bool {
+        user != author && self.active_admin(user) && self.user(user).is_some_and(|u| !u.overdue(now))
     }
 
     /// Everything [`apply`](Self::apply) checks, except that the change was announced. A record that passes will be
-    /// taken over. **Call it before a new record is written:** the store never deletes, so a record that heqk refuses
-    /// afterwards would end the customer's chain for good.
+    /// taken over.
     pub fn check<'a>(&self, record: &'a [u8], site: &Site) -> Result<Change<'a>, Refused> {
         self.examine(record, site, false).map(|e| e.change)
+    }
+
+    /// [`check`](Self::check), and remember the touches: they stay good for this change while their owner goes on using
+    /// the same passkey, and an older copy of it is noticed from now on. **Call it before a new record is written:** the
+    /// store never deletes, so a record that heqk refuses afterwards would end the customer's chain for good. Also for
+    /// [`Refused::SecondPerson`], where the first touch is good and waits.
+    pub fn accept<'a>(&mut self, record: &'a [u8], site: &Site) -> Result<Change<'a>, Refused> {
+        let r = self.check(record, site);
+        if let (Ok(_) | Err(Refused::SecondPerson), Some((raw, proof))) = (r, wire::split(record)) {
+            let touches = match proof {
+                Proof::Touch(t) => [Some(t), None],
+                Proof::Two(a, b) => [Some(a), Some(b)],
+                Proof::Owner(_) | Proof::Enrol(..) => [None; 2],
+            };
+            let touches = touches.map(|t| t.and_then(|t| Some((t.credential_id, counter(&t)?))));
+            for (id, counter) in touches.iter().flatten() {
+                self.seen(id, *counter);
+            }
+            self.held = Some(Held { digest: Sha256::digest(raw).into(), touches: touches.map(|t| t.map(|(id, n)| (Sha256::digest(id).into(), n))) });
+        }
+        r
+    }
+
+    /// Was exactly this touch accepted for exactly this change?
+    fn holds(&self, digest: &[u8; 32], t: &Touch) -> bool {
+        let this = counter(t).map(|n| (Sha256::digest(t.credential_id).into(), n));
+        this.is_some() && self.held.is_some_and(|h| h.digest == *digest && h.touches.contains(&this))
     }
 
     /// Check the next record and take it over. Refused: nothing has changed.
@@ -451,12 +531,15 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
                 if owner {
                     return Err(Refused::NotAllowed); // the owner key recovers a person, it does not slip a key in
                 }
+                self.own_change(c)?;
                 self.new_key(c, &key)
             }
             Op::RemoveKey { user, id } => {
                 let target = self.known(user)?;
                 if user != c.author {
                     takes(target)?;
+                } else {
+                    self.own_change(c)?;
                 }
                 if !self.keys_of(user).any(|k| k.id() == id) {
                     return Err(Refused::Unknown);
@@ -501,6 +584,16 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
         }
     }
 
+    /// How often this person has changed their own passkeys, this time included.
+    fn own_change(&self, c: &Change) -> Result<(u64, u8), Refused> {
+        let (since, n) = self.known(c.author)?.own;
+        match n {
+            1..OWN_CHANGES if c.time.saturating_sub(since) < OWN_SECS => Ok((since, n.saturating_add(1))),
+            OWN_CHANGES.. if c.time.saturating_sub(since) < OWN_SECS => Err(Refused::TooOften),
+            _ => Ok((c.time, 1)),
+        }
+    }
+
     fn new_key(&self, c: &Change, key: &Key) -> Result<(), Refused> {
         let u = self.known(c.author)?;
         if !key.device_bound && (u.role == Role::Admin || u.role_at(c.time) == Some(Role::Admin)) {
@@ -509,10 +602,13 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
         if self.find(key.id).is_some() {
             return Err(Refused::Duplicate);
         }
-        room(self.keys.iter().any(Option::is_none))
+        room(self.keys_of(c.author).count() < MAX_KEYS_EACH && self.keys.iter().any(Option::is_none))
     }
 
     fn hardware_keys(&self, user: u64, role: Role) -> Result<(), Refused> {
+        if role == Role::Admin && self.keys_of(user).next().is_none() {
+            return Err(Refused::NotEnrolled);
+        }
         if role == Role::Admin && self.keys_of(user).any(|k| !k.device_bound) {
             return Err(Refused::NeedsHardwareKey);
         }
@@ -521,7 +617,8 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
 
     /// If `user` is an admin who can sign in, another one must be left. The owner key may do without.
     fn other_admin(&self, c: &Change, user: u64) -> Result<(), Refused> {
-        let others = self.users.iter().flatten().any(|u| self.second(user, u.number));
+        // One who has to confirm the list first counts: they can do that alone.
+        let others = self.users.iter().flatten().any(|u| u.number != user && self.active_admin(u.number));
         if c.author != OWNER && self.active_admin(user) && !others {
             return Err(Refused::LastAdmin);
         }
@@ -556,12 +653,15 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
                 // Not asked for a hardware key here: whoever acts on others is an admin, and an admin has no other kind
                 // (`hardware_keys`, `new_key`). A key that is suddenly of another kind is refused either way.
                 let by = |t: &Touch<'a>, who: &dyn Fn(u64) -> bool| {
-                    let (user, credential) = self.find(t.credential_id).ok_or(Refused::Proof)?;
+                    let (user, mut credential) = self.find(t.credential_id).ok_or(Refused::Proof)?;
+                    if self.holds(digest, t) {
+                        credential.counter = counter(t).unwrap_or(0).saturating_sub(1); // as it was when it was accepted
+                    }
                     if who(user) { touched(&credential, t, false) } else { Err(Refused::Proof) }
                 };
                 let one = by(first, &|user| user == c.author)?;
                 match (proof, self.takes_two(c)) {
-                    (Proof::Two(_, second), true) => Ok([one, by(second, &|user| self.second(c.author, user))?]),
+                    (Proof::Two(_, second), true) => Ok([one, by(second, &|user| self.second(c.author, user, c.time))?]),
                     (Proof::Two(..), false) => Err(Refused::Proof),
                     (_, true) => Err(Refused::SecondPerson),
                     (_, false) => Ok([one, None]),
@@ -576,19 +676,34 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
         match c.op {
             Op::Invite { role, key, until } => {
                 let slot = self.users.iter_mut().find(|u| u.is_none()).ok_or(Refused::Full)?;
-                *slot = Some(User { number: c.number, role, lent: None, invite: Some((key, until)), confirmed: c.time });
+                *slot = Some(User { number: c.number, role, lent: None, invite: Some((key, until)), confirmed: c.time, opened: (c.author, c.time), was_admin: None, own: (0, 0) });
             }
             Op::Enrol { key } => {
                 self.store(c.author, &key)?;
                 self.edit(c.author, |u| u.invite = None);
             }
-            Op::AddKey { key } => self.store(c.author, &key)?,
-            Op::RemoveKey { user, id } => self.drop_keys(|k| k.user == user && k.id() == id),
-            Op::SetRole { user, role } => self.edit(user, |u| (u.role, u.lent, u.confirmed) = (role, None, c.time)),
+            Op::AddKey { key } => {
+                let own = self.own_change(c)?;
+                self.store(c.author, &key)?;
+                self.edit(c.author, |u| u.own = own);
+            }
+            Op::RemoveKey { user, id } => {
+                if user == c.author {
+                    let own = self.own_change(c)?;
+                    self.edit(user, |u| u.own = own);
+                }
+                self.drop_keys(|k| k.user == user && k.id() == id);
+            }
+            Op::SetRole { user, role } => self.edit(user, |u| {
+                if u.role == Role::Admin && role != Role::Admin {
+                    u.was_admin = Some(c.time);
+                }
+                (u.role, u.lent, u.confirmed) = (role, None, c.time);
+            }),
             Op::Lend { user, role, until } => self.edit(user, |u| u.lent = Some((role, until))),
             Op::Recover { user, key, until } => {
                 self.drop_keys(|k| k.user == user);
-                self.edit(user, |u| (u.lent, u.invite, u.confirmed) = (None, Some((key, until)), c.time));
+                self.edit(user, |u| (u.lent, u.invite, u.confirmed, u.opened) = (None, Some((key, until)), c.time, (c.author, c.time)));
             }
             Op::RemoveUser { user } => {
                 self.drop_keys(|k| k.user == user);
@@ -607,6 +722,8 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
         for u in self.users.iter_mut().flatten() {
             u.lent = u.lent.filter(|(_, until)| until.saturating_sub(now) <= MAX_LEND_SECS);
             u.confirmed = u.confirmed.min(now);
+            u.was_admin = u.was_admin.map(|t| t.min(now));
+            u.own.0 = u.own.0.min(now);
             u.invite = u.invite.filter(|(_, until)| until.saturating_sub(now) <= MAX_INVITE_SECS);
         }
     }
@@ -643,6 +760,11 @@ impl User {
     fn overdue(&self, now: u64) -> bool {
         now.saturating_sub(self.confirmed) >= REVIEW_SECS
     }
+}
+
+/// The passkey's own count, which its signature covers. It stands behind the site's hash and the flags.
+fn counter(t: &Touch) -> Option<u32> {
+    t.auth_data.get(33..37)?.try_into().ok().map(u32::from_be_bytes)
 }
 
 fn room(yes: bool) -> Result<(), Refused> {

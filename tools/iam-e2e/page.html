@@ -22,7 +22,7 @@ async function touch(challenge, only) {
 async function signIn() {
   return post('/sign-in', await touch((await post('/ask-sign-in')).challenge));
 }
-// The invitation: its private half goes to the invited person in a link, its public half into the signed change.
+// The invitation: the invited person makes it and keeps the private half. Its public half goes into the signed change.
 async function invitation() {
   const k = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']);
   return { secret: hex(await crypto.subtle.exportKey('pkcs8', k.privateKey)), key: hex(await crypto.subtle.exportKey('raw', k.publicKey)) };
@@ -46,6 +46,6 @@ async function change(op, fields = {}) {
 }
 async function second() {
   const q = await post('/ask-second');
-  return { ...await post('/approve-second', await touch(q.challenge)), change: new TextDecoder().decode(bytes(q.change)) };
+  return { ...await post('/approve-second', await touch(q.challenge)), change: new TextDecoder().decode(bytes(q.change)), opened: q.opened };
 }
 </script>

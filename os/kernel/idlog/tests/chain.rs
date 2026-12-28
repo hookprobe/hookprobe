@@ -480,15 +480,193 @@ fn limits_and_last_things() {
 
 #[test]
 fn full_tables() {
-    let (mut w, ana, ..) = office(); // 3 of 8 people, 3 of 12 keys
+    let (mut w, ana, bob, cid) = office(); // 3 of 8 people, 3 of 12 keys
     for i in 0..5 {
         w.go(By::Key(1, &ana), Op::Invite { role: Role::Viewer, key: *invite(70 + i).pk, until: T0 + 60 }).unwrap();
     }
     assert_eq!(w.go(By::Key(1, &ana), Op::Invite { role: Role::Viewer, key: *invite(80).pk, until: T0 + 60 }), Err(Refused::Full));
-    for i in 0..9 {
+    // five of one person, even with room for more; then the table is full for everybody
+    for i in 0..4 {
         w.go(By::Key(1, &ana), Op::AddKey { key: pk(100 + i, true).key() }).unwrap();
+        assert_eq!(w.log.keys(1).count(), i as usize + 2);
     }
     assert_eq!(w.go(By::Key(1, &ana), Op::AddKey { key: pk(120, true).key() }), Err(Refused::Full));
+    for i in 0..4 {
+        w.go(By::Key(3, &bob), Op::AddKey { key: pk(110 + i, true).key() }).unwrap();
+    }
+    w.go(By::Key(5, &cid), Op::AddKey { key: pk(121, true).key() }).unwrap();
+    assert_eq!(w.go(By::Key(5, &cid), Op::AddKey { key: pk(122, true).key() }), Err(Refused::Full));
+}
+
+/// Every change makes the ones that wait void. Somebody who changes their own passkeys all the time would block all others.
+#[test]
+fn a_person_who_changes_keys_all_the_time() {
+    let (mut w, ana, bob, _) = office();
+    let extra = pk(100, false);
+    w.now += 5;
+    let began = w.now;
+    for i in 0..OWN_CHANGES {
+        assert_eq!(if i % 2 == 0 { w.go(By::Key(3, &bob), Op::AddKey { key: extra.key() }) } else { w.go(By::Key(3, &bob), Op::RemoveKey { user: 3, id: &extra.id }) }, Ok(()));
+        w.now += 60;
+    }
+    w.now = began + OWN_SECS - 1;
+    assert_eq!(w.go(By::Key(3, &bob), Op::AddKey { key: extra.key() }), Err(Refused::TooOften));
+    // it is about their own keys only, and about them only
+    w.go(By::Key(1, &ana), Op::AddKey { key: pk(101, true).key() }).unwrap();
+    w.now += 1;
+    w.go(By::Key(3, &bob), Op::AddKey { key: extra.key() }).unwrap();
+    for i in 0..OWN_CHANGES - 1 {
+        assert_eq!(if i % 2 == 1 { w.go(By::Key(3, &bob), Op::AddKey { key: extra.key() }) } else { w.go(By::Key(3, &bob), Op::RemoveKey { user: 3, id: &extra.id }) }, Ok(()));
+    }
+    let mut twice = World { log: w.log.clone(), now: w.now, records: vec![] };
+    assert_eq!(w.go(By::Key(3, &bob), Op::AddKey { key: extra.key() }), Err(Refused::TooOften));
+    assert_eq!(w.go(By::Key(3, &bob), Op::RemoveKey { user: 3, id: &bob.id }), Err(Refused::TooOften));
+    // an admin can always take a key away, and the count was not theirs
+    w.go(By::Key(1, &ana), Op::AddKey { key: pk(102, true).key() }).unwrap();
+    // a clock that was years ahead does not lock anybody out after the owner's repair
+    twice.now -= 3 * OWN_SECS;
+    twice.go(By::Owner, Op::SetRole { user: 5, role: Role::Viewer }).unwrap();
+    assert_eq!(twice.go(By::Key(3, &bob), Op::AddKey { key: extra.key() }), Err(Refused::TooOften));
+    twice.now += OWN_SECS;
+    twice.go(By::Key(3, &bob), Op::AddKey { key: extra.key() }).unwrap();
+}
+
+/// One admin alone tries to get a second admin account: take the role from Dan, recover his account, ask for the role back.
+#[test]
+fn a_second_self() {
+    let (mut w, ana, _, cid) = office();
+    let (dan, eva, mine) = (pk(71, true), pk(72, true), pk(73, true));
+    let mut admin = |i: u8, key: &Pk| {
+        w.go(By::Owner, Op::Invite { role: Role::Admin, key: *invite(i).pk, until: T0 + HOUR }).unwrap();
+        let n = w.log.head().number;
+        w.go(By::Enrol(n, i, key), Op::Enrol { key: key.key() }).unwrap();
+        n
+    };
+    let (dan_no, eva_no) = (admin(70, &dan), admin(74, &eva));
+    let until = T0 + HOUR;
+    let recover = |user, until| Op::Recover { user, key: *invite(75).pk, until };
+    w.go(By::Key(1, &ana), Op::SetRole { user: dan_no, role: Role::Viewer }).unwrap();
+    assert_eq!(w.go(By::Key(1, &ana), recover(dan_no, until)), Err(Refused::SecondPerson));
+    // for 90 days, whatever role comes in between; then the account is like any other
+    w.go(By::Key(1, &ana), Op::SetRole { user: dan_no, role: Role::Analyst }).unwrap();
+    w.now += REVIEW_SECS - 1;
+    w.go(By::Key(1, &ana), Op::Review).unwrap();
+    let late = w.now + HOUR;
+    assert_eq!(w.go(By::Key(1, &ana), recover(dan_no, late)), Err(Refused::SecondPerson));
+    let mut fixed = World { log: w.log.clone(), now: w.now - REVIEW_SECS / 2, records: vec![] };
+    w.now += 1;
+    w.go(By::Key(1, &ana), recover(dan_no, late)).unwrap();
+    // a clock set right by the owner key does not make it last for years
+    fixed.go(By::Owner, Op::SetRole { user: 3, role: Role::Viewer }).unwrap();
+    assert_eq!(fixed.go(By::Key(1, &ana), recover(dan_no, fixed.now + 9)), Err(Refused::SecondPerson));
+    let mut future = World { log: fixed.log.clone(), now: fixed.now + 10 * REVIEW_SECS, records: vec![] };
+    future.go(By::Owner, Op::SetRole { user: 1, role: Role::Admin }).unwrap();
+    future.go(By::Owner, Op::SetRole { user: eva_no, role: Role::Viewer }).unwrap();
+    future.now = fixed.now;
+    future.go(By::Owner, Op::SetRole { user: 1, role: Role::Admin }).unwrap();
+    future.now += REVIEW_SECS;
+    future.go(By::Owner, Op::SetRole { user: 1, role: Role::Admin }).unwrap();
+    future.go(By::Key(1, &ana), recover(eva_no, future.now + 9)).unwrap();
+
+    // Cid never was an admin, so Ana can recover him alone. Everybody can see that she did
+    assert_eq!(w.log.opened(5), Some((1, T0)));
+    let raise = Op::SetRole { user: 5, role: Role::Admin };
+    let lend = Op::Lend { user: 5, role: Role::Admin, until: w.now + 60 };
+    w.go(By::Key(1, &ana), recover(5, late)).unwrap();
+    assert_eq!((w.log.opened(5), w.log.opened(eva_no), w.log.opened(99)), (Some((1, w.now)), Some((OWNER, T0)), None));
+    // an open recovery does not become an admin, whoever asks
+    for op in [raise, lend] {
+        for by in [By::Key(1, &ana), By::Two(1, &ana, &eva), By::Owner] {
+            assert_eq!(w.go(by, op), Err(Refused::NotEnrolled));
+        }
+    }
+    assert!(w.log.invited(5, late) && !w.log.invited(5, late + 1) && !w.log.invited(1, w.now) && !w.log.invited(99, w.now));
+    w.go(By::Enrol(5, 75, &mine), Op::Enrol { key: mine.key() }).unwrap();
+    assert!(!w.log.invited(5, w.now) && w.log.credential(&cid.id).is_none());
+    w.go(By::Two(1, &ana, &eva), raise).unwrap();
+}
+
+/// A second person has to be somebody who may do anything at all: confirmed within 90 days.
+#[test]
+fn a_second_person_who_was_not_confirmed() {
+    let (mut w, ana, ..) = office();
+    let dan = pk(71, true);
+    w.go(By::Owner, Op::Invite { role: Role::Admin, key: *invite(70).pk, until: T0 + HOUR }).unwrap();
+    let n = w.log.head().number;
+    w.go(By::Enrol(n, 70, &dan), Op::Enrol { key: dan.key() }).unwrap();
+    let raise = Op::SetRole { user: 5, role: Role::Admin };
+    w.now += REVIEW_SECS - 1;
+    // the role given again is a confirmation, and Ana needs nobody for it
+    w.go(By::Key(1, &ana), Op::SetRole { user: 1, role: Role::Admin }).unwrap();
+    assert!(w.log.second(1, n, w.now) && !w.log.second(1, n, w.now + 1));
+    w.now += 1;
+    assert_eq!(w.go(By::Two(1, &ana, &dan), raise), Err(Refused::OwnerKey));
+    // he still counts as an admin who is left, because he can confirm the list alone
+    let mut gone = World { log: w.log.clone(), now: w.now, records: vec![] };
+    gone.go(By::Key(1, &ana), Op::RemoveUser { user: 1 }).unwrap();
+    gone.go(By::Key(n, &dan), Op::Review).unwrap();
+    w.go(By::Key(n, &dan), Op::Review).unwrap();
+    w.go(By::Two(1, &ana, &dan), raise).unwrap();
+}
+
+/// The change was announced, and the power went before the store had it.
+#[test]
+fn a_change_that_was_never_written() {
+    let (w, ana, ..) = office();
+    let by = || By::Key(1, &ana);
+    let lost = sealed(&w.change(&by(), Op::RemoveUser { user: 3 }), &by());
+    let raw = &lost[2..2 + u16::from_be_bytes([lost[0], lost[1]]) as usize];
+    let memory = w.log.clone().announce(raw);
+    assert!(memory.next.is_some());
+    let mut l = Log::new(T, *owner().pk);
+    l.remember(memory);
+    let s = rp();
+    let site = Site { origin: "https://hookprobe.example", rp_id_hash: &s };
+    for (i, r) in w.records.iter().enumerate() {
+        // not before the end: a store that stopped early has not said that it lost it
+        assert_eq!((l.head().number, l.settled()), (i as u64, memory));
+        l.apply(r, &site).unwrap();
+    }
+    // it may still be there
+    let mut there = l.clone();
+    there.apply(&lost, &site).unwrap();
+    assert_eq!(there.settled(), Memory { head: there.head(), next: None });
+    // or not: then the next change goes its way, and the lost one is refused if it turns up
+    assert_eq!(l.settled(), Memory { head: w.log.head(), next: None });
+    assert_eq!(l.apply(&lost, &site).map(|_| ()), Err(Refused::Unannounced));
+    let mut w = World { log: l, now: T0, records: vec![] };
+    w.go(by(), Op::Review).unwrap();
+}
+
+/// A touch that was accepted stays good for its change while the same passkey goes on counting, and for nothing else.
+#[test]
+fn a_touch_that_waits() {
+    let (mut w, ana, ..) = office();
+    let s = rp();
+    let site = Site { origin: "https://hookprobe.example", rp_id_hash: &s };
+    let put = |w: &World, op: Op, counter: u32| {
+        let raw = bytes(&w.change(&By::Key(1, &ana), op));
+        let (client_data, auth_data, signature) = ana.touch_counted(&Sha256::digest(&raw), "https://hookprobe.example", 5, counter);
+        let mut out = vec![0; MAX_RECORD];
+        let n = record(&raw, &Proof::Touch(Touch { credential_id: &ana.id, client_data: &client_data, auth_data: &auth_data, signature: &signature }), &mut out).unwrap();
+        out.truncate(n);
+        (raw, out)
+    };
+    let gone = Op::RemoveUser { user: 3 };
+    let (raw, five) = put(&w, gone, 5);
+    // refused: nothing is remembered
+    assert_eq!(w.log.accept(&five[..five.len() - 1], &site).map(|_| ()), Err(Refused::Malformed));
+    assert_eq!(w.log.credential(&ana.id).unwrap().1.counter, 0);
+    w.log.accept(&five, &site).unwrap();
+    assert_eq!(w.log.credential(&ana.id).unwrap().1.counter, 5);
+    w.log.seen(&ana.id, 9);
+    // the same change with another count, and another change with the same count, are not this touch
+    for (op, counter) in [(gone, 4), (gone, 6), (gone, 9), (Op::Review, 5)] {
+        assert_eq!(w.log.check(&put(&w, op, counter).1, &site).map(|_| ()), Err(Refused::CopiedKey), "{op:?} {counter}");
+    }
+    w.log.announce(&raw);
+    w.log.apply(&five, &site).unwrap();
+    assert_eq!(w.log.credential(&ana.id).unwrap().1.counter, 9);
 }
 
 /// What is read is written back byte for byte, whatever comes in; nothing crashes.

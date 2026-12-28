@@ -37,6 +37,10 @@ class Reading(unittest.TestCase):
             c = t.read(change(op))
             self.assertTrue(c["does"].startswith(words), c["does"])
             self.assertNotIn("CAREFUL", t.tell(c, NOW))
+            self.assertEqual("Whoever made this key" in t.tell(c, NOW), op[0] in (1, 7))
+        # an admin role goes to whoever holds the account now
+        for op in (bytes([5]) + Q(3) + b"\x04", bytes([6]) + Q(3) + b"\x04" + Q(NOW + 60)):
+            self.assertIn("passkeys of person 3 NOW", t.tell(t.read(change(op)), NOW))
         self.assertIn("CAREFUL", t.tell(t.read(change(bytes([8]) + Q(3), when=NOW - 700)), NOW))
 
     def test_what_it_does_not_fully_understand_is_refused(self):
@@ -80,6 +84,25 @@ class Signing(unittest.TestCase):
                 self.assertNotIn("Traceback", r.stderr)
         r = self.run_tool("show", raw.hex())
         self.assertEqual((r.returncode, r.stdout), (0, ""))
+
+    def test_an_invitation_only_with_the_key_the_person_told_the_owner(self):
+        from cryptography.hazmat.primitives import serialization as ser
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        key, mine, other = Ed25519PrivateKey.generate(), bytes(range(32)), bytes(range(1, 33))
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "key")
+            with open(path, "wb") as f:
+                f.write(key.private_bytes(ser.Encoding.PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption()))
+            for op in (bytes([1, 4]) + mine + Q(NOW + 60), bytes([7]) + Q(3) + mine + Q(NOW + 60)):
+                raw = change(op)
+                r = self.run_tool("sign", path, raw.hex(), mine.hex().upper(), say="7\n")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                key.public_key().verify(bytes.fromhex(r.stdout.strip()), raw)
+                for wrong in ([], [other.hex()], [""], [mine.hex()[:-2]]):
+                    r = self.run_tool("sign", path, raw.hex(), *wrong, say="7\n")
+                    self.assertEqual((r.returncode, r.stdout), (1, ""), wrong)
+            r = self.run_tool("sign", path, change(bytes([8]) + Q(3)).hex(), mine.hex(), say="7\n")
+            self.assertEqual((r.returncode, r.stdout), (1, ""))
 
 
 if __name__ == "__main__":

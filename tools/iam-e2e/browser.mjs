@@ -73,7 +73,7 @@ async function person(options = {}) {
 async function byOwner(who, op, fields, words, key = ownerFile) {
   const { raw } = await who.do('post', '/ask-owner', { op: Buffer.from(op).toString('hex'), ...fields });
   const number = Buffer.from(raw, 'hex').readBigUInt64BE(24);
-  const t = spawnSync('python3', ['-I', TOOL, 'sign', key, raw], { input: `${number}\n`, encoding: 'utf8' });
+  const t = spawnSync('python3', ['-I', TOOL, 'sign', key, raw, ...(fields.key ? [fields.key] : [])], { input: `${number}\n`, encoding: 'utf8' });
   check(t.status === 0 && t.stderr.includes(words) && !t.stderr.includes('CAREFUL'), `the owner is told: ${words}`);
   return who.do('post', '/approve', { owner: t.stdout.trim() });
 }
@@ -90,6 +90,10 @@ try {
   await refused(byOwner(ana, 'invite', { role: '04', key: first.key, seconds: HOUR }, 'INVITE a new person (number 1) as ADMIN', pem(generateKeyPairSync('ed25519').privateKey, 'other.pem')), 'Proof', 'another owner key is refused');
   check((await byOwner(ana, 'invite', { role: '04', key: first.key, seconds: HOUR }, 'INVITE a new person (number 1) as ADMIN')).number === '0000000000000001', 'the owner key invites the first admin');
   const thief = await person();
+  // a service that puts its own invitation key under the owner's signature
+  const swapped = await ana.do('post', '/ask-owner', { op: Buffer.from('invite').toString('hex'), role: '04', key: (await thief.do('invitation')).key, seconds: HOUR });
+  const t = spawnSync('python3', ['-I', TOOL, 'sign', ownerFile, swapped.raw, first.key], { input: '2\n', encoding: 'utf8' });
+  check(t.status === 1 && t.stdout === '' && t.stderr.includes('NOT the key of the person'), "the owner's tool does not sign an invitation with somebody else's key");
   await refused(thief.do('enrol', 1, (await thief.do('invitation')).secret), 'Proof', 'an invitation that was made up is refused');
   await ana.do('enrol', 1, first.secret);
   await refused(ana.do('post', '/me'), 'not signed in', 'enrolling does not sign in');
@@ -168,9 +172,14 @@ try {
   const sealedNames = (await ana.do('post', '/stored-names')).bytes;
   check(sealedNames.length > 100 && !sealedNames.includes(text('Example')) && !sealedNames.includes(text('Bob')), 'the database holds no readable name');
 
-  // the device starts again
+  // the device starts again, in the middle of a change that never reached the store
+  await stop(db);
+  await refused(ana.do('change', 'role', { user: invited, role: '02' }), '', 'a change on its way when the power goes');
+  check(readFileSync(memory, 'utf8').split('\n')[2].length === 64, 'the device remembers that it was on its way');
   await stop(os);
+  db = await store();
   os = await heqk();
+  check(readFileSync(memory, 'utf8').split('\n')[2] === '', 'the store never had it, so it is let go; the changes below are possible');
   check(os.out.includes('ready, 10 changes'), `after a restart the chain is loaded and checked again (${os.out.trim()})`);
   await refused(ana.do('post', '/me'), 'not signed in', 'sessions do not survive a restart');
   check((await ana.do('signIn')).role === 'Admin', 'Ana signs in again');

@@ -171,3 +171,22 @@ fn slow_strangers() {
     }
     panic!("no place after {:?}", began.elapsed());
 }
+
+/// A handshake alone, such as a recorded one that is sent again, holds a place for some seconds only. heqk, which has
+/// sent a request, keeps its connection.
+#[test]
+fn a_handshake_and_then_nothing() {
+    let (at, _) = memory();
+    let mut mine = Client::new(at);
+    assert_eq!(mine.add(1, 1, b"one"), Reply::Kept);
+    let began = Instant::now();
+    let _silent: Vec<_> = (1..MOST).map(|_| Client::new(at)).collect();
+    assert!(Client::with(at, &heqk(), &connector().public(), HELLO).is_none()); // full
+    while Client::with(at, &heqk(), &connector().public(), HELLO).is_none() {
+        assert!(began.elapsed() < Duration::from_secs(12), "no place after {:?}", began.elapsed());
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    assert!(began.elapsed() > Duration::from_secs(4));
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(mine.add(1, 2, b"two"), Reply::Kept);
+}

@@ -22,12 +22,16 @@
 //! * after [`Desk::approve`]: keep the memory it returns, write the record, and only when the store says that it is kept
 //!   call `Log::apply` and keep the memory again. When the store does not answer, write the same record again;
 //! * on [`Step::Second`]: the first admin has proven the change. Keep what [`Waiting::new`] makes of the record, one per
-//!   customer, and show it to the other admins. Any other change of the customer makes it void;
+//!   customer, and show it to the other admins, with who last opened the account of the person who becomes admin and when
+//!   (`Log::opened`). Any other change of the customer makes it void;
+//! * ask on behalf of the owner key ([`Author::Owner`]) only for somebody who is allowed to begin that: an open question of
+//!   the owner or of an admin goes before other people's changes of their own passkeys;
+//! * after loading: `Log::settled` when the store has given everything, and keep the memory;
 //! * have one writer per customer. If the store says that the number is taken, stop, raise an alert and load again;
 //! * tell the visitor only "refused", and write [`Refusal`] to the log. `CopiedKey` is an event of its own.
 //!
-//! What it does not protect against: many addresses together can push out the questions of people who are signing in.
-//! Nobody gets in that way, but people may have to try again. The limits per address in front of it still apply.
+//! What it does not protect against: many addresses together can push out the questions of people who are signing in or
+//! enrolling. Nobody gets in that way, nobody who is inside is held up, but people may have to try again. The limits per address in front of it still apply.
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::arithmetic_side_effects)]
@@ -38,7 +42,7 @@ use sha2::{Digest, Sha256};
 
 /// A question is good for two minutes.
 pub const ANSWER_SECS: u64 = 120;
-/// A change waits ten minutes for the second admin.
+/// A change waits ten minutes for the second admin, and as long for the owner key, which is on another machine.
 pub const SECOND_SECS: u64 = 600;
 /// Open questions of one address.
 pub const PER_ADDRESS: usize = 4;
@@ -193,8 +197,15 @@ enum Goal {
     SignIn,
     Confirm { user: u64, action: [u8; 32] },
     NewKey { author: u64, enrol: bool },
-    Change { raw: [u8; MAX_CHANGE], len: usize },
+    Change { raw: [u8; MAX_CHANGE], len: usize, author: u64, enrol: bool },
     Second { user: u64 },
+}
+
+impl Goal {
+    /// Somebody who has not proven anything yet.
+    fn outside(&self) -> bool {
+        matches!(self, Goal::SignIn | Goal::NewKey { enrol: true, .. } | Goal::Change { enrol: true, .. })
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -302,10 +313,13 @@ impl<const N: usize> Desk<N> {
     }
 
     /// The challenge for making a new passkey: to enrol ([`Author::Invited`]) or as one more ([`Author::Person`]).
-    pub fn ask_new_key(&mut self, visitor: Visitor, tenant: [u8; 16], author: Author, time: Time, random: [u8; 32]) -> Result<[u8; 32], Refusal> {
+    pub fn ask_new_key<const U: usize, const K: usize>(&mut self, log: &Log<U, K>, visitor: Visitor, author: Author, time: Time, random: [u8; 32]) -> Result<[u8; 32], Refusal> {
         let enrol = matches!(author, Author::Invited(_));
-        let author = author.number(&tenant)?;
-        self.ask(visitor, tenant, time, random, Goal::NewKey { author, enrol })
+        let author = author.number(log.tenant())?;
+        if enrol && !log.invited(author, time.clock.ok_or(Why::NoClock)?) {
+            return Err(Why::Unknown.into());
+        }
+        self.ask(visitor, *log.tenant(), time, random, Goal::NewKey { author, enrol })
     }
 
     /// Check the new passkey. The answer is the next question: the challenge that approves adding it.
@@ -333,13 +347,13 @@ impl<const N: usize> Desk<N> {
         let mut raw = [0; MAX_CHANGE];
         let len = encode(&change, &mut raw).ok_or(Why::Space)?;
         let digest = hash(raw.get(..len).ok_or(Why::Space)?);
-        self.ask(visitor, change.tenant, time, digest, Goal::Change { raw, len })
+        self.ask(visitor, change.tenant, time, digest, Goal::Change { raw, len, author, enrol: matches!(op, Op::Enrol { .. }) })
     }
 
     /// The change a visitor was asked to approve, for showing it, or for the owner key to sign its bytes.
     pub fn asked(&self, visitor: Visitor) -> Option<(&[u8], Change<'_>)> {
         let q = self.open.iter().flatten().find(|q| q.visitor.id == visitor.id)?;
-        let Goal::Change { raw, len } = &q.goal else { return None };
+        let Goal::Change { raw, len, .. } = &q.goal else { return None };
         let raw = raw.get(..*len)?;
         Some((raw, decode(raw)?))
     }
@@ -348,8 +362,26 @@ impl<const N: usize> Desk<N> {
     /// approved until this one has been applied. See the caller's duties for the order of the next steps.
     pub fn approve<const U: usize, const K: usize>(&mut self, log: &mut Log<U, K>, visitor: Visitor, proof: &Proof, time: Time, site: &Site, out: &mut [u8]) -> Result<Step, Refusal> {
         let q = self.answered(visitor, log.tenant(), time)?;
-        let Goal::Change { raw, len } = q.goal else { return Err(Why::NotAsked.into()) };
-        write(log, raw.get(..len).ok_or(Why::Space)?, proof, site, out)
+        let Goal::Change { raw, len, author, .. } = q.goal else { return Err(Why::NotAsked.into()) };
+        let raw = raw.get(..len).ok_or(Why::Space)?;
+        // Somebody who is not an admin can only do this to their own keys.
+        let keys = matches!(decode(raw).ok_or(Why::Space)?.op, Op::AddKey { .. } | Op::RemoveKey { .. });
+        if keys && self.goes_first(log, author, time) {
+            return Err(Refusal { why: Why::Writing, user: Some(author) });
+        }
+        write(log, raw, proof, site, out)
+    }
+
+    /// Is an admin or the owner in the middle of a change? It would be void after this person's own, and somebody who is
+    /// being removed could go on like that.
+    fn goes_first<const U: usize, const K: usize>(&self, log: &Log<U, K>, author: u64, time: Time) -> bool {
+        let admin = |user: u64| user == OWNER || time.clock.is_some_and(|now| log.role(user, now) == Some(Role::Admin));
+        !admin(author)
+            && self.open.iter().flatten().filter(|q| q.tenant == *log.tenant() && time.up < q.until).any(|q| match q.goal {
+                Goal::Change { author, .. } => admin(author),
+                Goal::Second { .. } => true,
+                _ => false,
+            })
     }
 
     /// The challenge for the second admin: the same change that the first one has touched for.
@@ -361,7 +393,7 @@ impl<const N: usize> Desk<N> {
             return Err(Why::TooLate.into());
         }
         log.may(&change)?;
-        if !log.second(change.author, user) {
+        if !log.second(change.author, user, time.clock.ok_or(Why::NoClock)?) {
             return Err(Refusal { why: Why::Change(heqk_idlog::Refused::NotAllowed), user: Some(user) });
         }
         self.ask(visitor, change.tenant, time, hash(raw), Goal::Second { user })
@@ -395,13 +427,14 @@ impl<const N: usize> Desk<N> {
         if self.open.iter().flatten().filter(|q| q.visitor.address == visitor.address).count() >= PER_ADDRESS {
             return Err(Why::TooMany.into());
         }
-        // Without a free place the oldest sign-in goes. Work of people who are inside is never pushed out.
-        let sign_in = |q: &Question| matches!(q.goal, Goal::SignIn);
+        // Without a free place the oldest question of a stranger goes. Work of people who are inside is never pushed out.
+        let outside = |q: &Question| q.goal.outside();
         let slot = match self.open.iter().position(Option::is_none) {
             Some(i) => self.open.get_mut(i),
-            None => self.open.iter_mut().filter(|s| s.as_ref().is_some_and(sign_in)).min_by_key(|s| s.as_ref().map(|q| q.until)),
+            None => self.open.iter_mut().filter(|s| s.as_ref().is_some_and(outside)).min_by_key(|s| s.as_ref().map(|q| q.until)),
         };
-        *slot.ok_or(Why::TooMany)? = Some(Question { visitor, tenant, challenge, until: time.up.saturating_add(ANSWER_SECS), goal });
+        let secs = if matches!(goal, Goal::Change { author: OWNER, .. }) { SECOND_SECS } else { ANSWER_SECS };
+        *slot.ok_or(Why::TooMany)? = Some(Question { visitor, tenant, challenge, until: time.up.saturating_add(secs), goal });
         Ok(challenge)
     }
 
@@ -424,7 +457,7 @@ fn write<const U: usize, const K: usize>(log: &mut Log<U, K>, raw: &[u8], proof:
         return Err(Why::Writing.into());
     }
     let len = record(raw, proof, out).ok_or(Why::Space)?;
-    match log.check(out.get(..len).ok_or(Why::Space)?, site) {
+    match log.accept(out.get(..len).ok_or(Why::Space)?, site) {
         Ok(change) => Ok(Step::Write(Approved { number: change.number, len, memory: log.announce(raw) })),
         Err(heqk_idlog::Refused::SecondPerson) => Ok(Step::Second(len)),
         Err(e) => Err(e.into()),

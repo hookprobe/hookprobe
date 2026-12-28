@@ -2,15 +2,17 @@
 # SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """identity-sign: the owner's signature for a change of people, roles or keys (ADR 0092 D5, D9).
 
-  identity-sign.py show CHANGE                 # say in plain words what a change does; needs no key
-  identity-sign.py sign KEYFILE CHANGE         # say it, ask, and print the signature as hex
+  identity-sign.py show CHANGE                    # say in plain words what a change does; needs no key
+  identity-sign.py sign KEYFILE CHANGE [INVITED]  # say it, ask, and print the signature as hex
 
 CHANGE is the hex text the service shows, or @FILE. KEYFILE is the owner key, as Mission Control saves it (PKCS#8 PEM,
-with or without a passphrase; HQ_KEY_PASSPHRASE or a prompt).
+with or without a passphrase; HQ_KEY_PASSPHRASE or a prompt). INVITED is needed for an invitation or a recovery: the
+public key that the invited person made and told you themselves, not the one the service shows.
 
 Run it on the machine that holds the owner key, not on the service. The service is not believed: this program reads
 the bytes itself and signs them only if it understands every one of them. What it cannot know is whether the numbers
-are the right ones: compare the customer and the person with what you asked for.
+are the right ones: compare the customer and the person with what you asked for. Whoever made the invitation's key
+becomes the invited person, so a wrong service could put in its own; that is why INVITED comes from the person.
 """
 import datetime
 import os
@@ -20,6 +22,8 @@ import time
 
 MAGIC = b"HQIDCHG1"      # no other message that an owner key signs begins like this
 ROLES = {1: "viewer", 2: "analyst", 3: "responder", 4: "ADMIN"}
+WHO = ("CAREFUL: whoever holds the passkeys of person {0} NOW becomes an admin. Ask that person, not through the service, "
+       "whether they still have their account. Somebody may have recovered it for themselves.")
 
 
 class Bad(Exception):
@@ -73,11 +77,15 @@ def read(raw: bytes) -> dict:
             raise Bad("a passkey without a name")
         c["does"] = f"REMOVE one passkey of person {user}: {r.take(n).hex()}"
     elif kind == 5:
-        user = r.number()
-        c["does"] = f"SET THE ROLE of person {user} to {r.role()}, for good."
+        user, role = r.number(), r.role()
+        c["does"] = f"SET THE ROLE of person {user} to {role}. It ends after 90 days unless an admin confirms it."
+        if role == ROLES[4]:
+            c["warn"] = WHO.format(user)
     elif kind == 6:
         user, role, until = r.number(), r.role(), r.number()
         c["does"] = f"LEND person {user} the role {role} until {when(until)}."
+        if role == ROLES[4]:
+            c["warn"] = WHO.format(user)
     elif kind == 7:
         user, key, until = r.number(), r.take(32), r.number()
         c["does"] = f"RECOVER person {user}: all their passkeys stop now. Whoever holds the new invitation becomes person {user}. It ends {when(until)}."
@@ -94,10 +102,24 @@ def read(raw: bytes) -> dict:
 def tell(c: dict, now: float) -> str:
     lines = [f"Customer   {c['customer'].hex()}", f"Change     number {c['number']}, made {when(c['time'])}", "", f"  {c['does']}"]
     if "key" in c:
-        lines += ["", f"The invitation's public key: {c['key'].hex()}"]
+        lines += ["", f"The invitation's public key: {c['key'].hex()}", "Whoever made this key becomes that person."]
+    if "warn" in c:
+        lines += ["", c["warn"]]
     if abs(now - c["time"]) > 600:
         lines += ["", "CAREFUL: the time of this change is more than ten minutes away from this computer's clock."]
     return "\n".join(lines)
+
+
+def same_key(c: dict, invited) -> None:
+    """The key in the change is the one the invited person told the owner."""
+    if "key" not in c:
+        if invited is not None:
+            raise Bad("this change is no invitation and no recovery, but you gave an invitation key")
+        return
+    if invited is None:
+        raise Bad("give the invitation's public key as well, as the invited person told you")
+    if invited.strip().lower() != c["key"].hex():
+        raise Bad("NOT the key of the person you want to invite. Do not sign this, and find out where it came from")
 
 
 def load(path: str):
@@ -123,9 +145,9 @@ def load(path: str):
 
 def main(argv: list) -> int:
     if len(argv) == 2 and argv[0] == "show":
-        keyfile, change = None, argv[1]
-    elif len(argv) == 3 and argv[0] == "sign":
-        keyfile, change = argv[1:]
+        keyfile, change, invited = None, argv[1], None
+    elif len(argv) in (3, 4) and argv[0] == "sign":
+        keyfile, change, invited = argv[1], argv[2], argv[3] if len(argv) == 4 else None
     else:
         print(__doc__, file=sys.stderr)
         return 2
@@ -141,6 +163,7 @@ def main(argv: list) -> int:
         print(tell(c, time.time()), file=sys.stderr)
         if keyfile is None:
             return 0
+        same_key(c, invited)
         key = load(keyfile)
         print("\nType the number of the change to sign it, anything else to stop: ", end="", file=sys.stderr, flush=True)
         if sys.stdin.readline().strip() != str(c["number"]):
