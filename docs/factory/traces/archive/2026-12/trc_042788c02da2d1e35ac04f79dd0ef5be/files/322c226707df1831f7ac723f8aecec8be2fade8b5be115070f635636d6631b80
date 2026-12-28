@@ -1,0 +1,12 @@
+archive: true
+env:
+CI_STRICT: 1
+CARGO_TERM_COLOR: never
+HEQK_QEMU_TIMEOUT: 900
+No files were found with the provided path: out/ci. No artifacts will be uploaded.
+git version 2.56.1
+Temporarily overriding HOME='/home/runner/work/_temp/a0ba8213-40a2-483c-9a78-9f96326a8e4f' before making global git config changes
+Adding repository directory to the temporary git global config as a safe directory
+Removing SSH command configuration
+Removing HTTP extra header
+Removing includeIf entries pointing to credentials config files

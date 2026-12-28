@@ -1,0 +1,1 @@
+{"verdict": "no-objection", "reasons": [], "notes": "The patch changes only the dead reference and its sentence, and keeps the historical banner and status link. I could not check the tree or history, so please confirm that `legacy/linux-tier/` was removed rather than moved elsewhere, and that `docs/PATHS.md` still describes this path consistently."}

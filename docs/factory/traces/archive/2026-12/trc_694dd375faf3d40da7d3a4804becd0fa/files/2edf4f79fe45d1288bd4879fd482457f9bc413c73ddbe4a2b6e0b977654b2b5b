@@ -1,0 +1,42 @@
+**Autofix proposal (ADR 0063 L2) — DRAFT, needs human review.**
+
+**Root cause:** in `os/conductor/hsp-sync/tests/sync.rs`, two tests both created `Dir::new("j-third")`. The path was built from the process ID and that tag only, and tests run as parallel threads of one process, so both used one folder. `Dir::new` and `Drop` delete it, so one test could wipe or fill the other's device state, and `join` then failed with an error other than "not on the roster" (line 577).
+
+**Fix:** `Dir::new` adds a per-process counter to the path, so every `Dir` is its own folder. Test code only; no assertion and no product code changed.
+
+**How verified:** `cargo test -p hsp-sync` passes (27/27), and `tools/ci/gates.sh g1` passes (798 s). The collision is established by reading the code; the intermittent failure itself was not reproduced here.
+
+**Residual risk:** low. The exact error on the failing run is not in the log, so the link between the shared folder and that run is inferred, though it is the only shared state found for that test.
+
+- signature: `test_failure-9dd87ba74fd6` · gate `g1` re-ran green with no secrets present · trusted guard: PASS (twice)
+- independent review (ADR 0084 D2): a second model call read the diff and raised no objection. That is not an approval; see below.
+- tracking issue: #3034
+
+### Independent review (model, cannot approve)
+
+Notes from the reviewer: The patch only makes each test's temp directory unique, with no assertion or product code changed. The author did not reproduce the intermittent failure and the excerpt omits the actual error, so please confirm that two tests in sync.rs really used the same `Dir::new` tag (said to be "j-third") and that the test at line 577 is one of them. If not, the real cause of the flake may still be present, since a single green gate run would not show it.
+
+This was a second model call with no tools. It saw the failure, the guard's rules and the diff, and nothing of the author's session. It can refuse a change; it cannot approve one. "No objection" is not an approval, whatever the notes above say: a person still reviews this pull request, and a person merges it.
+
+### Lesson to file (reviewer)
+
+Did this run show something a later run should start from? If so, copy the block below to
+`docs/factory/lessons/NNNN-short-slug.md` (the next free number), write the body, and open a pull
+request of your own. If not, ignore it. Nothing was written to the lesson store, and this block is
+given to no run.
+
+    ---
+    id: NNNN
+    title: (one sentence, the rule itself)
+    status: candidate
+    date: 2026-12-27
+    paths:
+      - os/conductor/hsp-sync/tests/sync.rs
+    evidence:
+      - PR #NNNN (this pull request)
+    gate: g1
+    signature: test_failure-9dd87ba74fd6
+    ---
+    **What happened.** (the reviewer writes this)
+    **Rule.**
+    **How to apply.**

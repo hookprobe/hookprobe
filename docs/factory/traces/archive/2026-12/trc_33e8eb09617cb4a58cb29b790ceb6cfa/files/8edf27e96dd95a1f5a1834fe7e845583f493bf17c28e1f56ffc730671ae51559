@@ -1,0 +1,5 @@
+**What was dead.** `docs/architecture/network-fabric.md` line 6 named `legacy/linux-tier/` as where the described code "now lives". The repository does not hold that directory.
+
+**What changed.** The reference is marked removed: "`legacy/linux-tier/` (since removed from the repository; path map: ...)". On line 5, "now lives under" became "lived under", so the sentence does not contradict the marker. The wording matches `docs/architecture/driver-strategy.md`.
+
+**How it was verified.** A file search for `legacy/linux-tier/**` found nothing. `.gitignore` records that the directory was removed. Searches for `modules/ovs` and `fabric.rs`, which the document names, found no files that would indicate a new location. The finder was not run here (file tools only).

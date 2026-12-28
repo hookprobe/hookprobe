@@ -1,0 +1,5 @@
+**What was dead.** The header of `docs/architecture/network-segmentation.md` (line 6) said the code it names "now lives under" `legacy/linux-tier/`, which is not in the checkout.
+
+**What it changed to.** Marked removed: "lived under `legacy/linux-tier/` (since removed from the repository; path map: ...)". This is the wording `docs/architecture/network-fabric.md` already uses. "now lives" became "lived" on line 5 so the sentence does not contradict the note. The path map link is kept.
+
+**How it was verified.** A file search for `legacy/linux-tier/**` found nothing. `.gitignore` also records that the directory was removed. The link target `docs/PATHS.md` was searched and holds the old-to-new path map.

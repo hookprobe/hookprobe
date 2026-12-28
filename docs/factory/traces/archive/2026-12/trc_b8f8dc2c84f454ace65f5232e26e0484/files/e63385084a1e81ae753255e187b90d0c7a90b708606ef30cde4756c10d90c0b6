@@ -1,0 +1,5 @@
+**Behaviour with no test:** no unit test in `os/mission-control/tests/unit/` imported `src/store/sha256.ts`, so `sha256Pure` and `sha256HexSync` were not checked against known answers.
+
+**What the test asserts:** `sha256HexSync` gives the known digests for the empty string, `abc` and the 56-character two-block message. `sha256Pure` on the bytes of `abc` returns 32 bytes with the same hex digest.
+
+**How the expected values were derived:** I read `os/mission-control/src/store/sha256.ts` (UTF-8 encoding, lower-case hex, padding, 32-byte output). The digests are the published FIPS 180-4 example answers for SHA-256, written from my knowledge of them rather than computed here. I could not run the test: the gates will.

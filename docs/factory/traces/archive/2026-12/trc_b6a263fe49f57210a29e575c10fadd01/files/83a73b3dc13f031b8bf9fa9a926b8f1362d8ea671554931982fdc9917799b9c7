@@ -1,0 +1,5 @@
+**What was wrong.** The heading of `docs/design/mission-control-ui-requirements.md` wrote the brand name as `Hookprobe`. `brand/rules.json` (`terms`) gives `HookProbe` and lists `Hookprobe` under `never`.
+
+**What changed.** Line 1 only: the heading now reads `# HookProbe UI Layouts & Technical Requirements`. The quoted source titles on line 3 are unchanged, as the issue asks.
+
+**How it was verified.** Read the document's opening lines and the `terms` entry in `brand/rules.json`. A search of the checkout found no links to this document's heading anchor. `tools/brand/lint.py` was not run, because this task has file editing only.
