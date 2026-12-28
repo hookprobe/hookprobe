@@ -112,6 +112,7 @@ PULLS_JQ = '.[] | {number, ref: .head.ref, repo: (.head.repo.full_name // "")}'
 PULL_FILES_JQ = ".[] | {filename, previous_filename}"
 RUNS_JQ = ".workflow_runs[] | {id, status}"
 JOBS_JQ = ".jobs[] | {name, status}"
+BASE_JOBS_JQ = ".jobs[] | {name, conclusion}"
 PROBE_RUNS_JQ = ".workflow_runs[] | {id, created_at}"
 
 # Path overlap between open proposals (ADR 0084 D3). The branches the factory and the heal loop push.
@@ -1115,6 +1116,43 @@ def concurrency_reason(busy: list, limit: int = MAX_AGENT_RUNS_AT_ONCE) -> str:
             f"no model was started")
 
 
+# ---------------------------------------------------------------- the default branch's own gates
+BASE_WORKFLOW = "ci.yml"   # its jobs are named "<gate> · ...", for example "g0 · hygiene + CI wiring"
+
+
+def base_gates_red(repo: str, gates, branch: str, gh_fn=None) -> dict:
+    """Read only. {"run": id or None, "red": [gates]}: which of `gates` failed in the newest completed push run of
+    ci on the default branch. A run in which none of them reached a verdict (cancelled, superseded) says nothing
+    and the one before it is asked. Raises when an answer cannot be read or is not the expected shape."""
+    g = gh_fn or gh
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}", branch or ""):
+        raise ValueError("the default branch name could not be read")
+    for r in json_stream(g("api", f"repos/{repo}/actions/workflows/{BASE_WORKFLOW}/runs?branch={branch}&event=push"
+                                  "&status=completed&per_page=5", "-q", RUNS_JQ)):
+        if not isinstance(r, dict) or type(r.get("id")) is not int or r["id"] <= 0:
+            raise ValueError("the workflow run list is not in the expected shape")
+        said = {}
+        for j in json_stream(g("api", "--paginate", f"repos/{repo}/actions/runs/{r['id']}/jobs?per_page=100",
+                               "-q", BASE_JOBS_JQ)):
+            if not isinstance(j, dict) or not isinstance(j.get("name"), str):
+                raise ValueError("the job list is not in the expected shape")
+            gate = j["name"].split(" ", 1)[0]
+            if gate in gates and j.get("conclusion") in ("success", "failure"):
+                said[gate] = j["conclusion"]
+        if said:
+            return {"run": r["id"], "red": [x for x in gates if said.get(x) == "failure"]}
+    return {"run": None, "red": []}
+
+
+def base_red_reason(repo: str, base: dict, branch: str) -> str:
+    """"" when no gate of the type is red on the default branch; otherwise the reason a run is refused."""
+    if not base["red"]:
+        return ""
+    return (f"gate(s) {' '.join(base['red'])} fail on `{branch}` itself (ci run {base['run']}: "
+            f"https://github.com/{repo}/actions/runs/{base['run']}), so no change could pass them. No model was "
+            f"started. Remove and re-apply the label when `{branch}` is green")
+
+
 def sender_may_run(repo: str, login: str, gh_fn=None) -> tuple:
     """(allowed, reason). The person who applied the label must hold write, maintain or admin on the
     repository. Anything else, an unreadable answer included, is a refusal."""
@@ -1370,6 +1408,20 @@ def claim(event: dict, repo: str, cap_raw: str = "", gh_fn=None, now=None, types
     if heads is False:
         return stop("blocked", "the open pull requests could not be read, so another open proposal for this issue "
                                "could not be ruled out; no model was started. Remove and re-apply the label to try again")
+    # Last: a gate that already fails on the default branch fails with any patch. Two runs were paid for and counted
+    # that way on 2026-12-28. This check saves a run and guards nothing (the gates still judge every patch), so an
+    # answer that cannot be read does not refuse: the trace says `unreadable`.
+    branch = str((event.get("repository") or {}).get("default_branch") or "main")
+    try:
+        base = base_gates_red(repo, t["gates"], branch, gh_fn)
+    except Exception:  # noqa: BLE001
+        facts.update(base_check="unreadable")
+    else:
+        facts.update(base_check="red" if base["red"] else "green" if base["run"] else "none",
+                     base_red=base["red"], base_ci_run=base["run"])
+        over = base_red_reason(repo, base, branch)
+        if over:
+            return stop("blocked", over, "base_gates")
     res["proceed"] = "true"
     return res
 
@@ -2736,6 +2788,8 @@ def trace_claim(jt, event: dict, res: dict, facts: dict) -> None:
             # gap O2: the open proposals for this issue (none | open | unreadable), and their numbers
             "issue_check": facts.get("issue_check", "not reached (the claim stopped before it)"),
             "issue_proposals": list(facts.get("issue_proposals") or []),
+            # the type's gates on the default branch (none = no finished ci run said anything)
+            "base_check": facts.get("base_check", "not reached (the claim stopped before it)"),
             # VAE v1 phase 12: the readiness state the claim read (mode report or enforce), when it got that far
             **({"readiness": dict(facts["readiness"])} if isinstance(facts.get("readiness"), dict) else {})})
         cause = (claimed or {}).get("event_id")
@@ -2745,7 +2799,8 @@ def trace_claim(jt, event: dict, res: dict, facts: dict) -> None:
                     attrs={**facts["budget"], "reason": res["reason"][:300] if at_budget else ""})
         if blocked:
             extra = {k: facts[k] for k in ("overlap_pr", "overlap_prs", "overlap_files", "exhausted",
-                                           "exhausted_override", "agent_runs_busy", "agent_runs_limit") if k in facts}
+                                           "exhausted_override", "agent_runs_busy", "agent_runs_limit",
+                                           "base_red", "base_ci_run") if k in facts}
             if facts.get("issue_pr"):
                 extra.update(issue_pr=facts["issue_pr"], issue_prs=list(facts.get("issue_proposals") or []))
             if facts.get("early_overlap") in ("overlap", "unreadable"):
