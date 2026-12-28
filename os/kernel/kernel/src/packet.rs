@@ -474,7 +474,7 @@ fn classify_tiers_n(frame: &[u8], nframe: &[u8], meta: Option<crate::net::Packet
             // R-M1 (Neuro doc 60): victim-keyed flood meters, observe-only (rules 130 / 131) — a SYN flood under the
             // per-source caps or from many sources, and UDP reflection from a service port, are invisible to the
             // source-keyed rules above. Paused with the other observers under CPU pressure.
-            if !*shed.get_or_insert_with(crate::inspshed::skip_observers) {
+            if !*shed.get_or_insert_with(crate::inspshed::skip_observers) { #[cfg(feature = "ctlwatch")] if tcp { crate::ctlwatch::frame_v4(dgram, m.l4_off, src, dst, m.src_port, m.dst_port); }
                 if syn {
                     let _ = crate::rules::victim_syn_verdict(src, dst, m.dst_port);
                     // Neuro doc 62 R-M4: one source probing one port across many addresses (rule 133)

@@ -56,6 +56,7 @@ FORBIDDEN = {
     "netmetal": "GEM<->smoltcp first-light bridge",
     "stajoin": "WPA2 STA join proof (build-time credentials)",
     "detbench": "detection benchmark corpus replay (QEMU)",
+    "ctlwatch": "Mirai control-channel signs, bench counters (Neuro docs 113/114)",
     "wifiheal-bench": "Wi-Fi self-heal metal trigger (injects a synthetic TX freeze / FWHALT)",
     "wifi-inject": "ADR 0065 S4 bench fault injection over /api/bench/wifi-inject (Wi-Fi, el0-neuro, evidence-log bursts)",
     "artstore-bench": "artifact-store metal trigger (tampers the ACTIVE store half on the eMMC, ADR 0059 0.4)",
