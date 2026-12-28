@@ -16,6 +16,7 @@ Outputs (never edit):       brand/dist/tokens.css         semantic tokens, dark 
                             brand/dist/palette.svg        the ramps as a picture
                             brand/dist/themes.svg         both themes as a picture
                             brand/logo/*.svg              the logo files, framed to the artwork in assets/hookprobe-logo.svg
+                            os/kernel/kernel/src/login.html  the sign-in page the device serves, from brand/templates/sign-in.html
                             brand/assets.json             every approved asset with its use, limits and SHA-256
                             brand/dist/figcraft-*.json    scripts for the design tool: the variables alone, and the whole library
                             the YAML front matter of DESIGN.md
@@ -833,6 +834,50 @@ def gen_logos(root: str, t: tk.Tokens) -> dict:
     return out
 
 
+def small_path(shapes: list) -> str:
+    """The shapes as one path in tenths of a unit, each step relative to the last: half the size. The logo is 2,914 units
+    wide, so at 160 px no point moves by more than 0.003 px."""
+    out, x, y, start = [], 0, 0, (0, 0)
+    for cmd, args in re.findall(r"([A-Za-z])([^A-Za-z]*)", " ".join(shapes)):
+        if cmd == "Z":
+            out.append("z")
+            x, y = start
+            continue
+        n = [round(float(v) * 10) for v in args.replace(",", " ").split()]
+        step = {"M": 2, "L": 2, "C": 6}[cmd]            # the artwork has no other command; a new one stops the build here
+        for i in range(0, len(n), step):
+            p = n[i:i + step]
+            out.append(cmd.lower() + re.sub(r" (?=-)", "", " ".join(f"{(v - (y if k % 2 else x)) / 10:g}" for k, v in enumerate(p))))
+            x, y = p[-2:]
+        if cmd == "M":
+            start = (x, y)
+    return "".join(out)
+
+
+SHAPE = re.compile(r' d="([^"]+)"')
+SIGN_IN = ("brand/templates/sign-in.html", "os/kernel/kernel/src/login.html")
+
+
+def gen_sign_in(root: str, css: str, logos: dict) -> str:
+    """The template as one file for the kernel: token values in place of names, the logo in place of its file."""
+    with open(os.path.join(root, SIGN_IN[0]), encoding="utf-8") as fh:
+        page = re.sub(r"<!--.*?-->|<link [^>]*>| data-theme=\"dark\"", "", fh.read(), flags=re.S)
+    values = {}
+    for selector in (":root {", '[data-theme="dark"] {'):
+        part = css[css.index("\n" + selector):]
+        values.update(re.findall(r"(--hp-[\w-]+):\s*([^;]+);", part[:part.index("\n}")]))
+    while "var(" in page:
+        page = re.sub(r"var\((--hp-[\w-]+)\)", lambda m: values[m[1]], page)
+
+    def inline(m):
+        logo = logos["brand/logo/" + m[1]]
+        box, ink = (re.search(a + r'="([^"]+)"', logo)[1] for a in ("viewBox", "fill"))
+        return (f'<svg role="img" aria-label="{m[2]}" viewBox="{box}" width="{m[3]}" fill="{ink}">'
+                f'<path d="{small_path(SHAPE.findall(logo))}"/></svg>')
+    page = re.sub(r'<img src="\.\./logo/([\w.-]+)" alt="([^"]+)" width="(\d+)">', inline, page)
+    return "".join(line.strip() for line in page.splitlines()) + "\n"
+
+
 def gen_assets(t: tk.Tokens, logos: dict) -> str:
     """The approved assets. An asset that is not listed here is not approved."""
     small = {"lockup": css_value(t, "logo.min-width.lockup"), "emblem": css_value(t, "logo.min-width.emblem"), "tile": "16px"}
@@ -985,6 +1030,7 @@ def outputs(root: str) -> dict:
     logos = gen_logos(root, t)
     out.update(logos)
     out["brand/assets.json"] = gen_assets(t, logos)
+    out[SIGN_IN[1]] = gen_sign_in(root, out["brand/dist/tokens.css"], logos)
     out["brand/dist/figcraft-variables.json"] = gen_figcraft(t)
     out["brand/dist/figcraft-library.json"] = gen_figcraft_library(t)
     with open(os.path.join(root, "tokens.json"), "rb") as fh:

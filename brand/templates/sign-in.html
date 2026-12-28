@@ -1,0 +1,29 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+<!-- The device's sign-in page. The brand build makes os/kernel/kernel/src/login.html from it: one file that runs nothing and loads nothing. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HookProbe - sign in</title>
+<link rel="stylesheet" href="../dist/tokens.css">
+<style>
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--hp-color-surface-canvas); color: var(--hp-color-text-primary); font: var(--hp-type-product-body); }
+form { box-sizing: border-box; width: min(92vw, 380px); padding: var(--hp-space-24); border: 1px solid var(--hp-color-border-default); border-radius: var(--hp-radius-lg); background: var(--hp-color-surface-raised); }
+h1 { margin: 0; }
+h1 > * { display: block; }
+p { margin: var(--hp-space-16) 0; color: var(--hp-color-text-secondary); }
+input, button { box-sizing: border-box; width: 100%; min-height: var(--hp-size-control-lg); border-radius: var(--hp-radius-sm); font: inherit; }
+input { padding: 0 var(--hp-space-12); border: 1px solid var(--hp-color-border-control); background: var(--hp-color-surface-sunken); color: inherit; font-size: 16px; }
+button { margin-top: var(--hp-space-16); border: 0; background: var(--hp-color-brand-primary); color: var(--hp-color-brand-on-primary); font-weight: 600; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--hp-color-border-focus); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<form method="post" action="/api/login">
+<h1><img src="../logo/hookprobe-logo-white.svg" alt="HookProbe" width="160"></h1>
+<p>Enter the device password: on the device's label, or the one you changed it to.</p>
+<input name="token" type="password" autocomplete="current-password" autofocus required aria-label="Device password">
+<button type="submit">Sign in</button>
+</form>
+</body>
+</html>
