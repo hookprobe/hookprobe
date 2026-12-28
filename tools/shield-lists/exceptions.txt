@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+# HookProbe's own exceptions for the Shield list: build_list.py build --allow exceptions.txt --allow-out ALLOW.TXT ...
+# One name a line, only after a test with gate.py and visit.mjs, with the date and what broke. An exception lets this name through on every site.
+# 2026-12-28 www.ups.com stays empty without it: 0 letters in 9 of 9 visits, 2,510 with it allowed. Blocked by AdAway and StevenBlack's unified list.
+tags.tiqcdn.com
+# 2026-12-28 OneTrust's cookie question: www.olx.ro loses it without this name, 4,322 letters against 5,706. A site may wait for the answer. Blocked by StevenBlack's own list.
+cdn.cookielaw.org
