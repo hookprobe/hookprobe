@@ -241,16 +241,16 @@ pub(crate) fn rand16() -> Option<[u8; 16]> {
         }
     }
     // QEMU integration-test profile: virtio-rng, fail closed (no login without entropy, as on the CM5)
-    #[cfg(all(feature = "qemu-itest", not(feature = "cm5")))]
+    #[cfg(all(any(feature = "cloud", feature = "qemu-itest"), not(feature = "cm5")))]
     {
-        let a = arch_aarch64::virtio_rng::next_word_strict()?;
-        let b = arch_aarch64::virtio_rng::next_word_strict()?;
+        let a = arch_aarch64::vm_word_strict()?;
+        let b = arch_aarch64::vm_word_strict()?;
         let mut o = [0u8; 16];
         o[..8].copy_from_slice(&a.to_le_bytes());
         o[8..].copy_from_slice(&b.to_le_bytes());
         Some(o)
     }
-    #[cfg(not(any(feature = "cm5", feature = "qemu-itest")))]
+    #[cfg(not(any(feature = "cm5", feature = "cloud", feature = "qemu-itest")))]
     {
         let n = RAND_CTR.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         let mut h = boot_abi::sha256::Hasher::new();

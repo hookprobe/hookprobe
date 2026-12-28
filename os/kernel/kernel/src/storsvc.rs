@@ -629,11 +629,11 @@ fn fresh_seed(h: &mut Host) -> Option<[u8; SEED_LEN]> {
     for c in e.chunks_exact_mut(8) {
         c.copy_from_slice(&arch_aarch64::rng200::next_word_strict()?.to_le_bytes());
     }
-    #[cfg(all(feature = "qemu-itest", not(feature = "cm5")))]
+    #[cfg(all(any(feature = "cloud", feature = "qemu-itest"), not(feature = "cm5")))]
     for c in e.chunks_exact_mut(8) {
-        c.copy_from_slice(&arch_aarch64::virtio_rng::next_word_strict()?.to_le_bytes());
+        c.copy_from_slice(&arch_aarch64::vm_word_strict()?.to_le_bytes());
     }
-    #[cfg(not(any(feature = "cm5", feature = "qemu-itest")))]
+    #[cfg(not(any(feature = "cm5", feature = "cloud", feature = "qemu-itest")))]
     for (i, b) in e.iter_mut().enumerate() {
         *b = (i as u8).wrapping_mul(29) ^ (h.seeds as u8).wrapping_mul(0x3d).wrapping_add(0x5c);
     }
