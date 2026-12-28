@@ -14,6 +14,7 @@ here is found on main.
   device     Mission Control served by the kernel, in QEMU, to a real browser (g3)
   qemu       validate.sh, the detection benchmark and the shipped flavours (build-heqk.yml)
   fuzz       the parser fuzzers (build-heqk.yml)
+  identity   signing in with a real browser through every part, down to MySQL (g3)
   deps       the supply chain: advisories, licences, SBOM (g4)
   tools      the self-tests of the CI and factory tooling (g0)
   brand      the self-tests of the brand tooling (g0; its lint always runs)
@@ -35,11 +36,15 @@ import subprocess
 import sys
 import tomllib
 
-AREAS = ("kernel", "conductor", "rf", "factory", "ui", "device", "qemu", "fuzz", "deps", "tools", "brand")
+AREAS = ("kernel", "conductor", "rf", "factory", "ui", "device", "qemu", "fuzz", "identity", "deps", "tools", "brand")
 ALL = frozenset(AREAS)
 HEQK = {"kernel", "device", "qemu"}
 # A crate's area by where it lives.
-CRATE_AREAS = (("os/conductor/", {"conductor"}), ("os/rf/", {"rf"}), ("os/kernel/", HEQK),
+# The identity crates are linked by no image yet: the day the kernel depends on one, the graph adds its areas.
+IDENTITY = {"kernel", "identity"}
+CRATE_AREAS = (("os/kernel/passkey/", IDENTITY), ("os/kernel/idlog/", IDENTITY), ("os/kernel/iam/", IDENTITY),
+               ("os/kernel/idstore/", IDENTITY), ("onboarding/identity-store/", IDENTITY), ("tools/iam-e2e/", {"identity"}),
+               ("os/conductor/", {"conductor"}), ("os/rf/", {"rf"}), ("os/kernel/", HEQK),
                ("os/build/", {"kernel", "factory", "qemu"}), ("onboarding/", {"kernel"}),
                # of the host tools, build.rs runs one, g1 runs one, and no check builds the third
                ("tools/build/worker-engine-model/", {"qemu"}), ("tools/build/httplens-parity/", {"kernel"}),

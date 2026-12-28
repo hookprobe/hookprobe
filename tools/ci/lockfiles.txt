@@ -31,6 +31,7 @@ cargo onboarding/enrollment/responder-sim
 cargo onboarding/enrollment/superpop
 cargo os/kernel/idstore
 cargo onboarding/identity-store
+cargo tools/iam-e2e
 npm   os/mission-control
 npm   os/kernel/tools/mc-e2e
 cargo os/build/kem-diff

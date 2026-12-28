@@ -236,6 +236,16 @@ ensure_browser() {   # the real-browser leg (HTTP + HTTPS pinned to the device k
 }
 
 gate_g3() {
+  # Signing in (ADR 0092): Chromium with passkeys -> the identity crates -> the connector -> a MySQL that is thrown away.
+  if in_scope identity "signing in with a real browser, down to MySQL"; then
+    if ensure_browser; then
+      step "signing in: real browser, every part, MySQL" bash -c "cd tools/iam-e2e && cargo +stable clippy --locked --target $HOST_TRIPLE -- -D warnings && ./run.sh"
+    elif [ "$STRICT" = 1 ]; then
+      echo "  [FAIL] signing in: Playwright unavailable (CI_STRICT)"; fail_inc
+    else
+      echo "  [skip] signing in: Playwright unavailable"
+    fi
+  fi
   local UI=0 DEVICE=0
   in_scope ui "Mission Control typecheck, unit tests and UI suite" && UI=1
   in_scope device "Mission Control on the device (QEMU, browser)" && DEVICE=1

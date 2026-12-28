@@ -40,6 +40,10 @@ class Scope(unittest.TestCase):
                            ("os/kernel/heqk-validation.html", ""),
                            ("os/conductor/hsp-link/src/lib.rs", "conductor"),
                            (".github/workflows/factory-plan.yml", "tools"),
+                           ("os/kernel/iam/tests/desk.rs", "kernel identity"),
+                           ("os/kernel/idlog/src/lib.rs", "kernel identity fuzz"),
+                           ("onboarding/identity-store/src/db.rs", "kernel identity"),
+                           ("tools/iam-e2e/browser.mjs", "identity"),
                            ("tools/factory/find.py", "factory tools")):
             self.assertEqual(s.place(path, self.graph, unused), set(want.split()), path)
         self.assertIn("rf", s.scope(ROOT, ["docs/hardware/RF_FREQUENCY_COVERAGE.md"]))      # a test of os/rf reads it
