@@ -145,6 +145,8 @@ All 149 websites were visited, 24 of them still loading after 15 seconds; 144 ca
 
 **Do websites still open with the eleven?** The 26 websites that call one of them, twice with the free list and the ten and twice with the eleven added, the same mark as in section 9, written down first: none harmed. Five could not be judged because a visit without the eleven came back empty.
 
-**Where this stands.** The eleven are a proposal. They have no measured gain: no unseen half is left, and a fair figure needs new websites. They are not in `own_names.txt` and in no list.
+**Where this stands.** The eleven have no measured gain: no unseen half is left, and a fair figure needs new websites.
+
+**Decided by the operator (2026-12-28): the eleven go into the list as well.** `own_names.txt` now holds 21 names. The free list built with them: 8,327 names, sha256 `804cf988e2239bd883db8ccbdcb8d9dd33c2761fed9e67764ce7667385682f76`. Shield's own reader takes every line, decides the eleven as blocked trackers and leaves the names beside them open (`clarity.ms`, `mediavine.com`, `usercentrics.eu` and the name that stores the cookie answer, `www.bing.com`, `www.facebook.com`, `r.stripe.com`). This build has not run in QEMU or on a device; the CM5 test keeps its list with the ten.
 
 Order of the work: the plan of section 10 was committed as `38a93856c` at 18:25 on 2026-12-28, before the visit; the result as `c6fb54cd8`. Both were moved onto a newer main afterwards, the text unchanged.
