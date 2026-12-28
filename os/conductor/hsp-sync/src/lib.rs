@@ -43,7 +43,7 @@ use hsp_client::{code, Client, Download, Finding, Got, Listing, Sent, Upload, BL
 use hsp_measure::{why, Shell, MSG_MAX};
 use htp_noise::entropy::EntropySource;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
@@ -204,6 +204,23 @@ fn open_table(state: &Path, file: &str) -> Result<BTreeMap<String, Row>, String>
 fn save_table(state: &Path, file: &str, table: &BTreeMap<String, Row>) -> Result<(), String> {
     let text: String = table.iter().map(|(name, r)| format!("{}\t{}\t{}\t{name}\n", r.object, r.generation, hex(&r.sha))).collect();
     replace(&state.join(file), text.as_bytes())
+}
+
+type Table = BTreeMap<String, Row>;
+
+/// What this state fetched, without the rows of objects the table has: such a name is from before the object was
+/// renamed here.
+fn only_fetched(state: &Path, table: &Table) -> Result<Table, String> {
+    let own: BTreeSet<u32> = table.values().map(|r| r.object).collect();
+    let mut fetched = open_table(state, "fetched")?;
+    fetched.retain(|_, r| !own.contains(&r.object));
+    Ok(fetched)
+}
+
+/// `name` is this version of this object, and the object has no other name.
+fn set_row(table: &mut Table, name: &str, row: Row) {
+    table.retain(|n, r| r.object != row.object || n == name);
+    table.insert(name.into(), row);
 }
 
 /// The folder the last `push` stored from, as the system names it: the table is about the files in it.
@@ -680,6 +697,9 @@ fn removal_done(cfg: &Config<'_>, index: &mut Index<'_>, findings: &mut Vec<Find
     let mut table = open_table(cfg.state, "table")?;
     table.retain(|_, r| (r.object, r.generation) != (object, generation));
     save_table(cfg.state, "table", &table)?;
+    let mut fetched = open_table(cfg.state, "fetched")?;
+    fetched.retain(|_, r| (r.object, r.generation) != (object, generation));
+    save_table(cfg.state, "fetched", &fetched)?;
     save_index(cfg, index)?;
     files::remove(&path);
     Ok(Some((object, generation)))
@@ -699,12 +719,13 @@ pub fn remove(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, name: &str) -> Result
     let mut table = open_table(cfg.state, "table")?;
     let mut client = Client::new(cfg.namespace);
     let mut findings = refresh(shell, &mut client, &mut index)?;
+    let mut fetched = only_fetched(cfg.state, &table)?;
     let done = removal_done(cfg, &mut index, &mut findings)?;
     save_index(cfg, &index)?;
-    if let Some(done) = done.filter(|d| table.get(name).is_some_and(|r| (r.object, r.generation) == *d)) {
+    if let Some(done) = done.filter(|d| table.get(name).or_else(|| fetched.get(name)).is_some_and(|r| (r.object, r.generation) == *d)) {
         return Ok(done);
     }
-    let row = table.get(name).cloned().ok_or_else(|| format!("{name}: this state has stored no file of that name"))?;
+    let row = table.get(name).or_else(|| fetched.get(name)).cloned().ok_or_else(|| format!("{name}: this state has stored or fetched no file of that name"))?;
     let held = index.floor(row.object);
     if findings.iter().any(|f| matches!(f, Finding::Stale { object, .. } | Finding::Gone { object, .. } if *object == row.object)) {
         return Err(format!("{name}: the node lists object {} older than this device holds it, or not at all: the owner decides first", row.object));
@@ -734,6 +755,9 @@ pub fn remove(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, name: &str) -> Result
     save_index(cfg, &index)?;
     table.remove(name);
     save_table(cfg.state, "table", &table)?;
+    if fetched.remove(name).is_some() {
+        save_table(cfg.state, "fetched", &fetched)?;
+    }
     files::remove(&cfg.state.join("removing"));
     Ok((row.object, held))
 }
@@ -895,6 +919,8 @@ pub struct Pushed {
     pub same: usize,
     /// Not stored, and why.
     pub skipped: Vec<(String, String)>,
+    /// Of the stored: files that had another name before. The old name and the new one.
+    pub renamed: Vec<(String, String)>,
     /// Of the stored: uploads an earlier run had begun and this one took up again.
     pub resumed: usize,
     /// Not 0: the run stored nothing, because it would have replaced this many files the node holds, which is
@@ -932,11 +958,14 @@ fn stored_after_all(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Cl
     if !ours {
         return Ok(None);
     }
-    table.insert(p.name.clone(), Row { object: p.object, generation, sha: p.sha });
+    set_row(table, &p.name, Row { object: p.object, generation, sha: p.sha });
     save_table(cfg.state, "table", table)?;
     forget_pending(cfg.state);
     Ok(Some(generation))
 }
+
+/// The hash of an empty file: two empty files are not one that was renamed.
+const EMPTY: [u8; 32] = [0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14, 0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f, 0xb9, 0x24, 0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c, 0xa4, 0x95, 0x99, 0x1b, 0x78, 0x52, 0xb8, 0x55];
 
 /// Store every file of `folder` that is new or changed since it was last stored. `entropy` gives each stored
 /// file its own key.
@@ -944,11 +973,14 @@ fn stored_after_all(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Cl
 /// A run that would replace [`Config::mass`] files or more stores nothing, new files included, and says how
 /// many: a program that rewrote the folder (ransomware does) is not carried to the node by the next run.
 /// What it counts is this folder against this state; a file another device replaced is not counted.
+///
+/// A file that is gone and is there again, byte for byte, under a new name was renamed: it is stored as the next
+/// version of the same object. Its bytes go up again, because every version is sealed for itself. Renamed and
+/// changed between two runs, it is a new file, and the old one stays on the node until it is removed by name.
 pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy: &mut dyn EntropySource) -> Result<Pushed, String> {
     let mut room = vec![(0u32, 0u64); ROOM];
     let mut index = open_index(cfg, &mut room)?;
     let mut table = open_table(cfg.state, "table")?;
-    let fetched = open_table(cfg.state, "fetched")?;
     let mut client = Client::new(cfg.namespace);
     let mut findings = refresh(shell, &mut client, &mut index)?;
     if removal_done(cfg, &mut index, &mut findings)?.is_some() {
@@ -966,11 +998,13 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
         stored_after_all(shell, cfg, &mut client, &index, &p, &mut table)?;
     }
     // A name that is not text is not kept: then a file in the folder counts as this state's by its bytes alone.
-    if let Some(path) = same_name(folder).filter(|p| stored_from(cfg.state).as_ref() != Some(p)) {
+    let home = same_name(folder).is_some_and(|p| stored_from(cfg.state) == Some(p));
+    if let Some(path) = same_name(folder).filter(|_| !home) {
         if let Some(text) = path.to_str() {
             replace(&cfg.state.join("folder"), text.as_bytes())?;
         }
     }
+    let fetched = only_fetched(cfg.state, &table)?;
     let mut done = Pushed::default();
     let mut list = vec![];
     files(folder, "", &mut list, &mut done.skipped)?;
@@ -997,6 +1031,28 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
             return Ok(done);
         }
     }
+    // A fetched file that is in the folder as it was fetched is this folder's from now on.
+    let mut taken = false;
+    for (d, name, _) in &list {
+        if let (Ok(d), false, Some(row)) = (d, table.contains_key(name), table.get(name).or_else(|| fetched.get(name))) {
+            if row.sha == d.0 && row.generation == index.floor(row.object) {
+                let row = row.clone();
+                table.insert(name.clone(), row);
+                taken = true;
+            }
+        }
+    }
+    if taken {
+        save_table(cfg.state, "table", &table)?;
+    }
+    // Files this folder had and has no more. One that is there under a new name with the same bytes was renamed. Only
+    // in the folder of the last run: another folder never had them.
+    let names: BTreeSet<&str> = list.iter().map(|l| l.1.as_str()).collect();
+    let mut away: Vec<(String, Row)> = match home {
+        true => table.iter().filter(|(n, r)| !names.contains(n.as_str()) && r.sha != EMPTY && index.floor(r.object) == r.generation).map(|(n, r)| (n.clone(), r.clone())).collect(),
+        false => vec![],
+    };
+    away.retain(|(_, r)| !findings.iter().any(|f| matches!(f, Finding::Stale { object, .. } | Finding::Gone { object, .. } if *object == r.object)));
     for (read, name, path) in list {
         let (sha, len, written) = match read {
             Ok(d) => d,
@@ -1007,7 +1063,14 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
         };
         // A file this state did not store but fetched is the object it was fetched from: unchanged it is left,
         // changed it becomes that object's next generation.
-        let (mut object, base) = match table.get(&name).or_else(|| fetched.get(&name)) {
+        let mut was = None;
+        let known = table.get(&name).or_else(|| fetched.get(&name));
+        if known.is_none() {
+            // Gone from the disk, or there only because the disk takes the two names for one.
+            let gone = |n: &str| std::fs::symlink_metadata(folder.join(n)).is_err() || files::one_file(&folder.join(n), &path);
+            was = away.iter().position(|(n, r)| r.sha == sha && gone(n)).map(|i| away.remove(i));
+        }
+        let (mut object, base) = match known {
             Some(row) => {
                 let held = index.floor(row.object);
                 if findings.iter().any(|f| matches!(f, Finding::Stale { object, .. } | Finding::Gone { object, .. } if *object == row.object)) {
@@ -1024,6 +1087,8 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
                 }
                 (row.object, held)
             }
+            // The same object under its new name.
+            None if was.is_some() => was.as_ref().map_or((0, 0), |(_, r)| (r.object, r.generation)),
             // A new file whose upload was begun before keeps the number it was begun under.
             None if left.as_ref().is_some_and(|p| p.name == name && p.base == 0 && index.floor(p.object) == 0) => (left.as_ref().map_or(0, |p| p.object), 0),
             None => {
@@ -1221,9 +1286,10 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
                     index.see(root).map_err(index_why)?;
                 }
                 save_index(cfg, &index)?;
-                table.insert(name.clone(), Row { object, generation, sha });
+                set_row(&mut table, &name, Row { object, generation, sha });
                 save_table(cfg.state, "table", &table)?;
                 forget_pending(cfg.state);
+                done.renamed.extend(was.map(|(old, _)| (old, name.clone())));
                 done.stored.push((name, object, generation, len));
                 done.resumed += usize::from(resumed);
             }
@@ -1452,6 +1518,8 @@ pub struct Pulled {
     pub checked: Checked,
     /// Written: name, object, generation, bytes.
     pub files: Vec<(String, u32, u64, u64)>,
+    /// Of the written: files that had another name here. The old name and the new one.
+    pub moved: Vec<(String, String)>,
     /// Objects not written, and why.
     pub refused: Vec<(u32, String)>,
     /// Of the written: downloads an earlier run had begun and this one took up again.
@@ -1481,6 +1549,26 @@ fn target(to: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// The file `name` under `to`, if it is there as a plain file with no link on the way.
+fn there(to: &Path, name: &str) -> Option<PathBuf> {
+    let (mut path, parts) = (to.to_path_buf(), name.split('/').count());
+    for (i, part) in name.split('/').enumerate() {
+        path.push(part);
+        let kind = std::fs::symlink_metadata(&path).ok()?.file_type();
+        if !(if i + 1 == parts { kind.is_file() } else { kind.is_dir() }) {
+            return None;
+        }
+    }
+    name_ok(name).then_some(path)
+}
+
+/// The name a second file called `name` gets: `notes.txt` is `notes (object 7).txt`.
+fn beside(name: &str, object: u32) -> String {
+    let (folder, file) = name.rsplit_once('/').map_or(("", name), |_| name.split_at(name.rfind('/').map_or(0, |i| i + 1)));
+    let (stem, end) = file.rfind('.').filter(|i| *i > 0).map_or((file, ""), |i| file.split_at(i));
+    format!("{folder}{stem} (object {object}){end}")
+}
+
 /// Why a file in the folder is left as it is.
 fn not_stored(path: &Path, object: u32, generation: u64) -> String {
     format!("{} has changes this device has not stored, and the node holds another version (object {object}, generation {generation}). Nothing was written over: move the file away and run `pull` again to have both", path.display())
@@ -1492,6 +1580,11 @@ fn not_stored(path: &Path, object: u32, generation: u64) -> String {
 ///
 /// A file in `to` with bytes this state neither stored nor fetched is not written over: the object is refused and
 /// named, and the owner moves the file away to have both.
+///
+/// Two devices that each stored a new file of one name made two objects. Both are written, one of them as
+/// `name (object N)`, and a change to it is a change to that object. The plain name is for the file the stored folder
+/// has, or else for the newer object: a node can list a deleted one again. The same for two names this disk takes for one
+/// (`Photo.txt` and `photo.txt`). An object that has another name than before is moved.
 pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pulled, String> {
     let mut room = vec![(0u32, 0u64); ROOM];
     let mut index = open_index(cfg, &mut room)?;
@@ -1511,6 +1604,8 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
     let mut fetched = open_table(cfg.state, "fetched")?;
     let mut table = open_table(cfg.state, "table")?;
     let home = same_name(to).is_some_and(|p| stored_from(cfg.state) == Some(p));
+    // The bytes of the files in the folder no row names, once they are asked for.
+    let mut unnamed: Option<BTreeSet<[u8; 32]>> = None;
 
     // The object a download stopped in goes first: every object after it uses the same side file, and one that
     // is refused or fetched ahead of it would take away what there is to take up. If the index no longer holds
@@ -1525,8 +1620,20 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
         None => {}
     }
     for (object, held) in order {
-        let have = fetched.iter().find(|(_, r)| r.object == object && r.generation == held).map(|(n, r)| (n.clone(), r.sha));
+        let have = fetched.iter().chain(&table).find(|(_, r)| r.object == object && r.generation == held).map(|(n, r)| (n.clone(), r.sha));
         if let Some((name, sha)) = have {
+            // Renamed here and not stored since: the old name does not come back, and `push` stores the new one.
+            if home && sha != EMPTY && table.contains_key(&name) && there(to, &name).is_none() {
+                let new = unnamed.get_or_insert_with(|| {
+                    let (mut list, mut other) = (vec![], vec![]);
+                    let _ = files(to, "", &mut list, &mut other);
+                    list.iter().filter(|(n, _)| !table.contains_key(n) && !fetched.contains_key(n)).filter_map(|(_, p)| digest(p).ok()).map(|d| d.0).collect()
+                });
+                if new.contains(&sha) {
+                    done.same += 1;
+                    continue;
+                }
+            }
             let path = to.join(&name);
             let plain = name_ok(&name) && std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());
             let here = if plain { digest(&path).ok().map(|d| d.0) } else { None };
@@ -1540,14 +1647,14 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
                 continue;
             }
             // Changed here: kept, and not fetched only to be refused.
-            if here.is_some_and(|h| table.get(&name).is_none_or(|r| r.sha != h)) {
+            if here.is_some_and(|h| [&table, &fetched].iter().all(|t| t.get(&name).is_none_or(|r| r.sha != h))) {
                 done.refused.push((object, not_stored(&path, object, held)));
                 continue;
             }
         }
         // A download that stopped is taken up where its side file ends, if the object is still that generation.
         let mut from = fetching(cfg.state).filter(|a| a.object == object && a.chunks > 0 && std::fs::metadata(&partial).is_ok_and(|m| m.is_file() && m.len() >= a.bytes));
-        let mut follows = false;
+        let (mut follows, mut moved) = (false, None);
         let (whole, hash, resumed) = loop {
             let mut hash = Sha256::new();
             // An older generation than the index holds is refused by the download itself.
@@ -1580,8 +1687,8 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
                         // Numbers are not used again, so of two objects with one name the higher was stored
                         // later. The lower is one that was deleted, or another device's file of that name:
                         // the node can list a deleted object again at any time, and it opens.
-                        if let Some(newer) = [&table, &fetched].iter().filter_map(|t| t.get(name)).map(|r| r.object).find(|o| *o > object && index.floor(*o) != 0) {
-                            break Err(format!("it is an older file of the name {name}, which is object {newer} now: deleted before and listed again, or stored by two devices. Not written over the newer one"));
+                        if let Some(newer) = [&table, &fetched].iter().filter_map(|t| t.get(name)).map(|r| r.object).find(|o| *o > object && index.floor(*o) != 0).filter(|_| ![&table, &fetched].iter().any(|t| t.get(&beside(name, object)).is_some_and(|r| r.object == object))) {
+                            break Err(format!("it is an older file of the name {name}, which is object {newer} now: deleted before and listed again, or stored by two devices. Not written over the newer one. If a device still has it, rename it there and `push`: it then comes under its own name"));
                         }
                         at.generation = generation;
                         file = Some(match &from {
@@ -1622,23 +1729,67 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
                 if written != len {
                     return Err(format!("{written} bytes, and its manifest says {len}"));
                 }
-                let path = target(to, &name)?;
                 let new: [u8; 32] = hash.clone().finalize().into();
+                // A name another object has that the node still lists, with other bytes, or one this disk takes for the
+                // same. A row the other table has a newer version of is out of date.
+                let live = |r: &Row, name: &str| {
+                    r.object != object && r.sha != new && index.floor(r.object) != 0
+                        && !findings.iter().any(|f| matches!(f, Finding::Gone { object, .. } if *object == r.object))
+                        && ![&table, &fetched].iter().any(|t| t.iter().any(|(n, o)| n != name && o.object == r.object && o.generation > r.generation))
+                };
+                let taken = [&table, &fetched].iter().filter_map(|t| t.get(&name)).any(|r| live(r, &name));
+                let taken = taken || !table.contains_key(&name) && !fetched.contains_key(&name) && there(to, &name).is_some_and(|p| table.iter().chain(&fetched).any(|(n, r)| *n != name && files::one_file(&to.join(n), &p) && live(r, n)));
+                // The newer of two objects has the name, as a deleted one can be listed again at any time: the older
+                // file goes aside, noted before it is written over. Only a file the stored folder has keeps its name.
+                let aside = fetched.get(&name).filter(|r| taken && r.object < object && !table.contains_key(&name) && live(r, &name)).cloned().map(|r| (beside(&name, r.object), r));
+                let aside = aside.filter(|(n, r)| {
+                    let is = |n: &str| there(to, n).and_then(|p| digest(&p).ok()).map(|d| d.0);
+                    // Moved by a run that was cut off before it noted it: then only the other name is there.
+                    let moved = is(n) == Some(r.sha) && std::fs::symlink_metadata(to.join(&name)).is_err();
+                    name_ok(n) && (moved || is(&name) == Some(r.sha) && (is(n) == Some(r.sha) || std::fs::symlink_metadata(to.join(n)).is_err()))
+                });
+                let name = if taken && aside.is_none() { beside(&name, object) } else { name };
+                if let Some((n, row)) = aside {
+                    if there(to, &name).is_some() {
+                        files::rename(&to.join(&name), &to.join(&n)).map_err(|e| format!("{}: {e}", to.join(&n).display()))?;
+                    }
+                    fetched.remove(&name);
+                    fetched.insert(n.clone(), row);
+                    save_table(cfg.state, "fetched", &fetched)?;
+                    moved = Some((name.clone(), n));
+                }
+                if !name_ok(&name) {
+                    return Err(format!("{name}: there are two files of the name, and it is too long to tell them apart"));
+                }
+                let path = target(to, &name)?;
                 // What it would replace: a version this state stored or fetched, or these bytes. Anything else is a
                 // change nobody has stored, and it stays.
                 let here = match std::fs::symlink_metadata(&path) {
                     Ok(_) => Some(digest(&path).map_err(|e| format!("{}: {e}", path.display()))?.0),
                     Err(_) => None,
                 };
+                // The object's name before, and its file here if that is still the version this state knows.
+                let before: Vec<(String, bool)> = table.iter().chain(&fetched).filter(|(n, r)| r.object == object && **n != name).map(|(n, r)| (n.clone(), there(to, n).is_some_and(|p| digest(&p).is_ok_and(|d| d.0 == r.sha)))).collect();
+                let old: BTreeSet<&str> = before.iter().filter(|b| b.1).map(|b| b.0.as_str()).collect();
+                let respelled = old.iter().find(|n| files::one_file(&to.join(n), &path));
                 let row = table.get(&name).map(|r| r.sha);
-                if here.is_some_and(|h| h != new && Some(h) != row && fetched.get(&name).is_none_or(|r| r.sha != h)) {
+                if here.is_some_and(|h| h != new && Some(h) != row && respelled.is_none() && fetched.get(&name).is_none_or(|r| r.sha != h)) {
                     return Err(not_stored(&path, object, generation));
                 }
                 // The file is in the folder this state stores: the next change to it is a change to this version. A
                 // side folder says nothing about the files in the stored one.
-                follows = row.is_some() && (home || here.is_some() && (here == row || here == Some(new)));
+                follows = (row.is_some() || before.iter().any(|b| table.contains_key(&b.0))) && (home || here.is_some() && (here == row || here == Some(new)) || old.iter().any(|n| table.contains_key(*n)));
+                if let Some(n) = respelled {
+                    files::rename(&to.join(n), &path).map_err(|e| format!("{}: {e}", path.display()))?;
+                }
                 let f = file.take().ok_or("no file")?;
                 f.sync_all().and_then(|()| files::rename(&partial, &path)).map_err(|e| format!("{}: {e}", path.display()))?;
+                for n in old.iter().filter(|n| !files::one_file(&to.join(n), &path)) {
+                    files::remove_from(to, &to.join(n));
+                }
+                if let Some(n) = old.iter().next() {
+                    moved = Some((n.to_string(), name.clone()));
+                }
                 Ok((name, object, generation, len))
             });
             if from.is_some() && whole.is_err() {
@@ -1657,13 +1808,13 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
                 fetched.retain(|n, r| r.object != object && *n != f.0);
                 let row = Row { object, generation: f.2, sha: hash.finalize().into() };
                 if follows {
-                    table.retain(|n, r| r.object != object || *n == f.0);
-                    table.insert(f.0.clone(), row.clone());
+                    set_row(&mut table, &f.0, row.clone());
                     save_table(cfg.state, "table", &table)?;
                 }
                 fetched.insert(f.0.clone(), row);
                 save_table(cfg.state, "fetched", &fetched)?;
                 done.files.push(f);
+                done.moved.extend(moved);
                 done.resumed += usize::from(resumed);
             }
             Err(e) => {

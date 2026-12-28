@@ -35,10 +35,12 @@
 //!
 //! Every command first takes the node's listing into the index. A node on an older disk ends the command there.
 //! `FOUND` lines name what the listing showed; `stale` and `gone` are for the owner, and `check --accept-gone`
-//! is the owner saying the objects not listed were deleted on purpose.
+//! is the owner saying the objects not listed were deleted on purpose. A file of theirs that is still in the
+//! folder is stored again by the next `push`: delete it there first if it is to stay removed.
 //!
 //! `remove` deletes one file's object on the node, by the name it was stored under. A file missing from the
-//! folder is never a reason to delete: `push` leaves its object where it is.
+//! folder is never a reason to delete: `push` leaves its object where it is. A file that is there under a new
+//! name with the same bytes was renamed, and its object follows (`RENAMED`; `MOVED` where `pull` finds it).
 //!
 //! `push` stores nothing when `--mass` files (default 100) or more that the node already holds have changed
 //! in the folder: it says so and ends with `RESULT attention`. `--accept-mass-change` is the owner saying
@@ -261,6 +263,9 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
         "check" => {
             let c = hsp_sync::check_with(&mut shell, &cfg, accept_gone, accept_restored)?;
             checked(&c);
+            if accept_gone {
+                println!("A file that was removed on the node and is still in this device's folder is stored again by the next `push`. If it is to stay removed, delete it from the folder first");
+            }
             if let Some((now, before)) = &c.schedule_changed {
                 println!("FOUND schedule: the node's snapshot schedule was set since this device last looked. Now: {}{}", said(now), before.map_or(String::new(), |b| format!(". Before: {}", said(&b))));
                 println!("If you did not set it, a device with the owner's right did. Snapshots already taken keep their locks");
@@ -278,6 +283,9 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             for (name, object, generation, bytes) in &p.stored {
                 println!("STORED {name}: object {object}, generation {generation}, {bytes} bytes");
             }
+            for (old, name) in &p.renamed {
+                println!("RENAMED {old} is {name} now");
+            }
             for (name, reason) in &p.skipped {
                 println!("SKIPPED {name}: {reason}");
             }
@@ -289,6 +297,9 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             checked(&p.checked);
             for (name, object, generation, bytes) in &p.files {
                 println!("WROTE {name}: object {object}, generation {generation}, {bytes} bytes");
+            }
+            for (old, name) in &p.moved {
+                println!("MOVED {old} is {name} now");
             }
             for (object, reason) in &p.refused {
                 println!("REFUSED object {object}: {reason}");
