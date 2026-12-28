@@ -1,5 +1,5 @@
 {
-  "$comment": "Brand debt left in Mission Control, per rule and file. Lower with tools/brand/lint.py --update-baseline; never raise.",
+  "$comment": "Brand debt left in Mission Control, per rule and file. Lower with tools/brand/lint.py --update-baseline; never raise. A rule stays here at zero.",
   "debt": {
     "D1": {
       "os/mission-control/src/components/AdministrationApp.tsx": 1,

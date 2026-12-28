@@ -44,8 +44,11 @@ title: {{ISSUE_TITLE}}
 5. Keep it small and on topic: at most {{MAX_LINES}} changed lines in at most {{MAX_FILES}} files. No
    reformatting, no rewording of text the issue does not concern, no new documents unless the issue is about
    a missing one.
-6. No host names, addresses, email addresses, secrets or personal data in anything you write.
-7. Do not commit, push, create branches or open pull requests. The harness does that after the checks pass.
+6. Follow the brand. `brand/rules.json` lists the right names (`terms`) and the banned words with what to write
+   instead (`banned`); a wrong name or a banned word that you add fails the check. Put a word in backticks when you
+   name it and do not use it. Give each capability its true status, in the words of `claims` in that file.
+7. No host names, addresses, email addresses, secrets or personal data in anything you write.
+8. Do not commit, push, create branches or open pull requests. The harness does that after the checks pass.
 
 ## How to finish: exactly one of these
 

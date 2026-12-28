@@ -144,6 +144,12 @@ class Fixture(unittest.TestCase):
         r.write({"docs/guide.md": "# Guide\n\nHookprobe was the old spelling here, as said.\n"})
         self.assertEqual(self.brand(r), ("pass", []))                        # an edited line that keeps its one old word
         r = self.branded()
+        r.append("docs/guide.md", "Write HookProbe, never `Hookprobe` or \"unhackable\".\n```\nHEQK\n```\n")
+        self.assertEqual(self.brand(r), ("pass", []))                        # naming a word is not using it
+        r = self.branded("# Guide\n\nIt is unhackable.\n")
+        r.write({"docs/guide.md": "# Guide\n\nUnhackable is what it is.\n"})
+        self.assertEqual(self.brand(r), ("pass", []))                        # another case is not another word
+        r = self.branded()
         r.write({"docs/guide.md": "# Guide\n\nHookprobe was the old spelling here. Hookprobe.\n"})
         self.assertEqual(self.brand(r)[0], "fail")                           # one became two
 
@@ -171,6 +177,7 @@ class Fixture(unittest.TestCase):
         ours = sum(docs_fix.brand_counts(text, docs_fix.brand_patterns(rules)).values())
         self.assertEqual(ours, len(lint.word_hits(text, rules)))
         self.assertGreaterEqual(ours, 5)
+        self.assertEqual([p.pattern for p in docs_fix.BRAND_SKIP], [p.pattern for p in lint.SKIP])
 
     def test_a_valid_link_passes_and_a_dead_link_fails(self):
         self.repo.append("docs/guide.md", "And [deep](sub/deep.md), [root](/docs/other.md#x), [dir](sub/).\n")

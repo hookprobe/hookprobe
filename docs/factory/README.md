@@ -828,8 +828,14 @@ A run brings the rest of the repository into line, through the types that exist:
 
 | Drift | Type | Found by |
 |---|---|---|
-| A wrong name or a banned word in `docs/` | `docs-fix` (or `cleanup` for a dead reference) | `python3 tools/brand/lint.py --drift` |
-| A hard-coded colour or a wrong word in Mission Control | `mc-ui-fix` | the same report; rule W1 in g0 stops the count rising |
+| A wrong name or a banned word in `docs/` | `docs-fix` (or `cleanup` for a dead reference) | `python3 tools/brand/lint.py --drift`; `--next` writes the issue |
+| A hard-coded colour, an off-scale size, a text symbol or a wrong word in Mission Control | `mc-ui-fix` | the same report. Gate g0 stops each count rising: rule D1 for colours, S1 to S7 for sizes, E1 for symbols, W1 for words |
+
+Two rules of the same gate have no allowance at all: N1 (a `--hp-*` name that nothing defines) and C3 (text in a
+colour too faint to read).
+
+The steps, the routes and the instructions for an agent and a reviewer are in
+[How the software factory manages the brand](../../brand/07-factory.md).
 
 A person files one item as an issue and labels it. The first one is issue #3026 (`docs-fix`, 2026-12-27; run
 52128948948, merged as #3030).
@@ -837,8 +843,8 @@ A person files one item as an issue and labels it. The first one is issue #3026 
 Gate g0 does not judge wrong words in `docs/` (the lint reports them), so the type's evaluation fixture does: the
 `brand` check of `docs-fix` and `cleanup` fails a run that adds a wrong name or a banned word to a document it
 changes. It counts per word over the whole document at base and at head, so a run may leave or remove an old
-spelling and may not add one. It reads `brand/rules.json` from the base commit and copies the lint's word
-boundary; a test compares the two on the real rules. Not covered: the brand's other rules (voice, claim status,
+spelling and may not add one. It reads `brand/rules.json` from the base commit, and copies the lint's word
+boundary and the parts the lint leaves out (code, links, quotations); a test compares the two. Not covered: the brand's other rules (voice, claim status,
 colours in documents); the reviewer and the brand lint's report hold those.
 
 ## Running an mc-ui-fix
