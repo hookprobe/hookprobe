@@ -70,7 +70,7 @@ try, so "not tested" or "hardly tested", and the second group most likely **not 
 - **Only TCP SYN.** UDP scans, and scans with FIN, NULL or Xmas packets, are not seen.
 - The window starts empty with each file, so a scan that runs across the change from one file to the next can be missed.
 - The kernel's limited memory: the tool gives each pair of devices its own counter.
-- Phone days are added up over files, so a ten-minute slot shared by two files counts twice (9.04 instead of 9.01 days in doc 115). It changes no verdict.
+- *Corrected after the run:* this list said that a ten-minute slot shared by two phone files counts twice (9.04 days). That was wrong: this scorer joins the slots of one device and day, so the days are 9.01.
 
 ## 6. The run
 
@@ -109,7 +109,7 @@ The operator's go: "Yes, run it". One run, 06:18:01 to 06:49:02 UTC, no restart.
 | Alerts | 0 | 0 | 0 |
 
 - **Homes: PASS**, 0 alerts, upper 95% end 0.0020 a device and day, bar 0.01. **The evidence is narrower than the days suggest:** 4 of 27 devices ever had a try without an answer, and one motion
-  sensor made 50 of the 63 device-days. For the other 23 the 0 only says that they never meet silence in that home.
+  sensor made 50 of the 63 device-days. Three of the four are from one maker, Belkin; the fourth is an Amazon Echo. For the other 23 the 0 only says that they never meet silence in that home.
 - **Office and phones: PASS, but the phones are hardly tested**: 0 alerts in 28.94 device-days, upper end 0.1035, bar 0.14. The phones had tries without an answer on 4 device-days, fewer than 10. By
   §3 no rule is proposed on phones. All counted tries of that kind came from the iPhone. The office alone has 19.94 device-days, which is too few to settle the bar by itself.
 - **No day left out:** the phones have 0 alerts in 14.01 device-days too.
@@ -120,7 +120,7 @@ The operator's go: "Yes, run it". One run, 06:18:01 to 06:49:02 UTC, no restart.
 **Alerts on senders that do not count**, 13 in all, on the Thursday of the office set:
 
 - 12 by the machine that the attacker had taken over and that the publisher says then scanned the others. It reached 1,007 silent ports of one target within 30 minutes.
-- 1 by 172.16.0.1, the address from which the attacks come in that set.
+- 1 by 172.16.0.1 (up to 42 ports), the address from which the attacks come in that set.
 
 These show that the count can see a real scan. **They are no detection rate**: it is one incident, and the published schedule was known beforehand.
 
