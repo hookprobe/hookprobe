@@ -227,14 +227,6 @@
       "reason": "Plan BF-0. A GitHub setting and an owners file, which no run may change. Today the rule on main asks for passing checks and no review."
     },
     {
-      "id": "brand-asset-records",
-      "state": "hold",
-      "title": "Brand: rights, state and successor for every asset",
-      "source": {"file": "docs/adr/0091-brand-brain.md", "ref": "D7. Three modules, one brain"},
-      "owner": "homepods",
-      "reason": "Plan BF-4. Protected paths."
-    },
-    {
       "id": "brand-website-check",
       "state": "hold",
       "title": "Brand: the website runs the brand check at a pinned commit",
@@ -264,7 +256,7 @@
       "title": "Brand: one real production in the record format",
       "source": {"file": "docs/adr/0091-brand-brain.md", "ref": "D7. Three modules, one brain"},
       "owner": "hookprobes",
-      "reason": "Plan BF-9, after brand-asset-records. The pin and its card; people, places and costs stay in the private repository."
+      "reason": "Plan BF-9. The pin and its card; people, places and costs stay in the private repository."
     },
     {
       "id": "brand-monthly-report",
@@ -272,7 +264,7 @@
       "title": "Factory: the state of the brand in the monthly report",
       "source": {"file": "docs/adr/0091-brand-brain.md", "ref": "D8. No brand screen in Mission Control"},
       "owner": "homepods",
-      "reason": "Plan BF-12, after brand-asset-records. tools/factory/metrics.py is a protected path."
+      "reason": "Plan BF-12. tools/factory/metrics.py is a protected path."
     }
   ]
 }

@@ -1,0 +1,13 @@
+{
+  "id": "factory-in-a-box",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3195", "seal": "30979e2a792d6016"},
+  "name": "One factory run, then the same steps in an equipment case. The case is a plan",
+  "kind": "animation",
+  "file": "assets/software-factory-in-a-box.gif",
+  "for": "README, the section on the software factory",
+  "rights": {"owner": "HookProbe", "licence": "LicenseRef-HookProbe-HRL-1.0", "source": "Made for the README from the 3D model of the lab, 2026-12-15"},
+  "claims": [],
+  "review": "2027-06-28",
+  "sha256": "599e41c1c98f398ae26da1536d2a073777b57a4a86da7d9f139bab5a78bab49b"
+}

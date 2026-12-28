@@ -32,7 +32,9 @@ ROOT = tk.repo_root()
 TREE = tk.load(ROOT)
 with open(os.path.join(ROOT, "brand/rules.json"), encoding="utf-8") as _fh:
     RULES = json.load(_fh)
-PROOFS = sorted({e["file"] for rec in records.load(ROOT)[0].get("claims", {}).values() for e in rec["evidence"]} - {"README.md"})      # the claims are checked in the copy too
+HELD = records.load(ROOT)[0]
+PROOFS = sorted({e["file"] for rec in HELD.get("claims", {}).values() for e in rec["evidence"]} - {"README.md"})      # the claims are checked in the copy too
+SHOWN = sorted({r["file"] for r in HELD.get("assets", {}).values()})     # and the assets
 LIMITS = make.limits(tk.Tokens(TREE), RULES, build.type_parts)
 
 
@@ -261,8 +263,7 @@ class Repository(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root)
         for d in ("brand", "tools/brand", "os/mission-control/src/styles", "os/mission-control/src/store"):
             shutil.copytree(os.path.join(ROOT, d), os.path.join(self.root, d), ignore=shutil.ignore_patterns("__pycache__"))
-        os.makedirs(os.path.join(self.root, "assets"))
-        for f in ("tokens.json", "DESIGN.md", "README.md", "assets/hookprobe-logo.svg", *lint.LOGO_COPIES, *build.DEVICE_PAGES, *build.SCRIPTS, *PROOFS):
+        for f in ("tokens.json", "DESIGN.md", "README.md", *SHOWN, *lint.LOGO_COPIES, *build.DEVICE_PAGES, *build.SCRIPTS, *PROOFS):
             os.makedirs(os.path.dirname(os.path.join(self.root, f)), exist_ok=True)
             shutil.copy(os.path.join(ROOT, f), os.path.join(self.root, f))
 
@@ -341,7 +342,7 @@ class Repository(unittest.TestCase):
             errs = lint.check(self.root)
             for c in cards:
                 mine = {e.split()[0] for e in errs if "example-" + c["id"] in e}
-                self.assertEqual(mine - {"G1"}, {c["id"]} if side == "wrong" else set(), (c["id"], side, errs))
+                self.assertEqual(mine - {"G1", "P2"}, {c["id"]} if side == "wrong" else set(), (c["id"], side, errs))
 
     def test_a_template_may_not_load_or_run_anything(self):
         for bad in ('<script src="https://example.com/x.js"></script>', '<link rel="stylesheet" href="//example.com/x.css">', '<img src="https://example.com/a.png">'):
@@ -393,27 +394,53 @@ class Repository(unittest.TestCase):
                         seen = colorlab.contrast(t.opaque(theme, build.SCRIPTS[rel][name]), t.opaque(theme, ground))
                         self.assertGreaterEqual(round(seen, 1), floor, (rel, theme, name, ground))
 
+    def record(self, name, **fields):
+        rec = {**HELD["assets"]["kernel-diagram"], "id": name, "claims": [], **fields}
+        with open(os.path.join(self.root, f"brand/records/assets/{name}.json"), "w", encoding="utf-8") as fh:
+            json.dump(rec, fh)
+
+    def test_every_picture_and_template_has_a_record(self):
+        self.assertEqual(lint.check_assets(ROOT), [])
+        for rel, want in (("docs/a/x.svg", 1), ("assets/x.svg", 1), ("brand/templates/x.html", 1), ("docs/research/x.svg", 0), ("hardware/x.svg", 0)):
+            os.makedirs(os.path.dirname(os.path.join(self.root, rel)), exist_ok=True)
+            self.append(rel, "<svg/>")
+            self.assertEqual(len(lint.check_assets(self.root)), want, rel)
+            self.record("mine", file=rel, state="draft")
+            self.assertEqual(len(lint.check_assets(self.root)), want, rel)              # a draft is not looked at yet
+            self.record("mine", file=rel)
+            self.assertEqual(lint.check_assets(self.root), [], rel)
+            os.remove(os.path.join(self.root, rel))
+            os.remove(os.path.join(self.root, "brand/records/assets/mine.json"))
+
+    def test_a_page_does_not_show_what_is_replaced(self):
+        self.record("architecture-diagram", file="assets/hookprobe-os-architecture.svg", state="superseded", supersededBy="kernel-diagram")
+        self.assertEqual(build.main(["--root", self.root]), 0)          # our own list drops the link by itself
+        self.assertEqual(lint.check_assets(self.root), ["P2 README.md: shows assets/hookprobe-os-architecture.svg, which is superseded: take `kernel-diagram`"])
+
+    def test_the_list_of_uses(self):
+        self.append("assets/twin.svg", lint.read(self.root, "assets/hookprobe-os-architecture.svg"))
+        out = lint.used(self.root)
+        self.assertIn("architecture-diagram: README.md", out)
+        self.assertIn("same content: assets/hookprobe-os-architecture.svg, assets/twin.svg", out)
+
     def test_a_bitmap_is_looked_at_by_a_person_and_again_when_it_changes(self):
-        for p in RULES["pictures"]:
-            self.assertTrue(os.path.isfile(os.path.join(ROOT, p["file"])), p["file"])
-        self.assertEqual(lint.check_bitmaps(ROOT, RULES), [])
         for rel, want in (("docs/assets/x.PNG", 1), ("assets/deep/er/x.webp", 1), ("docs/research/x.png", 0), ("docs/factory/traces/x.gif", 0)):
             os.makedirs(os.path.dirname(os.path.join(self.root, rel)), exist_ok=True)
             with open(os.path.join(self.root, rel), "wb") as fh:
                 fh.write(b"one")
-            self.assertEqual(len(lint.check_bitmaps(self.root, RULES)), want, rel)
-            rules = {"pictures": [{"file": rel, "sha256": hashlib.sha256(b"one").hexdigest()}]}
-            self.assertEqual(lint.check_bitmaps(self.root, rules), [], rel)
+            self.assertEqual(len(lint.check_assets(self.root)), want, rel)
+            self.record("mine", file=rel, sha256=hashlib.sha256(b"one").hexdigest())
+            self.assertEqual(lint.check_assets(self.root), [], rel)
             with open(os.path.join(self.root, rel), "wb") as fh:
                 fh.write(b"two")
-            self.assertEqual(len(lint.check_bitmaps(self.root, rules)), want, rel)
+            self.assertEqual(len(lint.check_assets(self.root)), want, rel)
+            os.remove(os.path.join(self.root, "brand/records/assets/mine.json"))
             os.rename(os.path.join(self.root, rel), os.path.join(self.root, "last"))
         os.rename(os.path.join(self.root, "last"), os.path.join(self.root, "docs/assets/x.png"))
         self.assertEqual(rules_hit(lint.check(self.root)), {"P2"})      # and the gate asks for it
 
     def test_a_drawing_holds_only_colours_of_the_palette(self):
         svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1" fill="%s"/></svg>'
-        os.makedirs(os.path.join(self.root, "docs/assets"))
         t = tk.Tokens(tk.load(self.root))
         for rel in ("assets/x.svg", "docs/assets/x.svg"):
             for colour, want in (("#D33F49", set()), ("rgb(255,255,255)", set()), ("#00e08a", {"D1"}), ("#0f8", {"D1"}),
@@ -423,7 +450,7 @@ class Repository(unittest.TestCase):
                 self.assertEqual(rules_hit(lint.check_shown_colours(self.root, t)), want, (rel, colour))
             os.rename(os.path.join(self.root, rel), os.path.join(self.root, "last"))
         os.rename(os.path.join(self.root, "last"), os.path.join(self.root, rel))
-        self.assertEqual(rules_hit(lint.check(self.root)), {"D1"})      # and the gate asks for it
+        self.assertEqual(rules_hit(lint.check(self.root)), {"D1", "P2"})      # and the gate asks for it, and for its record
 
     def test_a_new_page_anywhere_takes_our_colours_and_fonts(self):
         t = tk.Tokens(tk.load(self.root))
