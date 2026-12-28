@@ -189,3 +189,10 @@ path = "fuzz_targets/peer_clock.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "two_nodes"
+path = "fuzz_targets/two_nodes.rs"
+test = false
+doc = false
+bench = false

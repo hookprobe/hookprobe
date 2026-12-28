@@ -29,7 +29,7 @@
 //! millionths, which is not counted.
 
 use crate::{Declared, Detail, Summary};
-use sensor_ingest::Unit;
+use sensor_ingest::{TimeSource, Unit};
 
 /// The method a proposal names, as the schema requires.
 pub const METHOD_NAME: &str = "node-exchange-together";
@@ -98,9 +98,12 @@ pub struct Window {
 }
 
 impl Window {
-    /// In common time, as the node that measured it estimates it.
-    pub const fn common(s: &Summary) -> Window {
-        Window { start_us: s.start_us, within_us: s.uncertainty_us as u64, length_us: s.window_us }
+    /// In common time, as the node that measured it estimates it. `None` if it has none.
+    pub const fn common(s: &Summary) -> Option<Window> {
+        match s.source {
+            TimeSource::None => None,
+            _ => Some(Window { start_us: s.start_us, within_us: s.uncertainty_us as u64, length_us: s.window_us }),
+        }
     }
 
     /// On the steady clock of the node that measured it: for this node's own.
@@ -376,7 +379,6 @@ impl<const K: usize, const S: usize> Together<K, S> {
 mod tests {
     extern crate std;
     use super::*;
-    use sensor_ingest::TimeSource;
     use std::vec::Vec;
 
     const S: u64 = 1_000_000;
@@ -391,17 +393,17 @@ mod tests {
     }
 
     fn own<const K: usize, const S: usize>(both: &mut Together<K, S>, number: u64, s: &Summary, sink: impl FnMut(HeardByBoth)) {
-        both.own(number, s, &Window::common(s), sink);
+        both.own(number, s, &Window::common(s).unwrap(), sink);
     }
 
     fn told<const K: usize, const S: usize>(both: &mut Together<K, S>, d: &Declared, sink: impl FnMut(HeardByBoth)) {
-        both.declared(d, &Window::common(&d.summary), sink);
+        both.declared(d, &Window::common(&d.summary).unwrap(), sink);
     }
 
     #[test]
     fn windows_overlap_for_the_least_and_the_most_their_starts_allow() {
         let bounds = |a: (u64, u32, u32), b: (u64, u32, u32)| {
-            let (a, b) = (Window::common(&span(a.0, a.1, a.2, None)), Window::common(&span(b.0, b.1, b.2, None)));
+            let (a, b) = (Window::common(&span(a.0, a.1, a.2, None)).unwrap(), Window::common(&span(b.0, b.1, b.2, None)).unwrap());
             let one = windows_overlap(&a, &b);
             assert_eq!(one, windows_overlap(&b, &a));
             (one.at_least_us, one.at_most_us)
@@ -423,10 +425,15 @@ mod tests {
     }
 
     #[test]
+    fn no_common_time_is_no_window() {
+        assert_eq!(Window::common(&Summary { source: TimeSource::None, ..span(0, 0, 1, None) }), None);
+    }
+
+    #[test]
     fn a_pause_may_lie_where_the_two_overlap() {
         let of = |a, b| {
             let (a, b) = (span(0, 0, 1_000_000, a), span(0, 0, 1_000_000, b));
-            let t = on_air_together((&Window::common(&a), &a.detail), (&Window::steady(&b), &b.detail));
+            let t = on_air_together((&Window::common(&a).unwrap(), &a.detail), (&Window::steady(&b), &b.detail));
             (t.at_least_us, t.at_most_us)
         };
         // never pausing, as a share in per mille can say it

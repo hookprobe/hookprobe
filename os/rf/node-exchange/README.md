@@ -81,6 +81,25 @@ its window's start on its sender's steady clock beside the common time, and
   has no place, and neither has one from before this node started. Its common time is what
   is left.
 
+## One node's whole side
+
+[`node`](src/node.rs) puts the three parts together. A `Node` is told what its own
+receivers measured and handed every datagram a peer's channel opened, and says what to
+send. It settles what none of the parts does alone:
+
+- **When to ask for a peer's clock**: at once for a new peer and when a record shows that
+  a peer started again, then every so often. While no answer comes the questions grow
+  rarer, up to that same interval.
+- **What becomes of a span whose place is not known yet.** It waits for the next answer.
+  If a good answer has come since the span began, what is left is drift, and it is told
+  with the place it has. When room is needed the oldest goes, with its place or counted
+  as without one. Every span taken is told or counted.
+- **Each peer has room of its own**, for records, for spans and for the comparison, so one
+  that floods or lies takes none from another.
+- **Neither node needs to have been told the time.** Every window is compared on this
+  node's steady clock. A record may state that its sender has no common time; such a
+  record is not held to the limit on a stated time, and is said not to have been checked.
+
 ## What the caller has to do
 
 - **Open the datagram.** The peer's channel authenticates and decrypts. That a record came
@@ -94,10 +113,12 @@ its window's start on its sender's steady clock beside the common time, and
   comes in. Otherwise what the node had and forgot could be counted as missing.
 - **Set the limits**, and the drift of both oscillators. There is no default: nothing has
   been measured.
-- **Ask for the peer's clock** as often as the bound needs, and read the steady clock before
-  a question or an answer leaves and after one has come.
+- **Read the steady clock** before a question or an answer leaves and after one has come.
+  `Node` asks for a peer's clock by itself; with the parts alone, ask as often as the bound
+  needs.
 - **Tell `together` every window on one scale**: common time for both nodes, or this node's
-  steady clock for both.
+  steady clock for both. `Node` uses the steady clock.
+- **Ask `Node::poll` again when `Node::due_us` says**, and after everything that happens.
 
 ## Limits
 
@@ -115,8 +136,11 @@ its window's start on its sender's steady clock beside the common time, and
   more than stated, gives a wrong proposal, and nothing here can tell. A window's length is taken as stated. Its
   thresholds have no default, because nothing has been measured. An emitter that pauses
   for more than about half the time is never proposed, however often both nodes hear it.
-- **A record still needs a common time**, however poor: one with no source of it is not a
-  record here. A node that was never told the time cannot send one yet.
+- `Node` has been run only against itself, on a made-up link and made-up air. How long a
+  place may be off, how often to ask and how much room to keep have no default: nothing
+  has been measured. A node that speaks to many peers sends to the lowest slot first.
+- A record that states no common time says only when it was measured on its sender's steady
+  clock. Without a measurement of that clock it has no place at all.
 - No oscillator's drift has been measured, and no clock of a device is read here.
 - The buffer is in memory. What a node had not sent when its power went is lost, and only
   the change of epoch says so.

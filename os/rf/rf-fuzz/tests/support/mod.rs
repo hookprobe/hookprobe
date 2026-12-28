@@ -176,6 +176,7 @@ pub fn seeds() -> Vec<Seed> {
     exchange_seeds(&mut out);
     both_seeds(&mut out);
     link_seeds(&mut out);
+    pair_seeds(&mut out);
 
     // ---- the ingest path: the replay, whole and in parts, and clocks that misbehave ----
     add(&mut out, "rid_ingest", "replay".into(), &replay_events(&STEPS, 0));
@@ -1880,6 +1881,8 @@ fn exchange_seeds(out: &mut Vec<Seed>) {
     life("a-lie-is-taken-as-a-lie", normal, &[&[second_restarts(0, 1), lie(1, 0, 0), lie(1, 1, 0), lie(1, 1, 0), lie(0, 0, 0), lie(1, 2, 0), lie(2, 4, 2)]]);
     life("a-lie-with-the-highest-numbers", normal, &[&[lie(1, 0, 0), lie(1, 6, 0), lie(1, 6, 6), lie(1, 7, 0), lie(2, 5, 3), lie(3, 3, 7)]]);
     life("a-window-past-the-end-of-either-clock", normal, &[&[lie(2, 3, 0), lie(3, 2, 0), lie(3, 3, 0)]]);
+    // a record that states no common time while a source is named for it, and one that names none
+    life("a-source-of-time-turned-to-none", normal, &[&[lie(1, 0, 0), turn_bit(57, 0), lie(1, 1, 0), turn_bit(57, 0)]]);
     life("a-lie-from-the-future", normal, &[&[second_restarts(0, 2), lie(1, 0, 0), lie(1, 1, 1), lie(1, 2, 1), lie(1, 3, 1), second_restarts(0, 0), lie(2, 2, 0), lie(2, 3, 1)]]);
     let heads: Vec<[u8; 2]> = [0, 4, 8, 16, 24].iter().flat_map(|b| [lie(1, 0, 0), turn_bit(*b, 0), turn_bit(*b, 2)]).collect();
     life("a-bit-turned-in-the-head", normal, &[&heads]);
@@ -2002,4 +2005,55 @@ fn link_seeds(out: &mut Vec<Seed>) {
     every_byte.push(vec![measures(0, 0, 1)]);
     link("a-bit-turned-in-each-byte-one", setup(1, 1, 1, false), &every_byte[..18]);
     link("a-bit-turned-in-each-byte-two", setup(1, 1, 1, false), &[&every_byte[..1], &every_byte[18..]].concat());
+}
+
+fn pair_seeds(out: &mut Vec<Seed>) {
+    // two whole nodes in the form `rf_fuzz::pair_under` reads: a set-up, then steps of two
+    // bytes
+    let setup = |much: bool, drift: u8, untimed: bool, from: u8, strict: bool| much as u8 | drift << 1 | (untimed as u8) << 3 | from << 4 | (strict as u8) << 6;
+    let (tick, half, second, three, six) = (0u8, 3u8, 4u8, 6u8, 7u8);
+    let pass = |ticks: u8| [0u8, ticks];
+    // how much of the time each hears an emitter: 0 all, 1 none, 2 nine tenths, 3 half
+    let air = |first: u8, second: u8, out_of_step: bool, freq: u8| [2, first | second << 2 | (out_of_step as u8) << 4 | freq << 5];
+    let measures = |node: u8, freq: u8, window: u8| [3, node | freq << 1 | window << 2];
+    let (sends, sends_all) = (|node: u8| [4u8, node], |node: u8| [5u8, node]);
+    let (arrives, arrives_and_stays, any) = (|node: u8| [6u8, node], |node: u8| [6u8, node | 0x80], |node: u8, place: u8| [7u8, node | place << 1]);
+    let (lost, whole) = ([8u8, 0], [9u8, 0]);
+    let starts_again = |node: u8, forgets: bool| [10, node | (forgets as u8) << 1];
+    let lies = |what: u8, much: u8| [11, what | much << 3];
+    // three seconds of air, measured by both
+    let both = |freq: u8| [pass(three), measures(0, freq, 3), measures(1, freq, 3)].to_vec();
+    let mut pair = |name: &str, setup: u8, steps: &[Vec<[u8; 2]>]| add(out, "two_nodes", name.into(), &[&[setup][..], steps.concat().as_flattened()].concat());
+    let normal = setup(true, 0, false, 1, false);
+
+    pair("both-hear-one-emitter", normal, &[both(0), vec![whole], both(0), vec![whole]]);
+    pair("one-was-never-told-the-time", setup(true, 1, true, 1, false), &[both(0), vec![whole], both(0), vec![whole]]);
+    pair("little-room", setup(false, 2, false, 2, true), &[both(0), both(0), both(0), both(0), both(0), both(0), vec![whole], both(0), vec![whole]]);
+    pair("a-break-in-the-link", setup(true, 1, false, 1, false), &[vec![whole], both(0), vec![sends_all(0), sends_all(1), lost], both(0), vec![sends_all(0), sends_all(1), lost], both(0), vec![sends_all(0), sends_all(1), lost], both(0), vec![whole]]);
+    pair("a-break-longer-than-there-is-room-for", setup(false, 3, false, 1, false), &[vec![whole], both(0), both(0), both(0), both(0), both(0), both(0), vec![lost, whole], both(0), both(0), vec![whole]]);
+    pair("records-before-the-clock-is-known", normal, &[both(0), both(0), vec![sends_all(1), arrives(0), arrives(0), arrives(0), arrives(0), pass(tick), sends_all(0), arrives(1), arrives(0), whole]]);
+    pair("a-poor-answer-and-spans-that-wait", setup(false, 0, false, 1, false), &[both(0), vec![sends(0), sends(1), pass(half), arrives(1), arrives(0), pass(half), arrives(0), arrives(0), sends_all(1), arrives(0), arrives(0)], both(0), vec![sends_all(1), arrives(0), arrives(0), arrives(0), arrives(0)], both(0), vec![sends_all(1), arrives(0), arrives(0), arrives(0), arrives(0), whole]]);
+    pair("everything-arrives-twice", normal, &[both(0), both(0), vec![sends_all(0), sends_all(1), arrives_and_stays(1), arrives(1), arrives_and_stays(1), arrives(1), arrives_and_stays(1), arrives(1), arrives_and_stays(0), arrives(0), arrives_and_stays(0), arrives(0), arrives_and_stays(0), arrives(0)], both(0), vec![whole]]);
+    pair("everything-out-of-order", normal, &[both(0), both(0), both(0), vec![sends_all(0), sends_all(1), any(1, 3), any(1, 2), any(1, 1), any(1, 0), any(0, 3), any(0, 2), any(0, 1), any(0, 0)], both(0), vec![whole]]);
+    pair("the-first-starts-again", normal, &[both(0), vec![whole], both(0), vec![whole, starts_again(0, false)], both(0), both(0), vec![whole]]);
+    pair("the-second-starts-again-with-records-on-their-way", normal, &[both(0), both(0), vec![sends_all(1), starts_again(1, false)], both(0), vec![sends_all(1), arrives(0), arrives(0), arrives(0), arrives(0), arrives(0), arrives(0), whole], both(0), vec![whole]]);
+    pair("one-forgets-everything", normal, &[both(0), both(0), vec![whole, starts_again(0, true)], both(0), both(0), vec![whole, starts_again(1, true)], both(0), both(0), vec![whole]]);
+    pair("one-hears-it-and-one-does-not", normal, &[vec![air(0, 1, false, 0)], both(0), both(0), both(0), vec![whole]]);
+    pair("on-half-the-time-out-of-step", normal, &[vec![air(3, 3, true, 0)], both(0), both(0), both(0), vec![whole]]);
+    pair("on-nine-tenths-of-the-time", normal, &[vec![air(2, 2, false, 0)], both(0), both(0), both(0), vec![whole]]);
+    pair("two-frequencies", normal, &[vec![air(0, 0, false, 1)], both(0), vec![measures(0, 1, 3), measures(1, 1, 3)], both(0), vec![measures(0, 1, 3), measures(1, 1, 3), whole]]);
+    pair("different-frequencies", normal, &[vec![air(0, 0, false, 1), pass(three), measures(0, 0, 3), measures(1, 1, 3), pass(three), measures(0, 0, 3), measures(1, 1, 3), whole]]);
+    pair("a-silence-and-then-again", normal, &[both(0), both(0), vec![whole, pass(six), pass(six)], both(0), both(0), vec![whole]]);
+    pair("a-peer-that-says-it-heard-it-too", normal, &[vec![pass(second), sends_all(0), lies(4, 0)], both(0), vec![lies(0, 0)], both(0), vec![lies(0, 0), whole], both(0), vec![lies(0, 0), whole]]);
+    pair("a-peer-that-floods", setup(false, 0, false, 1, false), &[vec![pass(second), sends_all(0), lies(4, 0)], both(0), vec![lies(1, 3); 12], both(0), vec![lies(1, 3); 12], vec![whole], both(0), vec![whole]]);
+    pair("a-peer-that-speaks-for-another", normal, &[both(0), vec![lies(3, 0), sends_all(1), lies(7, 0), lies(6, 1), lies(6, 9), lies(5, 7)], both(0), vec![whole]]);
+    // the first answer took half a second, and so did the second: what waits is told late or poorly
+    let poor_answer = || vec![sends(0), arrives(1), pass(half), arrives(0)];
+    let four_spans = || [vec![pass(second), measures(1, 0, 3), measures(1, 1, 3), pass(half), measures(1, 0, 3), measures(1, 1, 3), sends_all(1)], vec![arrives(0); 6]].concat();
+    pair("two-poor-answers-and-no-room", setup(false, 1, false, 1, true), &[poor_answer(), four_spans(), vec![lost, pass(three)], poor_answer(), four_spans(), vec![whole], both(0), vec![whole]]);
+    pair("spans-after-the-clock-was-measured", setup(true, 1, false, 1, true), &[vec![whole], both(0), both(0), vec![sends_all(1)], vec![arrives(0); 4], both(0), vec![whole]]);
+    pair("a-new-life-after-questions-that-were-lost", normal, &[both(0), vec![whole], both(0), vec![sends_all(0), lost, pass(2), sends_all(0), lost, pass(half), sends_all(0), lost, starts_again(1, false), pass(half), measures(1, 0, 3), sends_all(1)], vec![arrives(0); 3], vec![sends_all(0), lost, pass(2), sends_all(0), whole]]);
+    pair("an-answer-that-comes-again-is-no-answer", normal, &[vec![sends(0), arrives(1), arrives_and_stays(0), pass(half), arrives(0), sends_all(0), pass(second), pass(half), sends_all(0), whole], both(0), vec![whole]]);
+    pair("a-noise-floor-is-no-span", normal, &[vec![pass(three), [3, 0x1C], [3, 0x1D], whole], both(0), vec![whole], both(0), vec![whole]]);
+    pair("long-silence-of-the-other", normal, &[vec![sends_all(0), pass(six), sends_all(0), lost, pass(six), sends_all(0), lost, pass(six), sends_all(0), lost], both(0), both(0), vec![whole]]);
 }

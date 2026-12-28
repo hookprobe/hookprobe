@@ -85,6 +85,10 @@ fn depth(target: &str, b: &[u8]) -> u32 {
             let run = rf_fuzz::meter_under(b);
             run.measured + run.on_frames.iter().sum::<u32>()
         }
+        "two_nodes" => {
+            let run = rf_fuzz::pair_under(b);
+            run.taken[0] + run.taken[1] + run.proposals[0] + run.proposals[1]
+        }
         "peer_clock" => {
             let run = rf_fuzz::link_under(b);
             run.measured + run.unusable + run.placed
@@ -240,6 +244,8 @@ fn iters_for(target: &str) -> u64 {
         "heard_by_both" => iters() / 50,
         // up to 128 steps, each placing four records, twice
         "peer_clock" => iters() / 10,
+        // two whole nodes over up to 80 seconds of air, twice
+        "two_nodes" => iters() / 200,
         _ => iters(),
     }
 }
@@ -1689,7 +1695,7 @@ fn the_seeds_for_two_nodes_hold_the_lives_they_are_named_for() {
     // aside, missing; repeated, early, over the rate, starts seen; taken from the peer that
     // lies; all of what was taken and missing folded together)
     type Told = (&'static str, (u32, u32, u32, u32), (u32, u32, u32), (u32, u32, u32, u32), u32, u64);
-    let lives: [Told; 29] = [
+    let lives: [Told; 30] = [
         ("one-of-each-kind-arrives", (8, 8, 0, 0), (8, 0, 0), (0, 0, 0, 0), 0, 0x09036dece10fe6dd),
         ("more-than-may-be-on-their-way-at-once", (12, 12, 0, 0), (12, 0, 0), (0, 0, 0, 0), 0, 0x3796443c21d7fc01),
         ("a-frame-is-lost-and-the-rest-is-early", (4, 8, 1, 0), (4, 0, 0), (1, 3, 0, 0), 0, 0x95e46befc5277499),
@@ -1714,6 +1720,7 @@ fn the_seeds_for_two_nodes_hold_the_lives_they_are_named_for() {
         ("a-lie-is-taken-as-a-lie", (0, 0, 0, 0), (0, 0, 0), (0, 0, 0, 0), 1, 0xcbf29ce484222325),
         ("a-lie-with-the-highest-numbers", (0, 0, 0, 0), (0, 0, 0), (0, 0, 0, 0), 2, 0xcbf29ce484222325),
         ("a-window-past-the-end-of-either-clock", (0, 0, 0, 0), (0, 0, 0), (0, 0, 0, 0), 1, 0xcbf29ce484222325),
+        ("a-source-of-time-turned-to-none", (0, 0, 0, 0), (0, 0, 0), (0, 0, 0, 0), 2, 0xcbf29ce484222325),
         ("a-lie-from-the-future", (0, 0, 0, 0), (0, 0, 0), (0, 0, 0, 0), 2, 0xcbf29ce484222325),
         ("a-bit-turned-in-the-head", (0, 0, 0, 0), (0, 0, 0), (0, 0, 0, 0), 2, 0xcbf29ce484222325),
         ("a-bit-turned-in-each-field-of-the-body", (0, 0, 0, 0), (0, 0, 0), (0, 0, 0, 0), 2, 0xcbf29ce484222325),
@@ -1846,4 +1853,56 @@ fn the_seeds_for_a_peers_clock_hold_the_links_they_are_named_for() {
     }
     assert_eq!((life("the-peer-starts-again").2, life("an-old-lifes-answer-in-its-turn").2), ((1, 0), (1, 0)));
     assert!(life("oscillators-worse-than-stated").2 .1 > 0);
+}
+
+#[test]
+fn the_seeds_for_two_whole_nodes_hold_the_lives_they_are_named_for() {
+    // (name; for each node: records measured, spans taken from the other; told with a good
+    // place, a poor one, none; proposals; proposals from a peer that lies; everything
+    // between the two folded together)
+    type Pair = (&'static str, ([u32; 2], [u32; 2]), ([u32; 2], [u32; 2], [u32; 2]), [u32; 2], u32, u64);
+    let lives: [Pair; 27] = [
+        ("both-hear-one-emitter", ([2, 2], [2, 2]), ([2, 2], [0, 0], [0, 0]), [1, 1], 0, 0xd3c8824277c06b72),
+        ("one-was-never-told-the-time", ([2, 2], [2, 2]), ([2, 2], [0, 0], [0, 0]), [1, 1], 0, 0x11de857090e3de4b),
+        ("little-room", ([7, 7], [5, 5]), ([0, 0], [5, 5], [0, 0]), [1, 1], 0, 0xc702ceacc0a7dbe5),
+        ("a-break-in-the-link", ([4, 4], [4, 4]), ([4, 4], [0, 0], [0, 0]), [1, 1], 0, 0xad97be60c086f98b),
+        ("a-break-longer-than-there-is-room-for", ([8, 8], [6, 6]), ([6, 6], [0, 0], [0, 0]), [1, 1], 0, 0xd6a9c6596f513c43),
+        ("records-before-the-clock-is-known", ([2, 2], [2, 2]), ([2, 2], [0, 0], [0, 0]), [1, 1], 0, 0xef5fd8f9c2ca86e8),
+        ("a-poor-answer-and-spans-that-wait", ([3, 3], [3, 3]), ([3, 2], [0, 0], [0, 1]), [1, 1], 0, 0x7c4f520442f3f6e8),
+        ("everything-arrives-twice", ([3, 3], [3, 3]), ([3, 3], [0, 0], [0, 0]), [1, 1], 0, 0x37771cc4e47c296f),
+        ("everything-out-of-order", ([4, 4], [4, 4]), ([4, 4], [0, 0], [0, 0]), [1, 1], 0, 0xbed6b770c18d9736),
+        ("the-first-starts-again", ([4, 4], [4, 4]), ([3, 4], [0, 0], [1, 0]), [1, 1], 0, 0xdda48e0f7d398a12),
+        ("the-second-starts-again-with-records-on-their-way", ([4, 4], [2, 4]), ([2, 1], [0, 0], [0, 3]), [1, 0], 0, 0x1c42883aabbc557a),
+        ("one-forgets-everything", ([6, 6], [6, 6]), ([5, 5], [0, 0], [1, 1]), [2, 1], 0, 0x81f3629c10f8d5ce),
+        ("one-hears-it-and-one-does-not", ([3, 3], [3, 3]), ([3, 3], [0, 0], [0, 0]), [0, 0], 0, 0xe33be4c6490c7ec4),
+        ("on-half-the-time-out-of-step", ([3, 3], [3, 3]), ([3, 3], [0, 0], [0, 0]), [0, 0], 0, 0xe33be4c6490c7ec4),
+        ("on-nine-tenths-of-the-time", ([3, 3], [3, 3]), ([3, 3], [0, 0], [0, 0]), [1, 1], 0, 0x430a6f50f77b6a2f),
+        ("two-frequencies", ([4, 4], [4, 4]), ([4, 4], [0, 0], [0, 0]), [2, 2], 0, 0x05fc5d39d18d3eb9),
+        ("different-frequencies", ([2, 2], [2, 2]), ([2, 2], [0, 0], [0, 0]), [0, 0], 0, 0x9b0388665a9d6c05),
+        ("a-silence-and-then-again", ([4, 4], [4, 4]), ([4, 4], [0, 0], [0, 0]), [2, 2], 0, 0xb3579e99fad9e02f),
+        ("a-peer-that-says-it-heard-it-too", ([3, 3], [3, 3]), ([3, 3], [0, 0], [0, 0]), [1, 1], 1, 0xb9e5e64cc28a815f),
+        ("a-peer-that-floods", ([3, 3], [3, 3]), ([3, 3], [0, 0], [0, 0]), [1, 1], 1, 0xb9e5e64cc28a815f),
+        ("a-peer-that-speaks-for-another", ([2, 2], [2, 2]), ([2, 2], [0, 0], [0, 0]), [1, 1], 0, 0x521175590c41f68b),
+        ("two-poor-answers-and-no-room", ([1, 9], [9, 1]), ([0, 0], [9, 1], [0, 0]), [0, 0], 0, 0x75b3638f5144cb21),
+        ("spans-after-the-clock-was-measured", ([3, 3], [3, 3]), ([1, 0], [2, 3], [0, 0]), [1, 1], 0, 0xba081b0e02b79be4),
+        ("a-new-life-after-questions-that-were-lost", ([2, 3], [2, 2]), ([2, 1], [0, 0], [0, 1]), [0, 0], 0, 0x8b1049a4bde90b8e),
+        ("an-answer-that-comes-again-is-no-answer", ([1, 1], [1, 1]), ([1, 1], [0, 0], [0, 0]), [0, 0], 0, 0x2db327922a866ec5),
+        ("a-noise-floor-is-no-span", ([3, 3], [3, 3]), ([2, 2], [0, 0], [0, 0]), [1, 1], 0, 0xb1d6bf794af310fd),
+        ("long-silence-of-the-other", ([2, 2], [2, 2]), ([2, 2], [0, 0], [0, 0]), [1, 1], 0, 0x2b7e61abd151aaac),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "two_nodes").collect();
+    assert_eq!(seeds.len(), lives.len());
+    for (seed, expected) in seeds.iter().zip(lives.iter()) {
+        let r = rf_fuzz::pair_under(&seed.bytes);
+        let got: Pair = (expected.0, (r.measured, r.taken), (r.placed, r.poorly, r.nowhere), r.proposals, r.lies, r.digest);
+        assert_eq!((seed.name.as_str(), got), (expected.0, *expected));
+    }
+    let life = |name: &str| *lives.iter().find(|l| l.0 == name).unwrap_or_else(|| panic!("no seed {name}"));
+    for found in ["both-hear-one-emitter", "one-was-never-told-the-time", "a-break-in-the-link", "records-before-the-clock-is-known", "everything-arrives-twice", "everything-out-of-order", "on-nine-tenths-of-the-time", "a-peer-that-floods"] {
+        assert_eq!(life(found).3, [1, 1], "{found}");
+    }
+    for apart in ["one-hears-it-and-one-does-not", "on-half-the-time-out-of-step", "different-frequencies"] {
+        assert_eq!(life(apart).3, [0, 0], "{apart}");
+    }
+    assert!(life("a-peer-that-says-it-heard-it-too").4 > 0);
 }

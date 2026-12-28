@@ -57,7 +57,7 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 25] = [
+pub const TARGETS: [(&str, Check); 26] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
@@ -83,6 +83,7 @@ pub const TARGETS: [(&str, Check); 25] = [
     ("node_exchange", node_exchange),
     ("heard_by_both", heard_by_both),
     ("peer_clock", peer_clock),
+    ("two_nodes", two_nodes),
 ];
 
 const SENSOR: u32 = 7;
@@ -5339,7 +5340,10 @@ impl ExchangeModel {
                         Detail::Floor { covered_pm } => covered_pm != 0 && covered_pm <= 1_000,
                         Detail::Span { on_air_pm, .. } => on_air_pm.unwrap_or(0) <= 1_000,
                     });
-                    if s.uncertainty_us > limits.max_uncertainty_us {
+                    if s.source == sensor_ingest::TimeSource::None {
+                        assert_eq!((s.start_us, s.uncertainty_us), (0, 0));
+                        None
+                    } else if s.uncertainty_us > limits.max_uncertainty_us {
                         Some(Aside::Uncertain)
                     } else if common.is_some_and(|own| ends > own.now_us as u128 + own.uncertainty_us as u128 + s.uncertainty_us as u128) {
                         Some(Aside::Future)
@@ -5362,7 +5366,7 @@ impl ExchangeModel {
                 let h = head(bytes).expect("it was taken");
                 assert_eq!((d.peer, d.epoch, d.number, d.received_us), (self.key_ref, h.epoch, h.number, now_us));
                 assert_eq!((d.missing_before as u128, d.first, d.restarted), (self.gap.min(u64::MAX as u128), self.first, self.restarted));
-                assert_eq!((d.time_checked, Ok(d.summary)), (common.is_some(), body(bytes)));
+                assert_eq!((d.time_checked, Ok(d.summary)), (common.is_some() && d.summary.source != sensor_ingest::TimeSource::None, body(bytes)));
                 (self.gap, self.first, self.restarted) = (0, false, false);
             }
             (verdict, expected) => panic!("{verdict:?} where {expected:?} was due"),
@@ -5934,7 +5938,7 @@ fn both_world<const K: usize, const N: usize>(data: &[u8]) -> BothRun {
     let peer_off = BOTH_OFF_US[(setup >> 4 & 3) as usize];
 
     let steady = setup & 0x80 != 0;
-    let by = |s: &Summary| if steady { Window::steady(s) } else { Window::common(s) };
+    let by = |s: &Summary| if steady { Window::steady(s) } else { Window::common(s).expect("a common time") };
     let mut both = Together::<K, N>::new(cfg).expect("a set-up that can be");
     let mut peers = Peers::<1>::new(Limits { rate_per_s: 1_000, burst: 1_000, max_uncertainty_us: u32::MAX }).expect("limits that can be");
     peers.enroll(0, PEER, None, 0);
@@ -6037,7 +6041,7 @@ fn both_world<const K: usize, const N: usize>(data: &[u8]) -> BothRun {
                 let other = others[at].expect("told");
                 let (mine, theirs) = if side == 0 { (&span, &other) } else { (&other, &span) };
                 let sure = both_pair(mine, theirs);
-                let (m, t) = (Window::common(&mine.summary), Window::common(&theirs.summary));
+                let (m, t) = (Window::steady(&told_as(&mine.summary)), Window::steady(&told_as(&theirs.summary)));
                 assert_eq!(on_air_together((&m, &mine.summary.detail), (&t, &theirs.summary.detail)), sure);
                 assert_eq!(windows_overlap(&t, &m), windows_overlap(&m, &t));
                 let extents = (mine.edges(), theirs.edges());
@@ -6080,7 +6084,7 @@ fn both_world<const K: usize, const N: usize>(data: &[u8]) -> BothRun {
                 }
             }
             for other in others[..kept_from].iter().flatten() {
-                lost |= windows_overlap(&Window::common(&span.summary), &Window::common(&other.summary)).at_most_us > 0;
+                lost |= windows_overlap(&Window::steady(&told_as(&span.summary)), &Window::steady(&told_as(&other.summary))).at_most_us > 0;
             }
             let after = both.stats();
             assert_eq!((after.own + after.declared, after.pairs), (before.own + before.declared + 1, model.pairs));
@@ -6113,6 +6117,11 @@ fn both_world<const K: usize, const N: usize>(data: &[u8]) -> BothRun {
     BothRun { own: s.own as u32, declared: s.declared as u32, pairs: s.pairs as u32, proposals: s.proposals as u32, late: s.late as u32, crowded_out: s.crowded_out as u32, digest }
 }
 
+/// A summary whose steady time is its common time.
+fn told_as(s: &node_exchange::Summary) -> node_exchange::Summary {
+    node_exchange::Summary { steady_us: s.start_us, steady_within_us: s.uncertainty_us, ..*s }
+}
+
 /// How long two spans were surely, and may have been, on air at once, worked out from what
 /// each states, and held to how long they were.
 fn both_pair(a: &BothSpan, b: &BothSpan) -> node_exchange::together::Bounds {
@@ -6126,7 +6135,7 @@ fn both_pair(a: &BothSpan, b: &BothSpan) -> node_exchange::together::Bounds {
     let corners = [begins - off, begins + off, -len_y, 0, len_x - len_y, len_x];
     let inside = corners.iter().filter(|d| (begins - off..=begins + off).contains(*d)).map(|d| overlap(*d));
     let (least, most) = inside.fold((i64::MAX, 0), |(l, m), o| (l.min(o), m.max(o)));
-    let on = node_exchange::together::Window::common;
+    let on = |s| node_exchange::together::Window::steady(&told_as(s));
     let windows = node_exchange::together::windows_overlap(&on(x), &on(y));
     assert_eq!((windows.at_least_us, windows.at_most_us), (least as u64, most as u64));
     // what a share in per mille leaves open, in millionths of a second
@@ -6473,4 +6482,614 @@ pub fn link_under(data: &[u8]) -> LinkRun {
 pub fn peer_clock(data: &[u8]) {
     let first = link_under(data);
     assert_eq!(first, link_under(data), "the same link came out differently");
+}
+
+// ---- two whole nodes ------------------------------------------------------------------
+
+/// The steps of one [`two_nodes`] run, and the ticks of 10 ms its world has.
+pub const PAIR_STEPS: usize = 96;
+const PAIR_TICKS: usize = 8_192;
+const PAIR_TICK_US: u64 = 10_000;
+/// Ticks kept for the end, when the link is whole.
+const PAIR_QUIET: usize = 6 * 100;
+/// How many ticks a step lets pass, and how many a node measures at the most.
+pub const PAIR_PASS: [u16; 8] = [1, 5, 20, 50, 100, 200, 300, 600];
+pub const PAIR_WINDOW: [u16; 4] = [50, 100, 200, 300];
+/// Of a hundred ticks, how many an emitter is on air.
+pub const PAIR_DUTY: [u16; 4] = [100, 0, 90, 50];
+/// How far the two oscillators run from true time, parts per million; 100 is stated.
+pub const PAIR_DRIFT: [(i64, i64); 4] = [(0, 0), (100, -100), (-100, 100), (100, 100)];
+const PAIR_KEYS: [u32; 2] = [0xA1, 0xB2];
+const PAIR_LIAR: u32 = 0x66;
+const PAIR_WIRE: usize = 24;
+
+/// What one [`two_nodes`] run came to, for each node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PairRun {
+    pub measured: [u32; 2],
+    /// Spans of the other node: taken, told with a good place, a poor one and none.
+    pub taken: [u32; 2],
+    pub placed: [u32; 2],
+    pub poorly: [u32; 2],
+    pub nowhere: [u32; 2],
+    /// Proposals that both heard one transmission.
+    pub proposals: [u32; 2],
+    /// Questions for the other's clock, and what a peer that lies got proposed.
+    pub asked: [u32; 2],
+    pub lies: u32,
+    /// Everything between the two nodes, folded together.
+    pub digest: u64,
+}
+
+/// One record as it was measured, and whether the other node took it.
+#[derive(Clone, Copy)]
+struct PairRecord {
+    epoch: u32,
+    number: u64,
+    summary: node_exchange::Summary,
+    /// The ticks of its window.
+    from: usize,
+    to: usize,
+    taken: bool,
+}
+
+struct PairSide<const N: usize, const K: usize, const S: usize, const W: usize> {
+    node: node_exchange::node::Node<2, N, K, S, W>,
+    epoch: u32,
+    clock: Oscillator,
+    /// What its clock said at each tick of this life.
+    said_us: [u64; PAIR_TICKS],
+    /// Where the next window may begin, for each of its two receivers.
+    cursor: [usize; 2],
+    records: [Option<PairRecord>; PAIR_STEPS],
+    count: usize,
+    /// When it is due to ask the other for its clock, and how long it waits after that.
+    ask_due_us: u64,
+    ask_wait_us: u64,
+    /// The same clock and comparison, told by the harness: what the node should come to.
+    clock_twin: node_exchange::clocks::PeerClock,
+    twin: node_exchange::together::Together<K, S>,
+    /// The spans it should hold, the oldest first, and what should have become of the others.
+    held: [Option<node_exchange::Declared>; W],
+    became: node_exchange::node::Stats,
+    others: u64,
+    /// What it should propose now, in order.
+    proposes: [Option<node_exchange::together::HeardByBoth>; 32],
+    proposed: usize,
+}
+
+/// What should become of a span a peer declared, with its clock as it is known now.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fate {
+    /// A place as good as was asked for.
+    Placed,
+    /// No later answer can give it a better one.
+    Poorly,
+    /// No answer can ever give it one.
+    Nowhere,
+    /// The next answer may.
+    Waits,
+}
+
+fn pair_fate(clock: &node_exchange::clocks::PeerClock, d: &node_exchange::Declared, limit_us: u64) -> Fate {
+    let place = clock.window(d);
+    if place.is_some_and(|w| w.within_us <= limit_us) {
+        return Fate::Placed;
+    }
+    let Some(known) = clock.last() else { return Fate::Waits };
+    if d.epoch != known.epoch {
+        return if d.epoch < known.epoch { Fate::Nowhere } else { Fate::Waits };
+    }
+    let good_answer = known.within_us <= limit_us;
+    match place {
+        None if good_answer => Fate::Nowhere,
+        Some(w) if good_answer && known.at_us >= w.start_us => Fate::Poorly,
+        _ => Fate::Waits,
+    }
+}
+
+impl<const N: usize, const K: usize, const S: usize, const W: usize> PairSide<N, K, S, W> {
+    fn goes(&mut self, d: &node_exchange::Declared, fate: Fate) {
+        match fate {
+            Fate::Placed => self.became.placed += 1,
+            Fate::Poorly => self.became.poorly += 1,
+            Fate::Nowhere | Fate::Waits => self.became.nowhere += 1,
+        }
+        if let Some(w) = self.clock_twin.window(d).filter(|_| fate != Fate::Nowhere) {
+            let (all, n) = (&mut self.proposes, &mut self.proposed);
+            self.twin.declared(d, &w, |h| {
+                all[*n] = Some(h);
+                *n += 1;
+            });
+        }
+    }
+
+    /// What the node should do with a span it took.
+    fn should_take(&mut self, d: &node_exchange::Declared, limit_us: u64) {
+        let fate = pair_fate(&self.clock_twin, d, limit_us);
+        if fate != Fate::Waits {
+            return self.goes(d, fate);
+        }
+        if let (Some(oldest), Some(_)) = (self.held[0], self.held[W - 1]) {
+            let known = self.clock_twin.window(&oldest).is_some();
+            self.goes(&oldest, if known { Fate::Poorly } else { Fate::Nowhere });
+            self.held.copy_within(1.., 0);
+            self.held[W - 1] = None;
+        }
+        *self.held.iter_mut().find(|h| h.is_none()).expect("room was made") = Some(*d);
+    }
+
+    /// What it should do with those that wait once the clock was measured.
+    fn should_look_again(&mut self, limit_us: u64) {
+        let waited = core::mem::replace(&mut self.held, [None; W]);
+        for d in waited.iter().flatten() {
+            self.should_take(d, limit_us);
+        }
+    }
+}
+
+/// Two whole nodes, each with two receivers, that measure the same made-up air and tell each
+/// other over a link that keeps, loses, repeats and reorders. The first byte is the set-up:
+/// bit 0 whether they have much room (16 records and spans, 4 series and 4 spans waiting)
+/// or little (4, 4, 2 and 2), bits 1 and 2 how their oscillators drift ([`PAIR_DRIFT`]), bit
+/// 3 whether the second was never told the time, bits 4 and 5 where their clocks begin
+/// ([`LINK_FROM_US`]), bit 6 whether a place must be known to 200 us or to 5 ms. Then steps of
+/// two bytes, up to [`PAIR_STEPS`]; the first modulo 12, and of the second bit 0 mostly says
+/// which node:
+///
+/// 0 and 1: time passes ([`PAIR_PASS`]). 2: the emitters each node hears change: how much of
+/// the time they are on air ([`PAIR_DUTY`], bits 0 to 3), whether in step (bit 4), on which of
+/// two frequencies (bit 5). 3: a node measures the air since its last window, or only its
+/// noise floor (bit 4). 4 and 5: a node
+/// sends one datagram, or all it has. 6 and 7: the first datagram for a node arrives, or any
+/// (bit 7: and again later). 8: the link loses what it holds. 9: the link is whole for a
+/// moment. 10: a node starts again, with where it stood or without (bit 1). 11: a peer that
+/// lies sends the first node something.
+///
+/// Panics where a property in [`two_nodes()`] does not hold.
+pub fn pair_under(data: &[u8]) -> PairRun {
+    pair_with(data, true)
+}
+
+fn pair_with(data: &[u8], liar: bool) -> PairRun {
+    if data.first().unwrap_or(&0) & 1 == 0 { pair_world::<4, 4, 2, 2>(data, liar) } else { pair_world::<16, 16, 4, 4>(data, liar) }
+}
+
+struct PairWorld<const N: usize, const K: usize, const S: usize, const W: usize> {
+    sides: [PairSide<N, K, S, W>; 2],
+    tick: usize,
+    /// Which ticks an emitter was on air in, for each node and frequency.
+    air: [[[u64; PAIR_TICKS / 64]; 2]; 2],
+    wire: [[Option<node_exchange::node::Frame>; PAIR_WIRE]; 2],
+    setup: node_exchange::node::Setup,
+    untimed: bool,
+    /// The last question sent to the peer that lies.
+    liar_asked: Option<node_exchange::node::Frame>,
+    run: PairRun,
+}
+
+impl<const N: usize, const K: usize, const S: usize, const W: usize> PairWorld<N, K, S, W> {
+    fn now(&self, side: usize) -> u64 {
+        self.sides[side].clock.read_us()
+    }
+
+    fn true_us(&self, tick: usize) -> u64 {
+        1_800_000_000_000_000 + tick as u64 * PAIR_TICK_US
+    }
+
+    fn common(&self, side: usize) -> Option<node_exchange::Common> {
+        (side == 0 || !self.untimed).then(|| node_exchange::Common { now_us: self.true_us(self.tick), uncertainty_us: 0 })
+    }
+
+    fn begin(&mut self, side: usize, at: Option<node_exchange::Position>) {
+        let now = self.now(side);
+        let s = &mut self.sides[side];
+        s.node = node_exchange::node::Node::new(node_exchange::node::Setup { origin: PAIR_KEYS[side], ..self.setup }).expect("a set-up that can be");
+        assert!(s.node.enroll(0, PAIR_KEYS[1 - side], s.epoch, at, now));
+        if side == 0 {
+            assert!(s.node.enroll(1, PAIR_LIAR, s.epoch, None, now));
+        }
+        s.cursor = [self.tick; 2];
+        s.clock_twin = node_exchange::clocks::PeerClock::new(self.setup.drifts, PAIR_KEYS[1 - side], s.epoch).expect("drifts that can be");
+        s.twin = node_exchange::together::Together::new(self.setup.together).expect("a comparison that can be");
+        (s.held, s.became, s.others) = ([None; W], Default::default(), 0);
+        (s.ask_due_us, s.ask_wait_us) = (now, self.setup.waits.first_us);
+    }
+
+    fn pass(&mut self, ticks: usize, on: &[[(u16, u16); 2]; 2]) {
+        for _ in 0..ticks {
+            for side in 0..2 {
+                self.sides[side].said_us[self.tick] = self.now(side);
+                for (freq, (duty, phase)) in on[side].iter().enumerate() {
+                    if (self.tick as u16 + phase) % 100 < *duty {
+                        self.air[side][freq][self.tick / 64] |= 1 << (self.tick % 64);
+                    }
+                }
+                self.sides[side].clock.pass(PAIR_TICK_US * 1_000);
+            }
+            self.tick += 1;
+        }
+    }
+
+    fn on_air(&self, side: usize, freq: usize, tick: usize) -> bool {
+        self.air[side][freq][tick / 64] >> (tick % 64) & 1 == 1
+    }
+
+    /// What a node proposes is held to the air.
+    fn hold(&mut self, side: usize, h: &node_exchange::together::HeardByBoth) {
+        assert_eq!((h.may_open_alert(), h.establishes_identity(), h.confidence_pct()), (false, false, 0));
+        assert!(h.pairs >= self.setup.together.min_pairs && h.together.at_least_us >= self.setup.together.min_together_us);
+        let s = &self.sides[side];
+        let own = |r: &&PairRecord| r.epoch == s.epoch && r.summary.receiver == h.own_receiver;
+        let from = s.records.iter().flatten().filter(own).find(|r| r.summary.steady_us == h.from_us).expect("a window of its own").from;
+        let to = s.records.iter().flatten().filter(own).find(|r| r.summary.steady_us + r.summary.window_us as u64 == h.to_us).expect("a window of its own").to;
+        if h.peer == PAIR_LIAR {
+            assert_eq!(side, 0);
+            self.run.lies += 1;
+            return;
+        }
+        assert_eq!((h.peer, h.peer_receiver), (PAIR_KEYS[1 - side], h.own_receiver));
+        let freq = h.own_receiver as usize;
+        let truly = (from..to).filter(|t| self.on_air(0, freq, *t) && self.on_air(1, freq, *t)).count() as u64 * PAIR_TICK_US;
+        assert!(h.together.at_least_us <= truly, "surely {} us together, and truly {truly}", h.together.at_least_us);
+        self.run.proposals[side] += 1;
+        for v in [side as u64, h.pairs as u64, h.together.at_least_us, h.together.at_most_us, h.from_us, h.to_us, h.own_number, h.theirs.number] {
+            fold(&mut self.run.digest, v);
+        }
+    }
+
+    fn measure(&mut self, side: usize, how: u8) {
+        use node_exchange::{Detail, Summary};
+        use sensor_ingest::{TimeSource, Unit};
+        let freq = (how >> 1 & 1) as usize;
+        let to = self.tick;
+        let from = self.sides[side].cursor[freq].max(to.saturating_sub(PAIR_WINDOW[(how >> 2 & 3) as usize] as usize));
+        if from == to {
+            return;
+        }
+        let len = to - from;
+        let on = (from..to).filter(|t| self.on_air(side, freq, *t)).count();
+        let timed = side == 0 || !self.untimed;
+        let s = Summary {
+            receiver: freq as u16,
+            start_us: if timed { self.true_us(from) } else { 0 },
+            uncertainty_us: 0,
+            source: if timed { TimeSource::Gnss } else { TimeSource::None },
+            steady_us: self.sides[side].said_us[from],
+            steady_within_us: 0,
+            window_us: (len as u64 * PAIR_TICK_US) as u32,
+            centre_khz: 868_000 + 500 * freq as u32,
+            width_khz: 200,
+            value_cdb: -7_000,
+            uncertainty_cdb: 100,
+            unit: Unit::CentiDbm,
+            detail: if how & 0x10 != 0 { Detail::Floor { covered_pm: 1_000 } } else { Detail::Span { above_floor_cdb: 1_000, on_air_pm: Some((on * 1_000 / len) as u16), clipped: false } },
+        };
+        let side_of = &mut self.sides[side];
+        side_of.cursor[freq] = to;
+        let number = side_of.records.iter().flatten().filter(|r| r.epoch == side_of.epoch).count() as u64;
+        side_of.records[side_of.count] = Some(PairRecord { epoch: side_of.epoch, number, summary: s, from, to, taken: false });
+        side_of.count += 1;
+        self.run.measured[side] += 1;
+        let mut given = [None; 8];
+        let mut n = 0;
+        assert_eq!(side_of.node.measured(&s, |h| {
+            given[n] = Some(h);
+            n += 1;
+        }), Ok(number));
+        let (mut should, mut n) = ([None; 8], 0);
+        side_of.twin.own(number, &s, &node_exchange::together::Window::steady(&s), |h| {
+            should[n] = Some(h);
+            n += 1;
+        });
+        let of_the_other = given.iter().flatten().filter(|h| h.peer != PAIR_LIAR);
+        assert!(of_the_other.eq(should.iter().flatten()), "another proposal than it should make");
+        given.iter().flatten().for_each(|h| self.hold(side, h));
+    }
+
+    /// The next datagram a node has for the other. What it has for the peer that lies goes there.
+    fn poll(&mut self, side: usize) -> Option<node_exchange::node::Frame> {
+        let now = self.now(side);
+        loop {
+            let s = &mut self.sides[side];
+            match s.node.poll(now) {
+                None => {
+                    // it says to the microsecond when it has something again
+                    let due = s.node.due_us().expect("a peer is asked for its clock for ever");
+                    assert!(now < due && due <= s.ask_due_us && now < s.ask_due_us, "something is due and is not sent");
+                    assert!(s.node.clone().poll(due - 1).is_none() && s.node.clone().poll(due).is_some(), "something is due at another time than it says");
+                    return None;
+                }
+                Some((0, f)) => {
+                    // a question when one is due, and nothing before it
+                    assert_eq!(f.as_bytes().len() == node_exchange::clocks::QUESTION_LEN, now >= s.ask_due_us);
+                    if now >= s.ask_due_us {
+                        assert_eq!(f.as_bytes(), s.clock_twin.ask(now));
+                        s.ask_due_us = now + s.ask_wait_us;
+                        s.ask_wait_us = (2 * s.ask_wait_us).min(self.setup.ask_every_us);
+                        self.run.asked[side] += 1;
+                    }
+                    return Some(f);
+                }
+                Some((slot, f)) => {
+                    assert_eq!((side, slot), (0, 1));
+                    if f.as_bytes().len() == node_exchange::clocks::QUESTION_LEN {
+                        self.liar_asked = Some(f);
+                    }
+                }
+            }
+        }
+    }
+
+    /// A datagram comes to a node; what goes back.
+    fn arrives(&mut self, side: usize, slot: usize, bytes: &[u8]) -> Option<node_exchange::node::Frame> {
+        use node_exchange::node::Came;
+        use node_exchange::{Refusal, Verdict};
+        let (now, common) = (self.now(side), self.common(side));
+        let mut given = [None; 32];
+        let mut n = 0;
+        let (came, back) = self.sides[side].node.on_datagram(slot, bytes, now, common, |h| {
+            given[n] = Some(h);
+            n += 1;
+        }).expect("a peer that is enrolled");
+        given.iter().flatten().for_each(|h| self.hold(side, h));
+        if slot == 1 {
+            return None;
+        }
+        let (first_wait, limit) = (self.setup.waits.first_us, self.setup.place_within_us);
+        match came {
+            Came::Record(Verdict::Taken(d)) => {
+                self.run.taken[side] += 1;
+                fold(&mut self.run.digest, d.number << 8 | d.missing_before << 32 | side as u64);
+                let r = self.sides[1 - side].records.iter_mut().flatten().find(|r| (r.epoch, r.number) == (d.epoch, d.number)).expect("a record that was measured");
+                assert!(!r.taken && r.summary == d.summary, "taken twice, or changed on its way");
+                r.taken = true;
+                match d.summary.detail {
+                    node_exchange::Detail::Span { .. } => self.sides[side].should_take(&d, limit),
+                    _ => self.sides[side].others += 1,
+                }
+                if d.restarted {
+                    (self.sides[side].ask_due_us, self.sides[side].ask_wait_us) = (now, first_wait);
+                }
+            }
+            Came::Record(Verdict::Refused(why)) => assert!(matches!(why, Refusal::Repeated | Refusal::Early { .. } | Refusal::OldEpoch { .. }), "an honest record was refused: {why:?}"),
+            Came::Ack(heard) => assert_ne!(heard, node_exchange::Heard::NeverSent),
+            Came::Question => assert!(back.is_some()),
+            Came::Clock(told) if told != self.sides[side].clock_twin.on_answer(bytes, now) => panic!("another measurement than the answer gives"),
+            Came::Clock(Ok(m)) => {
+                assert!(!m.disagreed);
+                self.sides[side].should_look_again(limit);
+                (self.sides[side].ask_due_us, self.sides[side].ask_wait_us) = (now + self.setup.ask_every_us, first_wait);
+            }
+            Came::Clock(Err(_)) => {}
+        }
+        let s = &mut self.sides[side];
+        assert_eq!(given, core::mem::take(&mut s.proposes), "another proposal than it should make");
+        s.proposed = 0;
+        back
+    }
+
+    /// The link is whole and quick: everything either has to say arrives, and what follows.
+    fn whole(&mut self) {
+        for frames in 0.. {
+            assert!(frames < 200, "the two never fall silent");
+            let mut quiet = true;
+            for side in 0..2 {
+                if let Some(f) = self.poll(side) {
+                    quiet = false;
+                    if let Some(back) = self.arrives(1 - side, 0, f.as_bytes()) {
+                        assert_eq!(self.arrives(side, 0, back.as_bytes()), None);
+                    }
+                }
+            }
+            if quiet {
+                return;
+            }
+        }
+    }
+
+    fn put(&mut self, to: usize, f: node_exchange::node::Frame) {
+        if let Some(free) = self.wire[to].iter_mut().find(|w| w.is_none()) {
+            *free = Some(f);
+        }
+    }
+
+    /// The books of each node, and of its room for the other.
+    fn books(&self) {
+        for (side, s) in self.sides.iter().enumerate() {
+            let (st, wait) = (s.node.stats(0).expect("enrolled"), s.node.unplaced(0).expect("enrolled") as u64);
+            assert!(wait <= W as u64);
+            assert_eq!(st.received.taken, st.spans.placed + st.spans.poorly + st.spans.nowhere + wait + s.others, "a span is unaccounted for");
+            assert_eq!((st.spans, wait, st.together), (s.became, s.held.iter().flatten().count() as u64, s.twin.stats()), "a span came to another end than it should");
+            assert_eq!((st.together.declared, st.received.wrong_origin, st.received.set_aside, st.clock.disagreements), (st.spans.placed + st.spans.poorly, 0, 0, 0));
+            assert_eq!(st.together.own, s.records.iter().flatten().filter(|r| r.epoch == s.epoch && matches!(r.summary.detail, node_exchange::Detail::Span { .. })).count() as u64);
+            assert_eq!(s.node.stats(1).is_some(), side == 0);
+        }
+    }
+}
+
+fn pair_world<const N: usize, const K: usize, const S: usize, const W: usize>(data: &[u8], liar: bool) -> PairRun {
+    use node_exchange::clocks::{answer, Drifts};
+    use node_exchange::node::{Node, Setup, Stats};
+    use node_exchange::{encode, together, Ack, Head, Limits, Waits};
+
+    let first = data.first().copied().unwrap_or(0);
+    let setup = Setup {
+        origin: 0,
+        waits: Waits { first_us: 100_000, most_us: 800_000 },
+        limits: Limits { rate_per_s: 1_000, burst: 1_000, max_uncertainty_us: 0 },
+        drifts: Drifts { own_ppm: 100, peer_ppm: 100 },
+        ask_every_us: 2_000_000,
+        place_within_us: if first & 0x40 != 0 { 200 } else { 5_000 },
+        together: together::Config { min_together_us: 1_000_000, min_pairs: 2, gap_us: 1_000_000 },
+    };
+    let drift = PAIR_DRIFT[(first >> 1 & 3) as usize];
+    let from = (first >> 4 & 3) as usize;
+    let side = |ppm: i64, from_us: u64| PairSide {
+        node: Node::<2, N, K, S, W>::new(setup).expect("a set-up that can be"),
+        epoch: 1,
+        clock: Oscillator::from_us(from_us, ppm),
+        said_us: [0; PAIR_TICKS],
+        cursor: [0; 2],
+        records: [None; PAIR_STEPS],
+        count: 0,
+        ask_due_us: 0,
+        ask_wait_us: 0,
+        clock_twin: node_exchange::clocks::PeerClock::new(setup.drifts, 0, 0).expect("drifts that can be"),
+        twin: together::Together::new(setup.together).expect("a comparison that can be"),
+        held: [None; W],
+        became: Stats::default(),
+        others: 0,
+        proposes: [None; 32],
+        proposed: 0,
+    };
+    assert!(Node::<2, N, K, S, W>::new(Setup { ask_every_us: setup.waits.first_us - 1, ..setup }).is_none());
+    let mut w = PairWorld {
+        sides: [side(drift.0, LINK_FROM_US[from]), side(drift.1, LINK_FROM_US[3 - from])],
+        tick: 0,
+        air: [[[0; PAIR_TICKS / 64]; 2]; 2],
+        wire: [[None; PAIR_WIRE]; 2],
+        setup,
+        untimed: first & 8 != 0,
+        liar_asked: None,
+        run: PairRun { measured: [0; 2], taken: [0; 2], placed: [0; 2], poorly: [0; 2], nowhere: [0; 2], proposals: [0; 2], asked: [0; 2], lies: 0, digest: 0xcbf2_9ce4_8422_2325 },
+    };
+    w.begin(0, None);
+    w.begin(1, None);
+    // both hear an emitter that never pauses on the first frequency
+    let mut on = [[(100u16, 0u16), (0, 0)]; 2];
+    let mut lied = 0u64;
+    let add = |run: &mut PairRun, side: usize, s: &Stats| {
+        run.placed[side] += s.placed as u32;
+        run.poorly[side] += s.poorly as u32;
+        run.nowhere[side] += s.nowhere as u32;
+    };
+
+    for &[op, how] in data.get(1..).unwrap_or(&[]).as_chunks::<2>().0.iter().take(PAIR_STEPS) {
+        let side = (how & 1) as usize;
+        match op % 12 {
+            0 | 1 => {
+                let ticks = PAIR_PASS[(how & 7) as usize] as usize;
+                if w.tick + ticks + PAIR_QUIET <= PAIR_TICKS {
+                    w.pass(ticks, &on);
+                }
+            }
+            2 => {
+                let freq = (how >> 5 & 1) as usize;
+                on[0][freq] = (PAIR_DUTY[(how & 3) as usize], 0);
+                on[1][freq] = (PAIR_DUTY[(how >> 2 & 3) as usize], if how & 0x10 != 0 { 50 } else { 0 });
+            }
+            3 => w.measure(side, how),
+            4 => {
+                if let Some(f) = w.poll(side) {
+                    w.put(1 - side, f);
+                }
+            }
+            5 => {
+                while let Some(f) = w.poll(side) {
+                    w.put(1 - side, f);
+                }
+            }
+            6 | 7 => {
+                let at = if op % 12 == 6 { w.wire[side].iter().position(Option::is_some) } else { Some((how >> 1 & 63) as usize % PAIR_WIRE) };
+                let Some((at, f)) = at.and_then(|at| Some((at, w.wire[side][at]?))) else { continue };
+                if how & 0x80 == 0 {
+                    w.wire[side][at] = None;
+                }
+                if let Some(back) = w.arrives(side, 0, f.as_bytes()) {
+                    w.put(1 - side, back);
+                }
+            }
+            8 => w.wire = [[None; PAIR_WIRE]; 2],
+            9 => w.whole(),
+            10 => {
+                let s = w.sides[side].node.stats(0).expect("enrolled").spans;
+                add(&mut w.run, side, &s);
+                w.run.nowhere[side] += w.sides[side].node.unplaced(0).expect("enrolled") as u32;
+                let kept = w.sides[side].node.position(0).filter(|_| how & 2 == 0);
+                if kept.is_none() {
+                    // it knows nothing of what it took, and the new channel opens nothing old
+                    w.wire = [[None; PAIR_WIRE]; 2];
+                    w.sides[1 - side].records.iter_mut().flatten().for_each(|r| r.taken = false);
+                }
+                w.sides[side].epoch += 1;
+                w.sides[side].clock.count = 0;
+                w.begin(side, kept);
+            }
+            _ if liar => {
+                let now = w.now(0);
+                match how & 7 {
+                    0..4 => {
+                        // it says it heard what the first node just did
+                        let Some(mut s) = w.sides[0].records.iter().flatten().next_back().map(|r| r.summary) else { continue };
+                        s.steady_us += (how >> 3) as u64 * 1_000;
+                        let frame = encode(&Head { origin: if how & 3 == 3 { PAIR_KEYS[1] } else { PAIR_LIAR }, epoch: 7, number: lied, oldest: lied }, &s);
+                        w.arrives(0, 1, &frame);
+                        lied += (how & 3 != 3) as u64;
+                    }
+                    4 | 5 => {
+                        // it says its clock is the first node's, or anything else
+                        let Some(q) = w.liar_asked else { continue };
+                        let says = if how & 1 == 0 { now } else { how as u64 * 1_000_000 };
+                        let back = answer(PAIR_LIAR, 7, q.as_bytes(), says, says).expect("a question");
+                        w.arrives(0, 1, &back);
+                    }
+                    6 => {
+                        w.arrives(0, 1, &Ack { origin: PAIR_KEYS[0], epoch: w.sides[0].epoch, next: (how >> 3) as u64 }.encode());
+                    }
+                    _ => {
+                        // the other node's own words through its channel
+                        if let Some(f) = w.wire[0].iter().flatten().next().copied() {
+                            w.arrives(0, 1, f.as_bytes());
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        w.books();
+    }
+
+    // The link is whole from now on. Everything either holds arrives, the clocks are measured,
+    // and no span waits.
+    for _ in 0..PAIR_QUIET / 100 {
+        w.pass(100, &on);
+        w.whole();
+        w.books();
+    }
+    for side in 0..2 {
+        let (node, other) = (&w.sides[side].node, &w.sides[1 - side]);
+        assert_eq!((node.waiting(0), node.unplaced(0)), (Some(0), Some(0)), "something still waits");
+        let clock = node.clock(0).expect("a clock that was measured");
+        assert!(clock.epoch == other.epoch && clock.within_us <= 10, "{clock:?}");
+        let s = node.stats(0).expect("enrolled");
+        add(&mut w.run, side, &s.spans);
+        for v in [s.received.missing, s.received.repeated, s.received.early, s.sent.frames, s.clock.measured, s.clock.unusable, s.together.pairs, s.together.late] {
+            fold(&mut w.run.digest, v);
+        }
+    }
+    w.run
+}
+
+/// Two whole nodes of `node-exchange`, from what their receivers measure to what they find
+/// that both heard, on made-up air, with clocks that drift, over a link that keeps, loses,
+/// repeats and reorders, while either starts again, beside a peer that lies. What must hold:
+///
+/// - **What they say both heard for so long, both did**: never more than the time the
+///   emitters each heard were truly on air at once, between the first window and the last.
+/// - **Once the link is whole, nothing waits**: every record still held arrives, each clock
+///   is measured, and every span taken is told, or counted as one without a place.
+/// - Every record is taken as it was measured, and once in each life that remembers.
+/// - A span waits for as long as an answer may better its place and there is room, and no
+///   longer; the oldest makes room.
+/// - The questions for a clock come when they are due and at no other time, and never run
+///   on while nobody answers. When a node says that it has nothing before a time, it has
+///   nothing before that time and something then.
+/// - **A peer that lies changes nothing between the other two**: everything the honest nodes
+///   say, count and find is the same without it.
+/// - Nothing needs a common time: the second node may never have been told one.
+pub fn two_nodes(data: &[u8]) {
+    let first = pair_under(data);
+    let without = pair_with(data, false);
+    assert_eq!(PairRun { lies: 0, ..first }, without, "a peer that lies changed what the other two found");
 }

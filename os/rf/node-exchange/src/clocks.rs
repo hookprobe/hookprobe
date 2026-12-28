@@ -114,6 +114,14 @@ pub struct Measured {
     pub disagreed: bool,
 }
 
+/// The last answer used ([`PeerClock::last`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Last {
+    pub epoch: u32,
+    pub at_us: u64,
+    pub within_us: u64,
+}
+
 /// Counts. They never go down.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Stats {
@@ -155,6 +163,12 @@ impl PeerClock {
 
     pub fn stats(&self) -> Stats {
         self.stats
+    }
+
+    /// The last answer that was used: which life of the peer it measured, when it came, and
+    /// how far off the peer's clock may have been then.
+    pub fn last(&self) -> Option<Last> {
+        self.known.map(|k| Last { epoch: k.epoch, at_us: k.at_us, within_us: ((k.high - k.low + 1) / 2) as u64 })
     }
 
     /// The question to send, at `now_us` on this node's steady clock, read before it leaves.
@@ -363,8 +377,8 @@ mod tests {
             c.on_answer(&answer(PEER, 1, &q, now - 700 * S + 100, now - 700 * S + 200).unwrap(), now + 300).unwrap();
             let (own, theirs) = (span(now), declared(1, &span(now - 700 * S)));
             let mut vague = Together::<1, 1>::new(Config { min_together_us: 1, min_pairs: 1, gap_us: 0 }).unwrap();
-            vague.own(n, &own, &Window::common(&own), |_| by_common += 1);
-            vague.declared(&theirs, &Window::common(&theirs.summary), |_| by_common += 1);
+            vague.own(n, &own, &Window::common(&own).unwrap(), |_| by_common += 1);
+            vague.declared(&theirs, &Window::common(&theirs.summary).unwrap(), |_| by_common += 1);
             both.own(n, &own, &Window::steady(&own), |_| by_steady += 1);
             both.declared(&theirs, &c.window(&theirs).unwrap(), |_| by_steady += 1);
         }

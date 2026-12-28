@@ -50,7 +50,7 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 
 ## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
 
-`tools/fuzz/heqk-rf`, five targets (a sixth to a twenty-fifth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
+`tools/fuzz/heqk-rf`, five targets (a sixth to a twenty-sixth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
 inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`, and
 `radio_environment` (the count of what the Bluetooth and Wi-Fi scans see, added later the same day). Each
 target is one call into `os/rf/rf-fuzz`, which states the properties and whose README holds the detail, the two
@@ -460,3 +460,22 @@ seed 5: 1934178 runs in 61 s, cov 133 to 146
 
 It has not run in CI. The record and the comparison changed with it, so `node_exchange` and `heard_by_both` were run again the
 same way: 2,664,706 and 755,373 runs, no crash.
+
+A twenty-sixth target, `two_nodes`, followed: two whole nodes, from what their receivers measure to what they find that both
+heard (`os/rf/node-exchange`, module `node`), on made-up air, with oscillators that drift, over a link that loses, repeats and
+reorders, with either node starting again, beside a peer that lies. It found nothing. Of 49 faults put into the module one at
+a time, the first run stopped 41, nine only by pinned values; the check was given a second account of every span, proposal
+and time of the next thing to do, and all 49 were stopped, each by a stated property (`os/rf/rf-fuzz/README.md`). Run by hand,
+five runs of 60 s side by side from its twenty-seven seeds (made up here), each under a memory limit of 2048 MB, **without the
+address sanitizer**; no crash:
+
+```
+seed 1: 201387 runs in 61 s, cov 662 to 938
+seed 2: 202500 runs in 61 s, cov 662 to 927
+seed 3: 205545 runs in 61 s, cov 662 to 935
+seed 4: 201410 runs in 61 s, cov 662 to 932
+seed 5: 205105 runs in 61 s, cov 662 to 931
+```
+
+It has not run in CI. A record may state since then that its sender has no common time, so `node_exchange` and `heard_by_both`
+were run again the same way: 2,513,655 and 725,099 runs, no crash.

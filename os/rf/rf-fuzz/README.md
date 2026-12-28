@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # rf-fuzz
 
-Checks for the code in this workspace that reads bytes an unknown sender chose, and fifteen
+Checks for the code in this workspace that reads bytes an unknown sender chose, and sixteen
 for code a step further in: the reader of a recording of samples with the transform
 behind it, the sorter of a list of bursts with the two detectors of hoppers behind it,
 the whole path from spectra to events, the stage that forms hypotheses from times of
@@ -10,8 +10,9 @@ which image a sensor unit starts with the store their state is kept in, the chec
 two position reports of one sender, the clock that evidence is timed by, the tally of time
 on air in a slice within an hour, the meter that counts that time from spectra, the
 model of the evidence graph's tables, the lookups of the band plan, the exchange between
-two nodes, what the two are said to have measured at once, and how the clock of one is
-measured from the other. Each check takes any byte
+two nodes, what the two are said to have measured at once, how the clock of one is
+measured from the other, and two whole nodes from what they measure to what they find that
+both heard. Each check takes any byte
 string, runs the code on it, and panics when something that must hold for every input
 does not. See the workspace [README](../README.md).
 
@@ -51,6 +52,7 @@ same way. This crate and
 | `node_exchange` | `node-exchange`: up to 256 steps in the life of two nodes over a link that loses, repeats, holds back and reorders frames and answers, with either node starting again, clocks off by as much as they say, and a peer that lies beside them | Nothing stops it. What is taken is what the first node measured under that number, and no number is taken twice. What is said to be missing never came and is no longer held. Once the link has been whole for a while everything held has arrived and every number is taken, set aside or missing. A peer that does not answer gets one frame a wait, and the waits double; one that answers is not kept waiting. An honest record is not set aside as from the future. A peer that lies moves only its own place, counts and allowance. Every verdict, count, answer and wait is the one a second account comes to. The same bytes give the same life twice |
 | `heard_by_both` | `node-exchange`, module `together`: up to 64 windows of two nodes with two receivers each, on made-up air of which every 10 ms is known: spans that pause, windows of four lengths told in any order, frequencies measured a little or far apart, clocks off by as much as they say, shares on air rounded either way or not measured | Nothing stops it. What is said to have been surely on air at once was, for each pair of windows and for all that a proposal adds up, each moment counted once. A pair was never longer at once than the most that is said. The overlap of two windows is what the corners of its line give. A proposal is made once for a series, when the time and the pairs asked for are there and not before, and names the records and frequencies it rests on; it opens no alert, establishes no identity and claims no confidence. A record that comes after what it may have matched was let go is counted. A noise floor is no span. The same bytes give the same air twice |
 | `peer_clock` | `node-exchange`, module `clocks`: up to 128 steps of two nodes whose oscillators change their rate as they like within what is stated, from the start of the count to late in it, over a link that keeps, loses and repeats questions and answers, with either node starting again | Nothing stops it. The place given to a record holds the moment it was measured, before an answer and long after, whatever the link did. An answer counts once and only to the question that waits. Honest answers are never said to disagree. A record of a life not measured has no place. Where an oscillator drifts more than stated or an answer was changed no place is promised to be true, and every answer, refusal, bound, place and count is still the one a second account comes to. The same bytes give the same link twice |
+| `two_nodes` | `node-exchange`, module `node`: up to 96 steps of two whole nodes with two receivers each, on made-up air of which every 10 ms is known, with oscillators that drift as far as is stated, over a link that keeps, loses, repeats and reorders, with either node starting again knowing where it stood or not, one of them perhaps never told the time, beside a peer that lies | Nothing stops it. What a node says both heard for so long, both did. Every span taken comes to the end a second account gives it: told with a good place, told with a poor one when no answer can better it or room is needed, or counted as without a place; and every proposal is the one that account makes. Once the link is whole nothing waits, and each clock is measured to 10 µs. A question for a clock leaves when it is due and at no other time. A node that says it has nothing before a time has nothing before it and something then. A peer that lies changes nothing between the other two |
 
 Every record made along the way is also checked against the evidence rules: an Observation
 of low confidence, never marked verified, never an identity, never an alert on its own, and
@@ -72,7 +74,8 @@ free of personal data after `minimised()`.
   compares every edge held with every one before after each write; a twentieth for
   `band_lookup`, for `update_store`, which reads its store several times a step, and for
   `node_exchange`, which lives each life twice; a fiftieth for `heard_by_both`, which holds
-  each window to every one kept of the other node, and a tenth for `peer_clock`.
+  each window to every one kept of the other node, a tenth for `peer_clock`, and a
+  two-hundredth for `two_nodes`, which lives up to 80 seconds of two nodes twice.
 - **With libFuzzer** (`tools/fuzz/heqk-rf`, one target per check, run by
   `tools/fuzz/run.sh` beside the kernel's targets), which is coverage-guided.
 
@@ -83,7 +86,7 @@ cargo run -p rf-fuzz --example seeds -- <directory>    # write the seed corpus
 
 ## The seed corpus
 
-499 inputs, written by `examples/seeds.rs` and never stored in the repository:
+527 inputs, written by `examples/seeds.rs` and never stored in the repository:
 the fixed replay sequence of `rid-ingest`, whole and in parts, with clocks that jump and go
 back; every layer found inside it (events, advertisements, elements, payloads, single
 messages); a message pack with one message of every kind and a two-page authentication
@@ -207,12 +210,12 @@ edge to edge, a hertz over either edge and a hertz inside both; one frequency on
 edge; a stated frequency by itself, and as either edge of a span; far under and far over;
 every band by itself; spans cut at zero; half of everything there is; the highest and
 the lowest centres). A test pins how many bands and frequencies each came to. And
-twenty-nine lives of two nodes for `node_exchange` (each kind of record; frames and
+thirty lives of two nodes for `node_exchange` (each kind of record; frames and
 answers lost, repeated and out of order; a break longer and one shorter than the buffer
 holds; the waits; a record overwritten on its way; either node starting again, knowing
 where it stood or not; times as far off as they may be and further; a peer over its rate;
-lies, a bit turned in each field, and another's record through the wrong channel). A test
-pins what became of the records of each. And twenty-nine runs of two nodes' windows for
+lies, a bit turned in each field, a source of time turned to none, and another's record
+through the wrong channel). A test pins what became of the records of each. And twenty-nine runs of two nodes' windows for
 `heard_by_both` (one emitter both hear, told turn by turn or one node after the other;
 clocks a tenth of a second off and clocks too far off; windows of unlike length; an
 emitter on for all, nine tenths, seven tenths, half and none of the time; a share not
@@ -225,7 +228,16 @@ apart for an hour and for a day; either direction held up; an answer kept by the
 poor answer before a good one and after it; an answer twice, late, or from a life before;
 either node starting again; a record from before this node began; clocks late in their
 count; oscillators worse than stated; a bit turned in each byte of an answer). A test pins
-the answers used and refused and how often a record had a place. And twenty-four pairs
+the answers used and refused and how often a record had a place. And twenty-seven lives of
+two whole nodes for `two_nodes` (one emitter both hear; a node never told the time; little
+room; a break in the link, and one longer than there is room for; records before the clock
+is known; a poor answer with spans that wait, two poor answers with no room, and spans that
+come after a good answer; everything twice and out of order; either node starting again,
+with records on their way, forgetting everything, or after questions that were lost; an
+answer that comes again; an emitter one hears and one does not, on half the time out of
+step, on nine tenths of it; two frequencies and unlike ones; a silence; a noise floor; a
+peer that says it heard it too, floods, or speaks for another; a long silence of the
+other). A test pins what each node measured, took, placed and proposed. And twenty-four pairs
 of position reports for the track check (the same place; six degrees along the equator
 and three along a meridian; pole to pole, half way round the equator and the other side
 of the earth; across the date line, on the equator and off it, and across the prime
@@ -722,6 +734,39 @@ seed 5: 1934178 runs in 61 s, cov 133 to 146
 
 It has not run in CI.
 
+`two_nodes` was written beside the module it checks and found nothing in it. Run by hand
+from twenty-seven seeds, five runs of 60 s side by side, without the sanitizer, each under
+a memory limit of 2048 MB; no crash:
+
+```
+seed 1: 201387 runs in 61 s, cov 662 to 938
+seed 2: 202500 runs in 61 s, cov 662 to 927
+seed 3: 205545 runs in 61 s, cov 662 to 935
+seed 4: 201410 runs in 61 s, cov 662 to 932
+seed 5: 205105 runs in 61 s, cov 662 to 931
+```
+
+It has not run in CI. A record may now state that its sender has no common time, so
+`node_exchange` and `heard_by_both` were run again the same way: 2,513,655 and 725,099
+runs, no crash.
+
+### What the `two_nodes` check stops
+
+49 faults were put into `node` one at a time (a question too early, too late or never;
+waits that do not double, or double without end; the time of the next thing to do taken
+from the records alone, or from the later of the two; an answer for another life, or with
+the wrong time in it; a wrong answer believed; a peer that started again not asked; a
+noise floor taken for a span; a span told too early, too late, twice or never; the oldest
+not making room, or the newest; a count left out; an own record not kept for a peer, or
+compared on another clock), in scratch copies. The first run stopped 41, nine of them only
+by the test that pins the seeds: the check held what was proposed to the air and counted
+the spans, and did not say what should become of each. With a second account of every
+span, every proposal and the time a node says it is next due, and five seeds, all 49 were
+stopped, each by a stated property.
+
+Four more were put into the rule that lets a record state no common time. Each was stopped
+by a stated property of this check or of `node_exchange`; neither check stops all four.
+
 ### What the `peer_clock` check stops
 
 67 faults were put into `clocks` one at a time (a drift left out, on one side or in one
@@ -937,6 +982,11 @@ Limits:
 - `node_exchange` has two nodes and a link that are made up, and no channel: that a datagram
   comes from the peer it is said to come from is taken as given, and so is that a node
   which forgot where it stood hears nothing that was sent before.
+- `two_nodes` has two nodes of the same code, so a mistake both share in how they read a
+  record is outside it; `node_exchange` holds the record to a second account. Its air is in
+  steps of 10 ms and its oscillators keep one rate for a whole run, at the most that is
+  stated or at none. The peer that lies is in one slot of one node. A third honest node is
+  not in it, and neither is a node with more peers than slots.
 - `peer_clock` has two oscillators that are made up and stay within what is stated, and
   peers whose clock readings are taken when the module says they must be. How far a real
   oscillator drifts, and how late a real node reads its clock, is not in it.

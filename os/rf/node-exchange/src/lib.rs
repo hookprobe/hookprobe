@@ -4,7 +4,7 @@
 //! Backlog item M-1 asks that "a peer's record enters as declared-by-peer; replays
 //! rejected; partition recovery". This is the part of it with no kernel, channel or key
 //! in it. [`Outbox`] is the sending side, one for each peer; [`Peers`] the receiving
-//! side.
+//! side. [`node::Node`] is one node's whole side, with the clocks and the comparison.
 //!
 //! - **Aggregates only.** A [`Summary`] is a band's occupancy, a band's noise floor or
 //!   one occupied span over one window. It has no field for an address, an identifier, a
@@ -27,7 +27,7 @@
 //! kind (1), receiver (2), origin (4), epoch (4), window in microseconds (4), number (8),
 //! lowest number held (8), start (8), its uncertainty in microseconds (4), centre in kHz
 //! (4), width in kHz (4), value (2, signed), measurement uncertainty (2), unit (1: 1 dBm,
-//! 2 dB below full scale), time source (1: 1 real-time clock, 2 SNTP, 3 PTP, 4 GNSS), two
+//! 2 dB below full scale), time source (1: 0 none, 1 real-time clock, 2 SNTP, 3 PTP, 4 GNSS), two
 //! fields of the kind (2, 2), flags (1), reserved (1), start on the sender's steady clock (8),
 //! how far off that may be (4). An acknowledgement, [`ACK_LEN`]
 //! bytes: version (1), `0xA1` (1), reserved (2), origin of the records (4), epoch (4),
@@ -36,6 +36,7 @@
 #![forbid(unsafe_code)]
 
 pub mod clocks;
+pub mod node;
 pub mod together;
 
 use sensor_ingest::{Observation, TimeSource, Unit};
@@ -79,7 +80,8 @@ pub struct Summary {
     /// off that may be.
     pub start_us: u64,
     pub uncertainty_us: u32,
-    /// Where the node's clock was set from. Never [`TimeSource::None`].
+    /// Where the node's clock was set from. With [`TimeSource::None`] the node has no common
+    /// time, and both fields above are zero.
     pub source: TimeSource,
     /// The window's start on the node's own steady clock, which runs from one start of the
     /// node to the next and is never set, and how far off that may be: what [`clocks`]
@@ -111,7 +113,7 @@ pub struct When {
 pub enum Field {
     /// A kind this version does not know.
     Kind,
-    /// No common time, or a window that ends after the end of the counter.
+    /// No common time and yet one stated, or a window that ends after the end of a counter.
     Time,
     Window,
     Band,
@@ -169,7 +171,7 @@ impl Summary {
             return Err(Field::Window);
         }
         let ends = |start_us: u64| start_us.checked_add(self.window_us as u64).is_some();
-        if self.source == TimeSource::None || !ends(self.start_us) || !ends(self.steady_us) {
+        if self.source == TimeSource::None && (self.start_us, self.uncertainty_us) != (0, 0) || !ends(self.start_us) || !ends(self.steady_us) {
             return Err(Field::Time);
         }
         if self.centre_khz == 0 || self.width_khz == 0 {
@@ -293,6 +295,7 @@ pub fn body(bytes: &[u8]) -> Result<Summary, Field> {
         start_us: u64::from_le_bytes(get(bytes, 32)),
         uncertainty_us: u32::from_le_bytes(get(bytes, 40)),
         source: match bytes[57] {
+            0 => TimeSource::None,
             1 => TimeSource::Rtc,
             2 => TimeSource::Sntp,
             3 => TimeSource::Ptp,
@@ -496,7 +499,8 @@ pub struct Limits {
     /// Records a peer may send each second, over time, and at once after a quiet spell.
     pub rate_per_s: u16,
     pub burst: u16,
-    /// A record whose stated time may be further off than this is set aside.
+    /// A record whose stated common time may be further off than this is set aside. One that
+    /// states none is not.
     pub max_uncertainty_us: u32,
 }
 
@@ -564,7 +568,7 @@ pub struct Declared {
     /// the epoch before is lost, and how much that was is not known.
     pub restarted: bool,
     /// Whether the time was held against this node's own estimate of common time. Without
-    /// one of its own it cannot be.
+    /// one of its own, or where the record states none, it cannot be.
     pub time_checked: bool,
     pub summary: Summary,
 }
@@ -739,6 +743,7 @@ impl<const N: usize> Peers<N> {
             }
             let ends = (s.start_us + s.window_us as u64).saturating_sub(s.uncertainty_us as u64);
             match common {
+                _ if s.source == TimeSource::None => Ok(s),
                 Some(own) if ends > own.now_us.saturating_add(own.uncertainty_us as u64) => Err(Aside::Future),
                 _ => Ok(s),
             }
@@ -759,7 +764,7 @@ impl<const N: usize> Peers<N> {
                     missing_before: core::mem::take(&mut p.gap),
                     first: core::mem::take(&mut p.first),
                     restarted: core::mem::take(&mut p.restarted),
-                    time_checked: common.is_some(),
+                    time_checked: common.is_some() && summary.source != TimeSource::None,
                     summary,
                 };
                 self.receipt += 1;
