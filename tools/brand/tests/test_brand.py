@@ -337,6 +337,15 @@ class Repository(unittest.TestCase):
                 fh.write(bad)
             self.assertEqual(rules_hit(lint.check_templates(self.root, tk.Tokens(TREE))), {"P1"}, bad)
 
+    def test_the_browser_icon_wears_the_colour_of_the_logo(self):
+        icon = os.path.join(self.root, "os/mission-control/public/favicon.svg")
+        with open(icon, encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertEqual(lint.check_logos(self.root), [])
+        with open(icon, "w", encoding="utf-8") as fh:
+            fh.write(text.replace(TREE["color"]["signal"]["jet-black"]["$value"]["hex"].lower(), "#0d1221"))
+        self.assertEqual(rules_hit(lint.check_logos(self.root)), {"L1"})
+
     def test_a_file_the_build_does_not_make_is_refused(self):
         for rel, rule in (("brand/logo/hookprobe-logo-pink.svg", "L1"), ("brand/dist/old.css", "G1")):
             with open(os.path.join(self.root, rel), "w", encoding="utf-8") as fh:

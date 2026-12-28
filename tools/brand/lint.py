@@ -308,6 +308,9 @@ def check_logos(root) -> list:
         drawn = [re.sub(r"\s+", "", d) for d in DRAWN.findall(read(root, rel))] if os.path.isfile(os.path.join(root, rel)) else []
         if drawn != [emblem]:
             out.append(f"L1 {rel}: must draw the approved emblem, the first path of {build.LOGO_SOURCE}, and no other shape")
+    icon, ink = LOGO_COPIES[1], tk.Tokens(tk.load(root)).hex("logo.ink").lower()
+    if os.path.isfile(os.path.join(root, icon)) and f'<rect width="32" height="32" rx="6" fill="{ink}"/>' not in read(root, icon):
+        out.append(f"L1 {icon}: the tile must be {ink}, the colour of the app tile (`logo.ink`)")
     return out
 
 
