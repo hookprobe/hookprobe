@@ -64,6 +64,6 @@ One run, 13:16 UTC, after intel-data's agreement and after doc 129's office scor
 - **What it means for the rule as it is planned:** computers and phones are only counted, not reported, so today the TVs matter. In a home whose filter answers "no such name", a report about a TV must not be read as a sign of malware.
 - With Shield as the only filter nothing changes: its own answers are never counted.
 
-**Next, not done:** a test with real filter programs, whether their answer for a blocked name lacks the SOA record that a real "no such name" normally carries (§4). Until then the message should name the other explanation: "or a filter on your network blocks these names".
+**Next:** [doc 131](131_TELLING_A_FILTERS_NO_FROM_A_REAL_ONE.md). The missing SOA record alone (§4) is not enough, because two filter programs add one; a sharper sign holds so far. Until it is tested with the programs themselves the message should name the other explanation: "or a filter on your network blocks these names".
 
 **Recount:** open.
