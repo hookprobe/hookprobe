@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
-# 128: A new place that a device keeps coming back to (plan, 2026-12-28)
+# 128: A new place that a device keeps coming back to (2026-12-28: it fails)
 
-- **Status:** plan. Nothing has been counted on recordings. No rule exists.
+- **Status:** counted on the development part. **No limit meets both bars, so the idea fails** (§8). The set-aside part was not read. No rule exists. §1 to §7 are as written before the count.
 - **Why:** malware that has settled in calls home for orders. Rule 116 finds such calls only when their spacing is even, within 15%. Tools for attackers offer an uneven spacing as a
   setting, so an uneven one is missed by design (doc 119 §3).
 - **Idea:** a smart-home device talks to the same few places for years. A place it never used before, contacted again and again through its first day, stands out **at any rhythm**.
@@ -82,3 +82,38 @@ Computed from made-up calls, 2,000 each, not measured on malware. Each gap is dr
 - **Order:** this plan is committed; intel-data reads it and notes the use of the data; the development part; the choice is committed; the set-aside part, once; the recount.
 - **Review before the count:** intel-data compared the counter with its own version, written after reading ours, on 3,000 made-up tables: all equal. It asked for the two reported lines of §3, the limit in §6 and
   the figure of docs 28 and 32. It confirms the committed choice before the set-aside part is read.
+
+## 8. Result (2026-12-28): it fails
+
+One run on the development part, 07:04 UTC, tool as in §7, after intel-data's agreement. 27 devices, 959 device-days after learning. Output SHA-256 `e6524c7f6afcd230bfc53b02243b8dc4b43138e9bb6e1584030d0da85b8295aa`.
+
+| Alerts by | New places | 4 h | 6 h | 8 h | 12 h | 18 h | 24 h |
+|---|---|---|---|---|---|---|---|
+| /24 network | 1,775 | 134 | 104 | 89 | 73 | 55 | 17 |
+| full name | 105 | 20 | 18 | 18 | 18 | 17 | 10 |
+| **registered domain** | 76 | 10 | 10 | 10 | 10 | 9 | 5 |
+| registered domain, a device and day (bar 0.01) | | 0.0104 | 0.0104 | 0.0104 | 0.0104 | **0.0094** | **0.0052** |
+| registered domain, worst device (bar 0.14) | | 1.200 | 1.200 | 1.200 | 1.200 | 1.200 | 0.600 |
+
+- **The bar for one device is missed everywhere**, and by far: 0.600 at best against 0.14. The bar over all devices is met only by registered domain at 18 and 24 hours, and there the rule would see little (§4).
+- **By the rule of §3 the set-aside part stays unread for this question.**
+
+**One look after the count, for the cause only, development part only** (which devices, on which days, with or without a name; no place was looked up). By registered domain at 12 hours:
+
+| Device | Days after learning | Alerts | of them places without a name |
+|---|---|---|---|
+| Belkin camera | 5 | 6 | 6 |
+| Philips Hue | 34 | 2 | 2 |
+| TP-Link camera | 19 | 1 | 1 |
+| Amazon Echo | 42 | 1 | 0 |
+
+- **The cause is mostly places for which no DNS answer was seen:** 9 of 10. The device goes to a bare address, stays with it all day and then takes another. The Belkin camera did so on five days in a row.
+- **The Belkin camera has a short recording** (5 days), so one alert alone would have failed it. It gave six. That is no accident of a short recording, and the bar stays.
+- 23 of 27 devices gave no alert by registered domain. That does not change the outcome: an owner of such a camera would get more than one false report a day.
+- **The prediction held** (fail, 60% sure). The cause named there, makers that move their service to a new address, fits the nine, but we did not check who owns the addresses.
+
+**What we do not do:** count only places with a name. It would leave one alert here, but we know that only from this look, and it would let through all malware that uses a bare address. It is a new question, for data
+that nobody has counted for it.
+
+**So irregular call-homes remain a gap** (doc 119 §5, row 12). What can still catch such malware is what it does besides: names that do not exist (doc 123), many places (doc 124), spreading inside (rule 117) and
+uploads (rule 118, doc 122).
