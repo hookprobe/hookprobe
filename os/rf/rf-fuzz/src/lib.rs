@@ -7106,6 +7106,8 @@ pub const RESTART_PASS: [u16; 8] = [1, 10, 50, 100, 200, 400, 800, 2_000];
 const RESTART_KEYS: [u32; 2] = [0xC3, 0xD4];
 const RESTART_WIRE: usize = 24;
 const RESTART_PENDING: usize = 16;
+/// Places for the records it took.
+const RESTART_PLACES: usize = 8;
 
 /// What one [`node_restarts`] run came to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -7131,6 +7133,18 @@ pub struct RestartRun {
     pub waited: u32,
     /// Records the other node took from it.
     pub taken_of_it: u32,
+    /// Records handed on to whoever takes them, and those handed on a second time because
+    /// the power went before their place was erased.
+    pub handed: u32,
+    pub again: u32,
+    /// How often the oldest record had to stay because a copy of the store did not stand
+    /// past it.
+    pub stayed: u32,
+    /// Records the node was not given for want of a place, and writes of a place cut short.
+    pub no_room: u32,
+    pub spent: u32,
+    /// Marks written for another enrolment of the place.
+    pub marked: u32,
     pub digest: u64,
 }
 
@@ -7142,6 +7156,16 @@ struct RestartSent {
     number: u64,
     /// What it holds: every record of a run has another.
     mark: u16,
+}
+
+/// How an entry leaves the place it was kept in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RestartHand {
+    Erased,
+    /// The power goes after it was handed on and before its place is erased.
+    PowerGoes,
+    /// By a node that knows nothing: no enrolment it has is the record's.
+    Forgotten,
 }
 
 /// A record the node that loses its power took.
@@ -7160,9 +7184,21 @@ struct RestartWorld<const N: usize> {
     life: node_exchange::life::Life<2, N, 2, 2, 2>,
     slot: usize,
     store: [[u8; node_exchange::kept::COPY_LEN]; 2],
-    /// What it took and has not kept yet, and what it keeps.
-    pending: [Option<RestartHeld>; RESTART_PENDING],
+    /// What it took and has not kept yet, and every record it ever kept.
+    pending: [Option<(RestartHeld, node_exchange::Declared)>; RESTART_PENDING],
     holds: [Option<RestartHeld>; RESTART_STEPS],
+    /// The places it keeps records in, what it knows of them, and what was kept in each: a
+    /// record, or the mark of another enrolment.
+    places: [[u8; node_exchange::held::PLACE_LEN]; RESTART_PLACES],
+    ring: node_exchange::held::Ring<RESTART_PLACES>,
+    in_ring: [Option<Option<(RestartSent, node_exchange::Declared)>>; RESTART_PLACES],
+    /// Places whose record was handed on when the power went before they were erased.
+    back: [bool; RESTART_PLACES],
+    /// What was handed on, and where among everything kept the last of it stands.
+    handed: [Option<RestartSent>; RESTART_STEPS],
+    handed_last: Option<usize>,
+    /// The link is whole and the power stays: room is made for a record instead of leaving it out.
+    calm: bool,
     /// By the other node's epoch: the highest "oldest" a datagram handed to the node showed.
     shown: [u64; RESTART_STEPS + 2],
     /// How often the two were enrolled anew, and the highest epoch a frame of this node left
@@ -7198,6 +7234,7 @@ fn restart_put<T: Copy>(all: &mut [Option<T>], one: T) -> bool {
 impl<const N: usize> RestartWorld<N> {
     /// The two enrol each other anew, over a channel set up anew.
     fn enrol_anew(&mut self) {
+        self.marks_place();
         self.generation += 1;
         (self.to_node, self.to_other) = ([None; RESTART_WIRE], [None; RESTART_WIRE]);
         self.other_epoch += 1;
@@ -7211,12 +7248,25 @@ impl<const N: usize> RestartWorld<N> {
     /// A life of the node begins from what its store holds.
     fn begin(&mut self) {
         use node_exchange::kept::COPY_LEN;
+        use node_exchange::held::What;
         use node_exchange::life::{NotBegun, Start};
         let read = |store: &[[u8; COPY_LEN]; 2]| Start::read([&store[0], &store[1]]).expect("a store only this code wrote, cut or lost, can be read");
         let mut start = read(&self.store);
         let blank = [0u8; COPY_LEN];
         self.pending = [None; RESTART_PENDING];
         self.run.lives += 1;
+        // what the places hold is what was kept there, each record as it was taken
+        self.ring = node_exchange::held::Ring::read(core::array::from_fn(|at| &self.places[at][..]));
+        for (place, bytes) in self.places.iter().enumerate() {
+            match (node_exchange::held::decode(bytes).map(|e| e.what), self.in_ring[place]) {
+                (None, None) | (Some(What::Anew), Some(None)) => {}
+                (Some(What::Record(found)), Some(Some((_, kept)))) => assert_eq!(found, kept, "a record came back other than it was kept"),
+                (found, _) => panic!("place {place} holds {found:?}, which is not what was kept there"),
+            }
+        }
+        assert_eq!(self.ring.entries(), self.in_ring.iter().flatten().count());
+        // a write cut short left a place to erase
+        self.erases();
         if start.fresh() {
             // It knows nothing. Over what it could not read it does not begin: a write cut
             // short there could make an old copy whole again.
@@ -7224,6 +7274,10 @@ impl<const N: usize> RestartWorld<N> {
             let tried = start.clone().anew::<2, N, 2, 2, 2>(self.setup, [&self.store[0], &self.store[1]]).map(|_| ());
             assert_eq!(tried, if erased { Ok(()) } else { Err(NotBegun::NotErased) });
             assert_eq!(start.resume::<2, N, 2, 2, 2>(self.setup, self.now_us).err(), Some(NotBegun::Unknown));
+            // No enrolment it has is a record's: it hands on what it holds and erases every
+            // place before it enrols anyone.
+            while self.hands_on(RestartHand::Forgotten) {}
+            assert_eq!(self.ring.free(), RESTART_PLACES);
             self.store = [blank; 2];
             self.life = read(&self.store).anew(self.setup, [&self.store[0], &self.store[1]]).expect("an erased store");
             // the two enrol each other anew, over a channel set up anew
@@ -7231,9 +7285,15 @@ impl<const N: usize> RestartWorld<N> {
             self.used_epoch = 0;
             self.enrol_anew();
         } else {
-            // it says what it holds, the newest first: no order is asked of it
-            for held in self.holds.iter().rev().flatten().filter(|h| h.id.generation == self.generation) {
-                start.holds(self.slot, held.id.epoch, held.id.number);
+            // it says what its places hold of the peer since that peer was enrolled, the last
+            // place first: no order is asked of it
+            let of_now = self.in_ring.iter().flatten().flatten().filter(|(id, _)| id.generation == self.generation).count();
+            assert_eq!(self.ring.holds().count(), of_now, "what is said to be held is not what was kept since the enrolment");
+            let mut said = [None; RESTART_PLACES];
+            self.ring.holds().zip(said.iter_mut()).for_each(|(held, place)| *place = Some(held));
+            for (slot, epoch, number) in said.into_iter().rev().flatten() {
+                assert_eq!(slot, self.slot);
+                start.holds(slot, epoch, number);
             }
             let at = start.kept().peers[self.slot].and_then(|k| k.at);
             self.run.owing += at.is_some_and(|at| at.owed != node_exchange::Owed::default()) as u32;
@@ -7270,7 +7330,7 @@ impl<const N: usize> RestartWorld<N> {
                 let it = |h: &&RestartHeld| (h.id.generation, h.id.epoch, h.id.number) == (self.generation, ack.epoch, number);
                 assert!(self.holds.iter().flatten().any(|h| it(&h)), "record {number} is let go of and not held");
             }
-            assert!(!self.pending.iter().flatten().any(|p| p.id.epoch == ack.epoch && p.id.number < ack.next), "an answer left before what it speaks for was kept");
+            assert!(!self.pending.iter().flatten().any(|(p, _)| p.id.epoch == ack.epoch && p.id.number < ack.next), "an answer left before what it speaks for was kept");
             // and the store says so, or nothing was taken yet
             let stands = self.life.node().position(self.slot);
             let Read::Loaded(l) = load([&self.store[0], &self.store[1]]) else { panic!("an answer left with nothing in the store") };
@@ -7310,6 +7370,15 @@ impl<const N: usize> RestartWorld<N> {
     fn at_node(&mut self, frame: node_exchange::node::Frame) {
         use node_exchange::node::Came;
         use node_exchange::{Refusal, Verdict};
+        // With no place left for it a record is not handed to the node: the other sends it again.
+        let room = self.ring.free() > self.pending.iter().flatten().count();
+        if !room && node_exchange::head(frame.as_bytes()).is_some() {
+            if !self.calm {
+                self.run.no_room += 1;
+                return;
+            }
+            self.makes_room();
+        }
         if let Some(shown) = node_exchange::head(frame.as_bytes()).and_then(|h| Some((self.shown.get_mut(h.epoch as usize)?, h.oldest))) {
             *shown.0 = (*shown.0).max(shown.1);
         }
@@ -7322,10 +7391,7 @@ impl<const N: usize> RestartWorld<N> {
                 assert!(!self.holds.iter().flatten().any(|h| h.id == held.id), "a record it holds was taken again");
                 self.run.taken += 1;
                 fold(&mut self.run.digest, d.number << 16 | d.missing_before << 4 | (d.first as u64) << 1 | d.restarted as u64);
-                if !restart_put(&mut self.pending, held) {
-                    self.keep();
-                    restart_put(&mut self.pending, held);
-                }
+                assert!(restart_put(&mut self.pending, (held, d)), "a record was taken with no place left for it");
             }
             Came::Record(Verdict::Refused(why)) => assert!(matches!(why, Refusal::Repeated | Refusal::Early { .. } | Refusal::OldEpoch { .. }), "an honest record was refused: {why:?}"),
             _ => {}
@@ -7358,8 +7424,141 @@ impl<const N: usize> RestartWorld<N> {
 
     /// What was taken is kept where it survives.
     fn keep(&mut self) {
-        for held in core::mem::take(&mut self.pending).iter().flatten() {
-            assert!(restart_put(&mut self.holds, *held));
+        for (held, taken) in core::mem::take(&mut self.pending).into_iter().flatten() {
+            self.keeps(held, taken, None);
+        }
+    }
+
+    /// One record goes into a place: all of the write, or `cut` bytes of it as the power
+    /// goes. Whether it is kept.
+    fn keeps(&mut self, held: RestartHeld, taken: node_exchange::Declared, cut: Option<usize>) -> bool {
+        use node_exchange::held::{decode, What};
+        let write = self.ring.put(self.slot, &taken).expect("a place was left for every record taken");
+        let place = &self.places[write.place];
+        assert!(place.iter().all(|b| *b == 0) || place.iter().all(|b| *b == 0xFF), "a place is written that was not erased");
+        let whole = match cut {
+            None => {
+                self.places[write.place] = write.bytes;
+                assert!(self.ring.written(&write, &self.places[write.place]));
+                true
+            }
+            Some(cut) => {
+                self.places[write.place][..cut].copy_from_slice(&write.bytes[..cut]);
+                self.run.spent += 1;
+                // nothing, or the record that was being written
+                let found = decode(&self.places[write.place]);
+                assert!(found.is_none_or(|e| e.what == What::Record(taken)), "a cut write left another entry than the one being written");
+                found.is_some()
+            }
+        };
+        if whole {
+            self.in_ring[write.place] = Some(Some((held.id, taken)));
+            assert!(restart_put(&mut self.holds, held));
+        }
+        whole
+    }
+
+    /// Erases the places the ring names, to zeros or to ones, and reads them back.
+    fn erases(&mut self) {
+        while let Some(place) = self.ring.to_erase() {
+            assert!(!self.ring.erased(place, &self.places[place]), "a place that was not erased counts as erased");
+            self.places[place] = [if (place + self.run.lives as usize).is_multiple_of(2) { 0 } else { 0xFF }; node_exchange::held::PLACE_LEN];
+            assert!(self.ring.erased(place, &self.places[place]));
+            (self.in_ring[place], self.back[place]) = (None, false);
+        }
+    }
+
+    /// Whoever takes the records is handed the oldest entry, and its place is erased unless
+    /// the power goes first. `false` when there is none, or it has to stay.
+    fn hands_on(&mut self, how: RestartHand) -> bool {
+        use node_exchange::held::{decode, NotYet, What};
+        let Some(place) = self.ring.oldest() else { return false };
+        let entry = decode(&self.places[place]).expect("a place the ring counts holds an entry");
+        let kept = self.in_ring[place].expect("an entry nobody kept");
+        match (entry.what, kept) {
+            (What::Anew, None) => {}
+            (What::Record(found), Some((_, was))) => assert_eq!(found, was, "a record is handed on other than it was kept"),
+            _ => panic!("place {place} holds another kind of entry than was kept there"),
+        }
+        // What the two copies hold, read from the store itself: both stand past the record.
+        let (store, slot) = (self.store, self.slot);
+        let past = |d: &node_exchange::Declared| {
+            let at = |copy: &[u8]| node_exchange::kept::decode(copy).and_then(|(_, kept)| kept.peers[slot]?.at);
+            store.iter().all(|copy| at(copy).is_some_and(|at| (at.epoch, at.next) > (d.epoch, d.number)))
+        };
+        if how == RestartHand::Forgotten {
+            assert!(self.ring.forget(place));
+        } else {
+            // until this life has written a copy it does not know both, and lets go of nothing
+            let Some(stored) = self.life.stored() else {
+                self.run.stayed += 1;
+                return false;
+            };
+            match (self.ring.release(place, stored), kept) {
+                (Ok(()), None) => {}
+                (Ok(()), Some((id, d))) => assert!(id.generation != self.generation || past(&d), "a record is let go of that the node could take again"),
+                (Err(NotYet::NotStored), Some((id, d))) => {
+                    assert!(id.generation == self.generation && !past(&d), "a record stays that both copies stand past");
+                    self.run.stayed += 1;
+                    return false;
+                }
+                (Err(why), _) => panic!("the oldest entry stays: {why:?}"),
+            }
+        }
+        if let Some((id, _)) = kept {
+            if self.handed.iter().flatten().any(|h| *h == id) {
+                assert!(self.back[place], "a record is handed on twice and the power did not go in between");
+                self.run.again += 1;
+            } else {
+                // in the order it was kept
+                let order = self.holds.iter().flatten().position(|h| h.id == id).expect("a record that was kept");
+                assert!(self.handed_last.is_none_or(|last| last < order), "records are handed on out of the order they were kept in");
+                self.handed_last = Some(order);
+                assert!(restart_put(&mut self.handed, id));
+                self.run.handed += 1;
+                fold(&mut self.run.digest, 0x4_0000_0000 | id.number << 8 | place as u64);
+            }
+        }
+        match how {
+            RestartHand::PowerGoes => self.back[place] = true,
+            _ => self.erases(),
+        }
+        true
+    }
+
+    /// Both copies of the node's store are brought to where it stands, and the oldest entry
+    /// is handed on: a place is free.
+    fn makes_room(&mut self) {
+        for writes in 0.. {
+            assert!(writes < 8, "the two copies never come to hold the same");
+            if !self.stores(None) && !self.life.level() {
+                break;
+            }
+        }
+        assert!(self.hands_on(RestartHand::Erased), "both copies hold where the node stands and the oldest entry stays");
+    }
+
+    /// The other's place gets another enrolment: what was taken from the one before is kept
+    /// first, and the mark is in its place before the node's own store is written.
+    fn marks_place(&mut self) {
+        use node_exchange::held::NotPut;
+        self.keep();
+        loop {
+            // a mark is due exactly when a record kept since the last enrolment is in a place
+            let open = self.in_ring.iter().flatten().flatten().any(|(id, _)| id.generation == self.generation);
+            match self.ring.enrolled(self.slot) {
+                Ok(None) => return assert!(!open, "records of the enrolment before are held and no mark is written"),
+                Ok(Some(write)) => {
+                    assert!(open, "a mark is written with no record to set apart");
+                    self.places[write.place] = write.bytes;
+                    assert!(self.ring.written(&write, &self.places[write.place]));
+                    self.in_ring[write.place] = Some(None);
+                    self.run.marked += 1;
+                    return;
+                }
+                Err(NotPut::Full) => self.makes_room(),
+                Err(why) => panic!("{why:?}"),
+            }
         }
     }
 
@@ -7401,6 +7600,7 @@ impl<const N: usize> RestartWorld<N> {
     /// The link is whole and the node keeps what it takes at once: everything either has to
     /// say arrives.
     fn whole(&mut self) {
+        self.calm = true;
         for rounds in 0.. {
             assert!(rounds < 400, "the two never fall silent");
             let mut quiet = !self.stores(None) & !self.node_sends() & !self.other_sends();
@@ -7415,6 +7615,7 @@ impl<const N: usize> RestartWorld<N> {
                 }
             }
             if quiet {
+                self.calm = false;
                 return;
             }
         }
@@ -7468,6 +7669,7 @@ pub fn restart_under(data: &[u8]) -> RestartRun {
 
 fn restart_world<const N: usize>(data: &[u8]) -> RestartRun {
     use node_exchange::clocks::Drifts;
+    use node_exchange::held::{Ring, PLACE_LEN};
     use node_exchange::kept::COPY_LEN;
     use node_exchange::life::Start;
     use node_exchange::node::{Node, Setup};
@@ -7492,6 +7694,13 @@ fn restart_world<const N: usize>(data: &[u8]) -> RestartRun {
         store,
         pending: [None; RESTART_PENDING],
         holds: [None; RESTART_STEPS],
+        places: [[0; PLACE_LEN]; RESTART_PLACES],
+        ring: Ring::read([&[0u8; PLACE_LEN][..]; RESTART_PLACES]),
+        in_ring: [None; RESTART_PLACES],
+        back: [false; RESTART_PLACES],
+        handed: [None; RESTART_STEPS],
+        handed_last: None,
+        calm: false,
         shown: [0; RESTART_STEPS + 2],
         generation: 0,
         used_epoch: 0,
@@ -7506,12 +7715,12 @@ fn restart_world<const N: usize>(data: &[u8]) -> RestartRun {
         to_node: [None; RESTART_WIRE],
         to_other: [None; RESTART_WIRE],
         marks: 0,
-        run: RestartRun { lives: 0, fresh: 0, owing: 0, anew: 0, raised: 0, whole: 0, cut: 0, taken: 0, held: 0, dropped: 0, waited: 0, taken_of_it: 0, digest: 0xcbf2_9ce4_8422_2325 },
+        run: RestartRun { lives: 0, fresh: 0, owing: 0, anew: 0, raised: 0, whole: 0, cut: 0, taken: 0, held: 0, dropped: 0, waited: 0, taken_of_it: 0, handed: 0, again: 0, stayed: 0, no_room: 0, spent: 0, marked: 0, digest: 0xcbf2_9ce4_8422_2325 },
     };
     w.begin();
 
     for &[op, how] in data.get(1..).unwrap_or(&[]).as_chunks::<2>().0.iter().take(RESTART_STEPS) {
-        match op % 16 {
+        match op % 19 {
             0 | 1 => w.now_us += RESTART_PASS[(how & 7) as usize] as u64 * 1_000,
             2 => {
                 let summary = restart_summary(w.marks, w.now_us);
@@ -7534,19 +7743,19 @@ fn restart_world<const N: usize>(data: &[u8]) -> RestartRun {
                 w.node_sends();
             }
             6 | 7 => {
-                let wire = if op % 16 == 6 { &mut w.to_node } else { &mut w.to_other };
+                let wire = if op % 19 == 6 { &mut w.to_node } else { &mut w.to_other };
                 let at = if how & 1 == 0 { wire.iter().position(Option::is_some) } else { Some((how >> 1 & 31) as usize % RESTART_WIRE) };
                 let Some((at, frame)) = at.and_then(|at| Some((at, wire[at]?))) else { continue };
                 if how & 0x80 == 0 {
                     wire[at] = None;
                 }
-                if op % 16 == 6 { w.at_node(frame) } else { w.at_other(frame) }
+                if op % 19 == 6 { w.at_node(frame) } else { w.at_other(frame) }
             }
             8 => {
                 w.stores(None);
             }
-            9 | 10 | 12 | 13 => {
-                match op % 16 {
+            9 | 10 | 12 | 13 | 16 | 17 => {
+                match op % 19 {
                     9 => {
                         w.stores(Some(how as usize * COPY_LEN / 256));
                     }
@@ -7559,6 +7768,17 @@ fn restart_world<const N: usize>(data: &[u8]) -> RestartRun {
                         }
                     }
                     13 => w.store = [[if how & 1 == 0 { 0 } else { 0xFF }; COPY_LEN]; 2],
+                    // the power goes while a record is being kept, after so many bytes of it
+                    16 => {
+                        if let Some((held, taken)) = w.pending.iter_mut().find_map(Option::take) {
+                            let kept = w.keeps(held, taken, Some(how as usize * PLACE_LEN / 256));
+                            w.run.dropped += !kept as u32;
+                        }
+                    }
+                    // and after a record was handed on, before its place is erased
+                    17 => {
+                        w.hands_on(RestartHand::PowerGoes);
+                    }
                     _ => {}
                 }
                 w.run.dropped += w.pending.iter().flatten().count() as u32;
@@ -7581,6 +7801,15 @@ fn restart_world<const N: usize>(data: &[u8]) -> RestartRun {
                 assert!(w.life.epoch() > w.used_epoch, "a peer is enrolled anew under an epoch the node has spoken in");
                 assert_eq!(w.life.epoch(), before + spoken as u32, "the epoch after, and whether anything had left under the one before");
             }
+            18 => {
+                // the oldest record is handed on, if it may go; or the node is asked to
+                // write its store once more, so that both copies stand where it does
+                if how & 1 == 0 {
+                    w.hands_on(RestartHand::Erased);
+                } else {
+                    w.life.level();
+                }
+            }
             _ if how & 1 == 0 => (w.to_node, w.to_other) = ([None; RESTART_WIRE], [None; RESTART_WIRE]),
             _ => w.whole(),
         }
@@ -7598,6 +7827,16 @@ fn restart_world<const N: usize>(data: &[u8]) -> RestartRun {
     assert!(w.pending.iter().all(Option::is_none) && !w.life.holds_answer(w.slot));
     let last = w.holds.iter().flatten().rfind(|h| (h.id.generation, h.id.epoch) == (w.generation, w.other_epoch));
     assert_eq!(last.map_or(0, |h| h.id.number + 1), w.other_count, "the newest record never arrived");
+    // With the node's store written once more for it, everything it kept can be handed on:
+    // each record once, or again only where the power went before its place was erased.
+    while w.ring.entries() > 0 {
+        w.makes_room();
+    }
+    assert_eq!(w.life.write(), Ok(None));
+    for held in w.holds.iter().flatten() {
+        assert!(w.handed.iter().flatten().any(|h| *h == held.id), "a record that was kept was never handed on");
+    }
+    assert_eq!(w.run.handed as usize, w.holds.iter().flatten().count());
     w.run.held = w.holds.iter().flatten().count() as u32;
     let stats = w.life.node().stats(w.slot).expect("enrolled");
     for v in [w.run.lives as u64, w.run.whole as u64, w.run.cut as u64, w.run.held as u64, w.run.taken_of_it as u64, stats.received.missing, w.life.epoch() as u64, w.run.anew as u64, w.run.raised as u64] {
@@ -7621,6 +7860,15 @@ fn restart_world<const N: usize>(data: &[u8]) -> RestartRun {
 /// - **No record it holds is taken again, and none is called missing**: between two records
 ///   held in a row, the later one says exactly how many are missing, across any restart.
 /// - A write cut at any byte leaves the state before it or the one being written.
+/// - **What it took is kept in places of a store** (module `held`), each written only when
+///   erased. A write cut at any byte leaves nothing or the record, and every record kept is
+///   read again at each start as it was taken.
+/// - What the places say at a start to be held is what was kept since the peer was enrolled.
+/// - **A record leaves its place in the order it was kept**, and only when both copies of
+///   the node's store stand past it or it is of an enrolment before; it stays only when one
+///   does not. It is handed on twice only where the power went before its place was erased,
+///   and in the end every record kept was handed on.
+/// - With no place free the node is given no record, and takes it when the other sends again.
 /// - A lost copy costs nothing; with both lost the node knows it, and begins anew.
 /// - That the other node started again is said by the first record taken of its new life,
 ///   whenever the power went in between. That record calls missing its own numbers before

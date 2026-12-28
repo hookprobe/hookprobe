@@ -517,3 +517,19 @@ seed 5: 690262 runs in 61 s, cov 769 to 1131
 ```
 
 It has not run in CI.
+
+The records the node took then went into places of a store (the crate's module `held`), and a record is let go of only when
+both copies of the node's own store stand past it. Of 25 faults put into `held` and 7 more into `kept`, the first run stopped
+24 and all 7; three faults from the lists before were no longer stopped by a stated property. Three seeds were added and the
+check tells the start what is held in the reverse order again; after that every fault of all five lists was stopped by a
+stated property (`os/rf/rf-fuzz/README.md`). Run by hand again the same way from fifty-two seeds; no crash:
+
+```
+seed 1: 519924 runs in 61 s, cov 1076 to 1504
+seed 2: 505020 runs in 61 s, cov 1076 to 1510
+seed 3: 520415 runs in 61 s, cov 1076 to 1508
+seed 4: 524282 runs in 61 s, cov 1076 to 1509
+seed 5: 518615 runs in 61 s, cov 1076 to 1511
+```
+
+It has not run in CI, and nothing has been written to a store.

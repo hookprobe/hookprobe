@@ -90,7 +90,7 @@ pub struct Kept {
 }
 
 /// CRC-32 as zlib computes it, bit by bit, as in `sensor-update`'s store.
-fn crc32(bytes: &[u8]) -> u32 {
+pub(crate) fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = u32::MAX;
     for byte in bytes {
         crc ^= *byte as u32;
@@ -236,6 +236,11 @@ pub struct Keeper {
     reached: Kept,
     /// Whole writes still to come before anything may be sent.
     settle: u8,
+    /// What the copy that does not hold the newest state holds, once this life wrote the
+    /// other one.
+    older: Option<Kept>,
+    /// One more write was asked for though nothing changed.
+    level: bool,
     fresh: bool,
     /// The newest acknowledgement not yet given out, for each peer.
     held: [Option<Frame>; PEERS],
@@ -250,7 +255,7 @@ impl Keeper {
             Read::Nothing => Kept { epoch: 1, peers: [None; PEERS] },
             Read::Loaded(l) => Kept { epoch: l.kept.epoch.checked_add(1).ok_or(Lost::EpochsSpent)?, peers: l.kept.peers },
         };
-        Ok(Keeper { fresh: store == Read::Nothing, store, reached, settle: 2, held: [None; PEERS] })
+        Ok(Keeper { fresh: store == Read::Nothing, store, reached, settle: 2, older: None, level: false, held: [None; PEERS] })
     }
 
     /// Nothing was read: this node knows of no life before and of no peer. If it had any,
@@ -263,6 +268,24 @@ impl Keeper {
     /// The epoch of this life, and the peers to enrol with where the node stands with them.
     pub fn kept(&self) -> &Kept {
         &self.reached
+    }
+
+    /// What the two copies hold, the newer first: the next life begins from one of them,
+    /// whichever is lost. `None` until this life has written a copy over a store that held
+    /// something, and so knows both.
+    pub fn stored(&self) -> Option<[&Kept; 2]> {
+        match (&self.store, &self.older) {
+            (Read::Loaded(newer), Some(older)) => Some([&newer.kept, older]),
+            _ => None,
+        }
+    }
+
+    /// Asks for one more write though nothing changed, so that both copies hold where the
+    /// node stands. `false`, and none is asked for, when they do.
+    pub fn level(&mut self) -> bool {
+        let both = matches!(&self.store, Read::Loaded(l) if l.kept == self.reached) && self.older == Some(self.reached);
+        self.level = !both;
+        self.level
     }
 
     /// The epoch of this life is whole in both copies. Until then nothing is sent, and
@@ -317,7 +340,7 @@ impl Keeper {
     /// was taken until now has to be kept where it survives before this write is begun.
     pub fn write(&self) -> Result<Option<Write>, Refusal> {
         let stored = matches!(&self.store, Read::Loaded(l) if l.kept == self.reached);
-        if stored && self.settle == 0 {
+        if stored && self.settle == 0 && !self.level {
             return Ok(None);
         }
         next(&self.store, &self.reached).map(Some)
@@ -330,8 +353,13 @@ impl Keeper {
         if next(&self.store, &kept) != Ok(*write) || kept.epoch != self.reached.epoch {
             return false;
         }
+        self.older = match &self.store {
+            Read::Loaded(before) => Some(before.kept),
+            _ => None,
+        };
         self.store = Read::Loaded(Loaded { kept, seq, copy: write.copy });
         self.settle = self.settle.saturating_sub(1);
+        self.level = false;
         true
     }
 

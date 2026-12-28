@@ -149,6 +149,28 @@ What stays the caller's: keep a record taken where it survives before doing the 
 `Life::write` names; write those bytes to that copy and no other; tell `Life::written`
 only of a write that was read back.
 
+## The records a node took
+
+Keeping a record where it survives, and saying at each start which are held, is
+[`held`](src/held.rs): bytes for a store of 116-byte places, and `Ring`, which knows what
+each place holds.
+
+- **A record goes into a place that was erased**, and counts as kept once the place was
+  read back. A write cut at any byte leaves nothing or the record, with what it said of
+  missing records and of the peer starting again.
+- **With no place free the node is given no record.** The peer sends it again.
+- **A record leaves in the order it was kept, and only when both copies of the node's own
+  store stand past it** (`Life::stored`). Let go of sooner, it could be taken a second
+  time, or called missing by the next one, after the power went or a copy was lost.
+  `Life::level` asks for the write that brings the second copy up when nothing else would.
+- **A place that gets another enrolment is marked.** The records of the enrolment before
+  stay until they are handed on, and are no longer said to be held: the new enrolment's
+  numbers are other numbers.
+
+A record can be handed on sooner than its place may be erased, and it can be handed on
+twice: the power can go between the two. Whoever takes the records compares peer, epoch
+and number. What becomes of a record once it is handed on is not decided here.
+
 ## What the caller has to do
 
 - **Open the datagram.** The peer's channel authenticates and decrypts. That a record came
@@ -159,10 +181,19 @@ only of a write that was read back.
 - **Keep the record, then the position, then send the answer.** The peer lets go of what is
   acknowledged. If the power goes between the first two, the record comes again, with the
   same peer, epoch and number. `life` holds the answer until the position is in the store;
-  keeping the record first is the caller's.
+  keeping the record first is the caller's, with the write `Ring::put` gives.
+- **Hand the node no record without a place for it** (`Ring::free`), counting what was
+  taken and is not kept yet.
 - **Erase both copies when the store holds nothing**, read every write back, and
-  **say at each start which records are held** (`Start::holds`). `life` does not begin anew
-  over a copy that is not erased.
+  **say at each start which records are held**: everything `Ring::holds` gives, to
+  `Start::holds`. `life` does not begin anew over a copy that is not erased. A node that
+  begins anew hands on what its places hold, lets go of it (`Ring::forget`) and erases
+  every place before it enrols anyone.
+- **Before a place gets another enrolment, or none:** keep what was taken from the one
+  before, write the mark `Ring::enrolled` gives, and only then do the write of the node's
+  own store that follows.
+- **Write a place only when the ring gave it**, read it back and tell `Ring::written`
+  whatever came back. Erase what `Ring::to_erase` names.
 - **Remember an enrolment.** If the power goes before the write after `Life::enroll`, the
   next life has the peer as the store had it. The caller set the channel up anew, knows it,
   and enrols the peer again.
@@ -193,6 +224,13 @@ only of a write that was read back.
   more than stated, gives a wrong proposal, and nothing here can tell. A window's length is taken as stated. Its
   thresholds have no default, because nothing has been measured. An emitter that pauses
   for more than about half the time is never proposed, however often both nodes hear it.
+- `held` has kept records in arrays only, for one peer, erased at once when let go of.
+  That a spent place is not written, that a write which did not read back spends its
+  place, and that one peer's mark leaves another's records alone are held by the crate's
+  own tests only. The last records a node took stay in their places until its store is
+  written once more. If a peer is enrolled anew under a lower epoch than it had, and the
+  newer copy of the store is then lost, a record already let go of can be taken again
+  once the caller has enrolled the peer again.
 - `Node` has been run only against itself, on a made-up link and made-up air. How long a
   place may be off, how often to ask and how much room to keep have no default: nothing
   has been measured. A node that speaks to many peers sends to the lowest slot first.

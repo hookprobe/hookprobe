@@ -208,6 +208,18 @@ impl<const P: usize, const N: usize, const K: usize, const S: usize, const W: us
         self.keeper.kept().epoch
     }
 
+    /// What the two copies of the store hold, once both are known. A record is let go of
+    /// only when both stand past it ([`Ring::release`](crate::held::Ring::release)).
+    pub fn stored(&self) -> Option<[&Kept; 2]> {
+        self.keeper.stored()
+    }
+
+    /// Asks for one more write though nothing changed, so that both copies hold where the
+    /// node stands and what it holds can be let go of. `false` when they do.
+    pub fn level(&mut self) -> bool {
+        self.keeper.level()
+    }
+
     /// An acknowledgement for the peer in `slot` waits for the store.
     pub fn holds_answer(&self, slot: usize) -> bool {
         self.keeper.holding(slot)
@@ -324,6 +336,51 @@ mod tests {
         assert!(back.is_none() && life.poll(0).is_none());
         assert_eq!(store_all(&mut life, &mut store), 1);
         assert_eq!(life.poll(0).and_then(|(_, f)| Ack::decode(f.as_bytes())).map(|a| a.next), Some(2));
+    }
+
+    #[test]
+    fn a_record_kept_is_let_go_of_only_when_both_copies_stand_past_it() {
+        use crate::held::{decode as entry, NotYet, Ring, What, PLACE_LEN};
+        let mut store = [[0u8; COPY_LEN]; 2];
+        let mut places = [[0u8; PLACE_LEN]; 2];
+        let mut ring: Ring<2> = Ring::read([&places[0], &places[1]]);
+        let start = Start::read([&store[0], &store[1]]).unwrap();
+        let mut life: L = start.anew(setup(), [&store[0], &store[1]]).unwrap();
+        life.enroll(0, PEER, 0).unwrap();
+        // one copy written over a store that held nothing: the other is not known
+        let w = life.write().unwrap().unwrap();
+        store[w.copy as usize] = w.bytes;
+        assert!(life.stored().is_none() && life.written(&w) && life.stored().is_none());
+        store_all(&mut life, &mut store);
+        assert!(life.stored().is_some_and(|[newer, older]| newer == older) && !life.level());
+
+        // a record is taken and kept, and then the place the node stands at
+        let frame = record(&Head { origin: PEER, epoch: 4, number: 0, oldest: 0 }, &floor());
+        let (Came::Record(Verdict::Taken(taken)), _) = life.on_datagram(0, &frame, 0, None, |_| ()).unwrap() else { panic!() };
+        let put = ring.put(0, &taken).unwrap();
+        places[put.place] = put.bytes;
+        assert!(ring.written(&put, &places[put.place]));
+        assert_eq!(ring.release(put.place, life.stored().unwrap()), Err(NotYet::NotStored));
+        assert_eq!(store_all(&mut life, &mut store), 1);
+        // one copy stands past it, and nothing asks for another write
+        assert_eq!(ring.release(put.place, life.stored().unwrap()), Err(NotYet::NotStored));
+        assert_eq!(life.write(), Ok(None));
+        // until it is asked for: then both do, and losing either changes nothing
+        assert!(life.level());
+        assert_eq!(store_all(&mut life, &mut store), 1);
+        assert!(!life.level() && life.write() == Ok(None));
+        for lost in 0..2 {
+            let mut one = store;
+            one[lost] = [0xFF; COPY_LEN];
+            let next = Start::read([&one[0], &one[1]]).unwrap();
+            assert_eq!(next.kept().peers[0].and_then(|k| k.at).map(|at| (at.epoch, at.next)), Some((4, 1)));
+        }
+        assert_eq!(entry(&places[put.place]).map(|e| e.what), Some(What::Record(taken)));
+        assert_eq!(ring.release(put.place, life.stored().unwrap()), Ok(()));
+
+        // the next life knows one copy until it has written the other
+        let life = begun(&mut store);
+        assert!(life.stored().is_some_and(|[newer, older]| newer == older && newer.epoch == life.epoch()));
     }
 
     #[test]

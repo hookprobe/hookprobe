@@ -2129,5 +2129,32 @@ fn restart_seeds(out: &mut Vec<Seed>) {
     life("enrolled-anew-and-the-power-goes-after-one-write", normal, &[vec![whole], arrive(1), vec![whole, enrolled_anew, keeps, power_goes, whole], arrive(1), vec![whole]]);
     life("enrolled-anew-twice-with-records-of-the-first-kept", normal, &[vec![whole, enrolled_anew], arrive(2), vec![enrolled_anew, keeps], arrive(1), vec![whole]]);
     life("enrolled-anew-and-a-write-cut", setup(false, 1), &[vec![whole], arrive(1), vec![whole, enrolled_anew, cut(120), whole], arrive(1), vec![whole]]);
+    // The store stands at the one record that was kept after it: the node begins behind
+    // that record, and not at it.
+    life("one-record-kept-after-the-place-and-the-power-goes", normal, &[vec![whole], arrive(1), vec![keeps], arrive(1), vec![cut(10), whole]]);
+    // In a new life nothing has left but the answer to a record that came a second time,
+    // which goes back at once: the enrolment anew still takes another epoch.
+    life("enrolled-anew-after-only-an-answer-left", normal, &[vec![whole, other_measures, other_sends, comes_and_stays, keeps, power_goes, keeps, keeps, comes, enrolled_anew, whole]]);
+    // the records it took, in the places of a store: the power goes after so many 256ths of
+    // a record's write, or after one was handed on and before its place is erased
+    let cut_in_its_place = |after: u8| [16u8, after];
+    let handed_on_and_the_power_goes = [17u8, 0];
+    let (handed_on, once_more) = ([18u8, 0], [18u8, 1]);
+    for (name, after) in [("a-record-cut-in-its-place", 128), ("a-record-cut-before-its-last-byte", 255), ("a-record-cut-before-its-first-byte", 0)] {
+        life(name, normal, &[vec![whole], arrive(2), vec![cut_in_its_place(after), whole]]);
+    }
+    life("handed-on-once-both-copies-stand-past-it", normal, &[vec![whole], arrive(3), vec![keeps, handed_on, keeps, handed_on, once_more, keeps, handed_on, handed_on, handed_on]]);
+    // the older copy stands at the second record, not past it: the first goes and the second stays
+    life("handed-on-while-one-copy-stands-at-it", normal, &[vec![whole], arrive(1), vec![keeps], arrive(1), vec![keeps, handed_on, handed_on, once_more, keeps, handed_on]]);
+    let all_handed_on = [keeps, once_more, keeps, handed_on, handed_on, handed_on];
+    life("handed-on-and-the-power-goes-before-its-place-is-erased", normal, &[vec![whole], arrive(2), vec![keeps, once_more, keeps, handed_on_and_the_power_goes], arrive(1), vec![whole]]);
+    life("the-same-with-a-copy-lost-then", normal, &[vec![whole], arrive(2), vec![keeps, once_more, keeps, handed_on_and_the_power_goes, copy_lost(0, ones)], arrive(1), vec![whole]]);
+    life("no-place-is-left", normal, &[vec![whole], arrive(8), vec![keeps, it_sends, other_hears], arrive(3), vec![keeps, whole]]);
+    life("enrolled-anew-with-every-place-taken", normal, &[vec![whole], arrive(8), vec![keeps, enrolled_anew], arrive(2), vec![keeps, power_goes, whole]]);
+    life("enrolled-anew-with-records-held-and-the-power-goes", setup(false, 1), &[vec![whole], arrive(2), vec![keeps, enrolled_anew], arrive(2), vec![keeps, power_goes], arrive(1), vec![whole]]);
+    life("both-copies-lost-with-records-held", normal, &[vec![whole], arrive(3), vec![keeps, both_lost], arrive(2), vec![whole]]);
+    for (name, copy) in [("a-copy-lost-after-records-were-handed-on", 0), ("the-other-copy-lost-after-records-were-handed-on", 1)] {
+        life(name, normal, &[vec![whole], arrive(3), all_handed_on.to_vec(), vec![copy_lost(copy, zeros)], arrive(2), vec![whole]]);
+    }
     life("nothing-at-all", normal, &[]);
 }
