@@ -54,6 +54,7 @@ fn depth(target: &str, b: &[u8]) -> u32 {
         "sensor_ingest" => sensor_verdicts(b, SENSOR_LIMITS[1]).iter().filter(|v| v.is_ok()).count() as u32,
         "sensor_command" => command_answers(b, 1).iter().filter(|a| a.is_ok()).count() as u32,
         "sensor_detect" => path_events(b, 0).len() as u32 + path_events(b, 1).len() as u32,
+        "burst_list" => sorted_list(b, 0).0.len() as u32,
         "adsb_frame" => b.chunks(14).filter(|frame| adsb_decoder::read(frame).is_ok()).count() as u32,
         "ais_line" => b.split_inclusive(|c| *c == b'\n').filter(|l| ais_decoder::parse(l).is_ok_and(|l| matches!(ais_decoder::decode(&l), Ok(ais_decoder::Report::ClassA(_) | ais_decoder::Report::ClassB(_))))).count() as u32,
         _ => dji_droneid_decoder::decode(b).is_ok_and(|d| rf_evidence::from_dji_droneid(&d, PROV).is_some()) as u32,
@@ -140,6 +141,28 @@ impl Lcg {
     fn at(&mut self, len: usize) -> usize {
         self.next(len as u64) as usize
     }
+}
+
+/// What the sorter and the detectors make of an input read as a list of bursts, under
+/// one of the two set-ups: each group as (bursts, interval), then how many groups were
+/// recognised as ExpressLRS and as a hopper of unknown protocol.
+fn sorted_list(input: &[u8], setup: usize) -> (Vec<(u16, u32)>, u32, u32) {
+    let mut list = [burst_sorter::Burst { t_us: 0, freq_hz: 0 }; rf_fuzz::LIST_BURSTS];
+    let n = rf_fuzz::bursts_of(input, &mut list);
+    let cfg = rf_fuzz::sorter_configs()[setup];
+    let groups = burst_sorter::sort(&list[..n], &cfg).groups().iter().map(|g| (g.bursts, g.interval_us)).collect();
+    let (mut elrs, mut unknown) = (0, 0);
+    burst_sorter::classify_all(&list[..n], &cfg, &elrs_detector::Config::default(), &hop_detector::Config::default(), |_, c| match c {
+        hop_detector::Classification::ExpressLrs(_) => elrs += 1,
+        hop_detector::Classification::UnknownHopper(_) => unknown += 1,
+    });
+    (groups, elrs, unknown)
+}
+
+/// The sorter's check costs some hundred times what a parser's does: it gets a
+/// fiftieth of the inputs here. The fuzzer has no such limit.
+fn iters_for(target: &str) -> u64 {
+    if target == "burst_list" { iters() / 50 } else { iters() }
 }
 
 fn iters() -> u64 {
@@ -596,8 +619,8 @@ fn every_seed_passes_every_check() {
 
 #[test]
 fn mutations_of_every_seed_pass_their_check() {
-    let n = iters();
     for (k, (target, check)) in TARGETS.iter().enumerate() {
+        let n = iters_for(target);
         let seeds = seeds_of(target);
         let mut rng = Lcg(2026 + k as u64);
         let (mut longest, mut reached) = (0, 0u64);
@@ -619,8 +642,8 @@ fn mutations_of_every_seed_pass_their_check() {
 #[test]
 fn mutations_that_pile_up_pass_their_check() {
     // each input is a change to the one before, so it drifts far from every seed
-    let n = iters();
     for (k, (target, check)) in TARGETS.iter().enumerate() {
+        let n = iters_for(target);
         let seeds = seeds_of(target);
         let mut rng = Lcg(77 + k as u64);
         let mut b = seeds[0].clone();
@@ -638,13 +661,15 @@ fn mutations_that_pile_up_pass_their_check() {
 fn random_bytes_pass_every_check() {
     let mut rng = Lcg(9);
     let mut buf = [0u8; 512];
-    for _ in 0..iters() / 2 {
+    for i in 0..iters() / 2 {
         let len = rng.at(buf.len() + 1);
         for b in buf[..len].iter_mut() {
             *b = rng.next(256) as u8;
         }
-        for (_, check) in TARGETS {
-            check(&buf[..len]);
+        for (target, check) in TARGETS {
+            if i % (iters() / iters_for(target).max(1)).max(1) == 0 {
+                check(&buf[..len]);
+            }
         }
     }
     for (_, check) in TARGETS {
@@ -835,4 +860,50 @@ fn the_seeds_for_aircraft_frames_hold_the_scenes_they_are_named_for() {
     assert_eq!(read(&seed("another-format")), Err(FrameError::NotRead { downlink_format: 20, control: 0 }));
     assert_eq!(read(&seed("wrong-parity")), Err(FrameError::Parity));
     assert_eq!(read(&seed("half-a-frame")), Err(FrameError::Length { bytes: 7 }));
+}
+
+#[test]
+fn the_seeds_for_the_lists_of_bursts_hold_the_scenes_they_are_named_for() {
+    let seed = |name: &str| support::seeds().into_iter().find(|s| s.target == "burst_list" && s.name == name).unwrap_or_else(|| panic!("no seed {name}")).bytes;
+    // (groups as (bursts, interval), recognised as ExpressLRS, as a hopper of unknown protocol)
+    let (trains_first, by_timing) = (|name: &str| sorted_list(&seed(name), 0), |name: &str| sorted_list(&seed(name), 1));
+
+    assert_eq!(trains_first("link"), (vec![(100, 4_000)], 1, 0));
+    assert_eq!(trains_first("link-at-the-end-of-the-counter"), trains_first("link"));
+    assert_eq!(trains_first("two-links"), (vec![(120, 4_000), (72, 6_666)], 2, 0));
+    assert_eq!(trains_first("traffic"), (vec![], 0, 0));
+    assert_eq!(trains_first("two-bands"), (vec![(80, 5_000), (60, 6_667)], 0, 2));
+    assert_eq!(trains_first("slow-hopper"), (vec![(40, 50_000)], 0, 1));
+
+    // the train beside the link is a group of its own and no hopper; by timing alone it
+    // is one, when the link's burst comes first where the two start together
+    for name in ["link-and-train", "train-and-link"] {
+        assert_eq!(trains_first(name), (vec![(156, 2_500), (100, 4_000)], 1, 0), "{name}");
+    }
+    assert_eq!(by_timing("link-and-train"), (vec![(156, 2_500), (100, 4_000)], 1, 1));
+    // 270 bursts, of which the sorter examines 256: fourteen of the link's are not looked at
+    let long = seed("more-than-the-sorter-examines");
+    assert_eq!((long.len() - 1) / 3, 270);
+    let mut list = [burst_sorter::Burst { t_us: 0, freq_hz: 0 }; rf_fuzz::LIST_BURSTS];
+    let n = rf_fuzz::bursts_of(&long, &mut list);
+    let sorted = burst_sorter::sort(&list[..n], &rf_fuzz::sorter_configs()[0]);
+    assert_eq!((n, sorted.examined(), sorted.groups().iter().map(|g| g.bursts).sum::<u16>(), sorted.unassigned()), (270, 256, 256, 0));
+
+    // a stay on one channel stays with its hopper, a train in step with a hopper does
+    // not, and one exactly between its packets cannot be told from a channel of it
+    assert_eq!(trains_first("hopper-with-a-stay"), (vec![(136, 2_000)], 0, 1));
+    assert_eq!(trains_first("train-in-step"), (vec![(50, 8_000), (100, 4_000)], 0, 1));
+    assert_eq!(by_timing("train-in-step"), (vec![(100, 4_000), (50, 8_000)], 0, 1));
+    assert_eq!(trains_first("train-between"), (vec![(200, 2_000)], 0, 1));
+
+    // the form is what the check reads: times in order, the unit and the start as the set-up says
+    let n = rf_fuzz::bursts_of(&seed("slow-hopper"), &mut list);
+    assert_eq!((n, list[1].t_us - list[0].t_us, list[0].freq_hz), (40, 50_000, 868_000_000));
+    let n = rf_fuzz::bursts_of(&seed("link-at-the-end-of-the-counter"), &mut list);
+    assert_eq!((n, list[0].t_us), (100, u64::MAX - 2_000_000));
+    assert!(list[..n].windows(2).all(|w| w[1].t_us == w[0].t_us + 4_000));
+    assert_eq!(rf_fuzz::bursts_of(&[], &mut list), 0);
+    assert_eq!(rf_fuzz::bursts_of(&[0, 1, 2], &mut list), 0, "a burst is three bytes after the set-up");
+    assert_eq!(rf_fuzz::bursts_of(&[0xFF; 4_096], &mut list), rf_fuzz::LIST_BURSTS);
+    assert_eq!(list[rf_fuzz::LIST_BURSTS - 1].t_us, u64::MAX, "a time past the end of the counter stays at its end");
 }

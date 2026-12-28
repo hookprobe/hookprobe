@@ -133,7 +133,10 @@ version = "0.0.26"
 dependencies = [
  "adsb-decoder",
  "ais-decoder",
+ "burst-sorter",
  "dji-droneid-decoder",
+ "elrs-detector",
+ "hop-detector",
  "radio-environment",
  "remoteid-decoder",
  "rf-evidence",

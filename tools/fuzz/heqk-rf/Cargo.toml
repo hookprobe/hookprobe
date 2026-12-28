@@ -84,3 +84,10 @@ path = "fuzz_targets/adsb_frame.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "burst_list"
+path = "fuzz_targets/burst_list.rs"
+test = false
+doc = false
+bench = false

@@ -50,7 +50,7 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 
 ## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
 
-`tools/fuzz/heqk-rf`, five targets (a sixth to a tenth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
+`tools/fuzz/heqk-rf`, five targets (a sixth to an eleventh are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
 inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`, and
 `radio_environment` (the count of what the Bluetooth and Wi-Fi scans see, added later the same day). Each
 target is one call into `os/rf/rf-fuzz`, which states the properties and whose README holds the detail, the two
@@ -180,6 +180,21 @@ address sanitizer**:
 
 ```
 adsb_frame:  Done 18359419 runs in 301 second(s)   0 crashes
+```
+
+It has not run in CI.
+
+An eleventh target, `burst_list`, was added on 2026-12-28. It is not a parser: it gives the sorter of a list of
+bursts and the two detectors of hoppers behind it (`os/rf/burst-sorter`, `hop-detector`, `elrs-detector`) whatever
+times and frequencies a band may hold, and holds them to a well-formed result under both of the sorter's set-ups,
+the same result twice, and the same result when the whole list is moved in time and frequency. It does not say the
+sorting is right: of 57 faults put into the sorter, the check and its pinned seeds stop 26, and the sorter's own
+tests stop the rest (`os/rf/rf-fuzz/README.md`). Run by hand on the same development machine, 300 s from its twelve
+seeds (lists built here, no recording), under a memory limit of 2048 MB, **without the address sanitizer**; a run
+sorts a list six times, so it is far slower than a parser's:
+
+```
+burst_list:  Done 101441 runs in 301 second(s)   0 crashes
 ```
 
 It has not run in CI.

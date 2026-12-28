@@ -22,6 +22,9 @@ sensor-unit = { path = "../sensor-unit" }
 sensor-detect = { path = "../sensor-detect" }
 ais-decoder = { path = "../ais-decoder" }
 adsb-decoder = { path = "../adsb-decoder" }
+burst-sorter = { path = "../burst-sorter" }
+hop-detector = { path = "../hop-detector" }
+elrs-detector = { path = "../elrs-detector" }
 
 [dev-dependencies]
 # the fixed replay sequence is where the seed corpus comes from
