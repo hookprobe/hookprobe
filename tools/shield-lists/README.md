@@ -31,6 +31,7 @@ build_list.py build --least 10 --allow exceptions.txt --credits CREDITS --out BL
 2. `gate.py` with `visit.mjs`: websites still open; a name that breaks one goes into `exceptions.txt` with the date and the test.
 3. heqk in QEMU with the signed list: on, paused, off, on again.
 4. `check_box.py` on a client of the device.
+5. `alias_test.py`: eight made-up answers that lead over aliases. `serve` is the upstream the device asks, `check` runs on a client.
 
 ## Our own names
 
