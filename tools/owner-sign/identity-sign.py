@@ -5,6 +5,8 @@
   identity-sign.py show CHANGE                    # say in plain words what a change does; needs no key
   identity-sign.py sign KEYFILE CHANGE [INVITED]  # say it, ask, and print the signature as hex
 
+It also signs where a customer's list of changes ends, when a device has lost its memory of it.
+
 CHANGE is the hex text the service shows, or @FILE. KEYFILE is the owner key, as Mission Control saves it (PKCS#8 PEM,
 with or without a passphrase; HQ_KEY_PASSPHRASE or a prompt). INVITED is needed for an invitation or a recovery: the
 public key that the invited person made and told you themselves, not the one the service shows.
@@ -21,6 +23,7 @@ import sys
 import time
 
 MAGIC = b"HQIDCHG1"      # no other message that an owner key signs begins like this
+END = b"HQIDEND1"        # nor like this
 ROLES = {1: "viewer", 2: "analyst", 3: "responder", 4: "ADMIN"}
 WHO = ("CAREFUL: whoever holds the passkeys of person {0} NOW becomes an admin. Ask that person, not through the service, "
        "whether they still have their account. Somebody may have recovered it for themselves.")
@@ -61,7 +64,13 @@ class Reader:
 def read(raw: bytes) -> dict:
     """Every byte has a meaning, or the change is refused."""
     r = Reader(raw)
-    if r.take(8) != MAGIC:
+    magic = r.take(8)
+    if magic == END:
+        c = {"customer": r.take(16), "number": r.number(), "digest": r.take(32), "time": r.number(), "start": r.take(32)}
+        if r.at != len(raw):
+            raise Bad("there is more in it than this program understands")
+        return c
+    if magic != MAGIC:
         raise Bad("this is not a change of people, roles or keys")
     c = {"customer": r.take(16), "number": r.number(), "previous": r.take(32), "time": r.number(), "author": r.number()}
     if c["author"] != 0:
@@ -100,6 +109,12 @@ def read(raw: bytes) -> dict:
 
 
 def tell(c: dict, now: float) -> str:
+    if "digest" in c:
+        last = f"number {c['number']}, made {when(c['time'])}" if c["number"] else "none: the list is EMPTY"
+        return "\n".join([f"Customer   {c['customer'].hex()}", f"Last change  {last}", f"Its digest   {c['digest'].hex()}", "",
+                          "  START AGAIN from here. The device has lost its memory of what came last.", "",
+                          "CAREFUL: if the database is an old copy, whoever was removed later gets in again. Sign only if you know of no",
+                          "change after this one. Then look at the list of people at once."])
     lines = [f"Customer   {c['customer'].hex()}", f"Change     number {c['number']}, made {when(c['time'])}", "", f"  {c['does']}"]
     if "key" in c:
         lines += ["", f"The invitation's public key: {c['key'].hex()}", "Whoever made this key becomes that person."]

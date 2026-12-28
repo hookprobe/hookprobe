@@ -54,6 +54,17 @@ class Reading(unittest.TestCase):
             self.assertRaises(t.Bad, t.read, bad)
 
 
+    def test_the_end_of_a_list(self):
+        end = b"HQIDEND1" + b"customer-number1" + Q(17) + b"\x11" * 32 + Q(NOW) + bytes(32)
+        said = t.tell(t.read(end), NOW)
+        for words in ("number 17, made", "11" * 32, "START AGAIN", "CAREFUL: if the database is an old copy"):
+            self.assertIn(words, said)
+        self.assertIn("EMPTY", t.tell(t.read(b"HQIDEND1" + bytes(16) + Q(0) + bytes(32) + Q(0) + bytes(32)), NOW))
+        for bad in [end[:n] for n in range(len(end))] + [end + b"\0", b"HQIDCHG1" + end[8:]]:
+            self.assertRaises(t.Bad, t.read, bad)
+        self.assertRaises(t.Bad, t.same_key, t.read(end), "00" * 32)
+
+
 class Signing(unittest.TestCase):
     def run_tool(self, *args, say=""):
         return subprocess.run([sys.executable, "-I", TOOL, *args], input=say, capture_output=True, text=True,

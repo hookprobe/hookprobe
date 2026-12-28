@@ -41,15 +41,47 @@ fn a_false_database() {
     assert_eq!(right.all(9), Some(vec![b"one".to_vec()]));
 }
 
+/// A connection of its own, past the connector.
+fn past(d: Config) -> mysql::Conn {
+    let tls = mysql::SslOpts::default().with_root_cert_path(d.ca);
+    let o = mysql::OptsBuilder::new().ip_or_hostname(Some(d.host)).tcp_port(d.port).bind_address(Some(std::net::SocketAddr::from(([0, 0, 0, 0], 0)))).user(Some(d.user)).pass(Some(d.password)).db_name(Some("identity")).prefer_socket(false).ssl_opts(tls);
+    mysql::Conn::new(o).unwrap()
+}
+
+/// When the connector has given up a write, so has the database. MySQL alone goes on waiting for a lock after nobody
+/// waits for the answer: 50 seconds for a row, a year for a table that is being altered.
+#[test]
+fn a_write_that_was_given_up() {
+    use mysql::prelude::Queryable;
+    let Some(mut c) = with(|_| ()) else { return };
+    assert_eq!(c.add(11, 1, b"one"), Reply::Kept);
+    let mut row = past(config().unwrap());
+    row.query_drop("BEGIN").unwrap();
+    row.exec_drop("INSERT INTO changes VALUES (?, 2, 'somebody')", (&tenant(11)[..],)).unwrap();
+    assert_eq!(c.add(11, 2, b"two"), Reply::Unavailable);
+    row.query_drop("ROLLBACK").unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert_eq!(c.all(11).map(|a| a.len()), Some(1), "written after it was given up: a row");
+    // a table that is being altered; only the container's administrator can do that
+    let admin = Config { user: "root".into(), password: String::new(), ..config().unwrap() };
+    if admin.host != "localhost" {
+        return println!("skipped: not our own MySQL");
+    }
+    let mut table = past(admin);
+    table.query_drop("LOCK TABLES changes WRITE").unwrap();
+    assert_eq!(c.add(11, 2, b"two"), Reply::Unavailable);
+    table.query_drop("UNLOCK TABLES").unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert_eq!(c.all(11).map(|a| a.len()), Some(1), "written after it was given up: the table");
+    assert_eq!(c.add(11, 2, b"two"), Reply::Kept);
+}
+
 /// Somebody with the connector's rights writes past it. A hole is an error, not the end of the list.
 #[test]
 fn a_hole() {
     use mysql::prelude::Queryable;
     let Some(mut c) = with(|_| ()) else { return };
-    let d = config().unwrap();
-    let tls = mysql::SslOpts::default().with_root_cert_path(d.ca);
-    let o = mysql::OptsBuilder::new().ip_or_hostname(Some(d.host)).tcp_port(d.port).bind_address(Some(std::net::SocketAddr::from(([0, 0, 0, 0], 0)))).user(Some(d.user)).pass(Some(d.password)).db_name(Some("identity")).prefer_socket(false).ssl_opts(tls);
-    let mut db = mysql::Conn::new(o).unwrap();
+    let mut db = past(config().unwrap());
     assert_eq!(c.add(7, 1, b"one"), Reply::Kept);
     db.exec_drop("INSERT INTO changes VALUES (?, 3, 'three')", (&tenant(7)[..],)).unwrap();
     assert_eq!(c.all(7), None);

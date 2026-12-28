@@ -292,7 +292,7 @@ fn a_thief_of_the_database() {
     l.remember(m);
     assert_eq!(l.apply(&good[0], &Site { origin: "https://hookprobe.example", rp_id_hash: &rp() }).err(), Some(Refused::Tenant));
     // a chain with a different end of the same length, signed by a real admin
-    let mut fork = World { log: load(&good[..5], Memory { head: Head { number: 5, digest: Sha256::digest(&good[4][2..2 + good[4][1] as usize + 256 * good[4][0] as usize]).into() }, next: None, lost: None }).unwrap(), now: T0, records: good[..5].to_vec() };
+    let mut fork = World { log: load(&good[..5], Memory { head: Head { number: 5, digest: Sha256::digest(&good[4][2..2 + good[4][1] as usize + 256 * good[4][0] as usize]).into() }, next: None }).unwrap(), now: T0, records: good[..5].to_vec() };
     fork.go(By::Key(1, &ana), Op::RemoveUser { user: 3 }).unwrap();
     assert_eq!(load(&fork.records, m).err(), Some(Refused::OtherChain));
     // one more change at the end that nobody announced, back-dated so that an old right still counts
@@ -315,7 +315,7 @@ fn power_cut_while_writing() {
     let after = [before.clone(), vec![rec]].concat();
     let l = load(&after, m).unwrap();
     assert!(l.is_current() && l.role(3, T0).is_none());
-    assert_eq!(l.memory(), Memory { head: l.head(), next: None, lost: None });
+    assert_eq!(l.memory(), Memory { head: l.head(), next: None });
     let other = sealed(&w.change(&by, Op::RemoveUser { user: 5 }), &by);
     assert_eq!(load(&[before, vec![other]].concat(), m).err(), Some(Refused::Unannounced));
 }
@@ -347,7 +347,7 @@ fn every_changed_bit() {
                 // as if the thief had also got the changed bytes announced: the proof alone must refuse them
                 if let Some(raw) = r.get(2..change) {
                     let start = l.head();
-                    l.remember(Memory { head: start, next: None, lost: None });
+                    l.remember(Memory { head: start, next: None });
                     l.announce(raw);
                 }
                 assert!(l.apply(&r, &site).is_err(), "record {i} byte {byte} bit {bit}");
@@ -609,47 +609,25 @@ fn a_second_person_who_was_not_confirmed() {
     w.go(By::Two(1, &ana, &dan), raise).unwrap();
 }
 
-/// The change was announced, and the power went before the store had it.
+/// The change was announced, and the power went before the store had it. The same record can be written again, and no other.
 #[test]
 fn a_change_that_was_never_written() {
     let (w, ana, ..) = office();
     let by = || By::Key(1, &ana);
-    let lost = sealed(&w.change(&by(), Op::RemoveUser { user: 3 }), &by());
-    let raw = &lost[2..2 + u16::from_be_bytes([lost[0], lost[1]]) as usize];
-    let memory = w.log.clone().announce(raw);
-    assert!(memory.next.is_some());
-    let mut l = Log::new(T, *owner().pk);
-    l.remember(memory);
+    let raw = |r: &[u8]| r[2..2 + u16::from_be_bytes([r[0], r[1]]) as usize].to_vec();
+    let record = sealed(&w.change(&by(), Op::RemoveUser { user: 3 }), &by());
+    let memory = w.log.clone().announce(&raw(&record));
     let s = rp();
     let site = Site { origin: "https://hookprobe.example", rp_id_hash: &s };
-    for (i, r) in w.records.iter().enumerate() {
-        // not before the end: a store that stopped early has not said that it lost it
-        assert_eq!((l.head().number, l.settled()), (i as u64, memory));
-        l.apply(r, &site).unwrap();
-    }
-    // it may still be there
-    let mut there = l.clone();
-    there.apply(&lost, &site).unwrap();
-    assert_eq!(there.settled(), Memory { head: there.head(), next: None, lost: None });
-    // or not: then another change is possible
-    let settled = Memory { head: w.log.head(), next: None, lost: memory.next };
-    assert_eq!((l.settled(), l.settled()), (settled, settled));
-    let mut on = World { log: l.clone(), now: T0, records: vec![] };
-    on.go(by(), Op::Review).unwrap();
-    assert_eq!(on.log.memory(), Memory { head: on.log.head(), next: None, lost: None });
-    // or the store was only slow, and it turns up in the place of the next one: the chain goes on with it
+    let mut l = load(&w.records, memory).unwrap();
+    assert_eq!(l.memory(), memory);
     let other = sealed(&w.change(&by(), Op::Review), &by());
-    let after = l.announce(&other[2..2 + u16::from_be_bytes([other[0], other[1]]) as usize]);
-    assert_eq!((after.next.is_some(), after.lost), (true, memory.next));
-    let third = sealed(&w.change(&by(), Op::RemoveUser { user: 5 }), &by());
-    let mut again = load(&w.records, after).unwrap();
-    assert_eq!(again.apply(&third, &site).map(|_| ()), Err(Refused::Unannounced));
-    let mut slow = again.clone();
-    slow.apply(&lost, &site).unwrap();
-    again.apply(&other, &site).unwrap();
-    for l in [&slow, &again] {
-        assert_eq!(l.memory(), Memory { head: l.head(), next: None, lost: None });
-    }
+    assert_eq!(l.apply(&other, &site).map(|_| ()), Err(Refused::Unannounced));
+    l.accept(&record, &site).unwrap();
+    // she signs in while the store is slow, and the record stays good
+    l.seen(&ana.id, 900);
+    l.apply(&record, &site).unwrap();
+    assert_eq!(l.memory(), Memory { head: l.head(), next: None });
 }
 
 /// A touch that was accepted stays good for its change while the same passkey goes on counting, and for nothing else.

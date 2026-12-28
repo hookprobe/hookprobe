@@ -303,6 +303,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "heqk-idhost"
+version = "0.0.26"
+dependencies = [
+ "heqk-iam",
+ "heqk-idlog",
+ "heqk-idstore",
+ "sha2",
+]
+
+[[package]]
 name = "heqk-idlog"
 version = "0.0.26"
 dependencies = [
@@ -368,6 +378,7 @@ version = "0.0.26"
 dependencies = [
  "getrandom",
  "heqk-iam",
+ "heqk-idhost",
  "heqk-idlog",
  "heqk-idstore",
  "htp-noise",

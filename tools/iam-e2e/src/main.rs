@@ -3,13 +3,14 @@
 //! every part of ADR 0092 together: passkey, signed changes, sign-in, connector, MySQL.
 //!
 //! iam-e2e public                 (its key for the connector)
-//! iam-e2e PORT ORIGIN CONNECTOR CONNECTOR_PUBLIC_HEX OWNER_PUBLIC_HEX MEMORY_FILE
+//! iam-e2e PORT ORIGIN CONNECTOR CONNECTOR_PUBLIC_HEX OWNER_PUBLIC_HEX NOTE_FILE
 //!
-//! It follows the duties that the crates give their caller, in the order they give them. Requests are handled one after
-//! another: one writer per customer. Fields are `name=hex` lines, so no JSON parser is needed.
-use heqk_iam::{Author, Desk, Refusal, Session, Step, Time, Visitor, Waiting};
-use heqk_idlog::{Head, Log, Memory, Op, Proof, Role, Site, Touch, MAX_RECORD};
-use heqk_idstore::{CustomerKey, Kind, Link, Reply, Request, HELLO, MAX_REPLY, MAX_REQUEST, SEAL, TAG};
+//! The rules are in `heqk_idhost`; this program brings what that crate does not have: network, disk, clock, randomness and
+//! HTTP. Fields are `name=hex` lines, so no JSON parser is needed.
+use heqk_iam::{Time, Visitor};
+use heqk_idhost::{Accepted, Event, Health, Host, Need, No, Start, Written, MAX_NOTE};
+use heqk_idlog::{Op, Proof, Role, Site, Touch};
+use heqk_idstore::{CustomerKey, Link, Reply, Request, HELLO, MAX_NAME, MAX_REPLY, MAX_REQUEST, TAG};
 use htp_noise::entropy::{EntropyError, EntropySource};
 use htp_noise::{initiator_read_msg2, initiator_write_msg1, InitiatorRandomness, KeyPair, ResponderPub};
 use sha2::{Digest, Sha256};
@@ -22,8 +23,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const RP: &[u8] = b"signin.example";
 const TENANT: [u8; 16] = *b"e2e-customer-001";
 type Res<T> = Result<T, String>;
-// Every record heqk can make has to fit into the store.
-const _: () = assert!(MAX_RECORD + SEAL <= heqk_idstore::MAX_RECORD);
 
 struct Os;
 impl EntropySource for Os {
@@ -54,8 +53,6 @@ struct Store {
     at: String,
     to: ResponderPub,
     line: Option<(TcpStream, Link)>,
-    /// This customer's. A test key: where the real one comes from is open (ADR 0092 D9).
-    key: CustomerKey,
 }
 impl Store {
     fn dial(&self) -> Res<(TcpStream, Link)> {
@@ -69,14 +66,13 @@ impl Store {
         let (session, _) = initiator_read_msg2(pending, &receive(&mut s)?).map_err(|_| "msg2")?;
         Ok((s, Link::new(session)))
     }
-    fn ask(&mut self, q: &Request) -> Res<Vec<u8>> {
+    fn ask(&mut self, q: &[u8]) -> Res<Vec<u8>> {
         let (mut s, mut link) = match self.line.take() {
             Some(l) => l,
             None => self.dial()?,
         };
-        let (mut plain, mut sealed) = (vec![0; MAX_REQUEST], vec![0; MAX_REQUEST + TAG]);
-        let n = q.encode(&mut plain).ok_or("request")?;
-        let n = link.seal(&plain[..n], &mut sealed).ok_or("seal")?;
+        let mut sealed = vec![0; MAX_REQUEST + TAG];
+        let n = link.seal(q, &mut sealed).ok_or("seal")?;
         send(&mut s, &sealed[..n])?;
         let b = receive(&mut s)?;
         let mut out = vec![0; MAX_REPLY];
@@ -85,11 +81,17 @@ impl Store {
         self.line = Some((s, link));
         Ok(out)
     }
-    fn kept(&mut self, q: &Request) -> Res<()> {
+    fn kept(&mut self, q: &[u8]) -> Res<()> {
         match Reply::decode(&self.ask(q)?) {
             Some(Reply::Kept) => Ok(()),
             other => Err(format!("the store says {other:?}")),
         }
+    }
+    /// What the database holds, for the test to look at.
+    fn raw(&mut self, q: &Request) -> Res<String> {
+        let mut b = vec![0; MAX_REQUEST];
+        let n = q.encode(&mut b).ok_or("request")?;
+        Ok(format!("bytes={}", hex(&self.ask(&b[..n])?)))
     }
 }
 fn send(s: &mut TcpStream, b: &[u8]) -> Res<()> {
@@ -103,37 +105,27 @@ fn receive(s: &mut TcpStream) -> Res<Vec<u8>> {
     Ok(b)
 }
 
-/// What a device keeps in its sealed store: the last change and the one being written.
-struct Remembered(String);
-impl Remembered {
-    fn keep(&self, m: Memory) -> Res<()> {
-        let [next, lost] = [m.next, m.lost].map(|d| d.map_or(String::new(), |d| hex(&d)));
-        let new = format!("{}.new", self.0);
-        std::fs::write(&new, format!("{}\n{}\n{next}\n{lost}\n", m.head.number, hex(&m.head.digest))).and_then(|()| std::fs::rename(&new, &self.0)).map_err(|e| e.to_string())
-    }
-    fn load(&self) -> Option<Memory> {
-        let t = std::fs::read_to_string(&self.0).ok()?;
-        let mut l = t.lines();
-        let head = Head { number: l.next()?.parse().ok()?, digest: unhex(l.next()?)?.try_into().ok()? };
-        let mut digest = || l.next().and_then(unhex).and_then(|v| v.try_into().ok());
-        Some(Memory { head, next: digest(), lost: digest() })
-    }
+/// Whole or not at all, and on the disk before it counts.
+fn keep(file: &str, note: &[u8]) -> std::io::Result<()> {
+    let new = format!("{file}.new");
+    let mut f = std::fs::File::create(&new)?;
+    f.write_all(note)?;
+    f.sync_all()?;
+    std::fs::rename(&new, file)?;
+    let folder = std::path::Path::new(file).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(".".as_ref());
+    std::fs::File::open(folder)?.sync_all()
 }
 
 struct Server {
-    origin: String,
-    rp: [u8; 32],
+    origin: &'static str,
     start: Instant,
-    owner: [u8; 32],
-    desk: Desk<16>,
-    log: Log<16, 32>,
-    /// A record the store has not answered for yet: written again before anything else.
-    waiting: Option<Vec<u8>>,
-    /// A change that waits for the second admin.
-    second: Option<Waiting>,
-    sessions: HashMap<[u8; 32], Session>,
+    /// Seconds that the test has skipped.
+    skipped: u64,
+    host: Host<'static, 16, 32, 16, 64>,
     store: Store,
-    memory: Remembered,
+    /// Stands for the device's sealed store.
+    note: String,
+    events: Vec<Event>,
 }
 
 struct Asked<'a> {
@@ -166,122 +158,77 @@ impl Asked<'_> {
     }
 }
 
-fn no(r: Refusal) -> String {
-    format!("{:?} user={:?}", r.why, r.user)
+/// A product says only "refused". A test must see why.
+fn no(n: No) -> String {
+    match n {
+        No::NotSignedIn => "not signed in".into(),
+        No::Ended(e) => format!("session over: {e:?}"),
+        No::Refused(r) => format!("{:?} user={:?}", r.why, r.user),
+        other => format!("{other:?}"),
+    }
 }
 
 impl Server {
     fn time(&self) -> Time {
-        Time { up: self.start.elapsed().as_secs(), clock: SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs()) }
+        Time { up: self.start.elapsed().as_secs() + self.skipped, clock: SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs() + self.skipped) }
     }
 
-    /// Read the customer's whole chain.
-    fn load(&mut self) -> Res<()> {
-        self.log = Log::new(TENANT, self.owner);
-        self.sessions.clear();
-        if let Some(m) = self.memory.load() {
-            self.log.remember(m);
-        }
-        let (origin, rp) = (self.origin.clone(), self.rp);
+    /// Do what the host needs, as far as the store answers.
+    fn work(&mut self) -> Res<()> {
+        let mut out = Box::new([0; MAX_NOTE]);
         loop {
-            let from = self.log.head().number + 1;
-            let r = self.store.ask(&Request::Read { tenant: TENANT, from })?;
-            let Some(Reply::Page(page)) = Reply::decode(&r) else { return Err("the store has no answer".into()) };
-            let before = self.log.head();
-            for sealed in page {
-                let (mut record, number) = ([0; MAX_RECORD], self.log.head().number + 1);
-                let n = self.store.key.open(Kind::Change, &TENANT, number, sealed, &mut record).ok_or(format!("change {number} does not open"))?;
-                self.log.apply(&record[..n], &Site { origin: &origin, rp_id_hash: &rp }).map_err(|e| format!("change {}: {e:?}", self.log.head().number + 1))?;
+            match self.host.need(self.time(), &mut out) {
+                Need::Nothing => return Ok(()),
+                Need::Tell => while let Some(e) = self.host.event() {
+                    self.events.push(e);
+                },
+                Need::Keep(job, n) => {
+                    keep(&self.note, &out[..n]).map_err(|e| e.to_string())?;
+                    self.host.kept(job);
+                }
+                Need::Send(job, n) => {
+                    let r = self.store.ask(&out[..n]);
+                    self.host.replied(job, r.as_deref().ok(), self.time());
+                }
             }
-            if self.log.head() == before {
-                break;
-            }
         }
-        // The store has nothing more. A change that was announced and never written must not stand in the way.
-        self.memory.keep(self.log.settled())?;
-        if self.log.is_current() { Ok(()) } else { Err("the chain is older than what is remembered".into()) }
     }
 
-    /// Write the waiting record, and take it over once it is kept.
-    fn write(&mut self) -> Res<()> {
-        let Some(record) = self.waiting.clone() else { return Ok(()) };
-        let number = self.log.head().number + 1;
-        let mut sealed = [0; heqk_idstore::MAX_RECORD];
-        let n = self.store.key.seal(Kind::Change, &TENANT, number, &record, &mut sealed).ok_or("seal")?;
-        let r = self.store.ask(&Request::Add { tenant: TENANT, number, record: &sealed[..n] })?;
-        match Reply::decode(&r) {
-            Some(Reply::Kept) => {}
-            other => return Err(format!("the store says {other:?}")),
+    fn done(&mut self, a: Accepted) -> Res<String> {
+        let Accepted::Writing(change) = a else { return Ok("waits=second".into()) };
+        self.work()?;
+        match self.host.written(&change) {
+            Written::Yes => Ok(format!("number={}", hex(&self.host.changes().to_be_bytes()))),
+            Written::WillBe => Err("not written yet; it will be when the store answers".into()),
+            _ => Err("not written".into()),
         }
-        self.log.apply(&record, &Site { origin: &self.origin, rp_id_hash: &self.rp }).map_err(|e| format!("{e:?}"))?;
-        self.waiting = None;
-        self.memory.keep(self.log.memory())
-    }
-
-    fn approve(&mut self, v: Visitor, proof: &Proof) -> Res<String> {
-        let (time, mut out) = (self.time(), [0; MAX_RECORD]);
-        let site = Site { origin: &self.origin, rp_id_hash: &self.rp };
-        let step = self.desk.approve(&mut self.log, v, proof, self.second.as_ref(), time, &site, &mut out).map_err(no)?;
-        if let Step::Second(len) = step {
-            self.second = Waiting::new(&self.log, &out[..len], time, &site);
-        }
-        self.finish(step, &out)
-    }
-
-    fn finish(&mut self, step: Step, out: &[u8]) -> Res<String> {
-        let Step::Write(a) = step else { return Ok("waits=second".into()) };
-        self.second = None;
-        self.memory.keep(a.memory)?;
-        self.waiting = Some(out[..a.len].to_vec());
-        self.write()?;
-        Ok(format!("number={}", hex(&a.number.to_be_bytes())))
     }
 
     /// (text, a new session)
     fn answer(&mut self, q: &Asked) -> Res<(String, Option<[u8; 32]>)> {
-        self.write()?;
+        self.work()?;
         let (time, v) = (self.time(), q.visitor);
-        let origin = self.origin.clone();
-        let rp = self.rp;
-        let site = Site { origin: &origin, rp_id_hash: &rp };
-        // the state now, at every request
-        let mut me = None;
-        if let Some(s) = q.session.and_then(|t| self.sessions.get_mut(&<[u8; 32]>::from(Sha256::digest(t)))) {
-            match s.check(&self.log, time) {
-                Ok(role) => me = Some((*s, role)),
-                Err(e) => {
-                    let gone = *s;
-                    self.sessions.retain(|_, s| *s != gone);
-                    return Err(format!("session over: {e:?}"));
-                }
-            }
-        }
-        let inside = me.map(|m| m.0).ok_or("not signed in".to_string());
+        let me = || q.session.ok_or("not signed in".to_string());
         let said = |c: [u8; 32]| (format!("challenge={}", hex(&c)), None);
+        let mut out = vec![0; MAX_REQUEST];
+        let h = &mut self.host;
         Ok(match q.path {
-            "/me" => me.map(|(s, r)| (format!("user={} role={r:?}", s.user), None)).ok_or("not signed in")?,
-            "/ask-sign-in" => said(self.desk.ask_sign_in(v, TENANT, time, random()).map_err(no)?),
+            "/me" => h.who(&me()?, v, time).map(|(user, role)| (format!("user={user} role={role:?}"), None)).map_err(no)?,
+            "/ask-sign-in" => said(h.ask_sign_in(v, time, random()).map_err(no)?),
             "/sign-in" => {
-                let (s, role) = self.desk.sign_in(&mut self.log, v, &q.touch()?, time, &site).map_err(no)?;
                 let token = random();
-                self.sessions.insert(Sha256::digest(token).into(), s);
-                (format!("user={} role={role:?}", s.user), Some(token))
+                let (user, role) = h.sign_in(v, &q.touch()?, time, &token).map_err(no)?;
+                (format!("user={user} role={role:?}"), Some(token))
             }
-            "/ask-confirm" => said(self.desk.ask_confirm(v, &inside?, q.array("action")?, time, random()).map_err(no)?),
-            "/confirm" => (format!("action={}", hex(&self.desk.confirm(&mut self.log, v, &q.touch()?, time, &site).map_err(no)?)), None),
-            "/ask-new-key" => {
-                let s = inside.clone();
-                let author = match q.number("user") {
-                    Ok(user) => Author::Invited(user),
-                    Err(_) => Author::Person(s.as_ref().map_err(Clone::clone)?),
-                };
-                said(self.desk.ask_new_key(&self.log, v, author, time, random()).map_err(no)?)
-            }
+            "/ask-new-key" => said(match q.number("user") {
+                Ok(invited) => h.ask_enrol(v, invited, time, random()),
+                Err(_) => h.ask_new_key(&me()?, v, time, random()),
+            }.map_err(no)?),
             "/new-key" => {
-                let c = self.desk.new_key(&self.log, v, q.get("client")?, q.get("attestation")?, time, &site).map_err(no)?;
-                let raw = self.desk.asked(v).ok_or("asked")?.0;
-                (format!("challenge={}\nraw={}", hex(&c), hex(raw)), None)
+                let c = h.new_key(v, q.get("client")?, q.get("attestation")?, time).map_err(no)?;
+                (format!("challenge={}\nraw={}", hex(&c), hex(h.asked(v).ok_or("asked")?.0)), None)
             }
+            // A product must know that whoever asks this is at the device or has the owner key.
             "/ask-change" | "/ask-owner" => {
                 let user = || q.number("user");
                 let until = || Ok::<_, String>(time.clock.ok_or("clock")? + q.number("seconds")?);
@@ -296,69 +243,72 @@ impl Server {
                     b"remove-key" => Op::RemoveKey { user: user()?, id: q.get("key")? },
                     _ => return Err("op".into()),
                 };
-                let c = if q.path == "/ask-owner" { self.desk.ask_change(&self.log, Author::Owner, v, op, time) } else { self.desk.ask_change(&self.log, Author::Person(&inside?), v, op, time) }.map_err(no)?;
-                let raw = self.desk.asked(v).ok_or("asked")?.0;
-                (format!("challenge={}\nraw={}", hex(&c), hex(raw)), None)
+                let c = if q.path == "/ask-owner" { h.owner_change(v, op, time) } else { h.ask_change(&me()?, v, op, time) }.map_err(no)?;
+                (format!("challenge={}\nraw={}", hex(&c), hex(h.asked(v).ok_or("asked")?.0)), None)
+            }
+            "/the-end" => (format!("raw={}", hex(&h.the_end().ok_or("there is a note")?)), None),
+            "/resume" => {
+                if !h.resume(&q.array("owner")?) {
+                    return Err("not signed by the owner".into());
+                }
+                self.work()?;
+                (String::new(), None)
             }
             "/withdraw" => {
-                self.desk.withdraw(v);
+                h.withdraw(v);
                 (String::new(), None)
             }
             "/approve" => {
-                let said = match (q.array::<64>("owner"), q.array::<64>("invitation")) {
-                    (Ok(sig), _) => self.approve(v, &Proof::Owner(sig)),
-                    (_, Ok(sig)) => self.approve(v, &Proof::Enrol(sig, q.touch()?)),
-                    _ => self.approve(v, &Proof::Touch(q.touch()?)),
-                };
-                (said?, None)
+                let a = match (q.array::<64>("owner"), q.array::<64>("invitation")) {
+                    (Ok(sig), _) => h.approve(v, &Proof::Owner(sig), time),
+                    (_, Ok(sig)) => h.approve(v, &Proof::Enrol(sig, q.touch()?), time),
+                    _ => h.approve(v, &Proof::Touch(q.touch()?), time),
+                }.map_err(no)?;
+                (self.done(a)?, None)
             }
-            "/ask-second" => {
-                let w = self.second.as_ref().ok_or("nothing waits")?;
-                let c = self.desk.ask_second(&self.log, v, &inside?, w, time).map_err(no)?;
-                let op = w.change().ok_or("change")?.op;
-                // who may hold the account of the person who becomes admin
-                let opened = match op {
-                    Op::SetRole { user, .. } | Op::Lend { user, .. } => self.log.opened(user),
-                    _ => None,
-                };
-                (format!("challenge={}\nchange={}\nopened={}", hex(&c), hex(format!("{op:?}").as_bytes()), opened.map_or(String::new(), |(by, _)| by.to_string())), None)
+            "/waits" => {
+                let p = h.waits(&me()?, v, time).map_err(no)?;
+                (format!("digest={}\nchange={}\nopened={}", hex(&p.digest), hex(format!("{:?}", p.change.op).as_bytes()), p.opened.map_or(String::new(), |(by, _)| by.to_string())), None)
             }
+            "/ask-second" => said(h.ask_second(&me()?, v, &q.array("digest")?, time).map_err(no)?),
             "/approve-second" => {
-                let (w, mut out) = (self.second.as_ref().ok_or("nothing waits")?, [0; MAX_RECORD]);
-                let step = self.desk.approve_second(&mut self.log, v, w, &q.touch()?, time, &site, &mut out).map_err(no)?;
-                (self.finish(step, &out)?, None)
+                let a = h.approve_second(v, &q.touch()?, time).map_err(no)?;
+                (self.done(a)?, None)
             }
             "/set-name" => {
-                let (s, mut sealed) = (inside?, [0; heqk_idstore::MAX_NAME]);
-                let n = self.store.key.seal(Kind::Name, &TENANT, s.user, q.get("name")?, &mut sealed).ok_or("too long")?;
-                self.store.kept(&Request::SetName { tenant: TENANT, person: s.user, name: &sealed[..n] })?;
+                let n = h.set_name(&me()?, v, q.get("name")?, time, &mut out).map_err(no)?;
+                self.store.kept(&out[..n])?;
                 (String::new(), None)
             }
-            "/names" | "/drop-name" | "/stored-names" => {
-                if me.is_none_or(|m| m.1 != Role::Admin) {
-                    return Err("not an admin".into());
-                }
-                if q.path == "/drop-name" {
-                    self.store.kept(&Request::DropName { tenant: TENANT, person: q.number("user")? })?;
-                    return Ok((String::new(), None));
-                }
-                let bytes = self.store.ask(&Request::Names { tenant: TENANT, from: 0 })?;
-                if q.path == "/stored-names" {
-                    return Ok((format!("bytes={}", hex(&bytes)), None));
-                }
+            "/drop-name" => {
+                let n = h.drop_name(&me()?, v, q.number("user")?, time, &mut out).map_err(no)?;
+                self.store.kept(&out[..n])?;
+                (String::new(), None)
+            }
+            "/names" => {
+                let n = h.ask_names(&me()?, v, 0, time, &mut out).map_err(no)?;
+                let bytes = self.store.ask(&out[..n])?;
                 let Some(Reply::Page(page)) = Reply::decode(&bytes) else { return Err("the store has no answer".into()) };
-                let mut text = String::new();
+                let (mut text, mut name) = (String::new(), [0; MAX_NAME]);
                 for entry in page {
-                    let ((person, sealed), mut name) = (heqk_idstore::named(entry).ok_or("not a name")?, [0; heqk_idstore::MAX_NAME]);
-                    let n = self.store.key.open(Kind::Name, &TENANT, person, sealed, &mut name).ok_or(format!("the name of {person} does not open"))?;
+                    let (person, n) = h.name(entry, &mut name).ok_or("not a name of this customer")?;
                     text += &format!("person{person}={}\n", hex(&name[..n]));
                 }
                 (text, None)
             }
-            "/stored" => (format!("bytes={}", hex(&self.store.ask(&Request::Read { tenant: TENANT, from: 1 })?)), None),
-            "/load" => {
-                self.load()?;
-                (format!("changes={}", self.log.head().number), None)
+            // For the test alone: what the database holds, what was noticed, and time that passes.
+            "/stored" => (self.store.raw(&Request::Read { tenant: TENANT, from: 1 })?, None),
+            "/stored-names" => (self.store.raw(&Request::Names { tenant: TENANT, from: 0 })?, None),
+            "/events" => {
+                while let Some(e) = self.host.event() {
+                    self.events.push(e);
+                }
+                (format!("events={}", hex(format!("{:?}", self.events).as_bytes())), None)
+            }
+            "/later" => {
+                self.skipped += q.number("seconds")?;
+                self.work()?;
+                (String::new(), None)
             }
             _ => return Err("no such page".into()),
         })
@@ -400,7 +350,6 @@ impl Server {
         let r = if own { self.answer(&q) } else { Err("another site".into()) };
         let (code, text, token) = match r {
             Ok((t, k)) => ("200 OK", t, k),
-            // A product says only "refused". A test must see why.
             Err(e) => ("403 Forbidden", e, None),
         };
         let mut set = String::new();
@@ -419,29 +368,39 @@ fn main() {
     if a.first().is_some_and(|a| a == "public") {
         return println!("{}", hex(&KeyPair::from_seed([5; 32].into()).pk[..]));
     }
-    let [port, origin, at, public, owner, memory] = &a[..] else { panic!("iam-e2e PORT ORIGIN CONNECTOR CONNECTOR_PUBLIC_HEX OWNER_PUBLIC_HEX MEMORY_FILE") };
+    let [port, origin, at, public, owner, note] = &a[..] else { panic!("iam-e2e PORT ORIGIN CONNECTOR CONNECTOR_PUBLIC_HEX OWNER_PUBLIC_HEX NOTE_FILE") };
     let public = unhex(public).expect("hex");
     let to = ResponderPub::from_provisioned(public[..32].try_into().expect("32 bytes"), &public[32..]).expect("the connector's key");
     let owner: [u8; 32] = unhex(owner).and_then(|v| v.try_into().ok()).expect("the owner's key");
+    // They live as long as the program.
+    let (origin, rp): (&'static str, &'static [u8; 32]) = (origin.clone().leak(), Box::leak(Box::new(Sha256::digest(RP).into())));
+    // A product knows from elsewhere whether a customer is new. Here the test decides, by whether the file is there.
+    let kept = std::fs::read(note);
+    let start = match &kept {
+        Err(_) => Start::First,
+        Ok(n) if n == b"gone" => Start::NoNote(random()),
+        Ok(n) => Start::Kept(n),
+    };
+    // The key is a test key: where the real one comes from is open (ADR 0092 D9).
+    let host = Host::new(TENANT, owner, Site { origin, rp_id_hash: rp }, CustomerKey::new(&[6; 32]), start).expect("the note is damaged");
     let mut s = Server {
-        origin: origin.clone(),
-        rp: Sha256::digest(RP).into(),
+        origin,
         start: Instant::now(),
-        owner,
-        desk: Desk::new(),
-        log: Log::new(TENANT, owner),
-        waiting: None,
-        second: None,
-        sessions: HashMap::new(),
-        store: Store { at: at.clone(), to, line: None, key: CustomerKey::new(&[6; 32]) },
-        memory: Remembered(memory.clone()),
+        skipped: 0,
+        host,
+        store: Store { at: at.clone(), to, line: None },
+        note: note.clone(),
+        events: vec![],
     };
     // Without the customer's chain the server runs and refuses: only then can a test see that it refuses.
-    if let Err(e) = s.load() {
-        println!("not loaded: {e}");
+    if let Err(e) = s.work() {
+        println!("not kept: {e}");
+    }
+    if let Health::Loading | Health::Stopped(_) = s.host.health() {
+        println!("not loaded: {:?}", s.host.health());
     }
     let l = TcpListener::bind(format!("127.0.0.1:{port}")).expect("port");
-    println!("ready, {} changes", s.log.head().number);
+    println!("ready, {} changes", s.host.changes());
     for c in l.incoming().flatten() {
         if let Err(e) = s.serve(c) {
             println!("connection: {e}");

@@ -20,13 +20,13 @@
 //! * draw every challenge from a source that is known to be random, and refuse to go on without one;
 //! * call [`Session::check`] with the present state at every request, and never keep its answer;
 //! * after [`Desk::approve`]: keep the memory it returns, write the record, and only when the store says that it is kept
-//!   call `Log::apply` and keep the memory again. When the store does not answer, write the same record again;
+//!   call `Log::apply` and keep the memory again. When the store does not answer, write the same record again, also after
+//!   a restart (keep the record with the memory);
 //! * on [`Step::Second`]: the first admin has proven the change. Keep what [`Waiting::new`] makes of the record, one per
 //!   customer, and show it to the other admins, with who last opened the account of the person who becomes admin and when
 //!   (`Log::opened`). Any other change of the customer makes it void, so give it to [`Desk::approve`] while it waits;
 //! * ask on behalf of the owner key ([`Author::Owner`]) only for somebody who is at the device or has proven that key. The
 //!   word of an admin is not enough: while such a question is open, nobody else changes anything for this customer;
-//! * after loading: `Log::settled` when the store has given everything, and keep the memory;
 //! * have one writer per customer. If the store says that the number is taken, stop, raise an alert and load again;
 //! * tell the visitor only "refused", and write [`Refusal`] to the log. `CopiedKey` is an event of its own.
 //!
@@ -268,6 +268,22 @@ impl Waiting {
         (log.check(record, site) == Err(heqk_idlog::Refused::SecondPerson)).then_some(w)
     }
 
+    /// The change, if it can still be approved.
+    pub fn open<const U: usize, const K: usize>(&self, log: &Log<U, K>, time: Time) -> Option<Change<'_>> {
+        self.change().filter(|c| time.up < self.until && log.may(c).is_ok())
+    }
+
+    /// In place of an earlier one of the same author, and not for longer than that one: a place that others wait for.
+    pub fn replaces(mut self, earlier: &Waiting) -> Self {
+        self.until = self.until.min(earlier.until);
+        self
+    }
+
+    /// Which change it is. The second admin's page gives it back, so that they approve what they were shown.
+    pub fn digest(&self) -> Option<[u8; 32]> {
+        Some(hash(self.parts()?.0))
+    }
+
     /// What the second admin is asked to approve. Show it.
     pub fn change(&self) -> Option<Change<'_>> {
         decode(self.parts()?.0)
@@ -315,12 +331,13 @@ impl<const N: usize> Desk<N> {
         self.ask(visitor, session.tenant, time, random, Goal::Confirm { user: session.user, action })
     }
 
-    /// The action that was confirmed. The caller does it only if it is the one it is about to do.
-    pub fn confirm<const U: usize, const K: usize>(&mut self, log: &mut Log<U, K>, visitor: Visitor, touch: &Touch, time: Time, site: &Site) -> Result<[u8; 32], Refusal> {
+    /// The action that was confirmed by the person of this session. The caller does it only if it is the one it is about to
+    /// do, and with this session's role: two people at one browser must not lend each other theirs.
+    pub fn confirm<const U: usize, const K: usize>(&mut self, log: &mut Log<U, K>, visitor: Visitor, session: &Session, touch: &Touch, time: Time, site: &Site) -> Result<[u8; 32], Refusal> {
         let q = self.answered(visitor, log.tenant(), time)?;
         let Goal::Confirm { user, action } = q.goal else { return Err(Why::NotAsked.into()) };
         let who = touched(log, &q.challenge, touch, site)?;
-        if who != user {
+        if who != user || who != session.user || q.tenant != session.tenant {
             return Err(Refusal { why: Why::Unknown, user: Some(who) });
         }
         Ok(action)
@@ -410,7 +427,7 @@ impl<const N: usize> Desk<N> {
     /// The same for an admin's change and somebody who is not one.
     fn goes_first<const U: usize, const K: usize>(&self, log: &Log<U, K>, author: u64, waits: Option<&Waiting>, time: Time) -> bool {
         let admin = |user: u64| time.clock.is_some_and(|now| log.role(user, now) == Some(Role::Admin));
-        let waits = waits.is_some_and(|w| time.up < w.until && w.change().is_some_and(|c| log.may(&c).is_ok()));
+        let waits = waits.is_some_and(|w| w.open(log, time).is_some());
         !admin(author)
             && (waits
                 || self.open(log, time).any(|g| match g {

@@ -45,7 +45,7 @@ GATES = ALL - {"qemu", "fuzz"}
 # The identity crates are linked by no image yet: the day the kernel depends on one, the graph adds its areas.
 IDENTITY = {"kernel", "identity"}
 CRATE_AREAS = (("os/kernel/passkey/", IDENTITY), ("os/kernel/idlog/", IDENTITY), ("os/kernel/iam/", IDENTITY),
-               ("os/kernel/idstore/", IDENTITY), ("onboarding/identity-store/", IDENTITY), ("tools/iam-e2e/", {"identity"}),
+               ("os/kernel/idhost/", IDENTITY), ("os/kernel/idstore/", IDENTITY), ("onboarding/identity-store/", IDENTITY), ("tools/iam-e2e/", {"identity"}),
                ("os/conductor/", {"conductor"}), ("os/rf/", {"rf"}), ("os/kernel/", HEQK),
                ("os/build/", {"kernel", "factory", "qemu"}), ("onboarding/", {"kernel"}),
                # of the host tools, build.rs runs one, g1 runs one, and no check builds the third

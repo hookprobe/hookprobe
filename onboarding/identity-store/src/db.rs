@@ -9,6 +9,9 @@ use std::time::Duration;
 
 /// Shorter than heqk waits for an answer.
 const WAIT: Duration = Duration::from_secs(5);
+/// The database gives up before the connector does. It would otherwise go on waiting for a lock after the connector has gone,
+/// and write minutes or hours later: a name, for example, that was deleted in the meantime.
+const GIVE_UP: &str = "SET SESSION innodb_lock_wait_timeout = 3, SESSION lock_wait_timeout = 3";
 /// More than a page can hold is not asked for.
 const ROWS: u32 = 64;
 const DUPLICATE: u16 = 1062;
@@ -42,6 +45,7 @@ impl Config {
             .tcp_connect_timeout(Some(WAIT))
             .read_timeout(Some(WAIT))
             .write_timeout(Some(WAIT))
+            .init(vec![GIVE_UP])
             .into()
     }
 }
