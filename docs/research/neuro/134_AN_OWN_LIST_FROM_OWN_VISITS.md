@@ -195,3 +195,38 @@ The ten bring what they brought on the second half (2.7 there). The eleven bring
 **3. New candidates.** Over all three sets the rule with K = 2 proposes 120 names; 23 of them were not proposed before. They are not judged or tested yet. At first sight about twelve are measurement and advertising names, one of them on 11 websites (`rm-script.dotmetrics.net`). Others are names people need, again: `play.google.com`, `t.co`, `raw.githubusercontent.com` and two Firebase names that apps depend on. The rule alone would have blocked them.
 
 **What follows.** The method keeps finding a handful of safe names per 150 websites, each worth a fraction of a point. The larger gap is elsewhere: about a quarter of the requests to known ad and tracker names still pass the free list with our names, and most of those names are called by one website only, where no rule of this kind can find them.
+
+## 14. The 23 new candidates, judged (2026-12-28)
+
+Each of the 23 names of section 13 was judged by what it answered in the visits and by what is publicly known about it. The judgement is mine; nobody else has checked it.
+
+**Twelve look safe to block.** All answer with a beacon, an empty answer or a one-pixel image, except one that serves a tracker's own script.
+
+| name | what it is | websites |
+|---|---|---|
+| `rm-script.dotmetrics.net`, `script.dotmetrics.net` | Dotmetrics audience measurement: pixel, and its script | 11 and 2 |
+| `hit-pool.upscore.com` | Upscore reading statistics | 3 |
+| `back.k-words.io` | keywords for advertising | 3 |
+| `analytics-ipv6.tiktokw.us` | TikTok's pixel | 2 |
+| `end.nmo-ep.nl` | Dutch audience measurement | 2 |
+| `idx.liadm.com` | LiveIntent visitor matching | 2 |
+| `pl.connatix.com`, `placement-prd.jwpltx.com` | reports of two video players; the videos come from other names | 2 each |
+| `powa-ingest-prod-us-east-1.video-player.arcpublishing.com` | reports of a third video player | 2 |
+| `widget-pixels.outbrainimg.com` | Outbrain's counting pixel | 2 |
+| `uct.eu.usercentrics.eu` | Usercentrics counting pixel, sister of a name already taken | 2 |
+
+Nine are in the reference; the last three are not.
+
+**Eleven stay open.** People need them: `play.google.com`, `t.co`, `raw.githubusercontent.com`, `syndication.x.com` (embedded posts), the two Firebase names, a Disney streaming service. They can change what a page shows: `pat.webtrends-optimize.com`, `unleash-edge.schibsted.tech`. Many programs outside the browser use it: `browser.events.data.microsoft.com`. Who runs it I could not find out: `edge.cdn-vitals.com`.
+
+**Website test.** The 31 websites that call one of the twelve, each twice with the list of 21 and twice with the twelve added; the rule of section 9, written down before the visits. A first try opened nothing, because the tool was given names instead of addresses. In the first real round four browsers ran at once and 16 websites could not be judged; those 16 were opened again with two at once and judged on the new visits alone, as written down before that round.
+
+| | websites |
+|---|---|
+| not harmed | 27 |
+| harmed | 0 |
+| could not be judged (a visit without the twelve came back empty) | 4 |
+
+In the visits with the twelve added the gate refused them 36 and 38 times, so the test did block what it was meant to.
+
+**Where this stands.** The twelve are a proposal and in no list. They have no fair measured gain: all three sets of websites helped to find them.
