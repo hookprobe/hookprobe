@@ -40,4 +40,8 @@ db_password_file = FILE
 db_ca = FILE
 ```
 
+Some hosted databases have a certificate with an authority of their own and a name that is not in the DNS. Then `db_ca` is
+that authority, `db_host` is exactly the name in the certificate, and `/etc/hosts` gives it the database's address. The
+check stays as strict as with any other name. There is no setting that turns it off.
+
 Tests: `tests/with-mysql.sh cargo test` starts a MySQL in a container and throws it away afterwards.
