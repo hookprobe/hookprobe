@@ -97,6 +97,10 @@ fn a_deleted_object_listed_again_does_not_take_the_place_of_the_newer_file_of_it
     assert_eq!(node.run(|s| read(s, &cfg(&new.0), "will.txt", 0, 99)).unwrap().bytes, b"the last will, which counts");
     node.run(|s| pull(s, &cfg(&new.0), &there.0)).unwrap();
     assert_eq!(there.read("will.txt"), b"the last will, which counts");
+    // The other is there too, under a name that says what it is, and it stays that way.
+    assert_eq!(there.read("will (object 1).txt"), b"the first will");
+    let got = node.run(|s| pull(s, &cfg(&new.0), &there.0)).unwrap();
+    assert!(got.files.is_empty() && got.refused.is_empty() && there.read("will.txt").len() == 27, "{got:?}");
 }
 
 /// The same request as another kind with no fields.

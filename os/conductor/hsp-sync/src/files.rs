@@ -215,6 +215,32 @@ pub(crate) fn remove(path: &Path) -> bool {
     std::fs::remove_file(path).is_ok()
 }
 
+/// Remove a file for good, and the folders under `top` that are empty without it.
+pub(crate) fn remove_from(top: &Path, path: &Path) {
+    if remove(path) {
+        let mut at = path.parent();
+        while let Some(folder) = at {
+            let _ = sync_folder(folder);
+            if folder == top || !folder.starts_with(top) || std::fs::remove_dir(folder).is_err() {
+                break;
+            }
+            at = folder.parent();
+        }
+    }
+}
+
+/// Whether two paths are one file: a disk may take two names that differ in capitals or in how an accent is
+/// written for the same.
+pub(crate) fn one_file(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        matches!((std::fs::symlink_metadata(a), std::fs::symlink_metadata(b)), (Ok(a), Ok(b)) if (a.dev(), a.ino()) == (b.dev(), b.ino()) && a.nlink() == 1)
+    }
+    #[cfg(not(unix))]
+    matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
+}
+
 /// Give a whole, synced file its place. It is there for good before the state says so: after a loss of power the
 /// state would otherwise name the new version over a file that is the old one again, and the next `push` would
 /// store the old one as a change.

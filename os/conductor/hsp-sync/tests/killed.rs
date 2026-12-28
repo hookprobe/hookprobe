@@ -183,7 +183,7 @@ fn a_push_and_a_removal() {
         if r.is_none() {
             // Done to the end, or done now.
             if let Err(e) = work() {
-                assert!(e.contains("stored no file of that name"), "{at}: {e}");
+                assert!(e.contains("no file of that name"), "{at}: {e}");
             }
         }
         holds(&format!("remove {at}"), &node, 1, &state, &[("b", b"b")]);
@@ -304,6 +304,76 @@ fn a_new_recovery_key_and_a_recovery() {
         }
         store(&node, 2, &next, "b").unwrap_or_else(|e| panic!("{at}: {e}"));
         holds(&format!("recover {at}"), &node, 2, &next, &[("a", b"a"), ("b", b"b")]);
+        r.is_some()
+    });
+}
+
+/// A file renamed on one device and moved on the other: cut off anywhere, both have it once, under its new name.
+#[test]
+fn a_file_renamed() {
+    let big = big();
+    let setup = || {
+        let (node, second, f1, f2) = (node(), Dir::new("kill-second"), Dir::new("kill-f1"), Dir::new("kill-f2"));
+        let (state, _) = first(&node);
+        joined(&node, &state, &second);
+        f1.write("a", b"a");
+        f1.write("sub/old", &big);
+        run(&node, 1, |s| push(s, &cfg(&state.0), &f1.0, &mut entropy())).unwrap();
+        run(&node, 2, |s| pull(s, &cfg(&second.0), &f2.0)).unwrap();
+        run(&node, 2, |s| push(s, &cfg(&second.0), &f2.0, &mut entropy())).unwrap();
+        std::fs::rename(f1.0.join("sub/old"), f1.0.join("new")).unwrap();
+        (node, state, second, f1, f2)
+    };
+    let end = |what: &str, node: &Served, state: &Dir, second: &Dir, f1: &Dir, f2: &Dir| {
+        for (d, s, f) in [(1, state, f1), (2, second, f2), (1, state, f1), (2, second, f2)] {
+            let got = run(node, d, |sh| pull(sh, &cfg(&s.0), &f.0)).unwrap_or_else(|e| panic!("{what}: {e}"));
+            assert!(got.refused.is_empty(), "{what}: {got:?}");
+            let p = run(node, d, |sh| push(sh, &cfg(&s.0), &f.0, &mut entropy())).unwrap_or_else(|e| panic!("{what}: {e}"));
+            assert!(p.skipped.is_empty(), "{what}: {p:?}");
+        }
+        for (d, s) in [(1, state), (2, second)] {
+            holds(what, node, d, s, &[("a", b"a"), ("new", &big)]);
+        }
+        // Neither state goes on under the old name.
+        for (d, s) in [(1, state), (2, second)] {
+            let e = run(node, d, |sh| remove(sh, &cfg(&s.0), "sub/old")).unwrap_err();
+            assert!(e.contains("no file of that name"), "{what}: {e}");
+        }
+        assert!(!f2.0.join("sub/old").exists() && f2.read("new") == big && f1.read("new") == big, "{what}");
+    };
+    every("push of a rename", 5, |at| {
+        let (node, state, second, f1, f2) = setup();
+        let work = || run(&node, 1, |s| push(s, &cfg(&state.0), &f1.0, &mut entropy()));
+        let r = killed(at, work);
+        work().unwrap_or_else(|e| panic!("{at}: {e}"));
+        end(&format!("push of a rename {at}"), &node, &state, &second, &f1, &f2);
+        r.is_some()
+    });
+    every("pull of a rename", 5, |at| {
+        let (node, state, second, f1, f2) = setup();
+        run(&node, 1, |s| push(s, &cfg(&state.0), &f1.0, &mut entropy())).unwrap();
+        let r = killed(at, || run(&node, 2, |s| pull(s, &cfg(&second.0), &f2.0)));
+        end(&format!("pull of a rename {at}"), &node, &state, &second, &f1, &f2);
+        r.is_some()
+    });
+    // Two files of one name, fetched into a new folder: the older one goes aside.
+    every("pull of two of one name", 5, |at| {
+        let (node, second, f1, f2, new) = (node(), Dir::new("kill-second"), Dir::new("kill-f1"), Dir::new("kill-f2"), Dir::new("kill-new"));
+        let (state, fresh) = (first(&node).0, Dir::new("kill-fresh"));
+        joined(&node, &state, &second);
+        f1.write("n", b"older");
+        f2.write("n", b"newer");
+        run(&node, 1, |s| push(s, &cfg(&state.0), &f1.0, &mut entropy())).unwrap();
+        run(&node, 2, |s| push(s, &cfg(&second.0), &f2.0, &mut entropy())).unwrap();
+        std::fs::copy(state.0.join("key"), fresh.0.join("key")).unwrap();
+        let work = || run(&node, 1, |s| pull(s, &cfg(&fresh.0), &new.0));
+        let r = killed(at, work);
+        for _ in 0..2 {
+            let got = work().unwrap_or_else(|e| panic!("{at}: {e}"));
+            assert!(got.refused.is_empty(), "{at}: {got:?}");
+        }
+        assert_eq!((new.read("n"), new.read("n (object 2)")), (b"newer".to_vec(), b"older".to_vec()), "{at}");
+        assert_eq!(std::fs::read_dir(&new.0).unwrap().count(), 3, "{at}");
         r.is_some()
     });
 }

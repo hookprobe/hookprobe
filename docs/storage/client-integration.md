@@ -381,11 +381,29 @@ node. A client shell uses the platform's own interfaces because the system loads
     - `pull` wrote over a file changed here and not stored yet. Now that file stays, the object is refused by
       name, and moving the file away and running `pull` again gives both.
     - A `pull` into another folder changes nothing for the stored one.
-  - **A state folder from an old backup** (same test): nothing newer is written over, on the node or here. Run
+  - **An ordinary week of two devices** (2026-12-28, `hsp-sync/tests/week.rs`, `killed.rs`, loopback):
+    - **Two files of one name, made on two devices, are both kept.** Before, `pull` wrote the other device's file
+      over this one's own stored file and said nothing. Now one is written as `name (object N)`, and a change to it
+      is a change to that object. The file this device stored keeps the plain name; in a folder nothing was stored
+      from, the newer object has it. The device that holds the newer object does not show the older one: `pull`
+      names it. Once either file is renamed, both devices have both.
+    - **A renamed file is the same object.** Before, the old name stayed on the node and came back into the folder.
+      `push` knows a rename by the bytes: gone under one name, there under a new one. The other device moves its
+      file. The bytes go up again. A file renamed and changed between two runs is a new file, and the old one stays
+      until it is removed by name. An empty file is never taken for a renamed one.
+    - **A device can remove a file it only fetched.** Before, only the device that stored it could.
+    - A removed file that is still in another device's folder is stored again once that device accepted the removal
+      (`check --accept-gone`, which says so). It has to be deleted there first.
+    - Names this disk takes for one (`Photo.txt` and `photo.txt`, or two spellings of an accent) are both written,
+      one of them as `name (object N)`.
+    - A run cut off in each of 63 places of a rename or of two files of one name, as a kill and as a loss of power,
+      is finished by the next runs with each file there once.
+    - Two files that change names with each other can take a second `pull`. Empty folders are not stored.
+  - **A state folder from an old backup** (same test as two devices and one file): nothing newer is written over, on the node or here. Run
     `pull` into the folder first, then `push`. The other way round, files first stored after the backup are
     stored once more under another number, and `pull` names the older ones from then on.
   - A fetched file is written beside its place and takes its name only after `Opening::finish`.
-  - `remove --name FILE` deletes one object by the name this state stored it under. It is refused when the
+  - `remove --name FILE` deletes one object by the name this state stored or fetched it under. It is refused when the
     node lists the object older or not at all, and when another device has stored a newer generation. The
     index forgets the object and keeps the root the delete answered; the state keeps the highest number
     it has used, so a removed object's number is not given to a new file. A folder's file that is gone is
@@ -445,7 +463,7 @@ node. A client shell uses the platform's own interfaces because the system loads
 | List a folder | Reads its local index, refreshed by `LIST_OBJECTS` since the last known root generation; names come from decrypted manifests |
 | Open a file that is not on the device | `GET_OBJECT`, verify each chunk and the Merkle root, decrypt, hand the system the contents |
 | Create or change a file | Encrypt as `key-management.md` section 2, `BEGIN_PUT`, `PUT_CHUNK`, `COMMIT_OBJECT`; report the item as uploaded only after the commit is acknowledged |
-| Rename or move | A new manifest for the same object (a metadata-only generation) |
+| Rename or move | A new manifest for the same object (a metadata-only generation is the plan; `hsp-sync` sends the bytes again, because every generation is sealed for itself) |
 | Delete | `DELETE_OBJECT`; the system's trash maps to a snapshot-backed recovery period |
 | "Keep on this device" / "Free up space" | Pin or evict local plaintext; the index entry stays |
 | Signal changes from other devices | The node notifies on an open connection; the client refreshes its index and tells the system which items changed |
