@@ -29,12 +29,15 @@ concurrency:
   # one running and ONE pending run, and a newer push replaced the pending one, so on a busy day some main merges
   # never got a run at all. Keyed on the sha, every merge gets a complete result; two runs of the same commit
   # (a workflow_dispatch next to its push) still queue one behind the other.
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CI_STRICT: "1"            # a missing tool is a FAIL here, never a silent skip
   CARGO_TERM_COLOR: never
+  # A pull request runs the steps its change can affect (tools/ci/pr_scope.py); main and the nightly run everything.
+  # The factory's and heal's proposals (autofix/*) always run everything: one can merge without a person's test.
+  CI_SCOPE_BASE: ${{ github.event_name == 'pull_request' && !startsWith(github.head_ref, 'autofix/') && format('origin/{0}', github.base_ref) || '' }}
   HEQK_QEMU_TIMEOUT: "900"  # GitHub runners emulate aarch64 with TCG (no KVM)
 
 jobs:
@@ -74,6 +77,8 @@ jobs:
             onboarding/enrollment/responder-sim -> target/ci
             onboarding/enrollment/superpop -> target/ci
             os/build/heqk-sign -> target/ci
+            os/conductor -> target/ci
+            os/rf -> target/ci
       - run: tools/ci/gates.sh g1
         env:
           CI_BASE_REF: ${{ github.base_ref && format('origin/{0}', github.base_ref) || '' }}
@@ -100,6 +105,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }   # tools/ci/pr_scope.py compares with the base branch
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31   # master; toolchain = os/kernel/rust-toolchain.toml pin
         with:
           toolchain: nightly-2026-07-20

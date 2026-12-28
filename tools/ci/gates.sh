@@ -25,7 +25,8 @@
 #
 # Output: $CI_OUT (default out/ci)/gate-results.json + logs/<gate>.log — the
 # input of the heal loop (tools/ci/heal/) and the envelope traces (tools/factory/trace.py ci-emit).
-# Env:   CI_STRICT=1 (default under CI) turns "tool missing" into FAIL, not SKIP.
+# Env:   CI_SCOPE_BASE=<commit> (pull requests only) skips the steps the change cannot affect (tools/ci/pr_scope.py).
+#        CI_STRICT=1 (default under CI) turns "tool missing" into FAIL, not SKIP.
 # =============================================================================
 set -uo pipefail
 
@@ -64,6 +65,16 @@ step() {            # step <label> <cmd...>  — run one sub-check, never abort 
   if "$@" </dev/null; then echo "  [ok]   $label"; else echo "  [FAIL] $label"; fail_inc; fi
   echo "::endgroup::"
 }
+# CI_SCOPE_BASE (ci.yml sets it on a pull request, never on main): the steps of an area the change cannot affect are
+# skipped (tools/ci/pr_scope.py says which; an answer it cannot work out is "all"). Unset = everything runs.
+SCOPE=""
+in_scope() {        # in_scope <area> <label> — false = this step is not needed for this pull request
+  [ -n "${CI_SCOPE_BASE:-}" ] || return 0
+  [ -n "$SCOPE" ] || SCOPE="$(python3 -I tools/ci/pr_scope.py --root "$ROOT" --base "$CI_SCOPE_BASE")"
+  case " ${SCOPE:-$1} " in *" $1 "*) return 0 ;; esac
+  echo "  [ok]   not needed: $2 (this pull request changes nothing in '$1'; main runs it)"
+  return 1
+}
 need() {            # need <tool> — missing tool = SKIP locally, FAIL under CI_STRICT
   command -v "$1" >/dev/null 2>&1 && return 0
   if [ "$STRICT" = 1 ]; then echo "  [FAIL] required tool '$1' not installed (CI_STRICT)"; fail_inc;
@@ -93,11 +104,16 @@ gate_g1() {
   # CI_TARGET_ROOT (optional): one shared build dir for drills / heal re-runs in fresh worktrees.
   local T="${CI_TARGET_ROOT:-}"
   tdir() { if [ -n "$T" ]; then echo "$T/$1"; else echo target/ci; fi; }
+  step "PR scope: ${CI_SCOPE_BASE:-everything}" python3 -I tools/ci/pr_scope.py --root "$ROOT" --base "${CI_SCOPE_BASE:-HEAD}"
+  local K=0
+  in_scope kernel "clippy ratchet and the host tests of the kernel, onboarding and os/build" && K=1
+  if [ $K = 1 ]; then
   step "clippy ratchet (heqk kernel workspace)" python3 -I tools/ci/clippy_ratchet.py --root "$ROOT"
   step "validate.sh phase ratchet"     python3 -I tools/ci/phase_ratchet.py --root "$ROOT"
   # W4: the resolved feature graph of the SHIPPING flavour carries no development-only feature (any crate)
   if need cargo; then
     step "shipping-flavour guard (no dev/bench features)" python3 -I tools/ci/shipping_guard.py
+  fi
   fi
   # Host unit tests on STABLE: nightly build-std of std for the host broke on a newer nightly in CI
   # (E0152 duplicate lang item `sized`, 2026-11-08) and host tests need no build-std at all.
@@ -106,6 +122,7 @@ gate_g1() {
   local HOST_TRIPLE
   HOST_TRIPLE="$(rustc +stable -vV 2>/dev/null | sed -n 's/^host: //p')"
   HOST_TRIPLE="${HOST_TRIPLE:-x86_64-unknown-linux-gnu}"
+  if [ $K = 1 ]; then
   step "host tests: heqk hal (policy / ACS / routing units)" bash -c "cd os/kernel/hal && CARGO_TARGET_DIR=$(tdir hal) cargo +stable test --release --target $HOST_TRIPLE"
   # Neuro doc 97: the bench HTTP lens must equal http_rules_v5.py. Per request on 20,000 generated payloads and per
   # file on a synthetic pcap corpus (both sides' JSON compared as objects); Neuro runs the same tool on its dev data.
@@ -120,18 +137,28 @@ gate_g1() {
   step "host tests: superpop (G19)"    bash -c "cd onboarding/enrollment/superpop && CARGO_TARGET_DIR=$(tdir superpop) cargo +stable test --release"
   step "host tests: evidence-export"   bash -c "cd onboarding/enrollment/evidence-export && CARGO_TARGET_DIR=$(tdir evidence-export) cargo +stable test --release"
   step "host tests: heqk-sign"         bash -c "cd os/build/heqk-sign && CARGO_TARGET_DIR=$(tdir heqk-sign) cargo +stable test --release"
+  fi
   # ADR 0085 A1.2: tools/factory/checkpoint.py against the real signer (throwaway keys in a temp dir). g0 never builds
   # Rust, so these tests are opt-in by HEQK_SIGN and run here.
+  if [ $K = 1 ] || in_scope factory "factory checkpoints against a real heqk-sign"; then
   step "factory checkpoints against a real heqk-sign" bash -c "cd os/build/heqk-sign && CARGO_TARGET_DIR=$(tdir heqk-sign) cargo +stable build --release --locked -q && B=\$(cd $(tdir heqk-sign) && pwd)/release/heqk-sign && cd \"$ROOT\" && HEQK_SIGN=\$B python3 -I -m unittest discover -s tools/factory/tests -t tools/factory -p test_checkpoint.py"
+  fi
+  if [ $K = 1 ]; then
   # ADR 0070: the heqk flash stub — DWC2 device driver against a register-level model, HQFL server with the real
   # boot verifier (mirrors tools/flash/web/test/stub.test.mjs), full exchange over the mock USB core.
   step "host tests: heqk flash stub (DWC2 + HQFL)" bash -c "cd os/kernel/flashstub && CARGO_TARGET_DIR=$(tdir flashstub) cargo +stable test --release --target $HOST_TRIPLE"
+  fi
   # The Conductor workspace (ADR 0071): its own pinned toolchain (os/conductor/rust-toolchain.toml), host target. Its drift
   # gates read Neuro's Python sources in tools/neuro-research, so a Neuro change the mirror has not followed fails here.
-  step "host tests: heqk Conductor (os/conductor)" bash -c "cd os/conductor && CARGO_TARGET_DIR=$(tdir conductor) cargo test --workspace --release --locked --target $HOST_TRIPLE"
+  # Its test programs run side by side: one after another they took 11 minutes.
+  if in_scope conductor "host tests: heqk Conductor (os/conductor)"; then
+  step "host tests: heqk Conductor (os/conductor)" bash -c "cd os/conductor && CARGO_TARGET_DIR=$(tdir conductor) python3 -I '$ROOT/tools/ci/cargo_test_parallel.py' -- --workspace --release --locked --target $HOST_TRIPLE"
+  fi
   # Receive-only RF sensing decision cores (os/rf): Remote ID and DJI DroneID parsers, the ExpressLRS burst-list
   # detector, and the evidence hand-off type. no_std, no dependencies, not wired into the kernel; host tests only.
+  if in_scope rf "host tests: RF sensing decision cores (os/rf)"; then
   step "host tests: RF sensing decision cores (os/rf)" bash -c "cd os/rf && CARGO_TARGET_DIR=$(tdir rf) cargo +stable test --workspace --release --locked --target $HOST_TRIPLE"
+  fi
   # ADR 0070: the browser flasher's rpiboot + HQFL host code against mock devices (no dependencies, no npm).
   if need node; then
     step "host tests: browser flasher (WebUSB rpiboot, node --test)" bash -c "node --test tools/flash/web/test/*.test.mjs"
@@ -177,6 +204,7 @@ ensure_browser() {   # the real-browser leg (HTTP + HTTPS pinned to the device k
 }
 
 gate_g3() {
+  in_scope ui "Mission Control typecheck, UI suite and end-to-end test" || return 0
   need qemu-system-aarch64 || return 0
   need mcopy || return 0
   step "build Mission Control UI"      ensure_ui

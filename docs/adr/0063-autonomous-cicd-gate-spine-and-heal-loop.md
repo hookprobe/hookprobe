@@ -56,6 +56,13 @@ wrappers. Results land in `out/ci/gate-results.json` (machine-readable, the inpu
 Locally a missing tool is a *skip*; under `CI_STRICT=1` (all CI) it is a *fail* — CI can never
 go green by not running something.
 
+**Added 2026-12-28.** A pull request runs the steps of g1 and g3 that its change can affect (`tools/ci/pr_scope.py`,
+from the crates' `path` dependencies, a short table of folders, and every source that names a changed file; anything
+unknown runs all). Every pull request had run 24 minutes of g1, 15 of them the Conductor's tests, whatever it changed.
+Main, the nightly, a local run and the proposals of heal and the factory (`autofix/*`) still run everything, so a
+wrong answer shows on main. g0 and g4 always run in full. The fuzzers get 10 s a target on a pull request and a merge,
+and 60 s in the nightly. A closed pull request's checks are stopped (`pr-closed.yml`).
+
 ### D2 · G0 — "a gate that is not wired is not a gate"
 `tools/ci/g0_wiring.py` fails on: a nested live `.github/` (W1); a workflow without top-level
 `permissions`, with an unpinned action, with `pull_request_target`, or letting a PR reach a
