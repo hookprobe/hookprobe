@@ -119,5 +119,9 @@ computers or phones, a claim how many bots it catches, or a block.
 3. The names left out in §3, or a wrong search domain in the network would count.
 4. The operator's yes in the HomePods session.
 
+**Test sequences for the kernel (2026-12-28).** `tools/neuro-research/lab/rule_cases.py` prints 21 made-up sequences for this rule, each with an answer written by hand and
+checked against the code that measured the limits. One shows a property of our domain rule: hosts of a domain with a short second label (three letters or fewer) count one by
+one, because the rule takes that label for a suffix, as in `co.uk`.
+
 **To do before computers and phones:** harmless lookups of modern ones. The 14-day test (doc 118) could count the highest reading per
 device and day, as totals only, without a name.
