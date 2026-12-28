@@ -10,11 +10,11 @@
 
 This design describes how the HookProbe OS product is realized inside heqk: boot and trust, memory and capabilities, device access, packet processing, detection, services, Mission Control, and failure handling.
 
-The supplied illustration is included as a **conceptual target view**. In particular, its isolated-driver, zero-copy multi-process, NAPSE/AEGIS service, and broad enforcement boxes should not be read as proof that all those process boundaries or integrations are present in the current kernel image.
+The drawing below is a **conceptual target view**. In particular, its isolated-driver, zero-copy multi-process, NAPSE/AEGIS service, and broad enforcement boxes should not be read as proof that all those process boundaries or integrations are present in the current kernel image.
 
-![HookProbe heqk low-level design: conceptual system layers and kernel responsibilities](images/hookprobe-heqk-low-level-design.png)
+![HookProbe heqk low-level design: conceptual system layers and kernel responsibilities](images/hookprobe-heqk-low-level-design.svg)
 
-*Supplied architecture illustration. It is a design view, not a validation artifact; its “proven performance” wording is not a measured performance claim.*
+*A design view of the target, not a validation artifact.*
 
 The implementation baseline is a Rust `no_std` aarch64 kernel with a QEMU `virt` validation target and CM5 bring-up. ADR 0047 makes heqk the destination substrate on all platforms, but only platforms with their own implementation and gates can be called supported.
 

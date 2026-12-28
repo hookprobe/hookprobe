@@ -18,9 +18,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/hookprobe/hookprobe/stargazers"><img src="https://img.shields.io/github/stars/hookprobe/hookprobe?style=flat-square&label=stars" alt="GitHub stars"/></a>
-  <a href="https://github.com/hookprobe/hookprobe/network/members"><img src="https://img.shields.io/github/forks/hookprobe/hookprobe?style=flat-square" alt="GitHub forks"/></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-source--available-blue?style=flat-square" alt="Source-available licence"/></a>
+  <a href="https://github.com/hookprobe/hookprobe/stargazers"><img src="https://img.shields.io/github/stars/hookprobe/hookprobe?style=flat-square&label=stars&color=1B2B36" alt="GitHub stars"/></a>
+  <a href="https://github.com/hookprobe/hookprobe/network/members"><img src="https://img.shields.io/github/forks/hookprobe/hookprobe?style=flat-square&color=1B2B36" alt="GitHub forks"/></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-source--available-1B2B36?style=flat-square" alt="Source-available licence"/></a>
 </p>
 
 <p align="center">
@@ -146,7 +146,7 @@ HookProbe connects local signals to local decisions and operator-visible evidenc
 capabilities shape what a device can do; they do not turn it into a different product.
 
 <p align="center">
-  <img src="docs/design/images/hookprobe-os-system-architecture.png" alt="HookProbe OS high-level system architecture: network and device signals flow through the heqk-based operating system into observation, detection, shared evidence and operator workspaces; fleet coordination is optional." width="900"/>
+  <img src="assets/hookprobe-os-architecture.svg" alt="HookProbe OS high-level system architecture: network and device signals flow through the heqk-based operating system into observation, detection, shared evidence and operator workspaces; fleet coordination is optional." width="900"/>
 </p>
 
 <p align="center"><em>One local system, one evidence model, many views. Fleet coordination is additive.</em></p>
