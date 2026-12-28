@@ -107,7 +107,7 @@ fn unhex32(s: &str) -> Option<[u8; 32]> {
 /// Make the state folder and draw its namespace key. A folder that has a key is left alone: a new key would
 /// open nothing that is stored.
 pub fn init(state: &Path, entropy: &mut dyn EntropySource) -> Result<(), String> {
-    std::fs::create_dir_all(state).map_err(|e| format!("{}: {e}", state.display()))?;
+    files::folders(state).map_err(|e| format!("{}: {e}", state.display()))?;
     let path = state.join("key");
     if path.exists() {
         return Err(format!("{} is there already: it is the only key to what is stored", path.display()));
@@ -204,6 +204,16 @@ fn open_table(state: &Path, file: &str) -> Result<BTreeMap<String, Row>, String>
 fn save_table(state: &Path, file: &str, table: &BTreeMap<String, Row>) -> Result<(), String> {
     let text: String = table.iter().map(|(name, r)| format!("{}\t{}\t{}\t{name}\n", r.object, r.generation, hex(&r.sha))).collect();
     replace(&state.join(file), text.as_bytes())
+}
+
+/// The folder the last `push` stored from, as the system names it: the table is about the files in it.
+fn stored_from(state: &Path) -> Option<PathBuf> {
+    std::fs::read_to_string(state.join("folder")).ok().map(PathBuf::from)
+}
+
+/// `folder` as the system names it, whatever way it was given.
+fn same_name(folder: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(folder).ok()
 }
 
 /// A command to its answer; the message's length and the whole length in `shell.answer`.
@@ -955,6 +965,12 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
     if let Some(p) = pending(cfg.state) {
         stored_after_all(shell, cfg, &mut client, &index, &p, &mut table)?;
     }
+    // A name that is not text is not kept: then a file in the folder counts as this state's by its bytes alone.
+    if let Some(path) = same_name(folder).filter(|p| stored_from(cfg.state).as_ref() != Some(p)) {
+        if let Some(text) = path.to_str() {
+            replace(&cfg.state.join("folder"), text.as_bytes())?;
+        }
+    }
     let mut done = Pushed::default();
     let mut list = vec![];
     files(folder, "", &mut list, &mut done.skipped)?;
@@ -1406,7 +1422,8 @@ fn fetching(state: &Path) -> Option<Fetching> {
 }
 
 fn save_fetching(state: &Path, a: &Fetching) -> Result<(), String> {
-    replace(&state.join("fetching"), format!("{}\t{}\t{}\t{}\t{}\n", a.object, a.generation, a.chunks, a.bytes, a.first).as_bytes())
+    // An older one only fetches more again: each chunk of the side file is opened again when it is taken up.
+    files::replace_older_will_do(&state.join("fetching"), format!("{}\t{}\t{}\t{}\t{}\n", a.object, a.generation, a.chunks, a.bytes, a.first).as_bytes())
 }
 
 /// The side file as a download that stopped left it: cut to the whole chunks, each given to the opening as held.
@@ -1457,16 +1474,24 @@ fn target(to: &Path, name: &str) -> Result<PathBuf, String> {
             Ok(m) if i + 1 < parts.len() && !m.is_dir() => return Err(format!("{} is not a folder", path.display())),
             Ok(m) if i + 1 == parts.len() && !m.is_file() => return Err(format!("{} is not a file", path.display())),
             Ok(_) => {}
-            Err(_) if i + 1 < parts.len() => std::fs::create_dir(&path).map_err(|e| format!("{}: {e}", path.display()))?,
+            Err(_) if i + 1 < parts.len() => files::folders(&path).map_err(|e| format!("{}: {e}", path.display()))?,
             Err(_) => {}
         }
     }
     Ok(path)
 }
 
+/// Why a file in the folder is left as it is.
+fn not_stored(path: &Path, object: u32, generation: u64) -> String {
+    format!("{} has changes this device has not stored, and the node holds another version (object {object}, generation {generation}). Nothing was written over: move the file away and run `pull` again to have both", path.display())
+}
+
 /// Fetch every object the index holds into `to`, each under the name its manifest carries. An object is
 /// written to a side file and takes its name only when it is whole: every chunk opened, as many as the manifest
 /// names, under the root it names. It needs the key and nothing else of the state.
+///
+/// A file in `to` with bytes this state neither stored nor fetched is not written over: the object is refused and
+/// named, and the owner moves the file away to have both.
 pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pulled, String> {
     let mut room = vec![(0u32, 0u64); ROOM];
     let mut index = open_index(cfg, &mut room)?;
@@ -1476,7 +1501,7 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
     save_index(cfg, &index)?;
     members::keep_up(shell, cfg, &mut client, &mut index)?;
     let epochs = keys(cfg.state)?;
-    std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    files::folders(to).map_err(|e| format!("{}: {e}", to.display()))?;
     let partial = to.join(PARTIAL);
     let mut done = Pulled::default();
     let mut msg = vec![0u8; MSG_MAX];
@@ -1484,7 +1509,8 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
     // What earlier runs fetched: name to object, generation and the file's hash. It only saves fetching: a file
     // is left out when the index holds the same generation and the file in `to` still has that hash.
     let mut fetched = open_table(cfg.state, "fetched")?;
-    let table = open_table(cfg.state, "table")?;
+    let mut table = open_table(cfg.state, "table")?;
+    let home = same_name(to).is_some_and(|p| stored_from(cfg.state) == Some(p));
 
     // The object a download stopped in goes first: every object after it uses the same side file, and one that
     // is refused or fetched ahead of it would take away what there is to take up. If the index no longer holds
@@ -1503,13 +1529,25 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
         if let Some((name, sha)) = have {
             let path = to.join(&name);
             let plain = name_ok(&name) && std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());
-            if plain && digest(&path).is_ok_and(|d| d.0 == sha) {
+            let here = if plain { digest(&path).ok().map(|d| d.0) } else { None };
+            if here == Some(sha) {
+                if home && table.get(&name).is_some_and(|r| r.object == object && r.generation < held) {
+                    // Fetched into another folder and put here by hand since.
+                    table.insert(name, Row { object, generation: held, sha });
+                    save_table(cfg.state, "table", &table)?;
+                }
                 done.same += 1;
+                continue;
+            }
+            // Changed here: kept, and not fetched only to be refused.
+            if here.is_some_and(|h| table.get(&name).is_none_or(|r| r.sha != h)) {
+                done.refused.push((object, not_stored(&path, object, held)));
                 continue;
             }
         }
         // A download that stopped is taken up where its side file ends, if the object is still that generation.
         let mut from = fetching(cfg.state).filter(|a| a.object == object && a.chunks > 0 && std::fs::metadata(&partial).is_ok_and(|m| m.is_file() && m.len() >= a.bytes));
+        let mut follows = false;
         let (whole, hash, resumed) = loop {
             let mut hash = Sha256::new();
             // An older generation than the index holds is refused by the download itself.
@@ -1585,6 +1623,20 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
                     return Err(format!("{written} bytes, and its manifest says {len}"));
                 }
                 let path = target(to, &name)?;
+                let new: [u8; 32] = hash.clone().finalize().into();
+                // What it would replace: a version this state stored or fetched, or these bytes. Anything else is a
+                // change nobody has stored, and it stays.
+                let here = match std::fs::symlink_metadata(&path) {
+                    Ok(_) => Some(digest(&path).map_err(|e| format!("{}: {e}", path.display()))?.0),
+                    Err(_) => None,
+                };
+                let row = table.get(&name).map(|r| r.sha);
+                if here.is_some_and(|h| h != new && Some(h) != row && fetched.get(&name).is_none_or(|r| r.sha != h)) {
+                    return Err(not_stored(&path, object, generation));
+                }
+                // The file is in the folder this state stores: the next change to it is a change to this version. A
+                // side folder says nothing about the files in the stored one.
+                follows = row.is_some() && (home || here.is_some() && (here == row || here == Some(new)));
                 let f = file.take().ok_or("no file")?;
                 f.sync_all().and_then(|()| files::rename(&partial, &path)).map_err(|e| format!("{}: {e}", path.display()))?;
                 Ok((name, object, generation, len))
@@ -1603,7 +1655,13 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
             Ok(f) => {
                 // One row a name and one an object: the row of what this object or this name was before goes.
                 fetched.retain(|n, r| r.object != object && *n != f.0);
-                fetched.insert(f.0.clone(), Row { object, generation: f.2, sha: hash.finalize().into() });
+                let row = Row { object, generation: f.2, sha: hash.finalize().into() };
+                if follows {
+                    table.retain(|n, r| r.object != object || *n == f.0);
+                    table.insert(f.0.clone(), row.clone());
+                    save_table(cfg.state, "table", &table)?;
+                }
+                fetched.insert(f.0.clone(), row);
                 save_table(cfg.state, "fetched", &fetched)?;
                 done.files.push(f);
                 done.resumed += usize::from(resumed);
@@ -1863,7 +1921,7 @@ pub fn pull_snapshot(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8, to
     if number > 63 {
         return Err("a snapshot number is 0 to 63".into());
     }
-    std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    files::folders(to).map_err(|e| format!("{}: {e}", to.display()))?;
     if std::fs::read_dir(to).map_err(|e| format!("{}: {e}", to.display()))?.next().is_some() {
         return Err(format!("{} is not empty: a snapshot's files go into a folder of their own, so that an old version is not written over a current file", to.display()));
     }

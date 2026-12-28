@@ -206,6 +206,11 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
     let state = state.ok_or("--state DIR is needed")?;
     let mut entropy = OsEntropy::open()?;
     entropy.health_check().map_err(|_| "the operating system's random numbers failed")?;
+    if command == "init" || command == "request" {
+        hsp_sync::files::folders(&state).map_err(|e| format!("{}: {e}", state.display()))?;
+    }
+    // One program at a time. A folder that is not there is for the command to say.
+    let _held = hsp_sync::files::hold(&state)?;
     if command == "init" {
         init(&state, &mut entropy)?;
         println!("KEY drawn in {}: keep a copy; without it nothing that is stored opens", state.join("key").display());

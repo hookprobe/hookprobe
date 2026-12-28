@@ -353,7 +353,7 @@ node. A client shell uses the platform's own interfaces because the system loads
   - **Power lost at the node, or the program killed** (2026-12-28, `hsp-sync/tests/power.rs` and `killed.rs`,
     loopback, a disk in memory whose write cache is lost, single writes torn in half):
     - The node loses power in each of 283 writes and flushes, or after each of 575 datagrams, while files are
-      stored, replaced and removed. The program is killed in each of 229 changes it makes to a file. After every
+      stored, replaced and removed. The program is killed in each of 235 changes it makes to a file. After every
       one: what a command said was stored is there, the node is not taken for one on an older disk, no key is
       lost, and the same commands again finish the work.
     - **An upload the node stored, with the answer lost, is known for this device's own**: its record opens to
@@ -364,7 +364,26 @@ node. A client shell uses the platform's own interfaces because the system loads
     - An upload under way when the node restarted is begun again by the same run.
     - Every file of the state is written beside its place, synced and renamed. `init` wrote the key in place:
       ended there, an empty key file was left that no command got past.
-    - Not covered: a real drive, a real power cut, and a computer whose own disk loses its cache.
+    - **The computer the program runs on loses its power too** (2026-12-28, the same 235 places and once after the
+      command is done; three ways each: every name changed since its folder was last synced is as before, or some
+      of them, drawn). Before, a renamed file's folder was not synced: a key, a table or a fetched file that a
+      command had reported could be the old one again, and an old file under a table that named the new one was
+      stored as a change over it. Every write of the state and every fetched file now syncs its folder. About 10 ms
+      more for a file on the Mac the tests run on (storing 150 files of 5 kB: 1.9 to 2.2 s before, 3.3 to 3.9 s after).
+      On Windows a folder cannot be synced this way.
+    - Not covered: a real drive, a real power cut.
+  - **One program at a time** (2026-12-28): each command holds a lock on the state folder (`lock`) and another says
+    so and does nothing. The lock goes with the program, however it ends. An app that calls the library takes it
+    with `hsp_sync::files::hold`.
+  - **Two devices and one file** (2026-12-28, `hsp-sync/tests/state.rs`):
+    - A device that fetched another's version could never store that file again: its table still named the version
+      it had stored itself. Now the table follows what `pull` writes into the folder `push` stores.
+    - `pull` wrote over a file changed here and not stored yet. Now that file stays, the object is refused by
+      name, and moving the file away and running `pull` again gives both.
+    - A `pull` into another folder changes nothing for the stored one.
+  - **A state folder from an old backup** (same test): nothing newer is written over, on the node or here. Run
+    `pull` into the folder first, then `push`. The other way round, files first stored after the backup are
+    stored once more under another number, and `pull` names the older ones from then on.
   - A fetched file is written beside its place and takes its name only after `Opening::finish`.
   - `remove --name FILE` deletes one object by the name this state stored it under. It is refused when the
     node lists the object older or not at all, and when another device has stored a newer generation. The
@@ -378,8 +397,9 @@ node. A client shell uses the platform's own interfaces because the system loads
     (`Upload::give_up`, 2026-12-24) and the next run stores it. A change that keeps both is not seen by
     this check; the next run's hash sees it.
   - `pull` keeps what it wrote (object, generation, the file's hash) and leaves an object out when the
-    index holds the same generation and the file in the folder still has that hash. A file changed or
-    deleted in the folder is fetched again. The listing is still taken and checked on every run.
+    index holds the same generation and the file in the folder still has that hash. A file
+    deleted in the folder is fetched again; one changed there is kept and named, since 2026-12-28 (before, it
+    was written over). The listing is still taken and checked on every run.
   - An upload that a run did not see end (the link went down, the program was stopped) is taken up again
     by the next `push` (`Upload::resume`): the node says which chunks it lacks and only those are sent.
     The state keeps what that needs in `pending`, with that one object's key, readable by its owner

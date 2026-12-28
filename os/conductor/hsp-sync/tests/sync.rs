@@ -198,7 +198,7 @@ fn a_file_written_while_it_goes_up_is_not_committed_and_goes_up_once_it_rests() 
 }
 
 #[test]
-fn a_second_pull_fetches_only_what_changed_or_is_no_longer_the_file_it_wrote() {
+fn a_second_pull_fetches_only_what_changed_or_is_gone_and_keeps_what_was_changed_here() {
     let node = Served::start();
     let (state, folder, out) = (Dir::new("f-state"), Dir::new("f-folder"), Dir::new("f-out"));
     init(&state.0, &mut entropy()).unwrap();
@@ -219,10 +219,18 @@ fn a_second_pull_fetches_only_what_changed_or_is_no_longer_the_file_it_wrote() {
     out.write("b/big.bin", b"overwritten on this machine");
     std::fs::remove_file(out.0.join("c.txt")).unwrap();
     let got = node.run(|s| pull(s, &cfg(&state.0), &out.0)).unwrap();
-    assert_eq!((got.files.len(), got.same, got.refused.len()), (3, 0, 0));
+    assert_eq!((got.files.len(), got.same, got.refused.len()), (2, 0, 1), "{got:?}");
+    assert!(got.refused[0].1.contains("has changes this device has not stored"), "{got:?}");
     assert_eq!(out.read("a.txt"), b"first, again");
-    assert!(out.read("b/big.bin") == big());
+    assert_eq!(out.read("b/big.bin"), b"overwritten on this machine");
     assert_eq!(out.read("c.txt"), b"third");
+    // It costs no download to say so again, and moved away the stored file comes.
+    let before = node.heard.load(Ordering::Relaxed);
+    assert_eq!(node.run(|s| pull(s, &cfg(&state.0), &out.0)).unwrap().refused.len(), 1);
+    assert!(node.heard.load(Ordering::Relaxed) - before < 40);
+    std::fs::rename(out.0.join("b/big.bin"), out.0.join("mine")).unwrap();
+    let got = node.run(|s| pull(s, &cfg(&state.0), &out.0)).unwrap();
+    assert!((got.files.len(), got.same, got.refused.len()) == (1, 2, 0) && out.read("b/big.bin") == big(), "{got:?}");
     let got = node.run(|s| pull(s, &cfg(&state.0), &out.0)).unwrap();
     assert_eq!((got.files.len(), got.same), (0, 3));
 
