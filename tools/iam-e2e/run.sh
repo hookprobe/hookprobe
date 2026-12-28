@@ -8,8 +8,8 @@ export PLAYWRIGHT_FROM=${PLAYWRIGHT_FROM:-$root/os/kernel/tools/mc-e2e} CARGO_TA
 if [ -z "${IDSTORE_TEST_PORT:-}" ]; then
   exec "$root/onboarding/identity-store/tests/with-mysql.sh" "$0"
 fi
-for c in "$here" "$root/onboarding/identity-store"; do (cd "$c" && cargo +stable build -q --locked --target x86_64-unknown-linux-gnu); done
-bin=$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/debug
+for c in "$here" "$root/onboarding/identity-store"; do (cd "$c" && cargo +stable build -q --locked); done
+bin=$CARGO_TARGET_DIR/debug
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT; umask 077
 free() { python3 -Ic 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 web=$(free); store=$(free)

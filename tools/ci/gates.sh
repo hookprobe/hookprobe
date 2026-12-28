@@ -239,7 +239,7 @@ gate_g3() {
   # Signing in (ADR 0092): Chromium with passkeys -> the identity crates -> the connector -> a MySQL that is thrown away.
   if in_scope identity "signing in with a real browser, down to MySQL"; then
     if ensure_browser; then
-      step "signing in: real browser, every part, MySQL" bash -c "cd tools/iam-e2e && cargo +stable clippy --locked --target $HOST_TRIPLE -- -D warnings && ./run.sh"
+      step "signing in: real browser, every part, MySQL" bash -c "cd tools/iam-e2e && cargo +stable clippy --locked -- -D warnings && ./run.sh"
     elif [ "$STRICT" = 1 ]; then
       echo "  [FAIL] signing in: Playwright unavailable (CI_STRICT)"; fail_inc
     else
