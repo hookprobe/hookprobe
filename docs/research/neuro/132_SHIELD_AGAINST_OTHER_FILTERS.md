@@ -41,7 +41,7 @@ These are their settings as installed, apart from the list, the "no such name" a
 
 ## 3. A second list helps more than any pattern
 
-StevenBlack's list (MIT licence) is one of dnsXai's sources and Pi-hole's standard list. Blocked with AdGuard's list alone, and with both:
+StevenBlack's list is one of dnsXai's sources and Pi-hole's standard list. It collects other lists, and not all of them may be used in a product (below). Blocked with AdGuard's list alone, and with both:
 
 | Recording | Lookups | One list | Both |
 |---|---|---|---|
@@ -52,6 +52,20 @@ StevenBlack's list (MIT licence) is one of dnsXai's sources and Pi-hole's standa
 - **More blocked is not better by itself.** Whether something breaks was not measured. Of the names Shield blocks with StevenBlack's list, only 1,929 of 3,950 stand in it; the rest are names below them, which Pi-hole, by its documentation, does not block with a
   list of this kind. Shield is stricter here than the list's makers meant.
 - **Room:** Shield holds 262,144 names and drops the end of a longer list. Both lists together have 295,408 lines with names; after leaving out names covered by a listed parent, 251,167 remain. For malware and phishing lists there is then little room.
+
+**Only the parts with free terms** (intel-data read the terms of each part, see §6), cut out of the same file:
+
+| List | Names in Shield | Smart TVs | Office | Smart-home devices |
+|---|---|---|---|---|
+| **Free parts** | 11,300 | **14.5%** | **35.2%** | 0.7% |
+| of these, without adaway.org and tiuxo, which ask for credit | 6,196 | 7.9% | 1.5% | 0.7% |
+| AdGuard's list | 209,360 | 18.3% | 37.1% | 0.0% |
+| Free parts and AdGuard's list | 217,756 | 20.0% | 42.4% | 0.7% |
+
+Per cent of lookups blocked. **The free parts reach most of what AdGuard's list does here, with a twentieth of the names**, and nearly all of it comes from adaway.org. Two limits: our recordings are from 2016 to 2026 and the office is from 2017, so they favour old, well-known advert names; and
+the file names a domain only once, under its first source, so the parts taken from their makers would hold a little more. 
+
+Of the 8,926 smart-home lookups, 8,792 are one Amazon Echo sending usage data to `device-metrics-us.amazon.com`, which AdGuard's list has only as a pattern Shield cannot read.
 
 ## 4. Built: `tools/shield-lists/build_list.py`
 
@@ -74,8 +88,13 @@ It makes `BLOCK.TXT` and `ALLOW.TXT` out of local files, by category. It downloa
 
 ## 6. Open
 
-- **Which lists.** StevenBlack, AdGuard's list of disguised trackers and Phishing.Database are under MIT; AdGuard's DNS filter, hagezi and oisd under GPL-3.0; abuse.ch restricts use. Whether heqk may ship a list, or each owner's device fetches it, is the operator's
-  decision, after intel-data's look at the licences. **AdGuard's list was used here for measuring only.**
+- **Which lists.** intel-data read the terms on 2026-12-28. This is what the texts say, not legal advice.
+  - **Free enough to ship:** AdGuard's list of disguised trackers (MIT; its names below other sites' own domains could not be tested here), and the free parts above: StevenBlack's own, FadeMind, hostsVN, Badd-Boyz, minecraft; adaway.org and tiuxo with credit.
+    CERT Polska's phishing list allows any use; whether it may be passed on needs a question to them.
+  - **StevenBlack's file as a whole: no.** 18,286 of its 86,048 lines are for non-commercial use only, 46,221 more are under CC BY-SA. An earlier version of this text called it MIT; that covers the project, not the lines.
+  - **AdGuard's DNS filter and hagezi (GPL-3.0):** may be shipped under conditions. The builder makes one file, so the whole file would be under the GPL and not under our licence. Needs a lawyer. AdGuard's list was used here for measuring only.
+  - **Malware:** no clean list among these. URLhaus and ThreatFox need a contract for commercial use; Phishing.Database cannot rule out terms of others.
+  - Letting each device fetch the lists is no way around this: several makers ask products not to, and it shows the owner's address to the list's host.
 - **Who builds, signs and refreshes the list**, and how often.
 - A malware and a phishing list were not tested.
 - Whether blocking breaks sites: needs real browsing.
