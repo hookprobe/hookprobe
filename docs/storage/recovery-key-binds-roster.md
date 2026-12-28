@@ -112,5 +112,6 @@ In that moment it also signs, with the recovery key, one record:
   (`the_recovery_key_alone_refuses_a_roster_the_node_made_up_around_it`: the made-up roster with no record,
   with a record the intruder signed, and with the owner's real record copied beside it; a damaged record;
   the `ROSTER` line as the second way; a new recovery key).
-- **Not done:** a byte-level vector from the independent script (`hsp-vectors.py`); a review; a device.
+- A byte-level vector from the independent script: done 2026-12-28 (`hsp-vectors.md` section 4), agreed on the first run.
+- **Not done:** a review; a device.
   A run of `enrol` that stops between the roster and the record leaves a key with no record.

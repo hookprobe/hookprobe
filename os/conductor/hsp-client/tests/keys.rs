@@ -371,3 +371,71 @@ fn the_recovery_key_says_where_the_roster_stood() {
     // An empty roster names no recovery key.
     assert_eq!(anchor::read(&[7; 32], 1, &key, &anchor::sign(&Roster::new([7; 32], 1), &recovery)).err(), Some(Error::Signer));
 }
+
+/// The roster's entries and the recovery record byte for byte (`docs/storage/hsp-vectors.md` section 4). The
+/// bytes come from `hsp-vectors.py`, which uses none of this code or its libraries: Ed25519 and X25519 are
+/// written there from RFC 8032 and RFC 7748.
+#[test]
+fn a_roster_and_its_recovery_record_are_stored_as_the_vectors_say() {
+    let (first, recovery) = (device(1), Keys::recovery(&[77; 32]));
+    assert_eq!(first.public().sign, hex::<32>("03a5b0a5bc3a29b1e119bc3834e279b693e5e1e3de47f8efa266947e402ed4a7"));
+    assert_eq!(first.public().kex, hex::<32>("ab775ed36919de4f3f387b81f3b23d47afbbc298e7b704afd2b400fce67e330e"));
+    assert_eq!(recovery.public().sign, hex::<32>("d360bc7c6d4028f75a6951bb57d64eb15ac43c4f1da2f2d4a09afcb545c9c1a2"));
+    assert_eq!(recovery.public().kex, hex::<32>("8964101e1365c6cddc3e5fe7e633e742b2245aeee306365f067854fa20f2d81b"));
+    let mut roster = Roster::new([7; 32], 1);
+    let e0 = Entry::sign(&roster, Kind::Add, &first.public(), &first);
+    assert_eq!(e0, hex::<ENTRY>("4850535201010001000000000707070707070707070707070707070707070707070707070707070707070707000000000000000000000000000000000000000000000000000000000000000003a5b0a5bc3a29b1e119bc3834e279b693e5e1e3de47f8efa266947e402ed4a7ab775ed36919de4f3f387b81f3b23d47afbbc298e7b704afd2b400fce67e330e03a5b0a5bc3a29b1e119bc3834e279b693e5e1e3de47f8efa266947e402ed4a78edf76c0c40b62107e8af83fc190b98470b99c03b50d90bab74fc0ee97bedeb87bfbe114aea631859b6bb44267c695faded5e9d1fd27785b4baa26fce47d2903"));
+    roster.take(&e0).unwrap();
+    let e1 = Entry::sign(&roster, Kind::Recovery, &recovery.public(), &first);
+    assert_eq!(e1, hex::<ENTRY>("48505352010102010000000107070707070707070707070707070707070707070707070707070707070707071a89c40eb27456697646d98341557e843c8d7fbf524ce8f1a02aba65c04fa320d360bc7c6d4028f75a6951bb57d64eb15ac43c4f1da2f2d4a09afcb545c9c1a28964101e1365c6cddc3e5fe7e633e742b2245aeee306365f067854fa20f2d81b03a5b0a5bc3a29b1e119bc3834e279b693e5e1e3de47f8efa266947e402ed4a7bb1682185d15c0db9190509434c63507edf49129b5cca283ab902693d787a0ef63503ea27b7001e359ab6f692b87f3fbfbf63922779d5b9cc18640704d197d0e"));
+    roster.take(&e1).unwrap();
+    assert_eq!(roster.head(), (2, hex::<32>("9f7ee95105aca7457be1fbe08f198b4b4319043063669620d80492bf10b20a82")));
+    let written = hex::<ANCHOR>("48505341010101000707070707070707070707070707070707070707070707070707070707070707000000029f7ee95105aca7457be1fbe08f198b4b4319043063669620d80492bf10b20a82d360bc7c6d4028f75a6951bb57d64eb15ac43c4f1da2f2d4a09afcb545c9c1a22395536cb8e0e36379e0ebce89308b7e4ac2680ff05793e2c025b3cf0aa0a470d85c6f3fd5b512c7202f2b9d3c98ea4a22ec59c6da306fff858ad0dfc51cea08");
+    assert_eq!(anchor::sign(&roster, &recovery), written);
+    // And bytes this code did not write are read: the entries build the roster, the record names its head.
+    let mut read = Roster::new([7; 32], 1);
+    read.take(&hex::<ENTRY>("4850535201010001000000000707070707070707070707070707070707070707070707070707070707070707000000000000000000000000000000000000000000000000000000000000000003a5b0a5bc3a29b1e119bc3834e279b693e5e1e3de47f8efa266947e402ed4a7ab775ed36919de4f3f387b81f3b23d47afbbc298e7b704afd2b400fce67e330e03a5b0a5bc3a29b1e119bc3834e279b693e5e1e3de47f8efa266947e402ed4a78edf76c0c40b62107e8af83fc190b98470b99c03b50d90bab74fc0ee97bedeb87bfbe114aea631859b6bb44267c695faded5e9d1fd27785b4baa26fce47d2903")).unwrap();
+    read.take(&hex::<ENTRY>("48505352010102010000000107070707070707070707070707070707070707070707070707070707070707071a89c40eb27456697646d98341557e843c8d7fbf524ce8f1a02aba65c04fa320d360bc7c6d4028f75a6951bb57d64eb15ac43c4f1da2f2d4a09afcb545c9c1a28964101e1365c6cddc3e5fe7e633e742b2245aeee306365f067854fa20f2d81b03a5b0a5bc3a29b1e119bc3834e279b693e5e1e3de47f8efa266947e402ed4a7bb1682185d15c0db9190509434c63507edf49129b5cca283ab902693d787a0ef63503ea27b7001e359ab6f692b87f3fbfbf63922779d5b9cc18640704d197d0e")).unwrap();
+    assert_eq!(anchor::read(&[7; 32], 1, &recovery.public().sign, &written), Ok(read.head()));
+}
+
+/// A checkpoint, a binding and an epoch link byte for byte (`docs/storage/hsp-vectors.md` section 4), from the
+/// same script.
+#[test]
+fn a_checkpoint_a_binding_and_a_link_are_stored_as_the_vectors_say() {
+    let (first, recovery) = (device(1), Keys::recovery(&[77; 32]));
+    let mut roster = Roster::new([7; 32], 1);
+    roster.take(&Entry::sign(&roster, Kind::Add, &first.public(), &first)).unwrap();
+    roster.take(&Entry::sign(&roster, Kind::Recovery, &recovery.public(), &first)).unwrap();
+    let c = hex::<CHECKPOINT>("485053430101010000000003000000020707070707070707070707070707070707070707070707070707070707070707000000000000002903a5b0a5bc3a29b1e119bc3834e279b693e5e1e3de47f8efa266947e402ed4a7ccfbeab50db4c41fa2109e691cb98a66090679c130763a8596bc66fade856c11ea0ad3ccdd55e01d36dc2ec640d4ab7700c27744f4c56ec5f5cd0014cd77bd04");
+    assert_eq!(checkpoint::sign(&roster, &first, 3, 41), c);
+    let seen = checkpoint::read(&roster, &c).unwrap();
+    assert_eq!((seen.epoch, seen.roster, seen.root_generation, seen.signer), (3, 2, 41, first.public().sign));
+    let b = hex::<{ hsp_client::keys::BINDING }>("48505342010101000707070707070707070707070707070707070707070707070707070707070707000000000000000503a5b0a5bc3a29b1e119bc3834e279b693e5e1e3de47f8efa266947e402ed4a7ca2a08a4ad4b908e7dff8ae4d11e4b8e2a6503c1b2af360c2e65c343155967f46a53f28c89d3355ba770aad07679f197aee0544a76ada02beaccc938d1d41701");
+    assert_eq!(hsp_client::keys::binding::sign(&[7; 32], 1, &first, 5), b);
+    assert_eq!(hsp_client::keys::binding::read(&[7; 32], 1, &b), Ok((first.public().sign, 5)));
+    let (older, newer) = (Key::new(core::array::from_fn(|i| 0x10 + i as u8)), Key::new(core::array::from_fn(|i| 0x50 + i as u8)));
+    let l = hex::<LINK>("4850534c0101010000000003565955b8ad7b221a4d8bd9d4798ae75821fc3cfc07a363efda976aaad6360dc375c7c81436b8f6062265c7bd80898e3e");
+    assert_eq!(link::seal(1, 3, &older, &newer), l);
+    // The key the link gives seals the same link again: it is the older key.
+    let opened = link::open(1, 3, &l, &newer).ok().unwrap();
+    assert_eq!(link::seal(1, 3, &opened, &newer), l);
+}
+
+/// An envelope byte for byte (`docs/storage/hsp-vectors.md` section 4): the namespace key of epoch 3 from the
+/// first device to the recovery key. The script's HPKE is written from RFC 9180 and passes its appendix A.2.1.
+#[test]
+fn an_envelope_is_stored_as_the_vectors_say() {
+    let (first, recovery) = (device(1), Keys::recovery(&[77; 32]));
+    let mut roster = Roster::new([7; 32], 1);
+    roster.take(&Entry::sign(&roster, Kind::Add, &first.public(), &first)).unwrap();
+    roster.take(&Entry::sign(&roster, Kind::Recovery, &recovery.public(), &first)).unwrap();
+    let written = hex::<ENVELOPE>("485053450101010000000003000000028964101e1365c6cddc3e5fe7e633e742b2245aeee306365f067854fa20f2d81b03a5b0a5bc3a29b1e119bc3834e279b693e5e1e3de47f8efa266947e402ed4a7dccf9fc001b345c77474e76e1021bde04f7ea0ed8ee61f7f6f1a4e47a5af2f546fe6c9a6292535bf5b0d1c07ff29566cdb33d6585cd399d3aa8e554d7b3eb0ef8c203c3b57b6fa129027d6339bf5098ce4c7042b4732a6e03357081cda4392e66f18ffc4f49f3b741144efa17dba7493f1b428350d211dd72f66d93ef1910bb577fbe1b00537d6d7eb7839a64f653409");
+    let key = Key::new([0x42; 32]);
+    assert_eq!(envelope::seal(&roster, &first, &recovery.public(), 3, &key, &[0x56; 32]), Some(written));
+    // The recovery key opens bytes this code did not write, to the same key: it wraps to the same link.
+    let (epoch, opened) = envelope::open(&roster, &recovery, &written).ok().unwrap();
+    assert_eq!(epoch, 3);
+    let newer = Key::new([9; 32]);
+    assert_eq!(link::seal(1, 3, &opened, &newer), link::seal(1, 3, &key, &newer));
+}
