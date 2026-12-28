@@ -65,7 +65,10 @@ compromise of one tier's key must not sign the other tier's artifacts.
   hookprobe-os module root stay two distinct keys.
 - **What is still missing (TC-01):** the production boot pair itself. The trust root in the tree is a development pair,
   and `os/build/heqk-boot-key-check.sh` refuses it in a release build. TC-01 passes only with the operator's sign-off
-  and a CM5 record of a unit booted under the production pair.
+  and a CM5 record of a unit booted under the production pair. That record also shows a payload signed with the
+  development pair, behind the production boot loader, refused twice: by the update check, for its signature, and by
+  HBoot at boot. A complete image written over USB brings its own boot loader and is not covered (TC-02, TC-03). The
+  release check also refuses the shared software attestation key, so it cannot pass before finding F-13 is fixed.
 
 ## 4. Device identity — the PUF-anchored attestation key
 
