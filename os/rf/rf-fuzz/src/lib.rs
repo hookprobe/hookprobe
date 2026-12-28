@@ -10,6 +10,8 @@
 //! count of what the scans see, the reader and table for records from a sensor unit,
 //! the unit's reader of commands from its node, the reader of the lines a receiver of
 //! ships' position broadcasts hands over, and the reader of the frames aircraft broadcast.
+//! One check is for code a step further in: the sorter of a list of bursts and the two
+//! detectors of hoppers behind it, on whatever times and frequencies a band holds.
 //!
 //! Each check takes any byte string, runs that code on it, and panics when something
 //! that must hold for every input does not. "It did not crash" is the least of them;
@@ -48,7 +50,7 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 10] = [
+pub const TARGETS: [(&str, Check); 11] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
@@ -59,6 +61,7 @@ pub const TARGETS: [(&str, Check); 10] = [
     ("sensor_detect", sensor_detect),
     ("ais_line", ais_line),
     ("adsb_frame", adsb_frame),
+    ("burst_list", burst_list),
 ];
 
 const SENSOR: u32 = 7;
@@ -1654,5 +1657,174 @@ pub fn adsb_frame(data: &[u8]) {
             assert_eq!(verdict(earlier, place, 0, &limits), Verdict::Unknown);
         }
         before = Some(place);
+    }
+}
+
+/// The most bursts [`burst_list`] reads from one input: more than the sorter examines,
+/// so that its limit is met.
+pub const LIST_BURSTS: usize = 272;
+
+/// The two set-ups [`burst_list`] sorts under: trains on one frequency first, and by
+/// timing alone.
+pub fn sorter_configs() -> [burst_sorter::Config; 2] {
+    let trains_first = burst_sorter::Config::default();
+    [trains_first, burst_sorter::Config { same_freq_hz: 0, ..trains_first }]
+}
+
+/// How [`burst_list`] reads bytes as a list of bursts, in order of time. Returns how
+/// many of `out` were written.
+///
+/// The first byte is the set-up. Bits 0 and 1 say what a burst's frequency byte `n`
+/// stands for: channel `n` of the ExpressLRS 2.4 GHz plan (taken modulo its channels),
+/// 868 MHz and `n` steps of 100 kHz, 2 400 MHz and `n` steps of 50 kHz, or `n` steps of
+/// 40 MHz from zero (several bands). Bit 2 puts the first burst two seconds before the
+/// end of the time counter. Bit 3 makes the unit of time 16 µs, not 2 µs.
+///
+/// Then three bytes a burst: the time since the burst before it, 16 bits with the low
+/// byte first, in that unit; and the frequency byte. A time that would pass the end of
+/// the counter stays at its end.
+pub fn bursts_of(data: &[u8], out: &mut [burst_sorter::Burst; LIST_BURSTS]) -> usize {
+    let Some((setup, rest)) = data.split_first() else { return 0 };
+    let unit = if setup & 0x08 != 0 { 16 } else { 2 };
+    let mut t_us = if setup & 0x04 != 0 { u64::MAX - 2_000_000 } else { 0 };
+    let plan = elrs_detector::DOMAINS.iter().find(|d| d.name == "ISM2G4");
+    let mut n = 0;
+    for (burst, slot) in rest.as_chunks::<3>().0.iter().zip(out.iter_mut()) {
+        t_us = t_us.saturating_add(u16::from_le_bytes([burst[0], burst[1]]) as u64 * unit);
+        let step = burst[2] as u64;
+        let freq_hz = match (setup & 0x03, plan) {
+            (0, Some(plan)) => plan.channel_hz(burst[2] % plan.channels),
+            (1, _) => 868_000_000 + step * 100_000,
+            (2, _) => 2_400_000_000 + step * 50_000,
+            _ => step * 40_000_000,
+        };
+        *slot = burst_sorter::Burst { t_us, freq_hz };
+        n += 1;
+    }
+    n
+}
+
+/// Sort `bursts` under `cfg` and check what must hold of the answer whatever the list.
+fn sorted_and_checked(bursts: &[burst_sorter::Burst], cfg: &burst_sorter::Config) -> burst_sorter::Sorted {
+    use burst_sorter::{MAX_BURSTS, MAX_GROUPS};
+    let sorted = burst_sorter::sort(bursts, cfg);
+    let examined = bursts.len().min(MAX_BURSTS);
+    assert_eq!(sorted.examined(), examined);
+    assert!(sorted.groups().len() <= MAX_GROUPS);
+    // every burst examined is in one group or in none, and none beyond them is in any
+    let mut held = [0usize; MAX_GROUPS];
+    let (mut low, mut high) = ([u64::MAX; MAX_GROUPS], [0u64; MAX_GROUPS]);
+    for (i, b) in bursts.iter().enumerate() {
+        if let Some(g) = sorted.group_of(i) {
+            assert!(i < examined && (g as usize) < sorted.groups().len());
+            held[g as usize] += 1;
+            low[g as usize] = low[g as usize].min(b.freq_hz);
+            high[g as usize] = high[g as usize].max(b.freq_hz);
+        }
+    }
+    assert_eq!(sorted.group_of(bursts.len()), None);
+    assert_eq!(held.iter().sum::<usize>() + sorted.unassigned(), examined);
+    // a group is as large and as full as the set-up asks, and says where its bursts are
+    let mut out = [burst_sorter::Burst { t_us: 0, freq_hz: 0 }; MAX_BURSTS];
+    for (g, group) in sorted.groups().iter().enumerate() {
+        assert_eq!(group.bursts as usize, held[g]);
+        assert!(group.bursts >= cfg.min_bursts && (cfg.min_fill_pct..=100).contains(&group.fill_pct));
+        assert_eq!((group.low_hz, group.high_hz), (low[g], high[g]));
+        assert!(group.interval_us > 0);
+        // its bursts are handed over whole and in the order of the list
+        let n = sorted.copy_group(bursts, g as u8, &mut out);
+        assert_eq!(n, held[g]);
+        let mut members = bursts.iter().enumerate().filter(|(i, _)| sorted.group_of(*i) == Some(g as u8)).map(|(_, b)| *b);
+        assert!(out[..n].iter().all(|b| members.next() == Some(*b)));
+        assert_eq!(sorted.copy_group(bursts, g as u8, &mut out[..n / 2]), n / 2);
+    }
+    assert_eq!(sorted.copy_group(bursts, sorted.groups().len() as u8, &mut out), 0);
+    sorted
+}
+
+/// **A list of bursts** (`burst-sorter`, `hop-detector`, `elrs-detector`): the input is
+/// read as times and frequencies ([`bursts_of`]), and sorted under two set-ups
+/// ([`sorter_configs`]).
+///
+/// - No list makes the sorter or a detector fault: not one at the end of the time
+///   counter, not one longer than the sorter examines, not one with every burst at the
+///   same moment.
+/// - Every burst examined is in one group or in none; a group holds the bursts it
+///   counts, at least as many and in slots at least as full as the set-up asks, and
+///   states the lowest and highest frequency among them.
+/// - The same list sorts the same way twice, and the same way when every burst is half
+///   a second later or 3 MHz higher: nothing depends on where the list stands, only on
+///   how its bursts lie to each other.
+/// - A group whose bursts are all on one frequency is no hopper, to either detector.
+/// - What a detector says of a group is within what the group holds: no more bursts
+///   used than it has, no fewer channels than the rule asks, a band inside the group's.
+pub fn burst_list(data: &[u8]) {
+    use burst_sorter::{Burst, MAX_BURSTS};
+    use hop_detector::Classification;
+    let mut list = [Burst { t_us: 0, freq_hz: 0 }; LIST_BURSTS];
+    let n = bursts_of(data, &mut list);
+    let bursts = &list[..n];
+    let (elrs_cfg, hop_cfg) = (elrs_detector::Config::default(), hop_detector::Config::default());
+
+    for cfg in sorter_configs() {
+        let sorted = sorted_and_checked(bursts, &cfg);
+        let again = burst_sorter::sort(bursts, &cfg);
+        assert_eq!(sorted.groups(), again.groups());
+        assert!((0..n).all(|i| sorted.group_of(i) == again.group_of(i)));
+
+        // later, and higher: the same groups of the same bursts
+        const LATER_US: u64 = 500_000;
+        const HIGHER_HZ: u64 = 3_000_000;
+        if bursts.last().is_some_and(|b| b.t_us < u64::MAX - LATER_US) {
+            let mut moved = list;
+            for b in moved[..n].iter_mut() {
+                *b = Burst { t_us: b.t_us + LATER_US, freq_hz: b.freq_hz + HIGHER_HZ };
+            }
+            let there = burst_sorter::sort(&moved[..n], &cfg);
+            assert!((0..n).all(|i| sorted.group_of(i) == there.group_of(i)));
+            assert_eq!(sorted.groups().len(), there.groups().len());
+            for (a, b) in sorted.groups().iter().zip(there.groups()) {
+                assert_eq!((a.bursts, a.interval_us, a.fill_pct, a.low_hz + HIGHER_HZ, a.high_hz + HIGHER_HZ), (b.bursts, b.interval_us, b.fill_pct, b.low_hz, b.high_hz));
+            }
+        }
+
+        // each group before the two detectors
+        let mut out = [Burst { t_us: 0, freq_hz: 0 }; MAX_BURSTS];
+        let mut recognised = 0;
+        for (g, group) in sorted.groups().iter().enumerate() {
+            let held = sorted.copy_group(bursts, g as u8, &mut out);
+            let found = hop_detector::classify(&out[..held], &elrs_cfg, &hop_cfg);
+            recognised += found.is_some() as usize;
+            match found {
+                None => {}
+                Some(_) if group.high_hz - group.low_hz <= hop_cfg.freq_tol_hz as u64 => panic!("a group on one frequency is no hopper"),
+                Some(Classification::UnknownHopper(h)) => {
+                    assert!(h.bursts_used as usize <= held && held >= hop_cfg.min_bursts);
+                    assert!(h.distinct_channels >= hop_cfg.min_channels && h.channel_changes + 1 >= h.distinct_channels);
+                    assert!(group.low_hz <= h.low_hz && h.low_hz <= h.high_hz && h.high_hz <= group.high_hz);
+                    assert!(h.interval_us > 0 && h.interval_fit_pct <= 100);
+                }
+                Some(Classification::ExpressLrs(d)) => {
+                    assert!(d.bursts_used as usize <= held && d.bursts_used as usize >= elrs_cfg.min_bursts);
+                    assert!(d.distinct_channels >= 3 && d.distinct_channels <= d.domain.channels);
+                    assert!(d.interval_us > 0 && d.interval_unit_pct <= 100 && d.cadence_pct <= 100);
+                }
+            }
+        }
+        let mut told = 0;
+        let counted = burst_sorter::classify_all(bursts, &cfg, &elrs_cfg, &hop_cfg, |group, _| {
+            assert!(sorted.groups().contains(group));
+            told += 1;
+        });
+        assert_eq!((counted, told), (recognised, recognised));
+    }
+
+    // and the list as it stands, unsorted, before each detector: an answer or none
+    let whole = &bursts[..n.min(MAX_BURSTS)];
+    if let Some(h) = hop_detector::detect_hopper(whole, &hop_cfg) {
+        assert!(h.bursts_used as usize <= whole.len() && h.distinct_channels >= hop_cfg.min_channels && h.low_hz <= h.high_hz);
+    }
+    if let Some(d) = elrs_detector::detect(whole, &elrs_cfg) {
+        assert!(d.bursts_used as usize <= whole.len() && d.distinct_channels >= 3);
     }
 }

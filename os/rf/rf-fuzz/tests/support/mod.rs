@@ -161,6 +161,7 @@ fn add_payload(out: &mut Vec<Seed>, from: &str, payload: &[u8]) {
 
 pub fn seeds() -> Vec<Seed> {
     let mut out = Vec::new();
+    list_seeds(&mut out);
 
     // ---- the ingest path: the replay, whole and in parts, and clocks that misbehave ----
     add(&mut out, "rid_ingest", "replay".into(), &replay_events(&STEPS, 0));
@@ -962,4 +963,83 @@ pub fn adsb_position(type_code: u64, altitude: u64, lat: f64, lon: f64, odd: boo
 /// difference as sign and seven bits.
 pub fn adsb_velocity(subtype: u64, first: (u64, u64), second: (u64, u64), rate: (u64, u64), difference: (u64, u64)) -> u64 {
     19 << 51 | subtype << 48 | first.0 << 42 | first.1 << 32 | second.0 << 31 | second.1 << 21 | rate.0 << 19 | rate.1 << 10 | difference.0 << 7 | difference.1
+}
+
+/// A list of bursts in the form `rf_fuzz::bursts_of` reads: the set-up byte, then each
+/// burst as (time in µs, frequency byte), put in order of time here. Bursts at one
+/// moment keep the order they were given in.
+pub fn burst_list(setup: u8, bursts: &[(u64, u8)]) -> Vec<u8> {
+    let unit = if setup & 0x08 != 0 { 16 } else { 2 };
+    let mut in_order = bursts.to_vec();
+    in_order.sort_by_key(|b| b.0);
+    let (mut out, mut last) = (vec![setup], 0);
+    for (t_us, n) in in_order {
+        let step = u16::try_from((t_us - last) / unit).expect("a step fits sixteen bits");
+        out.extend_from_slice(&step.to_le_bytes());
+        out.push(n);
+        last += step as u64 * unit;
+    }
+    out
+}
+
+/// `packets` of a stand-in link on the ExpressLRS 2.4 GHz plan, as (time, channel): one
+/// every `interval` µs from `t0`, a new channel every four.
+pub fn link_packets(seed: u32, interval: u64, packets: u64, t0: u64) -> Vec<(u64, u8)> {
+    let plan = elrs_detector::DOMAINS.iter().find(|d| d.name == "ISM2G4").expect("the plan is in the table");
+    (0..packets).map(|n| (t0 + n * interval, elrs_detector::sim::hop_channel(seed, n / 4, plan.channels))).collect()
+}
+
+/// A burst every `interval` µs from `t0` on one frequency byte.
+pub fn train(n: u8, interval: u64, count: u64, t0: u64) -> Vec<(u64, u8)> {
+    (0..count).map(|k| (t0 + k * interval, n)).collect()
+}
+
+/// A hopper on no known plan: twelve frequency bytes five apart, visited in an order
+/// that is no ramp, a packet every `interval` µs.
+pub fn hopper(interval: u64, packets: core::ops::Range<u64>) -> Vec<(u64, u8)> {
+    packets.map(|n| (n * interval, (n * 7 % 12) as u8 * 5)).collect()
+}
+
+fn list_seeds(out: &mut Vec<Seed>) {
+    const PLAN: u8 = 0; // channels of the ExpressLRS 2.4 GHz plan
+    const SUB_GHZ: u8 = 1; // 868 MHz and steps of 100 kHz
+    const FINE: u8 = 2; // 2 400 MHz and steps of 50 kHz
+    const BANDS: u8 = 3; // steps of 40 MHz from zero
+    const LATE: u8 = 0x04;
+    const SLOW: u8 = 0x08;
+    let mut list = |name: &str, setup: u8, parts: &[Vec<(u64, u8)>]| add(out, "burst_list", name.into(), &burst_list(setup, &parts.concat()));
+
+    let link = link_packets(0x00C0_FFEE, 4_000, 100, 0);
+    list("link", PLAN, std::slice::from_ref(&link));
+    // a burst every 2.5 ms on one channel beside it: every 20 ms the two start together
+    list("link-and-train", PLAN, &[link.clone(), train(79, 2_500, 156, 0)]);
+    // the same with the train's burst first in the list where they do
+    list("train-and-link", PLAN, &[train(79, 2_500, 156, 0), link.clone()]);
+    list("two-links", PLAN, &[link_packets(0x1111, 4_000, 120, 0), link_packets(0x2222, 6_666, 72, 1_700)]);
+    // a hopper that stays sixteen packets on a channel of its own, in the middle of the list
+    list("hopper-with-a-stay", SUB_GHZ, &[hopper(2_000, 0..60), train(200, 2_000, 16, 120_000), hopper(2_000, 76..136)]);
+    // a train of twice a hopper's interval, in step with it
+    list("train-in-step", SUB_GHZ, &[hopper(4_000, 0..100), train(200, 8_000, 50, 0)]);
+    // and one of the hopper's own interval, exactly between its packets
+    list("train-between", SUB_GHZ, &[hopper(4_000, 0..100), train(200, 4_000, 100, 2_000)]);
+    // traffic on three frequencies at no regular times
+    let mut state = 9u64;
+    let mut t = 0;
+    let traffic: Vec<(u64, u8)> = (0..150)
+        .map(|_| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            t += 400 + (state >> 33) % 12_000;
+            (t, [40u8, 120, 200][(state >> 20) as usize % 3])
+        })
+        .collect();
+    list("traffic", FINE, &[traffic]);
+    list("link-at-the-end-of-the-counter", PLAN | LATE, std::slice::from_ref(&link));
+    // 270 bursts: the sorter examines 256
+    list("more-than-the-sorter-examines", PLAN, &[link_packets(0x00C0_FFEE, 4_000, 114, 0), train(79, 2_500, 156, 0)]);
+    // two hoppers 800 MHz apart, each on four frequencies 40 MHz apart
+    let low: Vec<(u64, u8)> = (0..80u64).map(|n| (n * 5_000, (n * 3 % 4) as u8)).collect();
+    let high: Vec<(u64, u8)> = (0..60u64).map(|n| (1_300 + n * 6_667, 20 + (n * 3 % 4) as u8)).collect();
+    list("two-bands", BANDS, &[low, high]);
+    // a packet every 50 ms, with the coarse unit of time
+    list("slow-hopper", SUB_GHZ | SLOW, &[hopper(50_000, 0..40)]);
 }

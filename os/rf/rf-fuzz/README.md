@@ -1,9 +1,11 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # rf-fuzz
 
-Checks for the code in this workspace that reads bytes an unknown sender chose. Each check
-takes any byte string, runs the code on it, and panics when something that must hold for
-every input does not. See the workspace [README](../README.md).
+Checks for the code in this workspace that reads bytes an unknown sender chose, and one
+for code a step further in: the sorter of a list of bursts and the two detectors of
+hoppers behind it. Each check takes any byte string, runs the code on it, and panics when
+something that must hold for every input does not. See the workspace
+[README](../README.md).
 
 Backlog item R0-2 of
 [`SPECTRUM_AWARE_BACKLOG.md`](../../../docs/roadmap/SPECTRUM_AWARE_BACKLOG.md) asks, at its
@@ -26,6 +28,7 @@ same way. This crate and
 | `dji_droneid` | `dji-droneid-decoder` and the record made from a frame | Refused only when too short; text within its field; every position given is on the globe; a record exactly when the frame passes the plausibility gate |
 | `ais_line` | `ais-decoder`: lines of text from a receiver of ships' position broadcasts, the two position reports in them, and the check on two places in a row | A line is read or refused and nothing else; a line read has the checksum it states, and one character changed is refused for it; a report comes only from one line of the stated length with every field inside its width; any other message is named and not read; a place is given exactly when it is on the globe; the distance between two places is the same both ways |
 | `adsb_frame` | `adsb-decoder`: frames of 14 bytes as aircraft broadcast them, the position and velocity reports in them, the place from two reports or from one beside a place, and the check on two places in a row | A frame is read or refused and nothing else, and only at 14 bytes, in format 17 or 18, with a parity that holds; each frame is also read with the right parity put in, and then one bit changed is refused; every field of a report is inside its range, and "no information" and a full field are never a measurement; any other message is named and not read; a pair gives a place on the globe or none, and the later report beside that place gives it again |
+| `burst_list` | `burst-sorter`, `hop-detector` and `elrs-detector`: a list of bursts, each a time and a frequency, as a band may hold them (a set-up byte says what a frequency byte means, where the times start and how coarse they are; at most 272 bursts, of which the sorter examines 256) | Under both of the sorter's set-ups (trains on one frequency first, and timing alone): at most eight groups; every burst examined is in one group or in none, and the counts add up; a group's band is its members' lowest and highest frequency, it has at least the fewest bursts a group may have, and its fill is a percentage; a group copied out is its members in time order, whole or cut to the room given; the same list sorts the same way twice, and the same way when every burst is half a second later and 3 MHz higher; a group no wider than the frequency tolerance is never called a hopper; a firing's counts stay inside its group, its frequencies inside the group's band and its confidence under the rule's most; the count of groups a rule fired on is the count of firings |
 
 Every record made along the way is also checked against the evidence rules: an Observation
 of low confidence, never marked verified, never an identity, never an alert on its own, and
@@ -36,7 +39,8 @@ free of personal data after `minimised()`.
 - **In this workspace's tests** (`tests/checks.rs`, so on every change to `os/rf`): every
   seed through every check, 500 000 mutations of the seeds per check, the same number of
   mutations that pile up on one another, and random bytes. The generator has a fixed seed,
-  so a failure repeats. This is not coverage-guided.
+  so a failure repeats. This is not coverage-guided. `burst_list` costs far more a run
+  than a parser's check and gets a fiftieth of those numbers.
 - **With libFuzzer** (`tools/fuzz/heqk-rf`, one target per check, run by
   `tools/fuzz/run.sh` beside the kernel's targets), which is coverage-guided.
 
@@ -47,7 +51,7 @@ cargo run -p rf-fuzz --example seeds -- <directory>    # write the seed corpus
 
 ## The seed corpus
 
-138 inputs, written by `examples/seeds.rs` and never stored in the repository:
+150 inputs, written by `examples/seeds.rs` and never stored in the repository:
 the fixed replay sequence of `rid-ingest`, whole and in parts, with clocks that jump and go
 back; every layer found inside it (events, advertisements, elements, payloads, single
 messages); a message pack with one message of every kind and a two-page authentication
@@ -73,7 +77,13 @@ of one place, north, south and beyond 87°; a pair and then another three kilome
 another far off; a pair across a change in the number of longitude zones; a height from a
 navigation receiver; velocity over the ground, with full fields, and through the air;
 another message; format 18 read and not read; another format; a wrong parity; half a
-frame).
+frame); and twelve lists of bursts (a made-up link on a 2.4 GHz plan; the link with a
+train on one frequency beside it, the train's burst first where the two start together
+and the link's first; two links; a hopper that stays on one channel for a while; a train
+in step with a hopper and one exactly between its packets; traffic with no timing; the
+link at the end of the time counter; more bursts than the sorter examines; hoppers in two
+bands; a slow hopper in coarse time). A test pins what the sorter and the rules make of
+each, under both set-ups.
 
 **Every seed is made up**, from the layouts the parsers read. None is a recording of a real
 controller, chip, aircraft, receiver or vessel.
@@ -211,6 +221,35 @@ adsb_frame:  Done 18359419 runs in 301 second(s)   cov 118 -> 163   0 crashes
 
 It has not run in CI either.
 
+`burst_list` was added on 2026-12-28 with twelve seeds (lists built here, no recording)
+and run the same way, 300 s, without the sanitizer, under a memory limit of 2048 MB:
+
+```
+burst_list:  Done 101441 runs in 301 second(s)   cov 287 -> 362   0 crashes
+```
+
+A run sorts a list six times and puts every group before the rules, so it is hundreds of
+times slower than a parser's. It has not run in CI.
+
+### What the `burst_list` check stops, and what it does not
+
+57 faults were put into `burst-sorter`, one at a time (a threshold moved, a condition
+dropped or turned round, a pass left out), and this crate's tests were run on each with a
+tenth of the usual mutations:
+
+| | Faults |
+|---|---|
+| A test of this crate failed | 26 |
+| of those, only the test that pins the twelve seeds | 21 |
+| of those, the stated properties too (on seeds or on mutations) | 5 |
+| Nothing here failed | 31 |
+
+The 31 move a decision about which emitter a burst belongs to: the properties say
+what a sorted list must look like, not which sorting is right. `burst-sorter`'s own tests,
+with `rf-correlate`'s and `spectrum-ingest`'s scenes, stop all 57. So this check is for
+what those tests do not try: lists nobody thought of, which must still come out as a
+sorted list and never stop the code.
+
 Limits:
 
 - A pass means no input tried broke a stated property. It is not a proof.
@@ -218,11 +257,16 @@ Limits:
   a question for a capture, and there is none.
 - A property not stated is not checked. The checks do not model what a track should hold
   after a given sequence; the unit tests of `rid-ingest` do that for the cases they cover.
-- Only the code that reads bytes from the air, from the wired link to a sensor unit or
+- The code that reads bytes from the air, from the wired link to a sensor unit or
   from a ship or aircraft receiver is covered, with the count made from the first and the node's path from a sensor's record to
-  an event. The
-  Layer-3 crates take numbers a local front end measured, not bytes a sender chose, and are
-  not fuzzed here.
+  an event. Of the
+  Layer-3 crates, which take numbers a local front end measured and not bytes a sender
+  chose, only the sorter and the two detectors of hoppers have a check, on a list of
+  bursts. The steps from samples and spectra to that list (`iq-spectrum`,
+  `burst-extract`, `spectrum-ingest`, `steady-detector`) and the correlator have none.
+- `burst_list` says a sorted list is well formed and stays so when moved in time and
+  frequency. It does not say the sorting is right: 31 of 57 faults put into the sorter
+  pass it (above).
 - `ais_line` checks the reader of a line and of a report. It does not check that a field
   sits where the layout puts it: the unit tests of `ais-decoder` do that, against four
   published lines and against lines built from the layout.
