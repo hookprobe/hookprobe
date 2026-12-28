@@ -89,6 +89,18 @@ A frame is the plaintext of one HTP v2 record after the type byte `0x03`:
   - the wait starts at 250 ms. Once a first acknowledgement was timed it is the smoothed time plus four times
     its variation (RFC 6298), never under 100 ms. A time is taken once a message, and never from a message that
     had a part sent again.
+- **Turns** (2026-12-28). A node may have one buffer for the requests and answers of all its sessions, and then
+  takes one exchange at a time. To a device whose turn it is not, it sends nothing.
+  - **The call.** A request's acknowledgement that names no part (parts held 0) says "I hold nothing of this
+    request, send it now". The device then sends every part from the first, at once, at most 8 times for one
+    request. A node sends it to the device that has waited longest when the buffer is free. It is no new frame;
+    before 2026-12-28 a device ignored it, and such a device goes on with its timer.
+  - **The end of a turn**, only while another device waits: 2 s without a new part or acknowledgement, 10 s in
+    all without the time the command ran, or a newer exchange of the same session. A session whose turn was
+    taken away comes after the others for 10 s.
+  - While a command runs, parts of a newer exchange of its session are dropped and not acknowledged.
+  - The rules are `hsp_link::desk`. The kernel's storage service has its own simpler rule and does not use
+    them yet.
 - **Repeats.** A part already held is acknowledged and not written again. A request that is whole is
   acknowledged again and never run twice.
 - **An answer that never comes.** Once the request is whole at the node, the answer is the node's to send,
