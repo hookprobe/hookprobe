@@ -207,6 +207,8 @@ HSH() { curl -s -m 10 -b "$JARH" -H "Origin: $B" -H "X-HQ-CSRF: $HCS" -H 'Conten
 [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 -b "$JARH" -H 'Origin: https://evil.example' -H "X-HQ-CSRF: $HCS" --data-binary 'info' "$B/api/hsh")" = 403 ] && ok "POST /api/hsh refuses a foreign Origin" || bad "/api/hsh foreign origin"
 HSH info | grep -q "HEQK Management Environment" && ok "web console: a view command answers on the session" || bad "web console info: $(HSH info | head -3)"
 HSH "config confirm" | grep -q "needs an owner-signed envelope" && ok "web console: config confirm on the session alone is refused (R6 = D)" || bad "web console confirm: $(HSH 'config confirm' | head -3)"
+AS=$(curl -s -m 10 -b "$JARH" "$B/api/access" | jget "[(r['what'], r['why'], r['user'], r['count']) for r in d['rows'] if r['op']=='hsh config confirm']")
+grep -q "^\[('denied', 'needs an owner-signed envelope', 'owner', 1)\]" <<<"$AS" && ok "the access record names the refused shell command, its reason and who ran it" || bad "access record of the shell: $AS"
 # the session seq: a replayed / stale / missing ?seq= is refused (409) before the line runs, like every other write
 HQ=$(HSQ "$JARH"); HSH info "$HQ" | grep -q "HEQK Management Environment" && [ "$(HSH info "$HQ")" = '{"ok":false,"refused":"replay"}' ] \
   && [ "$(HSH info $((HQ-1)))" = '{"ok":false,"refused":"replay"}' ] && [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 -b "$JARH" -H "Origin: $B" -H "X-HQ-CSRF: $HCS" --data-binary info "$B/api/hsh")" = 409 ] \

@@ -4,7 +4,8 @@
 //!
 //! One place for all routes, so a new route is recorded without a line of its own. The outcome is read from the
 //! finished answer; nothing here allows or refuses anything. Rule 152 (`rules::RULE_OWNER_KEY`) reports many wrong
-//! owner keys. Uploads of the bench model route (`mcserve::model_conn`) and the management shell do not pass here.
+//! owner keys. A shell command is recorded by its first two words, a privileged one with the shell's own verdict. Uploads
+//! of the bench model route (`mcserve::model_conn`) do not pass here.
 
 use crate::http::{self, Body, Req, Response};
 use crate::mcauth::{self, Auth};
@@ -25,13 +26,18 @@ const WRONG_KEY: &str = "re-authentication failed";
 pub fn serve(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: impl FnOnce() -> Option<[u8; 16]>, scratch: &mut [u8]) -> Response {
     // before the answer: a logout ends the session it came with
     let session = if auth.check(req.session, now_ms) { mcauth::session_tag(req.session) } else { [0; 4] };
+    let privileged = crate::mgmtenv::journaled().0;
     let r = http::handle(req, st, auth, now_ms, rand16, scratch);
     let peer = u32::from_be_bytes(req.peer);
-    let (leases, _) = st.lease_table();
-    let mac = leases.iter().find(|l| l.used && peer != 0 && l.ip == req.peer).map_or([0; 6], |l| l.mac);
+    let (leases, lease_now) = st.lease_table();
+    let mac = leases.iter().find(|l| l.used && peer != 0 && l.ip == req.peer && l.expires > lease_now).map_or([0; 6], |l| l.mac);
     let mut act = Act { what: What::Changed, peer, mac, session, op: Text::of(req.path), why: Text::EMPTY };
+    #[cfg(feature = "hsh")]
+    if req.post && req.path == "/api/hsh" && r.status == 200 {
+        shell_op(req, &mut act);
+    }
     let l = log();
-    match outcome(req, &r, scratch, &mut act) {
+    match outcome(req, &r, scratch, privileged, &mut act) {
         Some(what) => l.note(Act { what, ..act }, now_ms),
         None => l.read(&act, now_ms),
     }
@@ -41,8 +47,20 @@ pub fn serve(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: impl
     r
 }
 
-/// What this request was; `None`: it only read, or it was a page anyone may open.
-fn outcome(req: &Req, r: &Response, scratch: &[u8], act: &mut Act) -> Option<What> {
+/// A shell line by its first two words ("hsh config confirm"), never its arguments.
+#[cfg(feature = "hsh")]
+fn shell_op(req: &Req, act: &mut Act) {
+    let line = req.body.split(|&b| b == b'\n' || b == b'\r').next().unwrap_or(b"");
+    let (mut words, mut name) = ([0u8; 64], [0u8; 68]);
+    let n = crate::hsh::journal_words(line, &mut words);
+    name[..4].copy_from_slice(b"hsh ");
+    name[4..4 + n].copy_from_slice(&words[..n]);
+    act.op = Text::of(core::str::from_utf8(&name[..4 + n]).unwrap_or("hsh"));
+}
+
+/// What this request was; `None`: it only read, or it was a page anyone may open. `privileged`: how many privileged
+/// operations were judged before it.
+fn outcome(req: &Req, r: &Response, scratch: &[u8], privileged: u64, act: &mut Act) -> Option<What> {
     let body = match r.body {
         Body::Scratch(n) => scratch.get(..n).and_then(|b| core::str::from_utf8(b).ok()).unwrap_or(""),
         _ => "",
@@ -63,6 +81,18 @@ fn outcome(req: &Req, r: &Response, scratch: &[u8], act: &mut Act) -> Option<Wha
         let why = ["\"refused\":\"", "\"error\":\""].iter().find_map(|k| body.split_once(k)).and_then(|(_, t)| t.split('"').next()).unwrap_or("");
         act.why = Text::of(why);
         return Some(if why == WRONG_KEY { What::KeyRefused } else { What::Denied });
+    }
+    if req.post && req.path == "/api/hsh" && r.status == 200 {
+        // a shell line that needs no envelope only reads; the others were judged by `mgmtenv`
+        let (n, _, allowed) = crate::mgmtenv::journaled();
+        if n == privileged {
+            return None;
+        }
+        if !allowed {
+            act.why = Text::of(body.split_once("refused: ").and_then(|(_, t)| t.lines().next()).unwrap_or("refused"));
+            return Some(What::Denied);
+        }
+        return Some(What::Changed);
     }
     if !api || !req.post || r.status >= 300 {
         return None;
