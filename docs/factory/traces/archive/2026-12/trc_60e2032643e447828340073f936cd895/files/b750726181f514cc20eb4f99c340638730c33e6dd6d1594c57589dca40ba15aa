@@ -1,0 +1,64 @@
+**Factory proposal, type `mc-ui-feature` (ADR 0084). DRAFT: a person reviews and merges.**
+
+**Merge after `ci-ok` has finished on this pull request, not before.** Mark it ready and choose "Enable auto-merge" (or `gh pr merge --auto --squash`): GitHub then merges it when the check passes.
+
+This changes the Mission Control UI embedded in the heqk image, so the CM5 shipping payload changes; until the soak a person decides whether it merges (shipping-payload rule).
+
+This is a new feature, so it stays a draft until a person has looked at the screen itself, on a wide window and on a phone.
+
+No existing test asserts the new behaviour: the gates prove that the UI still builds and that nothing old broke. Read the acceptance points in the issue against the screen. A unit test can follow as an mc-ui-test.
+
+### Notes from the agent
+
+## What I built
+
+The device drawer in My Network now shows one plain sentence under the zone, saying why the device is in it. The sentence comes from `policy_basis` in `/api/devices`.
+
+## Acceptance points
+
+- One sentence for each of the four values (`default`, `signed`, `owner_rule`, `new_device`): the `BASIS` map and the Zone fact in `os/mission-control/src/components/NetworkLive.tsx`.
+- No `policy_basis` (older device): no sentence and no extra element, so the drawer is otherwise unchanged (`NetworkLive.tsx`; the field is optional in `os/mission-control/src/store/api.ts`).
+- Unknown value: the map has no entry for it, so the sentence is left out (`NetworkLive.tsx`).
+- Sample devices claim no basis: the sample rows are unchanged and set no `policy_basis` (`NetworkLive.tsx`).
+
+## What I checked
+
+I read `os/kernel/kernel/src/mcstate.rs` (writes `policy` and `policy_basis` as strings for each DHCP lease) and `os/kernel/kernel/src/devpolicy.rs` (`Basis::name` gives exactly the four values). I could not build or run the UI; the gates will. A person should look at where the sentence sits in the two-column facts block of the drawer.
+
+### Run evidence
+
+- scope: allowed `os/mission-control/src/**`, denied `os/mission-control/src/env.d.ts`; limits 350 lines / 8 files: PASS (twice, from trusted copies)
+- autofix guard (protected paths, weakened checks, suppressions): PASS (twice, from trusted copies)
+- gate(s) `g0 g3` re-ran green on the change, in a job that holds no secrets
+- independent review (ADR 0084 D2): a second model call read the diff and raised no objection. That is not an approval; see below.
+- run: https://github.com/hookprobe/hookprobe/actions/runs/52323242233
+
+### Independent review (model, cannot approve)
+
+Notes from the reviewer: The patch is small, in scope, shows no sentence for a missing or unknown `policy_basis`, and leaves the sample devices without one. I could not check these: that `mcstate.rs` writes `policy_basis` with these four values and meanings (in particular whether `new_device` always means restricted and `default` always means full access), that `Show` is already imported in NetworkLive.tsx, and that the new span renders on its own line under the zone, so please look at the drawer. Also check that the sentence stays correct right after you change a device's zone in the drawer, and when `policy` is a value the UI does not know, since the zone then displays as full access.
+
+This was a second model call with no tools. It saw the task type's rules, the issue and the diff, and nothing of the author's session. It can refuse a change; it cannot approve one. "No objection" is not an approval, whatever the notes above say: a person still reviews this pull request, and a person merges it.
+
+Refs #3140
+### Lesson to file (reviewer)
+
+Did this run show something a later run should start from? If so, copy the block below to
+`docs/factory/lessons/NNNN-short-slug.md` (the next free number), write the body, and open a pull
+request of your own. If not, ignore it. Nothing was written to the lesson store, and this block is
+given to no run.
+
+    ---
+    id: NNNN
+    title: (one sentence, the rule itself)
+    status: candidate
+    date: 2026-12-28
+    paths:
+      - os/mission-control/src/components/NetworkLive.tsx
+      - os/mission-control/src/store/api.ts
+    evidence:
+      - PR #NNNN (this pull request)
+      - issue #3140
+    ---
+    **What happened.** (the reviewer writes this)
+    **Rule.**
+    **How to apply.**

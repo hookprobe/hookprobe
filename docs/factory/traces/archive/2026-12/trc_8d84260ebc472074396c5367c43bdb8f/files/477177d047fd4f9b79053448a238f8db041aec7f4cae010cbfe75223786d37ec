@@ -1,0 +1,5 @@
+**What was dead.** `docs/architecture/runtime-engine-map.md` line 6 named `legacy/linux-tier/` as the place where the code "now lives". The checkout has no such directory.
+
+**What changed.** Marked removed: "lived under `legacy/linux-tier/` (since removed from the repository; ...)". "now lives" became "lived" on line 5 so the sentence does not contradict itself. The wording matches `docs/architecture/driver-strategy.md`. The link to `docs/PATHS.md` is unchanged.
+
+**How it was verified.** File searches for `legacy/linux-tier/**/Cargo.toml`, `**/*linux-tier*` and `**/modules/*/module.yaml` found nothing. `docs/factory/gaps-and-build-plan-2026-12.md` records that the directory was removed on 2026-11-20.

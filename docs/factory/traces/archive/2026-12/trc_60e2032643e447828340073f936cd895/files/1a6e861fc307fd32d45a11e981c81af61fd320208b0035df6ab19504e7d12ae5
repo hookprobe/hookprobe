@@ -1,0 +1,14 @@
+## What I built
+
+The device drawer in My Network now shows one plain sentence under the zone, saying why the device is in it. The sentence comes from `policy_basis` in `/api/devices`.
+
+## Acceptance points
+
+- One sentence for each of the four values (`default`, `signed`, `owner_rule`, `new_device`): the `BASIS` map and the Zone fact in `os/mission-control/src/components/NetworkLive.tsx`.
+- No `policy_basis` (older device): no sentence and no extra element, so the drawer is otherwise unchanged (`NetworkLive.tsx`; the field is optional in `os/mission-control/src/store/api.ts`).
+- Unknown value: the map has no entry for it, so the sentence is left out (`NetworkLive.tsx`).
+- Sample devices claim no basis: the sample rows are unchanged and set no `policy_basis` (`NetworkLive.tsx`).
+
+## What I checked
+
+I read `os/kernel/kernel/src/mcstate.rs` (writes `policy` and `policy_basis` as strings for each DHCP lease) and `os/kernel/kernel/src/devpolicy.rs` (`Basis::name` gives exactly the four values). I could not build or run the UI; the gates will. A person should look at where the sentence sits in the two-column facts block of the drawer.
