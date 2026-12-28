@@ -150,6 +150,18 @@ Two earlier rounds do not count: one ran on a filtered line, in the other the br
 
 **The credits travel inside the list.** `build_list.py build --credits FILE` writes the makers' credits and licence texts into `BLOCK.TXT` as comments, so they are signed with it and go wherever it goes. With them the same 8,306 names have sha256 `38561198ea004e594a291b95de42ec138c62b26765cbc74333a7991dcc6d6035`.
 
+**Tried in a virtual machine (2026-12-28).** heqk booted in QEMU on the Mac with this list and the exceptions on its disk, signed with a throwaway key. A temporary test, not in the tree, put DNS questions from one client through Shield's own packet code, for A, AAAA and HTTPS:
+
+| state | the 8,307 names of the bench list (with the made-up malware name) | 38 names from ordinary websites |
+|---|---|---|
+| on | 8,305 blocked, the 2 exceptions open | all open |
+| paused | 8,306 open, the malware name blocked | all open |
+| after the pause | 8,305 blocked, the 2 exceptions open | all open |
+| profile off | 8,306 open, the malware name blocked | all open |
+| on again | 8,305 blocked, the 2 exceptions open | all open |
+
+A copy with one character changed after signing was refused; no name was loaded from it. Not covered: a real network with real answers, the pages of Mission Control, and aliases.
+
 **Ready for a bench box:** `tools/shield-lists/check_box.py ADDRESS on|paused|off` asks a device's DNS whether an ad name, an exception, an ordinary site and a made-up malware name get the answer its state promises. It tells Shield's own refusal (Extended DNS Error 15) from any other "no such name". It has not run against a device yet.
 
 **Disclosure:** the shares were counted once before and once after the exceptions, on the names section 3 uses, the sealed office set among them. The second count was reported to intel-data only afterwards.
