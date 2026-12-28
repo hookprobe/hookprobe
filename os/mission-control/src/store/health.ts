@@ -8,6 +8,7 @@ import { createSignal } from 'solid-js';
 import { setDeployMode, setSubstrate, setDeviceStats, type DeployMode } from './mock';
 import { setDeviceCapabilities, setBuildGrants, buildGrantsOf } from './capabilities';
 import { setWifiDriver, parseWifiDriver, setWifiSelfHeal, parseWifiSelfHeal } from './wifiDriver';
+import { setDeviceCert, parseDeviceCert } from './deviceCert';
 
 const MODES: readonly DeployMode[] = ['standalone', 'cloud-linked', 'self-hosted'];
 let once: Promise<void> | null = null;
@@ -37,6 +38,8 @@ interface Health {
   clock?: string;
   /** ADR 0065: the out-of-kernel Wi-Fi driver's measured health (store/wifiDriver.ts). */
   wifi_driver?: unknown;
+  /** The device certificate's coverage (store/deviceCert.ts). */
+  tls?: unknown;
   wan?: { up: boolean; ip: string; mode: string; ipv6: boolean; clients: number; pkts_out: number; pkts_in: number; dns_inspected: number; dns_blocked?: number; blocklist?: number };
 }
 
@@ -51,6 +54,7 @@ async function readHealth(): Promise<'ok' | 'absent' | 'error'> {
     if (Array.isArray(h.capabilities)) setDeviceCapabilities(h.capabilities);
     setWifiDriver(parseWifiDriver(h.wifi_driver));
     setWifiSelfHeal(parseWifiSelfHeal(h as unknown as Record<string, unknown>));
+    setDeviceCert(parseDeviceCert(h.tls));
     if (h.mode && (MODES as readonly string[]).includes(h.mode)) setDeployMode(h.mode as DeployMode);
     if (typeof h.hosts_active === 'number' && typeof h.detections_cap === 'number') {
       setDeviceStats({
