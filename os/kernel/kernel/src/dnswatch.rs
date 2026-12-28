@@ -413,8 +413,9 @@ pub fn selftest() -> bool {
 pub const RULE_DNS_PRIVATE: u16 = 151;
 /// In [`private_answer`]'s result: the answer was 0.0.0.0 or `::`. On Linux such an address is the asking device itself,
 /// so it is a finding; it is also what a filtering DNS service answers for a blocked name (Neuro doc 119 section 5.3).
-/// Both stay reported (operator 2026-12-28), but on a cooldown of their own: a blocked advert must not hide an answer
-/// that points at another machine at home.
+/// Both stay reported, but at most once per device and day (operator 2026-12-28; Neuro doc 129: a TV behind such a
+/// service would raise 20 to 120 events a day at one per 5 minutes), and apart from the other inside addresses: a
+/// blocked advert must not hide an answer that points at another machine at home. Every one is counted.
 pub const ZERO: u64 = 1 << 32;
 static PRIVATE_SEEN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 static ZERO_SEEN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
@@ -422,6 +423,42 @@ static ZERO_SEEN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64:
 /// Answers of this kind seen since boot (every one, not only those that raised an event).
 pub fn private_seen() -> u64 {
     PRIVATE_SEEN.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// When each device was last reported for a 0.0.0.0 or `::` answer: client << 32 | seconds since start + 1; 0 = free. A
+/// table of its own: in the shared cooldown table (`rules::refire_ok`) another rule's entry takes the place long before
+/// a day is over. Lost at a restart, so a device can be reported once more after one.
+const ZERO_DAY_S: u64 = 86_400;
+const ZERO_N: usize = 128;
+type ZeroDay = [core::sync::atomic::AtomicU64; ZERO_N];
+static ZERO_DAY: ZeroDay = [const { core::sync::atomic::AtomicU64::new(0) }; ZERO_N];
+
+/// May this device be reported for such an answer now? A `true` starts its day. With more than `ZERO_N` devices within
+/// a day the longest-waiting one gives up its place: an event too many, never one too few.
+pub fn zero_due(client: u32, now: u64) -> bool {
+    zero_due_in(&ZERO_DAY, client, now)
+}
+
+fn zero_due_in(tab: &ZeroDay, client: u32, now: u64) -> bool {
+    use core::sync::atomic::Ordering::Relaxed;
+    let now = now.min(u32::MAX as u64 - 1) + 1;
+    let (mut pick, mut oldest) = (0, u64::MAX);
+    for (i, s) in tab.iter().enumerate() {
+        let v = s.load(Relaxed);
+        let at = v & 0xffff_ffff;
+        if v != 0 && (v >> 32) as u32 == client {
+            if now.saturating_sub(at) < ZERO_DAY_S {
+                return false;
+            }
+            pick = i;
+            break;
+        }
+        if at < oldest {
+            (pick, oldest) = (i, at); // a free place has time 0
+        }
+    }
+    tab[pick].store((client as u64) << 32 | now, Relaxed);
+    true
 }
 
 /// Those of them that were 0.0.0.0 or `::` and nothing else.
@@ -583,15 +620,24 @@ pub fn private_selftest() -> bool {
     let n = msg(&mut b, pub_name, OK, &[(1, &[93, 184, 216, 34])]);
     reply(&b[..n], c1);
     let event = first && second_client && cooled && private_seen() - seen0 == 3;
-    // 0.0.0.0 and `::` have their own cooldown: neither they nor a home address silences the other
+    // 0.0.0.0 and `::` have a limit of their own: neither they nor a home address silences the other
     let (c3, z0, e0) = (u32::from_be_bytes([10, 99, 0, 93]), zero_seen(), crate::telemetry::rule_hits());
     let mut say = |a: &[u8; 4]| { let n = msg(&mut b, pub_name, OK, &[(1, a)]); reply(&b[..n], c3); crate::telemetry::rule_hits() - e0 };
     let own_wait = [say(&[0; 4]), say(&[0; 4]), say(&[192, 168, 1, 1]), say(&[192, 168, 1, 1]), say(&[0; 4])] == [1, 1, 2, 2, 2] && zero_seen() - z0 == 3;
-    let zeros = zeros && own_wait;
+    // once a day per device: at the start, one second before the day is over, when it is over; a second device has its
+    // own day; other devices up to the table's size do not take the place; past it the oldest gives way
+    let tab: ZeroDay = [const { core::sync::atomic::AtomicU64::new(0) }; ZERO_N];
+    let day = zero_due_in(&tab, 7, 100) && !zero_due_in(&tab, 7, 100 + ZERO_DAY_S - 1) && zero_due_in(&tab, 8, 200)
+        && (0..ZERO_N as u32 - 2).all(|i| zero_due_in(&tab, 1_000 + i, 300)) && !zero_due_in(&tab, 7, 400) && !zero_due_in(&tab, 8, 400)
+        && zero_due_in(&tab, 7, 100 + ZERO_DAY_S) && zero_due_in(&tab, 9, 100 + ZERO_DAY_S) && zero_due_in(&tab, 8, 100 + ZERO_DAY_S);
+    for s in ZERO_DAY.iter() {
+        s.store(0, core::sync::atomic::Ordering::Relaxed); // the test address must not use up a real device's day
+    }
+    let zeros = zeros && own_wait && day;
     crate::rules::refire_reset();
     let pass = hit4 && behind && hit6 && public_quiet && local_quiet && windows && other_quiet && event && zeros;
     arch_aarch64::_print(format_args!(
-        " [P-dns-private] {} — rule 151 (Neuro doc 119, event-only; the reply is never changed): a public name answered with 192.168/16, 10/8, 172.16/12, 127/8 or 0.0.0.0 is found={} also as the third answer behind a CNAME and a public address={} with an IPv6 unique-local, loopback or IPv4-mapped inside address={} | a public address, 172.32/16, 100.64/10, a global IPv6 address and a 4-byte TXT record are not={} a name that is local by its form (.local, .lan, home.arpa, one label) is not={} the Windows connection test is not, look-alikes are={} a query, an NXDOMAIN and a cut answer are not={} | one low event per client in the cooldown, a second client its own, every answer counted={} | 0.0.0.0 and :: are reported on a cooldown of their own and never hide a home address={}\n",
+        " [P-dns-private] {} — rule 151 (Neuro doc 119, event-only; the reply is never changed): a public name answered with 192.168/16, 10/8, 172.16/12, 127/8 or 0.0.0.0 is found={} also as the third answer behind a CNAME and a public address={} with an IPv6 unique-local, loopback or IPv4-mapped inside address={} | a public address, 172.32/16, 100.64/10, a global IPv6 address and a 4-byte TXT record are not={} a name that is local by its form (.local, .lan, home.arpa, one label) is not={} the Windows connection test is not, look-alikes are={} a query, an NXDOMAIN and a cut answer are not={} | one low event per client in the cooldown, a second client its own, every answer counted={} | 0.0.0.0 and :: are reported once per device and day, all counted, and never hide a home address={}\n",
         if pass { "PASS" } else { "FAIL" }, hit4, behind, hit6, public_quiet, local_quiet, windows, other_quiet, event, zeros));
     pass
 }
