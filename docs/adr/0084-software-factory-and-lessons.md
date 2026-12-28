@@ -52,8 +52,8 @@ relaxed by throughput. Human reading of the diff is mandatory, not optional, for
 signing, the enforcement path (`decide()` and everything ADR 0023 governs), cryptography, the gate machinery
 itself, and governance files.
 
-*Amendment A1 (below, proposed 2026-12-27) narrows the first two sentences for one task type. Until the operator
-accepts it, D1 stands as written.*
+*Amendment A1 (below, accepted and in force since 2026-12-27) narrows the first two sentences for one task type,
+`cleanup`. For everything else D1 stands as written.*
 
 ### D2 · One run contract
 Every factory run, of any task type, is a fixed sequence in which deterministic steps sit between agent steps:
@@ -314,8 +314,9 @@ there; the merge of this change is the operator's acceptance.
 
 ## Amendment A1 · GitHub auto-merge for a `cleanup` proposal (proposed 2026-12-27)
 
-**Status: accepted 2026-12-27** (the operator merged the pull request that added this section, #3005). **Not in
-force:** the repository variable below is not set, so every proposal is still a draft.
+**Status: accepted 2026-12-27** (the operator merged the pull request that added this section, #3005). **In force
+since 2026-12-27:** the repository variable below was set to `on` on the operator's instruction. Seen live: #3051
+(2026-12-27, its issue closed by hand) and #3092 (2026-12-27, its issue closed by the merge).
 
 ### Why
 D1 says a named person merges every change. For the smallest factory proposals that became a formality with a
@@ -369,8 +370,8 @@ accepted; this amendment does not edit it.
 
 ## Amendment A2 · A fifth task type, `mc-ui-test`: one new unit test file (proposed 2026-12-27)
 
-**Status: proposed.** The operator accepts it by merging the pull request that adds this section. A live run
-also needs the label and one first run in report mode (below).
+**Status: accepted 2026-12-27** (the operator merged the pull request that added this section, #3012). The label
+exists and the first run, in report mode, is done: run 52128849257 on issue #3019, merged by a person as #3032.
 
 ### Why
 D3 lists four task types. None may write a test: D7 made the Mission Control specs and unit tests protected
