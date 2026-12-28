@@ -1,7 +1,7 @@
 # =============================================================================
 # factory-plan.yml — the feature queue's planner (ADR 0084 Amendment A4).
 #
-# Once a day (and on demand), on the default branch: tools/factory/plan.py reads docs/factory/backlog.json, the
+# After a merge that can free the queue, once a day and on demand, on the default branch: tools/factory/plan.py reads docs/factory/backlog.json, the
 # reviewed list of small features taken from the gap registers, the build plan, the dashboard spec and the ADRs, and
 # files AT MOST ONE issue: the first `ready` item whose dependencies are merged, and only when no other feature is in
 # flight. No model runs here. The issue's text comes from the backlog alone.
@@ -22,6 +22,14 @@ name: factory-plan
 on:
   schedule:
     - cron: "23 7 * * *"   # every day 07:23 UTC
+  # The next feature starts when the last one is merged, not the next morning. Also when the backlog changes, and when
+  # the trace archive does (readiness reads its evidence there).
+  push:
+    branches: [main]
+    paths:
+      - "os/mission-control/src/**"
+      - "docs/factory/backlog.json"
+      - "docs/factory/traces/archive/**"
   workflow_dispatch: {}
 
 permissions:

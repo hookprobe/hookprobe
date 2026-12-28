@@ -311,7 +311,12 @@ class Workflow(unittest.TestCase):
         self.assertEqual(re.findall(r"secrets\.(\w+)", code), ["AUTOFIX_TOKEN"])
         self.assertNotIn("contents: write", code)
         self.assertEqual(re.findall(r"^  (\w+):", code.split("\non:")[1].split("\npermissions:")[0], re.M),
-                         ["schedule", "workflow_dispatch"])
+                         ["schedule", "push", "workflow_dispatch"])
+        push = code.split("\n  push:\n")[1].split("\n  workflow_dispatch")[0]
+        self.assertIn("branches: [main]", push)                       # never another branch's backlog
+        # a merged feature frees the queue: its type's own scope must start the planner
+        for g in TYPE["allow"]:
+            self.assertIn(f'"{g}"', push)
         for ln in code.splitlines():
             if ln.strip().startswith("run:"):
                 self.assertNotIn("${{", ln)

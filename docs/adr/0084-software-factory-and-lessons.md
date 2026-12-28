@@ -487,7 +487,8 @@ ADRs also name things that are missing, and nothing turned those documents into 
    file is a protected path: no run can add to it. Gate g0 checks it (`tools/factory/plan.py check`): the source
    exists, the files are in the type's scope, and the shipping kernel serves the API and writes every key named, so
    an item cannot ask the UI for data the device does not have.
-2. **The planner, `tools/factory/plan.py`, once a day in `factory-plan.yml`.** No model. It files one issue for the
+2. **The planner, `tools/factory/plan.py`, in `factory-plan.yml`: after a merge that can free the queue, and once a
+   day.** No model. It files one issue for the
    first `ready` item whose dependencies are merged, and only when no feature is in flight. It first asks the
    claim's own code whether a run would be refused now, and files nothing if so.
 3. **The type `mc-ui-feature`.** Scope, gates, toolchain and evaluation fixture of `mc-ui-fix`; 350 lines in 8 files,
