@@ -87,6 +87,7 @@ fn place(kind: Kind, tenant: &[u8; 16], number: u64) -> [u8; 25] {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::arithmetic_side_effects, clippy::panic)]
 mod tests {
     use super::*;
     use std::vec::Vec;
