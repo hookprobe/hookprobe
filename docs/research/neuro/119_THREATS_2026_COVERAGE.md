@@ -173,7 +173,8 @@ first version and the one of the pull request (5a4248097) gave the same alerts:
 - **Recorded lab attacks** (§4): rule 117 now sees three spreads that were missed (one sweep and two spreads over ports 5555 and 23). With the corrected replay, rule 127 sees the lab's
   real ARP attack, which was missed before. No alert disappeared, and ordinary traffic raised none.
 - For that, the lab's own router was given the replay's hardware address in the recordings. Before, rule 127 rightly took it for an impostor.
-- **Open:** whether a frame that the router itself sent can come back in on a real board, where rule 127 would then report it. Not tested on a board.
+- **HomePods took all three points** (15a4eae81 of the pull request): the two lines of the replay, and an exception for claims that carry the router's own hardware address, in case a frame of its
+  own ever comes back in. That version, unchanged by us: 19 of 19, ordinary traffic quiet, no alert lost. Not tested on a board.
 
 `tools/neuro-research/lab/check_branch.py REF FOLDER` repeats all of this for any kernel branch in about two minutes and lists every alert that changed.
 
