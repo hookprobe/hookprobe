@@ -80,9 +80,9 @@ export default async function (t) {
   writeFileSync(join(dir, 's'), box.subarray(0, 512)); writeFileSync(join(dir, 'b'), box.subarray(512));
   let out = '';
   try { out = execFileSync('python3', ['-I', join(ROOT, 'os/kernel/tools/hqcfg.py'), 'verify', state.enrolledKey, join(dir, 'b'), join(dir, 's'), '6', DEV]).toString(); } catch (e) { out = String(e.stderr ?? e.message); }
-  const hdr = JSON.parse(out.split('\n')[0] || '{}');
-  ok(hdr.generation === 7 && hdr.flags === 1 && hdr.device_id === DEV, `bundle: generation max(4, floor 6)+1 = 7, bound to the device (${out.split('\n')[0]})`);
-  ok(/--- wan/.test(out) && /pppoe_user=user@isp/.test(out) && /--- wifi/.test(out) && /ssid=Popescu-Home/.test(out) && !/--- policy/.test(out),
+  const hdr = t.device ? JSON.parse(out.split('\n')[0] || '{}') : {};
+  t.deviceOk(hdr.generation === 7 && hdr.flags === 1 && hdr.device_id === DEV, `bundle: generation max(4, floor 6)+1 = 7, bound to the device (${out.split('\n')[0]})`);
+  t.deviceOk(/--- wan/.test(out) && /pppoe_user=user@isp/.test(out) && /--- wifi/.test(out) && /ssid=Popescu-Home/.test(out) && !/--- policy/.test(out),
     'bundle: wan + wifi, no policy section (the device keeps its own policy); signed by the enrolled key');
 
   // After the restart: the trial shows in setup, then the commit.

@@ -93,7 +93,7 @@ const AutomateApp: Component = () => {
   ]);
   const stages = () => (sample() ? SAMPLE_STAGES[book()] ?? SAMPLE_STAGES[0] : liveStages());
   const sel = () => stages()[stage()] ?? stages()[0];
-  const tone = (s: Stage['state']) => (s === 'done' ? 'var(--hp-green)' : s === 'active' ? 'var(--hp-cyan)' : s === 'waiting' ? 'var(--hp-amber)' : 'var(--hp-text-muted)');
+  const tone = (s: Stage['state']) => (s === 'done' ? 'var(--hp-color-status-ok-fg)' : s === 'active' ? 'var(--hp-cyan)' : s === 'waiting' ? 'var(--hp-color-status-attention-fg)' : 'var(--hp-text-muted)');
   const validHook = () => /^\d{1,3}(\.\d{1,3}){3}$/.test(form().ip) && form().port > 0 && form().port < 65536 && form().secret.length >= 16;
 
   return (

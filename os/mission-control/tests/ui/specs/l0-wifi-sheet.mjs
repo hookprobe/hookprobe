@@ -88,8 +88,8 @@ export default async function (t) {
   writeFileSync(join(dir, 's'), box.subarray(0, 512)); writeFileSync(join(dir, 'b'), box.subarray(512));
   let out = '';
   try { out = execFileSync('python3', ['-I', join(ROOT, 'os/kernel/tools/hqcfg.py'), 'verify', PUBHEX, join(dir, 'b'), join(dir, 's'), '9', DEV]).toString(); } catch (e) { out = String(e.stderr ?? e.message); }
-  ok(/ssid=Popescu-Home[\s\S]*psk=Our new family password[\s\S]*security=wpa3-transition/.test(out), 'bundle verified: the new Wi-Fi password, security kept');
-  ok(/pppoe_user=user@isp[\s\S]*pppoe_pass=isp-secret/.test(out) && out.split('--- policy')[1]?.replace(/^ \(\d+ B\)\n/, '') === POLICY, 'bundle verified: internet re-sent with the retyped password, firewall byte-for-byte');
+  t.deviceOk(/ssid=Popescu-Home[\s\S]*psk=Our new family password[\s\S]*security=wpa3-transition/.test(out), 'bundle verified: the new Wi-Fi password, security kept');
+  t.deviceOk(/pppoe_user=user@isp[\s\S]*pppoe_pass=isp-secret/.test(out) && out.split('--- policy')[1]?.replace(/^ \(\d+ B\)\n/, '') === POLICY, 'bundle verified: internet re-sent with the retyped password, firewall byte-for-byte');
 
   // Phone: a bottom sheet, full width, nothing scrolls sideways.
   await page.keyboard.press('Escape');

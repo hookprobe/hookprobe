@@ -35,13 +35,13 @@ directly: about two thirds of its artwork falls outside its frame, and it is whi
 These five are the brand base, fixed by the operator. Use each one exactly, never a lighter or darker version; greys are the only additions.
 
 <!-- BEGIN GENERATED:brand-palette -->
-| Name | HEX | RGB | CMYK (unproofed) | On Jet Black | On white | Use |
-|---|---|---|---|---|---|---|
-| **Jet Black** | `#1B2B36` | 27 43 54 | 50 20 0 79 | 1.00:1 | 14.52:1 | The brand block; text and the main action on light. |
-| **Emerald Depths** | `#04624E` | 4 98 78 | 96 0 20 62 | 1.98:1 | 7.33:1 | The text and the edge of a healthy status on light; the accent series of a chart on light. Never a status fill beside Raspberry. |
-| **Emerald** | `#7EBC89` | 126 188 137 | 33 0 27 26 | 6.53:1 | 2.22:1 | Healthy, and nothing else. |
-| **Sunlit Clay** | `#EEB868` | 238 184 104 | 0 23 56 7 | 8.08:1 | 1.79:1 | The accent on Jet Black and on dark; attention; the accent series of a chart on dark. Never text on light. |
-| **Raspberry** | `#D33F49` | 211 63 73 | 0 70 65 17 | 3.16:1 | 4.58:1 | Critical, as a fill with white text. |
+| Name | HEX | RGB | On Jet Black | On white | Use |
+|---|---|---|---|---|---|
+| **Jet Black** | `#1B2B36` | 27 43 54 | 1.00:1 | 14.52:1 | The brand block; text and the main action on light. |
+| **Emerald Depths** | `#04624E` | 4 98 78 | 1.98:1 | 7.33:1 | The text and the edge of a healthy status on light; the accent series of a chart on light. Never a status fill beside Raspberry. |
+| **Emerald** | `#7EBC89` | 126 188 137 | 6.53:1 | 2.22:1 | Healthy, and nothing else. |
+| **Sunlit Clay** | `#EEB868` | 238 184 104 | 8.08:1 | 1.79:1 | The accent on Jet Black and on dark; attention; the accent series of a chart on dark. Never text on light. |
+| **Raspberry** | `#D33F49` | 211 63 73 | 3.16:1 | 4.58:1 | Critical, as a fill with white text. |
 <!-- END GENERATED:brand-palette -->
 
 ### Roles
@@ -169,24 +169,22 @@ These five are the brand base, fixed by the operator. Use each one exactly, neve
 
 Grades follow one rule: two colours 50 grades apart always reach 4.5:1, and 40 apart reach 3:1.
 
-CMYK values are calculated and have not been proofed, so ask the printer for a proof.
-
 <!-- BEGIN GENERATED:palette -->
-| Family | Grade | HEX | RGB | HSL | CMYK (unproofed) | On white | On the dark canvas |
-|---|---|---|---|---|---|---|---|
-| white | 0 | `#FFFFFF` | 255 255 255 | 0 0% 100% | 0 0 0 0 | 1.00:1 | 16.29:1 |
-| grey | 8 | `#DDE5EB` | 221 229 235 | 206 26% 89% | 6 3 0 8 | 1.27:1 | 12.78:1 |
-| grey | 14 | `#CAD2D8` | 202 210 216 | 206 15% 82% | 6 3 0 15 | 1.53:1 | 10.64:1 |
-| grey | 30 | `#9EA6AB` | 158 166 171 | 203 7% 65% | 8 3 0 33 | 2.47:1 | 6.59:1 |
-| grey | 46 | `#787F85` | 120 127 133 | 208 5% 50% | 10 5 0 48 | 4.05:1 | 4.01:1 |
-| grey | 50 | `#6F767C` | 111 118 124 | 208 6% 46% | 10 5 0 51 | 4.60:1 | 3.53:1 |
-| grey | 60 | `#5B6267` | 91 98 103 | 205 6% 38% | 12 5 0 60 | 6.19:1 | 2.62:1 |
-| grey | 72 | `#444A4F` | 68 74 79 | 207 7% 29% | 14 6 0 69 | 8.98:1 | 1.81:1 |
-| neutral | 3 | `#F3F3F3` | 243 243 243 | 0 0% 95% | 0 0 0 5 | 1.10:1 | 14.68:1 |
-| neutral | 6 | `#EBEBEB` | 235 235 235 | 0 0% 92% | 0 0 0 8 | 1.19:1 | 13.66:1 |
-| neutral | 87 | `#2C2C2C` | 44 44 44 | 0 0% 17% | 0 0 0 83 | 13.96:1 | 1.16:1 |
-| neutral | 92 | `#202020` | 32 32 32 | 0 0% 13% | 0 0 0 87 | 16.29:1 | 1.00:1 |
-| neutral | 94 | `#1A1A1A` | 26 26 26 | 0 0% 10% | 0 0 0 90 | 17.40:1 | 1.06:1 |
+| Family | Grade | HEX | RGB | HSL | On white | On the dark canvas |
+|---|---|---|---|---|---|---|
+| white | 0 | `#FFFFFF` | 255 255 255 | 0 0% 100% | 1.00:1 | 16.29:1 |
+| grey | 8 | `#DDE5EB` | 221 229 235 | 206 26% 89% | 1.27:1 | 12.78:1 |
+| grey | 14 | `#CAD2D8` | 202 210 216 | 206 15% 82% | 1.53:1 | 10.64:1 |
+| grey | 30 | `#9EA6AB` | 158 166 171 | 203 7% 65% | 2.47:1 | 6.59:1 |
+| grey | 46 | `#787F85` | 120 127 133 | 208 5% 50% | 4.05:1 | 4.01:1 |
+| grey | 50 | `#6F767C` | 111 118 124 | 208 6% 46% | 4.60:1 | 3.53:1 |
+| grey | 60 | `#5B6267` | 91 98 103 | 205 6% 38% | 6.19:1 | 2.62:1 |
+| grey | 72 | `#444A4F` | 68 74 79 | 207 7% 29% | 8.98:1 | 1.81:1 |
+| neutral | 3 | `#F3F3F3` | 243 243 243 | 0 0% 95% | 1.10:1 | 14.68:1 |
+| neutral | 6 | `#EBEBEB` | 235 235 235 | 0 0% 92% | 1.19:1 | 13.66:1 |
+| neutral | 87 | `#2C2C2C` | 44 44 44 | 0 0% 17% | 13.96:1 | 1.16:1 |
+| neutral | 92 | `#202020` | 32 32 32 | 0 0% 13% | 16.29:1 | 1.00:1 |
+| neutral | 94 | `#1A1A1A` | 26 26 26 | 0 0% 10% | 17.40:1 | 1.06:1 |
 <!-- END GENERATED:palette -->
 
 ### Contrast: text on surfaces
@@ -546,9 +544,14 @@ Load `dist/legacy-bridge.css` after `dist/tokens.css`: today's names keep workin
 | `--hp-border-strong` | `not defined` | `--hp-color-border-strong` | `#CAD2D8` | new: Mission Control uses the name and never defines it |
 <!-- END GENERATED:bridge -->
 
+## Print
+
+The inks for paper are the short list in [`DESIGN.md`](../DESIGN.md), section "Print and high contrast", from `print` in `tokens.json`.
+Ask the printer for a proof before a run.
+
 ## Icons, pictures and screenshots
 
 - **Icons:** 24px grid, 1.7px stroke, round caps and joins, no fill, the text colour, at 16, 20 or 24px, always with a label unless the meaning is universal.
 - **Photography:** real devices and real places, natural light. No hooded figures, padlocks, code rain or glowing globes.
-- **Illustration:** flat, 1px lines on the surface colours, one cyan accent.
+- **Illustration:** flat, 1px lines on the surface colours, one focus: Jet Black on light, Sunlit Clay on a brand block.
 - **Screenshots:** the real product. Write "simulated data" on the picture when it is. Remove names, addresses and keys.

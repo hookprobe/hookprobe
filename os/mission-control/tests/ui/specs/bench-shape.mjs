@@ -57,7 +57,7 @@ export default async function (t) {
   let out = '';
   try { out = execFileSync('python3', ['-I', join(ROOT, 'os/kernel/tools/hqcfg.py'), 'verify', PUBHEX, join(dir, 'b'), join(dir, 's'), '4', DEV]).toString(); } catch (e) { out = String(e.stderr ?? e.message); }
   const wan = out.split('--- wan')[1]?.split('---')[0] ?? '';
-  ok(!/--- wifi/.test(out) && /--- policy/.test(out) && ['mode=dhcp', 'vlan=100', 'mgmt_vlan=200', 'mgmt=dhcp'].every((l) => wan.includes(l)),
+  t.deviceOk(!/--- wifi/.test(out) && /--- policy/.test(out) && ['mode=dhcp', 'vlan=100', 'mgmt_vlan=200', 'mgmt=dhcp'].every((l) => wan.includes(l)),
     'bench shape: the bundle carries WAN (dhcp, vlan 100, mgmt vlan 200 dhcp) and the firewall, no Wi-Fi section (verified with hqcfg.py)');
-  ok(out.includes('acl LAN-IN seq 10 block tcp any 1.1.1.1/32 80'), 'bench shape: the firewall in force is carried with the new rule');
+  t.deviceOk(out.includes('acl LAN-IN seq 10 block tcp any 1.1.1.1/32 80'), 'bench shape: the firewall in force is carried with the new rule');
 }

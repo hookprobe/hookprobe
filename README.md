@@ -5,10 +5,12 @@
   </picture>
 </p>
 
-<h1 align="center">One Node's Detection → Everyone's Protection</h1>
+<h1 align="center">One node's detection. Everyone's protection.</h1>
 
 <p align="center">
-  <strong>One security operating system. One shared evidence model. Multiple operator workspaces.</strong>
+  <strong>HookProbe OS turns one device you own into a security operations centre for your network.</strong><br/>
+  It watches the traffic, shows the evidence behind its alerts, and blocks only what your policy allows it to block.<br/>
+  No account. No cloud. The brand line above is our long-term aim: devices do not share detections yet.
 </p>
 
 <p align="center">

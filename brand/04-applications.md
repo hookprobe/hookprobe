@@ -83,9 +83,8 @@ not work.
 
 ## Architecture diagrams
 
-- Boxes with 1px lines and small radii, from the `diagram-node` recipe. One `diagram-node-focus` at most.
-- Solid line for data, dashed for optional. Every arrow has a label. Flow goes left to right or top to bottom.
-- Anything optional, such as fleet coordination, is dashed and says "optional".
+The rules are in [`DESIGN.md`](../DESIGN.md), section "Diagrams and hardware". A diagram that a brief can describe is made from
+[`briefs/`](briefs/), so it follows the palette by itself.
 
 ## Command line
 

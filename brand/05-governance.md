@@ -30,7 +30,7 @@ down what is missing, propose an answer, and wait.
 | **T6** | A token holds a colour that is not one of the five or a grey | The palette is five colours, fixed by the operator | Point the token to one of the five or to a grey | `outsidePalette` in `tokens.json`, with the reason. The operator decides |
 | **C1** | A text, button or status pair is below its WCAG 2.2 contrast | It cannot be read | Use a pair that passes, or change the role | None. The pairs are the contract in `tokens.json` |
 | **C2** | Two colours that must be told apart are too close, also for colour-blind readers | Two states would look the same | Choose another of the five, or tell them apart by shape and word | A named pair in `separation`, with who decided it and why. It is itself a limit |
-| **C3** | Mission Control sets text in a colour that is below 4.5:1 on a dark surface | A fill is made for areas; as text it is too faint | Take the `-fg` name of the status, or a `--hp-color-text-` name | A disabled control may use `--hp-color-text-disabled` |
+| **C3** | Mission Control sets text in a colour that is below 4.5:1 on a surface of either theme | A fill is made for areas; as text it is too faint | Take the `-fg` name of the status, or a `--hp-color-text-` name | A disabled control may use `--hp-color-text-disabled` |
 | **R1** | A component recipe uses a raw value, an unknown property or a missing token | A recipe is how a token reaches a component | Name a token | None |
 | **V1** | A document uses a wrong name | One thing has one name | Take the spelling from `terms` in `brand/rules.json` | A word in backticks or quotation marks is named, not used. A dated record keeps its words |
 | **V2** | A document uses a banned word | An empty or false claim costs trust | Say what it does and how that is checked | A word in backticks or quotation marks is named, not used. A dated record keeps its words |
@@ -117,6 +117,7 @@ For contractors: send this folder, ask for the source files, and run the check o
 ## Not built yet
 
 - Filing drift without a person. `--next` writes the issue; a person files and labels it.
-- The first run of briefs A to C of the [golden tests](golden-tests.md).
+- The home-screen icon and the web manifest, and the browser icon as a file made from the tokens.
+- The brand check in the repository of the website.
 
 What is wrong today, and the decisions that are waiting, are in [`06-audit-and-benchmark.md`](06-audit-and-benchmark.md).

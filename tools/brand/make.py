@@ -191,17 +191,20 @@ def render_card(brief, ctx) -> str:
     c, tp, lay, m = ctx["colour"], ctx["type"], card_layout(brief), CARD_MARGIN
     h1, lead, eye = tp("type.expressive.h1"), tp("type.expressive.lead"), tp("type.expressive.eyebrow")
     out = _open(CARD_W, CARD_H, brief["headline"], ctx["meta"])
-    out += f'  <rect width="{CARD_W}" height="{CARD_H}" fill="{c("surface.canvas")}"/>\n'
-    out += f'  <rect x="{m}" y="{m}" width="64" height="6" fill="{c("brand.primary")}"/>\n'
+    # The dark card is the signature: the brand block with one Sunlit Clay mark. On light that mark would be too pale to see.
+    ground, mark, strong, quiet = (("surface.brand", "brand.accent", "text.on-brand", "text.on-brand-secondary") if ctx["theme"] == "dark" else
+                                   ("surface.canvas", "brand.primary", "text.strong", "text.secondary"))
+    out += f'  <rect width="{CARD_W}" height="{CARD_H}" fill="{c(ground)}"/>\n'
+    out += f'  <rect x="{m}" y="{m}" width="64" height="6" fill="{c(mark)}"/>\n'
     if brief.get("eyebrow"):
-        out += _text(m, 132, brief["eyebrow"], eye, eye["size_px"] * CARD_SCALE, c("text.secondary"))
+        out += _text(m, 132, brief["eyebrow"], eye, eye["size_px"] * CARD_SCALE, c(quiet))
     for s, y in zip(lay["head"], lay["head_y"]):
-        out += _text(m, y, s, h1, h1["size_px"] * CARD_SCALE, c("text.strong"))
+        out += _text(m, y, s, h1, h1["size_px"] * CARD_SCALE, c(strong))
     for s, y in zip(lay["lead"], lay["lead_y"]):
-        out += _text(m, y, s, lead, lead["size_px"] * CARD_SCALE, c("text.secondary"))
+        out += _text(m, y, s, lead, lead["size_px"] * CARD_SCALE, c(quiet))
     out += _logo(ctx["logos"], ctx["theme"], m, CARD_H - m - 46, LOGO_W)
     if brief.get("status"):
-        out += _text(CARD_W - m, CARD_H - m - 12, brief["status"], eye, eye["size_px"] * CARD_SCALE, c("text.secondary"), "end")
+        out += _text(CARD_W - m, CARD_H - m - 12, brief["status"], eye, eye["size_px"] * CARD_SCALE, c(quiet), "end")
     return out + "</svg>\n"
 
 

@@ -41,7 +41,7 @@ UI_FILES = (".css", ".tsx", ".ts", ".astro")
 DEBT_RULES = ("D1", "S1", "S2", "S3", "S4", "S5", "S6", "S7", "E1", "W1")       # counted per file; every one stays in the baseline
 # Not our words of today: dated records keep the words of their day, legacy/ is frozen, the rest is copied or built.
 RECORDS = ("docs/adr/", "docs/factory/", "docs/research/", "docs/design/metal-evidence/", "docs/architecture/adr-proposals/RATIFICATION")
-NOT_OURS = {".git", ".claude", "legacy", "node_modules", "target", "dist", "out", "vendor", "third_party"}
+NOT_OURS = {".git", "worktrees", "legacy", "node_modules", "target", "dist", "out", "vendor", "third_party"}
 NOTICES = ("LICENSE", "NOTICE", "THIRD_PARTY")
 PICTURES = ("assets/*.svg", "brand/logo/*.svg", "brand/dist/**/*.svg")
 SVG = "{http://www.w3.org/2000/svg}"
@@ -467,25 +467,26 @@ SVG_TEXT = re.compile(r"<(?:text|tspan)\b[^>]*>|(?:^|(?<=[\s,>}]))(?:text|tspan)
 SVG_FILL = re.compile(r"(?<![\w-])fill[\"']?\s*(?P<op>:|=(?!=))")
 VAR_USE = re.compile(r"var\(\s*(--[\w-]+)")
 SURFACES = ("surface.sunken", "surface.canvas", "surface.raised", "surface.overlay")
-UI_THEME, TEXT_MIN = "dark", 4.5        # Mission Control is served dark (Shell.astro); WCAG 2.2 SC 1.4.3
+TEXT_MIN = 4.5        # WCAG 2.2 SC 1.4.3, in both themes, so that Mission Control can be shown in either
 
 
 def faint_names(t) -> dict:
-    """{--hp-* name: contrast} for each colour too faint to be text on a Mission Control surface, old names included.
+    """{--hp-* name: (contrast, theme)} for each colour too faint to be text on a surface of either theme, old names included.
 
     Left out: a surface, an `on-` name and text.inverse, which are text on a fill (rule C1 holds those pairs)."""
-    faint, head = {}, f"color.{UI_THEME}."
-    for path in t.index:
-        rel = path[len(head):]
-        group, _, key = rel.partition(".")
-        if not path.startswith(head) or group == "surface" or key.startswith("on-") or rel == "text.inverse":
-            continue
-        c = min(colorlab.contrast(t.opaque(UI_THEME, rel), t.opaque(UI_THEME, s)) for s in SURFACES)
-        if c < TEXT_MIN:
-            faint[path] = c
-    names = {t.css_var(path): c for path, c in faint.items()}
-    names.update({old: faint[m["becomes"]] for old, m in t.ext["legacy"].items() if m["becomes"] in faint})
-    return names
+    faint = {}
+    for theme in tk.THEMES:
+        head = f"color.{theme}."
+        for path in t.index:
+            rel = path[len(head):]
+            group, _, key = rel.partition(".")
+            if not path.startswith(head) or group == "surface" or key.startswith("on-") or rel == "text.inverse":
+                continue
+            c = min(colorlab.contrast(t.opaque(theme, rel), t.opaque(theme, s)) for s in SURFACES)
+            if c < TEXT_MIN:
+                faint[t.css_var(path)] = min((c, theme), faint.get(t.css_var(path), (99, "")))
+    faint.update({old: faint[t.css_var(m["becomes"])] for old, m in t.ext["legacy"].items() if m["becomes"] in t.index and t.css_var(m["becomes"]) in faint})
+    return faint
 
 
 def text_colours(src) -> list:
@@ -517,7 +518,7 @@ def check_text_colour(root, t) -> list:
             elif ":disabled" in src.code[src.code.rfind("}", 0, at) + 1:at]:
                 continue                                    # WCAG 2.2 SC 1.4.3 does not hold a disabled control
             for name in sorted(names(value, set()) & set(faint)):
-                out.append(f"C3 {rel}:{src.line(at)}: text in {name}, which is {faint[name]:.2f}:1 on a dark surface (text needs {TEXT_MIN}:1). "
+                out.append(f"C3 {rel}:{src.line(at)}: text in {name}, which is {faint[name][0]:.2f}:1 on a {faint[name][1]} surface (text needs {TEXT_MIN}:1). "
                            "Use the -fg name of that status, or a --hp-color-text name")
     return out
 

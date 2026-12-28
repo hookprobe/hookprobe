@@ -5,7 +5,7 @@
   * OKLab / OKLCH (Bjorn Ottosson, 2020) for perceptual distance; dE here is OKLab distance x 100
   * colour-vision-deficiency simulation, Machado, Oliveira and Fernandes (2009), severity 1.0
   * the contrast grade used by color.palette in tokens.json
-  * HSL and a naive CMYK conversion for the printed tables
+  * HSL for the printed tables
 
 Everything is a pure function of its arguments, so the gate is deterministic.
 """
@@ -174,12 +174,3 @@ def hsl(h: str) -> tuple:
     else:
         hh = (r - g) / d + 4
     return round(hh * 60) % 360, round(s * 100), round(l * 100)
-
-
-def cmyk(h: str) -> tuple:
-    """Naive device CMYK, uncalibrated. A starting point for a printer's proof, never a print specification."""
-    r, g, b = (c / 255 for c in hex2rgb(h))
-    k = 1 - max(r, g, b)
-    if k >= 1:
-        return 0, 0, 0, 100
-    return tuple(round(100 * x) for x in ((1 - r - k) / (1 - k), (1 - g - k) / (1 - k), (1 - b - k) / (1 - k), k))

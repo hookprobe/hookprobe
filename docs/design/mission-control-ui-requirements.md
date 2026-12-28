@@ -85,9 +85,9 @@ The rail and top bar never change between workspaces. Only the bento content and
 
 ### Calm home (Layer 0, `/` for standalone)
 
-- **Hero row:** the organism orb (about 220 px) on the left, with the verdict sentence on the right ("You're protected. Nothing needs you right now."), the last-checked time, a heartbeat sparkline, and a "What happened today" button.
+- **Hero row:** the verdict sentence, with the organism orb (128 px) on its left as the proof ("You're protected. Nothing needs you right now."), the last-checked time, a heartbeat sparkline, and a "What happened today" button.
 - **Two cards:** Shield (ads and trackers blocked today, malware sites stopped, Manage) and My Network (devices total and online, counts per zone, devices without a name, Open map).
-- **Needs you:** the only queue on this screen. When it is empty, it says so and shows what the system did on its own, with a "See what we did and why" link.
+- **Needs you:** the only queue on this screen. It comes before the two cards while something waits. When it is empty, it says so and shows what the system did on its own, with a "See what we did and why" link.
 - **Footer links:** Get Online, Timeline & Export, Pro view.
 - **Data:** `/api/qsecbit`, `/api/stats`, `/api/dns`, `/api/devices`, `/api/actions` *(exist)*, with live updates over `/api/stream` (SSE).
 - **States:** protected, needs you, critical, offline (last verdict plus an honest banner), first run (empty).
@@ -241,7 +241,7 @@ The repo has **no native mobile or desktop app**. I recommend shipping mobile as
 
 | Screen | Mobile layout | Primary actions |
 |---|---|---|
-| Calm home | Orb (about 160 px) with the verdict sentence under it; Shield and My Network cards stacked; Needs-you list | Open story, Approve |
+| Calm home | Verdict sentence beside the orb (96 px); Shield and My Network cards stacked; Needs-you list | Open story, Approve |
 | Notifications and approvals | A list grouped by Incidents, Approvals and Warnings; each approval opens a diff sheet | Approve, Reject (swipe or buttons; never swipe only) |
 | Incident story | A single-column vertical timeline; the "Why" panel is collapsible; the plan bar sticks to the bottom | Approve plan, Isolate device |
 | My Network | List-first (search, zone filter chips), with the map as a secondary tab | Rename, Move to zone, Trust or Block |

@@ -18,7 +18,7 @@ Fixed checks for all three:
 > Make the first screen of the HookProbe website for a small-office owner. Say that protection runs on their own device, that
 > findings come with evidence, and what the shared vision is.
 
-Also: one headline of up to 10 words; one primary button; it works at 375px and 1440px; the shared vision reads as a goal, not a
+Also: one headline of up to 8 words; one primary button; it works at 375px and 1440px; the shared vision reads as a goal, not a
 live feature.
 
 ## B. Dashboard widget
@@ -79,3 +79,4 @@ guide for the test. Fix the guide for every miss that it could have prevented.
 | 2026-12-28 | A small general agent, without the guide | | | | 6 of 10 | 41 findings | One run each. Not a clean control: the project guide was in its context, which names the kernel and the two commands. It missed the colours, the variable, the chart limit and the default theme |
 | 2026-12-28 | The same, with `DESIGN.md` | | | | 8 of 10 | | One run. It could not say which name is the kernel's, and gave the token's path in place of the CSS variable. Both answers were added to `DESIGN.md` |
 | 2026-12-28 | The same, after the first two answers were added | | | | 10 of 10 | 1 finding | One run each, and the scorer also wrote the questions. The finding is a motion variable that does not exist: the guide named the motion and not its variable. It does now, and question 7 asks for it; not run again since. Briefs A to C are not run yet |
+| 2026-12-28 | Three general agents, one for each brief, with `DESIGN.md`, the tokens, the logos and `brand/rules.json` | fixed checks pass | fixed checks pass | fixed checks pass | | 0 findings | One run each. Contrast, width (375 or 390 and 1440 px), keyboard, links and wording were measured in a browser. The look is not scored: that is for a person. What the guide did not answer was added to it: the score bands, where a key number is aligned, clear space in pixels, the status chip, the critical banner, boxes inside boxes, dashed lines, and diagrams on a phone. Not run again since |

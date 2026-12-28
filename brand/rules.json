@@ -2,8 +2,8 @@
   "$description": "SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0. HookProbe brand rules that are not design tokens: foundation, voice, names, wording, messaging and scenario rules. Hand-maintained. tools/brand/build.py renders every table in DESIGN.md and brand/*.md from this file, so each rule is written once. Claims here must stay true: when the product changes, change this file first. tools/brand/lint.py enforces terms[].never and the banned words. checks[] explains every rule of that gate; its wrong and right examples are run by the tests.",
   "version": "1.0.0",
   "foundation": {
-    "mission": "Put a security operations centre within reach of every network, whatever the budget, and keep it in the hands of the people who run that network.",
-    "vision": "Every network, from one household to a fleet of sites, runs its own SOC, can prove what happened on it, and can choose to help protect the others.",
+    "mission": "Give every network its own security operations centre, run by the people who own the network.",
+    "vision": "Every network protects itself, can prove what happened on it, and can choose to protect the others.",
     "positioning": "For teams that must defend a network without a SOC team or a SOC budget, HookProbe OS is the security operating system that turns one device into a local SOC. Unlike security stacks assembled from separate products and cloud tenants, it is one system: one data model, one evidence graph and one console, running with no account and no cloud.",
     "promise": "One device observes the network, shows the evidence behind its alerts, and blocks only when policy says so.",
     "values": [
@@ -99,9 +99,8 @@
   ],
   "taglines": [
     {"role": "Brand line", "text": "One node's detection. Everyone's protection.", "use": "The default line: site hero, footers, closing slide. It states the long-term aim, so never put it beside a claim that sharing between devices is live today."},
-    {"role": "System line", "text": "One system. Every platform.", "use": "Architecture and platform pages. It is a design goal: name the hardware that is proven today next to it."},
     {"role": "Descriptor", "text": "The AI-native security operating system.", "use": "The first time a reader meets the name: page titles, the first slide, store listings."},
-    {"role": "Promise", "text": "A full SOC from first boot.", "use": "Hero headlines and campaigns, with the proof next to it (no account, no cloud) and the word pre-release."},
+    {"role": "Promise", "text": "Your network's own security operations centre.", "use": "Hero headlines and campaigns, with the proof next to it (no account, no cloud) and the word pre-release."},
     {"role": "Proof line", "text": "Read every line. Verify every boot.", "use": "Trust and security sections, and practitioner audiences."},
     {"role": "Positioning sentence", "text": "HookProbe OS is the operating system. SOC is its default workspace. Hardware only unlocks capabilities.", "use": "The opening of long documents. Verbatim, never shortened."}
   ],
@@ -189,7 +188,7 @@
     {"id": "T6", "fails": "A token holds a colour that is not one of the five or a grey", "why": "The palette is five colours, fixed by the operator", "fix": "Point the token to one of the five or to a grey", "exception": "`outsidePalette` in `tokens.json`, with the reason. The operator decides"},
     {"id": "C1", "fails": "A text, button or status pair is below its WCAG 2.2 contrast", "why": "It cannot be read", "fix": "Use a pair that passes, or change the role", "exception": "None. The pairs are the contract in `tokens.json`"},
     {"id": "C2", "fails": "Two colours that must be told apart are too close, also for colour-blind readers", "why": "Two states would look the same", "fix": "Choose another of the five, or tell them apart by shape and word", "exception": "A named pair in `separation`, with who decided it and why. It is itself a limit"},
-    {"id": "C3", "fails": "Mission Control sets text in a colour that is below 4.5:1 on a dark surface", "why": "A fill is made for areas; as text it is too faint", "fix": "Take the `-fg` name of the status, or a `--hp-color-text-` name", "exception": "A disabled control may use `--hp-color-text-disabled`", "as": "css", "wrong": ".x { color: var(--hp-color-status-critical); }", "right": ".x { color: var(--hp-color-status-critical-fg); }"},
+    {"id": "C3", "fails": "Mission Control sets text in a colour that is below 4.5:1 on a surface of either theme", "why": "A fill is made for areas; as text it is too faint", "fix": "Take the `-fg` name of the status, or a `--hp-color-text-` name", "exception": "A disabled control may use `--hp-color-text-disabled`", "as": "css", "wrong": ".x { color: var(--hp-color-status-critical); }", "right": ".x { color: var(--hp-color-status-critical-fg); }"},
     {"id": "R1", "fails": "A component recipe uses a raw value, an unknown property or a missing token", "why": "A recipe is how a token reaches a component", "fix": "Name a token", "exception": "None"},
     {"id": "V1", "fails": "A document uses a wrong name", "why": "One thing has one name", "fix": "Take the spelling from `terms` in `brand/rules.json`", "exception": "A word in backticks or quotation marks is named, not used. A dated record keeps its words", "as": "md", "wrong": "Hookprobe runs on HEQK.", "right": "HookProbe OS runs on heqk."},
     {"id": "V2", "fails": "A document uses a banned word", "why": "An empty or false claim costs trust", "fix": "Say what it does and how that is checked", "exception": "A word in backticks or quotation marks is named, not used. A dated record keeps its words", "as": "md", "wrong": "An unhackable device.", "right": "Every boot image is signed and checked."},

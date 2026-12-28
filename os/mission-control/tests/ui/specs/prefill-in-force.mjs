@@ -56,8 +56,8 @@ export default async function (t) {
   let out = '';
   try { out = execFileSync('python3', ['-I', join(ROOT, 'os/kernel/tools/hqcfg.py'), 'verify', PUBHEX, join(dir, 'b'), join(dir, 's')]).toString(); } catch (e) { out = String(e.stderr ?? e.message); }
   const pol = out.split('--- policy')[1]?.replace(/^ \(\d+ B\)\n/, '') ?? '';
-  ok(pol === POLICY, 'the firewall section is the policy in force, byte-for-byte');
-  ok(/--- wan[\s\S]*mode=pppoe[\s\S]*pppoe_user=user@isp[\s\S]*pppoe_pass=isp-secret[\s\S]*vlan=6/.test(out) && /ssid=Popescu-Home[\s\S]*psk=New family password 2026/.test(out),
+  t.deviceOk(pol === POLICY, 'the firewall section is the policy in force, byte-for-byte');
+  t.deviceOk(/--- wan[\s\S]*mode=pppoe[\s\S]*pppoe_user=user@isp[\s\S]*pppoe_pass=isp-secret[\s\S]*vlan=6/.test(out) && /ssid=Popescu-Home[\s\S]*psk=New family password 2026/.test(out),
     'internet in force (+ retyped PPPoE password) and the new Wi-Fi password, in one verified bundle');
   await page.keyboard.press('Escape');
 
