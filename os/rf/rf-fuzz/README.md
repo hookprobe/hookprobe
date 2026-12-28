@@ -60,6 +60,7 @@ same way. This crate and
 | `station_peers` | `node-exchange`, module `station` with `held`, `kept` and `life` behind it: up to 128 steps of one node with a store of two copies and six places, and three peers that are enrolled, withdrawn and enrolled anew while their records go into the same places. The power goes at any moment and after any number of bytes of a write; a place or an erasure does not read back; one copy is lost, or both | Nothing stops it. The node names one thing to write at a time, whoever the peers are, and a copy of the store names exactly the peers that are enrolled. **Who the peers are is in both copies before a record is taken.** A mark is the next thing written exactly when the peer whose place changes hands has records held, for that peer and no other. No record that was kept is taken again, and what the places say at a start to be held of each peer is what was kept of it. **An answer leaves for a peer only when the store holds that peer's place** and the record it speaks for is in a place, and on it the peer lets go of nothing the node does not hold. Records leave in the order they were kept, over all peers, twice only where the power went before a place was erased. A change of hands the power took is done again at the next start. In the end every record arrives, no answer waits, and both copies name the peers that are enrolled |
 | `channel_occupancy` | `channel-occupancy`: up to 256 steps of a radio that goes round the sixteen 802.15.4 channels at 2.4 GHz and says what energy it measured on each, with dwells of every length, readings whose own figures do not fit each other, readings out of order and at the end of the clock, and the meter asked to close a window at any time, beside a second account of each window worked out from the readings | Nothing stops it. **Every reading is counted, or refused for the first reason that applies**, and the books say which; one that is refused changes nothing else. A window closes exactly when its length has passed. **Every microsecond listened and every sample lies in exactly one window**, and the channels of a window were listened to for no more than the window. A channel has figures exactly when it was heard enough, and is never said to be empty otherwise. The share is of the samples at or above the level, cut down; the mean lies between the lowest and the highest; **a floor is given only where some sample was below the level**. Each figure is an observation the node's record layout takes and gives back, and none is said to single out a device |
 | `channel_change` | `channel_occupancy::change`, and `sensor_detect::occupancy` beside it: up to 256 shares of the sixteen channels, a window each, with shares on and beside the two set shares, gaps of every length, restarts of whatever measures, shares of the boot before, shares that do not fit and windows of every length up to the end of the clock, beside a second account read back from the list of shares that were used | Nothing stops it. **Every share is used, or refused for the first reason that applies**, and one that is refused changes nothing known of any channel. A share changes what is known of its own channel only. **A change is said exactly when the shares show it**: the ones of the channel that showed the same, each no further from the next than the gap and in one boot, reach back further than the set time, and the channel stood as the other. It is said at the first share that makes the stretch long enough, with the start of the stretch. **A channel's first stretch is not a change**, and after it the two changes take turns. How long after is given only within one boot. **The watch for any band says the same**, handed each share as the aggregate a unit would send: the same changes, counts and knowledge of each band, and nothing for a band it does not follow |
+| `tracks_several` | `track_check::several`: up to 256 position reports of sixteen senders into a table of six places, near and far, at once and up to ten minutes apart, some off the globe or out of order, under each choice of speed, allowances, time to forget and time that counts as together | Every report is ruled on, or refused for the first reason that applies and then changes nothing. A sender's first report, and its first after it was wiped, is no track; every other is the pair's own verdict against the sender's last, to the tenth of a knot. A sender not heard for longer than the set time is wiped, and with no place free the one heard longest ago. **The count with an implausible step is of the senders held whose latest such step was within the set time; it is never more than had one in that time, and exactly that many while no sender was wiped.** The books say what every report came to and who was wiped |
 
 Every record made along the way is also checked against the evidence rules: an Observation
 of low confidence, never marked verified, never an identity, never an alert on its own, and
@@ -95,7 +96,7 @@ cargo run -p rf-fuzz --example seeds -- <directory>    # write the seed corpus
 
 ## The seed corpus
 
-703 inputs, written by `examples/seeds.rs` and never stored in the repository:
+733 inputs, written by `examples/seeds.rs` and never stored in the repository:
 the fixed replay sequence of `rid-ingest`, whole and in parts, with clocks that jump and go
 back; every layer found inside it (events, advertisements, elements, payloads, single
 messages); a message pack with one message of every kind and a two-page authentication
@@ -310,7 +311,16 @@ refused shares in a stretch; all sixteen channels at once; two channels taking t
 windows of a quarter second, of four seconds and of the longest there is; no time to
 wait, no gap allowed, the two shares one apart, the whole or nothing, any sample; long
 times; the end of the clock; shares by the byte). A test pins what was used and refused
-and what was said. And twenty-four pairs
+and what was said. And thirty lives of several senders for `tracks_several` (a ship under
+way; two steps in ten seconds under the limit and three over it; one jump, and on from
+there; a jump and back; three of five jumping within a minute; jumps more than a minute
+apart, and exactly a minute; all six places jumping at one moment; a seventh sender; a
+sender that jumped and was given up; sixteen senders in six places; forgetting after
+exactly the time and after one millisecond more; two reports at one moment; each
+refusal alone, both at once, and refused reports between the two of a jump; the date
+line and both poles; any movement too fast, and an airliner; the allowances on and off;
+forgetting at once, never, and together only at the same moment). A test pins what each
+came to, who was wiped and the most counted together. And twenty-four pairs
 of position reports for the track check (the same place; six degrees along the equator
 and three along a meridian; pole to pole, half way round the equator and the other side
 of the earth; across the date line, on the equator and off it, and across the prime
@@ -956,6 +966,23 @@ seed 5: 674925 runs in 61 s, cov 210 to 217
 
 It has not run in CI.
 
+`tracks_several` was written beside the module it checks and found nothing in it:
+39,191,385 random inputs in 25 s stopped nowhere. Run by hand from thirty seeds, five
+runs of 60 s side by side, without the sanitizer, each under a memory limit of 2048 MB;
+no crash:
+
+```
+seed 1: 2180286 runs in 61 s, cov 278 to 354
+seed 2: 2227361 runs in 61 s, cov 278 to 354
+seed 3: 2157070 runs in 61 s, cov 278 to 354
+seed 4: 2222460 runs in 61 s, cov 278 to 354
+seed 5: 2253389 runs in 61 s, cov 278 to 354
+```
+
+An earlier form of the check, whose senders' keys all differed in their low bits, made
+7,844,168 runs the same way with no crash; the fault account below says why it was
+changed. It has not run in CI.
+
 `two_nodes` was written beside the module it checks and found nothing in it. Run by hand
 from twenty-seven seeds, five runs of 60 s side by side, without the sanitizer, each under
 a memory limit of 2048 MB; no crash:
@@ -1144,6 +1171,26 @@ stretch said as a change; a change said with another boot, start or name, or wit
 for how long after across two clocks; and the bands kept in another order than they were
 given. The first run stopped 19, each by a stated property. The other names the band by
 the aggregate's own centre and width in place of the stored ones, which are equal.
+
+### What the `tracks_several` check stops
+
+36 faults were put into `track_check::several` one at a time, in scratch copies: the two
+refusals in the other order, one left out, one made stricter; a count not kept or kept
+under another name; a sender forgotten at exactly the time, only when it reports itself,
+or counted as forgotten and kept; a report paired with another sender's; the clock's
+allowance left out or taken twice; the verdict on the wrong places; the last place or the
+last time not kept, or not kept after a jump; a jump not marked, or marked a moment
+early; the count taken one moment short, over all time, never under two, or always one;
+the newest sender given up in place of the oldest, or the one placed last of two heard
+at one moment; a jump inherited by whoever takes a place; and the receiver's last time
+not kept. The first run stopped 34.
+
+One of the two it missed was a gap in the check: senders were told apart by the low half
+of their key alone, and every key the check made differed there. The keys now differ
+from each other in one or two bits anywhere in the word, the crate has a test with keys
+one bit apart at each of the 32 places, and the second run stopped that fault and the
+other 34, each by a stated property. The last one takes a free place from the other end
+of the table, which changes nothing that can be seen.
 
 ### What the `two_nodes` check stops
 
@@ -1387,6 +1434,11 @@ Limits:
   in it. A peer withdrawn, an enrolment refused because no epoch is left, and
   the time the node says it is next due, are not in it. Records measured and not yet sent
   are lost with the power, as the crate says.
+- `tracks_several` has reports that are made up, sixteen senders and a table of six
+  places. Its second account is written from the same rules as the crate, by the same
+  hand, so a rule both have wrong is outside it; the verdict on each pair is the crate's
+  own, which `track_pair` holds. Tables of other sizes, and keys that collide because
+  the caller made them so, are not in it.
 - `channel_change` reads its second account back from the list of shares, with no state
   of its own but what stands for each channel; the rules are still written by the same
   hand. The shares are made up, a few set-ups are tried, and the clock of each channel is

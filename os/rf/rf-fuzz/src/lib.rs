@@ -57,7 +57,7 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 30] = [
+pub const TARGETS: [(&str, Check); 31] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
@@ -88,6 +88,7 @@ pub const TARGETS: [(&str, Check); 30] = [
     ("station_peers", station_peers),
     ("channel_occupancy", channel_occupancy),
     ("channel_change", channel_change),
+    ("tracks_several", tracks_several),
 ];
 
 const SENSOR: u32 = 7;
@@ -9499,4 +9500,224 @@ pub fn changes_under(data: &[u8]) -> ChangeRun {
 ///   a band it does not follow, by its centre or by its width, changes nothing.
 pub fn channel_change(data: &[u8]) {
     changes_under(data);
+}
+
+/// The steps of one [`tracks_several()`] run, the senders it has and the places of its table.
+pub const SEVERAL_STEPS: usize = 256;
+pub const SEVERAL_SENDERS: usize = 16;
+pub const SEVERAL_PLACES: usize = 6;
+/// What a run chooses from: the speed that is not passed, how long until a sender is
+/// forgotten, and how far back steps are together.
+pub const SEVERAL_MAX_KNOTS10: [u32; 4] = [600, 1, 6_000, 100_000];
+pub const SEVERAL_FORGET_MS: [u64; 4] = [600_000, 30_000, 0, u64::MAX];
+pub const SEVERAL_TOGETHER_MS: [u64; 4] = [60_000, 0, 600_000, u64::MAX];
+
+/// What one [`tracks_several()`] run came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SeveralRun {
+    /// Reports ruled on, and refused: off the globe, out of order.
+    pub reports: u32,
+    pub refused: [u32; 2],
+    /// First reports, possible steps, implausible ones, and those with no verdict.
+    pub first: u32,
+    pub possible: u32,
+    pub implausible: u32,
+    pub unknown: u32,
+    /// Senders forgotten, and given up because the table was full.
+    pub forgotten: u32,
+    pub evicted: u32,
+    /// The most senders an implausible step was counted together with.
+    pub most_together: u16,
+    pub digest: u64,
+}
+
+/// Position reports of up to sixteen senders through `track_check::several`, with a table
+/// of six places, beside a second account kept here for every sender.
+///
+/// Byte 0 is the set-up: bits 0 and 1 the speed that is not passed
+/// ([`SEVERAL_MAX_KNOTS10`]); bit 2, a place may be 50 m off; bit 3, the clock 2 s; bits 4
+/// and 5 how long until a sender is forgotten ([`SEVERAL_FORGET_MS`]); 6 and 7 how far
+/// back steps are together ([`SEVERAL_TOGETHER_MS`]).
+///
+/// Then steps of four bytes, up to [`SEVERAL_STEPS`]:
+///
+/// - the sender: bits 0 to 3; bit 6, its place is far off (a step is then 0.7° north and
+///   1.4° east, where it is otherwise a thousandth of a degree); bit 7, it is north of the pole;
+/// - the time, by its low three bits: how long after the last report this one was
+///   received (at once, 1 s, 10 s, 60 s, 1 ms more, 10 min, 1 ms more), or 1 ms before it;
+/// - how many steps north of 44° N and east of 29° E the place is, each a signed byte.
+///
+/// Panics where a property in [`tracks_several()`] does not hold.
+pub fn several_under(data: &[u8]) -> SeveralRun {
+    use track_check::several::{Refused, Report, Setup, Step, Tracker};
+    use track_check::{verdict, Limits, Place, Verdict};
+    const PER_DEGREE: i64 = 600_000;
+
+    let first = data.first().copied().unwrap_or(0);
+    let setup = Setup {
+        limits: Limits { max_knots10: SEVERAL_MAX_KNOTS10[(first & 3) as usize], place_error_m: if first & 4 != 0 { 50 } else { 0 } },
+        time_slack_ms: if first & 8 != 0 { 2_000 } else { 0 },
+        forget_after_ms: SEVERAL_FORGET_MS[(first >> 4 & 3) as usize],
+        together_ms: SEVERAL_TOGETHER_MS[(first >> 6) as usize],
+    };
+    let mut tracker = Tracker::<SEVERAL_PLACES, PER_DEGREE>::new(setup).expect("a table with places");
+    let mut run = SeveralRun { reports: 0, refused: [0; 2], first: 0, possible: 0, implausible: 0, unknown: 0, forgotten: 0, evicted: 0, most_together: 0, digest: 0xCBF2_9CE4_8422_2325 };
+
+    // The second account: of each sender whether it is held, with its last place, when it
+    // was heard, the order it was placed in and when it last had an implausible step.
+    #[derive(Clone, Copy)]
+    struct Known {
+        place: Place<PER_DEGREE>,
+        at_ms: u64,
+        placed: u32,
+        implausible_at: Option<u64>,
+    }
+    let mut known: [Option<Known>; SEVERAL_SENDERS] = [None; SEVERAL_SENDERS];
+    // And, kept through every forgetting: when each sender last had an implausible step.
+    let mut ever: [Option<u64>; SEVERAL_SENDERS] = [None; SEVERAL_SENDERS];
+    let (mut now_ms, mut placed) = (0u64, 0u32);
+
+    for step in data.get(1..).unwrap_or(&[]).as_chunks::<4>().0.iter().take(SEVERAL_STEPS) {
+        let [who, when, north, east] = *step;
+        let sender = (who & 15) as usize;
+        // keys that differ from each other in one or two bits, all over the word: a
+        // comparison of part of a key takes two senders for one
+        let key = if sender == 0 { 0 } else { 1u32 << (2 * sender + 1) };
+        let (north, east) = (north as i8 as i32, east as i8 as i32);
+        let place: Place<PER_DEGREE> = if who & 0x80 != 0 {
+            Place { lat: 91 * 600_000, lon: east * 600 }
+        } else if who & 0x40 != 0 {
+            Place { lat: north * 420_000, lon: east * 840_000 }
+        } else {
+            Place { lat: 44 * 600_000 + north * 600, lon: 29 * 600_000 + east * 600 }
+        };
+        let at_ms = match when & 7 {
+            7 => now_ms.saturating_sub(1),
+            way => now_ms + [0, 1_000, 10_000, 60_000, 60_001, 600_000, 600_001][way as usize],
+        };
+        let report = Report { key, place, at_ms };
+
+        let refused = if who & 0x80 != 0 {
+            Some(Refused::OffGlobe)
+        } else if at_ms < now_ms {
+            Some(Refused::OutOfOrder)
+        } else {
+            None
+        };
+        let before = tracker.clone();
+        let got = tracker.report(&report);
+        if let Some(why) = refused {
+            assert_eq!(got, Err(why), "a report was ruled on, or refused for another reason than the first that applies");
+            let (mut with, mut without) = (tracker.clone(), before);
+            assert_eq!((with.senders(), with.together()), (without.senders(), without.together()), "a report that was refused changed what is held");
+            // and the same comes of the next report as would have without it
+            let next = Report { key, place: Place { lat: 44 * 600_000, lon: 29 * 600_000 }, at_ms: now_ms };
+            assert_eq!(with.report(&next), without.report(&next), "a report that was refused changed what the next one comes to");
+            run.refused[why as usize] += 1;
+            continue;
+        }
+        let got = got.expect("a report that fits was refused");
+        now_ms = at_ms;
+        run.reports += 1;
+
+        // Whoever was not heard for the set time is forgotten.
+        for k in known.iter_mut() {
+            if k.is_some_and(|k| at_ms - k.at_ms > setup.forget_after_ms) {
+                *k = None;
+                run.forgotten += 1;
+            }
+        }
+        let want = match known[sender] {
+            None => {
+                // with no place free, the one heard longest ago goes; of two, the one placed first
+                if known.iter().flatten().count() == SEVERAL_PLACES {
+                    let oldest = known.iter().flatten().map(|k| (k.at_ms, k.placed)).min().expect("a full table");
+                    let gone = known.iter().position(|k| k.is_some_and(|k| (k.at_ms, k.placed) == oldest)).expect("the oldest is held");
+                    known[gone] = None;
+                    run.evicted += 1;
+                }
+                known[sender] = Some(Known { place, at_ms, placed, implausible_at: None });
+                placed += 1;
+                run.first += 1;
+                Step::First
+            }
+            Some(last) => {
+                // the pair's own verdict, with the longest the time between them can have been
+                let ruled = verdict(last.place, place, at_ms - last.at_ms + setup.time_slack_ms as u64, &setup.limits);
+                let mut next = Known { place, at_ms, ..last };
+                let step = match ruled {
+                    Verdict::Possible { at_least_knots10 } => {
+                        run.possible += 1;
+                        Step::Possible { at_least_knots10 }
+                    }
+                    Verdict::Unknown => {
+                        assert_eq!(at_ms - last.at_ms + setup.time_slack_ms as u64, 0, "no verdict on two places on the globe with time between them");
+                        run.unknown += 1;
+                        Step::Unknown
+                    }
+                    Verdict::ImplausibleTrack { at_least_knots10 } => {
+                        (next.implausible_at, ever[sender]) = (Some(at_ms), Some(at_ms));
+                        run.implausible += 1;
+                        Step::Implausible { at_least_knots10, together: 0 }
+                    }
+                };
+                known[sender] = Some(next);
+                step
+            }
+        };
+        // How many are together: the senders held whose last such step is within the time.
+        let held_together = known.iter().flatten().filter(|k| k.implausible_at.is_some_and(|at| at_ms - at <= setup.together_ms)).count() as u16;
+        // And whether held or not: never more than had such a step in that time.
+        let had_one = ever.iter().flatten().filter(|at| at_ms - **at <= setup.together_ms).count() as u16;
+        let want = match want {
+            Step::Implausible { at_least_knots10, .. } => Step::Implausible { at_least_knots10, together: held_together },
+            other => other,
+        };
+        assert_eq!(got, want, "a report of sender {sender} came to something else than its last report and the rules give");
+        assert_eq!(tracker.together(), held_together, "the count is not of the senders held that had an implausible step in the time");
+        assert!(held_together <= had_one, "more senders counted together than had an implausible step in the time");
+        if run.forgotten == 0 && run.evicted == 0 {
+            assert_eq!(held_together, had_one, "a sender that was never wiped is missing from the count");
+        }
+        if let Step::Implausible { together, .. } = got {
+            assert!(together >= 1 && together as usize <= SEVERAL_PLACES, "an implausible step is together with itself, and with no more than are held");
+            run.most_together = run.most_together.max(together);
+        }
+        assert_eq!(tracker.senders(), known.iter().flatten().count(), "not the senders that were heard in the time, as far as the table has places");
+        assert!(tracker.senders() <= SEVERAL_PLACES);
+        fold(&mut run.digest, (sender as u64) << 56 ^ at_ms ^ (held_together as u64) << 40 ^ match got {
+            Step::First => 1 << 48,
+            Step::Unknown => 2 << 48,
+            Step::Possible { at_least_knots10 } => 3 << 48 | at_least_knots10 as u64,
+            Step::Implausible { at_least_knots10, .. } => 4 << 48 | at_least_knots10 as u64,
+        });
+    }
+
+    let stats = tracker.stats();
+    assert_eq!((stats.reports, stats.off_globe, stats.out_of_order), (run.reports as u64, run.refused[0] as u64, run.refused[1] as u64), "the books do not say what was ruled on and what was refused");
+    assert_eq!((stats.first, stats.possible, stats.implausible, stats.unknown), (run.first as u64, run.possible as u64, run.implausible as u64, run.unknown as u64), "the books do not say what the reports came to");
+    assert_eq!(stats.first + stats.possible + stats.implausible + stats.unknown, stats.reports);
+    assert_eq!((stats.forgotten, stats.evicted, stats.most_together), (run.forgotten as u64, run.evicted as u64, run.most_together), "the books do not say who was wiped");
+    // what it prints holds no key
+    fold(&mut run.digest, stats.reports << 32 | stats.evicted << 16 | stats.forgotten);
+    run
+}
+
+/// For any bytes read as [`several_under`] reads them: the position reports of several
+/// senders, paired and counted.
+///
+/// - Nothing stops it.
+/// - **Every report is ruled on, or refused for the first reason that applies**, and one
+///   that is refused changes neither what is held nor what the next report comes to.
+/// - A sender's first report, and its first after it was wiped, is a first report and no
+///   track. Every other is ruled on against the sender's last, with the time between
+///   them and the clock's allowance: the pair's own verdict, to the tenth of a knot.
+/// - A sender not heard for longer than the set time is wiped; with no place free the one
+///   heard longest ago is, and of two heard at one moment the one placed first.
+/// - **The count with an implausible step is of the senders held whose latest such step
+///   was within the set time**, this one included. It is **never more than had one in
+///   that time**, and exactly that many as long as no sender was wiped.
+/// - The books say what every report came to and who was wiped.
+pub fn tracks_several(data: &[u8]) {
+    several_under(data);
 }

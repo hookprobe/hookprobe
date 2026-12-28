@@ -101,6 +101,10 @@ fn depth(target: &str, b: &[u8]) -> u32 {
             let run = rf_fuzz::changes_under(b);
             run.used + run.occupied + run.quiet
         }
+        "tracks_several" => {
+            let run = rf_fuzz::several_under(b);
+            run.reports + run.implausible
+        }
         "two_nodes" => {
             let run = rf_fuzz::pair_under(b);
             run.taken[0] + run.taken[1] + run.proposals[0] + run.proposals[1]
@@ -2368,4 +2372,80 @@ fn the_seeds_for_what_the_channels_show_are_what_they_are_named_for() {
     assert_eq!((row("shares-by-the-byte").2, row("shares-by-the-byte").3, row("shares-by-the-byte").4), ([0, 1, 0], 5, [0, 1]));
     // twenty-six of the thirty-four say a change
     assert_eq!(rows.iter().filter(|r| r.5 != (0, 0)).count(), 26);
+}
+
+#[test]
+fn the_seeds_for_several_senders_are_what_they_are_named_for() {
+    // (name; reports ruled on; refused: off the globe, out of order; first reports,
+    // possible steps, implausible ones, no verdict; senders forgotten and given up; the
+    // most counted together; everything folded together)
+    type Row = (&'static str, u32, [u32; 2], (u32, u32, u32, u32), (u32, u32), u16, u64);
+    let rows: [Row; 30] = [
+        ("nothing-at-all", 0, [0, 0], (0, 0, 0, 0), (0, 0), 0, 0xa8c7f832281a39c5),
+        ("one-report", 1, [0, 0], (1, 0, 0, 0), (0, 0), 0, 0x62eaa80b1c147b9e),
+        ("a-ship-under-way", 9, [0, 0], (1, 8, 0, 0), (0, 0), 0, 0x7f7662093256544e),
+        ("two-steps-in-ten-seconds-are-under-sixty-knots-and-three-are-not", 5, [0, 0], (1, 3, 1, 0), (0, 0), 1, 0x131e5c69dfe7955a),
+        ("one-jump-and-on-from-there", 5, [0, 0], (1, 3, 1, 0), (0, 0), 1, 0xab43c8abea78b1cc),
+        ("a-jump-and-back-is-one-sender", 4, [0, 0], (1, 0, 3, 0), (0, 0), 1, 0xb208c6734a7715e7),
+        ("three-of-five-jump-within-a-minute", 10, [0, 0], (5, 2, 3, 0), (0, 0), 3, 0x781d993a6b4f1bb9),
+        ("jumps-more-than-a-minute-apart-are-not-together", 6, [0, 0], (3, 0, 3, 0), (0, 0), 1, 0x55b19291b95436c1),
+        ("a-jump-exactly-a-minute-after-is-together", 6, [0, 0], (3, 0, 3, 0), (0, 0), 2, 0xe5416a50984694b1),
+        ("all-six-places-jump-at-one-moment", 12, [0, 0], (6, 0, 6, 0), (0, 0), 6, 0x07f370dcdda92191),
+        ("a-seventh-sender-and-the-one-heard-longest-ago-goes", 10, [0, 0], (8, 1, 1, 0), (0, 2), 1, 0x9860511e6081ff92),
+        ("a-sender-that-jumped-is-given-up-and-the-count-is-lower", 15, [0, 0], (8, 4, 3, 0), (0, 2), 2, 0xbd353a0e92eddea9),
+        ("sixteen-senders-in-six-places", 48, [0, 0], (48, 0, 0, 0), (0, 42), 0, 0x21e0f9c22fe27082),
+        ("ten-minutes-exactly-is-not-forgotten", 4, [0, 0], (2, 1, 1, 0), (0, 0), 1, 0xd429215ba5f80e95),
+        ("forgotten-after-ten-minutes", 5, [0, 0], (4, 1, 0, 0), (2, 0), 0, 0x535e8296b98654f9),
+        ("a-jump-that-is-forgotten-is-not-together", 5, [0, 0], (3, 0, 2, 0), (2, 0), 1, 0x65138e7148164479),
+        ("two-reports-at-one-moment-have-no-verdict", 4, [0, 0], (1, 1, 0, 2), (0, 0), 0, 0xf93275b74e887b06),
+        ("north-of-the-pole", 2, [2, 0], (1, 1, 0, 0), (0, 0), 0, 0x60ae10f9a387296f),
+        ("received-before-the-last", 2, [0, 2], (1, 1, 0, 0), (0, 0), 0, 0x071dd41ba2eb40e9),
+        ("off-the-globe-and-out-of-order", 1, [1, 1], (1, 0, 0, 0), (0, 0), 0, 0xec99a252800df2ff),
+        ("refused-reports-between-two-of-a-jump", 2, [1, 1], (1, 0, 1, 0), (0, 0), 1, 0x79efa731a437b802),
+        ("the-short-way-round-the-date-line", 3, [0, 0], (1, 0, 2, 0), (0, 0), 1, 0xfd5921942c4f6088),
+        ("near-both-poles", 4, [0, 0], (1, 0, 3, 0), (0, 0), 1, 0x6f6c3fb5dcea44ca),
+        ("any-movement-is-too-fast", 6, [0, 0], (1, 1, 4, 0), (0, 0), 1, 0xb961a723010c2732),
+        ("an-airliner-is-not-too-fast-for-an-airliner", 9, [0, 0], (1, 6, 2, 0), (0, 0), 1, 0x8799ae7cfa7407af),
+        ("fifty-metres-and-two-seconds-make-a-step-possible", 4, [0, 0], (1, 2, 1, 0), (0, 0), 1, 0x1c1d57a5c115b46c),
+        ("the-same-steps-without-the-allowances", 4, [0, 0], (1, 0, 3, 0), (0, 0), 1, 0x487550881078e59d),
+        ("forgotten-at-once", 5, [0, 0], (4, 0, 0, 1), (2, 0), 0, 0x6b95c8e645ae457b),
+        ("never-forgotten-and-always-together", 7, [0, 0], (3, 0, 4, 0), (0, 0), 3, 0x154ad002275c3b9d),
+        ("together-only-at-the-same-moment", 6, [0, 0], (3, 0, 3, 0), (0, 0), 2, 0xfff31c03079eb9e9),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "tracks_several").collect();
+    assert_eq!(seeds.len(), rows.len());
+    for (seed, want) in seeds.iter().zip(rows) {
+        let r = rf_fuzz::several_under(&seed.bytes);
+        assert_eq!((r.reports, r.refused, (r.first, r.possible, r.implausible, r.unknown), (r.forgotten, r.evicted), r.most_together, r.digest), (want.1, want.2, want.3, want.4, want.5, want.6), "{}", seed.name);
+        assert_eq!(seed.name, want.0);
+        // every step is a report ruled on or a report refused
+        assert_eq!(r.reports as usize + r.refused.iter().sum::<u32>() as usize, (seed.bytes.len() - 1) / 4, "{}", seed.name);
+    }
+    let row = |name: &str| *rows.iter().find(|r| r.0 == name).unwrap_or_else(|| panic!("no seed named {name}"));
+    // a ship under way has no implausible step, and a jump is one
+    assert_eq!((row("a-ship-under-way").3, row("one-jump-and-on-from-there").3), ((1, 8, 0, 0), (1, 3, 1, 0)));
+    assert_eq!(row("two-steps-in-ten-seconds-are-under-sixty-knots-and-three-are-not").3, (1, 3, 1, 0));
+    // a sender is counted once however often it jumps
+    assert_eq!((row("a-jump-and-back-is-one-sender").3, row("a-jump-and-back-is-one-sender").5), ((1, 0, 3, 0), 1));
+    // who is together: within the set time, and exactly at its end
+    assert_eq!((row("three-of-five-jump-within-a-minute").5, row("all-six-places-jump-at-one-moment").5), (3, 6));
+    assert_eq!((row("jumps-more-than-a-minute-apart-are-not-together").5, row("a-jump-exactly-a-minute-after-is-together").5), (1, 2));
+    assert_eq!((row("together-only-at-the-same-moment").5, row("never-forgotten-and-always-together").5), (2, 3));
+    // a full table gives up the sender heard longest ago, and a sender that was given up
+    // is not counted: three jumped, and no more than two are ever together
+    assert_eq!((row("a-seventh-sender-and-the-one-heard-longest-ago-goes").3, row("a-seventh-sender-and-the-one-heard-longest-ago-goes").4), ((8, 1, 1, 0), (0, 2)));
+    assert_eq!((row("a-sender-that-jumped-is-given-up-and-the-count-is-lower").3 .2, row("a-sender-that-jumped-is-given-up-and-the-count-is-lower").5), (3, 2));
+    assert_eq!((row("sixteen-senders-in-six-places").3, row("sixteen-senders-in-six-places").4), ((48, 0, 0, 0), (0, 42)));
+    // forgetting: ten minutes exactly is not longer than ten minutes
+    assert_eq!((row("ten-minutes-exactly-is-not-forgotten").4, row("forgotten-after-ten-minutes").4, row("forgotten-at-once").4), ((0, 0), (2, 0), (2, 0)));
+    assert_eq!((row("forgotten-after-ten-minutes").3, row("a-jump-that-is-forgotten-is-not-together").5), ((4, 1, 0, 0), 1));
+    // no verdict without time; and each refusal, alone and with the other
+    assert_eq!(row("two-reports-at-one-moment-have-no-verdict").3, (1, 1, 0, 2));
+    assert_eq!((row("north-of-the-pole").2, row("received-before-the-last").2, row("off-the-globe-and-out-of-order").2), ([2, 0], [0, 2], [1, 1]));
+    assert_eq!((row("refused-reports-between-two-of-a-jump").2, row("refused-reports-between-two-of-a-jump").3), ([1, 1], (1, 0, 1, 0)));
+    // far places
+    assert_eq!((row("the-short-way-round-the-date-line").3, row("near-both-poles").3), ((1, 0, 2, 0), (1, 0, 3, 0)));
+    // the other set-ups: the same steps with and without the allowances
+    assert_eq!((row("fifty-metres-and-two-seconds-make-a-step-possible").3, row("the-same-steps-without-the-allowances").3), ((1, 2, 1, 0), (1, 0, 3, 0)));
+    assert_eq!((row("any-movement-is-too-fast").3, row("an-airliner-is-not-too-fast-for-an-airliner").3), ((1, 1, 4, 0), (1, 6, 2, 0)));
 }

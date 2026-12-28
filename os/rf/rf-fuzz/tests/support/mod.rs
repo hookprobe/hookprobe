@@ -181,6 +181,7 @@ pub fn seeds() -> Vec<Seed> {
     peers_seeds(&mut out);
     channel_seeds(&mut out);
     change_seeds(&mut out);
+    several_seeds(&mut out);
 
     // ---- the ingest path: the replay, whole and in parts, and clocks that misbehave ----
     add(&mut out, "rid_ingest", "replay".into(), &replay_events(&STEPS, 0));
@@ -2375,4 +2376,54 @@ fn change_seeds(out: &mut Vec<Seed>) {
     life("long-times-and-long-windows", setup(0, 3, 3, 3), &[vec![share(17, a_long_silence, four_seconds, nothing)], vec![share(17, the_gap, four_seconds, nothing); 2], vec![share(17, the_gap, four_seconds, busy); 2], vec![share(17, past_the_gap, four_seconds, nothing)], vec![next(17, nothing); 2], vec![share(17, at_once, four_seconds, nothing); 2]]);
     life("the-end-of-the-clock", usual, &[vec![next(18, nothing); 6], vec![share(18, far, a_second, busy); 5], vec![next(18, busy); 2], vec![share(18, before, a_second, busy)]]);
     life("shares-by-the-byte", usual, &[[0x07u8, 0x0F, 0x17, 0x27, 0x2F, 0x37].iter().map(|b| next(19, *b)).collect(), [0x3Fu8, 0x47, 0x7F, 0xF7, 0xFF, 0x4F].iter().map(|b| next(19, *b)).collect()]);
+}
+
+fn several_seeds(out: &mut Vec<Seed>) {
+    // position reports of several senders in the form `rf_fuzz::several_under` reads: a
+    // set-up, then steps of four bytes
+    let setup = |speed: u8, off_by_50_m: bool, clock_2_s: bool, forget: u8, together: u8| speed | (off_by_50_m as u8) << 2 | (clock_2_s as u8) << 3 | forget << 4 | together << 6;
+    // 60 knots, a sender forgotten after ten minutes, steps within a minute together
+    let usual = setup(0, false, false, 0, 0);
+    // how long after the last report this one was received
+    let (at_once, a_second, ten_seconds, a_minute, past_a_minute, ten_minutes, past_ten_minutes, before) = (0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8);
+    // a report near the harbour mouth, a thousandth of a degree a step (some 110 m); one
+    // far off, 0.7 degrees north and 1.4 east a step; and one north of the pole
+    let near = |sender: u8, when: u8, north: i8, east: i8| [sender, when, north as u8, east as u8];
+    let far = |sender: u8, when: u8, north: i8, east: i8| [sender | 0x40, when, north as u8, east as u8];
+    let off = |sender: u8, when: u8| [sender | 0x80, when, 0, 0];
+    let mut life = |name: &str, setup: u8, steps: &[Vec<[u8; 4]>]| add(out, "tracks_several", name.into(), &[&[setup][..], steps.concat().as_flattened()].concat());
+    // every sender of `these` heard at the harbour mouth, at one moment
+    let all_here = |these: core::ops::RangeInclusive<u8>| these.map(|s| near(s, at_once, 0, 0)).collect::<Vec<_>>();
+
+    life("nothing-at-all", usual, &[]);
+    life("one-report", usual, &[vec![near(1, at_once, 0, 0)]]);
+    life("a-ship-under-way", usual, &[(0..9).map(|i| near(1, ten_seconds, i, 0)).collect()]);
+    life("two-steps-in-ten-seconds-are-under-sixty-knots-and-three-are-not", usual, &[vec![near(1, at_once, 0, 0), near(1, ten_seconds, 2, 0), near(1, ten_seconds, 5, 0), near(1, ten_seconds, 5, 2), near(1, ten_seconds, 5, 5)]]);
+    life("one-jump-and-on-from-there", usual, &[vec![near(1, at_once, 0, 0), near(1, ten_seconds, 1, 0), far(1, ten_seconds, 64, 20), far(1, a_minute, 64, 20), far(1, ten_minutes, 64, 20)]]);
+    life("a-jump-and-back-is-one-sender", usual, &[vec![near(1, at_once, 0, 0), far(1, ten_seconds, 60, 20), near(1, ten_seconds, 0, 0), far(1, ten_seconds, 60, 20)]]);
+    life("three-of-five-jump-within-a-minute", usual, &[all_here(1..=5), vec![far(1, ten_seconds, 60, 20), far(2, ten_seconds, 61, 20), far(3, ten_seconds, 62, 20)], vec![near(4, ten_seconds, 0, 0), near(5, at_once, 0, 0)]]);
+    life("jumps-more-than-a-minute-apart-are-not-together", usual, &[all_here(1..=3), vec![far(1, ten_seconds, 60, 20), far(2, past_a_minute, 61, 20), far(3, past_a_minute, 62, 20)]]);
+    life("a-jump-exactly-a-minute-after-is-together", usual, &[all_here(1..=3), vec![far(1, ten_seconds, 60, 20), far(2, a_minute, 61, 20), far(3, a_minute, 62, 20)]]);
+    life("all-six-places-jump-at-one-moment", usual, &[all_here(1..=6), (1..=6).map(|s| far(s, if s == 1 { ten_seconds } else { at_once }, 60, s as i8)).collect()]);
+    life("a-seventh-sender-and-the-one-heard-longest-ago-goes", usual, &[all_here(1..=6), vec![near(1, a_second, 0, 0), near(7, a_second, 0, 0), far(2, ten_seconds, 60, 20), far(1, at_once, 60, 20)]]);
+    life("a-sender-that-jumped-is-given-up-and-the-count-is-lower", usual, &[all_here(1..=6), vec![far(1, ten_seconds, 60, 20), far(2, at_once, 61, 20)], (3..=6).map(|s| near(s, a_second, 0, 0)).collect(), vec![near(7, at_once, 0, 0), near(8, at_once, 0, 0), far(3, ten_seconds, 62, 20)]]);
+    life("sixteen-senders-in-six-places", usual, &[(0..48).map(|i| near(i % 16, a_second, 0, 0)).collect()]);
+    life("ten-minutes-exactly-is-not-forgotten", usual, &[vec![near(1, at_once, 0, 0), near(2, at_once, 0, 0), near(1, ten_minutes, 0, 0), far(2, at_once, 60, 20)]]);
+    life("forgotten-after-ten-minutes", usual, &[vec![near(1, at_once, 0, 0), near(2, at_once, 0, 0), near(1, past_ten_minutes, 0, 0), far(2, at_once, 60, 20), far(2, ten_minutes, 60, 20)]]);
+    life("a-jump-that-is-forgotten-is-not-together", usual, &[all_here(1..=2), vec![far(1, ten_seconds, 60, 20), near(2, past_ten_minutes, 0, 0), far(2, ten_seconds, 61, 20)]]);
+    life("two-reports-at-one-moment-have-no-verdict", usual, &[vec![near(1, at_once, 0, 0), far(1, at_once, 60, 20), near(1, at_once, 0, 0), near(1, a_second, 0, 0)]]);
+    life("north-of-the-pole", usual, &[vec![near(1, at_once, 0, 0), off(1, ten_seconds), off(2, at_once), near(1, ten_seconds, 1, 0)]]);
+    life("received-before-the-last", usual, &[vec![near(1, ten_seconds, 0, 0), near(1, before, 0, 0), far(2, before, 60, 20), near(1, ten_seconds, 1, 0)]]);
+    // with two things wrong, the first that applies
+    life("off-the-globe-and-out-of-order", usual, &[vec![near(1, ten_seconds, 0, 0), off(1, before), near(1, before, 0, 0)]]);
+    life("refused-reports-between-two-of-a-jump", usual, &[vec![near(1, ten_seconds, 0, 0), off(1, ten_seconds), near(1, before, 0, 0), far(1, ten_seconds, 60, 20)]]);
+    life("the-short-way-round-the-date-line", usual, &[vec![far(1, at_once, 0, 127), far(1, a_minute, 0, -127), far(1, ten_minutes, 0, 127)]]);
+    life("near-both-poles", usual, &[vec![far(1, at_once, 127, 0), far(1, a_minute, 127, 100), far(1, a_minute, -127, 100), far(1, ten_minutes, -128, -128)]]);
+    life("any-movement-is-too-fast", setup(1, false, false, 0, 0), &[(0..5).map(|i| near(1, ten_minutes, i, 0)).collect(), vec![near(1, ten_minutes, 4, 0)]]);
+    life("an-airliner-is-not-too-fast-for-an-airliner", setup(2, false, false, 0, 0), &[(0..6).map(|i| near(1, ten_seconds, i * 20, 0)).collect(), (0..3).map(|i| near(1, ten_seconds, 127, i * 40)).collect()]);
+    life("fifty-metres-and-two-seconds-make-a-step-possible", setup(0, true, true, 0, 0), &[vec![near(1, at_once, 0, 0), near(1, ten_seconds, 3, 0), near(1, ten_seconds, 7, 0), near(1, ten_seconds, 12, 0)]]);
+    life("the-same-steps-without-the-allowances", usual, &[vec![near(1, at_once, 0, 0), near(1, ten_seconds, 3, 0), near(1, ten_seconds, 7, 0), near(1, ten_seconds, 12, 0)]]);
+    life("forgotten-at-once", setup(0, false, false, 2, 0), &[vec![near(1, at_once, 0, 0), far(1, at_once, 60, 20), near(1, a_second, 0, 0), far(1, a_second, 60, 20), near(2, at_once, 0, 0)]]);
+    life("never-forgotten-and-always-together", setup(0, false, false, 3, 3), &[all_here(1..=3), vec![far(1, ten_minutes, 60, 20), far(2, past_ten_minutes, 61, 20), far(3, past_ten_minutes, 62, 20), near(1, past_ten_minutes, 0, 0)]]);
+    life("together-only-at-the-same-moment", setup(0, false, false, 0, 1), &[all_here(1..=3), vec![far(1, ten_seconds, 60, 20), far(2, at_once, 61, 20), far(3, a_second, 62, 20)]]);
 }

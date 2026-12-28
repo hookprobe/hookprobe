@@ -612,3 +612,22 @@ seed 5: 674925 runs in 61 s, cov 210 to 217
 ```
 
 It has not run in CI. The shares are made up.
+
+A thirty-first target, `tracks_several`, came on 2026-12-29: the module `several` of `os/rf/track-check`, which pairs each
+sender's position reports and counts how many senders had an implausible step within a set time. The count names no cause.
+The check keeps a second account for every sender and holds the count to it: never above the senders that had such a step,
+and exactly that many while no sender was wiped from the table. It found nothing in the module. Of 36 faults put into the
+module, the first run stopped 34; one of the other two showed a gap in the check (its senders' keys all differed in their
+low bits), which was closed, and one changes nothing that can be seen (`os/rf/rf-fuzz/README.md`). Run by hand in its final
+form, five runs of 60 s side by side from its thirty seeds (made up here), each under a memory limit of 2048 MB, **without
+the address sanitizer**; no crash:
+
+```
+seed 1: 2180286 runs in 61 s, cov 278 to 354
+seed 2: 2227361 runs in 61 s, cov 278 to 354
+seed 3: 2157070 runs in 61 s, cov 278 to 354
+seed 4: 2222460 runs in 61 s, cov 278 to 354
+seed 5: 2253389 runs in 61 s, cov 278 to 354
+```
+
+It has not run in CI. The reports are made up; no receiver was connected.
