@@ -143,7 +143,6 @@ What a breach of the database or the connector must not achieve, and what preven
 - Where the encryption key comes from when a cloud machine starts. It has no security chip. Proposed: a device of the operator's hands it
   over, with a second one in reserve; with both offline, a restarted server lets nobody in but the owner key.
 - After a restart heqk has forgotten the highest change number. The same device can keep it.
-- How long records of who did what are kept. Proposed: one year.
 
 ## Checked against Keycloak
 
@@ -186,6 +185,7 @@ key for HTTPS.
 2. Step 1 may add a detection for many refused sign-ins. It reports and blocks nothing.
 3. Every admin gets a hardware security key (D2).
 4. The cloud service keeps its identity data in an external database (D9).
+5. Records of who did what are kept for one year. The lasting record they go into is not built yet.
 
 ## Sources
 
