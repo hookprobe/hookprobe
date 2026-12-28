@@ -1,0 +1,39 @@
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+# Shield's lists
+
+How the free block list for heqk devices is put together. No list file is kept here: only the tools, our own names and our own exceptions.
+
+## The sources (2026-12-28)
+
+| category | source | terms |
+|---|---|---|
+| ads | AdAway default blocklist, `github.com/AdAway/adaway.github.io` | CC BY 3.0, credit |
+| ads | Tiuxo hostlist, ads, `github.com/tiuxo/hosts` | CC BY 4.0, credit |
+| general | Steven Black's ad-hoc list, his own part only, `github.com/StevenBlack/hosts` | MIT |
+| ads | hostsVN, `github.com/bigdargon/hostsVN` | MIT |
+| trackers | AdGuard CNAME original trackers, `github.com/AdguardTeam/cname-trackers` | MIT |
+| trackers | `own_names.txt`, HookProbe's own (doc 134) | ours |
+
+This is our reading of the terms, not legal advice. Read a source's README before adding it, not only its licence field: two lists called MIT turned out not to be free (doc 132, section 7).
+
+## Building
+
+```
+build_list.py build --least 10 --allow exceptions.txt --credits CREDITS --out BLOCK.TXT --allow-out ALLOW.TXT \
+  ads:adaway ads:tiuxo general:stevenblack-own ads:hostsvn trackers:original-trackers trackers:own_names.txt
+```
+
+`CREDITS` names every maker with the licence link and the MIT texts; it travels inside `BLOCK.TXT`. The tool downloads nothing and signs nothing. Signing is `os/kernel/tools/policy-sign.py`.
+
+## Before a list goes to a device
+
+1. `shield_check.py`: Shield's own reader takes every line.
+2. `gate.py` with `visit.mjs`: websites still open; a name that breaks one goes into `exceptions.txt` with the date and the test.
+3. heqk in QEMU with the signed list: on, paused, off, on again.
+4. `check_box.py` on a client of the device.
+
+## Our own names
+
+`follow.mjs` and `own_list.py` find names that many unrelated websites call and that only collect. They are candidates: the rule also proposes names people need. A person judges each one, and it enters `own_names.txt` with its reason.
+
+Nobody has the job of renewing the sources yet.
