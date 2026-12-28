@@ -357,6 +357,9 @@ If GitHub refuses the request, the pull request goes back to draft with the draf
   person's act was the label, not the merge. It is never recorded as a person's merge decision. The account
   GitHub names as the merger is the token's owner, who decided nothing at that moment.
 - `merged_head_verified` is computed as for any merge: `ci-ok` passed on the merged commit before the merge.
+- (Added 2026-12-28.) Self-merging of a type pauses for 28 days after one of its self-merged proposals is reverted
+  on `main` (or when that history cannot be read): the next one is a draft whose text says why, and its trace
+  holds `guard.checked` from `guard:auto_merge_pause`.
 
 ### What this costs
 A person no longer reads a cleanup diff before it reaches `main`. The limits are the bound: at most 60 lines in
