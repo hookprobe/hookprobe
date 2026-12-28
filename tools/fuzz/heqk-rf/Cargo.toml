@@ -98,3 +98,10 @@ path = "fuzz_targets/spectra.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "correlate"
+path = "fuzz_targets/correlate.rs"
+test = false
+doc = false
+bench = false

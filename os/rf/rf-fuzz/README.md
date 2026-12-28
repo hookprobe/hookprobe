@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # rf-fuzz
 
-Checks for the code in this workspace that reads bytes an unknown sender chose, and two
+Checks for the code in this workspace that reads bytes an unknown sender chose, and three
 for code a step further in: the sorter of a list of bursts with the two detectors of
-hoppers behind it, and the whole path from spectra to events. Each check takes any byte string, runs the code on it, and panics when
+hoppers behind it, the whole path from spectra to events, and the stage that forms
+hypotheses from times of several clocks. Each check takes any byte string, runs the code on it, and panics when
 something that must hold for every input does not. See the workspace
 [README](../README.md).
 
@@ -30,6 +31,7 @@ same way. This crate and
 | `adsb_frame` | `adsb-decoder`: frames of 14 bytes as aircraft broadcast them, the position and velocity reports in them, the place from two reports or from one beside a place, and the check on two places in a row | A frame is read or refused and nothing else, and only at 14 bytes, in format 17 or 18, with a parity that holds; each frame is also read with the right parity put in, and then one bit changed is refused; every field of a report is inside its range, and "no information" and a full field are never a measurement; any other message is named and not read; a pair gives a place on the globe or none, and the later report beside that place gives it again |
 | `burst_list` | `burst-sorter`, `hop-detector` and `elrs-detector`: a list of bursts, each a time and a frequency, as a band may hold them (a set-up byte says what a frequency byte means, where the times start and how coarse they are; at most 272 bursts, of which the sorter examines 256) | Under both of the sorter's set-ups (trains on one frequency first, and timing alone): at most eight groups; every burst examined is in one group or in none, and the counts add up; a group's band is its members' lowest and highest frequency, it has at least the fewest bursts a group may have, and its fill is a percentage; a group copied out is its members in time order, whole or cut to the room given; the same list sorts the same way twice, and the same way when every burst is half a second later and 3 MHz higher; a group no wider than the frequency tolerance is never called a hopper; a firing's counts stay inside its group, its frequencies inside the group's band and its confidence under the rule's most; the count of groups a rule fired on is the count of firings |
 | `spectra` | `spectrum-ingest` with `burst-extract`, `burst-sorter`, the two detectors of hoppers and `steady-detector` inside it: frames of 64 levels, as a band may hold them at whatever times a front end states (a set-up byte chooses the band, whether the floor has a calibrated range, the end of the time counter, and a floor that moves; steps then set one of four emitters or let frames go by; the next frame's time may be the same again, 300 ms on, or 2.5 ms back; at most 3 000 frames) | Every frame of the right length is taken whatever its time, and nothing stops; the reports' frames add up to the frames fed, windows are numbered from 0, and a report's counts are the events sent since the report before, all naming its window; a firing on a group of bursts is a Detection, never an identity and never an alert alone, under its rule's most, of a group inside the band; a span lies inside the band, and a rule for what stays on air fires only on the span reported just before it, inside its thresholds; mean level and floor lie between the lowest and highest level fed; reception events come only with a calibrated range, in turn, after the report of the window that establishes them, with a floor on the side of the range they say; the same frames give the same events twice, one second later the same events one second later, and 40 dB higher the same events with every absolute level 40 dB higher |
+| `correlate` | `rf-correlate`: firings of the two rules for hoppers, frames of location broadcasts and spans from four receivers, in any order, at any times, each with whatever bound its caller states (a set-up byte, then three bytes a step, at most 300 steps; a time may be the same again, go back, or stand at the end of the counter, and a bound may be as wide as the counter) | Nothing stops it; every hypothesis is `Inferred`, may open no alert, establishes no identity, stays under its kind's most and rests on exactly what its kind names, on firings in enough windows; only the ExpressLRS rule is a control link; what is paired was, by the times and bounds the hypothesis itself states, surely on air together for the time set; one emitter is said to have stayed on air once, and two receivers to have heard one transmitter once for the pair; what is followed is only added to; the same steps give the same hypotheses twice, with two receivers under each other's numbers, and a thousand seconds later |
 
 Every record made along the way is also checked against the evidence rules: an Observation
 of low confidence, never marked verified, never an identity, never an alert on its own, and
@@ -42,7 +44,7 @@ free of personal data after `minimised()`.
   mutations that pile up on one another, and random bytes. The generator has a fixed seed,
   so a failure repeats. This is not coverage-guided. `burst_list` costs far more a run
   than a parser's check and gets a fiftieth of those numbers; `spectra`, which runs some
-  thousand frames four times over, a two-hundredth.
+  thousand frames four times over, a two-hundredth; `correlate` a twentieth.
 - **With libFuzzer** (`tools/fuzz/heqk-rf`, one target per check, run by
   `tools/fuzz/run.sh` beside the kernel's targets), which is coverage-guided.
 
@@ -53,7 +55,7 @@ cargo run -p rf-fuzz --example seeds -- <directory>    # write the seed corpus
 
 ## The seed corpus
 
-168 inputs, written by `examples/seeds.rs` and never stored in the repository:
+192 inputs, written by `examples/seeds.rs` and never stored in the repository:
 the fixed replay sequence of `rid-ingest`, whole and in parts, with clocks that jump and go
 back; every layer found inside it (events, advertisements, elements, payloads, single
 messages); a message pack with one message of every kind and a two-page authentication
@@ -92,7 +94,16 @@ stays in it; the link with a frame time given twice, with a gap of 300 ms, with 
 that steps back between packets and inside them, at the end of the time counter, and with
 gaps there; more bursts than a window holds; four carriers, one against the band's edge;
 an emitter under every threshold; and one input a fuzzer made of the others). A test pins
-what the pipeline makes of each.
+what the pipeline makes of each. And twenty-four runs of the correlator (one link; a link
+with a broadcast, with none, with a second broadcast after the first has stopped, and
+with frames that are no broadcast; a hopper of unknown protocol beside a broadcast; one
+link at two receivers and at three, with times good to 2 ms and to 5 s, with two firings
+in a window, with another packet interval, stopping and returning at both and at one; a
+link beside a steady and a periodic emitter, the node's own and another receiver's, seen
+to come on air and not; two links and one broadcast; a clock set back; a far-off time
+too uncertain to say that anything stopped; more settings than the table holds; and
+bounds as wide as the time counter at its end). A test pins what the correlator makes of
+each, to the last field of every hypothesis.
 
 **Every seed is made up**, from the layouts the parsers read. None is a recording of a real
 controller, chip, aircraft, receiver or vessel.
@@ -270,6 +281,41 @@ spectra:  Done 77483 runs in 301 second(s)   cov 723 -> 756   0 crashes
 
 A run feeds up to 3 000 frames of 64 levels four times. It has not run in CI.
 
+`correlate` was added later the same day with twenty-four seeds. It found no defect in
+`rf-correlate`. One property of the check was wrong and was caught by this crate's own
+tests before any fuzzer ran: that a transmitter's frames, while followed, keep their
+first sighting, which fails when the frames stop and begin again under the same handle
+within one step. It now applies to the firings of a rule only. Run by hand, 300 s,
+without the sanitizer, under a memory limit of 2048 MB, from the corpus an earlier run
+of 3,876,441 inputs had left:
+
+```
+correlate:  Done 2547393 runs in 301 second(s)   cov 556 -> 556   0 crashes
+```
+
+It has not run in CI.
+
+### What the `correlate` check stops
+
+32 faults were put into `rf-correlate`, one at a time: arithmetic on times and bounds
+that no longer stops at the ends of the range, a bound left out, a condition for a
+hypothesis dropped, a pair proposed twice or with itself, a receiver's number or the
+clock's origin made to matter. This crate's tests were run on each, after they were seen
+to pass with no fault put in:
+
+| | Faults |
+|---|---|
+| A test of this crate failed | 32 |
+| of those, a stated property failed (on seeds, on mutations or on random bytes) | 24 |
+| of those, only the test that pins the twenty-four seeds | 8 |
+
+The first run caught 29. The three it missed each named a scene the seeds lacked (a
+clock set back by more than a window, a far-off time too uncertain to say that anything
+stopped, one of two receivers stopping and returning), and a property the check lacked
+(what is followed is only added to); those were added. The eight that only the pinned
+seeds stop change which hypothesis is formed or with what confidence, not whether it is
+well formed: as with `burst_list`, the properties do not say which answer is right.
+
 ### What the `burst_list` check stops, and what it does not
 
 57 faults were put into `burst-sorter`, one at a time (a threshold moved, a condition
@@ -301,8 +347,14 @@ Limits:
   an event. Of the
   Layer-3 crates, which take numbers a local front end measured and not bytes a sender
   chose, the sorter and the two detectors of hoppers have a check on a list of bursts,
-  and the path from spectra to events one on frames of levels. The step from samples to
-  spectra (`iq-spectrum`), the sensor units' followers and the correlator have none.
+  the path from spectra to events one on frames of levels, and the correlator one on
+  steps told to it. The step from samples to spectra (`iq-spectrum`), the position and
+  track crates and the store of updates have none.
+- `correlate` tells the correlator made-up firings: four packet intervals, two bands,
+  four receivers, eight bounds. It says every hypothesis is well formed, rests on what
+  it names and does not depend on the clock's origin or a receiver's number; it does not
+  say a hypothesis is true, and 8 of 32 faults that change which one is formed are
+  stopped only by the pinned seeds.
 - `spectra` builds its frames from four rectangular emitters over a flat floor with a
   little noise. That is far from every spectrum a receiver can give: no sloping filter,
   no spur, no fading, no level outside -915 to +315 tenths of a decibel before the

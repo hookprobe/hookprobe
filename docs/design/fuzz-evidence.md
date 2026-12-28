@@ -50,7 +50,7 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 
 ## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
 
-`tools/fuzz/heqk-rf`, five targets (a sixth to a twelfth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
+`tools/fuzz/heqk-rf`, five targets (a sixth to a thirteenth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
 inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`, and
 `radio_environment` (the count of what the Bluetooth and Wi-Fi scans see, added later the same day). Each
 target is one call into `os/rf/rf-fuzz`, which states the properties and whose README holds the detail, the two
@@ -212,6 +212,24 @@ seeds (frames built here, no recording), under a memory limit of 2048 MB, **with
 
 ```
 spectra:  Done 77483 runs in 301 second(s)   0 crashes
+```
+
+It has not run in CI.
+
+A thirteenth target, `correlate`, was added later the same day: firings of the two rules for hoppers, frames of
+location broadcasts and spans from four receivers, told to `os/rf/rf-correlate` in any order, at any times (the
+same again, a step back, the end of the counter), each with whatever bound its caller states. It holds every
+hypothesis to the evidence rules (`Inferred`, no alert, no identity, under its kind's most), to resting on exactly
+what its kind names, to a pairing only of what was surely on air together by the times and bounds the hypothesis
+states, to being said once, and to the same hypotheses when the clock's origin or two receivers' numbers are
+changed. It found no defect in the correlator. 32 faults put into the correlator one at a time are all stopped by
+the tests of `os/rf/rf-fuzz`, 24 of them by a stated property and 8 only by the test that pins the seeds
+(`os/rf/rf-fuzz/README.md`). Run by hand on the same development machine, 300 s from its twenty-four seeds (steps
+built here, no recording) and the corpus of an earlier run, under a memory limit of 2048 MB, **without the address
+sanitizer**:
+
+```
+correlate:  Done 2547393 runs in 301 second(s)   0 crashes
 ```
 
 It has not run in CI.

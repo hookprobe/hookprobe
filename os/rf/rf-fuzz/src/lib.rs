@@ -13,7 +13,8 @@
 //! Two checks are for code a step further in: the sorter of a list of bursts and the two
 //! detectors of hoppers behind it, on whatever times and frequencies a band holds; and
 //! the whole path from spectra to events, on whatever levels a band holds at whatever
-//! times a front end states.
+//! times a front end states. A third is for the stage that forms hypotheses, which takes
+//! times from several clocks, each with a bound its caller states.
 //!
 //! Each check takes any byte string, runs that code on it, and panics when something
 //! that must hold for every input does not. "It did not crash" is the least of them;
@@ -52,7 +53,7 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 12] = [
+pub const TARGETS: [(&str, Check); 13] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
@@ -65,6 +66,7 @@ pub const TARGETS: [(&str, Check); 12] = [
     ("adsb_frame", adsb_frame),
     ("burst_list", burst_list),
     ("spectra", spectra),
+    ("correlate", correlate),
 ];
 
 const SENSOR: u32 = 7;
@@ -2183,5 +2185,358 @@ pub fn spectra(data: &[u8]) {
     assert_eq!(run, spectra_under(data, 0, 400), "40 dB higher, other events");
     if data.first().is_some_and(|setup| setup & 0x04 == 0) {
         assert_eq!(run, spectra_under(data, 1_000_000, 0), "a second later, other events");
+    }
+}
+
+/// The most steps a [`correlate()`] run takes.
+pub const CORRELATE_STEPS: usize = 300;
+/// Activities the correlator of a [`correlate()`] run can follow at once.
+pub const CORRELATE_SLOTS: usize = 8;
+/// Where a run's time begins, unless its set-up puts it at the end of the counter.
+pub const CORRELATE_T0_US: u64 = 100_000_000;
+/// How far a time may be from the truth, by a step's code. No larger than
+/// [`CORRELATE_T0_US`], so that no time less its bound is cut off at zero.
+pub const CORRELATE_BOUNDS_US: [u64; 8] = [0, 500, 2_000, 20_000, 100_000, 1_000_000, 3_000_000, 5_000_000];
+
+/// The two set-ups a [`correlate()`] run uses: the correlator's own, and one that
+/// decides sooner, so that a short input reaches every hypothesis.
+pub fn correlate_configs() -> [rf_correlate::Config; 2] {
+    let quick = rf_correlate::Config {
+        emitter_gap_us: 1_500_000,
+        broadcast_gap_us: 3_000_000,
+        min_firings: 2,
+        min_broadcasts: 1,
+        min_overlap_us: 400_000,
+        no_broadcast_after_us: 2_000_000,
+        interval_tol_us: 50,
+        onset_guard_us: 500_000,
+        onset_tol_us: 1_000_000,
+    };
+    [rf_correlate::Config::default(), quick]
+}
+
+/// What one run of the correlator came to, with times taken back to where they would
+/// be had the input not been moved, and receivers to the numbers the input gives them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CorrelateRun {
+    pub steps: u32,
+    /// Hypotheses formed, by candidate in the order the crate declares them.
+    pub formed: [u32; 6],
+    /// Activities followed when the input ended, and inputs that found no slot.
+    pub live: u32,
+    pub dropped: u32,
+    /// Every field of every hypothesis, folded together in order.
+    pub digest: u64,
+}
+
+fn stir(digest: &mut u64, values: &[u64]) {
+    for v in values {
+        *digest = (*digest ^ v).wrapping_mul(0x0000_0100_0000_01B3).rotate_left(29) ^ 0x9E37_79B9_7F4A_7C15;
+    }
+}
+
+/// Pairs already seen: `put` is false for one that was. Past its room it remembers no
+/// more and calls every pair new.
+struct Pairs<const K: usize> {
+    keys: [[u32; 4]; K],
+    n: usize,
+}
+
+impl<const K: usize> Pairs<K> {
+    fn put(&mut self, key: [u32; 4]) -> bool {
+        if self.keys[..self.n].contains(&key) {
+            return false;
+        }
+        if self.n < K {
+            self.keys[self.n] = key;
+            self.n += 1;
+        }
+        true
+    }
+}
+
+const CORRELATE_ELRS: [&elrs_detector::Domain; 2] = [&elrs_detector::DOMAINS[9], &elrs_detector::DOMAINS[2]];
+const CORRELATE_INTERVALS_US: [u32; 4] = [4_000, 4_020, 2_000, 6_667];
+const CORRELATE_PERIODS_US: [u32; 4] = [2_500, 2_530, 40_000, 2_500];
+
+/// Run the correlator of `data`'s set-up on its steps, every time `later_us` later and
+/// receivers 1 and 2 under each other's numbers if `renamed`, checking every
+/// hypothesis as it is formed. What it returns is the same whatever the two are.
+///
+/// `data[0]` is the set-up: bit 0 chooses the set-up of [`correlate_configs`]; bit 1
+/// begins a minute before the end of the time counter and turns the two widest bounds
+/// into half the counter and all of it. Three bytes a step follow, at most
+/// [`CORRELATE_STEPS`]:
+///
+/// - byte 3 is how much later than the step before, in units of 20 ms;
+/// - byte 1, bits 0 to 2, is what is told: a firing of the ExpressLRS rule (0) or of
+///   the rule for a hopper of unknown protocol (1), the firing before it once more (2),
+///   a frame of a location broadcast (3), the rule for a steady emitter (4) or for a
+///   periodic one (5) on a span, nothing but the time (6), or nothing, with the time
+///   set back by byte 2 in units of 10 ms (7). Bits 3 and 4 are the receiver; bits 5 to
+///   7 the bound of its times, from [`CORRELATE_BOUNDS_US`];
+/// - byte 2 says which: for a firing, one of four packet intervals, one of two bands
+///   and one of four window lengths; for a frame, the transmitter's handle, which of
+///   the two broadcasts, and with bit 3 a source that is no broadcast; for a span, one
+///   of four places in the band, how long before now it was first seen, the run of its
+///   receiver's clock, since when that receiver's reports are whole, and for a periodic
+///   one its period.
+pub fn correlate_under(data: &[u8], later_us: u64, renamed: bool) -> CorrelateRun {
+    use rf_correlate::{Candidate, Correlator, Hypothesis, Placed, SteadyPlaced, Support};
+    use spectrum_ingest::{Detection, Group, PeriodicDetection, SteadyDetection, WindowRef};
+
+    let setup = data.first().copied().unwrap_or(0);
+    let cfg = correlate_configs()[(setup & 1) as usize];
+    let extreme = setup & 2 != 0;
+    let t0 = if extreme { u64::MAX - 60_000_000 } else { CORRELATE_T0_US.saturating_add(later_us) };
+    let name = |r: u8| if renamed { [0, 2, 1, 3][r as usize & 3] } else { r };
+    let Some(mut c) = Correlator::<CORRELATE_SLOTS>::new(cfg) else { unreachable!("eight slots") };
+
+    let mut run = CorrelateRun { steps: 0, formed: [0; 6], live: 0, dropped: 0, digest: 0 };
+    let mut continuing = Pairs::<512> { keys: [[0; 4]; 512], n: 0 };
+    let mut pairs = Pairs::<512> { keys: [[0; 4]; 512], n: 0 };
+
+    // how long two supports were surely on air together, by the times and bounds they state
+    let sure = |a: &Support, b: &Support| {
+        let last = core::cmp::min(a.last_seen_us.saturating_sub(a.last_bound_us), b.last_seen_us.saturating_sub(b.last_bound_us));
+        last.saturating_sub(core::cmp::max(a.first_seen_us.saturating_add(a.first_bound_us), b.first_seen_us.saturating_add(b.first_bound_us)))
+    };
+    let mut check = |h: Hypothesis| {
+        assert!(!h.may_open_alert() && !h.establishes_identity(), "{h:?}");
+        assert_eq!(h.method, rf_evidence::RuleRef { name: rf_correlate::METHOD_NAME, version: rf_correlate::METHOD_VERSION });
+        assert!(h.confidence_pct <= h.candidate.max_confidence() && h.candidate.max_confidence() <= rf_correlate::MAX_CONTINUING, "{h:?}");
+        assert!(!h.alternatives.is_empty() && h.alternatives == h.candidate.alternatives(), "{h:?}");
+        let e = h.emitter;
+        // it rests on firings of a rule for hoppers, in enough windows, and on what its kind names
+        assert!(matches!(e.source, Source::ElrsSignature | Source::UnknownHopper) && e.rule.is_some() && e.handle.is_none(), "{h:?}");
+        assert!(e.sightings >= cfg.min_firings && e.first_window <= e.last_window && h.receivers >= 1 && h.concurrent >= 1, "{h:?}");
+        let kind = match h.candidate {
+            Candidate::ContinuingEmitter => 0,
+            Candidate::BroadcastWithControlLink => 1,
+            Candidate::ControlLinkWithoutBroadcast => 2,
+            Candidate::ControlLinkWithSteadyEmitter => 3,
+            Candidate::ControlLinkWithPeriodicEmitter => 4,
+            Candidate::EmitterAtTwoReceivers => 5,
+        };
+        assert_eq!([h.broadcast.is_some(), h.steady.is_some(), h.periodic.is_some(), h.elsewhere.is_some()], [kind == 1, kind == 3, kind == 4, kind == 5], "{h:?}");
+        if (1..=4).contains(&kind) {
+            assert_eq!(e.source, Source::ElrsSignature, "only that rule is a control link: {h:?}");
+        }
+        let other = h.broadcast.or(h.steady).or(h.periodic).or(h.elsewhere);
+        if let Some(o) = other {
+            assert!(sure(&e, &o) >= cfg.min_overlap_us, "not surely on air together for long enough: {h:?}");
+        }
+        match (kind, other) {
+            (0, _) => assert!(continuing.put([e.receiver as u32, e.first_window, 0, 0]), "said twice of one activity: {h:?}"),
+            (1, Some(b)) => {
+                assert!(matches!(b.source, Source::RemoteId | Source::DjiDroneId) && b.handle.is_some() && b.rule.is_none() && b.sightings >= cfg.min_broadcasts, "{h:?}")
+            }
+            (2, _) => assert!(e.last_seen_us.saturating_sub(e.last_bound_us).saturating_sub(e.first_seen_us.saturating_add(e.first_bound_us)) >= cfg.no_broadcast_after_us, "{h:?}"),
+            (3, Some(s)) => assert!(s.source == Source::SteadyEmitter && s.rule.is_some() && s.handle.is_none(), "{h:?}"),
+            (4, Some(p)) => assert!(p.source == Source::PeriodicEmitter && p.rule.is_some() && p.handle.is_none(), "{h:?}"),
+            (5, Some(o)) => {
+                assert!(o.receiver != e.receiver && o.source == e.source && o.rule == e.rule && o.sightings >= cfg.min_firings, "{h:?}");
+                assert!(e.source == Source::ElrsSignature || h.confidence_pct <= rf_correlate::MAX_AT_TWO_RECEIVERS / 2, "{h:?}");
+                // an activity is known by its receiver and the window it began in, which
+                // no two of a run share; a pair is proposed once, from whichever side
+                let (mine, theirs) = ([e.receiver as u32, e.first_window], [o.receiver as u32, o.first_window]);
+                let (low, high) = if mine <= theirs { (mine, theirs) } else { (theirs, mine) };
+                assert!(pairs.put([low[0], low[1], high[0], high[1]]), "one pair proposed twice: {h:?}");
+            }
+            _ => unreachable!("{h:?}"),
+        }
+        run.formed[kind] += 1;
+        stir(&mut run.digest, &[kind as u64, h.confidence_pct as u64, h.concurrent as u64, h.receivers as u64, h.at_us.wrapping_sub(later_us)]);
+        for s in [Some(e), other].into_iter().flatten() {
+            stir(
+                &mut run.digest,
+                &[
+                    s.source as u64,
+                    s.rule.map_or(0, |r| r.version as u64 + r.name.len() as u64 * 65_536),
+                    s.handle.map_or(u64::MAX, |x| x as u64),
+                    name(s.receiver) as u64,
+                    s.first_seen_us.wrapping_sub(later_us),
+                    s.last_seen_us.wrapping_sub(later_us),
+                    s.first_bound_us,
+                    s.last_bound_us,
+                    s.sightings as u64,
+                    s.first_window as u64,
+                    s.last_window as u64,
+                ],
+            );
+        }
+    };
+
+    // The firings of a rule for hoppers that were followed after the step before, known
+    // by their receiver and first window. A transmitter's frames and a span have no
+    // such name: either can stop and begin again under the same one within a step.
+    let known = |s: &Support| matches!(s.source, Source::ElrsSignature | Source::UnknownHopper).then_some([s.receiver as u32, s.first_window]);
+    let mut followed: [Option<([u32; 2], Support)>; CORRELATE_SLOTS] = [None; CORRELATE_SLOTS];
+
+    let mut now = t0;
+    let mut again: Option<(Detection, Placed)> = None;
+    for (n, step) in data.get(1..).unwrap_or(&[]).as_chunks::<3>().0.iter().take(CORRELATE_STEPS).enumerate() {
+        let (what, which) = (step[0], step[1]);
+        now = now.saturating_add(step[2] as u64 * 20_000);
+        let receiver = name((what >> 3) & 3);
+        let bound_us = match (extreme, what >> 5) {
+            (true, 6) => u64::MAX / 2,
+            (true, 7) => u64::MAX,
+            (_, code) => CORRELATE_BOUNDS_US[code as usize],
+        };
+        let provenance = Provenance { sensor_id: SENSOR, rx_time_us: now, time_uncertainty_us: UNCERTAINTY_US };
+        match what & 7 {
+            rule @ (0 | 1) => {
+                let interval_us = CORRELATE_INTERVALS_US[(which & 3) as usize];
+                let evidence = if rule == 0 {
+                    let found = elrs_detector::Detection {
+                        domain: CORRELATE_ELRS[((which >> 2) & 1) as usize],
+                        domain_ambiguous: false,
+                        interval_us,
+                        hop_interval: 4,
+                        rate_candidates: 1,
+                        bursts_used: 100,
+                        distinct_channels: 13,
+                        interval_unit_pct: 100,
+                        cadence_pct: 100,
+                        confidence: elrs_detector::Confidence::Medium,
+                    };
+                    rf_evidence::from_elrs_detection(&found, provenance)
+                } else {
+                    let low_hz = if which & 4 == 0 { 2_402_000_000 } else { 863_000_000 };
+                    let found = hop_detector::Hopper {
+                        low_hz,
+                        high_hz: low_hz + 7_000_000,
+                        distinct_channels: 20,
+                        channel_changes: 50,
+                        bursts_used: 60,
+                        interval_us,
+                        interval_fit_pct: 100,
+                        spacing_hz: None,
+                        confidence: hop_detector::Confidence::Medium,
+                    };
+                    rf_evidence::from_hopper(&found, provenance)
+                };
+                let length_us = [400_000, 100_000, 1_000_000, 0][((which >> 3) & 3) as usize];
+                // every firing of a run has a window number of its own, the step's
+                let window = WindowRef { seq: n as u32, start_us: now, length_us };
+                let group = Group { bursts: 100, interval_us, fill_pct: 100, low_hz: 0, high_hz: 0 };
+                let told = (Detection { window, group, evidence }, Placed { receiver, at_us: now, bound_us });
+                c.detection_placed(&told.0, told.1, &mut check);
+                again = Some(told);
+            }
+            2 => {
+                // a second firing with the same settings in the same window, at the same time
+                if let Some((d, placed)) = again {
+                    c.detection_placed(&d, placed, &mut check);
+                }
+            }
+            3 => {
+                let source = if which & 8 != 0 {
+                    Source::SteadyEmitter
+                } else if which & 4 != 0 {
+                    Source::DjiDroneId
+                } else {
+                    Source::RemoteId
+                };
+                c.broadcast_placed(source, (which & 3) as u16, Placed { receiver, at_us: now, bound_us }, &mut check);
+            }
+            rule @ (4 | 5) => {
+                let centre_hz = 2_410_000_000 + (which & 3) as u64 * 20_000_000;
+                let first_seen_us = core::cmp::max(t0, now.saturating_sub(((which >> 2) & 3) as u64 * 1_000_000));
+                let whole_since_us = match (which >> 5) & 3 {
+                    0 => None,
+                    1 => Some(t0),
+                    2 => Some(core::cmp::max(t0, now.saturating_sub(2_000_000))),
+                    _ => Some(now),
+                };
+                let placed = SteadyPlaced { receiver, clock_run: ((which >> 4) & 1) as u32, first_seen_us, first_bound_us: bound_us, at_us: now, bound_us, whole_since_us };
+                let (level_db10, width_hz) = (200, 6_000_000);
+                if rule == 4 {
+                    let confidence = steady_detector::Confidence::Low;
+                    let found = steady_detector::Steady { window_start_us: now, first_seen_us, centre_hz, width_hz, level_db10, duty_pct: 100, steady_windows: 3, confidence, plan: None };
+                    let s = SteadyDetection { found, evidence: rf_evidence::from_steady(&found, provenance) };
+                    // receiver 0 is the node itself, whose spans come in as they stand
+                    match receiver {
+                        0 => c.steady(&s, &mut check),
+                        _ => c.steady_placed(&s, placed, &mut check),
+                    }
+                } else {
+                    let (period_us, confidence) = (CORRELATE_PERIODS_US[(which >> 6) as usize], steady_detector::Confidence::Low);
+                    let found = steady_detector::Periodic {
+                        window_start_us: now,
+                        first_seen_us,
+                        centre_hz,
+                        width_hz,
+                        level_db10,
+                        duty_pct: 60,
+                        period_us,
+                        starts: 100,
+                        periodic_windows: 3,
+                        confidence,
+                        plan: None,
+                    };
+                    let p = PeriodicDetection { found, evidence: rf_evidence::from_periodic(&found, provenance) };
+                    match receiver {
+                        0 => c.periodic(&p, &mut check),
+                        _ => c.periodic_placed(&p, placed, &mut check),
+                    }
+                }
+            }
+            6 => c.tick(now, &mut check),
+            _ => now = core::cmp::max(t0, now.saturating_sub(which as u64 * 10_000)),
+        }
+        run.steps += 1;
+        assert!(c.live() <= CORRELATE_SLOTS && c.activities().count() == c.live());
+        // what is followed is only added to
+        let mut next = [None; CORRELATE_SLOTS];
+        for (slot, s) in next.iter_mut().zip(c.activities()) {
+            let Some(key) = known(&s) else { continue };
+            if let Some((_, was)) = followed.iter().flatten().find(|(k, _)| *k == key) {
+                assert!(
+                    (s.first_seen_us, s.first_bound_us, s.first_window) == (was.first_seen_us, was.first_bound_us, was.first_window) && s.last_seen_us >= was.last_seen_us && s.sightings >= was.sightings,
+                    "{was:?} became {s:?}"
+                );
+            }
+            *slot = Some((key, s));
+        }
+        followed = next;
+    }
+    run.live = c.live() as u32;
+    run.dropped = c.dropped();
+    stir(&mut run.digest, &[run.live as u64, run.dropped as u64]);
+    run
+}
+
+/// Fuzz target `correlate`: the stage that forms hypotheses, on any order of firings,
+/// broadcast frames and spans from four receivers, at any times with any bounds.
+///
+/// What must hold, whatever the input:
+///
+/// - Nothing stops it: not a time at the end of the counter, not a bound as wide as the
+///   counter, not a time that goes back, not a table that is full.
+/// - Every hypothesis is `Inferred`: it may open no alert and establishes no identity,
+///   its confidence is no higher than its kind's most, it names its method and at least
+///   one alternative, and it rests on firings of a rule for hoppers in at least
+///   [`rf_correlate::Config::min_firings`] windows, and on exactly what its kind names.
+/// - Only a firing of the ExpressLRS rule is taken for a control link.
+/// - Whatever a hypothesis pairs was, by the times and bounds it states itself, surely
+///   on air together for [`rf_correlate::Config::min_overlap_us`]; "no broadcast" is said
+///   only of a link surely on air for the time set.
+/// - That one emitter stayed on air is said once of an activity, and that two
+///   receivers heard one transmitter once of a pair, between two receivers.
+/// - What is followed is only added to: while the firings of a rule for hoppers are
+///   followed, their first sighting stays what it was, their last never goes back, and
+///   their count never falls.
+/// - The same steps give the same hypotheses twice; with receivers 1 and 2 under each
+///   other's numbers they give the same hypotheses under those numbers; and, unless the
+///   run is at the end of the counter, a thousand seconds later they give the same
+///   hypotheses a thousand seconds later.
+pub fn correlate(data: &[u8]) {
+    let run = correlate_under(data, 0, false);
+    assert_eq!(run, correlate_under(data, 0, false), "the same steps, other hypotheses");
+    assert_eq!(run, correlate_under(data, 0, true), "two receivers renamed, other hypotheses");
+    if data.first().is_some_and(|setup| setup & 2 == 0) {
+        assert_eq!(run, correlate_under(data, 1_000_000_007, false), "a thousand seconds later, other hypotheses");
     }
 }

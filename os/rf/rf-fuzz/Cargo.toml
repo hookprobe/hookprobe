@@ -28,6 +28,7 @@ elrs-detector = { path = "../elrs-detector" }
 burst-extract = { path = "../burst-extract" }
 steady-detector = { path = "../steady-detector" }
 spectrum-ingest = { path = "../spectrum-ingest" }
+rf-correlate = { path = "../rf-correlate" }
 
 [dev-dependencies]
 # the fixed replay sequence is where the seed corpus comes from

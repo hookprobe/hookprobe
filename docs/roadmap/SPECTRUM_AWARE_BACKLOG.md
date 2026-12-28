@@ -68,11 +68,11 @@ only, no identifier of somebody else's device kept, and the fixed wording for a 
 | Power interruption | Storage and update | Exists: power-loss torture on CM5 |
 | Firmware rollback | OTA | Exists on CM5 |
 | Driver restart | Wi-Fi heal ladder | Exists on CM5 |
-| Malformed event inputs | New parsers and ingest | To add (fuzz + injection) |
+| Malformed event inputs | New parsers and ingest | On the host: thirteen fuzz checks in `os/rf/rf-fuzz` (`docs/design/fuzz-evidence.md`). On a device: to add |
 | Memory exhaustion | Fixed tables refuse and count | Exists for the graph; to add per new ring |
 | Network partition | Sealed export, two-node exchange | To add |
-| Clock drift | Time service | To add |
-| Sensor disconnection | Ingest: absence of health records is an event | To add |
+| Clock drift | Time service | On the host: stated bounds held against a drifting oscillator (`os/rf/evidence-time`), and times that repeat, go back or stand at the end of the counter through the path from spectra to events and through the correlator (`os/rf/rf-fuzz`). In the kernel's time service and on a device: to add |
+| Sensor disconnection | Ingest: absence of health records is an event | On the host: a sensor silent past its limit is a condition, cleared by its next record (`os/rf/sensor-ingest`). With a real unit and link: to add |
 | FPGA configuration failure | Unit recovery image | To add (unit) |
 | DMA corruption | No new DMA device is added to heqk; applies inside the unit | To add (unit) |
 

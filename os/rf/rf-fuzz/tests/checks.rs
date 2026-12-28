@@ -59,6 +59,7 @@ fn depth(target: &str, b: &[u8]) -> u32 {
             let run = rf_fuzz::spectra_under(b, 0, 0);
             run.bursts as u32 + run.spans
         }
+        "correlate" => rf_fuzz::correlate_under(b, 0, false).formed.iter().sum(),
         "adsb_frame" => b.chunks(14).filter(|frame| adsb_decoder::read(frame).is_ok()).count() as u32,
         "ais_line" => b.split_inclusive(|c| *c == b'\n').filter(|l| ais_decoder::parse(l).is_ok_and(|l| matches!(ais_decoder::decode(&l), Ok(ais_decoder::Report::ClassA(_) | ais_decoder::Report::ClassB(_))))).count() as u32,
         _ => dji_droneid_decoder::decode(b).is_ok_and(|d| rf_evidence::from_dji_droneid(&d, PROV).is_some()) as u32,
@@ -170,6 +171,8 @@ fn iters_for(target: &str) -> u64 {
         "burst_list" => iters() / 50,
         // some thousand frames of 64 bins, four times over
         "spectra" => iters() / 200,
+        // up to 300 steps, four times over
+        "correlate" => iters() / 20,
         _ => iters(),
     }
 }
@@ -1001,4 +1004,60 @@ fn the_seeds_for_the_spectra_hold_the_scenes_they_are_named_for() {
     assert!((0..64).all(|ch| plan("ISM2G4").channel_hz(ch) == wide.spectrum.first_bin_hz + ch as u64 * wide.spectrum.bin_hz as u64));
     assert!((0..13).all(|ch| plan("EU868").channel_hz(ch) == narrow.spectrum.first_bin_hz + (2 + 5 * ch as u64) * narrow.spectrum.bin_hz as u64));
     assert!(wide.floor_range_db10.is_none() && rf_fuzz::spectra_config(2).floor_range_db10 == Some(rf_fuzz::SPECTRA_FLOOR_RANGE_DB10));
+}
+
+#[test]
+fn the_seeds_for_the_correlator_hold_the_scenes_they_are_named_for() {
+    // (name, steps, hypotheses formed: one emitter stayed on air, a broadcast with a
+    // link, a link with no broadcast, a link with a steady emitter, with a periodic
+    // one, one emitter at two receivers; activities followed at the end; inputs that
+    // found no slot; every field of every hypothesis folded together, so that none
+    // changes unseen)
+    type Scene = (&'static str, u32, [u32; 6], u32, u32, u64);
+    let scenes: [Scene; 24] = [
+        ("one-link", 12, [1, 0, 0, 0, 0, 0], 1, 0, 0x67c84e89d1003a87),
+        ("link-and-broadcast", 24, [1, 1, 0, 0, 0, 0], 2, 0, 0x21703c370dcdfa7d),
+        ("link-without-broadcast", 30, [1, 0, 1, 0, 0, 0], 1, 0, 0x2857b2a0e79122c3),
+        ("a-second-broadcast-after-the-first", 63, [1, 2, 0, 0, 0, 0], 2, 0, 0xbf32d08873ef8b88),
+        ("a-hopper-and-a-broadcast", 24, [1, 0, 0, 0, 0, 0], 2, 0, 0xa9bc8d48b0064747),
+        ("no-broadcast-but-other-frames", 16, [1, 0, 1, 0, 0, 0], 1, 0, 0x60cd6b9c207d2451),
+        ("two-receivers", 24, [2, 0, 0, 0, 0, 1], 2, 0, 0x14edfd15da53b205),
+        ("three-receivers", 36, [3, 0, 0, 0, 0, 3], 3, 0, 0x53a251178afa816d),
+        ("two-receivers-with-wide-bounds", 40, [2, 0, 0, 0, 0, 0], 2, 0, 0x0d9bdcdee081e9c0),
+        ("a-hopper-at-two-receivers", 24, [2, 0, 0, 0, 0, 1], 2, 0, 0x64977101abbd15bf),
+        ("two-in-one-window", 36, [2, 0, 0, 0, 0, 1], 2, 0, 0x5436d7ba9e889dd3),
+        ("nearly-the-same-interval", 24, [2, 0, 0, 0, 0, 0], 2, 0, 0x2bc0da993c0e3d39),
+        ("a-link-stops-and-returns", 48, [4, 0, 0, 0, 0, 2], 2, 0, 0x3565109dd895f5fb),
+        ("link-and-steady-emitter", 19, [1, 0, 0, 1, 0, 0], 2, 0, 0x7587af364e6173ef),
+        ("link-and-periodic-emitter", 19, [1, 0, 0, 0, 1, 0], 2, 0, 0x53384a89d86aebe5),
+        ("steady-emitter-from-the-start", 19, [1, 0, 0, 0, 0, 0], 1, 0, 0x7124ad42bfcea050),
+        ("a-span-another-receiver-measured", 19, [1, 0, 0, 1, 0, 0], 2, 0, 0x25875e829fb38e59),
+        ("a-span-of-a-receiver-that-does-not-say", 19, [1, 0, 0, 0, 0, 0], 2, 0, 0xc538cf6dd74e26dc),
+        ("two-links-and-a-broadcast", 24, [2, 2, 0, 0, 0, 0], 3, 0, 0x0ea3210bc9a6fc15),
+        ("one-of-two-stops-and-returns", 80, [3, 0, 1, 0, 0, 2], 2, 0, 0xe654a260c36d2e2b),
+        ("the-clock-goes-back", 37, [2, 0, 0, 0, 0, 1], 2, 0, 0x542fae88c85b371b),
+        ("not-surely-stopped", 14, [1, 0, 0, 0, 0, 0], 2, 0, 0xf056691610a7fe12),
+        ("more-than-the-table-holds", 36, [8, 0, 0, 0, 0, 0], 8, 12, 0x769f0906307628dd),
+        ("at-the-end-of-the-counter", 48, [2, 0, 0, 0, 0, 1], 8, 10, 0x22e416f62570d02f),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "correlate").collect();
+    assert_eq!(seeds.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), scenes.iter().map(|s| s.0).collect::<Vec<_>>());
+    for (seed, scene) in seeds.iter().zip(scenes) {
+        let r = rf_fuzz::correlate_under(&seed.bytes, 0, false);
+        assert_eq!((seed.name.as_str(), r.steps, r.formed, r.live, r.dropped, r.digest), scene, "{:#018x}", r.digest);
+    }
+    // every kind of hypothesis is formed by some seed
+    let all = scenes.iter().fold([0u32; 6], |sum, s| std::array::from_fn(|k| sum[k] + s.2[k]));
+    assert!(all.iter().all(|n| *n > 0), "{all:?}");
+
+    // The form the check reads: a set-up byte, then three bytes a step and no more
+    // than its most; what is left over of a step is not read.
+    let step = [0u8, 0, 20];
+    let long = [vec![0u8], step.repeat(rf_fuzz::CORRELATE_STEPS + 50), vec![0xFF, 0xFF]].concat();
+    assert_eq!(rf_fuzz::correlate_under(&long, 0, false).steps, rf_fuzz::CORRELATE_STEPS as u32);
+    assert_eq!((rf_fuzz::correlate_under(&[], 0, false).steps, rf_fuzz::correlate_under(&[0, 0, 0], 0, false).steps), (0, 0));
+    // no bound is wider than the time a run begins at, and the two set-ups differ
+    assert!(rf_fuzz::CORRELATE_BOUNDS_US.iter().all(|b| *b <= rf_fuzz::CORRELATE_T0_US));
+    let [usual, quick] = rf_fuzz::correlate_configs();
+    assert!(quick.min_firings < usual.min_firings && quick.min_overlap_us < usual.min_overlap_us && quick.no_broadcast_after_us < usual.no_broadcast_after_us);
 }

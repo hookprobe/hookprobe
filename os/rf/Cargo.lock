@@ -140,6 +140,7 @@ dependencies = [
  "hop-detector",
  "radio-environment",
  "remoteid-decoder",
+ "rf-correlate",
  "rf-evidence",
  "rid-ingest",
  "sensor-command",

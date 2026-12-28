@@ -163,6 +163,7 @@ pub fn seeds() -> Vec<Seed> {
     let mut out = Vec::new();
     list_seeds(&mut out);
     spectra_seeds(&mut out);
+    correlate_seeds(&mut out);
 
     // ---- the ingest path: the replay, whole and in parts, and clocks that misbehave ----
     add(&mut out, "rid_ingest", "replay".into(), &replay_events(&STEPS, 0));
@@ -1137,4 +1138,84 @@ fn spectra_seeds(out: &mut Vec<Seed>) {
     // and a floor that is learned outside its range
     let found = [0xFF, 0x16, 0xFF, 0xC2, 0xF8, 0x84, 0x99, 0x75, 0xE5].into_iter().chain([0xE6; 21]).chain([0x00, 0x00, 0xFB, 0xFF, 0xFF]).collect();
     spectra("times-and-floor-at-odds", 0xFF, &[found]);
+}
+
+/// One step of a `correlate` input: what is told, by which receiver, with which bound
+/// (an index into `rf_fuzz::CORRELATE_BOUNDS_US`), which of its kind, and how much
+/// later than the step before in units of 20 ms.
+fn told(what: u8, receiver: u8, bound: u8, which: u8, later: u8) -> Vec<u8> {
+    vec![what | receiver << 3 | bound << 5, which, later]
+}
+
+#[allow(non_snake_case)]
+fn correlate_seeds(out: &mut Vec<Seed>) {
+    let (ELRS, HOPPER, AGAIN, FRAME, STEADY, PERIODIC, TICK, BACK): (u8, u8, u8, u8, u8, u8, u8, u8) = (0, 1, 2, 3, 4, 5, 6, 7);
+    const QUICK: u8 = 0x01; // the set-up that decides sooner
+    const LATE: u8 = 0x02; // a minute before the end of the counter, and bounds as wide as it
+    let (EXACT, MS2, S5): (u8, u8, u8) = (0, 2, 7); // bounds
+    const WINDOW: u8 = 20; // 400 ms
+    let mut correlate = |name: &str, setup: u8, steps: Vec<Vec<u8>>| add(out, "correlate", name.into(), &[vec![setup], steps.concat()].concat());
+    let times = |n: usize, each: &dyn Fn(usize) -> Vec<Vec<u8>>| (0..n).flat_map(each).collect::<Vec<_>>();
+
+    // one receiver, one link, window after window
+    correlate("one-link", 0, times(12, &|_| vec![told(ELRS, 0, EXACT, 0, WINDOW)]));
+    // the same with a broadcast frame in each window, and with none for twelve seconds
+    correlate("link-and-broadcast", 0, times(12, &|_| vec![told(ELRS, 0, EXACT, 0, WINDOW), told(FRAME, 0, EXACT, 1, 0)]));
+    correlate("link-without-broadcast", 0, times(30, &|_| vec![told(ELRS, 0, EXACT, 0, WINDOW)]));
+    // one transmitter's frames stop, and seven seconds on another's begin
+    correlate("a-second-broadcast-after-the-first", 0, times(40, &|n| [Some(told(ELRS, 0, EXACT, 0, WINDOW)), (n < 9).then(|| told(FRAME, 0, EXACT, 1, 0)), (n >= 26).then(|| told(FRAME, 0, EXACT, 2, 0))].into_iter().flatten().collect()));
+    // a hopper of unknown protocol is no control link, whatever is broadcast beside it
+    correlate("a-hopper-and-a-broadcast", QUICK, times(12, &|_| vec![told(HOPPER, 0, EXACT, 0, WINDOW), told(FRAME, 0, EXACT, 1, 0)]));
+    // a frame from a source that is no broadcast is not one
+    correlate("no-broadcast-but-other-frames", QUICK, times(8, &|_| vec![told(ELRS, 0, EXACT, 0, WINDOW), told(FRAME, 0, EXACT, 8 | 1, 0)]));
+    // two receivers hear one link 140 ms apart, times good to 2 ms; then three; then two
+    // whose times are good to five seconds
+    let two = |rule: u8, bound: u8| move |_: usize| vec![told(rule, 1, bound, 0, 13), told(rule, 2, bound, 0, 7)];
+    correlate("two-receivers", 0, times(12, &two(ELRS, MS2)));
+    correlate("three-receivers", 0, times(12, &|_| vec![told(ELRS, 1, MS2, 0, 10), told(ELRS, 2, MS2, 0, 5), told(ELRS, 3, MS2, 0, 5)]));
+    correlate("two-receivers-with-wide-bounds", 0, times(20, &two(ELRS, S5)));
+    correlate("a-hopper-at-two-receivers", 0, times(12, &two(HOPPER, MS2)));
+    // one of the two has two firings with these settings in each window
+    correlate("two-in-one-window", 0, times(12, &|_| vec![told(ELRS, 1, MS2, 0, 13), told(AGAIN, 0, 0, 0, 0), told(ELRS, 2, MS2, 0, 7)]));
+    // packet intervals within the tolerance are one link, others are another
+    correlate("nearly-the-same-interval", 0, times(12, &|n| vec![told(ELRS, 1, MS2, (n % 2) as u8, 13), told(ELRS, 2, MS2, 2, 7)]));
+    // both stop for three seconds and are heard again
+    correlate("a-link-stops-and-returns", 0, times(24, &|n| vec![told(ELRS, 1, MS2, 0, if n == 12 { 163 } else { 13 }), told(ELRS, 2, MS2, 0, 7)]));
+    // a link every 500 ms and, from 2.5 s, a span told once a second: first seen now,
+    // one, two and three seconds ago
+    let beside = |rule: u8, receiver: u8, bound: u8, which: u8, from: usize| {
+        move |n: usize| {
+            let span = (n >= from && (n - from).is_multiple_of(2) && (n - from) / 2 < 4).then(|| told(rule, receiver, bound, which | (((n - from) / 2) as u8) << 2, 0));
+            [Some(told(ELRS, 0, EXACT, 0, 25)), span].into_iter().flatten().collect::<Vec<_>>()
+        }
+    };
+    let watching = |steps: Vec<Vec<u8>>| [vec![told(TICK, 0, 0, 0, 0)], steps].concat();
+    correlate("link-and-steady-emitter", 0, watching(times(14, &beside(STEADY, 0, EXACT, 0, 4))));
+    correlate("link-and-periodic-emitter", 0, watching(times(14, &beside(PERIODIC, 0, EXACT, 0, 4))));
+    // there when watching began: never beside the link
+    correlate("steady-emitter-from-the-start", 0, watching(times(14, &beside(STEADY, 0, EXACT, 0, 0))));
+    // measured by another receiver, whose reports are whole since the start; and by one
+    // that does not say since when
+    correlate("a-span-another-receiver-measured", 0, watching(times(14, &beside(STEADY, 1, MS2, 1 << 5, 4))));
+    correlate("a-span-of-a-receiver-that-does-not-say", 0, watching(times(14, &beside(STEADY, 1, MS2, 0, 4))));
+    // two links and one broadcast, in the set-up that decides sooner
+    correlate("two-links-and-a-broadcast", QUICK, times(8, &|_| vec![told(ELRS, 0, EXACT, 0, WINDOW), told(ELRS, 0, EXACT, 2, 0), told(FRAME, 0, EXACT, 4 | 2, 0)]));
+    // one of the two stops for four seconds and is heard again, while the other goes on
+    correlate("one-of-two-stops-and-returns", 0, times(40, &|n| [Some(told(ELRS, 1, MS2, 0, 13)), Some(if (10..20).contains(&n) { told(TICK, 0, 0, 0, 7) } else { told(ELRS, 2, MS2, 0, 7) })].into_iter().flatten().collect()));
+    // the clock is set back 600 ms after every third window: a window that ends before
+    // the one before it did
+    correlate("the-clock-goes-back", 0, times(16, &|n| if n % 3 == 2 { vec![told(ELRS, 1, MS2, 0, 13), told(ELRS, 2, MS2, 0, 7), told(BACK, 0, 0, 60, 0)] } else { two(ELRS, MS2)(n) }));
+    // a frame another receiver places two seconds on, good to five seconds, says of
+    // nothing that it has stopped: the link that goes on is the same one
+    correlate(
+        "not-surely-stopped",
+        0,
+        [times(6, &|_| vec![told(ELRS, 1, MS2, 0, WINDOW)]), vec![told(FRAME, 2, S5, 1, 100), told(BACK, 0, 0, 180, 0)], times(6, &|_| vec![told(ELRS, 1, MS2, 0, WINDOW)])].concat(),
+    );
+    // more settings at once than there are slots
+    correlate("more-than-the-table-holds", QUICK, times(36, &|n| vec![told((n % 2) as u8, (n % 3) as u8 + 1, MS2, [0, 2, 3][n / 2 % 3] | ((n / 6 % 2) as u8) << 2, 2)]));
+    // at the end of the counter: two receivers, then steps of five seconds that run
+    // into it, with bounds of half the counter and all of it
+    let end: Vec<Vec<u8>> = (0..24).map(|n| told([ELRS, FRAME, STEADY, PERIODIC, TICK, HOPPER][n % 6], (n % 4) as u8, 6 + (n % 2) as u8, (n * 37) as u8, 250)).collect();
+    correlate("at-the-end-of-the-counter", LATE, [times(12, &two(ELRS, MS2)), end].concat());
 }
