@@ -255,7 +255,7 @@ class Repository(unittest.TestCase):
         for d in ("brand", "tools/brand", "os/mission-control/src/styles", "os/mission-control/src/store"):
             shutil.copytree(os.path.join(ROOT, d), os.path.join(self.root, d), ignore=shutil.ignore_patterns("__pycache__"))
         os.makedirs(os.path.join(self.root, "assets"))
-        for f in ("tokens.json", "DESIGN.md", "README.md", "assets/hookprobe-logo.svg", *lint.LOGO_COPIES):
+        for f in ("tokens.json", "DESIGN.md", "README.md", "assets/hookprobe-logo.svg", *lint.LOGO_COPIES, build.SIGN_IN[1]):
             os.makedirs(os.path.dirname(os.path.join(self.root, f)), exist_ok=True)
             shutil.copy(os.path.join(ROOT, f), os.path.join(self.root, f))
 
@@ -352,6 +352,28 @@ class Repository(unittest.TestCase):
                 fh.write('<svg xmlns="http://www.w3.org/2000/svg"/>')
             self.assertEqual(rules_hit(lint.check(self.root)), {rule}, rel)
             os.remove(os.path.join(self.root, rel))
+
+    def test_the_sign_in_page_is_one_file_with_the_approved_logo(self):
+        with open(os.path.join(self.root, build.SIGN_IN[1]), encoding="utf-8") as fh:
+            page = fh.read()
+        for outside in ("var(", "<link", "<script", "<img", "url(", "http", "@import"):
+            self.assertNotIn(outside, page)
+        # Walk the small path: every point is the point of the artwork, to a tenth of a unit.
+        with open(os.path.join(self.root, "brand/logo/hookprobe-logo-white.svg"), encoding="utf-8") as fh:
+            art = [round(float(v) * 10) for d in build.SHAPE.findall(fh.read()) for v in re.findall(r"-?[\d.]+", d)]
+        walked, x, y, start = [], 0, 0, (0, 0)
+        for cmd, args in re.findall(r"([mlcz])([^mlcz]*)", build.SHAPE.search(page)[1]):
+            if cmd == "z":
+                x, y = start
+                continue
+            n = [round(float(v) * 10) for v in re.findall(r"-?[\d.]+", args)]
+            points = [v + (y if k % 2 else x) for k, v in enumerate(n)]
+            walked += points
+            x, y = points[-2:]
+            start = (x, y) if cmd == "m" else start
+        self.assertEqual(walked, art)
+        self.append(build.SIGN_IN[1], "<!-- by hand -->")
+        self.assertEqual(rules_hit(lint.check(self.root)), {"G1"})
 
     def test_the_logo_drawn_in_the_product_is_the_approved_one(self):
         for rel in lint.LOGO_COPIES:
