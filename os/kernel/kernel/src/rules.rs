@@ -1326,6 +1326,12 @@ pub fn alert_ok_rank(rule_id: u16, src: u32, now: u64, rank: u8) -> bool {
     true
 }
 
+/// The next event of (rule, src) is not a repeat: for a rule with a stricter limit of its own.
+fn alert_forget(rule_id: u16, src: u32) {
+    let key = ((rule_id as u64) << 32) | src as u64 | (1u64 << 62);
+    let _ = DEDUP_KEY[crate::ratelimit::slot(key, DEDUP_N)].compare_exchange(key, 0, core::sync::atomic::Ordering::Relaxed, core::sync::atomic::Ordering::Relaxed);
+}
+
 /// Self-tests that count individual events switch the de-duplication off (and back on).
 pub fn alert_dedup(on: bool) {
     DEDUP_ON.store(on, core::sync::atomic::Ordering::Relaxed);
@@ -1567,10 +1573,13 @@ pub fn exfil_verdict(src: u32, dst: u32, bytes: u64) -> Option<Verdict> {
 }
 
 /// Rule 151 (`dnswatch::reply`): a public name answered with an inside address, `addr` (0 for an IPv6 one) carried as
-/// the event's destination. Behavioural: observe-only, one event per client in the cooldown.
-pub fn dns_private_verdict(client: u32, addr: u32) {
+/// the event's destination. Behavioural: observe-only, one event per client in the cooldown; `zero` (0.0.0.0 or `::`)
+/// has a cooldown of its own, so that a filtering DNS service's answers never hide a home address.
+pub fn dns_private_verdict(client: u32, addr: u32, zero: bool) {
     let v = verdict::decide(FindingClass::Behavioral, DecideCtx::for_src(client));
-    if refire_ok(crate::dnswatch::RULE_DNS_PRIVATE, client, crate::behavioral::now_secs()) {
+    let key = crate::dnswatch::RULE_DNS_PRIVATE | (zero as u16) << 15;
+    if refire_ok(key, client, crate::behavioral::now_secs()) {
+        alert_forget(crate::dnswatch::RULE_DNS_PRIVATE, client); // the two cooldowns above are the limit, not `fire`'s
         crate::events::set_ctx(addr, 0);
         fire(crate::dnswatch::RULE_DNS_PRIVATE, SEV_LOW, v, client);
         crate::events::set_ctx(0, 0);

@@ -411,11 +411,22 @@ pub fn selftest() -> bool {
 // their LAN address), so it is one low event per client in the cooldown, not one per answer. Neuro's count on 27
 // smart-home devices: 0 of 741,136 A answers; computers, phones and media servers were not in that count.
 pub const RULE_DNS_PRIVATE: u16 = 151;
+/// In [`private_answer`]'s result: the answer was 0.0.0.0 or `::`. On Linux such an address is the asking device itself,
+/// so it is a finding; it is also what a filtering DNS service answers for a blocked name (Neuro doc 119 section 5.3).
+/// Both stay reported (operator 2026-12-28), but on a cooldown of their own: a blocked advert must not hide an answer
+/// that points at another machine at home.
+pub const ZERO: u64 = 1 << 32;
 static PRIVATE_SEEN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static ZERO_SEEN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 /// Answers of this kind seen since boot (every one, not only those that raised an event).
 pub fn private_seen() -> u64 {
     PRIVATE_SEEN.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// Those of them that were 0.0.0.0 or `::` and nothing else.
+pub fn zero_seen() -> u64 {
+    ZERO_SEEN.load(core::sync::atomic::Ordering::Relaxed)
 }
 
 /// A name that is local by its form: one label, a reverse or special-use suffix, or a suffix home networks use.
@@ -445,9 +456,10 @@ fn windows_test(name: &[u8], aaaa: &[u8]) -> bool {
 }
 
 /// The first inside address among the first 16 answers of a successful one-question response to a name that is not
-/// local by its form: (the address as IPv4, or 0 for an IPv6 one). No name of the answer section is decoded: each is
+/// local by its form: the address as IPv4, or 0 for an IPv6 one; [`ZERO`] when every inside address is 0.0.0.0 or `::`
+/// (an answer with both kinds counts by the other one). No name of the answer section is decoded: each is
 /// stepped over (labels to a zero byte or to a pointer). Anything malformed ends the look with None.
-pub fn private_answer(dns: &[u8]) -> Option<u32> {
+pub fn private_answer(dns: &[u8]) -> Option<u64> {
     let h = dns.get(..12)?;
     if h[2] & 0x80 == 0 || h[3] & 0x0f != 0 || u16::from_be_bytes([h[4], h[5]]) != 1 {
         return None;
@@ -458,6 +470,7 @@ pub fn private_answer(dns: &[u8]) -> Option<u32> {
         return None;
     }
     let mut p = qe + 4;
+    let mut zero = None;
     for _ in 0..u16::from_be_bytes([h[6], h[7]]).min(16) {
         for _ in 0..128 {
             let l = *dns.get(p)? as usize;
@@ -470,14 +483,20 @@ pub fn private_answer(dns: &[u8]) -> Option<u32> {
         let (ty, class, rdl) = (u16::from_be_bytes([r[0], r[1]]), u16::from_be_bytes([r[2], r[3]]), u16::from_be_bytes([r[8], r[9]]) as usize);
         let rd = dns.get(p + 10..p + 10 + rdl)?;
         if class == 1 && ty == 1 && rdl == 4 && inside_v4(rd) {
-            return Some(u32::from_be_bytes([rd[0], rd[1], rd[2], rd[3]]));
+            if rd != [0; 4] {
+                return Some(u32::from_be_bytes([rd[0], rd[1], rd[2], rd[3]]) as u64);
+            }
+            zero = Some(ZERO);
         }
         if class == 1 && ty == 28 && rdl == 16 && inside_v6(rd) && !windows_test(&name[..nl], rd) {
-            return Some(0);
+            if rd != [0; 16] {
+                return Some(0);
+            }
+            zero = Some(ZERO);
         }
         p += 10 + rdl;
     }
-    None
+    zero
 }
 
 /// A DNS reply on its way to `client` (Shield's reply path, both families). Never changes the reply.
@@ -487,7 +506,10 @@ pub fn reply(dns: &[u8], client: u32) {
     }
     if let Some(addr) = private_answer(dns) {
         PRIVATE_SEEN.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        crate::rules::dns_private_verdict(client, addr);
+        if addr == ZERO {
+            ZERO_SEEN.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        }
+        crate::rules::dns_private_verdict(client, addr as u32, addr == ZERO);
     }
 }
 
@@ -519,7 +541,7 @@ pub fn private_selftest() -> bool {
     let v6 = |first: u8, last: u8| { let mut a = [0u8; 16]; (a[0], a[15]) = (first, last); a };
     let hit4 = look(pub_name, OK, &[(1, &[192, 168, 1, 10])]) == Some(0xc0a8_010a)
         && look(pub_name, OK, &[(1, &[10, 0, 0, 5])]).is_some() && look(pub_name, OK, &[(1, &[172, 31, 0, 1])]).is_some()
-        && look(pub_name, OK, &[(1, &[127, 0, 0, 1])]).is_some() && look(pub_name, OK, &[(1, &[0, 0, 0, 0])]) == Some(0);
+        && look(pub_name, OK, &[(1, &[127, 0, 0, 1])]).is_some() && look(pub_name, OK, &[(1, &[0, 0, 0, 0])]) == Some(ZERO);
     // behind a CNAME and a public address: the third answer is the inside one
     let behind = look(pub_name, OK, &[(5, b"\x03cdn\xc0\x10"), (1, &[93, 184, 216, 34]), (1, &[10, 1, 2, 3])]) == Some(0x0a01_0203);
     let hit6 = look(pub_name, OK, &[(28, &v6(0xfd, 9))]) == Some(0) && look(pub_name, OK, &[(28, &v6(0, 1))]) == Some(0)
@@ -537,6 +559,10 @@ pub fn private_selftest() -> bool {
         && look(win, OK, &[(28, &v6(0xfd, 1))]) == Some(0) && look(win, OK, &[(1, &[192, 168, 1, 1])]).is_some()
         && look(win, OK, &[(28, &ms), (28, &v6(0xfd, 1))]) == Some(0) && look(b"\x03dns\x08msftncsi\x03com\x04evil\x03com\x00", OK, &[(28, &ms)]) == Some(0)
         && look(pub_name, OK, &[(28, &ms)]) == Some(0);
+    // 0.0.0.0 and `::` are told apart; in one answer the home address wins, in either order
+    let zeros = look(pub_name, OK, &[(28, &[0; 16])]) == Some(ZERO) && look(pub_name, OK, &[(1, &[0; 4]), (1, &[10, 0, 0, 5])]) == Some(0x0a00_0005)
+        && look(pub_name, OK, &[(1, &[10, 0, 0, 5]), (1, &[0; 4])]) == Some(0x0a00_0005) && look(pub_name, OK, &[(1, &[0; 4]), (28, &v6(0xfd, 9))]) == Some(0)
+        && look(pub_name, OK, &[(1, &[93, 184, 216, 34]), (1, &[0; 4])]) == Some(ZERO);
     // a query, an NXDOMAIN and a truncated answer are not looked at / end the look
     let other_quiet = look(pub_name, [0x01, 0x00], &[(1, &[10, 0, 0, 5])]).is_none() && look(pub_name, [0x81, 0x83], &[(1, &[10, 0, 0, 5])]).is_none() && {
         let n = msg(&mut b, pub_name, OK, &[(1, &[10, 0, 0, 5])]);
@@ -557,10 +583,15 @@ pub fn private_selftest() -> bool {
     let n = msg(&mut b, pub_name, OK, &[(1, &[93, 184, 216, 34])]);
     reply(&b[..n], c1);
     let event = first && second_client && cooled && private_seen() - seen0 == 3;
+    // 0.0.0.0 and `::` have their own cooldown: neither they nor a home address silences the other
+    let (c3, z0, e0) = (u32::from_be_bytes([10, 99, 0, 93]), zero_seen(), crate::telemetry::rule_hits());
+    let mut say = |a: &[u8; 4]| { let n = msg(&mut b, pub_name, OK, &[(1, a)]); reply(&b[..n], c3); crate::telemetry::rule_hits() - e0 };
+    let own_wait = [say(&[0; 4]), say(&[0; 4]), say(&[192, 168, 1, 1]), say(&[192, 168, 1, 1]), say(&[0; 4])] == [1, 1, 2, 2, 2] && zero_seen() - z0 == 3;
+    let zeros = zeros && own_wait;
     crate::rules::refire_reset();
-    let pass = hit4 && behind && hit6 && public_quiet && local_quiet && windows && other_quiet && event;
+    let pass = hit4 && behind && hit6 && public_quiet && local_quiet && windows && other_quiet && event && zeros;
     arch_aarch64::_print(format_args!(
-        " [P-dns-private] {} — rule 151 (Neuro doc 119, event-only; the reply is never changed): a public name answered with 192.168/16, 10/8, 172.16/12, 127/8 or 0.0.0.0 is found={} also as the third answer behind a CNAME and a public address={} with an IPv6 unique-local, loopback or IPv4-mapped inside address={} | a public address, 172.32/16, 100.64/10, a global IPv6 address and a 4-byte TXT record are not={} a name that is local by its form (.local, .lan, home.arpa, one label) is not={} the Windows connection test is not, look-alikes are={} a query, an NXDOMAIN and a cut answer are not={} | one low event per client in the cooldown, a second client its own, every answer counted={}\n",
-        if pass { "PASS" } else { "FAIL" }, hit4, behind, hit6, public_quiet, local_quiet, windows, other_quiet, event));
+        " [P-dns-private] {} — rule 151 (Neuro doc 119, event-only; the reply is never changed): a public name answered with 192.168/16, 10/8, 172.16/12, 127/8 or 0.0.0.0 is found={} also as the third answer behind a CNAME and a public address={} with an IPv6 unique-local, loopback or IPv4-mapped inside address={} | a public address, 172.32/16, 100.64/10, a global IPv6 address and a 4-byte TXT record are not={} a name that is local by its form (.local, .lan, home.arpa, one label) is not={} the Windows connection test is not, look-alikes are={} a query, an NXDOMAIN and a cut answer are not={} | one low event per client in the cooldown, a second client its own, every answer counted={} | 0.0.0.0 and :: are reported on a cooldown of their own and never hide a home address={}\n",
+        if pass { "PASS" } else { "FAIL" }, hit4, behind, hit6, public_quiet, local_quiet, windows, other_quiet, event, zeros));
     pass
 }
