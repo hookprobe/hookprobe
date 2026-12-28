@@ -137,7 +137,7 @@ fn net(r: &mut Reader<'_>) -> Option<Net> {
 
 fn decode_config(r: &mut Reader<'_>, mut left: u64) -> Option<Config> {
     let mut c = Config::default();
-    let mut mtu = false;
+    let (mut mtu, mut full) = (false, false);
     while left > 0 {
         left -= 1;
         let Item::Uint(k) = r.next_item()? else { return None };
@@ -146,7 +146,8 @@ fn decode_config(r: &mut Reader<'_>, mut left: u64) -> Option<Config> {
             2 => c.v4 = Some(net(r).filter(|n| matches!(n.addr, Addr::V4(_)))?),
             3 => {
                 let Item::Array(n) = r.next_item()? else { return None };
-                if n as usize > MAX_DNS {
+                // An empty list is written by leaving the key out: one message has one encoding.
+                if n == 0 || n as usize > MAX_DNS {
                     return None;
                 }
                 for slot in c.dns.iter_mut().take(n as usize) {
@@ -156,7 +157,7 @@ fn decode_config(r: &mut Reader<'_>, mut left: u64) -> Option<Config> {
             }
             4 => {
                 let Item::Array(n) = r.next_item()? else { return None };
-                if n as usize > MAX_ROUTES {
+                if n == 0 || n as usize > MAX_ROUTES {
                     return None;
                 }
                 for slot in c.routes.iter_mut().take(n as usize) {
@@ -171,12 +172,14 @@ fn decode_config(r: &mut Reader<'_>, mut left: u64) -> Option<Config> {
             6 => {
                 let Item::Bool(f) = r.next_item()? else { return None };
                 c.full = f;
+                full = true;
             }
             _ => return None,
         }
     }
-    // A device must be given an address, and the MTU must be said, not assumed.
-    (mtu && (c.v6.is_some() || c.v4.is_some())).then_some(c)
+    // A device must be given an address, and the MTU and whether every packet goes through the tunnel must be
+    // said, not assumed: a `CONFIG` without key 6 was read as a full tunnel until 2026-12-28.
+    (mtu && full && (c.v6.is_some() || c.v4.is_some())).then_some(c)
 }
 
 impl Message {
