@@ -22,6 +22,10 @@ and never looks at what a transmission carries.
   widened it, the next was measured from the new edge, and in time it covered the band
   and took every burst for part of itself. With a carrier 1.7 MHz from a hopping link in
   one synthetic sample stream, the link was found in the first 400 ms and never again.
+- The shortest burst can be set in frames (`min_frames`, three by default) and as a time
+  (`min_duration_us`, none by default): the frames a burst was seen in, times the frame
+  period. Both apply. Three frames are 48 µs at one frame period and 384 µs at another, so
+  a caller whose frame period follows from a sample rate should set the time.
 - `Window<M>` keeps the most recent bursts in time order, as the detectors need them, and
   beside each the bandwidth it was measured with (`push_wide`, `widths`; 0 where it is
   not known). The detectors take a burst as a time and a frequency; the width is for the

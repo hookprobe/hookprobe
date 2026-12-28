@@ -211,8 +211,9 @@ fn frames_that_overlap_by_half_find_the_link_as_well() {
     let synth = Synth::new(4, SECOND * 9 / 10, Some((0, 900_000)));
     let capture = settings(Format::I8).capture;
     let framed = Settings::framed::<BINS>(capture, 7, BINS / 2, capture_replay::Window::Hann).unwrap();
-    // a frame every 16 µs, so twelve of them for the shortest burst
-    assert_eq!((framed.pipeline.spectrum.frame_us, framed.pipeline.spectrum.min_frames, settings(Format::I8).pipeline.spectrum.min_frames), (16, 12, 6));
+    // a frame every 16 µs, and the shortest burst is the same 192 µs: twelve frames, not six
+    let shortest = |s: &Settings| (s.pipeline.spectrum.frame_us, s.pipeline.spectrum.min_frames, s.pipeline.spectrum.min_duration_us);
+    assert_eq!((shortest(&framed), shortest(&settings(Format::I8))), ((16, 3, 192), (32, 3, 192)));
     let mut replay = Box::new(Replay::<BINS, 256>::new(framed).unwrap());
     let mut events = Vec::new();
     synth.bytes(Format::I8, 50_000, |bytes| replay.push_bytes(bytes, |e| events.push(e)));

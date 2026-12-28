@@ -92,6 +92,11 @@ pub struct Config {
     pub threshold_db10: i16,
     /// A burst must be seen in at least this many frames.
     pub min_frames: u16,
+    /// A burst must be seen for at least this long, microseconds: the frames it was
+    /// seen in times the frame period. Zero sets no shortest time. Unlike
+    /// [`min_frames`](Config::min_frames) it means the same at every frame period; both
+    /// apply.
+    pub min_duration_us: u32,
     /// A burst may be missing for this many frames in a row before it closes.
     pub max_gap_frames: u8,
     /// A segment within this distance of an open burst's span belongs to it, Hz.
@@ -113,6 +118,7 @@ impl Config {
             frame_us,
             threshold_db10: 120,
             min_frames: 3,
+            min_duration_us: 0,
             max_gap_frames: 1,
             merge_hz: 500_000,
             settle_us: 1_000,
@@ -153,7 +159,8 @@ pub struct Stats {
     pub frames: u64,
     /// Bursts reported.
     pub bursts: u32,
-    /// Discarded: seen in fewer than [`Config::min_frames`] frames.
+    /// Discarded: seen in fewer than [`Config::min_frames`] frames, or for less than
+    /// [`Config::min_duration_us`].
     pub too_short: u32,
     /// Not reported: longer than [`Config::max_duration_us`].
     pub carriers: u32,
@@ -360,7 +367,7 @@ impl<const N: usize> Extractor<N> {
             stats.carriers += 1;
             return;
         }
-        if o.frames < cfg.min_frames as u32 {
+        if o.frames < cfg.min_frames as u32 || (o.frames as u64) * (cfg.frame_us as u64) < cfg.min_duration_us as u64 {
             stats.too_short += 1;
             return;
         }
@@ -588,6 +595,44 @@ mod tests {
         let got = run(&mut ex, 200, |f, i| if (100..102).contains(&f) && i == 30 { FLOOR + 200 } else { FLOOR });
         assert!(got.is_empty());
         assert_eq!(ex.stats().too_short, 1);
+    }
+
+    #[test]
+    fn the_shortest_burst_in_time_is_the_same_at_every_frame_period() {
+        // One transmission of `on_us` on bin 30, read at a frame every `frame_us`:
+        // (bursts reported, their durations, discarded as too short).
+        let seen = |frame_us: u32, on_us: u64, min_duration_us: u32| {
+            let cfg = Config { min_duration_us, ..Config::new(2_400_000_000, 100_000, frame_us) };
+            let mut ex = Extractor::<BINS>::new(cfg).unwrap();
+            let mut out = Vec::new();
+            let (from, frames_on) = (200u64, on_us / frame_us as u64);
+            for f in 0..from + frames_on + 20 {
+                let mut bins = [FLOOR; BINS];
+                if (from..from + frames_on).contains(&f) {
+                    bins[30] = FLOOR + 200;
+                }
+                ex.push(f * frame_us as u64, &bins, |e| out.push(e)).unwrap();
+            }
+            ex.flush(|e| out.push(e));
+            (out.iter().map(|e| e.duration_us).collect::<Vec<_>>(), ex.stats().too_short)
+        };
+        // No shortest time unless the caller sets one: three frames, as before
+        let default = Config::new(2_400_000_000, 100_000, 16);
+        assert_eq!((default.min_frames, default.min_duration_us), (3, 0));
+        assert_eq!(seen(16, 48, 0), Extractor::<BINS>::new(default).map(|_| (vec![48], 0)).unwrap());
+        // Counted in frames alone, three frames are 48 µs at one period and 384 µs at
+        // another: a transmission of 128 µs is kept at 16 µs and 32 µs frames and not at 64.
+        assert_eq!([16, 32, 64].map(|frame| seen(frame, 128, 0)), [(vec![128], 0), (vec![128], 0), (vec![], 1)]);
+        // With a shortest time of 192 µs it is discarded at each, and one of 256 µs is kept at each
+        for frame in [16, 32, 64] {
+            assert_eq!((seen(frame, 128, 192), seen(frame, 256, 192)), ((vec![], 1), (vec![256], 0)), "a frame every {frame} µs");
+        }
+        // exactly the shortest time is enough, one frame less is not
+        assert_eq!((seen(16, 192, 192), seen(16, 176, 192)), ((vec![192], 0), (vec![], 1)));
+        // and the count of frames still applies: 256 µs in two frames of 128 µs is too few
+        assert_eq!((seen(128, 256, 192), seen(128, 384, 192)), ((vec![], 1), (vec![384], 0)));
+        // a time no frame count can reach at the counter's end is still only a comparison
+        assert_eq!(seen(16, 256, u32::MAX), (vec![], 1));
     }
 
     #[test]

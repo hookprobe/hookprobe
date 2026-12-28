@@ -75,9 +75,9 @@ that fit it. The second prints each firing, then the report and the score. `--wi
 adds a line a window; `--bins` takes 256, 512, 1024 or 2048; `--threshold` is in tenths
 of a decibel above the floor; `--expect` may be given more than once.
 
-The frame period follows from the sample rate, so the number of frames a burst must be
-seen in is set to cover 192 µs, the extractor's own default at the frame period it was
-chosen for, and never fewer than three.
+The frame period follows from the sample rate, so the shortest burst is set as a time:
+192 µs, the extractor's own default of three frames at the frame period it was chosen
+for (`min_duration_us`), and never fewer than three frames.
 
 ## What the made-up recordings show
 

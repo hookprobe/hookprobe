@@ -136,13 +136,13 @@ fn a_setup_that_cannot_work_is_refused() {
     // The shortest burst is 192 µs whatever the frame period, and never fewer than three frames.
     let frames = |rate: u32| {
         let s = Settings::new::<256>(Capture { sample_rate_hz: rate, centre_hz: 2_440_000_000, ..c }, 1).unwrap();
-        (s.pipeline.spectrum.frame_us, s.pipeline.spectrum.min_frames, s.hop, s.pipeline.sensor_id, s.pipeline.clock_uncertainty_us)
+        (s.pipeline.spectrum.frame_us, s.pipeline.spectrum.min_frames, s.pipeline.spectrum.min_duration_us, s.hop, s.pipeline.sensor_id, s.pipeline.clock_uncertainty_us)
     };
-    assert_eq!(frames(8_000_000), (32, 6, 256, 1, 0));
-    assert_eq!(frames(4_000_000), (64, 3, 256, 1, 0));
-    assert_eq!(frames(2_000_000), (128, 3, 256, 1, 0));
-    assert_eq!(frames(20_000_000), (13, 15, 256, 1, 0));
-    assert_eq!(frames(80_000_000), (3, 64, 256, 1, 0));
+    assert_eq!(frames(8_000_000), (32, 3, 192, 256, 1, 0));
+    assert_eq!(frames(4_000_000), (64, 3, 192, 256, 1, 0));
+    assert_eq!(frames(2_000_000), (128, 3, 192, 256, 1, 0));
+    assert_eq!(frames(20_000_000), (13, 3, 192, 256, 1, 0));
+    assert_eq!(frames(80_000_000), (3, 3, 192, 256, 1, 0));
 
     // geometry the caller wrote into the pipeline's settings does not survive
     let mut odd = good;
