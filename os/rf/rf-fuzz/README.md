@@ -1,16 +1,17 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # rf-fuzz
 
-Checks for the code in this workspace that reads bytes an unknown sender chose, and eleven
+Checks for the code in this workspace that reads bytes an unknown sender chose, and twelve
 for code a step further in: the reader of a recording of samples with the transform
 behind it, the sorter of a list of bursts with the two detectors of hoppers behind it,
 the whole path from spectra to events, the stage that forms hypotheses from times of
 several clocks, the arithmetic that says in what area an emitter lies, the rules for
 which image a sensor unit starts with the store their state is kept in, the check on
 two position reports of one sender, the clock that evidence is timed by, the tally of time
-on air in a slice within an hour, the meter that counts that time from spectra, and the
-model of the evidence graph's tables. Each check takes any byte string, runs the code on
-it, and panics when something that must hold for every input does not. See the workspace [README](../README.md).
+on air in a slice within an hour, the meter that counts that time from spectra, the
+model of the evidence graph's tables, and the lookups of the band plan. Each check takes
+any byte string, runs the code on it, and panics when something that must hold for every
+input does not. See the workspace [README](../README.md).
 
 Backlog item R0-2 of
 [`SPECTRUM_AWARE_BACKLOG.md`](../../../docs/roadmap/SPECTRUM_AWARE_BACKLOG.md) asks, at its
@@ -44,6 +45,7 @@ same way. This crate and
 | `airtime` | `slice-airtime`: one life of a receiver's slices in a world the check keeps and the tally is never told. Something is truly on air a thousandth of the time, a tenth, half or always; windows of 2 ms to a minute are measured and reported with their true share or less, some twice, some late, some overlapping, some from another boot; time passes unreported; the unit starts again | Nothing stops it. A slice's sum is never more than was truly on air from where the sum begins to the end of the last window counted, and that stretch is never longer than the hour; the same of every report that a sum is above. The sum is what a second count gives, kept window by window and not in parts of the hour. What is said of a slice changes only when it should: above when the sum passes the factor times one device's limit, no longer when it is back at or under the limit or the unit started again, each once. A reading of a span in no slice, of a window of no length or longer than a part, with a share above the whole, from an older boot, of a window that began before the last one ended or older than the hour counts for nothing; the counts are of what happened. The same steps give the same life twice |
 | `airtime_meter` | `slice-airtime`'s meter: up to forty windows of 1 to 40 spectra the check makes, in four sets of bins (on the slices' edges, half a bin off, one bin in the widest slice and none in the others, edges on half hertz), with something on air in the lowest or the highest bin that lies wholly in a slice or in the bin below it, at the limit, a tenth of a decibel under it or far over; floors that move, frames the meter was not given, spectra of another length; the unit starts again; every reading goes to a tally | Nothing stops it. The share is never more than was truly on air in the slice, and is exactly the frames in which a bin wholly in the slice was at or above the limit, of the frames given, cut to a whole thousandth. The limit is the floor of the window before. There is no share before a first floor, when the floor moved, or when the frames were not the ones the detector counted. There is one reading for each slice that holds a whole bin, of the slice edge to edge, and the part the meter says it watches is those bins. The tally takes every reading as one of its slice, and its sum is the shares' and never more than was truly on air. The same bytes give the same life twice |
 | `graph_ledger` | `rf-graph-cost`: up to 160 records of every kind by four writers, turned into graph writes and stored in tables of 16 or 64 places under four quotas and four windows, with sweeps, edges of two kinds between nodes that stand for what others hold, and time that stands still, passes, or reaches the window to the second | Nothing stops it. No writer holds more than its quota, and what a writer is said to hold is what a second account gives. A node lives only while an edge points at it and stays charged to the writer that brought it, with its first-seen time, until its last edge is gone. A refused write stores nothing and takes nothing; a stored one takes at most one edge, the writer's own at its quota and otherwise one of at least sixteen, and where every edge is in reach the least recently seen. A repeated edge changes its count and time and nothing else. A sweep takes every edge not seen for the window and no other. Every refusal has the reason stated for it. A record causes as many writes as stated, of the kinds stated. The same bytes give the same life twice |
+| `band_lookup` | `band-plan`: up to 64 spans, from an edge of one band or a stated frequency to another, on it, a hertz off it or far off, one frequency, and centres and widths up to the highest 64 bits hold | Nothing stops it. `containing` gives every band that holds the whole span and no other, once each, the narrowest first, and ends. `meeting` gives every band the span reaches into, in the table's order, and `covering` every stated frequency in it, lowest first, also when the span's lower edge would lie below zero. A band that holds a span is one it meets. `slice-airtime`'s slices hold what their bands hold. A frequency printed in megahertz reads back as itself. The same bytes give the same answers twice |
 
 Every record made along the way is also checked against the evidence rules: an Observation
 of low confidence, never marked verified, never an identity, never an alert on its own, and
@@ -62,7 +64,8 @@ free of personal data after `minimised()`.
   stamps every kept moment twelve ways and compares every pair at each step,
   `airtime`, which counts three slices a second way after every step, and
   `airtime_meter`, which makes up to 1 600 spectra; a hundredth for `graph_ledger`, which
-  compares every edge held with every one before after each write;
+  compares every edge held with every one before after each write; a twentieth for
+  `band_lookup`;
   `update_store`, which reads its store several times a step, a twentieth.
 - **With libFuzzer** (`tools/fuzz/heqk-rf`, one target per check, run by
   `tools/fuzz/run.sh` beside the kernel's targets), which is coverage-guided.
@@ -74,7 +77,7 @@ cargo run -p rf-fuzz --example seeds -- <directory>    # write the seed corpus
 
 ## The seed corpus
 
-404 inputs, written by `examples/seeds.rs` and never stored in the repository:
+418 inputs, written by `examples/seeds.rs` and never stored in the repository:
 the fixed replay sequence of `rid-ingest`, whole and in parts, with clocks that jump and go
 back; every layer found inside it (events, advertisements, elements, payloads, single
 messages); a message pack with one message of every kind and a two-page authentication
@@ -193,7 +196,11 @@ last at a node the write needs; no place for two nodes, or for one; a full node 
 an edge from a node to itself; two kinds of edge between the same nodes; a node that
 outlives the edge that brought it; a window of a second; four writers at once, crowded
 and with room). A test pins the writes stored, seen and refused, the edges that went and
-why, and what is held at the end. And twenty-four pairs
+why, and what is held at the end. And fourteen lists of spans for `band_lookup` (a band
+edge to edge, a hertz over either edge and a hertz inside both; one frequency on each
+edge; a stated frequency by itself, and as either edge of a span; far under and far over;
+every band by itself; spans cut at zero; half of everything there is; the highest and
+the lowest centres). A test pins how many bands and frequencies each came to. And twenty-four pairs
 of position reports for the track check (the same place; six degrees along the equator
 and three along a meridian; pole to pole, half way round the equator and the other side
 of the earth; across the date line, on the equator and off it, and across the prime
@@ -622,6 +629,36 @@ seed 5: 63732 runs in 61 s, cov 588 to 681
 
 It has not run in CI.
 
+`band_lookup` came last, with fourteen seeds, and found a defect in `band-plan` before it
+had any. A span is stated by its centre and its width. When the lower edge would lie
+below zero it was cut there, and the upper edge was then taken from the cut one: a span
+134 MHz wide around 2 kHz, which ends at 67 MHz, was said to end at 134 MHz, and could
+meet a band or cover a frequency above its end. The upper edge is now taken from the
+centre. The crate has a test for it that fails on the lookup as it was. With this every
+crate in `os/rf` is run by at least one check. Run by hand, five runs of 60 s side by
+side, without the sanitizer, each under a memory limit of 2048 MB; no crash:
+
+```
+seed 1: 419859 runs in 61 s, cov 173 to 178
+seed 2: 501006 runs in 61 s, cov 173 to 178
+seed 3: 512935 runs in 61 s, cov 173 to 178
+seed 4: 514035 runs in 61 s, cov 173 to 178
+seed 5: 478768 runs in 61 s, cov 173 to 178
+```
+
+It has not run in CI.
+
+### What the `band_lookup` check stops
+
+27 faults were put into `band-plan` one at a time (an upper edge taken from the cut lower
+one, or half a hertz off, or run round the end; a span on an edge taken as over it, at
+either edge, or over it as in it; the widest band first, a band of the same width left
+out or given twice; a lookup that ends early; a band that only touches a span met; a
+stated frequency on a span's edge left out; a frequency printed without its zeros), in
+scratch copies. All 27 were stopped, every one by a stated property. The first run
+stopped 25: no span ended exactly on a stated frequency. Spans that do, and three seeds,
+were added, and all 27 were run again.
+
 ### What the `graph_ledger` check stops
 
 62 faults were put into `rf-graph-cost` one at a time (a quota let past by one, or not
@@ -776,6 +813,8 @@ Limits:
   state less: what a detector that over-reads does to the sum is outside it, as it is
   outside the crate's promise. The detector is not in it, and the meter has a check of
   its own.
+- `band_lookup` holds the lookups to the table and says nothing about the table: whether an
+  edge is the one its source states is `band-plan`'s own tests and a person's reading.
 - `graph_ledger` never lets time run backwards, sets each writer's quota once, and uses
   tables of 16 and 64 places where the graph's have thousands. With 64 it cannot tell
   which sixteen edges were in reach of a write, so "the least recently seen" is held only

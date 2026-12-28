@@ -161,3 +161,10 @@ path = "fuzz_targets/graph_ledger.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "band_lookup"
+path = "fuzz_targets/band_lookup.rs"
+test = false
+doc = false
+bench = false

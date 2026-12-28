@@ -85,6 +85,10 @@ fn depth(target: &str, b: &[u8]) -> u32 {
             let run = rf_fuzz::meter_under(b);
             run.measured + run.on_frames.iter().sum::<u32>()
         }
+        "band_lookup" => {
+            let run = rf_fuzz::spans_under(b);
+            run.contained + run.met + run.covered + run.clipped
+        }
         "graph_ledger" => {
             let run = rf_fuzz::ledger_under(b);
             run.stored + run.seen + run.replaced + run.evicted + run.expired
@@ -216,6 +220,8 @@ fn iters_for(target: &str) -> u64 {
         "airtime_meter" => iters() / 50,
         // every edge held is compared with every one before, after every write, twice
         "graph_ledger" => iters() / 100,
+        // the whole table several times for each of up to 64 spans, twice
+        "band_lookup" => iters() / 20,
         _ => iters(),
     }
 }
@@ -1613,4 +1619,48 @@ fn the_seeds_for_the_ledger_hold_the_lives_they_are_named_for() {
     // stored twice, once for each kind, and the first is swept alone
     assert_eq!((life("two-kinds-of-edge-between-the-same-nodes").1, life("two-kinds-of-edge-between-the-same-nodes").3), ((2, 1, [0, 0, 0]), (2, 1)));
     assert_eq!(life("no-place-for-a-node-is-said-before-the-edge-quota").1, (14, 0, [0, 10, 0]));
+}
+
+#[test]
+fn the_seeds_for_the_band_plan_hold_the_spans_they_are_named_for() {
+    // (name; spans, and those cut at zero; bands that hold a span, bands a span reaches
+    // into, stated frequencies a span covers; every answer folded together)
+    type Looked = (&'static str, (u32, u32), (u32, u32, u32), u64);
+    let lives: [Looked; 14] = [
+        ("a-band-edge-to-edge", (1, 0), (2, 2, 0), 0x9464e1698e38a3ca),
+        ("a-hertz-over-either-edge", (2, 0), (2, 6, 0), 0x55644fae30fb6210),
+        ("a-hertz-inside-both-edges", (1, 0), (2, 2, 0), 0x9464e1698e38a3ca),
+        ("the-widest-band-of-the-slices", (1, 0), (1, 13, 3), 0x8add4c0e8054e0df),
+        ("one-frequency-on-each-edge", (4, 0), (10, 10, 0), 0x09400e1336ac44d2),
+        ("a-stated-frequency-by-itself", (3, 0), (0, 0, 1), 0x8b2de55a4af806c4),
+        ("a-stated-frequency-as-the-lower-edge", (2, 0), (0, 0, 5), 0x7a2de06653469e43),
+        ("a-stated-frequency-as-the-upper-edge", (2, 0), (0, 0, 1), 0x581cd0fa58d99645),
+        ("far-under-and-far-over", (1, 0), (0, 15, 5), 0x6d922981fe93d39f),
+        ("every-band-by-itself", (35, 0), (49, 67, 7), 0x973901cb552fbd07),
+        ("cut-at-zero", (3, 1), (0, 23, 10), 0x19ddbf32e565b0e3),
+        ("half-of-everything-around-one-band", (2, 2), (0, 70, 28), 0x7dd8a8e4232c4282),
+        ("the-highest-centre-there-is", (3, 0), (0, 0, 0), 0x81d23fd7003c2305),
+        ("the-lowest-centres", (4, 2), (0, 37, 18), 0x8b71694164f229d8),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "band_lookup").collect();
+    assert_eq!(seeds.len(), lives.len());
+    for (seed, expected) in seeds.iter().zip(lives.iter()) {
+        let r = rf_fuzz::spans_under(&seed.bytes);
+        let got: Looked = (expected.0, (r.spans, r.clipped), (r.contained, r.met, r.covered), r.digest);
+        assert_eq!((seed.name.as_str(), got), (expected.0, *expected));
+    }
+    let life = |name: &str| *lives.iter().find(|l| l.0 == name).unwrap_or_else(|| panic!("no seed {name}"));
+    let table = band_plan::BANDS.len() as u32;
+    // the alarm slice and the wide short-range band hold it, and still do a hertz inside
+    assert_eq!((life("a-band-edge-to-edge").2 .0, life("a-hertz-inside-both-edges").2 .0), (2, 2));
+    // a hertz over an edge only the wide band does, each time
+    assert_eq!(life("a-hertz-over-either-edge").2 .0, 2);
+    assert_eq!((life("every-band-by-itself").1 .0, life("every-band-by-itself").2 .0 >= table), (table, true));
+    // half of everything reaches into every band and covers every stated frequency
+    assert_eq!(life("half-of-everything-around-one-band").2, (0, 2 * table, 2 * band_plan::CENTRES.len() as u32));
+    assert_eq!(life("cut-at-zero").1, (3, 1));
+    // on the frequency it is covered, a hertz off it is not; above it lie the two of the ships
+    assert_eq!(life("a-stated-frequency-by-itself").2, (0, 0, 1));
+    assert_eq!(life("a-stated-frequency-as-the-lower-edge").2, (0, 0, 3 + 2));
+    assert_eq!(life("a-stated-frequency-as-the-upper-edge").2, (0, 0, 1));
 }

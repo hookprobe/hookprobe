@@ -133,6 +133,7 @@ version = "0.0.26"
 dependencies = [
  "adsb-decoder",
  "ais-decoder",
+ "band-plan",
  "burst-extract",
  "burst-sorter",
  "capture-replay",

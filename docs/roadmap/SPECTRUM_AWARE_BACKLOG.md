@@ -68,7 +68,7 @@ only, no identifier of somebody else's device kept, and the fixed wording for a 
 | Power interruption | Storage and update | Exists: power-loss torture on CM5 |
 | Firmware rollback | OTA | Exists on CM5 |
 | Driver restart | Wi-Fi heal ladder | Exists on CM5 |
-| Malformed event inputs | New parsers and ingest | On the host: twenty-one fuzz checks in `os/rf/rf-fuzz` (`docs/design/fuzz-evidence.md`). On a device: to add |
+| Malformed event inputs | New parsers and ingest | On the host: twenty-two fuzz checks in `os/rf/rf-fuzz` (`docs/design/fuzz-evidence.md`). On a device: to add |
 | Memory exhaustion | Fixed tables refuse and count | Exists for the graph; to add per new ring |
 | Network partition | Sealed export, two-node exchange | To add |
 | Clock drift | Time service | On the host: stated bounds held against a drifting oscillator (`os/rf/evidence-time`), and times that repeat, go back or stand at the end of the counter through the path from spectra to events and through the correlator (`os/rf/rf-fuzz`). In the kernel's time service and on a device: to add |

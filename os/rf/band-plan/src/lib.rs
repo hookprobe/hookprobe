@@ -270,10 +270,11 @@ impl core::fmt::Display for Centre {
 }
 
 /// The edges of a span stated by its centre and width: the lower, and the upper.
-/// A width of zero is one frequency.
+/// A width of zero is one frequency. The upper edge is taken from the centre and not from
+/// the lower one: a span whose lower edge would lie below zero is cut there, and reaches
+/// no higher for that.
 const fn edges(centre_hz: u64, width_hz: u64) -> (u64, u64) {
-    let low = centre_hz.saturating_sub(width_hz / 2);
-    (low, low.saturating_add(width_hz))
+    (centre_hz.saturating_sub(width_hz / 2), centre_hz.saturating_add(width_hz.div_ceil(2)))
 }
 
 /// Every band that holds the whole span, the narrowest first.

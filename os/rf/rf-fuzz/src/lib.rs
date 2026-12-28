@@ -57,7 +57,7 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 21] = [
+pub const TARGETS: [(&str, Check); 22] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
@@ -79,6 +79,7 @@ pub const TARGETS: [(&str, Check); 21] = [
     ("airtime", airtime),
     ("airtime_meter", airtime_meter),
     ("graph_ledger", graph_ledger),
+    ("band_lookup", band_lookup),
 ];
 
 const SENSOR: u32 = 7;
@@ -5044,4 +5045,164 @@ pub fn ledger_under(data: &[u8]) -> LedgerRun {
 pub fn graph_ledger(data: &[u8]) {
     let first = ledger_under(data);
     assert_eq!(first, ledger_under(data), "the same life came out differently");
+}
+
+// ---- where a span lies in the band plan -----------------------------------------------
+
+/// How far from a band's edge a span's edge is put, Hz.
+pub const SPAN_OFF_HZ: [i64; 8] = [0, -1, 1, 0, -12_500, 12_500, -40_000_000, 300_000_000];
+/// The spans of one input.
+pub const SPAN_STEPS: usize = 64;
+
+/// What one [`band_lookup`] run came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpanRun {
+    pub spans: u32,
+    /// Bands that hold a span whole, bands a span reaches into, and stated frequencies a
+    /// span covers.
+    pub contained: u32,
+    pub met: u32,
+    pub covered: u32,
+    /// Spans whose lower edge would lie below zero.
+    pub clipped: u32,
+    /// Every answer, folded together.
+    pub digest: u64,
+}
+
+/// Spans looked up in `band-plan`, four bytes each, up to [`SPAN_STEPS`]. The first byte,
+/// modulo 4, says how the three others are read:
+///
+/// 0. From an edge of one band to an edge of another: the second and the third byte name
+///    the bands, bits 2 and 3 of the first which edges, and the fourth how far from each
+///    ([`SPAN_OFF_HZ`]). A name with its highest bit set is a stated frequency instead.
+/// 1. One frequency: that first edge.
+/// 2. A centre that is an edge of a band and a width of a power of two, from 1 Hz to the
+///    widest there is.
+/// 3. A low or a very high centre: a power of two, with a width of another.
+///
+/// Panics where a property in [`band_lookup`] does not hold.
+pub fn spans_under(data: &[u8]) -> SpanRun {
+    use band_plan::{containing, covering, meeting, Mhz, BANDS, CENTRES};
+    use core::fmt::Write as _;
+    fn fold(digest: &mut u64, value: u64) {
+        for byte in value.to_le_bytes() {
+            *digest = (*digest ^ byte as u64).wrapping_mul(0x0000_0100_0000_01B3);
+        }
+    }
+    /// Text of a frequency: twenty digits and a point at the most.
+    struct Text {
+        bytes: [u8; 24],
+        len: usize,
+    }
+    impl core::fmt::Write for Text {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            for b in s.bytes() {
+                *self.bytes.get_mut(self.len).ok_or(core::fmt::Error)? = b;
+                self.len += 1;
+            }
+            Ok(())
+        }
+    }
+    let edge = |name: u8, upper: bool, off: u8| {
+        let band = &BANDS[name as usize % BANDS.len()];
+        let hz = match (name & 0x80 != 0, upper) {
+            (true, _) => CENTRES[(name & 0x7F) as usize % CENTRES.len()].hz,
+            (false, true) => band.high_hz,
+            (false, false) => band.low_hz,
+        };
+        hz.saturating_add_signed(SPAN_OFF_HZ[(off & 7) as usize])
+    };
+
+    let mut run = SpanRun { spans: 0, contained: 0, met: 0, covered: 0, clipped: 0, digest: 0xcbf2_9ce4_8422_2325 };
+    for &[how, a, b, c] in data.as_chunks::<4>().0.iter().take(SPAN_STEPS) {
+        run.spans += 1;
+        let one = edge(a, how & 4 != 0, c);
+        let (centre_hz, width_hz) = match how & 3 {
+            0 => {
+                let other = edge(b, how & 8 != 0, c >> 3);
+                let (low, high) = (one.min(other), one.max(other));
+                (low + (high - low) / 2, high - low)
+            }
+            1 => (one, 0),
+            2 => (one, u64::MAX >> (b & 63)),
+            _ => (u64::MAX >> (a & 63), u64::MAX >> (b & 63)),
+        };
+        // The span as stated: half its width below its centre and the rest above. Worked
+        // out in 128 bits, where neither edge can run into an end.
+        let low = centre_hz as i128 - (width_hz / 2) as i128;
+        let high = low + width_hz as i128;
+        run.clipped += (low < 0) as u32;
+        let holds = |b: &band_plan::Band| b.low_hz as i128 <= low && high <= b.high_hz as i128;
+        let meets = |b: &band_plan::Band| if width_hz == 0 { holds(b) } else { (b.low_hz as i128) < high && low < b.high_hz as i128 };
+
+        // Every band that holds the whole span, once each, the narrowest first and two of
+        // one width in the table's order; and then no more, however often one asks.
+        let mut found = containing(centre_hz, width_hz);
+        let (mut count, mut last) = (0usize, None::<(u64, usize)>);
+        for _ in 0..BANDS.len() {
+            let Some(band) = found.next() else { break };
+            let place = BANDS.iter().position(|b| b == band).expect("a band of the table");
+            assert!(holds(band), "{centre_hz} Hz, {width_hz} Hz wide, is not in {band:?}");
+            let key = (band.high_hz - band.low_hz, place);
+            assert!(last.is_none_or(|last| last < key), "{band:?} after a wider one, or twice");
+            last = Some(key);
+            count += 1;
+            fold(&mut run.digest, place as u64);
+        }
+        assert_eq!(count, BANDS.iter().filter(|b| holds(b)).count(), "{centre_hz} Hz, {width_hz} Hz wide");
+        assert!((0..3).all(|_| found.next().is_none()));
+        run.contained += count as u32;
+
+        // Every band it reaches into, in the table's order.
+        assert!(meeting(centre_hz, width_hz).eq(BANDS.iter().filter(|b| meets(b))), "{centre_hz} Hz, {width_hz} Hz wide, runs from {low} to {high}");
+        assert!(containing(centre_hz, width_hz).all(|held| meeting(centre_hz, width_hz).any(|met| held == met)));
+        run.met += meeting(centre_hz, width_hz).count() as u32;
+        // Every stated frequency it covers, lowest first.
+        assert!(covering(centre_hz, width_hz).eq(CENTRES.iter().filter(|c| low <= c.hz as i128 && c.hz as i128 <= high)), "{centre_hz} Hz, {width_hz} Hz wide, runs from {low} to {high}");
+        run.covered += covering(centre_hz, width_hz).count() as u32;
+        fold(&mut run.digest, (run.met as u64) << 32 | run.covered as u64);
+
+        // A slice of `slice-airtime` holds a span when the band it was made from does.
+        if let Ok(width) = u32::try_from(width_hz) {
+            for slice in slice_airtime::slices() {
+                assert_eq!(slice.holds(centre_hz, width), slice.low_hz as i128 <= low && high <= slice.high_hz as i128, "{slice:?}");
+            }
+        }
+
+        // A frequency printed in megahertz reads back as itself, with no decimal it does
+        // not need.
+        for hz in [centre_hz, width_hz] {
+            let mut text = Text { bytes: [0; 24], len: 0 };
+            assert!(write!(text, "{}", Mhz(hz)).is_ok(), "{hz} takes more than 24 characters");
+            let text = &text.bytes[..text.len];
+            let point = text.iter().position(|b| *b == b'.').unwrap_or(text.len());
+            let digits = |s: &[u8]| s.iter().fold(0u128, |n, d| {
+                assert!(d.is_ascii_digit());
+                n * 10 + (d - b'0') as u128
+            });
+            let part = text.get(point + 1..).unwrap_or(&[]);
+            assert!(part.len() <= 6 && part.last() != Some(&b'0') && (part.is_empty() == (point == text.len())));
+            assert_eq!(digits(&text[..point]) * 1_000_000 + digits(part) * 10u128.pow(6 - part.len() as u32), hz as u128);
+        }
+    }
+    run
+}
+
+/// Where a span lies, as `band-plan` looks it up. What must hold, for any span a centre
+/// and a width of 64 bits can state:
+///
+/// - **`containing` gives every band that holds the whole span** and no other, once each,
+///   the narrowest first, and ends.
+/// - **`meeting` gives every band the span reaches into**, in the table's order, and
+///   **`covering` every stated frequency in it**, lowest first: also for a span whose lower
+///   edge would lie below zero, which reaches no higher for that.
+/// - A band that holds a span is one it meets.
+/// - `slice-airtime`'s slices hold the spans their bands hold.
+/// - A frequency printed in megahertz reads back as itself.
+///
+/// A label is where a frequency lies in a published plan. Nothing here says what was
+/// transmitting.
+pub fn band_lookup(data: &[u8]) {
+    let first = spans_under(data);
+    assert_eq!(first, spans_under(data), "the same spans came out differently");
 }

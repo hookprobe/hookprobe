@@ -37,6 +37,7 @@ track-check = { path = "../track-check" }
 evidence-time = { path = "../evidence-time" }
 slice-airtime = { path = "../slice-airtime" }
 rf-graph-cost = { path = "../rf-graph-cost" }
+band-plan = { path = "../band-plan" }
 
 [dev-dependencies]
 # the fixed replay sequence is where the seed corpus comes from

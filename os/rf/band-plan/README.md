@@ -83,6 +83,10 @@ time.
 
 ## Limits
 
+- **A span wider than twice its centre is cut at zero.** Its upper edge is still half its
+  width above the centre. Until [`rf-fuzz`](../rf-fuzz/)'s `band_lookup` check found it,
+  the upper edge was taken from the cut lower one, so such a span could be said to meet a
+  band above its end. No receiver here states a span like that.
 - `sensor-detect` can name the band an event lies in (its `place` module), and
   `slice-airtime` takes its slices from here. No rule reads a label, and nothing that
   runs on a node or a unit calls either: the kernel calls none of this workspace.

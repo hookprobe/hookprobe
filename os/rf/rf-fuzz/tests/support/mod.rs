@@ -172,6 +172,7 @@ pub fn seeds() -> Vec<Seed> {
     airtime_seeds(&mut out);
     meter_seeds(&mut out);
     ledger_seeds(&mut out);
+    span_seeds(&mut out);
 
     // ---- the ingest path: the replay, whole and in parts, and clocks that misbehave ----
     add(&mut out, "rid_ingest", "replay".into(), &replay_events(&STEPS, 0));
@@ -1781,4 +1782,39 @@ fn ledger_seeds(out: &mut Vec<Seed>) {
     let four: Vec<[u8; 3]> = (0..60u8).map(|i| step(i % 4, i.wrapping_mul(5) % 8, second, i.wrapping_mul(37), i.wrapping_mul(29) | 1)).collect();
     life("four-writers-over-one-storage", setup(all_16, 1, s_100), &four);
     life("four-writers-with-room", setup(all_64, few_of_both, an_hour), &four);
+}
+
+fn span_seeds(out: &mut Vec<Seed>) {
+    // spans in the form `rf_fuzz::spans_under` reads, four bytes each: how the others are
+    // read, then two bands (their places in the table) or two shifts, then two offsets
+    let place = |low_khz: u64, high_khz: u64| band_plan::BANDS.iter().position(|b| (b.low_hz, b.high_hz) == (low_khz * 1_000, high_khz * 1_000)).expect("a band of the plan") as u8;
+    let (short_range, alarms) = (place(863_000, 870_000), place(868_600, 868_700));
+    // edges, and how far from each: on it, 1 Hz below, 1 Hz above, 40 MHz below, 300 MHz above
+    let (low, high) = (0u8, 1u8);
+    let (on, below, above, far_below, far_above) = (0u8, 1u8, 2u8, 6u8, 7u8);
+    let between = |a: u8, a_edge: u8, a_off: u8, b: u8, b_edge: u8, b_off: u8| [a_edge << 2 | b_edge << 3, a, b, a_off | b_off << 3];
+    let one = |a: u8, edge: u8, off: u8| [1 | edge << 2, a, 0, off];
+    let around = |a: u8, shift: u8| [2, a, shift, 0];
+    let powers = |centre: u8, width: u8| [3, centre, width, 0];
+    let mut spans = |name: &str, list: &[[u8; 4]]| add(out, "band_lookup", name.into(), &list.concat());
+
+    spans("a-band-edge-to-edge", &[between(alarms, low, on, alarms, high, on)]);
+    spans("a-hertz-over-either-edge", &[between(alarms, low, below, alarms, high, on), between(alarms, low, on, alarms, high, above)]);
+    spans("a-hertz-inside-both-edges", &[between(alarms, low, above, alarms, high, below)]);
+    spans("the-widest-band-of-the-slices", &[between(short_range, low, on, short_range, high, on)]);
+    spans("one-frequency-on-each-edge", &[one(alarms, low, on), one(alarms, high, on), one(alarms, low, below), one(alarms, high, above)]);
+    // from a stated frequency to a band's edge: the frequency itself is in it, and a hertz off it is not
+    let calling = 0x80 | band_plan::CENTRES.iter().position(|c| c.hz == 156_525_000).expect("a frequency of the plan") as u8;
+    spans("a-stated-frequency-by-itself", &[one(calling, low, on), one(calling, low, below), one(calling, low, above)]);
+    spans("a-stated-frequency-as-the-lower-edge", &[between(calling, low, on, 0, low, on), between(calling, low, above, 0, low, on)]);
+    spans("a-stated-frequency-as-the-upper-edge", &[between(calling, low, on, 0x80, low, above), between(calling, low, below, 0x80, low, above)]);
+    spans("far-under-and-far-over", &[between(short_range, low, far_below, short_range, high, far_above)]);
+    let every: Vec<[u8; 4]> = (0..band_plan::BANDS.len() as u8).map(|at| between(at, low, on, at, high, on)).collect();
+    spans("every-band-by-itself", &every);
+    // 2 to the power of 30, 29 and 28 hertz wide around the lowest band: cut at zero when
+    // the half is more than its centre
+    spans("cut-at-zero", &[around(0, 34), around(0, 35), around(0, 36)]);
+    spans("half-of-everything-around-one-band", &[around(alarms, 0), around(alarms, 1)]);
+    spans("the-highest-centre-there-is", &[powers(0, 63), powers(0, 0), powers(0, 40)]);
+    spans("the-lowest-centres", &[powers(63, 63), powers(63, 0), powers(40, 34), powers(62, 62)]);
 }
