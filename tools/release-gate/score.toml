@@ -81,7 +81,8 @@ label = "LAN client end to end"
 label = "WPA3-SAE + PMF"
 
 [item."TC-01"]
-label = "signing-key custody"
+label = "production boot key + custody"
+done_label = "production boot key (no key hardware: risk accepted)"
 [item."TC-02"]
 label = "OTP provisioning"
 [item."TC-03"]

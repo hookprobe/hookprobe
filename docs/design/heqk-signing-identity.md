@@ -197,6 +197,8 @@ undesirable per §2 even if it were the same algorithm on both sides.
    monotonic state management once the SVN floor is truly hardware-backed), **not** cosign-keyless.
    This should be stated as fact in whatever ADR eventually formalizes this (ADR 0043 D4 currently
    implies image-signing's keyless model might extend here; it structurally cannot).
+   **Amended 2026-12-28 (operator):** HSM/KMS custody is not required for this release; the risk is accepted. The key must
+   still never be in CI or the repository. Current text: `os/kernel/docs/design/heqk-signing-identity.md`.
 
 ---
 

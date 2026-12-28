@@ -59,11 +59,13 @@ compromise of one tier's key must not sign the other tier's artifacts.
   a release build is blocked from shipping dev-key-signed images (M1 CI gate,
   `build-heqk.yml`). `HOOKPROBE_DEBUG_ACCESS=1` is required to pass the gate for
   validation/diagnostic images.
-- **Open decision — PH4, production key custody** (`PRODUCTION_READINESS.md`): the
-  pipeline is realized; what remains is the governed custody model — HSM vs offline
-  key ceremony vs KMS — under which the heqk boot root and the hookprobe-os module root
-  are **co-rooted** (one process, two keys). "One decision from done." This is an
-  operator/governance decision, not code.
+- **Production key custody, decided 2026-12-28 (operator):** key hardware (HSM / KMS) and a key ceremony are **not
+  required for this release**. Accepted risk: whoever obtains the production boot key can sign software that every unit
+  carrying that trust root accepts. To be looked at again before volume production. The heqk boot root and the
+  hookprobe-os module root stay two distinct keys.
+- **What is still missing (TC-01):** the production boot pair itself. The trust root in the tree is a development pair,
+  and `os/build/heqk-boot-key-check.sh` refuses it in a release build. TC-01 passes only with the operator's sign-off
+  and a CM5 record of a unit booted under the production pair.
 
 ## 4. Device identity — the PUF-anchored attestation key
 
@@ -105,7 +107,8 @@ compromise of one tier's key must not sign the other tier's artifacts.
 | OTA verify-before-flip to the inactive slot, brick-safety guard | proven (`[P15-ota]`, `[P15-otafat]`, `[P15-guard2]`) |
 | SRK from OTP at EL2, EL1 blocked (SEC-2) | proven on metal 2026-09-10 |
 | Sealed VEK + evidence surviving reboot | proven (`[P15-sealfs]`) |
-| Production key custody (HSM / ceremony / KMS) + co-rooting | **OPEN — PH4 governance decision** |
+| Production key custody | **Decided 2026-12-28:** no key hardware or ceremony for this release (risk accepted) |
+| Production boot pair + co-rooting | **OPEN**: no production pair exists yet (TC-01) |
 | Per-device generated + sealed attestation identity (replace tracked `attest_keys.rs`) | open (release-gated) |
 | ML-DSA-65 co-signature on the secure channel (#10), CBOM `kem-0.3.0-pre` (#4) | ML-DSA co-sig: open, tracked. CBOM kem: **resolved 2026-11-09** — `kem` is now 0.3.0 final (`ml-kem =0.3.4`) |
 | SVN floor advance = irreversible OTP fuse burn (SEC-6 / PH3) | **must never be autonomous** |

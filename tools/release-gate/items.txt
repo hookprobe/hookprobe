@@ -9,7 +9,7 @@
 #   blocked:<reason>           not built / not decided — fails until the line is replaced by real evidence
 # A release is READY only when every item passes. Never edit a line to pass without the evidence existing.
 
-TC-01 | trust chain | Production signing-key custody (HSM / ceremony) + reproducible signed release build | signoff:key-custody
+TC-01 | trust chain | Production signing-key custody (key hardware or a ceremony, or the risk accepted by the operator) with a production boot key in the release build and booted on the CM5 + reproducible signed release build | signoff:key-custody,metal:docs/design/metal-evidence/tc01-boot-key.md:BOOT-KEY: PASS fingerprint=[0-9a-f]{64} release-check=pass booted=yes dev-root=refused
 TC-02 | trust chain | Customer OTP provisioning (factory station; PRODUCTION BLOCKER) | signoff:otp-provisioning
 TC-03 | trust chain | SEC-3 secure-boot fuses: provisioned, or explicitly out of scope for this release | signoff:sec3-secure-boot
 TC-04 | trust chain | Owner-journal / pack rollback anchored in RPMB and checked at replay (or risk accepted) | signoff:rpmb
