@@ -797,7 +797,7 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
         // HookProbe Neuro N0 (`neuro`): behaviour evidence, read-only, evidence only (operator 2026-11-23: in the MVP)
         #[cfg(feature = "neuro")]
         "/api/neuro" => json(scratch, |w| crate::neuro::render(w, limit(32, 64))),
-        "/api/recoveries" => json(scratch, |w| crate::superv::render(w, limit(64, 64))), #[cfg(feature = "svcdeps")] "/api/svcdeps" => json(scratch, crate::svcprobe::render), #[cfg(feature = "quictap")] "/api/quictap" => json(scratch, crate::quictap::render), #[cfg(feature = "graphtab")] "/api/graphcost" => json(scratch, crate::graphcost::render), #[cfg(feature = "graphsrv")] "/api/graph" => json(scratch, crate::graphhost::render), #[cfg(feature = "graphsrv")] "/api/graph/walk" => json(scratch, |w| crate::graphhost::render_walk(w, query_u32(req.query, "dev").unwrap_or(0).min(255) as u8, query_u32(req.query, "from").unwrap_or(0))), #[cfg(all(feature = "graphsrv", feature = "graphtab"))] "/api/graph/fullcost" => json(scratch, crate::graphhost::render_fullcost), #[cfg(feature = "graphsrv")] "/api/graph/explain" => graph_explain(req, st, now_ms, scratch), // autoheal harness H1; ADR 0089 D3 / D7 (bench)
+        "/api/recoveries" => json(scratch, |w| crate::superv::render(w, limit(64, 64))), #[cfg(feature = "svcdeps")] "/api/svcdeps" => json(scratch, crate::svcprobe::render), #[cfg(feature = "quictap")] "/api/quictap" => json(scratch, crate::quictap::render), #[cfg(feature = "graphtab")] "/api/graphcost" => json(scratch, crate::graphcost::render), #[cfg(feature = "graphsrv")] "/api/graph" => json(scratch, crate::graphhost::render), #[cfg(feature = "graphsrv")] "/api/graph/walk" => json(scratch, |w| crate::graphhost::render_walk(w, query_u32(req.query, "dev").unwrap_or(0).min(255) as u8, query_u32(req.query, "from").unwrap_or(0))), #[cfg(all(feature = "graphsrv", feature = "graphtab"))] "/api/graph/fullcost" => json(scratch, crate::graphhost::render_fullcost), #[cfg(feature = "graphsrv")] "/api/graph/explain" => graph_explain(req, st, now_ms, scratch), #[cfg(feature = "graphsrv")] "/api/graph/access" => graph_access(req, st, now_ms, scratch), // autoheal harness H1; ADR 0089 D3 / D7 (bench)
         "/api/capabilities" => json(scratch, crate::capabilities::render),
         #[cfg(feature = "planner")]
         "/api/planner/status" => json(scratch, |w| match crate::planner::status() {
@@ -1937,4 +1937,22 @@ fn graph_explain(req: &Req, st: &McState, now_ms: u64, scratch: &mut [u8]) -> Re
     // the device is named only if its lease is older than the detection (see `McState::explain_mac`)
     let slot = st.explain_mac(src, rule_id, st.epoch_at_ms(now_ms).saturating_sub(ts_ms)).and_then(|m| crate::graphfeed::slot_of(&m));
     json(scratch, |w| crate::graphhost::render_explain(w, seq, slot, dst))
+}
+
+/// `GET /api/graph/access` (bench `graphsrv`; the owner session is checked above, as for every read): `graphaccess`.
+#[cfg(feature = "graphsrv")]
+fn graph_access(req: &Req, st: &McState, now_ms: u64, scratch: &mut [u8]) -> Response {
+    let mut why = Ok(());
+    let r = json(scratch, |w| {
+        why = crate::graphaccess::render(st, req.query, now_ms, w);
+        if let Err((_, e)) = why {
+            w.raw("{\"error\":\"");
+            w.raw(e);
+            w.raw("\"}");
+        }
+    });
+    match why {
+        Ok(()) => r,
+        Err((status, _)) => r.with_status(status),
+    }
 }

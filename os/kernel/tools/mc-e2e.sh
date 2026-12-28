@@ -400,6 +400,11 @@ AID=$(echo "$AL" | jget "[a['id'] for a in d['active'] if a['target']=='203.0.11
 case ",$FEATX," in *,graphsrv,*)
     grep -qa "\[P-graphkeep\] PASS" "$LOG" && ok "K-NIR #2664: the owner's newest 64 answers are owner journal records; the graph server has them again after a restart and after a reset; damaged ones are skipped and a rule always comes first" || bad "graphkeep"
     grep -qa "\[P-graphlabel\] PASS" "$LOG" && ok "ADR 0089 D6 the owner's label route: id = epoch << 48 | sequence, closed lists, no session refused, CMD_LABEL stored / replaced / refused, a stored label read back once, the label's time source, an incident's sequence number kept over a ring wrap ([P-graphlabel], bench)" || bad "graphlabel: $(grep -a 'P-graphlabel' "$LOG" | head -1 | cut -c1-400)"
+    grep -qa "\[P-graphaccess\] PASS" "$LOG" && ok "ADR 0089 A5 people in the graph: sign-ins, sources, refusals and actions as relations, and one question that shows a device's detections beside its sign-ins ([P-graphaccess], bench)" || bad "graphaccess: $(grep -a 'P-graphaccess' "$LOG" | head -1 | cut -c1-400)"
+    GA=$(curl -s -m 10 $C "$B/api/graph/access?on=203.0.113.9")
+    echo "$GA" | jget "[r['action'] for r in d['relations'] if r['relation']=='did']==['block'] and any(r['relation']=='signed_in_as' for r in d['relations']) and d['feed']['refused']==0" | grep -q True \
+      && ok "GET /api/graph/access?on=: the session that blocked an address, and who it is" || bad "/api/graph/access: $GA"
+    [ "$(curl -s -m 10 -o /dev/null -w '%{http_code}' "$B/api/graph/access")" = 401 ] && ok "/api/graph/access needs the owner session (401)" || bad "/api/graph/access open"
     LBL() { curl -s -m 10 $C -H "Origin: $B" -H "X-HQ-CSRF: $CS" --data "$1" "$B/api/graph/label"; }
     LBLC() { curl -s -m 10 $C -H "Origin: $B" -H "X-HQ-CSRF: $CS" -o /dev/null -w '%{http_code}' --data "$1" "$B/api/graph/label"; }
     DID=$(curl -s -m 10 $C "$B/api/detections?limit=1" | jget "d['detections'][0]['id']")

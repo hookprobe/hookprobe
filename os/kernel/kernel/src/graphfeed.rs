@@ -181,7 +181,7 @@ fn feed() -> &'static mut Feed {
     unsafe { &mut *core::ptr::addr_of_mut!(FEED) }
 }
 
-fn now_s() -> u32 {
+pub(crate) fn now_s() -> u32 {
     (crate::clock::ticks() / crate::clock::freq().max(1)) as u32
 }
 
@@ -613,8 +613,8 @@ pub fn said_quic(mac: &[u8; 6], dst: &[u8; 16], v6: bool, record: &[u8]) {
 pub fn said_count() -> u64 {
     feed().c.said
 }
-/// The QUIC tap's self-test: a device the feed knows, as `tap` would have made it.
-#[cfg(all(feature = "quictap", not(feature = "cm5")))]
+/// Self-tests: a device the feed knows, as `tap` would have made it.
+#[cfg(not(feature = "cm5"))]
 pub fn know(mac: &[u8; 6]) {
     let _ = feed().slot(mac, now_s());
 }
@@ -953,4 +953,10 @@ pub fn explain_selftest() -> bool {
         if pass { "PASS" } else { "FAIL" }, ids, fed, found, nothing
     ));
     pass
+}
+
+/// The device in a feed slot.
+pub fn mac_of(slot: u8) -> Option<[u8; 6]> {
+    let f = feed();
+    f.used[slot as usize].then(|| f.macs[slot as usize])
 }

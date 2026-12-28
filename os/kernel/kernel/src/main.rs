@@ -232,7 +232,7 @@ mod rulecat;
 mod mcstate;
 // Parity G11: SNTP over the WAN uplink for the AP image (its Mission Control node is LAN-side).
 #[cfg(feature = "netsvc")]
-mod wanntp; #[cfg(feature = "svcdeps")] mod wandns; #[cfg(feature = "svcdeps")] mod svcprobe; #[cfg(feature = "quictap")] mod quictap; #[cfg(feature = "graphtab")] mod graphcost; #[cfg(feature = "graphsrv")] mod graphhost; #[cfg(feature = "graphsrv")] mod graphfeed; #[cfg(feature = "graphsrv")] mod graphlabel; // ADR 0089 D3 probes, D7 QUIC Initials, A2.5 graph cost (bench)
+mod wanntp; #[cfg(feature = "svcdeps")] mod wandns; #[cfg(feature = "svcdeps")] mod svcprobe; #[cfg(feature = "quictap")] mod quictap; #[cfg(feature = "graphtab")] mod graphcost; #[cfg(feature = "graphsrv")] mod graphhost; #[cfg(feature = "graphsrv")] mod graphfeed; #[cfg(feature = "graphsrv")] mod graphlabel; #[cfg(feature = "graphsrv")] mod graphaccess; // ADR 0089 D3 probes, D7 QUIC Initials, A2.5 graph cost (bench)
 #[cfg(feature = "netsvc")]
 mod access; // ADR 0092 step 1: who did what in Mission Control
 #[cfg(feature = "netsvc")]

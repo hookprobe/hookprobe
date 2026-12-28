@@ -6,7 +6,7 @@ use crate::actions::{self, Kind, Target};
 
 pub use crate::httpreq::form_get;
 
-fn ipv4(s: &str) -> Option<u32> {
+pub(crate) fn ipv4(s: &str) -> Option<u32> {
     let s = s.strip_prefix("inc:heqk:").unwrap_or(s);
     let mut v = 0u32;
     let mut parts = 0;
@@ -24,7 +24,7 @@ fn ipv4(s: &str) -> Option<u32> {
     (parts == 4 && v != 0).then_some(v)
 }
 
-fn mac(s: &str) -> Option<[u8; 6]> {
+pub(crate) fn mac(s: &str) -> Option<[u8; 6]> {
     let b = s.as_bytes();
     if b.len() != 17 {
         return None;

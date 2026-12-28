@@ -903,3 +903,64 @@ pub fn render_explain(w: &mut crate::mcstate::JsonBuf, seq: u64, slot: Option<u8
     }
     w.raw("}");
 }
+
+/// How often the server went back to its signed image (its tables are then empty). Loads nothing.
+pub fn resets() -> u64 {
+    counts().resets
+}
+
+/// `CMD_ACCESS_EVENTS` (called by `graphaccess::saw` and by nothing else): n x 24 bytes. Some(false) when the server
+/// refused one of them, None when it is off or was reset.
+pub fn access_events(evs: &[u8]) -> Option<bool> {
+    let s = server()?;
+    s.call(gs::CMD_ACCESS_EVENTS, evs, Some(0), BUDGET_US).map(|(st, _)| st == gs::ST_OK)
+}
+
+/// The head of a `CMD_ACCESS` answer.
+pub struct AccessHead {
+    pub total: u32,
+    pub bad: u32,
+    pub unknown: u32,
+    pub sessions_out: u32,
+    pub refused_out: u32,
+    pub over: u32,
+}
+
+/// `CMD_ACCESS`: every record the question asks for, with its class, each to `f`. One answer holds the whole table. None
+/// when the server is off, or its answer breaks the format (then it is reset).
+pub fn access(question: u8, okind: u8, id: u64, mut f: impl FnMut(neuro_core::accesstab::Acc, u8)) -> Option<AccessHead> {
+    const { assert!((gs::OUT_MAX - gs::ACCESS_HDR) / gs::ACCESS_REC >= neuro_core::accesstab::SESSION_RECS + neuro_core::accesstab::REFUSED_RECS) };
+    let s = server()?;
+    let mut inp = [0u8; gs::ACCESS_IN];
+    inp[..2].copy_from_slice(&[question, okind]);
+    inp[8..].copy_from_slice(&id.to_le_bytes());
+    let (st, len) = s.call(gs::CMD_ACCESS, &inp, None, BUDGET_US)?;
+    if st != gs::ST_OK {
+        return None;
+    }
+    let mut hdr = [0u8; gs::ACCESS_HDR];
+    s.read(gs::OUT_OFF, &mut hdr);
+    let u = |i: usize| u32::from_le_bytes([hdr[4 * i], hdr[4 * i + 1], hdr[4 * i + 2], hdr[4 * i + 3]]);
+    let n = len.saturating_sub(gs::ACCESS_HDR) / gs::ACCESS_REC;
+    let mut ok = len == gs::ACCESS_HDR + n * gs::ACCESS_REC && u(0) as usize == n && u(1) as usize == n;
+    for i in 0..if ok { n } else { 0 } {
+        let mut r = [0u8; gs::ACCESS_REC];
+        s.read(gs::OUT_OFF + gs::ACCESS_HDR + i * gs::ACCESS_REC, &mut r);
+        match gs::decode_access(&r) {
+            Some((a, class)) => f(a, class),
+            None => ok = false,
+        }
+    }
+    if !ok {
+        counts().complaints += 1;
+        s.reset();
+        return None;
+    }
+    Some(AccessHead { total: u(0), bad: u(2), unknown: u(3), sessions_out: u(4), refused_out: u(5), over: u(6) })
+}
+
+/// `[P-graphaccess]`: the server fails (its own test command) and is reset.
+#[cfg(not(feature = "cm5"))]
+pub fn fail_once() -> bool {
+    server().is_some_and(|s| s.call(gs::CMD_SELFTEST_FAULT, &[], None, BUDGET_US).is_none())
+}
