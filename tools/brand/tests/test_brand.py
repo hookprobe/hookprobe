@@ -225,14 +225,22 @@ class Repository(unittest.TestCase):
     def test_clean_copy_passes(self):
         self.assertEqual(lint.check(self.root), [])
 
-    def test_the_bridge_serves_every_name_mission_control_reads(self):
+    def test_a_name_with_no_value_or_a_retired_one_fails(self):
+        self.assertEqual(lint.ui_names(self.root), ({}, {}))             # the real stylesheets, as copied
+        self.append("os/mission-control/src/styles/shell.css",
+                    ".x { --hp-own: 1px; margin: var(--hp-own); color: var(--hp-no-such-name); box-shadow: var(--hp-glow-purple); }\n")
         unknown, gone = lint.ui_names(self.root)
-        self.assertEqual(unknown, {})                                    # the real stylesheets, as copied
-        self.assertTrue(all(n.startswith("--hp-glow-") for n in gone))   # the only retired names are glows
-        self.append("os/mission-control/src/styles/global.css", ".x { color: var(--hp-no-such-name); box-shadow: var(--hp-glow-purple); }\n")
-        unknown, gone = lint.ui_names(self.root)
-        self.assertEqual(list(unknown), ["--hp-no-such-name"])
-        self.assertIn("--hp-glow-purple", gone)
+        self.assertEqual(list(unknown), ["--hp-no-such-name"])           # --hp-own is set in the file itself
+        self.assertEqual(list(gone), ["--hp-glow-purple"])
+        self.assertEqual(sum(e.startswith("N1 ") for e in lint.check(self.root)), 2)
+
+    def test_a_paid_debt_shows_as_a_baseline_to_lower(self):
+        t = tk.Tokens(tk.load(self.root))
+        counts = lint.ui_debt(self.root, t)
+        f = max(counts["D1"], key=counts["D1"].get)                      # a file this small copy holds in full
+        self.assertFalse(any(line.startswith(f"D1 {f}:") for line in lint.lowerable(self.root, counts)))
+        counts["D1"][f] -= 1
+        self.assertTrue(any(line.startswith(f"D1 {f}:") for line in lint.lowerable(self.root, counts)))
 
     def test_edited_output_is_stale(self):
         self.append("brand/dist/tokens.css", "/* edit */\n")
