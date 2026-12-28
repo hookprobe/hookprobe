@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        workflow: [ci, build-heqk, codeql]
+        workflow: [ci, build-heqk]
     concurrency:
       group: ${{ matrix.workflow }}-pr-${{ github.event.pull_request.number }}
       cancel-in-progress: true

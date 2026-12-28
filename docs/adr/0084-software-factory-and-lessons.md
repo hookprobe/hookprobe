@@ -470,11 +470,11 @@ them; it is why forks and Dependabot are left out.
 ### To stop it
 Make a pull request a draft to keep the factory off it. `FACTORY_AGENTS=off` stops every model; the merges of main go on.
 
-## Amendment A4 · The factory builds features from a reviewed backlog (proposed 2026-12-28)
+## Amendment A4 · The factory builds features from a reviewed backlog (2026-12-28)
 
-**Status: proposed.** Asked for by the operator on 2026-12-28: "build a workflow for the software factory to start
-building features as per the gap list build plan and adr". Built, not yet run. Nothing starts until the operator
-sets a variable (below).
+**Status: accepted 2026-12-28.** Asked for by the operator on 2026-12-28: "build a workflow for the software factory to start
+building features as per the gap list build plan and adr". The operator then agreed to switch it on, with readiness on
+`report` for the first run only. Built, not yet run.
 
 ### Why
 Every type so far repairs something that is wrong. The gap registers, the build plan, the dashboard spec and the
