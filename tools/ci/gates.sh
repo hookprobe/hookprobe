@@ -166,6 +166,8 @@ gate_g1() {
   step "host tests: responder-sim"     bash -c "cd onboarding/enrollment/responder-sim && CARGO_TARGET_DIR=$(tdir responder-sim) cargo +stable test --release"
   step "host tests: superpop (G19)"    bash -c "cd onboarding/enrollment/superpop && CARGO_TARGET_DIR=$(tdir superpop) cargo +stable test --release"
   step "host tests: evidence-export"   bash -c "cd onboarding/enrollment/evidence-export && CARGO_TARGET_DIR=$(tdir evidence-export) cargo +stable test --release"
+  step "host tests: identity store protocol (ADR 0092 D9)" bash -c "cd os/kernel/idstore && CARGO_TARGET_DIR=$(tdir idstore) cargo +stable clippy --release --locked --all-targets --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir idstore) cargo +stable test --release --locked --target $HOST_TRIPLE"
+  step "host tests: identity store connector, against a real MySQL" bash -c "cd onboarding/identity-store && export CARGO_TARGET_DIR=$(tdir identity-store) && cargo +stable clippy --release --locked -- -D warnings && tests/with-mysql.sh cargo +stable test --release --locked"
   step "host tests: heqk-sign"         bash -c "cd os/build/heqk-sign && CARGO_TARGET_DIR=$(tdir heqk-sign) cargo +stable test --release"
   fi
   # ADR 0085 A1.2: tools/factory/checkpoint.py against the real signer (throwaway keys in a temp dir). g0 never builds
