@@ -1,0 +1,11 @@
+{
+  "id": "one-pager",
+  "state": "review",
+  "name": "One-pager, A4 or Letter",
+  "kind": "template",
+  "file": "brand/templates/one-pager.html",
+  "for": "A first reading, on paper or as a PDF",
+  "rights": {"owner": "HookProbe", "licence": "LicenseRef-HookProbe-HRL-1.0", "source": "Written here as code with the help of a model, 2026-12"},
+  "claims": ["console-on-the-device", "alert-with-evidence", "signed-start", "observe-by-default", "no-account-no-cloud"],
+  "review": "2027-06-28"
+}

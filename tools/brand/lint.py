@@ -52,7 +52,7 @@ SHOWN_SPECS = ("docs/architecture/MissionControl.md", "docs/design/mission-contr
 DATED = RECORDS + ("docs/design/heqk-status-",)
 STRICTER = ("os/mission-control/src/", "brand/templates/")         # read by rules of their own, which allow no written colour at all
 WRITTEN = re.compile(r"(?<!&)#(?:[0-9a-f]{6}\b|[0-9a-f]{3,8}(?=\s*[;}\"']))|\b(?:rgb|hsl)a?\([^)]*\)", re.I)
-BITMAP = re.compile(r"\.(?:png|jpe?g|gif|webp|avif|bmp|tiff?|ico)$", re.I)
+LINK = re.compile(r"(?:\]\(|\b(?:src|href)=[\"']|url\([\"']?)([^)\s\"'#?]+)")      # what a page shows or leads to
 SVG = "{http://www.w3.org/2000/svg}"
 SVG_ACTIVE = ("script", "foreignObject", "iframe", "image", "feImage", "audio", "video", "animate", "animateTransform", "animateMotion", "set")
 SVG_PROLOG = re.compile(r"<!DOCTYPE|<!ENTITY|<\?(?!xml\s)|<\?xml\s[^>]*encoding\s*=\s*[\"'](?!utf-8[\"'])|\0", re.I)
@@ -286,21 +286,54 @@ def check_pictures(root) -> list:
     return out
 
 
-def check_bitmaps(root, rules) -> list:
-    """A bitmap cannot be read here, so a person looks at it once and the list keeps its fingerprint."""
-    seen, out = {p["file"]: p["sha256"] for p in rules["pictures"]}, []
-    for top in ("assets", "docs"):
-        for d, dirs, files in os.walk(os.path.join(root, top)):
-            where = os.path.relpath(d, root).replace(os.sep, "/") + "/"
-            dirs[:] = sorted(x for x in dirs if not (where + x + "/").startswith(RECORDS))
-            for f in sorted(filter(BITMAP.search, files)):
-                with open(os.path.join(d, f), "rb") as fh:
-                    now = hashlib.sha256(fh.read()).hexdigest()
-                if seen.get(where + f) != now:
-                    why = "changed since a person looked at it" if where + f in seen else "is not on the list of pictures a person has looked at"
-                    out.append(f"P2 {where}{f}: {why}. Draw it as an SVG, or look at its logo, colours, names and claims and "
-                               f"write it in `pictures`, brand/rules.json, with sha256 {now}")
+def assets(root) -> list:
+    """The records of assets that can be read."""
+    return [r for r in records.load(root)[0].get("assets", {}).values() if not records.form(r, "assets")]
+
+
+def links(root) -> dict:
+    """{file of ours: the pages that show it or lead to it}"""
+    out = {}
+    for rel in our_files(root, (".md", ".html")):
+        if not rel.startswith(RECORDS):
+            for to in LINK.findall(read(root, rel)):
+                if ":" not in to:
+                    out.setdefault(os.path.normpath(os.path.join(os.path.dirname(rel), to)).replace(os.sep, "/"), set()).add(rel)
     return out
+
+
+def check_assets(root) -> list:
+    """Every picture and template has a record. A bitmap cannot be read here, so its record keeps the checksum of what a person looked at."""
+    held, out = {}, []
+    for r in assets(root):
+        if r["state"] != "draft":
+            held.setdefault(r["file"], []).append(r)
+    files = [os.path.relpath(f, root) for f in glob.glob(os.path.join(root, "brand/templates/*.html"))]
+    for top in ("assets", "docs"):
+        for d, dirs, names in os.walk(os.path.join(root, top)):
+            where = os.path.relpath(d, root).replace(os.sep, "/") + "/"
+            dirs[:] = [x for x in dirs if not (where + x + "/").startswith(RECORDS)]
+            files += [where + f for f in names if records.BITMAP.search(f) or f.endswith(".svg")]
+    for f in sorted(files):
+        now = records.digest(os.path.join(root, f)) if records.BITMAP.search(f) else None
+        if f not in held:
+            out.append(f"P2 {f}: has no record. Write {records.FOLDER}/assets/ID.json: whose it is, under which licence and where it came from" + (f", with sha256 {now}" if now else ""))
+        elif now and now not in [r.get("sha256") for r in held[f]]:
+            out.append(f"P2 {f}: changed since a person looked at it. Draw it as an SVG, or look at its logo, colours, names and claims, and write a new record with sha256 {now}")
+    gone = {f: rs for f, rs in held.items() if not any(r["state"] in records.LIVE for r in rs)}
+    shown = links(root) if gone else {}
+    for f, rs in sorted(gone.items()):
+        out += [f"P2 {page}: shows {f}, which is {records.standing(rs[-1])}" for page in sorted(shown.get(f, ()))]
+    return out
+
+
+def used(root) -> list:
+    """For a person: where each asset is used, then every group of our media files with the same content."""
+    shown, same = links(root), {}
+    for f in our_files(root, (".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf")):
+        same.setdefault(records.digest(os.path.join(root, f)), []).append(f)
+    return ([f"{r['id']}: {', '.join(sorted(shown.get(r['file'], set()) - {'brand/04-applications.md'})) or 'only in our own list'}" for r in assets(root)]
+            + ["same content: " + ", ".join(fs) for fs in same.values() if len(fs) > 1])
 
 
 def check_briefs(root, rules) -> list:
@@ -717,7 +750,7 @@ def check(root) -> list:
     if errs:
         return errs         # nothing else can be trusted while the tokens do not resolve
     errs = [f"G1 {rel}: out of date. Run tools/brand/build.py and commit the result" for rel in build.stale(root)]
-    errs += check_strays(root) + check_themes(t) + check_palette(t) + check_contrast(t) + check_more_contrast(t) + check_separation(t) + check_recipes(t) + check_pictures(root) + check_bitmaps(root, rules) + check_briefs(root, rules)
+    errs += check_strays(root) + check_themes(t) + check_palette(t) + check_contrast(t) + check_more_contrast(t) + check_separation(t) + check_recipes(t) + check_pictures(root) + check_assets(root) + check_briefs(root, rules)
     for rel in documents(root):
         errs += check_text(read(root, rel), rules, rel)
     return errs + check_logos(root) + check_templates(root, t) + check_debt(root, t) + check_theme_colour(root, t) + check_shown_colours(root, t) + check_fonts(root, t) + channels.findings(root, rules, check_text) + records.findings(root, rules, check_text) + check_names(root) + check_text_colour(root, t)

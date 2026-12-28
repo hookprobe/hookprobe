@@ -30,6 +30,13 @@ PLAN = {"file": "README.md", "ref": "Passkey signing is still to come", "shows":
 GOOD = {"id": "brute-force", "state": "review", "claim": "HookProbe OS notices repeated login attempts on a service.", "status": "Proven on hardware",
         "evidence": [HARDWARE], "checked": "2026-12-28", "never": ["stops every attack"], "about": "HookProbe OS"}
 PULL = {"approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/1", "seal": records.seal(GOOD)}}
+HRL = "LicenseRef-HookProbe-HRL-1.0"
+PAGE = {"id": "page", "state": "review", "name": "A web page", "kind": "template", "file": "brand/templates/page.html", "for": "The website",
+        "rights": {"owner": "HookProbe", "licence": HRL, "source": "Written here as code"}, "claims": [], "review": "2027-12-31"}
+
+
+def sealed(rec) -> dict:
+    return {**rec, "state": "approved", "approval": {**PULL["approval"], "seal": records.seal(rec)}}
 
 
 class Records(unittest.TestCase):
@@ -97,7 +104,7 @@ class Records(unittest.TestCase):
         self.says("K3", "says \"planned\"", claim="Detection of login attempts is planned.")
 
     def test_fields(self):
-        for k in records.FIELDS:
+        for k in records.FIELDS["claims"]:
             out = self.one(**{k: None})
             self.assertTrue(out and all(e.startswith("K2 ") for e in out), (k, out))
         self.says("K2", "there is no field owner", owner="me")
@@ -191,6 +198,90 @@ class Records(unittest.TestCase):
         self.assertEqual([r[4] for r in rows], ["review", "review", "restricted: Only in talks."])
         self.assertEqual(rows[1][3], "[`[P-one] PASS`](../os/kernel/validate.sh), [`[P-two] PASS`](../os/kernel/validate.sh)")
         self.assertEqual(records.label({"file": "docs/design/metal-evidence/20261209-x.md", "ref": "x", "shows": "hardware"}), "2026-12-09")
+
+
+class Assets(unittest.TestCase):
+    write, found = Records.write, Records.found
+
+    def setUp(self):
+        Records.setUp(self)
+        self.write(PAGE["file"], f"<!-- SPDX-License-Identifier: {HRL} -->")
+
+    def has(self, words, *recs, rule="K2"):
+        for rec in recs:
+            self.write(f"{records.FOLDER}/assets/{rec['id']}.json", json.dumps(rec))
+        out = records.findings(self.root, RULES, lint.check_text)
+        for rec in recs:
+            os.remove(os.path.join(self.root, f"{records.FOLDER}/assets/{rec['id']}.json"))
+        self.assertEqual(len(out), 1 if words else 0, out)
+        self.assertTrue(not words or out[0].startswith(rule) and words in out[0], (words, out))
+
+    def test_a_right_asset_passes(self):
+        self.has("", PAGE)
+        self.has("", sealed(PAGE))
+        self.has("", {**PAGE, "state": "draft", "file": "brand/templates/not-yet.html"})
+        self.has("", {**PAGE, "rights": {}})                             # unknown rights are left out, and it waits
+        theirs = {"owner": "The maker", "licence": "OFL-1.1", "source": "https://example.com/font"}
+        self.write("assets/font.woff2", "x")
+        self.has("", sealed({**PAGE, "kind": "font", "file": "assets/font.woff2", "rights": theirs}))
+
+    def test_nobody_uses_an_asset_without_its_rights(self):
+        for gone in records.RIGHTS:
+            rec = {**PAGE, "rights": {k: v for k, v in PAGE["rights"].items() if k != gone}}
+            self.has(f"rights are known: {gone}", sealed(rec))
+            self.has(f"rights are known: {gone}", {**rec, "state": "restricted", "restriction": "Only in talks."})
+        self.write("assets/own.svg", "<svg/>")
+        self.has("one of our licences", {**PAGE, "file": "assets/own.svg", "rights": {**PAGE["rights"], "licence": "MIT"}})
+        self.has("belongs to others", {**PAGE, "rights": {**PAGE["rights"], "owner": "The maker"}})
+        self.has("the file says", {**PAGE, "rights": {**PAGE["rights"], "licence": "trademark"}})
+
+    def test_the_fields_of_an_asset(self):
+        for k in set(records.FIELDS["assets"]) - {"id"}:
+            self.has(f"{k} is missing", {x: v for x, v in PAGE.items() if x != k})
+        self.has("rights has no field price", {**PAGE, "rights": {**PAGE["rights"], "price": "1"}})
+        self.has("there is no field evidence", {**PAGE, "evidence": []})
+        self.has("the kind is one of", {**PAGE, "kind": "thing"})
+        self.has("review is the day", {**PAGE, "review": "soon"})
+        self.has("does not exist", {**PAGE, "file": "brand/templates/gone.html"})
+        for way in ("../x.html", "/etc/hosts", "brand/./templates/page.html"):
+            self.has("a path in this repository", {**PAGE, "file": way})
+        self.has("still there", {**PAGE, "state": "rejected", "reason": "Not ours."})
+        self.has("only a bitmap needs", {**PAGE, "sha256": "0"})
+
+    def test_an_approved_asset_keeps_its_file_and_its_rights(self):
+        for change in ({"rights": {**PAGE["rights"], "source": "Bought"}}, {"sha256": "1"}):
+            self.assertNotEqual(records.seal(PAGE), records.seal({**PAGE, **change}))
+        self.has("the file or its rights are not what was approved", {**sealed(PAGE), "rights": {**PAGE["rights"], "source": "Bought"}})
+        self.assertEqual(records.seal(PAGE), records.seal({**PAGE, "claims": ["x"], "review": "2028-01-01", "name": "Another"}))
+
+    def test_one_picture_has_one_record_and_leads_to_its_successor(self):
+        self.has("the same picture has the record page", PAGE, {**PAGE, "id": "twin"})
+        self.write("brand/templates/copy.html", f"<!-- SPDX-License-Identifier: {HRL} -->")
+        self.has("the same picture has the record page", PAGE, {**PAGE, "id": "twin", "file": "brand/templates/copy.html"})
+        old = {**PAGE, "id": "old", "state": "superseded", "supersededBy": "page"}
+        self.has("may not be used", old, PAGE)
+        self.has("", old, sealed(PAGE))
+
+    def test_an_asset_states_only_what_we_may_say(self):
+        says = {**PAGE, "claims": ["brute-force"]}
+        self.has("the claim brute-force, which is missing", says)
+        self.found({**GOOD, "state": "approved", **PULL})
+        self.has("", says)
+        better = {**GOOD, "id": "logins"}
+        self.found({**GOOD, "state": "superseded", "supersededBy": "logins"}, {**better, "state": "approved", "approval": {**PULL["approval"], "seal": records.seal(better)}})
+        self.has("which is superseded. Use logins", says)
+        self.has("", {**says, "state": "archived"})
+
+    def test_the_two_tables(self):
+        kinds = {"assets": {"a": PAGE, "b": {**PAGE, "kind": "picture", "file": "assets/x.svg", "rights": {}}, "c": {**PAGE, "kind": "logo"}, "d": {**PAGE, "state": "draft"},
+                            "e": {"id": 4}, "f": {**PAGE, "name": "An old page", "state": "superseded", "supersededBy": "page"}}}
+        self.assertEqual(records.asset_rows(kinds, True), [["A web page", "[`page.html`](templates/page.html)", "The website", "Ours, HRL-1.0", "review"],
+                                                           ["An old page", "`page.html`", "The website", "Ours, HRL-1.0", "superseded: take `page`"]])
+        self.assertEqual(records.asset_rows(kinds, False), [["A web page", "[`x.svg`](../assets/x.svg)", "The website", "Owner not known, licence not known", "review"]])
+
+    def test_an_asset_is_due_on_its_day(self):
+        on = lambda d: len(records.due({"assets": {"page": PAGE}}, datetime.date.fromisoformat(d)))  # noqa: E731
+        self.assertEqual([on("2027-12-31"), on("2028-01-01")], [0, 1])
 
 
 class Ours(unittest.TestCase):

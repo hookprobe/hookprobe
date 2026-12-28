@@ -48,7 +48,8 @@ repository into line. A run follows the brand. It never changes it.
    | A size, gap, radius or duration | `--hp-type-product-`, `--hp-space-`, `--hp-radius-`, `--hp-motion-duration-` |
 
 4. **Use only names that exist.** Search `brand/dist/tokens.css`. A name that nothing defines fails.
-5. **Reuse before you build.** Take the recipe, the icon and the component that are there.
+5. **Reuse before you build.** Take the recipe, the icon and the component that are there, and a picture or a template only from
+   [the two lists](04-applications.md#templates).
 6. **State a capability only with an approved claim.** Take the sentence word for word from
    [What we may say today](02-voice.md#what-we-may-say-today), with its status. Planned work is never in the present tense. If
    no claim fits, name the proof and propose a record in the state `review`. Never change an approved one.
@@ -98,6 +99,6 @@ goes into the gate, and a matter of taste goes to one person: the operator. The 
 - **The numbers to watch** are in the drift report: the share of colours that come from a token, the count per rule, and the
   counts that a merge has made too high.
 
-How the factory will also hold claims, assets, productions and pages is in the [build plan](../docs/factory/brand-factory-plan.md). Claims are built; the rest is planned.
+How the factory will also hold claims, assets, productions and pages is in the [build plan](../docs/factory/brand-factory-plan.md). Claims and assets are built; the rest is planned.
 
 What other companies do, and what we took from them, is in the [benchmark](06-audit-and-benchmark.md).

@@ -1,0 +1,12 @@
+{
+  "id": "paper-pieces",
+  "state": "restricted",
+  "name": "Business card, letter, envelope, leaflet, poster, roll-up, badge",
+  "kind": "template",
+  "file": "brand/templates/print.html",
+  "for": "Paper and events",
+  "rights": {"owner": "HookProbe", "licence": "LicenseRef-HookProbe-HRL-1.0", "source": "Written here as code with the help of a model, 2026-12"},
+  "claims": ["no-account-no-cloud", "alert-with-evidence", "observe-by-default"],
+  "review": "2027-06-28",
+  "restriction": "for drafts only. Nothing is printed or sent until the operator takes it up again"
+}

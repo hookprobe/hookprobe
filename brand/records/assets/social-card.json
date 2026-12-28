@@ -1,0 +1,11 @@
+{
+  "id": "social-card",
+  "state": "review",
+  "name": "Social card, 1200 by 630 px",
+  "kind": "template",
+  "file": "brand/templates/social-card.html",
+  "for": "The picture a shared link shows",
+  "rights": {"owner": "HookProbe", "licence": "LicenseRef-HookProbe-HRL-1.0", "source": "Written here as code with the help of a model, 2026-12"},
+  "claims": [],
+  "review": "2027-12-28"
+}

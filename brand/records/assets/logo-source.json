@@ -1,0 +1,11 @@
+{
+  "id": "logo-source",
+  "state": "review",
+  "name": "HookProbe logo, the drawing that every logo file is made from",
+  "kind": "logo",
+  "file": "assets/hookprobe-logo.svg",
+  "for": "The build. For a page or a print, take a file from brand/logo/",
+  "rights": {"owner": "HookProbe", "licence": "trademark", "source": "In this repository since 2025-11-25"},
+  "claims": [],
+  "review": "2027-12-28"
+}

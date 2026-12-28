@@ -5,16 +5,40 @@
 
 Start from one of these. They use the generated CSS, so a token change reaches them. Replace every box marked "Real screenshot".
 
-| Need | File |
-|---|---|
-| Any interface part, both themes | [`sticker-sheet.html`](templates/sticker-sheet.html) |
-| Web page | [`landing.html`](templates/landing.html) |
-| Slides, six layouts | [`slides.html`](templates/slides.html) |
-| Social card, 1200 by 630 px | [`social-card.html`](templates/social-card.html) |
-| Card that holds the metal pin, 55 by 85 mm | [`pin-card.html`](templates/pin-card.html) |
-| The two pages the kernel serves itself; the build puts them there | [`sign-in.html`](templates/sign-in.html), [`not-claimed.html`](templates/not-claimed.html) |
-| One-pager, A4 or Letter | [`one-pager.html`](templates/one-pager.html) |
-| Social pages, video, television, paper, events | [Everywhere people meet us](09-channels.md) |
+Social pages, video, paper and events have their sizes in [Everywhere people meet us](09-channels.md).
+
+<!-- BEGIN GENERATED:asset-templates -->
+| What | File | For | Rights | State |
+|---|---|---|---|---|
+| Business card, letter, envelope, leaflet, poster, roll-up, badge | [`print.html`](templates/print.html) | Paper and events | Ours, HRL-1.0 | restricted: for drafts only. Nothing is printed or sent until the operator takes it up again |
+| Card that holds the metal pin, 55 by 85 mm | [`pin-card.html`](templates/pin-card.html) | The pin we give to people we meet | Ours, HRL-1.0 | review |
+| Every part of an interface, in both themes | [`sticker-sheet.html`](templates/sticker-sheet.html) | Anyone who builds a screen | Ours, HRL-1.0 | review |
+| First picture, name line and last picture of a video | [`video.html`](templates/video.html) | Video and television | Ours, HRL-1.0 | review |
+| One-pager, A4 or Letter | [`one-pager.html`](templates/one-pager.html) | A first reading, on paper or as a PDF | Ours, HRL-1.0 | review |
+| Page of a device that has no owner yet | [`not-claimed.html`](templates/not-claimed.html) | The kernel serves it; the build puts it there | Ours, HRL-1.0 | review |
+| Profile picture, covers, posts, story, thumbnail | [`social.html`](templates/social.html) | LinkedIn, YouTube, Instagram, F6S and GitHub | Ours, HRL-1.0 | review |
+| Sign-in page of the device | [`sign-in.html`](templates/sign-in.html) | The kernel serves it; the build puts it there | Ours, HRL-1.0 | review |
+| Slides, six layouts | [`slides.html`](templates/slides.html) | Talks and meetings | Ours, HRL-1.0 | review |
+| Social card, 1200 by 630 px | [`social-card.html`](templates/social-card.html) | The picture a shared link shows | Ours, HRL-1.0 | review |
+| Web page | [`landing.html`](templates/landing.html) | A page on the website | Ours, HRL-1.0 | review |
+<!-- END GENERATED:asset-templates -->
+
+## Pictures
+
+What we show today, besides the logo files in [`assets.json`](assets.json) and the pictures made from a brief. Use a picture or a template only if it is in
+one of these two tables, and only as its last column says. `review` waits for the operator. A new one gets a record first ([the format](08-brand-brain.md#assets)).
+
+<!-- BEGIN GENERATED:asset-pictures -->
+| What | File | For | Rights | State |
+|---|---|---|---|---|
+| How far the release gate is, in percent | [`readiness-slider.svg`](../docs/assets/readiness-slider.svg) | README, near the top. A nightly job draws it again | Ours, HRL-1.0 | review |
+| One factory run, then the same steps in an equipment case. The case is a plan | [`software-factory-in-a-box.gif`](../assets/software-factory-in-a-box.gif) | README, the section on the software factory | Ours, HRL-1.0 | review |
+| The HookProbe board: an illustration, not the layout | [`hookprobe-board-illustration.svg`](../assets/hookprobe-board-illustration.svg) | README, the section on our own board | Ours, HRL-1.0 | review |
+| The layers of heqk: the target, not all of it is built | [`hookprobe-heqk-low-level-design.svg`](../docs/design/images/hookprobe-heqk-low-level-design.svg) | The low-level design document | Ours, HRL-1.0 | review |
+| The parts of HookProbe OS and how they connect | [`hookprobe-os-architecture.svg`](../assets/hookprobe-os-architecture.svg) | README, the section on the architecture | Ours, HRL-1.0 | review |
+<!-- END GENERATED:asset-pictures -->
+
+`python3 tools/brand/records.py --used` lists the pages that show each one.
 
 ## Component recipes
 
