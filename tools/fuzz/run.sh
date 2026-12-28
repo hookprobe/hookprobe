@@ -11,6 +11,8 @@ T="${1:-60}"; FUZZ="$(cd "$(dirname "$0")" && pwd)"
 # unless FUZZ_JOBS says otherwise. Each still gets its full time.
 JOBS="${FUZZ_JOBS:-}"; [ -n "$JOBS" ] || { JOBS=1; [ -z "${CI:-}" ] || JOBS="$(nproc)"; }
 FAILED="$(mktemp)"; trap 'rm -f "$FAILED"' EXIT
+# rustup installs a missing toolchain on first use. Once, here: several targets doing it at the same time break it.
+cargo +nightly --version || { echo "FUZZ: FAIL (no nightly toolchain)"; exit 1; }
 
 # fuzz_one <crate dir> <target> <max_len> [seed dir]: run one target; on failure say whether it CRASHED or did not
 # BUILD / start, and print the lines that show why. (The kernel / boot-abi / securechannel targets used to print only
