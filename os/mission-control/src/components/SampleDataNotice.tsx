@@ -42,6 +42,7 @@ const LIVE: Record<string, 'live' | string> = {
   '/setup': 'live',
   '/admin/feedback': 'live',
   '/admin/config': 'live',
+  '/admin/health': 'live',
   '/admin/shell': 'live',
 };
 

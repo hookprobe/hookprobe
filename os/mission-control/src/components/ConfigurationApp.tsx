@@ -86,6 +86,7 @@ const ConfigurationApp: Component = () => {
           </div>
         </div>
         <AdminTabs current="/admin/config" />
+        <p class="pro-sub" style={{ margin: 0 }}><a href="/admin/health">Device health: why the device last started and what it repaired</a></p>
         <Show when={msg()}><p class="pro-sub" role="status" style={{ margin: 0 }}>{msg()}</p></Show>
 
         <div class="cfg-grid">
