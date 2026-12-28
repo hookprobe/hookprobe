@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Builds Shield's BLOCK.TXT (ADR 0052 D5, ADR 0057 D1) from local list files. It downloads nothing and signs nothing.
 
-  build_list.py build --out BLOCK.TXT [--allow ALLOW.TXT] [--never FILE] [--previous BLOCK.TXT] [--level LEVEL] [--allow-out FILE] <category>:<file> ...
+  build_list.py build --out BLOCK.TXT [--allow ALLOW.TXT] [--never FILE] [--previous BLOCK.TXT] [--level LEVEL] [--allow-out FILE] [--least N] <category>:<file> ...
   build_list.py --selftest
 
 Categories: malware, phishing, general, ads, trackers, adult. Lines are read by Shield's own rules (bare, hosts, `||d^`, `*.d`).
 What the older dnsXai got wrong is refused here: a source that is empty or shrank by half stops the build and leaves the old
 file alone; a name that must never be blocked stops nothing but is left out and named. Shield's table holds 262,144 names and
 drops the END of a longer file, so the severe categories come first and names covered by a listed parent are left out.
---allow-out writes the exceptions (`@@||d^`) of the sources plus --allow as ALLOW.TXT, except where a name or its parent is listed as
+--least: a source with fewer usable names stops the build (100). --allow-out writes the exceptions (`@@||d^`) of the sources plus --allow as ALLOW.TXT, except where a name or its parent is listed as
 malware or phishing: in Shield an allow line of the same length wins over every category, so an ad list could open the door.
 """
 import hashlib, os, re, sys
@@ -59,6 +59,11 @@ def line_of(l):
     return (d, False) if d else False
 
 
+def hides(l):
+    """`site.example##.banner` and its kin hide a box on a page. Shield takes what follows `#` for a comment and would block the site itself."""
+    return re.match(r"[^\s#|]+#[@?$%]*#", l.strip()) is not None or re.match(r"[^\s#|]+#\S", l.strip()) is not None
+
+
 def adguard(l):
     """Forms Shield does not read but whose meaning fits its tables: `@@||d^|`, `||d^|`; `@@|d^|` (only this name) becomes a little wider."""
     m = re.fullmatch(r"(@@)?(\|\|?)([^\s|^$*/]+)\^\|?", l.strip())
@@ -76,7 +81,7 @@ def ups(d):
 def read(path):
     block, allow, bad = set(), set(), 0
     for l in open(path, encoding="utf-8", errors="replace"):
-        r = line_of(l)
+        r = False if hides(l) else line_of(l)
         if r is False: r = adguard(l)
         if r is False: bad += 1
         elif r: (allow if r[1] else block).add(r[0])
@@ -158,6 +163,8 @@ def selftest():
     for l, w in [("||a.example^", ("a.example", False)), ("||a.example^$important", False), ("@@||a.example^", ("a.example", True)), ("@@a.example", False), ("0.0.0.0 B.Example # x", ("b.example", False)),
                  ("0.0.0.0 localhost", None), ("*.c.example", ("c.example", False)), ("a.example b.example", False), ("1.2.3.4", False), ("com", False), ("# x", None), ("! x", None), ("a..b", False), ("d.example.", ("d.example", False)), ("bä.example", False)]:
         assert line_of(l) == w, (l, line_of(l))
+    for l, w in [("a.example##.ad", True), ("a.example#@#.ad", True), ("a.example#?#x", True), ("a.example#$#x", True), ("a.example,b.example##x", True), ("a.example # note", False), ("0.0.0.0 a.example #note", False), ("# note", False), ("##.ad", False), ("||a.example^", False)]:
+        assert hides(l) == w, l
     for l, w in [("@@||a.example^|", ("a.example", True)), ("@@|a.example^|", ("a.example", True)), ("||a.example^|", ("a.example", False)), ("|a.example^", False), ("||a*.example^", False), ("||a.example^$important", False), ("@@/x/", False)]:
         assert adguard(l) == w, (l, adguard(l))
     with tempfile.TemporaryDirectory() as t:
@@ -196,10 +203,11 @@ if __name__ == "__main__":
     if not a or a[0] != "build": sys.exit(__doc__)
     o, items, i = {}, [], 1
     while i < len(a):
-        if a[i] in ("--out", "--allow", "--never", "--previous", "--level", "--allow-out") and i + 1 < len(a): o[a[i][2:].replace("-", "_")] = a[i + 1]; i += 2
+        if a[i] in ("--out", "--allow", "--never", "--previous", "--level", "--allow-out", "--least") and i + 1 < len(a): o[a[i][2:].replace("-", "_")] = a[i + 1]; i += 2
         elif a[i].startswith("--"): sys.exit("unknown option: " + a[i])
         else: items.append(a[i]); i += 1
     if "out" not in o or not items or o.get("level", "balanced") not in ("relaxed", "balanced", "strict"): sys.exit(__doc__)
+    if "least" in o: o["least"] = int(o["least"])
     r = build(items, o.pop("out"), **o)
     for c, n, k, bad, h in r["sources"]: print("%s %s: %d names, %d lines not used, sha256 %s" % (c, n, k, bad, h))
     print("written: %d names %s; %d covered by a listed parent; room for %d more; %d bytes, sha256 %s" % (r["names"], r["per"], r["covered"], r["free"], r["bytes"], r["sha256"]))
