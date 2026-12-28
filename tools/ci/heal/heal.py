@@ -645,6 +645,8 @@ def main() -> int:
     ap.add_argument("--max-attempts", type=int, default=2)
     ap.add_argument("--agent-timeout", type=int, default=3600)
     ap.add_argument("--base", default="HEAD")
+    ap.add_argument("--tree", help="run the red gate first in this checkout of --base, not in the checkout this loop "
+                                   "runs from (a pull request's code is never the trusted tree; Amendment A3)")
     ap.add_argument("--pr-base", default="main")
     ap.add_argument("--push", action="store_true", help="LOCAL use only: push + draft PR from this process")
     ap.add_argument("--emit-patch", help="write the proposed fix as a patch + meta.json here (CI job split)")
@@ -665,7 +667,9 @@ def main() -> int:
         results = a.results
     else:
         print(f"[heal] running gates: {a.gates}")
-        rc, results, _ = run_gates(a.gates, ROOT, os.path.dirname(a.out))
+        if a.tree:
+            a.trusted_before = trusted_snapshot()   # this gate run is already code nobody has reviewed
+        rc, results, _ = run_gates(a.gates, a.tree or ROOT, os.path.dirname(a.out))
         if rc == 0:
             print("[heal] all gates green — nothing to heal")
             emit_invoked(False)
@@ -682,7 +686,7 @@ def main() -> int:
         if a.jt is not None and a.jt.signature is None:
             a.jt.set_signature(d["signature"])   # outside autoheal.yml ($SIG unset): the local classification
         if d["action"] == "rerun":
-            rc, _, _ = run_gates(d["gate"], ROOT, os.path.join(a.out, "rerun"))
+            rc, _, _ = run_gates(d["gate"], a.tree or ROOT, os.path.join(a.out, "rerun"))
             r = {"status": "transient_cleared" if rc == 0 else "rerun_still_red_escalate"}
         elif d["action"] == "autofix":
             # A harness failure must still produce a report (and count against the budget) —

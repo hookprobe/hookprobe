@@ -35,6 +35,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import classify  # noqa: E402
+import pr_heal  # noqa: E402  (ADR 0084 Amendment A3: a red pull request)
 
 # Jobs whose name carries no `gN` prefix, by job name. A workflow is not a gate: build-heqk holds the QEMU
 # gate (g2), the Mission Control end-to-end job (g3) and a fuzzing job no gates.sh gate reproduces.
@@ -45,6 +46,7 @@ WORKFLOW_GATE = {"secrets-scan": "secrets", "metal": "g6"}
 # metal bench it SKIPS, so "the red gate is green again" would be true of any patch.
 AUTOFIX_GATES = {"g0", "g1", "g2", "g3", "g4", "g4r"}
 ATTEMPT_MARK = "<!-- autofix-attempt -->"
+MAX_ATTEMPTS = 2   # autoheal.yml: fromJSON(needs.triage.outputs.attempts) < 2
 SEVERITY = ["secret_leak", "vulnerable_dependency", "supply_chain_policy", "ci_wiring", "driver_provenance", "shipping_guard",
             "phase_downgrade", "shell_lint", "build_error", "qemu_phase_regression", "e2e_failure", "test_failure",
             "clippy_regression", "toolchain_env", "qemu_budget", "infra_transient", "gate_step", "unknown"]
@@ -504,8 +506,22 @@ def main() -> int:
         canary, why_canary = canary_decision(run, default_branch, a.repo)
         facts["canary"] = {"admitted": canary, "reason": why_canary}
         print(f"heal canary {'ADMITTED' if canary else 'refused'}: {why_canary}")
-    is_default = is_default or canary
+    # A red pull request (ADR 0084 Amendment A3): repaired on its own branch, updated when main was the cause, or
+    # left alone. No issue is filed for it; its attempts are counted from the comments on the pull request.
+    pr = {"route": "no", "why": "", "pr": "", "branch": "", "head": "", "main": ""}
+    if run.get("event") == "pull_request":
+        pr = pr_heal.plan(a.repo, run, sorted({d["gate"] for d in decisions if d["gate"] != "?"}), default_branch, gh)
+        facts["pull_request"] = pr
+        print(f"pull request: {pr['route']}" + (f" #{pr['pr']}" if pr["pr"] else "") + (f": {pr['why']}" if pr["why"] else ""))
+    repair = pr["route"] == "repair"
+    is_default = is_default or canary or repair
     issue, attempts = "", 0
+    if repair:
+        try:
+            attempts = attempts_made([json.loads(gh("pr", "view", pr["pr"], "--repo", a.repo, "--json", "comments"))])
+        except Exception as e:  # noqa: BLE001  (fail closed: attempts that cannot be counted are spent)
+            attempts = MAX_ATTEMPTS
+            print(f"#{pr['pr']}: its earlier attempts could not be counted ({type(e).__name__}): no agent")
     # Issues are for failures of code ON the default branch only (and an admitted heal canary, whose attempt
     # comment carries its cost into the monthly tally). A PR / Dependabot failure is already visible on the PR
     # itself; filing issues for it flooded the tracker (42 issues in 35 min, 2026-11-08).
@@ -546,12 +562,14 @@ def main() -> int:
     action = follow_up_action(top)
     if action != top["action"]:
         print(f"{top['signature']}: gate '{top['gate']}' is not one the heal loop can re-run — no agent, a person takes it")
+    if pr["route"] in ("update", "wait") and action != "rerun":
+        action = pr["route"]   # main broke it: no model; the `nudge` job, or `refresh` after the next green main
     # The agent job starts only on proposal_ok, model_ok and spend_ok all 'true'. Checked only when an agent
     # could start at all. First: is a heal for this signature already proposed (an open autofix/<signature>-r*
     # pull request)? Then the gateway check (no API call), then the dollar cap.
     spend_ok = model_ok = proposal_ok = "not-checked"
     open_pr = ""
-    if action == "autofix" and is_default and attempts < 2 and not a.dry_run:
+    if action == "autofix" and is_default and attempts < MAX_ATTEMPTS and not a.dry_run:
         # VAE v1 M6: the kill switch first. `off` (vars.FACTORY_AGENTS) and no model may start: model_ok is
         # 'false' (the agent job's `if:` reads it), nothing else is read. Detection, the issue and rerun go on.
         ok, why = agents_allowed()
@@ -561,11 +579,13 @@ def main() -> int:
             ok, why = readiness_allows(facts=facts)
             if not ok:
                 model_ok, facts["readiness_refused"] = "false", True
-        if ok and not canary:   # already fixed on the default branch? Then no agent and no attempt (not asked for a
+        if ok and not canary and not repair:   # already fixed on the default branch? Then no agent and no attempt (not asked for a
             ok, why, facts["main_check"] = main_allows(a.repo, top["gate"], default_branch, run)   # canary: main is green)
             if not ok:
                 model_ok, facts["main_fixed"] = "false", True
-        if ok:
+        if ok and repair:
+            proposal_ok = "true"   # the repair goes onto the pull request itself; `push` checks its head again
+        elif ok:
             ok, why, open_pr = proposal_allows(a.repo, top["signature"])
             proposal_ok = "true" if ok else "false"
         if ok:   # VAE v1 M6: the global concurrency limit; a refusal holds the agent as the kill switch does
@@ -589,12 +609,15 @@ def main() -> int:
                 except Exception as e:  # noqa: BLE001
                     print(f"could not post the reason on #{issue}: {e}")
     out = {"action": action, "gate": top["gate"], "category": top["category"],
-           "signature": top["signature"], "attempts": str(attempts), "issue": issue,
+           "signature": top["signature"], "attempts": str(attempts), "issue": pr["pr"] if repair else issue,
            "is_default_branch": "true" if is_default else "false", "run_attempt": str(run.get("run_attempt", 1)),
            "proposal_ok": proposal_ok, "open_pr": open_pr, "spend_ok": spend_ok, "model_ok": model_ok,
            # an admitted heal canary: the later jobs work on its commit and propose against its branch, never main
            "canary": "true" if canary else "false", "canary_branch": run["head_branch"] if canary else "",
-           "base_sha": run["head_sha"] if canary else ""}
+           "base_sha": run["head_sha"] if canary or repair else "",
+           # a pull request to repair or update: the later jobs work on its head with main (main_sha) merged in
+           "pr": pr["pr"] if repair or action == "update" else "", "pr_branch": pr["branch"] if repair else "",
+           "pr_head": pr["head"] if repair or action == "update" else "", "main_sha": pr["main"] if repair else ""}
     for d in decisions:
         print(f"[{d['gate']}] {d.get('job')}: {d['category']} -> {d['action']} ({d['signature']})")
     print("decision:", json.dumps(out))

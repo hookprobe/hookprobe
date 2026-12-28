@@ -429,3 +429,41 @@ at most 150 lines per run, inside the monthly run cap.
 3. To withdraw: delete `tools/factory/types/mc-ui-test.json` (the label then starts nothing).
 
 **2026-12-28, mutation check:** a new test must also be shown to fail: after the gates, `regate` runs it against single-change copies of the modules it imports and refuses it under 30 % caught (`tools/factory/eval/mc_ui_mutation.py`; rule and calibration in `docs/factory/README.md`, "Running an mc-ui-test").
+
+## Amendment A3 · Heal repairs red pull requests (2026-12-28)
+
+**Status: accepted 2026-12-28.** The operator asked what the factory is for if it cannot unblock pull requests, was
+told that this lets it push commits to other people's branches, and answered: "yes, build it for all open PRs that are
+not draft". Built the same day, not yet seen live.
+
+### What changes
+Heal acted only on failures of main. Now a failed run of `ci`, the required check, on an open pull request is triaged
+the same way (`tools/ci/heal/pr_heal.py`):
+
+| What triage finds | What happens | Model |
+|---|---|---|
+| Main was red with the same gate when the pull request was checked, and is green now | Main is merged into the branch, so its checks run again | no |
+| Main is red with that gate now | Nothing yet. After the next green run of main, `refresh` does the row above | no |
+| A passing problem (network, runner) | The failed jobs run once more, as before | no |
+| Its own failure, of a kind heal may fix | The four jobs of D4, and the repair becomes one commit on the pull request's own branch | yes |
+| Anything else (a secret, a licence, wiring, unknown) | A person | no |
+
+The jobs work on the pull request's head with main merged in, because that is what CI checked. The guard, the protected
+paths and the heal loop are always main's copies, never the pull request's.
+
+### Limits
+- **Left alone:** a draft, a fork, `canary/*`, a base other than main, and Dependabot (new third-party code would run in
+  the job that holds the model key).
+- **At most two attempts a pull request**, counted from the comments on it, inside the same monthly and daily caps.
+- **Never forced.** If somebody pushed in the meantime, nothing is pushed.
+- **A repair that changes the kernel or edits an assertion turns the pull request into a draft first**, with the reason
+  in a comment. D5 stands: the kernel owner decides on every kernel change. Any other repair merges with its pull request
+  when `ci-ok` passes; that narrows "a person merges" (ADR 0063 D5) for these commits.
+
+### What this risks
+The code of a pull request runs in the agent job, which holds the model key, before a person has read it. Whoever can
+push a branch here can already read the repository's secrets with a workflow of their own, so this opens nothing new to
+them; it is why forks and Dependabot are left out.
+
+### To stop it
+Make a pull request a draft to keep the factory off it. `FACTORY_AGENTS=off` stops every model; the merges of main go on.
