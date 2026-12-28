@@ -27,6 +27,8 @@
   that the highest device met 22 registered domains in a day. **Nobody looked at how long a device keeps using a new place.** So a pass confirms on used data; it is not an unseen test.
 - **Known from doc 122 §8 for the development part:** 959 device-days after learning; new places met after it: 1,775 by /24, 105 by full name, 76 by registered domain. For the bar, at most 9 of them may reach
   H hours. By /24 that looks out of reach.
+- **Known from docs 28 and 32:** a rule for evenly spaced contacts, like the kernel's, fired on 22.4% of the home device-hours on these 27 devices. So they often come back to the same place; that count did not ask
+  whether the place was new.
 - Smart-home devices only. Not smart TVs (doc 125 showed 12 new places with 1 MB or more in 23 days), not computers, not phones.
 
 ## 3. Choice and bars, fixed now
@@ -35,6 +37,9 @@
 - **Choice on the development part:** for each kind the smallest H that meets both bars. Of these the smallest H wins; at a tie `net`, then `host`, then `name`.
 - If no H meets the bars, the idea fails and the set-aside part is not read.
 - **Test:** the chosen pair, once, on the set-aside part, same bars. History from the development days counts as known.
+- **Reported beside it, no bar:**
+  - places first met in the last 24 hours before the cut: neither part judges them in full. Their number comes with the choice, how many of them reach H with the test;
+  - devices with 1 to 7 days in a part: for them one alert alone passes 0.14, so a fail by such a device is named as one by a short recording. The bar stays.
 
 ## 4. What each H would see
 
@@ -62,14 +67,18 @@ Computed from made-up calls, 2,000 each, not measured on malware. Each gap is dr
 - **Pass:** a report "this device keeps contacting a place it never used before" for smart-home devices, on the bench first, with the operator's yes in the kernel session. It needs 24 bits
   beside each new place in the table of doc 122.
 - **Fail:** the count and its cause go into the table of doc 119, and irregular call-homes stay a gap that we name openly.
+- **A limit of the count:** a place that gets its name late is split in two. Six hours by address and six more by name are 12 hours of contact, but neither half reaches 8. This makes the count look quieter than
+  the device is, and a rule built this way would miss the same. The definition stays that of doc 122.
 - **Not shown in any case:** that real malware is found; malware that uses a place the device already knows, such as a large cloud service; calls through the first three days.
 
 ## 7. The run
 
 | File | SHA-256 |
 |---|---|
-| `lab/call_home.py` | `f9b7d6d65cc3bd9837c2fedcc065d40e2c3f99f8f0f56dfa94fbb57fc8249220` |
+| `lab/call_home.py` | `84ddc074e3b8aa7963ad80513e7b7df08fb6de6bc20d471985c85f4cf49a1735` |
 | `lab/new_place.py` (doc 122, unchanged) | `4f2a3eeda8714d1a9ff51b5c53d7309ebac7d5ef1c8920a1ff2cc64d722107b4` |
 
 - **Self-test:** hours at the border of 24, known places, places first met while learning, late names; and on 300 random tables the new places and their first minutes are the same as doc 122's program finds.
 - **Order:** this plan is committed; intel-data reads it and notes the use of the data; the development part; the choice is committed; the set-aside part, once; the recount.
+- **Review before the count:** intel-data compared the counter with its own version, written after reading ours, on 3,000 made-up tables: all equal. It asked for the two reported lines of §3, the limit in §6 and
+  the figure of docs 28 and 32. It confirms the committed choice before the set-aside part is read.

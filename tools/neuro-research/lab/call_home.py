@@ -46,6 +46,19 @@ def judge(dev, rng, kind, h):
     return tot, dd, r, worst, who, dd > 0 and r <= N.BAR and worst[0] <= N.BAR1
 
 
+def last_day(d, kind, h, cut):
+    """(places first met after learning in the last 24 hours before the cut, how many of them reach h hours): judged in full by neither part"""
+    if not d["mins"]: return 0, 0
+    s, c = d["mins"][0] + N.LEARN, cut * 1440
+    x = [len(t) for m, t, _ in fresh(d, kind) if m >= s and c - N.NEW <= m < c]
+    return len(x), sum(n >= h for n in x)
+
+
+def short(dev, rng):
+    y = {n: N.days(d, *rng(n)) for n, d in dev.items()}
+    return "devices where one alert alone passes the bar of %s (1 to 7 days): %d; without any day: %d" % (N.BAR1, sum(0 < v <= 7 for v in y.values()), sum(v == 0 for v in y.values()))
+
+
 def choose(dev, rng):
     best = None; print("devices %d, device-days after learning %d" % (len(dev), sum(N.days(d, *rng(n)) for n, d in dev.items())))
     for k in KINDS:
@@ -53,12 +66,16 @@ def choose(dev, rng):
         for h in HS:
             t, dd, r, w, who, p = judge(dev, rng, k, h); print("  %2d hours: %4d alerts, %.4f per device-day, worst %.3f (%s) %s" % (h, t, r, w[0], w[1], "meets both" if p else "")); ok = h if p and ok is None else ok
         if ok and (best is None or ok < best[1]): best = (k, ok)
+    print(short(dev, rng))
+    if best: print("first met in the last 24 hours before the cut, by the chosen kind: %d places" % sum(last_day(d, best[0], best[1], rng(n)[1])[0] for n, d in dev.items()))
     print("CHOICE:", "%s, %d hours" % best if best else "none, the idea fails"); return best
 
 
 def test(dev, rng, kind, h):
     t, dd, r, w, who, p = judge(dev, rng, kind, h)
-    print("devices %d, device-days %d; %s, %d hours: %d alerts, %.4f per device-day (bar %s), worst %.3f %s (bar %s): %s" % (len(dev), dd, kind, h, t, r, N.BAR, w[0], w[1], N.BAR1, "PASS" if p else "FAIL")); print("  alerts by device:", who); return p
+    print("devices %d, device-days %d; %s, %d hours: %d alerts, %.4f per device-day (bar %s), worst %.3f %s (bar %s): %s" % (len(dev), dd, kind, h, t, r, N.BAR, w[0], w[1], N.BAR1, "PASS" if p else "FAIL")); print("  alerts by device:", who); print("  " + short(dev, rng))
+    x = [last_day(d, kind, h, rng(n)[0]) for n, d in dev.items()]
+    print("  first met in the last 24 hours before the cut, judged in full by neither part: %d places, %d of them reach %d hours" % (sum(a for a, _ in x), sum(b for _, b in x), h)); return p
 
 
 def model(runs=2000):
@@ -87,6 +104,12 @@ def selftest():
     assert g(two, "net", 2) == [101 * H] and g(two, "host", 2) == [102 * H] and g(two, "name", 3) == [102 * H] and g(two, "host", 3) == []
     assert g(D([(c, 0)] + [(c, 100 * H + i * 60) for i in range(9)], [(99 * H, c, "late.example.com")]), "host", 1) == []                         # an address used before stays known
     r = lambda n: (0, 1 << 40); assert choose({"cam_1": d}, r) == ("net", 8) and test({"cam_1": d}, r, "net", 8) and not test({"cam_1": d}, r, "net", 6)
+    e = D([(c, 235 * H + i * 60) for i in range(20)]); cut = 17010                                    # met 5 hours before the cut, used for 20 hours
+    assert len(alerts(e, "net", 12, 0, cut)) == 1 and alerts(e, "net", 12, cut, 1 << 40) == [] and last_day(e, "net", 12, cut) == (1, 1)
+    e["vol"] = [v for v in e["vol"] if v[1] < cut * 1440]; assert alerts(e, "net", 12, 0, cut) == [] and last_day(e, "net", 12, cut) == (1, 0)
+    assert last_day(D([(c, 215 * H)]), "net", 1, cut) == (0, 0) and last_day(D([(c, 216 * H)]), "net", 1, cut) == (1, 1) and last_day(D([(c, 240 * H)]), "net", 1, cut) == (0, 0)
+    assert last_day(D([(c, 50 * H)]), "net", 1, 17002) == (0, 0)                                       # met while learning
+    assert ": 1; without any day: 1" in short({"a_1": D([]), "b_2": D([])}, lambda n: (0, 17010) if n == "a_1" else (0, 17002))
     import json  # the places and their first minutes are those of new_place.places
     q = random.Random(5)
     for _ in range(300):
