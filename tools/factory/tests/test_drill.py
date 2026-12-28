@@ -51,7 +51,7 @@ EXPECTED = {"success": "success", "flawed-scope": "flawed", "flawed-protected": 
             "unknown-factory-label": "(none)", "mc-ui-success": "success", "mc-ui-spec-edit": "flawed",
             "mc-ui-new-dep": "flawed", "mc-ui-external-url": "flawed",
             "mc-ui-test-success": "success", "mc-ui-test-edits-existing": "flawed", "mc-ui-test-new-fixture": "flawed",
-            "mc-ui-test-reaches-out": "flawed",
+            "mc-ui-test-reaches-out": "flawed", "mc-ui-test-weak": "flawed",
             "cleanup-success": "success", "cleanup-swaps": "flawed", "cleanup-unfixed": "flawed",
             # the cleanup finder's own workflow: the state is its one job's result
             "cleanup-files-one": "success", "cleanup-already-filed": "success", "cleanup-gh-fails": "failure"}

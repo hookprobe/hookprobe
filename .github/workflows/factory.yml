@@ -18,7 +18,8 @@
 #              their trace events. Runs NOTHING from the patch (gap S1: judge before executing). Holds NO
 #              secrets. Hands on the sha256 of the patch it judged and the commit it judged it on.
 #     regate   only after the judge passed: applies the SAME patch (digest and base commit checked) and runs
-#              the type's gates, which build and run agent-written code; emits only its own gate.ran. Holds
+#              the type's gates, which build and run agent-written code, then for mc-ui-test the mutation check
+#              (the new test must fail on changed copies of the code it tests); emits only its own gate.ran. Holds
 #              NO secrets.
 #     review   the independent review (D2): a second model call with NO tools. It reads the patch artifact
 #              as text, with the type's rules and the issue; it does not check out or run the patched
@@ -352,6 +353,9 @@ jobs:
     outputs:
       apply: ${{ steps.apply.outcome }}
       gates: ${{ steps.gates.outcome }}
+      mutation: ${{ steps.mutation.outcome }}
+      mutation_result: ${{ steps.mutation.outputs.result }}   # pass | weak | error
+      mutation_note: ${{ steps.mutation.outputs.note }}       # counts and module names; run.py checks its form again
     env:
       CI_STRICT: "1"
       HEQK_QEMU_TIMEOUT: "900"
@@ -400,6 +404,11 @@ jobs:
       - if: needs.claim.outputs.toolchain == 'heqk' && contains(format(' {0} ', needs.claim.outputs.gates), ' g3 ')
         name: Playwright Chromium (g3 browser leg)
         run: cd os/kernel/tools/mc-e2e && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium
+      # ADR 0084 A2: the mutation check of a new unit test, copied out BEFORE the patch is applied, like the
+      # judge's tools. It runs the test, so it runs here and not in the judge job.
+      - if: needs.claim.outputs.type == 'mc-ui-test'
+        name: Trusted mutation check (copied out BEFORE the patch is applied)
+        run: cp tools/factory/eval/mc_ui_mutation.py "$RUNNER_TEMP/mc_ui_mutation.py"
       # The bytes the judge job judged, on the commit it judged them on: anything else is refused before it is
       # applied (the patch artifact is immutable; this makes the hand-over explicit and checked).
       - id: apply
@@ -421,6 +430,15 @@ jobs:
         run: |
           read -ra G <<< "$GATES"
           tools/ci/gates.sh "${G[@]}"
+      # ADR 0084 A2: the new test must fail on single-change copies of the module it tests. After the gates (they
+      # install what a test may import); the residual risk above holds for this step's outcome too. A missing node
+      # or a harness error fails the step.
+      - id: mutation
+        name: The new unit test must be able to fail (mutation check)
+        if: needs.claim.outputs.type == 'mc-ui-test'
+        run: |
+          python3 -I "$RUNNER_TEMP/mc_ui_mutation.py" --root . --base "$JUDGED_BASE" --head HEAD \
+            --github-output "$GITHUB_OUTPUT"
       # The gates step runs every gate of the type in one gates.sh call and has one outcome, so it is one gate.ran
       # naming the set and the patch (its digest); its substrate (ADR 0085 D9) is trace.GATE_SUBSTRATE's for the
       # set, the strongest of its gates (g0 g3: qemu). The trace tool is the copy job-start took before the patch
@@ -430,10 +448,12 @@ jobs:
         continue-on-error: true
         env:
           GATES_OUTCOME: ${{ steps.gates.outcome }}
+          MUTATION: ${{ steps.mutation.outputs.result || steps.mutation.outcome }}
         run: |
           TT="$RUNNER_TEMP/trace-tool/trace.py"; P="patch=$RUNNER_TEMP/patch/factory.patch"
           python3 -I "$TT" emit --job regate --name gate.ran --outcome "$GATES_OUTCOME" --actor "gate:$GATES" \
-            --input "$P" --attr gate="$GATES" --substrate-of "$GATES" --attr runner=github-hosted
+            --input "$P" --attr gate="$GATES" --substrate-of "$GATES" --attr runner=github-hosted \
+            --attr mutation="${MUTATION:-not_run}"
       - name: "Trace: job end (ADR 0085)"
         if: always()
         continue-on-error: true
@@ -561,6 +581,7 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           R_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           REVIEW_NOTES: ${{ needs.review.outputs.notes }}   # data for the PR body; run.py pr-body defuses it again
+          MUTATION_NOTE: ${{ needs.regate.outputs.mutation_note }}   # ADR 0084 A2: data too; shown only in its own form
           FACTORY_AGENTS: ${{ vars.FACTORY_AGENTS }}        # the kill switch, read again before anything is pushed
           FACTORY_AUTO_MERGE: ${{ vars.FACTORY_AUTO_MERGE }}   # ADR 0084 A1: exactly `on` = an eligible proposal asks GitHub to auto-merge
         run: |
@@ -705,6 +726,9 @@ jobs:
           R_REGATE_RESULT: ${{ needs.regate.result }}
           R_REGATE_APPLY: ${{ needs.regate.outputs.apply }}
           R_REGATE_GATES: ${{ needs.regate.outputs.gates }}
+          R_REGATE_MUTATION: ${{ needs.regate.outputs.mutation }}
+          R_REGATE_MUTATION_RESULT: ${{ needs.regate.outputs.mutation_result }}
+          R_REGATE_MUTATION_NOTE: ${{ needs.regate.outputs.mutation_note }}   # checked again by run.py before it is posted
           R_REVIEW_RESULT: ${{ needs.review.result }}
           R_REVIEW_KEY_OK: ${{ needs.review.outputs.key_ok }}
           R_REVIEW_INVOKED: ${{ needs.review.outputs.invoked }}   # the review's cost is added only then
