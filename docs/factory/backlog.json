@@ -221,10 +221,10 @@
     {
       "id": "brand-approval-enforced",
       "state": "hold",
-      "title": "Brand: a change to a brand file needs the operator's review",
+      "title": "Brand: a change to a brand file needs a review",
       "source": {"file": "docs/adr/0091-brand-brain.md", "ref": "D5. A run proposes; a person approves"},
       "owner": "operator",
-      "reason": "Plan BF-0. A GitHub setting and an owners file, which no run may change. Today the rule on main asks for passing checks and no review."
+      "reason": "Plan BF-0, last step. The owners file is there. A person with admin rights switches on Require review from Code Owners in the rule on main; no run may change that."
     },
     {
       "id": "brand-website-check",
@@ -232,7 +232,23 @@
       "title": "Brand: the website runs the brand check at a pinned commit",
       "source": {"file": "docs/adr/0091-brand-brain.md", "ref": "D3. One format, one check, two repositories"},
       "owner": "homepods",
-      "reason": "Plan BF-5. The work is in the website's repository, which no factory run can reach."
+      "reason": "Plan BF-5, next. The work is in the website's repository, which no factory run can reach. The check is ready: lint.py --site DIR --allow FILE."
+    },
+    {
+      "id": "brand-competitor-claims",
+      "state": "hold",
+      "title": "Brand: facts about competitors become claims with a date",
+      "source": {"file": "docs/adr/0091-brand-brain.md", "ref": "D4. A claim is a sentence with evidence"},
+      "owner": "homepods",
+      "reason": "Plan BF-14. It can start now. brand/ is a protected path, so a person or a directed session writes the records, and the operator approves them."
+    },
+    {
+      "id": "brand-pages-approved",
+      "state": "hold",
+      "title": "Website: page records, page check, and publishing only what is approved",
+      "source": {"file": "docs/adr/0091-brand-brain.md", "ref": "D9. Publishing is a separate act"},
+      "owner": "homepods",
+      "reason": "Plan BF-7 and BF-8, after brand-website-check. In the website's repository. Only the operator starts a deploy (decided 2026-12-28)."
     },
     {
       "id": "brand-record-type",
@@ -240,31 +256,23 @@
       "title": "Factory: a task type that writes brand records as drafts",
       "source": {"file": "docs/adr/0091-brand-brain.md", "ref": "D6. New work enters through new task types, one at a time"},
       "owner": "homepods",
-      "reason": "Plan BF-6. It needs an amendment to ADR 0084 and a month of records written by people first."
-    },
-    {
-      "id": "brand-pages-approved",
-      "state": "hold",
-      "title": "Website: page records, page check, and publishing only what is approved",
-      "source": {"file": "docs/adr/0091-brand-brain.md", "ref": "D9. Publishing is a separate act"},
-      "owner": "operator",
-      "reason": "Plan BF-7 and BF-8, after brand-website-check. It decides who may publish, and it is in the website's repository."
+      "reason": "Plan BF-6, from 2027-01-28: it needs a month of records written by people first, and an amendment to ADR 0084 that the operator accepts."
     },
     {
       "id": "brand-first-production",
       "state": "hold",
       "title": "Brand: one real production in the record format",
       "source": {"file": "docs/adr/0091-brand-brain.md", "ref": "D7. Three modules, one brain"},
-      "owner": "hookprobes",
-      "reason": "Plan BF-9. The pin and its card; people, places and costs stay in the private repository."
+      "owner": "homepods",
+      "reason": "Plan BF-9. Print is paused, so it takes the next set of social pictures. People, places and costs stay in the private repository."
     },
     {
-      "id": "brand-monthly-report",
+      "id": "brand-page-figures",
       "state": "hold",
-      "title": "Factory: the state of the brand in the monthly report",
-      "source": {"file": "docs/adr/0091-brand-brain.md", "ref": "D8. No brand screen in Mission Control"},
+      "title": "Website: figures beside each page's purpose, and pages that compete with each other",
+      "source": {"file": "docs/adr/0091-brand-brain.md", "ref": "D7. Three modules, one brain"},
       "owner": "homepods",
-      "reason": "Plan BF-12. tools/factory/metrics.py is a protected path."
+      "reason": "Plan BF-11 and BF-13, after brand-pages-approved. Needs access to the search data, which never enters this repository."
     }
   ]
 }

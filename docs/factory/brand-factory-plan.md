@@ -1,14 +1,44 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # How the software factory takes in the brand factory: build plan
 
-**Status:** accepted by the operator 2026-12-28. Built: BF-1 to BF-4 and BF-10. It carries out [ADR 0091](../adr/0091-brand-brain.md). The formats
+**Status:** accepted by the operator 2026-12-28. Built: BF-1 to BF-4, BF-10 and BF-12. **Owner of what is open: the factory side (homepods).** It carries out [ADR 0091](../adr/0091-brand-brain.md). The formats
 are in [the brand brain](../../brand/08-brand-brain.md), the evidence is in the [discovery report](../research/brand-factory-discovery-2026-12.md).
 
 **In one line:** the factory keeps its queue, judge, reviewer, traces and limits. It gains one folder of records, one check, and later two task types.
 
+## Taking over
+
+The operator handed the open work to the factory side on 2026-12-28. That includes changes to `brand/`, `tools/brand/`, `tokens.json` and `DESIGN.md`, by pull request.
+The rules stay as they are: five colours and the greys, the shape of the logo, the approved lines.
+
+**Start here.** [How the factory manages the brand](../../brand/07-factory.md) says what to read and in which order. Then:
+
+```sh
+python3 tools/brand/build.py --check      # what is generated is up to date
+python3 tools/brand/lint.py               # every rule; --explain C3 says why a rule exists and what to do
+python3 tools/brand/records.py --due      # claims, pictures and templates somebody should look at again
+python3 -m unittest discover -s tools/brand -t tools/brand      # about 15 seconds
+```
+
+**The next orders, in this order.** The details are under "Work orders".
+
+| Order | Where | What is ready | Needs a person for |
+|---|---|---|---|
+| BF-0, the last step | GitHub's settings | The owners file | Switching on "Require review from Code Owners" in the rule on `main` |
+| BF-5, the website's check | The website's repository | `python3 tools/brand/lint.py --site DIR --allow FILE`: the counts in the file may only fall | - |
+| BF-14, competitors | Here | The claim format, with `link` | Approving the claims |
+| BF-7 and BF-8, pages and publishing | The website's repository | The page record in [the brand brain](../../brand/08-brand-brain.md#pages) | Starting a deploy |
+| BF-6, runs write records | Here | 58 records to learn from | Accepting the amendment to ADR 0084; from 2027-01-28 |
+| BF-9, BF-11, BF-13 | The website's repository | - | Print is paused, so BF-9 takes the next set of social pictures and not the pin card |
+
+**Every month:** the factory's report has a section "The brand". Look again at each claim it lists, set `checked` to the day you looked, and lower the baseline if it says so.
+
+**What stays with the operator:** the palette, the logo, the names and the approved lines; the state `approved` for a public claim; prices; publishing. What is still open is
+listed in [the audit](../../brand/06-audit-and-benchmark.md#6-decisions-for-the-operator).
+
 ## How it is built, and by whom
 
-`tools/brand/`, `brand/`, `tools/factory/` and `.github/` are protected paths. A factory run cannot build this plan. A person builds it, or a session that a
+`tools/brand/`, `brand/`, `tools/factory/` and `.github/` are protected paths. A factory run cannot build this plan, so its orders are never `ready` in the queue. A person builds it, or a session that a
 person directs, one work order for each pull request (ADR 0084 D5). When BF-6 is live, runs write the records.
 
 The orders that the factory waits for stand in [`backlog.json`](backlog.json) as `hold`, with their owner. The planner files nothing for them. An order leaves the list when its pull
@@ -51,6 +81,7 @@ A rule never changes because of one observation. Seen twice, it may be proposed,
 ### P0 · Foundation
 
 **BF-0. Make approval real.** Owner: the operator, in GitHub's settings. An owners file for `brand/`, `tokens.json`, `DESIGN.md` and one required review.
+*Built 2026-12-28:* the owners file, `.github/CODEOWNERS`. The required review is a setting that is not on yet.
 *Done when* a pull request that changes `brand/rules.json` cannot merge without the operator's review, shown on one test pull request.
 
 **BF-1. The record check.** Files: `tools/brand/records.py`, `tools/brand/tests/test_records.py`, a call in `tools/brand/lint.py`, the new rules in `checks` of
@@ -98,7 +129,7 @@ site. Articles are checked by the same code, without a record each.
 search update runs; one step takes the last deploy back.
 *Done when* an unapproved article stays unpublished in a test, and the way back was used once.
 
-**BF-9. One real production.** After BF-4. In the website's repository: the record format for productions, tried on a job that exists: the pin and its card.
+**BF-9. One real production.** After BF-4. In the website's repository: the record format for productions, tried on a job that exists: the pin and its card, or, while print is paused, the next set of social pictures.
 *Done when* brief, set, shots, approval and the finished card are in one record, and the card is an asset record. *Then decide* if the format is worth keeping.
 
 **BF-10. Channel records.** Done with this plan: `brand/channels.json`, the chapter `brand/09-channels.md` and rule K1. What is left: a person
@@ -110,6 +141,7 @@ pastes the texts and pictures into each profile, and the operator says which oth
 position, and the date range. *Done when* the first baseline is written down, with its source.
 
 **BF-12. The brand in the monthly report.** After BF-4. One section in `tools/factory/metrics.py`: claims due, assets in `review`, drift, refused brand changes.
+*Built 2026-12-28:* section 10, from `tools/brand/lint.py --figures`, the run traces and GitHub. A pull request closed without a merge may have been replaced and not refused, so the report names each one.
 *Done when* January's report has it, with zeros where nothing happened.
 
 **BF-13. Content that competes with itself.** After BF-7. The check's list of pages with the same topic and intent becomes one issue a month.

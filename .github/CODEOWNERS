@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+# Who reviews a change to the brand (ADR 0091, "Decided by the operator", point 2). GitHub asks both; the one who did not write the change approves it.
+/brand/        @homepods @robobostes
+/tools/brand/  @homepods @robobostes
+/tokens.json   @homepods @robobostes
+/DESIGN.md     @homepods @robobostes

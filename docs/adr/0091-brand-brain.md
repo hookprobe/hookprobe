@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0091 — The brand brain: claims, assets, productions and pages as reviewed records
 
-**Status:** ✅ **Accepted by the operator 2026-12-28.** The acceptance covers D1 to D10. Points 2 to 6 under
-"Open for the operator" are still open. It extends [ADR 0090](0090-brand-factory.md) (the brand factory) and
+**Status:** ✅ **Accepted by the operator 2026-12-28.** The acceptance covers D1 to D10 and the
+six points under "Decided by the operator". It extends [ADR 0090](0090-brand-factory.md) (the brand factory) and
 [ADR 0084](0084-software-factory-and-lessons.md) (the software factory). It replaces nothing.
 
 The evidence is in the [discovery report](../research/brand-factory-discovery-2026-12.md), the record formats in
@@ -80,8 +80,8 @@ approved it. An approved file is never changed in place: a new version is a new 
 No existing task type may write a record: `brand/` is a protected path, and it stays one. Two types are proposed:
 
 - **`brand-record`**, in this repository: new files only (the mechanism of ADR 0084 A2), in `brand/records/`, state `draft` or `review`.
-- **`site-page`**, in the website's repository, later: one page, judged by the page check. Whether the factory runs there is an
-  open question below.
+- **`site-page`**, in the website's repository, later: one page, judged by the page check. Whether the factory runs there is
+  point 3 below.
 
 Each type starts with one run in report mode, as `mc-ui-test` did. The queue, the reviewer, the traces, the caps and the kill switch are the
 ones we have.
@@ -120,7 +120,7 @@ any model that the factory's gateway accepts.
 | 7. What needs a database? | Only what the website has in one now: articles, the posting queue, search measurements |
 | 8. How do they synchronize? | By a pinned commit, one way: here, then the website, then the design tool |
 | 9. Who wins in a conflict? | The approved record. For facts about the product, the code and its tests win over any text |
-| 10. How are permissions enforced? | Protected paths for runs; review rules on GitHub for people, which are missing today |
+| 10. How are permissions enforced? | Protected paths for runs; an owners file for people, and a rule on GitHub that a person still has to switch on |
 | 11. How can it grow? | More records, then an index file, then a service, each only when its trigger in the brand brain is met |
 
 ## Alternatives
@@ -141,14 +141,15 @@ any model that the factory's gateway accepts.
   and the claims go back to one table.
 - **To withdraw:** delete `brand/records/` and its check. Tokens, rules and pictures do not depend on them.
 
-## Open for the operator
+## Decided by the operator
 
-1. Accept or reject this record. **Accepted 2026-12-28.**
-2. **Enforce approval on GitHub.** The rule on `main` asks for passing checks and no review; there is no owners file. Recommended: an owners
-   file that names the operator for `brand/`, `tokens.json` and `DESIGN.md`, with one required review. For the website: a deploy that only the
-   operator can start.
-3. **May the factory run in the website's repository?** Recommended: only the checks at first (D3). Task types after the check has judged ten pages well.
-4. **Where do large masters go?** Recommended: the storage that holds the website's backups, with the checksum in the record.
-5. **Who holds which role?** The roles are in the brand brain. Today two accounts hold all of them.
-6. **The kernel's name.** The request writes it in capitals. `brand/rules.json` says always lower case, `heqk`, with "Hardened Edge
-   Quantum-safe Kernel" as its long form. This record keeps the approved spelling.
+Settled on 2026-12-28. Points 2, 3, 4 and 6 are as recommended; point 5 follows the handover of the same day.
+
+1. This record, D1 to D10.
+2. **Approval on GitHub.** `.github/CODEOWNERS` names who reviews `brand/`, `tools/brand/`, `tokens.json` and `DESIGN.md`. It asks for the review; it cannot require it.
+   A person with admin rights still has to switch on "Require review from Code Owners" in the rule on `main`. For the website: a deploy that only the operator can start.
+3. **The website's repository.** The factory runs only the checks there (D3). Task types come after the check has judged ten pages well.
+4. **Large masters** go to the storage that holds the website's backups, with the checksum in the record.
+5. **Roles.** The operator is the brand administrator. The factory side (homepods) owns the open work orders, reviews and merges. Publishing stays with the operator.
+   Nobody approves their own work: what one account writes, the other approves.
+6. **The kernel's name** is `heqk`, in lower case, as `brand/rules.json` says.
