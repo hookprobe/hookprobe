@@ -250,3 +250,5 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 12. Decided 2026-12-16: a device may lock a snapshot it takes for at most 30 days from the node's clock
     (`hsp_core::DEVICE_LOCK_MAX`, #2527), the lock of a scheduled snapshot.
 13. Decided 2026-12-16: HSP is carried inside HTP v2, not over QUIC (ADR 0078 amendment 1).
+14. Open since 2026-12-28: may the client take a file as unchanged without reading it, by its size, date, change time
+    and number (`docs/storage/finding-changed-files.md`, four decisions, nothing built).
