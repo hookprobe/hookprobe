@@ -1,0 +1,73 @@
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+# 128: A new place that a device keeps coming back to (plan, 2026-12-28)
+
+- **Status:** plan. Nothing has been counted on recordings. No rule exists.
+- **Why:** malware that has settled in calls home for orders. Rule 116 finds such calls only when their spacing is even, within 15%. Tools for attackers offer an uneven spacing as a
+  setting, so an uneven one is missed by design (doc 119 §3).
+- **Idea:** a smart-home device talks to the same few places for years. A place it never used before, contacted again and again through its first day, stands out **at any rhythm**.
+  Doc 122 already defines "a place it never used before", and the kernel's bench image is getting that memory.
+
+## 1. What is counted
+
+- **Place, new, learning time (3 days), device-days:** as in doc 122 §3, taken from its program, unchanged.
+- **Reading:** in how many different hours of the first 24 the device sent anything to the new place. An hour is 60 minutes counted from the first contact, so 24 at most.
+- **Alert:** when a new place reaches H hours; one per device and place.
+- **Tried:** H = 4, 6, 8, 12, 18, 24, each for the three kinds of place `net` (/24), `host` (full name) and `name` (registered domain).
+- An attempt without an answer counts as a contact: the saved tables do not tell them apart. Malware whose server is down keeps trying too.
+
+## 2. Data
+
+| Part | What | Use |
+|---|---|---|
+| Development | UNSW-IoTraffic, 27 smart-home devices, each one's days before its cut | choose the kind and H |
+| Set aside | the same devices from the cut on | tried once, with the numbers committed before |
+
+- The tables that doc 122 saved from these recordings are on the Mac. No recording is opened again.
+- **Both parts are used data.** Doc 122 counted the bytes sent to new places, doc 124 the places a day. Known from there: 437 full names over all devices and the whole time, learning included, and
+  that the highest device met 22 registered domains in a day. **Nobody looked at how long a device keeps using a new place.** So a pass confirms on used data; it is not an unseen test.
+- Smart-home devices only. Not smart TVs (doc 125 showed 12 new places with 1 MB or more in 23 days), not computers, not phones.
+
+## 3. Choice and bars, fixed now
+
+- **Bars:** at most 0.01 alerts a device and day over all devices, and no single device above 0.14, as in doc 122.
+- **Choice on the development part:** for each kind the smallest H that meets both bars. Of these the smallest H wins; at a tie `net`, then `host`, then `name`.
+- If no H meets the bars, the idea fails and the set-aside part is not read.
+- **Test:** the chosen pair, once, on the set-aside part, same bars. History from the development days counts as known.
+
+## 4. What each H would see
+
+Computed from made-up calls, 2,000 each, not measured on malware. Each gap is drawn evenly around the mean:
+
+| Mean gap, spread | 4 | 6 | 8 | 12 | 18 | 24 |
+|---|---|---|---|---|---|---|
+| 10 min, ±50% | 100% | 100% | 100% | 100% | 100% | 100% |
+| 60 min, ±50% | 100% | 100% | 100% | 100% | 100% | 2% |
+| 60 min, ±100% | 100% | 100% | 100% | 100% | 71% | 0% |
+| 120 min, ±50% | 100% | 100% | 100% | 86% | 0% | 0% |
+| 240 min, ±50% | 100% | 94% | 9% | 0% | 0% | 0% |
+| 480 min, ±50% | 48% | 0% | 0% | 0% | 0% | 0% |
+| 60 min, ±50%, device on for 8 hours | 100% | 99% | 33% | 0% | 0% | 0% |
+
+- **This says only what the arithmetic allows.** It is no detection rate.
+- With H at 18 or more the rule would add little: it would miss calls every two hours.
+
+## 5. Prediction
+
+**It fails, 60% sure.** A maker that moves its service to a new address or name gives every device a new place that it then uses all day. That is the same picture. If it passes, then for `name` with H of 8 or 12.
+
+## 6. What a result would mean
+
+- **Pass:** a report "this device keeps contacting a place it never used before" for smart-home devices, on the bench first, with the operator's yes in the kernel session. It needs 24 bits
+  beside each new place in the table of doc 122.
+- **Fail:** the count and its cause go into the table of doc 119, and irregular call-homes stay a gap that we name openly.
+- **Not shown in any case:** that real malware is found; malware that uses a place the device already knows, such as a large cloud service; calls through the first three days.
+
+## 7. The run
+
+| File | SHA-256 |
+|---|---|
+| `lab/call_home.py` | `f9b7d6d65cc3bd9837c2fedcc065d40e2c3f99f8f0f56dfa94fbb57fc8249220` |
+| `lab/new_place.py` (doc 122, unchanged) | `4f2a3eeda8714d1a9ff51b5c53d7309ebac7d5ef1c8920a1ff2cc64d722107b4` |
+
+- **Self-test:** hours at the border of 24, known places, places first met while learning, late names; and on 300 random tables the new places and their first minutes are the same as doc 122's program finds.
+- **Order:** this plan is committed; intel-data reads it and notes the use of the data; the development part; the choice is committed; the set-aside part, once; the recount.
