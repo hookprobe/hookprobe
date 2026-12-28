@@ -227,12 +227,11 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
     (ADR 0079 amendment 3; `docs/storage/snapshot-schedule.md`, "As built"). `hsp-sync schedule` shows and
     sets it; the node refuses anything below the floor and it cannot be turned off. Two engine faults found
     and fixed on the way (removing the newest snapshot, and a restore, never finished through an event loop
-    with thirty snapshots on the volume). Tested on the Mac only. Open: the kernel's storage service starts
-    the schedule (HomePods); the same in Mission Control (waits for the operator); below the floor or off
+    with thirty snapshots on the volume). Tested on the Mac only. The kernel's bench storage service starts
+    the default schedule (`[P-stor-hsp]`, the node's own snapshots; label fixed by #3086). Open: the same in Mission Control (waits for the operator); below the floor or off
     (not approved; belongs with the recovery key).
 14. A quota for each namespace: approved by the operator 2026-12-26 and **built** (ADR 0079 amendment 2;
-    `docs/storage/namespace-quota.md`, "As built"). Root version 3. Open: the kernel's storage service gives
-    the engine the memory for the numbers (`Fs::keep_use`; without it nothing is counted or refused); the same
+    `docs/storage/namespace-quota.md`, "As built"). Root version 3. In force in the kernel's bench storage service since 2026-12-28 (HomePods, #3086: `Fs::keep_use` at every mount, QEMU row `[P-stor-quota]`; `storsvc` is a bench feature, not in the shipping image). Open: the same
     in Mission Control (waits for the operator); a run on the bench disk. The owner's command is in `hsp-sync`
     since 2026-12-27: `usage` prints a namespace's numbers, `limit --mb M` sets its limit (loopback test
     `the_owner_sets_a_limit_and_a_push_past_it_is_skipped_until_the_limit_is_raised`). A snapshot a device
