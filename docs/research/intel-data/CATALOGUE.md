@@ -5,7 +5,7 @@
 > RESEARCH = research/non-commercial; COMMERCIAL = paid licence; RESTRICTED = agreement/membership; UNKNOWN = not verified.
 > Gate columns are `licensing.decide()` for each purpose: ✅ allowed, — denied.
 
-Sources: COMMERCIAL 18, OPEN 99, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — total 223.
+Sources: COMMERCIAL 18, OPEN 100, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — total 224.
 
 ## attack_simulation
 
@@ -251,6 +251,7 @@ Sources: COMMERCIAL 18, OPEN 99, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tota
 | `spamhaus-drop` | [Spamhaus DROP / DROPv6 / ASN-DROP](https://www.spamhaus.org/blocklists/do-not-route-or-peer/) | The Spamhaus Project / Spamhaus Technolo / GB | RESTRICTED | — | — | — | public_download | 5 | verified |
 | `lu-circl-hashlookup` | [CIRCL hashlookup](https://circl.lu/services/hashlookup/) | CIRCL / LU | OPEN | ✅ | ✅ | ✅ | public_download | 4 | verified |
 | `ro-bitdefender-malware-ioc` | [Bitdefender Labs malware-ioc repository](https://github.com/bitdefender/malware-ioc) | Bitdefender / RO | UNKNOWN | — | — | — | public_download | 4 | verified |
+| `adguard-dns-filter` | [AdGuard DNS filter](https://github.com/AdguardTeam/AdGuardSDNSFilter) | AdGuard / - | OPEN | — | ✅ | ✅ | public_download | 3 | partially_verified |
 | `certfr-avis-alertes-ioc` | [CERT-FR advisories, alerts, CTI reports and IoC feeds](https://cert.cyber.gouv.fr/) | CERT-FR (ANSSI) / FR | OPEN | ✅ | ✅ | ✅ | public_download | 3 | verified |
 | `ch-govcert-cti-github` | [GovCERT.ch CTI repository (IOC lists and reports)](https://github.com/govcert-ch/CTI) | GovCERT.ch (operational CERT within BACS / CH | UNKNOWN | — | — | — | public_download | 3 | verified |
 | `cins-army` | [CINS Army list (ci-badguys)](https://cinsscore.com/) | Sentinel IPS (Collective Intelligence Ne / US | UNKNOWN | — | — | — | public_download | 3 | partially_verified |

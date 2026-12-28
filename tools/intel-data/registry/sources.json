@@ -347,6 +347,56 @@
    "notes": "Community YARA rules each carry their author's licence; hunting requires authentication. Platform terms as in abusech-urlhaus notes (non-profit free tier; commercial via Spamhaus; s.7.3 AI-training ban without Spamhaus written consent; Auth-Key mandatory since 2025-06-30)."
   },
   {
+   "id": "adguard-dns-filter",
+   "name": "AdGuard DNS filter",
+   "organisation": "AdGuard",
+   "country": null,
+   "geographic_coverage": "global",
+   "source_url": "https://github.com/AdguardTeam/AdGuardSDNSFilter",
+   "download_url": "https://adguardteam.github.io/HostlistsRegistry/assets/filter_1.txt",
+   "api_endpoint": null,
+   "description": "Domains that AdGuard's DNS service blocks: adverts, trackers, some malware. Composed of several AdGuard filters, EasyList and EasyPrivacy.",
+   "category": "threat_intel",
+   "subcategories": [
+    "dns",
+    "adverts",
+    "trackers"
+   ],
+   "data_format": [
+    "TXT (adblock syntax)"
+   ],
+   "machine_readable": true,
+   "records": null,
+   "collection_period": null,
+   "publication_date": null,
+   "last_update": null,
+   "update_frequency": "expires after 4 days (metadata)",
+   "labels_available": null,
+   "label_quality": "editorial; changes daily",
+   "known_limitations": "A block list, not a list of malicious domains.",
+   "license_id": "gpl-3.0",
+   "license_class": "OPEN",
+   "commercial_use": "yes",
+   "training_use": "unclear",
+   "redistribution": "yes",
+   "attribution": "keep the GPL notice",
+   "personal_data": "none",
+   "sensitivity": "low",
+   "access": "public_download",
+   "collaboration_route": null,
+   "recommended_use": "local measurement only; not in the repository, not in the product",
+   "collections": [],
+   "priority": 3,
+   "acquisition": null,
+   "verified_on": "2026-12-28",
+   "verification_status": "partially_verified",
+   "evidence": [
+    "https://github.com/AdguardTeam/AdGuardSDNSFilter",
+    "https://github.com/AdguardTeam/HostlistsRegistry"
+   ],
+   "notes": "GitHub's licence field says GPL-3.0 for both repositories (read 2026-12-28); the licences of the composed lists were not checked one by one. filter_1.txt is 5,070,369 bytes in the repository on 2026-12-28. Acquired 2026-12-28 by Neuro on the operator's words in its session, \"Yes, run it\", into Neuro's cache m129/list: version 1.0.91.59, 5,070,369 bytes, SHA-256 032ed6f36d6f0dad32bd1783ac7d2d4d8f057f5a3aadc58f0c6a9da609188cd0 (intel-data hashed it, equal). For doc 129 only."
+  },
+  {
    "id": "alienvault-otx",
    "name": "LevelBlue (AlienVault) Open Threat Exchange (OTX)",
    "organisation": "LevelBlue (formerly AT&T Cybersecurity / AlienVault)",
@@ -1647,7 +1697,7 @@
     "https://github.com/GintsEngelen/WTMC2021-Code",
     "https://intrusion-detection.distrinet-research.be/WTMC2021/"
    ],
-   "notes": "The licence section on the dataset page only says the data is 'publicly available for researchers' and asks for citation of the ICISSP paper. UNB CIC FAQ (datasets index page), answering the question 'What is your policy of using your dataset collections by private companies, for commercial use?', says: 'You may redistribute, republish, and mirror our datasets in any form; however, any use or redistribution of the data must include a citation to the dataset and the research paper listed on the webpage.' This is permissive in practice but is not a formal licence and does not expressly grant commercial or model-training rights, so it is classed RESEARCH/unclear. Get written confirmation from CIC before commercial training. The download link leads to a registration form. Kaggle re-uploads carry conflicting licence fields (chethuhn/network-intrusion-dataset says 'CC0: Public Domain'; dhoogla/cicids2017 says 'CC BY-NC-SA 4.0'). Neither overrides UNB's terms. READ 2026-12-28 (planned before the read): all five days once for doc 127 (many ports of an inside device without an answer), 0 alerts in 19.94 device-days on machines that count; the machine taken over on Thursday alerted 12 times. Now spent for it. Evaluation only. Earlier reads: see sealed.json.",
+   "notes": "The licence section on the dataset page only says the data is 'publicly available for researchers' and asks for citation of the ICISSP paper. UNB CIC FAQ (datasets index page), answering the question 'What is your policy of using your dataset collections by private companies, for commercial use?', says: 'You may redistribute, republish, and mirror our datasets in any form; however, any use or redistribution of the data must include a citation to the dataset and the research paper listed on the webpage.' This is permissive in practice but is not a formal licence and does not expressly grant commercial or model-training rights, so it is classed RESEARCH/unclear. Get written confirmation from CIC before commercial training. The download link leads to a registration form. Kaggle re-uploads carry conflicting licence fields (chethuhn/network-intrusion-dataset says 'CC0: Public Domain'; dhoogla/cicids2017 says 'CC BY-NC-SA 4.0'). Neither overrides UNB's terms. READ 2026-12-28 (planned before the read): all five days once for doc 127 (many ports of an inside device without an answer), 0 alerts in 19.94 device-days on machines that count; the machine taken over on Thursday alerted 12 times. Now spent for it. Evaluation only. Earlier reads: see sealed.json. PLANNED 2026-12-28 (operator: yes; written before the read): doc 129 reads the DNS packets (port 53) of all five days once, to count which names an advert filter would block. A measurement: no rule or limit is tested. Evaluation only.",
    "adapter": "cicflowmeter_csv"
   },
   {
@@ -11200,7 +11250,7 @@
     "https://datadryad.org/api/v2/versions/392848/files",
     "https://datadryad.org/dataset/doi:10.5061/dryad.w0vt4b94b"
    ],
-   "notes": "Licence checked 2026-11-22 on the pages. The Dryad API licence field and the dataset page both say CC0 1.0. The README asks only for a citation. personal_data: full payloads, lab devices (judgement). Recorded in place 2026-12-13 (operator: \"Yes, register it\"): the operator's copy in Neuro's cache. pcaps.zip (13,919,387,057 bytes) matches Dryad's published sha-256 feb647d4…0e68 (version 392848); the 27 extracted pcaps match the zip's names, sizes and CRC-32; per-file SHA-256 in intel-data raw/unsw-iotraffic/SHA256SUMS; audit acquisition feb647d4…. Moved 2026-12-25 (operator, in the Neuro session): pcaps.zip is now at /Volumes/THINKPAD/hookprobe-archive/neuro/dna-v2/data/unsw-iotraffic/pcaps.zip, re-hashed there by intel-data, equal; the 26 extracted .pcap files were deleted, the one .pcapng was moved with the zip. Used for training: 301 anonymised benign windows in Neuro's mixF (ftFg), see RELEASE-DATA-REVIEW-2026-12-13.md. Not sealed. Doc 110 (2026-12-25): first half per device read for its dev result; the second half was read once as its home-side test (0 alerts in 1,053 device-days). That half was used before (docs 61, 98-105). Doc 111: same reads and result. Frame headers counted 2026-12-26: of 95,543,405 frames none has a public IPv6 address, IP length 0 or a second VLAN tag; 7 are cut short. READ 2026-12-27 by doc 115: all days of the 27 captures, 0 alerts of kernel rules 117 and 118 in 1,497.03 device-days; 118 PASS, 117 not tested (no device opened an inside admin connection). Spent for both. READ twice 2026-12-27 by Neuro, first half only: web rules v6 (doc 117); DNS answers and inside contacts, 1,047 device-days (doc 119). READ 2026-12-27 for doc 120, first half: minutes with a sent frame, no rule run; Recount equal. READ 2026-12-27 for doc 122 (uploads to new places), tool 4f2a3eed…: first half twice, second half once, PASS on used data, spent. Recount equal. §12: first half's saved counts. READ 2026-12-27 for doc 123 (names that do not exist), doc 61's saved lookup lists: first half as dev, second half once, 0 alerts in 583.9 device-days, PASS on used data, spent. Recount equal. READ 2026-12-27 for doc 124 (many places), doc 122's saved counts: first half as dev, second half once, 0 alerts in 769.5 device-days, PASS on used data, spent. Recount equal. READ 2026-12-28 for doc 127 (ports without answer), all days once: 0 alerts in 1,497.03 device-days, PASS, spent. READ 2026-12-28: doc 128 (hours at a new place), first half's counts only: FAIL."
+   "notes": "Licence checked 2026-11-22 on the pages. The Dryad API licence field and the dataset page both say CC0 1.0. The README asks only for a citation. personal_data: full payloads, lab devices (judgement). Recorded in place 2026-12-13 (operator: \"Yes, register it\"): the operator's copy in Neuro's cache. pcaps.zip (13,919,387,057 bytes) matches Dryad's published sha-256 feb647d4…0e68 (version 392848); the 27 extracted pcaps match the zip's names, sizes and CRC-32; per-file SHA-256 in intel-data raw/unsw-iotraffic/SHA256SUMS; audit acquisition feb647d4…. Moved 2026-12-25 (operator, in the Neuro session): pcaps.zip is now at /Volumes/THINKPAD/hookprobe-archive/neuro/dna-v2/data/unsw-iotraffic/pcaps.zip, re-hashed there by intel-data, equal; the 26 extracted .pcap files were deleted, the one .pcapng was moved with the zip. Used for training: 301 anonymised benign windows in Neuro's mixF (ftFg), see RELEASE-DATA-REVIEW-2026-12-13.md. Not sealed. Frame headers counted 2026-12-26: of 95,543,405 frames none has a public IPv6 address, IP length 0 or a second VLAN tag; 7 are cut short. READS (\"halves\" = each device's days before and after its cut; recounted by intel-data, equal, from doc 120 on, where doc 127's homes were rescored only). Second half used before by docs 61, 98-105. Docs 110, 111 (2026-12-25): first half dev, second half once, 0 alerts in 1,053 device-days. 2026-12-27: doc 115 all days, rules 117 and 118, 0 alerts in 1,497.03 device-days (117 not tested: no inside admin connection); docs 117, 119 first half (web rules v6; DNS answers, inside contacts); doc 120 first half, minutes with a sent frame; doc 122 uploads to new places, doc 123 missing names (0 in 583.9), doc 124 many places (0 in 769.5): first half dev, second half once, PASS on used data. 2026-12-28: doc 127 ports without answer, all days once, 0 in 1,497.03, PASS; doc 128 hours at a new place, first half only, FAIL, second half unread for it. Spent for each of these questions. PLANNED 2026-12-28 (operator: yes; written before the read): doc 129, saved name tables, both halves, which names an advert filter would block."
   },
   {
    "id": "unsw-nb15",
@@ -11457,7 +11507,7 @@
     "https://zenodo.org/api/records/22709549",
     "https://watchingthewatchers.github.io/watchingthewatchers/paper.pdf"
    ],
-   "notes": "All eleven Zenodo records read by intel-data on 2026-12-27: licence field cc-by-4.0, open access. Paper: PoPETs 2027, CC BY 4.0. Other records of the same project (raw captures) carry cc-zero or no licence field: check each before use. personal_data is a judgement: lab TVs, no residents; device addresses are in the files. Acquired 2026-12-27 by Neuro on the operator's words in its session, \"Yes, download them\" (11 files, 6.9 GB, Hugging Face, to the Mac), into Neuro's cache tv-watchers-2026. Those are re-packed copies (Zenodo-ML), smaller than the originals, some with the licence tag \"other\": their published sums prove the copy, not equality with the Zenodo files. Six of the files are sealed, see sealed.json. Read for doc 125 on 2026-12-27: the five development files in full by Neuro and by intel-data (own program, equal figures); the six once, for one rule. Facts for users: Sony (both) and Hisense use encrypted DNS (port 853), so 51 to 82% of their bytes have no name; Sony and Fire each hold two network addresses that never send in the same hour; exact repeated rows occur (13.0 million in Fire, 5.7 million in Sony); Roku, TCL (Roku OS) and Xumo hold no DNS answer with code 3. Read again on 2026-12-27 for doc 126 (upload volume): the five development files only, by Neuro and by intel-data with its own program, equal figures; no rule came of it. The exact repeats are on the outgoing side only (26% of outgoing rows in Sony, 51% in Fire): drop them before any upload count."
+   "notes": "All eleven Zenodo records read by intel-data on 2026-12-27: licence field cc-by-4.0, open access. Paper: PoPETs 2027, CC BY 4.0. Other records of the same project (raw captures) carry cc-zero or no licence field: check each before use. personal_data is a judgement: lab TVs, no residents; device addresses are in the files. Acquired 2026-12-27 by Neuro on the operator's words in its session, \"Yes, download them\" (11 files, 6.9 GB, Hugging Face, to the Mac), into Neuro's cache tv-watchers-2026. Those are re-packed copies (Zenodo-ML), smaller than the originals, some with the licence tag \"other\": their published sums prove the copy, not equality with the Zenodo files. Six of the files are sealed, see sealed.json. Read for doc 125 on 2026-12-27: the five development files in full by Neuro and by intel-data (own program, equal figures); the six once, for one rule. Facts for users: Sony (both) and Hisense use encrypted DNS (port 853), so 51 to 82% of their bytes have no name; Sony and Fire each hold two network addresses that never send in the same hour; exact repeated rows occur (13.0 million in Fire, 5.7 million in Sony); Roku, TCL (Roku OS) and Xumo hold no DNS answer with code 3. Read again on 2026-12-27 for doc 126 (upload volume): the five development files only, by Neuro and by intel-data with its own program, equal figures; no rule came of it. The exact repeats are on the outgoing side only (26% of outgoing rows in Sony, 51% in Fire): drop them before any upload count. PLANNED 2026-12-28 (operator: yes; written before the read): doc 129, the saved name tables of the five development files, which names an advert filter would block. The six sealed files stay closed."
   },
   {
    "id": "yara-forge",
