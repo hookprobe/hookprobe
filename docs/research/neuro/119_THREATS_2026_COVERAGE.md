@@ -132,7 +132,7 @@ Order by use for the owner and by effort. All are "see and tell", none blocks un
 | # | Change | Why | Harmless evidence | Who |
 |---|---|---|---|---|
 | 1 | Rule 117 also watches 23, 2323 and 5555 | how botnets spread in homes; missed in our lab | 0 in 1,047 device-days | approved, in hookprobe/hookprobe#3100 (§5.2) |
-| 2 | Report an outside name that is answered with an inside, loopback or zero address (report only) | the Kimwolf trick, also used against routers and cameras | 0 of 741,136 answers; media servers still to be checked | approved, in #3100 as rule 151 (§5.2) |
+| 2 | Report an outside name that is answered with an inside, loopback or zero address (report only) | the Kimwolf trick, also used against routers and cameras | 0 of 741,136 answers on smart-home devices; Windows computers, media servers and filtering DNS services do raise it (§5.3) | approved, in #3100 as rule 151 (§5.2) |
 | 3 | Program download rule | the step after most break-ins | doc 110, PASS | waiting in HomePods' session |
 | 4 | IPv6 in rule 118 | uploads over IPv6 are invisible | doc 115 | approved, in #3100 (§5.2) |
 | 5 | Report when many Wi-Fi devices vanish at once | the only trace of jamming or forced disconnection without a second radio | doc 120: 1 case with others still working in 68.7 days, probably a missing day in the recording; a leave counter comes first | Neuro counts, HomePods builds |
@@ -178,6 +178,34 @@ first version and the one of the pull request (5a4248097) gave the same alerts:
   own ever comes back in. That version, unchanged by us: 19 of 19, ordinary traffic quiet, no alert lost. Not tested on a board.
 
 `tools/neuro-research/lab/check_branch.py REF FOLDER` repeats all of this for any kernel branch in about two minutes and lists every alert that changed.
+
+### 5.3 Rule 151 and ordinary lookups that get an inside address (2026-12-28)
+
+Our count of 741,136 answers was on smart-home devices. Computers and media servers do get inside addresses for public names. We asked public DNS servers for well-known names on
+2026-12-28 and replayed the answers through the kernel of 15a4eae81:
+
+| Lookup | Real answer | Rule 151 |
+|---|---|---|
+| Windows tests its connection: `dns.msftncsi.com`, IPv6 | `fd3e:4f5a:5b81::1`, the same from two DNS services | **reports it** |
+| A Plex app finds the media server at home: `192-168-1-10.<id>.plex.direct` | the address written in the name | **reports it** |
+| A mail server asks a block list: `2.0.0.127.zen.spamhaus.org` | `127.0.0.2` and similar, meaning "listed" | **reports it** |
+| A filtering DNS service blocks a name (AdGuard; Cloudflare 1.1.1.2) | `0.0.0.0`, over IPv6 `::` | **reports both** |
+
+- **Known elsewhere:** other routers' logs show the same false warnings for [the Windows test](https://discourse.pi-hole.net/t/finding-the-source-of-a-dns-rebind-attack-via-dns-msftncsi-com/53449) and for
+  [Plex](https://forums.plex.tv/t/adding-plex-direct-to-dns-rebinding-protection-whitelist/754355).
+- **Why it matters although the event is low and blocks nothing:** the rule reports once per device in its waiting time. A harmless lookup starts that time, and a real attack within it raises no event.
+- **How often it happens in a home was not measured.** We do not know how many Windows computers ask for the IPv6 answer, or how often.
+
+**Proposed to HomePods**, each narrow:
+
+1. **Windows test:** quiet for exactly this name with exactly this address. No attacker chooses that answer.
+2. **Plex:** quiet when the answer is the address written in the first part of a name under `plex.direct`. This leaves a hole: the name works for any inside address, so an attacker could use it. The
+   alternative is to keep the report and say "often a media server".
+3. **Block lists of mail servers:** quiet when the name starts with four numbers and the answer lies in 127.0.0.0/8, except 127.0.0.1.
+4. **`0.0.0.0` and `::`:** when several unrelated names in the home get only this answer, the DNS service is a filter; from then on count them and do not report. Until then report. The number of names is
+   not measured; 3 is our guess. It hides an attack with `0.0.0.0` in homes with such a service.
+
+`tools/neuro-research/lab/inside_answers.py` holds nine cases: the five above, and four that must still be reported, among them the same names with another address. 15a4eae81: 4 of 9 as wanted.
 
 ## 6. What we should say openly
 
