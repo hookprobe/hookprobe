@@ -200,7 +200,10 @@ pub fn submit(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<Ou
             }
         };
         return match res {
-            Ok(seq) => Ok(Outcome { seq, ..preview }),
+            Ok(seq) => {
+                crate::devpolicy::reset_new(); // D-01: the `new_devices` setting went with the approvals (one record)
+                Ok(Outcome { seq, ..preview })
+            }
             Err(oj::JErr::Full) => refuse(c, "journal full"),
             Err(oj::JErr::RolledBack) => refuse(c, "rolled back: this journal is older than its anchored state — a factory reset is required before new owner changes"),
             Err(_) => refuse(c, "storage error"),
@@ -229,7 +232,7 @@ pub fn submit(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<Ou
     // target + value (and the before/after preview)
     let mut tbuf = [0u8; oj::TARGET_MAX];
     let (tlen, value, before, after, shadow): (usize, u8, &'static str, &'static str, &'static str) = match kind {
-        Kind::Artifact | Kind::OwnerKey | Kind::AlertHook | Kind::FactoryReset | Kind::LanAccess => return refuse(c, "kind"), #[cfg(feature = "kr3")] Kind::Conductor => return refuse(c, "kind"), #[cfg(feature = "htprt")] Kind::HtpDevice => return refuse(c, "kind"), #[cfg(feature = "htprt")] Kind::NodeKeys => return refuse(c, "kind"), // pairing goes through the node, never the rules API
+        Kind::Artifact | Kind::OwnerKey | Kind::AlertHook | Kind::FactoryReset | Kind::LanAccess | Kind::NewDevices => return refuse(c, "kind"), #[cfg(feature = "kr3")] Kind::Conductor => return refuse(c, "kind"), #[cfg(feature = "htprt")] Kind::HtpDevice => return refuse(c, "kind"), #[cfg(feature = "htprt")] Kind::NodeKeys => return refuse(c, "kind"), // pairing goes through the node, never the rules API
         Kind::DeviceLabel => {
             // G47: target = the device's MAC, value = the new label (owner_label grammar); remove = back to DEVICES.TXT
             let Some(m) = mac(target_s) else { return refuse(c, "target") };
@@ -260,9 +263,11 @@ pub fn submit(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<Ou
                     (_, "quarantine") => Pol::Quarantine,
                     _ => return refuse(c, "value"),
                 };
-                let (signed, pinned) = crate::devpolicy::signed_policy(&m);
+                // D-01: a device with no signed line goes back to the owner's `new_devices` default, not always to full
+                let line = crate::devpolicy::signed_policy(&m);
+                let (signed, pinned) = line.unwrap_or((Pol::Full, false));
                 let now = crate::devpolicy::policy_of(&m);
-                let would = if opc == OP_REMOVE { signed } else if v.strictness_pub() > signed.strictness_pub() || !pinned { v } else { signed };
+                let would = if opc == OP_REMOVE { line.map_or(crate::devpolicy::new_device_policy(), |l| l.0) } else if v.strictness_pub() > signed.strictness_pub() || !pinned { v } else { signed };
                 let sh = if opc == OP_SET && would != v { "signed DEVICES.TXT line (pinned)" } else { "" };
                 (6, v as u8, pol_name(now), pol_name(would), sh)
             } else {
@@ -272,7 +277,7 @@ pub fn submit(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<Ou
                     _ => return refuse(c, "value"),
                 };
                 let now = crate::devpolicy::shield_profile(&m);
-                let pinned = crate::devpolicy::signed_policy(&m).1;
+                let pinned = crate::devpolicy::signed_policy(&m).is_some_and(|l| l.1);
                 let (would, sh) = if pinned && opc == OP_SET { (now, "signed DEVICES.TXT line (pinned)") } else { (v, "") };
                 (6, v as u8, now.name(), would.name(), sh)
             }
@@ -430,6 +435,326 @@ fn kind_name(k: u8) -> &'static str {
     Kind::from_u8(k).map_or("?", |k| k.name())
 }
 
+// ---- D-01: the owner setting for new devices -----------------------------------------------------------------------
+//
+// `POST /api/new-devices` (form body): `value=full|internet_only|quarantine`, `approve=<MAC>[,<MAC>...]` (the devices
+// the owner confirmed from the preview), `reason`, `permanent=true` (to restrict), `owner_key`, `seq`, `dry_run=1`.
+// A device is NEW when it has neither a signed DEVICES.TXT line nor an owner `device_policy` rule; approving one is
+// writing an ordinary `device_policy` rule (`full`). The approvals are written FIRST and the setting LAST, so a
+// power cut in between leaves every decision as it was. `GET /api/new-devices`: the setting, what the last start
+// lost, and the new devices waiting.
+
+/// Who is asking (D-01 "no lockout"): the client address of the request and the DHCP lease table as Mission Control
+/// last copied it (`McState::lease_table`).
+pub struct Asker<'a> {
+    pub peer: [u8; 4],
+    pub leases: &'a [arch_aarch64::dhcpd::Lease],
+    pub lease_now: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AskerKind {
+    /// a LAN / Wi-Fi device holding a current lease for the request's address: `devpolicy` applies to it
+    Device([u8; 6]),
+    /// the management path (`actions::on_mgmt_path`), which `devpolicy` does not govern
+    Management,
+    Unknown,
+}
+
+fn asker_kind(a: &Asker) -> AskerKind {
+    if a.peer == [0; 4] {
+        return AskerKind::Unknown;
+    }
+    if let Some(l) = a.leases.iter().find(|l| l.used && l.ip == a.peer && l.expires > a.lease_now) {
+        return AskerKind::Device(l.mac);
+    }
+    if crate::actions::on_mgmt_path(u32::from_be_bytes(a.peer)) { AskerKind::Management } else { AskerKind::Unknown }
+}
+
+const APPROVE_MAX: usize = arch_aarch64::dhcpd::LEASES;
+
+/// The `approve` field: MAC addresses separated by `,` `;` or a space, each 12 hex digits with optional `:` / `-`
+/// between the pairs. Read from the raw body: the list can be longer than one 192-byte form field. Duplicates count
+/// once. Err = not such a list (or a zero / multicast address, or more than `APPROVE_MAX`).
+fn approve_list(body: &[u8], out: &mut [[u8; 6]; APPROVE_MAX]) -> Result<usize, ()> {
+    let s = core::str::from_utf8(body).map_err(|_| ())?;
+    let Some(v) = s.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == "approve").map(|(_, v)| v)) else { return Ok(0) };
+    let b = v.as_bytes();
+    let (mut i, mut n) = (0usize, 0usize);
+    let (mut cur, mut digits) = ([0u8; 6], 0usize);
+    loop {
+        let ch = match b.get(i) {
+            None => None,
+            Some(b'%') => {
+                let h = |x: Option<&u8>| x.and_then(|x| (*x as char).to_digit(16)).ok_or(());
+                let v = h(b.get(i + 1))? * 16 + h(b.get(i + 2))?;
+                i += 3;
+                Some(v as u8)
+            }
+            Some(b'+') => {
+                i += 1;
+                Some(b' ')
+            }
+            Some(&c) => {
+                i += 1;
+                Some(c)
+            }
+        };
+        match ch {
+            Some(c) if c.is_ascii_hexdigit() => {
+                if digits >= 12 {
+                    return Err(());
+                }
+                cur[digits / 2] = cur[digits / 2] << 4 | (c as char).to_digit(16).unwrap_or(0) as u8;
+                digits += 1;
+            }
+            Some(b':' | b'-') if (1..12).contains(&digits) && digits % 2 == 0 => {}
+            Some(b',' | b';' | b' ') | None => {
+                if digits == 12 {
+                    if cur == [0; 6] || cur[0] & 1 != 0 || n >= APPROVE_MAX {
+                        return Err(());
+                    }
+                    if !out[..n].contains(&cur) {
+                        out[n] = cur;
+                        n += 1;
+                    }
+                } else if digits != 0 {
+                    return Err(());
+                }
+                cur = [0; 6];
+                digits = 0;
+                if ch.is_none() {
+                    return Ok(n);
+                }
+            }
+            _ => return Err(()),
+        }
+    }
+}
+
+/// Has `m` a signed line or an owner rule (it is not new, and the setting never touches it)?
+fn nd_listed(m: &[u8; 6]) -> bool {
+    crate::devpolicy::signed_policy(m).is_some() || oj::device_policy(m).is_some()
+}
+
+/// Is `m` isolated or quarantined right now (never approved by turning the setting on)?
+fn nd_held(m: &[u8; 6]) -> bool {
+    crate::actions::isolated(m) || crate::devpolicy::policy_of(m) == Pol::Quarantine
+}
+
+/// What `POST /api/new-devices` did (or, for a dry run, would do).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NewDev {
+    /// the journal seq of the setting's record; 0 for a dry run, or when the setting already had this value
+    pub seq: u64,
+    pub dry: bool,
+    pub before: Pol,
+    pub after: Pol,
+    pub asker: AskerKind,
+    /// `device_policy` rules written for the approved devices (dry run: that would be written)
+    pub approvals: usize,
+    /// dry run only: why the real request would be refused ("" = it would be accepted)
+    pub would_refuse: &'static str,
+}
+
+fn jerr(e: oj::JErr) -> &'static str {
+    match e {
+        oj::JErr::Full => "journal full",
+        oj::JErr::TooManyRules => "too many rules",
+        oj::JErr::RolledBack => "rolled back: this journal is older than its anchored state — a factory reset is required before new owner changes",
+        _ => "storage error",
+    }
+}
+
+fn nd_append(kind: Kind, op: u8, target: &[u8], value: u8, reason: &str, tag: [u8; 4], ms: u64) -> Result<u64, &'static str> {
+    let mut r = oj::rec(kind, op, target, value, reason.as_bytes());
+    r.session = u32::from_le_bytes(tag);
+    r.ms = ms;
+    unsafe {
+        match ((*core::ptr::addr_of_mut!(J)).as_mut(), (*core::ptr::addr_of_mut!(DEV)).as_mut()) {
+            (Some(j), Some(d)) => j.append(&mut **d, r).map_err(jerr),
+            _ => Err("no journal"),
+        }
+    }
+}
+
+/// D-01: set the owner's policy for new devices. Every guard of `submit`, then, to restrict:
+/// * each approved device must be known (a lease) and not isolated or quarantined;
+/// * no lockout: the asking device must have a line or a rule already, or be among the approved ones, or the request
+///   must come over the management path; an asker that cannot be identified is refused;
+/// * the approvals and the setting must all fit in the journal, else nothing is written;
+/// * the approvals are written first, the setting last.
+pub fn new_devices(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth, a: &Asker) -> Result<NewDev, &'static str> {
+    let (mut b0, mut b1, mut b2, mut b3, mut b4, mut b5) = ([0u8; 192], [0u8; 192], [0u8; 192], [0u8; 192], [0u8; 192], [0u8; 192]);
+    let value_s = form_get(body, "value", &mut b0).unwrap_or("");
+    let reason = form_get(body, "reason", &mut b1).unwrap_or("");
+    let permanent = form_get(body, "permanent", &mut b2) == Some("true");
+    let key = form_get(body, "owner_key", &mut b3).unwrap_or("");
+    let seq: u64 = form_get(body, "seq", &mut b4).and_then(|v| v.parse().ok()).unwrap_or(0);
+    let dry = form_get(body, "dry_run", &mut b5) == Some("1");
+    let tag = crate::mcauth::session_tag(c.session);
+    if unsafe { (*core::ptr::addr_of!(J)).is_none() } {
+        install_ram(&[0u8; 32]);
+    }
+    let no = |why: &'static str| refuse(c, why).map(|_| NewDev { seq: 0, dry, before: Pol::Full, after: Pol::Full, asker: AskerKind::Unknown, approvals: 0, would_refuse: "" });
+    if !origin_ok(c.origin, c.host) {
+        return no("origin");
+    }
+    if !crate::mcauth::csrf_ok(c.session, c.csrf) {
+        return no("csrf");
+    }
+    if !crate::actions::rate_ok(tag, c.now_ms) {
+        return no("rate limited: at most 20 writes a minute per session");
+    }
+    if !crate::actions::accept_seq(tag, seq) {
+        return no("replay");
+    }
+    let after = match value_s {
+        "full" => Pol::Full,
+        "internet_only" => Pol::InternetOnly,
+        "quarantine" => Pol::Quarantine,
+        _ => return no("value: full | internet_only | quarantine"),
+    };
+    if reason.trim().len() < 3 {
+        return no("reason required");
+    }
+    let mut macs = [[0u8; 6]; APPROVE_MAX];
+    let Ok(na) = approve_list(body, &mut macs) else { return no("approve: MAC addresses separated by commas") };
+    let macs = &macs[..na];
+    let before = crate::devpolicy::new_device_policy();
+    let asker = asker_kind(a);
+    let need = macs.iter().filter(|m| !nd_listed(m)).count();
+    // no lockout: after this step the asking device is not new (it has a line or a rule, or is approved now)
+    let asker_ok = match asker {
+        AskerKind::Management => true,
+        AskerKind::Device(m) => nd_listed(&m) || macs.contains(&m),
+        AskerKind::Unknown => false,
+    };
+    let would = if after == Pol::Full {
+        if na > 0 { "approve: only when the setting restricts new devices" } else { "" }
+    } else if macs.iter().any(|m| !a.leases.iter().any(|l| l.used && l.mac == *m)) {
+        "approve: not a known device (no lease): give it a device_policy rule instead"
+    } else if macs.iter().any(nd_held) {
+        "approve: an isolated or quarantined device is never approved by this step"
+    } else if !asker_ok {
+        "lockout: approve the device you are using, or use the management path (the asking device must be known by its lease)"
+    } else if !unsafe { (*core::ptr::addr_of!(J)).as_ref().is_some_and(|j| j.room_for(need + oj::new_devices().is_none() as usize)) } {
+        "too many rules: the approvals and the setting do not all fit in the journal (nothing was changed)"
+    } else {
+        ""
+    };
+    let out = NewDev { seq: 0, dry, before, after, asker, approvals: need, would_refuse: would };
+    if dry {
+        return Ok(out);
+    }
+    if !would.is_empty() {
+        return no(would);
+    }
+    if after != Pol::Full && !permanent {
+        return no("permanent=true required");
+    }
+    if !auth.reauth(key.trim().as_bytes(), c.now_ms) {
+        return no("re-authentication failed");
+    }
+    // the approvals FIRST: a power cut before the setting lands leaves every device exactly as it was
+    let mut wrote = 0usize;
+    for m in macs.iter().filter(|m| !nd_listed(m)) {
+        if let Err(why) = nd_append(Kind::DevicePolicy, OP_SET, m, Pol::Full as u8, reason, tag, c.now_ms) {
+            return no(if wrote == 0 { why } else { "storage error part-way: some approvals were written (see the rules), the setting was NOT changed" });
+        }
+        wrote += 1;
+    }
+    // the setting LAST (full = the rule is removed: absent and full are the same thing)
+    let set = match (after, oj::new_devices()) {
+        (Pol::Full, None) => Ok(0),
+        (Pol::Full, Some(_)) => nd_append(Kind::NewDevices, OP_REMOVE, oj::NEW_DEVICES_TARGET, 0, reason, tag, c.now_ms),
+        (p, cur) if cur == Some(p as u8) => Ok(0),
+        (p, _) => nd_append(Kind::NewDevices, OP_SET, oj::NEW_DEVICES_TARGET, p as u8, reason, tag, c.now_ms),
+    };
+    match set {
+        Ok(seq) => {
+            crate::devpolicy::reset_new();
+            Ok(NewDev { seq, ..out })
+        }
+        Err(why) => no(if wrote == 0 { why } else { "storage error part-way: some approvals were written (see the rules), the setting was NOT changed" }),
+    }
+}
+
+fn mac_json(w: &mut crate::mcstate::JsonBuf, m: &[u8; 6]) {
+    use core::fmt::Write;
+    let _ = write!(w, "\"{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}\"", m[0], m[1], m[2], m[3], m[4], m[5]);
+}
+
+/// The answer to `POST /api/new-devices`. A dry run carries the preview: every known device (the lease table: current
+/// leases and those seen earlier), whether the setting would touch it and whether this request approves it.
+pub fn render_new_dev(o: &NewDev, body: &[u8], a: &Asker, w: &mut crate::mcstate::JsonBuf) {
+    use core::fmt::Write;
+    let _ = write!(w, "{{\"ok\":true,\"dry_run\":{},\"seq\":{},\"before\":\"{}\",\"after\":\"{}\",\"approvals\":{},\"asker\":", o.dry, o.seq, o.before.name(), o.after.name(), o.approvals);
+    match o.asker {
+        AskerKind::Device(m) => {
+            w.raw("{\"path\":\"device\",\"mac\":");
+            mac_json(w, &m);
+            w.raw("}");
+        }
+        AskerKind::Management => w.raw("{\"path\":\"management\",\"mac\":null}"),
+        AskerKind::Unknown => w.raw("{\"path\":\"unknown\",\"mac\":null}"),
+    }
+    if !o.dry {
+        w.raw("}");
+        return;
+    }
+    w.raw(",\"would_refuse\":");
+    if o.would_refuse.is_empty() { w.raw("null") } else { w.string(o.would_refuse) }
+    let mut macs = [[0u8; 6]; APPROVE_MAX];
+    let na = approve_list(body, &mut macs).unwrap_or(0);
+    w.raw(",\"devices\":[");
+    let mut k = 0;
+    for l in a.leases.iter().filter(|l| l.used) {
+        let m = w.mark();
+        let (pol, basis) = crate::devpolicy::policy_basis(&l.mac);
+        let isolated = crate::actions::isolated(&l.mac);
+        // listed = a line or a rule: the setting does not touch it; held = never approved here; new = it would be restricted
+        let state = if nd_held(&l.mac) { "held" } else if nd_listed(&l.mac) { "listed" } else { "new" };
+        w.raw(if k > 0 { ",{\"mac\":" } else { "{\"mac\":" });
+        mac_json(w, &l.mac);
+        let _ = write!(w, ",\"ip\":\"{}.{}.{}.{}\",\"active\":{},\"private_mac\":{},\"policy\":\"{}\",\"policy_basis\":\"{}\",\"isolated\":{},\"state\":\"{}\",\"approve\":{},\"asker\":{}}}",
+            l.ip[0], l.ip[1], l.ip[2], l.ip[3], l.expires > a.lease_now, arch_aarch64::dhcpd::mac_is_private(&l.mac), pol.name(), basis.name(), isolated, state,
+            macs[..na].contains(&l.mac), o.asker == AskerKind::Device(l.mac));
+        if w.overflow {
+            w.rewind(m);
+            break;
+        }
+        k += 1;
+    }
+    let _ = write!(w, "],\"count\":{}}}", k);
+}
+
+/// `GET /api/new-devices`: the setting, what the last start lost (rule 6: reported, never silent), and the new
+/// restricted devices seen (one notice each, RAM only, bounded: `devpolicy::note_new`).
+pub fn render_new_devices(w: &mut crate::mcstate::JsonBuf) {
+    use core::fmt::Write;
+    let rp = unsafe { LAST_REPLAY };
+    let refused = crate::devpolicy::info().file == 2;
+    let setting = crate::devpolicy::new_device_policy();
+    let _ = write!(w, "{{\"setting\":\"{}\",\"journal_damaged\":{},\"journal_rollback\":{},\"devices_file_refused\":{},\"warning\":", setting.name(), rp.damaged, rp.rollback, refused);
+    match (rp.rollback, rp.damaged, refused) {
+        (true, _, _) => w.string("an older copy of the owner journal was restored: no owner rule is applied, and this setting is off, until a factory reset"),
+        (_, true, _) => w.string("the owner journal was damaged at the last start: the rules after the damage are lost. A device whose rule was lost is treated as new; if this setting was lost, new devices get full access again. Check both."),
+        (_, _, true) if setting != Pol::Full => w.string("the signed DEVICES.TXT was refused: the devices it listed are treated as new"),
+        _ => w.raw("null"),
+    }
+    w.raw(",\"waiting\":[");
+    let now = crate::devpolicy::seen_now_ms();
+    let mut k = 0;
+    crate::devpolicy::for_each_new(&mut |e: &crate::devpolicy::Seen| {
+        w.raw(if k > 0 { ",{\"mac\":" } else { "{\"mac\":" });
+        mac_json(w, &e.mac);
+        let _ = write!(w, ",\"policy\":\"{}\",\"private_mac\":{},\"seen_s_ago\":{},\"alert_offered\":{}}}", e.pol.name(), arch_aarch64::dhcpd::mac_is_private(&e.mac), now.saturating_sub(e.ms) / 1000, e.alerted);
+        k += 1;
+    });
+    let _ = write!(w, "],\"more\":{}}}", crate::devpolicy::new_more());
+}
+
 /// `GET /api/owner-rules`
 pub fn render(w: &mut crate::mcstate::JsonBuf) {
     use core::fmt::Write;
@@ -467,6 +792,7 @@ pub fn render(w: &mut crate::mcstate::JsonBuf) {
                 let eff = crate::devpolicy::shield_profile(&m) == v;
                 (v.name(), eff, if eff { "" } else { "signed DEVICES.TXT line (pinned)" })
             }
+            Some(Kind::NewDevices) => (Pol::from_u8(r.value).unwrap_or(Pol::Full).name(), true, ""),
             Some(Kind::ShieldAllow) => {
                 let mal = crate::ioc::domain_listed(t) || crate::shield::cat_malicious(crate::shield::category_of(t));
                 ("allow", !mal, if mal { "confirmed malicious (threat-intel IOC or malware / phishing list)" } else { "" })
@@ -1224,6 +1550,188 @@ pub fn selftest() -> bool {
         " [P-ownerapi] {} — ADR 0055 owner-rules API: permanent set (re-auth + permanent=true) lands in the journal={} unconfirmed set refused={} wrong owner key refused={} dry run previews without writing={} broadcast MAC refused={} replayed seq refused={} foreign Origin refused={} revoke-all (re-auth, then no owner rule left)={} A-01 lan_access (preview / temporary in force / always / public refused / too broad refused / needs expires or permanent / remove)={}/{}/{}/{}/{}/{}/{}\n",
         if pass { "PASS" } else { "FAIL" }, set, unconfirmed, reauth, dry, bad_mac, replay, bad_origin, revoke_all,
         la_dry, la_tmp, la_always, la_public, la_broad, la_unconfirmed, la_remove
+    ));
+    pass
+}
+
+/// `[P-newdev]` — finding D-01: the owner setting for new devices through the API (`new_devices`, `submit`) and the
+/// journal. The forwarding side is `[P-newdev-fwd]`.
+pub fn newdev_selftest() -> bool {
+    use crate::devpolicy::{self as dp, Basis, Dest};
+    use crate::mcauth::{session_hex, verifier_for, Auth, Owner};
+    use arch_aarch64::dhcpd::{Lease, LEASE0};
+    let token: &[u8] = b"owner-key-for-the-newdev-test";
+    let salt = [9u8; 16];
+    let mut auth = Auth::new(Some(Owner { salt, verifier: verifier_for(&salt, token) }));
+    let id = match auth.login(token, 5_000, || Some([0x2d; 16])) { Ok(i) => i, Err(_) => return false };
+    let mut hex = [0u8; 32];
+    session_hex(&id, &mut hex);
+    let sess = core::str::from_utf8(&hex).unwrap_or("");
+    let mut tok = [0u8; 32];
+    let _ = crate::mcauth::csrf_token(Some(sess), &mut tok);
+    let csrf = core::str::from_utf8(&tok).unwrap_or("");
+    install_ram(&[0x2du8; 32]);
+    oj::clear();
+    dp::load_text(b"");
+    dp::reset_new();
+    crate::actions::reset();
+    // the household: A asks (10.99.0.21), B and C hold leases, D was seen earlier (its lease ran out)
+    let m = |b: u8| [0x02u8, 0, 0, 0, 0, b];
+    let (ma, mb, mc, md) = (m(0xa1), m(0xa2), m(0xa3), m(0xa4));
+    let lease = |mac: [u8; 6], ip: u8, expires: u64| Lease { used: true, mac, ip: [10, 99, 0, ip], expires, ..LEASE0 };
+    let leases = [lease(ma, 21, 2_000), lease(mb, 22, 2_000), lease(mc, 23, 2_000), lease(md, 24, 500)];
+    let from = |peer: [u8; 4]| Asker { peer, leases: &leases, lease_now: 1_000 };
+    let a = from([10, 99, 0, 21]);
+    let k = "&owner_key=owner-key-for-the-newdev-test";
+    let mut q = crate::actions::last_seq(crate::mcauth::session_tag(Some(sess)));
+    let mut now = 5_000u64;
+    let mut buf = [0u8; 400];
+    // one request: the next seq, 4 s later (the write rate limit is 20 a minute per session)
+    let mut form = |parts: &[&str], buf: &mut [u8; 400]| -> (usize, u64) {
+        use core::fmt::Write;
+        q += 1;
+        now += 4_000;
+        let mut w = crate::mcstate::JsonBuf::new(&mut buf[..]);
+        for p in parts {
+            w.raw(p);
+        }
+        let _ = write!(w, "&seq={}", q);
+        (w.len, now)
+    };
+    macro_rules! nd {
+        ($asker:expr, $($p:expr),+) => {{
+            let (n, t) = form(&[$($p),+], &mut buf);
+            new_devices(&Ctx { session: Some(sess), origin: "https://10.99.0.1", host: "10.99.0.1", csrf, now_ms: t }, &buf[..n], &mut auth, $asker)
+        }};
+    }
+    macro_rules! rule {
+        ($($p:expr),+) => {{
+            let (n, t) = form(&[$($p),+], &mut buf);
+            submit(&Ctx { session: Some(sess), origin: "https://10.99.0.1", host: "10.99.0.1", csrf, now_ms: t }, &buf[..n], &mut auth)
+        }};
+    }
+    let untouched = || oj::rule_count() == 0 && oj::new_devices().is_none() && dp::policy_of(&mb) == Pol::Full;
+    const LOCKOUT: &str = "lockout: approve the device you are using, or use the management path (the asking device must be known by its lease)";
+    // 1. the dry run previews and writes nothing; its answer lists the known devices
+    let d = nd!(&a, "value=quarantine&approve=02:00:00:00:00:a1,02-00-00-00-00-a2&reason=new+devices+wait&dry_run=1");
+    let mut jb = [0u8; 1400];
+    let mut w = crate::mcstate::JsonBuf::new(&mut jb[..]);
+    if let Ok(o) = &d {
+        render_new_dev(o, b"approve=02:00:00:00:00:a1,02-00-00-00-00-a2", &a, &mut w);
+    }
+    let js = core::str::from_utf8(w.bytes()).unwrap_or("");
+    let dry = d.is_ok_and(|o| o.dry && o.seq == 0 && o.before == Pol::Full && o.after == Pol::Quarantine && o.approvals == 2 && o.would_refuse.is_empty() && o.asker == AskerKind::Device(ma))
+        && untouched() && !w.overflow && js.contains("\"would_refuse\":null") && js.ends_with("\"count\":4}")
+        && js.contains("{\"mac\":\"02:00:00:00:00:a1\",\"ip\":\"10.99.0.21\",\"active\":true,\"private_mac\":true,\"policy\":\"full\",\"policy_basis\":\"default\",\"isolated\":false,\"state\":\"new\",\"approve\":true,\"asker\":true}")
+        && js.contains("\"mac\":\"02:00:00:00:00:a4\",\"ip\":\"10.99.0.24\",\"active\":false") && js.contains("\"state\":\"new\",\"approve\":false,\"asker\":false}");
+    // 2. no lockout: the asking device must be approved (or listed already), an asker that cannot be identified is
+    //    refused, the management path is accepted
+    let not_approved = nd!(&a, "value=quarantine&approve=02:00:00:00:00:a2&reason=new+devices+wait&permanent=true", k) == Err(LOCKOUT) && untouched();
+    let no_lease = nd!(&from([10, 99, 0, 99]), "value=quarantine&approve=02:00:00:00:00:a1&reason=new+devices+wait&permanent=true", k) == Err(LOCKOUT)
+        && nd!(&from([0; 4]), "value=internet_only&approve=02:00:00:00:00:a1&reason=new+devices+wait&permanent=true", k) == Err(LOCKOUT) && untouched();
+    crate::actions::set_mgmt_net(u32::from_be_bytes([192, 0, 2, 1]), 24);
+    let mgmt = nd!(&from([192, 0, 2, 7]), "value=quarantine&reason=new+devices+wait&dry_run=1").is_ok_and(|o| o.asker == AskerKind::Management && o.would_refuse.is_empty());
+    crate::actions::set_mgmt_net(0, 0);
+    let off_mgmt = nd!(&from([192, 0, 2, 7]), "value=quarantine&reason=new+devices+wait&dry_run=1").is_ok_and(|o| o.asker == AskerKind::Unknown && o.would_refuse == LOCKOUT);
+    let lockout = not_approved && no_lease && mgmt && off_mgmt;
+    // 3. never approved by this step: an isolated device, a quarantined one, one that is not known; a bad list
+    let _ = crate::actions::add(crate::actions::Kind::Isolate, crate::actions::Target::Mac(mc), 600);
+    const HELD: &str = "approve: an isolated or quarantined device is never approved by this step";
+    let isolated = nd!(&a, "value=quarantine&approve=02:00:00:00:00:a1,02:00:00:00:00:a3&reason=new+devices+wait&permanent=true", k) == Err(HELD) && untouched();
+    oj::test_rule(Kind::DevicePolicy, &mb, Some(Pol::Quarantine as u8));
+    let quarantined = nd!(&a, "value=quarantine&approve=02:00:00:00:00:a1,02:00:00:00:00:a2&reason=new+devices+wait&permanent=true", k) == Err(HELD) && oj::new_devices().is_none();
+    oj::test_rule(Kind::DevicePolicy, &mb, None);
+    let unknown = nd!(&a, "value=quarantine&approve=02:00:00:00:00:a1,02:00:00:00:00:77&reason=new+devices+wait&permanent=true", k).is_err()
+        && nd!(&a, "value=quarantine&approve=02:00:00:00:00:a1,zz&reason=new+devices+wait&permanent=true", k).is_err()
+        && nd!(&a, "value=lan_only&approve=02:00:00:00:00:a1&reason=new+devices+wait&permanent=true", k).is_err() && untouched();
+    let held = isolated && quarantined && unknown;
+    // 4. the approvals and the setting must all fit, else nothing changes (this journal holds 64 records a half)
+    let mut filled = true;
+    for i in 0..60u8 {
+        let t = [b'a' + i / 26, b'a' + i % 26, b'.', b'e', b'x', b'a', b'm', b'p', b'l', b'e'];
+        filled &= nd_append(Kind::ShieldBlock, OP_SET, &t, 1, "fill", [0; 4], 0).is_ok();
+    }
+    let no_room = filled && oj::rule_count() == 60
+        && nd!(&a, "value=quarantine&approve=02:00:00:00:00:a1,02:00:00:00:00:a2&reason=new+devices+wait&permanent=true", k)
+            == Err("too many rules: the approvals and the setting do not all fit in the journal (nothing was changed)")
+        && oj::rule_count() == 60 && oj::new_devices().is_none() && oj::device_policy(&ma).is_none();
+    install_ram(&[0x2du8; 32]);
+    oj::clear();
+    // 5. turned on: confirmation and the owner key are needed; the approvals are written first, the setting last
+    let unconfirmed = nd!(&a, "value=quarantine&approve=02:00:00:00:00:a1,02:00:00:00:00:a2&reason=new+devices+wait", k) == Err("permanent=true required")
+        && nd!(&a, "value=quarantine&approve=02:00:00:00:00:a1,02:00:00:00:00:a2&reason=new+devices+wait&permanent=true&owner_key=wrong") == Err("re-authentication failed") && untouched();
+    let on = nd!(&a, "value=quarantine&approve=02:00:00:00:00:a1,02:00:00:00:00:a2&reason=new+devices+wait&permanent=true", k);
+    let (mut sa, mut sb, mut ss) = (0u64, 0u64, 0u64);
+    oj::for_each(&mut |r: &oj::Rule| {
+        let t = &r.target[..r.tlen as usize];
+        match Kind::from_u8(r.kind) {
+            Some(Kind::DevicePolicy) if t == ma => sa = r.seq,
+            Some(Kind::DevicePolicy) if t == mb => sb = r.seq,
+            Some(Kind::NewDevices) => ss = r.seq,
+            _ => {}
+        }
+    });
+    let turned_on = unconfirmed && on.is_ok_and(|o| o.seq == ss && o.approvals == 2 && !o.dry) && sa > 0 && sa < sb && sb < ss && oj::rule_count() == 3
+        && dp::policy_basis(&ma) == (Pol::Full, Basis::OwnerRule) && dp::policy_basis(&mb) == (Pol::Full, Basis::OwnerRule)
+        && dp::policy_basis(&md) == (Pol::Quarantine, Basis::NewDevice) && dp::policy_basis(&m(0x77)) == (Pol::Quarantine, Basis::NewDevice);
+    // 6. one notice per new restricted device, bounded: 40 invented MACs fill neither the journal nor the table
+    let t0 = dp::seen_now_ms();
+    let refused = !dp::check(&md, Dest::Internet) && !dp::check(&md, Dest::DeviceMgmt) && dp::check(&md, Dest::Infra) && dp::check(&ma, Dest::DeviceMgmt);
+    let mut seen = (0usize, false);
+    dp::for_each_new(&mut |e: &dp::Seen| seen = (seen.0 + 1, e.mac == md && e.pol == Pol::Quarantine));
+    let mut mbuf = [0u8; 64];
+    let alert = dp::take_new_alert() == Some((md, Pol::Quarantine)) && dp::take_new_alert().is_none()
+        && dp::new_alert_msg(&md, &mut mbuf) == "new device 02:00:00:00:00:a4 restricted until approved";
+    for i in 0..40u8 {
+        dp::note_new(&[0x02, 0x99, 0, 0, 0, i], Pol::Quarantine, t0 + 1_000);
+    }
+    let mut total = 0usize;
+    dp::for_each_new(&mut |_e: &dp::Seen| total += 1);
+    let mut gb = [0u8; 2200];
+    let mut gw = crate::mcstate::JsonBuf::new(&mut gb[..]);
+    render_new_devices(&mut gw);
+    let gs = core::str::from_utf8(gw.bytes()).unwrap_or("");
+    let notices = refused && seen == (1, true) && alert && (2..=9).contains(&total) && dp::new_more() && oj::rule_count() == 3
+        && !gw.overflow && gs.starts_with("{\"setting\":\"quarantine\",\"journal_damaged\":false,\"journal_rollback\":false,\"devices_file_refused\":") && gs.contains(",\"waiting\":[{\"mac\":")
+        && gs.contains("{\"mac\":\"02:00:00:00:00:a4\",\"policy\":\"quarantine\",\"private_mac\":true,") && gs.ends_with("],\"more\":true}");
+    // 7. removing an approval: the preview says the device goes back to the new-device default, and it does
+    let rm_dry = rule!("op=remove&kind=device_policy&target=02:00:00:00:00:a2&reason=no+longer+ours&dry_run=1").is_ok_and(|o| o.before == "full" && o.after == "quarantine");
+    let rm = rule!("op=remove&kind=device_policy&target=02:00:00:00:00:a2&reason=no+longer+ours", k).is_ok() && dp::policy_basis(&mb) == (Pol::Quarantine, Basis::NewDevice);
+    let removal = rm_dry && rm;
+    // 8. internet_only (the asker has its rule: no approval needed), then a reboot: the journal replays the same state
+    let io = nd!(&a, "value=internet_only&reason=guests+get+the+internet&permanent=true", k).is_ok_and(|o| o.before == Pol::Quarantine && o.after == Pol::InternetOnly && o.approvals == 0 && o.seq > 0)
+        && dp::policy_basis(&md) == (Pol::InternetOnly, Basis::NewDevice) && dp::check(&md, Dest::Internet) && !dp::check(&md, Dest::DeviceMgmt) && !dp::check(&md, Dest::Lan)
+        && !dp::check(&mc, Dest::Internet); // C is still isolated: the isolation comes first
+    let same = nd!(&a, "value=internet_only&reason=guests+get+the+internet&permanent=true", k).is_ok_and(|o| o.seq == 0);
+    oj::clear();
+    let replayed = unsafe {
+        match ((*core::ptr::addr_of_mut!(J)).as_mut(), (*core::ptr::addr_of_mut!(DEV)).as_mut()) {
+            (Some(j), Some(d)) => !j.replay(&**d).damaged,
+            _ => false,
+        }
+    };
+    let reboot = io && same && replayed && oj::new_devices() == Some(Pol::InternetOnly as u8) && dp::policy_basis(&ma) == (Pol::Full, Basis::OwnerRule)
+        && dp::policy_basis(&mb) == (Pol::InternetOnly, Basis::NewDevice) && oj::rule_count() == 2;
+    // 9. back to full: the setting's rule is removed, the approvals stay ordinary rules
+    let off = nd!(&a, "value=full&approve=02:00:00:00:00:a2&reason=open+again", k).is_err()
+        && nd!(&a, "value=full&reason=open+again", k).is_ok_and(|o| o.seq > 0 && o.after == Pol::Full)
+        && oj::new_devices().is_none() && dp::policy_basis(&md) == (Pol::Full, Basis::Default) && oj::device_policy(&ma) == Some(Pol::Full as u8);
+    // 10. revoke-all removes the approvals and the setting in the same record
+    let again = nd!(&a, "value=quarantine&reason=new+devices+wait&permanent=true", k).is_ok_and(|o| o.approvals == 0) && dp::policy_of(&md) == Pol::Quarantine;
+    let revoked = rule!("op=revoke_all&reason=start+over&permanent=true", k).is_ok_and(|o| o.seq > 0) && oj::rule_count() == 0 && oj::new_devices().is_none()
+        && dp::policy_basis(&ma) == (Pol::Full, Basis::Default) && dp::policy_basis(&md) == (Pol::Full, Basis::Default);
+    let revoke_all = again && revoked;
+    // the journal rows (a reboot, a power cut between the approvals and the setting, revoke-all, compaction, room)
+    let jr = oj::newdev_rows();
+    oj::clear();
+    dp::load_text(b"");
+    dp::reset_new();
+    crate::actions::reset();
+    let reset = oj::new_devices().is_none() && dp::policy_of(&md) == Pol::Full && !dp::new_more();
+    let pass = dry && lockout && held && no_room && turned_on && notices && removal && reboot && off && revoke_all && jr == [true; 5] && reset;
+    arch_aarch64::_print(format_args!(
+        " [P-newdev] {} — finding D-01, the owner setting `new_devices` (full | internet_only | quarantine; a new device = no signed DEVICES.TXT line and no owner rule): the dry run lists the known devices and writes nothing={} | no lockout: asker not approved refused / asker without a lease refused / management path accepted, and only while it is one = {:?} | never approved by this step: isolated / quarantined / unknown device or bad request = {:?} | approvals + setting do not fit: refused, nothing changed={} | turned on (confirmation + owner key), approvals written first, the setting last={} | one notice per new restricted device, 40 invented MACs fill neither the journal nor the table (shown {} of {}, `more` set)={} | removing an approval previews and gives the new-device default={} | internet_only, then a reboot replays it={} | back to full keeps the approvals as rules={} | revoke-all removes the approvals and the setting together={} | journal: reboot / power cut between the approvals and the setting (every device as before; a torn setting record is reported) / revoke-all / compaction / room check = {:?} | tables reset={}\n",
+        if pass { "PASS" } else { "FAIL" }, dry, (not_approved, no_lease, mgmt, off_mgmt), (isolated, quarantined, unknown), no_room, turned_on, total, dp::SEEN_N, notices, removal, reboot, off, revoke_all, jr, reset
     ));
     pass
 }

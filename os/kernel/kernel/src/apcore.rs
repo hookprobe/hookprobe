@@ -2459,6 +2459,118 @@ pub fn selftest() -> bool {
     pass
 }
 
+/// `[P-newdev-fwd]` — finding D-01 on the forwarding paths: the owner's `new_devices` setting, through the same
+/// `forward4` / `client6` as [P-apcore]. The setting is put in the owner table as a replayed record would.
+pub fn newdev_selftest() -> bool {
+    use crate::devpolicy::{self as dp, Basis, Dest, Pol};
+    use crate::ownerjournal::{self as oj, Kind};
+    let cfg = FwdCfg { our_ip: [10, 99, 0, 1], me: [0x02, 0, 0, 0, 0, 0x01], inside_net: [10, 99, 0] };
+    let wan = WanView { ip: [100, 64, 7, 9], mac: [0x02, 0x77, 0, 0, 0, 0x09], gw_mac: [0x02, 0x77, 0, 0, 0, 0x01], dns: [1, 1, 1, 1] };
+    let mut nic = FakeNic { t: 1000, wan_up: true, wan, nexthop: Some([0x02, 0x77, 0, 0, 0, 0x02]), mgmt: None, wan_ok: true, wan_n: 0, mgmt_n: 0, last: [0; 1600], last_len: 0 };
+    let mut pol = Policy::new();
+    let mut nst = NatStats::default();
+    let mut c = FwdCounters::default();
+    let mut nbuf = [0u8; 2048];
+    let mut f = [0u8; 400];
+    crate::shield::load_text(b"", b"");
+    dp::load_text(b"");
+    oj::clear();
+    crate::actions::reset();
+    dp::reset_new();
+    nh_clear();
+    let mut v6 = arch_aarch64::ip6lan::V6Lan::new();
+    let pd = [0x20, 0x01, 0x0d, 0xb8, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    v6.configure(&pd, 56, u32::MAX, &cfg.me, None);
+    let mut v6buf = [0u8; 1600];
+    let mut at = 5000u64;
+    let q = b"\x12\x35\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x04good\x07example\x00\x00\x01\x00\x01";
+    // What the device with MAC 02:00:00:00:00:<last> gets: [TCP 443 to the internet, UDP 53 to the AP, UDP 53 to another
+    // host, TCP 53 to the AP] over IPv4 (true = left on the WAN), then a TCP 443 SYN to the internet over IPv6.
+    macro_rules! probe {
+        ($last:expr) => {{
+        let last: u8 = $last;
+        let mut r4 = [false; 4];
+        for (i, (proto, dst, dport, pay)) in [(6u8, [93, 184, 216, 34], 443u16, &[][..]), (17, cfg.our_ip, 53, &q[..]), (17, [203, 0, 113, 53], 53, &q[..]), (6, cfg.our_ip, 53, &[][..])].iter().enumerate() {
+            let n = frame4(*proto, *dst, *dport, pay, &mut f);
+            f[11] = last;
+            let w = nic.wan_n;
+            let sent = forward4(&f[..n], If::Lan, nat::IF_WIFI, &cfg, &mut pol, &mut nst, &mut c, &mut nbuf, &mut nic, &mut |_: &[u8]| true);
+            r4[i] = sent && nic.wan_n == w + 1;
+        }
+        let mut f6 = [0u8; 74];
+        f6[0..6].copy_from_slice(&cfg.me);
+        f6[6..12].copy_from_slice(&[0x02, 0, 0, 0, 0, last]);
+        f6[12] = 0x86;
+        f6[13] = 0xdd;
+        f6[14] = 0x60;
+        f6[18..20].copy_from_slice(&20u16.to_be_bytes());
+        f6[20] = 6;
+        f6[21] = 64;
+        let mut src = pd;
+        src[15] = last;
+        f6[22..38].copy_from_slice(&src);
+        f6[38..54].copy_from_slice(&[0x20, 0x01, 0x0d, 0xb8, 0xee, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+        f6[54..56].copy_from_slice(&40000u16.to_be_bytes());
+        f6[56..58].copy_from_slice(&443u16.to_be_bytes());
+        f6[66] = 0x50;
+        f6[67] = 0x02; // SYN
+        at += 10;
+        let w = nic.wan_n;
+        let r = client6(&f6, &mut v6, at, true, &cfg.me, &mut pol, &mut c, &mut v6buf, &mut nic, &|_: &[u8; 6]| 0u32, &mut |_| true);
+        (r4, matches!(r, Client6::Forwarded(true)) && nic.wan_n == w + 1)
+    }};
+    }
+    let m = |b: u8| [0x02u8, 0, 0, 0, 0, b];
+    // quarantine on these probes: DNS (UDP 53) to the AP and nothing else (TCP 53 to the AP is not infrastructure)
+    const DNS_ONLY: ([bool; 4], bool) = ([false, true, false, false], false);
+    // the local classes the forwarding probes do not reach: [other LAN hosts, Mission Control, DHCP / ARP / DNS to the AP]
+    let local = |b: u8| [dp::check(&m(b), Dest::Lan), dp::check(&m(b), Dest::DeviceMgmt), dp::check(&m(b), Dest::Infra)];
+    // 0. the setting absent: an unlisted device is as before
+    let base = probe!(0x0a);
+    let absent = base.0[0] && base.0[1] && base.1 && dp::policy_basis(&m(0x0a)) == (Pol::Full, Basis::Default) && local(0x0a) == [true, true, true];
+    let open = base; // what a free device gets on this harness is the reference for "not touched"
+    // 1. quarantine: a new MAC gets DNS to the AP and nothing else, IPv4 and IPv6
+    oj::test_rule(Kind::NewDevices, oj::NEW_DEVICES_TARGET, Some(Pol::Quarantine as u8));
+    let dr0 = c.dev_refused;
+    let quarantine = probe!(0x0a) == DNS_ONLY && c.dev_refused > dr0 && dp::policy_basis(&m(0x0a)) == (Pol::Quarantine, Basis::NewDevice) && local(0x0a) == [false, false, true];
+    // 2. approved (an owner rule), signed and pinned devices are not touched
+    oj::test_rule(Kind::DevicePolicy, &m(0x0b), Some(Pol::Full as u8));
+    dp::load_text(b"02:00:00:00:00:0c full\n02:00:00:00:00:0d internet_only pin\n");
+    let approved = probe!(0x0b) == open && dp::policy_basis(&m(0x0b)) == (Pol::Full, Basis::OwnerRule) && local(0x0b) == [true, true, true];
+    let signed = probe!(0x0c) == open && dp::policy_basis(&m(0x0c)) == (Pol::Full, Basis::Signed);
+    let pinned = probe!(0x0d) == open && dp::policy_basis(&m(0x0d)) == (Pol::InternetOnly, Basis::Signed) && local(0x0d) == [false, false, true];
+    // 3. a device quarantined by a rule changes its MAC: the new MAC is a new device and stays restricted; so does a
+    //    device that leaves a session isolation behind the same way
+    oj::test_rule(Kind::DevicePolicy, &m(0x0e), Some(Pol::Quarantine as u8));
+    let _ = crate::actions::add(crate::actions::Kind::Isolate, crate::actions::Target::Mac(m(0x0f)), 600);
+    let mac_change = probe!(0x0e) == DNS_ONLY && probe!(0x1e) == DNS_ONLY && probe!(0x0f) == DNS_ONLY && probe!(0x1f) == DNS_ONLY
+        && dp::policy_basis(&m(0x0e)) == (Pol::Quarantine, Basis::OwnerRule) && dp::policy_basis(&m(0x1e)) == (Pol::Quarantine, Basis::NewDevice);
+    // 4. internet_only: a new MAC reaches the internet (IPv4 and IPv6), not the LAN, not Mission Control; its Shield
+    //    profile stays the standard one; an owner rule still decides for its device; an isolation still comes first
+    oj::test_rule(Kind::NewDevices, oj::NEW_DEVICES_TARGET, Some(Pol::InternetOnly as u8));
+    let internet_only = probe!(0x0a) == open && local(0x0a) == [false, false, true] && dp::policy_basis(&m(0x0a)) == (Pol::InternetOnly, Basis::NewDevice)
+        && dp::shield_profile(&m(0x0a)) == dp::ShieldProfile::Standard;
+    oj::test_rule(Kind::DevicePolicy, &m(0x2a), Some(Pol::LanOnly as u8));
+    let precedence = probe!(0x0f) == DNS_ONLY && probe!(0x0e) == DNS_ONLY && local(0x2a) == [true, true, true] && !dp::check(&m(0x2a), Dest::Internet)
+        && probe!(0x0b) == open && probe!(0x0d) == open;
+    // 5. the setting removed: every device as before; then the tables are emptied (they are static)
+    oj::test_rule(Kind::NewDevices, oj::NEW_DEVICES_TARGET, None);
+    let removed = probe!(0x0a) == open && probe!(0x1e) == open && dp::policy_basis(&m(0x1e)) == (Pol::Full, Basis::Default);
+    oj::clear();
+    dp::load_text(b"");
+    crate::actions::reset();
+    dp::reset_new();
+    crate::shield::reset_stats();
+    nh_clear();
+    let reset = oj::new_devices().is_none() && dp::policy_of(&m(0x0a)) == Pol::Full;
+    let pass = absent && quarantine && approved && signed && pinned && mac_change && internet_only && precedence && removed && reset;
+    arch_aarch64::_print(format_args!(
+        " [P-newdev-fwd] {} — finding D-01, the owner setting `new_devices` on the forwarding paths (IPv4 `forward4` and IPv6 `client6`; a new device = no signed DEVICES.TXT line and no owner rule): setting absent, an unlisted device is full as before={} (probes: TCP 443 out, DNS to the AP, UDP 53 elsewhere, TCP 53 to the AP, IPv6 TCP 443 out = {:?}) | quarantine: a new MAC gets DNS to the AP only on IPv4 and is not forwarded on IPv6, no LAN, no Mission Control={} | approved by an owner rule={} signed line={} pinned line={} unaffected | a device quarantined by a rule, or isolated, that changes its MAC stays restricted={} | internet_only: internet on IPv4 and IPv6, no LAN, no Mission Control, standard Shield profile={} | isolation and rules come before the setting={} | setting removed: as before={} tables reset={}\n",
+        if pass { "PASS" } else { "FAIL" }, absent, open, quarantine, approved, signed, pinned, mac_change, internet_only, precedence, removed, reset
+    ));
+    pass
+}
+
 /// `[P-apcore-wan]` — step 2: the WAN inbound leg on the same fake NIC.
 pub fn wan_selftest() -> bool {
     let cfg = FwdCfg { our_ip: [10, 99, 0, 1], me: [0x02, 0, 0, 0, 0, 0x01], inside_net: [10, 99, 0] };

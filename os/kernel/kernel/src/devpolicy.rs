@@ -7,7 +7,8 @@
 //!   `shield=` optional: `standard` (default) | `off` (Shield never blocks for it) | `strict` (also blocks
 //!   encrypted DNS / Private Relay that the global POLICY only reports) — G22 per-client Shield profiles)
 //! Policies (by MAC — a client can change its IP, the AP keys stations by MAC):
-//!   full           everything (the default for unlisted devices)
+//!   full           everything (the default for unlisted devices, unless the owner's `new_devices` setting says
+//!                  otherwise: finding D-01, `policy_basis`)
 //!   internet_only  the internet, but not this device's management (Mission Control) nor other LAN hosts
 //!   lan_only       the LAN and this device, never the internet
 //!   quarantine     nothing but DHCP, ARP and DNS to the AP (so it can be told / reach a captive notice)
@@ -135,19 +136,181 @@ pub fn len() -> usize {
     unsafe { N }
 }
 
-/// The SIGNED policy for `mac` (unlisted → Full) and whether the operator pinned it.
-pub fn signed_policy(mac: &[u8; 6]) -> (Pol, bool) {
+/// The SIGNED DEVICES.TXT line for `mac`: (policy, pinned by the operator), or None when the file has no line for it.
+/// (D-01: it used to answer `Full` for an unlisted device, so "no line" and "a line that says full" looked alike.)
+pub fn signed_policy(mac: &[u8; 6]) -> Option<(Pol, bool)> {
     let t = unsafe { &(&*core::ptr::addr_of!(T))[..N] };
-    t.binary_search_by(|e| e.mac.cmp(mac)).map_or((Pol::Full, false), |i| (t[i].pol, t[i].pin))
+    t.binary_search_by(|e| e.mac.cmp(mac)).ok().map(|i| (t[i].pol, t[i].pin))
 }
 
-/// The EFFECTIVE policy for `mac`: the signed DEVICES.TXT line, then the owner journal (ADR 0055 D2) — an owner
-/// rule may always TIGHTEN; it may loosen (or move sideways) only a line the operator did not pin.
+/// D-01: where a device's effective policy comes from. `NewDevice` = it has neither a signed line nor an owner rule
+/// and the owner's `new_devices` setting restricts it ("restricted because new", not "restricted by a rule").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Basis {
+    /// no line, no rule, and no `new_devices` setting: full, as always
+    Default = 0,
+    Signed = 1,
+    OwnerRule = 2,
+    NewDevice = 3,
+}
+
+impl Basis {
+    #[cfg_attr(not(feature = "netsvc"), allow(dead_code))]
+    pub fn name(self) -> &'static str {
+        ["default", "signed", "owner_rule", "new_device"][self as usize]
+    }
+}
+
+/// D-01: the policy the `new_devices` setting gives a device that has no line and no rule. Only `internet_only` and
+/// `quarantine` restrict; an absent setting (or any other value) is `Full`.
+fn new_default(v: Option<u8>) -> Pol {
+    match v.and_then(Pol::from_u8) {
+        Some(p @ (Pol::InternetOnly | Pol::Quarantine)) => p,
+        _ => Pol::Full,
+    }
+}
+
+/// D-01: what a device gets today when it has no signed line and no owner rule (the `new_devices` setting, else full).
+#[cfg_attr(not(feature = "netsvc"), allow(dead_code))]
+pub fn new_device_policy() -> Pol {
+    new_default(crate::ownerjournal::new_devices())
+}
+
+/// The EFFECTIVE policy for `mac` and its basis: the signed DEVICES.TXT line, then the owner journal (ADR 0055 D2) — an
+/// owner rule may always TIGHTEN; it may loosen (or move sideways) only a line the operator did not pin. D-01: only when
+/// BOTH are silent does the owner's `new_devices` setting apply (absent = full, every decision as before).
+pub fn policy_basis(mac: &[u8; 6]) -> (Pol, Basis) {
+    let line = signed_policy(mac);
+    let (rule, dflt) = crate::ownerjournal::device_rule_and_default(mac);
+    if line.is_none() && rule.is_none() {
+        return match new_default(dflt) {
+            Pol::Full => (Pol::Full, Basis::Default),
+            p => (p, Basis::NewDevice),
+        };
+    }
+    let (signed, pinned) = line.unwrap_or((Pol::Full, false));
+    match rule.and_then(Pol::from_u8) {
+        Some(o) if o.strictness() > signed.strictness() || !pinned => (o, Basis::OwnerRule),
+        _ => (signed, if line.is_some() { Basis::Signed } else { Basis::Default }),
+    }
+}
+
+/// The EFFECTIVE policy for `mac` (see `policy_basis`).
 pub fn policy_of(mac: &[u8; 6]) -> Pol {
-    let (signed, pinned) = signed_policy(mac);
-    match crate::ownerjournal::device_policy(mac).and_then(Pol::from_u8) {
-        Some(o) if o.strictness() > signed.strictness() || !pinned => o,
-        _ => signed,
+    policy_basis(mac).0
+}
+
+// ---- D-01: one notice per new restricted device ---------------------------------------------------------------------
+// RAM only, fixed size: nothing durable is written for a device the owner has not approved, so a stream of invented
+// MACs can fill neither the journal nor this table. At most `SEEN_BURST` devices enter per `SEEN_WINDOW_MS`; past
+// that (or for a device pushed out by newer ones) `more` says the list is not complete. The device list
+// (`/api/devices`, `policy_basis: new_device`) stays the full picture of the leased devices.
+pub const SEEN_N: usize = 16;
+const SEEN_BURST: u8 = 8;
+const SEEN_WINDOW_MS: u64 = 600_000;
+
+#[derive(Clone, Copy)]
+pub struct Seen {
+    pub mac: [u8; 6],
+    pub pol: Pol,
+    used: bool,
+    /// the alert hook has been offered this one
+    pub alerted: bool,
+    /// when it was first seen restricted, on `seen_now_ms`'s clock
+    pub ms: u64,
+}
+// All-zero on purpose (.bss): Pol::Full is 0.
+const SEEN0: Seen = Seen { mac: [0; 6], pol: Pol::Full, used: false, alerted: false, ms: 0 };
+static mut SEEN: [Seen; SEEN_N] = [SEEN0; SEEN_N];
+static mut SEEN_WIN: (u64, u8) = (0, 0);
+static mut SEEN_MORE: bool = false;
+
+/// Milliseconds since boot (the notice table's clock).
+pub fn seen_now_ms() -> u64 {
+    crate::clock::ticks() / (crate::clock::freq() / 1000).max(1)
+}
+
+/// Record that the new device `mac` is restricted to `pol` (called by `check`; a known one costs one short scan).
+pub fn note_new(mac: &[u8; 6], pol: Pol, now_ms: u64) {
+    let t = unsafe { &mut *core::ptr::addr_of_mut!(SEEN) };
+    if let Some(e) = t.iter_mut().find(|e| e.used && e.mac == *mac) {
+        e.pol = pol;
+        return;
+    }
+    let (start, n) = unsafe { SEEN_WIN };
+    let (start, n) = if now_ms.saturating_sub(start) >= SEEN_WINDOW_MS { (now_ms, 0) } else { (start, n) };
+    if n >= SEEN_BURST {
+        unsafe { SEEN_MORE = true };
+        return;
+    }
+    unsafe { SEEN_WIN = (start, n + 1) };
+    // a free slot, else one whose device is no longer new (approved since), else the oldest
+    let still = |e: &Seen| policy_basis(&e.mac).1 == Basis::NewDevice;
+    let i = t.iter().position(|e| !e.used).or_else(|| t.iter().position(|e| !still(e))).unwrap_or_else(|| {
+        unsafe { SEEN_MORE = true };
+        (0..SEEN_N).min_by_key(|&i| t[i].ms).unwrap_or(0)
+    });
+    t[i] = Seen { mac: *mac, pol, used: true, alerted: false, ms: now_ms };
+}
+
+/// The new restricted devices seen (those still new: an approved one, or all of them once the setting is off, drop out).
+#[cfg_attr(not(feature = "netsvc"), allow(dead_code))]
+pub fn for_each_new(f: &mut dyn FnMut(&Seen)) {
+    let t = unsafe { &*core::ptr::addr_of!(SEEN) };
+    for e in t.iter().filter(|e| e.used && policy_basis(&e.mac).1 == Basis::NewDevice) {
+        f(e);
+    }
+}
+
+/// More new devices were seen than the table shows (rate limit reached, or older ones pushed out).
+#[cfg_attr(not(feature = "netsvc"), allow(dead_code))]
+pub fn new_more() -> bool {
+    unsafe { SEEN_MORE }
+}
+
+/// The next new restricted device the alert hook has not been offered yet (marked as offered: one alert each).
+#[cfg_attr(not(feature = "netsvc"), allow(dead_code))]
+pub fn take_new_alert() -> Option<([u8; 6], Pol)> {
+    let t = unsafe { &mut *core::ptr::addr_of_mut!(SEEN) };
+    let e = t.iter_mut().find(|e| e.used && !e.alerted && policy_basis(&e.mac).1 == Basis::NewDevice)?;
+    e.alerted = true;
+    Some((e.mac, e.pol))
+}
+
+/// The alert hook's view of a notice: a rule number outside the catalogue (operator-facing 1_200_990) and severity
+/// high (2), so the hook's default threshold lets it through.
+#[cfg_attr(not(feature = "mcserve"), allow(dead_code))]
+pub const NEW_ALERT_RULE: u16 = 990;
+#[cfg_attr(not(feature = "mcserve"), allow(dead_code))]
+pub const NEW_ALERT_SEVERITY: u8 = 2;
+
+/// "new device aa:bb:cc:dd:ee:ff restricted until approved" (fixed ASCII: safe in every hook format).
+#[cfg_attr(not(feature = "netsvc"), allow(dead_code))]
+pub fn new_alert_msg<'a>(mac: &[u8; 6], out: &'a mut [u8; 64]) -> &'a str {
+    const H: &[u8; 16] = b"0123456789abcdef";
+    let (pre, post) = (&b"new device "[..], &b" restricted until approved"[..]);
+    out[..pre.len()].copy_from_slice(pre);
+    let mut n = pre.len();
+    for (i, b) in mac.iter().enumerate() {
+        if i > 0 {
+            out[n] = b':';
+            n += 1;
+        }
+        out[n] = H[(b >> 4) as usize];
+        out[n + 1] = H[(b & 15) as usize];
+        n += 2;
+    }
+    out[n..n + post.len()].copy_from_slice(post);
+    core::str::from_utf8(&out[..n + post.len()]).unwrap_or("")
+}
+
+/// Forget the notices (the owner turned the setting off or revoked everything; and the self-tests).
+pub fn reset_new() {
+    unsafe {
+        *core::ptr::addr_of_mut!(SEEN) = [SEEN0; SEEN_N];
+        SEEN_WIN = (0, 0);
+        SEEN_MORE = false;
     }
 }
 
@@ -187,8 +350,17 @@ pub fn signed_label(mac: &[u8; 6]) -> bool {
 
 /// Check + count: does `mac`'s policy allow `d`?
 pub fn check(mac: &[u8; 6], d: Dest) -> bool {
-    // ADR 0053: a session-made, TTL-bound isolation puts the device in quarantine until it expires
-    let p = if crate::actions::isolated(mac) { Pol::Quarantine } else { policy_of(mac) };
+    // ADR 0053: a session-made, TTL-bound isolation puts the device in quarantine until it expires.
+    // D-01: after both of those, the owner's `new_devices` setting for a device that has no line and no rule
+    let p = if crate::actions::isolated(mac) {
+        Pol::Quarantine
+    } else {
+        let (p, basis) = policy_basis(mac);
+        if basis == Basis::NewDevice {
+            note_new(mac, p, seen_now_ms());
+        }
+        p
+    };
     let ok = allows(p, d);
     if !ok {
         unsafe { DENIED[p as usize] += 1 };

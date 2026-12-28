@@ -58,6 +58,11 @@ pub enum Kind {
     /// value 2 = temporary (an AUDIT record only — never replayed: the API holds it in RAM, so a reboot ends it).
     /// OP_REMOVE (target = the scope) removes it.
     LanAccess = 10, #[cfg(feature = "kr3")] Conductor = 11, #[cfg(feature = "htprt")] HtpDevice = 12, #[cfg(feature = "htprt")] NodeKeys = 13, // kr3: KR-3 (4) Conductor pairings + owner policy (condsign.rs); htpwire: HTP v2 paired user devices (htppaired.rs: target = suite ‖ key[33], reason = the name)
+    /// D-01 (operator 2026-12-27): the owner's policy for NEW devices, those with neither a signed DEVICES.TXT line nor
+    /// an owner `device_policy` rule. target = `NEW_DEVICES_TARGET`, value = `devpolicy::Pol` (internet_only or
+    /// quarantine; absent = full, as before). An ordinary rule: it counts in `MAX_RULES`, compaction carries it and
+    /// `OP_CLEAR` (revoke-all) removes it in the same record as the approvals.
+    NewDevices = 14,
 }
 
 impl Kind {
@@ -73,6 +78,7 @@ impl Kind {
             8 => Some(Kind::FactoryReset),
             9 => Some(Kind::DeviceLabel),
             10 => Some(Kind::LanAccess), #[cfg(feature = "kr3")] 11 => Some(Kind::Conductor), #[cfg(feature = "htprt")] 12 => Some(Kind::HtpDevice), #[cfg(feature = "htprt")] 13 => Some(Kind::NodeKeys),
+            14 => Some(Kind::NewDevices),
             _ => None,
         }
     }
@@ -88,6 +94,7 @@ impl Kind {
             Kind::FactoryReset => "factory_reset",
             Kind::DeviceLabel => "device_label",
             Kind::LanAccess => "lan_access", #[cfg(feature = "kr3")] Kind::Conductor => "conductor", #[cfg(feature = "htprt")] Kind::HtpDevice => "htp_device", #[cfg(feature = "htprt")] Kind::NodeKeys => "node_keys",
+            Kind::NewDevices => "new_devices",
         }
     }
 }
@@ -826,6 +833,16 @@ impl Journal {
         }
     }
 
+    /// D-01: would `extra` more rules still fit: under `MAX_RULES`, and with the live state still inside one half
+    /// (the bound `compact` applies)? The API asks BEFORE it writes a set of approvals, so it can refuse and change
+    /// nothing. (Builds with `kr3` / `htprt` carry more records through a compaction and apply a tighter bound there.)
+    #[cfg_attr(not(feature = "netsvc"), allow(dead_code))]
+    pub fn room_for(&self, extra: usize) -> bool {
+        let (nr, na, nl) = unsafe { (NRULES + extra, ART_LEN, NLABELS) };
+        let fixed = owner_rotation().is_some() as usize + unsafe { (*core::ptr::addr_of!(HOOK_REC)).is_some() } as usize;
+        !self.rolled_back && nr <= MAX_RULES && (2 + nr + na + fixed + nl) as u64 <= self.half_cap() && nr + na <= 600
+    }
+
     /// A rollback was detected at the last replay (the API reports it; appends are refused).
     pub fn rolled_back(&self) -> bool {
         self.rolled_back
@@ -842,6 +859,35 @@ fn lookup(kind: Kind, target: &[u8]) -> Option<u8> {
 /// The owner's device policy for `mac`, if any (raw `devpolicy::Pol` value).
 pub fn device_policy(mac: &[u8; 6]) -> Option<u8> {
     lookup(Kind::DevicePolicy, mac)
+}
+
+/// D-01: the target of the one `NewDevices` rule.
+pub const NEW_DEVICES_TARGET: &[u8] = b"*";
+
+/// D-01: the owner's `device_policy` rule for `mac` and the `new_devices` setting, in ONE pass over the table (this
+/// runs for every client frame): (rule value, setting value), each None when absent.
+pub fn device_rule_and_default(mac: &[u8; 6]) -> (Option<u8>, Option<u8>) {
+    let t = unsafe { &(&*core::ptr::addr_of!(RULES))[..NRULES] };
+    let (mut rule, mut dflt) = (None, None);
+    for x in t {
+        if x.kind == Kind::DevicePolicy as u8 && x.target[..x.tlen as usize] == mac[..] {
+            rule = Some(x.value);
+        } else if x.kind == Kind::NewDevices as u8 && x.target[..x.tlen as usize] == *NEW_DEVICES_TARGET {
+            dflt = Some(x.value);
+        }
+    }
+    (rule, dflt)
+}
+
+/// D-01: the `new_devices` setting (raw `devpolicy::Pol` value), None when absent.
+#[cfg_attr(not(feature = "netsvc"), allow(dead_code))]
+pub fn new_devices() -> Option<u8> {
+    lookup(Kind::NewDevices, NEW_DEVICES_TARGET)
+}
+
+/// Test hook (D-01 rows): put a rule in the RAM table, or take it out, as a replayed record would.
+pub fn test_rule(kind: Kind, target: &[u8], v: Option<u8>) {
+    let _ = apply(&rec(kind, if v.is_some() { OP_SET } else { OP_REMOVE }, target, v.unwrap_or(0), b"selftest"));
 }
 
 /// The owner's Shield profile for `mac`, if any.
@@ -1191,6 +1237,71 @@ pub fn selftest() -> bool {
         if pass { "PASS" } else { "FAIL" }, appended, replayed, rm && after_rm, keyed, tamper_ok, torn_ok, pinned_holds, unpinned_loosened, tightened, epochs, compacted, power_cut, ok_n, full_ok, revoke_all, factory, labels
     ));
     pass
+}
+
+/// The journal rows of `[P-newdev]` (finding D-01), on the 8-sector journal of [P-ownerjournal]: [a reboot replays the
+/// approvals and the setting, a power cut between the approvals and the setting replays the approvals alone (every
+/// device as before) and a torn setting record is reported as damage, revoke-all removes the approvals and the setting
+/// in one record (and a replay agrees), the setting survives compaction, the room check is exact].
+#[cfg_attr(not(feature = "netsvc"), allow(dead_code))]
+pub(crate) fn newdev_rows() -> [bool; 5] {
+    use crate::devpolicy::{self, Basis, Pol};
+    let srk = [0x44u8; 32];
+    let (a, b, n) = ([0x02u8, 0, 0, 0, 0, 0xa1], [0x02u8, 0, 0, 0, 0, 0xa2], [0x02u8, 0, 0, 0, 0, 0xa9]);
+    clear();
+    devpolicy::load_text(b"");
+    let mut d = MemDisk::new();
+    let mut j = Journal::new(0, 8, &srk);
+    let mut wrote = j.append(&mut d, rec(Kind::DevicePolicy, OP_SET, &a, Pol::Full as u8, b"approved")).is_ok()
+        && j.append(&mut d, rec(Kind::DevicePolicy, OP_SET, &b, Pol::Full as u8, b"approved")).is_ok();
+    let before_setting = d.s; // the power cut: the approvals are on the disk, the setting is not
+    wrote &= j.append(&mut d, rec(Kind::NewDevices, OP_SET, NEW_DEVICES_TARGET, Pol::Quarantine as u8, b"new devices wait")).is_ok();
+    let room = j.room_for(3) && !j.room_for(4); // 8 records a half: header + 3 rules + 3 more + the spare one
+    let on = |want: Option<Pol>| {
+        new_devices() == want.map(|p| p as u8)
+            && devpolicy::policy_basis(&n) == want.map_or((Pol::Full, Basis::Default), |p| (p, Basis::NewDevice))
+            && devpolicy::policy_basis(&a) == (Pol::Full, Basis::OwnerRule)
+            && devpolicy::policy_basis(&b) == (Pol::Full, Basis::OwnerRule)
+    };
+    wrote &= on(Some(Pol::Quarantine));
+    clear();
+    let r = Journal::new(0, 8, &srk).replay(&d);
+    let reboot = wrote && r.records == 3 && !r.damaged && on(Some(Pol::Quarantine));
+    clear();
+    let cut = MemDisk { s: before_setting, writes: 0, fail_at: u32::MAX };
+    let rc = Journal::new(0, 8, &srk).replay(&cut);
+    let mut power_cut = rc.records == 2 && !rc.damaged && on(None);
+    let mut torn = MemDisk { s: d.s, writes: 0, fail_at: u32::MAX };
+    for x in torn.s[1][REC_LEN + BODY..].iter_mut() {
+        *x = 0; // the setting's record (the 4th of the half: sector 1, second slot): its MAC never landed
+    }
+    clear();
+    let rt = Journal::new(0, 8, &srk).replay(&torn);
+    power_cut &= rt.records == 2 && rt.damaged && on(None);
+    // revoke-all: one record takes the approvals and the setting together
+    clear();
+    let mut j2 = Journal::new(0, 8, &srk);
+    let _ = j2.replay(&d);
+    let mut revoke = on(Some(Pol::Quarantine)) && j2.append(&mut d, rec(Kind::DevicePolicy, OP_CLEAR, b"*", 0, b"start over")).is_ok()
+        && rule_count() == 0 && new_devices().is_none() && devpolicy::policy_of(&n) == Pol::Full && devpolicy::policy_of(&a) == Pol::Full;
+    clear();
+    let r2 = Journal::new(0, 8, &srk).replay(&d);
+    revoke &= r2.records == 4 && !r2.damaged && rule_count() == 0 && new_devices().is_none();
+    // compaction: the setting is an ordinary rule and is carried
+    clear();
+    let mut dc = MemDisk::new();
+    let mut jc = Journal::new(0, 8, &srk);
+    let mut carried = jc.append(&mut dc, rec(Kind::DevicePolicy, OP_SET, &a, Pol::Full as u8, b"approved")).is_ok()
+        && jc.append(&mut dc, rec(Kind::NewDevices, OP_SET, NEW_DEVICES_TARGET, Pol::InternetOnly as u8, b"guests")).is_ok();
+    for i in 0..20u8 {
+        carried &= jc.append(&mut dc, rec(Kind::ShieldAllow, if i % 2 == 0 { OP_SET } else { OP_REMOVE }, b"churn.example", 1, b"toggle")).is_ok();
+    }
+    carried &= jc.epoch() >= 3 && new_devices() == Some(Pol::InternetOnly as u8);
+    clear();
+    let r3 = Journal::new(0, 8, &srk).replay(&dc);
+    carried &= !r3.damaged && new_devices() == Some(Pol::InternetOnly as u8) && devpolicy::policy_basis(&n) == (Pol::InternetOnly, Basis::NewDevice) && device_policy(&a) == Some(0);
+    clear();
+    [reboot, power_cut, revoke, carried, room]
 }
 
 // ---- [P-rpmb] journal side (decision record D-RPMB) -------------------------------------------------------------
