@@ -39,7 +39,9 @@ What follows from it: the factory may build and check, but the signing key must 
 | The signing key is stolen | a signed bad list is offered | none at the device | a key that can sign lists and nothing else; a way to replace it; see section 4 |
 | The signing key is lost | no renewal can be signed | devices keep the last list | a second key holder, or a replacement key in the next device software |
 
-Worst case of a bad signed list: names are blocked that should not be, or names are no longer blocked. A list cannot run code, change settings or reach data. The owner can pause Shield.
+Worst case of a bad signed list: names are blocked that should not be, or names are no longer blocked, **and some settings change.** A list cannot run code or reach data.
+
+**Corrected 2026-12-29, found by the kernel session:** an earlier version said a list cannot change settings and that the owner can pause Shield. Neither holds for today's device. A block list file can carry settings lines (`#! key=value`, `directive` in `shield.rs`): the network's protection level, whether encrypted DNS and private relay are blocked, strict blocking of adult names, and the category of the names that follow. Names marked malware or phishing stay blocked while Shield is paused or a device's profile is off, so a bad list could block ordinary names in a way the pause does not lift. So a key that signs weekly lists is not "list-only" until the device reads the weekly files for names only, with their categories limited; that belongs into the kernel session's design (section 7, item 1). Until then `renew.py check` refuses a built list that holds any settings line other than the balanced level and the categories general, ads and trackers; that guards the build, not the device.
 
 ## 4. Decisions for the operator
 
