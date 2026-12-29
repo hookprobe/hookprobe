@@ -894,6 +894,8 @@ def at_time(sc, *_):
     level *= room(t, x, y, big * (where == "board"))     # a ball near the lens is large, and its edge counts
     for kind in ("traffic", "fall", "red"):              # a ball that goes out gets smaller too: a dark one would be a speck in front of what is lit
         size[AT[kind]] *= np.sqrt(np.clip(level[AT[kind]] / 0.6, 0, 1))
+    reds_out = level[AT["red"]] > 0.004                   # and a red one keeps its colour: it flies in front of other red ones
+    level[AT["red"]] = np.where(reds_out, 1.0, 0.0)
     if where == "night":
         level[AT["night"].start + centre] = 0
     if where == "floor" and t > 50:
