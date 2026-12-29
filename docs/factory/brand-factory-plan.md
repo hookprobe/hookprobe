@@ -26,11 +26,10 @@ python3 -m unittest discover -s tools/brand -t tools/brand      # about 20 secon
 
 | Order | Where | What is ready | Needs a person for |
 |---|---|---|---|
-| BF-0, the last step | GitHub's settings | The owners file | Switching on "Require review from Code Owners" in the rule on `main` |
+| BF-0, the last step | GitHub's settings | The owners file, and the operator's yes (2026-12-29) | Switching on "Require review from Code Owners" in the rule on `main`: only an admin can |
 | BF-8, the guard before a deploy. **First**, because the new look is merged there and a rebuild would publish it | The website's repository | `pages.py DIR --map FILE --records ROOT --publish` ends with 1 while a page is not approved | Starting a deploy; saying that the search update is over |
 | BF-5, the website's check | The website's repository | `python3 tools/brand/lint.py --site DIR --allow FILE`: the counts in the file may only fall | - |
 | BF-7, page records | The website's repository | The format in [the brand brain](../../brand/08-brand-brain.md#pages), its check, and `pages.py` | Approving each page |
-| BF-14, competitors: approve | Here | Six claims in `review`, each with its link and day | Approving the claims |
 | BF-6, runs write records | Here | 64 records to learn from | Accepting the amendment to ADR 0084; from 2027-01-28 |
 | BF-9, BF-11, BF-13 | The website's repository | The production format and its check; `pages.py --competing` | Print is paused, so BF-9 takes the next set of social pictures and not the pin card |
 
@@ -157,7 +156,7 @@ position, and the date range. *Done when* the first baseline is written down, wi
 *Done when* the first pair was merged by a person and its old address redirects.
 
 **BF-14. Competitors with a date.** After BF-2. Facts in `docs/research/product-cortex-competitive.md` that we use in public become claims with a link, due after 30 days.
-*Built 2026-12-29:* the status "Read at the source" and six claims in `review`: Wazuh, Suricata, Snort, OSSEC, CrowdSec and Elastic Security. For Darktrace and Splunk no fact worth stating was found on their own
+*Built 2026-12-29:* the status "Read at the source" and six claims: Wazuh, Suricata, Snort, OSSEC, CrowdSec and Elastic Security. The operator approved them the same day. For Darktrace and Splunk no fact worth stating was found on their own
 pages, so a page that compares us with them cannot name one yet.
 *Done when* a comparison page cannot be approved with a fact past its date.
 

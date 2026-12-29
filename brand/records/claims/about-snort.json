@@ -1,6 +1,7 @@
 {
   "id": "about-snort",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3229", "seal": "95de378fb1c3ef2f"},
   "claim": "Snort is an open-source intrusion prevention system that can run inline.",
   "status": "Read at the source",
   "link": "https://www.snort.org/",

@@ -1,6 +1,7 @@
 {
   "id": "about-suricata",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3229", "seal": "98cebfe90422be53"},
   "claim": "Suricata is an open-source engine that detects, prevents and monitors on the network.",
   "status": "Read at the source",
   "link": "https://github.com/OISF/suricata",

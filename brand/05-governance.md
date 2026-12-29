@@ -112,6 +112,18 @@ marks, code blocks and generated tables are not checked, so that a rule can name
   `brand/dist/figcraft-variables.json` with `--in` and `--out`. The built file is not committed: it is rebuilt from the tokens.
   Values flow one way. A design comes back as a pull request that changes `tokens.json`, never as a second place to edit a value.
 
+## What others may do with our name
+
+Approved by the operator on 2026-12-29.
+
+| Who | What |
+|---|---|
+| Anybody may | Name HookProbe in a sentence that is true, such as "runs HookProbe OS" |
+| Only with our written yes | Show the logo, the emblem or the dot grid |
+| Nobody may | Put the name into their own product, company, address or profile |
+
+A partner keeps their own look and says who they are. The operator gives the written yes. The licence of the software gives no right to the name or the logo ([LICENSE](../LICENSE), section 8).
+
 ## Before you publish
 
 The check cannot judge these. A person answers yes to all of them.
