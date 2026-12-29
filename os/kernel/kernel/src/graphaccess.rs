@@ -193,6 +193,8 @@ fn action(f: &mut Feed, st: &McState, req: &Req, op: &str) -> Option<(u8, (u8, u
         // the steps before `activate` change nothing yet
         "/api/upload/activate" | "/api/upload/rollback" | "/api/upload/revert" => (at::D_UPDATE, SELF),
         "/api/owner-key" | "/api/anchor/enroll" | "/api/anchor/rotate" => (at::D_KEY, SELF),
+        "/api/reboot" => (at::D_RESTART, SELF),
+        "/api/factory-reset" => (at::D_FACTORY_RESET, SELF),
         _ => return None,
     })
 }
@@ -406,6 +408,8 @@ fn action_name(a: u8) -> &'static str {
         at::D_ROLE => "role",
         at::D_KEY => "key",
         at::D_END_SESSION => "end_session",
+        at::D_RESTART => "restart",
+        at::D_FACTORY_RESET => "factory_reset",
         _ => "other",
     }
 }
