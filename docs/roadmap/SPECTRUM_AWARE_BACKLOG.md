@@ -68,7 +68,7 @@ only, no identifier of somebody else's device kept, and the fixed wording for a 
 | Power interruption | Storage and update | Exists: power-loss torture on CM5. For a node's place in the two-node exchange, on the host only: power lost at any byte of a write to a made-up store of two copies (`os/rf/node-exchange`) |
 | Firmware rollback | OTA | Exists on CM5 |
 | Driver restart | Wi-Fi heal ladder | Exists on CM5 |
-| Malformed event inputs | New parsers and ingest | On the host: thirty-four fuzz checks in `os/rf/rf-fuzz` (`docs/design/fuzz-evidence.md`). On a device: to add |
+| Malformed event inputs | New parsers and ingest | On the host: thirty-six fuzz checks in `os/rf/rf-fuzz` (`docs/design/fuzz-evidence.md`). On a device: to add |
 | Memory exhaustion | Fixed tables refuse and count | Exists for the graph; to add per new ring |
 | Network partition | Sealed export, two-node exchange | On the host: records kept through a break and what was overwritten counted, and two whole nodes that lose no match and no order to a break (`os/rf/node-exchange`). Sealed export, a real link and two devices: to add |
 | Clock drift | Time service | On the host: stated bounds held against a drifting oscillator (`os/rf/evidence-time`), and times that repeat, go back or stand at the end of the counter through the path from spectra to events and through the correlator (`os/rf/rf-fuzz`); the bound between two nodes' clocks held against two drifting oscillators (`os/rf/node-exchange`). In the kernel's time service and on a device: to add |

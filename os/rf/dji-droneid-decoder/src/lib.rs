@@ -12,9 +12,8 @@
 //! ## Scope — this is the payload layer only
 //!
 //! A full DroneID receiver has two stages:
-//!   1. **OFDM demodulation** (SDR I/Q samples → payload bytes): Zadoff-Chu detection,
-//!      FFT, channel estimation, QPSK demod, descramble, turbo-decode. This is the
-//!      SDR + FPGA DSP job and needs hardware and real captures. **Out of scope here.**
+//!   1. **OFDM demodulation** (I/Q samples → payload bytes): the crate
+//!      `dji-droneid-signal`. **Out of scope here.**
 //!   2. **Payload parsing** (bytes → fields): *this crate.*
 //!
 //! ## Provenance and honesty
@@ -26,8 +25,8 @@
 //! capture before operational use:
 //!   - **Unit scaling** of `height`, `altitude` and the velocity fields is *not stated*
 //!     by the source decoder; this crate exposes them as raw integers only.
-//!   - The **CRC algorithm is unknown**; this crate exposes the raw CRC word but does
-//!     **no integrity check** and never claims one.
+//!   - **Height comes before altitude** in three of the four sources, and after it in the
+//!     fourth (see the README).
 //!   - The frame's own `frame_len` byte (often 88) disagrees with the 91-byte struct
 //!     the reference decoder unpacks; see [`MIN_PAYLOAD_LEN`].
 //!   - Latitude/longitude are **int32 in units of 1e-7 radian** (not degrees):
@@ -104,9 +103,11 @@ pub struct DroneId {
     pub uuid_length: u8,
     /// Raw 19-byte UUID field.
     pub uuid: [u8; 19],
-    /// Trailing CRC word, if the payload was long enough to contain it. The CRC
-    /// algorithm is unknown, so this is exposed unverified.
+    /// Trailing CRC word, if the payload was long enough to contain it.
     pub crc: Option<i16>,
+    /// Whether that word is the [`checksum`] of the 89 bytes before it. It says the bytes
+    /// are the ones that were sent, and nothing about who sent them.
+    pub crc_holds: Option<bool>,
 }
 
 impl DroneId {
@@ -155,16 +156,20 @@ impl DroneId {
         position_e7(self.home_lat_raw, self.home_lon_raw)
     }
 
-    /// A sanity gate for use while the CRC cannot be checked: the version is the one
-    /// this layout was written for, the serial number is non-empty printable ASCII, and
-    /// every position is either absent or on the globe. A frame that fails this is
-    /// almost certainly corrupted or not a v2 DroneID frame. Passing it is **not** an
-    /// integrity guarantee.
-    pub fn is_plausible(&self) -> bool {
+    /// Whether there is a serial number and it is printable throughout. Real frames whose
+    /// CRC holds have been seen without.
+    pub fn serial_is_printable(&self) -> bool {
         let serial = self.serial_bytes();
+        !serial.is_empty() && serial.iter().all(|c| c.is_ascii_graphic())
+    }
+
+    /// Whether the frame can be taken for what it seems: the version is the one this layout
+    /// was written for, every position is absent or on the globe, and the CRC holds. A
+    /// frame too short to have one must have a serial number of printable characters in
+    /// its place. It says nothing about who sent the frame.
+    pub fn is_plausible(&self) -> bool {
         self.is_known_version()
-            && !serial.is_empty()
-            && serial.iter().all(|c| c.is_ascii_graphic())
+            && self.crc_holds.unwrap_or(self.serial_is_printable())
             && on_globe_or_absent(self.lat_raw, self.lon_raw)
             && on_globe_or_absent(self.app_lat_raw, self.app_lon_raw)
             && on_globe_or_absent(self.home_lat_raw, self.home_lon_raw)
@@ -205,9 +210,9 @@ impl DroneId {
 /// Parse a DJI DroneID v2 payload from `payload`.
 ///
 /// Requires at least [`MIN_PAYLOAD_LEN`] bytes; the trailing CRC is read only if at
-/// least [`FULL_PAYLOAD_LEN`] bytes are present. Extra trailing bytes are ignored. This
-/// does not validate the CRC (algorithm unknown) and does not reject unknown versions —
-/// call [`DroneId::is_known_version`] to check.
+/// least [`FULL_PAYLOAD_LEN`] bytes are present. Extra trailing bytes are ignored. A frame
+/// whose CRC does not hold is not rejected, and neither is an unknown version: see
+/// [`DroneId::crc_holds`] and [`DroneId::is_known_version`].
 pub fn decode(payload: &[u8]) -> Result<DroneId, Error> {
     let b = payload;
     if b.len() < MIN_PAYLOAD_LEN {
@@ -242,13 +247,21 @@ pub fn decode(payload: &[u8]) -> Result<DroneId, Error> {
         gps_time_raw: read_u64(&b[43..51]),
         app_lat_raw: read_i32(&b[51..55]),
         app_lon_raw: read_i32(&b[55..59]),
-        home_lat_raw: read_i32(&b[59..63]),
-        home_lon_raw: read_i32(&b[63..67]),
+        // the longitude first, unlike the operator's
+        home_lon_raw: read_i32(&b[59..63]),
+        home_lat_raw: read_i32(&b[63..67]),
         product_type: b[67],
         uuid_length: b[68],
         uuid,
         crc,
+        crc_holds: crc.map(|crc| checksum(&b[..89]) == crc as u16),
     })
+}
+
+/// The check a frame ends with: 16 bits, the polynomial `x¹⁶ + x¹² + x⁵ + 1` with the
+/// lowest bit first, from a start value of `0x3692`.
+pub fn checksum(bytes: &[u8]) -> u16 {
+    bytes.iter().fold(0x3692, |crc, byte| (0..8).fold(crc ^ *byte as u16, |crc, _| crc >> 1 ^ if crc & 1 == 1 { 0x8408 } else { 0 }))
 }
 
 // ---- helpers -------------------------------------------------------------------
@@ -339,13 +352,19 @@ mod tests {
         b[43..51].copy_from_slice(&1657086670618u64.to_le_bytes()); // gps_time
         b[51..55].copy_from_slice(&((45.5 * RAW_PER_DEGREE) as i32).to_le_bytes()); // app_lat
         b[55..59].copy_from_slice(&((25.5 * RAW_PER_DEGREE) as i32).to_le_bytes()); // app_lon
-        b[59..63].copy_from_slice(&((45.6 * RAW_PER_DEGREE) as i32).to_le_bytes()); // home_lat
-        b[63..67].copy_from_slice(&((25.6 * RAW_PER_DEGREE) as i32).to_le_bytes()); // home_lon
+        b[59..63].copy_from_slice(&((25.6 * RAW_PER_DEGREE) as i32).to_le_bytes()); // home_lon
+        b[63..67].copy_from_slice(&((45.6 * RAW_PER_DEGREE) as i32).to_le_bytes()); // home_lat
         b[67] = 63; // product_type
         b[68] = 19; // uuid_length
         b[69..88].copy_from_slice(b"UUID0123456789ABCDE"); // uuid (19 bytes)
         b[88] = 0; // null
-        b[89..91].copy_from_slice(&8143i16.to_le_bytes()); // crc
+        summed(b)
+    }
+
+    /// The same with the CRC that belongs to it.
+    fn summed(mut b: [u8; FULL_PAYLOAD_LEN]) -> [u8; FULL_PAYLOAD_LEN] {
+        let sum = checksum(&b[..89]);
+        b[89..91].copy_from_slice(&sum.to_le_bytes());
         b
     }
 
@@ -355,7 +374,7 @@ mod tests {
         let mut b = sample();
         b[27..31].copy_from_slice(&15_707_963i32.to_le_bytes());
         b[23..27].copy_from_slice(&(-31_415_926i32).to_le_bytes());
-        let d = decode(&b).unwrap();
+        let d = decode(&summed(b)).unwrap();
         let (lat, lon) = d.drone_position_e7().expect("on the globe");
         assert!((899_999_900..=900_000_000).contains(&lat) && (-1_800_000_000..=-1_799_999_900).contains(&lon), "{lat} {lon}");
         assert!(d.is_plausible());
@@ -364,7 +383,7 @@ mod tests {
         for (lat_raw, lon_raw) in [(15_707_964i32, 0i32), (-15_707_964, 0), (1, 31_415_927), (1, -31_415_927)] {
             b[27..31].copy_from_slice(&lat_raw.to_le_bytes());
             b[23..27].copy_from_slice(&lon_raw.to_le_bytes());
-            let d = decode(&b).unwrap();
+            let d = decode(&summed(b)).unwrap();
             assert_eq!(d.drone_position_e7(), None, "{lat_raw} {lon_raw}");
             assert!(!d.is_plausible(), "{lat_raw} {lon_raw}");
         }
@@ -388,7 +407,7 @@ mod tests {
         assert_eq!(m.product_type, 63);
         assert_eq!(m.uuid_length, 19);
         assert_eq!(m.uuid_bytes(), b"UUID0123456789ABCDE");
-        assert_eq!(m.crc, Some(8143));
+        assert_eq!((m.crc, m.crc_holds), (Some(checksum(&sample()[..89]) as i16), Some(true)));
     }
 
     #[test]
@@ -403,6 +422,33 @@ mod tests {
         let (h_lat, h_lon) = m.home_position_deg().unwrap();
         assert!((h_lat - 45.6).abs() < 1e-3);
         assert!((h_lon - 25.6).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_home_point_east_of_ninety_degrees_is_on_the_globe() {
+        // the paper's published frame has the two in this order; the other way round this
+        // one would lie past the pole, and the whole frame would be refused
+        let mut b = sample();
+        b[59..63].copy_from_slice(&((139.7 * RAW_PER_DEGREE) as i32).to_le_bytes());
+        b[63..67].copy_from_slice(&((35.7 * RAW_PER_DEGREE) as i32).to_le_bytes());
+        let m = decode(&summed(b)).unwrap();
+        let (lat, lon) = m.home_position_deg().unwrap();
+        assert!((lat - 35.7).abs() < 1e-3 && (lon - 139.7).abs() < 1e-3, "{lat} {lon}");
+        assert!(m.is_plausible());
+    }
+
+    #[test]
+    fn the_checksum_holds_until_any_bit_is_changed() {
+        let b = sample();
+        assert_eq!(decode(&b).unwrap().crc_holds, Some(true));
+        for bit in 0..8 * 91 {
+            let mut one = b;
+            one[bit / 8] ^= 1 << (bit % 8);
+            assert_eq!(decode(&one).unwrap().crc_holds, Some(false), "{bit}");
+        }
+        // the start value with nothing after it, and the first two entries of the published
+        // table: what a byte adds when it and the start value come to 0 and to 1
+        assert_eq!((checksum(&[]), checksum(&[0x92]), checksum(&[0x93])), (0x3692, 0x0036, 0x0036 ^ 0x1189));
     }
 
     #[test]
@@ -422,7 +468,7 @@ mod tests {
     fn crc_absent_when_payload_is_minimal() {
         let full = sample();
         let m = decode(&full[..MIN_PAYLOAD_LEN]).unwrap();
-        assert_eq!(m.crc, None);
+        assert_eq!((m.crc, m.crc_holds), (None, None));
         // core fields still decode
         assert_eq!(m.serial_bytes(), b"1581F5FABC123456");
         assert_eq!(m.uuid_bytes(), b"UUID0123456789ABCDE");
@@ -463,7 +509,7 @@ mod tests {
         assert!(decode(&b).unwrap().is_plausible());
         // 0x7FFFFFFF raw is ~12300 degrees: what a corrupted frame looks like
         b[27..31].copy_from_slice(&i32::MAX.to_le_bytes());
-        let m = decode(&b).unwrap();
+        let m = decode(&summed(b)).unwrap();
         assert_eq!(m.drone_position_deg(), None);
         assert_eq!(m.drone_position_e7(), None);
         assert!(!m.is_plausible());
@@ -476,10 +522,18 @@ mod tests {
     }
 
     #[test]
-    fn garbage_serial_fails_plausibility() {
+    fn the_crc_decides_and_the_serial_only_where_there_is_none() {
         let mut b = sample();
         b[7] = 0x01; // control character in the serial
-        assert!(!decode(&b).unwrap().is_plausible());
+        assert!(!decode(&b).unwrap().is_plausible(), "the CRC is of other bytes");
+        assert!(!decode(&b[..88]).unwrap().is_plausible(), "no CRC and no serial");
+        let m = decode(&summed(b)).unwrap();
+        assert_eq!((m.is_plausible(), m.serial_is_printable()), (true, false));
+        assert!(decode(&sample()[..88]).unwrap().is_plausible());
+        // a frame of another kind, whose CRC lies elsewhere
+        let mut other = sample();
+        other[2] = 49;
+        assert!(!decode(&summed(other)).unwrap().is_plausible());
     }
 
     #[test]

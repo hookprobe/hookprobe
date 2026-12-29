@@ -139,8 +139,9 @@ sources differ on a full field of the altitude difference, the Annex is followed
 ## Limits
 
 - **No receiver.** Nothing was connected. No frame in the tests is a recording.
-- **Samples are made up.** `pulses::Reader` has read no receiver's samples, and no such
-  receiver is chosen. How far away an aircraft is heard cannot be said from here.
+- **Samples in the tests are made up.** `pulses::Reader` has read one published recording by
+  hand: 141 frames in 178 ms, counted in [`capture-replay`](../capture-replay). No receiver is
+  chosen. How far away an aircraft is heard cannot be said from here.
 - **No error correction, and no two frames at once.** A frame with one bit wrong is lost,
   and so are frames that overlap, unless one is far stronger.
 - **The place is a claim.** A pair of reports too far apart in time, or a reference

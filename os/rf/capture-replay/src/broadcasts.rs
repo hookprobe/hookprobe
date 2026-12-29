@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
-//! The positions ships and aircraft broadcast, out of a recording.
+//! The positions ships, aircraft and drones broadcast, out of a recording.
 //!
 //! ```text
 //! bytes of a recording → samples ─┬→ adsb-decoder's `pulses`                      → aircraft
 //!                                 ├→ iq-spectrum's `channel` → ais-decoder's `signal` → ships, 161.975 MHz
 //!                                 └→ the same                                     → ships, 162.025 MHz
+//! bytes of a recording → samples ──→ dji-droneid-signal → dji-droneid-decoder      → drones
 //! ```
 //!
 //! This is the one part of the crate that reads what a transmission carries, and it reads
-//! only what those two services send for anyone to hear: where the sender is. What the
+//! only what those services send for others to hear: where the sender is. What the
 //! recording covers follows from the tuned frequency and the sample rate that are stated
 //! for it; a service that is not in it, or whose reader cannot work at that rate, is left
 //! out ([`Listener::hears`]).
@@ -19,6 +20,8 @@
 use crate::{Capture, Correction, Cut};
 use adsb_decoder::{pulses, Squitter};
 use ais_decoder::{signal, Report};
+use dji_droneid_decoder::DroneId;
+use dji_droneid_signal::burst;
 use iq_spectrum::channel;
 
 /// Where aircraft broadcast, and how far off a sender's carrier may be: 1090 MHz plus or
@@ -163,9 +166,98 @@ impl Listener {
     }
 }
 
+/// Reads the DroneID broadcasts of DJI aircraft out of a recording of the 10 MHz one is
+/// in. The channel changes and no list of channels is settled, so unlike a [`Listener`] this
+/// one takes the caller's word that the recording holds one. It holds some 360 kB, and is
+/// made on the stack.
+pub struct DroneIds {
+    capture: Capture,
+    correction: Option<Correction>,
+    cut: Cut,
+    reader: burst::Reader,
+    counts: DroneIdCounts,
+}
+
+/// Counts of what one recording held.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DroneIdCounts {
+    pub samples: u64,
+    /// Components that were not a number, read as zero.
+    pub not_numbers: u64,
+    /// Bursts with both known symbols.
+    pub bursts: u32,
+    /// Frames `dji-droneid-decoder` reads and finds plausible.
+    pub positions: u32,
+    /// Frames whose 24-bit check holds and that are something else.
+    pub other: u32,
+}
+
+/// One frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DroneIdHeard {
+    /// When its second symbol began, on the clock the recording's start is stated on.
+    pub at_us: u64,
+    pub centre_hz: u64,
+    pub frame: DroneId,
+}
+
+impl DroneIds {
+    /// `None` unless the recording has [`burst::RATE_HZ`] samples a second.
+    pub fn new(capture: Capture, correction: Option<Correction>) -> Option<DroneIds> {
+        if capture.sample_rate_hz != burst::RATE_HZ {
+            return None;
+        }
+        Some(DroneIds { capture, correction, cut: Cut::new(capture.format), reader: burst::Reader::new()?, counts: DroneIdCounts::default() })
+    }
+
+    pub fn counts(&self) -> DroneIdCounts {
+        DroneIdCounts { bursts: self.reader.stats().bursts, ..self.counts }
+    }
+
+    /// Bytes at the end so far that do not make a whole sample.
+    pub fn trailing_bytes(&self) -> u8 {
+        self.cut.carried as u8
+    }
+
+    /// The recording has ended: a burst just before its end is read too.
+    pub fn finish(&mut self, mut sink: impl FnMut(DroneIdHeard)) {
+        let DroneIds { capture, reader, counts, .. } = self;
+        reader.finish(|r| counts.take(capture, r, &mut sink));
+    }
+
+    /// The next bytes of the recording, in pieces of any length. `sink` is given each
+    /// plausible frame once.
+    pub fn push_bytes(&mut self, bytes: &[u8], mut sink: impl FnMut(DroneIdHeard)) {
+        let DroneIds { capture, correction, cut, reader, counts } = self;
+        cut.push(bytes, |raw| {
+            let (mut sample, numbers) = capture.format.sample(raw);
+            counts.samples += 1;
+            counts.not_numbers += numbers;
+            if let Some(correction) = correction {
+                sample = correction.apply(sample[0], sample[1]).0;
+            }
+            reader.push(&[sample], |r| counts.take(capture, r, &mut sink));
+        });
+    }
+}
+
+impl DroneIdCounts {
+    fn take(&mut self, capture: &Capture, r: burst::Received, sink: &mut impl FnMut(DroneIdHeard)) {
+        match dji_droneid_decoder::decode(&r.decoded.bytes) {
+            Ok(frame) if frame.is_plausible() => {
+                self.positions += 1;
+                let after = (r.first_sample as u128 * 1_000_000 / burst::RATE_HZ as u128) as u64;
+                sink(DroneIdHeard { at_us: capture.start_us.saturating_add(after), centre_hz: capture.centre_hz.saturating_add_signed(r.offset_hz as i64), frame });
+            }
+            _ => self.other += 1,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::droneid_air as air;
     use crate::Format;
     use std::f64::consts::PI;
 
@@ -352,6 +444,49 @@ mod tests {
         assert_eq!((hears(1_090_000_000, 20_000_000).is_some(), hears(1_090_000_000, 22_000_000)), (true, None));
         assert_eq!((hears(0, 0), hears(u64::MAX, u32::MAX)), (None, None));
         assert!((80_000..100_000).contains(&size_of::<Listener>()), "{}", size_of::<Listener>());
+    }
+
+    #[test]
+    fn a_drones_position_comes_out_of_a_recording_in_every_format() {
+        // the reader is made on the stack before it is boxed, more than once in a debug
+        // build, and a test's own stack is 2 MB
+        std::thread::Builder::new().stack_size(16 << 20).spawn(drones_in_every_format).unwrap().join().unwrap();
+    }
+
+    fn drones_in_every_format() {
+        let mut data = [0u8; 173];
+        (data[0], data[1], data[2]) = (88, 16, 2);
+        data[7..15].copy_from_slice(b"MADE-UP1");
+        for (at, raw) in [(23, 4_555_746i32), (27, 7_753_939), (59, 4_555_690), (63, 7_753_880)] {
+            data[at..at + 4].copy_from_slice(&raw.to_le_bytes());
+        }
+        let sum = dji_droneid_decoder::checksum(&data[..89]);
+        data[89..91].copy_from_slice(&sum.to_le_bytes());
+        // the same with a bit changed after its check word was worked out: some other frame
+        let mut other = data;
+        other[40] ^= 1;
+        let (first, second) = (air::sent(&air::coded(&data), true), air::sent(&air::coded(&other), true));
+        let mut samples = air::heard(&first, 12_000, 1_000, 20_000.0, None, 4_000.0, 0.3, 1);
+        samples.extend(air::heard(&second, 10_000, 100, 20_000.0, None, 4_000.0, 0.3, 2));
+        samples.extend(air::heard(&air::sent(&air::coded(&data), false), 8_800, 0, 20_000.0, None, 4_000.0, 0.3, 3));
+        let wave = Air(samples.iter().map(|s| (s[0] as f64 / 32_767.0, s[1] as f64 / 32_767.0)).collect(), 15.36e6);
+        for format in FORMATS {
+            let capture = capture(format, 2_400_000_000, burst::RATE_HZ);
+            let mut drones = Box::new(DroneIds::new(capture, None).unwrap());
+            let mut out = Vec::new();
+            wave.recorded(format, 0.0).chunks(4_099).for_each(|part| drones.push_bytes(part, |h| out.push(h)));
+            assert_eq!(out.len(), 1, "the last one's end has not come");
+            drones.finish(|h| out.push(h));
+            assert_eq!(out.len(), 2, "{format:?}");
+            for (h, start) in out.iter().zip([1_000 + 1_104, 22_000]) {
+                assert!(h.at_us.abs_diff(5_000_000 + start * 1_000_000 / 15_360_000) <= 1, "{}", h.at_us);
+                assert!(h.centre_hz.abs_diff(2_400_020_000) < 500, "{}", h.centre_hz);
+                assert_eq!(h.frame, dji_droneid_decoder::decode(&data).unwrap());
+            }
+            assert_eq!(drones.counts(), DroneIdCounts { samples: 30_800, not_numbers: 0, bursts: 3, positions: 2, other: 1 });
+            assert_eq!(drones.trailing_bytes(), 0);
+        }
+        assert!(DroneIds::new(capture(Format::I8, 2_400_000_000, 15_000_000), None).is_none());
     }
 
     #[test]

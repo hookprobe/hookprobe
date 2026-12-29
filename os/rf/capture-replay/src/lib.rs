@@ -42,9 +42,12 @@
 //!   the transform. Clipping cannot be undone.
 //! - **It reads energy.** Like the stages it drives, it demodulates nothing and never
 //!   looks at what a transmission carries. The one exception is apart, in
-//!   [`broadcasts`]: the positions ships and aircraft send for anyone to hear.
+//!   [`broadcasts`]: the positions ships, aircraft and drones send for others to hear.
 
 pub mod broadcasts;
+#[cfg(test)]
+#[path = "../../dji-droneid-signal/tests/support/mod.rs"]
+mod droneid_air;
 pub mod score;
 
 use iq_spectrum::Spectrum;

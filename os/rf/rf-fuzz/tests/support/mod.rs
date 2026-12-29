@@ -65,12 +65,13 @@ pub fn dji_frame(serial: &[u8], lat_raw: i32, lon_raw: i32, operator: (i32, i32)
     f[41..43].copy_from_slice(&(-4_500i16).to_le_bytes());
     f[51..55].copy_from_slice(&operator.0.to_le_bytes());
     f[55..59].copy_from_slice(&operator.1.to_le_bytes());
-    f[59..63].copy_from_slice(&home.0.to_le_bytes());
-    f[63..67].copy_from_slice(&home.1.to_le_bytes());
+    f[59..63].copy_from_slice(&home.1.to_le_bytes());
+    f[63..67].copy_from_slice(&home.0.to_le_bytes());
     f[67] = 0x10;
     f[68] = 8;
     f[69..77].copy_from_slice(b"HP-SEED0");
-    f[89..91].copy_from_slice(&0x1234i16.to_le_bytes());
+    let sum = dji_droneid_decoder::checksum(&f[..89]);
+    f[89..91].copy_from_slice(&sum.to_le_bytes());
     f
 }
 
@@ -267,6 +268,7 @@ pub fn seeds() -> Vec<Seed> {
     pulse_seeds(&mut out);
     ship_signal_seeds(&mut out);
     cut_seeds(&mut out);
+    droneid_seeds(&mut out);
 
     // ---- the ingest path: the replay, whole and in parts, and clocks that misbehave ----
     add(&mut out, "rid_ingest", "replay".into(), &replay_events(&STEPS, 0));
@@ -364,6 +366,13 @@ pub fn seeds() -> Vec<Seed> {
     add(&mut out, "dji_droneid", "frame".into(), &full);
     add(&mut out, "dji_droneid", "frame-without-check-word".into(), &full[..dji_droneid_decoder::MIN_PAYLOAD_LEN]);
     add(&mut out, "dji_droneid", "frame-no-position".into(), &dji_frame(b"HPSEEDDJI0000002", 0, 0, (0, 0), (0, 0)));
+    // a serial number that cannot be printed, as frames on air have been seen to have
+    let odd = dji_frame(&[0xFF; 14], 7_753_939, 4_555_746, (0, 0), (0, 0));
+    add(&mut out, "dji_droneid", "frame-with-an-unprintable-serial".into(), &odd);
+    add(&mut out, "dji_droneid", "frame-without-serial-or-check-word".into(), &odd[..dji_droneid_decoder::MIN_PAYLOAD_LEN]);
+    let mut changed = full.clone();
+    changed[31] ^= 1;
+    add(&mut out, "dji_droneid", "frame-with-a-bit-changed".into(), &changed);
     let (lat, lon) = (DJI_LAT_MAX_RAW, DJI_LON_MAX_RAW);
     add(&mut out, "dji_droneid", "frame-at-the-pole".into(), &dji_frame(b"HPSEEDDJI0000003", lat, lon, (-lat, -lon), (lat, -lon)));
     // one unit further is off the globe, and must not come out as a position
@@ -2640,6 +2649,43 @@ fn cut_seeds(out: &mut Vec<Seed>) {
     add("the-end-of-the-range-turned", setup(1, 0, 0), [2 | fine(8_000)[0], fine(8_000)[1]], &ends);
     add("a-gain-that-is-refused", setup(0, 0, 9), quarters(0), &steady(1, 1, 9));
     add("fewer-samples-than-one-that-goes-out", setup(3, 0, 0), quarters(0), &steady(9, 9, 60));
+}
+
+fn droneid_seeds(out: &mut Vec<Seed>) {
+    // levels and samples in the forms `rf_fuzz::droneid_levels_run` and
+    // `rf_fuzz::droneid_samples_run` read
+    let frame = dji_frame(b"HP-SEED-DJI-0002", 8_203_047, 4_886_922, (8_203_100, 4_886_900), (8_203_200, 4_887_000));
+    let noise = |bytes: usize| -> Vec<u8> {
+        let mut x = 5u64;
+        (0..bytes).map(|_| { x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407); (x >> 40) as u8 }).collect()
+    };
+    let mut level = |name: &str, setup: [u8; 5], frame: &[u8]| add(out, "droneid_levels", name.into(), &[&setup[..], frame].concat());
+    level("a-frame-as-coded", [1, 39, 0, 0, 0], &frame);
+    level("a-single-level-a-bit", [1, 0, 0, 0, 0], &frame);
+    level("the-highest-levels", [1, 126, 0, 0, 0], &frame);
+    level("two-thousand-taken-away", [1, 39, 255, 0, 1], &frame);
+    level("a-thousand-turned-over", [1, 39, 0, 167, 2], &frame);
+    level("both-at-once", [1, 39, 255, 167, 3], &frame);
+    level("too-many-turned-over", [1, 39, 255, 255, 3], &frame);
+    level("a-frame-of-noughts", [1, 39, 0, 0, 0], &[0]);
+    level("a-frame-of-ones", [1, 39, 0, 0, 0], &[0xFF]);
+    level("any-levels", [0, 7, 200, 90, 130], &noise(700));
+    level("the-ends-of-the-range", [0, 0x80, 0x7F, 0x80, 0x80], &[0x7F]);
+    level("no-levels", [0; 5], &[]);
+    let mut air = |name: &str, setup: [u8; 4], rest: &[u8]| add(out, "droneid_samples", name.into(), &[&setup[..], rest].concat());
+    air("a-burst-of-nine", [0b0011, 10, 0, 0], &frame);
+    air("a-burst-of-eight-from-the-first-sample", [0b0001, 0, 0, 0], &frame);
+    air("as-far-above-as-it-goes", [0b0011, 3, 127, 0], &frame);
+    air("as-far-below-as-it-goes", [0b0001, 200, 128, 0], &frame);
+    air("half-a-carrier-off", [0b0011, 30, 5, 0], &frame);
+    air("little-noise", [0b0111, 77, 20, 1], &frame);
+    air("more-noise", [0b1011, 78, 236, 2], &frame);
+    air("too-much-noise", [0b1111, 79, 0, 3], &frame);
+    air("a-burst-of-noughts", [0b0011, 10, 0, 0], &[0]);
+    air("noise-alone", [0b1100, 0, 0, 4], &[]);
+    air("any-samples", [0, 0, 0, 0], &noise(2_000));
+    air("the-end-of-the-range", [0, 0, 0, 0], &[0x80, 0x80]);
+    air("nothing", [0, 0, 0, 0], &[]);
 }
 
 fn several_seeds(out: &mut Vec<Seed>) {

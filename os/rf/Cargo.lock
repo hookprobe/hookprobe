@@ -45,6 +45,8 @@ dependencies = [
  "adsb-decoder",
  "ais-decoder",
  "burst-extract",
+ "dji-droneid-decoder",
+ "dji-droneid-signal",
  "elrs-detector",
  "iq-spectrum",
  "rf-evidence",
@@ -64,6 +66,13 @@ name = "dji-droneid-decoder"
 version = "0.0.26"
 dependencies = [
  "dji-droneid-decoder",
+]
+
+[[package]]
+name = "dji-droneid-signal"
+version = "0.0.26"
+dependencies = [
+ "iq-spectrum",
 ]
 
 [[package]]
@@ -156,6 +165,7 @@ dependencies = [
  "capture-replay",
  "channel-occupancy",
  "dji-droneid-decoder",
+ "dji-droneid-signal",
  "elrs-detector",
  "emitter-position",
  "evidence-time",

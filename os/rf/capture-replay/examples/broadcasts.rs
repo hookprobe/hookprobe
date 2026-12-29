@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
-//! Counts the position broadcasts of ships and aircraft in a recording:
+//! Counts the position broadcasts of ships, aircraft and drones in a recording:
 //!
 //! ```text
 //! cargo run --release -p capture-replay --example broadcasts -- <file> \
@@ -7,14 +7,15 @@
 //! ```
 //!
 //! Tuned to 162 000 000 Hz a recording holds both ship channels, tuned to
-//! 1 090 000 000 Hz the aircraft. The file holds samples and nothing else, and what is
+//! 1 090 000 000 Hz the aircraft. At 15 360 000 samples a second it is searched for the
+//! DroneID broadcast of DJI aircraft, wherever it is tuned to. The file holds samples and nothing else, and what is
 //! stated on the command line is believed. `--correct` reads the file twice and takes the
 //! receiver's offset and the difference between its branches out the second time.
 //!
 //! **Counts only.** No address, no number and no place is printed: those can lead to a
 //! person. A host tool for the bench. It writes nothing and sends nothing.
 
-use capture_replay::broadcasts::Listener;
+use capture_replay::broadcasts::{DroneIds, Listener};
 use capture_replay::{Capture, Format, Replay, Settings};
 use std::io::Read;
 
@@ -57,6 +58,16 @@ fn main() {
         read_through(&path, |bytes| first.push_bytes(bytes, |_| {}));
         first.finish(|_| {}).correction().unwrap_or_else(|| stop("no correction can be stated for this recording"))
     });
+    if let Some(drones) = DroneIds::new(capture, correction) {
+        let mut drones = Box::new(drones);
+        read_through(&path, |bytes| drones.push_bytes(bytes, |_| {}));
+        drones.finish(|_| {});
+        let c = drones.counts();
+        println!("looked for: DroneID");
+        println!("samples: {} ({} ms), {} components not a number, {} bytes left over", c.samples, c.samples * 1_000 / sample_rate_hz as u64, c.not_numbers, drones.trailing_bytes());
+        println!("drones: {} bursts, {} position reports, {} other frames", c.bursts, c.positions, c.other);
+        return;
+    }
     let Some(listener) = Listener::new(capture, correction) else {
         stop("neither service can be read: 1090 MHz needs 1 MHz to either side in the band and an even number of million samples a second; 161.975 and 162.025 MHz need a sample rate that a multiple of 9600 from 38400 to 192000 divides");
     };

@@ -5,7 +5,7 @@ Receive-only parser for the **DJI "DroneID"** v2 broadcast payload — Layer 2 o
 detection model. `no_std`, zero dependencies, no heap, no `unsafe`, no transmit.
 
 ```
-cargo test   # 13 tests, all passing
+cargo test   # 15 tests, all passing
 ```
 
 ## What this is (and is not)
@@ -19,7 +19,7 @@ A full receiver has two stages. This crate is **only the second**:
 
 | Stage | What | Here? |
 |---|---|---|
-| 1. OFDM demodulation | SDR I/Q → payload bytes (Zadoff-Chu detect, FFT, QPSK demod, descramble, turbo-decode) | **No** — SDR + FPGA DSP job, needs hardware/captures |
+| 1. OFDM demodulation | I/Q samples → payload bytes | No: [`dji-droneid-signal`](../dji-droneid-signal), on made-up samples only so far |
 | 2. Payload parsing | payload bytes → typed fields | **this crate** |
 
 ## Provenance and the honest caveats
@@ -31,13 +31,30 @@ for the **version-2** frame. Carried caveats, all surfaced in the code:
 - **Latitude/longitude are int32 in 1e-7 *radian* units** — `degrees = raw / 174532.925`. Not
   degrees, not plain radians. (The reference decoder rounds the divisor to `174533.0`.)
 - **Unit scaling of height, altitude and velocities is unknown** — exposed as raw integers only.
-- **The CRC algorithm is unknown** — the raw CRC word is exposed but **no integrity check is
-  performed or claimed**. `is_plausible()` (known version, printable serial, positions on
-  the globe) is the stand-in sanity gate; passing it is not an integrity guarantee.
+- **The home point has its longitude first**, unlike the operator's position. The project the
+  layout came from has it the other way round; the structure in the NDSS 2023 paper "Drone
+  Security and the Mysterious Case of DJI's DroneID", whose authors read frames in flight, the
+  `proto17/dji_droneid` project and Kismet's own reader have the longitude first. Until
+  2026-12-29 this crate had the two swapped, and refused as implausible every frame whose home
+  point lay more than 90 degrees east or west.
+- **Height before altitude** is what this crate reads, as three of the four sources do for a
+  version 2 frame. The paper's structure names the altitude first. Both stay raw integers.
+- **The CRC** is the 16-bit one of `x¹⁶ + x¹² + x⁵ + 1`, lowest bit first, from `0x3692`, over
+  the 89 bytes before it, as `proto17/dji_droneid` has it. `crc_holds` says whether it does, and
+  `is_plausible()` asks for it, with a known version and positions on the globe. Where a
+  payload is too short to have one, the serial number has to be printable in its place. It
+  held for all 13 position frames read from published recordings. Ten of those have a serial
+  number that is not printable and no position of the aircraft: until 2026-12-29 the gate
+  refused such a frame. None of this says who sent a frame.
   The limits of the globe are 90 and 180 degrees in the frame's unit, rounded down; they
   were rounded up, which let one value past each through, found by the `rf-fuzz` checks.
 - The frame's own `frame_len` byte (often 88) disagrees with the 91-byte reference struct.
-- **Not validated against a real over-the-air capture.** Decoded output is an *observation*
+- **Only the position frame is read.** One frame in the recordings is of another type (17, 141
+  bytes long, its CRC after those). It is refused by its version, and `crc_holds` is false for
+  it since the CRC is looked for where a position frame has it.
+- **Tried on 14 frames from two published recordings** of two aircraft models
+  ([`dji-droneid-signal`](../dji-droneid-signal) says which), and on no receiver of our own.
+  The positions were not compared with where the aircraft were. Decoded output is an *observation*
   of what a frame claimed, never an identity or attribution.
 
 ## Privacy (GDPR)

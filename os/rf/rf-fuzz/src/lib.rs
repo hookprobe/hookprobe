@@ -57,7 +57,7 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 34] = [
+pub const TARGETS: [(&str, Check); 36] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
@@ -92,6 +92,8 @@ pub const TARGETS: [(&str, Check); 34] = [
     ("aircraft_samples", aircraft_samples),
     ("ship_samples", ship_samples),
     ("channel_cut", channel_cut),
+    ("droneid_levels", droneid_levels),
+    ("droneid_samples", droneid_samples),
 ];
 
 const SENSOR: u32 = 7;
@@ -669,8 +671,32 @@ pub fn rid_ingest(data: &[u8]) {
     early_pages_under::<8>(data);
 }
 
+/// The frame's check as a long division of its bits, lowest first, with the start value
+/// laid over the first sixteen.
+fn dji_checksum(bytes: &[u8]) -> u16 {
+    let bit = |n: usize| (n / 8 < bytes.len() && bytes[n / 8] >> (n % 8) & 1 == 1) as u16 ^ if n < 16 { 0x3692 >> n & 1 } else { 0 };
+    // the remainder's highest power is its lowest bit
+    let mut rest = 0u16;
+    for n in 0..8 * bytes.len() + 16 {
+        let out = rest & 1;
+        rest = rest >> 1 | bit(n) << 15;
+        if out == 1 {
+            rest ^= 0x8408;
+        }
+    }
+    rest
+}
+
 fn frame_holds(d: &DroneId, data: &[u8]) {
     assert_eq!(d.crc.is_some(), data.len() >= dji_droneid_decoder::FULL_PAYLOAD_LEN);
+    assert_eq!(d.crc_holds, d.crc.map(|crc| dji_checksum(&data[..89]) == crc as u16));
+    // the home point has its longitude first
+    if let Some((lat, lon)) = d.home_position_e7() {
+        let raw = |at: usize| i32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]) as i64;
+        for (e7, raw) in [(lon, raw(59)), (lat, raw(63))] {
+            assert!((e7 as i64 * 174_532_925 / 10_000_000_000 - raw).abs() <= 1, "{e7} from {raw}");
+        }
+    }
     assert_eq!((d.frame_len, d.msg_type, d.version), (data[0], data[1], data[2]));
     let (serial, uuid) = (d.serial_bytes(), d.uuid_bytes());
     assert!(serial.len() <= 16 && !serial.contains(&0));
@@ -680,21 +706,35 @@ fn frame_holds(d: &DroneId, data: &[u8]) {
     }
     let _ = d.yaw_cdeg();
     if d.is_plausible() {
-        assert!(d.is_known_version() && !serial.is_empty() && serial.iter().all(|c| c.is_ascii_graphic()));
+        assert!(d.is_known_version() && d.crc_holds != Some(false));
+        assert!(d.crc_holds.is_some() || (!serial.is_empty() && serial.iter().all(|c| c.is_ascii_graphic())));
     }
     match rf_evidence::from_dji_droneid(d, PROV) {
         Some(ev) => {
             assert!(d.is_plausible(), "a frame that fails the plausibility gate became a record");
             evidence_is_a_claim(&ev, Source::DjiDroneId);
             assert_eq!(ev.provenance, PROV);
-            assert_eq!(ev.aircraft_id.map(|id| id.as_bytes() == serial), Some(true));
+            let printable = !serial.is_empty() && serial.iter().all(|c| c.is_ascii_graphic());
+            assert_eq!(ev.aircraft_id.map(|id| id.as_bytes() == serial), printable.then_some(true));
             assert_eq!(ev.drone_position.map(|p| (p.lat_e7, p.lon_e7)), d.drone_position_e7());
             assert_eq!(ev.operator_position.map(|p| (p.lat_e7, p.lon_e7)), d.operator_position_e7());
             assert_eq!(ev.home_position.map(|p| (p.lat_e7, p.lon_e7)), d.home_position_e7());
             assert!(ev.operator_id.is_none());
         }
-        None => assert!(!d.is_plausible()),
+        None => {
+            let printable = !serial.is_empty() && serial.iter().all(|c| c.is_ascii_graphic());
+            let place = [d.drone_position_e7(), d.operator_position_e7(), d.home_position_e7()].iter().any(Option::is_some);
+            assert!(!d.is_plausible() || !(printable || place), "a frame that says something became no record");
+        }
     }
+}
+
+/// The first 91 of these bytes with the CRC that belongs to them in its place.
+pub fn dji_summed(data: &[u8]) -> Option<[u8; dji_droneid_decoder::FULL_PAYLOAD_LEN]> {
+    let mut summed = *data.first_chunk()?;
+    let sum = dji_checksum(&summed[..89]);
+    summed[89..].copy_from_slice(&sum.to_le_bytes());
+    Some(summed)
 }
 
 /// The DJI DroneID decoder, on any bytes.
@@ -705,8 +745,11 @@ fn frame_holds(d: &DroneId, data: &[u8]) {
 /// - Text is within its field and cut at its terminator; the identifier is no longer
 ///   than its declared length.
 /// - Every position given is on the globe, and the null position is never given.
-/// - A record is made from a frame exactly when it passes the plausibility gate, and
-///   then it is an unverified claim that carries the frame's serial and positions.
+/// - A frame passes the plausibility gate only if its CRC holds, or, where it is too
+///   short to have one, if its serial number is printable.
+/// - A record is made from a frame exactly when it passes that gate and has a printable
+///   serial number or a position, and then it is an unverified claim that carries those.
+/// - All of that again with the CRC that belongs to the bytes put in its place.
 pub fn dji_droneid(data: &[u8]) {
     let full = dji_droneid_decoder::FULL_PAYLOAD_LEN;
     match dji_droneid_decoder::decode(data) {
@@ -719,6 +762,17 @@ pub fn dji_droneid(data: &[u8]) {
             frame_holds(&d, data);
             if data.len() > full {
                 assert!(dji_droneid_decoder::decode(&data[..full]) == Ok(d), "bytes after the frame changed it");
+            }
+            // the same bytes with the check word that belongs to them, so that a change
+            // anywhere gets past it
+            if let Some(summed) = dji_summed(data) {
+                match dji_droneid_decoder::decode(&summed) {
+                    Ok(d) => {
+                        assert_eq!(d.crc_holds, Some(true));
+                        frame_holds(&d, &summed);
+                    }
+                    Err(e) => panic!("{e:?}"),
+                }
             }
         }
     }
@@ -10638,4 +10692,306 @@ pub fn channel_cut_run(data: &[u8]) -> CutRun {
 ///   sample is that of a second account that makes every average anew, to a count.
 pub fn channel_cut(data: &[u8]) {
     channel_cut_run(data);
+}
+
+/// Bytes of a DroneID block before its check of 24 bits.
+pub const DRONEID_FRAME: usize = 173;
+
+/// What a run of [`droneid_levels()`] came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LevelsRun {
+    /// Whether the levels were those of a frame the check coded.
+    pub coded: bool,
+    /// Levels taken away or turned over.
+    pub hurt: u32,
+    /// Rounds it took, or nought if no frame came out.
+    pub rounds: u8,
+}
+
+/// The check of 24 bits as a division of the bits by the standard's polynomial.
+fn droneid_check(bytes: &[u8]) -> u32 {
+    let mut rest = 0u32;
+    for bit in (0..8 * bytes.len() + 24).map(|n| bytes.get(n / 8).is_some_and(|b| b >> (7 - n % 8) & 1 == 1)) {
+        rest = rest << 1 | bit as u32;
+        if rest >> 24 & 1 == 1 {
+            // x to the 24, 23, 18, 17, 14, 11, 10, 7, 6, 5, 4, 3, 1 and 0
+            rest ^= [24, 23, 18, 17, 14, 11, 10, 7, 6, 5, 4, 3, 1, 0].iter().map(|p| 1u32 << p).sum::<u32>();
+        }
+    }
+    rest
+}
+
+/// The check's own coder, from ETSI TS 136 212 and 136 211: a frame and its check to 7200
+/// scrambled bits. The matrix the standard draws is kept, with its empty places as 2.
+fn droneid_coded(frame: &[u8; DRONEID_FRAME]) -> [u8; 7_200] {
+    const K: usize = 1_408;
+    let check = droneid_check(frame).to_be_bytes();
+    let bit = |n: usize| frame.get(n / 8).copied().unwrap_or_else(|| check[1 + n / 8 - DRONEID_FRAME]) >> (7 - n % 8) & 1;
+    // the three streams with their closing bits
+    let mut streams = [[0u8; K + 4]; 3];
+    let mut end = [0u8; 12];
+    for second in 0..2 {
+        let mut d = [0u8; 3];
+        #[allow(clippy::needless_range_loop)] // the place is the bit's number everywhere here
+        for n in 0..K + 3 {
+            let back = d[1] ^ d[2];
+            let own = if n >= K { back } else if second == 1 { bit((43 * n + 88 * n * n) % K) } else { bit(n) };
+            let fed = own ^ back;
+            let added = fed ^ d[0] ^ d[2];
+            if n < K {
+                streams[1 + second][n] = added;
+            } else {
+                let at = 6 * second + 2 * (n - K);
+                (end[at], end[at + 1]) = (own, added);
+            }
+            d = [fed, d[0], d[1]];
+        }
+    }
+    (0..K).for_each(|n| streams[0][n] = bit(n));
+    end.iter().enumerate().for_each(|(n, b)| streams[n % 3][K + n / 3] = *b);
+    // 45 rows of 32 with the first 28 places empty, read by columns; the third stream
+    // begins one place later
+    let columns = [0, 16, 8, 24, 4, 20, 12, 28, 2, 18, 10, 26, 6, 22, 14, 30, 1, 17, 9, 25, 5, 21, 13, 29, 3, 19, 11, 27, 7, 23, 15, 31];
+    let place = |stream: usize, n: usize| {
+        let at = (32 * (n % 45) + columns[n / 45] + (stream == 2) as usize) % 1_440;
+        at.checked_sub(28).map_or(2, |at| streams[stream][at])
+    };
+    let mut ring = [2u8; 3 * 1_440];
+    for n in 0..1_440 {
+        ring[n] = place(0, n);
+        ring[1_440 + 2 * n] = place(1, n);
+        ring[1_441 + 2 * n] = place(2, n);
+    }
+    let mut out = [0u8; 7_200];
+    let kept = (0..).map(|n| ring[(90 + n) % ring.len()]).filter(|b| *b != 2);
+    out.iter_mut().zip(kept).for_each(|(to, b)| *to = b);
+    // the sequence by its definition, 31 values of each part at a time
+    let (mut x1, mut x2) = ([0u8; 1_600 + 7_200 + 31], [0u8; 1_600 + 7_200 + 31]);
+    x1[0] = 1;
+    (0..31).for_each(|n| x2[n] = (0x1234_5678u32 >> n & 1) as u8);
+    for n in 0..1_600 + 7_200 {
+        x1[n + 31] = x1[n + 3] ^ x1[n];
+        x2[n + 31] = x2[n + 3] ^ x2[n + 2] ^ x2[n + 1] ^ x2[n];
+    }
+    out.iter_mut().enumerate().for_each(|(n, b)| *b ^= x1[n + 1_600] ^ x2[n + 1_600]);
+    out
+}
+
+/// The frame an input holds: its bytes, again from the first when they run out.
+fn droneid_frame(data: &[u8]) -> [u8; DRONEID_FRAME] {
+    let mut frame = [0u8; DRONEID_FRAME];
+    frame.iter_mut().zip(data.iter().cycle()).for_each(|(to, b)| *to = *b);
+    frame
+}
+
+/// Runs an input through `dji-droneid-signal`'s `code`, checks what must hold, and says
+/// what came of it. See [`droneid_levels()`].
+///
+/// With bit 0 of the first byte clear the rest are levels, again from the first when they
+/// run out. With it set the check codes a frame: the second byte is the height of the
+/// levels (1 to 127), the third how many are taken away (times 8) and the fourth how many
+/// are turned over (times 6), at places drawn from the fifth, and the rest is the frame.
+pub fn droneid_levels_run(data: &[u8]) -> LevelsRun {
+    use dji_droneid_signal::code::{Decoder, BYTES, LEVELS};
+    let byte = |at: usize| data.get(at).copied().unwrap_or(0);
+    let coded = byte(0) & 1 == 1;
+    let frame = droneid_frame(data.get(5..).unwrap_or(&[]));
+    let mut levels = [0i8; LEVELS];
+    let (gone, turned) = (byte(2) as u32 * 8, byte(3) as u32 * 6);
+    if coded {
+        let height = (byte(1) % 127 + 1) as i8;
+        levels.iter_mut().zip(droneid_coded(&frame)).for_each(|(l, bit)| *l = if bit == 0 { height } else { -height });
+        let mut state = byte(4) as u64;
+        for n in 0..gone + turned {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            let level = &mut levels[(state >> 33) as usize % LEVELS];
+            *level = if n < gone { 0 } else { -*level };
+        }
+    } else {
+        levels.iter_mut().zip(data.get(1..).unwrap_or(&[]).iter().cycle()).for_each(|(l, b)| *l = *b as i8);
+    }
+    let mut decoder = Decoder::new();
+    let first = decoder.decode(&levels);
+    if let Some(d) = &first {
+        let sum = droneid_check(&d.bytes[..DRONEID_FRAME]).to_be_bytes();
+        assert_eq!(d.bytes[DRONEID_FRAME..], sum[1..], "a frame whose check does not hold");
+        assert!(d.bytes.iter().any(|b| *b != 0), "a frame of nothing");
+        assert!((1..=dji_droneid_signal::code::ROUNDS).contains(&d.rounds) && d.bytes.len() == BYTES);
+    }
+    let hurt = if coded { gone + turned } else { 0 };
+    if coded && frame.iter().all(|b| *b == 0) {
+        assert!(hurt > 0 || first.is_none(), "a frame of nothing");
+    } else if coded && turned <= DRONEID_TURNED {
+        assert_eq!(first.map(|d| d.bytes.first_chunk() == Some(&frame)), Some(true), "{hurt} levels hurt and the frame lost");
+        assert!(hurt > 0 || first.is_some_and(|d| d.rounds == 1));
+    }
+    // nothing of the last one plays a part in the next
+    assert!(decoder.decode(&levels) == first, "the same levels, another frame");
+    LevelsRun { coded, hurt, rounds: first.map_or(0, |d| d.rounds) }
+}
+
+/// Levels of 7200 that may be turned over, with up to 2040 more taken away, and the frame
+/// still sure to come.
+pub const DRONEID_TURNED: u32 = 1_002;
+
+/// Fuzz target `droneid_levels`: levels through `dji-droneid-signal`'s `code`, either any at
+/// all or those of a frame the check codes itself, some of them taken away or turned over.
+///
+/// What must hold:
+///
+/// - Nothing stops it, whatever the levels.
+/// - A frame that comes out has the check of 24 bits a second account works out, and is
+///   not all noughts.
+/// - **A frame the check coded comes back**, at any height, in the first round if nothing
+///   was done to it, and in some round with up to 2040 levels taken away and [`DRONEID_TURNED`] turned over.
+/// - The same levels again give the same.
+pub fn droneid_levels(data: &[u8]) {
+    droneid_levels_run(data);
+}
+
+/// Samples of a [`droneid_samples()`] run.
+pub const DRONEID_SAMPLES: usize = 12_000;
+/// The spread of its noise, counts either way, by bits 2 and 3 of the first byte.
+pub const DRONEID_NOISE: [i32; 4] = [0, 1_500, 5_000, 12_000];
+
+/// What a run of [`droneid_samples()`] came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DroneIdRun {
+    /// Whether a whole burst was put on air.
+    pub sent: bool,
+    pub places: u32,
+    pub bursts: u32,
+    pub frames: u32,
+}
+
+/// One symbol of a burst: its 600 carriers turned into 1024 samples by the transform run
+/// on the mirror image, some 3100 counts high in the mean.
+fn droneid_symbol(values: &[[i32; 2]; 600], turn: &iq_spectrum::Transform<1_024>) -> [[i32; 2]; 1_024] {
+    let (mut re, mut im) = ([0i32; 1_024], [0i32; 1_024]);
+    for (k, [x, y]) in values.iter().enumerate() {
+        // 300 below the middle, the middle left out, 300 above
+        let bin = if k < 300 { 724 + k } else { k - 299 };
+        (re[bin], im[bin]) = (*x, -*y);
+    }
+    turn.run(&mut re, &mut im);
+    core::array::from_fn(|n| [re[n] >> 6, -im[n] >> 6])
+}
+
+/// Runs an input through `dji-droneid-signal`'s `burst`, checks what must hold, and says
+/// what came of it. See [`droneid_samples()`].
+///
+/// The first byte: bit 0 clear for samples alone, set for a burst; bit 1 for nine symbols
+/// and not eight; bits 2 and 3 the noise. The second: how many times 8 samples pass before
+/// it. The third: the tuning error in steps of 1.4 kHz, signed. The fourth: the seed of the
+/// noise. The rest is the frame, or samples of a signed byte each for I and Q, times 256,
+/// again from the first when they run out.
+pub fn droneid_samples_run(data: &[u8]) -> DroneIdRun {
+    use dji_droneid_signal::burst::{Reader, Received};
+    let byte = |at: usize| data.get(at).copied().unwrap_or(0);
+    let setup = byte(0);
+    let (sent, nine) = (setup & 1 == 1, setup & 2 != 0);
+    let spread = DRONEID_NOISE[(setup >> 2 & 3) as usize];
+    let rest = data.get(4..).unwrap_or(&[]);
+    let frame = droneid_frame(rest);
+    let start = byte(1) as usize * 8;
+    // parts of 1024 of a turn a 1024 samples: 96 make 1.4 kHz
+    let off = byte(2) as i8 as i64;
+    let mut samples = [[0i16; 2]; DRONEID_SAMPLES];
+    let mut end = DRONEID_SAMPLES;
+    if sent {
+        let bits = droneid_coded(&frame);
+        let Some(turn) = iq_spectrum::Transform::<1_024>::new() else { unreachable!("1024 is a length it has") };
+        let (mut at, mut taken) = (start, 0);
+        for symbol in (if nine { 1 } else { 2 })..=9usize {
+            let mut values = [[0i32; 2]; 600];
+            for (k, value) in values.iter_mut().enumerate() {
+                let n = k + (k >= 300) as usize;
+                let root = match symbol { 4 => 600, 6 => 147, _ => 0 };
+                *value = if root > 0 {
+                    // minus half a turn times root n (n + 1) / 601
+                    let (c, s) = iq_spectrum::cos_sin_q30((root * (n * (n + 1) / 2)) % 601, 601);
+                    [c >> 17, -s >> 17]
+                } else {
+                    let two = if symbol == 1 { [0, (k % 3 != 0) as u8] } else { [bits[taken], bits[taken + 1]] };
+                    taken += if symbol == 1 { 0 } else { 2 };
+                    two.map(|b| if b == 0 { 5_793 } else { -5_793 })
+                };
+            }
+            let body = droneid_symbol(&values, &turn);
+            let prefix = if symbol == 1 || symbol == 9 { 80 } else { 72 };
+            for n in 0..prefix + 1_024 {
+                let [i, q] = body[(1_024 - prefix + n) % 1_024].map(|v| v as i64);
+                // turned on by the tuning error
+                let (c, s) = iq_spectrum::cos_sin_q30((off * 96 * at as i64).rem_euclid(1 << 20) as usize, 1 << 20);
+                let (c, s) = (c as i64, s as i64);
+                samples[at] = [(i * c - q * s) >> 30, (i * s + q * c) >> 30].map(|v| v.clamp(-32_768, 32_767) as i16);
+                at += 1;
+            }
+        }
+        end = (at + 1_200).min(DRONEID_SAMPLES);
+    } else {
+        for (to, raw) in samples.iter_mut().zip(rest.as_chunks::<2>().0.iter().cycle()) {
+            *to = raw.map(|b| b as i8 as i16 * 256);
+        }
+    }
+    let samples = &mut samples[..end];
+    let mut state = byte(3) as u64;
+    for s in samples.iter_mut().filter(|_| spread > 0) {
+        *s = s.map(|v| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            v.saturating_add((((state >> 33) % (2 * spread as u64 + 1)) as i32 - spread) as i16)
+        });
+    }
+    let samples = &*samples;
+    let read_in = |piece: usize| {
+        let Some(mut reader) = Reader::new() else { unreachable!("the reader's own sizes were refused") };
+        let (mut out, mut n) = ([None::<Received>; 4], 0);
+        let mut taken = |r: Received| {
+            out[n] = Some(r);
+            n += 1;
+        };
+        samples.chunks(piece).for_each(|part| reader.push(part, &mut taken));
+        reader.finish(&mut taken);
+        (out, n, reader.stats())
+    };
+    let whole = read_in(DRONEID_SAMPLES);
+    assert_eq!(whole, read_in(1), "a sample at a time, other frames");
+    assert_eq!(whole, read_in(777), "in pieces, other frames");
+    let (out, n, stats) = whole;
+    assert_eq!((stats.samples, stats.frames), (end as u64, n as u32));
+    assert!(stats.frames <= stats.bursts && stats.bursts <= stats.places);
+    for r in out.iter().flatten() {
+        let sum = droneid_check(&r.decoded.bytes[..DRONEID_FRAME]).to_be_bytes();
+        assert_eq!(r.decoded.bytes[DRONEID_FRAME..], sum[1..], "a frame whose check does not hold");
+        assert!(r.first_sample < end as u64);
+    }
+    if sent && spread <= DRONEID_NOISE[2] && frame.iter().any(|b| *b != 0) {
+        assert_eq!(n, 1, "one burst on air, and {n} read");
+        let Some(r) = out[0] else { unreachable!() };
+        assert_eq!(r.decoded.bytes.first_chunk(), Some(&frame), "another frame");
+        // the second symbol, after the first one's 1104 samples
+        let second = start + if nine { 1_104 } else { 0 };
+        assert!(r.first_sample.abs_diff(second as u64) <= 24, "{} for {second}", r.first_sample);
+        // 15 kHz is a turn in 1024 samples, or 1024 parts of 2^20 a sample
+        let hz = off * 96 * 15_000 / 1_024;
+        let within = if spread < DRONEID_NOISE[2] { 400 } else { 2_000 };
+        assert!((r.offset_hz as i64 - hz).abs() <= within, "{} Hz for {hz}", r.offset_hz);
+    }
+    DroneIdRun { sent, places: stats.places, bursts: stats.bursts, frames: stats.frames }
+}
+
+/// Fuzz target `droneid_samples`: samples at 15.36 million a second through
+/// `dji-droneid-signal`'s `burst`, either any at all or a burst put on air by the check.
+///
+/// What must hold:
+///
+/// - Nothing stops it, at either end of the range of a sample too.
+/// - However the samples are cut into pieces, the same frames come out.
+/// - A frame that comes out has the check of 24 bits a second account works out.
+/// - **One burst on air is read, once**: of eight symbols or nine, wherever it begins, up
+///   to 178 kHz off, with noise up to 5000 counts either way beside a signal of 3100; and where it began and how
+///   far off it was are said to 24 samples and 400 Hz,
+///   or 2 kHz with the most of that noise.
+pub fn droneid_samples(data: &[u8]) {
+    droneid_samples_run(data);
 }

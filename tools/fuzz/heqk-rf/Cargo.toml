@@ -252,3 +252,17 @@ path = "fuzz_targets/channel_cut.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "droneid_levels"
+path = "fuzz_targets/droneid_levels.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "droneid_samples"
+path = "fuzz_targets/droneid_samples.rs"
+test = false
+doc = false
+bench = false

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "dji-droneid-signal"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+description = "Receive-only reader of the DJI DroneID location broadcast from the values of its carriers to the bytes of a frame, in whole numbers"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+# the whole-number transform
+iq-spectrum = { path = "../iq-spectrum" }

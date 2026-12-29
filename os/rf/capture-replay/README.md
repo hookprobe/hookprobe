@@ -13,9 +13,10 @@ made here will be a recording: a receiver's samples written to a file. This crat
 way such a file gets in. It runs the same stages the tests run and hands on the same
 events.
 
-**No recording has been through it.** Every capture in its tests is made by the tests.
-It shows that bytes in a stated format reach the pipeline unchanged and that the counts
-are right. It says nothing about any receiver or any transmitter. **Not called by the
+Every capture in its tests is made by the tests. **`broadcasts` has read four published
+recordings** (below); the pipeline behind `Replay` has read none, and nothing here has read a
+recording from a receiver of our own. The tests show that bytes in a stated format reach the pipeline unchanged and that the counts
+are right. They say nothing about any receiver or any transmitter. **Not called by the
 kernel**: the library is `no_std` and reads the bytes it is handed, and the example beside
 it opens a file on a host.
 
@@ -86,7 +87,7 @@ The frame period follows from the sample rate, so the shortest burst is set as a
 192 µs, the extractor's own default of three frames at the frame period it was chosen
 for (`min_duration_us`), and never fewer than three frames.
 
-## Ships and aircraft (`broadcasts`)
+## Ships, aircraft and drones (`broadcasts`)
 
 `broadcasts::Listener` takes the same bytes and reads the positions ships and aircraft send
 for anyone to hear: aircraft through `adsb-decoder`'s `pulses`, each ship channel through
@@ -103,13 +104,34 @@ frequency and rate:
 cargo run --release -p capture-replay --example broadcasts -- /tmp/recording.cu8 --format u8 --rate 2400000 --centre 162000000
 ```
 
+`broadcasts::DroneIds` reads the DroneID broadcast of DJI aircraft through
+[`dji-droneid-signal`](../dji-droneid-signal) and `dji-droneid-decoder`. The recording has to
+have 15.36 million samples a second and hold the whole of the 10 MHz the broadcast is in.
+Which 10 MHz that is changes, so the frequency is not looked at and the caller's word taken;
+the example looks for it in any recording at that rate.
+
 The example prints counts and no address, number or place: those can lead to a person. The
 library hands the messages to its caller with the time each was sent, and keeps none.
 
 In the tests two ships send at once on both channels beside a carrier twenty times as
 strong on the next channel, three aircraft send within a millisecond, and a ship one count
 high in eight-bit samples is read; in every format, on recordings made by the tests. Of 21
-faults put into the module those tests stop all 21.
+faults put into the module those tests stop all 21. For DroneID the tests put three frames in
+a recording, one with a changed bit and one that ends with it.
+
+### Published recordings
+
+Read with the example on 2026-12-29. They hold real addresses and places, so they are not in
+the repository, and only the counts were kept.
+
+| Recording | What came out |
+|---|---|
+| `modes1.bin` of `antirez/dump1090` (BSD-3-Clause): 1090 MHz, 2 million samples a second, 178 ms | 68 position reports, 64 velocity reports, 9 other frames |
+| "AIS IQ" of the Signal Identification Wiki: one ship channel, 48,000 samples a second, 42.9 s; which of the two it is, the file does not say | 11 position reports, from 5 ships |
+| `mavic_air_2` and `mini2_sm` of `RUB-SysSec/DroneSecurity` (AGPL-3.0), brought to 15.36 million samples a second by a script that is not here | 13 position frames and one of another type; five bursts cut by the edge of the band were not read |
+
+Every one of those passed its own check sequence. **How many were on air is not known**, so
+this is no rate of detection. The recordings were published as examples of a good signal.
 
 ## What the made-up recordings show
 
@@ -153,7 +175,7 @@ with a packet every 5 ms. The figures are those recordings' and nothing else's.
 
 ## Limits
 
-- No recording from a receiver has been read. Nothing here is a detection rate, a
+- No recording from a receiver of our own has been read. Nothing here is a detection rate, a
   false-alarm rate or a range.
 - A correction is one set of figures for a whole recording and the whole band. A
   receiver whose two branches differ more at one frequency than at another, or whose

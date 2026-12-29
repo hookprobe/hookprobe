@@ -383,8 +383,9 @@ pub fn from_remote_id_message(msg: &Message, provenance: Provenance) -> Option<R
 }
 
 /// Layer 2: a decoded DJI DroneID frame becomes an Observation. Returns `None` for a
-/// frame that fails the parser's plausibility gate — with no CRC check available, an
-/// implausible frame is treated as corrupt and never enters the evidence graph.
+/// frame that fails the parser's plausibility gate: a frame whose CRC does not hold is
+/// corrupt and never enters the evidence graph. A serial number that is not printable is
+/// left out of the record, and a frame with no such number and no position gives none.
 pub fn from_dji_droneid(frame: &DroneId, provenance: Provenance) -> Option<RfEvidence> {
     if !frame.is_plausible() {
         return None;
@@ -393,8 +394,9 @@ pub fn from_dji_droneid(frame: &DroneId, provenance: Provenance) -> Option<RfEvi
     ev.drone_position = frame.drone_position_e7().map(GeoE7::from_pair);
     ev.operator_position = frame.operator_position_e7().map(GeoE7::from_pair);
     ev.home_position = frame.home_position_e7().map(GeoE7::from_pair);
-    ev.aircraft_id = ClaimedId::new(frame.serial_bytes());
-    Some(ev)
+    ev.aircraft_id = if frame.serial_is_printable() { ClaimedId::new(frame.serial_bytes()) } else { None };
+    let says_something = ev.aircraft_id.is_some() || ev.drone_position.is_some() || ev.operator_position.is_some() || ev.home_position.is_some();
+    says_something.then_some(ev)
 }
 
 /// Layer 3: an ExpressLRS detection becomes a Detection record. It carries no position
@@ -559,9 +561,11 @@ mod tests {
         b[27..31].copy_from_slice(&raw(47.0)); // lat
         b[51..55].copy_from_slice(&raw(45.5)); // app lat
         b[55..59].copy_from_slice(&raw(25.5)); // app lon
-        b[59..63].copy_from_slice(&raw(45.6)); // home lat
-        b[63..67].copy_from_slice(&raw(25.6)); // home lon
+        b[59..63].copy_from_slice(&raw(25.6)); // home lon
+        b[63..67].copy_from_slice(&raw(45.6)); // home lat
         b[68] = 19;
+        let sum = dji_droneid_decoder::checksum(&b[..89]);
+        b[89..91].copy_from_slice(&sum.to_le_bytes());
         b
     }
 
@@ -619,8 +623,26 @@ mod tests {
     fn implausible_dji_frame_never_becomes_evidence() {
         let mut b = dji_payload();
         b[27..31].copy_from_slice(&i32::MAX.to_le_bytes()); // latitude off the globe
-        let frame = dji_droneid_decoder::decode(&b).unwrap();
-        assert!(from_dji_droneid(&frame, PROV).is_none());
+        let summed = |mut b: [u8; 91]| {
+            let sum = dji_droneid_decoder::checksum(&b[..89]);
+            b[89..91].copy_from_slice(&sum.to_le_bytes());
+            dji_droneid_decoder::decode(&b).unwrap()
+        };
+        assert!(from_dji_droneid(&summed(b), PROV).is_none());
+        // one bit that is not the one that was sent
+        let mut b = dji_payload();
+        b[35] ^= 1;
+        assert!(from_dji_droneid(&dji_droneid_decoder::decode(&b).unwrap(), PROV).is_none());
+        // a serial number that cannot be printed is left out, and the rest is kept
+        b[7] = 0x01;
+        let ev = from_dji_droneid(&summed(b), PROV).unwrap();
+        assert_eq!((ev.aircraft_id, ev.drone_position.is_some()), (None, true));
+        // and with no position either there is nothing to keep
+        b[23..31].fill(0);
+        b[51..67].fill(0);
+        assert!(from_dji_droneid(&summed(b), PROV).is_none());
+        b[7] = b'1';
+        assert!(from_dji_droneid(&summed(b), PROV).is_some());
     }
 
     #[test]
