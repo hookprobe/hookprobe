@@ -45,7 +45,8 @@ async function change(op, fields = {}) {
   return post('/approve', await touch((await post('/ask-change', f)).challenge));
 }
 async function second() {
-  const q = await post('/ask-second');
-  return { ...await post('/approve-second', await touch(q.challenge)), change: new TextDecoder().decode(bytes(q.change)), opened: q.opened };
+  const p = await post('/waits'); // what the admin is shown is what they approve
+  const { challenge } = await post('/ask-second', { digest: p.digest });
+  return { ...await post('/approve-second', await touch(challenge)), change: new TextDecoder().decode(bytes(p.change)), opened: p.opened };
 }
 </script>

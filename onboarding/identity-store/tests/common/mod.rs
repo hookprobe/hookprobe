@@ -97,9 +97,12 @@ impl Client {
     }
     /// `None` deletes it.
     pub fn name(&mut self, tenant: u8, person: u64, name: Option<&[u8]>) {
+        assert!(self.named(tenant, person, name));
+    }
+    pub fn named(&mut self, tenant: u8, person: u64, name: Option<&[u8]>) -> bool {
         let tenant = self::tenant(tenant);
         let r = self.ask(&name.map_or(Request::DropName { tenant, person }, |name| Request::SetName { tenant, person, name }));
-        assert_eq!(Reply::decode(&r), Some(Reply::Kept));
+        Reply::decode(&r) == Some(Reply::Kept)
     }
     /// Every name of a customer, page by page.
     pub fn names(&mut self, tenant: u8) -> Vec<(u64, Vec<u8>)> {

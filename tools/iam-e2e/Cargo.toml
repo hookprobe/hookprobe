@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 heqk-iam = { path = "../../os/kernel/iam" }
+heqk-idhost = { path = "../../os/kernel/idhost" }
 heqk-idlog = { path = "../../os/kernel/idlog" }
 heqk-idstore = { path = "../../os/kernel/idstore" }
 htp-noise = { path = "../../os/kernel/htp-noise", default-features = false, features = ["noise"] }

@@ -130,7 +130,12 @@ fn touch_person_and_kind_of_key() {
     let c = get("");
     assert_eq!(go(&c, &auth(&rp(), UV, 6, &[])), Err(Refused::NotPresent));
     assert_eq!(go(&c, &auth(&rp(), UP, 6, &[])), Err(Refused::NotVerified));
-    assert_eq!(go(&c, &auth(&rp(), UP | UV | BE, 6, &[])), Err(Refused::CredentialChanged));
+    let (other, k) = (auth(&rp(), UP | UV | BE, 6, &[]), key(1));
+    assert_eq!(go(&c, &other), Err(Refused::CredentialChanged));
+    // an alarm that only the passkey itself can cause
+    assert_eq!(verify_sign_in(&stored(&k), ID, &c, &other, &sign(&key(2), &other, &c), &with(|_| ())), Err(Refused::Signature));
+    let old = auth(&rp(), UP | UV, 1, &[]);
+    assert_eq!(verify_sign_in(&stored(&k), ID, &c, &old, &sign(&key(2), &old, &c), &with(|_| ())), Err(Refused::Signature));
     assert_eq!(go(&c, &auth(&rp(), UP | UV | BS, 6, &[])), Err(Refused::AuthData)); // backed up, yet not able to be
     let k = key(1);
     let (cr, a) = (client("webauthn.create", &CH, ORIGIN, ""), auth(&rp(), UP | UV | AT | BE | BS, 0, &attested(ID, &cose(&xy(&k)))));

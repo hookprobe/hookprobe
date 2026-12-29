@@ -1,0 +1,19 @@
+[package]
+name = "heqk-idhost"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+description = "One customer's sign-in as a whole: sessions, the order of writes, the second admin, events (ADR 0092)"
+publish = false
+
+[workspace]
+
+[dependencies]
+heqk-iam = { path = "../iam" }
+heqk-idlog = { path = "../idlog" }
+heqk-idstore = { path = "../idstore" }
+sha2 = { version = "0.11", default-features = false }
+
+[dev-dependencies]
+p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
+ed25519-compact = { version = "2", default-features = false }
