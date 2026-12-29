@@ -10,5 +10,5 @@ publish = false
 
 [dependencies]
 heqk-site = { path = "../../../os/kernel/site" }
-flate2 = { version = "=1.1.5", default-features = false, features = ["rust_backend"] }
+flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
 sha2 = { version = "=0.10.9", default-features = false }
