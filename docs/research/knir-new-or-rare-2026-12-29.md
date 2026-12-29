@@ -70,3 +70,29 @@ Reported beside it: 7, 30 and 90 days of memory, and the worst device.
 a name counts from the minute of its answer on; frames dated before 2016 are left out (wrong clock, doc 122).
 
 **Prediction:** both pass; 30 days raise clearly more than the whole memory.
+
+## Amended before the count (asked for by Neuro and its data register, nothing counted yet)
+
+The tables are kept by the minute. They cannot say whether a frame came before or after the lookup of its minute, and docs 138 and 139 turned on
+that. So the tool counts two readings:
+
+- **Plain,** as planned: the lookup counts before the traffic of its minute.
+- **Strict:** in the minute of an answer the frame also counts under what was known before it: the older name if it is less than 24 hours old,
+  otherwise the address. What was only perhaps contacted is remembered apart and hides no other hit. This differs from docs 138 and 139 on
+  purpose: with one memory for both, a perhaps-contact made a later real hit disappear, and strict came out lower than plain.
+
+| For each of the two rules | Outcome |
+|---|---|
+| Both readings pass | PASS |
+| Only plain passes | NOT SETTLED: no alert may be built on it |
+| Plain fails | FAIL |
+
+**Reported without a gate:** how many "new and rare" hits are doubles, so that a FAIL can be told from a fault of the rule. (a) The device used this address
+before under a name. (b) Another name of the address is one the device has contacted. (c) The device used this address before without a name.
+The rules stay as fixed above; nothing is taken off for doubles.
+
+**Known limits:** a place without a name is the exact address, not its network, so the count is higher. With two names for one address in one minute
+one of them wins. "Any frame sent" includes answers to a contact from outside. A device that was on for an hour and comes back after 7 days
+is judged with almost nothing learnt, so the count is higher.
+
+**Prediction, unchanged for plain.** For strict we expect more hits and give no number.

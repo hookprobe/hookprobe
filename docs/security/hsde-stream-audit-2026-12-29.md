@@ -86,6 +86,14 @@ disk is a **model**: 27 blocks and one page for 50 events a save, 4 ms each. Too
   12,000 packets a second only (rule 132), and **for IPv6 there is no such limit at all.** So the limit at the door is needed.
 - **Not shown:** the real time of a save on a CM5, and scans by several devices.
 
+**Built, and measured again the same day.** The Conductor's limit is on `main` (`Intake::SHARE`, a quarter of a lane, 256 of 1,024). Same recording, same model
+of the disk, a scan at 400, 1,000 and 10,000 a second:
+
+- **Events of the others lost during the scan: 0.** The scan writes about 300 pages an hour at each of the three rates, 0.2 days of the home in place of 19 to 158.
+- **What is left out is named and counted right:** in `hsdeask.rs` (lanes of 4,096) all 65,466 events above the share belong to the laptop that scans, an answer
+  says how many are missing, and 40 of 40 questions equal a plain map of what was kept.
+- **Still open:** a share of the ring for each device, for one that scans all day.
+
 ## Not covered
 
 Of HSDE only the way in and the saving of the newest events exist; the audit above was written before them. The relay and the app are not built. Nothing here was tested on a device or in QEMU.
