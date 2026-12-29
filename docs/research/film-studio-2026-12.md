@@ -86,6 +86,16 @@ The public list of that catalogue was read on 2026-12-29, without a key. It had 
 - **Care for others:** one job at a time, at low priority. The rough film uses half the size and every second picture.
 - **Size:** a finished film is about 30 MB. It does not go into git ([ADR 0091](../adr/0091-brand-brain.md), point 4).
 
+## What the trials found
+
+| Trial | Found | Now |
+|---|---|---|
+| A film made bad on purpose | The check did not count a small strobing area | It follows the rule of WCAG 2.2, and a test keeps it so |
+| Rough film of "Follow the Dot", looked at in every format | Pictures that touched words, small labels on top of each other | Repaired |
+| Key pictures in full size | Balls that had gone out stayed as black specks on the board | They get smaller too |
+| Rule A1 on our own film | Eight words on screen for three seconds; reading takes four | Four words |
+| A page of our documentation, moved by `film.py screen` | Words broken in the middle of tables, on the page itself | Repaired on the page, not in the picture |
+
 ## Where it stands in the factory
 
 - **Brand factory:** projects are in `brand/films/`. Rule A1 of the brand check runs in gate g0 and refuses a film without a complete story, or with a scene that proves nothing.
@@ -125,8 +135,8 @@ The public list of that catalogue was read on 2026-12-29, without a key. It had 
 | P0 Find out | This report | Done |
 | P1 Language of motion | Chapter, numbers, web version, sketch in FigCraft | A yes from the operator |
 | P2 Proof | One short film in three formats | A yes from the operator |
-| P3 Main film | "Follow the Dot": story, storyboard and rough film are there. The final pictures are not drawn | A yes to the rough film |
-| P4 Screens | Moving pictures of real pages, for the website and the documentation | A choice of the pages |
+| P3 Main film | "Follow the Dot": story, storyboard, rough film and eight pictures in full size are there. The final film is not drawn | A yes to the rough film |
+| P4 Screens | Moving pictures of real pages. Tried with Mission Control and with the documentation | A choice of the pages |
 | P5 Material from models | Moods and sound, if wanted at all | Cost, terms, and whose voice |
 | P6 Regular work | A film as a normal order in the queue of the factory | P1 to P3 |
 
