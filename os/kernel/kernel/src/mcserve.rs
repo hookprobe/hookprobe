@@ -40,6 +40,13 @@ const TCP_TX: usize = 16 * 1024;
 const SCRATCH: usize = 64 * 1024;
 const HTTP_PORT: u16 = 80;
 const HTTPS_PORT: u16 = 443;
+/// A plain-HTTP slot that makes no progress for this long is aborted (never an SSE stream).
+const STALL_ABORT_MS: i64 = 30_000;
+/// A plain-HTTP slot the device closed: aborted when nothing of the response has moved for this long (a client that
+/// never sends its own FIN would otherwise hold the slot for good).
+const PLAIN_CLOSE_MS: i64 = 10_000;
+/// With no plain-HTTP slot listening, the longest-idle one is recycled once it has been idle this long.
+const EVICT_IDLE_MS: i64 = 2_000;
 /// A held SYN (Ethernet + IPv4 + TCP with options fits; a larger one is not held).
 #[cfg(feature = "mctls")]
 const SYN_FRAME: usize = 128;
@@ -179,6 +186,8 @@ static mut TCP_TX_BUF: [[u8; TCP_TX]; ALL] = [[0; TCP_TX]; ALL];
 static mut REQ: [[u8; 4096]; ALL] = [[0; 4096]; ALL];
 static mut HEAD: [[u8; http::HEAD_MAX]; ALL] = [[0; http::HEAD_MAX]; ALL];
 static mut SCRATCH_BUF: [[u8; SCRATCH]; ALL] = [[0; SCRATCH]; ALL];
+/// `REQ[i]` holds carried-over (pipelined) bytes the parser has not seen: parse even though nothing new arrived.
+static mut CARRIED: [bool; ALL] = [false; ALL];
 // Owner alert webhook client (operator 2026-11-10): one outbound TCP socket, its buffers and state.
 static mut ALERT_RX_BUF: [u8; 512] = [0; 512];
 static mut ALERT_TX_BUF: [u8; 1536] = [0; 1536];
@@ -275,7 +284,11 @@ pub enum NetMode {
 
 /// RFC 3927 link-local fallback while DHCP has not answered (operator can still reach the box
 /// on a direct cable). The exact host part is derived from the MAC so two devices differ.
-const NTP_LOCAL_PORT: u16 = 40123;
+const NTP_LOCAL_PORT: u16 = 39_223;
+/// The alert connection's source ports. Every port of our own stays below the NAT's outside range: a client's mapping
+/// there would take the answers.
+const ALERT_PORTS: core::ops::Range<u16> = 32_768..39_000;
+const _: () = assert!(NTP_LOCAL_PORT < arch_aarch64::nat::EXT_BASE && ALERT_PORTS.end <= arch_aarch64::nat::EXT_BASE);
 const NTP_RETRY_MS: i64 = 16_000;
 const NTP_RESYNC_MS: i64 = 3_600_000;
 struct Sntp {
@@ -303,6 +316,8 @@ pub struct McNode {
     sockets: SocketSet<'static>,
     handles: [Option<SocketHandle>; ALL],
     conns: [Conn; ALL],
+    /// Plain-HTTP slot `i`: (progress signature, when it last changed in ms).
+    plain_seen: [((u64, u32), i64); CONNS],
     /// HTTPS slot `k` (socket `CONNS + k`) has an open session in the EL0 TLS server.
     tls_open: [bool; TLS_N],
     /// HTTPS slot `k` completed its handshake (counted once).
@@ -398,9 +413,9 @@ impl McNode {
             sockets.add(tcp::Socket::new(rx, tx))
         };
         Some(McNode {
-            iface, sockets, handles, conns: [Conn::Reading { got: 0, since: 0, served: 0 }; ALL], tls_open: [false; TLS_N], tls_hs: [false; TLS_N], tls_at: [[0; 2]; TLS_N], #[cfg(feature = "mctls")] syn_q: [([0; SYN_FRAME], 0, 0); SYN_Q], dhcp, mac, ip, leased: dhcp.is_none(), gw,
+            iface, sockets, handles, conns: [Conn::Reading { got: 0, since: 0, served: 0 }; ALL], plain_seen: [((0, 0), 0); CONNS], tls_open: [false; TLS_N], tls_hs: [false; TLS_N], tls_at: [[0; 2]; TLS_N], #[cfg(feature = "mctls")] syn_q: [([0; SYN_FRAME], 0, 0); SYN_Q], dhcp, mac, ip, leased: dhcp.is_none(), gw,
             ntp: Sntp { sock: ntp_sock, nonce: 0, rng: seed | 1, server: None, next_ms: 0, tries: 0, synced_once: false, result: None },
-            alert_sock, alert: AlertSt::Idle, alert_cursor: None, alert_port: 49_152 + (seed % 8_000) as u16,
+            alert_sock, alert: AlertSt::Idle, alert_cursor: None, alert_port: ALERT_PORTS.start + (seed % 6_000) as u16,
         })
     }
 
@@ -504,7 +519,9 @@ impl McNode {
                 continue;
             }
             serve_conn(i, &mut Plain(s), &mut self.conns[i], st, now_ms as u64);
+            self.plain_reap(i, now_ms);
         }
+        self.plain_make_room(now_ms);
         #[cfg(feature = "mctls")]
         {
             for i in CONNS..ALL {
@@ -519,6 +536,63 @@ impl McNode {
         let dev = unsafe { &mut DEV };
         self.iface.poll(Instant::from_millis(now_ms), dev, &mut self.sockets);
         changed
+    }
+
+    /// Slots whose life is bounded by something else: an SSE stream (signed-in only) and a model-chunk body being
+    /// streamed (`modelup` has its own stall limit).
+    fn plain_exempt(c: Conn) -> bool {
+        match c {
+            Conn::Sse { .. } => true,
+            #[cfg(feature = "modelup")]
+            Conn::Reading { since, .. } => since == MSTREAM_MARK,
+            _ => false,
+        }
+    }
+
+    /// Note plain slot `i`'s progress and abort it when it has made none for too long.
+    fn plain_reap(&mut self, i: usize, now_ms: i64) {
+        let Some(h) = self.handles[i] else { return };
+        let s = self.sockets.get_mut::<tcp::Socket>(h);
+        let state = s.state();
+        let closing = matches!(state, tcp::State::FinWait1 | tcp::State::FinWait2 | tcp::State::Closing | tcp::State::LastAck);
+        // after our close only the draining of our own bytes counts: what the client still sends does not
+        let queued = s.send_queue() as u32; // at most TCP_TX = 16 KiB, so the state fits above it
+        let sig = if closing {
+            (u64::MAX, queued)
+        } else {
+            let at = match self.conns[i] {
+                Conn::Reading { got, served, .. } => (served as u64) << 32 | got as u64,
+                Conn::Sending { hoff, boff, .. } => 1 << 48 | (hoff + boff) as u64,
+                Conn::Sse { .. } => 2 << 48,
+            };
+            (at, (state as u32) << 16 | queued)
+        };
+        let (seen, at) = self.plain_seen[i];
+        if sig != seen || matches!(state, tcp::State::Listen | tcp::State::Closed) {
+            self.plain_seen[i] = (sig, now_ms);
+        } else if !Self::plain_exempt(self.conns[i]) && now_ms - at >= if closing { PLAIN_CLOSE_MS } else { STALL_ABORT_MS } {
+            s.abort();
+        }
+    }
+
+    /// No plain-HTTP slot listening (a new client would be reset): recycle the one idle longest, if any has been idle
+    /// for `EVICT_IDLE_MS`. A slot already closed is on its way back to Listen, so nothing else is taken then.
+    fn plain_make_room(&mut self, now_ms: i64) {
+        let mut pick: Option<usize> = None;
+        for i in 0..CONNS {
+            let Some(h) = self.handles[i] else { continue };
+            if matches!(self.sockets.get::<tcp::Socket>(h).state(), tcp::State::Listen | tcp::State::Closed | tcp::State::TimeWait) {
+                return;
+            }
+            if !Self::plain_exempt(self.conns[i]) && now_ms - self.plain_seen[i].1 >= EVICT_IDLE_MS
+                && pick.is_none_or(|p| self.plain_seen[i].1 < self.plain_seen[p].1)
+            {
+                pick = Some(i);
+            }
+        }
+        if let Some(h) = pick.and_then(|i| self.handles[i]) {
+            self.sockets.get_mut::<tcp::Socket>(h).abort();
+        }
     }
 
     /// Owner alert webhook: at most one request in flight; the next gated detection when idle.
@@ -580,7 +654,7 @@ impl McNode {
                     return;
                 }
                 s.abort();
-                self.alert_port = if self.alert_port >= 65_000 { 49_152 } else { self.alert_port + 1 };
+                self.alert_port = if self.alert_port + 1 >= ALERT_PORTS.end { ALERT_PORTS.start } else { self.alert_port + 1 };
                 let ep = (IpAddress::v4(hook.ip[0], hook.ip[1], hook.ip[2], hook.ip[3]), hook.port);
                 if s.connect(self.iface.context(), ep, self.alert_port).is_ok() {
                     unsafe { crate::mcmgmt::OUT_FLOW = Some((hook.ip, hook.port, self.alert_port)) };
@@ -962,11 +1036,21 @@ fn serve_conn<P: Pipe>(i: usize, s: &mut P, c: &mut Conn, st: &McState, now_ms: 
                 return;
             }
             // (A carried-over pipelined request is parsed even when no new bytes arrived.)
+            let carried = unsafe { core::mem::replace(&mut CARRIED[i], false) };
             let n = if s.may_recv() { s.recv(&mut req[got..]) } else { 0 };
             let got = got + n;
             *c = Conn::Reading { got, since, served };
             #[cfg(feature = "modelup")] if model_conn(i, s, c, req, head, got, since, served, now_ms, true) { return; } // ADR 0050 D4 step 1: the request is parsed in the EL0 server; the in-kernel parser only when that
             // server could not be loaded on this device (reported at boot).
+            // Only bytes the parser has not seen: an idle or half-closed connection must not cost a parse (an EL0
+            // excursion, on the budget the TLS server shares) on every loop pass.
+            if got == 0 || (n == 0 && !carried) {
+                if got > 0 && s.peer_closed() {
+                    s.close(); // the rest of the request can never arrive
+                    *c = Conn::Reading { got: 0, since: 0, served: 0 };
+                }
+                return;
+            }
             let parsed = crate::tlshost::http_parse(&req[..got]).unwrap_or_else(|| http::parse(&req[..got]));
             match parsed {
                 Err(http::ParseErr::Incomplete) => {}
@@ -975,8 +1059,21 @@ fn serve_conn<P: Pipe>(i: usize, s: &mut P, c: &mut Conn, st: &McState, now_ms: 
                     s.close();
                 }
                 Ok(r) => {
-                    if !s.secure() && https_ready() {
-                        let n = http::https_redirect(&r, &mut head[..]);
+                    let rule = if s.secure() { http::PlainRule::Serve } else { plain_rule(r.post) };
+                    if rule != http::PlainRule::Serve {
+                        let n = http::plain_answer(rule, &r, &mut head[..]);
+                        let _ = s.send(&head[..n]);
+                        s.close();
+                        return;
+                    }
+                    // Trust on first use: the first owner key stays for good (only its holder can replace it), so it
+                    // is never taken over a connection others on the LAN can read and replay.
+                    if !s.secure() && r.post && r.path == "/api/anchor/enroll" && crate::anchor::owner().is_none() {
+                        use core::fmt::Write as _;
+                        const WHY: &str = "{\"ok\":false,\"refused\":\"the first owner key is enrolled over HTTPS only: certify this device first (MCTLS.CRT, tools/mctls-provision.py)\"}";
+                        let mut w = crate::mcstate::JsonBuf::new(&mut head[..]);
+                        let _ = write!(w, "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", WHY.len(), WHY);
+                        let n = w.len;
                         let _ = s.send(&head[..n]);
                         s.close();
                         return;
@@ -1017,6 +1114,7 @@ fn serve_conn<P: Pipe>(i: usize, s: &mut P, c: &mut Conn, st: &McState, now_ms: 
                 if boff >= src.len() {
                     if keep {
                         // Response complete: wait for the next request on the same connection.
+                        unsafe { CARRIED[i] = carry > 0 };
                         *c = Conn::Reading { got: carry, since: now_ms.max(1), served };
                         return;
                     }
@@ -1078,7 +1176,7 @@ fn peer_v4(s: &tcp::Socket) -> [u8; 4] {
     }
 }
 
-/// HTTPS is up (a certificate is installed): plain :80 then only redirects (ADR 0051 D4).
+/// HTTPS is up (a certificate is installed): plain :80 then redirects a page load and refuses the rest (ADR 0051 D4).
 fn https_ready() -> bool {
     #[cfg(feature = "mctls")]
     {
@@ -1088,6 +1186,15 @@ fn https_ready() -> bool {
     {
         false
     }
+}
+
+/// What plain :80 does with a request (`http::plain_rule`).
+fn plain_rule(post: bool) -> http::PlainRule {
+    #[cfg(feature = "mctls")]
+    let given = crate::tlshost::provisioned();
+    #[cfg(not(feature = "mctls"))]
+    let given = false;
+    http::plain_rule(https_ready(), given, post, cfg!(feature = "plainmc"))
 }
 
 struct Plain<'a, 'b>(&'a mut tcp::Socket<'b>);
@@ -1135,28 +1242,78 @@ mod tls_side {
     pub static mut STATS: [u32; 7] = [0; 7]; // [4] = new sessions refused by the handshake rate limit, [5] = idle sessions closed for a held SYN, [6] = SYNs held
 
     /// Handshake rate limit (ADR 0051): every handshake costs an ECDSA signature + ML-KEM work and is a
-    /// timing sample of the signing key; a browser with keep-alive needs a handful. Token bucket over all
-    /// clients: BURST sessions, refilled at RATE per second; an empty bucket refuses the new session.
+    /// timing sample of the signing key; a browser with keep-alive needs a handful. Two token buckets: one for all
+    /// clients (BURST sessions, refilled at RATE per second) and one per source address, smaller, so one peer
+    /// cannot empty the common one. Either bucket empty refuses the new session.
     pub(super) const HS_BURST: u32 = 32;
     pub(super) const HS_RATE: u32 = 16;
-    pub(super) static mut HS_TOKENS: u32 = HS_BURST;
-    pub(super) static mut HS_LAST_MS: i64 = 0;
+    const HS_SRC_BURST: u32 = 24;
+    const HS_SRC_RATE: u32 = 10;
+    const HS_SRCS: usize = 16;
 
-    #[allow(static_mut_refs)]
-    pub(super) fn hs_take(now_ms: i64) -> bool {
-        unsafe {
-            let dt = now_ms.saturating_sub(HS_LAST_MS).max(0) as u64;
-            let add = (dt * HS_RATE as u64 / 1000) as u32;
+    // begin handshake gate (pure; the host proof test cuts this block out)
+    #[derive(Clone, Copy)]
+    struct Bucket {
+        tokens: u32,
+        last_ms: i64,
+    }
+
+    impl Bucket {
+        fn refill(&mut self, now_ms: i64, rate: u32, burst: u32) {
+            let dt = now_ms.saturating_sub(self.last_ms).max(0) as u64;
+            let add = dt.saturating_mul(rate as u64) / 1000;
             if add > 0 {
-                HS_TOKENS = (HS_TOKENS + add).min(HS_BURST);
-                HS_LAST_MS = now_ms;
+                self.tokens = add.saturating_add(self.tokens as u64).min(burst as u64) as u32;
+                self.last_ms = now_ms;
             }
-            if HS_TOKENS == 0 {
-                STATS[4] += 1;
+        }
+    }
+
+    pub(super) struct HsGate {
+        all: Bucket,
+        /// (source address, its bucket, last time it asked; -1 = unused slot)
+        src: [([u8; 4], Bucket, i64); HS_SRCS],
+    }
+
+    impl HsGate {
+        pub(super) const fn new() -> Self {
+            HsGate { all: Bucket { tokens: HS_BURST, last_ms: 0 }, src: [([0; 4], Bucket { tokens: 0, last_ms: 0 }, -1); HS_SRCS] }
+        }
+
+        pub(super) fn take(&mut self, peer: [u8; 4], now_ms: i64) -> bool {
+            // this source's slot, else the one that asked longest ago (unused slots first) with a full bucket
+            let i = match self.src.iter().position(|e| e.2 >= 0 && e.0 == peer) {
+                Some(i) => i,
+                None => {
+                    let i = (0..HS_SRCS).min_by_key(|&k| self.src[k].2).unwrap_or(0);
+                    self.src[i] = (peer, Bucket { tokens: HS_SRC_BURST, last_ms: now_ms }, now_ms);
+                    i
+                }
+            };
+            let e = &mut self.src[i];
+            e.2 = now_ms.max(0);
+            e.1.refill(now_ms, HS_SRC_RATE, HS_SRC_BURST);
+            self.all.refill(now_ms, HS_RATE, HS_BURST);
+            if e.1.tokens == 0 || self.all.tokens == 0 {
                 return false;
             }
-            HS_TOKENS -= 1;
+            e.1.tokens -= 1;
+            self.all.tokens -= 1;
             true
+        }
+    }
+    // end handshake gate
+
+    static mut HS_GATE: HsGate = HsGate::new();
+
+    #[allow(static_mut_refs)]
+    pub(super) fn hs_take(peer: [u8; 4], now_ms: i64) -> bool {
+        unsafe {
+            let ok = HS_GATE.take(peer, now_ms);
+            if !ok {
+                STATS[4] += 1;
+            }
+            ok
         }
     }
 
@@ -1342,7 +1499,7 @@ impl McNode {
             if s.state() != tcp::State::Established {
                 return;
             }
-            if !hs_take(now_ms) || th.call(CMD_OPEN, k, &[], secs).status != ST_OK {
+            if !hs_take(peer_v4(s), now_ms) || th.call(CMD_OPEN, k, &[], secs).status != ST_OK {
                 s.abort();
                 return;
             }
@@ -1550,7 +1707,7 @@ fn model_conn<P: Pipe>(i: usize, s: &mut P, c: &mut Conn, req: &mut [u8; 4096], 
     if ms.0 != 0 || matches!(hal::modelsig::chunk_head(&req[..got], crate::mcauth::COOKIE), hal::modelsig::Head::Other) {
         return false;
     }
-    if !s.secure() && https_ready() {
+    if !s.secure() && plain_rule(true) != http::PlainRule::Serve {
         model_reply(s, c, head, 400, "use https", served, false);
         return true;
     }

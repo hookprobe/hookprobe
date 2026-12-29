@@ -125,6 +125,8 @@ pub enum FsErr {
     Io,
     /// Read-back after a write did not match.
     VerifyFailed,
+    /// The log holds records, and the key opens none of them.
+    WrongKey,
 }
 
 impl From<StoreErr> for FsErr {
@@ -212,9 +214,16 @@ pub struct LogStore {
     nslots: u64,
     next_seq: u64,
     count: u64,
+    /// At mount: records with a good frame that the key does not open.
+    foreign: u64,
 }
 
 impl LogStore {
+    /// Records the mount found with a good frame that the key does not open. All of a log's records = another key.
+    #[inline]
+    pub fn foreign(&self) -> u64 {
+        self.foreign
+    }
     /// Live record count (bounded by `nslots`).
     #[inline]
     pub fn count(&self) -> u64 {
@@ -258,7 +267,7 @@ impl LogStore {
         if nslots != hi - lo - 1 {
             return Err(FsErr::NotFormatted); // geometry mismatch — refuse to guess
         }
-        let mut count = 0u64;
+        let (mut count, mut foreign) = (0u64, 0u64);
         let mut max_seq: Option<u64> = None;
         for i in 0..nslots {
             let mut sec = [0u8; SEC];
@@ -298,6 +307,7 @@ impl LogStore {
                         )
                         .is_err()
                     {
+                        foreign += 1;
                         continue; // tampered/forged — exclude, reveal nothing
                     }
                 }
@@ -316,6 +326,7 @@ impl LogStore {
             nslots,
             next_seq,
             count,
+            foreign,
         })
     }
 
@@ -491,6 +502,7 @@ pub fn format<D: BlockDev>(
         nslots,
         next_seq: 0,
         count: 0,
+        foreign: 0,
     })
 }
 

@@ -21,7 +21,7 @@ compile_error!("`apmode`/`stajoin` cannot be combined with `prod`: `prod` is the
 // start them itself there, or the SEC-2 carve-out would be missing on those cores. S0b is in place (`hvc #4`, chosen
 // from BootInfo.el2_gate in `smp::start_core`); the CM5 form of the SMP gates is the bench feature `smpmetal`.
 #[cfg(all(feature = "smpboot", feature = "cm5"))]
-compile_error!("`smpboot` is the QEMU form (semihosting exits, the QEMU model disk); on CM5 use `smpmetal`");
+compile_error!("`smpboot` is the QEMU form (semihosting exits, the QEMU model disk); on CM5 use `smpmetal`"); #[cfg(all(feature = "plainmc", any(feature = "cm5", feature = "cloud", feature = "hboot", feature = "apmode", feature = "prod")))] compile_error!("plainmc serves Mission Control and its sign-in over plain HTTP: for tests in the emulator only, never in an image");
 #[allow(dead_code)]
 const fn wpa_psk_ok(p: Option<&str>) -> bool {
     match p {
@@ -800,8 +800,14 @@ pub extern "C" fn kmain(bootinfo_pa: u64) -> ! {
     let pxn = |d: u64| (d >> 53) & 1;
     kprint!(" wx : .text AP={:#b} PXN={} | data AP={:#b} PXN={}\n",
         ap(td), pxn(td), ap(dd), pxn(dd));
-    kprint!(" [P7b] W^X {} (kernel .text RO+X, data RW+PXN, SCTLR.WXN on)\n",
-        if ap(td) == 0b10 && pxn(td) == 0 && ap(dd) == 0 && pxn(dd) == 1 { "PASS" } else { "FAIL" });
+    // The two descriptors above are the identity map only. Walk EVERY live kernel table too (aliases included): a
+    // second mapping of the same memory that is writable would make the identity-map bits mean nothing.
+    let wx = arch_aarch64::mmu_cm5::wx_audit();
+    if let Some(va) = wx {
+        kprint!(" wx : a mapping is writable AND executable at VA {:#x}\n", va);
+    }
+    kprint!(" [P7b] W^X {} (kernel .text RO+X, data RW+PXN, no writable+executable leaf in any table, SCTLR.WXN on; CPU mappings only, not device DMA)\n",
+        if ap(td) == 0b10 && pxn(td) == 0 && ap(dd) == 0 && pxn(dd) == 1 && wx.is_none() { "PASS" } else { "FAIL" });
 
     kprint!(" [CM5-BOOT] PASS — HEQK boots, MMU on, prints on real hardware\n"); #[cfg(feature = "rngfault")] p_rng_fault();
 
@@ -2623,8 +2629,8 @@ fn cm5_prod_service() -> ! {
 #[cfg(any(feature = "sepdiag", feature = "apsepdiag"))]
 fn sepdiag_boot_selftests() -> bool {
     let mut all = true;
-    // A7/A8/L9 shed logic. A7 (conntrack saturation) and A8 (PSI pressure) are NOT frame-drivable, so the decision
-    // function is proven on silicon via the Gate-R synthetic hooks; classify's live wiring still sheds under real load.
+    // A7/A8/L9 logic. A7 (conntrack saturation) and A8 (PSI pressure) are NOT frame-drivable, so the decision
+    // functions are proven on silicon via the Gate-R synthetic hooks. The live path drops on A8 only; A7 is an event.
     {
         let flood: u64 = 0x0a63_0009;
         let legit: u64 = 0x0a63_0002;
@@ -4283,6 +4289,7 @@ fn cm5_p10_probe() {
                         }
                         heal.baseline(cyw43::fw_halts());
                         let mut stas = wifiheal::StaSet::new();
+                        let mut last_ghost = ([0u8; 6], 0u64); // the last leave printed: station, ms
                         // WPA3: per-station rate limit of the association-refusal log (a stale-scan station retries ~15 s)
                         #[cfg(feature = "wpa3")]
                         let mut rejlog = hal::rsnassoc::RejectLog::new();
@@ -4570,6 +4577,7 @@ fn cm5_p10_probe() {
                                             kprint!(" [AP-OWNER] owner policy journal: LBA {}..{} (DataVolume), {} records replayed, {} rules active{}{}\n",
                                                 lo, hi, r.records, ownerjournal::rule_count(),
                                                 if r.damaged { " — a damaged/torn tail was dropped" } else { "" }, if r.full { " — FULL" } else { "" });
+                                            if r.unknown > 0 { kprint!(" [AP-OWNER] {} records of kinds this image does not know: kept, not used\n", r.unknown); }
                                             placed = true;
                                         }
                                     }
@@ -4690,6 +4698,7 @@ fn cm5_p10_probe() {
                                             #[cfg(feature = "apjoin")]
                                             apjoin::arm();
                                         }
+                                        None if evlog::wrong_key() => kprint!(" [AP-EVLOG] the evidence log on this card opens with another device's key: it is left as it is and NOTHING is written to it (a factory reset erases it) — the 64-event snapshot only\n"),
                                         None => kprint!(" [AP-EVLOG] no DataVolume evidence region — the 64-event snapshot only\n"),
                                     }
                                 }
@@ -5700,9 +5709,15 @@ fn cm5_p10_probe() {
                                     }
                                     unsafe { (*core::ptr::addr_of_mut!(V6)).forget_mac(&sta) }; // release its IPv6 bindings (SAVI)
                                     leaves += 1; #[cfg(feature = "wlstat")] wlstat::leave(&sta, now() / freq);
+                                    // what a station still sends on an association the radio does not know (after a reload or
+                                    // a restart) comes as a leave each time, up to 460 in seconds: one line a second then
+                                    let ms = now() / (freq / 1000).max(1);
+                                    if stas.macs().contains(&sta) || last_ghost.0 != sta || ms.saturating_sub(last_ghost.1) >= 1000 {
+                                        last_ghost = (sta, ms);
+                                        kprint!("   [P11-AP3] station {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} left (deauth/disassoc)\n",
+                                            sta[0], sta[1], sta[2], sta[3], sta[4], sta[5]);
+                                    }
                                     stas.remove(&sta);
-                                    kprint!("   [P11-AP3] station {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} left (deauth/disassoc)\n",
-                                        sta[0], sta[1], sta[2], sta[3], sta[4], sta[5]);
                                 }
                                 cyw43::ApEvent::Data(off, len) => {
                                     wifi_frames += 1;
@@ -6198,14 +6213,16 @@ fn cm5_p10_probe() {
                                                 // Parity G11: our SNTP answer (validated: server asked, port 123, our nonce).
                                                 #[cfg(feature = "mcserve")]
                                                 if let Some(ms) = wntp.on_frame(&wbuf[..n], up.dhcp.yiaddr, cyw43::now_secs()) {
-                                                    #[cfg(feature = "appersist")]
-                                                    {
-                                                        pf.set_clock(ms, now(), freq);
-                                                        let (t0, f) = (now(), freq);
-                                                        evlog::with(&mut |l, _| l.anchor(&|t| prodfull::tick_to_ms(t, ms, t0, f)));
-                                                    }
                                                     match mcserve::state().sync_clock(ms, now()) {
                                                         Some(step) => {
+                                                            // the evidence log and the snapshot follow the clock only once the step is accepted, as Mission Control does:
+                                                            // a refused reply does not move the time of later records
+                                                            #[cfg(feature = "appersist")]
+                                                            {
+                                                                pf.set_clock(ms, now(), freq);
+                                                                let (t0, f) = (now(), freq);
+                                                                evlog::with(&mut |l, _| l.anchor(&|t| prodfull::tick_to_ms(t, ms, t0, f)));
+                                                            }
                                                             // IOC expiry follows the clock only once the step is accepted (pre-soak finding 6)
                                                             ioc::set_now_unix((ms / 1000) as u32);
                                                             kprint!(" [AP-NTP] wall clock set from {}.{}.{}.{} (step {} ms) — timestamps are now real time\n",
@@ -7786,7 +7803,7 @@ fn cm5_iommu_probe() {
         kprint!("   {} @{:#x}: debug={:#010x} present={} enabled={} bypass={} cap={:#010x}\n",
             name, base, i.debug_info, i.present, i.enabled, i.bypass, i.addr_cap);
     }
-    kprint!(" [P14] probe done — arming the ADDR_CAP fence that closes the 64 GiB window\n");
+    kprint!(" [P14] probe done — arming the iommu2 ADDR_CAP ceiling (external PCIe)\n");
 
     // [P14-fence]: arm the ADDR_CAP DMA ceiling on iommu2 (external PCIe / RTL).
     // SAFE here: the RTL link is down (P9 hardware-gated) and HEQK drives no
@@ -7797,11 +7814,12 @@ fn cm5_iommu_probe() {
     let granted_top = 0x4000_0000usize; // 1 GiB ceiling = HEQK's mapped RAM region
     let (cap_rb, ctrl_rb) = iommu::fence(iommu::IOMMU2_BASE, granted_top);
     let after = iommu::probe(iommu::IOMMU2_BASE);
-    let took = after.enabled && !after.bypass;
+    let want_cap = iommu::cap_for(granted_top); // as `fence` is meant to leave it
+    let took = after.enabled && !after.bypass && cap_rb == want_cap && after.addr_cap == want_cap;
     kprint!("   iommu2 FENCE: granted_top={:#x} -> ADDR_CAP={:#010x} CTRL={:#010x} (enabled={} bypass={})\n",
         granted_top, cap_rb, ctrl_rb, after.enabled, after.bypass);
-    kprint!(" [P14-fence] {} — iommu2 DMA ceiling armed; inbound DMA above {:#x} aborts (64 GiB window closed for ext-PCIe)\n",
-        if took { "PASS" } else { "FAIL" }, granted_top);
+    kprint!(" [P14-fence] {} — iommu2 ADDR_CAP read back {:#010x} (wanted {:#010x}, ceiling {:#x}). This limits only DMA through iommu2 to addresses below the ceiling: all RAM below it, the kernel's included, stays reachable by a device, the RP1 path is not limited, and no abort was exercised\n",
+        if took { "PASS" } else { "FAIL" }, after.addr_cap, want_cap, granted_top);
 }
 
 /// P8 (RP1 RX-IRQ): enable interrupt-driven RX so a frame raises INTID 166 instead
@@ -7855,7 +7873,7 @@ fn cm5_gem_rx_demo() {
     // Full bring-up: PCIe inbound DMA window + PHY reset + rgmii-id delays +
     // autoneg + speed, MAC gigabit, RP1 speed override, RX ring armed.
     let (rc_bar1_before, ubus_before) = arch_aarch64::gem::pcie_inbound_window();
-    kprint!(" [P8] PCIe inbound win: RC_BAR1_LO was {:#x} UBUS_REMAP_LO was {:#x} (now 0x15/0x1)\n",
+    kprint!(" [P8] PCIe inbound win: RC_BAR1_LO was {:#x} UBUS_REMAP_LO was {:#x} (now: the smallest window over this NIC's DMA regions; see the [PCIe inbound] line)\n",
         rc_bar1_before, ubus_before);
     let (ring, auxstat, ethst) = arch_aarch64::gem::rx_init();
     let sc = (auxstat >> 8) & 7;
@@ -8216,7 +8234,8 @@ fn cm5_attest_challenge(bi: &boot_abi::BootInfo) {
     // On-device chain check: is this boot's ephemeral key genuinely certified by
     // the (published, per-device) AK? Uses the AK pubkey HBoot handed down, so a
     // hardware-bound per-device AK verifies against its own key, not a constant.
-    let cert_ok = attest_svc::verify_cert_ed(&e.ak_ed_pk, e);
+    let cert = attest_svc::verify_cert_ed(&e.ak_ed_pk, e);
+    let cert_ok = cert.is_some();
     let att = match attest_svc::Attestor::from_sk(&e.eph_ed_sk) {
         Some(a) => a,
         None => {
@@ -8232,7 +8251,11 @@ fn cm5_attest_challenge(bi: &boot_abi::BootInfo) {
     let fresh = attest_svc::self_test(&att);
     kprint!(" [P7d-B1] device_id(serial)={:#018x}, AK={} (ak_ed_pk {:02x}{:02x}..)\n",
         e.device_id,
-        if e.ak_hw_bound != 0 { "HARDWARE-BOUND (OTP-derived, non-extractable)" } else { "software" },
+        match (e.ak_hw_bound != 0, cert) {
+            (false, _) => "software",
+            (true, Some(2)) => "HARDWARE-BOUND (OTP-derived, non-extractable)",
+            (true, _) => "said to be hardware-bound (the certificate does not sign that)",
+        },
         e.ak_ed_pk[0], e.ak_ed_pk[1]);
     kprint!(" [P7d-B2] ephemeral AK-cert (ed25519 on-device) {}\n",
         if cert_ok { "VERIFIED" } else { "FAILED" });
@@ -8504,6 +8527,8 @@ pub extern "C" fn kmain() -> ! {
     p3_user_demo();
     #[cfg(not(feature = "cm5"))]
     exc_bound_selftest();
+    #[cfg(not(feature = "cm5"))]
+    exc_subject_selftest();
     #[cfg(all(feature = "fpgrant", not(feature = "cm5")))]
     p_fpsimd(); // ADR 0072 [P-fpsimd-*] (the CM5 runs it from the AP loop, after its resident servers)
 
@@ -8818,9 +8843,12 @@ pub extern "C" fn kmain() -> ! {
         let _ = apcore::lan_l2_selftest(); // [P-ap-lan-l2] PS-13 finding
         let _ = events::mute_selftest(); // [P-ev-mute] the boot IDS bench mutes its synthetic hits
         let _ = apcore::icmp_selftest(); // [P-ap-icmp] F1: Time Exceeded, Frag Needed, fragmentation, rate limit
+        #[cfg(not(feature = "cm5"))] let _ = apcore::src_addr_selftest(); // [P-lan-src]
         let _ = apcore::drop_events_selftest(); // [P-drop-events] audit E2 + E4: event-only records of two drops
         #[cfg(all(feature = "apsepdiag", not(feature = "cm5")))] let _ = apcore::sepdiag_selftest(); // [P-apsepdiag] PS-13
         let _ = ownerjournal::selftest();
+        #[cfg(not(feature = "cm5"))]
+        let _ = ownerjournal::keep_selftest();
         let _ = ownerjournal::sweep_selftest(); // release plan A9: replay under 3000 random corruptions
         let _ = rpmb::selftest();
         let _ = seal::inplace_selftest();
@@ -10605,20 +10633,30 @@ fn p8_flow() -> bool {
             me_q = true;
         }
     }
-    ratelimit::set_local_ip(3, 0);
     let c_me = me_q && scan_confirmed(ip(me_atk) as u64);
     ok &= c_me;
+    // A sweep's source address proves nothing, so the LAN keeps its way to the address it names: every
+    // segment of the named host that is not a connection attempt passes, and the wall falls when its 10 s window
+    // ends, with no packet from that address needed to end it.
+    let replies = [SYN_ACK, ACK, 0x18, 0x11, 0x04, RST_ACK].iter().all(|&f| scan_step(me_atk, 443, f).is_none());
+    let attempt = scan_step(me_atk, 443, SYN).is_some_and(|v| v.is_drop());
+    ratelimit::scan_window_elapse(ip(me_atk) as u64);
+    let ended = !ratelimit::scan_over_ratelimit(ip(me_atk) as u64) && scan_step(me_atk, 443, SYN).is_none();
+    ratelimit::set_local_ip(3, 0);
+    let c_forged = replies && attempt && ended;
+    ok &= c_forged;
+    kprint!("   LEGIT-SAFETY forged sweep: the named address's replies and data pass={} its own new SYN is limited={} the wall ends with the window={} [{}]\n",
+        replies, attempt, ended, if c_forged { "ok" } else { "BUG" });
     kprint!("   ATTACK sweep of this device's own address (110 ports, no replies needed) -> Quarantine={} [{}]\n",
         me_q, if c_me { "ok" } else { "BUG" });
 
-    // === A7 / L9: the flow-table SATURATION signal (pure verdict map; the self-reverting
-    //     SHED action is M2.3). L9 40% full → no shed; A7 85% full → shed signal. Keyed on
-    //     RESOURCE REALITY (table fill), never identity. ===
-    let l9 = !table_saturated(40_000, 100_000); // 40% — a legit heavy source, no shed
-    let a7 = table_saturated(85_000, 100_000); // 85% — over the wall, shed signal
+    // === A7 / L9: the table SATURATION signal (pure map). L9 40% full → nothing; A7 85% full → an
+    //     observe-only event (it drops nothing). Keyed on RESOURCE REALITY (table fill), never identity. ===
+    let l9 = !table_saturated(40_000, 100_000); // 40% — a legit heavy source, no signal
+    let a7 = table_saturated(85_000, 100_000); // 85% — over the wall, the signal
     let c_sat = l9 && a7;
     ok &= c_sat;
-    kprint!("   A7/L9 saturation (wall {}%): 40%-full sheds={} (must be false), 85%-full sheds={} (must be true) [{}]\n",
+    kprint!("   A7/L9 saturation (wall {}%): 40%-full signals={} (must be false), 85%-full signals={} (must be true; an event, never a drop) [{}]\n",
         SATURATION_SHED_PCT, !l9, a7, if c_sat { "ok" } else { "BUG" });
 
     // === LEGIT FRAGMENT: a NON-FIRST IPv4 fragment's payload is not an L4 header. The
@@ -10692,7 +10730,7 @@ fn p8_flow() -> bool {
             && !table_saturated(g_half, max) && g_half > 0 && g_gone == 0;
         let _ = ratelimit::flow_count(); // re-anchor the live gauge on the real clock
         ok &= c_gauge;
-        kprint!("   A7 live gauge: 85 new flows -> {} (sheds), +100k ACKs -> {} (unchanged), 1.5 horizons -> {} (decaying, no shed), 3 horizons -> {} (self-reverted) [{}]\n",
+        kprint!("   A7 live gauge: 85 new flows -> {} (over the wall), +100k ACKs -> {} (unchanged), 1.5 horizons -> {} (decaying, under it), 3 horizons -> {} (self-reverted) [{}]\n",
             g_full, g_acks, g_half, g_gone, if c_gauge { "ok" } else { "BUG" });
     }
 
@@ -10836,8 +10874,8 @@ fn p8_shed() -> bool {
     }
     let one_legit = ipn(192, 168, 2, 0);
 
-    // === L2 conntrack-saturation shed: saturated (85%) → shed the flood top-talker;
-    //     an un-saturated table (L9, 40%) → NO shed; a small legit source → NO shed. ===
+    // === L2 conntrack-saturation TRIGGER (the live path reports it and drops nothing): saturated (85%) → names the
+    //     flood top-talker; an un-saturated table (L9, 40%) → never; a small legit source → never. ===
     let a7 = saturation_shed(flood, 85_000, 100_000); // over the 80% wall → shed flood
     let l9 = saturation_shed(flood, 40_000, 100_000); // under the wall → never shed
     let legit_sat = saturation_shed(one_legit, 85_000, 100_000); // saturated but not top-talker
@@ -13361,12 +13399,12 @@ fn p2_caps_test() -> bool {
 // ---------------- P3: userspace (EL0) + syscalls ----------------
 
 // Syscall numbers (user passes the number in x8; args in x0.., return in x0).
-const SYS_GETVAL: u64 = 2;
-const SYS_HELLO: u64 = 3;
-const SYS_PRINTVAL: u64 = 4;
-const SYS_CAP_IDENTIFY: u64 = 5;
-const SYS_EXIT_USER: u64 = 6; // EL0 server returns control to the kernel
-const SYS_DRIVER_REPORT: u64 = 7; // EL0 driver reports a value it read from its device
+const SYS_GETVAL: u64 = abi::SYS_GETVAL;
+const SYS_HELLO: u64 = abi::SYS_HELLO;
+const SYS_PRINTVAL: u64 = abi::SYS_PRINTVAL;
+const SYS_CAP_IDENTIFY: u64 = abi::SYS_CAP_IDENTIFY;
+const SYS_EXIT_USER: u64 = abi::SYS_EXIT_USER;
+const SYS_DRIVER_REPORT: u64 = abi::SYS_DRIVER_REPORT;
 // P12 (block 16..23; 8..15 reserved for P11). Re-exported from `abi` so the ring-3
 // ABI has one home; matched by path below.
 const SYS_SIGNAL: u64 = abi::SYS_SIGNAL;
@@ -13420,8 +13458,12 @@ fn cspace_of(tid: usize) -> Option<&'static caps::CapSpace> {
     cspace_tab().get(tid).and_then(|c| c.as_ref())
 }
 
-/// The currently-running thread's CSpace (what a cap syscall resolves against).
+/// The CSpace of the EL0 program that is running (what a cap syscall resolves against). Inside a bounded excursion that
+/// program is not the scheduler's current thread and has no CSpace, so it holds nothing.
 fn current_cspace() -> Option<&'static caps::CapSpace> {
+    if EXC_WD_ACTIVE.load(Ordering::SeqCst) {
+        return None;
+    }
     cspace_of(scheduler::current_tid())
 }
 
@@ -15144,7 +15186,7 @@ fn m5_detect_el0_spawn() {
 static EXC_WD_ACTIVE: AtomicBool = AtomicBool::new(false);
 static EXC_TIMED_OUT: AtomicBool = AtomicBool::new(false);
 static EXC_FAULTED: AtomicBool = AtomicBool::new(false);
-/// Scheduler calls (exit / wait / call / receive) refused because they came from inside a bounded excursion.
+/// Calls refused because they came from inside a bounded excursion (`abi::EXCURSION_CALLS`).
 pub static EXC_SYS_REFUSED: AtomicU64 = AtomicU64::new(0);
 /// Watchdog expiries since boot (reported by the services that use bounded excursions).
 pub static EXC_TIMEOUTS: AtomicU64 = AtomicU64::new(0);
@@ -15470,6 +15512,86 @@ fn exc_bound_selftest() {
         if pass { "PASS" } else { "FAIL" }, spin, spin_us, budget_us, exit, fault, spin2, counted, sched, refused, sched_ok);
 }
 
+/// `[P-exc-subject]` — a call from inside a bounded excursion never uses the rights of the thread that ran last. The
+/// current thread gets a CSpace that would allow every capability call (a Notification, a Topic and an Endpoint with all
+/// rights); outside an excursion the same lookups succeed. Then EL0 makes every call number 0..=31 and three beyond, each
+/// in an excursion of its own: the outcome is the one `abi::EXCURSION_CALLS` names, the refusals are counted one by one,
+/// and none of the three objects was touched.
+#[cfg(not(feature = "cm5"))]
+fn exc_subject_selftest() {
+    use caps::{CapSpace, ObjType, R, W};
+    let mmu = arch_aarch64::Mmu;
+    let (code, stack) = (mmu.alloc_frame(), mmu.alloc_frame());
+    let (Some(nh), Some(th), Some(eh), true) = (notify::create(0), notify::topic_create(), ipc::ep_create(), code != 0 && stack != 0) else {
+        kprint!(" [P-exc-subject] FAIL: no frames or objects\n");
+        return;
+    };
+    let mut cs = CapSpace::empty();
+    let set = cs.install_object(ObjType::Notification, R | W, nh.index, nh.generation, 0x5a) == Ok(0)
+        && cs.install_object(ObjType::Topic, R | W, th.index, th.generation, 0x5b) == Ok(1)
+        && cs.install_object(ObjType::Endpoint, R | W, eh.index, eh.generation, 0) == Ok(2);
+    let tid = scheduler::current_tid();
+    let old = cspace_tab()[tid].replace(cs);
+    // outside an excursion this CSpace allows them all
+    let allows = resolve_ntfn_cap(0, R | W, ObjType::Notification).is_ok() && resolve_ntfn_cap(1, R | W, ObjType::Topic).is_ok()
+        && resolve_ep_cap(2, R | W).is_ok();
+    const CODE_VA: usize = 0xD020_0000;
+    const STACK_VA: usize = 0xD020_1000;
+    let nums: [u64; 35] = core::array::from_fn(|i| if i < 32 { i as u64 } else { [0x4c, 0x100, 0xffff][i - 32] });
+    for (i, n) in nums.iter().enumerate() {
+        let slot = match *n {
+            SYS_PUBLISH | SYS_RECV | SYS_SUBSCRIBE => 1u32,
+            SYS_CALL | SYS_EP_RECV | SYS_REPLY => 2,
+            _ => 0,
+        };
+        // mov x0,#slot; mov x1,#0; mov x8,#n; svc #0; stur x0,[sp,#-8]; mov x8,#6 (SYS_EXIT_USER); svc #0; b .
+        let prog = [0xD280_0000 | slot << 5, 0xD280_0001, 0xD280_0008 | (*n as u32) << 5, 0xD400_0001, 0xF81F_83E0, 0xD280_00C8, 0xD400_0001, 0x1400_0000];
+        for (k, ins) in prog.iter().enumerate() {
+            unsafe { core::ptr::write_volatile((code + i * 32 + k * 4) as *mut u32, *ins) };
+        }
+    }
+    arch_aarch64::mmu::sync_instruction_cache(code, 0x1000);
+    mmu.map_user_code_page(CODE_VA, code);
+    mmu.map_user_data_page(STACK_VA, stack);
+    let out = (stack + 0x1000 - 8) as *mut u64;
+    const UNSET: u64 = 0xdead_beef;
+    let (rep0, r0) = (DRIVER_REPORT.load(Ordering::Relaxed), EXC_SYS_REFUSED.load(Ordering::Relaxed));
+    let (mut wrong, mut first, mut refused, mut served) = (0u32, u64::MAX, 0u64, 0u32);
+    for (i, n) in nums.iter().enumerate() {
+        unsafe { core::ptr::write_volatile(out, UNSET) };
+        let c0 = EXC_SYS_REFUSED.load(Ordering::Relaxed);
+        let exited = excursion_bounded(CODE_VA + i * 32, STACK_VA + 0x1000, 20_000) == Excursion::Exited;
+        let x0 = unsafe { core::ptr::read_volatile(out) };
+        let counted = EXC_SYS_REFUSED.load(Ordering::Relaxed) - c0;
+        let want = match (abi::excursion_refusal(*n), *n) {
+            (Some(v), _) => (v, 1),
+            (None, SYS_EXIT_USER) => (UNSET, 0), // it left at the call itself
+            (None, SYS_GETVAL) => (0x1234, 0),
+            (None, _) => (0, 0),
+        };
+        refused += want.1;
+        served += (want.1 == 0) as u32;
+        if !exited || (x0, counted) != want || scheduler::current_tid() != tid {
+            wrong += 1;
+            first = first.min(*n);
+        }
+    }
+    let counted = EXC_SYS_REFUSED.load(Ordering::Relaxed) - r0 == refused;
+    DRIVER_REPORT.store(rep0, Ordering::Relaxed);
+    // no signal arrived, nobody subscribed, no one waits at the endpoint, and the thread still holds its rights
+    let untouched = notify::poll(nh.index, nh.generation) == 0 && notify::subscribe(th.index, th.generation, tid) == Ok(0)
+        && ipc::ep_exists(eh.index, eh.generation) && !scheduler::is_blocked(tid) && resolve_ntfn_cap(0, R | W, ObjType::Notification).is_ok();
+    cspace_tab()[tid] = old;
+    notify::destroy(nh);
+    notify::topic_destroy(th);
+    ipc::on_endpoint_cap_deleted(eh.index, eh.generation);
+    // the calls that need no right are exactly these five; everything else is refused
+    let table = served == 5 && [SYS_GETVAL, SYS_HELLO, SYS_PRINTVAL, SYS_EXIT_USER, SYS_DRIVER_REPORT].iter().all(|n| abi::excursion_refusal(*n).is_none());
+    let pass = set && allows && wrong == 0 && counted && untouched && table;
+    kprint!(" [P-exc-subject] {} — calls from inside a bounded excursion: the current thread holds a Notification, a Topic and an Endpoint with all rights (a lookup outside an excursion finds them={}); of {} call numbers {} are served and {} refused, wrong outcomes={} (first {:#x}), each refusal counted={}, the objects and the thread untouched={}\n",
+        if pass { "PASS" } else { "FAIL" }, set && allows, nums.len(), served, refused, wrong, first, counted, untouched);
+}
+
 fn p3_user_demo() {
     let mmu = arch_aarch64::Mmu;
     extern "C" {
@@ -15541,12 +15663,15 @@ pub extern "C" fn handle_lower_sync(frame: *mut u64) -> usize {
         } #[cfg(feature = "apps")] if apps::running() { EXC_FAULTED.store(true, Ordering::SeqCst); unsafe { arch_aarch64::syscall::resume_kernel() }; } // ADR 0095: an installed program has no other call
         // A bounded excursion is run-to-exit code borrowed into the kernel's own flow: it is not a scheduled TCB, and
         // `cur` is whoever the scheduler last ran (on the cooperative CM5 loop, the boot thread). The calls that end
-        // or block a scheduled TCB would act on THAT thread from inside the excursion, so they are refused here
-        // (fail closed, counted). SYS_EXIT_USER above stays the excursion's way out.
-        if EXC_WD_ACTIVE.load(Ordering::SeqCst) && matches!(num, SYS_TASK_EXIT | SYS_WAIT | SYS_CALL | SYS_EP_RECV) {
-            EXC_SYS_REFUSED.fetch_add(1, Ordering::Relaxed);
-            unsafe { *frame.add(0) = abi::RC_DENIED };
-            return frame as usize;
+        // or block a scheduled TCB would act on THAT thread, and the calls that name a capability would be checked
+        // against ITS CSpace. `abi::EXCURSION_CALLS` decides every number: those are refused here (fail closed,
+        // counted), and so is a number it does not list. SYS_EXIT_USER above stays the excursion's way out.
+        if EXC_WD_ACTIVE.load(Ordering::SeqCst) {
+            if let Some(x0) = abi::excursion_refusal(num) {
+                EXC_SYS_REFUSED.fetch_add(1, Ordering::Relaxed);
+                unsafe { *frame.add(0) = x0 };
+                return frame as usize;
+            }
         }
         // P12 — scheduler-aware clean exit of the current scheduled TCB.
         if num == SYS_TASK_EXIT {
@@ -16768,6 +16893,11 @@ impl wifiheal::Port for MetalHeal<'_> {
         let r = arch_aarch64::cyw43::fw_reload(self.nv);
         let t1 = now();
         let ok = r == 0 && self.start();
+        #[cfg(feature = "wpa3")]
+        if ok {
+            let (n, pk) = arch_aarch64::cyw43::ap_pmksa_restore();
+            kprint!(" [WIFI-HEAL] saved logins named to the new firmware: {} (pmkid_info status {}); each station is told as authenticated at its first sign\n", n, pk);
+        }
         let t2 = now();
         clear_station_v6_state(); // a reloaded radio has no stations: drop their IPv6 state too
         let (rg_el0, rg_k) = unsafe { arch_aarch64::cyw43::RELOAD_REG_OPS };

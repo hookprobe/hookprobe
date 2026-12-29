@@ -24,6 +24,11 @@ SECTIONS
 
     .bss (NOLOAD) : ALIGN(16) {
         __bss_start = .;
+        . = ALIGN(0x200000);     /* each NIC's DMA rings alone in 2 MiB: its PCIe inbound window covers them and no more */
+        *(.bss.dma.gem)
+        . = ALIGN(0x200000);
+        *(.bss.dma.rtl)
+        . = ALIGN(0x200000);
         *(.bss .bss.*)
         *(COMMON)
         . = ALIGN(16);

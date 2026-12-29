@@ -460,8 +460,17 @@ pub const ST_UNSUPPORTED_GROUP: u16 = 77;
 /// SAE-H2E commit (status 126): not offered by this AP (no RSNXE H2E bit), answered "unsupported group" + 19.
 pub const ST_SAE_HASH_TO_ELEMENT: u16 = 126;
 pub const PEERS: usize = 8;
+/// Exchanges one station address may hold at once. A commit is unauthenticated and its source address can be
+/// forged, so a new one gets its own state next to the older ones; a confirm is checked against all of them.
+pub const PER_MAC: usize = 3;
+/// New exchanges answered: a burst, then this many a second. Each costs about 4.6 ms of curve work on a CM5, in the AP
+/// loop, before anything about the sender is known; a flood of commits therefore takes at most 5 % of the core.
+pub const COMMIT_BURST: u32 = 16;
+pub const COMMITS_PER_S: u64 = 10;
 /// A peer whose exchange stalls is forgotten after this long (also the Accepted PMK lifetime for the 4-way).
 pub const PEER_TTL_MS: u64 = 30_000;
+/// Longer than a 4-way handshake with its retransmissions: an accepted peer keeps its place this long whatever comes.
+pub const KEYED_MS: u64 = 5_000;
 
 /// An Authentication frame body to send: alg 3 ‖ seq ‖ status ‖ payload.
 #[derive(Clone, Copy)]
@@ -486,7 +495,7 @@ impl Out {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Event {
     None,
-    /// Dropped silently (malformed, reflected, unknown peer's confirm, table full, bad confirm).
+    /// Dropped silently (malformed, reflected, unknown peer's confirm, table full of accepted peers, bad confirm).
     Dropped(&'static str),
     /// Our commit went out (the peer's commit was valid).
     Committed,
@@ -508,12 +517,16 @@ struct Peer {
     st: St,
     t_ms: u64,
     sae: Option<Sae>,
+    /// When a confirm last failed against this state (diagnostics; the state is kept).
+    failed_ms: Option<u64>,
 }
 
 pub struct SaeAp {
     peers: [Peer; PEERS],
     /// Why a station's SAE state ended last (diagnostics only: no secret) — `diag`.
     hist: [Hist; PEERS],
+    /// New exchanges still allowed, and when that was last topped up (ms).
+    commits: (u32, u64),
 }
 
 /// `SaeAp::diag` codes: what SAE state the AP holds / last held for a station (the association-refusal log).
@@ -552,8 +565,8 @@ struct Hist {
 
 impl SaeAp {
     pub const fn new() -> SaeAp {
-        const P: Peer = Peer { mac: [0; 6], st: St::Free, t_ms: 0, sae: None };
-        SaeAp { peers: [P; PEERS], hist: [Hist { mac: [0; 6], why: SD_NONE, t_ms: 0 }; PEERS] }
+        const P: Peer = Peer { mac: [0; 6], st: St::Free, t_ms: 0, sae: None, failed_ms: None };
+        SaeAp { peers: [P; PEERS], hist: [Hist { mac: [0; 6], why: SD_NONE, t_ms: 0 }; PEERS], commits: (COMMIT_BURST, 0) }
     }
 
     /// Free peer `i`, remembering why (`why` for Committed, `why - 1` for Accepted where the codes pair up).
@@ -562,6 +575,11 @@ impl SaeAp {
         if p.st == St::Free {
             return;
         }
+        let (why, now) = match (why, p.st, p.failed_ms) {
+            // "the confirm failed" says more than "then it expired"
+            (SD_EXPIRED_COMMITTED, St::Committed, Some(t)) => (SD_CONFIRM_FAILED, t),
+            (w, _, _) => (w, now),
+        };
         let why = match (why, p.st) {
             (SD_EXPIRED_COMMITTED, St::Accepted) => SD_EXPIRED_ACCEPTED,
             (SD_LEFT_COMMITTED, St::Accepted) => SD_LEFT_ACCEPTED,
@@ -570,6 +588,11 @@ impl SaeAp {
         let mac = p.mac;
         p.st = St::Free;
         p.sae = None;
+        p.failed_ms = None;
+        self.note(mac, why, now);
+    }
+
+    fn note(&mut self, mac: [u8; 6], why: u8, now: u64) {
         let h = &mut self.hist;
         let k = h.iter().position(|x| x.why != SD_NONE && x.mac == mac).unwrap_or_else(|| {
             (0..PEERS).min_by_key(|&j| (h[j].why != SD_NONE, h[j].t_ms)).unwrap_or(0)
@@ -579,41 +602,76 @@ impl SaeAp {
 
     /// (SD_* code, age in ms of that state / event) for `mac` — the "why did ap_sae_pmk miss" diagnostic.
     pub fn diag(&mut self, mac: &[u8; 6], now: u64) -> (u8, u64) {
-        if let Some(i) = self.slot(mac, now, false) {
+        if let Some(i) = self.slot(mac, now) {
             let p = &self.peers[i];
-            return (if p.st == St::Accepted { SD_ACCEPTED } else { SD_COMMITTED }, now.saturating_sub(p.t_ms));
+            let (code, t) = match (p.st, p.failed_ms) {
+                (St::Accepted, _) => (SD_ACCEPTED, p.t_ms),
+                (_, Some(t)) => (SD_CONFIRM_FAILED, t),
+                _ => (SD_COMMITTED, p.t_ms),
+            };
+            return (code, now.saturating_sub(t));
         }
         self.hist.iter().find(|x| x.why != SD_NONE && x.mac == *mac).map_or((SD_NONE, 0), |x| (x.why, now.saturating_sub(x.t_ms)))
     }
 
-    fn slot(&mut self, mac: &[u8; 6], now: u64, create: bool) -> Option<usize> {
+    fn expire(&mut self, now: u64) {
         for i in 0..PEERS {
             if self.peers[i].st != St::Free && now.saturating_sub(self.peers[i].t_ms) > PEER_TTL_MS {
                 self.end(i, SD_EXPIRED_COMMITTED, self.peers[i].t_ms + PEER_TTL_MS);
             }
         }
-        if let Some(i) = self.peers.iter().position(|p| p.st != St::Free && p.mac == *mac) {
-            return Some(i);
+    }
+
+    /// May a new exchange be answered now (`COMMIT_BURST`, `COMMITS_PER_S`)?
+    fn commit_allowed(&mut self, now: u64) -> bool {
+        let (left, at) = &mut self.commits;
+        let add = now.saturating_sub(*at) * COMMITS_PER_S / 1000;
+        if add > 0 {
+            *left = (*left as u64 + add).min(COMMIT_BURST as u64) as u32;
+            *at = now;
         }
-        if !create {
-            return None;
+        let ok = *left > 0;
+        *left -= ok as u32;
+        ok
+    }
+
+    /// The state that speaks for `mac`: the accepted one if there is one, else its newest exchange.
+    fn slot(&mut self, mac: &[u8; 6], now: u64) -> Option<usize> {
+        self.expire(now);
+        (0..PEERS)
+            .filter(|&i| self.peers[i].st != St::Free && self.peers[i].mac == *mac)
+            .max_by_key(|&i| (self.peers[i].st == St::Accepted, self.peers[i].t_ms))
+    }
+
+    /// Where a new exchange of `mac` goes. A station at its own limit replaces its oldest unconfirmed one; else a
+    /// free slot; else the oldest unconfirmed exchange of anyone, so unanswered commits never lock new stations
+    /// out. An accepted peer (it proved the password) is displaced only when every place holds one, and then the oldest
+    /// that has had `KEYED_MS` for its 4-way handshake: the ninth station after a restart of the AP gets in.
+    fn place(&self, mac: &[u8; 6], now: u64) -> Option<usize> {
+        let oldest = |own: bool| {
+            (0..PEERS)
+                .filter(|&i| self.peers[i].st == St::Committed && (!own || self.peers[i].mac == *mac))
+                .min_by_key(|&i| self.peers[i].t_ms)
+        };
+        if self.peers.iter().filter(|p| p.st != St::Free && p.mac == *mac).count() >= PER_MAC {
+            return oldest(true);
         }
-        let i = self.peers.iter().position(|p| p.st == St::Free)?;
-        self.peers[i].mac = *mac;
-        self.peers[i].t_ms = now;
-        Some(i)
+        let kept = |p: &Peer| p.st != St::Accepted || now.saturating_sub(p.t_ms) < KEYED_MS;
+        self.peers.iter().position(|p| p.st == St::Free).or_else(|| oldest(false)).or_else(|| {
+            (0..PEERS).filter(|&i| !kept(&self.peers[i])).min_by_key(|&i| self.peers[i].t_ms)
+        })
     }
 
     /// The PMK of a peer that completed SAE (Accepted) within the TTL — what the 4-way uses (AKM 8).
     pub fn pmk_for(&mut self, mac: &[u8; 6], now: u64) -> Option<[u8; 32]> {
-        let i = self.slot(mac, now, false)?;
+        let i = self.slot(mac, now)?;
         let p = &self.peers[i];
         if p.st == St::Accepted { p.sae.as_ref().map(|s| s.pmk) } else { None }
     }
 
     /// The PMKID of a peer that completed SAE (for the firmware's `auth_status`).
     pub fn pmkid_for(&mut self, mac: &[u8; 6], now: u64) -> Option<[u8; 16]> {
-        let i = self.slot(mac, now, false)?;
+        let i = self.slot(mac, now)?;
         let p = &self.peers[i];
         if p.st == St::Accepted { p.sae.as_ref().map(|s| s.pmkid) } else { None }
     }
@@ -624,9 +682,12 @@ impl SaeAp {
     }
     /// `forget` with the time, for the diagnostic history.
     pub fn forget_at(&mut self, mac: &[u8; 6], now: u64) {
-        for i in 0..PEERS {
-            if self.peers[i].mac == *mac {
-                self.end(i, SD_LEFT_COMMITTED, now);
+        // the accepted state last, so that the history names it
+        for st in [St::Committed, St::Accepted] {
+            for i in 0..PEERS {
+                if self.peers[i].mac == *mac && self.peers[i].st == st {
+                    self.end(i, SD_LEFT_COMMITTED, now);
+                }
             }
         }
     }
@@ -697,19 +758,28 @@ impl SaeAp {
                 let rejected = m.rej;
                 let sc = m.scalar;
                 let el = m.element;
-                let Some(i) = self.slot(peer, now, true) else { return Event::Dropped("peer table full") };
-                // a retransmitted commit in Committed resends our commit (same values); a new one restarts
-                if self.peers[i].st == St::Committed {
-                    if let Some(s) = self.peers[i].sae.as_ref() {
+                self.expire(now);
+                // a retransmitted commit resends our commit (same values); a different one is a new exchange
+                for p in self.peers.iter_mut().filter(|p| p.st == St::Committed && p.mac == *peer) {
+                    if let Some(s) = p.sae.as_ref() {
                         if s.peer_scalar == sc && s.peer_element == el {
                             let mut o = Out::new(1, if s.h2e { ST_SAE_HASH_TO_ELEMENT } else { ST_SUCCESS });
                             o.put(&GROUP_P256.to_le_bytes());
                             o.put(&s.own_scalar);
                             o.put(&s.own_element);
                             out[0] = Some(o);
+                            if p.failed_ms.take().is_some() {
+                                p.t_ms = now;
+                            }
                             return Event::Committed;
                         }
                     }
+                }
+                if self.place(peer, now).is_none() {
+                    return Event::Dropped("peer table full");
+                }
+                if !self.commit_allowed(now) {
+                    return Event::Dropped("too many new exchanges");
                 }
                 let mut sae = None;
                 for _ in 0..4 {
@@ -732,8 +802,7 @@ impl SaeAp {
                     s.set_rejected_groups(&rejected[..rej_len]);
                 }
                 if s.process_commit(&sc, &el).is_err() {
-                    self.peers[i].st = St::Committed; // so `end` records it (a fresh slot is still Free)
-                    self.end(i, SD_BAD_COMMIT, now);
+                    self.note(*peer, SD_BAD_COMMIT, now);
                     return Event::Dropped("bad peer commit");
                 }
                 let mut o = Out::new(1, if h2e { ST_SAE_HASH_TO_ELEMENT } else { ST_SUCCESS });
@@ -741,30 +810,57 @@ impl SaeAp {
                 o.put(&s.own_scalar);
                 o.put(&s.own_element);
                 out[0] = Some(o);
-                let Some(i) = self.slot(peer, now, true) else { return Event::Dropped("peer table full") };
-                self.peers[i].sae = Some(s);
-                self.peers[i].st = St::Committed;
-                self.peers[i].t_ms = now;
+                let Some(i) = self.place(peer, now) else { return Event::Dropped("peer table full") };
+                self.end(i, SD_EXPIRED_COMMITTED, now);
+                self.peers[i] = Peer { mac: *peer, st: St::Committed, t_ms: now, sae: Some(s), failed_ms: None };
                 Event::Committed
             }
             w::K_CONFIRM => {
-                let Some(i) = self.slot(peer, now, false) else { return Event::Dropped("confirm from an unknown peer") };
+                if self.slot(peer, now).is_none() {
+                    return Event::Dropped("confirm from an unknown peer");
+                }
                 let psc = m.send_confirm;
                 let c = m.confirm;
-                let Some(s) = self.peers[i].sae.as_mut() else { return Event::Dropped("no state") };
-                if s.check_confirm(psc, &c).is_err() {
-                    // wrong password (or forged): forget the peer, never answer
-                    self.end(i, SD_CONFIRM_FAILED, now);
+                let found = self.peers.iter().position(|p| {
+                    p.st != St::Free && p.mac == *peer && p.sae.as_ref().is_some_and(|s| s.check_confirm(psc, &c).is_ok())
+                });
+                let Some(i) = found else {
+                    // wrong password, or forged: never answer, and keep the state — a confirm is unauthenticated
+                    // until it verifies, so it must not end an exchange
+                    let mut accepted = false;
+                    for p in self.peers.iter_mut().filter(|p| p.st != St::Free && p.mac == *peer) {
+                        accepted |= p.st == St::Accepted;
+                        if p.st == St::Committed {
+                            p.failed_ms = Some(now);
+                        }
+                    }
+                    if !accepted {
+                        self.note(*peer, SD_CONFIRM_FAILED, now);
+                    }
                     return Event::Dropped("confirm does not verify");
-                }
+                };
+                let Some(s) = self.peers[i].sae.as_mut() else { return Event::Dropped("no state") };
                 let (sc, conf) = s.confirm();
                 let mut o = Out::new(2, ST_SUCCESS);
                 o.put(&sc.to_le_bytes());
                 o.put(&conf);
                 out[0] = Some(o);
+                if self.peers[i].st == St::Accepted {
+                    return Event::Accepted; // a repeated confirm: answered again, and nothing else changes
+                }
+                // this exchange supersedes the station's accepted one and its older ones; a newer one goes on
+                let begun = self.peers[i].t_ms;
+                for (j, p) in self.peers.iter_mut().enumerate() {
+                    if j != i && p.mac == *peer && (p.st == St::Accepted || p.t_ms <= begun) {
+                        p.st = St::Free;
+                        p.sae = None;
+                        p.failed_ms = None;
+                    }
+                }
                 let p = &mut self.peers[i];
                 p.st = St::Accepted;
                 p.t_ms = now;
+                p.failed_ms = None;
                 Event::Accepted
             }
             _ => Event::Dropped(w::reason(m.reason)),
@@ -1083,6 +1179,141 @@ mod tests {
         c[104..109].copy_from_slice(&[255, 3, 92, 19, 0]);
         assert!(matches!(tab.on_frame(50_000, &ap, &[2, 0, 0, 0, 0, 9], Some(&pt), b"bench passphrase", &c, &mut rnd, &mut out), Event::Dropped(_)));
     }
+    /// A commit frame body for `s`.
+    fn commit_of(s: &Sae) -> [u8; 104] {
+        let mut c = [0u8; 104];
+        c[0] = 3;
+        c[2] = 1;
+        c[6] = 19;
+        c[8..40].copy_from_slice(&s.own_scalar);
+        c[40..104].copy_from_slice(&s.own_element);
+        c
+    }
+    /// The station's confirm frame body for the AP commit `a`.
+    fn confirm_of(s: &mut Sae, a: &Out) -> [u8; 40] {
+        s.process_commit(a.body[8..40].try_into().unwrap(), a.body[40..104].try_into().unwrap()).unwrap();
+        let (sc, cf) = s.confirm();
+        let mut k = [0u8; 40];
+        k[0] = 3;
+        k[2] = 2;
+        k[6..8].copy_from_slice(&sc.to_le_bytes());
+        k[8..40].copy_from_slice(&cf);
+        k
+    }
+    fn send(tab: &mut SaeAp, now: u64, sta: &[u8; 6], body: &[u8], n: &mut u8) -> (Event, Option<Out>) {
+        let mut rnd = || {
+            *n = n.wrapping_add(1);
+            Some([*n; 32])
+        };
+        let mut out = [None, None];
+        let e = tab.on_frame(now, &[2, 0xaa, 0, 0, 0, 1], sta, None, b"pw pw pw", body, &mut rnd, &mut out);
+        (e, out[0])
+    }
+    fn station(sta: &[u8; 6], seed: u8) -> Sae {
+        Sae::new(b"pw pw pw", sta, &[2, 0xaa, 0, 0, 0, 1], &[seed; 32], &[seed.wrapping_add(1); 32]).unwrap()
+    }
+
+    #[test]
+    fn unanswered_commits_do_not_lock_out_new_stations() {
+        let (mut tab, mut n) = (SaeAp::new(), 0u8);
+        for k in 0..PEERS as u8 {
+            let sta = [2, 0, 0, 0, 1, k];
+            assert_eq!(send(&mut tab, k as u64, &sta, &commit_of(&station(&sta, 20 + k)), &mut n).0, Event::Committed);
+        }
+        let sta = [2, 0, 0, 0, 2, 9];
+        let mut s = station(&sta, 90);
+        let (e, a) = send(&mut tab, 100, &sta, &commit_of(&s), &mut n);
+        assert_eq!(e, Event::Committed);
+        let k = confirm_of(&mut s, &a.unwrap());
+        assert_eq!(send(&mut tab, 101, &sta, &k, &mut n).0, Event::Accepted);
+        // a later flood never displaces the accepted peer
+        for k in 0..3 * PEERS as u8 {
+            let m = [2, 0, 0, 0, 3, k];
+            send(&mut tab, 200 + k as u64, &m, &commit_of(&station(&m, 120 + k)), &mut n);
+        }
+        assert_eq!(tab.pmk_for(&sta, 300), Some(s.pmk));
+    }
+
+    #[test]
+    fn a_ninth_station_gets_in_after_the_first_have_keyed() {
+        let (mut tab, mut n) = (SaeAp::new(), 0u8);
+        let mut join = |tab: &mut SaeAp, now: u64, k: u8| {
+            let sta = [2, 0, 0, 0, 5, k];
+            let mut s = station(&sta, 20 + 3 * k);
+            let (_, Some(a)) = send(tab, now, &sta, &commit_of(&s), &mut n) else { return false };
+            let c = confirm_of(&mut s, &a);
+            send(tab, now + 1, &sta, &c, &mut n).0 == Event::Accepted
+        };
+        for k in 0..PEERS as u8 {
+            assert!(join(&mut tab, 100 * k as u64, k));
+        }
+        // the oldest may still be in its 4-way handshake: nobody is displaced
+        assert!(!join(&mut tab, KEYED_MS - 1, 20));
+        assert!(tab.pmk_for(&[2, 0, 0, 0, 5, 0], KEYED_MS - 1).is_some());
+        assert!(join(&mut tab, KEYED_MS + 1, 20));
+        assert!(tab.pmk_for(&[2, 0, 0, 0, 5, 0], KEYED_MS + 2).is_none());
+        assert!(tab.pmk_for(&[2, 0, 0, 0, 5, 1], KEYED_MS + 2).is_some());
+    }
+
+    #[test]
+    fn forged_frames_do_not_end_an_exchange() {
+        let (mut tab, mut n) = (SaeAp::new(), 0u8);
+        let sta = [2, 0, 0, 0, 0, 7];
+        let mut s = station(&sta, 40);
+        let (_, a) = send(&mut tab, 0, &sta, &commit_of(&s), &mut n);
+        let k = confirm_of(&mut s, &a.unwrap());
+        // forged: another commit and a bad confirm under the station's address
+        assert_eq!(send(&mut tab, 1, &sta, &commit_of(&station(&sta, 60)), &mut n).0, Event::Committed);
+        let mut bad = k;
+        bad[9] ^= 1;
+        assert!(matches!(send(&mut tab, 2, &sta, &bad, &mut n).0, Event::Dropped(_)));
+        assert_eq!(send(&mut tab, 3, &sta, &k, &mut n).0, Event::Accepted);
+        assert_eq!(tab.pmk_for(&sta, 4), Some(s.pmk));
+        // ... and they do not undo an accepted one
+        assert_eq!(send(&mut tab, 5, &sta, &commit_of(&station(&sta, 70)), &mut n).0, Event::Committed);
+        assert!(matches!(send(&mut tab, 6, &sta, &bad, &mut n).0, Event::Dropped(_)));
+        assert_eq!(tab.pmk_for(&sta, 7), Some(s.pmk));
+        assert_eq!(tab.diag(&sta, 7).0, SD_ACCEPTED);
+    }
+
+    #[test]
+    fn a_replayed_confirm_leaves_the_next_exchange_alone() {
+        let (mut tab, mut n) = (SaeAp::new(), 0u8);
+        let sta = [2, 0, 0, 0, 0, 5];
+        let mut s = station(&sta, 40);
+        let (_, a) = send(&mut tab, 0, &sta, &commit_of(&s), &mut n);
+        let first = confirm_of(&mut s, &a.unwrap());
+        assert_eq!(send(&mut tab, 1, &sta, &first, &mut n).0, Event::Accepted);
+        let mut s2 = station(&sta, 80);
+        let (_, a) = send(&mut tab, 2, &sta, &commit_of(&s2), &mut n);
+        let second = confirm_of(&mut s2, &a.unwrap());
+        assert_eq!(send(&mut tab, 3, &sta, &first, &mut n).0, Event::Accepted);
+        assert_eq!(send(&mut tab, 4, &sta, &second, &mut n).0, Event::Accepted);
+        assert_eq!(tab.pmk_for(&sta, 5), Some(s2.pmk));
+        assert_eq!(tab.active(), 1);
+    }
+
+    #[test]
+    fn a_commit_flood_costs_a_bounded_number_of_exchanges() {
+        let (mut tab, mut n) = (SaeAp::new(), 0u8);
+        let body = commit_of(&station(&[2, 0, 0, 0, 4, 0], 33));
+        let answered = (0..200u64).filter(|&k| send(&mut tab, k * 5, &[2, 0, 0, 1, 4, k as u8], &body, &mut n).1.is_some()).count();
+        assert!(answered <= COMMIT_BURST as usize + COMMITS_PER_S as usize, "{answered}");
+        // ... and a second later a new station is served
+        let sta = [2, 0, 0, 0, 2, 9];
+        assert_eq!(send(&mut tab, 2_000, &sta, &commit_of(&station(&sta, 90)), &mut n).0, Event::Committed);
+    }
+
+    #[test]
+    fn one_address_holds_a_bounded_share() {
+        let (mut tab, mut n) = (SaeAp::new(), 0u8);
+        let sta = [2, 0, 0, 0, 0, 8];
+        for k in 0..20u8 {
+            send(&mut tab, k as u64, &sta, &commit_of(&station(&sta, 10 + 2 * k)), &mut n);
+        }
+        assert_eq!(tab.active(), PER_MAC);
+    }
+
     #[test]
     fn two_sides_agree() {
         let a = [2u8, 0, 0, 0, 0, 1];

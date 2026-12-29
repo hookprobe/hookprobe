@@ -115,8 +115,8 @@ pub const HS_DGRAM_MAX: usize = HS_FRAME_HDR + HS_CHUNK;
 
 /// Split `msg` (≤ `HS_MSG_MAX`) into framed datagrams IN ORDER, invoking `emit(datagram)` for
 /// each. Returns false if `msg` is too large or any `emit` returns false. Heap-free (one
-/// stack datagram buffer reused). A zero-length message emits one empty (total=0) datagram so
-/// the peer still observes completion.
+/// stack datagram buffer reused). A zero-length message emits one empty (total=0) datagram,
+/// which the reassembler refuses: no handshake message is empty.
 
 pub fn hs_chunk(msg: &[u8], mut emit: impl FnMut(&[u8]) -> bool) -> bool {
     if msg.len() > HS_MSG_MAX {
@@ -173,7 +173,8 @@ impl HsReasm {
         let total = u16::from_le_bytes([d[0], d[1]]) as usize;
         let off = u16::from_le_bytes([d[2], d[3]]) as usize;
         let chunk = &d[HS_FRAME_HDR..];
-        if total > HS_MSG_MAX
+        if total == 0
+            || total > HS_MSG_MAX
             || off > total
             || off % HS_CHUNK != 0
             || chunk.len() > HS_CHUNK
@@ -1143,6 +1144,7 @@ impl RecordRx {
 // handshake-phase AEAD key. Implemented exactly per Noise rev-34 §5.2.
 // ---------------------------------------------------------------------------
 
+#[derive(Clone)]
 struct SymmetricState {
     ck: [u8; 32],
     h: [u8; 32],
@@ -1742,9 +1744,19 @@ pub fn responder_write_msg2(
 /// Parse msg2, mix `ee`, verify the responder's key-confirmation tag, and Split
 /// into the initiator's transport session (send = initiator->responder).
 pub fn initiator_read_msg2(
-    mut pend: InitiatorPending,
+    pend: InitiatorPending,
     msg: &[u8],
 ) -> Result<(Session, HsRec), NoiseErr> {
+    initiator_try_msg2(&pend, msg)
+}
+
+/// `initiator_read_msg2` without giving up `pend`: msg2 is unauthenticated until it decrypts, so a caller that may be
+/// handed forged ones keeps the pending handshake for the genuine answer. A failed try leaves `pend` as it was.
+pub fn initiator_try_msg2(
+    pend: &InitiatorPending,
+    msg: &[u8],
+) -> Result<(Session, HsRec), NoiseErr> {
+    let mut ss = pend.ss.clone();
     let mut off = 0usize;
     if X_PUB_LEN + MLKEM_CT_LEN > msg.len() {
         return Err(NoiseErr::Truncated);
@@ -1752,7 +1764,7 @@ pub fn initiator_read_msg2(
     let mut re_x_pub = [0u8; 32];
     re_x_pub.copy_from_slice(&msg[off..off + X_PUB_LEN]);
     off += X_PUB_LEN;
-    pend.ss.mix_hash(&re_x_pub);
+    ss.mix_hash(&re_x_pub);
 
     let ct_ee_s = &msg[off..off + MLKEM_CT_LEN];
     off += MLKEM_CT_LEN;
@@ -1764,20 +1776,20 @@ pub fn initiator_read_msg2(
     let ss_ee = pend.e_k_dk.decapsulate(&ct_ee);
     let mut ss_ee_b = [0u8; 32];
     ss_ee_b.copy_from_slice(ss_ee.as_slice());
-    pend.ss.mix_hash(ct_ee_s);
-    pend.ss.mix_key(&hybrid_combine(&ss_ee_b, &dh_ee));
+    ss.mix_hash(ct_ee_s);
+    ss.mix_key(&hybrid_combine(&ss_ee_b, &dh_ee));
     scrub32(&mut ss_ee_b);
 
     // key confirmation: this decrypt fails if the responder derived a different ck
     // (e.g. the device used a WRONG responder static key) -> responder NOT authentic.
-    let payload2 = pend.ss.decrypt_and_hash(&msg[off..])?;
+    let payload2 = ss.decrypt_and_hash(&msg[off..])?;
 
-    let (cs_i2r, cs_r2i) = pend.ss.split();
+    let (cs_i2r, cs_r2i) = ss.split();
     Ok((
         Session {
             send: cs_i2r, // initiator sends on the initiator->responder cipher
             recv: cs_r2i,
-            handshake_hash: pend.ss.h,
+            handshake_hash: ss.h,
         },
         payload2,
     ))
@@ -2418,3 +2430,25 @@ pub fn htp_framing_selftest() -> bool {
 mod suites;
 #[cfg(feature = "suite2")]
 pub use suites::*;
+
+#[cfg(all(test, feature = "test-seeds"))]
+mod pending_tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_datagram_is_refused() {
+        assert_eq!(HsReasm::new().feed(&[0; 4]), Err(()));
+    }
+
+    #[test]
+    fn a_forged_msg2_leaves_the_pending_handshake_usable() {
+        let tv = test_vectors();
+        let (msg1, pending) = initiator_write_msg1(&tv.dev, &tv.resp.public(), &tv.irand, b"dev").unwrap();
+        let resp = responder_read_msg1(&tv.resp, &tv.dev.pk, msg1.as_slice()).unwrap();
+        let (msg2, _) = responder_write_msg2(resp, &tv.rrand, b"tenant").unwrap();
+        assert!(initiator_try_msg2(&pending, &[0; 1200]).is_err());
+        assert!(initiator_try_msg2(&pending, &[7; 8]).is_err());
+        let (_, payload) = initiator_try_msg2(&pending, msg2.as_slice()).unwrap();
+        assert_eq!(payload.as_slice(), b"tenant");
+    }
+}

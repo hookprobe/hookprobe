@@ -599,26 +599,45 @@ pub fn flow_ack_observe(src: u64, dst_port: u16) {
 /// Distinct ANSWERED-probe dst-port count for `src` in the current window (0 if the slot was
 /// evicted by another source, or no attribution).
 pub fn scan_distinct_ports(src: u64) -> u64 {
+    match scan_slot_live(src) {
+        Some(s) => SCAN_DISTINCT[s].load(Ordering::Relaxed),
+        None => 0,
+    }
+}
+
+/// `src`'s slot, only while its window is still open. Every read goes through here, so
+/// enforcement ends when the window ends, with no packet needed to end it.
+#[inline]
+fn scan_slot_live(src: u64) -> Option<usize> {
     if src == 0 {
-        return 0;
+        return None;
     }
     let s = slot(src, FLOW_SRCS);
     if SCAN_SRC[s].load(Ordering::Relaxed) != src {
-        return 0;
+        return None;
     }
-    SCAN_DISTINCT[s].load(Ordering::Relaxed)
+    let win = cntfrq().max(1).saturating_mul(SCAN_WINDOW_SECS);
+    if cntpct().wrapping_sub(SCAN_WIN[s].load(Ordering::Relaxed)) >= win {
+        return None;
+    }
+    Some(s)
+}
+
+/// Self-test only: `src`'s window opened one whole window ago, as if the time had passed.
+#[cfg(not(feature = "cm5"))]
+pub fn scan_window_elapse(src: u64) {
+    let s = slot(src, FLOW_SRCS);
+    if SCAN_SRC[s].load(Ordering::Relaxed) == src {
+        SCAN_WIN[s].store(cntpct().wrapping_sub(cntfrq().max(1).saturating_mul(SCAN_WINDOW_SECS)), Ordering::Relaxed);
+    }
 }
 
 /// Established-flow count for `src` in the current window (0 if evicted / unattributed).
 pub fn flow_established_count(src: u64) -> u64 {
-    if src == 0 {
-        return 0;
+    match scan_slot_live(src) {
+        Some(s) => SCAN_EST[s].load(Ordering::Relaxed),
+        None => 0,
     }
-    let s = slot(src, FLOW_SRCS);
-    if SCAN_SRC[s].load(Ordering::Relaxed) != src {
-        return 0;
-    }
-    SCAN_EST[s].load(Ordering::Relaxed)
 }
 
 /// One source the scan tier is currently tracking (parity G23: `/api/enforcement`).
@@ -666,6 +685,16 @@ pub fn scan_over_ratelimit(src: u64) -> bool {
     d >= SCAN_PORTS_RATELIMIT && flow_established_count(src).saturating_mul(SCAN_EST_RATIO) < d
 }
 
+/// Whether the scan wall acts on THIS frame: only on a connection attempt (SYN without ACK or RST) from a source
+/// that is over the wall. A scan is made of connection attempts, so those are what the wall stops. A reply is
+/// never one, and a source address alone proves nothing: connections that are up stay up (ADR 0023).
+pub fn scan_enforce_frame(src: u64, tcp_flags: u8) -> bool {
+    const SYN: u8 = 0x02;
+    const RST: u8 = 0x04;
+    const ACK: u8 = 0x10;
+    tcp_flags & SYN != 0 && tcp_flags & (ACK | RST) == 0 && scan_over_ratelimit(src)
+}
+
 /// The ADR-0018 CONFIRMATION signal for a durable Quarantine: a SYN-only sweep to
 /// >= CONFIRM distinct ports from one source WITH ZERO establishment. Any establishment
 /// > (a single completed handshake) holds this at `false` forever within the window — this
@@ -675,23 +704,11 @@ pub fn scan_confirmed(src: u64) -> bool {
     d >= SCAN_PORTS_CONFIRM && flow_established_count(src).saturating_mul(SCAN_EST_RATIO) < d
 }
 
-/// Live flow-table fill as a percentage (0..=100) — the A7 conntrack-saturation SIGNAL.
-pub fn flow_saturation_pct() -> u64 {
-    saturation_pct(flow_count(), flow_table_max())
-}
-
-/// Live flow-table occupancy count — the A7 saturation numerator, for the datapath's
-/// per-frame `resource_shed_verdict`.
+/// The new-flow gauge on the live clock. It counts connection ATTEMPTS, which anyone can forge, so no wall is
+/// keyed on it: the live A7 signal is the occupancy of the real connection table (`rules::resource_shed_verdict`).
 #[inline]
 pub fn flow_count() -> u64 {
     flow_count_at(cntpct(), flow_win())
-}
-
-/// The logical flow-table capacity used for the live saturation percentage. Sourced from
-/// the manifest per-platform in production (M2 follow-on); a conservative default here.
-#[inline]
-pub fn flow_table_max() -> u64 {
-    100_000
 }
 
 /// Pure, deterministic saturation evaluator (mirrors the Linux
@@ -714,10 +731,10 @@ pub fn table_saturated(count: u64, max: u64) -> bool {
 // =====================================================================================
 // M2.3 — RESOURCE-SHED. ADR 0023's FOURTH suspicion-free inline drop: a SELF-REVERTING
 // drop keyed on MEASURED RESOURCE REALITY (rate / table-fill / scheduler pressure),
-// NEVER on identity. This is where the M2.2 saturation SIGNAL becomes a shed ACTION and
+// NEVER on identity. This is where the M2.2 saturation SIGNAL reaches the datapath and
 // where a `RateLimit` gets its self-reverting wire meter. Three layers (Linux parity):
 //   L1 — a blanket per-source new-connection-rate cap (self-reverting by the ~1s window)
-//   L2 — a conntrack-saturation top-talker shed (self-reverting as the table drains)
+//   L2 — conntrack saturation: the trigger below; the live path records it and drops nothing
 //   L3 — a heqk-native PSI-equivalent scheduler-pressure shed (top-talker sheds first)
 // EVERY shed routes through `decide()` (FloodRate → RateLimit{over_limit}); the mgmt
 // `Allowlisted` floor short-circuits there, so a mgmt source is NEVER shed however hot.
@@ -887,6 +904,8 @@ pub fn is_top_talker(src: u64) -> bool {
 }
 
 // ---- L2: conntrack-saturation top-talker shed ----
+// The live datapath does NOT drop on this trigger. "Top talker" counts every frame, so the source it names is the
+// busiest one (a video server, the busiest client), not the one filling the table, and dropping it frees no entry.
 
 /// L2 — the conntrack-saturation shed TRIGGER for `src` (identity-blind). Fires iff the
 /// flow table is SATURATED (`table_count/table_max >= 80%`) AND `src` is the measured

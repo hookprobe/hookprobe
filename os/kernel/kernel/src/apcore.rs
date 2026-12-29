@@ -884,6 +884,9 @@ pub fn client4<N: ApNic>(
     smac.copy_from_slice(&frame[6..12]);
     let mut sip = [0u8; 4];
     sip.copy_from_slice(&frame[26..30]);
+    if !arch_aarch64::dhcpd::src_ok(&smac) {
+        return Client4::BindDrop;
+    }
     dh.now = now_s;
     dh.seen(&smac);
     if !dh.binding_ok(&smac, &sip) {
@@ -3432,5 +3435,78 @@ pub fn wifiq_selftest() -> bool {
         if pass { "PASS" } else { "FAIL" },
         direct, full, lane, order, first, rest, in_order, refused, after, vec_budget, vec_ok, cleared, discarded, oversize
     ));
+    pass
+}
+
+/// `[P-lan-src]` — a frame whose sender is not an address a device can have (all zero, or a group address) gets no
+/// lease, is not a device in the IPv6 neighbour table and is not forwarded, IPv4 and IPv6; a normal sender of the same
+/// frame passes each of the three.
+#[cfg(not(feature = "cm5"))]
+pub fn src_addr_selftest() -> bool {
+    use arch_aarch64::dhcpd::{chaddr_ok, src_ok, ApDhcp};
+    let good = [0x02u8, 0x51, 0, 0, 0, 0x31];
+    let bad = [[0u8; 6], [0x01, 0, 0x5e, 0, 0, 1], [0xff; 6], [0x03, 0x51, 0, 0, 0, 0x31]];
+    let table = src_ok(&good) && bad.iter().all(|m| !src_ok(m)) && !src_ok(&good[..5]);
+    // DHCP: the sender names itself in both places
+    let mut dh = ApDhcp::new();
+    let mut dhcp = |m: &[u8; 6]| {
+        let mut f = [0u8; 300];
+        f[6..12].copy_from_slice(m);
+        let req = hal::dhcpwire::ClientReq { mt: 1, cmac: *m, ..hal::dhcpwire::REQ0 };
+        chaddr_ok(&f, &req, &mut dh)
+    };
+    let lease = dhcp(&good) && bad.iter().all(|m| !dhcp(m)) && dh.chaddr_spoof == bad.len() as u32;
+    // IPv6: the same packet from each sender
+    let wan = WanView { ip: [100, 64, 7, 9], mac: [0x02, 0x77, 0, 0, 0, 0x09], gw_mac: [0x02, 0x77, 0, 0, 0, 0x01], dns: [1, 1, 1, 1] };
+    let mut nic = FakeNic { t: 9000, wan_up: true, wan, nexthop: None, mgmt: None, wan_ok: true, wan_n: 0, mgmt_n: 0, last: [0; 1600], last_len: 0 };
+    let (mut pol, mut c, mut nst) = (Policy::new(), FwdCounters::default(), NatStats::default());
+    let cfg = FwdCfg { our_ip: [10, 99, 0, 1], me: [0x02, 0, 0, 0, 0, 0x01], inside_net: [10, 99, 0] };
+    crate::shield::load_text(b"", b"");
+    crate::devpolicy::load_text(b"");
+    let pd = [0x20, 0x01, 0x0d, 0xb8, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let mut v6 = arch_aarch64::ip6lan::V6Lan::new();
+    v6.configure(&pd, 56, u32::MAX, &cfg.me, None);
+    let (mut v6buf, mut nbuf) = ([0u8; 1600], [0u8; 2048]);
+    let mut six = |m: &[u8; 6], host: u8| {
+        let mut f = [0u8; 74];
+        f[0..6].copy_from_slice(&cfg.me);
+        f[6..12].copy_from_slice(m);
+        f[12..15].copy_from_slice(&[0x86, 0xdd, 0x60]);
+        f[18..22].copy_from_slice(&[0, 20, 6, 64]);
+        let mut src = pd;
+        src[15] = host;
+        f[22..38].copy_from_slice(&src);
+        f[38..54].copy_from_slice(&[0x20, 0x01, 0x0d, 0xb8, 0xee, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+        f[54..58].copy_from_slice(&[0x9c, 0x40, 0x01, 0xbb]);
+        f[66..68].copy_from_slice(&[0x50, 0x02]);
+        let r = client6(&f, &mut v6, 5000, true, &cfg.me, &mut pol, &mut c, &mut v6buf, &mut nic, &|_: &[u8; 6]| 0u32, &mut |_| true);
+        (matches!(r, Client6::Forwarded(true)), v6.mac_of(&src).is_some())
+    };
+    let v6_ok = six(&good, 0x31) == (true, true) && bad.iter().enumerate().all(|(i, m)| six(m, 0x40 + i as u8) == (false, false));
+    let v6_ok = v6_ok && v6.stats.drop_src == bad.len() as u32;
+    // IPv4: even with a lease in the table under that sender
+    let mut dh = ApDhcp::new();
+    let mut four = |m: &[u8; 6], host: u8| {
+        let ip = [10, 99, 0, host];
+        let _ = dh.alloc_for(m, &ip);
+        dh.commit(m);
+        let mut f = [0u8; 60];
+        f[0..6].copy_from_slice(&cfg.me);
+        f[6..12].copy_from_slice(m);
+        f[12..15].copy_from_slice(&[0x08, 0x00, 0x45]);
+        f[16..18].copy_from_slice(&40u16.to_be_bytes());
+        f[22..24].copy_from_slice(&[64, 6]);
+        f[26..30].copy_from_slice(&ip);
+        f[30..34].copy_from_slice(&[93, 184, 216, 34]);
+        f[34..38].copy_from_slice(&[0x9c, 0x40, 0x01, 0xbb]);
+        f[46..48].copy_from_slice(&[0x50, 0x02]);
+        let r = client4(&f, WIFI_PORT, 100, &mut dh, &cfg, &mut pol, &mut nst, &mut c, &mut nbuf, &mut nic, &mut |_: &[u8]| true);
+        (dh.binding_ok(m, &ip), matches!(r, Client4::Forwarded(true)), matches!(r, Client4::BindDrop))
+    };
+    let v4_good = four(&good, 0x31) == (true, true, false);
+    let v4_ok = v4_good && bad.iter().enumerate().all(|(i, m)| matches!(four(m, 0x40 + i as u8), (_, false, true)));
+    let pass = table && lease && v6_ok && v4_ok;
+    arch_aarch64::_print(format_args!(" [P-lan-src] {} — the sender of a frame must be an address a device can have (not all zero, not a group address): rule={} no DHCP lease, counted={} IPv6 not learned, not forwarded, counted={} IPv4 not forwarded, even with a lease in the table={}; the same frames from a normal address pass\n",
+        if pass { "PASS" } else { "FAIL" }, table, lease, v6_ok, v4_ok));
     pass
 }

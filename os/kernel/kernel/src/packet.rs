@@ -418,17 +418,15 @@ fn classify_tiers_n(frame: &[u8], nframe: &[u8], meta: Option<crate::net::Packet
     // M2.3 — L1 blanket per-source new-connection-rate cap (resource-shed). Meters SYN-only
     // new-conn attempts per source; over DEFAULT_NEW_CONN_PPS (400/s) → a SELF-REVERTING
     // RateLimit (DROP) keyed on RATE reality, reverting next window. The mgmt Allowlisted
-    // floor is honored (never shed). L2 (conntrack-saturation) and L3 (scheduler-pressure)
-    // sheds are contextual, not per-packet, and are driven by the reconciler/telemetry loop
-    // with real saturation/PSI (Gate R metal) — see ratelimit::{saturation_shed,pressure_shed}.
+    // floor is honored (never shed).
     if let Some(v) = crate::rules::conn_rate_shed_verdict(nframe, src) {
         if v.is_drop() {
             return (0, DROP);
         }
     }
-    // M2.3 L2/L3 — conntrack-saturation (A7) / scheduler-pressure (A8) top-talker shed,
-    // self-reverting + identity-blind (keyed on the resource wall + measured dominance).
-    // A legit heavy source in an un-saturated table / low-PSI box (L9) returns None here.
+    // M2.3 L3 — scheduler-pressure (A8) top-talker shed, self-reverting + identity-blind (keyed on the resource
+    // wall + measured dominance). A nearly full connection table (A7) is an event here and drops nothing.
+    // A legit heavy source on a box that is not under pressure (L9) returns None here.
     if let Some(v) = crate::rules::resource_shed_verdict(src) {
         if v.is_drop() {
             return (0, DROP);

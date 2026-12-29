@@ -61,7 +61,7 @@ pub fn journal_used() -> u64 {
         }
     }
 }
-static mut LAST_REPLAY: oj::Replay = oj::Replay { records: 0, damaged: false, full: false, rollback: false, anchor: 0 };
+static mut LAST_REPLAY: oj::Replay = oj::Replay { records: 0, unknown: 0, damaged: false, full: false, rollback: false, anchor: 0 };
 
 /// Install the persistent store (AP image boot): `dev` armed for `[lo, hi)`, keyed by the device SRK.
 #[cfg_attr(not(feature = "appersist"), allow(dead_code))]
@@ -762,7 +762,7 @@ pub fn render(w: &mut crate::mcstate::JsonBuf) {
     // D-RPMB: `rollback` = an older copy of the journal was restored (owner rules from it are not applied; a factory
     // reset recovers); `anchor` = none | verified | caught_up | first | faulted
     let anchor = ["none", "verified", "caught_up", "first", "faulted"].get(rp.anchor as usize).copied().unwrap_or("none");
-    let _ = write!(w, "{{\"persistent\":{},\"journal\":{{\"records\":{},\"damaged\":{},\"full\":{},\"rollback\":{},\"anchor\":\"{}\"}},\"rules\":[", persistent, rp.records, rp.damaged, rp.full, rp.rollback, anchor);
+    let _ = write!(w, "{{\"persistent\":{},\"journal\":{{\"records\":{},\"damaged\":{},\"full\":{},\"rollback\":{},\"unknown\":{},\"anchor\":\"{}\"}},\"rules\":[", persistent, rp.records, rp.damaged, rp.full, rp.rollback, rp.unknown, anchor);
     let mut first = true;
     oj::for_each(&mut |r: &oj::Rule| {
         if !first {
