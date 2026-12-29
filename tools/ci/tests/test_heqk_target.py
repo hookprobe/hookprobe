@@ -29,7 +29,7 @@ class HeqkTarget(unittest.TestCase):
 
     def test_no_library_escapes_by_its_spelling(self):
         """Every library of the two workspaces that says no_std in any form is one that is checked."""
-        for workspace in ("os/rf", "os/conductor"):
+        for workspace in ("os/rf", "os/apps", "os/conductor"):
             for name in sorted(os.listdir(os.path.join(h.ROOT, workspace))):
                 path = os.path.join(h.ROOT, workspace, name, "src/lib.rs")
                 if os.path.exists(path):
@@ -41,7 +41,7 @@ class HeqkTarget(unittest.TestCase):
         self.assertRegex(h.pinned(), r"^nightly-\d{4}-\d\d-\d\d$")
         with open(os.path.join(h.ROOT, "tools/ci/gates.sh"), encoding="utf-8") as f:
             gates = f.read()
-        for workspace in ("os/rf", "os/conductor"):
+        for workspace in ("os/rf", "os/apps", "os/conductor"):
             self.assertRegex(gates, rf"heqk_target\.py' {workspace}\b")
         with open(os.path.join(h.ROOT, ".github/workflows/ci.yml"), encoding="utf-8") as f:
             self.assertIn(h.pinned(), f.read())

@@ -199,6 +199,11 @@ gate_g1() {
   step "host tests: RF sensing decision cores (os/rf)" bash -c "cd os/rf && CARGO_TARGET_DIR=$(tdir rf) RUSTUP_TOOLCHAIN=stable python3 -I '$ROOT/tools/ci/cargo_test_parallel.py' -- --workspace --release --locked --target $HOST_TRIPLE"
   step "the RF libraries build for heqk's processor" bash -c "CARGO_TARGET_DIR=$(tdir rf) python3 -I '$ROOT/tools/ci/heqk_target.py' os/rf"
   fi
+  # The libraries of the apps on heqk (os/apps): may a text go online, and what comes after it. no_std, linked by no image yet.
+  if in_scope apps "host tests: the apps' libraries (os/apps)"; then
+  step "host tests: the apps' libraries (os/apps)" bash -c "cd os/apps && CARGO_TARGET_DIR=$(tdir apps) RUSTUP_TOOLCHAIN=stable python3 -I '$ROOT/tools/ci/cargo_test_parallel.py' -- --workspace --release --locked --target $HOST_TRIPLE"
+  step "the apps' libraries build for heqk's processor" bash -c "CARGO_TARGET_DIR=$(tdir apps) python3 -I '$ROOT/tools/ci/heqk_target.py' os/apps"
+  fi
   # ADR 0070: the browser flasher's rpiboot + HQFL host code against mock devices (no dependencies, no npm).
   if need node; then
     step "host tests: browser flasher (WebUSB rpiboot, node --test)" bash -c "node --test tools/flash/web/test/*.test.mjs"
