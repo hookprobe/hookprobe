@@ -673,3 +673,10 @@ account that makes every sum anew at every start, and asks that frames on air wi
 put in the first run stopped 26; two seeds were missing, and with them the second run stopped all 28 by a stated property
 (`os/rf/rf-fuzz/README.md`). Run by hand, five runs of 60 s side by side from nineteen seeds, each under a memory limit of
 2048 MB, **without the address sanitizer**: 765,787 runs, cov 98 to 159, no crash. It has not run in CI.
+
+`ship_samples` is the thirty-third check: samples of one ship channel through `os/rf/ais-decoder`'s `signal`, either any
+samples or up to eight messages the check puts on air. It holds the messages, their ends and the stretches tried to a second
+account that makes every average anew, and asks that messages on air with nothing else all come out once. Of 38 faults put in
+the second run stopped 35 by a stated property; the three left change nothing that can be seen (`os/rf/rf-fuzz/README.md`).
+Run by hand, five runs of 60 s side by side from eighteen seeds, each under a memory limit of 2048 MB, **without the address
+sanitizer**: 341,767 runs, cov 294 to between 333 and 335, no crash. It has not run in CI.

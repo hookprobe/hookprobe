@@ -265,6 +265,7 @@ pub fn seeds() -> Vec<Seed> {
     change_seeds(&mut out);
     several_seeds(&mut out);
     pulse_seeds(&mut out);
+    ship_signal_seeds(&mut out);
 
     // ---- the ingest path: the replay, whole and in parts, and clocks that misbehave ----
     add(&mut out, "rid_ingest", "replay".into(), &replay_events(&STEPS, 0));
@@ -2558,6 +2559,50 @@ fn pulse_seeds(out: &mut Vec<Seed>) {
     // lost
     let (first, second) = (whole(1), whole(100).into_iter().map(|[i, q]| [i / 3 * 2, q]).collect::<Vec<_>>());
     add("a-weaker-frame-that-begins-in-the-last-half-of-another", mhz_2, &[first[..239].concat(), second.concat()]);
+}
+
+fn ship_signal_seeds(out: &mut Vec<Seed>) {
+    let (four, five, eight, ten) = (0u8, 1u8, 2u8, 3u8);
+    let (scene, loud, noise_100, noise_1000, noise_4000) = (4u8, 8u8, 0x10u8, 0x20u8, 0x30u8);
+    let (wrong_check, no_first_flag, a_byte_more, not_stuffed, a_1_more) = (1u8, 2u8, 4u8, 8u8, 16u8);
+    // a message of made-up content after its type
+    let typed = |kind: u8, n: u8| {
+        let mut m = vec![kind << 2, 0x08, 0x10, 0x20, n];
+        m.extend((0..16u8).map(|k| k.wrapping_mul(29).wrapping_add(n.wrapping_mul(83))));
+        m
+    };
+    let on_air = |gap: u8, strength: u8, off: i8, flags: u8, message: Vec<u8>| [vec![gap, strength, off as u8, flags], message].concat();
+    let mut add = |name: &str, setup: u8, steps: &[Vec<u8>]| add(out, "ship_samples", name.into(), &[vec![setup], steps.concat()].concat());
+    add("one-message-at-four-samples-a-bit", four | scene, &[on_air(9, 40, 0, 0, typed(1, 1))]);
+    add("one-message-at-ten-samples-a-bit", ten | scene, &[on_air(9, 40, 0, 0, typed(18, 1))]);
+    add("three-messages-strong-and-weak", four | scene, &[on_air(0, 255, 10, 0, typed(1, 1)), on_air(30, 0, -10, 0, typed(3, 2)), on_air(1, 100, 50, 0, typed(18, 3))]);
+    add("carriers-as-far-off-as-they-go", five | scene, &[on_air(9, 40, 127, 0, typed(1, 1)), on_air(9, 40, -128, 0, typed(2, 2))]);
+    add("one-flag-between-two-messages", four | scene, &[on_air(9, 40, 0, 0, typed(1, 1)), on_air(0, 40, 0, no_first_flag, typed(2, 2))]);
+    add("a-message-with-no-flag-before-it", four | scene, &[on_air(9, 40, 0, no_first_flag, typed(1, 1))]);
+    add("a-check-sequence-with-a-wrong-bit", five | scene, &[on_air(9, 40, 0, wrong_check, typed(1, 1)), on_air(9, 40, 0, 0, typed(1, 2))]);
+    add("a-message-a-byte-too-long", five | scene, &[on_air(9, 40, 0, a_byte_more, typed(1, 1)), on_air(9, 40, 0, 0, typed(1, 2))]);
+    // every bit a 1 after the type: many stuffed 0s, and without them no message
+    let ones = [vec![1 << 2], vec![0xff; 20]].concat();
+    add("a-message-full-of-ones", five | scene, &[on_air(9, 40, 0, 0, ones.clone())]);
+    add("a-message-full-of-ones-and-not-stuffed", five | scene, &[on_air(9, 40, 0, not_stuffed, ones)]);
+    // the check sequence ends in a 0 and four 1s, and the 1 more makes five before the
+    // flag: the flag's first 0 must not be taken for a stuffed one
+    let four_ones = (0..=255).map(|n| typed(1, n)).find(|m| ais_decoder::signal::check_sequence(m) >> 11 == 0b11110).expect("one in 32 ends so");
+    add("five-ones-before-the-flag-and-nothing-stuffed", five | scene, &[on_air(9, 40, 0, a_1_more, four_ones)]);
+    add("a-message-of-another-type", eight | scene, &[on_air(9, 40, 0, 0, typed(24, 1))]);
+    add("a-message-in-little-noise", ten | scene | noise_100, &[on_air(200, 10, 9, 0, typed(1, 1))]);
+    add("a-message-in-noise", ten | scene | noise_1000, &[on_air(200, 20, 9, 0, typed(1, 1))]);
+    add("a-message-lost-in-noise", ten | scene | noise_4000, &[on_air(200, 20, 9, 0, typed(1, 1))]);
+    let mut x = 0x0F1E_2D3C_4B5A_6978u64;
+    let bytes: Vec<u8> = (0..4_000)
+        .map(|_| {
+            x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (x >> 40) as u8
+        })
+        .collect();
+    add("samples-of-noise-alone", four, &[bytes]);
+    add("samples-at-the-end-of-the-range", five | loud, &[(0..1_000).flat_map(|k| if k % 9 < 5 { [0x80, 0x80] } else { [0x7f, 0x80] }).collect()]);
+    add("samples-of-nothing", four, &[vec![0; 600]]);
 }
 
 fn several_seeds(out: &mut Vec<Seed>) {

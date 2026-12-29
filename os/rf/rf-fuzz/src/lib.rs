@@ -57,7 +57,7 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 32] = [
+pub const TARGETS: [(&str, Check); 33] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
@@ -90,6 +90,7 @@ pub const TARGETS: [(&str, Check); 32] = [
     ("channel_change", channel_change),
     ("tracks_several", tracks_several),
     ("aircraft_samples", aircraft_samples),
+    ("ship_samples", ship_samples),
 ];
 
 const SENSOR: u32 = 7;
@@ -10236,4 +10237,263 @@ pub fn aircraft_samples_run(data: &[u8]) -> PulseRun {
 ///   sample to a half microsecond, anywhere but in its middle), one right after another.
 pub fn aircraft_samples(data: &[u8]) {
     aircraft_samples_run(data);
+}
+
+/// The samples to a bit of a [`ship_samples()`] run, chosen by bits 0 and 1 of its first
+/// byte.
+pub const SHIP_PER_BIT: [usize; 4] = [4, 5, 8, 10];
+/// The most samples of a run.
+pub const SHIP_SAMPLES: usize = 4_096;
+/// Bytes of one message in a scene.
+pub const SHIP_STEP: usize = 25;
+/// The spread of the noise in a scene, counts either way, by bits 4 and 5 of the set-up.
+pub const SHIP_NOISE: [i32; 4] = [0, 100, 1_000, 4_000];
+/// One turn in 64 steps, 125 high.
+const TURN: [i32; 64] = [
+    0, 12, 24, 36, 48, 59, 69, 79, 88, 97, 104, 110, 115, 120, 123, 124,
+    125, 124, 123, 120, 115, 110, 104, 97, 88, 79, 69, 59, 48, 36, 24, 12,
+    0, -12, -24, -36, -48, -59, -69, -79, -88, -97, -104, -110, -115, -120, -123, -124,
+    -125, -124, -123, -120, -115, -110, -104, -97, -88, -79, -69, -59, -48, -36, -24, -12,
+];
+
+/// What a run of [`ship_samples()`] came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ShipRun {
+    pub samples: usize,
+    /// Messages put on air, in a scene.
+    pub sent: u32,
+    pub tries: u64,
+    pub messages: u64,
+}
+
+/// What an input of [`ship_samples()`] stands for.
+struct ShipInput {
+    samples: [[i16; 2]; SHIP_SAMPLES],
+    count: usize,
+    sent: usize,
+    /// The reports that must come out, if that is known beforehand.
+    wanted: Option<[Option<ais_decoder::Report>; 8]>,
+}
+
+/// The report in 21 bytes of data, by way of a line of text.
+fn ship_line(data: &[u8; 21]) -> Option<ais_decoder::Report> {
+    let mut line = *b"!AIVDM,1,1,,A,0000000000000000000000000000,0*00";
+    for k in 0..28 {
+        let six = (0..6).fold(0, |six, n| six << 1 | data[(6 * k + n) / 8] >> (7 - (6 * k + n) % 8) & 1);
+        line[14 + k] = if six < 40 { six + 48 } else { six + 56 };
+    }
+    let sum = line[1..line.len() - 3].iter().fold(0, |sum, c| sum ^ c);
+    let end = line.len();
+    line[end - 2] = b"0123456789ABCDEF"[(sum >> 4) as usize];
+    line[end - 1] = b"0123456789ABCDEF"[(sum & 15) as usize];
+    ais_decoder::decode(&ais_decoder::parse(&line).ok()?).ok()
+}
+
+/// One bit through the division that makes the check sequence, in the order sent.
+fn ship_division(rest: u16, bit: bool) -> u16 {
+    let over = (rest >> 15 == 1) != bit;
+    rest << 1 ^ if over { 0x1021 } else { 0 }
+}
+
+/// Bits 0 and 1 of the first byte choose the samples to a bit. With bit 2 clear, what
+/// follows is samples, a signed byte each for I and Q, times 256 if bit 3 is set. With
+/// bit 2 set it is a scene, steps of [`SHIP_STEP`] bytes, each a message on air: the
+/// samples between it and the one before; its strength; how far its carrier is off, in
+/// steps of some 12 Hz; flags; and its 21 bytes. Flag 1 sends a check sequence with one
+/// bit wrong, flag 2 leaves the training bits and the first flag out, so that a message
+/// right after another uses its last flag, flag 4 sends the message with a byte more, flag
+/// 8 without the stuffed 0s, and flag 16 puts one 1 between the check sequence and the
+/// flag.
+fn ship_input(data: &[u8]) -> ShipInput {
+    let mut out = ShipInput { samples: [[0; 2]; SHIP_SAMPLES], count: 0, sent: 0, wanted: None };
+    let (setup, rest) = data.split_first().map_or((0, &[][..]), |(first, rest)| (*first, rest));
+    if setup & 4 == 0 {
+        let scale = if setup & 8 != 0 { 256 } else { 1 };
+        out.count = (rest.len() / 2).min(SHIP_SAMPLES);
+        for (sample, raw) in out.samples.iter_mut().zip(rest.as_chunks::<2>().0) {
+            *sample = raw.map(|b| b as i8 as i16 * scale);
+        }
+        return out;
+    }
+    let per_bit = SHIP_PER_BIT[(setup & 3) as usize];
+    let spread = SHIP_NOISE[(setup >> 4 & 3) as usize];
+    let (mut wanted, mut known) = ([None; 8], spread == 0);
+    let (mut phase, mut level, mut end) = (0u16, false, 0usize);
+    for step in rest.as_chunks::<SHIP_STEP>().0 {
+        let [gap, strength, off, flags, message @ ..] = step;
+        // the longest there is: training, two flags, a byte and a bit more, and a 0 after every five
+        if out.sent == wanted.len() || end + *gap as usize + 280 * per_bit > SHIP_SAMPLES {
+            break;
+        }
+        let mut at = end + *gap as usize;
+        let mut put = |one: bool| {
+            level ^= !one;
+            for _ in 0..per_bit {
+                let quarter = (16_384 / per_bit) as i32;
+                phase = phase.wrapping_add((if level { quarter } else { -quarter } + *off as i8 as i32 * 80 / per_bit as i32) as u16);
+                let of = |phase: u16| (TURN[(phase >> 10) as usize] * (*strength as i32 + 1)) as i16;
+                out.samples[at] = [of(phase.wrapping_add(16_384)), of(phase)];
+                at += 1;
+            }
+        };
+        let flag = [false, true, true, true, true, true, true, false];
+        if flags & 2 == 0 {
+            (0..24).for_each(|k| put(k % 2 == 1));
+            flag.into_iter().for_each(&mut put);
+        }
+        let mut ones = 0;
+        let mut stuffed = |one: bool| {
+            put(one);
+            ones = if one { ones + 1 } else { 0 };
+            if ones == 5 && flags & 8 == 0 {
+                put(false);
+                ones = 0;
+            }
+        };
+        let mut check = 0xffff;
+        for k in 0..if flags & 4 != 0 { 176 } else { 168 } {
+            let one = message[k / 8 % 21] >> (k % 8) & 1 == 1;
+            check = ship_division(check, one);
+            stuffed(one);
+        }
+        let check = !check ^ (*flags & 1) as u16;
+        (0..16).rev().for_each(|k| stuffed(check >> k & 1 == 1));
+        if flags & 16 != 0 {
+            put(true);
+        }
+        flag.into_iter().for_each(&mut put);
+        known &= flags & 29 == 0 && (flags & 2 == 0 || *gap == 0 && out.sent > 0);
+        wanted[out.sent] = ship_line(message);
+        (end, out.sent) = (at, out.sent + 1);
+    }
+    // the last average a message is read from is over before the samples are
+    out.count = (end + 2 * per_bit).min(SHIP_SAMPLES);
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let mut noise = || {
+        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        ((state >> 33) % (2 * spread as u64 + 1)) as i32 - spread
+    };
+    for s in out.samples[..out.count].iter_mut().filter(|_| spread > 0) {
+        *s = s.map(|v| v.saturating_add(noise() as i16));
+    }
+    out.wanted = known.then_some(wanted);
+    out
+}
+
+/// Runs an input through `ais-decoder`'s reader of samples, checks what must hold, and
+/// says what came of it. See [`ship_samples()`].
+pub fn ship_samples_run(data: &[u8]) -> ShipRun {
+    use ais_decoder::signal::{Reader, Received, BIT_RATE};
+    /// No more messages than this fit the samples: 200 bits of 4 samples each.
+    const MOST: usize = SHIP_SAMPLES / 800 + 1;
+    let input = ship_input(data);
+    let samples = &input.samples[..input.count];
+    let per_bit = SHIP_PER_BIT[(data.first().copied().unwrap_or(0) & 3) as usize];
+    let read_in = |piece: usize| {
+        let Some(mut reader) = Reader::new(BIT_RATE * per_bit as u32) else { unreachable!("a rate of the check's own was refused") };
+        let (mut out, mut n) = ([None::<Received>; MOST], 0);
+        let mut taken = |r: Received| {
+            out[n] = Some(r);
+            n += 1;
+        };
+        samples.chunks(piece).for_each(|part| reader.push(part, &mut taken));
+        (out, n, reader.stats())
+    };
+    let whole = read_in(SHIP_SAMPLES);
+    assert_eq!(whole, read_in(1), "a sample at a time, other messages");
+    assert_eq!(whole, read_in(77), "in pieces, other messages");
+    let (out, n, stats) = whole;
+    assert_eq!((stats.samples, stats.messages), (input.count as u64, n as u64));
+
+    // the check's own account: the bits of each place and offset by themselves, with
+    // every sum made anew, and the message between two flags looked for in them
+    let averaged = per_bit * 3 / 4;
+    let sum = |end: usize, branch: usize| samples[(end + 1).saturating_sub(averaged)..=end].iter().map(|s| s[branch] as i64).sum::<i64>();
+    let (mut tries, mut found) = (0u64, [None::<(usize, usize, Option<ais_decoder::Report>)>; 256]);
+    for place in 0..per_bit {
+        // 0, 20 and 40 degrees either way, times 256
+        for (o, [cos, sin]) in [[256, 0], [241, 88], [241, -88], [196, 165], [196, -165]].into_iter().enumerate() {
+            let mut bits = [false; SHIP_SAMPLES / 4];
+            let (mut count, mut before) = (0, false);
+            for end in (place..samples.len()).step_by(per_bit) {
+                let now = [sum(end, 0), sum(end, 1)];
+                let old = if end < per_bit { [0, 0] } else { [sum(end - per_bit, 0), sum(end - per_bit, 1)] };
+                // the average now, turned back by the offset, is ahead of the old one
+                let back = [now[0] * cos + now[1] * sin, now[1] * cos - now[0] * sin];
+                let forward = back[1] * old[0] - back[0] * old[1] > 0;
+                bits[count] = forward == before;
+                (before, count) = (forward, count + 1);
+            }
+            let bits = &bits[..count];
+            // where a flag's last bit is: a 0 after six 1s that no seventh came before
+            let flag_ends = |k: usize| !bits[k] && k >= 6 && bits[k - 6..k].iter().all(|b| *b) && (k == 6 || !bits[k - 7]);
+            let mut last: Option<usize> = None;
+            for k in (0..count).filter(|k| flag_ends(*k)) {
+                let from = last.replace(k).map(|last| last + 1);
+                // the first 0 of this flag is at k - 7, and is not the last bit of the one before
+                let Some(between) = from.and_then(|from| bits.get(from..k.checked_sub(7)?)) else { continue };
+                let (mut data, mut check, mut ones, mut length, mut good) = ([0u8; 21], 0xffffu16, 0, 0usize, true);
+                let mut stated = 0u16;
+                for one in between {
+                    good &= !(*one && ones == 6);
+                    if !one && ones == 5 {
+                        ones = 0;
+                        continue;
+                    }
+                    ones = if *one { ones + 1 } else { 0 };
+                    if length < 168 {
+                        data[length / 8] |= (*one as u8) << (length % 8);
+                        check = ship_division(check, *one);
+                    } else {
+                        stated = stated << 1 | *one as u16;
+                    }
+                    length += 1;
+                }
+                // five 1s and then the flag: its first 0 is one of the stuffed kind
+                if !good || length != 184 || ones == 5 {
+                    continue;
+                }
+                let report = if !check == stated { ship_line(&data) } else { None };
+                let Some(free) = found.get_mut(tries as usize) else { unreachable!("more tries than there is room for") };
+                *free = Some((place + k * per_bit, o, report));
+                tries += 1;
+            }
+        }
+    }
+    assert_eq!(stats.tries, tries, "other stretches tried");
+    let found = &mut found[..tries as usize];
+    found.sort_unstable_by_key(|f| f.map(|(at, o, _)| (at, o)));
+    let (mut messages, mut last) = (0, None);
+    for (at, _, report) in found.iter().flatten() {
+        let Some(report) = *report else { continue };
+        if last.is_none_or(|last| at - last >= 2 * per_bit) {
+            assert_eq!(out.get(messages).copied().flatten(), Some(Received { report, last_sample: *at as u64 }), "message {messages}");
+            (messages, last) = (messages + 1, Some(*at));
+        }
+    }
+    assert_eq!(n, messages, "more messages than the samples hold");
+
+    if let Some(wanted) = input.wanted {
+        assert!(n == input.sent && (0..n).all(|k| out[k].map(|r| r.report) == wanted[k]), "{} messages on air with nothing else, and {n} read", input.sent);
+    }
+    ShipRun { samples: input.count, sent: input.sent as u32, tries: stats.tries, messages: stats.messages }
+}
+
+/// Fuzz target `ship_samples`: samples of one ship channel through `ais-decoder`'s
+/// `signal`, either any samples at all or messages put on air by the check
+/// (`ship_input`), on a carrier whose turns are not rounded off.
+///
+/// What must hold:
+///
+/// - Nothing stops it, at either end of the range of a sample too.
+/// - However the samples are cut into pieces, the same messages come out.
+/// - The messages, where each ends, and the stretches tried are those of a second
+///   account that makes every average anew and looks for the flags in the bits of each
+///   place and offset by themselves.
+/// - A report is the one a line of text with the same bits gives.
+/// - **Messages on air with nothing else are all read, once each, in order**: at any
+///   strength, with a carrier up to 1500 Hz off, one right after another, with or
+///   without a flag of their own between them.
+pub fn ship_samples(data: &[u8]) {
+    ship_samples_run(data);
 }

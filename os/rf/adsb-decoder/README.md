@@ -6,7 +6,7 @@ of a frame as a receiver hands them over. See the workspace [README](../README.m
 scope, verification status and boundaries.
 
 ```
-cargo test -p adsb-decoder                # 25 tests
+cargo test -p adsb-decoder                # 33 tests
 ```
 
 Receive-only, `no_std`, no heap, no floating point. It is backlog item U-4 of

@@ -499,3 +499,258 @@ fn a_report_with_no_place_between_two_reports_does_not_break_a_track() {
     assert_eq!(tracker.report(&sighting_of(219_000_001, HARBOUR.0, HARBOUR.1 + 600, 19).unwrap()), Err(Refused::OutOfOrder));
     assert_eq!(tracker.stats().out_of_order, 1);
 }
+
+// ---- from samples to reports ----
+
+use crate::signal::{self, Reader, Received};
+
+/// The data bits on air for a message, flags and all, by the steps the source lists.
+fn on_air(message: &Bits) -> Vec<bool> {
+    assert_eq!(message.0.len() % 8, 0);
+    // each byte with its last bit first
+    let mut bits: Vec<bool> = message.0.chunks(8).flat_map(|byte| byte.iter().rev().copied()).collect();
+    // the check sequence by long division, on the bits in the order they are sent
+    let mut rest = 0xffffu32;
+    for bit in &bits {
+        let top = rest >> 15 & 1 ^ *bit as u32;
+        rest = (rest << 1 & 0xffff) ^ (top * 0x1021);
+    }
+    bits.extend((0..16).rev().map(|at| (rest ^ 0xffff) >> at & 1 == 1));
+    let flag = [false, true, true, true, true, true, true, false];
+    // 24 bits by turns, the flag, the message with a 0 after every five 1s, the flag
+    let mut out: Vec<bool> = (0..24).map(|k| k % 2 == 1).chain(flag).collect();
+    let mut ones = 0;
+    for bit in bits {
+        out.push(bit);
+        ones = if bit { ones + 1 } else { 0 };
+        if ones == 5 {
+            out.push(false);
+            ones = 0;
+        }
+    }
+    out.extend(flag);
+    out
+}
+
+/// A channel's samples. The phase of a carrier with Gaussian filtering, in floating point.
+struct Air {
+    samples: Vec<(f64, f64)>,
+    per_bit: usize,
+}
+
+impl Air {
+    fn new(per_bit: usize, samples: usize) -> Self {
+        Air { samples: vec![(0.0, 0.0); samples], per_bit }
+    }
+    /// Data bits from sample `at` on, with a carrier `offset_hz` off the channel's middle
+    /// and the filter's bandwidth `bt` bit rates.
+    fn send(mut self, data: &[bool], at: f64, amplitude: f64, offset_hz: f64, bt: f64) -> Self {
+        let mut level = 1.0;
+        let levels: Vec<f64> = data.iter().map(|one| { if !one { level = -level }; level }).collect();
+        // the filter's answer to one bit: a bit's length averaged under the bell of
+        // standard deviation sqrt(ln 2) / (2 pi bt) bits
+        let sd = 2f64.ln().sqrt() / (2.0 * std::f64::consts::PI * bt);
+        let bell = |x: f64| (-(x / sd).powi(2) / 2.0).exp();
+        let pulse = |x: f64| (0..16).map(|k| bell(x - 0.5 + (k as f64 + 0.5) / 16.0)).sum::<f64>() / 16.0 / (sd * (2.0 * std::f64::consts::PI).sqrt());
+        let mut phase = 1.0f64;
+        let rate = (9_600 * self.per_bit) as f64;
+        let last = at + (data.len() * self.per_bit) as f64;
+        for n in at.ceil() as usize..(last as usize).min(self.samples.len()) {
+            let bit = (n as f64 - at) / self.per_bit as f64;
+            let near = (bit as isize - 3).max(0) as usize..(bit as usize + 4).min(levels.len());
+            let turn: f64 = near.map(|k| levels[k] * pulse(bit - k as f64 - 0.5)).sum();
+            phase += std::f64::consts::PI * (turn / 2.0 / self.per_bit as f64 + 2.0 * offset_hz / rate);
+            self.samples[n].0 += amplitude * phase.cos();
+            self.samples[n].1 += amplitude * phase.sin();
+        }
+        self
+    }
+    fn heard(self, noise: &mut Lcg, spread: f64) -> Vec<[i16; 2]> {
+        let mut one = || spread * ((0..12).map(|_| noise.next(1 << 20) as f64 / (1 << 20) as f64).sum::<f64>() - 6.0);
+        self.samples.iter().map(|(i, q)| [(i + one()).round() as i16, (q + one()).round() as i16]).collect()
+    }
+}
+
+fn read_all(per_bit: usize, samples: &[[i16; 2]]) -> (Vec<Received>, signal::Stats) {
+    let mut reader = Reader::new(9_600 * per_bit as u32).unwrap();
+    let mut out = Vec::new();
+    reader.push(samples, |r| out.push(r));
+    (out, reader.stats())
+}
+
+fn made_up(noise: &mut Lcg) -> Bits {
+    let mut flags = [0; 7];
+    flags.iter_mut().for_each(|f| *f = noise.next(2) as i64);
+    small_craft(noise.next(1 << 30) as i64, noise.next(1 << 27) as i64 - (1 << 26), noise.next(1 << 26) as i64 - (1 << 25), flags, noise.next(2) as i64)
+}
+
+/// What `decode` makes of the same message as a line of text.
+fn as_a_line(message: &Bits) -> Report {
+    decode(&parse(one_line(message).as_bytes()).unwrap()).unwrap()
+}
+
+/// How many of 100 made-up messages are read, alone on the channel, in noise of a spread
+/// of 300 in each branch; `ratio` is the carrier's amplitude over that.
+fn read_of_100(per_bit: usize, ratio: f64, offset_hz: f64) -> usize {
+    let mut noise = Lcg(21);
+    (0..100)
+        .filter(|k| {
+            let message = made_up(&mut noise);
+            let at = 7.0 + *k as f64 / 100.0 * per_bit as f64;
+            let samples = Air::new(per_bit, 300 * per_bit).send(&on_air(&message), at, 300.0 * ratio, offset_hz, 0.4).heard(&mut noise, 300.0);
+            let (out, _) = read_all(per_bit, &samples);
+            assert!(out.len() <= 1);
+            out.first().is_some_and(|r| r.report == as_a_line(&message))
+        })
+        .count()
+}
+
+#[test]
+fn a_message_on_air_is_read_at_every_rate_and_wherever_a_bit_begins() {
+    for per_bit in [4, 5, 7, 10, 20] {
+        assert_eq!(read_of_100(per_bit, 10.0, 0.0), 100, "{per_bit}");
+    }
+    // the filter on board, by its bandwidth in bit rates: the source gives no figure
+    let mut noise = Lcg(22);
+    for bt in [0.3, 0.4, 0.5, 1.0] {
+        let message = made_up(&mut noise);
+        let samples = Air::new(5, 1_500).send(&on_air(&message), 11.0, 3_000.0, 0.0, bt).heard(&mut noise, 30.0);
+        assert_eq!(read_all(5, &samples).0.iter().map(|r| r.report).collect::<Vec<_>>(), [as_a_line(&message)], "{bt}");
+    }
+}
+
+#[test]
+fn how_strong_and_how_far_off_a_carrier_may_be() {
+    // Figures of this made-up noise, not of any receiver.
+    let ratios = [1.0, 2.0, 3.0, 4.0, 5.0];
+    assert_eq!(ratios.map(|ratio| read_of_100(5, ratio, 0.0)), [0, 1, 66, 96, 99]);
+    assert_eq!(ratios.map(|ratio| read_of_100(10, ratio, 0.0)), [0, 67, 100, 100, 100]);
+    for per_bit in [5, 10] {
+        let off = [-2_400.0, -1_500.0, -1_000.0, -500.0, 500.0, 1_000.0, 1_500.0, 2_400.0];
+        assert_eq!(off.map(|hz| read_of_100(per_bit, 10.0, hz)), [0, 100, 100, 100, 100, 100, 100, 0]);
+    }
+}
+
+#[test]
+fn messages_one_after_another_come_out_once_each_and_the_pieces_do_not_matter() {
+    let mut noise = Lcg(23);
+    let messages: Vec<Bits> = (0..12).map(|_| made_up(&mut noise)).collect();
+    let mut air = Air::new(5, 12 * 1_400);
+    for (k, m) in messages.iter().enumerate() {
+        // strong and weak by turns, each on its own carrier
+        air = air.send(&on_air(m), 1_400.0 * k as f64 + 20.4, if k % 2 == 0 { 20_000.0 } else { 600.0 }, 100.0 * k as f64 - 600.0, 0.4);
+    }
+    let samples = air.heard(&mut noise, 60.0);
+    let (out, stats) = read_all(5, &samples);
+    assert_eq!(out.iter().map(|r| r.report).collect::<Vec<_>>(), messages.iter().map(as_a_line).collect::<Vec<_>>());
+    assert_eq!((stats.messages, stats.samples), (12, samples.len() as u64));
+    // where each ended: the end of its closing flag, to a bit or so
+    for ((k, m), r) in messages.iter().enumerate().zip(&out) {
+        let end = 1_400.0 * k as f64 + 20.4 + 5.0 * on_air(m).len() as f64;
+        assert!((r.last_sample as f64 - end).abs() <= 7.5, "{k}: {} and {end}", r.last_sample);
+    }
+    let mut reader = Reader::new(48_000).unwrap();
+    let (mut pieces, mut rest) = (Vec::new(), &samples[..]);
+    while !rest.is_empty() {
+        let (piece, after) = rest.split_at((noise.next(400) as usize).min(rest.len()));
+        reader.push(piece, |r| pieces.push(r));
+        rest = after;
+    }
+    assert_eq!((pieces, reader.stats()), (out, stats));
+}
+
+#[test]
+fn a_message_of_another_length_a_changed_bit_and_a_cut_message_give_nothing() {
+    let mut noise = Lcg(24);
+    let good = made_up(&mut noise);
+    let heard = |data: &[bool]| read_all(5, &Air::new(5, 5 * data.len() + 60).send(data, 12.0, 5_000.0, 0.0, 0.4).heard(&mut Lcg(25), 20.0));
+    let bits = on_air(&good);
+    assert_eq!(heard(&bits).0.len(), 1);
+    // the message without its flags: every bit changed in turn
+    for at in 32..bits.len() - 8 {
+        let mut changed = bits.clone();
+        changed[at] = !changed[at];
+        assert!(heard(&changed).0.is_empty(), "bit {at}");
+    }
+    // no flag before, none after
+    let first_flag = 24..32;
+    assert!(heard(&bits[first_flag.end..]).0.is_empty() && heard(&bits[..bits.len() - 8]).0.is_empty());
+    // a bit more than a message, five 1s at its end and no 0 stuffed after them: the
+    // flag's own 0 is not to be taken for that
+    let (flag, mut data) = ([0, 1, 1, 1, 1, 1, 1, 0].map(|b| b == 1), Vec::new());
+    let mut m = Bits::default();
+    loop {
+        // a message whose check sequence ends in 01111, so that one 1 more makes five
+        m.0.clear();
+        m.put(5, 6).put(0, 2);
+        (0..20).for_each(|_| { m.put(noise.next(256) as i64, 8); });
+        let whole = on_air(&m);
+        data.clear();
+        data.extend_from_slice(&whole[..whole.len() - 8]);
+        if data.ends_with(&[false, true, true, true, true]) {
+            break;
+        }
+    }
+    data.push(true);
+    data.extend(flag);
+    assert!(heard(&data).0.is_empty());
+    data.remove(data.len() - 9);
+    assert_eq!(heard(&data).0.len(), 1);
+    // 160 and 176 bits, and the 424 of the message that carries a name: never tried
+    for bytes in [20, 22, 53] {
+        let mut m = Bits::default();
+        (0..bytes).for_each(|k| { m.put(if k == 0 { 5 << 2 } else { noise.next(256) as i64 }, 8); });
+        let (out, stats) = heard(&on_air(&m));
+        assert!(out.is_empty() && stats.tries == 0, "{bytes} bytes: {stats:?}");
+    }
+    // 168 bits of another type: the type, and nothing else
+    let mut m = Bits::default();
+    m.put(24, 6).put(0, 2);
+    (0..20).for_each(|_| { m.put(noise.next(256) as i64, 8); });
+    assert_eq!(heard(&on_air(&m)).0.iter().map(|r| r.report).collect::<Vec<_>>(), [Report::Other { message_type: 24 }]);
+}
+
+#[test]
+fn noise_gives_tries_and_no_message_and_silence_gives_neither() {
+    let mut noise = Lcg(26);
+    // one minute at 96 000 samples a second
+    let (out, stats) = read_all(10, &Air::new(10, 5_760_000).heard(&mut noise, 1_000.0));
+    assert!(out.is_empty());
+    assert_eq!(stats.tries, 99);
+    for level in [0i16, 900, i16::MAX, i16::MIN] {
+        assert_eq!(read_all(5, &vec![[level, level]; 20_000]).1.tries, 0);
+    }
+}
+
+#[test]
+fn a_reader_is_made_only_for_a_whole_number_of_samples_a_bit() {
+    for rate in [0, 9_600, 28_800, 44_100, 48_001, 201_600, u32::MAX] {
+        assert!(Reader::new(rate).is_none(), "{rate}");
+    }
+    assert!([38_400, 48_000, 96_000, 192_000].into_iter().all(|rate| Reader::new(rate).is_some()));
+}
+
+#[test]
+fn samples_of_three_ships_go_all_the_way_to_the_count_of_those_that_jumped() {
+    let limits = Limits { max_knots10: 600, place_error_m: 200 };
+    let mut tracker = Tracker::<8>::new(Setup { limits, time_slack_ms: 100, forget_after_ms: 600_000, together_ms: 60_000 }).unwrap();
+    let mut reader = Reader::new(48_000).unwrap();
+    let mut noise = Lcg(27);
+    let mut most_together = 0;
+    // Each ship reports every ten seconds; from the fourth report on, two of the three
+    // are half a degree east. Between the messages nothing is on air, and the samples
+    // are left out: the clock is the test's.
+    for k in 0..18u64 {
+        let (ship, round) = (k % 3, k / 3);
+        let east = if ship < 2 && round >= 3 { 300_000 } else { 0 };
+        let m = small_craft(200_000_000 + ship as i64, 17_100_000 + 60_000 * ship as i64 + east, 26_400_000, [0; 7], 0);
+        let mut heard = Vec::new();
+        reader.push(&Air::new(5, 1_400).send(&on_air(&m), 9.0, 2_000.0, 250.0 * ship as f64, 0.4).heard(&mut noise, 50.0), |r| heard.push(r.report));
+        assert_eq!(heard.len(), 1, "message {k}");
+        let sighting = heard[0].sighting(10_000 * round + 1_000 * ship).expect("a position report");
+        if let Ok(Step::Implausible { together, .. }) = tracker.report(&sighting) {
+            most_together = most_together.max(together);
+        }
+    }
+    assert_eq!((most_together, reader.stats().messages), (2, 18));
+}

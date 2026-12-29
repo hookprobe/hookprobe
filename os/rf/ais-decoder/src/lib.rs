@@ -5,7 +5,8 @@
 //!
 //! Receive-only. A ship's transponder broadcasts where it is, for anyone to hear, on two
 //! channels near 162 MHz. A receiver for that service hands each message over as a line
-//! of text. This crate reads such a line ([`parse`]), and the two kinds of position
+//! of text. This crate reads such a line ([`parse`]), or finds the message in samples of
+//! the channel ([`signal::Reader`]), and reads the two kinds of position
 //! report in it ([`decode`]): the one large vessels send (message types 1, 2 and 3) and
 //! the one small craft send (type 18). [`track`] says when two reports of one sender
 //! cannot both be true.
@@ -21,6 +22,11 @@
 //!   Its author states that he has not seen the standard that defines the line. Two
 //!   receiver makers' manuals give the same seven fields.
 //!
+//! - The signal ([`signal`]): a bachelor's thesis of Tallinn University of Technology,
+//!   "Software Defined Radio Implementation of Marine Automatic Identification System
+//!   (AIS)" by A. Fjodorov, 2017. Read 2026-12-29. One source; its worked example gave a
+//!   check sequence that holds.
+//!
 //! The ITU and IEC texts themselves were not read. Nothing was ported: the sources are
 //! prose and tables, and the code is written from them.
 //!
@@ -29,7 +35,7 @@
 //! - It reads no message but the two position reports. A vessel's name, call sign and
 //!   destination travel in another message and no reader for it is here.
 //! - A message split over several lines is not joined: both reports fit one line.
-//! - It demodulates nothing. From samples to a line is a receiver's work.
+//! - It does not pick a channel out of a wider band of samples.
 //! - A line with fields after the checksum, or with a tag block before the `!`, is
 //!   refused.
 //! - It keeps nothing. The sender's number in a report is a vessel's, and a small
@@ -58,6 +64,7 @@ pub mod track {
     pub type Sighting = track_check::several::Report<UNITS_PER_DEGREE>;
 }
 
+pub mod signal;
 #[cfg(test)]
 mod tests;
 
@@ -456,7 +463,18 @@ pub fn decode(line: &Line<'_>) -> Result<Report, Error> {
     if line.fragments != 1 {
         return Err(Error::Fragmented);
     }
+    decode_whole(p)
+}
+
+/// Reads the report in a payload that holds a whole message.
+fn decode_whole(p: &Payload<'_>) -> Result<Report, Error> {
     let bits = p.bit_len();
+    let Some(message_type) = p.message_type() else {
+        return Err(Error::Length { bits });
+    };
+    if !matches!(message_type, 1..=3 | 18) {
+        return Ok(Report::Other { message_type });
+    }
     if !(REPORT_BITS..=REPORT_BITS + REPORT_BITS_OVER).contains(&bits) {
         return Err(Error::Length { bits });
     }

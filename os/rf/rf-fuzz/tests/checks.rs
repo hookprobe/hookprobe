@@ -101,7 +101,8 @@ fn depth(target: &str, b: &[u8]) -> u32 {
             let run = rf_fuzz::changes_under(b);
             run.used + run.occupied + run.quiet
         }
-        "aircraft_samples" => (rf_fuzz::aircraft_samples_run(b).tries) as u32,
+        "ship_samples" => rf_fuzz::ship_samples_run(b).tries as u32,
+        "aircraft_samples" => rf_fuzz::aircraft_samples_run(b).tries as u32,
         "tracks_several" => {
             let run = rf_fuzz::several_under(b);
             run.reports + run.implausible
@@ -273,6 +274,8 @@ fn iters_for(target: &str) -> u64 {
         "station_peers" => iters() / 50,
         // up to 4096 samples read three times, and every sum made anew
         "aircraft_samples" => iters() / 50,
+        // up to 4096 samples read three times, and every average made anew for five offsets
+        "ship_samples" => iters() / 100,
         _ => iters(),
     }
 }
@@ -2628,5 +2631,36 @@ fn the_seeds_for_samples_of_aircraft_are_what_they_are_named_for() {
     for (seed, want) in seeds.iter().zip(rows) {
         let run = rf_fuzz::aircraft_samples_run(&seed.bytes);
         assert_eq!((seed.name.as_str(), run.samples, run.sent, run.tries, run.frames), want);
+    }
+}
+
+#[test]
+fn the_seeds_for_samples_of_a_ship_channel_are_what_they_are_named_for() {
+    // samples, messages sent, stretches tried, messages read
+    let rows: [(&str, usize, u32, u64, u64); 18] = [
+        ("one-message-at-four-samples-a-bit", 921, 1, 15, 1),
+        ("one-message-at-ten-samples-a-bit", 2279, 1, 32, 1),
+        ("three-messages-strong-and-weak", 2751, 3, 38, 3),
+        ("carriers-as-far-off-as-they-go", 2288, 2, 18, 2),
+        ("one-flag-between-two-messages", 1697, 2, 30, 2),
+        ("a-message-with-no-flag-before-it", 793, 1, 0, 0),
+        ("a-check-sequence-with-a-wrong-bit", 2283, 2, 34, 1),
+        ("a-message-a-byte-too-long", 2323, 2, 16, 1),
+        ("a-message-full-of-ones", 1299, 1, 17, 1),
+        ("a-message-full-of-ones-and-not-stuffed", 1139, 1, 0, 0),
+        ("five-ones-before-the-flag-and-nothing-stuffed", 1154, 1, 0, 0),
+        ("a-message-of-another-type", 1825, 1, 27, 1),
+        ("a-message-in-little-noise", 2480, 1, 33, 1),
+        ("a-message-in-noise", 2480, 1, 29, 1),
+        ("a-message-lost-in-noise", 2480, 1, 0, 0),
+        ("samples-of-noise-alone", 2000, 0, 0, 0),
+        ("samples-at-the-end-of-the-range", 1000, 0, 0, 0),
+        ("samples-of-nothing", 300, 0, 0, 0),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "ship_samples").collect();
+    assert_eq!(seeds.len(), rows.len());
+    for (seed, want) in seeds.iter().zip(rows) {
+        let run = rf_fuzz::ship_samples_run(&seed.bytes);
+        assert_eq!((seed.name.as_str(), run.samples, run.sent, run.tries, run.messages), want);
     }
 }

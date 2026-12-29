@@ -238,3 +238,10 @@ path = "fuzz_targets/aircraft_samples.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "ship_samples"
+path = "fuzz_targets/ship_samples.rs"
+test = false
+doc = false
+bench = false
