@@ -101,6 +101,14 @@ class Pages(unittest.TestCase):
         self.write("site/how/index.html", how.replace("</h1>", "</h1><p>Hook<b>Probe</b></p><code>Hookprobe</code><script>var Hookprobe</script>"))
         self.assertEqual(self.run_it()[0], 0)
 
+    def test_a_list_of_articles_repeats_their_words(self):
+        how, items = RIGHT["how/index.html"], '<ul data-repeats><li>An unhackable list<ul><li>x</li></ul> <a href="%s">Hookprobe</a></li></ul>'
+        self.write("site/how/index.html", how.replace("</h1>", "</h1>" + items % "/"))
+        self.assertEqual(self.run_it()[0], 0)
+        self.says("M1", "links to /gone/", "how/index.html", how.replace("</h1>", "</h1>" + items % "/gone/"))
+        self.says("V2", "'unhackable'", "how/index.html", how.replace("</h1>", "</h1>" + items % "/" + "<p>An unhackable device</p>"))
+        self.says("V2", "'unhackable'", "how/index.html", how.replace("</h1>", "</h1><ul><li>An unhackable device</li></ul>"))
+
     def test_what_is_left_may_only_fall(self):
         left = os.path.join(self.root, "left.json")
         self.write("site/how/index.html", RIGHT["how/index.html"].replace("</h1>", "</h1><h1>x</h1>"))
@@ -131,6 +139,7 @@ class Pages(unittest.TestCase):
             return pages.record_findings(site, {"claims": {"brute-force": claim}, "pages": {"home": home, "how": {**HOW, **change}}}, TODAY, publish)
         self.assertEqual(found(False), [])
         self.assertEqual([e.split(":")[0] for e in pages.record_findings(site, {}, TODAY, False)], ["K4 /", "K4 /how/"])        # and not the page of an error
+        self.assertEqual([e.split(":")[0] for e in pages.record_findings(site, {}, TODAY, True, ("/",))], ["K4 /"])        # what lies below is an article; the start of them is a page
         home["state"] = "approved"
         self.assertEqual(found(state="approved"), [])
         self.assertIn("in the state review", found()[0])

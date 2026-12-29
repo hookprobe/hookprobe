@@ -195,7 +195,8 @@ def line_hits(text: str, rules: dict) -> list:
         words = [w for w in re.findall(r"[a-z]+", flat(tag)) if len(w) > 2]
         near = r"(?:'s)?\W+(?:[\w']+\W+){0,3}?".join(words).replace("centre", "cent(?:re|er)")
         out += [("V3", text.count("\n", 0, m.start()) + 1, f"'{' '.join(m.group(0).split())}' is not our line. Write it exactly: {tag}")
-                for m in re.finditer(r"\b" + near + r"\b", text.replace("’", "'"), re.I) if flat(m.group(0)) not in ours]
+                for m in re.finditer(r"\b" + near + r"\b", text.replace("’", "'"), re.I)
+                if flat(m.group(0)) not in ours and flat(tag).strip(" .") not in flat(m.group(0))]          # the search may start a word too early
     return out
 
 
