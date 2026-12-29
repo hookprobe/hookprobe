@@ -142,6 +142,7 @@ def gaps(root, part, missed, tried=None):
             rows.append((m["file"], f"{m['line']}:{m['col']}", m["what"]))
     if not rows:
         return []
+    rows.sort(key=lambda r: (r[0], *map(int, r[1].split(":"))))
     what = "\n".join(sorted(f"{f} {w}" for f, _, w in rows))      # without line numbers: moving code is not a new finding
     clean = lambda t: find.docs_fix.plain(t, 160).replace("`", "'").replace("|", "/")
     more = [f"", f"And {len(rows) - SHOWN} more; the run has the whole list."] if len(rows) > SHOWN else []
