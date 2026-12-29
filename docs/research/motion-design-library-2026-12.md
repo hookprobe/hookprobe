@@ -133,6 +133,10 @@ against 33. It would add 33 packages, and its last release is two years old. Its
 **Two mistakes that only the moving film showed**, and that the kit now prevents: motion blur joined dots that have nothing to do with each other, and it pushed a Simulation Zone on by itself, which made a dark disc
 grow in the middle of the network. Both were invisible in every single picture that we had tested. That is why a technique needs a film, and somebody who watches it.
 
+**Three entries did not keep their own promise**, although we had recorded them as tested. In `ethernet-passage` a contact hid the red one for four pictures. In `macro-dive` the amber dot moved by a fifth of the
+picture. And `evidence-graph` spoke of cause and effect, while the device only links things and knows no order. All three are corrected, the first two were measured. So whoever approves an entry goes through its `checks` one by
+one. Some of them only a person can answer, such as "a person who knows the board recognises it".
+
 ## 6. What this does not show
 
 - **B is not in the film engine yet.** The benchmark tool lays the notes over the scene. `film.py` has no step for it, so the first film that explains needs one.

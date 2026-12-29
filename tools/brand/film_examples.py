@@ -183,7 +183,7 @@ def board_light(s, sky_at, sky, side, dim=lambda t: 1.0):
 def macro_dive(s):
     """One camera, one move, two sizes: what was a dot among dots is the light on a chip. The grid goes out as the device comes up."""
     s.device()
-    s.camera([{"t": 0, "look": (*CHIP[:2], 6), "lean": 0, "turn": 0, "away": 330, "soft": 0.0}, {"t": 1.6, "look": (*CHIP[:2], 5), "lean": 14, "turn": 6, "away": 170, "soft": 0.004}, {"t": 3.2, "look": (*CHIP[:2], 2.4), "lean": 48, "turn": 24, "away": 62, "soft": 0.014}, {"t": 4.8, "look": (*CHIP[:2], 2.3), "lean": 63, "turn": 34, "away": 31, "soft": 0.024}], 1.0)
+    s.camera([{"t": 0, "look": (*CHIP[:2], 18), "lean": 0, "turn": 0, "away": 330, "soft": 0.0}, {"t": 1.6, "look": (*CHIP[:2], 18), "lean": 14, "turn": 6, "away": 170, "soft": 0.004}, {"t": 3.2, "look": (*CHIP[:2], 3.2), "lean": 48, "turn": 24, "away": 62, "soft": 0.014}, {"t": 4.8, "look": (*CHIP[:2], 2.45), "lean": 63, "turn": 34, "away": 31, "soft": 0.024}], 1.0)
     up = lambda t: float(between(t, 1.0, 3.0))
     board_light(s, lambda t: (-40 + 30 * t / 5, 70, 80), 90000, 55000, up)
     step, size, high = 9.0, 9.0, 18.0                                        # the grid is higher than the ports, so no part of the device pokes through it
@@ -193,7 +193,7 @@ def macro_dive(s):
     out = net.track(lambda t: 3.2 - 5.0 * float(between(t, 1.0, 2.5)))        # the far ones go out last: the eye is in the middle
     level = s.REST * 1.2 * net.between(out + net.far(net.where(), (*CHIP[:2], high)) / 90, 0.0, 1.0)
     net.done(net.dots(net.start, s.ball("a dot"), s.DOT * size * net.between(level, 0, 0.12), net.colour(level, s.GREY)))
-    lit(s, at=lambda t: (*CHIP[:2], lerp(high, CHIP[2] + 0.25, float(travel(t, 2.1, 3.5)))), size=lambda t: s.NODE * size * lerp(1.0, 0.40, float(travel(t, 1.2, 3.6))), power=60)
+    lit(s, at=lambda t: (*CHIP[:2], lerp(high, CHIP[2] + 0.25, float(travel(t, 1.5, 3.4)))), size=lambda t: s.NODE * size * lerp(1.0, 0.40, float(travel(t, 1.2, 3.6))), power=60)
     s.moment("there", 3.4, CHIP)
     return [{"play": "note", "on": "there", "steps": [0, 7, 12], "gap": 0.02, "level": 0.10, "length": 3.0}, {**AIR, "level": 0.16}]
 
@@ -298,7 +298,7 @@ def line(s, name, a, b, wide, level, grown, colour):
 
 
 def evidence_graph(s):
-    """Out of many records three belong together, and the lines say how. A relation is drawn from the cause to the effect, one after the other."""
+    """Out of many records three belong together, and the lines say how. A line grows the way its name is read. The device links these things; it does not say which came first."""
     spots = np.array([(-7.0, 0, 0), (0, 0, 0), (7.0, 0, 0)])
     s.camera([{"t": 0, "look": (0, 0.2, 0), "lean": 46, "turn": -22, "away": 36, "soft": 0.010}, {"t": 2.2, "look": (0, 0, 0), "lean": 24, "turn": -9, "away": 32, "soft": 0.006}, {"t": 4.4, "look": (0, 0, 0), "lean": 0, "turn": 0, "away": 30, "soft": 0.0}], 1.2)
     ground = s.sheet(colour=s.GROUND)

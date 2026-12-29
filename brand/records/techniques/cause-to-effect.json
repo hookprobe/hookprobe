@@ -16,7 +16,7 @@
   "feels": "Order in the head",
   "looks": "A thin line grows from one thing to the next, and then its name appears",
   "use": "in a graph, for a relation that the product knows",
-  "avoid": "between the dots of the grid, or for things that only stand near each other",
+  "avoid": "between the dots of the grid, for things that only stand near each other, or for a link of which the product does not know what led to what",
   "assets": [],
   "inputs": [
     "Two places, a name, a time"
@@ -57,7 +57,7 @@
   "tested": {
     "day": "2026-12-29",
     "with": "Blender 5.3.0",
-    "code": "5e2028142563feda",
+    "code": "3fc24a972ef160d9",
     "seen": "Three records come forward from many, and two lines grow with their names. All words can be read at the end, square"
   }
 }

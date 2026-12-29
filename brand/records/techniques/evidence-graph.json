@@ -18,12 +18,12 @@
   "feels": "Relief: it makes sense, and one could check it",
   "looks": "Many grey records. Three become white and large, one after the other. A line grows between them and says how they belong together",
   "use": "after the event, when somebody asks how we know",
-  "avoid": "as a picture of a network. Our dots there have no lines",
+  "avoid": "as a picture of a network, where our dots have no lines, or to say what came first: the device links these things and knows no order",
   "assets": [],
   "inputs": [
     "The things and how they belong together, from the product"
   ],
-  "behaves": "First the threat, then the device, then the connection. A line grows from the cause to the effect, and its words come when it has arrived",
+  "behaves": "First the threat, then the device, then the connection. A line grows the way its name is read, and its words come when it has arrived",
   "camera": "From the side to straight above, and it is square when the last words come",
   "light": "None. The ground is flat, so the lines are clear",
   "sound": "One `note` for each find, another for each line",
@@ -61,7 +61,7 @@
   "tested": {
     "day": "2026-12-29",
     "with": "Blender 5.3.0",
-    "code": "5e2028142563feda",
+    "code": "3fc24a972ef160d9",
     "seen": "Three records come forward from many, and two lines grow with their names. All words can be read at the end, square"
   }
 }
