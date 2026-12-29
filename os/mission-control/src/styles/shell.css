@@ -116,6 +116,7 @@
 .hp-banner { margin: 12px 20px 0; padding: var(--hp-space-8) var(--hp-space-16); border-radius: var(--hp-radius); font-size: 13px; line-height: 1.4; }
 .hp-banner--sample { background: var(--hp-color-status-attention-subtle); border: 1px solid var(--hp-color-status-attention-border); color: var(--hp-color-status-attention-fg); }
 .hp-banner strong { margin-right: var(--hp-space-8); }
+.hp-banner--sample a { text-decoration: underline; }
 
 /* ── Buttons shared by Drawer / PlanDiff ────────────────────────────────── */
 .hp-btn { font: inherit; font-size: 14px; min-height: 44px; padding: 0 16px; border-radius: var(--hp-radius); border: 1px solid var(--hp-border); background: var(--hp-surface); color: var(--hp-text-primary); cursor: pointer; display: inline-flex; align-items: center; gap: 8px; text-decoration: none; }
