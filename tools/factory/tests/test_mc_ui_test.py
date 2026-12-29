@@ -48,7 +48,7 @@ class TypeRule(unittest.TestCase):
         self.assertNotIn("Edit", t["agent_tools"].split(","))      # it writes one new file; it edits none
         self.assertNotIn("auto_merge", t)
         good, bad = run.check_types()
-        self.assertEqual((sorted(good), bad), (["cleanup", "docs-fix", "mc-ui-feature", "mc-ui-fix", "mc-ui-test"], []))
+        self.assertEqual((sorted(good), bad), (["cleanup", "docs-fix", "mc-ui-feature", "mc-ui-fix", "mc-ui-test", "rf-test"], []))
 
     def test_the_two_lists_are_one(self):
         self.assertEqual(run.NEW_FILES_ONLY_GLOBS, guard.NEW_FILE_EXCEPTIONS)

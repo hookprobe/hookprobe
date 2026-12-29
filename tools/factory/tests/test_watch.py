@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -105,6 +106,9 @@ class Gaps(unittest.TestCase):
         seen = [p for week in range(len(parts)) for p in watch.turn(parts, week, 3)]
         self.assertEqual({seen.count(p) for p in parts}, {3})
         self.assertEqual(watch.turn(["a"], 7, 3), ["a"])
+        for part, rc in ((self.PART, 0), ("os/rf/rf-fuzz", 1), ("x; id", 1)):
+            with mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+                self.assertEqual(watch.main(["parts", "--root", ROOT, "--week", "1", "--part", part]), rc)
 
     def test_the_same_list_is_one_finding(self):
         one = watch.gaps(ROOT, self.PART, self.MISSED, 90)[0]

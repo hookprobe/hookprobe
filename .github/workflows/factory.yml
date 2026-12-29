@@ -413,9 +413,16 @@ jobs:
         run: cd os/kernel/tools/mc-e2e && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium
       # ADR 0084 A2: the mutation check of a new unit test, copied out BEFORE the patch is applied, like the
       # judge's tools. It runs the test, so it runs here and not in the judge job.
-      - if: needs.claim.outputs.type == 'mc-ui-test'
+      # ADR 0084 A6: for the radio code cargo-mutants puts the faults in.
+      - if: needs.claim.outputs.type == 'rf-test'
+        uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2   # v2
+        with: { tool: cargo-mutants@27.1.0 }
+      - if: needs.claim.outputs.type == 'mc-ui-test' || needs.claim.outputs.type == 'rf-test'
         name: Trusted mutation check (copied out BEFORE the patch is applied)
-        run: cp tools/factory/eval/mc_ui_mutation.py "$RUNNER_TEMP/mc_ui_mutation.py"
+        env: { TYPE: "${{ needs.claim.outputs.type }}" }
+        run: |
+          case "$TYPE" in rf-test) CHECK=rf_test_faults.py ;; *) CHECK=mc_ui_mutation.py ;; esac
+          cp "tools/factory/eval/$CHECK" "$RUNNER_TEMP/new_test_check.py"
       # The bytes the judge job judged, on the commit it judged them on: anything else is refused before it is
       # applied (the patch artifact is immutable; this makes the hand-over explicit and checked).
       - id: apply
@@ -439,12 +446,12 @@ jobs:
           tools/ci/gates.sh "${G[@]}"
       # ADR 0084 A2: the new test must fail on single-change copies of the module it tests. After the gates (they
       # install what a test may import); the residual risk above holds for this step's outcome too. A missing node
-      # or a harness error fails the step.
+      # or a harness error fails the step. A6: a radio test must notice faults that its issue names (the event file).
       - id: mutation
         name: The new unit test must be able to fail (mutation check)
-        if: needs.claim.outputs.type == 'mc-ui-test'
+        if: needs.claim.outputs.type == 'mc-ui-test' || needs.claim.outputs.type == 'rf-test'
         run: |
-          python3 -I "$RUNNER_TEMP/mc_ui_mutation.py" --root . --base "$JUDGED_BASE" --head HEAD \
+          python3 -I "$RUNNER_TEMP/new_test_check.py" --root . --base "$JUDGED_BASE" --head HEAD \
             --github-output "$GITHUB_OUTPUT"
       # The gates step runs every gate of the type in one gates.sh call and has one outcome, so it is one gate.ran
       # naming the set and the patch (its digest); its substrate (ADR 0085 D9) is trace.GATE_SUBSTRATE's for the

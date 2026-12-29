@@ -1146,7 +1146,26 @@ one new issue** without a label, by the finder's rules above.
 - **A part** counts once for each list of unnoticed faults, without line numbers. A part whose tests already fail, or
   whose run ends early, fails its job and is no finding.
 - `rf-fuzz` takes no turn: it holds only checks for the others.
+- One part now: `gh workflow run factory-watch.yml -f part=os/rf/hop-detector`.
 - A pull request that changes the workflow or the tool runs it with one small part and files nothing.
+
+## Running an rf-test
+
+`rf-test` is the sixth task type (ADR 0084 Amendment A6, built 2026-12-29, **no live run yet**): one new test file for one
+part of the radio code, for faults that the weekly watch found unnoticed.
+
+| | |
+|---|---|
+| Label | `factory:rf-test`, on an issue of the weekly watch |
+| Allowed | one new file `os/rf/<part>/tests/<name>.rs`, at most 150 lines; never in `rf-fuzz` |
+| Never | the radio code, an existing test, a `Cargo.toml`, another crate or `std` in the test |
+| Gates | `g0 g1`, toolchain `heqk` |
+| Evaluation | `tools/factory/eval/rf_test.py`: `scope`, `new`, `imports`, `asserts`, `inert` |
+| Fault check | `tools/factory/eval/rf_test_faults.py`, in `regate` after the gates: the faults that the issue names are put in again, the new file runs alone, and it must notice at least 30 % of them and at least two |
+| Draft PR | always a draft that a person merges |
+
+An issue shows at most 25 faults, so a part with more needs more than one round. The fault check is tried with the real tool on
+every pull request that changes it or the weekly watch, with one test that must pass and one that must not.
 
 ## Monthly metrics (ADR 0084 D9, ADR 0085 T5)
 

@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "name": "rf-test",
+  "label": "factory:rf-test",
+  "description": "One new test file for a part of the radio code, os/rf/<part>/tests/ (ADR 0084 Amendment A6), for faults that the weekly look found unnoticed. It adds a file and changes nothing that exists.",
+  "allow": [
+    "os/rf/*/tests/*.rs"
+  ],
+  "deny": [
+    "os/rf/rf-fuzz/**"
+  ],
+  "new_files_only": true,
+  "gates": [
+    "g0",
+    "g1"
+  ],
+  "limits": {
+    "max_lines": 150,
+    "max_files": 1
+  },
+  "prompt": "tools/factory/prompts/rf-test.md",
+  "agent_tools": "Read,Write,Grep,Glob",
+  "toolchain": "heqk",
+  "max_turns": 30,
+  "max_tool_calls": 80,
+  "eval": {
+    "fixture": "tools/factory/eval/rf_test.py",
+    "checks": [
+      "scope",
+      "new",
+      "imports",
+      "asserts",
+      "inert"
+    ],
+    "held_out": [
+      "tools/factory/eval/**",
+      "tools/factory/run.py"
+    ]
+  },
+  "pr_notes": [
+    "This adds a test and changes no radio code, so no image changes. It is evidence from a computer (V1 in the radio backlog), never from a radio. A test is how gate g1 judges the radio code: read what it asserts before merging."
+  ]
+}

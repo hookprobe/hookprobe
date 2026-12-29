@@ -37,8 +37,17 @@ class NewFiles(unittest.TestCase):
     def ev(self, diff, new_ok=(GLOB,)):
         return g.evaluate(g.parse_diff(diff), self.prot, "factory/x", False, new_ok)
 
-    def test_the_directory_is_protected_and_the_list_is_one_pattern(self):
-        self.assertEqual(g.NEW_FILE_EXCEPTIONS, (GLOB,))
+    def test_a_part_of_the_radio_code(self):
+        rf = ("os/rf/*/tests/*.rs",)
+        self.assertEqual(self.ev(new("os/rf/hop-detector/tests/limits.rs"), rf), [])
+        for d in (edit("os/rf/hop-detector/tests/rule_vectors.rs"), new("os/rf/hop-detector/tests/support/mod.rs"),
+                  new("os/rf/hop-detector/tests/x.txt"), new("os/rf/a/b/tests/x.rs"), new("os/rf/tests/x.rs"),
+                  new("os/rf/hop-detector/tests/.rs"), new("os/rf/../tests/x.rs"), new("os/rf/hop-detector/tests/limits.rs", mode="100755")):
+            self.assertTrue(self.ev(d, rf) or not g.is_protected(d.split(" b/")[1].split("\n")[0], self.prot), d.split("\n")[0])
+        self.assertTrue(self.ev(new("os/rf/hop-detector/tests/limits.rs")))         # not with the other type's pattern
+
+    def test_the_directory_is_protected_and_the_list_is_two_patterns(self):
+        self.assertEqual(g.NEW_FILE_EXCEPTIONS, (GLOB, "os/rf/*/tests/*.rs"))
         self.assertTrue(g.is_protected(UNIT + "a.test.ts", self.prot))
 
     def test_a_new_test_file_passes_only_with_the_exception(self):
@@ -121,7 +130,7 @@ class NewFiles(unittest.TestCase):
     def test_only_the_new_type_asks_and_heal_never_passes_a_type_file(self):
         types = os.path.join(ROOT, "tools", "factory", "types")
         asks = sorted(fn for fn in os.listdir(types) if g.new_file_globs(os.path.join(types, fn)))
-        self.assertEqual(asks, ["mc-ui-test.json"])
+        self.assertEqual(asks, ["mc-ui-test.json", "rf-test.json"])
         for rel in (".github/workflows/autoheal.yml", "tools/ci/heal/heal.py"):
             with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
                 self.assertNotIn("--type-file", f.read(), rel)

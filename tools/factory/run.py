@@ -194,7 +194,7 @@ GATE_ACCEPTANCE = {
     # g0 also runs the brand lint and its tests (ADR 0090 D5): the lint, the rules and tokens it checks against,
     # and the guide whose tables it compares
     "g0": ("tools/ci/", "tools/factory/", "docs/factory/", "tools/brand/", "brand/", "tokens.json", "DESIGN.md"),
-    "g1": ("tools/ci/", "tools/build/httplens-parity/check/", "tools/neuro-research/lab/http_rules.py",
+    "g1": ("tools/ci/", "os/rf/*/tests/*", "os/rf/rf-fuzz/", "tools/build/httplens-parity/check/", "tools/neuro-research/lab/http_rules.py",
            "tools/neuro-research/lab/http_rules_v5.py", "tools/flash/web/test/"),
     "g2": ("tools/ci/", "os/kernel/validate.sh", "os/kernel/tools/"),
     # the UI suite and its specs, the unit tests and their fixtures, the typecheck's and the build's settings,
@@ -247,9 +247,9 @@ TYPE_OPTIONAL = ("agent_deny_tools", "review", "pr_notes", "auto_merge", "new_fi
 # `new_files_only: true` (ADR 0084 Amendment A2): every file the run changes must be a file that did not exist
 # at the base. Such a type may name, in `allow`, only the patterns below, which lie inside a protected path: the
 # guard lets a NEW file there pass A1 (tools/ci/heal/autofix_guard.py NEW_FILE_EXCEPTIONS, the same list, kept in
-# step by a test) and still refuses an edit, a deletion or a rename of an existing one. `DIR/*SUFFIX`: here the
-# `*` does not cross `/`. The bounds are trusted code, so a type file cannot widen them.
-NEW_FILES_ONLY_GLOBS = ("os/mission-control/tests/unit/*.test.ts",)
+# step by a test) and still refuses an edit, a deletion or a rename of an existing one. Here a `*` is one name
+# and does not cross `/`. The bounds are trusted code, so a type file cannot widen them.
+NEW_FILES_ONLY_GLOBS = ("os/mission-control/tests/unit/*.test.ts", "os/rf/*/tests/*.rs")
 NEW_FILES_MAX_LINES, NEW_FILES_MAX_FILES = 150, 1
 NEW_FILE_NAME_RX = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}")
 
@@ -260,9 +260,8 @@ def new_file_path_ok(path: str, globs) -> bool:
     for g in globs:
         if g not in NEW_FILES_ONLY_GLOBS:
             continue
-        d, suffix = g.split("*", 1)
-        name = path[len(d):]
-        if path.startswith(d) and name.endswith(suffix) and NEW_FILE_NAME_RX.fullmatch(name):
+        # each `*` is one plain name; it never crosses `/`
+        if re.fullmatch(NEW_FILE_NAME_RX.pattern.join(re.escape(part) for part in g.split("*")), path):
             return True
     return False
 
