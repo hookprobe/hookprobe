@@ -20,6 +20,7 @@ updates:
     directories:
       - "/os/kernel"
       - "/os/kernel/actlog"
+      - "/os/kernel/site"
       - "/os/kernel/tlsprov"
       - "/os/kernel/passkey"
       - "/os/kernel/idlog"
@@ -36,6 +37,7 @@ updates:
       - "/os/kernel/worker-engine"
       - "/tools/build/worker-engine-model"
       - "/tools/build/httplens-parity"
+      - "/tools/build/sitepack"
       - "/tools/build/htp-probe"
       - "/os/kernel/flashstub"
       - "/os/kernel/wasip1-fixture"

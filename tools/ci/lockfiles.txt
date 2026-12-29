@@ -6,6 +6,7 @@
 # <ecosystem> <directory relative to repo root>
 cargo os/kernel
 cargo os/kernel/actlog
+cargo os/kernel/site
 cargo os/kernel/tlsprov
 cargo os/kernel/passkey
 cargo os/kernel/idlog
@@ -22,6 +23,7 @@ cargo os/kernel/el0-wpa
 cargo os/kernel/worker-engine
 cargo tools/build/worker-engine-model
 cargo tools/build/httplens-parity
+cargo tools/build/sitepack
 cargo tools/build/htp-probe
 cargo os/kernel/flashstub
 cargo os/kernel/wasip1-fixture
