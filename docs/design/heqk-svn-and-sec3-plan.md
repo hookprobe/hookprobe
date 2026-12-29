@@ -13,6 +13,10 @@ signatures (Ed25519 + SLH-DSA-128s) verify over `sha256(LE64(svn) ‖ sha256(pay
 OTP block 1 holds the device secret (AK / SRK source); block 3 is reserved for the thermometer and must
 never hold key material.
 
+**The rule (ADR 0094 D2, operator 2026-12-29):** every release that fixes a security fault gets the next SVN, and the
+first production release is SVN 2. A release without a security fix keeps the SVN it has. An installed device then refuses
+an older version over the network; HBoot's own floor moves only with a new HBoot, over USB.
+
 Release procedure for a fix that must not be rolled back past:
 
 1. Build and ship release **N+1 with `SVN=N+1`** (`SVN` env of `os/build/make-cm5-heqk-image.sh` /
