@@ -36,6 +36,7 @@ class Scope(unittest.TestCase):
                            ("os/apps/truth-tool/src/main.rs", "apps"),
                            ("os/apps/ask/src/lib.rs", "apps fuzz"),
                            ("os/apps/cvepost/src/feed.rs", "apps fuzz"),
+                           ("os/apps/press/src/markup.rs", "apps fuzz"),
                            ("os/mission-control/src/store/capabilities.ts", "ui device"),
                            ("os/mission-control/src/styles/shell.css", "ui brand"),
                            ("brand/dist/tokens.css", "ui brand"),

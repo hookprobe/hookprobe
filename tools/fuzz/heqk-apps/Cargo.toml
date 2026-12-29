@@ -13,6 +13,7 @@ libfuzzer-sys = "0.4"
 truth = { path = "../../../os/apps/truth" }
 ask = { path = "../../../os/apps/ask" }
 cvepost = { path = "../../../os/apps/cvepost" }
+press = { path = "../../../os/apps/press" }
 serde_json = "1"
 
 [workspace]
@@ -34,6 +35,13 @@ bench = false
 [[bin]]
 name = "cvepost"
 path = "fuzz_targets/cvepost.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "press"
+path = "fuzz_targets/press.rs"
 test = false
 doc = false
 bench = false
