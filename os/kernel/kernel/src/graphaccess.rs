@@ -217,72 +217,163 @@ pub fn saw(st: &McState, req: &Req, what: Option<What>, act: &Act) {
     }
 }
 
-/// `GET /api/graph/access` (owner session): the relations the graph holds about people. No parameter = all of them; or
-/// one of `session=<8 hex digits>`, `user=<number>`, `from=<IPv4>` (every session used from there, and its refused
-/// sign-ins), `on=<IPv4>` (every session that acted on it). For `from`, `detections` lists what the detection ring
-/// holds of that address, newest first. Err: 400 for a question that is none, 404 for a device the graph does not know.
+const RECS: usize = at::SESSION_RECS + at::REFUSED_RECS;
+const REC0: at::Acc = at::Acc { session: 0, target: 0, first: 0, last: 0, count: 0, kind: 0, okind: 0, act: 0, res: 0, pad: [0; 2] };
+/// The answer of the graph server, for the request being served: 16 KiB of records, and per session when it was last
+/// heard of and where its records begin.
+static mut GOT: ([at::Acc; RECS], [(u32, u16); at::SESSION_RECS]) = ([REC0; RECS], [(0, 0); at::SESSION_RECS]);
+
+/// What the page asks. `Target`: up to two names of the same thing (a device, and the incident at its address).
+enum Ask {
+    Plain(u8, u8, u64),
+    Target([(u8, u64); 2]),
+}
+
+/// `GET /api/graph/access` (owner session): who signed in, from where, and what they did, one object per session, the
+/// latest first (K-NIR's format, #2664 2026-12-28). No parameter = every session the graph holds; or one of
+/// `device=<IPv4>` (every session used from there, its refused sign-ins, and the detections of that address),
+/// `session=<8 hex digits>`, `user=<number>`, `target=<IPv4>` or `target=det:heqk:<n>` (every session that acted on
+/// it). `complete` is false when the answer was cut or the graph lost something. Err: 400 for a question that is none,
+/// 404 for a device or detection not known here.
 pub fn render(st: &McState, query: &str, now_ms: u64, w: &mut JsonBuf) -> Result<(), (u16, &'static str)> {
     let f = &*feed();
     let (key, val) = query.split_once('=').unwrap_or((query, ""));
-    let ip = || crate::actionapi::ipv4(val).filter(|&a| a != 0).ok_or((400, "from / on: an IPv4 address"));
-    let mut from = 0u32;
-    let (q, kind, id) = match key {
-        "" => (at::Q_ALL, 0, 0),
-        "session" => (at::Q_SESSION, 0, u32::from_str_radix(val, 16).ok().filter(|_| val.len() == 8).ok_or((400, "session: 8 hex digits"))? as u64),
-        "user" => (at::Q_USER, 0, val.parse().map_err(|_| (400, "user: a number"))?),
-        "from" | "on" => {
-            let a = ip()?;
-            if key == "from" {
-                from = a;
+    let addr = |v: &str| crate::actionapi::ipv4(v).filter(|&a| a != 0).ok_or((400, "an IPv4 address"));
+    let incident = |ip: u32| st.label_incident_seq(ip).and_then(|s| crate::graphlabel::target_id(crate::graphlabel::epoch(), s)).filter(|&i| i != 0).map_or((at::O_NONE, 0), |i| (at::O_INCIDENT, i));
+    let mut device = 0u32;
+    let ask = match key {
+        "" => Ask::Plain(at::Q_ALL, 0, 0),
+        "session" => Ask::Plain(at::Q_SESSION, 0, u32::from_str_radix(val, 16).ok().filter(|_| val.len() == 8).ok_or((400, "session: 8 hex digits"))? as u64),
+        "user" => Ask::Plain(at::Q_USER, 0, val.parse().map_err(|_| (400, "user: a number"))?),
+        "device" => {
+            device = addr(val)?;
+            match find(st, device) {
+                (at::O_NONE, _) => return Err((404, "the graph does not know this device")),
+                (k, n) => Ask::Plain(at::Q_SOURCE, k, n),
             }
-            let (k, n) = find(st, a);
-            if k == at::O_NONE {
-                return Err((404, "the graph does not know this device"));
-            }
-            (if key == "from" { at::Q_SOURCE } else { at::Q_TARGET }, k, n)
         }
-        _ => return Err((400, "session=, user=, from= or on=")),
+        "target" => match val.strip_prefix("det:heqk:") {
+            // an owner acknowledges the incident a detection belongs to
+            Some(n) => {
+                let n: u64 = n.parse().map_err(|_| (400, "target: det:heqk:<number>"))?;
+                Ask::Target([incident(st.explain_det(n).ok_or((404, "no such detection"))?.0), (at::O_NONE, 0)])
+            }
+            None => {
+                let a = addr(val)?;
+                Ask::Target([find(st, a), incident(a)])
+            }
+        },
+        _ => return Err((400, "device=, session=, user= or target=")),
     };
-    // seconds of the graph's clock to epoch seconds
-    let (now, wall) = (crate::graphfeed::now_s(), st.epoch_at_ms(now_ms) / 1000);
-    let t = |ts: u32| wall.saturating_sub(now.saturating_sub(ts) as u64);
-    w.raw("{\"relations\":[");
-    let mut served = 0u32;
-    let got = host::access(q, kind, id, |r, class| {
-        if w.len + 512 > w.capacity() {
-            return;
+    // SAFETY: Mission Control answers one request at a time, on one core; no reference is kept across a request.
+    let (recs, order) = unsafe { &mut *core::ptr::addr_of_mut!(GOT) };
+    let (q, kind, id) = match ask {
+        Ask::Plain(q, k, i) => (q, k, i),
+        Ask::Target(_) => (at::Q_ALL, 0, 0),
+    };
+    let mut n = 0;
+    let head = host::access(q, kind, id, |r, _| {
+        if n < RECS {
+            recs[n] = r;
+            n += 1;
         }
-        w.raw(if served > 0 { ",{" } else { "{" });
-        let _ = match r.kind {
-            at::K_SIGNED_IN => write!(w, "\"relation\":\"signed_in_as\",\"session\":\"{:08x}\",\"user\":{}", r.session, r.target),
-            at::K_USED_FROM => write!(w, "\"relation\":\"used_from\",\"session\":\"{:08x}\"", r.session),
-            at::K_REFUSED_AT => write!(w, "\"relation\":\"refused_at\",\"session\":null"),
-            _ => write!(w, "\"relation\":\"did\",\"session\":\"{:08x}\",\"action\":\"{}\",\"allowed\":{}", r.session, action_name(r.act), r.res == at::R_DONE),
-        };
-        if r.kind != at::K_SIGNED_IN {
-            w.raw(",\"what\":");
-            what_json(w, f, r.okind, r.target);
-        }
-        let _ = write!(w, ",\"first\":{},\"last\":{},\"count\":{},\"class\":\"{}\"}}", t(r.first), t(r.last), r.count, host::class_name(class));
-        served += 1;
     });
-    let _ = match got {
-        Some(h) => write!(w, "],\"total\":{},\"served\":{},\"dropped\":{{\"malformed\":{},\"no_session\":{},\"sessions\":{},\"refused\":{},\"over_limit\":{}}}",
-            h.total, served, h.bad, h.unknown, h.sessions_out, h.refused_out, h.over),
-        None => write!(w, "],\"total\":null,\"served\":{}", served),
+    let n = if head.is_some() { n } else { 0 };
+    // a session's records side by side, its sign-in first; the refused sign-ins (session 0) before them all
+    let recs = &mut recs[..n];
+    recs.sort_unstable_by_key(|r| (r.session, r.kind, r.first, r.target, r.act));
+    let refused = recs.iter().take_while(|r| r.session == 0).count();
+    let recs = &*recs;
+    let of = |i: usize| &recs[i..i + recs[i..].iter().take_while(|r| r.session == recs[i].session).count()];
+    let mut sessions = 0;
+    let mut i = refused;
+    while i < n {
+        let s = of(i);
+        let wanted = match &ask {
+            Ask::Target(t) => s.iter().any(|r| r.kind == at::K_DID && r.okind != at::O_NONE && t.contains(&(r.okind, r.target))),
+            Ask::Plain(..) => true,
+        };
+        if wanted && sessions < order.len() {
+            order[sessions] = (s.iter().map(|r| r.last).max().unwrap_or(0), i as u16);
+            sessions += 1;
+        }
+        i += s.len();
+    }
+    order[..sessions].sort_unstable_by(|a, b| b.cmp(a));
+
+    // the graph counts seconds since start; so does an answer without a clock, and says so
+    let now = crate::graphfeed::now_s();
+    let (wall, clock) = crate::graphlabel::label_time(st.epoch_at_ms(now_ms), now as u64);
+    let t = |ts: u32| wall.saturating_sub(now.saturating_sub(ts));
+    // what follows the lists always fits
+    const TAIL: usize = 1024;
+    let mut cut = false;
+    let fits = |w: &mut JsonBuf, m: usize, cut: &mut bool| {
+        if w.overflow || w.len + TAIL > w.capacity() {
+            w.rewind(m);
+            *cut = true;
+        }
+        !*cut
     };
-    let c = f.c;
-    let _ = write!(w, ",\"feed\":{{\"sent\":{},\"refused\":{},\"lost\":{},\"no_slot\":{},\"unlisted\":{},\"resent\":{}}}", c.sent, c.refused, c.lost, c.no_slot, c.unlisted, c.resent);
-    if from != 0 {
-        w.raw(",\"detections\":[");
+    w.raw("{\"sessions\":[");
+    for (k, &(_, i)) in order[..sessions].iter().enumerate() {
+        let s = of(i as usize);
+        let m = w.mark();
+        let ended = s.iter().any(|r| r.kind == at::K_DID && r.act == at::D_END_SESSION && r.res == at::R_DONE);
+        let _ = write!(w, "{}{{\"session\":\"{:08x}\",\"user\":", if k > 0 { "," } else { "" }, s[0].session);
+        let _ = match s[0].target {
+            OWNER => write!(w, "\"owner\""),
+            u => write!(w, "\"user-{}\"", u),
+        };
+        let _ = write!(w, ",\"at\":{},\"clock\":{},\"ended\":{},\"from\":[", t(s[0].first), clock, ended);
+        for (j, r) in s.iter().filter(|r| r.kind == at::K_USED_FROM).enumerate() {
+            w.raw(if j > 0 { ",{" } else { "{" });
+            source_json(w, st, f, r, now);
+            let _ = write!(w, ",\"local\":{},\"first\":{},\"last\":{}}}", r.okind == at::O_DEVICE, t(r.first), t(r.last));
+        }
+        w.raw("],\"did\":[");
+        for (j, r) in s.iter().filter(|r| r.kind == at::K_DID).enumerate() {
+            let _ = write!(w, "{}{{\"action\":\"{}\",\"target\":", if j > 0 { "," } else { "" }, action_name(r.act));
+            target_json(w, st, f, r, now);
+            let _ = write!(w, ",\"result\":\"{}\",\"count\":{},\"last\":{}}}", if r.res == at::R_DONE { "done" } else { "refused" }, r.count, t(r.last));
+        }
+        w.raw("]}");
+        if !fits(w, m, &mut cut) {
+            break;
+        }
+    }
+    w.raw("],\"refused\":[");
+    // the newest first: the server keeps one record per place and hour
+    if !cut && matches!(ask, Ask::Plain(..)) {
+        let mut before = (u32::MAX, usize::MAX);
+        for k in 0..refused {
+            let Some(i) = (0..refused).filter(|&i| (recs[i].last, i) < before).max_by_key(|&i| (recs[i].last, i)) else { break };
+            before = (recs[i].last, i);
+            let m = w.mark();
+            w.raw(if k > 0 { ",{" } else { "{" });
+            source_json(w, st, f, &recs[i], now);
+            let _ = write!(w, ",\"clock\":{},\"count\":{},\"first\":{},\"last\":{}}}", clock, recs[i].count, t(recs[i].first), t(recs[i].last));
+            if !fits(w, m, &mut cut) {
+                break;
+            }
+        }
+    }
+    w.raw("],\"detections\":[");
+    if device != 0 {
         let mut first = true;
-        st.access_detections(from, 16, |seq, rule, ts_ms| {
-            let _ = write!(w, "{}{{\"id\":\"det:heqk:{}\",\"rule_id\":{},\"at\":{}}}", if first { "" } else { "," }, seq, crate::rulecat::HEQK_RULE_BAND + rule as u32, ts_ms / 1000);
+        // 16 at most, 32 bytes each: inside TAIL
+        st.access_detections(device, 16, |seq, _, _| {
+            let _ = write!(w, "{}\"det:heqk:{}\"", if first { "" } else { "," }, seq);
             first = false;
         });
-        w.raw("]");
     }
-    w.raw("}");
+    let c = f.c;
+    let lost = head.as_ref().is_none_or(|h| h.over + h.unknown + h.bad + h.sessions_out + h.refused_out > 0) || c.lost + c.refused + c.no_slot + c.unlisted > 0;
+    let _ = write!(w, "],\"complete\":{}", !cut && !lost);
+    if let Some(h) = head {
+        let _ = write!(w, ",\"dropped\":{{\"malformed\":{},\"no_session\":{},\"sessions\":{},\"refused\":{},\"over_limit\":{}}}", h.bad, h.unknown, h.sessions_out, h.refused_out, h.over);
+    }
+    let _ = write!(w, ",\"feed\":{{\"sent\":{},\"refused\":{},\"lost\":{},\"no_slot\":{},\"unlisted\":{},\"resent\":{}}}}}", c.sent, c.refused, c.lost, c.no_slot, c.unlisted, c.resent);
     Ok(())
 }
 
@@ -305,22 +396,57 @@ fn action_name(a: u8) -> &'static str {
     }
 }
 
-/// The other end of a relation.
-fn what_json(w: &mut JsonBuf, f: &Feed, kind: u8, id: u64) {
-    let dotted = |a: u32| (a >> 24, a >> 16 & 255, a >> 8 & 255, a & 255);
-    let _ = match kind {
-        at::O_DEVICE => match crate::graphfeed::mac_of(id as u8) {
-            Some(m) => write!(w, "{{\"kind\":\"device\",\"mac\":\"{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}\"}}", m[0], m[1], m[2], m[3], m[4], m[5]),
-            None => write!(w, "{{\"kind\":\"device\",\"mac\":null}}"),
+fn dotted(w: &mut JsonBuf, a: u32) {
+    let _ = write!(w, "\"{}.{}.{}.{}\"", a >> 24, a >> 16 & 255, a >> 8 & 255, a & 255);
+}
+
+/// The lease of a graph device, if it had begun by `ts` (the graph's clock): a younger lease may be another device's.
+/// Ages are compared, each on its own clock (`McState::explain_mac` does the same).
+fn lease_of(st: &McState, slot: u64, ts: u32, now: u32) -> Option<&arch_aarch64::dhcpd::Lease> {
+    let mac = crate::graphfeed::mac_of(slot as u8)?;
+    let (leases, lease_now) = st.lease_table();
+    leases.iter().find(|l| l.used && l.mac == mac && l.expires > lease_now && lease_now.saturating_sub(l.first) >= now.saturating_sub(ts) as u64)
+}
+
+/// `"address":..,"device":..` of where a session was used from, or where a sign-in was refused.
+fn source_json(w: &mut JsonBuf, st: &McState, f: &Feed, r: &at::Acc, now: u32) {
+    w.raw("\"address\":");
+    let lease = if r.okind == at::O_DEVICE { lease_of(st, r.target, r.first, now) } else { None };
+    match (&lease, f.outside.iter().find(|o| r.okind == at::O_OUTSIDE && o.0 == r.target)) {
+        (Some(l), _) => dotted(w, u32::from_be_bytes(l.ip)),
+        (_, Some(o)) => dotted(w, o.1),
+        _ => w.raw("null"),
+    }
+    w.raw(",\"device\":");
+    match lease {
+        Some(l) if l.hlen > 0 => w.string(core::str::from_utf8(&l.host[..(l.hlen as usize).min(32)]).unwrap_or("")),
+        Some(l) => {
+            let m = l.mac;
+            let _ = write!(w, "\"{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}\"", m[0], m[1], m[2], m[3], m[4], m[5]);
+        }
+        None => w.raw("null"),
+    }
+}
+
+/// What an action was done to: an address, an incident as `/api/incidents` names it, or null (the unit itself).
+fn target_json(w: &mut JsonBuf, st: &McState, f: &Feed, r: &at::Acc, now: u32) {
+    match r.okind {
+        at::O_DEVICE => match lease_of(st, r.target, r.first, now) {
+            Some(l) => dotted(w, u32::from_be_bytes(l.ip)),
+            None => w.raw("null"),
         },
-        at::O_OUTSIDE => match f.outside.iter().find(|o| o.0 == id).map(|o| dotted(o.1)) {
-            Some((a, b, c, d)) => write!(w, "{{\"kind\":\"address\",\"ip\":\"{}.{}.{}.{}\"}}", a, b, c, d),
-            None => write!(w, "{{\"kind\":\"address\",\"ip\":null}}"),
+        at::O_OUTSIDE => match f.outside.iter().find(|o| o.0 == r.target) {
+            Some(o) => dotted(w, o.1),
+            None => w.raw("null"),
         },
-        at::O_USER => write!(w, "{{\"kind\":\"user\",\"user\":{}}}", id),
-        at::O_DETECTION | at::O_INCIDENT => write!(w, "{{\"kind\":\"{}\",\"sequence\":{}}}", if kind == at::O_INCIDENT { "incident" } else { "detection" }, id & ((1 << 48) - 1)),
-        _ => write!(w, "null"),
-    };
+        at::O_INCIDENT if r.target >> 48 == crate::graphlabel::epoch() as u64 => match st.explain_det(r.target & ((1 << 48) - 1)) {
+            Some((ip, ..)) => {
+                let _ = write!(w, "\"inc:heqk:{}.{}.{}.{}\"", ip >> 24, ip >> 16 & 255, ip >> 8 & 255, ip & 255);
+            }
+            None => w.raw("null"),
+        },
+        _ => w.raw("null"),
+    }
 }
 
 /// `[P-graphaccess]` (QEMU): real requests through `access::serve` into the hosted server, and the questions back.
@@ -384,14 +510,15 @@ pub fn selftest() -> bool {
     // 1. a wrong key from outside, then the owner signs in from the device that scanned: one question shows both
     ask(&mut auth, st, "POST /api/login", false, "token=wrong", out, &mut |s, _| done = s == 303);
     ask(&mut auth, st, "POST /api/login", false, "token=hq-owner-selftest-token", dev, &mut |s, _| done &= s == 303);
-    let mut both = false;
-    ask(&mut auth, st, "GET /api/graph/access?from=10.99.0.50", true, "", dev, &mut |s, t| {
-        both = s == 200 && count(t, "\"signed_in_as\"") == 1 && t.contains("\"relation\":\"used_from\"") && t.contains("\"mac\":\"02:47:ac:00:00:32\"")
-            && t.contains("\"class\":\"verified\"") && t.contains("\"rule_id\":1200113") && !t.contains("6b6b6b");
+    let (mut both, mut det) = (false, 0u64);
+    ask(&mut auth, st, "GET /api/graph/access?device=10.99.0.50", true, "", dev, &mut |s, t| {
+        both = s == 200 && count(t, "\"session\":") == 1 && t.contains("\"user\":\"owner\"") && t.contains("\"from\":[{\"address\":\"10.99.0.50\",\"device\":\"02:47:ac:00:00:32\",\"local\":true,")
+            && t.contains("\"clock\":false,\"ended\":false,") && t.contains("\"refused\":[],\"detections\":[\"det:heqk:") && t.contains("],\"complete\":true") && !t.contains("6b6b6b");
+        det = t.split_once("det:heqk:").and_then(|(_, v)| v.split('"').next()).and_then(|v| v.parse().ok()).unwrap_or(0);
     });
     let mut refused = false;
-    ask(&mut auth, st, "GET /api/graph/access?from=192.0.2.7", true, "", dev, &mut |s, t| {
-        refused = s == 200 && count(t, "\"relation\"") == 1 && t.contains("\"relation\":\"refused_at\",\"session\":null,\"what\":{\"kind\":\"address\",\"ip\":\"192.0.2.7\"}") && t.contains("\"class\":\"observed\"");
+    ask(&mut auth, st, "GET /api/graph/access?device=192.0.2.7", true, "", dev, &mut |s, t| {
+        refused = s == 200 && t.starts_with("{\"sessions\":[],\"refused\":[{\"address\":\"192.0.2.7\",\"device\":null,\"clock\":false,\"count\":1,") && count(t, "\"address\"") == 1;
     });
     // 2. it blocks an outside address and ends that; a replayed request is refused and is no relation
     let (mut act, mut id) = (false, 0u32);
@@ -412,13 +539,26 @@ pub fn selftest() -> bool {
     });
     ask(&mut auth, st, "POST /api/actions", true, b, dev, &mut |s, _| act &= s == 409);
     act &= crate::actions::revoke(id);
-    ask(&mut auth, st, "GET /api/graph/access?on=203.0.113.9", true, "", dev, &mut |s, t| {
-        act &= s == 200 && count(t, "\"relation\":\"did\"") == 1 && t.contains("\"action\":\"block\",\"allowed\":true,\"what\":{\"kind\":\"address\",\"ip\":\"203.0.113.9\"}") && count(t, "\"signed_in_as\"") == 1;
+    ask(&mut auth, st, "GET /api/graph/access?target=203.0.113.9", true, "", dev, &mut |s, t| {
+        act &= s == 200 && count(t, "\"session\":") == 1 && count(t, "\"action\":") == 1 && t.contains("{\"action\":\"block\",\"target\":\"203.0.113.9\",\"result\":\"done\",\"count\":1,");
     });
+    // it acknowledges the scanning device's incident: found by the detection and by the address, and nobody else's
+    let s1 = crate::actions::last_seq(mcauth::session_tag(Some(ID)));
+    let (b, n) = form("kind=ack&target=inc%3Aheqk%3A10.99.0.50&reason=selftest&seq=", s1 + 1);
+    ask(&mut auth, st, "POST /api/actions", true, core::str::from_utf8(&b[..n]).unwrap_or(""), dev, &mut |s, _| act &= s == 200);
+    let mut q = [0u8; 80];
+    let n = {
+        let mut w = JsonBuf::new(&mut q);
+        let _ = write!(w, "GET /api/graph/access?target=det:heqk:{}", det);
+        w.len
+    };
+    for (u, found) in [(core::str::from_utf8(&q[..n]).unwrap_or(""), 1), ("GET /api/graph/access?target=10.99.0.50", 1), ("GET /api/graph/access?target=203.0.113.10", 0)] {
+        ask(&mut auth, st, u, true, "", dev, &mut |s, t| act &= s == 200 && count(t, "\"action\":\"acknowledge\",\"target\":\"inc:heqk:10.99.0.50\"") == found);
+    }
     // 3. the same cookie from another address: two sources; a device the graph does not know is counted, not guessed
     let mut two = false;
     ask(&mut auth, st, "GET /api/graph", true, "", out, &mut |_, _| ());
-    ask(&mut auth, st, "GET /api/graph/access?from=10.99.0.51", true, "", new, &mut |s, _| two = s == 404);
+    ask(&mut auth, st, "GET /api/graph/access?device=10.99.0.51", true, "", new, &mut |s, _| two = s == 404);
     two &= feed().c.no_slot >= 1;
     let mut q = [0u8; 64];
     let n = {
@@ -427,13 +567,13 @@ pub fn selftest() -> bool {
         w.len
     };
     let q = core::str::from_utf8(&q[..n]).unwrap_or("");
-    ask(&mut auth, st, q, true, "", out, &mut |s, t| two &= s == 200 && count(t, "\"used_from\"") == 2 && count(t, "\"signed_in_as\"") == 1);
+    ask(&mut auth, st, q, true, "", out, &mut |s, t| two &= s == 200 && count(t, "\"local\":") == 2 && count(t, "\"session\":") == 1 && t.contains("\"complete\":false"));
     // 4. the server fails and starts empty: the next request tells it the living session again, with its own time
     let mut again = host::fail_once() && host::access(at::Q_ALL, 0, 0, |_, _| ()).is_some_and(|h| h.total == 0);
-    ask(&mut auth, st, q, true, "", out, &mut |s, t| again &= s == 200 && count(t, "\"signed_in_as\"") == 1 && count(t, "\"used_from\"") == 1 && t.contains("\"resent\":1"));
+    ask(&mut auth, st, q, true, "", out, &mut |s, t| again &= s == 200 && count(t, "\"session\":") == 1 && count(t, "\"local\":") == 1 && t.contains("\"resent\":1"));
     // 5. questions that are none, and one without a session
     let mut bad = true;
-    for u in ["GET /api/graph/access?session=12", "GET /api/graph/access?user=x", "GET /api/graph/access?from=10.99", "GET /api/graph/access?of=1"] {
+    for u in ["GET /api/graph/access?session=12", "GET /api/graph/access?user=x", "GET /api/graph/access?device=10.99", "GET /api/graph/access?target=det:heqk:x", "GET /api/graph/access?of=1"] {
         ask(&mut auth, st, u, true, "", out, &mut |s, _| bad &= s == 400);
     }
     ask(&mut auth, st, "GET /api/graph/access", false, "", out, &mut |s, _| bad &= s == 401);
@@ -448,7 +588,7 @@ pub fn selftest() -> bool {
     crate::access::swap(saved);
     let pass = done && both && refused && act && two && again && bad && ended && clean;
     arch_aarch64::_print(format_args!(
-        " [P-graphaccess] {} — ADR 0089 A5 people in the graph (bench), real requests into the hosted server: sign-ins answered={} | a sign-in from a device that scanned: one question shows the session and the detection, no part of the cookie={} | a wrong key is a refused sign-in at its address={} | an action is a relation to what it was done to, a replayed one is none={} | one cookie at two addresses shows two sources, a device the graph does not know is counted and not guessed={} | a server that failed is told the living session again={} | wrong questions 400, no session 401={} | signing out ends the session={} | the server refused no event={}\n",
+        " [P-graphaccess] {} — ADR 0089 A5 people in the graph (bench), real requests into the hosted server: sign-ins answered={} | a sign-in from a device that scanned: one question shows the session, the device's name for it and the detection, no part of the cookie={} | a wrong key is a refused sign-in at its address={} | an action is found by its address, an acknowledged incident by its detection and its address, a replayed request is none={} | one cookie at two addresses shows two sources, a device the graph does not know is counted and not guessed, and the answer says it is not complete={} | a server that failed is told the living session again={} | wrong questions 400, no session 401={} | signing out ends the session={} | the server refused no event={}\n",
         if pass { "PASS" } else { "FAIL" }, done, both, refused, act, two, again, bad, ended, clean));
     pass
 }
