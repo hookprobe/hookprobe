@@ -126,6 +126,13 @@ class Faults(unittest.TestCase):
         self.assertEqual(note, "the new test failed on 2 of 6 single-change copies of track-check; 0 did not load")
         self.assertEqual(run.mutation_note(note), note)          # run.py shows it in this form only
 
+    def test_a_row_is_one_fault_at_its_place(self):
+        listed = "".join(f"a/src/lib.rs:{at}: replace - with + in f\n" for at in ("10:5", "10:9", "40:5", "90:5")) + "a/src/b.rs:10:5: replace - with + in f\nwhat is this\n"
+        rows = faults.named("| `a/src/lib.rs` line 10:9 | `replace - with + in f` |\n| `a/src/lib.rs` line 42:5 | `replace - with + in f` |\n"
+                            "| `a/src/lib.rs` line 1:1 | `replace - with + in g` |\n| `b/src/lib.rs` line 1:1 | `x` |\n", "a")
+        self.assertEqual(faults.chosen(listed, rows), ["a/src/lib.rs:10:9: replace - with + in f", "a/src/lib.rs:40:5: replace - with + in f"])
+        self.assertEqual(len(faults.chosen(listed, rows * 5)), 4)      # no fault is put in twice
+
     def test_too_few_is_weak(self):
         self.assertEqual(self.result(self.body(6), 1)[:2], (4, "weak"))
         self.assertEqual(self.result(self.body(8), 2)[:2], (4, "weak"))

@@ -1125,7 +1125,7 @@ def rf_test(s: dict, **kw) -> dict:
     """An rf-test scenario (ADR 0084 Amendment A6): one NEW test file for a part of os/rf, gates g0 g1."""
     s.update(type="rf-test", label="factory:rf-test", title="test gap: os/rf/demo-part, 2 fault(s) that no test of it notices",
              body="| Where | The fault |\n|---|---|\n" + "".join(
-                 f"| `demo-part/src/lib.rs` line 2 | `replace limit -> u32 with {n}` |\n" for n in (0, 1)),
+                 f"| `demo-part/src/lib.rs` line 2:5 | `replace limit -> u32 with {n}` |\n" for n in (0, 1)),
              agent=f"{rt_write()} && {RT_NOTES}", changed=[RT_FILE])
     s.update(kw)
     return s

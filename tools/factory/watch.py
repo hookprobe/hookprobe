@@ -137,7 +137,7 @@ def gaps(root, part, missed, tried=None):
         if line.strip() and not m:
             raise ValueError("a line of the measurement is not in the expected form")
         if m:
-            rows.append((m["file"], int(m["line"]), m["what"]))
+            rows.append((m["file"], f"{m['line']}:{m['col']}", m["what"]))
     if not rows:
         return []
     what = "\n".join(sorted(f"{f} {w}" for f, _, w in rows))      # without line numbers: moving code is not a new finding

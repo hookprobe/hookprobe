@@ -25,9 +25,9 @@ import sys
 import tempfile
 
 TEST_RX = re.compile(r"^os/rf/(?P<part>[a-z][a-z0-9-]{0,40})/tests/(?P<name>[A-Za-z0-9][A-Za-z0-9_-]{0,80})\.rs$")
-ROW_RX = re.compile(r"^\| `(?P<file>[A-Za-z0-9_./+-]{1,100})` line [0-9]{1,6} \| `(?P<what>[^`|]{1,160})` \|\s*$", re.M)
-FAULT_RX = re.compile(r"^(?P<file>[A-Za-z0-9_./-]+\.rs):[0-9]+:[0-9]+: (?P<what>.+)$")
-MOST = 60              # faults put in, at most (two places on one line can share a row)
+ROW_RX = re.compile(r"^\| `(?P<file>[A-Za-z0-9_./+-]{1,100})` line (?P<line>[0-9]{1,6}):(?P<col>[0-9]{1,4}) \| `(?P<what>[^`|]{1,160})` \|\s*$", re.M)
+FAULT_RX = re.compile(r"^(?P<file>[A-Za-z0-9_./-]+\.rs):(?P<line>[0-9]+):(?P<col>[0-9]+): (?P<what>.+)$")
+MOST = 60              # rows of an issue that are looked at (watch.py writes 25)
 NEED_PERCENT, NEED_CAUGHT = 30, 2
 TIMEOUT = 1500
 WEAK_EXIT, ERROR_EXIT = 4, 1
@@ -44,18 +44,20 @@ def told(text):
 
 
 def named(body, part):
-    """Pure. {(file, what)} of the rows of the issue that lie in the source of `part`."""
-    return {(m["file"], m["what"]) for m in ROW_RX.finditer(body or "") if m["file"].startswith(f"{part}/src/")}
+    """Pure. The rows of the issue that lie in the source of `part`: [(file, line, column, what)]."""
+    return [(m["file"], int(m["line"]), int(m["col"]), m["what"]) for m in ROW_RX.finditer(body or "") if m["file"].startswith(f"{part}/src/")][:MOST]
 
 
 def chosen(listed, rows):
-    """Pure. The faults of `cargo mutants --list` that the issue names, in its order."""
+    """Pure. For each row one fault of `cargo mutants --list`: the same words in the same file, at the row's place or, when
+    the code has moved since, at the nearest. The same words elsewhere are other faults, which another test may notice."""
+    free = [(m, line) for line in listed.splitlines() if (m := FAULT_RX.match(line))]
     out = []
-    for line in listed.splitlines():
-        m = FAULT_RX.match(line)
-        if m and (m["file"], told(m["what"])) in rows:
-            out.append(line)
-    return out[:MOST]
+    for file, line, col, what in rows:
+        alike = [(abs(int(m["line"]) - line), abs(int(m["col"]) - col), i) for i, (m, _) in enumerate(free) if m["file"] == file and told(m["what"]) == what]
+        if alike:
+            out.append(free.pop(min(alike)[2])[1])
+    return out
 
 
 def judge(part, caught, missed, unviable):
