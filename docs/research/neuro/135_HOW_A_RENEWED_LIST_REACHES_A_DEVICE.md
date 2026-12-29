@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # 135. How a renewed Shield list reaches a device
 
-**Status:** open design, written 2026-12-29 after the operator's decision "software factory, weekly" and their point that the factory is outside the device. Nothing here is built unless section 1 says so. Device changes belong to the kernel session; this document proposes, it decides nothing.
+**Status:** design with three operator decisions (sections 7 and 8), written 2026-12-29 after the operator's decision "software factory, weekly" and their point that the factory is outside the device. Nothing here is built unless section 1 says so. Device changes belong to the kernel session; this document proposes, it decides nothing.
 
 ## 1. What exists today
 
@@ -71,3 +71,21 @@ The weekly list is to be signed by the job with a key that can sign lists and no
 5. **A first day on a bench device** before the job's list is published for everybody stays in the proposal, now more important: nobody reads the list before it is signed.
 
 Still open from section 4: one maker key or one per owner (item 1 above assumes one maker key beside the owner's), whether a device fetches by itself, and how old a list may get.
+
+## 8. Decided: the device fetches by itself, and checks its list against the servers (operator, 2026-12-29)
+
+- **A device fetches the list by itself: yes, with the option to turn it off.** The owner can switch the fetch off in Mission Control; a device with the fetch off, or with no way out, is renewed by upload or stick as in section 3.
+- **How old a list may get: a regular check against the central servers.** The device asks what the newest list is and Mission Control says so when its own is behind.
+- **One maker key or one per owner:** not answered yet.
+
+What the two decisions need, none of it built, all of it the kernel session's design:
+
+1. **The check and the fetch are one exchange.** The device asks a fixed address for the newest generation number, signed with the list key; if it is higher than its own, it fetches the pair. An unsigned "newest" would let anybody on the path tell the device that it is up to date.
+2. **The check tells the servers little.** A fixed request with no device identity, no owner, no counters; the answer is the same file for everybody. A weekly request at a random time within the week, so the servers cannot follow one device by its timing.
+3. **Three states in Mission Control,** because a failed check is not the same as an old list: up to date (checked on a day), behind (a newer list exists, with the reason it was not taken), and not checked (fetch off, no way out, or the servers did not answer, with since when).
+4. **Without the servers the device still knows its list's age:** the generation as build date (section 3). That covers the fetch turned off, the air gap, and an attacker who blocks the check: after a chosen number of weeks without a successful check Mission Control says so.
+5. **Off means off.** With the fetch turned off the device sends no check either. The switch is the owner's and belongs under the owner's key, not the list key.
+6. **The servers are carriers** (section 2): they hold no key, and a break-in there can withhold a list but not change one.
+7. **A first day on bench devices** before the newest number is published for everybody.
+
+In QEMU first: newer list taken, same number left alone, lower number refused, changed file refused, unsigned or wrongly signed "newest" refused, servers silent, fetch off sends nothing, power loss while fetching.
