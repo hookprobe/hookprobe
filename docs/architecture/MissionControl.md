@@ -375,6 +375,7 @@ Administration
 /observe/{endpoints, network, dns, http, packets, netflow, syslog, events, sensors, assets, live}
 /detect/{feed, ai, behavioral, signature, sigma, yara, ioc, hunting, mitre, rules, builder, testing}
 /investigate/{queue, ai, timeline, process-tree, graph, evidence, replay, root-cause, similar, recommendations, summary}
+/investigate/trace  (follow one connection or detection step by step: docs/design/follow-the-packet.md)
 /investigate/:id    (one incident story — matches /api/incidents/:id)
 /protect/{firewall, endpoint, network, quarantine, isolation, vpn, zero-trust, policies, patch, compliance, risk}
 /network/{wan, wifi, failover, map, zones, devices, trust, ecosystem, dns, flows}

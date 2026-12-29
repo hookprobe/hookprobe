@@ -52,7 +52,8 @@ export const [enginesStatus, setEnginesStatus] = createSignal<LiveStatus>('loadi
 
 const LIMIT = 200;
 
-async function refetch(): Promise<void> {
+/** Read the list again (the trace page does this on a timer: a stream that dropped may have missed a row). */
+export async function refetchDetections(): Promise<void> {
   try {
     const res = await fetchJson<DetectionsResponse>(`/api/detections?limit=${LIMIT}`);
     setDetections(res.detections ?? []);
@@ -82,7 +83,7 @@ export function startDetectLive(): void {
   if (started) return;
   started = true;
 
-  void refetch();
+  void refetchDetections();
   void refetchEngines();
 
   try {
@@ -94,7 +95,7 @@ export function startDetectLive(): void {
       // re-fetch the authoritative list rather than trust the partial row (same pattern
       // `store/live.ts`'s `applyIncidents` uses).
       if (payload?.detections && payload.detections.length > 0) {
-        void refetch();
+        void refetchDetections();
         void refetchEngines(); // a new detection likely bumped an engine's own hit count too
       }
     });
