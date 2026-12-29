@@ -10,7 +10,7 @@ import { substrate } from '../store/mock';
 import { healthChecked } from '../store/health';
 import { deviceHealth } from '../store/deviceHealth';
 import { formatBytes } from '../store/api';
-import { recoveriesView, recoveriesState, refreshRecoveries, type Recovery } from '../store/recoveries';
+import { recoveriesView, recoveriesState, refreshRecoveries, type Recovery, type PartLoad } from '../store/recoveries';
 
 const REASON: Record<string, string> = {
   'power-on': 'The device was powered on.',
@@ -53,6 +53,18 @@ const Repairs: Component<{ list: Recovery[]; total?: number; pending: string; wh
 
 const said = (v: string | number | undefined, unit = '') => (v === undefined ? 'not reported' : `${v}${unit}`);
 const size = (v: number | undefined) => (v === undefined ? 'not reported' : formatBytes(v));
+
+const used = (us: number) => (us < 1000 ? `${us} µs` : `${Number((us / 1000).toFixed(1))} ms`);
+const peak = (c: PartLoad) => {
+  if (typeof c.peak_us !== 'number') return 'Most used: not reported';
+  if (c.budget_ms === 0) return `Most used: ${used(c.peak_us)} · no limit is set`;
+  if (typeof c.budget_ms !== 'number') return `Most used: ${used(c.peak_us)} · limit not reported`;
+  const pct = c.peak_us / (c.budget_ms * 10);
+  const share = c.peak_us > 0 && pct < 1 ? 'less than 1%' : `${Math.floor(pct)}%`;
+  return `Most used: ${used(c.peak_us)}, ${share} of the ${c.budget_ms} ms limit`;
+};
+const held = (n: number | undefined) =>
+  n === undefined ? 'Held back: not reported' : n > 0 ? `Held back in ${n} ${n === 1 ? 'window' : 'windows'}` : '';
 
 const DeviceHealthApp: Component = () => {
   onMount(() => { void refreshRecoveries(); });
@@ -125,6 +137,26 @@ const DeviceHealthApp: Component = () => {
                 {h().underPressure === undefined ? 'Under pressure: not reported' : h().underPressure ? 'The device is under memory pressure.' : 'The device is not under memory pressure.'}
               </p>
             </>
+          )}</Show>
+        </div>
+
+        <div class="pcard" aria-label="How busy each protected part is">
+          <p class="l0-label">How busy each protected part is (most in one window since the start)</p>
+          <Show when={view()?.cpu} fallback={<p class="pcard-note" style={{ margin: 0 }}>{missing()}</p>}>{(parts) => (
+            <Show when={parts().length > 0} fallback={<p class="pcard-note" style={{ margin: 0 }}>The device lists no parts.</p>}>
+              <For each={parts()}>{(c) => (
+                <span class="prow">
+                  <span>{PART[c.component] ?? c.component}</span>
+                  <span>
+                    {peak(c)}{typeof c.window_ms === 'number' ? ` (window: ${c.window_ms} ms)` : ''}
+                    <Show when={held(c.throttled_windows)}> · <span class={c.throttled_windows ? 'cfg-refused' : ''}>{held(c.throttled_windows)}</span></Show>
+                  </span>
+                </span>
+              )}</For>
+              <Show when={parts().every((c) => c.throttled_windows === 0)}>
+                <p class="pcard-note" style={{ margin: 0 }}>No part was held back since the start.</p>
+              </Show>
+            </Show>
           )}</Show>
         </div>
 

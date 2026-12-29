@@ -8,7 +8,12 @@ import { fetchJson } from './api';
 export interface Recovery {
   component: string; kind: string; rung: string; outcome: string; repeats: number; t_detect_ms: number;
 }
+/** One part's processor time per window of `window_ms`; `budget_ms` 0 = measured only, no limit. */
+export interface PartLoad {
+  component: string; window_ms?: number; budget_ms?: number; peak_us?: number; throttled_windows?: number;
+}
 export interface RecoveriesView {
+  cpu?: PartLoad[];
   total?: number;
   now_ms?: number;
   last_boot?: { reason?: string; culprit?: string | null; detail?: string | null };
