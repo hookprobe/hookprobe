@@ -285,6 +285,8 @@ class Workflow(unittest.TestCase):
         cls.jobs = yaml.safe_load(cls.text)["jobs"]
 
     CHECKOUT = 'if [ -n "$BASE_SHA" ]; then git checkout -q --detach "$BASE_SHA"; fi'
+    ONTO_MAIN = ('if [ -z "$BASE_SHA" ] && ! git diff --quiet HEAD "origin/$DEFAULT_BRANCH" -- .github/workflows; '
+                 'then git checkout -q --detach "origin/$DEFAULT_BRANCH"; fi')
 
     def step(self, jid, sid):
         return next(st for st in self.jobs[jid]["steps"] if st.get("id") == sid)
@@ -314,6 +316,9 @@ class Workflow(unittest.TestCase):
             # besides the guarded checkout, BASE_SHA changes only inside the pull request line (Amendment A3), which an
             # empty MAIN_SHA (every canary and every failure of main) skips
             rest = [ln for ln in runs.splitlines() if "BASE_SHA" in ln and self.CHECKOUT not in ln]
+            # propose also reads it once: with no BASE_SHA, and main's workflows changed, today's main is the base
+            # (test_push_after_main_moved.py runs that line). It sets nothing.
+            rest = [ln for ln in rest if not (jid == "propose" and ln == self.ONTO_MAIN)]
             self.assertTrue(rest and all('--main "$MAIN_SHA"' in ln or jid == "agent" for ln in rest), (jid, rest))
             self.assertIn('if [ -n "$MAIN_SHA" ]; then', runs, jid)
         self.assertEqual(self.text.count(self.CHECKOUT), 4)

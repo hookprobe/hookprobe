@@ -74,6 +74,10 @@ permissions:
 # (one issue per signature), so they always run; only the agent job, which spends, is serialised.
 
 env:
+  # A fetch that gets no data for a minute fails, and actions/checkout tries it again (three times in all). Without
+  # this git waits for ever: on 2026-12-29 a finished repair was lost to a fetch that hung until the job's time limit.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"   # bytes a second
+  GIT_HTTP_LOW_SPEED_TIME: "60"      # seconds
   CARGO_TERM_COLOR: never   # as in ci.yml: the classifier reads the gates' logs
 
 jobs:
@@ -720,6 +724,10 @@ jobs:
           cp tools/ci/heal/pr_heal.py "$RUNNER_TEMP/pr_heal.py"
           if [ -n "$MAIN_SHA" ]; then BASE_SHA=$(python3 -I tools/ci/heal/pr_heal.py base --head "$BASE_SHA" --main "$MAIN_SHA"); fi
           if [ -n "$BASE_SHA" ]; then git checkout -q --detach "$BASE_SHA"; fi   # the heal canary's commit (phase 15)
+          # The base is main as it was when the run began. GitHub refuses a branch whose workflow files differ from
+          # today's main, because the token may not touch workflows (and shall not): the change then goes onto today's main.
+          # The pull request's own checks run there.
+          if [ -z "$BASE_SHA" ] && ! git diff --quiet HEAD "origin/$DEFAULT_BRANCH" -- .github/workflows; then git checkout -q --detach "origin/$DEFAULT_BRANCH"; fi
           BASE=$(git rev-parse HEAD)
           BR="autofix/${SIG}-r${GITHUB_RUN_ID}"
           git checkout -q -b "$BR"

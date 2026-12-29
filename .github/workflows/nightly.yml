@@ -29,6 +29,10 @@ permissions:
   contents: read
 
 env:
+  # A fetch that gets no data for a minute fails, and actions/checkout tries it again (three times in all). Without
+  # this git waits for ever: on 2026-12-29 a finished repair was lost to a fetch that hung until the job's time limit.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"   # bytes a second
+  GIT_HTTP_LOW_SPEED_TIME: "60"      # seconds
   CI_STRICT: "1"
   CARGO_TERM_COLOR: never
   HEQK_QEMU_TIMEOUT: "900"
@@ -105,6 +109,14 @@ jobs:
         env:
           HEQK_VALIDATE_LOG: ${{ github.workspace }}/out/ci/logs/g2.log
         run: python3 tools/gen-validation.py && python3 tools/gen-readme-matrix.py
+      # GitHub refuses a branch whose workflow files differ from today's main: the token may not touch workflows (and
+      # shall not). 2026-12-29: main's changed while the gate ran, and the pull request was lost. Then the new files go
+      # onto today's main. If main changed one of them too, git stops here, and the next night writes it.
+      - name: Today's main as the base, if its workflows changed
+        if: success()
+        run: |
+          git fetch -q --depth=1 origin main
+          if ! git diff --quiet HEAD FETCH_HEAD -- .github/workflows; then git checkout -q -B main FETCH_HEAD; fi
       - name: Propose the matrix update (PR, never a direct push)
         if: success()
         uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03   # v8.1.4
@@ -168,6 +180,13 @@ jobs:
             --validate-log "$RUNNER_TEMP/g2/logs/g2.log" --e2e-log "$RUNNER_TEMP/g3/mc-e2e.out" \
             --gate-results "$RUNNER_TEMP/g2/gate-results.json" --gate-results "$RUNNER_TEMP/g3/gate-results.json" \
             --log host-tests="$RUNNER_TEMP/g2/logs/host-tests.log"
+      # GitHub refuses a branch whose workflow files differ from today's main: the token may not touch workflows (and
+      # shall not). 2026-12-29: main's changed while the gate ran, and the pull request was lost. Then the new files go
+      # onto today's main. If main changed one of them too, git stops here, and the next night writes it.
+      - name: Today's main as the base, if its workflows changed
+        run: |
+          git fetch -q --depth=1 origin main
+          if ! git diff --quiet HEAD FETCH_HEAD -- .github/workflows; then git checkout -q -B main FETCH_HEAD; fi
       - name: Propose the readiness update (PR, never a direct push)
         uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03   # v8.1.4
         with:

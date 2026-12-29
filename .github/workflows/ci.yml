@@ -33,6 +33,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  # A fetch that gets no data for a minute fails, and actions/checkout tries it again (three times in all). Without
+  # this git waits for ever: on 2026-12-29 a finished repair was lost to a fetch that hung until the job's time limit.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"   # bytes a second
+  GIT_HTTP_LOW_SPEED_TIME: "60"      # seconds
   CI_STRICT: "1"            # a missing tool is a FAIL here, never a silent skip
   CARGO_TERM_COLOR: never
   # A pull request runs the steps its change can affect (tools/ci/pr_scope.py); main and the nightly run everything.
