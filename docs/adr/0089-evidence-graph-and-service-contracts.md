@@ -746,10 +746,22 @@ plain form, on disk.** The operator decided:
 
 - **As long as there is space, one year at most.** The newest events replace the oldest. The recording of A6.2 would need
   about 300 MB for a year at 24 bytes an event (reckoned, not measured; the graph's kinds only).
-- **A request to delete is done within 30 days at most,** in every copy. On the device itself nothing has to wait.
+- **A person asks for their data to be deleted: done within 30 days at most,** in every copy. On the device itself nothing has to wait.
 
 **This holds for every kind of event,** flows and DNS too, confirmed by the operator the same day. It replaces the 30 days for flows and DNS in
 point 5 of the accepted HSDE design. The 30 days are only the time limit for a request to delete, never an age at which events go.
+
+**Checked against the GDPR (text read 2026-12-29; not legal advice):**
+
+| Our rule | What the text says |
+|---|---|
+| Up to one year | No number is given. Data is kept "for no longer than is necessary" (Art. 5(1)(e)), with a time limit set by whoever is responsible (recital 39), who must be able to show why (Art. 5(2)) and must tell people the period (Art. 13(2)(a)). Network security is a legitimate reason as far as "strictly necessary and proportionate" (recital 49). So a year is allowed **with its reason written down**. For comparison: the French authority recommends six months to one year for access logs, which are not the same as a history of visited places |
+| Longer than a year | Not because there is space. Only for a purpose of its own, written down. Not the default |
+| 30 days for a request | Erase "without undue delay" (Art. 17(1)) and answer "within one month" (Art. 12(3)). **One month can be 28 days,** so the product should aim at 28 at most. Exceptions exist, for example legal claims (Art. 17(3)) |
+
+The reason for the year, proposed: an attack is often found long after it began, and "has this device ever done this before" needs the
+past (doc 122: less than 30 days is not worth building, longer is better). **heqk has no tool today to erase or hand over one person's data**
+(`os/kernel/SECURITY.md`), so HSDE must not hold these events in a shipped image before it has one.
 
 What follows from it, proposed: the space is a fixed share, so events never push out the sealed evidence log or the one-year
 record of who did what; each device has a quota in it, so a scanner cannot push out the history of the others; Mission Control
