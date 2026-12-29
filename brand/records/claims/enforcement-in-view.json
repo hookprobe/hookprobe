@@ -1,6 +1,7 @@
 {
   "id": "enforcement-in-view",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3237", "seal": "51eb142ba57370c7"},
   "claim": "Mission Control lists every action in force against a device, with the time left.",
   "status": "Tested in QEMU",
   "evidence": [

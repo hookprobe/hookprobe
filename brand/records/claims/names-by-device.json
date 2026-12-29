@@ -1,6 +1,7 @@
 {
   "id": "names-by-device",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3237", "seal": "c7be1e98302ec9fe"},
   "claim": "HookProbe OS shows which device asked for which name, from its DNS filter and the opening of TLS connections.",
   "status": "Proven on hardware",
   "evidence": [

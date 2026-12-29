@@ -1,6 +1,7 @@
 {
   "id": "wifi-to-wifi-traffic",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3237", "seal": "be79207cfdeb6c96"},
   "claim": "HookProbe OS also inspects what one device on its Wi-Fi sends to another, because it passes that traffic on itself.",
   "status": "Proven on hardware",
   "evidence": [

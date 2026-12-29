@@ -97,6 +97,7 @@ QEMU evidence fails; the check takes under one second for 200 records.
 **BF-2. The first claims.** After BF-1. Files: `brand/records/claims/*.json`, a generated table in `brand/02-voice.md`.
 *Build:* about 25 claims, from the detectors in `os/kernel/kernel/src/rulecat.rs`, the gap register and the README. State `review`.
 *Built 2026-12-28:* 39 claims: 25 proven on hardware, 9 tested in QEMU, 1 built, 4 planned. The operator approved all of them the same day ([pull request 3187](https://github.com/hookprobe/hookprobe/pull/3187)).
+*2026-12-29:* eight more, for what the new website says. The operator approved them the same day ([pull request 3237](https://github.com/hookprobe/hookprobe/pull/3237)).
 *Done when* every sentence on the new website that states a capability has a record, and the operator has approved or refused each one.
 
 ### P1 · Core

@@ -1,6 +1,7 @@
 {
   "id": "ipv6-alerts-name-the-device",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3237", "seal": "d4dced29e12d7f68"},
   "claim": "An alert about IPv6 traffic names the device behind it, even a device without an IPv4 address.",
   "status": "Proven on hardware",
   "evidence": [
