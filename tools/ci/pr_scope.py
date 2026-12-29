@@ -45,7 +45,7 @@ GATES = ALL - {"qemu", "fuzz"}
 # The identity crates are linked by no image yet: the day the kernel depends on one, the graph adds its areas.
 IDENTITY = {"kernel", "identity"}
 CRATE_AREAS = (("os/kernel/site/", {"kernel"}), ("tools/build/sitepack/", {"kernel"}),  # no image links the page server yet
-               ("os/kernel/certreq/", {"kernel"}),  # nor the certificate request
+               ("os/kernel/certreq/", {"kernel"}), ("os/kernel/rootsecret/", {"kernel"}),  # nor the certificate request and the root secret
                ("os/kernel/passkey/", IDENTITY), ("os/kernel/idlog/", IDENTITY), ("os/kernel/iam/", IDENTITY),
                ("os/kernel/idhost/", IDENTITY), ("os/kernel/idstore/", IDENTITY), ("onboarding/identity-store/", IDENTITY), ("tools/iam-e2e/", {"identity"}),
                ("os/conductor/", {"conductor"}), ("os/rf/", {"rf"}), ("os/kernel/", HEQK),

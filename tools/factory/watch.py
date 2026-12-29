@@ -38,6 +38,8 @@ NAME_RX = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 MISSED_RX = re.compile(r"^(?P<file>[A-Za-z0-9_./-]+\.rs):(?P<line>\d+):(?P<col>\d+): (?P<what>.+)$")
 SHOWN = 25
 LABEL = "factory:rf-test"
+# A crate with a lockfile of its own, measured by hand only (`--part`): the run tells the result and files nothing.
+ALONE_RX = re.compile(r"^os/kernel/[a-z][a-z0-9-]{0,40}$")
 DECLARES = r"^(?P<indent>\s*)(?:export |pub(?:\([a-z]+\))? |async |unsafe |default )*(?:fn|struct|enum|union|trait|mod|const|static|type|def|class|function|interface|let)\s+(?:mut\s+)?{}\b"
 
 
@@ -195,7 +197,8 @@ def main(argv=None):
             print(json.dumps(films(a.root, a.all)))
         elif a.cmd == "parts":
             parts = members(a.root)
-            if a.part and a.part not in parts:
+            alone = ALONE_RX.match(a.part) and os.path.isfile(os.path.join(a.root, a.part, "Cargo.lock"))
+            if a.part and a.part not in parts and not alone:
                 raise ValueError("not a part that takes turns")
             print(json.dumps([a.part] if a.part else turn(parts, a.week, a.count)))
         elif a.cmd == "gaps":

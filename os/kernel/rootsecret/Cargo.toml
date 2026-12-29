@@ -1,0 +1,9 @@
+[package]
+name = "heqk-rootsecret"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+description = "The root secret of a cloud machine: two copies on its own disk, drawn once"
+publish = false
+
+[workspace]

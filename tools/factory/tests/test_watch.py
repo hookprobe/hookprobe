@@ -106,7 +106,7 @@ class Gaps(unittest.TestCase):
         seen = [p for week in range(len(parts)) for p in watch.turn(parts, week, 3)]
         self.assertEqual({seen.count(p) for p in parts}, {3})
         self.assertEqual(watch.turn(["a"], 7, 3), ["a"])
-        for part, rc in ((self.PART, 0), ("os/rf/rf-fuzz", 1), ("x; id", 1)):
+        for part, rc in ((self.PART, 0), ("os/kernel/certreq", 0), ("os/rf/rf-fuzz", 1), ("os/kernel/hal", 1), ("os/kernel/../rf", 1), ("x; id", 1)):
             with mock.patch("sys.stdout"), mock.patch("sys.stderr"):
                 self.assertEqual(watch.main(["parts", "--root", ROOT, "--week", "1", "--part", part]), rc)
 

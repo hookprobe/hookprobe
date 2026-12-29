@@ -9,6 +9,8 @@
 # was closed. A person decides. The checkout keeps no credential, and only the last job may write issues: it runs no code
 # of the parts, and reads their results as data (watch.py checks their form).
 #
+# By hand also a crate of its own under os/kernel, for example os/kernel/certreq: told in the log, never filed.
+#
 # A pull request that changes this file or the tool runs the same with one small part, and files nothing.
 # cargo-mutants (MIT) is a tool of this workflow only. It is in no image and in no lockfile of ours.
 # =============================================================================
@@ -86,13 +88,16 @@ jobs:
           set -euo pipefail
           out=$RUNNER_TEMP/out/mutants.out; mkdir -p "$RUNNER_TEMP/found"
           rc=0
-          (cd "$(dirname "$PART")" && timeout 5400 cargo mutants -j 2 -p "$(basename "$PART")" --profile release --no-shuffle --colors never -o "$RUNNER_TEMP/out") > "$RUNNER_TEMP/run.log" 2>&1 || rc=$?
+          at=$PART; of=()
+          [ -f "$PART/Cargo.lock" ] || { at=$(dirname "$PART"); of=(-p "$(basename "$PART")"); }
+          (cd "$at" && timeout 5400 cargo mutants -j 2 "${of[@]}" --profile release --no-shuffle --colors never -o "$RUNNER_TEMP/out") > "$RUNNER_TEMP/run.log" 2>&1 || rc=$?
           tail -3 "$RUNNER_TEMP/run.log"
           # 0 all noticed, 2 some not, 3 some never ended. Anything else is no measurement (4: the tests fail without a fault)
           case "$rc" in 0|2|3) ;; *) echo "::error::cargo mutants ended with $rc: nothing was measured"; exit 1 ;; esac
           tried=$(cat "$out"/{caught,missed,timeout}.txt | wc -l)
           [ "$tried" -gt 0 ] || { echo "::error::no fault was tried"; exit 1; }
           echo "$tried faults tried; no test noticed these:"; cat "$out/missed.txt"
+          [ "$at" != "$PART" ] || { echo '[]' > "$RUNNER_TEMP/found/gaps.json"; echo "name=found-$(basename "$PART")" >> "$GITHUB_ENV"; exit 0; }
           python3 -I tools/factory/watch.py gaps --root . --part "$PART" --missed "$out/missed.txt" --tried "$tried" > "$RUNNER_TEMP/found/gaps.json"
           echo "name=found-$(basename "$PART")" >> "$GITHUB_ENV"
       # Only on a pull request: the fault check of the type rf-test (A6), with the list just measured and the real tool. The
