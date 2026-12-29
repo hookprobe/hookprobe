@@ -929,10 +929,12 @@ for i, (kind, text) in enumerate((("threat", "scan"), ("device", "stranger"), ("
     label(text, (graph_at[i][0], graph_at[i][1] + up, Z), 44, colour=WHITE)
 label("detected", (float(graph_at[:2, 0].mean()) + 0.9, float(graph_at[:2, 1].mean()) + 0.2, Z), 34, align="LEFT")
 label("connected", (float(graph_at[1:, 0].mean()) + 1.0, float(graph_at[1:, 1].mean()) - 1.5, Z), 34)
-for i, text in enumerate(("reports", "proposal", "tests", "second", "signed")):
-    label(text, (WORK[0] + STAGES[i] + 0.6 * (i == 1), WORK[1], Z + 2 * HIGH + 1.0), 40, align="RIGHT" if i == 1 else "CENTER", colour=WHITE)
-for i, text in ((0, "back"), (1, "anew"), (2, "failed"), (2, "retest")):      # what the same gate says the second time
-    label(text, (WORK[0] + STAGES[i], WORK[1], Z + 2 * HIGH + 1.0), 40, colour=WHITE)
+for i, text in ((0, "reports"), (1, "proposal"), (2, "tests"), (3, "second"), (4, "signed"), (0, "back"), (1, "anew"), (2, "failed"), (2, "retest")):      # some gates say something else the second time
+    u, wide = STAGES[i] + 0.6 * (i == 1), 2.3 if i in (0, 4) else 1.8
+    if form.get("gates") == "beside":                    # the line goes away from us, so the next gate stands above this one
+        label(text, (WORK[0] + STAGES[i], WORK[1] + wide - 0.6 * (i == 0), Z + HIGH * (1.95 if i == 0 else 1.15)), 40, align="RIGHT", colour=WHITE)
+    else:
+        label(text, (WORK[0] + u, WORK[1], Z + 2 * HIGH + 1.0), 40, align="RIGHT" if i == 1 else "CENTER", colour=WHITE)
 
 # ── lights and eye ────────────────────────────────────────────────────────────────────────────────────────────────────
 lit_look = own_light("lit", "OBJECT")
@@ -997,7 +999,7 @@ def draw_lines(t):
             a, b = on_page(g)
             pen.path(np.linspace(a, lerp(a, b, float(between(t, 36.35, 36.75))), 2), -0.045, 0.045, WHITE, float(between(t, 36.35, 36.45)) * (1 - float(between(t, 37.75, 38.0))), Z + 0.06, "floor")
     # the graph
-    fade = 1 - float(between(t, 43.2, 44.0))
+    fade = 1 - float(between(t, 42.4, 42.9))
     for i, (a, b) in enumerate(((0, 1), (1, 2))):
         k = float(travel(t, *TIES[i]))
         p, q = graph_at[a], graph_at[b]
@@ -1200,7 +1202,7 @@ def at_time(sc, *_):
         back.inputs[1].default_value = seen_back.inputs[1].default_value = 0.0
     elif where == "board":
         s = float(between(t, 9.4, 17))
-        dim = (1 - float(between(t, 20.4, 20.95))) * lerp(0.10, 1.0, float(between(t, 9.42, 10.3)))      # the light comes up when the place has changed
+        dim = (1 - float(between(t, 20.4, 20.95))) * lerp(0.55, 1.0, float(between(t, 9.42, 10.3)))      # the light comes up when the place has changed
         more = 1 + 0.9 * float(between(t, 14.2, 15.4) * (1 - between(t, 17.4, 18.4)))      # so that one sees where the network plugs in
         aim(sky, BOARD + Vector((lerp(-40, 70, s), 60, 75)), BOARD + Vector((30, 25, 0)))
         aim(side, BOARD + Vector((90, -60, 50)), BOARD + Vector((30, 25, 0)))
