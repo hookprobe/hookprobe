@@ -42,9 +42,9 @@ import argparse
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -322,12 +322,24 @@ def would_refuse(repo: str, it: dict, body: str, label: str, login: str, env: di
 # ---------------------------------------------------------------- the planner
 def gh_with(token: str):
     """run.gh, with another token (the label's)."""
-    def call(*args):
-        p = subprocess.run(["gh", *args], capture_output=True, text=True, env=dict(os.environ, GH_TOKEN=token))
-        if p.returncode != 0:
-            raise RuntimeError(f"gh {' '.join(args[:2])}: {p.stderr.strip()[:300]}")
-        return p.stdout
-    return call
+    return lambda *args: run.gh(*args, token=token)
+
+
+def open_issue(repo: str, it: dict, body_file: str, gh_fn, say) -> str:
+    """The new issue's address. GitHub sometimes answers "502" to a request that it did carry out, so look for the issue
+    before asking again: two for one item would be two features, and one without a label would block the queue."""
+    for wait in (*run.GH_WAITS, None):
+        try:
+            return gh_fn("issue", "create", "--repo", repo, "--title", issue_title(it), "--body-file", body_file).strip()
+        except RuntimeError as e:
+            if wait is None or not run.GH_DOWN_RX.search(str(e)):
+                raise
+            say(f"GitHub did not answer: {run.public(str(e), 200)}. Looking again in {wait} s")
+        time.sleep(wait)
+        state, number, _ = states(repo, [it], gh_fn)[it["id"]]
+        if state == "open":
+            return f"https://github.com/{repo}/issues/{number}"
+    raise AssertionError("not reached")
 
 
 def plan(repo: str, doc: dict, env: dict, file: bool, gh_fn=None, label_gh=None, say=print) -> int:
@@ -370,7 +382,7 @@ def plan(repo: str, doc: dict, env: dict, file: bool, gh_fn=None, label_gh=None,
     with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as tf:
         tf.write(body)
     try:
-        url = gh_fn("issue", "create", "--repo", repo, "--title", issue_title(it), "--body-file", tf.name).strip()
+        url = open_issue(repo, it, tf.name, gh_fn, say)
     finally:
         os.unlink(tf.name)
     m = re.fullmatch(r"https://github\.com/" + re.escape(repo) + r"/issues/(\d+)", url)

@@ -891,6 +891,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ needs.triage.outputs.issue }}
         run: |
+          # Red, then green on the same commit: the test is unsteady. One issue per test keeps that from being forgotten.
+          python3 -I tools/ci/heal/unsteady.py --repo "$GITHUB_REPOSITORY" --issue "$ISSUE" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" || echo "the unsteady test was not noted"
           gh issue close "$ISSUE" --repo "$GITHUB_REPOSITORY" --comment "The failing gate passed when the heal loop re-ran it on the same commit (run $GITHUB_RUN_ID): nothing to fix, no model was started, no attempt was spent. Closed; triage files it again if this failure recurs."
       # The attempt comment: only when a model ran. Last, so a trace step that broke cannot stop it (always()).
       - if: >-

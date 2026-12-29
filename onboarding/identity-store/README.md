@@ -17,12 +17,14 @@ People's names are in a second table, sealed one by one. There it can also repla
 for that. The database's backups keep a deleted name until they expire.
 
 **What somebody who takes it over gets:** the records, which hold no personal data in clear, and the power to hide or
-withhold them. heqk notices both. It can also delete names or bring back an older one, which changes nobody's rights. It
+withhold them. heqk notices that with changes, and in the record of who did what with one exception (ADR 0092 D9). It can also delete names or bring back an older one, which changes nobody's rights. It
 gets no key that signs or decrypts anything.
 
 ## Set up
 
 1. As the database's administrator, run `schema.sql` and create the user as its last lines show.
+   It makes two triggers. Where the server keeps a binary log, that needs the setting `log_bin_trust_function_creators`
+   or the right `SUPER`. Not tried yet on a rented database.
 2. `identity-store keygen connector.key` makes the key and prints its public half. That goes to heqk.
 3. Write the settings and start it with `identity-store run connector.conf`, as a user of its own:
 

@@ -70,6 +70,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 import urllib.parse
 
@@ -936,11 +937,31 @@ def scope_violations(changes: list, t: dict) -> list:
 
 
 # ---------------------------------------------------------------- claim
-def gh(*args) -> str:
-    p = subprocess.run(["gh", *args], capture_output=True, text=True)
-    if p.returncode != 0:
-        raise RuntimeError(f"gh {' '.join(args[:2])}: {p.stderr.strip()[:300]}")
-    return p.stdout
+# GitHub itself had a problem, or the way to it. Not a limit (403, 429): asking again makes that worse.
+GH_DOWN_RX = re.compile(r"\bHTTP 50[0234]\b|\b50[234] (?:Bad Gateway|Service Unavailable|Gateway Time-?out)"
+                        r"|connection reset by peer|TLS handshake timeout|i/o timeout|unexpected EOF", re.I)
+GH_WAITS = (5, 20, 60)   # seconds before the second, third and fourth try
+
+
+def gh_reads(args: tuple) -> bool:
+    """Pure. This call changes nothing, or gives the same result when it is made twice."""
+    if args[:1] == ("api",):
+        return not any(a.split("=")[0] in ("-X", "--method", "-f", "-F", "--field", "--raw-field", "--input") or
+                       re.match(r"-[XfF]\w", a) for a in args[1:])
+    return args[1:2] in (("view",), ("list",), ("diff",)) or args[:2] == ("issue", "edit")
+
+
+def gh(*args, token: str = "") -> str:
+    """`gh`. A read is tried again when GitHub is down; a write is not: it may have arrived."""
+    env = dict(os.environ, GH_TOKEN=token) if token else None
+    for wait in (*(GH_WAITS if gh_reads(args) else ()), None):
+        p = subprocess.run(["gh", *args], capture_output=True, text=True, env=env)
+        if p.returncode == 0:
+            return p.stdout
+        if wait is None or not GH_DOWN_RX.search(p.stderr):
+            break
+        time.sleep(wait)
+    raise RuntimeError(f"gh {' '.join(args[:2])}: {p.stderr.strip()[:300]}")
 
 
 def month_start(now: datetime.datetime = None) -> str:

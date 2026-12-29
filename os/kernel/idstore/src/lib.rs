@@ -13,7 +13,8 @@
 //! waits for the reply, or ends the connection, before it asks again.
 //!
 //! A customer's changes can be added and read. They can be neither changed nor deleted, so they hold no names. Names have
-//! a place of their own, one per person, where they can be replaced and deleted. The connector does not understand the changes: whoever takes it over can hide or damage them, which
+//! a place of their own, one per person, where they can be replaced and deleted. The record of who did what is a second list: it can be
+//! added to and read like the changes, and the database deletes what is older than a year. The connector does not understand the changes: whoever takes it over can hide or damage them, which
 //! heqk notices when it reads (`os/kernel/idlog`). It sees numbers, sizes and times, and no content.
 //!
 //! `no_std`, no allocation, no panic.
@@ -33,6 +34,8 @@ pub const HELLO: &[u8] = b"HQIDST01";
 pub const MAX_RECORD: usize = 5248;
 /// Longest name (whatever heqk wants to remember a person by), sealed.
 pub const MAX_NAME: usize = 512;
+/// Longest entry of the record of who did what, sealed.
+pub const MAX_ENTRY: usize = 2048;
 /// Longest request, before sealing.
 pub const MAX_REQUEST: usize = 1 + 16 + 8 + MAX_RECORD;
 /// Longest reply, before sealing. Three records of full length, or some sixty ordinary ones.
@@ -54,6 +57,13 @@ pub enum Request<'a> {
     DropName { tenant: [u8; 16], person: u64 },
     /// The names of the people from this number on, as many as fit. Each entry of the page is [`named`].
     Names { tenant: [u8; 16], from: u64 },
+    /// Keep this entry as number `number` of the customer's record of who did what.
+    Log { tenant: [u8; 16], number: u64, entry: &'a [u8] },
+    /// The last entry of the record, as a page of one, or an empty page. Each entry of the page is [`numbered`].
+    LastLogged { tenant: [u8; 16] },
+    /// The entries of the record from this number on, as many as fit. Each entry of the page is [`numbered`]. The first may
+    /// have a higher number, because old ones are deleted.
+    Logged { tenant: [u8; 16], from: u64 },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -90,6 +100,16 @@ pub fn named(entry: &[u8]) -> Option<(u64, &[u8])> {
     name_fits(name).then_some((u64::from_be_bytes(*person), name))
 }
 
+/// An entry of a page of the record: its number, and the sealed entry.
+pub fn numbered(entry: &[u8]) -> Option<(u64, &[u8])> {
+    let (number, sealed) = entry.split_first_chunk::<8>()?;
+    entry_fits(sealed).then_some((u64::from_be_bytes(*number), sealed))
+}
+
+fn entry_fits(entry: &[u8]) -> bool {
+    (1..=MAX_ENTRY).contains(&entry.len())
+}
+
 fn name_fits(name: &[u8]) -> bool {
     (1..=MAX_NAME).contains(&name.len())
 }
@@ -120,6 +140,9 @@ impl<'a> Request<'a> {
             Request::SetName { tenant, person, name } => (3, tenant, person, Some(name).filter(|n| name_fits(n))?),
             Request::DropName { tenant, person } => (4, tenant, person, &[]),
             Request::Names { tenant, from } => (5, tenant, from, &[]),
+            Request::Log { tenant, number, entry } => (6, tenant, number, Some(entry).filter(|e| entry_fits(e))?),
+            Request::LastLogged { tenant } => (7, tenant, 0, &[]),
+            Request::Logged { tenant, from } => (8, tenant, from, &[]),
         };
         let mut o = Out { buf, len: 0 };
         o.put(&[kind])?;
@@ -140,6 +163,9 @@ impl<'a> Request<'a> {
             3 if name_fits(record) => Some(Request::SetName { tenant, person: number, name: record }),
             4 if record.is_empty() => Some(Request::DropName { tenant, person: number }),
             5 if record.is_empty() => Some(Request::Names { tenant, from: number }),
+            6 if entry_fits(record) => Some(Request::Log { tenant, number, entry: record }),
+            7 if record.is_empty() && number == 0 => Some(Request::LastLogged { tenant }),
+            8 if record.is_empty() => Some(Request::Logged { tenant, from: number }),
             _ => None,
         }
     }
@@ -242,7 +268,8 @@ mod tests {
         let t = [7; 16];
         let mut b = [0; MAX_REQUEST];
         for q in [Request::Add { tenant: t, number: u64::MAX, record: &[1; MAX_RECORD] }, Request::Add { tenant: t, number: 1, record: &[1] }, Request::Read { tenant: t, from: 9 },
-                  Request::SetName { tenant: t, person: 3, name: &[1; MAX_NAME] }, Request::DropName { tenant: t, person: 3 }, Request::Names { tenant: t, from: 1 }] {
+                  Request::SetName { tenant: t, person: 3, name: &[1; MAX_NAME] }, Request::DropName { tenant: t, person: 3 }, Request::Names { tenant: t, from: 1 },
+                  Request::Log { tenant: t, number: 4, entry: &[1; MAX_ENTRY] }, Request::LastLogged { tenant: t }, Request::Logged { tenant: t, from: 8 }] {
             let n = q.encode(&mut b).unwrap();
             assert_eq!(Request::decode(&b[..n]), Some(q));
             for cut in 0..25.min(n) {
@@ -259,10 +286,18 @@ mod tests {
         }
         assert_eq!(named(&[0, 0, 0, 0, 0, 0, 1, 2, 9]), Some((258, &[9][..])));
         assert_eq!(named(&[0; 7]), None);
-        for kind in [2, 4, 5] {
+        for entry in [&[][..], &[1; MAX_ENTRY + 1]] {
+            assert_eq!(Request::Log { tenant: t, number: 3, entry }.encode(&mut b), None);
+            assert_eq!(Request::decode(&[&[6][..], &[0; 24], entry].concat()), None);
+            assert_eq!(numbered(&[&[0; 8], entry].concat()), None);
+        }
+        assert_eq!(numbered(&[0, 0, 0, 0, 0, 0, 1, 2, 9]), Some((258, &[9][..])));
+        assert_eq!(numbered(&[0; 7]), None);
+        assert_eq!(Request::decode(&[&[7][..], &[1; 24]].concat()), None);
+        for kind in [2, 4, 5, 7, 8] {
             assert_eq!(Request::decode(&[&[kind][..], &[0; 25]].concat()), None);
         }
-        for kind in [0, 6] {
+        for kind in [0, 9] {
             assert_eq!(Request::decode(&[&[kind][..], &[0; 24]].concat()), None);
         }
         for r in [Reply::Kept, Reply::Taken, Reply::Gap, Reply::Unavailable] {
@@ -303,7 +338,7 @@ mod tests {
                 x ^= x << 13;
                 x ^= x >> 7;
                 x ^= x << 17;
-                v.extend(x.to_be_bytes().map(|b| if b < 160 { b % 6 } else { b }));
+                v.extend(x.to_be_bytes().map(|b| if b < 160 { b % 9 } else { b }));
             }
             x = x.wrapping_add(1);
             if let Some(q) = Request::decode(&v) {
