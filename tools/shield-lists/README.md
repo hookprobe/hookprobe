@@ -23,7 +23,7 @@ build_list.py build --least 10 --allow exceptions.txt --credits CREDITS --out BL
   ads:adaway ads:tiuxo general:stevenblack-own ads:hostsvn trackers:original-trackers trackers:own_names.txt
 ```
 
-`CREDITS` names every maker with the licence link and the MIT texts; it travels inside `BLOCK.TXT`. The tool downloads nothing and signs nothing. Signing is `os/kernel/tools/policy-sign.py`.
+`CREDITS` names every maker with the licence link and the MIT texts; it travels inside `BLOCK.TXT`. `build_list.py` downloads nothing and signs nothing. Signing is `os/kernel/tools/policy-sign.py`.
 
 ## Before a list goes to a device
 
@@ -37,4 +37,16 @@ build_list.py build --least 10 --allow exceptions.txt --credits CREDITS --out BL
 
 `follow.mjs` and `own_list.py` find names that many unrelated websites call and that only collect. They are candidates: the rule also proposes names people need. A person judges each one, and it enters `own_names.txt` with its reason.
 
-Nobody has the job of renewing the sources yet.
+## Renewing
+
+The sources change; a list that is never renewed slowly stops working. One renewal:
+
+```
+renew.py fetch NEW_FOLDER                       # the five sources again, each renewal in its own folder
+build_list.py build ... (as above, from NEW_FOLDER)
+renew.py check OLD_BLOCK NEW_BLOCK NEW_ALLOW --open must_open.txt --own own_names.txt --exceptions exceptions.txt
+```
+
+`check` ends in FAIL when the new list lost more than a tenth of the old names or grew by more than a quarter, when a name of `must_open.txt` would be blocked, when an own name is not blocked, or when an exception is not open. `fetch` says so when a source's header no longer names its maker or terms. A FAIL is a reason to look at what changed, not a verdict. After a PASS the five checks above still come before a device gets the list.
+
+**The tool makes a renewal cheap; it does not make it somebody's job.** Nobody has the job yet, and no list is renewed, signed or sent to a device by itself. Read every source's terms again once a year.
