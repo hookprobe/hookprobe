@@ -798,11 +798,27 @@ Measured on the same recording ([result](../research/knir-graph-walk-results-202
 | 4 steps, not through a place that more than 3 devices use | 51 % | 0 % |
 
 - **No general walk of 4 steps.** Shared places (a time server, a large cloud) join everything, so it shows either the whole home or an arbitrary piece.
-  **Instead, a walk through one chosen place:** which other devices used this address, when first and when last. `explain` counts them already; the list is a small addition.
+  **Instead, a walk through one chosen place,** built 2026-12-29 on the host: `CMD_USERS` (format 0.11) gives each device that connected to an address or asked for a name,
+  with the first hour, the last second and how often. **Ask for the name too:** in 13,292 of 38,720 cases (34 %) nobody else used the address, but another device had asked
+  for the name. By address alone the answer would be "only this device".
 - **`left_by` (address → interface): no.** One more edge for each address, up to 48 % more edges, and in most homes always the same interface.
   It belongs in the path record, as address translation does.
 - **`entered_by` (device → interface) and `decided_by` (device → rule): possible.** Both are bounded by devices and rules. Before they are built, the question they answer
   that the path record does not has to be named.
+
+### A6.3c · The graph goes into the shipping image (operator, 2026-12-29)
+
+Asked whether the graph goes into the shipped product, the operator said yes. D10 kept it out until then. The yes does not waive a gate, and it covers neither A7 nor HSDE.
+**HomePods builds it and says when it is ready.** What this record shows as open for it:
+
+| Open | Whose |
+|---|---|
+| A test that a walk with `Inferred` edges raises no alert and changes no verdict (D10) | HomePods |
+| On the CM5: many clients, the sweep and slot reuse, `explain` on a full table | HomePods, with the operator at the bench |
+| The image size, and the kernel's memory with 1,088 KiB for the server | HomePods |
+| Erasing one device | **The graph's side is built:** `CMD_FORGET` takes what the device did, and the addresses and names only it used. To do: the call from the owner's "erase", the names in the kernel's own record, and events of the device that still wait |
+
+The graph is in memory, holds 7 days and is empty after a restart. So it can ship before HSDE, whose events must not be stored in a shipped image before they can be erased (A6.4).
 
 ### A6.4 · What is kept, and for how long (operator, 2026-12-29)
 
