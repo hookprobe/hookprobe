@@ -299,6 +299,8 @@ files each one changes, and compares them with the files of its own patch. A ren
   A failure whose gate passes when heal re-runs it on the same commit ends `already_green`: no model, no
   attempt, and the record job says so on the tracking issue and closes it (drill `already-green`); triage reads
   closed issues too, so a recurrence is filed again.
+  Red and then green on the same commit means that the test is unsteady: `tools/ci/heal/unsteady.py` opens one issue
+  for each such test (label `unsteady-test`), and opens it again or adds to it when it happens again.
 
 What it does not cover:
 
