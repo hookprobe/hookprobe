@@ -12,6 +12,10 @@ on:
       - ".github/workflows/cloud-image.yml"
       - "os/kernel/tools/oci-a1/**"
       - "os/kernel/efiboot/**"
+      - "os/kernel/arch-aarch64/src/virtio_*.rs"
+      - "os/kernel/hal/src/scsi.rs"
+      - "os/kernel/hal/src/gpt.rs"
+      - "os/kernel/kernel/src/clouddisk.rs"
 
 permissions:
   contents: read
@@ -83,6 +87,14 @@ jobs:
           ask / 403 '<html'
           ask /api/detections 403 'device not claimed'
           pkill -P "$Q" qemu-system || true
+          grep -a '\[P-scsi\]' "$L" && grep -qaF '[P-scsi] PASS' "$L" || { echo "::error::heqk did not find its disk"; exit 1; }
+      - name: The disk of that machine, written and found again after a restart (a test build, not the image above)
+        shell: bash   # with pipefail, so that a failure is not lost in the pipe
+        run: os/kernel/tools/oci-a1/disk-gate.sh "$PWD/target/cloud-disk" | tee out/cloud/disk-gate.log
+      - if: always()
+        run: |   # and the test build's disk, never started: for the same test on a real machine
+          cp target/cloud-disk/*.log out/cloud/ 2>/dev/null || true
+          [ ! -f target/cloud-disk/base.img ] || qemu-img convert -c -O qcow2 target/cloud-disk/base.img out/cloud/disk-test-arm64.qcow2
       - name: What it is
         run: cd out/cloud && sha256sum heqk-cloud-arm64.qcow2 | tee SHA256 && git rev-parse HEAD | tee COMMIT
       - if: always()
