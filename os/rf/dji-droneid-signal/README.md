@@ -11,7 +11,7 @@ cargo test --release   # 15 tests
 ```
 
 Every burst in its tests is made by its tests, from the same descriptions the reader was
-written from. Two published recordings of real aircraft have been through it by hand, below.
+written from. Three published recordings of real aircraft have been through it by hand, below.
 No receiver of our own has.
 
 | Module | From | To |
@@ -54,7 +54,7 @@ is left between two symbols, and three guards on sizes no input reached. Two cha
 after that, both for bursts whose start is judged wrong, each have a test that fails without
 them.
 
-## Two published recordings
+## Three published recordings
 
 The authors of the paper publish two recordings of 50 million samples a second beside their
 receiver (`RUB-SysSec/DroneSecurity`, AGPL-3.0). They were brought to 15.36 million a second
@@ -72,6 +72,19 @@ frame's own length. That settles the order of the bits. Five more bursts of `min
 the upper edge of its band, less than half of each inside it, and **none of them was read**;
 the authors report 14 frames for that recording with their own receiver. These are strong
 signals from two aircraft: they give no rate of detection and no range.
+
+The third is the DJI Mavic Pro of the set of drone recordings
+[`capture-replay`](../capture-replay) names (CC BY 4.0): one second of 120 MHz around 2.44 GHz,
+in a chamber. The whole band was searched in steps of 0.3 MHz, brought to this rate each time
+by a script that is not here. **One position frame**, at 2444.5 MHz, 510 ms in, without a
+position of the aircraft. With one every 640 ms no other fell into that second. It is the one
+channel of which this workspace knows the frequency from a signal.
+
+That aircraft's own link was on air as well, and the reader took between 24 and 1063 places in
+the second for bursts, by how it was tuned; at 2444.5 MHz 25. The two known symbols agreed to
+255 parts of 256 for the frame and to 83 at most for the rest, and the 24-bit check held for
+the frame alone. `bursts` in the counts is therefore no sign of a DroneID, and `frames` is. The
+DJI Mavic Mini of the same set, searched in half of those steps, gave no frame.
 
 ## Limits
 

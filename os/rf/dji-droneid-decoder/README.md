@@ -43,7 +43,7 @@ for the **version-2** frame. Carried caveats, all surfaced in the code:
   the 89 bytes before it, as `proto17/dji_droneid` has it. `crc_holds` says whether it does, and
   `is_plausible()` asks for it, with a known version and positions on the globe. Where a
   payload is too short to have one, the serial number has to be printable in its place. It
-  held for all 13 position frames read from published recordings. Ten of those have a serial
+  held for all 14 position frames read from published recordings. Ten of those have a serial
   number that is not printable and no position of the aircraft: until 2026-12-29 the gate
   refused such a frame. None of this says who sent a frame.
   The limits of the globe are 90 and 180 degrees in the frame's unit, rounded down; they
@@ -52,7 +52,7 @@ for the **version-2** frame. Carried caveats, all surfaced in the code:
 - **Only the position frame is read.** One frame in the recordings is of another type (17, 141
   bytes long, its CRC after those). It is refused by its version, and `crc_holds` is false for
   it since the CRC is looked for where a position frame has it.
-- **Tried on 14 frames from two published recordings** of two aircraft models
+- **Tried on 15 frames from three published recordings** of three aircraft models
   ([`dji-droneid-signal`](../dji-droneid-signal) says which), and on no receiver of our own.
   The positions were not compared with where the aircraft were. Decoded output is an *observation*
   of what a frame claimed, never an identity or attribution.
