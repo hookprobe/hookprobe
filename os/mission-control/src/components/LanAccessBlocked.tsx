@@ -22,6 +22,8 @@ function where(b: LanBlock): string {
   return b.proto === 'tcp' || b.proto === 'udp' ? `${b.dst}, port ${b.dport}, ${proto}` : `${b.dst}, ${proto}`;
 }
 
+const packets = (n: number) => `${n} ${n === 1 ? 'packet' : 'packets'}`;
+
 export function ago(s: number): string {
   if (s < 60) return `${s} s ago`;
   if (s < 3600) return `${Math.floor(s / 60)} min ago`;
@@ -49,6 +51,15 @@ const LanAccessBlocked: Component = () => {
               <span>{b.count} {b.count === 1 ? 'time' : 'times'} · last tried {ago(b.last_seen_s_ago)}</span>
             </span>
           )}</For>
+        </Show>
+        <Show when={typeof lanBlocked()!.counts.allowed_by_owner === 'number'}>
+          <p class="pcard-note">Let through by the owner's exceptions since the last start of the device: {packets(lanBlocked()!.counts.allowed_by_owner!)}.</p>
+        </Show>
+        <Show when={typeof lanBlocked()!.counts.allowed_by_policy === 'number'}>
+          <p class="pcard-note">Let through by a signed policy since the last start of the device: {packets(lanBlocked()!.counts.allowed_by_policy!)}.</p>
+        </Show>
+        <Show when={(lanBlocked()!.counts.exception_refused_by_guardrail ?? 0) > 0}>
+          <p class="pcard-note">Refused although an exception existed, since the last start of the device: {packets(lanBlocked()!.counts.exception_refused_by_guardrail!)}, because the address is protected or the sender may not reach local networks.</p>
         </Show>
       </Show>
       <p class="pcard-note">The list is kept in memory and starts empty after a restart.</p>
