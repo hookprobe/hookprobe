@@ -9,6 +9,7 @@ and nothing ships from it.
 | `htp_control` | the other end of a session | one encoding |
 | `htp_pair` | anyone on the local network, before anything is authenticated | one encoding; a key request is answered only at its exact size; keys are taken only if the invite names them |
 | `htp_inner` | the other end of a session | one encoding; an IP packet has the length its header states |
+| `htp_renew` | whoever brings a renewed Shield list: the control plane or a stick | one encoding; a day exists; a part lies inside its file; a fetch goes on only from where it stands |
 | `hsp_cbor` | the sender of any HSP or control message | the reader and the validator agree; one encoding; the limits hold |
 | `link_node`, `link_device` | the other end of a session | a whole message is made of the parts taken for it and given once; sending ends |
 | `hsp_index` | a program that can write the device's files | an index that is read is sound and this node's |
@@ -49,6 +50,7 @@ So each target was given a fault made on purpose, in a throwaway copy, and one m
 | `htp_control` | the full-tunnel key may be missing | 2,735 runs |
 | `htp_pair` | a name may hold a control character | under 5,000 runs |
 | `htp_inner` | an IPv4 packet may state less than its length | under 1,000 runs |
+| `htp_renew` (2026-12-29) | a part may be of any length | under 300 runs, from the seeds |
 | `hsp_cbor` | a key may come twice | under 100 runs |
 | `hsp_index` | an object may come twice | under 11,000 runs |
 | `link_node`, `link_device` | the length is taken from the part that came last, not from the last part | under 17,000 runs |

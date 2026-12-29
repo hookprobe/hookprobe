@@ -751,6 +751,7 @@ name = "htp-wire"
 version = "0.0.26"
 dependencies = [
  "chacha20poly1305",
+ "ed25519-compact",
  "hsp-wire",
  "p256",
  "sha2 0.10.9",

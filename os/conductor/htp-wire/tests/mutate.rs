@@ -12,6 +12,7 @@ mod mutate;
 
 use htp_wire::control::{Addr, Config, Message, Net};
 use htp_wire::pair::{accept_keys, key_request, Endpoint, Enroll, Invite, NodeKeys, Suite, Window, CODE_LEN, KEY_DATAGRAM, MAX_ADDRS, X25519_LEN};
+use htp_wire::renew::{Day, File, KeyRecord, Message as Renewal, Statement, PART};
 use htp_wire::{Header, Inner, Kind, Policy, Receiver, Sender, Session, Table, BODY, OVERHEAD};
 
 fn encoded(f: impl Fn(&mut [u8]) -> usize) -> Vec<u8> {
@@ -173,6 +174,50 @@ fn the_contents_of_a_record_have_one_encoding_and_never_panic() {
         true
     });
     assert!(accepted > 0 && refused > 0, "{accepted} accepted, {refused} refused");
+}
+
+/// What a control plane, a stick or anybody in between can hand a device about renewed lists. Whatever is read holds the
+/// rules the device relies on: a real day, a part inside its file.
+#[test]
+fn renewals_have_one_encoding_and_never_panic() {
+    let number = 2_026_122_901;
+    let full = Statement { number, day: Day::new(20261230).unwrap(), block: [1; 32], allow: [2; 32], signatures: [Some([3; 64]), Some([4; 64]), Some([5; 64])] };
+    let two = Statement { signatures: [None, Some([4; 64]), Some([5; 64])], ..full };
+    let corpus: Vec<Vec<u8>> = [full, two].iter().map(|s| encoded(|b| s.encode(b).unwrap())).collect();
+    let (accepted, refused) = mutate::run(0x4854_5009, &corpus, |d| {
+        let Some(s) = Statement::decode(d) else { return false };
+        assert_eq!(encoded(|b| s.encode(b).expect("what was read can be written")), d, "{s:?}");
+        assert!(Day::of(s.number).is_some_and(|n| n <= s.day));
+        true
+    });
+    assert!(accepted > 0 && refused > 0, "statement: {accepted} accepted, {refused} refused");
+
+    let corpus = [Some([7; 32]), None].map(|key| KeyRecord { generation: 2, key, signature: [9; 64] }.encode().to_vec());
+    let (accepted, refused) = mutate::run(0x4854_500a, &corpus, |d| {
+        let Some(r) = KeyRecord::decode(d) else { return false };
+        assert_eq!(r.encode(), d, "{r:?}");
+        true
+    });
+    assert!(accepted > 0 && refused > 0, "key record: {accepted} accepted, {refused} refused");
+
+    let list = vec![6u8; PART + 100];
+    let messages = [
+        Renewal::Ask { file: File::Statement, number: None, from: 0 },
+        Renewal::Ask { file: File::Allow, number: Some(number), from: 2048 },
+        Renewal::part(File::Block, number, 0, &list).unwrap(),
+        Renewal::part(File::Block, number, 1024, &list).unwrap(),
+        Renewal::Gone { file: File::BlockSig, number: Some(number) },
+    ];
+    let corpus: Vec<Vec<u8>> = messages.iter().map(|m| encoded(|b| m.encode(b).unwrap())).collect();
+    let (accepted, refused) = mutate::run(0x4854_500b, &corpus, |d| {
+        let Some(m) = Renewal::decode(d) else { return false };
+        assert_eq!(encoded(|b| m.encode(b).expect("what was read can be written")), d, "{m:?}");
+        if let Renewal::Part { file, from, total, bytes, .. } = m {
+            assert!(from as usize + bytes.len() <= total as usize && total <= file.most());
+        }
+        true
+    });
+    assert!(accepted > 0 && refused > 0, "stream: {accepted} accepted, {refused} refused");
 }
 
 const TO_NODE: [u8; 32] = [0x11; 32];

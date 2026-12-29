@@ -203,7 +203,8 @@ data. With the 8 header bytes as the associated data, the stream is named by thi
 | 0x13 | The G19 tunnel |
 | 0x14 | Kept for the storage service's datagrams (HSP), when they move onto the channel. Nothing carries it yet |
 | 0x15 | The reach policy: the device's request after the handshake, and the operator-signed answer |
-| 0x16 to 0x1f | Not assigned |
+| 0x16 | Renewed Shield lists (section 6a) |
+| 0x17 to 0x1f | Not assigned |
 
 - **The separation holds as before.** The byte is inside the sealed record: changing it fails the tag before
   anything is parsed, so a record of one stream cannot be made into a record of another. What follows the byte is
@@ -270,6 +271,45 @@ interactive.
 
 **MTU.** The default inner MTU is 1,380 bytes on a 1,500-byte path. Inner IPv6 needs at least 1,280 bytes, so a
 path that cannot carry that is reported, never silently fragmented.
+
+## 6a. Renewed Shield lists (new; ADR 0093)
+
+Formats and messages are built in `htp-wire` (`renew.rs`). No device and no server uses them yet. All numbers are
+little-endian. What does not follow a rule below is refused whole.
+
+**The statement** (145, 210 or 275 bytes; the same file for every device, over the stream or on a stick):
+
+| Bytes | |
+|---|---|
+| 0 to 7 | `HQRNWS1`, 0 |
+| 8 to 11 | the list's number: its day and a counter from 1, `2026122901`. The day must exist |
+| 12 to 15 | the day the witnesses signed, `20261230`; not before the list's day |
+| 16 to 47 | SHA-256 of `BLOCK.TXT` |
+| 48 to 79 | SHA-256 of `ALLOW.TXT` |
+| then one to three times 65 | the witness (1 to 3, ascending) and its Ed25519 signature over bytes 0 to 79 |
+
+It is confirmed when the signatures of two different witnesses fit. One that does not fit is recorded and stops nobody.
+
+**The record of a list key** (112 bytes): `HQRNWK1`, 0; a generation (8 bytes, from 1); the list key (32 bytes, all zero
+withdraws it); the Ed25519 signature of the owner's configuration key over the 48 bytes before it. It is taken only if
+its generation is higher than the one held and the key is not one the device uses for something else.
+
+**The stream.** After the stream's byte `0x16`:
+
+| Message | Bytes |
+|---|---|
+| `ASK` (device) | 1 ‖ file ‖ number (4) ‖ from (4) |
+| `PART` (answer) | 2 ‖ file ‖ number (4) ‖ from (4) ‖ length of the whole file (4) ‖ bytes |
+| `GONE` (answer) | 3 ‖ file ‖ number (4) |
+
+- **File:** 0 the statement, 1 `BLOCK.SIG`, 2 `ALLOW.SIG`, 3 `BLOCK.TXT`, 4 `ALLOW.TXT`. At most 275 bytes, 512 for a
+  signature file, 16 MiB for a list.
+- **Number 0** in an `ASK` or `GONE` means the newest statement and is allowed for file 0 only.
+- **`from`** is a multiple of 1,024. Every part is full except the last, so a server cannot stretch a file into
+  millions of tiny answers. The longest record is 1,071 bytes and crosses any IPv6 path.
+- **The device asks for one part at a time** and asks again when no answer comes. The other side keeps no state. A
+  length that changes on the way, or `GONE`, starts the renewal again from the statement.
+- **Nothing here is trusted because it came through the session.** The signatures decide, as they do for a stick.
 
 ## 7. Roaming and NAT (new)
 
