@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # 138. Many places, counted from the first byte: the plan, before the count
 
-**Status:** plan, written 2026-12-29 at the operator's word ("Yes, plan it"). Nothing is counted yet. The count starts only after the intel-data session has answered this plan and its register entry is on main.
+**Status:** plan, written 2026-12-29 at the operator's word ("Yes, plan it"), amended the same day after the intel-data session's answer (section 6), still before any count. Nothing is counted yet. The count starts only after the intel-data session has answered this plan and its register entry is on main.
 
 **Why:** the kernel's bench counter for "many places in a day" counts a place that answered the device once. The limit of 48 was measured in doc 124 by counting a place from 500 bytes sent. So 48 is not measured for the kernel's count (doc 137, section 3). The saved tables hold bytes sent, not answers, and cannot repeat the kernel's count. They can give an upper bound.
 
@@ -17,21 +17,28 @@ The saved tables of doc 122 for the 27 UNSW smart-home devices: bytes sent per a
 
 ## 3. The count, fixed now
 
-`tools/neuro-research/lab/many_places.py all … name 1440=48` with `MANY_PLACES_TALK=1`: the program of doc 124, unchanged in its counting but for the bytes from which a place counts (1 in place of 500) and for the time (the whole of it). Place = registered domain of the name the device resolved for the address, else the /24 (/48). Window = 24 hours from its first contact. Alert = a window reaches 48, one per device and hour at most. Device-days = hours with a sent frame, divided by 24. The program with this change is committed with this plan, with its self-test; nothing else in it is changed after the count.
+`MANY_PLACES_TALK=1 tools/neuro-research/lab/many_places.py slide … name 48`, and beside it the same with `net`.
+
+- **A place** = the registered domain of the name the device resolved for the address, else the /24 (/48). An address answered with several names in one minute counts under each of them.
+- **Reading** = the most different places in **any** 24 hours. A place counts in a minute in which the device sent it at least one byte.
+- **Alert hours** = hours in which the count of the 24 hours before reaches 48. Divided by device-days: hours with a sent frame, divided by 24, as in doc 124.
+- The program with this count and its self-test is committed before the count; nothing in it is changed afterwards.
+
+**Why any 24 hours and not a window from the first contact:** the kernel's window starts at the first answer, the study's at the first byte sent. They need not line up. One unanswered contact at minute 0, 30 answered places from minute 1000 and 30 more from minute 1500: a window from the first contact reads 31, the kernel reads 60. The count over any 24 hours covers every start the kernel's window can have, and is a self-test case.
 
 ## 4. What the result will be called, fixed now
 
 | outcome | called |
 |---|---|
-| no device reaches 48 in any window | **SETTLED for these devices:** the kernel's count cannot have reached 48 on this traffic |
-| some window reaches 48, and alerts stay at or below 0.01 per device-day (the bar of doc 124) | **BAR HELD, NOT SETTLED:** reported with the number of alerts and devices |
-| more than 0.01 alerts per device-day | **NOT SETTLED** |
+| no device reaches 48 in any 24 hours, by name | **SETTLED for these devices, as long as the kernel has the name:** its count cannot have reached 48 on this traffic while it knew the names |
+| some 24 hours reach 48, and alert hours stay at or below 0.01 per device-day (the bar of doc 124) | **BAR HELD, NOT SETTLED:** reported with the number of alerts and devices |
+| more than 0.01 alert hours per device-day | **NOT SETTLED** |
 
 In the two lower cases no new limit is taken from this count: choosing a limit on the data that just exceeded the old one would be fitting it. The bench's daily readings decide then.
 
-Reported beside it, without a gate: the highest reading of the devices with the first-byte count next to the 22 of the 500-byte count, to show how far apart the two counts are. No name and no place is printed.
+Reported beside it, without a gate: the highest readings next to the 24 of the 500-byte count over the whole time (doc 124, section 6; 22 was the second half alone), and **the same count by `net`**, because that is what the kernel counts when it has lost a name. No name and no place is printed.
 
-**Prediction:** the highest reading rises from 22 to between 25 and 40; SETTLED (70%).
+**Prediction, stated anew after the change to any 24 hours:** by name the highest reading lies between 28 and 46, SETTLED (60%). By `net` it passes 48 on at least one device (90%): doc 124 already read 57 in a window.
 
 ## 5. Limits, stated before the count
 
@@ -39,3 +46,9 @@ Reported beside it, without a gate: the highest reading of the devices with the 
 - **These 27 devices, this laboratory, these years.** A device made later, or a camera that finds its peers directly, may talk to more places. SETTLED says nothing about them.
 - **The other direction is not measured at all:** places that got bytes and never answered count here and not in the kernel.
 - So SETTLED would mean: on this traffic the limit holds for the kernel's count. It would not replace the bench's readings, only say that waiting for them carries no known risk.
+- **The kernel forgets names.** It keeps 4,096 answers for all devices together, in sets of four, and loses all of them at a restart. A place without a name is its /24, and by /24 doc 124 read up to 57 in 24 hours. So the count by name bounds the kernel only while it has the name; the count by `net` beside it shows the other end.
+- **A late answer.** An answer that arrives long after the device's last byte to that place can fall into 24 hours that do not hold the send.
+
+## 6. Changes after the intel-data session's answer (2026-12-29, before any count)
+
+Accepted by the intel-data session with four changes, all made above: the count over any 24 hours in place of a window from the first contact; the same count by `net` beside it and the words "as long as the kernel has the name"; every name of an address in one minute; the late answer as a limit. Also corrected: the reading to compare with is 24, not 22. Its entry: `ac42aef18ce562dbbcf1609da9defcc3d48c3485`, to be on main before the count. It recounts the totals with its own program.

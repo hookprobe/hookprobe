@@ -5,7 +5,7 @@
 Input is what lab/new_place.py read saved: per device, bytes sent to each address and minute, and its DNS answers.
 Usage: many_places.py dev <out dir> <cut.tsv>              highest harmless readings and the limits by the rule of section 4
        many_places.py test <out dir> <cut.tsv> KIND W=N,...  days from the cut on, one run
-       many_places.py all <out dir> <cut.tsv> KIND W=N,...   the same over the whole time of every device (doc 138)
+       many_places.py slide <out dir> <cut.tsv> KIND LIMIT   doc 138: the most different places in ANY 24 hours, the whole time of every device
        many_places.py --selftest
 MANY_PLACES_TALK=N in the environment sets the bytes from which a place counts (500, the study's; doc 138 uses 1)."""
 import bisect, collections, os, sys
@@ -14,17 +14,22 @@ import new_place as N  # noqa: E402
 KINDS, WINDOWS, TALK, FLOOR, TOP, BAR = ("ip", "net", "host", "name"), (10, 60, 1440), int(os.environ.get("MANY_PLACES_TALK", "500")), 10, 100, 0.01   # minutes; bytes
 
 
-def keyed(d, kind, lo, hi):
-    """[(minute, place, bytes)] in order of time, days lo <= day < hi"""
-    names = collections.defaultdict(list); host = {}
-    for m, a, n in sorted(map(tuple, d["dns"])): names[a].append(m); host[a, m] = n
+def keyed(d, kind, lo, hi, every=False):
+    """[(minute, place, bytes)] in order of time, days lo <= day < hi. every: an address answered with several names in one minute counts
+    under each of them (doc 138); otherwise under the last, as in doc 124."""
+    names = collections.defaultdict(list); host = {}; more = collections.defaultdict(list)
+    for m, a, n in sorted(map(tuple, d["dns"])): names[a].append(m); host[a, m] = n; more[a, m].append(n)
     out = []
     for a, m, n in sorted(d["vol"], key=lambda v: (v[1], v[0])):
         if not lo <= m // 1440 < hi: continue
         k = a
         if kind != "ip":
             k = a[:6] + "/24" if len(a) == 8 else a[:12] + "/48"; i = bisect.bisect_right(names[a], m) if a in names else 0
-            if kind != "net" and i: k = host[a, names[a][i - 1]]; k = N.u.registered_domain(k) if kind == "name" else k
+            if kind != "net" and i:
+                if every:
+                    for x in sorted(set(more[a, names[a][i - 1]])): out.append((m, N.u.registered_domain(x) if kind == "name" else x, n))
+                    continue
+                k = host[a, names[a][i - 1]]; k = N.u.registered_domain(k) if kind == "name" else k
         out.append((m, k, n))
     return out
 
@@ -37,6 +42,34 @@ def windows(ev, w):
         if sent[k] < TALK <= sent[k] + n: out[-1][1].append(m)
         sent[k] += n
     return out
+
+
+def slide(ev, lim, w=1440):
+    """(the most different places in any w minutes, the hours in which the count of the w minutes before reaches lim). A place counts in
+    a minute in which the device sent it at least TALK bytes. Covers every possible start of a window, also one that starts at an answer."""
+    ev = [(m, k) for m, k, n in ev if n >= TALK]; cnt, top, hrs, i = collections.Counter(), 0, set(), 0
+    for j, (m, k) in enumerate(ev):
+        cnt[k] += 1
+        while ev[i][0] <= m - w:
+            cnt[ev[i][1]] -= 1
+            if not cnt[ev[i][1]]: del cnt[ev[i][1]]
+            i += 1
+        if j + 1 == len(ev) or ev[j + 1][0] != m:              # read once the whole minute is in
+            top = max(top, len(cnt))
+            if len(cnt) >= lim: hrs.add(m // 60)
+    return top, hrs
+
+
+def sliding(D, kind, lim):
+    tot, dd, tops = 0, sum(days(d, 0, 1 << 40) for d in D.values()), []
+    for n, d in D.items():
+        top, hrs = slide(keyed(d, kind, 0, 1 << 40, every=True), lim); tops.append(top); tot += len(hrs)
+        if hrs: print("  %s: alert hours %d, highest %d, in %.1f days" % (n.split("_")[0], len(hrs), top, days(d, 0, 1 << 40)))
+    rate = tot / max(dd, 1e-9); tops.sort(reverse=True)
+    call = "SETTLED" if tops[0] < lim else "BAR HELD, NOT SETTLED" if rate <= BAR else "NOT SETTLED"
+    print("%s, from %d byte(s): devices %d, device-days %.1f, highest readings %s, devices at %d or more: %d, alert hours %d, %.4f per device-day (bar %s): %s"
+          % (kind, TALK, len(D), dd, tops[:5], lim, sum(1 for t in tops if t >= lim), tot, rate, BAR, call))
+    return call
 
 
 def days(d, lo, hi): return len({m // 60 for m in d["mins"] if lo <= m // 1440 < hi}) / 24
@@ -73,6 +106,8 @@ def test(D, rng, kind, lim):
 
 
 def selftest():
+    global TALK
+    own, TALK = TALK, 500                                   # the cases of doc 124 are written for 500 bytes
     T = 17000 * 1440; a = lambda i: "%08x" % (0x01000000 + i * 256)
     D = lambda vol, dns=(): dict(vol=[[x, T + m, n] for x, m, n in vol], dns=[(T + m, x, n) for m, x, n in dns], mins=list(range(T, T + 2880, 60)))
     c = lambda d, k, w: [len(x) for _, x in windows(keyed(d, k, 0, 1 << 40), w)]
@@ -83,6 +118,15 @@ def selftest():
     r = lambda n: (0, 1 << 40)
     assert test({"tv_1": d}, r, "ip", {10: 31}) and not test({"tv_1": d}, r, "ip", {10: 30}) and test({"tv_1": d}, lambda n: (17001, 1 << 40), "ip", {10: 30})
     assert dev({"tv_1": d}, r) == ("name", {10: 22, 60: 22, 1440: 22}) and days(d, 0, 1 << 40) == 2
+    TALK = own
+    # doc 138: one unanswered contact, then 30 places from minute 1000 and 30 more from 1500. A window from the first contact reads 31;
+    # a window that starts at the first answer would read 60, and so does the count over any 24 hours
+    ev = [(0, "x", 60)] + [(1000 + i, "a%d" % i, 60) for i in range(30)] + [(1500 + i, "b%d" % i, 60) for i in range(30)]
+    assert max(len(p) for _, p in windows([(m, k, TALK) for m, k, _ in ev], 1440)) == 31 and slide([(m, k, TALK) for m, k, _ in ev], 48) == (60, {25})
+    assert slide([(0, "a", TALK), (1439, "b", TALK), (1440, "c", TALK)], 3)[0] == 2                    # minute 0 has left the 24 hours that end at 1440
+    assert slide([(5, "a", TALK), (5, "b", TALK), (5, "c", TALK)], 3) == (3, {0}) and slide([(5, "a", TALK - 1)], 1) == (0, set())
+    d2 = {"dns": [(1, "aaaaaaaa", "one.example.com"), (1, "aaaaaaaa", "two.example.org")], "vol": [("aaaaaaaa", 2, 600)], "mins": [2]}
+    assert [k for _, k, _ in keyed(d2, "name", 0, 9, every=True)] == ["example.com", "example.org"] and len(keyed(d2, "name", 0, 9)) == 1   # two names in one minute
     print("PASS")
 
 
@@ -92,4 +136,5 @@ if __name__ == "__main__":
     else:
         C = N.cuts(A[2]); D = N.load(A[1], C); assert len(D) == len(C)
         if A[0] == "dev": dev(D, lambda n: (0, C[n]))
-        else: test(D, lambda n: (0 if A[0] == "all" else C[n], 1 << 40), A[3], {int(x.split("=")[0]): int(x.split("=")[1]) for x in A[4].split(",")})
+        elif A[0] == "slide": sliding(D, A[3], int(A[4]))
+        else: test(D, lambda n: (C[n], 1 << 40), A[3], {int(x.split("=")[0]): int(x.split("=")[1]) for x in A[4].split(",")})
