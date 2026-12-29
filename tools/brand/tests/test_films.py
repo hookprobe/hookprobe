@@ -524,6 +524,28 @@ class BadFilm(unittest.TestCase):
                                                             "Lit dot in the last picture", "No red in the last picture", "Loudness", "Highest point"])
 
 
+class Letters(unittest.TestCase):
+    """A film with letters that are not ours looks right at first sight, so the program has to say it."""
+
+    def folder(self, *names):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        for n in names:
+            open(os.path.join(d, n), "w").close()
+        return d
+
+    def test_all_three_are_needed(self):
+        self.assertEqual(set(film.letters(self.folder("SpaceGrotesk.woff2", "Inter.woff2", "JetBrainsMono.woff2"))), {"Space Grotesk", "Inter", "JetBrains Mono"})
+        with self.assertRaisesRegex(SystemExit, "Missing: JetBrains Mono$"):
+            film.letters(self.folder("SpaceGrotesk.woff2", "Inter.woff2"))
+
+    def test_neither_command_starts_without_them(self):
+        for command, name in ((film.make, "one-node"), (film.screen, "open-an-alert")):
+            a = mock.Mock(project=os.path.join(ROOT, story.FOLDER, name), fonts=None, draft=True)
+            with self.subTest(name), mock.patch.object(film, "tools", return_value=("browser", "blender")), self.assertRaisesRegex(SystemExit, "our own letters"):
+                command(a)
+
+
 class Pages(unittest.TestCase):
     def test_the_site_answers_like_the_device(self):
         with tempfile.TemporaryDirectory() as folder:

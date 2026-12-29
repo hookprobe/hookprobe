@@ -24,7 +24,7 @@
    "shows": "The list of detections. Somebody opens the port scan, then its graph, then its evidence",
    "kind": "footage",
    "sample": true,
-   "proof": ["alert-with-evidence", "os/mission-control/src/components/IncidentApp.tsx"]
+   "proof": ["alert-with-evidence", "os/mission-control/src/components/DetectApp.tsx", "os/mission-control/src/components/IncidentApp.tsx"]
   }
  ],
  "words": [{"id": "sample", "place": "mark", "in": 0, "out": 10, "parts": [{"after": 0, "style": "label", "text": "Mission Control with sample data"}]}],
