@@ -32,8 +32,9 @@
 //!   back-dated change. Keep the announced record with the memory. If the store has everything but this record, write the
 //!   same one again, also after a restart, and never another one: a slow store may still write the first, and a chain with
 //!   the other one in its place has ended;
-//! * set `time` from its own clock when it writes a change, and only when that clock is set and plausible: after a change
-//!   from the far future only the owner key can write until that day. Pass the present time to [`Log::role`];
+//! * set `time` from its own clock when it writes a change, and only when that clock is set and a second source agrees: after
+//!   a change from the future only the owner key can write until that day. A clock that is wrong by more than [`QUIET_SECS`]
+//!   writes nothing without the owner key. Pass the present time to [`Log::role`];
 //! * give every accepted sign-in's counter to [`Log::seen`], keep it, and give it again after loading;
 //! * have the invited person make a fresh Ed25519 key for every invitation, and take only its public half. Whoever holds
 //!   the secret becomes that person. When the role is admin, the second admin compares the key with that person;
@@ -64,6 +65,9 @@ pub const MAX_LEND_SECS: u64 = 4 * 3600;
 pub const MAX_INVITE_SECS: u64 = 7 * 24 * 3600;
 /// Roles are confirmed at least this often: 90 days.
 pub const REVIEW_SECS: u64 = 90 * 24 * 3600;
+/// After this long without a change only the owner key makes the next one, and so confirms the time. Otherwise a wrong clock,
+/// once, could put the chain years ahead. Twice the time of a review, so that an admin who is late can still confirm the list.
+pub const QUIET_SECS: u64 = 2 * REVIEW_SECS;
 /// Passkeys of one person.
 pub const MAX_KEYS_EACH: usize = 5;
 /// Changes of a person's own passkeys within [`OWN_SECS`].
@@ -184,6 +188,8 @@ pub enum Refused {
     Unannounced,
     /// Earlier than the change before it. Only the owner key may do that, to repair a chain written with a wrong clock.
     Time,
+    /// More than [`QUIET_SECS`] later than the change before it: the clock may be wrong. The owner key can go on.
+    Ahead,
     /// The person or the key does not exist (any more).
     Unknown,
     /// The author may not do this.
@@ -289,6 +295,15 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
         Log { tenant, owner, head: start, memory: Memory { head: start, next: None }, time: 0, users: [const { None }; USERS], keys: [const { None }; KEYS], held: None }
     }
 
+    /// Say whose it is, for a log that lives in a static. Only before anything was read; `false`: too late.
+    pub fn start(&mut self, tenant: [u8; 16], owner: [u8; 32]) -> bool {
+        let unread = self.head.number == 0;
+        if unread {
+            (self.tenant, self.owner) = (tenant, owner);
+        }
+        unread
+    }
+
     /// Say what was kept outside the database. Call it before the first [`apply`](Self::apply).
     pub fn remember(&mut self, memory: Memory) {
         self.memory = memory;
@@ -391,6 +406,9 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
         }
         if change.time < self.time && change.author != OWNER {
             return Err(Refused::Time);
+        }
+        if change.time.saturating_sub(self.time) > QUIET_SECS && change.author != OWNER {
+            return Err(Refused::Ahead);
         }
         self.allowed(change)?;
         if self.takes_two(change) && !self.users.iter().flatten().any(|u| self.second(change.author, u.number, change.time)) {

@@ -60,11 +60,35 @@ pub struct Time {
     pub clock: Option<u64>,
 }
 
-/// Who asks: the browser's number and its address (for the limit only; an IPv6 address counts as its /64).
-#[derive(Clone, Copy, Debug)]
+/// Who asks: the browser's number and its address.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Visitor {
-    pub id: [u8; 16],
-    pub address: [u8; 16],
+    id: [u8; 16],
+    address: [u8; 16],
+}
+
+impl Visitor {
+    pub const fn v4(id: [u8; 16], [a, b, c, d]: [u8; 4]) -> Self {
+        Visitor { id, address: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, a, b, c, d] }
+    }
+
+    /// It counts as its /64: whoever has one address of it has them all. An IPv4 address that is written as an IPv6 one
+    /// stays whole, or everybody with IPv4 would be one address.
+    pub const fn v6(id: [u8; 16], address: [u8; 16]) -> Self {
+        match address {
+            [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, v4 @ ..] => Self::v4(id, v4),
+            [a, b, c, d, e, f, g, h, ..] => Visitor { id, address: [a, b, c, d, e, f, g, h, 0, 0, 0, 0, 0, 0, 0, 0] },
+        }
+    }
+
+    pub const fn id(&self) -> [u8; 16] {
+        self.id
+    }
+
+    /// What counts as one address. An IPv4 address begins with ten zeros and two times 255.
+    pub const fn address(&self) -> [u8; 16] {
+        self.address
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -273,10 +297,14 @@ impl Waiting {
         self.change().filter(|c| time.up < self.until && log.may(c).is_ok())
     }
 
-    /// In place of an earlier one of the same author, and not for longer than that one: a place that others wait for.
-    pub fn replaces(mut self, earlier: &Waiting) -> Self {
-        self.until = self.until.min(earlier.until);
-        self
+    /// Until when, in seconds since the start.
+    pub fn until(&self) -> u64 {
+        self.until
+    }
+
+    /// In place of an earlier one of the same author: not for longer than that one. Others wait for the place.
+    pub fn not_after(&mut self, until: u64) {
+        self.until = self.until.min(until);
     }
 
     /// Which change it is. The second admin's page gives it back, so that they approve what they were shown.

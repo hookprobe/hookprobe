@@ -747,7 +747,18 @@ fn a_wrong_clock() {
     let (mut w, ana, bob, _) = office();
     let by = || By::Key(1, &ana);
     let far = T0 + 10 * 365 * 24 * HOUR;
+    // an admin cannot: not a second later than this after the change before
+    let quiet = w.log.last() + QUIET_SECS;
+    for now in [far, quiet + 1] {
+        w.now = now;
+        assert_eq!(w.go(by(), Op::Review), Err(Refused::Ahead));
+    }
+    let mut late = office().0;
+    late.now = quiet;
+    late.go(by(), Op::Review).unwrap(); // late, but the list can still be confirmed
+    // the owner key can, also by mistake
     w.now = far;
+    w.go(By::Owner, Op::SetRole { user: 1, role: Role::Admin }).unwrap();
     w.go(by(), Op::Review).unwrap(); // by that clock nobody was confirmed for years
     w.go(by(), Op::Lend { user: 3, role: Role::Responder, until: far + HOUR }).unwrap();
     w.go(by(), Op::Invite { role: Role::Viewer, key: *invite(91).pk, until: far + HOUR }).unwrap();
@@ -757,7 +768,7 @@ fn a_wrong_clock() {
     w.go(By::Owner, Op::SetRole { user: 5, role: Role::Viewer }).unwrap();
     assert_eq!(w.role(3), Some(Role::Analyst));
     let dan = pk(43, true);
-    assert_eq!(w.go(By::Enrol(9, 91, &dan), Op::Enrol { key: dan.key() }), Err(Refused::NotAllowed));
+    assert_eq!(w.go(By::Enrol(10, 91, &dan), Op::Enrol { key: dan.key() }), Err(Refused::NotAllowed));
     w.go(by(), Op::RemoveUser { user: 5 }).unwrap();
     w.go(By::Key(3, &bob), Op::AddKey { key: pk(44, false).key() }).unwrap();
     assert!(load(&w.records, w.log.memory()).unwrap().is_current());
@@ -933,8 +944,8 @@ fn roles_that_nobody_confirms() {
     let cid2 = pk(16, true);
     w.go(By::Enrol(5, 24, &cid2), Op::Enrol { key: cid2.key() }).unwrap();
     assert_eq!(w.role(5), Some(Role::Viewer));
-    // confirmed with a clock years ahead, then the owner key sets the time right: it counts from the right time
-    w.now = last + 10 * REVIEW_SECS;
+    // confirmed with a clock months ahead, then the owner key sets the time right: it counts from the right time
+    w.now = last + 3 * REVIEW_SECS;
     w.go(By::Key(1, &ana), Op::Review).unwrap();
     w.now = last + REVIEW_SECS + 60;
     let now = w.now;

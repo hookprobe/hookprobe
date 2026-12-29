@@ -6,18 +6,21 @@
 //! that waits for a second admin, the sessions, and the events. It has no network, no disk, no clock and no randomness of
 //! its own. Its caller brings all four:
 //!
+//! 0. Make a [`Host::empty`] where it stays, best in a static, and [`Host::start`] it there: it is too big for a small stack.
 //! 1. Ask [`Host::need`] after every call and once a second, and do what it says:
 //!    [`Need::Keep`]: keep the note in the device's sealed store, whole and in place of the one before, and call
 //!    [`Host::kept`] when it is safely there, not only in a cache. Never let an older note end up over a newer one;
 //!    [`Need::Send`]: send the bytes to the identity store, and give its answer (or
-//!    `None`) to [`Host::replied`]. Give back the [`Job`] with it. [`Need::Tell`]: put the events on record.
+//!    `None`) to [`Host::replied`], again and again while that says `true`. Give back the [`Job`] with it. [`Need::Tell`]: put the events on record.
 //! 2. Give a fresh random number wherever one is asked for. Without a source that is known to be random, do not call.
 //! 3. Give every browser a random visitor number in a cookie, and the session token in another one (`Secure`, `HttpOnly`,
 //!    `SameSite=Strict`), and take requests only from the site's own origin.
 //! 4. Call [`Host::owner_change`] and [`Host::resume`] only for somebody who is at the device or has proven the owner key.
 //! 5. Tell a stranger only "refused". The reasons come out of [`Host::event`]; [`Event::alert`] says which of them somebody
 //!    must be told about at once.
-//! 6. Say with [`Host::not_permitted`] when a role does not allow something elsewhere in the product.
+//! 6. Give the clock only when it is set and a second source agrees, otherwise `None`. Without a clock nobody is in and nothing
+//!    changes; so the owner's own way to the device must not lead through here.
+//! 7. Say with [`Host::not_permitted`] when a role does not allow something elsewhere in the product.
 //!
 //! After a start nobody gets in before the store has given everything. Later it may stop answering: whoever has signed in stays
 //! signed in, and others can sign in. Only changes wait. An
@@ -27,7 +30,7 @@
 //! A note that is gone for good (another device, a broken store) is no first start either: with [`Start::NoNote`] the chain is
 //! read and nobody gets in, until the owner key has signed that it ends where it should ([`Host::the_end`], [`Host::resume`]).
 //!
-//! A customer with 16 people takes about 60 KB, and [`Host::new`] makes it on the stack before it is where it stays.
+//! A customer with 16 people takes about 60 KB. The calls need less than 16 KB of stack (measured on x86-64, release build).
 //!
 //! Not kept over a restart: sessions, open questions, a proposal that waits for a second admin, what [`watch`] has counted,
 //! and how far each passkey has counted since the last change it signed. An older copy of a passkey is therefore noticed for
@@ -194,8 +197,13 @@ impl Event {
         match self {
             Event::Stopped(_) | Event::Resumed(_) | Event::Attack(_) => true,
             Event::Changed { by, admin_less, .. } => *by == OWNER || *admin_less,
-            // with a name it is an attack as well, and told there
-            Event::Refused(r) => r.why == Why::CopiedKey && r.user.is_none(),
+            Event::Refused(r) => match r.why {
+                // with a name it is an attack as well, and told there
+                Why::CopiedKey => r.user.is_none(),
+                // the clock is wrong, or was: only the owner key can put it right
+                Why::Change(Refused::Time | Refused::Ahead) => true,
+                _ => false,
+            },
             _ => false,
         }
     }
@@ -280,7 +288,8 @@ struct Open {
 pub struct Host<'a, const U: usize, const K: usize, const Q: usize, const S: usize> {
     tenant: [u8; 16],
     site: Site<'a>,
-    key: CustomerKey,
+    /// `None`: not started.
+    key: Option<CustomerKey>,
     log: Log<U, K>,
     desk: Desk<Q>,
     state: State,
@@ -290,6 +299,8 @@ pub struct Host<'a, const U: usize, const K: usize, const Q: usize, const S: usi
     said: bool,
     job: Option<(Job, u64)>,
     jobs: u64,
+    /// How many records of the page have been read.
+    read: usize,
     /// The random number of a start without a note.
     start: [u8; 32],
     retry: u64,
@@ -342,20 +353,21 @@ fn takes(c: &Change) -> Option<u64> {
 }
 
 impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a, U, K, Q, S> {
-    /// `None`: this is not a note of this customer. Do not start then, and raise an alert.
-    pub fn new(tenant: [u8; 16], owner: [u8; 32], site: Site<'a>, key: CustomerKey, start: Start) -> Option<Self> {
+    /// Nobody's yet: it does nothing and lets nobody in before [`start`](Self::start).
+    pub const fn empty() -> Self {
         const { assert!(S / PER_PERSON >= U, "a session too few: people would end each other's") };
-        let mut h = Host {
-            tenant,
-            site,
-            key,
-            log: Log::new(tenant, owner),
+        Host {
+            tenant: [0; 16],
+            site: Site { origin: "", rp_id_hash: &[0; 32] },
+            key: None,
+            log: Log::new([0; 16], [0; 32]),
             desk: Desk::new(),
             state: State::Load,
             complete: false,
             said: false,
             job: None,
             jobs: 0,
+            read: 0,
             start: [0; 32],
             retry: 0,
             refused: false,
@@ -368,17 +380,28 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
             watch: Watch::new(),
             events: [None; EVENTS],
             missed: 0,
-        };
-        match start {
-            Start::First => {}
-            Start::Kept(note) => h.remember(note)?,
+        }
+    }
+
+    /// Once. `false`: it has started already, or this is not a note of this customer. Raise an alert then; it stays empty, and
+    /// may be started without the note.
+    pub fn start(&mut self, tenant: [u8; 16], owner: [u8; 32], site: Site<'a>, key: CustomerKey, start: Start) -> bool {
+        if self.key.is_some() || !self.log.start(tenant, owner) {
+            return false;
+        }
+        (self.tenant, self.site) = (tenant, site);
+        let known = match start {
+            Start::First => true,
+            Start::Kept(note) => self.remember(&key, note).is_some(),
             // An end that no chain reaches: everything in it is read, and it is never complete.
             Start::NoNote(random) => {
-                h.start = random;
-                h.log.remember(Memory { head: NOWHERE, next: None });
+                self.start = random;
+                self.log.remember(Memory { head: NOWHERE, next: None });
+                true
             }
-        }
-        Some(h)
+        };
+        self.key = known.then_some(key);
+        known
     }
 
     // ------------------------------------------------------------ the note
@@ -396,7 +419,7 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
         Some(len)
     }
 
-    fn remember(&mut self, note: &[u8]) -> Option<()> {
+    fn remember(&mut self, key: &CustomerKey, note: &[u8]) -> Option<()> {
         let (version, rest) = note.split_first()?;
         let (tenant, rest) = rest.split_first_chunk::<16>()?;
         let (number, rest) = rest.split_first_chunk::<8>()?;
@@ -407,7 +430,7 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
         let head = Head { number: u64::from_be_bytes(*number), digest: *digest };
         if !sealed.is_empty() {
             self.sealed.get_mut(..sealed.len())?.copy_from_slice(sealed);
-            let n = self.key.open(Kind::Change, &self.tenant, head.number.checked_add(1)?, sealed, &mut self.record)?;
+            let n = key.open(Kind::Change, &self.tenant, head.number.checked_add(1)?, sealed, &mut self.record)?;
             let (digest, change) = read(self.record.get(..n)?)?;
             self.pending = Some(Pending { digest, whom: takes(&change), len: sealed.len() });
         }
@@ -452,6 +475,9 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
         if self.said {
             return Need::Tell;
         }
+        if self.key.is_none() {
+            return Need::Nothing;
+        }
         if self.job.is_some_and(|(_, until)| time.up < until) || time.up < self.retry {
             return Need::Nothing;
         }
@@ -465,7 +491,7 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
         let Some(n) = n else { return Need::Nothing };
         self.jobs = self.jobs.wrapping_add(1);
         let job = Job(self.jobs);
-        self.job = Some((job, time.up.saturating_add(JOB_SECS)));
+        (self.job, self.read) = (Some((job, time.up.saturating_add(JOB_SECS))), 0);
         if matches!(self.state, State::Keep(_)) { Need::Keep(job, n) } else { Need::Send(job, n) }
     }
 
@@ -483,32 +509,51 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
         }
     }
 
-    /// The store's answer to [`Need::Send`]. `None`: there was none, or the connection broke.
-    pub fn replied(&mut self, job: Job, reply: Option<&[u8]>, time: Time) {
-        if !self.done(job) {
-            return;
+    /// The store's answer to [`Need::Send`]. `None`: there was none, or the connection broke. `true`: call again with the same
+    /// answer. One change is checked in a call, because a check of signatures takes long and a page has many.
+    #[must_use]
+    pub fn replied(&mut self, job: Job, reply: Option<&[u8]>, time: Time) -> bool {
+        if self.job.is_none_or(|(open, _)| open != job) {
+            return false;
         }
-        match (self.state, reply.and_then(Reply::decode)) {
-            (State::Load, Some(Reply::Page(page))) => {
-                let before = self.log.head();
-                for sealed in page {
-                    let number = self.next();
-                    let n = self.key.open(Kind::Change, &self.tenant, number, sealed, &mut self.record);
-                    let Some(n) = n else {
-                        // Not from here. It stops changes, but does not lock people out: one row would be enough for that.
-                        self.complete |= self.log.is_current();
-                        self.hold();
-                        return self.stop(Alarm::Foreign(number));
-                    };
-                    if self.apply(n).is_none() {
-                        self.complete = false;
-                        return self.stop(Alarm::OldNote(number));
-                    }
+        let reply = reply.and_then(Reply::decode);
+        if let (State::Load, Some(Reply::Page(mut page))) = (self.state, reply) {
+            if let Some(sealed) = page.nth(self.read) {
+                self.read = self.read.saturating_add(1);
+                if self.take_in(sealed) {
+                    return true;
                 }
-                if self.log.head() == before {
-                    self.loaded();
-                }
+            } else if self.read == 0 {
+                self.loaded();
             }
+            self.job = None;
+            return false;
+        }
+        self.job = None;
+        self.answered(reply, time);
+        false
+    }
+
+    /// The next record of the chain. `false`: stopped.
+    fn take_in(&mut self, sealed: &[u8]) -> bool {
+        let number = self.next();
+        let Some(n) = self.key.as_ref().and_then(|k| k.open(Kind::Change, &self.tenant, number, sealed, &mut self.record)) else {
+            // Not from here. It stops changes, but does not lock people out: one row would be enough for that.
+            self.complete |= self.log.is_current();
+            self.hold();
+            self.stop(Alarm::Foreign(number));
+            return false;
+        };
+        let good = self.apply(n).is_some();
+        if !good {
+            self.complete = false;
+            self.stop(Alarm::OldNote(number));
+        }
+        good
+    }
+
+    fn answered(&mut self, reply: Option<Reply>, time: Time) {
+        match (self.state, reply) {
             (State::Write, Some(Reply::Kept)) => match self.mine().and_then(|n| self.apply(n)) {
                 Some(()) => self.state = State::Keep(Then::Ready),
                 None => self.stop(Alarm::Own),
@@ -586,7 +631,7 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
     /// Open the pending record. Returns its length.
     fn mine(&mut self) -> Option<usize> {
         let sealed = self.sealed.get(..self.pending?.len)?;
-        self.key.open(Kind::Change, &self.tenant, self.log.head().number.checked_add(1)?, sealed, &mut self.record)
+        self.key.as_ref()?.open(Kind::Change, &self.tenant, self.log.head().number.checked_add(1)?, sealed, &mut self.record)
     }
 
     /// Take over the record that is being looked at.
@@ -630,7 +675,7 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
     fn saw(&mut self, seen: Seen, v: Visitor, time: Time) {
         // Without a place it is not said now, and so again at the next occasion instead of in an hour.
         let say = self.room(ATTACKS) >= watch::MOST;
-        for f in self.watch.see(seen, v.address, time.up, say).into_iter().flatten() {
+        for f in self.watch.see(seen, v.address(), time.up, say).into_iter().flatten() {
             self.tell(Event::Attack(f));
         }
     }
@@ -682,7 +727,7 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
         let token = hash(token);
         let Some(slot) = self.sessions.iter_mut().find(|s| s.as_ref().is_some_and(|s| s.token == token)) else { return Err(No::NotSignedIn) };
         let Some(open) = slot else { return Err(No::NotSignedIn) };
-        let (user, elsewhere) = (open.session.user, open.visitor != v.id);
+        let (user, elsewhere) = (open.session.user, open.visitor != v.id());
         let role = match open.session.check(&self.log, time) {
             Ok(role) => role,
             // The clock may come back. Until then nobody is in, and nobody is thrown out.
@@ -743,7 +788,7 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
         }
         // There is one: everybody has at most `PER_PERSON`, and nobody is left who does not belong here.
         let place = self.sessions.iter_mut().find(|s| s.is_none()).ok_or(No::Refused(Refusal { why: Why::TooMany, user: Some(user) }))?;
-        *place = Some(Open { token: hash(token), visitor: v.id, used: time.up, session });
+        *place = Some(Open { token: hash(token), visitor: v.id(), used: time.up, session });
         self.tell(Event::SignedIn(user));
         self.saw(Seen::SignedIn(user), v, time);
         Ok((user, role))
@@ -908,16 +953,18 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
         let (digest, change) = read(record).ok_or(SPACE)?;
         let by = change.author;
         if second {
-            let new = Waiting::new(&self.log, record, time, &self.site);
-            let earlier = self.second.take().filter(|w| w.open(&self.log, time).is_some());
-            self.second = new.map(|w| if let Some(e) = &earlier { w.replaces(e) } else { w });
+            let earlier = self.second.as_ref().filter(|w| w.open(&self.log, time).is_some()).map(Waiting::until);
+            self.second = Waiting::new(&self.log, record, time, &self.site);
+            if let (Some(w), Some(until)) = (&mut self.second, earlier) {
+                w.not_after(until);
+            }
             self.tell(Event::Proposed { by });
             return Ok(Accepted::WaitsForSecond);
         }
         let adds = matches!(change.op, Op::AddKey { .. });
         let whom = takes(&change);
         // It always has room: checked above.
-        let len = self.key.seal(Kind::Change, &self.tenant, change.number, record, &mut self.sealed).ok_or(SPACE)?;
+        let len = self.key.as_ref().and_then(|k| k.seal(Kind::Change, &self.tenant, change.number, record, &mut self.sealed)).ok_or(SPACE)?;
         self.pending = Some(Pending { digest, whom, len });
         (self.second, self.retry, self.refused) = (None, 0, false);
         self.state = State::Keep(Then::Write);
@@ -951,7 +998,7 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
         let person = self.session(token, v, time)?.0.user;
         let space = No::Refused(Why::Space.into());
         let mut sealed = [0; MAX_NAME];
-        let n = self.key.seal(Kind::Name, &self.tenant, person, name, &mut sealed).ok_or(space)?;
+        let n = self.key.as_ref().and_then(|k| k.seal(Kind::Name, &self.tenant, person, name, &mut sealed)).ok_or(space)?;
         let name = sealed.get(..n).ok_or(space)?;
         Request::SetName { tenant: self.tenant, person, name }.encode(out).ok_or(space)
     }
@@ -972,6 +1019,6 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
     /// not a name of this customer.
     pub fn name(&self, entry: &[u8], out: &mut [u8]) -> Option<(u64, usize)> {
         let (person, sealed) = heqk_idstore::named(entry)?;
-        Some((person, self.key.open(Kind::Name, &self.tenant, person, sealed, out)?))
+        Some((person, self.key.as_ref()?.open(Kind::Name, &self.tenant, person, sealed, out)?))
     }
 }

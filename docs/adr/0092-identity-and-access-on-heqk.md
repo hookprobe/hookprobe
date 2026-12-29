@@ -199,6 +199,11 @@ build them a second time. What is left for its own caller is at the top of that 
 - ✓ Record a change before it counts as done, and raise an alert for every one by the owner key and every one that takes away an admin or
   the admin role, also by a recovery (`Event::alert`). One admin can still do that to all the others; it does not give them a second
   admin, but it leaves them alone.
+- Give the clock only when a second source agrees with it. The first time after a start comes from the network and is not signed, so
+  one forged answer could put the list of changes years ahead, and then only the owner key could go on. ✓ As a second line, a change
+  more than 180 days after the one before it needs the owner key. That is twice the time of a review, so that an admin who is late
+  can still confirm the list. Without a clock nobody is in, so the owner's own way to the device must not lead through here.
+- ✓ Check one change in a call. A page of them could take longer than an isolated server is given.
 - When a person has just made a passkey, the page asks for exactly that one. Otherwise the browser may offer an older one of theirs.
 - Tell a stranger only "refused". The reason goes to the record.
 - The invited person makes the invitation's key and gives only its public half. Whoever holds the secret half becomes that person.

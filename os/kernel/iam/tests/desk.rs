@@ -18,7 +18,7 @@ fn at(up: u64) -> Time {
     Time { up, clock: Some(T0 + up) }
 }
 fn who(n: u8) -> Visitor {
-    Visitor { id: [n; 16], address: [n; 16] }
+    Visitor::v4([n; 16], [n; 4])
 }
 
 struct World {
@@ -350,6 +350,20 @@ fn how_long_a_session_lasts() {
     assert_eq!(a.clone().check(&l, at(up)), Err(Ended::Person));
 }
 
+/// Everybody with IPv4 is not one address, however it is written. Whoever has an IPv6 /64 is one.
+#[test]
+fn addresses() {
+    let long = |a: [u8; 4]| [&[0; 10][..], &[255; 2], &a].concat().try_into().unwrap();
+    let (a, b) = ([192, 0, 2, 1], [192, 0, 2, 2]);
+    assert_eq!(Visitor::v4([1; 16], a), Visitor::v6([1; 16], long(a)));
+    assert_eq!(Visitor::v4([1; 16], a).address(), long(a));
+    assert_ne!(Visitor::v4([1; 16], a).address(), Visitor::v6([1; 16], long(b)).address());
+    let six = |net: u8, host: u8| Visitor::v6([1; 16], [32, 1, 13, 184, 0, 0, 0, net, 0, 0, 0, 0, 0, 0, 0, host]);
+    assert_eq!(six(1, 1), six(1, 2));
+    assert_ne!(six(1, 1), six(2, 1));
+    assert_eq!((six(1, 1).id(), six(1, 1).address()), ([1; 16], [32, 1, 13, 184, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]));
+}
+
 /// Nobody signs in while the clock is not set or the customer's chain is not loaded.
 #[test]
 fn not_ready() {
@@ -370,9 +384,9 @@ fn many_strangers() {
     // Ana is in the middle of a change when they come
     w.desk.ask_change(&w.log, Author::Person(&a), me, Op::RemoveUser { user: 3 }, at(w.up)).unwrap();
     // one address gets four open questions; for a fifth the oldest goes, and nobody else's
-    let same = |n| Visitor { id: [n; 16], address: [99; 16] };
+    let same = |n| Visitor::v4([n; 16], [99; 4]);
     w.ask(who(98));
-    let here = Visitor { id: [5; 16], address: [99; 16] };
+    let here = Visitor::v4([5; 16], [99; 4]);
     let r = w.random();
     w.desk.ask_confirm(here, &a, [1; 32], at(w.up), r).unwrap();
     for n in 100..105 {
@@ -684,7 +698,7 @@ fn a_change_of_ones_own_keys_waits() {
     x.desk.ask_change(&other, Author::Owner, va, Op::Invite { role: Role::Admin, key: *ed(25).pk, until }, at(x.up)).unwrap();
     let c = add(&mut x, vd, &b); // Bob in a second browser
     let his = add(&mut x, vb, &b);
-    assert_ne!(vb.id, vd.id);
+    assert_ne!(vb.id(), vd.id());
     x.finish(vb, &Proof::Touch(bob.get(&his).touch())).unwrap();
     assert_eq!(why(x.finish(vd, &Proof::Touch(bob.get(&c).touch()))), Why::Change(Refused::Order));
 

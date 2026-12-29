@@ -188,7 +188,7 @@ impl Server {
                 }
                 Need::Send(job, n) => {
                     let r = self.store.ask(&out[..n]);
-                    self.host.replied(job, r.as_deref().ok(), self.time());
+                    while self.host.replied(job, r.as_deref().ok(), self.time()) {}
                 }
             }
         }
@@ -346,7 +346,7 @@ impl Server {
         let known: Option<[u8; 16]> = array("visitor").and_then(|v| v.try_into().ok());
         let id = known.unwrap_or_else(random);
         let fields = String::from_utf8_lossy(&body).lines().filter_map(|l| l.split_once('=')).filter_map(|(k, v)| Some((k.to_string(), unhex(v.trim())?))).collect();
-        let q = Asked { path: &path, fields, visitor: Visitor { id, address: [0; 16] }, session: array("session").and_then(|v| v.try_into().ok()) };
+        let q = Asked { path: &path, fields, visitor: Visitor::v4(id, [127, 0, 0, 1]), session: array("session").and_then(|v| v.try_into().ok()) };
         let r = if own { self.answer(&q) } else { Err("another site".into()) };
         let (code, text, token) = match r {
             Ok((t, k)) => ("200 OK", t, k),
@@ -382,7 +382,8 @@ fn main() {
         Ok(n) => Start::Kept(n),
     };
     // The key is a test key: where the real one comes from is open (ADR 0092 D9).
-    let host = Host::new(TENANT, owner, Site { origin, rp_id_hash: rp }, CustomerKey::new(&[6; 32]), start).expect("the note is damaged");
+    let mut host = Host::empty();
+    assert!(host.start(TENANT, owner, Site { origin, rp_id_hash: rp }, CustomerKey::new(&[6; 32]), start), "the note is damaged");
     let mut s = Server {
         origin,
         start: Instant::now(),

@@ -22,7 +22,7 @@ fn at(up: u64) -> Time {
     Time { up, clock: Some(T0 + up) }
 }
 fn who(n: u8) -> Visitor {
-    Visitor { id: [n; 16], address: [n; 16] }
+    Visitor::v4([n; 16], [n; 4])
 }
 /// The browser of whoever does something, unless a test says otherwise.
 const HERE: u8 = 202;
@@ -30,7 +30,8 @@ fn here() -> Visitor {
     who(HERE)
 }
 fn begin(tenant: [u8; 16], start: Start) -> Option<H> {
-    Host::new(tenant, *ed(1).pk, Site { origin: ORIGIN, rp_id_hash: rp() }, CustomerKey::new(&[7; 32]), start)
+    let mut h = H::empty();
+    h.start(tenant, *ed(1).pk, Site { origin: ORIGIN, rp_id_hash: rp() }, CustomerKey::new(&[7; 32]), start).then_some(h)
 }
 fn buffer() -> Box<[u8; MAX_NOTE]> {
     Box::new([0; MAX_NOTE])
@@ -146,7 +147,7 @@ impl Dev {
                     self.step()?;
                     let r = self.db.answer(&out[..n]);
                     self.step()?;
-                    self.h.replied(job, Some(&r), at(self.up));
+                    while self.h.replied(job, Some(&r), at(self.up)) {}
                 }
             }
         }
@@ -275,7 +276,7 @@ fn a_day() {
     d.run().unwrap();
     assert_eq!((d.h.written(&w), d.me(&bob)), (Written::Yes, Ok((3, Role::Analyst))));
     // everything that happened is told, by number, in order; Bob tried three things that are not for him
-    let tried = Event::Attack(Finding { kind: Kind::Probing, user: Some(3), address: [HERE; 16], count: 3 });
+    let tried = Event::Attack(Finding { kind: Kind::Probing, user: Some(3), address: here().address(), count: 3 });
     let changed = Event::Changed { number: 5, by: 1, whom: 3, what: What::Role(Role::Analyst), admin_less: false };
     assert_eq!(d.events.iter().filter(|e| !matches!(e, Event::Refused(_))).copied().collect::<Vec<_>>(), [Event::SignedIn(1), Event::SignedIn(3), tried, changed]);
     d.h.sign_out(&bob);
@@ -353,7 +354,7 @@ fn a_removal_is_not_lost() {
     d.restart();
     d.events.clear();
     let (Need::Send(job, _), _) = d.need() else { panic!() };
-    d.h.replied(job, None, at(d.up));
+    while d.h.replied(job, None, at(d.up)) {}
     d.up += RETRY_SECS;
     loop {
         // the chain is read to its end, by and by; he is out all the time
@@ -361,11 +362,11 @@ fn a_removal_is_not_lost() {
         let (need, bytes) = d.need();
         let Need::Send(job, _) = need else { break };
         if bytes == sent {
-            d.h.replied(job, None, at(d.up));
+            while d.h.replied(job, None, at(d.up)) {}
             break;
         }
         let r = d.db.answer(&bytes);
-        d.h.replied(job, Some(&r), at(d.up));
+        while d.h.replied(job, Some(&r), at(d.up)) {}
     }
     assert_eq!((d.h.written(&w), d.h.health(), d.sign_in(&pk(13)), d.sign_in(&pk(11)).is_ok()), (Written::WillBe, Health::Writing, Err(No::Busy), true));
     // exactly the same bytes as before the cut, so it does not matter if both arrive
@@ -383,12 +384,12 @@ fn a_removal_is_not_lost() {
         for turn in 0..2 {
             let mut b = vec![0; 16];
             let n = refusal.encode(&mut b).unwrap();
-            d.h.replied(job, Some(&b[..n]), at(d.up));
+            while d.h.replied(job, Some(&b[..n]), at(d.up)) {}
             assert_eq!((d.me(&bob), d.me(&ana)), (Err(No::Busy), Ok((1, Role::Admin))));
             if turn == 0 {
                 let (Need::Send(read, _), ask) = d.need() else { panic!() };
                 let r = d.db.answer(&ask);
-                d.h.replied(read, Some(&r), at(d.up));
+                while d.h.replied(read, Some(&r), at(d.up)) {}
                 let (Need::Send(again, _), same) = d.need() else { panic!() };
                 assert!(same == bytes);
                 job = again;
@@ -444,33 +445,33 @@ fn an_answer_belongs_to_one_job() {
     assert!(again == note && old != keep);
     // the note that was given up is not the one that counts, and an answer of the store is not a note
     d.h.kept(old);
-    d.h.replied(old, Some(yes), at(d.up));
+    while d.h.replied(old, Some(yes), at(d.up)) {}
     assert_eq!((d.need().0, d.h.health()), (Need::Nothing, Health::Writing));
     d.h.kept(keep);
     let (Need::Send(first, _), bytes) = d.need() else { panic!() };
     d.h.kept(keep);
     d.h.kept(old);
-    d.h.replied(keep, Some(yes), at(d.up));
+    while d.h.replied(keep, Some(yes), at(d.up)) {}
     assert_eq!((d.h.written(&w), d.need().0), (Written::WillBe, Need::Nothing));
     d.up += JOB_SECS;
     let (Need::Send(second, _), same) = d.need() else { panic!() };
     assert!(same == bytes);
-    d.h.replied(first, Some(yes), at(d.up));
+    while d.h.replied(first, Some(yes), at(d.up)) {}
     assert_eq!(d.h.written(&w), Written::WillBe);
     d.db.answer(&bytes);
-    d.h.replied(second, Some(yes), at(d.up));
+    while d.h.replied(second, Some(yes), at(d.up)) {}
     assert_eq!(d.h.written(&w), Written::Yes);
-    d.h.replied(second, Some(yes), at(d.up));
+    while d.h.replied(second, Some(yes), at(d.up)) {}
     d.run().unwrap();
     assert_eq!((d.h.health(), d.db.changes.len()), (Health::Ready, 5));
     // a page that comes twice while the chain is read
     d.restart();
     let (Need::Send(first, _), ask) = d.need() else { panic!() };
     let page = d.db.answer(&ask);
-    d.h.replied(first, Some(&page), at(d.up));
-    d.h.replied(first, Some(&page), at(d.up));
+    while d.h.replied(first, Some(&page), at(d.up)) {}
+    while d.h.replied(first, Some(&page), at(d.up)) {}
     let (Need::Send(..), _) = d.need() else { panic!() };
-    d.h.replied(first, Some(&page), at(d.up));
+    while d.h.replied(first, Some(&page), at(d.up)) {}
     assert_eq!(d.h.changes(), 2);
     d.up += JOB_SECS;
     d.run().unwrap();
@@ -529,7 +530,7 @@ fn the_store_does_not_answer() {
     let mut unavailable = vec![0; 16];
     let n = Reply::Unavailable.encode(&mut unavailable).unwrap();
     for answer in [None, Some(&unavailable[..n]), Some(&b"nonsense"[..]), Some(&[][..])] {
-        d.h.replied(job, answer, at(d.up));
+        while d.h.replied(job, answer, at(d.up)) {}
         d.up += RETRY_SECS - 1;
         assert_eq!(d.need().0, Need::Nothing);
         d.up += 1;
@@ -539,13 +540,13 @@ fn the_store_does_not_answer() {
         assert_eq!(d.invite(Role::Viewer, 105), Err(No::Busy));
         assert_eq!((d.me(&bob), d.me(&ana)), (Err(No::Busy), Ok((1, Role::Admin))));
     }
-    d.h.replied(job, None, at(d.up));
+    while d.h.replied(job, None, at(d.up)) {}
     d.wait(RETRY_SECS);
     assert_eq!((d.h.written(&w), d.me(&bob)), (Written::Yes, Err(No::Ended(Ended::Person))));
     // it does not answer while the chain is read, either
     d.restart();
     let (Need::Send(job, _), _) = d.need() else { panic!() };
-    d.h.replied(job, None, at(d.up));
+    while d.h.replied(job, None, at(d.up)) {}
     assert_eq!((d.need().0, d.sign_in(&pk(11)), d.h.health(), d.h.changes()), (Need::Nothing, Err(No::NotLoaded), Health::Loading, 0));
     assert_eq!(d.invite(Role::Viewer, 105), Err(No::NotLoaded));
     d.wait(RETRY_SECS);
@@ -620,7 +621,7 @@ fn attacks() {
     assert_eq!(attack(&mut d), []);
     assert!(d.h.who(&ana, who(7), at(d.up)).is_ok()); // it observes
     d.run().unwrap();
-    assert_eq!(d.events, [Event::Attack(Finding { kind: Kind::SessionElsewhere, user: Some(1), address: [7; 16], count: 1 })]);
+    assert_eq!(d.events, [Event::Attack(Finding { kind: Kind::SessionElsewhere, user: Some(1), address: who(7).address(), count: 1 })]);
     d.events.clear();
     // somebody tries every door
     let (t, mut out) = (at(d.up), vec![0; MAX_NOTE]);
@@ -779,6 +780,84 @@ fn out_from_the_approval_on() {
         d.run().unwrap();
         assert_eq!((d.h.health(), d.me(&bob).is_ok()), (Health::Ready, what == 2), "{what}");
     }
+}
+
+/// It lives in a static and starts once. Until then nothing happens and nobody gets in.
+#[test]
+fn before_the_start() {
+    let mut h = H::empty();
+    let mut out = buffer();
+    assert_eq!((h.need(at(10), &mut out), h.health(), h.the_end()), (Need::Nothing, Health::Loading, None));
+    assert_eq!(h.ask_sign_in(here(), at(10), [1; 32]), Err(No::NotLoaded));
+    assert_eq!(h.owner_change(here(), Op::RemoveUser { user: 1 }, at(10)), Err(No::NotLoaded));
+    h.reload();
+    let site = || Site { origin: ORIGIN, rp_id_hash: rp() };
+    let start = |h: &mut H, start| h.start(T, *ed(1).pk, site(), CustomerKey::new(&[7; 32]), start);
+    // a note of somebody else, or half of one with a change in it: still empty, and it can go on without the note
+    let mut d = Dev::two_people();
+    d.owner(Op::RemoveUser { user: 3 }).unwrap();
+    d.sent();
+    let (whole, n) = (d.note.clone(), d.note.len());
+    assert!(!start(&mut h, Start::Kept(&whole[..n - 1])));
+    assert_eq!((h.need(at(10), &mut out), h.health()), (Need::Nothing, Health::Loading));
+    assert!(start(&mut h, Start::NoNote([5; 32])));
+    assert!(!start(&mut h, Start::First));
+    d.h = h;
+    d.run().unwrap();
+    assert_eq!((d.h.health(), d.h.the_end().unwrap()[72..].to_vec()), (Health::Stopped(Alarm::NoNote), vec![5; 32]));
+}
+
+/// One change is checked in a call, however many a page has. When the line breaks in between, it goes on from there.
+#[test]
+fn one_change_in_a_call() {
+    let mut d = Dev::two_people();
+    d.restart();
+    let (Need::Send(job, _), ask) = d.need() else { panic!() };
+    let page = d.db.answer(&ask);
+    assert_eq!(d.h.changes(), 0);
+    assert!(d.h.replied(job, Some(&page), at(d.up)));
+    assert_eq!((d.h.changes(), d.h.health(), d.sign_in(&pk(11))), (1, Health::Loading, Err(No::NotLoaded)));
+    assert_eq!(d.need().0, Need::Nothing); // the answer is still being read
+    assert!(d.h.replied(job, Some(&page), at(d.up)));
+    assert_eq!(d.h.changes(), 2);
+    assert!(!d.h.replied(job, Some(&page), at(d.up)));
+    assert!(!d.h.replied(job, Some(&page), at(d.up))); // done with it
+    let (Need::Send(job, _), ask) = d.need() else { panic!() };
+    let page = d.db.answer(&ask);
+    assert!(d.h.replied(job, Some(&page), at(d.up)));
+    assert!(!d.h.replied(job, None, at(d.up)));
+    assert_eq!(d.h.changes(), 3);
+    d.wait(RETRY_SECS);
+    assert_eq!((d.h.changes(), d.h.health()), (4, Health::Ready));
+}
+
+/// The clock is wrong by years. An admin's change does not write that down, somebody is told, and the owner key goes on.
+#[test]
+fn a_wrong_clock() {
+    let years = |up| Time { up, clock: Some(T0 + up + 9 * 365 * 86400) };
+    let mut d = Dev::two_people();
+    let ana = d.sign_in(&pk(11)).unwrap();
+    d.run().unwrap();
+    d.events.clear();
+    let r = d.h.ask_change(&ana, here(), Op::Review, years(d.up));
+    assert_eq!(why(r), Why::Change(heqk_idlog::Refused::Ahead));
+    d.run().unwrap();
+    assert_eq!((d.events.len(), d.events[0].alert()), (1, true));
+    d.change(&ana, &pk(11), Op::Review).unwrap();
+    d.run().unwrap();
+    // nobody has changed anything for longer than that: the owner key says that the time is right
+    d.up += heqk_idlog::QUIET_SECS + 1;
+    let ana = d.sign_in(&pk(11)).unwrap();
+    assert_eq!(why(d.change(&ana, &pk(11), Op::Review)), Why::Change(heqk_idlog::Refused::Ahead));
+    d.owner(Op::SetRole { user: 1, role: Role::Admin }).unwrap();
+    d.run().unwrap();
+    d.change(&ana, &pk(11), Op::Review).unwrap();
+    // no clock: nobody is in, and nothing is written
+    let none = Time { up: d.up, clock: None };
+    d.run().unwrap();
+    assert_eq!(d.h.who(&ana, here(), none), Err(No::Ended(Ended::NoClock)));
+    assert_eq!(why(d.h.owner_change(here(), Op::RemoveUser { user: 3 }, none)), Why::NoClock);
+    assert!(d.me(&ana).is_ok());
 }
 
 /// Three admins. While Bob looks at Ana's proposal, Cleo cannot put another one in its place.
@@ -963,7 +1042,7 @@ fn nobody_pushes_out_alarms() {
             }
             (Need::Send(job, _), bytes) => {
                 let r = d.db.answer(&bytes);
-                d.h.replied(job, Some(&r), at(d.up));
+                while d.h.replied(job, Some(&r), at(d.up)) {}
             }
             _ => {}
         }
@@ -991,7 +1070,7 @@ fn nobody_pushes_out_alarms() {
     let (Need::Send(job, _), _) = e.need() else { panic!() };
     e.h.owner_change(here(), Op::Review, at(e.up)).unwrap_err();
     assert_eq!(e.need().0, Need::Nothing);
-    e.h.replied(job, Some(&[]), at(e.up));
+    while e.h.replied(job, Some(&[]), at(e.up)) {}
 }
 
 /// The device takes every event at once, and a stranger causes the next one before every step. The change still ends.
@@ -1009,7 +1088,7 @@ fn a_change_ends_while_a_stranger_knocks() {
             }
             (Need::Send(job, _), bytes) => {
                 let r = d.db.answer(&bytes);
-                d.h.replied(job, Some(&r), at(d.up));
+                while d.h.replied(job, Some(&r), at(d.up)) {}
             }
             (Need::Tell, _) => d.tell(),
             (Need::Nothing, _) => {}
@@ -1029,6 +1108,21 @@ fn looking_again_is_loading() {
     assert_eq!(d.h.health(), Health::Stopped(Alarm::Foreign(5)));
     d.h.reload();
     assert_eq!(d.h.health(), Health::Loading);
+    // nobody has taken the alarm yet, and somebody inside signs in and out all day: it is still there
+    d.restart();
+    while d.h.health() == Health::Loading {
+        let (Need::Send(job, _), bytes) = d.need_now() else { panic!() };
+        let r = d.db.answer(&bytes);
+        while d.h.replied(job, Some(&r), at(d.up)) {}
+    }
+    d.events.clear();
+    for _ in 0..40 {
+        let t = d.sign_in(&pk(13)).unwrap();
+        d.h.sign_out(&t);
+    }
+    d.tell();
+    assert_eq!(d.events.iter().filter(|e| **e == Event::Stopped(Alarm::Foreign(5))).count(), 1);
+    d.h.reload();
     d.db.changes.pop();
     d.run().unwrap();
     assert_eq!(d.h.health(), Health::Ready);
@@ -1043,7 +1137,7 @@ fn an_attack_without_a_place_is_said_later() {
         let c = d.h.ask_sign_in(who(from), at(d.up), r).unwrap();
         d.h.sign_in(who(from), &pk(99).get(&c).touch(), at(d.up), &token).unwrap_err();
     };
-    let guessing = |d: &Dev, from: u8| d.events.iter().filter(|e| matches!(e, Event::Attack(f) if f.kind == Kind::Guessing && f.address == [from; 16])).count();
+    let guessing = |d: &Dev, from: u8| d.events.iter().filter(|e| matches!(e, Event::Attack(f) if f.kind == Kind::Guessing && f.address == who(from).address())).count();
     for from in 100..112 {
         for _ in 0..10 {
             knock(&mut d, from);
@@ -1176,7 +1270,7 @@ fn signing_in_while_a_change_goes_on() {
             match d.need() {
                 (Need::Send(job, _), bytes) => {
                     let r = d.db.answer(&bytes);
-                    d.h.replied(job, Some(&r), at(d.up));
+                    while d.h.replied(job, Some(&r), at(d.up)) {}
                 }
                 (Need::Keep(job, _), note) => {
                     d.note = note;
@@ -1243,7 +1337,7 @@ fn a_touch_that_waits_is_kept() {
     let ana = d.sign_in(&Pk { counter: 7, ..pk(11) }).unwrap();
     assert_eq!(why(d.change(&ana, &Pk { counter: 6, ..pk(11) }, Op::Review)), Why::CopiedKey);
     d.run().unwrap();
-    assert!(d.events.contains(&Event::Attack(Finding { kind: Kind::CopiedKey, user: Some(1), address: [HERE; 16], count: 1 })));
+    assert!(d.events.contains(&Event::Attack(Finding { kind: Kind::CopiedKey, user: Some(1), address: here().address(), count: 1 })));
 }
 
 #[test]
@@ -1337,7 +1431,7 @@ fn any_order() {
                     if dice(4) > 0 {
                         back.remove(i);
                     }
-                    d.h.replied(job, if dice(6) > 0 { Some(&r) } else { None }, at(d.up));
+                    while d.h.replied(job, if dice(6) > 0 { Some(&r) } else { None }, at(d.up)) {}
                 }
                 12 => d.up += dice(40),
                 13 if dice(6) == 0 => {
