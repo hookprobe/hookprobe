@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # 139: Many places after a restart (plan, 2026-12-29)
 
-**Status:** plan, written 2026-12-29 at the operator's word ("ok, continue building the next gap"), amended the same day after the intel-data session's answer (section 7), before any count. Nothing is counted yet. The count starts only after the intel-data session has answered this plan and both the plan and its register entry are on main.
+**Status: counted 2026-12-29. In this estimate a restart stays below 48 (highest 30); the strict count does not (88). Section 8.** Until the count this document was the plan, and what follows down to section 7 is that plan unchanged: written 2026-12-29 at the operator's word ("ok, continue building the next gap"), amended the same day after the intel-data session's answer (section 7), before any count. It said then: nothing is counted yet, and the count starts only after the intel-data session has answered this plan and both the plan and its register entry are on main.
 
 ## 1. Why
 
@@ -76,3 +76,39 @@ A device that relays strangers' traffic may reach addresses it never looked up. 
 ## 7. Changes after the intel-data session's answer (2026-12-29, before any count)
 
 It found the use fair (a new question, an estimate, nothing goes into the kernel from it) and accepted the plan with six changes, all made above: restarts every 7 hours, with its made-up case in the self-test (60 addresses looked up at 04:00 and used at 05:00: a 6-hour step reads 2, a 7-hour step 60 and more); the same 120 hours for every way; the share only over restarts with a whole horizon and traffic; the limit that nothing restarted in the recording; saving the names as a fourth remedy; and the weaker words for the outcomes. Its entry: `5ca4aeda74198f0ec21ea653c15caf3014f5341e`, to be on main with plan and program before the count. It recounts the totals with its own program.
+
+## 8. Result (2026-12-29)
+
+One run, after hookprobe/hookprobe#3265 was merged and a freshly fetched main held this plan, the program (sha256 `4b79d1032be96005bb14a841197568ac3e4947b0fcd84a3d1b3026ce0ae3476e`) and the intel-data session's entry. The 27 saved tables together: sha256 begins `78370657e3a34fd9`. 7,709 restarts counted for the share (a whole 120 hours inside the recording, with traffic).
+
+**The check that could void the run holds:** without a restart the plain count reads 27, 24, 14, 9, 8, as in doc 138.
+
+| Way | plain: highest readings | plain: devices at 48 | strict: highest readings | strict: devices at 48 | strict: restarts that reach 48 |
+|---|---|---|---|---|---|
+| no restart (names saved) | 27, 24, 14, 9, 8 | 0 | 61, 49, 44, 41, 36 | 2 | (none tried) |
+| today | 30, 24, 14, 12, 11 | 0 | 88, 69, 63, 50, 49 | 5 | 330 of 7,709 (4.3%) |
+| grace 1 hour | 28, 24, 14, 10, 9 | 0 | 83, 64, 59, 49, 47 | 4 | 239 (3.1%) |
+| grace 6 hours | 28, 24, 14, 10, 9 | 0 | 78, 59, 58, 49, 47 | 4 | 119 (1.5%) |
+| grace 24 hours | 28, 24, 14, 10, 9 | 0 | 65, 59, 53, 49, 47 | 4 | 67 (0.9%) |
+| grace 72 hours | 28, 24, 14, 9, 8 | 0 | 61, 59, 49, 46, 43 | 3 | 22 (0.3%) |
+| named only | 11, 8, 6, 6, 5 | 0 | 11, 8, 6, 6, 5 | 0 | 0 |
+
+In the plain count no restart reached 48 under any way.
+
+**Outcome, as fixed in section 4: IN THIS ESTIMATE A RESTART STAYS BELOW 48** (highest 30, 18 below).
+
+**My prediction was wrong.** I held 85% that "today" reaches 48 on two devices or more. It reaches 30.
+
+**What the figures say, and what they do not:**
+
+- **These devices look their names up again all the time.** If the lookup comes before the traffic (the plain count, usual but not measured here), a restart adds three places at the top: 30 against 27. The 147 networks of doc 138 are the case in which no name is ever learnt again; in this estimate that case does not last, because the next lookup is there before the next frame.
+- **The strict count says the opposite, and the tables cannot tell which is right.** With the frames before an answer counted as unnamed, a restart takes the highest reading from 61 to 88, five devices reach 48, and a grace brings it down only slowly. The whole difference lies inside single minutes. This is doc 138's limit again: tables kept by the minute cannot decide a question that turns on the order of a lookup and its first frame.
+- **So this count does not show that a remedy is needed, and does not show that none is.** It moves the weight: if the kernel sees the answer before the first frame, which it does when it is the resolver itself, a restart is nearly harmless. That is a question about the kernel's own order of events, and it can be answered on the bench in an hour: restart, then read the counter.
+- **"Named only" would hide more than half.** It reads 11 where the count with saved names reads 27: on the device with the most places, 16 of 27 are addresses that never had a name. Those are the addresses a relaying device would add. This count gives no reason to pay that price.
+- **No grace is taken from this count.** With the plain count none is needed; with the strict count none of those tried is enough.
+
+**Costs to keep in mind, if a remedy is ever chosen** (the Conductor's reading, before the count): a grace starts again at every restart, so someone who can cut the power more often than every Q hours keeps the unnamed places uncounted for good. "Named only" has that weakness always. Saved names do not have it; their cost is that the names a household visits stay on the device.
+
+**Limits, as before the count:** nothing restarted in the recording (a real restart makes devices connect anew, which this count cannot show); 27 smart-home devices of one laboratory; the kernel's limited table of names is not modelled; restarts every 7 hours only.
+
+**Spent:** the saved tables for this question. The intel-data session recounts the totals with its own program.
