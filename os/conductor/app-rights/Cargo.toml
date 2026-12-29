@@ -1,0 +1,13 @@
+# app-rights: what a signed program may do on heqk, as its manifest says it (ADR 0095, proposed). The kernel reads this
+# area of a package that is already verified, and gives nothing that is not in it. no_std, no alloc, no unsafe, no dependency.
+[package]
+name = "app-rights"
+version = "0.0.26"
+edition = "2021"
+publish = false
+license = "LicenseRef-HookProbe-HRL-1.0"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]

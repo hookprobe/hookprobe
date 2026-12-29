@@ -41,7 +41,7 @@ What HSDE gives K-NIR, for things its record names as open:
 | Open in ADR 0089 | With HSDE |
 |---|---|
 | An incident older than 7 days is explained by its detections only | The relations of that day are read from the segments |
-| After a restart the graph is empty | It could be filled from the last 7 days. **To be measured; the kernel session decides** |
+| After a restart the graph is empty | It could be filled from the last 7 days. The kernel session is for it, as a step of its own with its own test (2026-12-29) |
 | The record of sign-ins and actions, kept for one year (ADR 0092 D9) | It is being built as its own store (`os/kernel/actlog`) and **stays the record.** HSDE holds at most a copy to search |
 | Rights not used for 90 days cannot be counted from 7 days | Counted from that record, or its copy here |
 
@@ -139,7 +139,7 @@ Every event has: `id` (device, start number, counter), `kind`, `schema`, `tenant
 | Grouping | An array by node number; for pairs a fixed-size table with a secret key for each start | Nobody outside can choose addresses that collide |
 | Search over many segments | One coarse filter per hour, on disk | Filters for each segment in memory do not scale |
 | Catalogue | Small tree in HPSF: tenant, kind, time, place, checksum | |
-| Protection | Each segment is encrypted and checked as a whole block group (ChaCha20-Poly1305 or AES-GCM from the libraries that heqk already uses) under the tenant's key | Deleting the key deletes the data, copies too |
+| Protection | Each segment is encrypted and checked as a whole block group (ChaCha20-Poly1305 or AES-GCM from the libraries that heqk already uses) under the tenant's key. **The kernel holds the keys and seals; HSDE names the segment and never gets a key** (agreed with the kernel session 2026-12-29) | Deleting the key deletes the data, copies too |
 | Changing things | A small table by key (verdicts, blocks, lists) | Events stay as they were |
 
 **No separate journal.** HPSF saves several blocks together or not at all. The newest events are saved as small blocks and replaced by the
