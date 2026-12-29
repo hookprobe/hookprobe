@@ -12,7 +12,7 @@ let may_go = findings(&text, &approved)?.is_empty() && last_look(&text)?.is_empt
 
 - **`findings`** names each sentence that speaks of us and that is not on the list. It reads the title, the summaries, the
   text, the words behind pictures and the structured data.
-- **`last_look`** refuses what no text may say, approved or not: that a patch can wait, that HookProbe is open source, that
+- **`last_look`** refuses what no text may say, approved or not: that a patch can wait, a wrong word for our licence, that
   we protect against a flaw. A post about a flaw may name us only in `CLOSING`.
 - **An error is a no.** An entity the crate does not know, a control character or broken structured data is `Unreadable`.
 
