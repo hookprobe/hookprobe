@@ -35,6 +35,8 @@ on:
     branches: [main]
     paths:
       - "os/kernel/**"
+      - "os/neuro/**"         # as for a pull request: a merge that is quicker than the QEMU job ends that job, and
+      - "os/conductor/**"     # without these two lines nothing ran the gate on main (#3248, 2026-12-29)
       - "os/build/**"
       - "os/mission-control/**"
       - ".github/workflows/build-heqk.yml"

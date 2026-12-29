@@ -57,11 +57,11 @@ renew.py weekly WORK
 
 It fetches, builds `WORK/BLOCK.TXT` and `WORK/ALLOW.TXT` with `credits.txt` inside, checks them, compares the sources with `renewal.json` (the record of the last renewal: date, sums and name counts, no names), and writes `WORK/report.md`. After a PASS it writes the new record to `WORK/renewal.json`; committing that record is how main shows what changed in which week. On FAIL a person looks.
 
-**A renewal can be built again by somebody else.** `fetch` takes each source at one fixed version and writes its commit to `COMMITS.json`; the record names those commits and the sums of our own files that decide the result. `renew.py again WORK renewal.json` fetches exactly those versions, builds, and ends in SAME or NOT THE SAME LIST. Tried on 2026-12-29: three more builds of the day's list on the same computer, one of them with another Python version, all with the same bytes. On a second computer it has not been tried.
+**A renewal can be built again by somebody else.** `fetch` takes each source at one fixed version and writes its commit to `COMMITS.json`; the record names those commits and the sums of our own files that decide the result. `renew.py again WORK renewal.json` fetches exactly those versions, builds, and ends in SAME or NOT THE SAME LIST. Tried on 2026-12-29: three more builds of the day's list on the same computer, one of them with another Python version, all with the same bytes. The same day the record was built again on a second computer (Linux on x86, the first was a Mac): SAME.
 
 ### What the weekly job needs
 
-Written for whoever wires it into the factory; nothing of it exists yet.
+Wired in as `.github/workflows/shield-lists.yml` (Mondays, and on demand); what it does around `renew.py` is `tools/factory/shieldlist.py`. A source's newest commit moves almost every week: a new date or commit alone is not a changed record.
 
 | | |
 |---|---|
@@ -76,4 +76,4 @@ Written for whoever wires it into the factory; nothing of it exists yet.
 | On FAIL | one issue with `report.md`; nothing is proposed, and nobody builds on that run |
 | Never | signs, uploads to a device, changes `own_names.txt`, `exceptions.txt` or `must_open.txt`, or lowers a limit to make a run pass |
 
-The job is not wired into the factory yet. It signs nothing and sends nothing to a device: how a renewed list is signed and how it reaches devices that are online, offline or never connected is a separate design, open (doc 135). Read every source's terms again once a year.
+The job signs nothing and sends nothing to a device: how a renewed list is signed and how it reaches devices that are online, offline or never connected is a separate design, open (doc 135). Read every source's terms again once a year.
