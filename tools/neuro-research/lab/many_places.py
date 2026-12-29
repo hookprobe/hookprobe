@@ -5,7 +5,7 @@
 Input is what lab/new_place.py read saved: per device, bytes sent to each address and minute, and its DNS answers.
 Usage: many_places.py dev <out dir> <cut.tsv>              highest harmless readings and the limits by the rule of section 4
        many_places.py test <out dir> <cut.tsv> KIND W=N,...  days from the cut on, one run
-       many_places.py slide <out dir> <cut.tsv> KIND LIMIT   doc 138: the most different places in ANY 24 hours, the whole time of every device
+       many_places.py slide <out dir> <cut.tsv> KIND LIMIT   doc 138: the most different places in ANY 24 hours (1,441 minutes), the whole time of every device
        many_places.py --selftest
 MANY_PLACES_TALK=N in the environment sets the bytes from which a place counts (500, the study's; doc 138 uses 1)."""
 import bisect, collections, os, sys
@@ -44,9 +44,10 @@ def windows(ev, w):
     return out
 
 
-def slide(ev, lim, w=1440):
+def slide(ev, lim, w=1441):
     """(the most different places in any w minutes, the hours in which the count of the w minutes before reaches lim). A place counts in
-    a minute in which the device sent it at least TALK bytes. Covers every possible start of a window, also one that starts at an answer."""
+    a minute in which the device sent it at least TALK bytes. Covers every possible start of a window, also one that starts at an answer.
+    w is 1441: the tables hold minutes, and 86,400 seconds that start in the middle of a minute touch 1,441 different minutes."""
     ev = [(m, k) for m, k, n in ev if n >= TALK]; cnt, top, hrs, i = collections.Counter(), 0, set(), 0
     for j, (m, k) in enumerate(ev):
         cnt[k] += 1
@@ -123,7 +124,8 @@ def selftest():
     # a window that starts at the first answer would read 60, and so does the count over any 24 hours
     ev = [(0, "x", 60)] + [(1000 + i, "a%d" % i, 60) for i in range(30)] + [(1500 + i, "b%d" % i, 60) for i in range(30)]
     assert max(len(p) for _, p in windows([(m, k, TALK) for m, k, _ in ev], 1440)) == 31 and slide([(m, k, TALK) for m, k, _ in ev], 48) == (60, {25})
-    assert slide([(0, "a", TALK), (1439, "b", TALK), (1440, "c", TALK)], 3)[0] == 2                    # minute 0 has left the 24 hours that end at 1440
+    assert slide([(0, "a", TALK), (1439, "b", TALK), (1440, "c", TALK)], 3)[0] == 3                    # 1,441 minutes: 0 to 1440 can lie in one 86,400 seconds
+    assert slide([(0, "a", TALK), (1440, "b", TALK), (1441, "c", TALK)], 3)[0] == 2                    # minute 0 has left by minute 1441
     assert slide([(5, "a", TALK), (5, "b", TALK), (5, "c", TALK)], 3) == (3, {0}) and slide([(5, "a", TALK - 1)], 1) == (0, set())
     d2 = {"dns": [(1, "aaaaaaaa", "one.example.com"), (1, "aaaaaaaa", "two.example.org")], "vol": [("aaaaaaaa", 2, 600)], "mins": [2]}
     assert [k for _, k, _ in keyed(d2, "name", 0, 9, every=True)] == ["example.com", "example.org"] and len(keyed(d2, "name", 0, 9)) == 1   # two names in one minute
