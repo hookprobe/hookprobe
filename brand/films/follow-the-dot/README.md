@@ -30,13 +30,13 @@
 | The small computer | The security device, a thing that you can touch. The gold ring in its corner is the ring around the dot: the dot was this thing all along |
 | The network port | The way into the system |
 | Three floors made of dots | The analysis: three of the questions that the software asks about a packet, in the order of the code. The third one looks only at attempts to open a connection |
-| A hundred dots, lit one after another | The doors that the stranger tries. At fifty different ones within ten seconds the device holds the stranger back; at a hundred the scan counts as confirmed |
-| A row of 24 dots | The record, as the device notes it in its memory: 24 bytes, in these groups. The device writes it at the fiftieth door; the film shows it after the count |
+| A hundred dots, lit one after another | The doors that the stranger tries. From the fiftieth within ten seconds on, every further try stops at a ring and never gets to its door; at a hundred the scan counts as confirmed |
+| 24 dots in three lines | The record, as the device notes it in its memory: 24 bytes, in these groups. The device writes it at the fiftieth door; the film shows it after the count |
 | Mission Control | Evidence that a person can trace, and what belongs together in it |
 | Three dots with lines | The evidence graph and its ontology: kinds of thing (threat, device, connection) and named relations between them (detected on, connected to), with the names that the device gives |
-| Signs along a line, which becomes a ring | The software factory: learning, and engineering work that is governed. The lesson goes into the next round, so the line closes |
+| Gates that the dot goes through, on a line that becomes a ring | The software factory: learning, and engineering work that is governed. A test that fails is a gate that shuts. The lesson goes into the next round, so the line closes |
 | An amber ring that closes | Here somebody or something has decided: the device, when the scan is confirmed; a person at the report; a person at the signature |
-| Rings around the other dots | What better protection could mean for everyone. It is an aim, and the film says so. They close again, because today only the one dot is lit |
+| Rings around the other dots | What better protection could mean for everyone. It is an aim, and the film says so. They stay thin and grey, and nothing runs between the dots, because devices do not share detections today |
 
 ## Questions about the idea
 
@@ -48,11 +48,11 @@
 
 **What is the particle representing?** The event, as a storyteller. It is the same event in every place: a stranger at the door, a line in the record, a point in the graph, a reason to do better. No packet travels into the software factory.
 
-**Why does the camera follow it?** It is the thread. We lose sight of it once, when its light sinks into the ring on the table, and find it again at the door. Somebody who follows it has seen the whole system without a diagram.
+**Why does the camera follow it?** It is the thread. On the table its light runs back to the door it came through, and there we see it come in. Somebody who follows it has seen the whole system without a diagram.
 
 **Why does the transition into the CM5 matter?** Until then the dot is an idea. The gold ring shows that it is a thing: 55 by 40 millimetres, on your table, and not a service somewhere else.
 
-**What should the audience understand when entering the detection layers?** That nothing magic happens. The device asks simple questions, and it counts. One door is a visit, a hundred in ten seconds is not, and visitors from other addresses keep passing.
+**What should the audience understand when entering the detection layers?** That nothing magic happens. The device asks simple questions, and it counts. One door is a visit, a hundred in ten seconds is not. Then the stranger is held back, and visitors from other addresses keep passing.
 
 **Why does the event become a graph in Mission Control?** An alarm alone says that something happened. Linked to the address it came from and to the door that was tried, it can be checked.
 
@@ -60,7 +60,7 @@
 
 **What does the Software Factory actually do with the information?** It takes a report that a person has written, works out a proposal, tests it, and has a second model call read it in the role of a reviewer. The reviewer can stop it and cannot approve it. After a failed test the run ends, and a person starts the next one. Today an agent proposes changes to our documents and to the screens of Mission Control, and repairs for tests that have failed. Every change to the detection is decided by a person and goes through our tests. A lesson counts only after a person has accepted it, and only a person can sign a release.
 
-**How does the final scene communicate improvement at network scale?** The line of work becomes the ring around the dot, and rings open around other dots. That is our aim, and the film says so in words: devices do not share detections today. Then the rings close and one dot stays lit, because that is how it is now. The words beside it name the aim.
+**How does the final scene communicate improvement at network scale?** The line of work becomes the ring around the dot, and rings open around other dots. That is our aim, and the film says so in words: devices do not share detections today. The other rings are thin and grey, and only one dot is lit, because that is how it is now.
 
 ## What we looked at
 
@@ -85,7 +85,7 @@
 | **Camera movement** | Drifts slowly towards the amber dot |
 | **Lighting** | One soft light from the upper left; the dot lights the ground around it |
 | **Particles** | None. The dots of the network never leave their places |
-| **Words on screen** | “One dot. One node, awake.” (headline, 0:00.7 to 0:04.0) |
+| **Words on screen** | “Illustration” (small, at the edge, 0:00.7 to 0:04.8); “One dot. One node, awake.” (headline, 0:00.7 to 0:04.0) |
 | **Movements** | `grid.reveal`, `node.activate`, `typography.reveal` |
 | **Becomes the next scene** | A red point enters the same field, far away |
 | **Sound** | A low bed, tiny ticks while the dots wake, and one clear note when the amber dot lights up. It comes back whenever something has been decided or understood |
@@ -99,13 +99,13 @@
 | | |
 |---|---|
 | **Time** | 0:04.8 to 0:09.4, 4.6 seconds |
-| **Subject** | A red point reaches the amber dot, and the dot turns red, and its ring with it. While the camera sinks, the ring grows into a broad band and is gold again, as on the board |
+| **Subject** | A red point reaches the amber dot, and the dot turns red, and its ring with it. While the camera sinks, the ring grows into a broad band. It stays red over the cut, and cools down to gold when it is a thing |
 | **Environment** | The same field, now close |
 | **Camera position** | Low beside the row of dots, the amber one in the middle, red coming from the right; then straight above the amber dot |
 | **Camera movement** | Sinks and pushes in until the ring fills the picture |
 | **Lighting** | The red point lights its own path; everything else gets darker |
 | **Particles** | One red point, along a row of dots, faster and faster |
-| **Words on screen** | “Tonight, a stranger tries its doors.” (headline, 0:05.0 to 0:08.4) |
+| **Words on screen** | “Illustration” (small, at the edge, 0:04.8 to 0:09.4); “Tonight, a stranger tries its doors.” (headline, 0:05.0 to 0:08.4) |
 | **Movements** | `scene.transition`, `typography.reveal` |
 | **Becomes the next scene** | The ring around the dot is the gold ring in the corner of a circuit board |
 | **Sound** | A dry knock for each dot that the red point passes, faster and faster. Two low tones that rub grow with it, and end in a low knock when it hits |
@@ -124,8 +124,8 @@
 | **Camera position** | Straight above the ring, then at an angle above the module, lower and lower |
 | **Camera movement** | Rises from the ring until the whole module is in view, then glides around it, down to about 30 degrees above the table |
 | **Lighting** | One large soft light that wanders over metal and gold |
-| **Particles** | The red light sinks into the ring and glows there: the event is inside. At the end the first white points run along the copper, and the light goes out |
-| **Words on screen** | “Illustration” (small, at the edge, 0:09.6 to 0:15.2); “A small computer. It keeps watch.” (headline, 0:11.6 to 0:14.7) |
+| **Particles** | The red light sinks into the ring and glows there: the event is inside. At the end the light leaves the ring and runs along the copper to the edge |
+| **Words on screen** | “Illustration” (small, at the edge, 0:09.4 to 0:15.2); “HookProbe runs on a small computer.” (headline, 0:11.6 to 0:14.7) |
 | **Movements** | `scene.transition`, `typography.reveal` |
 | **Becomes the next scene** | The camera reaches the edge of the board, where the network cable goes in |
 | **Sound** | The bed opens; two clear notes when the ring is seen for what it is; air as the camera rises |
@@ -145,7 +145,7 @@
 | **Camera movement** | Pushes in through the opening, over the gold contacts, and stays with the red point |
 | **Lighting** | The points are the brightest thing; the gold of the contacts answers them |
 | **Particles** | A steady stream of white points on their own ways, and one red point in the middle of the picture |
-| **Words on screen** | “Illustration” (small, at the edge, 0:15.2 to 0:21.0); “Most visitors are welcome.” (headline, 0:16.2 to 0:18.7) |
+| **Words on screen** | “Illustration” (small, at the edge, 0:15.2 to 0:21.0); “Most visitors are welcome.” (headline, 0:16.0 to 0:18.4) |
 | **Movements** | `typography.reveal` |
 | **Becomes the next scene** | The red point goes under the edge of the processor, and it gets dark |
 | **Sound** | Soft ticks for the visitors that come close, from their side; the red point knocks at the opening, at the back wall, on the chip and under the edge |
@@ -164,8 +164,8 @@
 | **Camera position** | Beside the falling red point |
 | **Camera movement** | Falls with it |
 | **Lighting** | A floor lights up where a point goes through |
-| **Particles** | White points and a red one fall through the first two floors. On the third the red one stays |
-| **Words on screen** | “Illustration” (small, at the edge, 0:21.0 to 0:24.2). Beside the things: Broken?, A flood?, How many doors? |
+| **Particles** | White points and a red one fall through the first two floors. When the red one has passed a floor, the answer appears below the question: No. On the third it stays |
+| **Words on screen** | “Illustration” (small, at the edge, 0:21.0 to 0:24.2); “It asks simple questions.” (headline, 0:21.5 to 0:24.0). Beside the things: Broken?, No., A flood?, No., How many doors? |
 | **Becomes the next scene** | On the third floor each door has its own dot, and the red point stays on one |
 | **Sound** | One low step for each floor, at the moment when the red point falls through, and soft ticks for the others that fall past |
 | **Voice** | As in scene 1 |
@@ -183,10 +183,10 @@
 | **Camera position** | Straight above the square |
 | **Camera movement** | Turns until it is square to it, and draws back very slowly while the number grows |
 | **Lighting** | The square gets brighter with each door |
-| **Particles** | A red point falls on each door that is tried. From the fiftieth on they are held back above the floor, and a ring begins to close. At a hundred it is closed. White points keep passing. Beside the square a large number counts the doors, from 1 to 100 |
-| **Words on screen** | “Illustration” (small, at the edge, 0:24.2 to 0:31.0); “One door is a visit.” (headline, 0:24.4 to 0:27.1); “A hundred in ten seconds is not.” (headline, 0:27.3 to 0:30.7). Beside the things: How many doors? |
+| **Particles** | A red point falls on each door that is tried. From the fiftieth on the red points come from outside and stop at a ring, which grows with each of them. Their doors stay dark. At a hundred the ring is closed. White points keep passing. Beside the square a large number counts the doors, from 1 to 100 |
+| **Words on screen** | “Illustration” (small, at the edge, 0:24.2 to 0:31.0); “One door is a visit.” (headline, 0:24.4 to 0:27.1); “A hundred in ten seconds is not.” (headline, 0:27.3 to 0:30.6). Beside the things: A flood?, No., How many doors? |
 | **Movements** | `detection.confirm`, `typography.reveal` |
-| **Becomes the next scene** | The hundred red dots draw together into one row |
+| **Becomes the next scene** | The hundred red dots draw together into one record |
 | **Sound** | A tick for each door, faster and higher, and the two low tones that rub grow again; a low knock at the fiftieth, when the device holds the stranger back; at a hundred silence, and the clear note when the ring is shut |
 | **Voice** | As in scene 1 |
 | **Assets** | The number, in our letters for figures |
@@ -198,14 +198,14 @@
 | | |
 |---|---|
 | **Time** | 0:31.0 to 0:35.6, 4.6 seconds |
-| **Subject** | The device has held the stranger back. The row has 24 dots in groups, among them when, who, and what was done |
+| **Subject** | The record of 24 dots in three lines, as a form: when, who, and what was done |
 | **Environment** | An empty dark plain |
-| **Camera position** | Above the row, a little from the side |
-| **Camera movement** | Stays over the middle of the row, turns by four degrees and comes a little closer |
+| **Camera position** | Above the record, a little from the side |
+| **Camera movement** | Stays over the middle of the record, turns by a few degrees and comes a little closer |
 | **Lighting** | Calm and even |
 | **Particles** | The red dots find their places, and group after group they turn white: this is the record |
-| **Words on screen** | “Illustration” (small, at the edge, 0:31.0 to 0:35.2); “Held back, and put on record: who, and when.” (headline, 0:31.2 to 0:35.2). Beside the things: when, who, what was done |
-| **Becomes the next scene** | The row lies down in a list and is a line of it |
+| **Words on screen** | “Illustration” (small, at the edge, 0:31.0 to 0:35.5); “Held back. And noted: who, and when.” (headline, 0:31.0 to 0:35.2). Beside the things: when, who, what was done |
+| **Becomes the next scene** | The three groups fly to the page and lie down under the words that they are |
 | **Sound** | A soft step for each group; the low tones are gone |
 | **Voice** | As in scene 1 |
 | **Assets** | The layout of the record, from the code |
@@ -222,10 +222,10 @@
 | **Camera position** | Above the page, near enough to read |
 | **Camera movement** | Flies slowly along the page, as over a table |
 | **Lighting** | The page is the light |
-| **Particles** | The 24 white dots fade into the line. No other dot is over the page |
-| **Words on screen** | “Sample data” (small, at the edge, 0:35.9 to 0:40.0); “You see what it saw.” (headline, 0:36.8 to 0:39.4) |
+| **Particles** | The dots of the record become three lines under the time, the address and what was done. No dot lies over a word |
+| **Words on screen** | “Real screen, sample data” (small, at the edge, 0:35.7 to 0:40.0); “You see what it saw.” (headline, 0:36.8 to 0:39.4). Beside the things: when, what was done, who |
 | **Becomes the next scene** | Three things leave the page and are dots again |
-| **Sound** | A low note and a soft knock when the row lies in its line, two quiet notes when the page changes, and one for each dot that rises |
+| **Sound** | A low note and a soft knock when the record lies on the page, two quiet notes when the page changes, and one for each dot that rises |
 | **Voice** | As in scene 1 |
 | **Assets** | Photographs of the real pages, with sample data |
 | **Tool** | A real page of Mission Control, photographed by a browser, placed by Blender |
@@ -242,9 +242,9 @@
 | **Camera movement** | Comes over from the page in one curve, then slowly closer |
 | **Lighting** | Calm and even |
 | **Particles** | None. Three dots, and two lines that grow between them |
-| **Words on screen** | “And why.” (headline, 0:40.4 to 0:42.7); “Illustration” (small, at the edge, 0:40.6 to 0:42.8). Beside the things: Threat, Port scan, Device, the stranger’s, Connection, door 8443, detected on, connected to |
+| **Words on screen** | “Illustration” (small, at the edge, 0:40.4 to 0:42.8); “And what belongs together.” (headline, 0:40.4 to 0:42.8). Beside the things: Threat, Port scan, Device, the stranger, Connection, door 8443, detected on, connected to |
 | **Movements** | `network.connect`, `typography.reveal` |
-| **Becomes the next scene** | The threat leaves the graph and stops in front of an open ring |
+| **Becomes the next scene** | The threat leaves the graph and stops in front of an open gate |
 | **Sound** | Two notes that belong together |
 | **Voice** | As in scene 1 |
 | **Assets** | The names of the relations, from the code |
@@ -257,14 +257,14 @@
 |---|---|
 | **Time** | 0:42.8 to 0:50.8, 8.0 seconds |
 | **Subject** | The software factory: a person reports, a change is proposed, tests, a second look, a person signs |
-| **Environment** | A line on the plain with five signs: an open ring (a person reports), a small ring (a proposal), a row of bars (the tests), a small ring (a second look), an open ring (a person approves and signs) |
-| **Camera position** | Above the line, tilted a little, with the dot in view |
-| **Camera movement** | Moves along with the dot, and rests when it has to go back |
+| **Environment** | A row of upright rings on the plain, which the dot goes through: an open one (a person reports), a small one (a proposal), seven close together (the tests), a small one (a second look), an open one (a person approves and signs) |
+| **Camera position** | Low behind the dot, at its height, so that one looks through the gates |
+| **Camera movement** | Goes along with the dot, stays when a gate shuts, and rises again at the end |
 | **Lighting** | Calm; the rings where a person decides are amber |
-| **Particles** | One white dot waits until the first ring closes. In the middle of the bars it stops: the test fails, the run ends, the dot goes back, and the first ring opens again. A person closes it a second time. Now the dot passes all bars and the second look, waits, and turns amber when the last ring closes |
-| **Words on screen** | “Illustration” (small, at the edge, 0:42.8 to 0:50.3); “Could it do better? A person asks.” (headline, 0:42.9 to 0:46.3); “Our software factory tests it. A person signs.” (headline, 0:46.6 to 0:50.6). Beside the things: A person reports, A proposal, Tests, Back to a person, A second look, Approved and signed, A person keeps the lesson |
-| **Becomes the next scene** | The lesson goes back to the start, and the line bends into a ring |
-| **Sound** | A small breath and a click when a ring closes, a tick for each bar, a dull knock when the test fails, the clear note at the signature |
+| **Particles** | One white dot waits until the first ring closes. In the middle of the tests a gate shuts in front of it: the test fails, the run ends, the dot goes back, and the first ring opens again. A person closes it a second time. Now the dot passes all tests and the second look, waits, and turns amber when the last ring closes |
+| **Words on screen** | “Illustration” (small, at the edge, 0:42.8 to 0:50.8); “Could it do better?” (headline, 0:43.0 to 0:45.3); “Our software factory tests every change.” (headline, 0:45.5 to 0:48.5); “A person signs, and keeps the lesson.” (headline, 0:48.6 to 0:50.8). Beside the things: A person reports, An agent or a person proposes, Tests, A test fails, Back to a person, A new proposal, Tests, A second look, A person approves and signs |
+| **Becomes the next scene** | The gates lie down, the lesson goes back to the start, and the line bends into a ring |
+| **Sound** | A small breath and a click when a ring closes, a tick for each test, a dull knock when a gate shuts, the clear note at the signature |
 | **Voice** | As in scene 1 |
 | **Assets** | The steps of the factory, from its rules |
 | **Tool** | Blender |
@@ -280,8 +280,8 @@
 | **Camera position** | Straight above the grid |
 | **Camera movement** | Pulls back until the approved picture stands in its frame, and rests |
 | **Lighting** | None at the end: the exact colours of the palette |
-| **Particles** | None. The dots stay in their places, and rings open around a few of them with the brand line. They close again at the end: today only this one is lit |
-| **Words on screen** | “One node’s detection. Everyone’s protection.” (headline, 0:52.2 to 0:59.0); “That is our aim. HookProbe OS is in pre-release. hookprobe.com” (below, 0:54.2 to 0:59.0). Beside the things: A person keeps the lesson |
+| **Particles** | None. The dots stay in their places, and rings open around a few of them with the brand line. They stay thin and grey, and nothing runs between the dots: today only this one is lit |
+| **Words on screen** | “Illustration” (small, at the edge, 0:50.8 to 0:54.0); “A person signs, and keeps the lesson.” (headline, 0:50.8 to 0:52.0); “One node’s detection. Everyone’s protection.” (headline, 0:52.2 to 0:59.0); “That is our aim. HookProbe OS is in pre-release. hookprobe.com” (below, 0:54.2 to 0:59.0) |
 | **Movements** | `typography.reveal`, `logo.intro` |
 | **Becomes the next scene** | The end |
 | **Sound** | The note when the line has become a ring, then its whole chord, and a small note for each ring that opens |
@@ -295,17 +295,17 @@
 | From | To | When | What goes across | By which means | What it tells |
 |---|---|---|---|---|---|
 | night | strike | 0:04.7 to 0:05.0 | The amber dot, which stays, and the red point, which enters far away | One take. Nothing is cut | The quiet is open to everybody, also to a stranger |
-| strike | device | 0:09.3 to 0:09.5 | The red dot in its ring | Match cut: the ring around the dot has the place, the size and the colour of the gold ring on the board | The dot is no sign. It is this thing |
-| device | door | 0:14.6 to 0:15.6 | The red light in the ring, which goes out, and the white points that have begun to run over the board | One flight along the edge of the board, without a cut, to where the points come from. The red one is among them | Something comes in all the time. We go and look where |
+| strike | device | 0:09.3 to 0:09.5 | The ring, red and in its place | Match cut: the ring around the dot has the place, the size and the colour of the gold ring on the board | The dot is no sign. It is this thing |
+| device | door | 0:14.4 to 0:16.5 | The red light. It leaves the ring and runs back along the copper to the network port | One flight along the board with the light, without a cut, out through the door it came in by | Something comes in all the time. We go and look where |
 | door | floors | 0:20.7 to 0:21.2 | The red point. It is the last light before the dark | The camera follows it under the edge of the processor. In the dark the inside of the thing becomes the inside of the software | From what you can touch to what it asks |
 | floors | hundred | 0:23.8 to 0:24.6 | The red point | The camera falls with it on the third floor and turns until it looks straight down | Two questions found nothing. The third one counts |
-| hundred | record | 0:30.8 to 0:32.4 | The hundred red dots | They draw together and become one row of 24 | A hundred attempts are one event |
-| record | screen | 0:35.0 to 0:36.9 | The row of 24 dots, now white | It sinks into the page and lies where the line of this detection is | What the device noted is what you read |
+| hundred | record | 0:30.9 to 0:33.2 | The hundred red dots, those at their doors and those at the ring | They draw together and become one record of 24 | A hundred attempts are one event |
+| record | screen | 0:35.1 to 0:36.7 | The three named groups of the record: when, who, and what was done | Each flies to its own words on the real page, and becomes the line under them | What the device noted is what you read |
 | screen | graph | 0:39.5 to 0:40.6 | The three things that the page joins: threat, device, connection | Three dots rise from their places on the page, and the page sinks away | The page shows three things that belong together |
-| graph | work | 0:42.2 to 0:43.9 | The threat itself: one white dot, the event on record | It walks along its own relations, past the stranger's address and the connection, out of the graph, and stops in front of an open ring | It goes no further until a person takes it up |
+| graph | work | 0:42.2 to 0:43.9 | The threat itself: one white dot, the event on record | It walks along its own relations, past the stranger's address and the connection, out of the graph, and stops in front of an open gate | It goes no further until a person takes it up |
 | work | everyone | 0:50.2 to 0:51.8 | The dot, now amber, with the lesson | The line of the work bends and closes, and it is the ring around the dot | What was learned goes back to where it began |
 
-**The camera:** lens 50 mm, 30 pictures a second, motion blur of half a picture. Its 40 points, with place, height, tilt and softness, are in [`film.json`](film.json), under `camera`.
+**The camera:** lens 50 mm, 30 pictures a second, motion blur of half a picture. Its 43 points, with place, height, tilt and softness, are in [`film.json`](film.json), under `camera`.
 
 ## Where everything comes from
 
@@ -327,4 +327,4 @@
 |---|---|---|---|---|
 | 2026-12-29 | The idea, the storyboard, eight key pictures and the rough film in three formats | The operator | Yes, draw the final film in all three formats | The viewer goes with one thing through every place, and at the end it matters what happens to it. That is a journey, and not an animation of a diagram |
 | 2026-12-29 | The rough film, after that yes | The operator | Two wishes for the final film: “motion should feel natural”, and “the sound needs to be better aligned with the motion” | We measured it. The camera stood still and then rushed, and one note came 1.1 seconds before what it belongs to |
-| 2026-12-29 | Nothing new yet. The film has changed since that yes: one red point at the port, three words beside the record, clearer headlines, “The door shuts” is now “Held back, and put on record”, the threat itself leaves the graph, the red light stays in the ring until the way of the event is seen, and the movement and the sound are new | Nobody yet | Not asked. The final film is shown together with this list | Two readers held the film against the brief and the code, and it said things that the code does not do. The operator asked for natural motion and for sound that fits it. How we did it is ours: things move as if they had weight, and the picture gives the sound its moments |
+| 2026-12-29 | Nothing new yet. The film has changed since that yes. The movement and the sound are new. One red point comes in at the port, and its light runs back there from the ring. From the fiftieth door on the attempts stop at the ring. The three named parts of the record lie down under their own words on the real page. The threat itself leaves the graph. The work of the factory is a row of gates that one goes through. The rings of the others stay thin and grey. The headlines are clearer; “The door shuts” is now “Held back” | Nobody yet | Not asked. The final film is shown together with this list | Readers who had not made the film held it against the brief and the code. It said things that the code does not do, and three of the nine questions of the brief got a No. The operator asked for natural motion and for sound that fits it. How we did it is ours: things move as if they had weight, and the picture gives the sound its moments |

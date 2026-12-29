@@ -105,7 +105,7 @@ class Story(unittest.TestCase):
     def test_made_up_data_says_so(self):
         for g in self.film["words"]:
             for p in g["parts"]:
-                p["text"] = p.get("text", "").replace("Sample data", "Our console")
+                p["text"] = re.sub("sample data", "our console", p.get("text", ""), flags=re.I)
         self.said("with made-up data")
 
     def test_a_plan_says_that_it_is_one(self):
