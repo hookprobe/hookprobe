@@ -40,7 +40,7 @@ database carries.
 | Numbers | Whole numbers only: heqk's isolated programs have no floating point |
 | Tenants | Segments of one tenant only, under the tenant's own key, so that deleting the key deletes the data |
 
-**Why it can be faster than a general database for us:** it works on the short numbers and not on the values, skips segments by time and by
+**What helps us for our own questions:** the store works on the short numbers and not on the values, skips segments by time and by
 address list, and leaves out what a question does not name.
 
 **Not stored: what can be computed.** Example: the connection's id is a hash of its addresses and ports.
@@ -62,24 +62,47 @@ cases. Middle value of 7 runs (prototype) and 3 runs (SQLite 3.54.1, two indexes
 
 All six answers of the prototype equal a plain row-by-row count. Packing runs at 6.6 million events a second.
 
+### ClickHouse, the same data and the same Mac (step 1, 2026-12-29)
+
+ClickHouse local 27.1.1.2636, official build, middle of 7 runs. All six answers equal SQLite's. Milliseconds:
+
+| Question | Prototype, 1 thread, memory | ClickHouse, 1 thread, memory | ClickHouse, 1 thread, its files | ClickHouse, 15 threads, its files |
+|---|---|---|---|---|
+| Events per hour and kind | **1.8 to 2.1** | 2.5 | 1.9 | 2.2 |
+| Top 10 senders | 6.2 | 8.5 | 16.4 | **4.9** |
+| One rare address | **0.5** | 1.3 | 4.2 | 2.2 |
+| Different targets, exact | 6.1 | **4.9** | 4.9 | 5.9 |
+| Latest event of every sender | 14.8 | 13.8 | 47.3 | **10.9** |
+| Total bytes | 4.5 | **1.7** | 26.5 | 3.5 |
+| Size | 135 MB | not packed | **130 MB** | 130 MB |
+
+- **Like for like (one thread, memory): three wins each.** ClickHouse is ahead where a question adds up many plain numbers.
+- **Its files were read from the system's cache, unpacked and checked;** the prototype does neither. That column is therefore not a win for us.
+- **Size is a draw,** and the stronger compression was larger here (151 MB): generated random numbers do not compress. Real data can turn this round.
+- Without vector instructions, which heqk's isolated programs do not have, the prototype is slower only for the total (6.2 ms) and slightly for the first question (2.4 ms).
+
+**What it means:** speed alone is no reason to build this. The reasons are that ClickHouse cannot run on heqk, a fixed limit for memory,
+saving that is tested against power cuts, and keys per tenant. The aim is to stay **in ClickHouse's range** within those limits.
+
 **What these figures do not say**
-- **Nothing about ClickHouse.** It was not measured. SQLite is a database for single records and an easy opponent for five of the six.
 - **Nothing about a device.** A CM5 is much slower than this Mac, and heqk gives a program much less memory.
 - Generated data packs differently from real data. The prototype has no disk, no crash, no text fields and no IPv6.
 - One rare address is faster in SQLite, which has an index for it.
+- Apache Druid and DataFusion were not run.
 
 ## 4. Order of work
 
 | Step | Result | Done when |
 |---|---|---|
-| 1 | The same six questions against ClickHouse, same data, same computer, one thread and all threads | We know where we win and where not |
+| 1 | **Done 2026-12-29:** the same six questions against ClickHouse | Section 3: three wins each on equal terms |
 | 2 | A crate in `os/conductor`: segments, packing, questions; text and IPv6 | Equal to a plain count on random data; a fuzz target for damaged segments |
 | 3 | Saved in HPSF | Every power cut in the existing test leaves whole segments only |
 | 4 | Speed and memory on a CM5 | Limits for memory and time are set from the measurement |
 | 5 | An app on heqk under ADR 0074, with rights for its own storage | Needs the kernel session's branch for apps |
 | 6 | Beside ClickHouse with the same events, answers compared daily | Two weeks without a difference; the operator decides on the change |
 
-**Stop rule after step 1:** if ClickHouse is faster for most questions at the same memory, the reason to build is "no Linux" alone, and the operator decides again.
+**Stop rule after step 1:** "if ClickHouse is faster for most questions at the same memory, the operator decides again". It was faster for
+three of six on equal terms, which is not most, and not a lead for us either. The operator decides on this at the review.
 
 ## 5. Open for the operator
 
