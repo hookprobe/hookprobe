@@ -10,7 +10,7 @@ Backlog item T-1 of
 and source attached to every evidence timestamp"; "value widens when unsynchronised"), at
 its first validation level, and the fault case "clock drift" of the same document. Written
 to
-[ADR draft 0092](../../../docs/architecture/adr-proposals/draft-0092-time-with-uncertainty.md).
+[ADR draft `evidence-time`](../../../docs/architecture/adr-proposals/draft-evidence-time.md).
 **That draft is not ratified.** This crate is a model of it to test against. It is not the
 time service, and it decides none of the draft's open items.
 

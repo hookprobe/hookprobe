@@ -26,7 +26,7 @@ ADR 0089 D2 sets a record's class from the writer's capability, never from the r
 
 | Stage | What it states | Example | ADR 0089 class | Writer |
 |---|---|---|---|---|
-| Observation | A measurement | "Power in 2,400 to 2,483 MHz rose 18 dB above the calibrated floor from T1 to T2, uncertainty ±40 ms" | `Observed` | The kernel, from an onboard radio tap or from a record received over an enrolled sensor's authenticated channel (needs amendment A3) |
+| Observation | A measurement | "Power in 2,400 to 2,483 MHz rose 18 dB above the calibrated floor from T1 to T2, uncertainty ±40 ms" | `Observed` | The kernel, from an onboard radio tap or from a record received over an enrolled sensor's authenticated channel (needs amendment draft `rf-vocabulary`) |
 | Detection | An authorised rule fired on observations | "Rule RF-0003 v2 fired: sustained wideband power rise" | As existing detections: a rule firing recorded by the kernel (ADR 0023 D1) | The kernel's rule path |
 | Hypothesis | A candidate explanation, with alternatives | "Nearby transmitter, faulty equipment, or a moved antenna" | `Inferred`, an `explanation` node (ADR 0089 D8) | A correlator or model at EL0 |
 | Assessment | A weighed conclusion with its confidence and what contradicts it | "Two sensors agree and a network detection overlaps; confidence 70" | `Observed` when an authorised assessment rule produced it; `Declared` when the owner did | The kernel's rule path, or the owner |
@@ -84,7 +84,7 @@ A rule may produce a detection, a provisional alert or an assessment only if all
 4. It declares its inputs (observation kinds, bands, minimum number of sensors), its finding class, the highest
    confidence it may assign, and its known false-positive cases.
 5. It ships with test vectors, and a gate replays them.
-6. It is named in the active deployment-profile manifest (draft 0090).
+6. It is named in the active deployment-profile manifest (draft `two-profiles`).
 
 An assessment rule has one more condition: it needs at least two independent supports, for example two sensors, or
 an RF detection and a network detection that overlap in time. One detection alone can reach a provisional alert
@@ -113,7 +113,7 @@ Common header, on every record:
 | Schema version | Integer |
 | Record identifier | Sensor identity, boot counter, sequence number |
 | Sensor identity | Key reference of the enrolled sensor, or the onboard radio's name |
-| Time | Sensor monotonic time; wall-clock estimate; **uncertainty**; synchronisation source (draft 0092) |
+| Time | Sensor monotonic time; wall-clock estimate; **uncertainty**; synchronisation source (draft `evidence-time`) |
 | Privacy class | Public broadcast, device identifier, or raw samples |
 
 Observation, in addition:

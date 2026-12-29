@@ -33,12 +33,12 @@ Every row is a hardware difference that the software would see only as a capabil
 | Radios that transmit (Wi-Fi, Bluetooth, Thread, cellular) | Fitted | Option to leave them unfitted, so the unit emits nothing by construction; wired only | A board variant; the capability simply reads "absent" |
 | Tamper response | Case-open input reported as an event | Case-open input plus a response decided by the customer (for example key erasure) | A tamper input on the board (not in rev A; edit U3 of the assessment) and a design for the response |
 | Hardware trust anchor | TPM 2.0, as in rev A | TPM plus a secure element; secure-boot key fused for the customer | A human decision on key custody (ADR 0084 D5); nothing here defines it |
-| Who holds the signing root | HookProbe's release key | Possibly the customer's own root, so the customer signs what runs | The same human decision; it also touches the manifest question of draft 0090 |
+| Who holds the signing root | HookProbe's release key | Possibly the customer's own root, so the customer signs what runs | The same human decision; it also touches the manifest question of draft `two-profiles` |
 | Enclosure, temperature range, shock and vibration, ingress | Commercial indoor | Rugged | Qualification tests on built units. No standard is claimed until a test report exists |
 | Power input | 12 to 19 V jack or USB-C, as in rev A | Wider range, protected, locking connector | A new power stage; not in rev A |
 | Connectors | Commercial | Locking | Board and enclosure change |
 | Emissions and immunity | Commercial limits | Stricter limits, shielding | Laboratory measurement |
-| Time source | Network time | Input for an external reference (pulse per second), optional satellite receiver with the antenna disconnectable | A pulse input (edit U2 of the assessment); draft 0092 |
+| Time source | Network time | Input for an external reference (pulse per second), optional satellite receiver with the antenna disconnectable | A pulse input (edit U2 of the assessment); draft `evidence-time` |
 | RF sensor unit | Optional accessory | Optional accessory, same unit and same firmware rules | The unit does not exist yet |
 | Debug access | Locked in production | Locked and physically removed | Production procedure |
 | Component provenance | Bill of materials | Bill of materials with origin records | A supply process, not a design change |

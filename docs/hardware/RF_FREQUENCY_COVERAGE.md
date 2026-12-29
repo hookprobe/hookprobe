@@ -255,7 +255,7 @@ air in an alarm slice over one hour is set beside one device's limit by `slice-a
 | The CM5's own Wi-Fi and Bluetooth | 2.4 GHz and 5 GHz, as scan results and legacy advertising reports. No raw frames (ADR 0042); the advertising payload is discarded today (backlog R0-1) | Yes |
 | A small sub-GHz radio (150 to 960 MHz by its maker's page) | 433 MHz, 863 to 870 MHz, 902 to 928 MHz, the ship channels | No |
 | The HookProbe board's 802.15.4 radio | Channels 11 to 26, 2405 to 2480 MHz | No (step R1) |
-| The Ethernet receiver unit, 70 MHz to 6 GHz | Every row of sections 2 and 3 except 9300 to 9500 MHz and the part of 5945 to 6425 MHz above 6 GHz; in section 4, everything from 70 MHz to 6 GHz | No (ADR draft 0091) |
+| The Ethernet receiver unit, 70 MHz to 6 GHz | Every row of sections 2 and 3 except 9300 to 9500 MHz and the part of 5945 to 6425 MHz above 6 GHz; in section 4, everything from 70 MHz to 6 GHz | No (ADR draft `rf-sensing`) |
 | A navigation module | 1575.42 MHz and the second frequencies, as its own gain-control and carrier-to-noise reports | No |
 
 ## 7. Out of reach

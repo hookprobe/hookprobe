@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
-# ADR 0089, Amendment A3 (draft) — RF records in the evidence graph, and how they may alert
+# ADR 0089, amendment draft `rf-vocabulary` — RF records in the evidence graph, and how they may alert
 
 **Status:** 🟡 **Draft for the operator (revised 2026-12-24 after the operator's decision DEC-02).** An amendment
 is made in ADR 0089 itself by the operator; this file only carries the proposed text. Detail:

@@ -281,7 +281,7 @@ fn health_mask() -> OpSet {
 // Records
 // ---------------------------------------------------------------------------------
 
-/// Where the unit's clock was last set from. The list is ADR draft 0092 D1's.
+/// Where the unit's clock was last set from. The list is ADR draft `evidence-time` D1's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TimeSource {
     None,

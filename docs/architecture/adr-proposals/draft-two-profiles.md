@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
-# ADR 0090 (draft) — One system, two deployment profiles: `heqk-only` and `hookprobe-full`
+# ADR draft `two-profiles` — One system, two deployment profiles: `heqk-only` and `hookprobe-full`
 
 **Status:** 🟡 **Draft for the operator (revised 2026-12-24 after the operator's decision DEC-01).** Not proposed
 in `docs/adr/` yet; in force only when the operator merges it there. The file name keeps the first draft's wording.
@@ -44,7 +44,7 @@ failure. No new privileged code beyond capability tokens, one ring per service a
 `heqk-only` is addressed to both military and business customers. The difference between the business model and
 the military model is in the hardware, expressed as a hardware profile in `appliance/` and the capability grants of
 ADR 0003. The software, the build and the release number are the same on both, and no code branches on the model.
-Both need a commercial licence (ADR 0086). Receive-only RF (draft 0091) applies to both, and no certification or
+Both need a commercial licence (ADR 0086). Receive-only RF (draft `rf-sensing`) applies to both, and no certification or
 military-standard claim is made. Who `hookprobe-full` is addressed to is not decided here.
 
 ### D7 · Linux-free and hardware claims stay per platform **[realized: ADR 0047 D4, ADR 0064 D7]**

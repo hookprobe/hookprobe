@@ -10,8 +10,8 @@ firmware skeleton. Its acceptance is the handshake and record sealing on the uni
 processor, with code and stack size recorded; the handshake has a first emulated result in
 [`RF_RECEIVER_FPGA_EXPANSION.md`](../../../docs/hardware/RF_RECEIVER_FPGA_EXPANSION.md).
 **This crate does not meet that acceptance.** It is the piece before sealing: what the unit
-sends, in which order, and what it does when it cannot send. The item is listed "after
-0091", and ADR draft 0091 is not accepted.
+sends, in which order, and what it does when it cannot send. The item is listed after
+that decision, and ADR draft `rf-sensing` is not accepted.
 
 Of the eight functions the operator's decision DEC-04 permits a unit, this covers bounded
 buffering and the numbering and cadence of authenticated telemetry, and nothing else.

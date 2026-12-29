@@ -17,7 +17,7 @@
 //!   kind is added. It is not a port of that file and its placement is not bit-exact with
 //!   it.
 //! - **Not a vocabulary.** The node and edge kinds here are a reading of the draft
-//!   amendment `docs/architecture/adr-proposals/draft-0089-A3-rf-vocabulary.md`, which is
+//!   amendment `docs/architecture/adr-proposals/draft-rf-vocabulary.md`, which is
 //!   not accepted and calls its own names provisional. ADR 0089's vocabulary is closed;
 //!   adding a kind is the operator's amendment. Nothing here adds one.
 //! - **Not a measurement of a site.** The scenarios in `tests/scenario.rs` are stated, not

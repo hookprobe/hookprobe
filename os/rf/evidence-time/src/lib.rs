@@ -6,7 +6,7 @@
 //!
 //! Time for evidence records: what a sensor's clock says, as an estimate of common
 //! time with a bound on how wrong it can be. Backlog item T-1 at its first validation
-//! level, written to ADR draft 0092 ("evidence time carries its uncertainty"). **That
+//! level, written to ADR draft `evidence-time` ("evidence time carries its uncertainty"). **That
 //! draft has not been ratified**; this is a model of it to test against, not the time
 //! service.
 //!
@@ -61,7 +61,7 @@ pub const UNBOUNDED: u64 = u64::MAX;
 /// The largest drift a configuration may state: one part in ten.
 pub const MAX_DRIFT_PPM: u32 = 100_000;
 
-/// Where the clock was last set from. The list is ADR draft 0092 D1's.
+/// Where the clock was last set from. The list is ADR draft `evidence-time` D1's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
     /// Never set.
@@ -247,7 +247,7 @@ pub enum Relation {
 }
 
 /// The stretch in which two moments may both have been, with the bound of each: what a
-/// record that joins the two has to carry (ADR draft 0092 D3).
+/// record that joins the two has to carry (ADR draft `evidence-time` D3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Overlap {
     pub from_us: u64,
