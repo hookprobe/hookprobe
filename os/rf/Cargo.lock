@@ -67,6 +67,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dji-droneid-signal"
+version = "0.0.26"
+dependencies = [
+ "iq-spectrum",
+]
+
+[[package]]
 name = "elrs-detector"
 version = "0.0.26"
 

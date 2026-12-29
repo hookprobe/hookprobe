@@ -105,9 +105,7 @@ pub enum ConfigError {
 #[derive(Debug, Clone)]
 pub struct Spectrum<const N: usize> {
     cfg: Config,
-    /// `cos(2πk/N)` and `sin(2πk/N)` for `k < N/2`, 30 fractional bits.
-    cos: [i32; N],
-    sin: [i32; N],
+    tables: Transform<N>,
     /// Window weights, 15 fractional bits.
     win: [i32; N],
     re: [i32; N],
@@ -124,7 +122,7 @@ pub struct Spectrum<const N: usize> {
 /// `(cos, sin)` of `2πk/n`, 30 fractional bits. Integer arithmetic only: the angle is
 /// folded into the first quarter turn and both are summed from their power series with
 /// 60 fractional bits.
-fn cos_sin_q30(k: usize, n: usize) -> (i32, i32) {
+pub fn cos_sin_q30(k: usize, n: usize) -> (i32, i32) {
     let k = k % n;
     let quarter = 4 * k / n;
     let rest = 4 * k - quarter * n; // the angle past the quarter is (π/2) * rest / n
@@ -160,12 +158,67 @@ fn power_db10(p: u64) -> i16 {
     (power_to_db10((p >> extra) as u32) as i32 + (extra as i32 * 30_103 + 500) / 1_000) as i16
 }
 
+/// The transform by itself, for a reader that needs the values and not their power.
+#[derive(Debug, Clone)]
+pub struct Transform<const N: usize> {
+    /// `cos(2πk/N)` and `sin(2πk/N)` for `k < N/2`, 30 fractional bits.
+    cos: [i32; N],
+    sin: [i32; N],
+}
+
+impl<const N: usize> Transform<N> {
+    /// The tables for `N` bins, a power of two from [`MIN_BINS`] to [`MAX_BINS`].
+    pub fn new() -> Option<Self> {
+        if !N.is_power_of_two() || !(MIN_BINS..=MAX_BINS).contains(&N) {
+            return None;
+        }
+        let mut t = Transform { cos: [0; N], sin: [0; N] };
+        for k in 0..N / 2 {
+            (t.cos[k], t.sin[k]) = cos_sin_q30(k, N);
+        }
+        Some(t)
+    }
+
+    /// In-place forward transform of `re`/`im`: `X[k] = Σ x[n] · e^(-2πi·kn/N)`. Values
+    /// that began within 16 bits stay within 32.
+    pub fn run(&self, re: &mut [i32; N], im: &mut [i32; N]) {
+        let bits = N.trailing_zeros();
+        for i in 0..N {
+            let j = i.reverse_bits() >> (usize::BITS - bits);
+            if j > i {
+                re.swap(i, j);
+                im.swap(i, j);
+            }
+        }
+        let mut len = 2;
+        while len <= N {
+            let half = len / 2;
+            let step = N / len;
+            let mut start = 0;
+            while start < N {
+                for k in 0..half {
+                    let wr = self.cos[k * step] as i64;
+                    let wi = -(self.sin[k * step] as i64);
+                    let (a, b) = (start + k, start + k + half);
+                    let (xr, xi) = (re[b] as i64, im[b] as i64);
+                    let tr = ((xr * wr - xi * wi + (ONE_Q30 >> 1)) >> 30) as i32;
+                    let ti = ((xr * wi + xi * wr + (ONE_Q30 >> 1)) >> 30) as i32;
+                    re[b] = re[a] - tr;
+                    im[b] = im[a] - ti;
+                    re[a] += tr;
+                    im[a] += ti;
+                }
+                start += len;
+            }
+            len <<= 1;
+        }
+    }
+}
+
 impl<const N: usize> Spectrum<N> {
     /// Build the tables for `N` bins.
     pub fn new(cfg: Config) -> Result<Self, ConfigError> {
-        if !N.is_power_of_two() || !(MIN_BINS..=MAX_BINS).contains(&N) {
-            return Err(ConfigError::FrameLength);
-        }
+        let tables = Transform::new().ok_or(ConfigError::FrameLength)?;
         if cfg.hop == 0 || cfg.hop > N {
             return Err(ConfigError::Hop);
         }
@@ -177,8 +230,7 @@ impl<const N: usize> Spectrum<N> {
         }
         let mut s = Spectrum {
             cfg,
-            cos: [0; N],
-            sin: [0; N],
+            tables,
             win: [ONE_Q15; N],
             re: [0; N],
             im: [0; N],
@@ -190,11 +242,6 @@ impl<const N: usize> Spectrum<N> {
         };
         if s.frame_us() == 0 {
             return Err(ConfigError::FramePeriod);
-        }
-        for k in 0..N / 2 {
-            let (c, sn) = cos_sin_q30(k, N);
-            s.cos[k] = c;
-            s.sin[k] = sn;
         }
         if cfg.window == Window::Hann {
             for (n, w) in s.win.iter_mut().enumerate() {
@@ -292,47 +339,13 @@ impl<const N: usize> Spectrum<N> {
             self.re[n] = (self.held[n][0] as i32 * w + (ONE_Q15 >> 1)) >> 15;
             self.im[n] = (self.held[n][1] as i32 * w + (ONE_Q15 >> 1)) >> 15;
         }
-        self.fft();
+        self.tables.run(&mut self.re, &mut self.im);
         // bin k of the transform is frequency k/N of the rate for k < N/2 and
         // (k - N)/N above that; put the negative half first
         for i in 0..N {
             let k = (i + N / 2) % N;
             let (r, m) = (self.re[k] as i64, self.im[k] as i64);
             self.out[i] = power_db10((r * r + m * m) as u64);
-        }
-    }
-
-    /// In-place forward transform of `re`/`im`: `X[k] = Σ x[n] · e^(-2πi·kn/N)`.
-    fn fft(&mut self) {
-        let bits = N.trailing_zeros();
-        for i in 0..N {
-            let j = i.reverse_bits() >> (usize::BITS - bits);
-            if j > i {
-                self.re.swap(i, j);
-                self.im.swap(i, j);
-            }
-        }
-        let mut len = 2;
-        while len <= N {
-            let half = len / 2;
-            let step = N / len;
-            let mut start = 0;
-            while start < N {
-                for k in 0..half {
-                    let wr = self.cos[k * step] as i64;
-                    let wi = -(self.sin[k * step] as i64);
-                    let (a, b) = (start + k, start + k + half);
-                    let (xr, xi) = (self.re[b] as i64, self.im[b] as i64);
-                    let tr = ((xr * wr - xi * wi + (ONE_Q30 >> 1)) >> 30) as i32;
-                    let ti = ((xr * wi + xi * wr + (ONE_Q30 >> 1)) >> 30) as i32;
-                    self.re[b] = self.re[a] - tr;
-                    self.im[b] = self.im[a] - ti;
-                    self.re[a] += tr;
-                    self.im[a] += ti;
-                }
-                start += len;
-            }
-            len <<= 1;
         }
     }
 }
