@@ -935,6 +935,25 @@ mod tests {
         }
     }
 
+    /// Old enough to be deleted excuses only what is missing before the first entry that was read, and never a gap behind it.
+    #[test]
+    fn a_gap_is_told() {
+        let entry = |number, before| Entry { number, flaws: 0, missed: [0; CLASSES], changes: 0, at: None, before, events: &[] };
+        let now = 10 * KEPT_SECS;
+        let (deleted, there) = (Some(now - KEPT_SECS), Some(now - KEPT_SECS + 1));
+        let first = |from, number, before| Check::new(from).follows(&entry(number, before), Some(now));
+        assert_eq!([first(0, 1, None), first(1, 1, None), first(5, 5, there)], [true; 3]);
+        assert_eq!([first(0, 7, deleted), first(0, 7, there), first(0, 7, None)], [true, false, false]);
+        // one that was not asked for
+        assert_eq!([first(5, 4, deleted), first(5, 4, there)], [false; 2]);
+        let mut check = Check::new(0);
+        assert!(check.follows(&entry(7, deleted), Some(now)) && check.follows(&entry(8, deleted), Some(now)));
+        // 9 is missing, however old it is; then it goes on from there
+        assert!(!check.follows(&entry(10, deleted), Some(now)) && check.follows(&entry(11, deleted), Some(now)));
+        // without a clock nothing is excused
+        assert!(!Check::new(0).follows(&entry(7, deleted), None));
+    }
+
     /// Written down once, so that no later version makes the stored records unreadable without anybody noticing.
     #[test]
     fn the_stored_form_does_not_change() {
