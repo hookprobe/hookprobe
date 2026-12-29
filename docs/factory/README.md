@@ -1130,6 +1130,24 @@ code "now lives under" it, "the contract is" there), `docs/architecture/Readme.m
 
 Declining a finding is closing its issue: it is never filed again.
 
+## The weekly watch
+
+Built 2026-12-29 (ADR 0084 Amendment A5). `.github/workflows/factory-watch.yml`, Tuesdays 04:43 UTC and on demand
+from `main`, runs `tools/factory/watch.py`. No model. It looks at two things that no gate sees, and files **at most
+one new issue** without a label, by the finder's rules above.
+
+| Look | What it compares | By hand |
+|---|---|---|
+| Films | what an approved film's scenes name as proof, now and at the last change of its `film.json` | `python3 -I tools/factory/watch.py films --root . --all` (`--all`: proposals too) |
+| Tests of `os/rf` | which faults, put in one at a time, a part's own tests do not notice. Three parts a week in turn, on the week's number | `cd os/rf && cargo mutants -p track-check --profile release` |
+
+- **A film** counts once for each version of it: the issue's marker is made of the file and the commit of its last
+  change. Changing `film.json` therefore says "looked at".
+- **A part** counts once for each list of unnoticed faults, without line numbers. A part whose tests already fail, or
+  whose run ends early, fails its job and is no finding.
+- `rf-fuzz` takes no turn: it holds only checks for the others.
+- A pull request that changes the workflow or the tool runs it with one small part and files nothing.
+
 ## Monthly metrics (ADR 0084 D9, ADR 0085 T5)
 
 The D9 metrics come from the runs' traces, not from issue comments:
