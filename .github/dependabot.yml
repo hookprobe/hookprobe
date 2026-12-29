@@ -22,6 +22,7 @@ updates:
       - "/os/kernel/actlog"
       - "/os/kernel/site"
       - "/os/kernel/certreq"
+      - "/os/kernel/rootsecret"
       - "/os/kernel/tlsprov"
       - "/os/kernel/passkey"
       - "/os/kernel/idlog"
