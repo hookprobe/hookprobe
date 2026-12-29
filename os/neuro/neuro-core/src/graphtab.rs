@@ -223,6 +223,25 @@ fn two(h: u64, n: usize) -> (usize, usize) {
     (i1, if i2 != i1 { i2 } else { (i1 + 1) % n })
 }
 
+/// One device that used a place (`GraphTab::users`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct User {
+    pub dev: u8,
+    /// `ASKED`, `TCP`, `UDP`, or more than one of them.
+    pub how: u8,
+    /// As in [`EdgeView`]: the hour of the first, the second of the last, how often.
+    pub first_h: u16,
+    pub last: u32,
+    pub count: u32,
+}
+
+impl User {
+    pub const ASKED: u8 = 1;
+    pub const TCP: u8 = 2;
+    pub const UDP: u8 = 4;
+    const NONE: User = User { dev: 0, how: 0, first_h: 0, last: 0, count: 0 };
+}
+
 impl<const E: usize, const N: usize> GraphTab<E, N> {
     const SETS: usize = E / WAYS;
     const BUCKETS: usize = N / BUCKET;
@@ -397,6 +416,36 @@ impl<const E: usize, const N: usize> GraphTab<E, N> {
             }
         }
         others.iter().map(|w| w.count_ones()).sum()
+    }
+
+    /// Which devices used a place: connected to the address, or asked for the name. `f` gets each device once, by its number, with all its edges to
+    /// the place as one. A name does not count the devices that only connected to one of its addresses: other names have the same address.
+    /// One pass over the edge table; 3 KiB of stack.
+    pub fn users(&self, is_name: bool, id: u64, mut f: impl FnMut(User)) {
+        let Some(slot) = self.node_find(if is_name { N_NAME } else { N_ADDR }, id) else {
+            return;
+        };
+        let mut all = [User::NONE; DEVS];
+        for e in self.edges.iter() {
+            if e.kind == K_EMPTY || e.kind == K_ANSWERED || e.to != slot {
+                continue;
+            }
+            let u = &mut all[e.from as usize % DEVS];
+            // hours wrap after 7 years; the one that lies further back is the first
+            if u.how == 0 || e.first_h.wrapping_sub(u.first_h) > u16::MAX / 2 {
+                u.first_h = e.first_h;
+            }
+            u.dev = e.from as u8;
+            u.how |= match e.kind {
+                K_ASKED => User::ASKED,
+                K_UDP => User::UDP,
+                k if k == K_UDP + 2 => User::UDP, // many ports
+                _ => User::TCP,
+            };
+            u.last = u.last.max(e.last);
+            u.count += u32::from(e.count);
+        }
+        all.into_iter().filter(|u| u.how != 0).for_each(&mut f);
     }
 
     /// Every stored node, in table order.
@@ -732,10 +781,46 @@ impl<const E: usize, const N: usize> GraphTab<E, N> {
 
     /// Remove every edge not seen for a window, and the nodes that leaves without an edge.
     pub fn sweep(&mut self, now: u32) {
+        self.remove_where(|t, e| now.saturating_sub(e.last) >= t.p.window_s);
+    }
+
+    /// Forget one device: its edges, the addresses and names that only it used, and its counters. Its number may then stand for another device.
+    ///
+    /// An `answered` edge does not say who caused it. It goes too when no other device connected to its address, or when `dev` brought its
+    /// name and no other device asked for that name. That can take a name that another device said without asking for it; it comes back
+    /// with the next connection, while a trace of the forgotten device would stay. Three passes; 4 KiB of stack.
+    pub fn forget(&mut self, dev: u8) {
+        self.remove_where(|_, e| e.kind != K_ANSWERED && e.from == u16::from(dev));
+        const { assert!(N <= 16_384) };
+        let mut used = [0u64; 16_384 / 64]; // addresses and names that another device still uses itself
+        for i in 0..E {
+            let e = self.edges[i];
+            if e.kind != K_EMPTY && e.kind != K_ANSWERED {
+                used[e.to as usize / 64] |= 1 << (e.to % 64);
+                // what `dev` brought is charged to one that uses it from now on
+                let n = &mut self.nodes[e.to as usize];
+                if n.by == dev {
+                    n.by = e.from as u8;
+                    let count = if n.kind == N_NAME { &mut self.n_name } else { &mut self.n_addr };
+                    count[dev as usize] -= 1;
+                    count[e.from as usize] += 1;
+                }
+            }
+        }
+        let on = |slot: u16| used[slot as usize / 64] >> (slot % 64) & 1 == 1;
+        self.remove_where(|t, e| e.kind == K_ANSWERED && (!on(e.to) || t.nodes[e.from as usize].by == dev));
+        self.refused[dev as usize] = 0;
+        if self.dev_seen(dev) {
+            self.seen[dev as usize / 64] &= !(1 << (dev % 64));
+            self.devs -= 1;
+        }
+    }
+
+    fn remove_where(&mut self, gone: impl Fn(&Self, &Edge) -> bool) {
         for set in 0..Self::SETS {
             let mut i = set * WAYS;
             while i < (set + 1) * WAYS && self.edges[i].kind != K_EMPTY {
-                if now.saturating_sub(self.edges[i].last) >= self.p.window_s {
+                if gone(self, &self.edges[i]) {
                     self.edge_remove(i);
                 } else {
                     i += 1;
