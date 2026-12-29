@@ -76,6 +76,33 @@ fn a_write_that_was_given_up() {
     assert_eq!(c.add(11, 2, b"two"), Reply::Kept);
 }
 
+/// Many customers write at the same time, new ones among them, each to their own list. No one stands in another's way.
+#[test]
+fn customers_side_by_side() {
+    let Some(c) = config() else { return };
+    let (together, refused) = (std::sync::Barrier::new(8), std::sync::atomic::AtomicUsize::new(0));
+    std::thread::scope(|t| {
+        for me in 0..8 {
+            let (c, together, refused) = (c.clone(), &together, &refused);
+            t.spawn(move || {
+                let mut client = Client::new(start(move || Mysql::new(c.clone())));
+                for round in 0..20 {
+                    let who = 20 + 8 * round + me;
+                    together.wait();
+                    for n in 1..=3 {
+                        let kept = client.add(who, n, b"a change") == Reply::Kept;
+                        // a name that was never there is deleted too
+                        if !(kept & client.named(who, n + 1, None) & client.named(who, n, Some(b"a name"))) {
+                            refused.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    }
+                }
+            });
+        }
+    });
+    assert_eq!(refused.into_inner(), 0, "of 480");
+}
+
 /// Somebody with the connector's rights writes past it. A hole is an error, not the end of the list.
 #[test]
 fn a_hole() {

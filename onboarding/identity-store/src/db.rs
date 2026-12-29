@@ -12,6 +12,10 @@ const WAIT: Duration = Duration::from_secs(5);
 /// The database gives up before the connector does. It would otherwise go on waiting for a lock after the connector has gone,
 /// and write minutes or hours later: a name, for example, that was deleted in the meantime.
 const GIVE_UP: &str = "SET SESSION innodb_lock_wait_timeout = 3, SESSION lock_wait_timeout = 3";
+/// Without this, MySQL also locks the empty places next to a row, where another customer's first change or name goes: two
+/// new customers at the same moment were in each other's way, and one was refused. Nothing here needs those locks:
+/// what a request writes is one statement, and a change is never deleted.
+const ALONE: &str = "SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED";
 /// More than a page can hold is not asked for.
 const ROWS: u32 = 64;
 const DUPLICATE: u16 = 1062;
@@ -45,7 +49,7 @@ impl Config {
             .tcp_connect_timeout(Some(WAIT))
             .read_timeout(Some(WAIT))
             .write_timeout(Some(WAIT))
-            .init(vec![GIVE_UP])
+            .init(vec![GIVE_UP, ALONE])
             .into()
     }
 }
