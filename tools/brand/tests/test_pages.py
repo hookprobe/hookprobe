@@ -131,6 +131,7 @@ class Pages(unittest.TestCase):
             return pages.record_findings(site, {"claims": {"brute-force": claim}, "pages": {"home": home, "how": {**HOW, **change}}}, TODAY, publish)
         self.assertEqual(found(False), [])
         self.assertEqual([e.split(":")[0] for e in pages.record_findings(site, {}, TODAY, False)], ["K4 /", "K4 /how/"])        # and not the page of an error
+        self.assertEqual([e.split(":")[0] for e in pages.record_findings(site, {}, TODAY, True, ("/",))], ["K4 /"])        # what lies below is an article; the start of them is a page
         home["state"] = "approved"
         self.assertEqual(found(state="approved"), [])
         self.assertIn("in the state review", found()[0])
