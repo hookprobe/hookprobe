@@ -748,8 +748,8 @@ plain form, on disk.** The operator decided:
   about 300 MB for a year at 24 bytes an event (reckoned, not measured; the graph's kinds only).
 - **A request to delete is done within 30 days at most,** in every copy. On the device itself nothing has to wait.
 
-**Two answers of the same day do not agree, and the operator has to settle it.** Point 5 of the accepted HSDE design keeps flows and DNS for
-30 days and only alerts and sign-ins for a year. The rule above, given in K-NIR's session, keeps everything for up to a year.
+**This holds for every kind of event,** flows and DNS too, confirmed by the operator the same day. It replaces the 30 days for flows and DNS in
+point 5 of the accepted HSDE design. The 30 days are only the time limit for a request to delete, never an age at which events go.
 
 What follows from it, proposed: the space is a fixed share, so events never push out the sealed evidence log or the one-year
 record of who did what; each device has a quota in it, so a scanner cannot push out the history of the others; Mission Control
