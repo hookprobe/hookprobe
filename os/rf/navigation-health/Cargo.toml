@@ -5,7 +5,7 @@ version = "0.0.26"
 edition = "2021"
 license = "LicenseRef-HookProbe-HRL-1.0"
 publish = false
-description = "How well a u-blox M8 navigation module receives, from its own reports: gain, carrier to noise, fix and antenna; no position is read"
+description = "How well a u-blox M8 or F10 navigation module receives, from its own reports: gain, carrier to noise, fix and antenna; no position is read"
 
 [lib]
 path = "src/lib.rs"

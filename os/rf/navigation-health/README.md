@@ -5,7 +5,7 @@ How well a navigation module receives, from what the module itself reports. See 
 workspace [README](../README.md) for scope, verification status and boundaries.
 
 ```
-cargo test -p navigation-health                # 18 tests
+cargo test -p navigation-health                # 23 tests
 ```
 
 `no_std`, no heap, no floating point. It is backlog item U-5 of
@@ -15,13 +15,15 @@ call it.
 
 ## What it reads
 
-The serial line of a u-blox M8 module. The first one it is meant for is a SAM-M8Q on a
+The serial line of a u-blox M8 or F10 module. The first one it is meant for is a SAM-M8Q on a
 Matek M8Q-5883 board. The layouts are those of u-blox's "u-blox 8 / u-blox M8 Receiver
-description" (UBX-13003221, R28).
+description" (UBX-13003221, R28) and "u-blox F10 SPG 6.00 Interface
+description" (UBX-23002975, R02).
 
 | Message | What is taken from it |
 |---|---|
-| UBX-MON-HW | The gain control's figure, the noise figure, the antenna's state, the module's own flag for a disturbed reception |
+| UBX-MON-HW (M8) | The gain control's figure, the noise figure, the antenna's state, the module's own flag for a disturbed reception |
+| UBX-MON-RF (F10) | The same, from the block of the band at 1575.42 MHz. The other band is not read |
 | UBX-NAV-SAT | Of each satellite: its system, its carrier to noise and its quality |
 | UBX-NAV-STATUS | Whether there is a fix, and the module's own flag for doubtful signals |
 
@@ -29,7 +31,7 @@ description" (UBX-13003221, R28).
 sentences and broken frames. `ubx::read` refuses a message whose length, version or gain
 does not fit.
 
-**No position is read.** The message that has one is not among the three. Which satellite
+**No position is read.** The message that has one is not among these. Which satellite
 it is, and where in the sky, is not read either: with the time, that says where the module
 is.
 
@@ -60,7 +62,11 @@ sides take:
 ```
 cargo run --release -p navigation-health --example record -- <device> <new file> --minutes 60
 cargo run --release -p navigation-health --example record -- --sum <file>
+cargo run --release -p navigation-health --example record -- --try <file> --gain 3000-5000 --carrier 35-45
 ```
+
+An F10 is recorded with `--module f10`. `--try` runs the rule over a recording and prints what
+it would have said with those limits; the two ranges in the line above are made up.
 
 It switches the three messages on and the text sentences off, and at the end back to what the
 module sends when it starts. Nothing is saved in the module: taking its power away undoes it
@@ -86,9 +92,13 @@ the repository: when and how well a module at one place receives is its owner's 
 - At 9600 baud, the module's speed at first, a line carries 960 bytes a second. The three
   messages with 20 satellites are 348. The text sentences it sends by itself share the line,
   and with many satellites both may not fit.
-- The three messages have to be switched on in the module; `ubx::set_rate` makes the
-  requests. The recorder below sends them; on heqk nothing does yet.
+- The messages have to be switched on in the module; `ubx::set_rate` makes the requests for
+  an M8 and `ubx::set_rate_by_key` for an F10. The recorder below sends them; on heqk nothing does yet.
 - What looks like the beginning of a long frame holds back what follows, by 3,068 bytes at
   most.
-- **The M8 only.** Later u-blox modules put the gain in another message (UBX-MON-RF).
+- **The M8 and the F10 only.** Of an F10 the band at 1176.45 MHz is left out: its gain is
+  reported, but the satellite message carries only the first band's carrier to noise for GPS
+  and Galileo.
+- An F10 whose firmware reports disturbances in a message of its own (UBX-SEC-SIG) leaves
+  the flag in UBX-MON-RF at "unknown", as its manual says. That other message is not read.
 - An antenna built into the module, as the SAM-M8Q's is, may never be shown shorted or open.

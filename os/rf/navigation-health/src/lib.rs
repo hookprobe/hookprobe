@@ -6,7 +6,7 @@
 //!
 //! How well a navigation module receives, from what the module itself reports: its gain
 //! control, the carrier to noise of its satellites, whether it has a fix, and its
-//! antenna. [`ubx`] reads the reports of a u-blox M8; [`Health`] says what has changed.
+//! antenna. [`ubx`] reads the reports of a u-blox M8 or F10; [`Health`] says what has changed.
 //!
 //! # Two figures, side by side
 //!

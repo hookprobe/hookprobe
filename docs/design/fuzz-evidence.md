@@ -705,5 +705,6 @@ are in `os/rf/rf-fuzz/README.md`.
 
 `navigation_health` is the thirty-seventh check: the serial line of a navigation module through `os/rf/navigation-health`, beside
 a second account of its frames and of what is said of them. Run by hand, five runs of 60 s side by side, each under a memory
-limit of 2048 MB, **without the address sanitizer**: 1,021,328 runs, cov 266 to 300, no crash. It has not run in CI. The faults
+limit of 2048 MB, **without the address sanitizer**: 1,021,328 runs, cov 266 to 300, no crash. Run again in the same way
+after an F10's gain message was added to the crate and the check: 878,423 runs, cov 281 to 316, no crash. It has not run in CI. The faults
 put in are in `os/rf/rf-fuzz/README.md`.
