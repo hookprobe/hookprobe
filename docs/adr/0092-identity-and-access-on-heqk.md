@@ -191,6 +191,7 @@ enter the component table of D7 with the image that contains them.
 
 | Part | Where | Proof |
 |---|---|---|
+| The record of who did what on one device, without accounts or a database | `os/kernel/actlog` | The power cut in every write, also one that damages the blocks next to it: what was said to be written is there. A store that fails, is changed by somebody else or is full; an hour of guessing |
 | Passkey check | `os/kernel/passkey` | The examples of the W3C standard, attacks, fuzzing |
 | Signed changes of people, roles and keys; two people for the admin role | `os/kernel/idlog` | Every role against every change; every changed bit of a stored chain is refused; fuzzing |
 | Roles that end after 90 days unless an admin confirms them | `os/kernel/idlog` | Each role to the second, before and after; a clock years ahead does not make them last |

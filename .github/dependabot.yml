@@ -19,6 +19,7 @@ updates:
   - package-ecosystem: "cargo"
     directories:
       - "/os/kernel"
+      - "/os/kernel/actlog"
       - "/os/kernel/tlsprov"
       - "/os/kernel/passkey"
       - "/os/kernel/idlog"
