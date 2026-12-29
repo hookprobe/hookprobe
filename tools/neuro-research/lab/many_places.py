@@ -5,11 +5,13 @@
 Input is what lab/new_place.py read saved: per device, bytes sent to each address and minute, and its DNS answers.
 Usage: many_places.py dev <out dir> <cut.tsv>              highest harmless readings and the limits by the rule of section 4
        many_places.py test <out dir> <cut.tsv> KIND W=N,...  days from the cut on, one run
-       many_places.py --selftest"""
+       many_places.py all <out dir> <cut.tsv> KIND W=N,...   the same over the whole time of every device (doc 138)
+       many_places.py --selftest
+MANY_PLACES_TALK=N in the environment sets the bytes from which a place counts (500, the study's; doc 138 uses 1)."""
 import bisect, collections, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import new_place as N  # noqa: E402
-KINDS, WINDOWS, TALK, FLOOR, TOP, BAR = ("ip", "net", "host", "name"), (10, 60, 1440), 500, 10, 100, 0.01   # minutes; bytes
+KINDS, WINDOWS, TALK, FLOOR, TOP, BAR = ("ip", "net", "host", "name"), (10, 60, 1440), int(os.environ.get("MANY_PLACES_TALK", "500")), 10, 100, 0.01   # minutes; bytes
 
 
 def keyed(d, kind, lo, hi):
@@ -90,4 +92,4 @@ if __name__ == "__main__":
     else:
         C = N.cuts(A[2]); D = N.load(A[1], C); assert len(D) == len(C)
         if A[0] == "dev": dev(D, lambda n: (0, C[n]))
-        else: test(D, lambda n: (C[n], 1 << 40), A[3], {int(x.split("=")[0]): int(x.split("=")[1]) for x in A[4].split(",")})
+        else: test(D, lambda n: (0 if A[0] == "all" else C[n], 1 << 40), A[3], {int(x.split("=")[0]): int(x.split("=")[1]) for x in A[4].split(",")})
