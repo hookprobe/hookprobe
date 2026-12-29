@@ -53,6 +53,9 @@
 //! `push` stores files. Links, pipes and the like are named as `LEFT OUT` and are no reason for `RESULT attention`; a
 //! folder that cannot be read is `SKIPPED`, and the rest is stored. Empty folders are not stored.
 //!
+//! A file is stored with the date it was last changed, which only the members can read, and `pull`, `pull-snapshot` and
+//! `put-back` give it back. A new date alone stores nothing. The date it was made, rights, owner and tags are not kept.
+//!
 //! `usage` prints the blocks the namespace's files take, the blocks only snapshots still hold of what it
 //! deleted or replaced, and its limit. `limit` sets the limit for the two together; the node refuses a write
 //! past it, and deleting frees room only once no snapshot holds what was deleted. A megabyte here is
@@ -322,6 +325,9 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             for (object, reason) in &p.refused {
                 println!("REFUSED object {object}: {reason}");
             }
+            for name in &p.undated {
+                println!("NO DATE {name}: written whole, and this disk did not take the date it was stored with");
+            }
             println!("PULL {} written ({} taken up again), {} already there, {} refused", p.files.len(), p.resumed, p.same, p.refused.len());
             Ok(p.refused.is_empty() && p.checked.open() == 0)
         }
@@ -333,6 +339,9 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             }
             for (object, reason) in &p.refused {
                 println!("REFUSED object {object}: {reason}");
+            }
+            for name in &p.undated {
+                println!("NO DATE {name}: written whole, and this disk did not take the date it was stored with");
             }
             println!("PULL-SNAPSHOT {} written, {} refused. Nothing was restored: the volume is as it was", p.files.len(), p.refused.len());
             Ok(p.refused.is_empty())

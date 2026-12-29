@@ -202,6 +202,8 @@ fn a_pull_and_a_file_put_back() {
         run(&node, 2, |s| pull(s, &cfg(&second.0), &folder.0)).unwrap();
         folder.write("a", b"a, the second version");
         folder.write("b", &big);
+        folder.date("a", 1_433_149_200, 5);
+        folder.date("b", 1_433_149_201, 6);
         run(&node, 2, |s| push(s, &cfg(&second.0), &folder.0, &mut entropy())).unwrap();
         let work = || run(&node, 1, |s| pull(s, &cfg(&state.0), &to.0));
         let r = killed(at, work);
@@ -213,6 +215,7 @@ fn a_pull_and_a_file_put_back() {
         holds(&format!("push after pull {at}"), &node, 2, &second, &[("a", b"a, the second version"), ("b", &big)]);
         work().unwrap_or_else(|e| panic!("{at}: {e}"));
         assert!(to.read("a") == folder.read("a") && to.read("b") == big, "{at}");
+        assert!(["a", "b"].iter().all(|n| to.dated(n) == folder.dated(n)), "{at}: a file without its date");
         assert_eq!(std::fs::read_dir(&to.0).unwrap().count(), 2, "{at}: something is left in the folder");
         // And this device goes on from what it fetched.
         to.write("a", b"a, the third version");

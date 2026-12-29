@@ -403,7 +403,8 @@ node. A client shell uses the platform's own interfaces because the system loads
     an entry that could not be looked at was passed over without a word, and one folder that could not be read stopped
     the whole run. Now links and pipes are listed as `LEFT OUT`, a folder that cannot be read is `SKIPPED` and the rest
     is stored. A copy of a file inside such a folder is a new file and not taken for the renamed one.
-  - **Not kept: a file's date.** A fetched file carries the time of the fetch (`file-dates.md`, a proposal).
+  - **A file's date is kept:** the date it was last changed, sealed with its name, comes back with every fetch. A new
+    date alone sends nothing. Files stored before 2026-12-29 have none (`file-dates.md`).
   - **A folder of many files** (2026-12-28, `hsp-sync/tests/large.rs`, loopback): each file stored or fetched wrote
     the whole index and table again, so a run wrote the square of the number of files. For 2,500 small files that
     was 342 MB in a push and 301 MB in a pull; it is 3.9 MB and 0.6 MB now. By the same rule 50,000 files would
