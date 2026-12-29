@@ -7,12 +7,14 @@
     tools/brand/lint.py --css FILE...     check the style values of the given files, strictly
     tools/brand/lint.py --explain RULE    why a rule exists, what to do instead, and an example
     tools/brand/lint.py --drift           list the brand debt that is allowed today: the queue of work. Never fails
+    tools/brand/lint.py --figures         the state of the brand in numbers, for the factory's monthly report. Never fails
     tools/brand/lint.py --next            the next piece of that work, written as an issue to file
     tools/brand/lint.py --update-baseline record LOWER counts for Mission Control (it refuses to raise one)
 
 Standard library only, no network.
 """
 import argparse
+import datetime
 import functools
 import glob
 import hashlib
@@ -688,8 +690,11 @@ SITE_RULES = ("D1", "F1", "V1", "V2", "V3")
 def check_site(folder, t, rules) -> list:
     """What a site in another repository shows: our colours, fonts, names, words and lines. Its layout is its own affair."""
     ours, out = {t.hex(p).lower() for p in t.index if p.startswith(("color.palette.", "color.signal."))}, []
+    made = [read("", f) for f in glob.glob(os.path.join(tk.repo_root(), "brand/dist/*.css"))]
     for rel in our_files(folder, SITE_FILES):
         text = read(folder, rel)
+        if text in made:
+            continue        # an exact copy of a file that the build makes is checked here; one that was edited is checked there
         src = _source(text, rel)
         code = src.shown() if rel.endswith(UI_FILES + (".html", ".svg")) else text
         out += [f"D1 {rel}:{n}: {m}" for n, m in foreign_colours(src.code if rel.endswith(UI_FILES) else text, ours, sheer=True)]
@@ -744,6 +749,17 @@ def drift(root) -> int:
     return 0
 
 
+def figures(root, today) -> dict:
+    """The state of the brand in numbers, for the factory's monthly report (tools/factory/metrics.py, section 10)."""
+    kinds, unread = records.load(root)
+    states = {kind: {} for kind in records.KINDS}
+    for kind, recs in kinds.items():
+        for rec in recs.values():
+            states[kind][str(rec.get("state"))] = states[kind].get(str(rec.get("state")), 0) + 1
+    return {"states": states, "unread": len(unread), "due": {k: [e.split(": ")[0] for e in records.due({k: kinds.get(k, {})}, today)] for k in records.KINDS},
+            "drift": sum(sum(f.values()) for f in ui_debt(root, tk.Tokens(tk.load(root))).values()), "colours": work.adoption(ui_sources(root))}
+
+
 def check(root) -> list:
     t, rules = tk.Tokens(tk.load(root)), json.loads(read(root, "brand/rules.json"))
     errs = tk.validate(t)
@@ -765,6 +781,7 @@ def main(argv=None) -> int:
     ap.add_argument("--allow", metavar="FILE", help="with --site: the findings that are left there, per rule and file; a count may only fall")
     ap.add_argument("--explain", metavar="RULE", help="why a rule exists, what to do instead, and an example")
     ap.add_argument("--drift", action="store_true", help="list the brand debt that is allowed today; exit 0")
+    ap.add_argument("--figures", action="store_true", help="the state of the brand in numbers, as JSON, for the monthly report; exit 0")
     ap.add_argument("--next", action="store_true", help="write the next piece of that work as an issue to file; exit 0")
     ap.add_argument("--update-baseline", action="store_true", help="record lower counts for Mission Control")
     a = ap.parse_args(argv)
@@ -773,6 +790,9 @@ def main(argv=None) -> int:
         return update_baseline(root)
     if a.drift:
         return drift(root)
+    if a.figures:
+        print(json.dumps(figures(root, datetime.date.today())))
+        return 0
     rules = json.loads(read(root, "brand/rules.json"))
     if a.next:
         t = tk.Tokens(tk.load(root))

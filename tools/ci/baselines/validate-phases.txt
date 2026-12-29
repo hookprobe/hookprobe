@@ -135,6 +135,7 @@ Plazyctx
 Pm6export
 Pmc
 Pmcauth
+Paccess
 Pmchdr
 Pmcmgmt
 Pmd5
@@ -169,6 +170,7 @@ Psiem
 Psnap
 Psniblock
 Psuperv
+Psupervwatch
 Pbootstack
 Pnatfrag
 Pnatpeers

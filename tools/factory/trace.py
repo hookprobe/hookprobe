@@ -1057,7 +1057,24 @@ def validate(lines, expected_producers=None, across=True, deny=None) -> list:
     """Every problem with a trace file (one producer's, or a merged one). Empty list = valid. Problems that say a
     trace is incomplete start with `incomplete:` (D8: a missing producer is flagged, never silently accepted).
     `across` False skips the one rule that needs other producers' events (a judged patch was produced by some
-    patch.created): for checking one job's file before the merge."""
+    patch.created): for checking one job's file before the merge.
+    The answer depends on the arguments alone, and a report asks for the same archived files several times over: the
+    same content is checked once per process."""
+    lines = [ln.decode("utf-8", errors="replace") if isinstance(ln, bytes) else ln for ln in lines]
+    h = hashlib.sha256()
+    for part in [repr((tuple(expected_producers or ()), bool(across), tuple(deny or ()))), *lines]:
+        b = part.encode("utf-8", "surrogatepass")
+        h.update(len(b).to_bytes(8, "big") + b)
+    key = h.digest()
+    if key not in _CHECKED:
+        _CHECKED[key] = tuple(_validate(lines, expected_producers, across, deny))
+    return list(_CHECKED[key])
+
+
+_CHECKED = {}      # validate(): digest of the arguments -> the problems
+
+
+def _validate(lines, expected_producers, across, deny) -> list:
     parsed, out = parse_lines(lines)
     good, seen = [], {}
     for i, raw, ev in parsed:

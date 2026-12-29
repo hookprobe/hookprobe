@@ -1150,6 +1150,27 @@ pub const RULE_RESOURCE_SHED: u16 = 115; // L2 saturation / L3 pressure top-talk
 /// ADR 0067 D8: observe-only detectors were paused under pressure for an interval (an evidence
 /// event, never a wire action). Its `src` field carries the number of observations skipped.
 pub const RULE_INSPECTION_SHED: u16 = 129;
+/// Many wrong owner keys at Mission Control (ADR 0092 step 1, operator 2026-12-28, event only): `hal::access`.
+pub const RULE_OWNER_KEY: u16 = 152;
+/// A component of the kernel keeps failing (operator 2026-12-28, event only): `hal::superv::Watch`. `src` is the
+/// component's id, not an address.
+pub const RULE_COMPONENT: u16 = 153;
+
+/// Report without a security score: these count toward it only once their false alarms are known (ADR 0092 D8).
+fn report(rule_id: u16, severity: u32, src: u32) {
+    crate::events::set_ctx(0, 0);
+    crate::events::push_hit(rule_id, severity as u8, crate::packet::PASS as u8, verdict::CLASS_OBSERVE, src);
+}
+/// Rule 152; `peer` is the client's address (0 = not known).
+#[cfg(feature = "netsvc")]
+pub fn owner_key_event(peer: u32) {
+    report(RULE_OWNER_KEY, SEV_MED, peer);
+}
+/// Rule 153.
+pub fn component_event(component: u8) {
+    report(RULE_COMPONENT, SEV_MED, component as u32);
+}
+
 /// Storage (operator 2026-12-15, event only): one device replaced or deleted many objects on the node in one hour,
 /// what ransomware does to a share (`hsp_core::Core::mass_change`). `src` is the storage device's id, not an address.
 #[cfg(feature = "storsvc")]
@@ -1324,6 +1345,12 @@ pub fn alert_ok_rank(rule_id: u16, src: u32, now: u64, rank: u8) -> bool {
     }
     DEDUP_RANK[i].store(rank, Relaxed);
     true
+}
+
+/// The next event of (rule, src) is not a repeat: for a rule with a stricter limit of its own.
+fn alert_forget(rule_id: u16, src: u32) {
+    let key = ((rule_id as u64) << 32) | src as u64 | (1u64 << 62);
+    let _ = DEDUP_KEY[crate::ratelimit::slot(key, DEDUP_N)].compare_exchange(key, 0, core::sync::atomic::Ordering::Relaxed, core::sync::atomic::Ordering::Relaxed);
 }
 
 /// Self-tests that count individual events switch the de-duplication off (and back on).
@@ -1567,10 +1594,14 @@ pub fn exfil_verdict(src: u32, dst: u32, bytes: u64) -> Option<Verdict> {
 }
 
 /// Rule 151 (`dnswatch::reply`): a public name answered with an inside address, `addr` (0 for an IPv6 one) carried as
-/// the event's destination. Behavioural: observe-only, one event per client in the cooldown.
-pub fn dns_private_verdict(client: u32, addr: u32) {
+/// the event's destination. Behavioural: observe-only, one event per client in the cooldown; `zero` (0.0.0.0 or `::`)
+/// has one per client and DAY, in a table of its own (`dnswatch::zero_due`), so that a filtering DNS service neither
+/// fills the event list nor hides a home address.
+pub fn dns_private_verdict(client: u32, addr: u32, zero: bool) {
     let v = verdict::decide(FindingClass::Behavioral, DecideCtx::for_src(client));
-    if refire_ok(crate::dnswatch::RULE_DNS_PRIVATE, client, crate::behavioral::now_secs()) {
+    let now = crate::behavioral::now_secs();
+    if if zero { crate::dnswatch::zero_due(client, now) } else { refire_ok(crate::dnswatch::RULE_DNS_PRIVATE, client, now) } {
+        alert_forget(crate::dnswatch::RULE_DNS_PRIVATE, client); // the two cooldowns above are the limit, not `fire`'s
         crate::events::set_ctx(addr, 0);
         fire(crate::dnswatch::RULE_DNS_PRIVATE, SEV_LOW, v, client);
         crate::events::set_ctx(0, 0);

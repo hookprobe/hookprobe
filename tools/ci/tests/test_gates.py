@@ -1,6 +1,8 @@
 """Self-tests for the gate spine tooling: wiring meta-gate, ratchets, Cortex feed (ADR 0063)."""
 import json
 import os
+import shutil
+import subprocess
 import sys
 import contextlib
 import io
@@ -228,6 +230,34 @@ class ClippyRatchetMain(unittest.TestCase):
         self.assertIn("fail-closed", out)
         self.assertEqual(len(exported), 3)
 
+
+
+class OnlyWhatChanged(unittest.TestCase):
+    """`gates.sh --changed`: a developer's branch is checked like its pull request, and never less than that unsaid."""
+
+    def test_changed(self):
+        with tempfile.TemporaryDirectory() as d:
+            def git(*a):
+                subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@example.org", *a], check=True, capture_output=True)
+
+            def gates():
+                r = subprocess.run(["bash", os.path.join(d, "tools/ci/gates.sh"), "--changed", "--list"], capture_output=True, text=True,
+                                   env={**os.environ, "CI_OUT": os.path.join(d, "..", os.path.basename(d) + "-out")})
+                return r.returncode, r.stdout
+            self.addCleanup(shutil.rmtree, d + "-out", True)
+            os.makedirs(os.path.join(d, "tools/ci"))
+            shutil.copy(os.path.join(CI, "gates.sh"), os.path.join(d, "tools/ci"))
+            git("init", "-q")
+            git("add", "-A")
+            git("commit", "-qm", "one")
+            self.assertEqual(gates()[0], 2, "there is no origin/main to compare with")
+            git("update-ref", "refs/remotes/origin/main", "HEAD")
+            self.assertEqual(gates()[0], 0)
+            with open(os.path.join(d, "new.txt"), "w") as f:
+                f.write("x")
+            code, out = gates()
+            self.assertEqual(code, 2, "a file that is not committed would be passed over")
+            self.assertIn("new.txt", out)
 
 
 if __name__ == "__main__":

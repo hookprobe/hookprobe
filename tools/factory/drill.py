@@ -629,6 +629,13 @@ def make_fixture(work: str, env: dict, source: str = ROOT) -> str:
     return bare
 
 
+def left_out(directory: str, names: list) -> set:
+    """What a fixture does not get (for copytree). The archive of real runs: it grows every week, every clone copied all of
+    it, and a drill must not come out differently because of what was spent this month."""
+    out = shutil.ignore_patterns("__pycache__", "tests", "*.pyc")(directory, names)
+    return out | ({"archive"} if directory.replace(os.sep, "/").endswith("docs/factory/traces") else set())
+
+
 def _build_fixture(work: str, env: dict, source: str) -> str:
     seed, bare = os.path.join(work, "seed"), os.path.join(work, "origin.git")
     os.makedirs(seed)
@@ -636,7 +643,7 @@ def _build_fixture(work: str, env: dict, source: str) -> str:
         src, dst = os.path.join(source, rel), os.path.join(seed, rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         if os.path.isdir(src):
-            shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__", "tests", "*.pyc"))
+            shutil.copytree(src, dst, ignore=left_out)
         else:
             shutil.copy(src, dst)
     for rel, text in FIXTURE_FILES.items():
@@ -2537,7 +2544,7 @@ def mutated_sources(directory: str) -> dict:
             src, dst = os.path.join(ROOT, copy_rel), os.path.join(root, copy_rel)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             if os.path.isdir(src):
-                shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__", "tests", "*.pyc"))
+                shutil.copytree(src, dst, ignore=left_out)
             else:
                 shutil.copy(src, dst)
         with open(os.path.join(root, rel), encoding="utf-8") as f:

@@ -365,12 +365,15 @@ pub fn mcauth_selftest() -> bool {
     pass
 }
 
-/// ADR 0053: a short, non-secret tag naming a session in the audit log (first 4 bytes of its id).
+/// ADR 0053: a short tag naming a session in the records (actions, access): four bytes of a digest of its id, so no part
+/// of the cookie is in a record that is kept or shown. Zeros: no session.
 pub fn session_tag(cookie_hex: Option<&str>) -> [u8; 4] {
-    match cookie_hex.and_then(|c| unhex::<16>(c.as_bytes())) {
-        Some(id) => [id[0], id[1], id[2], id[3]],
-        None => [0; 4],
-    }
+    let Some(id) = cookie_hex.and_then(|c| unhex::<16>(c.as_bytes())) else { return [0; 4] };
+    let mut m = [0u8; 22];
+    m[..6].copy_from_slice(b"HQTAG1");
+    m[6..].copy_from_slice(&id);
+    let d = boot_abi::sha256::digest(&m);
+    [d[0], d[1], d[2], d[3]]
 }
 
 /// ADR 0053: the CSRF token for a session — derived from the session id, so it needs no extra state.

@@ -411,11 +411,59 @@ pub fn selftest() -> bool {
 // their LAN address), so it is one low event per client in the cooldown, not one per answer. Neuro's count on 27
 // smart-home devices: 0 of 741,136 A answers; computers, phones and media servers were not in that count.
 pub const RULE_DNS_PRIVATE: u16 = 151;
+/// In [`private_answer`]'s result: the answer was 0.0.0.0 or `::`. On Linux such an address is the asking device itself,
+/// so it is a finding; it is also what a filtering DNS service answers for a blocked name (Neuro doc 119 section 5.3).
+/// Both stay reported, but at most once per device and day (operator 2026-12-28; Neuro doc 129: a TV behind such a
+/// service would raise 20 to 120 events a day at one per 5 minutes), and apart from the other inside addresses: a
+/// blocked advert must not hide an answer that points at another machine at home. Every one is counted.
+pub const ZERO: u64 = 1 << 32;
 static PRIVATE_SEEN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static ZERO_SEEN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 /// Answers of this kind seen since boot (every one, not only those that raised an event).
 pub fn private_seen() -> u64 {
     PRIVATE_SEEN.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// When each device was last reported for a 0.0.0.0 or `::` answer: client << 32 | seconds since start + 1; 0 = free. A
+/// table of its own: in the shared cooldown table (`rules::refire_ok`) another rule's entry takes the place long before
+/// a day is over. Lost at a restart, so a device can be reported once more after one.
+const ZERO_DAY_S: u64 = 86_400;
+const ZERO_N: usize = 128;
+type ZeroDay = [core::sync::atomic::AtomicU64; ZERO_N];
+static ZERO_DAY: ZeroDay = [const { core::sync::atomic::AtomicU64::new(0) }; ZERO_N];
+
+/// May this device be reported for such an answer now? A `true` starts its day. With more than `ZERO_N` devices within
+/// a day the longest-waiting one gives up its place: an event too many, never one too few.
+pub fn zero_due(client: u32, now: u64) -> bool {
+    zero_due_in(&ZERO_DAY, client, now)
+}
+
+fn zero_due_in(tab: &ZeroDay, client: u32, now: u64) -> bool {
+    use core::sync::atomic::Ordering::Relaxed;
+    let now = now.min(u32::MAX as u64 - 1) + 1;
+    let (mut pick, mut oldest) = (0, u64::MAX);
+    for (i, s) in tab.iter().enumerate() {
+        let v = s.load(Relaxed);
+        let at = v & 0xffff_ffff;
+        if v != 0 && (v >> 32) as u32 == client {
+            if now.saturating_sub(at) < ZERO_DAY_S {
+                return false;
+            }
+            pick = i;
+            break;
+        }
+        if at < oldest {
+            (pick, oldest) = (i, at); // a free place has time 0
+        }
+    }
+    tab[pick].store((client as u64) << 32 | now, Relaxed);
+    true
+}
+
+/// Those of them that were 0.0.0.0 or `::` and nothing else.
+pub fn zero_seen() -> u64 {
+    ZERO_SEEN.load(core::sync::atomic::Ordering::Relaxed)
 }
 
 /// A name that is local by its form: one label, a reverse or special-use suffix, or a suffix home networks use.
@@ -437,10 +485,18 @@ fn inside_v6(a: &[u8]) -> bool {
     a[0] & 0xfe == 0xfc || (a[0] == 0xfe && a[1] & 0xc0 == 0x80) || (a[..15] == [0; 15] && a[15] <= 1)
 }
 
+/// Windows tests its connection with this name, and Microsoft's answer is this one unique-local address: ordinary on
+/// every Windows computer (Neuro doc 119 section 5.3). Only the exact name with the exact address is left out: no
+/// attacker chooses that answer, and nothing at home has that address by accident.
+fn windows_test(name: &[u8], aaaa: &[u8]) -> bool {
+    name == b"dns.msftncsi.com" && aaaa == [0xfd, 0x3e, 0x4f, 0x5a, 0x5b, 0x81, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+}
+
 /// The first inside address among the first 16 answers of a successful one-question response to a name that is not
-/// local by its form: (the address as IPv4, or 0 for an IPv6 one). No name of the answer section is decoded: each is
+/// local by its form: the address as IPv4, or 0 for an IPv6 one; [`ZERO`] when every inside address is 0.0.0.0 or `::`
+/// (an answer with both kinds counts by the other one). No name of the answer section is decoded: each is
 /// stepped over (labels to a zero byte or to a pointer). Anything malformed ends the look with None.
-pub fn private_answer(dns: &[u8]) -> Option<u32> {
+pub fn private_answer(dns: &[u8]) -> Option<u64> {
     let h = dns.get(..12)?;
     if h[2] & 0x80 == 0 || h[3] & 0x0f != 0 || u16::from_be_bytes([h[4], h[5]]) != 1 {
         return None;
@@ -451,6 +507,7 @@ pub fn private_answer(dns: &[u8]) -> Option<u32> {
         return None;
     }
     let mut p = qe + 4;
+    let mut zero = None;
     for _ in 0..u16::from_be_bytes([h[6], h[7]]).min(16) {
         for _ in 0..128 {
             let l = *dns.get(p)? as usize;
@@ -463,14 +520,20 @@ pub fn private_answer(dns: &[u8]) -> Option<u32> {
         let (ty, class, rdl) = (u16::from_be_bytes([r[0], r[1]]), u16::from_be_bytes([r[2], r[3]]), u16::from_be_bytes([r[8], r[9]]) as usize);
         let rd = dns.get(p + 10..p + 10 + rdl)?;
         if class == 1 && ty == 1 && rdl == 4 && inside_v4(rd) {
-            return Some(u32::from_be_bytes([rd[0], rd[1], rd[2], rd[3]]));
+            if rd != [0; 4] {
+                return Some(u32::from_be_bytes([rd[0], rd[1], rd[2], rd[3]]) as u64);
+            }
+            zero = Some(ZERO);
         }
-        if class == 1 && ty == 28 && rdl == 16 && inside_v6(rd) {
-            return Some(0);
+        if class == 1 && ty == 28 && rdl == 16 && inside_v6(rd) && !windows_test(&name[..nl], rd) {
+            if rd != [0; 16] {
+                return Some(0);
+            }
+            zero = Some(ZERO);
         }
         p += 10 + rdl;
     }
-    None
+    zero
 }
 
 /// A DNS reply on its way to `client` (Shield's reply path, both families). Never changes the reply.
@@ -480,7 +543,10 @@ pub fn reply(dns: &[u8], client: u32) {
     }
     if let Some(addr) = private_answer(dns) {
         PRIVATE_SEEN.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        crate::rules::dns_private_verdict(client, addr);
+        if addr == ZERO {
+            ZERO_SEEN.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        }
+        crate::rules::dns_private_verdict(client, addr as u32, addr == ZERO);
     }
 }
 
@@ -512,7 +578,7 @@ pub fn private_selftest() -> bool {
     let v6 = |first: u8, last: u8| { let mut a = [0u8; 16]; (a[0], a[15]) = (first, last); a };
     let hit4 = look(pub_name, OK, &[(1, &[192, 168, 1, 10])]) == Some(0xc0a8_010a)
         && look(pub_name, OK, &[(1, &[10, 0, 0, 5])]).is_some() && look(pub_name, OK, &[(1, &[172, 31, 0, 1])]).is_some()
-        && look(pub_name, OK, &[(1, &[127, 0, 0, 1])]).is_some() && look(pub_name, OK, &[(1, &[0, 0, 0, 0])]) == Some(0);
+        && look(pub_name, OK, &[(1, &[127, 0, 0, 1])]).is_some() && look(pub_name, OK, &[(1, &[0, 0, 0, 0])]) == Some(ZERO);
     // behind a CNAME and a public address: the third answer is the inside one
     let behind = look(pub_name, OK, &[(5, b"\x03cdn\xc0\x10"), (1, &[93, 184, 216, 34]), (1, &[10, 1, 2, 3])]) == Some(0x0a01_0203);
     let hit6 = look(pub_name, OK, &[(28, &v6(0xfd, 9))]) == Some(0) && look(pub_name, OK, &[(28, &v6(0, 1))]) == Some(0)
@@ -522,6 +588,18 @@ pub fn private_selftest() -> bool {
         && look(pub_name, OK, &[(16, &[10, 0, 0, 5])]).is_none(); // a TXT record of four bytes is not an address
     let local_quiet = look(b"\x03nas\x05local\x00", OK, &[(1, &[192, 168, 1, 10])]).is_none() && look(b"\x06router\x00", OK, &[(1, &[192, 168, 1, 1])]).is_none()
         && look(b"\x03nas\x03lan\x00", OK, &[(1, &[10, 0, 0, 2])]).is_none() && look(b"\x02pc\x04home\x04arpa\x00", OK, &[(1, &[10, 0, 0, 3])]).is_none();
+    // the Windows connection test is quiet; the name with another address, with one more inside answer, a name that only
+    // contains it, and another name with Microsoft's address are reported
+    let ms: [u8; 16] = [0xfd, 0x3e, 0x4f, 0x5a, 0x5b, 0x81, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+    let win = b"\x03dns\x08msftncsi\x03com\x00";
+    let windows = look(win, OK, &[(28, &ms)]).is_none() && look(b"\x03DNS\x08MsftNcsi\x03com\x00", OK, &[(28, &ms)]).is_none()
+        && look(win, OK, &[(28, &v6(0xfd, 1))]) == Some(0) && look(win, OK, &[(1, &[192, 168, 1, 1])]).is_some()
+        && look(win, OK, &[(28, &ms), (28, &v6(0xfd, 1))]) == Some(0) && look(b"\x03dns\x08msftncsi\x03com\x04evil\x03com\x00", OK, &[(28, &ms)]) == Some(0)
+        && look(pub_name, OK, &[(28, &ms)]) == Some(0);
+    // 0.0.0.0 and `::` are told apart; in one answer the home address wins, in either order
+    let zeros = look(pub_name, OK, &[(28, &[0; 16])]) == Some(ZERO) && look(pub_name, OK, &[(1, &[0; 4]), (1, &[10, 0, 0, 5])]) == Some(0x0a00_0005)
+        && look(pub_name, OK, &[(1, &[10, 0, 0, 5]), (1, &[0; 4])]) == Some(0x0a00_0005) && look(pub_name, OK, &[(1, &[0; 4]), (28, &v6(0xfd, 9))]) == Some(0)
+        && look(pub_name, OK, &[(1, &[93, 184, 216, 34]), (1, &[0; 4])]) == Some(ZERO);
     // a query, an NXDOMAIN and a truncated answer are not looked at / end the look
     let other_quiet = look(pub_name, [0x01, 0x00], &[(1, &[10, 0, 0, 5])]).is_none() && look(pub_name, [0x81, 0x83], &[(1, &[10, 0, 0, 5])]).is_none() && {
         let n = msg(&mut b, pub_name, OK, &[(1, &[10, 0, 0, 5])]);
@@ -542,10 +620,24 @@ pub fn private_selftest() -> bool {
     let n = msg(&mut b, pub_name, OK, &[(1, &[93, 184, 216, 34])]);
     reply(&b[..n], c1);
     let event = first && second_client && cooled && private_seen() - seen0 == 3;
+    // 0.0.0.0 and `::` have a limit of their own: neither they nor a home address silences the other
+    let (c3, z0, e0) = (u32::from_be_bytes([10, 99, 0, 93]), zero_seen(), crate::telemetry::rule_hits());
+    let mut say = |a: &[u8; 4]| { let n = msg(&mut b, pub_name, OK, &[(1, a)]); reply(&b[..n], c3); crate::telemetry::rule_hits() - e0 };
+    let own_wait = [say(&[0; 4]), say(&[0; 4]), say(&[192, 168, 1, 1]), say(&[192, 168, 1, 1]), say(&[0; 4])] == [1, 1, 2, 2, 2] && zero_seen() - z0 == 3;
+    // once a day per device: at the start, one second before the day is over, when it is over; a second device has its
+    // own day; other devices up to the table's size do not take the place; past it the oldest gives way
+    let tab: ZeroDay = [const { core::sync::atomic::AtomicU64::new(0) }; ZERO_N];
+    let day = zero_due_in(&tab, 7, 100) && !zero_due_in(&tab, 7, 100 + ZERO_DAY_S - 1) && zero_due_in(&tab, 8, 200)
+        && (0..ZERO_N as u32 - 2).all(|i| zero_due_in(&tab, 1_000 + i, 300)) && !zero_due_in(&tab, 7, 400) && !zero_due_in(&tab, 8, 400)
+        && zero_due_in(&tab, 7, 100 + ZERO_DAY_S) && zero_due_in(&tab, 9, 100 + ZERO_DAY_S) && zero_due_in(&tab, 8, 100 + ZERO_DAY_S);
+    for s in ZERO_DAY.iter() {
+        s.store(0, core::sync::atomic::Ordering::Relaxed); // the test address must not use up a real device's day
+    }
+    let zeros = zeros && own_wait && day;
     crate::rules::refire_reset();
-    let pass = hit4 && behind && hit6 && public_quiet && local_quiet && other_quiet && event;
+    let pass = hit4 && behind && hit6 && public_quiet && local_quiet && windows && other_quiet && event && zeros;
     arch_aarch64::_print(format_args!(
-        " [P-dns-private] {} — rule 151 (Neuro doc 119, event-only; the reply is never changed): a public name answered with 192.168/16, 10/8, 172.16/12, 127/8 or 0.0.0.0 is found={} also as the third answer behind a CNAME and a public address={} with an IPv6 unique-local, loopback or IPv4-mapped inside address={} | a public address, 172.32/16, 100.64/10, a global IPv6 address and a 4-byte TXT record are not={} a name that is local by its form (.local, .lan, home.arpa, one label) is not={} a query, an NXDOMAIN and a cut answer are not={} | one low event per client in the cooldown, a second client its own, every answer counted={}\n",
-        if pass { "PASS" } else { "FAIL" }, hit4, behind, hit6, public_quiet, local_quiet, other_quiet, event));
+        " [P-dns-private] {} — rule 151 (Neuro doc 119, event-only; the reply is never changed): a public name answered with 192.168/16, 10/8, 172.16/12, 127/8 or 0.0.0.0 is found={} also as the third answer behind a CNAME and a public address={} with an IPv6 unique-local, loopback or IPv4-mapped inside address={} | a public address, 172.32/16, 100.64/10, a global IPv6 address and a 4-byte TXT record are not={} a name that is local by its form (.local, .lan, home.arpa, one label) is not={} the Windows connection test is not, look-alikes are={} a query, an NXDOMAIN and a cut answer are not={} | one low event per client in the cooldown, a second client its own, every answer counted={} | 0.0.0.0 and :: are reported once per device and day, all counted, and never hide a home address={}\n",
+        if pass { "PASS" } else { "FAIL" }, hit4, behind, hit6, public_quiet, local_quiet, windows, other_quiet, event, zeros));
     pass
 }

@@ -8,7 +8,8 @@ Established 2026-11-17 from repository evidence before any change was made.
 |---|---|
 | `git log -200 -- os/kernel` | 200/200 commits by the `homepods` GitHub account (also signs as "Andrei Toma", same noreply id `3350272+homepods`) |
 | CLAUDE.md, layout | `os/kernel/` is "ONE self-contained nightly no_std Cargo workspace (never split it)" |
-| `.gitmodules`, `CODEOWNERS` | None exist. Ownership is by convention, not enforced by GitHub |
+| `.gitmodules` | None exists |
+| `.github/CODEOWNERS` | The brand files only (ADR 0091). Everywhere else ownership is by convention, not enforced by GitHub |
 
 > **Scoped exception (operator decision 2026-12-13, ADR 0084 D5):** the CI **gate-heal** loop (ADR 0063 L2) may
 > draft a kernel patch for a failing gate and open it as a **draft** pull request, which the kernel owner reviews and

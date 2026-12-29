@@ -1047,6 +1047,7 @@ pub mod x509lite;
 pub mod mdns;
 pub mod lanaccess;
 /// Autoheal harness H1: failure kinds and the recovery journal.
+pub mod access;
 pub mod superv;
 pub mod defer;
 pub mod tlsabi;

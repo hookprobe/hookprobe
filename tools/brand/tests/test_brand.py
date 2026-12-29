@@ -2,6 +2,7 @@
 """The brand gate must fail when it should. Each test breaks one thing and expects its rule to say so."""
 import contextlib
 import copy
+import datetime
 import hashlib
 import io
 import json
@@ -417,6 +418,17 @@ class Repository(unittest.TestCase):
         self.assertEqual(build.main(["--root", self.root]), 0)          # our own list drops the link by itself
         self.assertEqual(lint.check_assets(self.root), ["P2 README.md: shows assets/hookprobe-os-architecture.svg, which is superseded: take `kernel-diagram`"])
 
+    def test_the_figures_of_the_monthly_report(self):
+        f = lint.figures(self.root, datetime.date(2026, 12, 29))
+        self.assertEqual({k: sum(v.values()) for k, v in f["states"].items()}, {k: len(HELD[k]) for k in records.KINDS})
+        self.assertEqual((f["unread"], f["due"], f["drift"], f["colours"][1]), (0, {"assets": [], "claims": []}, 0, 0))
+        self.append("os/mission-control/src/styles/shell.css", ".x { color: #FF6B6B; }\n")
+        self.record("mine", state="draft")
+        self.append("brand/records/claims/broken.json", "{")
+        f = lint.figures(self.root, datetime.date(2028, 12, 29))
+        self.assertEqual((f["unread"], f["drift"], f["colours"][1], f["states"]["assets"]["draft"]), (1, 1, 1, 1))
+        self.assertEqual({k: len(v) for k, v in f["due"].items()}, {k: sum(r["state"] in records.LIVE for r in HELD[k].values()) + (k == "assets") for k in records.KINDS})      # and the draft above
+
     def test_the_list_of_uses(self):
         self.append("assets/twin.svg", lint.read(self.root, "assets/hookprobe-os-architecture.svg"))
         out = lint.used(self.root)
@@ -548,6 +560,10 @@ class Repository(unittest.TestCase):
             _, counts = lint.over(errs, {})
             self.assertEqual(lint.over(errs, counts)[0], [])
             self.assertEqual(lint.over(errs, {})[0], errs)
+        for extra, want in (("", set()), (".x { color: #00B4FF; }", {"D1"})):       # our own file, copied; then edited there
+            with open(os.path.join(site, "src/a.tsx"), "w", encoding="utf-8") as fh, open(os.path.join(site, "src/tokens.css"), "w", encoding="utf-8", newline="\n") as copy_:
+                copy_.write(lint.read(ROOT, "brand/dist/tokens.css") + extra)
+            self.assertEqual(rules_hit(lint.check_site(site, tk.Tokens(TREE), RULES)), want)
 
     def test_a_font_is_read_in_every_form_it_is_written(self):
         t = tk.Tokens(TREE)

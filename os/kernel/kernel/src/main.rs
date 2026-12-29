@@ -90,7 +90,7 @@ mod lanrelay;
 mod lanport;
 mod dhcpwatch;
 mod ndwatch;
-mod dnswatch; #[cfg(feature = "ctlwatch")] mod ctlwatch;
+mod dnswatch; #[cfg(feature = "newplace")] mod newplace; #[cfg(feature = "devcounts")] mod devcounts; #[cfg(feature = "ctlwatch")] mod ctlwatch;
 mod inspstats;
 mod mdnsresp;
 mod lanaccess;
@@ -109,7 +109,7 @@ mod wanlive;
 mod wifilive;
 // audit A7: Wi-Fi self-heal (the metal port is cm5-only, the mock self-test runs in QEMU)
 #[allow(dead_code)]
-mod wifiheal;
+mod wifiheal; #[cfg(feature = "wlstat")] mod wlstat;
 // ADR 0073 ARI driver: pure orchestration (QEMU self-test always; the AP-loop arm is cm5 + feature `ari`)
 #[allow(dead_code)]
 mod aridrv;
@@ -230,6 +230,8 @@ mod mcstate;
 // Parity G11: SNTP over the WAN uplink for the AP image (its Mission Control node is LAN-side).
 #[cfg(feature = "netsvc")]
 mod wanntp; #[cfg(feature = "svcdeps")] mod wandns; #[cfg(feature = "svcdeps")] mod svcprobe; #[cfg(feature = "quictap")] mod quictap; #[cfg(feature = "graphtab")] mod graphcost; #[cfg(feature = "graphsrv")] mod graphhost; #[cfg(feature = "graphsrv")] mod graphfeed; #[cfg(feature = "graphsrv")] mod graphlabel; // ADR 0089 D3 probes, D7 QUIC Initials, A2.5 graph cost (bench)
+#[cfg(feature = "netsvc")]
+mod access; // ADR 0092 step 1: who did what in Mission Control
 #[cfg(feature = "netsvc")]
 mod mcauth;
 #[cfg(feature = "netsvc")]
@@ -5130,10 +5132,12 @@ fn cm5_p10_probe() {
                                 let mut hp = MetalHeal { ssid: ap_ssid, cs: heal_cs, gtk: &gtk, ap: &mut ap, head, nv: unsafe { &mut *core::ptr::addr_of_mut!(NVSCRATCH) } };
                                 let a = heal.step(&smp, &mut hp);
                                 superv::wifi_heal(a as u8, heal.class == wifiheal::Class::Healthy, smp.now_ms); #[cfg(feature = "svcdeps")] crate::svcprobe::note_wifi(heal.class == wifiheal::Class::Healthy); // H1 (+ ADR 0089 D3 wifi.link, bench)
-                                superv::probe_tick(smp.now_ms); // H4a: one functional probe per period
-                                superv::persist_tick(); // the journal snapshot for the next boot (only when it changed)
                                 a
                             };
+                            // for every server, so also while Wi-Fi is off: a degraded unit needs both the most
+                            superv::probe_tick(now() / (freq / 1000).max(1)); // H4a: one functional probe per period
+                            superv::persist_tick(); // the journal snapshot for the next boot (only when it changed)
+                            superv::watch_tick(now() / (freq / 1000).max(1)); // rule 153: a component that keeps failing
                             match heal_act {
                                 wifiheal::Action::BssBounce | wifiheal::Action::FirmwareReload => {
                                     if heal_cs != chosen_cs {
@@ -5615,7 +5619,7 @@ fn cm5_p10_probe() {
                                 cyw43::ApEvent::Assoc(sta) => {
                                     assocs += 1;
                                     _last_sta = sta;
-                                    stas.add(&sta);
+                                    stas.add(&sta); #[cfg(feature = "wlstat")] wlstat::join(&sta, now() / freq);
                                     // a station in a refusal streak whose next summary line is not due stays quiet
                                     #[cfg(feature = "wpa3")]
                                     let quiet = rejlog.muted(&sta, now() / (freq / 1000).max(1));
@@ -5688,7 +5692,7 @@ fn cm5_p10_probe() {
                                             sta[0], sta[1], sta[2], sta[3], sta[4], sta[5]);
                                     }
                                     unsafe { (*core::ptr::addr_of_mut!(V6)).forget_mac(&sta) }; // release its IPv6 bindings (SAVI)
-                                    leaves += 1;
+                                    leaves += 1; #[cfg(feature = "wlstat")] wlstat::leave(&sta, now() / freq);
                                     stas.remove(&sta);
                                     kprint!("   [P11-AP3] station {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} left (deauth/disassoc)\n",
                                         sta[0], sta[1], sta[2], sta[3], sta[4], sta[5]);
@@ -6415,7 +6419,7 @@ fn cm5_p10_probe() {
                                             kprint!("   [CONSOLE] deferred: {} B through the ring since boot, ring full {}x (each a wait, should stay 0)\n", bytes, full);
                                         }
                                         {
-                                            beat_n += 1;
+                                            beat_n += 1; #[cfg(feature = "wlstat")] wlstat::tick(now() / freq);
                                             // HookProbe Neuro: release timed-out DNS queries, close the UTC hour when it is over
                                             #[cfg(feature = "neuro")]
                                             {
@@ -8696,6 +8700,7 @@ pub extern "C" fn kmain() -> ! {
         #[cfg(not(feature = "cm5"))]
         let _ = http::cfgview_selftest(); // UI 2026-11-12: /api/config shows the bundle in force, never a secret
         let _ = mcauth::mcauth_selftest();
+        let _ = access::selftest(); // [P-access]
         acs_selftest();
         {
             // ADR 0073 ARI: the pure decision core (no radio). Rows = the plan's QEMU matrix Q1-Q23 (Q18 = the evidence log, Q19-Q23 = Phase 1 verdicts).
@@ -8773,6 +8778,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = superv::selftest(); // autoheal harness H1: the recovery journal
         #[cfg(not(feature = "cm5"))]
         let _ = superv::persist_selftest(); // the recovery journal across a warm reset
+        let _ = superv::watch_selftest(); // rule 153
         let _ = wifiheal::selftest(); // audit A7: Wi-Fi self-heal (classify, kick -> bounce -> reload -> one reboot -> degrade)
         let _ = aridrv::selftest(); // [P-aridrv] ADR 0073: the ARI driver end to end against a mock radio
         #[cfg(not(feature = "cm5"))]
@@ -8930,7 +8936,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = rules::rm13_selftest();
         let _ = dhcpwatch::selftest(); // audit E1 (Neuro doc 103): DHCP starvation / rogue server events
         let _ = ndwatch::selftest(); // audit E3 (Neuro doc 104): redirects / IPv6 neighbour spoofing events
-        let _ = dnswatch::selftest(); let _ = dnswatch::private_selftest(); #[cfg(feature = "ctlwatch")] let _ = ctlwatch::selftest(); // audit E7 (Neuro doc 105): DNS tunnelling volume events
+        let _ = dnswatch::selftest(); let _ = dnswatch::private_selftest(); #[cfg(feature = "newplace")] let _ = newplace::selftest(); #[cfg(feature = "devcounts")] let _ = devcounts::selftest(); #[cfg(feature = "wlstat")] let _ = wlstat::selftest(); #[cfg(feature = "ctlwatch")] let _ = ctlwatch::selftest(); // audit E7 (Neuro doc 105): DNS tunnelling volume events
         let _ = rules::rm4_selftest();
         let _ = arilog::selftest();
         let _ = securechannel::rekey_selftest(); // W4: in-session Noise rekey on the record layer
@@ -16720,7 +16726,7 @@ impl wifiheal::Port for MetalHeal<'_> {
         arch_aarch64::crashrec::write_heal(flags, &d.w);
     }
     fn bounce(&mut self) -> bool {
-        let _ = arch_aarch64::cyw43::ap_stop();
+        let _ = arch_aarch64::cyw43::ap_stop(); #[cfg(feature = "wlstat")] wlstat::bounce(crate::clock::ticks() / crate::clock::freq().max(1));
         #[cfg(feature = "wpa3")]
         arch_aarch64::cyw43::ap_sae_forget_all();
         let ok = self.start();

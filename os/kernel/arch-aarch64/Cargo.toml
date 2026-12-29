@@ -166,6 +166,8 @@ wifi-vec-rx = ["wifi-vec"]
 ctl-kick-fast = []
 # A fire-and-forget control frame when TX waits on a shut SDPCM credit window for 2 ms (one-way downstream traffic).
 credit-probe = []
+# BENCH only (kernel feature `wlstat`): counts of access point stops and firmware reloads, and the reason field of leave events.
+wlstat = []
 # M3.5d (bench): el0-wifi as a stream on a worker core of its own (the driver's hold / settle hooks)
 wifi-core = ["wifi-vec-rx"]
 wifi-bigtx = ["cm5", "wifi-bigrx"]

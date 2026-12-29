@@ -279,6 +279,72 @@ impl Journal {
     }
 }
 
+// --- a component that keeps failing is a finding (ADR 0092 D7: every component has a rule that reads its events) ---
+
+/// Recoveries within this time count together.
+pub const WATCH_WINDOW_MS: u64 = 600_000;
+/// Restarts of one component within the window that are a finding. One restart is what the supervisor is for.
+pub const WATCH_RESTARTS: u32 = 3;
+/// One finding per component within this time.
+pub const WATCH_HOLD_MS: u64 = 3_600_000;
+
+/// Reads the recovery journal and says which component keeps failing. It observes: recovery is the supervisor's.
+///
+/// A finding: a failed functional probe of a server, a wiped state, a component switched off, the reboot a recovery
+/// asked for, or [`WATCH_RESTARTS`] restarts (a firmware reload is one, a budget throttle too) in the window. None:
+/// planned restarts, and the Wi-Fi radio's lower rungs, a kick or a bounce, which are its normal self-heal.
+pub struct Watch {
+    /// When each component's last finding was; `u64::MAX` = none.
+    at: [u64; COMPONENTS.len()],
+    gen: u32,
+    pub alerts: u32,
+}
+
+impl Default for Watch {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Watch {
+    pub const fn new() -> Self {
+        Watch { at: [u64::MAX; COMPONENTS.len()], gen: 0, alerts: 0 }
+    }
+
+    /// The next component that is a finding now. Ask until `None`. One comparison when the journal did not change.
+    pub fn step(&mut self, j: &Journal, now: u64) -> Option<u8> {
+        if self.gen == j.generation() {
+            return None;
+        }
+        for c in 0..COMPONENTS.len() {
+            if self.at[c] != u64::MAX && now.saturating_sub(self.at[c]) < WATCH_HOLD_MS {
+                continue;
+            }
+            let mut restarts = 0u32;
+            let mut at_once = false;
+            // an entry still open is still going on, however long ago it began
+            for r in j.newest_first().filter(|r| r.component as usize == c && r.kind != Kind::Planned) {
+                if r.outcome != Outcome::Pending && now.saturating_sub(r.t_done_ms) >= WATCH_WINDOW_MS {
+                    continue;
+                }
+                match r.rung {
+                    Rung::Wipe | Rung::Degrade | Rung::Reboot => at_once = true,
+                    Rung::Restart if r.kind == Kind::Probe => at_once = true,
+                    Rung::Restart | Rung::Reload | Rung::Throttle => restarts = restarts.saturating_add(1 + r.repeats as u32),
+                    Rung::Kick | Rung::Bounce => {}
+                }
+            }
+            if at_once || restarts >= WATCH_RESTARTS {
+                self.at[c] = now;
+                self.alerts = self.alerts.saturating_add(1);
+                return Some(c as u8);
+            }
+        }
+        self.gen = j.generation();
+        None
+    }
+}
+
 // --- the journal across a warm reset (H1 follow-up, plan Wave 2c C5) ---
 // The kernel keeps a snapshot of the journal in the reserved crash-record page (`crashrec::journal_area`), rewritten
 // whenever the journal changes; the next boot takes it once. A watchdog / panic / planned reset keeps DRAM, so the
@@ -710,8 +776,68 @@ pub fn last_boot_reason(crash_kind: Option<u32>, text: &str, planned: Option<u32
 
 #[cfg(test)]
 mod tests {
+    /// Every finding of one look at the journal.
+    fn found(w: &mut Watch, j: &Journal, now: u64) -> Vec<u8> {
+        core::iter::from_fn(|| w.step(j, now)).collect()
+    }
+
+    #[test]
+    fn watch_one_restart_is_no_finding_and_three_are_one() {
+        let (mut j, mut w) = (Journal::new(), Watch::new());
+        for (k, want) in [(0u64, vec![]), (1, vec![]), (2, vec![C_TLSHOST]), (3, vec![]), (4, vec![])] {
+            j.open(C_TLSHOST, Kind::Exception, Rung::Restart, 1000 + k * 60_000);
+            j.close(C_TLSHOST, Outcome::Recovered, 1100 + k * 60_000);
+            assert_eq!(found(&mut w, &j, 1200 + k * 60_000), want, "restart {k}");
+        }
+        assert_eq!(w.alerts, 1);
+        // spread over hours they are none
+        let (mut j, mut w) = (Journal::new(), Watch::new());
+        for k in 0..20u64 {
+            j.open(C_TLSHOST, Kind::Exception, Rung::Restart, k * 400_000);
+            j.close(C_TLSHOST, Outcome::Recovered, k * 400_000 + 5);
+            assert!(found(&mut w, &j, k * 400_000 + 10).is_empty());
+        }
+    }
+
+    #[test]
+    fn watch_repeats_of_an_open_entry_count_and_a_second_hour_reports_again() {
+        let (mut j, mut w) = (Journal::new(), Watch::new());
+        let mut n = 0;
+        for k in 0..130u64 {
+            j.open(C_LANSVC, Kind::Budget, Rung::Restart, k * 60_000);
+            n += found(&mut w, &j, k * 60_000).len();
+        }
+        assert_eq!(n, 3); // minutes 2, 62 and 122
+    }
+
+    #[test]
+    fn watch_a_failed_probe_a_wipe_and_a_degrade_are_findings_at_once_each_for_its_component() {
+        let (mut j, mut w) = (Journal::new(), Watch::new());
+        j.open(C_WPA, Kind::Exception, Rung::Restart, 10);
+        j.open(C_WPA, Kind::Exception, Rung::Wipe, 20);
+        j.close(C_WPA, Outcome::Recovered, 30);
+        j.open(C_HSH, Kind::Probe, Rung::Restart, 40);
+        j.open(component_id("wifi"), Kind::Probe, Rung::Degrade, 50);
+        assert_eq!(found(&mut w, &j, 60), vec![C_WPA, C_HSH, component_id("wifi")]);
+        assert!(found(&mut w, &j, 61).is_empty());
+    }
+
+    #[test]
+    fn watch_planned_restarts_and_the_radios_kicks_are_none() {
+        let (mut j, mut w) = (Journal::new(), Watch::new());
+        let wifi = component_id("wifi");
+        for k in 0..30u64 {
+            for (c, kind, rung) in [(C_HSH, Kind::Planned, Rung::Restart), (wifi, Kind::Probe, Rung::Kick), (wifi, Kind::Probe, Rung::Bounce)] {
+                j.open(c, kind, rung, k * 1000);
+                j.close(c, Outcome::Recovered, k * 1000 + 1);
+            }
+            assert!(found(&mut w, &j, k * 1000 + 2).is_empty());
+        }
+    }
+
     use super::*;
     extern crate std;
+    use std::vec;
     use std::vec::Vec;
 
     const W: u8 = 0;

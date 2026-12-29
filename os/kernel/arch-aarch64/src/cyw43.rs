@@ -1830,7 +1830,7 @@ fn ms_now() -> u64 {
 /// call site — then the preinit + WLC_UP part of the boot bring-up (no channel scan). The caller re-runs `ap_start` +
 /// `ap_install_gtk` on its current chanspec. Blocking for ~1-2 s (pets the runtime watchdog between steps).
 /// Returns 0 = ready, else the step that failed (1 chip probe, 2 download / F2, 3 control path, 4 WLC_UP).
-pub fn fw_reload(nvram_scratch: &mut [u8]) -> u8 {
+pub fn fw_reload(nvram_scratch: &mut [u8]) -> u8 { #[cfg(feature = "wlstat")] WL_RELOADS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     let pet = || {
         if let Some(f) = unsafe { crate::uplink::LONG_STEP_PET } {
             f();
@@ -4926,7 +4926,7 @@ pub fn ap_install_gtk(gtk: &[u8; 16], keyid: u8) -> bool {
 
 /// Take the BSS down (stop beaconing). Used when the AP cannot become serve-ready: a
 /// BSS that advertises WPA2 but can never key a client must not keep beaconing.
-pub fn ap_stop() -> bool {
+pub fn ap_stop() -> bool { #[cfg(feature = "wlstat")] WL_STOPS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     // G63 (metal 2026-12-02, experiment 5): a bare WLC_DOWN left the BSS configured, and the next WLC_UP brought it
     // back (see `ap_start_inner`). A restart onto a new chanspec within ~20 s of a station (re)joining then came back
     // on the OLD channel, while bss_info, the chanspec iovar and WLC_GET_CHANNEL all named the new one (the Pi saw the
@@ -5985,7 +5985,7 @@ pub fn ap_poll(rx: &mut [u8], force: bool) -> ApEvent {
             // host request) also ends the station — not only the *_IND forms. After the SAE watch has seen it; a
             // failed deauth (status != 0) leaves the station in place.
             if et == WLC_E_DEAUTH_IND || et == WLC_E_DISASSOC_IND || ((et == WLC_E_DEAUTH || et == WLC_E_DISASSOC) && st == 0) {
-                return ApEvent::Leave(sta);
+                #[cfg(feature = "wlstat")] wl_note_leave(rx, doff, et); return ApEvent::Leave(sta);
             }
         }
         return ApEvent::Other;
@@ -8257,4 +8257,33 @@ pub fn fw_iovar_i32(name: &[u8]) -> Option<i32> {
         return None;
     }
     Some(i32::from_le_bytes(b))
+}
+
+// ---- bench `wlstat` (Neuro doc 120): what the kernel's Wi-Fi leave counter reads from the driver ----
+#[cfg(feature = "wlstat")]
+static WL_STOPS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[cfg(feature = "wlstat")]
+static WL_RELOADS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[cfg(feature = "wlstat")]
+static WL_LEAVE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// The reason field of a leave event (the event message's word at +36, after type at +28 and status at +32).
+#[cfg(feature = "wlstat")]
+fn wl_note_leave(rx: &[u8], doff: usize, et: u32) {
+    let ev = doff + 4 + (*rx.get(doff + 3).unwrap_or(&0) as usize) * 4;
+    let reason = rx.get(ev + 36..ev + 40).map_or(u32::MAX, |b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
+    WL_LEAVE.store(((et as u64) << 32) | reason as u64, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// (event number, reason code) of the last leave event; the reason is `u32::MAX` when the event was too short.
+#[cfg(feature = "wlstat")]
+pub fn wl_last_leave() -> (u32, u32) {
+    let v = WL_LEAVE.load(core::sync::atomic::Ordering::Relaxed);
+    ((v >> 32) as u32, v as u32)
+}
+
+/// (access point stops, firmware reloads) since boot.
+#[cfg(feature = "wlstat")]
+pub fn wl_restarts() -> (u32, u32) {
+    (WL_STOPS.load(core::sync::atomic::Ordering::Relaxed), WL_RELOADS.load(core::sync::atomic::Ordering::Relaxed))
 }

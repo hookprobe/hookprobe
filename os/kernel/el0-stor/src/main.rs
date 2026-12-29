@@ -325,6 +325,9 @@ pub extern "C" fn _start() -> ! {
         wr32(H_MASS_CREATED, a.created);
         wr32(H_MASS_OBJECTS, a.objects);
     }
+    let (uploads, blocks) = hsp::staged();
+    wr32(H_STAGED_UPLOADS, uploads as u32);
+    wr64(H_STAGED_BLOCKS, blocks);
     wr32(H_WANT, want);
     wr32(H_N_TX, out.ntx as u32);
     wr32(H_N_REQ, out.nreq as u32);
