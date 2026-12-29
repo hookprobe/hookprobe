@@ -30,7 +30,9 @@ KEYFILES=("$ROOT/os/kernel/boot-abi/src/verify.rs" "$ROOT/os/kernel/hboot/src/tr
 [ "${1:-}" = "--mode" ] && [ "${2:-}" = debug ] && export HOOKPROBE_DEBUG_ACCESS=1
 [ "${1:-}" = "--mode" ] && [ "${2:-}" = release ] && export HOOKPROBE_DEBUG_ACCESS=0
 BOOT_ROOT="$(python3 -I "$HERE/heqk_boot_root.py" select)" || exit 1
-if [ "$BOOT_ROOT" = release ]; then KEYFILES[0]="$ROOT/os/kernel/boot-abi/src/release_root.rs"; fi
+# Its HBoot does not compile the shared attestation key either (hboot feature `release-root`, F-13), so attest_keys.rs is
+# not judged here; heqk_boot_root.py looks for those key bytes in the finished image.
+if [ "$BOOT_ROOT" = release ]; then KEYFILES=("$ROOT/os/kernel/boot-abi/src/release_root.rs"); fi
 
 MODE=""
 if [ "${1:-}" = "--mode" ]; then MODE="${2:-}"; fi

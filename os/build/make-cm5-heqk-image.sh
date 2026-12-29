@@ -73,7 +73,8 @@ fi
 # The boot trust root, one for HBoot and the kernel (it verifies a network update with the same keys): the
 # development pair in a debug image, the production pair in a release. mkimage-hboot.sh checks the finished image.
 HEQK_BOOT_ROOT="$(python3 -I "$ROOT/os/build/heqk_boot_root.py" select)"; export HEQK_BOOT_ROOT
-ROOT_FEATURE=""; if [ "$HEQK_BOOT_ROOT" = release ]; then ROOT_FEATURE="boot-abi/release-root"; fi
+ROOT_FEATURE=""; HBOOT_ROOT=""  # HBoot has its own feature: it also leaves out the shared attestation key
+if [ "$HEQK_BOOT_ROOT" = release ]; then ROOT_FEATURE="boot-abi/release-root"; HBOOT_ROOT=release-root; fi
 echo "== [M1] boot trust root: $HEQK_BOOT_ROOT"
 
 # Decision record D-RPMB: the irreversible RPMB key write exists only in an explicit manufacturing build. Debug or
@@ -142,9 +143,9 @@ fi
 if [ -n "${HBOOT_FEATURES:-}" ]; then
   [ "${HOOKPROBE_DEBUG_ACCESS:-0}" = 1 ] || { echo "FATAL: HBOOT_FEATURES=$HBOOT_FEATURES is bench-only — set HOOKPROBE_DEBUG_ACCESS=1 for a debug image" >&2; exit 1; }
   echo "WARNING: HBoot built with bench features: $HBOOT_FEATURES (DEBUG image, never ship)" >&2
-  cargo build -p hboot --release --features "$HBOOT_FEATURES,$ROOT_FEATURE"
+  cargo build -p hboot --release --features "$HBOOT_FEATURES,$HBOOT_ROOT"
 else
-  cargo build -p hboot --release --features "$ROOT_FEATURE"
+  cargo build -p hboot --release --features "$HBOOT_ROOT"
 fi
 export HEQK_GIT="${HEQK_GIT:-$(git -C "$(dirname "$0")" rev-parse --short=10 HEAD 2>/dev/null || echo unknown)}"  # [ID] line
 cargo build -p kernel --features "$FEATURES,$ROOT_FEATURE" --release

@@ -19,7 +19,7 @@
 //! what we intended to write. If the burn does not take, we fall back to the
 //! software AK and touch nothing further.
 
-use crate::attest_keys;
+#[cfg(not(feature = "release-root"))] use crate::attest_keys; #[cfg(not(feature = "release-root"))] macro_rules! no_secret { ($dev:literal) => { $dev } } #[cfg(feature = "release-root")] macro_rules! no_secret { ($dev:literal) => { "no key to attest with" } }
 use crate::mailbox;
 use crate::puthex;
 use crate::puts;
@@ -114,7 +114,7 @@ fn derive32(tag: &[u8], secret: &[u8; 32]) -> [u8; 32] {
 }
 
 /// The software AK, wrapped as a DerivedAk fallback (hw_bound = false).
-fn software_ak() -> DerivedAk {
+#[cfg(not(feature = "release-root"))] fn software_ak() -> DerivedAk {
     let mut ed_sk = [0u8; 64];
     ed_sk.copy_from_slice(attest_keys::ak_ed_sk());
     let mut slh_sk = [0u8; 64];
@@ -205,7 +205,7 @@ pub fn provision_and_derive() -> DerivedAk {
         }
         Some(w) if w.iter().any(|&x| x != 0) => {
             // Non-blank but low-entropy (partial burn) — never derive a weak AK.
-            puts(" ak     : customer OTP low-entropy (partial burn) -> software AK fallback\n");
+            puts(concat!(" ak     : customer OTP low-entropy (partial burn) -> ", no_secret!("software AK fallback"), "\n"));
             return software_ak();
         }
         // Blank region and NOT a factory-provisioning build: never write OTP (operator 2026-11-09:
@@ -214,7 +214,7 @@ pub fn provision_and_derive() -> DerivedAk {
         // normal boot.
         #[cfg(not(feature = "otp-provision"))]
         Some(_) => {
-            puts(" ak     : customer OTP blank -> NOT provisioning (OTP writes are a factory step: hboot --features otp-provision); software AK\n");
+            puts(concat!(" ak     : customer OTP blank -> NOT provisioning (OTP writes are a factory step: hboot --features otp-provision); ", no_secret!("software AK"), "\n"));
             return software_ak();
         }
         #[cfg(feature = "otp-provision")]
@@ -235,7 +235,7 @@ pub fn provision_and_derive() -> DerivedAk {
             // permanently fused. Require full liveness (all 8 words); else refuse the
             // burn and use the software AK.
             if live < 8 {
-                puts(" ak     : TRNG not fully live -> refusing IRREVERSIBLE OTP burn, software AK fallback\n");
+                puts(concat!(" ak     : TRNG not fully live -> refusing IRREVERSIBLE OTP burn, ", no_secret!("software AK fallback"), "\n"));
                 return software_ak();
             }
             let reported = mailbox::set_customer_otp(&w);
@@ -251,13 +251,13 @@ pub fn provision_and_derive() -> DerivedAk {
                     rb
                 }
                 _ => {
-                    puts(" ak     : OTP burn incomplete/mismatched -> software AK fallback\n");
+                    puts(concat!(" ak     : OTP burn incomplete/mismatched -> ", no_secret!("software AK fallback"), "\n"));
                     return software_ak();
                 }
             }
         }
         None => {
-            puts(" ak     : customer OTP unreadable (mailbox) -> software AK fallback\n");
+            puts(concat!(" ak     : customer OTP unreadable (mailbox) -> ", no_secret!("software AK fallback"), "\n"));
             return software_ak();
         }
     };
@@ -269,8 +269,15 @@ pub fn provision_and_derive() -> DerivedAk {
             ak
         }
         None => {
-            puts(" ak     : per-device keygen failed -> software AK fallback\n");
+            puts(concat!(" ak     : per-device keygen failed -> ", no_secret!("software AK fallback"), "\n"));
             software_ak()
         }
     }
+}
+
+/// A production HBoot holds no shared key (finding F-13): without a device secret there is nothing to sign with.
+/// `hw_bound = false` then means "not attested", and `main` publishes no quote and no certificate.
+#[cfg(feature = "release-root")]
+fn software_ak() -> DerivedAk {
+    DerivedAk { ed_sk: [0; 64], ed_pk: [0; 32], slh_sk: [0; 64], slh_pk: [0; 32], hw_bound: false, srk: [0; 32] }
 }

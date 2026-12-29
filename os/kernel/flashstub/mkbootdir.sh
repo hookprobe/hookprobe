@@ -29,10 +29,11 @@ fi
 TGT=aarch64-unknown-none-softfloat
 # one boot trust root for HBoot and the stub (os/build/heqk_boot_root.py); mkimage-hboot.sh checks the image
 HEQK_BOOT_ROOT="$(python3 -I "$ROOT/os/build/heqk_boot_root.py" select)"; export HEQK_BOOT_ROOT
-ROOT_FEATURE=""; if [ "$HEQK_BOOT_ROOT" = release ]; then ROOT_FEATURE="boot-abi/release-root"; fi
+ROOT_FEATURE=""; HBOOT_ROOT=""  # HBoot has its own feature: it also leaves out the shared attestation key
+if [ "$HEQK_BOOT_ROOT" = release ]; then ROOT_FEATURE="boot-abi/release-root"; HBOOT_ROOT=release-root; fi
 echo "== boot trust root: $HEQK_BOOT_ROOT"
 echo "== HBoot"
-( cd "$KROOT" && cargo build -p hboot --release --features "$ROOT_FEATURE" )
+( cd "$KROOT" && cargo build -p hboot --release --features "$HBOOT_ROOT" )
 HBOOT="${CARGO_TARGET_DIR:-$KROOT/target}/$TGT/release/hboot"
 echo "== flash stub (--features flashstub: the whole-eMMC write gate; never in a device image)"
 ( cd "$HERE" && env -u CARGO_TARGET_DIR cargo build --release --features "flashstub,$ROOT_FEATURE" --target $TGT \

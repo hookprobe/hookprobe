@@ -76,9 +76,10 @@ class BootRoot(unittest.TestCase):
     def test_the_gate_with_a_pair(self):
         put_in(self.tree, PAIR)
         self.assertEqual(BR.keys("release", self.tree), list(PAIR))
-        _, out = self.gate()
+        rc, out = self.gate()
         self.assertNotIn("PUBKEY", out, "neither root key is a listed development key")
         self.assertNotIn("is empty", out)
+        self.assertEqual(rc, 0, "a production build does not compile the shared attestation key: " + out)
 
     def test_a_development_key_in_the_production_slot_is_refused(self):
         put_in(self.tree, self.dev)
@@ -128,6 +129,16 @@ class BootRoot(unittest.TestCase):
         ):
             with self.assertRaises(BR.Refused):
                 check(root, img)
+
+    def test_a_production_image_holds_no_part_of_the_shared_attestation_key(self):
+        put_in(self.tree, PAIR)
+        parts = BR.shared_key_parts(self.tree)
+        self.assertEqual(len(parts), 5)
+        for name, part in parts:
+            with self.assertRaisesRegex(BR.Refused, rf"shared attestation key \([^)]*{name}") as cm:
+                BR.check_image("release", self.image(PAIR + (part,)), tree=self.tree)
+            self.assertNotIn(part.hex(), str(cm.exception))
+        BR.check_image("dev", self.image(self.dev + [p for _, p in parts]), tree=self.tree)
 
     def test_the_signing_pair_is_the_one_hboot_trusts(self):
         kd = self.tree / "kd"
