@@ -55,7 +55,7 @@ counts only.
 - **V3, open:** that the lines in the drivers deliver events at run time; the time per call and the effect on throughput;
   **whether the firmware passes a Remote ID vendor element whole in a scan result, which nobody has confirmed** (the
   service counts results with no elements, with no vendor element, with another vendor element and with Remote ID apart).
-- **Limits:** Bluetooth is one scan at boot, in a `p10bt` bench image, and asks for legacy reports only. Wi-Fi is read
+- **Limits:** Bluetooth is one scan at boot, in a `p10bt` bench image, at most 10 seconds long, and asks for legacy reports only. Wi-Fi is read
   when a scan runs anyway; no scan was added.
 - **Cost with the feature on:** 32,760 bytes of image payload, 53,616 bytes of `.bss`, and about 22 frames (88 KiB) for
   the service. Off: the image has the same size as before, and only source line numbers in panic messages differ.

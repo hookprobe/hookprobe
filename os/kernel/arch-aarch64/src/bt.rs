@@ -397,7 +397,13 @@ pub fn ble_scan(out: &mut [BleDev]) -> usize {
     let mut n = 0usize;
     let mut buf = [0u8; 260];
     let mut quiet = 0u32;
+    #[cfg(feature = "ridtap")]
+    let time = crate::ridtap::ScanTime::begin();
     for _ in 0..4000 {
+        #[cfg(feature = "ridtap")]
+        if time.over() {
+            break;
+        }
         match read_pkt(&mut buf, 200_000) {
             None => {
                 quiet += 1;
