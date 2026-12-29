@@ -44,6 +44,8 @@ def act(browser, page, film, folder, url):
         out.append({"at": round(at, 3), "file": name, **more})
 
     def wait(step):
+        if "do" in step:                                 # what a visitor did before: answered a question, scrolled down
+            browser.js(step["do"])
         if "until" in step:
             film_page.wait(browser, step["until"])
         browser.js(f"new Promise(r => setTimeout(r, {step.get('settle', 350)}))")

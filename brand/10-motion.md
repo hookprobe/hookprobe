@@ -190,6 +190,8 @@ picture, captions, and the timeline as a file that opens in Blender.
 
 `film.py screen` opens a real page on this computer, does the steps of the project in it (open, click, type, look closer) and photographs each answer. The pointer and the
 camera are ours, the page is not touched. The example is [From an alert to its proof](films/open-an-alert/README.md).
+A step can also `do` what a visitor did before, such as answering the question about visits. `--site DIR` takes another built site, for example the documentation. If the
+GIF is over 2 MB, the tool says so: make it narrower with `gif` (960 pixels if nothing is said), or shorter.
 
 `film.py` refuses to draw when the story is not complete. `film.py check` measures the finished file: size, ratio, pictures a second, codec, index, length and file size for
 each platform, loudness, black or frozen pictures, flashes, whether words stand in the free area, whether they are long enough on screen, and whether the last picture has

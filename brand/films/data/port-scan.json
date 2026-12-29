@@ -133,6 +133,6 @@
    "edges": [{"src": "ip:203.0.113.7", "type": "connected_to", "dst": "conn:198.51.100.24:8443"}, {"src": "rule:1200113", "type": "detected_on", "dst": "ip:203.0.113.7"}]
   }
  },
- "/api/incidents/inc:heqk:203.0.113.7/timeline": {"incident_id": "inc:heqk:203.0.113.7", "events": [{"ts": 1798492456.412, "kind": "detection", "label": "Port scan (DROP, quarantine)"}]},
- "/api/incidents/inc:heqk:203.0.113.7/processes": {"incident_id": "inc:heqk:203.0.113.7", "roots": []}
+ "/api/incidents/inc:heqk:203.0.113.7/timeline": {"incident": "inc:heqk:203.0.113.7", "found": true, "events": [{"id": "det:heqk:4127", "ts": 1798492456.412, "kind": "detection", "label": "Port scan (DROP, quarantine)"}], "count": 1},
+ "/api/incidents/inc:heqk:203.0.113.7/processes": {"incident": "inc:heqk:203.0.113.7", "found": true, "process_count": 0, "roots": []}
 }
