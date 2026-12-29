@@ -8,6 +8,12 @@
  */
 export const incidentHref = (id: string) => `/investigate/${encodeURIComponent(id)}`;
 
+/** "Follow the packet": one trace by its device id, a demo journey, or a list narrowed to a device, a destination or an incident. */
+export function traceHref(o: { id?: string; demo?: string; device?: string; dst?: string; incident?: string } = {}): string {
+  const q = new URLSearchParams(Object.entries(o).filter((e): e is [string, string] => !!e[1])).toString();
+  return `/investigate/trace${q ? `?${q}` : ''}`;
+}
+
 /** The incident id from `?id=` or a `/investigate/<id>` path (not `queue` / `incident`). */
 export function incidentIdFromLocation(loc: { pathname: string; search: string }): string | null {
   const q = new URLSearchParams(loc.search).get('id');

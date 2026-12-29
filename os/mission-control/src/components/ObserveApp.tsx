@@ -18,14 +18,14 @@ import { dnsLive, startDnsLive, QTYPE, VERDICT_LABEL } from '../store/dnsLive';
 import { detections, startDetectLive } from '../store/detectLive';
 import { tlsClients, refetchTls } from '../store/tlsLive';
 import { incidents, startInvestigateLive } from '../store/investigateLive';
-import { incidentHref } from '../store/routes';
+import { incidentHref, traceHref } from '../store/routes';
 import AppShell from './AppShell';
 import Drawer from './Drawer';
 
 type Src = 'Connections' | 'DNS' | 'Detections' | 'Devices' | 'TLS';
 const SOURCES: Src[] = ['Connections', 'DNS', 'Detections', 'Devices', 'TLS'];
 type Sev = 'critical' | 'high' | 'medium' | 'low' | 'info';
-interface Ev { id: string; ts: number; src: Src; entity: string; sev: Sev; sum: string; facts: [string, string][]; href?: string }
+interface Ev { id: string; ts: number; src: Src; entity: string; sev: Sev; sum: string; facts: [string, string][]; href?: string; trace?: string }
 
 const BLOCKED = new Set(['blocked', 'blocked-cname', 'tcp53-refused']);
 const now = SAMPLE_NOW;
@@ -65,7 +65,7 @@ const ObserveApp: Component = () => {
       id: `f-${f.id}`, ts: f.ts, src: 'Connections', entity: f.src_ip, sev: 'info',
       sum: `${f.proto} ${f.src_ip}:${f.src_port} → ${f.dst_ip}:${f.dst_port} · ${f.conn_state}`,
       facts: [['From', `${f.src_ip}:${f.src_port}`], ['To', `${f.dst_ip}:${f.dst_port}`], ['Protocol', f.proto], ['State', f.conn_state], ['Sent / received', `${formatBytes(f.orig_bytes)} / ${formatBytes(f.resp_bytes)}`]],
-      href: storyFor(f.src_ip),
+      href: storyFor(f.src_ip), trace: traceHref({ id: f.id }),
     });
     for (const r of dnsLive()?.recent ?? []) out.push({
       id: `d-${r.ts}-${r.client}-${r.name}`, ts: r.ts, src: 'DNS', entity: r.client, sev: BLOCKED.has(r.verdict) ? 'low' : 'info',
@@ -76,7 +76,7 @@ const ObserveApp: Component = () => {
       id: `x-${d.id}`, ts: d.ts, src: 'Detections', entity: d.src_ip, sev: severityLabel(d.severity),
       sum: d.rule_msg,
       facts: [['Rule', `${d.rule_id} · ${d.rule_msg}`], ['Category', d.category], ['ATT&CK', d.mitre || '—'], ['Target', d.dst_ip ? `${d.dst_ip}${d.dst_port ? `:${d.dst_port}` : ''}` : '—']],
-      href: storyFor(d.src_ip),
+      href: storyFor(d.src_ip), trace: d.src_ip ? traceHref({ id: d.id }) : undefined,
     });
     for (const v of devices()) out.push({
       id: `v-${v.id}`, ts: v.first_seen, src: 'Devices', entity: v.label || v.hostname || v.ip, sev: 'info',
@@ -169,7 +169,10 @@ const ObserveApp: Component = () => {
       </main>
 
       <Drawer open={!!sel()} title={sel()?.sum ?? ''} crumb={sel() ? `${sel()!.src} · ${sel()!.entity} · ${formatTime(sel()!.ts)}` : ''} onClose={() => setSel(null)}
-        footer={<Show when={sel()?.href}><a class="hp-btn hp-btn--primary" href={sel()!.href}>Open related incident</a></Show>}>
+        footer={<>
+          <Show when={sel()?.href}><a class="hp-btn hp-btn--primary" href={sel()!.href}>Open related incident</a></Show>
+          <Show when={sel()?.trace}><a class="hp-btn" href={sel()!.trace}>Follow the packet</a></Show>
+        </>}>
         <p class="l0-label">Details</p>
         <div class="dev-facts">
           <For each={sel()?.facts ?? []}>{([k, v]) => <p class="l0-card-sub">{k}<b>{v}</b></p>}</For>
