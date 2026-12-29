@@ -651,3 +651,12 @@ seed from a sender that is not a transponder, the keeper's books not read, a tab
 second run stopped all 18 (`os/rf/rf-fuzz/README.md`). Run by hand in that form, five runs of 60 s side by side from its
 seeds (five of them new), each under a memory limit of 2048 MB, **without the address sanitizer**: 15,984,229 runs, cov 119
 to between 162 and 164, no crash. It has not run in CI in this form.
+
+`iq_samples` took the correction of a recording: `os/rf/capture-replay` works out from a recording's sums the offset of each
+branch, the part of Q that is a copy of I and the difference in gain, and a second run takes them out of every sample. The
+check works every corrected sample out itself, and holds the second run to the events of a plain run over samples corrected
+outside the reader. Of 33 faults put into it the first run stopped 31, three of them only by a pinned figure; the check did
+not yet work a corrected sample out, and with that added the second run stopped all 33 by a stated property
+(`os/rf/rf-fuzz/README.md`). Run by hand in that form, five runs of 60 s side by side from its seeds (four of them new), each
+under a memory limit of 2048 MB, **without the address sanitizer**: 276,758 runs, cov 616 to between 702 and 708, no crash.
+It has not run in CI in this form.

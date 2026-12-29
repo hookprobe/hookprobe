@@ -27,6 +27,15 @@ fn run(synth: &Synth, format: Format) -> (Vec<Event>, Report) {
     (events, report)
 }
 
+/// The same, with a correction taken out of every sample first.
+fn run_corrected(synth: &Synth, format: Format, correction: capture_replay::Correction) -> (Vec<Event>, Report) {
+    let mut replay = Box::new(Replay::<BINS, 256>::new(Settings { correction: Some(correction), ..settings(format) }).unwrap());
+    let mut events = Vec::new();
+    synth.bytes(format, 50_000, |bytes| replay.push_bytes(bytes, |e| events.push(e)));
+    let report = replay.finish(|e| events.push(e));
+    (events, report)
+}
+
 /// The rule and what it measured, for each firing.
 fn firings(events: &[Event]) -> Vec<(u64, Source, &'static str, u32, u8)> {
     events
@@ -340,4 +349,64 @@ fn geometry_written_into_the_pipelines_settings_does_not_survive() {
     let mut same = Vec::new();
     synth.bytes(Format::I8, 50_000, |bytes| replay.push_bytes(bytes, |e| same.push(e)));
     assert_eq!((replay.finish(|e| same.push(e)), same), (report, events));
+}
+
+#[test]
+fn a_second_run_with_the_first_runs_correction_shows_the_link_once() {
+    // The recordings of the test before this one, and three more: some of I in Q (a
+    // receiver whose branches are not a quarter turn apart), that with an offset and a
+    // gain as well, and branches that are alike. (Q gain and I in Q in percent, packet
+    // amplitude, offset; then the two rules' firings, the correction in parts of 65,536,
+    // and the two rules' firings in a second run with it.)
+    let mut table = Vec::new();
+    for (gain, leak, signal, dc) in [(98, 0, 24, 0), (90, 0, 24, 0), (80, 0, 24, 0), (75, 0, 24, 0), (98, 0, 100, 0), (95, 0, 100, 0), (90, 0, 100, 0), (100, 5, 100, 0), (100, 10, 100, 0), (90, -10, 100, 30), (100, 0, 24, 0), (100, 0, 100, 0)] {
+        let synth = Synth { q_gain_pct: gain, q_leak_pct: leak, signal, dc: (dc, -dc), ..Synth::new(2, SECOND * 13 / 10, Some((0, 1_300_000))) };
+        // (the one with an offset does not fit in eight bits)
+        let format = if dc == 0 { Format::I8 } else { Format::I16Le };
+        let (events, report) = run(&synth, format);
+        let c = report.correction().unwrap();
+        let (after, again) = run_corrected(&synth, format, c);
+        assert_eq!((report.at_full_scale, again.corrected_held), (0, 0), "{gain} {leak} {signal}");
+        // the books of what was read are the same in both runs
+        assert_eq!((again.samples, again.sum_i, again.sum_q2, again.sum_iq), (report.samples, report.sum_i, report.sum_q2, report.sum_iq));
+        if (gain, leak) == (100, 0) {
+            assert_eq!(brief(&after), brief(&events), "branches that were alike, and other events");
+        }
+        // every corrected run finds the link as the run of a clean recording does
+        assert_eq!(brief(&after), [(0, ELRS, 4), (400, ELRS, 4), (800, ELRS, 4), (1_200, ELRS, 4)], "{gain} {leak} {signal}");
+        table.push(((gain, leak, signal, dc), (report.fired(ELRS), report.fired(HOPPER)), (c.leak_q16, c.gain_q16), (again.fired(ELRS), again.fired(HOPPER))));
+    }
+    assert_eq!(
+        table,
+        [
+            // Q weaker than I: Q is multiplied up, and what was a second thing is gone.
+            // (The gain is not one over the percentage: the made-up receiver rounds Q to
+            // whole counts, and most of a recording is noise of a few counts.)
+            ((98, 0, 24, 0), (4, 0), (1, 66_282), (4, 0)),
+            ((90, 0, 24, 0), (4, 0), (1, 72_783), (4, 0)),
+            ((80, 0, 24, 0), (5, 3), (1, 81_881), (4, 0)),
+            ((75, 0, 24, 0), (8, 0), (1, 87_337), (4, 0)),
+            ((98, 0, 100, 0), (4, 0), (0, 66_909), (4, 0)),
+            ((95, 0, 100, 0), (4, 3), (0, 68_983), (4, 0)),
+            ((90, 0, 100, 0), (5, 3), (0, 72_822), (4, 0)),
+            // 5 % and 10 % of I in Q show a second thing as well, and it goes: 3,277 and
+            // 6,554 are 5 % and 10 % of 65,536
+            ((100, 5, 100, 0), (4, 1), (3_270, 65_541), (4, 0)),
+            ((100, 10, 100, 0), (5, 3), (6_552, 65_541), (4, 0)),
+            // all three at once
+            ((90, -10, 100, 30), (4, 4), (-6_553, 72_823), (4, 0)),
+            // branches that are alike: next to nothing is taken out
+            ((100, 0, 24, 0), (4, 0), (1, 65_534), (4, 0)),
+            ((100, 0, 100, 0), (4, 0), (0, 65_542), (4, 0)),
+        ]
+    );
+    // Where the image came out as the same rule on the same band and the score saw
+    // nothing wrong, the second run has four firings in four windows and not eight.
+    let synth = Synth { q_gain_pct: 75, ..Synth::new(2, SECOND * 13 / 10, Some((0, 1_300_000))) };
+    let (events, report) = run(&synth, Format::I8);
+    let (after, _) = run_corrected(&synth, Format::I8, report.correction().unwrap());
+    let said = Expected { source: ELRS, from_us: 0, until_us: 1_300_000, band_hz: Some(support::link_band_hz()) };
+    let fired = |events: &[Event]| events.iter().filter(|e| matches!(e, Event::Detection(d) if d.evidence.source == ELRS)).count();
+    let found = |events: &[Event]| scored::<1>(events, &[said]).found().map(|(_, f)| (f.windows, f.fired)).collect::<Vec<_>>();
+    assert_eq!((fired(&events), found(&events), fired(&after), found(&after)), (8, vec![(4, 4)], 4, vec![(4, 4)]));
 }

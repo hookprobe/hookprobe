@@ -66,6 +66,9 @@ pub struct Synth {
     pub dc: (i64, i64),
     /// Q is multiplied by this over 100: a receiver whose two branches differ in gain.
     pub q_gain_pct: i64,
+    /// This much of I over 100 is added to Q: a receiver whose two branches are not a
+    /// quarter turn apart.
+    pub q_leak_pct: i64,
     /// Something that never pauses: a carrier this far from the tuned frequency, Hz,
     /// sweeping this many Hz as a sawtooth every 64 µs, at this amplitude. Made up.
     pub steady: Option<(i64, i64, i64)>,
@@ -74,7 +77,7 @@ pub struct Synth {
 impl Synth {
     /// Noise of 6 counts and packets of 24: both fit in eight bits.
     pub fn new(seed: u64, samples: u64, on_air: Option<(u64, u64)>) -> Self {
-        Synth { seed, samples, noise: 6, signal: 24, on_air, dc: (0, 0), q_gain_pct: 100, steady: None }
+        Synth { seed, samples, noise: 6, signal: 24, on_air, dc: (0, 0), q_gain_pct: 100, q_leak_pct: 0, steady: None }
     }
 
     /// The samples, in order, to `sink`.
@@ -115,7 +118,7 @@ impl Synth {
                     sq += sine(phase, self.signal);
                 }
             }
-            let (i_out, q_out) = (si + self.dc.0, (sq * self.q_gain_pct + 50).div_euclid(100) + self.dc.1);
+            let (i_out, q_out) = (si + self.dc.0, (sq * self.q_gain_pct + si * self.q_leak_pct + 50).div_euclid(100) + self.dc.1);
             sink([i_out.clamp(i16::MIN as i64, i16::MAX as i64) as i16, q_out.clamp(i16::MIN as i64, i16::MAX as i64) as i16]);
         }
     }

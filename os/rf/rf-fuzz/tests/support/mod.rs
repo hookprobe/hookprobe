@@ -1361,6 +1361,18 @@ fn iq_seeds(out: &mut Vec<Seed>) {
     // a receiver whose Q branch has half the gain of its I branch, and an offset in I
     let unequal: Vec<[i8; 2]> = tone_in_noise(1_024, always).iter().map(|s| [s[0] + 9, s[1] / 2]).collect();
     iq("one-branch-weaker", i8s, recording(i8s, &unequal));
+    // a receiver whose branches are not a quarter turn apart: a quarter of I is in Q
+    let leaking: Vec<[i8; 2]> = tone_in_noise(1_024, always).iter().map(|s| [s[0], s[1] + s[0] / 4]).collect();
+    iq("one-branch-leaks-into-the-other", i8s, recording(i8s, &leaking));
+    // Q at a sixteenth of I, which is past what a correction is for, and Q a copy of I
+    let far: Vec<[i8; 2]> = tone_in_noise(1_024, always).iter().map(|s| [s[0], s[1] / 16]).collect();
+    iq("branches-too-far-apart-to-correct", i8s, recording(i8s, &far));
+    let copy: Vec<[i8; 2]> = tone_in_noise(1_024, always).iter().map(|s| [s[0], s[0]]).collect();
+    iq("one-branch-a-copy-of-the-other", i8s, recording(i8s, &copy));
+    // 16-bit samples: I at 20,000 either way, Q at 3,000 with one sample in a hundred at
+    // 30,000, which the correction for the rest moves out of range
+    let peaks: Vec<u8> = (0..500i32).flat_map(|k| [[20_000i16, -20_000][(k / 2 % 2) as usize], if k % 100 == 7 { 30_000 } else { [3_000i16, -3_000][((k + 1) / 2 % 2) as usize] }]).flat_map(i16::to_le_bytes).collect();
+    iq("a-correction-that-moves-samples-out-of-range", i16s, peaks);
 }
 
 /// A scene in the form `rf_fuzz::area_under` reads. `unit` and `slower` are places in

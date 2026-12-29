@@ -1246,7 +1246,7 @@ fn the_seeds_for_the_recordings_hold_what_they_are_named_for() {
     // in thousandths of a count, the power in I against the power in Q in tenths of a
     // decibel, every event as it prints folded together)
     type Recording = (&'static str, (u64, u8, u64), (u64, u64), (u32, u64, u64, u64), (u32, u32), Option<i32>, Option<(i64, i64)>, Option<i32>, u64);
-    let recordings: [Recording; 19] = [
+    let recordings: [Recording; 23] = [
         ("no-recording", (0, 0, 0), (0, 0), (0, 0, 0, 0), (0, 0), None, None, None, 0xcbf29ce484222325),
         ("less-than-a-frame", (10, 0, 0), (0, 0), (0, 0, 0, 0), (0, 0), Some(-65), Some((6400, 6100)), Some(1), 0xcbf29ce484222325),
         ("noise", (1024, 0, 64), (0, 0), (1, 0, 0, 0), (0, 0), Some(-330), Some((83, 38)), Some(-2), 0x0f60328ca8d7bedc),
@@ -1267,6 +1267,12 @@ fn the_seeds_for_the_recordings_hold_what_they_are_named_for() {
         ("ends-inside-a-floating-point-sample", (100, 7, 6), (0, 0), (1, 0, 0, 0), (0, 0), Some(-66), Some((-56320, 81920)), Some(1), 0x599095f8b49cde68),
         // a tone of 60 counts in I and 30 in Q is 6.0 dB; I's offset of 9 counts is its mean
         ("one-branch-weaker", (1024, 0, 64), (0, 0), (1, 0, 0, 0), (12, 3), Some(-84), Some((9083, 24)), Some(62), 0xb1be0a1dfbe17edc),
+        // each of the next three shows the tone a second time: twice the spans and
+        // firings of the tone alone
+        ("one-branch-leaks-into-the-other", (1024, 0, 64), (0, 0), (1, 0, 0, 0), (8, 2), Some(-64), Some((83, 28)), Some(-2), 0x54b6505c06d7e20d),
+        ("branches-too-far-apart-to-correct", (1024, 0, 64), (0, 0), (1, 0, 1, 0), (8, 2), Some(-95), Some((83, 0)), Some(261), 0x3578d810a980ba06),
+        ("one-branch-a-copy-of-the-other", (1024, 0, 64), (0, 0), (1, 0, 1, 0), (8, 2), Some(-65), Some((83, 83)), Some(0), 0x987882c2ed75dc9a),
+        ("a-correction-that-moves-samples-out-of-range", (500, 0, 31), (0, 0), (1, 0, 0, 0), (5, 0), Some(-41), Some((0, 270000)), Some(135), 0x335254cb7c27922e),
     ];
     let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "iq_samples").collect();
     assert_eq!(seeds.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), recordings.iter().map(|s| s.0).collect::<Vec<_>>());
@@ -1303,6 +1309,46 @@ fn the_seeds_for_the_recordings_hold_what_they_are_named_for() {
     assert_eq!((0..4u8).map(|r| rf_fuzz::iq_settings(r << 5).pipeline.spectrum.frame_us).collect::<Vec<_>>(), [2, 8, 16, 64]);
     assert!(rf_fuzz::iq_settings(8).window != plain.window && plain.pipeline.window_us == 64 * plain.pipeline.spectrum.frame_us);
     assert_eq!(plain.pipeline.steady.map(|s| (s.window_frames, s.min_width_hz)), Some((16, 500_000)));
+}
+
+#[test]
+fn the_seeds_for_the_recordings_have_the_corrections_they_are_named_for() {
+    // (name, the correction the report works out: how much of I is in Q and what Q is
+    // multiplied by, in parts of 65,536; then a second run with it: samples it moved out
+    // of range, spans, firings)
+    type Corrected = (&'static str, Option<(i32, u32)>, Option<(u64, u32, u32)>);
+    let corrected: [Corrected; 9] = [
+        // nothing to go by: no samples, a branch with nothing in it
+        ("no-recording", None, None),
+        ("nothing-but-zeros", None, None),
+        ("lowest-value-throughout", None, None),
+        // branches that are alike: next to nothing, and the same spans and firing
+        ("tone-in-signed-bytes", Some((-3, 65_700)), Some((0, 4, 1))),
+        // Q at half: times two. The 12 spans and 3 firings are the tone's 4 and 1 again
+        ("one-branch-weaker", Some((1, 132_767)), Some((0, 4, 1))),
+        // a quarter of I in Q: a quarter taken out, and the tone alone again
+        ("one-branch-leaks-into-the-other", Some((15_876, 65_708)), Some((0, 4, 1))),
+        // past what a correction is for: none is stated
+        ("branches-too-far-apart-to-correct", None, None),
+        ("one-branch-a-copy-of-the-other", None, None),
+        // Q times 4.7 for the 3,000 moves each of the five samples at 30,000 out
+        ("a-correction-that-moves-samples-out-of-range", Some((-884, 310_983)), Some((5, 4, 0))),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "iq_samples").collect();
+    for expected in corrected {
+        let seed = seeds.iter().find(|s| s.name == expected.0).unwrap();
+        let report = rf_fuzz::iq_replay(&seed.bytes, 0).report;
+        let correction = report.correction();
+        let again = correction.map(|c| rf_fuzz::iq_replay_corrected(&seed.bytes, c).report);
+        let got: Corrected = (expected.0, correction.map(|c| (c.leak_q16, c.gain_q16)), again.map(|a| (a.corrected_held, a.spans, a.firings.iter().sum())));
+        assert_eq!(got, expected);
+        assert_eq!(correction.map(|c| c.dc_milli), correction.and(report.dc_milli()));
+    }
+    // A short recording gives figures of chance: 1,024 samples of noise alone, whose
+    // branches are alike, come out with 3.6 % of I in Q.
+    let noise = seeds.iter().find(|s| s.name == "noise").unwrap();
+    let c = rf_fuzz::iq_replay(&noise.bytes, 0).report.correction().unwrap();
+    assert_eq!((c.leak_q16, c.gain_q16), (-2_365, 64_711));
 }
 
 #[test]

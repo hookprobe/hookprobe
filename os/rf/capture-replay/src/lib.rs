@@ -35,8 +35,11 @@
 //! - **A count is a count.** The report and the score hold numbers of windows and
 //!   firings. A rate from one recording is that recording's, with that receiver, that
 //!   antenna and that distance.
-//! - **It measures, it does not correct.** A receiver's DC offset, its I/Q imbalance and
-//!   its clipping are reported and left in the samples.
+//! - **It measures, and corrects only when told to.** A receiver's DC offset, its I/Q
+//!   imbalance and its clipping are reported and left in the samples. A [`Correction`]
+//!   worked out from one run's report ([`Report::correction`]) can be given to a second
+//!   run over the same recording, which takes the offset and the imbalance out before
+//!   the transform. Clipping cannot be undone.
 //! - **It reads energy.** Like the stages it drives, it demodulates nothing and never
 //!   looks at what a transmission carries.
 
@@ -156,6 +159,56 @@ pub struct Settings {
     /// The pipeline's settings. Its three geometry fields (first bin, bin spacing, frame
     /// period) are overwritten from the capture, so they cannot disagree with it.
     pub pipeline: spectrum_ingest::Config,
+    /// What to take out of every sample before it is transformed. `None`, which
+    /// [`Settings::new`] and [`Settings::framed`] give, leaves the samples as they are.
+    pub correction: Option<Correction>,
+}
+
+/// One part in this many: the unit of [`Correction::leak_q16`] and [`Correction::gain_q16`].
+pub const ONE_Q16: u32 = 1 << 16;
+/// A correction is stated only while Q's gain against I is between an eighth and eight,
+/// and no more of I than twice I itself is in Q. Past that a branch is not unequal, it
+/// is broken, and what would come out is the other branch twice.
+const GAIN_RANGE_Q16: core::ops::RangeInclusive<u128> = (ONE_Q16 as u128 / 8)..=(ONE_Q16 as u128 * 8);
+const MOST_LEAK_Q16: i128 = 2 * ONE_Q16 as i128;
+
+/// What is taken out of every sample before it is transformed: each branch's offset,
+/// the part of Q that is a copy of I, and the difference in gain between the two.
+///
+/// `i' = i − offset`, `q' = (q − offset − leak × i') × gain`, each rounded to the nearest
+/// count and held to 16 bits. I is the reference: it is moved and never scaled.
+///
+/// A receiver whose two branches differ in gain, or are not a quarter turn apart, shows
+/// everything on air a second time, mirrored about the tuned frequency. With the right
+/// figures the mirror image goes. The figures [`Report::correction`] gives are right
+/// under a condition it cannot check: see there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Correction {
+    /// Taken off I and off Q, thousandths of a count.
+    pub dc_milli: (i64, i64),
+    /// How much of I is in Q, in parts of [`ONE_Q16`]; negative when it is there turned over.
+    pub leak_q16: i32,
+    /// What Q is multiplied by after that, in parts of [`ONE_Q16`].
+    pub gain_q16: u32,
+}
+
+impl Correction {
+    /// Changes nothing: every sample comes out as it went in.
+    pub const NONE: Correction = Correction { dc_milli: (0, 0), leak_q16: 0, gain_q16: ONE_Q16 };
+
+    /// One sample corrected, and whether a value did not fit in 16 bits and was held at
+    /// the edge.
+    pub fn apply(&self, i: i16, q: i16) -> ([i16; 2], bool) {
+        const ONE: i128 = ONE_Q16 as i128;
+        // in parts of a count
+        let i_part = i as i128 * ONE - self.dc_milli.0 as i128 * ONE / 1_000;
+        let q_part = q as i128 * ONE - self.dc_milli.1 as i128 * ONE / 1_000;
+        let q_part = (q_part - self.leak_q16 as i128 * i_part / ONE) * self.gain_q16 as i128 / ONE;
+        let whole = |part: i128| (part + ONE / 2).div_euclid(ONE);
+        let (i_out, q_out) = (whole(i_part), whole(q_part));
+        let held = |v: i128| v.clamp(i16::MIN as i128, i16::MAX as i128) as i16;
+        ([held(i_out), held(q_out)], held(i_out) as i128 != i_out || held(q_out) as i128 != q_out)
+    }
 }
 
 /// The shortest burst the extractor's own default keeps at a frame every 64 µs: three
@@ -181,7 +234,7 @@ impl Settings {
         let spectrum = spectrum_of::<N>(&capture, hop, window)?;
         let mut extractor = spectrum.extractor_config();
         extractor.min_duration_us = SHORTEST_BURST_US;
-        Ok(Settings { capture, hop, window, pipeline: spectrum_ingest::Config::new(extractor, sensor_id, 0) })
+        Ok(Settings { capture, hop, window, pipeline: spectrum_ingest::Config::new(extractor, sensor_id, 0), correction: None })
     }
 }
 
@@ -233,8 +286,13 @@ pub struct Report {
     /// Sums of I² and of Q², for the power.
     pub sum_i2: u128,
     pub sum_q2: u128,
+    /// Sum of I × Q: what the two branches have in common.
+    pub sum_iq: i128,
     /// What a component can be at most, from the format.
     pub full_scale: i16,
+    /// Samples a [`Correction`] moved out of 16 bits, held at the edge. The sums above
+    /// are of the samples as they were read, before any correction.
+    pub corrected_held: u64,
 
     /// Frames the pipeline took.
     pub frames: u64,
@@ -310,6 +368,50 @@ impl Report {
         }
     }
 
+    /// The correction that makes the two branches of this recording alike: each one's
+    /// mean taken off, what Q has in common with I taken out of Q, and Q brought to I's
+    /// power. For a second run over the same recording ([`Settings::correction`]).
+    ///
+    /// **It is right only if what was on air favoured neither branch and was not the
+    /// same in both.** Something on air on one side of the tuned frequency is so:
+    /// equal in I and Q, and with nothing in common between them over a long stretch.
+    /// Two emitters mirrored about the tuned frequency, or one on it, are not, and from
+    /// those the figures here are wrong with nothing to show it. A sample at full scale
+    /// is in the sums like any other.
+    ///
+    /// `None` with fewer than three samples (two always lie on one line), a branch with
+    /// nothing in it, one branch a copy of the other, sums too long for the arithmetic,
+    /// or branches further apart than a correction is for. The figures come from sums
+    /// over the samples, so from few samples they are figures of chance.
+    pub fn correction(&self) -> Option<Correction> {
+        let n = Some(self.samples as i128).filter(|n| *n >= 3)?;
+        let about_mean = |sum2: i128, a: i64, b: i64| n.checked_mul(sum2)?.checked_sub(a as i128 * b as i128);
+        let mut ii = about_mean(i128::try_from(self.sum_i2).ok()?, self.sum_i, self.sum_i)?;
+        let mut qq = about_mean(i128::try_from(self.sum_q2).ok()?, self.sum_q, self.sum_q)?;
+        let mut iq = about_mean(self.sum_iq, self.sum_i, self.sum_q)?;
+        if ii <= 0 || qq <= 0 {
+            return None;
+        }
+        // the three keep their ratios when all are made small enough to multiply
+        let bits = 128 - ii.max(qq).max(iq.abs()).leading_zeros();
+        let spare = bits.saturating_sub(60);
+        (ii, qq, iq) = (ii >> spare, qq >> spare, iq >> spare);
+        if ii == 0 {
+            return None;
+        }
+        let leak = iq * ONE_Q16 as i128 / ii;
+        // what is left of Q's power with I's part out of it
+        let rest = qq - iq * iq / ii;
+        if rest <= 0 || leak.abs() > MOST_LEAK_Q16 {
+            return None;
+        }
+        let gain = (((ii as u128) << 32) / rest as u128).isqrt();
+        if !GAIN_RANGE_Q16.contains(&gain) {
+            return None;
+        }
+        Some(Correction { dc_milli: self.dc_milli()?, leak_q16: leak as i32, gain_q16: gain as u32 })
+    }
+
     /// Samples at full scale, in a million.
     pub fn at_full_scale_ppm(&self) -> Option<u32> {
         (self.samples > 0).then(|| (self.at_full_scale as u128 * 1_000_000 / self.samples as u128) as u32)
@@ -321,6 +423,7 @@ impl Report {
         self.sum_q += q as i64;
         self.sum_i2 += (i as i32 * i as i32) as u128;
         self.sum_q2 += (q as i32 * q as i32) as u128;
+        self.sum_iq += (i as i32 * q as i32) as i128;
         let edge = |v: i16| v >= self.full_scale || v < -self.full_scale;
         self.at_full_scale += (edge(i) || edge(q)) as u64;
     }
@@ -369,6 +472,7 @@ pub struct Replay<const N: usize, const M: usize> {
     window_us: u32,
     spectrum: Spectrum<N>,
     ingest: Ingest<N, M>,
+    correction: Option<Correction>,
     /// The start of a sample whose end has not arrived.
     carry: [u8; 8],
     carried: usize,
@@ -384,7 +488,7 @@ impl<const N: usize, const M: usize> Replay<N, M> {
         pipeline.spectrum.frame_us = spectrum.frame_us();
         let ingest = Ingest::new(pipeline).ok_or(Error::Pipeline)?;
         let report = Report { full_scale: settings.capture.format.full_scale(), ..Report::default() };
-        Ok(Replay { capture: settings.capture, window_us: pipeline.window_us, spectrum, ingest, carry: [0; 8], carried: 0, report })
+        Ok(Replay { capture: settings.capture, window_us: pipeline.window_us, spectrum, ingest, correction: settings.correction, carry: [0; 8], carried: 0, report })
     }
 
     /// The geometry the spectra have: frequency of bin 0, bin spacing, frame period.
@@ -454,7 +558,10 @@ impl<const N: usize, const M: usize> Replay<N, M> {
         let ((i, i_ok), (q, q_ok)) = (self.capture.format.component(&raw[..half]), self.capture.format.component(&raw[half..]));
         self.report.not_numbers += !i_ok as u64 + !q_ok as u64;
         self.report.sample(i, q);
-        [i, q]
+        let Some(correction) = self.correction else { return [i, q] };
+        let (corrected, held) = correction.apply(i, q);
+        self.report.corrected_held += held as u64;
+        corrected
     }
 
     fn run(&mut self, samples: &[[i16; 2]], sink: &mut impl FnMut(Event)) {

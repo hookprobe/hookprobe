@@ -2742,8 +2742,18 @@ impl core::fmt::Write for Folded {
 /// `piece` bytes (all at once if 0, and never more than 64 pieces of a changing length
 /// if `piece` is 1: their lengths are then taken from the recording's own bytes).
 pub fn iq_replay(data: &[u8], piece: usize) -> IqRun {
+    iq_run(data, piece, None)
+}
+
+/// The same recording all at once, with `correction` taken out of every sample before
+/// it is transformed.
+pub fn iq_replay_corrected(data: &[u8], correction: capture_replay::Correction) -> IqRun {
+    iq_run(data, 0, Some(correction))
+}
+
+fn iq_run(data: &[u8], piece: usize, correction: Option<capture_replay::Correction>) -> IqRun {
     use core::fmt::Write;
-    let settings = iq_settings(data.first().copied().unwrap_or(0));
+    let settings = capture_replay::Settings { correction, ..iq_settings(data.first().copied().unwrap_or(0)) };
     let recording = data.get(1..).unwrap_or(&[]);
     let Ok(mut replay) = capture_replay::Replay::<IQ_BINS, IQ_WINDOW_BURSTS>::new(settings) else { unreachable!("a set-up of the check's own was refused") };
     let (mut events, mut digest) = (0u32, Folded(0xCBF2_9CE4_8422_2325));
@@ -2769,6 +2779,92 @@ pub fn iq_replay(data: &[u8], piece: usize) -> IqRun {
     IqRun { report, events, digest: digest.0 }
 }
 
+/// The least a branch must have in it, as the mean square of a sample about the mean,
+/// for [`iq_samples()`] to hold a correction to its result: with 64 counts of spread,
+/// rounding a corrected sample to a whole count moves a power by under a fiftieth.
+pub const IQ_ENOUGH: i128 = 4_096;
+
+/// The longest recording, in samples, that [`iq_samples()`] corrects itself and reads
+/// again: a seed is at most 4096 bytes.
+pub const IQ_CORRECTED: usize = 2_048;
+
+/// What [`iq_samples()`] holds a correction to. `whole` is the run with none.
+fn iq_corrections(data: &[u8], whole: &IqRun) {
+    use capture_replay::{Correction, Format, ONE_Q16};
+    let settings = iq_settings(data.first().copied().unwrap_or(0));
+    let recording = data.get(1..).unwrap_or(&[]);
+    let (r, format) = (whole.report, settings.capture.format);
+    assert_eq!(*whole, iq_replay_corrected(data, Correction::NONE), "a correction of nothing changed something");
+
+    // the check's own reading of the samples, where they are whole numbers
+    let read = |raw: &[u8]| match format {
+        Format::U8 => Some([raw[0] as i16 - 128, raw[1] as i16 - 128]),
+        Format::I8 => Some([raw[0] as i8 as i16, raw[1] as i8 as i16]),
+        Format::I16Le => Some([i16::from_le_bytes([raw[0], raw[1]]), i16::from_le_bytes([raw[2], raw[3]])]),
+        Format::F32Le => None,
+    };
+    let samples = || recording.chunks_exact(format.sample_bytes()).filter_map(read);
+    // n, the sums of I and Q, of their squares and of their product
+    let sums = |of: &mut dyn Iterator<Item = [i16; 2]>| {
+        of.fold((0i128, 0i128, 0i128, 0i128, 0i128, 0i128), |t, [i, q]| {
+            let (i, q) = (i as i128, q as i128);
+            (t.0 + 1, t.1 + i, t.2 + q, t.3 + i * i, t.4 + q * q, t.5 + i * q)
+        })
+    };
+    if format != Format::F32Le {
+        assert_eq!(sums(&mut samples()), (r.samples as i128, r.sum_i as i128, r.sum_q as i128, r.sum_i2 as i128, r.sum_q2 as i128, r.sum_iq), "{r:?}");
+    }
+
+    let Some(c) = r.correction() else { return };
+    assert!(r.samples >= 3 && Some(c.dc_milli) == r.dc_milli(), "{c:?} from {r:?}");
+    assert!((ONE_Q16 / 8..=ONE_Q16 * 8).contains(&c.gain_q16) && c.leak_q16.unsigned_abs() <= 2 * ONE_Q16, "{c:?}");
+    let again = iq_replay_corrected(data, c).report;
+    assert_eq!((again.samples, again.trailing_bytes, again.frames, again.frames_refused, again.not_numbers, again.at_full_scale), (r.samples, r.trailing_bytes, r.frames, 0, r.not_numbers, r.at_full_scale), "{again:?}");
+    assert_eq!((again.sum_i, again.sum_q, again.sum_i2, again.sum_q2, again.sum_iq), (r.sum_i, r.sum_q, r.sum_i2, r.sum_q2, r.sum_iq), "{again:?}");
+    assert!(again.corrected_held <= again.samples, "{again:?}");
+    if format == Format::F32Le {
+        return;
+    }
+    // each sample worked out again, in thousandths of a count: what comes out is the
+    // whole number nearest to it, or the edge of 16 bits where it lies past that
+    for [i, q] in samples() {
+        let one = ONE_Q16 as i128;
+        let about = [i as i128 * 1_000 - c.dc_milli.0 as i128, q as i128 * 1_000 - c.dc_milli.1 as i128];
+        let wanted = [about[0], (about[1] * one - c.leak_q16 as i128 * about[0]) * c.gain_q16 as i128 / (one * one)];
+        let ([i_out, q_out], held) = c.apply(i, q);
+        for (out, wanted) in [(i_out, wanted[0]), (q_out, wanted[1])] {
+            let inside = wanted.clamp(i16::MIN as i128 * 1_000, i16::MAX as i128 * 1_000);
+            assert!((out as i128 * 1_000 - inside).abs() <= 501, "{c:?} makes {out} of ({i}, {q}), where {wanted} thousandths are wanted");
+            assert!(held || (inside - wanted).abs() <= 501, "{c:?} moves ({i}, {q}) out of range and does not say so");
+        }
+    }
+    let held = samples().filter(|[i, q]| c.apply(*i, *q).1).count() as u64;
+    assert_eq!(again.corrected_held, held, "{c:?}");
+    // The reader's second run is a first run over the samples as the check corrects
+    // them itself, written out as a 16-bit recording: the same events, every field.
+    let mut written = [0u8; 1 + 4 * IQ_CORRECTED];
+    if r.samples as usize <= IQ_CORRECTED {
+        // (the same set-up, with the format of 16-bit samples)
+        written[0] = (data[0] & !3) | 2;
+        for (place, [i, q]) in written[1..].as_chunks_mut::<4>().0.iter_mut().zip(samples()) {
+            let [[i0, i1], [q0, q1]] = c.apply(i, q).0.map(i16::to_le_bytes);
+            *place = [i0, i1, q0, q1];
+        }
+        let outside = iq_replay(&written[..1 + 4 * r.samples as usize], 0);
+        let inside = iq_replay_corrected(data, c);
+        assert_eq!((inside.events, inside.digest), (outside.events, outside.digest), "{c:?}: the reader's corrected run is not a run over corrected samples");
+    }
+    let (n, si, sq, sii, sqq, siq) = sums(&mut samples().map(|[i, q]| c.apply(i, q).0));
+    let (ii, qq, iq) = (n * sii - si * si, n * sqq - sq * sq, n * siq - si * sq);
+    if held == 0 && ii >= IQ_ENOUGH * n * n {
+        assert!((ii - qq).abs() * 20 <= ii, "{c:?} leaves I at {ii} and Q at {qq} (times {n} squared)");
+        // (all three made small enough for the products to fit; they keep their ratios)
+        let spare = (128 - ii.max(qq).leading_zeros()).saturating_sub(50);
+        let (ii, qq, iq) = (ii >> spare, qq >> spare, iq >> spare);
+        assert!(iq * iq * 100 <= ii * qq, "{c:?} leaves {iq} in common between {ii} and {qq}");
+    }
+}
+
 /// Fuzz target `iq_samples`: the bytes of a recording of complex samples, in each of
 /// the four formats, through `capture-replay` and `iq-spectrum` into the pipeline.
 ///
@@ -2788,6 +2884,18 @@ pub fn iq_replay(data: &[u8], piece: usize) -> IqRun {
 ///   round: as many samples, as many at full scale, each branch's sums under the other's
 ///   name, the same level, and the power of one branch against the other with its sign
 ///   turned.
+/// - A correction of nothing changes no event and no figure. The correction the report
+///   works out is stated only with three samples or more, takes off the means the report
+///   gives, and is inside what a correction is for. A second run with it stops at
+///   nothing and has the same books of what was read; each corrected sample is the whole
+///   number nearest to what the check works out for it in thousandths of a count, or
+///   the edge of 16 bits where that lies past it; it counts as moved out of range
+///   exactly the samples the check's own account of the correction moves out. Where it
+///   moves none and I has enough in it, **the two branches come out alike**: the same
+///   power within a twentieth, and no more than a tenth of one in the other. And the
+///   events of that second run are, field for field, those of a first run over the
+///   samples as the check corrects them itself. (The check reads the samples itself
+///   for this, in the three whole-number formats, and its sums are the report's.)
 /// - Read as 16-bit samples by `iq-spectrum` alone: a frame's time is the stated start
 ///   plus the time its first sample lies into the recording, and never before the frame
 ///   before it; every level is between nothing and both branches at full scale in one
@@ -2833,6 +2941,8 @@ pub fn iq_samples(data: &[u8]) {
     assert_eq!((o.samples, o.trailing_bytes, o.frames, o.not_numbers, o.at_full_scale), (r.samples, r.trailing_bytes, r.frames, r.not_numbers, r.at_full_scale), "{o:?}");
     assert_eq!((o.sum_i, o.sum_q, o.sum_i2, o.sum_q2), (r.sum_q, r.sum_i, r.sum_q2, r.sum_i2), "{o:?}");
     assert_eq!((o.level_dbfs10(), o.i_over_q_db10()), (r.level_dbfs10(), r.i_over_q_db10().map(|d| -d)), "{o:?}");
+    assert_eq!((o.sum_iq, o.corrected_held, r.corrected_held), (r.sum_iq, 0, 0), "{o:?}");
+    iq_corrections(data, &whole);
 
     // iq-spectrum alone, on the same bytes as 16-bit samples
     let cfg = iq_spectrum::Config { centre_hz: settings.capture.centre_hz, sample_rate_hz: settings.capture.sample_rate_hz, hop: settings.hop, window: settings.window, start_us: settings.capture.start_us };
