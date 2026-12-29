@@ -42,8 +42,8 @@ What HSDE gives K-NIR, for things its record names as open:
 |---|---|
 | An incident older than 7 days is explained by its detections only | The relations of that day are read from the segments |
 | After a restart the graph is empty | It could be filled from the last 7 days. **To be measured; the kernel session decides** |
-| The record of sign-ins and actions, kept for one year, does not exist yet (A5.1, ADR 0092 D9) | HSDE can be that record |
-| Rights not used for 90 days cannot be counted from 7 days | Counted from that record |
+| The record of sign-ins and actions, kept for one year (ADR 0092 D9) | It is being built as its own store (`os/kernel/actlog`) and **stays the record.** HSDE holds at most a copy to search |
+| Rights not used for 90 days cannot be counted from 7 days | Counted from that record, or its copy here |
 
 ## 0b. heqk first: what the device asks
 
@@ -64,7 +64,19 @@ where a general database needs a lookup for each event. The numbers are bounded 
 - The CM5 has four cores. **Core 0 keeps the network and never reads for a question of way 3.** That leaves up to three.
 - The language model uses the same worker cores. **It goes first;** HSDE takes a core only when it is free and gives it back after one segment.
 - Worker cores have vector instructions, the isolated programs on core 0 do not. Way 3 needs them; ways 1 and 2 do not.
-- This needs a new job on the worker cores: **a request to the kernel session,** not made yet.
+- **No isolated program runs on a worker core today.** This is a new role for that core and needs an amendment to ADR 0060 (kernel session, 2026-12-29). Until then way 3 runs on core 0 in small pieces, without vector instructions: 3 to 4 times slower on the Mac.
+
+## 0c. Answers from the kernel session and the factory (2026-12-29)
+
+| Point | Effect on this design |
+|---|---|
+| Only detections are records today (24 bytes, a ring of 64). Flows, DNS and sign-ins are counters or tables | **Phase 2 starts with detections.** Every other kind is a new record with a cost in the packet path, and is counted on the bench first |
+| No sequence number for each producer yet | HSDE needs one without gaps. A full queue leaves a gap that is recorded; numbers are never given again |
+| 64 MB may be possible, 256 MB beside a model is not promised | 16 MB for a home stays the target, 64 MB the upper limit on a CM5 |
+| Customer data: 365 days at most, gone within 30 days on request, copies too | One key for each tenant answers this for a customer. **For one person inside a tenant** the segments are written anew without them, within the 30 days; copies must follow. This decides the block format and is tested in Phase 4 |
+| Website numbers | Day and hour totals only, no visitor as an event |
+| Speed checks in CI | Count rows, bytes, blocks and memory; measure seconds only on the bench |
+| CM5 time | Packing and counting on the A76 can share a session with another test, with the operator's word |
 
 ## 1. What others do (deliverable 1)
 
@@ -268,4 +280,4 @@ Licences were read on the crates' pages; `cargo deny` decides before anything is
 3. **No separate journal,** as HPSF already saves all or nothing.
 4. **No SQL on the device,** only typed questions.
 5. **How long events are kept:** proposed 30 days for flows and DNS, one year for alerts and sign-ins, as far as the disk allows, and the real reach is shown.
-6. **An amendment to ADR 0089:** HSDE is the long memory of the one evidence graph, with its vocabulary, and the one-year record of sign-ins and actions. The kernel session and K-NIR have to agree first.
+6. **An amendment to ADR 0089:** HSDE is the long memory of the one evidence graph, with its vocabulary. The kernel session and K-NIR have to agree first.
