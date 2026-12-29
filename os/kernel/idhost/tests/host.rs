@@ -283,7 +283,7 @@ fn a_day() {
     d.h.sign_out(&bob);
     d.h.sign_out(&bob);
     d.run().unwrap();
-    assert_eq!((d.me(&bob), d.events.last(), d.h.missed()), (Err(No::NotSignedIn), Some(&Event::SignedOut(3)), 0));
+    assert_eq!((d.me(&bob), d.events.last(), d.h.missed()), (Err(No::NotSignedIn), Some(&Event::SignedOut(3)), [0; 4]));
     // the session ends by itself, once
     d.up += 15 * 60;
     assert_eq!((d.me(&ana), d.me(&ana)), (Err(No::Ended(Ended::Idle)), Err(No::NotSignedIn)));
@@ -1016,11 +1016,11 @@ fn nobody_pushes_out_alarms() {
         let _ = d.sign_in(&pk(99));
     }
     let ana = d.sign_in(&pk(11)).unwrap();
-    let missed = d.h.missed();
+    let missed: u32 = d.h.missed().iter().sum();
     assert_eq!(d.need_now().0, Need::Tell);
     d.run().unwrap();
     let refused = d.events.iter().filter(|e| matches!(e, Event::Refused(_))).count();
-    assert_eq!((refused, refused + missed as usize, d.h.missed()), (12, 100, 0));
+    assert_eq!((refused, refused + missed as usize, d.h.missed()), (12, 100, [0; 4]));
     let told: Vec<_> = d.events.iter().filter(|e| !matches!(e, Event::Refused(_))).map(|e| (e.alert(), if let Event::Attack(f) = e { Some(f.kind) } else { None })).collect();
     assert_eq!(told, [(true, Some(Kind::Guessing)), (false, None), (true, Some(Kind::AfterRefusals))]);
     d.events.clear();
@@ -1084,7 +1084,7 @@ fn nobody_pushes_out_alarms() {
         }
     }
     assert_eq!(e.h.health(), Health::Stopped(Alarm::Foreign(5)));
-    assert!(e.h.missed() > 0);
+    assert!(e.h.missed().iter().sum::<u32>() > 0);
     e.run().unwrap();
     assert!(e.events.contains(&Event::Stopped(Alarm::Foreign(5))));
     let mut e = Dev::two_people();

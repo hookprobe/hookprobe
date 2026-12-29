@@ -93,7 +93,7 @@ impl Dev {
     }
     fn need(&mut self, keep: bool) {
         self.r.take(&mut self.h, at(self.up), |_| ());
-        self.r.flaw(&self.h);
+        self.r.flaw(&self.h, at(self.up));
         if let Some((job, n)) = self.r.need(&self.h, at(self.up), &mut self.out[..]) {
             self.open = Some((true, job, self.out[..n].to_vec()));
             return;

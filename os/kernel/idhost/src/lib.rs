@@ -192,6 +192,10 @@ pub enum Event {
     Resumed(u64),
     /// This looks like an attack.
     Attack(Finding),
+    /// This person gives themselves a name. The record has numbers only, so who a number is has to be on record too.
+    Named(u64),
+    /// An admin deletes a name.
+    NameDropped { by: u64, whom: u64 },
 }
 
 impl Event {
@@ -209,6 +213,20 @@ impl Event {
             },
             _ => false,
         }
+    }
+
+    /// Whose doing it is, where one person could do a lot of it.
+    fn person(&self) -> Option<u64> {
+        match self {
+            Event::SignedIn(user) | Event::SignedOut(user) | Event::SessionEnded(user, _) | Event::Named(user) => Some(*user),
+            Event::Refused(r) => r.user,
+            _ => None,
+        }
+    }
+
+    /// Something that only an admin can cause.
+    fn of_admin(&self) -> bool {
+        matches!(self, Event::Proposed { .. } | Event::NameDropped { .. })
     }
 
     fn class(&self) -> usize {
@@ -319,7 +337,7 @@ pub struct Host<'a, const U: usize, const K: usize, const Q: usize, const S: usi
     record: [u8; MAX_RECORD],
     watch: Watch<U>,
     events: [Option<Event>; EVENTS],
-    missed: u32,
+    missed: [u32; record::CLASSES],
 }
 
 const NOWHERE: Head = Head { number: u64::MAX, digest: [0; 32] };
@@ -382,7 +400,7 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
             record: [0; MAX_RECORD],
             watch: Watch::new(),
             events: [None; EVENTS],
-            missed: 0,
+            missed: [0; record::CLASSES],
         }
     }
 
@@ -602,8 +620,8 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
         first
     }
 
-    /// How many events found no room since the last call.
-    pub fn missed(&mut self) -> u32 {
+    /// How many events found no room since the last call: refusals, what signed-in people did, attacks, changes.
+    pub fn missed(&mut self) -> [u32; record::CLASSES] {
         core::mem::take(&mut self.missed)
     }
 
@@ -665,7 +683,11 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
         let room = self.room(e.class()) > 0;
         match self.events.iter_mut().find(|e| e.is_none()).filter(|_| room) {
             Some(place) => *place = Some(e),
-            None => self.missed = self.missed.saturating_add(1),
+            None => {
+                if let Some(n) = self.missed.get_mut(e.class()) {
+                    *n = n.saturating_add(1);
+                }
+            }
         }
     }
 
@@ -1019,13 +1041,17 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
         let mut sealed = [0; MAX_NAME];
         let n = self.key.as_ref().and_then(|k| k.seal(Kind::Name, &self.tenant, person, name, &mut sealed)).ok_or(space)?;
         let name = sealed.get(..n).ok_or(space)?;
-        Request::SetName { tenant: self.tenant, person, name }.encode(out).ok_or(space)
+        let n = Request::SetName { tenant: self.tenant, person, name }.encode(out).ok_or(space)?;
+        self.tell(Event::Named(person));
+        Ok(n)
     }
 
     /// The request that deletes a name, by an admin.
     pub fn drop_name(&mut self, token: &[u8; 32], v: Visitor, person: u64, time: Time, out: &mut [u8]) -> Result<usize, No> {
-        self.admin(token, v, time, NAMES)?;
-        Request::DropName { tenant: self.tenant, person }.encode(out).ok_or(No::Refused(Why::Space.into()))
+        let by = self.admin(token, v, time, NAMES)?.user;
+        let n = Request::DropName { tenant: self.tenant, person }.encode(out).ok_or(No::Refused(Why::Space.into()))?;
+        self.tell(Event::NameDropped { by, whom: person });
+        Ok(n)
     }
 
     /// The request for the names from this person on, by an admin.

@@ -28,8 +28,23 @@ CREATE TABLE IF NOT EXISTS identity.entries (
   KEY (at)
 ) ENGINE = InnoDB;
 CREATE EVENT IF NOT EXISTS identity.one_year ON SCHEDULE EVERY 1 DAY DO
-  DELETE old FROM identity.entries old JOIN identity.entries next ON next.tenant = old.tenant AND next.number = old.number + 1
-  WHERE old.at < NOW() - INTERVAL 1 YEAR;
+  DELETE old FROM identity.entries old JOIN (SELECT tenant, MAX(number) AS number FROM identity.entries GROUP BY tenant) last ON last.tenant = old.tenant
+  WHERE old.number < last.number AND old.at < NOW() - INTERVAL 1 YEAR;
+-- The connector adds a record only behind the one before it. So does whoever has the connector's password: with a number far
+-- ahead, which it could not take back, a customer's next record would have no place.
+DELIMITER //
+CREATE TRIGGER IF NOT EXISTS identity.changes_in_order BEFORE INSERT ON identity.changes FOR EACH ROW
+  IF NEW.number = 0 OR NEW.number > 1 AND NOT EXISTS (SELECT 1 FROM identity.changes WHERE tenant = NEW.tenant AND number = NEW.number - 1) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'not behind the one before it';
+  END IF //
+CREATE TRIGGER IF NOT EXISTS identity.entries_in_order BEFORE INSERT ON identity.entries FOR EACH ROW
+  IF NEW.number = 0 OR NEW.number > 1 AND NOT EXISTS (SELECT 1 FROM identity.entries WHERE tenant = NEW.tenant AND number = NEW.number - 1)
+    -- number 1 again, when it was deleted after its year
+    OR NEW.number = 1 AND EXISTS (SELECT 1 FROM identity.entries WHERE tenant = NEW.tenant AND number > 1)
+      AND NOT EXISTS (SELECT 1 FROM identity.entries WHERE tenant = NEW.tenant AND number = 1) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'not behind the one before it';
+  END IF //
+DELIMITER ;
 -- CREATE USER 'connector'@'%' IDENTIFIED BY '...' REQUIRE SSL;
 -- GRANT SELECT, INSERT ON identity.changes TO 'connector'@'%';
 -- GRANT SELECT, INSERT (tenant, number, record) ON identity.entries TO 'connector'@'%';

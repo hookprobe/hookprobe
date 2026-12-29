@@ -8,7 +8,7 @@
 //! The rules are in `heqk_idhost`; this program brings what that crate does not have: network, disk, clock, randomness and
 //! HTTP. Fields are `name=hex` lines, so no JSON parser is needed.
 use heqk_iam::{Time, Visitor};
-use heqk_idhost::record::{Record, MAX_PLAIN};
+use heqk_idhost::record::{Check, Record, MAX_PLAIN};
 use heqk_idhost::{Accepted, Event, Health, Host, Need, No, Start, Written, MAX_NOTE};
 use heqk_idlog::{Op, Proof, Role, Site, Touch};
 use heqk_idstore::{CustomerKey, Link, Reply, Request, HELLO, MAX_NAME, MAX_REPLY, MAX_REQUEST, TAG};
@@ -207,7 +207,7 @@ impl Server {
     fn take(&mut self) {
         let time = self.time();
         self.record.take(&mut self.host, time, |e| self.events.push(*e));
-        if let Some(flaw) = self.record.flaw(&self.host) {
+        while let Some(flaw) = self.record.flaw(&self.host, time) {
             println!("the record: {flaw:?}");
         }
     }
@@ -215,7 +215,7 @@ impl Server {
     fn done(&mut self, a: Accepted) -> Res<String> {
         let Accepted::Writing(change) = a else { return Ok("waits=second".into()) };
         self.work()?;
-        match self.host.written(&change) {
+        match self.record.written(&self.host, &change) {
             Written::Yes => Ok(format!("number={}", hex(&self.host.changes().to_be_bytes()))),
             Written::WillBe => Err("not written yet; it will be when the store answers".into()),
             _ => Err("not written".into()),
@@ -316,15 +316,20 @@ impl Server {
             }
             "/record" => {
                 let mut out = vec![0; MAX_REQUEST];
-                let n = h.ask_record(&me()?, v, q.number("from")?, time, &mut out).map_err(no)?;
+                let from = q.number("from")?;
+                let n = h.ask_record(&me()?, v, from, time, &mut out).map_err(no)?;
                 let reply = self.store.ask(&out[..n])?;
                 let Some(Reply::Page(page)) = Reply::decode(&reply) else { return Err("the store gives no record".into()) };
-                let (mut text, mut plain) = (String::new(), [0; MAX_PLAIN]);
+                let (mut text, mut plain, mut check) = (String::new(), [0; MAX_PLAIN], Check::new(from));
                 for item in page {
                     let e = h.recorded(item, &mut plain).ok_or("not an entry of this customer")?;
+                    if !check.follows(&e, time.clock) {
+                        return Err(format!("an entry before number {} is missing", e.number));
+                    }
                     let events: Vec<String> = e.events().map(|(at, e)| format!("{} {e:?}", if at.is_some() { "at" } else { "?" })).collect();
                     text += &format!("entry{}={}\n", e.number, hex(events.join("\n").as_bytes()));
                 }
+                text += &format!("ended={}\n", u8::from(check.ended(&self.record)));
                 (text, None)
             }
             // For the test alone: what the database holds, what was noticed, and time that passes.

@@ -103,16 +103,21 @@ fn customers_side_by_side() {
     assert_eq!(refused.into_inner(), 0, "of 480");
 }
 
-/// Somebody with the connector's rights writes past it. A hole is an error, not the end of the list.
+/// The database's administrator takes one out. A hole is an error, not the end of the list.
 #[test]
 fn a_hole() {
     use mysql::prelude::Queryable;
     let Some(mut c) = with(|_| ()) else { return };
-    let mut db = past(config().unwrap());
-    assert_eq!(c.add(7, 1, b"one"), Reply::Kept);
-    db.exec_drop("INSERT INTO changes VALUES (?, 3, 'three')", (&tenant(7)[..],)).unwrap();
+    let admin = Config { user: "root".into(), password: String::new(), ..config().unwrap() };
+    if admin.host != "localhost" {
+        return println!("skipped: not our own MySQL");
+    }
+    for n in 1..=3 {
+        assert_eq!(c.add(7, n, b"a change"), Reply::Kept);
+    }
+    past(admin).exec_drop("DELETE FROM changes WHERE tenant = ? AND number = 2", (&tenant(7)[..],)).unwrap();
     assert_eq!(c.all(7), None);
-    assert_eq!(c.add(7, 2, b"two"), Reply::Kept);
+    assert_eq!(c.add(7, 2, b"a change"), Reply::Kept);
     assert_eq!(c.all(7).map(|a| a.len()), Some(3));
 }
 
@@ -131,6 +136,12 @@ fn one_year() {
     for sql in ["INSERT INTO entries (tenant, number, record, at) VALUES (?, 7, 'x', '2020-01-01')", "UPDATE entries SET record = 'x' WHERE tenant = ?", "DELETE FROM entries WHERE tenant = ?"] {
         assert!(format!("{:?}", db.exec_drop(sql, (&tenant(12)[..],))).contains("denied"), "{sql}");
     }
+    // whoever has its password cannot leave numbers out either, nor use one that was there
+    let mut raw = |table: &str, who, n: u64| db.exec_drop(format!("INSERT INTO {table} (tenant, number, record) VALUES (?, ?, 'x')"), (&tenant(who)[..], n)).map_err(|e| e.to_string());
+    for (table, who, n) in [("entries", 12, 8), ("entries", 12, 0), ("entries", 12, u64::MAX), ("entries", 15, 2), ("changes", 15, 2), ("changes", 15, 0), ("changes", 15, u64::MAX)] {
+        assert!(raw(table, who, n).unwrap_err().contains("not behind"), "{table} {n}");
+    }
+    assert!(raw("entries", 12, 1).unwrap_err().contains("Duplicate"));
     let admin = Config { user: "root".into(), password: String::new(), ..config().unwrap() };
     if admin.host != "localhost" {
         return println!("skipped: not our own MySQL");
@@ -151,6 +162,7 @@ fn one_year() {
     let numbers = |c: &mut Client, who| c.logged(who).iter().map(|e| e.0).collect::<Vec<_>>();
     assert_eq!((numbers(&mut c, 12), numbers(&mut c, 13), numbers(&mut c, 14)), (vec![4, 5, 6], vec![2], vec![1]));
     assert_eq!((c.log(12, 7, b"next"), c.log(13, 3, b"next"), c.log(14, 2, b"next")), (Reply::Kept, Reply::Kept, Reply::Kept));
+    assert!(raw("entries", 12, 1).unwrap_err().contains("not behind"), "number 1 again after its year");
 }
 
 /// Stopped at the end, also when the test fails.

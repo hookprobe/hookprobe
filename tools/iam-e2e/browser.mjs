@@ -184,9 +184,10 @@ try {
     const all = {};
     for (let from = 0; ;) {
       const page = await u.do('post', '/record', { from: N(from) });
-      const keys = Object.keys(page);
+      const keys = Object.keys(page).filter((k) => k !== 'ended');
       for (const k of keys) all[k.slice(5)] = Buffer.from(page[k], 'hex').toString();
-      if (!keys.length) return all;
+      if (+page.ended) return all;
+      if (!keys.length) throw new Error('the end of the record is missing');
       from = Math.max(...keys.map((k) => +k.slice(5))) + 1;
     }
   };
