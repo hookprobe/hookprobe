@@ -12,7 +12,8 @@ Nothing is drawn before this is done, and `film.py` refuses to. The questions ar
 3. **Say what the audience believes at the beginning, and what it knows at the end.** The film is the way between the two. If both are the same, there is no film yet.
 4. **Look for a picture that is the method itself.** Good: connections stand in rows, and the full row *is* the scan. Weak: a shield, a lock, a wall of code. Test: take the words away. Does it still say something?
 5. **One conflict, one turning point, one discovery.** Let the audience see it a moment before the words say it.
-6. Write `story`, `pictures` and `scenes` in `brand/films/NAME/film.json`. Each scene says what it becomes in the next one.
-7. `python3 tools/brand/lint.py` checks that it is complete. It cannot check that it is good: ask somebody to say in one sentence what the film is about. If it is a list of features, begin again.
+6. **Must the audience understand a number or a name?** Then notes are drawn over the scene. If not, everything is made in Blender. `brand/11-motion-library.md`, "Which way to make it", has the operator's decision.
+7. Write `story`, `pictures` and `scenes` in `brand/films/NAME/film.json`. Each scene says what it becomes in the next one.
+8. `python3 tools/brand/lint.py` checks that it is complete. It cannot check that it is good: ask somebody to say in one sentence what the film is about. If it is a list of features, begin again.
 
 **What is true must look true.** A real screen comes from `film.py`'s own photograph of Mission Control, with "sample data" on it. A drawing says "Illustration". Never draw a screen, a device or a result that we do not have.

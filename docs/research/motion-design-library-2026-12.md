@@ -98,7 +98,7 @@ It is a film of its own, [`follow-the-dot-lab`](../../brand/films/follow-the-dot
 | Draws the same twice | Yes. Two separate drawings of the scene of B had the same pixels in all 51 pictures that we compared | Yes | Yes with the stand-in. A model only with the same version, seed and machine |
 | To look after | Blender | Blender and a page | Blender, a second program, a model, and its licence |
 
-**What the makers think. A person has not judged it yet.**
+**What the makers think.** The operator chose the way (below), and has not given marks for the single questions.
 
 | | A | B | C |
 |---|---|---|---|
@@ -109,7 +109,8 @@ It is a film of its own, [`follow-the-dot-lab`](../../brand/films/follow-the-dot
 | Technical accuracy | True | True and exact: addresses, ports, the limit | True, behind a picture that means nothing |
 | Can be used again | The scene, the kit | The same, and the page for any other list | The check for a plate |
 
-**We propose A as the way to make films, and B when a film has to explain.** They are one scene with one switch. C is not worth a model today.
+**Decided by the operator on 2026-12-29: A is the way to make films, and B when a film has to explain. No AI model is added.** That is what we had proposed. A and B are one scene with one switch, and C is not worth a model
+today. The decision is in [ADR 0098](../adr/0098-motion-library.md#decided-by-the-operator-2026-12-29-how-we-make-films).
 
 **Motion Canvas against our own page.** The same notes, drawn twice over the same places: 255 pictures in 10.8 seconds with Motion Canvas and in 10.9 with ours. We could not tell the pictures apart. The code is 47 lines
 against 33. It would add 33 packages, and its last release is two years old. Its way of writing time as a story ("do this, then that") is pleasant for long diagrams. We have none.
@@ -126,14 +127,15 @@ against 33. It would add 33 packages, and its last release is two years old. Its
 | Seven skills in `.claude/skills/` | Written, and a test checks that what they name exists. Not yet used in real work |
 | Check: rules K2 and A2, 16 tests | Built, in gate g0. While we worked, A2 stopped us once: an example had been changed after it was recorded |
 | Search, catalogue page, comparison with older films, study of a film | Built and used |
-| The benchmark | Drawn: A, B, C, and B with the notes from Motion Canvas. Waits for a person's judgement |
-| [ADR 0098](../adr/0098-motion-library.md), the chapter | Proposed |
+| The benchmark | Drawn: A, B, C, and B with the notes from Motion Canvas. The operator chose A, and B to explain |
+| [ADR 0098](../adr/0098-motion-library.md), the chapter | Proposed. Only the way to make films is decided |
 
 **Two mistakes that only the moving film showed**, and that the kit now prevents: motion blur joined dots that have nothing to do with each other, and it pushed a Simulation Zone on by itself, which made a dark disc
 grow in the middle of the network. Both were invisible in every single picture that we had tested. That is why a technique needs a film, and somebody who watches it.
 
 ## 6. What this does not show
 
+- **B is not in the film engine yet.** The benchmark tool lays the notes over the scene. `film.py` has no step for it, so the first film that explains needs one.
 - **Nobody has heard the sound.** It begins at the right pictures; if it is good, a person must say.
 - **The quality is a draft:** 960 × 540 for the examples and 1280 × 720 for the benchmark, with 16 samples.
 - **The times** were measured while other drawings ran. They compare the ways, and they are no promise. B was drawn once more after that, because some points had crossed a line of text.

@@ -29,6 +29,16 @@ python3 tools/brand/library.py repeats NAME                            # what th
 4. **Name it in the scene**: `"techniques": ["evidence-graph"]` in `film.json`. The check then tells you if the entry is gone or was given up.
 5. **Give it its own place in the story.** The same technique with the same meaning twice in one film is a repetition. `repeats` finds it across our films too.
 
+## Which way to make it
+
+Decided by the operator on 2026-12-29 ([ADR 0098](../docs/adr/0098-motion-library.md#decided-by-the-operator-2026-12-29-how-we-make-films)):
+
+- **Everything in Blender** is the normal way, on [`film_kit.py`](../tools/brand/film_kit.py).
+- **Notes drawn over the scene** when the film has to explain: names, numbers, a limit. Our own page draws them, at places that Blender measured. The camera is calm while somebody reads. The model to start from is
+  [`notes.html`](films/follow-the-dot-lab/notes.html) with [`film_lab.py`](../tools/brand/film_lab.py); [`bench.py`](../tools/brand/bench.py) puts the two together.
+  The film engine, `film.py`, has no step for such notes yet.
+- **No picture from an AI model.** Whoever wants one asks the operator first.
+
 The studio makes the film, as before: [`film.py`](../tools/brand/film.py). The library has no factory of its own, no database and no way to publish.
 
 ## Entries
