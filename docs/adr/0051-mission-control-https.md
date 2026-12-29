@@ -61,6 +61,20 @@ the EL0 target and interoperates (TLS 1.3, X25519, ECDSA) — using `rustls-rust
 `Secure`. TLS failures are counted on the heartbeat; an EL0 TLS server fault follows ADR 0050 D5 (the service
 fails closed, is restarted; forwarding/IPS unaffected).
 
+### D5 — A public machine in the cloud: a certificate from Cloudflare (operator, 2026-12-29)
+
+A cloud machine that serves a public website stands behind Cloudflare. Visitors see Cloudflare's certificate; ours only secures the
+way from Cloudflare to the machine. So D2's local authority is not used there: the certificate is a Cloudflare origin certificate.
+
+- **The key never leaves the machine.** heqk makes a request (PKCS#10) for its own P-256 key, the owner has it signed in the Cloudflare
+  account and pastes the certificate back. A certificate for another key is refused before it is stored.
+  `os/kernel/certreq` does both. **[partial: the crate, tested against OpenSSL on the build host; not linked into the kernel]**
+- **Where the key comes from:** a cloud machine has no SRK. Proposal: at its first start it draws a root secret from the hypervisor's
+  random source and keeps it on its own disk; D3's derivation stays as it is. The cloud provider can read that disk, as with any
+  server in a cloud. **[vision: waits for the disk driver]**
+- **Not decided:** how long such a certificate is valid (Cloudflare offers 7 days to 15 years), and whether the machine also asks
+  Cloudflare for its own client certificate, beside the network rule that lets in Cloudflare's addresses only.
+
 ## Status of the build (2026-11-07)
 
 - **[qemu] realized end-to-end** (`e82d386`, `9e8fe0b`): `tlsprov` (thin provider; curl/openssl interop,

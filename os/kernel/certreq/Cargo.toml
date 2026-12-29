@@ -1,0 +1,9 @@
+[package]
+name = "heqk-certreq"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+description = "The request with which a machine gets an HTTPS certificate for a key that never leaves it"
+publish = false
+
+[workspace]
