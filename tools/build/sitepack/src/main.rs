@@ -55,6 +55,7 @@ fn serve(package: Vec<u8>, port: u16) -> Result<(), String> {
         std::thread::spawn(move || -> std::io::Result<()> {
             let (mut visitor, site) = (visitor, open(package).expect("checked before"));
             visitor.set_read_timeout(Some(Duration::from_secs(20)))?;
+            visitor.set_nodelay(true)?; // head and page are two writes: without this the second waits 40 ms
             let (mut input, mut out, mut more) = (Vec::new(), [0; OUT], [0; HEAD_MAX]);
             loop {
                 while let Some(a) = answer(&site, &input, &mut out) {

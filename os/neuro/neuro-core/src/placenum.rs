@@ -1,0 +1,355 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! Lasting numbers for the addresses and names in stored events (ADR 0089 A6.3). The rules only: no disk, no clock, no heap.
+//!
+//! An event has room for a 32-bit number, not for an IPv6 address or a name. This table gives the number and finds the place for it
+//! again. The caller owns the memory, saves the rows, and keeps the text of a name beside the number.
+//!
+//! - **0 is "unknown", not a place.** Two events with 0 may be of two places: never join them, never count them as one.
+//! - **No number is given twice,** also after its row has gone or the power has failed. [`Places::number`] gives only numbers below the
+//!   mark that the caller has on its disk ([`Places::reserve`]). After a restart it goes on at that mark, and some numbers are left out.
+//! - **One device cannot fill the table.** It brings so many new places a day, and holds at most its share of the table. A place counts
+//!   for the device that brought it, also when others use it: otherwise two devices together would have no limit.
+//! - **A row goes when its last event has gone** ([`Places::expire`]) and when the owner erases the device that alone used it ([`Places::erase`]).
+//! - **The table is personal data** as the events are: who went where. Same time limits, same erasing, not in a storage snapshot.
+//!
+//! **What the caller has to do.** Save a row that is marked `save` together with the event it was given for, or before it. Give a number at the first
+//! connection, not at the DNS answer. For a name, `key` is a keyed hash of 128 bits of its text.
+
+/// An address or a name in 16 bytes. IPv4 as `::ffff:a.b.c.d`.
+pub type Key = [u8; 16];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Kind {
+    Address = 0,
+    Name = 1,
+}
+
+/// Not a device: the one that brought the place was erased, and others still use it.
+const NOBODY: u32 = u32::MAX;
+
+/// One place. This is what the caller saves. `number` 0: a free row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub key: Key,
+    pub number: u32,
+    /// The device that brought it. 0: a device that nobody could tell apart.
+    pub by: u32,
+    /// The day of the last use, in days since 1970. In a free row the next free one.
+    pub last: u32,
+    pub kind: Kind,
+    /// Another device used it too, at some time.
+    pub shared: bool,
+}
+
+impl Row {
+    pub const FREE: Row = Row { key: [0; 16], number: 0, by: 0, last: 0, kind: Kind::Address, shared: false };
+}
+
+/// What one device has.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Device {
+    device: u32,
+    used: bool,
+    held: u32,
+    day: u32,
+    new: [u32; 2],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// New addresses and new names of one device in a day. Measured: 1,024 and 512 cut nothing of a normal home.
+    pub day: [u32; 2],
+    /// Rows of one device.
+    pub share: u32,
+}
+
+/// Why a place has no number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Why {
+    /// The device brought its new places of this day.
+    Day = 0,
+    /// The device has its share of the table.
+    Share = 1,
+    /// The table is full, or has no room for one more device.
+    Full = 2,
+    /// No number is reserved: the caller has to save a higher mark first.
+    Reserve = 3,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Given {
+    /// `save`: the row is new or has changed, and has to be on the disk with the event.
+    Number { number: u32, save: bool },
+    /// Write 0 into the event.
+    Unknown(Why),
+}
+
+/// The memory does not fit together: see [`Places::new`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BadMemory;
+
+pub struct Places<'a> {
+    rows: &'a mut [Row],
+    /// Row + 1 for a key and for a number; 0 is empty.
+    by_key: &'a mut [u32],
+    by_number: &'a mut [u32],
+    devices: &'a mut [Device],
+    limits: Limits,
+    seed: u64,
+    free: u32,
+    len: u32,
+    next: u32,
+    mark: u32,
+    unknown: [u64; 4],
+}
+
+fn mix(mut x: u64) -> u64 {
+    x = (x ^ x >> 30).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ x >> 27).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ x >> 31
+}
+
+/// Puts `row` into the index at the first empty place from `at` on. There always is one: an index is at least twice as long as `rows`.
+fn put(index: &mut [u32], at: u64, row: u32) {
+    let mask = index.len() - 1;
+    let mut i = at as usize & mask;
+    while index[i] != 0 {
+        i = (i + 1) & mask;
+    }
+    index[i] = row + 1;
+}
+
+/// Takes `row` out and closes the gap. `home` says where a row wants to be.
+fn unput(index: &mut [u32], at: u64, row: u32, home: impl Fn(u32) -> u64) {
+    let mask = index.len() - 1;
+    let mut gap = at as usize & mask;
+    while index[gap] != row + 1 {
+        if index[gap] == 0 {
+            return;
+        }
+        gap = (gap + 1) & mask;
+    }
+    let mut i = gap;
+    loop {
+        i = (i + 1) & mask;
+        if index[i] == 0 {
+            break;
+        }
+        let want = home(index[i] - 1) as usize & mask;
+        // it may move into the gap unless its own place lies behind the gap
+        if (i.wrapping_sub(want) & mask) >= (i.wrapping_sub(gap) & mask) {
+            index[gap] = index[i];
+            gap = i;
+        }
+    }
+    index[gap] = 0;
+}
+
+impl<'a> Places<'a> {
+    /// An empty table. Each index is a power of two and at least twice as long as `rows`. `seed` is random and secret, or a device can choose addresses
+    /// that make the table slow. `mark`: every number below it may have been given before; 1 for a new store.
+    pub fn new(rows: &'a mut [Row], by_key: &'a mut [u32], by_number: &'a mut [u32], devices: &'a mut [Device], limits: Limits, seed: u64, mark: u32) -> Result<Self, BadMemory> {
+        let fits = |i: &[u32]| i.len().is_power_of_two() && i.len() / 2 >= rows.len();
+        if rows.is_empty() || rows.len() >= u32::MAX as usize || !fits(by_key) || !fits(by_number) || devices.is_empty() || mark == 0 {
+            return Err(BadMemory);
+        }
+        for (i, r) in rows.iter_mut().enumerate() {
+            *r = Row { last: i as u32 + 1, ..Row::FREE };
+        }
+        by_key.fill(0);
+        by_number.fill(0);
+        devices.fill(Device::default());
+        Ok(Places { rows, by_key, by_number, devices, limits, seed, free: 0, len: 0, next: mark, mark, unknown: [0; 4] })
+    }
+
+    pub fn len(&self) -> usize {
+        self.len as usize
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+    /// Events that got 0, by [`Why`]. Known places are never among them.
+    pub fn unknown(&self) -> [u64; 4] {
+        self.unknown
+    }
+    /// The highest number that may have been given. The bound for a question over all places.
+    pub fn highest(&self) -> u32 {
+        self.next - 1
+    }
+
+    /// The mark to save when fewer than `left` numbers remain: `many` further on. Then call [`Places::reserved`].
+    pub fn reserve(&self, left: u32, many: u32) -> Option<u32> {
+        let to = self.next.saturating_add(many);
+        (self.mark - self.next < left && to > self.mark).then_some(to)
+    }
+    /// `mark` is on the disk.
+    pub fn reserved(&mut self, mark: u32) {
+        self.mark = self.mark.max(mark);
+    }
+
+    fn key_home(seed: u64, kind: Kind, key: &Key) -> u64 {
+        let (a, b) = key.split_at(8);
+        let n = |b: &[u8]| b.iter().fold(0u64, |v, x| v << 8 | u64::from(*x));
+        mix(mix(mix(seed ^ kind as u64) ^ n(a)).wrapping_add(seed) ^ n(b))
+    }
+    fn number_home(number: u32) -> u64 {
+        mix(number.into())
+    }
+
+    fn find(&self, kind: Kind, key: &Key) -> Option<u32> {
+        let mask = self.by_key.len() - 1;
+        let mut i = Self::key_home(self.seed, kind, key) as usize & mask;
+        while self.by_key[i] != 0 {
+            let r = &self.rows[self.by_key[i] as usize - 1];
+            if r.kind == kind && r.key == *key {
+                return Some(self.by_key[i] - 1);
+            }
+            i = (i + 1) & mask;
+        }
+        None
+    }
+
+    /// The place of a number. `None`: 0, or its row has gone.
+    pub fn place(&self, number: u32) -> Option<&Row> {
+        let mask = self.by_number.len() - 1;
+        let mut i = Self::number_home(number) as usize & mask;
+        while self.by_number[i] != 0 {
+            let r = &self.rows[self.by_number[i] as usize - 1];
+            if r.number == number {
+                return Some(r);
+            }
+            i = (i + 1) & mask;
+        }
+        None
+    }
+
+    /// The number for a place that `device` uses on `day`. A clock that jumps gives a device at most the new places of one more day; the share holds.
+    pub fn number(&mut self, kind: Kind, key: &Key, device: u32, day: u32) -> Given {
+        if let Some(i) = self.find(kind, key) {
+            let r = &mut self.rows[i as usize];
+            let shared = r.shared || r.by != device; // a row that device 0 brought is shared from the start
+            let save = r.last < day || r.shared != shared;
+            (r.last, r.shared) = (r.last.max(day), shared);
+            return Given::Number { number: r.number, save };
+        }
+        let given = self.add(kind, key, device, day);
+        if let Given::Unknown(why) = given {
+            self.unknown[why as usize] += 1;
+        }
+        given
+    }
+
+    fn add(&mut self, kind: Kind, key: &Key, device: u32, day: u32) -> Given {
+        if device == NOBODY {
+            return Given::Unknown(Why::Full);
+        }
+        let Some(d) = self.device(device, day) else { return Given::Unknown(Why::Full) };
+        let dev = &mut self.devices[d];
+        if dev.day != day {
+            (dev.day, dev.new) = (day, [0; 2]);
+        }
+        let why = if dev.new[kind as usize] >= self.limits.day[kind as usize] {
+            Why::Day
+        } else if dev.held >= self.limits.share {
+            Why::Share
+        } else if self.free as usize == self.rows.len() {
+            Why::Full
+        } else if self.next >= self.mark {
+            Why::Reserve
+        } else {
+            dev.new[kind as usize] += 1;
+            let number = self.next;
+            self.next += 1;
+            self.insert(d, Row { key: *key, number, by: device, last: day, kind, shared: device == 0 });
+            return Given::Number { number, save: true };
+        };
+        Given::Unknown(why)
+    }
+
+    /// The entry of a device; a new one takes a free entry, or one that holds nothing and brought nothing today.
+    fn device(&mut self, device: u32, day: u32) -> Option<usize> {
+        let i = self.devices.iter().position(|d| d.used && d.device == device);
+        i.or_else(|| {
+            let i = self.devices.iter().position(|d| !d.used || d.held == 0 && d.day != day)?;
+            self.devices[i] = Device { device, used: true, held: 0, day, new: [0; 2] };
+            Some(i)
+        })
+    }
+
+    /// `d`: the entry of the device that holds the row, or past the end for nobody. There is a free row.
+    fn insert(&mut self, d: usize, row: Row) {
+        let i = self.free;
+        self.free = self.rows[i as usize].last;
+        self.rows[i as usize] = row;
+        put(self.by_key, Self::key_home(self.seed, row.kind, &row.key), i);
+        put(self.by_number, Self::number_home(row.number), i);
+        if let Some(d) = self.devices.get_mut(d) {
+            d.held += 1;
+        }
+        self.len += 1;
+    }
+
+    fn remove(&mut self, i: u32) {
+        let r = self.rows[i as usize];
+        let (rows, seed) = (&*self.rows, self.seed);
+        unput(self.by_key, Self::key_home(seed, r.kind, &r.key), i, |j| Self::key_home(seed, rows[j as usize].kind, &rows[j as usize].key));
+        unput(self.by_number, Self::number_home(r.number), i, |j| Self::number_home(rows[j as usize].number));
+        if let Some(d) = self.devices.iter_mut().find(|d| d.used && d.device == r.by) {
+            d.held -= 1;
+        }
+        self.rows[i as usize] = Row { last: self.free, ..Row::FREE };
+        self.free = i;
+        self.len -= 1;
+    }
+
+    /// A saved row, after a restart. `false`, and nothing changes: it is damaged, there already, not below the mark, or has no room. The limits
+    /// do not apply, but the row counts for its device. The new places of the day begin at 0 again.
+    pub fn restore(&mut self, row: Row) -> bool {
+        let old = row.number != 0 && row.number < self.next;
+        if !old || self.free as usize == self.rows.len() || self.find(row.kind, &row.key).is_some() || self.place(row.number).is_some() {
+            return false;
+        }
+        let d = if row.by == NOBODY { Some(usize::MAX) } else { self.device(row.by, 0) };
+        let Some(d) = d else { return false };
+        self.insert(d, Row { shared: row.shared || row.by == 0 || row.by == NOBODY, ..row });
+        true
+    }
+
+    /// All events before `oldest` (a day) have gone: so have the places that nobody used since. `gone` gets each number, to delete the saved row and
+    /// the text of a name.
+    pub fn expire(&mut self, oldest: u32, mut gone: impl FnMut(u32)) {
+        for i in 0..self.rows.len() as u32 {
+            let r = self.rows[i as usize];
+            if r.number != 0 && r.last < oldest {
+                self.remove(i);
+                gone(r.number);
+            }
+        }
+    }
+
+    /// The owner erases a device. The places that only it used go. `others`: is there an event of another device with this number? It is
+    /// asked only where another device ever used the place. `changed` gets each row that stays but forgets the device, to be saved.
+    pub fn erase(&mut self, device: u32, mut others: impl FnMut(u32) -> bool, mut gone: impl FnMut(u32), mut changed: impl FnMut(&Row)) {
+        if device == 0 || device == NOBODY {
+            return;
+        }
+        for i in 0..self.rows.len() as u32 {
+            let r = self.rows[i as usize];
+            if r.number == 0 || r.by != device && !r.shared {
+                continue;
+            }
+            if !r.shared || !others(r.number) {
+                self.remove(i);
+                gone(r.number);
+            } else if r.by == device {
+                self.rows[i as usize].by = NOBODY;
+                changed(&self.rows[i as usize]);
+            }
+        }
+        if let Some(d) = self.devices.iter_mut().find(|d| d.used && d.device == device) {
+            *d = Device::default();
+        }
+    }
+}

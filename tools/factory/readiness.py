@@ -117,7 +117,7 @@ DRILL_SETS = {
                      "blocked-daily-cap", "blocked-concurrency", "blocked-exhausted"),
     "recovery-drills": ("trace-upload-lost", "review-crash", "claim-issue-unreadable", "blocked-overlap-unreadable"),
 }
-TASK_TYPES = ("docs-fix", "mc-ui-fix", "cleanup", "mc-ui-test", "mc-ui-feature", "heal")
+TASK_TYPES = ("docs-fix", "mc-ui-fix", "cleanup", "mc-ui-test", "mc-ui-feature", "rf-test", "heal")
 EVAL_TYPES = TASK_TYPES   # every type has a trusted evaluation fixture
 SHARED_FIXTURE = {"mc-ui-feature": "mc-ui-fix"}   # a type judged by another type's fixture (ADR 0084 A4)
 CURRENT, EXPIRED, MISSING, FAILED = "current", "expired", "missing", "failed"

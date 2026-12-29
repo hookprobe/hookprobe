@@ -127,8 +127,9 @@ def is_protected(path, protected):
 # 100644`, nothing removed, text), directly inside one of the directories below, with the stated suffix. It applies
 # only when the caller passes --type-file and that trusted type file states `new_files_only: true` and lists the
 # same pattern in `allow`. Heal never passes --type-file. The list is here, in gate machinery, so a type file
-# cannot widen it. `DIR/*SUFFIX`: the `*` does not cross `/` (fixtures and sub-directories stay protected).
-NEW_FILE_EXCEPTIONS = ("os/mission-control/tests/unit/*.test.ts",)
+# cannot widen it. A `*` is one name and does not cross `/` (fixtures and sub-directories stay protected).
+# The same holds for a new file directly in os/rf/<part>/tests/ (Amendment A6): cargo builds each as a program of its own.
+NEW_FILE_EXCEPTIONS = ("os/mission-control/tests/unit/*.test.ts", "os/rf/*/tests/*.rs")
 NEW_FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}")
 
 
@@ -150,9 +151,8 @@ def new_file_ok(path, ch, globs) -> bool:
     for g in globs:
         if g not in NEW_FILE_EXCEPTIONS:
             continue
-        d, suffix = g.split("*", 1)
-        name = path[len(d):]
-        if path.startswith(d) and name.endswith(suffix) and NEW_FILE_NAME.fullmatch(name):
+        # each `*` is one plain name; it never crosses `/`
+        if re.fullmatch(NEW_FILE_NAME.pattern.join(re.escape(part) for part in g.split("*")), path):
             return True
     return False
 

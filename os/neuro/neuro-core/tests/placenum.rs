@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+#![cfg(feature = "graphtab")]
+//! The table of lasting numbers against a plain list. `Plain` shares no code with it.
+use neuro_core::placenum::*;
+use std::collections::{BTreeMap, BTreeSet};
+
+struct Rng(u64);
+impl Rng {
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.0 >> 33) % n
+    }
+}
+struct Mem(Vec<Row>, Vec<u32>, Vec<u32>, Vec<Device>);
+impl Mem {
+    fn new(rows: usize, index: usize, devices: usize) -> Mem {
+        Mem(vec![Row::FREE; rows], vec![7; index], vec![7; index], vec![Device::default(); devices])
+    }
+    fn table(&mut self, limits: Limits, mark: u32) -> Places<'_> {
+        Places::new(&mut self.0, &mut self.1, &mut self.2, &mut self.3, limits, 99, mark).unwrap()
+    }
+}
+fn key(n: u64) -> Key {
+    let mut k = [0; 16];
+    k[8..].copy_from_slice(&n.to_be_bytes());
+    k
+}
+const WIDE: Limits = Limits { day: [u32::MAX; 2], share: u32::MAX };
+fn num(g: Given) -> u32 {
+    match g {
+        Given::Number { number, .. } => number,
+        Given::Unknown(w) => panic!("{w:?}"),
+    }
+}
+const A: Kind = Kind::Address;
+
+#[derive(Clone, Debug)]
+struct P {
+    number: u32,
+    by: Option<u32>,
+    users: BTreeSet<u32>,
+    last: u32,
+}
+
+/// Random use, ageing, erasing, reserving and restarts, step by step beside a plain map.
+#[test]
+fn the_same_as_a_plain_list() {
+    for seed in 0..120 {
+        let mut r = Rng(seed);
+        let limits = Limits { day: [6, 4], share: 12 };
+        let (mut m, mut m2) = (Mem::new(40, 128, 6), Mem::new(40, 128, 6));
+        let mut t = m.table(limits, 1);
+        let mut other = Some(&mut m2);
+        let mut plain: BTreeMap<(bool, u64), P> = BTreeMap::new();
+        let (mut new, mut next, mut mark, mut day, mut none) = (BTreeMap::<(u32, bool), u32>::new(), 1, 1, 20_000, [0u64; 4]);
+        let mut ever = BTreeSet::new();
+        for step in 0..1500 {
+            match r.below(100) {
+                0..=2 => {
+                    day += 1;
+                    new.clear();
+                }
+                3 => {
+                    let oldest = day - r.below(4) as u32;
+                    let (mut gone, mut want) = (vec![], vec![]);
+                    t.expire(oldest, |n| gone.push(n));
+                    plain.retain(|_, p| p.last >= oldest || { want.push(p.number); false });
+                    gone.sort();
+                    want.sort();
+                    assert_eq!(gone, want);
+                }
+                4 => {
+                    let d = r.below(6) as u32;
+                    let (mut gone, mut want, mut changed, mut want2, mut asked) = (vec![], vec![], vec![], vec![], vec![]);
+                    // the events of a place may have gone for some of its users
+                    let left: BTreeMap<u32, bool> = plain.values().map(|p| (p.number, p.users.iter().any(|u| *u != d || *u == 0) && r.below(4) != 0)).collect();
+                    t.erase(d, |n| { asked.push(n); left[&n] }, |n| gone.push(n), |r| changed.push(r.number));
+                    if d != 0 {
+                        plain.retain(|_, p| {
+                            let mine = p.by == Some(d) && p.users.len() == 1;
+                            let shared = p.by.is_none() || p.users.len() > 1 || p.users.contains(&0);
+                            assert_eq!(asked.contains(&p.number), shared);
+                            if mine || shared && !left[&p.number] {
+                                want.push(p.number);
+                                return false;
+                            }
+                            if p.by == Some(d) {
+                                p.by = None;
+                                want2.push(p.number);
+                            }
+                            true
+                        });
+                        new.retain(|k, _| k.0 != d);
+                    }
+                    for v in [&mut gone, &mut want, &mut changed, &mut want2] { v.sort() }
+                    assert_eq!((gone, changed), (want, want2));
+                }
+                5..=9 => {
+                    if let Some(to) = t.reserve(8, 20) {
+                        assert!(mark - next < 8 && to == next + 20);
+                        t.reserved(to);
+                        mark = to;
+                    } else {
+                        assert!(mark - next >= 8);
+                    }
+                }
+                10 if step > 700 && other.is_some() => {
+                    // the power fails: everything saved comes back, numbers go on at the mark
+                    let rows: Vec<Row> = plain.values().map(|p| *t.place(p.number).unwrap()).collect();
+                    t = other.take().unwrap().table(limits, mark);
+                    for w in &rows { assert!(t.restore(*w) && !t.restore(*w)) }
+                    (next, none) = (mark, [0; 4]);
+                    new.clear();
+                }
+                _ => {
+                    let (name, k, d) = (r.below(3) == 0, r.below(60), r.below(6) as u32);
+                    let got = t.number(if name { Kind::Name } else { A }, &key(k), d, day);
+                    if let Some(p) = plain.get_mut(&(name, k)) {
+                        let shared = |p: &P| p.by.is_none() || p.users.len() > 1 || p.users.contains(&0);
+                        let before = (p.last, shared(p));
+                        p.users.insert(d);
+                        p.last = day;
+                        assert_eq!(got, Given::Number { number: p.number, save: before != (day, shared(p)) });
+                    } else {
+                        let held = plain.values().filter(|p| p.by == Some(d)).count();
+                        let n = new.entry((d, name)).or_default();
+                        let why = if *n >= [6, 4][name as usize] { Some(Why::Day) } else if held >= 12 { Some(Why::Share) } else if plain.len() == 40 { Some(Why::Full) } else if next == mark { Some(Why::Reserve) } else { None };
+                        match why {
+                            Some(w) => {
+                                none[w as usize] += 1;
+                                assert_eq!(got, Given::Unknown(w));
+                            }
+                            None => {
+                                assert_eq!(got, Given::Number { number: next, save: true });
+                                assert!(ever.insert(next), "a number given twice");
+                                plain.insert((name, k), P { number: next, by: Some(d), users: [d].into(), last: day });
+                                (*n, next) = (*n + 1, next + 1);
+                            }
+                        }
+                    }
+                }
+            }
+            assert_eq!((t.len(), t.is_empty(), t.unknown(), t.highest()), (plain.len(), plain.is_empty(), none, next - 1));
+            for ((name, k), p) in &plain {
+                let w = t.place(p.number).unwrap();
+                assert_eq!((w.key, w.kind == Kind::Name, w.last), (key(*k), *name, p.last));
+            }
+            assert!(t.place(0).is_none() && t.place(next).is_none());
+        }
+        for n in &ever { assert_eq!(t.place(*n).is_some(), plain.values().any(|p| p.number == *n)) }
+    }
+}
+
+/// A device that scans every day of a year stays inside its share, and the others go on.
+#[test]
+fn a_scanner_does_not_fill_it() {
+    let mut m = Mem::new(4000, 8192, 8);
+    let mut t = m.table(Limits { day: [100, 50], share: 1000 }, 1);
+    t.reserved(u32::MAX);
+    let mut n = 1 << 32;
+    for day in 0..365 {
+        for _ in 0..500 {
+            n += 1;
+            t.number(A, &key(n), 1, day);
+        }
+        for d in 2..6 { assert!(num(t.number(A, &key((day as u64) << 8 | d as u64), d, day)) > 0) }
+    }
+    assert_eq!(t.unknown(), [365 * 500 - 1000 - 355 * 500, 355 * 500, 0, 0]);
+    assert_eq!(t.len(), 1000 + 4 * 365);
+}
+
+/// Two that help each other do not get past the share, and a flood of devices does not crash it.
+#[test]
+fn no_way_around_the_share() {
+    let mut m = Mem::new(100, 256, 3);
+    let mut t = m.table(Limits { share: 10, ..WIDE }, 1);
+    t.reserved(1000);
+    for k in 0..50 {
+        t.number(A, &key(k), 1, 5);
+        t.number(A, &key(k), 2, 5);
+    }
+    assert_eq!((t.len(), t.unknown()), (20, [0, 40 + 30, 0, 0]));
+    for d in 3..50 { t.number(A, &key(1000 + d as u64), d, 5); }
+    assert_eq!((t.len(), t.unknown()[2]), (21, 46));
+    // the next day an entry that holds nothing is free again; none is here
+    assert_eq!(t.number(A, &key(5000), 60, 6), Given::Unknown(Why::Full));
+    assert_eq!(t.number(A, &key(5001), u32::MAX, 6), Given::Unknown(Why::Full));
+    t.erase(1, |_| false, |_| (), |_| ());
+    assert!(num(t.number(A, &key(5000), 60, 6)) > 0);
+}
+
+/// An entry of a device is given away only when it holds nothing and its day is over, or its limit for the day would begin again.
+#[test]
+fn an_entry_waits_for_the_next_day() {
+    let mut m = Mem::new(8, 16, 1);
+    let mut t = m.table(Limits { day: [1, 1], share: 8 }, 1);
+    t.reserved(100);
+    t.number(A, &key(1), 1, 5);
+    t.expire(6, |_| ());
+    assert_eq!(t.number(A, &key(2), 1, 5), Given::Unknown(Why::Day));
+    assert_eq!(t.number(A, &key(2), 2, 5), Given::Unknown(Why::Full));
+    assert_eq!(num(t.number(A, &key(2), 2, 6)), 2);
+}
+
+#[test]
+fn what_makes_no_sense_is_refused() {
+    let bad = |rows, a, b, d, mark| Places::new(&mut vec![Row::FREE; rows], &mut vec![0; a], &mut vec![0; b], &mut vec![Device::default(); d], WIDE, 0, mark).is_err();
+    assert!(bad(0, 8, 8, 1, 1) && bad(4, 7, 8, 1, 1) && bad(4, 8, 4, 1, 1) && bad(4, 4, 8, 1, 1) && bad(4, 8, 8, 0, 1) && bad(4, 8, 8, 1, 0) && !bad(4, 8, 8, 1, 1));
+    let mut m = Mem::new(2, 4, 1);
+    let mut t = m.table(WIDE, 10);
+    assert_eq!(t.number(A, &key(1), 1, 1), Given::Unknown(Why::Reserve));
+    let row = Row { key: key(1), number: 9, by: 1, last: 3, kind: A, shared: false };
+    for r in [Row { number: 0, ..row }, Row { number: 10, ..row }] { assert!(!t.restore(r)) }
+    assert!(t.restore(row));
+    assert!(!t.restore(Row { number: 8, ..row }) && !t.restore(Row { key: key(2), ..row }), "the same place, the same number");
+    assert!(!t.restore(Row { key: key(2), number: 7, by: 2, ..row }), "no room for the device");
+    assert!(t.restore(Row { key: key(2), number: 7, by: u32::MAX, ..row }));
+    assert!(!t.restore(Row { key: key(3), number: 6, ..row }), "full");
+    // a saved row that nobody holds, or that an unknown device brought, may be used by others whatever it says
+    for by in [0, u32::MAX] {
+        let mut m = Mem::new(2, 4, 1);
+        let mut t = m.table(WIDE, 10);
+        assert!(t.restore(Row { by, ..row }));
+        let mut asked = 0;
+        t.erase(1, |_| { asked += 1; true }, |_| (), |_| ());
+        assert_eq!((asked, t.len()), (1, 1));
+    }
+    // a lower mark takes nothing back, and a number that is no device brings nothing
+    let mut m = Mem::new(4, 8, 1);
+    let mut t = m.table(WIDE, 1);
+    t.reserved(3);
+    t.reserved(2);
+    assert_eq!(t.number(A, &key(9), u32::MAX, 1), Given::Unknown(Why::Full));
+    assert_eq!([1, 2].map(|k| num(t.number(A, &key(k), 1, 1))), [1, 2]);
+    // the end of the numbers
+    let mut m = Mem::new(4, 8, 1);
+    let mut t = m.table(WIDE, u32::MAX - 1);
+    t.reserved(u32::MAX);
+    assert_eq!(num(t.number(A, &key(1), 1, 1)), u32::MAX - 1);
+    assert_eq!((t.number(A, &key(2), 1, 1), t.reserve(5, 5)), (Given::Unknown(Why::Reserve), None));
+}

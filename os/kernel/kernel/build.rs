@@ -64,6 +64,7 @@ fn main() {
         build_wasip1_fixture(&dir, &std::env::var("OUT_DIR").unwrap());
     }
     gen_policy_key(&std::env::var("OUT_DIR").unwrap());
+    gen_list_key(&std::env::var("OUT_DIR").unwrap());
     gen_pop_key(&std::env::var("OUT_DIR").unwrap());
     // ADR 0060 S2: the hard-float engine image a worker core runs (QEMU gate feature `smpboot`). Detached crate,
     // nested build, target aarch64-unknown-none (NEON), mapped only in worker cores' private tables.
@@ -869,6 +870,24 @@ fn gen_pop_key(out_dir: &str) {
         _ => "pub static POP_PUB: Option<&[u8; 1216]> = None;\n".to_string(),
     };
     std::fs::write(std::path::Path::new(out_dir).join("pop_key.rs"), src).expect("write pop_key.rs");
+}
+
+/// BENCH ONLY (`listkey`): HEQK_LIST_PUBKEY = 64 hex chars, the key that signs renewed Shield lists and nothing else.
+/// Unset = none. It must not be the operator's key: that one signs more than lists.
+fn gen_list_key(out_dir: &str) {
+    println!("cargo:rerun-if-env-changed=HEQK_LIST_PUBKEY");
+    let env = |n: &str| std::env::var(n).ok().map(|v| v.trim().to_ascii_lowercase()).filter(|v| !v.is_empty());
+    let key = match env("HEQK_LIST_PUBKEY") {
+        Some(h) => {
+            assert!(std::env::var("CARGO_FEATURE_LISTKEY").is_ok(), "HEQK_LIST_PUBKEY is set, but this build has no feature listkey");
+            assert!(h.len() == 64 && h.bytes().all(|c| c.is_ascii_hexdigit()), "HEQK_LIST_PUBKEY must be 64 hex chars");
+            assert!(env("HEQK_POLICY_PUBKEY").as_ref() != Some(&h), "HEQK_LIST_PUBKEY must not be the operator's policy key");
+            let b: Vec<String> = (0..32).map(|i| format!("0x{}", &h[i * 2..i * 2 + 2])).collect();
+            format!("Some([{}])", b.join(", "))
+        }
+        None => "None".to_string(),
+    };
+    std::fs::write(std::path::Path::new(out_dir).join("list_key.rs"), format!("pub const LIST_PUBKEY: Option<[u8; 32]> = {key};\n")).expect("write list_key.rs");
 }
 
 fn gen_policy_key(out_dir: &str) {

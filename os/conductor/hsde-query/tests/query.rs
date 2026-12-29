@@ -3,6 +3,7 @@
 use hsde_query::*;
 use hsde_store::intake::*;
 use hsde_store::log::*;
+use hsde_store::segment::Numbered;
 use std::collections::BTreeMap;
 
 #[derive(Default, Clone)]
@@ -59,11 +60,11 @@ fn count_in(log: &Log, m: &mut Mem, right: Right, w: &Which, how: Count, places:
     }
 }
 fn events(log: &Log, m: &mut Mem, right: Right, w: &Which, places: usize) -> Result<(Answer, Vec<Saved>), Stop<()>> {
-    let rubbish = Saved { event: event(Kind::Flow, 1, 1, 1, 1), source: 0, tenant: 1, observed: true, received: 1 };
+    let rubbish = Numbered { number: u64::MAX, saved: Saved { event: event(Kind::Flow, 1, 1, 1, 1), source: 0, tenant: 1, observed: true, received: 1 } };
     let mut l = vec![Some(rubbish); places];
     let a = run(Run::events(log, right, w, &mut l, 10_000)?, log, m)?;
     assert!(l[a.rows..].iter().all(|e| e.is_none()));
-    Ok((a, l.into_iter().flatten().collect()))
+    Ok((a, l.into_iter().flatten().map(|n| n.saved).collect()))
 }
 
 const ALL: Which = Which { from: 0, to: u64::MAX, kinds: &Kind::ALL, tests: &[] };
@@ -507,7 +508,7 @@ fn saves_go_on_while_a_question_runs() {
     let a = r.step(&log, &mut m, &mut b).unwrap().unwrap();
     assert!(all_entries(&log, &mut m) > 100);
     assert_eq!((a.events, a.rows, a.upto), (60, 60, 62), "the moment of the start");
-    assert_eq!(l[0].unwrap().event.seq, 60);
+    assert_eq!(l[0].unwrap().saved.event.seq, 60);
     // five pages are full after this; the first goes while it is still to be read
     let mut r = Run::events::<()>(&log, right, &ALL, &mut l2, 9).unwrap();
     for _ in 0..3 {

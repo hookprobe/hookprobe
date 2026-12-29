@@ -31,9 +31,9 @@ export const [devicesError, setDevicesError] = createSignal<string | null>(null)
 const FLOW_LIMIT = 100;
 const DEVICE_LIMIT = 200;
 
-export async function refetch(): Promise<void> {
+export async function refetch(flowLimit = FLOW_LIMIT): Promise<void> {
   const [flowsResult, devicesResult] = await Promise.allSettled([
-    fetchJson<FlowsResponse>(`/api/flows?limit=${FLOW_LIMIT}`),
+    fetchJson<FlowsResponse>(`/api/flows?limit=${flowLimit}`),
     fetchJson<DevicesResponse>(`/api/devices?limit=${DEVICE_LIMIT}`),
   ]);
 

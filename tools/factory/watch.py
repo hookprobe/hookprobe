@@ -3,7 +3,7 @@
 """Two weekly looks at things that no gate can see (ADR 0084, Amendment A5). No model in here. Standard library only.
 
     watch.py films     --root DIR [--all]            approved films whose proof has changed since the film was made
-    watch.py parts     --root DIR --week N [--count K]   the parts whose tests are measured this week, as a JSON list
+    watch.py parts     --root DIR --week N [--count K] [--part P]   the parts whose tests are measured this week, or P alone
     watch.py gaps      --root DIR --part P --missed FILE [--tried N]   what the measurement of one part found
     watch.py file      --repo OWNER/NAME FILE...     file AT MOST ONE new issue from the findings in these files
 
@@ -37,6 +37,9 @@ TURNS = {"os/rf": {"rf-fuzz"}}
 NAME_RX = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 MISSED_RX = re.compile(r"^(?P<file>[A-Za-z0-9_./-]+\.rs):(?P<line>\d+):(?P<col>\d+): (?P<what>.+)$")
 SHOWN = 25
+LABEL = "factory:rf-test"
+# A crate with a lockfile of its own, measured by hand only (`--part`): the run tells the result and files nothing.
+ALONE_RX = re.compile(r"^os/kernel/[a-z][a-z0-9-]{0,40}$")
 DECLARES = r"^(?P<indent>\s*)(?:export |pub(?:\([a-z]+\))? |async |unsafe |default )*(?:fn|struct|enum|union|trait|mod|const|static|type|def|class|function|interface|let)\s+(?:mut\s+)?{}\b"
 
 
@@ -136,9 +139,10 @@ def gaps(root, part, missed, tried=None):
         if line.strip() and not m:
             raise ValueError("a line of the measurement is not in the expected form")
         if m:
-            rows.append((m["file"], int(m["line"]), m["what"]))
+            rows.append((m["file"], f"{m['line']}:{m['col']}", m["what"]))
     if not rows:
         return []
+    rows.sort(key=lambda r: (r[0], *map(int, r[1].split(":"))))
     what = "\n".join(sorted(f"{f} {w}" for f, _, w in rows))      # without line numbers: moving code is not a new finding
     clean = lambda t: find.docs_fix.plain(t, 160).replace("`", "'").replace("|", "/")
     more = [f"", f"And {len(rows) - SHOWN} more; the run has the whole list."] if len(rows) > SHOWN else []
@@ -147,7 +151,8 @@ def gaps(root, part, missed, tried=None):
                       + (f"{tried} faults were tried." if tried else ""), "",
                       "| Where | The fault |", "|---|---|", *(f"| `{find.safe(f, 100)}` line {n} | `{clean(w)}` |" for f, n, w in rows[:SHOWN]), *more, "",
                       "Not every line needs a test. A fault that changes nothing anybody can notice, or that another part's tests catch, may stay. Whoever owns this part decides. "
-                      "If all may stay, close this, and the same list is not filed again."]}]
+                      "If all may stay, close this, and the same list is not filed again.", "",
+                      f"A person can have the factory write one test file for them: the label `{LABEL}`."]}]
 
 
 # ---------------------------------------------------------------- one issue
@@ -180,6 +185,7 @@ def main(argv=None):
     sub.choices["films"].add_argument("--all", action="store_true")
     sub.choices["parts"].add_argument("--week", type=int, required=True)
     sub.choices["parts"].add_argument("--count", type=int, default=3)
+    sub.choices["parts"].add_argument("--part", default="")
     sub.choices["gaps"].add_argument("--part", required=True)
     sub.choices["gaps"].add_argument("--missed", required=True)
     sub.choices["gaps"].add_argument("--tried", type=int)
@@ -191,7 +197,11 @@ def main(argv=None):
         if a.cmd == "films":
             print(json.dumps(films(a.root, a.all)))
         elif a.cmd == "parts":
-            print(json.dumps(turn(members(a.root), a.week, a.count)))
+            parts = members(a.root)
+            alone = ALONE_RX.match(a.part) and os.path.isfile(os.path.join(a.root, a.part, "Cargo.lock"))
+            if a.part and a.part not in parts and not alone:
+                raise ValueError("not a part that takes turns")
+            print(json.dumps([a.part] if a.part else turn(parts, a.week, a.count)))
         elif a.cmd == "gaps":
             with open(a.missed, encoding="utf-8") as fh:
                 print(json.dumps(gaps(a.root, a.part, fh.read(), a.tried)))

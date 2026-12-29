@@ -6,6 +6,8 @@
   policy-sign.py sign KEYFILE POLICY.TXT GEN OUT.SIG   # POLICY.TXT = the exact 4096-byte staged file
   policy-sign.py sign-blocklist KEYFILE BLOCK.TXT GEN OUT.SIG   # Shield blocklist (<= 16 MiB; ADR 0052)
   policy-sign.py sign-allowlist KEYFILE ALLOW.TXT GEN OUT.SIG   # Shield allowlist (<= 16 MiB)
+  policy-sign.py sign-renewed-block LISTKEY RBLOCK.TXT YYYYMMDDNN OUT.SIG   # BENCH (kernel listkey): a renewed Shield list
+  policy-sign.py sign-renewed-allow LISTKEY RALLOW.TXT YYYYMMDDNN OUT.SIG   # its allow list, same number; a key of its own
   policy-sign.py sign-ioc KEYFILE IOC.TXT GEN OUT.SIG           # threat-intel IOC pack (<= 16 MiB)
   policy-sign.py sign-devices KEYFILE DEVICES.TXT GEN OUT.SIG   # per-device policy (<= 16 KiB)
   policy-sign.py sign-wifi KEYFILE WIFI.TXT GEN OUT.SIG         # AP SSID / PSK / channel (<= 1 KiB)
@@ -38,7 +40,7 @@ and refuses a generation below the image's floor.
 BLOCK.SIG / ALLOW.SIG (512 B): "HQBSIG1\\0"/"HQASIG1\\0" | gen u64 LE | len u64 LE | sha256(list) |
 Ed25519(key, "HQBLK1"/"HQALW1" | gen | len | sha256) | 0-pad. Distinct tags: a BLOCK signature never verifies as ALLOW. Keep KEYFILE off the device (it is the operator's authority).
 """
-import hashlib, os, struct, sys
+import datetime, hashlib, os, struct, sys
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives import serialization as ser
 
@@ -240,11 +242,13 @@ def main():
         sig = k.sign(b"HQPOL1" + struct.pack("<Q", gen) + d)
         open(out, "wb").write((b"HQPSIG1\0" + struct.pack("<Q", gen) + d + sig).ljust(512, b"\0"))
         print(f"POLICY.SIG written (generation {gen})")
-    elif a[:1] in (["sign-blocklist"], ["sign-allowlist"], ["sign-ioc"], ["sign-devices"], ["sign-wifi"], ["sign-rules"], ["sign-oui"], ["sign-wan"]) and len(a) == 5:
+    elif a[:1] in (["sign-blocklist"], ["sign-allowlist"], ["sign-ioc"], ["sign-devices"], ["sign-wifi"], ["sign-rules"], ["sign-oui"], ["sign-wan"], ["sign-renewed-block"], ["sign-renewed-allow"]) and len(a) == 5:
         k, body, gen, out = load(a[1]), open(a[2], "rb").read(), int(a[3]), a[4]
         tag, magic, cap = {
             "sign-blocklist": (b"HQBLK1", b"HQBSIG1\0", 16 << 20),
             "sign-allowlist": (b"HQALW1", b"HQASIG1\0", 16 << 20),
+            "sign-renewed-block": (b"HQLBK1", b"HQLBSG1\0", 16 << 20),
+            "sign-renewed-allow": (b"HQLAW1", b"HQLASG1\0", 16 << 20),
             "sign-ioc": (b"HQIOC1", b"HQISIG1\0", 16 << 20),
             "sign-devices": (b"HQDEV1", b"HQDSIG1\0", 16 << 10),
             "sign-wifi": (b"HQWIF1", b"HQWSIG1\0", 1 << 10),
@@ -252,6 +256,13 @@ def main():
             "sign-oui": (b"HQOUI1", b"HQOSIG1\0", 4 << 20),
             "sign-wan": (b"HQWAN1", b"HQNSIG1\0", 512),
         }[a[0]]
+        if a[0].startswith("sign-renewed"):
+            try:
+                ok = 2026 <= datetime.datetime.strptime(a[3][:8], "%Y%m%d").year <= 2099 and len(a[3]) == 10 and int(a[3][8:]) > 0
+            except ValueError:
+                ok = False
+            if not ok:
+                sys.exit("the number of a renewed list is its day and a counter from 01, YYYYMMDDNN")
         if len(body) > cap:
             sys.exit(f"file larger than {cap} bytes")
         d = hashlib.sha256(body).digest()

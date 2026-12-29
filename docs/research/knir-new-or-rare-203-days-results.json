@@ -1,0 +1,2481 @@
+{
+ "devices": [
+  "AmazonEcho",
+  "AugustDoorBell",
+  "AwairAirQuality",
+  "BelkinCamera",
+  "BelkinWemoMotionSensor",
+  "BelkinWemoSwitch",
+  "BlipCareBPMeter",
+  "CanaryCamera",
+  "HPPrinter",
+  "HelloBarbie",
+  "LiFXBulb",
+  "NestDropCam",
+  "NestProtectSmokeAlarm",
+  "NetatmoWeatherStation",
+  "NetatmoWelcome",
+  "PhilipsHue",
+  "PixStarPhotoFrame",
+  "RingDoorBell",
+  "SamsungCamera",
+  "SamsungSmartThings",
+  "TPLinkCamera",
+  "TPLinkSmartPlug",
+  "TribySpeaker",
+  "WithingsBabyMonitor",
+  "WithingsSleepSensor",
+  "WithingsSmartScale",
+  "iHome"
+ ],
+ "recording_days": 203.0,
+ "events": 5810697,
+ "plain": {
+  "memory_7_days": {
+   "devices_judged": 27,
+   "device_days": 1886,
+   "new": {
+    "count": 757,
+    "per_device_day": 0.40138,
+    "silent_device_days": 0.81813,
+    "doubles": {
+     "a": 425,
+     "b": 318,
+     "c": 39,
+     "any": 440
+    },
+    "per_device": {
+     "AmazonEcho": [
+      177,
+      82
+     ],
+     "NetatmoWelcome": [
+      97,
+      121
+     ],
+     "BelkinWemoSwitch": [
+      57,
+      97
+     ],
+     "PhilipsHue": [
+      56,
+      69
+     ],
+     "AugustDoorBell": [
+      51,
+      105
+     ],
+     "SamsungCamera": [
+      43,
+      111
+     ],
+     "NestDropCam": [
+      38,
+      152
+     ],
+     "TribySpeaker": [
+      37,
+      83
+     ],
+     "BelkinCamera": [
+      35,
+      11
+     ],
+     "WithingsSleepSensor": [
+      31,
+      79
+     ],
+     "SamsungSmartThings": [
+      30,
+      99
+     ],
+     "BelkinWemoMotionSensor": [
+      19,
+      69
+     ],
+     "LiFXBulb": [
+      14,
+      83
+     ],
+     "TPLinkCamera": [
+      14,
+      36
+     ],
+     "HPPrinter": [
+      13,
+      129
+     ],
+     "TPLinkSmartPlug": [
+      7,
+      24
+     ],
+     "AwairAirQuality": [
+      7,
+      21
+     ],
+     "RingDoorBell": [
+      7,
+      21
+     ],
+     "iHome": [
+      4,
+      22
+     ],
+     "BlipCareBPMeter": [
+      4,
+      6
+     ],
+     "CanaryCamera": [
+      4,
+      4
+     ],
+     "PixStarPhotoFrame": [
+      3,
+      21
+     ],
+     "NestProtectSmokeAlarm": [
+      3,
+      139
+     ],
+     "NetatmoWeatherStation": [
+      2,
+      133
+     ],
+     "HelloBarbie": [
+      2,
+      12
+     ],
+     "WithingsBabyMonitor": [
+      1,
+      8
+     ],
+     "WithingsSmartScale": [
+      1,
+      149
+     ]
+    }
+   },
+   "new_and_rare": {
+    "count": 659,
+    "per_device_day": 0.34942,
+    "silent_device_days": 0.82927,
+    "doubles": {
+     "a": 385,
+     "b": 303,
+     "c": 28,
+     "any": 398
+    },
+    "per_device": {
+     "AmazonEcho": [
+      165,
+      82
+     ],
+     "NetatmoWelcome": [
+      85,
+      121
+     ],
+     "AugustDoorBell": [
+      49,
+      105
+     ],
+     "BelkinWemoSwitch": [
+      47,
+      97
+     ],
+     "PhilipsHue": [
+      46,
+      69
+     ],
+     "SamsungCamera": [
+      40,
+      111
+     ],
+     "BelkinCamera": [
+      32,
+      11
+     ],
+     "TribySpeaker": [
+      31,
+      83
+     ],
+     "WithingsSleepSensor": [
+      29,
+      79
+     ],
+     "SamsungSmartThings": [
+      28,
+      99
+     ],
+     "NestDropCam": [
+      26,
+      152
+     ],
+     "HPPrinter": [
+      13,
+      129
+     ],
+     "TPLinkCamera": [
+      12,
+      36
+     ],
+     "LiFXBulb": [
+      10,
+      83
+     ],
+     "BelkinWemoMotionSensor": [
+      10,
+      69
+     ],
+     "AwairAirQuality": [
+      5,
+      21
+     ],
+     "TPLinkSmartPlug": [
+      4,
+      24
+     ],
+     "iHome": [
+      4,
+      22
+     ],
+     "BlipCareBPMeter": [
+      4,
+      6
+     ],
+     "CanaryCamera": [
+      4,
+      4
+     ],
+     "RingDoorBell": [
+      4,
+      21
+     ],
+     "PixStarPhotoFrame": [
+      3,
+      21
+     ],
+     "NestProtectSmokeAlarm": [
+      3,
+      139
+     ],
+     "NetatmoWeatherStation": [
+      2,
+      133
+     ],
+     "HelloBarbie": [
+      2,
+      12
+     ],
+     "WithingsBabyMonitor": [
+      1,
+      8
+     ]
+    }
+   },
+   "new_and_rare_named": {
+    "count": 154,
+    "per_device_day": 0.08165,
+    "silent_device_days": 0.94274,
+    "doubles": {
+     "a": 100,
+     "b": 11,
+     "c": 28,
+     "any": 106
+    },
+    "per_device": {
+     "AmazonEcho": [
+      24,
+      82
+     ],
+     "TribySpeaker": [
+      24,
+      83
+     ],
+     "BelkinWemoSwitch": [
+      15,
+      97
+     ],
+     "WithingsSleepSensor": [
+      13,
+      79
+     ],
+     "SamsungSmartThings": [
+      10,
+      99
+     ],
+     "AugustDoorBell": [
+      10,
+      105
+     ],
+     "NestDropCam": [
+      7,
+      152
+     ],
+     "PhilipsHue": [
+      6,
+      69
+     ],
+     "HPPrinter": [
+      5,
+      129
+     ],
+     "TPLinkSmartPlug": [
+      4,
+      24
+     ],
+     "iHome": [
+      4,
+      22
+     ],
+     "NetatmoWelcome": [
+      4,
+      121
+     ],
+     "BlipCareBPMeter": [
+      4,
+      6
+     ],
+     "SamsungCamera": [
+      4,
+      111
+     ],
+     "BelkinCamera": [
+      4,
+      11
+     ],
+     "PixStarPhotoFrame": [
+      3,
+      21
+     ],
+     "NestProtectSmokeAlarm": [
+      3,
+      139
+     ],
+     "NetatmoWeatherStation": [
+      2,
+      133
+     ],
+     "LiFXBulb": [
+      2,
+      83
+     ],
+     "CanaryCamera": [
+      2,
+      4
+     ],
+     "HelloBarbie": [
+      2,
+      12
+     ],
+     "AwairAirQuality": [
+      1,
+      21
+     ],
+     "RingDoorBell": [
+      1,
+      21
+     ]
+    }
+   }
+  },
+  "memory_30_days": {
+   "devices_judged": 27,
+   "device_days": 1886,
+   "new": {
+    "count": 524,
+    "per_device_day": 0.27784,
+    "silent_device_days": 0.87275,
+    "doubles": {
+     "a": 254,
+     "b": 224,
+     "c": 15,
+     "any": 268
+    },
+    "per_device": {
+     "AmazonEcho": [
+      151,
+      82
+     ],
+     "NetatmoWelcome": [
+      64,
+      121
+     ],
+     "BelkinWemoSwitch": [
+      40,
+      97
+     ],
+     "PhilipsHue": [
+      38,
+      69
+     ],
+     "SamsungCamera": [
+      35,
+      111
+     ],
+     "AugustDoorBell": [
+      35,
+      105
+     ],
+     "BelkinCamera": [
+      27,
+      11
+     ],
+     "NestDropCam": [
+      24,
+      152
+     ],
+     "WithingsSleepSensor": [
+      20,
+      79
+     ],
+     "SamsungSmartThings": [
+      15,
+      99
+     ],
+     "BelkinWemoMotionSensor": [
+      13,
+      69
+     ],
+     "TribySpeaker": [
+      12,
+      83
+     ],
+     "TPLinkCamera": [
+      11,
+      36
+     ],
+     "LiFXBulb": [
+      7,
+      83
+     ],
+     "AwairAirQuality": [
+      7,
+      21
+     ],
+     "HPPrinter": [
+      5,
+      129
+     ],
+     "TPLinkSmartPlug": [
+      5,
+      24
+     ],
+     "CanaryCamera": [
+      4,
+      4
+     ],
+     "RingDoorBell": [
+      4,
+      21
+     ],
+     "iHome": [
+      2,
+      22
+     ],
+     "PixStarPhotoFrame": [
+      2,
+      21
+     ],
+     "WithingsBabyMonitor": [
+      1,
+      8
+     ],
+     "BlipCareBPMeter": [
+      1,
+      6
+     ],
+     "NestProtectSmokeAlarm": [
+      1,
+      139
+     ]
+    }
+   },
+   "new_and_rare": {
+    "count": 454,
+    "per_device_day": 0.24072,
+    "silent_device_days": 0.88176,
+    "doubles": {
+     "a": 225,
+     "b": 204,
+     "c": 11,
+     "any": 238
+    },
+    "per_device": {
+     "AmazonEcho": [
+      140,
+      82
+     ],
+     "NetatmoWelcome": [
+      56,
+      121
+     ],
+     "BelkinWemoSwitch": [
+      36,
+      97
+     ],
+     "SamsungCamera": [
+      33,
+      111
+     ],
+     "AugustDoorBell": [
+      32,
+      105
+     ],
+     "PhilipsHue": [
+      26,
+      69
+     ],
+     "BelkinCamera": [
+      26,
+      11
+     ],
+     "WithingsSleepSensor": [
+      18,
+      79
+     ],
+     "NestDropCam": [
+      17,
+      152
+     ],
+     "SamsungSmartThings": [
+      14,
+      99
+     ],
+     "TribySpeaker": [
+      10,
+      83
+     ],
+     "TPLinkCamera": [
+      9,
+      36
+     ],
+     "BelkinWemoMotionSensor": [
+      6,
+      69
+     ],
+     "LiFXBulb": [
+      5,
+      83
+     ],
+     "HPPrinter": [
+      5,
+      129
+     ],
+     "AwairAirQuality": [
+      5,
+      21
+     ],
+     "CanaryCamera": [
+      4,
+      4
+     ],
+     "TPLinkSmartPlug": [
+      3,
+      24
+     ],
+     "RingDoorBell": [
+      3,
+      21
+     ],
+     "iHome": [
+      2,
+      22
+     ],
+     "PixStarPhotoFrame": [
+      2,
+      21
+     ],
+     "WithingsBabyMonitor": [
+      1,
+      8
+     ],
+     "BlipCareBPMeter": [
+      1,
+      6
+     ]
+    }
+   },
+   "new_and_rare_named": {
+    "count": 68,
+    "per_device_day": 0.03606,
+    "silent_device_days": 0.97614,
+    "doubles": {
+     "a": 32,
+     "b": 4,
+     "c": 11,
+     "any": 38
+    },
+    "per_device": {
+     "AmazonEcho": [
+      15,
+      82
+     ],
+     "BelkinWemoSwitch": [
+      14,
+      97
+     ],
+     "TribySpeaker": [
+      7,
+      83
+     ],
+     "WithingsSleepSensor": [
+      6,
+      79
+     ],
+     "TPLinkSmartPlug": [
+      3,
+      24
+     ],
+     "NetatmoWelcome": [
+      3,
+      121
+     ],
+     "AugustDoorBell": [
+      3,
+      105
+     ],
+     "SamsungSmartThings": [
+      2,
+      99
+     ],
+     "NestDropCam": [
+      2,
+      152
+     ],
+     "iHome": [
+      2,
+      22
+     ],
+     "PixStarPhotoFrame": [
+      2,
+      21
+     ],
+     "CanaryCamera": [
+      2,
+      4
+     ],
+     "HPPrinter": [
+      1,
+      129
+     ],
+     "PhilipsHue": [
+      1,
+      69
+     ],
+     "BlipCareBPMeter": [
+      1,
+      6
+     ],
+     "SamsungCamera": [
+      1,
+      111
+     ],
+     "LiFXBulb": [
+      1,
+      83
+     ],
+     "AwairAirQuality": [
+      1,
+      21
+     ],
+     "BelkinCamera": [
+      1,
+      11
+     ]
+    }
+   }
+  },
+  "memory_90_days": {
+   "devices_judged": 27,
+   "device_days": 1886,
+   "new": {
+    "count": 404,
+    "per_device_day": 0.21421,
+    "silent_device_days": 0.89555,
+    "doubles": {
+     "a": 171,
+     "b": 174,
+     "c": 6,
+     "any": 183
+    },
+    "per_device": {
+     "AmazonEcho": [
+      119,
+      82
+     ],
+     "NetatmoWelcome": [
+      46,
+      121
+     ],
+     "BelkinWemoSwitch": [
+      36,
+      97
+     ],
+     "SamsungCamera": [
+      32,
+      111
+     ],
+     "AugustDoorBell": [
+      30,
+      105
+     ],
+     "PhilipsHue": [
+      28,
+      69
+     ],
+     "BelkinCamera": [
+      27,
+      11
+     ],
+     "NestDropCam": [
+      22,
+      152
+     ],
+     "WithingsSleepSensor": [
+      13,
+      79
+     ],
+     "SamsungSmartThings": [
+      12,
+      99
+     ],
+     "TPLinkCamera": [
+      11,
+      36
+     ],
+     "LiFXBulb": [
+      4,
+      83
+     ],
+     "AwairAirQuality": [
+      4,
+      21
+     ],
+     "CanaryCamera": [
+      4,
+      4
+     ],
+     "RingDoorBell": [
+      4,
+      21
+     ],
+     "BelkinWemoMotionSensor": [
+      3,
+      69
+     ],
+     "HPPrinter": [
+      3,
+      129
+     ],
+     "TribySpeaker": [
+      2,
+      83
+     ],
+     "WithingsBabyMonitor": [
+      1,
+      8
+     ],
+     "TPLinkSmartPlug": [
+      1,
+      24
+     ],
+     "BlipCareBPMeter": [
+      1,
+      6
+     ],
+     "NestProtectSmokeAlarm": [
+      1,
+      139
+     ]
+    }
+   },
+   "new_and_rare": {
+    "count": 356,
+    "per_device_day": 0.18876,
+    "silent_device_days": 0.90191,
+    "doubles": {
+     "a": 150,
+     "b": 153,
+     "c": 5,
+     "any": 160
+    },
+    "per_device": {
+     "AmazonEcho": [
+      112,
+      82
+     ],
+     "NetatmoWelcome": [
+      40,
+      121
+     ],
+     "BelkinWemoSwitch": [
+      33,
+      97
+     ],
+     "SamsungCamera": [
+      31,
+      111
+     ],
+     "AugustDoorBell": [
+      26,
+      105
+     ],
+     "BelkinCamera": [
+      26,
+      11
+     ],
+     "NestDropCam": [
+      16,
+      152
+     ],
+     "PhilipsHue": [
+      14,
+      69
+     ],
+     "SamsungSmartThings": [
+      12,
+      99
+     ],
+     "WithingsSleepSensor": [
+      11,
+      79
+     ],
+     "TPLinkCamera": [
+      9,
+      36
+     ],
+     "LiFXBulb": [
+      4,
+      83
+     ],
+     "AwairAirQuality": [
+      4,
+      21
+     ],
+     "CanaryCamera": [
+      4,
+      4
+     ],
+     "BelkinWemoMotionSensor": [
+      3,
+      69
+     ],
+     "HPPrinter": [
+      3,
+      129
+     ],
+     "RingDoorBell": [
+      3,
+      21
+     ],
+     "TribySpeaker": [
+      2,
+      83
+     ],
+     "WithingsBabyMonitor": [
+      1,
+      8
+     ],
+     "TPLinkSmartPlug": [
+      1,
+      24
+     ],
+     "BlipCareBPMeter": [
+      1,
+      6
+     ]
+    }
+   },
+   "new_and_rare_named": {
+    "count": 35,
+    "per_device_day": 0.01856,
+    "silent_device_days": 0.9894,
+    "doubles": {
+     "a": 7,
+     "b": 4,
+     "c": 5,
+     "any": 11
+    },
+    "per_device": {
+     "BelkinWemoSwitch": [
+      14,
+      97
+     ],
+     "AmazonEcho": [
+      9,
+      82
+     ],
+     "WithingsSleepSensor": [
+      2,
+      79
+     ],
+     "CanaryCamera": [
+      2,
+      4
+     ],
+     "SamsungSmartThings": [
+      1,
+      99
+     ],
+     "NestDropCam": [
+      1,
+      152
+     ],
+     "TribySpeaker": [
+      1,
+      83
+     ],
+     "NetatmoWelcome": [
+      1,
+      121
+     ],
+     "TPLinkSmartPlug": [
+      1,
+      24
+     ],
+     "BlipCareBPMeter": [
+      1,
+      6
+     ],
+     "AugustDoorBell": [
+      1,
+      105
+     ],
+     "BelkinCamera": [
+      1,
+      11
+     ]
+    }
+   }
+  },
+  "whole_memory": {
+   "devices_judged": 27,
+   "device_days": 1886,
+   "new": {
+    "count": 366,
+    "per_device_day": 0.19406,
+    "silent_device_days": 0.90244,
+    "doubles": {
+     "a": 146,
+     "b": 153,
+     "c": 6,
+     "any": 158
+    },
+    "per_device": {
+     "AmazonEcho": [
+      103,
+      82
+     ],
+     "NetatmoWelcome": [
+      42,
+      121
+     ],
+     "BelkinWemoSwitch": [
+      36,
+      97
+     ],
+     "SamsungCamera": [
+      32,
+      111
+     ],
+     "AugustDoorBell": [
+      30,
+      105
+     ],
+     "PhilipsHue": [
+      27,
+      69
+     ],
+     "BelkinCamera": [
+      27,
+      11
+     ],
+     "NestDropCam": [
+      20,
+      152
+     ],
+     "SamsungSmartThings": [
+      12,
+      99
+     ],
+     "WithingsSleepSensor": [
+      10,
+      79
+     ],
+     "TPLinkCamera": [
+      5,
+      36
+     ],
+     "AwairAirQuality": [
+      4,
+      21
+     ],
+     "RingDoorBell": [
+      4,
+      21
+     ],
+     "BelkinWemoMotionSensor": [
+      3,
+      69
+     ],
+     "HPPrinter": [
+      3,
+      129
+     ],
+     "LiFXBulb": [
+      2,
+      83
+     ],
+     "CanaryCamera": [
+      2,
+      4
+     ],
+     "WithingsBabyMonitor": [
+      1,
+      8
+     ],
+     "TribySpeaker": [
+      1,
+      83
+     ],
+     "TPLinkSmartPlug": [
+      1,
+      24
+     ],
+     "NestProtectSmokeAlarm": [
+      1,
+      139
+     ]
+    }
+   },
+   "new_and_rare": {
+    "count": 324,
+    "per_device_day": 0.17179,
+    "silent_device_days": 0.9088,
+    "doubles": {
+     "a": 127,
+     "b": 133,
+     "c": 5,
+     "any": 137
+    },
+    "per_device": {
+     "AmazonEcho": [
+      97,
+      82
+     ],
+     "NetatmoWelcome": [
+      38,
+      121
+     ],
+     "BelkinWemoSwitch": [
+      33,
+      97
+     ],
+     "SamsungCamera": [
+      31,
+      111
+     ],
+     "AugustDoorBell": [
+      26,
+      105
+     ],
+     "BelkinCamera": [
+      26,
+      11
+     ],
+     "NestDropCam": [
+      15,
+      152
+     ],
+     "SamsungSmartThings": [
+      12,
+      99
+     ],
+     "PhilipsHue": [
+      12,
+      69
+     ],
+     "WithingsSleepSensor": [
+      9,
+      79
+     ],
+     "TPLinkCamera": [
+      5,
+      36
+     ],
+     "AwairAirQuality": [
+      4,
+      21
+     ],
+     "BelkinWemoMotionSensor": [
+      3,
+      69
+     ],
+     "HPPrinter": [
+      3,
+      129
+     ],
+     "RingDoorBell": [
+      3,
+      21
+     ],
+     "LiFXBulb": [
+      2,
+      83
+     ],
+     "CanaryCamera": [
+      2,
+      4
+     ],
+     "WithingsBabyMonitor": [
+      1,
+      8
+     ],
+     "TribySpeaker": [
+      1,
+      83
+     ],
+     "TPLinkSmartPlug": [
+      1,
+      24
+     ]
+    }
+   },
+   "new_and_rare_named": {
+    "count": 28,
+    "per_device_day": 0.01485,
+    "silent_device_days": 0.99205,
+    "doubles": {
+     "a": 2,
+     "b": 2,
+     "c": 5,
+     "any": 6
+    },
+    "per_device": {
+     "BelkinWemoSwitch": [
+      14,
+      97
+     ],
+     "AmazonEcho": [
+      6,
+      82
+     ],
+     "SamsungSmartThings": [
+      1,
+      99
+     ],
+     "NestDropCam": [
+      1,
+      152
+     ],
+     "TribySpeaker": [
+      1,
+      83
+     ],
+     "NetatmoWelcome": [
+      1,
+      121
+     ],
+     "TPLinkSmartPlug": [
+      1,
+      24
+     ],
+     "AugustDoorBell": [
+      1,
+      105
+     ],
+     "WithingsSleepSensor": [
+      1,
+      79
+     ],
+     "BelkinCamera": [
+      1,
+      11
+     ]
+    }
+   }
+  }
+ },
+ "strict": {
+  "memory_7_days": {
+   "devices_judged": 27,
+   "device_days": 1886,
+   "new": {
+    "count": 6799,
+    "per_device_day": 3.60498,
+    "silent_device_days": 0.49682,
+    "doubles": {
+     "a": 3999,
+     "b": 6328,
+     "c": 210,
+     "any": 6527
+    },
+    "per_device": {
+     "SamsungSmartThings": [
+      2068,
+      99
+     ],
+     "LiFXBulb": [
+      1669,
+      83
+     ],
+     "AugustDoorBell": [
+      512,
+      105
+     ],
+     "SamsungCamera": [
+      395,
+      111
+     ],
+     "TribySpeaker": [
+      317,
+      83
+     ],
+     "AmazonEcho": [
+      315,
+      82
+     ],
+     "NetatmoWelcome": [
+      305,
+      121
+     ],
+     "PhilipsHue": [
+      215,
+      69
+     ],
+     "AwairAirQuality": [
+      167,
+      21
+     ],
+     "TPLinkSmartPlug": [
+      146,
+      24
+     ],
+     "NestDropCam": [
+      116,
+      152
+     ],
+     "BelkinWemoSwitch": [
+      107,
+      97
+     ],
+     "TPLinkCamera": [
+      66,
+      36
+     ],
+     "CanaryCamera": [
+      65,
+      4
+     ],
+     "NestProtectSmokeAlarm": [
+      61,
+      139
+     ],
+     "WithingsSleepSensor": [
+      60,
+      79
+     ],
+     "BelkinCamera": [
+      56,
+      11
+     ],
+     "RingDoorBell": [
+      33,
+      21
+     ],
+     "HPPrinter": [
+      28,
+      129
+     ],
+     "BelkinWemoMotionSensor": [
+      23,
+      69
+     ],
+     "iHome": [
+      17,
+      22
+     ],
+     "WithingsSmartScale": [
+      15,
+      149
+     ],
+     "NetatmoWeatherStation": [
+      14,
+      133
+     ],
+     "HelloBarbie": [
+      11,
+      12
+     ],
+     "PixStarPhotoFrame": [
+      9,
+      21
+     ],
+     "BlipCareBPMeter": [
+      7,
+      6
+     ],
+     "WithingsBabyMonitor": [
+      2,
+      8
+     ]
+    }
+   },
+   "new_and_rare": {
+    "count": 5497,
+    "per_device_day": 2.91463,
+    "silent_device_days": 0.5403,
+    "doubles": {
+     "a": 3188,
+     "b": 5111,
+     "c": 154,
+     "any": 5254
+    },
+    "per_device": {
+     "SamsungSmartThings": [
+      1719,
+      99
+     ],
+     "LiFXBulb": [
+      1385,
+      83
+     ],
+     "AugustDoorBell": [
+      509,
+      105
+     ],
+     "AmazonEcho": [
+      286,
+      82
+     ],
+     "SamsungCamera": [
+      255,
+      111
+     ],
+     "NetatmoWelcome": [
+      227,
+      121
+     ],
+     "TribySpeaker": [
+      181,
+      83
+     ],
+     "PhilipsHue": [
+      154,
+      69
+     ],
+     "TPLinkSmartPlug": [
+      120,
+      24
+     ],
+     "AwairAirQuality": [
+      96,
+      21
+     ],
+     "BelkinWemoSwitch": [
+      93,
+      97
+     ],
+     "NestDropCam": [
+      74,
+      152
+     ],
+     "CanaryCamera": [
+      65,
+      4
+     ],
+     "NestProtectSmokeAlarm": [
+      61,
+      139
+     ],
+     "WithingsSleepSensor": [
+      55,
+      79
+     ],
+     "BelkinCamera": [
+      52,
+      11
+     ],
+     "TPLinkCamera": [
+      40,
+      36
+     ],
+     "HPPrinter": [
+      28,
+      129
+     ],
+     "iHome": [
+      17,
+      22
+     ],
+     "RingDoorBell": [
+      16,
+      21
+     ],
+     "NetatmoWeatherStation": [
+      14,
+      133
+     ],
+     "BelkinWemoMotionSensor": [
+      11,
+      69
+     ],
+     "HelloBarbie": [
+      11,
+      12
+     ],
+     "WithingsSmartScale": [
+      10,
+      149
+     ],
+     "PixStarPhotoFrame": [
+      9,
+      21
+     ],
+     "BlipCareBPMeter": [
+      7,
+      6
+     ],
+     "WithingsBabyMonitor": [
+      2,
+      8
+     ]
+    }
+   },
+   "new_and_rare_named": {
+    "count": 154,
+    "per_device_day": 0.08165,
+    "silent_device_days": 0.94274,
+    "doubles": {
+     "a": 100,
+     "b": 11,
+     "c": 154,
+     "any": 154
+    },
+    "per_device": {
+     "AmazonEcho": [
+      24,
+      82
+     ],
+     "TribySpeaker": [
+      24,
+      83
+     ],
+     "BelkinWemoSwitch": [
+      15,
+      97
+     ],
+     "WithingsSleepSensor": [
+      13,
+      79
+     ],
+     "SamsungSmartThings": [
+      10,
+      99
+     ],
+     "AugustDoorBell": [
+      10,
+      105
+     ],
+     "NestDropCam": [
+      7,
+      152
+     ],
+     "PhilipsHue": [
+      6,
+      69
+     ],
+     "HPPrinter": [
+      5,
+      129
+     ],
+     "TPLinkSmartPlug": [
+      4,
+      24
+     ],
+     "iHome": [
+      4,
+      22
+     ],
+     "NetatmoWelcome": [
+      4,
+      121
+     ],
+     "BlipCareBPMeter": [
+      4,
+      6
+     ],
+     "SamsungCamera": [
+      4,
+      111
+     ],
+     "BelkinCamera": [
+      4,
+      11
+     ],
+     "PixStarPhotoFrame": [
+      3,
+      21
+     ],
+     "NestProtectSmokeAlarm": [
+      3,
+      139
+     ],
+     "NetatmoWeatherStation": [
+      2,
+      133
+     ],
+     "LiFXBulb": [
+      2,
+      83
+     ],
+     "CanaryCamera": [
+      2,
+      4
+     ],
+     "HelloBarbie": [
+      2,
+      12
+     ],
+     "AwairAirQuality": [
+      1,
+      21
+     ],
+     "RingDoorBell": [
+      1,
+      21
+     ]
+    }
+   }
+  },
+  "memory_30_days": {
+   "devices_judged": 27,
+   "device_days": 1886,
+   "new": {
+    "count": 4741,
+    "per_device_day": 2.51379,
+    "silent_device_days": 0.55992,
+    "doubles": {
+     "a": 2010,
+     "b": 4410,
+     "c": 98,
+     "any": 4504
+    },
+    "per_device": {
+     "SamsungSmartThings": [
+      1440,
+      99
+     ],
+     "LiFXBulb": [
+      1122,
+      83
+     ],
+     "AugustDoorBell": [
+      373,
+      105
+     ],
+     "SamsungCamera": [
+      269,
+      111
+     ],
+     "AmazonEcho": [
+      256,
+      82
+     ],
+     "NetatmoWelcome": [
+      194,
+      121
+     ],
+     "TribySpeaker": [
+      166,
+      83
+     ],
+     "AwairAirQuality": [
+      151,
+      21
+     ],
+     "PhilipsHue": [
+      148,
+      69
+     ],
+     "TPLinkSmartPlug": [
+      135,
+      24
+     ],
+     "BelkinWemoSwitch": [
+      82,
+      97
+     ],
+     "NestDropCam": [
+      81,
+      152
+     ],
+     "CanaryCamera": [
+      65,
+      4
+     ],
+     "TPLinkCamera": [
+      49,
+      36
+     ],
+     "BelkinCamera": [
+      38,
+      11
+     ],
+     "WithingsSleepSensor": [
+      37,
+      79
+     ],
+     "NestProtectSmokeAlarm": [
+      30,
+      139
+     ],
+     "RingDoorBell": [
+      27,
+      21
+     ],
+     "HPPrinter": [
+      16,
+      129
+     ],
+     "BelkinWemoMotionSensor": [
+      16,
+      69
+     ],
+     "iHome": [
+      14,
+      22
+     ],
+     "NetatmoWeatherStation": [
+      10,
+      133
+     ],
+     "HelloBarbie": [
+      9,
+      12
+     ],
+     "PixStarPhotoFrame": [
+      7,
+      21
+     ],
+     "WithingsBabyMonitor": [
+      2,
+      8
+     ],
+     "WithingsSmartScale": [
+      2,
+      149
+     ],
+     "BlipCareBPMeter": [
+      2,
+      6
+     ]
+    }
+   },
+   "new_and_rare": {
+    "count": 3141,
+    "per_device_day": 1.66543,
+    "silent_device_days": 0.63468,
+    "doubles": {
+     "a": 1255,
+     "b": 2866,
+     "c": 68,
+     "any": 2930
+    },
+    "per_device": {
+     "SamsungSmartThings": [
+      963,
+      99
+     ],
+     "LiFXBulb": [
+      696,
+      83
+     ],
+     "AugustDoorBell": [
+      369,
+      105
+     ],
+     "AmazonEcho": [
+      213,
+      82
+     ],
+     "SamsungCamera": [
+      125,
+      111
+     ],
+     "NetatmoWelcome": [
+      120,
+      121
+     ],
+     "TPLinkSmartPlug": [
+      88,
+      24
+     ],
+     "PhilipsHue": [
+      79,
+      69
+     ],
+     "BelkinWemoSwitch": [
+      74,
+      97
+     ],
+     "TribySpeaker": [
+      66,
+      83
+     ],
+     "CanaryCamera": [
+      65,
+      4
+     ],
+     "AwairAirQuality": [
+      42,
+      21
+     ],
+     "NestDropCam": [
+      39,
+      152
+     ],
+     "BelkinCamera": [
+      37,
+      11
+     ],
+     "WithingsSleepSensor": [
+      33,
+      79
+     ],
+     "NestProtectSmokeAlarm": [
+      28,
+      139
+     ],
+     "TPLinkCamera": [
+      28,
+      36
+     ],
+     "HPPrinter": [
+      16,
+      129
+     ],
+     "iHome": [
+      14,
+      22
+     ],
+     "NetatmoWeatherStation": [
+      10,
+      133
+     ],
+     "HelloBarbie": [
+      9,
+      12
+     ],
+     "RingDoorBell": [
+      9,
+      21
+     ],
+     "PixStarPhotoFrame": [
+      7,
+      21
+     ],
+     "BelkinWemoMotionSensor": [
+      6,
+      69
+     ],
+     "WithingsBabyMonitor": [
+      2,
+      8
+     ],
+     "BlipCareBPMeter": [
+      2,
+      6
+     ],
+     "WithingsSmartScale": [
+      1,
+      149
+     ]
+    }
+   },
+   "new_and_rare_named": {
+    "count": 68,
+    "per_device_day": 0.03606,
+    "silent_device_days": 0.97614,
+    "doubles": {
+     "a": 32,
+     "b": 4,
+     "c": 68,
+     "any": 68
+    },
+    "per_device": {
+     "AmazonEcho": [
+      15,
+      82
+     ],
+     "BelkinWemoSwitch": [
+      14,
+      97
+     ],
+     "TribySpeaker": [
+      7,
+      83
+     ],
+     "WithingsSleepSensor": [
+      6,
+      79
+     ],
+     "TPLinkSmartPlug": [
+      3,
+      24
+     ],
+     "NetatmoWelcome": [
+      3,
+      121
+     ],
+     "AugustDoorBell": [
+      3,
+      105
+     ],
+     "SamsungSmartThings": [
+      2,
+      99
+     ],
+     "NestDropCam": [
+      2,
+      152
+     ],
+     "iHome": [
+      2,
+      22
+     ],
+     "PixStarPhotoFrame": [
+      2,
+      21
+     ],
+     "CanaryCamera": [
+      2,
+      4
+     ],
+     "HPPrinter": [
+      1,
+      129
+     ],
+     "PhilipsHue": [
+      1,
+      69
+     ],
+     "BlipCareBPMeter": [
+      1,
+      6
+     ],
+     "SamsungCamera": [
+      1,
+      111
+     ],
+     "LiFXBulb": [
+      1,
+      83
+     ],
+     "AwairAirQuality": [
+      1,
+      21
+     ],
+     "BelkinCamera": [
+      1,
+      11
+     ]
+    }
+   }
+  },
+  "memory_90_days": {
+   "devices_judged": 27,
+   "device_days": 1886,
+   "new": {
+    "count": 3748,
+    "per_device_day": 1.98727,
+    "silent_device_days": 0.59067,
+    "doubles": {
+     "a": 1056,
+     "b": 3487,
+     "c": 49,
+     "any": 3532
+    },
+    "per_device": {
+     "SamsungSmartThings": [
+      1023,
+      99
+     ],
+     "LiFXBulb": [
+      963,
+      83
+     ],
+     "AugustDoorBell": [
+      278,
+      105
+     ],
+     "SamsungCamera": [
+      243,
+      111
+     ],
+     "AmazonEcho": [
+      191,
+      82
+     ],
+     "AwairAirQuality": [
+      148,
+      21
+     ],
+     "NetatmoWelcome": [
+      135,
+      121
+     ],
+     "PhilipsHue": [
+      123,
+      69
+     ],
+     "TPLinkSmartPlug": [
+      113,
+      24
+     ],
+     "TribySpeaker": [
+      110,
+      83
+     ],
+     "BelkinWemoSwitch": [
+      75,
+      97
+     ],
+     "NestDropCam": [
+      72,
+      152
+     ],
+     "CanaryCamera": [
+      65,
+      4
+     ],
+     "TPLinkCamera": [
+      49,
+      36
+     ],
+     "BelkinCamera": [
+      38,
+      11
+     ],
+     "RingDoorBell": [
+      27,
+      21
+     ],
+     "NestProtectSmokeAlarm": [
+      22,
+      139
+     ],
+     "WithingsSleepSensor": [
+      21,
+      79
+     ],
+     "HPPrinter": [
+      12,
+      129
+     ],
+     "iHome": [
+      11,
+      22
+     ],
+     "NetatmoWeatherStation": [
+      9,
+      133
+     ],
+     "HelloBarbie": [
+      9,
+      12
+     ],
+     "BelkinWemoMotionSensor": [
+      4,
+      69
+     ],
+     "WithingsBabyMonitor": [
+      2,
+      8
+     ],
+     "BlipCareBPMeter": [
+      2,
+      6
+     ],
+     "PixStarPhotoFrame": [
+      2,
+      21
+     ],
+     "WithingsSmartScale": [
+      1,
+      149
+     ]
+    }
+   },
+   "new_and_rare": {
+    "count": 2240,
+    "per_device_day": 1.1877,
+    "silent_device_days": 0.67603,
+    "doubles": {
+     "a": 540,
+     "b": 2012,
+     "c": 35,
+     "any": 2043
+    },
+    "per_device": {
+     "SamsungSmartThings": [
+      598,
+      99
+     ],
+     "LiFXBulb": [
+      560,
+      83
+     ],
+     "AugustDoorBell": [
+      273,
+      105
+     ],
+     "AmazonEcho": [
+      148,
+      82
+     ],
+     "SamsungCamera": [
+      103,
+      111
+     ],
+     "NetatmoWelcome": [
+      75,
+      121
+     ],
+     "BelkinWemoSwitch": [
+      69,
+      97
+     ],
+     "CanaryCamera": [
+      65,
+      4
+     ],
+     "TPLinkSmartPlug": [
+      60,
+      24
+     ],
+     "BelkinCamera": [
+      36,
+      11
+     ],
+     "TribySpeaker": [
+      33,
+      83
+     ],
+     "NestDropCam": [
+      33,
+      152
+     ],
+     "PhilipsHue": [
+      33,
+      69
+     ],
+     "AwairAirQuality": [
+      32,
+      21
+     ],
+     "TPLinkCamera": [
+      26,
+      36
+     ],
+     "NestProtectSmokeAlarm": [
+      20,
+      139
+     ],
+     "WithingsSleepSensor": [
+      17,
+      79
+     ],
+     "HPPrinter": [
+      12,
+      129
+     ],
+     "iHome": [
+      11,
+      22
+     ],
+     "NetatmoWeatherStation": [
+      9,
+      133
+     ],
+     "HelloBarbie": [
+      9,
+      12
+     ],
+     "RingDoorBell": [
+      8,
+      21
+     ],
+     "BelkinWemoMotionSensor": [
+      3,
+      69
+     ],
+     "WithingsBabyMonitor": [
+      2,
+      8
+     ],
+     "BlipCareBPMeter": [
+      2,
+      6
+     ],
+     "PixStarPhotoFrame": [
+      2,
+      21
+     ],
+     "WithingsSmartScale": [
+      1,
+      149
+     ]
+    }
+   },
+   "new_and_rare_named": {
+    "count": 35,
+    "per_device_day": 0.01856,
+    "silent_device_days": 0.9894,
+    "doubles": {
+     "a": 7,
+     "b": 4,
+     "c": 35,
+     "any": 35
+    },
+    "per_device": {
+     "BelkinWemoSwitch": [
+      14,
+      97
+     ],
+     "AmazonEcho": [
+      9,
+      82
+     ],
+     "WithingsSleepSensor": [
+      2,
+      79
+     ],
+     "CanaryCamera": [
+      2,
+      4
+     ],
+     "SamsungSmartThings": [
+      1,
+      99
+     ],
+     "NestDropCam": [
+      1,
+      152
+     ],
+     "TribySpeaker": [
+      1,
+      83
+     ],
+     "NetatmoWelcome": [
+      1,
+      121
+     ],
+     "TPLinkSmartPlug": [
+      1,
+      24
+     ],
+     "BlipCareBPMeter": [
+      1,
+      6
+     ],
+     "AugustDoorBell": [
+      1,
+      105
+     ],
+     "BelkinCamera": [
+      1,
+      11
+     ]
+    }
+   }
+  },
+  "whole_memory": {
+   "devices_judged": 27,
+   "device_days": 1886,
+   "new": {
+    "count": 3321,
+    "per_device_day": 1.76087,
+    "silent_device_days": 0.6018,
+    "doubles": {
+     "a": 645,
+     "b": 3077,
+     "c": 38,
+     "any": 3113
+    },
+    "per_device": {
+     "SamsungSmartThings": [
+      946,
+      99
+     ],
+     "LiFXBulb": [
+      765,
+      83
+     ],
+     "AugustDoorBell": [
+      276,
+      105
+     ],
+     "SamsungCamera": [
+      223,
+      111
+     ],
+     "AmazonEcho": [
+      166,
+      82
+     ],
+     "AwairAirQuality": [
+      141,
+      21
+     ],
+     "NetatmoWelcome": [
+      126,
+      121
+     ],
+     "PhilipsHue": [
+      121,
+      69
+     ],
+     "TribySpeaker": [
+      98,
+      83
+     ],
+     "TPLinkSmartPlug": [
+      93,
+      24
+     ],
+     "BelkinWemoSwitch": [
+      75,
+      97
+     ],
+     "NestDropCam": [
+      66,
+      152
+     ],
+     "TPLinkCamera": [
+      39,
+      36
+     ],
+     "BelkinCamera": [
+      38,
+      11
+     ],
+     "CanaryCamera": [
+      34,
+      4
+     ],
+     "RingDoorBell": [
+      27,
+      21
+     ],
+     "NestProtectSmokeAlarm": [
+      22,
+      139
+     ],
+     "WithingsSleepSensor": [
+      17,
+      79
+     ],
+     "HPPrinter": [
+      12,
+      129
+     ],
+     "iHome": [
+      11,
+      22
+     ],
+     "NetatmoWeatherStation": [
+      9,
+      133
+     ],
+     "HelloBarbie": [
+      9,
+      12
+     ],
+     "BelkinWemoMotionSensor": [
+      4,
+      69
+     ],
+     "WithingsBabyMonitor": [
+      2,
+      8
+     ],
+     "WithingsSmartScale": [
+      1,
+      149
+     ]
+    }
+   },
+   "new_and_rare": {
+    "count": 1935,
+    "per_device_day": 1.02598,
+    "silent_device_days": 0.693,
+    "doubles": {
+     "a": 336,
+     "b": 1720,
+     "c": 28,
+     "any": 1746
+    },
+    "per_device": {
+     "SamsungSmartThings": [
+      510,
+      99
+     ],
+     "LiFXBulb": [
+      466,
+      83
+     ],
+     "AugustDoorBell": [
+      271,
+      105
+     ],
+     "AmazonEcho": [
+      127,
+      82
+     ],
+     "SamsungCamera": [
+      91,
+      111
+     ],
+     "NetatmoWelcome": [
+      71,
+      121
+     ],
+     "BelkinWemoSwitch": [
+      68,
+      97
+     ],
+     "TPLinkSmartPlug": [
+      42,
+      24
+     ],
+     "BelkinCamera": [
+      36,
+      11
+     ],
+     "CanaryCamera": [
+      34,
+      4
+     ],
+     "NestDropCam": [
+      32,
+      152
+     ],
+     "TribySpeaker": [
+      29,
+      83
+     ],
+     "AwairAirQuality": [
+      28,
+      21
+     ],
+     "NestProtectSmokeAlarm": [
+      20,
+      139
+     ],
+     "PhilipsHue": [
+      20,
+      69
+     ],
+     "TPLinkCamera": [
+      20,
+      36
+     ],
+     "WithingsSleepSensor": [
+      15,
+      79
+     ],
+     "HPPrinter": [
+      12,
+      129
+     ],
+     "iHome": [
+      11,
+      22
+     ],
+     "NetatmoWeatherStation": [
+      9,
+      133
+     ],
+     "HelloBarbie": [
+      9,
+      12
+     ],
+     "RingDoorBell": [
+      8,
+      21
+     ],
+     "BelkinWemoMotionSensor": [
+      3,
+      69
+     ],
+     "WithingsBabyMonitor": [
+      2,
+      8
+     ],
+     "WithingsSmartScale": [
+      1,
+      149
+     ]
+    }
+   },
+   "new_and_rare_named": {
+    "count": 28,
+    "per_device_day": 0.01485,
+    "silent_device_days": 0.99205,
+    "doubles": {
+     "a": 2,
+     "b": 2,
+     "c": 28,
+     "any": 28
+    },
+    "per_device": {
+     "BelkinWemoSwitch": [
+      14,
+      97
+     ],
+     "AmazonEcho": [
+      6,
+      82
+     ],
+     "SamsungSmartThings": [
+      1,
+      99
+     ],
+     "NestDropCam": [
+      1,
+      152
+     ],
+     "TribySpeaker": [
+      1,
+      83
+     ],
+     "NetatmoWelcome": [
+      1,
+      121
+     ],
+     "TPLinkSmartPlug": [
+      1,
+      24
+     ],
+     "AugustDoorBell": [
+      1,
+      105
+     ],
+     "WithingsSleepSensor": [
+      1,
+      79
+     ],
+     "BelkinCamera": [
+      1,
+      11
+     ]
+    }
+   }
+  }
+ },
+ "outcome": {
+  "alert_of_its_own": "FAIL",
+  "note_beside_an_alert": "FAIL"
+ }
+}

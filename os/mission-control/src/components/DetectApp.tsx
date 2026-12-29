@@ -2,7 +2,7 @@
  * DetectApp — Detect (`/detect/feed`, NAPSE): detections and the rules behind them (wireframe
  * "Detect"; requirements doc §4).
  *
- *   Threat feed  severity + ATT&CK tactic filters; one card per detection with Open story / Graph
+ *   Threat feed  severity + ATT&CK tactic filters; one card per detection with Open story / Follow the packet
  *   Rules        the device's real engines (rules loaded, hits, last run); authoring is greyed:
  *                rules ship as signed packs (Administration → upload), not edited in the browser
  *   ATT&CK       tactic heatmap from the loaded detections; a cell filters the feed
@@ -17,7 +17,7 @@ import { healthChecked } from '../store/health';
 import { severityLabel, formatTime, mitreLabel, mitreTactic, type DetectionRow } from '../store/api';
 import { startDetectLive, detections, detectStatus, detectError, engines } from '../store/detectLive';
 import { incidents, startInvestigateLive } from '../store/investigateLive';
-import { incidentHref } from '../store/routes';
+import { incidentHref, traceHref } from '../store/routes';
 import OwnerLabel from './OwnerLabel';
 import AppShell from './AppShell';
 import Icon from './Icon';
@@ -123,7 +123,7 @@ const DetectApp: Component = () => {
                     <span class="l0-card-foot">
                       <Show when={!sample() || d.src_ip === 'Kitchen camera'} fallback={<span class="pcard-note">Not part of an incident in the sample data (only the kitchen camera's is).</span>}>
                         <a class="hp-btn" href={sample() ? '/investigate/incident/?id=INC-0142' : storyFor(d)}>Open story</a>
-                        <a class="hp-btn" href={sample() ? '/investigate/incident/?id=INC-0142' : storyFor(d)}>Graph</a>
+                        <Show when={sample() || d.src_ip}><a class="hp-btn" href={traceHref(sample() ? { incident: 'INC-0142' } : { id: d.id })}>Follow the packet</a></Show>
                       </Show>
                     </span>
                     <Show when={!sample() && d.id.startsWith('det:heqk:')}><OwnerLabel compact target={d.id} label={(d as unknown as { label?: unknown }).label} /></Show>

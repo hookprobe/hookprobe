@@ -13,7 +13,7 @@ fn all(bytes: &[u8]) -> Option<Vec<Numbered>> {
     for b in 0..s.blocks() {
         out.extend(s.read(b, &mut m).ok()?);
         for c in (0..9).map(Column::Body).chain([Column::Device]) {
-            let _ = (s.column(b, c, &mut m[0]), s.has(c, m[0][0]));
+            let _ = (s.column(b, c, &mut m[0]), s.has(c, m[0][0], m[0][1]));
         }
     }
     Some(out)

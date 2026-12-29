@@ -25,6 +25,12 @@ const PATHS: Record<string, string> = {
   approvals: 'M4 12l5 5L20 6',
   check:     'M4 12l5 5L20 6',
   close:     'M6 6l12 12M18 6L6 18',
+  /* How a step is known (store/journey.ts) */
+  seen:      'M12 12m-5 0a5 5 0 1 0 10 0a5 5 0 1 0-10 0M12 12m-1 0a1 1 0 1 0 2 0a1 1 0 1 0-2 0',
+  declared:  'M6 6h12v12H6z',
+  inferred:  'M4 10c3-4 5-4 8-1s5 3 8-1M4 17c3-4 5-4 8-1s5 3 8-1',
+  unknown:   'M8.5 9a3.5 3.5 0 1 1 5 3.2c-1 .6-1.5 1.2-1.5 2.3M12 18v.5',
+  blocked:   'M12 12m-8 0a8 8 0 1 0 16 0a8 8 0 1 0-16 0M6.5 6.5l11 11',
   warning:   'M12 4l9 16H3zM12 10v4M12 17v.5',
   star:      'M12 3l2.7 5.8 6.3.8-4.6 4.4 1.2 6.3L12 17.2 6.4 20.3l1.2-6.3L3 9.6l6.3-.8z',
   more:      'M5 12h.01M12 12h.01M19 12h.01',

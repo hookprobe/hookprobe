@@ -388,6 +388,8 @@ fn a_removal_is_not_lost() {
             while d.h.replied(job, Some(&b[..n]), at(d.up)) {}
             assert_eq!((d.me(&bob), d.me(&ana)), (Err(No::Busy), Ok((1, Role::Admin))));
             if turn == 0 {
+                // the chain is read again, but nobody has to wait for that: only the change is open
+                assert_eq!(d.h.health(), Health::Writing);
                 let (Need::Send(read, _), ask) = d.need() else { panic!() };
                 let r = d.db.answer(&ask);
                 while d.h.replied(read, Some(&r), at(d.up)) {}

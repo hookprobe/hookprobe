@@ -1,0 +1,552 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+/**
+ * journey — the pure logic behind "Follow the packet" (/investigate/trace).
+ * Design: docs/design/follow-the-packet.md. Evidence classes: ADR 0089.
+ *
+ * No Solid, no fetch, no DOM: `node --test` covers it (tests/unit/journey.test.ts).
+ *
+ * The rules this file keeps:
+ *   1. A step has the class its writer gave it. What THIS PAGE joins together is Inferred or Unknown, never more.
+ *   2. An Inferred and an Observed record of the same step stay two records; nothing is promoted in place.
+ *   3. A record seen twice counts once; a record that arrives late takes its place in time.
+ *   4. A step without a time of its own says so. It never borrows one.
+ *   5. Nothing is drawn after a decision that stopped the traffic.
+ */
+import type { DetectionRow, DeviceRow, FlowRow, IncidentRow, Severity } from './api';
+import { CLASS_TEXT, parseRuleMsg } from './explain.ts';
+
+/** The four classes of ADR 0089, and `unknown`: no record at all. `unknown` is drawn as a gap and is never a graph edge. */
+export type Evidence = 'verified' | 'observed' | 'declared' | 'inferred' | 'unknown';
+export const EVIDENCE: Record<Evidence, { word: string; icon: string; line: string }> = {
+  verified: { word: 'Verified', icon: 'check', line: 'Seen, and the record was checked.' },
+  observed: { word: 'Observed', icon: 'seen', line: 'Seen by the source named here.' },
+  declared: { word: 'Declared', icon: 'declared', line: 'Stated in the configuration, not seen in traffic.' },
+  inferred: { word: 'Inferred', icon: 'inferred', line: 'Concluded from other records. Nobody saw it.' },
+  unknown: { word: 'Not seen', icon: 'unknown', line: 'There is no record of this step.' },
+};
+export const EVIDENCE_ORDER: Evidence[] = ['verified', 'observed', 'declared', 'inferred', 'unknown'];
+const RANK: Record<Evidence, number> = { verified: 4, observed: 3, declared: 2, inferred: 1, unknown: 0 };
+const seenClass = (e: Evidence) => e === 'verified' || e === 'observed';
+
+export type NodeKind = 'device' | 'interface' | 'gateway' | 'check' | 'translate' | 'link' | 'node' | 'lookup' | 'router' | 'gap' | 'outside' | 'destination';
+export const KIND_TEXT: Record<NodeKind, string> = {
+  device: 'Device', interface: 'Interface', gateway: 'Gateway', check: 'Security check', translate: 'Address change', link: 'Outside link',
+  node: 'HookProbe node', lookup: 'Name lookup', router: 'Router', gap: 'Not seen', outside: 'Outside address', destination: 'Destination',
+};
+
+export interface PathNode {
+  id: string;
+  kind: NodeKind;
+  title: string;
+  sub?: string;
+  facts?: [string, string][];
+  /** Nodes of one group fold into one box (the steps inside this gateway). */
+  group?: string;
+  /** 0 = the path taken; 1 and up = another path, drawn beside it. */
+  lane?: number;
+  /** The traffic stopped here: by a decision (`blocked`) or without one (`dropped`). */
+  stop?: 'blocked' | 'dropped';
+  /** How serious the rule behind this box is, as its record says. */
+  severity?: Severity;
+  /** Address to look up in the device's evidence graph (`/api/evidence/graph?node=`). */
+  graphId?: string;
+}
+
+export interface PathEvent {
+  /** The supporting record's id on the device. One record may support several steps. */
+  id: string;
+  /** Epoch seconds, or null when the record has no time for this step. */
+  ts: number | null;
+  from: string;
+  to: string;
+  verb: string;
+  evidence: Evidence;
+  /** 0–1 as the writer reported it; null = not reported. */
+  confidence: number | null;
+  /** Who recorded it. */
+  source: string;
+  /** Why the step is drawn. */
+  why: string;
+  /** Another path that exists but was not the one taken. */
+  alt?: boolean;
+}
+
+export interface Related { id: string; label: string; ts: number; evidence: Evidence; why: string }
+
+/** `hookprobe.path/1`: what a journey is built from. Live rows and demo data both become this. */
+export interface PathDoc {
+  format: 'hookprobe.path/1';
+  id: string;
+  mode: 'live' | 'demo';
+  title: string;
+  proto: string;
+  source: string;
+  destination: string;
+  nodes: PathNode[];
+  /** In the order they arrived, which need not be the order they happened. */
+  events: PathEvent[];
+  related?: Related[];
+  incidentId?: string | null;
+  /** In words, when the device gives no time for the last packet. */
+  lastSeenText?: string;
+  /** One plain sentence about the limits of this trace. */
+  note?: string;
+}
+
+export type End = 'answered' | 'sent' | 'blocked' | 'dropped' | 'unknown';
+export const END_TEXT: Record<End, { word: string; line: string }> = {
+  answered: { word: 'Answered', line: 'Something came back on this connection. It can be data or a refusal.' },
+  sent: { word: 'Sent, no answer seen', line: 'This gateway handed it out. No answer has been counted, which does not say whether it was delivered.' },
+  blocked: { word: 'Blocked here', line: 'A security decision on this device ended the journey.' },
+  dropped: { word: 'Dropped here', line: 'It went over a limit on this device, so it was discarded. The limit does not say whether it was an attack.' },
+  unknown: { word: 'End not seen', line: 'No record says how this ended.' },
+};
+
+export interface Step {
+  id: string;
+  from: string;
+  to: string;
+  verb: string;
+  evidence: Evidence;
+  confidence: number | null;
+  ts: number | null;
+  source: string;
+  why: string;
+  /** Ids of the records behind this step, of its own class. */
+  records: string[];
+  /** Weaker records of the same step, kept as they were written. */
+  weaker: PathEvent[];
+  alt: boolean;
+  /** Runs against the direction of travel (an answer). */
+  back: boolean;
+}
+
+export interface Journey {
+  id: string;
+  mode: 'live' | 'demo';
+  title: string;
+  proto: string;
+  source: string;
+  destination: string;
+  nodes: PathNode[];
+  /** In time order; steps without a time stay next to the step before them on the path. */
+  steps: Step[];
+  firstSeen: number | null;
+  lastSeen: number | null;
+  lastSeenText?: string;
+  end: End;
+  /** The node the journey ends at. */
+  endNode: string | null;
+  counts: Record<Evidence, number>;
+  /** Steps on the path taken (other paths are not counted). */
+  total: number;
+  seen: number;
+  duplicates: number;
+  late: number;
+  related: Related[];
+  incidentId: string | null;
+  note?: string;
+}
+
+/** Boxes that only a path through a stop leads to: nothing is drawn there, however many steps past the stop they are. */
+function afterStop(doc: PathDoc, stops: ReadonlySet<string>): Set<string> {
+  if (!stops.size || !doc.nodes.length) return new Set();
+  const walk = (from: string[], pastStops: boolean) => {
+    const seen = new Set(from), queue = [...from];
+    while (queue.length) {
+      const n = queue.shift()!;
+      if (!pastStops && stops.has(n)) continue;
+      for (const e of doc.events) if (!e.alt && e.from === n && !seen.has(e.to)) { seen.add(e.to); queue.push(e.to); }
+    }
+    return seen;
+  };
+  const free = walk([doc.nodes[0].id], false);
+  return new Set([...walk([...stops], true)].filter((n) => !free.has(n) && !stops.has(n)));
+}
+
+/** Build the view of one journey from its records. */
+export function buildJourney(doc: PathDoc): Journey {
+  const at = new Map(doc.nodes.map((n, i) => [n.id, i]));
+  const stops = new Set(doc.nodes.filter((n) => n.stop).map((n) => n.id));
+  const past = afterStop(doc, stops);
+  const have = new Set<string>();
+  let duplicates = 0, late = 0, newest = -Infinity;
+  const times: number[] = [];
+  const pairs = new Map<string, PathEvent[]>();
+  for (const e of doc.events) {
+    if (!at.has(e.from) || !at.has(e.to) || e.from === e.to) continue;
+    if (!e.alt && (stops.has(e.from) || past.has(e.from))) continue;  // rule 5
+    const key = `${e.id}|${e.from}>${e.to}|${e.evidence}`;
+    if (have.has(key)) { duplicates += 1; continue; }                // rule 3
+    have.add(key);
+    if (e.ts !== null) {
+      times.push(e.ts);
+      if (e.ts < newest) late += 1;
+      else newest = e.ts;
+    }
+    const pair = `${e.from}>${e.to}`;
+    pairs.set(pair, [...(pairs.get(pair) ?? []), e]);
+  }
+
+  const steps: Step[] = [];
+  for (const [pair, evs] of pairs) {
+    const best = evs.reduce((a, b) => (RANK[b.evidence] > RANK[a.evidence] ? b : a)).evidence;
+    const own = evs.filter((e) => e.evidence === best).sort((a, b) => (a.ts ?? Infinity) - (b.ts ?? Infinity));
+    const e = own[0];
+    steps.push({
+      id: `${pair}:${best}`, from: e.from, to: e.to, verb: e.verb, evidence: best, confidence: e.confidence, ts: e.ts,
+      source: e.source, why: e.why, records: [...new Set(own.map((x) => x.id))], weaker: evs.filter((x) => x.evidence !== best), // rule 2
+      alt: own.every((x) => !!x.alt), back: at.get(e.to)! < at.get(e.from)!,
+    });
+  }
+
+  // Path order first; a step with no time sorts with the time of the step before it but keeps `ts: null` (rule 4).
+  // An answer comes after the way out, wherever its boxes stand.
+  steps.sort((a, b) => Number(a.back) - Number(b.back) || at.get(a.from)! - at.get(b.from)! || at.get(a.to)! - at.get(b.to)!);
+  let prev = -Infinity;
+  const placed = steps.map((s, i) => { prev = s.ts ?? prev; return { s, i, t: prev }; });
+  placed.sort((a, b) => (a.t === b.t ? 0 : a.t - b.t) || a.i - b.i);
+  const ordered = placed.map((p) => p.s);
+
+  const main = ordered.filter((s) => !s.alt);
+  const counts: Record<Evidence, number> = { verified: 0, observed: 0, declared: 0, inferred: 0, unknown: 0 };
+  for (const s of main) counts[s.evidence] += 1;
+  const reached = new Set(main.map((s) => s.to));
+  const stop = doc.nodes.find((n) => n.stop && reached.has(n.id));
+  const dest = doc.nodes.find((n) => n.kind === 'destination');
+  const answered = main.some((s) => s.back && seenClass(s.evidence) && ['destination', 'gap'].includes(doc.nodes[at.get(s.from)!].kind));
+  const lastOut = [...main].filter((s) => !s.back && seenClass(s.evidence)).pop();
+  const leftHere = !!lastOut && ['link', 'node', 'router', 'gap', 'destination'].includes(doc.nodes[at.get(lastOut.to)!].kind);
+  const end: End = stop ? stop.stop! : answered ? 'answered' : leftHere ? 'sent' : 'unknown';
+
+  return {
+    id: doc.id, mode: doc.mode, title: doc.title, proto: doc.proto, source: doc.source, destination: doc.destination,
+    nodes: doc.nodes.filter((n) => !past.has(n.id) || ordered.some((s) => s.from === n.id || s.to === n.id)), steps: ordered,
+    firstSeen: times.length ? Math.min(...times) : null, lastSeen: times.length && !doc.lastSeenText ? Math.max(...times) : null, lastSeenText: doc.lastSeenText,
+    end, endNode: stop?.id ?? dest?.id ?? doc.nodes[doc.nodes.length - 1]?.id ?? null,
+    counts, total: main.length, seen: main.filter((s) => seenClass(s.evidence)).length, duplicates, late,
+    related: doc.related ?? [], incidentId: doc.incidentId ?? null, note: doc.note,
+  };
+}
+
+/**
+ * A live update of the same journey: where the timeline and the choice stand afterwards. A timeline at the end stays
+ * at the end; elsewhere it stays on its step. A step whose class changed is the same place on the path, so it stays chosen.
+ */
+export function carry(before: Step[], after: Step[], at: number, chosen: string | null): { at: number; chosen: string | null } {
+  const again = (s: Step | undefined) => (s ? after.find((x) => x.id === s.id) ?? after.find((x) => x.from === s.from && x.to === s.to) : undefined);
+  const here = again(before[at]);
+  const mine = before.find((s) => s.id === chosen);
+  return {
+    at: at >= before.length - 1 ? after.length - 1 : here ? after.indexOf(here) : Math.min(at, after.length - 1),
+    chosen: mine ? again(mine)?.id ?? null : chosen,
+  };
+}
+
+// ── What is on the canvas ────────────────────────────────────────────────────────────────────────
+
+export interface ShownNode extends PathNode { inside?: number; weakInside?: number }
+
+/** Fold every group in `folded` into one box. Steps inside it are hidden; steps that cross its edge keep their id and class. */
+export function fold(j: Journey, folded: ReadonlySet<string>): { nodes: ShownNode[]; steps: Step[] } {
+  const home = new Map(j.nodes.map((n) => [n.id, n.group && folded.has(n.group) ? `group:${n.group}` : n.id]));
+  const nodes: ShownNode[] = [];
+  for (const n of j.nodes) {
+    const id = home.get(n.id)!;
+    if (id === n.id) { nodes.push(n); continue; }
+    if (nodes.some((x) => x.id === id)) continue;
+    const mine = j.nodes.filter((x) => x.group === n.group);
+    const inner = j.steps.filter((s) => home.get(s.from) === id && home.get(s.to) === id);
+    const stop = mine.find((x) => x.stop);
+    nodes.push({ id, kind: mine[0].kind, title: mine[0].title, sub: stop?.title, stop: stop?.stop, severity: mine.find((x) => x.severity)?.severity, group: n.group, inside: inner.length, weakInside: inner.filter((s) => !seenClass(s.evidence)).length });
+  }
+  const steps = j.steps
+    .filter((s) => home.get(s.from) !== home.get(s.to))
+    .map((s) => ({ ...s, from: home.get(s.from)!, to: home.get(s.to)! }));
+  return { nodes, steps };
+}
+
+export const groupsOf = (j: Journey): string[] => [...new Set(j.nodes.map((n) => n.group).filter((g): g is string => !!g))];
+
+/** Every step before (`up`) or after (`down`) a node on the way out. Bounded by the journey's own steps. */
+export function follow(j: Pick<Journey, 'steps'>, node: string, way: 'up' | 'down'): Set<string> {
+  const out = new Set<string>();
+  const queue = [node];
+  const done = new Set(queue);
+  while (queue.length) {
+    const n = queue.shift()!;
+    for (const s of j.steps) {
+      if (s.back || (way === 'up' ? s.to : s.from) !== n) continue;
+      out.add(s.id);
+      const next = way === 'up' ? s.from : s.to;
+      if (!done.has(next)) { done.add(next); queue.push(next); }
+    }
+  }
+  return out;
+}
+
+export interface StepFilter { classes: ReadonlySet<Evidence>; /** Seconds before the last timed step; 0 = all. */ windowS: number }
+/** Whether a step passes the filter. One that does not is shown faint, never removed, so a path never looks shorter than it is. */
+export function passes(j: Journey, s: Step, f: StepFilter): boolean {
+  if (!f.classes.has(s.evidence)) return false;
+  if (!f.windowS) return true;
+  const last = Math.max(...j.steps.map((x) => x.ts ?? -Infinity));
+  return s.ts !== null && s.ts >= last - f.windowS;
+}
+
+// ── Playback ─────────────────────────────────────────────────────────────────────────────────────
+
+/** `at` = the last step reached, −1 = before the first. */
+export interface Play { at: number; playing: boolean; dir: 1 | -1; speed: number }
+export const SPEEDS = [0.5, 1, 2, 4];
+/** Milliseconds each step stays on screen at normal speed. */
+export const STEP_MS = 1000;
+
+/** One tick. It stops by itself at either end. */
+export function advance(p: Play, n: number): Play {
+  const at = Math.max(-1, Math.min(n - 1, p.at + p.dir));
+  return { ...p, at, playing: p.playing && (p.dir === 1 ? at < n - 1 : at > -1) };
+}
+/** Press play: from an end, start again at the other one. */
+export function start(p: Play, n: number, dir: 1 | -1): Play {
+  if (n === 0) return p;
+  const at = dir === 1 && p.at >= n - 1 ? -1 : dir === -1 && p.at <= -1 ? n - 1 : p.at;
+  return { ...p, at, dir, playing: true };
+}
+
+/** The step the traffic moves along when the timeline goes from `from` to `to`; null for a jump. Going back undoes the step it leaves. */
+export function moved(steps: Step[], from: number, to: number): { id: string; dir: 1 | -1 } | null {
+  const s = to === from + 1 ? steps[to] : to === from - 1 ? steps[from] : undefined;
+  return s ? { id: s.id, dir: to > from ? 1 : -1 } : null;
+}
+
+/** Which way a step runs, in words. */
+export const wayOf = (s: Pick<Step, 'alt' | 'back'>): string => (s.alt ? 'Other path' : s.back ? 'Way back' : 'Way out');
+
+/** When a box was recorded and by which records, from the steps that touch it. */
+export function seenAt(steps: Step[], node: string): { first: number | null; last: number | null; records: string[] } {
+  const mine = steps.filter((s) => (s.from === node || s.to === node) && s.evidence !== 'unknown');
+  const ts = mine.map((s) => s.ts).filter((x): x is number => x !== null);
+  return { first: ts.length ? Math.min(...ts) : null, last: ts.length ? Math.max(...ts) : null, records: [...new Set(mine.flatMap((s) => s.records))] };
+}
+
+// ── The device's own rows → a path ───────────────────────────────────────────────────────────────
+
+export interface LiveFacts {
+  devices: Pick<DeviceRow, 'ip' | 'hostname' | 'label'>[];
+  detections: DetectionRow[];
+  flows: FlowRow[];
+  incidents: Pick<IncidentRow, 'id' | 'device_ip'>[];
+  /** This device's own address on the inside, when it reported one. */
+  gatewayIp?: string;
+  /** Its address on the outside NOW; it may have been another when the connection started. */
+  wanIp?: string;
+  /** e.g. "10.99.0.0/24": tells an inside address from an outside one. */
+  lanCidr?: string;
+}
+
+/** As `severityLabel` in api.ts, which cannot be loaded without Solid. */
+const severityOf = (n: number): Severity => (n <= 1 ? 'critical' : n === 2 ? 'high' : n === 3 ? 'medium' : 'low');
+const SEVERITY_TEXT: Record<Severity, string> = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low' };
+const NOT_REPORTED = 'Not reported by this device';
+const listed = (at: number) => `Last listed ${stamp(at)}`;
+const bytes = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
+export const place = (ip: string, port: number) => (ip ? `${ip}${port ? `:${port}` : ''}` : NOT_REPORTED);
+
+export function deviceName(ip: string, f: Pick<LiveFacts, 'devices'>): string {
+  const d = f.devices.find((x) => x.ip === ip);
+  return d?.label || d?.hostname || ip || 'Unknown device';
+}
+
+/** True / false when the device reported its inside network; null when it did not. */
+export function isInside(ip: string, cidr?: string): boolean | null {
+  const m = /^(\d+\.\d+\.\d+\.\d+)\/(\d+)$/.exec(cidr ?? '');
+  const n = (a: string) => a.split('.').reduce((s, x) => s * 256 + Number(x), 0);
+  if (!m || !/^\d+\.\d+\.\d+\.\d+$/.test(ip)) return null;
+  const size = 2 ** (32 - Number(m[2]));
+  return Math.floor(n(ip) / size) === Math.floor(n(m[1]) / size);
+}
+
+function sourceNode(ip: string, f: LiveFacts): PathNode {
+  const inside = isInside(ip, f.lanCidr);
+  const known = f.devices.some((d) => d.ip === ip);
+  const kind: NodeKind = known || inside !== false ? 'device' : 'outside';
+  return { id: `ip:${ip}`, kind, title: deviceName(ip, f), sub: ip, facts: [['Address', ip || NOT_REPORTED]], graphId: ip ? `ip:${ip}` : undefined };
+}
+function gatewayNode(f: LiveFacts): PathNode {
+  return { id: 'gw', kind: 'gateway', title: 'This gateway', sub: f.gatewayIp, group: 'gateway',
+    facts: [['Inside address', f.gatewayIp ?? NOT_REPORTED], ['Came in on', NOT_REPORTED]] };
+}
+const incidentOf = (ip: string, f: LiveFacts) => f.incidents.find((i) => i.device_ip === ip)?.id ?? null;
+
+/** The part of a path a connection row proves: translated and handed out, then what came back. */
+function outside(row: FlowRow, f: LiveFacts, from: string, firstTs: number | null): { nodes: PathNode[]; events: PathEvent[] } {
+  const src = 'Connection table';
+  const dst = 'dest';   // not the address: the device can list another one for the same connection later
+  const back = row.resp_bytes > 0;
+  const nodes: PathNode[] = [
+    { id: 'nat', kind: 'translate', title: 'Address translated', group: 'gateway',
+      facts: [['Inside', place(row.src_ip, row.src_port)], ['Outside address and port', NOT_REPORTED], ['Way out (internet, tunnel or management)', NOT_REPORTED], ["This gateway's internet address now", f.wanIp || NOT_REPORTED]] },
+    { id: 'beyond', kind: 'gap', title: 'Beyond this gateway', facts: [['Why it is empty', 'This device cannot see past its own ports.']] },
+    { id: dst, kind: 'destination', title: row.dst_ip, sub: row.dst_port ? `port ${row.dst_port}` : undefined,
+      facts: [['Address', row.dst_ip], ['Port', row.dst_port ? String(row.dst_port) : '—'], ['Counted on this connection', `${bytes(row.orig_bytes)} out, ${bytes(row.resp_bytes)} back`],
+        ['Other addresses', 'The device lists one address for each connection. If it talks to more, they are not reported.']] },
+  ];
+  const events: PathEvent[] = [
+    { id: row.id, ts: firstTs, from, to: 'nat', verb: 'translated', evidence: 'observed', confidence: null, source: src,
+      why: 'The device keeps a row for this connection, and that row is the address translation.' },
+    { id: row.id, ts: null, from: 'nat', to: 'beyond', verb: 'handed out', evidence: 'observed', confidence: null, source: src,
+      why: `The device counted ${bytes(row.orig_bytes)} from this connection on its way out. It does not report which way out was used, or a send that failed.` },
+    back
+      ? { id: row.id, ts: null, from: 'beyond', to: dst, verb: 'reached', evidence: 'inferred', confidence: null, source: 'This page',
+          why: 'Something came back on this connection, so the traffic probably reached this address. The way there was not seen.' }
+      : { id: row.id, ts: null, from: 'beyond', to: dst, verb: 'not seen', evidence: 'unknown', confidence: null, source: 'No record',
+          why: 'Nothing has come back on this connection and nothing past this gateway is visible.' },
+  ];
+  if (back) events.push({ id: row.id, ts: null, from: 'beyond', to: 'gw', verb: 'answered', evidence: 'observed', confidence: null, source: src,
+    why: `The device counted ${bytes(row.resp_bytes)} coming back. It does not report which address sent it, or whether it was a refusal.` });
+  return { nodes, events };
+}
+
+/** A drop at a limit (ADR 0023): a rate or the device's own resources. A SYN flood ends here too, so it is not called "no attack". */
+const isLimit = (d: DetectionRow, cls?: string) => cls === 'ratelimit_enforced' || d.category === 'resource_shed';
+/** Same addresses and port, and the connection was there when the detection was made (2 s for rounding). Detections outlive a restart. */
+const sameTraffic = (d: DetectionRow, r: FlowRow) => !!d.src_ip && d.src_ip === r.src_ip && d.dst_ip === r.dst_ip && d.dst_port === r.dst_port && r.ts <= d.ts + 2;
+/** Who a detection is about. An IPv6-only device has a hardware address and no address to show. */
+const macOf = (d: DetectionRow) => (d as DetectionRow & { src_device?: string }).src_device;
+const whoOf = (d: DetectionRow, f: Pick<LiveFacts, 'devices'>) => (macOf(d) ? `Device ${macOf(d)}` : deviceName(d.src_ip, f));
+
+/** A live connection (`GET /api/flows` row). `goneAt`: when the device last listed it, once it no longer does. */
+export function docFromFlow(row: FlowRow, f: LiveFacts, goneAt?: number): PathDoc {
+  const from = `ip:${row.src_ip}`;
+  const out = outside(row, f, 'checks', null);
+  const checks: PathNode = { id: 'checks', kind: 'check', title: 'Checks passed', group: 'gateway', facts: [['Decision record', NOT_REPORTED]] };
+  return {
+    format: 'hookprobe.path/1', id: row.id, mode: 'live', title: `${deviceName(row.src_ip, f)} to ${place(row.dst_ip, row.dst_port)}`,
+    proto: row.proto, source: place(row.src_ip, row.src_port), destination: place(row.dst_ip, row.dst_port),
+    nodes: [sourceNode(row.src_ip, f), gatewayNode(f), checks, ...out.nodes],
+    events: [
+      { id: row.id, ts: row.ts, from, to: 'gw', verb: 'sent to', evidence: 'observed', confidence: null, source: 'Connection table',
+        why: 'The device holds a connection row that starts at this address.' },
+      { id: row.id, ts: null, from: 'gw', to: 'checks', verb: 'let through', evidence: 'inferred', confidence: null, source: 'This page',
+        why: 'The device makes a connection row only for traffic its checks let through. It does not report the decision itself.' },
+      ...out.events,
+    ],
+    related: f.detections.filter((d) => sameTraffic(d, row)).slice(0, 8).map((d) => ({
+      id: d.id, label: parseRuleMsg(d.rule_msg).text, ts: d.ts, evidence: 'inferred', why: 'Same device, destination and port. The device does not link the two.',
+    })),
+    incidentId: incidentOf(row.src_ip, f),
+    lastSeenText: goneAt !== undefined ? listed(goneAt) : row.conn_state === 'active' ? 'Active in the last 30 s' : 'Quiet for more than 30 s',
+    note: `The device reports when a connection started, not when each step happened.${row.dst_port === 53 ? ' For a lookup it sent on itself, it lists its own resolver, not the server the device asked.' : ''}`,
+  };
+}
+
+/** A detection (`GET /api/detections` row), joined to a connection only when address and port agree. */
+export function docFromDetection(d: DetectionRow, f: LiveFacts): PathDoc {
+  const r = parseRuleMsg(d.rule_msg);
+  const drop = r.verdict === 'DROP';
+  const limited = isLimit(d, r.cls);
+  const rule = `rule:${d.rule_id}`;
+  const mac = macOf(d);
+  const about = !!(mac || d.src_ip);
+  const src: PathNode = mac ? { id: 'src', kind: 'device', title: whoOf(d, f), sub: 'IPv6 only', facts: [['Hardware address', mac], ['Address', NOT_REPORTED]] }
+    : about ? sourceNode(d.src_ip, f)
+      : { id: 'src', kind: 'gap', title: 'No address given', facts: [['Why it is empty', 'This detection names no address. It can be about the device itself and not about traffic.']] };
+  const target = place(d.dst_ip, d.dst_port);
+  const nodes: PathNode[] = [src, gatewayNode(f), {
+    id: rule, kind: 'check', title: r.text || `Rule ${d.rule_id}`, sub: `Rule ${d.rule_id}`, group: 'gateway',
+    stop: drop ? (limited ? 'dropped' : 'blocked') : undefined, severity: severityOf(d.severity),
+    facts: [['Decision', CLASS_TEXT[r.cls ?? 'unknown'] ?? CLASS_TEXT.unknown], ['Rule', String(d.rule_id)], ['Severity', SEVERITY_TEXT[severityOf(d.severity)]],
+      ['Heading for', target], ['Rule confidence', `${Math.round(d.confidence <= 1 ? d.confidence * 100 : d.confidence)}%`]],
+  }];
+  const seen = { id: d.id, ts: d.ts, evidence: 'observed' as const, confidence: null, source: 'Detection record' };
+  const events: PathEvent[] = [
+    about ? { ...seen, from: src.id, to: 'gw', verb: 'sent to', why: 'The device recorded a detection for traffic from this address.' }
+      : { ...seen, ts: null, from: src.id, to: 'gw', verb: 'not seen', evidence: 'unknown', source: 'No record', why: 'The detection does not say where it came from.' },
+    { ...seen, from: 'gw', to: rule, verb: drop ? (limited ? 'over the limit' : 'stopped by') : about ? 'matched' : 'recorded',
+      why: !about && !drop ? 'The device recorded this rule. The record names no traffic.' : drop ? 'The device recorded that this rule matched and that the traffic was not passed on.' : 'The device recorded that this rule matched and that the traffic was let through.' },
+  ];
+  const doc: PathDoc = {
+    format: 'hookprobe.path/1', id: d.id, mode: 'live', title: r.text || `Rule ${d.rule_id}`, proto: 'Not reported', source: mac || d.src_ip || NOT_REPORTED,
+    destination: target, nodes, events, incidentId: incidentOf(d.src_ip, f),
+  };
+  if (drop) {
+    doc.note = `The traffic was heading for ${target}. It was not passed on, so nothing is drawn after the decision.`;
+    return doc;
+  }
+  if (!about) {
+    doc.note = 'This detection names no address, so there is no traffic to follow.';
+    return doc;
+  }
+  const hits = f.flows.filter((x) => sameTraffic(d, x));
+  if (hits.length) {
+    const row = hits.reduce((a, b) => (Math.abs(b.ts - d.ts) < Math.abs(a.ts - d.ts) ? b : a));
+    const out = outside(row, f, rule, null);
+    out.events[0] = { ...out.events[0], verb: 'probably', evidence: 'inferred', source: 'This page',
+      why: `A connection from the same device to the same address and port is in the connection table${hits.length > 1 ? ` (${hits.length} match; the closest in time is shown)` : ''}. The device does not say that it is the same traffic.` };
+    // Rule 1: all that follows hangs on the join, so nothing after it is called observed.
+    out.events = out.events.map((e, i) => (i && seenClass(e.evidence) ? { ...e, evidence: 'inferred', source: 'This page', why: `If it is the same connection: ${e.why}` } : e));
+    nodes.push(...out.nodes);
+    events.push(...out.events);
+    doc.proto = `${row.proto}, if it is the same connection`;
+  } else {
+    nodes.push({ id: 'after', kind: 'gap', title: 'What happened next', facts: [['Heading for', target]] });
+    events.push({ id: d.id, ts: null, from: rule, to: 'after', verb: 'not seen', evidence: 'unknown', confidence: null, source: 'No record',
+      why: 'The detection says the traffic was let through. No connection in the table matches it now.' });
+  }
+  return doc;
+}
+
+// ── Live rows, kept while the page is open ───────────────────────────────────────────────────────
+
+/** A connection this page has seen. `gone`: the device no longer lists it, so what is shown is history. */
+export interface KeptFlow { row: FlowRow; listedAt: number; gone: boolean }
+export const KEEP_FLOWS = 256;
+
+/**
+ * Take in one answer of `/api/flows`. A row whose counters went backwards comes from an answer that was overtaken
+ * by a newer one, and is ignored. Rows no longer listed are kept, marked `gone`, newest first, up to the cap.
+ */
+export function keepFlows(prev: ReadonlyMap<string, KeptFlow>, rows: FlowRow[], now: number, cap = KEEP_FLOWS): Map<string, KeptFlow> {
+  const out = new Map<string, KeptFlow>();
+  for (const row of rows) {
+    if (!row?.id || out.has(row.id)) continue;
+    const old = prev.get(row.id);
+    const older = old && (row.orig_bytes < old.row.orig_bytes || row.resp_bytes < old.row.resp_bytes);
+    out.set(row.id, { row: older ? old.row : row, listedAt: now, gone: false });
+  }
+  for (const k of [...prev.values()].filter((x) => !out.has(x.row.id)).sort((a, b) => b.listedAt - a.listedAt)) {
+    if (out.size >= cap) break;
+    out.set(k.row.id, { ...k, gone: true });
+  }
+  return out;
+}
+
+export interface PickRow { id: string; kind: 'Connection' | 'Detection'; ts: number; from: string; fromIp: string; to: string; proto: string; result: string; gone: boolean }
+export interface PickFilter { device?: string; destination?: string; proto?: string; windowS?: number; text?: string; only?: ReadonlySet<string> }
+
+/** What can be followed right now, newest first. */
+export function pickRows(f: LiveFacts, kept: ReadonlyMap<string, KeptFlow>, q: PickFilter, now: number): PickRow[] {
+  const rows: PickRow[] = [
+    ...[...kept.values()].map(({ row, gone }): PickRow => ({ id: row.id, kind: 'Connection', ts: row.ts, from: deviceName(row.src_ip, f), fromIp: row.src_ip,
+      to: place(row.dst_ip, row.dst_port), proto: row.proto, result: row.resp_bytes > 0 ? 'Answered' : 'No answer seen', gone })),
+    ...f.detections.filter((d) => d.src_ip || macOf(d)).map((d): PickRow => { const r = parseRuleMsg(d.rule_msg); return { id: d.id, kind: 'Detection', ts: d.ts, from: whoOf(d, f), fromIp: d.src_ip,
+      to: place(d.dst_ip, d.dst_port), proto: '', result: `${r.verdict === 'DROP' ? (isLimit(d, r.cls) ? 'Dropped' : 'Blocked') : 'Let through'}: ${r.text}`, gone: false }; }),
+  ];
+  const text = (q.text ?? '').trim().toLowerCase();
+  return rows.filter((r) => (!q.device || r.fromIp === q.device)
+    && (!q.destination || r.to === q.destination || r.to.startsWith(`${q.destination}:`))
+    && (!q.proto || r.proto === q.proto)
+    && (!q.windowS || r.ts >= now - q.windowS)
+    && (!q.only || q.only.has(r.id))
+    && (!text || `${r.from} ${r.fromIp} ${r.to} ${r.result}`.toLowerCase().includes(text)))
+    .sort((a, b) => b.ts - a.ts);
+}
+
+/** "19:02:11", with milliseconds when the record has them. */
+export function stamp(ts: number): string {
+  const d = new Date(ts * 1000);
+  const p = (n: number, w = 2) => String(n).padStart(w, '0');
+  const ms = Math.round((ts - Math.floor(ts)) * 1000);
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}${ms ? `.${p(ms, 3)}` : ''}`;
+}

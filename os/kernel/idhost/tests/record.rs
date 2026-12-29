@@ -275,6 +275,27 @@ fn a_day() {
     assert!(!d.db.entries.iter().any(|(_, e)| e.windows(8).any(|w| w == 5u64.to_be_bytes() || w == (T0 + 10).to_be_bytes())));
 }
 
+/// `last` names the newest entry that the store has said it keeps, and nothing before that.
+#[test]
+fn the_last_entry_is_one_that_the_store_has() {
+    assert_eq!(Record::new().last(), None); // not asked yet
+    let empty = Dev::new();
+    assert_eq!((empty.db.entries.len(), empty.r.last()), (0, None)); // asked, and there is none
+    let mut d = Dev::two_people();
+    assert_eq!((d.db.entries.len(), d.r.last()), (4, Some(4)));
+    d.db.down = true;
+    d.sign_in(13);
+    d.wait(GATHER_SECS + 2);
+    assert_eq!(d.r.last(), Some(4)); // sent, and no answer
+    d.db.down = false;
+    d.wait(GATHER_SECS + 2);
+    assert_eq!((d.db.entries.len(), d.r.last()), (5, Some(5)));
+    d.restart();
+    assert_eq!(d.r.last(), None);
+    d.run().unwrap();
+    assert_eq!(d.r.last(), Some(5));
+}
+
 /// The power goes after every step of a change, and again after every step of the restart. A change that happened is on record.
 #[test]
 fn power_cut_at_every_step() {

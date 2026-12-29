@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0097 — The root secret of a cloud machine lives on its own disk
 
-**Status:** 🟡 **Proposed 2026-12-29.** The place of the secret (D1) was decided by the operator the same day. The rest is the kernel session's proposal; the
-questions at the end are open. Nothing is built yet.
+**Status:** 🟡 **Proposed 2026-12-29.** The operator decided the place of the secret (D1) and the way of the first certificate (D5) the same day. The rest is the
+kernel session's proposal. Nothing is built yet.
 **Extends:** [0051](0051-mission-control-https.md) D3 (the TLS key comes from the device's root secret and is never stored) and
 [0068](0068-heqk-x86-64-port-boot-trust-entropy-isolation.md) D3 (a cloud machine without a vTPM). **Keeps:** no account and no cloud service is needed.
 
@@ -35,6 +35,11 @@ hypervisor gives none, there is no secret and no HTTPS. **The secret is never pa
   Only after that is the secret used, so a power cut never leaves a key that was already shown to somebody and is then gone.
 - **Drawn only if both copies are empty,** which means all zero. One good copy repairs the other. If neither is good and the place is not empty, the kernel says so and
   HTTPS stays off. It never draws a new secret over a damaged one: a disk error must not change the machine's identity without a word.
+- **One exception: the first copy is damaged and the second is still all zero.** Then the power went during the very first write. The secret was never used, because both
+  copies are written before the first use, so a new one is drawn (software factory, #3299).
+- **The disk is laid out once, for everything that is planned:** boot, secret, programs with their data (the website), and records. heqk never writes partition tables, and an
+  image with a new layout replaces the disk and the secret with it. Partitions that nothing uses yet cost little: an empty 8 GiB disk with four of them is a 512 KiB file
+  (measured by the software factory). The sizes are fixed together with the Conductor, who stores the records.
 
 ### D3. What it is used for
 
@@ -60,6 +65,13 @@ machine that is prepared from outside. If both fit the key, the one in the parti
 **The first certificate comes in over the serial console.** The kernel prints the request there, and the owner pastes the certificate there. Only somebody with rights
 in the cloud account reaches that console, nothing of it crosses the network, and nobody has to sign in before HTTPS exists. Later ones go through Mission Control.
 
+After the paste the kernel prints the SHA-256 of the certificate it took, and the owner compares it: `accept` checks the key, not the signer's signature, so one wrong
+character in that part would otherwise show only in the browser. The port has no flow control; whether a paste of 1.5 to 5 KB arrives whole at Oracle is not tried yet.
+
+This is a narrow exception to [0059](0059-secure-configuration-management.md), which compiles serial input out of production images. It holds for `cloud` builds only.
+The port takes one thing, a certificate for the key of this machine, and `certreq::accept` checks it. It is no shell and changes no setting. On a CM5 and every other
+device serial input stays out of the image.
+
 ## Consequences
 
 - One machine has one disk with its own secret. Two machines never share a disk.
@@ -69,13 +81,13 @@ in the cloud account reaches that console, nothing of it crosses the network, an
 
 ## How it is proven
 
-1. **Model:** first start draws a secret, second start finds the same one, with power cut after each single write in between.
+1. **Model:** first start draws a secret, second start finds the same one, with power cut after each single write in between, the very first one included.
 2. **Model:** one damaged copy is repaired, two damaged copies stop HTTPS and draw nothing, and a machine without random numbers gets no secret.
 3. **Image:** the build refuses a disk whose partition is not empty.
-4. **A real A1,** with the operator's yes: two starts, the same public key both times, then a signed certificate and a browser.
+4. **A real A1,** with the operator's yes: two starts, the same public key both times, then a certificate pasted through Oracle's console connection, its SHA-256 compared, and a browser.
 
-## Open for the operator
+## Answered, and left out for now
 
-1. **The first certificate over the serial console** (D5): yes or no?
+1. **The first certificate comes in over the serial console** (D5): yes (operator, 2026-12-29).
 2. **A copied disk is not noticed by the machine.** It could keep the identity that the firmware gives and refuse to start HTTPS on another machine. That also stops a
-   machine that was restored from a backup, until its owner empties the partition. Proposal: leave it out now.
+   machine that was restored from a backup, until its owner empties the partition. As proposed, this is not built now; D4 says what to do after a copy.

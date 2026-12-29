@@ -158,7 +158,7 @@ Every event has: `id` (device, start number, counter), `kind`, `schema`, `tenant
 | Limit for them | K-NIR's limits for each device; above them one line "many addresses" for that device | In a flood lines cost 12.7 bytes an event and help nothing. Only the flooding device loses its lines |
 | Grouping | An array by node number; for pairs a fixed-size table with a secret key for each start | Nobody outside can choose addresses that collide |
 | Search over many segments | One coarse filter per hour, on disk | Filters for each segment in memory do not scale |
-| Catalogue | Small tree in HPSF: tenant, kind, time, place, checksum | |
+| Catalogue | A list in HPSF: tenant, pages of the log, place, length, since when | Built for a few thousand chapters. A damaged chapter is noticed by its encryption tag, so the list has no checksum of its own |
 | Protection | Each segment is encrypted and checked as a whole block group (ChaCha20-Poly1305 or AES-GCM from the libraries that heqk already uses) under the tenant's key. **The kernel holds the keys and seals; HSDE names the segment and never gets a key** (agreed with the kernel session 2026-12-29) | Deleting the key deletes the data, copies too |
 | Changing things | A small table by key (verdicts, blocks, lists) | Events stay as they were |
 
@@ -175,7 +175,34 @@ full segment in one step. A journal would only shorten the time that a power cut
 - *On the Mac, one core:* 12 ns to read a whole event, 0.3 ns for one column of it, about 190 ns to pack one. *Not measured on a CM5.*
 - **Taking one device out** is writing the segment again without it. A test shows that neither its number nor the addresses that only it had stay in a list.
 - Every byte of one was changed in turn, and fuzzed: never a panic, never half an event. **Without the encryption tag most changes of a number stay unnoticed,** so a segment may not be kept without one.
-- **Not built:** the catalogue, which also has to hold what was lost, when HSDE started and what was above a share; replacing the newest events by a segment in one save; questions over segments.
+
+**Questions read segments** (`hsde-store::chapter` and `hsde-query`, 2026-12-29, on the build host, all in memory):
+
+- **A chapter** is what one tenant has in a stretch of the log: its segments, and notes of what is missing there (losses, restarts, what was above a share, pages that cannot be read), **each with its time already worked out.** A loss has no wall clock time of its own; it is estimated from the events around it, which a question that skips segments never sees.
+- **The answer is the same as from the log.** 21,600 random questions were asked twice: of a log that still had everything, and of one that had let its old pages go, with chapters made of them. Rows, losses, restarts and damage were equal each time, also with pages that could not be read. The fuzz target compares the two as well. Of 63 deliberate faults the tests notice 62; the last one makes a question run without end.
+- **A chapter that does not fit is refused** (another tenant, a page twice, losses of a source that it does not know). Pages between chapters that nobody sealed are counted as pages that cannot be read.
+- *On the Mac, one core, 200,000 made-up events in memory; the log needs about 55 to 62 ms for each of these:*
+
+| Question | From chapters |
+|---|---|
+| All connections, by port | 9.3 ms |
+| One device | 3.9 ms |
+| A device that is not there | below 0.01 ms |
+| The last tenth of the time | 0.9 ms |
+
+  *Sealing costs about 540 ns an event, once. Nothing here read a disk or decrypted anything, and nothing ran on a CM5.*
+- **A small limit of the lists:** a column gets one only where it saves space. Few small numbers next to each other have none, and then the blocks have to be read. It costs time, never a wrong answer.
+
+**The catalogue keeps chapters and lets go of them** (`hsde-store::catalogue`, 2026-12-29, on the build host, on a simulated disk, in a temporary layout):
+
+- **Nothing is let go before its chapter lasts.** The log refuses to write over a page that no chapter has (`Log::hold`). Events then wait in the intake, and what does not fit there is counted as lost.
+- **By age,** counted from before the oldest event of a chapter came in, by the machine's own trusted clock. The times that events carry are not asked, so nobody who sends events can make evidence vanish or stay for ever. Without a trusted clock nothing goes by age.
+- **For want of room** the oldest chapter of the tenant that uses the most goes, so one tenant cannot push out the past of another. **Inside one tenant a flood still shortens the past;** a share for each device is open.
+- **For one person** a chapter is written anew without them and takes the old one's place.
+- **A cut after every single write** of each kind of change left all of the old or all of the new, nothing half and nothing lying about, even on a disk that keeps only the first part of the writes. Simulated; no real power cut.
+- From the intake through the log, the chapters, the disk and random restarts back to a question, the answers equalled those of a log that keeps everything.
+- **Known limits:** pages of the log that are sealed are still on the disk until the ring writes over them, so **erasing a person also has to clear those** (not built). A tenant that first appears later is told that older events are gone, although there were none. The whole list is written with each change: 80 bytes a chapter. All chapters of one change have to fit into memory.
+- **Not built:** loading chapters one after another for a question (today all of them are in memory), the encryption around them, the lasting layout (KR-13).
 
 ## 5. Questions (deliverable 6)
 
@@ -207,7 +234,7 @@ full segment in one step. A journal would only shorten the time that a power cut
   - *Exact number of different values* in each group. It needs 16 bytes for each of them; too many end the question with the reason, never with an estimate.
   - *"A, then B from the same device within N milliseconds"*, each B with the last A before it. All A and B of the time must fit into the memory, 72 bytes each. Two events of the same millisecond are no pair, because nobody knows their order. Events of the unknown device are counted, not paired.
   - Tested with 1,800 random questions for pairs against a plain search, and the 9,000 above now with these fields.
-- **A question still reads the whole log.** A time in the head of each page would not help: the page has to be fetched to read it. The time of a segment belongs in the catalogue, which waits for the lasting layout (KR-13).
+- **A question still reads the whole log, but not the whole of what is sealed** (section 4). A time in the head of each page would not help: the page has to be fetched to read it. The time of a segment belongs in the catalogue, which waits for the lasting layout (KR-13).
 - **Not built:** small tables to join, several passes.
 
 ## 6. Resources (deliverable 8)

@@ -35,6 +35,10 @@
 //!   32-byte records as `CMD_WALK`: what the table holds about one device and one address
 //!   (`GraphTab::explain`), for the incident view. `others`: how many other devices hold a connection to
 //!   the address. It reads; it decides nothing.
+//! - `CMD_USERS`   IN = `[what u8][0; 7][id u64]`, `what` 0: an address, 1: a name. OUT = 12-byte records `[dev u8][how u8]
+//!   [first_h u16][last u32][count u32]`, one for each device that connected to the address or asked for the name (`GraphTab::users`,
+//!   `User`), in the order of their numbers. At most 256, so there is never a second page. Nothing: the table does not know the place, or nobody
+//!   used it. **Two devices of one service often have two addresses,** so ask for its name too.
 //! - `CMD_ACCESS_EVENTS` IN = n x 24-byte records `[session u64][target u64][ts u32][kind u8][target kind u8]
 //!   [act u8][result u8]`: who signed in, from where, and what they did (ADR 0089 A5, `accesstab`). OUT =
 //!   nothing. A bad record is refused and counted, the good ones are applied. **Only the kernel sends it.** After
@@ -46,6 +50,9 @@
 //! - `CMD_STATS`   OUT = 112 bytes (`Stats`).
 //! - `CMD_INFO`    OUT = 40 bytes (`Info`).
 //! - `CMD_RESET`   Forgets everything, the learning record included.
+//! - `CMD_FORGET`  IN = `[dev u8]`. Forgets one device: what it did, and the addresses and names that only it used (`GraphTab::forget`). For
+//!   the owner's "erase this device". It does not touch who signed in and did what (`accesstab`), nor the learning record, which names
+//!   detections. The text of a name that has gone is the kernel's to drop.
 //! - `CMD_LABEL`   IN = `[target kind u8][verdict u8][reason u8][0 u8][ts u32][target u64]`. The owner's
 //!   judgement (ADR 0089 D6, `labeltab`). **Only the owner's capability may reach this command**: the kernel
 //!   sends it from the owner's authenticated route and from nowhere else. Stored as `Declared`. Values not
@@ -82,10 +89,10 @@
 //! (`examples/graph_refill.rs`, ADR 0089 Amendment A6).
 use crate::labeltab::{class_of, LabelTab, Rec};
 use crate::accesstab::{Acc, AccessTab, K_DID, K_REFUSED_AT, K_SIGNED_IN, Q_TARGET};
-use crate::graphtab::{EdgeView, GraphTab, Hop, Kind, Params, Proto, CLASS_INFERRED, CLASS_OBSERVED};
+use crate::graphtab::{EdgeView, GraphTab, Hop, Kind, Params, Proto, User, CLASS_INFERRED, CLASS_OBSERVED};
 
 pub const ABI_MAJOR: u16 = 0;
-pub const ABI_MINOR: u16 = 10; // 0.2: `answers_unused` at the end of STATS. 0.3: walk records carry the class (no byte moves). 0.4: `EV_NAME_SAID`, `EV_NAME_JOINED`. 0.5: kind 2 (`EV_ANSWERED`) is refused. 0.6: `CMD_EVENTS_INFERRED`; `events_refused` at the end of STATS. 0.7: `CMD_LABEL`, `CMD_OUTCOME`, `CMD_LABELS`. 0.8: `CMD_EXPLAIN`. 0.9: `CMD_LABELS_LOAD`. 0.10: `CMD_ACCESS_EVENTS`, `CMD_ACCESS`
+pub const ABI_MINOR: u16 = 11; // 0.2: `answers_unused` at the end of STATS. 0.3: walk records carry the class (no byte moves). 0.4: `EV_NAME_SAID`, `EV_NAME_JOINED`. 0.5: kind 2 (`EV_ANSWERED`) is refused. 0.6: `CMD_EVENTS_INFERRED`; `events_refused` at the end of STATS. 0.7: `CMD_LABEL`, `CMD_OUTCOME`, `CMD_LABELS`. 0.8: `CMD_EXPLAIN`. 0.9: `CMD_LABELS_LOAD`. 0.10: `CMD_ACCESS_EVENTS`, `CMD_ACCESS`. 0.11: `CMD_USERS`, `CMD_FORGET`
 /// Bump when `graphtab`'s rules change (the golden files pin them). 2: an older event no longer moves `last` back.
 pub const ENGINE_REV: u32 = 2;
 
@@ -129,6 +136,8 @@ pub const CMD_EXPLAIN: u32 = 12;
 pub const CMD_LABELS_LOAD: u32 = 13;
 pub const CMD_ACCESS_EVENTS: u32 = 14;
 pub const CMD_ACCESS: u32 = 15;
+pub const CMD_USERS: u32 = 16;
+pub const CMD_FORGET: u32 = 17;
 /// Test only, handled by the shell: the server panics, so the kernel can show fault containment.
 pub const CMD_SELFTEST_FAULT: u32 = 99;
 
@@ -166,6 +175,9 @@ pub const HOP_NAMED_ASKED: u8 = 2;
 
 pub const EXPLAIN_IN: usize = 16;
 pub const EXPLAIN_HDR: usize = 12;
+pub const USERS_IN: usize = 16;
+pub const USER_REC: usize = 12;
+const _: () = assert!(OUT_MAX >= crate::graphtab::DEVS * USER_REC);
 pub const LABEL_IN: usize = 16;
 pub const LABELS_HDR: usize = 24;
 pub const LABEL_REC: usize = 24;
@@ -254,6 +266,16 @@ pub fn decode_walk(r: &[u8], dev: u8) -> Option<WalkRec> {
     };
     let port_ok = matches!(kind, Kind::Tcp | Kind::Udp) || edge.port == 0;
     (fits && port_ok && edge.count > 0).then_some(WalkRec { hop, edge })
+}
+
+/// Decode one record of `CMD_USERS` (the kernel side). `is_name`: what was asked. `None`: a record that cannot be an answer to it.
+pub fn decode_user(r: &[u8], is_name: bool) -> Option<User> {
+    if r.len() != USER_REC {
+        return None;
+    }
+    let u = User { dev: r[0], how: r[1], first_h: le16(&r[2..]), last: le32(&r[4..]), count: le32(&r[8..]) };
+    let how = if is_name { u.how == User::ASKED } else { matches!(u.how, User::TCP | User::UDP) || u.how == User::TCP | User::UDP };
+    (how && u.count > 0).then_some(u)
 }
 
 /// What `CMD_STATS` returns.
@@ -451,6 +473,20 @@ impl<const E: usize, const N: usize> Server<E, N> {
         EXPLAIN_HDR + put * WALK_REC
     }
 
+    /// `out` has room for every device.
+    fn users(&self, is_name: bool, id: u64, out: &mut [u8]) -> usize {
+        let mut n = 0;
+        self.tab.users(is_name, id, |u| {
+            let r = &mut out[n..n + USER_REC];
+            (r[0], r[1]) = (u.dev, u.how);
+            r[2..4].copy_from_slice(&u.first_h.to_le_bytes());
+            r[4..8].copy_from_slice(&u.last.to_le_bytes());
+            r[8..12].copy_from_slice(&u.count.to_le_bytes());
+            n += USER_REC;
+        });
+        n
+    }
+
     /// Run one command. Returns the status and how many bytes of `out` it wrote. It never panics on any
     /// input; an `out` too small for a fixed reply is `ST_BAD_INPUT`.
     pub fn run(&mut self, p: Params, cmd: u32, inb: &[u8], out: &mut [u8]) -> (u32, usize) {
@@ -474,6 +510,13 @@ impl<const E: usize, const N: usize> Server<E, N> {
             }
             CMD_EXPLAIN if inb.len() == EXPLAIN_IN && inb[1..4] == [0; 3] && out.len() >= EXPLAIN_HDR => {
                 (ST_OK, self.explain(inb[0], le32(&inb[4..]), le64(&inb[8..]), out))
+            }
+            CMD_USERS if inb.len() == USERS_IN && inb[0] <= 1 && inb[1..8] == [0; 7] && out.len() >= crate::graphtab::DEVS * USER_REC => {
+                (ST_OK, self.users(inb[0] == 1, le64(&inb[8..]), out))
+            }
+            CMD_FORGET if inb.len() == 1 => {
+                self.tab.forget(inb[0]);
+                (ST_OK, 0)
             }
             CMD_DEVICE if inb.len() == 1 && out.len() >= DEVICE_LEN => {
                 let dev = inb[0];
@@ -606,7 +649,7 @@ impl<const E: usize, const N: usize> Server<E, N> {
                 self.resets = self.resets.wrapping_add(1);
                 (ST_OK, 0)
             }
-            CMD_SWEEP..=CMD_RESET | CMD_LABEL..=CMD_EXPLAIN | CMD_ACCESS => (ST_BAD_INPUT, 0), // a known command with the wrong lengths
+            CMD_SWEEP..=CMD_RESET | CMD_LABEL..=CMD_EXPLAIN | CMD_ACCESS..=CMD_FORGET => (ST_BAD_INPUT, 0), // a known command with the wrong lengths
             _ => (ST_BAD_CMD, 0),
         }
     }
