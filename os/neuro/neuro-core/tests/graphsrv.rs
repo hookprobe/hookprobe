@@ -566,6 +566,15 @@ fn a_forgotten_device_leaves_no_trace() {
     assert!(s.tab.device_refused(7) > 0);
     assert_eq!(cmd(s, CMD_FORGET, &[7]).0, ST_OK);
     assert_eq!(s.tab.device_refused(7), 0);
+    // an edge from a name holds the name's place in the table, which may be the number of a device: it is not that device's
+    for id in 0..40 {
+        assert_eq!(cmd(s, CMD_RESET, &[]).0, ST_OK);
+        for e in [encode_event(EV_ASKED, 2, 0, 9, 500 + id, 0), encode_event(EV_TCP, 2, 443, 9, 600, 0), encode_event(EV_NAME_SAID, 2, 0, 9, 500 + id, 600)] {
+            assert_eq!(cmd(s, CMD_EVENTS, &e.unwrap()).0, ST_OK);
+        }
+        for d in (0..=255).filter(|d| *d != 2) { assert_eq!(cmd(s, CMD_FORGET, &[d]).0, ST_OK) }
+        assert_eq!(s.tab.edge_count(), 3);
+    }
 }
 
 /// ADR 0089 D6: the owner's judgement and the outcomes, through the wire format.
