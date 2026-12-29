@@ -120,7 +120,8 @@ trap cleanup EXIT
 # API check then passed through the 10.0.2.15 port forward).
 # 180 s: the boot self-tests before the node comes up take about 90 s under TCG on a slow host (the K1 key scan
 # walks all kernel memory); the loop ends at the lease line, so a fast host waits no longer than before.
-for _ in $(seq 1 180); do grep -qa "\[MC\] heqk Mission Control serving on http://10.0.2.15" "$LOG" && break; sleep 1; done
+# 400 s since 2026-12-29: with other builds on the host the lease came at 190 s, and the first rows then asked nobody.
+for _ in $(seq 1 400); do grep -qa "\[MC\] heqk Mission Control serving on http://10.0.2.15" "$LOG" && break; sleep 1; done
 grep -a "\[MC\]" "$LOG" | sed 's/^/        /'
 grep -qa "serving on http://10.0.2.15:80 (DHCP lease)" "$LOG" && ok "address obtained by DHCP (10.0.2.15)" || bad "no DHCP lease (expected 10.0.2.15)"
 
@@ -252,7 +253,7 @@ N=$(echo "$DETS" | jget "d['count']")
 echo "$DETS" | jget "any(x['rule_id']==1200001 and 'C2 port 4444' in x['rule_msg'] and x['severity']==2 for x in d['detections'])" | grep -q True \
   && ok "C2-4444 detection: rule 1200001, HIGH, with verdict class" || bad "no C2-4444 detection in $DETS"
 echo "$DETS" | jget "any(x['rule_id']==1200002 for x in d['detections'])" | grep -q True && ok "telnet-23 detection present" || bad "no telnet-23 detection"
-echo "$DETS" | jget "all(x['src_ip']=='10.0.2.2' for x in d['detections'])" | grep -q True && ok "attributed to the attacking source 10.0.2.2" || bad "attribution wrong"
+echo "$DETS" | jget "all(x['src_ip']=='10.0.2.2' for x in d['detections'])" | grep -q True && ok "attributed to the attacking source 10.0.2.2" || bad "attribution wrong: $(echo "$DETS" | jget "[(x['rule_id'],x['src_ip'],x['rule_msg']) for x in d['detections']]")"
 INC=$(curl -s -m 10 $C "$B/api/incidents")
 echo "$INC" | jget "d['count']>=1 and d['incidents'][0]['device_ip']=='10.0.2.2' and d['incidents'][0]['priority']=='High'" | grep -q True \
   && ok "correlated into a High incident for 10.0.2.2" || bad "incident correlation: $INC"
