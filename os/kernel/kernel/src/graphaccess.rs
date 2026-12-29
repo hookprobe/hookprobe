@@ -100,6 +100,34 @@ impl Feed {
         p
     }
 
+    /// After a reset of the server: the living sessions once more, each with its own times.
+    fn again(&mut self, out: &mut Batch) {
+        let resets = host::resets();
+        if self.resets == resets {
+            return;
+        }
+        self.resets = resets;
+        for l in self.live.iter().filter(|l| l.id != 0) {
+            out.push(at::K_SIGNED_IN, l.id, (at::O_USER, OWNER), 0, 0, l.since);
+            if l.src.0 != at::O_NONE {
+                out.push(at::K_USED_FROM, l.id, l.src, 0, 0, l.last);
+            }
+            self.c.resent = self.c.resent.saturating_add(1);
+        }
+    }
+
+    fn send(&mut self, out: &Batch) {
+        if out.n == 0 {
+            return;
+        }
+        match host::access_events(&out.b[..out.n * gs::ACCESS_EV]) {
+            Some(true) => self.c.sent = self.c.sent.saturating_add(out.n as u32),
+            Some(false) => self.c.refused = self.c.refused.saturating_add(1),
+            // the living sessions go again with the next request: the server counts the reset
+            None => self.c.lost = self.c.lost.saturating_add(out.n as u32),
+        }
+    }
+
     /// The session's entry; a session not seen before is told to the graph first.
     fn session(&mut self, id: u64, src: (u8, u64), now: u32, out: &mut Batch) {
         let i = self.live.iter().position(|l| l.id == id).unwrap_or_else(|| {
@@ -174,17 +202,7 @@ pub fn saw(st: &McState, req: &Req, what: Option<What>, act: &Act) {
     let f = feed();
     let now = crate::graphfeed::now_s();
     let mut out = Batch { b: [0; Batch::N * gs::ACCESS_EV], n: 0 };
-    let resets = host::resets();
-    if f.resets != resets {
-        f.resets = resets;
-        for l in f.live.iter().filter(|l| l.id != 0) {
-            out.push(at::K_SIGNED_IN, l.id, (at::O_USER, OWNER), 0, 0, l.since);
-            if l.src.0 != at::O_NONE {
-                out.push(at::K_USED_FROM, l.id, l.src, 0, 0, l.last);
-            }
-            f.c.resent = f.c.resent.saturating_add(1);
-        }
-    }
+    f.again(&mut out);
     let id = number(act.session);
     let src = f.place(st, act.peer);
     if id != 0 {
@@ -206,15 +224,7 @@ pub fn saw(st: &McState, req: &Req, what: Option<What>, act: &Act) {
         }
         _ => {}
     }
-    if out.n == 0 {
-        return;
-    }
-    match host::access_events(&out.b[..out.n * gs::ACCESS_EV]) {
-        Some(true) => f.c.sent = f.c.sent.saturating_add(out.n as u32),
-        Some(false) => f.c.refused = f.c.refused.saturating_add(1),
-        // the living sessions go again with the next request: the server counts the reset
-        None => f.c.lost = f.c.lost.saturating_add(out.n as u32),
-    }
+    f.send(&out);
 }
 
 const RECS: usize = at::SESSION_RECS + at::REFUSED_RECS;
@@ -236,6 +246,10 @@ enum Ask {
 /// it). `complete` is false when the answer was cut or the graph lost something. Err: 400 for a question that is none,
 /// 404 for a device or detection not known here.
 pub fn render(st: &McState, query: &str, now_ms: u64, w: &mut JsonBuf) -> Result<(), (u16, &'static str)> {
+    // this request reaches the graph after its answer: a server that was reset must know the living sessions before
+    let mut out = Batch { b: [0; Batch::N * gs::ACCESS_EV], n: 0 };
+    feed().again(&mut out);
+    feed().send(&out);
     let f = &*feed();
     let (key, val) = query.split_once('=').unwrap_or((query, ""));
     let addr = |v: &str| crate::actionapi::ipv4(v).filter(|&a| a != 0).ok_or((400, "an IPv4 address"));
@@ -368,7 +382,7 @@ pub fn render(st: &McState, query: &str, now_ms: u64, w: &mut JsonBuf) -> Result
         });
     }
     let c = f.c;
-    let lost = head.as_ref().is_none_or(|h| h.over + h.unknown + h.bad + h.sessions_out + h.refused_out > 0) || c.lost + c.refused + c.no_slot + c.unlisted > 0;
+    let lost = head.as_ref().is_none_or(|h| h.over + h.unknown + h.bad + h.sessions_out + h.refused_out > 0) || c.lost + c.refused + c.no_slot + c.unlisted + c.resent > 0;
     let _ = write!(w, "],\"complete\":{}", !cut && !lost);
     if let Some(h) = head {
         let _ = write!(w, ",\"dropped\":{{\"malformed\":{},\"no_session\":{},\"sessions\":{},\"refused\":{},\"over_limit\":{}}}", h.bad, h.unknown, h.sessions_out, h.refused_out, h.over);
@@ -545,7 +559,10 @@ pub fn selftest() -> bool {
     // it acknowledges the scanning device's incident: found by the detection and by the address, and nobody else's
     let s1 = crate::actions::last_seq(mcauth::session_tag(Some(ID)));
     let (b, n) = form("kind=ack&target=inc%3Aheqk%3A10.99.0.50&reason=selftest&seq=", s1 + 1);
-    ask(&mut auth, st, "POST /api/actions", true, core::str::from_utf8(&b[..n]).unwrap_or(""), dev, &mut |s, _| act &= s == 200);
+    ask(&mut auth, st, "POST /api/actions", true, core::str::from_utf8(&b[..n]).unwrap_or(""), dev, &mut |s, t| {
+        act &= s == 200;
+        id = t.split_once("\"id\":").and_then(|(_, v)| v.split(|c: char| !c.is_ascii_digit()).next()).and_then(|v| v.parse().ok()).unwrap_or(0);
+    });
     let mut q = [0u8; 80];
     let n = {
         let mut w = JsonBuf::new(&mut q);
@@ -555,6 +572,7 @@ pub fn selftest() -> bool {
     for (u, found) in [(core::str::from_utf8(&q[..n]).unwrap_or(""), 1), ("GET /api/graph/access?target=10.99.0.50", 1), ("GET /api/graph/access?target=203.0.113.10", 0)] {
         ask(&mut auth, st, u, true, "", dev, &mut |s, t| act &= s == 200 && count(t, "\"action\":\"acknowledge\",\"target\":\"inc:heqk:10.99.0.50\"") == found);
     }
+    act &= crate::actions::revoke(id); // it stands in the live store, as the block above did
     // 3. the same cookie from another address: two sources; a device the graph does not know is counted, not guessed
     let mut two = false;
     ask(&mut auth, st, "GET /api/graph", true, "", out, &mut |_, _| ());
@@ -570,7 +588,7 @@ pub fn selftest() -> bool {
     ask(&mut auth, st, q, true, "", out, &mut |s, t| two &= s == 200 && count(t, "\"local\":") == 2 && count(t, "\"session\":") == 1 && t.contains("\"complete\":false"));
     // 4. the server fails and starts empty: the next request tells it the living session again, with its own time
     let mut again = host::fail_once() && host::access(at::Q_ALL, 0, 0, |_, _| ()).is_some_and(|h| h.total == 0);
-    ask(&mut auth, st, q, true, "", out, &mut |s, t| again &= s == 200 && count(t, "\"session\":") == 1 && count(t, "\"local\":") == 1 && t.contains("\"resent\":1"));
+    ask(&mut auth, st, q, true, "", out, &mut |s, t| again &= s == 200 && count(t, "\"session\":") == 1 && count(t, "\"local\":") == 1 && t.contains("\"did\":[]") && t.contains("\"complete\":false") && t.contains("\"resent\":1"));
     // 5. questions that are none, and one without a session
     let mut bad = true;
     for u in ["GET /api/graph/access?session=12", "GET /api/graph/access?user=x", "GET /api/graph/access?device=10.99", "GET /api/graph/access?target=det:heqk:x", "GET /api/graph/access?of=1"] {
@@ -588,7 +606,7 @@ pub fn selftest() -> bool {
     crate::access::swap(saved);
     let pass = done && both && refused && act && two && again && bad && ended && clean;
     arch_aarch64::_print(format_args!(
-        " [P-graphaccess] {} — ADR 0089 A5 people in the graph (bench), real requests into the hosted server: sign-ins answered={} | a sign-in from a device that scanned: one question shows the session, the device's name for it and the detection, no part of the cookie={} | a wrong key is a refused sign-in at its address={} | an action is found by its address, an acknowledged incident by its detection and its address, a replayed request is none={} | one cookie at two addresses shows two sources, a device the graph does not know is counted and not guessed, and the answer says it is not complete={} | a server that failed is told the living session again={} | wrong questions 400, no session 401={} | signing out ends the session={} | the server refused no event={}\n",
+        " [P-graphaccess] {} — ADR 0089 A5 people in the graph (bench), real requests into the hosted server: sign-ins answered={} | a sign-in from a device that scanned: one question shows the session, the device's name for it and the detection, no part of the cookie={} | a wrong key is a refused sign-in at its address={} | an action is found by its address, an acknowledged incident by its detection and its address, a replayed request is none={} | one cookie at two addresses shows two sources, a device the graph does not know is counted and not guessed, and the answer says it is not complete={} | a server that failed is told the living session again, before the question is answered={} | wrong questions 400, no session 401={} | signing out ends the session={} | the server refused no event={}\n",
         if pass { "PASS" } else { "FAIL" }, done, both, refused, act, two, again, bad, ended, clean));
     pass
 }
