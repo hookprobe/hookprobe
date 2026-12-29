@@ -1,0 +1,14 @@
+[package]
+name = "sitepack"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+description = "Build host: packs a folder of finished pages for heqk-site, checks the package, and shows it in a browser"
+publish = false
+
+[workspace]
+
+[dependencies]
+heqk-site = { path = "../../../os/kernel/site" }
+flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
+sha2 = { version = "=0.10.9", default-features = false }

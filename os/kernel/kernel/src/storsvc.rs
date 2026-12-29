@@ -2578,7 +2578,7 @@ pub fn session_selftest() -> bool {
         read_back &= hash_ok && g.is_some_and(|(m, t)| t - m == len && ans_view()[m..t].iter().enumerate().all(|(k, x)| *x == byte(i, k)));
     }
     // ---- a device gone once its command is sent (DEV2, new session slot 5 gen 2: its read of chunk 0 goes out once,
-    // then nothing, not even acknowledgements): its unacknowledged answer frees the buffer HOLD_MS after it was ready,
+    // then nothing, not even acknowledgements): its unacknowledged answer frees the buffer `desk::STALL_MS` after it was ready,
     // so DEV's next command waits, but well inside its `Call`'s ~20 s of resends (Conductor, #1815 2026-12-20) ----
     let gone_sent = {
         // SAFETY: as in `run`; no reference outlives this block.
@@ -2627,7 +2627,7 @@ pub fn session_selftest() -> bool {
     });
     let waited_ms = clock.get() - t0;
     let after_ok = after.is_some_and(|(m, t)| t - m == BLOCK && ans_view()[m..t].iter().enumerate().all(|(k, x)| *x == byte(1, k)));
-    let gone_freed = gone_sent > 0 && after_ok && (3_000..10_000).contains(&waited_ms);
+    let gone_freed = gone_sent > 0 && after_ok && (500..10_000).contains(&waited_ms);
     // ---- a bench command in a session is not one: no answer, nothing sent back ----
     let _ = on_session(DEV, 2, 8, b"P");
     let _ = poll(clock.get(), Some(&mut vol), &none, &mut |_, _| true);
@@ -2639,6 +2639,278 @@ pub fn session_selftest() -> bool {
         " [P-stor-session] {} — HSP inside HTP v2 sessions (K7): frames handed to the service with the session and the device the handshake proved, one hsp_link::Server per session, a whole request run as that device, frames back into the same session only; a device's hsp_link::Call against the service: BEGIN_PUT answers a transfer={} | two chunks (16 blocks, 1 block) sent in parts, {} of {} device frames lost on the way, staged with their hashes={} ({}) | COMMIT_OBJECT (generation {})={} | chunk 0 read back by another device's session, chunk 1 by a new session in the first one's slot, in parts, byte for byte={} | a bench command inside a session is no command (nothing sent back)={} | a device gone with its answer unacknowledged: the next device served after {} ms (under 10 s)={} | frames dropped at a full queue {}\n",
         if pass { "PASS" } else { "FAIL" },
         began, lost.get(), sent_frames.get(), staged, lossy, generation, committed, read_back, not_bench, waited_ms, gone_freed, stats().rx_dropped - rx0
+    ));
+    pass
+}
+
+/// One device of `turns_selftest`: its session, its end of the link and its buffers.
+struct Phone {
+    dev: u64,
+    slot: u8,
+    gen: u32,
+    exchange: u32,
+    /// The request id of the last request it made.
+    request: u64,
+    call: Option<hsp_link::Call>,
+    message: usize,
+    total: usize,
+    req: &'static mut [u8; hsp_link::STREAM_MAX],
+    ans: &'static mut [u8; hsp_link::STREAM_MAX],
+    /// The answer to the last request: `(message, total)`.
+    whole: Option<(usize, usize)>,
+}
+
+impl Phone {
+    /// Begin a new request `{0: 1, 1: kind, 2: request, 3: 1, 5: fields}` with `bulk` bytes; an older one is given up.
+    fn ask(&mut self, kind: u64, bulk: usize, fields: &mut dyn FnMut(&mut hsp_wire::Writer<'_>)) {
+        self.exchange += 1;
+        self.request += 1;
+        self.message = {
+            let mut w = hsp_wire::Writer::new(&mut self.req[..]);
+            w.map(5);
+            for (k, v) in [(0, 1), (1, kind), (2, self.request), (3, 1)] {
+                w.uint(k);
+                w.uint(v);
+            }
+            w.uint(5);
+            fields(&mut w);
+            w.finish().map_or(0, |b| b.len())
+        };
+        self.total = self.message + bulk;
+        for (i, b) in self.req[self.message..self.total].iter_mut().enumerate() {
+            *b = (i as u8).wrapping_mul(29) ^ (i >> 8) as u8 ^ self.dev as u8;
+        }
+        self.whole = None;
+        self.call = hsp_link::Call::new(self.exchange, self.message, self.total, hsp_link::Path::default()).ok();
+    }
+    /// Queue what the device's link has to send now for the service.
+    fn send(&mut self, vol: &mut RamVol, now: u64) {
+        let mut f = [0u8; hsp_link::FRAME_MAX];
+        while let Some(Ok(Some(n))) = self.call.as_mut().map(|c| c.poll(now as i64, &self.req[..self.total], &mut f)) {
+            self.give(vol, now, &f[..n]);
+        }
+    }
+    fn give(&self, vol: &mut RamVol, now: u64, frame: &[u8]) {
+        if !on_session(self.dev, self.slot, self.gen, frame) {
+            let _ = poll(now, Some(&mut *vol), &|_| None, &mut |_, _| true);
+            let _ = on_session(self.dev, self.slot, self.gen, frame);
+        }
+    }
+    /// The answer to the LAST request: its own request id, no error, and the wanted integer of its fields.
+    fn answer(&self, key: u64) -> Option<u64> {
+        use hsp_wire::Item;
+        let (m, _) = self.whole?;
+        let own = request_id(&self.ans[..m]) == Some(self.request);
+        let error = field(&self.ans[..m], 7, 0).is_some();
+        match field(&self.ans[..m], 5, key) {
+            Some(Item::Uint(v)) if own && !error => Some(v),
+            _ => None,
+        }
+    }
+}
+
+/// The request id of an answer (key 2 of its map).
+fn request_id(ans: &[u8]) -> Option<u64> {
+    let mut r = hsp_wire::Reader::new(ans, &hsp_wire::Limits::CONTROL).ok()?;
+    let Some(hsp_wire::Item::Map(n)) = r.next_item() else { return None };
+    for _ in 0..n {
+        let Some(hsp_wire::Item::Uint(k)) = r.next_item() else { return None };
+        if k == 2 {
+            return match r.next_item() {
+                Some(hsp_wire::Item::Uint(v)) => Some(v),
+                _ => None,
+            };
+        }
+        r.skip()?;
+    }
+    None
+}
+
+/// Run the service and both devices for `steps` steps of 10 ms, or until `until` holds. The time it took.
+fn turns(vol: &mut RamVol, clock: &mut u64, p: &mut [Phone; 2], steps: u32, until: &mut dyn FnMut(&mut [Phone; 2]) -> bool) -> Option<u64> {
+    let t0 = *clock;
+    let mut back = [[0u8; hsp_link::FRAME_MAX]; TX_SLOTS];
+    for _ in 0..steps {
+        for ph in p.iter_mut() {
+            ph.send(vol, *clock);
+        }
+        let _ = poll(*clock, Some(&mut *vol), &|_| None, &mut |_, _| true);
+        let (mut n, mut of) = (0usize, [(0u8, 0u32, 0usize); TX_SLOTS]);
+        take_session_frames(&mut |s, g, fr| {
+            if n < TX_SLOTS && fr.len() <= hsp_link::FRAME_MAX {
+                back[n][..fr.len()].copy_from_slice(fr);
+                of[n] = (s, g, fr.len());
+                n += 1;
+            }
+        });
+        for (f, &(s, g, len)) in back[..n].iter().zip(&of) {
+            for ph in p.iter_mut().filter(|ph| ph.slot == s && ph.gen == g) {
+                let mut reply = [0u8; hsp_link::ACK];
+                let Some(Ok(t)) = ph.call.as_mut().map(|c| c.receive(*clock as i64, &f[..len], &mut ph.ans[..], &mut reply)) else { continue };
+                ph.whole = ph.whole.or(t.whole);
+                if t.reply_len > 0 {
+                    ph.give(vol, *clock, &reply[..t.reply_len]);
+                }
+            }
+        }
+        if until(p) {
+            // the last acknowledgements reach the service
+            let _ = poll(*clock, Some(&mut *vol), &|_| None, &mut |_, _| true);
+            return Some(*clock - t0);
+        }
+        *clock += 10;
+    }
+    None
+}
+
+/// `[P-stor-turns]` — two devices at the service's one request buffer (`hsp_link::desk::Desk`; Conductor, #1815
+/// 2026-12-28 17:01Z). Both upload without a pause and both finish, taking turns. And a request that ends without
+/// an answer never keeps the buffer: one larger than the command core takes, one its device gave up for a newer one
+/// while it was at the engine (the newer one gets its OWN answer), one whose session ended, and one whose store
+/// closed under it.
+pub fn turns_selftest() -> bool {
+    static mut MORE: ([u8; hsp_link::STREAM_MAX], [u8; hsp_link::STREAM_MAX]) = ([0; hsp_link::STREAM_MAX], [0; hsp_link::STREAM_MAX]);
+    /// Chunks each device uploads, one after the other.
+    const UPLOADS: u32 = 6;
+    RamVol::mem().fill(GUARD);
+    RamVol::mem()[VOL_BASE * BLOCK..(VOL_BASE + VOL_BLOCKS) * BLOCK].fill(0);
+    let mut vol = RamVol { flushes: 0, writes: 0, reads: 0, stuck: false, transient: 0, bad_block: None, skip_writes: 0, fail_writes: 0 };
+    let mut clock = 12_000_000u64;
+    host().budget_us = BUDGET_US;
+    let _ = engine_ask(&mut vol, b"P", clock);
+    let fmt = engine_ask(&mut vol, b"f", clock);
+    // SAFETY: core 0, the boot self-tests, one after the other; nothing else uses these buffers.
+    let ((q0, a0), (q1, a1)) = unsafe { (&mut *core::ptr::addr_of_mut!(SESSION_BUFS), &mut *core::ptr::addr_of_mut!(MORE)) };
+    let phone = |dev, slot, req, ans| Phone { dev, slot, gen: 1, exchange: 0, request: 0, call: None, message: 0, total: 0, req, ans, whole: None };
+    let mut p = [phone(0xD1CE_0011, 1, q0, a0), phone(0xD1CE_0012, 6, q1, a1)];
+    // ---- both begin a put ----
+    let begin_of = |ph: &mut Phone, object: u64, chunks: u64| {
+        ph.ask(0x20, 0, &mut |w| {
+            w.map(3);
+            for (k, v) in [(0, object), (1, chunks), (2, 0)] {
+                w.uint(k);
+                w.uint(v);
+            }
+        })
+    };
+    let begin = |ph: &mut Phone, object: u64| begin_of(ph, object, 2);
+    let both = &mut |p: &mut [Phone; 2]| p.iter().all(|ph| ph.whole.is_some());
+    begin(&mut p[0], 21);
+    begin(&mut p[1], 22);
+    let _ = turns(&mut vol, &mut clock, &mut p, 1000, both);
+    let mut put = [(0u64, [0u8; 64], 0usize); 2];
+    for (ph, put) in p.iter().zip(put.iter_mut()) {
+        put.0 = ph.answer(0).unwrap_or(u64::MAX);
+        if let Some(hsp_wire::Item::Bytes(t)) = ph.whole.and_then(|(m, _)| field(&ph.ans[..m], 5, 1)) {
+            if t.len() <= 64 {
+                put.1[..t.len()].copy_from_slice(t);
+                put.2 = t.len();
+            }
+        }
+    }
+    let began = fmt.1 == 0 && put.iter().all(|t| t.0 != u64::MAX && t.2 > 0);
+    let chunk = |ph: &mut Phone, put: &(u64, [u8; 64], usize), bulk: usize, i: u64| {
+        ph.ask(0x21, bulk, &mut |w| {
+            w.map(3);
+            w.uint(0);
+            w.uint(put.0);
+            w.uint(1);
+            w.bytes(&put.1[..put.2]);
+            w.uint(2);
+            w.uint(i);
+        })
+    };
+    // ---- both upload without a pause: the next chunk is on its way as soon as the last one is answered ----
+    let (mut done, mut bad, mut ahead) = ([0u32; 2], 0u32, 0u32);
+    for (ph, put) in p.iter_mut().zip(&put) {
+        chunk(ph, put, 16 * BLOCK, 0);
+    }
+    let shared = turns(&mut vol, &mut clock, &mut p, 6000, &mut |p| {
+        for k in 0..2 {
+            if done[k] < UPLOADS && p[k].whole.is_some() {
+                bad += (p[k].answer(0) != Some(done[k] as u64 % 2)) as u32;
+                done[k] += 1;
+                if done[k] < UPLOADS {
+                    chunk(&mut p[k], &put[k], 16 * BLOCK, done[k] as u64 % 2);
+                }
+            }
+        }
+        if done.iter().all(|d| *d < UPLOADS) {
+            ahead = ahead.max(done[0].abs_diff(done[1]));
+        }
+        done == [UPLOADS; 2]
+    });
+    let fair = began && shared.is_some() && bad == 0 && ahead <= 2;
+    // ---- a request larger than the command core takes (17 blocks), then the other device ----
+    chunk(&mut p[0], &put[0], 17 * BLOCK, 0);
+    let _ = turns(&mut vol, &mut clock, &mut p, 100, &mut |_| false);
+    begin(&mut p[1], 23);
+    let large_ms = turns(&mut vol, &mut clock, &mut p, 1000, &mut |p| p[1].whole.is_some());
+    let large = p[0].whole.is_none() && large_ms.is_some() && p[1].answer(0).is_some();
+    // ---- a newer request while the last one is at the engine: it gets its own answer, not the older one's ----
+    begin(&mut p[0], 24);
+    p[0].send(&mut vol, clock);
+    begin(&mut p[0], 25); // no poll between: both are in the service's queue for one call
+    let _ = turns(&mut vol, &mut clock, &mut p, 1000, &mut |p| p[0].whole.is_some());
+    let own = p[0].answer(0).is_some();
+    // ---- a session that ends with its request at the engine: a new one in its slot, and the other device ----
+    begin(&mut p[0], 26);
+    p[0].send(&mut vol, clock);
+    (p[0].gen, p[0].exchange) = (2, 0);
+    begin(&mut p[0], 27);
+    begin(&mut p[1], 28);
+    let _ = turns(&mut vol, &mut clock, &mut p, 1000, both);
+    let ended = p.iter().all(|ph| ph.answer(0).is_some());
+    // ---- the store closes under a commit (the volume takes no writes); opened again, the other device is served ----
+    // (a chunk is answered once it is queued; a commit only when it is on the volume, and it names every chunk begun)
+    begin_of(&mut p[0], 30, 1);
+    let _ = turns(&mut vol, &mut clock, &mut p, 1000, &mut |p| p[0].whole.is_some());
+    let mut fresh = (p[0].answer(0).unwrap_or(u64::MAX), [0u8; 64], 0usize);
+    if let Some(hsp_wire::Item::Bytes(t)) = p[0].whole.and_then(|(m, _)| field(&p[0].ans[..m], 5, 1)) {
+        if t.len() <= 64 {
+            fresh.1[..t.len()].copy_from_slice(t);
+            fresh.2 = t.len();
+        }
+    }
+    chunk(&mut p[0], &fresh, BLOCK, 0);
+    let _ = turns(&mut vol, &mut clock, &mut p, 1000, &mut |p| p[0].whole.is_some());
+    let mut hash = [0u8; 32];
+    if let Some(hsp_wire::Item::Bytes(h)) = p[0].whole.and_then(|(m, _)| field(&p[0].ans[..m], 5, 1)) {
+        if h.len() == 32 {
+            hash.copy_from_slice(h);
+        }
+    }
+    vol.stuck = true;
+    p[0].ask(0x22, 0, &mut |w| {
+        w.map(6);
+        w.uint(0);
+        w.uint(fresh.0);
+        w.uint(1);
+        w.bytes(&fresh.1[..fresh.2]);
+        w.uint(2);
+        w.array(1);
+        w.bytes(&hash);
+        w.uint(3);
+        w.bytes(b"turns");
+        w.uint(4);
+        w.uint(30);
+        w.uint(5);
+        w.uint(0);
+    });
+    let _ = turns(&mut vol, &mut clock, &mut p, 300, &mut |_| false);
+    let unanswered = fresh.2 > 0 && hash != [0; 32] && p[0].whole.is_none();
+    vol.stuck = false;
+    p[0].call = None;
+    let again = engine_ask(&mut vol, b"f", clock);
+    begin(&mut p[1], 29);
+    let _ = turns(&mut vol, &mut clock, &mut p, 1000, &mut |p| p[1].whole.is_some());
+    let served = p[1].answer(0).is_some();
+    let closed = unanswered && again.1 == 0 && served;
+    let pass = fair && large && own && ended && closed;
+    arch_aarch64::_print(format_args!(
+        " [P-stor-turns] {} — two devices at the storage service's one request buffer (hsp_link::desk::Desk): both upload {} chunks of 16 blocks without a pause and both finish, in {} ms of the link's clock, neither more than {} chunks ahead, every answer its own={} | a request larger than the command core takes keeps nobody out (the other device served after {} ms)={} | a device that begins a newer request while its last one is at the engine gets the newer one's own answer={} | a session that ends with its request at the engine: the new session in its slot and the other device are served={} | a store that closes under a commit: no answer={} opened again with status {}, and the next request is served={}\n",
+        if pass { "PASS" } else { "FAIL" },
+        UPLOADS, shared.unwrap_or(0), ahead, fair, large_ms.unwrap_or(0), large, own, ended, unanswered, again.1, served
     ));
     pass
 }

@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! sitepack pack FOLDER OUT --generation N [--redirects FILE] [--lines FILE]   one package, and the 58 bytes to sign
+//! sitepack check PACKAGE FOLDER                                              every file of the folder is answered with its own bytes
+//! sitepack serve PACKAGE [PORT]                                              the package in a browser, on this computer only
+use heqk_site::{answer, HEAD_MAX, OUT};
+use sitepack::{open, pack, read_folder, read_redirects, unzip};
+use std::io::{Read, Write};
+use std::path::Path;
+use std::time::Duration;
+
+fn value<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(String::as_str)
+}
+
+fn read(path: &str) -> Result<Vec<u8>, String> {
+    std::fs::read(path).map_err(|e| format!("{path}: {e}"))
+}
+
+fn words(path: &str) -> Result<String, String> {
+    String::from_utf8(read(path)?).map_err(|_| format!("{path}: not text"))
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// An address as a browser sends it.
+fn encoded(path: &str) -> String {
+    path.bytes().map(|b| if b.is_ascii_alphanumeric() || b"/-._~!$&'()*+,;=:@".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+fn check(package: &[u8], folder: &str) -> Result<usize, String> {
+    let site = open(package)?;
+    let items = read_folder(Path::new(folder))?;
+    for (path, item) in &items {
+        let request = format!("GET {} HTTP/1.1\r\nHost: check\r\nAccept-Encoding: gzip\r\n\r\n", encoded(path));
+        let mut out = [0; OUT];
+        let a = answer(&site, request.as_bytes(), &mut out).ok_or(format!("{path}: no answer"))?;
+        let head = String::from_utf8_lossy(&out[..a.head]).to_string();
+        let body = package[a.from..a.from + a.bytes].to_vec();
+        let body = if head.contains("\r\nContent-Encoding: gzip\r\n") { unzip(&body)? } else { body };
+        if a.status != 200 || body != item.body || !head.contains(&format!("\r\nContent-Length: {}\r\n", a.bytes)) {
+            return Err(format!("{path}: status {}, {} bytes instead of {}", a.status, body.len(), item.body.len()));
+        }
+    }
+    Ok(items.len())
+}
+
+fn serve(package: Vec<u8>, port: u16) -> Result<(), String> {
+    open(&package)?;
+    let package: &'static [u8] = package.leak();
+    let door = std::net::TcpListener::bind(("127.0.0.1", port)).map_err(|e| e.to_string())?;
+    println!("http://{}", door.local_addr().map_err(|e| e.to_string())?);
+    for visitor in door.incoming().flatten() {
+        std::thread::spawn(move || -> std::io::Result<()> {
+            let (mut visitor, site) = (visitor, open(package).expect("checked before"));
+            visitor.set_read_timeout(Some(Duration::from_secs(20)))?;
+            let (mut input, mut out, mut more) = (Vec::new(), [0; OUT], [0; HEAD_MAX]);
+            loop {
+                while let Some(a) = answer(&site, &input, &mut out) {
+                    visitor.write_all(&out[..a.head])?;
+                    visitor.write_all(&package[a.from..a.from + a.bytes])?;
+                    if !a.keep {
+                        return Ok(());
+                    }
+                    input.drain(..a.used);
+                }
+                match visitor.read(&mut more)? {
+                    0 => return Ok(()),
+                    n => input.extend(&more[..n]),
+                }
+            }
+        });
+    }
+    Ok(())
+}
+
+fn run(args: &[String]) -> Result<(), String> {
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["pack", folder, to, ..] => {
+            let generation = value(args, "--generation").and_then(|g| g.parse().ok()).ok_or("--generation N is missing")?;
+            let mut items = read_folder(Path::new(folder))?;
+            if let Some(file) = value(args, "--redirects") {
+                read_redirects(&mut items, &words(file)?)?;
+            }
+            let lines: String = value(args, "--lines").map(words).transpose()?.unwrap_or_default().lines().filter(|l| !l.is_empty()).map(|l| format!("{l}\r\n")).collect();
+            let package = pack(&items, &lines, generation)?;
+            std::fs::write(to, &package).map_err(|e| format!("{to}: {e}"))?;
+            println!("{} pages and redirects, {} bytes, generation {generation}\nto sign: {}", items.len(), package.len(), hex(&open(&package)?.message()));
+        }
+        ["check", package, folder] => println!("{} files, each answered with its own bytes", check(&read(package)?, folder)?),
+        ["serve", package] => serve(read(package)?, 8080)?,
+        ["serve", package, port] => serve(read(package)?, port.parse().map_err(|_| "which port?")?)?,
+        _ => return Err("sitepack pack FOLDER OUT --generation N [--redirects FILE] [--lines FILE] | check PACKAGE FOLDER | serve PACKAGE [PORT]".into()),
+    }
+    Ok(())
+}
+
+fn main() {
+    if let Err(why) = run(&std::env::args().skip(1).collect::<Vec<_>>()) {
+        eprintln!("{why}");
+        std::process::exit(1);
+    }
+}

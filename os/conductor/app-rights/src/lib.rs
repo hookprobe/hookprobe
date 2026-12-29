@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! The rights of a signed program, as they stand in its manifest (ADR 0095; ADR 0074 D1 for the package).
+//!
+//! **Where.** 136 bytes of the manifest that ADR 0074 keeps at zero (offset [`OFFSET`]). A kernel that does not know rights
+//! refuses a package that has any, because a reserved byte is not zero.
+//!
+//! | Bytes | Meaning |
+//! |---|---|
+//! | 0 | format, 1. An area that is all zero means: no rights |
+//! | 1 | how many rights, 1 to [`MOST`] |
+//! | 2..8 | zero |
+//! | 8 + 16 x n | one right: kind (1), zero (3), amount (4, little-endian), zero (8) |
+//!
+//! Rights stand in the order of their kind, each at most once, and what follows the last one is zero. So one set of rights
+//! has exactly one form. **An unknown kind refuses the whole package:** a program never starts with less than it was made for
+//! and never with something nobody checked.
+//!
+//! **What this does not do.** It does not check the signature, does not know which program it reads and gives nothing. The
+//! kernel gives, and only what [`Rights`] holds.
+#![no_std]
+#![forbid(unsafe_code)]
+#![deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+/// The place of the area inside the 256-byte manifest.
+pub const OFFSET: usize = 72;
+/// The area's bytes.
+pub const LEN: usize = HEAD + MOST * ONE;
+/// The most rights the area has room for. Format 1 knows five kinds.
+pub const MOST: usize = 8;
+const HEAD: usize = 8;
+const ONE: usize = 16;
+
+/// Why a package's rights are refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// A format nobody knows, or a number of rights that cannot be.
+    Format,
+    /// A byte that must be zero is not.
+    Reserved,
+    /// A kind nobody knows.
+    Kind,
+    /// A kind twice, or out of order.
+    Order,
+    /// An amount of zero, or one outside the kind's limits.
+    Amount,
+    /// A right that needs the program's own exchange memory, without it.
+    NoIo,
+}
+
+/// One kind of right. The numbers are part of the format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Kind {
+    /// Memory to exchange with the kernel, in pages of 4 KiB. Its own, and shared with no other program.
+    Io = 1,
+    /// Read the front of its own data package, up to so many KiB.
+    Front = 2,
+    /// Answer web requests of people who are signed in, up to so many KiB an answer.
+    Web = 3,
+    /// Keep data of its own, up to so many KiB.
+    Store = 4,
+    /// Be called by the clock, at the earliest every so many seconds.
+    Timer = 5,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 5] = [Kind::Io, Kind::Front, Kind::Web, Kind::Store, Kind::Timer];
+
+    /// The smallest and the largest amount of this kind.
+    pub const fn limits(self) -> (u32, u32) {
+        match self {
+            Kind::Io => (1, 16),
+            Kind::Front => (1, 1024),
+            Kind::Web => (1, 1024),
+            Kind::Store => (1, 16 * 1024),
+            Kind::Timer => (10, 86_400),
+        }
+    }
+}
+
+/// What a program may do. An amount of 0 means that it does not have the right.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rights {
+    pub io_pages: u32,
+    pub front_kib: u32,
+    pub web_kib: u32,
+    pub store_kib: u32,
+    pub timer_s: u32,
+}
+
+impl Rights {
+    /// No rights at all.
+    pub const NONE: Rights = Rights { io_pages: 0, front_kib: 0, web_kib: 0, store_kib: 0, timer_s: 0 };
+
+    pub const fn get(&self, k: Kind) -> u32 {
+        match k {
+            Kind::Io => self.io_pages,
+            Kind::Front => self.front_kib,
+            Kind::Web => self.web_kib,
+            Kind::Store => self.store_kib,
+            Kind::Timer => self.timer_s,
+        }
+    }
+
+    fn set(&mut self, k: Kind, amount: u32) {
+        *match k {
+            Kind::Io => &mut self.io_pages,
+            Kind::Front => &mut self.front_kib,
+            Kind::Web => &mut self.web_kib,
+            Kind::Store => &mut self.store_kib,
+            Kind::Timer => &mut self.timer_s,
+        } = amount;
+    }
+
+    fn check(&self) -> Result<(), Refusal> {
+        for k in Kind::ALL {
+            let (least, most) = k.limits();
+            let amount = self.get(k);
+            if amount != 0 && (amount < least || amount > most) {
+                return Err(Refusal::Amount);
+            }
+        }
+        if self.io_pages == 0 && *self != Rights::NONE {
+            return Err(Refusal::NoIo);
+        }
+        Ok(())
+    }
+
+    /// Does this give anything that `before` did not? Then the owner has to say yes again before an update runs. A shorter
+    /// time between two calls of the clock is more, not less.
+    pub fn more_than(&self, before: &Rights) -> bool {
+        Kind::ALL.into_iter().any(|k| {
+            let (now, then) = (self.get(k), before.get(k));
+            match k {
+                Kind::Timer => now != 0 && (then == 0 || now < then),
+                _ => now > then,
+            }
+        })
+    }
+}
+
+/// Read the area of a manifest.
+pub fn read(area: &[u8; LEN]) -> Result<Rights, Refusal> {
+    let mut rights = Rights::NONE;
+    if area.iter().all(|b| *b == 0) {
+        return Ok(rights);
+    }
+    let ([format, count, zero @ ..], table) = area.split_first_chunk::<HEAD>().ok_or(Refusal::Format)?;
+    let count = usize::from(*count);
+    if *format != 1 || count == 0 || count > MOST {
+        return Err(Refusal::Format);
+    }
+    if zero.iter().any(|b| *b != 0) {
+        return Err(Refusal::Reserved);
+    }
+    let mut last = 0;
+    for (n, right) in table.as_chunks::<ONE>().0.iter().enumerate() {
+        let [kind, z0, z1, z2, a0, a1, a2, a3, rest @ ..] = *right;
+        if n >= count {
+            if right.iter().any(|b| *b != 0) {
+                return Err(Refusal::Reserved);
+            }
+            continue;
+        }
+        if [z0, z1, z2] != [0; 3] || rest != [0; 8] {
+            return Err(Refusal::Reserved);
+        }
+        let k = Kind::ALL.into_iter().find(|k| *k as u8 == kind).ok_or(Refusal::Kind)?;
+        if kind <= last {
+            return Err(Refusal::Order);
+        }
+        last = kind;
+        let amount = u32::from_le_bytes([a0, a1, a2, a3]);
+        if amount == 0 {
+            return Err(Refusal::Amount);
+        }
+        rights.set(k, amount);
+    }
+    rights.check()?;
+    Ok(rights)
+}
+
+/// The signer's half: the area for a set of rights. It refuses what [`read`] would refuse.
+pub fn write(rights: &Rights) -> Result<[u8; LEN], Refusal> {
+    rights.check()?;
+    let mut area = [0; LEN];
+    let held = || Kind::ALL.into_iter().filter(|k| rights.get(*k) != 0);
+    let count = held().count();
+    if count == 0 {
+        return Ok(area);
+    }
+    let ([format, n, ..], table) = area.split_first_chunk_mut::<HEAD>().ok_or(Refusal::Format)?;
+    (*format, *n) = (1, count as u8);
+    for (k, to) in held().zip(table.as_chunks_mut::<ONE>().0) {
+        let [kind, _, _, _, a0, a1, a2, a3, ..] = to;
+        *kind = k as u8;
+        [*a0, *a1, *a2, *a3] = rights.get(k).to_le_bytes();
+    }
+    Ok(area)
+}

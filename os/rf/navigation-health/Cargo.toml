@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "navigation-health"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+description = "How well a u-blox M8 or F10 navigation module receives, from its own reports: gain, carrier to noise, fix and antenna; no position is read"
+
+[lib]
+path = "src/lib.rs"
+
+# a host tool for the bench; `cargo test` runs its tests
+[[example]]
+name = "record"
+test = true
+
+[dependencies]
+# the closed list of operational conditions
+sensor-ingest = { path = "../sensor-ingest" }

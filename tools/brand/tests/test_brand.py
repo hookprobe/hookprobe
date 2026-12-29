@@ -610,7 +610,7 @@ class Repository(unittest.TestCase):
 
     def test_an_approved_line_is_written_as_it_is(self):
         for text, want in (("One node's detection. Everyone's protection.", set()), ("One node’s detection.\nEveryone’s protection.", set()), ("**One node's detection → everyone's protection**", {"V3"}),
-                           ('We say "One node\'s detection is everyone\'s protection".', {"V3"}), ("Read every line, verify each and every boot.", {"V3"}), ("One node reports a detection.", set()),
+                           ('We say "One node\'s detection is everyone\'s protection".', {"V3"}), ("Read every line, verify each and every boot.", {"V3"}), ("Read the documentation. Read every line. Verify every boot.", set()), ("One node reports a detection.", set()),
                            ("Give every network its own security operations centre, run by the people who own the network.", set()), ("Your network's own security operations center.", {"V3"}),
                            ("HookProbe OS is an AI-native security operating system.", set()), ("`One node's detection becomes everyone's protection.`", set())):
             self.assertEqual(rules_hit(lint.check_text(text, RULES, "x.md")), want, text)

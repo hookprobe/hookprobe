@@ -269,6 +269,7 @@ pub fn seeds() -> Vec<Seed> {
     ship_signal_seeds(&mut out);
     cut_seeds(&mut out);
     droneid_seeds(&mut out);
+    navigation_seeds(&mut out);
 
     // ---- the ingest path: the replay, whole and in parts, and clocks that misbehave ----
     add(&mut out, "rid_ingest", "replay".into(), &replay_events(&STEPS, 0));
@@ -2753,4 +2754,39 @@ pub fn ais_several() -> [(&'static str, String); 3] {
         ("one-ship-jumps-between-the-lines-of-two-others", [a(1, 0, 0), a(2, 0, 0), other.clone(), a(3, 0, 0), a(2, 300_000, 0), a(1, 0, 50), a(3, 0, 50), a(2, 300_000, 50)].concat()),
         ("no-position-between-two-reports", [a(1, 0, 0), nowhere, a(1, 0, 100), b(2, 0, 0)].concat()),
     ]
+}
+
+/// Serial lines of a navigation module, in the form `rf_fuzz::navigation_under` reads.
+fn navigation_seeds(out: &mut Vec<Seed>) {
+    // more than five seconds, gaps of a second, four satellites
+    let usual = 0u8;
+    // so many seconds of a gain (by its number), a carrier, an antenna and a fix
+    let seconds = |n: u8, gain: u8, carrier: u8, antenna: u8, fix: bool| [(n - 1) << 3 | 7, gain | antenna << 3 | (fix as u8) << 7, carrier, 0];
+    let (good, fallen) = (seconds(8, 0, 38, 2, true), seconds(8, 1, 20, 2, true));
+    let wait = |which: u8| [3, which, 0, 0];
+    let mut line = |name: &str, setup: u8, steps: &[[u8; 4]]| add(out, "navigation_health", name.into(), &[&[setup][..], steps.as_flattened()].concat());
+    line("as-usual", usual, &[good]);
+    line("both-fall-and-come-back", usual, &[seconds(7, 0, 38, 2, true), seconds(7, 1, 20, 2, true), seconds(7, 0, 38, 2, true)]);
+    line("the-gain-falls-and-the-carrier-rises", usual, &[seconds(7, 0, 38, 2, true), seconds(7, 1, 47, 2, true)]);
+    line("a-roof", usual, &[seconds(7, 0, 38, 2, true), seconds(7, 0, 20, 2, true)]);
+    line("the-fix-goes", usual, &[seconds(7, 0, 38, 1, true), seconds(7, 0, 38, 1, false)]);
+    line("never-a-fix", usual, &[seconds(8, 0, 38, 1, false)]);
+    line("the-antenna-comes-off", usual, &[seconds(7, 0, 38, 2, true), seconds(7, 0, 38, 4, true)]);
+    line("at-once", 1 | 1 << 2, &[good, fallen]);
+    line("two-stretches-that-join", usual, &[seconds(3, 1, 20, 2, true), seconds(4, 1, 20, 2, true)]);
+    line("a-gap-too-long", usual, &[seconds(4, 1, 20, 2, true), wait(2), seconds(4, 1, 20, 2, true)]);
+    line("time-goes-back", usual, &[seconds(4, 1, 20, 2, true), wait(8 | 5), seconds(8, 1, 20, 2, true)]);
+    line("the-end-of-the-clock", usual, &[&[wait(7); 17][..], &[fallen]].concat());
+    line("text-between", usual, &[[4, b'$', b'G', b'N'], [0, 0, 2, 0], [4, 13, 10, 0xB5], [1, 12, 38, 0], [4, 0xB5, 0x62, 1], [2, 3, 1, 0]]);
+    // the last byte of a beginning is the low half of its second: a length of 60 with 0x10
+    line("a-beginning-that-swallows", usual, &[[5, 0x10, 0x35, 60], [0, 1, 2, 0], [1, 12, 20, 0], [2, 3, 1, 0]]);
+    line("a-beginning-too-long", usual, &[[5, 0x0F, 0x35, 0], [0, 1, 2, 0], [1, 12, 20, 0]]);
+    line("a-byte-spoiled-in-each-place", usual, &(0..12).flat_map(|k| [[6, k, 0, 0], [2, 3, 1, 0]]).collect::<Vec<_>>());
+    line("a-list-without-a-gain", usual, &[[1, 12, 38, 0], [0, 0, 2, 0], wait(0), [1, 12, 38, 0], wait(2), [1, 12, 38, 0]]);
+    line("every-gain", 1 | 1 << 2, &(0..8).flat_map(|g| [[0, g, 2, 0], wait(2), [1, 12, 38, 0], wait(2), [0, g, 2, 0], [1, 12, 38, 0]]).collect::<Vec<_>>());
+    line("every-antenna-and-every-fix", 1 | 1 << 2, &(0..8).flat_map(|k| [[0, 0, k, 0xFF], [2, k, 1, 0xFF], wait(2), [0, 0, k, 0], [2, k, 1, 0], wait(2)]).collect::<Vec<_>>());
+    // an F10: one block, the first band second, no first band, none at all, another version
+    line("an-f10", 1 | 1 << 2, &[8 | 2 | 1 << 4, 8 | 3 | 2 << 4 | 1 << 6, 8 | 4 | 1 << 4 | 1 << 6, 8, 255].iter().flat_map(|how| [[0, 1, *how, 0], [1, 12, 20, 0], wait(2), [0, 1, *how, 2], [1, 12, 20, 0], wait(2)]).collect::<Vec<_>>());
+    line("few-satellites-and-many", 1 | 1 << 2 | 2 << 6, &[[0, 1, 2, 0], [1, 11, 38, 0], wait(2), [1, 11, 38, 0], wait(2), [1, 12, 38, 0], [1, 40, 47, 3], wait(2), [1, 40, 47, 3], [1, 0, 0, 0]]);
+    line("others-between", 1 | 1 << 2, &[[0, 0, 2, 0], [1, 40, 44, 0x7F], wait(2), [1, 40, 44, 0x9F], wait(2), [1, 40, 44, 0xFF]]);
 }

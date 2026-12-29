@@ -1,0 +1,366 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! A public website on heqk, with fixed pages and nothing else: no login, no cookie, no database, no file system.
+//!
+//! All pages are one package, made on a build host and signed there. Its **front** says which pages there are; behind it
+//! come the pages. [`Site::open`] checks all of the front once, [`Site::holds`] the pages. [`answer`] reads one request and
+//! says what to send: a head, which it writes, and which bytes of the package follow. It sees the front only and never a
+//! page. So it can run in a small isolated server, and the kernel sends the page from where it lies, in pieces.
+//!
+//! **What a visitor can do:** ask for a page (`GET`) or only for its head (`HEAD`). A request that brings a body, folds a
+//! header, names two hosts or is unclear in any other way ends the connection: two servers behind each other must never
+//! read one request differently.
+//!
+//! **For the caller:** once, after loading: [`Site::open`], the signature over [`Site::message`], and the pages with [`Site::pages`], in
+//! pieces as they come from the store. `open` and `pages` read everything, so keep the [`Site`] and never do it for each request.
+//! Refuse a `generation` lower than the last one. Send no range that [`Site::open`] of your own did not allow. Limit connections and time; nothing here knows about either. After an answer with `keep` = false, close.
+//!
+//! `no_std`, no allocation, no panic.
+//!
+//! # The package
+//!
+//! | Bytes | What |
+//! |---|---|
+//! | 0..64 | magic `HQSITE1\0`, generation u64, length of the whole u64, entries u32, text u32, headers u32, 28 zero bytes |
+//! | 64 for each entry | path (offset u32, length u16), [`Kind`] u8, gzip u8, type u8, lasting u8, 2 zero bytes, page (offset u32, length u32), 12 zero bytes, sha256 of the page |
+//! | text | first the header lines that every answer gets, then paths and the addresses that redirects lead to |
+//! | the rest | the pages, one after the other |
+//!
+//! Little-endian. Entries are in the order of their paths, each path once. A page's offset counts from the first page; that of
+//! a redirect is its address in the text, and its sum is zero. The signature covers the front, and the front holds the sum of each page.
+#![cfg_attr(not(test), no_std)]
+#![forbid(unsafe_code)]
+#![deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::arithmetic_side_effects)]
+
+mod http;
+pub use http::{answer, Answer, HEAD_MAX, OUT};
+
+use sha2::{Digest, Sha256};
+
+pub const MAGIC: &[u8; 8] = b"HQSITE1\0";
+/// The first bytes of what is signed: see [`Site::message`].
+pub const TAG: &[u8; 10] = b"HQ-site-v1";
+/// `TAG || generation || length of the package || sha256(front)`, the numbers as u64.
+pub const MESSAGE: usize = 58;
+pub const HEADER: usize = 64;
+pub const ENTRY: usize = 64;
+/// The longest path, and the longest address that a redirect leads to.
+pub const PATH_MAX: usize = 512;
+/// The most bytes of header lines that every answer gets.
+pub const LINES_MAX: usize = 2048;
+/// The page for everything that is not there.
+pub const MISSING: &str = "/404.html";
+
+/// The content types, by their number in an entry.
+pub const TYPES: [&str; 18] = [
+    "application/octet-stream", "text/html; charset=utf-8", "text/css; charset=utf-8", "text/javascript; charset=utf-8",
+    "application/json", "application/xml; charset=utf-8", "text/plain; charset=utf-8", "text/markdown; charset=utf-8",
+    "image/svg+xml", "image/png", "image/jpeg", "image/webp", "image/avif", "image/gif", "image/x-icon", "font/woff2",
+    "application/manifest+json", "application/pdf",
+];
+
+/// Lines that only the server itself writes.
+const OURS: [&str; 14] = [
+    "content-length", "content-type", "content-encoding", "transfer-encoding", "connection", "keep-alive", "location", "etag",
+    "cache-control", "vary", "date", "set-cookie", "allow", "upgrade",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Page,
+    /// 301
+    Moved,
+    /// 302
+    Found,
+}
+
+/// Why a package is not one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// Not this format, or a length that does not fit.
+    Shape,
+    /// A byte that must be zero is not, or a number nobody knows.
+    Unknown,
+    /// A path that is not one, twice there, or not in order.
+    Path,
+    /// A header line that is not allowed in here.
+    Line,
+    /// A redirect to something that is no address.
+    Address,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Page<'a> {
+    pub path: &'a str,
+    pub kind: Kind,
+    pub gzip: bool,
+    /// Its address changes with its content, so it may be kept for a year.
+    pub lasting: bool,
+    pub content_type: &'static str,
+    /// Where it lies in the package.
+    pub at: usize,
+    pub len: usize,
+    pub sum: [u8; 32],
+    /// Where a redirect leads. Empty for a page.
+    pub to: &'a str,
+}
+
+/// The front of a package, all of it checked. The signature was not: see [`Site::message`].
+#[derive(Clone, Copy, Debug)]
+pub struct Site<'a> {
+    entries: &'a [u8],
+    text: &'a [u8],
+    whole: usize,
+    lines: &'a str,
+    generation: u64,
+    front: usize,
+    digest: [u8; 32],
+}
+
+fn u32_at(b: &[u8], at: usize) -> Option<usize> {
+    let four: [u8; 4] = b.get(at..at.checked_add(4)?)?.try_into().ok()?;
+    usize::try_from(u32::from_le_bytes(four)).ok()
+}
+
+fn u64_at(b: &[u8], at: usize) -> Option<u64> {
+    let eight: [u8; 8] = b.get(at..at.checked_add(8)?)?.try_into().ok()?;
+    Some(u64::from_le_bytes(eight))
+}
+
+fn part(b: &[u8], from: usize, len: usize) -> Option<&[u8]> {
+    b.get(from..from.checked_add(len)?)
+}
+
+fn zero(b: &[u8], from: usize, to: usize) -> bool {
+    b.get(from..to).is_some_and(|z| z.iter().all(|x| *x == 0))
+}
+
+/// A path as it stands in a package: decoded, from the root, without a way round it.
+pub fn is_path(p: &str) -> bool {
+    p.len() <= PATH_MAX && p.starts_with('/') && !p.contains("//") && !p.bytes().any(|b| b < 0x20 || matches!(b, 0x7f | b'?' | b'#' | b'\\'))
+        && !p.split('/').any(|s| s == "." || s == "..")
+}
+
+/// Where a redirect may lead: into this site, or to an https address. It is written into a header as it is.
+pub fn is_address(a: &str) -> bool {
+    let inside = a.starts_with('/') && !a.starts_with("//");
+    let outside = a.strip_prefix("https://").is_some_and(|r| r.starts_with(|c: char| c.is_ascii_alphanumeric()));
+    a.len() <= PATH_MAX && (inside || outside) && a.bytes().all(|b| b.is_ascii_graphic() && !matches!(b, b'\\' | b'"' | b'<' | b'>'))
+}
+
+pub(crate) fn is_name(n: &str) -> bool {
+    !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+}
+
+/// Header lines for every answer: whole lines, and none that decides how the answer is read.
+pub fn are_lines(lines: &str) -> bool {
+    if lines.is_empty() {
+        return true;
+    }
+    lines.len() <= LINES_MAX && lines.strip_suffix("\r\n").is_some_and(|all| all.split("\r\n").all(|line| {
+        line.split_once(": ").is_some_and(|(name, value)| {
+            is_name(name) && !OURS.iter().any(|o| name.eq_ignore_ascii_case(o)) && !value.is_empty() && value.bytes().all(|b| b == b' ' || b.is_ascii_graphic())
+        })
+    }))
+}
+
+/// How long the front is, from the first [`HEADER`] bytes of a package. It is not checked further than that.
+pub fn front(package: &[u8]) -> Option<usize> {
+    let head = package.get(..HEADER)?;
+    if head.get(..8)? != MAGIC {
+        return None;
+    }
+    u32_at(head, 24)?.checked_mul(ENTRY)?.checked_add(u32_at(head, 28)?)?.checked_add(HEADER)
+}
+
+impl<'a> Site<'a> {
+    /// Checks all of `front`, which is the first [`front`] bytes of a package.
+    pub fn open(front: &'a [u8]) -> Result<Self, Refusal> {
+        if self::front(front) != Some(front.len()) {
+            return Err(Refusal::Shape);
+        }
+        if !zero(front, 36, HEADER) {
+            return Err(Refusal::Unknown);
+        }
+        let number = |at| u32_at(front, at).ok_or(Refusal::Shape);
+        let (count, lines_len) = (number(24)?, number(32)?);
+        let entries = count.checked_mul(ENTRY).and_then(|n| part(front, HEADER, n)).ok_or(Refusal::Shape)?;
+        let text = HEADER.checked_add(entries.len()).and_then(|at| front.get(at..)).ok_or(Refusal::Shape)?;
+        let lines = text.get(..lines_len).and_then(|l| core::str::from_utf8(l).ok()).filter(|l| are_lines(l)).ok_or(Refusal::Line)?;
+        let whole = u64_at(front, 16).and_then(|n| usize::try_from(n).ok()).ok_or(Refusal::Shape)?;
+        let generation = u64_at(front, 8).ok_or(Refusal::Shape)?;
+        let site = Self { entries, text, whole, lines, generation, front: front.len(), digest: Sha256::digest(front).into() };
+        let (mut last, mut next) = ("", front.len());
+        for i in 0..count {
+            let page = site.read(i)?;
+            if !is_path(page.path) || page.path <= last {
+                return Err(Refusal::Path);
+            }
+            last = page.path;
+            if page.kind == Kind::Page {
+                // one after the other: no byte that belongs to no page, and none that belongs to two
+                if page.at != next {
+                    return Err(Refusal::Shape);
+                }
+                next = next.checked_add(page.len).ok_or(Refusal::Shape)?;
+            } else if page.gzip || page.sum != [0; 32] || !is_address(page.to) {
+                return Err(Refusal::Address);
+            }
+        }
+        if next != whole {
+            return Err(Refusal::Shape);
+        }
+        Ok(site)
+    }
+
+    /// Whether the pages in `package` are the ones that were packed. Takes as long as reading it once.
+    pub fn holds(&self, package: &[u8]) -> bool {
+        let mut pages = self.pages();
+        package.get(self.front..).is_some_and(|p| {
+            pages.feed(p);
+            pages.done()
+        })
+    }
+
+    /// The same for a package that comes in pieces.
+    pub fn pages(&self) -> Pages<'a> {
+        let mut pages = Pages { site: *self, at: 0, left: None, sum: Sha256::new(), good: true };
+        pages.turn();
+        pages
+    }
+
+    /// What is signed, as it is: whoever signs or keeps a record can read what it was.
+    pub fn message(&self) -> [u8; MESSAGE] {
+        let mut m = [0; MESSAGE];
+        let (generation, whole) = (self.generation.to_le_bytes(), (self.whole as u64).to_le_bytes());
+        for (to, from) in m.iter_mut().zip(TAG.iter().chain(&generation).chain(&whole).chain(&self.digest)) {
+            *to = *from;
+        }
+        m
+    }
+
+    /// Rises with every package, so that an old one cannot be put back.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len() / ENTRY
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// The page number `i`, in the order of the paths.
+    pub fn page(&self, i: usize) -> Option<Page<'a>> {
+        self.read(i).ok()
+    }
+
+    /// The page with exactly this path.
+    pub fn find(&self, path: &str) -> Option<Page<'a>> {
+        let (mut low, mut high) = (0usize, self.len());
+        while low < high {
+            let middle = low.midpoint(high);
+            let page = self.page(middle)?;
+            match page.path.cmp(path) {
+                core::cmp::Ordering::Equal => return Some(page),
+                core::cmp::Ordering::Less => low = middle.checked_add(1)?,
+                core::cmp::Ordering::Greater => high = middle,
+            }
+        }
+        None
+    }
+
+    pub(crate) fn lines(&self) -> &'a str {
+        self.lines
+    }
+
+    fn entry(&self, i: usize) -> Option<&'a [u8]> {
+        part(self.entries, i.checked_mul(ENTRY)?, ENTRY)
+    }
+
+    /// Bytes before the first page.
+    fn before(&self) -> Option<usize> {
+        HEADER.checked_add(self.entries.len())?.checked_add(self.text.len())
+    }
+
+    fn read(&self, i: usize) -> Result<Page<'a>, Refusal> {
+        let e = self.entry(i).ok_or(Refusal::Shape)?;
+        let &[_, _, _, _, l0, l1, kind, gzip, content, lasting, r0, r1, ..] = e else { return Err(Refusal::Shape) };
+        if r0 != 0 || r1 != 0 || !zero(e, 20, 32) || gzip > 1 || lasting > 1 {
+            return Err(Refusal::Unknown);
+        }
+        let words = |at, len| part(self.text, at, len).ok_or(Refusal::Shape).and_then(|w| core::str::from_utf8(w).map_err(|_| Refusal::Path));
+        let (at, len) = u32_at(e, 12).zip(u32_at(e, 16)).ok_or(Refusal::Shape)?;
+        let kind = match kind {
+            0 => Kind::Page,
+            1 => Kind::Moved,
+            2 => Kind::Found,
+            _ => return Err(Refusal::Unknown),
+        };
+        let page = kind == Kind::Page;
+        Ok(Page {
+            path: words(u32_at(e, 0).ok_or(Refusal::Shape)?, usize::from(u16::from_le_bytes([l0, l1])))?,
+            kind,
+            gzip: gzip == 1,
+            lasting: lasting == 1,
+            content_type: TYPES.get(usize::from(content)).ok_or(Refusal::Unknown)?,
+            at: if page { self.before().and_then(|b| b.checked_add(at)).ok_or(Refusal::Shape)? } else { 0 },
+            len: if page { len } else { 0 },
+            sum: e.get(32..64).and_then(|s| s.try_into().ok()).ok_or(Refusal::Shape)?,
+            to: if page { "" } else { words(at, len)? },
+        })
+    }
+}
+
+/// Reads the pages of a package in pieces of any size and compares each page with its sum.
+pub struct Pages<'a> {
+    site: Site<'a>,
+    /// The entry whose page is read now.
+    at: usize,
+    /// What of this page is still to come. None behind the last one.
+    left: Option<usize>,
+    sum: Sha256,
+    good: bool,
+}
+
+impl Pages<'_> {
+    /// Goes to the next page that has bytes; an empty one is done at once.
+    fn turn(&mut self) {
+        while let Some(page) = self.site.page(self.at) {
+            if page.kind == Kind::Page {
+                match self.left {
+                    None if page.len > 0 => {
+                        self.left = Some(page.len);
+                        return;
+                    }
+                    Some(left) if left > 0 => return,
+                    _ => self.good &= <[u8; 32]>::from(self.sum.finalize_reset()) == page.sum,
+                }
+            }
+            self.left = None;
+            self.at = self.at.saturating_add(1);
+        }
+    }
+
+    /// The next bytes of the package, beginning with the first behind the front. False as soon as something is wrong.
+    pub fn feed(&mut self, mut piece: &[u8]) -> bool {
+        while self.good && !piece.is_empty() {
+            let Some(left) = self.left else {
+                self.good = false; // more bytes than pages
+                break;
+            };
+            let (now, later) = piece.split_at(left.min(piece.len()));
+            self.sum.update(now);
+            self.left = left.checked_sub(now.len());
+            piece = later;
+            self.turn();
+        }
+        self.good
+    }
+
+    /// Whether every page came, whole and as it was packed.
+    pub fn done(self) -> bool {
+        self.good && self.left.is_none()
+    }
+}

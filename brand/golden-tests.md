@@ -18,7 +18,7 @@ Fixed checks for all three:
 > Make the first screen of the HookProbe website for a small-office owner. Say that protection runs on their own device, that
 > findings come with evidence, and what the shared vision is.
 
-Also: one headline of up to 8 words; one primary button; it works at 375px and 1440px; the shared vision reads as a goal, not a
+Also: Jet Black with the dot grid and one lit dot; one headline of up to 12 words; one primary button; it works at 375px and 1440px; the shared vision reads as a goal, not a
 live feature.
 
 ## B. Dashboard widget

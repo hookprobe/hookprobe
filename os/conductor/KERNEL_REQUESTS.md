@@ -1070,3 +1070,33 @@ KR-10. Signed with the same gate seed, tag `test/hnx`: bench files, not for rele
   bytes, engine entry and node form alike.
 
 Putting the prefixes on fortress001 waits for the operator's word, as before.
+
+## KR-13 — A speed test of the event store's packing on the A76 (2026-12-29)
+
+**Why.** The operator accepted the design of the event store HSDE on 2026-12-29. Its block format is to be fixed only after an
+A76 has measured it (`docs/design/hsde-architecture-2026-12-29.md`, sections 4 and 12, phase 1b).
+
+**What exists.** `os/conductor/hsde-store`, `no_std`, no allocation, no unsafe code, no floating point, no dependency.
+`probe::row(width, memory, work, clock)` runs one width and returns ticks for packing, both layouts, a filter and a grouping.
+It checks its own answers: `wrong` must be 0.
+
+**The smallest form of the request**
+- A bench image calls it for the six `probe::WIDTHS` and prints the rows. Clock: `CNTVCT_EL0` or the cycle counter; please print which, and its rate.
+- Memory: 4 MiB or more, so that it is not the cache that is measured, and 24 KiB for `Work`. **`Work` must not stand on a worker core's 16 KiB stack.**
+- If it fits: once on a worker core with vector instructions, once on core 0 without. The second shows what an isolated program gets today.
+- Three runs each. No disk, no network, no storage. It can share a session with another test.
+
+**Not needed:** a new role for a worker core, an isolated server, anything in the shipping image. **The CM5 run needs the operator's word in
+HomePods' session.**
+
+## KR-14 — Rights of installed programs (2026-12-29)
+
+The operator accepted ADR 0095 on 2026-12-29. Asked now: a review of `docs/adr/0095-rights-of-installed-programs.md`, and the rights check first in `feat/apps`.
+
+| # | Question or work | Note |
+|---|---|---|
+| 1 | Can the kernel check each of the five rights without trusting the program? | D2. The amounts are first values; please lower them where memory asks for it |
+| 2 | Read the rights in `hal::workload` | The area is bytes 72 to 208 of the manifest, inside the part that must be zero today. `app-rights` has no dependency and no unsafe code |
+| 3 | A web page's ticket and the head of its answer | D3. Both are the kernel's work, never the program's |
+| 4 | Where a program runs that is not ours | D5, open. On a worker core it needs an amendment to ADR 0060 |
+| 5 | First user | The page server: `Io` and `Front`, nothing else |

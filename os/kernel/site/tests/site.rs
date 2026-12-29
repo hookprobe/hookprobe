@@ -1,0 +1,343 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! The packages here are built by hand from the table in the crate's description, not by `sitepack`: two readings of one format.
+use heqk_site::{answer, are_lines, front, is_address, is_path, Kind, Refusal, Site, HEAD_MAX, OUT, TYPES};
+use sha2::{Digest, Sha256};
+
+const LINES: &str = "X-Content-Type-Options: nosniff\r\nStrict-Transport-Security: max-age=1\r\n";
+
+struct E<'a>(&'a str, u8, u8, u8, u8, &'a [u8]); // path, kind, gzip, type, lasting, page or address
+
+fn package(lines: &str, entries: &[E]) -> Vec<u8> {
+    let (mut table, mut text, mut pages) = (vec![], lines.as_bytes().to_vec(), vec![]);
+    for E(path, kind, gzip, content, lasting, body) in entries {
+        table.extend((text.len() as u32).to_le_bytes());
+        table.extend((path.len() as u16).to_le_bytes());
+        text.extend(path.as_bytes());
+        table.extend([*kind, *gzip, *content, *lasting, 0, 0]);
+        let place = if *kind == 0 { &mut pages } else { &mut text };
+        table.extend((place.len() as u32).to_le_bytes());
+        table.extend((body.len() as u32).to_le_bytes());
+        place.extend(*body);
+        table.extend([0; 12]);
+        table.extend(if *kind == 0 { Sha256::digest(body).to_vec() } else { vec![0; 32] });
+    }
+    let mut p = b"HQSITE1\0".to_vec();
+    p.extend(7u64.to_le_bytes());
+    p.extend(((64 + table.len() + text.len() + pages.len()) as u64).to_le_bytes());
+    p.extend((entries.len() as u32).to_le_bytes());
+    p.extend((text.len() as u32).to_le_bytes());
+    p.extend((lines.len() as u32).to_le_bytes());
+    p.extend([0; 28]);
+    [p, table, text, pages].concat()
+}
+
+fn pages() -> Vec<E<'static>> {
+    vec![
+        E("/", 0, 1, 1, 0, b"<front, zipped>"),
+        E("/404.html", 0, 0, 1, 0, b"nothing here"),
+        E("/_astro/a.css", 0, 0, 2, 1, b"css"),
+        E("/blog/", 0, 0, 1, 0, b"blog"),
+        E("/caf\u{e9}", 0, 0, 6, 0, b"coffee"),
+        E("/empty.txt", 0, 0, 6, 0, b""),
+        E("/gone/", 1, 0, 0, 0, b"/blog/"),
+        E("/lent/", 2, 0, 0, 0, b"/"),
+        E("/new", 2, 0, 0, 0, b"https://example.org/new"),
+        E("/old", 1, 0, 0, 0, b"/blog/"),
+    ]
+}
+
+fn open(p: &[u8]) -> Result<Site<'_>, Refusal> {
+    Site::open(front(p).and_then(|n| p.get(..n)).ok_or(Refusal::Shape)?)
+}
+
+struct Got {
+    status: u16,
+    head: String,
+    body: Vec<u8>,
+    keep: bool,
+    used: usize,
+}
+
+fn ask_in(p: &[u8], request: &[u8]) -> Option<Got> {
+    let mut out = [0; OUT];
+    let a = answer(&open(p).unwrap(), request, &mut out)?;
+    let head = String::from_utf8(out[..a.head].to_vec()).unwrap();
+    assert!(head.starts_with(&format!("HTTP/1.1 {} ", a.status)) && head.ends_with("\r\n\r\n") && head.matches("\r\n\r\n").count() == 1, "{head}");
+    assert!(head.contains(if a.keep { "\r\nConnection: keep-alive\r\n" } else { "\r\nConnection: close\r\n" }), "{head}");
+    assert_eq!(head.matches("Content-Length").count(), usize::from(a.status != 304), "{head}");
+    Some(Got { status: a.status, head, body: p[a.from..a.from + a.bytes].to_vec(), keep: a.keep, used: a.used })
+}
+
+fn ask(request: &str) -> Got {
+    ask_in(&package(LINES, &pages()), request.as_bytes()).expect("an answer")
+}
+
+fn get(path: &str) -> Got {
+    ask(&format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n"))
+}
+
+fn with(line: &str) -> Got {
+    ask(&format!("GET / HTTP/1.1\r\nHost: x\r\n{line}\r\n\r\n"))
+}
+
+#[test]
+fn a_page_is_its_own_bytes() {
+    let g = get("/");
+    assert_eq!((g.status, g.body.as_slice(), g.keep, g.used), (200, b"<front, zipped>".as_slice(), true, 27));
+    for line in ["Content-Type: text/html; charset=utf-8", "Content-Length: 15", "Content-Encoding: gzip", "Vary: Accept-Encoding", "X-Content-Type-Options: nosniff",
+        "Cache-Control: public, max-age=0, s-maxage=60, stale-while-revalidate=300"] {
+        assert!(g.head.contains(&format!("\r\n{line}\r\n")), "{line} in {}", g.head);
+    }
+    let g = get("/_astro/a.css");
+    assert!(g.head.contains("Cache-Control: public, max-age=31536000, immutable\r\n") && !g.head.contains("gzip") && !g.head.contains("Vary"), "{}", g.head);
+    assert_eq!((get("/empty.txt").status, get("/empty.txt").body.len()), (200, 0));
+    assert_eq!(get("/?utm_source=a&b=/c?d").status, 200);
+}
+
+#[test]
+fn head_is_the_answer_without_the_page() {
+    let (h, g) = (ask("HEAD /blog/ HTTP/1.1\r\nHost: x\r\n\r\n"), get("/blog/"));
+    assert_eq!((h.status, h.head, h.body.len()), (200, g.head, 0));
+}
+
+#[test]
+fn what_is_not_there() {
+    let g = get("/nope");
+    assert_eq!((g.status, g.body.as_slice(), g.keep), (404, b"nothing here".as_slice(), true));
+    let bare = package("", &[E("/", 0, 0, 1, 0, b"x")]);
+    let g = ask_in(&bare, b"GET /nope HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+    assert_eq!((g.status, g.body.len(), g.keep), (404, 0, true));
+    for p in ["/../etc/passwd", "/blog/../", "/blog//", "//example.org", "/%2e%2e/", "/blog%2f..%2f", "/\\", "/Blog/"] {
+        assert_eq!(get(p).status, 404, "{p}");
+    }
+    // the page for it is no answer that a visitor may keep as "not changed"
+    assert_eq!(ask("GET /nope HTTP/1.1\r\nHost: x\r\nIf-None-Match: *\r\n\r\n").status, 404);
+}
+
+#[test]
+fn one_page_has_one_path() {
+    assert_eq!((get("/caf%C3%A9").status, get("/caf%c3%a9").status, get("/%62log/").status), (200, 200, 200));
+    for bad in ["/%", "/%4", "/%zz", "/%00", "/%0d%0aX:1", "/%7f", "/%ff"] {
+        assert_eq!((get(bad).status, get(bad).keep), (400, false), "{bad}");
+    }
+    assert_eq!((get(&format!("/{}", "a".repeat(511))).status, get(&format!("/{}", "a".repeat(512))).status), (404, 414));
+}
+
+#[test]
+fn redirects() {
+    for (path, status, to) in [("/old", 301, "/blog/"), ("/old?a=1", 301, "/blog/"), ("/new", 302, "https://example.org/new"), ("/blog", 301, "/blog/"),
+        ("/blog?utm=1", 301, "/blog/?utm=1"), ("/%62log", 301, "/%62log/"),
+        // Google knows old addresses without the slash: one step to the new one, not "not found"
+        ("/gone/", 301, "/blog/"), ("/gone", 301, "/blog/"), ("/gone?a=1", 301, "/blog/"), ("/lent", 302, "/")] {
+        let g = get(path);
+        assert_eq!((g.status, g.body.len(), g.keep), (status, 0, true), "{path}");
+        assert!(g.head.contains(&format!("\r\nLocation: {to}\r\n")), "{path}: {}", g.head);
+    }
+    let long = get(&format!("/blog?{}", "q".repeat(513)));
+    assert!(long.status == 301 && long.head.contains("\r\nLocation: /blog/\r\n"));
+    assert!(get(&format!("/blog?{}", "q".repeat(512))).head.contains("/blog/?q"));
+}
+
+#[test]
+fn a_page_that_has_not_changed_is_not_sent_again() {
+    let tag = get("/").head.split("ETag: ").nth(1).unwrap().split("\r\n").next().unwrap().to_string();
+    assert_eq!(tag.len(), 34);
+    for known in [tag.clone(), format!("W/{tag}"), format!("\"a\" , {tag}"), "*".into()] {
+        let g = with(&format!("If-None-Match: {known}"));
+        assert_eq!((g.status, g.body.len(), g.keep), (304, 0, true), "{known}");
+        assert!(g.head.contains(&format!("ETag: {tag}\r\n")) && g.head.contains("Cache-Control"), "{}", g.head);
+    }
+    for other in ["\"a\"", &tag[..33], ""] {
+        assert_eq!(with(&format!("If-None-Match: {other}")).status, 200, "{other}");
+    }
+}
+
+#[test]
+fn who_cannot_read_gzip_is_told() {
+    for yes in ["gzip", "br, gzip;q=0.5", "GZIP", "*", "x-gzip", "deflate , gzip ; q=1", "*;q=0, gzip"] {
+        assert_eq!(with(&format!("Accept-Encoding: {yes}")).status, 200, "{yes}");
+    }
+    for no in ["identity", "br", "gzip;q=0", "gzip; q=0.000", "*;q=0", "gzip;q=0, *", ""] {
+        assert_eq!(with(&format!("Accept-Encoding: {no}")).status, 406, "{no}");
+    }
+    assert_eq!(ask("GET /blog/ HTTP/1.1\r\nHost: x\r\nAccept-Encoding: identity\r\n\r\n").status, 200);
+}
+
+#[test]
+fn an_unclear_request_ends_the_connection() {
+    let long = format!("GET / HTTP/1.1\r\nHost: x\r\nA: {}\r\n\r\n", "a".repeat(HEAD_MAX));
+    for (status, request) in [
+        (400, "GET / HTTP/1.1\r\n\r\n"), (400, "GET / HTTP/1.1\r\nHost: a\r\nHost: a\r\n\r\n"), (400, "GET  / HTTP/1.1\r\nHost: x\r\n\r\n"),
+        (400, "GET / HTTP/1.1 \r\nHost: x\r\n\r\n"), (400, "GET /\r\nHost: x\r\n\r\n"), (400, "GET http://x/ HTTP/1.1\r\nHost: x\r\n\r\n"),
+        (400, "GET /#a HTTP/1.1\r\nHost: x\r\n\r\n"), (400, "GET /\t HTTP/1.1\r\nHost: x\r\n\r\n"), (400, "GET / FTP/1\r\nHost: x\r\n\r\n"),
+        (400, "GET / HTTP/1.1\r\nHost: x\r\n folded\r\n\r\n"), (400, "GET / HTTP/1.1\r\nHost : x\r\n\r\n"), (400, "GET / HTTP/1.1\r\nHost: x\r\nno colon\r\n\r\n"),
+        (400, "GET / HTTP/1.1\r\nHost: x\r\n: x\r\n\r\n"), (400, "GET / HTTP/1.1\r\nHost: x\nA: b\r\n\r\n"), (400, "GET / HTTP/1.1\r\nHost: x\rA: b\r\n\r\n"),
+        (400, "GET / HTTP/1.1\r\nHost: x\r\nA: \0\r\n\r\n"), (400, "GET / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n"),
+        (400, "GET / HTTP/1.1\r\nHost: x\r\ntransfer-encoding: identity\r\nContent-Length: 0\r\n\r\n"), (400, "GET / HTTP/1.1\r\nHost: x\r\nContent-Length: +0\r\n\r\n"),
+        (400, "GET / HTTP/1.1\r\nHost: x\r\nContent-Length:\r\n\r\n"), (413, "GET / HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nhello"),
+        (413, "GET / HTTP/1.1\r\nHost: x\r\nContent-Length: 00\r\n\r\n"), (400, "\r\nGET / HTTP/1.1\r\nHost: x\r\n\r\n"),
+        (405, "POST / HTTP/1.1\r\nHost: x\r\n\r\n"), (405, "get / HTTP/1.1\r\nHost: x\r\n\r\n"), (505, "GET / HTTP/2.0\r\nHost: x\r\n\r\n"), (431, &long),
+    ] {
+        let g = ask(request);
+        assert_eq!((g.status, g.keep, g.body.len()), (status, false, 0), "{request:?}");
+    }
+    assert!(ask("POST / HTTP/1.1\r\nHost: x\r\n\r\n").head.contains("\r\nAllow: GET, HEAD\r\n"));
+    assert_eq!(with("Content-Length: 0").status, 200);
+    assert_eq!(with("A: \u{e9}\t b").status, 200);
+}
+
+#[test]
+fn who_closes() {
+    for (line, keep) in [("Connection: close", false), ("connection: Upgrade, Close", false), ("Connection: keep-alive", true), ("Connection: closer", true)] {
+        assert_eq!((with(line).keep, with(line).status), (keep, 200), "{line}");
+    }
+    let old = ask("GET / HTTP/1.0\r\n\r\n");
+    assert_eq!((old.status, old.keep), (200, false));
+}
+
+#[test]
+fn read_in_pieces_and_two_at_once() {
+    let p = package(LINES, &pages());
+    let two = b"GET /blog/ HTTP/1.1\r\nHost: x\r\n\r\nHEAD / HTTP/1.1\r\nHost: x\r\n\r\n";
+    for n in 0..32 {
+        assert!(ask_in(&p, &two[..n]).is_none(), "{n}");
+    }
+    let first = ask_in(&p, two).unwrap();
+    assert_eq!((first.used, first.body.as_slice()), (32, b"blog".as_slice()));
+    assert_eq!(ask_in(&p, &two[32..]).unwrap().used, two.len() - 32);
+    // what is no request at all is not waited for: a TLS greeting, a binary, a line without an end
+    for junk in [b"\x16\x03\x01\x02\x00".as_slice(), b"\0", b"get / ", b"GETGETGETGETGETGET"] {
+        assert_eq!(ask_in(&p, junk).map(|g| (g.status, g.keep)), Some((400, false)), "{junk:?}");
+    }
+    assert_eq!(ask_in(&p, &[b"GET /".as_slice(), &[b'a'; HEAD_MAX]].concat()).unwrap().status, 431);
+}
+
+#[test]
+fn the_longest_head_of_an_answer_fits() {
+    let lines = format!("A: {}\r\n", "b".repeat(2043));
+    let to = format!("/{}", "c".repeat(511));
+    let from = format!("/{}/", "d".repeat(510));
+    let p = package(&lines, &[E(&from, 0, 1, 7, 1, b"x"), E("/z", 1, 0, 0, 0, to.as_bytes())]);
+    let g = ask_in(&p, b"GET /z HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+    assert!(g.status == 301 && g.head.contains(&to));
+    // every letter of the path written as three, which a visitor may do
+    let g = ask_in(&p, format!("GET /{}?{} HTTP/1.1\r\nHost: x\r\n\r\n", "%64".repeat(510), "q".repeat(512)).as_bytes()).unwrap();
+    assert!(matches!(g.status, 301 | 500), "{}", g.status);
+    assert_eq!(ask_in(&p, format!("GET {from} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()).unwrap().status, 200);
+}
+
+#[test]
+fn a_package_is_checked_to_the_last_byte() {
+    let good = package(LINES, &pages());
+    let site = open(&good).unwrap();
+    assert_eq!((site.len(), site.is_empty(), site.generation(), site.holds(&good)), (10, false, 7, true));
+    assert_eq!(site.find("/old").map(|p| (p.kind, p.to)), Some((Kind::Moved, "/blog/")));
+    assert!(site.page(10).is_none() && site.find("/blog").is_none());
+    let front = front(&good).unwrap();
+    // one bit anywhere: refused, or another thing to sign, or not the pages that were packed
+    for at in 0..good.len() {
+        for bit in 0..8 {
+            let mut bad = good.clone();
+            bad[at] ^= 1 << bit;
+            let same = heqk_site::front(&bad) == Some(front) && open(&bad).is_ok_and(|s| s.message() == site.message() && s.holds(&bad));
+            assert!(!same, "byte {at}, bit {bit}");
+        }
+    }
+    for n in 0..front {
+        assert!(Site::open(&good[..n]).is_err(), "{n}");
+    }
+    assert!(Site::open(&good[..front + 1]).is_err() && !site.holds(&good[..good.len() - 1]) && !site.holds(&[good.as_slice(), b"x"].concat()));
+}
+
+#[test]
+fn what_is_signed_can_be_read() {
+    let good = package(LINES, &pages());
+    let front = front(&good).unwrap();
+    let m = open(&good).unwrap().message();
+    assert_eq!((&m[..10], &m[10..18], &m[18..26]), (b"HQ-site-v1".as_slice(), 7u64.to_le_bytes().as_slice(), (good.len() as u64).to_le_bytes().as_slice()));
+    assert_eq!(m[26..], Sha256::digest(&good[..front])[..]);
+}
+
+#[test]
+fn the_pages_may_come_in_pieces_of_any_size() {
+    let good = package(LINES, &pages());
+    let (site, from) = (open(&good).unwrap(), front(&good).unwrap());
+    let read = |bytes: &[u8], size: usize| {
+        let mut pages = site.pages();
+        let fed = bytes.chunks(size).fold(true, |_, piece| pages.feed(piece));
+        (fed, pages.done())
+    };
+    let body = &good[from..];
+    for size in 1..=body.len() + 1 {
+        assert_eq!(read(body, size), (true, true), "{size}");
+        assert!(!read(&body[..body.len() - 1], size).1 && !read(&[body, b"x"].concat(), size).1, "{size}");
+        for at in 0..body.len() {
+            let mut bad = body.to_vec();
+            bad[at] ^= 1;
+            assert!(!read(&bad, size).1, "{size}, {at}");
+        }
+    }
+    // no pages at all, only empty ones, and an empty one at the end
+    for (entries, body) in [(vec![], b"".as_slice()), (vec![E("/a", 0, 0, 1, 0, b""), E("/b", 0, 0, 1, 0, b"")], b""), (vec![E("/a", 0, 0, 1, 0, b"x"), E("/b", 0, 0, 1, 0, b"")], b"x")] {
+        let p = package("", &entries);
+        let site = open(&p).unwrap();
+        let mut pages = site.pages();
+        assert!(pages.feed(body) && pages.done() && site.holds(&p));
+        assert!(!site.pages().feed(b"yy"));
+    }
+}
+
+#[test]
+fn what_is_no_package() {
+    let why = |lines: &str, entries: &[E]| open(&package(lines, entries)).err();
+    let page = |path| E(path, 0, 0, 1, 0, b"x");
+    for path in ["", "a", "//", "/a//b", "/..", "/a/./b", "/a?b", "/a#b", "/a\\b", "/a\nb", "/a\x7fb"] {
+        assert_eq!(why("", &[page(path)]), Some(Refusal::Path), "{path:?}");
+        assert!(!is_path(path));
+    }
+    assert_eq!(why("", &[page("/a"), page("/a")]), Some(Refusal::Path));
+    assert_eq!(why("", &[page("/b"), page("/a")]), Some(Refusal::Path));
+    for to in ["", "blog", "//example.org", "http://example.org", "javascript:x", "https://", "https:///x", "/a b", "/a\r\nX: y", "/\u{e9}", "/a\\b", "/\"", "/<"] {
+        assert_eq!(why("", &[E("/a", 1, 0, 0, 0, to.as_bytes())]), Some(Refusal::Address), "{to:?}");
+        assert!(!is_address(to));
+    }
+    assert_eq!(why("", &[E("/a", 1, 1, 0, 0, b"/b")]), Some(Refusal::Address));
+    for e in [E("/a", 3, 0, 1, 0, b""), E("/a", 0, 2, 1, 0, b""), E("/a", 0, 0, TYPES.len() as u8, 0, b""), E("/a", 0, 0, 1, 2, b"")] {
+        assert_eq!(why("", &[e]), Some(Refusal::Unknown));
+    }
+    for lines in ["X", "X: y", "X: y\r\n\r\n", "X y\r\n", "X : y\r\n", "X: \r\n", "X: a\nb\r\n", "Content-Length: 5\r\n", "set-cookie: a=b\r\n", "X: y\r\nLOCATION: /\r\n", "X: \u{e9}\r\n"] {
+        assert_eq!(why(lines, &[]), Some(Refusal::Line), "{lines:?}");
+    }
+    assert!(are_lines("") && !are_lines(&format!("A: {}\r\n", "b".repeat(2044))));
+    assert!(open(&package("", &[])).unwrap().is_empty());
+    // two pages over the same bytes, and a page behind the end
+    for (at, to) in [(64 + 64 + 12, 0u32), (64 + 64 + 12, 2)] {
+        let mut p = package("", &[page("/a"), page("/b")]);
+        p[at..at + 4].copy_from_slice(&to.to_le_bytes());
+        assert_eq!(open(&p).err(), Some(Refusal::Shape));
+    }
+}
+
+#[test]
+fn no_input_stops_it() {
+    let (p, mut x) = (package(LINES, &pages()), 1u64);
+    let site = open(&p).unwrap();
+    let words: [&[u8]; 22] = [b"GET ", b"HEAD ", b"/", b"/blog", b"%", b"%2e", b"?", b" HTTP/1.1", b" HTTP/1.0", b"\r\n", b"\r", b"\n", b"\r\n\r\n", b"Host: x", b"Content-Length: ", b"0",
+        b"If-None-Match: \"", b"Accept-Encoding: gzip;q=", b"Connection: close", b":", b"\xff", b","];
+    let mut out = [0; OUT];
+    let mut full = 0;
+    for n in 0..200_000 {
+        // every second one starts well, so that the later lines are reached too
+        let mut request = if n % 2 == 0 { vec![] } else { b"GET /blog/ HTTP/1.1\r\nHost: x\r\n".to_vec() };
+        for _ in 0..12 {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            request.extend(words[(x >> 40) as usize % words.len()]);
+        }
+        if let Some(a) = answer(&site, &request, &mut out) {
+            assert!(a.head <= OUT && a.from + a.bytes <= p.len() && a.used <= request.len() && a.keep == (a.used > 0));
+            assert!(a.bytes == 0 || a.from >= front(&p).unwrap());
+            full += usize::from(a.status == 200);
+        }
+    }
+    assert!(full > 1000, "{full}");
+}

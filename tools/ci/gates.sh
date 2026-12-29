@@ -160,6 +160,7 @@ gate_g1() {
   step "host tests: htp-noise suite 2 (msg1 with device signature suites, P-256)" bash -c "cd os/kernel/htp-noise && CARGO_TARGET_DIR=$(tdir htp-noise) cargo +stable test --release --features test-seeds,suite2 --target $HOST_TRIPLE suites"
   step "host tests: heqk-worker (SMP worker rings + jobs)" bash -c "cd os/kernel/worker && CARGO_TARGET_DIR=$(tdir worker) cargo +stable test --release --target $HOST_TRIPLE"
   step "host tests: the record of acts on a device (ADR 0092 D8)" bash -c "cd os/kernel/actlog && CARGO_TARGET_DIR=$(tdir actlog) cargo +stable clippy --release --locked --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir actlog) cargo +stable test --release --locked --target $HOST_TRIPLE"
+  step "host tests: page server for a public website, and its package" bash -c "(cd os/kernel/site && CARGO_TARGET_DIR=$(tdir site) cargo +stable clippy --release --locked --all-targets --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir site) cargo +stable test --release --locked --target $HOST_TRIPLE) && cd tools/build/sitepack && CARGO_TARGET_DIR=$(tdir site) cargo +stable clippy --release --locked --all-targets --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir site) cargo +stable test --release --locked --target $HOST_TRIPLE"
   step "host tests: heqk-tlsprov"      bash -c "cd os/kernel/tlsprov && CARGO_TARGET_DIR=$(tdir tlsprov) cargo +stable test --release --target $HOST_TRIPLE"
   # ADR 0092 step 3: the passkey check; its lints (no indexing, no unwrap, no unchecked arithmetic) are in the crate.
   step "host tests: passkey check (W3C examples + attacks)" bash -c "cd os/kernel/passkey && CARGO_TARGET_DIR=$(tdir passkey) cargo +stable clippy --release --locked --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir passkey) cargo +stable test --release --locked --target $HOST_TRIPLE"
@@ -188,11 +189,13 @@ gate_g1() {
   # Its test programs run side by side: one after another they took 11 minutes.
   if in_scope conductor "host tests: heqk Conductor (os/conductor)"; then
   step "host tests: heqk Conductor (os/conductor)" bash -c "cd os/conductor && CARGO_TARGET_DIR=$(tdir conductor) python3 -I '$ROOT/tools/ci/cargo_test_parallel.py' -- --workspace --release --locked --target $HOST_TRIPLE"
+  step "the Conductor's libraries build for heqk's processor" bash -c "CARGO_TARGET_DIR=$(tdir conductor) python3 -I '$ROOT/tools/ci/heqk_target.py' os/conductor"
   fi
   # Receive-only RF sensing decision cores (os/rf): Remote ID and DJI DroneID parsers, the ExpressLRS burst-list
-  # detector, and the evidence hand-off type. no_std, no dependencies, not wired into the kernel; host tests only.
+  # detector, and the evidence hand-off type. no_std, no dependencies, not wired into the kernel; host tests, and a build check for heqk's processor.
   if in_scope rf "host tests: RF sensing decision cores (os/rf)"; then
   step "host tests: RF sensing decision cores (os/rf)" bash -c "cd os/rf && CARGO_TARGET_DIR=$(tdir rf) RUSTUP_TOOLCHAIN=stable python3 -I '$ROOT/tools/ci/cargo_test_parallel.py' -- --workspace --release --locked --target $HOST_TRIPLE"
+  step "the RF libraries build for heqk's processor" bash -c "CARGO_TARGET_DIR=$(tdir rf) python3 -I '$ROOT/tools/ci/heqk_target.py' os/rf"
   fi
   # ADR 0070: the browser flasher's rpiboot + HQFL host code against mock devices (no dependencies, no npm).
   if need node; then

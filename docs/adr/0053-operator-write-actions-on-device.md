@@ -58,6 +58,7 @@ Requires: CSRF token plumbing in `http.rs`/`mcauth.rs`, a typed action table, th
 | S6 | Emergency recovery independent of Mission Control | power cycle clears every session action; signed files remain the authority |
 | S7 | A temporary exception never silently becomes permanent | no action kind writes a file or changes WAN / firewall / trust; there is no "make permanent" path; no kind disables enforcement |
 | S8 | (ADR 0023) the management path always passes | `hold_ip` on an address inside the management floor is refused at submit and ignored by the hook (`[P-actions]` sub-check) |
+| S9 | (2026-12-29, proposed; ported from the previous system's block ledger) an address that very many services share is never held | `hal::sharedaddr`: Cloudflare's published IPv4 ranges and the public name servers of Cloudflare, Google, Quad9 and OpenDNS; `hold_ip` is refused at submit with the reason (`[P-actions]` sub-check) |
 
 Kinds built: `ack`, `hold_ip` (TTL), `isolate` (TTL, re-auth → quarantine policy, DHCP/DNS still work), `shield_pause` (G22: ≤ 1 h kernel-enforced, re-auth, lifts only the blocklists for one client — logged as `paused`), `shield_allow`
 (TTL, re-auth, never overrides DDR/canary/relay/DoH controls). UI: Investigate (Acknowledge, Hold source 1 h),

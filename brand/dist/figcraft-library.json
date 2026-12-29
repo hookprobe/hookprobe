@@ -2878,7 +2878,7 @@
    "name": "hero",
    "props": {
     "fill": {
-     "$var": "surface/canvas"
+     "$var": "surface/brand"
     },
     "layout": "horizontal",
     "padding": [
@@ -2905,7 +2905,7 @@
     "lineHeight": 76,
     "letterSpacing": -2.16,
     "fill": {
-     "$var": "text/strong"
+     "$var": "text/on-brand"
     }
    }
   }
@@ -3059,10 +3059,10 @@
     },
     "layout": "horizontal",
     "padding": [
-     96,
-     96,
-     96,
-     96
+     80,
+     80,
+     80,
+     80
     ],
     "sizingH": "hug",
     "sizingV": "hug"

@@ -37,6 +37,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "app-rights"
+version = "0.0.26"
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -663,6 +667,10 @@ dependencies = [
  "hpsf",
  "sha2 0.10.9",
 ]
+
+[[package]]
+name = "hsde-store"
+version = "0.0.26"
 
 [[package]]
 name = "hsp-client"

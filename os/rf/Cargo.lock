@@ -109,6 +109,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "navigation-health"
+version = "0.0.26"
+dependencies = [
+ "sensor-ingest",
+]
+
+[[package]]
 name = "node-exchange"
 version = "0.0.26"
 dependencies = [
@@ -171,6 +178,7 @@ dependencies = [
  "evidence-time",
  "hop-detector",
  "iq-spectrum",
+ "navigation-health",
  "node-exchange",
  "radio-environment",
  "remoteid-decoder",

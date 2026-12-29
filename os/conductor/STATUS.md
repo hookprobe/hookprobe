@@ -263,3 +263,22 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
     stream's messages (`htp-wire/src/renew.rs`), tested on the Mac only. Not built: the device's side (kernel, needs the
     operator's yes there), the server, the witnesses. Open for the operator: the three places, who makes and holds the
     keys, who runs the server, and which session wires the weekly job.
+
+## 8. The event store HSDE (added 2026-12-29)
+
+Design accepted by the operator 2026-12-29: `docs/design/hsde-architecture-2026-12-29.md`.
+
+| Phase | State |
+|---|---|
+| 1b, packing and speed test | `hsde-store` built and tested on the build host. **Not measured on a CM5** (KR-13) |
+| 2, events, saving, start after a cut | Waits for the result of 1b, which needs the operator's word for a CM5 run. Amendment A6 of ADR 0089: the kernel session agrees (2026-12-29); K-NIR has not answered. Starts with detections, the only records that exist today |
+| 3 to 7 | Not started |
+
+## 9. Programs that users install (added 2026-12-29)
+
+| Part | State |
+|---|---|
+| What a program may do | ADR 0095, **accepted by the operator 2026-12-29**. The kernel session's review is open |
+| Reader and writer of the rights | `app-rights`, built and tested on the build host, fuzzed. **The kernel does not use it** |
+| Enforcing the rights, installing without a restart | Not started. The kernel session creates `feat/apps` with the operator's yes (2026-12-29): the rights check and giving memory back first, installing at run time after both (KR-14) |
+| A kit to write programs, with an example | Not started. Waits for the exchange memory's layout |

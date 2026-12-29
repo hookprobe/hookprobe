@@ -241,11 +241,12 @@ of its own.
 | Any band | A file of raw samples through the whole chain; around 162 MHz and 1090 MHz also through the readers of the two rows below, and at 15.36 million samples a second through the DroneID reader | `capture-replay` | The chain's counts and a score against stated stretches; counts of ships', aircraft's and DJI drones' position reports |
 | 161.975 and 162.025 MHz | Ships' position reports, from a receiver's lines of text or from raw samples of one channel at 38 400 to 192 000 a second (made-up samples and one published recording). No receiver is chosen | `ais-decoder` | The position a sender claims, and "implausible track" for two reports that cannot both be true. The message with a vessel's name is not read |
 | 1090 MHz | Aircraft position and velocity reports, from frames of 14 bytes or from raw samples of the band at 2 to 20 million a second (made-up samples and one published recording). No receiver is chosen | `adsb-decoder` | The position, altitude and velocity a sender claims, and "implausible track" for two places that cannot both be true. The message with a call sign is not read |
+| 1575.42 MHz | How well a u-blox M8 or F10 navigation module receives, from its own reports of gain and carrier to noise (made-up reports only; no module has been connected) | `navigation-health` | "Reception degraded" when both fell (OP-12), a fall of the gain with a rise of the carrier as a fact of its own, a lost fix or an antenna fault (OP-11). No position is read |
 
-No code exists yet for: a navigation module's own health figures (1575.42 MHz), or a separated tracker tag. The
+No code exists yet for: a separated tracker tag. The
 watch for our network name on an address outside our own set exists (`radio-environment`, host tests only). The aircraft broadcast on 978 MHz used in the United States is another format; it is not read and is not a backlog item. For the 433 MHz and 863 to 870 MHz bands the narrow set-up of
 `steady-detector` exists and is tested on made-up spectra; its thresholds wait for recordings. The time on
-air in an alarm slice over one hour is set beside one device's limit by `slice-airtime`, on made-up spectra only; a meter beside the detector counts each slice's own bins, so short transmissions are counted too. They are backlog items U-2 and U-5 to U-7 of [`SPECTRUM_AWARE_BACKLOG.md`](../roadmap/SPECTRUM_AWARE_BACKLOG.md).
+air in an alarm slice over one hour is set beside one device's limit by `slice-airtime`, on made-up spectra only; a meter beside the detector counts each slice's own bins, so short transmissions are counted too. They are backlog items U-2, U-6 and U-7 of [`SPECTRUM_AWARE_BACKLOG.md`](../roadmap/SPECTRUM_AWARE_BACKLOG.md).
 
 ## 6. Which receiver reaches what
 

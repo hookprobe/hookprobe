@@ -186,9 +186,9 @@ class Records(unittest.TestCase):
     def test_two_hundred_records_take_under_a_second(self):
         for i in range(200):
             self.write(f"{records.FOLDER}/claims/c{i}.json", json.dumps({**GOOD, "id": f"c{i}"}))
-        start = time.perf_counter()
+        start = time.process_time()         # our own work, not that of a busy computer
         self.assertEqual(self.found(), [])
-        self.assertLess(time.perf_counter() - start, 1)
+        self.assertLess(time.process_time() - start, 1)
 
     def test_the_table_shows_what_may_be_used_and_survives_a_broken_record(self):
         kinds = {"claims": {"a": {**GOOD, "id": "a", "status": "Tested in QEMU", "evidence": [QEMU, {**QEMU, "ref": "[P-two] PASS"}]}, "b": GOOD, "c": {**GOOD, "state": "rejected"}, "d": {"id": 4},

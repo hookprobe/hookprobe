@@ -57,7 +57,7 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 36] = [
+pub const TARGETS: [(&str, Check); 37] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
@@ -94,6 +94,7 @@ pub const TARGETS: [(&str, Check); 36] = [
     ("channel_cut", channel_cut),
     ("droneid_levels", droneid_levels),
     ("droneid_samples", droneid_samples),
+    ("navigation_health", navigation_health),
 ];
 
 const SENSOR: u32 = 7;
@@ -10994,4 +10995,406 @@ pub fn droneid_samples_run(data: &[u8]) -> DroneIdRun {
 ///   or 2 kHz with the most of that noise.
 pub fn droneid_samples(data: &[u8]) {
     droneid_samples_run(data);
+}
+
+/// The steps of one [`navigation_health()`] run, and the bytes of its serial line.
+pub const NAVIGATION_STEPS: usize = 64;
+pub const NAVIGATION_LINE: usize = 8_192;
+/// The gains and the times a run chooses from. The usual range of the gain is 3000 to 5000.
+pub const NAVIGATION_GAINS: [u16; 8] = [4_000, 2_999, 3_000, 5_000, 5_001, 0, 8_191, 8_192];
+pub const NAVIGATION_HOLD_US: [u64; 4] = [5_000_000, 0, 1_000_000, 3_000_000];
+pub const NAVIGATION_GAP_US: [u64; 4] = [1_000_000, 0, 999_999, 4_000_000];
+pub const NAVIGATION_STEP_US: [u64; 8] = [1_000_000, 0, 1, 999_999, 1_000_001, 4_000_000, 4_000_001, 1 << 60];
+pub const NAVIGATION_STRONGEST: [u8; 4] = [4, 1, 12, 32];
+
+/// What one [`navigation_health()`] run came to.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NavigationRun {
+    pub frames: u32,
+    /// Reports read, and frames of one of the three messages refused.
+    pub reports: u32,
+    pub refused: u32,
+    /// Facts said of reception, the fix and the antenna.
+    pub said: [u32; 3],
+}
+
+/// The serial line of one run: its bytes, and when each stretch of them came.
+struct Line {
+    bytes: [u8; NAVIGATION_LINE],
+    len: usize,
+    came: [(usize, u64); NAVIGATION_LINE],
+    pieces: usize,
+    now: u64,
+    /// Which byte of the next frame is spoiled.
+    spoil: Option<u8>,
+}
+
+impl Line {
+    /// `false` when the line is full.
+    fn put(&mut self, bytes: &[u8]) -> bool {
+        let Some(room) = self.bytes.get_mut(self.len..self.len + bytes.len()) else { return false };
+        room.copy_from_slice(bytes);
+        self.len += bytes.len();
+        self.came[self.pieces] = (self.len, self.now);
+        self.pieces += 1;
+        true
+    }
+
+    fn frame(&mut self, class: u8, id: u8, payload: &[u8]) -> bool {
+        let mut f = [0u8; 600];
+        let end = 6 + payload.len();
+        f[..6].copy_from_slice(&[0xB5, 0x62, class, id, payload.len() as u8, (payload.len() >> 8) as u8]);
+        f[6..end].copy_from_slice(payload);
+        [f[end], f[end + 1]] = fletcher(&f[2..end]);
+        if let Some(at) = self.spoil.take() {
+            f[at as usize % (end + 2)] ^= 0x40;
+        }
+        self.put(&f[..end + 2])
+    }
+
+    fn hardware(&mut self, gain: u16, antenna: u8, flags: u8) -> bool {
+        let mut p = [flags; 60];
+        p[18..20].copy_from_slice(&gain.to_le_bytes());
+        p[20] = antenna;
+        self.frame(0x0A, 0x09, &p)
+    }
+
+    /// An F10's gain: up to three blocks, the first band's among them or not.
+    fn bands(&mut self, gain: u16, how: u8, flags: u8) -> bool {
+        let mut p = [flags; 4 + 3 * 24];
+        let count = how >> 4 & 3;
+        (p[0], p[1]) = ((how == 255) as u8, count);
+        for (i, b) in p[4..].as_chunks_mut::<24>().0.iter_mut().enumerate() {
+            b[0] = i as u8 ^ how >> 6;
+            b[2] = how & 7;
+            b[14..16].copy_from_slice(&gain.wrapping_add(i as u16 * 300).to_le_bytes());
+        }
+        self.frame(0x0A, 0x38, &p[..4 + 24 * count as usize])
+    }
+
+    fn satellites(&mut self, count: u8, carrier: u8, mix: u8) -> bool {
+        let mut p = [mix; 8 + 40 * 12];
+        (p[4], p[5]) = (1, count);
+        for (i, s) in p[8..].as_chunks_mut::<12>().0.iter_mut().enumerate() {
+            s[0] = [0, 2, 0, 6][i & 3 & mix as usize];
+            s[2] = carrier.saturating_add((i % 4) as u8);
+            s[8] = 0xF8 | if i % 5 == 4 { mix >> 5 } else { 5 };
+        }
+        self.frame(0x01, 0x35, &p[..8 + 12 * count as usize])
+    }
+
+    fn status(&mut self, kind: u8, flags: u8, more: u8) -> bool {
+        let mut p = [more; 16];
+        (p[4], p[5]) = (kind, flags);
+        self.frame(0x01, 0x03, &p)
+    }
+}
+
+/// Where a hardware message has its noise, its gain, its antenna and its flag, and by how
+/// much the flag is moved up: an M8's by its layout, an F10's in the block of band 0.
+fn hardware_places(kind: [u8; 2], p: &[u8]) -> Option<[usize; 5]> {
+    match kind {
+        [10, 9] if p.len() == 60 => Some([16, 18, 20, 22, 4]),
+        [10, 56] if p.len() >= 4 && p[0] == 0 && p.len() - 4 == p[1] as usize * 24 => {
+            let at = (4..p.len()).step_by(24).find(|at| p[*at] == 0)?;
+            Some([at + 12, at + 14, at + 2, at + 1, 1])
+        }
+        _ => None,
+    }
+}
+
+/// Each field that is handed on, read a second time.
+fn fields_are_those_of(message: &navigation_health::ubx::Message<'_>, kind: [u8; 2], p: &[u8]) {
+    use navigation_health::ubx::{Antenna, Flag, Message};
+    let flag = |f: Flag| [Flag::Unknown, Flag::No, Flag::Yes, Flag::Strongly].iter().position(|x| *x == f);
+    match message {
+        Message::Hardware(h) => {
+            let Some([noise, gain, antenna, flags, up]) = hardware_places(kind, p) else { panic!("a gain out of a message without one") };
+            assert_eq!((h.gain, h.noise), (p[gain] as u16 + 256 * p[gain + 1] as u16, p[noise] as u16 + 256 * p[noise + 1] as u16));
+            assert_eq!(flag(h.disturbed), Some(p[flags] as usize / up % 4));
+            let says = [Antenna::Unknown, Antenna::Unknown, Antenna::Fine, Antenna::Short, Antenna::Open];
+            assert_eq!(h.antenna, *says.get(p[antenna] as usize).unwrap_or(&Antenna::Unknown));
+        }
+        Message::Status(s) => assert_eq!((s.fix, flag(s.doubtful)), (p[5] % 2 == 1 && [2, 3, 4].contains(&p[4]), Some((p[7] / 8 % 4) as usize))),
+        Message::Satellites(list) => {
+            assert_eq!(list.count(), p[5] as usize);
+            for (s, b) in list.iter().zip(p[8..].as_chunks::<12>().0) {
+                assert_eq!((s.system, s.carrier, s.quality), (b[0], b[2], b[8] % 8));
+            }
+        }
+    }
+}
+
+/// The checksum of a frame, worked out another way: the second sum counts each byte as
+/// often as there are bytes from it to the end.
+fn fletcher(bytes: &[u8]) -> [u8; 2] {
+    let a = bytes.iter().map(|b| *b as u32).sum::<u32>();
+    let b = bytes.iter().rev().zip(1u32..).map(|(b, n)| *b as u32 * n % 256).sum::<u32>();
+    [a as u8, b as u8]
+}
+
+/// A second account of one thing that is followed: every report of it, looked at from the
+/// beginning each time.
+struct Reports {
+    of: [(u8, u64); 512],
+    n: usize,
+    said: Option<u8>,
+}
+
+impl Reports {
+    const NEW: Self = Reports { of: [(0, 0); 512], n: 0, said: None };
+
+    fn report(&mut self, value: u8, at: u64, longer_than: u64, gap: u64) -> Option<u64> {
+        self.of[self.n] = (value, at);
+        self.n += 1;
+        let mut since = at;
+        for pair in self.of[..self.n].windows(2).rev() {
+            if pair[0].0 != value || pair[1].1 - pair[0].1 > gap {
+                break;
+            }
+            since = pair[0].1;
+        }
+        if value == NEVER || self.said == Some(value) || at - since <= longer_than {
+            return None;
+        }
+        self.said = Some(value);
+        Some(since)
+    }
+}
+
+/// A report that breaks a stretch and is never said.
+const NEVER: u8 = 255;
+
+/// The serial line of a navigation module through `navigation-health`, beside a second
+/// account worked out here from the whole line and the list of all reports.
+///
+/// Byte 0 is the set-up: bits 0 and 1 how long out of the usual
+/// ([`NAVIGATION_HOLD_US`]), 2 and 3 how long as usual (the same), 4 and 5 the longest gap
+/// ([`NAVIGATION_GAP_US`]), 6 and 7 how many satellites ([`NAVIGATION_STRONGEST`]).
+///
+/// Then steps of four bytes, up to [`NAVIGATION_STEPS`]. The low three bits of the first
+/// say what: 0 a hardware message, an M8's or, with bit 3 of the third byte, an F10's, 1 a satellite list, 2 a status, 3 time goes on (or, with
+/// bit 3 of the second byte, back), 4 three bytes of anything, 5 the beginning of a frame
+/// with no more behind it, 6 the next frame is spoiled in one byte, 7 whole seconds of all
+/// three messages, one more than the upper five bits say.
+///
+/// # Panics
+///
+/// Panics where a property in [`navigation_health()`] does not hold.
+pub fn navigation_under(data: &[u8]) -> NavigationRun {
+    use navigation_health::ubx::{read, Reader};
+    use navigation_health::{Change, Fact, Health, Picture, Setup};
+
+    let Some((&first, steps)) = data.split_first() else { return NavigationRun::default() };
+    let two = |shift: u8| (first >> shift & 3) as usize;
+    let setup = Setup {
+        gain: (3_000, 5_000),
+        carrier_cdb: (3_500, 4_500),
+        strongest: NAVIGATION_STRONGEST[two(6)],
+        hold_us: NAVIGATION_HOLD_US[two(0)],
+        clear_us: NAVIGATION_HOLD_US[two(2)],
+        max_gap_us: NAVIGATION_GAP_US[two(4)],
+        pair_us: 1_000_000,
+    };
+
+    let mut line = Line { bytes: [0; NAVIGATION_LINE], len: 0, came: [(0, 0); NAVIGATION_LINE], pieces: 0, now: 0, spoil: None };
+    for &[what, a, b, c] in steps.as_chunks::<4>().0.iter().take(NAVIGATION_STEPS) {
+        let room = match what & 7 {
+            0 if b & 8 != 0 => line.bands(NAVIGATION_GAINS[a as usize & 7], b, c),
+            0 => line.hardware(NAVIGATION_GAINS[a as usize & 7], b & 7, c),
+            1 => line.satellites(a % 41, b, c),
+            2 => line.status(a & 7, b, c),
+            3 => {
+                let by = NAVIGATION_STEP_US[a as usize & 7];
+                line.now = if a & 8 == 0 { line.now.saturating_add(by) } else { line.now.saturating_sub(by) };
+                true
+            }
+            4 => line.put(&[a, b, c]),
+            5 => line.put(&[0xB5, 0x62, a, b, c, a & 0x0F]),
+            6 => {
+                line.spoil = Some(a);
+                true
+            }
+            _ => (0..=what >> 3).all(|_| {
+                let room = line.hardware(NAVIGATION_GAINS[a as usize & 7], a >> 3 & 7, c) && line.satellites(12, b, c) && line.status(3 * (a >> 7), a >> 7, c);
+                line.now = line.now.saturating_add(1_000_000);
+                room
+            }),
+        };
+        if !room {
+            break;
+        }
+    }
+    let (bytes, came) = (&line.bytes[..line.len], &line.came[..line.pieces]);
+
+    // the frames, by the whole line: where each payload lies, and up to where the line had
+    // to be known before it could be given
+    let mut frames = [(0usize, 0usize, 0usize); NAVIGATION_LINE / 8];
+    let (mut n, mut at, mut known, mut bad, mut skipped) = (0, 0, 0, 0u64, 0u64);
+    while at < bytes.len() {
+        let rest = &bytes[at..];
+        if rest[0] != 0xB5 || rest.get(1).is_some_and(|b| *b != 0x62) {
+            (at, skipped) = (at + 1, skipped + 1);
+            continue;
+        }
+        if rest.len() < 6 {
+            break;
+        }
+        let payload = rest[4] as usize + 256 * rest[5] as usize;
+        if payload > 3_068 {
+            (at, skipped) = (at + 1, skipped + 1);
+            continue;
+        }
+        let end = payload + 8;
+        if rest.len() < end {
+            break;
+        }
+        known = known.max(at + end);
+        if fletcher(&rest[2..end - 2]) == rest[end - 2..end] {
+            frames[n] = (at + 6, payload, known);
+            n += 1;
+            at += end;
+        } else {
+            (at, skipped, bad) = (at + 1, skipped + 1, bad + 1);
+        }
+    }
+    let frames = &frames[..n];
+
+    // however the line is cut, those frames come
+    for piece in [1, 61, NAVIGATION_LINE] {
+        let (mut reader, mut k) = (Reader::new(), 0);
+        for part in bytes.chunks(piece) {
+            reader.push(part, |f| {
+                let (from, len, _) = frames[k];
+                assert_eq!((f.class, f.id, f.payload), (bytes[from - 4], bytes[from - 3], &bytes[from..from + len]), "another frame");
+                k += 1;
+            });
+        }
+        assert_eq!(k, n, "frames missing");
+        let s = reader.stats();
+        assert_eq!((s.frames, s.bad_checksum, s.skipped, reader.held()), (n as u64, bad, skipped, bytes.len() - at));
+    }
+
+    // what is said, as the bytes come
+    let Some(mut health) = Health::new(setup) else { unreachable!("a set-up that fits was refused") };
+    let mut run = NavigationRun { frames: n as u32, ..NavigationRun::default() };
+    let mut told = [None::<Change>; 512];
+    let mut told_n = 0;
+    let (mut reader, mut from) = (Reader::new(), 0);
+    for &(to, now) in came {
+        reader.push(&bytes[from..to], |f| match read(&f) {
+            Ok(Some(m)) => {
+                run.reports += 1;
+                fields_are_those_of(&m, [f.class, f.id], f.payload);
+                if let Some(change) = health.on(&m, now) {
+                    told[told_n] = Some(change);
+                    told_n += 1;
+                }
+            }
+            Ok(None) => {}
+            Err(_) => run.refused += 1,
+        });
+        from = to;
+    }
+
+    // and by the second account
+    let (mut reception, mut fix, mut antenna) = (Reports::NEW, Reports::NEW, Reports::NEW);
+    let (mut last, mut gain_then, mut k) = (0u64, None::<(u16, u64)>, 0);
+    let (mut reports, mut refused, mut back, mut alone) = (0, 0, 0, 0);
+    for &(from, len, known) in frames {
+        let p = &bytes[from..from + len];
+        let Some(&(_, now)) = came.iter().find(|(to, _)| *to >= known) else { unreachable!() };
+        let kind = [bytes[from - 4], bytes[from - 3]];
+        let fits = match kind {
+            [10, 9 | 56] => hardware_places(kind, p).is_some_and(|[_, gain, ..]| p[gain + 1] < 32),
+            [1, 53] => len >= 8 && p[4] == 1 && (len - 8) == p[5] as usize * 12,
+            [1, 3] => len == 16,
+            _ => continue,
+        };
+        if !fits {
+            refused += 1;
+            continue;
+        }
+        reports += 1;
+        if now < last {
+            back += 1;
+            continue;
+        }
+        last = now;
+        let time = |good: bool| if good { setup.clear_us } else { setup.hold_us };
+        let expected = match kind {
+            [10, _] => {
+                let Some([_, gain, antenna_at, ..]) = hardware_places(kind, p) else { unreachable!() };
+                gain_then = Some((p[gain] as u16 + 256 * p[gain + 1] as u16, now));
+                if !(2..=4).contains(&p[antenna_at]) {
+                    continue;
+                }
+                let good = p[antenna_at] == 2;
+                antenna.report(good as u8, now, time(good), setup.max_gap_us).map(|since| (Fact::Antenna(good), since))
+            }
+            [1, 3] => {
+                let good = p[5] % 2 == 1 && [2, 3, 4].contains(&p[4]);
+                let value = if !good && fix.said.is_none() { NEVER } else { good as u8 };
+                fix.report(value, now, time(good), setup.max_gap_us).map(|since| (Fact::Fix(good), since))
+            }
+            _ => {
+                let Some((gain, _)) = gain_then.filter(|(_, then)| now - then <= setup.pair_us) else {
+                    alone += 1;
+                    continue;
+                };
+                // the strongest, one after another
+                let mut left = [0u16; 255];
+                for (l, s) in left.iter_mut().zip(p[8..].as_chunks::<12>().0) {
+                    *l = if (s[0] == 0 || s[0] == 2) && s[8] % 8 > 3 { s[2] as u16 + 1 } else { 0 };
+                }
+                left.sort_unstable_by(|a, b| b.cmp(a));
+                let of = &left[..setup.strongest as usize];
+                let carrier = of.iter().all(|c| *c > 0).then(|| (of.iter().map(|c| (*c as u32 - 1) * 100).sum::<u32>() / of.len() as u32) as u16);
+                let (low, high) = (carrier.unwrap_or(0) < 3_500, carrier.unwrap_or(0) > 4_500);
+                let picture = if gain < 3_000 && low {
+                    Picture::BothFell
+                } else if gain < 3_000 && high {
+                    Picture::GainFellCarrierRose
+                } else if !(3_000..=5_000).contains(&gain) || low || high {
+                    Picture::Other
+                } else {
+                    Picture::Usual
+                };
+                reception.report(picture as u8, now, time(picture == Picture::Usual), setup.max_gap_us).map(|since| (Fact::Reception { picture, gain, carrier_cdb: carrier }, since))
+            }
+        };
+        if let Some((fact, since_us)) = expected {
+            assert_eq!(told[k], Some(Change { fact, since_us, at_us: now }), "something else was said");
+            let which = match fact {
+                Fact::Reception { .. } => 0,
+                Fact::Fix(_) => 1,
+                Fact::Antenna(_) => 2,
+            };
+            run.said[which] += 1;
+            k += 1;
+        }
+    }
+    assert_eq!(told_n, k, "more was said");
+    assert_eq!((run.reports, run.refused), (reports, refused));
+    let s = health.stats();
+    assert_eq!((s.reports, s.out_of_order, s.unpaired, s.changes), (reports as u64, back, alone, k as u64));
+    let (r, f, a) = health.said();
+    assert_eq!((r.map(|p| p as u8), f.map(u8::from), a.map(u8::from)), (reception.said, fix.said, antenna.said));
+    run
+}
+
+/// Fuzz target `navigation_health`: the serial line of a navigation module, with text,
+/// broken frames and clocks that go back, through `navigation-health`.
+///
+/// What must hold:
+///
+/// - Nothing stops it.
+/// - **However the line is cut, the same frames come out**, and they are those a second
+///   account finds in the whole line; every other byte is counted.
+/// - A report is refused exactly when its length, its version or its gain does not fit.
+/// - Every field handed on is the one a second reading of the payload gives.
+/// - **What is said, when, and since when** is what a second account says that looks at the
+///   list of all reports anew each time.
+pub fn navigation_health(data: &[u8]) {
+    navigation_under(data);
 }

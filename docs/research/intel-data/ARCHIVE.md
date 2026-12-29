@@ -84,6 +84,20 @@ It was in `~/.cache/hookprobe-intel-data/raw/cic-ids2017/`, the path docs 95 and
 
 **Deleted 2026-12-25, no copy kept** (operator: "Delete it"): doc 108's volume pilot `pilot1.pcap`, 60,701,765,313 bytes, SHA-256 `b3f39882059b193dc143356ff4151cfa9c3cad1d53bd4e9529522652a5a00916`. Never scored; no figure uses it.
 
+## Deleted from the drive on 2026-12-29
+
+The operator asked for a clean-up of what is not in use and approved this list ("Yes, delete them"). Neuro and the Conductor had no objection. **The tables above are the state before it.** The lists of sums stay on the drive.
+
+| Item | Why it could go | To be had again? |
+|---|---|---|
+| `neuro/models/g1`, seven of eight files (`qwen3-1.7b-q4_k_m.gguf` stays) | public models of a closed question (doc 81) | from the makers, while they offer them |
+| `neuro/models/teacher` (`Qwen3-14B-Q4_K_M.gguf`, SHA-256 `500a8806e85ee9c83f3ae08420295592451379b4f8cf2d0f41c15dffeb6b81f0`) | the explainer data work is stopped | from the maker, while it offers it; without it the labels it made cannot be made again. The training sets themselves are kept |
+| `intel-data/windows-tmp-jewml8u6` | leftover of an interrupted build | no |
+| builds `2026.11.18-894a22e9b5bc`, `2026.11.19-d4be97b4c68b`, `lookup-57835ecb50bc` | cited by no document | no |
+| `conductor/conductor-e2e`, `conductor-fidelity`, `conductor-inv-decode` | old worktree copies; `.HEAD` and `.uncommitted.diff` stay | the commits are on local branches of the Mac |
+
+Checked afterwards: every file on the lists of the kept items is present (names and counts, not re-hashed).
+
 ## Other
 
 - `~/.cache/hookprobe-intel-data/.windows-jewml8u6`: the temp folder of an interrupted window build (2026-11-22), 26 files, 9.7 GB, not cited. Now `/Volumes/THINKPAD/hookprobe-archive/intel-data/windows-tmp-jewml8u6/`, SUMS `windows-tmp-jewml8u6.SHA256SUMS` (SHA-256 `98078209272720c050b6e8cf4600b4e7de5912fc91193e1543f34dcf47e46553`).

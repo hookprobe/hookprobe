@@ -101,6 +101,10 @@ fn depth(target: &str, b: &[u8]) -> u32 {
             let run = rf_fuzz::changes_under(b);
             run.used + run.occupied + run.quiet
         }
+        "navigation_health" => {
+            let run = rf_fuzz::navigation_under(b);
+            run.reports + run.said.iter().sum::<u32>()
+        }
         "channel_cut" => rf_fuzz::channel_cut_run(b).out as u32,
         "ship_samples" => rf_fuzz::ship_samples_run(b).tries as u32,
         "aircraft_samples" => rf_fuzz::aircraft_samples_run(b).tries as u32,
@@ -2752,5 +2756,43 @@ fn the_seeds_for_droneid_are_what_they_are_named_for() {
     for (seed, want) in levels.iter().zip(coded) {
         let run = rf_fuzz::droneid_levels_run(&seed.bytes);
         assert_eq!((seed.name.as_str(), run.coded, run.hurt, run.rounds), want);
+    }
+}
+
+/// What each serial line of a navigation module comes to: frames, reports and reports
+/// refused, and how often something was said of reception, the fix and the antenna.
+#[test]
+fn the_navigation_seeds_hold_the_lines_they_are_named_for() {
+    let expected = [
+        ("as-usual", (24, 24, 0), [1, 1, 1]),
+        ("both-fall-and-come-back", (63, 63, 0), [3, 1, 1]),
+        ("the-gain-falls-and-the-carrier-rises", (42, 42, 0), [2, 1, 1]),
+        ("a-roof", (42, 42, 0), [2, 1, 1]),
+        ("the-fix-goes", (42, 42, 0), [1, 2, 0]),
+        ("never-a-fix", (24, 24, 0), [1, 0, 0]),
+        ("the-antenna-comes-off", (42, 42, 0), [1, 1, 2]),
+        ("at-once", (48, 48, 0), [2, 1, 1]),
+        ("two-stretches-that-join", (21, 21, 0), [1, 1, 1]),
+        ("a-gap-too-long", (24, 24, 0), [0, 0, 0]),
+        ("time-goes-back", (36, 36, 0), [1, 1, 1]),
+        ("the-end-of-the-clock", (24, 24, 0), [0, 0, 0]),
+        ("text-between", (2, 2, 0), [0, 0, 0]),
+        ("a-beginning-that-swallows", (3, 3, 0), [0, 0, 0]),
+        ("a-beginning-too-long", (2, 2, 0), [0, 0, 0]),
+        ("a-byte-spoiled-in-each-place", (0, 0, 0), [0, 0, 0]),
+        ("a-list-without-a-gain", (4, 4, 0), [0, 0, 0]),
+        ("every-gain", (32, 30, 2), [4, 0, 1]),
+        ("every-antenna-and-every-fix", (32, 32, 0), [0, 2, 2]),
+        // five kinds of a gain, two gains and two lists each; three of the kinds are refused.
+        // The first is below the range with a fine antenna; the second in it, by its other block, with a short
+        ("an-f10", (20, 14, 6), [2, 0, 2]),
+        ("few-satellites-and-many", (7, 7, 0), [2, 0, 0]),
+        ("others-between", (4, 4, 0), [1, 0, 0]),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "navigation_health").collect();
+    assert_eq!(seeds.len(), expected.len());
+    for (s, (name, counts, said)) in seeds.iter().zip(expected) {
+        let run = rf_fuzz::navigation_under(&s.bytes);
+        assert_eq!((s.name.as_str(), (run.frames, run.reports, run.refused), run.said), (name, counts, said));
     }
 }

@@ -59,6 +59,9 @@ fuzz_one heqk-passkey idlog 3072
 fuzz_one heqk-passkey idstore 6144
 # a whole customer's sign-in against a database in an attacker's hands, with power cuts (os/kernel/idhost, ADR 0092 D9)
 fuzz_one heqk-passkey idhost 2048
+# what a visitor of a public website sends, and a package of its pages (os/kernel/site)
+fuzz_one heqk-site request 4096
+fuzz_one heqk-site package 8192
 # ADR 0089 D7 / KN-7: a client's QUIC Initials (hal::quicinit: header, AEAD, CRYPTO reassembly) into tlshello (JA4 'q')
 fuzz_one heqk-kernel quic_initial 8192
 # Receive-only RF sensing (os/rf; backlog R0-2 and "malformed event inputs"): the Remote ID message decoder, the
@@ -66,7 +69,7 @@ fuzz_one heqk-kernel quic_initial 8192
 # its state, and the DJI DroneID decoder. The properties are os/rf/rf-fuzz, which os/rf's own tests also run with a
 # fixed seed. The seed corpus is not stored: rf-fuzz's `seeds` example writes it (made-up bytes, no recording).
 if (cd "$FUZZ/../../os/rf" && cargo run -q --locked -p rf-fuzz --example seeds -- "$FUZZ/heqk-rf/seeds") > /tmp/heqk-fuzz-rf-seeds.log 2>&1; then
-  for t in rid_message rid_framing dji_droneid ais_line adsb_frame burst_list spectra correlate iq_samples emitter_area update_store track_pair clock_life airtime airtime_meter graph_ledger band_lookup node_exchange heard_by_both peer_clock two_nodes node_restarts station_peers channel_occupancy channel_change tracks_several aircraft_samples ship_samples channel_cut droneid_levels droneid_samples; do
+  for t in rid_message rid_framing dji_droneid ais_line adsb_frame burst_list spectra correlate iq_samples emitter_area update_store track_pair clock_life airtime airtime_meter graph_ledger band_lookup node_exchange heard_by_both peer_clock two_nodes node_restarts station_peers channel_occupancy channel_change tracks_several aircraft_samples ship_samples channel_cut droneid_levels droneid_samples navigation_health; do
     fuzz_one heqk-rf "$t" 4096 "seeds/$t"                 # burst_list: a list of bursts before the sorter and the hop detectors;
   done                                                    # spectra: frames of spectra through the whole path to events;
                                                           # correlate: firings, frames and spans through the stage that forms hypotheses;
@@ -92,7 +95,8 @@ if (cd "$FUZZ/../../os/rf" && cargo run -q --locked -p rf-fuzz --example seeds -
                                                           # ship_samples: samples of a ship channel, and messages put on air by the check;
                                                           # channel_cut: one channel cut out of the samples of a band;
                                                           # droneid_levels: the levels of a DroneID burst through its error-correcting code;
-                                                          # droneid_samples: samples of the band one is in, and bursts put on air by the check
+                                                          # droneid_samples: samples of the band one is in, and bursts put on air by the check;
+                                                          # navigation_health: the serial line of a navigation module, and what is said of it
   for t in rid_ingest radio_environment sensor_ingest sensor_command sensor_detect; do
     fuzz_one heqk-rf "$t" 8192 "seeds/$t"                 # a sequence of events, each with its own bytes
   done

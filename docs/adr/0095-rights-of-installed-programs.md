@@ -1,0 +1,129 @@
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+# ADR 0095 — What an installed program may do: rights in the manifest
+
+**Status:** ✅ **Accepted by the operator 2026-12-29**, all three points at the end, proposed by the Conductor the same day. Who may sign stays as it was (D7). The kernel session's review is still open; a change of a rule from it goes back to the operator. Direction from the operator, the same day: users want to install programs of their own
+on heqk, and it must be easy to write one. The kernel session agreed to the split of the work and asked that **rights come before
+installing without a restart.** Nothing is enforced yet: `os/kernel/**` belongs to the kernel session.
+**Extends:** [0074](0074-heqk-signed-workload-loader.md), whose D4 leaves rights to a later record. **Keeps:** [0023](0023-enforcement-separation.md)
+(only `decide()` enforces), [0044](0044-zero-linux-rpi-native-cm5.md) and 0047 (no Linux, no containers, no guest).
+
+## Context
+
+A signed program (`HQW1`) runs in memory of its own and gets what its built-in host gives it. The host knows it by name. For a program
+that the kernel does not know, somebody has to say what it may do. Three rules from the kernel session and the software factory:
+
+- A right must be something **the kernel can check without trusting the program.**
+- The first user is the page server. It needs exactly two rights: its own exchange memory, and the front of one data package.
+- A program that is not ours must never delay the network, Wi-Fi or detection.
+
+## Decision
+
+### D1. Nothing by default, and only from the signed manifest
+
+Rights stand in the manifest, under the package's signature. The kernel gives those and no others. A program has no way to ask for more while it runs.
+An unknown right refuses the whole package. A kernel from before this record refuses any package with rights, because it finds a reserved byte that is not zero.
+
+### D2. Five rights in format 1
+
+| Right | Amount | What the kernel checks |
+|---|---|---|
+| `Io` | 1 to 16 pages | Maps so many fresh pages into this program only. Every other right needs it |
+| `Front` | 1 to 1,024 KiB | Maps the front of **the data package of the same name**, read-only, and compares the length with the package's own bounds |
+| `Web` | 1 to 1,024 KiB an answer | Passes on requests under D3 |
+| `Store` | 1 KiB to 16 MiB | Reads and writes by number inside the program's own area; the kernel adds the program's identity itself |
+| `Timer` | every 10 s to 24 h | Calls it no earlier |
+
+The numbers are first values. The kernel session may lower them when it has measured the memory.
+
+**Never a right in any format:** another program's data, keys, raw network frames, the rules, a change of settings, the update of the system.
+**Later, each with its own decision:** connections to the outside, reading events, a place in the home or car hub.
+
+### D3. A program's web page is a stranger to Mission Control
+
+A page from the same address as Mission Control could act as the owner who is signed in: read, block, change. So, for every answer of a program with `Web`:
+
+1. **The kernel writes the head of the answer, not the program.** The program gives a status from a short list, a content type from a short list, and the body.
+2. The kernel adds `Content-Security-Policy: sandbox allow-scripts allow-forms` with no `allow-same-origin`. The browser then treats the page as a stranger, whatever else goes wrong. No `Set-Cookie` and no redirect.
+3. **The program never sees the session.** The kernel checks the sign-in first and takes out cookies, tokens and the owner's address. The program learns: signed in, the path after its own name, the method, the body up to its limit.
+4. **A stranger's page does not get the session cookie either** (`SameSite=Strict`), so it could not call its own program. The kernel therefore puts a ticket into the address: `/app/<name>/<ticket>/`, random, made when Mission Control opens the page, good for this program and this sign-in only, ended with it. It opens nothing under `/api`. The same policy line allows loading and sending under this one address only, and no `Referer` is sent. Answers under a ticket, and only those, may be read by a page without an origin.
+5. Mission Control's writes already need its own `Origin` and a form token. Both stay as they are.
+6. A page shows in Mission Control in a frame, with the program's name outside the frame, so a program cannot pass for Mission Control.
+7. **The kernel answers under `/app/` only to the frame.** A request that the browser marks as a page of its own (`Sec-Fetch-Dest: document`), or does not mark, is refused. Inside the frame, Mission Control's own policy (`default-src 'self'`) stops the page from leading itself to another address. Opened directly nothing would stop it, and it could take along what it knows. Mission Control's policy also names `frame-src <own address>/app/`, so that the frame shows programs and nothing else (software factory).
+8. **No `GET` under `/api` changes anything.** A program's page can lead itself to such an address; the request arrives without the session.
+
+**Tried in a browser 2026-12-29** (Chromium 159, a stand-in server on the build host, not heqk, over plain `localhost`):
+
+| What a hostile page tried | Sandbox line alone | The whole of D3 |
+|---|---|---|
+| Read Mission Control, cookies or stored data; open a window; move the outer page | Refused | Refused |
+| Read `/api` | Refused | Never sent |
+| Write to `/api` | Arrives, without the session cookie, `Origin: null` | Never sent |
+| Load from another program's address or from outside | Arrives | Never sent |
+| Lead itself to an outside address, in the frame | Refused | Refused |
+| The same, opened directly | **Leaves with its data** | Page refused by the kernel |
+| Call its own program with its ticket | Works | Works |
+
+**The software factory tested the same on its own** the same day, in Chromium 141, Firefox 142 and WebKit 26 (Safari's engine), with the same result and the same gap. It proposed to ask for `Sec-Fetch-Site: same-origin` too. That is not taken: a link from one page of a program to its next is marked `cross-site`, because the page has no origin, and would be refused (tried in Chromium). Other websites are kept out by `frame-ancestors` and by the ticket.
+
+**Not tested:** a real iPhone or Mac, TLS, Mission Control's real page, heqk.
+
+*This corrects the Conductor's first proposal on #1815, which said only "under its own path".* A public website without sign-in is **not** covered by `Web`; the page server
+gets its visitors from a host in the kernel, which is the kernel session's.
+
+### D4. The owner says yes to rights, not to a file
+
+- Before an install Mission Control shows the rights as sentences, with the amounts. Without the owner's yes nothing is loaded.
+- An update with the same or fewer rights needs no new yes. **One that wants more waits, and the old version goes on.** A shorter time between two calls of the clock counts as more.
+- Taking a program away deletes its data, after a question that says so.
+
+### D5. What a program cannot take from the device
+
+- One call has a fixed budget in the manifest, below a ceiling of the kernel. Over it, the call is stopped.
+- After repeated faults the program stays off, and the owner sees it. That is the supervisor's existing ladder.
+- Memory, storage and the number of programs have fixed limits for all programs together.
+- **Where it runs is open:** on core 0 in bounded calls, as every isolated program today, or on a worker core. The second needs an amendment to ADR 0060. Until it is decided, programs that are not HookProbe's do not run.
+
+### D6. Data packages
+
+A program's data is a package of its own: signed, read-only, with a tag of its own, and its own number against going back to an old one. The first is the
+website's (`HQSITE1`). It needs a slot of its own kind, since a slot of the store holds 1 MiB and the website about 8 MB. **No general format is
+made before there is a second kind of data.**
+
+### D7. Who may sign
+
+Unchanged: HookProbe only (ADR 0074, decision 1). Programs signed by an owner or by other makers need their own record with a threat model. This record is written so
+that it can hold for them, and it does not allow them.
+
+## The format
+
+136 bytes at offset 72 of the manifest, described and built in `os/conductor/app-rights`: `read` for the kernel, `write` for the signer, `more_than` for D4.
+`no_std`, no allocation, no unsafe code, no dependency. One set of rights has exactly one form.
+
+## Threats
+
+| Attack | Answer |
+|---|---|
+| Program is hostile or taken over through its input | It has its own memory, its own data and its rights. No key, no device, no network |
+| Its page attacks the signed-in owner | D3 |
+| Its page imitates Mission Control to get the owner key | The frame and the name outside it (D3.6). **What stays:** Mission Control itself asks for the owner key before some changes, so a person can be fooled by a copy of that question inside the frame. Mission Control should close the frame before it asks |
+| Update quietly takes more | D4 |
+| Old, faulty version is brought back | The rollback number for each name, as in ADR 0074 |
+| Two programs work together | They share no memory and no storage. **What stays:** hidden signals through timing |
+| It fills the disk or uses all processor time | Limits for each and for all together (D5) |
+
+## Gates
+
+| Gate | Passes when |
+|---|---|
+| Format | Hand-written bytes, every bit changed once, every zero byte checked, fuzzing. **Done on the host** |
+| Each right missing | A program without it gets a refusal and no byte |
+| Neighbour | Two programs with the same rights: neither reads the other's memory, data or package |
+| Browser | A hostile page tries to read Mission Control, send a write, set a cookie and open itself directly: nothing works. It can call its own program with its ticket, and not with that of another. In real browsers, on heqk. **Done against stand-in servers only (D3)** |
+| Hang and flood | A program that loops or faults on every call: network, Wi-Fi and detection within their budgets |
+| Update | More rights wait for the owner; fewer do not |
+
+## Decided by the operator, 2026-12-29: accepted
+
+1. **The five rights and D1 to D6 as a whole.**
+2. **D3:** a program's page is a stranger to Mission Control, even where a closer tie would be more comfortable.
+3. **D4:** an update that wants more waits for the owner, also when it repairs a fault.

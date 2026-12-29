@@ -14,6 +14,8 @@ and nothing ships from it.
 | `link_node`, `link_device` | the other end of a session | a whole message is made of the parts taken for it and given once; sending ends |
 | `hsp_index` | a program that can write the device's files | an index that is read is sound and this node's |
 | `hsp_command` | a paired device, up to 48 commands in a row on a real volume | every answer is in the profile; another device's namespace does not change; a scrub finds nothing lost; an honest upload is still taken |
+| `app_rights` | whoever brings a program | one encoding; every amount inside its limits |
+| `hsde_pack` | a damaged disk (the block is authenticated first) | no panic; what is unpacked comes back after packing |
 
 Not covered here: sealed records and signed key records, where a fuzzer cannot make a right tag or signature
 (`hsp-link/tests/mutate_session.rs`, `hsp-client/tests/keys_mutate.rs`); the handshake

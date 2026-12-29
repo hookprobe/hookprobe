@@ -674,32 +674,32 @@ sign-in into a full table about 28 µs; **not timed on the CM5.** After a restar
 sessions again. The table refuses a name because it has no field for one. It **cannot** tell a digest
 from a piece of a cookie: that stays the kernel's duty.
 
-## Amendment A6 — the graph and the event database: a short memory and a long one (proposed 2026-12-29)
+## Amendment A6 — D1: the graph gets a long memory, not a second store (direction accepted by the operator 2026-12-29; HomePods and K-NIR agree, same day)
 
-The Conductor proposes one database for security events on the device (HSDE, comment on #1815, 2026-12-29; research
-only, nothing is built). It says the graph stays the only graph. This is the graph's side of that border.
-**Not decided: whether HSDE is built, what it holds and for how long.** Those are the operator's.
+The operator accepted the design of the event store HSDE
+([`hsde-architecture-2026-12-29.md`](../design/hsde-architecture-2026-12-29.md)) on 2026-12-29. D1 says "No second store is created
+for self-healing, for Neuro or for the Conductor". **Addition to D1:**
 
-### A6.1 · Who answers what
+> Events may be kept in one event store on the device's disk (HSDE). It is the long memory of this graph and not a graph of its own.
 
-| Question | Answered by |
-|---|---|
-| How are these things connected, and how do we know? | The graph: 7 days, relations with a class |
-| How often, when exactly, and before the last 7 days? | HSDE: single events, counted and sorted |
-| What was detected? | The sealed evidence log, as today |
-| Who did what? | The one-year record of ADR 0092 D9 (`actlog`). A copy in HSDE is never the record |
+1. **Vocabulary.** HSDE uses the node and edge kinds of D1. A new kind is an amendment here, never there.
+2. **Classes.** D2 holds unchanged. The class comes from the writer's right. An `Inferred` event raises no alert.
+3. **One way in for the reader.** Mission Control reads the graph and its history through the kernel's routes (D4).
+4. **Nothing depends on it.** If HSDE is down, the graph, the reflex and the supervisor go on. A walk past the window then says that the history is not available.
+5. **Limits.** The limits per device of A2.3 also hold for the relations HSDE prepares, and refusals are counted and shown.
+6. **What stays where it is:** the sealed evidence log is the record of detections; the record of who did what (ADR 0092 D9, `os/kernel/actlog`) is its own store. HSDE may hold a copy to search.
 
-HSDE is a store of events, not a second graph, so D1 stands. Nothing acts on either (D2 rule 3, D4).
+**After a restart the graph is filled from the last 7 days.** HomePods and K-NIR are for it, as a step of its own with its own
+test. The parts below are K-NIR's: what that gives, what it needs, and in which order.
 
-### A6.2 · What the graph gains
+### A6.1 · What the graph gains
 
-1. **It survives a restart.** Today it starts empty, and "Network history" has nothing to say for days. With stored events
-   the kernel fills it again. Measured below.
+1. **It survives a restart.** Today it starts empty, and "Network history" has nothing to say for days. Measured in A6.2.
 2. **"Dig deeper" goes past the graph's limits:** single times, more than 4 ports, more than 7 days.
 3. **No growth.** An edge is 16 bytes and full, so it cannot hold an event number. It does not have to: device, address
-   and time span are the question to HSDE. A detection can hold a number.
+   and time span are the question to HSDE.
 
-### A6.3 · Measured on the 20-day recording
+### A6.2 · Measured on the 20-day recording
 
 A table that never stopped against one that starts empty and gets only the last 7 days of events; 53 comparisons, 334,369
 edges ([result file](../research/knir-graph-refill-results-2026-12-29.json), `examples/graph_refill.rs`).
@@ -719,7 +719,7 @@ edges ([result file](../research/knir-graph-refill-results-2026-12-29.json), `ex
 - **Limits:** one recording, 30 devices, 2016, a development set. On an x86-64 host 5 ms for every event, 1.3 ms for the
   short form; **not run on the CM5.**
 
-### A6.4 · What the graph needs from HSDE
+### A6.3 · What the graph needs from HSDE
 
 | Need | Why |
 |---|---|
@@ -728,20 +728,28 @@ edges ([result file](../research/knir-graph-refill-results-2026-12-29.json), `ex
 | Said and joined names apart | One is `Observed`, the other `Inferred` (D2) |
 | The question "last of each (device, kind, address or name, port) in this span", connections first | 16 times fewer events for the same relations |
 | The question "events of this device with this address in this span" | "Dig deeper" |
+| "Has this device, or any other, contacted this place before?" | A standing answer; A6.4 says what it is good for |
 | One "forget" for both | A device the owner removes must not come back with the next refill |
 
 **Size, from the same recording:** 33,900 of the graph's events a day (median day 25,900, busiest 114,400), 0.39 a second
 on average, 611 in the busiest second, 26,800 in the busiest minute (a port scan). Seven days are 6 MB at 24 bytes. These are the
 graph's kinds only: no flow ends, no bytes, no alerts.
 
-### A6.5 · What is kept, and for how long (operator, 2026-12-29)
+**HSDE's phase 2 starts with detections only, and a refill needs the graph's own events:** connections, DNS questions and
+answers. The bench feed (`graphfeed.rs`) already collects exactly these for the graph server, so a second reader there costs less than a
+new record in the packet path. HomePods judges that.
+
+### A6.4 · What is kept, and for how long (operator, 2026-12-29)
 
 The graph server never sees a name or an address, and forgets when the device restarts. HSDE would hold **who visited what, in
 plain form, on disk.** The operator decided:
 
-- **As long as there is space, one year at most.** The newest events replace the oldest. The recording of A6.3 would need
+- **As long as there is space, one year at most.** The newest events replace the oldest. The recording of A6.2 would need
   about 300 MB for a year at 24 bytes an event (reckoned, not measured; the graph's kinds only).
 - **A request to delete is done within 30 days at most,** in every copy. On the device itself nothing has to wait.
+
+**Two answers of the same day do not agree, and the operator has to settle it.** Point 5 of the accepted HSDE design keeps flows and DNS for
+30 days and only alerts and sign-ins for a year. The rule above, given in K-NIR's session, keeps everything for up to a year.
 
 What follows from it, proposed: the space is a fixed share, so events never push out the sealed evidence log or the one-year
 record of who did what; each device has a quota in it, so a scanner cannot push out the history of the others; Mission Control
@@ -755,12 +763,12 @@ Sending it off the device is audited apart: [design audit](../security/hsde-stre
 and detections may leave, single events only when the owner turns that on and sealed to the owner's key, and nothing
 over device-to-device mesh.
 
-### A6.6 · Order
+### A6.5 · Order
 
 1. The table takes older events correctly. **Done 2026-12-29, on the host.**
-2. HSDE's phase 1 answers A6.4. The Conductor's.
-3. The feed starts its clock at 8 days and can refill. HomePods', only after the operator accepts HSDE.
-4. Proof: QEMU, traffic, restart, the same walk. Then the CM5.
+2. HSDE holds the graph's events and answers A6.3. The Conductor's, with HomePods for the feed.
+3. The feed starts its clock at 8 days and refills. HomePods'.
+4. Proof: QEMU, traffic, restart, the same walk. Then the CM5, on the operator's word.
 
 ## State of the work against D10's gates (2026-12-20)
 

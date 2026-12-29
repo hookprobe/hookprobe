@@ -1,0 +1,283 @@
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+# HookProbe Security Data Engine (HSDE): architecture for review
+
+**Status:** ✅ **Accepted by the operator, 2026-12-29** ("Accept the design"), with all six points of section 13 as recommended there. Phase 1b may start. **Phase 2 waits** for Amendment A6 of ADR 0089, which K-NIR and the kernel session have to agree to first. Nothing here changes the kernel, and a CM5 run needs its own word.
+Measured figures and the first idea: [`heqk-event-store-2026-12-29.md`](heqk-event-store-2026-12-29.md).
+Words: *measured* = by us or by the named source; *estimate* = calculated here; *target* = wished, not shown.
+
+## 0. The answer in short
+
+- **Feasible in design, not yet shown on a CM5.** The memory and disk budgets below close at 1,000 events a second. The event rate of a real device is not known yet and decides most of this.
+- **Faster than ClickHouse for our questions, in the prototype:** ahead in eight of nine questions at 1, 4 and 8 cores, with one tie on a single core (Mac, in memory, generated data). Not shown on a CM5 or with a disk.
+- **The main reasons stay:** it can run on heqk; fixed memory; saving that is tested against power cuts; a key for each tenant; nothing in it that we do not need.
+- **100,000 events a second, all day, does not fit a CM5 with eMMC** (section 6). As a short burst it is a target to test.
+- **The largest cost is testing,** not writing the engine.
+
+## 0a. Alignment with K-NIR, the evidence graph (ADR 0089)
+
+K-NIR is decided and partly built on the bench. HSDE follows it and changes nothing in it.
+
+| | Evidence graph (K-NIR) | HSDE |
+|---|---|---|
+| Holds | Relations: who, with whom, how it is known | The events behind them, in order |
+| Reaches back | 7 days, in 1 MiB of memory; empty after a restart | As long as the disk allows |
+| Answers | "What is around this detection?" at once | "Since when, how often, how much?" over months |
+| If it is down | Detection and healing go on (D4) | The same |
+
+**One vocabulary, one graph.** Mission Control reads one graph, through the kernel's routes. HSDE is its long memory, not a second graph.
+ADR 0089 D1 says "No second store", so **this needs an amendment to ADR 0089 before Phase 2** (section 13, point 6).
+
+What HSDE takes over from K-NIR:
+
+1. **Its relations are the prepared answers.** Each segment keeps one line per relation, with K-NIR's edge kinds: from, to, first and last time, count, bytes. This replaces the line per address of the first draft.
+2. **Its evidence classes** (Declared, Observed, Verified, Inferred) are a column. The class comes from the right of the writer, never from the event. Confidence is fixed per kind and is not stored.
+3. **An Inferred event raises no alert** and feeds no decision.
+4. **Its identities:** user numbers, never names; a digest for a session; a refused sign-in names no user.
+5. **Its limits per device** (3,072 addresses, 1,024 names, 4 ports for each pair, then one line "many ports"). One bad device cannot spoil the summaries of the others.
+6. **Refusals are counted for each device and shown.**
+
+What HSDE gives K-NIR, for things its record names as open:
+
+| Open in ADR 0089 | With HSDE |
+|---|---|
+| An incident older than 7 days is explained by its detections only | The relations of that day are read from the segments |
+| After a restart the graph is empty | It could be filled from the last 7 days. The kernel session is for it, as a step of its own with its own test (2026-12-29) |
+| The record of sign-ins and actions, kept for one year (ADR 0092 D9) | It is being built as its own store (`os/kernel/actlog`) and **stays the record.** HSDE holds at most a copy to search |
+| Rights not used for 90 days cannot be counted from 7 days | Counted from that record, or its copy here |
+
+## 0b. heqk first: what the device asks
+
+A general database waits for any question. heqk knows most of its questions beforehand, so the work is done **once, when the event comes in.**
+
+| Way | For | Who asks | Runs on |
+|---|---|---|---|
+| **1. Standing answers,** updated with each event | Latest event of a device, what is new this week, totals of today | Mission Control's first page, detection counters, sign-in checks | The service itself: reading a ready table |
+| **2. Prepared answers,** made when a segment closes | Who reached this address, where did this device go, top lists over days | Incident view, K-NIR beyond 7 days, the explainer's evidence | The service itself |
+| **3. Reading events** | Questions nobody planned: any filter over months | The owner's search, reports, an audit | Worker cores, together |
+
+**Numbers in place of addresses.** K-NIR gives each device, address and name a node number. HSDE groups by that number with a plain array,
+where a general database needs a lookup for each event. The numbers are bounded by K-NIR's limits for each device.
+
+**Several cores**
+
+- Each worker core takes the next segment until none is left. For exact counts of different values each core takes its own share of the senders, so nothing has to be merged.
+- The CM5 has four cores. **Core 0 keeps the network and never reads for a question of way 3.** That leaves up to three.
+- The language model uses the same worker cores. **It goes first;** HSDE takes a core only when it is free and gives it back after one segment.
+- Worker cores have vector instructions, the isolated programs on core 0 do not. Way 3 needs them; ways 1 and 2 do not.
+- **No isolated program runs on a worker core today.** This is a new role for that core and needs an amendment to ADR 0060 (kernel session, 2026-12-29). Until then way 3 runs on core 0 in small pieces, without vector instructions: 3 to 4 times slower on the Mac.
+
+## 0c. Answers from the kernel session and the factory (2026-12-29)
+
+| Point | Effect on this design |
+|---|---|
+| Only detections are records today (24 bytes, a ring of 64). Flows, DNS and sign-ins are counters or tables | **Phase 2 starts with detections.** Every other kind is a new record with a cost in the packet path, and is counted on the bench first |
+| No sequence number for each producer yet | HSDE needs one without gaps. A full queue leaves a gap that is recorded; numbers are never given again |
+| 64 MB may be possible, 256 MB beside a model is not promised | 16 MB for a home stays the target, 64 MB the upper limit on a CM5 |
+| Customer data: 365 days at most, gone within 30 days on request, copies too | One key for each tenant answers this for a customer. **For one person inside a tenant** the segments are written anew without them, within the 30 days; copies must follow. This decides the block format and is tested in Phase 4 |
+| Website numbers | Day and hour totals only, no visitor as an event |
+| Speed checks in CI | Count rows, bytes, blocks and memory; measure seconds only on the bench |
+| CM5 time | Packing and counting on the A76 can share a session with another test, with the operator's word |
+
+## 1. What others do (deliverable 1)
+
+| Engine | What to take | What it costs, or why not |
+|---|---|---|
+| ClickHouse | Sorted parts that never change, blocks of some thousand rows, a small index, work on whole columns | Linux; its documentation recommends 32 GB and speaks of about 2 GB as a tuned minimum; by default a save is not forced to the disk |
+| Apache Druid | Segments by time, dictionaries, totals beside the events | Java and several services; totals **in place of** events lose the single event |
+| Apache DataFusion, Arrow | Column layout, flat tables for grouping | About 60 outside crates; the lowest data crate needs an operating system |
+| DuckDB | A light packing chosen per column, smallest and largest value per block | Its documentation names 125 MB per thread |
+| RocksDB | Group many events into one save; what merging costs | Its own example writes each byte 33 times. We avoid merging |
+| Parquet | Dictionary and bit packing | A file format for exchange, with parts we do not need |
+| Adaptive Radix Tree | Quick lookup in memory | Up to 52 bytes a key; at most for the newest events |
+
+I found no published figure for any of them with a hard limit of 64 to 256 MB. **Every claim there needs our own measurement.**
+
+## 2. Architecture (deliverables 2 and 7)
+
+```
+kernel ── bounded queue ──> HSDE service (isolated program, fixed memory)
+                              Trust : who may write or ask, tenant, limits, checks
+                              Store : newest events, segments, catalogue, retention
+                              Query : a fixed set of typed questions
+                              └── blocks ──> HPSF (crash-safe) ──> disk
+```
+
+- **Three crates that can be tested alone,** as the brief asks: `hsde-store`, `hsde-query`, `hsde-trust`; `no_std`, no floating point, no allocation after start.
+- **Outside the kernel.** The service gets one queue, one answer page and its own block range. No network, no keys of others, no device.
+- **Never in the path of a packet, and nothing blocks because of it.** If HSDE is down, detection goes on.
+- **One evidence graph stays (ADR 0089 D1).** The graph may name events by number. HSDE holds no causes and no guilt.
+- **The sealed evidence log stays** the record of detections until HSDE has proven that it loses nothing.
+- **Factory traces stay in git.**
+
+## 3. Events (deliverable 5)
+
+Every event has: `id` (device, start number, counter), `kind`, `schema`, `tenant`, `device`, and three times.
+
+| Time | Meaning |
+|---|---|
+| `occurred` | When it happened, **with how far the clock is trusted**: set by the network, own clock only, unknown. Never a guessed time |
+| `received` | When HSDE took it. Segments are ordered by this one, because it only goes forward |
+| `processed` | Only for derived records |
+
+- **First kinds:** network flow, DNS query, alert, action taken, sign-in. **Later:** TLS and QUIC details, policy events, indicators, events of other nodes. Device identity is a small table, not an event.
+- **The same event twice** is taken once: the `id` is compared with the highest counter seen for that source.
+- **No packet contents.** Names of websites are personal data: own retention, own right to read.
+- **A new schema** adds columns. An unknown schema is refused and counted, never half read.
+
+## 4. Storage format (deliverable 4)
+
+| Part | Choice | Why |
+|---|---|---|
+| Segment | One tenant, one kind, up to 65,536 events, never changed | Deleting by age or tenant drops whole segments |
+| Block | 1,024 values of one column | Fits the working memory |
+| Packing | Constant, list with numbers, difference to the smallest value; bits as needed; rare large values beside the block | Whole numbers only; choice by size per block |
+| Bit layout | **Interleaved** (32 lanes of 32 values, after FastLanes) | Measured on the Mac: about twice as fast to read as the plain layout (`hsde-store`, the same numbers in both). To be confirmed on the A76 before the format is fixed |
+| Text | List of texts per segment; long rare texts packed with an existing small library | |
+| Index | Smallest and largest time per block; the sorted address list, which says exactly whether an address is there | A filter would only save reading that list |
+| Prepared answers | A sum per block for counted columns; one line per relation (K-NIR's edge kinds), sorted by both ends | Measured on data shaped like a home: 2 bytes an event; 14 to 480 times faster than reading the events |
+| Limit for them | K-NIR's limits for each device; above them one line "many addresses" for that device | In a flood lines cost 12.7 bytes an event and help nothing. Only the flooding device loses its lines |
+| Grouping | An array by node number; for pairs a fixed-size table with a secret key for each start | Nobody outside can choose addresses that collide |
+| Search over many segments | One coarse filter per hour, on disk | Filters for each segment in memory do not scale |
+| Catalogue | Small tree in HPSF: tenant, kind, time, place, checksum | |
+| Protection | Each segment is encrypted and checked as a whole block group (ChaCha20-Poly1305 or AES-GCM from the libraries that heqk already uses) under the tenant's key. **The kernel holds the keys and seals; HSDE names the segment and never gets a key** (agreed with the kernel session 2026-12-29) | Deleting the key deletes the data, copies too |
+| Changing things | A small table by key (verdicts, blocks, lists) | Events stay as they were |
+
+**No separate journal.** HPSF saves several blocks together or not at all. The newest events are saved as small blocks and replaced by the
+full segment in one step. A journal would only shorten the time that a power cut can cost; that time is set by the save interval instead.
+*This differs from the brief (4.1), and is a decision for the operator.*
+
+**No background merging of large files.** Small segments of one hour are joined once at most.
+
+## 5. Questions (deliverable 6)
+
+**Typed questions, no SQL on the device.** A question names: tenant, time range (always), kind, filters, groups, what to count, order, limit.
+
+| Can | Cannot |
+|---|---|
+| Count, sum, smallest, largest, average as sum and count | Free text programs, own functions |
+| Exact number of different values, latest per key, top N | Joins of two large kinds |
+| Groups by time step, address, device, name, kind | A question without a time range |
+| Join with a small table (indicators, devices) | |
+| "A, then B from the same device within N minutes" | |
+
+- **Every question has a budget:** time, blocks read, groups kept. Over the budget it stops and says so. It never returns a part as if it were the whole.
+- **Exact counts over very many keys** do not fit a fixed memory. The question then runs in several passes, or is refused with the reason.
+- **Totals per hour and day** are added up when a segment closes, beside the events and never instead of them.
+- An answer says how fresh it is, and how many events were lost in the time it covers.
+
+## 6. Resources (deliverable 8)
+
+**A real rate, from K-NIR's recording:** 29 devices made 886,425 relation events in 20 days. That is about 1,500 a day for each device, and
+**about one event a second for 64 devices**. At 29 bytes that is 3 MB a day and 1 GB a year. K-NIR counts connections, DNS questions
+and answers; more kinds of events will raise this. A home is therefore limited by **how often we save**, not by how many events come. A large
+site is limited by both.
+
+**So the save rule changes:** alerts, actions and sign-ins at once; all others after 60 seconds or 4,096 events, whichever is first.
+Ordinary saves then write at most about 0.15 GB a day instead of 1.8 GB with 5 seconds (estimate). The sealed evidence log saves every minute too.
+
+**Disk, estimate,** with 29 bytes an event, prepared answers included (measured on generated data; real data will differ):
+
+| Events a second | A day | 30 days |
+|---|---|---|
+| 100 | 0.25 GB | 7.5 GB |
+| 1,000 | 2.5 GB | 75 GB |
+| 100,000 | 251 GB | 7.5 TB |
+
+**Wear.** One small save in HPSF writes about 15 to 28 blocks of 4 KiB (measured with its own test: a path of 12, the data, the commit), so
+the save interval matters more than the packing. Estimate with 26 blocks: every second 9.2 GB a day; **every 5 seconds 1.8 GB**; every minute 0.15 GB.
+
+**eMMC.** A block write took about 4 ms on the CM5 (HomePods, 2026-12-21), about 1 MB a second. With each event written twice (newest part,
+then segment) that is a ceiling near 17,000 events a second with nothing else on the disk (estimate). **NVMe is needed for more, and is not measured.**
+
+For a home the first draft's 64 MB is too much. **Target: 16 MB,** with smaller segments (8,192 events); to be measured in Phase 1b.
+
+**Memory, first budget (estimate):**
+
+| Part | 64 MB | 256 MB |
+|---|---|---|
+| Newest events: 2.8 MB for each open kind and tenant | 5 kinds, 1 tenant: 14 MB | 5 kinds, 8 tenants: 112 MB |
+| Queue in | 4 MB | 16 MB |
+| One segment being closed | 8 MB | 16 MB |
+| Questions, groups and sorting | 24 MB | 80 MB |
+| Catalogue and totals | 8 MB | 24 MB |
+| Reserve | 6 MB | 8 MB |
+
+Whether a CM5 has this beside the model, storage and Wi-Fi is a question to the kernel session.
+
+## 7. Threats (deliverable 3)
+
+| Attack or fault | Answer | Test |
+|---|---|---|
+| Bad event from the network | Length, kind and ranges checked once, at the door | Fuzz target |
+| Flood of events | Bounded queue with a share for each kind; alerts have their own. **What is dropped is counted and shown** | Flood test: alerts still arrive |
+| Very many different addresses, to blow up lists | A column stops using a list above a limit | Worst-case data |
+| Expensive question | Budget, cancel | Budget test for each question |
+| One tenant reads another | Tenant from the caller's right, never from the question; own key | Every question against two tenants |
+| Damaged segment or index | Checksum and encryption tag; left out, **reported in the answer** | Every byte changed |
+| Damaged or old catalogue | HPSF's roots; counters only go up | HPSF's power-cut test |
+| Service taken over | It can falsify its own data and nothing else: no keys for signing or booting, no device, no network | Rights checked by the kernel's gate |
+| Clock jumps | Order by `received`; `occurred` carries its trust | Jumps back and forward |
+| Disk full | Oldest segments go first, by policy; otherwise new events are refused, counted and shown | Full-disk test |
+
+**Not covered:** somebody who controls the kernel; reading memory of a running device; what a tenant's own admin exports.
+
+**Audit:** who asked what kind of question, for which tenant and time, is an event itself.
+**Deletion:** by key, for a tenant. For one person: segments that hold them are written anew without them; until then a mark hides them.
+
+## 8. Several nodes (Phase 7, outline only)
+
+- Nodes exchange **indicators**, not events. Each carries origin, signature, time, expiry and what kind of evidence stands behind it.
+- A receiver counts **independent** origins, sets its own expiry, and **never blocks on foreign word alone**.
+- Everything from one origin can be deleted at once.
+- Published schemes for trust were shown in simulation only, and colluding nodes stay an open problem. This needs its own decision record.
+
+## 9. How speed is measured (deliverable 9)
+
+- Same events, same computer, same answers, same memory limit without swap, and **the same guarantee when saving**. Results with other guarantees stand in another table.
+- 100,000, 1 million and 10 million events, and an hour without a pause. Generated data **and** a set with real distributions whose licence allows it.
+- Lookups, counts, groups, tops, repeats, sequences; questions while events come in; several at once; right after a power cut.
+- Middle, p95, p99; memory at its highest; bytes written per byte taken in; time to start again. Cold: device restarted. Warm: runs 2 and later.
+- Scripts, generator and raw figures are published with the result. Druid only if the comparison is worth the size of its set-up.
+- **On a CM5.** Figures from a Mac or from QEMU are not device figures.
+
+## 10. Tests (deliverable 12)
+
+Plain row-by-row counter as the independent second engine; random data and questions against it; fuzz targets for events, segments and
+questions; a power cut after every write; every kind of damage; memory at the limit; a full disk; a failed save that was saved after all;
+each safeguard removed once to see that a test notices. Then QEMU, then the CM5. **A physical power cut on real disks is its own gate.**
+
+## 11. Outside code (deliverable 11)
+
+| Piece | Licence | Plan |
+|---|---|---|
+| `lz4_flex` (block format) | MIT | Candidate for old text; needs no operating system, no unsafe code |
+| `fastlanes` | Apache-2.0 | Reference for the bit layout only |
+| `xorf`, `roaring` | MIT, MIT/Apache-2.0 | Not used: floating point |
+| `fsst`, `bitpacking` | Apache-2.0, MIT | Not used: need an operating system |
+| Encryption | as in heqk today | No new library, nothing invented |
+
+Licences were read on the crates' pages; `cargo deny` decides before anything is added.
+
+## 12. Road and acceptance (deliverables 10 and 13)
+
+| Phase | Result | Accepted when |
+|---|---|---|
+| 1b | One small measurement on a CM5: packing, unpacking, two bit layouts, the six questions | Figures exist; format questions are closed |
+| 2 | Events, newest part, saving, start after a cut, lookup | Every cut keeps whole saves only; loss is never more than the interval |
+| 3 | Segments, questions, budgets | All answers equal the plain counter; no question passes its memory |
+| 4 | Trust: rights, tenants, keys, audit | Every row of section 7 has a test that fails without its safeguard |
+| 5 | Service on heqk | Needs the operator's word and the kernel session; detection and network speed unchanged |
+| 6 | Comparison on the CM5 | Published, also where we lose |
+| 7 | Several nodes | Own decision record first |
+
+**First targets, not shown:** lookup under 1 ms (p95), groups under 100 ms (p95) over 24 hours, 16 MB for one home and 64 MB for a large site, no lost event unseen.
+**Stop rule after 1b:** if the six questions over one day at the real event rate take more than 1 second on the CM5, the design is wrong and comes back here.
+
+## 13. Decided by the operator, 2026-12-29: yes to all six
+
+1. **The design as a whole,** so that Phase 1b and 2 may start.
+2. **How much a power cut may cost:** proposed up to 60 seconds of ordinary events; alerts, actions and sign-ins are saved at once. (The first draft said 5 seconds; that wears the disk 12 times more.)
+3. **No separate journal,** as HPSF already saves all or nothing.
+4. **No SQL on the device,** only typed questions.
+5. **How long events are kept:** proposed 30 days for flows and DNS, one year for alerts and sign-ins, as far as the disk allows, and the real reach is shown.
+6. **An amendment to ADR 0089:** HSDE is the long memory of the one evidence graph, with its vocabulary. The kernel session and K-NIR have to agree first.

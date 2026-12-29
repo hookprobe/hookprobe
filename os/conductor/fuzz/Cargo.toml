@@ -18,6 +18,8 @@ hsp-wire = { path = "../hsp-wire" }
 hsp-link = { path = "../hsp-link" }
 hsp-core = { path = "../hsp-core" }
 hsp-client = { path = "../hsp-client" }
+app-rights = { path = "../app-rights" }
+hsde-store = { path = "../hsde-store" }
 hpsf = { path = "../hpsf", features = ["sim"] }
 sha2 = { version = "0.10", default-features = false }
 
@@ -85,6 +87,20 @@ bench = false
 [[bin]]
 name = "htp_renew"
 path = "fuzz_targets/htp_renew.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "app_rights"
+path = "fuzz_targets/app_rights.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hsde_pack"
+path = "fuzz_targets/hsde_pack.rs"
 test = false
 doc = false
 bench = false

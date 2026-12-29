@@ -13,6 +13,7 @@ The map is one JSON file of the site's own repository:
     known    a file beside the map with one address on each line, or a table whose first column is "path": none of them may vanish
     server   the beginnings of addresses that a server answers and no build writes, such as /blog/
     moved    {old address: new address}, for every address that leads on
+    articles the beginnings of addresses that are written from a folder of articles, such as /blog/: what lies below needs no page record
 
 Standard library only, no network.
 """
@@ -36,6 +37,7 @@ RULES = ("K4", "M1", "M2", "V1", "V2", "V3")
 TITLE, DESCRIPTION = 60, 160        # letters that a search result shows
 INLINE = ("a", "abbr", "b", "em", "i", "mark", "s", "small", "span", "strong", "sub", "sup", "time", "u", "wbr")      # every other tag ends a word
 SILENT = ("script", "style", "template", "svg", "code", "pre", "noscript")
+LISTS = ("ul", "ol", "li")          # with data-repeats: the titles and summaries of the pages that it leads to. Their words are read there, once
 
 
 class Page(html.parser.HTMLParser):
@@ -53,7 +55,7 @@ class Page(html.parser.HTMLParser):
     def handle_starttag(self, tag, attrs):
         a = {k: v or "" for k, v in attrs}
         self.words += [] if tag in INLINE else [" "]
-        if tag in SILENT:
+        if tag in SILENT or tag in LISTS and ("data-repeats" in a or tag in self.inside):
             self.inside.append(tag)
         if tag == "title" and "svg" not in self.inside:
             self.held, self.title = "title", self.title or ""
@@ -119,14 +121,15 @@ def read_map(path: str) -> dict:
     """The map, with `known` as a list of addresses."""
     with open(path, encoding="utf-8") as fh:
         data = json.load(fh)
-    wrong = [k for k in data if k not in ("site", "known", "server", "moved")] + [k for k in ("site",) if not str(data.get(k, "")).startswith("https://")]
+    wrong = [k for k in data if k not in ("site", "known", "server", "moved", "articles")] + [k for k in ("site",) if not str(data.get(k, "")).startswith("https://")]
     if wrong:
         raise ValueError(f"{path}: look at {', '.join(wrong)}")
     known = []
     if data.get("known"):
         with open(os.path.join(os.path.dirname(os.path.abspath(path)), data["known"]), encoding="utf-8") as fh:
             known = [ln.split(",")[0].strip() for ln in fh if ln.startswith("/")]
-    return {"site": data["site"].rstrip("/"), "known": known, "server": tuple(data.get("server", [])), "moved": data.get("moved", {})}
+    return {"site": data["site"].rstrip("/"), "known": known, "server": tuple(data.get("server", [])), "moved": data.get("moved", {}),
+            "articles": tuple(data.get("articles", []))}
 
 
 def target(link: str, page: str, site: str):
@@ -188,11 +191,12 @@ def notes(pages: dict) -> list:
     return out + [f"{at}: no other page links to it" for at in shown if at != "/" and at not in linked]
 
 
-def record_findings(pages: dict, kinds: dict, today: datetime.date, publish: bool) -> list:
-    """K4: every page that search engines may show has a record. Before a deploy the record is approved, and every fact it states is fresh."""
+def record_findings(pages: dict, kinds: dict, today: datetime.date, publish: bool, articles: tuple = ()) -> list:
+    """K4: every page that search engines may show has a record. Before a deploy the record is approved, and every fact it states is fresh.
+    An article has none, and neither has a list of articles: their number grows by itself. M1 to V3 read them like every page."""
     held, out = {r["path"]: r for r in kinds.get("pages", {}).values() if not records.form(r, "pages") and r["state"] in records.LIVE}, []
     for at, p in pages.items():
-        if p.hidden or p.leads_on:
+        if p.hidden or p.leads_on or any(at.startswith(x) and at != x for x in articles):
             continue
         if at not in held:
             out.append(f"K4 {at}: has no page record. Write why the page exists: {records.FOLDER}/pages/ID.json")
@@ -241,7 +245,7 @@ def main(argv=None) -> int:
     for at, p in pages.items():
         errs += [re.sub(r"^(V\d \S+?):\d+:", r"\1:", e) for e in lint.check_text(p.read(), rules, at)]
     if a.records:
-        errs += record_findings(pages, kinds, datetime.date.today(), a.publish)
+        errs += record_findings(pages, kinds, datetime.date.today(), a.publish, m["articles"])
     allowed = json.loads(lint.read(".", a.allow)) if a.allow and os.path.isfile(a.allow) else {}
     errs, counts = lint.over(errs, {} if a.publish and not a.allow else allowed, RULES)
     if a.update and a.allow and (not allowed or not errs):
