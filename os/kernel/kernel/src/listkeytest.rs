@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! `[P-listkey]`: the renewed list under its own key, with keys made in the test.
 
-use super::super::{decide, decide_for_dev, load_text, policy, reset_tables, signed_message, CAT_MALWARE};
+use super::super::{decide, decide_for_dev, load_text, policy, reset_tables, signed_message};
 use super::*;
 use ed25519_compact::{KeyPair, Seed};
 
@@ -32,7 +32,7 @@ pub fn selftest() -> bool {
     let (list, oper) = (KeyPair::from_seed(Seed::new([0x61; 32])), KeyPair::from_seed(Seed::new([0x62; 32])));
     let (lk, ok): ([u8; 32], [u8; 32]) = (*list.pk, *oper.pk);
     let others = [Some(ok), None];
-    let block: &[u8] = b"#! level=relaxed\n#! encrypted_dns=allow\n#! private_relay = block\n#! category=ads\n0.0.0.0 ads.renewed.example\n||shop.example^\nboth.example\nhookprobe.com\n#! category=malware\nbad.renewed.example\nmine.example\n";
+    let block: &[u8] = b"#! level=relaxed\n#! encrypted_dns=allow\n#! private_relay = block\n#! category=ads\n0.0.0.0 ads.renewed.example\n||shop.example^\nboth.example\nhookprobe.com\n#! category=trackers\ntrack.example\nmine.example\n#! category=malware\nbad.renewed.example\n#! category=phishing\nphish.example\n#! category=adult\nadult.example\n#! category=newone\nnew.example\n@@||fine.example^\n#! category=general\ngeneral.example\n";
     let allow: &[u8] = b"#! strict_adult=block\nok.shop.example\nblocked.example\n";
     let (sb, sa) = (sign(&list, BLOCK_MAGIC, BLOCK_TAG, DAY, block), sign(&list, ALLOW_MAGIC, ALLOW_TAG, DAY, allow));
     let good = || pair(Some(&lk), &others, Some((block, Some(sb))), Some((allow, Some(sa))));
@@ -41,10 +41,13 @@ pub fn selftest() -> bool {
     load_text(b"#! private_relay=block\nblocked.example\n", b"mine.example\nboth.example\n");
     let before = policy();
     let i = good();
-    let loaded = i.list == Ok(DAY) && i.skipped == 0 && i.truncated == 0 && tables().0.len() == 6 && tables().1.len() == 2;
+    let loaded = i.list == Ok(DAY) && i.skipped == 0 && i.truncated == 0 && tables().0.len() == 7 && tables().1.len() == 3;
     let works = decide(b"ads.renewed.example") == Blocked && decide(b"a.ads.renewed.example") == Blocked && decide(b"shop.example") == Blocked
-        && decide(b"x.ok.shop.example") == AllowRule && decide(b"renewed.example") == Allowed && decide(b"bad.renewed.example") == Blocked
-        && super::super::category_of(b"bad.renewed.example") == CAT_MALWARE;
+        && decide(b"x.ok.shop.example") == AllowRule && decide(b"renewed.example") == Allowed
+        && [(&b"ads.renewed.example"[..], CAT_ADS), (b"track.example", CAT_TRACKERS), (b"general.example", CAT_GENERAL)].iter().all(|&(n, c)| decide(n) == Blocked && super::super::category_of(n) == c);
+    // a name in any other category is not taken; an exception under such a heading is
+    let cats = i.category_ignored == 4 && decide(b"fine.example") == AllowRule
+        && [&b"bad.renewed.example"[..], b"phish.example", b"adult.example", b"new.example"].iter().all(|n| decide(n) == Allowed && super::super::category_of(n) == CAT_NONE);
     let settings = i.settings_ignored == 4 && policy() == before;
     // the operator's list is asked first, both ways, and the floor is above both
     let first = decide(b"blocked.example") == Blocked && decide(b"mine.example") == AllowRule && decide(b"both.example") == AllowRule && decide(b"hookprobe.com") == Floor;
@@ -52,13 +55,12 @@ pub fn selftest() -> bool {
     let mac = [0x02, 0, 0, 0, 0, 0x61];
     crate::ownerjournal::clear();
     crate::ownerjournal::test_rule(crate::ownerjournal::Kind::ShieldAllow, b"ads.renewed.example", Some(1));
-    crate::ownerjournal::test_rule(crate::ownerjournal::Kind::ShieldAllow, b"bad.renewed.example", Some(1));
-    let owner = decide_for_dev(b"ads.renewed.example", 1, &mac) == AllowRule && decide_for_dev(b"shop.example", 1, &mac) == Blocked && decide_for_dev(b"bad.renewed.example", 1, &mac) == Blocked;
+    let owner = decide_for_dev(b"ads.renewed.example", 1, &mac) == AllowRule && decide_for_dev(b"shop.example", 1, &mac) == Blocked;
     crate::ownerjournal::clear();
 
     // refused: nothing of it is in use, and the operator's list goes on
     let refused = |i: Info, why: Why| i.list == Err(why) && tables().0.is_empty() && tables().1.is_empty() && decide(b"ads.renewed.example") == Allowed && decide(b"blocked.example") == Blocked;
-    let mut changed = [0u8; 256];
+    let mut changed = [0u8; 512];
     changed[..block.len()].copy_from_slice(block);
     changed[90] ^= 1;
     let changed = &changed[..block.len()];
@@ -84,10 +86,10 @@ pub fn selftest() -> bool {
     unsafe { INFO = none(Why::NoFiles) };
     reset_tables();
     let gone = decide(b"ads.renewed.example") == Allowed;
-    let pass = loaded && works && settings && first && owner && bad_sig && form && key && halves && date && again && only && gone;
+    let pass = loaded && works && settings && cats && first && owner && bad_sig && form && key && halves && date && again && only && gone;
     arch_aarch64::_print(format_args!(
-        " [P-listkey] {} — a renewed Shield list under a key that signs lists only (bench, Neuro doc 135): the signed pair loads={} blocks and allows by longest match, with categories={} | settings lines in it change nothing={} | the operator's list and the floor come first, both ways={} the owner's exception holds (not for malware)={} | refused, and nothing of it used: changed, unsigned or the operator's signature={} another file's signature={} no key, or a key that signs more={} half a pair or two numbers={} a number that is no day and counter={} | after a refusal the good pair loads={} | its signature passes for none of the 9 other signed files, even under its own key={}\n",
-        if pass { "PASS" } else { "FAIL" }, loaded, works, settings, first, owner, bad_sig, form, key, halves, date, again, only
+        " [P-listkey] {} — a renewed Shield list under a key that signs lists only (bench, Neuro doc 135): the signed pair loads={} blocks and allows by longest match, with categories={} | settings lines in it change nothing={} names marked malware, phishing, adult or unknown are not taken={} | the operator's list and the floor come first, both ways={} the owner's exception releases a name={} | refused, and nothing of it used: changed, unsigned or the operator's signature={} another file's signature={} no key, or a key that signs more={} half a pair or two numbers={} a number that is no day and counter={} | after a refusal the good pair loads={} | its signature passes for none of the 9 other signed files, even under its own key={}\n",
+        if pass { "PASS" } else { "FAIL" }, loaded, works, settings, cats, first, owner, bad_sig, form, key, halves, date, again, only
     ));
     pass
 }

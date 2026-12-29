@@ -12,19 +12,21 @@
 //!   neither unblock what the operator blocks nor block what the operator allows.
 //! - **Names only.** A list may carry `#! category=`. The other `#!` lines are settings (the level, encrypted DNS,
 //!   Private Relay): in the operator's list they work, here they are counted and ignored.
+//! - **Adverts, trackers and general.** A name in any other category is counted and ignored. An owner cannot release a
+//!   name marked as malware or phishing (ADR 0057 D4), and a key that signs by itself every week must not have that
+//!   power (ADR 0093, Conductor 2026-12-29).
 //! - **Its own number.** The day and a counter: 2026122901 is the first list of 29 December 2026 (draft ADR 0093 of
 //!   PR #3225). The operator's generation is not touched, so a thief cannot sign a huge number and lock the operator's
 //!   later lists out.
 //! - **A pair.** Both files, with the same generation, or neither.
 //!
-//! What a stolen list key can still do: block names (not the floor, not what the operator's list allows) and stop
-//! blocking names only the renewed list had. A name it calls malware or phishing is not released by an owner's
-//! exception or a pause (ADR 0057 D4); the operator's `ALLOW.TXT` does release it.
+//! What a stolen list key can still do: block names until the owner releases them (not the floor, not what the
+//! operator's list allows) and stop blocking names only the renewed list had.
 //!
 //! Not here yet: how the files reach the device, the floor under the generation, replacing the key on a running
 //! device. Files on the boot partition: `RBLOCK.TXT/.SIG`, `RALLOW.TXT/.SIG`.
 
-use super::{block_cat, cat_from, check_sig, fnv, parse_line, sort_dedup, trim, LoadErr, Verdict, ALLOW_CAP, BLOCK_CAP, CAT_GENERAL, CAT_NONE, MAX_FILE};
+use super::{block_cat, cat_from, CAT_ADS, CAT_TRACKERS, check_sig, fnv, parse_line, sort_dedup, trim, LoadErr, Verdict, ALLOW_CAP, BLOCK_CAP, CAT_GENERAL, CAT_NONE, MAX_FILE};
 use hal::BlockDev;
 
 include!(concat!(env!("OUT_DIR"), "/list_key.rs")); // LIST_PUBKEY: Option<[u8; 32]>
@@ -62,11 +64,13 @@ pub struct Info {
     /// The number of the list in use.
     pub list: Result<u64, Why>,
     pub settings_ignored: u32,
+    /// Names in a category this list may not use.
+    pub category_ignored: u32,
     pub skipped: u32,
     pub truncated: u32,
 }
 const fn none(why: Why) -> Info {
-    Info { list: Err(why), settings_ignored: 0, skipped: 0, truncated: 0 }
+    Info { list: Err(why), settings_ignored: 0, category_ignored: 0, skipped: 0, truncated: 0 }
 }
 static mut INFO: Info = none(Why::NoFiles);
 
@@ -103,7 +107,8 @@ struct Names {
     ll: usize,
     overlong: bool,
     allow_file: bool,
-    cat: u8,
+    /// The category of the names that follow; `None` = one this list may not use.
+    cat: Option<u8>,
     info: Info,
 }
 
@@ -118,7 +123,7 @@ impl Names {
         if let Some(rest) = l.strip_prefix(b"#!") {
             let eq = rest.iter().position(|&c| c == b'=').unwrap_or(rest.len());
             match trim(&rest[..eq]) {
-                b"category" if !self.allow_file => self.cat = cat_from(trim(rest.get(eq + 1..).unwrap_or(b""))).unwrap_or(CAT_GENERAL),
+                b"category" if !self.allow_file => self.cat = cat_from(trim(rest.get(eq + 1..).unwrap_or(b""))).filter(|c| [CAT_ADS, CAT_TRACKERS, CAT_GENERAL].contains(c)),
                 _ => self.info.settings_ignored += 1,
             }
             return;
@@ -126,9 +131,14 @@ impl Names {
         match parse_line(l) {
             Ok(Some((d, allow))) => {
                 let h = fnv(d);
+                let to_allow = allow || self.allow_file;
+                let Some(cat) = self.cat.or(to_allow.then_some(CAT_NONE)) else {
+                    self.info.category_ignored += 1;
+                    return;
+                };
                 // SAFETY: as `tables`; each index is checked against the capacity.
                 let fits = unsafe {
-                    if allow || self.allow_file {
+                    if to_allow {
                         let ok = LENS.1 < ALLOW_CAP;
                         if ok {
                             (*core::ptr::addr_of_mut!(ALLOW))[LENS.1] = h;
@@ -138,7 +148,7 @@ impl Names {
                     } else {
                         let ok = LENS.0 < BLOCK_CAP;
                         if ok {
-                            (*core::ptr::addr_of_mut!(BLOCK))[LENS.0] = (h & !7) | self.cat as u64;
+                            (*core::ptr::addr_of_mut!(BLOCK))[LENS.0] = (h & !7) | cat as u64;
                             LENS.0 += 1;
                         }
                         ok
@@ -231,7 +241,7 @@ fn read_pair(key: Option<&[u8; 32]>, others: &[Option<[u8; 32]>], block: Option<
     if a.0 != b.0 {
         return Err(Why::PairDiffers);
     }
-    let mut n = Names { line: [0; 300], ll: 0, overlong: false, allow_file: false, cat: CAT_GENERAL, info: Info { list: Ok(b.0), settings_ignored: 0, skipped: 0, truncated: 0 } };
+    let mut n = Names { line: [0; 300], ll: 0, overlong: false, allow_file: false, cat: Some(CAT_GENERAL), info: Info { list: Ok(b.0), settings_ignored: 0, category_ignored: 0, skipped: 0, truncated: 0 } };
     // the bytes read as a list are the bytes that were verified
     let same = block.digest(b.1, &mut |c| n.feed(c)) == Some(b.2);
     n.end_line();
@@ -260,8 +270,8 @@ pub fn load<D: BlockDev>(dev: &D, p1: u64) {
     let block = b.map(|(_, n)| File { sig: sig(b"RBLOCK  SIG"), cap: (n * 512).min(MAX_FILE), read: &read_b });
     let allow = a.map(|(_, n)| File { sig: sig(b"RALLOW  SIG"), cap: (n * 512).min(MAX_FILE), read: &read_a });
     let i = load_pair(LIST_PUBKEY.as_ref(), &[crate::policysig::key(), crate::policysig::config_key()], block, allow);
-    arch_aarch64::_print(format_args!(" [SHIELD-RENEWED] {:?}: {} names blocked, {} allowed, {} settings lines ignored, {} lines skipped, {} did not fit\n",
-        i.list, tables().0.len(), tables().1.len(), i.settings_ignored, i.skipped, i.truncated));
+    arch_aarch64::_print(format_args!(" [SHIELD-RENEWED] {:?}: {} names blocked, {} allowed, {} settings lines and {} names of other categories ignored, {} lines skipped, {} did not fit\n",
+        i.list, tables().0.len(), tables().1.len(), i.settings_ignored, i.category_ignored, i.skipped, i.truncated));
 }
 
 /// The renewed list's answer for a normalised name about which the operator's list says nothing: the longest match,
@@ -299,8 +309,8 @@ fn suffixes(name: &[u8]) -> impl Iterator<Item = u64> + '_ {
 pub fn render(out: &mut crate::mcstate::JsonBuf) {
     use core::fmt::Write;
     let i = unsafe { INFO };
-    let _ = write!(out, ",\"renewed\":{{\"number\":{},\"blocked_domains\":{},\"allowed_domains\":{},\"settings_ignored\":{},\"skipped_lines\":{},\"truncated\":{},\"not_used\":",
-        i.list.unwrap_or(0), tables().0.len(), tables().1.len(), i.settings_ignored, i.skipped, i.truncated);
+    let _ = write!(out, ",\"renewed\":{{\"number\":{},\"blocked_domains\":{},\"allowed_domains\":{},\"settings_ignored\":{},\"category_ignored\":{},\"skipped_lines\":{},\"truncated\":{},\"not_used\":",
+        i.list.unwrap_or(0), tables().0.len(), tables().1.len(), i.settings_ignored, i.category_ignored, i.skipped, i.truncated);
     match i.list {
         Ok(_) => out.raw("null"),
         Err(w) => {
