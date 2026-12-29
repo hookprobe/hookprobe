@@ -1,0 +1,61 @@
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+# 135. How a renewed Shield list reaches a device
+
+**Status:** open design, written 2026-12-29 after the operator's decision "software factory, weekly" and their point that the factory is outside the device. Nothing here is built unless section 1 says so. Device changes belong to the kernel session; this document proposes, it decides nothing.
+
+## 1. What exists today
+
+| | state | source |
+|---|---|---|
+| A list is two files, each with a signature file that holds a generation number | built | `shield.rs`, ADR 0052 D5 |
+| The device checks the signature with a key compiled into it and refuses a file that fails; the other file still loads; DNS keeps working | built, shown on the CM5 with test keys | doc 132 |
+| Upload of a signed list to a running device over Mission Control, with a generation that may not go back, two slots, and the old list kept on power loss | a proposed contract; parts shown on a device, activation by a signed order shown in QEMU only | ADR 0056 |
+| A device that fetches a list by itself | not built; named as later work | ADR 0052 |
+| A weekly job that fetches the sources, builds and checks | the command exists (`renew.py weekly`); not wired into the factory | `tools/shield-lists/README.md` |
+| Who signs a renewed list, and with which key | not decided | |
+
+So today a list reaches a device on its card or by an upload somebody makes. No device renews anything by itself.
+
+## 2. The rule that makes every case the same
+
+**A device believes a signature, never the place a file came from.** The factory, a download site, a laptop and a USB stick are all only carriers. If that holds, one signed pair of files serves the online device, the offline one and the one that is never connected, and a break-in at the factory or the download site cannot make a device take a list.
+
+What follows from it: the factory may build and check, but the signing key must not sit where a break-in at the factory reaches it without a second barrier. That is the one hard question (section 4).
+
+## 3. The cases
+
+| case | how the list would arrive | what protects | what is missing |
+|---|---|---|---|
+| Online, owner not present | the device asks a fixed address weekly and takes a newer signed pair | signature; generation never goes back; two slots | the fetch itself (kernel); where the files are published |
+| Online, owner present | Mission Control offers "renew now" | the same | a button; the signed order of ADR 0056 on a device |
+| Network without internet | the owner downloads the pair elsewhere and uploads it from a laptop on the network | the same; the path needs no trust | one download holding the four files; a plain page that says how |
+| Never connected (air gap) | the pair comes on a stick or card | the same | the same download; a stated way to check the sums by hand |
+| Not renewed for long | nothing arrives | Shield keeps the last list; nothing breaks | the device cannot say how old its list is. Proposal: the generation is the build date as a number (20261229), so age shows without a clock |
+| An attacker holds back renewals | nothing arrives, on purpose | none: the device cannot tell this from the case above | Mission Control shows the list's date; a note after a chosen number of weeks |
+| An attacker replays an old list | an older signed pair is offered | the generation check refuses it | nothing |
+| Power loss while renewing | half a file is written | the old slot stays active (ADR 0056 D5) | to be shown on a device |
+| A renewed list blocks something people need | a source added a wrong name | `renew.py` (must-open names, size limits); pause and the allow list on the device | a first day on a bench device before everybody; a way back that the generation rule allows: sign the last good list again with a higher number |
+| Break-in at the factory or the download site | a changed file is offered | the signature fails, the device refuses | nothing, as long as the key is not there |
+| The signing key is stolen | a signed bad list is offered | none at the device | a key that can sign lists and nothing else; a way to replace it; see section 4 |
+| The signing key is lost | no renewal can be signed | devices keep the last list | a second key holder, or a replacement key in the next device software |
+
+Worst case of a bad signed list: names are blocked that should not be, or names are no longer blocked. A list cannot run code, change settings or reach data. The owner can pause Shield.
+
+## 4. Decisions for the operator
+
+1. **Who signs the weekly list.** (a) A person, with a key that is never on a server: safest, but 52 signings a year and renewals stop when the person is away. (b) The job, with a key that can sign lists only: no person needed, but a break-in at the factory can sign a bad list (worst case above). (c) The job signs, and the device takes the list only after a waiting time unless a person's second signature is on it: needs device work.
+2. **One key for all devices or one per owner.** Today the key is compiled in and the owner's. A weekly list for many devices needs a list key the maker holds, next to the owner's key for the owner's own names.
+3. **Whether a device fetches by itself**, and from which address. Without it the weekly job only produces files that somebody must carry.
+4. **How old a list may get** before Mission Control says so.
+
+## 5. Proposed order of work (not started)
+
+1. Wire `renew.py weekly` into the factory as a job that builds, checks, and files the report; it signs nothing. Owner of the wiring: to be agreed with the Conductor.
+2. Decide 4.1 and 4.2.
+3. One download with the four files for the stick and laptop cases; needs only the signing decision.
+4. Generation as date, list age in Mission Control (kernel session).
+5. The device's own weekly fetch (kernel session), tried in QEMU first: newer list taken, older refused, changed file refused, no network, power loss.
+
+## 6. Not checked
+
+Whether the upload of a Shield list with a signed order has run on a device since ADR 0056's status line was written. Whether the device keeps a clock it can trust when it has never been online.
