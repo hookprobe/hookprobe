@@ -226,7 +226,7 @@ def ethernet_passage(s):
     along = mv.Glide([0, 1.4, 2.7, 3.8, 5.0], [36, 50, 63, 78, 97], 0.7)       # how far the red one is, in millimetres of the way: the camera looks at it all the time
     red_at = lambda t: wire(float(along(t)[0]))
     s.camera([{"t": t, "look": tuple(float(v) for v in red_at(t)), "lean": lean, "turn": 180, "away": away, "soft": 0.012}
-              for t, lean, away in ((0, 82, 44), (0.7, 84, 38), (1.4, 86, 32), (2.0, 87, 28), (2.7, 86, 25), (3.2, 83, 24), (3.8, 79, 22), (4.4, 73, 22), (5.0, 62, 26))], 0.5)
+              for t, lean, away in ((0, 82, 44), (0.7, 84, 38), (1.4, 86, 32), (2.0, 87, 28), (2.7, 84, 25), (3.2, 76, 24), (3.8, 80, 22), (4.4, 73, 22), (5.0, 62, 26))], 0.5)
     board_light(s, lambda t: (-10, 90 - 10 * t, 75), 80000, 40000, lambda t: 0.75)
     s.keys(d["OPEN"], "default_value", lambda t: float(between(t, 1.9, 2.7)))
     s.shown(d["wall"], lambda t: t < 2.7)

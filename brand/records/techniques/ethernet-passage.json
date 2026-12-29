@@ -57,12 +57,12 @@
   },
   "preview": {
     "file": "brand/motion-library/ethernet-passage.jpg",
-    "sha256": "214421bcbae57b12d8dbbcc72fa552c700dc5cc676b34ad7b848872be63d4ecb"
+    "sha256": "f24f3470d25a242504d1c1b6e9072a29e532ce2aa3ff9eb6e0b5fbb3a33e4433"
   },
   "tested": {
     "day": "2026-12-29",
     "with": "Blender 5.3.0",
-    "code": "1f49f575cd546e51",
-    "seen": "Through the port, over the contacts and onto the board, behind the red ball. No white ball stands in front of the eye, and no streaks"
+    "code": "21c2ea6f15d92d61",
+    "seen": "Along the wires of the cable, through the port, over the contacts and onto the board, behind the red ball. It can be seen in every picture from the first to the last; before, a contact hid it for four pictures. No white ball stands in front of the eye, and no streaks"
   }
 }
