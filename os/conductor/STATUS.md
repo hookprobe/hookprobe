@@ -263,3 +263,13 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
     stream's messages (`htp-wire/src/renew.rs`), tested on the Mac only. Not built: the device's side (kernel, needs the
     operator's yes there), the server, the witnesses. Open for the operator: the three places, who makes and holds the
     keys, who runs the server, and which session wires the weekly job.
+
+## 8. The event store HSDE (added 2026-12-29)
+
+Design accepted by the operator 2026-12-29: `docs/design/hsde-architecture-2026-12-29.md`.
+
+| Phase | State |
+|---|---|
+| 1b, packing and speed test | `hsde-store` built and tested on the build host. **Not measured on a CM5** (KR-13) |
+| 2, events, saving, start after a cut | Waits for the result of 1b and for Amendment A6 of ADR 0089. Starts with detections, the only records that exist today |
+| 3 to 7 | Not started |
