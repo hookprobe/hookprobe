@@ -754,16 +754,32 @@ log and engine, "last of each" asked after every day for the 7 days before. **40
 | Gap | Why it matters | Proposed |
 |---|---|---|
 | A question has 3 fields for a group and 4 tests, each of 32 bits; an IPv6 address alone is 4 | Neither "last of each" nor "this device with this address" can be asked for IPv6 | One number for each address and each name, from a table that lasts over restarts. It also gives names a way in and makes the record smaller |
-| Whether the writer saw or concluded an event is stored, but is not a field of a question | Said and joined names come back mixed (D2) | Make it a field |
-| Above the table's size there is no answer at all. One refill needs 16,651 rows (median), 77,839 at most (the week of a port scan), 56 bytes each | **One scanner would leave the graph empty after a restart** | **Closed 2026-12-29 by the planner of A6.2.** Tried against `hsde-query` itself with a table of 4,096 places (229 KiB): in the week of the port scan 5,560 to 8,659 rows in place of 69,000 to 72,000, nothing given up |
+| Whether the writer saw or concluded an event is stored, but is not a field of a question | Said and joined names come back mixed (D2) | **Closed 2026-12-29:** `Field::Observed` is on `main`. The planner asks all its four questions and gets exactly the rows that a plain count has; said names were made up from joined ones, as the recording has none |
+| Above the table's size there is no answer at all. One refill needs 16,651 rows (median), 77,839 at most (the week of a port scan), 56 bytes each | **One scanner would leave the graph empty after a restart** | **Closed 2026-12-29 by the planner of A6.2.** Tried against `hsde-query` itself with a table of 4,096 places (229 KiB): in the week of the port scan 5,560 to 8,659 rows in place of 69,000 to 72,000 (without names, before HSDE had its limit for each device), nothing given up |
 
-**What the planner costs the store:** 4 to 16 questions in a week without a scan, up to 55 with one. Each reads the whole log today, because pages carry no
-time: up to 4.3 s on the host. The first and the last time in the head of a page or segment would let a question skip what lies outside its 7 days.
+**What the planner costs the store:** 4 to 26 questions in a week without a scan, up to 55 with one. Each reads the whole log today: up to 5.0 s
+on the host for 20 days of events. A time in the head of a page would not help, as the page has to be fetched to read it (the Conductor). The first and last
+time of each segment belong in the catalogue of the lasting layout; it waits for KR-13.
 
 **A lasting number for a device:** there is none in the kernel today. HomePods proposes a small table "number, hardware address": the next number
 for each device, none used twice, 0 for "unknown" (2026-12-29, not built). It fits the graph: the feed looks the number up and gives the device its
 slot of this start. A device whose row was erased has no slot, so a refill cannot bring it back. The table for addresses and names belongs beside
-the store; it needs the limits of A2.3 for each device, or a flood of made-up names fills it for good.
+the store; it needs a limit for each device, or a flood of made-up names fills it for good.
+
+**That table, measured on the 20-day recording** ([result](../research/knir-place-numbers-results-2026-12-29.json), `tools/neuro-research/place_numbers.py`;
+proposed, not built):
+
+| Rule | Numbers given | Places left without one |
+|---|---|---|
+| Every address of a DNS answer, 3,072 addresses and 1,024 names for a device's life (the limits of A2.3) | 9,647 | **1,172, all of one laptop that does nothing wrong** |
+| Only addresses the device connects to, 1,024 addresses and 512 names **a day** | 6,642 | **0** |
+| The same, 512 and 256 a day | 6,231 | 411, the same laptop |
+
+- **A number at the first connection, not at the DNS answer:** 5,353 addresses in place of 9,530. The graph keeps a name only for an address it holds anyway.
+- **A limit for each day, not for life.** The limits of A2.3 fit a graph of 7 days, not a memory of a year.
+- **Size:** at this rate about 100,000 addresses and 24,000 names a year for 30 devices (reckoned from 20 days). A row can go when the last event with its
+  number has gone, and has to go when the owner erases what it belongs to. One device that scans every day brings up to 374,000 addresses a year,
+  so the table needs a fixed size as well, and a number for "no room", 0.
 
 ### A6.4 · What is kept, and for how long (operator, 2026-12-29)
 

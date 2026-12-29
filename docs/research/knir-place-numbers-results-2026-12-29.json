@@ -1,0 +1,148 @@
+{
+ "what": "ADR 0089 A6.3: how many addresses and names need a lasting number",
+ "date": "2026-12-29",
+ "tool": "tools/neuro-research/place_numbers.py",
+ "recording": "the 20-day recording (30 devices, 2016), a development set; device 25 a laptop, 26 a laptop that scans once",
+ "limits": "[numbers given, {device: places without one}]",
+ "every_answer": {
+  "address": {
+   "in_all": 9530,
+   "most_in_a_week": 5849,
+   "most_of_a_device": [
+    [4798, 25],
+    [1839, 22],
+    [1668, 26],
+    [1307, 18]
+   ],
+   "most_new_of_a_device_in_a_day": [
+    [1290, 25, 12],
+    [1059, 25, 18],
+    [1035, 26, 5],
+    [886, 25, 14],
+    [537, 25, 19]
+   ]
+  },
+  "name": {
+   "in_all": 1289,
+   "most_in_a_week": 701,
+   "most_of_a_device": [
+    [854, 25],
+    [349, 26],
+    [208, 22],
+    [127, 27]
+   ],
+   "most_new_of_a_device_in_a_day": [
+    [283, 25, 12],
+    [250, 26, 5],
+    [229, 25, 18],
+    [120, 25, 0],
+    [69, 25, 14]
+   ]
+  },
+  "limits": {
+   "for_life_3072_1024": [
+    9647,
+    {
+     "25": 1172
+    }
+   ],
+   "a_day_3072_1024": [
+    10819,
+    {}
+   ],
+   "a_day_1024_512": [
+    10533,
+    {
+     "25": 281,
+     "26": 5
+    }
+   ],
+   "a_day_512_256": [
+    8669,
+    {
+     "25": 1741,
+     "26": 424
+    }
+   ],
+   "an_hour_512_256": [
+    10725,
+    {
+     "25": 94
+    }
+   ],
+   "an_hour_256_128": [
+    9999,
+    {
+     "25": 647,
+     "26": 173
+    }
+   ]
+  }
+ },
+ "only_connected": {
+  "address": {
+   "in_all": 5353,
+   "most_in_a_week": 3590,
+   "most_of_a_device": [
+    [2879, 25],
+    [894, 22],
+    [679, 26],
+    [565, 18]
+   ],
+   "most_new_of_a_device_in_a_day": [
+    [811, 25, 12],
+    [642, 25, 18],
+    [509, 25, 14],
+    [478, 25, 19],
+    [389, 26, 5]
+   ]
+  },
+  "name": {
+   "in_all": 1289,
+   "most_in_a_week": 701,
+   "most_of_a_device": [
+    [854, 25],
+    [349, 26],
+    [208, 22],
+    [127, 27]
+   ],
+   "most_new_of_a_device_in_a_day": [
+    [283, 25, 12],
+    [250, 26, 5],
+    [229, 25, 18],
+    [120, 25, 0],
+    [69, 25, 14]
+   ]
+  },
+  "limits": {
+   "for_life_3072_1024": [
+    6642,
+    {}
+   ],
+   "a_day_3072_1024": [
+    6642,
+    {}
+   ],
+   "a_day_1024_512": [
+    6642,
+    {}
+   ],
+   "a_day_512_256": [
+    6231,
+    {
+     "25": 411
+    }
+   ],
+   "an_hour_512_256": [
+    6642,
+    {}
+   ],
+   "an_hour_256_128": [
+    6361,
+    {
+     "25": 281
+    }
+   ]
+  }
+ }
+}
