@@ -36,14 +36,14 @@ pub fn serve(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: impl
     if req.post && req.path == "/api/hsh" && r.status == 200 {
         shell_op(req, &mut act);
     }
-    let l = log();
-    match outcome(req, &r, scratch, privileged, &mut act) {
+    let l = log(); let what = outcome(req, &r, scratch, privileged, &mut act);
+    match what {
         Some(what) => l.note(Act { what, ..act }, now_ms),
         None => l.read(&act, now_ms),
     }
     if let Some(peer) = l.take_alert() {
         crate::rules::owner_key_event(peer);
-    }
+    } #[cfg(feature = "graphsrv")] crate::graphaccess::saw(st, req, what, &act); // ADR 0089 A5 (bench)
     r
 }
 
@@ -229,4 +229,10 @@ pub fn selftest() -> bool {
         " [P-access] {} — ADR 0092 step 1, the access record (who, what, from where, when, how many) and rule 152, report only: normal use, three wrong keys then a sign-in and reads, raises nothing={} | a request without a session is refused and recorded={} | a write without the session's token is refused and recorded={} | the session's reads, writes and refusals are counted={} | each refusal has its reason={} | GET /api/access shows address, session and count, never the key or a part of the cookie={} | signing out ends the session's line={} | one address guessing for 5 minutes = one event with its address={} | the owner signs in meanwhile={} | a few tries each from 40 addresses = one event={} | the security score is unchanged={}\n",
         if pass { "PASS" } else { "FAIL" }, normal, no_session, no_token, accounted, reasons, shown, out_ok, one, owner_in, spread, unscored));
     pass
+}
+
+/// Self-tests of others that send requests: their rows go into a record of their own.
+#[cfg(all(feature = "graphsrv", not(feature = "cm5")))]
+pub fn swap(l: Log) -> Log {
+    core::mem::replace(log(), l)
 }

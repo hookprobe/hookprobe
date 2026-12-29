@@ -1621,3 +1621,14 @@ impl McState {
 pub fn explain_lease_covers(lease_age_s: u64, det_age_ms: u64) -> bool {
     lease_age_s.saturating_add(1).saturating_mul(1000) >= det_age_ms
 }
+
+/// Bench `graphsrv`, `GET /api/graph/access?from=`: the newest detections of a source address, at most `max`.
+#[cfg(feature = "graphsrv")]
+impl McState {
+    /// Each to `f`: sequence number, rule id, time (`Det::ts_ms`).
+    pub fn access_detections(&self, src: u32, max: usize, mut f: impl FnMut(u64, u16, u64)) {
+        for d in (0..self.dlen).filter_map(|i| self.newest(i)).filter(|d| d.src == src && !rulecat::src_is_mac_hash(d.rule_id)).take(max) {
+            f(d.seq, d.rule_id, d.ts_ms);
+        }
+    }
+}
