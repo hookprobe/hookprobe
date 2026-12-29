@@ -148,6 +148,9 @@ class Words(unittest.TestCase):
 
     def test_wrong_name_and_banned_word(self):
         self.assertEqual(self.check("Hookprobe is here"), {"V1"})
+        for party in ("HookProbe B.V., a company", "engaged by HookProbe OÜ (", "HookProbe Inc.", "(c) HookProbe Technologies"):   # a brand, not a company
+            self.assertEqual(self.check(party), {"V1"}, party)
+        self.assertEqual(self.check("HookProbe limited the port. HookProbe OUI pack."), set())
         self.assertEqual(self.check("A Seamless, military-grade system"), {"V2"})
 
     def test_good_text_passes(self):
