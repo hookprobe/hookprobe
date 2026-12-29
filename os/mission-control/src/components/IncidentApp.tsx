@@ -25,7 +25,7 @@ import {
   reportDetail, reportDetailStatus, syncReportForIncident,
   type RelatedMitre,
 } from '../store/investigateLive';
-import { incidentIdFromLocation, incidentHref } from '../store/routes';
+import { incidentIdFromLocation, incidentHref, traceHref } from '../store/routes';
 import { CAMERA } from '../store/sampleClock';
 import { remember } from '../store/recents';
 import AppShell from './AppShell';
@@ -216,19 +216,20 @@ const IncidentApp: Component = () => {
                   </Show>
 
                   <Show when={tab() === 'graph'}>
-                    <div class="chain" role="list" aria-label="Attack path">
+                    <div class="chain" role="list" aria-label={sample() ? 'Attack path' : 'Linked items'}>
                       <Show when={!sample()} fallback={
                         <For each={[['Kitchen camera', 's0'], ['DNS lookup', 's0'], ['Malware host', 's1'], ['Isolated', 's3']]}>{([x, k], i) => (
                           <><span role="listitem"><button class="chain-node chain-link" onClick={() => showEvidence(k)}>{x}</button></span><Show when={i() < 3}><span aria-hidden="true">→</span></Show></>
                         )}</For>
                       }>
-                        <For each={d()?.attack_path.nodes ?? []}>{(nd, i) => (
-                          <><span role="listitem"><button class="chain-node chain-link" onClick={() => showEvidence(nd.id)}><em>{NODE[nd.type] ?? nd.type}</em>{nd.label || nd.id}</button></span>
-                            <Show when={i() < (d()?.attack_path.nodes.length ?? 0) - 1}><span aria-hidden="true">→</span></Show></>
+                        {/* No arrows: the device links these items to the incident, it does not say in which order traffic met them. */}
+                        <For each={d()?.attack_path.nodes ?? []}>{(nd) => (
+                          <span role="listitem"><button class="chain-node chain-link" onClick={() => showEvidence(nd.id)}><em>{NODE[nd.type] ?? nd.type}</em>{nd.label || nd.id}</button></span>
                         )}</For>
                       </Show>
                     </div>
-                    <p class="pcard-note">{sample() ? 'Select a step to see its evidence.' : `Select an item to see it in the evidence. ${d()?.attack_path.node_count ?? 0} items linked by ${d()?.attack_path.edge_count ?? 0} relations in the evidence graph.`}</p>
+                    <p class="pcard-note">{sample() ? 'Select a step to see its evidence.' : `Select an item to see it in the evidence. ${d()?.attack_path.node_count ?? 0} items linked by ${d()?.attack_path.edge_count ?? 0} relations in the evidence graph, in no order.`}</p>
+                    <Show when={sample() || id()}><div><a class="hp-btn" href={traceHref({ incident: sample() ? SAMPLE.id : id()! })}>Follow the packet</a></div></Show>
                   </Show>
 
                   <Show when={tab() === 'summary'}>

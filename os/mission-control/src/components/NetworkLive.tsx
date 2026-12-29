@@ -23,6 +23,7 @@ import Drawer from './Drawer';
 import OwnerChangePlan from './OwnerChangePlan';
 import NewDevicesCard from './NewDevicesCard';
 import { ownerRules, refreshOwnerRules, checkLabel } from '../store/ownerRules';
+import { traceHref } from '../store/routes';
 
 const ZONES: { key: string; label: string; blurb: string }[] = [
   { key: 'full', label: 'Full access', blurb: 'Internet and the local network.' },
@@ -165,6 +166,7 @@ const NetworkLive: Component<{ path?: string }> = (props) => {
         <p class="l0-card-sub">
           Names and zones you set here are permanent owner rules (device password); your signed DEVICES.TXT stays the baseline. "Isolate 1 h" is temporary and expires by itself.
           {' '}Rules beyond zones (ports, addresses, routes) are in <a href="/protect/policies">Firewall and routes</a>.
+          {' '}<a href={traceHref()}>Follow traffic through this gateway</a>, step by step.
         </p>
       </main>
 
@@ -257,6 +259,7 @@ const NetworkLive: Component<{ path?: string }> = (props) => {
                   </Show>
                 </div>
               </Show>
+              <a class="l0-link-row" href={traceHref({ device: d().ip })}>Follow this device's traffic →</a>
               <a class="l0-link-row" href="/investigate/queue">See incidents for {d().ip} →</a>
             </>
           );

@@ -1,0 +1,16 @@
+---
+/**
+ * /investigate/trace — "Follow the packet": one connection or detection, step by step, with the evidence class of
+ * each step. Static page; TraceApp reads what to follow from the query. Design: docs/design/follow-the-packet.md
+ */
+
+import Shell from '../../layouts/Shell.astro';
+import TraceApp from '../../components/TraceApp';
+---
+
+<Shell
+  title="Follow the packet — HookProbe OS"
+  description="Follow one connection or detection step by step, and see how each step is known."
+>
+  <TraceApp client:only="solid-js" />
+</Shell>
