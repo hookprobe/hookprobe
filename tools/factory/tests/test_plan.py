@@ -5,8 +5,11 @@ import copy
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 FACTORY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.dirname(os.path.dirname(FACTORY))
@@ -325,6 +328,62 @@ class Workflow(unittest.TestCase):
             claim = f.read().split("\n  claim:\n")[1].split("run.py claim")[0]
         for var in re.findall(r"vars\.(FACTORY_\w+)", claim):
             self.assertIn(f"vars.{var}", code)
+
+
+
+class GitHubIsDown(unittest.TestCase):
+    """2026-12-29: one 502 on `gh issue create`, and the feature queue stood still until the next morning."""
+
+    def setUp(self):
+        self.waits = []
+        p = mock.patch.object(run.time, "sleep", self.waits.append)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def opened(self, *answers, arrived=False):
+        it, hub, left = item(), Gh(), list(answers)
+
+        def gh_fn(*a):
+            if a[:2] == ("issue", "create") and left:
+                if arrived:
+                    hub.issues.append(issue(it["id"], 78))
+                raise RuntimeError(left.pop(0))
+            return hub(*a)
+        with tempfile.NamedTemporaryFile("w", suffix=".md") as f:
+            url = plan.open_issue(REPO, it, f.name, gh_fn, lambda *_: None)
+        return url.rsplit("/", 1)[1], len(hub.writes)
+
+    def test_it_asks_again(self):
+        self.assertEqual(self.opened("HTTP 502: 502 Bad Gateway", "HTTP 504"), ("77", 1))
+        self.assertEqual(self.waits, [5, 20])
+
+    def test_a_request_that_arrived_is_not_made_twice(self):
+        self.assertEqual(self.opened("HTTP 502", arrived=True), ("78", 0))
+
+    def test_it_gives_up(self):
+        for said, waits in (("HTTP 403: rate limit", 0), ("HTTP 422", 0), ("HTTP 502", 3)):
+            self.waits.clear()
+            with self.assertRaisesRegex(RuntimeError, said[:8]):
+                self.opened(*[said] * 4)
+            self.assertEqual(len(self.waits), waits)
+
+    def calls(self, args, *answers):
+        """How often gh was started, and what came of it."""
+        left = [subprocess.CompletedProcess([], *a) for a in answers]
+        with mock.patch.object(run.subprocess, "run", side_effect=left) as r:
+            try:
+                return run.gh(*args, token="t"), r.call_count
+            except RuntimeError as e:
+                return str(e), r.call_count
+
+    def test_only_reads_are_made_again(self):
+        down, ok = (1, "", "HTTP 502: 502 Bad Gateway"), (0, "yes", "")
+        for args in (("api", "repos/o/r"), ("issue", "list"), ("issue", "edit", "5", "--add-label", "x")):
+            self.assertEqual(self.calls(args, down, ok), ("yes", 2), args)
+        for args in (("issue", "create"), ("pr", "merge", "5"), ("api", "-X", "POST", "x"), ("api", "x", "-fbody=1"), ("api", "x", "--input=-")):
+            self.assertEqual(self.calls(args, down, ok)[1], 1, args)
+        self.assertEqual(self.calls(("api", "x"), (1, "", "HTTP 429"), ok)[1], 1)
+        self.assertEqual(self.calls(("api", "x"), *[down] * 4)[1], 4)
 
 
 if __name__ == "__main__":
