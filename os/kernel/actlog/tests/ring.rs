@@ -468,7 +468,16 @@ fn without_the_newest_page() {
     let _ = open(&mut f).0.begin(act(1), at(0)).unwrap();
     lose(&mut f);
     assert_eq!(open(&mut f).1, Opened::Damaged);
-    // the ring went round, so its last block is not the newest one. Some were too old, and some found no room
+    // the ring went round, so its last block is not the newest one
+    for pages in 6..11 {
+        let mut f = Flash::new(2 * APART as usize + 5);
+        for n in 0..pages * 8 + 1 {
+            let _ = open(&mut f).0.begin(act(n), at(0)).unwrap();
+        }
+        lose(&mut f);
+        assert_eq!(open(&mut f).0.window().newest, u64::from(pages));
+    }
+    // Some were too old, and some found no room
     let mut f = Flash::new(2 * APART as usize + 5);
     let (mut r, _) = open(&mut f);
     for n in 0..60 {
@@ -520,6 +529,19 @@ fn the_lost_ones_are_written() {
     assert!(lost > 0);
     drop(r);
     assert_eq!(open(&mut f).0.window().lost, lost);
+    // the full page is written already, and only the number is new
+    let mut f = Flash::new(12);
+    let (mut r, _) = open(&mut f);
+    for n in 0..9 {
+        assert!(r.note(act(n), at(60)));
+    }
+    for n in 9..16 {
+        let _ = r.begin(act(n), at(61)).unwrap();
+    }
+    assert!(!r.note(act(16), at(62)));
+    assert!(r.tick(at(120), None));
+    drop(r);
+    assert_eq!(open(&mut f).0.window().lost, 1);
 }
 
 /// The power goes between the note that a page is too old and its deletion. The next start deletes it.
@@ -542,4 +564,101 @@ fn a_deletion_is_finished() {
     assert_eq!(open(&mut f).0.window().oldest, 1);
     assert_eq!(f.blocks[2 * APART as usize], [0; BLOCK]);
     assert_ne!(f.blocks[2 * APART as usize + 1], [0; BLOCK]);
+}
+
+/// What was deleted is on the store no more, not even sealed: neither in the ring nor in the two front places.
+#[test]
+fn deleted_is_deleted() {
+    /// The test looks at it while the ring has it.
+    struct Seen<'a>(&'a std::cell::RefCell<Flash>);
+    impl Store for Seen<'_> {
+        fn blocks(&self) -> u32 {
+            (&mut *self.0.borrow_mut()).blocks()
+        }
+        fn read(&mut self, b: u32, out: &mut [u8; BLOCK]) -> bool {
+            (&mut *self.0.borrow_mut()).read(b, out)
+        }
+        fn write(&mut self, b: u32, d: &[u8; BLOCK]) -> bool {
+            (&mut *self.0.borrow_mut()).write(b, d)
+        }
+    }
+    let mut f = Flash::new(2 * APART as usize + 6);
+    let (mut r, _) = open(&mut f);
+    for n in 0..20 {
+        let _ = r.begin(act(n), at(u64::from(n))).unwrap();
+    }
+    drop(r);
+    let blocks = |f: &Flash| f.blocks.iter().filter(|b| **b != [0; BLOCK]).copied().collect::<Vec<_>>();
+    let before = blocks(&f);
+    assert_eq!(before.len(), 4, "two pages in the ring, and the newest one twice");
+    let left = |f: &Flash| blocks(f).iter().filter(|b| before.contains(b)).count();
+    let f = std::cell::RefCell::new(f);
+    let mut r = Ring::open(Seen(&f), &SECRET, [1; 16], APART).unwrap().0;
+    for (n, expect) in [2, 1, 0, 0].into_iter().enumerate() {
+        assert!(r.tick(at(1_000_000 + 60 * n as u64), Some(1000)));
+        let now = left(&f.borrow());
+        assert!(now <= expect, "{now} left after {}", n + 1);
+    }
+    assert_eq!(r.page(r.window().newest).map(|p| p.entries().count()), Some(0));
+    drop(r);
+    // each front place alone: the older one has nothing of it either
+    for other in [0, APART as usize] {
+        let mut one = f.borrow().clone();
+        one.blocks[other] = [0; BLOCK];
+        assert!(all(&mut open(&mut one).0).is_empty(), "{other}");
+    }
+}
+
+/// What the clock says about age: an entry of a clock that was not trusted has none, and the last time counts, not the first.
+#[test]
+fn what_is_too_old() {
+    let fill = |f: &mut Flash, time: fn(u64) -> Time| {
+        let (mut r, _) = open(f);
+        for n in 0..8 {
+            let t = r.begin(act(n), time(0)).unwrap();
+            assert!(r.end(t, true, time(5000)));
+        }
+        let _ = r.begin(act(9), time(5000)).unwrap();
+        assert_eq!(r.window().newest, 1);
+    };
+    for (time, now, gone) in [(at as fn(u64) -> Time, 5900, 0), (at, 6100, 1), (|s| Time { trusted: false, ..at(s) }, 9_000_000, 0)] {
+        let mut f = Flash::new(12);
+        fill(&mut f, time);
+        assert!(open(&mut f).0.tick(at(now), Some(1000)));
+        assert_eq!(open(&mut f).0.window().oldest, gone, "{now}");
+    }
+    // a damaged page says nothing about its age. It does not keep the others from being deleted
+    let mut f = Flash::new(12);
+    fill(&mut f, at);
+    f.blocks[2 * APART as usize] = [3; BLOCK];
+    assert!(open(&mut f).0.tick(at(100), Some(1000)));
+    assert_eq!(open(&mut f).0.window().oldest, 1);
+}
+
+/// The flash wears out by writing. Without anything new nothing is written, also after everything was deleted.
+#[test]
+fn nothing_new_writes_nothing() {
+    let mut f = Flash::new(12);
+    let (mut r, _) = open(&mut f);
+    assert!(r.note(act(1), at(60)));
+    // an outcome does not shorten an entry when the clock was put back
+    let t = r.begin(act(2), at(60)).unwrap();
+    assert!(r.end(t, true, at(90)) && r.end(t, true, at(30)));
+    assert_eq!(all(&mut r)[1].1.span, 30);
+    assert!(r.tick(at(120), None));
+    drop(r);
+    f.writes = 0;
+    let (mut r, _) = open(&mut f);
+    for n in 3..100 {
+        assert!(r.tick(at(60 * n), None));
+    }
+    r.note(act(3), at(6000));
+    assert!(r.erase() && r.tick(at(6060), None));
+    drop(r);
+    assert_eq!((f.writes, open(&mut f).1), (12, Opened::Empty));
+    let (mut r, _) = open(&mut f);
+    let _ = r.begin(act(1), at(0)).unwrap();
+    drop(r);
+    f.broken = true;
+    assert!(!open(&mut f).0.erase());
 }

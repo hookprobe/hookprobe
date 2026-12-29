@@ -427,9 +427,8 @@ impl<S: Store> Ring<S> {
                 }
             }
         } else if self.entries.iter().any(Option::is_some) && self.page(self.page).is_some_and(|p| old(&p)) && self.turn() {
-            // The two front blocks still have it: write both.
-            self.dirty = true;
-            self.keep();
+            // It is in the ring now, and in both front blocks. One of them is written now, the other when the page is deleted from
+            // the ring, a minute from now.
             self.dirty = true;
         }
     }
