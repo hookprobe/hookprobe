@@ -17,7 +17,7 @@ and nothing ships from it.
 | `app_rights` | whoever brings a program | one encoding; every amount inside its limits |
 | `hsde_intake` | a program that brings events | each number of a source is kept or counted as lost, once, also when saves fail; what a device brought above its share is named once |
 | `hsde_log` | a damaged disk | it is refused, or every page is read whole; a save after it can be read |
-| `hsde_query` | the one who asks, and a damaged disk | a reason, or an answer whose rows add up and lie in the time asked for |
+| `hsde_query` | the one who asks, and a damaged disk | a reason, or an answer whose rows add up and lie in the time asked for; the same answer when the older pages are sealed first |
 | `hsde_segment` | a damaged disk (the segment is authenticated first) | an error, or events that are events; an undamaged one gives back what went in |
 | `hsde_pack` | a damaged disk (the block is authenticated first) | no panic; what is unpacked comes back after packing |
 

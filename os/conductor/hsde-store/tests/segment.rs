@@ -100,7 +100,7 @@ fn what_goes_in_comes_out() {
             }
             assert_eq!((s.column(s.blocks(), Column::Device, &mut v), s.column(usize::MAX, Column::Device, &mut v)), (Err(SegmentError::Damaged), Err(SegmentError::Damaged)));
             for i in 8..=255 {
-                assert!(s.column(0, Column::Body(i), &mut v).is_err() && s.has(Column::Body(i), 0).is_err(), "there are eight numbers");
+                assert!(s.column(0, Column::Body(i), &mut v).is_err() && s.has(Column::Body(i), 0, 0).is_err(), "there are eight numbers");
             }
             assert!(s.times(s.blocks()).is_err() && s.read(s.blocks(), &mut memory()).is_err());
         }
@@ -114,7 +114,10 @@ fn a_list_knows_exactly_who_is_there() {
     let s = Segment::open(&bytes).unwrap();
     let there: BTreeSet<u32> = events.iter().map(|e| e.saved.event.body[1]).collect();
     for port in 0..500 {
-        assert_eq!(s.has(Column::Body(1), port), Ok(Some(there.contains(&port))));
+        assert_eq!(s.has(Column::Body(1), port, port), Ok(Some(there.contains(&port))));
+        for high in [port + 1, port + 70] {
+            assert_eq!(s.has(Column::Body(1), port, high), Ok(Some(there.range(port..=high).next().is_some())));
+        }
     }
     // numbers all over the place and each only once: no list, so it does not say
     let mut r = Rng(1);
@@ -122,8 +125,8 @@ fn a_list_knows_exactly_who_is_there() {
     lone.iter_mut().for_each(|e| e.saved.event.body[2] = r.next() as u32);
     let bytes = pack(&lone);
     let s = Segment::open(&bytes).unwrap();
-    assert_eq!(s.has(Column::Body(2), lone[5].saved.event.body[2]), Ok(None));
-    assert_eq!(s.has(Column::Body(8), 1), Err(SegmentError::Damaged));
+    assert_eq!(s.has(Column::Body(2), lone[5].saved.event.body[2], u32::MAX), Ok(None));
+    assert_eq!(s.has(Column::Body(8), 1, 1), Err(SegmentError::Damaged));
 }
 
 /// Taking a person out: write it again without them. Their device and the addresses only they had are in no list any more.
@@ -135,7 +138,7 @@ fn a_device_taken_out_leaves_nothing() {
     }
     let holds = |b: &[u8], v: u32| b.windows(4).any(|w| w == v.to_le_bytes());
     let before = pack(&events);
-    assert_eq!(Segment::open(&before).unwrap().has(Column::Device, 0xdead_0001), Ok(Some(true)));
+    assert_eq!(Segment::open(&before).unwrap().has(Column::Device, 0xdead_0001, 0xdead_0001), Ok(Some(true)));
     assert!(holds(&before, 0xdead_0001) && holds(&before, 0xbeef_0101));
     events.retain(|e| e.saved.event.device != 0xdead_0001);
     let after = pack(&events);

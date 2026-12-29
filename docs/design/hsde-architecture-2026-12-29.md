@@ -175,7 +175,24 @@ full segment in one step. A journal would only shorten the time that a power cut
 - *On the Mac, one core:* 12 ns to read a whole event, 0.3 ns for one column of it, about 190 ns to pack one. *Not measured on a CM5.*
 - **Taking one device out** is writing the segment again without it. A test shows that neither its number nor the addresses that only it had stay in a list.
 - Every byte of one was changed in turn, and fuzzed: never a panic, never half an event. **Without the encryption tag most changes of a number stay unnoticed,** so a segment may not be kept without one.
-- **Not built:** the catalogue, which also has to hold what was lost, when HSDE started and what was above a share; replacing the newest events by a segment in one save; questions over segments.
+
+**Questions read segments** (`hsde-store::chapter` and `hsde-query`, 2026-12-29, on the build host, all in memory):
+
+- **A chapter** is what one tenant has in a stretch of the log: its segments, and notes of what is missing there (losses, restarts, what was above a share, pages that cannot be read), **each with its time already worked out.** A loss has no wall clock time of its own; it is estimated from the events around it, which a question that skips segments never sees.
+- **The answer is the same as from the log.** 21,600 random questions were asked twice: of a log that still had everything, and of one that had let its old pages go, with chapters made of them. Rows, losses, restarts and damage were equal each time, also with pages that could not be read. The fuzz target compares the two as well. Of 63 deliberate faults the tests notice 62; the last one makes a question run without end.
+- **A chapter that does not fit is refused** (another tenant, a page twice, losses of a source that it does not know). Pages between chapters that nobody sealed are counted as pages that cannot be read.
+- *On the Mac, one core, 200,000 made-up events in memory; the log needs about 55 to 62 ms for each of these:*
+
+| Question | From chapters |
+|---|---|
+| All connections, by port | 9.3 ms |
+| One device | 3.9 ms |
+| A device that is not there | below 0.01 ms |
+| The last tenth of the time | 0.9 ms |
+
+  *Sealing costs about 540 ns an event, once. Nothing here read a disk or decrypted anything, and nothing ran on a CM5.*
+- **A small limit of the lists:** a column gets one only where it saves space. Few small numbers next to each other have none, and then the blocks have to be read. It costs time, never a wrong answer.
+- **Not built:** the catalogue that keeps chapters on the disk, and replacing the newest events by a chapter in one save. Both wait for the lasting layout (KR-13).
 
 ## 5. Questions (deliverable 6)
 
@@ -207,7 +224,7 @@ full segment in one step. A journal would only shorten the time that a power cut
   - *Exact number of different values* in each group. It needs 16 bytes for each of them; too many end the question with the reason, never with an estimate.
   - *"A, then B from the same device within N milliseconds"*, each B with the last A before it. All A and B of the time must fit into the memory, 72 bytes each. Two events of the same millisecond are no pair, because nobody knows their order. Events of the unknown device are counted, not paired.
   - Tested with 1,800 random questions for pairs against a plain search, and the 9,000 above now with these fields.
-- **A question still reads the whole log.** A time in the head of each page would not help: the page has to be fetched to read it. The time of a segment belongs in the catalogue, which waits for the lasting layout (KR-13).
+- **A question still reads the whole log, but not the whole of what is sealed** (section 4). A time in the head of each page would not help: the page has to be fetched to read it. The time of a segment belongs in the catalogue, which waits for the lasting layout (KR-13).
 - **Not built:** small tables to join, several passes.
 
 ## 6. Resources (deliverable 8)

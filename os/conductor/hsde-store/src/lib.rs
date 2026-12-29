@@ -3,7 +3,8 @@
 //!
 //! **What is here today:** [`pack`], the packing of one block of numbers, [`probe`], a speed test of it that a CM5 can run
 //! (phase 1b of its road), and of phase 2 [`intake`], the way in for events, and [`log`], the newest events on the disk in a
-//! temporary layout. Of phase 3 [`segment`], the packed form of older events, in memory. No catalogue keeps segments yet.
+//! temporary layout. Of phase 3 [`segment`], the packed form of older events, and [`chapter`],
+//! what is missing in the stretch of the log they came from, both in memory. No catalogue keeps them yet.
 //!
 //! **The format is not fixed.** The interleaved layout was chosen from figures of a Mac. The A76 has to confirm it
 //! first, so nothing may store these bytes for keeping.
@@ -11,6 +12,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+pub mod chapter;
 pub mod intake;
 pub mod log;
 pub mod pack;
