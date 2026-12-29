@@ -1,0 +1,36 @@
+{
+ "what": "What a longer walk of the evidence graph reaches",
+ "date": "2026-12-29",
+ "tool": "tools/neuro-research/graph_walk_depth.py",
+ "recording": "the 20-day recording (30 devices, 2016), a development set; 13 evenings, 7 days of edges each",
+ "depth_2": {
+  "walks": 356,
+  "part_of_the_graph_reached_median": 0.032,
+  "part_of_the_devices_reached_median": 0.741,
+  "cut": 0.0
+ },
+ "depth_4": {
+  "walks": 356,
+  "part_of_the_graph_reached_median": 0.978,
+  "part_of_the_devices_reached_median": 0.964,
+  "cut": 0.0
+ },
+ "depth_4_bounded": {
+  "walks": 356,
+  "part_of_the_graph_reached_median": 0.025,
+  "part_of_the_devices_reached_median": 0.552,
+  "cut": 0.963
+ },
+ "depth_4_not_through_shared_by_over_3": {
+  "walks": 356,
+  "part_of_the_graph_reached_median": 0.506,
+  "part_of_the_devices_reached_median": 0.782,
+  "cut": 0.0
+ },
+ "in_a_week": {
+  "addresses_most": 3802,
+  "pairs_most": 7973,
+  "left_by_edges_most": 3802,
+  "left_by_adds": 0.477
+ }
+}
