@@ -79,6 +79,13 @@ fn best_width(values: &[u32], base: u32) -> (usize, usize) {
     (width, left)
 }
 
+/// The bytes that [`pack`] would take.
+pub fn size(values: &[u32]) -> usize {
+    let base = values.iter().min().copied().unwrap_or(0);
+    let (width, over) = best_width(values, base);
+    HEAD + width * ROW + over * EXCEPTION
+}
+
 /// Pack 1 to [`BLOCK`] numbers into `out` and return the bytes used. [`MAX_PACKED`] bytes are always enough.
 pub fn pack(values: &[u32], out: &mut [u8]) -> Result<usize, Error> {
     let count = u16::try_from(values.len()).map_err(|_| Error::Count)?;

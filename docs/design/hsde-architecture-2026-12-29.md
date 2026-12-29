@@ -168,6 +168,15 @@ full segment in one step. A journal would only shorten the time that a power cut
 
 **No background merging of large files.** Small segments of one hour are joined once at most.
 
+**A segment is built, in memory** (`hsde-store::segment`, 2026-12-29, on the build host, in a temporary layout):
+
+- Up to 65,536 events of one tenant and kind, packed by column. **8.2 bytes an event in place of 80,** on generated data shaped like a home; an event with more of its eight numbers in use, and real data, will take more. Prepared answers are not in it.
+- **What a question can skip:** each block names its first and last time. A column with few different numbers has them in a sorted list, so whether a device or an address is there at all is known exactly before a block is unpacked. A block with events that have no time is never skipped, because the answer has to count them.
+- *On the Mac, one core:* 12 ns to read a whole event, 0.3 ns for one column of it, about 190 ns to pack one. *Not measured on a CM5.*
+- **Taking one device out** is writing the segment again without it. A test shows that neither its number nor the addresses that only it had stay in a list.
+- Every byte of one was changed in turn, and fuzzed: never a panic, never half an event. **Without the encryption tag most changes of a number stay unnoticed,** so a segment may not be kept without one.
+- **Not built:** the catalogue, which also has to hold what was lost, when HSDE started and what was above a share; replacing the newest events by a segment in one save; questions over segments.
+
 ## 5. Questions (deliverable 6)
 
 **Typed questions, no SQL on the device.** A question names: tenant, time range (always), kind, filters, groups, what to count, order, limit.

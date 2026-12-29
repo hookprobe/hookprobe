@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+#![no_main]
+//! A segment made of any events, then damaged anywhere: the same events, or an error, or others that are events. Never a panic.
+use hsde_store::intake::{Event, RECORD};
+use hsde_store::log::Saved;
+use hsde_store::pack::BLOCK;
+use hsde_store::segment::{room, write, Column, Columns, Numbered, Segment, COLUMNS};
+
+fn all(bytes: &[u8]) -> Option<Vec<Numbered>> {
+    let s = Segment::open(bytes).ok()?;
+    let mut m: Box<Columns> = vec![[0; BLOCK]; COLUMNS].into_boxed_slice().try_into().unwrap();
+    let mut out = vec![];
+    for b in 0..s.blocks() {
+        out.extend(s.read(b, &mut m).ok()?);
+        for c in (0..9).map(Column::Body).chain([Column::Device]) {
+            let _ = (s.column(b, c, &mut m[0]), s.has(c, m[0][0]));
+        }
+    }
+    Some(out)
+}
+
+libfuzzer_sys::fuzz_target!(|data: &[u8]| {
+    let Some((head, rest)) = data.split_first_chunk::<16>() else { return };
+    let _ = all(data);
+    let mut events = vec![];
+    for r in rest.chunks_exact(RECORD) {
+        let mut r: [u8; RECORD] = r.try_into().unwrap();
+        (r[0], r[1], r[2], r[3]) = (1 + head[0] % 5, 1, r[2] % 3, 0);
+        r[28..32].fill(0);
+        if r[2] == 0 {
+            r[16..24].fill(0);
+        }
+        let Some(event) = Event::read(&r) else { continue };
+        for i in 0..1 + u64::from(head[1]) * 8 {
+            events.push(Numbered { number: event.occurred ^ i, saved: Saved { event, source: r[9], tenant: 3, observed: r[10] & 1 == 1, received: event.seq.wrapping_mul(i) } });
+        }
+    }
+    events.truncate(5_000);
+    let mut out = vec![0; room(events.len())];
+    let Ok(used) = write(&events, &mut vec![0; events.len()], &mut out) else { return assert!(events.is_empty()) };
+    out.truncate(used);
+    assert!(all(&out).unwrap() == events);
+    for c in head[4..].chunks_exact(4) {
+        let at = u32::from_le_bytes([c[0], c[1], c[2], 0]) as usize % if c[3] & 1 == 0 { used } else { used.min(700) };
+        out[at] ^= c[3] | 1;
+    }
+    let _ = all(&out);
+});
