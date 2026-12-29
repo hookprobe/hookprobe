@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # 135. How a renewed Shield list reaches a device
 
-**Status:** design with four operator decisions (sections 7 to 9), written 2026-12-29 after the operator's decision "software factory, weekly" and their point that the factory is outside the device. Nothing here is built unless section 1 says so. Device changes belong to the kernel session; this document proposes, it decides nothing.
+**Status:** design with five operator decisions (sections 7 to 10), written 2026-12-29 after the operator's decision "software factory, weekly" and their point that the factory is outside the device. Nothing here is built unless section 1 says so. Device changes belong to the kernel session; this document proposes, it decides nothing.
 
 ## 1. What exists today
 
@@ -106,3 +106,23 @@ Each owner's devices accept the weekly list under that owner's own list key, not
 6. **A device without an owner's list key** (never set up for renewals, or the owner said no) takes no weekly list and says so in Mission Control; the list on its card stays.
 
 **Open after this decision:** who makes and holds the per-owner keys; whether an owner may sign the common list with their own key themselves instead (the air-gapped owner who trusts nobody's store); how a lost or stolen owner list key is replaced on a running device.
+
+## 10. Decided: no update service of its own; renewals come over the HTP mesh, by quorum (operator, 2026-12-29)
+
+The operator's point: a service that devices ask for updates is itself a way in. Their direction: updates from the central servers go over the HTP mesh, quorum type. How I read it, to be corrected if wrong:
+
+- **No new door.** The device opens no port for renewals and speaks to no separate update address. The question "what is newest" and the files travel inside the HTP session the device already keeps, which is authenticated both ways and started by the device.
+- **Quorum on "what is newest".** A device does not believe one server's answer. It takes a list as the newest only when enough independent members of the mesh state the same generation and the same sums. The pattern exists in the tree for other uses: agreement of k of n with kept evidence of a conflict (`os/conductor/conductor-core/src/quorum.rs`, ADR 0071), and the two-thirds agreement of ADR 0004.
+- **The signature still decides.** A quorum says which list is newest; the owner's list key says whether the device may load it (sections 7 and 9). Neither replaces the other.
+
+What this changes in the sections above:
+
+| | before | with the mesh and a quorum |
+|---|---|---|
+| An attacker or a broken server holds back renewals | the device cannot tell (section 3) | one member cannot: the others state the newer generation. Withholding needs most of the members the device asks |
+| One server says "up to date" falsely | answered by a signed "newest" (section 8, item 1) | answered twice: signed, and stated by a quorum |
+| The check shows the servers which key asks (section 9, item 3) | a stated limit | smaller: the common list can come from any member, also from another device of the mesh; only the owner's signature pair is the owner's |
+| A device with no way to the centre but with neighbours | stick or laptop | a neighbour in the mesh can carry the common list |
+| Network without any mesh member, air gap | stick or laptop | unchanged |
+
+Open, and not mine to settle: who the members are (central servers only, or other owners' devices too), how many must agree and out of how many, what a device does when members disagree (the proposal: keep its list, keep the evidence, say so in Mission Control), and that the fetch switch of section 8 also stops these exchanges. HTP v2 carries no such message today; the message, its place in ADR 0083 and the quorum rule need their own decision record before anything is built.
