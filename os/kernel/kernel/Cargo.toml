@@ -255,9 +255,11 @@ cm5 = ["arch-aarch64/cm5"]
 # instead of linking them into the image. Not in the shipping flavour until metal batch B1 passes.
 fwfiles = ["arch-aarch64/fwfiles"]
 # arm64-cloud tier (OCI Ampere A1), booted by efiboot (UEFI) — see tools/oci-a1/README.md.
-# GICv3 + virtio-pci (modern) + SMCCC (PSCI power, hypervisor TRNG). ACPI-driven discovery
-# and virtio-scsi follow.
-cloud = ["arch-aarch64/gicv3", "arch-aarch64/pci", "arch-aarch64/smccc"]
+# GICv3 + virtio-pci (modern) + virtio-scsi + SMCCC (PSCI power, hypervisor TRNG). ACPI-driven discovery follows.
+cloud = ["arch-aarch64/gicv3", "arch-aarch64/pci", "arch-aarch64/smccc", "arch-aarch64/vscsi"]
+# QEMU gate (tools/oci-a1/disk-gate.sh), never shipped: the cloud disk is written, flushed and read again after a restart,
+# in a partition of a type that only the gate's own disk has.
+scsigate = ["cloud", "arch-aarch64/p15-write"]
 # ADR 0060 amendment S0a + its [P-smp-boot] QEMU gate: core 0 starts cores 1..n over PSCI HVC; each comes up at
 # EL1 on the kernel's translation table, answers a challenge and parks (one deliberately faults: contained).
 # Refused with cm5 (its gates exit by semihosting and need the QEMU model disk); the CM5 form is `smpmetal`.

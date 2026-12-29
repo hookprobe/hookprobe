@@ -91,6 +91,8 @@ gicv3 = []
 # arm64-cloud tier: PCIe ECAM + virtio-pci modern transport (OCI A1 exposes virtio only on
 # PCI). Adds Mmu::map_mmio for MMIO windows outside the boot identity map.
 pci = []
+# arm64-cloud tier: the disk of the machine, virtio-scsi over PCI (Oracle A1). Reading; writing only with `p15-write`.
+vscsi = ["pci", "hal/scsi"]
 # ADR 0061 P2: NVMe over PCIe for the model disk (polled, DMA bounded to the model window).
 nvme = ["pci"]
 # arm64-cloud tier: SMCCC over HVC — PSCI SYSTEM_OFF/RESET (replaces semihosting exits, an

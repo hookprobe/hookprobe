@@ -20,7 +20,7 @@ Classes (the worst class in a file wins: D > C > B > A):
 - **C** — cites GPL-2.0 code only as a behaviour or register-value reference ("as Linux does", "Linux uses X").
 - **D** — says it was transcribed, ported, mirrored or copied from GPL-2.0 code, or quotes its lines.
 
-Scope: every `.rs` file in `os/kernel/arch-aarch64/src` and `os/kernel/hboot/src` (63 files; `fwcfg.rs` and `virtio_rng.rs` added 2026-11-23, `smp.rs` 2026-11-27, `soctemp.rs` 2026-12-05, `hboot/src/smp.rs` and `nvme.rs` 2026-11-29) and
+Scope: every `.rs` file in `os/kernel/arch-aarch64/src` and `os/kernel/hboot/src` (64 files; `virtio_scsi.rs` added 2026-12-29, `fwcfg.rs` and `virtio_rng.rs` added 2026-11-23, `smp.rs` 2026-11-27, `soctemp.rs` 2026-12-05, `hboot/src/smp.rs` and `nvme.rs` 2026-11-29) and
 `os/kernel/flashstub/src` (8 files, ADR 0070 flash stub, added 2026-11-24; `tools/ci/provenance_check.py` checks it too), plus the
 files in `hal/src`, `sae/src`, `el0-wifi/src`, `el0-wpa/src` and `kernel/src` that cite an external code
 base (14 files). Paths are relative to `os/kernel`. "Linux" in a comment that means HookProbe's own
@@ -30,11 +30,11 @@ legacy Linux tier (parity notes, rule numbers, `legacy/linux-tier` ports) is not
 
 | Class | arch-aarch64/src | hboot/src | flashstub/src | other dirs | Total |
 |---|---|---|---|---|---|
-| A | 34 | 9 | 8 | 1 | 52 |
+| A | 35 | 9 | 8 | 1 | 53 |
 | B | 3 | 1 | 0 | 7 | 11 |
 | C | 10 | 2 | 0 | 6 | 18 |
 | D | 4 | 2 | 0 | 0 | 6 |
-| Total | 51 | 14 | 8 | 14 | 87 |
+| Total | 52 | 14 | 8 | 14 | 88 |
 
 Class D files: six. They are the six entries of build-plan item L0.2 (`rng200.rs`, `hboot/src/rng.rs`, the
 `gem.rs` RP1 block, the `rtl8111.rs` outbound window and MDIO read, `hboot/src/watchdog.rs`, the SDHCI config
@@ -152,6 +152,7 @@ Citations give our file:line. Quotes are the comment's own words.
 | `arch-aarch64/src/virtio_blk.rs` | virtio-blk | virtio specification | specification facts | — | A |
 | `arch-aarch64/src/virtio_net.rs` | virtio-net, persistent | virtio specification | specification facts | — | A |
 | `arch-aarch64/src/virtio_rng.rs` | virtio-rng entropy leaf, QEMU integration-test profile only (`qemu-itest`), fail-closed | virtio specification; NIST SP 800-90B repetition-count idea (:11) | specification facts | — | A |
+| `arch-aarch64/src/virtio_scsi.rs` | virtio-scsi, the disk of a cloud machine (`cloud`); the commands are in `hal/src/scsi.rs` | virtio specification; SPC-4 and SBC-3 for the commands | specification facts | — | A |
 | `arch-aarch64/src/virtio_transport.rs` | virtio-mmio v2 / virtio-pci modern transport | virtio 1.x specification | specification facts | — | A |
 | `arch-aarch64/src/wan6eth.rs` | IPv6 on an Ethernet WAN | RFC 4861, RFC 4443 (:5) | standards | — | A |
 | `arch-aarch64/src/wanparse.rs` | WAN control parser dispatch (kernel / EL0) | none | no external source cited | — | A |

@@ -260,7 +260,7 @@ impl Mmu {
             let cur = FRAME_NEXT.load(Ordering::Relaxed);
             if cur + PAGE > RAM_END {
                 return 0;
-            }
+            } #[cfg(not(feature = "cm5"))] if !hal::Mmu::enabled(self) { FRAME_NEXT.store(cur + PAGE, Ordering::Relaxed); zero_frame(cur); return cur; } // one core, nothing cacheable yet: some cores refuse an exclusive access here (Apple's, under a hypervisor)
             if FRAME_NEXT
                 .compare_exchange_weak(cur, cur + PAGE, Ordering::SeqCst, Ordering::Relaxed)
                 .is_ok()

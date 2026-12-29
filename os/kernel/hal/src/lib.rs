@@ -1096,6 +1096,11 @@ pub mod workload;
 /// `framefree`); the host tests always build it.
 #[cfg(any(test, feature = "framemap"))]
 pub mod framemap;
+/// The disk of a cloud machine: partition table, and what virtio-scsi carries (kernel feature `cloud`).
+#[cfg(any(test, feature = "scsi"))]
+pub mod gpt;
+#[cfg(any(test, feature = "scsi"))]
+pub mod scsi;
 
 /// Neuro's web rules v5 (doc 97) for the observe-only bench HTTP lens: the per-message analysis and a small Pike-VM
 /// regex engine that reads the lab's patterns unchanged. Behind the `httplens` feature (bench); the host tests and
