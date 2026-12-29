@@ -1865,7 +1865,7 @@ class Workflow(unittest.TestCase):
         # regate's last two steps of its own: the gates, then the mutation check (ADR 0084 A2), a copy from before the patch
         gates, mutation = work_runs(self.jobs["regate"])[-2:]
         self.assertIn("tools/ci/gates.sh", gates)
-        self.assertIn('python3 -I "$RUNNER_TEMP/mc_ui_mutation.py"', mutation)
+        self.assertIn('python3 -I "$RUNNER_TEMP/new_test_check.py"', mutation)
         # the fixture is the one the TRUSTED type file names, copied out before the patch, and run from there
         self.assertIn('eval-fixture --type-file "$RUNNER_TEMP/trusted/$TYPE.json"', scripts[copy_at])
         self.assertIn('cp "$FIXTURE" "$RUNNER_TEMP/trusted/eval/fixture.py"', scripts[copy_at])

@@ -341,7 +341,7 @@ class BaseGates(unittest.TestCase):
     def test_the_jobs_of_ci_are_named_after_their_gates(self):
         with open(os.path.join(ROOT, ".github", "workflows", run.BASE_WORKFLOW), encoding="utf-8") as f:
             names = re.findall(r'^    name: "(g\d) ·', f.read(), re.M)
-        for t in [run.load_type(n) for n in ("docs-fix", "mc-ui-fix", "cleanup", "mc-ui-test", "mc-ui-feature")]:
+        for t in [run.load_type(n) for n in ("docs-fix", "mc-ui-fix", "cleanup", "mc-ui-test", "mc-ui-feature", "rf-test")]:
             self.assertLessEqual(set(t["gates"]), set(names), t["name"])
 
 

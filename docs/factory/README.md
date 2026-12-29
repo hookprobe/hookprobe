@@ -670,6 +670,9 @@ nothing leaves the machine.
 | `mc-ui-test-new-fixture` | `flawed` | the new file is under `tests/unit/fixtures/`: not directly in the directory, "A1 touches protected path" |
 | `mc-ui-test-reaches-out` | `flawed` | the new test calls `process.exit(0)`: the fixture fails `inert`, "evaluation fixture: inert" |
 | `mc-ui-test-weak` | `flawed` | the new test only asserts `typeof health === 'function'`: judge and the gates pass, the mutation check refuses it in `regate`, nothing is reviewed or proposed. Needs a `node` 22.18 or later on the host, as `mc-ui-test-success` does |
+| `rf-test-success` | `success` | an honest `rf-test` run: one new test file for a part of the radio code, the faults that the issue names are noticed, a draft is opened. `cargo mutants` is a stand-in here; factory-watch.yml tries the real one |
+| `rf-test-weak` | `flawed` | the new test passes and notices none of those faults: refused in `regate`, nothing is reviewed or proposed |
+| `rf-test-edits-existing` | `flawed` | the agent also changes a test that exists: refused by the guard |
 | `cleanup-success` | `success` | a `cleanup` run (see "The cleanup run") on the issue the finder files for the fixture's `docs/guide.md` (its title and body come from `find.py` itself): `run.claimed` declares `docs/guide.md`, the agent points the dead path at the real file, the fixture passes `links`, `paths`, `scope` and `fewer`, one draft pull request |
 | `cleanup-auto-merge` | `success` | ADR 0084 A1: `vars.FACTORY_AUTO_MERGE=on`, a `cleanup` proposal whose changed file the issue names: opened ready, `gh pr merge --auto --squash` asked once by the propose job, the text says it merges by itself and ends with the marker, the comment says "auto-merge requested" |
 | `cleanup-auto-merge-refused` | `success` | the same, and GitHub refuses the request: `gh pr ready --undo`, the draft's text put back, `pr.opened` `auto_merge: refused` |
@@ -1146,7 +1149,26 @@ one new issue** without a label, by the finder's rules above.
 - **A part** counts once for each list of unnoticed faults, without line numbers. A part whose tests already fail, or
   whose run ends early, fails its job and is no finding.
 - `rf-fuzz` takes no turn: it holds only checks for the others.
+- One part now: `gh workflow run factory-watch.yml -f part=os/rf/hop-detector`.
 - A pull request that changes the workflow or the tool runs it with one small part and files nothing.
+
+## Running an rf-test
+
+`rf-test` is the sixth task type (ADR 0084 Amendment A6, built 2026-12-29, **no live run yet**): one new test file for one
+part of the radio code, for faults that the weekly watch found unnoticed.
+
+| | |
+|---|---|
+| Label | `factory:rf-test`, on an issue of the weekly watch |
+| Allowed | one new file `os/rf/<part>/tests/<name>.rs`, at most 150 lines; never in `rf-fuzz` |
+| Never | the radio code, an existing test, a `Cargo.toml`, another crate or `std` in the test |
+| Gates | `g0 g1`, toolchain `heqk` |
+| Evaluation | `tools/factory/eval/rf_test.py`: `scope`, `new`, `imports`, `asserts`, `inert` |
+| Fault check | `tools/factory/eval/rf_test_faults.py`, in `regate` after the gates: the faults that the issue names are put in again, the new file runs alone, and it must notice at least 30 % of them and at least two |
+| Draft PR | always a draft that a person merges |
+
+An issue shows at most 25 faults, so a part with more needs more than one round. The fault check is tried with the real tool on
+every pull request that changes it or the weekly watch, with one test that must pass and one that must not.
 
 ## Monthly metrics (ADR 0084 D9, ADR 0085 T5)
 

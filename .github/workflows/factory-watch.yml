@@ -17,11 +17,17 @@ name: factory-watch
 on:
   schedule:
     - cron: "43 4 * * 2"   # Tuesdays 04:43 UTC
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      part:
+        description: "One part to measure now, for example os/rf/hop-detector. Empty: the three whose turn it is"
+        default: ""
   pull_request:
     paths:
       - ".github/workflows/factory-watch.yml"
       - "tools/factory/watch.py"
+      - "tools/factory/eval/rf_test_faults.py"
+      - "tools/factory/tests/data/track_check_counters.rs"
 
 permissions:
   contents: read
@@ -51,10 +57,10 @@ jobs:
           echo "approved films with a finding:"; cat found/films.json
           echo "all films, proposals too (told here, never filed):"; python3 -I tools/factory/watch.py films --root . --all
       - id: turn
-        env: { EVENT: "${{ github.event_name }}" }
+        env: { EVENT: "${{ github.event_name }}", PART: "${{ inputs.part }}" }
         run: |
           parts='["os/rf/track-check"]'
-          [ "$EVENT" = pull_request ] || parts=$(python3 -I tools/factory/watch.py parts --root . --week "$(( $(date -u +%s) / 604800 ))")
+          [ "$EVENT" = pull_request ] || parts=$(python3 -I tools/factory/watch.py parts --root . --week "$(( $(date -u +%s) / 604800 ))" --part "$PART")
           echo "parts=$parts" | tee -a "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with: { name: found-films, path: found/films.json, retention-days: 7 }
@@ -63,7 +69,7 @@ jobs:
     name: "faults in ${{ matrix.part }}"
     needs: look
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 100   # rf-correlate: 264 faults, about 46 minutes one after the other (2026-12-29)
     strategy:
       fail-fast: false
       matrix:
@@ -72,23 +78,36 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4
         with: { persist-credentials: false }
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - run: cargo install cargo-mutants --locked --version 27.1.0
+      - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2   # v2
+        with: { tool: cargo-mutants@27.1.0 }
       - name: Put faults in, one at a time
         env: { PART: "${{ matrix.part }}" }
         run: |
           set -euo pipefail
           out=$RUNNER_TEMP/out/mutants.out; mkdir -p "$RUNNER_TEMP/found"
           rc=0
-          (cd "$(dirname "$PART")" && timeout 3000 cargo mutants --in-place -p "$(basename "$PART")" --profile release --no-shuffle --colors never -o "$RUNNER_TEMP/out") > "$RUNNER_TEMP/run.log" 2>&1 || rc=$?
+          (cd "$(dirname "$PART")" && timeout 5400 cargo mutants -j 2 -p "$(basename "$PART")" --profile release --no-shuffle --colors never -o "$RUNNER_TEMP/out") > "$RUNNER_TEMP/run.log" 2>&1 || rc=$?
           tail -3 "$RUNNER_TEMP/run.log"
           # 0 all noticed, 2 some not, 3 some never ended. Anything else is no measurement (4: the tests fail without a fault)
           case "$rc" in 0|2|3) ;; *) echo "::error::cargo mutants ended with $rc: nothing was measured"; exit 1 ;; esac
           tried=$(cat "$out"/{caught,missed,timeout}.txt | wc -l)
           [ "$tried" -gt 0 ] || { echo "::error::no fault was tried"; exit 1; }
           echo "$tried faults tried; no test noticed these:"; cat "$out/missed.txt"
-          git checkout -q -- .
           python3 -I tools/factory/watch.py gaps --root . --part "$PART" --missed "$out/missed.txt" --tried "$tried" > "$RUNNER_TEMP/found/gaps.json"
           echo "name=found-$(basename "$PART")" >> "$GITHUB_ENV"
+      # Only on a pull request: the fault check of the type rf-test (A6), with the list just measured and the real tool. The
+      # example must pass; a test that asserts nothing about the faults must not.
+      - name: The fault check, tried on a good and on a weak test
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          python3 -I -c 'import json,sys; f=json.load(open(sys.argv[1]))[0]; print(json.dumps({"issue": {"body": "\n".join(f["body"])}}))' \
+            "$RUNNER_TEMP/found/gaps.json" > "$RUNNER_TEMP/event.json"
+          T=os/rf/track-check/tests; mkdir -p "$T"
+          check() { python3 -I tools/factory/eval/rf_test_faults.py --root . --test "$T/counters.rs" --event "$RUNNER_TEMP/event.json" --show; }
+          cp tools/factory/tests/data/track_check_counters.rs "$T/counters.rs"; check
+          printf '#[test]\nfn weak() {\n    assert!(track_check::RADIUS_LOW_M > 0);\n}\n' > "$T/counters.rs"
+          rc=0; check || rc=$?; [ "$rc" = 4 ] || { echo "::error::the weak test ended with $rc, not 4"; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with: { name: "${{ env.name }}", path: "${{ runner.temp }}/found/gaps.json", retention-days: 7 }
 

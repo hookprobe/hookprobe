@@ -550,3 +550,41 @@ owner of the radio code decides about its tests, the operator about a film.
 - It says nothing about radio reception. A unit test is host evidence (V1 in the radio backlog), never V2 or V3.
 - It fails no pull request, and its count is not a score to drive to zero.
 - No task type writes the missing tests. That would need its own amendment.
+
+## Amendment A6 · The factory writes a missing test for the radio code (2026-12-29)
+
+**Status: accepted 2026-12-29.** Follows from A5 and the same request of the operator (bring `os/rf` into the factory).
+
+### Why
+A5 said that no type writes the missing tests, because nobody had measured how many are missing. Six parts of `os/rf`
+were measured the same day:
+
+| Part | Faults that ran | Not noticed |
+|---|---|---|
+| `slice-airtime` | 143 | 0 |
+| `rf-correlate` (166 of 257, the run was cut off) | 166 | 5 |
+| `sensor-ingest` | 315 | 24 |
+| `track-check` | 153 | 12 |
+| `rid-ingest` | 286 | 30 |
+| `remoteid-decoder` | 465 | 83 |
+
+Much of it is small, well-defined work against a published format: both sides of a length limit, each kind that a decoder
+knows, a counter that nobody reads in a test.
+
+### What changes
+1. **A type `rf-test`.** One new file `os/rf/<part>/tests/<name>.rs`, at most 150 lines, `new_files_only` as in A2. It may
+   use the part itself and `core`, nothing else. Gates g0 and g1. A person reads and merges it.
+2. **The fault check, `tools/factory/eval/rf_test_faults.py`,** after the gates. The faults that the issue names are put in
+   again, one at a time, and the new file runs alone. It must notice at least 30 % of them and at least two. Rows of the
+   issue are only compared with the faults that `cargo mutants` lists itself.
+3. **The new-file exception of the guard gets a second pattern,** `os/rf/*/tests/*.rs`. What exists there stays protected.
+4. The weekly look can be started for one part (`part`).
+
+### Who decides
+As in A5: the weekly look files an issue without a label. The owner of the radio code, or the operator, adds
+`factory:rf-test`, closes the issue, or writes the test themselves.
+
+### What this does not do
+- It never changes the radio code. A test that shows a mistake in it ends as `manual`, for a person.
+- It is V1 evidence of the radio backlog, never V2 or V3.
+- A new type has no live run yet. Readiness treats it as it did the others (A2, A4).
