@@ -710,6 +710,8 @@ edges ([result file](../research/knir-graph-refill-results-2026-12-29.json), `ex
 | Only the last of each different event | 14,949 | 695 (0.21 %) | 0 |
 | Every event, 1 h of live traffic first | 244,416 | 399 (0.12 %) | 0 |
 | Every event, three scanners in the network | 249,967 | 391 of 463,007 | 67 |
+| **The planner** (`graphfill`, below) | 17,427 | 399 (0.12 %) | 0 |
+| The planner, three scanners | 19,099 | 920 of 463,007 | 521 |
 
 - **An edge is missing because of its port:** the graph keeps 4 ports of a pair, and a refill can keep 4 others. The
   relation (this device reached this address) was lost only with three scanners at once, the case A2.4 does not promise.
@@ -718,6 +720,12 @@ edges ([result file](../research/knir-graph-refill-results-2026-12-29.json), `ex
   live traffic, 64 now; those are other ports again). The comment said this could not happen. Engine revision 2.
 - **Limits:** one recording, 30 devices, 2016, a development set. On an x86-64 host 5 ms for every event, 1.3 ms for the
   short form; **not run on the CM5.**
+
+**The planner** (`neuro-core/src/graphfill.rs`, built 2026-12-29, on the host) decides what to ask the store and what to send to the graph server, one
+question at a time beside live traffic. It needs a fixed room for rows; when an answer does not fit it halves the question by device, place and port.
+A device gets at most 8,192 rows of one kind, so a scanner cannot use up the refill (with 4,096 a laptop of the recording would lose 15,000 edges).
+Of a place with very many ports it fetches only some, as the graph keeps 4. Erased devices and places are left out. It says what it left out.
+With three scanners it sends at most 53,898 events; every event would be 864,684.
 
 ### A6.3 · What the graph needs from HSDE
 
@@ -747,7 +755,10 @@ log and engine, "last of each" asked after every day for the 7 days before. **40
 |---|---|---|
 | A question has 3 fields for a group and 4 tests, each of 32 bits; an IPv6 address alone is 4 | Neither "last of each" nor "this device with this address" can be asked for IPv6 | One number for each address and each name, from a table that lasts over restarts. It also gives names a way in and makes the record smaller |
 | Whether the writer saw or concluded an event is stored, but is not a field of a question | Said and joined names come back mixed (D2) | Make it a field |
-| Above the table's size there is no answer at all. One refill needs 16,651 rows (median), 77,839 at most (the week of a port scan), 56 bytes each | **One scanner would leave the graph empty after a restart** | Ask for each device alone; where it does not fit, ask again without the port. The relations come back, only ports are missing. Possible today |
+| Above the table's size there is no answer at all. One refill needs 16,651 rows (median), 77,839 at most (the week of a port scan), 56 bytes each | **One scanner would leave the graph empty after a restart** | **Closed 2026-12-29 by the planner of A6.2.** Tried against `hsde-query` itself with a table of 4,096 places (229 KiB): in the week of the port scan 5,560 to 8,659 rows in place of 69,000 to 72,000, nothing given up |
+
+**What the planner costs the store:** 4 to 16 questions in a week without a scan, up to 55 with one. Each reads the whole log today, because pages carry no
+time: up to 4.3 s on the host. The first and the last time in the head of a page or segment would let a question skip what lies outside its 7 days.
 
 **A lasting number for a device:** there is none in the kernel today. HomePods proposes a small table "number, hardware address": the next number
 for each device, none used twice, 0 for "unknown" (2026-12-29, not built). It fits the graph: the feed looks the number up and gives the device its
@@ -792,7 +803,7 @@ over device-to-device mesh.
 
 ### A6.5 · Order
 
-1. The table takes older events correctly. **Done 2026-12-29, on the host.**
+1. The table takes older events correctly, and the planner of the refill. **Done 2026-12-29, on the host.**
 2. HSDE holds the graph's events and answers A6.3. The Conductor's, with HomePods for the feed.
 3. The feed starts its clock at 8 days and refills. HomePods'.
 4. Proof: QEMU, traffic, restart, the same walk. Then the CM5, on the operator's word.

@@ -21,6 +21,8 @@ pub mod graphtab;
 #[cfg(feature = "graphtab")]
 pub mod accesstab;
 #[cfg(feature = "graphtab")]
+pub mod graphfill;
+#[cfg(feature = "graphtab")]
 pub mod graphsrv;
 #[cfg(feature = "graphtab")]
 pub mod labeltab;

@@ -8,10 +8,12 @@
 //! One table runs through the whole recording, swept every hour, as on a device. From day 7 on, every 6 hours, a second
 //! table starts empty and gets only the events of the last 7 days, and the two are compared. Two forms of the store's answer:
 //! - `every_event`: all of them, in the order they happened;
-//! - `last_of_each`: one per different event, with the time of the last (what a store can group by itself).
+//! - `last_of_each`: one per different event, with the time of the last (what a store can group by itself);
+//! - `planned`: what `graphfill::Refill` asks for and sends, with room for `ROOM` rows an answer and its limits.
 //!
 //! `late_s`: the last `late_s` seconds arrive first (the device already runs) and the older events after them.
 //! `scanners`: so many added devices reach 200,000 addresses each on day 16.
+use neuro_core::graphfill::{Limits, Question, Refill, Row, TooMany, What, START_S};
 use neuro_core::graphtab::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
@@ -21,6 +23,9 @@ const DAY: u32 = 86_400;
 const HOUR: u32 = 3_600;
 const WINDOW: u32 = 7 * DAY;
 const SCANNER: u8 = 200;
+/// 4,096 rows are 224 KiB in HSDE's table.
+const ROOM: usize = 4096;
+const DEVICE_ROWS: u32 = 8192; // with 4,096 a laptop of the recording is cut
 use neuro_core::graphsrv::{EV_ASKED as ASKED, EV_NAME_JOINED as JOINED, EV_TCP as TCP, EV_UDP as UDP};
 
 static LIVE: Mutex<A2Tab> = Mutex::new(GraphTab::zeroed());
@@ -103,6 +108,59 @@ fn with_scanners(ev: &[Ev], n: u8) -> Vec<Ev> {
     v
 }
 
+/// Numbers for addresses and names as a store would give them: the next one for each that is first seen.
+fn numbers(ev: &[Ev]) -> (HashMap<u64, u32>, Vec<u64>) {
+    let (mut of, mut ids) = (HashMap::new(), vec![0]);
+    for id in ev.iter().flat_map(|e| [e.a, e.b]).filter(|id| *id != 0) {
+        of.entry(id).or_insert_with(|| {
+            ids.push(id);
+            ids.len() as u32 - 1
+        });
+    }
+    (of, ids)
+}
+
+/// Runs the planner against `every`. The device's number is its slot plus 1.
+fn planned(every: &[Ev], hour: u32, of: &HashMap<u64, u32>, ids: &[u64]) -> (Vec<Ev>, neuro_core::graphfill::Report) {
+    let mut rows: BTreeMap<(u8, u32, u32, u32), (u32, u32)> = BTreeMap::new();
+    let mut places = 0;
+    for e in every {
+        let (what, second) = match e.kind {
+            TCP => (What::Connected, e.port as u32),
+            UDP => (What::Connected, e.port as u32 + 65_536),
+            ASKED => (What::Asked, 0),
+            _ => (What::Joined, of[&e.b]),
+        };
+        places = places.max(of[&e.a]).max(if e.kind == JOINED { second } else { 0 });
+        rows.entry((what as u8, e.dev as u32 + 1, of[&e.a], second)).and_modify(|t| t.1 = e.ts).or_insert((e.ts, e.ts));
+    }
+    // the graph's clock began `START_S` before now; the comparison wants the recording's
+    let (now_ms, ago) = (hour as u64 * 1000, |s: u32| hour - (START_S - s));
+    let mut r = Refill::new(Limits { devices: 256, places, device_rows: DEVICE_ROWS, questions: 4096 }, now_ms, START_S).unwrap();
+    let mut out = vec![];
+    while let Some(q) = r.question() {
+        let mut answer = ask(&rows, &q);
+        let n = |b: &[u8]| b.iter().rev().fold(0u64, |v, b| v << 8 | *b as u64);
+        r.answer(answer.as_deref_mut().map_err(|e| *e), |d| Some(d as u8 - 1), |p| ids.get(p as usize).copied(), |e| {
+            out.push(Ev { kind: e[0], dev: e[1], port: n(&e[2..4]) as u16, ts: ago(n(&e[4..8]) as u32), a: n(&e[8..16]), b: n(&e[16..24]) })
+        });
+    }
+    (out, r.report())
+}
+fn ask(rows: &BTreeMap<(u8, u32, u32, u32), (u32, u32)>, q: &Question) -> Result<Vec<Row>, TooMany> {
+    let mut found = vec![];
+    let w = q.what as u8;
+    for (&(_, device, place, second), &(a, b)) in rows.range((w, q.device.0, 0, 0)..=(w, q.device.1, u32::MAX, u32::MAX)) {
+        if (q.place.0..=q.place.1).contains(&place) && (q.second.0..=q.second.1).contains(&second) {
+            if found.len() == ROOM {
+                return Err(TooMany);
+            }
+            found.push(Row { device, place, second, first: a as u64 * 1000, last: b as u64 * 1000 });
+        }
+    }
+    Ok(found)
+}
+
 /// Sums over all comparisons of one form.
 #[derive(Default)]
 struct Sum {
@@ -124,7 +182,8 @@ fn case(ev: &[Ev], late: u32) -> String {
     let (mut live, mut back) = (LIVE.lock().unwrap(), BACK.lock().unwrap());
     live.init(A2);
     let day0 = ev[0].ts / DAY * DAY;
-    let (mut hour, mut i, mut sums, mut held) = (day0 + HOUR, 0, [Sum::default(), Sum::default()], Vec::new());
+    let (mut hour, mut i, mut sums, mut held) = (day0 + HOUR, 0, [(); 3].map(|_| Sum::default()), Vec::new());
+    let ((of, ids), mut asked, mut cut) = (numbers(ev), Vec::new(), [0; 3]);
     while i < ev.len() {
         while i < ev.len() && ev[i].ts < hour {
             put(&mut live, &ev[i]);
@@ -140,9 +199,14 @@ fn case(ev: &[Ev], late: u32) -> String {
             // a name is stored only for an address the graph holds: connections first
             let mut one: Vec<Ev> = last.iter().map(|(&(_, kind, dev, port, a, b), &ts)| Ev { kind, dev, port, ts, a, b }).collect();
             one.sort_by_key(|e| (e.kind == JOINED, e.ts));
+            let (plan, rep) = planned(every, hour, &of, &ids);
+            asked.push(rep.questions);
+            for (to, n) in cut.iter_mut().zip([rep.devices_cut, rep.ports_cut, rep.given_up + rep.wrong + rep.unknown]) {
+                *to += n;
+            }
             let want = edges(&live);
             held.push(want.len());
-            for (s, form) in sums.iter_mut().zip([every, &one[..]]) {
+            for (s, form) in sums.iter_mut().zip([every, &one[..], &plan[..]]) {
                 let t0 = Instant::now();
                 back.init(A2);
                 let cut = hour - late;
@@ -176,8 +240,8 @@ fn case(ev: &[Ev], late: u32) -> String {
         )
     };
     format!(
-        "{{\"comparisons\":{},\"edges_compared\":{},\"edges_max\":{},\"every_event\":{},\"last_of_each\":{}}}",
-        held.len(), held.iter().sum::<usize>(), mid_max(&held).1, form(&sums[0]), form(&sums[1])
+        "{{\"comparisons\":{},\"edges_compared\":{},\"edges_max\":{},\"every_event\":{},\"last_of_each\":{},\"planned\":{},\"planned_questions_median\":{},\"planned_questions_max\":{},\"devices_cut\":{},\"ports_cut\":{},\"left_open\":{}}}",
+        held.len(), held.iter().sum::<usize>(), mid_max(&held).1, form(&sums[0]), form(&sums[1]), form(&sums[2]), mid_max(&asked).0, mid_max(&asked).1, cut[0], cut[1], cut[2]
     )
 }
 
