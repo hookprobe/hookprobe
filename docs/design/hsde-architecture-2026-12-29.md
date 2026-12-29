@@ -193,7 +193,13 @@ full segment in one step. A journal would only shorten the time that a power cut
 - **An answer says** how many events were lost, where a restart may have cost some, how many have no time, which pages cannot be read, and whether older events are gone. The place of a loss in time is an estimate from the events around it.
 - **Tested** with 9,000 random questions against a plain counter that shares no code, with a damaged disk, and with saves during a question.
 - **Speed on the Mac:** 50,000 events in 1,000 groups in 14 ms, about 280 ns an event, on one core. Each entry is read twice and checked byte for byte; the lasting layout is to be quicker. *Not measured on a CM5.*
-- **Not built:** exact number of different values, "A, then B", small tables to join, several passes.
+- **Added the same day:**
+  - *Seen or concluded* is a field of a question (`Field::Observed`), so names that a connection said and names that were joined can be asked for apart.
+  - *Exact number of different values* in each group. It needs 16 bytes for each of them; too many end the question with the reason, never with an estimate.
+  - *"A, then B from the same device within N milliseconds"*, each B with the last A before it. All A and B of the time must fit into the memory, 72 bytes each. Two events of the same millisecond are no pair, because nobody knows their order. Events of the unknown device are counted, not paired.
+  - Tested with 1,800 random questions for pairs against a plain search, and the 9,000 above now with these fields.
+- **A question still reads the whole log.** A time in the head of each page would not help: the page has to be fetched to read it. The time of a segment belongs in the catalogue, which waits for the lasting layout (KR-13).
+- **Not built:** small tables to join, several passes.
 
 ## 6. Resources (deliverable 8)
 

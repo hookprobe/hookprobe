@@ -45,7 +45,7 @@ fn main() {
     let mut log = Log::open(&mut m, 1 << 20).unwrap();
     let w = Writer::new(0, 1, true, &Kind::ALL);
     let right = Right::new(1, &Kind::ALL, &[0]);
-    let how = Count { by: [Some(Field::Device), Some(Field::Body(0)), Some(Field::Body(1))], sum: None, order: Order::Last };
+    let how = Count { by: [Some(Field::Device), Some(Field::Body(0)), Some(Field::Body(1))], sum: None, distinct: None, order: Order::Last };
     let mut table = vec![Group::default(); 1 << 18];
     let (mut rows, mut ms, mut asked, mut plan) = (vec![], vec![], 0, vec![]);
     let mut next = t0 + 86_400_000;
@@ -58,7 +58,7 @@ fn main() {
             for kind in [Kind::Flow, Kind::Name] {
                 let at = Instant::now();
                 let which = Which { from, to, kinds: &[kind], tests: &[] };
-                let mut r = Run::count::<()>(&log, right, &which, how, &mut table, [5, 6], u64::MAX).unwrap();
+                let mut r = Run::count::<()>(&log, right, &which, how, &mut table, &mut [], [5, 6], u64::MAX).unwrap();
                 let mut page = [0; PAGE];
                 let a = loop { if let Some(a) = r.step(&log, &mut m, &mut page).unwrap() { break a } };
                 ms.push((at.elapsed().as_secs_f64() * 1e3, log.pages().end));
@@ -84,7 +84,7 @@ fn main() {
                 // said and joined names cannot be told apart yet, so they are not asked for
                 let kind = match p.what { gf::What::Connected => Kind::Flow, gf::What::Asked => Kind::Name, _ => { fill.answer(Ok(&mut []), |_| None, |_| None, |_| ()); continue } };
                 let which = Which { from: p.from, to: p.to + 1, kinds: &[kind], tests: &tests };
-                let mut r = Run::count::<()>(&log, right, &which, how, &mut small, [5, 6], u64::MAX).unwrap();
+                let mut r = Run::count::<()>(&log, right, &which, how, &mut small, &mut [], [5, 6], u64::MAX).unwrap();
                 let mut page = [0; PAGE];
                 let a = loop { match r.step(&log, &mut m, &mut page) { Ok(Some(a)) => break Ok(a.rows), Ok(None) => (), Err(Stop::Groups) => break Err(gf::TooMany), Err(e) => panic!("{e:?}") } };
                 let mut got = a.map(|n| small[..n].iter().map(|g| gf::Row { device: g.key[0] as u32 + 1, place: g.key[1] as u32, second: g.key[2] as u32, first: g.first, last: g.last }).collect::<Vec<_>>());
@@ -109,7 +109,7 @@ fn main() {
     let of = |kind| above.iter().filter(|a| a.0.1 == kind as u8).map(|a| a.1).sum::<u64>();
     for kind in [Kind::Flow, Kind::Name] {
         let which = Which { from: 0, to: u64::MAX, kinds: &[kind], tests: &[] };
-        let mut r = Run::count::<()>(&log, right, &which, how, &mut table, [5, 6], u64::MAX).unwrap();
+        let mut r = Run::count::<()>(&log, right, &which, how, &mut table, &mut [], [5, 6], u64::MAX).unwrap();
         let mut page = [0; PAGE];
         let a = loop { if let Some(a) = r.step(&log, &mut m, &mut page).unwrap() { break a } };
         assert_eq!(a.above, of(kind), "every event above the share is in the answer");

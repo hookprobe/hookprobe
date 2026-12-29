@@ -53,6 +53,16 @@ fn cache(d: &VirtioScsi) -> &'static str {
 
 /// `[P-scsi]`: the disk is there, its boot partition is readable, and a long read gives what single ones give.
 pub fn selftest() -> bool {
+    let _ok = rows();
+    // a `scsigate` build has no other task, and its rows say how it went. A rented machine is switched off here: the
+    // self-tests that follow are for the QEMU board, and their failure would start it again and again
+    #[cfg(feature = "scsigate")]
+    arch_aarch64::smccc::system_off();
+    #[cfg(not(feature = "scsigate"))]
+    _ok
+}
+
+fn rows() -> bool {
     let d = match slot() {
         Slot::Open(d) => d,
         Slot::None(why) => {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 #![no_main]
 //! Any question to a log on a disk that may be damaged: an answer whose rows add up, or a reason. Never a panic.
-use hsde_query::{Count, Field, Group, Order, Right, Run, Test, Which};
+use hsde_query::{Count, Field, Group, Order, Pair, Right, Run, Side, Test, Value, Which};
 use hsde_store::intake::{Clock, Event, Intake, Kind, Writer, BODY};
 use hsde_store::log::{Log, Page, Store, PAGE};
 
@@ -21,10 +21,11 @@ impl Store for Disk {
 }
 
 fn field(a: u8, v: u64) -> Field {
-    match a % 4 {
+    match a % 5 {
         0 => Field::Kind,
         1 => Field::Device,
-        2 => Field::Body(a / 4 % 9),
+        2 => Field::Body(a / 5 % 9),
+        3 => Field::Observed,
         _ => Field::Step(v),
     }
 }
@@ -50,12 +51,34 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
     let kinds: Vec<Kind> = Kind::ALL.into_iter().filter(|k| head[0] >> *k as u8 & 1 == 1).collect();
     let tests = [Test { field: field(head[1], 1), low: n(8), high: n(16), not: head[2] & 1 == 1 }];
     let which = Which { from: n(24), to: n(32), kinds: &kinds, tests: &tests[..usize::from(head[2] >> 1 & 1)] };
-    let order = [Order::Count, Order::Sum, Order::Last, Order::Key][usize::from(head[3] % 4)];
+    let order = [Order::Count, Order::Sum, Order::Last, Order::Key, Order::Distinct][usize::from(head[3] % 5)];
     let by = [4, 5, 7].map(|a| (head[a] < 200).then(|| field(head[a], n(40))));
-    let how = Count { by, sum: (head[6] < 128).then_some(head[6] % 9), order };
+    let how = Count { by, sum: (head[6] < 128).then_some(head[6] % 9), distinct: (head[3] < 128).then(|| field(head[2] >> 2, n(40))), order };
+    let mut values = vec![Value::default(); if how.distinct.is_some() { usize::from(head[7] >> 1) } else { 0 }];
     let mut table = vec![Group::default(); usize::from(head[7]) % 90];
     let mut b = [0; PAGE];
-    let Ok(mut run) = Run::count::<()>(&log, Right::new(1, &Kind::ALL, &[0]), &which, how, &mut table, [1, 2], 3) else { return };
+    let right = Right::new(1, &Kind::ALL, &[0]);
+    if head[3] % 3 == 0 {
+        let mut list = vec![Pair::default(); usize::from(head[7])];
+        let first = Side { kinds: &Kind::ALL[usize::from(head[4] % 5)..], tests: &[] };
+        let Ok(mut run) = Run::pairs::<()>(&log, right, &first, &which, n(40), &mut list, 3) else { return };
+        let end = loop {
+            match run.step(&log, &mut d, &mut b) {
+                Ok(None) => {}
+                Ok(Some(a)) => break Some(a),
+                Err(_) => break None,
+            }
+        };
+        let rows = end.map_or(0, |a| a.rows);
+        assert!(rows as u64 <= end.map_or(0, |a| a.events));
+        for p in &list[..rows] {
+            let (a, b) = (p.first.unwrap().at, p.then.unwrap().at);
+            assert!(p.device != 0 && a < b && b - a <= n(40) && which.from <= b && b < which.to);
+        }
+        assert!(list[rows..].iter().all(|p| *p == Pair::default()));
+        return;
+    }
+    let Ok(mut run) = Run::count::<()>(&log, right, &which, how, &mut table, &mut values, [1, 2], 3) else { return };
     let end = loop {
         match run.step(&log, &mut d, &mut b) {
             Ok(None) => {}
@@ -65,6 +88,6 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
     };
     let rows = end.map_or(0, |a| a.rows);
     assert_eq!(table[..rows].iter().map(|g| g.count).sum::<u64>(), end.map_or(0, |a| a.events));
-    assert!(table[..rows].iter().all(|g| g.count > 0 && which.from <= g.first && g.first <= g.last && g.last < which.to));
+    assert!(table[..rows].iter().all(|g| g.count > 0 && g.distinct <= g.count && (g.distinct > 0) == how.distinct.is_some() && which.from <= g.first && g.first <= g.last && g.last < which.to));
     assert!(table[rows..].iter().all(|g| *g == Group::default()));
 });

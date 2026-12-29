@@ -516,3 +516,37 @@ variable `FACTORY_FEATURES`, and the merge of the draft.
    `gh variable set FACTORY_READINESS --body report`, set back to `enforce` once the weekly archive holds it.
 4. `gh workflow run factory-plan.yml` prints what it would file; `gh variable set FACTORY_FEATURES --body on` lets it
    file. Deleting that variable stops new features; `FACTORY_AGENTS=off` stops everything.
+
+## Amendment A5 · The factory watches the radio code's tests and the films (2026-12-29)
+
+**Status: accepted 2026-12-29.** Asked for by the operator on 2026-12-29: bring `os/rf` and the brand factory's new film
+work into the software factory.
+
+### Why
+Two things go wrong without any gate turning red. A test suite can pass and still not notice a fault. And a film
+(ADR 0096) can go on showing a screen, or explaining a rule, that has changed since it was made.
+
+`os/rf` was already in the gates: its tests and its build for heqk's processor in g1, its fuzz checks on a pull
+request and every night. Missing was a look at how much those tests notice, and one hole: the repair loop could edit
+the rule vectors that judge the radio code.
+
+### What changes
+1. **`os/rf/*/tests/` and `os/rf/rf-fuzz/` are protected paths.** Neither the repair loop nor a factory run may
+   change them. The code itself stays open to repairs.
+2. **`factory-watch.yml`, once a week, with `tools/factory/watch.py`. No model.**
+   - *Films.* For every approved film: is what its scenes name as proof still what it was when the film was made? For
+     `file:symbol` the text of that symbol counts, for a scene of a real screen the whole file.
+   - *Tests of `os/rf`.* Three parts a week in turn. `cargo mutants` (MIT, in this workflow only, in no image) puts
+     faults into a part, one at a time, and runs its tests. What no test notices is the finding.
+3. **At most one new issue a run, without a label**, by the rules of D8's finder: what was filed once, open or closed,
+   is not filed again.
+
+### Who decides
+A person, each time. A changed screen does not make a film wrong, and not every unnoticed fault needs a test. The
+owner of the radio code decides about its tests, the operator about a film.
+
+### What this does not do
+- It makes no film, approves none and takes none down (ADR 0096, D6).
+- It says nothing about radio reception. A unit test is host evidence (V1 in the radio backlog), never V2 or V3.
+- It fails no pull request, and its count is not a score to drive to zero.
+- No task type writes the missing tests. That would need its own amendment.
