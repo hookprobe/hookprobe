@@ -65,17 +65,35 @@ one of these two tables, and only as its last column says. `review` waits for th
 | `tooltip` | Short hint on hover or focus. Never essential content. | backgroundColor `color.surface.inverse`; textColor `color.text.inverse`; typography `type.product.caption`; rounded `radius.sm`; padding `space.8` |
 | `dialog` | Blocking decision. One primary action. | backgroundColor `color.surface.overlay`; textColor `color.text.primary`; borderColor `color.border.default`; rounded `radius.lg`; padding `space.24` |
 | `code-block` | Commands, logs, configuration. | backgroundColor `color.surface.sunken`; textColor `color.text.primary`; borderColor `color.border.subtle`; typography `type.product.code`; rounded `radius.md`; padding `space.16` |
-| `hero` | Marketing hero: eyebrow, headline, lead, one primary action. | backgroundColor `color.surface.canvas`; textColor `color.text.strong`; typography `type.expressive.display`; padding `space.96` |
+| `hero` | Top of a web page: the brand block with the dot grid, a small line, headline, lead, one primary action. | backgroundColor `color.surface.brand`; textColor `color.text.on-brand`; typography `type.expressive.display`; padding `space.96` |
 | `diagram-node` | A part of the system in an architecture diagram. Rectangle, 1px line, label inside. | backgroundColor `color.surface.raised`; textColor `color.text.primary`; borderColor `color.border.control`; typography `type.product.label`; rounded `radius.sm`; padding `space.12` |
 | `diagram-node-focus` | The one node the diagram is about. At most one per diagram. | backgroundColor `color.surface.raised`; textColor `color.text.strong`; borderColor `color.brand.primary`; typography `type.product.label`; rounded `radius.sm`; padding `space.12` |
-| `section` | Marketing section: eyebrow, h2, body. Alternate canvas and raised. | backgroundColor `color.surface.canvas`; textColor `color.text.primary`; typography `type.expressive.body`; padding `space.96` |
+| `section` | Section of a web page: h2, body, no small line above. Alternate canvas and raised. | backgroundColor `color.surface.canvas`; textColor `color.text.primary`; typography `type.expressive.body`; padding `space.80` |
 <!-- END GENERATED:components -->
 
 ## Website
 
-- **Hero:** eyebrow, headline of up to 10 words, one sentence, one primary button, one real screen.
-- **Section order:** what it is, how it works, proof, what it does not do yet, one next step.
+The operator approved this look on 2026-12-29. [`landing.html`](templates/landing.html) shows it with every part. The website's own code builds each page from the same parts.
+
+- **Header:** the logo, the release with the word pre-release, the main pages, one quiet button.
+- **Top of a page:** Jet Black, from edge to edge. A small line, a headline of up to 12 words, one or two sentences, one primary button and at most one quiet one. The dot grid with one lit dot
+  stands at the right, from top to bottom; on a phone it is a band below the words. No picture and no photo.
+- **Sections:** light, in turn raised and canvas, without a small line above the heading. The first one shows a real screen of Mission Control, marked as sample data.
+- **Several points side by side:** columns under a strong line, not cards. A card is only for something a reader picks or fills in: a plan, a form.
+- **Section order:** what it is, how it works, proof, what works today and what does not yet, one next step, questions.
+- **Footer:** Jet Black, with the white logo, the brand line, links in columns and the release.
+- **Themes:** a public page has one theme, light. The dashboard is dark, like Mission Control.
+
+| Kind of page | Top | Below it |
+|---|---|---|
+| Home | The headline in the `display` size | Sections, a table with the status of each part, questions |
+| Product, use cases, prices | The headline in the `h1` size | The same |
+| Blog list, contact, legal | Title and one sentence, no button | A list, a form or long text |
+| Article, guide, comparison | The way back, the title, author and day | Long text at reading width; the contents beside it, on a phone above it |
+| Error | Title, one sentence, one way on | Nothing |
+
 - **Social card:** 1200 x 630px, with text inside a 60px margin. Headline up to 8 words, and the logo.
+- **Card of an article:** Jet Black, the title in up to four lines, the logo at the lower left, the dot grid with one lit dot at the right. No photo.
 
 ## Mission Control
 
@@ -158,7 +176,7 @@ One true thing, one link, one picture. Say "we". No threat news used as bait.
 <!-- BEGIN GENERATED:scenarios-marketing -->
 | Situation | Right | Wrong | Reason |
 |---|---|---|---|
-| A hero section | Eyebrow, a headline of 8 words that states the outcome, a lead of 30 words, one primary action, one real screenshot. | Three calls to action, a hooded figure, a spinning globe, a padlock. | One message and one action. Security clichés say generic vendor. |
+| A hero section | Jet Black with the dot grid and one lit dot. A small line, a headline of up to 12 words, a lead of 30 words, one primary button and at most one quiet one. The real screenshot stands in the section below. | Three calls to action, a hooded figure, a spinning globe, a padlock. | One message and one action. Security clichés say generic vendor. |
 | Proving a claim | A number with its source: a 33-row separation matrix blocks every release. | Trusted by thousands. Logos of customers we do not have. | Invented proof is a liability. Show the gate. |
 | A product picture | A real build with lab data and the version visible. | A concept mock-up with features that do not exist. | An evaluator compares the picture with the product in the first minute. |
 | A social card | 1200 by 630 px, one line of 8 words, the lockup bottom left, the canvas colour, one base colour at most. | A paragraph, four colours, a huge centred logo. | It must read at 400 px wide in a feed. |

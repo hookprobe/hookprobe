@@ -46,3 +46,35 @@ a:hover { color: var(--hp-color-text-link-hover); text-decoration-thickness: var
 .across { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--hp-space-16); width: 100%; }
 .point { border-top: var(--hp-border-width-hairline) solid var(--hp-color-border-strong); padding-top: var(--hp-space-8); }
 .ink .point { border-color: var(--hp-color-text-on-brand-secondary); }
+/* The web page of landing.html. The dot grid stands beside the words; on a phone it is a band below them. */
+.web-bar { min-height: 72px; }
+.web-bar nav { margin-left: auto; gap: var(--hp-space-20); }
+.web-bar nav a, .web-foot a { color: inherit; text-decoration: none; }
+.web-top { position: relative; overflow: hidden; }
+.web-top .page { position: relative; }
+.web-top h1, .web-top .lead { max-width: 42rem; }
+.web-top .hp-button-primary { background: var(--hp-color-text-on-brand); color: var(--hp-color-surface-brand); }
+.web-top .hp-button-secondary { border-color: var(--hp-color-text-on-brand-secondary); color: var(--hp-color-text-on-brand); }
+.web-dots { position: absolute; top: 0; right: 0; width: 400px; height: 100%; }
+.web-dots .grid { fill: var(--hp-color-text-on-brand-secondary); fill-opacity: 0.28; }
+.web-dots .hit { fill: var(--hp-color-brand-accent); }
+.web-dots .ring { fill: none; stroke: var(--hp-color-brand-accent); }
+.web-dots .phone { display: none; }
+.web-split { display: grid; gap: var(--hp-space-40); align-items: center; }
+.web-cols article { border-top: var(--hp-border-width-strong) solid var(--hp-color-border-strong); padding-top: var(--hp-space-16); }
+.web-table th, .web-table td { padding-inline: 0 var(--hp-space-16); border-bottom: 1px solid var(--hp-color-border-default); }
+.web-table thead { font: var(--hp-type-product-label); color: var(--hp-color-text-muted); }
+.web-status { display: inline-block; white-space: nowrap; font: var(--hp-type-product-label); padding: var(--hp-space-4) var(--hp-space-8); border: 1px solid var(--hp-color-border-control); border-radius: var(--hp-radius-sm); }
+.web-status.works { background: var(--hp-color-status-ok); border-color: var(--hp-color-status-ok-border); color: var(--hp-color-status-on-ok); }
+.web-foot { padding-block: var(--hp-space-64) var(--hp-space-32); }
+.web-links { display: grid; gap: var(--hp-space-32); margin-block-end: var(--hp-space-48); }
+@media (min-width: 960px) { .web-split { grid-template-columns: 5fr 7fr; } .web-links { grid-template-columns: 2fr 1fr 1fr 1fr; } }
+@media (max-width: 1023px) {
+  .web-bar nav { display: none; }
+  .web-bar .btn { margin-left: auto; }
+  .web-top { padding-block: var(--hp-space-48) calc(var(--hp-space-128) + var(--hp-space-80)); }
+  .web-dots { top: auto; bottom: 0; left: 0; width: 100%; height: 160px; }
+  .web-dots .wide { display: none; }
+  .web-dots .phone { display: block; }
+}
+@media (max-width: 640px) { .web-bar span, .web-table thead { display: none; } .web-table tr { display: block; padding-block: var(--hp-space-12); border-bottom: 1px solid var(--hp-color-border-default); } .web-table th, .web-table td { display: block; padding: 0 0 var(--hp-space-4); border: 0; } }
