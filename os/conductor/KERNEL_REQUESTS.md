@@ -1091,7 +1091,7 @@ HomePods' session.**
 
 ## KR-14 — Rights of installed programs (2026-12-29)
 
-**Not before the operator accepts ADR 0095.** Asked now: a review of `docs/adr/0095-rights-of-installed-programs.md`.
+The operator accepted ADR 0095 on 2026-12-29. Asked now: a review of `docs/adr/0095-rights-of-installed-programs.md`, and the rights check first in `feat/apps`.
 
 | # | Question or work | Note |
 |---|---|---|

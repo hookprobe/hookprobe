@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0095 — What an installed program may do: rights in the manifest
 
-**Status:** 📝 **Proposed 2026-12-29 by the Conductor.** Direction from the operator, the same day: users want to install programs of their own
+**Status:** ✅ **Accepted by the operator 2026-12-29**, all three points at the end, proposed by the Conductor the same day. Who may sign stays as it was (D7). The kernel session's review is still open; a change of a rule from it goes back to the operator. Direction from the operator, the same day: users want to install programs of their own
 on heqk, and it must be easy to write one. The kernel session agreed to the split of the work and asked that **rights come before
 installing without a restart.** Nothing is enforced yet: `os/kernel/**` belongs to the kernel session.
 **Extends:** [0074](0074-heqk-signed-workload-loader.md), whose D4 leaves rights to a later record. **Keeps:** [0023](0023-enforcement-separation.md)
@@ -48,7 +48,8 @@ A page from the same address as Mission Control could act as the owner who is si
 4. **A stranger's page does not get the session cookie either** (`SameSite=Strict`), so it could not call its own program. The kernel therefore puts a ticket into the address: `/app/<name>/<ticket>/`, random, made when Mission Control opens the page, good for this program and this sign-in only, ended with it. It opens nothing under `/api`. The same policy line allows loading and sending under this one address only, and no `Referer` is sent. Answers under a ticket, and only those, may be read by a page without an origin.
 5. Mission Control's writes already need its own `Origin` and a form token. Both stay as they are.
 6. A page shows in Mission Control in a frame, with the program's name outside the frame, so a program cannot pass for Mission Control.
-7. **The kernel answers under `/app/` only to the frame.** A request that the browser marks as a page of its own (`Sec-Fetch-Dest: document`), or does not mark, is refused. Inside the frame, Mission Control's own policy (`default-src 'self'`) stops the page from leading itself to another address. Opened directly nothing would stop it, and it could take along what it knows.
+7. **The kernel answers under `/app/` only to the frame.** A request that the browser marks as a page of its own (`Sec-Fetch-Dest: document`), or does not mark, is refused. Inside the frame, Mission Control's own policy (`default-src 'self'`) stops the page from leading itself to another address. Opened directly nothing would stop it, and it could take along what it knows. Mission Control's policy also names `frame-src <own address>/app/`, so that the frame shows programs and nothing else (software factory).
+8. **No `GET` under `/api` changes anything.** A program's page can lead itself to such an address; the request arrives without the session.
 
 **Tried in a browser 2026-12-29** (Chromium 159, a stand-in server on the build host, not heqk, over plain `localhost`):
 
@@ -62,7 +63,9 @@ A page from the same address as Mission Control could act as the owner who is si
 | The same, opened directly | **Leaves with its data** | Page refused by the kernel |
 | Call its own program with its ticket | Works | Works |
 
-Safari and Firefox are not tested.
+**The software factory tested the same on its own** the same day, in Chromium 141, Firefox 142 and WebKit 26 (Safari's engine), with the same result and the same gap. It proposed to ask for `Sec-Fetch-Site: same-origin` too. That is not taken: a link from one page of a program to its next is marked `cross-site`, because the page has no origin, and would be refused (tried in Chromium). Other websites are kept out by `frame-ancestors` and by the ticket.
+
+**Not tested:** a real iPhone or Mac, TLS, Mission Control's real page, heqk.
 
 *This corrects the Conductor's first proposal on #1815, which said only "under its own path".* A public website without sign-in is **not** covered by `Web`; the page server
 gets its visitors from a host in the kernel, which is the kernel session's.
@@ -115,11 +118,11 @@ that it can hold for them, and it does not allow them.
 | Format | Hand-written bytes, every bit changed once, every zero byte checked, fuzzing. **Done on the host** |
 | Each right missing | A program without it gets a refusal and no byte |
 | Neighbour | Two programs with the same rights: neither reads the other's memory, data or package |
-| Browser | A hostile page tries to read Mission Control, send a write, set a cookie and open itself directly: nothing works. It can call its own program with its ticket, and not with that of another. In real browsers, on heqk. **Done against a stand-in server in Chromium only (D3)** |
+| Browser | A hostile page tries to read Mission Control, send a write, set a cookie and open itself directly: nothing works. It can call its own program with its ticket, and not with that of another. In real browsers, on heqk. **Done against stand-in servers only (D3)** |
 | Hang and flood | A program that loops or faults on every call: network, Wi-Fi and detection within their budgets |
 | Update | More rights wait for the owner; fewer do not |
 
-## For the operator to decide
+## Decided by the operator, 2026-12-29: accepted
 
 1. **The five rights and D1 to D6 as a whole.**
 2. **D3:** a program's page is a stranger to Mission Control, even where a closer tie would be more comfortable.
