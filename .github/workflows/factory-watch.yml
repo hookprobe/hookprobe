@@ -83,7 +83,8 @@ jobs:
       - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2   # v2
         with: { tool: cargo-mutants@27.1.0 }
       - name: Put faults in, one at a time
-        env: { PART: "${{ matrix.part }}" }
+        # as gate g1 does: the stable compiler and this computer, also below os/kernel, whose settings are for the devices
+        env: { PART: "${{ matrix.part }}", RUSTUP_TOOLCHAIN: stable, CARGO_BUILD_TARGET: x86_64-unknown-linux-gnu }
         run: |
           set -euo pipefail
           out=$RUNNER_TEMP/out/mutants.out; mkdir -p "$RUNNER_TEMP/found"
