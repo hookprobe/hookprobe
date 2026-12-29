@@ -11,12 +11,21 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 truth = { path = "../../../os/apps/truth" }
+ask = { path = "../../../os/apps/ask" }
+serde_json = "1"
 
 [workspace]
 
 [[bin]]
 name = "truth"
 path = "fuzz_targets/truth.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ask"
+path = "fuzz_targets/ask.rs"
 test = false
 doc = false
 bench = false
