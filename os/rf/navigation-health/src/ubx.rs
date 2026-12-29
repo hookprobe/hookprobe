@@ -1,0 +1,394 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! The module's serial stream: frames out of bytes, and three messages out of frames.
+//!
+//! The layouts are those of "u-blox 8 / u-blox M8 Receiver description" (UBX-13003221,
+//! R28), sections 32.16.4, 32.17.20 and 32.17.24. The manual shows the places of the
+//! bits in drawings only; they were read from the drawings. **The later families put the
+//! gain in another message and the flag beside it in other bits**: this is for the M8.
+
+/// The longest payload of the three messages: a satellite list of 255.
+pub const MAX_PAYLOAD: usize = 8 + 255 * 12;
+/// Two bytes to begin, class, number, two of length, and two of checksum.
+pub const AROUND: usize = 8;
+const FRAME: usize = MAX_PAYLOAD + AROUND;
+
+const HARDWARE: (u8, u8) = (0x0A, 0x09);
+const SATELLITES: (u8, u8) = (0x01, 0x35);
+const STATUS: (u8, u8) = (0x01, 0x03);
+
+/// A frame whose checksum held.
+#[derive(Clone, Copy)]
+pub struct Frame<'a> {
+    pub class: u8,
+    pub id: u8,
+    pub payload: &'a [u8],
+}
+
+/// Running counts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Stats {
+    pub frames: u64,
+    /// What looked like a frame and had a checksum that did not hold.
+    pub bad_checksum: u64,
+    /// Bytes that belong to no frame: text sentences, and what is left of broken frames.
+    pub skipped: u64,
+}
+
+/// The checksum over class, number, length and payload.
+pub fn checksum(bytes: &[u8]) -> [u8; 2] {
+    let (mut a, mut b) = (0u8, 0u8);
+    for &x in bytes {
+        a = a.wrapping_add(x);
+        b = b.wrapping_add(a);
+    }
+    [a, b]
+}
+
+/// Finds frames in the bytes of a serial line, in pieces of any length.
+///
+/// What begins like a frame and is not one costs its first byte only: the search goes on
+/// right behind it, so a real frame inside it is still found once its bytes are there. A
+/// frame longer than [`MAX_PAYLOAD`] is passed over like any other bytes.
+pub struct Reader {
+    held: [u8; FRAME],
+    len: usize,
+    stats: Stats,
+}
+
+impl Default for Reader {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Reader {
+    pub const fn new() -> Self {
+        Reader { held: [0; FRAME], len: 0, stats: Stats { frames: 0, bad_checksum: 0, skipped: 0 } }
+    }
+
+    pub fn stats(&self) -> Stats {
+        self.stats
+    }
+
+    /// Bytes held because they may be the beginning of a frame.
+    pub fn held(&self) -> usize {
+        self.len
+    }
+
+    /// The next bytes of the line. `sink` gets each frame as its last byte arrives.
+    pub fn push(&mut self, bytes: &[u8], mut sink: impl FnMut(Frame<'_>)) {
+        for &b in bytes {
+            // `settle` leaves less than a whole frame, so there is room
+            self.held[self.len] = b;
+            self.len += 1;
+            self.settle(&mut sink);
+        }
+    }
+
+    fn settle(&mut self, sink: &mut impl FnMut(Frame<'_>)) {
+        let mut at = 0;
+        while at < self.len {
+            let rest = &self.held[at..self.len];
+            let whole = match rest {
+                [0xB5] | [0xB5, 0x62] | [0xB5, 0x62, _] | [0xB5, 0x62, _, _] | [0xB5, 0x62, _, _, _] => break,
+                [0xB5, 0x62, _, _, low, high, ..] => AROUND + u16::from_le_bytes([*low, *high]) as usize,
+                _ => usize::MAX,
+            };
+            if whole > FRAME {
+                self.stats.skipped += 1;
+                at += 1;
+                continue;
+            }
+            if rest.len() < whole {
+                break;
+            }
+            let (body, sum) = rest[2..whole].split_at(whole - 4);
+            if checksum(body) == *sum {
+                self.stats.frames += 1;
+                sink(Frame { class: body[0], id: body[1], payload: &body[4..] });
+                at += whole;
+            } else {
+                self.stats.bad_checksum += 1;
+                self.stats.skipped += 1;
+                at += 1;
+            }
+        }
+        if at > 0 {
+            self.held.copy_within(at..self.len, 0);
+            self.len -= at;
+        }
+    }
+}
+
+/// What the module says of its antenna.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Antenna {
+    /// It has not looked yet, does not know, or gave a value the manual does not have.
+    Unknown,
+    Fine,
+    Short,
+    Open,
+}
+
+/// The module's own verdict on a disturbance. Its word, handed on and judged by nobody here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flag {
+    /// Switched off, or not known.
+    Unknown,
+    No,
+    /// Seen. For the reception flag: with a fix all the same.
+    Yes,
+    /// For the reception flag: seen, and no fix. For the other: several indications.
+    Strongly,
+}
+
+impl Flag {
+    const fn of(bits: u8) -> Flag {
+        match bits & 3 {
+            0 => Flag::Unknown,
+            1 => Flag::No,
+            2 => Flag::Yes,
+            _ => Flag::Strongly,
+        }
+    }
+}
+
+/// The highest gain figure: the whole of the gain there is.
+pub const FULL_GAIN: u16 = 8191;
+
+/// From the hardware message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hardware {
+    /// The gain control's figure, 0 to [`FULL_GAIN`].
+    pub gain: u16,
+    /// The noise level as the module gives it. The manual states no unit.
+    pub noise: u16,
+    pub antenna: Antenna,
+    /// The module's flag for a disturbed reception.
+    pub disturbed: Flag,
+}
+
+/// From the status message. The time to a fix and the time since start are not read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Status {
+    /// A position from satellites, within the limits set in the module. Dead reckoning
+    /// alone and a time alone are none.
+    pub fix: bool,
+    /// The module's flag for signals that are not what they seem, of this moment only.
+    pub doubtful: Flag,
+}
+
+/// One satellite, as far as it is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Satellite {
+    /// The number of the system: 0 GPS, 2 Galileo.
+    pub system: u8,
+    /// Carrier to noise, dB-Hz.
+    pub carrier: u8,
+    /// 0 to 7. From 4 on its code is locked and its time known.
+    pub quality: u8,
+}
+
+/// From the satellite message. **Which satellite, and where in the sky, is not read**: a
+/// list of those with the time says where on Earth the module is.
+#[derive(Clone, Copy)]
+pub struct Satellites<'a>(&'a [u8]);
+
+impl<'a> Satellites<'a> {
+    pub fn iter(&self) -> impl Iterator<Item = Satellite> + 'a {
+        self.0.as_chunks::<12>().0.iter().map(|s| Satellite { system: s[0], carrier: s[2], quality: s[8] & 7 })
+    }
+
+    pub fn count(&self) -> usize {
+        self.0.len() / 12
+    }
+}
+
+impl core::fmt::Debug for Satellites<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "Satellites({})", self.count())
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Message<'a> {
+    Hardware(Hardware),
+    Satellites(Satellites<'a>),
+    Status(Status),
+}
+
+/// Why a frame of one of the three messages was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    /// Not as long as the message is, or as its own count says.
+    Length,
+    /// A version of the message this was not written for.
+    Version,
+    /// A gain above the whole.
+    Gain,
+}
+
+/// Reads a frame. `Ok(None)` for a message that is none of the three.
+pub fn read<'a>(frame: &Frame<'a>) -> Result<Option<Message<'a>>, Error> {
+    let p = frame.payload;
+    match (frame.class, frame.id) {
+        HARDWARE => {
+            if p.len() != 60 {
+                return Err(Error::Length);
+            }
+            let gain = u16::from_le_bytes([p[18], p[19]]);
+            if gain > FULL_GAIN {
+                return Err(Error::Gain);
+            }
+            let antenna = match p[20] {
+                2 => Antenna::Fine,
+                3 => Antenna::Short,
+                4 => Antenna::Open,
+                _ => Antenna::Unknown,
+            };
+            Ok(Some(Message::Hardware(Hardware { gain, noise: u16::from_le_bytes([p[16], p[17]]), antenna, disturbed: Flag::of(p[22] >> 2) })))
+        }
+        SATELLITES => {
+            if p.len() < 8 {
+                return Err(Error::Length);
+            }
+            if p[4] != 1 {
+                return Err(Error::Version);
+            }
+            if p.len() != 8 + 12 * p[5] as usize {
+                return Err(Error::Length);
+            }
+            Ok(Some(Message::Satellites(Satellites(&p[8..]))))
+        }
+        STATUS => {
+            if p.len() != 16 {
+                return Err(Error::Length);
+            }
+            Ok(Some(Message::Status(Status { fix: p[5] & 1 == 1 && matches!(p[4], 2..=4), doubtful: Flag::of(p[7] >> 3) })))
+        }
+        _ => Ok(None),
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    pub fn framed(class: u8, id: u8, payload: &[u8]) -> Vec<u8> {
+        let mut out = vec![0xB5, 0x62, class, id];
+        out.extend((payload.len() as u16).to_le_bytes());
+        out.extend(payload);
+        let sum = checksum(&out[2..]);
+        out.extend(sum);
+        out
+    }
+
+    fn all(reader: &mut Reader, bytes: &[u8], piece: usize) -> Vec<(u8, u8, Vec<u8>)> {
+        let mut got = Vec::new();
+        for part in bytes.chunks(piece) {
+            reader.push(part, |f| got.push((f.class, f.id, f.payload.to_vec())));
+        }
+        got
+    }
+
+    #[test]
+    fn the_checksum_is_worked_out_by_hand() {
+        // 1; 1+2 = 3; 3+3 = 6: the first sum is 6, the second 1 + 3 + 6
+        assert_eq!(checksum(&[1, 2, 3]), [6, 10]);
+        assert_eq!(checksum(&[255, 2]), [1, 0]);
+    }
+
+    #[test]
+    fn frames_come_out_of_text_and_broken_frames_in_pieces_of_any_length() {
+        let (one, two) = (framed(1, 3, &[7; 16]), framed(10, 9, &[0xB5; 60]));
+        let mut broken = framed(1, 0x35, &[1; 20]);
+        broken[9] ^= 1;
+        // a beginning whose length reaches over the two frames behind it
+        let swallows = [0xB5, 0x62, 1, 0x35, 60, 0];
+        let line = [&b"$GNTXT,01*00\r\n"[..], &one, &broken, &swallows, &two, &one, &[0xB5], &one].concat();
+        for piece in [1, 2, 7, 64, line.len()] {
+            let mut r = Reader::new();
+            let got = all(&mut r, &line, piece);
+            assert_eq!(got.iter().map(|g| (g.0, g.1, g.2.len())).collect::<Vec<_>>(), [(1, 3, 16), (10, 9, 60), (1, 3, 16), (1, 3, 16)], "piece {piece}");
+            assert_eq!((r.stats().frames, r.stats().bad_checksum, r.held()), (4, 2, 0));
+            assert_eq!(r.stats().skipped as usize, line.len() - 3 * one.len() - two.len());
+        }
+    }
+
+    #[test]
+    fn the_longest_frame_is_read_and_a_longer_one_passed_over() {
+        let mut r = Reader::new();
+        let line = [framed(1, 0x35, &[0; MAX_PAYLOAD]), framed(1, 0x35, &[0; MAX_PAYLOAD + 1]), framed(1, 3, &[0; 16])].concat();
+        assert_eq!(all(&mut r, &line, 100).iter().map(|g| g.2.len()).collect::<Vec<_>>(), [MAX_PAYLOAD, 16]);
+    }
+
+    #[test]
+    fn each_field_is_read_from_its_own_place() {
+        // every byte that is not read is set, so that reading one would show
+        let mut p = [0xFF; 60];
+        p[16..23].copy_from_slice(&[0x34, 0x12, 0xFF, 0x1F, 2, 0xFF, 0b1111_0111]);
+        let read_it = |p: &[u8]| match read(&Frame { class: 0x0A, id: 0x09, payload: p }) {
+            Ok(Some(Message::Hardware(h))) => Ok(h),
+            Err(e) => Err(e),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(read_it(&p), Ok(Hardware { gain: 8191, noise: 0x1234, antenna: Antenna::Fine, disturbed: Flag::No }));
+        for (value, is) in [(0, Antenna::Unknown), (1, Antenna::Unknown), (3, Antenna::Short), (4, Antenna::Open), (5, Antenna::Unknown)] {
+            p[20] = value;
+            assert_eq!(read_it(&p).unwrap().antenna, is);
+        }
+        for (bits, is) in [(0, Flag::Unknown), (1, Flag::No), (2, Flag::Yes), (3, Flag::Strongly)] {
+            p[22] = bits << 2 | 0b1111_0011;
+            assert_eq!(read_it(&p).unwrap().disturbed, is);
+        }
+        p[19] = 0x20;
+        assert_eq!(read_it(&p), Err(Error::Gain));
+        p[19] = 0;
+        assert_eq!(read_it(&p[..59]), Err(Error::Length));
+        assert_eq!(read_it(&[&p[..], &[0]].concat()), Err(Error::Length));
+    }
+
+    #[test]
+    fn a_fix_is_a_position_from_satellites_that_the_module_stands_by() {
+        let read_it = |kind: u8, flags: u8, more: u8| {
+            let mut p = [0xFF; 16];
+            (p[4], p[5], p[7]) = (kind, flags, more);
+            match read(&Frame { class: 1, id: 3, payload: &p }) {
+                Ok(Some(Message::Status(s))) => s,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!((0..8).map(|k| read_it(k, 0xFF, 0).fix).collect::<Vec<_>>(), [false, false, true, true, true, false, false, false]);
+        assert!(!read_it(3, 0xFE, 0).fix);
+        for (bits, is) in [(0, Flag::Unknown), (1, Flag::No), (2, Flag::Yes), (3, Flag::Strongly)] {
+            assert_eq!(read_it(3, 1, bits << 3 | 0b1110_0111).doubtful, is);
+        }
+        for len in [0, 15, 17] {
+            assert_eq!(read(&Frame { class: 1, id: 3, payload: &[0; 17][..len] }).unwrap_err(), Error::Length);
+        }
+    }
+
+    #[test]
+    fn a_satellite_list_is_as_long_as_it_says() {
+        let mut p = vec![0xFF; 8 + 24];
+        (p[4], p[5]) = (1, 2);
+        p[8..11].copy_from_slice(&[2, 99, 41]);
+        p[16] = 0b1111_1101;
+        p[20..23].copy_from_slice(&[0, 98, 17]);
+        p[28] = 0b1111_1000;
+        let f = |p: &[u8]| read(&Frame { class: 1, id: 0x35, payload: p }).map(|m| match m {
+            Some(Message::Satellites(s)) => {
+                assert_eq!(format!("{s:?}"), format!("Satellites({})", s.count()), "no satellite is printed");
+                s.iter().collect::<Vec<_>>()
+            }
+            other => panic!("{other:?}"),
+        });
+        assert_eq!(f(&p), Ok(vec![Satellite { system: 2, carrier: 41, quality: 5 }, Satellite { system: 0, carrier: 17, quality: 0 }]));
+        assert_eq!(f(&p[..31]), Err(Error::Length));
+        assert_eq!(f(&p[..7]), Err(Error::Length));
+        assert_eq!(f(&[&p[..], &[0]].concat()), Err(Error::Length));
+        p[4] = 0;
+        assert_eq!(f(&p), Err(Error::Version));
+        assert!(matches!(read(&Frame { class: 1, id: 7, payload: &[] }), Ok(None)), "the message with the position is not read");
+    }
+}

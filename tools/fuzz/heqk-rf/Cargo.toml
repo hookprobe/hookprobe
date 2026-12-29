@@ -266,3 +266,10 @@ path = "fuzz_targets/droneid_samples.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "navigation_health"
+path = "fuzz_targets/navigation_health.rs"
+test = false
+doc = false
+bench = false
