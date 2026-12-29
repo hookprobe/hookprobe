@@ -57,4 +57,6 @@ renew.py weekly WORK
 
 It fetches, builds `WORK/BLOCK.TXT` and `WORK/ALLOW.TXT` with `credits.txt` inside, checks them, compares the sources with `renewal.json` (the record of the last renewal: date, sums and name counts, no names), and writes `WORK/report.md`. After a PASS it writes the new record to `WORK/renewal.json`; committing that record is how main shows what changed in which week. On FAIL a person looks.
 
+**A renewal can be built again by somebody else.** `fetch` takes each source at one fixed version and writes its commit to `COMMITS.json`; the record names those commits and the sums of our own files that decide the result. `renew.py again WORK renewal.json` fetches exactly those versions, builds, and ends in SAME or NOT THE SAME LIST. Tried on 2026-12-29: three more builds of the day's list on the same computer, one of them with another Python version, all with the same bytes. On a second computer it has not been tried.
+
 The job is not wired into the factory yet. It signs nothing and sends nothing to a device: how a renewed list is signed and how it reaches devices that are online, offline or never connected is a separate design, open (doc 135). Read every source's terms again once a year.
