@@ -87,3 +87,5 @@ One run, after hookprobe/hookprobe#3253 was merged and a freshly fetched main he
 **Spent:** the saved tables for this question.
 
 **Recounted by the intel-data session** with its own program, written from the plan's text: every figure equal (device-days 1,567.46). Shared between the two programs: the function for the registered domain, and the saved tables themselves. Its entry: `3bbd0d9e00593588330e12c62e4a8510b09e71c0`. It accepted the disclosed extra run as not used.
+
+**Later, 2026-12-29:** doc 139 estimated what a restart does. If the lookup comes before the traffic, the devices have their names again at once and a restart adds three places (30 against 27); the strict count reads 88. The tables cannot tell which; the bench can.
