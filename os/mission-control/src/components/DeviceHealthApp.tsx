@@ -1,14 +1,15 @@
 /**
  * DeviceHealthApp — Administration → Device health (`/admin/health`): why the device last started and what it
  * repaired by itself, from GET /api/recoveries, plus the last crash and memory use from the shared /api/health
- * read (store/deviceHealth.ts). A word this page does not know is shown as the device wrote it.
+ * read and the hardware found from the shared /api/capabilities read (store/deviceHealth.ts). A word this page
+ * does not know is shown as the device wrote it.
  */
 import { type Component, For, Show, onMount } from 'solid-js';
 import AppShell from './AppShell';
 import { ago } from './LanAccessBlocked';
 import { substrate } from '../store/mock';
 import { healthChecked } from '../store/health';
-import { deviceHealth } from '../store/deviceHealth';
+import { deviceHealth, deviceHardware } from '../store/deviceHealth';
 import { formatBytes } from '../store/api';
 import { recoveriesView, recoveriesState, refreshRecoveries, type Recovery, type PartLoad } from '../store/recoveries';
 
@@ -74,6 +75,10 @@ const DeviceHealthApp: Component = () => {
   const reason = () => view()?.last_boot?.reason;
   const health = () => (noDevice() ? null : deviceHealth());
   const healthMissing = () => (noDevice() ? 'No device is answering, so there is nothing to show.' : 'Reading from the device…');
+  const hardware = () => (noDevice() ? null : deviceHardware());
+  const hardwareMissing = () =>
+    noDevice() ? 'No device is answering, so there is nothing to show.' : deviceHardware() === undefined ? 'Reading from the device…' : 'Not reported';
+  const notRunning = (found?: number, running?: number) => (found === undefined || running === undefined ? 0 : Math.max(0, found - running));
   const since = (r: Recovery) => {
     const now = view()?.now_ms;
     return typeof now === 'number' && typeof r.t_detect_ms === 'number' ? ago(Math.floor(Math.max(0, now - r.t_detect_ms) / 1000)) : 'time not recorded';
@@ -136,6 +141,24 @@ const DeviceHealthApp: Component = () => {
               <p class={h().underPressure ? 'pcard-note cfg-refused' : 'pcard-note'} style={{ margin: 0 }}>
                 {h().underPressure === undefined ? 'Under pressure: not reported' : h().underPressure ? 'The device is under memory pressure.' : 'The device is not under memory pressure.'}
               </p>
+            </>
+          )}</Show>
+        </div>
+
+        <div class="pcard" aria-label="Hardware the device found">
+          <p class="l0-label">Hardware the device found</p>
+          <Show when={hardware()} fallback={<p class="pcard-note" style={{ margin: 0 }}>{hardwareMissing()}</p>}>{(hw) => (
+            <>
+              <span class="prow"><span>Memory</span><span>{size(hw().ramBytes)}</span></span>
+              <span class="prow"><span>Processor cores running</span><span>{said(hw().coresRunning)} of {said(hw().coresFound)} found</span></span>
+              <Show when={notRunning(hw().coresFound, hw().coresRunning)}>{(n) => (
+                <p class="pcard-note cfg-refused" style={{ margin: 0 }}>
+                  Fewer cores are running than the device found: {n()} {n() === 1 ? 'is' : 'are'} not running.
+                </p>
+              )}</Show>
+              <Show when={hw().lowerBound}>
+                <p class="pcard-note" style={{ margin: 0 }}>The list the device read was cut off, so there may be more than is shown here.</p>
+              </Show>
             </>
           )}</Show>
         </div>

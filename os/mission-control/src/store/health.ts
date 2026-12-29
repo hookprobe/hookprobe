@@ -9,7 +9,7 @@ import { setDeployMode, setSubstrate, setDeviceStats, type DeployMode } from './
 import { setDeviceCapabilities, setBuildGrants, buildGrantsOf } from './capabilities';
 import { setWifiDriver, parseWifiDriver, setWifiSelfHeal, parseWifiSelfHeal } from './wifiDriver';
 import { setDeviceCert, parseDeviceCert } from './deviceCert';
-import { setDeviceHealth, parseDeviceHealth } from './deviceHealth';
+import { setDeviceHealth, parseDeviceHealth, setDeviceHardware, parseDeviceHardware } from './deviceHealth';
 
 const MODES: readonly DeployMode[] = ['standalone', 'cloud-linked', 'self-hosted'];
 let once: Promise<void> | null = null;
@@ -99,7 +99,11 @@ async function readCapabilities(): Promise<void> {
     const c = await fetchJson<Capabilities>('/api/capabilities');
     if (Array.isArray(c.granted)) setDeviceCapabilities(c.granted, c.denied ?? {});
     setBuildGrants(buildGrantsOf(c));
-  } catch { /* not served yet */ }
+    setDeviceHardware(parseDeviceHardware(c));
+  } catch {
+    /* not served yet */
+    setDeviceHardware(null);
+  }
 }
 
 /** First read once per page; then a 30-s refresh so the counts stay current. */
