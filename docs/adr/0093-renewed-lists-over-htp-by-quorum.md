@@ -1,10 +1,12 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0093 — A renewed Shield list reaches a device over HTP v2, confirmed by a quorum of witnesses
 
-**Status:** 🟡 **Proposed (2026-12-29).** It asks the operator for five decisions. It is not a go for making a key or for
-a server. Read by Neuro and by HomePods; their corrections are in the text. One part has its own go (operator, in the
-HomePods session, 2026-12-29): a bench build of the device's check of a list-only key, proved in QEMU, with no real
-key. Nothing of the quorum or of the stream is built.
+**Status:** 🟢 **Accepted by the operator, all five decisions (2026-12-29).** The three places, the keys and the server
+are still to be chosen (see "Open"). Accepting this is no go for making a key, for a server or for the weekly job.
+**Built:** the statement, the record of the list key and the messages of stream `0x16` in `htp-wire` (`renew.rs`),
+tested on a computer only. Nothing sends or serves them yet, and no device loads a weekly list. Under way with the
+operator's go in the HomePods session: a bench build of the device's check of a list-only key, proved in QEMU, with
+no real key.
 **Date:** 2026-12-29 · **Deciders:** operator
 **Relates to:** [ADR 0052](0052-shield-v2-dns-protection-on-heqk.md) (signed lists),
 [ADR 0056](0056-device-upload-interface.md) (upload, two slots), [ADR 0083](0083-htp-v2-native-remote-access.md)
@@ -148,10 +150,13 @@ asks and the other side only answers, so nobody can push anything to a device.
 
 | Message | Direction | Content |
 |---|---|---|
-| `NEWEST` | device asks | nothing else |
-| `STATEMENT` | answer | the statement file and the owner's signature files |
-| `PART` | device asks | which file, from which byte |
-| `DATA` | answer | at most 1,024 bytes of it |
+| `ASK` | device asks | which file of which list, from which byte; without a list number: the newest statement |
+| `PART` | answer | 1,024 bytes of it (the last part: the rest), and the length of the whole file |
+| `GONE` | answer | this list is not here any more: start again from the newest statement |
+
+The files are the statement, the owner's two signature files and the two lists. *One message fewer than first proposed:*
+the statement and the signatures are files like the others, so they need no message of their own. The exact bytes are
+in the HTP v2 specification, section 6a.
 
 - A lost part is asked for again. The server keeps no state for a device, and a cut in the middle costs only the parts
   not yet stored.
@@ -212,12 +217,12 @@ device checks the same four points. An air-gapped device therefore gets the same
    there can do; it still needs a log of every signature.
 3. Who runs the server side of the stream.
 
-## Order of work, if accepted
+## Order of work
 
 | Step | Whose |
 |---|---|
 | Fixed versions of the sources and of our own files in `renew.py`, and a proof that two machines build the same bytes | Neuro |
-| Statement, record of the list key and stream `0x16` in `htp-wire`: parsers, byte vectors, damaged copies, fuzzing | Conductor |
+| Statement, record of the list key and stream `0x16` in `htp-wire`: parsers, byte vectors, damaged copies, fuzzing | Conductor, built 2026-12-29 |
 | The check of a list-only key, for the bench | HomePods, under way with the operator's go |
 | The four checks, the pair switched by one write, the record of the list key and the states, in QEMU: newer taken; same, older, changed, one witness only, wrong key refused; an owner's own list beside a weekly one; a dissenter; silence; off sends nothing; power loss | kernel (HomePods), after the operator's yes there |
 | The states in Mission Control | after the operator's yes for the page |

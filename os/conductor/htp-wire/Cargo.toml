@@ -29,4 +29,5 @@ pair = ["dep:sha2"]
 device = ["dep:p256"]
 
 [dev-dependencies]
+ed25519-compact = { version = "2", default-features = false }
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }

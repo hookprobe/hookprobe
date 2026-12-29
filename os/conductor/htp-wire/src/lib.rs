@@ -34,6 +34,9 @@ pub mod device;
 #[cfg(feature = "pair")]
 pub mod pair;
 
+/// Renewed Shield lists: statement, record of the list key, and the stream that carries them.
+pub mod renew;
+
 use chacha20poly1305::aead::AeadInPlace;
 use chacha20poly1305::{ChaCha20Poly1305, Key, KeyInit, Nonce, Tag};
 
@@ -470,6 +473,8 @@ pub mod stream {
     /// The reach policy: the device's request after the handshake and the control plane's operator-signed answer
     /// (the kernel's `controlplane`). One number for both; the direction and the bytes they carry tell them apart.
     pub const REACH_POLICY: u8 = 0x15;
+    /// Renewed Shield lists ([`crate::renew`], ADR 0093): the device asks, the other side only answers.
+    pub const RENEWALS: u8 = 0x16;
 }
 
 impl<'a> Inner<'a> {

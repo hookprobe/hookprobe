@@ -57,3 +57,20 @@ The message signed is the 32 bytes of `h`; ECDSA hashes it with SHA-256 internal
 - the same signature with `s` replaced by `n − s` (high S);
 - any DER encoding;
 - anything not exactly 64 bytes.
+
+## Renewed Shield lists (`htp-v2-spec.md` section 6a, 2026-12-29)
+
+Asserted by `os/conductor/htp-wire/tests/renew.rs`. The same bytes, signatures included, came out of an Ed25519 written
+in Python from RFC 8032, which passes the RFC's own test 2. The keys are for tests only: each is made from a seed of 32
+equal bytes. Witness 1 has `11`, witness 3 `13`, the owner `21`, the list key `31`.
+
+| | |
+|---|---|
+| Statement: list 2026122901, signed on 20261230 by witnesses 1 and 3; sums `b1` × 32 and `a1` × 32 | `4851524e57533100952ec4786e293501b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a101deba8af629416dd9bd45d5ed5c2c71c067c4ceefdb47ccc5ee8f8927eff84278441357a5c4425c326c110134eba5e43684ba0d7f9acf0db79ace51315c72bc08036fcd84e2c131018ba2ec00be0f82676c5c8ac12e6ef56f4c58ff91c30fad8d6d5b05dc825f0c57669b9a3ac0fab0fa35505225a5215faf76c4f6cc5dae6a0b0a` |
+| Record: generation 1 admits the list key | `4851524e574b3100010000000000000048075a597e721a156e2e0799de5cc0c5324dc6e7eaf1cdd46250868ec53215dd21922589ea8907572e2da8e9b4c4b7727742ccbeb7d574029406b728ea0b92ca9cd5b31edaae8a43e6d54c360a8f1e8e2e213345fea11670785899c5a0899105` |
+| Record: generation 2 withdraws it | `4851524e574b3100020000000000000000000000000000000000000000000000000000000000000000000000000000000c340be4486d49d8432f9acac40716af4d7f17d762ad1a8138f302ab86b1193f0094073126d051d9dedf8ff8e94b48a0d24a1b2c597b86181a7b57e4d9549200` |
+| `ASK`, the newest statement | `01000000000000000000` |
+| `ASK`, `BLOCK.TXT` of that list from byte 1,024 | `0103952ec47800040000` |
+| `PART`, `ALLOW.TXT` whole, the 3 bytes `a.b` | `0204952ec4780000000003000000612e62` |
+| `GONE`, `BLOCK.TXT` of that list | `0303952ec478` |
+| `GONE`, no statement here | `030000000000` |

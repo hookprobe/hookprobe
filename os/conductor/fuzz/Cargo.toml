@@ -81,3 +81,10 @@ path = "fuzz_targets/hsp_command.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "htp_renew"
+path = "fuzz_targets/htp_renew.rs"
+test = false
+doc = false
+bench = false

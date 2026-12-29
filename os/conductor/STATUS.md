@@ -258,5 +258,8 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 15. Decided 2026-12-29, all three, and **built** the same day: the client stores the date a file was last changed,
     sealed with its name, and gives it back; a new date alone sends nothing; creation date, rights, owner and tags are
     not kept (`docs/storage/file-dates.md`, "As built"). Tested on the Mac only.
-17. Open since 2026-12-29: how a renewed Shield list reaches a device over HTP v2, confirmed by two of three witnesses
-    (ADR 0093, proposed, five decisions, nothing built).
+17. Decided 2026-12-29, all five: a renewed Shield list reaches a device over HTP v2 or on a stick and loads only with
+    the owner's list signature and the statements of two of three witnesses (ADR 0093). **Built:** the formats and the
+    stream's messages (`htp-wire/src/renew.rs`), tested on the Mac only. Not built: the device's side (kernel, needs the
+    operator's yes there), the server, the witnesses. Open for the operator: the three places, who makes and holds the
+    keys, who runs the server, and which session wires the weekly job.
