@@ -1,6 +1,6 @@
-"""A finished repair is not lost on its last metres (both happened to run 52480805039 on 2026-12-29): a fetch that
-hangs, and a push that GitHub refuses because main's workflow files changed while the model worked. The lines are taken
-from the workflows and run in a real repository."""
+"""A finished change is not lost on its last metres (2026-12-29: repair 52480805039, both ways, and the nightly 52506657464):
+a fetch that hangs, and a push that GitHub refuses because main's workflow files changed while the job ran. The lines are
+taken from the workflows and run in a real repository."""
 import os
 import subprocess
 import tempfile
@@ -28,23 +28,25 @@ class PushAfterMainMoved(unittest.TestCase):
         self.assertEqual(len(steps), 1)
         return steps[0]
 
+    def two_commits(self, up, changed):
+        os.makedirs(os.path.join(up, ".github", "workflows"))
+        git(up, "init", "-q", "-b", "main")
+        got = []
+        for text, paths in (("one\n", (".github/workflows/a.yml", "code.rs", "other.rs")), ("two\n", changed)):
+            for p in paths:
+                with open(os.path.join(up, p), "w", encoding="utf-8") as f:
+                    f.write(text)
+            git(up, "add", "."), git(up, "commit", "-qm", text.strip())
+            got.append(git(up, "rev-parse", "HEAD"))
+        return got
+
     def run_line(self, name, changed, base_sha=""):
         """The commit the change is put on, as `old` or `new`, after main got a change to the file `changed`."""
         lines = [ln.strip() for ln in self.propose(name)["run"].splitlines() if ln.strip().endswith(MARK)]
         self.assertEqual(len(lines), 1, name)
         with tempfile.TemporaryDirectory() as d:
             up, here = os.path.join(d, "up"), os.path.join(d, "here")
-            os.makedirs(os.path.join(up, ".github", "workflows"))
-            git(up, "init", "-q", "-b", "main")
-            for p in (".github/workflows/a.yml", "code.rs"):
-                with open(os.path.join(up, p), "w", encoding="utf-8") as f:
-                    f.write("one\n")
-            git(up, "add", "."), git(up, "commit", "-qm", "one")
-            old = git(up, "rev-parse", "HEAD")
-            with open(os.path.join(up, changed), "w", encoding="utf-8") as f:
-                f.write("two\n")
-            git(up, "commit", "-qam", "two")
-            new = git(up, "rev-parse", "HEAD")
+            old, new = self.two_commits(up, [changed])
             git(d, "clone", "-q", up, here)
             git(here, "checkout", "-q", "--detach", old)
             env = {"PATH": os.environ["PATH"], "HOME": d, "DEFAULT_BRANCH": "main", "BASE_SHA": base_sha}
@@ -69,6 +71,35 @@ class PushAfterMainMoved(unittest.TestCase):
                                           "am --no-verify", '/autofix_guard.py" --protected')]
             self.assertEqual(at, sorted(at), name)
             self.assertIn("DEFAULT_BRANCH", self.propose(name)["env"], name)
+
+    def nightly_step(self, job, changed, dirty):
+        """The nightly's step with a new, uncommitted `dirty`: (the commit it ends on, the file's text, its exit code)."""
+        steps = workflow("nightly")["jobs"][job]["steps"]
+        names = [s.get("name", "") for s in steps]
+        i = names.index("Today's main as the base, if its workflows changed")
+        self.assertIn("create-pull-request@", steps[i + 1]["uses"])
+        with tempfile.TemporaryDirectory() as d:
+            up, here = os.path.join(d, "up"), os.path.join(d, "here")
+            old, new = self.two_commits(up, changed)
+            git(d, "clone", "-q", up, here)
+            git(here, "reset", "-q", "--hard", old)
+            with open(os.path.join(here, dirty), "w", encoding="utf-8") as f:
+                f.write("tonight\n")
+            env = {"PATH": os.environ["PATH"], "HOME": d}
+            rc = subprocess.run(["bash", "-e", "-c", steps[i]["run"]], cwd=here, env=env, capture_output=True).returncode
+            with open(os.path.join(here, dirty), encoding="utf-8") as f:
+                text = f.read().strip()
+            self.assertEqual(git(here, "branch", "--show-current"), "main")   # create-pull-request takes it as the base
+            return {old: "old", new: "new"}[git(here, "rev-parse", "HEAD")], text, rc
+
+    def test_the_nightlys_new_files_move_to_todays_main(self):
+        wf = [".github/workflows/a.yml"]
+        for job in ("g2", "readiness"):
+            self.assertEqual(self.nightly_step(job, wf, "code.rs"), ("new", "tonight", 0), job)
+            self.assertEqual(self.nightly_step(job, ["other.rs"], "code.rs"), ("old", "tonight", 0), job)
+            at, text, rc = self.nightly_step(job, wf + ["code.rs"], "code.rs")   # main changed the same file
+            self.assertEqual((at, text), ("old", "tonight"), job)
+            self.assertNotEqual(rc, 0, job)
 
     def test_a_fetch_without_data_ends(self):
         for name in ("autoheal", "factory", "ci", "nightly"):
