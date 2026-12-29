@@ -18,6 +18,10 @@ os/kernel/tools/
 # the other scripts tools/ci/gates.sh executes (g0 W7 checks this list against gates.sh): the HTTP-lens
 # parity checkers and the reference rules they compare against (g1), the browser-flasher tests (g1), the Mission Control UI suite runner and the
 # package.json whose `test:unit` / `build` scripts g3 runs
+# the RF sensing cores (os/rf): the rule vectors, simulated units and whole-path tests that judge them, and the
+# properties that their fuzz checks hold. Tests beside the code (src/) are the guard's matter, as everywhere
+os/rf/*/tests/*
+os/rf/rf-fuzz/
 # the identity store: what its tests run against, and the rights of its database user (g1, ADR 0092 D9)
 onboarding/identity-store/tests/
 onboarding/identity-store/schema.sql

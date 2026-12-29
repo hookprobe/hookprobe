@@ -1,0 +1,117 @@
+# =============================================================================
+# factory-watch.yml — two weekly looks at what no gate sees (ADR 0084, Amendment A5; tools/factory/watch.py). No model.
+#
+#   films   an approved film (ADR 0096) whose proof has changed since it was made: a screen it shows, a function it explains
+#   gaps    three parts of os/rf in turn: `cargo mutants` puts faults into a part, one at a time, and runs its tests.
+#           What no test notices is a finding
+#
+# At most ONE new issue a run, without a label, so it starts nothing. What was filed once is never filed again, also when it
+# was closed. A person decides. The checkout keeps no credential, and only the last job may write issues: it runs no code
+# of the parts, and reads their results as data (watch.py checks their form).
+#
+# A pull request that changes this file or the tool runs the same with one small part, and files nothing.
+# cargo-mutants (MIT) is a tool of this workflow only. It is in no image and in no lockfile of ours.
+# =============================================================================
+name: factory-watch
+
+on:
+  schedule:
+    - cron: "43 4 * * 2"   # Tuesdays 04:43 UTC
+  workflow_dispatch: {}
+  pull_request:
+    paths:
+      - ".github/workflows/factory-watch.yml"
+      - "tools/factory/watch.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: factory-watch-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"   # a fetch without data for a minute fails, and is tried again
+  GIT_HTTP_LOW_SPEED_TIME: "60"
+
+jobs:
+  look:
+    name: "films, and whose turn it is"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      parts: ${{ steps.turn.outputs.parts }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4
+        with: { fetch-depth: 0, persist-credentials: false }   # the text of a proof at the film's last change
+      - name: Approved films whose proof has changed
+        run: |
+          mkdir -p found
+          python3 -I tools/factory/watch.py films --root . > found/films.json
+          echo "approved films with a finding:"; cat found/films.json
+          echo "all films, proposals too (told here, never filed):"; python3 -I tools/factory/watch.py films --root . --all
+      - id: turn
+        env: { EVENT: "${{ github.event_name }}" }
+        run: |
+          parts='["os/rf/track-check"]'
+          [ "$EVENT" = pull_request ] || parts=$(python3 -I tools/factory/watch.py parts --root . --week "$(( $(date -u +%s) / 604800 ))")
+          echo "parts=$parts" | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with: { name: found-films, path: found/films.json, retention-days: 7 }
+
+  measure:
+    name: "faults in ${{ matrix.part }}"
+    needs: look
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.look.outputs.parts) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo install cargo-mutants --locked --version 27.1.0
+      - name: Put faults in, one at a time
+        env: { PART: "${{ matrix.part }}" }
+        run: |
+          set -euo pipefail
+          out=$RUNNER_TEMP/out/mutants.out; mkdir -p "$RUNNER_TEMP/found"
+          rc=0
+          (cd "$(dirname "$PART")" && timeout 3000 cargo mutants --in-place -p "$(basename "$PART")" --profile release --no-shuffle --colors never -o "$RUNNER_TEMP/out") > "$RUNNER_TEMP/run.log" 2>&1 || rc=$?
+          tail -3 "$RUNNER_TEMP/run.log"
+          # 0 all noticed, 2 some not, 3 some never ended. Anything else is no measurement (4: the tests fail without a fault)
+          case "$rc" in 0|2|3) ;; *) echo "::error::cargo mutants ended with $rc: nothing was measured"; exit 1 ;; esac
+          tried=$(cat "$out"/{caught,missed,timeout}.txt | wc -l)
+          [ "$tried" -gt 0 ] || { echo "::error::no fault was tried"; exit 1; }
+          echo "$tried faults tried; no test noticed these:"; cat "$out/missed.txt"
+          git checkout -q -- .
+          python3 -I tools/factory/watch.py gaps --root . --part "$PART" --missed "$out/missed.txt" --tried "$tried" > "$RUNNER_TEMP/found/gaps.json"
+          echo "name=found-$(basename "$PART")" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with: { name: "${{ env.name }}", path: "${{ runner.temp }}/found/gaps.json", retention-days: 7 }
+
+  file:
+    name: "at most one issue"
+    needs: [look, measure]
+    # what one part could not measure does not hold back the rest
+    if: ${{ !cancelled() && needs.look.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write   # list the issues and file at most one; no label, no comment, no edit
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        with: { pattern: found-*, path: found }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          MAY_FILE: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+        run: |
+          shopt -s nullglob
+          files=(found/*/*.json); printf '%s\n' "${files[@]}"
+          if [ "$MAY_FILE" = true ]; then python3 -I tools/factory/watch.py file --repo "$GITHUB_REPOSITORY" "${files[@]}"
+          else for f in "${files[@]}"; do python3 -I -c 'import json,sys; [print(x["title"]) or print(*x["body"], sep="\n") for x in json.load(open(sys.argv[1]))]' "$f"; done; fi
