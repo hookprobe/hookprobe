@@ -27,7 +27,7 @@ pub fn serve(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: impl
     // before the answer: a logout ends the session it came with
     let session = if auth.check(req.session, now_ms) { mcauth::session_tag(req.session) } else { [0; 4] };
     let privileged = crate::mgmtenv::journaled().0;
-    let r = http::handle(req, st, auth, now_ms, rand16, scratch);
+    #[cfg(feature = "actlog")] let ticket = crate::lastrec::before(req, st, session, now_ms); let r = http::handle(req, st, auth, now_ms, rand16, scratch);
     let peer = u32::from_be_bytes(req.peer);
     let (leases, lease_now) = st.lease_table();
     let mac = leases.iter().find(|l| l.used && peer != 0 && l.ip == req.peer && l.expires > lease_now).map_or([0; 6], |l| l.mac);
@@ -38,8 +38,8 @@ pub fn serve(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: impl
     }
     let l = log(); let what = outcome(req, &r, scratch, privileged, &mut act);
     match what {
-        Some(what) => l.note(Act { what, ..act }, now_ms),
-        None => l.read(&act, now_ms),
+        Some(what) => { #[cfg(feature = "actlog")] crate::lastrec::after(ticket, req, Some(&Act { what, ..act }), st, now_ms); l.note(Act { what, ..act }, now_ms) }
+        None => { #[cfg(feature = "actlog")] crate::lastrec::after(ticket, req, None, st, now_ms); l.read(&act, now_ms) }
     }
     if let Some(peer) = l.take_alert() {
         crate::rules::owner_key_event(peer);

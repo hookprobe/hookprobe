@@ -189,3 +189,18 @@ fn model_floor_check(d: &DataVol, others: &[Region]) -> (bool, bool) {
 /// `CondCtr`, `CondEpoch` and `CondAnchor` are contiguous (2058..2064): one Gate-2 window of six sectors.
 #[cfg(feature = "kr3")]
 pub const COND_ANCHOR: (u64, u64) = (2062, 2);
+
+/// ADR 0092 D8 (bench `actlog`): the lasting record of who did what (kernel/src/lastrec.rs), in the free space between
+/// `Journal` and `Store`: two rings, 1 MiB and 512 KiB.
+#[cfg(feature = "actlog")]
+pub const LASTING: (u64, u64) = (4608, 3072);
+#[cfg(feature = "actlog")]
+const _: () = assert!(LASTING.0 >= JOURNAL.0 + JOURNAL.1 && LASTING.0 + LASTING.1 <= STORE.0);
+#[cfg(feature = "actlog")]
+impl DataVol {
+    /// The absolute `[lo, hi)` range of `LASTING`.
+    #[cfg_attr(not(feature = "appersist"), allow(dead_code))]
+    pub fn lasting(&self) -> (u64, u64) {
+        (self.start + LASTING.0, self.start + LASTING.0 + LASTING.1)
+    }
+}

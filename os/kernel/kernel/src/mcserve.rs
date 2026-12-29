@@ -456,7 +456,7 @@ impl McNode {
     /// changed (so the caller can announce the new address).
     #[allow(static_mut_refs)]
     pub fn service(&mut self, st: &McState, now_ms: i64) -> bool {
-        let mut changed = false;
+        let mut changed = false; #[cfg(feature = "actlog")] crate::lastrec::tick(st, now_ms.max(0) as u64);
         if let Some(dh) = self.dhcp {
             use smoltcp::socket::dhcpv4::Event;
             match self.sockets.get_mut::<smoltcp::socket::dhcpv4::Socket>(dh).poll() {

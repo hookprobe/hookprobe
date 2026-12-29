@@ -60,6 +60,7 @@ FORBIDDEN = {
     "ctlwatch": "Mirai control-channel signs, bench counters (Neuro docs 113/114)",
     "wlstat": "Wi-Fi leave and connected-time counters on the console (Neuro doc 120)",
     "devcounts": "missing names and answered places per device, bench counters (Neuro docs 123 to 125)",
+    "actlog": "the lasting record of who did what, not yet proven on the CM5 (ADR 0092 D8)",
     "newplace": "uploads to a place a device never used, bench counters (Neuro doc 122)",
     "wifiheal-bench": "Wi-Fi self-heal metal trigger (injects a synthetic TX freeze / FWHALT)",
     "wifi-inject": "ADR 0065 S4 bench fault injection over /api/bench/wifi-inject (Wi-Fi, el0-neuro, evidence-log bursts)",

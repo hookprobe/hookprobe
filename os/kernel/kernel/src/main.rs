@@ -234,7 +234,7 @@ mod mcstate;
 #[cfg(feature = "netsvc")]
 mod wanntp; #[cfg(feature = "svcdeps")] mod wandns; #[cfg(feature = "svcdeps")] mod svcprobe; #[cfg(feature = "quictap")] mod quictap; #[cfg(feature = "graphtab")] mod graphcost; #[cfg(feature = "graphsrv")] mod graphhost; #[cfg(feature = "graphsrv")] mod graphfeed; #[cfg(feature = "graphsrv")] mod graphlabel; #[cfg(feature = "graphsrv")] mod graphaccess; // ADR 0089 D3 probes, D7 QUIC Initials, A2.5 graph cost (bench)
 #[cfg(feature = "netsvc")]
-mod access; // ADR 0092 step 1: who did what in Mission Control
+mod access; #[cfg(feature = "actlog")] mod lastrec; // ADR 0092 step 1: who did what in Mission Control
 #[cfg(feature = "netsvc")]
 mod mcauth;
 #[cfg(feature = "netsvc")]
@@ -4583,7 +4583,7 @@ fn cm5_p10_probe() {
                         // Phase 7: a replayed factory-reset request wipes the owner data HERE — before the artifact
                         // store, the evidence log or Mission Control are brought up — and reboots (never returns then).
                         #[cfg(feature = "appersist")]
-                        factoryreset::run(&mut pf);
+                        factoryreset::run(&mut pf); #[cfg(all(feature = "actlog", feature = "appersist"))] lastrec::install();
                         // ADR 0056: the artifact store + upload staging — a THIRD eMMC handle whose Gate 2 covers
                         // ONLY Store ∪ Staging (contiguous in the registry), so an upload bug can never write the
                         // journal, the keystore or the boot partition. Without an operator key uploads are refused.
@@ -8717,7 +8717,7 @@ pub extern "C" fn kmain() -> ! {
         #[cfg(not(feature = "cm5"))]
         let _ = http::cfgview_selftest(); // UI 2026-11-12: /api/config shows the bundle in force, never a secret
         let _ = mcauth::mcauth_selftest();
-        let _ = access::selftest(); // [P-access]
+        let _ = access::selftest(); #[cfg(all(feature = "actlog", not(feature = "cm5")))] let _ = lastrec::selftest(); // [P-access], [P-actlog]
         acs_selftest();
         {
             // ADR 0073 ARI: the pure decision core (no radio). Rows = the plan's QEMU matrix Q1-Q23 (Q18 = the evidence log, Q19-Q23 = Phase 1 verdicts).

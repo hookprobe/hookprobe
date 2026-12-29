@@ -12,6 +12,8 @@ hsp-wire = { path = "../../conductor/hsp-wire", optional = true }
 hsp-link = { path = "../../conductor/hsp-link", default-features = false, optional = true }
 # HTP v2 session layer (ADR 0083), bench only first (operator 2026-12-13): the outer header and session table.
 htp-wire = { path = "../../conductor/htp-wire", optional = true, default-features = false }
+# ADR 0092 D8 (bench feature `actlog`): the lasting record of who did what, two sealed rings on the data partition.
+heqk-actlog = { path = "../actlog", optional = true }
 hal          = { path = "../hal" }
 # HookProbe Neuro: the data-plane adapter (EL1; frames -> fingerprints), only with the feature `neuro`
 neuro-dp     = { path = "../../neuro/neuro-dp", optional = true }
@@ -352,6 +354,9 @@ graphtab = ["mcserve", "dep:neuro-core", "neuro-core/graphtab"]
 # in its own address space: a fifth per-AS 2 MiB block on the CM5 (graphwin). Gate [P-graph]; GET /api/graph (owner).
 # graphfeed turns the AP loop's frames into its events (step 2; needs `neuro` for the taps). Gate [P-graphfeed]. Not in tools/ci/shipping-features.txt.
 graphsrv = ["mcserve", "dep:neuro-core", "dep:neuro-dp", "neuro-core/graphtab", "arch-aarch64/graphwin"]
+# ADR 0092 D8 (bench): who did what, kept across restarts (crate heqk-actlog, kernel/src/lastrec.rs): written before an act
+# runs, its outcome after it; GET /api/access/log (owner). Gate [P-actlog]. Not in tools/ci/shipping-features.txt.
+actlog = ["netsvc", "dep:heqk-actlog"]
 # BENCH ONLY, QEMU: doc 100 §3.2 replay of exported capture frames through the real lens path (semihosting reads).
 httplens-replay = ["httplens"]
 # Storage K6 / K7 / K8, step 1 (operator go 2026-12-11; BENCH, QEMU only, never shipped): the EL0 storage service's
