@@ -10,6 +10,11 @@ description = "How well a u-blox M8 navigation module receives, from its own rep
 [lib]
 path = "src/lib.rs"
 
+# a host tool for the bench; `cargo test` runs its tests
+[[example]]
+name = "record"
+test = true
+
 [dependencies]
 # the closed list of operational conditions
 sensor-ingest = { path = "../sensor-ingest" }

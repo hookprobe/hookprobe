@@ -12,9 +12,12 @@ pub const MAX_PAYLOAD: usize = 8 + 255 * 12;
 pub const AROUND: usize = 8;
 const FRAME: usize = MAX_PAYLOAD + AROUND;
 
-const HARDWARE: (u8, u8) = (0x0A, 0x09);
-const SATELLITES: (u8, u8) = (0x01, 0x35);
-const STATUS: (u8, u8) = (0x01, 0x03);
+/// Class and number of the message with the gain, the noise and the antenna.
+pub const HARDWARE: (u8, u8) = (0x0A, 0x09);
+/// Of the one with the satellites.
+pub const SATELLITES: (u8, u8) = (0x01, 0x35);
+/// Of the one with the fix.
+pub const STATUS: (u8, u8) = (0x01, 0x03);
 
 /// A frame whose checksum held.
 #[derive(Clone, Copy)]
@@ -42,6 +45,26 @@ pub fn checksum(bytes: &[u8]) -> [u8; 2] {
         b = b.wrapping_add(a);
     }
     [a, b]
+}
+
+/// The frame that asks the module to send a message with every `rate`th solution on the
+/// line this frame comes in by, or not at all for 0 (UBX-CFG-MSG, section 32.10.18.3).
+///
+/// It changes what the module does now and saves nothing in it.
+pub fn set_rate(message: (u8, u8), rate: u8) -> [u8; 11] {
+    let mut f = [0xB5, 0x62, 0x06, 0x01, 3, 0, message.0, message.1, rate, 0, 0];
+    let [a, b] = checksum(&f[2..9]);
+    (f[9], f[10]) = (a, b);
+    f
+}
+
+/// Whether a frame is the module's answer to [`set_rate`], and which: `true` for done,
+/// `false` for refused. It does not say which message was asked for.
+pub fn rate_answer(frame: &Frame<'_>) -> Option<bool> {
+    match (frame.class, frame.id, frame.payload) {
+        (0x05, id @ (0 | 1), [0x06, 0x01]) => Some(id == 1),
+        _ => None,
+    }
 }
 
 /// Finds frames in the bytes of a serial line, in pieces of any length.
@@ -296,6 +319,17 @@ pub(crate) mod tests {
         // 1; 1+2 = 3; 3+3 = 6: the first sum is 6, the second 1 + 3 + 6
         assert_eq!(checksum(&[1, 2, 3]), [6, 10]);
         assert_eq!(checksum(&[255, 2]), [1, 0]);
+    }
+
+    #[test]
+    fn a_request_is_a_frame_and_its_answer_is_read() {
+        let f = set_rate(HARDWARE, 1);
+        assert_eq!(f, framed(0x06, 0x01, &[0x0A, 0x09, 1])[..]);
+        // 6+1+3+0+10+9+1 = 30; the second sum is 6+7+10+10+20+29+30 = 112
+        assert_eq!(f[9..], [30, 112]);
+        let answer = |class, id, payload: &[u8]| rate_answer(&Frame { class, id, payload });
+        assert_eq!([1, 0, 2].map(|id| answer(5, id, &[6, 1])), [Some(true), Some(false), None]);
+        assert_eq!((answer(5, 1, &[6, 0]), answer(1, 1, &[6, 1]), answer(5, 1, &[6, 1, 0])), (None, None, None));
     }
 
     #[test]
