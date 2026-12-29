@@ -8,7 +8,7 @@ Words: *measured* = by us or by the named source; *estimate* = calculated here; 
 ## 0. The answer in short
 
 - **Feasible in design, not yet shown on a CM5.** The memory and disk budgets below close at 1,000 events a second. The event rate of a real device is not known yet and decides most of this.
-- **Faster for our own questions is possible.** A second prototype beat ClickHouse in six of six questions with one thread, in memory, on a Mac, because it prepares the answers that we need. For a question it was not made for, ClickHouse can be faster. It is not shown on a CM5 or with a disk.
+- **Faster than ClickHouse for our questions, in the prototype:** ahead in eight of nine questions at 1, 4 and 8 cores, with one tie on a single core (Mac, in memory, generated data). Not shown on a CM5 or with a disk.
 - **The main reasons stay:** it can run on heqk; fixed memory; saving that is tested against power cuts; a key for each tenant; nothing in it that we do not need.
 - **100,000 events a second, all day, does not fit a CM5 with eMMC** (section 6). As a short burst it is a target to test.
 - **The largest cost is testing,** not writing the engine.
@@ -44,6 +44,27 @@ What HSDE gives K-NIR, for things its record names as open:
 | After a restart the graph is empty | It could be filled from the last 7 days. **To be measured; the kernel session decides** |
 | The record of sign-ins and actions, kept for one year, does not exist yet (A5.1, ADR 0092 D9) | HSDE can be that record |
 | Rights not used for 90 days cannot be counted from 7 days | Counted from that record |
+
+## 0b. heqk first: what the device asks
+
+A general database waits for any question. heqk knows most of its questions beforehand, so the work is done **once, when the event comes in.**
+
+| Way | For | Who asks | Runs on |
+|---|---|---|---|
+| **1. Standing answers,** updated with each event | Latest event of a device, what is new this week, totals of today | Mission Control's first page, detection counters, sign-in checks | The service itself: reading a ready table |
+| **2. Prepared answers,** made when a segment closes | Who reached this address, where did this device go, top lists over days | Incident view, K-NIR beyond 7 days, the explainer's evidence | The service itself |
+| **3. Reading events** | Questions nobody planned: any filter over months | The owner's search, reports, an audit | Worker cores, together |
+
+**Numbers in place of addresses.** K-NIR gives each device, address and name a node number. HSDE groups by that number with a plain array,
+where a general database needs a lookup for each event. The numbers are bounded by K-NIR's limits for each device.
+
+**Several cores**
+
+- Each worker core takes the next segment until none is left. For exact counts of different values each core takes its own share of the senders, so nothing has to be merged.
+- The CM5 has four cores. **Core 0 keeps the network and never reads for a question of way 3.** That leaves up to three.
+- The language model uses the same worker cores. **It goes first;** HSDE takes a core only when it is free and gives it back after one segment.
+- Worker cores have vector instructions, the isolated programs on core 0 do not. Way 3 needs them; ways 1 and 2 do not.
+- This needs a new job on the worker cores: **a request to the kernel session,** not made yet.
 
 ## 1. What others do (deliverable 1)
 
@@ -98,12 +119,12 @@ Every event has: `id` (device, start number, counter), `kind`, `schema`, `tenant
 | Segment | One tenant, one kind, up to 65,536 events, never changed | Deleting by age or tenant drops whole segments |
 | Block | 1,024 values of one column | Fits the working memory |
 | Packing | Constant, list with numbers, difference to the smallest value; bits as needed; rare large values beside the block | Whole numbers only; choice by size per block |
-| Bit layout | **Open:** plain or interleaved (FastLanes). Published figures show several times faster unpacking without vector instructions, on another processor | To be measured on the A76 **before** the format is fixed |
+| Bit layout | **Interleaved** (32 lanes of 32 values, after FastLanes) | Measured: reading two columns 3 times faster than the plain layout, on the Mac. To be confirmed on the A76 before the format is fixed |
 | Text | List of texts per segment; long rare texts packed with an existing small library | |
 | Index | Smallest and largest time per block; the sorted address list, which says exactly whether an address is there | A filter would only save reading that list |
 | Prepared answers | A sum per block for counted columns; one line per relation (K-NIR's edge kinds), sorted by both ends | Measured on data shaped like a home: 2 bytes an event; 14 to 480 times faster than reading the events |
 | Limit for them | K-NIR's limits for each device; above them one line "many addresses" for that device | In a flood lines cost 12.7 bytes an event and help nothing. Only the flooding device loses its lines |
-| Grouping | A fixed-size table with a secret key for each start | Nobody outside can choose addresses that collide |
+| Grouping | An array by node number; for pairs a fixed-size table with a secret key for each start | Nobody outside can choose addresses that collide |
 | Search over many segments | One coarse filter per hour, on disk | Filters for each segment in memory do not scale |
 | Catalogue | Small tree in HPSF: tenant, kind, time, place, checksum | |
 | Protection | Each segment is encrypted and checked as a whole block group (ChaCha20-Poly1305 or AES-GCM from the libraries that heqk already uses) under the tenant's key | Deleting the key deletes the data, copies too |
