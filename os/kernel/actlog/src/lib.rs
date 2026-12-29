@@ -225,6 +225,7 @@ impl<S: Store> Ring<S> {
         if let Some((page, front, c)) = best {
             self.old = c.entries.iter().flatten().count();
             (self.page, self.front, self.revision, self.entries, self.lost, self.oldest) = (page, front, c.revision, c.entries, c.lost, c.oldest);
+            self.wipe();
             return Opened::There;
         }
         // Behind everything there is, so that no number is used twice.
@@ -418,15 +419,27 @@ impl<S: Store> Ring<S> {
         let first = self.first();
         // one a minute is more than can come in for long
         if first < self.page {
-            if self.page(first).is_none_or(|p| old(&p)) && self.store.write(self.place(first), &[0; BLOCK]) {
-                self.oldest = first.saturating_add(1);
-                self.dirty = true;
+            if self.page(first).is_none_or(|p| old(&p)) {
+                // First say that it is gone. A power cut before it is: `wipe` at the next start.
+                (self.oldest, self.dirty) = (first.saturating_add(1), true);
+                if self.keep() {
+                    self.wipe();
+                }
             }
         } else if self.entries.iter().any(Option::is_some) && self.page(self.page).is_some_and(|p| old(&p)) && self.turn() {
             // The two front blocks still have it: write both.
             self.dirty = true;
             self.keep();
             self.dirty = true;
+        }
+    }
+
+    /// Delete the page before the window, if it is still there.
+    fn wipe(&mut self) {
+        let Some(last) = self.first().checked_sub(1) else { return };
+        let (place, mut raw) = (self.place(last), [0; BLOCK]);
+        if self.store.read(place, &mut raw) && self.unseal(&raw).is_some_and(|(page, _)| page == last) {
+            self.store.write(place, &[0; BLOCK]);
         }
     }
 

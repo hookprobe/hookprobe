@@ -341,3 +341,78 @@ fn too_small() {
         assert_eq!(Ring::open(&mut Flash::new(blocks), &SECRET, [1; 16], apart).is_some(), good, "{blocks} {apart}");
     }
 }
+
+/// Anything in any order, with power cuts in between, next to a list of what was promised.
+#[test]
+fn anything_in_any_order() {
+    let (mut cuts, mut seen, mut expired) = (0, 0, 0);
+    for seed in 1..=400u64 {
+        let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let mut next = |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 20) % n
+        };
+        let mut f = Flash::new(2 * APART as usize + 2 + next(6) as usize);
+        let (mut now, mut action, mut oldest) = (0, 0u16, 0);
+        // the number of each act that was said to be written, and whether its outcome was too
+        let mut promised: Vec<(u16, u64, bool)> = vec![];
+        for _ in 0..12 {
+            f.x = next(256) as u8;
+            f.left = (next(3) > 0).then(|| 1 + next(30) as u32);
+            let (mut r, _) = open(&mut f);
+            let mut late: Vec<(Ticket, usize)> = vec![];
+            for _ in 0..next(40) {
+                now += next(50);
+                match next(8) {
+                    0..=3 => {
+                        action += 1;
+                        if let Ok(t) = r.begin(act(action), at(now)) {
+                            let number = r.window().newest;
+                            promised.push((action, number, false));
+                            if next(4) == 0 {
+                                late.push((t, promised.len() - 1));
+                            } else if r.end(t, true, at(now)) {
+                                promised.last_mut().unwrap().2 = true;
+                            }
+                        }
+                    }
+                    4 => {
+                        action += 1;
+                        r.note(act(action), at(now));
+                    }
+                    5 => {
+                        if let Some((t, i)) = late.pop() {
+                            let same = promised[i].1 == r.window().newest;
+                            promised[i].2 |= r.end(t, true, at(now)) && same;
+                        }
+                    }
+                    6 => {
+                        r.tick(at(now), Some(2_000));
+                    }
+                    _ => {
+                        r.tick(at(now), None);
+                    }
+                }
+            }
+            drop(r);
+            cuts += u32::from(f.left == Some(0));
+            f.left = None;
+            let (mut r, _) = open(&mut f);
+            let w = r.window();
+            assert!(w.oldest >= oldest, "seed {seed}: old pages came back");
+            expired += w.oldest - oldest;
+            oldest = w.oldest;
+            let there = all(&mut r);
+            assert!(there.windows(2).all(|w| w[0].0 < w[1].0 && w[0].1.act.action < w[1].1.act.action || w[1].1.act.what == OUTCOME || w[0].1.act.what == OUTCOME));
+            for (action, page, done) in promised.iter().filter(|p| p.1 >= oldest) {
+                let e = there.iter().find(|(_, e)| e.act.action == *action && e.act.what != OUTCOME);
+                let Some((number, e)) = e else { panic!("seed {seed}: {action} of page {page} is gone, {w:?}") };
+                assert!(number / 8 == *page && e.begun == 1 && (!done || e.done == 1), "seed {seed}: {action}");
+                seen += 1;
+            }
+        }
+    }
+    assert!(cuts > 1000 && seen > 20_000 && expired > 1000, "{cuts} {seen} {expired}");
+}
