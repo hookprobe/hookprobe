@@ -1,9 +1,11 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
-# ADR 0093 (draft): no shared attestation key now; device secrets tied to the release version after a verified first stage
+# ADR 0094 — No shared attestation key; device secrets tied to the release version after a verified first stage
 
-**Status:** 📝 **Draft, awaiting the operator.** Nothing here is built. It answers findings F-13 and F-02 of the
-[Raspberry Pi 4 assessment](../../security/assessments/heqk-rpi4/design-proposals.md), whose plan asked for this record
-before any code.
+**Status:** ✅ **Accepted (operator, 2026-12-29).** D1 is built (PR #3206, not yet run on a device), D2 is a rule from now
+on, D3 waits for TC-02 and TC-03. It answers findings F-13 and F-02 of the
+[Raspberry Pi 4 assessment](../security/assessments/heqk-rpi4/design-proposals.md), whose plan asked for this record
+before any code. Until 2026-12-29 it was the draft with the number 0093.
+**Date:** 2026-12-29 · **Deciders:** operator
 **Scope:** HBoot, the hand-over from HBoot to the kernel, the kernel's sealed data. No fuse is written by anything here.
 
 ## Context (from the code at `325fd68ec`)
@@ -25,7 +27,7 @@ before any code.
 Point 4 decides the order. Tying the SRK to the kernel stops nobody who can write the boot file, and against a network
 update the version check does the work as soon as SVN is raised.
 
-## Decision (proposed)
+## Decision
 
 **D1. A production HBoot holds no shared attestation key (F-13).** Tied to the feature `release-root`, the production
 boot key choice, so development and bench images keep today's HBoot bytes and the pin does not move.
@@ -37,7 +39,7 @@ boot key choice, so development and bench images keep today's HBoot bytes and th
   that proves nothing invites somebody to check it.
 
 **D2. SVN is raised with every release that fixes a security fault (F-02, the part that works today).** The rule goes
-into the release procedure (`docs/design/heqk-svn-and-sec3-plan.md`, section 1). No new code. An installed device then
+into the release procedure (`docs/design/heqk-svn-and-sec3-plan.md`, section 1). The first production release has SVN 2. No new code. An installed device then
 refuses to go back over the network. HBoot's own floor moves only with a new HBoot, over USB.
 
 **D3. Tying the secrets to the version waits for a verified first stage (TC-02 and TC-03).** Built earlier it would add
@@ -68,8 +70,8 @@ a migration risk to every device and no protection. When it is built, it is buil
 | D2 | `os/build/svn-advance-check.sh`, and on metal: an update to SVN 2, then a refused update back to SVN 1 |
 | D3 | not before TC-03; host vectors for the chain, a power cut at each step of the wrap, a failed trial boot that still reads its data |
 
-## Questions for the operator
+## The operator's answers (2026-12-29)
 
-1. D1 as written: no signature at all on a unit without a device secret?
-2. D2: raise SVN at every security release, starting with the first production release at SVN 2?
-3. D3: wait for TC-02 and TC-03, instead of building the key chain now?
+1. **D1:** accepted with the merge of PR #3206: a unit without a device secret signs nothing.
+2. **D2:** yes, the version is raised with every security release, and the first production release is SVN 2.
+3. **D3:** wait for the verified first stage (TC-02 and TC-03); the chain of keys is not built now.
