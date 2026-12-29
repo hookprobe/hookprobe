@@ -5,12 +5,16 @@
  "fps": 30,
  "seed": 7,
  "state": "proposed",
+ "stage": "review",
+ "voice": "None. The words on screen tell the story, so it works with the sound off",
  "story": {
   "subject": "One HookProbe device notices something hostile on its network, and the aim that every other device should profit from it",
   "meaning": "A neighbour who has seen the burglar and tells the street. Alone, everybody has to be robbed once to learn it",
+  "conflict": "Something hostile moves through a network at night, and nobody sees it. Then one device does",
+  "direction": "Low and close in the dark, then high and wide when the others wake. One soft light, one amber dot, one note that becomes a chord",
   "idea": "A light goes on in one window at night, and then in the whole street",
   "arc": "From a dark quiet, over a threat that nobody sees, to one that sees it, to all of them awake",
-  "carries": "The one amber dot. The camera finds it, stays with it, and at the end shows its place among all others",
+  "carries": "The one amber dot. It is dark, then lit, and the white signal starts from it. The camera finds it, stays with it, and at the end shows its place among all others",
   "feeling": "Unease in the dark, then relief: somebody is awake",
   "takeaway": "What one device learns is meant to protect the others. That is the aim, and it is not finished",
   "why": "The dot grid with one lit dot is our approved picture. The film shows what that picture means, so everybody who sees it later, on a card or a page, knows the story"
@@ -23,6 +27,11 @@
  ],
  "scenes": [
   {
+   "place": "A field of dots at night",
+   "position": "Low and close to the ground",
+   "particles": "None. The dots stay in their places",
+   "needs": "The dot grid of the brand",
+   "join": [3.4, 3.8, "The dots, when a shadow falls on them", "One take"],
    "id": "night",
    "from": 0,
    "to": 3.6,
@@ -36,6 +45,11 @@
    "tool": "Blender"
   },
   {
+   "place": "The same field",
+   "position": "Low, in front of the place where the patch will stop",
+   "particles": "None. A patch of darkness passes over the dots",
+   "needs": "The same grid",
+   "join": [7.0, 7.4, "The dot on which the patch stops", "One take"],
    "id": "shadow",
    "from": 3.6,
    "to": 7.2,
@@ -49,6 +63,11 @@
    "tool": "Blender"
   },
   {
+   "place": "The same field",
+   "position": "Near the one dot",
+   "particles": "None. One dot grows, and its ring opens",
+   "needs": "The same grid",
+   "join": [10.8, 11.3, "The signal, which leaves the lit dot", "One take"],
    "id": "seen",
    "from": 7.2,
    "to": 11,
@@ -62,6 +81,11 @@
    "tool": "Blender"
   },
   {
+   "place": "The whole network",
+   "position": "From near the ground to high above it",
+   "particles": "None. The dots turn white in their places, from neighbour to neighbour",
+   "needs": "The same grid",
+   "join": [16.0, 17.0, "The grid, which comes to rest", "The camera stops square above it"],
    "id": "signal",
    "from": 11,
    "to": 16.5,
@@ -74,6 +98,10 @@
    "tool": "Blender"
   },
   {
+   "place": "The grid as our approved picture",
+   "position": "Straight above",
+   "particles": "None",
+   "needs": "The approved layout; the logo",
    "id": "line",
    "from": 16.5,
    "to": 25,
