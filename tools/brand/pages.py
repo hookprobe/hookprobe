@@ -37,6 +37,7 @@ RULES = ("K4", "M1", "M2", "V1", "V2", "V3")
 TITLE, DESCRIPTION = 60, 160        # letters that a search result shows
 INLINE = ("a", "abbr", "b", "em", "i", "mark", "s", "small", "span", "strong", "sub", "sup", "time", "u", "wbr")      # every other tag ends a word
 SILENT = ("script", "style", "template", "svg", "code", "pre", "noscript")
+LISTS = ("ul", "ol", "li")          # with data-repeats: the titles and summaries of the pages that it leads to. Their words are read there, once
 
 
 class Page(html.parser.HTMLParser):
@@ -54,7 +55,7 @@ class Page(html.parser.HTMLParser):
     def handle_starttag(self, tag, attrs):
         a = {k: v or "" for k, v in attrs}
         self.words += [] if tag in INLINE else [" "]
-        if tag in SILENT:
+        if tag in SILENT or tag in LISTS and ("data-repeats" in a or tag in self.inside):
             self.inside.append(tag)
         if tag == "title" and "svg" not in self.inside:
             self.held, self.title = "title", self.title or ""
