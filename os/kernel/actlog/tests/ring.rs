@@ -416,3 +416,130 @@ fn anything_in_any_order() {
     }
     assert!(cuts > 1000 && seen > 20_000 && expired > 1000, "{cuts} {seen} {expired}");
 }
+
+/// What goes into the same entry, and what does not.
+#[test]
+fn the_same_and_not_the_same() {
+    let mut f = Flash::new(12);
+    let (mut r, _) = open(&mut f);
+    let t = r.begin(act(1), at(1000)).unwrap();
+    assert!(r.end(t, true, at(1030)));
+    assert_eq!(all(&mut r)[0].1.span, 30, "the outcome came later");
+    // the clock was put back, or is not trusted any more
+    let _ = r.begin(act(1), at(500)).unwrap();
+    let _ = r.begin(act(1), Time { trusted: false, ..at(501) }).unwrap();
+    let there = all(&mut r);
+    assert_eq!(there.iter().map(|(_, e)| (e.first - T0, e.trusted, e.begun)).collect::<Vec<_>>(), [(1000, true, 1), (500, true, 1), (501, false, 1)]);
+}
+
+/// An entry counts up to 65,535, and the next one goes on.
+#[test]
+fn a_full_counter() {
+    let mut f = Flash::new(12);
+    let (mut r, _) = open(&mut f);
+    for _ in 0..=u16::MAX {
+        assert!(r.note(act(1), at(10)));
+    }
+    assert!(r.tick(at(60), None));
+    assert_eq!(all(&mut r).iter().map(|(_, e)| e.begun).collect::<Vec<_>>(), [u16::MAX, 1]);
+}
+
+/// One ticket stands for several acts of a kind. Each outcome that comes after its page was closed is an entry with its own time.
+#[test]
+fn late_outcomes_stay_apart() {
+    let mut f = Flash::new(12);
+    let (mut r, _) = open(&mut f);
+    let t = r.begin(act(0), at(0)).unwrap();
+    assert_eq!(r.begin(act(0), at(1)).unwrap(), t);
+    for n in 1..9 {
+        let _ = r.begin(act(n), at(2)).unwrap();
+    }
+    assert!(r.end(t, true, at(5)) && r.end(t, false, at(9)));
+    let late: Vec<_> = all(&mut r).into_iter().filter(|(_, e)| e.act.what == OUTCOME).map(|(_, e)| (e.first - T0, e.done, e.failed)).collect();
+    assert_eq!(late, [(5, 1, 0), (9, 0, 1)]);
+}
+
+/// The newest page is gone from both of its places. What the last full page knows is used.
+#[test]
+fn without_the_newest_page() {
+    let lose = |f: &mut Flash| [0, APART as usize].map(|b| f.blocks[b] = [3; BLOCK]);
+    // nothing else is there yet
+    let mut f = Flash::new(12);
+    let _ = open(&mut f).0.begin(act(1), at(0)).unwrap();
+    lose(&mut f);
+    assert_eq!(open(&mut f).1, Opened::Damaged);
+    // the ring went round, so its last block is not the newest one. Some were too old, and some found no room
+    let mut f = Flash::new(2 * APART as usize + 5);
+    let (mut r, _) = open(&mut f);
+    for n in 0..60 {
+        let _ = r.begin(act(n), at(u64::from(n) * 10)).unwrap();
+    }
+    for n in 0..20 {
+        r.note(act(100 + n), at(600));
+    }
+    assert!(r.tick(at(660), None));
+    let lost = r.window().lost;
+    assert!(lost > 0);
+    assert!(r.tick(at(720), Some(300)) && r.tick(at(780), Some(300)));
+    for n in 200..208 {
+        let _ = r.begin(act(n), at(800)).unwrap();
+    }
+    let before = r.window();
+    assert!(before.oldest > before.newest - 4, "{before:?}");
+    drop(r);
+    lose(&mut f);
+    let (mut r, opened) = open(&mut f);
+    assert_eq!((opened, r.window()), (Opened::Damaged, before));
+    assert_eq!(all(&mut r).first().map(|e| e.0), Some(before.oldest * 8));
+}
+
+/// What was only counted is written too, and kept over a start.
+#[test]
+fn the_lost_ones_are_written() {
+    let mut f = Flash::new(12);
+    let (mut r, _) = open(&mut f);
+    for n in 0..16 {
+        assert!(r.note(act(n), at(60)));
+    }
+    assert!(r.tick(at(60), None));
+    for n in 16..24 {
+        assert!(r.note(act(n), at(61)));
+    }
+    let writes = |r: &mut Ring<&mut Flash>| r.tick(at(120), None);
+    assert!(writes(&mut r));
+    // the page is full and was turned in this minute already
+    for n in 24..32 {
+        r.note(act(n), at(121));
+    }
+    assert!(r.tick(at(180), None));
+    for n in 32..60 {
+        r.note(act(n), at(181));
+    }
+    assert!(r.tick(at(240), None));
+    let lost = r.window().lost;
+    assert!(lost > 0);
+    drop(r);
+    assert_eq!(open(&mut f).0.window().lost, lost);
+}
+
+/// The power goes between the note that a page is too old and its deletion. The next start deletes it.
+#[test]
+fn a_deletion_is_finished() {
+    let mut f = Flash::new(2 * APART as usize + 20);
+    let (mut r, _) = open(&mut f);
+    for n in 0..20 {
+        let _ = r.begin(act(n), at(u64::from(n) * 10)).unwrap();
+    }
+    drop(r);
+    f.left = Some(2); // the window is written, and the deletion is not
+    let whole = f.blocks[2 * APART as usize];
+    let (mut r, _) = open(&mut f);
+    r.tick(at(1_000_000), Some(1000));
+    assert_eq!(r.window().oldest, 1);
+    drop(r);
+    f.left = None;
+    f.blocks[2 * APART as usize] = whole;
+    assert_eq!(open(&mut f).0.window().oldest, 1);
+    assert_eq!(f.blocks[2 * APART as usize], [0; BLOCK]);
+    assert_ne!(f.blocks[2 * APART as usize + 1], [0; BLOCK]);
+}
