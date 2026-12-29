@@ -1,0 +1,62 @@
+{
+  "id": "remembered-state",
+  "state": "tested",
+  "version": "0.1.0",
+  "name": "Dots that remember",
+  "category": "systems",
+  "also": [
+    "simulation zone",
+    "trail",
+    "memory",
+    "afterglow",
+    "particle trails"
+  ],
+  "purpose": "Something was here",
+  "feels": "One understands the past from one picture",
+  "looks": "An afterglow where something passed, or a lag that adds up",
+  "use": "when the picture must tell what happened before",
+  "avoid": "for a thing that a plain function of the time can do. That is simpler and can start anywhere",
+  "assets": [],
+  "inputs": [
+    "What is remembered, and how fast it fades"
+  ],
+  "behaves": "Every point keeps a number from one picture to the next: how bright, since when, how far behind",
+  "camera": "Any",
+  "light": "The dots have their own light",
+  "sound": "It follows what made the trace",
+  "build": "`Net.simulate`. The zone reads its geometry in the first picture only, so what moves the form stands behind it",
+  "engines": [
+    "Blender"
+  ],
+  "needs": [],
+  "reuse": "Any state on any set of points",
+  "cost": "Every picture must be stepped through in its order, also for a single one",
+  "brand": "A trace is light on dots, never a line between them",
+  "movements": [],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "The Simulation Zone of Blender",
+  "references": [
+    "blender-manual-simulation-zone",
+    "blender-simulation-nodes",
+    "alaskan-simulation-trails"
+  ],
+  "checks": [
+    "The film drawn twice is the same",
+    "A film that broke off and went on is the same"
+  ],
+  "example": {
+    "file": "tools/brand/film_examples.py",
+    "name": "detection-layers",
+    "seconds": 5
+  },
+  "preview": {
+    "file": "brand/motion-library/detection-layers.jpg",
+    "sha256": "332b2e1e501e8ab0f9e8fadf0bc58e0c780be0feb539d3d4c31076b666e53623"
+  },
+  "tested": {
+    "day": "2026-12-29",
+    "with": "Blender 5.3.0",
+    "code": "4ee5e75ecf3ef32c",
+    "seen": "The red ball falls through two floors, each with its question on the left, and stays on the third, where a ring closes around it. Every question can be read and none lies on a dot"
+  }
+}

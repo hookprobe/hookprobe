@@ -1,0 +1,15 @@
+{
+  "id": "wall-of-agents",
+  "state": "found",
+  "title": "Videos about films written by an AI agent",
+  "creator": "Tool Drop, The AI Drill, The Tech Girl",
+  "link": "https://www.youtube.com/watch?v=t6HWvc1II1M",
+  "shows": "An agent writes a film as a program, mostly with Remotion",
+  "works": "The film is a text, so it can be checked, compared and repaired",
+  "adapt": "We work like this already: film.json and Python. What such films lack is a story, and our rule A1 asks for it first",
+  "ours": "Yes. Remotion asks companies for a paid licence and is not needed",
+  "needs": [],
+  "licence": "YouTube's standard licence: watch it and learn from it. No picture, sound, file or layout of it may be used",
+  "read": "The title, the page and its text. Nobody has watched it with `library.py study` yet",
+  "checked": "2026-12-29"
+}

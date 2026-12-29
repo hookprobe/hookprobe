@@ -1,0 +1,15 @@
+{
+  "id": "motion-canvas-in-depth",
+  "state": "found",
+  "title": "Motion Canvas in More Depth",
+  "creator": "aarthificial",
+  "link": "https://www.youtube.com/watch?v=5j_TENM6I0E",
+  "shows": "Explaining drawings that are written as a program, with exact times",
+  "works": "Every line of a drawing has a reason and a moment, and a change of the words moves the rest",
+  "adapt": "The same in our words: a drawing over a film reads the places that Blender has measured",
+  "ours": "Yes, with a page in Chromium. Motion Canvas would be a new dependency",
+  "needs": [],
+  "licence": "YouTube's standard licence: watch it and learn from it. No picture, sound, file or layout of it may be used",
+  "read": "The title, the page and its text. Nobody has watched it with `library.py study` yet",
+  "checked": "2026-12-29"
+}

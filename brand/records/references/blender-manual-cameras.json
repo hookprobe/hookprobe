@@ -1,0 +1,15 @@
+{
+  "id": "blender-manual-cameras",
+  "state": "found",
+  "title": "Cameras, Blender manual",
+  "creator": "Blender Foundation",
+  "link": "https://docs.blender.org/manual/en/latest/render/cameras.html",
+  "shows": "Lens, sensor, depth of field",
+  "works": "The numbers are those of a real camera, so a picture looks like a photograph",
+  "adapt": "One lens of 50 mm for a whole film, and softness as a part of the picture and not as an f-number",
+  "ours": "Yes",
+  "needs": [],
+  "licence": "CC-BY-SA 4.0",
+  "read": "The page",
+  "checked": "2026-12-29"
+}

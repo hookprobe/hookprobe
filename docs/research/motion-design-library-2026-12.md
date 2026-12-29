@@ -1,0 +1,140 @@
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+# The motion design library: what we had, what others use, what we measured (2026-12-29)
+
+Research and report for [ADR 0098](../adr/0098-motion-library.md). How to use the library is in [its chapter](../../brand/11-motion-library.md).
+
+The questions: how do people who are good at this make their films, which open programs could make ours better, and what should we keep from one film to the next?
+
+**Answer.** What makes their films good is not a program that we lack. It is one idea carried by one thing, light with a reason, and a system that moves by a rule. Blender does all of it on this
+computer. We built a library and a small kit on it, and added no program, no model and no subscription. The one other program we tried gave the same picture as our own page.
+
+Every fact about a program or a licence below was read at its source on 2026-12-29. It is no legal advice: before a model or a program is used in commercial work, the operator approves its terms.
+
+## 1. What we had
+
+| Part | State on 2026-12-29 | What we did with it |
+|---|---|---|
+| `tools/brand/film.py`, the studio | Works: words, Blender scene, sound, cut, check, page | Reused. Not changed |
+| `film_moves.py`: camera with weight, soft ends | Works | Reused by the kit |
+| `film_sound.py`: eight voices, driven by events of the scene | Works | Reused for every example |
+| `film_measure.py`: reads a finished film back | Works, for our own films | Reused to study the films of others |
+| `film_journey.py`: "Follow the Dot", with a device model from the maker's datasheet | Works. In the hands of another session | Read only. The kit takes the device from it, so there is one model |
+| `brand/motion.json`: nine movements, times, sounds | Complete as a proposal. **No movement is approved yet** | Named by the entries, not changed |
+| Records with states, seals and a check (ADR 0091) | Works for claims, assets, productions, pages | Extended by two kinds |
+| FigCraft | Works, for flat sketches. It has no space, light, camera or sound | Not used for films |
+
+**Missing:** a place for a technique, a catalogue of what others do, parts that a second film can use, a way to see that films repeat each other, a way to measure a film of somebody else.
+**Twice:** a few helpers (colour, light, smooth steps) stand in `film_scene.py` and `film_journey.py`. The kit is their third home, and should become the only one when the film is finished.
+
+## 2. How others do it
+
+The catalogue is in [the chapter](../../brand/11-motion-library.md#what-we-learn-from), with links: twenty works, each with what we make of it. What they have in common:
+
+- **One system, not many effects.** Ducky 3D builds a flow from one noise field and changes its numbers. We do the same with a rule that means something: from neighbour to neighbour.
+- **Memory.** Simulation Zones let a dot know what happened before. That gave us the afterglow, the lag of a swarm, and the signal that spreads.
+- **The camera decides what matters.** Focus, distance and a slow start do more than any glow.
+- **Something small stays the same through the whole film**, and leads the eye over every cut.
+- **They plan it.** The breakdowns by Jack Vaughan, Mikey Dowdle and Arsacre spend much of the time before the first key frame.
+- **Agents that write scripts** are how the newest channels work: a tool that a program can run without a window, a set of written skills, and a loop of drawing and looking. Our studio already
+  works like that. What we lacked were the skills and something to begin from.
+
+**Read, and not watched.** We read pages, titles and texts. Nobody has watched and measured these films yet, so every one has the state `found`. Two that the operator named could not be found: the
+video by Robin Ruud (we found the author's page), and the work of Khamurai (we found one mention). A link from the operator would close both.
+
+## 3. Other programs
+
+"Here" is this computer: Apple M5 Pro, 24 GB of memory, macOS.
+
+| Program | What it solves | Better than what we have? | Licence of the code | Runs here | Decision |
+|---|---|---|---|---|---|
+| **Blender 5.3**, Geometry Nodes and Simulation Zones | Space, light, camera, systems | It is what we have | GPL-3.0-or-later. Films made with it are ours | Yes, in use | **Build on it** |
+| [Motion Canvas](https://github.com/motion-canvas/motion-canvas) 3.17.2 | Exact diagrams and words, written as code | No. Same picture, same time in our test | MIT. Commercial use is allowed | Yes, tried in a folder outside the repository | **Do not add.** Look again if a film has minutes of diagrams |
+| [Revideo](https://github.com/midrender/revideo) 0.11 | The same, made for servers | No | MIT | Yes | Watch |
+| [HyperFrames](https://github.com/heygen-com/hyperframes) 0.10 | A web page as a film, made for agents | No: `film.py` works the same way | Apache-2.0 | Yes, needs FFmpeg | Watch. It confirms our way |
+| [Remotion](https://github.com/remotion-dev/remotion) | Films from React | No | **Not open source.** Free for a business of up to three people, a paid licence above that | Yes | No |
+| [Manim CE](https://github.com/ManimCommunity/manim) 0.22 | Mathematics that moves | Only for formulas, and we have none | MIT | Yes | No need |
+| [Natron](https://github.com/NatronGitHub/Natron) | Joining layers with nodes | No: Blender's compositor does it | GPL-2.0-or-later. Last stable release 2022 | Yes | No |
+| [ComfyUI](https://github.com/Comfy-Org/ComfyUI) 0.50 | Pictures and films from models | Only for a mood, never for the product | GPL-3.0. **Each model has its own licence, see below** | Yes, with small models, slowly | Wait for a film that needs it |
+| [TRELLIS](https://github.com/microsoft/TRELLIS), TRELLIS.2 | A 3D shape from a picture | No: it invents what it does not see, and our hardware must be exact | MIT; parts that it needs have licences of their own | **No.** Linux with an NVIDIA card of 16 or 24 GB | No |
+| [AI Motion Studio](https://github.com/gmidave/ai-motion-studio) | Skills and tools for agents that make motion graphics | Its idea is good, and we took it: written skills, and looking at each result | MIT in its README; GitHub could not confirm it. Twelve days old | Yes, with HyperFrames, Remotion and FFmpeg | Do not add |
+| [Blender MCP](https://github.com/ahujasid/mcp-for-blender) and the [one from Blender Lab](https://projects.blender.org/lab/blender_mcp) | An agent works in an open Blender | Faster for trying things out | GPL-3.0 | Yes | **No.** It runs any code that the model writes, and the first one also sends usage data. Our scripts go through a pull request |
+
+### Models: the licence of the weights is not the licence of the code
+
+| Model | Makes | Licence of the weights | For a business in Romania | Size, and does it fit |
+|---|---|---|---|---|
+| FLUX.2-klein-4B | Pictures | Apache-2.0 | Allowed | 16 GB of weights. Tight |
+| Z-Image-Turbo | Pictures | Apache-2.0 | Allowed | 33 GB. Only a smaller version |
+| Qwen-Image | Pictures | Apache-2.0 | Allowed | 58 GB. No |
+| FLUX.2-dev | Pictures | Non-commercial | **Not allowed** without a paid licence | — |
+| SDXL | Pictures | OpenRAIL++-M, with rules on use | Allowed within its rules | 7 GB. Yes |
+| Wan 2.2 | Films | Apache-2.0 | Allowed | 34 to 126 GB. No. Somebody reports 82 minutes for two seconds on an Apple M1 Max |
+| LTX-2 | Films | A community licence with conditions on size of the business | Read it before use | Large |
+| HunyuanVideo, Hunyuan3D | Films, 3D | Tencent's community licence | **Not allowed: it does not apply in the European Union** | — |
+
+A licence that allows commercial use does not say who owns the picture, or what the model was trained on. If the operator ever wants one, we propose to begin with FLUX.2-klein-4B, for one picture of a
+mood, with its record beside it.
+
+## 4. The benchmark: one brief, three ways
+
+**The brief.** A glowing HookProbe node is attacked. The audience discovers that it is no dot on a screen but a monitored device, and that HookProbe sees the attack.
+
+**The idea, the same in all three.** One dot is many. The dot is hit. It opens, and out come its connections, about a hundred points in a heap. They stand in rows: a row is a visitor, a column is a
+port. Every visitor uses a few ports. One row is full. Nobody has to explain an attack to somebody who sees that. Then everything goes back into the dot, the full row becomes one red point, and the
+amber ring closes around it. The picture is the method: our detector counts the different ports of one source, and from fifty on the device slows it down
+(`SCAN_PORTS_RATELIMIT` in [`ratelimit.rs`](../../os/kernel/kernel/src/ratelimit.rs)). The connections are made up, and the film says so all the time.
+
+It is a film of its own, [`follow-the-dot-lab`](../../brand/films/follow-the-dot-lab/README.md). "Follow the Dot" itself was not changed.
+
+| | A. Everything in Blender | B. Blender, and notes drawn over it | C. Blender, and a plate for the sky |
+|---|---|---|---|
+| What is different | Two words stand in the space. The camera leans more | A calmer camera. Addresses, ports, a count and the limit, drawn at places that Blender measured | The ground is replaced by a soft sky far behind |
+| The notes, the plate | — | Our own page in the browser. Tried with Motion Canvas too | **A stand-in that our own code calculates.** No model was used, and ComfyUI is not installed |
+| Length, size | 17 s, 1280 × 720, 30 pictures a second | The same | The same |
+| Time to draw, four at once on one computer | 246 s, the scene 217 s | 253 s, the scene 212 s, the notes 11 s | 258 s, the scene 233 s |
+| File | 15.8 MB | 15.9 MB | 16.0 MB |
+| Code beside the shared scene | None | 33 lines | About 20 lines, and a picture that needs a source, a licence and a yes |
+| Computer | This one | This one | This one for the stand-in. A model needs 16 GB of memory for itself, and more time |
+| Draws the same twice | Yes. Two separate drawings of the scene of B had the same pixels in all 51 pictures that we compared | Yes | Yes with the stand-in. A model only with the same version, seed and machine |
+| To look after | Blender | Blender and a page | Blender, a second program, a model, and its licence |
+
+**What the makers think. A person has not judged it yet.**
+
+| | A | B | C |
+|---|---|---|---|
+| Visual quality | Good. Calm, deep, clear | Good, and the richest picture to look at twice | Weaker. The haze takes the contrast from the dots, and the dot loses the light that it throws on the ground |
+| Originality | The idea carries it | The same | The sky could be from anybody |
+| Storytelling | **Best for a first look.** One understands the full row without reading | **Best for somebody who asks how.** The count passes the limit in front of one's eyes | Nothing is added |
+| Brand | Fits | Fits | A sky behind the grid says something that we never decided |
+| Technical accuracy | True | True and exact: addresses, ports, the limit | True, behind a picture that means nothing |
+| Can be used again | The scene, the kit | The same, and the page for any other list | The check for a plate |
+
+**We propose A as the way to make films, and B when a film has to explain.** They are one scene with one switch. C is not worth a model today.
+
+**Motion Canvas against our own page.** The same notes, drawn twice over the same places: 255 pictures in 10.8 seconds with Motion Canvas and in 10.9 with ours. We could not tell the pictures apart. The code is 47 lines
+against 33. It would add 33 packages, and its last release is two years old. Its way of writing time as a story ("do this, then that") is pleasant for long diagrams. We have none.
+
+**Compare them yourself:** `python3 tools/brand/bench.py make a b c --fonts DIR`, then `python3 tools/brand/bench.py page`. The page plays all of them together, and has a row for each question.
+
+## 5. What was built, and what is only proposed
+
+| | State |
+|---|---|
+| 29 techniques in six groups | **20 tested:** drawn and looked at. **9 proposed:** five ideas, and four about sound that no person has heard yet. **None approved** |
+| Twelve examples: code, film, picture, sound | Built. Two were drawn a second time, and the pictures were identical |
+| 20 references with links | Pages read. No film watched and measured |
+| Seven skills in `.claude/skills/` | Written, and a test checks that what they name exists. Not yet used in real work |
+| Check: rules K2 and A2, 16 tests | Built, in gate g0. While we worked, A2 stopped us once: an example had been changed after it was recorded |
+| Search, catalogue page, comparison with older films, study of a film | Built and used |
+| The benchmark | Drawn: A, B, C, and B with the notes from Motion Canvas. Waits for a person's judgement |
+| [ADR 0098](../adr/0098-motion-library.md), the chapter | Proposed |
+
+**Two mistakes that only the moving film showed**, and that the kit now prevents: motion blur joined dots that have nothing to do with each other, and it pushed a Simulation Zone on by itself, which made a dark disc
+grow in the middle of the network. Both were invisible in every single picture that we had tested. That is why a technique needs a film, and somebody who watches it.
+
+## 6. What this does not show
+
+- **Nobody has heard the sound.** It begins at the right pictures; if it is good, a person must say.
+- **The quality is a draft:** 960 × 540 for the examples and 1280 × 720 for the benchmark, with 16 samples.
+- **The times** were measured while other drawings ran. They compare the ways, and they are no promise. B was drawn once more after that, because some points had crossed a line of text.
+- **The device** in three examples is the model of "Follow the Dot". If that film changes it, those examples must be looked at again. The fingerprint does not see that; a test only sees when the model has moved.

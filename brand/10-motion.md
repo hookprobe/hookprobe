@@ -5,7 +5,7 @@ How HookProbe moves and sounds: in a film, on a page, in the product. The decisi
 [ADR 0096](../docs/adr/0096-story-first-creative-work-and-motion.md). The numbers are in [`motion.json`](motion.json), and this chapter
 takes its tables from there.
 
-**In one line:** a movement of ours says something. If it says nothing, it is left out.
+**In one line:** a movement of ours says something. If it says nothing, it is left out. How the movements are made, with examples to take, is in [the motion library](11-motion-library.md).
 
 **State: proposed.** The art standard in it is the operator's and holds since 2026-12-29. The movements, the sound and the numbers wait for a yes: see [what is proposed](#what-is-proposed).
 

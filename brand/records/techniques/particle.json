@@ -1,0 +1,68 @@
+{
+  "id": "particle",
+  "state": "tested",
+  "version": "0.1.0",
+  "name": "Many become one",
+  "category": "systems",
+  "also": [
+    "particle formation",
+    "reassembly",
+    "swarm",
+    "gather",
+    "hostile event",
+    "particles",
+    "port scan"
+  ],
+  "purpose": "These many small things are one event",
+  "feels": "First disorder, then: there it is. One can follow it from now on",
+  "looks": "Hundreds of grey motes come from everywhere, turn red as they arrive, and are one ball. The ball sets off, and the motes follow it like a swarm",
+  "use": "when many small tries have one cause, such as the hundred doors of a port scan",
+  "avoid": "as an opening for a logo, as weather in the background, or where the motes stand for nothing that was counted",
+  "assets": [],
+  "inputs": [
+    "How many, and what one stands for",
+    "When it is whole, when it leaves"
+  ],
+  "behaves": "Each mote has a delay of its own, so the form arrives as a swarm. Later each one is behind the head by its own bit, and the lag adds up",
+  "camera": "It goes along, a little late. The ball stays in the right half while it travels",
+  "light": "From the upper left. The motes have their own colour",
+  "sound": "`latch` while they gather, a soft `knock` when it is whole",
+  "build": "`particle`: points on a ball, a noise that pushes them away, and a Simulation Zone that remembers how far each one is behind",
+  "engines": [
+    "Blender"
+  ],
+  "needs": [],
+  "reuse": "The number, the form and the way are free. Points can come from a list of real events",
+  "cost": "About one minute for 5 seconds with 720 motes",
+  "brand": "Raspberry, because it is the event. The motes are not the dots of the grid: they may move. State how many tries a mote stands for",
+  "movements": [
+    "scene.transition"
+  ],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "The gathering is known from many tutorials. That each mote is one try of the same attacker is ours",
+  "references": [
+    "ducky-particle-flow-logo",
+    "alaskan-simulation-trails",
+    "blender-manual-simulation-zone"
+  ],
+  "checks": [
+    "One can say what a mote stands for",
+    "The form is whole at one clear moment",
+    "No mote is left over where the form was"
+  ],
+  "example": {
+    "file": "tools/brand/film_examples.py",
+    "name": "particle",
+    "seconds": 4.6
+  },
+  "preview": {
+    "file": "brand/motion-library/particle.jpg",
+    "sha256": "eafcc246532b2f30b28689eabe2670b255446b4df2d813519dd4a1ea074d4170"
+  },
+  "tested": {
+    "day": "2026-12-29",
+    "with": "Blender 5.3.0",
+    "code": "45c6ba44713fe814",
+    "seen": "Grey motes gather into one red ball, and it travels to the right with a tail. No streaks between motes"
+  }
+}

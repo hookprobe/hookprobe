@@ -1,0 +1,66 @@
+{
+  "id": "camera-with-weight",
+  "state": "tested",
+  "version": "0.1.0",
+  "name": "A camera with weight",
+  "category": "camera",
+  "also": [
+    "push",
+    "pull",
+    "dolly",
+    "crane",
+    "orbit",
+    "parallax",
+    "easing",
+    "acceleration",
+    "physical"
+  ],
+  "purpose": "Somebody is there and looks",
+  "feels": "One trusts the picture, and does not think about the camera",
+  "looks": "A camera that starts late, rounds its way and comes to rest without a jerk",
+  "use": "in every scene in which the camera moves",
+  "avoid": "for a camera that has no reason to move. Then it stands still",
+  "assets": [],
+  "inputs": [
+    "The points and their times"
+  ],
+  "behaves": "Its points are places it must see. Its way between them is smooth, and it never goes past them",
+  "camera": "50 mm. Each point has a place, a tilt, a turn, a distance and a softness",
+  "light": "Any",
+  "sound": "`rush`, the air of the camera, as fast as the picture goes past",
+  "build": "`Stage.camera` with `film_moves.Glide`: `heavy` is how much weight it has, `exact` names the moments that it must meet",
+  "engines": [
+    "Blender"
+  ],
+  "needs": [],
+  "reuse": "Every film. Two numbers change its character",
+  "cost": "None",
+  "brand": "No shake, no whip, no spin",
+  "movements": [],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "Ours, from \"Follow the Dot\"",
+  "references": [
+    "blender-manual-cameras",
+    "proffitt-pull-focus"
+  ],
+  "checks": [
+    "The speed has no step",
+    "It stands square when words must be read",
+    "For each movement one can say what it tells"
+  ],
+  "example": {
+    "file": "tools/brand/film_examples.py",
+    "name": "signal-journey",
+    "seconds": 4.8
+  },
+  "preview": {
+    "file": "brand/motion-library/signal-journey.jpg",
+    "sha256": "9bed2be6feb0f441c8d277662f84d8b7e3f94d31c2cba019682153ba4624b5c2"
+  },
+  "tested": {
+    "day": "2026-12-29",
+    "with": "Blender 5.3.0",
+    "code": "dbb9d4b7f0851136",
+    "seen": "White light walks from dot to dot, turns a corner, and the lit dot answers. The camera goes with it and rests square"
+  }
+}

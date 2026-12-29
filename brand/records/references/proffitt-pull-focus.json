@@ -1,0 +1,15 @@
+{
+  "id": "proffitt-pull-focus",
+  "state": "found",
+  "title": "Pull focus and smooth camera motion",
+  "creator": "Kenan Proffitt",
+  "link": "https://www.youtube.com/watch?v=6IdfvRshNPo",
+  "shows": "The sharp place moves from one thing to another while the camera hardly does",
+  "works": "The eye goes where it is sharp, without an arrow and without a word",
+  "adapt": "The sharp place goes from the small parts to the processor: from the crowd to the one that decides",
+  "ours": "Yes, with the `focus` of the camera in film_kit.py",
+  "needs": [],
+  "licence": "YouTube's standard licence: watch it and learn from it. No picture, sound, file or layout of it may be used",
+  "read": "The title, the page and its text. Nobody has watched it with `library.py study` yet",
+  "checked": "2026-12-29"
+}

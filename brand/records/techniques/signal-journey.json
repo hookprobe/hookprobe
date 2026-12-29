@@ -1,0 +1,67 @@
+{
+  "id": "signal-journey",
+  "state": "tested",
+  "version": "0.1.0",
+  "name": "The journey of a signal",
+  "category": "camera",
+  "also": [
+    "tracking shot",
+    "follow",
+    "propagation",
+    "path",
+    "travel"
+  ],
+  "purpose": "This one tells the next, and so it gets there",
+  "feels": "Curiosity: one goes with it and wants to know where it ends",
+  "looks": "A white light walks along the rows of the grid, turns corners, and leaves a weak trace. At the end a dot lights up amber",
+  "use": "to join two places of a story, when the way itself matters",
+  "avoid": "for a distance that nobody has to understand. A cut is shorter",
+  "assets": [
+    "The dot grid of brand/channels.json"
+  ],
+  "inputs": [
+    "The corners of the way",
+    "When it leaves and arrives"
+  ],
+  "behaves": "The light goes from neighbour to neighbour, right, left, up or down, slow at first and slow at the end. No dot moves",
+  "camera": "It goes with the light and rounds the corners that the light does not round",
+  "light": "Even. The light of the signal is the only change",
+  "sound": "One `note` at each corner, higher or lower with the way, `node` at the end",
+  "build": "`signal_journey`: the number of the step stands on each dot, and the light is a function of the step and the time",
+  "engines": [
+    "Blender"
+  ],
+  "needs": [],
+  "reuse": "The way is a list of corners",
+  "cost": "Under one minute for 5 seconds",
+  "brand": "No line between the dots. White for what travels, Sunlit Clay for where it arrives",
+  "movements": [
+    "signal.propagate",
+    "node.activate"
+  ],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "The movement `signal.propagate`, with a camera that takes part",
+  "references": [
+    "rasheed-follow-a-path"
+  ],
+  "checks": [
+    "The light never goes across",
+    "The camera is never ahead of the light by more than a third of the picture",
+    "It ends at something that matters"
+  ],
+  "example": {
+    "file": "tools/brand/film_examples.py",
+    "name": "signal-journey",
+    "seconds": 4.8
+  },
+  "preview": {
+    "file": "brand/motion-library/signal-journey.jpg",
+    "sha256": "9bed2be6feb0f441c8d277662f84d8b7e3f94d31c2cba019682153ba4624b5c2"
+  },
+  "tested": {
+    "day": "2026-12-29",
+    "with": "Blender 5.3.0",
+    "code": "dbb9d4b7f0851136",
+    "seen": "White light walks from dot to dot, turns a corner, and the lit dot answers. The camera goes with it and rests square"
+  }
+}

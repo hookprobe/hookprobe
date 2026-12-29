@@ -1,0 +1,15 @@
+{
+  "id": "dowdle-process-breakdown",
+  "state": "found",
+  "title": "3D Motion Design - Behind The Scenes Process Breakdown",
+  "creator": "Mikey Dowdle",
+  "link": "https://www.youtube.com/watch?v=z-J8IdB6TCc",
+  "shows": "How a 3D motion piece grows from blocks to light and surface",
+  "works": "Movement and timing are right before light and material are made",
+  "adapt": "film.py draws a draft with few samples and without blur, to judge the timing alone",
+  "ours": "Yes",
+  "needs": [],
+  "licence": "YouTube's standard licence: watch it and learn from it. No picture, sound, file or layout of it may be used",
+  "read": "The title, the page and its text. Nobody has watched it with `library.py study` yet",
+  "checked": "2026-12-29"
+}

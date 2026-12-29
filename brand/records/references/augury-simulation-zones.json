@@ -1,0 +1,15 @@
+{
+  "id": "augury-simulation-zones",
+  "state": "found",
+  "title": "Dynamic Particle Explosion with Particle Trails & Physics, Blender Simulation Zones Tutorial",
+  "creator": "Augury Blender",
+  "link": "https://www.youtube.com/watch?v=3lzW9TcbHPM",
+  "shows": "Trails and growth with Simulation Zones",
+  "works": "A state on every point: it knows something, and since when",
+  "adapt": "A dot of the grid knows that something happened, and since when. So the news walks from neighbour to neighbour",
+  "ours": "Yes",
+  "needs": [],
+  "licence": "YouTube's standard licence: watch it and learn from it. No picture, sound, file or layout of it may be used",
+  "read": "The title, the page and its text. Nobody has watched it with `library.py study` yet",
+  "checked": "2026-12-29"
+}

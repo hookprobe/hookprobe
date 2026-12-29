@@ -1,0 +1,65 @@
+{
+  "id": "detection-layers",
+  "state": "tested",
+  "version": "0.1.0",
+  "name": "One question on each floor",
+  "category": "graphics",
+  "also": [
+    "detection pipeline",
+    "layers",
+    "analysis",
+    "levels",
+    "how it works"
+  ],
+  "purpose": "It is not magic: it asks one plain question after the other",
+  "feels": "Understanding, step by step, and at the end certainty",
+  "looks": "Three floors of dots, one under the other. The red point falls through the first two, and each asks a question. The last one holds it, and a ring closes",
+  "use": "to explain how a decision is made, when the audience already cares about the result",
+  "avoid": "for more than four steps, or when the code asks in another order",
+  "assets": [],
+  "inputs": [
+    "The questions, from the code",
+    "Which floor holds it"
+  ],
+  "behaves": "It falls like a thing with weight. Where it goes through, the dots shine and fade. The floor that is done goes dark",
+  "camera": "It sinks with the red point and stops when it is held. The words stand to the left, where the floors have ended",
+  "light": "No lamp. The dots have their own light, and more where it passed",
+  "sound": "A lower `note` at each floor, `latch` and `node` when it is held",
+  "build": "`detection_layers`: a glow that a Simulation Zone remembers, and words that stand in the space",
+  "engines": [
+    "Blender"
+  ],
+  "needs": [],
+  "reuse": "The questions and the floors are lists. Two to four of them",
+  "cost": "About one minute for 5 seconds",
+  "brand": "The questions are those of the code, in the order of the code. Say \"Illustration\"",
+  "movements": [
+    "detection.confirm"
+  ],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "From \"Follow the Dot\". The picture of a sieve is old; that each floor asks aloud is ours",
+  "references": [
+    "alaskan-simulation-trails",
+    "augury-simulation-zones"
+  ],
+  "checks": [
+    "The order is the order of the code, and the film names the file as proof",
+    "No word stands on a dot",
+    "Each question can be read for at least a second"
+  ],
+  "example": {
+    "file": "tools/brand/film_examples.py",
+    "name": "detection-layers",
+    "seconds": 5
+  },
+  "preview": {
+    "file": "brand/motion-library/detection-layers.jpg",
+    "sha256": "332b2e1e501e8ab0f9e8fadf0bc58e0c780be0feb539d3d4c31076b666e53623"
+  },
+  "tested": {
+    "day": "2026-12-29",
+    "with": "Blender 5.3.0",
+    "code": "4ee5e75ecf3ef32c",
+    "seen": "The red ball falls through two floors, each with its question on the left, and stays on the third, where a ring closes around it. Every question can be read and none lies on a dot"
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "id": "rack-focus",
+  "state": "tested",
+  "version": "0.1.0",
+  "name": "The sharp place moves",
+  "category": "camera",
+  "also": [
+    "rack focus",
+    "depth of field",
+    "bokeh",
+    "focus pull"
+  ],
+  "purpose": "Not this. This",
+  "feels": "The eye is led and does not notice it",
+  "looks": "What was sharp becomes soft, and what was soft becomes sharp",
+  "use": "to go from many to one, or from the outside to the inside, without a cut",
+  "avoid": "as decoration, or while words must be read",
+  "assets": [],
+  "inputs": [
+    "From where to where, and when"
+  ],
+  "behaves": "It takes at least a second, and it starts before the camera stops",
+  "camera": "Almost still. The way of the sharp place is the movement",
+  "light": "Enough in both places, or the second one is only dark",
+  "sound": "None, or a quiet note when it is sharp",
+  "build": "`focus` in the points of `Stage.camera`: how far the sharp place is from what the camera looks at",
+  "engines": [
+    "Blender"
+  ],
+  "needs": [],
+  "reuse": "Every scene with depth",
+  "cost": "None",
+  "brand": "Words of a film are never part of it: they stay sharp",
+  "movements": [],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "Old in cinema",
+  "references": [
+    "proffitt-pull-focus"
+  ],
+  "checks": [
+    "The new place is sharp for at least a second",
+    "The old place says something too"
+  ],
+  "example": {
+    "file": "tools/brand/film_examples.py",
+    "name": "hardware-reveal",
+    "seconds": 5
+  },
+  "preview": {
+    "file": "brand/motion-library/hardware-reveal.jpg",
+    "sha256": "800118025da119c237ab4c1947517c7af7d113e443cca2ab2e81566b71717db7"
+  },
+  "tested": {
+    "day": "2026-12-29",
+    "with": "Blender 5.3.0",
+    "code": "29b92a83916d533e",
+    "seen": "A line of light finds the edge of the processor, passes over its lid and leaves it dark and calm. The metal is grey and never a white patch"
+  }
+}

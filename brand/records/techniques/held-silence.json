@@ -1,0 +1,41 @@
+{
+  "id": "held-silence",
+  "state": "proposed",
+  "version": "0.1.0",
+  "name": "The held silence",
+  "category": "sound",
+  "also": [
+    "silence",
+    "pause",
+    "rest"
+  ],
+  "purpose": "Now it matters",
+  "feels": "One holds one's breath",
+  "looks": "Not to be seen: every sound stops for half a second before the decision",
+  "use": "once in a film, before its most important moment",
+  "avoid": "in a film of less than ten seconds, or in the first three seconds",
+  "assets": [],
+  "inputs": [
+    "The moment of the decision"
+  ],
+  "behaves": "The bed goes out within a tenth of a second. The next sound is the decision",
+  "camera": "It hardly moves",
+  "light": "It may go down a little",
+  "sound": "None. That is the sound",
+  "build": "The voice `hold` and the voice `rub` end before the moment, and `hush` in film.json holds the room",
+  "engines": [
+    "film_sound.py"
+  ],
+  "needs": [],
+  "reuse": "Any film with one turning point",
+  "cost": "None",
+  "brand": "It is never followed by something loud",
+  "movements": [],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "Old in cinema. \"Follow the Dot\" uses it",
+  "references": [],
+  "checks": [
+    "Nobody thinks that the film has stopped",
+    "It is there only once"
+  ]
+}

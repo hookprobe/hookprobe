@@ -1,0 +1,50 @@
+{
+  "id": "note-of-recognition",
+  "state": "proposed",
+  "version": "0.1.0",
+  "name": "The note of recognition",
+  "category": "sound",
+  "also": [
+    "sonic logo",
+    "motif",
+    "brand sound",
+    "chime"
+  ],
+  "purpose": "Now it is clear",
+  "feels": "A small relief, each time the same",
+  "looks": "Not to be seen: one clear note when something was decided or understood",
+  "use": "when the lit dot wakes, when a ring closes, when the evidence is complete",
+  "avoid": "for a hit, a warning or a click",
+  "assets": [],
+  "inputs": [
+    "The moment when it is understood"
+  ],
+  "behaves": "It is always the same sound, so it gets a meaning during the film",
+  "camera": "Any",
+  "light": "It comes together with amber",
+  "sound": "`node`",
+  "build": "The voice `node` of film_sound.py",
+  "engines": [
+    "Blender",
+    "film_sound.py"
+  ],
+  "needs": [],
+  "reuse": "Every film. That is what gives it a meaning",
+  "cost": "None",
+  "brand": "Its meaning belongs to the operator, as with every movement",
+  "movements": [
+    "node.activate"
+  ],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "From \"Follow the Dot\"",
+  "references": [],
+  "checks": [
+    "It never comes with something bad",
+    "Somebody who heard it twice expects it the third time"
+  ],
+  "example": {
+    "file": "tools/brand/film_examples.py",
+    "name": "living-dot",
+    "seconds": 4
+  }
+}

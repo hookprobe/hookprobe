@@ -1,0 +1,15 @@
+{
+  "id": "vaughan-behind-the-scenes",
+  "state": "found",
+  "title": "Behind The Scenes Of A Motion Design Project",
+  "creator": "Jack Vaughan",
+  "link": "https://www.youtube.com/watch?v=0ULwK7IKqLs",
+  "shows": "The steps of a professional project: sketch, style pictures, rough film, animation, sound",
+  "works": "Everybody sees the idea early, in a rough film, when a change still costs little",
+  "adapt": "Our rough film is `film.py make --draft`. The operator sees it before the final one is drawn",
+  "ours": "Yes. Figma, Cavalry, Cinema 4D and Ableton are used there; ours do the same steps",
+  "needs": [],
+  "licence": "YouTube's standard licence: watch it and learn from it. No picture, sound, file or layout of it may be used",
+  "read": "The title, the page and its text. Nobody has watched it with `library.py study` yet",
+  "checked": "2026-12-29"
+}

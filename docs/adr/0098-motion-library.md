@@ -1,0 +1,82 @@
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+# ADR 0098 — The motion library: what we know about moving pictures, kept as brand records
+
+**Status:** 🟡 Proposed 2026-12-29, at the operator's direction ("Build the HookProbe Motion Design Library"). What the operator asked for and what we propose are marked in
+[the last section](#open-for-the-operator).
+It extends [ADR 0091](0091-brand-brain.md) (records) and [ADR 0096](0096-story-first-creative-work-and-motion.md) (the story comes first). It replaces nothing.
+
+How to use it: [the chapter](../../brand/11-motion-library.md). What it was built from, the other programs and the measurements: [the research](../research/motion-design-library-2026-12.md).
+
+## Context
+
+The studio can make a film that nobody mistakes for a template. But what one film taught us stayed in that film: the scene of "Follow the Dot" is one program of its own, and the
+next one began with an empty file. Nobody could look up how we show an attack, whether it was tried, or whether we have used it three times already. And when somebody saw good
+work elsewhere, the link was in a chat.
+
+The operator asked for a library by creative purpose, a catalogue of professional work, skills for agents, twelve working examples, and a comparison of other tools, without a second
+factory and without anything that approves or publishes by itself.
+
+## Decision
+
+### D1. A technique is a brand record
+
+It is a JSON file in `brand/records/techniques/`, beside the claims and the assets, with the same check (K2) and the same report of what is due. What we learned from others is a
+record in `brand/records/references/`. There is no database, no service and no second list: the tables in the chapter are generated from the records.
+
+### D2. It says what it communicates before it says how it is made
+
+Purpose, feeling, when to use it and when not are fields that cannot be empty. The search looks at them, not at the effect. A library sorted by effect would give us more effects.
+
+### D3. Four states, and one of them is the operator's
+
+`proposed`, `tested`, `approved`, `deprecated`. An agent may write the first two. `tested` needs an example that was drawn, its picture, and a sentence that says what somebody saw. A
+sound needs a person who heard it. `approved` needs the pull request in which the operator said yes.
+
+### D4. An approved technique cannot change quietly
+
+- **The seal** covers every word of its meaning and behaviour, and its picture. This is the seal of ADR 0091.
+- **The fingerprint** covers the function that draws the example, and the kit below it. If the code changes, the entry must be drawn and looked at again (rule A2).
+- **The picture** on file is compared with the new one when it is drawn again. An approved entry whose picture changed cannot be recorded: it needs a new version and a new yes.
+
+An entry may name one of the nine brand movements. It cannot add one or change what one means: they stay in `motion.json`, and the operator decides on them.
+
+### D5. Blender first, with one small kit
+
+The examples are plain functions on `tools/brand/film_kit.py`: fields, a memory, a camera with weight, room for words. The kit is code and not an add-on, so a change is a line in a pull request.
+It uses the device that was measured for "Follow the Dot", so there is still one model of it. The film engine is not changed.
+
+**No agent gets an open door into Blender.** A program that lets a model run any code in Blender can also read and send any file of this computer. Our way is a script in a pull request.
+
+### D6. A new program or a model is a decision of its own
+
+The library may describe a technique that needs something new. It then stays `proposed`, and the check refuses to call it tested. A picture that a model made is refused by the benchmark
+until its file names the model, its licence, the words, the day, the cost and the pull request of the operator's yes.
+
+### D7. Skills, not more agents
+
+Seven skills in `.claude/skills/` tell any agent how to do one part of the work, and use the commands of this library. The number of our agents stays 11
+([ADR 0013](0013-cortex-evolution-apis.md)).
+
+## Alternatives
+
+| Alternative | Why not |
+|---|---|
+| A folder of videos and links | Nobody can search a meaning in it, and nobody knows what is allowed |
+| Blender asset files | They cannot be read in a pull request, and a check cannot say what changed |
+| Motion Canvas for diagrams | We tried it. The picture and the time are the same as with our own page, and it adds 33 packages. The last release is from December 2024 |
+| A visual service with a database | A second truth beside the records, and somebody has to run it |
+
+## Consequences
+
+- **Good:** the next film starts from what works. A reviewer sees which techniques are only an idea. What repeats is found.
+- **Cost:** each change of the kit asks for all examples to be drawn and looked at again: about four minutes of drawing, and the time to look. That is intended.
+- **Risk:** a library invites people to put films together from parts. That is why the story comes first, `avoid` cannot be empty, and `repeats` compares a film with our other ones.
+- **Not solved:** whether something is beautiful. The checks know if an entry is complete and unchanged. A person says if it is good.
+
+## Open for the operator
+
+1. **Asked for by the operator:** the library, its states, the approval by the operator only, the seven skills, the examples, the comparison. **Ours:** the form of the record, rule A2, the fingerprint, that a
+   sound needs a listener, and the kit.
+2. **Which techniques are approved?** None is today. We propose to look at the board together and to approve the twelve one by one.
+3. **Light in the air** (`light-in-air`) meets our rule against glow. It stays an idea until the operator says if such light is allowed for hardware.
+4. **A model for a sky or a texture:** none is proposed now. The benchmark shows no need for one.

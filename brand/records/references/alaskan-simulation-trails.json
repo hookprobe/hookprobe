@@ -1,0 +1,15 @@
+{
+  "id": "alaskan-simulation-trails",
+  "state": "found",
+  "title": "Particle Trails with Simulation Nodes in Blender 3.5",
+  "creator": "Alaskan FX",
+  "link": "https://www.youtube.com/watch?v=WsC93zbUvpE",
+  "shows": "A Simulation Zone that remembers where a particle was",
+  "works": "A trail shows the past, so one picture tells where something came from",
+  "adapt": "What passed a floor leaves an afterglow that fades. It is a memory of the light and not a line between dots",
+  "ours": "Yes, with a Simulation Zone",
+  "needs": [],
+  "licence": "YouTube's standard licence: watch it and learn from it. No picture, sound, file or layout of it may be used",
+  "read": "The title, the page and its text. Nobody has watched it with `library.py study` yet",
+  "checked": "2026-12-29"
+}

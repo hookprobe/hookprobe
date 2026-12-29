@@ -1,0 +1,61 @@
+{
+  "id": "opening-dark",
+  "state": "tested",
+  "version": "0.1.0",
+  "name": "The dark opens",
+  "category": "effects",
+  "also": [
+    "veil",
+    "reveal",
+    "depth compositing",
+    "fade",
+    "environment change",
+    "atmosphere"
+  ],
+  "purpose": "Under what you saw there is more",
+  "feels": "Discovery",
+  "looks": "A ground that looked solid becomes clear, and a world is under it",
+  "use": "to change the environment while the camera goes on",
+  "avoid": "as a plain fade to black. A cut is more honest",
+  "assets": [],
+  "inputs": [
+    "The height, and when it opens"
+  ],
+  "behaves": "The dark is a thin sheet. It goes away in about a second and a half while something in front of it stays",
+  "camera": "It must be on its way already",
+  "light": "What is below gets its light while the dark goes",
+  "sound": "The air of the camera",
+  "build": "`Stage.veil`: a sheet in the exact colour of the ground",
+  "engines": [
+    "Blender"
+  ],
+  "needs": [],
+  "reuse": "Between any two places, one above the other",
+  "cost": "Little",
+  "brand": "It has the colour of the ground, so nobody sees it before it goes",
+  "movements": [
+    "scene.transition"
+  ],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "Ours, to join the grid and the device",
+  "references": [],
+  "checks": [
+    "Nothing below is seen too early",
+    "What stays in front is not covered by it"
+  ],
+  "example": {
+    "file": "tools/brand/film_examples.py",
+    "name": "macro-dive",
+    "seconds": 5
+  },
+  "preview": {
+    "file": "brand/motion-library/macro-dive.jpg",
+    "sha256": "bca3170418395459b7e940fd1bbd8f2f2c344fbf97c0efc5c7a113d1cbc4b4d1"
+  },
+  "tested": {
+    "day": "2026-12-29",
+    "with": "Blender 5.3.0",
+    "code": "c01a26bc7f95b6a7",
+    "seen": "The grid goes out while the board comes up under the same amber dot, and the dot ends as a light on the processor. No cut"
+  }
+}

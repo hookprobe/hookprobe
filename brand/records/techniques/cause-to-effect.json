@@ -1,0 +1,63 @@
+{
+  "id": "cause-to-effect",
+  "state": "tested",
+  "version": "0.1.0",
+  "name": "A line with a direction",
+  "category": "graphics",
+  "also": [
+    "line",
+    "connector",
+    "diagram",
+    "arrow",
+    "connected",
+    "relation"
+  ],
+  "purpose": "This led to that",
+  "feels": "Order in the head",
+  "looks": "A thin line grows from one thing to the next, and then its name appears",
+  "use": "in a graph, for a relation that the product knows",
+  "avoid": "between the dots of the grid, or for things that only stand near each other",
+  "assets": [],
+  "inputs": [
+    "Two places, a name, a time"
+  ],
+  "behaves": "It grows in under half a second, from the cause to the effect. Its name comes when it has arrived",
+  "camera": "It must be seen from above or from the side",
+  "light": "None",
+  "sound": "One `note` when it arrives",
+  "build": "`line` in film_examples.py: a round thread, so that it is there from every side",
+  "engines": [
+    "Blender"
+  ],
+  "needs": [],
+  "reuse": "Any graph",
+  "cost": "None",
+  "brand": "1 unit thick, the light grey. Never an arrow with a head: the growing tells the direction",
+  "movements": [
+    "network.connect"
+  ],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "The movement `network.connect`",
+  "references": [
+    "motion-canvas-in-depth"
+  ],
+  "checks": [
+    "It grows from the cause",
+    "Its name is a relation in the code"
+  ],
+  "example": {
+    "file": "tools/brand/film_examples.py",
+    "name": "evidence-graph",
+    "seconds": 5
+  },
+  "preview": {
+    "file": "brand/motion-library/evidence-graph.jpg",
+    "sha256": "6aeee51c9d43507742c04c608dedf2e704b2c21dbff8dbc4d12ad61a89443d7c"
+  },
+  "tested": {
+    "day": "2026-12-29",
+    "with": "Blender 5.3.0",
+    "code": "8e59fa70b8268977",
+    "seen": "Three records come forward from many, and two lines grow with their names. All words can be read at the end, square"
+  }
+}

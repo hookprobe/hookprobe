@@ -1,0 +1,68 @@
+{
+  "id": "ethernet-passage",
+  "state": "tested",
+  "version": "0.1.0",
+  "name": "In through the port",
+  "category": "transitions",
+  "also": [
+    "ethernet",
+    "camera through object",
+    "passage",
+    "door",
+    "traffic",
+    "physical interface"
+  ],
+  "purpose": "The danger comes in through the same door as everybody else",
+  "feels": "Tension: one sees it, and nobody has stopped it yet",
+  "looks": "A stream of white points goes into a network port. One is red. We follow it past the gold contacts and over the board to the processor",
+  "use": "where a story goes from the network into the device, and the attack goes with it",
+  "avoid": "for ordinary traffic without an event. Then the way is long and nothing happens",
+  "assets": [
+    "The device in film_journey.py"
+  ],
+  "inputs": [
+    "The way",
+    "How many points",
+    "When the wall opens"
+  ],
+  "behaves": "The stream has room outside and is narrow inside. Who comes close to the eye makes room, so nothing stands in front of the red one",
+  "camera": "It follows the red one at its own pace, through the back wall of the port, which opens",
+  "light": "Little light in the port, more on the board. The points have their own light",
+  "sound": "`knock`, soft, when the eye goes through the wall. The air of the camera",
+  "build": "`ethernet_passage`: Sample Curve along the way of the signal, places in a round stream, and a distance to the eye",
+  "engines": [
+    "Blender"
+  ],
+  "needs": [],
+  "reuse": "The way is a curve, so the same works for a cable or a socket",
+  "cost": "About three minutes for 5 seconds",
+  "brand": "White for traffic, Raspberry for the event. A port has no opening in its back wall: say \"Illustration\"",
+  "movements": [
+    "scene.transition"
+  ],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "The passage of \"Follow the Dot\", made into a part that can be used again",
+  "references": [
+    "rasheed-follow-a-path"
+  ],
+  "checks": [
+    "The red one can be seen all the time",
+    "The camera is never inside a solid part",
+    "The points go the way that the signal really goes"
+  ],
+  "example": {
+    "file": "tools/brand/film_examples.py",
+    "name": "ethernet-passage",
+    "seconds": 5
+  },
+  "preview": {
+    "file": "brand/motion-library/ethernet-passage.jpg",
+    "sha256": "214421bcbae57b12d8dbbcc72fa552c700dc5cc676b34ad7b848872be63d4ecb"
+  },
+  "tested": {
+    "day": "2026-12-29",
+    "with": "Blender 5.3.0",
+    "code": "3cb0b1c2cd0aed61",
+    "seen": "Through the port, over the contacts and onto the board, behind the red ball. No white ball stands in front of the eye, and no streaks"
+  }
+}

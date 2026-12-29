@@ -1,0 +1,78 @@
+{
+  "id": "air-of-the-camera",
+  "state": "proposed",
+  "version": "0.1.0",
+  "name": "The air of the camera",
+  "category": "sound",
+  "also": [
+    "whoosh",
+    "movement-driven sound",
+    "wind",
+    "rush"
+  ],
+  "purpose": "We are moving",
+  "feels": "One feels the speed without hearing it",
+  "looks": "Not to be seen: a soft air, louder when the picture goes past faster",
+  "use": "under every scene in which the camera travels",
+  "avoid": "as a sound effect at a cut",
+  "assets": [],
+  "inputs": [
+    "The speed of the picture, which the camera gives by itself"
+  ],
+  "behaves": "It follows the measured speed of the picture, so it swells and calms down with the camera",
+  "camera": "It needs one that moves",
+  "light": "Any",
+  "sound": "`rush`, at a tenth of full level",
+  "build": "`Stage.felt` measures how fast the picture goes past, for each picture",
+  "engines": [
+    "Blender",
+    "film_sound.py"
+  ],
+  "needs": [],
+  "reuse": "Every scene, without a setting",
+  "cost": "None",
+  "brand": "It is never the loudest thing",
+  "movements": [],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "The sound of \"Follow the Dot\"",
+  "references": [],
+  "checks": [
+    "It is silent when the camera is still",
+    "Nobody names it when asked what they heard"
+  ],
+  "example": {
+    "file": "tools/brand/film_examples.py",
+    "name": "mission-control-reveal",
+    "seconds": 5,
+    "page": {
+      "site": "os/mission-control/dist",
+      "answers": "brand/films/data/port-scan.json",
+      "clock": 1798492470,
+      "theme": "dark",
+      "size": [
+        1280,
+        720
+      ],
+      "scale": 2
+    },
+    "screens": [
+      {
+        "open": "/investigate/incident/?id=inc:heqk:203.0.113.7",
+        "steps": [
+          {
+            "until": "document.body.innerText.includes('Port scan from')"
+          },
+          {
+            "do": "document.getElementById('tab-graph').click()"
+          }
+        ],
+        "find": {
+          "node": {
+            "css": ".chain-node",
+            "nth": 1
+          }
+        }
+      }
+    ]
+  }
+}

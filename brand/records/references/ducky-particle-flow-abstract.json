@@ -1,0 +1,15 @@
+{
+  "id": "ducky-particle-flow-abstract",
+  "state": "found",
+  "title": "Abstract Particle Flow Tutorial in Blender 4.5",
+  "creator": "Ducky 3D",
+  "link": "https://www.youtube.com/watch?v=dhYL2OTMR9o",
+  "shows": "A flow with depth, light and a soft background",
+  "works": "The near ones are large and unsharp, so a flat pattern becomes a place",
+  "adapt": "Depth of field makes the grid a place. Its strength is one number of the camera, the same in every scene",
+  "ours": "Yes, with the camera of film_kit.py",
+  "needs": [],
+  "licence": "YouTube's standard licence: watch it and learn from it. No picture, sound, file or layout of it may be used",
+  "read": "The title, the page and its text. Nobody has watched it with `library.py study` yet",
+  "checked": "2026-12-29"
+}

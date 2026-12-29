@@ -70,3 +70,4 @@ __pycache__/
 # Finished brand files (tools/brand/export.py)
 out/brand-kit/
 out/films/
+out/motion-library/

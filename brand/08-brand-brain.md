@@ -13,6 +13,7 @@ What HookProbe knows about itself, in a form that a person can read and a progra
 | How it looks | [`DESIGN.md`](../DESIGN.md), from `tokens.json` | Exists |
 | Whether it is true | [`records/claims/`](records/claims/), as a table in [Voice](02-voice.md) | Exists |
 | Whether we may use this file | [`records/assets/`](records/assets/), as tables in [Applications](04-applications.md); the logo files are in [`assets.json`](assets.json) | Exists |
+| How we show it in a moving picture | [`records/techniques/`](records/techniques/) and [`records/references/`](records/references/), as tables in [The motion library](11-motion-library.md) | Format and check exist; no entry is approved |
 | Where we speak in public | [`channels.json`](channels.json) | Exists |
 | Who made it, with whom and when | Production records, in the website's private repository | Format and check exist |
 | What a page is for | Page records, in the website's private repository | Format and check exist |
@@ -123,6 +124,11 @@ An asset is a file that we use again: a picture, a diagram, an animation, a temp
 - **A claim that ends is found.** If an asset states a claim that may not be used any more, the check names the asset.
 - **A generated file has no record of its own.** The logo files, the pictures made from briefs and the files in `brand/dist/` follow their source.
 - **Not here:** the board pictures in `hardware/`. The design scripts make them, and [`hardware/README.md`](../hardware/README.md) gives their licence.
+
+## Techniques and references
+
+A technique is a way of moving that says something; a reference is somebody else's work that we learned from. Their fields and states are in [The motion library](11-motion-library.md#states). They
+follow the rules above, with two differences: their states are `proposed`, `tested`, `approved` and `deprecated`, and an entry carries a fingerprint of the code that drew its example (rule A2).
 
 ## Productions
 
