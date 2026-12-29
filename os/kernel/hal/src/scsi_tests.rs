@@ -28,6 +28,12 @@ struct State {
     pauses: u32,
     gone: bool,
     only_short: bool,
+    /// What it says of its write cache: nothing, or on or off; in the long form only; and the bytes before the page.
+    wce: Option<bool>,
+    only_ten: bool,
+    blocks: usize,
+    /// The answer to "empty the cache".
+    sync: Option<[u8; RESP]>,
     /// Overrides the bytes left over.
     left: Option<u32>,
 }
@@ -41,7 +47,7 @@ fn answer(response: u8, status: u8, sense: &[u8]) -> [u8; RESP] {
     r[12..12 + sense.len()].copy_from_slice(sense);
     r
 }
-fn sense(key: u8, asc: u8, ascq: u8) -> [u8; RESP] {
+fn told(key: u8, asc: u8, ascq: u8) -> [u8; RESP] {
     let mut s = [0; 18];
     (s[0], s[2], s[12], s[13]) = (0x70, key, asc, ascq);
     answer(0, 2, &s)
@@ -78,7 +84,7 @@ impl Bus for Fake {
                 s.luns.iter().for_each(|l| out.extend(l));
             }
             0x12 => out = { let mut b = vec![0; 36]; b[0] = if here { s.kind } else { 0x7f }; b },
-            _ if !here => return Some(sense(5, 0x25, 0)),
+            _ if !here => return Some(told(5, 0x25, 0)),
             0x9e if !s.only_short => {
                 out.extend(last.to_be_bytes());
                 out.extend(s.block.to_be_bytes());
@@ -94,18 +100,33 @@ impl Bus for Fake {
                 assert_eq!(matches!(data, Data::Out(_)), c[0] & 2 != 0, "reads read and writes write");
                 match data {
                     Data::In(b) => b.copy_from_slice(&s.cache[r]),
-                    Data::Out(b) => s.cache[r].copy_from_slice(b),
+                    Data::Out(b) => {
+                        s.cache[r.clone()].copy_from_slice(b);
+                        if s.wce == Some(false) {
+                            s.medium[r].copy_from_slice(b);
+                        }
+                    }
                     Data::None => panic!(),
                 }
                 let mut a = answer(0, 0, &[]);
                 a[4..8].copy_from_slice(&s.left.unwrap_or(0).to_le_bytes());
                 return Some(a);
             }
+            0x1a | 0x5a if s.wce.is_some() && (c[0] == 0x5a || !s.only_ten) => {
+                assert_eq!((c[1], c[2]), (8, 8), "no descriptors, the caching page");
+                let mut page = vec![0x88, 18, if s.wce == Some(true) { 4 } else { 0xfb }];
+                page.resize(20, 0);
+                let n = s.blocks + page.len();
+                out = if c[0] == 0x1a { vec![n as u8 + 3, 0, 0, s.blocks as u8] } else { vec![0, n as u8 + 6, 0, 0, 0, 0, 0, s.blocks as u8] };
+                out.extend(vec![0x55; s.blocks]);
+                out.extend(page);
+            }
+            0x35 if s.sync.is_some() => return s.sync,
             0x35 => {
                 s.medium = s.cache.clone();
                 return Some(answer(0, 0, &[]));
             }
-            _ => return Some(sense(5, 0x20, 0)),
+            _ => return Some(told(5, 0x20, 0)),
         }
         let Data::In(b) = data else { panic!() };
         let n = out.len().min(b.len());
@@ -128,7 +149,7 @@ fn fake(target: u8, lun: u16) -> Fake {
     let l = lun.to_be_bytes();
     let luns = vec![[0, 0, 0, 0, 0, 0, 0, 0], [if lun > 255 { 0x40 | l[0] } else { 0 }, l[1], 0, 0, 0, 0, 0, 0]];
     let luns = if lun == 0 { luns[..1].to_vec() } else { luns };
-    Fake(Rc::new(RefCell::new(State { cache: medium.clone(), medium, unit: Unit { target, lun }, luns, kind: 0, block: 512, faults: VecDeque::new(), log: vec![], asked: vec![], list: None, last: None, pauses: 0, gone: false, only_short: false, left: None })))
+    Fake(Rc::new(RefCell::new(State { cache: medium.clone(), medium, unit: Unit { target, lun }, luns, kind: 0, block: 512, faults: VecDeque::new(), log: vec![], asked: vec![], list: None, last: None, pauses: 0, gone: false, only_short: false, wce: Some(true), only_ten: false, blocks: 0, sync: None, left: None })))
 }
 fn open(f: &Fake) -> Result<Disk<Fake>, &'static str> {
     Disk::find(f.clone(), 255, 4096, |_| true)
@@ -220,7 +241,7 @@ fn a_list_of_units_that_lies() {
     assert!(open(&f).is_err());
     // it cannot list: unit 0 is tried
     let f = fake(0, 0);
-    f.0.borrow_mut().faults.push_back((sense(5, 0x20, 0), false));
+    f.0.borrow_mut().faults.push_back((told(5, 0x20, 0), false));
     assert!(open(&f).is_ok());
 }
 
@@ -244,7 +265,7 @@ fn reading_in_pieces_and_never_past_the_end() {
 fn the_long_form_beyond_two_terabytes() {
     let (f, mut d) = ready();
     d.sectors = 1 << 40;
-    f.0.borrow_mut().faults.extend([(sense(3, 0, 0), false), (sense(3, 0, 0), false)]);
+    f.0.borrow_mut().faults.extend([(told(3, 0, 0), false), (told(3, 0, 0), false)]);
     let mut b = [0; 512];
     assert!(d.read_block(0xffff_ffff, &mut b).is_err() && d.read_block(0x1_0000_0000, &mut b).is_err());
     let s = f.0.borrow();
@@ -282,7 +303,7 @@ fn writes_go_only_into_the_open_partition() {
 #[test]
 fn a_flush_says_yes_only_for_what_the_disk_still_has() {
     // the disk forgets its cache between write and flush, told by a sense code or by the controller
-    for reset in [sense(6, 0x29, 0), sense(6, 0x29, 2), answer(4, 0, &[])] {
+    for reset in [told(6, 0x29, 0), told(6, 0x29, 2), answer(4, 0, &[])] {
         let (f, mut d) = ready();
         d.write(100, &[1; 512]).unwrap();
         f.0.borrow_mut().faults.push_back((reset, true));
@@ -312,11 +333,74 @@ fn a_flush_says_yes_only_for_what_the_disk_still_has() {
         assert!(d.flush().is_err());
     }
     // the flush itself fails
-    for a in [sense(3, 0xc, 0), sense(5, 0x20, 0), answer(9, 0, &[])] {
+    for a in [told(3, 0xc, 0), told(5, 0x20, 0), answer(9, 0, &[])] {
         let (f, mut d) = ready();
         d.write(100, &[1; 512]).unwrap();
-        f.0.borrow_mut().faults.push_back((a, false));
+        f.0.borrow_mut().sync = Some(a);
         assert!(d.flush().is_err());
+        assert!(d.flush().is_err());
+    }
+}
+
+/// Oracle's disk: no write cache, and it refuses the command that empties one.
+#[test]
+fn a_disk_without_a_write_cache_is_not_told_to_empty_it() {
+    let refusal = Some(told(5, 0x20, 0));
+    for (only_ten, blocks) in [(false, 0), (false, 8), (true, 0), (true, 8)] {
+        let (f, mut d) = ready();
+        (f.0.borrow_mut().only_ten, f.0.borrow_mut().blocks, f.0.borrow_mut().sync) = (only_ten, blocks, refusal);
+        assert_eq!(d.write_cache(), Some(true));
+        d.write(100, &[1; 512]).unwrap();
+        assert!(d.flush().is_err(), "a cache that cannot be emptied");
+        assert_eq!(d.refused(), Some(Refused { command: 0x35, response: 0, status: 2, sense: (5, 0x20, 0) }));
+        f.0.borrow_mut().wce = Some(false);
+        assert_eq!(d.write_cache(), Some(false));
+        assert!(d.flush().is_err(), "the write before is not made good by the new answer");
+        d.write(100, &[2; 512]).unwrap();
+        f.0.borrow_mut().log.clear();
+        assert!(d.flush().is_ok());
+        assert!(f.0.borrow().log.iter().all(|c| c[0] != 0x35));
+        assert_eq!(f.0.borrow().medium[51200], 2);
+        // a reset is still heard of, and an earlier write that failed
+        for a in [told(6, 0x29, 0), answer(4, 0, &[]), answer(0, 2, &[0x71, 0, 3, 0])] {
+            d.write(100, &[2; 512]).unwrap();
+            f.0.borrow_mut().faults.push_back((a, false));
+            assert!(d.flush().is_err());
+        }
+        d.write(100, &[2; 512]).unwrap();
+        assert!(d.flush().is_ok());
+        // it does not say, or not clearly: then it has a cache
+        f.0.borrow_mut().wce = None;
+        assert_eq!(d.write_cache(), None);
+        d.write(100, &[2; 512]).unwrap();
+        assert!(d.flush().is_err());
+        f.0.borrow_mut().sync = None;
+        d.write(100, &[2; 512]).unwrap();
+        assert!(d.flush().is_ok());
+    }
+}
+
+/// Each answer in which something is wrong says nothing, whatever stands in the place of the cache bit.
+#[test]
+fn a_caching_page_that_is_not_one() {
+    struct Page(Vec<u8>, u32);
+    impl Bus for Page {
+        fn run(&self, q: &[u8; REQ], data: Data<'_>) -> Option<[u8; RESP]> {
+            assert_eq!(q[19], 0x1a, "only a refusal leads to the long form");
+            let Data::In(b) = data else { panic!() };
+            b[..self.0.len()].copy_from_slice(&self.0);
+            let mut a = answer(0, 0, &[]);
+            a[4..8].copy_from_slice(&self.1.to_le_bytes());
+            Some(a)
+        }
+        fn pause(&self, _: u32) {}
+    }
+    let ask = |b: &[u8], left| Disk { bus: Page(b.to_vec(), left), unit: Unit { target: 0, lun: 0 }, sectors: 9, step: 512, id: Cell::new(0), window: None, dirty: Cell::new(false), lost: Cell::new(false), refused: Cell::new(None) }.write_cache();
+    let good = [23, 0, 0, 0, 8, 18, 0, 0];
+    assert_eq!((ask(&good, 12), ask(&good, 29), ask(&good, 30)), (Some(false), Some(false), None), "the bytes that came");
+    assert_eq!((ask(&[6, 0, 0, 0, 8, 18, 4], 0), ask(&[5, 0, 0, 0, 8, 18, 4], 0)), (Some(true), None), "the bytes it speaks of");
+    for bad in [[23, 0, 0, 0, 10, 18, 0, 0], [23, 0, 0, 0, 0x48, 18, 0, 0], [23, 0, 0, 0, 8, 0, 0, 0], [23, 0, 0, 1, 8, 18, 0, 0], [23, 0, 0, 255, 8, 18, 0, 0], [0; 8], [255; 8]] {
+        assert_eq!(ask(&bad, 0), None, "{bad:?}");
     }
 }
 
@@ -324,7 +408,7 @@ fn a_flush_says_yes_only_for_what_the_disk_still_has() {
 fn answers_that_ask_to_try_again() {
     let mut desc = [0u8; 8];
     (desc[0], desc[1], desc[2]) = (0x72, 6, 0x2a);
-    for a in [sense(6, 0x2a, 9), sense(2, 4, 1), sense(0xb, 0, 0), answer(0, 8, &[]), answer(0, 0x28, &[]), answer(5, 0, &[]), answer(0, 2, &desc)] {
+    for a in [told(6, 0x2a, 9), told(2, 4, 1), told(0xb, 0, 0), answer(0, 8, &[]), answer(0, 0x28, &[]), answer(5, 0, &[]), answer(0, 2, &desc)] {
         let (f, d) = ready();
         f.0.borrow_mut().faults.extend([(a, false); 3]);
         assert!(d.read_block(100, &mut [0; 512]).is_ok());
@@ -333,23 +417,23 @@ fn answers_that_ask_to_try_again() {
         assert!(d.read_block(100, &mut [0; 512]).is_err(), "not for ever");
         assert_eq!(f.0.borrow().log.len(), 4 + TRIES as usize);
     }
-    for a in [sense(3, 0x11, 0), sense(4, 0, 0), sense(2, 4, 2), sense(2, 0x3a, 0), sense(2, 0x3a, 1), answer(1, 0, &[]), answer(3, 0, &[]), answer(6, 0, &[]), answer(9, 0, &[]), answer(77, 0, &[]), answer(0, 0x18, &[]), answer(0, 2, &[]), answer(0, 2, &[0x55; 90])] {
+    for a in [told(3, 0x11, 0), told(4, 0, 0), told(2, 4, 2), told(2, 0x3a, 0), told(2, 0x3a, 1), answer(1, 0, &[]), answer(3, 0, &[]), answer(6, 0, &[]), answer(9, 0, &[]), answer(77, 0, &[]), answer(0, 0x18, &[]), answer(0, 2, &[]), answer(0, 2, &[0x55; 90])] {
         let (f, d) = ready();
         f.0.borrow_mut().faults.push_back((a, false));
         assert_eq!(d.read_block(100, &mut [0; 512]), Err(BlockErr::Io));
         assert_eq!(f.0.borrow().log.len(), 1, "and no second time");
     }
     let (f, d) = ready();
-    f.0.borrow_mut().faults.push_back((sense(1, 0x17, 0), false));
+    f.0.borrow_mut().faults.push_back((told(1, 0x17, 0), false));
     assert!(d.read_block(100, &mut [0; 512]).is_ok(), "read with a repair");
     let (f, mut d) = ready();
-    f.0.borrow_mut().faults.push_back((sense(7, 0x27, 0), false));
+    f.0.borrow_mut().faults.push_back((told(7, 0x27, 0), false));
     assert_eq!(d.write(100, &[0; 512]), Err(BlockErr::WriteRefused));
 }
 
 #[test]
 fn a_sense_length_that_lies() {
-    let mut r = sense(6, 0x29, 0);
+    let mut r = told(6, 0x29, 0);
     r[..4].copy_from_slice(&u32::MAX.to_le_bytes());
     assert_eq!(judge(&r), Said::AgainAfterReset);
     r[..4].copy_from_slice(&0u32.to_le_bytes());

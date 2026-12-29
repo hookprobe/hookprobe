@@ -42,6 +42,15 @@ pub fn boot_start<D: BlockDev>(dev: &D, mbr: u64) -> u64 {
     gpt::find(dev, &gpt::ESP).ok().flatten().map_or(mbr, |p| p.first())
 }
 
+/// What the disk says of its write cache.
+fn cache(d: &VirtioScsi) -> &'static str {
+    match d.write_cache() {
+        Some(true) => "on",
+        Some(false) => "off",
+        None => "not told",
+    }
+}
+
 /// `[P-scsi]`: the disk is there, its boot partition is readable, and a long read gives what single ones give.
 pub fn selftest() -> bool {
     let d = match slot() {
@@ -62,8 +71,8 @@ pub fn selftest() -> bool {
     let past = d.read_block(d.block_count(), &mut one).is_err();
     let ok = fat && same && past;
     let u = d.unit();
-    kprint!(" [P-scsi] {} disk {}:{}, {} MiB, boot partition at sector {} (FAT32 {}), long read = single reads {}, past the end refused {}\n",
-        if ok { "PASS" } else { "FAIL" }, u.target, u.lun, d.block_count() / 2048, first, fat, same, past);
+    kprint!(" [P-scsi] {} disk {}:{}, {} MiB, boot partition at sector {} (FAT32 {}), long read = single reads {}, past the end refused {}, write cache {}\n",
+        if ok { "PASS" } else { "FAIL" }, u.target, u.lun, d.block_count() / 2048, first, fat, same, past, cache(d));
     #[cfg(feature = "scsigate")]
     return ok & write_gate(d);
     #[cfg(not(feature = "scsigate"))]
@@ -116,5 +125,8 @@ fn write_gate(d: &mut VirtioScsi) -> bool {
     ok &= check(d, buf, n) && kept && refused;
     kprint!(" [P-scsi-write] {} start {}: what start {} wrote is there {}, writes outside refused {}, 1 MiB written, flushed and read back\n",
         if ok { "PASS" } else { "FAIL" }, n, before, kept, refused);
+    if let Some(r) = d.refused().filter(|_| !ok) {
+        kprint!(" [P-scsi-write] last command refused: {:#04x}, response {}, status {}, sense {:x}/{:02x}/{:02x}, write cache {}\n", r.command, r.response, r.status, r.sense.0, r.sense.1, r.sense.2, cache(d));
+    }
     ok
 }

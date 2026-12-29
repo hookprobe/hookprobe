@@ -187,6 +187,12 @@ impl VirtioScsi {
     pub fn unit(&self) -> Unit {
         self.0.unit()
     }
+    pub fn write_cache(&self) -> Option<bool> {
+        self.0.write_cache()
+    }
+    pub fn refused(&self) -> Option<hal::scsi::Refused> {
+        self.0.refused()
+    }
 
     /// Open one partition for writing (`hal::scsi`: never the boot partition). Without `p15-write` nothing can be written.
     #[cfg(feature = "p15-write")]
