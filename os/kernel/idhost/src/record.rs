@@ -29,7 +29,7 @@
 //! With the power, what was not kept yet is lost: up to [`GATHER_SECS`], and everything since the store went away. A change
 //! never is, and [`Flaw::Late`] says when the store does not keep entries.
 use crate::watch::{Finding, Kind as Attack};
-use crate::{Alarm, Event, Host, Job, State, What, Written, ATTACKS, JOB_SECS, RETRY_SECS};
+use crate::{Alarm, Event, Host, Job, State, What, Written, JOB_SECS, RETRY_SECS};
 use heqk_iam::{Ended, Refusal, Time, Why};
 use heqk_idlog::{Refused, Role};
 use heqk_idstore::{numbered, Kind, Reply, Request, MAX_ENTRY, SEAL};
@@ -170,7 +170,7 @@ impl Record {
     /// Is there a place that nobody else has a right to?
     fn fits(&self, event: &Event) -> bool {
         let class = event.class();
-        let of = |user: u64| self.open.iter().flatten().filter(|(_, e)| e.class() == class && !e.of_admin() && e.person() == Some(user)).count();
+        let of = |user: u64| self.open.iter().flatten().filter(|(_, e)| e.class() == class && e.person() == Some(user)).count();
         // left for others, and at most for this person
         let (spare, most) = match event {
             Event::Refused(Refusal { user: None, .. }) => (KNOWN, None),
@@ -233,8 +233,6 @@ impl Record {
                 self.late = true;
                 self.found(Flaw::Late);
             }
-        } else {
-            (self.waits, self.late) = (None, false);
         }
         let (bit, flaw) = FLAWS.into_iter().find(|(bit, _)| self.flaws & bit != 0)?;
         self.flaws &= !bit;
@@ -278,7 +276,8 @@ impl Record {
             e => e.alert(),
         };
         let urgent = self.write_flaws != 0 || self.open.iter().flatten().any(|(_, e)| now(e));
-        let full = self.room(INSIDE) <= ADMINS || self.room(ATTACKS) == 0;
+        // The places for attacks cannot fill up in silence: half of them are for those that are urgent.
+        let full = self.room(INSIDE) <= ADMINS;
         if !(urgent || full || time.up.saturating_sub(self.since?) >= GATHER_SECS) {
             return None;
         }
@@ -746,6 +745,194 @@ mod tests {
         assert_eq!(r.close(Time { up: 0, clock: None }), Some(()));
         assert_eq!((r.len, PLACES.iter().sum::<usize>()), (MAX_PLAIN, EVENTS));
         assert!(core::mem::size_of::<Record>() < 6000, "{}", core::mem::size_of::<Record>());
+    }
+
+    type H = Host<2, 2, 2, 8>;
+    const CHANGED: Event = Event::Changed { number: 1, by: 1, whom: 3, what: What::Removed, admin_less: false };
+
+    /// A started customer with no change yet, and a record whose end is known.
+    fn ready() -> (H, Record) {
+        let mut h = H::empty();
+        (h.state, h.key) = (State::Ready, Some(heqk_idstore::CustomerKey::new(&[7; 32])));
+        let mut r = Record::new();
+        (r.next, r.changes) = (Some(1), Some(0));
+        (h, r)
+    }
+    fn at(up: u64) -> Time {
+        Time { up, clock: Some(1_800_000_000 + up) }
+    }
+    fn add(r: &mut Record, events: impl IntoIterator<Item = Event>) -> usize {
+        let before = r.open.iter().flatten().count();
+        events.into_iter().for_each(|e| r.add(e, at(0)));
+        r.open.iter().flatten().count() - before
+    }
+
+    #[test]
+    fn what_the_host_had_no_place_for_is_counted_too() {
+        let (mut h, mut r) = ready();
+        for _ in 0..2 {
+            h.missed = [1, 2, 3, u32::MAX - 1];
+            r.take(&mut h, at(0), |_| panic!());
+        }
+        assert_eq!((r.missed, h.missed), ([2, 4, 6, u32::MAX], [0; CLASSES]));
+    }
+
+    #[test]
+    fn everybody_has_places_of_their_own() {
+        // stops and starts leave a place for a change
+        let (_, mut r) = ready();
+        assert_eq!((add(&mut r, [Event::Stopped(Alarm::Own); 9]), r.missed), (3, [0, 0, 0, 6]));
+        assert_eq!(add(&mut r, [CHANGED]), 1);
+        // many people leave places for what admins do
+        let (_, mut r) = ready();
+        assert_eq!(add(&mut r, (1..=30).map(Event::SignedIn)), PLACES[INSIDE] - ADMINS);
+        assert_eq!(add(&mut r, [Event::Proposed { by: 1 }; 3]), ADMINS);
+        // and what somebody did as an admin does not use up their own places
+        let (_, mut r) = ready();
+        assert_eq!(add(&mut r, [Event::Proposed { by: 1 }; EACH]), EACH);
+        assert_eq!(add(&mut r, [Event::SignedIn(1); EACH + 1]), EACH);
+    }
+
+    #[test]
+    fn a_full_entry_does_not_wait() {
+        let (_, mut r) = ready();
+        add(&mut r, (1..16).map(Event::SignedIn));
+        assert_eq!(r.close(at(GATHER_SECS - 1)), None);
+        add(&mut r, [Event::SignedIn(16)]);
+        assert_eq!(r.close(at(0)), Some(()));
+        // attacks that anybody can cause wait, however many: they never fill their places
+        let (_, mut r) = ready();
+        assert_eq!(add(&mut r, [Event::Attack(Finding { kind: Attack::Guessing, user: None, address: [7; 16], count: 9 }); 20]), 4);
+        assert_eq!((r.close(at(GATHER_SECS - 1)), r.close(at(GATHER_SECS))), (None, Some(())));
+    }
+
+    #[test]
+    fn a_change_is_done_when_it_is_on_record() {
+        let (mut h, mut r) = ready();
+        h.last = Some([5; 32]);
+        assert_eq!((r.written(&h, &[5; 32]), r.holds()), (Written::Yes, false));
+        // not taken yet
+        h.events[0] = Some(CHANGED);
+        assert_eq!((r.written(&h, &[5; 32]), r.holds()), (Written::WillBe, false));
+        // taken, but in no entry
+        r.take(&mut h, at(0), |_| {});
+        assert_eq!((r.written(&h, &[5; 32]), r.holds()), (Written::WillBe, true));
+        // in an entry that the store does not have
+        r.close(at(0)).unwrap();
+        assert_eq!((r.written(&h, &[5; 32]), r.holds()), (Written::WillBe, true));
+        let (job, _) = r.need(&h, at(0), &mut [0; heqk_idstore::MAX_REQUEST]).unwrap();
+        r.replied(&h, job, Some(&kept()), at(0));
+        assert_eq!((r.written(&h, &[5; 32]), r.holds(), r.last()), (Written::Yes, false, Some(1)));
+    }
+
+    fn kept() -> Vec<u8> {
+        let mut b = [0; 64];
+        let n = Reply::Kept.encode(&mut b).unwrap();
+        b[..n].to_vec()
+    }
+
+    /// The chain and the record count changes. While one of them is on its way they differ, and nothing is wrong.
+    #[test]
+    fn a_change_on_its_way_is_no_cut() {
+        let (h, mut r) = ready();
+        r.changes = Some(1);
+        r.holds = true;
+        assert_eq!(r.flaw(&h, at(0)), None);
+        r.holds = false;
+        assert_eq!((r.flaw(&h, at(0)), r.flaw(&h, at(0)), r.changes), (Some(Flaw::Cut), None, Some(0)));
+    }
+
+    /// From when on an entry is late: at once for a change, after the time of collecting for the rest.
+    #[test]
+    fn late() {
+        let first_late = |r: &mut Record, h: &H| (0..1000).find(|up| r.flaw(h, at(*up)) == Some(Flaw::Late));
+        // nothing to keep
+        let (h, mut r) = ready();
+        assert_eq!(first_late(&mut r, &h), None);
+        // a change that no entry takes, because the store does not say where the record ends
+        add(&mut r, [CHANGED]);
+        r.next = None;
+        assert_eq!(first_late(&mut r, &h), Some(LATE_SECS));
+        // the same with anything else
+        let (h, mut r) = ready();
+        add(&mut r, [Event::SignedIn(1)]);
+        r.next = None;
+        assert_eq!(first_late(&mut r, &h), Some(GATHER_SECS + LATE_SECS));
+        assert_eq!(first_late(&mut r, &h), None); // said once
+        // an entry without a change that the store does not take
+        let (h, mut r) = ready();
+        add(&mut r, [Event::SignedIn(1)]);
+        r.close(at(GATHER_SECS)).unwrap();
+        assert_eq!((r.since, first_late(&mut r, &h)), (None, Some(LATE_SECS)));
+    }
+
+    /// Each entry has the whole time again, also when the next one was waiting behind it, and may be late again.
+    #[test]
+    fn late_starts_anew_with_each_entry() {
+        let (h, mut r) = ready();
+        let mut out = [0; heqk_idstore::MAX_REQUEST];
+        add(&mut r, [Event::SignedIn(1)]);
+        let (job, _) = r.need(&h, at(GATHER_SECS), &mut out).unwrap();
+        assert_eq!(r.flaw(&h, at(GATHER_SECS)), None);
+        add(&mut r, [Event::SignedIn(2)]);
+        let until = GATHER_SECS + LATE_SECS;
+        r.replied(&h, job, Some(&kept()), at(until - 1));
+        assert_eq!((r.flaw(&h, at(until - 1)), r.flaw(&h, at(until))), (None, None));
+        assert_eq!(r.flaw(&h, at(until - 1 + LATE_SECS)), Some(Flaw::Late));
+        let (job, _) = r.need(&h, at(until - 1 + LATE_SECS), &mut out).unwrap();
+        r.replied(&h, job, Some(&kept()), at(until + LATE_SECS));
+        assert_eq!((r.waits, r.late), (None, false));
+    }
+
+    /// One request at a time, and only the answer to that one counts.
+    #[test]
+    fn an_old_answer_is_not_the_answer() {
+        let (h, mut r) = ready();
+        let mut out = [0; heqk_idstore::MAX_REQUEST];
+        add(&mut r, [CHANGED]);
+        let (old, _) = r.need(&h, at(0), &mut out).unwrap();
+        assert_eq!((r.need(&h, at(0), &mut out), r.need(&h, at(JOB_SECS - 1), &mut out)), (None, None));
+        let (new, _) = r.need(&h, at(JOB_SECS), &mut out).unwrap();
+        assert_ne!(old, new);
+        r.replied(&h, old, Some(&kept()), at(JOB_SECS));
+        assert_eq!((r.holds(), r.last(), r.need(&h, at(JOB_SECS), &mut out)), (true, None, None));
+        r.replied(&h, new, Some(&kept()), at(JOB_SECS));
+        assert_eq!((r.holds(), r.last()), (false, Some(1)));
+    }
+
+    /// A store that refuses is not asked without a pause, and the next entry names the time of the one that was made before it,
+    /// not of the last one that the store still has.
+    #[test]
+    fn after_a_refusal() {
+        for (refusal, flaw) in [(Reply::Gap, Flaw::Cut), (Reply::Taken, Flaw::Foreign)] {
+            let (h, mut r) = ready();
+            let (mut out, mut b) = ([0; heqk_idstore::MAX_REQUEST], [0; heqk_idstore::MAX_REPLY]);
+            // the store's last entry, made long ago
+            r.before = None;
+            add(&mut r, [Event::SignedIn(1)]);
+            r.close(at(100)).unwrap();
+            let mut sealed = [0; MAX_ENTRY];
+            let n = h.key.as_ref().unwrap().seal(Kind::Entry, &h.tenant, 1, &r.entry[..r.len], &mut sealed).unwrap();
+            let old = [&1u64.to_be_bytes()[..], &sealed[..n]].concat();
+            // one that it refuses
+            (r.next, r.len) = (Some(3), 0);
+            add(&mut r, [Event::SignedIn(2)]);
+            let (job, _) = r.need(&h, at(500), &mut out).unwrap();
+            let n = refusal.encode(&mut b).unwrap();
+            r.replied(&h, job, Some(&b[..n]), at(500));
+            assert_eq!((r.need(&h, at(500 + RETRY_SECS - 1), &mut out), r.flaw(&h, at(500))), (None, Some(flaw)));
+            let (job, _) = r.need(&h, at(500 + RETRY_SECS), &mut out).unwrap();
+            let mut page = heqk_idstore::PageBuilder::new(&mut b).unwrap();
+            assert!(page.add(&old));
+            let n = page.finish();
+            r.replied(&h, job, Some(&b[..n]), at(500 + RETRY_SECS));
+            assert_eq!((r.last(), r.before), (Some(1), at(500).clock));
+            // after a start only the store knows it
+            let mut fresh = Record::new();
+            let (job, _) = fresh.need(&h, at(0), &mut out).unwrap();
+            fresh.replied(&h, job, Some(&b[..n]), at(0));
+            assert_eq!((fresh.last(), fresh.before), (Some(1), at(100).clock));
+        }
     }
 
     /// Written down once, so that no later version makes the stored records unreadable without anybody noticing.
