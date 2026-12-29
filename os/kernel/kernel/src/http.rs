@@ -792,7 +792,7 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
             json(scratch, crate::upload::render)
         }
         "/api/devices" => json(scratch, |w| st.render_devices(limit(200, 256), w)),
-        "/api/access" => json(scratch, |w| crate::access::render(st, w, limit(64, 128))), // ADR 0092 step 1
+        "/api/access" => json(scratch, |w| crate::access::render(st, w, limit(64, 128))), #[cfg(feature = "actlog")] "/api/access/log" => json(scratch, |w| crate::lastrec::render(w, req.query)), // ADR 0092 step 1
         "/api/lan-access" => json(scratch, render_lan_access),
         // HookProbe Neuro N0 (`neuro`): behaviour evidence, read-only, evidence only (operator 2026-11-23: in the MVP)
         #[cfg(feature = "neuro")]

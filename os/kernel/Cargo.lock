@@ -436,6 +436,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "heqk-actlog"
+version = "0.0.26"
+dependencies = [
+ "heqk-idstore",
+]
+
+[[package]]
+name = "heqk-idstore"
+version = "0.0.26"
+dependencies = [
+ "boot-abi",
+ "chacha20poly1305",
+ "htp-noise",
+ "zeroize",
+]
+
+[[package]]
 name = "heqk-worker"
 version = "0.0.26"
 
@@ -553,6 +570,7 @@ dependencies = [
  "ed25519-compact",
  "fips205",
  "hal",
+ "heqk-actlog",
  "hsp-link",
  "hsp-wire",
  "htp-noise",
