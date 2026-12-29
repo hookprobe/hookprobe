@@ -40,6 +40,7 @@ class Scope(unittest.TestCase):
                            ("os/kernel/heqk-validation.html", ""),
                            ("os/conductor/hsp-link/src/lib.rs", "conductor"),
                            (".github/workflows/factory-plan.yml", "tools"),
+                           ("os/kernel/certreq/src/lib.rs", "kernel"),
                            ("os/kernel/iam/tests/desk.rs", "kernel identity"),
                            ("os/kernel/idhost/src/lib.rs", "kernel identity fuzz"),
                            ("os/kernel/idlog/src/lib.rs", "kernel identity fuzz"),
