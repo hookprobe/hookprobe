@@ -787,7 +787,7 @@ and when the owner erases the only device that used them. The recording gives 6,
 
 ### A6.3b · K-NIR's answer to "Follow the packet" (2026-12-29; A7 is not decided)
 
-[The design](https://github.com/hookprobe/hookprobe/pull/3312) of Mission Control's trace page proposes new edges (its A7) and a longer walk (its P1). Stage P0 keeps the classes of D2.
+[The design](../design/follow-the-packet.md) of Mission Control's trace page proposes new edges (its A7) and a longer walk (its P1). Stage P0 keeps the classes of D2.
 Measured on the same recording ([result](../research/knir-graph-walk-results-2026-12-29.json)):
 
 | Walk from a device | Of the whole graph (median) | Cut short |
