@@ -25,23 +25,25 @@ const JourneyTimeline: Component<Props> = (p) => {
     <section class="pcard" aria-label="Timeline">
       <p class="l0-label">Timeline</p>
       <div class="jt-tools" role="group" aria-label="Playback">
-        <button class="hp-btn" onClick={() => p.onAt(0)} disabled={!n()}>First</button>
         {/* The same buttons stay in place, so the keyboard keeps its place too. At an end they do nothing and say so. */}
         <button class="hp-btn" onClick={() => p.onAt(p.play.at - 1)} aria-disabled={p.play.at < 0}>Step back</button>
         <button class="hp-btn" onClick={() => (p.play.playing ? p.onPause() : p.onPlay(1))} disabled={!n()}>{p.play.playing ? 'Pause' : 'Play'}</button>
-        <button class="hp-btn" onClick={() => p.onPlay(-1)} disabled={!n()}>Play back</button>
         <button class="hp-btn" onClick={() => p.onAt(p.play.at + 1)} aria-disabled={p.play.at >= n() - 1}>Step on</button>
-        <button class="hp-btn" onClick={() => p.onAt(n() - 1)} disabled={!n()}>Last</button>
+        <button class="hp-btn jt-quiet jt-far" onClick={() => p.onPlay(-1)} disabled={!n()}>Play back</button>
         <label class="jt-speed">Speed
           <select value={String(p.play.speed)} onChange={(e) => p.onSpeed(Number(e.currentTarget.value))}>
             <For each={SPEEDS}>{(s) => <option value={String(s)}>{s}×</option>}</For>
           </select>
         </label>
       </div>
-      <label class="jt-range">
+      <div class="jt-range">
         <span>{p.play.at < 0 ? `Before the first of ${n()} steps` : `Step ${p.play.at + 1} of ${n()}`}</span>
-        <input type="range" min={-1} max={n() - 1} step={1} value={p.play.at} aria-label="Step on the timeline" onInput={(e) => p.onAt(Number(e.currentTarget.value))} />
-      </label>
+        <div class="jt-ends">
+          <button class="hp-btn jt-quiet" onClick={() => p.onAt(0)} disabled={!n()}>First</button>
+          <input type="range" min={-1} max={n() - 1} step={1} value={p.play.at} aria-label="Step on the timeline" onInput={(e) => p.onAt(Number(e.currentTarget.value))} />
+          <button class="hp-btn jt-quiet" onClick={() => p.onAt(n() - 1)} disabled={!n()}>Last</button>
+        </div>
+      </div>
       <ol class="jt-list">
         <For each={ids()}>{(id) => {
           const s = () => byId().get(id)?.[0];

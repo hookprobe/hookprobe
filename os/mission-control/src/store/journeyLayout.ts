@@ -11,10 +11,13 @@ export interface Wire { d: string; tip: string; hit: Box }
 export interface Picture { boxes: Record<string, Box>; wires: Record<string, Wire>; width: number; height: number }
 export type Dir = 'row' | 'column';
 
-/** Box, gap between boxes, gap between lanes, and the room for an answer running back; in px, per direction. */
+/**
+ * Box, gap between boxes, gap between lanes, the room for an answer running back, and the edge along and across the path;
+ * in px, per direction. In a row six boxes, a device's usual journey, fit a 1440 px screen at full size.
+ */
 const SIZE = {
-  row:    { along: 128, across: 88, gap: 84, lane: 48, back: 56, pad: 16 },
-  column: { along: 88, across: 248, gap: 64, lane: 12, back: 88, pad: 6 },
+  row:    { along: 120, across: 88, gap: 76, lane: 48, back: 56, pad: 16, side: 12 },
+  column: { along: 88, across: 248, gap: 64, lane: 12, back: 88, pad: 6, side: 6 },
 };
 const TIP = 7;
 
@@ -35,7 +38,7 @@ export function layout(nodes: ShownNode[], steps: Step[], dir: Dir): Picture {
   const row = dir === 'row';
   const P = (m: number, c: number) => (row ? `${m} ${c}` : `${c} ${m}`);
   const at = (m: number, c: number, along: number, across: number): Box => (row ? { x: m, y: c, w: along, h: across } : { x: c, y: m, w: across, h: along });
-  const mOf = (id: string) => S.pad + rank.get(id)! * (S.along + S.gap);
+  const mOf = (id: string) => S.side + rank.get(id)! * (S.along + S.gap);
   const laneOf = (id: string) => nodes[idx.get(id)!].lane ?? 0;
   const laneAt = (lane: number) => { let c = S.pad; for (let i = 0; i < lane; i++) c += wide(i) + S.lane; return c; };
   const cOf = (id: string) => laneAt(laneOf(id));
@@ -78,7 +81,7 @@ export function layout(nodes: ShownNode[], steps: Step[], dir: Dir): Picture {
   }
 
   const far = Math.max(0, ...[...rank.values()]);
-  const m = S.pad * 2 + (far + 1) * S.along + far * S.gap;
+  const m = S.side * 2 + (far + 1) * S.along + far * S.gap;
   const c = crossEnd + S.pad + (returns ? S.back + (returns - 1) * 14 : 0);
   return { boxes, wires, width: row ? m : c, height: row ? c : m };
 }

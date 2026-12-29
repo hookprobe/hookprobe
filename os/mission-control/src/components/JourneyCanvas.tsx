@@ -2,9 +2,11 @@
 /**
  * JourneyCanvas — the picture of one journey: boxes and labelled arrows (DESIGN.md, Diagrams).
  *
- * The line says how a step is known: solid = seen, double = seen and checked, dashed = concluded, dotted = nobody saw it.
+ * A whole line = somebody saw it: single, or double where it was checked too. A broken line = nobody did: dashed = concluded,
+ * thin and dashed = only stated, dotted = not seen.
  * Every step also says it in words, so nothing depends on the line or on colour. When the timeline moves by one step a
- * point runs along that line: full where the traffic was seen, hollow where it is concluded, none where nobody saw it.
+ * point runs along that line: full where the traffic was seen, hollow where it is concluded, none where nobody saw it. The next
+ * box lights up when the point arrives.
  * Boxes and steps are buttons in path order. Lists are keyed by id, so a live update changes the text of a box
  * and never draws the picture again.
  */
@@ -31,11 +33,11 @@ interface Props {
   onFold: (group: string) => void;
   /** The step the timeline has just moved along, and which way. */
   move: Move;
+  /** How wide the picture may be, whenever that changes. */
+  onRoom: (px: number) => void;
 }
 
 const ZOOM = [0.6, 0.75, 0.9, 1, 1.25, 1.5];
-/** The smallest a picture is made to fit; below it the text is too small, so it scrolls instead. */
-const FIT_MIN = 0.9;
 const STOP = { blocked: { icon: 'blocked', word: 'Blocked' }, dropped: { icon: 'close', word: 'Dropped' } } as const;
 
 const JourneyCanvas: Component<Props> = (p) => {
@@ -47,33 +49,42 @@ const JourneyCanvas: Component<Props> = (p) => {
   const stepById = createMemo(() => new Map(p.steps.map((s) => [s.id, s])));
   const nodeIds = createMemo(() => p.nodes.map((n) => n.id));
   const stepIds = createMemo(() => p.steps.map((s) => s.id));
+  const reaches = (id: string, not?: string) => id === p.nodes[0]?.id || p.steps.some((s) => s.id !== not && (s.to === id || s.from === id) && p.reached.has(s.id) && p.lit.has(s.id));
+  /** The box the running point has not reached yet. */
+  const [ahead, setAhead] = createSignal<string | null>(null);
   /** A box is lit once a lit step has reached it; the first box always is. */
-  const nodeOn = (id: string) => id === p.nodes[0]?.id || p.steps.some((s) => (s.to === id || s.from === id) && p.reached.has(s.id) && p.lit.has(s.id));
+  const nodeOn = (id: string) => ahead() !== id && reaches(id);
 
   const by = (n: number) => { const i = ZOOM.findIndex((z) => z >= zoom() - 0.001); setZoom(ZOOM[Math.max(0, Math.min(ZOOM.length - 1, (i < 0 ? 3 : i) + n))]); };
-  const fit = () => { if (view) { setZoom(p.dir === 'column' ? 1 : Math.max(FIT_MIN, Math.min(1, view.clientWidth / pic().width))); view.scrollTo({ left: 0, top: 0 }); } };
-
-  // Fit once per picture: when the number of boxes or the direction changes, never on a live update of the same path.
-  onMount(() => { fit(); const o = new ResizeObserver(() => setRoom(view!.clientWidth)); o.observe(view!); onCleanup(() => o.disconnect()); });
-  createEffect(on(() => `${p.dir} ${nodeIds().join(' ')}`, fit, { defer: true }));
-
-  // Playback and the timeline can choose a step outside the visible part: bring it in, and move nothing that is in view.
-  createEffect(on(() => p.selected?.id, (id) => {
-    const b = id ? pic().wires[id]?.hit ?? pic().boxes[id] : undefined;
+  /** The reader's choice, and only theirs: at less than 100% the words are smaller than the brand's smallest size. */
+  const fit = () => { if (view) { setZoom(p.dir === 'column' ? 1 : Math.max(ZOOM[0], Math.min(1, view.clientWidth / pic().width))); view.scrollTo({ left: 0, top: 0 }); } };
+  /** Playback and the timeline can choose something outside the visible part: bring it in, and move nothing that is in view. */
+  const bringIn = () => {
+    const id = p.selected?.id, b = id ? pic().wires[id]?.hit ?? pic().boxes[id] : undefined;
     if (!b || !view || p.dir === 'column') return;
     const l = b.x * zoom(), r = (b.x + b.w) * zoom();
     if (l < view.scrollLeft || r > view.scrollLeft + view.clientWidth) view.scrollTo({ left: Math.max(0, (l + r - view.clientWidth) / 2) });
-  }, { defer: true }));
+  };
+
+  onMount(() => {
+    const measure = () => { setRoom(view!.clientWidth); p.onRoom(view!.clientWidth); };
+    measure(); bringIn();
+    const o = new ResizeObserver(measure); o.observe(view!); onCleanup(() => o.disconnect());
+  });
+  // Another picture starts at full size and from its beginning; a live update of the same path moves nothing.
+  createEffect(on(() => `${p.dir} ${nodeIds().join(' ')}`, () => { setZoom(1); view?.scrollTo({ left: 0, top: 0 }); bringIn(); }, { defer: true }));
+  createEffect(on(() => p.selected?.id, bringIn, { defer: true }));
 
   // The point that runs along a step. Position and opacity only, once, and never in the way of a click. The time is the brand's
   // token, which is 0 when the reader wants less motion: then the line lights up and nothing travels.
   let dot: HTMLSpanElement | undefined;
   let run: Animation | undefined;
   createEffect(on(() => p.move, (m) => {
-    run?.cancel();
+    run?.cancel(); run = undefined; setAhead(null);
     const s = m && stepById().get(m.id), d = m && pic().wires[m.id]?.d;
     if (!m || !s || !d || !dot || s.evidence === 'unknown') return;
-    const time = getComputedStyle(dot).getPropertyValue('--hp-motion-duration-slower').trim();
+    const token = (name: string) => getComputedStyle(dot!).getPropertyValue(name).trim();
+    const time = token('--hp-motion-duration-slower');
     const ms = Math.min(m.ms, parseFloat(time) * (time.endsWith('ms') ? 1 : 1000));
     if (!(ms > 0)) return;
     const n = (d.match(/-?[\d.]+/g) ?? []).map(Number);
@@ -83,7 +94,8 @@ const JourneyCanvas: Component<Props> = (p) => {
     const all = far.reduce((a, x) => a + x, 0) || 1;
     let sum = 0;
     dot.classList.toggle('jc-dot--hollow', s.evidence === 'inferred' || s.evidence === 'declared');
-    run = dot.animate(pts.map(([x, y], i) => ({ transform: `translate(${x}px, ${y}px)`, opacity: 1, offset: Math.min(1, (sum += far[i]) / all) })), { duration: ms, easing: 'linear' });
+    const r = run = dot.animate(pts.map(([x, y], i) => ({ transform: `translate(${x}px, ${y}px)`, opacity: 1, offset: Math.min(1, (sum += far[i]) / all) })), { duration: ms, easing: token('--hp-motion-easing-standard') });
+    if (m.dir > 0 && !reaches(s.to, s.id)) { setAhead(s.to); r.onfinish = () => { if (run === r) setAhead(null); }; }
   }, { defer: true }));
   onCleanup(() => run?.cancel());
 
@@ -154,11 +166,11 @@ const JourneyCanvas: Component<Props> = (p) => {
             {p.folded.has('gateway') ? 'Show the steps inside this gateway' : 'Fold the steps inside this gateway'}
           </button>
         </Show>
-        <Show when={p.dir === 'row' && pic().width * zoom() > room() + 1}><span class="pcard-note jc-more">The path goes on to the side: drag it, or fold the steps.</span></Show>
+        <Show when={p.dir === 'row' && pic().width * zoom() > room() + 1}><span class="pcard-note jc-more">{p.nodes.some((n) => n.group && !p.folded.has(n.group)) ? 'The path goes on to the side: drag it, or fold the steps.' : 'The path goes on to the side: drag it.'}</span></Show>
         <div class="jc-tools" role="group" aria-label="Picture">
           <button class="hp-btn" onClick={() => by(-1)} disabled={zoom() <= ZOOM[0]} aria-label="Zoom out">−</button>
           <button class="hp-btn" onClick={() => by(1)} disabled={zoom() >= ZOOM[ZOOM.length - 1]} aria-label="Zoom in">+</button>
-          <button class="hp-btn" onClick={fit}>Fit</button>
+          <button class="hp-btn" onClick={fit} title="Show the whole path, with smaller words if it is long">Fit</button>
           <span class="pcard-note" role="status">{Math.round(zoom() * 100)}%</span>
         </div>
       </div>

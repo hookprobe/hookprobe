@@ -24,10 +24,11 @@ import { networkView, startNetworkLive } from '../store/networkLive';
 import { SAMPLE_NOW } from '../store/sampleClock';
 import { incidentHref, traceHref } from '../store/routes';
 import {
-  END_TEXT, EVIDENCE, EVIDENCE_ORDER, STEP_MS, advance, buildJourney, carry, deviceName, docFromDetection, docFromFlow, fold, follow, keepFlows, moved, passes, pickRows, stamp, start,
+  END_TEXT, EVIDENCE, EVIDENCE_ORDER, STEP_MS, advance, buildJourney, carry, deviceName, docFromDetection, docFromFlow, fold, follow, groupsOf, keepFlows, moved, passes, pickRows, stamp, start,
   type Evidence, type Journey, type KeptFlow, type LiveFacts, type PathDoc, type Play,
 } from '../store/journey';
 import { demos } from '../store/journeyDemo';
+import { layout } from '../store/journeyLayout';
 import AppShell from './AppShell';
 import Icon from './Icon';
 import JourneyCanvas, { type Move, type Pick } from './JourneyCanvas';
@@ -133,7 +134,15 @@ const TraceApp: Component = () => {
   const doc = () => found().doc;
   const j = createMemo<Journey | null>(() => { const d = doc(); return d ? buildJourney(d) : null; });
 
-  const [folded, setFolded] = createSignal<ReadonlySet<string>>(new Set<string>());
+  const narrow = matchMedia('(max-width: 767px)');
+  const [dir, setDir] = createSignal<'row' | 'column'>(narrow.matches ? 'column' : 'row');
+  const turn = () => setDir(narrow.matches ? 'column' : 'row');
+  narrow.addEventListener('change', turn);
+  onCleanup(() => narrow.removeEventListener('change', turn));
+
+  /** Whether the steps inside the gateway are one box: the operator's word, or else folded when the whole path does not fit at full size. */
+  const [foldAsked, setFoldAsked] = createSignal<boolean | null>(null);
+  const [room, setRoom] = createSignal(Infinity);
   const [selected, setSelected] = createSignal<Pick>(null);
   const [way, setWay] = createSignal<'up' | 'down' | null>(null);
   const [classes, setClasses] = createSignal<ReadonlySet<Evidence>>(new Set(EVIDENCE_ORDER));
@@ -153,15 +162,26 @@ const TraceApp: Component = () => {
       return;
     }
     setMove(null);
+    setFoldAsked(null);
     setPlay((p) => ({ ...p, at: now.steps.length - 1, playing: false }));
     setSelected(now.endNode ? { type: 'node', id: now.endNode } : null);
     setWay(null);
   }));
 
+  const tooWide = createMemo(() => dir() === 'row' && !!j() && layout(j()!.nodes, j()!.steps, 'row').width > room());
+  const folded = createMemo<ReadonlySet<string>>(() => new Set(j() && (foldAsked() ?? tooWide()) ? groupsOf(j()!) : []));
   const shown = createMemo(() => (j() ? fold(j()!, folded()) : { nodes: [], steps: [] }));
+  /** What is selected, as drawn: a box that was folded away is its group's box, and a group that was opened is its first box. */
+  const drawn = createMemo<Pick>(() => {
+    const s = selected();
+    if (s?.type !== 'node' || shown().nodes.some((n) => n.id === s.id)) return s;
+    const all = j()?.nodes ?? [], g = all.find((n) => n.id === s.id)?.group;
+    const id = g ? `group:${g}` : all.find((n) => `group:${n.group}` === s.id)?.id;
+    return id ? { type: 'node', id } : s;
+  });
   const reached = createMemo(() => new Set(steps().slice(0, play().at + 1).map((s) => s.id)));
   const lit = createMemo(() => {
-    const only_ = way() && selected()?.type === 'node' ? follow(shown(), selected()!.id, way()!) : null;
+    const only_ = way() && drawn()?.type === 'node' ? follow(shown(), drawn()!.id, way()!) : null;
     return new Set(steps().filter((s) => passes(j()!, s, { classes: classes(), windowS: stepWindow() }) && (!only_ || only_.has(s.id))).map((s) => s.id));
   });
 
@@ -172,7 +192,7 @@ const TraceApp: Component = () => {
     setWay(null);
     const s = steps()[at];
     setSelected(s ? { type: 'step', id: s.id } : null);
-    if (s && !shown().steps.some((x) => x.id === s.id)) setFolded(new Set<string>());   // the step is inside a folded box: open it
+    if (s && !shown().steps.some((x) => x.id === s.id)) setFoldAsked(false);   // the step is inside a folded box: open it
     setMove(m && { ...m, ms: (STEP_MS / play().speed) * 0.8 });
   };
   const pick = (p: Pick) => {
@@ -187,12 +207,6 @@ const TraceApp: Component = () => {
     onCleanup(() => clearTimeout(t));
   });
   const toggleClass = (c: Evidence) => setClasses((s) => { const n = new Set(s); if (n.has(c)) n.delete(c); else n.add(c); return n; });
-
-  const narrow = matchMedia('(max-width: 767px)');
-  const [dir, setDir] = createSignal<'row' | 'column'>(narrow.matches ? 'column' : 'row');
-  const turn = () => setDir(narrow.matches ? 'column' : 'row');
-  narrow.addEventListener('change', turn);
-  onCleanup(() => narrow.removeEventListener('change', turn));
 
   /** The state of the list this trace comes from. */
   const source = () => (id()?.startsWith('det:') ? detectStatus() : flowsStatus());
@@ -310,12 +324,10 @@ const TraceApp: Component = () => {
                 <p>Evidence<b>{evidenceLine(x())}</b></p>
                 <p>From<b>{x().source}</b></p>
                 <p>To<b>{x().destination}</b></p>
-                <p>Protocol<b>{x().proto}</b></p>
-                <p>First seen<b>{x().firstSeen === null ? 'Not reported' : stamp(x().firstSeen!)}</b></p>
-                <p>Last seen<b>{x().lastSeenText ?? (x().lastSeen === null ? 'Not reported' : stamp(x().lastSeen!))}</b></p>
-                <p>Trace<b class="tr-id">{x().id}</b></p>
+                <p class="tr-fine">{[`Protocol ${x().proto}`, `First seen ${x().firstSeen === null ? 'not reported' : stamp(x().firstSeen!)}`,
+                  x().lastSeenText ?? `Last seen ${x().lastSeen === null ? 'not reported' : stamp(x().lastSeen!)}`, `Trace ${x().id}`].join(' · ')}</p>
               </div>
-              <div class="l0-chips" role="group" aria-label="How steps are known: show or fade">
+              <div class="l0-chips tr-classes" role="group" aria-label="How steps are known: show or fade">
                 <For each={EVIDENCE_ORDER.filter((c) => x().steps.some((s) => s.evidence === c))}>{(c) => (
                   <button class="l0-chip" classList={{ 'is-on': classes().has(c) }} aria-pressed={classes().has(c)} title={EVIDENCE[c].line} onClick={() => toggleClass(c)}>
                     <svg class={`tr-key jw--${c}`} width="24" height="8" aria-hidden="true"><path class="jw-line" d="M0 4H24" /><Show when={c === 'verified'}><path class="jw-core" d="M0 4H24" /></Show></svg>
@@ -324,8 +336,8 @@ const TraceApp: Component = () => {
                 )}</For>
                 <label class="tr-window">Time window<select value={String(stepWindow())} onChange={(e) => setStepWindow(Number(e.currentTarget.value))}><For each={STEP_WINDOWS}>{([v, l]) => <option value={String(v)}>{l}</option>}</For></select></label>
               </div>
-              <JourneyCanvas nodes={shown().nodes} steps={shown().steps} dir={dir()} selected={selected()} reached={reached()} lit={lit()}
-                onPick={pick} move={move()} folded={folded()} onFold={(g) => setFolded((f) => (f.has(g) ? new Set<string>() : new Set([g])))} />
+              <JourneyCanvas nodes={shown().nodes} steps={shown().steps} dir={dir()} selected={drawn()} reached={reached()} lit={lit()}
+                onPick={pick} move={move()} folded={folded()} onFold={(g) => setFoldAsked(!folded().has(g))} onRoom={setRoom} />
               <p class="pcard-note">{END_TEXT[x().end].line}{x().note ? ` ${x().note}` : ''}</p>
             </section>
 
@@ -333,7 +345,7 @@ const TraceApp: Component = () => {
               <JourneyTimeline j={x()} play={play()} lit={lit()} onAt={goTo}
                 onPlay={(d) => setPlay((p) => start(p, steps().length, d))} onPause={() => setPlay((p) => ({ ...p, playing: false }))} onSpeed={(speed) => setPlay((p) => ({ ...p, speed }))} />
               <div class="tr-side">
-                <JourneyInspector j={x()} nodes={shown().nodes} steps={shown().steps} selected={selected()} way={way()} onWay={setWay} nameOf={(ip) => deviceName(ip, facts())} onDevice={(ip) => showList({ device: ip })} live={!demo()} quiet={play().playing}
+                <JourneyInspector j={x()} nodes={shown().nodes} steps={shown().steps} selected={drawn()} way={way()} onWay={setWay} nameOf={(ip) => deviceName(ip, facts())} onDevice={(ip) => showList({ device: ip })} live={!demo()} quiet={play().playing}
                   onSameDestination={demo() ? undefined : () => showList({ dst: x().destination })} />
                 {/* What the graph server holds about this detection's device and address; only where the device has the route (ADR 0089 A4). */}
                 <Show when={!demo()}><NetworkHistory related={[x().id]} /></Show>
