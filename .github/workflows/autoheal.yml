@@ -73,6 +73,9 @@ permissions:
 # skip) cancelled the pending triage of a real failure. Triage and rerun are cheap and idempotent
 # (one issue per signature), so they always run; only the agent job, which spends, is serialised.
 
+env:
+  CARGO_TERM_COLOR: never   # as in ci.yml: the classifier reads the gates' logs
+
 jobs:
   triage:
     if: >-
@@ -233,11 +236,15 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: write   # to run the failed jobs once more
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — default branch: trusted code only
         with: { persist-credentials: false }
       - env:
-          GH_TOKEN: ${{ secrets.AUTOFIX_TOKEN }}
+          # Two rights, two tokens. AUTOFIX_TOKEN may not restart a run (autoheal 52403707409, 2026-12-28); the job's own may,
+          # and the end of that second attempt starts triage again. Merging main in needs AUTOFIX_TOKEN: a push with the
+          # job's own token would start no checks.
+          GH_TOKEN: ${{ needs.agent.outputs.status == 'already_green' && github.token || secrets.AUTOFIX_TOKEN }}
           PR_NUMBER: ${{ needs.triage.outputs.pr }}
           PR_HEAD: ${{ needs.triage.outputs.pr_head }}
           FAILED_RUN_ID: ${{ github.event.workflow_run.id }}

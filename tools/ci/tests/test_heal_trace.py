@@ -22,15 +22,16 @@ JOBS = ("triage", "rerun", "agent", "judge", "regate", "review", "propose")
 CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 UPLOAD = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
 DOWNLOAD = "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
-# What each job held before T3 (ADR 0085 T3: no job gains a secret or a permission for the trace). Two later changes:
+# What each job held before T3 (ADR 0085 T3: no job gains a secret or a permission for the trace). Later changes:
 # triage reads pull requests to see whether a heal for the signature is already proposed (ADR 0084 P1), and contents
 # to compare a heal canary's branch with the default branch (VAE v1 phase 15, read only).
+# nudge restarts the failed jobs of a run with the job's own token: AUTOFIX_TOKEN may not (2026-12-28).
 PERMISSIONS = {"triage": {"actions": "read", "contents": "read", "issues": "write", "pull-requests": "read"},
                "rerun": {"actions": "write"},
                "agent": {"contents": "read"}, "judge": {"contents": "read"}, "regate": {"contents": "read"},
                "review": {"contents": "read"},
                "propose": {"contents": "write", "pull-requests": "write", "issues": "write"},
-               "refresh": {"contents": "read"}, "nudge": {"contents": "read"},   # ADR 0084 A3: no model
+               "refresh": {"contents": "read"}, "nudge": {"contents": "read", "actions": "write"},   # ADR 0084 A3: no model
                "record": {"issues": "write", "pull-requests": "write"}}
 SECRETS = {"agent": {"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "FACTORY_GATEWAY_TOKEN"},
            "review": {"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "FACTORY_GATEWAY_TOKEN"},

@@ -95,6 +95,8 @@ def route(out: dict, top: dict, facts: dict) -> tuple:
     if top is None:
         return "nothing", "no failed job in the run (cancelled?): nothing to triage"
     if action == "rerun":
+        if facts.get("elsewhere"):   # pr_heal.elsewhere, on the first attempt only
+            return "rerun", _one_line(facts["elsewhere"] + ": the rerun job re-runs the failed jobs once")
         if str(out.get("run_attempt", "1")) == "1":
             return "rerun", "transient failure: the rerun job re-runs the failed jobs once"
         return "human", "transient failure that survived its re-run: a person takes it"

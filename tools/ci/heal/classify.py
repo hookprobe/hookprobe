@@ -115,13 +115,16 @@ _GH_PREFIX = (
 )
 
 
+_COLOUR = re.compile(r"\x1b\[[0-9;]*m")
+
+
 def strip_gh_prefix(line: str) -> str:
     """The raw line as the tool printed it, without the gh job/step/timestamp prefix. Rule patterns are matched
     against THIS (a start-anchored `^\\s+FAIL\\s{2}` never matched a real CI log line before, so every mc-e2e failure
     collapsed to the same `MC-E2E: FAIL (?)` evidence and one signature: #1028, #1065, #1166)."""
     for rx in _GH_PREFIX:
         line = rx.sub("", line, count=1)
-    return line
+    return _COLOUR.sub("", line)   # cargo in colour prints `error<codes>: could not compile`, which no rule matches
 
 
 def _e2e_check(line: str):

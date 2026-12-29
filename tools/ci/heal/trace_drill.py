@@ -84,6 +84,7 @@ def load_workflow(path: str = WORKFLOW) -> dict:
         doc = yaml.safe_load(f)
     if set(doc) - drill.TOP_KEYS:
         raise DrillError(f"workflow keys the drill does not model: {sorted(map(str, set(doc) - drill.TOP_KEYS))}")
+    drill.shared_env(doc)
     for jid, job in doc["jobs"].items():
         if set(job) - JOB_KEYS:
             raise DrillError(f"job `{jid}` has keys the drill does not model: {sorted(set(job) - JOB_KEYS)}")

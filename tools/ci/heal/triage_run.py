@@ -33,6 +33,7 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
 sys.path.insert(0, HERE)
 import classify  # noqa: E402
 import pr_heal  # noqa: E402  (ADR 0084 Amendment A3: a red pull request)
@@ -484,7 +485,8 @@ def main() -> int:
         with open(lp, "w") as f:
             f.write(text)
         d = classify.classify_text(text, gate_for(workflow, j["name"]))
-        d.update(job=j["name"], job_id=j["id"])
+        d.update(job=j["name"], job_id=j["id"],
+                 steps=pr_heal.FAILED_RX.findall("\n".join(classify.strip_gh_prefix(ln) for ln in text.splitlines())))
         stabilise_signature(d)
         decisions.append(d)
     if not decisions:
@@ -564,6 +566,17 @@ def main() -> int:
         print(f"{top['signature']}: gate '{top['gate']}' is not one the heal loop can re-run — no agent, a person takes it")
     if pr["route"] in ("update", "wait") and action != "rerun":
         action = pr["route"]   # main broke it: no model; the `nudge` job, or `refresh` after the next green main
+    elif repair and action == "autofix" and int(run.get("run_attempt", 1) or 1) == 1:
+        # A test that fails outside the change: the failed jobs once more, by the `rerun` job. If they fail again, the
+        # second attempt goes the usual way.
+        try:
+            why = pr_heal.elsewhere(decisions, pr_heal.changed_files(a.repo, pr["pr"], gh), ROOT)
+        except Exception as e:  # noqa: BLE001
+            why = ""
+            print(f"what #{pr['pr']} changes could not be read ({type(e).__name__}): the usual way")
+        if why:
+            action, facts["elsewhere"] = "rerun", why
+            print(f"rerun first: {why}")
     # The agent job starts only on proposal_ok, model_ok and spend_ok all 'true'. Checked only when an agent
     # could start at all. First: is a heal for this signature already proposed (an open autofix/<signature>-r*
     # pull request)? Then the gateway check (no API call), then the dollar cap.
