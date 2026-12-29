@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 #![no_main]
 //! Any question to a log on a disk that may be damaged: an answer whose rows add up, or a reason. Never a panic.
-use hsde_query::{Count, Field, Group, Order, Pair, Right, Run, Side, Test, Value, Which};
+use hsde_query::{Answer, Count, Field, Group, Order, Pair, Right, Run, Side, Source, Test, Value, Which};
 use hsde_store::intake::{Clock, Event, Intake, Kind, Writer, BODY};
+use hsde_store::chapter::Sealer;
 use hsde_store::log::{Log, Page, Store, PAGE};
+use hsde_store::pack::BLOCK;
+use hsde_store::segment::{self, Segment, COLUMNS};
 
 struct Disk([Page; 4]);
 impl Store for Disk {
@@ -78,6 +81,37 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
         assert!(list[rows..].iter().all(|p| *p == Pair::default()));
         return;
     }
+    // the same question to a chapter of the pages before the last, and the rest of the log: the same answer
+    let pages = log.pages();
+    let (mut events, mut notes, mut bytes) = (vec![], vec![], vec![]);
+    let mut sealer = Sealer::new(1, &[0], pages.start, None);
+    for _ in pages.start..pages.end.saturating_sub(1) {
+        sealer.page(&log, &mut d, &mut b, |e| events.push(e), |n| notes.push(n)).unwrap();
+    }
+    for k in Kind::ALL {
+        let mut of = events.clone();
+        of.retain(|e| e.saved.event.kind == k);
+        let mut out = vec![0; segment::room(of.len())];
+        let schemas = of.iter().any(|e| e.saved.event.schema != of[0].saved.event.schema);
+        if schemas {
+            return;
+        }
+        if !of.is_empty() {
+            segment::write(&of, &mut vec![0; of.len()], &mut out).unwrap();
+            bytes.push(out);
+        }
+    }
+    let segments: Vec<Segment> = bytes.iter().map(|b| Segment::open(b).unwrap()).collect();
+    let chapters = [sealer.end(&segments, &notes)];
+    let mut columns: Box<[[u32; BLOCK]; COLUMNS]> = vec![[0; BLOCK]; COLUMNS].into_boxed_slice().try_into().unwrap();
+    let (mut other, mut more) = (table.clone(), values.clone());
+    let sealed: Option<Answer> = Run::count::<()>(Source::new(&log, &chapters, &mut columns), right, &which, how, &mut other, &mut more, [1, 2], 99).ok().and_then(|mut run| loop {
+        match run.step(&log, &mut d, &mut b) {
+            Ok(None) => {}
+            Ok(Some(a)) => break Some(a),
+            Err(_) => break None,
+        }
+    });
     let Ok(mut run) = Run::count::<()>(&log, right, &which, how, &mut table, &mut values, [1, 2], 3) else { return };
     let end = loop {
         match run.step(&log, &mut d, &mut b) {
@@ -86,6 +120,7 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
             Err(_) => break None,
         }
     };
+    assert_eq!((sealed, other), (end, table.clone()));
     let rows = end.map_or(0, |a| a.rows);
     assert_eq!(table[..rows].iter().map(|g| g.count).sum::<u64>(), end.map_or(0, |a| a.events));
     assert!(table[..rows].iter().all(|g| g.count > 0 && g.distinct <= g.count && (g.distinct > 0) == how.distinct.is_some() && which.from <= g.first && g.first <= g.last && g.last < which.to));

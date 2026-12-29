@@ -3,7 +3,8 @@
 //!
 //! **What is here today:** one [`Run`] reads the newest events ([`hsde_store::log`]) and counts them in groups, with the exact
 //! number of different values if asked; or lists the newest ones that fit; or finds "A, then B from the same device" ([`Run::pairs`]).
-//! Longer times wait for the segments.
+//! **Older events** come from sealed chapters ([`Source::new`]): their segments are skipped by time, device and body where their
+//! front allows it, and the answer is the same as if the log were still there. No catalogue keeps chapters yet.
 //!
 //! What the evidence graph needs (ADR 0089, A6.3) are three of these: "the last of each device, place and port" is a count by
 //! these three in the order [`Order::Last`], one kind at a time; "the events of this device with this address" is a list with two tests; "has any
@@ -24,8 +25,10 @@
 #![deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use core::hash::Hasher;
-use hsde_store::intake::{BODY, Clock, Kind, Loss, Many, SOURCES};
+use hsde_store::chapter::{Chapter, Note, Place};
+use hsde_store::intake::{BODY, Clock, Kind, Many, SOURCES};
 use hsde_store::log::{Entry, Log, LogError, Page, Saved, Store};
+use hsde_store::segment::{Column, Columns, Numbered, Segment};
 
 /// Tests in one question; all of them must hold.
 pub const TESTS: usize = 4;
@@ -167,14 +170,33 @@ pub struct Pair {
     pub then: Option<Point>,
 }
 
+/// Where a question reads: the log alone (`&log.into()`), or sealed chapters and then the log.
+pub struct Source<'l, 'a> {
+    log: &'l Log,
+    chapters: &'a [Chapter<'a>],
+    memory: Option<&'a mut Columns>,
+}
+impl<'l> From<&'l Log> for Source<'l, '_> {
+    fn from(log: &'l Log) -> Self {
+        Source { log, chapters: &[], memory: None }
+    }
+}
+impl<'l, 'a> Source<'l, 'a> {
+    /// `chapters`: of the caller's tenant, the oldest first. Pages between two of them count as pages that cannot be read.
+    /// `memory`: for one block of a segment.
+    pub fn new(log: &'l Log, chapters: &'a [Chapter<'a>], memory: &'a mut Columns) -> Source<'l, 'a> {
+        Source { log, chapters, memory: Some(memory) }
+    }
+}
+
 /// Why there is no answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stop<E> {
     /// The question makes no sense: an empty time, no kind, a field that is none, too many tests, no memory.
     Question,
-    /// It asks for a kind that the caller may not see.
+    /// It asks for a kind that the caller may not see, or a chapter is of another tenant or lacks the losses of a source.
     Right,
-    /// It would read so many pages, more than allowed.
+    /// It would read so many pages and blocks of segments, more than allowed.
     Pages(u64),
     /// More groups, different values, or events for pairs than the memory holds. Ask for a shorter time or larger steps.
     Groups,
@@ -210,7 +232,7 @@ pub struct Answer {
     pub above: u64,
     /// Restarts that may lie in this time. Events just before each may be missing, and nobody counted them.
     pub restarts: u32,
-    /// Pages that cannot be read. What was in them is unknown.
+    /// Pages, or blocks of segments, that cannot be read. What was in them is unknown.
     pub damaged: u64,
     /// Older events were let go, and the time asked for begins before what is left.
     pub older_gone: bool,
@@ -220,8 +242,8 @@ pub struct Answer {
 
 enum Rows<'a> {
     Groups { table: &'a mut [Group], used: usize, values: &'a mut [Value], held: usize, how: Count, key: [u64; 2] },
-    /// The newest that fit, as a ring.
-    Events { list: &'a mut [Option<Saved>], next: usize },
+    /// The newest that fit, by their number in the log. The oldest of them stands first, each before the two behind it (a heap).
+    Events { list: &'a mut [Option<Numbered>], used: usize },
     /// Every event of either half until the end. `begin`: the second half counts from here, the first from `within` before it.
     Pairs { list: &'a mut [Pair], used: usize, then: Fit, begin: u64, within: u64 },
 }
@@ -261,6 +283,20 @@ impl Fit {
     fn many(&self, m: &Many) -> bool {
         self.of(m.kind) && self.tests.iter().flatten().all(|t| t.field != Field::Device || (t.low..=t.high).contains(&m.device.into()) != t.not)
     }
+    /// May an event that fits be in this segment? Its lists know, without reading a block.
+    fn segment(&self, s: &Segment) -> bool {
+        let there = |t: &Test| {
+            let column = match t.field {
+                Field::Device => Column::Device,
+                Field::Body(i) => Column::Body(i),
+                _ => return true,
+            };
+            let (Ok(low), high) = (u32::try_from(t.low), u32::try_from(t.high).unwrap_or(u32::MAX)) else { return t.not };
+            // a list that cannot be read: reading the blocks will tell
+            t.not || s.has(column, low, high).ok().flatten().unwrap_or(true)
+        };
+        self.of(s.kind) && self.tests.iter().flatten().all(there)
+    }
     fn of(&self, k: Kind) -> bool {
         self.kinds & 1 << (k as u8 - 1) != 0
     }
@@ -273,17 +309,17 @@ pub struct Run<'a> {
     to: u64,
     fit: Fit,
     rows: Rows<'a>,
+    chapters: &'a [Chapter<'a>],
+    memory: Option<&'a mut Columns>,
+    /// The next chapter, segment and block to look at, and the next page after all of them.
+    at: (usize, usize, usize),
     page: u64,
     pages: u64,
     answer: Answer,
     ended: bool,
-    /// The tenant's first and latest time so far.
+    /// The tenant's first time.
     first: Option<u64>,
-    last: Option<u64>,
-    /// Network or device time minus the time since the start.
-    offset: Option<i128>,
-    /// Restarts since the tenant's latest event with a time.
-    open: u32,
+    place: Place,
 }
 
 impl<'a> Run<'a> {
@@ -291,7 +327,7 @@ impl<'a> Run<'a> {
     /// place for each different value of each group; empty without it. `key`: secret, new at each start, so that nobody can
     /// choose addresses that fall on one place.
     #[allow(clippy::too_many_arguments)]
-    pub fn count<E>(log: &Log, right: Right, which: &Which, how: Count, table: &'a mut [Group], values: &'a mut [Value], key: [u64; 2], pages: u64) -> Result<Run<'a>, Stop<E>> {
+    pub fn count<'l, E>(source: impl Into<Source<'l, 'a>>, right: Right, which: &Which, how: Count, table: &'a mut [Group], values: &'a mut [Value], key: [u64; 2], pages: u64) -> Result<Run<'a>, Stop<E>> {
         let without = (how.order == Order::Sum && how.sum.is_none()) || (how.order == Order::Distinct && how.distinct.is_none());
         if table.is_empty() || without || how.distinct.is_some() == values.is_empty() {
             return Err(Stop::Question);
@@ -300,17 +336,17 @@ impl<'a> Run<'a> {
         let fit = Fit::new(right, which.kinds, which.tests, fields)?;
         table.fill(Group::default());
         values.fill(Value::default());
-        Run::new(log, right, which.from, which.to, fit, Rows::Groups { table, used: 0, values, held: 0, how, key }, pages)
+        Run::new(source.into(), right, which.from, which.to, fit, Rows::Groups { table, used: 0, values, held: 0, how, key }, pages)
     }
 
     /// List the newest events, the newest first.
-    pub fn events<E>(log: &Log, right: Right, which: &Which, list: &'a mut [Option<Saved>], pages: u64) -> Result<Run<'a>, Stop<E>> {
+    pub fn events<'l, E>(source: impl Into<Source<'l, 'a>>, right: Right, which: &Which, list: &'a mut [Option<Numbered>], pages: u64) -> Result<Run<'a>, Stop<E>> {
         if list.is_empty() {
             return Err(Stop::Question);
         }
         let fit = Fit::new(right, which.kinds, which.tests, core::iter::empty())?;
         list.fill(None);
-        Run::new(log, right, which.from, which.to, fit, Rows::Events { list, next: 0 }, pages)
+        Run::new(source.into(), right, which.from, which.to, fit, Rows::Events { list, used: 0 }, pages)
     }
 
     /// "A, then B from the same device within so many milliseconds": every B in the time of `then` that has an A before it, with
@@ -320,7 +356,7 @@ impl<'a> Run<'a> {
     /// - The order in which events were stored does not matter, so all A and B of the time must fit into `list`.
     /// - The times are those that the events carry. [`Answer::own_clock`] says how many come from a clock that nothing had set
     ///   right; their distance to others may be wrong.
-    pub fn pairs<E>(log: &Log, right: Right, first: &Side, then: &Which, within: u64, list: &'a mut [Pair], pages: u64) -> Result<Run<'a>, Stop<E>> {
+    pub fn pairs<'l, E>(source: impl Into<Source<'l, 'a>>, right: Right, first: &Side, then: &Which, within: u64, list: &'a mut [Pair], pages: u64) -> Result<Run<'a>, Stop<E>> {
         if list.is_empty() || within == 0 || then.from >= then.to {
             return Err(Stop::Question);
         }
@@ -328,23 +364,78 @@ impl<'a> Run<'a> {
         let second = Fit::new(right, then.kinds, then.tests, core::iter::empty())?;
         list.fill(Pair::default());
         let rows = Rows::Pairs { list, used: 0, then: second, begin: then.from, within };
-        Run::new(log, right, then.from.saturating_sub(within), then.to, fit, rows, pages)
+        Run::new(source.into(), right, then.from.saturating_sub(within), then.to, fit, rows, pages)
     }
 
-    fn new<E>(log: &Log, right: Right, from: u64, to: u64, fit: Fit, rows: Rows<'a>, pages: u64) -> Result<Run<'a>, Stop<E>> {
+    fn new<E>(source: Source<'_, 'a>, right: Right, from: u64, to: u64, fit: Fit, rows: Rows<'a>, budget: u64) -> Result<Run<'a>, Stop<E>> {
         if from >= to {
             return Err(Stop::Question);
         }
-        let all = log.pages();
-        let need = all.end - all.start;
-        if need > pages {
+        let Source { log, chapters, memory } = source;
+        let mut answer = Answer { upto: log.next(), ..Answer::default() };
+        let (mut place, mut first, mut upto) = (Place::default(), None, None);
+        for c in chapters {
+            // losses that the chapter does not know of would be missing without a word
+            if c.tenant != right.tenant || right.sources & !c.sources != 0 {
+                return Err(Stop::Right);
+            }
+            if c.from > c.to || upto.is_some_and(|u| c.from < u) {
+                return Err(Stop::Question);
+            }
+            // a chapter that begins later than the one before ended knows of the gap; only the pages are counted here
+            answer.damaged += upto.map_or(0, |u| c.from - u);
+            (upto, place, first) = (Some(c.to), c.end, first.or(c.first));
+        }
+        let pages = log.pages();
+        let page = upto.unwrap_or(pages.start);
+        if page > pages.end {
+            return Err(Stop::Question);
+        }
+        if page < pages.start {
+            answer.damaged += pages.start - page;
+            place.blind();
+        }
+        answer.older_gone = chapters.first().map_or(pages.start, |c| c.from) > 0;
+        let page = page.max(pages.start);
+        let mut run = Run { right, from, to, fit, rows, chapters, memory, at: (0, 0, 0), page, pages: pages.end, answer, ended: false, first, place };
+        for n in chapters.iter().flat_map(|c| c.notes) {
+            run.note(n);
+        }
+        let mut need = pages.end - page;
+        while run.block().is_some() {
+            need += 1;
+            run.at.2 += 1;
+        }
+        if need > budget {
             return Err(Stop::Pages(need));
         }
-        let answer = Answer { upto: log.next(), older_gone: all.start > 0, ..Answer::default() };
-        Ok(Run { right, from, to, fit, rows, page: all.start, pages: all.end, answer, ended: false, first: None, last: None, offset: None, open: 0 })
+        run.at = (0, 0, 0);
+        Ok(run)
     }
 
-    /// Read the next page. The answer after the last one.
+    /// The next block that the question has to read, from the place it is at.
+    fn block(&mut self) -> Option<Segment<'a>> {
+        loop {
+            let (c, s, b) = self.at;
+            let chapter = self.chapters.get(c)?;
+            let Some(segment) = chapter.segments.get(s) else {
+                self.at = (c + 1, 0, 0);
+                continue;
+            };
+            let fits = self.fit.segment(segment) || matches!(&self.rows, Rows::Pairs { then, .. } if then.segment(segment));
+            // times that cannot be read: reading the block will tell
+            let needed = |b: &usize| segment.times(*b).map_or(true, |t| t.needed(self.from, self.to));
+            match (b..segment.blocks()).find(|b| fits && needed(b)) {
+                Some(b) => {
+                    self.at.2 = b;
+                    return Some(*segment);
+                }
+                None => self.at = (c, s + 1, 0),
+            }
+        }
+    }
+
+    /// Read the next block of a segment or the next page. The answer after the last one.
     pub fn step<S: Store>(&mut self, log: &Log, store: &mut S, scratch: &mut Page) -> Result<Option<Answer>, Stop<S::Error>> {
         if self.ended {
             return Err(Stop::Ended);
@@ -365,7 +456,19 @@ impl<'a> Run<'a> {
     }
 
     fn advance<S: Store>(&mut self, log: &Log, store: &mut S, scratch: &mut Page) -> Result<Option<Answer>, Stop<S::Error>> {
-        if self.page < self.pages {
+        if let Some(segment) = self.block() {
+            let memory = self.memory.take().ok_or(Stop::Question)?;
+            let found = match segment.read(self.at.2, memory) {
+                Ok(mut events) => events.try_for_each(|n| self.event(&n)),
+                Err(_) => {
+                    self.answer.damaged += 1;
+                    Ok(())
+                }
+            };
+            self.memory = Some(memory);
+            found?;
+            self.at.2 += 1;
+        } else if self.page < self.pages {
             if self.page < log.pages().start {
                 return Err(Stop::Overtaken);
             }
@@ -373,42 +476,34 @@ impl<'a> Run<'a> {
                 Ok(entries) => {
                     // a save may have added to the last page since the start
                     let upto = self.answer.upto;
-                    for (_, e) in entries.take_while(|(n, _)| *n < upto) {
-                        match e {
-                            Entry::Event(s) => self.event(&s)?,
-                            Entry::Loss(l) => self.loss(&l),
-                            Entry::Many(m) => self.many(&m),
-                            Entry::Opened(n) => {
-                                self.offset = None;
-                                self.open += u32::from(n > 1);
+                    for (number, e) in entries.take_while(|(n, _)| *n < upto) {
+                        self.place.pass(self.right.tenant, &e).iter().for_each(|n| self.note(n));
+                        if let Entry::Event(saved) = e {
+                            if saved.tenant == self.right.tenant {
+                                self.first = self.first.or(e.occurred());
                             }
+                            self.event(&Numbered { number, saved })?;
                         }
                     }
                 }
                 Err(LogError::Store(e)) => return Err(Stop::Store(e)),
                 Err(_) => {
-                    // a start may have been marked in it
                     self.answer.damaged += 1;
-                    self.offset = None;
+                    self.place.blind();
                 }
             }
             self.page += 1;
         }
-        Ok((self.page >= self.pages).then(|| self.finish()))
+        Ok((self.page >= self.pages && self.block().is_none()).then(|| self.finish()))
     }
 
-    fn event<E>(&mut self, s: &Saved) -> Result<(), Stop<E>> {
+    fn event<E>(&mut self, n: &Numbered) -> Result<(), Stop<E>> {
+        let s = &n.saved;
         if s.tenant != self.right.tenant {
             return Ok(());
         }
         let at = s.event.occurred;
         let dated = s.event.clock != Clock::Unknown;
-        if dated {
-            self.first = self.first.or(Some(at));
-            self.restarts(at);
-            self.last = Some(at);
-            self.offset = Some(i128::from(at) - i128::from(s.received));
-        }
         let first = self.fit.event(s);
         let second = matches!(&self.rows, Rows::Pairs { then, .. } if then.event(s));
         if !first && !second {
@@ -423,12 +518,7 @@ impl<'a> Run<'a> {
         }
         let own = u64::from(s.event.clock == Clock::Own);
         match &mut self.rows {
-            Rows::Events { list, next } => {
-                if let Some(to) = list.get_mut(*next) {
-                    *to = Some(*s);
-                }
-                *next = (*next + 1) % list.len().max(1);
-            }
+            Rows::Events { list, used } => newest(list, used, n),
             Rows::Groups { table, used, values, held, how, key } => {
                 let k = how.by.map(|f| f.map_or(0, |f| f.of(s)));
                 let i = slot(table.len(), *key, &k, |i| table.get(i).is_some_and(|g| g.count == 0 || g.key == k)).ok_or(Stop::Groups)?;
@@ -480,41 +570,29 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
-    /// The restarts since the latest event lie between it and `until`.
-    fn restarts(&mut self, until: u64) {
-        let since = self.last.unwrap_or(0);
-        if since.min(until) < self.to && self.from <= since.max(until) {
-            self.answer.restarts += self.open;
+    fn note(&mut self, n: &Note) {
+        let (from, to) = (self.from, self.to);
+        let within = |span: &Option<(u64, u64)>| span.map(|(a, b)| a < to && from <= b);
+        match n {
+            Note::Loss(l, span) if self.right.sources & 1u8.checked_shl(l.source.into()).unwrap_or(0) != 0 => match within(span) {
+                None => self.answer.lost_undated += l.count,
+                Some(true) => self.answer.lost += l.count,
+                Some(false) => {}
+            },
+            Note::Many(m, span) => {
+                let fits = self.fit.many(m) || matches!(&self.rows, Rows::Pairs { then, .. } if then.many(m));
+                if fits && within(span) != Some(false) {
+                    self.answer.above += m.count;
+                }
+            }
+            Note::Restarts(n, span) if within(&Some(*span)) == Some(true) => self.answer.restarts += n,
+            Note::Damaged => self.answer.damaged += 1,
+            Note::Loss(..) | Note::Restarts(..) => {}
         }
-        self.open = 0;
-    }
-
-    fn loss(&mut self, l: &Loss) {
-        if self.right.sources & 1u8.checked_shl(l.source.into()).unwrap_or(0) == 0 {
-            return;
-        }
-        match self.within(l.from, l.to) {
-            None => self.answer.lost_undated += l.count,
-            Some(true) => self.answer.lost += l.count,
-            Some(false) => {}
-        }
-    }
-
-    fn many(&mut self, m: &Many) {
-        let fits = self.fit.many(m) || matches!(&self.rows, Rows::Pairs { then, .. } if then.many(m));
-        if m.tenant == self.right.tenant && fits && self.within(m.from, m.to) != Some(false) {
-            self.answer.above += m.count;
-        }
-    }
-
-    /// Does this span of the time since the start touch the time asked for? `None` when nobody can say.
-    fn within(&self, first: u64, last: u64) -> Option<bool> {
-        let o = self.offset?;
-        Some(o + i128::from(first) < i128::from(self.to) && i128::from(self.from) <= o + i128::from(last))
     }
 
     fn finish(&mut self) -> Answer {
-        self.restarts(u64::MAX);
+        self.place.end().iter().for_each(|n| self.note(n));
         self.answer.older_gone &= self.first.is_none_or(|f| self.from < f);
         self.answer.rows = match &mut self.rows {
             Rows::Groups { table, used, how, .. } => {
@@ -532,14 +610,39 @@ impl<'a> Run<'a> {
                 });
                 *used
             }
-            Rows::Events { list, next } => {
-                list.rotate_left(*next);
-                list.reverse();
-                list.iter().flatten().count()
+            Rows::Events { list, used } => {
+                list.sort_unstable_by_key(|n| core::cmp::Reverse(n.map(|n| n.number)));
+                *used
             }
             Rows::Pairs { list, used, within, .. } => join(list.get_mut(..*used).unwrap_or(&mut []), *within),
         };
         self.answer
+    }
+}
+
+/// Keep `n` if it is one of the newest that fit. Blocks of several kinds come one after another, not in the order of the log.
+fn newest(list: &mut [Option<Numbered>], used: &mut usize, n: &Numbered) {
+    let key = |l: &[Option<Numbered>], i: usize| l.get(i).copied().flatten().map(|n| n.number);
+    if *used < list.len() {
+        // up from the end
+        let mut i = *used;
+        *used += 1;
+        while i > 0 && key(list, (i - 1) / 2) > Some(n.number) {
+            list.swap(i, (i - 1) / 2);
+            i = (i - 1) / 2;
+        }
+        list.get_mut(i).into_iter().for_each(|to| *to = Some(*n));
+    } else if key(list, 0) < Some(n.number) {
+        // down from the front, in place of the oldest
+        let mut i = 0;
+        while let Some(least) = [2 * i + 1, 2 * i + 2].into_iter().filter(|c| *c < *used).min_by_key(|c| key(list, *c)) {
+            if key(list, least) > Some(n.number) {
+                break;
+            }
+            list.swap(i, least);
+            i = least;
+        }
+        list.get_mut(i).into_iter().for_each(|to| *to = Some(*n));
     }
 }
 

@@ -8,7 +8,7 @@
 //! **Taking one person out** is writing the segment again without their events: the lists are made anew, so nothing of them
 //! stays in one.
 //!
-//! **What it does not hold:** losses, starts, and what was above a share. They belong to the catalogue, which is not built.
+//! **What it does not hold:** losses, starts, and what was above a share. They stand in the notes of a [`crate::chapter`].
 //!
 //! **The layout is temporary** (`HSDESEG0`), as that of [`crate::pack`], until the figures of the A76 are there.
 //!
@@ -310,10 +310,11 @@ impl<'a> Segment<'a> {
         self.bytes.get(at..end).map(|l| Some(l.as_chunks().0)).ok_or(Damaged)
     }
 
-    /// Is this number in the column anywhere in the segment? `None`: the column has no list, only reading it tells.
-    pub fn has(&self, column: Column, value: u32) -> Result<Option<bool>, SegmentError> {
+    /// Is a number from `low` to `high` in the column anywhere in the segment? `None`: the column has no list, only reading it
+    /// tells.
+    pub fn has(&self, column: Column, low: u32, high: u32) -> Result<Option<bool>, SegmentError> {
         let list = self.list(column.at().ok_or(Damaged)?)?;
-        Ok(list.map(|l| find(l, value).is_some()))
+        Ok(list.map(|l| l.get(l.partition_point(|x| u32::from_le_bytes(*x) < low)).is_some_and(|x| u32::from_le_bytes(*x) <= high)))
     }
 
     /// Unpack one column of a block; how many numbers. After an error `out` holds nothing of use.
