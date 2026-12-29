@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # 138. Many places, counted from the first byte: the plan, before the count
 
-**Status:** plan, written 2026-12-29 at the operator's word ("Yes, plan it"), amended the same day after the intel-data session's answer (section 6), still before any count. Nothing is counted yet. The count starts only after the intel-data session has answered this plan and its register entry is on main.
+**Status: counted 2026-12-29. By name NOT DECIDED (the tables' minutes are too coarse); by network NOT SETTLED (section 7).** Plan, written 2026-12-29 at the operator's word ("Yes, plan it"), amended the same day after the intel-data session's answer (section 6), still before any count. Nothing is counted yet. The count starts only after the intel-data session has answered this plan and its register entry is on main.
 
 **Why:** the kernel's bench counter for "many places in a day" counts a place that answered the device once. The limit of 48 was measured in doc 124 by counting a place from 500 bytes sent. So 48 is not measured for the kernel's count (doc 137, section 3). The saved tables hold bytes sent, not answers, and cannot repeat the kernel's count. They can give an upper bound.
 
@@ -57,3 +57,30 @@ Reported beside it, without a gate: the highest readings next to the 24 of the 5
 ## 6. Changes after the intel-data session's answer (2026-12-29, before any count)
 
 Accepted by the intel-data session with four changes, all made above: the count over any 24 hours in place of a window from the first contact; the same count by `net` beside it and the words "as long as the kernel has the name"; every name of an address in one minute; the late answer as a limit. Also corrected: the reading to compare with is 24, not 22. Two later points of the same session, also before the count: 1,441 minutes, and the mixture of name and /24. One from the Conductor's reading, also before the count: a new name inside the minute of the traffic. All of them can only raise the reading. Its entry: `ac42aef18ce562dbbcf1609da9defcc3d48c3485`, to be on main before the count. It recounts the totals with its own program.
+
+## 7. Result (2026-12-29)
+
+One run, after hookprobe/hookprobe#3253 was merged and a freshly fetched main held this plan, the program (sha256 `f30eab7e0e583e43cd94b45ad9b846c6fd55d041065eb64679ff53e08d426c7d`) and the intel-data session's entry. The 27 saved tables together: sha256 begins `78370657e3a34fd9`. 1,567.5 device-days. Minutes of a wrong clock left out on five devices (11 minutes in all), as in doc 122.
+
+| count, from the first byte, any 24 hours | highest readings | devices at 48 or more | alert hours | per device-day |
+|---|---|---|---|---|
+| by name, **strict** | 61, 49, 44, 41, 36 | 2 | 25 | 0.0159 |
+| by name, **plain** | 27, 24, 14, 9, 8 | 0 | 0 | 0 |
+| by network (/24), strict and plain alike | 147, 116, 62, 46, 41 | 3 | 3,768 | 2.4039 |
+
+**By name: NOT DECIDED, the tables' minutes are too coarse.** The strict count reaches 48 on two devices (a light bulb with 61, a camera with 49); the plain count stays at 27. So the saved tables cannot say that the kernel's count stays below 48, and they do not say that it passes it: the 61 can come from the rule that counts a first name twice. It was the outcome held most likely beforehand (45%).
+
+**By network: NOT SETTLED, far above the limit.** Without names three ordinary devices pass 48: 147, 116 and 62 different networks in 24 hours, in 3,768 hours. Predicted (90%); doc 124 had read 57 in a window.
+
+**What the two together say:**
+
+- **Counted the way devices really behave, the limit holds with room:** 27 from the first byte, against 24 from 500 bytes over the same time in doc 124. Counting from the first byte in place of 500 bytes adds three places at the top. The worry of doc 137, that the kernel's count is much higher because it counts every answer, finds no support here.
+- **The risk is the name, not the bytes.** A device whose service changes addresses often is one place while the kernel knows the name, and dozens of networks when it does not. The kernel keeps a limited number of answers and none across a restart. A report at 48 would then fire for hours on a light bulb and a hub that do nothing wrong.
+- So before "many places" becomes more than a counter, the kernel's count needs one of these, both the kernel session's choice: count a place only while its name is known, or do not report in the time after a restart until the names are learnt again. The bench's daily readings will show which matters.
+- **No new limit is taken from this count,** as fixed in section 4.
+
+**Predictions against the result:** plain by name 28 to 46: it is 27, just below. Strict by name 40 to 90: 61. NOT DECIDED had 45%. By network above 48: yes.
+
+**Disclosed:** after the two planned runs I ran the same command once more with the 500-byte setting, to have a figure beside them. It was not in the plan, and its figures are not used: in the sliding count 500 bytes must fall into one minute, which is another count than doc 124's. Device kinds appeared in the program's output (a camera, a light bulb, a hub); no name and no place did.
+
+**Spent:** the saved tables for this question. The intel-data session recounts both counts with its own program.
