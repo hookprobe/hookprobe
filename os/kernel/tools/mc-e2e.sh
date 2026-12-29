@@ -120,7 +120,8 @@ trap cleanup EXIT
 # API check then passed through the 10.0.2.15 port forward).
 # 180 s: the boot self-tests before the node comes up take about 90 s under TCG on a slow host (the K1 key scan
 # walks all kernel memory); the loop ends at the lease line, so a fast host waits no longer than before.
-for _ in $(seq 1 180); do grep -qa "\[MC\] heqk Mission Control serving on http://10.0.2.15" "$LOG" && break; sleep 1; done
+# 400 s since 2026-12-29: with other builds on the host the lease came at 190 s, and the first rows then asked nobody.
+for _ in $(seq 1 400); do grep -qa "\[MC\] heqk Mission Control serving on http://10.0.2.15" "$LOG" && break; sleep 1; done
 grep -a "\[MC\]" "$LOG" | sed 's/^/        /'
 grep -qa "serving on http://10.0.2.15:80 (DHCP lease)" "$LOG" && ok "address obtained by DHCP (10.0.2.15)" || bad "no DHCP lease (expected 10.0.2.15)"
 
@@ -207,6 +208,8 @@ HSH() { curl -s -m 10 -b "$JARH" -H "Origin: $B" -H "X-HQ-CSRF: $HCS" -H 'Conten
 [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 -b "$JARH" -H 'Origin: https://evil.example' -H "X-HQ-CSRF: $HCS" --data-binary 'info' "$B/api/hsh")" = 403 ] && ok "POST /api/hsh refuses a foreign Origin" || bad "/api/hsh foreign origin"
 HSH info | grep -q "HEQK Management Environment" && ok "web console: a view command answers on the session" || bad "web console info: $(HSH info | head -3)"
 HSH "config confirm" | grep -q "needs an owner-signed envelope" && ok "web console: config confirm on the session alone is refused (R6 = D)" || bad "web console confirm: $(HSH 'config confirm' | head -3)"
+AS=$(curl -s -m 10 -b "$JARH" "$B/api/access" | jget "[(r['what'], r['why'], r['user'], r['count']) for r in d['rows'] if r['op']=='hsh config confirm']")
+grep -q "^\[('denied', 'needs an owner-signed envelope', 'owner', 1)\]" <<<"$AS" && ok "the access record names the refused shell command, its reason and who ran it" || bad "access record of the shell: $AS"
 # the session seq: a replayed / stale / missing ?seq= is refused (409) before the line runs, like every other write
 HQ=$(HSQ "$JARH"); HSH info "$HQ" | grep -q "HEQK Management Environment" && [ "$(HSH info "$HQ")" = '{"ok":false,"refused":"replay"}' ] \
   && [ "$(HSH info $((HQ-1)))" = '{"ok":false,"refused":"replay"}' ] && [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 -b "$JARH" -H "Origin: $B" -H "X-HQ-CSRF: $HCS" --data-binary info "$B/api/hsh")" = 409 ] \
@@ -250,7 +253,7 @@ N=$(echo "$DETS" | jget "d['count']")
 echo "$DETS" | jget "any(x['rule_id']==1200001 and 'C2 port 4444' in x['rule_msg'] and x['severity']==2 for x in d['detections'])" | grep -q True \
   && ok "C2-4444 detection: rule 1200001, HIGH, with verdict class" || bad "no C2-4444 detection in $DETS"
 echo "$DETS" | jget "any(x['rule_id']==1200002 for x in d['detections'])" | grep -q True && ok "telnet-23 detection present" || bad "no telnet-23 detection"
-echo "$DETS" | jget "all(x['src_ip']=='10.0.2.2' for x in d['detections'])" | grep -q True && ok "attributed to the attacking source 10.0.2.2" || bad "attribution wrong"
+echo "$DETS" | jget "all(x['src_ip']=='10.0.2.2' for x in d['detections'])" | grep -q True && ok "attributed to the attacking source 10.0.2.2" || bad "attribution wrong: $(echo "$DETS" | jget "[(x['rule_id'],x['src_ip'],x['rule_msg']) for x in d['detections']]")"
 INC=$(curl -s -m 10 $C "$B/api/incidents")
 echo "$INC" | jget "d['count']>=1 and d['incidents'][0]['device_ip']=='10.0.2.2' and d['incidents'][0]['priority']=='High'" | grep -q True \
   && ok "correlated into a High incident for 10.0.2.2" || bad "incident correlation: $INC"
@@ -573,6 +576,17 @@ if [ "$BROWSER" = ran ]; then
   grep -aq '^TLS-STALL .* stalls=0 ' <<<"$TSO" && ok "after the TLS stress a signed-in browser's Home -> Detect API calls answer within 5 s, every time: $(grep -a '^TLS-STALL' <<<"$TSO")" || bad "https keep-alive stall: $(grep -a '^TLS-STALL' <<<"$TSO" || tail -3 <<<"$TSO")"
   (cd tools/mc-e2e && MC_E2E_SHOTS="$RUN" MC_E2E_SPKI="$SPKI" node ui-check.mjs "https://heqk.local:$HTTPS" "$TOKEN") && ok "browser: the UI over https (pinned to the device key) rendered live heqk data" || bad "browser over https failed"
 fi
+# ADR 0092 step 1, last because the guesser shares this test's address (its own sign-ins are slowed for a minute).
+R152="sum(1 for x in d['detections'] if x['rule_id']==1200152)"
+N0=$(curl "${C[@]}" -b "$JAR2" "$BS/api/detections?limit=256" | jget "$R152")
+for _ in $(seq 1 14); do curl "${C[@]}" -o /dev/null -d 'token=WRONG-KEY-0000000' "$BS/api/login"; done
+sleep 1
+N1=$(curl "${C[@]}" -b "$JAR2" "$BS/api/detections?limit=256" | jget "$R152")
+[ "$N0/$N1" = 0/1 ] && ok "all the use before raised no owner-key finding; 14 wrong keys raised exactly one (rule 152)" || bad "owner-key findings before/after guessing: $N0/$N1 (expected 0/1)"
+AC=$(curl "${C[@]}" -b "$JAR2" "$BS/api/access?limit=128")
+[ "$(echo "$AC" | jget "(d['totals']['key_refused'], d['totals']['slowed_down'], d['findings'])")" = "(5, 9, 1)" ] \
+  && [ "$(echo "$AC" | jget "any(r['what']=='signed_in' and r['user']=='owner' and r['src_ip'] and r['first']>1.7e9 and r['count']>=1 for r in d['rows']) and any(s['reads']>0 for s in d['sessions'])")" = True ] \
+  && ! grep -q "$TOKEN\|WRONG-KEY" <<<"$AC" && ok "GET /api/access: 5 refused, 9 slowed; who, from where, when and how many; never a key" || bad "access record: $(head -c 700 <<<"$AC")"
 sleep 11
 TH=$(tr -d '\r' < "$LOG2" | grep -a "MC-TLS hb" | tail -1)
 echo "        $TH"

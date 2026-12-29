@@ -769,7 +769,8 @@ impl McState {
         // "<message> (<wire action>, <class>)" — WHY it passed or dropped, in the list itself.
         let mut msg = [0u8; 128];
         let mut mw = JsonBuf::new(&mut msg[..]);
-        let _ = write!(mw, "{} ({}, {})", info.msg, if d.verdict == 2 { "DROP" } else { "PASS" }, Self::class_name(d.class));
+        let (sep, part) = if d.rule_id == crate::rules::RULE_COMPONENT { (": ", hal::superv::component_name(d.src as u8)) } else { ("", "") };
+        let _ = write!(mw, "{}{}{} ({}, {})", info.msg, sep, part, if d.verdict == 2 { "DROP" } else { "PASS" }, Self::class_name(d.class));
         let ml = mw.len;
         out.string(core::str::from_utf8(&msg[..ml]).unwrap_or(info.msg));
         out.raw(",\"category\":");

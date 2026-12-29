@@ -231,6 +231,8 @@ mod mcstate;
 #[cfg(feature = "netsvc")]
 mod wanntp; #[cfg(feature = "svcdeps")] mod wandns; #[cfg(feature = "svcdeps")] mod svcprobe; #[cfg(feature = "quictap")] mod quictap; #[cfg(feature = "graphtab")] mod graphcost; #[cfg(feature = "graphsrv")] mod graphhost; #[cfg(feature = "graphsrv")] mod graphfeed; #[cfg(feature = "graphsrv")] mod graphlabel; // ADR 0089 D3 probes, D7 QUIC Initials, A2.5 graph cost (bench)
 #[cfg(feature = "netsvc")]
+mod access; // ADR 0092 step 1: who did what in Mission Control
+#[cfg(feature = "netsvc")]
 mod mcauth;
 #[cfg(feature = "netsvc")]
 mod http;
@@ -5130,10 +5132,12 @@ fn cm5_p10_probe() {
                                 let mut hp = MetalHeal { ssid: ap_ssid, cs: heal_cs, gtk: &gtk, ap: &mut ap, head, nv: unsafe { &mut *core::ptr::addr_of_mut!(NVSCRATCH) } };
                                 let a = heal.step(&smp, &mut hp);
                                 superv::wifi_heal(a as u8, heal.class == wifiheal::Class::Healthy, smp.now_ms); #[cfg(feature = "svcdeps")] crate::svcprobe::note_wifi(heal.class == wifiheal::Class::Healthy); // H1 (+ ADR 0089 D3 wifi.link, bench)
-                                superv::probe_tick(smp.now_ms); // H4a: one functional probe per period
-                                superv::persist_tick(); // the journal snapshot for the next boot (only when it changed)
                                 a
                             };
+                            // for every server, so also while Wi-Fi is off: a degraded unit needs both the most
+                            superv::probe_tick(now() / (freq / 1000).max(1)); // H4a: one functional probe per period
+                            superv::persist_tick(); // the journal snapshot for the next boot (only when it changed)
+                            superv::watch_tick(now() / (freq / 1000).max(1)); // rule 153: a component that keeps failing
                             match heal_act {
                                 wifiheal::Action::BssBounce | wifiheal::Action::FirmwareReload => {
                                     if heal_cs != chosen_cs {
@@ -8696,6 +8700,7 @@ pub extern "C" fn kmain() -> ! {
         #[cfg(not(feature = "cm5"))]
         let _ = http::cfgview_selftest(); // UI 2026-11-12: /api/config shows the bundle in force, never a secret
         let _ = mcauth::mcauth_selftest();
+        let _ = access::selftest(); // [P-access]
         acs_selftest();
         {
             // ADR 0073 ARI: the pure decision core (no radio). Rows = the plan's QEMU matrix Q1-Q23 (Q18 = the evidence log, Q19-Q23 = Phase 1 verdicts).
@@ -8773,6 +8778,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = superv::selftest(); // autoheal harness H1: the recovery journal
         #[cfg(not(feature = "cm5"))]
         let _ = superv::persist_selftest(); // the recovery journal across a warm reset
+        let _ = superv::watch_selftest(); // rule 153
         let _ = wifiheal::selftest(); // audit A7: Wi-Fi self-heal (classify, kick -> bounce -> reload -> one reboot -> degrade)
         let _ = aridrv::selftest(); // [P-aridrv] ADR 0073: the ARI driver end to end against a mock radio
         #[cfg(not(feature = "cm5"))]

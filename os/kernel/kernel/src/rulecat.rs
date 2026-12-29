@@ -78,6 +78,8 @@ pub fn lookup(id: u16) -> Option<RuleInfo> {
         149 => r("Storage: one device replaced or deleted many files in an hour (ransomware sign)", "storage_mass_change", "T1486", SEV_HIGH),
         150 => r("Contacted many addresses on one port without an answer (slow)", "port_sweep", "T1046", SEV_LOW),
         151 => r("A public name was answered with an address inside the home (DNS rebinding sign)", "dns_rebinding", "", SEV_LOW),
+        152 => r("Many wrong owner keys at Mission Control (someone may be guessing)", "owner_key_guessing", "T1110", SEV_MEDIUM),
+        153 => r("A part of the system keeps failing", "component_failing", "", SEV_MEDIUM),
         129 => r("Inspection reduced under load (behaviour detectors paused; no traffic dropped)", "inspection_shed", "", SEV_LOW),
         201 => r("TCP NULL scan", "port_scan", "T1046", SEV_MEDIUM),
         202 => r("TCP FIN scan", "port_scan", "T1046", SEV_MEDIUM),
@@ -101,7 +103,7 @@ pub fn lookup_or_generic(id: u16) -> RuleInfo {
 
 /// heqk rule ids whose event `src` is NOT an IPv4 address: a src-MAC hash (IPv6 RA rules, see
 /// `events::Event::src`) or, for rule 129 (inspection shed), a count of frames (audit D8, 2026-12-09: it was
-/// rendered and attributed as an address). Rule 149's src is a storage device id.
+/// rendered and attributed as an address). Rule 149's src is a storage device id, rule 153's a component's.
 pub fn src_is_mac_hash(id: u16) -> bool {
-    matches!(id, 121..=123 | 129 | 137..=145 | 149)
+    matches!(id, 121..=123 | 129 | 137..=145 | 149 | 153)
 }

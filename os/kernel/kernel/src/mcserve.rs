@@ -983,7 +983,7 @@ fn serve_conn<P: Pipe>(i: usize, s: &mut P, c: &mut Conn, st: &McState, now_ms: 
                     }
                     let mut r = r;
                     r.peer = s.peer();
-                    let resp = http::handle(&r, st, auth(), now_ms, rand16, &mut scratch[..]);
+                    let resp = crate::access::serve(&r, st, auth(), now_ms, rand16, &mut scratch[..]);
                     let keep = r.keep_alive && served + 1 < http::KEEPALIVE_MAX && !matches!(resp.body, Body::Sse);
                     let consumed = r.consumed.min(got);
                     let hlen = http::write_head_ka(&resp, &mut head[..], s.secure(), keep);

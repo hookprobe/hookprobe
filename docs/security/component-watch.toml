@@ -16,7 +16,7 @@ when_down = "requests go on in the kernel driver"
 alive = { gap = "no probe of its own; only the radio health check sees it indirectly" }
 normal = { file = "os/kernel/kernel/src/http.rs", symbol = "wifi_driver" }
 events = { file = "os/kernel/kernel/src/el0srv.rs", symbol = "server_fault" }
-detection = { gap = "recorded, but nothing alerts the owner" }
+detection = { file = "os/kernel/kernel/src/rules.rs", symbol = "component_event" }
 failure = { file = "os/kernel/arch-aarch64/src/cyw43.rs", symbol = "el0_rx_chunked" }
 
 [[component]]
@@ -26,7 +26,7 @@ when_down = "refuses: a new station gets no key, keyed stations go on"
 alive = { file = "os/kernel/kernel/src/el0srv.rs", symbol = "P-probe-wpa" }
 normal = { file = "os/kernel/kernel/src/http.rs", symbol = "pmksa_entries" }
 events = { file = "os/kernel/kernel/src/el0srv.rs", symbol = "server_fault" }
-detection = { gap = "recorded, but nothing alerts the owner" }
+detection = { file = "os/kernel/kernel/src/rules.rs", symbol = "component_event" }
 failure = { file = "os/kernel/arch-aarch64/src/cyw43.rs", symbol = "no in-kernel fallback" }
 
 [[component]]
@@ -36,7 +36,7 @@ when_down = "refuses"
 alive = { file = "os/kernel/kernel/src/tlshost.rs", symbol = "P-tlshost-probe" }
 normal = { file = "os/kernel/kernel/src/http.rs", symbol = "http_parser" }
 events = { file = "os/kernel/kernel/src/tlshost.rs", symbol = "server_probe_failed" }
-detection = { gap = "recorded, but nothing alerts the owner" }
+detection = { file = "os/kernel/kernel/src/rules.rs", symbol = "component_event" }
 failure = { file = "os/kernel/kernel/src/tlshost.rs", symbol = "HTTP_EL0_FAULTS" }
 
 [[component]]
@@ -46,7 +46,7 @@ when_down = "DNS passes without the filter (the household keeps its internet); D
 alive = { file = "os/kernel/kernel/src/lansvc.rs", symbol = "server_probe_failed" }
 normal = { file = "os/kernel/kernel/src/http.rs", symbol = "dns_parser" }
 events = { file = "os/kernel/kernel/src/lansvc.rs", symbol = "server_fault" }
-detection = { gap = "recorded, but nothing alerts the owner" }
+detection = { file = "os/kernel/kernel/src/rules.rs", symbol = "component_event" }
 failure = { file = "os/kernel/kernel/src/shield.rs", symbol = "stat_unparsable" }
 
 [[component]]
@@ -56,7 +56,7 @@ when_down = "refuses"
 alive = { file = "os/kernel/kernel/src/hsh.rs", symbol = "P-probe-hsh" }
 normal = { gap = "no counter of normal use" }
 events = { file = "os/kernel/kernel/src/hsh.rs", symbol = "audit_artifact" }
-detection = { gap = "recorded, but nothing alerts the owner" }
+detection = { file = "os/kernel/kernel/src/rules.rs", symbol = "component_event" }
 failure = { file = "os/kernel/kernel/src/hsh.rs", symbol = "Management service unavailable" }
 
 [[component]]
@@ -76,7 +76,7 @@ when_down = "traffic goes on; the events it misses are counted"
 alive = { gap = "no probe; a fault shows only when it is called" }
 normal = { file = "os/kernel/kernel/src/neuro.rs", symbol = "events_fed" }
 events = { file = "os/kernel/kernel/src/neuro.rs", symbol = "server_fault" }
-detection = { gap = "recorded, but nothing alerts the owner" }
+detection = { file = "os/kernel/kernel/src/rules.rs", symbol = "component_event" }
 failure = { file = "os/kernel/kernel/src/neuro.rs", symbol = "P-neuro-backpressure" }
 
 [[component]]
@@ -85,8 +85,8 @@ what = "owner sign-in and sessions"
 when_down = "refuses"
 alive = { gap = "only a test at start; no probe while running" }
 normal = { file = "os/kernel/kernel/src/http.rs", symbol = "live_sessions" }
-events = { gap = "accepted, refused and slowed sign-ins are not recorded (ADR 0092 step 1)" }
-detection = { gap = "no rule for many refused sign-ins (ADR 0092 step 1)" }
+events = { file = "os/kernel/kernel/src/http.rs", symbol = "/api/access" }
+detection = { file = "os/kernel/kernel/src/rules.rs", symbol = "owner_key_event" }
 failure = { file = "os/kernel/kernel/src/mcauth.rs", symbol = "NoEntropy" }
 
 [[component]]
@@ -95,7 +95,7 @@ what = "Mission Control pages and API"
 when_down = "refuses"
 alive = { gap = "only its parser is probed, not a whole request" }
 normal = { file = "os/kernel/kernel/src/http.rs", symbol = "http_parser" }
-events = { gap = "refused requests and limited handshakes are not recorded" }
+events = { gap = "refused requests are recorded; limited handshakes are not" }
 detection = { gap = "no rule for abuse of the web server itself" }
 failure = { file = "os/kernel/kernel/src/mcserve.rs", symbol = "BAD_REQUEST" }
 
@@ -136,5 +136,5 @@ when_down = "refuses calls to a server that is held off; the hardware watchdog r
 alive = { gap = "the watchdog proves only that the main loop turns" }
 normal = { file = "os/kernel/kernel/src/superv.rs", symbol = "by_outcome" }
 events = { file = "os/kernel/kernel/src/superv.rs", symbol = "P-superv-persist" }
-detection = { gap = "no rule for repeated restarts" }
+detection = { file = "os/kernel/kernel/src/rules.rs", symbol = "component_event" }
 failure = { file = "os/kernel/kernel/src/superv.rs", symbol = "cpu_admit" }

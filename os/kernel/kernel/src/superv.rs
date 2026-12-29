@@ -283,6 +283,53 @@ fn persist_now() {
     unsafe { PERSISTED_GEN = journal().generation() };
 }
 
+// --- rule 153: a component that keeps failing (operator 2026-12-28, report only) ---
+static mut WATCH: hal::superv::Watch = hal::superv::Watch::new();
+
+/// Raise one event for each component the journal shows failing again and again. One comparison when nothing changed.
+pub fn watch_tick(now_ms: u64) {
+    // SAFETY: called by the main loop only (and by the boot self-test before it).
+    let w = unsafe { &mut *core::ptr::addr_of_mut!(WATCH) };
+    while let Some(c) = w.step(journal(), now_ms) {
+        arch_aarch64::_print(format_args!(" [SUPERV] {} keeps failing: reported (rule 153)\n", hal::superv::component_name(c)));
+        crate::rules::component_event(c);
+    }
+}
+
+/// `[P-superv-watch]`: rule 153 through the real journal functions, on a scratch journal.
+#[cfg(not(feature = "cm5"))]
+pub fn watch_selftest() -> bool {
+    let saved = swap(Journal::new());
+    let score = (crate::telemetry::score(), crate::telemetry::rule_hits());
+    let raised = || unsafe { (*core::ptr::addr_of!(WATCH)).alerts };
+    let last = || crate::events::peek_last().filter(|e| e.rule_id == crate::rules::RULE_COMPONENT).map(|e| (e.src, e.verdict));
+    let start = raised();
+    let t = now_ms();
+    let fault = |k: u64| {
+        let _ = server_fault("el0-lansvc", false);
+        j().close(component_id("el0-lansvc"), Outcome::Recovered, now_ms());
+        watch_tick(t + k);
+    };
+    fault(1);
+    fault(2);
+    let two = raised() == start;
+    fault(3);
+    let three = raised() == start + 1 && last() == Some((hal::superv::C_LANSVC as u32, crate::packet::PASS as u8));
+    fault(4);
+    let once = raised() == start + 1;
+    let _ = server_probe_failed("el0-hsh");
+    watch_tick(t + 5);
+    let probe = raised() == start + 2 && last().is_some_and(|l| l.0 == hal::superv::C_HSH as u32);
+    let _ = swap(saved);
+    unsafe { WATCH = hal::superv::Watch::new() };
+    let unscored = score == (crate::telemetry::score(), crate::telemetry::rule_hits());
+    let pass = two && three && once && probe && unscored;
+    arch_aarch64::_print(format_args!(
+        " [P-superv-watch] {} — rule 153, a component that keeps failing, report only: two restarts are no event={} | the third is one event for that component, PASS on the wire={} | a fourth in the hour adds none={} | a failed probe is an event at once={} | the security score is unchanged={}\n",
+        if pass { "PASS" } else { "FAIL" }, two, three, once, probe, unscored));
+    pass
+}
+
 /// Early at boot: take the previous boot's journal once (the area is cleared), print a summary line.
 pub fn take_previous_at_boot() {
     if unsafe { PREV_TAKEN } {
