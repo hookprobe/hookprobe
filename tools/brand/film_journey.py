@@ -25,6 +25,7 @@ job = json.load(open(sys.argv[sys.argv.index("--") + 1], encoding="utf-8"))
 film, form, dots, screens = job["film"], job["film"]["formats"][job["format"]], job["dots"], job["screens"]
 FPS, STEP = film["fps"], dots["step"]
 W, H = form["size"]
+WIDE = W > H
 UNIT, LONG = form["units"], max(form["size"])
 LENS, SENSOR = 50.0, 36.0
 FOCAL = LONG * LENS / SENSOR                             # pixels
@@ -1080,6 +1081,8 @@ def draw_lines(t):
         passed = float(np.clip((token(min(t, FAIL)) - g) * 4, 0, 1)) if t < 45.4 else float(np.clip((x - g) * 4, 0, 1)) if t > 47.2 else float(1 - between(t, 45.4, 45.9)) * (j < 3)
         stopped = (j == 3) * float(between(t, FAIL - 0.12, FAIL) * (1 - between(t, 46.4, 46.8)))
         u = g + 0.25 * (j == 3) * float(give(t, FAIL, 0.05))
+        if t > 47.2:                                     # the second time the light goes along with the change, and the tests behind it are quiet again: nine bright rings that sweep past would flicker
+            passed *= float(1 - soft((x - g - 0.7) / 1.4))
         pen.gate(u, t, lerp(1.0, 0.02, stopped), 1.12, WHITE, on * away * behind(g) * max(0.4, passed, 0.9 * stopped))      # a test that fails is a gate that shuts
     # others open their rings. They stay thin and grey: it is an aim, and only one is lit
     for i, o in enumerate(OTHERS):
@@ -1183,6 +1186,11 @@ def at_time(sc, *_):
             o.hide_render = name != where
     HOT.default_value = 1 - 0.3 * float(between(t, METAL, 9.4)) - 0.7 * float(between(t, 9.4, 10.5))      # it stays red until it is a thing, and then it cools down to gold
     before.hide_render = not METAL <= t < RING_CUT
+    if WIDE:                                             # here the camera flies over the whole ring, and gold that shines and goes dark again would flicker with the balls in front of it
+        quiet = float(between(t, 17.6, 18.6))
+        for m in (gold, cooling):
+            b = m.node_tree.nodes["Principled BSDF"].inputs
+            b["Base Color"].default_value, b["Roughness"].default_value = (*linear(LIT * lerp(1.0, 0.8, quiet)), 1), lerp(0.26, 0.45, quiet)
     OPEN.default_value = float(between(t, 18.1, 18.95))
     wall.hide_render = where != "board" or OPEN.default_value >= 1
 
@@ -1210,7 +1218,10 @@ def at_time(sc, *_):
     size[AT["night"]] *= lerp(np.sqrt(free[AT["night"]]), 1.0, float(between(t, 54.7, 55.9)))      # the last picture is the approved one, dot for dot
     if where == "board":                                 # and nobody bumps into the lens
         ordinary = slice(AT["traffic"].start + 1, AT["traffic"].stop)
-        free[ordinary] *= np.nan_to_num(soft((z[ordinary] - 2.0) / 2.5))
+        close = np.where(np.arange(ordinary.stop - ordinary.start) % (4 if WIDE else 2), 22.0, 7.0)      # over the contacts most of them leave early: one white ball after another through the same place would flicker
+        close = np.nan_to_num(soft((z[ordinary] - lerp(2.0, close, float(between(t, 17.9, 18.6)))) / 4.0))
+        size[ordinary] *= np.sqrt(close)                 # it gets smaller and stays white: a dark one would be a speck on the gold
+        free[ordinary] *= close > 0.02
     if where == "floor" and t < 24.6:                    # nobody passes in front of the one that we follow
         one, others = AT["red"].start + order[0], AT["fall"]
         free[others] *= soft((np.hypot(x - x[one], y - y[one])[others] - big[one] - big[others]) / 20)

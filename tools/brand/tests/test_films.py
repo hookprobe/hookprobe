@@ -224,7 +224,7 @@ class Story(unittest.TestCase):
             asked = story.questions(self.film)
             self.assertEqual((len(asked), asked[-1]), (len(story.QUESTIONS), story.QUESTIONS[-1]))
             whole = {"day": "2026-12-30", "who": "Somebody else", "answers": [{"q": q, "a": "Yes", "why": "One can see it"} for q in asked]}
-            self.film["state"] = "approved"
+            self.film.update(state="approved", review=[])
             self.said("it is approved and has no review")
             self.film["review"] = [whole]
             self.assertEqual(story.findings(ROOT, self.film), [])
