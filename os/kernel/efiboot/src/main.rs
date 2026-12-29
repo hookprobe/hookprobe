@@ -12,6 +12,8 @@
 #![no_main]
 
 mod acpi;
+#[path = "../../arch-aarch64/src/mmio.rs"]
+mod mmio;
 mod efi;
 #[cfg(heqk_payload)]
 mod loader;
@@ -63,7 +65,7 @@ fn virtio_name(t: u16) -> &'static str {
 }
 
 fn cfg32(cfg: u64, off: u64) -> u32 {
-    unsafe { core::ptr::read_volatile((cfg + off) as *const u32) }
+    unsafe { mmio::r32((cfg + off) as usize) }
 }
 
 /// BARs as the firmware assigned them + the virtio-pci capability list (cfg_type, bar,
@@ -133,7 +135,7 @@ fn pci_scan(c: &mut ConOut, ecam: u64, b0: u8, b1: u8) -> PciCensus {
         for dev in 0u64..32 {
             for func in 0u64..8 {
                 let cfg = ecam + (((bus - b0) as u64) << 20) + (dev << 15) + (func << 12);
-                let id = unsafe { core::ptr::read_volatile(cfg as *const u32) };
+                let id = unsafe { mmio::r32(cfg as usize) };
                 let (vid, did) = (id as u16, (id >> 16) as u16);
                 if vid == 0xffff {
                     if func == 0 {
@@ -142,8 +144,8 @@ fn pci_scan(c: &mut ConOut, ecam: u64, b0: u8, b1: u8) -> PciCensus {
                     continue;
                 }
                 s.devices += 1;
-                let class = unsafe { core::ptr::read_volatile((cfg + 8) as *const u32) } >> 8;
-                let hdr = unsafe { core::ptr::read_volatile((cfg + 0x0e) as *const u8) };
+                let class = unsafe { mmio::r32((cfg + 8) as usize) } >> 8;
+                let hdr = unsafe { mmio::r8((cfg + 0x0e) as usize) };
                 out!(c, "  pci {:02x}:{:02x}.{} {:04x}:{:04x} class {:06x}", bus, dev, func, vid, did, class);
                 if vid == 0x1b36 && did == 0x0008 {
                     s.gpex_bridge = true;

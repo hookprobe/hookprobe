@@ -159,10 +159,11 @@ pub fn verify_sign_in(stored: &Credential, credential_id: &[u8], client_data: &[
     if auth.attested.is_some() {
         return Err(Refused::AuthData);
     }
+    check_signature(&point(&stored.public_key)?, auth_data, &client_hash, signature)?;
+    // Only after the signature: this and the counter raise an alarm, and nobody else may cause it.
     if auth.has(F_BE) != stored.backup_eligible {
         return Err(Refused::CredentialChanged);
     }
-    check_signature(&point(&stored.public_key)?, auth_data, &client_hash, signature)?;
     // Both zero: this key has no counter (synced passkeys have none).
     if (stored.counter != 0 || auth.counter != 0) && auth.counter <= stored.counter {
         return Err(Refused::Counter);

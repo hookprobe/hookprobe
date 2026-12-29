@@ -15,7 +15,7 @@
 //! Base addresses: QEMU `virt` layout, which the OCI model reproduces. TODO(oci-a1 port step
 //! 2): take GICD/GICR from the ACPI MADT that efiboot hands over instead of constants.
 
-use core::ptr::{read_volatile, write_volatile};
+use crate::mmio;
 
 const GICD: usize = 0x0800_0000;
 const GICR_BASE: usize = 0x080A_0000;
@@ -54,11 +54,11 @@ const PRIO: u8 = 0xA0; // below the PMR mask (0xF0), same as the v2 driver
 
 #[inline]
 unsafe fn w(addr: usize, v: u32) {
-    write_volatile(addr as *mut u32, v);
+    mmio::w32(addr, v);
 }
 #[inline]
 unsafe fn r(addr: usize) -> u32 {
-    read_volatile(addr as *const u32)
+    mmio::r32(addr)
 }
 
 fn mpidr() -> u64 {
@@ -87,7 +87,7 @@ fn my_gicr() -> Option<usize> {
     let me = typer_aff();
     let mut rd = GICR_BASE;
     for _ in 0..GICR_MAX {
-        let typer = unsafe { read_volatile((rd + GICR_TYPER) as *const u64) };
+        let typer = unsafe { mmio::r64(rd + GICR_TYPER) };
         if (typer >> 32) == me {
             return Some(rd);
         }
@@ -145,12 +145,12 @@ impl Gic {
         unsafe {
             let g = GICD + GICD_IGROUPR + (i / 32) * 4;
             w(g, r(g) | 1 << (i % 32));
-            write_volatile((GICD + GICD_IPRIORITYR + i) as *mut u8, PRIO);
+            mmio::w8(GICD + GICD_IPRIORITYR + i, PRIO);
             let icfg = GICD + GICD_ICFGR + (i / 16) * 4;
             let shift = (i % 16) * 2;
             let mode = if trigger == Trigger::Edge { 0b10 } else { 0b00 };
             w(icfg, (r(icfg) & !(0b11 << shift)) | (mode << shift));
-            write_volatile((GICD + GICD_IROUTER + i * 8) as *mut u64, irouter_aff());
+            mmio::w64(GICD + GICD_IROUTER + i * 8, irouter_aff());
             w(GICD + GICD_ISENABLER + (i / 32) * 4, 1 << (i % 32));
         }
     }
@@ -202,7 +202,7 @@ impl hal::IrqController for Gic {
         let rd = gicr_or_warn();
         unsafe {
             w(rd + GICR_IGROUPR0, r(rd + GICR_IGROUPR0) | 1 << intid);
-            write_volatile((rd + GICR_IPRIORITYR + intid as usize) as *mut u8, PRIO);
+            mmio::w8(rd + GICR_IPRIORITYR + intid as usize, PRIO);
             w(rd + GICR_ISENABLER0, 1 << intid);
         }
     }

@@ -60,10 +60,10 @@ const VIRTIO_BLK_F_FLUSH: u32 = 1 << 9;
 const QSZ: usize = 8;
 
 unsafe fn r(base: usize, off: usize) -> u32 {
-    read_volatile((base + off) as *const u32)
+    crate::mmio::r32(base + off)
 }
 unsafe fn w(base: usize, off: usize, v: u32) {
-    write_volatile((base + off) as *mut u32, v);
+    crate::mmio::w32(base + off, v);
 }
 fn barrier() {
     unsafe { core::arch::asm!("dsb sy") };
@@ -205,8 +205,8 @@ impl VirtioBlk {
             }
 
             // Capacity (config offset 0) is a u64 in 512-byte sectors.
-            let cap_lo = read_volatile((base + CONFIG) as *const u32) as u64;
-            let cap_hi = read_volatile((base + CONFIG + 4) as *const u32) as u64;
+            let cap_lo = crate::mmio::r32(base + CONFIG) as u64;
+            let cap_hi = crate::mmio::r32(base + CONFIG + 4) as u64;
             let sectors = (cap_hi << 32) | cap_lo;
 
             // Split-virtqueue structures + the (reused) request buffers.

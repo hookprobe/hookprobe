@@ -29,11 +29,12 @@
 //! * keep the [`Memory`] outside the database: [`Log::announce`] a change and store the memory, write the record, then
 //!   [`Log::apply`] it and store the memory again. When loading, [`Log::remember`] comes first. That is what tells the
 //!   real chain from an older copy, from one that ends differently, and from one that somebody made longer with a
-//!   back-dated change. When the store has given everything it has, drop a record that waits to be written, call
-//!   [`Log::settled`] and store the memory: a change that was lost before it was written must not stand in the way of the
-//!   next one. Say of such a change that it may still take effect, not that it failed;
-//! * set `time` from its own clock when it writes a change, and only when that clock is set and plausible: after a change
-//!   from the far future only the owner key can write until that day. Pass the present time to [`Log::role`];
+//!   back-dated change. Keep the announced record with the memory. If the store has everything but this record, write the
+//!   same one again, also after a restart, and never another one: a slow store may still write the first, and a chain with
+//!   the other one in its place has ended;
+//! * set `time` from its own clock when it writes a change, and only when that clock is set and a second source agrees: after
+//!   a change from the future only the owner key can write until that day. A clock that is wrong by more than [`QUIET_SECS`]
+//!   writes nothing without the owner key. Pass the present time to [`Log::role`];
 //! * give every accepted sign-in's counter to [`Log::seen`], keep it, and give it again after loading;
 //! * have the invited person make a fresh Ed25519 key for every invitation, and take only its public half. Whoever holds
 //!   the secret becomes that person. When the role is admin, the second admin compares the key with that person;
@@ -64,6 +65,9 @@ pub const MAX_LEND_SECS: u64 = 4 * 3600;
 pub const MAX_INVITE_SECS: u64 = 7 * 24 * 3600;
 /// Roles are confirmed at least this often: 90 days.
 pub const REVIEW_SECS: u64 = 90 * 24 * 3600;
+/// After this long without a change only the owner key makes the next one, and so confirms the time. Otherwise a wrong clock,
+/// once, could put the chain years ahead. Twice the time of a review, so that an admin who is late can still confirm the list.
+pub const QUIET_SECS: u64 = 2 * REVIEW_SECS;
 /// Passkeys of one person.
 pub const MAX_KEYS_EACH: usize = 5;
 /// Changes of a person's own passkeys within [`OWN_SECS`].
@@ -167,9 +171,6 @@ pub struct Memory {
     pub head: Head,
     /// The digest of a change that is being written. After a power cut it may be in the database or not.
     pub next: Option<[u8; 32]>,
-    /// The digest of a change that was being written and was not there afterwards. A slow store may still write it, in
-    /// place of the next one. It was fully proven, so it is accepted; refusing it would end the chain.
-    pub lost: Option<[u8; 32]>,
 }
 
 /// Why a change was refused. The chain is as it was before.
@@ -187,6 +188,8 @@ pub enum Refused {
     Unannounced,
     /// Earlier than the change before it. Only the owner key may do that, to repair a chain written with a wrong clock.
     Time,
+    /// More than [`QUIET_SECS`] later than the change before it: the clock may be wrong. The owner key can go on.
+    Ahead,
     /// The person or the key does not exist (any more).
     Unknown,
     /// The author may not do this.
@@ -289,7 +292,16 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
     /// An empty chain. `owner` is the customer's Ed25519 owner key and comes from outside the database.
     pub const fn new(tenant: [u8; 16], owner: [u8; 32]) -> Self {
         let start = Head { number: 0, digest: [0; 32] };
-        Log { tenant, owner, head: start, memory: Memory { head: start, next: None, lost: None }, time: 0, users: [const { None }; USERS], keys: [const { None }; KEYS], held: None }
+        Log { tenant, owner, head: start, memory: Memory { head: start, next: None }, time: 0, users: [const { None }; USERS], keys: [const { None }; KEYS], held: None }
+    }
+
+    /// Say whose it is, for a log that lives in a static. Only before anything was read; `false`: too late.
+    pub fn start(&mut self, tenant: [u8; 16], owner: [u8; 32]) -> bool {
+        let unread = self.head.number == 0;
+        if unread {
+            (self.tenant, self.owner) = (tenant, owner);
+        }
+        unread
     }
 
     /// Say what was kept outside the database. Call it before the first [`apply`](Self::apply).
@@ -300,15 +312,6 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
     /// A change with these bytes comes next. Store the returned memory before the record is written.
     pub fn announce(&mut self, change: &[u8]) -> Memory {
         self.memory.next = Some(Sha256::digest(change).into());
-        self.memory
-    }
-
-    /// The store has given everything it has. If that ends where the memory ends, the announced change was not written:
-    /// another one may be made. Whichever of the two the store then has is accepted. Store the returned memory.
-    pub fn settled(&mut self) -> Memory {
-        if self.head == self.memory.head && self.memory.next.is_some() {
-            self.memory.lost = self.memory.next.take();
-        }
         self.memory
     }
 
@@ -328,6 +331,17 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
 
     pub fn head(&self) -> Head {
         self.head
+    }
+
+    /// The time in the last change.
+    pub fn last(&self) -> u64 {
+        self.time
+    }
+
+    /// Has the owner key signed this? For what the owner says besides changes. It must begin with eight bytes that nothing else
+    /// the key signs begins with; a change begins with `HQIDCHG1`.
+    pub fn owner_signed(&self, text: &[u8], signature: &[u8; 64]) -> bool {
+        signed(&self.owner, text, signature).is_ok()
     }
 
     /// The role a person has now. `None`: unknown, removed, not enrolled, not confirmed for too long, or the chain is not
@@ -392,6 +406,9 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
         }
         if change.time < self.time && change.author != OWNER {
             return Err(Refused::Time);
+        }
+        if change.time.saturating_sub(self.time) > QUIET_SECS && change.author != OWNER {
+            return Err(Refused::Ahead);
         }
         self.allowed(change)?;
         if self.takes_two(change) && !self.users.iter().flatten().any(|u| self.second(change.author, u.number, change.time)) {
@@ -462,7 +479,7 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
         self.end_the_impossible(change.time);
         self.head = Head { number: change.number, digest };
         if change.number > self.memory.head.number {
-            self.memory = Memory { head: self.head, next: None, lost: None };
+            self.memory = Memory { head: self.head, next: None };
         }
         self.time = change.time;
         Ok(change)
@@ -478,7 +495,7 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
             if change.number == known.number && digest != known.digest {
                 return Err(Refused::OtherChain);
             }
-            if announced && change.number > known.number && ![self.memory.next, self.memory.lost].contains(&Some(digest)) {
+            if announced && change.number > known.number && self.memory.next != Some(digest) {
                 return Err(Refused::Unannounced);
             }
         }

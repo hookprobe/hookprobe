@@ -20,13 +20,13 @@
 //! * draw every challenge from a source that is known to be random, and refuse to go on without one;
 //! * call [`Session::check`] with the present state at every request, and never keep its answer;
 //! * after [`Desk::approve`]: keep the memory it returns, write the record, and only when the store says that it is kept
-//!   call `Log::apply` and keep the memory again. When the store does not answer, write the same record again;
+//!   call `Log::apply` and keep the memory again. When the store does not answer, write the same record again, also after
+//!   a restart (keep the record with the memory);
 //! * on [`Step::Second`]: the first admin has proven the change. Keep what [`Waiting::new`] makes of the record, one per
 //!   customer, and show it to the other admins, with who last opened the account of the person who becomes admin and when
 //!   (`Log::opened`). Any other change of the customer makes it void, so give it to [`Desk::approve`] while it waits;
 //! * ask on behalf of the owner key ([`Author::Owner`]) only for somebody who is at the device or has proven that key. The
 //!   word of an admin is not enough: while such a question is open, nobody else changes anything for this customer;
-//! * after loading: `Log::settled` when the store has given everything, and keep the memory;
 //! * have one writer per customer. If the store says that the number is taken, stop, raise an alert and load again;
 //! * tell the visitor only "refused", and write [`Refusal`] to the log. `CopiedKey` is an event of its own.
 //!
@@ -60,11 +60,35 @@ pub struct Time {
     pub clock: Option<u64>,
 }
 
-/// Who asks: the browser's number and its address (for the limit only; an IPv6 address counts as its /64).
-#[derive(Clone, Copy, Debug)]
+/// Who asks: the browser's number and its address.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Visitor {
-    pub id: [u8; 16],
-    pub address: [u8; 16],
+    id: [u8; 16],
+    address: [u8; 16],
+}
+
+impl Visitor {
+    pub const fn v4(id: [u8; 16], [a, b, c, d]: [u8; 4]) -> Self {
+        Visitor { id, address: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, a, b, c, d] }
+    }
+
+    /// It counts as its /64: whoever has one address of it has them all. An IPv4 address that is written as an IPv6 one
+    /// stays whole, or everybody with IPv4 would be one address.
+    pub const fn v6(id: [u8; 16], address: [u8; 16]) -> Self {
+        match address {
+            [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, v4 @ ..] => Self::v4(id, v4),
+            [a, b, c, d, e, f, g, h, ..] => Visitor { id, address: [a, b, c, d, e, f, g, h, 0, 0, 0, 0, 0, 0, 0, 0] },
+        }
+    }
+
+    pub const fn id(&self) -> [u8; 16] {
+        self.id
+    }
+
+    /// What counts as one address. An IPv4 address begins with ten zeros and two times 255.
+    pub const fn address(&self) -> [u8; 16] {
+        self.address
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -268,6 +292,26 @@ impl Waiting {
         (log.check(record, site) == Err(heqk_idlog::Refused::SecondPerson)).then_some(w)
     }
 
+    /// The change, if it can still be approved.
+    pub fn open<const U: usize, const K: usize>(&self, log: &Log<U, K>, time: Time) -> Option<Change<'_>> {
+        self.change().filter(|c| time.up < self.until && log.may(c).is_ok())
+    }
+
+    /// Until when, in seconds since the start.
+    pub fn until(&self) -> u64 {
+        self.until
+    }
+
+    /// In place of an earlier one of the same author: not for longer than that one. Others wait for the place.
+    pub fn not_after(&mut self, until: u64) {
+        self.until = self.until.min(until);
+    }
+
+    /// Which change it is. The second admin's page gives it back, so that they approve what they were shown.
+    pub fn digest(&self) -> Option<[u8; 32]> {
+        Some(hash(self.parts()?.0))
+    }
+
     /// What the second admin is asked to approve. Show it.
     pub fn change(&self) -> Option<Change<'_>> {
         decode(self.parts()?.0)
@@ -315,12 +359,13 @@ impl<const N: usize> Desk<N> {
         self.ask(visitor, session.tenant, time, random, Goal::Confirm { user: session.user, action })
     }
 
-    /// The action that was confirmed. The caller does it only if it is the one it is about to do.
-    pub fn confirm<const U: usize, const K: usize>(&mut self, log: &mut Log<U, K>, visitor: Visitor, touch: &Touch, time: Time, site: &Site) -> Result<[u8; 32], Refusal> {
+    /// The action that was confirmed by the person of this session. The caller does it only if it is the one it is about to
+    /// do, and with this session's role: two people at one browser must not lend each other theirs.
+    pub fn confirm<const U: usize, const K: usize>(&mut self, log: &mut Log<U, K>, visitor: Visitor, session: &Session, touch: &Touch, time: Time, site: &Site) -> Result<[u8; 32], Refusal> {
         let q = self.answered(visitor, log.tenant(), time)?;
         let Goal::Confirm { user, action } = q.goal else { return Err(Why::NotAsked.into()) };
         let who = touched(log, &q.challenge, touch, site)?;
-        if who != user {
+        if who != user || who != session.user || q.tenant != session.tenant {
             return Err(Refusal { why: Why::Unknown, user: Some(who) });
         }
         Ok(action)
@@ -410,7 +455,7 @@ impl<const N: usize> Desk<N> {
     /// The same for an admin's change and somebody who is not one.
     fn goes_first<const U: usize, const K: usize>(&self, log: &Log<U, K>, author: u64, waits: Option<&Waiting>, time: Time) -> bool {
         let admin = |user: u64| time.clock.is_some_and(|now| log.role(user, now) == Some(Role::Admin));
-        let waits = waits.is_some_and(|w| time.up < w.until && w.change().is_some_and(|c| log.may(&c).is_ok()));
+        let waits = waits.is_some_and(|w| w.open(log, time).is_some());
         !admin(author)
             && (waits
                 || self.open(log, time).any(|g| match g {
