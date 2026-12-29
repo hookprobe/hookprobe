@@ -148,7 +148,9 @@ fn code(e: FsError) -> u32 {
 
 fn answer(out: &mut Out, who: &Dgram, tag: u8, status: u32, vals: &[u64]) {
     if who.as_session().is_some() {
-        // a session's device speaks HSP only: a bench status line has no place in it (its link times out instead)
+        // a session's device speaks HSP only: a bench status line has no place in it. Its request ends without an
+        // answer (the store closed under it, or its commit was not confirmed), and the buffer is free again
+        crate::link::answered(who, None, crate::now_ms(), out);
         return;
     }
     let mut m = [0u8; 5 + 8 * 4];
@@ -565,26 +567,37 @@ pub fn pump(out: &mut Out, now_s: u64) {
 }
 
 /// A whole request from an HTP v2 session's link (`crate::link`): run it on the command core as that session's
-/// device. False if the engine cannot take it now (no store, no seed, or an operation under way): asked again.
-pub fn start_session(who: &Dgram, msg: &[u8], data: &[u8]) -> bool {
+/// device.
+pub fn start_session(who: &Dgram, msg: &[u8], data: &[u8]) -> Start {
     let e = eng();
-    if e.fs.is_none() || e.op != Op::None || e.flight != Flight::None || e.wait_durable != 0 || e.hsp_wait.is_some() {
-        return false;
+    if e.fs.is_none() || e.op != Op::None || e.flight != Flight::None || e.wait_durable != 0 || e.hsp_wait.is_some() || !crate::hsp::ready() {
+        return Start::Later;
     }
-    if !crate::hsp::ready() || !crate::hsp::set(msg, data.len()) || crate::hsp::bulk(0, data).is_none() {
-        return false;
+    if !crate::hsp::set(msg, data.len()) || crate::hsp::bulk(0, data).is_none() {
+        // larger than the command core takes: asking again would not change that
+        return Start::Never;
     }
     crate::hsp::set_device(crate::link::device(who));
     e.who = *who;
     e.op = Op::Hsp;
-    true
+    Start::Taken
+}
+
+/// What became of a session's request at the engine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Start {
+    Taken,
+    /// Not now (no store, no seed, or an operation under way): ask again.
+    Later,
+    /// Never: it is larger than the command core takes.
+    Never,
 }
 
 /// The command core's answer: `H`, status 0, the length of its bulk answer, then its bytes; into the session's
 /// link instead when the request came from a session.
 fn send_hsp(out: &mut Out, who: &Dgram, len: usize, data: usize) {
     if who.as_session().is_some() {
-        crate::link::answered(who, len, data, crate::now_ms(), out);
+        crate::link::answered(who, Some((len, data)), crate::now_ms(), out);
         return;
     }
     let mut m = [0u8; PKT_MAX];
