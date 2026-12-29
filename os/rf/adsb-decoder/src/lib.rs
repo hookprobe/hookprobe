@@ -56,6 +56,7 @@
 //! `no_std`, no heap, no floating point. Not validated against a receiver.
 
 pub mod cpr;
+pub mod places;
 
 /// The check on two reports of one sender, from [`track_check`], with a place in the
 /// unit this crate hands on.
@@ -66,6 +67,13 @@ pub mod track {
     pub const UNITS_PER_DEGREE: i64 = 10_000_000;
     /// A decoded place in that unit.
     pub type Place = track_check::Place<UNITS_PER_DEGREE>;
+
+    pub use track_check::several::{Refused, Setup, Stats, Step};
+    /// The last place of up to `N` senders, and how many had an implausible step within
+    /// a set time: `track_check::several`, in the unit of these places.
+    pub type Tracker<const N: usize> = track_check::several::Tracker<N, UNITS_PER_DEGREE>;
+    /// What the tracker is handed for one place: see [`crate::places::sighting`].
+    pub type Sighting = track_check::several::Report<UNITS_PER_DEGREE>;
 }
 
 #[cfg(test)]

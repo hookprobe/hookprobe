@@ -643,3 +643,11 @@ several senders, and the check holds what is handed over, and that every report 
 one, to an account of its own. Of 7 faults put into the hand-over, all were stopped by a stated property. Run by hand in that
 form, five runs of 60 s side by side from its seeds (three of them new), each under a memory limit of 2048 MB, **without the
 address sanitizer**: 8,110,777 runs, cov 134 to between 217 and 221, no crash. It has not run in CI in this form.
+
+`adsb_frame` took the same for aircraft: `os/rf/adsb-decoder` has a keeper that pairs the frames of several aircraft by
+sender into places, and the check holds it to an account of each sender's last two reports, and to a second keeper with two
+places that forgets. Of 18 faults put into the keeper the first run stopped 15; the other three were gaps in the check (no
+seed from a sender that is not a transponder, the keeper's books not read, a table never full), which were closed, and the
+second run stopped all 18 (`os/rf/rf-fuzz/README.md`). Run by hand in that form, five runs of 60 s side by side from its
+seeds (five of them new), each under a memory limit of 2048 MB, **without the address sanitizer**: 15,984,229 runs, cov 119
+to between 162 and 164, no crash. It has not run in CI in this form.

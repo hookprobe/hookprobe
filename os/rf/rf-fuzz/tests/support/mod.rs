@@ -411,6 +411,20 @@ pub fn seeds() -> Vec<Seed> {
     add(&mut out, "adsb_frame", "position-pair".into(), &pair(52.2572, 3.9194));
     add(&mut out, "adsb_frame", "pair-then-three-kilometres-on".into(), &[pair(52.2572, 3.9194), pair(52.2842, 3.9194)].concat());
     add(&mut out, "adsb_frame", "pair-then-a-jump".into(), &[pair(52.2572, 3.9194), pair(48.1, 11.5)].concat());
+    // the frames of two aircraft mixed, a made-up address each: an even of each, then an
+    // odd of each; and one aircraft's pair with four frames of another between its two
+    let of = |address: u32, lat: f64, lon: f64, odd: bool| adsb_frame(ADSB_DF17, address, adsb_position(11, 0xC38, lat, lon, odd));
+    add(&mut out, "adsb_frame", "two-aircraft-mixed".into(), &[of(0x00_0101, 52.2572, 3.9194, false), of(0x00_0102, 46.5, 9.8, false), of(0x00_0102, 46.5, 9.8, true), of(0x00_0101, 52.2572, 3.9194, true), of(0x00_0102, 46.502, 9.8, false)].concat());
+    // a sender that is not a transponder (format 18, control field 0) under the address of
+    // one that is, their frames in turn: two senders, each with its own pair
+    let other = |address: u32, lat: f64, lon: f64, odd: bool| adsb_frame(18 << 3, address, adsb_position(11, 0xC38, lat, lon, odd));
+    add(&mut out, "adsb_frame", "a-transponder-and-another-sender-under-one-address".into(), &[of(0x00_0101, 52.2572, 3.9194, false), other(0x00_0101, 46.5, 9.8, false), of(0x00_0101, 52.2572, 3.9194, true), other(0x00_0101, 46.5, 9.8, true)].concat());
+    // three aircraft and then a fourth, an odd report first: more senders than a table of two holds
+    add(&mut out, "adsb_frame", "more-aircraft-than-a-small-table-holds".into(), &[of(0x00_0101, 52.2572, 3.9194, false), of(0x00_0102, 46.5, 9.8, false), of(0x00_0103, 40.0, 20.0, true), of(0x00_0104, 52.2572, 3.9194, true), of(0x00_0101, 52.2572, 3.9194, true)].concat());
+    // one aircraft that is a tenth of a degree north a second later: more than a pair
+    // allows, and the place it gives is a zone off
+    add(&mut out, "adsb_frame", "a-pair-from-an-aircraft-that-moved-too-far".into(), &[of(0x00_0102, 46.5, 9.8, true), of(0x00_0102, 46.6, 9.8, false)].concat());
+    add(&mut out, "adsb_frame", "a-pair-too-far-apart-with-another-aircraft-between".into(), &[of(0x00_0101, 52.2572, 3.9194, false), of(0x00_0102, 46.5, 9.8, false), of(0x00_0102, 46.5, 9.8, true), of(0x00_0102, 46.5, 9.8, false), of(0x00_0102, 46.5, 9.8, true), of(0x00_0101, 52.2572, 3.9194, true), of(0x00_0101, 52.2572, 3.9194, false)].concat());
     add(&mut out, "adsb_frame", "pair-in-the-south".into(), &pair(-33.9, -151.2));
     add(&mut out, "adsb_frame", "pair-beyond-87-north".into(), &pair(89.5, 100.0));
     let straddle = [adsb_frame(ADSB_DF17, 0x00_0101, adsb_position(11, 0xC38, 86.9999, 10.0, false)), adsb_frame(ADSB_DF17, 0x00_0101, adsb_position(11, 0xC38, 87.0001, 10.0, true))].concat();

@@ -95,7 +95,7 @@ the part, and falls under the same open counsel question as any transceiver.
 
 | # | What happens | Band (source) | What a receiver can honestly report | Class | Most | Built | Screen |
 |---|---|---|---|---|---|---|---|
-| A-1 | Aircraft near us | 1090 MHz extended squitter; 978 MHz in the United States [Y] | Decoded position broadcasts | C2, or C3 | Observation | `adsb-decoder` reads the 1090 MHz position and velocity reports from a receiver's frames; host tests only, no receiver; 978 MHz is not read | A broadcast of position. A private aircraft's address can identify its owner: screen as for Remote ID |
+| A-1 | Aircraft near us | 1090 MHz extended squitter; 978 MHz in the United States [Y] | Decoded position broadcasts | C2, or C3 | Observation | `adsb-decoder` reads the 1090 MHz position and velocity reports from a receiver's frames, and pairs the frames of several aircraft by sender into places; host tests only, no receiver; 978 MHz is not read | A broadcast of position. A private aircraft's address can identify its owner: screen as for Remote ID |
 | A-2 | Light aircraft and gliders | 868.2 to 868.4 MHz; the European low-power broadcast scheme on 868.2 and 868.4 MHz, also 869.525 MHz [V] | Occupancy; decoding only where the format is published and its licence has been looked up | C1 or C2 | Observation | Aggregates | Same |
 | A-3 | Voice | 118 to 136.975 MHz; 121.5 MHz emergency [Y2] | Occupancy only | C2 | Observation | Aggregates | Voice: content is never decoded |
 | A-4 | Navigation reception | as V-5, V-6 | as V-5, V-6 | C3, or C2 | Observation | as V-5 | — |

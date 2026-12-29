@@ -1013,6 +1013,41 @@ fn the_seeds_for_aircraft_frames_hold_the_scenes_they_are_named_for() {
     assert_eq!(read(&seed("another-format")), Err(FrameError::NotRead { downlink_format: 20, control: 0 }));
     assert_eq!(read(&seed("wrong-parity")), Err(FrameError::Parity));
     assert_eq!(read(&seed("half-a-frame")), Err(FrameError::Length { bytes: 7 }));
+
+    // the frames of two aircraft mixed, a second a frame, through the keeper of several
+    // senders with a pair within three seconds: which aircraft each frame was, and
+    // whether it gave a place ('p'), none yet ('w') or no pair ('n')
+    use adsb_decoder::places::{Keeper, Placed, Setup};
+    let through = |name: &str| {
+        let bytes = seeds.iter().find(|s| s.target == "adsb_frame" && s.name == name).unwrap_or_else(|| panic!("{name}")).bytes.clone();
+        let mut keeper = Keeper::<4>::new(Setup { pair_within_ms: 3_000, forget_after_ms: u64::MAX }).unwrap();
+        bytes
+            .chunks(14)
+            .enumerate()
+            .map(|(n, f)| {
+                let squitter = read(f).unwrap();
+                match keeper.frame(&squitter, n as u64 * 1_000).unwrap() {
+                    Placed::Place(place) => (squitter.address & 0xF, 'p', place.lat / 1_000_000),
+                    Placed::Waiting => (squitter.address & 0xF, 'w', 0),
+                    Placed::NoPair => (squitter.address & 0xF, 'n', 0),
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    // an even of each and then an odd of each: each is paired with its own, 46.5° and 52.2° north
+    assert_eq!(through("two-aircraft-mixed"), [(1, 'w', 0), (2, 'w', 0), (2, 'p', 465), (1, 'p', 522), (2, 'p', 465)]);
+    // a sender that is no transponder under a transponder's address is another sender:
+    // each is paired with its own, 52.2° and 46.5° north
+    assert_eq!(through("a-transponder-and-another-sender-under-one-address"), [(1, 'w', 0), (1, 'w', 0), (1, 'p', 522), (1, 'p', 465)]);
+    // the fourth aircraft's odd report is not paired with the first one's even report over
+    // the same place, and the first one's own odd report comes four seconds after its even one
+    assert_eq!(through("more-aircraft-than-a-small-table-holds"), [(1, 'w', 0), (2, 'w', 0), (3, 'w', 0), (4, 'w', 0), (1, 'w', 0)]);
+    // a pair from an aircraft a tenth of a degree north a second later gives a place on
+    // the globe that is one zone of latitude off, six degrees: a claim, and wrong
+    assert_eq!(through("a-pair-from-an-aircraft-that-moved-too-far"), [(2, 'w', 0), (2, 'p', 526)]);
+    // the first aircraft's odd report comes five seconds after its even one, with four
+    // frames of the other between: no pair, though the other had three places meanwhile
+    assert_eq!(through("a-pair-too-far-apart-with-another-aircraft-between"), [(1, 'w', 0), (2, 'w', 0), (2, 'p', 465), (2, 'p', 465), (2, 'p', 465), (1, 'w', 0), (1, 'p', 522)]);
 }
 
 #[test]

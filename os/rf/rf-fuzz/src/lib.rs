@@ -1654,6 +1654,12 @@ fn adsb_message(message: adsb_decoder::Message, me_first: u8) -> Option<adsb_dec
     }
 }
 
+/// What the keeper in [`adsb_frame`] is held to: a pair within three frames' time, nobody forgotten.
+const ADSB_KEEP: adsb_decoder::places::Setup = adsb_decoder::places::Setup { pair_within_ms: 3_000, forget_after_ms: u64::MAX };
+/// And the tracker: 700 knots, 100 m, a second on the clock, nobody forgotten.
+const ADSB_AIRCRAFT: adsb_decoder::track::Setup =
+    adsb_decoder::track::Setup { limits: adsb_decoder::track::Limits { max_knots10: 7_000, place_error_m: 100 }, time_slack_ms: 1_000, forget_after_ms: u64::MAX, together_ms: 60_000 };
+
 /// **Frames aircraft broadcast on 1090 MHz** (`adsb-decoder`): the input is frames of 14
 /// bytes, one after another.
 ///
@@ -1667,12 +1673,31 @@ fn adsb_message(message: adsb_decoder::Message, me_first: u8) -> Option<adsb_dec
 /// - An even and an odd position report give a place on the globe or none. The later of
 ///   the two, read beside that place, gives that place again.
 /// - Two places in a row go to the track check, as for ships.
+/// - The keeper of several senders pairs **each position report with the same sender's
+///   last of the other format and with no other sender's**, when that is no older than
+///   the set time, and gives what the two give: a place, or none. A frame that is no
+///   position report is not taken. A place goes to the tracker under the sender's key,
+///   and a sender's first place, and no other, is its first.
 pub fn adsb_frame(data: &[u8]) {
     use adsb_decoder::cpr::{self, Coded};
     use adsb_decoder::track::{metres_at_least, verdict, Limits, Place, Verdict};
     use adsb_decoder::{parity, read, remainder, FrameError, Sender, FRAME_BYTES};
+    use adsb_decoder::places::{self, Keeper, Placed};
+    use adsb_decoder::track::{Step, Tracker};
     let (mut even, mut odd): (Option<Coded>, Option<Coded>) = (None, None);
     let mut before: Option<Place> = None;
+    // The keeper of every sender's last two reports, with a frame a second and a pair
+    // within three, beside an account of its own: each sender's last even and last odd
+    // report with its time, and whether it has had a place.
+    let mut keeper = Keeper::<64>::new(ADSB_KEEP).expect("a table with places");
+    let mut tracker = Tracker::<64>::new(ADSB_AIRCRAFT).expect("a table with places");
+    /// A sender's key, its last even and last odd report with their times, and whether it has had a place.
+    type Known = (u32, [Option<(Coded, u64)>; 2], bool);
+    let mut known: [Option<Known>; 64] = [None; 64];
+    // A keeper with two places that forgets after two seconds, beside the first: what it
+    // forgets can cost a sender a place, and never gives one the first does not give.
+    let mut small = Keeper::<2>::new(adsb_decoder::places::Setup { forget_after_ms: 2_000, ..ADSB_KEEP }).expect("a table with places");
+    let mut counted = [0u64; 3];
     for (n, chunk) in data.chunks(FRAME_BYTES).take(64).enumerate() {
         let as_received = read(chunk);
         let Ok(mut frame) = <[u8; FRAME_BYTES]>::try_from(chunk) else {
@@ -1710,7 +1735,45 @@ pub fn adsb_frame(data: &[u8]) {
         changed[bit / 8] ^= 0x80 >> (bit % 8);
         assert!(read(&changed).is_err(), "a changed bit went unnoticed");
 
-        let Some(coded) = adsb_message(squitter.message, frame[4]) else { continue };
+        let at_ms = n as u64 * 1_000;
+        let Some(coded) = adsb_message(squitter.message, frame[4]) else {
+            assert_eq!(keeper.frame(&squitter, at_ms), None, "a frame that is no position report was taken");
+            continue;
+        };
+        // the sender: its address, and apart from it the same address from what is no transponder
+        let key = squitter.address | ((format == 18) as u32) << 24;
+        assert_eq!(places::key(&squitter), key);
+        let mine = known.iter_mut().find(|k| k.is_none_or(|k| k.0 == key)).expect("no more senders than frames");
+        let (_, last, placed_before) = mine.get_or_insert((key, [None; 2], false));
+        last[coded.odd as usize] = Some((coded, at_ms));
+        // this report with the same sender's last of the other format, if that is no older than the time
+        let want = match last[!coded.odd as usize] {
+            Some((other, then)) if at_ms - then <= ADSB_KEEP.pair_within_ms => {
+                let (e, o) = if coded.odd { (other, coded) } else { (coded, other) };
+                cpr::global(e, o, coded.odd).map_or(Placed::NoPair, Placed::Place)
+            }
+            _ => Placed::Waiting,
+        };
+        assert_eq!(keeper.frame(&squitter, at_ms), Some(want), "a position report was not paired with the same sender's last of the other format");
+        counted[match want {
+            Placed::Place(_) => 0,
+            Placed::Waiting => 1,
+            Placed::NoPair => 2,
+        }] += 1;
+        match small.frame(&squitter, at_ms).expect("a position report was not taken") {
+            Placed::Waiting => {}
+            got => assert_eq!(got, want, "a keeper that forgets gave what one that forgets nothing does not"),
+        }
+        assert!(small.senders() <= 2);
+        if let Placed::Place(place) = want {
+            assert!(place.is_on_globe());
+            let handed = places::sighting(&squitter, place, at_ms);
+            assert_eq!((handed.key, handed.place, handed.at_ms), (key, place, at_ms));
+            let step = tracker.report(&handed).expect("a place on the globe, in order, was refused");
+            assert_eq!(step == Step::First, !*placed_before, "a sender's first place, and no other, is its first");
+            *placed_before = true;
+        }
+        assert_eq!(keeper.senders(), known.iter().flatten().count(), "not one place in the keeper for every sender heard");
         if coded.odd {
             odd = Some(coded);
         } else {
@@ -1742,6 +1805,11 @@ pub fn adsb_frame(data: &[u8]) {
         }
         before = Some(place);
     }
+    // the keeper's books say what every position report gave, and that nobody was wiped
+    let books = keeper.stats();
+    assert_eq!((books.places, books.waiting, books.no_pair), (counted[0], counted[1], counted[2]), "the books do not say what the position reports gave");
+    assert_eq!((books.reports, books.out_of_order, books.forgotten, books.evicted), (counted.iter().sum(), 0, 0, 0));
+    assert_eq!(small.stats().reports, books.reports);
 }
 
 /// The most bursts [`burst_list`] reads from one input: more than the sorter examines,

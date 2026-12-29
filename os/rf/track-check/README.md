@@ -87,5 +87,6 @@ account kept for every sender.
 Limits: the speed, the allowances, the time to forget and the time that counts as
 together have no defaults, and none was measured. The reports in the tests are made up;
 no receiver was connected. [`ais-decoder`](../ais-decoder/) hands its position reports
-to the tracker (`Report::sighting`); `adsb-decoder` does not yet, since a place there
-comes from two frames and nothing keeps them. Nothing raises a condition from the count.
+to the tracker (`Report::sighting`), and [`adsb-decoder`](../adsb-decoder/) the places
+its keeper of several senders makes from pairs of frames (`places::sighting`). Nothing
+raises a condition from the count.

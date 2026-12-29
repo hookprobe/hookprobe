@@ -576,3 +576,149 @@ fn two_frames_of_one_aircraft_go_from_bytes_to_a_place_and_to_the_track_check() 
     let near = cpr::local(coded, first).unwrap();
     assert!((near.lat - second.lat).abs() <= 300 && (near.lon - second.lon).abs() <= 300, "{near:?} {second:?}");
 }
+
+// ---- from the frames of several aircraft to places, and to the count of those that jumped ----
+
+use crate::places::{key, sighting, Keeper, Placed};
+use crate::track::{Step, Tracker};
+
+/// Format 18 with control field 0: a sender that is not a transponder.
+const DF18: u8 = 18 << 3;
+/// A pair within the ten seconds the sources give; an aircraft silent for a minute is
+/// forgotten. The second is the test's own figure.
+const KEEP: places::Setup = places::Setup { pair_within_ms: cpr::PAIR_MAX_SECONDS as u64 * 1_000, forget_after_ms: 60_000 };
+
+/// A position frame of `address` over a place, read.
+fn heard(first: u8, address: u32, lat: f64, lon: f64, odd: bool) -> Squitter {
+    read(&frame(first, address, position_me(11, 0, 0, 0xC38, 0, encode(lat, lon, odd).0))).unwrap()
+}
+
+fn is_at(placed: Option<Placed>, lat: f64, lon: f64) -> bool {
+    matches!(placed, Some(Placed::Place(p)) if (degrees(p).0 - lat).abs() < 3e-5 && around(degrees(p).1, lon) < 6e-5)
+}
+
+#[test]
+fn an_aircraft_has_a_place_from_its_second_position_report_on() {
+    let mut keeper = Keeper::<4>::new(KEEP).unwrap();
+    // an even report alone gives none; the odd one a second later gives the place, and
+    // from then on every report does, with the one of the other format before it
+    assert_eq!(keeper.frame(&heard(DF17, 0x000101, 52.2572, 3.9194, false), 0), Some(Placed::Waiting));
+    assert!(is_at(keeper.frame(&heard(DF17, 0x000101, 52.2572, 3.9194, true), 1_000), 52.2572, 3.9194));
+    assert!(is_at(keeper.frame(&heard(DF17, 0x000101, 52.2600, 3.9194, false), 2_000), 52.2600, 3.9194));
+    // two of one format in a row: the second is paired with the last of the other
+    assert!(is_at(keeper.frame(&heard(DF17, 0x000101, 52.2628, 3.9194, false), 3_000), 52.2628, 3.9194));
+    let stats = keeper.stats();
+    assert_eq!((stats.reports, stats.places, stats.waiting, keeper.senders()), (4, 3, 1, 1));
+    // a frame that is no position report is not taken, and changes nothing
+    let velocity = read(&frame(DF17, 0x000101, velocity_me(1, (0, 0, 0), (0, 101), (0, 201), (0, 0, 1), (0, 1)))).unwrap();
+    assert_eq!((keeper.frame(&velocity, 4_000), keeper.stats()), (None, stats));
+}
+
+#[test]
+fn a_pair_is_two_reports_no_further_apart_than_the_time() {
+    let mut keeper = Keeper::<4>::new(KEEP).unwrap();
+    keeper.frame(&heard(DF17, 0x000101, 52.2572, 3.9194, false), 0);
+    // ten seconds exactly is a pair
+    assert!(is_at(keeper.frame(&heard(DF17, 0x000101, 52.2572, 3.9194, true), 10_000), 52.2572, 3.9194));
+    // an even one a millisecond more than ten seconds after that odd one is not
+    assert_eq!(keeper.frame(&heard(DF17, 0x000101, 52.2572, 3.9194, false), 20_001), Some(Placed::Waiting));
+    // and the next odd one is paired with it
+    assert!(is_at(keeper.frame(&heard(DF17, 0x000101, 52.2572, 3.9194, true), 21_000), 52.2572, 3.9194));
+    // the two latitudes on either side of a change in the number of zones: no place from this pair
+    let mut keeper = Keeper::<4>::new(KEEP).unwrap();
+    keeper.frame(&heard(DF17, 0x000102, 86.9999, 10.0, false), 0);
+    assert_eq!(keeper.frame(&heard(DF17, 0x000102, 87.0001, 10.0, true), 1_000), Some(Placed::NoPair));
+    assert_eq!((keeper.stats().no_pair, keeper.stats().places), (1, 0));
+}
+
+#[test]
+fn the_frames_of_two_aircraft_mixed_are_never_paired_with_each_other() {
+    let mut keeper = Keeper::<4>::new(KEEP).unwrap();
+    // one over the North Sea, one over the Alps: an even of each, then an odd of each
+    assert_eq!(keeper.frame(&heard(DF17, 0x000101, 52.2572, 3.9194, false), 0), Some(Placed::Waiting));
+    assert_eq!(keeper.frame(&heard(DF17, 0x000102, 46.5, 9.8, false), 100), Some(Placed::Waiting));
+    assert!(is_at(keeper.frame(&heard(DF17, 0x000102, 46.5, 9.8, true), 200), 46.5, 9.8));
+    assert!(is_at(keeper.frame(&heard(DF17, 0x000101, 52.2572, 3.9194, true), 300), 52.2572, 3.9194));
+    // the same address from a sender that is not a transponder is another sender
+    assert_eq!(keeper.frame(&heard(DF18, 0x000101, 52.2572, 3.9194, false), 400), Some(Placed::Waiting));
+    assert_eq!(keeper.senders(), 3);
+    assert_ne!(key(&heard(DF18, 0x000101, 0.0, 0.0, false)), key(&heard(DF17, 0x000101, 0.0, 0.0, false)));
+    // addresses one bit apart, at every bit, are two senders
+    for bit in 0..24 {
+        let mut keeper = Keeper::<4>::new(KEEP).unwrap();
+        keeper.frame(&heard(DF17, 0x5A5A5A, 52.0, 4.0, false), 0);
+        assert_eq!(keeper.frame(&heard(DF17, 0x5A5A5A ^ 1 << bit, 52.0, 4.0, true), 100), Some(Placed::Waiting), "bit {bit}");
+    }
+}
+
+#[test]
+fn a_sender_not_heard_is_forgotten_a_full_table_gives_up_the_oldest_and_an_earlier_frame_is_not_taken() {
+    let mut keeper = Keeper::<2>::new(KEEP).unwrap();
+    keeper.frame(&heard(DF17, 0x000101, 52.0, 4.0, false), 0);
+    keeper.frame(&heard(DF17, 0x000102, 46.5, 9.8, false), 1_000);
+    // a third sender takes the place of the one heard longest ago, which loses its report
+    // and the newcomer does not inherit it: its odd report beside the place the first
+    // one's even report was in has nothing to be paired with
+    assert_eq!(keeper.frame(&heard(DF17, 0x000103, 52.0, 4.0, true), 2_000), Some(Placed::Waiting));
+    assert_eq!((keeper.senders(), keeper.stats().evicted), (2, 1));
+    assert_eq!(keeper.frame(&heard(DF17, 0x000101, 52.0, 4.0, true), 3_000), Some(Placed::Waiting));
+    assert_eq!(keeper.stats().evicted, 2);
+    // a frame received before the last one handed in is not taken, and counted
+    assert_eq!(keeper.frame(&heard(DF17, 0x000103, 52.0, 4.0, false), 2_999), None);
+    assert_eq!((keeper.stats().out_of_order, keeper.stats().reports), (1, 4));
+    // a minute exactly is not longer than a minute
+    keeper.frame(&heard(DF17, 0x000103, 40.0, 20.0, true), 62_000);
+    assert_eq!((keeper.senders(), keeper.stats().forgotten), (2, 0));
+    // a millisecond more, and both are forgotten: the one that is silent, and the one
+    // that sends, which begins again with this report and no other to pair it with
+    assert_eq!(keeper.frame(&heard(DF17, 0x000103, 40.0, 20.0, false), 122_001), Some(Placed::Waiting));
+    assert_eq!((keeper.senders(), keeper.stats().forgotten), (1, 2));
+    // nothing it prints names an aircraft, and a table of no place is refused
+    assert!(!format!("{keeper:?}").contains("259") && !format!("{keeper:?}").to_lowercase().contains("103"));
+    assert!(Keeper::<0>::new(KEEP).is_none());
+}
+
+#[test]
+fn frames_of_three_aircraft_go_to_places_and_to_the_count_of_those_that_jumped_together() {
+    // an airliner makes under 700 knots; a place is good to 100 m and the clock to a
+    // second; steps within a minute are together. The test's own figures.
+    let limits = Limits { max_knots10: 7_000, place_error_m: 100 };
+    let mut tracker = Tracker::<4>::new(track::Setup { limits, time_slack_ms: 1_000, forget_after_ms: 60_000, together_ms: 60_000 }).unwrap();
+    let mut keeper = Keeper::<4>::new(KEEP).unwrap();
+    let mut said = Vec::new();
+    // three aircraft, a frame of each every second, even and odd in turn, each 0.002° of
+    // latitude north of where it was: 222 m a second, some 430 knots. With 100 m off
+    // each place and a second on the clock that is at least 22 m in two seconds, 21 knots
+    let mut frame_of = |aircraft: u32, lat: f64, lon: f64, n: u64| {
+        let at_ms = n * 1_000 + aircraft as u64 * 100;
+        let squitter = heard(DF17, 0x000100 + aircraft, lat, lon, n % 2 == 1);
+        if let Some(Placed::Place(place)) = keeper.frame(&squitter, at_ms) {
+            let step = tracker.report(&sighting(&squitter, place, at_ms)).unwrap();
+            said.push((aircraft, n, step));
+        }
+    };
+    for n in 0..6u64 {
+        for aircraft in 1..=3u32 {
+            frame_of(aircraft, 50.0 + aircraft as f64 + n as f64 * 0.002, 4.0, n);
+        }
+    }
+    // then two of them are reported a degree and a half east, and go on from there
+    for n in 6..9u64 {
+        for aircraft in 1..=3u32 {
+            frame_of(aircraft, 50.0 + aircraft as f64 + n as f64 * 0.002, if aircraft == 2 { 4.0 } else { 5.5 }, n);
+        }
+    }
+    // each aircraft has a place from its second frame on: 8 places of 9 frames
+    assert_eq!(said.len(), 24);
+    assert!(said.iter().filter(|s| s.1 == 1).all(|s| s.2 == Step::First));
+    assert!(said.iter().filter(|s| (2..6).contains(&s.1)).all(|s| matches!(s.2, Step::Possible { at_least_knots10: 150..=250 })), "{said:?}");
+    // The first frame after the jump is paired with the last one before it, so the
+    // place it gives is one of the two transmitters' zones read against the other's:
+    // on the globe and wrong. That and the next are implausible steps, for both aircraft.
+    let jumps: Vec<_> = said.iter().filter(|s| matches!(s.2, Step::Implausible { .. })).map(|s| (s.0, s.1)).collect();
+    assert!(jumps.contains(&(1, 6)) && jumps.contains(&(3, 6)) && jumps.iter().all(|j| j.0 != 2 && (6..=7).contains(&j.1)), "{jumps:?}");
+    assert_eq!((tracker.together(), tracker.stats().most_together), (2, 2));
+    // the one that did not jump is told nothing, and the two go on as aircraft do
+    assert!(said.iter().filter(|s| s.0 == 2 && s.1 >= 2).all(|s| matches!(s.2, Step::Possible { .. })));
+    assert!(said.iter().filter(|s| s.1 == 8).all(|s| matches!(s.2, Step::Possible { .. })), "{said:?}");
+}
