@@ -96,3 +96,7 @@ one of them wins. "Any frame sent" includes answers to a contact from outside. A
 is judged with almost nothing learnt, so the count is higher.
 
 **Prediction, unchanged for plain.** For strict we expect more hits and give no number.
+
+**One more limit, found by Neuro before the count:** strict "new and rare" is not the ceiling where two devices met a place in unclear minutes, as one
+perhaps-contact takes the rarity of the other. Strict "new" is a ceiling, a loose one. So a PASS is called *firm* if strict "new" passes the rule too, and
+otherwise *rarity corner not excluded*, with the figure beside it. The outcomes above stay.
