@@ -10,7 +10,8 @@
 //! header, names two hosts or is unclear in any other way ends the connection: two servers behind each other must never
 //! read one request differently.
 //!
-//! **For the caller:** check the signature over [`Site::digest`], and the pages with [`Site::holds`], before the first answer.
+//! **For the caller:** once, after loading: [`Site::open`], the signature over [`Site::message`], and the pages with [`Site::pages`], in
+//! pieces as they come from the store. `open` and `pages` read everything, so keep the [`Site`] and never do it for each request.
 //! Refuse a `generation` lower than the last one. Send no range that [`Site::open`] of your own did not allow. Limit connections and time; nothing here knows about either. After an answer with `keep` = false, close.
 //!
 //! `no_std`, no allocation, no panic.
@@ -36,8 +37,10 @@ pub use http::{answer, Answer, HEAD_MAX, OUT};
 use sha2::{Digest, Sha256};
 
 pub const MAGIC: &[u8; 8] = b"HQSITE1\0";
-/// The signature is over `sha256(TAG || sha256(front))`: 42 bytes, a length no other signed thing has.
+/// The first bytes of what is signed: see [`Site::message`].
 pub const TAG: &[u8; 10] = b"HQ-site-v1";
+/// `TAG || generation || length of the package || sha256(front)`, the numbers as u64.
+pub const MESSAGE: usize = 58;
 pub const HEADER: usize = 64;
 pub const ENTRY: usize = 64;
 /// The longest path, and the longest address that a redirect leads to.
@@ -101,7 +104,7 @@ pub struct Page<'a> {
     pub to: &'a str,
 }
 
-/// The front of a package, all of it checked. The signature was not: see [`Site::digest`].
+/// The front of a package, all of it checked. The signature was not: see [`Site::message`].
 #[derive(Clone, Copy, Debug)]
 pub struct Site<'a> {
     entries: &'a [u8],
@@ -109,6 +112,7 @@ pub struct Site<'a> {
     whole: usize,
     lines: &'a str,
     generation: u64,
+    front: usize,
     digest: [u8; 32],
 }
 
@@ -183,10 +187,8 @@ impl<'a> Site<'a> {
         let text = HEADER.checked_add(entries.len()).and_then(|at| front.get(at..)).ok_or(Refusal::Shape)?;
         let lines = text.get(..lines_len).and_then(|l| core::str::from_utf8(l).ok()).filter(|l| are_lines(l)).ok_or(Refusal::Line)?;
         let whole = u64_at(front, 16).and_then(|n| usize::try_from(n).ok()).ok_or(Refusal::Shape)?;
-        let mut digest = Sha256::new();
-        digest.update(TAG);
-        digest.update(Sha256::digest(front));
-        let site = Self { entries, text, whole, lines, generation: u64_at(front, 8).ok_or(Refusal::Shape)?, digest: digest.finalize().into() };
+        let generation = u64_at(front, 8).ok_or(Refusal::Shape)?;
+        let site = Self { entries, text, whole, lines, generation, front: front.len(), digest: Sha256::digest(front).into() };
         let (mut last, mut next) = ("", front.len());
         for i in 0..count {
             let page = site.read(i)?;
@@ -212,14 +214,28 @@ impl<'a> Site<'a> {
 
     /// Whether the pages in `package` are the ones that were packed. Takes as long as reading it once.
     pub fn holds(&self, package: &[u8]) -> bool {
-        package.len() == self.whole && (0..self.len()).all(|i| {
-            self.page(i).is_some_and(|p| p.kind != Kind::Page || part(package, p.at, p.len).is_some_and(|b| <[u8; 32]>::from(Sha256::digest(b)) == p.sum))
+        let mut pages = self.pages();
+        package.get(self.front..).is_some_and(|p| {
+            pages.feed(p);
+            pages.done()
         })
     }
 
-    /// What the signature is over.
-    pub fn digest(&self) -> [u8; 32] {
-        self.digest
+    /// The same for a package that comes in pieces.
+    pub fn pages(&self) -> Pages<'a> {
+        let mut pages = Pages { site: *self, at: 0, left: None, sum: Sha256::new(), good: true };
+        pages.turn();
+        pages
+    }
+
+    /// What is signed, as it is: whoever signs or keeps a record can read what it was.
+    pub fn message(&self) -> [u8; MESSAGE] {
+        let mut m = [0; MESSAGE];
+        let (generation, whole) = (self.generation.to_le_bytes(), (self.whole as u64).to_le_bytes());
+        for (to, from) in m.iter_mut().zip(TAG.iter().chain(&generation).chain(&whole).chain(&self.digest)) {
+            *to = *from;
+        }
+        m
     }
 
     /// Rises with every package, so that an old one cannot be put back.
@@ -294,5 +310,57 @@ impl<'a> Site<'a> {
             sum: e.get(32..64).and_then(|s| s.try_into().ok()).ok_or(Refusal::Shape)?,
             to: if page { "" } else { words(at, len)? },
         })
+    }
+}
+
+/// Reads the pages of a package in pieces of any size and compares each page with its sum.
+pub struct Pages<'a> {
+    site: Site<'a>,
+    /// The entry whose page is read now.
+    at: usize,
+    /// What of this page is still to come. None behind the last one.
+    left: Option<usize>,
+    sum: Sha256,
+    good: bool,
+}
+
+impl Pages<'_> {
+    /// Goes to the next page that has bytes; an empty one is done at once.
+    fn turn(&mut self) {
+        while let Some(page) = self.site.page(self.at) {
+            if page.kind == Kind::Page {
+                match self.left {
+                    None if page.len > 0 => {
+                        self.left = Some(page.len);
+                        return;
+                    }
+                    Some(left) if left > 0 => return,
+                    _ => self.good &= <[u8; 32]>::from(self.sum.finalize_reset()) == page.sum,
+                }
+            }
+            self.left = None;
+            self.at = self.at.saturating_add(1);
+        }
+    }
+
+    /// The next bytes of the package, beginning with the first behind the front. False as soon as something is wrong.
+    pub fn feed(&mut self, mut piece: &[u8]) -> bool {
+        while self.good && !piece.is_empty() {
+            let Some(left) = self.left else {
+                self.good = false; // more bytes than pages
+                break;
+            };
+            let (now, later) = piece.split_at(left.min(piece.len()));
+            self.sum.update(now);
+            self.left = left.checked_sub(now.len());
+            piece = later;
+            self.turn();
+        }
+        self.good
+    }
+
+    /// Whether every page came, whole and as it was packed.
+    pub fn done(self) -> bool {
+        self.good && self.left.is_none()
     }
 }

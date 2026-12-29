@@ -235,7 +235,7 @@ fn a_package_is_checked_to_the_last_byte() {
         for bit in 0..8 {
             let mut bad = good.clone();
             bad[at] ^= 1 << bit;
-            let same = heqk_site::front(&bad) == Some(front) && open(&bad).is_ok_and(|s| s.digest() == site.digest() && s.holds(&bad));
+            let same = heqk_site::front(&bad) == Some(front) && open(&bad).is_ok_and(|s| s.message() == site.message() && s.holds(&bad));
             assert!(!same, "byte {at}, bit {bit}");
         }
     }
@@ -243,6 +243,44 @@ fn a_package_is_checked_to_the_last_byte() {
         assert!(Site::open(&good[..n]).is_err(), "{n}");
     }
     assert!(Site::open(&good[..front + 1]).is_err() && !site.holds(&good[..good.len() - 1]) && !site.holds(&[good.as_slice(), b"x"].concat()));
+}
+
+#[test]
+fn what_is_signed_can_be_read() {
+    let good = package(LINES, &pages());
+    let front = front(&good).unwrap();
+    let m = open(&good).unwrap().message();
+    assert_eq!((&m[..10], &m[10..18], &m[18..26]), (b"HQ-site-v1".as_slice(), 7u64.to_le_bytes().as_slice(), (good.len() as u64).to_le_bytes().as_slice()));
+    assert_eq!(m[26..], Sha256::digest(&good[..front])[..]);
+}
+
+#[test]
+fn the_pages_may_come_in_pieces_of_any_size() {
+    let good = package(LINES, &pages());
+    let (site, from) = (open(&good).unwrap(), front(&good).unwrap());
+    let read = |bytes: &[u8], size: usize| {
+        let mut pages = site.pages();
+        let fed = bytes.chunks(size).fold(true, |_, piece| pages.feed(piece));
+        (fed, pages.done())
+    };
+    let body = &good[from..];
+    for size in 1..=body.len() + 1 {
+        assert_eq!(read(body, size), (true, true), "{size}");
+        assert!(!read(&body[..body.len() - 1], size).1 && !read(&[body, b"x"].concat(), size).1, "{size}");
+        for at in 0..body.len() {
+            let mut bad = body.to_vec();
+            bad[at] ^= 1;
+            assert!(!read(&bad, size).1, "{size}, {at}");
+        }
+    }
+    // no pages at all, only empty ones, and an empty one at the end
+    for (entries, body) in [(vec![], b"".as_slice()), (vec![E("/a", 0, 0, 1, 0, b""), E("/b", 0, 0, 1, 0, b"")], b""), (vec![E("/a", 0, 0, 1, 0, b"x"), E("/b", 0, 0, 1, 0, b"")], b"x")] {
+        let p = package("", &entries);
+        let site = open(&p).unwrap();
+        let mut pages = site.pages();
+        assert!(pages.feed(body) && pages.done() && site.holds(&p));
+        assert!(!site.pages().feed(b"yy"));
+    }
 }
 
 #[test]

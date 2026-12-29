@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
-//! sitepack pack FOLDER OUT --generation N [--redirects FILE] [--lines FILE]   one package, and the digest to sign
+//! sitepack pack FOLDER OUT --generation N [--redirects FILE] [--lines FILE]   one package, and the 58 bytes to sign
 //! sitepack check PACKAGE FOLDER                                              every file of the folder is answered with its own bytes
 //! sitepack serve PACKAGE [PORT]                                              the package in a browser, on this computer only
 use heqk_site::{answer, HEAD_MAX, OUT};
@@ -86,7 +86,7 @@ fn run(args: &[String]) -> Result<(), String> {
             let lines: String = value(args, "--lines").map(words).transpose()?.unwrap_or_default().lines().filter(|l| !l.is_empty()).map(|l| format!("{l}\r\n")).collect();
             let package = pack(&items, &lines, generation)?;
             std::fs::write(to, &package).map_err(|e| format!("{to}: {e}"))?;
-            println!("{} pages and redirects, {} bytes, generation {generation}\nto sign: {}", items.len(), package.len(), hex(&open(&package)?.digest()));
+            println!("{} pages and redirects, {} bytes, generation {generation}\nto sign: {}", items.len(), package.len(), hex(&open(&package)?.message()));
         }
         ["check", package, folder] => println!("{} files, each answered with its own bytes", check(&read(package)?, folder)?),
         ["serve", package] => serve(read(package)?, 8080)?,
