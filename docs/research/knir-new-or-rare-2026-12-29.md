@@ -23,3 +23,26 @@ Is that rare enough on normal traffic to be worth showing?
 
 Computers are reported and expected to fail both. What cannot be shown: whether it catches an attack (the recording has none
 that we know of), and what 90 days or a year of memory would change (it holds 20 days).
+
+## Result: things pass both rules, computers fail both
+
+`tools/neuro-research/new_or_rare.py`, [result file](knir-new-or-rare-results-2026-12-29.json). 12.6 judged days. Two of the 23
+things and one of the 7 computers were never judged (not seen for more than 7 days).
+
+| New and rare places | Things (21) | Computers (6) |
+|---|---|---|
+| In all, whole memory | **3** | 1,889 |
+| A day, the whole group (rule 1: at most 1) | **0.24** | 150 |
+| Device-days without one (rule 2: at least 95 %) | **98.6 %** of 209 | 41.9 % of 31 |
+| In all, with a memory of only 7 days | 11 | 2,017 |
+
+- **For things it is quiet enough to be an alert of its own:** about one in four days for the whole network.
+- **For computers it is useless as an alert:** one laptop made 1,747 of the 1,889. They need another question.
+- **A longer memory helps:** 7 days raise 11, the whole recording 3. That is the reason to keep more than a week.
+- **"Rare" does most of the work:** new alone is 16 for things.
+
+## Limits
+
+One network, 2016, looked at before for other questions. Things of today talk to more and changing cloud addresses. **It says
+nothing about attacks caught.** The device has to know that something is a thing and not a computer; here the dataset's list said
+so. Next: the same count on a second recording, with the rule unchanged, before anyone builds an alert.

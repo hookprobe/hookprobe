@@ -1,0 +1,274 @@
+{
+ "devices": [
+  "Smart Things",
+  "Amazon Echo",
+  "Netatmo Welcome",
+  "TP-Link Day Night Cloud camera",
+  "Samsung SmartCam",
+  "Dropcam",
+  "Insteon Camera",
+  "Insteon Camera",
+  "Withings Smart Baby Monitor",
+  "Belkin Wemo switch",
+  "TP-Link Smart plug",
+  "iHome",
+  "Belkin wemo motion sensor",
+  "NEST Protect smoke alarm",
+  "Netatmo weather station",
+  "Withings Smart scale",
+  "Blipcare Blood Pressure meter",
+  "Withings Aura smart sleep sensor",
+  "Light Bulbs LiFX Smart Bulb",
+  "Triby Speaker",
+  "PIX-STAR Photo-frame",
+  "HP Printer",
+  "Samsung Galaxy Tab",
+  "Nest Dropcam",
+  "Android Phone",
+  "Laptop",
+  "MacBook",
+  "Android Phone",
+  "IPhone",
+  "MacBook/Iphone"
+ ],
+ "judged_days": 12.56,
+ "whole_memory": {
+  "things": {
+   "devices_judged": 21,
+   "device_days": 209,
+   "new": {
+    "count": 16,
+    "per_day_all": 1.27,
+    "silent_device_days": 0.9378,
+    "per_device": {
+     "4": 3,
+     "19": 3,
+     "17": 2,
+     "12": 2,
+     "3": 1,
+     "2": 1,
+     "10": 1,
+     "21": 1,
+     "6": 1,
+     "9": 1
+    }
+   },
+   "new_and_rare": {
+    "count": 3,
+    "per_day_all": 0.24,
+    "silent_device_days": 0.9856,
+    "per_device": {
+     "3": 1,
+     "2": 1,
+     "17": 1
+    }
+   },
+   "new_and_rare_named": {
+    "count": 1,
+    "per_day_all": 0.08,
+    "silent_device_days": 0.9952,
+    "per_device": {
+     "17": 1
+    }
+   }
+  },
+  "computers": {
+   "devices_judged": 6,
+   "device_days": 31,
+   "new": {
+    "count": 2082,
+    "per_day_all": 165.74,
+    "silent_device_days": 0.3548,
+    "per_device": {
+     "25": 1845,
+     "22": 98,
+     "27": 93,
+     "26": 32,
+     "24": 13,
+     "28": 1
+    }
+   },
+   "new_and_rare": {
+    "count": 1889,
+    "per_day_all": 150.38,
+    "silent_device_days": 0.4194,
+    "per_device": {
+     "25": 1747,
+     "22": 69,
+     "27": 51,
+     "26": 19,
+     "24": 3
+    }
+   },
+   "new_and_rare_named": {
+    "count": 433,
+    "per_day_all": 34.47,
+    "silent_device_days": 0.4839,
+    "per_device": {
+     "25": 315,
+     "22": 62,
+     "27": 40,
+     "26": 15,
+     "24": 1
+    }
+   }
+  },
+  "new_and_rare_by_day": {
+   "things": [
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "computers": [
+    0,
+    4,
+    0,
+    0,
+    4,
+    651,
+    14,
+    374,
+    0,
+    0,
+    0,
+    406,
+    436
+   ]
+  }
+ },
+ "memory_7_days": {
+  "things": {
+   "devices_judged": 21,
+   "device_days": 209,
+   "new": {
+    "count": 29,
+    "per_day_all": 2.31,
+    "silent_device_days": 0.9043,
+    "per_device": {
+     "4": 6,
+     "9": 3,
+     "21": 3,
+     "12": 3,
+     "19": 3,
+     "3": 2,
+     "2": 2,
+     "17": 2,
+     "5": 2,
+     "10": 1,
+     "6": 1,
+     "0": 1
+    }
+   },
+   "new_and_rare": {
+    "count": 11,
+    "per_day_all": 0.88,
+    "silent_device_days": 0.9617,
+    "per_device": {
+     "4": 3,
+     "2": 2,
+     "21": 2,
+     "17": 2,
+     "3": 1,
+     "19": 1
+    }
+   },
+   "new_and_rare_named": {
+    "count": 4,
+    "per_day_all": 0.32,
+    "silent_device_days": 0.9856,
+    "per_device": {
+     "17": 2,
+     "21": 1,
+     "19": 1
+    }
+   }
+  },
+  "computers": {
+   "devices_judged": 6,
+   "device_days": 31,
+   "new": {
+    "count": 2273,
+    "per_day_all": 180.95,
+    "silent_device_days": 0.2903,
+    "per_device": {
+     "25": 1952,
+     "27": 128,
+     "22": 125,
+     "26": 41,
+     "24": 24,
+     "28": 3
+    }
+   },
+   "new_and_rare": {
+    "count": 2017,
+    "per_day_all": 160.57,
+    "silent_device_days": 0.3548,
+    "per_device": {
+     "25": 1824,
+     "22": 93,
+     "27": 73,
+     "26": 24,
+     "24": 3
+    }
+   },
+   "new_and_rare_named": {
+    "count": 538,
+    "per_day_all": 42.83,
+    "silent_device_days": 0.4516,
+    "per_device": {
+     "25": 372,
+     "22": 84,
+     "27": 61,
+     "26": 20,
+     "24": 1
+    }
+   }
+  },
+  "new_and_rare_by_day": {
+   "things": [
+    1,
+    1,
+    0,
+    0,
+    0,
+    4,
+    5,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "computers": [
+    1,
+    4,
+    0,
+    0,
+    7,
+    730,
+    18,
+    405,
+    0,
+    0,
+    0,
+    413,
+    439
+   ]
+  }
+ },
+ "rule": {
+  "alert_of_its_own": true,
+  "note_beside_an_alert": true
+ }
+}

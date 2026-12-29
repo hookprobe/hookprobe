@@ -734,11 +734,22 @@ edges ([result file](../research/knir-graph-refill-results-2026-12-29.json), `ex
 on average, 611 in the busiest second, 26,800 in the busiest minute (a port scan). Seven days are 6 MB at 24 bytes. These are the
 graph's kinds only: no flow ends, no bytes, no alerts.
 
-### A6.5 · For the operator, before anything is stored
+### A6.5 · What is kept, and for how long (operator, 2026-12-29)
 
 The graph server never sees a name or an address, and forgets when the device restarts. HSDE would hold **who visited what, in
-plain form, on disk.** Proposed: sealed like the evidence log, 7 days for names and addresses unless the owner chooses more, never in
-an export by default, visible to the owner that it is kept.
+plain form, on disk.** The operator decided:
+
+- **As long as there is space, one year at most.** The newest events replace the oldest. The recording of A6.3 would need
+  about 300 MB for a year at 24 bytes an event (reckoned, not measured; the graph's kinds only).
+- **A request to delete is done within 30 days at most,** in every copy. On the device itself nothing has to wait.
+
+What follows from it, proposed: the space is a fixed share, so events never push out the sealed evidence log or the one-year
+record of who did what; each device has a quota in it, so a scanner cannot push out the history of the others; Mission Control
+shows how far back the data really goes; all of it sealed, and never in an export by default.
+
+**What the longer memory is good for, measured:** "new and rare for this device" came up 3 times in 12.6 days for 21 things
+(cameras, plugs, sensors) with the whole memory, 11 times with 7 days. For computers it is useless: 1,889 times
+([result](../research/knir-new-or-rare-2026-12-29.md)). No such alert is built or decided.
 
 Sending it off the device is audited apart: [design audit](../security/hsde-stream-audit-2026-12-29.md). In short: totals
 and detections may leave, single events only when the owner turns that on and sealed to the owner's key, and nothing
