@@ -43,11 +43,26 @@ The numbers are first values. The kernel session may lower them when it has meas
 A page from the same address as Mission Control could act as the owner who is signed in: read, block, change. So, for every answer of a program with `Web`:
 
 1. **The kernel writes the head of the answer, not the program.** The program gives a status from a short list, a content type from a short list, and the body.
-2. The kernel adds `Content-Security-Policy: sandbox allow-scripts allow-forms` with no `allow-same-origin`. The browser then treats the page as a stranger, also when somebody opens its address directly. No `Set-Cookie` and no redirect.
+2. The kernel adds `Content-Security-Policy: sandbox allow-scripts allow-forms` with no `allow-same-origin`. The browser then treats the page as a stranger, whatever else goes wrong. No `Set-Cookie` and no redirect.
 3. **The program never sees the session.** The kernel checks the sign-in first and takes out cookies, tokens and the owner's address. The program learns: signed in, the path after its own name, the method, the body up to its limit.
 4. **A stranger's page does not get the session cookie either** (`SameSite=Strict`), so it could not call its own program. The kernel therefore puts a ticket into the address: `/app/<name>/<ticket>/`, random, made when Mission Control opens the page, good for this program and this sign-in only, ended with it. It opens nothing under `/api`. The same policy line allows loading and sending under this one address only, and no `Referer` is sent. Answers under a ticket, and only those, may be read by a page without an origin.
 5. Mission Control's writes already need its own `Origin` and a form token. Both stay as they are.
 6. A page shows in Mission Control in a frame, with the program's name outside the frame, so a program cannot pass for Mission Control.
+7. **The kernel answers under `/app/` only to the frame.** A request that the browser marks as a page of its own (`Sec-Fetch-Dest: document`), or does not mark, is refused. Inside the frame, Mission Control's own policy (`default-src 'self'`) stops the page from leading itself to another address. Opened directly nothing would stop it, and it could take along what it knows.
+
+**Tried in a browser 2026-12-29** (Chromium 159, a stand-in server on the build host, not heqk, over plain `localhost`):
+
+| What a hostile page tried | Sandbox line alone | The whole of D3 |
+|---|---|---|
+| Read Mission Control, cookies or stored data; open a window; move the outer page | Refused | Refused |
+| Read `/api` | Refused | Never sent |
+| Write to `/api` | Arrives, without the session cookie, `Origin: null` | Never sent |
+| Load from another program's address or from outside | Arrives | Never sent |
+| Lead itself to an outside address, in the frame | Refused | Refused |
+| The same, opened directly | **Leaves with its data** | Page refused by the kernel |
+| Call its own program with its ticket | Works | Works |
+
+Safari and Firefox are not tested.
 
 *This corrects the Conductor's first proposal on #1815, which said only "under its own path".* A public website without sign-in is **not** covered by `Web`; the page server
 gets its visitors from a host in the kernel, which is the kernel session's.
@@ -100,7 +115,7 @@ that it can hold for them, and it does not allow them.
 | Format | Hand-written bytes, every bit changed once, every zero byte checked, fuzzing. **Done on the host** |
 | Each right missing | A program without it gets a refusal and no byte |
 | Neighbour | Two programs with the same rights: neither reads the other's memory, data or package |
-| Browser | A hostile page tries to read Mission Control, send a write, set a cookie and open itself directly: nothing works. It can call its own program with its ticket, and not with that of another. In a real browser; **how browsers treat D3.2 and D3.4 together is not tested yet** |
+| Browser | A hostile page tries to read Mission Control, send a write, set a cookie and open itself directly: nothing works. It can call its own program with its ticket, and not with that of another. In real browsers, on heqk. **Done against a stand-in server in Chromium only (D3)** |
 | Hang and flood | A program that loops or faults on every call: network, Wi-Fi and detection within their budgets |
 | Update | More rights wait for the owner; fewer do not |
 
