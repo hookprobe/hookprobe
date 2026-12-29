@@ -92,7 +92,7 @@ nobody else: not the maker, and never a program. A change gets a new version, an
 | **Ambient** | `--hp-motion-duration-pulse` | 2400ms | A living sign. The only loop |
 <!-- END GENERATED:motion-timing -->
 
-- **Curves** are the four in [`DESIGN.md`](../DESIGN.md): standard, enter, exit, linear. Nothing bounces, swings or overshoots.
+- **Curves** are the four in [`DESIGN.md`](../DESIGN.md): standard, enter, exit, linear. They hold for pages, for the product and for words. What moves in the space of a film follows [Weight](#weight). Nothing bounces, swings or overshoots.
 - **One thing at a time.** While words arrive, the picture is calm. While the picture tells something, no words arrive.
 - **Time to read.** Words stay at least a second and a third of a second for each word.
 - **Three flashes a second in one place is the limit** for anything brighter than its ground. The film check counts them as WCAG 2.2 does, where a quarter of a field flashes that is a third of the
@@ -100,15 +100,15 @@ nobody else: not the maker, and never a program. A change gets a new version, an
 
 ## Weight
 
-What moves in a film has weight. That is what makes it feel natural, and it is easy to check:
+The operator asked on 2026-12-29 that motion feels natural. How we do that is ours, and proposed: what moves in a film has weight.
 
-- **Nothing starts, stops or turns at once.** What changes its place gets faster and slower on the way, with the least jerk. The camera is heavy: it goes near its points, and rounds the way between them.
+- **Nothing starts, stops or turns at once.** What changes its place gets faster and slower on the way, with the least jerk. The camera is heavy: it rounds the way between its points, and never goes past them.
 - **What falls gets faster.** What is held back is braked, as if in something soft.
 - **What is hit gives way a little and comes back, once.** It does not swing.
 - **One long way is better than five short ones.** A thing stops only where the story stops: at a person, at a failed test.
 - **Nobody walks exactly as fast as the others.** Many equal things differ a little.
 
-`tools/brand/film_moves.py` has these movements, and a film uses no others.
+`tools/brand/film_moves.py` has these movements, and "Follow the Dot" is made with them. "One node" is older and has its own. No program can tell whether something feels natural: a person looks at it.
 
 ## Words and the logo
 
@@ -144,8 +144,9 @@ What moves in a film has weight. That is what makes it feel natural, and it is e
 | `latch` | A breath that grows and ends in a small click | A ring closes |
 <!-- END GENERATED:motion-sound -->
 
-**A sound belongs to something that one sees.** It starts at that moment, within one picture, and comes from that side. Nobody types these moments: the picture program writes down what happens
-when, and the sound reads it. So when a movement changes, its sound goes with it. The check refuses a film where a sound that marks something has a time of its own.
+**A sound belongs to something that one sees.** What strikes (a note, a knock, a click) starts at that moment and comes from that side. The picture program writes down what happens when, and
+the sound reads it, so when a movement changes, its sound goes with it. A low tone that warns, and a silence, end with something that one sees. Only what lies under a whole scene has times of its own.
+The check refuses a score that breaks this, and the picture program stops before its first picture when a sound waits for something that never happens. "One node" is older and has its own score.
 
 **The faster the picture goes past, the louder and brighter is the air.** While the picture rests, there is none.
 
@@ -240,7 +241,7 @@ exactly our colours. What it cannot see, a person answers: the questions in ADR 
 | A film may see the grid from the side | A network has depth. It ends square | "It does not tilt" |
 | Light of the lit dot on the ground, in films | It shows that the dot matters to its neighbours | "No glow". It still has no halo, and none at rest |
 | 900 ms, for films only | Our longest duration is 480 ms, made for screens | — |
-| Weight, and a sound for what one sees | The operator on 2026-12-29: the motion should feel natural, and the sound should fit it better | — |
+| Weight, and a sound for each thing one sees | The operator asked on 2026-12-29 for motion that feels natural, and for sound that is better aligned with it. These rules are our way to do it | — |
 | Raspberry for a hostile event | The operator asked for red. It is the colour that means critical already | Only a status in the product |
 | The sound | Until now there was none | "Until then: none" ([audit](06-audit-and-benchmark.md)) |
 

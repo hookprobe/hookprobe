@@ -19,7 +19,7 @@ import numpy as np
 from mathutils import Euler, Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from film_moves import Glide, arrive, between, brake, fall, give, latch, lerp, move, soft, travel, when  # noqa: E402
+from film_moves import Glide, arrive, between, brake, drop_time, dropped, fall, give, latch, lerp, move, soft, travel, when  # noqa: E402
 
 job = json.load(open(sys.argv[sys.argv.index("--") + 1], encoding="utf-8"))
 film, form, dots, screens = job["film"], job["film"]["formats"][job["format"]], job["dots"], job["screens"]
@@ -111,8 +111,8 @@ THREAT = graph_at[0][0] - WORK[0]                        # where the threat stan
 FAIL, WHOLE = 45.15, 51.8                                # a test fails; the ends of the line meet
 REPORT, AGAIN, SIGNED = (43.55, 43.85), (46.65, 46.95), (48.95, 49.25)      # rings close: a person reports, reports once more, and signs
 LEAVES = 42.2                                            # the threat goes on its way
-FIRST_RUN = Glide([43.95, 44.5, 44.85, FAIL], [-1.9, 8.2, 14.4, 17.5], 0.16, exact=[43.95], through=[FAIL])          # it runs against the bar in the middle
-SECOND_RUN = Glide([47.05, 47.7, 48.15, 48.5, 48.9], [-1.9, 14.6, 21.6, 28.0, 34.1], 0.16, exact=[47.05, 48.9])       # slower between the bars, and past the second look
+FIRST_RUN = Glide([43.95, 44.5, 44.85, FAIL], [-1.9, 8.2, 14.4, 17.5], 0.55, exact=[43.95], through=[FAIL])          # it runs against the bar in the middle
+SECOND_RUN = Glide([47.05, 47.7, 48.15, 48.5, 48.9], [-1.9, 14.6, 21.6, 28.0, 34.1], 0.55, exact=[47.05, 48.9])       # slower between the bars, and past the second look
 
 
 def token(t):
@@ -134,7 +134,7 @@ JACK = np.array([46.0, 47.0, -2.8])                      # the middle of its bac
 WIRE = np.array([(46.0, 110.0, 5.0), (46.0, 74.0, 4.2), (46.0, 64.0, 3.95), (46.0, 54.0, 3.9), (46.2, 47.0, 2.6), (46.4, 39.0, 0.5), (48.5, 34.0, 0.4),
                  (48.7, 30.4, 0.7), (48.7, 28.2, 1.9), (48.6, 24.6, 1.9), (47.4, 21.4, 1.9), (45.0, 19.4, 1.9), (42.6, 18.4, 1.75), (41.0, 17.9, 1.0), (32.0, 17.0, 1.0)])      # along the contacts, over the input chip, and in under the edge of the processor
 _seg = np.r_[0, np.cumsum(np.linalg.norm(np.diff(WIRE, axis=0), axis=1))]
-ROUNDED = Glide(_seg, WIRE, 1.6, rate=8, through=[_seg[-1]])      # the same way, without corners: here the time is millimetres
+ROUNDED = Glide(_seg, WIRE, 5.4, rate=8, through=[_seg[-1]])      # the same way, without corners: here the time is millimetres
 
 
 def wire(s):
@@ -159,11 +159,11 @@ F = np.stack([fx.ravel(), fy.ravel()], 1).astype(float)
 TRAFFIC, FALL = 90, 130
 lane, start_s, red_t = rng.uniform(-1, 1, (TRAFFIC, 2)), rng.random(TRAFFIC), np.arange(TRAFFIC) == 0      # one red one: the event, which we follow
 pace = 0.085 * np.random.default_rng(8).uniform(0.8, 1.25, TRAFFIC)      # nobody walks exactly as fast as the others
-EVENT_WAY = Glide([15.0, 16.2, 17.4, 18.4, 19.0, 19.6, 20.2, 20.7, 21.1], [2, 18, 34, 48, 58, 70, 83, 94, 103], 0.3)      # a little faster all the time
+EVENT_WAY = Glide([15.0, 16.2, 17.4, 18.4, 19.0, 19.6, 20.2, 20.7, 21.1], [2, 18, 34, 48, 58, 70, 83, 94, 103], 1.0)      # a little faster all the time
 fall_xy = np.r_[rng.uniform(-11, 11, (FALL, 2))]
 fall_xy = np.where(np.abs(fall_xy).max(1, keepdims=True) < 7.4, fall_xy * 1.0 + np.sign(fall_xy) * 6.6 * (np.abs(fall_xy) == np.abs(fall_xy).max(1, keepdims=True)), fall_xy)
 fall_at = 20.4 + 11.6 * (np.arange(FALL) + rng.random(FALL)) / FALL
-SPEED = 13.0                                             # units a second, falling
+quick = np.random.default_rng(9).uniform(0.85, 1.2, FALL)      # and nothing falls exactly as fast as the others
 LEAD = np.array([0.0, 0.0])
 KINDS = {"night": len(P), "traffic": TRAFFIC, "floor": 2 * len(F), "fall": FALL, "door": 100, "red": 100, "graph": 3, "token": 1, "leader": 1}
 edge = np.r_[0, np.cumsum(list(KINDS.values()))]
@@ -175,9 +175,19 @@ HIT, LEADER = 8.15, 0.34
 TOUCH = LEADER + NODE                                    # at the hit their edges meet, and not their middles
 
 
+def recoil(t):
+    """The dot is hit from the right, gives way and comes back."""
+    return -0.2 * float(give(t, HIT, 0.07)) * (t < 9.39)
+
+
+def inside(t):
+    """0 until the hit, 1 when the red point is in the dot."""
+    return float(np.clip((t - HIT) / 0.1, 0, 1))
+
+
 def leader(t):
     """The red point that comes along a row of dots, faster and faster. After the hit it goes into the dot."""
-    return lerp(13.0, TOUCH, float(np.clip((t - 4.9) / (HIT - 4.9), 0, 1)) ** 1.6) * (1 - float(np.clip((t - HIT) / 0.1, 0, 1)))
+    return lerp(lerp(13.0, TOUCH, float(np.clip((t - 4.9) / (HIT - 4.9), 0, 1)) ** 1.6), recoil(t), inside(t))
 
 
 OTHERS_AT = 53.3                                         # the first of the others opens its ring
@@ -189,7 +199,7 @@ def night(t):
     if t < 20:
         on = soft((t - (0.05 + 1.6 * chance + 0.03 * far)) / 0.9)
         on = np.maximum(on, 0.7 * (chance > 0.8) * (far < 16) * (1 - float(between(t, 0.4, 1.6))))      # a few are awake from the first picture
-        near = np.exp(-((P[:, 0] - leader(t)) ** 2 + P[:, 1] ** 2) / 6.0) * (4.9 < t < 8.4)
+        near = np.exp(-((P[:, 0] - leader(t)) ** 2 + P[:, 1] ** 2) / 6.0) * float(between(t, 4.8, 5.2) * (1 - between(t, HIT, HIT + 0.45)))
         dark = 0.45 * float(between(t, 5, 8.2)) * (1 - np.exp(-far / 9))
         level = on * (rest * 1.4 * (1 - dark) + 0.25 * near) * (1 - (far < 1.2) * float(between(t, 8.6, 9.1)))
         return np.c_[P, np.zeros(len(P))] + np.array(NIGHT), level, DOT * shrink(level, 0.28), None
@@ -221,9 +231,13 @@ FIRST_DOWN = (21.0, 7.0), (24.5, -22.0)                  # the first red one fal
 PASSES = {z: when(lambda x: fall(x, *FIRST_DOWN), z, 21.0, 24.5) for z in FLOORS[:2]}
 
 
+TOP = 10.0                                               # where the stranger's packets come from
+haste = np.random.default_rng(10).uniform(0.9, 1.15, 100)
+
+
 def comes_by(z):
     """When the stranger's packets pass a height. The first one is slow enough to follow."""
-    a = door_time - (z - Z) / SPEED
+    a = door_time - (drop_time(TOP - Z) - drop_time(TOP - z)) / haste
     a[order[0]] = PASSES.get(z, a[order[0]])
     return a
 
@@ -234,7 +248,7 @@ def floors(t):
     for k in (0, 1):
         z = FLOORS[k]
         lit = np.zeros(len(F))
-        for (x, y), a in zip(np.r_[fall_xy, doors], np.r_[fall_at + (9.0 - z) / SPEED, comes_by(z)]):
+        for (x, y), a in zip(np.r_[fall_xy, doors], np.r_[fall_at + drop_time(9.0 - z) / quick, comes_by(z)]):
             through = t - a
             if 0 <= through < 0.7:
                 lit = np.maximum(lit, np.exp(-((F[:, 0] - x) ** 2 + (F[:, 1] - y) ** 2) / 0.9) * (1 - through / 0.7))
@@ -247,7 +261,7 @@ def floors(t):
 
 def falling(t):
     """Ordinary traffic: it passes every floor, before, during and after."""
-    z = 9.0 - (t - fall_at) * SPEED
+    z = 9.0 - dropped((t - fall_at) * quick)
     level = soft((9.0 - z) / 3) * soft((z - (Z - 14)) / 8) * (1 - float(between(t, 30.9, 31.5)))
     pos = np.c_[fall_xy, z] + np.array(FLOOR)
     return pos, level * 0.9, np.full(FALL, 0.17), np.tile(WHITE, (FALL, 1))
@@ -267,6 +281,9 @@ def row_place(t):
 WHITE_AT = 32.2                                          # the first group of the record turns white
 
 
+LIGHTS = 0.1                                             # a door that is tried lights up, and the packet stays until it does
+
+
 def hundred(t):
     """The doors, then the record. 24 of the hundred stay, and the others go into them."""
     slot = rank % 24
@@ -276,8 +293,8 @@ def hundred(t):
     pos = lerp(doors, row, go[:, None])
     pos[:, 1] += np.sin(np.pi * go) * (rank // 24 - 1.5) * 0.7
     hit = np.maximum(t - door_time, -1)
-    on = soft(hit / 0.10)
-    level = 0.26 * float(between(t, 23.4, 24.2)) + on * (0.74 + 0.0 * on)
+    on = soft(hit / LIGHTS)
+    level = 0.26 * float(between(t, 23.4, 24.2)) + on * 0.74
     size = 0.17 + on * (0.16 + 0.16 * np.exp(-np.maximum(hit, 0) / 0.25))
     keep = np.where(rank < 24, 1.0, 1 - soft((go - 0.72) / 0.28))
     white = soft((t - WHITE_AT - 0.3 * group_of[slot]) / 0.3)
@@ -297,13 +314,13 @@ HOLD = 50                                                # from the fiftieth doo
 
 def reds(t):
     """The stranger's packets on their way to a door. From the fiftieth on they are stopped above the floor. Their doors still count."""
-    z = Z + (door_time - t) * SPEED
+    z = TOP - dropped((t - door_time) * haste + drop_time(TOP - Z))
     if t < door_time[order[0]]:
         z[order[0]] = fall(t, *FIRST_DOWN)
-    top = np.where(rank == 0, 10.0, lerp(10.0, Z + 8.0, float(between(t, 24.3, 24.9))))     # seen from above, one in the air would look like one that has landed
+    top = np.where(rank == 0, TOP, lerp(TOP, Z + 8.0, float(between(t, 24.3, 24.9))))     # seen from above, one in the air would look like one that has landed
     held = rank >= HOLD - 1                              # the first one has rank 0, and the device counts a door before it compares
-    late = t - (door_time - 1.6 / SPEED)                 # since a held one hangs
-    level = soft((top - z) / 3) * np.where(held, 1 - soft(late / 0.3), z > Z)
+    late = t - (door_time - (drop_time(TOP - Z) - drop_time(TOP - Z - 1.6)) / haste)                 # since a held one hangs
+    level = soft((top - z) / 3) * np.where(held, 1 - soft(late / 0.3), t < door_time + LIGHTS)
     pos = np.c_[doors, np.where(held, brake(z, Z + 1.6), np.maximum(z, Z))] + np.array(FLOOR)
     return pos, level, np.where(rank == 0, 0.36, 0.24), np.tile(EVENT, (100, 1))
 
@@ -333,7 +350,7 @@ def one_token(t):
 
 def the_leader(t):
     x = leader(t)
-    return np.array([[x, 0, 0.0]]) + np.array(NIGHT), np.array([float(between(t, 4.8, 5.1)) * (t < HIT + 0.1)]), np.array([LEADER]), EVENT[None]
+    return np.array([[x, 0, 0.0]]) + np.array(NIGHT), np.array([float(between(t, 4.8, 5.1)) * (inside(t) < 1)]), np.array([lerp(LEADER, 0.8 * NODE, inside(t))]), EVENT[None]
 
 
 # ── the camera ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -354,7 +371,7 @@ keys = {}
 for one in film["camera"]:
     one = {**one, **form.get("camera", {}).get(str(one["t"]), {})}
     keys.setdefault(one["place"], []).append(one)
-HEAVY, CUTS = {"night": 0.5, "board": 0.34, "floor": 0.42}, {"night": [9.4], "board": [9.4], "floor": []}
+HEAVY, CUTS = {"night": 1.7, "board": 0.9, "floor": 1.4}, {"night": [9.4], "board": [9.4], "floor": []}
 paths = {k: Glide([q["t"] for q in v], [row_of(q) for q in v], HEAVY[k], exact=CUTS[k], still=next((q["t"] for q in v if q.get("rest")), None)) for k, v in keys.items()}
 
 
@@ -868,11 +885,6 @@ AWAKE = 0.6                                              # the dot lights up, an
 CONFIRMED = (LAST + 0.1, LAST + 0.34)                    # the ring around the doors closes
 
 
-def recoil(t):
-    """The dot is hit from the right, gives way and comes back."""
-    return -0.2 * float(give(t, HIT, 0.07)) * (t < 9.39)
-
-
 def draw_lines(t):
     pen, half = Pen(), LINE / 2
     where = place(t)
@@ -904,16 +916,16 @@ def draw_lines(t):
     for i, a in ((0, REPORT), (4, SIGNED)):              # open until a person closes them. After a failed test the first one is open again
         again = i == 0 and t > 45.6
         shut = float(latch(t, *(AGAIN if again else a))) if not again or t > AGAIN[0] else 1 - float(travel(t, 45.6, 46.2))
-        since = max(0.0, t - (AGAIN if again else a)[1])
-        done = float(between(shut, 0.8, 1.0)) if since or not again else float(between(shut, 0.4, 1.0))
-        full = 0.10 * math.exp(-since / 0.14) * (since > 0)      # shut: it takes a breath
+        closed = (AGAIN if again else a)[1]
+        done = float(between(shut, 0.8, 1.0)) if t > closed or not again else float(between(shut, 0.4, 1.0))
+        full = 0.10 * float(give(t, closed, 0.1))         # shut: it takes a breath
         pen.ring(work_at(STAGES[i], t), 1.45 - full, 1.63 + full, lerp(GREY, LIT, done), on * away, Z + 0.04, "floor", 0.72 + 0.28 * shut, 90 + 180 * (i == 0) + 50)
     for i in (1, 3):
         reached = float(between(t, REACHED[i] - 0.05, REACHED[i] + 0.1))
         pen.ring(work_at(STAGES[i], t), 0.95, 1.05, WHITE, on * away * lerp(0.4, 1.0, reached), Z + 0.04, "floor")
     x = token(t)
     for j, g in enumerate(GATES):
-        passed = float(np.clip((x - g) * 4, 0, 1)) if t < FAIL + 0.1 or t > 47.2 else float(1 - between(t, 45.4, 45.9)) * (j < 3)
+        passed = float(np.clip((token(min(t, FAIL)) - g) * 4, 0, 1)) if t < 45.4 else float(np.clip((x - g) * 4, 0, 1)) if t > 47.2 else float(1 - between(t, 45.4, 45.9)) * (j < 3)
         stopped = (j == 3) * float(between(t, FAIL, FAIL + 0.05) * (1 - between(t, 46.4, 46.8)))
         tall = 1.05 + 0.25 * stopped
         spot = work_at(g + 0.25 * (j == 3) * float(give(t, FAIL, 0.05)), t)
@@ -983,22 +995,26 @@ def moments():
     return {
         "wakes": [one(awake[k], night, k) for k in near], "awake": [one(AWAKE + 0.04, spot("night", 0, 0, 0))],
         "steps": [one(when(leader, d, 4.9, HIT), the_leader, much=lerp(0.4, 1.0, 1 - d / 13)) for d in range(12, 0, -1)], "hit": [one(HIT, spot("night", 0, 0, 0))],
-        "gold": [one(9.42, spot("board", *HOLE, 0))], "visitors": gone_by(traffic, 14.0, 20.6, 46, 1),
+        "gold": [one(RING_CUT, spot("board", *HOLE, 0))], "visitors": gone_by(traffic, 14.0, 20.6, 46, 1),
         "way": [one(in_s(s), event) for s in (42.0, 62.5, _seg[8], _seg[-2])],      # the mouth of the port, its back wall, up on the input chip, in under the edge
         "floors": [one(PASSES[z], first) for z in FLOORS[:2]], "drops": gone_by(falling, 21.2, 24.3, 14, 0),
-        "doors": [one(door_time[order[k]], door(order[k]), much=0.35 + 0.65 * k / 99) for k in range(100)], "held": [one(door_time[order[HOLD - 1]], spot("floor", 0, 0, Z))], "confirmed": [one(CONFIRMED[1], spot("floor", 0, 0, Z))],
+        "doors": [one(door_time[order[k]], door(order[k]), much=0.35 + 0.65 * k / 99) for k in range(100)], "hundredth": [one(LAST, door(order[99]))], "held": [one(door_time[order[HOLD - 1]], spot("floor", 0, 0, Z))], "confirmed": [one(CONFIRMED[1], spot("floor", 0, 0, Z))],
         "groups": [one(WHITE_AT + 0.3 * g + 0.12, hundred, int(np.nonzero((rank < 24) & (group_of[rank % 24] == g))[0][0])) for g in range(8) if g != 5],
-        "lands": [one(LANDS - 0.2, hundred, order[0])], "turn": [one(sum(TURN) / 2)], "rise": [one(39.75 + 0.12 * i, graph, i) for i in range(3)], "ties": [one(b - 0.1, graph, i + 1) for i, (_, b) in enumerate(TIES)],
+        "lands": [one(when(lambda t: row_place(t)[2], 0.995, 34.95, LANDS), hundred, order[0])], "turn": [one(sum(TURN) / 2)], "rise": [one(39.75 + 0.12 * i, graph, i) for i in range(3)], "ties": [one(b - 0.1, graph, i + 1) for i, (_, b) in enumerate(TIES)],
         "report": [one(REPORT[1], stage(0))], "proposal": [one(REACHED[1], one_token)], "tests": bars(43.95, FAIL, 3), "fail": [one(FAIL, one_token)],
-        "back": [one(46.45, one_token)], "again": [one(AGAIN[1], stage(0))], "tests again": bars(47.05, 48.9, 7), "second": [one(REACHED[3], one_token)], "signed": [one(SIGNED[1], stage(36.0))],
+        "back": [one(when(token, -1.6, 45.5, 46.6), one_token)], "again": [one(AGAIN[1], stage(0))], "tests again": bars(47.05, 48.9, 7), "second": [one(REACHED[3], one_token)], "signed": [one(SIGNED[1], stage(36.0))],
         "whole": [one(WHOLE - 0.08, spot("floor", *MIDDLE, Z))], "others": [one(OTHERS_AT + 0.09 * i + 0.03, around(i)) for i in range(len(OTHERS))],
         "felt": [round(felt(f / FPS), 4) for f in range(int(film["seconds"] * FPS))],
     }
 
 
-if job.get("moments"):
+if job.get("moments"):                                   # before the first picture: a sound without its moment would only be missed at the end
+    seen = moments()
+    named = {c["on"] for c in film["cues"] if "on" in c} | {q[0] for c in [*film["cues"], {"points": film.get("hush", [])}] for q in c.get("points", []) if isinstance(q[0], str)}
+    if named - set(seen):
+        raise SystemExit(f"nothing in the picture is called {', '.join(sorted(named - set(seen)))}")
     with open(job["moments"], "w", encoding="utf-8") as fh:
-        json.dump(moments(), fh)
+        json.dump(seen, fh)
 
 
 def at_time(sc, *_):

@@ -206,7 +206,7 @@ originality and exceptional execution**. This is the standard for how we think n
 ### D10. One language of motion, for every program
 
 [Motion](../../brand/10-motion.md) names nine movements, for example `node.activate` and `signal.propagate`, with their meaning, time and still version. A film, a web page and a drawing in
-a design program each build them with their own means. They use the durations and curves that `tokens.json` already has. One value is new, 900 ms for films.
+a design program each build them with their own means. They use the durations and curves that `tokens.json` already has. One value is new, 900 ms for films, and what moves in the space of a film moves as if it had weight.
 
 ### D11. What a film project delivers
 
@@ -244,6 +244,6 @@ What the operator ordered on 2026-12-29 holds from that day. These points are ou
 2. **Our additions beside them:** one language of motion (D10), the fifteen deliverables for every film (D11), and where things live (D12).
 3. **Models from outside.** The brief for "Follow the Dot" allows OpenRouter and approved integrations where they are appropriate. The studio has connected none. We propose: for a mood only, never
    for a product, a screen, a device or proof, and the first use needs a yes to the model, the cost and the terms.
-4. The motion of the dot grid, the new duration of 900 ms, and the sound: [Motion](../../brand/10-motion.md), "What is proposed".
+4. The motion of the dot grid, the new duration of 900 ms, the rules of weight, the sound, and the check that a sound belongs to something one sees: [Motion](../../brand/10-motion.md), "What is proposed".
 5. Raspberry as the red of a hostile event in a film. It is the colour that already means critical.
 6. A voice. None is used, and a voice needs a decision about whose it is.

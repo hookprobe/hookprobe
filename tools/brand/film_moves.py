@@ -2,8 +2,8 @@
 """How things move in our films: as if they had weight. Numbers only, nothing is drawn here.
 
 A hand, a head and a camera on a good arm move with the least jerk: they never start, stop or turn at once. What falls gets
-faster. What is hit gives way a little and comes back, once: nothing of ours bounces. A film uses these and no others, and the sound takes its moments
-from the same numbers (film_journey.py writes them down, film_sound.py reads them). Needs numpy, which Blender brings.
+faster. What is hit gives way a little and comes back, once: nothing of ours bounces, and no path goes past the points it was given.
+"Follow the Dot" is made with these. "One node" is older and has movements of its own. Needs numpy, which Blender brings.
 """
 import numpy as np
 
@@ -61,38 +61,53 @@ def fall(t, start, end):
     return z0 + (z1 - z0) * (0.45 * s + 0.55 * s * s)
 
 
+FALLS = 9.0, 3.0                                         # units a second at the start, and what comes to it each second
+
+
+def dropped(s):
+    """How far something has fallen s seconds after it was let in, already moving."""
+    s = np.maximum(np.asarray(s, dtype=float), 0)
+    return FALLS[0] * s + FALLS[1] / 2 * s * s
+
+
+def drop_time(way):
+    """How many seconds something needs to fall that far: the other way round."""
+    v, a = FALLS
+    return (np.sqrt(v * v + 2 * a * np.asarray(way, dtype=float)) - v) / a
+
+
 def brake(z, stop, over=1.1):
     """What comes down and is held stops as if in something soft, and not at a wall."""
     return stop + over * np.logaddexp(0, (np.asarray(z, dtype=float) - stop) / over)
 
 
 class Glide:
-    """A path through points as something heavy would take it: near each point, and with the least jerk on the way.
+    """A path through points as something heavy would take it: it rounds the way between them, and never goes past them.
 
-    `heavy` is in seconds: whatever would change faster than this is rounded. `exact` lists the times where the path has to
-    be in its place and at rest (a cut from ring to ring, the last picture); from `still` on it does not move at all."""
+    Each place is the mean of the way just before and just after it. A mean cannot lie outside of what it is made of, so
+    nothing overshoots, and what rests does not begin to move before its time. `heavy` is how far a mean reaches, in
+    seconds. In the `exact` times the path is in its place and at rest (a cut from ring to ring, the last picture), in the
+    `through` times only in its place. From `still` on it does not move at all."""
 
     def __init__(self, times, rows, heavy=0.4, exact=(), still=None, rate=60, through=()):
         times, rows = np.asarray(times, dtype=float), np.asarray(rows, dtype=float)
         rows = rows[:, None] if rows.ndim == 1 else rows
         self.t0, self.rate = times[0], rate
-        n = int(round((times[-1] - times[0]) * rate)) + 1
-        t = times[0] + np.arange(n) / rate
-        want = self.monotone(times, rows, t)
-        w = np.ones(n)
-        for e in exact:                                  # three samples: the place, and no speed
-            i = int(round((e - times[0]) * rate))
-            w[max(0, i - 1):i + 2] = 1e7
-            want[max(0, i - 1):i + 2] = want[min(max(i, 0), n - 1)]
-        for e in through:                                # the place only
-            w[min(n - 1, int(round((e - times[0]) * rate)))] = 1e7
+        t = times[0] + np.arange(int(round((times[-1] - times[0]) * rate)) + 1) / rate
+        rests = [*exact, *([] if still is None else [still])]
+        reach = np.full(len(t), float(heavy))            # it gets smaller towards a place that has to be exact
+        for e in (*rests, *through):
+            reach *= 1 - np.exp(-((t - e) / heavy) ** 2)
         if still is not None:
-            w[t >= still - 1e-6] = 1e7
-        d = np.diff(np.eye(n), 3, axis=0) if n > 3 else np.zeros((1, n))
-        self.p = np.linalg.solve(np.diag(w) + (heavy * rate) ** 6 * d.T @ d, w[:, None] * want)
+            reach[t >= still] = 0
+        s = np.linspace(-1, 1, 41)
+        weight = (1 - s * s) ** 3
+        near = t[:, None] + reach[:, None] * s
+        way = self.monotone(times, rows, near.ravel(), rests).reshape(len(t), len(s), -1)
+        self.p = np.einsum("k,tkc->tc", weight / weight.sum(), way)
 
     @staticmethod
-    def monotone(times, rows, t):
+    def monotone(times, rows, t, rests=()):
         """Through the points without passing them: the first idea of the path."""
         h, m = np.diff(times), np.zeros_like(rows)
         slope = np.diff(rows, axis=0) / h[:, None]
@@ -100,9 +115,14 @@ class Glide:
             a, b = slope[:-1], slope[1:]
             m[1:-1] = np.where(a * b > 0, 2 * a * b / np.where(a + b == 0, 1, a + b), 0)
         m[0], m[-1] = slope[0], slope[-1]
+        m[np.isin(times, rests)] = 0
+        before, after = np.minimum(t - times[0], 0)[:, None], np.maximum(t - times[-1], 0)[:, None]      # outside it goes straight on
+        t = np.clip(t, times[0], times[-1])
         i = np.clip(np.searchsorted(times, t, side="right") - 1, 0, len(times) - 2)
         s, k = ((t - times[i]) / h[i])[:, None], h[i][:, None]
-        return (2 * s ** 3 - 3 * s * s + 1) * rows[i] + (s ** 3 - 2 * s * s + s) * k * m[i] + (3 * s * s - 2 * s ** 3) * rows[i + 1] + (s ** 3 - s * s) * k * m[i + 1]
+        there = move(s)                                  # and the two others take care of the speed at both ends
+        return (rows[i] + (rows[i + 1] - rows[i]) * there + s * (1 - s) ** 3 * (1 + 3 * s) * k * m[i] - s ** 3 * (1 - s) * (4 - 3 * s) * k * m[i + 1]
+                + before * m[0] + after * m[-1])
 
     def __call__(self, t):
         """The place at a time, also between two samples: the blur of a picture needs it."""

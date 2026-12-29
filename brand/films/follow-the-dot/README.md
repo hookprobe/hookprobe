@@ -108,7 +108,7 @@
 | **Words on screen** | “Tonight, a stranger tries its doors.” (headline, 0:05.0 to 0:08.4) |
 | **Movements** | `scene.transition`, `typography.reveal` |
 | **Becomes the next scene** | The ring around the dot is the gold ring in the corner of a circuit board |
-| **Sound** | A dry knock for each dot that the red point passes, faster and faster; a low knock and two tones that rub when it hits |
+| **Sound** | A dry knock for each dot that the red point passes, faster and faster. Two low tones that rub grow with it, and end in a low knock when it hits |
 | **Voice** | As in scene 1 |
 | **Assets** | The same grid |
 | **Tool** | Blender |
@@ -128,7 +128,7 @@
 | **Words on screen** | “Illustration” (small, at the edge, 0:09.6 to 0:15.2); “A small computer. It keeps watch.” (headline, 0:11.6 to 0:14.7) |
 | **Movements** | `scene.transition`, `typography.reveal` |
 | **Becomes the next scene** | The camera reaches the edge of the board, where the network cable goes in |
-| **Sound** | The bed opens; one clear note when the ring is seen for what it is; air as the camera rises |
+| **Sound** | The bed opens; two clear notes when the ring is seen for what it is; air as the camera rises |
 | **Voice** | As in scene 1 |
 | **Assets** | Our own model of the module and the board, from the makers' published measurements |
 | **Tool** | Blender, modelled after the maker's datasheet |
@@ -148,7 +148,7 @@
 | **Words on screen** | “Illustration” (small, at the edge, 0:15.2 to 0:21.0); “Most visitors are welcome.” (headline, 0:16.2 to 0:18.7) |
 | **Movements** | `typography.reveal` |
 | **Becomes the next scene** | The red point goes under the edge of the processor, and it gets dark |
-| **Sound** | A soft tick for each visitor that comes past, from its side; the red point knocks at the opening, at the back wall, on the chip and under the edge |
+| **Sound** | Soft ticks for the visitors that come close, from their side; the red point knocks at the opening, at the back wall, on the chip and under the edge |
 | **Voice** | As in scene 1 |
 | **Assets** | The same model; the port and its contacts |
 | **Tool** | Blender |
@@ -167,7 +167,7 @@
 | **Particles** | White points and a red one fall through the first two floors. On the third the red one stays |
 | **Words on screen** | “Illustration” (small, at the edge, 0:21.0 to 0:24.2). Beside the things: Broken?, A flood?, How many doors? |
 | **Becomes the next scene** | On the third floor each door has its own dot, and the red point stays on one |
-| **Sound** | One low step for each floor, at the moment when the red point falls through |
+| **Sound** | One low step for each floor, at the moment when the red point falls through, and soft ticks for the others that fall past |
 | **Voice** | As in scene 1 |
 | **Assets** | Three floors of dots; the questions in words |
 | **Tool** | Blender |
@@ -181,13 +181,13 @@
 | **Subject** | A square of ten by ten doors. Each one that the stranger tries lights up red, and a number counts |
 | **Environment** | The third floor, seen as a plan |
 | **Camera position** | Straight above the square |
-| **Camera movement** | Turns until it is square to it, and rests |
+| **Camera movement** | Turns until it is square to it, and draws back very slowly while the number grows |
 | **Lighting** | The square gets brighter with each door |
 | **Particles** | A red point falls on each door that is tried. From the fiftieth on they are held back above the floor, and a ring begins to close. At a hundred it is closed. White points keep passing. Beside the square a large number counts the doors, from 1 to 100 |
 | **Words on screen** | “Illustration” (small, at the edge, 0:24.2 to 0:31.0); “One door is a visit.” (headline, 0:24.4 to 0:27.1); “A hundred in ten seconds is not.” (headline, 0:27.3 to 0:30.7). Beside the things: How many doors? |
 | **Movements** | `detection.confirm`, `typography.reveal` |
 | **Becomes the next scene** | The hundred red dots draw together into one row |
-| **Sound** | A tick for each door, faster and higher; a low knock at the fiftieth, when the device holds the stranger back; at a hundred silence, and the clear note when the ring is shut |
+| **Sound** | A tick for each door, faster and higher, and the two low tones that rub grow again; a low knock at the fiftieth, when the device holds the stranger back; at a hundred silence, and the clear note when the ring is shut |
 | **Voice** | As in scene 1 |
 | **Assets** | The number, in our letters for figures |
 | **Tool** | Blender |
@@ -201,7 +201,7 @@
 | **Subject** | The device has held the stranger back. The row has 24 dots in groups, among them when, who, and what was done |
 | **Environment** | An empty dark plain |
 | **Camera position** | Above the row, a little from the side |
-| **Camera movement** | Stays over the middle of the row, turns by five degrees and comes a little closer |
+| **Camera movement** | Stays over the middle of the row, turns by four degrees and comes a little closer |
 | **Lighting** | Calm and even |
 | **Particles** | The red dots find their places, and group after group they turn white: this is the record |
 | **Words on screen** | “Illustration” (small, at the edge, 0:31.0 to 0:35.2); “Held back, and put on record: who, and when.” (headline, 0:31.2 to 0:35.2). Beside the things: when, who, what was done |
@@ -223,9 +223,9 @@
 | **Camera movement** | Flies slowly along the page, as over a table |
 | **Lighting** | The page is the light |
 | **Particles** | The 24 white dots fade into the line. No other dot is over the page |
-| **Words on screen** | “Sample data” (small, at the edge, 0:35.9 to 0:40.0); “You see what it saw.” (headline, 0:36.9 to 0:39.5) |
+| **Words on screen** | “Sample data” (small, at the edge, 0:35.9 to 0:40.0); “You see what it saw.” (headline, 0:36.8 to 0:39.4) |
 | **Becomes the next scene** | Three things leave the page and are dots again |
-| **Sound** | The clear note, quietly |
+| **Sound** | A low note and a soft knock when the row lies in its line, two quiet notes when the page changes, and one for each dot that rises |
 | **Voice** | As in scene 1 |
 | **Assets** | Photographs of the real pages, with sample data |
 | **Tool** | A real page of Mission Control, photographed by a browser, placed by Blender |
@@ -326,5 +326,5 @@
 | Day | Shown | Who | Answer | Why the maker showed it |
 |---|---|---|---|---|
 | 2026-12-29 | The idea, the storyboard, eight key pictures and the rough film in three formats | The operator | Yes, draw the final film in all three formats | The viewer goes with one thing through every place, and at the end it matters what happens to it. That is a journey, and not an animation of a diagram |
-| 2026-12-29 | The rough film, after that yes | The operator | Not yet: the sound has to fit the motion better, and the motion has to feel natural | The camera stood still and then rushed, and some notes came up to 0.9 seconds before what they belong to. Now everything moves as if it had weight, and the picture gives the sound its moments |
-| 2026-12-29 | Nothing new yet. The film has changed since that yes: one red point at the port, three words beside the record, clearer headlines, “The door shuts” is now “Held back, and put on record”, the threat itself leaves the graph, the red light stays in the ring until the way of the event is seen, and the movement and the sound are new | Nobody yet | Not asked. The final film is shown together with this list | Two readers held the film against the brief and the code, and it said things that the code does not do. The movement and the sound are what the operator asked for |
+| 2026-12-29 | The rough film, after that yes | The operator | Two wishes for the final film: “motion should feel natural”, and “the sound needs to be better aligned with the motion” | We measured it. The camera stood still and then rushed, and one note came 1.1 seconds before what it belongs to |
+| 2026-12-29 | Nothing new yet. The film has changed since that yes: one red point at the port, three words beside the record, clearer headlines, “The door shuts” is now “Held back, and put on record”, the threat itself leaves the graph, the red light stays in the ring until the way of the event is seen, and the movement and the sound are new | Nobody yet | Not asked. The final film is shown together with this list | Two readers held the film against the brief and the code, and it said things that the code does not do. The operator asked for natural motion and for sound that fits it. How we did it is ours: things move as if they had weight, and the picture gives the sound its moments |

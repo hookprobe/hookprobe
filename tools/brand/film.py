@@ -398,7 +398,7 @@ def make(a):
             for f in job["frames"]:
                 if f < int(film["seconds"] * fps):
                     shutil.copy(os.path.join(pictures, f"{f:04d}.png"), os.path.join(pictures, f"{f + 1:04d}.png"))
-        sound = os.path.join(out, "sound.wav")
+        sound = os.path.join(out, f"{film['id']}-{name}{'-draft' if a.draft else ''}.wav")      # each format has its own: a sound comes from the side where one sees it
         print(name, blender(blend, "film_sound.py", {"film": film, "sound": {**motion["sound"]["mix"], "early": ENCODER_LEAD}, "out": sound, "moments": job.get("moments")}, work, "sound"), flush=True)
         dest = os.path.join(out, f"{film['id']}-{name}{'-draft' if a.draft else ''}.mp4")
         cut = {"do": "cut", "fps": fps, "size": form["size"], "pictures": pictures, "words": strips, "sound": sound, "out": dest, "video": motion["file"]["video"], "audio": motion["file"]["audio"]}
@@ -510,6 +510,8 @@ def rgb(hexed):
 
 def check(a):
     root, film = tk.repo_root(), read(os.path.join(a.project, "film.json"))
+    if "formats" not in film:
+        raise SystemExit(f"{film['id']} is a moving picture of a page, made with `screen`. `check` measures films")
     t, motion = tk.Tokens(tk.load(root)), read(os.path.join(root, "brand", "motion.json"))
     _, blend = tools(a, need_browser=False)
     colours = {"ground": rgb(t.hex("color.dark.surface.brand")), "lit": rgb(t.hex("color.dark.brand.accent")), "event": rgb(t.hex("color.signal.raspberry"))}

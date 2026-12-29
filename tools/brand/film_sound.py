@@ -77,6 +77,11 @@ def latch(tape, takes):
     return tape.band(500, 2600, 9)[:n + k] * np.where(x < 1, x ** 2.5, np.exp(-t / 0.006))
 
 
+def line(points, seen):
+    """A curve of (second, level). A point can also be (moment, seconds after it, level): then it goes with what one sees."""
+    return [(seen[p[0]][0][0] + p[1], p[2]) if isinstance(p[0], str) else p for p in points]
+
+
 def cues(tape, film, seen=None):
     """A score as data. A cue says what plays (`play`) and when: `at` a second, or `on` something that happens in the picture.
 
@@ -85,7 +90,7 @@ def cues(tape, film, seen=None):
     rng = tape.rng
     for c in film["cues"]:
         play, level, side = c["play"], c.get("level", 0.1), c.get("side", 0.0)
-        spots = [(t + c.get("after", 0), 0.75 * x, much) for t, x, much in seen[c["on"]]] if "on" in c else [(c.get("at", 0), side, 1.0)]
+        spots = [(t, 0.75 * x, much) for t, x, much in seen[c["on"]]] if "on" in c else [(c.get("at", 0), side, 1.0)]
         at = spots[0][0]
         if play == "note" and len(spots) > 1:            # one note for each thing that happens: from the first step to the last, or one after the other
             steps, last = c["steps"], len(spots) - 1
@@ -110,12 +115,12 @@ def cues(tape, film, seen=None):
             for steps in c["steps"]:
                 tape.pad(steps, at, c["to"], c.get("rise", 2.0), c.get("fall", 2.0), level, c.get("wide", 0.5))
         elif play == "rub":
-            tape.rub(tape.curve(*c["points"]))
+            tape.rub(tape.curve(*line(c["points"], seen)))
         elif play == "everyone":
             everyone(tape, at, level)
         else:
             raise SystemExit(f"no voice plays {play}")
-    return tape.curve(*film["hush"]) if film.get("hush") else None
+    return tape.curve(*line(film["hush"], seen)) if film.get("hush") else None
 
 
 if __name__ == "__main__":

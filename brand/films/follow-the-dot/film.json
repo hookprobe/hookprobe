@@ -199,7 +199,7 @@
    "light": "The red point lights its own path; everything else gets darker",
    "particles": "One red point, along a row of dots, faster and faster",
    "becomes": "The ring around the dot is the gold ring in the corner of a circuit board",
-   "sound": "A dry knock for each dot that the red point passes, faster and faster; a low knock and two tones that rub when it hits",
+   "sound": "A dry knock for each dot that the red point passes, faster and faster. Two low tones that rub grow with it, and end in a low knock when it hits",
    "moves": ["scene.transition", "typography.reveal"],
    "needs": "The same grid",
    "tool": "Blender",
@@ -224,7 +224,7 @@
    "light": "One large soft light that wanders over metal and gold",
    "particles": "The red light sinks into the ring and glows there: the event is inside. At the end the first white points run along the copper, and the light goes out",
    "becomes": "The camera reaches the edge of the board, where the network cable goes in",
-   "sound": "The bed opens; one clear note when the ring is seen for what it is; air as the camera rises",
+   "sound": "The bed opens; two clear notes when the ring is seen for what it is; air as the camera rises",
    "device": true,
    "moves": ["scene.transition", "typography.reveal"],
    "needs": "Our own model of the module and the board, from the makers' published measurements",
@@ -250,7 +250,7 @@
    "light": "The points are the brightest thing; the gold of the contacts answers them",
    "particles": "A steady stream of white points on their own ways, and one red point in the middle of the picture",
    "becomes": "The red point goes under the edge of the processor, and it gets dark",
-   "sound": "A soft tick for each visitor that comes past, from its side; the red point knocks at the opening, at the back wall, on the chip and under the edge",
+   "sound": "Soft ticks for the visitors that come close, from their side; the red point knocks at the opening, at the back wall, on the chip and under the edge",
    "device": true,
    "moves": ["typography.reveal"],
    "needs": "The same model; the port and its contacts",
@@ -276,7 +276,7 @@
    "light": "A floor lights up where a point goes through",
    "particles": "White points and a red one fall through the first two floors. On the third the red one stays",
    "becomes": "On the third floor each door has its own dot, and the red point stays on one",
-   "sound": "One low step for each floor, at the moment when the red point falls through",
+   "sound": "One low step for each floor, at the moment when the red point falls through, and soft ticks for the others that fall past",
    "needs": "Three floors of dots; the questions in words",
    "tool": "Blender",
    "join": [
@@ -296,11 +296,11 @@
    "shows": "A square of ten by ten doors. Each one that the stranger tries lights up red, and a number counts",
    "place": "The third floor, seen as a plan",
    "position": "Straight above the square",
-   "camera": "Turns until it is square to it, and rests",
+   "camera": "Turns until it is square to it, and draws back very slowly while the number grows",
    "light": "The square gets brighter with each door",
    "particles": "A red point falls on each door that is tried. From the fiftieth on they are held back above the floor, and a ring begins to close. At a hundred it is closed. White points keep passing. Beside the square a large number counts the doors, from 1 to 100",
    "becomes": "The hundred red dots draw together into one row",
-   "sound": "A tick for each door, faster and higher; a low knock at the fiftieth, when the device holds the stranger back; at a hundred silence, and the clear note when the ring is shut",
+   "sound": "A tick for each door, faster and higher, and the two low tones that rub grow again; a low knock at the fiftieth, when the device holds the stranger back; at a hundred silence, and the clear note when the ring is shut",
    "moves": ["detection.confirm", "typography.reveal"],
    "needs": "The number, in our letters for figures",
    "tool": "Blender",
@@ -315,7 +315,7 @@
    "shows": "The device has held the stranger back. The row has 24 dots in groups, among them when, who, and what was done",
    "place": "An empty dark plain",
    "position": "Above the row, a little from the side",
-   "camera": "Stays over the middle of the row, turns by five degrees and comes a little closer",
+   "camera": "Stays over the middle of the row, turns by four degrees and comes a little closer",
    "light": "Calm and even",
    "particles": "The red dots find their places, and group after group they turn white: this is the record",
    "becomes": "The row lies down in a list and is a line of it",
@@ -337,7 +337,7 @@
    "light": "The page is the light",
    "particles": "The 24 white dots fade into the line. No other dot is over the page",
    "becomes": "Three things leave the page and are dots again",
-   "sound": "The clear note, quietly",
+   "sound": "A low note and a soft knock when the row lies in its line, two quiet notes when the page changes, and one for each dot that rises",
    "needs": "Photographs of the real pages, with sample data",
    "tool": "A real page of Mission Control, photographed by a browser, placed by Blender",
    "join": [
@@ -429,15 +429,15 @@
    "day": "2026-12-29",
    "shown": "The rough film, after that yes",
    "who": "The operator",
-   "answer": "Not yet: the sound has to fit the motion better, and the motion has to feel natural",
-   "why": "The camera stood still and then rushed, and some notes came up to 0.9 seconds before what they belong to. Now everything moves as if it had weight, and the picture gives the sound its moments"
+   "answer": "Two wishes for the final film: “motion should feel natural”, and “the sound needs to be better aligned with the motion”",
+   "why": "We measured it. The camera stood still and then rushed, and one note came 1.1 seconds before what it belongs to"
   },
   {
    "day": "2026-12-29",
    "shown": "Nothing new yet. The film has changed since that yes: one red point at the port, three words beside the record, clearer headlines, “The door shuts” is now “Held back, and put on record”, the threat itself leaves the graph, the red light stays in the ring until the way of the event is seen, and the movement and the sound are new",
    "who": "Nobody yet",
    "answer": "Not asked. The final film is shown together with this list",
-   "why": "Two readers held the film against the brief and the code, and it said things that the code does not do. The movement and the sound are what the operator asked for"
+   "why": "Two readers held the film against the brief and the code, and it said things that the code does not do. The operator asked for natural motion and for sound that fits it. How we did it is ours: things move as if they had weight, and the picture gives the sound its moments"
   }
  ],
  "words": [
@@ -450,7 +450,7 @@
   {"id": "not", "place": "head", "in": 27.3, "out": 30.7, "parts": [{"after": 0, "style": "head", "text": "A hundred in ten\nseconds is not."}]},
   {"id": "notes", "place": "head", "in": 31.2, "out": 35.2, "parts": [{"after": 0, "style": "head", "text": "Held back, and\nput on record:\nwho, and when."}]},
   {"id": "sample", "place": "mark", "in": 35.9, "out": 40.2, "parts": [{"after": 0, "style": "label", "text": "Sample data"}]},
-  {"id": "saw", "place": "head", "in": 36.85, "out": 39.55, "parts": [{"after": 0, "style": "head", "text": "You see\nwhat it saw."}]},
+  {"id": "saw", "place": "head", "in": 36.75, "out": 39.42, "parts": [{"after": 0, "style": "head", "text": "You see\nwhat it saw."}]},
   {"id": "why", "place": "head", "in": 40.4, "out": 42.7, "parts": [{"after": 0, "style": "head", "text": "And why."}]},
   {"id": "drawing", "place": "mark", "in": 40.6, "out": 50.3, "parts": [{"after": 0, "style": "label", "text": "Illustration"}]},
   {"id": "person", "place": "head", "in": 42.9, "out": 46.3, "parts": [{"after": 0, "style": "head", "text": "Could it do better?\nA person asks."}]},
@@ -597,7 +597,10 @@
   {"play": "rush", "level": 0.1},
   {"play": "note", "on": "wakes", "steps": [48, 50, 55, 60, 62], "level": 0.026, "length": 0.25, "bright": 0.4, "soft": 0.001, "room": 0.7},
   {"play": "node", "on": "awake", "level": 0.19},
-  {"play": "rub", "points": [[0, 0], [4.9, 0], [8.1, 0.13], [8.2, 0.02], [8.6, 0], [24.3, 0], [29.55, 0.12], [29.65, 0], [59, 0]]},
+  {
+   "play": "rub",
+   "points": [[0, 0], [4.9, 0], ["hit", -0.05, 0.13], ["hit", 0.05, 0.02], ["hit", 0.45, 0], [24.3, 0], ["hundredth", -0.05, 0.12], ["hundredth", 0.05, 0], [59, 0]]
+  },
   {"play": "note", "on": "steps", "steps": [24, 24], "level": 0.17, "length": 0.18, "bright": 0.5, "soft": 0.0015, "room": 0.3},
   {"play": "knock", "on": "hit", "level": 0.34},
   {"play": "note", "on": "hit", "steps": [13], "level": 0.2, "length": 2.0, "bright": 0.3},
@@ -679,7 +682,7 @@
   {"t": 49.4, "place": "floor", "look": [51.5, -24.4, -22.0], "box": [18.5, 9], "lean": 11, "turn": -3, "blur": 0, "stage": "wide"},
   {"t": 50.2, "place": "floor", "look": [51.5, -24.0, -22.0], "box": [19, 9], "lean": 7, "turn": -2, "blur": 0, "stage": "wide"},
   {"t": 52.0, "place": "floor", "look": [38.0, -17.63, -22.0], "box": [21, 21], "lean": 0, "turn": 0, "blur": 0},
-  {"t": 54.2, "place": "floor", "rest": true},
+  {"t": 54.4, "place": "floor", "rest": true},
   {"t": 59, "place": "floor", "rest": true}
  ],
  "sounds": [
@@ -700,6 +703,6 @@
    "say": {}
   }
  ],
- "hush": [[0, 1], [29.62, 1], [29.68, 0.12], [29.76, 0.12], [29.93, 0.8], [29.94, 1], [59, 1]],
+ "hush": [[0, 1], ["hundredth", 0.02, 1], ["hundredth", 0.08, 0.12], ["hundredth", 0.16, 0.12], ["confirmed", -0.01, 0.8], ["confirmed", 0, 1], [59, 1]],
  "poster": 30.4
 }

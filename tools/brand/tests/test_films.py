@@ -29,6 +29,12 @@ import records  # noqa: E402
 import story  # noqa: E402
 import tokens as tk  # noqa: E402
 
+try:
+    import numpy as np
+    import film_moves
+except ImportError:
+    np = None
+
 ROOT = tk.repo_root()
 MOTION = film.read(os.path.join(ROOT, "brand/motion.json"))
 FILMS = {f["id"]: f for _, f in story.films(ROOT)}
@@ -156,10 +162,17 @@ class Story(unittest.TestCase):
         named = {c["on"] for c in self.film["cues"] if "on" in c}
         self.assertGreater(len(named), 20)
         self.assertEqual(named - moments, set())
-        cue = next(c for c in self.film["cues"] if c.get("on") == "hit")
-        cue.pop("on")
-        cue["at"] = 8.15
-        self.said("does not say what one sees when it plays")
+        self.assertEqual({p[0] for c in [*self.film["cues"], {"points": self.film["hush"]}] for p in c.get("points", []) if isinstance(p[0], str)} - moments, set())
+        for change, said in (({"on": None}, "does not say what one sees when it plays"), ({"after": -0.9}, "`after` means nothing to it"), ({"play": "boom"}, "there is no such voice"),
+                             ({"play": "latch"}, "`takes` is missing")):
+            film_ = copy.deepcopy(self.film)
+            cue = next(c for c in film_["cues"] if c.get("on") == "hit" and c["play"] == "knock")
+            cue.update(change)
+            cue = {k: v for k, v in cue.items() if v is not None}
+            film_["cues"] = [cue]
+            self.assertIn(said, " ".join(story.findings(ROOT, film_)))
+        self.film["hush"] = [[0, 1], [29.62, 1], [29.68, 0.12], [59, 1]]
+        self.said("`hush` gets quieter at a time that somebody typed")
 
     def test_a_drawn_device_says_that_it_is_drawn(self):
         next(g for g in self.film["words"] if g["id"] == "illustration")["in"] = 15.4
@@ -187,7 +200,10 @@ class Story(unittest.TestCase):
 
     def test_the_final_film_waits_for_the_operator(self):
         self.assertEqual(story.ready(self.film), [])
-        for looks in ([], [{**self.film["looks"][0], "answer": "No, the port is unclear"}], [{**self.film["looks"][0], "who": "A program"}]):
+        yes = self.film["looks"][0]
+        self.film["looks"] = [yes, {**yes, "answer": "Two wishes for the final film"}]      # a wish leaves the yes where it is
+        self.assertEqual(story.ready(self.film), [])
+        for looks in ([], [{**yes, "answer": "No, the port is unclear"}], [{**yes, "who": "A program"}], [yes, {**yes, "answer": "Not yet"}]):
             self.film["looks"] = looks
             self.assertEqual(len(story.ready(self.film)), 1)
         self.assertEqual(story.ready(FILMS["open-an-alert"]), [])
@@ -268,6 +284,36 @@ class Story(unittest.TestCase):
                 self.assertIn(f"**{s['id']}.**" if f.get("small") else f"### {i}. {s['id'].capitalize()}\n", text, name)
                 for key in () if f.get("small") else story.ASKED:
                     self.assertIn(f"| **{story.ASKED[key]}** | {s[key]} |", text, name)
+
+
+@unittest.skipIf(np is None, "numpy is not here. Blender brings it, and the films are drawn there")
+class Weight(unittest.TestCase):
+    """brand/10-motion.md, "Weight"."""
+
+    def test_no_path_goes_past_its_points(self):
+        dice = np.random.default_rng(1)
+        for _ in range(60):
+            n = int(dice.integers(4, 9))
+            times, points, heavy = np.cumsum(dice.uniform(0.4, 3, n)), dice.uniform(-9, 9, n), dice.uniform(0.2, 1.5)
+            way = film_moves.Glide(times, points, heavy, exact=[times[0], times[-1]]).p[:, 0]
+            self.assertLess(max(way.max() - points.max(), points.min() - way.min()), 1e-9)
+            rising = film_moves.Glide(times, np.sort(points), heavy, exact=[times[0], times[-1]]).p[:, 0]
+            self.assertGreaterEqual(np.diff(rising).min(), -1e-9)
+
+    def test_what_rests_rests(self):
+        path = film_moves.Glide([0, 1, 3, 5, 8], [0, 1, 4, 4, 4], 1.4, exact=[0], still=5)
+        self.assertEqual(float(path(0)[0]), 0)
+        self.assertLess(abs(float(path(0.02)[0])), 0.001)
+        self.assertEqual({float(path(t)[0]) for t in (5, 6.3, 8)}, {4.0})
+
+    def test_a_hit_gives_way_once(self):
+        way = film_moves.give(np.linspace(-1, 3, 4000), 0, 0.07)
+        self.assertGreaterEqual(way.min(), 0)
+        self.assertEqual(int((np.diff(np.sign(np.diff(way[way > 1e-9]))) != 0).sum()), 1)
+
+    def test_what_falls_gets_faster(self):
+        self.assertGreater(np.diff(film_moves.dropped(np.linspace(0, 3, 50)), 2).min(), 0)
+        self.assertAlmostEqual(float(film_moves.drop_time(film_moves.dropped(1.7))), 1.7)
 
 
 class Motion(unittest.TestCase):

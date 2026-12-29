@@ -28,6 +28,9 @@ PLACES = {"head": "headline", "mark": "small, at the edge", "foot": "below"}
 # The fifteen things that the operator asked for with the first film (ADR 0096, D11).
 DELIVERS = ("Creative rationale", "Narrative structure", "Detailed storyboard", "Visual reference board", "Animatic", "Motion and transition specifications", "Final master", "9:16", "16:9", "1:1", "Captions", "Sound design", "Editable project",
             "Origin of every asset", "Report on technique and brand")
+# The voices of film_sound.py, and what each cannot do without. Those with `on` strike: they start on something that one sees.
+VOICES = {"hold": ("at", "to", "steps"), "rub": ("points",), "rush": (), "note": ("on", "steps"), "node": ("on",), "knock": ("on",), "latch": ("on", "takes"), "everyone": ("on",)}
+VOICED = {"play", "level", "length", "bright", "soft", "room", "gap", "walk", "rise", "fall", "wide"}
 # The questions before anybody shows a result to the operator (ADR 0096, D9). The last one is the operator's own. A brief may bring its own for the first nine.
 QUESTIONS = ("Does the audience understand what the main thing stands for, with the sound off?", "Does the conflict mean something to them?", "Does every place and every passage feel physically convincing?",
              "Can somebody follow it who does not know our trade?", "Does the evidence explain itself on the screen?", "Is the part of every place in the story clear?", "Does the end give something to the heart and to the head?",
@@ -63,8 +66,18 @@ def findings(root, film, words=None):
         if len(str(story.get(key, "")).split()) < 4:
             say(f"the story does not answer: {STORY[key].lower()} (`story.{key}`)")
     for c in film.get("cues") or []:
-        if c["play"] not in ("hold", "rub", "rush") and "on" not in c:      # these three last; every other one marks a moment
-            say(f"a sound ({c['play']}, at {c.get('at')} s) does not say what one sees when it plays (`on`)")
+        where = f"a sound ({c.get('play')}, {c.get('on') or c.get('at')})"
+        if c.get("play") not in VOICES:
+            say(f"{where}: there is no such voice")
+            continue
+        lacking = [k for k in VOICES[c["play"]] if k not in c]
+        if "on" in lacking:                              # what lasts may have times of its own. What strikes marks a moment
+            say(f"{where} does not say what one sees when it plays (`on`)")
+        elif lacking or set(c) - VOICED - set(VOICES[c["play"]]):
+            say(f"{where}: " + ", ".join([*(f"`{k}` is missing" for k in lacking), *(f"`{k}` means nothing to it" for k in sorted(set(c) - VOICED - set(VOICES[c["play"]])))]))
+    for name, points in [("rub", c.get("points") or []) for c in film.get("cues") or [] if c.get("play") == "rub"] + [("hush", film.get("hush") or [])]:
+        if not all(isinstance(p[0], str) for p, q in zip(points[1:], points) if p[-1] < q[-1]):      # it stops because of something
+            say(f"`{name}` gets quieter at a time that somebody typed, and not at something one sees")
     scenes, stage = film.get("scenes") or [], film.get("stage")
     if small and len(scenes) > 1:
         say("a small picture has one scene; a film with more needs its whole story")
@@ -152,8 +165,9 @@ def findings(root, film, words=None):
 
 
 def ready(film):
-    """What is missing before the final film may be drawn: a yes of the operator to the rough one (ADR 0096, D6)."""
-    if film.get("small") or any(x["who"] == "The operator" and x["answer"].startswith("Yes") for x in film.get("looks") or []):
+    """What is missing before the final film may be drawn: a yes of the operator to the rough one (ADR 0096, D6). The last yes or no counts."""
+    said = [x["answer"] for x in film.get("looks") or [] if x["who"] == "The operator" and x["answer"].startswith(("Yes", "No"))]
+    if film.get("small") or said and said[-1].startswith("Yes"):
         return []
     return [f"{film['id']}: the operator has not said yes to the idea and the rough film (`looks`). Draw it with --draft and show it first"]
 
