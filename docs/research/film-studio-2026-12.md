@@ -95,6 +95,7 @@ The public list of that catalogue was read on 2026-12-29, without a key. It had 
 | Our measurements, after the operator had asked for motion that feels natural and sound that fits it better | The camera stood still and then rushed: up to 1.8 picture lengths a second, in 16:9. Sounds had times typed by hand, and one came 1.1 seconds too early | The camera moves with weight, at most 1.0 picture lengths a second, and the hard changes of its speed are less than a third of what they were. The picture program writes down what happens when, and what strikes starts there. Rule: [Motion](../../brand/10-motion.md), “Weight” |
 | Two critical readers of that change | The new camera went a little past its points, a red point vanished in one picture, the third test lit up twice, and texts said more than the film does | No path goes past its points any more. A test for it runs with the numpy that Blender brings, and is skipped in the gate. The rest is repaired |
 | Key pictures in full size | Balls that had gone out stayed as black specks on the board | They get smaller too |
+| Three rounds of readers who had not made the film, on the rough film of "Follow the Dot" | Several times "No": a page one could not read, a factory one did not understand, an ending without a point, and words that said more than the product does | The story stayed, the weak passages were made again after each round. Every answer, also each "No", stands in [the project](../../brand/films/follow-the-dot/README.md). It costs minutes on a rough film and an hour on a finished one, so it comes first |
 | Rule A1 on our own film | Eight words on screen for three seconds; reading takes four | Four words |
 | A page of our documentation, moved by `film.py screen` | Words broken in the middle of tables, on the page itself | Repaired on the page, not in the picture |
 
@@ -137,7 +138,7 @@ The public list of that catalogue was read on 2026-12-29, without a key. It had 
 | P0 Find out | This report | Done |
 | P1 Language of motion | Chapter, numbers, web version, sketch in FigCraft | A yes from the operator |
 | P2 Proof | One short film in three formats | A yes from the operator |
-| P3 Main film | "Follow the Dot": story, storyboard, rough film and eight pictures in full size are there. The final film is not drawn | A yes to the rough film |
+| P3 Main film | "Follow the Dot": drawn and measured in three formats, after a yes from the operator to the rough film | A yes from the operator to the finished film |
 | P4 Screens | Moving pictures of real pages. Tried with Mission Control and with the documentation | A choice of the pages |
 | P5 Material from models | Moods and sound, if wanted at all | Cost, terms, and whose voice |
 | P6 Regular work | A film as a normal order in the queue of the factory | P1 to P3 |

@@ -196,7 +196,7 @@ class Story(unittest.TestCase):
 
     def test_a_label_that_is_gone_too_soon(self):
         self.film["labels"][0]["out"] = self.film["labels"][0]["in"] + 0.5
-        self.said("the label “Broken?” is there for 0.5 s only")
+        self.said(f"the label “{self.film['labels'][0]['text']}” is there for 0.5 s only")
 
     def test_the_final_film_waits_for_the_operator(self):
         self.assertEqual(story.ready(self.film), [])
