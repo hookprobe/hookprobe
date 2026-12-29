@@ -45,6 +45,8 @@ static mut LENS: (usize, usize) = (0, 0);
 pub enum Why {
     /// This image holds no list key.
     NoKey,
+    /// A key of small order: signatures under it can be made without a private key.
+    WeakKey,
     /// The list key is the operator's or the owner's key: it could sign more than lists.
     KeyNotSeparate,
     /// No renewed list on the device.
@@ -225,6 +227,9 @@ fn load_pair(key: Option<&[u8; 32]>, others: &[Option<[u8; 32]>], block: Option<
 
 fn read_pair(key: Option<&[u8; 32]>, others: &[Option<[u8; 32]>], block: Option<File>, allow: Option<File>) -> Result<Info, Why> {
     let key = key.ok_or(Why::NoKey)?;
+    if hal::smallorder::is_small_order(key) {
+        return Err(Why::WeakKey);
+    }
     if others.contains(&Some(*key)) {
         return Err(Why::KeyNotSeparate);
     }

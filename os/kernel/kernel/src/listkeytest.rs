@@ -73,7 +73,18 @@ pub fn selftest() -> bool {
     let form = refused(pair(Some(&lk), &others, Some((block, Some(sign(&list, b"HQBSIG1\0", b"HQBLK1", DAY, block)))), Some((allow, Some(sa)))), Why::Block(LoadErr::SigMalformed))
         && refused(pair(Some(&lk), &others, Some((block, Some(as_block))), Some((allow, Some(sa)))), Why::Block(LoadErr::BadSignature));
     let key = refused(pair(None, &others, Some((block, Some(sb))), Some((allow, Some(sa)))), Why::NoKey)
-        && refused(pair(Some(&lk), &[None, Some(lk)], Some((block, Some(sb))), Some((allow, Some(sa)))), Why::KeyNotSeparate);
+        && refused(pair(Some(&lk), &[None, Some(lk)], Some((block, Some(sb))), Some((allow, Some(sa)))), Why::KeyNotSeparate)
+        && {
+            // a key of small order (y = p - 1): R = the neutral element and S = 0 pass for a signature under such a key
+            let mut weak = [0xffu8; 32];
+            (weak[0], weak[31]) = (0xec, 0x7f);
+            let forged = |mut s: [u8; 512]| {
+                s[56..120].fill(0);
+                s[56] = 1;
+                s
+            };
+            refused(pair(Some(&weak), &others, Some((block, Some(forged(sb)))), Some((allow, Some(forged(sa))))), Why::WeakKey)
+        };
     let halves = refused(pair(Some(&lk), &others, Some((block, Some(sb))), None), Why::HalfMissing)
         && refused(pair(Some(&lk), &others, None, None), Why::NoFiles)
         && refused(pair(Some(&lk), &others, Some((block, Some(sb))), Some((allow, Some(sign(&list, ALLOW_MAGIC, ALLOW_TAG, DAY + 1, allow))))), Why::PairDiffers);
