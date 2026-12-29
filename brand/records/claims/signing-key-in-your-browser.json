@@ -1,6 +1,7 @@
 {
   "id": "signing-key-in-your-browser",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3237", "seal": "d66aa0483b5d5caa"},
   "claim": "Your signing key is made in your browser, the device never receives it, and the backup you download is encrypted.",
   "status": "Built, not proven",
   "evidence": [

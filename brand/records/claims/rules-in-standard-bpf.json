@@ -1,6 +1,7 @@
 {
   "id": "rules-in-standard-bpf",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3237", "seal": "3e188ed68ab54dbd"},
   "claim": "HookProbe OS runs its packet rules in the standard BPF instruction set (RFC 9669), with a verifier and a compiler of its own.",
   "status": "Proven on hardware",
   "evidence": [
