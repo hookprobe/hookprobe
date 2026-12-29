@@ -10,6 +10,7 @@ cargo os/kernel/tlsprov
 cargo os/kernel/passkey
 cargo os/kernel/idlog
 cargo os/kernel/iam
+cargo os/kernel/idhost
 cargo os/kernel/el0-tlshost
 cargo os/kernel/el0-wasmhost
 cargo os/kernel/el0-lansvc

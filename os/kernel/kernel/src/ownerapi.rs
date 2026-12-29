@@ -232,7 +232,7 @@ pub fn submit(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<Ou
     // target + value (and the before/after preview)
     let mut tbuf = [0u8; oj::TARGET_MAX];
     let (tlen, value, before, after, shadow): (usize, u8, &'static str, &'static str, &'static str) = match kind {
-        Kind::Artifact | Kind::OwnerKey | Kind::AlertHook | Kind::FactoryReset | Kind::LanAccess | Kind::NewDevices => return refuse(c, "kind"), #[cfg(feature = "kr3")] Kind::Conductor => return refuse(c, "kind"), #[cfg(feature = "htprt")] Kind::HtpDevice => return refuse(c, "kind"), #[cfg(feature = "htprt")] Kind::NodeKeys => return refuse(c, "kind"), // pairing goes through the node, never the rules API
+        Kind::Artifact | Kind::OwnerKey | Kind::AlertHook | Kind::FactoryReset | Kind::LanAccess | Kind::NewDevices => return refuse(c, "kind"), #[cfg(feature = "kr3")] Kind::Conductor => return refuse(c, "kind"), #[cfg(feature = "htprt")] Kind::HtpDevice => return refuse(c, "kind"), #[cfg(feature = "htprt")] Kind::NodeKeys => return refuse(c, "kind"), #[cfg(feature = "graphsrv")] Kind::GraphLabel => return refuse(c, "kind"), // pairing goes through the node, never the rules API
         Kind::DeviceLabel => {
             // G47: target = the device's MAC, value = the new label (owner_label grammar); remove = back to DEVICES.TXT
             let Some(m) = mac(target_s) else { return refuse(c, "target") };
@@ -1768,5 +1768,26 @@ pub fn replay_now() -> Option<oj::Replay> {
 #[cfg(feature = "htpcm5")]
 #[cfg_attr(not(feature = "cm5"), allow(dead_code))]
 pub fn htp_keys_persist() -> bool {
+    unsafe { PERSISTENT }
+}
+
+// ---- the owner's answers about detections, bench `graphsrv` (graphlabel.rs) ----
+/// Append an answer to the persistent journal. False if there is none (a RAM journal keeps nothing across a restart)
+/// or it refused the record.
+#[cfg(feature = "graphsrv")]
+pub fn append_graph_label(r: oj::Record) -> bool {
+    // SAFETY: as `submit`: Mission Control answers one request at a time, on one core.
+    unsafe {
+        PERSISTENT
+            && match ((*core::ptr::addr_of_mut!(J)).as_mut(), (*core::ptr::addr_of_mut!(DEV)).as_mut()) {
+                (Some(j), Some(d)) => j.append(&mut **d, r).is_ok(),
+                _ => false,
+            }
+    }
+}
+
+/// Is the owner journal the persistent one (the DataVolume's), not the RAM one?
+#[cfg(feature = "graphsrv")]
+pub fn persistent() -> bool {
     unsafe { PERSISTENT }
 }

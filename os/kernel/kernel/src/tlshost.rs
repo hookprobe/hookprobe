@@ -612,11 +612,11 @@ fn fill_entropy(out: &mut [u8]) -> usize {
         out.len()
     }
     // QEMU integration-test profile: virtio-rng, fail closed (no counter/timer source in this profile)
-    #[cfg(all(feature = "qemu-itest", not(feature = "cm5")))]
+    #[cfg(all(any(feature = "cloud", feature = "qemu-itest"), not(feature = "cm5")))]
     {
         let mut i = 0;
         while i < out.len() {
-            let Some(w) = arch_aarch64::virtio_rng::next_word_strict() else { return 0 };
+            let Some(w) = arch_aarch64::vm_word_strict() else { return 0 };
             let b = w.to_le_bytes();
             let n = (out.len() - i).min(8);
             out[i..i + n].copy_from_slice(&b[..n]);
@@ -624,7 +624,7 @@ fn fill_entropy(out: &mut [u8]) -> usize {
         }
         out.len()
     }
-    #[cfg(not(any(feature = "cm5", feature = "qemu-itest")))]
+    #[cfg(not(any(feature = "cm5", feature = "cloud", feature = "qemu-itest")))]
     {
         // QEMU ONLY (no TRNG in the virt machine): SHA-256 over a counter + the cycle counter. Fine for the
         // QEMU HTTPS proof; never present in a CM5 image.
@@ -652,8 +652,8 @@ fn fill_entropy(out: &mut [u8]) -> usize {
 pub fn device_tls_scalar(attempt: u8) -> Option<[u8; 32]> {
     #[cfg(feature = "cm5")]
     let ikm = crate::seal_srk()?;
-    #[cfg(not(feature = "cm5"))]
-    let ikm = [0x7Eu8; 32]; // QEMU test key — never a CM5 build
+    #[cfg(all(feature = "cloud", not(feature = "cm5")))] let ikm: [u8; 32] = None?; /* no device root key there yet: no HTTPS */ #[cfg(not(any(feature = "cm5", feature = "cloud")))]
+    let ikm = [0x7Eu8; 32]; // QEMU test key: public, so never in a CM5 or a cloud build
     let mut label = *b"HEQK-MC-TLS-p256-v1-0";
     label[20] = b'0' + attempt;
     Some(boot_abi::kdf::hkdf_expand32(&ikm, &label))

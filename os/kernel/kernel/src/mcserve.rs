@@ -241,16 +241,16 @@ pub(crate) fn rand16() -> Option<[u8; 16]> {
         }
     }
     // QEMU integration-test profile: virtio-rng, fail closed (no login without entropy, as on the CM5)
-    #[cfg(all(feature = "qemu-itest", not(feature = "cm5")))]
+    #[cfg(all(any(feature = "cloud", feature = "qemu-itest"), not(feature = "cm5")))]
     {
-        let a = arch_aarch64::virtio_rng::next_word_strict()?;
-        let b = arch_aarch64::virtio_rng::next_word_strict()?;
+        let a = arch_aarch64::vm_word_strict()?;
+        let b = arch_aarch64::vm_word_strict()?;
         let mut o = [0u8; 16];
         o[..8].copy_from_slice(&a.to_le_bytes());
         o[8..].copy_from_slice(&b.to_le_bytes());
         Some(o)
     }
-    #[cfg(not(any(feature = "cm5", feature = "qemu-itest")))]
+    #[cfg(not(any(feature = "cm5", feature = "cloud", feature = "qemu-itest")))]
     {
         let n = RAND_CTR.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         let mut h = boot_abi::sha256::Hasher::new();
@@ -819,7 +819,7 @@ pub fn run() -> ! {
     #[cfg(feature = "mctls")]
     let _ = crate::superv::complain_selftest(); // autoheal harness H4c: the complaint channel (every EL0 server loaded by now)
     #[cfg(all(feature = "hsh", feature = "mctls"))]
-    let _ = crate::hsh::probe_selftest(); /* D1: the functional probe of el0-hsh */ #[cfg(all(feature = "svcdeps", not(feature = "cm5")))] let _ = crate::svcprobe::selftest(); #[cfg(all(feature = "svcdeps", not(feature = "cm5")))] let _ = crate::svcprobe::live_selftest(); #[cfg(all(feature = "quictap", not(feature = "cm5")))] let _ = crate::quictap::selftest(); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = (crate::graphhost::selftest(), crate::graphfeed::selftest()); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = crate::graphlabel::selftest(); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = crate::graphfeed::explain_selftest(); // + ADR 0089 D3 [P-svcdeps] [P-svcdeps-live], D7 [P-quictap] (bench)
+    let _ = crate::hsh::probe_selftest(); /* D1: the functional probe of el0-hsh */ #[cfg(all(feature = "svcdeps", not(feature = "cm5")))] let _ = crate::svcprobe::selftest(); #[cfg(all(feature = "svcdeps", not(feature = "cm5")))] let _ = crate::svcprobe::live_selftest(); #[cfg(all(feature = "quictap", not(feature = "cm5")))] let _ = crate::quictap::selftest(); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = (crate::graphhost::selftest(), crate::graphfeed::selftest()); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = crate::graphlabel::selftest(); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = crate::graphlabel::keep_selftest(); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = crate::graphfeed::explain_selftest(); // + ADR 0089 D3 [P-svcdeps] [P-svcdeps-live], D7 [P-quictap] (bench)
     #[cfg(feature = "neuro")]
     let _ = crate::neuro::selftest(); // HookProbe Neuro N0: el0-neuro hosted (ABI, golden, fault, validation, backpressure)
     #[cfg(feature = "qemu-itest")]

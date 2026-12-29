@@ -10,8 +10,12 @@
 //! The graph's target id for both kinds is `epoch << 48 | sequence`: `sequence` is the detection's number in this
 //! boot (`det:heqk:<n>`), and an incident is named by the FIRST detection of its source since that source last
 //! had no detection in the ring (`McState::label_first_for`: the number stays when the ring overwrites that
-//! detection), sent with kind incident. `epoch` tells boots apart (see `set_boots`). The label table lives in
-//! the server's memory: a label is kept until restart, and the answer says so.
+//! detection), sent with kind incident. `epoch` tells boots apart (see `set_boots`).
+//!
+//! The label table lives in the server's memory. On a unit with a persistent owner journal and a boot counter, each
+//! answer is also a journal record (ADR 0055; K-NIR, #2664 2026-12-28), and the newest `KEEP` are put back
+//! (`CMD_LABELS_LOAD`) after a restart and after a reset of the server. Elsewhere an answer is kept until restart.
+//! The HTTP answer says which (`kept`). An outcome is not kept: its alert has its own record.
 //!
 //! The label's time is wall-clock seconds when the device has a clock, else seconds since start; the answer's
 //! `clock` says which (`label_time`).
@@ -21,6 +25,7 @@
 //! once (`show_begin`), and the rows look their id up in that copy (`shown`). `GET /api/capabilities` carries
 //! `"graph_labels":true` in a build with this route and no such key in any other.
 
+use crate::ownerjournal as oj;
 use neuro_core::labeltab as lt;
 
 /// Epoch of a unit with no boot counter kept across restarts (QEMU, no sealed snapshot): ids repeat after a restart.
@@ -92,7 +97,117 @@ pub struct Stored {
     pub seq: u64,
     /// The label's time is wall-clock seconds (false: seconds since start).
     pub clock: bool,
+    /// It is in the owner journal, so it is there after a restart (one of the newest `KEEP`).
+    pub kept: bool,
 }
+
+// ---- kept across restarts: the owner journal's `GraphLabel` records ----
+/// Answers kept (of the server's `lt::LABELS` places for answers and outcomes).
+pub const KEEP: usize = 64;
+/// A record's target: the 16 bytes `CMD_LABELS_LOAD` takes for one answer.
+const KEPT_LEN: usize = neuro_core::graphsrv::LABEL_IN;
+
+struct Kept {
+    n: usize,
+    /// Oldest first; an answer given again moves to the end.
+    recs: [lt::Rec; KEEP],
+    /// The server may not hold them (they came from the journal, or it was reset).
+    due: bool,
+}
+static mut KEPT: Kept = Kept { n: 0, recs: [lt::Rec { target: 0, ts: 0, tkind: 0, what: 0, verdict: 0, reason: 0 }; KEEP], due: false };
+
+fn tab() -> &'static mut Kept {
+    // SAFETY: Mission Control's core only, one request at a time; no reference is kept across a call.
+    unsafe { &mut *core::ptr::addr_of_mut!(KEPT) }
+}
+
+fn image_of(r: &lt::Rec) -> [u8; KEPT_LEN] {
+    let mut b = [0u8; KEPT_LEN];
+    b[..8].copy_from_slice(&r.target.to_le_bytes());
+    b[8..12].copy_from_slice(&r.ts.to_le_bytes());
+    b[12..].copy_from_slice(&[r.tkind, r.what, r.verdict, r.reason]);
+    b
+}
+
+/// The journal record of an answer.
+pub fn journal_record(r: &lt::Rec) -> oj::Record {
+    oj::rec(oj::Kind::GraphLabel, oj::OP_SET, &image_of(r), 0, b"")
+}
+
+/// The journal applies a `GraphLabel` record (append, replay and compaction). One that is not an answer of the closed
+/// lists, or that names no boot, is skipped and the replay goes on.
+pub fn journal_apply(r: &oj::Record) -> Result<(), oj::JErr> {
+    let Ok(b) = <&[u8; KEPT_LEN]>::try_from(r.target()) else { return Ok(()) };
+    let le = |s: &[u8]| s.iter().rev().fold(0u64, |a, &x| a << 8 | x as u64);
+    let r = lt::Rec { target: le(&b[..8]), ts: le(&b[8..12]) as u32, tkind: b[12], what: b[13], verdict: b[14], reason: b[15] };
+    let boot = (r.target >> 48) as u16;
+    if !matches!(r.tkind, lt::T_DETECTION | lt::T_INCIDENT) || r.what != lt::W_LABEL || verdict_name(r.verdict).is_none() || reason_name(r.reason).is_none() || boot == 0 || boot == EPOCH_NOT_KEPT {
+        return Ok(());
+    }
+    let k = tab();
+    if let Some(i) = k.recs[..k.n].iter().position(|e| e.tkind == r.tkind && e.target == r.target).or((k.n == KEEP).then_some(0)) {
+        k.recs.copy_within(i + 1..k.n, i);
+        k.n -= 1;
+    }
+    k.recs[k.n] = r;
+    k.n += 1;
+    k.due = true;
+    Ok(())
+}
+
+pub fn journal_reset() {
+    (tab().n, tab().due) = (0, false);
+}
+
+pub fn journal_count() -> usize {
+    tab().n
+}
+
+/// The kept answers from number `skip` on, oldest first, as journal records (the compaction checkpoint).
+pub fn journal_records(skip: usize, f: &mut dyn FnMut(oj::Record)) {
+    let k = tab();
+    for r in k.recs[..k.n].iter().skip(skip) {
+        f(journal_record(r));
+    }
+}
+
+/// The kept answer about the same target, if there is one (the self-tests).
+#[cfg(not(feature = "cm5"))]
+pub fn kept(like: &lt::Rec) -> Option<lt::Rec> {
+    let k = tab();
+    k.recs[..k.n].iter().find(|r| r.tkind == like.tkind && r.target == like.target).copied()
+}
+
+/// The server lost its table: the kept answers go back before its next command.
+pub fn set_due() {
+    tab().due = tab().n > 0;
+}
+
+/// Whether the kept answers have to go to the server now; asked once.
+pub fn take_due() -> bool {
+    core::mem::take(&mut tab().due)
+}
+
+/// The IN of `CMD_LABELS_LOAD`; its length.
+pub fn image(b: &mut [u8; KEEP * KEPT_LEN]) -> usize {
+    let k = tab();
+    for (r, o) in k.recs[..k.n].iter().zip(b.chunks_exact_mut(KEPT_LEN)) {
+        o.copy_from_slice(&image_of(r));
+    }
+    k.n * KEPT_LEN
+}
+
+/// Does this unit keep answers across a restart? It needs the persistent owner journal, and a boot counter: without
+/// one the ids repeat, and an old answer would stand beside a new detection.
+pub fn keeps() -> bool {
+    epoch() != EPOCH_NOT_KEPT && crate::ownerapi::persistent()
+}
+
+/// What the API says about how long an answer is kept.
+pub fn kept_text(kept: bool) -> &'static str {
+    if kept { "the newest 64 across restarts" } else { "until restart" }
+}
+const _: () = assert!(KEEP == 64 && KEEP <= lt::LABELS); // `kept_text` names the number
 
 /// A label's time and whether it is wall-clock time. `epoch_ms` is the kernel's wall clock (`McState::epoch_at_ms`),
 /// which counts from 0 at start until an NTP answer or the board's clock sets it. It is taken as a clock when it is
@@ -210,7 +325,11 @@ pub fn submit(c: &crate::actionapi::Ctx, body: &[u8], st: &crate::mcstate::McSta
     let id = target_id(epoch(), seq).filter(|&i| i != 0).ok_or("unknown target")?;
     let (ts, clock) = label_time(st.epoch_at_ms(c.now_ms), crate::clock::ticks() / crate::clock::freq().max(1));
     match crate::graphhost::label(tkind, id, verdict, reason, ts) {
-        Some(true) => Ok(Stored { kind, id, seq, clock }),
+        Some(true) => {
+            let r = lt::Rec { target: id, ts, tkind, what: lt::W_LABEL, verdict, reason };
+            let kept = keeps() && crate::ownerapi::append_graph_label(journal_record(&r));
+            Ok(Stored { kind, id, seq, clock, kept })
+        }
         Some(false) => Err("the graph server refused the label"),
         None => Err("the graph server is not available"),
     }
@@ -264,6 +383,44 @@ pub fn selftest() -> bool {
     arch_aarch64::_print(format_args!(
         " [P-graphlabel] {} — ADR 0089 D6 the owner's label route (bench): id = epoch << 48 | sequence={} | epoch from the boot counter: none keeps {:#x}={} first boot 1={} 65534={} then wraps to 1={} | detection and incident targets parsed={} 11 malformed or off-list requests refused={} | no owner session refused before any read={} | CMD_LABEL stored={} relabel replaces={} off-list value refused={} counts moved by exactly that={} | a stored label read once and found by kind and sequence, nothing shown outside a request={} | time: wall-clock seconds from 2026-01-01 on, else seconds since start={} | an incident keeps its first sequence number when the ring overwrites that detection, also when its own detection overwrites it; a source with nothing left in the ring starts again={}\n",
         if pass { "PASS" } else { "FAIL" }, ids, EPOCH_NOT_KEPT, unset, first, last, wraps, good, bad, no_session, stored, again, refused, counted, showed, time, stable
+    ));
+    pass
+}
+
+/// `[P-graphkeep]` (QEMU): the owner's answers across a restart. The journal's part is `ownerjournal::graph_selftest`;
+/// here the server gets the kept answers back: at the first command after a restart, and after a fault that emptied it,
+/// and an answer given later replaces the kept one.
+#[cfg(not(feature = "cm5"))]
+pub fn keep_selftest() -> bool {
+    let ([bounded, replayed, skipped, carried], epoch) = oj::graph_selftest();
+    let r = |i: u64, verdict: u8| lt::Rec { target: 3 << 48 | i, ts: 100 + i as u32, tkind: lt::T_DETECTION, what: lt::W_LABEL, verdict, reason: lt::R_OTHER };
+    let held = |want: usize, n: u64, verdict: u8| {
+        let (mut all, mut hit) = (0, false);
+        let whole = crate::graphhost::labels_each(|e| {
+            all += 1;
+            hit |= e == r(n, verdict);
+        });
+        whole == Some(true) && all == want && hit
+    };
+    let _ = crate::graphhost::forget();
+    for i in 1..=KEEP as u64 {
+        let _ = journal_apply(&journal_record(&r(i, lt::V_RIGHT)));
+    }
+    let restart = held(KEEP, 64, lt::V_RIGHT);
+    // a newer answer to a kept one, then the server faults: the newer answer is the one that comes back
+    let newer = crate::graphhost::label(lt::T_DETECTION, 3 << 48 | 5, lt::V_WRONG, lt::R_OTHER, 105) == Some(true)
+        && journal_apply(&journal_record(&r(5, lt::V_WRONG))).is_ok() && held(KEEP, 5, lt::V_WRONG);
+    crate::graphhost::reset_for_test();
+    let fault = held(KEEP, 5, lt::V_WRONG) && held(KEEP, 64, lt::V_RIGHT);
+    journal_reset();
+    let _ = crate::graphhost::forget();
+    let empty = crate::graphhost::labels().is_some_and(|l| l.total == 0);
+    // this unit (QEMU) has no boot counter: it keeps nothing, and says so
+    let honest = !keeps() && kept_text(false) == "until restart";
+    let pass = bounded && replayed && skipped && carried && restart && newer && fault && empty && honest;
+    arch_aarch64::_print(format_args!(
+        " [P-graphkeep] {} — the owner's answers across a restart (bench, K-NIR #2664): the newest {} are kept, one given again counts once={} | back after a replay of the owner journal={} | damaged records and ids without a boot are skipped={} | a small journal keeps the newest that fit and every rule (epoch {})={} | the graph server has them at its first command={} | a newer answer replaces the kept one={} | back after a reset of the server={} | forgotten when asked={} | a unit without a boot counter keeps none and says \"until restart\"={}\n",
+        if pass { "PASS" } else { "FAIL" }, KEEP, bounded, replayed, skipped, epoch, carried, restart, newer, fault, empty, honest
     ));
     pass
 }

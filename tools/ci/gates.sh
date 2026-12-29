@@ -11,6 +11,7 @@
 #   tools/ci/gates.sh pr             g0 g1 g4        (fast PR set)
 #   tools/ci/gates.sh full           g0 g1 g2 g3 g4  (everything QEMU can prove)
 #   tools/ci/gates.sh nightly        full + g4r      (+ reproducibility)
+#   tools/ci/gates.sh --changed g0 g1   only the steps your commits can affect, as a pull request does (much faster)
 #   tools/ci/gates.sh --list         describe gates
 #
 # Gate ladder:
@@ -164,6 +165,7 @@ gate_g1() {
   step "host tests: passkey check (W3C examples + attacks)" bash -c "cd os/kernel/passkey && CARGO_TARGET_DIR=$(tdir passkey) cargo +stable clippy --release --locked --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir passkey) cargo +stable test --release --locked --target $HOST_TRIPLE"
   step "host tests: signed identity changes (ADR 0092 D9)" bash -c "cd os/kernel/idlog && CARGO_TARGET_DIR=$(tdir idlog) cargo +stable clippy --release --locked --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir idlog) cargo +stable test --release --locked --target $HOST_TRIPLE"
   step "host tests: signing in, sessions, approvals (ADR 0092 D1, D5, D6)" bash -c "cd os/kernel/iam && CARGO_TARGET_DIR=$(tdir iam) cargo +stable clippy --release --locked --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir iam) cargo +stable test --release --locked --target $HOST_TRIPLE"
+  step "host tests: one customer's sign-in as a whole, power cut at every step" bash -c "cd os/kernel/idhost && CARGO_TARGET_DIR=$(tdir idhost) cargo +stable clippy --release --locked --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir idhost) cargo +stable test --release --locked --target $HOST_TRIPLE"
   step "host tests: responder-sim"     bash -c "cd onboarding/enrollment/responder-sim && CARGO_TARGET_DIR=$(tdir responder-sim) cargo +stable test --release"
   step "host tests: superpop (G19)"    bash -c "cd onboarding/enrollment/superpop && CARGO_TARGET_DIR=$(tdir superpop) cargo +stable test --release"
   step "host tests: evidence-export"   bash -c "cd onboarding/enrollment/evidence-export && CARGO_TARGET_DIR=$(tdir evidence-export) cargo +stable test --release"
@@ -353,6 +355,16 @@ expand() {
     esac
   done
 }
+
+# --changed: what a pull request with the commits of this branch would run. Changes that are not committed would not
+# count, so with any of those it stops instead of passing over them.
+if [ "${1:-}" = "--changed" ]; then
+  shift
+  dirty="$(git status --porcelain)" || exit 2
+  [ -z "$dirty" ] || { echo "--changed looks at commits only. Not committed yet:"; echo "$dirty"; exit 2; }
+  CI_SCOPE_BASE="$(git merge-base origin/main HEAD)" || { echo "--changed: no common commit with origin/main"; exit 2; }
+  export CI_SCOPE_BASE
+fi
 
 if [ "${1:-}" = "--list" ] || [ $# -eq 0 ]; then
   for g in $ALL_GATES; do printf '  %-4s %s\n' "$g" "${DESC[$g]}"; done

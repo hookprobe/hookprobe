@@ -398,6 +398,7 @@ AID=$(echo "$AL" | jget "[a['id'] for a in d['active'] if a['target']=='203.0.11
   && [ "$(curl -s -m 10 $C "$B/api/actions" | jget "len(d['active'])")" = 0 ] && ok "revoke ends the action at once" || bad "revoke"
 # ADR 0089 D6 (bench graphsrv): the owner's label route, with the session and token of the actions above.
 case ",$FEATX," in *,graphsrv,*)
+    grep -qa "\[P-graphkeep\] PASS" "$LOG" && ok "K-NIR #2664: the owner's newest 64 answers are owner journal records; the graph server has them again after a restart and after a reset; damaged ones are skipped and a rule always comes first" || bad "graphkeep"
     grep -qa "\[P-graphlabel\] PASS" "$LOG" && ok "ADR 0089 D6 the owner's label route: id = epoch << 48 | sequence, closed lists, no session refused, CMD_LABEL stored / replaced / refused, a stored label read back once, the label's time source, an incident's sequence number kept over a ring wrap ([P-graphlabel], bench)" || bad "graphlabel: $(grep -a 'P-graphlabel' "$LOG" | head -1 | cut -c1-400)"
     LBL() { curl -s -m 10 $C -H "Origin: $B" -H "X-HQ-CSRF: $CS" --data "$1" "$B/api/graph/label"; }
     LBLC() { curl -s -m 10 $C -H "Origin: $B" -H "X-HQ-CSRF: $CS" -o /dev/null -w '%{http_code}' --data "$1" "$B/api/graph/label"; }

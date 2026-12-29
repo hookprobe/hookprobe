@@ -107,6 +107,10 @@ the supervisor itself.
 | Permission refused | One user is refused in many areas | T1078 |
 | Sign-in settings changed, `el0-iam` restarted or answered wrongly | Always | T1556 Modify Authentication Process |
 
+`os/kernel/idhost/src/watch.rs` does this, with its numbers at the top. Three things are not in it: unusual times of the day, which would
+need weeks of a person's habits; a session at a second address alone, because phones change theirs all the time; and `el0-iam` itself, which the component watch covers. A made-up month of sixteen people raises nothing
+in its tests; a real one has not been measured.
+
 Events carry a user number, never a name, key or code. They observe; ADR 0023 decides about blocking. They count toward the security
 score only after their false alarms are measured. User, session and sign-in are new kinds of node, so ADR 0089 needs an amendment first.
 
@@ -170,35 +174,55 @@ enter the component table of D7 with the image that contains them.
 | Roles that end after 90 days unless an admin confirms them | `os/kernel/idlog` | Each role to the second, before and after; a clock years ahead does not make them last |
 | Limits against people inside who block others: 5 passkeys each, 6 changes of one's own passkeys a day, 2 open questions | `os/kernel/idlog`, `os/kernel/iam` | A person being removed cannot make the removal void by changing keys all the time, and an admin not by changing anything else |
 | Signing in, sessions, approvals | `os/kernel/iam` | Late, repeated, swapped and copied answers are refused; the limits of D6 to the second |
+| One customer's sign-in as a whole: sessions, the order of writes, the second admin, events, state for the component watch | `os/kernel/idhost` | The power cut at every step of a write, and again at every step of the restart: an approved change is always finished and always told; a store that is slow, silent, rolled back, changed by somebody else or refuses; fuzzing with the database in an attacker's hands |
+| The attacks of D8 | `os/kernel/idhost/src/watch.rs` | Each one at its limit and just below it; a made-up ordinary month raises none |
 | Records and names sealed with a key per customer | `os/kernel/idstore` | A record opens only in its place and with its key; the stored form agrees with a separate implementation |
 | The connector to the database | `onboarding/identity-store` | Against a real MySQL. On the operator's database service: encrypted, and changing or deleting is denied |
 | The owner's tool, which says in words what is being signed | `tools/owner-sign` | It reads the bytes with its own decoder and refuses what it does not fully understand, and an invitation whose key is not the one the invited person told the owner |
 | All of it together | `tools/iam-e2e` | Chromium with passkeys, from the first invitation to a removed person and their deleted name, a dead connector, a restart, a lost admin and a store that lost a change |
 
-**What the caller must do,** learned while building the proof:
+**What the caller must do,** learned while building the proof. `os/kernel/idhost` does the points marked with ✓, so that nobody has to
+build them a second time. What is left for its own caller is at the top of that crate.
 
-- Write the change to the store, and apply it only after the store has kept it. Nothing else is answered until then.
-- Keep the last change (`Memory`) before the write as well as after it. Without it, a store that lost its newest change is not noticed.
-- Keep only the hash of a session token, and look at the session again on every request.
+- ✓ Keep the approved change itself, together with the last one (`Memory`), before it is written: outside the database, in the device's
+  sealed store. Apply it only after the store has kept it. Until then nothing else is changed, and whoever loses access by it has none.
+  Everybody else goes on.
+- ✓ When the store does not answer, or the power goes, write the same bytes again until they are there, and never another change in
+  their place. A slow database can still write the first one, and both in one chain do not fit. Say "not written yet", not "failed".
+- ✓ Without the last change outside the database, a store that lost its newest one is not noticed. A missing or damaged note is an alarm,
+  never a first start. A note that is older than the store is one too: somebody may have been removed since, so nobody gets in.
+  When the note is gone for good, for example with the device, the owner key signs where the list ends. Only the owner can know whether
+  the database is an old copy. The signature is good for that one start: a second loss needs a new one.
+- ✓ Tie every answer to the request it belongs to. One that comes late or twice must not count for another.
+- ✓ Keep only the hash of a session token, and look at the session again on every request.
+- ✓ Show the second admin one proposal, and let them approve that one. It is not replaced by somebody else's while it waits.
+- ✓ Let nobody in after a start before the store has given everything: the change that removed them may be the last one.
+- ✓ Record a change before it counts as done, and raise an alert for every one by the owner key and every one that takes away an admin or
+  the admin role, also by a recovery (`Event::alert`). One admin can still do that to all the others; it does not give them a second
+  admin, but it leaves them alone.
+- Give the clock only when a second source agrees with it. The first time after a start comes from the network and is not signed, so
+  one forged answer could put the list of changes years ahead, and then only the owner key could go on. ✓ As a second line, a change
+  more than 180 days after the one before it needs the owner key. That is twice the time of a review, so that an admin who is late
+  can still confirm the list. Without a clock nobody is in, so the owner's own way to the device must not lead through here.
+- ✓ Check one change in a call. A page of them could take longer than an isolated server is given.
 - When a person has just made a passkey, the page asks for exactly that one. Otherwise the browser may offer an older one of theirs.
 - Tell a stranger only "refused". The reason goes to the record.
-- When the store has given everything, let go of a change that was announced and never written. Otherwise a power cut at the wrong moment
-  ends all changes for that customer.
 - The invited person makes the invitation's key and gives only its public half. Whoever holds the secret half becomes that person.
-- Raise an alert whenever an admin or the admin role is taken away. One admin can still do that to all the others; it does not give
-  them a second admin, but it leaves them alone.
 - Begin a change for the owner key only for somebody who is at the device or has proven that key, never on the word of an admin. While
   that question is open, nobody else changes anything for the customer: otherwise an admin who is to be removed could make the owner's
   signature void again and again. It can be withdrawn.
-- Before letting go of a change that was never written, drop the record itself. Say "may still take effect", not "failed": a slow
-  database can still write it, and then the chain goes on with it.
+- MySQL alone waits for a lock long after the connector has gone, and then writes. The connector tells it to give up after three seconds.
 
 **An independent review on 2026-12-29** of the code above, by reading, found no way for somebody who has the database, the connector or
 the network to gain a role. It found that one admin could get a second admin account by taking a role, recovering the account and asking
 for the role back; that a power cut could end all changes; that a viewer could hold up everybody else's changes; and that strangers could fill the
 table of open questions. These are closed, each with a test that repeats the attack. The reviewer then attacked the repairs, found
 variants of two of them (an admin instead of a viewer, somebody inside instead of a stranger) and a mistake in a third, and these are
-closed as well. It was an AI review inside the project. It does not
+closed as well. In `idhost` it then found that a stolen session passed for a fresh touch with the thief's own passkey, that a second admin
+could be made to approve another proposal than the one on their screen, and that a removal could vanish without an alert when the power
+went. The last one led to keeping the whole change in the device's note. A look at the repairs found that alarms could stay unsaid, that an
+old note let removed people in, and that a sign-in at the wrong moment after a restart stopped all changes. All of these are closed with
+a test each, and a test of random orders of work, late answers and power cuts now looks for the next one. It was an AI review inside the project. It does not
 replace the outside review below.
 
 ## Checked against Keycloak

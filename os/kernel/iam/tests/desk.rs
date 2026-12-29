@@ -1,79 +1,24 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! People signing in and changing things, and everything somebody else could try.
 use heqk_iam::*;
-use heqk_idlog::{Log, Op, Proof, Refused, Role, Site, Touch, MAX_INVITE_SECS, MAX_RECORD};
-use p256::ecdsa::{signature::hazmat::PrehashSigner, Signature, SigningKey};
-use sha2::{Digest, Sha256};
+use heqk_idlog::{Log, Op, Proof, Refused, Role, Site, MAX_INVITE_SECS, MAX_RECORD};
+
+mod software;
+use software::*;
 
 const T: [u8; 16] = *b"customer-number1";
 const T0: u64 = 1_800_000_000;
 const HOUR: u64 = 3600;
-const ORIGIN: &str = "https://hookprobe.example";
 type Chain = Log<8, 12>;
 
-fn sha(b: &[u8]) -> [u8; 32] {
-    Sha256::digest(b).into()
-}
 fn site(rp: &[u8; 32]) -> Site<'_> {
     Site { origin: ORIGIN, rp_id_hash: rp }
-}
-fn ed(n: u8) -> ed25519_compact::KeyPair {
-    ed25519_compact::KeyPair::from_seed([n; 32].into())
 }
 fn at(up: u64) -> Time {
     Time { up, clock: Some(T0 + up) }
 }
 fn who(n: u8) -> Visitor {
-    Visitor { id: [n; 16], address: [n; 16] }
-}
-
-/// A passkey in software.
-#[derive(Clone)]
-struct Pk {
-    id: Vec<u8>,
-    k: SigningKey,
-    flags: u8,
-    counter: u32,
-}
-fn pk(n: u8) -> Pk {
-    Pk { id: vec![n; 20], k: SigningKey::from_slice(&[n; 32]).unwrap(), flags: 5, counter: 0 }
-}
-struct Answer {
-    id: Vec<u8>,
-    client: Vec<u8>,
-    auth: Vec<u8>,
-    sig: Vec<u8>,
-}
-impl Answer {
-    fn touch(&self) -> Touch<'_> {
-        Touch { credential_id: &self.id, client_data: &self.client, auth_data: &self.auth, signature: &self.sig }
-    }
-}
-fn client(kind: &str, challenge: &[u8], origin: &str) -> Vec<u8> {
-    const S: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let bits: String = challenge.iter().map(|b| format!("{b:08b}")).collect();
-    let b64: String = bits.as_bytes().chunks(6).map(|c| S[usize::from_str_radix(&format!("{:0<6}", std::str::from_utf8(c).unwrap()), 2).unwrap()] as char).collect();
-    format!(r#"{{"type":"{kind}","challenge":"{b64}","origin":"{origin}"}}"#).into_bytes()
-}
-impl Pk {
-    fn get_at(&self, challenge: &[u8], origin: &str) -> Answer {
-        let client = client("webauthn.get", challenge, origin);
-        let auth = [&sha(b"hookprobe.example")[..], &[self.flags], &self.counter.to_be_bytes()].concat();
-        let s: Signature = self.k.sign_prehash(&sha(&[&auth[..], &sha(&client)].concat())).unwrap();
-        Answer { id: self.id.clone(), client, auth, sig: s.to_der().as_bytes().to_vec() }
-    }
-    fn get(&self, challenge: &[u8]) -> Answer {
-        self.get_at(challenge, ORIGIN)
-    }
-    /// (client data, attestation object) of a registration
-    fn create(&self, challenge: &[u8]) -> (Vec<u8>, Vec<u8>) {
-        let point = self.k.verifying_key().to_sec1_point(false);
-        let (x, y) = (&point.as_bytes()[1..33], &point.as_bytes()[33..65]);
-        let cose = [&[0xa5, 1, 2, 3, 0x26, 0x20, 1, 0x21, 0x58, 32][..], x, &[0x22, 0x58, 32], y].concat();
-        let auth = [&sha(b"hookprobe.example")[..], &[self.flags | 0x40], &[0; 4], &[0; 16], &[0, self.id.len() as u8], &self.id, &cose].concat();
-        let att = [&b"\xa3\x63fmt\x64none\x67attStmt\xa0\x68authData\x58"[..], &[auth.len() as u8], &auth].concat();
-        (client("webauthn.create", challenge, ORIGIN), att)
-    }
+    Visitor::v4([n; 16], [n; 4])
 }
 
 struct World {
@@ -219,7 +164,9 @@ fn sign_in_attacks() {
     assert_eq!(w.answer(v, &ana.get_at(&c, "https://hookprobe.example.evil.example")).unwrap_err(), Refusal { why: Why::Answer(heqk_passkey::Refused::Origin), user: Some(1) });
     let c = w.ask(v);
     let forged = Answer { id: ana.id.clone(), ..bob.get(&c) };
-    assert_eq!(why(w.answer(v, &forged)), Why::CopiedKey); // Bob's key says it can be synced, Ana's never did
+    // Bob's key says it can be synced, Ana's never did: no alarm about her key, because it is not hers
+    assert_eq!(why(w.answer(v, &forged)), Why::Answer(heqk_passkey::Refused::Signature));
+    assert_eq!(why(w.sign_in(&Pk { flags: ana.flags | 8, ..ana.clone() })), Why::CopiedKey);
     let c = w.ask(v);
     let forged = Answer { id: ana.id.clone(), ..pk(77).get(&c) };
     assert_eq!(w.answer(v, &forged).unwrap_err(), Refusal { why: Why::Answer(heqk_passkey::Refused::Signature), user: Some(1) });
@@ -276,7 +223,7 @@ fn kinds_do_not_mix() {
             let (t, time) = (ana.get(&c), at(w.up));
             let r = match answered {
                 0 => w.desk.sign_in(&mut w.log, v, &t.touch(), time, &s).map(|_| ()),
-                1 => w.desk.confirm(&mut w.log, v, &t.touch(), time, &s).map(|x| assert_eq!(x, [3; 32])),
+                1 => w.desk.confirm(&mut w.log, v, &a, &t.touch(), time, &s).map(|x| assert_eq!(x, [3; 32])),
                 2 => {
                     let (cd, att) = pk(50).create(&c);
                     w.desk.new_key(&w.log, v, &cd, &att, time, &s).map(|_| ())
@@ -291,15 +238,18 @@ fn kinds_do_not_mix() {
 
 #[test]
 fn confirming() {
-    let (mut w, ana, bob, a, _) = office();
+    let (mut w, ana, bob, a, b) = office();
     let (v, rp) = (who(5), w.rp);
-    let go = |w: &mut World, key: &Pk| {
+    let go = |w: &mut World, key: &Pk, with: &Session| {
         let r = w.random();
         let c = w.desk.ask_confirm(v, &a, sha(b"block 192.0.2.1"), at(w.up), r).unwrap();
-        w.desk.confirm(&mut w.log, v, &key.get(&c).touch(), at(w.up), &site(&rp))
+        w.desk.confirm(&mut w.log, v, with, &key.get(&c).touch(), at(w.up), &site(&rp))
     };
-    assert_eq!(go(&mut w, &ana), Ok(sha(b"block 192.0.2.1")));
-    assert_eq!(go(&mut w, &bob), Err(Refusal { why: Why::Unknown, user: Some(3) })); // somebody else's touch
+    assert_eq!(go(&mut w, &ana, &a), Ok(sha(b"block 192.0.2.1")));
+    assert_eq!(go(&mut w, &bob, &a), Err(Refusal { why: Why::Unknown, user: Some(3) })); // somebody else's touch
+    // asked and touched by one person, and used with the session of another
+    let unknown = Err(Refusal { why: Why::Unknown, user: Some(1) });
+    assert_eq!((go(&mut w, &ana, &b), go(&mut w, &ana, &elsewhere(a))), (unknown, unknown));
 }
 
 #[test]
@@ -400,6 +350,20 @@ fn how_long_a_session_lasts() {
     assert_eq!(a.clone().check(&l, at(up)), Err(Ended::Person));
 }
 
+/// Everybody with IPv4 is not one address, however it is written. Whoever has an IPv6 /64 is one.
+#[test]
+fn addresses() {
+    let long = |a: [u8; 4]| [&[0; 10][..], &[255; 2], &a].concat().try_into().unwrap();
+    let (a, b) = ([192, 0, 2, 1], [192, 0, 2, 2]);
+    assert_eq!(Visitor::v4([1; 16], a), Visitor::v6([1; 16], long(a)));
+    assert_eq!(Visitor::v4([1; 16], a).address(), long(a));
+    assert_ne!(Visitor::v4([1; 16], a).address(), Visitor::v6([1; 16], long(b)).address());
+    let six = |net: u8, host: u8| Visitor::v6([1; 16], [32, 1, 13, 184, 0, 0, 0, net, 0, 0, 0, 0, 0, 0, 0, host]);
+    assert_eq!(six(1, 1), six(1, 2));
+    assert_ne!(six(1, 1), six(2, 1));
+    assert_eq!((six(1, 1).id(), six(1, 1).address()), ([1; 16], [32, 1, 13, 184, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]));
+}
+
 /// Nobody signs in while the clock is not set or the customer's chain is not loaded.
 #[test]
 fn not_ready() {
@@ -420,9 +384,9 @@ fn many_strangers() {
     // Ana is in the middle of a change when they come
     w.desk.ask_change(&w.log, Author::Person(&a), me, Op::RemoveUser { user: 3 }, at(w.up)).unwrap();
     // one address gets four open questions; for a fifth the oldest goes, and nobody else's
-    let same = |n| Visitor { id: [n; 16], address: [99; 16] };
+    let same = |n| Visitor::v4([n; 16], [99; 4]);
     w.ask(who(98));
-    let here = Visitor { id: [5; 16], address: [99; 16] };
+    let here = Visitor::v4([5; 16], [99; 4]);
     let r = w.random();
     w.desk.ask_confirm(here, &a, [1; 32], at(w.up), r).unwrap();
     for n in 100..105 {
@@ -433,7 +397,7 @@ fn many_strangers() {
     let open = |w: &World, v: Visitor| w.desk.clone().sign_in(&mut w.log.clone(), v, &ana.get(&[0; 32]).touch(), at(w.up), &site(&w.rp));
     assert_eq!([98, 100, 101, 104].map(|n| why(open(&w, if n == 98 { who(n) } else { same(n) })) == Why::NotAsked), [false, true, false, false]);
     // Ana works at that address as well, and is not held up; her older question is still there
-    assert_eq!(why(w.desk.clone().confirm(&mut w.log.clone(), here, &ana.get(&r).touch(), at(w.up), &site(&w.rp)).map(|_| 0).and(Err::<u8, _>(Why::Space.into()))), Why::Space);
+    assert_eq!(why(w.desk.clone().confirm(&mut w.log.clone(), here, &a, &ana.get(&r).touch(), at(w.up), &site(&w.rp)).map(|_| 0).and(Err::<u8, _>(Why::Space.into()))), Why::Space);
     let c = w.desk.ask_change(&w.log, Author::Person(&a), me, Op::RemoveUser { user: 3 }, at(w.up)).unwrap();
     // many addresses fill the table: the oldest sign-in goes, Ana's change stays
     w.up += 1;
@@ -459,7 +423,7 @@ fn many_strangers() {
     let gone = |d: &Desk<6>, n: u8| {
         let (v, s, log) = (who(n), site(&rp), &mut w.log.clone());
         d.asked(v).is_none()
-            && why(d.clone().confirm(log, v, &nobody.touch(), now, &s)) == Why::NotAsked
+            && why(d.clone().confirm(log, v, &a, &nobody.touch(), now, &s)) == Why::NotAsked
             && why(d.clone().sign_in(log, v, &nobody.touch(), now, &s)) == Why::NotAsked
             && why(d.clone().new_key(log, v, b"", b"", now, &s)) == Why::NotAsked
     };
@@ -570,6 +534,7 @@ fn two_admins() {
     let w3 = begin(&mut w);
     w.change(&a, &ana, Op::RemoveUser { user: 3 }).unwrap();
     assert_eq!(why(w.desk.ask_second(&w.log, vd, &d, &w3, at(w.up))), Why::Change(Refused::Order));
+    assert!(w3.open(&w.log, at(w.up)).is_none()); // and it is not shown any more
     // and the good one
     let w4 = begin(&mut w);
     let ch = w.desk.ask_second(&w.log, vd, &d, &w4, at(w.up)).unwrap();
@@ -733,7 +698,7 @@ fn a_change_of_ones_own_keys_waits() {
     x.desk.ask_change(&other, Author::Owner, va, Op::Invite { role: Role::Admin, key: *ed(25).pk, until }, at(x.up)).unwrap();
     let c = add(&mut x, vd, &b); // Bob in a second browser
     let his = add(&mut x, vb, &b);
-    assert_ne!(vb.id, vd.id);
+    assert_ne!(vb.id(), vd.id());
     x.finish(vb, &Proof::Touch(bob.get(&his).touch())).unwrap();
     assert_eq!(why(x.finish(vd, &Proof::Touch(bob.get(&c).touch()))), Why::Change(Refused::Order));
 
@@ -778,7 +743,7 @@ fn a_passkey_that_goes_on_counting() {
     }
 }
 
-/// After a power cut the announced change is not in the store: the next one must be possible.
+/// After a power cut the announced change is not in the store.
 #[test]
 fn after_a_change_was_lost() {
     let (mut w, ana, _, a, _) = office();
@@ -793,7 +758,10 @@ fn after_a_change_was_lost() {
     for r in &w.written {
         l.apply(r, &site(&rp)).unwrap();
     }
-    l.settled();
     w.log = l;
+    // the same record goes on where it stopped, and nothing else does
+    assert_eq!(why(w.change(&a, &ana, Op::RemoveUser { user: 3 })), Why::Writing);
+    w.log.accept(&out[..lost.len], &site(&rp)).unwrap();
+    w.log.apply(&out[..lost.len], &site(&rp)).unwrap();
     w.change(&a, &ana, Op::RemoveUser { user: 3 }).unwrap();
 }
