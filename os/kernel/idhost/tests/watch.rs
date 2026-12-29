@@ -173,6 +173,13 @@ fn more_people_than_places() {
     // the fifth took the place of the first, who was quiet for longest
     assert_eq!(kinds(w.see(Seen::CopiedKey(2), ip(1), 110, true)), []);
     assert_eq!(kinds(w.see(Seen::CopiedKey(1), ip(1), 110, true)), [(Kind::CopiedKey, Some(1), 1)]);
+    // whoever is seen again stays, although they came first
+    let mut w = W::new();
+    for (user, now) in [(1, 100), (2, 101), (3, 102), (4, 103), (1, 104), (5, 105)] {
+        w.see(Seen::CopiedKey(user), ip(1), now, true);
+    }
+    assert_eq!(kinds(w.see(Seen::CopiedKey(1), ip(1), 106, true)), []);
+    assert_eq!(kinds(w.see(Seen::CopiedKey(2), ip(1), 107, true)), [(Kind::CopiedKey, Some(2), 1)]);
     // no room at all: said every time, and nothing breaks
     let mut none = Watch::<0>::new();
     assert_eq!(kinds(none.see(Seen::CopiedKey(1), ip(1), 1, true)), [(Kind::CopiedKey, Some(1), 1)]);
