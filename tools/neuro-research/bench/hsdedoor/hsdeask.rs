@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Does HSDE's question "the last of each" (`os/conductor/hsde-query`) give the evidence graph what a refill needs (ADR 0089 A6.3)?
-//! Recorded events go through the real way in, log and question engine; every answer is compared with a plain map. The store is
+//! Recorded events go through the real way in, log and question engine; every answer is compared with a plain map of the events that
+//! were kept. The way in keeps at most a share of a lane for one device (`Intake::SHARE`); what it left out has to be counted right. The store is
 //! memory. Then the refill's planner (`neuro_core::graphfill`) asks the same engine with a small table and has to find the same rows.
 //! Addresses and names are 32-bit numbers from a table here, because the record has no room for them.
 //!
@@ -48,6 +49,7 @@ fn main() {
     let mut table = vec![Group::default(); 1 << 18];
     let (mut rows, mut ms, mut asked, mut plan) = (vec![], vec![], 0, vec![]);
     let mut next = t0 + 86_400_000;
+    let (mut kept, mut above, mut left) = (Vec::<&Ev>::new(), HashMap::<(u32, u8), u64>::new(), vec![]);
     for (n, e) in ev.iter().enumerate() {
         if e.ts >= next || n + 1 == ev.len() {
             log.save(&mut m, &mut q, e.ts).unwrap();
@@ -61,13 +63,14 @@ fn main() {
                 let a = loop { if let Some(a) = r.step(&log, &mut m, &mut page).unwrap() { break a } };
                 ms.push((at.elapsed().as_secs_f64() * 1e3, log.pages().end));
                 let mut plain = BTreeMap::<[u64; 3], (u64, u64, u64)>::new();
-                for e in ev[..n].iter().filter(|e| e.kind == kind && (from..to).contains(&e.ts)) {
+                for e in kept.iter().filter(|e| e.kind == kind && (from..to).contains(&e.ts)) {
                     let g = plain.entry([e.dev.into(), e.x.into(), e.y.into()]).or_insert((0, e.ts, 0));
                     *g = (g.0 + 1, g.1.min(e.ts), g.2.max(e.ts));
                 }
                 assert_eq!(a.rows, plain.len());
                 for g in &table[..a.rows] { assert_eq!(plain[&g.key], (g.count, g.first, g.last)) }
-                assert!(table[..a.rows].windows(2).all(|g| g[0].last >= g[1].last) && a.lost == 0 && a.damaged == 0);
+                assert!(table[..a.rows].windows(2).all(|g| g[0].last >= g[1].last) && a.damaged == 0);
+                left.push((a.lost, a.above));
                 both += a.rows; asked += 1;
             }
             rows.push(both);
@@ -88,16 +91,30 @@ fn main() {
                 fill.answer(got.as_deref_mut().map_err(|e| *e), |d| Some(d as u8), |p| Some(p.into()), |_| sent += 1);
             }
             let rep = fill.report();
-            let want = ev[..n].iter().filter(|e| (from..to).contains(&e.ts) && e.y != 0 || e.kind == Kind::Name && e.y == 0 && (from..to).contains(&e.ts)).filter(|e| e.kind == Kind::Flow || e.y == 0).map(|e| (e.dev, e.x, e.y)).collect::<std::collections::HashSet<_>>().len();
+            let want = kept.iter().filter(|e| (from..to).contains(&e.ts) && e.y != 0 || e.kind == Kind::Name && e.y == 0 && (from..to).contains(&e.ts)).filter(|e| e.kind == Kind::Flow || e.y == 0).map(|e| (e.dev, e.x, e.y)).collect::<std::collections::HashSet<_>>().len();
             assert_eq!((rep.wrong, rep.unknown, rep.given_up, rep.devices_cut), (0, 0, 0, 0));
             assert!(if rep.ports_cut == 0 { rep.rows as usize == want } else { (rep.rows as usize) < want });
             plan.push((rep.questions, rep.ports_cut, rep.rows, want, sent, at.elapsed().as_millis()));
             next += 86_400_000;
         }
         let r = Event { kind: e.kind, schema: 1, clock: Clock::Network, start: 1, seq: n as u64 + 1, occurred: e.ts, device: e.dev, body: [e.x, e.y, 0, 0, 0, 0, 0, 0] };
-        assert_eq!(q.take(&w, &r.write(), e.ts), Taken::Kept);
+        match q.take(&w, &r.write(), e.ts) {
+            Taken::Kept => kept.push(e),
+            Taken::Lost(Why::TooMany) => *above.entry((e.dev, e.kind as u8)).or_default() += 1,
+            other => panic!("{other:?}"),
+        }
         if q.due(e.ts) { log.save(&mut m, &mut q, e.ts).unwrap(); }
     }
+    log.save(&mut m, &mut q, ev[ev.len() - 1].ts).unwrap();
+    let of = |kind| above.iter().filter(|a| a.0.1 == kind as u8).map(|a| a.1).sum::<u64>();
+    for kind in [Kind::Flow, Kind::Name] {
+        let which = Which { from: 0, to: u64::MAX, kinds: &[kind], tests: &[] };
+        let mut r = Run::count::<()>(&log, right, &which, how, &mut table, [5, 6], u64::MAX).unwrap();
+        let mut page = [0; PAGE];
+        let a = loop { if let Some(a) = r.step(&log, &mut m, &mut page).unwrap() { break a } };
+        assert_eq!(a.above, of(kind), "every event above the share is in the answer");
+    }
+    println!("left out, as one device had its share: {} of {}, by device and kind {above:?}; answers that say so {}", above.values().sum::<u64>(), ev.len(), left.iter().filter(|l| l.1 > 0).count());
     rows.sort();
     ms.sort_by(|a, b| a.0.total_cmp(&b.0));
     println!("{asked} questions, all equal to the plain map. events {}, places and names {}, pages {}", ev.len(), ids.len(), log.pages().end);

@@ -61,13 +61,20 @@ def read_tables(d):
     return [(e[0],) + e[2:] for e in ev], dev
 
 
-def count(ev, window):
-    """[(ts, device, named, rare)] for each new place after learning, and the judged device-days."""
-    names, first, mine, anyone, hits, days = {}, {}, {}, collections.defaultdict(dict), [], set()
+def count(ev, window, strict=False):
+    """[(ts, device, named, rare, day, doubles)] for each new place after learning, and the judged device-days.
+
+    strict: the tables are kept by the minute and cannot tell whether a frame came before or after the answer of its minute. Such a frame then
+    also counts under what was known before the answer: the older name, or the address. What only may have been contacted is remembered
+    apart and hides no other hit, so strict has every hit of plain and more. doubles, whatever the memory: "a" the device used this
+    address before under a name, "b" another name of the address is one it has contacted, "c" it used this address before without a name."""
+    names, used, first, hits, days = {}, collections.defaultdict(set), {}, [], set()
+    sure, maybe = collections.defaultdict(dict), collections.defaultdict(dict)                 # place -> device -> last contact
     for ts, kind, a, b in ev:
         k, hi = kind & 0xFF, kind >> 8
         if k == ANSWERED:                                               # a = name, b = address, hi = device
-            names[(hi, b)] = (a, ts)
+            old = names.get((hi, b))
+            names[(hi, b)] = (a, ts, old[2] if old and old[1] == ts else old and old[:2])
             continue
         first.setdefault(a, ts)
         judged = ts - first[a] >= LEARN
@@ -76,13 +83,19 @@ def count(ev, window):
         if k == ASKED:
             continue
         n = names.get((a, b))
-        named = n is not None and ts - n[1] < DAY
-        place = (named, n[0] if named else b)
-        was = mine.get((a, place))
-        if judged and (was is None or ts - was >= window):
-            rare = not any(d != a and ts - t < window for d, t in anyone[place].items())
-            hits.append((ts, a, named, rare, (ts - first[a]) // DAY))
-        mine[(a, place)] = anyone[place][a] = ts
+        known = [n, n[2]] if n else []                                  # the name now, and the one before it
+        places = [(True, x[0]) if x and ts - x[1] < DAY else (False, b) for x in known] or [(False, b)]
+        early = strict and n and n[1] == ts and places[1] != places[0]
+        for place, memory in ([(places[1], (sure, maybe))] if early else []) + [(places[0], (sure,))]:
+            seen = [m[place] for m in memory]
+            if judged and not any(a in m and ts - m[a] < window for m in seen):
+                rare = not any(d != a and ts - t < window for m in seen for d, t in m.items())
+                before = used[(a, b)]
+                other = any(x and (True, x[0]) != place and a in sure[(True, x[0])] for x in known)
+                hits.append((ts, a, place[0], rare, (ts - first[a]) // DAY,
+                             "a" * (True in before) + "b" * other + "c" * (place[0] and False in before)))
+            memory[-1][place][a] = ts
+            used[(a, b)].add(place[0])
     return hits, days
 
 
@@ -118,24 +131,49 @@ def selftest():
         ev, dev = read_tables(d)
         h, days = count(ev, 1 << 40)
         ok &= dev == ["cam", "plug"] and [(x[1], x[2], x[3]) for x in h] == [(0, True, True), (0, False, False)] and days == {(0, 8), (0, 9)}
+    # tables by the minute, one device and one service (the cases intel-data tried). T: the first judged moment
+    T, D, S, X, w = LEARN, DAY, 5 << 40, 9, 1 << 40
+    on = [(0, 2, 1, 4)]                                                 # the device begins, elsewhere
+    both = lambda e: [[(h[2], h[5]) for h in count(sorted(on + e, key=lambda x: (x[0], x[1] & 0xFF != ANSWERED)), w, r)[0]] for r in (False, True)]  # noqa: E731
+    ans = lambda t, addr, name=X: (t, ANSWERED | 1 << 8, name, addr)    # noqa: E731
+    fresh = [e for i in range(12) for e in (ans(i * D, S + i), (i * D, 2, 1, S + i))]
+    ok &= both(fresh) == [[], [(False, "b")] * 5]                       # a fresh address each day, looked up in the minute of its frame
+    ok &= both([ans(D, S), (D, 2, 1, S)] + [(D + i * D // 2, 2, 1, S) for i in range(1, 20)]) == [[], []]  # held on: the address became known while learning
+    ok &= both([ans(T - 60, S), (T - 60, 2, 1, S), (T + D, 2, 1, S)]) == [[(False, "ab")]] * 2             # the name ran out
+    ok &= both([(T, 2, 1, S), ans(T + 60, S), (T + 60, 2, 1, S)]) == [[(False, ""), (True, "c")]] * 2      # the name came a minute late
+    ok &= both([ans(T, S), (T, 2, 1, S)]) == [[(True, "")], [(False, ""), (True, "c")]]                    # new, in the minute of its lookup
+    ok &= both([ans(T, S, 7), ans(T, S), (T, 2, 1, S)]) == [[(True, "")], [(False, ""), (True, "c")]]      # two names in one minute: the last
+    e = [(0, 2, 2, S), ans(T, S), (T, 2, 1, S), ans(T + 2 * D, S), (T + 2 * D, 2, 1, S)]
+    ok &= [[(h[2], h[3]) for h in count(on + e, w, x)[0]] for x in (False, True)] == [[(True, True)], [(False, False), (True, True)]]  # the other device has the address; the second time neither is new
+    ok &= both([ans(D, S, 7), (D, 2, 1, S), ans(T, S), (T, 2, 1, S)]) == [[(True, "ab")], [(True, "abc")]]   # an old name; the address itself may be known since day 1
+    ok &= [outcome(*x) for x in ((1, 1), (1, 0), (0, 1), (0, 0))] == ["PASS", "NOT SETTLED", "FAIL", "FAIL"]
     print("selftest:", "PASS" if ok else "FAIL")
     return ok
 
 
+def outcome(plain, strict):
+    return "FAIL" if not plain else "PASS" if strict else "NOT SETTLED"
+
+
 def second(a):
     ev, dev = read_tables(a.tables)
-    res = {"devices": dev, "recording_days": round((ev[-1][0] - ev[0][0]) / DAY, 1), "events": len(ev)}
-    for name, w in WINDOWS:
-        hits, days = count(ev, w * DAY)
-        n = collections.Counter(d for d, _ in days)
-        res[name] = r = {"devices_judged": len(n), "device_days": len(days)}
-        for what, sel in (("new", hits), ("new_and_rare", [h for h in hits if h[3]]), ("new_and_rare_named", [h for h in hits if h[3] and h[2]])):
-            per = collections.Counter(h[1] for h in sel)
-            r[what] = {"count": len(sel), "per_device_day": round(len(sel) / len(days), 5),
-                       "silent_device_days": round(1 - len({(h[1], h[4]) for h in sel}) / len(days), 5),
-                       "per_device": {dev[d]: [c, n[d]] for d, c in per.most_common()}}
-    t = res["whole_memory"]["new_and_rare"]
-    res["rule"] = {"alert_of_its_own": t["count"] * 21 <= res["whole_memory"]["device_days"], "note_beside_an_alert": t["silent_device_days"] >= 0.95}
+    res, rules = {"devices": dev, "recording_days": round((ev[-1][0] - ev[0][0]) / DAY, 1), "events": len(ev)}, []
+    for reading in ("plain", "strict"):
+        res[reading] = {}
+        for name, w in WINDOWS:
+            hits, days = count(ev, w * DAY, reading == "strict")
+            n = collections.Counter(d for d, _ in days)
+            res[reading][name] = r = {"devices_judged": len(n), "device_days": len(days)}
+            for what, sel in (("new", hits), ("new_and_rare", [h for h in hits if h[3]]), ("new_and_rare_named", [h for h in hits if h[3] and h[2]])):
+                per = collections.Counter(h[1] for h in sel)
+                r[what] = {"count": len(sel), "per_device_day": round(len(sel) / len(days), 5),
+                           "silent_device_days": round(1 - len({(h[1], h[4]) for h in sel}) / len(days), 5),
+                           "doubles": {**{x: sum(x in h[5] for h in sel) for x in "abc"}, "any": sum(h[5] != "" for h in sel)},
+                           "per_device": {dev[d]: [c, n[d]] for d, c in per.most_common()}}
+        rare = [h for h in hits if h[3]]                                # the last window: the whole memory
+        loud = len({(h[1], h[4]) for h in rare})
+        rules.append((len(rare) * 21 <= len(days), loud * 20 <= len(days)))
+    res["outcome"] = {what: outcome(rules[0][i], rules[1][i]) for i, what in enumerate(("alert_of_its_own", "note_beside_an_alert"))}
     out = json.dumps(res, indent=1)
     if a.out:
         with open(a.out, "w") as f:
