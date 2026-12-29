@@ -29,6 +29,10 @@ permissions:
   contents: read
 
 env:
+  # A fetch that gets no data for a minute fails, and actions/checkout tries it again (three times in all). Without
+  # this git waits for ever: on 2026-12-29 a finished repair was lost to a fetch that hung until the job's time limit.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"   # bytes a second
+  GIT_HTTP_LOW_SPEED_TIME: "60"      # seconds
   CI_STRICT: "1"
   CARGO_TERM_COLOR: never
   HEQK_QEMU_TIMEOUT: "900"
