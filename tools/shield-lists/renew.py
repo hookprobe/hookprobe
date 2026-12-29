@@ -78,6 +78,7 @@ def record(r, sources, here):
     """what a renewal was built from and what came out: enough for somebody else to build it again and compare"""
     cf = os.path.join(sources, "COMMITS.json"); commits = json.load(open(cf)) if os.path.exists(cf) else {}
     g = subprocess.run(["git", "-C", here, "rev-parse", "HEAD"], capture_output=True, text=True)
+    if subprocess.run(["git", "-C", here, "diff", "--quiet", "HEAD", "--"] + list(OURS), capture_output=True).returncode: g.returncode = 1   # our files differ from that commit: no pointer
     return {"date": time.strftime("%Y-%m-%d", time.gmtime()), "names": r["names"], "sha256": r["sha256"], "allow_sha256": r["allow_sha256"], "ours": sums(here),
             "built_at_commit": g.stdout.strip() if g.returncode == 0 else "",   # a pointer to where our files of that day are; the sums decide
             "sources": {s[1]: dict({"names": s[2], "sha256": s[4]}, **({"commit": commits[s[1]]} if s[1] in commits else {})) for s in r["sources"]}}
