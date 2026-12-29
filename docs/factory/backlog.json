@@ -314,7 +314,7 @@
       "title": "Brand: a change to a brand file needs a review",
       "source": {"file": "docs/adr/0091-brand-brain.md", "ref": "D5. A run proposes; a person approves"},
       "owner": "operator",
-      "reason": "Plan BF-0, last step. The owners file is there. A person with admin rights switches on Require review from Code Owners in the rule on main; no run may change that."
+      "reason": "Plan BF-0, last step. The owners file is there. The operator said yes on 2026-12-29. A person with admin rights switches on Require review from Code Owners in the rule on main; no run may change that."
     },
     {
       "id": "brand-website-check",
