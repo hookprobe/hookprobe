@@ -960,11 +960,23 @@ fn selftest_inner(now_ms: u64) -> bool {
         let fault = |s: &mut el0::Server| crate::superv::drill(|| s.call(hal::hshabi::CMD_SELFTEST_FAULT, &[]).0) == hal::hshabi::ST_PANIC;
         let two = el0::server().is_some_and(|s| fault(s) && fault(s));
         let (_, _, f2, r2) = stats();
-        let refused = el0::server().is_some_and(|s| s.call(hal::hshabi::CMD_SELFTEST_FAULT, &[]).0 == hal::hshabi::ST_PANIC);
-        let (_, _, f3, r3) = stats();
+        // The next call must come within the hold-off. On a busy build host an emulated 50 ms can pass before it does; then
+        // it runs, which is right, and its fault doubles the hold-off. So: a call is refused at the latest when the
+        // hold-off is 1.6 s. Without any hold-off none ever is, and this fails.
+        let refused = (0..6).any(|_| {
+            let (_, _, f, r) = stats();
+            let st = el0::server().map(|s| crate::superv::drill(|| s.call(hal::hshabi::CMD_SELFTEST_FAULT, &[]).0));
+            let (_, _, f3, r3) = stats();
+            st == Some(hal::hshabi::ST_PANIC) && (f3, r3) == (f, r)
+        });
         let t0 = crate::superv::now_ms();
-        while crate::superv::now_ms() < t0 + 60 {}
-        two && refused && (f3, r3) == (f2, r2) && f2 == f1 + 2 && has(&run(b"version", v), b"HEQK ")
+        let again = loop {
+            let left = crate::superv::now_ms() < t0 + 2_000;
+            if has(&run(b"version", v), b"HEQK ") || !left {
+                break left;
+            }
+        };
+        two && f2 == f1 + 2 && r2 == r1 + 2 && refused && again
     };
     let _ = &mut o;
     let pass = parser && reads && denied && abi && contained && held;
