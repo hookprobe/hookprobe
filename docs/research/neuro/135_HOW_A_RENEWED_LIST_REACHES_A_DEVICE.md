@@ -43,7 +43,7 @@ Worst case of a bad signed list: names are blocked that should not be, or names 
 
 ## 4. Decisions for the operator
 
-1. **Who signs the weekly list.** (a) A person, with a key that is never on a server: safest, but 52 signings a year and renewals stop when the person is away. (b) The job, with a key that can sign lists only: no person needed, but a break-in at the factory can sign a bad list (worst case above). (c) The job signs, and the device takes the list only after a waiting time unless a person's second signature is on it: needs device work.
+1. **Who signs the weekly list. Decided 2026-12-29: (b), a list-only key** (section 7). The choice was: (a) A person, with a key that is never on a server: safest, but 52 signings a year and renewals stop when the person is away. (b) The job, with a key that can sign lists only: no person needed, but a break-in at the factory can sign a bad list (worst case above). (c) The job signs, and the device takes the list only after a waiting time unless a person's second signature is on it: needs device work.
 2. **One key for all devices or one per owner.** Today the key is compiled in and the owner's. A weekly list for many devices needs a list key the maker holds, next to the owner's key for the owner's own names.
 3. **Whether a device fetches by itself**, and from which address. Without it the weekly job only produces files that somebody must carry.
 4. **How old a list may get** before Mission Control says so.
@@ -59,3 +59,15 @@ Worst case of a bad signed list: names are blocked that should not be, or names 
 ## 6. Not checked
 
 Whether the upload of a Shield list with a signed order has run on a device since ADR 0056's status line was written. Whether the device keeps a clock it can trust when it has never been online.
+
+## 7. Decided: a list-only key (operator, 2026-12-29)
+
+The weekly list is to be signed by the job with a key that can sign lists and nothing else. What that needs, none of it built:
+
+1. **A second key in the device.** Today one key, compiled in, checks the block and allow lists and also device policy, WAN policy and the indicator and maker tables (`policysig::key()` is read by all of them). A key that signs the weekly list with today's device would be able to sign those too, so it would not be list-only. The device has to hold a separate list key and accept it for `BLOCK.TXT` and `ALLOW.TXT` only. Kernel session; needs the operator's yes there.
+2. **The owner's own names stay the owner's.** A maker's list key must not be able to remove an owner's exceptions: the owner's allow list is checked with the owner's key and wins a tie, as it does today.
+3. **The key itself.** Made and held by the operator or whoever runs the factory's secrets, never by a development session; where it is kept, who can use it, and how the job's use of it is logged.
+4. **Replacing it.** A stolen list key is answered by a new device software that holds a new list key; until then the worst case of section 3 holds. Whether a device should also refuse a list that grows or shrinks beyond a limit is an open option.
+5. **A first day on a bench device** before the job's list is published for everybody stays in the proposal, now more important: nobody reads the list before it is signed.
+
+Still open from section 4: one maker key or one per owner (item 1 above assumes one maker key beside the owner's), whether a device fetches by itself, and how old a list may get.
