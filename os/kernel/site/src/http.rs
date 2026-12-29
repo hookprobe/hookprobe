@@ -229,13 +229,15 @@ fn find(site: &Site<'_>, r: &Request<'_>, out: &mut [u8; OUT]) -> Result<Answer,
             Kind::Found => lead(site, r, 302, page.to, "", out),
         };
     }
-    // `/blog` is `/blog/`
+    // `/blog` is `/blog/`, and what `/old/` leads to, `/old` leads to at once
     let len = path.len();
     if let Some(slash) = room.get_mut(len) {
         *slash = b'/';
         let longer = len.checked_add(1).and_then(|n| room.get(..n)).and_then(|p| core::str::from_utf8(p).ok());
-        if longer.is_some_and(|p| site.find(p).is_some_and(|page| page.kind == Kind::Page)) {
-            return lead(site, r, 301, r.path, "/", out);
+        match longer.and_then(|p| site.find(p)) {
+            Some(Page { kind: Kind::Page, .. }) => return lead(site, r, 301, r.path, "/", out),
+            Some(page) => return lead(site, r, if page.kind == Kind::Moved { 301 } else { 302 }, page.to, "", out),
+            None => {}
         }
     }
     match site.find(MISSING) {
