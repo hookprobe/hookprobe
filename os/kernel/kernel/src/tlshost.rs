@@ -752,8 +752,8 @@ pub fn complain_drill() -> Option<bool> {
 #[cfg(not(feature = "cm5"))]
 pub fn probe_selftest() -> bool {
     let Some((r0, f0, t0, ready0)) = host().map(|h| (h.restarts, h.faults, h.timeouts, h.ready)) else {
-        arch_aarch64::_print(format_args!(" [P-tlshost-probe] FAIL — the EL0 TLS server is not loaded\n"));
-        return false;
+        arch_aarch64::_print(format_args!(" [P-tlshost-probe] {} — the EL0 TLS server is not loaded\n", if cfg!(feature = "cloud") { "NOT RUN" } else { "FAIL" }));
+        return cfg!(feature = "cloud"); // a cloud machine has no device root key yet: no TLS server, nothing to probe
     };
     let saved = crate::superv::swap(hal::superv::Journal::new());
     let good = probe(false) == Some(true);
