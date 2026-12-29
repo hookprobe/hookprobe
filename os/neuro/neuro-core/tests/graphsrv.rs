@@ -414,6 +414,160 @@ fn explain_gives_the_part_of_the_walk_that_concerns_one_address() {
     assert_eq!(s.run(P, CMD_EXPLAIN, &inb, &mut [0u8; EXPLAIN_HDR - 1]), (ST_BAD_INPUT, 0));
 }
 
+/// "Who else used this?", for an address and for a name.
+#[test]
+fn users_are_the_devices_that_used_a_place() {
+    static S: Mutex<Small> = Mutex::new(Server::zeroed());
+    let mut g = S.lock().unwrap();
+    let s = &mut *g;
+    let ask = |name: bool, id: u64| {
+        let mut inb = [0u8; USERS_IN];
+        inb[0] = name as u8;
+        inb[8..].copy_from_slice(&id.to_le_bytes());
+        inb
+    };
+    let users = |s: &mut Small, name: bool, id: u64| {
+        let mut out = vec![0; OUT_MAX];
+        let (st, n) = s.run(P, CMD_USERS, &ask(name, id), &mut out);
+        assert_eq!((st, n % USER_REC), (ST_OK, 0));
+        out[..n].chunks(USER_REC).map(|r| decode_user(r, name).unwrap()).map(|u| (u.dev, u.how, u.first_h, u.last, u.count)).collect::<Vec<_>>()
+    };
+    const H: u32 = 3600;
+    let mut b = Vec::new();
+    for (k, dev, port, ts, a, x) in [
+        (EV_TCP, 7, 443, 5 * H, 600, 0), (EV_TCP, 7, 80, 2 * H, 600, 0), (EV_UDP, 7, 443, 9 * H, 600, 0), (EV_TCP, 7, 443, 6 * H, 600, 0),
+        (EV_UDP, 0, 53, 3 * H, 600, 0), (EV_TCP, 255, 1, 4 * H, 600, 0), (EV_TCP, 3, 443, 4 * H, 601, 0),
+        (EV_ASKED, 7, 0, H, 500, 0), (EV_ASKED, 3, 0, 8 * H, 500, 0), (EV_ASKED, 3, 0, 7 * H, 500, 0),
+        // device 4 connects to an address of the name and never asked for it: other names may have the address
+        (EV_TCP, 4, 443, 4 * H, 602, 0), (EV_NAME_JOINED, 7, 0, 5 * H, 500, 600), (EV_NAME_SAID, 4, 0, 5 * H, 500, 602),
+        // a name and an address with the same id are two places
+        (EV_ASKED, 9, 0, H, 600, 0),
+    ] {
+        b.extend_from_slice(&encode_event(k, dev, port, ts, a, x).unwrap());
+    }
+    assert_eq!(cmd(s, CMD_EVENTS, &b[..11 * EV_SIZE]).0, ST_OK);
+    assert_eq!(cmd(s, CMD_EVENTS_INFERRED, &b[11 * EV_SIZE..12 * EV_SIZE]).0, ST_OK);
+    assert_eq!(cmd(s, CMD_EVENTS, &b[12 * EV_SIZE..]).0, ST_OK);
+    assert_eq!(users(s, false, 600), [(0, User::UDP, 3, 3 * H, 1), (7, User::TCP | User::UDP, 2, 9 * H, 4), (255, User::TCP, 4, 4 * H, 1)]);
+    assert_eq!(users(s, true, 500), [(3, User::ASKED, 7, 8 * H, 2), (7, User::ASKED, 1, H, 1)]);
+    assert_eq!(users(s, true, 600), [(9, User::ASKED, 1, H, 1)]);
+    assert_eq!((users(s, false, 500), users(s, false, 699), users(s, true, 699)), (vec![], vec![], vec![]));
+    // more ports than are kept: the rest counts too, and the hours of the clock may wrap in between
+    let mut b = Vec::new();
+    for (i, port) in (0..8u32).zip(1000..) {
+        b.extend_from_slice(&encode_event(EV_UDP, 5, port, (65_535 + i / 4) * H, 700, 0).unwrap());
+    }
+    assert_eq!(cmd(s, CMD_EVENTS, &b).0, ST_OK);
+    assert_eq!(users(s, false, 700), [(5, User::UDP, 65_535, 65_536 * H, 8)]);
+
+    // on the reference's workload, every place: the same as going through all edges
+    assert_eq!(cmd(s, CMD_RESET, &[]).0, ST_OK);
+    feed(s, true);
+    let mut want = std::collections::BTreeMap::<(bool, u64), std::collections::BTreeMap<u8, (u8, u32, u32)>>::new();
+    for e in s.tab.edges().filter(|e| e.kind != Kind::Answered) {
+        let how = match e.kind { Kind::Asked => 1, Kind::Tcp | Kind::ManyTcp => 2, _ => 4 };
+        let u = want.entry((e.kind == Kind::Asked, e.to)).or_default().entry(e.from as u8).or_default();
+        *u = (u.0 | how, u.1.max(e.last), u.2 + u32::from(e.count));
+    }
+    assert!(want.len() > 300 && want.values().any(|v| v.len() > 3), "{}", want.len());
+    for ((name, id), devs) in &want {
+        assert_eq!(users(s, *name, *id).iter().map(|u| (u.0, (u.1, u.3, u.4))).collect::<Vec<_>>(), devs.iter().map(|(d, u)| (*d, *u)).collect::<Vec<_>>());
+        // `explain` counts the same devices
+        if !name { assert_eq!(s.tab.explain(*devs.keys().next().unwrap(), *id, |_, _| ()) as usize, devs.len() - 1) }
+    }
+    // what is refused, on both sides
+    let mut out = vec![0; OUT_MAX];
+    for i in 0..8 {
+        let mut bad = ask(true, 5);
+        bad[i] = 2;
+        assert_eq!(s.run(P, CMD_USERS, &bad, &mut out), (ST_BAD_INPUT, 0));
+    }
+    assert_eq!(s.run(P, CMD_USERS, &ask(true, 5), &mut out[..256 * USER_REC - 1]), (ST_BAD_INPUT, 0));
+    let rec = |how: u8, count: u8| [1, how, 0, 0, 9, 0, 0, 0, count, 0, 0, 0];
+    let good: Vec<(u8, bool)> = (0..=255).flat_map(|h| [(h, false), (h, true)]).filter(|(h, n)| decode_user(&rec(*h, 1), *n).is_some()).collect();
+    assert_eq!(good, [(1, true), (2, false), (4, false), (6, false)]);
+    assert!(decode_user(&rec(2, 0), false).is_none() && decode_user(&rec(2, 1)[..11], false).is_none());
+}
+
+/// The owner erases a device: nothing that only it did stays, everybody else keeps what they had.
+#[test]
+fn a_forgotten_device_leaves_no_trace() {
+    use std::collections::{BTreeMap, BTreeSet};
+    static S: Mutex<Small> = Mutex::new(Server::zeroed());
+    let mut g = S.lock().unwrap();
+    let s = &mut *g;
+    let mut r = Rng(11);
+    let mut left = 0;
+    for round in 0..200u32 {
+        assert_eq!(cmd(s, CMD_RESET, &[]).0, ST_OK);
+        // which device used which place, by the events: the check does not look at the table for it
+        let mut by = BTreeMap::<(bool, u64), BTreeSet<u8>>::new();
+        let mut b = Vec::new();
+        for _ in 0..[30, 200, 500][round as usize % 3] {
+            let x = r.next();
+            // few places are shared, most belong to one device
+            let dev = [0, 1, 7, 255][x as usize % 4];
+            let of = |y: u64| if y & 3 == 0 { 1 + (y >> 2) % 6 } else { 1000 * (1 + dev as u64) + (y >> 2) % 40 };
+            let (name, addr, ts) = (of(x >> 8), of(x >> 24), 100 + (x >> 40) as u32 % 1000);
+            let mut ev = |k, port, a, z| b.extend_from_slice(&encode_event(k, dev, port, ts, a, z).unwrap());
+            if x >> 60 & 1 == 0 {
+                ev(EV_ASKED, 0, name, 0);
+                by.entry((true, name)).or_default().insert(dev);
+            } else {
+                ev(if x >> 61 & 1 == 0 { EV_TCP } else { EV_UDP }, (x >> 50) as u16 % 7, addr, 0);
+                ev(if x >> 62 & 1 == 0 { EV_NAME_SAID } else { EV_NAME_JOINED }, 0, name, addr);
+                by.entry((false, addr)).or_default().insert(dev);
+                by.entry((true, name)).or_default().insert(dev);
+            }
+        }
+        for c in b.chunks(IN_MAX) { assert_eq!(cmd(s, CMD_EVENTS, c).0, ST_OK) }
+        let gone = [0u8, 1, 7, 255][round as usize % 4];
+        let own = |s: &Small| s.tab.edges().filter(|e| e.kind != Kind::Answered && e.from != u64::from(gone)).collect::<Vec<_>>();
+        let (before, devices) = (own(s), s.tab.device_count());
+        // a name of an address stays where others still ask for the name and connect to the address
+        let uses = |asked: bool, id: u64| before.iter().any(|e| (e.kind == Kind::Asked) == asked && e.to == id);
+        let named = |s: &Small| s.tab.edges().filter(|e| e.kind == Kind::Answered && uses(true, e.from) && uses(false, e.to)).collect::<Vec<_>>();
+        let names = named(s);
+        let held = s.tab.device_edges(gone) > 0;
+        assert_eq!(cmd(s, CMD_FORGET, &[gone]), (ST_OK, vec![]));
+        assert_eq!(own(s), before, "the others keep every edge of their own, in the same place");
+        assert_eq!(named(s), names);
+        assert_eq!((s.tab.device_edges(gone), s.tab.device_nodes(gone), s.tab.device_refused(gone)), (0, (0, 0), 0));
+        assert_eq!(s.tab.device_count(), devices - u32::from(held));
+        let stored: BTreeMap<(bool, u64), u8> = s.tab.nodes().map(|n| ((n.is_name, n.id), n.by)).collect();
+        for (place, by_dev) in &stored {
+            assert!(by[place].iter().any(|d| *d != gone), "only the forgotten device used {place:?}");
+            assert!(*by_dev != gone && by[place].contains(by_dev), "it is charged to a device that used it");
+        }
+        // counts and references fit what is stored
+        let mut refs = BTreeMap::<(bool, u64), u32>::new();
+        for e in s.tab.edges() {
+            *refs.entry((e.kind == Kind::Asked, e.to)).or_default() += 1;
+            if e.kind == Kind::Answered { *refs.entry((true, e.from)).or_default() += 1 }
+        }
+        assert_eq!(s.tab.nodes().map(|n| ((n.is_name, n.id), u32::from(n.refs))).collect::<BTreeMap<_, _>>(), refs);
+        assert_eq!((s.tab.addr_count() + s.tab.name_count(), s.tab.edge_count()), (stored.len() as u32, s.tab.edges().count() as u32));
+        for d in 0..=255u8 {
+            let n = |name| stored.iter().filter(|(p, b)| p.0 == name && **b == d).count() as u16;
+            assert_eq!(s.tab.device_nodes(d), (n(false), n(true)));
+        }
+        left += s.tab.edges().filter(|e| e.kind == Kind::Answered).count();
+        // a second time nothing happens; the number is free for another device
+        let all: Vec<_> = s.tab.edges().collect();
+        assert_eq!(cmd(s, CMD_FORGET, &[gone]).0, ST_OK);
+        assert_eq!((s.tab.edges().collect::<Vec<_>>(), s.tab.device_count()), (all, devices - u32::from(held)));
+        assert_eq!(cmd(s, CMD_EVENTS, &encode_event(EV_TCP, gone, 443, 2000, 999_999, 0).unwrap()).0, ST_OK);
+        assert_eq!((s.tab.device_edges(gone), s.tab.device_nodes(gone)), (1, (1, 0)));
+    }
+    assert!(left > 1000, "names that others reached stay: {left}");
+    let mut b = Vec::new();
+    for a in 0..5000 { b.extend_from_slice(&encode_event(EV_TCP, 7, 443, 3000, 1_000_000 + a, 0).unwrap()) }
+    for c in b.chunks(IN_MAX) { cmd(s, CMD_EVENTS, c); }
+    assert!(s.tab.device_refused(7) > 0);
+    assert_eq!(cmd(s, CMD_FORGET, &[7]).0, ST_OK);
+    assert_eq!(s.tab.device_refused(7), 0);
+}
+
 /// ADR 0089 D6: the owner's judgement and the outcomes, through the wire format.
 #[test]
 fn labels_and_outcomes_are_stored_with_their_class_and_no_text() {
@@ -625,9 +779,9 @@ fn bad_input_is_refused_and_counted_and_never_panics() {
     }
     assert_eq!(cmd(s, 0, &[]).0, ST_BAD_CMD);
     assert_eq!(cmd(s, CMD_EVENTS_INFERRED, &[]).0, ST_OK); // an empty batch, as CMD_EVENTS
-    assert_eq!(cmd(s, 16, &[]).0, ST_BAD_CMD);
+    assert_eq!(cmd(s, 18, &[]).0, ST_BAD_CMD);
     assert_eq!(cmd(s, CMD_LABELS_LOAD, &[0; 3]).0, ST_BAD_INPUT);
-    for c in [CMD_LABEL, CMD_OUTCOME, CMD_LABELS, CMD_EXPLAIN, CMD_ACCESS, CMD_ACCESS_EVENTS] {
+    for c in [CMD_LABEL, CMD_OUTCOME, CMD_LABELS, CMD_EXPLAIN, CMD_USERS, CMD_FORGET, CMD_ACCESS, CMD_ACCESS_EVENTS] {
         assert_eq!(cmd(s, c, &[0; 3]), (ST_BAD_INPUT, vec![]), "command {c}");
     }
     assert_eq!(cmd(s, 99, &[]).0, ST_BAD_CMD);
@@ -668,7 +822,7 @@ fn bad_input_is_refused_and_counted_and_never_panics() {
         } else {
             let len = if x >> 8 & 3 == 0 { [0, 1, 4, 8, 24, 48][(x >> 16) as usize % 6] } else { (x >> 16) as usize % 100 };
             let small = x >> 40 & 1 == 0;
-            let c = (x % 9) as u32; // a reset only now and then, so the table fills between them
+            let c = [0, 1, 2, 3, 4, 5, 6, 7, 8, CMD_USERS, CMD_FORGET][(x >> 44) as usize % 11]; // a reset only now and then, so the table fills between them
             (if c == CMD_RESET && x >> 60 != 0 { CMD_STATS } else { c }, (0..len).map(|_| if small { (r.next() % 5) as u8 } else { r.next() as u8 }).collect())
         };
         let room = (x >> 48) as usize % 700;
