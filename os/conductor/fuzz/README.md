@@ -17,6 +17,7 @@ and nothing ships from it.
 | `app_rights` | whoever brings a program | one encoding; every amount inside its limits |
 | `hsde_intake` | a program that brings events | each number of a source is kept or counted as lost, once, also when saves fail |
 | `hsde_log` | a damaged disk | it is refused, or every page is read whole; a save after it can be read |
+| `hsde_query` | the one who asks, and a damaged disk | a reason, or an answer whose rows add up and lie in the time asked for |
 | `hsde_pack` | a damaged disk (the block is authenticated first) | no panic; what is unpacked comes back after packing |
 
 Not covered here: sealed records and signed key records, where a fuzzer cannot make a right tag or signature
