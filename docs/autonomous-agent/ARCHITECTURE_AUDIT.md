@@ -42,7 +42,7 @@ bench tools, hardware designs, docs, and frozen legacy.
 | `tools/pi4-wsensor` | bench Wi-Fi sensor | bench | 13, not in CI | no | |
 | `tools/flash` | flasher | **missing** (README only) | — | — | WebUSB flasher cited under retired ADR 0037 |
 | `hardware/hookprobe-sbc` | RK3588 board rev A (generated) | partial, unrouted | 90 validate checks | no | gated behind CM5 |
-| `legacy/v1`, `legacy/linux-tier` | frozen V1; bootc tier | obsolete | own | no | linux-tier duplicates planner/hydra/rbac logic |
+| `legacy/v1`, `legacy/linux-tier` (removed since this audit) | frozen V1; bootc tier | obsolete | own | no | linux-tier duplicated planner/hydra/rbac logic |
 
 ## 3. Gaps — documented vs implemented
 
@@ -55,7 +55,7 @@ Ranked: security and broken customer journeys first. Each item is a backlog cand
 | G-03 | Production trust chain unmet: TC-01..04 (key custody, OTP, fuses, RPMB) need signoffs, `docs/release/signoffs/` empty; SEC-05 owner-key review open | `tools/release-gate/items.txt` | operator (Red) |
 | G-04 | ADR 0010 zero-touch captive portal not built (no captive DNS, no `setup.hookprobe.local`), yet MissionControl.md describes it as day 0 | grep `kernel/src`; ADR 0010 status line | homepods (kernel) + docs |
 | G-05 | Flasher missing; docs still point at retired ADR 0037 WebUSB flasher | `tools/flash/README.md`, `os/provisioning/README.md` | agent (docs) |
-| G-06 | ✔ UI calls routes heqk does not serve: `/api/exploitability` (`store/itlLive.ts:62`), `/api/planner/incidents/:id/explain` (`store/plannerApi.ts:112`) — both exist only in `legacy/linux-tier` | grep `http.rs` | agent (UI honest state) + homepods (route) |
+| G-06 | ✔ UI calls routes heqk does not serve: `/api/exploitability` (`store/itlLive.ts:62`), `/api/planner/incidents/:id/explain` (`store/plannerApi.ts:112`) — both existed only in `legacy/linux-tier` (removed since this audit) | grep `http.rs` | agent (UI honest state) + homepods (route) |
 | G-07 | Wasm detection host never ships: `wasmhost` feature in no product flavour; CLAUDE.md implies signed Wasm runs today | `kernel/Cargo.toml:69` | homepods + docs |
 | G-08 | Sigma/YARA (ADR 0026), RBAC (0028), VEX (0024) exist only on the Linux tier; ADRs still read "Implemented, gate-green". heqk has a single owner, no roles | grep `kernel/src` | operator (ADR status) |
 | G-09 | Gap register G13 marked done but `/api/manifest`, `/api/verdicts/dns` exist nowhere | `docs/design/heqk-parity-gaps.md` | agent (docs) |
