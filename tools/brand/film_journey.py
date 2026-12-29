@@ -892,6 +892,8 @@ def at_time(sc, *_):
     x, y, z = seen_from(t, pos)
     big = np.nan_to_num(size * FOCAL / z)
     level *= room(t, x, y, big * (where == "board"))     # a ball near the lens is large, and its edge counts
+    for kind in ("traffic", "fall", "red"):              # a ball that goes out gets smaller too: a dark one would be a speck in front of what is lit
+        size[AT[kind]] *= np.sqrt(np.clip(level[AT[kind]] / 0.6, 0, 1))
     if where == "night":
         level[AT["night"].start + centre] = 0
     if where == "floor" and t > 50:
