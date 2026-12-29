@@ -123,3 +123,5 @@ because its program had the same gap. The counter is repaired, and the same save
 
 Outputs: tables `83308ef9f6fb8b7b1a250a962a55dbc57ed77ee44160ee7e4b0868f1ff06ba47`, office `d782910cf593054727e6ba4f22109018661d650d888e650478b3cfc3e9891acd`; counter `14834f34139f4d07d9de20dc3c7019c8ea0fa9fa32bcf4bd89923110e0f6a953`.
 **Recount of the corrected figures:** equal, by intel-data with its own list reader: all 32 devices, all ten office groups, the minutes and the inside answers.
+
+**Correction, 2026-12-29 (found by the intel-data session, doc 132 section 11):** for the TVs and the smart-home devices, a figure called "lookups" in this document counts rows of the saved tables, (minute, answer address, name); a name answered with several addresses in one minute counts several times. That holds for "blocked lookups" of the TVs in the table above. Counts of domains, hours and days are not rows. Whether the events a day of the TVs change when counted by name and minute was not rechecked; the recordings are spent for that question. The office figures are one line per question and stand.
