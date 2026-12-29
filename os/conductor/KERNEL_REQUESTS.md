@@ -1088,3 +1088,15 @@ It checks its own answers: `wrong` must be 0.
 
 **Not needed:** a new role for a worker core, an isolated server, anything in the shipping image. **The CM5 run needs the operator's word in
 HomePods' session.**
+
+## KR-14 — Rights of installed programs (2026-12-29)
+
+**Not before the operator accepts ADR 0095.** Asked now: a review of `docs/adr/0095-rights-of-installed-programs.md`.
+
+| # | Question or work | Note |
+|---|---|---|
+| 1 | Can the kernel check each of the five rights without trusting the program? | D2. The amounts are first values; please lower them where memory asks for it |
+| 2 | Read the rights in `hal::workload` | The area is bytes 72 to 208 of the manifest, inside the part that must be zero today. `app-rights` has no dependency and no unsafe code |
+| 3 | A web page's ticket and the head of its answer | D3. Both are the kernel's work, never the program's |
+| 4 | Where a program runs that is not ours | D5, open. On a worker core it needs an amendment to ADR 0060 |
+| 5 | First user | The page server: `Io` and `Front`, nothing else |
