@@ -67,6 +67,7 @@ same way. This crate and
 | `channel_cut` | `iq-spectrum`, module `channel`: up to 2000 samples of a band, a channel in it at any place, averages of 1, 5, 24 or 64 samples, output rates and gains that work and some that do not | A set-up is refused exactly when it cannot work; the same channel comes out however the samples are cut, one sample for as many as the rates say; nothing comes out higher than it went in, but for the gain; at a quarter of the sample rate, a half and nought every sample is that of a second account that makes every average anew, to a count |
 | `droneid_levels` | `dji-droneid-signal`, module `code`: 7200 levels, either any at all or those of a frame the check codes itself, some of them taken away or turned over | Nothing stops it; a frame that comes out has the 24-bit check a second account works out and is not all noughts; a frame the check coded comes back, in the first round if nothing was done to it and in some round with up to 2040 levels taken away and 1002 turned over; the same levels again give the same |
 | `droneid_samples` | `dji-droneid-signal`, module `burst`: up to 12,000 samples at 15.36 million a second, either any at all or a burst of eight or nine symbols the check puts on air, up to 178 kHz off, with noise beside it | The same frames come out however the samples are cut; a frame that comes out has the check; one burst on air is read once, wherever it begins, with where it began right to 24 samples and how far off it was to 400 Hz, or 2 kHz with the most noise |
+| `navigation_health` | `navigation-health`: the serial line of a navigation module, up to 64 steps of its three messages, text, broken frames, beginnings with nothing behind them and clocks that go back | The same frames come out however the line is cut, and they are those a second account finds in the whole line; a report is refused exactly when its length, version or gain does not fit; every field is what a second reading gives; what is said, when and since when is what a second account says that looks at all reports anew each time |
 
 Every record made along the way is also checked against the evidence rules: an Observation
 of low confidence, never marked verified, never an identity, never an alert on its own, and
@@ -102,7 +103,7 @@ cargo run -p rf-fuzz --example seeds -- <directory>    # write the seed corpus
 
 ## The seed corpus
 
-831 inputs, written by `examples/seeds.rs` and never stored in the repository:
+852 inputs, written by `examples/seeds.rs` and never stored in the repository:
 the fixed replay sequence of `rid-ingest`, whole and in parts, with clocks that jump and go
 back; every layer found inside it (events, advertisements, elements, payloads, single
 messages); a message pack with one message of every kind and a two-page authentication
@@ -1592,6 +1593,15 @@ of two parts taken for the root of their squares, which lower the distance and s
 break no promise, only make it worth less; the two parts added, which stays under the
 way the check measures against (along a meridian and then a parallel is that sum); and
 the radius raised, since the check measures on the crate's own sphere.
+
+### What the `navigation_health` check stops
+
+42 faults were put into `navigation-health` one at a time, in scratch copies: a field read
+from another place, a limit moved by one, a stretch that is not broken, and the like. The
+crate's own tests stopped 41 of them, and the 21 seeds of this check 27; between them they
+stopped all. The seeds make no message of a wrong length, and choose no carrier on the edge
+of its range, so those faults are left to the crate's tests. On a first pass 4 of the 42 were stopped
+by neither, a payload longer than its message among them; the tests for them were added then.
 
 ### What the `burst_list` check stops, and what it does not
 
