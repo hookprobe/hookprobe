@@ -147,6 +147,96 @@
       "api": [{"path": "/api/health", "file": "os/kernel/kernel/src/http.rs", "keys": ["last_crash", "kind", "message", "esr", "elr", "far", "restart_backoff", "crashes_in_a_row", "waited_s", "memory", "heap_used", "heap_cap", "frames_used", "frames_cap", "pressure_pct", "under_pressure"]}]
     },
     {
+      "id": "owner-settings-lost-banner",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "Say on every screen when the device lost the owner's settings",
+      "source": {"file": "docs/architecture/MissionControl.md", "ref": "12. Administration"},
+      "after": [],
+      "build": "When the owner journal was damaged, or an older copy of it was put back, the device drops owner rules at the start: a device that was isolated may have full access again. /api/new-devices says so with `journal_damaged`, `journal_rollback`, `devices_file_refused` (true or false) and `warning` (null, or the device's own sentence). Today only the new-devices card on My Network shows that sentence, so an owner who opens another screen does not learn of it. Add one banner beside the other device-wide banners.",
+      "accept": [
+        "With `journal_damaged` or `journal_rollback` true, every screen shows one red banner that begins with \"Some of your settings were lost\", followed by the device's own sentence from `warning`, and a link to the devices page of My Network.",
+        "With only `devices_file_refused` true and a `warning`, the banner is amber and says that the signed device list was refused, followed by `warning`.",
+        "With all three false, or on a device that does not serve /api/new-devices or these keys, no banner is shown.",
+        "/api/new-devices is read when the screen opens, with the function the store already has. No timer is added.",
+        "The banner reads well at phone width and never causes sideways scrolling. The card on My Network stays as it is."
+      ],
+      "paths": ["os/mission-control/src/components/ConfigBanners.tsx", "os/mission-control/src/store/newDevices.ts"],
+      "api": [{"path": "/api/new-devices", "file": "os/kernel/kernel/src/ownerapi.rs", "keys": ["journal_damaged", "journal_rollback", "devices_file_refused", "warning"]}]
+    },
+    {
+      "id": "device-health-parts-load",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "Device health: how busy each protected part is, and whether one was held back",
+      "source": {"file": "docs/architecture/MissionControl.md", "ref": "12. Administration"},
+      "after": [],
+      "build": "The device runs its risky parts walled off from the rest and gives some of them a time budget. A part that takes more is held back until the next window, which can be the first sign of a fault or of somebody sending it too much. /api/recoveries serves `cpu`, a list of `component`, `window_ms`, `budget_ms` (0: measured only, no limit), `last_us` (time used in the last full window in which it ran), `peak_us` (the most in any window since the start), `throttled_windows` and `refused_calls`. Mission Control shows none of it. Add one card to the page /admin/health, from the answer the page already reads.",
+      "accept": [
+        "The card has one row for each entry of `cpu`: the part's name in the plain words the page already has for `component`, and the most time it used in one window since the start (`peak_us`), as a share of `budget_ms`.",
+        "With `budget_ms` 0 the row shows the time used and says that no limit is set. It never divides by zero and never shows a percentage there.",
+        "A part with `throttled_windows` above zero says in words that it was held back, and in how many windows. The card does not call it an attack.",
+        "When no part was held back, the card says so in one sentence.",
+        "An unknown `component` is shown as the device wrote it. A device that does not report `cpu` shows \"not reported\", never zero.",
+        "No second request to /api/recoveries is added."
+      ],
+      "paths": ["os/mission-control/src/components/DeviceHealthApp.tsx", "os/mission-control/src/store/recoveries.ts"],
+      "api": [{"path": "/api/recoveries", "file": "os/kernel/kernel/src/superv.rs", "keys": ["cpu", "component", "window_ms", "budget_ms", "last_us", "peak_us", "throttled_windows", "refused_calls"]}]
+    },
+    {
+      "id": "device-health-hardware",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "Device health: the memory and processor cores the device found",
+      "source": {"file": "docs/architecture/MissionControl.md", "ref": "12. Administration"},
+      "after": ["device-health-parts-load"],
+      "build": "/api/capabilities reports measured facts about the hardware as `hardware`: `ram_bytes`, `cores_discovered`, `cores_running`, and `lower_bound` (true) when the list the device read was cut off. A core that was found and does not run is a fault that nobody sees today. Add one card to the page /admin/health, from the /api/capabilities answer the UI already fetches.",
+      "accept": [
+        "The card shows the memory (`ram_bytes`, in the page's own size format) and how many of the found cores are running.",
+        "When fewer cores run than were found, the card says so in words.",
+        "With `lower_bound` true the card says that there may be more than it shows.",
+        "Without `hardware` in the answer the card reads \"not reported\", never zero.",
+        "No second request to /api/capabilities is added, and what the device grants or denies is read as before."
+      ],
+      "paths": ["os/mission-control/src/components/DeviceHealthApp.tsx", "os/mission-control/src/store/health.ts", "os/mission-control/src/store/deviceHealth.ts"],
+      "api": [{"path": "/api/capabilities", "file": "os/kernel/kernel/src/capabilities.rs", "keys": ["hardware", "ram_bytes", "cores_discovered", "cores_running", "lower_bound"]}]
+    },
+    {
+      "id": "lan-between-devices",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "Protect: traffic between your own devices, and what was refused",
+      "source": {"file": "docs/architecture/MissionControl.md", "ref": "6. Protect"},
+      "after": [],
+      "build": "Devices at home reach each other over Wi-Fi only through this device, which checks its policy for both of them. /api/health counts it as `lan_relay`: `relayed`, `refused_policy` (a policy keeps one of the two away from the others) and `refused_not_leased` (the sender's address is not one this device gave it). Mission Control shows none of these, so nobody sees whether the separation works. Add one card to the Enforcement and isolation tab in Protect, read only, from the /api/health answer the UI already fetches.",
+      "accept": [
+        "The card shows the three counts, each with one plain sentence that says what it means, and says that they count from the last start of the device.",
+        "`refused_policy` above zero is told as the separation working, not as an alarm.",
+        "`refused_not_leased` is named as traffic from an address this device did not give to that sender. The card does not call it an attack.",
+        "A device that does not report `lan_relay` shows \"not reported\", never zero.",
+        "No second request to /api/health is added, and no button changes anything on the device."
+      ],
+      "paths": ["os/mission-control/src/components/ProtectApp.tsx", "os/mission-control/src/components/LanBetweenDevices.tsx", "os/mission-control/src/store/health.ts", "os/mission-control/src/store/lanRelay.ts"],
+      "api": [{"path": "/api/health", "file": "os/kernel/kernel/src/http.rs", "keys": ["lan_relay", "relayed", "refused_policy", "refused_not_leased"]}]
+    },
+    {
+      "id": "lan-access-allowed-counts",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "Protect: say when an exception to a private network is used",
+      "source": {"file": "docs/ux-discovery/2026-11-17-a01-l02-journeys.md", "ref": "A-01 explanation"},
+      "after": ["lan-access-blocked-list"],
+      "build": "The card \"Refused to private networks upstream\" in Protect lists what was refused. /api/lan-access also counts what an exception let through: `counts` has `allowed_by_owner` (an exception the owner made), `allowed_by_policy` (a signed policy) and `exception_refused_by_guardrail` (an exception existed, and the device refused all the same, because the address is protected or the sender may not reach local networks). An exception that nobody uses should be removed, and today nobody can tell. Add these counts to the card.",
+      "accept": [
+        "Under the list the card says how many packets the owner's exceptions let through and how many a signed policy let through, since the last start of the device.",
+        "`exception_refused_by_guardrail` is shown only when it is above zero, with one sentence that gives both reasons.",
+        "A count the device does not report is left out, never shown as zero.",
+        "No second request to /api/lan-access is added, and the card still changes nothing on the device."
+      ],
+      "paths": ["os/mission-control/src/components/LanAccessBlocked.tsx", "os/mission-control/src/store/ownerRules.ts"],
+      "api": [{"path": "/api/lan-access", "file": "os/kernel/kernel/src/http.rs", "keys": ["counts", "allowed_by_owner", "allowed_by_policy", "exception_refused_by_guardrail"]}]
+    },
+    {
       "id": "new-devices-setting",
       "state": "hold",
       "title": "My Network: change what happens to new devices, with a preview",
