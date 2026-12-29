@@ -42,6 +42,8 @@ dependencies = [
 name = "capture-replay"
 version = "0.0.26"
 dependencies = [
+ "adsb-decoder",
+ "ais-decoder",
  "burst-extract",
  "elrs-detector",
  "iq-spectrum",

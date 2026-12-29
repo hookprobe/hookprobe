@@ -687,3 +687,8 @@ rate, a half and nought, every sample to a second account that makes every avera
 stopped 30 by a stated property, one more by a pinned figure, and the last is stopped by a test in the crate
 (`os/rf/rf-fuzz/README.md`). Run by hand, five runs of 60 s side by side from fourteen seeds, each under a memory limit of
 2048 MB, **without the address sanitizer**: 800,385 runs, cov 98 to 127, no crash. It has not run in CI.
+
+`iq_samples` was run again after the cutting of a recording's bytes into samples moved into a part that `os/rf/capture-replay`'s
+new `broadcasts` shares: by hand, five runs of 60 s side by side, each under a memory limit of 2048 MB, **without the address
+sanitizer**: 314,585 runs, cov up to 707, no crash. `broadcasts` itself has no fuzz check; the readers behind it have
+(`aircraft_samples`, `ship_samples`, `channel_cut`).

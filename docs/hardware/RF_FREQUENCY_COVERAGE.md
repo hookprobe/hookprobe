@@ -238,7 +238,7 @@ of its own.
 | Any band | The band's noise floor against a calibrated range | `sensor-detect` (`reception`) | "Reception degraded in band X" and "restored" (OP-12). Never a cause |
 | Any band a DJI aircraft uses | The DroneID payload, once demodulated. The demodulator is not built | `dji-droneid-decoder` | The aircraft's position broadcast |
 | 2.4 GHz and 5 GHz scans | How many senders of each kind a scan sees, and when that changes; no address kept | `radio-environment` | Change records |
-| Any band | A file of raw samples through the whole chain | `capture-replay` | The chain's counts and a score against stated stretches |
+| Any band | A file of raw samples through the whole chain; around 162 MHz and 1090 MHz also through the readers of the two rows below | `capture-replay` | The chain's counts and a score against stated stretches; counts of ships' and aircraft's position reports |
 | 161.975 and 162.025 MHz | Ships' position reports, from a receiver's lines of text or from raw samples of one channel at 38 400 to 192 000 a second (made-up samples only). No receiver is chosen | `ais-decoder` | The position a sender claims, and "implausible track" for two reports that cannot both be true. The message with a vessel's name is not read |
 | 1090 MHz | Aircraft position and velocity reports, from frames of 14 bytes or from raw samples of the band at 2 to 20 million a second (made-up samples only). No receiver is chosen | `adsb-decoder` | The position, altitude and velocity a sender claims, and "implausible track" for two places that cannot both be true. The message with a call sign is not read |
 

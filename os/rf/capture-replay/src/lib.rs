@@ -41,8 +41,10 @@
 //!   run over the same recording, which takes the offset and the imbalance out before
 //!   the transform. Clipping cannot be undone.
 //! - **It reads energy.** Like the stages it drives, it demodulates nothing and never
-//!   looks at what a transmission carries.
+//!   looks at what a transmission carries. The one exception is apart, in
+//!   [`broadcasts`]: the positions ships and aircraft send for anyone to hear.
 
+pub mod broadcasts;
 pub mod score;
 
 use iq_spectrum::Spectrum;
@@ -92,6 +94,13 @@ impl Format {
             "f32le" => Some(Format::F32Le),
             _ => None,
         }
+    }
+
+    /// One sample from its bytes, and how many of its components were not a number.
+    fn sample(self, raw: &[u8]) -> ([i16; 2], u64) {
+        let half = raw.len() / 2;
+        let ((i, i_ok), (q, q_ok)) = (self.component(&raw[..half]), self.component(&raw[half..]));
+        ([i, q], !i_ok as u64 + !q_ok as u64)
     }
 
     /// One component from its bytes, and whether it was a number.
@@ -462,6 +471,42 @@ impl Report {
     }
 }
 
+/// Cuts the bytes of a recording, handed over in pieces of any length, into samples.
+#[derive(Debug, Clone, Copy)]
+struct Cut {
+    /// Bytes in a sample.
+    size: usize,
+    /// The start of a sample whose end has not arrived.
+    carry: [u8; 8],
+    carried: usize,
+}
+
+impl Cut {
+    fn new(format: Format) -> Cut {
+        Cut { size: format.sample_bytes(), carry: [0; 8], carried: 0 }
+    }
+
+    /// `each` is given the bytes of every whole sample.
+    fn push(&mut self, mut bytes: &[u8], mut each: impl FnMut(&[u8])) {
+        if self.carried > 0 {
+            let take = (self.size - self.carried).min(bytes.len());
+            self.carry[self.carried..self.carried + take].copy_from_slice(&bytes[..take]);
+            self.carried += take;
+            bytes = &bytes[take..];
+            if self.carried < self.size {
+                return;
+            }
+            each(&self.carry[..self.size]);
+            self.carried = 0;
+        }
+        let mut whole = bytes.chunks_exact(self.size);
+        whole.by_ref().for_each(each);
+        let rest = whole.remainder();
+        self.carry[..rest.len()].copy_from_slice(rest);
+        self.carried = rest.len();
+    }
+}
+
 /// Samples converted at a time before they go to the transform.
 const BATCH: usize = 64;
 
@@ -473,9 +518,7 @@ pub struct Replay<const N: usize, const M: usize> {
     spectrum: Spectrum<N>,
     ingest: Ingest<N, M>,
     correction: Option<Correction>,
-    /// The start of a sample whose end has not arrived.
-    carry: [u8; 8],
-    carried: usize,
+    cut: Cut,
     report: Report,
 }
 
@@ -488,7 +531,7 @@ impl<const N: usize, const M: usize> Replay<N, M> {
         pipeline.spectrum.frame_us = spectrum.frame_us();
         let ingest = Ingest::new(pipeline).ok_or(Error::Pipeline)?;
         let report = Report { full_scale: settings.capture.format.full_scale(), ..Report::default() };
-        Ok(Replay { capture: settings.capture, window_us: pipeline.window_us, spectrum, ingest, correction: settings.correction, carry: [0; 8], carried: 0, report })
+        Ok(Replay { capture: settings.capture, window_us: pipeline.window_us, spectrum, ingest, correction: settings.correction, cut: Cut::new(settings.capture.format), report })
     }
 
     /// The geometry the spectra have: frequency of bin 0, bin spacing, frame period.
@@ -503,36 +546,20 @@ impl<const N: usize, const M: usize> Replay<N, M> {
 
     /// The next bytes of the recording, in pieces of any length: a sample may be split
     /// between two calls. `sink` is given every event the pipeline reports.
-    pub fn push_bytes(&mut self, mut bytes: &[u8], mut sink: impl FnMut(Event)) {
-        let size = self.capture.format.sample_bytes();
+    pub fn push_bytes(&mut self, bytes: &[u8], mut sink: impl FnMut(Event)) {
         let mut batch = [[0i16; 2]; BATCH];
         let mut n = 0;
-        if self.carried > 0 {
-            let take = (size - self.carried).min(bytes.len());
-            self.carry[self.carried..self.carried + take].copy_from_slice(&bytes[..take]);
-            self.carried += take;
-            bytes = &bytes[take..];
-            if self.carried < size {
-                return;
-            }
-            let whole = self.carry;
-            batch[0] = self.sample(&whole[..size]);
-            n = 1;
-            self.carried = 0;
-        }
-        let mut whole = bytes.chunks_exact(size);
-        for raw in &mut whole {
+        let mut cut = self.cut;
+        cut.push(bytes, |raw| {
             batch[n] = self.sample(raw);
             n += 1;
             if n == BATCH {
                 self.run(&batch, &mut sink);
                 n = 0;
             }
-        }
+        });
+        self.cut = cut;
         self.run(&batch[..n], &mut sink);
-        let rest = whole.remainder();
-        self.carry[..rest.len()].copy_from_slice(rest);
-        self.carried = rest.len();
     }
 
     /// The recording has ended: the window in progress is reported, and the report is
@@ -543,8 +570,8 @@ impl<const N: usize, const M: usize> Replay<N, M> {
             report.event(&e, capture.centre_hz, *window_us);
             sink(e)
         });
-        self.report.trailing_bytes = self.carried as u8;
-        self.carried = 0;
+        self.report.trailing_bytes = self.cut.carried as u8;
+        self.cut.carried = 0;
         self.report
     }
 
@@ -554,9 +581,8 @@ impl<const N: usize, const M: usize> Replay<N, M> {
     }
 
     fn sample(&mut self, raw: &[u8]) -> [i16; 2] {
-        let half = raw.len() / 2;
-        let ((i, i_ok), (q, q_ok)) = (self.capture.format.component(&raw[..half]), self.capture.format.component(&raw[half..]));
-        self.report.not_numbers += !i_ok as u64 + !q_ok as u64;
+        let ([i, q], not_numbers) = self.capture.format.sample(raw);
+        self.report.not_numbers += not_numbers;
         self.report.sample(i, q);
         let Some(correction) = self.correction else { return [i, q] };
         let (corrected, held) = correction.apply(i, q);
