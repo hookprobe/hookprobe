@@ -2,8 +2,8 @@
 //! The storage half of HSDE, the HookProbe Security Data Engine (`docs/design/hsde-architecture-2026-12-29.md`).
 //!
 //! **What is here today:** [`pack`], the packing of one block of numbers, [`probe`], a speed test of it that a CM5 can run
-//! (phase 1b of its road), and [`intake`], the way in for events (the first piece of phase 2). There are no segments, no
-//! saving and no questions yet.
+//! (phase 1b of its road), and of phase 2 [`intake`], the way in for events, and [`log`], the newest events on the disk in a
+//! temporary layout. There are no segments and no questions yet.
 //!
 //! **The format is not fixed.** The interleaved layout was chosen from figures of a Mac. The A76 has to confirm it
 //! first, so nothing may store these bytes for keeping.
@@ -12,5 +12,6 @@
 #![deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 pub mod intake;
+pub mod log;
 pub mod pack;
 pub mod probe;

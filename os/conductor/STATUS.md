@@ -272,7 +272,8 @@ Design accepted by the operator 2026-12-29: `docs/design/hsde-architecture-2026-
 |---|---|
 | 1b, packing and speed test | `hsde-store` built and tested on the build host. **Not measured on a CM5** (KR-13) |
 | 2, the way in for events | `hsde-store::intake` built and tested on the build host (2026-12-29): checks, a lane for each kind, every loss counted, nothing let go before it is saved. The 64-byte record is a proposal (KR-15) |
-| 2, saving and the start after a cut | Waits for the result of 1b, which needs the operator's word for a CM5 run. Amendment A6 of ADR 0089: the kernel session agrees (2026-12-29); K-NIR has not answered. Starts with detections, the only records that exist today |
+| 2, saving the newest events, the start after a cut | `hsde-store::log` built and tested on the build host (2026-12-29), power cut after every write on a simulated disk. **Its layout is temporary.** Nothing may be kept in it |
+| 2, the lasting layout and the lookup | Waits for the result of 1b, which needs the operator's word for a CM5 run. Amendment A6 of ADR 0089: the kernel session agrees (2026-12-29); K-NIR has not answered. Starts with detections, the only records that exist today |
 | 3 to 7 | Not started |
 
 ## 9. Programs that users install (added 2026-12-29)
