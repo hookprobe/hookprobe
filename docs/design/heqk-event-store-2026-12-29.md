@@ -81,7 +81,7 @@ ClickHouse local 27.1.1.2636, official build, middle of 7 runs. All six answers 
 - **Size is a draw,** and the stronger compression was larger here (151 MB): generated random numbers do not compress. Real data can turn this round.
 - Without vector instructions, which heqk's isolated programs do not have, the prototype is slower only for the total (6.2 ms) and slightly for the first question (2.4 ms).
 
-**What it means:** speed alone is no reason to build this. The reasons are that ClickHouse cannot run on heqk, a fixed limit for memory,
+**What it means:** with the first prototype, speed alone is no reason to build this. The reasons are that ClickHouse cannot run on heqk, a fixed limit for memory,
 saving that is tested against power cuts, and keys per tenant. The aim is to stay **in ClickHouse's range** within those limits.
 
 **What these figures do not say**
@@ -89,6 +89,37 @@ saving that is tested against power cuts, and keys per tenant. The aim is to sta
 - Generated data packs differently from real data. The prototype has no disk, no crash, no text fields and no IPv6.
 - One rare address is faster in SQLite, which has an index for it.
 - Apache Druid and DataFusion were not run.
+
+### Second prototype, the same day: prepared answers
+
+The first prototype read events one by one. The second one prepares more when a segment is closed. Same data, same Mac, one thread, memory; all answers equal the plain count. Milliseconds:
+
+| Question | First | **Second** | ClickHouse, its best with 1 thread | ClickHouse, its best with 15 threads |
+|---|---|---|---|---|
+| Events per hour and kind | 1.8 | **0.18** | 1.9 | 1.6 |
+| Top 10 senders | 6.2 | **1.9** | 8.5 | 3.2 |
+| One rare address | 0.5 | **0.03** | 1.3 | 0.9 |
+| Different targets, exact | 6.1 | **2.7** | 4.9 | 2.8 |
+| Latest event of every sender | 14.8 | **4.0** | 5.2 | 4.7 |
+| Total bytes | 4.5 | **0.005** | 1.7 | 0.9 |
+| Bytes an event | 27.1 | 28.9 (26.1 + 2.8 for the summaries) | 26.0 | 26.0 |
+
+"Its best" is the fastest of up to four set-ups: in memory, two kinds of compression, and with prepared totals (projections) as well.
+
+| Change | What it gives |
+|---|---|
+| A sum in the head of each block | Totals without reading the events |
+| One line per address in each segment: which blocks, last row, bytes, count | Lookups, tops and latest values |
+| A block that lies within one hour is counted as a whole | Counts per hour |
+| A fast table for grouping, with a secret key against chosen collisions | Different values, tops |
+| Unpacking made for each width; times kept as differences | Speed, and 1 byte less an event |
+
+**Limits of this result**
+- **ClickHouse reads, plans and answers any question;** the prototype has six fixed ones. About 1 ms of ClickHouse's time may be that work, which matters most for the small figures.
+- **A question with another filter cannot use the summaries.** The top list by plain reading takes 3.4 ms, the total 5.4 ms (ClickHouse: 1.7 ms).
+- **A flood of 5 million different addresses:** summaries grow to 12.7 bytes an event and make the top list slower (48 against 41 ms); the latest value takes 148 ms. So a segment with too many addresses gets no summary.
+- **A home with 200 addresses:** all six stay under 3 ms.
+- Still no disk, no checks for damage, no encryption, and no CM5.
 
 ## 4. Order of work
 
