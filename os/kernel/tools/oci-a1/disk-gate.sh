@@ -2,6 +2,7 @@
 # The cloud machine's disk (virtio-scsi), on the QEMU model of the Oracle A1: [P-scsi] and [P-scsi-write].
 #   1. two starts with one disk: what the first writes and flushes, the second finds; nothing outside its partition changed
 #   2. the same with the disk as unit 1, where Oracle puts a boot volume
+#      and after its rows the machine switches itself off
 #   3. an empty volume as unit 0 in front of the boot disk is passed over; these disks have no write cache, as Oracle's
 #      (QEMU takes the command to empty one all the same: that a disk refuses it is a matter of the tests in hal::scsi)
 # Usage: disk-gate.sh [out-dir]     env: OCI_ACCEL=hvf|kvm as in run-oci-a1.sh; HEQK_EFI=<BOOTAA64.EFI> already built
@@ -28,12 +29,15 @@ start() {   # name, unit, row that ends the wait, more for qemu: starts the disk
     if grep -qaF "$row" "$OUT/$name.log" || ! kill -0 "$run" 2>/dev/null; then break; fi
     sleep 0.2
   done
-  sleep 0.2   # the row in full
+  # after its rows the machine switches itself off: a rented one must not start over and over (a reset would end QEMU
+  # here as well, but only after a line "[heqk-exit]")
+  for _ in $(seq 50); do kill -0 "$run" 2>/dev/null || break; sleep 0.2; done
+  if kill -0 "$run" 2>/dev/null || grep -qaF '[heqk-exit]' "$OUT/$name.log"; then echo "[disk-gate] did not switch itself off" >>"$OUT/$name.log"; fi
   kill "$(cat "$OUT/$name.pid" 2>/dev/null)" 2>/dev/null || true
   wait "$run" 2>/dev/null || true
   grep -a '\[P-scsi' "$OUT/$name.log" | sed "s/^/[$name]/" || true
 }
-want() { grep -qaE "$2" "$OUT/$1.log" || { echo "[$1] FAIL: no line like: $2"; tail -n 5 "$OUT/$1.log"; exit 1; }; }
+want() { ! grep -qaF '[disk-gate] did not' "$OUT/$1.log" && grep -qaE "$2" "$OUT/$1.log" || { echo "[$1] FAIL: no line like: $2"; tail -n 5 "$OUT/$1.log"; exit 1; }; }
 twice() {   # name, unit
   cp "$OUT/base.img" "$OUT/$1.img"
   for n in 1 2; do
