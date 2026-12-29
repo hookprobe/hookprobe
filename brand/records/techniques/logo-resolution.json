@@ -47,7 +47,7 @@
   "checks": [
     "The logo is whole in every picture in which it can be seen",
     "It is the last thing that moves",
-    "The room around it is at least as large as its emblem"
+    "The room around it is at least the clear space of the logo rules, also toward the nearest dot"
   ],
   "example": {
     "file": "tools/brand/film_examples.py",
