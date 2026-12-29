@@ -23,6 +23,7 @@ updates:
       - "/os/kernel/passkey"
       - "/os/kernel/idlog"
       - "/os/kernel/iam"
+      - "/os/kernel/actlog"
       - "/os/kernel/el0-tlshost"
       - "/os/kernel/el0-wasmhost"
       - "/os/kernel/el0-lansvc"
