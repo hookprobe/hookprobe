@@ -56,7 +56,7 @@ impl Store for &mut Flash {
 struct Seen<'a>(&'a std::cell::RefCell<Flash>);
 impl Store for Seen<'_> {
     fn blocks(&self) -> u32 {
-        (&mut *self.0.borrow_mut()).blocks()
+        self.0.borrow_mut().blocks.len() as u32
     }
     fn read(&mut self, b: u32, out: &mut [u8; BLOCK]) -> bool {
         (&mut *self.0.borrow_mut()).read(b, out)
@@ -817,4 +817,96 @@ fn nothing_new_writes_nothing() {
     drop(r);
     f.broken = true;
     assert!(!open(&mut f).0.erase());
+}
+
+/// The latest version of the page that is being written, put into the ring as well: it is not full, so it does not count there.
+#[test]
+fn a_front_block_in_the_ring_of_the_newest_page() {
+    let mut f = Flash::new(12);
+    let (mut r, _) = open(&mut f);
+    for n in 0..3 {
+        let _ = r.begin(act(n), at(0)).unwrap();
+    }
+    drop(r);
+    for front in [0, APART as usize] {
+        f.blocks[2 * APART as usize] = f.blocks[front];
+        let (mut r, opened) = open(&mut f);
+        assert_eq!((opened, r.window().newest, all(&mut r).len()), (Opened::There, 0, 3));
+    }
+}
+
+/// Noted, but the full page could not be closed: the number of lost ones reaches the store when it works again.
+#[test]
+fn a_note_that_found_no_room() {
+    let f = std::cell::RefCell::new(Flash::new(12));
+    let mut r = Ring::open(Seen(&f), &SECRET, [1; 16], APART).unwrap().0;
+    for n in 0..8 {
+        let _ = r.begin(act(n), at(0)).unwrap();
+    }
+    f.borrow_mut().broken = true;
+    assert!(!r.note(act(8), at(1)));
+    f.borrow_mut().broken = false;
+    assert!(r.tick(at(60), None));
+    drop(r);
+    assert_eq!(open(&mut f.into_inner()).0.window().lost, 1);
+}
+
+/// Which entry of a page says how old it is.
+#[test]
+fn the_age_of_a_page() {
+    let none = |s: u64| Time { trusted: false, ..at(s) };
+    // (entries, now, deleted): 1000 seconds are kept
+    for (n, (times, now, deleted)) in [
+        (vec![at(0)], 1000, false), // not older than that, just as old
+        (vec![at(0)], 1001, true),
+        (vec![at(0), none(5)], 9000, false),                  // written after the old one, and nobody knows when
+        (vec![none(9_000_000), at(0)], 1001, true),           // a clock that was wrong before says nothing
+        (vec![none(9_000_000), at(0), at(500)], 1400, false), // the last one counts
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut f = Flash::new(12);
+        let (mut r, _) = open(&mut f);
+        for (i, t) in times.into_iter().enumerate() {
+            let _ = r.begin(act(i as u16), t).unwrap();
+        }
+        assert!(r.tick(at(now), Some(1000)));
+        assert_eq!(r.window().newest, u64::from(deleted), "{n}");
+    }
+}
+
+/// The ring went round since the last look. The page that was looked at then is behind the window and says nothing about this one.
+#[test]
+fn it_looks_inside_the_window() {
+    let mut f = Flash::new(12);
+    let (mut r, _) = open(&mut f);
+    let mut n = 0;
+    let mut fill = |r: &mut Ring<&mut Flash>, pages: usize, s: u64| {
+        for _ in 0..pages * 8 {
+            n += 1;
+            let _ = r.begin(act(n), at(s)).unwrap();
+        }
+    };
+    fill(&mut r, 2, 0);
+    assert!(r.tick(at(100), Some(1000)));
+    fill(&mut r, 3, 5000);
+    assert_eq!((r.window().oldest, r.window().newest), (1, 4));
+    // page 1 is old, and page 2 is not
+    assert!(r.tick(at(5060), Some(1000)));
+    assert_eq!(r.window().oldest, 2);
+    assert!(r.tick(at(5120), Some(1000)));
+    assert_eq!(r.window().oldest, 2);
+    fill(&mut r, 2, 9000);
+    assert_eq!((r.window().oldest, r.window().newest), (3, 6));
+    assert!(r.tick(at(9060), Some(4000)));
+    assert_eq!(r.window().oldest, 4);
+    fill(&mut r, 2, 9100);
+    assert!(r.tick(at(9200), Some(4000)));
+    assert_eq!(r.window().oldest, 5);
+    // after everything was deleted it begins in front again
+    assert!(r.erase());
+    let _ = r.begin(act(1), at(9300)).unwrap();
+    assert!(r.tick(at(9400), Some(50)));
+    assert_eq!(r.window().newest, 1);
 }
