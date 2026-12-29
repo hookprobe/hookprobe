@@ -164,13 +164,13 @@ enter the component table of D7 with the image that contains them.
 
 | Part | Where | Proof |
 |---|---|---|
+| The record of who did what on one device, without accounts or a database | `os/kernel/actlog` | The power cut in every write, also one that damages the blocks next to it: what was said to be written is there. A store that fails, is changed by somebody else or is full; an hour of guessing |
 | Passkey check | `os/kernel/passkey` | The examples of the W3C standard, attacks, fuzzing |
 | Signed changes of people, roles and keys; two people for the admin role | `os/kernel/idlog` | Every role against every change; every changed bit of a stored chain is refused; fuzzing |
 | Roles that end after 90 days unless an admin confirms them | `os/kernel/idlog` | Each role to the second, before and after; a clock years ahead does not make them last |
 | Limits against people inside who block others: 5 passkeys each, 6 changes of one's own passkeys a day, 2 open questions | `os/kernel/idlog`, `os/kernel/iam` | A person being removed cannot make the removal void by changing keys all the time, and an admin not by changing anything else |
 | Signing in, sessions, approvals | `os/kernel/iam` | Late, repeated, swapped and copied answers are refused; the limits of D6 to the second |
 | Records and names sealed with a key per customer | `os/kernel/idstore` | A record opens only in its place and with its key; the stored form agrees with a separate implementation |
-| The record of who did what on one device, without accounts or a database | `os/kernel/actlog` | The power cut in every write, also one that damages the blocks next to it: what was said to be written is there. A store that fails, is changed by somebody else or is full; an hour of guessing |
 | The connector to the database | `onboarding/identity-store` | Against a real MySQL. On the operator's database service: encrypted, and changing or deleting is denied |
 | The owner's tool, which says in words what is being signed | `tools/owner-sign` | It reads the bytes with its own decoder and refuses what it does not fully understand, and an invitation whose key is not the one the invited person told the owner |
 | All of it together | `tools/iam-e2e` | Chromium with passkeys, from the first invitation to a removed person and their deleted name, a dead connector, a restart, a lost admin and a store that lost a change |

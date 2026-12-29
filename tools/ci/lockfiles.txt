@@ -5,11 +5,11 @@
 #
 # <ecosystem> <directory relative to repo root>
 cargo os/kernel
+cargo os/kernel/actlog
 cargo os/kernel/tlsprov
 cargo os/kernel/passkey
 cargo os/kernel/idlog
 cargo os/kernel/iam
-cargo os/kernel/actlog
 cargo os/kernel/el0-tlshost
 cargo os/kernel/el0-wasmhost
 cargo os/kernel/el0-lansvc
