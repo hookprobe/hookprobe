@@ -1,0 +1,59 @@
+{
+  "id": "light-from-the-dot",
+  "state": "tested",
+  "version": "0.1.0",
+  "name": "The dot is a lamp",
+  "category": "effects",
+  "also": [
+    "glow",
+    "light propagation",
+    "emission",
+    "bloom"
+  ],
+  "purpose": "It is there, in this place",
+  "feels": "The dot has a body and a place",
+  "looks": "The ground beside the lit dot gets its colour, and what is near gets a light side",
+  "use": "when a dot matters more than all others",
+  "avoid": "for more than one dot at a time, or as a glow around words",
+  "assets": [],
+  "inputs": [
+    "The dot, its colour and its size over time"
+  ],
+  "behaves": "The light follows the size and the colour of the dot, also when it turns red",
+  "camera": "Low enough to see the ground beside it",
+  "light": "A small lamp above the dot, weak. The dot itself has its exact colour",
+  "sound": "None",
+  "build": "`lit` in film_examples.py: a ball with its own colour and a lamp that goes with it",
+  "engines": [
+    "Blender"
+  ],
+  "needs": [],
+  "reuse": "Any thing that shines",
+  "cost": "Little",
+  "brand": "No halo, no bloom, no neon. The light is on the ground and not in the air",
+  "movements": [
+    "node.activate"
+  ],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "From \"Follow the Dot\"",
+  "references": [],
+  "checks": [
+    "No light where there is nothing to shine on",
+    "The dot has exactly its colour"
+  ],
+  "example": {
+    "file": "tools/brand/film_examples.py",
+    "name": "living-dot",
+    "seconds": 4
+  },
+  "preview": {
+    "file": "brand/motion-library/living-dot.jpg",
+    "sha256": "c26d708f65d4d3407b024497d965f756c4dbf378ec25a21e1f17e34f15dd4d20"
+  },
+  "tested": {
+    "day": "2026-12-29",
+    "with": "Blender 5.3.0",
+    "code": "a23a138394c70ee8",
+    "seen": "The dot lights up, the ring closes around it, and the light of its neighbours rises and falls with it. No dot moves"
+  }
+}

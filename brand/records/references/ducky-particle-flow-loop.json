@@ -1,0 +1,15 @@
+{
+  "id": "ducky-particle-flow-loop",
+  "state": "found",
+  "title": "10 Minute Tutorial - Particle Flow Animation Loop",
+  "creator": "Ducky 3D",
+  "link": "https://www.youtube.com/watch?v=eBNolzjnHtE",
+  "shows": "A field of particles that noise pushes, and that closes into a loop",
+  "works": "One soft rule moves everything, so nothing looks placed by hand",
+  "adapt": "Only the light and the size of our grid dots follow the noise. Their places never do",
+  "ours": "Yes, with a noise field in four dimensions",
+  "needs": [],
+  "licence": "YouTube's standard licence: watch it and learn from it. No picture, sound, file or layout of it may be used",
+  "read": "The title, the page and its text. Nobody has watched it with `library.py study` yet",
+  "checked": "2026-12-29"
+}

@@ -1,0 +1,15 @@
+{
+  "id": "arsacre-saas-masterclass",
+  "state": "found",
+  "title": "The Ultimate SaaS Motion Graphics Masterclass - After Effects/Blender",
+  "creator": "Arsacre",
+  "link": "https://www.youtube.com/watch?v=JMAJ1JSjatM",
+  "shows": "A product film from the idea to the last cut, with 3D scenes and screens",
+  "works": "It is planned as scenes with a purpose before anything moves",
+  "adapt": "We plan in film.json and draw nothing before the story is complete (ADR 0096)",
+  "ours": "Yes. After Effects is not needed: words come from Chromium, and Blender cuts",
+  "needs": [],
+  "licence": "YouTube's standard licence: watch it and learn from it. No picture, sound, file or layout of it may be used",
+  "read": "The title, the page and its text. Nobody has watched it with `library.py study` yet",
+  "checked": "2026-12-29"
+}

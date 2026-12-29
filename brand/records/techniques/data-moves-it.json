@@ -1,0 +1,46 @@
+{
+  "id": "data-moves-it",
+  "state": "proposed",
+  "version": "0.1.0",
+  "name": "The data moves it",
+  "category": "systems",
+  "also": [
+    "data-driven",
+    "chart",
+    "real data",
+    "procedural"
+  ],
+  "purpose": "This is what happened, as it happened",
+  "feels": "Trust: nobody arranged this",
+  "looks": "A picture whose places, times and sizes come from a file of sample data and from nothing else",
+  "use": "when the pattern in the data is itself the story, such as a scan of a hundred ports in a few seconds",
+  "avoid": "when the data shows no pattern without an explanation",
+  "assets": [
+    "A file in brand/films/data"
+  ],
+  "inputs": [
+    "The records"
+  ],
+  "behaves": "Each record appears at its own time, at a place that comes from its numbers",
+  "camera": "Still, or slowly nearer",
+  "light": "Even",
+  "sound": "One soft tick for each record, as long as they can be told apart",
+  "build": "The points of `Stage.points` with the numbers of the records as fields. The file is one in brand/films/data",
+  "engines": [
+    "Blender"
+  ],
+  "needs": [],
+  "reuse": "Any list of events with a time",
+  "cost": "It grows with the number of records",
+  "brand": "The data is made up or public, and the film says so. Never the data of a customer",
+  "movements": [],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "Ours",
+  "references": [
+    "motion-canvas-in-depth"
+  ],
+  "checks": [
+    "Another file gives another picture",
+    "Somebody finds the event without being told"
+  ]
+}

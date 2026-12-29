@@ -1,0 +1,15 @@
+{
+  "id": "blender-manual-simulation-zone",
+  "state": "found",
+  "title": "Simulation Zone, Blender manual",
+  "creator": "Blender Foundation",
+  "link": "https://docs.blender.org/manual/en/latest/modeling/geometry_nodes/simulation/simulation_zone.html",
+  "shows": "The exact behaviour of a Simulation Zone",
+  "works": "The geometry that goes in is read in the first picture only",
+  "adapt": "What must move after that stands behind the zone. Our first version of the swarm failed because of this",
+  "ours": "Yes",
+  "needs": [],
+  "licence": "CC-BY-SA 4.0",
+  "read": "The page",
+  "checked": "2026-12-29"
+}

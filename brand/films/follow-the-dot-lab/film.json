@@ -1,0 +1,416 @@
+{
+ "id": "follow-the-dot-lab",
+ "name": "Follow the Dot, the experiment",
+ "seconds": 17,
+ "fps": 30,
+ "seed": 7,
+ "state": "proposed",
+ "stage": "pre-production",
+ "scene": "film_lab.py",
+ "story": {
+  "subject": "One dot of our grid, and what is inside it: a device with all its connections",
+  "meaning": "Security products show a device as a dot. Nobody can see from a dot what is going on in it, so nobody can tell whether it is in danger",
+  "conflict": "The dot is attacked. The attack hides among ordinary connections, and in a heap nobody can find it",
+  "takeaway": "The dot is a device. When its connections are put in order, the attack shows itself, and HookProbe puts them in order",
+  "feeling": "A short shock, then disorder, then the pleasure of seeing it oneself, then calm",
+  "idea": "One dot is many: it opens, its connections stand in rows, and one row is full",
+  "arc": "From one dot that is hit, into the heap of its connections, to an order in which the attacker cannot be missed, and back to the dot",
+  "carries": "The connections. They come out of the dot, stand in rows and go back into it. The attacker's row becomes one point, which is held. The camera rises because one sees an order only from above",
+  "direction": "Low and near while one dot matters, straight above while an order matters, and between the two at the end. The light goes down with the attack and comes back with the decision. Ticks while the rows stand up, faster ticks along the full row, one clear note at the end",
+  "why": "The detector counts exactly what one sees: the different ports of one source. So the picture is the method, and not a decoration for it"
+ },
+ "pictures": [
+  {
+   "see": "The amber dot",
+   "means": "A device in the network that HookProbe watches"
+  },
+  {
+   "see": "The white points",
+   "means": "Its connections. The data is made up"
+  },
+  {
+   "see": "A row",
+   "means": "One visitor, and every port that it used"
+  },
+  {
+   "see": "The full row",
+   "means": "A port scan: sixty different ports. From fifty on, HookProbe slows a source down"
+  },
+  {
+   "see": "The amber ring that closes",
+   "means": "The decision"
+  }
+ ],
+ "voice": "None. The words on the screen and the order of the points tell it",
+ "scenes": [
+  {
+   "id": "one",
+   "from": 0,
+   "to": 3.0,
+   "kind": "illustration",
+   "proof": [
+    "brand/09-channels.md"
+   ],
+   "shows": "One dot lights up amber among many, and its ring opens",
+   "place": "A field of dots at night: the network",
+   "position": "Low above the field",
+   "camera": "Slowly nearer to the amber dot",
+   "light": "One soft light from the upper left. The dot lights the ground beside it",
+   "particles": "None",
+   "sound": "One clear note when the dot lights up",
+   "becomes": "A red point comes from the right",
+   "needs": "The dot grid",
+   "tool": "Blender",
+   "join": [
+    2.9,
+    3.1,
+    "The amber dot",
+    "The red point hits it",
+    "From calm to danger"
+   ],
+   "moves": [
+    "grid.reveal",
+    "node.activate"
+   ],
+   "techniques": [
+    "living-dot",
+    "camera-with-weight"
+   ]
+  },
+  {
+   "id": "hit",
+   "from": 3.0,
+   "to": 5.0,
+   "kind": "illustration",
+   "proof": [
+    "port-scan-detection"
+   ],
+   "shows": "The red point hits the dot. It turns red, and the field around it goes dark",
+   "place": "The same field",
+   "position": "Nearer, at the height of a hand",
+   "camera": "Still on its way to the dot",
+   "light": "The large light falls to half",
+   "particles": "None",
+   "sound": "A knock where it hits",
+   "becomes": "The dot opens",
+   "needs": "The dot grid",
+   "tool": "Blender",
+   "join": [
+    4.9,
+    5.6,
+    "The dot itself",
+    "It opens, and its connections come out",
+    "It was never just a dot"
+   ],
+   "moves": [
+    "shadow.pass"
+   ],
+   "techniques": [
+    "attack",
+    "sound-on-the-event"
+   ]
+  },
+  {
+   "id": "heap",
+   "from": 5.0,
+   "to": 8.5,
+   "kind": "illustration",
+   "sample": true,
+   "proof": [
+    "connection-list"
+   ],
+   "shows": "About a hundred white points come out of the dot and float in a heap, then they begin to stand in rows",
+   "place": "Above the field",
+   "position": "Rising",
+   "camera": "Goes up and back until it looks straight down",
+   "light": "Even. The points have their own light",
+   "particles": "One point is one connection, or one try to connect. Nothing else floats",
+   "sound": "A soft tick for each row that is complete",
+   "becomes": "The heap becomes a table",
+   "needs": "Made-up connections, from film_lab.py",
+   "tool": "Blender",
+   "join": [
+    6.7,
+    8.6,
+    "The points",
+    "Each one goes to its row and its column",
+    "From disorder to order"
+   ],
+   "techniques": [
+    "one-dot-is-many"
+   ]
+  },
+  {
+   "id": "order",
+   "from": 8.5,
+   "to": 13.0,
+   "kind": "illustration",
+   "sample": true,
+   "proof": [
+    "port-scan-detection",
+    "os/kernel/kernel/src/ratelimit.rs"
+   ],
+   "shows": "Twelve rows have a few points, one row is full from end to end. It turns red from left to right",
+   "place": "A table without lines: a row is a visitor, a column is a port",
+   "position": "Straight above",
+   "camera": "Almost still, so that one can look",
+   "light": "Even. The other rows step back",
+   "particles": "The same points",
+   "sound": "Ticks along the full row, then nothing",
+   "becomes": "Everything goes back into the dot, and the full row becomes one point",
+   "needs": "The same connections",
+   "tool": "Blender, and in version B a page for the notes",
+   "join": [
+    12.9,
+    14.1,
+    "The points",
+    "The ordinary ones return to the dot, the red ones become one",
+    "The device is whole again, and the attacker is one thing that one can hold"
+   ],
+   "techniques": [
+    "particle"
+   ]
+  },
+  {
+   "id": "seen",
+   "from": 13.0,
+   "to": 17,
+   "kind": "illustration",
+   "proof": [
+    "port-scan-detection",
+    "enforcement-in-view"
+   ],
+   "shows": "The dot is amber again. The red point stands beside it, and an amber ring closes around it",
+   "place": "The field from the beginning",
+   "position": "Above and a little to the side",
+   "camera": "Comes down again and rests",
+   "light": "The large light comes back",
+   "particles": "None",
+   "sound": "The ring closes, and the clear note from the beginning comes back",
+   "becomes": "The end",
+   "needs": "The dot grid",
+   "tool": "Blender",
+   "moves": [
+    "detection.confirm"
+   ],
+   "techniques": [
+    "light-from-the-dot",
+    "note-of-recognition"
+   ]
+  }
+ ],
+ "words": [
+  {
+   "id": "one",
+   "place": "head",
+   "in": 0.6,
+   "out": 2.6,
+   "parts": [
+    {
+     "after": 0,
+     "style": "head",
+     "text": "One dot."
+    }
+   ]
+  },
+  {
+   "id": "hit",
+   "place": "head",
+   "in": 3.1,
+   "out": 4.9,
+   "parts": [
+    {
+     "after": 0,
+     "style": "head",
+     "text": "Under attack."
+    }
+   ]
+  },
+  {
+   "id": "device",
+   "place": "head",
+   "in": 5.1,
+   "out": 8.5,
+   "parts": [
+    {
+     "after": 0,
+     "style": "head",
+     "text": "It is a device on your network."
+    }
+   ]
+  },
+  {
+   "id": "rows",
+   "place": "head",
+   "in": 8.7,
+   "out": 12.9,
+   "parts": [
+    {
+     "after": 0,
+     "style": "head",
+     "text": "Each row is a visitor."
+    },
+    {
+     "after": 1.7,
+     "style": "head",
+     "text": "One tries sixty doors."
+    }
+   ]
+  },
+  {
+   "id": "seen",
+   "place": "head",
+   "in": 13.9,
+   "out": 17,
+   "parts": [
+    {
+     "after": 0,
+     "style": "head",
+     "text": "HookProbe sees the attack."
+    }
+   ]
+  },
+  {
+   "id": "mark",
+   "place": "mark",
+   "in": 0.6,
+   "out": 17,
+   "parts": [
+    {
+     "after": 0,
+     "style": "label",
+     "text": "Illustration with sample data"
+    }
+   ]
+  }
+ ],
+ "cues": [
+  {
+   "play": "hold",
+   "at": 0,
+   "to": 17,
+   "steps": [
+    0,
+    7
+   ],
+   "level": 0.03,
+   "rise": 1.5,
+   "fall": 2
+  },
+  {
+   "play": "rush",
+   "level": 0.1
+  },
+  {
+   "play": "node",
+   "on": "wakes",
+   "level": 0.18
+  },
+  {
+   "play": "knock",
+   "on": "hit",
+   "level": 0.5
+  },
+  {
+   "play": "latch",
+   "on": "opens",
+   "takes": 0.6,
+   "level": 0.08
+  },
+  {
+   "play": "note",
+   "on": "row",
+   "steps": [
+    24,
+    26,
+    28,
+    31,
+    33,
+    36,
+    38,
+    40,
+    43,
+    45,
+    48,
+    50,
+    52
+   ],
+   "level": 0.045,
+   "length": 0.4
+  },
+  {
+   "play": "note",
+   "on": "tried",
+   "steps": [
+    12,
+    14,
+    16,
+    19,
+    21,
+    24,
+    26,
+    28,
+    31,
+    33
+   ],
+   "level": 0.08,
+   "length": 0.5
+  },
+  {
+   "play": "knock",
+   "on": "one",
+   "level": 0.18
+  },
+  {
+   "play": "latch",
+   "on": "seen",
+   "takes": 0.9,
+   "level": 0.12
+  },
+  {
+   "play": "node",
+   "on": "seen",
+   "level": 0.18
+  }
+ ],
+ "sources": [
+  {
+   "part": "Pictures",
+   "source": "Drawn by tools/brand/film_lab.py. Our own"
+  },
+  {
+   "part": "Data",
+   "source": "Made up in tools/brand/film_lab.py. The addresses are reserved for examples (RFC 5737)"
+  },
+  {
+   "part": "Sound",
+   "source": "Calculated by tools/brand/film_sound.py. Our own"
+  },
+  {
+   "part": "The notes of version B",
+   "source": "Drawn by notes.html beside this file, or by Motion Canvas (MIT licence) in a trial outside this repository"
+  },
+  {
+   "part": "The plate of version C",
+   "source": "Calculated by tools/brand/bench.py as a stand-in. No model made it, and none was asked"
+  }
+ ],
+ "formats": {
+  "16x9": {
+   "size": [
+    1280,
+    720
+   ],
+   "units": 1.3333333,
+   "safe": [
+    60,
+    64,
+    40,
+    64
+   ],
+   "head": "h2",
+   "wide": 620
+  }
+ },
+ "looks": []
+}

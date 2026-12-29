@@ -1,0 +1,67 @@
+{
+  "id": "logo-resolution",
+  "state": "tested",
+  "version": "0.1.0",
+  "name": "The logo has room",
+  "category": "transitions",
+  "also": [
+    "logo",
+    "ending",
+    "brand",
+    "outro",
+    "resolution"
+  ],
+  "purpose": "This was HookProbe",
+  "feels": "Quiet. The story is over, and one knows who told it",
+  "looks": "The grid goes dark on the left and makes room. One amber dot stays on the right. The logo arrives whole, and nothing moves after it",
+  "use": "as the last three seconds of a film that already felt like us",
+  "avoid": "as an opening, or to rescue a film that could be from anybody",
+  "assets": [
+    "The dot grid of brand/channels.json",
+    "brand/logo/hookprobe-logo-white.svg"
+  ],
+  "inputs": [
+    "Where the lit dot stands"
+  ],
+  "behaves": "The dots go out from the left to the right. The logo rises by 12 units and appears, once, as one piece. Then it holds",
+  "camera": "It comes to rest square before the logo appears",
+  "light": "Flat. The ground is Jet Black, exactly",
+  "sound": "The chord `everyone` when the logo arrives, and then silence",
+  "build": "`logo_resolution`: the logo file as a picture with its own colours",
+  "engines": [
+    "Blender"
+  ],
+  "needs": [],
+  "reuse": "The place of the lit dot may be the place where the story left it",
+  "cost": "Under one minute for 4 seconds",
+  "brand": "The approved file. It never turns, grows, breaks or draws itself. No dot touches it",
+  "movements": [
+    "logo.intro",
+    "node.activate"
+  ],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "The movement `logo.intro`. The order asked for no ordinary logo animation, so the grid does the moving, and the logo does not",
+  "references": [
+    "ducky-particle-flow-logo"
+  ],
+  "checks": [
+    "The logo is whole in every picture in which it can be seen",
+    "It is the last thing that moves",
+    "The room around it is at least as large as its emblem"
+  ],
+  "example": {
+    "file": "tools/brand/film_examples.py",
+    "name": "logo-resolution",
+    "seconds": 4
+  },
+  "preview": {
+    "file": "brand/motion-library/logo-resolution.jpg",
+    "sha256": "b353953aa631764377bedfd0021d4f60aaad1e0530cee64094f3f454f8e5dd4a"
+  },
+  "tested": {
+    "day": "2026-12-29",
+    "with": "Blender 5.3.0",
+    "code": "a57681b53e0922f2",
+    "seen": "The dots make room, the logo arrives whole in the empty half, and the lit dot stays on the right. Nothing moves after it"
+  }
+}

@@ -1,0 +1,70 @@
+{
+  "id": "hardware-reveal",
+  "state": "tested",
+  "version": "0.1.0",
+  "name": "Light finds the hardware",
+  "category": "camera",
+  "also": [
+    "macro photography",
+    "close-up",
+    "product shot",
+    "rack focus",
+    "reveal",
+    "reflection",
+    "cm5",
+    "device",
+    "board",
+    "chip"
+  ],
+  "purpose": "This is a real thing, made with care",
+  "feels": "Respect, and the wish to touch it",
+  "looks": "Dark. A low light goes along the board, an edge shines, then the top of the processor, and the sharp place comes to rest on it",
+  "use": "when hardware is shown for the first time, and only then",
+  "avoid": "for a list of features, or when the board in the picture is not the one that somebody can buy",
+  "assets": [
+    "The device in film_journey.py"
+  ],
+  "inputs": [
+    "The path of the lamp",
+    "From where to where the sharp place goes"
+  ],
+  "behaves": "The light travels, and the camera hardly does. What was dark becomes readable from the front to the back",
+  "camera": "Low, 50 mm, slowly nearer. The sharp place goes from the small parts to the processor",
+  "light": "One low lamp from the side makes every edge, and a large weak one comes later. No coloured light",
+  "sound": "A quiet chord when the processor is sharp",
+  "build": "`hardware_reveal`: a lamp with a path, and the `focus` of the camera",
+  "engines": [
+    "Blender"
+  ],
+  "needs": [],
+  "reuse": "Any object with real edges. The path of the lamp is one line",
+  "cost": "About two minutes for 5 seconds",
+  "brand": "No fantasy hardware: only parts that exist, and no light in a colour that is not ours",
+  "movements": [],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "Light that grazes a surface is old in photography. We take it because it hides nothing: it shows the form",
+  "references": [
+    "proffitt-pull-focus",
+    "blender-manual-cameras"
+  ],
+  "checks": [
+    "Nothing burns out for longer than the light needs to pass",
+    "At the end the processor is the sharpest place",
+    "A person who knows the board recognises it"
+  ],
+  "example": {
+    "file": "tools/brand/film_examples.py",
+    "name": "hardware-reveal",
+    "seconds": 5
+  },
+  "preview": {
+    "file": "brand/motion-library/hardware-reveal.jpg",
+    "sha256": "800118025da119c237ab4c1947517c7af7d113e443cca2ab2e81566b71717db7"
+  },
+  "tested": {
+    "day": "2026-12-29",
+    "with": "Blender 5.3.0",
+    "code": "4b09cad004f18815",
+    "seen": "A line of light finds the edge of the processor, passes over its lid and leaves it dark and calm. The metal is grey and never a white patch"
+  }
+}

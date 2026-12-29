@@ -1,0 +1,100 @@
+{
+  "id": "mission-control-reveal",
+  "state": "tested",
+  "version": "0.1.0",
+  "name": "The real page",
+  "category": "graphics",
+  "also": [
+    "screen",
+    "dashboard",
+    "product",
+    "ui",
+    "mission control",
+    "screenshot"
+  ],
+  "purpose": "This is not a picture for an idea. This is the product",
+  "feels": "Confidence: what the story told is there, on a screen, with the same words",
+  "looks": "One line of a page, near and a little to the side. The camera goes back until the whole page of Mission Control stands square",
+  "use": "after the idea was understood, to show where a person finds it",
+  "avoid": "in the first seconds, or for a page that does not show what the story told",
+  "assets": [
+    "A built Mission Control in os/mission-control/dist",
+    "brand/films/data/port-scan.json"
+  ],
+  "inputs": [
+    "The address of the page",
+    "The line to begin with"
+  ],
+  "behaves": "The page does not move and does not change. Only the eye does",
+  "camera": "It begins at the line that matters and ends square, in front of the whole page, with time to read",
+  "light": "None on the page. It has its own light and its exact colours",
+  "sound": "A quiet chord when it stands square",
+  "build": "`mission_control_reveal`: film_page.py opens the real page with sample data, and the browser says where the line is",
+  "engines": [
+    "Blender",
+    "Chromium"
+  ],
+  "needs": [],
+  "reuse": "Any page of the product. The line is found by its name on the page",
+  "cost": "Under one minute for 5 seconds, and a built Mission Control",
+  "brand": "The page is never drawn again, never cut into parts and never improved. It says that the data is a sample",
+  "movements": [
+    "scene.transition"
+  ],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "Known from many product films. We leave out the tilting windows and the parts that fly: they hide that it is real",
+  "references": [
+    "arsacre-explainer",
+    "arsacre-saas-masterclass"
+  ],
+  "checks": [
+    "The page is photographed and not drawn",
+    "The words \"sample data\" can be read",
+    "It stands square for at least a second"
+  ],
+  "example": {
+    "file": "tools/brand/film_examples.py",
+    "name": "mission-control-reveal",
+    "seconds": 5,
+    "page": {
+      "site": "os/mission-control/dist",
+      "answers": "brand/films/data/port-scan.json",
+      "clock": 1798492470,
+      "theme": "dark",
+      "size": [
+        1280,
+        720
+      ],
+      "scale": 2
+    },
+    "screens": [
+      {
+        "open": "/investigate/incident/?id=inc:heqk:203.0.113.7",
+        "steps": [
+          {
+            "until": "document.body.innerText.includes('Port scan from')"
+          },
+          {
+            "do": "document.getElementById('tab-graph').click()"
+          }
+        ],
+        "find": {
+          "node": {
+            "css": ".chain-node",
+            "nth": 1
+          }
+        }
+      }
+    ]
+  },
+  "preview": {
+    "file": "brand/motion-library/mission-control-reveal.jpg",
+    "sha256": "5fa9b486cf728980a4ae9022c93f566013cbe718c3c603d394da852fea3d4f83"
+  },
+  "tested": {
+    "day": "2026-12-29",
+    "with": "Blender 5.3.0",
+    "code": "e4bc825c873ebcc4",
+    "seen": "It begins at one line of the real page and ends with the whole page, square, with the words Mission Control with sample data below it"
+  }
+}

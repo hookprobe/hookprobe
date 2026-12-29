@@ -1,0 +1,48 @@
+{
+  "id": "climbing-notes",
+  "state": "proposed",
+  "version": "0.1.0",
+  "name": "Notes that climb",
+  "category": "sound",
+  "also": [
+    "scale",
+    "melody",
+    "progress",
+    "motif"
+  ],
+  "purpose": "It gets further, and it gets more",
+  "feels": "Hope",
+  "looks": "Not to be seen: a note for each step, each a little higher, from changing sides",
+  "use": "when something spreads or a count goes up, for at most ten steps",
+  "avoid": "for bad news, or for more steps than one can count",
+  "assets": [],
+  "inputs": [
+    "The steps"
+  ],
+  "behaves": "Each step gets the next note of one scale. The later ones are softer",
+  "camera": "Any",
+  "light": "Any",
+  "sound": "`note` with a list of steps",
+  "build": "`steps` in the cues, on a moment that happens several times",
+  "engines": [
+    "Blender",
+    "film_sound.py"
+  ],
+  "needs": [],
+  "reuse": "Any row of events",
+  "cost": "None",
+  "brand": "The steps are those of one chord, the one of the logo, so scenes fit together",
+  "movements": [],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "Ours",
+  "references": [],
+  "checks": [
+    "It ends before it becomes a melody",
+    "Each note has its event in the picture"
+  ],
+  "example": {
+    "file": "tools/brand/film_examples.py",
+    "name": "network-awakens",
+    "seconds": 5
+  }
+}

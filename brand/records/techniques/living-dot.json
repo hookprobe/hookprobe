@@ -1,0 +1,68 @@
+{
+  "id": "living-dot",
+  "state": "tested",
+  "version": "0.1.0",
+  "name": "The living dot",
+  "category": "systems",
+  "also": [
+    "node",
+    "breathing",
+    "idle",
+    "glow",
+    "awake",
+    "organic motion"
+  ],
+  "purpose": "This dot stands for something real, and somebody watches over it",
+  "feels": "Calm attention. One understands that the dot is not a decoration: its neighbours answer it",
+  "looks": "A dark field of dots. One becomes amber, its ring opens, and the light of its neighbours rises and falls with it",
+  "use": "at the beginning of a story about one device, before anything happens to it",
+  "avoid": "where nothing will happen to the dot later, or as a loop behind a text",
+  "assets": [
+    "The dot grid of brand/channels.json"
+  ],
+  "inputs": [
+    "When the dot wakes"
+  ],
+  "behaves": "The dot arrives in half a second and then breathes by a tenth, once in 2.4 seconds. The neighbours follow it, weaker with distance, over a slow noise. No dot leaves its place",
+  "camera": "Low above the field, slowly nearer. It never circles the dot",
+  "light": "One soft light from the upper left. The dot lights the ground beside it and has no halo",
+  "sound": "The clear note `node` when the dot lights up. Then almost nothing",
+  "build": "`living_dot`: a level for every dot, made of noise and of the distance to the lit one",
+  "engines": [
+    "Blender"
+  ],
+  "needs": [],
+  "reuse": "The breath and the reach of the neighbours are two numbers. It works for any field that has one important point",
+  "cost": "About one minute for 5 seconds at 960 by 540",
+  "brand": "One lit dot, in Sunlit Clay. A dot changes its light and its size, never its place",
+  "movements": [
+    "grid.reveal",
+    "node.activate"
+  ],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "Ours. The order asked for a node that becomes visually alive; we let the neighbours answer it, because blinking alone is only a signal",
+  "references": [
+    "ducky-particle-flow-loop",
+    "marriott-technique"
+  ],
+  "checks": [
+    "One dot is amber, and no other",
+    "No dot changes its place",
+    "The breath is not noticed as blinking: at most one tenth of the size"
+  ],
+  "example": {
+    "file": "tools/brand/film_examples.py",
+    "name": "living-dot",
+    "seconds": 4
+  },
+  "preview": {
+    "file": "brand/motion-library/living-dot.jpg",
+    "sha256": "c26d708f65d4d3407b024497d965f756c4dbf378ec25a21e1f17e34f15dd4d20"
+  },
+  "tested": {
+    "day": "2026-12-29",
+    "with": "Blender 5.3.0",
+    "code": "a23a138394c70ee8",
+    "seen": "The dot lights up, the ring closes around it, and the light of its neighbours rises and falls with it. No dot moves"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "id": "marriott-technique",
+  "state": "found",
+  "title": "This Animation Technique Works Every Time",
+  "creator": "Ben Marriott",
+  "link": "https://www.youtube.com/watch?v=ythBGTLjot8",
+  "shows": "One principle of motion design, by its title and text",
+  "works": "A simple form with good timing says more than a rich one with bad timing",
+  "adapt": "Our forms stay a dot, a ring and a line. The timing in brand/motion.json carries the feeling",
+  "ours": "Yes",
+  "needs": [],
+  "licence": "YouTube's standard licence: watch it and learn from it. No picture, sound, file or layout of it may be used",
+  "read": "The title, the page and its text. Nobody has watched it with `library.py study` yet",
+  "checked": "2026-12-29"
+}

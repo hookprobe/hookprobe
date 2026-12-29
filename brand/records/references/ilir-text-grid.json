@@ -1,0 +1,15 @@
+{
+  "id": "ilir-text-grid",
+  "state": "found",
+  "title": "How To Build A Text Grid In Geometry Nodes",
+  "creator": "Ilir Beqiri",
+  "link": "https://www.youtube.com/watch?v=S2MPE_wcmBg",
+  "shows": "Letters that appear in a grid because the dots inside them change",
+  "works": "A word is made of the same matter as the picture",
+  "adapt": "Not for words that must be read, and never for the logo. Kept as a warning and as an idea for a large single number",
+  "ours": "Yes",
+  "needs": [],
+  "licence": "YouTube's standard licence: watch it and learn from it. No picture, sound, file or layout of it may be used",
+  "read": "The title, the page and its text. Nobody has watched it with `library.py study` yet",
+  "checked": "2026-12-29"
+}

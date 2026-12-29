@@ -1,0 +1,65 @@
+{
+  "id": "words-in-space",
+  "state": "tested",
+  "version": "0.1.0",
+  "name": "Words that stand in the place",
+  "category": "graphics",
+  "also": [
+    "3d text",
+    "labels",
+    "typography",
+    "annotation",
+    "text in space"
+  ],
+  "purpose": "This is the name of that",
+  "feels": "One reads and sees at the same time",
+  "looks": "A short word stands beside the thing that it names, at its height, and has its angle",
+  "use": "for names and questions of up to four words, beside the thing",
+  "avoid": "for a sentence. That is a headline: it lies flat on the picture and Chromium draws it",
+  "assets": [
+    "Inter"
+  ],
+  "inputs": [
+    "The words, the thing, the time"
+  ],
+  "behaves": "It appears when the thing matters and leaves with it",
+  "camera": "The words are turned to where the camera will be when they must be read",
+  "light": "None. They have their own colour",
+  "sound": "None of their own",
+  "build": "`Stage.words`, with our own letters",
+  "engines": [
+    "Blender"
+  ],
+  "needs": [],
+  "reuse": "Every scene. The angle comes from the camera",
+  "cost": "Little",
+  "brand": "Inter. White or the light grey. At least as high as the smallest text on the poster of the film",
+  "movements": [
+    "typography.reveal"
+  ],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "Known from titles in films",
+  "references": [
+    "arsacre-explainer"
+  ],
+  "checks": [
+    "It can be read on a phone",
+    "It stands on no dot",
+    "It belongs to one thing, and one sees which"
+  ],
+  "example": {
+    "file": "tools/brand/film_examples.py",
+    "name": "detection-layers",
+    "seconds": 5
+  },
+  "preview": {
+    "file": "brand/motion-library/detection-layers.jpg",
+    "sha256": "332b2e1e501e8ab0f9e8fadf0bc58e0c780be0feb539d3d4c31076b666e53623"
+  },
+  "tested": {
+    "day": "2026-12-29",
+    "with": "Blender 5.3.0",
+    "code": "80cc564a8f1ee394",
+    "seen": "The red ball falls through two floors, each with its question on the left, and stays on the third, where a ring closes around it. Every question can be read and none lies on a dot"
+  }
+}

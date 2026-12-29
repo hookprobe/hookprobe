@@ -1,0 +1,15 @@
+{
+  "id": "blender-simulation-nodes",
+  "state": "found",
+  "title": "Simulation Nodes: Making Nodes Come to Life",
+  "creator": "Blender",
+  "link": "https://www.youtube.com/watch?v=H2NRCcsX9Xo",
+  "shows": "What a Simulation Zone is and what it remembers",
+  "works": "It explains the one rule: each picture is made from the one before",
+  "adapt": "A film draws its pictures in their order, or not at all. film_kit.py steps through every one",
+  "ours": "Yes",
+  "needs": [],
+  "licence": "YouTube's standard licence: watch it and learn from it. No picture, sound, file or layout of it may be used",
+  "read": "The title, the page and its text. Nobody has watched it with `library.py study` yet",
+  "checked": "2026-12-29"
+}

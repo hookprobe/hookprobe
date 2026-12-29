@@ -1,0 +1,45 @@
+{
+  "id": "match-on-shape",
+  "state": "proposed",
+  "version": "0.1.0",
+  "name": "Two scenes, one shape",
+  "category": "transitions",
+  "also": [
+    "match cut",
+    "graphic match",
+    "object to object"
+  ],
+  "purpose": "This is that",
+  "feels": "The pleasure of having understood it oneself",
+  "looks": "The lit dot of one scene is, in the same place of the picture and in the same size, something else in the next",
+  "use": "to say that two things are the same thing, seen twice",
+  "avoid": "for two things that only look alike",
+  "assets": [],
+  "inputs": [
+    "The shape in both scenes"
+  ],
+  "behaves": "A cut, in the middle of the same movement. Nothing is blended",
+  "camera": "The place, the size and the speed in the picture are the same before and after",
+  "light": "The colour of the shape stays. All else may change",
+  "sound": "It goes on across the cut, without a new beginning",
+  "build": "Two scenes with `Stage.seen` to measure the place of the shape in both",
+  "engines": [
+    "Blender"
+  ],
+  "needs": [],
+  "reuse": "Any two scenes with a round thing in them",
+  "cost": "None",
+  "brand": "The shape is the dot or the ring. The logo is never part of it",
+  "movements": [
+    "scene.transition"
+  ],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "Old in cinema",
+  "references": [
+    "som-match-cuts"
+  ],
+  "checks": [
+    "The shape jumps by less than 4 pixels",
+    "Somebody can say why the two are the same"
+  ]
+}

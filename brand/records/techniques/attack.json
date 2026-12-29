@@ -1,0 +1,67 @@
+{
+  "id": "attack",
+  "state": "tested",
+  "version": "0.1.0",
+  "name": "The attack",
+  "category": "systems",
+  "also": [
+    "hit",
+    "impact",
+    "state change",
+    "alarm",
+    "red"
+  ],
+  "purpose": "Something ordinary was hit, and from now on it is not the same",
+  "feels": "A short shock, and then relief that it was seen",
+  "looks": "A red point comes fast from the side and hits the lit dot. The dot turns red, the field goes dark around it, from dot to dot, and an amber ring closes",
+  "use": "at the turning point of a story, once",
+  "avoid": "for a warning that has no consequence, twice in one film, or to make a dull scene louder",
+  "assets": [
+    "The dot grid of brand/channels.json"
+  ],
+  "inputs": [
+    "When it hits, from which side",
+    "When it is seen"
+  ],
+  "behaves": "It gets faster until it hits. The dot gives way by a fifth of a step and comes back. The dark goes outward along the rows. A second later the ring closes, and that is the decision",
+  "camera": "It is on its way before the hit and comes to rest square after the ring has closed. It does not shake",
+  "light": "The large light falls to half within half a second. The dark tells the danger, not more red",
+  "sound": "`knock` at the hit, `latch` while the ring closes, `node` when it is shut",
+  "build": "`attack`: a front that runs outward over the number of steps, each dot with a small delay of its own",
+  "engines": [
+    "Blender"
+  ],
+  "needs": [],
+  "reuse": "The place, the direction and the two moments are numbers. The dark can leave out what is protected",
+  "cost": "About one minute for 4 seconds",
+  "brand": "Raspberry only for the event. Amber for the ring, because a ring that closes is a decision. No skull, no broken glass, no flash",
+  "movements": [
+    "shadow.pass",
+    "detection.confirm"
+  ],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "Ours. The shadow of the movement `shadow.pass`, with the cause of it in the picture",
+  "references": [
+    "marriott-technique"
+  ],
+  "checks": [
+    "The hit is one picture that one can point at, and the sound starts there",
+    "Never more than three flashes in a second",
+    "The ring closes after the hit and never before"
+  ],
+  "example": {
+    "file": "tools/brand/film_examples.py",
+    "name": "attack",
+    "seconds": 4
+  },
+  "preview": {
+    "file": "brand/motion-library/attack.jpg",
+    "sha256": "070ff371f7635589e0bbc32353dcf687ba32efac583508b18bd6f91ba288d9cd"
+  },
+  "tested": {
+    "day": "2026-12-29",
+    "with": "Blender 5.3.0",
+    "code": "58f7599a78dfe401",
+    "seen": "The red point comes from the right, the dot turns red, the dark runs outward, and the ring closes a second later. The hit is one picture"
+  }
+}

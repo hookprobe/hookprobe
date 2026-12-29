@@ -1,0 +1,45 @@
+{
+  "id": "light-in-air",
+  "state": "proposed",
+  "version": "0.1.0",
+  "name": "Light in the air",
+  "category": "effects",
+  "also": [
+    "volumetric light",
+    "fog",
+    "god rays",
+    "atmosphere",
+    "haze"
+  ],
+  "purpose": "This place is large, and there is air in it",
+  "feels": "Depth and quiet",
+  "looks": "A weak beam that one sees because there is dust in the air",
+  "use": "once, for a room or a device that needs size",
+  "avoid": "for the grid, for words, or because a scene looks empty",
+  "assets": [
+    "The device in film_journey.py"
+  ],
+  "inputs": [
+    "The way of the beam, and how thick the air is"
+  ],
+  "behaves": "The beam stands still, and the camera moves through it",
+  "camera": "It crosses the beam, slowly",
+  "light": "One lamp and a volume of very little density",
+  "sound": "None",
+  "build": "A Principled Volume in a box around the place. EEVEE draws it, with noise that needs many samples",
+  "engines": [
+    "Blender"
+  ],
+  "needs": [],
+  "reuse": "Scenes with hardware",
+  "cost": "Much: several times the samples of other scenes. It has to be measured first",
+  "brand": "White light, never a colour. Our rule against a glow must allow it first: the operator decides",
+  "movements": [],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "Known from photography and stages",
+  "references": [],
+  "checks": [
+    "It shows no bands on a phone",
+    "The scene is worse without it"
+  ]
+}

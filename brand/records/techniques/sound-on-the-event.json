@@ -1,0 +1,52 @@
+{
+  "id": "sound-on-the-event",
+  "state": "proposed",
+  "version": "0.1.0",
+  "name": "The sound is what one sees",
+  "category": "sound",
+  "also": [
+    "impact",
+    "sync",
+    "foley",
+    "spatial sound",
+    "stereo",
+    "event"
+  ],
+  "purpose": "It has weight, and it is there",
+  "feels": "One believes the picture",
+  "looks": "Not to be seen: the sound begins in the picture in which the thing happens, on the side where it happens",
+  "use": "for each event that matters, and for no other",
+  "avoid": "for a movement that means nothing, or to cover a cut",
+  "assets": [],
+  "inputs": [
+    "The moments of the scene"
+  ],
+  "behaves": "The scene says what happens when and where, and film_sound.py makes the sound from that. A changed picture changes the sound",
+  "camera": "The side comes from the place in the picture",
+  "light": "Any",
+  "sound": "`knock` for a hit, `note` for a step, `latch` for something that closes, `node` for something that is understood",
+  "build": "`Stage.moment` writes the moments, and `cues` name the voices",
+  "engines": [
+    "Blender",
+    "film_sound.py"
+  ],
+  "needs": [],
+  "reuse": "Every scene. No sound file is needed",
+  "cost": "None",
+  "brand": "The eight voices of brand/motion.json. No sirens, no heartbeat, no alarm",
+  "movements": [],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "The sound of \"Follow the Dot\", used as it is",
+  "references": [
+    "vaughan-behind-the-scenes"
+  ],
+  "checks": [
+    "The sound and the event are in the same picture",
+    "With the sound off the film is still understood"
+  ],
+  "example": {
+    "file": "tools/brand/film_examples.py",
+    "name": "attack",
+    "seconds": 4
+  }
+}

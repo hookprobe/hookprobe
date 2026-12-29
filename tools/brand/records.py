@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
-"""What we know about ourselves, one JSON file each: brand/records/<kind>/<id>.json. The kinds are claims (what we may say), assets (what we
-may show), productions (work that makes assets) and pages (why a page exists). The formats are in brand/08-brand-brain.md.
+"""What we know about ourselves, one JSON file each: brand/records/<kind>/<id>.json. The kinds are claims (what we may say), assets (what we may
+show), productions (work that makes assets), pages (why a page exists), techniques (how we move) and references (whom we learned that from).
+The formats are in brand/08-brand-brain.md. techniques.py holds the rules of the last two.
 
     tools/brand/records.py             check the records (rules K2 and K3); exit 1 on any finding
     tools/brand/records.py --due       list the records somebody should look at again; never fails
@@ -18,7 +19,13 @@ import os
 import re
 import sys
 
-FOLDER, KINDS = "brand/records", ("assets", "claims", "pages", "productions")
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+import techniques  # noqa: E402
+
+FOLDER, KINDS = "brand/records", ("assets", "claims", "pages", "productions", "references", "techniques")
 FIELDS = {"claims": {"id": str, "state": str, "claim": str, "status": str, "evidence": list, "checked": str, "never": list, "about": str},
           "assets": {"id": str, "state": str, "name": str, "kind": str, "file": str, "for": str, "rights": dict, "claims": list, "review": str},
           "pages": {"id": str, "state": str, "path": str, "purpose": str, "audience": str, "intent": str, "topic": str, "claims": list, "review": str},
@@ -103,6 +110,8 @@ def digest(path: str) -> str:
 
 def form(rec: dict, kind: str = "claims") -> list:
     """What is wrong with the fields of one record. The rest can be read safely only when this is empty."""
+    if kind in techniques.WHOLE:
+        return techniques.form(rec, kind)
     fields, extra = FIELDS[kind], {f for need in STATES.values() for f in need} | set(EXTRA[kind])
     out = [f"{k} is missing" for k in fields if k not in rec]
     out += [f"{k} is not a {t.__name__}" for k, t in fields.items() if k in rec and not isinstance(rec[k], t)]
@@ -332,6 +341,10 @@ def findings(root: str, rules: dict, words, shared: dict = None) -> list:
             if not wrong:
                 if rec["id"] != name or not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", name):
                     wrong.append("the id is the name of the file: small letters, digits and hyphens")
+                if kind in techniques.WHOLE:             # they have states of their own: nobody publishes a technique
+                    wrong += techniques.state_findings(rec, kind, recs, PULL) + techniques.record_findings(rec, name, kind, known, root, rules, words, day)
+                    out += [f"K2 {at}: {w}" for w in wrong]
+                    continue
                 wrong += state_findings(rec, recs) + {"claims": lambda: text_findings(rec, rules, words), "assets": lambda: asset_findings(rec, name, {**known, "assets": recs}, root, rules, words),  # noqa: B023
                                                       "pages": lambda: page_findings(rec, name, known, rules, words), "productions": lambda: production_findings(rec, known, rules, words)}[kind]()  # noqa: B023
                 if kind == "claims" and (rec["state"] not in STATES or rec["state"] in LIVE):      # a claim that nobody may use any more needs no proof
@@ -378,6 +391,7 @@ def asset_rows(kinds: dict, templates: bool) -> list:
 def due(kinds: dict, today: datetime.date) -> list:
     out = [f"{name}: look at it again since {rec['review']}. {rec.get('file') or rec['path']}" for kind in ("assets", "pages") for name, rec in kinds.get(kind, {}).items()
            if not form(rec, kind) and rec["state"] in LIVE and day(rec["review"]) and day(rec["review"]) < today]
+    out += [f"{name}: draw it again and look, it was tested on {rec['tested']['day']}" for name, rec in kinds.get("techniques", {}).items() if rec.get("state") == "approved" and not (today - day(rec["tested"]["day"])).days <= 365]
     return out + [f"{name}: checked {rec['checked']}. {rec.get('claim', '')}" for name, rec in kinds.get("claims", {}).items() if rec.get("state") in LIVE and stale(rec, today)]
 
 
@@ -409,5 +423,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     sys.exit(main())

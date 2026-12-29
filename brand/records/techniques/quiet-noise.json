@@ -1,0 +1,60 @@
+{
+  "id": "quiet-noise",
+  "state": "tested",
+  "version": "0.1.0",
+  "name": "Quiet noise",
+  "category": "systems",
+  "also": [
+    "noise",
+    "organic",
+    "random",
+    "deterministic",
+    "flicker"
+  ],
+  "purpose": "It is alive, but nothing happens",
+  "feels": "Calm. One does not notice it, and would miss it",
+  "looks": "The light of the dots is not quite even, and it drifts",
+  "use": "under a scene that must wait for something",
+  "avoid": "where people must read, or where a change of light means an event",
+  "assets": [],
+  "inputs": [
+    "How strong, how fast"
+  ],
+  "behaves": "A soft noise in place and time, for the light only. It has a fixed beginning, so it is the same in every drawing",
+  "camera": "Any",
+  "light": "Its range is at most a third of the light of a resting dot",
+  "sound": "None",
+  "build": "`Net.noise` and `Net.drift`: noise with the time as its fourth number",
+  "engines": [
+    "Blender"
+  ],
+  "needs": [],
+  "reuse": "Every grid",
+  "cost": "None",
+  "brand": "The places of the grid dots never follow it",
+  "movements": [],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "Known from every procedural work. That only the light may drift is our rule",
+  "references": [
+    "ducky-particle-flow-loop"
+  ],
+  "checks": [
+    "Nobody takes it for a signal",
+    "It is the same in every drawing"
+  ],
+  "example": {
+    "file": "tools/brand/film_examples.py",
+    "name": "living-dot",
+    "seconds": 4
+  },
+  "preview": {
+    "file": "brand/motion-library/living-dot.jpg",
+    "sha256": "c26d708f65d4d3407b024497d965f756c4dbf378ec25a21e1f17e34f15dd4d20"
+  },
+  "tested": {
+    "day": "2026-12-29",
+    "with": "Blender 5.3.0",
+    "code": "a23a138394c70ee8",
+    "seen": "The dot lights up, the ring closes around it, and the light of its neighbours rises and falls with it. No dot moves"
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "id": "macro-dive",
+  "state": "tested",
+  "version": "0.1.0",
+  "name": "The macro dive",
+  "category": "transitions",
+  "also": [
+    "scale change",
+    "zoom",
+    "network to device",
+    "crane",
+    "dolly",
+    "match cut"
+  ],
+  "purpose": "The dot on the map is this device, on this table",
+  "feels": "Surprise, and then trust: it is a real thing",
+  "looks": "One looks down on the grid. The camera sinks, the dark opens, and the amber dot is a light on the processor of a small computer",
+  "use": "where a story goes from the idea of a network to the thing that stands in the house",
+  "avoid": "to show hardware for its own sake, or twice in the same film",
+  "assets": [
+    "The dot grid of brand/channels.json",
+    "The device in film_journey.py"
+  ],
+  "inputs": [
+    "The place on the device",
+    "When the dark opens"
+  ],
+  "behaves": "One movement without a stop. The grid goes out from the outside to the middle while the dark under it opens. The dot sinks onto the chip",
+  "camera": "From straight above to a low side view, always at the dot. The softness grows as it gets nearer, as in a real macro lens",
+  "light": "The device is lit only when the dark has opened. The metal shows a window",
+  "sound": "The air of the camera, and a chord when the chip is there",
+  "build": "`macro_dive`: the grid stands above the ports of the device, with `Stage.veil`, a sheet of the dark, between them",
+  "engines": [
+    "Blender"
+  ],
+  "needs": [],
+  "reuse": "The device and the place on it can change. The dot must be in the same spot of the picture before and after",
+  "cost": "About two minutes for 5 seconds, because of the device",
+  "brand": "The device is the CM5 of the maker's datasheet, drawn by us. Say \"Illustration\" on the screen. No logo on parts that have none",
+  "movements": [
+    "scene.transition"
+  ],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "Known from films that go from space to a street. The dot that stays, and the grid that lies above the device, are ours",
+  "references": [
+    "som-match-cuts",
+    "blender-manual-cameras"
+  ],
+  "checks": [
+    "The amber dot is in the same place of the picture all the time",
+    "No part of the device is seen through the grid too early",
+    "The device has the measures of the datasheet"
+  ],
+  "example": {
+    "file": "tools/brand/film_examples.py",
+    "name": "macro-dive",
+    "seconds": 5
+  },
+  "preview": {
+    "file": "brand/motion-library/macro-dive.jpg",
+    "sha256": "cfdc1710d1dadc9afff8da6184f68d5f82a331f57936527e0a4a3a2ebd7fe703"
+  },
+  "tested": {
+    "day": "2026-12-29",
+    "with": "Blender 5.3.0",
+    "code": "462ae536185d94dd",
+    "seen": "The grid goes out while the board comes up under the same amber dot, and the dot ends as a light on the processor. It stays in the middle of the picture all the time: measured, it moves by four hundredths of the height. No cut"
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "id": "one-dot-is-many",
+  "state": "proposed",
+  "version": "0.1.0",
+  "name": "One dot is many",
+  "category": "transitions",
+  "also": [
+    "disassembly",
+    "object transformation",
+    "scale",
+    "data",
+    "connections",
+    "reveal the architecture"
+  ],
+  "purpose": "What looked like one dot is a device with a life of its own",
+  "feels": "Discovery: there was much more in it than one thought",
+  "looks": "The dot opens, and about a hundred points come out: its connections. They stand in rows, one row for each visitor. One row is full from end to end, and it turns red",
+  "use": "where a story must say what a dot on a map really is",
+  "avoid": "where the number of points stands for nothing",
+  "assets": [],
+  "inputs": [
+    "The list: who, and which port",
+    "Which row is the event"
+  ],
+  "behaves": "It opens from the middle, and each point has a delay. The points come to rest in rows and columns, row after row. The event is counted along its row. In the end the ordinary points go back into the dot, and the red ones become one",
+  "camera": "Near while there is one dot, far and square while one reads the rows, near again at the end",
+  "light": "From the dot first, then even",
+  "sound": "A climbing `note` for each row, faster ones along the full row, `latch` when the ring closes",
+  "build": "`lab` in tools/brand/film_lab.py, the scene of the benchmark. It is no example of the library yet: cut it out when a film needs it",
+  "engines": [
+    "Blender"
+  ],
+  "needs": [],
+  "reuse": "Rows, columns and the event are a list, so they can come from real sample data",
+  "cost": "About four minutes for 17 seconds in 1280 by 720, while three others were drawn",
+  "brand": "The points are not the dots of the grid. Say \"Illustration\", and state what a point is",
+  "movements": [
+    "scene.transition"
+  ],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "Ours, for the benchmark",
+  "references": [
+    "ducky-particle-flow-logo"
+  ],
+  "checks": [
+    "One can say what a point is",
+    "The dot at the end is the dot of the beginning"
+  ]
+}

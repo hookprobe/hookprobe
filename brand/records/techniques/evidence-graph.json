@@ -1,0 +1,67 @@
+{
+  "id": "evidence-graph",
+  "state": "tested",
+  "version": "0.1.0",
+  "name": "The evidence comes together",
+  "category": "graphics",
+  "also": [
+    "graph",
+    "relationships",
+    "causality",
+    "diagram",
+    "annotation",
+    "nodes and lines",
+    "connected",
+    "relation"
+  ],
+  "purpose": "These three belong together, and this is why",
+  "feels": "Relief: it makes sense, and one could check it",
+  "looks": "Many grey records. Three become white and large, one after the other. A line grows between them and says how they belong together",
+  "use": "after the event, when somebody asks how we know",
+  "avoid": "as a picture of a network, where our dots have no lines, or to say what came first: the device links these things and knows no order",
+  "assets": [],
+  "inputs": [
+    "The things and how they belong together, from the product"
+  ],
+  "behaves": "First the threat, then the device, then the connection. A line grows the way its name is read, and its words come when it has arrived",
+  "camera": "From the side to straight above, and it is square when the last words come",
+  "light": "None. The ground is flat, so the lines are clear",
+  "sound": "One `note` for each find, another for each line",
+  "build": "`evidence_graph` and `line`: a thread that grows, and words in the space",
+  "engines": [
+    "Blender"
+  ],
+  "needs": [],
+  "reuse": "The things and the relations are lists. Three to five of them",
+  "cost": "Under one minute for 5 seconds",
+  "brand": "The names and the relations are those of the evidence graph in the product. Lines only here",
+  "movements": [
+    "network.connect",
+    "typography.reveal"
+  ],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "The movement `network.connect`, with the search in front of it",
+  "references": [
+    "motion-canvas-in-depth"
+  ],
+  "checks": [
+    "Names and relations are in the code",
+    "A line never grows before both of its ends are there",
+    "At the end everything stands square and can be read"
+  ],
+  "example": {
+    "file": "tools/brand/film_examples.py",
+    "name": "evidence-graph",
+    "seconds": 5
+  },
+  "preview": {
+    "file": "brand/motion-library/evidence-graph.jpg",
+    "sha256": "6aeee51c9d43507742c04c608dedf2e704b2c21dbff8dbc4d12ad61a89443d7c"
+  },
+  "tested": {
+    "day": "2026-12-29",
+    "with": "Blender 5.3.0",
+    "code": "3fc24a972ef160d9",
+    "seen": "Three records come forward from many, and two lines grow with their names. All words can be read at the end, square"
+  }
+}
