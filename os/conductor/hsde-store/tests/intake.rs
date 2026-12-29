@@ -5,8 +5,9 @@ const ALL: [Kind; 5] = Kind::ALL;
 fn w(source: u8) -> Writer {
     Writer::new(source, 7, true, &ALL)
 }
+/// Each from a device of its own.
 fn ev(kind: Kind, start: u32, seq: u64) -> Event {
-    Event { kind, schema: 1, clock: Clock::Own, start, seq, occurred: 1_798_000_000_000, device: 3, body: [seq as u32; BODY] }
+    Event { kind, schema: 1, clock: Clock::Own, start, seq, occurred: 1_798_000_000_000, device: seq as u32, body: [seq as u32; BODY] }
 }
 fn seqs<const N: usize>(i: &Intake<N>) -> Vec<u64> {
     i.events().map(|k| k.event.seq).collect()
@@ -173,6 +174,84 @@ fn a_clock_that_goes_back_does_not() {
     assert_eq!(i.events().map(|k| k.received).collect::<Vec<_>>(), [500, 500]);
 }
 
+fn by(device: u32, e: Event) -> [u8; RECORD] {
+    Event { device, ..e }.write()
+}
+
+#[test]
+fn a_flood_of_one_device_takes_no_room_from_the_others() {
+    let mut i = Intake::<16>::new();
+    assert_eq!(Intake::<16>::SHARE, 4);
+    let mut n = 0;
+    let mut t = |i: &mut Intake<16>, who: &Writer, device, kind, now| {
+        n += 1;
+        i.take(who, &by(device, ev(kind, 1, n)), now)
+    };
+    for k in 1..=1000 {
+        assert_eq!(t(&mut i, &w(0), 9, Kind::Flow, k), if k <= 4 { Taken::Kept } else { Taken::Lost(Why::TooMany) });
+    }
+    assert!(!i.due(1000), "it does not make the disk write more often either");
+    let other = Writer::new(0, 8, true, &ALL);
+    assert_eq!(t(&mut i, &other, 9, Kind::Flow, 1001), Taken::Kept, "the same number of another tenant");
+    assert_eq!(t(&mut i, &w(0), 9, Kind::Name, 1001), Taken::Kept, "another kind");
+    for d in 1..=8 {
+        assert_eq!(t(&mut i, &w(0), d, Kind::Flow, 1001), Taken::Kept);
+    }
+    let c = i.cut(1002);
+    let flow = Many { tenant: 7, device: 9, kind: Kind::Flow, count: 996, from: 5, to: 1000 };
+    assert_eq!(i.many().copied().collect::<Vec<_>>(), [flow]);
+    assert_eq!(i.losses().copied().collect::<Vec<_>>(), [Loss { source: 0, why: Why::TooMany, count: 996, first: (1, 5), last: (1, 1000), from: 5, to: 1000 }]);
+    // what an open batch holds counts as well, and what is above goes into the next one
+    assert_eq!(t(&mut i, &w(0), 9, Kind::Flow, 1003), Taken::Lost(Why::TooMany));
+    assert_eq!((i.cut(1004), i.many().copied().collect::<Vec<_>>()), (c, vec![flow]), "the same batch again");
+    assert!(i.saved(c, 1005));
+    assert_eq!(i.many().count(), 0);
+    for k in 0..5 {
+        assert_eq!(t(&mut i, &w(0), 9, Kind::Flow, 1006), if k < 4 { Taken::Kept } else { Taken::Lost(Why::TooMany) }, "a save frees its share");
+    }
+    let c = i.cut(1007);
+    assert_eq!(i.many().map(|m| (m.count, m.from, m.to)).collect::<Vec<_>>(), [(2, 1003, 1006)]);
+    assert!(i.saved(c, 1008));
+    i.cut(1009);
+    assert_eq!((i.many().count(), i.losses().count()), (0, 0));
+    // one number, two tenants, both above
+    let mut i = Intake::<4>::new();
+    for (n, who) in (1..).zip([w(0), other, w(0), other, other]) {
+        i.take(&who, &by(9, ev(Kind::Flow, 1, n)), 1);
+    }
+    i.cut(1);
+    assert_eq!(i.many().map(|m| (m.tenant, m.count)).collect::<Vec<_>>(), [(7, 1), (8, 2)]);
+}
+
+/// The most that there can be: four devices fill each lane before a batch is saved, and four others after it.
+#[test]
+fn every_device_above_its_share_is_named() {
+    let (mut i, mut n) = (Intake::<16>::new(), 0);
+    let mut flood = |i: &mut Intake<16>, from: u32, times: u64| {
+        for (kind, device) in ALL.into_iter().flat_map(|k| (from..from + 4).map(move |d| (k, d))) {
+            for _ in 0..times {
+                n += 1;
+                i.take(&w(0), &by(device, ev(kind, 1, n)), 1);
+            }
+        }
+    };
+    flood(&mut i, 0, 4);
+    let c = i.cut(1);
+    assert_eq!((c.events, i.many().count()), (80, 0));
+    flood(&mut i, 0, 2);
+    i.saved(c, 1);
+    flood(&mut i, 4, 7);
+    let c = i.cut(1);
+    let mut want = vec![];
+    for (devices, count) in [(0..4, 2), (4..8, 3)] {
+        for (kind, device) in ALL.into_iter().flat_map(|k| devices.clone().map(move |d| (k, d))) {
+            want.push(Many { tenant: 7, device, kind, count, from: 1, to: 1 });
+        }
+    }
+    assert_eq!(i.many().copied().collect::<Vec<_>>(), want);
+    assert_eq!((c.events, want.len()), (80, 40));
+}
+
 /// Random events, floods, faults and failed saves against plain lists: every number is in exactly one place.
 #[test]
 fn every_number_is_accounted_for() {
@@ -185,7 +264,7 @@ fn every_number_is_accounted_for() {
     };
     for _ in 0..300 {
         let mut i = Intake::<16>::new();
-        let (mut now, mut kept, mut disk) = (0, vec![], vec![]);
+        let (mut now, mut kept, mut disk, mut above) = (0, vec![], vec![], [0u64; 2]);
         let mut at = [(1u32, 0u64); 3];
         let (mut sent, mut lost, mut on_disk_lost) = ([0u64; 3], [0u64; 3], [0u64; 3]);
         for _ in 0..r(600) {
@@ -198,7 +277,8 @@ fn every_number_is_accounted_for() {
             at[s].1 += 1 + skip;
             sent[s] += 1 + skip;
             let k = if r(3) == 0 { ALL[r(5) as usize] } else { Kind::Name };
-            let mut rec = ev(k, at[s].0, at[s].1).write();
+            // half of all from one device
+            let mut rec = by(if r(2) == 0 { 1 } else { r(6) as u32 }, ev(k, at[s].0, at[s].1));
             if r(20) == 0 {
                 rec[1] = 9;
             }
@@ -206,7 +286,10 @@ fn every_number_is_accounted_for() {
             lost[s] += skip;
             match got {
                 Taken::Kept => kept.push((s as u8, at[s].0, at[s].1)),
-                Taken::Lost(_) => lost[s] += 1,
+                Taken::Lost(y) => {
+                    lost[s] += 1;
+                    above[0] += u64::from(y == Why::TooMany);
+                }
                 other => panic!("{other:?}"),
             }
             if r(4) == 0 {
@@ -217,6 +300,7 @@ fn every_number_is_accounted_for() {
                 if r(3) != 0 {
                     disk.extend(i.events().map(|k| (k.writer.source, k.event.start, k.event.seq)));
                     i.losses().for_each(|l| on_disk_lost[usize::from(l.source)] += l.count);
+                    i.many().for_each(|m| above[1] += m.count);
                     assert!(i.saved(c, now));
                 }
             }
@@ -225,10 +309,12 @@ fn every_number_is_accounted_for() {
             let c = i.cut(now);
             disk.extend(i.events().map(|k| (k.writer.source, k.event.start, k.event.seq)));
             i.losses().for_each(|l| on_disk_lost[usize::from(l.source)] += l.count);
+            i.many().for_each(|m| above[1] += m.count);
             assert!(i.saved(c, now));
         }
         assert_eq!(disk, kept, "all that was kept, once, in order");
         assert_eq!(on_disk_lost, lost);
+        assert_eq!(above[0], above[1], "each is named once");
         for s in 0..3u8 {
             assert_eq!(sent[usize::from(s)], disk.iter().filter(|d| d.0 == s).count() as u64 + lost[usize::from(s)]);
         }

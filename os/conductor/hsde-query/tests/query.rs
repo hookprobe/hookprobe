@@ -328,7 +328,7 @@ fn saves_go_on_while_a_question_runs() {
     let mut more = |log: &mut Log, m: &mut Mem, k: u64| {
         for _ in 0..k {
             n += 1;
-            i.take(&writer(0, 7), &event(Kind::Flow, 1, n, 50 + n, 1).write(), n);
+            i.take(&writer(0, 7), &event(Kind::Flow, 1, n, 50 + n, n as u32 % 4).write(), n);
         }
         log.save(m, &mut i, n).unwrap();
     };
@@ -388,7 +388,7 @@ fn an_answer_says_what_may_be_missing() {
     let mut log = Log::open(&mut m, 4).unwrap();
     let mut i = Intake::<64>::new();
     for n in 1..=60u64 {
-        i.take(&writer(0, 7), &event(Kind::Name, 4, n, 4_000_000 + n, 1).write(), n);
+        i.take(&writer(0, 7), &event(Kind::Name, 4, n, 4_000_000 + n, n as u32 % 4).write(), n);
     }
     log.save(&mut m, &mut i, 60).unwrap();
     assert_eq!(log.pages(), 1..5);
@@ -460,7 +460,7 @@ fn a_loss_is_placed_by_what_is_known_there() {
     let mut log = Log::open(&mut m, 9).unwrap();
     let mut i = Box::new(Intake::<128>::new());
     for n in 1..PER_PAGE as u64 * 2 {
-        i.take(&writer(0, 7), &event(Kind::Name, 1, n, 1_000 + n, 1).write(), n);
+        i.take(&writer(0, 7), &event(Kind::Name, 1, n, 1_000 + n, n as u32 % 4).write(), n);
     }
     log.save(&mut m, &mut i, 200).unwrap();
     i.take(&writer(0, 7), &event(Kind::Name, 1, 200, 1_200, 1).write(), 200);
@@ -468,6 +468,36 @@ fn a_loss_is_placed_by_what_is_known_there() {
     assert_eq!((log.pages(), at(&log, &mut m, 1_200, 1_201)), (0..3, (100, 0, 0)));
     m.0.get_mut(&2).unwrap()[32] ^= 255;
     assert_eq!(at(&log, &mut m, 1_200, 1_201), (0, 100, 0));
+}
+
+/// What a device brought above its share is told where the question is about this device, this kind and this time.
+#[test]
+fn an_answer_says_what_a_device_brought_above_its_share() {
+    let mut m = Mem::default();
+    let mut log = Log::open(&mut m, 9).unwrap();
+    let mut i = Intake::<16>::new();
+    let mut n = 0;
+    let mut put = |log: &mut Log, m: &mut Mem, tenant, kind, device, times, now| {
+        for _ in 0..times {
+            n += 1;
+            i.take(&writer(0, tenant), &event(kind, 1, n, 1_000 + now, device).write(), now);
+        }
+        log.save(m, &mut i, now).unwrap();
+    };
+    put(&mut log, &mut m, 7, Kind::Flow, 1, 1, 10);
+    put(&mut log, &mut m, 7, Kind::Flow, 5, 10, 20); // 6 above
+    put(&mut log, &mut m, 7, Kind::Name, 6, 6, 30); // 2 above
+    put(&mut log, &mut m, 8, Kind::Flow, 5, 104, 40); // 100 of another tenant
+    let right = |t| Right::new(t, &Kind::ALL, &[]);
+    let mut ask = |t, w: &Which| count(&log, &mut m, right(t), w, BY_DEVICE, 9).unwrap().0.above;
+    let test = |field, v, not| [Test { field, low: v, high: v, not }];
+    assert_eq!((ask(7, &ALL), ask(8, &ALL), ask(9, &ALL)), (8, 100, 0));
+    assert_eq!((ask(7, &Which { kinds: &[Kind::Name], ..ALL }), ask(7, &Which { kinds: &[Kind::SignIn], ..ALL })), (2, 0));
+    assert_eq!(ask(7, &Which { tests: &test(Field::Device, 5, false), ..ALL }), 6);
+    assert_eq!(ask(7, &Which { tests: &test(Field::Device, 5, true), ..ALL }), 2);
+    assert_eq!(ask(7, &Which { kinds: &[Kind::Flow], tests: &test(Field::Body(0), 99, false), ..ALL }), 6, "nobody knows their other fields");
+    assert_eq!((ask(7, &Which { from: 1_020, to: 1_021, ..ALL }), ask(7, &Which { from: 1_021, to: 1_030, ..ALL })), (6, 0));
+    assert_eq!(ask(8, &Which { from: 1, to: 2, ..ALL }), 100, "its time is not known: told, not left out");
 }
 
 /// The three questions of the evidence graph (ADR 0089, A6.3). In the body here: 0 is the place, 1 the port.

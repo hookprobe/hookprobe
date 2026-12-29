@@ -2,12 +2,16 @@
 //! The way in: every event is checked once, waits in fixed memory, and leaves it only when it is saved.
 //!
 //! **Every number is accounted for.** A source numbers its events 1, 2, 3 for each start of the device. Each number up to the
-//! highest one seen is exactly one of: kept, never arrived, refused, or without room. What was not kept is a [`Loss`], which
+//! highest one seen is exactly one of: kept, never arrived, refused, without room, or too many of one device. What was not kept is a [`Loss`], which
 //! is saved with the events, so that an answer can say how many events are missing in its time. An event that comes twice is
 //! kept once. **Not noticed:** events lost after the last one that arrived before a restart; no later number shows them.
 //!
 //! **A flood of one kind takes room from no other.** Each kind has a lane of its own, `N` events long. A full lane refuses the
 //! new event and never drops one that waits.
+//!
+//! **Nor does a flood of one device take it from the others.** At most a quarter of a lane, [`Intake::SHARE`], waits for one
+//! device. What it brings above that is counted under [`Why::TooMany`], and [`Many`] says for which device and kind. Without it
+//! one device that scans pushes months of history off the disk in hours. Device 0 stands for all that nobody could tell apart, and has one share.
 //!
 //! **Tenant and class come from the [`Writer`],** which the kernel fills in, never from the event. A writer that only infers
 //! cannot bring a detection (ADR 0089, Amendment A6).
@@ -30,7 +34,11 @@ pub const WAIT_EVENTS: usize = 4096;
 pub const URGENT_MS: u64 = 1_000;
 
 const KINDS: usize = Kind::ALL.len();
-const WHYS: usize = 3;
+const WHYS: usize = 4;
+/// So many devices can have a full share of a lane at once.
+const SHARES: usize = 4;
+/// So many can go over it between two cuts, in all lanes: the lane empties at most once in this time, when a batch is saved.
+const OVER: usize = 2 * SHARES * KINDS;
 
 /// What an event is. The numbers are a proposal, as the record is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,6 +129,20 @@ pub enum Why {
     Refused = 1,
     /// Its lane was full.
     NoRoom = 2,
+    /// Its device had its share of the lane.
+    TooMany = 3,
+}
+
+/// Events of one device and kind above its share. **They are in a [`Loss`] too,** which has their numbers: do not add the two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Many {
+    pub tenant: u16,
+    pub device: u32,
+    pub kind: Kind,
+    pub count: u64,
+    /// When they came, first and last.
+    pub from: u64,
+    pub to: u64,
 }
 
 /// Events of one source that were not kept, for one reason.
@@ -203,10 +225,12 @@ struct Lane<const N: usize> {
     at: [Option<Kept>; N],
     head: usize,
     len: usize,
+    /// Tenant and device of those that have their share.
+    full: [Option<(u16, u32)>; SHARES],
 }
 
 impl<const N: usize> Lane<N> {
-    const NEW: Self = Lane { at: [None; N], head: 0, len: 0 };
+    const NEW: Self = Lane { at: [None; N], head: 0, len: 0, full: [None; SHARES] };
 
     fn get(&self, i: usize) -> Option<&Kept> {
         if i < self.len { self.at.get((self.head + i) % N)?.as_ref() } else { None }
@@ -220,7 +244,21 @@ impl<const N: usize> Lane<N> {
         self.len += 1;
         true
     }
+    /// Has this device its share? The lane is only counted for an event that may still be kept, so a flood does not pay for it.
+    fn full(&mut self, who: (u16, u32), share: usize) -> bool {
+        if self.full.contains(&Some(who)) {
+            return true;
+        }
+        if self.len < share || (0..self.len).filter_map(|i| self.get(i)).filter(|k| (k.writer.tenant, k.event.device) == who).count() < share {
+            return false;
+        }
+        if let Some(to) = self.full.iter_mut().find(|f| f.is_none()) {
+            *to = Some(who);
+        }
+        true
+    }
     fn drop_upto(&mut self, ticket: u64) {
+        self.full = [None; SHARES];
         while self.get(0).is_some_and(|k| k.ticket <= ticket) {
             self.head = (self.head + 1) % N;
             self.len -= 1;
@@ -239,6 +277,8 @@ pub struct Intake<const N: usize> {
     /// Since the last cut, and those of the cut that is not saved yet.
     losses: Losses,
     cut_losses: Losses,
+    many: [Option<Many>; OVER],
+    cut_many: [Option<Many>; OVER],
     cut: Option<Cut>,
     /// When a save was begun last.
     tried: u64,
@@ -255,6 +295,9 @@ impl<const N: usize> Default for Intake<N> {
 }
 
 impl<const N: usize> Intake<N> {
+    /// So many events of one device wait in a lane, those of an unsaved cut included.
+    pub const SHARE: usize = N.div_ceil(SHARES);
+
     pub const fn new() -> Self {
         const { assert!(N > 0) };
         Intake {
@@ -262,6 +305,8 @@ impl<const N: usize> Intake<N> {
             seen: [None; SOURCES],
             losses: [[None; WHYS]; SOURCES],
             cut_losses: [[None; WHYS]; SOURCES],
+            many: [None; OVER],
+            cut_many: [None; OVER],
             cut: None,
             tried: 0,
             ticket: 0,
@@ -290,6 +335,17 @@ impl<const N: usize> Intake<N> {
         }
     }
 
+    fn above(&mut self, tenant: u16, e: &Event) {
+        let now = self.now;
+        let same = |m: &Many| (m.tenant, m.device, m.kind) == (tenant, e.device, e.kind);
+        // there is always a place, see OVER; without one the Loss still has the number
+        match self.many.iter_mut().find(|m| m.as_ref().is_none_or(same)) {
+            Some(Some(m)) => (m.count, m.to) = (m.count.saturating_add(1), now),
+            Some(m) => *m = Some(Many { tenant, device: e.device, kind: e.kind, count: 1, from: now, to: now }),
+            None => {}
+        }
+    }
+
     /// Take one record. `now` is the time since the device started, in milliseconds; a step back is taken as no step.
     pub fn take(&mut self, w: &Writer, record: &[u8; RECORD], now: u64) -> Taken {
         self.now = self.now.max(now);
@@ -315,11 +371,16 @@ impl<const N: usize> Intake<N> {
             None => Why::Refused,
             Some(event) => {
                 let kept = Kept { event, writer: *w, received: self.now, ticket: self.ticket + 1 };
-                if self.lanes.get_mut(event.kind as usize - 1).is_some_and(|l| l.push(kept)) {
+                let mut lane = self.lanes.get_mut(event.kind as usize - 1);
+                if lane.as_mut().is_some_and(|l| l.full((w.tenant, event.device), Self::SHARE)) {
+                    self.above(w.tenant, &event);
+                    Why::TooMany
+                } else if lane.is_some_and(|l| l.push(kept)) {
                     self.ticket += 1;
                     return Taken::Kept;
+                } else {
+                    Why::NoRoom
                 }
-                Why::NoRoom
             }
         };
         self.lose(w, why, 1, (start, seq), (start, seq));
@@ -352,6 +413,7 @@ impl<const N: usize> Intake<N> {
             return c;
         }
         self.cut_losses = core::mem::replace(&mut self.losses, [[None; WHYS]; SOURCES]);
+        self.cut_many = core::mem::replace(&mut self.many, [None; OVER]);
         let c = Cut { upto: self.ticket, events: self.waiting() };
         self.cut = Some(c);
         c
@@ -373,6 +435,11 @@ impl<const N: usize> Intake<N> {
         self.cut_losses.iter().flatten().flatten()
     }
 
+    /// The devices of the open cut that brought more than their share.
+    pub fn many(&self) -> impl Iterator<Item = &Many> {
+        self.cut_many.iter().flatten()
+    }
+
     /// The batch is on the disk. `false`, and nothing changes, when it is not the open one.
     pub fn saved(&mut self, c: Cut, now: u64) -> bool {
         if self.cut != Some(c) {
@@ -386,6 +453,7 @@ impl<const N: usize> Intake<N> {
             l.drop_upto(c.upto);
         }
         self.cut_losses = [[None; WHYS]; SOURCES];
+        self.cut_many = [None; OVER];
         self.cut = None;
         true
     }
