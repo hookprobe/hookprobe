@@ -52,7 +52,7 @@ do not. The tests hold it to the formula at ten distances from the middle.
 
 **What it is not.** It is a software model: the reference a real-time front end (an FPGA,
 or faster code) can be checked against. Its speed has not been measured on any device.
-Every input is synthetic; a real receiver's DC offset, I/Q imbalance, spurs and filter
+Every input in the tests is synthetic; a real receiver's DC offset, I/Q imbalance, spurs and filter
 slopes are not modelled. Levels are on an arbitrary reference, not normalised by frame
 length or window. Checked against floating point in its tests only: the sine table, the
 window, the transform against a direct Fourier sum, and the decibel conversion.
