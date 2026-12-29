@@ -93,7 +93,7 @@ KERNEL = "os/kernel/kernel"
 BUILDS = {"kernel": ("tools/ci/clippy_ratchet.py",), "device": ("os/kernel/tools/mc-e2e.sh",),
           "qemu": ("os/kernel/validate.sh", "tools/detbench/run.sh", ".github/workflows/build-heqk.yml",
                    "tools/ci/shipping-features.txt")}
-SERVERS = {"os/kernel/el0-stor": "storsvc", "os/neuro/el0-graph": "graphsrv"}
+SERVERS = {"os/kernel/el0-stor": "storsvc", "os/neuro/el0-graph": "graphsrv", "os/kernel/el0-ridtap": "ridtap"}
 
 
 def git(root, *args) -> str:

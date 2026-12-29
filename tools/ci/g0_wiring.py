@@ -52,6 +52,7 @@ CARGO_NOT_IN_GATES = {
     "os/kernel/el0-lansvc": "EL0 server: built by os/kernel/kernel/build.rs, exercised by validate.sh (g2)",
     "os/kernel/el0-stor": "bench EL0 exerciser (feature storsvc, QEMU only): built by os/kernel/kernel/build.rs, [P-stor-svc] with HEQK_VALIDATE_FEATX=storsvc; its ABI (hal::storabi) is host-tested in gates.sh",
     "os/kernel/el0-httplens": "bench EL0 server (feature httplens): built by os/kernel/kernel/build.rs, [P-httplens] with HEQK_VALIDATE_FEATX=httplens; its logic (hal::httplens) is host-tested in gates.sh",
+    "os/kernel/el0-ridtap": "bench EL0 server (feature ridtap): built by os/kernel/kernel/build.rs, [P-ridtap] with HEQK_VALIDATE_FEATX=ridtap; its ABI and rings (hal::ridtap) and its parser (os/rf/rid-ingest) are host-tested in gates.sh",
     "os/kernel/el0-tlshost": "EL0 server: built by os/kernel/kernel/build.rs, exercised by validate.sh (g2)",
     "os/kernel/el0-wasmhost": "EL0 server: built by os/kernel/kernel/build.rs, exercised by validate.sh (g2)",
     "os/kernel/el0-wifi": "EL0 server: built by os/kernel/kernel/build.rs, exercised by validate.sh (g2)",
