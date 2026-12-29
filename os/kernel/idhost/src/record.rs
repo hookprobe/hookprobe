@@ -1,0 +1,614 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! The record of who did what (ADR 0092 D8, D9): it takes the events of a [`Host`] and keeps them in the identity store.
+//!
+//! Events are collected into entries. An entry goes out at once when it holds a change or an alert, and otherwise after
+//! [`GATHER_SECS`], so a stranger's refused sign-ins cannot fill the database. Entries are numbered, sealed with the customer's
+//! key like everything else in the store, only ever added, and deleted by the database itself after a year. They hold the
+//! numbers of people, network addresses and times, and never a name, a key or a code.
+//!
+//! What the caller does, next to what it does for the [`Host`]:
+//!
+//! 1. On [`Need::Tell`](crate::Need::Tell), and once a second: [`Record::take`]. Tell somebody at once of every event it gives you
+//!    for which [`Event::alert`] says so. That does not wait for the store.
+//! 2. Ask [`Record::need`] before every [`Host::need`], send what it says, and give the answer to [`Record::replied`].
+//! 3. **While [`Record::holds`], do not ask [`Host::need`].** A change is not done before it is on record.
+//! 4. Ask [`Record::flaw`] once a second. Each one is an alert.
+//!
+//! Whoever has the database can delete entries or keep them back, and cannot read, change or invent one. A missing entry shows
+//! in the numbers, which the reader compares. A missing end shows while the device runs, and after a start when a change is in
+//! it: each entry says how many changes there were, and the chain of changes cannot be cut unnoticed. A cut end that holds only
+//! sign-ins and refusals does not show after a start. For that the record needs its second machine, which is not built.
+//!
+//! With the power, up to [`GATHER_SECS`] of sign-ins and refusals are lost. A change never is.
+use crate::watch::{Finding, Kind as Attack};
+use crate::{Alarm, Event, Host, Job, State, What, ATTACKS, JOB_SECS, RETRY_SECS};
+use heqk_iam::{Ended, Refusal, Time, Why};
+use heqk_idlog::{Refused, Role};
+use heqk_idstore::{numbered, Kind, Reply, Request, MAX_ENTRY, SEAL};
+use heqk_passkey::Refused as Answer;
+
+/// How long events are collected when nothing urgent is among them.
+pub const GATHER_SECS: u64 = 60;
+/// Places in one entry for each class of event, as in the [`Host`]. Sixteen people may come to work in the same minute.
+const PLACES: [usize; 4] = [12, 16, 8, 4];
+const EVENTS: usize = 40;
+const INSIDE: usize = 1;
+const CHANGES: usize = 3;
+const VERSION: u8 = 1;
+/// Version, flaw, missed events, changes.
+const HEAD: usize = 1 + 1 + 4 + 8;
+/// Its time, its kind, and the longest there is: a change.
+const LONGEST: usize = 8 + 1 + 3 * 8 + 1 + 1 + 8 + 1;
+/// The longest entry before sealing.
+pub const MAX_PLAIN: usize = HEAD + EVENTS * LONGEST;
+/// "Nobody known", "no time".
+const NONE: u64 = u64::MAX;
+
+const _: () = assert!(MAX_PLAIN + SEAL <= MAX_ENTRY);
+
+/// Something is wrong with the record itself.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Flaw {
+    /// Entries at the end are gone, or never reached the store: it has fewer than this device has written, or the last one
+    /// knows another number of changes than the chain.
+    Cut,
+    /// The store has an entry that this customer's device did not write, or a second machine writes too.
+    Foreign,
+}
+
+type Noted = (Option<u64>, Event);
+
+/// The record of one customer. About 5 KB.
+pub struct Record {
+    /// Collected, the oldest first, with their time.
+    open: [Option<Noted>; EVENTS],
+    missed: u32,
+    /// When the first of them came.
+    since: Option<u64>,
+    /// The number of the next entry. `None`: the store has to say where the record ends.
+    next: Option<u64>,
+    /// How many changes are on record. `None`: the store has not said it since the start.
+    changes: Option<u64>,
+    /// For the caller, and for the next entry.
+    flaw: Option<Flaw>,
+    write_flaw: Option<Flaw>,
+    /// The entry on its way. The same one until the store has it.
+    entry: [u8; MAX_PLAIN],
+    len: usize,
+    /// The change in it.
+    holds: bool,
+    job: Option<(Job, u64)>,
+    jobs: u64,
+    retry: u64,
+}
+
+impl Default for Record {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Record {
+    pub const fn new() -> Self {
+        Record {
+            open: [None; EVENTS],
+            missed: 0,
+            since: None,
+            next: None,
+            changes: None,
+            flaw: None,
+            write_flaw: None,
+            entry: [0; MAX_PLAIN],
+            len: 0,
+            holds: false,
+            job: None,
+            jobs: 0,
+            retry: 0,
+        }
+    }
+
+    /// Take every event of the host. `heard` is called with each of them, the oldest first.
+    pub fn take<const U: usize, const K: usize, const Q: usize, const S: usize>(&mut self, host: &mut Host<'_, U, K, Q, S>, time: Time, mut heard: impl FnMut(&Event)) {
+        while let Some(event) = host.event() {
+            heard(&event);
+            self.add(event, time);
+        }
+        self.missed = self.missed.saturating_add(host.missed());
+    }
+
+    fn add(&mut self, event: Event, time: Time) {
+        self.since.get_or_insert(time.up);
+        // One place is always left for a change. There is only one at a time.
+        let spare = usize::from(event.class() == CHANGES && !matches!(event, Event::Changed { .. }));
+        let room = self.room(event.class()) > spare;
+        match self.open.iter_mut().find(|e| e.is_none()).filter(|_| room) {
+            Some(place) => *place = Some((time.clock, event)),
+            None => self.missed = self.missed.saturating_add(1),
+        }
+    }
+
+    fn room(&self, class: usize) -> usize {
+        let used = self.open.iter().flatten().filter(|(_, e)| e.class() == class).count();
+        PLACES.get(class).map_or(0, |most| most.saturating_sub(used))
+    }
+
+    /// The number of the change that was taken and is not in an entry yet.
+    fn change(&self) -> Option<u64> {
+        self.open.iter().flatten().find_map(|(_, e)| if let Event::Changed { number, .. } = e { Some(*number) } else { None })
+    }
+
+    /// A change waits to be put on record. Do not ask [`Host::need`] before it is.
+    pub fn holds(&self) -> bool {
+        self.holds || self.change().is_some()
+    }
+
+    /// How many changes are on record. Where the chain has fewer, the store's chain is an old copy: show it to the owner before they
+    /// sign [`Host::the_end`].
+    pub fn changes(&self) -> Option<u64> {
+        self.changes
+    }
+
+    /// Something wrong with the record itself, each once. The next entry says it as well.
+    pub fn flaw<const U: usize, const K: usize, const Q: usize, const S: usize>(&mut self, host: &Host<'_, U, K, Q, S>) -> Option<Flaw> {
+        let quiet = self.next.is_some() && host.state == State::Ready && !self.holds();
+        if quiet && self.changes.is_some_and(|n| n != host.changes()) {
+            self.changes = Some(host.changes());
+            self.found(Flaw::Cut);
+        }
+        self.flaw.take()
+    }
+
+    fn found(&mut self, flaw: Flaw) {
+        (self.flaw, self.write_flaw) = (Some(flaw), Some(flaw));
+    }
+
+    /// The request to send to the store now, if there is one, for [`Self::replied`].
+    pub fn need<const U: usize, const K: usize, const Q: usize, const S: usize>(&mut self, host: &Host<'_, U, K, Q, S>, time: Time, out: &mut [u8]) -> Option<(Job, usize)> {
+        if self.job.is_some_and(|(_, until)| time.up < until) || time.up < self.retry {
+            return None;
+        }
+        let (key, tenant) = (host.key.as_ref()?, host.tenant);
+        let n = match self.next {
+            None => Request::LastLogged { tenant }.encode(out)?,
+            Some(number) => {
+                if self.len == 0 {
+                    self.close(time)?;
+                }
+                let mut sealed = [0; MAX_ENTRY];
+                let n = key.seal(Kind::Entry, &tenant, number, self.entry.get(..self.len)?, &mut sealed)?;
+                Request::Log { tenant, number, entry: sealed.get(..n)? }.encode(out)?
+            }
+        };
+        self.jobs = self.jobs.wrapping_add(1);
+        let job = Job(self.jobs);
+        self.job = Some((job, time.up.saturating_add(JOB_SECS)));
+        Some((job, n))
+    }
+
+    /// Make an entry of what was collected, if it is time.
+    fn close(&mut self, time: Time) -> Option<()> {
+        let urgent = self.write_flaw.is_some() || self.open.iter().flatten().any(|(_, e)| matches!(e, Event::Changed { .. }) || e.alert());
+        let full = self.room(INSIDE) == 0 || self.room(ATTACKS) == 0;
+        if !(urgent || full || time.up.saturating_sub(self.since?) >= GATHER_SECS) {
+            return None;
+        }
+        let (before, change) = (self.changes?, self.change());
+        // Changes come one by one, or the last one once more after a power cut.
+        if change.is_some_and(|n| n != before && Some(n) != before.checked_add(1)) {
+            self.found(Flaw::Cut);
+        }
+        let changes = change.unwrap_or(before);
+        let mut w = Writer { buf: &mut self.entry, len: 0 };
+        w.bytes(&[VERSION, self.write_flaw.map_or(0, of_flaw)])?;
+        w.bytes(&self.missed.to_be_bytes())?;
+        w.number(changes)?;
+        for (at, e) in self.open.iter().flatten() {
+            w.number(at.unwrap_or(NONE))?;
+            w.event(e)?;
+        }
+        (self.len, self.holds, self.changes) = (w.len, change.is_some(), Some(changes));
+        (self.open, self.missed, self.since, self.write_flaw) = ([None; EVENTS], 0, None, None);
+        Some(())
+    }
+
+    /// The store's answer. `None`: there was none, or the connection broke.
+    pub fn replied<const U: usize, const K: usize, const Q: usize, const S: usize>(&mut self, host: &Host<'_, U, K, Q, S>, job: Job, reply: Option<&[u8]>, time: Time) {
+        if self.job.take_if(|(open, _)| *open == job).is_none() {
+            return;
+        }
+        match (self.next, reply.and_then(Reply::decode)) {
+            (None, Some(Reply::Page(mut page))) => {
+                self.end(host, page.next());
+                // no number is left: ask again, but not all the time
+                self.retry = if self.next.is_none() { time.up.saturating_add(RETRY_SECS) } else { 0 };
+            }
+            (Some(number), Some(Reply::Kept)) => {
+                self.next = number.checked_add(1);
+                (self.len, self.holds) = (0, false);
+            }
+            // The entry stays, and goes behind whatever is there now.
+            (Some(_), Some(Reply::Taken)) => self.look_again(Flaw::Foreign, time),
+            (Some(_), Some(Reply::Gap)) => self.look_again(Flaw::Cut, time),
+            _ => self.retry = time.up.saturating_add(RETRY_SECS),
+        }
+    }
+
+    fn look_again(&mut self, flaw: Flaw, time: Time) {
+        (self.next, self.retry) = (None, time.up.saturating_add(RETRY_SECS));
+        self.found(flaw);
+    }
+
+    /// The last entry that the store has.
+    fn end<const U: usize, const K: usize, const Q: usize, const S: usize>(&mut self, host: &Host<'_, U, K, Q, S>, last: Option<&[u8]>) {
+        let mut plain = [0; MAX_PLAIN];
+        let number = last.and_then(numbered).map_or(0, |(n, _)| n);
+        let there = match last {
+            None => Some(0),
+            Some(item) => host.recorded(item, &mut plain).map(|e| e.changes),
+        };
+        self.next = number.checked_add(1);
+        if there.is_none() {
+            self.found(Flaw::Foreign);
+        }
+        self.changes = self.changes.or(there).or(Some(0));
+    }
+}
+
+/// An entry as it is read back.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Entry<'b> {
+    /// They follow each other without a gap. The first one there may have a higher number than 1: older ones are deleted after a year.
+    pub number: u64,
+    /// Found wrong with the record before this entry.
+    pub flaw: Option<Flaw>,
+    /// Events that found no room.
+    pub missed: u32,
+    /// How many changes the chain had.
+    pub changes: u64,
+    events: &'b [u8],
+}
+
+impl<'b> Entry<'b> {
+    pub(crate) fn read(number: u64, plain: &'b [u8]) -> Option<Self> {
+        let mut r = Reader(plain);
+        if r.byte()? != VERSION {
+            return None;
+        }
+        let flaw = match r.byte()? {
+            0 => None,
+            n => Some(to_flaw(n)?),
+        };
+        let entry = Entry { number, flaw, missed: u32::from_be_bytes(r.take()?), changes: r.number()?, events: r.0 };
+        // all of it is looked at here, so that going through the events cannot end early
+        while !r.0.is_empty() {
+            r.noted()?;
+        }
+        Some(entry)
+    }
+
+    /// The events with their time, the oldest first. No time: the clock was not set.
+    pub fn events(&self) -> impl Iterator<Item = (Option<u64>, Event)> + 'b {
+        let mut r = Reader(self.events);
+        core::iter::from_fn(move || r.noted())
+    }
+}
+
+// ------------------------------------------------------------ the bytes
+
+/// Each kind has a number that never changes, and the compiler asks for one when a kind is added.
+macro_rules! codes {
+    ($($to:ident, $from:ident, $t:ty: $($n:literal $v:path,)*;)*) => { $(
+        fn $to(v: $t) -> u8 {
+            match v { $($v => $n,)* }
+        }
+        fn $from(n: u8) -> Option<$t> {
+            match n { $($n => Some($v),)* _ => None }
+        }
+    )* };
+}
+codes! {
+    of_flaw, to_flaw, Flaw: 1 Flaw::Cut, 2 Flaw::Foreign,;
+    of_role, to_role, Role: 1 Role::Viewer, 2 Role::Analyst, 3 Role::Responder, 4 Role::Admin,;
+    of_ended, to_ended, Ended: 1 Ended::Person, 2 Ended::Key, 3 Ended::Age, 4 Ended::Idle, 5 Ended::NoClock,;
+    of_attack, to_attack, Attack: 1 Attack::Guessing, 2 Attack::Spread, 3 Attack::AfterRefusals, 4 Attack::CopiedKey, 5 Attack::SessionElsewhere,
+        6 Attack::KeyAfterRefusals, 7 Attack::KeyFromNewPlace, 8 Attack::Probing,;
+    of_answer, to_answer, Answer: 1 Answer::Caller, 2 Answer::TooLong, 3 Answer::ClientData, 4 Answer::WrongType, 5 Answer::Challenge, 6 Answer::Origin,
+        7 Answer::CrossOrigin, 8 Answer::AuthData, 9 Answer::RelyingParty, 10 Answer::NotPresent, 11 Answer::NotVerified, 12 Answer::NotDeviceBound,
+        13 Answer::Attestation, 14 Answer::Key, 15 Answer::CredentialId, 16 Answer::CredentialChanged, 17 Answer::Signature, 18 Answer::Counter,;
+    of_refused, to_refused, Refused: 1 Refused::Malformed, 2 Refused::Tenant, 3 Refused::Order, 4 Refused::OtherChain, 5 Refused::Unannounced, 6 Refused::Time,
+        7 Refused::Ahead, 8 Refused::Unknown, 9 Refused::NotAllowed, 10 Refused::LastAdmin, 11 Refused::LastKey, 12 Refused::NeedsHardwareKey,
+        13 Refused::NotEnrolled, 14 Refused::TooOften, 15 Refused::Until, 16 Refused::Expired, 17 Refused::Duplicate, 18 Refused::Full,
+        19 Refused::SecondPerson, 20 Refused::OwnerKey, 21 Refused::Proof, 22 Refused::CopiedKey,;
+}
+
+/// Two bytes: which, and more about it.
+fn of_why(w: Why) -> [u8; 2] {
+    match w {
+        Why::NoClock => [1, 0],
+        Why::TooMany => [2, 0],
+        Why::NotAsked => [3, 0],
+        Why::TooLate => [4, 0],
+        Why::Tenant => [5, 0],
+        Why::Unknown => [6, 0],
+        Why::Answer(a) => [7, of_answer(a)],
+        Why::CopiedKey => [8, 0],
+        Why::Change(r) => [9, of_refused(r)],
+        Why::Writing => [10, 0],
+        Why::Space => [11, 0],
+    }
+}
+fn to_why(b: [u8; 2]) -> Option<Why> {
+    Some(match b {
+        [1, 0] => Why::NoClock,
+        [2, 0] => Why::TooMany,
+        [3, 0] => Why::NotAsked,
+        [4, 0] => Why::TooLate,
+        [5, 0] => Why::Tenant,
+        [6, 0] => Why::Unknown,
+        [7, a] => Why::Answer(to_answer(a)?),
+        [8, 0] => Why::CopiedKey,
+        [9, r] => Why::Change(to_refused(r)?),
+        [10, 0] => Why::Writing,
+        [11, 0] => Why::Space,
+        _ => return None,
+    })
+}
+
+/// Which, the role, until when.
+fn of_what(w: What) -> (u8, u8, u64) {
+    match w {
+        What::Invited => (1, 0, 0),
+        What::Enrolled => (2, 0, 0),
+        What::KeyAdded => (3, 0, 0),
+        What::KeyRemoved => (4, 0, 0),
+        What::Role(r) => (5, of_role(r), 0),
+        What::Lent(r, until) => (6, of_role(r), until),
+        What::Recovered => (7, 0, 0),
+        What::Removed => (8, 0, 0),
+        What::Reviewed => (9, 0, 0),
+    }
+}
+fn to_what(w: (u8, u8, u64)) -> Option<What> {
+    Some(match w {
+        (1, 0, 0) => What::Invited,
+        (2, 0, 0) => What::Enrolled,
+        (3, 0, 0) => What::KeyAdded,
+        (4, 0, 0) => What::KeyRemoved,
+        (5, r, 0) => What::Role(to_role(r)?),
+        (6, r, until) => What::Lent(to_role(r)?, until),
+        (7, 0, 0) => What::Recovered,
+        (8, 0, 0) => What::Removed,
+        (9, 0, 0) => What::Reviewed,
+        _ => return None,
+    })
+}
+
+fn of_alarm(a: Alarm) -> (u8, u64) {
+    match a {
+        Alarm::RolledBack => (1, 0),
+        Alarm::Foreign(n) => (2, n),
+        Alarm::OldNote(n) => (3, n),
+        Alarm::NoNote => (4, 0),
+        Alarm::NotTaken => (5, 0),
+        Alarm::Own => (6, 0),
+    }
+}
+fn to_alarm(a: (u8, u64)) -> Option<Alarm> {
+    Some(match a {
+        (1, 0) => Alarm::RolledBack,
+        (2, n) => Alarm::Foreign(n),
+        (3, n) => Alarm::OldNote(n),
+        (4, 0) => Alarm::NoNote,
+        (5, 0) => Alarm::NotTaken,
+        (6, 0) => Alarm::Own,
+        _ => return None,
+    })
+}
+
+struct Writer<'a> {
+    buf: &'a mut [u8],
+    len: usize,
+}
+impl Writer<'_> {
+    fn bytes(&mut self, b: &[u8]) -> Option<()> {
+        let end = self.len.checked_add(b.len())?;
+        self.buf.get_mut(self.len..end)?.copy_from_slice(b);
+        self.len = end;
+        Some(())
+    }
+    fn number(&mut self, n: u64) -> Option<()> {
+        self.bytes(&n.to_be_bytes())
+    }
+    fn event(&mut self, e: &Event) -> Option<()> {
+        match *e {
+            Event::SignedIn(user) => self.bytes(&[1]).and_then(|()| self.number(user)),
+            Event::SignedOut(user) => self.bytes(&[2]).and_then(|()| self.number(user)),
+            Event::SessionEnded(user, why) => {
+                self.bytes(&[3, of_ended(why)])?;
+                self.number(user)
+            }
+            Event::Refused(r) => {
+                let [why, more] = of_why(r.why);
+                self.bytes(&[4, why, more])?;
+                self.number(r.user.unwrap_or(NONE))
+            }
+            Event::Proposed { by } => self.bytes(&[5]).and_then(|()| self.number(by)),
+            Event::Changed { number, by, whom, what, admin_less } => {
+                let (what, role, until) = of_what(what);
+                self.bytes(&[6, what, role, u8::from(admin_less)])?;
+                [number, by, whom, until].into_iter().try_for_each(|n| self.number(n))
+            }
+            Event::Reloading => self.bytes(&[7]),
+            Event::Stopped(alarm) => {
+                let (alarm, n) = of_alarm(alarm);
+                self.bytes(&[8, alarm])?;
+                self.number(n)
+            }
+            Event::Resumed(n) => self.bytes(&[9]).and_then(|()| self.number(n)),
+            Event::Attack(f) => {
+                self.bytes(&[10, of_attack(f.kind)])?;
+                self.number(f.user.unwrap_or(NONE))?;
+                self.bytes(&f.address)?;
+                self.bytes(&u32::try_from(f.count).unwrap_or(u32::MAX).to_be_bytes())
+            }
+        }
+    }
+}
+
+struct Reader<'b>(&'b [u8]);
+impl Reader<'_> {
+    fn take<const N: usize>(&mut self) -> Option<[u8; N]> {
+        let (b, rest) = self.0.split_first_chunk::<N>()?;
+        self.0 = rest;
+        Some(*b)
+    }
+    fn byte(&mut self) -> Option<u8> {
+        self.take::<1>().map(|[b]| b)
+    }
+    fn number(&mut self) -> Option<u64> {
+        self.take().map(u64::from_be_bytes)
+    }
+    fn maybe(&mut self) -> Option<Option<u64>> {
+        self.number().map(|n| Some(n).filter(|n| *n != NONE))
+    }
+    fn noted(&mut self) -> Option<Noted> {
+        let at = self.maybe()?;
+        let event = match self.byte()? {
+            1 => Event::SignedIn(self.number()?),
+            2 => Event::SignedOut(self.number()?),
+            3 => {
+                let why = to_ended(self.byte()?)?;
+                Event::SessionEnded(self.number()?, why)
+            }
+            4 => {
+                let why = to_why(self.take()?)?;
+                Event::Refused(Refusal { why, user: self.maybe()? })
+            }
+            5 => Event::Proposed { by: self.number()? },
+            6 => {
+                let [what, role, less] = self.take()?;
+                let (number, by, whom, until) = (self.number()?, self.number()?, self.number()?, self.number()?);
+                Event::Changed { number, by, whom, what: to_what((what, role, until))?, admin_less: [false, true].get(usize::from(less)).copied()? }
+            }
+            7 => Event::Reloading,
+            8 => {
+                let alarm = self.byte()?;
+                Event::Stopped(to_alarm((alarm, self.number()?))?)
+            }
+            9 => Event::Resumed(self.number()?),
+            10 => {
+                let kind = to_attack(self.byte()?)?;
+                Event::Attack(Finding { kind, user: self.maybe()?, address: self.take()?, count: usize::try_from(u32::from_be_bytes(self.take()?)).ok()? })
+            }
+            _ => return None,
+        };
+        Some((at, event))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::arithmetic_side_effects, clippy::panic)]
+mod tests {
+    use super::*;
+    use std::vec::Vec;
+
+    /// One of each, with every reason, role and alarm there is.
+    fn all() -> Vec<Event> {
+        let n = || 0..=u8::MAX;
+        let mut v: Vec<Event> = [Event::SignedIn(1), Event::SignedOut(2), Event::Proposed { by: 3 }, Event::Reloading, Event::Resumed(NONE)].into();
+        v.extend(n().filter_map(to_ended).map(|why| Event::SessionEnded(4, why)));
+        for (a, b) in n().flat_map(|a| n().map(move |b| (a, b))) {
+            v.extend(to_why([a, b]).map(|why| Event::Refused(Refusal { why, user: (b % 2 == 0).then_some(u64::from(b)) })));
+            for until in [0, 7] {
+                v.extend(to_what((a, b, until)).map(|what| Event::Changed { number: 5, by: 0, whom: 6, what, admin_less: until > 0 }));
+            }
+        }
+        v.extend(n().flat_map(|a| [to_alarm((a, 0)), to_alarm((a, 8))]).flatten().map(Event::Stopped));
+        v.extend(n().filter_map(to_attack).map(|kind| Event::Attack(Finding { kind, user: Some(9), address: [7; 16], count: 70_000 })));
+        v
+    }
+
+    fn write(events: &[Event]) -> Vec<u8> {
+        let mut buf = [0; MAX_PLAIN];
+        let mut w = Writer { buf: &mut buf, len: 0 };
+        w.bytes(&[VERSION, 1, 0, 0, 0, 3]).unwrap();
+        w.number(12).unwrap();
+        for (i, e) in events.iter().enumerate() {
+            w.number(if i % 2 == 0 { NONE } else { i as u64 }).unwrap();
+            w.event(e).unwrap();
+        }
+        let n = w.len;
+        buf[..n].to_vec()
+    }
+
+    #[test]
+    fn every_event_and_back() {
+        let all = all();
+        assert_eq!(all.len(), 5 + 5 + (9 + 18 + 22) + (7 + 4 + 2 * 4) + (6 + 2) + 8);
+        for (i, e) in all.iter().enumerate() {
+            assert!(!all[..i].contains(e), "{e:?} twice");
+            let b = write(&[*e, *e]);
+            let entry = Entry::read(4, &b).unwrap();
+            assert_eq!((entry.number, entry.flaw, entry.missed, entry.changes), (4, Some(Flaw::Cut), 3, 12));
+            assert_eq!(entry.events().collect::<Vec<_>>(), [(None, *e), (Some(1), *e)]);
+            assert!(b.len() <= HEAD + 2 * LONGEST);
+            let one = HEAD + (b.len() - HEAD) / 2;
+            for cut in 0..b.len() {
+                assert_eq!(Entry::read(4, &b[..cut]).is_some(), cut == HEAD || cut == one, "{e:?} {cut}");
+            }
+        }
+    }
+
+    /// Whatever is changed: no panic, and what can be read is written back byte for byte.
+    #[test]
+    fn anything() {
+        let (all, mut read) = (all(), 0);
+        for e in &all {
+            let b = write(&[*e]);
+            for i in 6..b.len() {
+                for x in 1..=u8::MAX {
+                    let mut c = b.clone();
+                    c[i] ^= x;
+                    let Some(entry) = Entry::read(1, &c) else { continue };
+                    read += 1;
+                    let mut buf = [0; MAX_PLAIN];
+                    let mut w = Writer { buf: &mut buf, len: 0 };
+                    for (at, e) in entry.events() {
+                        w.number(at.unwrap_or(NONE)).unwrap();
+                        w.event(&e).unwrap();
+                    }
+                    let n = w.len;
+                    assert_eq!(buf[..n], c[HEAD..], "{e:?}");
+                }
+            }
+        }
+        assert!(read > 100_000, "{read}");
+        for bad in [&[][..], &[2; HEAD], &[1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(Entry::read(1, bad), None);
+        }
+    }
+
+    /// The most that can come together still fits.
+    #[test]
+    fn the_fullest_entry() {
+        let mut r = Record::new();
+        let longest = Event::Changed { number: 1, by: 1, whom: 1, what: What::Lent(Role::Admin, 1), admin_less: true };
+        r.open = [Some((Some(1), longest)); EVENTS];
+        r.changes = Some(0);
+        assert_eq!(r.close(Time { up: 0, clock: None }), Some(()));
+        assert_eq!((r.len, PLACES.iter().sum::<usize>()), (MAX_PLAIN, EVENTS));
+        assert!(core::mem::size_of::<Record>() < 6000, "{}", core::mem::size_of::<Record>());
+    }
+
+    /// Written down once, so that no later version makes the stored records unreadable without anybody noticing.
+    #[test]
+    fn the_stored_form_does_not_change() {
+        use sha2::Digest;
+        let mut buf = Vec::new();
+        for e in all() {
+            buf.extend(write(&[e]));
+        }
+        let digest: std::string::String = sha2::Sha256::digest(&buf).iter().take(8).map(|b| std::format!("{b:02x}")).collect();
+        assert_eq!(digest, "10b5fb7a48dd4e01");
+    }
+}

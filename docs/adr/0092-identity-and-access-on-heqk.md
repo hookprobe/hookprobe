@@ -143,6 +143,10 @@ What a breach of the database or the connector must not achieve, and what preven
 - **The database is down:** heqk goes on with the verified copy in its memory. Nobody can be added or removed until it is back. After a
   restart without the database only the owner key signs in.
 - **Records of who did what** are appended, never changed, and go to a second machine as well, so that an intruder on one cannot erase them.
+  They hold numbers of people, network addresses and times, sealed like everything else, and no names. Refused sign-ins are collected
+  for a minute, so that a stranger cannot fill the database. The connector can neither change nor delete an entry, nor say when one
+  came; the database itself deletes it after a year. A missing entry shows in the numbers. A cut end shows while the device runs, and
+  after a start when a change is in it. **Not built:** the second machine, and a record on a device that has no database.
 - **The connector** exists because heqk cannot open a secure outgoing connection yet. It passes records along and holds no key that signs
   or decrypts them. It can go when heqk has a TLS client.
 
@@ -176,6 +180,7 @@ enter the component table of D7 with the image that contains them.
 | One customer's sign-in as a whole: sessions, the order of writes, the second admin, events, state for the component watch | `os/kernel/idhost` | The power cut at every step of a write, and again at every step of the restart: an approved change is always finished and always told; a store that is slow, silent, rolled back, changed by somebody else or refuses; fuzzing with the database in an attacker's hands |
 | The attacks of D8 | `os/kernel/idhost/src/watch.rs` | Each one at its limit and just below it; a made-up ordinary month raises none |
 | Records and names sealed with a key per customer | `os/kernel/idstore` | A record opens only in its place and with its key; the stored form agrees with a separate implementation |
+| The record of who did what | `os/kernel/idhost/src/record.rs`, table `entries` | A power cut at every step, a store that is away, cut or written to by somebody else, an hour of guessing (about one entry a minute); the daily deletion on a real MySQL; fuzzing |
 | The connector to the database | `onboarding/identity-store` | Against a real MySQL. On the operator's database service: encrypted, and changing or deleting is denied |
 | The owner's tool, which says in words what is being signed | `tools/owner-sign` | It reads the bytes with its own decoder and refuses what it does not fully understand, and an invitation whose key is not the one the invited person told the owner |
 | All of it together | `tools/iam-e2e` | Chromium with passkeys, from the first invitation to a removed person and their deleted name, a dead connector, a restart, a lost admin and a store that lost a change |

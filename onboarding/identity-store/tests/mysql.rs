@@ -116,6 +116,43 @@ fn a_hole() {
     assert_eq!(c.all(7).map(|a| a.len()), Some(3));
 }
 
+/// The database deletes by itself what is older than a year. The last entry of a customer stays, or nothing could follow it.
+#[test]
+fn one_year() {
+    use mysql::prelude::Queryable;
+    let Some(mut c) = with(|_| ()) else { return };
+    for (who, entries) in [(12, 6), (13, 2), (14, 1)] {
+        for n in 1..=entries {
+            assert_eq!(c.log(who, n, b"an entry"), Reply::Kept);
+        }
+    }
+    // the connector cannot say when an entry came, nor change or delete one
+    let mut db = past(config().unwrap());
+    for sql in ["INSERT INTO entries (tenant, number, record, at) VALUES (?, 7, 'x', '2020-01-01')", "UPDATE entries SET record = 'x' WHERE tenant = ?", "DELETE FROM entries WHERE tenant = ?"] {
+        assert!(format!("{:?}", db.exec_drop(sql, (&tenant(12)[..],))).contains("denied"), "{sql}");
+    }
+    let admin = Config { user: "root".into(), password: String::new(), ..config().unwrap() };
+    if admin.host != "localhost" {
+        return println!("skipped: not our own MySQL");
+    }
+    let mut admin = past(admin);
+    let mut old = |who, up_to: u64, days: u64| admin.exec_drop("UPDATE entries SET at = NOW() - INTERVAL ? DAY WHERE tenant = ? AND number <= ?", (days, &tenant(who)[..], up_to)).unwrap();
+    old(12, 4, 364);
+    old(12, 3, 367);
+    old(13, 2, 900);
+    old(14, 1, 900);
+    // the very statement that the database runs every day
+    let run: (String, String, String, String) = admin.query_first("SHOW CREATE EVENT one_year").unwrap().map(|(a, b, c, d, _, _, _): (String, String, String, String, String, String, String)| (a, b, c, d)).unwrap();
+    let on: Option<(String, String)> = admin.query_first("SELECT STATUS, CONCAT(INTERVAL_VALUE, INTERVAL_FIELD) FROM information_schema.EVENTS WHERE EVENT_NAME = 'one_year'").unwrap();
+    assert_eq!(on, Some(("ENABLED".into(), "1DAY".into())));
+    assert_eq!(admin.query_first::<String, _>("SELECT @@event_scheduler").unwrap().as_deref(), Some("ON"));
+    let (_, delete) = run.3.split_once(" DO ").unwrap();
+    admin.query_drop(delete).unwrap();
+    let numbers = |c: &mut Client, who| c.logged(who).iter().map(|e| e.0).collect::<Vec<_>>();
+    assert_eq!((numbers(&mut c, 12), numbers(&mut c, 13), numbers(&mut c, 14)), (vec![4, 5, 6], vec![2], vec![1]));
+    assert_eq!((c.log(12, 7, b"next"), c.log(13, 3, b"next"), c.log(14, 2, b"next")), (Reply::Kept, Reply::Kept, Reply::Kept));
+}
+
 /// Stopped at the end, also when the test fails.
 struct Running(std::process::Child);
 impl Drop for Running {

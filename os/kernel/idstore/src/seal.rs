@@ -26,6 +26,8 @@ pub enum Kind {
     Change,
     /// By the number of the person.
     Name,
+    /// Of the record of who did what, by its number there.
+    Entry,
 }
 
 /// The key of one customer.
@@ -79,6 +81,7 @@ fn place(kind: Kind, tenant: &[u8; 16], number: u64) -> [u8; 25] {
     let kind = match kind {
         Kind::Change => 1,
         Kind::Name => 2,
+        Kind::Entry => 3,
     };
     for (to, from) in b.iter_mut().zip([kind].into_iter().chain(*tenant).chain(number.to_be_bytes())) {
         *to = from;
@@ -118,7 +121,9 @@ mod tests {
         for got in [open(&other, &T, 5, &s), open(&k, &T, 6, &s), open(&k, &[9; 16], 5, &s)] {
             assert_eq!(got, None);
         }
-        assert_eq!(k.open(Kind::Name, &T, 5, &s, &mut [0; 99]), None);
+        for kind in [Kind::Name, Kind::Entry] {
+            assert_eq!(k.open(kind, &T, 5, &s, &mut [0; 99]), None);
+        }
         for i in 0..s.len() * 8 {
             let mut bad = s.clone();
             bad[i / 8] ^= 1 << (i % 8);

@@ -8,6 +8,7 @@
 //! The rules are in `heqk_idhost`; this program brings what that crate does not have: network, disk, clock, randomness and
 //! HTTP. Fields are `name=hex` lines, so no JSON parser is needed.
 use heqk_iam::{Time, Visitor};
+use heqk_idhost::record::{Record, MAX_PLAIN};
 use heqk_idhost::{Accepted, Event, Health, Host, Need, No, Start, Written, MAX_NOTE};
 use heqk_idlog::{Op, Proof, Role, Site, Touch};
 use heqk_idstore::{CustomerKey, Link, Reply, Request, HELLO, MAX_NAME, MAX_REPLY, MAX_REQUEST, TAG};
@@ -125,6 +126,8 @@ struct Server {
     store: Store,
     /// Stands for the device's sealed store.
     note: String,
+    record: Record,
+    /// What was told at once, since the start.
     events: Vec<Event>,
 }
 
@@ -177,11 +180,18 @@ impl Server {
     fn work(&mut self) -> Res<()> {
         let mut out = Box::new([0; MAX_NOTE]);
         loop {
+            self.take();
+            if let Some((job, n)) = self.record.need(&self.host, self.time(), &mut out[..]) {
+                let r = self.store.ask(&out[..n]);
+                self.record.replied(&self.host, job, r.as_deref().ok(), self.time());
+                continue;
+            }
+            if self.record.holds() {
+                return Ok(());
+            }
             match self.host.need(self.time(), &mut out) {
                 Need::Nothing => return Ok(()),
-                Need::Tell => while let Some(e) = self.host.event() {
-                    self.events.push(e);
-                },
+                Need::Tell => {}
                 Need::Keep(job, n) => {
                     keep(&self.note, &out[..n]).map_err(|e| e.to_string())?;
                     self.host.kept(job);
@@ -191,6 +201,14 @@ impl Server {
                     while self.host.replied(job, r.as_deref().ok(), self.time()) {}
                 }
             }
+        }
+    }
+
+    fn take(&mut self) {
+        let time = self.time();
+        self.record.take(&mut self.host, time, |e| self.events.push(*e));
+        if let Some(flaw) = self.record.flaw(&self.host) {
+            println!("the record: {flaw:?}");
         }
     }
 
@@ -296,13 +314,25 @@ impl Server {
                 }
                 (text, None)
             }
+            "/record" => {
+                let mut out = vec![0; MAX_REQUEST];
+                let n = h.ask_record(&me()?, v, q.number("from")?, time, &mut out).map_err(no)?;
+                let reply = self.store.ask(&out[..n])?;
+                let Some(Reply::Page(page)) = Reply::decode(&reply) else { return Err("the store gives no record".into()) };
+                let (mut text, mut plain) = (String::new(), [0; MAX_PLAIN]);
+                for item in page {
+                    let e = h.recorded(item, &mut plain).ok_or("not an entry of this customer")?;
+                    let events: Vec<String> = e.events().map(|(at, e)| format!("{} {e:?}", if at.is_some() { "at" } else { "?" })).collect();
+                    text += &format!("entry{}={}\n", e.number, hex(events.join("\n").as_bytes()));
+                }
+                (text, None)
+            }
             // For the test alone: what the database holds, what was noticed, and time that passes.
             "/stored" => (self.store.raw(&Request::Read { tenant: TENANT, from: 1 })?, None),
             "/stored-names" => (self.store.raw(&Request::Names { tenant: TENANT, from: 0 })?, None),
+            "/stored-record" => (self.store.raw(&Request::Logged { tenant: TENANT, from: 0 })?, None),
             "/events" => {
-                while let Some(e) = self.host.event() {
-                    self.events.push(e);
-                }
+                self.take();
                 (format!("events={}", hex(format!("{:?}", self.events).as_bytes())), None)
             }
             "/later" => {
@@ -391,6 +421,7 @@ fn main() {
         host,
         store: Store { at: at.clone(), to, line: None },
         note: note.clone(),
+        record: Record::new(),
         events: vec![],
     };
     // Without the customer's chain the server runs and refuses: only then can a test see that it refuses.

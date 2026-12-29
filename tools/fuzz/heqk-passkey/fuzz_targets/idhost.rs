@@ -3,8 +3,9 @@
 // One customer's sign-in against a database in the hands of an attacker (ADR 0092 D9), with power cuts in between and a
 // note that was damaged. The attacker has every record there ever was, and no key. Whatever it answers, in whatever
 // order: nothing panics, no change appears that nobody approved, and an older copy than the device knows is never taken
-// for the present one.
+// for the present one. The record of who did what lies there too: an entry opens only under its own number.
 use heqk_iam::{Time, Visitor};
+use heqk_idhost::record::{Record, MAX_PLAIN};
 use heqk_idhost::*;
 use heqk_idlog::{Op, Proof, Role, Site};
 use heqk_idstore::{CustomerKey, PageBuilder, Reply, Request, MAX_REPLY};
@@ -21,13 +22,18 @@ fn at(up: u64) -> Time {
 
 struct Dev {
     h: Box<H>,
+    r: Box<Record>,
     up: u64,
     note: Vec<u8>,
     out: Box<[u8; MAX_NOTE]>,
     /// Every record that was ever sent, and what the database shows of them.
     all: Vec<Vec<u8>>,
     db: Vec<Vec<u8>>,
-    open: Option<(Job, Vec<u8>)>,
+    /// The same of the record, with the numbers.
+    all_entries: Vec<(u64, Vec<u8>)>,
+    entries: Vec<(u64, Vec<u8>)>,
+    /// What is being asked. `true`: by the record.
+    open: Option<(bool, Job, Vec<u8>)>,
     /// How many changes the owner approved, and how many the device knows of for certain.
     approved: u64,
     known: u64,
@@ -35,7 +41,7 @@ struct Dev {
 
 impl Dev {
     fn start(&mut self, s: Start) -> bool {
-        *self.h = H::empty();
+        (*self.h, *self.r) = (H::empty(), Record::new());
         self.open = None;
         self.h.start(T, *KEYS[0].pk, Site { origin: "https://example.org", rp_id_hash: &[1; 32] }, CustomerKey::new(&[5; 32]), s)
     }
@@ -56,7 +62,20 @@ impl Dev {
                     None => Reply::Gap,
                 }
             }
-            Request::Read { from, .. } => return page(self.db.iter().skip(from as usize - 1).take(2)),
+            Request::Read { from, .. } => return page(self.db.iter().skip(from as usize - 1).take(2).cloned()),
+            Request::LastLogged { .. } => return page(self.entries.last().map(numbered).into_iter()),
+            Request::Log { number, entry, .. } => {
+                self.all_entries.push((number, entry.to_vec()));
+                match self.entries.iter().find(|e| e.0 == number) {
+                    Some((_, there)) if there == entry => Reply::Kept,
+                    Some(_) => Reply::Taken,
+                    None if number == 1 || self.entries.iter().any(|e| e.0 + 1 == number) => {
+                        self.entries.push((number, entry.to_vec()));
+                        Reply::Kept
+                    }
+                    None => Reply::Gap,
+                }
+            }
             _ => unreachable!(),
         };
         let n = r.encode(&mut b).unwrap();
@@ -64,16 +83,27 @@ impl Dev {
         b
     }
     fn reply(&mut self, r: Option<&[u8]>) {
-        let Some((job, _)) = self.open.take() else { return };
+        let Some((record, job, _)) = self.open.take() else { return };
+        if record {
+            return self.r.replied(&self.h, job, r, at(self.up));
+        }
         // never more calls than a page has entries
         let calls = (0..MAX_REPLY).take_while(|_| self.h.replied(job, r, at(self.up))).count();
         assert!(calls < MAX_REPLY);
     }
     fn need(&mut self, keep: bool) {
+        self.r.take(&mut self.h, at(self.up), |_| ());
+        self.r.flaw(&self.h);
+        if let Some((job, n)) = self.r.need(&self.h, at(self.up), &mut self.out[..]) {
+            self.open = Some((true, job, self.out[..n].to_vec()));
+            return;
+        }
+        if self.r.holds() {
+            return;
+        }
         match self.h.need(at(self.up), &mut self.out) {
-            Need::Nothing => {}
-            Need::Tell => while self.h.event().is_some() {},
-            Need::Send(job, n) => self.open = Some((job, self.out[..n].to_vec())),
+            Need::Nothing | Need::Tell => {}
+            Need::Send(job, n) => self.open = Some((false, job, self.out[..n].to_vec())),
             Need::Keep(job, n) => {
                 self.note = self.out[..n].to_vec();
                 self.known = u64::from_be_bytes(self.note[17..25].try_into().unwrap());
@@ -99,11 +129,15 @@ impl Dev {
     }
 }
 
-fn page<'a>(records: impl Iterator<Item = &'a Vec<u8>>) -> Vec<u8> {
+fn numbered((n, e): &(u64, Vec<u8>)) -> Vec<u8> {
+    [&n.to_be_bytes()[..], e].concat()
+}
+
+fn page(records: impl Iterator<Item = Vec<u8>>) -> Vec<u8> {
     let mut b = vec![0; MAX_REPLY];
     let mut p = PageBuilder::new(&mut b).unwrap();
     for r in records {
-        if !p.add(r) {
+        if !p.add(&r) {
             break;
         }
     }
@@ -113,7 +147,7 @@ fn page<'a>(records: impl Iterator<Item = &'a Vec<u8>>) -> Vec<u8> {
 }
 
 fn new() -> Dev {
-    Dev { h: Box::new(H::empty()), up: 10, note: vec![], out: Box::new([0; MAX_NOTE]), all: vec![], db: vec![], open: None, approved: 0, known: 0 }
+    Dev { h: Box::new(H::empty()), r: Box::new(Record::new()), all_entries: vec![], entries: vec![], up: 10, note: vec![], out: Box::new([0; MAX_NOTE]), all: vec![], db: vec![], open: None, approved: 0, known: 0 }
 }
 
 /// Two changes, everything written. And the note from the middle of the second one.
@@ -121,16 +155,17 @@ static GENUINE: LazyLock<(Vec<Vec<u8>>, Vec<u8>, Vec<u8>)> = LazyLock::new(|| {
     let (mut d, mut middle) = (new(), vec![]);
     assert!(d.start(Start::First));
     for n in 0..3 {
-        for _ in 0..12 {
+        for _ in 0..30 {
             d.need(true);
             if n == 2 && middle.is_empty() {
                 middle = d.note.clone();
             }
-            if let Some((_, q)) = d.open.clone() {
+            if let Some((_, _, q)) = d.open.clone() {
                 let r = d.honest(&q);
                 d.reply(Some(&r));
             }
         }
+        assert!(d.r.changes() == Some(n) && !d.r.holds());
         assert!(d.h.health() == Health::Ready && d.h.changes() == n);
         if n < 2 {
             d.invite(None);
@@ -183,7 +218,7 @@ fuzz_target!(|data: &[u8]| {
         match op % 16 {
             0..=2 => d.need(op & 16 == 0),
             3..=4 => {
-                if let Some((_, q)) = d.open.clone() {
+                if let Some((_, _, q)) = d.open.clone() {
                     let r = d.honest(&q);
                     d.reply(Some(&r));
                 }
@@ -194,7 +229,7 @@ fuzz_target!(|data: &[u8]| {
                 d.reply(Some(&r));
             }
             6 => {
-                if let Some((_, q)) = d.open.clone() {
+                if let Some((_, _, q)) = d.open.clone() {
                     let mut r = d.honest(&q);
                     let at = (usize::from(next()) << 8 | usize::from(next())) % r.len();
                     r[at] ^= next();
@@ -202,8 +237,19 @@ fuzz_target!(|data: &[u8]| {
                 }
             }
             7 => {
-                let some: Vec<Vec<u8>> = (0..next() % 4).map(|_| d.all[usize::from(next()) % d.all.len()].clone()).collect();
-                d.reply(Some(&page(some.iter())));
+                let record = d.open.as_ref().is_some_and(|o| o.0) && !d.all_entries.is_empty();
+                let some: Vec<Vec<u8>> = (0..next() % 4).map(|_| {
+                    let (i, shift) = (usize::from(next()), next());
+                    if !record {
+                        return d.all[i % d.all.len()].clone();
+                    }
+                    let (n, e) = d.all_entries[i % d.all_entries.len()].clone();
+                    let moved = if shift < 128 { n } else { u64::from(shift) << 56 | n + 1 };
+                    let item = numbered(&(moved, e));
+                    assert!(d.h.recorded(&item, &mut [0; MAX_PLAIN]).is_some() == (moved == n), "an entry in another place");
+                    item
+                }).collect();
+                d.reply(Some(&page(some.into_iter())));
             }
             8 => {
                 let mut b = [0; 8];
@@ -226,6 +272,8 @@ fuzz_target!(|data: &[u8]| {
             _ => {
                 let n = usize::from(next()) % (d.db.len() + 1);
                 d.db.truncate(n);
+                let n = usize::from(next()) % (d.entries.len() + 1);
+                d.entries.truncate(n);
             }
         }
         assert!(d.h.changes() <= d.approved, "a change that nobody approved");

@@ -73,6 +73,7 @@ impl Db {
                 self.names.remove(&person);
                 Reply::Kept
             }
+            Request::Log { .. } | Request::LastLogged { .. } | Request::Logged { .. } => panic!("the record has its own tests"),
             Request::Names { from, .. } => {
                 let mut p = PageBuilder::new(&mut buf).unwrap();
                 for (person, name) in self.names.range(from..) {

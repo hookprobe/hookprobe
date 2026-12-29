@@ -309,6 +309,7 @@ dependencies = [
  "heqk-iam",
  "heqk-idlog",
  "heqk-idstore",
+ "heqk-passkey",
  "sha2",
 ]
 

@@ -19,7 +19,7 @@ fuzz_target!(|data: &[u8]| {
             assert!(bytes + 1 == data.len()); // no entry was skipped
         }
     }
-    for kind in [Kind::Change, Kind::Name] {
+    for kind in [Kind::Change, Kind::Name, Kind::Entry] {
         assert!(CustomerKey::new(&[1; 32]).open(kind, &[7; 16], 1, data, &mut b).is_none());
     }
 });

@@ -12,6 +12,7 @@ publish = false
 heqk-iam = { path = "../iam" }
 heqk-idlog = { path = "../idlog" }
 heqk-idstore = { path = "../idstore" }
+heqk-passkey = { path = "../passkey" }
 sha2 = { version = "0.11", default-features = false }
 
 [dev-dependencies]

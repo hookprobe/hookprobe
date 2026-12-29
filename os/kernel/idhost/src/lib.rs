@@ -11,7 +11,8 @@
 //!    [`Need::Keep`]: keep the note in the device's sealed store, whole and in place of the one before, and call
 //!    [`Host::kept`] when it is safely there, not only in a cache. Never let an older note end up over a newer one;
 //!    [`Need::Send`]: send the bytes to the identity store, and give its answer (or
-//!    `None`) to [`Host::replied`], again and again while that says `true`. Give back the [`Job`] with it. [`Need::Tell`]: put the events on record.
+//!    `None`) to [`Host::replied`], again and again while that says `true`. Give back the [`Job`] with it. [`Need::Tell`]: put the events on record,
+//!    which [`record`] does.
 //! 2. Give a fresh random number wherever one is asked for. Without a source that is known to be random, do not call.
 //! 3. Give every browser a random visitor number in a cookie, and the session token in another one (`Secure`, `HttpOnly`,
 //!    `SameSite=Strict`), and take requests only from the site's own origin.
@@ -39,6 +40,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::arithmetic_side_effects)]
 
+pub mod record;
 pub mod watch;
 
 use heqk_iam::{Author, Desk, Ended, Refusal, Session, Step, Time, Visitor, Waiting, Why};
@@ -72,6 +74,7 @@ const PEOPLE: u8 = 1;
 const SECOND: u8 = 2;
 const NAMES: u8 = 3;
 const CHANGES: u8 = 4;
+const RECORD: u8 = 5;
 
 const _: () = assert!(MAX_RECORD + SEAL <= heqk_idstore::MAX_RECORD && heqk_idstore::MAX_REQUEST <= MAX_NOTE);
 
@@ -989,6 +992,22 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
     pub fn people(&mut self, token: &[u8; 32], v: Visitor, time: Time) -> Result<impl Iterator<Item = (u64, Role, u64)> + '_, No> {
         self.admin(token, v, time, PEOPLE)?;
         Ok(self.log.users().map(|(user, role)| (user, role, self.log.confirmed(user).unwrap_or(0))))
+    }
+
+    // ------------------------------------------------------------ the record of who did what
+
+    /// The request for a page of the record, for an admin: the entries from this number on. The caller sends it and opens each
+    /// one with [`Host::recorded`]. Their numbers must follow each other.
+    pub fn ask_record(&mut self, token: &[u8; 32], v: Visitor, from: u64, time: Time, out: &mut [u8]) -> Result<usize, No> {
+        self.admin(token, v, time, RECORD)?;
+        Request::Logged { tenant: self.tenant, from }.encode(out).ok_or(No::Refused(Why::Space.into()))
+    }
+
+    /// Open one item of that page. `None`: this customer's device did not write it.
+    pub fn recorded<'b>(&self, item: &[u8], out: &'b mut [u8; record::MAX_PLAIN]) -> Option<record::Entry<'b>> {
+        let (number, sealed) = heqk_idstore::numbered(item)?;
+        let n = self.key.as_ref()?.open(Kind::Entry, &self.tenant, number, sealed, out)?;
+        record::Entry::read(number, out.get(..n)?)
     }
 
     // ------------------------------------------------------------ names, which are not part of the chain
