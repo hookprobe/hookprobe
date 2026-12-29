@@ -179,6 +179,8 @@ first version and the one of the pull request (5a4248097) gave the same alerts:
 
 `tools/neuro-research/lab/check_branch.py REF FOLDER` repeats all of this for any kernel branch in about two minutes and lists every alert that changed.
 
+**Replayed again on main, 2026-12-29** (7d8e3760c, after a day of kernel repairs and patches; `check_branch.py origin/main`, in QEMU, not on a board): the 19 made-up cases 19 of 19; the five recordings of lab attacks and the slow port scans alert for alert the same as on 2026-12-28 (38f2f58cf): no alert lost, none new, ordinary traffic quiet. The nine ordinary-lookup cases of section 5.3: 5 as wanted, 4 harmless ones reported on purpose, **0 wrong**; on 2026-12-28 one was wrong, Windows' connection test, which HomePods has silenced since.
+
 ### 5.3 Rule 151 and ordinary lookups that get an inside address (2026-12-28)
 
 Our count of 741,136 answers was on smart-home devices. Computers and media servers do get inside addresses for public names. We asked public DNS servers for well-known names on
