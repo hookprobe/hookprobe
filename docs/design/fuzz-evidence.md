@@ -702,3 +702,8 @@ under a memory limit of 2048 MB, **without the address sanitizer**: `droneid_lev
 `dji-droneid-decoder`'s plausibility gate came to ask for the frame's CRC: 21,876,749 runs, cov 119 to 204, no crash; its
 fixed-seed test had found a record with nothing in it, which is no longer made. None of these has run in CI. The faults put in
 are in `os/rf/rf-fuzz/README.md`.
+
+`navigation_health` is the thirty-seventh check: the serial line of a navigation module through `os/rf/navigation-health`, beside
+a second account of its frames and of what is said of them. Run by hand, five runs of 60 s side by side, each under a memory
+limit of 2048 MB, **without the address sanitizer**: 1,021,328 runs, cov 266 to 300, no crash. It has not run in CI. The faults
+put in are in `os/rf/rf-fuzz/README.md`.
