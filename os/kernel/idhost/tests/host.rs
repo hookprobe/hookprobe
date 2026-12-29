@@ -12,7 +12,7 @@ use software::*;
 
 const T: [u8; 16] = *b"customer-number1";
 const T0: u64 = 1_800_000_000;
-type H = Host<'static, 8, 12, 12, 32>;
+type H = Host<8, 12, 12, 32>;
 
 fn rp() -> &'static [u8; 32] {
     static ONE: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
@@ -1527,4 +1527,50 @@ fn any_order() {
         assert_eq!(d.h.health(), Health::Ready);
     }
     assert!(cuts > runs / 2 && written as u64 > runs && late as u64 > runs / 3, "{cuts} {written} {late}");
+}
+
+/// An isolated server that crashes goes on with the bytes it kept, at another place in memory: who was in stays in, and whoever
+/// was guessing has no fresh tries. What was done after the copy never happened.
+#[test]
+fn a_copy_of_the_bytes_goes_on() {
+    type Bytes = std::mem::MaybeUninit<H>;
+    fn copy(from: *const H, to: &mut Bytes) {
+        // SAFETY: both are one `H` in size, and apart.
+        unsafe { std::ptr::copy_nonoverlapping(from.cast::<std::mem::MaybeUninit<u8>>(), to.as_mut_ptr().cast(), size_of::<H>()) }
+    }
+    let mut d = Dev::two_people();
+    let ana = d.sign_in(&pk(11)).unwrap();
+    for _ in 0..9 {
+        let r = d.random();
+        let c = d.h.ask_sign_in(who(77), at(d.up), r).unwrap();
+        d.h.sign_in(who(77), &pk(99).get(&c).touch(), at(d.up), &r).unwrap_err();
+    }
+    d.run().unwrap();
+    let mut kept = Box::new(Bytes::zeroed());
+    copy(&d.h, &mut kept);
+    let bob = d.sign_in(&pk(13)).unwrap();
+    // the crash, and another place
+    d.h = H::empty();
+    let mut there = Box::new([const { Bytes::zeroed() }; 2]);
+    copy(kept.as_ptr(), &mut there[1]);
+    // SAFETY: a bitwise copy of a started `H`, which has no pointers and no `Drop` that frees anything; the first one is not used again.
+    d.h = unsafe { there[1].assume_init_read() };
+    assert_eq!((d.me(&ana), d.me(&bob)), (Ok((1, Role::Admin)), Err(No::NotSignedIn)));
+    let r = d.random();
+    let c = d.h.ask_sign_in(who(77), at(d.up), r).unwrap();
+    d.h.sign_in(who(77), &pk(99).get(&c).touch(), at(d.up), &r).unwrap_err();
+    d.run().unwrap();
+    assert!(d.events.iter().any(|e| matches!(e, Event::Attack(f) if f.kind == Kind::Guessing && f.count == 10)));
+    d.change(&ana, &pk(11), Op::SetRole { user: 3, role: Role::Analyst }).unwrap();
+    d.run().unwrap();
+    assert_eq!(d.h.changes(), 5);
+}
+
+#[test]
+fn the_name_of_the_site_has_a_limit() {
+    for (len, good) in [(MAX_ORIGIN, true), (MAX_ORIGIN + 1, false)] {
+        let origin = "https://".to_string() + &"a".repeat(len - 8);
+        let mut h = H::empty();
+        assert_eq!(h.start(T, *ed(1).pk, Site { origin: &origin, rp_id_hash: &[1; 32] }, CustomerKey::new(&[7; 32]), Start::First), good);
+    }
 }

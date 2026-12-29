@@ -14,7 +14,7 @@ use std::sync::LazyLock;
 
 const T: [u8; 16] = [7; 16];
 static KEYS: LazyLock<[ed25519_compact::KeyPair; 2]> = LazyLock::new(|| [1, 2].map(|n| ed25519_compact::KeyPair::from_seed([n; 32].into())));
-type H = Host<'static, 8, 8, 8, 32>;
+type H = Host<8, 8, 8, 32>;
 
 fn at(up: u64) -> Time {
     Time { up, clock: Some(1_800_000_000 + up) }

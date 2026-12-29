@@ -14,7 +14,7 @@ use software::*;
 
 const T: [u8; 16] = *b"customer-number1";
 const T0: u64 = 1_800_000_000;
-type H = Host<'static, 8, 12, 12, 32>;
+type H = Host<8, 12, 12, 32>;
 
 fn at(up: u64) -> Time {
     Time { up, clock: Some(T0 + up) }

@@ -144,7 +144,7 @@ impl Record {
     }
 
     /// Take every event of the host. `heard` is called with each of them, the oldest first.
-    pub fn take<const U: usize, const K: usize, const Q: usize, const S: usize>(&mut self, host: &mut Host<'_, U, K, Q, S>, time: Time, mut heard: impl FnMut(&Event)) {
+    pub fn take<const U: usize, const K: usize, const Q: usize, const S: usize>(&mut self, host: &mut Host<U, K, Q, S>, time: Time, mut heard: impl FnMut(&Event)) {
         while let Some(event) = host.event() {
             heard(&event);
             self.add(event, time);
@@ -207,7 +207,7 @@ impl Record {
     }
 
     /// What became of a change, as [`Host::written`], but only done when it is on record too.
-    pub fn written<const U: usize, const K: usize, const Q: usize, const S: usize>(&self, host: &Host<'_, U, K, Q, S>, digest: &[u8; 32]) -> Written {
+    pub fn written<const U: usize, const K: usize, const Q: usize, const S: usize>(&self, host: &Host<U, K, Q, S>, digest: &[u8; 32]) -> Written {
         let untaken = host.events.iter().flatten().any(|e| matches!(e, Event::Changed { .. }));
         match host.written(digest) {
             Written::Yes if self.holds() || untaken => Written::WillBe,
@@ -221,7 +221,7 @@ impl Record {
     }
 
     /// Something wrong with the record itself. Ask until there is nothing more. The next entry says it as well.
-    pub fn flaw<const U: usize, const K: usize, const Q: usize, const S: usize>(&mut self, host: &Host<'_, U, K, Q, S>, time: Time) -> Option<Flaw> {
+    pub fn flaw<const U: usize, const K: usize, const Q: usize, const S: usize>(&mut self, host: &Host<U, K, Q, S>, time: Time) -> Option<Flaw> {
         let quiet = self.next.is_some() && host.state == State::Ready && !self.holds();
         if quiet && self.changes.is_some_and(|n| n != host.changes()) {
             self.changes = Some(host.changes());
@@ -248,7 +248,7 @@ impl Record {
     }
 
     /// The request to send to the store now, if there is one, for [`Self::replied`].
-    pub fn need<const U: usize, const K: usize, const Q: usize, const S: usize>(&mut self, host: &Host<'_, U, K, Q, S>, time: Time, out: &mut [u8]) -> Option<(Job, usize)> {
+    pub fn need<const U: usize, const K: usize, const Q: usize, const S: usize>(&mut self, host: &Host<U, K, Q, S>, time: Time, out: &mut [u8]) -> Option<(Job, usize)> {
         if self.job.is_some_and(|(_, until)| time.up < until) || time.up < self.retry {
             return None;
         }
@@ -307,7 +307,7 @@ impl Record {
     }
 
     /// The store's answer. `None`: there was none, or the connection broke.
-    pub fn replied<const U: usize, const K: usize, const Q: usize, const S: usize>(&mut self, host: &Host<'_, U, K, Q, S>, job: Job, reply: Option<&[u8]>, time: Time) {
+    pub fn replied<const U: usize, const K: usize, const Q: usize, const S: usize>(&mut self, host: &Host<U, K, Q, S>, job: Job, reply: Option<&[u8]>, time: Time) {
         if self.job.take_if(|(open, _)| *open == job).is_none() {
             return;
         }
@@ -334,7 +334,7 @@ impl Record {
     }
 
     /// The last entry that the store has.
-    fn end<const U: usize, const K: usize, const Q: usize, const S: usize>(&mut self, host: &Host<'_, U, K, Q, S>, last: Option<&[u8]>) {
+    fn end<const U: usize, const K: usize, const Q: usize, const S: usize>(&mut self, host: &Host<U, K, Q, S>, last: Option<&[u8]>) {
         let mut plain = [0; MAX_PLAIN];
         let number = last.and_then(numbered).map_or(0, |(n, _)| n);
         let there = match last {

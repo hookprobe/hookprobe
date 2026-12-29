@@ -122,7 +122,7 @@ struct Server {
     start: Instant,
     /// Seconds that the test has skipped.
     skipped: u64,
-    host: Host<'static, 16, 32, 16, 64>,
+    host: Host<16, 32, 16, 64>,
     store: Store,
     /// Stands for the device's sealed store.
     note: String,
