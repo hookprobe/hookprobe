@@ -5,13 +5,18 @@
 //! cargo run --release -p capture-replay --example replay -- <file> \
 //!     --format u8|i8|i16le|f32le --rate <samples per second> --centre <Hz> \
 //!     [--bins 256|512|1024|2048] [--start-us <time of the first sample>] \
-//!     [--threshold <tenths of a dB above the floor>] [--windows] \
+//!     [--threshold <tenths of a dB above the floor>] [--windows] [--correct] \
 //!     [--expect <rule>:<from ms>:<until ms>[:<low Hz>:<high Hz>]]...
 //! ```
 //!
 //! `<rule>` is `elrs`, `hopper`, `steady` or `periodic`; times are counted from the
 //! first sample. The file holds samples and nothing else: no header is read, and what
 //! is stated on the command line is believed.
+//!
+//! `--correct` reads the file twice. The first time it only measures; the second time it
+//! takes each branch's offset, the part of Q that is a copy of I and the difference in
+//! gain out of every sample, and what is printed is that second run. The correction is
+//! right only if what was on air favoured neither branch (see `Report::correction`).
 //!
 //! A host tool for the bench. It writes nothing and sends nothing.
 
@@ -27,13 +32,14 @@ struct Args {
     bins: usize,
     threshold_db10: Option<i16>,
     windows: bool,
+    correct: bool,
     expected: Vec<Expected>,
 }
 
 fn usage(why: &str) -> ! {
     eprintln!("{why}");
     eprintln!("usage: replay <file> --format u8|i8|i16le|f32le --rate <Hz> --centre <Hz> [--bins 256|512|1024|2048]");
-    eprintln!("              [--start-us <µs>] [--threshold <tenths of a dB>] [--windows]");
+    eprintln!("              [--start-us <µs>] [--threshold <tenths of a dB>] [--windows] [--correct]");
     eprintln!("              [--expect elrs|hopper|steady|periodic:<from ms>:<until ms>[:<low Hz>:<high Hz>]]...");
     std::process::exit(2);
 }
@@ -59,7 +65,7 @@ fn expected(text: &str, start_us: u64) -> Option<Expected> {
 fn args() -> Args {
     let mut it = std::env::args().skip(1);
     let (mut path, mut format, mut rate, mut centre, mut bins, mut start_us) = (None, None, None, None, 256usize, 0u64);
-    let (mut threshold_db10, mut windows, mut expect) = (None, false, Vec::new());
+    let (mut threshold_db10, mut windows, mut correct, mut expect) = (None, false, false, Vec::new());
     while let Some(arg) = it.next() {
         let mut value = |name: &str| it.next().unwrap_or_else(|| usage(&format!("{name} needs a value")));
         match arg.as_str() {
@@ -70,6 +76,7 @@ fn args() -> Args {
             "--start-us" => start_us = value("--start-us").parse().unwrap_or_else(|_| usage("the start is a whole number of microseconds")),
             "--threshold" => threshold_db10 = Some(value("--threshold").parse().unwrap_or_else(|_| usage("the threshold is in tenths of a decibel"))),
             "--windows" => windows = true,
+            "--correct" => correct = true,
             "--expect" => expect.push(value("--expect")),
             other if other.starts_with("--") => usage(&format!("{other} is not an option")),
             other if path.is_none() => path = Some(other.to_string()),
@@ -78,7 +85,7 @@ fn args() -> Args {
     }
     let (Some(path), Some(format), Some(sample_rate_hz), Some(centre_hz)) = (path, format, rate, centre) else { usage("a file, --format, --rate and --centre are needed") };
     let expected = expect.iter().map(|text| expected(text, start_us).unwrap_or_else(|| usage(&format!("--expect {text} is not <rule>:<from ms>:<until ms>[:<low Hz>:<high Hz>]")))).collect();
-    Args { path, capture: Capture { format, centre_hz, sample_rate_hz, start_us }, bins, threshold_db10, windows, expected }
+    Args { path, capture: Capture { format, centre_hz, sample_rate_hz, start_us }, bins, threshold_db10, windows, correct, expected }
 }
 
 fn name(source: Source) -> &'static str {
@@ -97,10 +104,39 @@ fn tenths(v: i32) -> String {
     format!("{}{}.{}", if v < 0 { "-" } else { "" }, v.abs() / 10, v.abs() % 10)
 }
 
+/// The whole file through `replay`.
+fn read_through<const N: usize>(path: &str, replay: &mut Replay<N, 256>, mut sink: impl FnMut(Event)) {
+    let mut file = std::fs::File::open(path).unwrap_or_else(|e| usage(&format!("{path}: {e}")));
+    let mut buffer = vec![0u8; 1 << 20];
+    loop {
+        let n = file.read(&mut buffer).unwrap_or_else(|e| usage(&format!("{path}: {e}")));
+        if n == 0 {
+            break;
+        }
+        replay.push_bytes(&buffer[..n], &mut sink);
+    }
+}
+
 fn run<const N: usize>(args: &Args) {
     let mut settings = Settings::new::<N>(args.capture, 0).unwrap_or_else(|e| usage(&format!("this recording cannot be set up: {e:?}")));
     if let Some(threshold) = args.threshold_db10 {
         settings.pipeline.spectrum.threshold_db10 = threshold;
+    }
+    if args.correct {
+        let mut first = Box::new(Replay::<N, 256>::new(settings).unwrap_or_else(|e| usage(&format!("this recording cannot be set up: {e:?}"))));
+        read_through(&args.path, &mut first, |_| {});
+        let measured = first.finish(|_| {});
+        let Some(correction) = measured.correction() else { usage("no correction can be stated for this recording: too few samples, a branch with nothing in it, or branches too far apart") };
+        println!(
+            "corrected: {} and {} thousandths of a count off I and Q, {} parts in 65536 of I out of Q, Q times {} parts in 65536 (I over Q was {} dB)",
+            correction.dc_milli.0,
+            correction.dc_milli.1,
+            correction.leak_q16,
+            correction.gain_q16,
+            measured.i_over_q_db10().map_or("-".to_string(), tenths)
+        );
+        println!("  right only if what was on air favoured neither branch; everything below is the second run");
+        settings.correction = Some(correction);
     }
     let mut replay = Box::new(Replay::<N, 256>::new(settings).unwrap_or_else(|e| usage(&format!("this recording cannot be set up: {e:?}"))));
     let Some(mut score) = Score::<32>::new(&args.expected) else { usage("at most 32 statements, each ending after it begins") };
@@ -145,15 +181,7 @@ fn run<const N: usize>(args: &Args) {
         }
     };
 
-    let mut file = std::fs::File::open(&args.path).unwrap_or_else(|e| usage(&format!("{}: {e}", args.path)));
-    let mut buffer = vec![0u8; 1 << 20];
-    loop {
-        let n = file.read(&mut buffer).unwrap_or_else(|e| usage(&format!("{}: {e}", args.path)));
-        if n == 0 {
-            break;
-        }
-        replay.push_bytes(&buffer[..n], &mut show);
-    }
+    read_through(&args.path, &mut replay, &mut show);
     let duration_us = replay.duration_us();
     let report = replay.finish(&mut show);
 
@@ -162,6 +190,9 @@ fn run<const N: usize>(args: &Args) {
     if let (Some((i, q)), Some(level), Some(full)) = (report.dc_milli(), report.level_dbfs10(), report.at_full_scale_ppm()) {
         println!("  mean of I {} and of Q {} thousandths of a count; level {} dB against full scale", i, q, tenths(level));
         println!("  at full scale: {} in a million; I over Q: {} dB", full, report.i_over_q_db10().map_or("-".to_string(), tenths));
+    }
+    if args.correct {
+        println!("  (these are of the samples as read; the correction moved {} of them out of range)", report.corrected_held);
     }
     println!("pipeline: {} frames, {} windows ({} short), noise floor {}", report.frames, report.windows, report.short_windows, report.floor_db10.map_or("-".to_string(), |(low, high)| format!("{} to {}", tenths(low as i32), tenths(high as i32))));
     println!("  bursts {}: {} in no group, {} set aside, {} lost; too short {}, carriers {}", report.bursts, report.unassigned, report.set_aside, report.lost, report.too_short, report.carriers);

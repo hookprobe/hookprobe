@@ -294,20 +294,49 @@ impl RfEvidence {
     }
 
     /// Fold one message in: a field still empty is filled. A message that carries no
-    /// usable value, or a value for a field already filled, changes nothing.
-    fn absorb(&mut self, msg: &Message) {
-        fn put<T>(slot: &mut Option<T>, new: Option<T>) {
-            if slot.is_none() {
-                *slot = new;
+    /// usable value, or a value for a field already filled, changes nothing; where that
+    /// value is another than the one held, it is counted in `beside`.
+    fn absorb(&mut self, msg: &Message, beside: &mut Unreported) {
+        /// Whether a value was passed over that is not the one held.
+        fn put<T: PartialEq>(slot: &mut Option<T>, new: Option<T>) -> u8 {
+            match (&*slot, new) {
+                (None, new) => {
+                    *slot = new;
+                    0
+                }
+                (Some(held), Some(new)) => (*held != new) as u8,
+                (Some(_), None) => 0,
             }
         }
         match msg {
-            Message::BasicId(m) => put(&mut self.aircraft_id, ClaimedId::new(m.uas_id_bytes())),
-            Message::Location(m) => put(&mut self.drone_position, m.position_e7().map(GeoE7::from_pair)),
-            Message::System(m) => put(&mut self.operator_position, m.operator_position_e7().map(GeoE7::from_pair)),
-            Message::OperatorId(m) => put(&mut self.operator_id, ClaimedId::new(m.operator_id_bytes())),
+            Message::BasicId(m) => beside.aircraft_ids = beside.aircraft_ids.saturating_add(put(&mut self.aircraft_id, ClaimedId::new(m.uas_id_bytes()))),
+            Message::Location(m) => beside.drone_positions = beside.drone_positions.saturating_add(put(&mut self.drone_position, m.position_e7().map(GeoE7::from_pair))),
+            Message::System(m) => beside.operator_positions = beside.operator_positions.saturating_add(put(&mut self.operator_position, m.operator_position_e7().map(GeoE7::from_pair))),
+            Message::OperatorId(m) => beside.operator_ids = beside.operator_ids.saturating_add(put(&mut self.operator_id, ClaimedId::new(m.operator_id_bytes()))),
             Message::Auth(_) | Message::SelfId(_) | Message::MessagePack => {}
         }
+    }
+}
+
+/// What one Remote ID payload carried beside the values a record made from it holds: for
+/// each kind, how many usable values came after the first and were **another value**.
+/// The same value twice is not counted.
+///
+/// This is a count and no finding. Nothing here says a sender may not carry two
+/// identifiers or two positions in one payload, and nothing here reads the second one's
+/// type. It is there so that a value that was dropped is not dropped unseen.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Unreported {
+    pub aircraft_ids: u8,
+    pub drone_positions: u8,
+    pub operator_positions: u8,
+    pub operator_ids: u8,
+}
+
+impl Unreported {
+    /// Over all four kinds.
+    pub fn total(&self) -> u32 {
+        self.aircraft_ids as u32 + self.drone_positions as u32 + self.operator_positions as u32 + self.operator_ids as u32
     }
 }
 
@@ -315,25 +344,37 @@ impl RfEvidence {
 /// `remoteid_decoder::Framed::payload`) becomes one Observation that merges every
 /// message it carried. Messages that fail to decode are skipped. Where the payload
 /// carries two values of one kind (two identifiers, two positions), the first is kept
-/// and the other is not reported. Returns `None` if nothing usable was carried.
+/// and the other is not in the record; [`from_remote_id_payload_counted`] says how many
+/// such there were. Returns `None` if nothing usable was carried.
 ///
 /// Confidence is always `Low`: a Remote ID broadcast is an unauthenticated self-claim.
 pub fn from_remote_id_payload(payload: &[u8], provenance: Provenance) -> Option<RfEvidence> {
+    from_remote_id_payload_counted(payload, provenance).map(|(ev, _)| ev)
+}
+
+/// As [`from_remote_id_payload`], with the count of what the payload carried beside the
+/// values the record holds.
+pub fn from_remote_id_payload_counted(payload: &[u8], provenance: Provenance) -> Option<(RfEvidence, Unreported)> {
     let mut ev = RfEvidence::empty(Source::RemoteId, Stage::Observation, Confidence::Low, provenance);
+    let mut beside = Unreported::default();
     for msg in remoteid_decoder::messages(payload).flatten() {
-        ev.absorb(&msg);
+        ev.absorb(&msg, &mut beside);
     }
-    if ev.has_content() {
-        Some(ev)
-    } else {
-        None
-    }
+    ev.has_content().then_some((ev, beside))
+}
+
+/// The count alone, for a caller that has the record already. All zero for a payload
+/// that carried nothing usable.
+pub fn unreported_in_remote_id_payload(payload: &[u8]) -> Unreported {
+    // no record leaves this function, so its time and sensor are never read
+    let nowhere = Provenance { sensor_id: 0, rx_time_us: 0, time_uncertainty_us: 0 };
+    from_remote_id_payload_counted(payload, nowhere).map_or(Unreported::default(), |(_, beside)| beside)
 }
 
 /// Layer 1: a single already-decoded Remote ID message becomes an Observation.
 pub fn from_remote_id_message(msg: &Message, provenance: Provenance) -> Option<RfEvidence> {
     let mut ev = RfEvidence::empty(Source::RemoteId, Stage::Observation, Confidence::Low, provenance);
-    ev.absorb(msg);
+    ev.absorb(msg, &mut Unreported::default());
     if ev.has_content() {
         Some(ev)
     } else {
@@ -700,6 +741,28 @@ mod tests {
     }
 
     #[test]
+    fn the_same_value_twice_is_not_counted_and_each_other_value_is() {
+        // a pack of the same identifier message four times
+        let pack = remote_id_pack();
+        let id = &pack[3..28];
+        let four = |messages: [&[u8]; 4]| [&[0xF2, 25, 4][..], messages[0], messages[1], messages[2], messages[3]].concat();
+        let same = four([id; 4]);
+        assert_eq!(from_remote_id_payload_counted(&same, PROV).unwrap().1, Unreported::default());
+        // three other identifiers after it: each is counted, the third as well as the first
+        let other = |tag: u8| {
+            let mut m = id.to_vec();
+            m[2] = tag;
+            m
+        };
+        let (a, b) = (other(b'A'), other(b'B'));
+        let (ev, beside) = from_remote_id_payload_counted(&four([id, &a, &b, &a]), PROV).unwrap();
+        assert_eq!((beside.aircraft_ids, beside.total()), (3, 3));
+        assert_eq!(ev.aircraft_id.unwrap().as_bytes(), b"SN1234", "and the first is the one kept");
+        // a single message has nothing beside it
+        assert_eq!(from_remote_id_payload_counted(id, PROV).unwrap().1, Unreported::default());
+    }
+
+    #[test]
     fn privacy_class_follows_what_the_record_holds() {
         let rid = from_remote_id_payload(&remote_id_pack(), PROV).unwrap();
         assert_eq!(rid.privacy_class(), PrivacyClass::DeviceIdentifier);
@@ -725,7 +788,14 @@ mod tests {
         pack.extend_from_slice(&second_id);
         pack.extend_from_slice(&second_loc);
 
-        let first = from_remote_id_payload(&pack, PROV).unwrap();
+        let (first, beside) = from_remote_id_payload_counted(&pack, PROV).unwrap();
+        assert_eq!(Some(first), from_remote_id_payload(&pack, PROV));
+        // the second identifier and the second position are counted, and nothing else is
+        assert_eq!(beside, Unreported { aircraft_ids: 1, drone_positions: 1, operator_positions: 0, operator_ids: 0 });
+        assert_eq!(beside.total(), 2);
+        assert_eq!(unreported_in_remote_id_payload(&pack), beside);
+        assert_eq!(unreported_in_remote_id_payload(&[0u8; 3]), Unreported::default());
+        assert_eq!(from_remote_id_payload_counted(&remote_id_pack(), PROV).unwrap().1, Unreported::default());
         assert_eq!(first.aircraft_id.unwrap().as_bytes(), b"SN1234");
         assert_eq!(first.drone_position, Some(GeoE7 { lat_e7: 471_234_567, lon_e7: 287_654_321 }));
 

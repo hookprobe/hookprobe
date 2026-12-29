@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # rf-fuzz
 
-Checks for the code in this workspace that reads bytes an unknown sender chose, and nineteen
+Checks for the code in this workspace that reads bytes an unknown sender chose, and twenty
 for code a step further in: the reader of a recording of samples with the transform
 behind it, the sorter of a list of bursts with the two detectors of hoppers behind it,
 the whole path from spectra to events, the stage that forms hypotheses from times of
@@ -13,8 +13,8 @@ model of the evidence graph's tables, the lookups of the band plan, the exchange
 two nodes, what the two are said to have measured at once, how the clock of one is
 measured from the other, two whole nodes from what they measure to what they find that
 both heard, a node whose power goes at any moment with what it keeps across it, a
-node with its store and three peers whose records share its places, and the meter of
-the energy on each 802.15.4 channel. Each
+node with its store and three peers whose records share its places, the meter of
+the energy on each 802.15.4 channel, and the follower of what those channels show. Each
 check takes any byte
 string, runs the code on it, and panics when something that must hold for every input
 does not. See the workspace [README](../README.md).
@@ -30,7 +30,7 @@ same way. This crate and
 
 | Check | Code under test | Beyond "it does not crash" |
 |---|---|---|
-| `rid_message` | `remoteid-decoder`: messages, message packs, authentication pages | A message is refused only for the stated reasons; bytes after it change nothing; a pack yields the number of messages it declares; a refused or repeated authentication page changes nothing; joined data only for a complete set |
+| `rid_message` | `remoteid-decoder`: messages, message packs, authentication pages | A message is refused only for the stated reasons; bytes after it change nothing; a pack yields the number of messages it declares; a refused or repeated authentication page changes nothing; joined data only for a complete set. Of a payload's values, the first of each kind is the record's, and **every other value that is not the one kept is counted, and nothing else is**, against a second account taken message by message |
 | `rid_framing` | `remoteid-decoder` and `rid-ingest`: Bluetooth advertising data, HCI report events, Wi-Fi beacon elements, scan results, NAN frames | Whatever a reader hands back is a part of its input; a payload sits behind the identifiers the reader documents, in a structure whose own length covers exactly that payload; reports stay inside the event's own length; a fragment is never read as a payload; a scan result has a name, of at most 32 bytes, exactly when it is taken, and a node's own-name watch calls it ours, outside or not its name by the name and address alone |
 | `rid_ingest` | `rid-ingest`: the whole path with its state, on a sequence of events at times that may jump or go back | The count returned is the number of tracks handed on; every track is an unverified claim with positions on the globe; the table never holds more than its size (run at two and at eight); the joiner's counters never go down; after the time to live, nobody is followed |
 | `radio_environment` | `radio-environment`: the count of what the scans see, on a sequence of Bluetooth reports and Wi-Fi scan results in passes that end, are given up, or end before they began | One census per pass, after at most one record per class; the census counts the reports fed and never more addresses than reports; a baseline once per class and no change before it; every change starts where the last record left off and is at or over the threshold; hearing every report twice changes no record (run at a threshold of one and at the starting values) |
@@ -38,12 +38,12 @@ same way. This crate and
 | `sensor_command` | `sensor-command` and `sensor-unit`'s `on_command`: a unit's reader of commands from its node, on datagrams that arrive with or without a channel, across restarts, at times that may jump or go back | A command read is written back byte for byte; a command taken was readable, came on an open channel, names this sensor and this boot and has a number above the last one taken; what is handed on is inside the image's tables; a time taken answers the last heartbeat of the channel once, and its bound holds the node's time and the node's time plus the round trip; a refused command changes nothing but a count |
 | `sensor_detect` | `sensor-detect` behind `sensor-ingest`'s table: one sensor's records into windows of bursts and the hopping detectors, broadcast messages into the Remote ID and DroneID decoders, on whatever times, offsets, frequencies and message bytes a unit sends | An estimate of common time exactly when there is a bound and a source; windows numbered in order, on the grid, never overlapping within a boot and never longer than one grid step; every firing inside its window and counted in it, an Observation of low confidence whose bound is the window's; a broadcast is a claim with no personal data unless the set-up keeps it; an aggregate passed on as stated; every burst taken, in a record of its own or in a list, is in a window or counted late; the reports of observations a unit dropped add up to its heartbeat's count, and the count of record numbers passed over is exact; a noise floor is passed on as stated, and a watch fed those floors (under two set-ups of ranges and times) says reception is degraded only on a reading shown outside its range that ends a stretch longer than the set time, says it is restored only after it said degraded and on a reading shown inside, says neither twice in a row, and states a length only within one boot (run with a list of 256 and windows of 400 ms, and with a list of 4, windows of 50 ms and the widest clock figures) |
 | `dji_droneid` | `dji-droneid-decoder` and the record made from a frame | Refused only when too short; text within its field; every position given is on the globe; a record exactly when the frame passes the plausibility gate |
-| `ais_line` | `ais-decoder`: lines of text from a receiver of ships' position broadcasts, the two position reports in them, and the check on two places in a row | A line is read or refused and nothing else; a line read has the checksum it states, and one character changed is refused for it; a report comes only from one line of the stated length with every field inside its width; any other message is named and not read; a place is given exactly when it is on the globe; the distance between two places is the same both ways |
-| `adsb_frame` | `adsb-decoder`: frames of 14 bytes as aircraft broadcast them, the position and velocity reports in them, the place from two reports or from one beside a place, and the check on two places in a row | A frame is read or refused and nothing else, and only at 14 bytes, in format 17 or 18, with a parity that holds; each frame is also read with the right parity put in, and then one bit changed is refused; every field of a report is inside its range, and "no information" and a full field are never a measurement; any other message is named and not read; a pair gives a place on the globe or none, and the later report beside that place gives it again |
+| `ais_line` | `ais-decoder`: lines of text from a receiver of ships' position broadcasts, the two position reports in them, and the check on two places in a row | A line is read or refused and nothing else; a line read has the checksum it states, and one character changed is refused for it; a report comes only from one line of the stated length with every field inside its width; any other message is named and not read; a place is given exactly when it is on the globe; the distance between two places is the same both ways. What the tracker of several senders is handed for a report is the sender's number, its place and the time given, and nothing for any other line; **every report with a place is ruled on against the same sender's last one**, however many senders' lines lie between, with one place in the tracker for every sender heard |
+| `adsb_frame` | `adsb-decoder`: frames of 14 bytes as aircraft broadcast them, the position and velocity reports in them, the place from two reports or from one beside a place, and the check on two places in a row | A frame is read or refused and nothing else, and only at 14 bytes, in format 17 or 18, with a parity that holds; each frame is also read with the right parity put in, and then one bit changed is refused; every field of a report is inside its range, and "no information" and a full field are never a measurement; any other message is named and not read; a pair gives a place on the globe or none, and the later report beside that place gives it again. The keeper of several senders pairs **each position report with the same sender's last of the other format and no other sender's**, when that is no older than the set time; a frame that is no position report is not taken; a keeper with two places that forgets gives no place one that forgets nothing does not; the books say what every report gave; and a sender's first place, and no other, is its first in the tracker |
 | `burst_list` | `burst-sorter`, `hop-detector` and `elrs-detector`: a list of bursts, each a time and a frequency, as a band may hold them (a set-up byte says what a frequency byte means, where the times start and how coarse they are; at most 272 bursts, of which the sorter examines 256) | Under both of the sorter's set-ups (trains on one frequency first, and timing alone): at most eight groups; every burst examined is in one group or in none, and the counts add up; a group's band is its members' lowest and highest frequency, it has at least the fewest bursts a group may have, and its fill is a percentage; a group copied out is its members in time order, whole or cut to the room given; the same list sorts the same way twice, and the same way when every burst is half a second later and 3 MHz higher; a group no wider than the frequency tolerance is never called a hopper; a firing's counts stay inside its group, its frequencies inside the group's band and its confidence under the rule's most; the count of groups a rule fired on is the count of firings |
 | `spectra` | `spectrum-ingest` with `burst-extract`, `burst-sorter`, the two detectors of hoppers and `steady-detector` inside it: frames of 64 levels, as a band may hold them at whatever times a front end states (a set-up byte chooses the band, whether the floor has a calibrated range, the end of the time counter, and a floor that moves; steps then set one of four emitters or let frames go by; the next frame's time may be the same again, 300 ms on, or 2.5 ms back; at most 3 000 frames) | Every frame of the right length is taken whatever its time, and nothing stops; the reports' frames add up to the frames fed, windows are numbered from 0, and a report's counts are the events sent since the report before, all naming its window; a firing on a group of bursts is a Detection, never an identity and never an alert alone, under its rule's most, of a group inside the band; a span lies inside the band, and a rule for what stays on air fires only on the span reported just before it, inside its thresholds; mean level and floor lie between the lowest and highest level fed; reception events come only with a calibrated range, in turn, after the report of the window that establishes them, with a floor on the side of the range they say; the same frames give the same events twice, one second later the same events one second later, and 40 dB higher the same events with every absolute level 40 dB higher |
 | `correlate` | `rf-correlate`: firings of the two rules for hoppers, frames of location broadcasts and spans from four receivers, in any order, at any times, each with whatever bound its caller states (a set-up byte, then three bytes a step, at most 300 steps; a time may be the same again, go back, or stand at the end of the counter, and a bound may be as wide as the counter) | Nothing stops it; every hypothesis is `Inferred`, may open no alert, establishes no identity, stays under its kind's most and rests on exactly what its kind names, on firings in enough windows; only the ExpressLRS rule is a control link; what is paired was, by the times and bounds the hypothesis itself states, surely on air together for the time set; one emitter is said to have stayed on air once, and two receivers to have heard one transmitter once for the pair; what is followed is only added to; the same steps give the same hypotheses twice, with two receivers under each other's numbers, and a thousand seconds later |
-| `iq_samples` | `capture-replay` and `iq-spectrum`: the bytes of a recording of complex samples in each of four formats (a set-up byte chooses the format, the sample rate, whether frames overlap, whether there is a window, and a start at the end of the time counter), through the transform into the pipeline | Nothing stops it. The report's books are right: whole samples and bytes left over add up to the bytes given, frames are what that many samples make and none is refused, only floating point has values that are no number, no more samples are at full scale than there are, each branch's mean is inside the format's range and the level no higher than both branches at full scale give. Cut into pieces any way, the events and the report are the same. With I and Q exchanged, the books are the same the other way round. Through `iq-spectrum` alone as 16-bit samples: a frame's time is the stated start plus its first sample's time into the recording and never before the frame before it, every level is between nothing and both branches at full scale in one bin, and zeros are flat |
+| `iq_samples` | `capture-replay` and `iq-spectrum`: the bytes of a recording of complex samples in each of four formats (a set-up byte chooses the format, the sample rate, whether frames overlap, whether there is a window, and a start at the end of the time counter), through the transform into the pipeline | Nothing stops it. The report's books are right: whole samples and bytes left over add up to the bytes given, frames are what that many samples make and none is refused, only floating point has values that are no number, no more samples are at full scale than there are, each branch's mean is inside the format's range and the level no higher than both branches at full scale give. Cut into pieces any way, the events and the report are the same. With I and Q exchanged, the books are the same the other way round. A correction of nothing changes nothing; with the one the report works out, **every sample is the whole number nearest to what the check works out itself**, the two branches come out with the same power and nothing in common, and the events are those of a plain run over samples corrected outside the reader. Through `iq-spectrum` alone as 16-bit samples: a frame's time is the stated start plus its first sample's time into the recording and never before the frame before it, every level is between nothing and both branches at full scale in one bin, and zeros are flat |
 | `emitter_area` | `emitter-position`: up to eight stations, a searched area and up to eight bursts. The arrivals are worked out by the check from a place it knows, with whole numbers: the distance rounded down and up, the time light or the slowest signal allowed takes for it, and the receiver's clock bound either side (or, on a flag, times from no place at all) | Nothing stops it. `pair`: the books add up; a group has at least two arrivals, one a station, each in no other group, and every two of them can be one burst by the rule as stated; a burst whose centres are stated no further apart than allowed is never split, into groups or into single arrivals. `locate`: fewer than three receivers give no area and say so, and only they; an area given lies in the searched area and clear of its edge, is no wider than the limit, was cut at least twice and no deeper than allowed, and has no more cells than there was room for; "too wide" is wider than the limit; if the emitter is in the searched area and height range the answer is never "inconsistent" and an area given holds it; with room for 64 cells in place of 16 the area is inside the first, or no place fits. The stations in the other order, and everything moved to another origin and a later time, give the same groups and areas |
 | `update_store` | `sensor-update`: the life of one sensor unit. Images are offered, written, staged, kept, given up and damaged; the unit starts again and again; writes to its store of two copies are cut short at any byte; or the store is taken as the 48 bytes found | Nothing stops it. Nothing starts that the verifier refused, nothing below the floor, nothing older than an image that was kept; the floor the store shows never falls. An image on trial starts no more often than it was given starts; it is kept only after its handshake and its self-test, and the floor then rises to its counter; an offer is never taken into the kept slot, during a trial or below the floor; a trial that ends without a start says why. An image is started off trial only if it left the factory in its slot or was kept. The recovery image starts only when the kept image cannot run and the other cannot or was offered and never kept; what the store says of the other slot is what the unit knows of it. The store: a copy is whole only as the one form of its state; a whole write is what the store then holds, in the copy that did not hold the newest state, under the next number; after a write cut at any byte it holds the state before the write or the state being written; it takes no state it could not read back and none with a lower floor; this code's own writes never leave a contradiction or nothing to read. The same steps give the same life twice |
 | `track_pair` | `track-check`: two position reports of one sender, some off the globe, the longest time between them and the caller's limits, in both units a place is carried in | Nothing stops it. There is a distance for two places on the globe and for no others, the same either way round and in either unit; a place is no distance from itself. The distance is never above a way between the two on the low sphere (along a meridian and then the parallel nearer a pole, or over either pole) and never above half the way round. On one meridian and on the equator it is the chord of the angle between them, within rounding of a lower bound of it and not above an upper one; on one meridian a place a step further away is no nearer. The verdict: none without two places on the globe and a time that can have passed; the speed is the distance less both errors over the time, rounded down; an implausible track when that is over the limit and only then; more time or more room for error never makes it faster |
@@ -59,6 +59,8 @@ same way. This crate and
 | `node_restarts` | `node-exchange`, module `station` with `life`, `held`, `kept` and `node` behind it: up to 128 steps of one life after another of a node with a store of two copies and eight places for the records it took, and a node that stays, over a link that keeps, loses, repeats and reorders: the power goes at any moment, between any two things the node was told to write, after any number of bytes of a write to a copy or to a place, and after a record was handed on and before its place is erased; a copy is lost to zeros, to ones or to one bit turned, both are lost, the other node starts again, and the two enrol each other anew while the node runs | Nothing stops it. No epoch is used twice between two enrolments. Nothing leaves before the epoch it is sent under is whole in both copies. An acknowledgement leaves only when what it speaks for is held for good and its place is whole in the store, ahead of anything else, and never for an enrolment that is gone. A peer enrolled anew after the node has spoken gets the next epoch, and only then. No record that is held is taken again. Between two records held in a row the later says exactly how many are missing; the first of a new life of the other node says that it is one, and counts its own numbers before it and of the lives before no more than a datagram showed. A cut write to the store leaves the state before it or the new one, and a write that was not asked for counts for nothing. The node names one thing to write at a time, and another counts for nothing: no copy of the store is written while a record that was taken is in no place, before a place is marked for another enrolment, or while a place waits to be erased; while a record is in no place no second one is taken; with a place free and nothing waiting, a record is never turned away. A place is written only when erased; a cut write there leaves nothing or the record; every record kept is read again at each start as it was taken. What the places say to be held is what was kept since the peer was enrolled, and a mark is the next thing written exactly when such records are in a place, and is not written once they have gone. A record leaves in the order it was kept, exactly when both copies stand past it or it is of an enrolment before, and when it has to stay the write that lets it go is asked for; it is handed on twice only where the power went before its place was erased, and in the end every record kept was handed on. With both copies lost the node knows it, and begins anew only over two erased copies. Once the link is whole and the power stays, nothing waits and the newest record has arrived |
 | `station_peers` | `node-exchange`, module `station` with `held`, `kept` and `life` behind it: up to 128 steps of one node with a store of two copies and six places, and three peers that are enrolled, withdrawn and enrolled anew while their records go into the same places. The power goes at any moment and after any number of bytes of a write; a place or an erasure does not read back; one copy is lost, or both | Nothing stops it. The node names one thing to write at a time, whoever the peers are, and a copy of the store names exactly the peers that are enrolled. **Who the peers are is in both copies before a record is taken.** A mark is the next thing written exactly when the peer whose place changes hands has records held, for that peer and no other. No record that was kept is taken again, and what the places say at a start to be held of each peer is what was kept of it. **An answer leaves for a peer only when the store holds that peer's place** and the record it speaks for is in a place, and on it the peer lets go of nothing the node does not hold. Records leave in the order they were kept, over all peers, twice only where the power went before a place was erased. A change of hands the power took is done again at the next start. In the end every record arrives, no answer waits, and both copies name the peers that are enrolled |
 | `channel_occupancy` | `channel-occupancy`: up to 256 steps of a radio that goes round the sixteen 802.15.4 channels at 2.4 GHz and says what energy it measured on each, with dwells of every length, readings whose own figures do not fit each other, readings out of order and at the end of the clock, and the meter asked to close a window at any time, beside a second account of each window worked out from the readings | Nothing stops it. **Every reading is counted, or refused for the first reason that applies**, and the books say which; one that is refused changes nothing else. A window closes exactly when its length has passed. **Every microsecond listened and every sample lies in exactly one window**, and the channels of a window were listened to for no more than the window. A channel has figures exactly when it was heard enough, and is never said to be empty otherwise. The share is of the samples at or above the level, cut down; the mean lies between the lowest and the highest; **a floor is given only where some sample was below the level**. Each figure is an observation the node's record layout takes and gives back, and none is said to single out a device |
+| `channel_change` | `channel_occupancy::change`, and `sensor_detect::occupancy` beside it: up to 256 shares of the sixteen channels, a window each, with shares on and beside the two set shares, gaps of every length, restarts of whatever measures, shares of the boot before, shares that do not fit and windows of every length up to the end of the clock, beside a second account read back from the list of shares that were used | Nothing stops it. **Every share is used, or refused for the first reason that applies**, and one that is refused changes nothing known of any channel. A share changes what is known of its own channel only. **A change is said exactly when the shares show it**: the ones of the channel that showed the same, each no further from the next than the gap and in one boot, reach back further than the set time, and the channel stood as the other. It is said at the first share that makes the stretch long enough, with the start of the stretch. **A channel's first stretch is not a change**, and after it the two changes take turns. How long after is given only within one boot. **The watch for any band says the same**, handed each share as the aggregate a unit would send: the same changes, counts and knowledge of each band, and nothing for a band it does not follow |
+| `tracks_several` | `track_check::several`: up to 256 position reports of sixteen senders into a table of six places, near and far, at once and up to ten minutes apart, some off the globe or out of order, under each choice of speed, allowances, time to forget and time that counts as together | Every report is ruled on, or refused for the first reason that applies and then changes nothing. A sender's first report, and its first after it was wiped, is no track; every other is the pair's own verdict against the sender's last, to the tenth of a knot. A sender not heard for longer than the set time is wiped, and with no place free the one heard longest ago. **The count with an implausible step is of the senders held whose latest such step was within the set time; it is never more than had one in that time, and exactly that many while no sender was wiped.** The books say what every report came to and who was wiped |
 
 Every record made along the way is also checked against the evidence rules: an Observation
 of low confidence, never marked verified, never an identity, never an alert on its own, and
@@ -94,7 +96,7 @@ cargo run -p rf-fuzz --example seeds -- <directory>    # write the seed corpus
 
 ## The seed corpus
 
-669 inputs, written by `examples/seeds.rs` and never stored in the repository:
+747 inputs, written by `examples/seeds.rs` and never stored in the repository:
 the fixed replay sequence of `rid-ingest`, whole and in parts, with clocks that jump and go
 back; every layer found inside it (events, advertisements, elements, payloads, single
 messages); a message pack with one message of every kind and a two-page authentication
@@ -299,7 +301,26 @@ named as not fitting that fit; a reading that ends after the clock, and a window
 end of it; refused readings between good ones; levels near the level and far from it; a
 level of nothing; dwells of one sample and of the most there are; shares that do not
 divide; dwells too short to count). A test pins what was counted and refused, how each
-window closed, and how many channels had figures, a floor, or too little. And twenty-four pairs
+window closed, and how many channels had figures, a floor, or too little. And thirty-four
+runs of shares for `channel_change` (a channel quiet and then occupied; one first seen
+occupied; three changes in a row; a stretch of exactly the time; a share between the two,
+a quiet one and an occupied one that each end a stretch; a gap that is passed over, one
+too long, and a long silence; a restart in a stretch, and a change across one; shares of
+the boot before, in order and not; each refusal alone, and shares with two things wrong;
+refused shares in a stretch; all sixteen channels at once; two channels taking turns;
+windows of a quarter second, of four seconds and of the longest there is; no time to
+wait, no gap allowed, the two shares one apart, the whole or nothing, any sample; long
+times; the end of the clock; shares by the byte). A test pins what was used and refused
+and what was said. And thirty lives of several senders for `tracks_several` (a ship under
+way; two steps in ten seconds under the limit and three over it; one jump, and on from
+there; a jump and back; three of five jumping within a minute; jumps more than a minute
+apart, and exactly a minute; all six places jumping at one moment; a seventh sender; a
+sender that jumped and was given up; sixteen senders in six places; forgetting after
+exactly the time and after one millisecond more; two reports at one moment; each
+refusal alone, both at once, and refused reports between the two of a jump; the date
+line and both poles; any movement too fast, and an airliner; the allowances on and off;
+forgetting at once, never, and together only at the same moment). A test pins what each
+came to, who was wiped and the most counted together. And twenty-four pairs
 of position reports for the track check (the same place; six degrees along the equator
 and three along a meridian; pole to pole, half way round the equator and the other side
 of the earth; across the date line, on the equator and off it, and across the prime
@@ -928,6 +949,40 @@ seed 5: 403932 runs in 61 s, cov 205 to 212
 The seeds reach nearly all of it, so the fuzzer had little left to find. It has not run
 in CI.
 
+`channel_change` was written beside the module it checks and found nothing in it:
+11,311,268 random inputs in 30 s stopped nowhere, and five runs of 60 s from thirty-four
+seeds made 2,656,919 runs with no crash. It then took `sensor-detect`'s watch for any
+band beside the follower: 7,914,784 random inputs in 20 s stopped nowhere, and run by
+hand again in that form, five runs of 60 s side by side, without the sanitizer, each
+under a memory limit of 2048 MB; no crash:
+
+```
+seed 1: 615460 runs in 61 s, cov 210 to 217
+seed 2: 681219 runs in 61 s, cov 210 to 217
+seed 3: 697458 runs in 61 s, cov 210 to 217
+seed 4: 657529 runs in 61 s, cov 210 to 217
+seed 5: 674925 runs in 61 s, cov 210 to 217
+```
+
+It has not run in CI.
+
+`tracks_several` was written beside the module it checks and found nothing in it:
+39,191,385 random inputs in 25 s stopped nowhere. Run by hand from thirty seeds, five
+runs of 60 s side by side, without the sanitizer, each under a memory limit of 2048 MB;
+no crash:
+
+```
+seed 1: 2180286 runs in 61 s, cov 278 to 354
+seed 2: 2227361 runs in 61 s, cov 278 to 354
+seed 3: 2157070 runs in 61 s, cov 278 to 354
+seed 4: 2222460 runs in 61 s, cov 278 to 354
+seed 5: 2253389 runs in 61 s, cov 278 to 354
+```
+
+An earlier form of the check, whose senders' keys all differed in their low bits, made
+7,844,168 runs the same way with no crash; the fault account below says why it was
+changed. It has not run in CI.
+
 `two_nodes` was written beside the module it checks and found nothing in it. Run by hand
 from twenty-seven seeds, five runs of 60 s side by side, without the sanitizer, each under
 a memory limit of 2048 MB; no crash:
@@ -1094,6 +1149,132 @@ way; a floor where every sample was at the level; and the observation handed on 
 another centre, value or share. The first run stopped all 52, each by a stated property.
 The checks of a set-up are not among them: the check always states a whole one, and the
 crate's own tests hold those.
+
+### What the `channel_change` check stops
+
+41 faults were put into `channel_occupancy::change` one at a time, in scratch copies: a
+refusal left out, made stricter or put after another; the books not kept; a share that is
+exactly the occupied or the quiet one counted as neither; a share between the two, or one
+of the kind that stands, no longer ending a stretch; a gap one too short, any gap passed
+over, or a stretch joined across a restart; the two times exchanged, a stretch of exactly
+the time counted as longer, or its last window left out; a first stretch said as a
+change; a change said with another start, another moment, the other name, or a figure for
+how long after across two clocks; and one channel's shares kept under another. The first
+run stopped 39, each by a stated property. The other two change nothing that can be
+seen: one alters a comparison on a branch where the two boots already differ, and one
+leaves a finished stretch in place that the next share replaces whatever it is.
+
+20 more were put into `sensor_detect::occupancy`, which hands a unit's aggregates to the
+same rule: a band found by its centre alone, or by the nearest one; the unit's boot or the
+window's length not passed on; a count not kept or kept under another name; a first
+stretch said as a change; a change said with another boot, start or name, or with a figure
+for how long after across two clocks; and the bands kept in another order than they were
+given. The first run stopped 19, each by a stated property. The other names the band by
+the aggregate's own centre and width in place of the stored ones, which are equal.
+
+### What the `iq_samples` check stops in the correction of a recording
+
+`capture-replay` works out from a recording's sums what makes its two branches alike,
+and takes it out of every sample in a second run. `iq_samples` reads the samples itself
+in the three whole-number formats and holds both to that. Four seeds were added: a
+quarter of I in Q; Q at a sixteenth of I, and Q a copy of I, for which no correction is
+stated; and one whose correction moves five samples out of 16 bits.
+
+33 faults were put in one at a time, in scratch copies: in how a sample is corrected (an
+offset, the leak or the gain left out, turned round or in another order; rounding; what
+happens past 16 bits, and whether it is counted), in how the figures are worked out from
+the sums, in the limits of what is stated, and in the reader (the correction not used,
+used on one branch, or put into the sums of what was read). The first run stopped 31,
+three of them only by a pinned figure. That was a gap in the check, which held the
+branches to be alike and never worked a corrected sample out; it now does, for every
+sample. The second run stopped all 33, each by a stated property.
+
+Run by hand in that form, five runs of 60 s side by side, without the sanitizer, each
+under a memory limit of 2048 MB: 276,758 runs, cov 616 to between 702 and 708, no crash.
+A run reads the recording about ten times over, so there are far fewer of them than for
+a parser. It has not run in CI in this form.
+
+### What the `adsb_frame` check stops in the keeper of several aircraft
+
+`adsb-decoder`'s `places::Keeper` pairs the frames of several aircraft by sender.
+`adsb_frame` runs every frame it reads through one, a second a frame with a pair within
+three, beside an account of each sender's last even and last odd report, and hands every
+place on to the tracker of several senders. Five seeds were added: two aircraft mixed;
+a pair too far apart with another aircraft's frames between; a pair from an aircraft
+that moved a tenth of a degree in a second, whose place is six degrees off; a
+transponder and another kind of sender under one address; and more aircraft than a
+table of two holds.
+
+18 faults were put into the keeper one at a time, in scratch copies: the kind of sender
+left out of the key, or half the address; the tracker handed the bare address, or no
+time; a frame at the same moment refused; a report not counted; every frame taken for
+the first sender held; a report kept in the wrong seat, or not kept; a pair of exactly
+the time refused, or of any age accepted; a report paired with one of its own format;
+the two in each other's seats; the place of the earlier report given; "no pair" and
+"waiting" said for each other; a frame that is no position report taken; and a newcomer
+inheriting the reports of the sender whose place it takes. The first run stopped 15.
+
+The three it missed were gaps in the check, and each is closed: no seed had a sender
+that is not a transponder; the keeper's books were not read; and the check's table of
+64 places was never full, so it now also runs a keeper with two places that forgets
+after two seconds and holds it to give no place the first does not. The second run
+stopped all 18, each by a stated property. Run by hand in that form, five runs of 60 s
+side by side, without the sanitizer, each under a memory limit of 2048 MB: 15,984,229
+runs, cov 119 to between 162 and 164, no crash. It has not run in CI in this form.
+
+### What the `ais_line` check stops in the hand-over to the tracker
+
+`ais-decoder` hands a position report to `track-check`'s tracker of several senders as
+the sender's number, its place and the time of reception. `ais_line` holds that on every
+line, and runs the lines through a tracker beside an account of where each sender was
+last. Three seeds were added: lines of three ships mixed, two of which jump within a
+second of each other; one ship that jumps between the lines of two others and a line
+that is no report; and a ship that says it has no position between two of its reports.
+
+7 faults were put into the hand-over one at a time, in scratch copies: every sender
+under one key, or under part of its number; the time not passed on; a place off the
+globe handed over; a place mirrored; a small craft's report not handed over, or handed
+over under another number than a large vessel's. All 7 were stopped by a stated
+property. Run by hand, five runs of 60 s side by side, without the sanitizer, each
+under a memory limit of 2048 MB: 8,110,777 runs, cov 134 to between 217 and 221, no
+crash. It has not run in CI in this form.
+
+### What the checks stop in the count of values beside the first
+
+`rf-evidence` keeps the first value of a kind that a Remote ID payload carries. Since
+2026-12-29 it also counts every other one, and `rid_message`, `rid_framing` and
+`rid_ingest` hold that count, on every payload they read, to a second account taken one
+message at a time. Two seeds were added for it: a pack with two different values of each
+of the four kinds, and one where a value comes again unchanged between two others.
+
+11 faults were put into the count one at a time, in scratch copies: the same value
+counted and another not; every second value counted, or none; a message with no usable
+value counted; the first value counted as well; the second value taken into the record
+in place of the first; a value counted under another kind, for three of the four kinds;
+a count that stops at one; and one kind left out of the count a caller gets without the
+record. All 11 were stopped by a stated property. Run by hand on `rid_message`, five
+runs of 60 s side by side, without the sanitizer, each under a memory limit of 2048 MB:
+16,164,887 runs, cov 222 to 388, no crash. It has not run in CI in this form.
+
+### What the `tracks_several` check stops
+
+36 faults were put into `track_check::several` one at a time, in scratch copies: the two
+refusals in the other order, one left out, one made stricter; a count not kept or kept
+under another name; a sender forgotten at exactly the time, only when it reports itself,
+or counted as forgotten and kept; a report paired with another sender's; the clock's
+allowance left out or taken twice; the verdict on the wrong places; the last place or the
+last time not kept, or not kept after a jump; a jump not marked, or marked a moment
+early; the count taken one moment short, over all time, never under two, or always one;
+the newest sender given up in place of the oldest, or the one placed last of two heard
+at one moment; a jump inherited by whoever takes a place; and the receiver's last time
+not kept. The first run stopped 34.
+
+One of the two it missed was a gap in the check: senders were told apart by the low half
+of their key alone, and every key the check made differed there. The keys now differ
+from each other in one or two bits anywhere in the word, the crate has a test with keys
+one bit apart at each of the 32 places, and the second run stopped that fault and the
+other 34, each by a stated property. The last one takes a free place from the other end
+of the table, which changes nothing that can be seen.
 
 ### What the `two_nodes` check stops
 
@@ -1337,6 +1518,16 @@ Limits:
   in it. A peer withdrawn, an enrolment refused because no epoch is left, and
   the time the node says it is next due, are not in it. Records measured and not yet sent
   are lost with the power, as the crate says.
+- `tracks_several` has reports that are made up, sixteen senders and a table of six
+  places. Its second account is written from the same rules as the crate, by the same
+  hand, so a rule both have wrong is outside it; the verdict on each pair is the crate's
+  own, which `track_pair` holds. Tables of other sizes, and keys that collide because
+  the caller made them so, are not in it.
+- `channel_change` reads its second account back from the list of shares, with no state
+  of its own but what stands for each channel; the rules are still written by the same
+  hand. The shares are made up, a few set-ups are tried, and the clock of each channel is
+  its own, as it is for shares that crossed a link. What a set share or time is worth
+  against a real band is not in it.
 - `channel_occupancy` has readings that are made up. Its second account is written from
   the same rules as the crate, by the same hand, so a rule both have wrong is outside it.
   It knows nothing of a radio: what a part reports, how its levels behave and how long a

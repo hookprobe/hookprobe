@@ -30,8 +30,11 @@
 //! type: `Place<600_000>` for ten-thousandths of a minute of arc, `Place<10_000_000>` for
 //! degrees × 10⁷. Two places of different units do not meet.
 //!
-//! `no_std`, no heap, no floating point. Nothing here keeps a track, pairs reports, or
-//! fires a rule: it gives a verdict on one pair, and the rest is the caller's.
+//! `no_std`, no heap, no floating point. [`verdict`] rules on one pair and keeps nothing.
+//! [`several::Tracker`] pairs each sender's reports and counts how many senders had an
+//! implausible step within a set time. Neither fires a rule.
+
+pub mod several;
 
 #[cfg(test)]
 mod tests;

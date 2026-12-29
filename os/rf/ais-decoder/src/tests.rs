@@ -3,7 +3,7 @@
 //! values.
 
 use super::*;
-use crate::track::{verdict, Limits, Verdict};
+use crate::track::{verdict, Limits, Refused, Setup, Step, Tracker, Verdict};
 
 struct Lcg(u64);
 impl Lcg {
@@ -425,4 +425,77 @@ fn two_reports_of_one_sender_go_to_the_track_check() {
     // half a degree east in the same minute is not a ship
     let far = at(16_839_000 + 300_000, 26_410_500);
     assert!(matches!(verdict(first, far, 60_000, &limits), Verdict::ImplausibleTrack { .. }));
+}
+
+/// A ship's position report as a line of text, and what the tracker is handed for it.
+fn sighting_of(mmsi: i64, lon: i64, lat: i64, second: u64) -> Option<track::Sighting> {
+    let line = one_line(&A { mmsi, lon, lat, ..UNDER_WAY }.bits());
+    decode(&parse(line.as_bytes()).unwrap()).unwrap().sighting(second * 1_000)
+}
+
+/// No ship of interest makes more than 60 knots; a place is good to 10 m and the clock to
+/// 2 s; a ship silent for ten minutes is forgotten; steps within a minute are together.
+/// The test's own figures: nothing was measured.
+const SHIPS: Setup = Setup { limits: Limits { max_knots10: 600, place_error_m: 10 }, time_slack_ms: 2_000, forget_after_ms: 600_000, together_ms: 60_000 };
+const HARBOUR: (i64, i64) = (28 * 600_000 + 39_000, 44 * 600_000 + 10_500);
+
+#[test]
+fn what_the_tracker_is_handed_is_the_senders_number_its_place_and_the_time() {
+    let s = sighting_of(219_000_001, HARBOUR.0, HARBOUR.1, 17).unwrap();
+    assert_eq!((s.key, s.place, s.at_ms), (219_000_001, Place { lat: HARBOUR.1 as i32, lon: HARBOUR.0 as i32 }, 17_000));
+    // a small craft's report gives the same
+    let b = one_line(&small_craft(219_000_002, HARBOUR.0, HARBOUR.1, [0; 7], 0));
+    let s = decode(&parse(b.as_bytes()).unwrap()).unwrap().sighting(18_000).unwrap();
+    assert_eq!((s.key, s.place, s.at_ms), (219_000_002, Place { lat: HARBOUR.1 as i32, lon: HARBOUR.0 as i32 }, 18_000));
+    // a sender that says it has no position is handed over as nothing, and so is a
+    // place off the globe, and so is every other message
+    assert_eq!(sighting_of(219_000_001, 181 * 600_000, 91 * 600_000, 17), None);
+    assert_eq!(sighting_of(219_000_001, HARBOUR.0, 90 * 600_000 + 1, 17), None);
+    assert_eq!(Report::Other { message_type: 5 }.sighting(17_000), None);
+}
+
+#[test]
+fn lines_of_text_from_five_ships_go_to_the_count_of_those_that_jumped_together() {
+    let mut tracker = Tracker::<8>::new(SHIPS).unwrap();
+    // a ship heard `east` and `north` of the harbour mouth, and how many are together after it
+    fn hear(tracker: &mut Tracker<8>, mmsi: i64, east: i64, north: i64, second: u64) -> (Step, u16) {
+        let step = tracker.report(&sighting_of(mmsi, HARBOUR.0 + east, HARBOUR.1 + north, second).unwrap()).unwrap();
+        (step, tracker.together())
+    }
+    // five ships, each heard every ten seconds, each 0.02 minutes north of where it was:
+    // 37 m in ten seconds is some 7 knots; with 10 m off each place and 2 s on the
+    // clock, 17 m in twelve seconds, at least 2.5
+    for round in 0..3u64 {
+        for ship in 1..=5i64 {
+            let (step, _) = hear(&mut tracker, 219_000_000 + ship, ship * 2_000, round as i64 * 200, round * 10 + ship as u64);
+            assert!(matches!((round, step), (0, Step::First) | (1.., Step::Possible { at_least_knots10: 22..=28 })), "{round} {ship} {step:?}");
+        }
+    }
+    // then three of them are reported half a degree east within twenty seconds
+    let jumped: Vec<_> = [1i64, 3, 4].iter().enumerate().map(|(i, ship)| hear(&mut tracker, 219_000_000 + ship, ship * 2_000 + 300_000, 600, 30 + 8 * i as u64).0).collect();
+    assert!(matches!(jumped[..], [Step::Implausible { together: 1, .. }, Step::Implausible { together: 2, .. }, Step::Implausible { together: 3, .. }]), "{jumped:?}");
+    // the other two go on as they were, and are told nothing
+    assert!(matches!(hear(&mut tracker, 219_000_002, 2 * 2_000, 600, 50), (Step::Possible { .. }, 3)));
+    assert!(matches!(hear(&mut tracker, 219_000_005, 5 * 2_000, 600, 51), (Step::Possible { .. }, 3)));
+    // from where they were put, the three go on as ships do: the count stands for a
+    // minute after the last of them and then falls
+    assert!(matches!(hear(&mut tracker, 219_000_001, 2_000 + 300_000, 800, 60), (Step::Possible { .. }, 3)));
+    assert!(matches!(hear(&mut tracker, 219_000_002, 2 * 2_000, 800, 107), (Step::Possible { .. }, 0)));
+    let stats = tracker.stats();
+    assert_eq!((stats.reports, stats.first, stats.possible, stats.implausible, stats.most_together), (22, 5, 14, 3, 3));
+    // what the tracker prints names no ship
+    assert!(!format!("{tracker:?}").contains("219"));
+}
+
+#[test]
+fn a_report_with_no_place_between_two_reports_does_not_break_a_track() {
+    let mut tracker = Tracker::<4>::new(SHIPS).unwrap();
+    assert_eq!(tracker.report(&sighting_of(219_000_001, HARBOUR.0, HARBOUR.1, 0).unwrap()), Ok(Step::First));
+    // the ship's position source drops out: there is nothing to hand over
+    assert_eq!(sighting_of(219_000_001, 181 * 600_000, 91 * 600_000, 10), None);
+    // and its next report is ruled on against the last place it gave
+    assert!(matches!(tracker.report(&sighting_of(219_000_001, HARBOUR.0, HARBOUR.1 + 400, 20).unwrap()), Ok(Step::Possible { at_least_knots10: 40..=80 })));
+    // a line that arrives with an earlier time than the last is refused, and counted
+    assert_eq!(tracker.report(&sighting_of(219_000_001, HARBOUR.0, HARBOUR.1 + 600, 19).unwrap()), Err(Refused::OutOfOrder));
+    assert_eq!(tracker.stats().out_of_order, 1);
 }

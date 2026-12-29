@@ -6,7 +6,7 @@ of a frame as a receiver hands them over. See the workspace [README](../README.m
 scope, verification status and boundaries.
 
 ```
-cargo test -p adsb-decoder                # 20 tests
+cargo test -p adsb-decoder                # 25 tests
 ```
 
 Receive-only, `no_std`, no heap, no floating point. It is backlog item U-4 of
@@ -29,14 +29,50 @@ in frames of 112 bits.
   the two altitudes.
 - **`cpr::global`** joins an even and an odd position report into a place.
   **`cpr::local`** reads one report beside a place known to be near.
+- **`places::Keeper`** holds the last even and the last odd position report of each
+  sender, and with every position report gives the place it makes with the same
+  sender's last report of the other format, or says there is none yet.
 - **`track::verdict`** is [`track-check`](../track-check/) on two places: over the
-  caller's limit, an **implausible track**, never more.
+  caller's limit, an **implausible track**, never more. `places::sighting` is what that
+  crate's tracker of several senders is handed for a place.
 
 Every "no information" value and every full field of the layout is its own case and is
 never handed on as a measurement.
 
 Not read: the identification message with its call sign, position on the surface, and
 every other message. Each is named by its type code.
+
+## Several aircraft at once (`places`)
+
+A receiver hands over the frames of every aircraft in range mixed, and a place needs two
+frames of the same one. The keeper does that pairing.
+
+| It is handed | It gives |
+|---|---|
+| a position report, and the sender's last of the other format is no older than the set time | the place the two give, as `cpr::global` says: the one of the report just handed in |
+| the same, and the two give no place (their latitudes lie on either side of a change in the number of zones) | `NoPair`: wait for another pair |
+| a position report with no such other | `Waiting` |
+| a frame that is no position report, or one received before a frame already handed in | nothing; the second is counted |
+
+A sender is its 24-bit address, with one bit more for a sender that is not a
+transponder, so the two kinds are never paired with each other. The sources give ten
+seconds for a pair (`cpr::PAIR_MAX_SECONDS`); the time is the caller's to set.
+
+In a test, the frames of three aircraft go in a second apart, two of them are then
+reported a degree and a half east, and the tracker says of the second of those steps
+that two senders have had an implausible one. The aircraft that did not move is told
+nothing. The aircraft, the places and the figures of the set-up are the test's.
+
+What the keeper holds: the address, the kind of sender and two reports of 35 bits each,
+until the sender has sent no position report for a set time or the table is full and it
+is the one heard longest ago. No address leaves it, and it prints counts only. A
+newcomer that takes a place in a full table does not inherit the reports that were in it.
+
+Only pairs are used. One report beside the sender's last place (`cpr::local`) would give
+a place sooner after a lost frame, and is right only while the aircraft is near that
+place; the keeper does not judge that. And a pair is a claim like every place here: in
+one of the fuzz seeds an aircraft is a tenth of a degree north one second later, which
+is more than a pair allows, and the place that comes out is six degrees off.
 
 ## Where the layout was read
 
@@ -82,8 +118,8 @@ sources differ on a full field of the altitude difference, the Annex is followed
   receiver's work, and no such receiver is chosen.
 - **The place is a claim.** A pair of reports too far apart in time, or a reference
   that is not near, gives a place on the globe that is wrong, and nothing here can tell.
-  Which reports are one aircraft's, when they arrived and what is "near" are the
-  caller's.
+  `places::Keeper` says which reports are one aircraft's by its address alone; when
+  they arrived and what is "near" are the caller's.
 - **Altitude in the older code of 100 ft steps** is handed on as bits and not decoded.
 - **The grade of accuracy** in the type code and in the velocity report is handed on
   unread.

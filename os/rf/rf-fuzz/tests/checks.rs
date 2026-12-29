@@ -97,6 +97,14 @@ fn depth(target: &str, b: &[u8]) -> u32 {
             let run = rf_fuzz::channels_under(b);
             run.counted + run.by_reading + run.when_asked
         }
+        "channel_change" => {
+            let run = rf_fuzz::changes_under(b);
+            run.used + run.occupied + run.quiet
+        }
+        "tracks_several" => {
+            let run = rf_fuzz::several_under(b);
+            run.reports + run.implausible
+        }
         "two_nodes" => {
             let run = rf_fuzz::pair_under(b);
             run.taken[0] + run.taken[1] + run.proposals[0] + run.proposals[1]
@@ -394,6 +402,15 @@ fn there_is_a_seed_corpus_for_every_target_and_it_is_what_it_says() {
     assert_eq!(ev.aircraft_id.unwrap().as_bytes(), b"HP-SEED-EVERY");
     assert_eq!(ev.operator_id.unwrap().as_bytes(), b"HP-SEED-OPER");
     assert!(ev.drone_position.is_some() && ev.operator_position.is_some());
+    // the packs with more than one value of a kind: the first is the record's, and every
+    // other value is counted, where one that comes again unchanged is not
+    let [two_of_each, again_between] = support::packs_with_values_beside();
+    let (ev, beside) = rf_evidence::from_remote_id_payload_counted(&two_of_each, PROV).unwrap();
+    assert_eq!((ev.aircraft_id.unwrap().as_bytes(), ev.operator_id.unwrap().as_bytes()), (&b"HP-SEED-FIRST"[..], &b"HP-SEED-OPER"[..]));
+    assert_eq!(beside, rf_evidence::Unreported { aircraft_ids: 1, drone_positions: 1, operator_positions: 1, operator_ids: 1 });
+    let (_, beside) = rf_evidence::from_remote_id_payload_counted(&again_between, PROV).unwrap();
+    assert_eq!(beside, rf_evidence::Unreported { aircraft_ids: 0, drone_positions: 2, operator_positions: 0, operator_ids: 0 });
+    assert_eq!(rf_evidence::from_remote_id_payload_counted(&pack, PROV).unwrap().1.total(), 0);
     // and it reaches the ingest path whole, through a legacy report
     let twice = &seeds.iter().find(|s| s.target == "rid_ingest" && s.name == "every-kind-twice").unwrap().bytes;
     let mut ingest: rid_ingest::Ingest<4> = rid_ingest::Ingest::new(1, 50, 2_000_000);
@@ -900,6 +917,41 @@ fn the_seeds_for_ships_lines_hold_the_scenes_they_are_named_for() {
     let limits = Limits { max_knots10: 600, place_error_m: 10 };
     assert!(matches!(verdict(places[0], places[1], 60_000, &limits), Verdict::Possible { .. }));
     assert!(matches!(verdict(places[1], places[2], 60_000, &limits), Verdict::ImplausibleTrack { .. }));
+
+    // lines of several ships mixed, a second a line, through the tracker of several senders:
+    // what each line with a place came to, and how many were together after it
+    use ais_decoder::track::{Setup, Step, Tracker};
+    let setup = Setup { limits: Limits { max_knots10: 600, place_error_m: 10 }, time_slack_ms: 2_000, forget_after_ms: u64::MAX, together_ms: 60_000 };
+    let through = |name: &str| {
+        let mut tracker = Tracker::<8>::new(setup).unwrap();
+        let said: Vec<_> = seed(name)
+            .split_inclusive(|c| *c == b'\n')
+            .enumerate()
+            .filter_map(|(n, line)| decode(&parse(line).unwrap()).unwrap().sighting(n as u64 * 1_000))
+            .map(|sighting| {
+                let step = tracker.report(&sighting).unwrap();
+                (sighting.key % 10, match step {
+                    Step::First => 'f',
+                    Step::Possible { .. } => 'p',
+                    Step::Implausible { .. } => 'i',
+                    Step::Unknown => 'u',
+                }, tracker.together())
+            })
+            .collect();
+        (said, tracker.stats().most_together)
+    };
+    // ten lines: the first and the second ship are put half a degree east a second apart,
+    // the third goes on, and the first goes on from where it was put
+    let (said, most) = through("three-ships-two-jump-together");
+    assert_eq!(said, [(1, 'f', 0), (2, 'f', 0), (3, 'f', 0), (1, 'p', 0), (2, 'p', 0), (3, 'p', 0), (1, 'i', 1), (2, 'i', 2), (3, 'p', 2), (1, 'p', 2)]);
+    assert_eq!(most, 2);
+    // the second ship's jump is found though two other ships' lines and a line that is no
+    // report lie between its two: seven lines with a place of eight
+    let (said, most) = through("one-ship-jumps-between-the-lines-of-two-others");
+    assert_eq!(said, [(1, 'f', 0), (2, 'f', 0), (3, 'f', 0), (2, 'i', 1), (1, 'p', 1), (3, 'p', 1), (2, 'p', 1)]);
+    assert_eq!(most, 1);
+    // a line that says "no position" is not handed over: three of four
+    assert_eq!(through("no-position-between-two-reports").0, [(1, 'f', 0), (1, 'p', 0), (2, 'f', 0)]);
 }
 
 #[test]
@@ -961,6 +1013,41 @@ fn the_seeds_for_aircraft_frames_hold_the_scenes_they_are_named_for() {
     assert_eq!(read(&seed("another-format")), Err(FrameError::NotRead { downlink_format: 20, control: 0 }));
     assert_eq!(read(&seed("wrong-parity")), Err(FrameError::Parity));
     assert_eq!(read(&seed("half-a-frame")), Err(FrameError::Length { bytes: 7 }));
+
+    // the frames of two aircraft mixed, a second a frame, through the keeper of several
+    // senders with a pair within three seconds: which aircraft each frame was, and
+    // whether it gave a place ('p'), none yet ('w') or no pair ('n')
+    use adsb_decoder::places::{Keeper, Placed, Setup};
+    let through = |name: &str| {
+        let bytes = seeds.iter().find(|s| s.target == "adsb_frame" && s.name == name).unwrap_or_else(|| panic!("{name}")).bytes.clone();
+        let mut keeper = Keeper::<4>::new(Setup { pair_within_ms: 3_000, forget_after_ms: u64::MAX }).unwrap();
+        bytes
+            .chunks(14)
+            .enumerate()
+            .map(|(n, f)| {
+                let squitter = read(f).unwrap();
+                match keeper.frame(&squitter, n as u64 * 1_000).unwrap() {
+                    Placed::Place(place) => (squitter.address & 0xF, 'p', place.lat / 1_000_000),
+                    Placed::Waiting => (squitter.address & 0xF, 'w', 0),
+                    Placed::NoPair => (squitter.address & 0xF, 'n', 0),
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    // an even of each and then an odd of each: each is paired with its own, 46.5° and 52.2° north
+    assert_eq!(through("two-aircraft-mixed"), [(1, 'w', 0), (2, 'w', 0), (2, 'p', 465), (1, 'p', 522), (2, 'p', 465)]);
+    // a sender that is no transponder under a transponder's address is another sender:
+    // each is paired with its own, 52.2° and 46.5° north
+    assert_eq!(through("a-transponder-and-another-sender-under-one-address"), [(1, 'w', 0), (1, 'w', 0), (1, 'p', 522), (1, 'p', 465)]);
+    // the fourth aircraft's odd report is not paired with the first one's even report over
+    // the same place, and the first one's own odd report comes four seconds after its even one
+    assert_eq!(through("more-aircraft-than-a-small-table-holds"), [(1, 'w', 0), (2, 'w', 0), (3, 'w', 0), (4, 'w', 0), (1, 'w', 0)]);
+    // a pair from an aircraft a tenth of a degree north a second later gives a place on
+    // the globe that is one zone of latitude off, six degrees: a claim, and wrong
+    assert_eq!(through("a-pair-from-an-aircraft-that-moved-too-far"), [(2, 'w', 0), (2, 'p', 526)]);
+    // the first aircraft's odd report comes five seconds after its even one, with four
+    // frames of the other between: no pair, though the other had three places meanwhile
+    assert_eq!(through("a-pair-too-far-apart-with-another-aircraft-between"), [(1, 'w', 0), (2, 'w', 0), (2, 'p', 465), (2, 'p', 465), (2, 'p', 465), (1, 'w', 0), (1, 'p', 522)]);
 }
 
 #[test]
@@ -1159,7 +1246,7 @@ fn the_seeds_for_the_recordings_hold_what_they_are_named_for() {
     // in thousandths of a count, the power in I against the power in Q in tenths of a
     // decibel, every event as it prints folded together)
     type Recording = (&'static str, (u64, u8, u64), (u64, u64), (u32, u64, u64, u64), (u32, u32), Option<i32>, Option<(i64, i64)>, Option<i32>, u64);
-    let recordings: [Recording; 19] = [
+    let recordings: [Recording; 23] = [
         ("no-recording", (0, 0, 0), (0, 0), (0, 0, 0, 0), (0, 0), None, None, None, 0xcbf29ce484222325),
         ("less-than-a-frame", (10, 0, 0), (0, 0), (0, 0, 0, 0), (0, 0), Some(-65), Some((6400, 6100)), Some(1), 0xcbf29ce484222325),
         ("noise", (1024, 0, 64), (0, 0), (1, 0, 0, 0), (0, 0), Some(-330), Some((83, 38)), Some(-2), 0x0f60328ca8d7bedc),
@@ -1180,6 +1267,12 @@ fn the_seeds_for_the_recordings_hold_what_they_are_named_for() {
         ("ends-inside-a-floating-point-sample", (100, 7, 6), (0, 0), (1, 0, 0, 0), (0, 0), Some(-66), Some((-56320, 81920)), Some(1), 0x599095f8b49cde68),
         // a tone of 60 counts in I and 30 in Q is 6.0 dB; I's offset of 9 counts is its mean
         ("one-branch-weaker", (1024, 0, 64), (0, 0), (1, 0, 0, 0), (12, 3), Some(-84), Some((9083, 24)), Some(62), 0xb1be0a1dfbe17edc),
+        // each of the next three shows the tone a second time: twice the spans and
+        // firings of the tone alone
+        ("one-branch-leaks-into-the-other", (1024, 0, 64), (0, 0), (1, 0, 0, 0), (8, 2), Some(-64), Some((83, 28)), Some(-2), 0x54b6505c06d7e20d),
+        ("branches-too-far-apart-to-correct", (1024, 0, 64), (0, 0), (1, 0, 1, 0), (8, 2), Some(-95), Some((83, 0)), Some(261), 0x3578d810a980ba06),
+        ("one-branch-a-copy-of-the-other", (1024, 0, 64), (0, 0), (1, 0, 1, 0), (8, 2), Some(-65), Some((83, 83)), Some(0), 0x987882c2ed75dc9a),
+        ("a-correction-that-moves-samples-out-of-range", (500, 0, 31), (0, 0), (1, 0, 0, 0), (5, 0), Some(-41), Some((0, 270000)), Some(135), 0x335254cb7c27922e),
     ];
     let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "iq_samples").collect();
     assert_eq!(seeds.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), recordings.iter().map(|s| s.0).collect::<Vec<_>>());
@@ -1216,6 +1309,46 @@ fn the_seeds_for_the_recordings_hold_what_they_are_named_for() {
     assert_eq!((0..4u8).map(|r| rf_fuzz::iq_settings(r << 5).pipeline.spectrum.frame_us).collect::<Vec<_>>(), [2, 8, 16, 64]);
     assert!(rf_fuzz::iq_settings(8).window != plain.window && plain.pipeline.window_us == 64 * plain.pipeline.spectrum.frame_us);
     assert_eq!(plain.pipeline.steady.map(|s| (s.window_frames, s.min_width_hz)), Some((16, 500_000)));
+}
+
+#[test]
+fn the_seeds_for_the_recordings_have_the_corrections_they_are_named_for() {
+    // (name, the correction the report works out: how much of I is in Q and what Q is
+    // multiplied by, in parts of 65,536; then a second run with it: samples it moved out
+    // of range, spans, firings)
+    type Corrected = (&'static str, Option<(i32, u32)>, Option<(u64, u32, u32)>);
+    let corrected: [Corrected; 9] = [
+        // nothing to go by: no samples, a branch with nothing in it
+        ("no-recording", None, None),
+        ("nothing-but-zeros", None, None),
+        ("lowest-value-throughout", None, None),
+        // branches that are alike: next to nothing, and the same spans and firing
+        ("tone-in-signed-bytes", Some((-3, 65_700)), Some((0, 4, 1))),
+        // Q at half: times two. The 12 spans and 3 firings are the tone's 4 and 1 again
+        ("one-branch-weaker", Some((1, 132_767)), Some((0, 4, 1))),
+        // a quarter of I in Q: a quarter taken out, and the tone alone again
+        ("one-branch-leaks-into-the-other", Some((15_876, 65_708)), Some((0, 4, 1))),
+        // past what a correction is for: none is stated
+        ("branches-too-far-apart-to-correct", None, None),
+        ("one-branch-a-copy-of-the-other", None, None),
+        // Q times 4.7 for the 3,000 moves each of the five samples at 30,000 out
+        ("a-correction-that-moves-samples-out-of-range", Some((-884, 310_983)), Some((5, 4, 0))),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "iq_samples").collect();
+    for expected in corrected {
+        let seed = seeds.iter().find(|s| s.name == expected.0).unwrap();
+        let report = rf_fuzz::iq_replay(&seed.bytes, 0).report;
+        let correction = report.correction();
+        let again = correction.map(|c| rf_fuzz::iq_replay_corrected(&seed.bytes, c).report);
+        let got: Corrected = (expected.0, correction.map(|c| (c.leak_q16, c.gain_q16)), again.map(|a| (a.corrected_held, a.spans, a.firings.iter().sum())));
+        assert_eq!(got, expected);
+        assert_eq!(correction.map(|c| c.dc_milli), correction.and(report.dc_milli()));
+    }
+    // A short recording gives figures of chance: 1,024 samples of noise alone, whose
+    // branches are alike, come out with 3.6 % of I in Q.
+    let noise = seeds.iter().find(|s| s.name == "noise").unwrap();
+    let c = rf_fuzz::iq_replay(&noise.bytes, 0).report.correction().unwrap();
+    assert_eq!((c.leak_q16, c.gain_q16), (-2_365, 64_711));
 }
 
 #[test]
@@ -2269,4 +2402,175 @@ fn the_seeds_for_the_readings_of_the_channels_are_what_they_are_named_for() {
     assert_eq!((row("refused-readings-between-good-ones").1, row("refused-readings-between-good-ones").4), (5, (1, 1, 0)));
     // twelve of the thirty-four have a refusal in them
     assert_eq!(rows.iter().filter(|r| r.2.iter().sum::<u32>() == 0).count(), 22);
+}
+
+#[test]
+fn the_seeds_for_what_the_channels_show_are_what_they_are_named_for() {
+    // (name; shares used; refused: no such channel, unfit, out of order; shares that were
+    // neither; channels first shown quiet and occupied; changes to occupied and to quiet;
+    // everything folded together)
+    type Row = (&'static str, u32, [u32; 3], u32, [u32; 2], (u32, u32), u64);
+    let rows: [Row; 34] = [
+        ("nothing-at-all", 0, [0, 0, 0], 0, [0, 0], (0, 0), 0xa8c7f832281a39c5),
+        ("one-share", 1, [0, 0, 0], 0, [0, 0], (0, 0), 0x09aef66dfb73318e),
+        ("quiet-and-then-occupied", 12, [0, 0, 0], 0, [1, 0], (1, 0), 0x83c99b80ad3871c7),
+        ("first-seen-occupied-and-then-quiet", 14, [0, 0, 0], 0, [0, 1], (0, 1), 0xf75022665ba85b88),
+        ("occupied-quiet-and-occupied-again", 20, [0, 0, 0], 0, [1, 0], (2, 1), 0x8a0180e4ce6496e2),
+        ("three-seconds-are-not-longer-than-three", 13, [0, 0, 0], 0, [1, 0], (0, 0), 0x112af15039b84e1a),
+        ("a-share-between-the-two-ends-a-stretch", 18, [0, 0, 0], 2, [1, 0], (1, 0), 0xd1ad75d4163c96ae),
+        ("a-quiet-share-ends-a-stretch", 14, [0, 0, 0], 0, [1, 0], (1, 0), 0xf4be4a6c8f8e24cd),
+        ("an-occupied-share-ends-a-quiet-stretch", 16, [0, 0, 0], 0, [0, 1], (0, 1), 0xd490d01d262cb33e),
+        ("a-gap-that-is-passed-over", 10, [0, 0, 0], 0, [1, 0], (1, 0), 0xeda0f4a6f6961f67),
+        ("a-gap-too-long", 12, [0, 0, 0], 0, [1, 0], (1, 0), 0x9513e707f39aeee0),
+        ("a-long-silence-and-what-was-shown-stands", 17, [0, 0, 0], 0, [1, 0], (1, 1), 0x5c0fc8efc944de00),
+        ("a-restart-in-a-stretch", 13, [0, 0, 0], 0, [1, 0], (1, 0), 0xfb275cd8b4ab8c47),
+        ("a-change-across-a-restart", 16, [0, 0, 0], 0, [1, 0], (1, 1), 0x26f3f11758955e17),
+        ("a-share-of-the-boot-before", 10, [0, 0, 2], 0, [1, 0], (1, 0), 0x285482bf26cca044),
+        ("the-boot-before-on-a-channel-not-seen-since", 9, [0, 0, 1], 0, [1, 0], (0, 0), 0x098bb263cf9b227d),
+        ("a-share-before-the-last-ended", 10, [0, 0, 2], 0, [1, 0], (1, 0), 0x2b0444c9b3f0d32a),
+        ("no-such-channel", 1, [5, 0, 0], 0, [0, 0], (0, 0), 0x09aef66dfb73318e),
+        ("shares-that-do-not-fit", 10, [0, 3, 0], 0, [1, 0], (1, 0), 0xf1ee2838a960854b),
+        ("every-refusal-in-its-order", 2, [1, 2, 1], 0, [0, 0], (0, 0), 0xfc21d038fe614646),
+        ("refused-shares-in-a-stretch", 10, [1, 1, 1], 0, [1, 0], (1, 0), 0xb728aed2870e57f1),
+        ("all-sixteen-channels-at-once", 256, [0, 0, 0], 0, [16, 0], (16, 16), 0xa1a96d71db408b3a),
+        ("two-channels-take-turns", 36, [0, 0, 0], 0, [1, 1], (2, 2), 0x94e296fb332d2b9c),
+        ("windows-of-a-quarter-second", 34, [0, 0, 0], 0, [1, 0], (1, 0), 0xc4853191b8378be5),
+        ("one-window-longer-than-the-time", 5, [0, 0, 0], 0, [1, 0], (1, 1), 0x17a00758dce4f459),
+        ("the-longest-window-there-is", 3, [0, 0, 0], 0, [1, 0], (1, 1), 0x677725fe93b95863),
+        ("no-time-to-wait", 7, [0, 0, 0], 1, [1, 0], (2, 2), 0x2980e3887f30103f),
+        ("no-gap-allowed", 12, [0, 0, 0], 0, [1, 0], (1, 0), 0xd8c63e4ffdb2a445),
+        ("the-two-shares-one-apart", 8, [0, 0, 0], 0, [1, 0], (2, 1), 0x572bef9bbceaf108),
+        ("the-whole-or-nothing", 9, [0, 0, 0], 3, [1, 0], (1, 1), 0x4947baedb4f7af7c),
+        ("any-sample-at-the-level-is-occupied", 6, [0, 0, 0], 0, [1, 0], (1, 1), 0xb2402084e95d336f),
+        ("long-times-and-long-windows", 10, [0, 0, 0], 0, [1, 0], (1, 1), 0x8efee1bf3ffe06b6),
+        ("the-end-of-the-clock", 13, [0, 0, 1], 0, [1, 0], (0, 0), 0xc408c1e97dcadfb8),
+        ("shares-by-the-byte", 11, [0, 1, 0], 5, [0, 1], (0, 0), 0xe32b1e33814f130a),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "channel_change").collect();
+    assert_eq!(seeds.len(), rows.len());
+    for (seed, want) in seeds.iter().zip(rows) {
+        let r = rf_fuzz::changes_under(&seed.bytes);
+        assert_eq!((r.used, r.refused, r.between, r.first, (r.occupied, r.quiet), r.digest), (want.1, want.2, want.3, want.4, want.5, want.6), "{}", seed.name);
+        assert_eq!(seed.name, want.0);
+        // every step is a share used or a share refused
+        assert_eq!(r.used as usize + r.refused.iter().sum::<u32>() as usize, (seed.bytes.len() - 1) / 3, "{}", seed.name);
+    }
+    let row = |name: &str| *rows.iter().find(|r| r.0 == name).unwrap_or_else(|| panic!("no seed named {name}"));
+    // a channel shown quiet and then occupied is one change, and one first seen occupied
+    // is none until it goes quiet
+    assert_eq!((row("quiet-and-then-occupied").4, row("quiet-and-then-occupied").5), ([1, 0], (1, 0)));
+    assert_eq!((row("first-seen-occupied-and-then-quiet").4, row("first-seen-occupied-and-then-quiet").5), ([0, 1], (0, 1)));
+    assert_eq!(row("occupied-quiet-and-occupied-again").5, (2, 1));
+    // a stretch as long as the time, and no longer, says nothing
+    assert_eq!((row("three-seconds-are-not-longer-than-three").4, row("three-seconds-are-not-longer-than-three").5), ([1, 0], (0, 0)));
+    // what ends a stretch, and what does not
+    assert_eq!((row("a-share-between-the-two-ends-a-stretch").3, row("a-share-between-the-two-ends-a-stretch").5), (2, (1, 0)));
+    assert_eq!((row("a-quiet-share-ends-a-stretch").5, row("an-occupied-share-ends-a-quiet-stretch").5), ((1, 0), (0, 1)));
+    assert_eq!((row("a-gap-that-is-passed-over").1, row("a-gap-that-is-passed-over").5), (10, (1, 0)));
+    assert_eq!((row("a-gap-too-long").1, row("a-gap-too-long").5), (12, (1, 0)));
+    assert_eq!((row("a-restart-in-a-stretch").1, row("a-restart-in-a-stretch").5), (13, (1, 0)));
+    // what was shown stands through a silence and through a restart
+    assert_eq!((row("a-long-silence-and-what-was-shown-stands").5, row("a-change-across-a-restart").5), ((1, 1), (1, 1)));
+    // each refusal, alone; and a share of the boot before is in order on a channel that
+    // has not been seen since
+    assert_eq!((row("no-such-channel").1, row("no-such-channel").2), (1, [5, 0, 0]));
+    assert_eq!((row("shares-that-do-not-fit").2, row("shares-that-do-not-fit").5), ([0, 3, 0], (1, 0)));
+    assert_eq!((row("a-share-before-the-last-ended").2, row("a-share-before-the-last-ended").5), ([0, 0, 2], (1, 0)));
+    assert_eq!((row("a-share-of-the-boot-before").2, row("a-share-of-the-boot-before").5), ([0, 0, 2], (1, 0)));
+    assert_eq!((row("the-boot-before-on-a-channel-not-seen-since").1, row("the-boot-before-on-a-channel-not-seen-since").2), (9, [0, 0, 1]));
+    // with two things wrong, the first that applies
+    assert_eq!((row("every-refusal-in-its-order").1, row("every-refusal-in-its-order").2), (2, [1, 2, 1]));
+    // what was refused leaves the stretch as it would have been
+    assert_eq!((row("refused-shares-in-a-stretch").2, row("refused-shares-in-a-stretch").5), ([1, 1, 1], (1, 0)));
+    // every channel on its own
+    assert_eq!((row("all-sixteen-channels-at-once").1, row("all-sixteen-channels-at-once").4, row("all-sixteen-channels-at-once").5), (256, [16, 0], (16, 16)));
+    assert_eq!((row("two-channels-take-turns").4, row("two-channels-take-turns").5), ([1, 1], (2, 2)));
+    // windows of other lengths
+    assert_eq!((row("windows-of-a-quarter-second").5, row("one-window-longer-than-the-time").5, row("the-longest-window-there-is").5), ((1, 0), (1, 1), (1, 1)));
+    assert_eq!((row("long-times-and-long-windows").4, row("long-times-and-long-windows").5), ([1, 0], (1, 1)));
+    // the other set-ups
+    assert_eq!((row("no-time-to-wait").3, row("no-time-to-wait").5, row("no-gap-allowed").5), (1, (2, 2), (1, 0)));
+    assert_eq!((row("the-two-shares-one-apart").3, row("the-two-shares-one-apart").5), (0, (2, 1)));
+    assert_eq!((row("the-whole-or-nothing").3, row("the-whole-or-nothing").5, row("any-sample-at-the-level-is-occupied").5), (3, (1, 1), (1, 1)));
+    // nothing is said of shares that stand alone at the end of the clock
+    assert_eq!((row("the-end-of-the-clock").2, row("the-end-of-the-clock").5), ([0, 0, 1], (0, 0)));
+    assert_eq!((row("shares-by-the-byte").2, row("shares-by-the-byte").3, row("shares-by-the-byte").4), ([0, 1, 0], 5, [0, 1]));
+    // twenty-six of the thirty-four say a change
+    assert_eq!(rows.iter().filter(|r| r.5 != (0, 0)).count(), 26);
+}
+
+#[test]
+fn the_seeds_for_several_senders_are_what_they_are_named_for() {
+    // (name; reports ruled on; refused: off the globe, out of order; first reports,
+    // possible steps, implausible ones, no verdict; senders forgotten and given up; the
+    // most counted together; everything folded together)
+    type Row = (&'static str, u32, [u32; 2], (u32, u32, u32, u32), (u32, u32), u16, u64);
+    let rows: [Row; 30] = [
+        ("nothing-at-all", 0, [0, 0], (0, 0, 0, 0), (0, 0), 0, 0xa8c7f832281a39c5),
+        ("one-report", 1, [0, 0], (1, 0, 0, 0), (0, 0), 0, 0x62eaa80b1c147b9e),
+        ("a-ship-under-way", 9, [0, 0], (1, 8, 0, 0), (0, 0), 0, 0x7f7662093256544e),
+        ("two-steps-in-ten-seconds-are-under-sixty-knots-and-three-are-not", 5, [0, 0], (1, 3, 1, 0), (0, 0), 1, 0x131e5c69dfe7955a),
+        ("one-jump-and-on-from-there", 5, [0, 0], (1, 3, 1, 0), (0, 0), 1, 0xab43c8abea78b1cc),
+        ("a-jump-and-back-is-one-sender", 4, [0, 0], (1, 0, 3, 0), (0, 0), 1, 0xb208c6734a7715e7),
+        ("three-of-five-jump-within-a-minute", 10, [0, 0], (5, 2, 3, 0), (0, 0), 3, 0x781d993a6b4f1bb9),
+        ("jumps-more-than-a-minute-apart-are-not-together", 6, [0, 0], (3, 0, 3, 0), (0, 0), 1, 0x55b19291b95436c1),
+        ("a-jump-exactly-a-minute-after-is-together", 6, [0, 0], (3, 0, 3, 0), (0, 0), 2, 0xe5416a50984694b1),
+        ("all-six-places-jump-at-one-moment", 12, [0, 0], (6, 0, 6, 0), (0, 0), 6, 0x07f370dcdda92191),
+        ("a-seventh-sender-and-the-one-heard-longest-ago-goes", 10, [0, 0], (8, 1, 1, 0), (0, 2), 1, 0x9860511e6081ff92),
+        ("a-sender-that-jumped-is-given-up-and-the-count-is-lower", 15, [0, 0], (8, 4, 3, 0), (0, 2), 2, 0xbd353a0e92eddea9),
+        ("sixteen-senders-in-six-places", 48, [0, 0], (48, 0, 0, 0), (0, 42), 0, 0x21e0f9c22fe27082),
+        ("ten-minutes-exactly-is-not-forgotten", 4, [0, 0], (2, 1, 1, 0), (0, 0), 1, 0xd429215ba5f80e95),
+        ("forgotten-after-ten-minutes", 5, [0, 0], (4, 1, 0, 0), (2, 0), 0, 0x535e8296b98654f9),
+        ("a-jump-that-is-forgotten-is-not-together", 5, [0, 0], (3, 0, 2, 0), (2, 0), 1, 0x65138e7148164479),
+        ("two-reports-at-one-moment-have-no-verdict", 4, [0, 0], (1, 1, 0, 2), (0, 0), 0, 0xf93275b74e887b06),
+        ("north-of-the-pole", 2, [2, 0], (1, 1, 0, 0), (0, 0), 0, 0x60ae10f9a387296f),
+        ("received-before-the-last", 2, [0, 2], (1, 1, 0, 0), (0, 0), 0, 0x071dd41ba2eb40e9),
+        ("off-the-globe-and-out-of-order", 1, [1, 1], (1, 0, 0, 0), (0, 0), 0, 0xec99a252800df2ff),
+        ("refused-reports-between-two-of-a-jump", 2, [1, 1], (1, 0, 1, 0), (0, 0), 1, 0x79efa731a437b802),
+        ("the-short-way-round-the-date-line", 3, [0, 0], (1, 0, 2, 0), (0, 0), 1, 0xfd5921942c4f6088),
+        ("near-both-poles", 4, [0, 0], (1, 0, 3, 0), (0, 0), 1, 0x6f6c3fb5dcea44ca),
+        ("any-movement-is-too-fast", 6, [0, 0], (1, 1, 4, 0), (0, 0), 1, 0xb961a723010c2732),
+        ("an-airliner-is-not-too-fast-for-an-airliner", 9, [0, 0], (1, 6, 2, 0), (0, 0), 1, 0x8799ae7cfa7407af),
+        ("fifty-metres-and-two-seconds-make-a-step-possible", 4, [0, 0], (1, 2, 1, 0), (0, 0), 1, 0x1c1d57a5c115b46c),
+        ("the-same-steps-without-the-allowances", 4, [0, 0], (1, 0, 3, 0), (0, 0), 1, 0x487550881078e59d),
+        ("forgotten-at-once", 5, [0, 0], (4, 0, 0, 1), (2, 0), 0, 0x6b95c8e645ae457b),
+        ("never-forgotten-and-always-together", 7, [0, 0], (3, 0, 4, 0), (0, 0), 3, 0x154ad002275c3b9d),
+        ("together-only-at-the-same-moment", 6, [0, 0], (3, 0, 3, 0), (0, 0), 2, 0xfff31c03079eb9e9),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "tracks_several").collect();
+    assert_eq!(seeds.len(), rows.len());
+    for (seed, want) in seeds.iter().zip(rows) {
+        let r = rf_fuzz::several_under(&seed.bytes);
+        assert_eq!((r.reports, r.refused, (r.first, r.possible, r.implausible, r.unknown), (r.forgotten, r.evicted), r.most_together, r.digest), (want.1, want.2, want.3, want.4, want.5, want.6), "{}", seed.name);
+        assert_eq!(seed.name, want.0);
+        // every step is a report ruled on or a report refused
+        assert_eq!(r.reports as usize + r.refused.iter().sum::<u32>() as usize, (seed.bytes.len() - 1) / 4, "{}", seed.name);
+    }
+    let row = |name: &str| *rows.iter().find(|r| r.0 == name).unwrap_or_else(|| panic!("no seed named {name}"));
+    // a ship under way has no implausible step, and a jump is one
+    assert_eq!((row("a-ship-under-way").3, row("one-jump-and-on-from-there").3), ((1, 8, 0, 0), (1, 3, 1, 0)));
+    assert_eq!(row("two-steps-in-ten-seconds-are-under-sixty-knots-and-three-are-not").3, (1, 3, 1, 0));
+    // a sender is counted once however often it jumps
+    assert_eq!((row("a-jump-and-back-is-one-sender").3, row("a-jump-and-back-is-one-sender").5), ((1, 0, 3, 0), 1));
+    // who is together: within the set time, and exactly at its end
+    assert_eq!((row("three-of-five-jump-within-a-minute").5, row("all-six-places-jump-at-one-moment").5), (3, 6));
+    assert_eq!((row("jumps-more-than-a-minute-apart-are-not-together").5, row("a-jump-exactly-a-minute-after-is-together").5), (1, 2));
+    assert_eq!((row("together-only-at-the-same-moment").5, row("never-forgotten-and-always-together").5), (2, 3));
+    // a full table gives up the sender heard longest ago, and a sender that was given up
+    // is not counted: three jumped, and no more than two are ever together
+    assert_eq!((row("a-seventh-sender-and-the-one-heard-longest-ago-goes").3, row("a-seventh-sender-and-the-one-heard-longest-ago-goes").4), ((8, 1, 1, 0), (0, 2)));
+    assert_eq!((row("a-sender-that-jumped-is-given-up-and-the-count-is-lower").3 .2, row("a-sender-that-jumped-is-given-up-and-the-count-is-lower").5), (3, 2));
+    assert_eq!((row("sixteen-senders-in-six-places").3, row("sixteen-senders-in-six-places").4), ((48, 0, 0, 0), (0, 42)));
+    // forgetting: ten minutes exactly is not longer than ten minutes
+    assert_eq!((row("ten-minutes-exactly-is-not-forgotten").4, row("forgotten-after-ten-minutes").4, row("forgotten-at-once").4), ((0, 0), (2, 0), (2, 0)));
+    assert_eq!((row("forgotten-after-ten-minutes").3, row("a-jump-that-is-forgotten-is-not-together").5), ((4, 1, 0, 0), 1));
+    // no verdict without time; and each refusal, alone and with the other
+    assert_eq!(row("two-reports-at-one-moment-have-no-verdict").3, (1, 1, 0, 2));
+    assert_eq!((row("north-of-the-pole").2, row("received-before-the-last").2, row("off-the-globe-and-out-of-order").2), ([2, 0], [0, 2], [1, 1]));
+    assert_eq!((row("refused-reports-between-two-of-a-jump").2, row("refused-reports-between-two-of-a-jump").3), ([1, 1], (1, 0, 1, 0)));
+    // far places
+    assert_eq!((row("the-short-way-round-the-date-line").3, row("near-both-poles").3), ((1, 0, 2, 0), (1, 0, 3, 0)));
+    // the other set-ups: the same steps with and without the allowances
+    assert_eq!((row("fifty-metres-and-two-seconds-make-a-step-possible").3, row("the-same-steps-without-the-allowances").3), ((1, 2, 1, 0), (1, 0, 3, 0)));
+    assert_eq!((row("any-movement-is-too-fast").3, row("an-airliner-is-not-too-fast-for-an-airliner").3), ((1, 1, 4, 0), (1, 6, 2, 0)));
 }

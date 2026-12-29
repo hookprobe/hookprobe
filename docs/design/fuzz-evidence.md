@@ -50,7 +50,7 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 
 ## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
 
-`tools/fuzz/heqk-rf`, five targets (a sixth to a twenty-ninth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
+`tools/fuzz/heqk-rf`, five targets (a sixth to a thirtieth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
 inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`, and
 `radio_environment` (the count of what the Bluetooth and Wi-Fi scans see, added later the same day). Each
 target is one call into `os/rf/rf-fuzz`, which states the properties and whose README holds the detail, the two
@@ -594,3 +594,69 @@ seed 5: 403932 runs in 61 s, cov 205 to 212
 ```
 
 It has not run in CI. No radio was connected, and the form of a reading is a proposal.
+
+A thirtieth target, `channel_change`, followed the same day: the module `change` of that crate, which is handed each channel's
+share window after window and says when a channel that was quiet has been occupied for longer than a set time, and the other
+way round. It names nothing that was on the channel. The check reads a second account back from the list of shares, and holds the
+watch `os/rf/sensor-detect` has for any band (`occupancy`) to the same answers. It found nothing in either. Of 41 faults put
+into the module, 39 were stopped by a stated property in the first run and two change nothing that can be seen; of 20 put
+into the watch, 19 and one (`os/rf/rf-fuzz/README.md`). Run by hand in its final form, five runs of 60 s side by side from
+its thirty-four seeds (made up here), each under a memory limit of 2048 MB, **without the address sanitizer**; no crash:
+
+```
+seed 1: 615460 runs in 61 s, cov 210 to 217
+seed 2: 681219 runs in 61 s, cov 210 to 217
+seed 3: 697458 runs in 61 s, cov 210 to 217
+seed 4: 657529 runs in 61 s, cov 210 to 217
+seed 5: 674925 runs in 61 s, cov 210 to 217
+```
+
+It has not run in CI. The shares are made up.
+
+A thirty-first target, `tracks_several`, came on 2026-12-29: the module `several` of `os/rf/track-check`, which pairs each
+sender's position reports and counts how many senders had an implausible step within a set time. The count names no cause.
+The check keeps a second account for every sender and holds the count to it: never above the senders that had such a step,
+and exactly that many while no sender was wiped from the table. It found nothing in the module. Of 36 faults put into the
+module, the first run stopped 34; one of the other two showed a gap in the check (its senders' keys all differed in their
+low bits), which was closed, and one changes nothing that can be seen (`os/rf/rf-fuzz/README.md`). Run by hand in its final
+form, five runs of 60 s side by side from its thirty seeds (made up here), each under a memory limit of 2048 MB, **without
+the address sanitizer**; no crash:
+
+```
+seed 1: 2180286 runs in 61 s, cov 278 to 354
+seed 2: 2227361 runs in 61 s, cov 278 to 354
+seed 3: 2157070 runs in 61 s, cov 278 to 354
+seed 4: 2222460 runs in 61 s, cov 278 to 354
+seed 5: 2253389 runs in 61 s, cov 278 to 354
+```
+
+It has not run in CI. The reports are made up; no receiver was connected.
+
+The same day the checks of the Remote ID payload took one more property: `os/rf/rf-evidence` keeps the first value of a kind a
+payload carries and now counts the others, and `rid_message`, `rid_framing` and `rid_ingest` hold that count to a second
+account taken message by message. Of 11 faults put into the count, all were stopped by a stated property. `rid_message` was
+run by hand in that form, five runs of 60 s side by side from its seeds (two of them new), each under a memory limit of
+2048 MB, **without the address sanitizer**: 16,164,887 runs, cov 222 to 388, no crash. It has not run in CI in this form.
+
+`ais_line` took one more property the same day: `os/rf/ais-decoder` now hands each position report to the tracker of
+several senders, and the check holds what is handed over, and that every report is ruled on against the same sender's last
+one, to an account of its own. Of 7 faults put into the hand-over, all were stopped by a stated property. Run by hand in that
+form, five runs of 60 s side by side from its seeds (three of them new), each under a memory limit of 2048 MB, **without the
+address sanitizer**: 8,110,777 runs, cov 134 to between 217 and 221, no crash. It has not run in CI in this form.
+
+`adsb_frame` took the same for aircraft: `os/rf/adsb-decoder` has a keeper that pairs the frames of several aircraft by
+sender into places, and the check holds it to an account of each sender's last two reports, and to a second keeper with two
+places that forgets. Of 18 faults put into the keeper the first run stopped 15; the other three were gaps in the check (no
+seed from a sender that is not a transponder, the keeper's books not read, a table never full), which were closed, and the
+second run stopped all 18 (`os/rf/rf-fuzz/README.md`). Run by hand in that form, five runs of 60 s side by side from its
+seeds (five of them new), each under a memory limit of 2048 MB, **without the address sanitizer**: 15,984,229 runs, cov 119
+to between 162 and 164, no crash. It has not run in CI in this form.
+
+`iq_samples` took the correction of a recording: `os/rf/capture-replay` works out from a recording's sums the offset of each
+branch, the part of Q that is a copy of I and the difference in gain, and a second run takes them out of every sample. The
+check works every corrected sample out itself, and holds the second run to the events of a plain run over samples corrected
+outside the reader. Of 33 faults put into it the first run stopped 31, three of them only by a pinned figure; the check did
+not yet work a corrected sample out, and with that added the second run stopped all 33 by a stated property
+(`os/rf/rf-fuzz/README.md`). Run by hand in that form, five runs of 60 s side by side from its seeds (four of them new), each
+under a memory limit of 2048 MB, **without the address sanitizer**: 276,758 runs, cov 616 to between 702 and 708, no crash.
+It has not run in CI in this form.

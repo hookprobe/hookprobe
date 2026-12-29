@@ -217,3 +217,17 @@ path = "fuzz_targets/channel_occupancy.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "channel_change"
+path = "fuzz_targets/channel_change.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tracks_several"
+path = "fuzz_targets/tracks_several.rs"
+test = false
+doc = false
+bench = false

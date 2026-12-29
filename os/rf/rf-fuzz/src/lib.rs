@@ -57,7 +57,7 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 29] = [
+pub const TARGETS: [(&str, Check); 31] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
@@ -87,6 +87,8 @@ pub const TARGETS: [(&str, Check); 29] = [
     ("node_restarts", node_restarts),
     ("station_peers", station_peers),
     ("channel_occupancy", channel_occupancy),
+    ("channel_change", channel_change),
+    ("tracks_several", tracks_several),
 ];
 
 const SENSOR: u32 = 7;
@@ -218,6 +220,23 @@ fn payload_holds(payload: &[u8]) {
     }
     assert!(n <= PACK_MAX_MESSAGES);
     let later = Provenance { rx_time_us: PROV.rx_time_us + 1, ..PROV };
+    let counted = rf_evidence::from_remote_id_payload_counted(payload, PROV);
+    assert_eq!(counted.map(|c| c.0), rf_evidence::from_remote_id_payload(payload, PROV), "the record is another when its payload is counted");
+    assert_eq!(counted.map_or(rf_evidence::Unreported::default(), |c| c.1), rf_evidence::unreported_in_remote_id_payload(payload));
+    if let Some((ev, beside)) = counted {
+        // A second account, message by message: every usable value that is not the one
+        // the record holds was carried beside it, and nothing else was.
+        let mut want = rf_evidence::Unreported::default();
+        for m in remoteid_decoder::messages(payload).flatten() {
+            let Some(one) = rf_evidence::from_remote_id_message(&m, PROV) else { continue };
+            want.aircraft_ids += (one.aircraft_id.is_some() && one.aircraft_id != ev.aircraft_id) as u8;
+            want.drone_positions += (one.drone_position.is_some() && one.drone_position != ev.drone_position) as u8;
+            want.operator_positions += (one.operator_position.is_some() && one.operator_position != ev.operator_position) as u8;
+            want.operator_ids += (one.operator_id.is_some() && one.operator_id != ev.operator_id) as u8;
+        }
+        assert_eq!(beside, want, "a value a payload carried beside the one kept was not counted, or one was counted that was not there");
+        assert!((beside.total() as usize) < n.max(1), "more values counted beside the first than there were messages after it");
+    }
     match rf_evidence::from_remote_id_payload(payload, PROV) {
         Some(ev) => {
             evidence_is_a_claim(&ev, Source::RemoteId);
@@ -1426,7 +1445,7 @@ pub fn sensor_detect(data: &[u8]) {
 }
 
 /// What must hold for one line read by `ais-decoder`, and the report in it.
-fn ais_report(text: &[u8]) -> Option<ais_decoder::track::Place> {
+fn ais_report(text: &[u8]) -> Option<(u32, ais_decoder::track::Place)> {
     use ais_decoder::{decode, parse, Course, Heading, LineError, Report, Speed, Stamp, Turn, MAX_PAYLOAD_CHARS, REPORT_BITS, REPORT_BITS_OVER};
     let line = match parse(text) {
         Ok(line) => line,
@@ -1468,6 +1487,7 @@ fn ais_report(text: &[u8]) -> Option<ais_decoder::track::Place> {
         Ok(Report::Other { message_type }) => {
             assert!(message_type < 64 && !matches!(message_type, 1..=3 | 18));
             assert_eq!(p.message_type(), Some(message_type));
+            assert_eq!(Report::Other { message_type }.sighting(0), None, "a message that is no position report was handed to the tracker");
             return None;
         }
         Err(ais_decoder::Error::Fragmented) => {
@@ -1492,8 +1512,18 @@ fn ais_report(text: &[u8]) -> Option<ais_decoder::track::Place> {
     let place = fix.place();
     assert_eq!(place.is_some(), ais_decoder::track::Place { lat: fix.lat, lon: fix.lon }.is_on_globe());
     assert!(!(fix.says_no_position() && place.is_some()));
-    place
+    // what the tracker is handed is this sender's number, this place and the time given, or nothing
+    let handed = decode(&line).ok().and_then(|report| report.sighting(AIS_AT_MS));
+    assert_eq!(handed, place.map(|place| ais_decoder::track::Sighting { key: mmsi, place, at_ms: AIS_AT_MS }), "the tracker was handed something else than the report says");
+    place.map(|place| (mmsi, place))
 }
+
+/// A time for a report in [`ais_line`], to see that it is handed on as given.
+const AIS_AT_MS: u64 = 0x0123_4567_89AB;
+/// What the tracker in [`ais_line`] is held to: 60 knots, 10 m, 2 s on the clock, nobody
+/// forgotten, steps within a minute together.
+const AIS_SHIPS: ais_decoder::track::Setup =
+    ais_decoder::track::Setup { limits: ais_decoder::track::Limits { max_knots10: 600, place_error_m: 10 }, time_slack_ms: 2_000, forget_after_ms: u64::MAX, together_ms: 60_000 };
 
 /// **Lines from a receiver of ships' position broadcasts** (`ais-decoder`): the input is
 /// lines of text, one after another.
@@ -1506,11 +1536,40 @@ fn ais_report(text: &[u8]) -> Option<ais_decoder::track::Place> {
 /// - A place is given exactly when it is on the globe.
 /// - Two places in a row go to the track check: the distance is the same both ways, a
 ///   verdict is given whatever the time, and no time at all is no verdict.
+/// - What the tracker of several senders is handed for a report is the sender's number,
+///   its place and the time given, and nothing for any other line. Every report with a
+///   place is ruled on against **the same sender's** last one, however many senders'
+///   lines lie between, and there is one place in the tracker for every sender heard.
 pub fn ais_line(data: &[u8]) {
-    use ais_decoder::track::{metres_at_least, verdict, Limits, Verdict};
+    use ais_decoder::track::{metres_at_least, verdict, Limits, Sighting, Step, Tracker, Verdict};
     let mut before = None;
+    // every sender has a place in the tracker, and a line here: where it was last, and when
+    let mut tracker = Tracker::<64>::new(AIS_SHIPS).expect("a table with places");
+    let mut last: [Option<(u32, ais_decoder::track::Place, u64)>; 64] = [None; 64];
     for (n, text) in data.split_inclusive(|c| *c == b'\n').take(64).enumerate() {
-        let Some(place) = ais_report(text) else { continue };
+        let Some((mmsi, place)) = ais_report(text) else { continue };
+        // the line's place among the lines is its time: a second a line
+        let at_ms = n as u64 * 1_000;
+        let step = tracker.report(&Sighting { key: mmsi, place, at_ms }).expect("a place on the globe, in order, was refused");
+        let known = last.iter_mut().find(|l| l.is_none_or(|l| l.0 == mmsi)).expect("no more senders than lines");
+        match (*known, step) {
+            (None, Step::First) => {}
+            (Some((_, was, then)), step) => {
+                // the same sender's last place and this one, with the time between them and the clock's allowance
+                let want = verdict(was, place, at_ms - then + AIS_SHIPS.time_slack_ms as u64, &AIS_SHIPS.limits);
+                match (want, step) {
+                    (Verdict::Possible { at_least_knots10: want }, Step::Possible { at_least_knots10 }) => assert_eq!(at_least_knots10, want),
+                    (Verdict::ImplausibleTrack { at_least_knots10: want }, Step::Implausible { at_least_knots10, together }) => {
+                        assert_eq!(at_least_knots10, want);
+                        assert!(together >= 1 && together as usize <= tracker.senders());
+                    }
+                    (want, step) => panic!("a sender's report came to {step:?} where its last place and this one give {want:?}"),
+                }
+            }
+            (None, step) => panic!("a sender's first report came to {step:?}"),
+        }
+        *known = Some((mmsi, place, at_ms));
+        assert_eq!(tracker.senders(), last.iter().flatten().count(), "not one place in the tracker for every sender heard");
         if let Some(earlier) = before {
             let apart = metres_at_least(earlier, place);
             assert!(apart.is_some() && apart == metres_at_least(place, earlier));
@@ -1595,6 +1654,12 @@ fn adsb_message(message: adsb_decoder::Message, me_first: u8) -> Option<adsb_dec
     }
 }
 
+/// What the keeper in [`adsb_frame`] is held to: a pair within three frames' time, nobody forgotten.
+const ADSB_KEEP: adsb_decoder::places::Setup = adsb_decoder::places::Setup { pair_within_ms: 3_000, forget_after_ms: u64::MAX };
+/// And the tracker: 700 knots, 100 m, a second on the clock, nobody forgotten.
+const ADSB_AIRCRAFT: adsb_decoder::track::Setup =
+    adsb_decoder::track::Setup { limits: adsb_decoder::track::Limits { max_knots10: 7_000, place_error_m: 100 }, time_slack_ms: 1_000, forget_after_ms: u64::MAX, together_ms: 60_000 };
+
 /// **Frames aircraft broadcast on 1090 MHz** (`adsb-decoder`): the input is frames of 14
 /// bytes, one after another.
 ///
@@ -1608,12 +1673,31 @@ fn adsb_message(message: adsb_decoder::Message, me_first: u8) -> Option<adsb_dec
 /// - An even and an odd position report give a place on the globe or none. The later of
 ///   the two, read beside that place, gives that place again.
 /// - Two places in a row go to the track check, as for ships.
+/// - The keeper of several senders pairs **each position report with the same sender's
+///   last of the other format and with no other sender's**, when that is no older than
+///   the set time, and gives what the two give: a place, or none. A frame that is no
+///   position report is not taken. A place goes to the tracker under the sender's key,
+///   and a sender's first place, and no other, is its first.
 pub fn adsb_frame(data: &[u8]) {
     use adsb_decoder::cpr::{self, Coded};
     use adsb_decoder::track::{metres_at_least, verdict, Limits, Place, Verdict};
     use adsb_decoder::{parity, read, remainder, FrameError, Sender, FRAME_BYTES};
+    use adsb_decoder::places::{self, Keeper, Placed};
+    use adsb_decoder::track::{Step, Tracker};
     let (mut even, mut odd): (Option<Coded>, Option<Coded>) = (None, None);
     let mut before: Option<Place> = None;
+    // The keeper of every sender's last two reports, with a frame a second and a pair
+    // within three, beside an account of its own: each sender's last even and last odd
+    // report with its time, and whether it has had a place.
+    let mut keeper = Keeper::<64>::new(ADSB_KEEP).expect("a table with places");
+    let mut tracker = Tracker::<64>::new(ADSB_AIRCRAFT).expect("a table with places");
+    /// A sender's key, its last even and last odd report with their times, and whether it has had a place.
+    type Known = (u32, [Option<(Coded, u64)>; 2], bool);
+    let mut known: [Option<Known>; 64] = [None; 64];
+    // A keeper with two places that forgets after two seconds, beside the first: what it
+    // forgets can cost a sender a place, and never gives one the first does not give.
+    let mut small = Keeper::<2>::new(adsb_decoder::places::Setup { forget_after_ms: 2_000, ..ADSB_KEEP }).expect("a table with places");
+    let mut counted = [0u64; 3];
     for (n, chunk) in data.chunks(FRAME_BYTES).take(64).enumerate() {
         let as_received = read(chunk);
         let Ok(mut frame) = <[u8; FRAME_BYTES]>::try_from(chunk) else {
@@ -1651,7 +1735,45 @@ pub fn adsb_frame(data: &[u8]) {
         changed[bit / 8] ^= 0x80 >> (bit % 8);
         assert!(read(&changed).is_err(), "a changed bit went unnoticed");
 
-        let Some(coded) = adsb_message(squitter.message, frame[4]) else { continue };
+        let at_ms = n as u64 * 1_000;
+        let Some(coded) = adsb_message(squitter.message, frame[4]) else {
+            assert_eq!(keeper.frame(&squitter, at_ms), None, "a frame that is no position report was taken");
+            continue;
+        };
+        // the sender: its address, and apart from it the same address from what is no transponder
+        let key = squitter.address | ((format == 18) as u32) << 24;
+        assert_eq!(places::key(&squitter), key);
+        let mine = known.iter_mut().find(|k| k.is_none_or(|k| k.0 == key)).expect("no more senders than frames");
+        let (_, last, placed_before) = mine.get_or_insert((key, [None; 2], false));
+        last[coded.odd as usize] = Some((coded, at_ms));
+        // this report with the same sender's last of the other format, if that is no older than the time
+        let want = match last[!coded.odd as usize] {
+            Some((other, then)) if at_ms - then <= ADSB_KEEP.pair_within_ms => {
+                let (e, o) = if coded.odd { (other, coded) } else { (coded, other) };
+                cpr::global(e, o, coded.odd).map_or(Placed::NoPair, Placed::Place)
+            }
+            _ => Placed::Waiting,
+        };
+        assert_eq!(keeper.frame(&squitter, at_ms), Some(want), "a position report was not paired with the same sender's last of the other format");
+        counted[match want {
+            Placed::Place(_) => 0,
+            Placed::Waiting => 1,
+            Placed::NoPair => 2,
+        }] += 1;
+        match small.frame(&squitter, at_ms).expect("a position report was not taken") {
+            Placed::Waiting => {}
+            got => assert_eq!(got, want, "a keeper that forgets gave what one that forgets nothing does not"),
+        }
+        assert!(small.senders() <= 2);
+        if let Placed::Place(place) = want {
+            assert!(place.is_on_globe());
+            let handed = places::sighting(&squitter, place, at_ms);
+            assert_eq!((handed.key, handed.place, handed.at_ms), (key, place, at_ms));
+            let step = tracker.report(&handed).expect("a place on the globe, in order, was refused");
+            assert_eq!(step == Step::First, !*placed_before, "a sender's first place, and no other, is its first");
+            *placed_before = true;
+        }
+        assert_eq!(keeper.senders(), known.iter().flatten().count(), "not one place in the keeper for every sender heard");
         if coded.odd {
             odd = Some(coded);
         } else {
@@ -1683,6 +1805,11 @@ pub fn adsb_frame(data: &[u8]) {
         }
         before = Some(place);
     }
+    // the keeper's books say what every position report gave, and that nobody was wiped
+    let books = keeper.stats();
+    assert_eq!((books.places, books.waiting, books.no_pair), (counted[0], counted[1], counted[2]), "the books do not say what the position reports gave");
+    assert_eq!((books.reports, books.out_of_order, books.forgotten, books.evicted), (counted.iter().sum(), 0, 0, 0));
+    assert_eq!(small.stats().reports, books.reports);
 }
 
 /// The most bursts [`burst_list`] reads from one input: more than the sorter examines,
@@ -2615,8 +2742,18 @@ impl core::fmt::Write for Folded {
 /// `piece` bytes (all at once if 0, and never more than 64 pieces of a changing length
 /// if `piece` is 1: their lengths are then taken from the recording's own bytes).
 pub fn iq_replay(data: &[u8], piece: usize) -> IqRun {
+    iq_run(data, piece, None)
+}
+
+/// The same recording all at once, with `correction` taken out of every sample before
+/// it is transformed.
+pub fn iq_replay_corrected(data: &[u8], correction: capture_replay::Correction) -> IqRun {
+    iq_run(data, 0, Some(correction))
+}
+
+fn iq_run(data: &[u8], piece: usize, correction: Option<capture_replay::Correction>) -> IqRun {
     use core::fmt::Write;
-    let settings = iq_settings(data.first().copied().unwrap_or(0));
+    let settings = capture_replay::Settings { correction, ..iq_settings(data.first().copied().unwrap_or(0)) };
     let recording = data.get(1..).unwrap_or(&[]);
     let Ok(mut replay) = capture_replay::Replay::<IQ_BINS, IQ_WINDOW_BURSTS>::new(settings) else { unreachable!("a set-up of the check's own was refused") };
     let (mut events, mut digest) = (0u32, Folded(0xCBF2_9CE4_8422_2325));
@@ -2642,6 +2779,92 @@ pub fn iq_replay(data: &[u8], piece: usize) -> IqRun {
     IqRun { report, events, digest: digest.0 }
 }
 
+/// The least a branch must have in it, as the mean square of a sample about the mean,
+/// for [`iq_samples()`] to hold a correction to its result: with 64 counts of spread,
+/// rounding a corrected sample to a whole count moves a power by under a fiftieth.
+pub const IQ_ENOUGH: i128 = 4_096;
+
+/// The longest recording, in samples, that [`iq_samples()`] corrects itself and reads
+/// again: a seed is at most 4096 bytes.
+pub const IQ_CORRECTED: usize = 2_048;
+
+/// What [`iq_samples()`] holds a correction to. `whole` is the run with none.
+fn iq_corrections(data: &[u8], whole: &IqRun) {
+    use capture_replay::{Correction, Format, ONE_Q16};
+    let settings = iq_settings(data.first().copied().unwrap_or(0));
+    let recording = data.get(1..).unwrap_or(&[]);
+    let (r, format) = (whole.report, settings.capture.format);
+    assert_eq!(*whole, iq_replay_corrected(data, Correction::NONE), "a correction of nothing changed something");
+
+    // the check's own reading of the samples, where they are whole numbers
+    let read = |raw: &[u8]| match format {
+        Format::U8 => Some([raw[0] as i16 - 128, raw[1] as i16 - 128]),
+        Format::I8 => Some([raw[0] as i8 as i16, raw[1] as i8 as i16]),
+        Format::I16Le => Some([i16::from_le_bytes([raw[0], raw[1]]), i16::from_le_bytes([raw[2], raw[3]])]),
+        Format::F32Le => None,
+    };
+    let samples = || recording.chunks_exact(format.sample_bytes()).filter_map(read);
+    // n, the sums of I and Q, of their squares and of their product
+    let sums = |of: &mut dyn Iterator<Item = [i16; 2]>| {
+        of.fold((0i128, 0i128, 0i128, 0i128, 0i128, 0i128), |t, [i, q]| {
+            let (i, q) = (i as i128, q as i128);
+            (t.0 + 1, t.1 + i, t.2 + q, t.3 + i * i, t.4 + q * q, t.5 + i * q)
+        })
+    };
+    if format != Format::F32Le {
+        assert_eq!(sums(&mut samples()), (r.samples as i128, r.sum_i as i128, r.sum_q as i128, r.sum_i2 as i128, r.sum_q2 as i128, r.sum_iq), "{r:?}");
+    }
+
+    let Some(c) = r.correction() else { return };
+    assert!(r.samples >= 3 && Some(c.dc_milli) == r.dc_milli(), "{c:?} from {r:?}");
+    assert!((ONE_Q16 / 8..=ONE_Q16 * 8).contains(&c.gain_q16) && c.leak_q16.unsigned_abs() <= 2 * ONE_Q16, "{c:?}");
+    let again = iq_replay_corrected(data, c).report;
+    assert_eq!((again.samples, again.trailing_bytes, again.frames, again.frames_refused, again.not_numbers, again.at_full_scale), (r.samples, r.trailing_bytes, r.frames, 0, r.not_numbers, r.at_full_scale), "{again:?}");
+    assert_eq!((again.sum_i, again.sum_q, again.sum_i2, again.sum_q2, again.sum_iq), (r.sum_i, r.sum_q, r.sum_i2, r.sum_q2, r.sum_iq), "{again:?}");
+    assert!(again.corrected_held <= again.samples, "{again:?}");
+    if format == Format::F32Le {
+        return;
+    }
+    // each sample worked out again, in thousandths of a count: what comes out is the
+    // whole number nearest to it, or the edge of 16 bits where it lies past that
+    for [i, q] in samples() {
+        let one = ONE_Q16 as i128;
+        let about = [i as i128 * 1_000 - c.dc_milli.0 as i128, q as i128 * 1_000 - c.dc_milli.1 as i128];
+        let wanted = [about[0], (about[1] * one - c.leak_q16 as i128 * about[0]) * c.gain_q16 as i128 / (one * one)];
+        let ([i_out, q_out], held) = c.apply(i, q);
+        for (out, wanted) in [(i_out, wanted[0]), (q_out, wanted[1])] {
+            let inside = wanted.clamp(i16::MIN as i128 * 1_000, i16::MAX as i128 * 1_000);
+            assert!((out as i128 * 1_000 - inside).abs() <= 501, "{c:?} makes {out} of ({i}, {q}), where {wanted} thousandths are wanted");
+            assert!(held || (inside - wanted).abs() <= 501, "{c:?} moves ({i}, {q}) out of range and does not say so");
+        }
+    }
+    let held = samples().filter(|[i, q]| c.apply(*i, *q).1).count() as u64;
+    assert_eq!(again.corrected_held, held, "{c:?}");
+    // The reader's second run is a first run over the samples as the check corrects
+    // them itself, written out as a 16-bit recording: the same events, every field.
+    let mut written = [0u8; 1 + 4 * IQ_CORRECTED];
+    if r.samples as usize <= IQ_CORRECTED {
+        // (the same set-up, with the format of 16-bit samples)
+        written[0] = (data[0] & !3) | 2;
+        for (place, [i, q]) in written[1..].as_chunks_mut::<4>().0.iter_mut().zip(samples()) {
+            let [[i0, i1], [q0, q1]] = c.apply(i, q).0.map(i16::to_le_bytes);
+            *place = [i0, i1, q0, q1];
+        }
+        let outside = iq_replay(&written[..1 + 4 * r.samples as usize], 0);
+        let inside = iq_replay_corrected(data, c);
+        assert_eq!((inside.events, inside.digest), (outside.events, outside.digest), "{c:?}: the reader's corrected run is not a run over corrected samples");
+    }
+    let (n, si, sq, sii, sqq, siq) = sums(&mut samples().map(|[i, q]| c.apply(i, q).0));
+    let (ii, qq, iq) = (n * sii - si * si, n * sqq - sq * sq, n * siq - si * sq);
+    if held == 0 && ii >= IQ_ENOUGH * n * n {
+        assert!((ii - qq).abs() * 20 <= ii, "{c:?} leaves I at {ii} and Q at {qq} (times {n} squared)");
+        // (all three made small enough for the products to fit; they keep their ratios)
+        let spare = (128 - ii.max(qq).leading_zeros()).saturating_sub(50);
+        let (ii, qq, iq) = (ii >> spare, qq >> spare, iq >> spare);
+        assert!(iq * iq * 100 <= ii * qq, "{c:?} leaves {iq} in common between {ii} and {qq}");
+    }
+}
+
 /// Fuzz target `iq_samples`: the bytes of a recording of complex samples, in each of
 /// the four formats, through `capture-replay` and `iq-spectrum` into the pipeline.
 ///
@@ -2661,6 +2884,18 @@ pub fn iq_replay(data: &[u8], piece: usize) -> IqRun {
 ///   round: as many samples, as many at full scale, each branch's sums under the other's
 ///   name, the same level, and the power of one branch against the other with its sign
 ///   turned.
+/// - A correction of nothing changes no event and no figure. The correction the report
+///   works out is stated only with three samples or more, takes off the means the report
+///   gives, and is inside what a correction is for. A second run with it stops at
+///   nothing and has the same books of what was read; each corrected sample is the whole
+///   number nearest to what the check works out for it in thousandths of a count, or
+///   the edge of 16 bits where that lies past it; it counts as moved out of range
+///   exactly the samples the check's own account of the correction moves out. Where it
+///   moves none and I has enough in it, **the two branches come out alike**: the same
+///   power within a twentieth, and no more than a tenth of one in the other. And the
+///   events of that second run are, field for field, those of a first run over the
+///   samples as the check corrects them itself. (The check reads the samples itself
+///   for this, in the three whole-number formats, and its sums are the report's.)
 /// - Read as 16-bit samples by `iq-spectrum` alone: a frame's time is the stated start
 ///   plus the time its first sample lies into the recording, and never before the frame
 ///   before it; every level is between nothing and both branches at full scale in one
@@ -2706,6 +2941,8 @@ pub fn iq_samples(data: &[u8]) {
     assert_eq!((o.samples, o.trailing_bytes, o.frames, o.not_numbers, o.at_full_scale), (r.samples, r.trailing_bytes, r.frames, r.not_numbers, r.at_full_scale), "{o:?}");
     assert_eq!((o.sum_i, o.sum_q, o.sum_i2, o.sum_q2), (r.sum_q, r.sum_i, r.sum_q2, r.sum_i2), "{o:?}");
     assert_eq!((o.level_dbfs10(), o.i_over_q_db10()), (r.level_dbfs10(), r.i_over_q_db10().map(|d| -d)), "{o:?}");
+    assert_eq!((o.sum_iq, o.corrected_held, r.corrected_held), (r.sum_iq, 0, 0), "{o:?}");
+    iq_corrections(data, &whole);
 
     // iq-spectrum alone, on the same bytes as 16-bit samples
     let cfg = iq_spectrum::Config { centre_hz: settings.capture.centre_hz, sample_rate_hz: settings.capture.sample_rate_hz, hop: settings.hop, window: settings.window, start_us: settings.capture.start_us };
@@ -9207,4 +9444,515 @@ pub fn channels_under(data: &[u8]) -> ChannelsRun {
 ///   channel's centre, and none is said to single out a device.
 pub fn channel_occupancy(data: &[u8]) {
     channels_under(data);
+}
+
+/// The steps of one [`channel_change()`] run.
+pub const CHANGE_STEPS: usize = 256;
+/// The shares that count as occupied and as quiet, and the times a run chooses from.
+pub const CHANGE_SHARES_PM: [(u16, u16); 4] = [(250, 50), (1_000, 0), (1, 0), (500, 499)];
+pub const CHANGE_HOLD_US: [u64; 4] = [3_000_000, 0, 1_000_000, 10_000_000];
+pub const CHANGE_CLEAR_US: [u64; 4] = [5_000_000, 0, 1_000_000, 10_000_000];
+pub const CHANGE_MAX_GAP_US: [u64; 4] = [1_500_000, 0, 500_000, 60_000_000];
+
+/// What one [`channel_change()`] run came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChangeRun {
+    /// Shares used, and refused: no such channel, unfit, out of order.
+    pub used: u32,
+    pub refused: [u32; 3],
+    /// Shares used that were neither occupied nor quiet.
+    pub between: u32,
+    /// Channels whose first stretch showed them quiet, and occupied.
+    pub first: [u32; 2],
+    /// Changes said: to occupied, and to quiet.
+    pub occupied: u32,
+    pub quiet: u32,
+    pub digest: u64,
+}
+
+/// The shares of the sixteen channels, window after window, through
+/// `channel_occupancy::change`, beside a second account worked out here from the list of
+/// shares that were used, and beside `sensor_detect::occupancy`, which follows any band.
+///
+/// Byte 0 is the set-up: bits 0 and 1 the two shares ([`CHANGE_SHARES_PM`]), 2 and 3 how
+/// long occupied ([`CHANGE_HOLD_US`]), 4 and 5 how long quiet ([`CHANGE_CLEAR_US`]), 6
+/// and 7 the longest gap ([`CHANGE_MAX_GAP_US`]).
+///
+/// Then steps of three bytes, up to [`CHANGE_STEPS`]:
+///
+/// - the channel: bits 0 to 4, under 16 one of the sixteen, else 10, 27, 0 or 255; bit 5,
+///   whatever measures has started again before this share, so a boot begins; bit 6, the
+///   share is said to be of the boot before;
+/// - the time: bits 0 to 2 how long after the channel's last share of that boot ended
+///   this one begins (nothing, nothing, 1 µs, the longest gap, 1 µs more, three times
+///   that, 1 µs before it ended, a quarter of the clock later); bits 3 to 5 how long its
+///   window was (a second four times in eight, 250 ms, 4 s, the longest there is, none);
+/// - the share: by its low three bits nothing, the quiet share, one above it, one under
+///   the occupied share, that share, the whole, one above the whole, or four times the
+///   byte.
+///
+/// Panics where a property in [`channel_change()`] does not hold.
+pub fn changes_under(data: &[u8]) -> ChangeRun {
+    use channel_occupancy::change::{Became, Change, Follow, Kind, Refused, Share, Status, Times};
+    use channel_occupancy::{CHANNELS, FIRST, LAST};
+    use sensor_detect::occupancy::{Change as BandChange, Followed, Watch};
+    use sensor_detect::{Band, Source, Stamp, UNBOUNDED};
+
+    let first = data.first().copied().unwrap_or(0);
+    let (busy_pm, quiet_pm) = CHANGE_SHARES_PM[(first & 3) as usize];
+    let times = Times {
+        busy_pm,
+        quiet_pm,
+        hold_us: CHANGE_HOLD_US[(first >> 2 & 3) as usize],
+        clear_us: CHANGE_CLEAR_US[(first >> 4 & 3) as usize],
+        max_gap_us: CHANGE_MAX_GAP_US[(first >> 6) as usize],
+    };
+    let mut follow = Follow::new(times).expect("two shares in order");
+    // The watch `sensor-detect` has for any band, given the sixteen channels as bands of
+    // 2 MHz: it is handed every share as the aggregate a unit would send.
+    let followed: [Followed; CHANNELS] = core::array::from_fn(|i| Followed { centre_khz: 2_405_000 + 5_000 * i as u32, width_khz: 2_000 });
+    let mut watch = Watch::<CHANNELS>::new(times, &followed).expect("sixteen bands and two shares in order");
+    let mut run = ChangeRun { used: 0, refused: [0; 3], between: 0, first: [0; 2], occupied: 0, quiet: 0, digest: 0xCBF2_9CE4_8422_2325 };
+
+    // The second account: every share that was used, in the order it came, with what it
+    // showed; and of each channel what stands and what was last said of it.
+    #[derive(Clone, Copy)]
+    struct Used {
+        channel: u8,
+        boot: u32,
+        start_us: u64,
+        until_us: u64,
+        kind: Option<Kind>,
+    }
+    // the shares of one channel, the last one first
+    fn mine(used: &[Used], channel: u8) -> impl Iterator<Item = &Used> + Clone {
+        used.iter().rev().filter(move |u| u.channel == channel)
+    }
+    let mut used = [Used { channel: 0, boot: 0, start_us: 0, until_us: 0, kind: None }; CHANGE_STEPS];
+    let mut n = 0usize;
+    let mut shown: [Option<(Kind, u32, u64)>; CHANNELS] = [None; CHANNELS];
+    let mut last_said: [Option<Kind>; CHANNELS] = [None; CHANNELS];
+    let mut boot = 1u32;
+
+    for step in data.get(1..).unwrap_or(&[]).as_chunks::<3>().0.iter().take(CHANGE_STEPS) {
+        let [which, when, share] = *step;
+        if which & 0x20 != 0 {
+            boot += 1;
+        }
+        let said_boot = if which & 0x40 != 0 { boot - 1 } else { boot };
+        let channel = match which & 0x1F {
+            c @ 0..=15 => FIRST + c,
+            16 | 20 | 24 | 28 => 10,
+            17 | 21 | 25 | 29 => 27,
+            18 | 22 | 26 | 30 => 0,
+            _ => 255,
+        };
+        // the channel's last share that was used, if it was of the boot this one names
+        let last = mine(&used[..n], channel).next().copied();
+        let ended = last.filter(|u| u.boot == said_boot).map_or(0, |u| u.until_us);
+        let start_us = match when & 7 {
+            0 | 1 => ended,
+            2 => ended.saturating_add(1),
+            3 => ended.saturating_add(times.max_gap_us),
+            4 => ended.saturating_add(times.max_gap_us).saturating_add(1),
+            5 => ended.saturating_add(3 * times.max_gap_us + 1),
+            6 => ended.saturating_sub(1),
+            _ => ended.saturating_add(1 << 62),
+        };
+        let span_us = [1_000_000, 1_000_000, 1_000_000, 1_000_000, 250_000, 4_000_000, u32::MAX, 0][(when >> 3 & 7) as usize];
+        let occupancy_pm = [0, quiet_pm, quiet_pm + 1, busy_pm - 1, busy_pm, 1_000, 1_001, share as u16 * 4][(share & 7) as usize];
+        let given = Share { channel, boot: said_boot, start_us, span_us, occupancy_pm };
+
+        // What becomes of it, said here from the rules: the first that applies.
+        let follows = match last {
+            Some(u) if u.boot == said_boot => start_us >= u.until_us,
+            Some(u) => said_boot > u.boot,
+            None => true,
+        };
+        let refused = if !(FIRST..=LAST).contains(&channel) {
+            Some(Refused::NoSuchChannel)
+        } else if span_us == 0 || occupancy_pm > 1_000 {
+            Some(Refused::Unfit)
+        } else if !follows {
+            Some(Refused::OutOfOrder)
+        } else {
+            None
+        };
+        let before: [Status; CHANNELS] = core::array::from_fn(|i| follow.status().nth(i).expect("sixteen channels"));
+        let books = follow.stats();
+        let got = follow.share(&given);
+
+        // The same share as an aggregate of a band: a channel's centre, or for no channel
+        // a frequency beside them, or a channel's centre at another width.
+        let (centre_khz, width_khz) = match channel {
+            c @ 11..=26 => (2_405_000 + 5_000 * (c as u32 - 11), 2_000),
+            10 => (2_400_000, 2_000),
+            27 => (2_485_000, 2_000),
+            0 => (2_405_000, 1_000),
+            _ => (2_442_500, 2_000),
+        };
+        let stamp = Stamp { mono_us: start_us, wall_us: None, uncertainty_us: UNBOUNDED, source: Source::None };
+        let band = Band { boot: said_boot, centre_khz, width_khz, window_us: span_us, mean_cdb: -9_000, peak_cdb: -6_000, occupancy_pm, unit: sensor_detect::Unit::CentiDbm, gain: 0, uncertainty_cdb: 100, stamp };
+        let watched = watch.stats();
+        let mut by_band = None;
+        watch.on_band(&band, |change| {
+            assert!(by_band.replace(change).is_none(), "one aggregate changed what is said twice");
+        });
+        // It says of the band what the follower says of the channel, and counts alike.
+        let same = by_band.map(|change| {
+            let b = *change.became();
+            let became = Became { channel, boot: b.boot, since_us: b.since_us, at_us: b.at.mono_us, occupancy_pm: b.occupancy_pm, after_us: b.after_us };
+            assert_eq!((b.band, b.at), (followed[(channel - FIRST) as usize], stamp), "a change was said of another band, or at another moment");
+            if matches!(change, BandChange::Occupied(_)) { Change::Occupied(became) } else { Change::Quiet(became) }
+        });
+        assert_eq!(same, got.ok().flatten(), "the watch for any band does not say what the follower of the channels says");
+        let (now, then) = (watch.stats(), follow.stats());
+        assert_eq!(
+            (now.used, now.not_followed, now.unfit, now.out_of_order, now.between, now.first_quiet, now.first_occupied, now.occupied, now.quiet),
+            (then.shares, then.no_such_channel, then.unfit, then.out_of_order, then.between, then.first_quiet, then.first_occupied, then.occupied, then.quiet),
+            "the watch for any band does not count as the follower of the channels counts"
+        );
+        assert_eq!(now.used + now.not_followed + now.unfit + now.out_of_order, watched.used + watched.not_followed + watched.unfit + watched.out_of_order + 1);
+        for (of, channel) in watch.status().zip(follow.status()) {
+            assert_eq!((of.shown, of.last_share), (channel.shown, channel.last_share), "the watch for any band does not know what the follower of the channels knows");
+        }
+        if let Some(why) = refused {
+            assert_eq!(got, Err(why), "a share was used, or refused for another reason than the first that applies");
+            let after: [Status; CHANNELS] = core::array::from_fn(|i| follow.status().nth(i).expect("sixteen channels"));
+            assert_eq!(before, after, "a share that was refused changed what is known of a channel");
+            let now = follow.stats();
+            assert_eq!((now.shares, now.between, now.occupied, now.quiet, now.first_quiet, now.first_occupied), (books.shares, books.between, books.occupied, books.quiet, books.first_quiet, books.first_occupied), "a share that was refused was counted as used");
+            run.refused[why as usize] += 1;
+            continue;
+        }
+        let got = got.expect("a share that fits was refused");
+        let kind = if occupancy_pm >= busy_pm {
+            Some(Kind::Occupied)
+        } else if occupancy_pm <= quiet_pm {
+            Some(Kind::Quiet)
+        } else {
+            None
+        };
+        let until_us = start_us.saturating_add(span_us as u64);
+        (used[n], n) = (Used { channel, boot: said_boot, start_us, until_us, kind }, n + 1);
+        run.used += 1;
+        run.between += kind.is_none() as u32;
+        let slot = (channel - FIRST) as usize;
+
+        // The stretch this share ends, read back from the list: the shares of its channel
+        // before it that showed the same, each no further from the next than the gap and
+        // of the same boot. One that showed anything else is where it stops.
+        let stretch = kind.map(|kind| {
+            let (mut from, mut boot_of, mut count) = (start_us, said_boot, 1u32);
+            for u in mine(&used[..n], channel).skip(1) {
+                if u.kind != Some(kind) || u.boot != boot_of || from - u.until_us > times.max_gap_us {
+                    break;
+                }
+                (from, boot_of, count) = (u.start_us, u.boot, count + 1);
+            }
+            (kind, from, count)
+        });
+        // It moves what is said when it shows something other than what stands and is
+        // longer than its time.
+        let want = stretch.and_then(|(kind, from, _)| {
+            let longer_than = if kind == Kind::Occupied { times.hold_us } else { times.clear_us };
+            (shown[slot].is_none_or(|(stands, ..)| stands != kind) && until_us - from > longer_than).then_some((kind, from))
+        });
+        let change = want.and_then(|(kind, from)| {
+            let (_, boot_before, since) = shown[slot].replace((kind, said_boot, from))?;
+            let became = Became { channel, boot: said_boot, since_us: from, at_us: start_us, occupancy_pm, after_us: (boot_before == said_boot).then(|| from - since) };
+            Some(if kind == Kind::Occupied { Change::Occupied(became) } else { Change::Quiet(became) })
+        });
+        if let (Some((kind, _)), None) = (want, change) {
+            run.first[kind as usize] += 1;
+        }
+        assert_eq!(got, change, "channel {channel}: a change was said that the shares do not show, or one they show was not");
+        assert_eq!(follow.status().nth(slot), Some(Status { channel, shown: shown[slot], last_share: Some((said_boot, until_us)) }), "channel {channel}: not what the shares have shown");
+        for (i, status) in follow.status().enumerate().filter(|(i, _)| *i != slot) {
+            assert_eq!(status, before[i], "a share changed what is known of another channel");
+        }
+
+        if let Some(change) = got {
+            let b = *change.became();
+            let now = if matches!(change, Change::Occupied(_)) { Kind::Occupied } else { Kind::Quiet };
+            // said once: what was last said of the channel, or what its first stretch
+            // showed, was the other
+            assert_ne!(last_said[slot], Some(now), "channel {channel}: the same was said twice in a row");
+            last_said[slot] = Some(now);
+            // every share of the channel from where the stretch began showed it, and none
+            // of them was needed less: without this one it was not yet long enough
+            let (longer_than, shows): (u64, fn(u16, Times) -> bool) = match now {
+                Kind::Occupied => (times.hold_us, |pm, t| pm >= t.busy_pm),
+                Kind::Quiet => (times.clear_us, |pm, t| pm <= t.quiet_pm),
+            };
+            assert!(shows(b.occupancy_pm, times) && b.at_us == start_us && b.since_us <= b.at_us && b.boot == said_boot);
+            let of_it = || mine(&used[..n], channel).take_while(move |u| u.boot == b.boot && u.start_us >= b.since_us);
+            assert!(of_it().all(|u| u.kind == Some(now)) && of_it().last().is_some_and(|u| u.start_us == b.since_us), "channel {channel}: a share of the stretch did not show what was said");
+            assert!(until_us - b.since_us > longer_than, "channel {channel}: said before the stretch was longer than its time");
+            assert!(of_it().nth(1).is_none_or(|u| u.until_us - b.since_us <= longer_than), "channel {channel}: said later than the first share that made it long enough");
+            match now {
+                Kind::Occupied => run.occupied += 1,
+                Kind::Quiet => run.quiet += 1,
+            }
+            fold(&mut run.digest, (channel as u64) << 56 ^ (now as u64) << 48 ^ b.since_us ^ b.at_us.rotate_left(17) ^ b.after_us.map_or(u64::MAX, |a| a.rotate_left(31)));
+        } else if let (Some((kind, _)), true) = (want, last_said[slot].is_none()) {
+            // a first stretch is not a change; the next thing said is the other
+            last_said[slot] = Some(kind);
+        }
+        fold(&mut run.digest, (channel as u64) << 56 ^ (said_boot as u64) << 40 ^ start_us ^ (occupancy_pm as u64) << 20);
+    }
+
+    let stats = follow.stats();
+    assert_eq!((stats.shares, stats.between), (run.used as u64, run.between as u64), "the books do not say what was used");
+    assert_eq!([stats.no_such_channel, stats.unfit, stats.out_of_order], run.refused.map(u64::from), "the books do not say what was refused");
+    assert_eq!((stats.first_quiet, stats.first_occupied, stats.occupied, stats.quiet), (run.first[0] as u64, run.first[1] as u64, run.occupied as u64, run.quiet as u64), "the books do not say what was shown");
+    // a channel is said to have changed only after it was shown to be something
+    assert!(stats.occupied + stats.quiet == 0 || stats.first_quiet + stats.first_occupied > 0);
+    assert!(stats.first_quiet + stats.first_occupied <= CHANNELS as u64, "more first stretches than channels");
+    fold(&mut run.digest, stats.shares);
+    run
+}
+
+/// For any bytes read as [`changes_under`] reads them: what the shares of the sixteen
+/// 802.15.4 channels show, window after window.
+///
+/// - Nothing stops it.
+/// - **Every share is used, or refused for the first reason that applies**, and the books
+///   say which. One that is refused changes nothing that is known of any channel.
+/// - A share changes what is known of its own channel and of no other.
+/// - **A change is said exactly when the shares show it**: read back from the list of
+///   shares that were used, the ones of the channel before this one that showed the same,
+///   each no further from the next than the gap and in one boot, reach back further than
+///   the set time, and the channel stood as the other.
+/// - It is said at the first share that makes the stretch long enough, with the start of
+///   the stretch, and every share of the channel since then showed it.
+/// - **A channel's first stretch is not a change**, and after it the two changes take
+///   turns: the same is never said twice in a row.
+/// - How long after is given only within one boot.
+/// - **The watch `sensor-detect` has for any band says the same**, handed every share as
+///   the aggregate a unit would send of that channel as a band: the same changes at the
+///   same moments, the same counts, and the same knowledge of each band. An aggregate of
+///   a band it does not follow, by its centre or by its width, changes nothing.
+pub fn channel_change(data: &[u8]) {
+    changes_under(data);
+}
+
+/// The steps of one [`tracks_several()`] run, the senders it has and the places of its table.
+pub const SEVERAL_STEPS: usize = 256;
+pub const SEVERAL_SENDERS: usize = 16;
+pub const SEVERAL_PLACES: usize = 6;
+/// What a run chooses from: the speed that is not passed, how long until a sender is
+/// forgotten, and how far back steps are together.
+pub const SEVERAL_MAX_KNOTS10: [u32; 4] = [600, 1, 6_000, 100_000];
+pub const SEVERAL_FORGET_MS: [u64; 4] = [600_000, 30_000, 0, u64::MAX];
+pub const SEVERAL_TOGETHER_MS: [u64; 4] = [60_000, 0, 600_000, u64::MAX];
+
+/// What one [`tracks_several()`] run came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SeveralRun {
+    /// Reports ruled on, and refused: off the globe, out of order.
+    pub reports: u32,
+    pub refused: [u32; 2],
+    /// First reports, possible steps, implausible ones, and those with no verdict.
+    pub first: u32,
+    pub possible: u32,
+    pub implausible: u32,
+    pub unknown: u32,
+    /// Senders forgotten, and given up because the table was full.
+    pub forgotten: u32,
+    pub evicted: u32,
+    /// The most senders an implausible step was counted together with.
+    pub most_together: u16,
+    pub digest: u64,
+}
+
+/// Position reports of up to sixteen senders through `track_check::several`, with a table
+/// of six places, beside a second account kept here for every sender.
+///
+/// Byte 0 is the set-up: bits 0 and 1 the speed that is not passed
+/// ([`SEVERAL_MAX_KNOTS10`]); bit 2, a place may be 50 m off; bit 3, the clock 2 s; bits 4
+/// and 5 how long until a sender is forgotten ([`SEVERAL_FORGET_MS`]); 6 and 7 how far
+/// back steps are together ([`SEVERAL_TOGETHER_MS`]).
+///
+/// Then steps of four bytes, up to [`SEVERAL_STEPS`]:
+///
+/// - the sender: bits 0 to 3; bit 6, its place is far off (a step is then 0.7° north and
+///   1.4° east, where it is otherwise a thousandth of a degree); bit 7, it is north of the pole;
+/// - the time, by its low three bits: how long after the last report this one was
+///   received (at once, 1 s, 10 s, 60 s, 1 ms more, 10 min, 1 ms more), or 1 ms before it;
+/// - how many steps north of 44° N and east of 29° E the place is, each a signed byte.
+///
+/// Panics where a property in [`tracks_several()`] does not hold.
+pub fn several_under(data: &[u8]) -> SeveralRun {
+    use track_check::several::{Refused, Report, Setup, Step, Tracker};
+    use track_check::{verdict, Limits, Place, Verdict};
+    const PER_DEGREE: i64 = 600_000;
+
+    let first = data.first().copied().unwrap_or(0);
+    let setup = Setup {
+        limits: Limits { max_knots10: SEVERAL_MAX_KNOTS10[(first & 3) as usize], place_error_m: if first & 4 != 0 { 50 } else { 0 } },
+        time_slack_ms: if first & 8 != 0 { 2_000 } else { 0 },
+        forget_after_ms: SEVERAL_FORGET_MS[(first >> 4 & 3) as usize],
+        together_ms: SEVERAL_TOGETHER_MS[(first >> 6) as usize],
+    };
+    let mut tracker = Tracker::<SEVERAL_PLACES, PER_DEGREE>::new(setup).expect("a table with places");
+    let mut run = SeveralRun { reports: 0, refused: [0; 2], first: 0, possible: 0, implausible: 0, unknown: 0, forgotten: 0, evicted: 0, most_together: 0, digest: 0xCBF2_9CE4_8422_2325 };
+
+    // The second account: of each sender whether it is held, with its last place, when it
+    // was heard, the order it was placed in and when it last had an implausible step.
+    #[derive(Clone, Copy)]
+    struct Known {
+        place: Place<PER_DEGREE>,
+        at_ms: u64,
+        placed: u32,
+        implausible_at: Option<u64>,
+    }
+    let mut known: [Option<Known>; SEVERAL_SENDERS] = [None; SEVERAL_SENDERS];
+    // And, kept through every forgetting: when each sender last had an implausible step.
+    let mut ever: [Option<u64>; SEVERAL_SENDERS] = [None; SEVERAL_SENDERS];
+    let (mut now_ms, mut placed) = (0u64, 0u32);
+
+    for step in data.get(1..).unwrap_or(&[]).as_chunks::<4>().0.iter().take(SEVERAL_STEPS) {
+        let [who, when, north, east] = *step;
+        let sender = (who & 15) as usize;
+        // keys that differ from each other in one or two bits, all over the word: a
+        // comparison of part of a key takes two senders for one
+        let key = if sender == 0 { 0 } else { 1u32 << (2 * sender + 1) };
+        let (north, east) = (north as i8 as i32, east as i8 as i32);
+        let place: Place<PER_DEGREE> = if who & 0x80 != 0 {
+            Place { lat: 91 * 600_000, lon: east * 600 }
+        } else if who & 0x40 != 0 {
+            Place { lat: north * 420_000, lon: east * 840_000 }
+        } else {
+            Place { lat: 44 * 600_000 + north * 600, lon: 29 * 600_000 + east * 600 }
+        };
+        let at_ms = match when & 7 {
+            7 => now_ms.saturating_sub(1),
+            way => now_ms + [0, 1_000, 10_000, 60_000, 60_001, 600_000, 600_001][way as usize],
+        };
+        let report = Report { key, place, at_ms };
+
+        let refused = if who & 0x80 != 0 {
+            Some(Refused::OffGlobe)
+        } else if at_ms < now_ms {
+            Some(Refused::OutOfOrder)
+        } else {
+            None
+        };
+        let before = tracker.clone();
+        let got = tracker.report(&report);
+        if let Some(why) = refused {
+            assert_eq!(got, Err(why), "a report was ruled on, or refused for another reason than the first that applies");
+            let (mut with, mut without) = (tracker.clone(), before);
+            assert_eq!((with.senders(), with.together()), (without.senders(), without.together()), "a report that was refused changed what is held");
+            // and the same comes of the next report as would have without it
+            let next = Report { key, place: Place { lat: 44 * 600_000, lon: 29 * 600_000 }, at_ms: now_ms };
+            assert_eq!(with.report(&next), without.report(&next), "a report that was refused changed what the next one comes to");
+            run.refused[why as usize] += 1;
+            continue;
+        }
+        let got = got.expect("a report that fits was refused");
+        now_ms = at_ms;
+        run.reports += 1;
+
+        // Whoever was not heard for the set time is forgotten.
+        for k in known.iter_mut() {
+            if k.is_some_and(|k| at_ms - k.at_ms > setup.forget_after_ms) {
+                *k = None;
+                run.forgotten += 1;
+            }
+        }
+        let want = match known[sender] {
+            None => {
+                // with no place free, the one heard longest ago goes; of two, the one placed first
+                if known.iter().flatten().count() == SEVERAL_PLACES {
+                    let oldest = known.iter().flatten().map(|k| (k.at_ms, k.placed)).min().expect("a full table");
+                    let gone = known.iter().position(|k| k.is_some_and(|k| (k.at_ms, k.placed) == oldest)).expect("the oldest is held");
+                    known[gone] = None;
+                    run.evicted += 1;
+                }
+                known[sender] = Some(Known { place, at_ms, placed, implausible_at: None });
+                placed += 1;
+                run.first += 1;
+                Step::First
+            }
+            Some(last) => {
+                // the pair's own verdict, with the longest the time between them can have been
+                let ruled = verdict(last.place, place, at_ms - last.at_ms + setup.time_slack_ms as u64, &setup.limits);
+                let mut next = Known { place, at_ms, ..last };
+                let step = match ruled {
+                    Verdict::Possible { at_least_knots10 } => {
+                        run.possible += 1;
+                        Step::Possible { at_least_knots10 }
+                    }
+                    Verdict::Unknown => {
+                        assert_eq!(at_ms - last.at_ms + setup.time_slack_ms as u64, 0, "no verdict on two places on the globe with time between them");
+                        run.unknown += 1;
+                        Step::Unknown
+                    }
+                    Verdict::ImplausibleTrack { at_least_knots10 } => {
+                        (next.implausible_at, ever[sender]) = (Some(at_ms), Some(at_ms));
+                        run.implausible += 1;
+                        Step::Implausible { at_least_knots10, together: 0 }
+                    }
+                };
+                known[sender] = Some(next);
+                step
+            }
+        };
+        // How many are together: the senders held whose last such step is within the time.
+        let held_together = known.iter().flatten().filter(|k| k.implausible_at.is_some_and(|at| at_ms - at <= setup.together_ms)).count() as u16;
+        // And whether held or not: never more than had such a step in that time.
+        let had_one = ever.iter().flatten().filter(|at| at_ms - **at <= setup.together_ms).count() as u16;
+        let want = match want {
+            Step::Implausible { at_least_knots10, .. } => Step::Implausible { at_least_knots10, together: held_together },
+            other => other,
+        };
+        assert_eq!(got, want, "a report of sender {sender} came to something else than its last report and the rules give");
+        assert_eq!(tracker.together(), held_together, "the count is not of the senders held that had an implausible step in the time");
+        assert!(held_together <= had_one, "more senders counted together than had an implausible step in the time");
+        if run.forgotten == 0 && run.evicted == 0 {
+            assert_eq!(held_together, had_one, "a sender that was never wiped is missing from the count");
+        }
+        if let Step::Implausible { together, .. } = got {
+            assert!(together >= 1 && together as usize <= SEVERAL_PLACES, "an implausible step is together with itself, and with no more than are held");
+            run.most_together = run.most_together.max(together);
+        }
+        assert_eq!(tracker.senders(), known.iter().flatten().count(), "not the senders that were heard in the time, as far as the table has places");
+        assert!(tracker.senders() <= SEVERAL_PLACES);
+        fold(&mut run.digest, (sender as u64) << 56 ^ at_ms ^ (held_together as u64) << 40 ^ match got {
+            Step::First => 1 << 48,
+            Step::Unknown => 2 << 48,
+            Step::Possible { at_least_knots10 } => 3 << 48 | at_least_knots10 as u64,
+            Step::Implausible { at_least_knots10, .. } => 4 << 48 | at_least_knots10 as u64,
+        });
+    }
+
+    let stats = tracker.stats();
+    assert_eq!((stats.reports, stats.off_globe, stats.out_of_order), (run.reports as u64, run.refused[0] as u64, run.refused[1] as u64), "the books do not say what was ruled on and what was refused");
+    assert_eq!((stats.first, stats.possible, stats.implausible, stats.unknown), (run.first as u64, run.possible as u64, run.implausible as u64, run.unknown as u64), "the books do not say what the reports came to");
+    assert_eq!(stats.first + stats.possible + stats.implausible + stats.unknown, stats.reports);
+    assert_eq!((stats.forgotten, stats.evicted, stats.most_together), (run.forgotten as u64, run.evicted as u64, run.most_together), "the books do not say who was wiped");
+    // what it prints holds no key
+    fold(&mut run.digest, stats.reports << 32 | stats.evicted << 16 | stats.forgotten);
+    run
+}
+
+/// For any bytes read as [`several_under`] reads them: the position reports of several
+/// senders, paired and counted.
+///
+/// - Nothing stops it.
+/// - **Every report is ruled on, or refused for the first reason that applies**, and one
+///   that is refused changes neither what is held nor what the next report comes to.
+/// - A sender's first report, and its first after it was wiped, is a first report and no
+///   track. Every other is ruled on against the sender's last, with the time between
+///   them and the clock's allowance: the pair's own verdict, to the tenth of a knot.
+/// - A sender not heard for longer than the set time is wiped; with no place free the one
+///   heard longest ago is, and of two heard at one moment the one placed first.
+/// - **The count with an implausible step is of the senders held whose latest such step
+///   was within the set time**, this one included. It is **never more than had one in
+///   that time**, and exactly that many as long as no sender was wiped.
+/// - The books say what every report came to and who was wiped.
+pub fn tracks_several(data: &[u8]) {
+    several_under(data);
 }

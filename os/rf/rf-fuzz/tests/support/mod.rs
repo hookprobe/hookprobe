@@ -143,6 +143,46 @@ pub fn pack_of_every_kind() -> Vec<u8> {
     pack
 }
 
+/// Message packs that carry more than one value of a kind: two different ones of each of
+/// the four kinds a record takes a value from, and one where a value comes again
+/// unchanged between two others.
+pub fn packs_with_values_beside() -> [Vec<u8>; 2] {
+    let id = |serial: &[u8]| {
+        message(kind::BASIC_ID, |m| {
+            m[1] = (1 << 4) | 2;
+            m[2..2 + serial.len()].copy_from_slice(serial);
+        })
+    };
+    let place = |lat: i32, lon: i32| {
+        message(kind::LOCATION, |m| {
+            m[1] = 2 << 4;
+            m[5..9].copy_from_slice(&lat.to_le_bytes());
+            m[9..13].copy_from_slice(&lon.to_le_bytes());
+        })
+    };
+    let operator_at = |lat: i32, lon: i32| {
+        message(kind::SYSTEM, |m| {
+            m[2..6].copy_from_slice(&lat.to_le_bytes());
+            m[6..10].copy_from_slice(&lon.to_le_bytes());
+        })
+    };
+    let operator = |name: &[u8]| message(kind::OPERATOR_ID, |m| m[2..2 + name.len()].copy_from_slice(name));
+    let pack = |members: &[[u8; 25]]| [&[(kind::PACK << 4) | remoteid_decoder::PROTOCOL_VERSION, 25, members.len() as u8][..], members.as_flattened()].concat();
+    [
+        pack(&[
+            id(b"HP-SEED-FIRST"),
+            id(b"HP-SEED-OTHER"),
+            place(444_310_000, 261_070_000),
+            place(444_320_000, 261_070_000),
+            operator_at(444_300_000, 261_060_000),
+            operator_at(444_300_000, 261_050_000),
+            operator(b"HP-SEED-OPER"),
+            operator(b"HP-SEED-OPER-2"),
+        ]),
+        pack(&[id(b"HP-SEED-FIRST"), place(444_310_000, 261_070_000), place(444_320_000, 261_070_000), place(444_310_000, 261_070_000), place(444_330_000, 261_070_000), id(b"HP-SEED-FIRST")]),
+    ]
+}
+
 fn add(out: &mut Vec<Seed>, target: &'static str, name: String, bytes: &[u8]) {
     if !bytes.is_empty() && !out.iter().any(|s| s.target == target && s.bytes == bytes) {
         out.push(Seed { target, name, bytes: bytes.to_vec() });
@@ -180,6 +220,8 @@ pub fn seeds() -> Vec<Seed> {
     restart_seeds(&mut out);
     peers_seeds(&mut out);
     channel_seeds(&mut out);
+    change_seeds(&mut out);
+    several_seeds(&mut out);
 
     // ---- the ingest path: the replay, whole and in parts, and clocks that misbehave ----
     add(&mut out, "rid_ingest", "replay".into(), &replay_events(&STEPS, 0));
@@ -242,6 +284,9 @@ pub fn seeds() -> Vec<Seed> {
 
     // ---- every kind of message, alone, in a pack, and in each transport's wrapping ----
     let pack = pack_of_every_kind();
+    let [two_of_each, again_between] = packs_with_values_beside();
+    add(&mut out, "rid_message", "payload-two-of-each-kind".into(), &two_of_each);
+    add(&mut out, "rid_message", "payload-a-value-again-between-two-others".into(), &again_between);
     add_payload(&mut out, "every-kind", &pack);
     let mut advertisement = vec![(pack.len() + 5) as u8, remoteid_decoder::AD_TYPE_SERVICE_DATA_16];
     advertisement.extend_from_slice(&remoteid_decoder::BT_SERVICE_UUID.to_le_bytes());
@@ -354,6 +399,9 @@ pub fn seeds() -> Vec<Seed> {
     add(&mut out, "ais_line", "report-too-short".into(), ais_line(b'A', &under_way[..under_way.len() - 1], 1, 1).as_bytes());
     let track = [ais_line(b'A', &under_way, 1, 1), ais_line(b'B', &moved_on, 1, 1), ais_line(b'A', &jumped, 1, 1)].concat();
     add(&mut out, "ais_line", "track-with-a-jump".into(), track.as_bytes());
+    for (name, lines) in ais_several() {
+        add(&mut out, "ais_line", name.into(), lines.as_bytes());
+    }
     let mut wrong_sum = ais_line(b'A', &under_way, 1, 1).into_bytes();
     wrong_sum[20] ^= 1;
     add(&mut out, "ais_line", "wrong-checksum".into(), &wrong_sum);
@@ -363,6 +411,20 @@ pub fn seeds() -> Vec<Seed> {
     add(&mut out, "adsb_frame", "position-pair".into(), &pair(52.2572, 3.9194));
     add(&mut out, "adsb_frame", "pair-then-three-kilometres-on".into(), &[pair(52.2572, 3.9194), pair(52.2842, 3.9194)].concat());
     add(&mut out, "adsb_frame", "pair-then-a-jump".into(), &[pair(52.2572, 3.9194), pair(48.1, 11.5)].concat());
+    // the frames of two aircraft mixed, a made-up address each: an even of each, then an
+    // odd of each; and one aircraft's pair with four frames of another between its two
+    let of = |address: u32, lat: f64, lon: f64, odd: bool| adsb_frame(ADSB_DF17, address, adsb_position(11, 0xC38, lat, lon, odd));
+    add(&mut out, "adsb_frame", "two-aircraft-mixed".into(), &[of(0x00_0101, 52.2572, 3.9194, false), of(0x00_0102, 46.5, 9.8, false), of(0x00_0102, 46.5, 9.8, true), of(0x00_0101, 52.2572, 3.9194, true), of(0x00_0102, 46.502, 9.8, false)].concat());
+    // a sender that is not a transponder (format 18, control field 0) under the address of
+    // one that is, their frames in turn: two senders, each with its own pair
+    let other = |address: u32, lat: f64, lon: f64, odd: bool| adsb_frame(18 << 3, address, adsb_position(11, 0xC38, lat, lon, odd));
+    add(&mut out, "adsb_frame", "a-transponder-and-another-sender-under-one-address".into(), &[of(0x00_0101, 52.2572, 3.9194, false), other(0x00_0101, 46.5, 9.8, false), of(0x00_0101, 52.2572, 3.9194, true), other(0x00_0101, 46.5, 9.8, true)].concat());
+    // three aircraft and then a fourth, an odd report first: more senders than a table of two holds
+    add(&mut out, "adsb_frame", "more-aircraft-than-a-small-table-holds".into(), &[of(0x00_0101, 52.2572, 3.9194, false), of(0x00_0102, 46.5, 9.8, false), of(0x00_0103, 40.0, 20.0, true), of(0x00_0104, 52.2572, 3.9194, true), of(0x00_0101, 52.2572, 3.9194, true)].concat());
+    // one aircraft that is a tenth of a degree north a second later: more than a pair
+    // allows, and the place it gives is a zone off
+    add(&mut out, "adsb_frame", "a-pair-from-an-aircraft-that-moved-too-far".into(), &[of(0x00_0102, 46.5, 9.8, true), of(0x00_0102, 46.6, 9.8, false)].concat());
+    add(&mut out, "adsb_frame", "a-pair-too-far-apart-with-another-aircraft-between".into(), &[of(0x00_0101, 52.2572, 3.9194, false), of(0x00_0102, 46.5, 9.8, false), of(0x00_0102, 46.5, 9.8, true), of(0x00_0102, 46.5, 9.8, false), of(0x00_0102, 46.5, 9.8, true), of(0x00_0101, 52.2572, 3.9194, true), of(0x00_0101, 52.2572, 3.9194, false)].concat());
     add(&mut out, "adsb_frame", "pair-in-the-south".into(), &pair(-33.9, -151.2));
     add(&mut out, "adsb_frame", "pair-beyond-87-north".into(), &pair(89.5, 100.0));
     let straddle = [adsb_frame(ADSB_DF17, 0x00_0101, adsb_position(11, 0xC38, 86.9999, 10.0, false)), adsb_frame(ADSB_DF17, 0x00_0101, adsb_position(11, 0xC38, 87.0001, 10.0, true))].concat();
@@ -1299,6 +1361,18 @@ fn iq_seeds(out: &mut Vec<Seed>) {
     // a receiver whose Q branch has half the gain of its I branch, and an offset in I
     let unequal: Vec<[i8; 2]> = tone_in_noise(1_024, always).iter().map(|s| [s[0] + 9, s[1] / 2]).collect();
     iq("one-branch-weaker", i8s, recording(i8s, &unequal));
+    // a receiver whose branches are not a quarter turn apart: a quarter of I is in Q
+    let leaking: Vec<[i8; 2]> = tone_in_noise(1_024, always).iter().map(|s| [s[0], s[1] + s[0] / 4]).collect();
+    iq("one-branch-leaks-into-the-other", i8s, recording(i8s, &leaking));
+    // Q at a sixteenth of I, which is past what a correction is for, and Q a copy of I
+    let far: Vec<[i8; 2]> = tone_in_noise(1_024, always).iter().map(|s| [s[0], s[1] / 16]).collect();
+    iq("branches-too-far-apart-to-correct", i8s, recording(i8s, &far));
+    let copy: Vec<[i8; 2]> = tone_in_noise(1_024, always).iter().map(|s| [s[0], s[0]]).collect();
+    iq("one-branch-a-copy-of-the-other", i8s, recording(i8s, &copy));
+    // 16-bit samples: I at 20,000 either way, Q at 3,000 with one sample in a hundred at
+    // 30,000, which the correction for the rest moves out of range
+    let peaks: Vec<u8> = (0..500i32).flat_map(|k| [[20_000i16, -20_000][(k / 2 % 2) as usize], if k % 100 == 7 { 30_000 } else { [3_000i16, -3_000][((k + 1) / 2 % 2) as usize] }]).flat_map(i16::to_le_bytes).collect();
+    iq("a-correction-that-moves-samples-out-of-range", i16s, peaks);
 }
 
 /// A scene in the form `rf_fuzz::area_under` reads. `unit` and `slower` are places in
@@ -2318,4 +2392,127 @@ fn channel_seeds(out: &mut Vec<Seed>) {
     life("shares-that-do-not-divide", usual, &[vec![reading(11, at_once, ten_ms, three, 6, 2); 3], vec![reading(12, at_once, ten_ms, sixteen, 5, 2); 3], vec![reading(13, at_once, ten_ms, three, 11, 0); 3]]);
     life("the-shortest-dwells-are-too-little", setup(0, 0, 0, false, false), &[(0..48).map(|k| reading(11 + k % 16, at_once, shortest, sixteen, (k % 5) * 4, 1)).collect()]);
     life("the-longest-window-and-the-least-share", setup(3, 2, 0, true, false), &[round(&|c| c % 3 * 8), round(&|c| c % 2 * 16), vec![asked(a_window)]]);
+}
+
+fn change_seeds(out: &mut Vec<Seed>) {
+    // shares of the sixteen channels in the form `rf_fuzz::changes_under` reads: a set-up,
+    // then steps of three bytes
+    let setup = |shares: u8, hold: u8, clear: u8, gap: u8| shares | hold << 2 | clear << 4 | gap << 6;
+    // occupied from a quarter and quiet up to a twentieth; occupied for longer than 3 s,
+    // quiet for longer than 5 s; shares no more than 1.5 s apart
+    let usual = setup(0, 0, 0, 0);
+    // when a share begins after the channel's last one ended, and how long its window was
+    let (at_once, a_moment, the_gap, past_the_gap, a_long_silence, before, far) = (0u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8);
+    let (a_second, a_quarter, four_seconds, the_longest, no_time) = (0u8, 4u8, 5u8, 6u8, 7u8);
+    // what share it has
+    let (nothing, quiet, over_quiet, under_busy, busy, whole, over_the_whole) = (0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8);
+    let share = |channel: u8, when: u8, window: u8, share: u8| [channel - 11, when | window << 3, share];
+    let next = |channel: u8, what: u8| share(channel, at_once, a_second, what);
+    // whatever measures starts again before this share; and a share said to be of the boot before
+    let restarted = |step: [u8; 3]| [step[0] | 0x20, step[1], step[2]];
+    let of_before = |step: [u8; 3]| [step[0] | 0x40, step[1], step[2]];
+    let mut life = |name: &str, setup: u8, steps: &[Vec<[u8; 3]>]| add(out, "channel_change", name.into(), &[&[setup][..], steps.concat().as_flattened()].concat());
+
+    life("nothing-at-all", usual, &[]);
+    life("one-share", usual, &[vec![next(11, nothing)]]);
+    life("quiet-and-then-occupied", usual, &[vec![next(15, quiet); 6], vec![next(15, busy); 6]]);
+    life("first-seen-occupied-and-then-quiet", usual, &[vec![next(20, whole); 6], vec![next(20, nothing); 8]]);
+    life("occupied-quiet-and-occupied-again", usual, &[vec![next(12, nothing); 6], vec![next(12, busy); 4], vec![next(12, quiet); 6], vec![next(12, whole); 4]]);
+    life("three-seconds-are-not-longer-than-three", usual, &[vec![next(13, nothing); 6], vec![next(13, busy); 3], vec![next(13, nothing)], vec![next(13, busy); 3]]);
+    life("a-share-between-the-two-ends-a-stretch", usual, &[vec![next(11, nothing); 6], vec![next(11, busy); 3], vec![next(11, under_busy)], vec![next(11, busy); 3], vec![next(11, over_quiet)], vec![next(11, busy); 4]]);
+    life("a-quiet-share-ends-a-stretch", usual, &[vec![next(14, nothing); 6], vec![next(14, busy); 3], vec![next(14, quiet)], vec![next(14, busy); 4]]);
+    life("an-occupied-share-ends-a-quiet-stretch", usual, &[vec![next(14, whole); 4], vec![next(14, nothing); 5], vec![next(14, busy)], vec![next(14, nothing); 6]]);
+    life("a-gap-that-is-passed-over", usual, &[vec![next(16, nothing); 6], vec![next(16, busy); 2], vec![share(16, the_gap, a_second, busy), next(16, busy)]]);
+    life("a-gap-too-long", usual, &[vec![next(16, nothing); 6], vec![next(16, busy); 2], vec![share(16, past_the_gap, a_second, busy), next(16, busy), next(16, busy), next(16, busy)]]);
+    life("a-long-silence-and-what-was-shown-stands", usual, &[vec![next(17, nothing); 6], vec![next(17, busy); 4], vec![share(17, a_long_silence, a_second, busy)], vec![next(17, nothing); 6]]);
+    life("a-restart-in-a-stretch", usual, &[vec![next(18, nothing); 6], vec![next(18, busy); 3], vec![restarted(next(18, busy))], vec![next(18, busy); 3]]);
+    life("a-change-across-a-restart", usual, &[vec![next(18, nothing); 6], vec![restarted(next(18, busy))], vec![next(18, busy); 3], vec![next(18, nothing); 6]]);
+    life("a-share-of-the-boot-before", usual, &[vec![next(19, nothing); 6], vec![restarted(next(19, busy)), next(19, busy)], vec![of_before(next(19, busy)), of_before(share(19, far, a_second, busy))], vec![next(19, busy); 2]]);
+    life("the-boot-before-on-a-channel-not-seen-since", usual, &[vec![next(19, nothing); 6], vec![restarted(next(20, nothing))], vec![of_before(next(19, nothing)), of_before(share(19, before, a_second, nothing)), next(19, busy)]]);
+    life("a-share-before-the-last-ended", usual, &[vec![next(21, nothing); 6], vec![next(21, busy); 3], vec![share(21, before, a_second, busy); 2], vec![next(21, busy)]]);
+    life("no-such-channel", usual, &[vec![[16, 0, 4], [17, 0, 4], [18, 0, 4], [19, 0, 4], [31, 0, 0]], vec![next(11, nothing)]]);
+    life("shares-that-do-not-fit", usual, &[vec![next(22, nothing); 6], vec![next(22, busy); 3], vec![next(22, over_the_whole), share(22, at_once, no_time, busy), share(22, at_once, no_time, over_the_whole)], vec![next(22, busy)]]);
+    // each with two things wrong: the first that applies is the one counted
+    life("every-refusal-in-its-order", usual, &[vec![next(23, nothing); 2], vec![[16, before | no_time << 3, over_the_whole], share(23, before, no_time, busy), share(23, before, a_second, over_the_whole), share(23, before, a_second, busy)]]);
+    life("refused-shares-in-a-stretch", usual, &[vec![next(24, nothing); 6], vec![next(24, busy), [17, 0, 4], next(24, busy), next(24, over_the_whole), next(24, busy), share(24, before, a_second, nothing), next(24, busy)]]);
+    life("all-sixteen-channels-at-once", usual, &[(0..6).flat_map(|_| (11..=26).map(|c| next(c, nothing))).collect(), (0..4).flat_map(|_| (11..=26).map(|c| next(c, whole))).collect(), (0..6).flat_map(|_| (11..=26).map(|c| next(c, quiet))).collect()]);
+    life("two-channels-take-turns", usual, &[(0..6).flat_map(|_| [next(11, nothing), next(26, whole)]).collect(), (0..6).flat_map(|_| [next(11, whole), next(26, nothing)]).collect(), (0..6).flat_map(|_| [next(11, nothing), next(26, whole)]).collect()]);
+    life("windows-of-a-quarter-second", usual, &[vec![share(25, at_once, a_quarter, nothing); 21], vec![share(25, at_once, a_quarter, busy); 12], vec![share(25, at_once, a_quarter, busy)]]);
+    life("one-window-longer-than-the-time", usual, &[vec![share(26, at_once, four_seconds, nothing); 2], vec![share(26, at_once, four_seconds, busy), share(26, at_once, four_seconds, nothing), share(26, at_once, four_seconds, quiet)]]);
+    life("the-longest-window-there-is", usual, &[vec![share(11, at_once, the_longest, nothing), share(11, at_once, the_longest, busy), share(11, a_moment, the_longest, quiet)]]);
+    life("no-time-to-wait", setup(0, 1, 1, 0), &[vec![next(12, nothing), next(12, busy), next(12, under_busy), next(12, quiet), next(12, busy), next(12, busy), next(12, nothing)]]);
+    life("no-gap-allowed", setup(0, 0, 0, 1), &[vec![next(13, nothing); 6], vec![next(13, busy); 2], vec![share(13, a_moment, a_second, busy)], vec![next(13, busy); 3]]);
+    life("the-two-shares-one-apart", setup(3, 2, 2, 0), &[vec![next(14, quiet); 2], vec![next(14, busy); 2], vec![next(14, under_busy); 2], vec![next(14, over_quiet); 2]]);
+    life("the-whole-or-nothing", setup(1, 2, 2, 0), &[vec![next(15, nothing); 2], vec![next(15, whole); 2], vec![next(15, under_busy); 3], vec![next(15, quiet); 2]]);
+    life("any-sample-at-the-level-is-occupied", setup(2, 2, 2, 0), &[vec![next(16, nothing); 2], vec![next(16, busy); 2], vec![next(16, nothing); 2]]);
+    life("long-times-and-long-windows", setup(0, 3, 3, 3), &[vec![share(17, a_long_silence, four_seconds, nothing)], vec![share(17, the_gap, four_seconds, nothing); 2], vec![share(17, the_gap, four_seconds, busy); 2], vec![share(17, past_the_gap, four_seconds, nothing)], vec![next(17, nothing); 2], vec![share(17, at_once, four_seconds, nothing); 2]]);
+    life("the-end-of-the-clock", usual, &[vec![next(18, nothing); 6], vec![share(18, far, a_second, busy); 5], vec![next(18, busy); 2], vec![share(18, before, a_second, busy)]]);
+    life("shares-by-the-byte", usual, &[[0x07u8, 0x0F, 0x17, 0x27, 0x2F, 0x37].iter().map(|b| next(19, *b)).collect(), [0x3Fu8, 0x47, 0x7F, 0xF7, 0xFF, 0x4F].iter().map(|b| next(19, *b)).collect()]);
+}
+
+fn several_seeds(out: &mut Vec<Seed>) {
+    // position reports of several senders in the form `rf_fuzz::several_under` reads: a
+    // set-up, then steps of four bytes
+    let setup = |speed: u8, off_by_50_m: bool, clock_2_s: bool, forget: u8, together: u8| speed | (off_by_50_m as u8) << 2 | (clock_2_s as u8) << 3 | forget << 4 | together << 6;
+    // 60 knots, a sender forgotten after ten minutes, steps within a minute together
+    let usual = setup(0, false, false, 0, 0);
+    // how long after the last report this one was received
+    let (at_once, a_second, ten_seconds, a_minute, past_a_minute, ten_minutes, past_ten_minutes, before) = (0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8);
+    // a report near the harbour mouth, a thousandth of a degree a step (some 110 m); one
+    // far off, 0.7 degrees north and 1.4 east a step; and one north of the pole
+    let near = |sender: u8, when: u8, north: i8, east: i8| [sender, when, north as u8, east as u8];
+    let far = |sender: u8, when: u8, north: i8, east: i8| [sender | 0x40, when, north as u8, east as u8];
+    let off = |sender: u8, when: u8| [sender | 0x80, when, 0, 0];
+    let mut life = |name: &str, setup: u8, steps: &[Vec<[u8; 4]>]| add(out, "tracks_several", name.into(), &[&[setup][..], steps.concat().as_flattened()].concat());
+    // every sender of `these` heard at the harbour mouth, at one moment
+    let all_here = |these: core::ops::RangeInclusive<u8>| these.map(|s| near(s, at_once, 0, 0)).collect::<Vec<_>>();
+
+    life("nothing-at-all", usual, &[]);
+    life("one-report", usual, &[vec![near(1, at_once, 0, 0)]]);
+    life("a-ship-under-way", usual, &[(0..9).map(|i| near(1, ten_seconds, i, 0)).collect()]);
+    life("two-steps-in-ten-seconds-are-under-sixty-knots-and-three-are-not", usual, &[vec![near(1, at_once, 0, 0), near(1, ten_seconds, 2, 0), near(1, ten_seconds, 5, 0), near(1, ten_seconds, 5, 2), near(1, ten_seconds, 5, 5)]]);
+    life("one-jump-and-on-from-there", usual, &[vec![near(1, at_once, 0, 0), near(1, ten_seconds, 1, 0), far(1, ten_seconds, 64, 20), far(1, a_minute, 64, 20), far(1, ten_minutes, 64, 20)]]);
+    life("a-jump-and-back-is-one-sender", usual, &[vec![near(1, at_once, 0, 0), far(1, ten_seconds, 60, 20), near(1, ten_seconds, 0, 0), far(1, ten_seconds, 60, 20)]]);
+    life("three-of-five-jump-within-a-minute", usual, &[all_here(1..=5), vec![far(1, ten_seconds, 60, 20), far(2, ten_seconds, 61, 20), far(3, ten_seconds, 62, 20)], vec![near(4, ten_seconds, 0, 0), near(5, at_once, 0, 0)]]);
+    life("jumps-more-than-a-minute-apart-are-not-together", usual, &[all_here(1..=3), vec![far(1, ten_seconds, 60, 20), far(2, past_a_minute, 61, 20), far(3, past_a_minute, 62, 20)]]);
+    life("a-jump-exactly-a-minute-after-is-together", usual, &[all_here(1..=3), vec![far(1, ten_seconds, 60, 20), far(2, a_minute, 61, 20), far(3, a_minute, 62, 20)]]);
+    life("all-six-places-jump-at-one-moment", usual, &[all_here(1..=6), (1..=6).map(|s| far(s, if s == 1 { ten_seconds } else { at_once }, 60, s as i8)).collect()]);
+    life("a-seventh-sender-and-the-one-heard-longest-ago-goes", usual, &[all_here(1..=6), vec![near(1, a_second, 0, 0), near(7, a_second, 0, 0), far(2, ten_seconds, 60, 20), far(1, at_once, 60, 20)]]);
+    life("a-sender-that-jumped-is-given-up-and-the-count-is-lower", usual, &[all_here(1..=6), vec![far(1, ten_seconds, 60, 20), far(2, at_once, 61, 20)], (3..=6).map(|s| near(s, a_second, 0, 0)).collect(), vec![near(7, at_once, 0, 0), near(8, at_once, 0, 0), far(3, ten_seconds, 62, 20)]]);
+    life("sixteen-senders-in-six-places", usual, &[(0..48).map(|i| near(i % 16, a_second, 0, 0)).collect()]);
+    life("ten-minutes-exactly-is-not-forgotten", usual, &[vec![near(1, at_once, 0, 0), near(2, at_once, 0, 0), near(1, ten_minutes, 0, 0), far(2, at_once, 60, 20)]]);
+    life("forgotten-after-ten-minutes", usual, &[vec![near(1, at_once, 0, 0), near(2, at_once, 0, 0), near(1, past_ten_minutes, 0, 0), far(2, at_once, 60, 20), far(2, ten_minutes, 60, 20)]]);
+    life("a-jump-that-is-forgotten-is-not-together", usual, &[all_here(1..=2), vec![far(1, ten_seconds, 60, 20), near(2, past_ten_minutes, 0, 0), far(2, ten_seconds, 61, 20)]]);
+    life("two-reports-at-one-moment-have-no-verdict", usual, &[vec![near(1, at_once, 0, 0), far(1, at_once, 60, 20), near(1, at_once, 0, 0), near(1, a_second, 0, 0)]]);
+    life("north-of-the-pole", usual, &[vec![near(1, at_once, 0, 0), off(1, ten_seconds), off(2, at_once), near(1, ten_seconds, 1, 0)]]);
+    life("received-before-the-last", usual, &[vec![near(1, ten_seconds, 0, 0), near(1, before, 0, 0), far(2, before, 60, 20), near(1, ten_seconds, 1, 0)]]);
+    // with two things wrong, the first that applies
+    life("off-the-globe-and-out-of-order", usual, &[vec![near(1, ten_seconds, 0, 0), off(1, before), near(1, before, 0, 0)]]);
+    life("refused-reports-between-two-of-a-jump", usual, &[vec![near(1, ten_seconds, 0, 0), off(1, ten_seconds), near(1, before, 0, 0), far(1, ten_seconds, 60, 20)]]);
+    life("the-short-way-round-the-date-line", usual, &[vec![far(1, at_once, 0, 127), far(1, a_minute, 0, -127), far(1, ten_minutes, 0, 127)]]);
+    life("near-both-poles", usual, &[vec![far(1, at_once, 127, 0), far(1, a_minute, 127, 100), far(1, a_minute, -127, 100), far(1, ten_minutes, -128, -128)]]);
+    life("any-movement-is-too-fast", setup(1, false, false, 0, 0), &[(0..5).map(|i| near(1, ten_minutes, i, 0)).collect(), vec![near(1, ten_minutes, 4, 0)]]);
+    life("an-airliner-is-not-too-fast-for-an-airliner", setup(2, false, false, 0, 0), &[(0..6).map(|i| near(1, ten_seconds, i * 20, 0)).collect(), (0..3).map(|i| near(1, ten_seconds, 127, i * 40)).collect()]);
+    life("fifty-metres-and-two-seconds-make-a-step-possible", setup(0, true, true, 0, 0), &[vec![near(1, at_once, 0, 0), near(1, ten_seconds, 3, 0), near(1, ten_seconds, 7, 0), near(1, ten_seconds, 12, 0)]]);
+    life("the-same-steps-without-the-allowances", usual, &[vec![near(1, at_once, 0, 0), near(1, ten_seconds, 3, 0), near(1, ten_seconds, 7, 0), near(1, ten_seconds, 12, 0)]]);
+    life("forgotten-at-once", setup(0, false, false, 2, 0), &[vec![near(1, at_once, 0, 0), far(1, at_once, 60, 20), near(1, a_second, 0, 0), far(1, a_second, 60, 20), near(2, at_once, 0, 0)]]);
+    life("never-forgotten-and-always-together", setup(0, false, false, 3, 3), &[all_here(1..=3), vec![far(1, ten_minutes, 60, 20), far(2, past_ten_minutes, 61, 20), far(3, past_ten_minutes, 62, 20), near(1, past_ten_minutes, 0, 0)]]);
+    life("together-only-at-the-same-moment", setup(0, false, false, 0, 1), &[all_here(1..=3), vec![far(1, ten_seconds, 60, 20), far(2, at_once, 61, 20), far(3, a_second, 62, 20)]]);
+}
+
+/// Lines of several ships mixed, a second a line: three ships of which two are reported
+/// half a degree east within a few seconds; one ship that jumps between the lines of two
+/// others, with a line that is no report among them; and a ship that says it has no
+/// position between two of its own reports.
+pub fn ais_several() -> [(&'static str, String); 3] {
+    let (lon, lat) = (16_839_000i64, 26_410_500i64);
+    let a = |ship: i64, east: i64, north: i64| ais_line(b'A', &ais_class_a(219_000_010 + ship, lon + ship * 2_000 + east, lat + north, 87), 1, 1);
+    let b = |ship: i64, east: i64, north: i64| ais_line(b'B', &ais_class_b(219_000_010 + ship, lon + ship * 2_000 + east, lat + north), 1, 1);
+    let other = ais_line(b'B', &[(5, 6), (0, 54), (0, 54), (0, 54)], 1, 1);
+    let nowhere = ais_line(b'A', &ais_class_a(219_000_011, 181 * 600_000, 91 * 600_000, 1_023), 1, 1);
+    [
+        ("three-ships-two-jump-together", [a(1, 0, 0), b(2, 0, 0), a(3, 0, 0), a(1, 0, 50), b(2, 0, 50), a(3, 0, 50), a(1, 300_000, 100), b(2, 300_000, 100), a(3, 0, 100), a(1, 300_000, 150)].concat()),
+        ("one-ship-jumps-between-the-lines-of-two-others", [a(1, 0, 0), a(2, 0, 0), other.clone(), a(3, 0, 0), a(2, 300_000, 0), a(1, 0, 50), a(3, 0, 50), a(2, 300_000, 50)].concat()),
+        ("no-position-between-two-reports", [a(1, 0, 0), nowhere, a(1, 0, 100), b(2, 0, 0)].concat()),
+    ]
 }

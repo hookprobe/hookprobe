@@ -292,3 +292,170 @@ fn statements_that_cannot_be_and_more_firings_than_can_be_held() {
     assert_eq!((score.unaccounted[slot(HOPPER)], score.not_scored, score.quiet_windows), (24, 6, 2));
     assert_eq!([Source::RemoteId, Source::DjiDroneId, ELRS, HOPPER, Source::SteadyEmitter, Source::PeriodicEmitter].map(slot), [0, 1, 2, 3, 4, 5]);
 }
+
+/// Samples for the tests of the correction: two branches made alike (the same spread,
+/// nothing in common), then spoilt as a receiver would: `leak_pct` of I added to Q, Q
+/// times `gain_pct` over 100, and an offset on each.
+fn spoilt(n: u32, leak_pct: i32, gain_pct: i32, dc: (i32, i32)) -> Vec<[i16; 2]> {
+    let mut x = 0x0123_4567_89AB_CDEFu64;
+    let mut next = || {
+        x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        ((x >> 40) % 4_001) as i32 - 2_000
+    };
+    (0..n)
+        .map(|_| {
+            let (i, q) = (next(), next());
+            [(i + dc.0) as i16, ((q * 100 + leak_pct * i) * gain_pct / 10_000 + dc.1) as i16]
+        })
+        .collect()
+}
+
+fn report_of(samples: &[[i16; 2]]) -> Report {
+    let mut report = Report { full_scale: i16::MAX, ..Report::default() };
+    samples.iter().for_each(|s| report.sample(s[0], s[1]));
+    report
+}
+
+/// The two branches' spread about their means and what they have in common, per sample.
+fn spread(samples: &[[i16; 2]]) -> (i64, i64, i64) {
+    let n = samples.len() as i64;
+    let sum = |f: &dyn Fn(i64, i64) -> i64| samples.iter().map(|s| f(s[0] as i64, s[1] as i64)).sum::<i64>();
+    let (si, sq) = (sum(&|i, _| i), sum(&|_, q| q));
+    ((sum(&|i, _| i * i) - si * si / n) / n, (sum(&|_, q| q * q) - sq * sq / n) / n, (sum(&|i, q| i * q) - si * sq / n) / n)
+}
+
+#[test]
+fn a_correction_of_nothing_changes_no_sample() {
+    for i in (i16::MIN..=i16::MAX).step_by(257).chain([i16::MAX, -1, 0, 1]) {
+        for q in (i16::MIN..=i16::MAX).step_by(251).chain([i16::MAX, -1, 0, 1]) {
+            assert_eq!(Correction::NONE.apply(i, q), ([i, q], false));
+        }
+    }
+}
+
+#[test]
+fn the_correction_makes_spoilt_branches_alike_again() {
+    // (how much of I was added to Q in percent, Q's gain in percent, offsets)
+    for (leak, gain, dc) in [(0, 100, (0, 0)), (0, 50, (0, 0)), (0, 200, (0, 0)), (25, 100, (0, 0)), (-40, 80, (300, -700)), (100, 13, (-5_000, 9_000)), (-150, 120, (1_000, 1_000))] {
+        let samples = spoilt(20_000, leak, gain, dc);
+        let report = report_of(&samples);
+        let c = report.correction().unwrap_or_else(|| panic!("{leak} {gain}: none"));
+        // what was put in comes out: to a part in fifty, from 20,000 samples
+        let (leak_q16, gain_q16) = (leak as i64 * 65_536 / 100 * gain as i64 / 100, 65_536 * 100 / gain as i64);
+        assert!((c.leak_q16 as i64 - leak_q16).abs() <= 1_311 * gain as i64 / 100 + 2, "{leak} {gain}: {c:?} for a leak of {leak_q16}");
+        assert!((c.gain_q16 as i64 - gain_q16).abs() * 50 <= gain_q16, "{leak} {gain}: {c:?} for a gain of {gain_q16}");
+        assert_eq!(Some(c.dc_milli), report.dc_milli());
+        assert!((c.dc_milli.0 - dc.0 as i64 * 1_000).abs() < 30_000, "{c:?}");
+
+        let mut held = 0;
+        let corrected: Vec<[i16; 2]> = samples.iter().map(|s| c.apply(s[0], s[1])).inspect(|(_, h)| held += *h as u32).map(|(s, _)| s).collect();
+        let (before, after) = (spread(&samples), spread(&corrected));
+        assert_eq!(held, 0, "{leak} {gain}");
+        // I is moved and never scaled; Q comes to I's spread, with nothing of I in it
+        assert_eq!(after.0, before.0);
+        assert!((after.0 - after.1).abs() * 1_000 <= after.0, "{leak} {gain}: {before:?} to {after:?}");
+        assert!(after.2.abs() * 1_000 <= after.0, "{leak} {gain}: {before:?} to {after:?}");
+        let means = report_of(&corrected).dc_milli().unwrap();
+        assert!(means.0.abs() <= 500 && means.1.abs() <= 600, "{leak} {gain}: {means:?}");
+    }
+}
+
+#[test]
+fn no_correction_is_stated_where_there_is_nothing_to_go_by() {
+    let alike = spoilt(1_000, 0, 100, (0, 0));
+    assert!(report_of(&alike).correction().is_some());
+    assert_eq!(report_of(&[]).correction(), None);
+    // two samples always lie on one line: one branch is then a copy of the other
+    assert_eq!((report_of(&alike[..1]).correction(), report_of(&alike[..2]).correction()), (None, None));
+    assert!(report_of(&alike[..3]).correction().is_some_and(|c| c != Correction::NONE));
+    // a branch with nothing in it, either one
+    let flat = |which: usize| alike.iter().map(|s| if which == 0 { [7, s[1]] } else { [s[0], 7] }).collect::<Vec<_>>();
+    assert_eq!((report_of(&flat(0)).correction(), report_of(&flat(1)).correction()), (None, None));
+    // one branch a copy of the other, the right way up or turned over: nothing of its own
+    let copy = |sign: i16| alike.iter().map(|s| [s[0], sign * s[0]]).collect::<Vec<_>>();
+    assert_eq!((report_of(&copy(1)).correction(), report_of(&copy(-1)).correction()), (None, None));
+    // Q's gain against I from an eighth to eight, and no further
+    let gain = |pct: i32| report_of(&spoilt(20_000, 0, pct, (0, 0))).correction().map(|c| c.gain_q16);
+    assert_eq!((gain(12), gain(820)), (None, None));
+    assert!(gain(13).is_some_and(|g| g > 7 * ONE_Q16 && g <= 8 * ONE_Q16) && gain(780).is_some_and(|g| (ONE_Q16 / 8..ONE_Q16 / 7).contains(&g)), "{:?} {:?}", gain(13), gain(780));
+    // no more of I in Q than twice I
+    let leak = |pct: i32| report_of(&spoilt(20_000, pct, 100, (0, 0))).correction().map(|c| c.leak_q16);
+    assert_eq!((leak(205), leak(-205)), (None, None));
+    assert!(leak(195).is_some_and(|l| l > 0) && leak(-195).is_some_and(|l| l < 0));
+}
+
+#[test]
+fn the_same_recording_many_times_over_gives_the_same_correction() {
+    // Sums as long as a recording of hours makes them: the figures are ratios, and
+    // the sums are made shorter before they are multiplied.
+    let once = report_of(&spoilt(20_000, -40, 80, (300, -700)));
+    let c = once.correction().unwrap();
+    let times = |k: u64| Report {
+        samples: once.samples * k,
+        sum_i: once.sum_i * k as i64,
+        sum_q: once.sum_q * k as i64,
+        sum_i2: once.sum_i2 * k as u128,
+        sum_q2: once.sum_q2 * k as u128,
+        sum_iq: once.sum_iq * k as i128,
+        ..once
+    };
+    // 82 million samples; 21 million million, a month at 8 MS/s; and 250,000 times that
+    for k in [1 << 12, 1 << 30, 1 << 38] {
+        let many = times(k).correction().unwrap();
+        assert_eq!(many.dc_milli, c.dc_milli);
+        assert!((many.leak_q16 - c.leak_q16).abs() <= 1 && many.gain_q16.abs_diff(c.gain_q16) <= 1, "{k}: {many:?} for {c:?}");
+    }
+    // past what the arithmetic holds, none is stated, and nothing stops
+    let full = Report { samples: u64::MAX, sum_i: i64::MAX, sum_q: i64::MIN, sum_i2: u128::MAX, sum_q2: u128::MAX, sum_iq: i128::MIN, ..once };
+    assert_eq!((full.correction(), Report { sum_i2: 1, sum_q2: 1, sum_iq: i128::MAX, ..full }.correction()), (None, None));
+}
+
+#[test]
+fn a_corrected_sample_that_does_not_fit_is_held_at_the_edge_and_counted() {
+    let eight = Correction { gain_q16: 8 * ONE_Q16, ..Correction::NONE };
+    assert_eq!(eight.apply(100, 4_095), ([100, 32_760], false));
+    assert_eq!(eight.apply(100, 4_096), ([100, i16::MAX], true));
+    assert_eq!(eight.apply(100, -4_096), ([100, i16::MIN], false));
+    assert_eq!(eight.apply(100, -4_097), ([100, i16::MIN], true));
+    let moved = Correction { dc_milli: (-1_000, 1_000), ..Correction::NONE };
+    assert_eq!(moved.apply(i16::MAX, i16::MIN), ([i16::MAX, i16::MIN], true));
+    assert_eq!(moved.apply(i16::MAX - 1, i16::MIN + 1), ([i16::MAX, i16::MIN], false));
+    // a part of a count is rounded to the nearest whole one, a half upward
+    let part = |milli: i64, i: i16| Correction { dc_milli: (milli, 0), ..Correction::NONE }.apply(i, 0).0[0];
+    assert_eq!([part(400, 0), part(500, 0), part(600, 0), part(-400, 0), part(-500, 0), part(-600, 0), part(1_500, 10)], [0, 0, -1, 0, 1, 1, 9]);
+    // I's part is taken out of Q before the gain, and I's own offset before that
+    let both = Correction { dc_milli: (10_000, -20_000), leak_q16: ONE_Q16 as i32 / 2, gain_q16: 2 * ONE_Q16 };
+    assert_eq!(both.apply(110, 30), ([100, 0], false));
+    assert_eq!(both.apply(110, 31), ([100, 2], false));
+    assert_eq!(both.apply(-90, -70), ([-100, 0], false));
+
+    // through the reader: the report counts them, and its sums stay those of what was read
+    let settings = Settings { correction: Some(eight), ..Settings::new::<256>(capture(Format::I16Le), 1).unwrap() };
+    let mut replay = Box::new(Replay::<256, 16>::new(settings).unwrap());
+    let bytes: Vec<u8> = [[1i16, 4_095], [2, 4_096], [3, -4_097], [4, 0]].iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+    replay.push_bytes(&bytes, |_| {});
+    let report = replay.finish(|_| {});
+    assert_eq!((report.samples, report.corrected_held, report.sum_i, report.sum_q, report.sum_iq), (4, 2, 10, 4_094, 4_095 + 2 * 4_096 - 3 * 4_097));
+}
+
+#[test]
+fn what_is_the_same_in_both_branches_on_air_gives_a_correction_that_is_wrong() {
+    // Something on the tuned frequency that swings along one line: the same in I and
+    // in Q, as strong as the noise. The receiver's branches are alike. The correction
+    // takes half of I out of Q, and nothing here can tell that it should not.
+    let noise = spoilt(20_000, 0, 100, (0, 0));
+    let mut x = 77u64;
+    let on_air: Vec<[i16; 2]> = noise
+        .iter()
+        .map(|s| {
+            x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            let swing = ((x >> 40) % 4_001) as i16 - 2_000;
+            [s[0] + swing, s[1] + swing]
+        })
+        .collect();
+    let c = report_of(&on_air).correction().unwrap();
+    assert!((c.leak_q16 - ONE_Q16 as i32 / 2).abs() < 1_400, "{c:?}");
+    // √(4/3) = 1.155
+    assert!((c.gain_q16 as i64 - 75_674).abs() < 1_500, "{c:?}");
+}
+

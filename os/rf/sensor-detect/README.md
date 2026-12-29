@@ -312,6 +312,12 @@ source and no actor; the module has no word for either, and a test holds it to t
 raises no alert and writes no record: it reports a change, and what follows is the rule
 path's. It has no default range and no default time, since no receiver has been calibrated.
 
+**The 802.15.4 channels** (`tests/channels.rs`): the lowest level of each of the sixteen
+channels, as [`channel-occupancy`](../channel-occupancy/) hands it on, through a simulated
+unit, a link and the path into a watch with a range a channel. Made-up readings; that
+crate's README has the table, and the limit: a level that rises over the level its samples
+are counted from leaves the watch with no reading at all.
+
 **The whole way** (`tests/reception.rs`): spectra whose level is stepped at 2 s and back at
 4 s, through `burst-extract`, whose learned floor the simulated unit reads every 100 ms and
 sends as a record; the node's table, the path and a watch with a range 5 dB either side of
@@ -382,6 +388,25 @@ early and never of a floor that was inside.
 **A restart.** A unit that restarts while the floor is up learns it again at the raised
 level, which is absolute. The fact said in the first boot stands, is not said twice, and
 is restored in the second with no length stated.
+
+## Occupancy that changed (`occupancy`)
+
+The use-case matrix lists "occupancy; change" for the long-range sub-GHz channels, the
+ships' calling channel, tyre-pressure bands, cordless telephones and others. A unit
+reports, window after window, what share of a band was occupied (`Event::Band`).
+`occupancy::Watch` is given the bands to follow and says when one that was quiet has been
+occupied for longer than a set time, and the other way round.
+
+The rule is [`channel-occupancy`](../channel-occupancy/)'s, and it is that crate's code
+(`change::Track`), so the two cannot drift apart: a share at or above one set share is
+occupied, one at or below another is quiet; a band's first stretch is not a change; what
+was shown stands through a silence and through a restart of the unit. `rf-fuzz` hands
+both the same shares and holds them to the same answers.
+
+**It names nothing.** An aggregate holds a level, a peak and a share, so nothing here
+could say what was on air, and the module has no word for it. It raises no condition and
+no alert, and has no default share or time. A band is followed by where it is: a unit
+that changes its gain changes what it counts as occupied, and the watch does not see it.
 
 ## The band an event lies in (`place`)
 

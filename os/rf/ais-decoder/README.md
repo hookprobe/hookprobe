@@ -6,7 +6,7 @@ and a check for two reports of one sender that cannot both be true. See the work
 [README](../README.md) for scope, verification status and boundaries.
 
 ```
-cargo test -p ais-decoder                 # 13 tests
+cargo test -p ais-decoder                 # 16 tests
 ```
 
 Receive-only, `no_std`, no heap, no floating point. It is backlog item U-3 of
@@ -38,6 +38,25 @@ Every "not available" value of the layout is its own case and is never handed on
 measurement: a speed of 1023, a course of 3600, a heading of 511, a position of 181° east
 and 91° north, a time stamp of 60 to 63, a rate of turn of −128.
 
+## Several ships at once
+
+`Report::sighting` gives what [`track-check`](../track-check/)'s tracker of several
+senders is handed for a position report: the sender's number, its place and the time the
+line was received. A message that is no position report, a ship that says it has no
+position and a place off the globe give nothing. `track::Tracker` then pairs each ship's
+reports, however many other ships' lines lie between them, and says with every
+implausible step how many ships have had one within a set time.
+
+In a test, lines of text of five ships go in, three of them are reported half a degree
+east within twenty seconds, and the third of those steps is said as `together: 3`; a
+minute after the last of them the count is nought again. The ships, the places and every
+figure of the set-up are the test's.
+
+The sender's number is the tracker's key. It is compared, wiped when the ship has not
+been heard for the set time, and never handed on or printed. A report a repeater passed
+on is received later than it was sent and is handed over like any other: nothing here
+knows by how much, so a repeated report after a direct one can show a ship going back.
+
 ## Where the layout was read
 
 | What | Read at | Note |
@@ -64,7 +83,8 @@ crate hands it places in the unit the reports carry.
 The verdict is worded as it is on purpose. A jump can come from a receiver's error, two
 transmitters set up with one number, a wrong position source on board, or reports paired
 wrongly. Nothing here says a position was falsified, and no rule of this crate fires
-on anything: it gives a verdict on one pair, and counting verdicts is the caller's.
+on anything: it gives a verdict on one pair, and a count of the ships that had such a
+step (next section) is a count.
 
 ## Limits
 

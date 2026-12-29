@@ -203,6 +203,7 @@ dependencies = [
  "band-plan",
  "burst-extract",
  "burst-sorter",
+ "channel-occupancy",
  "dji-droneid-decoder",
  "elrs-detector",
  "evidence-time",

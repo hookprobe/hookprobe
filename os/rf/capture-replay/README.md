@@ -54,6 +54,11 @@ sample has the broken sample's bytes counted and everything before them read.
 
 The decibel figures are good to two or three tenths.
 
+**A correction**, if asked for (`Report::correction`): the offset of each branch, the part
+of Q that is a copy of I, and what Q must be multiplied by to have I's power. Given to a
+second run over the same recording (`Settings::correction`), it is taken out of every
+sample before the transform. Left alone, nothing is corrected.
+
 **A score** against what the person who made the recording says was on air: for each
 statement (a rule, a stretch of time, optionally a band) the windows that lay wholly
 inside the stretch and how many the rule fired in, when a reader of the events first
@@ -73,7 +78,9 @@ cargo run --release -p capture-replay --example replay -- /tmp/made-up.cs16 --fo
 The first writes a made-up recording (96 MB for three seconds) and prints the options
 that fit it. The second prints each firing, then the report and the score. `--windows`
 adds a line a window; `--bins` takes 256, 512, 1024 or 2048; `--threshold` is in tenths
-of a decibel above the floor; `--expect` may be given more than once.
+of a decibel above the floor; `--expect` may be given more than once. `--correct` reads
+the file twice and prints the second run, with the first run's correction taken out. A
+fourth argument to `synth`, Q's gain in percent, makes a recording to try that on.
 
 The frame period follows from the sample rate, so the shortest burst is set as a time:
 192 µs, the extractor's own default of three frames at the frame period it was chosen
@@ -110,6 +117,11 @@ with a packet every 5 ms. The figures are those recordings' and nothing else's.
 
   Where the image comes out as the same rule on the same band, the score sees nothing
   wrong. The report's I over Q is the figure to look at before believing a second link.
+- **A second run with the first run's correction** finds the link once in every row of
+  that table: four ExpressLRS firings in four windows and no unknown hopper. The same
+  holds with 5 % and with 10 % of I in Q, which show one and three unknown-hopper
+  firings uncorrected, and with a gain, a leak and an offset together. On recordings
+  whose branches were alike, the corrected run gives the same firings as the first.
 - **A recording that clips** loses the rule. With 4 % of samples at full scale it still
   fires; with 28 % the link is found as two things that hop and not as what it is. The
   same samples in a format that holds them fire the rule in every window.
@@ -118,8 +130,16 @@ with a packet every 5 ms. The figures are those recordings' and nothing else's.
 
 - No recording from a receiver has been read. Nothing here is a detection rate, a
   false-alarm rate or a range.
-- It measures and does not correct: a DC offset, unequal branches and clipping are
-  reported and left in the samples. No image is removed and no gain is applied.
+- A correction is one set of figures for a whole recording and the whole band. A
+  receiver whose two branches differ more at one frequency than at another, or whose
+  differences drift while it records, is corrected on average and no better.
+- **A correction can be wrong with nothing to show it.** It takes the two branches to
+  have had equal power and nothing in common on air. One emitter to a side of the tuned
+  frequency is like that; something on the tuned frequency that swings along one line is
+  not, and in a test it has half of I taken out of a Q that was right. Compare the two
+  runs; do not replace the first with the second.
+- Clipping is counted and cannot be undone. No gain is applied to the recording as a
+  whole.
 - A span or a steady firing over the tuned frequency is counted apart, and whether it is
   the receiver's own or an emitter's cannot be told here.
 - The score takes the caller's word. A transmitter said to be on that was not gives
