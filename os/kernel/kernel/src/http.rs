@@ -1875,8 +1875,8 @@ fn graph_label(req: &Req, st: &McState, now_ms: u64, scratch: &mut [u8]) -> Resp
     match crate::graphlabel::submit(&c, req.body, st) {
         Ok(s) => json(scratch, |w| {
             use core::fmt::Write;
-            let _ = write!(w, "{{\"ok\":true,\"kind\":\"{}\",\"target\":\"{}\",\"epoch\":{},\"sequence\":{},\"epoch_kept\":{},\"kept\":\"until restart\",\"clock\":{}}}",
-                s.kind, s.id, crate::graphlabel::epoch(), s.seq, crate::graphlabel::epoch() != crate::graphlabel::EPOCH_NOT_KEPT, s.clock);
+            let _ = write!(w, "{{\"ok\":true,\"kind\":\"{}\",\"target\":\"{}\",\"epoch\":{},\"sequence\":{},\"epoch_kept\":{},\"kept\":\"{}\",\"clock\":{}}}",
+                s.kind, s.id, crate::graphlabel::epoch(), s.seq, crate::graphlabel::epoch() != crate::graphlabel::EPOCH_NOT_KEPT, crate::graphlabel::kept_text(s.kept), s.clock);
         }),
         Err(why) => json(scratch, |w| {
             w.raw("{\"ok\":false,\"refused\":");
