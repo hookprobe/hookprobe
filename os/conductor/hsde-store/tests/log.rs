@@ -71,7 +71,7 @@ fn w(source: u8) -> Writer {
     Writer::new(source, 7 + u16::from(source), source != 3, &[Kind::Flow, Kind::Name, Kind::Action])
 }
 fn ev(start: u32, seq: u64) -> [u8; RECORD] {
-    Event { kind: Kind::Flow, schema: 1, clock: Clock::Own, start, seq, occurred: 5_000 + seq, device: 3, body: [seq as u32; BODY] }.write()
+    Event { kind: Kind::Flow, schema: 1, clock: Clock::Own, start, seq, occurred: 5_000 + seq, device: seq as u32, body: [seq as u32; BODY] }.write()
 }
 fn all<S: Store>(log: &Log, s: &mut S) -> Vec<(u64, Entry)>
 where
@@ -108,6 +108,22 @@ fn what_was_saved_is_there_after_a_start() {
     log.save(&mut m, &mut i, 3).unwrap();
     assert_eq!(all(&log, &mut m)[5..], [(6, Entry::Opened(2)), (7, Entry::Event(Saved { event: Event::read(&ev(10, 1)).unwrap(), source: 1, tenant: 8, observed: true, received: 3 }))]);
     assert_eq!(log.pages(), 0..2, "a start has a page of its own");
+}
+
+#[test]
+fn a_device_above_its_share_is_in_the_log() {
+    let mut m = Mem::default();
+    let mut log = Log::open(&mut m, RING).unwrap();
+    let mut i = Intake::<8>::new();
+    let who = Writer::new(1, 0x1234, true, &Kind::ALL);
+    for n in 1..=9 {
+        i.take(&who, &Event { kind: Kind::Name, device: 0xa1b2_c3d4, ..Event::read(&ev(1, n)).unwrap() }.write(), 10 * n);
+    }
+    assert_eq!(log.save(&mut m, &mut i, 100), Ok(5));
+    let got = all(&Log::open(&mut m, RING).unwrap(), &mut m);
+    assert_eq!(got[1].1, Entry::Loss(Loss { source: 1, why: Why::TooMany, count: 7, first: (1, 3), last: (1, 9), from: 30, to: 90 }));
+    assert_eq!(got[2].1, Entry::Many(Many { tenant: 0x1234, device: 0xa1b2_c3d4, kind: Kind::Name, count: 7, from: 30, to: 90 }));
+    assert_eq!((numbers(&got), got.len(), got[2].1.occurred()), (vec![1, 2], 5, None));
 }
 
 #[test]

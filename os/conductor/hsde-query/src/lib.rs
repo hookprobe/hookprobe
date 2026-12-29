@@ -23,7 +23,7 @@
 #![deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use core::hash::Hasher;
-use hsde_store::intake::{BODY, Clock, Kind, Loss, SOURCES};
+use hsde_store::intake::{BODY, Clock, Kind, Loss, Many, SOURCES};
 use hsde_store::log::{Entry, Log, LogError, Page, Saved, Store};
 
 /// Tests in one question; all of them must hold.
@@ -158,6 +158,10 @@ pub struct Answer {
     pub lost: u64,
     /// The same, where the time cannot be estimated.
     pub lost_undated: u64,
+    /// Events of the kinds and devices asked for that were not kept, because the device brought more than its share. Tests of
+    /// other fields cannot be made on them, so it is the most that may be missing here. Where the caller sees the losses of the
+    /// source, they are in `lost` or `lost_undated` too. Those whose time cannot be estimated are included.
+    pub above: u64,
     /// Restarts that may lie in this time. Events just before each may be missing, and nobody counted them.
     pub restarts: u32,
     /// Pages that cannot be read. What was in them is unknown.
@@ -273,6 +277,7 @@ impl<'a> Run<'a> {
                         match e {
                             Entry::Event(s) => self.event(&s)?,
                             Entry::Loss(l) => self.loss(&l),
+                            Entry::Many(m) => self.many(&m),
                             Entry::Opened(n) => {
                                 self.offset = None;
                                 self.open += u32::from(n > 1);
@@ -349,13 +354,24 @@ impl<'a> Run<'a> {
         if self.right.sources & 1u8.checked_shl(l.source.into()).unwrap_or(0) == 0 {
             return;
         }
-        let Some(o) = self.offset else {
-            self.answer.lost_undated += l.count;
-            return;
-        };
-        if o + i128::from(l.from) < i128::from(self.to) && i128::from(self.from) <= o + i128::from(l.to) {
-            self.answer.lost += l.count;
+        match self.within(l.from, l.to) {
+            None => self.answer.lost_undated += l.count,
+            Some(true) => self.answer.lost += l.count,
+            Some(false) => {}
         }
+    }
+
+    fn many(&mut self, m: &Many) {
+        let fits = |t: &Test| t.field != Field::Device || (t.low..=t.high).contains(&m.device.into()) != t.not;
+        if m.tenant == self.right.tenant && self.kinds & 1 << (m.kind as u8 - 1) != 0 && self.tests.iter().flatten().all(fits) && self.within(m.from, m.to) != Some(false) {
+            self.answer.above += m.count;
+        }
+    }
+
+    /// Does this span of the time since the start touch the time asked for? `None` when nobody can say.
+    fn within(&self, first: u64, last: u64) -> Option<bool> {
+        let o = self.offset?;
+        Some(o + i128::from(first) < i128::from(self.to) && i128::from(self.from) <= o + i128::from(last))
     }
 
     fn finish(&mut self) -> Answer {

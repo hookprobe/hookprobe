@@ -127,7 +127,9 @@ Every event has: `id` (device, start number, counter), `kind`, `schema`, `tenant
 **The way in is built** (`hsde-store::intake`, 2026-12-29, on the build host):
 
 - Each kind has a lane of its own. A full lane refuses the new event; no flood of DNS questions takes the place of an alert.
-- Each number of a source ends in exactly one place: kept, never arrived, refused, no room. The last three are saved as losses with their time, so an answer can say how many events are missing in it. Events lost just before a restart, with none after them, cannot be noticed.
+- One device gets at most a quarter of a lane between two saves (256 of 1,024). What it brings above that is counted, and one line says for which
+  device and which kind (`Why::TooMany`, `Many`). An answer about this device gives the number (`Answer::above`). Device 0, "unknown", is one device here.
+- Each number of a source ends in exactly one place: kept, never arrived, refused, no room, too many of one device. The last four are saved as losses with their time, so an answer can say how many events are missing in it. Events lost just before a restart, with none after them, cannot be noticed.
 - Tenant and class come from the queue, not from the event. A writer that only infers brings no detection.
 - An event leaves memory only after the save is confirmed.
 - **"At once" has one limit (decided by the operator 2026-12-29):** the first alert, action or sign-in is saved at once. While more follow, all of them are saved together once a second. Without this a flood of alerts could wear out the disk. A power cut then costs at most the last second of them, and only during such a series.
@@ -220,7 +222,7 @@ So a home can have its year. A large site reaches as far back as its disk, and i
 - **A person asks for their data to be deleted:** done in **28 days at most**, in every copy. The operator's limit is 30; one month can have 28 days.
 - **HSDE's blocks stay out of the storage snapshots.** Those are kept for 30 days and can be locked for as long, so they would hold on to what was to be deleted for longer than the 28 days.
 - **No flows, DNS or sign-ins of HSDE in a shipped image** before one person's data can be erased and that is tested. K-NIR proposed it, the kernel session and the Conductor agree. This needs a number of a device that outlives a restart; the kernel session is asked.
-- **A year is only worth something if nobody can push it out.** K-NIR sent a recorded home through `intake` with one device that scans: 1,000 connections a second for an hour take the place of 47 days, so a year is gone in under 8 hours (a model of the disk, temporary layout). Needed before the format is fixed, **not built:** a limit of places for each device in a lane, one line "many addresses" with a count for what is above it, and a share of the ring for each device.
+- **A year is only worth something if nobody can push it out.** K-NIR sent a recorded home through `intake` with one device that scans: 1,000 connections a second for an hour take the place of 47 days, so a year is gone in under 8 hours (a model of the disk, temporary layout). Needed before the format is fixed, a limit of places for each device in a lane and one line with a count for what is above it (**built 2026-12-29**), and, **not built,** a share of the ring for each device.
 
 **Wear.** One small save in HPSF writes about 15 to 28 blocks of 4 KiB (measured with its own test: a path of 12, the data, the commit), so
 the save interval matters more than the packing. Estimate with 26 blocks: every second 9.2 GB a day; **every 5 seconds 1.8 GB**; every minute 0.15 GB.

@@ -25,7 +25,7 @@
 //! | 20..22 | how many entries |
 //! | 32.. | entries of [`ENTRY`] bytes; the rest is zero |
 
-use crate::intake::{Clock, Event, Intake, Loss, Why, RECORD};
+use crate::intake::{Clock, Event, Intake, Kind, Loss, Many, Why, RECORD};
 
 pub const PAGE: usize = 4096;
 pub type Page = [u8; PAGE];
@@ -75,6 +75,8 @@ pub struct Saved {
 pub enum Entry {
     Event(Saved),
     Loss(Loss),
+    /// Counted in a [`Loss`] too.
+    Many(Many),
     /// HSDE started here for the so-manieth time. Events just before it may be missing uncounted.
     Opened(u32),
 }
@@ -102,6 +104,8 @@ impl Entry {
     /// | 4..6 | tenant | 0 | 0 |
     /// | 8..16 | received | noticed first | 0 |
     /// | 16..80 | the record | count, first and last (start, number), noticed last | which start |
+    ///
+    /// Too many of one device: 4, kind; 4..6 tenant; 8..16 first; 16..24 count; 24..28 device; 32..40 last.
     fn write(&self) -> [u8; ENTRY] {
         let mut e = [0; ENTRY];
         match self {
@@ -120,6 +124,14 @@ impl Entry {
                 put(&mut e, 32, l.first.1.to_le_bytes());
                 put(&mut e, 40, l.last.1.to_le_bytes());
                 put(&mut e, 48, l.to.to_le_bytes());
+            }
+            Entry::Many(m) => {
+                put(&mut e, 0, [4, m.kind as u8]);
+                put(&mut e, 4, m.tenant.to_le_bytes());
+                put(&mut e, 8, m.from.to_le_bytes());
+                put(&mut e, 16, m.count.to_le_bytes());
+                put(&mut e, 24, m.device.to_le_bytes());
+                put(&mut e, 32, m.to.to_le_bytes());
             }
             Entry::Opened(n) => {
                 put(&mut e, 0, [3]);
@@ -140,7 +152,7 @@ impl Entry {
             }
             2 => Entry::Loss(Loss {
                 source,
-                why: [Why::Missing, Why::Refused, Why::NoRoom].into_iter().find(|w| *w as u8 == flag)?,
+                why: [Why::Missing, Why::Refused, Why::NoRoom, Why::TooMany].into_iter().find(|w| *w as u8 == flag)?,
                 count: u64_at(e, 16),
                 first: (u32_at(e, 24), u64_at(e, 32)),
                 last: (u32_at(e, 28), u64_at(e, 40)),
@@ -148,6 +160,14 @@ impl Entry {
                 to: u64_at(e, 48),
             }),
             3 => Entry::Opened(u32_at(e, 16)),
+            4 => Entry::Many(Many {
+                tenant: u16::from_le_bytes(get(e, 4)),
+                device: u32_at(e, 24),
+                kind: Kind::ALL.into_iter().find(|k| *k as u8 == source)?,
+                count: u64_at(e, 16),
+                from: u64_at(e, 8),
+                to: u64_at(e, 32),
+            }),
             _ => return None,
         };
         (found.write() == *e).then_some(found)
@@ -271,7 +291,7 @@ impl Log {
     /// it again.
     pub fn save<S: Store, const N: usize>(&mut self, store: &mut S, intake: &mut Intake<N>, now: u64) -> Result<usize, LogError<S::Error>> {
         let cut = intake.cut(now);
-        let losses = intake.losses().count();
+        let losses = intake.losses().count() + intake.many().count();
         if cut.events + losses == 0 {
             intake.saved(cut, now);
             return Ok(0);
@@ -293,7 +313,7 @@ impl Log {
         let events = intake.events().map(|k| {
             Entry::Event(Saved { event: k.event, source: k.writer.source, tenant: k.writer.tenant, observed: k.writer.observed, received: k.received })
         });
-        for e in mark.into_iter().chain(intake.losses().map(|l| Entry::Loss(*l))).chain(events) {
+        for e in mark.into_iter().chain(intake.losses().map(|l| Entry::Loss(*l))).chain(intake.many().map(|m| Entry::Many(*m))).chain(events) {
             if s.fill == PER_PAGE {
                 store.put(self.key(s.page), &self.tail)?;
                 (s.page, s.fill) = (s.page + 1, 0);
