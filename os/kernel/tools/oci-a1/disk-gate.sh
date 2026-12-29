@@ -2,7 +2,8 @@
 # The cloud machine's disk (virtio-scsi), on the QEMU model of the Oracle A1: [P-scsi] and [P-scsi-write].
 #   1. two starts with one disk: what the first writes and flushes, the second finds; nothing outside its partition changed
 #   2. the same with the disk as unit 1, where Oracle puts a boot volume
-#   3. an empty volume as unit 0 in front of the boot disk is passed over
+#   3. an empty volume as unit 0 in front of the boot disk is passed over; these disks have no write cache, as Oracle's
+#      (QEMU takes the command to empty one all the same: that a disk refuses it is a matter of the tests in hal::scsi)
 # Usage: disk-gate.sh [out-dir]     env: OCI_ACCEL=hvf|kvm as in run-oci-a1.sh; HEQK_EFI=<BOOTAA64.EFI> already built
 #        with --features scsigate; WAIT (seconds for one start, 240)
 set -euo pipefail
@@ -37,7 +38,7 @@ twice() {   # name, unit
   cp "$OUT/base.img" "$OUT/$1.img"
   for n in 1 2; do
     start "$1" "$2" '[P-scsi-write]'
-    want "$1" "\[P-scsi\] PASS disk 0:$2,"
+    want "$1" "\[P-scsi\] PASS disk 0:$2,.*write cache on"
     want "$1" "\[P-scsi-write\] PASS start $n:"
   done
   python3 -I - "$OUT/base.img" "$OUT/$1.img" "$FIRST" "$LAST" <<'PY'
@@ -52,8 +53,8 @@ PY
 second() {   # (a damaged table is a matter of the host tests in hal::gpt: the firmware repairs the first copy)
   cp "$OUT/base.img" "$OUT/second.img"
   truncate -s 1M "$OUT/empty.img"
-  start second 1 '[P-scsi-write]' -drive "if=none,id=empty,format=raw,file=$OUT/empty.img" -device scsi-hd,drive=empty,bus=scsi0.0,lun=0
-  want second '\[P-scsi\] PASS disk 0:1,'
+  start second 1 '[P-scsi-write]' -drive "if=none,id=empty,format=raw,file=$OUT/empty.img" -device scsi-hd,drive=empty,bus=scsi0.0,lun=0 -global scsi-hd.write-cache=off
+  want second '\[P-scsi\] PASS disk 0:1,.*write cache off'
   want second '\[P-scsi-write\] PASS start 1:'
   tr -d '\0' <"$OUT/empty.img" | cmp -s - /dev/null || { echo "[second] FAIL: the empty volume was written"; exit 1; }
 }

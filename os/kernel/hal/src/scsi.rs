@@ -5,7 +5,8 @@
 //!
 //! **Writing is refused everywhere** until [`Disk::open_writes`] opens one partition, and that is never the boot
 //! partition. **[`Disk::flush`] says yes only for writes the disk still has:** a disk that was reset after a write may
-//! have forgotten it, so the next flush fails instead of confirming a loss.
+//! have forgotten it, so the next flush fails instead of confirming a loss. A disk that says it has no write cache is not
+//! told to empty one: Oracle's disk refuses that command (2026-12-29).
 
 use crate::gpt::{self, Part};
 use crate::{BlockDev, BlockErr};
@@ -91,21 +92,38 @@ enum Said {
     Failed,
 }
 
+/// The last command that the disk refused, for the log: response, status, sense key and the two codes behind it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Refused {
+    pub command: u8,
+    pub response: u8,
+    pub status: u8,
+    pub sense: (u8, u8, u8),
+}
+
+/// Key and codes, and whether they belong to an earlier command. Only bytes that the device says it wrote are read.
+fn sense(r: &[u8; RESP]) -> Option<((u8, u8, u8), bool)> {
+    let n = u32::from_le_bytes([r[0], r[1], r[2], r[3]]) as usize;
+    let b = |i: usize| if i < n { r[12 + i] } else { 0 };
+    let code = b(0) & 0x7f;
+    match code {
+        0x70 | 0x71 => Some(((b(2) & 15, b(12), b(13)), code == 0x71)),
+        0x72 | 0x73 => Some(((b(1) & 15, b(2), b(3)), code == 0x73)),
+        _ => None,
+    }
+}
+
 fn judge(r: &[u8; RESP]) -> Said {
     let resid = u32::from_le_bytes([r[4], r[5], r[6], r[7]]);
     match (r[11], r[10]) {
         (0, 0) => Said::Done(resid),
         (0, 2) => {
-            // only bytes that the device says it wrote are read
-            let n = u32::from_le_bytes([r[0], r[1], r[2], r[3]]) as usize;
-            let b = |i: usize| if i < n { r[12 + i] } else { 0 };
-            let (key, asc, ascq) = match b(0) & 0x7f {
-                0x70 => (b(2) & 15, b(12), b(13)),
-                0x72 => (b(1) & 15, b(2), b(3)),
-                0x71 | 0x73 => return Said::Earlier,
-                _ => return Said::Failed,
+            let codes = match sense(r) {
+                Some((_, true)) => return Said::Earlier,
+                Some((codes, false)) => codes,
+                None => return Said::Failed,
             };
-            match (key, asc, ascq) {
+            match codes {
                 (1, ..) => Said::Done(resid),
                 (2, 4, 1) => Said::Again, // becoming ready
                 (6, 0x29, _) => Said::AgainAfterReset,
@@ -135,6 +153,7 @@ pub struct Disk<B: Bus> {
     /// Written since the last good flush; and: such writes may be lost.
     dirty: Cell<bool>,
     lost: Cell<bool>,
+    refused: Cell<Option<Refused>>,
 }
 
 impl<B: Bus> Disk<B> {
@@ -145,7 +164,7 @@ impl<B: Bus> Disk<B> {
         if step == 0 {
             return Err("the controller takes less than a sector");
         }
-        let mut d = Disk { bus, unit: Unit { target: 0, lun: 0 }, sectors: 0, step, id: Cell::new(0), window: None, dirty: Cell::new(false), lost: Cell::new(false) };
+        let mut d = Disk { bus, unit: Unit { target: 0, lun: 0 }, sectors: 0, step, id: Cell::new(0), window: None, dirty: Cell::new(false), lost: Cell::new(false), refused: Cell::new(None) };
         let mut seen = 0;
         for target in 0..=targets.min(255) as u8 {
             let mut luns = [0u16; UNITS];
@@ -170,6 +189,29 @@ impl<B: Bus> Disk<B> {
         self.unit
     }
 
+    pub fn refused(&self) -> Option<Refused> {
+        self.refused.get()
+    }
+
+    /// Whether the disk keeps writes in a cache that a power cut empties, as it says itself. `None`: it does not say.
+    pub fn write_cache(&self) -> Option<bool> {
+        // the caching page (8) without block descriptors, in the short form and then in the long one
+        let mut b = [0u8; 36];
+        let (got, head, blocks) = match self.ask(self.unit, &[0x1a, 8, 8, 0, 36, 0], &mut b) {
+            Ok(got) => (got.min(usize::from(b[0]) + 1), 4, usize::from(b[3])),
+            Err(Said::Unknown) => {
+                b = [0; 36];
+                let got = self.ask(self.unit, &[0x5a, 8, 8, 0, 0, 0, 0, 0, 36, 0], &mut b).ok()?;
+                (got.min(usize::from(u16::from_be_bytes([b[0], b[1]])) + 2), 8, usize::from(u16::from_be_bytes([b[6], b[7]])))
+            }
+            _ => return None,
+        };
+        match b.get(..got)?.get(head + blocks..)? {
+            [code, len, flags, ..] if code & 0x7f == 8 && *len > 0 => Some(flags & 4 != 0),
+            _ => None,
+        }
+    }
+
     /// Send `cdb` to the unit until it is done. The bytes left over are the answer.
     fn send(&self, unit: Unit, cdb: &[u8], data: &mut Data<'_>) -> Result<u32, Said> {
         for t in 0..TRIES {
@@ -179,7 +221,11 @@ impl<B: Bus> Disk<B> {
                 Data::In(b) => Data::In(b),
                 Data::Out(b) => Data::Out(b),
             };
-            let said = judge(&self.bus.run(&request(unit, self.id.get(), cdb), one).ok_or(Said::Failed)?);
+            let answer = self.bus.run(&request(unit, self.id.get(), cdb), one).ok_or(Said::Failed)?;
+            let said = judge(&answer);
+            if !matches!(said, Said::Done(_)) {
+                self.refused.set(Some(Refused { command: cdb[0], response: answer[11], status: answer[10], sense: sense(&answer).map_or((0, 0, 0), |s| s.0) }));
+            }
             match said {
                 Said::Done(left) => return Ok(left),
                 Said::Again | Said::AgainAfterReset => {
@@ -332,7 +378,10 @@ impl<B: Bus> Disk<B> {
     /// Everything written before is on the disk for good. After an error nothing written since the last good flush counts as
     /// saved: write it again. Asking again without writing gives the same error.
     pub fn flush(&mut self) -> Result<(), BlockErr> {
-        let done = self.send(self.unit, &[0x35, 0, 0, 0, 0, 0, 0, 0, 0, 0], &mut Data::None).is_ok() && !self.lost.get();
+        // asked each time: a reset may have changed it, and the question itself brings the news of a reset. Only a clear
+        // "no cache" saves the command; a disk that says nothing has one
+        let kept = self.write_cache() == Some(false) || self.send(self.unit, &[0x35, 0, 0, 0, 0, 0, 0, 0, 0, 0], &mut Data::None).is_ok();
+        let done = kept && !self.lost.get();
         self.lost.set(!done);
         self.dirty.set(false);
         if done { Ok(()) } else { Err(BlockErr::Io) }
