@@ -16,6 +16,8 @@
 //! 2. Give a fresh random number wherever one is asked for. Without a source that is known to be random, do not call.
 //! 3. Give every browser a random visitor number in a cookie, and the session token in another one (`Secure`, `HttpOnly`,
 //!    `SameSite=Strict`), and take requests only from the site's own origin.
+//!    The token is the caller's own number: put the sign-in on record first, and only then give the token to the browser. If the
+//!    record cannot be written, call [`Host::sign_out`]. So nobody holds a token that works without a record.
 //! 4. Call [`Host::owner_change`] and [`Host::resume`] only for somebody who is at the device or has proven the owner key.
 //! 5. Tell a stranger only "refused". The reasons come out of [`Host::event`]; [`Event::alert`] says which of them somebody
 //!    must be told about at once.
