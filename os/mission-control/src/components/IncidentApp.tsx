@@ -37,6 +37,7 @@ import { detections, startDetectLive } from '../store/detectLive';
 import { parseIncident } from '../store/explain';
 import OwnerLabel from './OwnerLabel';
 import NetworkHistory from './NetworkHistory';
+import { SignInsLink } from './SignIns';
 
 type Tab = 'story' | 'evidence' | 'graph' | 'summary';
 const TABS: [Tab, string][] = [['story', 'Story'], ['evidence', 'Evidence'], ['graph', 'Graph'], ['summary', 'Executive summary']];
@@ -283,6 +284,7 @@ const IncidentApp: Component = () => {
                 </div>
 
                 <Show when={!sample() && d()}><NetworkHistory related={d()!.explanation.related_events ?? []} /></Show>
+                <Show when={!sample() && d()}><SignInsLink address={(d() as unknown as { device_ip?: string }).device_ip} /></Show>
                 <Show when={!sample() && d()}><OwnerLabel target={d()!.id} label={(d() as unknown as { label?: unknown }).label} /></Show>
 
                 <div class="pcard" id="inc-plan">
