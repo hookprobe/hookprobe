@@ -89,7 +89,7 @@ fn outcome(req: &Req, r: &Response, scratch: &[u8], privileged: u64, act: &mut A
             return None;
         }
         if !allowed {
-            act.why = Text::of(body.split_once("refused: ").and_then(|(_, t)| t.lines().next()).unwrap_or("refused"));
+            act.why = Text::of(body.split_once("refused: ").and_then(|(_, t)| t.split(['\n', '\r', ')']).next()).unwrap_or("refused"));
             return Some(What::Denied);
         }
         return Some(What::Changed);
