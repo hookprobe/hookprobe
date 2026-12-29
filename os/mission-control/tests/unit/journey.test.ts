@@ -3,9 +3,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { advance, buildJourney, carry, docFromDetection, docFromFlow, fold, follow, isInside, keepFlows, passes, pickRows, start, type LiveFacts, type PathDoc, type PathEvent, type Play } from '../../src/store/journey.ts';
+import { advance, buildJourney, carry, docFromDetection, docFromFlow, fold, follow, isInside, keepFlows, moved, passes, pickRows, seenAt, start, wayOf, type LiveFacts, type PathDoc, type PathEvent, type Play } from '../../src/store/journey.ts';
 import { layout } from '../../src/store/journeyLayout.ts';
 import { demos } from '../../src/store/journeyDemo.ts';
+import { ANSWER_MAX, WALK, beginWalk, openable, takeAnswer, tooFar, type Answer, type Walk } from '../../src/store/graphWalk.ts';
 
 const T = 1_798_500_000;
 const flow = (o = {}) => ({ id: 'flow:heqk:3:77', ts: T, src_ip: '10.99.0.7', src_port: 51000, dst_ip: '203.0.113.9', dst_port: 443, proto: 'tcp', conn_state: 'active', orig_bytes: 900, resp_bytes: 5000, ...o });
@@ -109,8 +110,8 @@ test('demos: labelled as demo, documentation addresses only, same picture every 
   assert.deepEqual(demos(T), demos(T));
 });
 
-test('demos: the five endings', () => {
-  assert.deepEqual(demos(T).map((d) => buildJourney(d.doc).end), ['answered', 'blocked', 'answered', 'sent', 'dropped']);
+test('demos: how each one ends', () => {
+  assert.deepEqual(demos(T).map((d) => [d.key, buildJourney(d.doc).end]), [['answered', 'answered'], ['blocked', 'blocked'], ['flagged', 'answered'], ['multihop', 'answered'], ['unknown', 'sent'], ['late', 'dropped']]);
   const many = demo('multihop');
   assert.ok(many.steps.filter((s) => !s.alt).every((s) => s.ts !== null && s.records.length > 0), 'each hop taken has a time and a record');
   assert.equal(many.steps.filter((s) => s.alt).length, 2);
@@ -258,4 +259,101 @@ test('layout: boxes never overlap, the path runs one way, every step has a line'
 test('the kernel still writes the words this page reads', () => {
   const src = readFileSync(new URL('../../../kernel/kernel/src/mcstate.rs', import.meta.url), 'utf8');
   for (const w of ['flow:heqk:{}:{}', '\\"conn_state\\"', '\\"orig_bytes\\"', '\\"resp_bytes\\"', '"ratelimit_enforced"', '"framedrop"', '"quarantine"', '"resource_shed"']) assert.ok(src.includes(w), w);
+});
+
+test('demos: a router found by a path test is inferred, a second HookProbe node is observed', () => {
+  const j = demo('multihop');
+  const by = Object.fromEntries(j.steps.filter((s) => !s.alt).map((s) => [s.verb, s]));
+  assert.equal(by['received by'].evidence, 'observed');
+  assert.equal(by['received by'].source, 'Building gateway');
+  assert.equal(by['next hop'].evidence, 'inferred');
+  assert.ok(demos(T).every((d) => d.doc.events.every((e) => e.source !== 'Path test' || e.evidence === 'inferred')));
+});
+
+test('demos: lookup, connection, detection, decision and outcome, and the lookup is joined only as inferred', () => {
+  const j = demo('flagged');
+  assert.deepEqual(j.steps.map((s) => s.verb), ['looked up', 'then connected', 'matched', 'let through', 'sent out', 'reached', 'answered']);
+  assert.equal(j.steps[1].evidence, 'inferred');
+  assert.equal(j.nodes.find((n) => n.id === 'rule')!.severity, 'medium');
+});
+
+test('severity: as the record says, also on the folded box', () => {
+  const live = (severity: number) => buildJourney(docFromDetection(det({ severity }), facts())).nodes.at(-1)!.severity;
+  assert.deepEqual([1, 2, 3, 4, 5].map(live), ['critical', 'high', 'medium', 'low', 'low']);
+  assert.equal(fold(demo('blocked'), new Set(['gateway'])).nodes[1].severity, 'high');
+  assert.ok(buildJourney(docFromFlow(flow(), facts())).nodes.every((n) => !n.severity), 'a connection has none');
+});
+
+test('the moving point: one step on, one step back, and nothing for a jump', () => {
+  const s = demo('answered').steps;
+  assert.deepEqual(moved(s, 1, 2), { id: s[2].id, dir: 1 });
+  assert.deepEqual(moved(s, 2, 1), { id: s[2].id, dir: -1 });
+  assert.deepEqual(moved(s, 0, -1), { id: s[0].id, dir: -1 });
+  assert.equal(moved(s, 0, 4), null);
+  assert.equal(moved(s, 2, 2), null);
+  assert.equal(moved(s, s.length - 1, s.length), null);
+});
+
+test('a box says when it was recorded and by what; a gap has no record', () => {
+  const j = demo('unknown');
+  assert.deepEqual(seenAt(j.steps, 'dst'), { first: null, last: null, records: [] });
+  const gw = seenAt(demo('answered').steps, 'gw');
+  assert.equal(gw.first, T - 300);
+  assert.equal(gw.last, T - 300 + 0.031);
+  assert.deepEqual(gw.records, ['demo:101', 'demo:102', 'demo:106']);
+  assert.deepEqual(['answered', 'reached'].map((v) => wayOf(demo('answered').steps.find((s) => s.verb === v)!)), ['Way back', 'Way out']);
+});
+
+// ── the evidence graph, link after link (store/graphWalk.ts) ─────────────────────────────────────
+const around = (ip: string, rules: number[], targets: string[]): Answer => ({
+  nodes: [{ id: `ip:${ip}`, type: 'Device', label: ip }, ...rules.map((r) => ({ id: `rule:${r}`, type: 'Threat', label: `Rule ${r}` })), ...targets.map((t) => ({ id: `conn:${t}`, type: 'Connection', label: t }))],
+  edges: [...targets.map((t) => ({ src: `ip:${ip}`, type: 'connected_to', dst: `conn:${t}` })), ...rules.map((r) => ({ src: `rule:${r}`, type: 'detected_on', dst: `ip:${ip}` }))],
+} as Answer);
+const firedOn = (rule: number, ips: string[]): Answer => ({ nodes: [{ id: `rule:${rule}`, type: 'Threat', label: `Rule ${rule}` }], edges: ips.map((ip) => ({ src: `rule:${rule}`, type: 'detected_on', dst: `ip:${ip}` })) } as Answer);
+const openAll = (w: Walk, answer: (id: string) => Answer | null, max = 1000): Walk => { for (let n = 0; n < max && openable(w).length; n++) { const id = openable(w)[0]; w = takeAnswer(w, id, answer(id)); } return w; };
+const pairs = (w: Walk) => w.opened.flatMap((o) => o.links).map((l) => `${l.src}|${l.type}|${l.dst}`);
+
+test('graph walk: only the chosen item is opened, never what lies behind it', () => {
+  const net: Record<string, Answer> = { 'ip:10.99.0.7': around('10.99.0.7', [1], ['203.0.113.9:443']), 'rule:1': firedOn(1, ['10.99.0.7', '10.99.0.8']), 'ip:10.99.0.8': around('10.99.0.8', [1, 2], ['198.51.100.4:22', '203.0.113.9:443']) };
+  let w = takeAnswer(beginWalk('ip:10.99.0.7'), 'ip:10.99.0.7', net['ip:10.99.0.7']);
+  assert.deepEqual(openable(w), ['rule:1'], 'a target cannot be opened, and nothing was opened by itself');
+  assert.equal(w.hops.has('ip:10.99.0.8'), false);
+  w = takeAnswer(w, 'rule:1', net['rule:1']);
+  assert.deepEqual(w.opened[1].links.map((l) => l.dst), ['ip:10.99.0.8'], 'the way back is not listed twice');
+  w = takeAnswer(w, 'ip:10.99.0.8', net['ip:10.99.0.8']);
+  assert.deepEqual([w.hops.get('ip:10.99.0.8'), w.hops.get('conn:198.51.100.4:22')], [2, 3]);
+  assert.equal(new Set(pairs(w)).size, pairs(w).length, 'a link is listed once');
+  assert.ok(pairs(w).includes('ip:10.99.0.8|connected_to|conn:203.0.113.9:443'), 'a second way to the same place is kept');
+  const written = new Set(Object.values(net).flatMap((a) => a.edges).map((e) => `${e.src}|${e.type}|${e.dst}`));
+  assert.ok(pairs(w).every((l) => written.has(l)), 'no link that the device did not write');
+});
+
+test('graph walk: a circle ends, a stranger in an answer is left out, and nothing is offered twice', () => {
+  const net: Record<string, Answer> = { 'ip:10.99.0.7': around('10.99.0.7', [1], []), 'rule:1': firedOn(1, ['10.99.0.7', '10.99.0.8']), 'ip:10.99.0.8': around('10.99.0.8', [1], []) };
+  const w = openAll(beginWalk('ip:10.99.0.7'), (id) => net[id] ?? null);
+  assert.deepEqual(w.opened.map((o) => o.id), ['ip:10.99.0.7', 'rule:1', 'ip:10.99.0.8']);
+  assert.deepEqual(w.opened[2].links, [], 'opened, and it held nothing new');
+  assert.equal(takeAnswer(beginWalk('ip:10.99.0.7'), 'ip:10.99.0.7', firedOn(9, ['10.99.0.99'])).hops.size, 1, 'a link that does not touch what was asked about');
+});
+
+test('graph walk: bounded in depth and size, and it says so', () => {
+  // Every address has its own next rule, and every rule leads to new addresses: without limits this never ends.
+  let made = 0;
+  const endless = (n: number) => (id: string): Answer => (id.startsWith('ip:') ? around(id.slice(3), [1000 + (made += 1)], []) : firedOn(Number(id.slice(5)), Array.from({ length: n }, () => { made += 1; return `10.${made >> 16}.${(made >> 8) & 255}.${made & 255}`; })));
+  const deep = openAll(beginWalk('ip:10.99.0.7'), endless(2)), wide = openAll(beginWalk('ip:10.99.0.7'), endless(15));
+  for (const w of [deep, wide]) { assert.equal(openable(w).length, 0, 'it ends'); assert.ok(w.hops.size <= WALK.nodes && Math.max(...w.hops.values()) <= WALK.depth); }
+  assert.ok(tooFar(deep) && !deep.cut);
+  assert.ok(wide.cut);
+});
+
+test('graph walk: no answer is not an empty graph, and a full answer may have been cut', () => {
+  const start = beginWalk('ip:10.99.0.7'), ask = (a: Answer | null | 'failed') => takeAnswer(start, 'ip:10.99.0.7', a);
+  assert.equal(ask('failed').failed, 'ip:10.99.0.7');
+  assert.deepEqual(openable(ask('failed')), ['ip:10.99.0.7'], 'it can be asked again');
+  assert.deepEqual([ask(null).failed, openable(ask(null)).length], [null, 0]);
+  assert.equal(takeAnswer(ask('failed'), 'ip:10.99.0.7', null).failed, null);
+  const full = (n: number) => ask(around('10.99.0.7', Array.from({ length: n }, (_, i) => i + 1), [])).opened[0].full;
+  assert.deepEqual([full(ANSWER_MAX.rules), full(ANSWER_MAX.rules - 1)], [true, false]);
+  const kernel = readFileSync(new URL('../../../kernel/kernel/src/mcstate.rs', import.meta.url), 'utf8');
+  for (const w of [`[u16; ${ANSWER_MAX.rules}], usize, [(u32, u16); ${ANSWER_MAX.targets}]`, `let mut srcs = [0u32; ${ANSWER_MAX.sources}]`, 'has_address', 'connected_to', 'detected_on']) assert.ok(kernel.includes(w), w);
 });

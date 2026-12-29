@@ -12,7 +12,7 @@
  *   4. A step without a time of its own says so. It never borrows one.
  *   5. Nothing is drawn after a decision that stopped the traffic.
  */
-import type { DetectionRow, DeviceRow, FlowRow, IncidentRow } from './api';
+import type { DetectionRow, DeviceRow, FlowRow, IncidentRow, Severity } from './api';
 import { CLASS_TEXT, parseRuleMsg } from './explain.ts';
 
 /** The four classes of ADR 0089, and `unknown`: no record at all. `unknown` is drawn as a gap and is never a graph edge. */
@@ -28,10 +28,10 @@ export const EVIDENCE_ORDER: Evidence[] = ['verified', 'observed', 'declared', '
 const RANK: Record<Evidence, number> = { verified: 4, observed: 3, declared: 2, inferred: 1, unknown: 0 };
 const seenClass = (e: Evidence) => e === 'verified' || e === 'observed';
 
-export type NodeKind = 'device' | 'interface' | 'gateway' | 'check' | 'translate' | 'link' | 'router' | 'gap' | 'outside' | 'destination';
+export type NodeKind = 'device' | 'interface' | 'gateway' | 'check' | 'translate' | 'link' | 'node' | 'lookup' | 'router' | 'gap' | 'outside' | 'destination';
 export const KIND_TEXT: Record<NodeKind, string> = {
   device: 'Device', interface: 'Interface', gateway: 'Gateway', check: 'Security check', translate: 'Address change', link: 'Outside link',
-  router: 'Router', gap: 'Not seen', outside: 'Outside address', destination: 'Destination',
+  node: 'HookProbe node', lookup: 'Name lookup', router: 'Router', gap: 'Not seen', outside: 'Outside address', destination: 'Destination',
 };
 
 export interface PathNode {
@@ -46,6 +46,8 @@ export interface PathNode {
   lane?: number;
   /** The traffic stopped here: by a decision (`blocked`) or without one (`dropped`). */
   stop?: 'blocked' | 'dropped';
+  /** How serious the rule behind this box is, as its record says. */
+  severity?: Severity;
   /** Address to look up in the device's evidence graph (`/api/evidence/graph?node=`). */
   graphId?: string;
 }
@@ -214,7 +216,7 @@ export function buildJourney(doc: PathDoc): Journey {
   const dest = doc.nodes.find((n) => n.kind === 'destination');
   const answered = main.some((s) => s.back && seenClass(s.evidence) && ['destination', 'gap'].includes(doc.nodes[at.get(s.from)!].kind));
   const lastOut = [...main].filter((s) => !s.back && seenClass(s.evidence)).pop();
-  const leftHere = !!lastOut && ['link', 'router', 'gap', 'destination'].includes(doc.nodes[at.get(lastOut.to)!].kind);
+  const leftHere = !!lastOut && ['link', 'node', 'router', 'gap', 'destination'].includes(doc.nodes[at.get(lastOut.to)!].kind);
   const end: End = stop ? stop.stop! : answered ? 'answered' : leftHere ? 'sent' : 'unknown';
 
   return {
@@ -256,7 +258,7 @@ export function fold(j: Journey, folded: ReadonlySet<string>): { nodes: ShownNod
     const mine = j.nodes.filter((x) => x.group === n.group);
     const inner = j.steps.filter((s) => home.get(s.from) === id && home.get(s.to) === id);
     const stop = mine.find((x) => x.stop);
-    nodes.push({ id, kind: mine[0].kind, title: mine[0].title, sub: stop?.title, stop: stop?.stop, group: n.group, inside: inner.length, weakInside: inner.filter((s) => !seenClass(s.evidence)).length });
+    nodes.push({ id, kind: mine[0].kind, title: mine[0].title, sub: stop?.title, stop: stop?.stop, severity: mine.find((x) => x.severity)?.severity, group: n.group, inside: inner.length, weakInside: inner.filter((s) => !seenClass(s.evidence)).length });
   }
   const steps = j.steps
     .filter((s) => home.get(s.from) !== home.get(s.to))
@@ -312,6 +314,22 @@ export function start(p: Play, n: number, dir: 1 | -1): Play {
   return { ...p, at, dir, playing: true };
 }
 
+/** The step the traffic moves along when the timeline goes from `from` to `to`; null for a jump. Going back undoes the step it leaves. */
+export function moved(steps: Step[], from: number, to: number): { id: string; dir: 1 | -1 } | null {
+  const s = to === from + 1 ? steps[to] : to === from - 1 ? steps[from] : undefined;
+  return s ? { id: s.id, dir: to > from ? 1 : -1 } : null;
+}
+
+/** Which way a step runs, in words. */
+export const wayOf = (s: Pick<Step, 'alt' | 'back'>): string => (s.alt ? 'Other path' : s.back ? 'Way back' : 'Way out');
+
+/** When a box was recorded and by which records, from the steps that touch it. */
+export function seenAt(steps: Step[], node: string): { first: number | null; last: number | null; records: string[] } {
+  const mine = steps.filter((s) => (s.from === node || s.to === node) && s.evidence !== 'unknown');
+  const ts = mine.map((s) => s.ts).filter((x): x is number => x !== null);
+  return { first: ts.length ? Math.min(...ts) : null, last: ts.length ? Math.max(...ts) : null, records: [...new Set(mine.flatMap((s) => s.records))] };
+}
+
 // ── The device's own rows → a path ───────────────────────────────────────────────────────────────
 
 export interface LiveFacts {
@@ -327,6 +345,9 @@ export interface LiveFacts {
   lanCidr?: string;
 }
 
+/** As `severityLabel` in api.ts, which cannot be loaded without Solid. */
+const severityOf = (n: number): Severity => (n <= 1 ? 'critical' : n === 2 ? 'high' : n === 3 ? 'medium' : 'low');
+const SEVERITY_TEXT: Record<Severity, string> = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low' };
 const NOT_REPORTED = 'Not reported by this device';
 const listed = (at: number) => `Last listed ${stamp(at)}`;
 const bytes = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
@@ -434,8 +455,8 @@ export function docFromDetection(d: DetectionRow, f: LiveFacts): PathDoc {
   const target = place(d.dst_ip, d.dst_port);
   const nodes: PathNode[] = [src, gatewayNode(f), {
     id: rule, kind: 'check', title: r.text || `Rule ${d.rule_id}`, sub: `Rule ${d.rule_id}`, group: 'gateway',
-    stop: drop ? (limited ? 'dropped' : 'blocked') : undefined,
-    facts: [['Decision', CLASS_TEXT[r.cls ?? 'unknown'] ?? CLASS_TEXT.unknown], ['Rule', String(d.rule_id)],
+    stop: drop ? (limited ? 'dropped' : 'blocked') : undefined, severity: severityOf(d.severity),
+    facts: [['Decision', CLASS_TEXT[r.cls ?? 'unknown'] ?? CLASS_TEXT.unknown], ['Rule', String(d.rule_id)], ['Severity', SEVERITY_TEXT[severityOf(d.severity)]],
       ['Heading for', target], ['Rule confidence', `${Math.round(d.confidence <= 1 ? d.confidence * 100 : d.confidence)}%`]],
   }];
   const seen = { id: d.id, ts: d.ts, evidence: 'observed' as const, confidence: null, source: 'Detection record' };

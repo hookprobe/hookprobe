@@ -1,6 +1,6 @@
 # Follow the packet: audit, gaps and proposal
 
-- **Status:** Proposal, with stage P0 implemented in `os/mission-control` on branch `feat/follow-the-packet`. Nothing in `os/kernel` or `os/neuro` is changed.
+- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: the first pass is in `main` (#3312), the second pass (section 5) follows it. Nothing in `os/kernel` or `os/neuro` is changed.
 - **Date:** 2026-12-29. Written against `main` at `e76ad0221`.
 - **Governs:** the "Follow the packet" page (`/investigate/trace`). It extends [ADR 0089](../adr/0089-evidence-graph-and-service-contracts.md) and does not replace any part of it.
 - **Kernel work:** asked for separately in [follow-the-packet-kernel-request.md](follow-the-packet-kernel-request.md).
@@ -34,7 +34,7 @@ total `nat_tx_fail`), traffic between two inside devices as a connection, and an
 
 | Need | Reusable today | Missing | Owner |
 |---|---|---|---|
-| Interactive graph, timeline, inspector | `.pcard`, `.tabs`, `Drawer`, `explain.ts` patterns, `parseRuleMsg` | The page itself | Mission Control (P0, this branch) |
+| Interactive graph, timeline, inspector | `.pcard`, `.tabs`, `Drawer`, `explain.ts` patterns, `parseRuleMsg` | The page itself | Mission Control (P0, done) |
 | Evidence class on every step | ADR 0089 words | Class, confidence and time on `/api/evidence/graph` edges | Kernel (K6) |
 | Ingress and egress interface | `in_if`, egress choice in `apcore.rs` | Fields on `/api/flows` | Kernel (K1) |
 | Address translation | The NAT row | Outside address and port on `/api/flows` | Kernel (K1) |
@@ -42,20 +42,25 @@ total `nat_tx_fail`), traffic between two inside devices as a connection, and an
 | Detection joined to its connection | Address and port match, a guess | Protocol, source port, flow id on a detection | Kernel (K2) |
 | "Allowed" as a recorded decision | A NAT row exists only after the checks pass | The device saying so | Kernel (K3) |
 | Send failed | `nat_tx_fail` total | A bit per connection | Kernel (K4) |
-| More than two hops from a device | `GraphTab::walk` | A bounded, paged walk (section 3.4) | Conductor and K-NIR (P1) |
+| From one device to others that share something with it | `/api/evidence/graph`, asked for each chosen address or rule | Done on the page (section 3.4). Still missing: class and time on the links; who else used an address **or its name** | Mission Control (done); Kernel (K6, K7) |
 | The same traffic seen at two points | Nothing | Second observation point, a match rule | Conductor (P2) |
+
+The kernel's own items cannot be closed from here: the user interface and the kernel ship in one image, so the page
+reads a new field in the same change that adds it, once its name is agreed.
 
 ## 3. Proposal
 
-### 3.1 Words: a proposed Amendment A7 to ADR 0089
+### 3.1 Words: no new node or edge kinds
 
-Not applied. The ADR's owner and the operator decide. Stage P0 needs none of it.
+The first version of this document proposed an Amendment A7 to ADR 0089. **It is withdrawn** after K-NIR's review
+([their answer](https://github.com/hookprobe/hookprobe/pull/3312), ADR 0089 A6.3b):
 
-- **Two node kinds:** `interface` (a port of this device, at most 16) and `rule` (a security rule that decided,
-  bounded by the loaded rules).
-- **Three edge kinds**, each written once per pair and counted, never once per packet: `entered_by`
-  (device → interface), `left_by` (address → interface), `decided_by` (device → rule). All Observed, written by
-  the kernel.
+| Proposed | Answer | What we do |
+|---|---|---|
+| `left_by` (address → interface) | No. Up to 48 % more edges, nearly always the same interface | A field of the path record (K1) |
+| `entered_by` (device → interface) | Possible, if it answers a question that the path record does not | We have none. The inside link is a field of the connection (K1) |
+| `decided_by` (device → rule) | The same | We have none. The device already links a rule to the address it fired on |
+
 - **Address translation is not an edge.** It lives as long as the connection. It is a field of the path record.
 - **"Unknown" is not a class.** It is the absence of an edge. Only a view may draw it, and only as a gap.
 
@@ -92,20 +97,42 @@ Rules the page enforces, each with a unit test:
 4. A step with no time of its own says so. It never borrows one.
 5. A journey that ends at a decision has nothing drawn after it. The intended destination is a fact in words.
 
-### 3.4 Traversal, for the graph server (P1)
+### 3.4 Traversal: through one chosen item at a time
 
-`WALK2(start, direction, max_depth, window, classes, cursor)`, breadth first, no recursion.
+The first version proposed a walk of four steps in the graph server. K-NIR measured it on a 20-day recording of 30 devices
+(ADR 0089 A6.3b):
 
-| Bound | Proposed value | When it is reached |
+| Walk from a device | Of the whole graph (median) | Cut short |
 |---|---|---|
-| Depth | 4 | The answer says `truncated: "depth"` |
-| Edges per node | 16, newest first | `truncated: "fanout"` and a cursor |
-| Edges per answer | 128 | `truncated: "answer"` and a cursor |
-| Visited nodes | 256, fixed array | `truncated: "visited"` |
-| Window | 7 days, the table's own | Older edges are not there |
+| 2 steps | 3 % | 0 % |
+| 4 steps, no bounds | 98 % | 0 % |
+| 4 steps, the bounds we proposed | 2.5 % | 96 % |
 
-These are starting values. The time per answer has to be measured on a CM5 before any of them is fixed. A walk
-that stops early always says why, so a short answer is never read as a complete one.
+What many devices share joins everything, so such a walk shows the whole network or an arbitrary piece of it. **There is no walk
+that runs on by itself, in the graph server or on the page.** The operator goes on through one item they chose.
+
+**On the page today** (`store/graphWalk.ts`, "Show linked evidence"), from the shipping route: an address, then a rule that fired on
+it, then another address that rule fired on, and what that one is linked to. The measurement above is of the graph server's graph,
+not of this route's; the reason holds here too, because one rule can fire on many devices.
+
+| Bound | Value | When it is reached |
+|---|---|---|
+| Requests | One for each choice, none before the first | |
+| Links away from the start | 4 | Said on the page |
+| Items | 96 | Said on the page |
+| Rules and targets in one answer, addresses for one rule | 8, 8, 16: the kernel's own (`path_parts`, `render_graph`) | The device does not say when it cut a list. The page says that there can be more |
+
+Nothing is asked twice, and a circle ends. Every link shown is one the device wrote. They come from detections, stopped traffic
+included, so the page says "sent traffic to" and not "connected to". It also says what the links leave out: when each was made, how
+sure the device is, and that the same rule on two devices does not mean they talked to each other.
+
+**From the graph server, once it ships:**
+
+| Question | Command | On the page |
+|---|---|---|
+| What did this device have to do with this address before? | `CMD_EXPLAIN`, `GET /api/graph/explain` (A4) | Built: the "Network history" card, for a detection, only where the device states `graph_explain` |
+| Who else used this address or name? | `CMD_USERS` (format 0.11), no route yet | Waits for the route (K7). **It has to ask for the name too:** in 34 % of the cases nobody else used the address, but another device had asked for the name. Until then "Other traffic to this address" says that a service can have several addresses |
+| When exactly, and more than 7 days back? | The event store HSDE (A6) | Later. Nothing of it is in heqk |
 
 ### 3.5 What the page can say today, honestly
 
@@ -131,18 +158,31 @@ most, and such a journey never ends as "Answered". A detection that names no add
 | File | Holds |
 |---|---|
 | `store/journey.ts` | The contract, the builder, live adapters, playback. No Solid, no fetch |
+| `store/graphWalk.ts` | The walk over the evidence graph, link after link. Pure |
 | `store/journeyLayout.ts` | Positions, left to right or top to bottom. Pure |
 | `store/journeyDemo.ts` | The demo journeys. Pure, fixed for a given clock |
 | `components/TraceApp.tsx` | The page |
 | `components/JourneyCanvas.tsx`, `JourneyTimeline.tsx`, `JourneyInspector.tsx` | The three linked views |
+| `components/JourneyLinked.tsx` | Linked evidence, inside the details |
 
 Entry points: a device's panel in My Network, a detection card, an incident's Graph tab, a connection in Observe,
 the gateway on the network map, and "other traffic to this destination" inside a trace.
 
+**How it looks** follows `DESIGN.md` and `brand/10-motion.md`:
+
+| What | How | Rule |
+|---|---|---|
+| A step that was seen, checked, stated, concluded, not seen | Solid, double, thin, dashed, dotted; always with the word | Meaning never rests on a line or a colour alone |
+| Blocked | Grey, filled badge | "Blocked by the device: grey, the work is done, so it is no alarm" |
+| Dropped at a limit | Grey, outlined badge | The same, told apart by shape and word |
+| How serious a rule is | The severity badge of the product, on the edge of the box | The only signal colour in the picture |
+| Traffic that moves | One point runs along the step, once, in 480 ms at most: full where it was seen, hollow where it is concluded, none where nobody saw it | A movement says something, then stops. With less motion asked for, nothing travels |
+| Demo data | "DEMO DATA · simulated data" on the trace and in the banner | The request's words and the brand's |
+
 ### 3.7 Resources
 
 - **Device:** no new kernel memory, no new request type. The page polls `/api/flows` and `/api/devices` every
-  10 s, the same as Observe, and only while it is open and visible.
+  10 s, the same as Observe, and only while it is open and visible. Linked evidence costs one request for each choice.
 - **Browser:** at most 256 connections and 256 detections are kept, in memory only.
 - **Image:** the added bytes are in section 5. No new dependency.
 
@@ -165,10 +205,10 @@ embedded page.
 
 | Stage | Content | Needs |
 |---|---|---|
-| P0 | Page, contract, demo journeys, entry points | Nothing. This branch |
-| P1 | Bounded walk of the graph | Conductor and K-NIR; the graph server in the shipping image, which is an operator decision |
+| P0 | Page, contract, demo journeys, entry points, linked evidence from the shipping route | Nothing. Done |
+| P1 | Who else used this address or name, with first and last time | `CMD_USERS` is built on the host (K-NIR). A route (K7), and the graph server in the shipping image: the operator said yes on 2026-12-29, its gates are open (ADR 0089 A6.3c) |
 | P2 | Interface, translation, decision and failed send per connection | Kernel request K1 to K5 |
-| P3 | The same traffic at two points | A second observation point; Amendment A7 |
+| P3 | The same traffic at two points | A second observation point and a match rule |
 
 ## 5. Report on stage P0
 
@@ -180,8 +220,10 @@ embedded page.
 - Folding the steps inside the gateway into one box that says how many it holds and how many were not seen directly.
 - Live updates every 10 s that change text in place. A connection that ends stays on the page as history. A
   device that stops answering is said, with the time of its last answer. A failed request is never shown as "nothing there".
-- Five demo journeys, labelled DEMO DATA: answered, blocked, many hops with a second uplink, a hop nobody saw,
-  and late and repeated records.
+- Six demo journeys, labelled DEMO DATA: answered, blocked, looked up and then flagged, many hops with a second HookProbe
+  node and a second uplink, a hop nobody saw, and late and repeated records.
+- A point that runs along each step as the timeline moves, a double line for verified steps, and the severity of a rule.
+- Linked evidence, through one chosen item at a time (section 3.4), and the network history of a detection where the device has it.
 - Entry points from My Network, Detect, Observe, the incident's Graph tab and the gateway's page.
 - The incident's Graph tab no longer joins live items with arrows. The device does not state an order for them.
 
@@ -190,33 +232,33 @@ test where one was possible. The serious ones made the page say more than the de
 connection that started later, "Answered" for a refusal, an answer pinned on one address, and a detection about the device
 itself drawn as traffic.
 
+**Second pass, the same day,** against the request and the written brand rules. It corrected one more claim: the many-hops
+demo called a router "observed" because it had answered a path test. That is inferred, and a unit test now holds every path
+test to it. It added the lookup-to-detection demo, the second node, the moving point, severity, the direction and source of
+each step, when a box was recorded, and linked evidence. A block changed from red to grey.
+
+**Aligned with K-NIR and the Conductor** (their answers of the same day): no walk of four steps, no Amendment A7, the network history
+card reused for a detection, and the kernel request put in the order that helps the graph most.
+
 **Changed outside the new files:** `obsLive.refetch` takes an optional row limit (default as before) and
 `detectLive` exports its read. No API, ontology, kernel or `os/neuro` change.
 
-**Checks run on 2026-12-29, on a Mac, not on a device**
+**Checks run on 2026-12-29**
 
-| Check | Result |
-|---|---|
-| Unit tests (`npm run test:unit`) | 102 passed, 0 failed |
-| Browser suite (`tests/ui/run.sh`), every spec | 618 passed, 0 failed, 10 skipped, in 61 specs; 58 of them are this page's. The skipped ones need the Python package `cryptography`, which this Mac does not have |
-| Type check (`astro check`) | 0 errors |
-| Production build | Passed, 29 pages |
-| Brand check, release check, SPDX check, shipping guard | Passed |
-| CI wiring check (`g0_wiring.py`) | Not run: this Mac has no PyYAML |
+| Check | First pass (#3312) | Second pass |
+|---|---|---|
+| Unit tests | 102 passed | 111 passed |
+| Browser suite, sample data and mocked device answers | 630 passed in CI | 650 passed, 0 failed, 10 skipped (a Python package is missing on that computer; CI has it) |
+| heqk in QEMU with a real browser (gate g3) | Passed in CI, 14 live checks. None of them opened this page | Not run yet. A live spec for this page is added (`tests/ui/specs/live/follow-the-packet.mjs`); it has only been tried on a stand-in that answers like the kernel source |
+| Type check, brand lint, licence headers, release check, shipping guard | Passed | Passed |
 
-The browser suite ran on Chromium build 1254, the one installed here. The repository's Playwright names build 1260.
+Both passes together add 26,026 bytes to the embedded page, compressed. The size of the shipping image with them has not been
+measured here; the kernel build in CI checks it against its limit. **Nothing has been tried on a CM5.**
 
-**Not run:** `mc-e2e.sh`, `validate.sh`, QEMU, fuzz and CM5. No kernel source changed, but the page is embedded in
-the kernel image, so `mc-e2e.sh` and the image size gate have to pass before this ships. Nothing here is a metal result.
+**Open**
 
-**Size:** the web files grow by 21,954 bytes compressed (gzip -9, as `build.rs` stores them), from 253,667 to 275,621. The last
-kernel build on `main` (4b6b119d6, 2026-12-29) had 249,896 bytes left under the 3,137,736 limit, so this takes about 9% of
-what is left. This is worked out, not measured on a built kernel.
+1. The kernel request, K1 to K7: agreed or not, and in which order. We ask for K2 first.
+2. The gates before the graph server ships (ADR 0089 A6.3c). They are HomePods', not this page's.
 
-**Open decisions**
-
-1. The colour of a blocked step. This page uses the critical red border the request asked for. `DESIGN.md` says a
-   block by the device is grey, because the work is done.
-2. The label. The request asked for "DEMO DATA"; the brand's words are "Sample data" or "Simulated data". The page says
-   "DEMO DATA · simulated".
-3. Amendment A7 (section 3.1), and whether the graph server goes into the shipping image. Both are needed before P1.
+Decided by the brand rules, and open to change by the operator: a block is grey (the request asked for red), and demo data
+carries both "DEMO DATA" and "simulated data".

@@ -2,11 +2,19 @@
 
 - **To:** the owner of `os/kernel` (HomePods).
 - **From:** the Mission Control session, for [follow-the-packet.md](follow-the-packet.md).
-- **Date:** 2026-12-29, against `main` at `e76ad0221`.
-- **Status:** Request. Not agreed, not started. No kernel file is changed on this branch.
+- **Date:** 2026-12-29. Line numbers checked against `main` at `97f02fba4`.
+- **Status:** Request. Not agreed, not started. No kernel file is changed by this.
+- **Aligned with** K-NIR's review (#3312, ADR 0089 A6.3b and A6.3c in #3314) and the Conductor's KR-15.
 
-The page works without any of this and says "not reported" where a field is missing. Each item is
-independent. K1 gives the most for the least: every value is already in the NAT table.
+The page works without any of this and says "not reported" where a field is missing. Each item is independent.
+
+| Order | Item | Why there |
+|---|---|---|
+| 1 | **K2**, protocol, source port and connection of a detection | K-NIR: it helps the graph most. A guessed join becomes a seen one. It also touches the record that HSDE takes in (KR-15, question 3), so both are better decided once |
+| 2 | **K1**, facts already held on `/api/flows` | The most for the least: every value is already in the NAT table |
+| 3 | **K7**, who else used this address or name | Needs the graph server in the image; goes with that work |
+| 4 | K3, K4, K5 | Each closes one gap in the picture |
+| Last | K6 | Only for the time before the graph routes ship, see there |
 
 ## K1. Four facts already held, on `/api/flows`
 
@@ -28,6 +36,9 @@ page can say the answer came from this destination. With more it cannot. And `"r
 `Det` (`mcstate.rs:114`) has no protocol and no source port, so a detection cannot be tied to a connection.
 Wanted on a detection row: `proto`, `src_port`, and `flow` (the `/api/flows` id) when a mapping exists.
 
+With `proto` and `src_port` alone the page can find the connection by itself, exactly, while it is listed. So if room is short, `flow`
+can go.
+
 This grows a record that is also sealed and restored across restarts. If the record cannot grow, keep the three
 values for the RAM ring only and leave them out of restored rows. The page treats a missing key as "not reported".
 
@@ -48,10 +59,26 @@ would let the page end a journey at "not sent" instead of "handed out".
 the NAT row, the policy names and the interface names. No new storage. Stated as `"flow_path": true` at the top of
 `/api/capabilities`, so the page asks only a build that has it.
 
-## K6. Class, confidence and time on `/api/evidence/graph` edges
+## K6. Class and time on `/api/evidence/graph` edges
 
-`path_json` (`mcstate.rs:1088`) writes `src`, `type`, `dst`. Adding `class`, `confidence_permille` and `ts` gives
-the shipping graph the same words the bench routes already use (`graphhost.rs:413`).
+This is KN-5 for the shipping route. `path_json` (`mcstate.rs:1088`) writes `src`, `type`, `dst`. The bench routes already serve class and
+confidence (`graphhost.rs:413`), with the fixed value per kind of edge that the operator decided on 2026-12-22. **If those routes ship soon,
+leave this out.** If not, `class`, `confidence_permille` and `ts` by the same rule would do.
+
+One small part is worth having either way: the answer cuts its lists without a word, 8 rules and 8 targets for an address (`path_parts`),
+16 addresses for a rule (`render_graph`). A `"truncated":true` when a list was cut lets the page say "this is all" or "there is more".
+Today it can only say that there may be more. The page asks this route once for each item the operator opens.
+
+## K7. Who else used this address or name
+
+`GET /api/graph/users`, beside the walk route, over `CMD_USERS` (graph server format 0.11, #3314). It is K-NIR's proposal, and we second it.
+
+- **Both questions in one answer:** the address, and the name it was reached under, each with its devices, first and last time and count. By
+  address alone the page would say "only this device" in 34 % of the cases where another device had asked for the name.
+- Which name belongs to the address is known to the device and not to the page, so please resolve it there, and say of each name whether it
+  was said or joined (D2).
+- Devices as `/api/devices` names them, not as slots. A device whose lease is younger than the record is not named, as in A4.
+- Stated as `"graph_users": true` in `/api/capabilities`, like `graph_explain`.
 
 ## Conditions we ask for on all of them
 
