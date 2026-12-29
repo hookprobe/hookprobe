@@ -258,3 +258,5 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 15. Decided 2026-12-29, all three, and **built** the same day: the client stores the date a file was last changed,
     sealed with its name, and gives it back; a new date alone sends nothing; creation date, rights, owner and tags are
     not kept (`docs/storage/file-dates.md`, "As built"). Tested on the Mac only.
+17. Open since 2026-12-29: how a renewed Shield list reaches a device over HTP v2, confirmed by two of three witnesses
+    (ADR 0093, proposed, five decisions, nothing built).
