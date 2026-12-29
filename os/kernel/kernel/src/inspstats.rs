@@ -49,5 +49,6 @@ pub fn write_json(w: &mut dyn Write) {
     for (i, (name, s)) in NAMES.iter().zip(S.iter()).enumerate() {
         let _ = write!(w, "{}\"{}\":{}", if i > 0 { "," } else { "" }, name, s.load(Relaxed));
     }
-    let _ = write!(w, ",\"wan_events_suppressed\":{}}}", crate::rules::WAN_EVENT_SUPPRESSED.load(Relaxed));
+    let _ = write!(w, ",\"wan_events_suppressed\":{},\"dns_inside_answers\":{},\"dns_zero_answers\":{}}}", crate::rules::WAN_EVENT_SUPPRESSED.load(Relaxed),
+        crate::dnswatch::private_seen(), crate::dnswatch::zero_seen()); // rule 151: every such answer; those that were 0.0.0.0 or `::`
 }
