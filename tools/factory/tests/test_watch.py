@@ -117,6 +117,8 @@ class Gaps(unittest.TestCase):
         self.assertEqual(one["id"], watch.gaps(ROOT, self.PART, self.MISSED.replace(":45:", ":46:"))[0]["id"])
         self.assertNotEqual(one["id"], watch.gaps(ROOT, self.PART, self.MISSED.replace("true", "false"))[0]["id"])
         self.assertEqual(watch.gaps(ROOT, self.PART, "\n"), [])
+        rows = [x for x in watch.gaps(ROOT, self.PART, "b.rs:3:1: z\na.rs:12:1: y\na.rs:9:10: x\na.rs:9:4: w\n")[0]["body"] if x.startswith("| `")]
+        self.assertEqual([x.split("|")[1].strip() for x in rows], ["`a.rs` line 9:4", "`a.rs` line 9:10", "`a.rs` line 12:1", "`b.rs` line 3:1"])
         for part, text in ((self.PART, "what is this\n"), ("os/kernel/hal", self.MISSED), ("../x", self.MISSED)):
             self.assertRaises(ValueError, watch.gaps, ROOT, part, text)
 
