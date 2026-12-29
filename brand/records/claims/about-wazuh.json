@@ -1,6 +1,7 @@
 {
   "id": "about-wazuh",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3229", "seal": "6016ea9e94abd9bb"},
   "claim": "Wazuh is free and open source, and puts an agent on each system it watches.",
   "status": "Read at the source",
   "link": "https://github.com/wazuh/wazuh",

@@ -1,6 +1,7 @@
 {
   "id": "about-elastic-security",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3229", "seal": "6ae78c38067e8310"},
   "claim": "Elastic Security runs in the cloud, on your own premises and in air-gapped networks.",
   "status": "Read at the source",
   "link": "https://www.elastic.co/security",

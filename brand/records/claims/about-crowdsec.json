@@ -1,6 +1,7 @@
 {
   "id": "about-crowdsec",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3229", "seal": "e54d073b5895deba"},
   "claim": "CrowdSec is open source under the MIT licence and covers intrusion detection and prevention.",
   "status": "Read at the source",
   "link": "https://github.com/crowdsecurity/crowdsec",

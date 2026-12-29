@@ -1,6 +1,7 @@
 {
   "id": "about-ossec",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3229", "seal": "cf2ae29518f4b1c7"},
   "claim": "OSSEC is an open-source intrusion detection system for hosts.",
   "status": "Read at the source",
   "link": "https://www.ossec.net/",
