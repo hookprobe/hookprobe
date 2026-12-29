@@ -1111,3 +1111,14 @@ The operator accepted ADR 0095 on 2026-12-29. Asked now: a review of `docs/adr/0
 | 2 | Is there a number for each start of the device that only goes up? | It orders the events of two starts |
 | 3 | Do detections fit the record: device, time, how far the clock is trusted, eight numbers of 32 bits? | Today's record of 24 bytes would go into the eight numbers |
 | 4 | The kernel fills in who writes, for which tenant, and whether the writer saw it or concluded it | One queue for each source is enough for that |
+
+**Answered by the kernel session, 2026-12-29 11:41Z:**
+
+1. Yes. The export queue works like this today; a dropped event uses up its number.
+2. Yes, on a device with a disk: a 64-bit count of starts in the sealed snapshot. It begins at 1 again after a factory reset or when the snapshot is lost. Without a disk there is none, so the record needs a value for "unknown". Whether two starts can share a number when the power goes before the first save is not checked.
+3. They fit. The clock has three states: not set, set from the board's clock, confirmed by the network. `Clock` has these three.
+4. Agreed, one queue for each source.
+
+**Follows for the record, not built:** the start is 32 bits there and 64 here; 0 has to mean "unknown"; two starts with the same number must not be taken for one.
+
+**Added by K-NIR, open:** which number of a device outlives a restart (without it neither the refill of the graph nor erasing one person works); a way in for names of websites, which do not fit the 32 bytes; and whether a flood rule stops a scan before it reaches such a queue, and at what rate.

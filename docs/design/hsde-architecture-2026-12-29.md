@@ -73,7 +73,7 @@ where a general database needs a lookup for each event. The numbers are bounded 
 | Only detections are records today (24 bytes, a ring of 64). Flows, DNS and sign-ins are counters or tables | **Phase 2 starts with detections.** Every other kind is a new record with a cost in the packet path, and is counted on the bench first |
 | No sequence number for each producer yet | HSDE needs one without gaps. A full queue leaves a gap that is recorded; numbers are never given again |
 | 64 MB may be possible, 256 MB beside a model is not promised | 16 MB for a home stays the target, 64 MB the upper limit on a CM5 |
-| Customer data: 365 days at most, gone within 30 days on request, copies too | One key for each tenant answers this for a customer. **For one person inside a tenant** the segments are written anew without them, within the 30 days; copies must follow. This decides the block format and is tested in Phase 4 |
+| Customer data: 365 days at most, gone within 30 days on request, copies too | One key for each tenant answers this for a customer. **For one person inside a tenant** the segments are written anew without them, within 28 days (section 6); copies must follow. This decides the block format and is tested in Phase 4 |
 | Website numbers | Day and hour totals only, no visitor as an event |
 | Speed checks in CI | Count rows, bytes, blocks and memory; measure seconds only on the bench |
 | CM5 time | Packing and counting on the A76 can share a session with another test, with the operator's word |
@@ -205,11 +205,22 @@ Ordinary saves then write at most about 0.15 GB a day instead of 1.8 GB with 5 s
 
 **Disk, estimate,** with 29 bytes an event, prepared answers included (measured on generated data; real data will differ):
 
-| Events a second | A day | 30 days |
-|---|---|---|
-| 100 | 0.25 GB | 7.5 GB |
-| 1,000 | 2.5 GB | 75 GB |
-| 100,000 | 251 GB | 7.5 TB |
+| Events a second | A day | 30 days | One year |
+|---|---|---|---|
+| 1, a home with 64 devices | 2.5 MB | 75 MB | 0.9 GB |
+| 100 | 0.25 GB | 7.5 GB | 92 GB |
+| 1,000 | 2.5 GB | 75 GB | 0.9 TB |
+| 100,000 | 251 GB | 7.5 TB | 92 TB |
+
+So a home can have its year. A large site reaches as far back as its disk, and is told how far.
+
+**How long events are kept** (operator, 2026-12-29)
+
+- **One year at most, every kind.** Longer only for a purpose of its own, written down. The reason for the year belongs into the product's text for people (ADR 0089, A6.4, which also names the articles of the GDPR; not legal advice).
+- **A person asks for their data to be deleted:** done in **28 days at most**, in every copy. The operator's limit is 30; one month can have 28 days.
+- **HSDE's blocks stay out of the storage snapshots.** Those are kept for 30 days and can be locked for as long, so they would hold on to what was to be deleted for longer than the 28 days.
+- **No flows, DNS or sign-ins of HSDE in a shipped image** before one person's data can be erased and that is tested. K-NIR proposed it, the kernel session and the Conductor agree. This needs a number of a device that outlives a restart; the kernel session is asked.
+- **A year is only worth something if nobody can push it out.** K-NIR sent a recorded home through `intake` with one device that scans: 1,000 connections a second for an hour take the place of 47 days, so a year is gone in under 8 hours (a model of the disk, temporary layout). Needed before the format is fixed, **not built:** a limit of places for each device in a lane, one line "many addresses" with a count for what is above it, and a share of the ring for each device.
 
 **Wear.** One small save in HPSF writes about 15 to 28 blocks of 4 KiB (measured with its own test: a path of 12, the data, the commit), so
 the save interval matters more than the packing. Estimate with 26 blocks: every second 9.2 GB a day; **every 5 seconds 1.8 GB**; every minute 0.15 GB.
@@ -307,5 +318,5 @@ Licences were read on the crates' pages; `cargo deny` decides before anything is
 2. **How much a power cut may cost:** proposed up to 60 seconds of ordinary events; alerts, actions and sign-ins are saved at once; while more follow, together once a second (decided later the same day). (The first draft said 5 seconds; that wears the disk 12 times more.)
 3. **No separate journal,** as HPSF already saves all or nothing.
 4. **No SQL on the device,** only typed questions.
-5. **How long events are kept:** proposed 30 days for flows and DNS, one year for alerts and sign-ins, as far as the disk allows, and the real reach is shown.
+5. **How long events are kept: every kind for up to one year, as far as the space allows.** The newest replace the oldest, and the real reach is shown. *Changed by the operator later the same day; the accepted text said 30 days for flows and DNS.* A request to delete one person's data is a different thing: see "How long events are kept" in section 6.
 6. **An amendment to ADR 0089:** HSDE is the long memory of the one evidence graph, with its vocabulary. The kernel session and K-NIR have to agree first.

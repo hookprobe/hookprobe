@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0095 — What an installed program may do: rights in the manifest
 
-**Status:** ✅ **Accepted by the operator 2026-12-29**, all three points at the end, proposed by the Conductor the same day. Who may sign stays as it was (D7). The kernel session's review is still open; a change of a rule from it goes back to the operator. Direction from the operator, the same day: users want to install programs of their own
+**Status:** ✅ **Accepted by the operator 2026-12-29**, all three points at the end, proposed by the Conductor the same day. Who may sign stays as it was (D7). The kernel session has reviewed it the same day: no rule changes; the two sentences it asked for are marked below. Direction from the operator, the same day: users want to install programs of their own
 on heqk, and it must be easy to write one. The kernel session agreed to the split of the work and asked that **rights come before
 installing without a restart.** Nothing is enforced yet: `os/kernel/**` belongs to the kernel session.
 **Extends:** [0074](0074-heqk-signed-workload-loader.md), whose D4 leaves rights to a later record. **Keeps:** [0023](0023-enforcement-separation.md)
@@ -21,7 +21,7 @@ that the kernel does not know, somebody has to say what it may do. Three rules f
 ### D1. Nothing by default, and only from the signed manifest
 
 Rights stand in the manifest, under the package's signature. The kernel gives those and no others. A program has no way to ask for more while it runs.
-An unknown right refuses the whole package. A kernel from before this record refuses any package with rights, because it finds a reserved byte that is not zero.
+An unknown right refuses the whole package. A right that this kernel knows and cannot give yet does the same *(kernel's review)*: `Store` is one, since the data volume has no region for it today. A kernel from before this record refuses any package with rights, because it finds a reserved byte that is not zero.
 
 ### D2. Five rights in format 1
 
@@ -32,6 +32,8 @@ An unknown right refuses the whole package. A kernel from before this record ref
 | `Web` | 1 to 1,024 KiB an answer | Passes on requests under D3 |
 | `Store` | 1 KiB to 16 MiB | Reads and writes by number inside the program's own area; the kernel adds the program's identity itself |
 | `Timer` | every 10 s to 24 h | Calls it no earlier |
+
+**A large answer goes over in pieces** *(kernel's review)*: `Io` is 64 KiB at most and `Web` up to 1 MiB, so an answer may take several calls, each with its own budget. A program must be able to go on where it stopped.
 
 The numbers are first values. The kernel session may lower them when it has measured the memory.
 
