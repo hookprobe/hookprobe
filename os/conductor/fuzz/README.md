@@ -16,6 +16,7 @@ and nothing ships from it.
 | `hsp_command` | a paired device, up to 48 commands in a row on a real volume | every answer is in the profile; another device's namespace does not change; a scrub finds nothing lost; an honest upload is still taken |
 | `app_rights` | whoever brings a program | one encoding; every amount inside its limits |
 | `hsde_intake` | a program that brings events | each number of a source is kept or counted as lost, once, also when saves fail |
+| `hsde_log` | a damaged disk | it is refused, or every page is read whole; a save after it can be read |
 | `hsde_pack` | a damaged disk (the block is authenticated first) | no panic; what is unpacked comes back after packing |
 
 Not covered here: sealed records and signed key records, where a fuzzer cannot make a right tag or signature

@@ -133,6 +133,15 @@ Every event has: `id` (device, start number, counter), `kind`, `schema`, `tenant
 - **"At once" has one limit (decided by the operator 2026-12-29):** the first alert, action or sign-in is saved at once. While more follow, all of them are saved together once a second. Without this a flood of alerts could wear out the disk. A power cut then costs at most the last second of them, and only during such a series.
 - Memory: 440 bytes for each place in the lanes, five kinds together. 1,024 places are 0.45 MB.
 
+**Saving the newest events is built too** (`hsde-store::log`, 2026-12-29, on the build host, in a temporary layout):
+
+- A ring of pages in HPSF. A batch and the head that names it last together or not at all; no journal.
+- A failed save is repeated with the same batch at the same places, so no event is there twice, also when the failed save had reached the disk.
+- Every start leaves a mark. An answer over this place has to say that events may be missing there which nobody counted.
+- **Tested with a power cut after every write** of two series of saves, unconfirmed writes lost, kept or torn: what is found is always a whole save, and never less than the last confirmed one. A store that fails at each step in turn loses and doubles nothing. *This is a simulated disk. A physical power cut stays a gate of its own.*
+- **One small save writes 27 blocks of 4 KiB** (measured on that disk), as the estimate of 26 in section 6 assumed.
+- The layout holds events as they come, 80 bytes each. The packed one follows after the figures of the A76 (KR-13).
+
 ## 4. Storage format (deliverable 4)
 
 | Part | Choice | Why |

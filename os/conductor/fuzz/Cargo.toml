@@ -111,3 +111,10 @@ path = "fuzz_targets/hsde_intake.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "hsde_log"
+path = "fuzz_targets/hsde_log.rs"
+test = false
+doc = false
+bench = false

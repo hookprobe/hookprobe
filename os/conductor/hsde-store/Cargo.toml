@@ -1,7 +1,7 @@
 # hsde-store: the storage half of HSDE, the HookProbe Security Data Engine
-# (docs/design/hsde-architecture-2026-12-29.md, accepted by the operator 2026-12-29). Today it holds phase 1b only: the
-# packing of one block of numbers, and a speed test of it for the CM5. The format is NOT fixed until that test has run
-# on an A76. no_std, no alloc, no unsafe, no floating point, no dependency.
+# (docs/design/hsde-architecture-2026-12-29.md, accepted by the operator 2026-12-29). Today it holds the
+# packing of one block of numbers with a speed test for the CM5, the way in for events, and the newest events on the disk.
+# No format is fixed until that test has run on an A76. no_std, no alloc, no unsafe, no floating point, no dependency.
 [package]
 name = "hsde-store"
 version = "0.0.26"
@@ -13,3 +13,7 @@ license = "LicenseRef-HookProbe-HRL-1.0"
 path = "src/lib.rs"
 
 [dependencies]
+
+# For the tests only: the store that a device has, and a disk that loses power.
+[dev-dependencies]
+hpsf = { path = "../hpsf", features = ["sim"] }
