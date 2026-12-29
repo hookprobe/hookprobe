@@ -282,7 +282,8 @@ fn text_that_would_read_the_same_but_is_not_right() {
         let zero = if whole[1] == 0x82 { der(0x30, &[&whole[4..], &[4, 1, 0]]) } else { zero };
         let text = as_text(&zero);
         assert_eq!(read(&text), Some(zero), "{more}");
-        assert_eq!(read(&text.replacen('A', "!", 1)), None, "a letter that is none, in place of a zero");
+        let (first, body) = text.split_once('\n').unwrap();
+        assert_eq!(read(&format!("{first}\n{}", body.replacen('A', "!", 1))), None, "a letter that is none, in place of a zero");
         match text.matches('=').count() {
             0 => assert_eq!(read(&text.replace("\n-----END", "A===\n-----END")), None, "three signs stand for nothing"),
             2 => {
