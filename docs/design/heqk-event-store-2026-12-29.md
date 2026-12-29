@@ -136,6 +136,30 @@ year is 16.2 million events. Each segment keeps one line per relation. Mac, midd
 - Our size: 5.9 bytes an event with four columns, and 2.0 more for the relations.
 - ClickHouse's daily totals are finer than ours (a segment here holds about 1.5 days) and are read from files, ours from memory. Part of its 1 ms is reading and planning the question.
 
+### Fourth prototype: node numbers, interleaved packing, several cores
+
+5 million generated events, Mac, in memory, milliseconds, middle of 9 runs (ClickHouse: 7). ClickHouse stands with its fastest of three set-ups
+(files, files with prepared totals, memory) for each question and number of cores. All answers equal a plain count; ClickHouse's equal SQLite's.
+
+| Question | Ours, 1 core | Ours, 4 | Ours, 8 | ClickHouse, 1 core | ClickHouse, 4 | ClickHouse, 8 |
+|---|---|---|---|---|---|---|
+| Events per hour and kind, 24 h (second prototype) | **0.18** | not needed | not needed | 1.8 | 1.3 | 1.2 |
+| Top 10 senders, 7 days | **0.15** | **0.10** | 0.16 | 7.2 | 3.4 | 3.1 |
+| One rare address (second prototype) | **0.03** | not needed | not needed | 1.1 | 0.7 | 0.8 |
+| Different targets, exact, 24 h | **1.0** | **0.75** | **0.46** | 4.0 | 2.7 | 2.6 |
+| Latest event of every sender (standing) | **0.008** | not needed | not needed | 2.8 | 3.0 | 3.0 |
+| Total bytes (stored sums) | **0.005** | not needed | not needed | 0.5 | 0.5 | 0.5 |
+| **Unplanned:** total of two columns, read | 1.4 to 1.7 | **0.4 to 0.5** | **0.2** (once 1.3) | 1.4 | 0.8 | 0.7 |
+| **Unplanned:** one port and protocol, 30 days | **2.2 to 2.8** | **0.7 to 0.8** | **0.36** | 11.2 | 3.6 | 2.2 |
+| **Unplanned:** top 10 targets, two filters | **3.2** | **0.9** | **0.47** | 8.3 | 2.9 | 2.1 |
+
+- **Not equal work:** ClickHouse also reads and plans the question, which can be a good part of the times under 1 ms. The large differences do not come from that.
+- **The standing answer is paid for on writing;** writing with everything runs at 6.8 million events a second on one core.
+- Size: 25.6 bytes an event, and 1.6 for the totals. ClickHouse: 26.0, and 34.0 with its prepared totals.
+- **Without vector instructions** the three unplanned questions take 4.5 to 5.2 ms on one core, 1.1 to 1.3 on four.
+- In the home test, "what is new in the last 7 days" went from 4 ms to under 0.001 ms with a standing list.
+- **Still open:** disk, checksums, encryption, several questions at once, and the CM5, where four cores share a much slower memory.
+
 ## 4. Order of work
 
 | Step | Result | Done when |
