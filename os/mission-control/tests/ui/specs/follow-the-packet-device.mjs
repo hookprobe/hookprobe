@@ -64,6 +64,10 @@ export default async function (t) {
   flows = [F({ resp_bytes: 10 })]; await poll();
   await node('203.0.113.9').click(); await page.waitForTimeout(100);
   ok(/4\.9 KB/.test(await details()), 'live update: an answer that was overtaken is ignored');
+  await page.click('button:has-text("Fold the steps")'); await page.waitForTimeout(100);
+  flows = [F({ resp_bytes: 9000 })]; await poll();
+  ok(/8\.8 KB/.test(await details()) && await page.locator('.jn').count() === 4 && await vis(page.locator('button:has-text("Show the steps")')), 'live update: what the operator folded stays folded');
+  await page.click('button:has-text("Show the steps")'); await page.waitForTimeout(100);
   flows = [F({ id: 'flow:heqk:4:99', src_port: 51001, dst_ip: '203.0.113.10' })]; await poll();
   ok(/History: the device no longer lists this/.test(await text('.tr-head')) && /Last listed/.test(await facts()) && await page.locator('.jn').count() === 6, 'ended connection: kept and marked as history');
   down = true; await poll();

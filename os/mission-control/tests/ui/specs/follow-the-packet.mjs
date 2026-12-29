@@ -2,7 +2,8 @@
 // "Follow the packet" (/investigate/trace, TraceApp.tsx; docs/design/follow-the-packet.md): the demo journeys.
 //  - answered, blocked, looked up and flagged, many hops, a hop nobody saw, late and repeated records;
 //  - a point runs along a step when the timeline moves: full where it was seen, hollow where concluded, none where not seen;
-//  - picture, timeline and details share one selection; playback both ways; folding; filters;
+//  - picture, timeline and details share one selection; playback both ways; filters; the picture stands at full size, and a
+//    path that is too wide for that comes with the gateway's own steps folded;
 //  - a phone gets the path from top to bottom. A device's own rows: follow-the-packet-device.mjs.
 export default async function (t) {
   const { page, ok, go, vis, seen, shot } = t;
@@ -26,6 +27,15 @@ export default async function (t) {
   ok(await line('observed') === 'none' && await line('inferred') !== 'none', 'lines: seen is solid, inferred is dashed');
   const width = (cls) => page.locator(`.jc-pic .jw--${cls} .jw-line`).first().evaluate((e) => getComputedStyle(e).strokeWidth);
   ok(await page.locator('.jc-pic .jw-core').count() === 1 && await width('verified') !== await width('observed'), 'lines: verified is a double line, observed a single one');
+  const room = () => page.locator('.jc-view').evaluate((e) => e.scrollWidth - e.clientWidth);
+  ok(/100%/.test(await text('.jc-tools')) && await room() <= 0, 'layout: six boxes stand at full size, so no word is smaller than 11 px');
+  ok(await page.locator('.jn--destination').evaluate((e) => { const c = getComputedStyle(e); return c.borderRightWidth === c.borderLeftWidth; }), 'layout: the destination has the same edge as every box');
+  const chip = (name) => page.locator('.tr-classes .l0-chip', { hasText: name }).evaluate((e) => { const c = getComputedStyle(e); return { h: e.getBoundingClientRect().height, line: c.borderTopColor, fill: c.backgroundColor }; });
+  const chipOn = await chip('Inferred');
+  await page.click('.tr-classes .l0-chip:has-text("Inferred")');
+  const chipOff = await chip('Inferred');
+  await page.click('.tr-classes .l0-chip:has-text("Inferred")');
+  ok(chipOn.h < 36 && chipOn.line === chipOff.line && chipOn.fill !== chipOff.fill, 'evidence filters: "on" is a quiet background, not a bright edge');
   ok(/First recorded \d\d:\d\d:\d\d/.test(await details()) && /demo:106/.test(await details()), 'box details: when it was recorded and by which records');
   await shot('demo-answered', true);
 
@@ -41,11 +51,19 @@ export default async function (t) {
 
   t.at = 'moving point';
   // The animation is held at its start, so the check does not depend on how fast this machine draws.
-  await page.evaluate(() => { const a = Element.prototype.animate; window.__runs = []; Element.prototype.animate = function (k, o) { const r = a.call(this, k, o); window.__runs.push({ hollow: this.classList.contains('jc-dot--hollow'), ms: o.duration, x: k.map((f) => parseFloat(f.transform.slice(10))) }); return r; }; });
+  await page.evaluate(() => { const a = Element.prototype.animate; window.__runs = []; Element.prototype.animate = function (k, o) { const r = a.call(this, k, o); window.__runs.push({ hollow: this.classList.contains('jc-dot--hollow'), ms: o.duration, easing: o.easing, x: k.map((f) => parseFloat(f.transform.slice(10))) }); return r; }; });
   const runs = async (act) => { await page.evaluate(() => { window.__runs = []; }); await act(); await page.waitForTimeout(120); return page.evaluate(() => window.__runs); };
   await row('translated').click();
   const on = await runs(() => button('Step on').click());
   ok(on.length === 1 && !on[0].hollow && on[0].x.at(-1) > on[0].x[0] && on[0].ms > 0 && on[0].ms <= 480, 'moving point: one step on, along the line, full where it was seen');
+  ok(/cubic-bezier/.test(on[0].easing), 'moving point: the brand\'s standard curve');
+  await row('translated').click();
+  await page.evaluate(() => { window.__hold = Element.prototype.animate; Element.prototype.animate = function (k, o) { const r = window.__hold.call(this, k, o); r.pause(); window.__held = r; return r; }; });
+  await button('Step on').click(); await page.waitForTimeout(80);
+  const isOff = () => node('Main uplink').evaluate((e) => e.classList.contains('jn--off'));
+  const under = await isOff();
+  await page.evaluate(() => { window.__held.finish(); Element.prototype.animate = window.__hold; }); await page.waitForTimeout(80);
+  ok(under && !(await isOff()), 'moving point: the next box lights up when it arrives, not when it leaves');
   const back = await runs(() => button('Step back').click());
   ok(back.length === 1 && back[0].x.at(-1) < back[0].x[0], 'moving point: one step back runs the other way');
   await row('sent out').click();
@@ -112,19 +130,27 @@ export default async function (t) {
   ok(await step('then connected').evaluate((e) => /Inferred/.test(e.innerText)) && await vis(page.locator('.jn-sev.sev--medium')), 'demo 6: the lookup is joined only as inferred, and the rule shows its severity');
   await shot('demo-flagged', true);
 
+  const inView = (verb) => step(verb).evaluate((e) => { const v = e.closest('.jc-view').getBoundingClientRect(), b = e.getBoundingClientRect(); return b.left >= v.left && b.right <= v.right; });
+
   t.at = 'demo: many hops';
   await go('/investigate/trace/?demo=multihop', 1500);
   const times = await page.locator('.jt-row:not(:has-text("other path")) .jt-time').allInnerTexts();
   ok(times.length === 8 && times.every((x) => /^\d\d:\d\d:\d\d/.test(x)), 'demo 3: every hop taken has a time');
   ok(/Observed/.test(await step('received by').innerText()) && /HookProbe node/i.test(await node('Building gateway').innerText()) && /Inferred/.test(await step('next hop').innerText()), 'demo 3: a second HookProbe node saw it; the router after it is only inferred');
   ok(await page.locator('.jw--alt').count() === 2 && /could use/.test(await text('section[aria-label="Related"]')), 'demo 3: the other path is drawn beside and listed');
+  const css2 = (cls, k) => page.locator(`.jc-pic .jw--${cls} .jw-line`).first().evaluate((e, p) => getComputedStyle(e)[p], k);
+  ok(await css2('declared', 'strokeDasharray') !== 'none' && parseFloat(await css2('declared', 'strokeWidth')) < parseFloat(await css2('inferred', 'strokeWidth')), 'lines: only stated is broken too, and thinner than concluded');
+  ok(/Show the steps/.test(await text('.jc-foot')) && /2 steps inside/.test(await node('This gateway').innerText()) && await room() <= 0 && /100%/.test(await text('.jc-tools')), 'long path: comes folded, at full size, and fits');
   await shot('demo-multihop', true);
-  ok(await vis(page.locator('.jc-more')), 'long path: it says that it goes on');
+  ok(!(await vis(page.locator('.jc-more'))), 'long path: folded, nothing says that it goes on');
+  await page.click('button:has-text("Show the steps")'); await page.waitForTimeout(150);
+  ok(await vis(page.locator('.jc-more')) && await room() > 0, 'long path: opened, it keeps its size and says that it goes on');
+  await page.click('.jc-tools button:has-text("Fit")'); await page.waitForTimeout(150);
+  ok(await room() <= 0 && !/100%/.test(await text('.jc-tools')), 'long path: Fit shows all of it, smaller, because the reader asked');
   await page.click('button:has-text("Fold the steps")'); await page.waitForTimeout(150);
-  ok(!(await vis(page.locator('.jc-more'))), 'long path: folded, it fits');
-  await page.click('button:has-text("Show the steps")');
+  await button('First').click(); await row('translated').click(); await page.waitForTimeout(150);
+  ok(await step('translated').getAttribute('aria-pressed') === 'true' && await inView('translated'), 'long path: a step inside the folded gateway opens it and is in view');
   await button('First').click(); await page.waitForTimeout(150);
-  const inView = (verb) => step(verb).evaluate((e) => { const v = e.closest('.jc-view').getBoundingClientRect(), b = e.getBoundingClientRect(); return b.left >= v.left && b.right <= v.right; });
   const first = await inView('sent to');
   await row('reached').click(); await page.waitForTimeout(150);
   ok(first && await inView('reached'), 'long path: the chosen step is brought into view');
@@ -133,6 +159,17 @@ export default async function (t) {
   await go('/investigate/trace/?demo=late', 1500);
   ok(/1 repeated record counted once · 1 late record put in time order/.test(await text('section[aria-label="Timeline"]')), 'demo 5: late and repeated records are stated');
   ok(/Dropped here/.test(await facts()) && await page.locator('.jn--dropped').count() === 1 && !(await page.locator('.jn--blocked').count()), 'demo 5: dropped is not shown as blocked');
+
+  t.at = 'narrow window';
+  await page.setViewportSize({ width: 1180, height: 900 });
+  await go('/investigate/trace/?demo=answered', 1500);
+  ok(await page.locator('.jn').count() === 4 && /Show the steps/.test(await text('.jc-foot')) && /100%/.test(await text('.jc-tools')), 'narrow window: folded in place of smaller words');
+  await page.click('button:has-text("Show the steps")'); await page.waitForTimeout(150);
+  ok(await page.locator('.jn').count() === 6, 'narrow window: the operator\'s word holds');
+  await go('/investigate/trace/?demo=flagged', 1500);
+  ok(await vis(page.locator('.jn-place', { hasText: 'This gateway' }).locator('.jn-sev.sev--medium')), 'narrow window: the folded gateway shows the severity of the rule inside it');
+  await go('/investigate/trace/?demo=blocked', 1500);
+  ok(await page.locator('.jn--blocked').count() === 1 && /Isolated for 1 hour/.test(await details()), 'narrow window: a stop is never folded out of sight');
 
   t.at = 'phone';
   await page.setViewportSize({ width: 390, height: 844 });

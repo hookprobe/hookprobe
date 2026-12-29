@@ -172,11 +172,16 @@ the gateway on the network map, and "other traffic to this destination" inside a
 
 | What | How | Rule |
 |---|---|---|
-| A step that was seen, checked, stated, concluded, not seen | Solid, double, thin, dashed, dotted; always with the word | Meaning never rests on a line or a colour alone |
+| A step that was seen, or seen and checked | A whole line: single, or double; always with the word | A whole line means that somebody saw it. Meaning never rests on a line or a colour alone |
+| A step that is concluded, only stated, or not seen | A broken line: dashed, thin and dashed, or dotted; always with the word | A broken line means that nobody saw it |
+| Where the path ends | The same box as every other; the word "Destination" says it | One accent in a view, and that is the selection |
+| Size | The picture stands at 100 %. When the whole path is wider than its place, the steps inside the gateway come folded into one box. That box shows a stop and a severity if one is inside, and the operator's own choice to open or fold holds for that trace | No word is smaller than 11 px, unless the reader zooms out |
 | Blocked | Grey, filled badge | "Blocked by the device: grey, the work is done, so it is no alarm" |
 | Dropped at a limit | Grey, outlined badge | The same, told apart by shape and word |
 | How serious a rule is | The severity badge of the product, on the edge of the box | The only signal colour in the picture |
-| Traffic that moves | One point runs along the step, once, in 480 ms at most: full where it was seen, hollow where it is concluded, none where nobody saw it | A movement says something, then stops. With less motion asked for, nothing travels |
+| Traffic that moves | One point runs along the step, once, in 480 ms at most, on the brand's standard curve. The next box lights up when the point arrives. The point is full where it was seen, hollow where it is concluded, none where nobody saw it | A movement says something, then stops. With less motion asked for, nothing travels |
+| Controls | Step back, Play and Step on are buttons. First, Last, Play back and Speed are quieter. An evidence filter that is on has a quiet background | The request asked for all of them; the brand asks for one thing that stands out |
+| Facts | How it ended, the evidence, from and to are large; protocol, times and trace number stand in one small line | The answer first |
 | Demo data | "DEMO DATA · simulated data" on the trace and in the banner | The request's words and the brand's |
 
 ### 3.7 Resources
@@ -245,14 +250,14 @@ card reused for a detection, and the kernel request put in the order that helps 
 
 **Checks run on 2026-12-29**
 
-| Check | First pass (#3312) | Second pass |
-|---|---|---|
-| Unit tests | 102 passed | 111 passed |
-| Browser suite, sample data and mocked device answers | 630 passed in CI | 650 passed, 0 failed, 10 skipped (a Python package is missing on that computer; CI has it) |
-| heqk in QEMU with a real browser (gate g3) | Passed in CI, 14 live checks. None of them opened this page | Not run yet. A live spec for this page is added (`tests/ui/specs/live/follow-the-packet.mjs`); it has only been tried on a stand-in that answers like the kernel source |
-| Type check, brand lint, licence headers, release check, shipping guard | Passed | Passed |
+| Check | First pass (#3312) | Second pass (#3316) | Third pass, the brand review |
+|---|---|---|---|
+| Unit tests | 102 passed | 111 passed | 111 passed |
+| Browser suite, sample data and mocked device answers | 630 passed in CI | 662 passed in CI | 663 passed, 0 failed, 10 skipped (a Python package is missing on that computer; CI has it). One more check was added after that run and passes with the page's own specs |
+| heqk in QEMU with a real browser (gate g3) | Passed in CI, 14 live checks. None of them opened this page | Passed in CI, 22 live checks, 8 of them on this page. The evidence graph answered in 55 ms in QEMU, which is not a CM5 number | Not run yet; CI runs it on the pull request. The live spec passes on a stand-in that answers like the kernel source |
+| Type check, brand lint, licence headers, release check, shipping guard | Passed | Passed | Passed |
 
-Both passes together add 26,026 bytes to the embedded page, compressed. The size of the shipping image with them has not been
+The three passes together add 26,466 bytes to the embedded page, compressed; the third is 440 of them. The size of the shipping image with them has not been
 measured here; the kernel build in CI checks it against its limit. **Nothing has been tried on a CM5.**
 
 **Open**

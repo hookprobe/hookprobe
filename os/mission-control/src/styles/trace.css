@@ -10,6 +10,12 @@
   color: var(--hp-color-text-primary); background: var(--hp-color-surface-raised); border: 1px solid var(--hp-color-border-control); border-radius: var(--hp-radius-md); }
 .tr-window, .jt-speed { flex-direction: row; align-items: center; gap: var(--hp-space-8); }
 .tr-window { margin-left: auto; }
+/* The page's own rule for touch makes every control 44 px high again. */
+.tr-window select, .jt-speed select { min-height: 36px; }
+/* All classes are shown at first, so "on" is the quiet state. */
+.tr-classes { align-items: center; }
+.tr-classes .l0-chip { min-height: 28px; padding: 0 var(--hp-space-12); }
+.tr-classes .l0-chip, .tr-classes .l0-chip.is-on { border-color: var(--hp-color-border-default); }
 .tr-rows { max-height: 320px; overflow: auto; }
 .tr-time { font: var(--hp-type-product-code); white-space: nowrap; }
 .tr-open { font: var(--hp-type-product-body); text-align: left; color: var(--hp-color-text-link); text-decoration: underline; background: none; border: 0; padding: 0; min-height: 28px; cursor: pointer; overflow-wrap: anywhere; }
@@ -21,6 +27,7 @@
 .tr-title { margin: 0; font: var(--hp-type-product-h2); overflow-wrap: anywhere; }
 .tr-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--hp-space-12); width: 100%; }
 .tr-facts p { margin: 0; font: var(--hp-type-product-caption); color: var(--hp-color-text-secondary); }
+.tr-facts .tr-fine { grid-column: 1 / -1; overflow-wrap: anywhere; }
 .tr-facts b { display: block; font: var(--hp-type-product-h4); color: var(--hp-color-text-primary); overflow-wrap: anywhere; }
 .tr-key { vertical-align: middle; margin-right: var(--hp-space-4); }
 .tr-split { display: grid; grid-template-columns: minmax(0, 8fr) minmax(280px, 4fr); gap: var(--hp-space-16); align-items: start; }
@@ -38,7 +45,7 @@
 
 .jw-line { fill: none; stroke: var(--hp-color-text-secondary); stroke-width: 2; transition: stroke var(--hp-motion-transition-state-change); }
 .jw-tip { fill: var(--hp-color-text-secondary); stroke: none; }
-.jw--declared .jw-line { stroke-width: 1; }
+.jw--declared .jw-line { stroke-width: 1; stroke-dasharray: 4 4; }
 .jw--verified .jw-line { stroke-width: 5; }
 .jw-core { fill: none; stroke: var(--hp-color-surface-canvas); stroke-width: 2; }
 .tr-key .jw-core { stroke: var(--hp-color-surface-raised); }
@@ -53,7 +60,7 @@
 
 .jn-place { position: absolute; }
 .jn { width: 100%; font: var(--hp-type-product-body-sm); height: 100%; box-sizing: border-box; display: flex; flex-direction: column; align-items: flex-start; gap: var(--hp-space-2); overflow: hidden; text-align: left; cursor: pointer;
-  padding: var(--hp-space-8) var(--hp-space-12); background: var(--hp-color-surface-raised); color: var(--hp-color-text-primary); border: 1px solid var(--hp-color-border-control); border-radius: var(--hp-radius-sm); }
+  padding: var(--hp-space-8); background: var(--hp-color-surface-raised); color: var(--hp-color-text-primary); border: 1px solid var(--hp-color-border-control); border-radius: var(--hp-radius-sm); }
 .jn:hover { border-color: var(--hp-color-border-strong); }
 .jn[aria-pressed="true"] { border: 2px solid var(--hp-color-brand-primary); }
 .jn-kind { font: var(--hp-type-product-label); color: var(--hp-color-text-muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -63,7 +70,6 @@
 .jn-kind, .jn-stop, .jn-sub { flex: 0 0 auto; }
 .jn--gap { border-style: dashed; background: none; }
 .jn--alt { border-style: dashed; }
-.jn--destination { border-right-width: 4px; }
 /* A stop is done work, so it is grey (DESIGN.md, states): a decision is filled, a limit is an outline. */
 .jn--blocked, .jn--dropped { border: 2px solid var(--hp-color-status-inactive); }
 /* An outline and not a border: it takes no height from the title. */
@@ -101,7 +107,10 @@
 .jt-tools { display: flex; flex-wrap: wrap; gap: var(--hp-space-8); align-items: center; }
 .jt-tools .hp-btn[aria-disabled='true'] { opacity: .5; cursor: not-allowed; }
 .jt-range { display: flex; flex-direction: column; gap: var(--hp-space-4); width: 100%; font: var(--hp-type-product-caption); color: var(--hp-color-text-secondary); }
-.jt-range input { width: 100%; min-height: 44px; margin: 0; accent-color: var(--hp-color-brand-primary); }
+.jt-ends { display: flex; align-items: center; gap: var(--hp-space-8); }
+.jt-quiet { min-height: 36px; padding: 0 var(--hp-space-8); border-color: transparent; background: none; color: var(--hp-color-text-secondary); }
+.jt-far { margin-left: auto; }
+.jt-range input { flex: 1; min-width: 0; min-height: 44px; margin: 0; accent-color: var(--hp-color-brand-primary); }
 .jt-list { list-style: none; margin: 0; padding: 0; width: 100%; }
 .jt-row { width: 100%; display: grid; grid-template-columns: 112px minmax(0, 1fr) auto; gap: var(--hp-space-12); align-items: center; text-align: left; min-height: 44px; padding: var(--hp-space-8);
   font: var(--hp-type-product-body-sm); color: var(--hp-color-text-primary); background: none; border: 0; border-left: 2px solid transparent; border-bottom: 1px solid var(--hp-color-border-subtle); cursor: pointer; }
