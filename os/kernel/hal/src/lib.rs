@@ -1046,6 +1046,8 @@ pub mod lz4;
 pub mod x509lite;
 pub mod mdns;
 pub mod lanaccess;
+/// Addresses that very many services share: a hold on one is refused (ADR 0053 S9).
+pub mod sharedaddr;
 /// Autoheal harness H1: failure kinds and the recovery journal.
 pub mod access;
 pub mod superv;

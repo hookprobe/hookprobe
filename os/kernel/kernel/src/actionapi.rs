@@ -118,6 +118,10 @@ pub fn submit(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<u3
         if ip == 0 || ip >= 0xE000_0000 {
             return refuse("target");
         }
+        // One of these answers for very many websites: holding it stops far more than the owner means.
+        if k == Kind::HoldIp && hal::sharedaddr::shared(ip) {
+            return refuse("many websites share this address; block the name in Shield, or isolate the device");
+        }
     }
     if k.has_ttl() && !(actions::MIN_TTL_S..=k.max_ttl_s()).contains(&ttl_s) {
         return refuse("ttl out of bounds");
@@ -249,17 +253,20 @@ pub fn selftest() -> bool {
     let pz_ok = submit(&good, b"kind=shield_pause&target=10.99.0.20&ttl=3600&reason=homework+site&owner_key=owner-key-for-the-actions-test&seq=16", &mut auth).is_ok()
         && actions::shield_paused(0x0A63_0014) && !actions::shield_paused(0x0A63_0015);
     let pause = pz_long && pz_noauth && pz_ok;
+    // S9: an address that many websites share is refused for a hold
+    let shared = submit(&good, b"kind=hold_ip&target=104.16.1.1&ttl=600&reason=scanner&seq=17", &mut auth).is_err_and(|w| w.starts_with("many websites"))
+        && !actions::ip_held(0x6810_0101);
     // every attempt is audited, refusals included
     let mut total = 0;
     let mut refused = 0;
     actions::for_each_audit(&mut |a| { total += 1; if !a.ok { refused += 1; } });
     let audited = total >= 15 && refused >= 10;
-    let pass = o && no_origin && bad_csrf && ack && replay && no_reason && ttl_hi && ttl_lo && hold && iso_noauth && iso && allow && bad_target && unknown && still && expired && revoked && audited && floor && pause;
+    let pass = o && no_origin && bad_csrf && ack && replay && no_reason && ttl_hi && ttl_lo && hold && iso_noauth && iso && allow && bad_target && unknown && still && expired && revoked && audited && floor && pause && shared;
     actions::reset();
     actions::reset_audit();
     arch_aarch64::_print(format_args!(
-        " [P-actions] {} — ADR 0053 operator actions: refused for origin={} missing origin={} csrf={} replay={} no reason={} TTL > 24 h={} TTL < 60 s={} bad target={} unknown kind={} | ack={} hold_ip={} isolate needs the owner key again={} isolate -> quarantine policy (DHCP/DNS still work)={} shield exception={} | expiry by the kernel clock={}/{} revoke={} management floor never held={} Shield pause (<=1 h, owner key, one client)={} every attempt audited incl. refusals={}\n",
-        if pass { "PASS" } else { "FAIL" }, o, no_origin, bad_csrf, replay, no_reason, ttl_hi, ttl_lo, bad_target, unknown, ack, hold, iso_noauth, iso, allow, still, expired, revoked, floor, pause, audited
+        " [P-actions] {} — ADR 0053 operator actions: refused for origin={} missing origin={} csrf={} replay={} no reason={} TTL > 24 h={} TTL < 60 s={} bad target={} unknown kind={} | ack={} hold_ip={} isolate needs the owner key again={} isolate -> quarantine policy (DHCP/DNS still work)={} shield exception={} | expiry by the kernel clock={}/{} revoke={} management floor never held={} Shield pause (<=1 h, owner key, one client)={} an address that many websites share never held={} every attempt audited incl. refusals={}\n",
+        if pass { "PASS" } else { "FAIL" }, o, no_origin, bad_csrf, replay, no_reason, ttl_hi, ttl_lo, bad_target, unknown, ack, hold, iso_noauth, iso, allow, still, expired, revoked, floor, pause, shared, audited
     ));
     pass
 }
