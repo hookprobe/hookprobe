@@ -62,6 +62,9 @@ def findings(root, film, words=None):
     for key in SMALL if small else STORY:
         if len(str(story.get(key, "")).split()) < 4:
             say(f"the story does not answer: {STORY[key].lower()} (`story.{key}`)")
+    for c in film.get("cues") or []:
+        if c["play"] not in ("hold", "rub", "rush") and "on" not in c:      # these three last; every other one marks a moment
+            say(f"a sound ({c['play']}, at {c.get('at')} s) does not say what one sees when it plays (`on`)")
     scenes, stage = film.get("scenes") or [], film.get("stage")
     if small and len(scenes) > 1:
         say("a small picture has one scene; a film with more needs its whole story")

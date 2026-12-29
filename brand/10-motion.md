@@ -98,6 +98,18 @@ nobody else: not the maker, and never a program. A change gets a new version, an
 - **Three flashes a second in one place is the limit** for anything brighter than its ground. The film check counts them as WCAG 2.2 does, where a quarter of a field flashes that is a third of the
   picture wide and high, and counts a bright shape that passes as one.
 
+## Weight
+
+What moves in a film has weight. That is what makes it feel natural, and it is easy to check:
+
+- **Nothing starts, stops or turns at once.** What changes its place gets faster and slower on the way, with the least jerk. The camera is heavy: it goes near its points, and rounds the way between them.
+- **What falls gets faster.** What is held back is braked, as if in something soft.
+- **What is hit gives way a little and comes back, once.** It does not swing.
+- **One long way is better than five short ones.** A thing stops only where the story stops: at a person, at a failed test.
+- **Nobody walks exactly as fast as the others.** Many equal things differ a little.
+
+`tools/brand/film_moves.py` has these movements, and a film uses no others.
+
 ## Words and the logo
 
 - Words stand on the plain ground. In a film the dots under them go dark first, so no letter ever stands on a dot.
@@ -127,7 +139,15 @@ nobody else: not the maker, and never a program. A change gets a new version, an
 | `run` | Dry knocks or ticks, faster and faster | Somebody tries again and again |
 | `stream` | Many soft ticks | Ordinary traffic |
 | `dull` | Two low tones, short | A test failed |
+| `air` | Moving air, louder and brighter the faster the picture goes past | The camera moves |
+| `knock` | Short, low and dry | Something is hit, or lands |
+| `latch` | A breath that grows and ends in a small click | A ring closes |
 <!-- END GENERATED:motion-sound -->
+
+**A sound belongs to something that one sees.** It starts at that moment, within one picture, and comes from that side. Nobody types these moments: the picture program writes down what happens
+when, and the sound reads it. So when a movement changes, its sound goes with it. The check refuses a film where a sound that marks something has a time of its own.
+
+**The faster the picture goes past, the louder and brighter is the air.** While the picture rests, there is none.
 
 The sound is calculated by `tools/brand/film_sound.py`. No recording and no library is used, so nobody else holds a right in it. There is no voice:
 whose voice it could be is not decided. Never an alarm, a boom or a heartbeat. The loudness is −14 LUFS with a peak of −1 dB.
@@ -220,6 +240,7 @@ exactly our colours. What it cannot see, a person answers: the questions in ADR 
 | A film may see the grid from the side | A network has depth. It ends square | "It does not tilt" |
 | Light of the lit dot on the ground, in films | It shows that the dot matters to its neighbours | "No glow". It still has no halo, and none at rest |
 | 900 ms, for films only | Our longest duration is 480 ms, made for screens | — |
+| Weight, and a sound for what one sees | The operator on 2026-12-29: the motion should feel natural, and the sound should fit it better | — |
 | Raspberry for a hostile event | The operator asked for red. It is the colour that means critical already | Only a status in the product |
 | The sound | Until now there was none | "Until then: none" ([audit](06-audit-and-benchmark.md)) |
 

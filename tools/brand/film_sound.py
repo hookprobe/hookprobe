@@ -4,7 +4,8 @@
     Blender -b --factory-startup -P film_sound.py -- JOB.json        Blender brings Python with numpy; nothing is drawn
 
 One node is one note. Everyone is the same note with its chord. The rest is quiet. The brand's words for it are in
-brand/10-motion.md, the voices in film_tape.py. A film brings a list of `cues`; "One node" has its own score below.
+brand/10-motion.md, the voices in film_tape.py. A film brings a list of `cues`, and the picture program brings the moments
+that they belong to; "One node" has its own score below.
 """
 import json
 import os
@@ -13,7 +14,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from film_tape import Tape, note, struck  # noqa: E402
+from film_tape import RATE, Tape, note, struck  # noqa: E402
 
 CHORD = (12, 19, 24, 28, 31, 36)
 
@@ -52,31 +53,64 @@ def one_node(tape, film):
     everyone(tape, two)
 
 
-def cues(tape, film):
-    """A score as data. Every cue says what plays (`play`), and when (`at`)."""
+def rush(tape, felt, fps, level):
+    """The air that goes past: louder and brighter the faster the picture moves, and nothing while it rests."""
+    fast = np.convolve(np.pad(felt, 4, mode="edge"), np.hanning(9) / np.hanning(9).sum(), "valid")      # a cut is no blow
+    x = np.clip(np.interp(tape.t, np.arange(len(fast)) / fps, fast) / 0.8, 0, 1.2)
+    for low, high, seed, loud in ((120, 420, 3, 1.0 * x ** 1.2), (380, 1300, 4, 0.7 * x ** 1.7), (1200, 3600, 5, 0.3 * x ** 2.6)):
+        for side in (-0.5, 0.5):                         # another air on each side, so that it is wide
+            tape.lay(tape.band(low, high, seed + 10 * (side > 0)) * loud, 0, level, side, 0.5)
+
+
+def knock(length=0.4):
+    """Something is hit, or lands: short, low and dry, with enough above it for a phone to play. It is no boom."""
+    t = np.arange(int(RATE * length)) / RATE
+    way = 2 * np.pi * np.cumsum(62 + 95 * np.exp(-t / 0.035)) / RATE
+    return np.tanh(1.8 * np.sin(way)) * np.exp(-t / 0.075) * np.minimum(1, t / 0.002)
+
+
+def latch(tape, takes):
+    """A ring closes: a breath that grows for as long as it takes, and a small dry click at the end."""
+    n, k = int(RATE * takes), int(RATE * 0.05)
+    x = np.arange(n + k) / n
+    t = np.maximum(0, np.arange(n + k) - n) / RATE
+    return tape.band(500, 2600, 9)[:n + k] * np.where(x < 1, x ** 2.5, np.exp(-t / 0.006))
+
+
+def cues(tape, film, seen=None):
+    """A score as data. A cue says what plays (`play`) and when: `at` a second, or `on` something that happens in the picture.
+
+    The picture program writes down when a thing happens, where in the picture, and how much it matters (film_journey.py,
+    `moments`). So a sound cannot lie beside its movement: when the movement changes, the sound goes with it."""
     rng = tape.rng
     for c in film["cues"]:
-        play, at, level, side = c["play"], c.get("at", 0), c.get("level", 0.1), c.get("side", 0.0)
-        if play == "note":                               # one or more struck notes
+        play, level, side = c["play"], c.get("level", 0.1), c.get("side", 0.0)
+        spots = [(t + c.get("after", 0), 0.75 * x, much) for t, x, much in seen[c["on"]]] if "on" in c else [(c.get("at", 0), side, 1.0)]
+        at = spots[0][0]
+        if play == "note" and len(spots) > 1:            # one note for each thing that happens: from the first step to the last, or one after the other
+            steps, last = c["steps"], len(spots) - 1
+            for i, (t, x, much) in enumerate(spots):
+                step = steps[0] + round((steps[-1] - steps[0]) * i / last) if len(steps) < 3 else steps[i] if i < len(steps) >= len(spots) else steps[i * 2 % len(steps)]
+                tape.lay(struck(note(step), c.get("length", 2.4), c.get("bright", 0.6), c.get("soft", 0.003)), t, level * much, x, c.get("room", 0.45))
+        elif play == "note":                             # one or more struck notes
             for i, steps in enumerate(c["steps"]):
-                tape.lay(struck(note(steps), c.get("length", 2.4), c.get("bright", 0.6), c.get("soft", 0.003)), at + i * c.get("gap", 0), level, side + i * c.get("walk", 0), c.get("room", 0.45))
+                tape.lay(struck(note(steps), c.get("length", 2.4), c.get("bright", 0.6), c.get("soft", 0.003)), at + i * c.get("gap", 0), level, spots[0][1] + i * c.get("walk", 0), c.get("room", 0.45))
         elif play == "node":                             # the one note of this brand
-            tape.lay(struck(note(36), 3.2, 0.9), at, level, side, 0.45)
-            tape.lay(struck(note(24), 2.4, 0.3), at, level * 0.47, side, 0.4)
+            tape.lay(struck(note(36), 3.2, 0.9), at, level, spots[0][1], 0.45)
+            tape.lay(struck(note(24), 2.4, 0.3), at, level * 0.47, spots[0][1], 0.4)
+        elif play == "knock":
+            for t, x, much in spots:
+                tape.lay(knock(), t, level * much, 0.5 * x, 0.2)
+        elif play == "latch":
+            for t, x, much in spots:
+                tape.lay(latch(tape, c["takes"]), t - c["takes"], level * much, x, 0.3)
+        elif play == "rush":
+            rush(tape, seen["felt"], film["fps"], level)
         elif play == "hold":
             for steps in c["steps"]:
                 tape.pad(steps, at, c["to"], c.get("rise", 2.0), c.get("fall", 2.0), level, c.get("wide", 0.5))
-        elif play == "air":
-            tape.lay(tape.band(c["low"], c["high"], c.get("seed", 3)) * tape.curve(*c["points"]), 0, 1, side, c.get("room", 0.5))
         elif play == "rub":
             tape.rub(tape.curve(*c["points"]))
-        elif play == "ticks":                            # many small ones, in no order
-            for _ in range(c["count"]):
-                tape.lay(struck(note(48 + rng.choice([0, 2, 7, 12, 14])), 0.25, 0.4, 0.001), at + (c["to"] - at) * rng.random() ** c.get("power", 1.0), level * (0.5 + 0.5 * rng.random()), rng.uniform(-0.9, 0.9), 0.7)
-        elif play == "run":                              # faster and faster, and a little higher
-            for k in range(c["count"]):
-                x = k / (c["count"] - 1)
-                tape.lay(struck(note(c["steps"][0] + round((c["steps"][-1] - c["steps"][0]) * x)), 0.16, 0.5, 0.0015), at + (c["to"] - at) * x ** (1 / c["power"]), level * (0.45 + 0.55 * x) * (0.85 + 0.3 * rng.random()), rng.uniform(-0.6, 0.6), 0.25)
         elif play == "everyone":
             everyone(tape, at, level)
         else:
@@ -87,6 +121,7 @@ def cues(tape, film):
 if __name__ == "__main__":
     job = json.load(open(sys.argv[sys.argv.index("--") + 1], encoding="utf-8"))
     film, mix = job["film"], job["sound"]
+    seen = json.load(open(job["moments"], encoding="utf-8")) if job.get("moments") else None
     tape = Tape(film["seconds"], film["seed"])
-    gain = cues(tape, film) if film.get("cues") else one_node(tape, film)
+    gain = cues(tape, film, seen) if film.get("cues") else one_node(tape, film)
     print("SOUND {:.1f} LUFS, peak {:.1f} dB".format(*tape.save(job["out"], mix["lufs"], mix["peak"], mix.get("early", 0), gain)))

@@ -149,6 +149,18 @@ class Story(unittest.TestCase):
         self.film["words"] = [g for g in self.film["words"] if g["id"] != "illustration"]
         self.said("scene record is architecture beside a real screen, and no word on screen says so (illustration)")
 
+    def test_a_sound_belongs_to_something_one_sees(self):
+        with open(os.path.join(ROOT, "tools", "brand", self.film["scene"]), encoding="utf-8") as fh:
+            text = fh.read()
+        moments = set(re.findall(r'"([a-z ]+)": (?:\[|gone_by|bars)', text.split("def moments():")[1].split("def at_time(")[0]))
+        named = {c["on"] for c in self.film["cues"] if "on" in c}
+        self.assertGreater(len(named), 20)
+        self.assertEqual(named - moments, set())
+        cue = next(c for c in self.film["cues"] if c.get("on") == "hit")
+        cue.pop("on")
+        cue["at"] = 8.15
+        self.said("does not say what one sees when it plays")
+
     def test_a_drawn_device_says_that_it_is_drawn(self):
         next(g for g in self.film["words"] if g["id"] == "illustration")["in"] = 15.4
         self.said("scene device is illustration of a device, and no word on screen says so (illustration)")

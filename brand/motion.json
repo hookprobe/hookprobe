@@ -212,6 +212,21 @@
     "id": "dull",
     "is": "Two low tones, short",
     "when": "A test failed"
+   },
+   {
+    "id": "air",
+    "is": "Moving air, louder and brighter the faster the picture goes past",
+    "when": "The camera moves"
+   },
+   {
+    "id": "knock",
+    "is": "Short, low and dry",
+    "when": "Something is hit, or lands"
+   },
+   {
+    "id": "latch",
+    "is": "A breath that grows and ends in a small click",
+    "when": "A ring closes"
    }
   ]
  },

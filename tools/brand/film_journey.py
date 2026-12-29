@@ -7,6 +7,7 @@ record, a screen, the evidence graph, the line of work, and the network again. f
 Every dot of the film is one of the same dots: they change place, size and light. Everything is a function of the time.
 There are three places: NIGHT (one step of the grid is one unit), BOARD (millimetres) and FLOOR (one dot is one unit).
 The camera changes place twice, where both pictures look the same: a ring is a ring, and dark is dark.
+How things move is in film_moves.py. What happens when, and where in the picture, is written down for the sound (`moments`).
 """
 import json
 import math
@@ -16,6 +17,9 @@ import sys
 import bpy
 import numpy as np
 from mathutils import Euler, Vector
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from film_moves import Glide, arrive, between, brake, fall, give, latch, lerp, move, soft, travel, when  # noqa: E402
 
 job = json.load(open(sys.argv[sys.argv.index("--") + 1], encoding="utf-8"))
 film, form, dots, screens = job["film"], job["film"]["formats"][job["format"]], job["dots"], job["screens"]
@@ -39,24 +43,6 @@ def linear(c):
 
 
 GROUND, GREY, LIT, EVENT, WHITE = (srgb(job["colours"][k]) for k in ("ground", "dot", "lit", "event", "white"))
-
-
-def soft(x):
-    x = np.clip(x, 0, 1)
-    return x * x * (3 - 2 * x)
-
-
-def between(t, a, b):
-    return soft((np.asarray(t, dtype=float) - a) / (b - a))
-
-
-def out(x, p=3.0):
-    """Fast first, then calm: the brand's enter curve, near enough for numbers."""
-    return 1 - (1 - np.clip(x, 0, 1)) ** p
-
-
-def lerp(a, b, k):
-    return a + (b - a) * k
 
 
 def shrink(level, full):
@@ -90,10 +76,10 @@ for g, (n, _) in enumerate(GROUPS):
 slot_x, group_of = np.array(slot_x) - (at - 1.9) / 2, np.array(group_of)
 ROW = np.array([0.0, 0.0])                               # where the record lies
 SCREEN_W = 40.0
-SHOT = [np.array([0.0, -34.0])] * 2                       # the middle of the two pages: the second opens where the first was
-GRAPH = np.array([6.0, -34.0])
+SHOT = [np.array([0.0, -24.0])] * 2                       # the middle of the two pages: the second opens where the first was
+GRAPH = np.array([6.0, -24.0])
 graph_at = GRAPH + np.array([[-7.5, 0.0], [0.0, 0.0], [7.5, 0.0]])       # threat, device, connection
-WORK = np.array([28.0, -34.0])                          # the line of work begins here
+WORK = np.array([20.0, -24.0])                          # the line of work begins here
 STAGES = (0.0, 9.0, 18.0, 27.0, 36.0)
 LENGTH = 40.0                                            # of the whole line, from two before the first to two after the last
 ROUND = LENGTH / (2 * math.pi)                           # the ring that the line becomes
@@ -111,7 +97,7 @@ def on_screen_at(shot, rect):
 
 # ── the line of work, and how it bends ────────────────────────────────────────────────────────────────────────────────
 def bend(t):
-    return float(between(t, 50.2, 51.8))
+    return float(travel(t, 50.2, WHOLE))
 
 
 def work_at(u, t):
@@ -121,35 +107,39 @@ def work_at(u, t):
     return np.stack([MIDDLE[0] + np.sin(k * s) / k, WORK[1] + (1 - np.cos(k * s)) / k], -1)
 
 
-HOPS = ((42.65, -29.5), (43.5, -1.9), (44.0, -1.9), (44.5, 9.0), (44.7, 9.0), (45.15, 18.35), (45.4, 18.35),      # it begins where the threat stands in the graph
-        (46.3, -1.9), (47.15, -1.9), (47.6, 14.4),
-        (48.05, 21.6), (48.3, 27.0), (48.5, 27.0), (48.9, 34.1), (49.45, 34.1), (49.8, 36.0), (50.0, 36.0))
+THREAT = graph_at[0][0] - WORK[0]                        # where the threat stands in the graph, on the same line
+FAIL, WHOLE = 45.15, 51.8                                # a test fails; the ends of the line meet
+REPORT, AGAIN, SIGNED = (43.55, 43.85), (46.65, 46.95), (48.95, 49.25)      # rings close: a person reports, reports once more, and signs
+LEAVES = 42.2                                            # the threat goes on its way
+FIRST_RUN = Glide([43.95, 44.5, 44.85, FAIL], [-1.9, 8.2, 14.4, 17.5], 0.16, exact=[43.95], through=[FAIL])          # it runs against the bar in the middle
+SECOND_RUN = Glide([47.05, 47.7, 48.15, 48.5, 48.9], [-1.9, 14.6, 21.6, 28.0, 34.1], 0.16, exact=[47.05, 48.9])       # slower between the bars, and past the second look
 
 
 def token(t):
     """How far the work is. It waits for a person, fails one test, goes back to a person, and waits for one again at the end."""
-    if t <= HOPS[0][0]:
-        return HOPS[0][1]
-    for (a, x), (b, y) in zip(HOPS, HOPS[1:]):
-        if t < b:
-            return lerp(x, y, float(soft((t - a) / (b - a))))
-    return HOPS[-1][1]
-
-
-PERSON_1, FAIL, AGAIN, PERSON_2 = 43.55, 45.15, 46.75, 48.95      # a ring closes, a test fails, the first ring closes once more, the last ring closes
+    if t < 43.95:
+        return lerp(THREAT, -1.9, float(travel(t, LEAVES, 43.55)))
+    if t < FAIL:
+        return float(FIRST_RUN(t)[0])
+    if t < 47.05:
+        return lerp(17.5 - 0.6 * float(give(t, FAIL, 0.07)), -1.9, float(travel(t, 45.5, 46.6)))
+    if t < 49.35:
+        return float(SECOND_RUN(t)[0])
+    return lerp(34.1, 36.0, float(travel(t, 49.35, 49.9)))
 
 
 # ── the device: measured in the maker's datasheet, drawn by us ────────────────────────────────────────────────────────
 HOLE = np.array([51.5, 36.5])
 JACK = np.array([46.0, 47.0, -2.8])                      # the middle of its back wall, at the board
-WIRE = np.array([(46.0, 110.0, 5.0), (46.0, 74.0, 4.2), (46.0, 64.0, 3.95), (46.0, 54.0, 3.9), (46.2, 47.0, 2.6), (46.4, 39.0, 0.5), (48.7, 34.0, 0.3),
-                 (48.7, 28.9, 0.5), (48.7, 27.2, 1.8), (48.7, 21.6, 1.8), (42.4, 18.3, 1.8), (41.2, 17.9, 0.95), (32.0, 17.0, 1.0)])      # along the contacts, over the input chip, and in under the edge of the processor
+WIRE = np.array([(46.0, 110.0, 5.0), (46.0, 74.0, 4.2), (46.0, 64.0, 3.95), (46.0, 54.0, 3.9), (46.2, 47.0, 2.6), (46.4, 39.0, 0.5), (48.5, 34.0, 0.4),
+                 (48.7, 30.4, 0.7), (48.7, 28.2, 1.9), (48.6, 24.6, 1.9), (47.4, 21.4, 1.9), (45.0, 19.4, 1.9), (42.6, 18.4, 1.75), (41.0, 17.9, 1.0), (32.0, 17.0, 1.0)])      # along the contacts, over the input chip, and in under the edge of the processor
 _seg = np.r_[0, np.cumsum(np.linalg.norm(np.diff(WIRE, axis=0), axis=1))]
+ROUNDED = Glide(_seg, WIRE, 1.6, rate=8, through=[_seg[-1]])      # the same way, without corners: here the time is millimetres
 
 
 def wire(s):
     """A place on the way from the cable to the processor, s millimetres after its beginning."""
-    return np.stack([np.interp(s, _seg, WIRE[:, k]) for k in range(3)], -1)
+    return ROUNDED(s)
 
 
 # ── the dots ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -168,6 +158,8 @@ fx, fy = np.meshgrid(np.arange(-LAT, LAT + 1), np.arange(-LAT, LAT + 1))
 F = np.stack([fx.ravel(), fy.ravel()], 1).astype(float)
 TRAFFIC, FALL = 90, 130
 lane, start_s, red_t = rng.uniform(-1, 1, (TRAFFIC, 2)), rng.random(TRAFFIC), np.arange(TRAFFIC) == 0      # one red one: the event, which we follow
+pace = 0.085 * np.random.default_rng(8).uniform(0.8, 1.25, TRAFFIC)      # nobody walks exactly as fast as the others
+EVENT_WAY = Glide([15.0, 16.2, 17.4, 18.4, 19.0, 19.6, 20.2, 20.7, 21.1], [2, 18, 34, 48, 58, 70, 83, 94, 103], 0.3)      # a little faster all the time
 fall_xy = np.r_[rng.uniform(-11, 11, (FALL, 2))]
 fall_xy = np.where(np.abs(fall_xy).max(1, keepdims=True) < 7.4, fall_xy * 1.0 + np.sign(fall_xy) * 6.6 * (np.abs(fall_xy) == np.abs(fall_xy).max(1, keepdims=True)), fall_xy)
 fall_at = 20.4 + 11.6 * (np.arange(FALL) + rng.random(FALL)) / FALL
@@ -179,9 +171,16 @@ AT = {k: slice(edge[i], edge[i + 1]) for i, k in enumerate(KINDS)}
 TOTAL = int(edge[-1])
 
 
+HIT, LEADER = 8.15, 0.34
+TOUCH = LEADER + NODE                                    # at the hit their edges meet, and not their middles
+
+
 def leader(t):
-    """The red point that comes along a row of dots."""
-    return 13.0 * (1 - float(np.clip((t - 4.9) / 3.25, 0, 1)) ** 1.35)
+    """The red point that comes along a row of dots, faster and faster. After the hit it goes into the dot."""
+    return lerp(13.0, TOUCH, float(np.clip((t - 4.9) / (HIT - 4.9), 0, 1)) ** 1.6) * (1 - float(np.clip((t - HIT) / 0.1, 0, 1)))
+
+
+OTHERS_AT = 53.3                                         # the first of the others opens its ring
 
 
 def night(t):
@@ -200,14 +199,14 @@ def night(t):
     level = k * wake * rest * lerp(1.3, 1.0, flat(t)) * keep
     for i, o in enumerate(OTHERS):                       # the aim: others know it too, and stay awake
         me = (P[:, 0] == o[0]) & (P[:, 1] == o[1])
-        level = np.where(me, level + (1 - level) * 0.75 * float(between(t, 53.25 + 0.09 * i, 53.55 + 0.09 * i) * (1 - 0.45 * between(t, 56.4, 57.4))), level)
+        level = np.where(me, level + (1 - level) * 0.75 * float(between(t, OTHERS_AT + 0.09 * i, OTHERS_AT + 0.3 + 0.09 * i) * (1 - 0.45 * between(t, 56.4, 57.4))), level)
     return np.c_[MIDDLE + P * SCALE, np.full(len(P), Z)] + np.array(FLOOR), level, DOT * SCALE * shrink(level, 0.28), None
 
 
 def traffic(t):
     """What comes in through the network port: ordinary, and one that is not. That one the camera follows, so it stays apart."""
-    s = (start_s * 1.0 + (t - 9) * 0.085) % 1.0 * (_seg[-1] + 6)
-    s[0] = np.interp(t, [15.0, 16.2, 18.5, 19.0, 19.35, 19.7, 20.0, 20.5, 20.9, 21.1], [2, 16, 44, 54, 61.5, 70, 78, 92.5, 101, 105])
+    s = (start_s * 1.0 + (t - 9) * pace) % 1.0 * (_seg[-1] + 6)
+    s[0] = EVENT_WAY(t)[0]
     p = wire(s)
     aside = np.sign(lane[:, 0]) * (0.62 + 0.38 * np.abs(lane[:, 0])) * (~red_t)
     p[:, 0] += aside * np.interp(s, [0, 36, 60, 66, 200], [7.0, 3.6, 2.3, 1.6, 1.4])
@@ -216,14 +215,16 @@ def traffic(t):
     return p + np.array(BOARD), level, np.where(red_t, 0.50, 0.28), np.where(red_t[:, None], EVENT, WHITE)
 
 
-FIRST_DOWN = (21.0, 7.0), (24.5, -22.0)                  # the first red one falls beside the camera: time and height
+FIRST_DOWN = (21.0, 7.0), (24.5, -22.0)                  # the first red one falls beside the camera, faster and faster: time and height
+
+
+PASSES = {z: when(lambda x: fall(x, *FIRST_DOWN), z, 21.0, 24.5) for z in FLOORS[:2]}
 
 
 def comes_by(z):
     """When the stranger's packets pass a height. The first one is slow enough to follow."""
     a = door_time - (z - Z) / SPEED
-    (t0, z0), (t1, z1) = FIRST_DOWN
-    a[order[0]] = t0 + (z0 - z) / (z0 - z1) * (t1 - t0)
+    a[order[0]] = PASSES.get(z, a[order[0]])
     return a
 
 
@@ -252,18 +253,24 @@ def falling(t):
     return pos, level * 0.9, np.full(FALL, 0.17), np.tile(WHITE, (FALL, 1))
 
 
+LANDS = 36.9                                             # the record lies in its line of the list
+
+
 def row_place(t):
     """The place and the size of the 24 dots: a row, then a line of the list on the screen."""
-    k = float(soft((t - 35.3) / 1.1))
+    k = float(travel(t, 34.95, LANDS))
     where, wide, _ = on_screen_at(0, screens[0]["rect"])
     span = slot_x[-1] - slot_x[0]
     return lerp(ROW, where, k), lerp(1.0, wide * 0.92 / span, k), k
 
 
+WHITE_AT = 32.2                                          # the first group of the record turns white
+
+
 def hundred(t):
     """The doors, then the record. 24 of the hundred stay, and the others go into them."""
     slot = rank % 24
-    go = soft((t - 30.9 - 0.45 * (slot_x[slot] - slot_x[0]) / 30) / 1.0)
+    go = move((t - 30.8 - 0.45 * (slot_x[slot] - slot_x[0]) / 30) / 1.15)
     where, scale, k = row_place(t)
     row = np.c_[where[0] + slot_x[slot] * scale, np.full(100, where[1])]
     pos = lerp(doors, row, go[:, None])
@@ -273,10 +280,10 @@ def hundred(t):
     level = 0.26 * float(between(t, 23.4, 24.2)) + on * (0.74 + 0.0 * on)
     size = 0.17 + on * (0.16 + 0.16 * np.exp(-np.maximum(hit, 0) / 0.25))
     keep = np.where(rank < 24, 1.0, 1 - soft((go - 0.72) / 0.28))
-    white = soft((t - 32.2 - 0.3 * group_of[slot]) / 0.35)
+    white = soft((t - WHITE_AT - 0.3 * group_of[slot]) / 0.3)
     spare = np.where(group_of[slot] == 5, 0.35, 1.0)
     colour = lerp(EVENT, WHITE, white[:, None])
-    fade = 1 - float(between(t, 36.3, 36.9))
+    fade = 1 - float(between(t, LANDS, LANDS + 0.5))
     return np.c_[pos, np.full(100, Z + 0.05 + 0.6 * k * (1 - k))] + np.array(FLOOR), level * (keep > 0) * lerp(1.0, spare, white) * fade, size * np.sqrt(keep) * lerp(1.0, max(scale, 0.35), k), np.where(on[:, None] > 0, colour, GREY)
 
 
@@ -292,41 +299,41 @@ def reds(t):
     """The stranger's packets on their way to a door. From the fiftieth on they are stopped above the floor. Their doors still count."""
     z = Z + (door_time - t) * SPEED
     if t < door_time[order[0]]:
-        z[order[0]] = np.interp(t, *zip(*FIRST_DOWN))
+        z[order[0]] = fall(t, *FIRST_DOWN)
     top = np.where(rank == 0, 10.0, lerp(10.0, Z + 8.0, float(between(t, 24.3, 24.9))))     # seen from above, one in the air would look like one that has landed
     held = rank >= HOLD - 1                              # the first one has rank 0, and the device counts a door before it compares
     late = t - (door_time - 1.6 / SPEED)                 # since a held one hangs
     level = soft((top - z) / 3) * np.where(held, 1 - soft(late / 0.3), z > Z)
-    pos = np.c_[doors, np.where(held, np.maximum(z, Z + 1.6), np.maximum(z, Z))] + np.array(FLOOR)
+    pos = np.c_[doors, np.where(held, brake(z, Z + 1.6), np.maximum(z, Z))] + np.array(FLOOR)
     return pos, level, np.where(rank == 0, 0.36, 0.24), np.tile(EVENT, (100, 1))
 
 
 def graph(t):
     """Three things leave the screen and are dots again."""
-    k = soft((t - 39.6 - 0.12 * np.arange(3)) / 0.95)
+    k = move((t - 39.5 - 0.12 * np.arange(3)) / 1.15)
     start = np.array([on_screen_at(1, r)[0] for r in screens[1]["nodes"]])
     pos = lerp(start, graph_at, k[:, None])
     pos[0, 1] -= 2.0 * np.sin(np.pi * k[0])              # the threat passes below the two others
     z = Z + 0.1 + 3.0 * np.sin(np.pi * k)
-    fade = 1 - float(between(t, 44.0, 44.8))
+    fade = 1 - float(between(t, 43.4, 44.2))
     level = soft((t - 39.5 - 0.12 * np.arange(3)) / 0.2) * fade
-    level[0] *= t < HOPS[0][0]                           # the threat itself is what goes on: along its own relations, and out to the work
+    level[0] *= t < LEAVES                           # the threat itself is what goes on: along its own relations, and out to the work
     return np.c_[pos, z] + np.array(FLOOR), level, np.full(3, 0.62), np.array([WHITE, WHITE, WHITE])
 
 
 def one_token(t):
     """What people make of it. At the end it goes to the middle of the ring, and is the lit dot."""
     p = work_at(token(t), t)
-    level, size = float(t >= HOPS[0][0]), lerp(0.62, 0.42, float(between(t, 42.7, 43.4)))
-    dull = float(between(t, FAIL, FAIL + 0.12) * (1 - between(t, AGAIN, AGAIN + 0.3)))
-    k = float(soft((t - 50.5) / 1.1))
+    level, size = float(t >= LEAVES), lerp(0.62, 0.42, float(between(t, 42.4, 43.4)))
+    dull = float(between(t, FAIL, FAIL + 0.12) * (1 - between(t, AGAIN[1], AGAIN[1] + 0.3)))
+    k = float(travel(t, 50.4, WHOLE))
     p = lerp(p, MIDDLE, k)
-    return np.array([[p[0], p[1], Z + 0.1]]) + np.array(FLOOR), np.array([level * (1 - 0.5 * dull)]), np.array([lerp(size, NODE * SCALE, k)]), lerp(WHITE, LIT, float(between(t, PERSON_2 + 0.2, PERSON_2 + 0.7)))[None]
+    return np.array([[p[0], p[1], Z + 0.1]]) + np.array(FLOOR), np.array([level * (1 - 0.5 * dull)]), np.array([lerp(size, NODE * SCALE, k)]), lerp(WHITE, LIT, float(between(t, SIGNED[1], SIGNED[1] + 0.35)))[None]
 
 
 def the_leader(t):
     x = leader(t)
-    return np.array([[x, 0, 0.0]]) + np.array(NIGHT), np.array([float(between(t, 4.8, 5.1)) * (t < 8.26)]), np.array([0.34]), EVENT[None]
+    return np.array([[x, 0, 0.0]]) + np.array(NIGHT), np.array([float(between(t, 4.8, 5.1)) * (t < HIT + 0.1)]), np.array([LEADER]), EVENT[None]
 
 
 # ── the camera ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -347,7 +354,8 @@ keys = {}
 for one in film["camera"]:
     one = {**one, **form.get("camera", {}).get(str(one["t"]), {})}
     keys.setdefault(one["place"], []).append(one)
-paths = {k: ([q["t"] for q in v], np.array([row_of(q) for q in v], dtype=float)) for k, v in keys.items()}
+HEAVY, CUTS = {"night": 0.5, "board": 0.34, "floor": 0.42}, {"night": [9.4], "board": [9.4], "floor": []}
+paths = {k: Glide([q["t"] for q in v], [row_of(q) for q in v], HEAVY[k], exact=CUTS[k], still=next((q["t"] for q in v if q.get("rest")), None)) for k, v in keys.items()}
 
 
 def place(t):
@@ -357,19 +365,7 @@ def place(t):
 def camera(t):
     """Where the camera is, its direction, its distance, how soft what is not in focus gets, and where in the picture it aims."""
     name = place(t)
-    times, rows = paths[name]
-    m = np.zeros_like(rows)
-    for i in range(1, len(times) - 1):
-        a, b = (rows[i] - rows[i - 1]) / (times[i] - times[i - 1]), (rows[i + 1] - rows[i]) / (times[i + 1] - times[i])
-        m[i] = np.where(a * b > 0, 2 * a * b / np.where(a + b == 0, 1, a + b), 0)
-    if name == "board":                                  # it does not stop when it goes under the lid. On the ring it does: there it turns round
-        m[-1] = (rows[-1] - rows[-2]) / (times[-1] - times[-2])
-    if name == "floor":
-        m[0] = (rows[1] - rows[0]) / (times[1] - times[0])
-    i = int(np.clip(np.searchsorted(times, t, side="right") - 1, 0, len(times) - 2))
-    h = times[i + 1] - times[i]
-    s = float(np.clip((t - times[i]) / h, 0, 1))
-    r = (2 * s ** 3 - 3 * s * s + 1) * rows[i] + (s ** 3 - 2 * s * s + s) * h * m[i] + (3 * s * s - 2 * s ** 3) * rows[i + 1] + (s ** 3 - s * s) * h * m[i + 1]
+    r = [float(x) for x in paths[name](t)]
     away = math.exp(r[5])
     turn = Euler((math.radians(r[3]), 0, math.radians(r[4])), "XYZ")
     return PLACES[name] + Vector(r[:3]) + turn.to_matrix() @ Vector((0, 0, away)), turn, away, max(0.0, r[6]), r[7], r[8]
@@ -827,7 +823,7 @@ for i, text in enumerate(("detected", "connected")):
 for i, text in enumerate(("reports", "proposal", "tests", "second", "signed")):
     label(text, (WORK[0] + STAGES[i], WORK[1] - 2.7, Z), 32, colour=WHITE if i in (0, 4) else GREY)
 label("back", (WORK[0] + 9.0, WORK[1] + 2.6, Z), 32, colour=WHITE)
-label("lesson", lambda t: one_token(t)[0][0] - np.array(FLOOR) + [0, max(2.7, one_token(t)[2][0] + 1.0), 0], 36, colour=WHITE)      # it goes with the dot
+label("lesson", lambda t: one_token(t)[0][0] - np.array(FLOOR) + [-2.2 * float(between(t, 50.2, 50.8) - between(t, 51.0, 51.4)), max(2.7, one_token(t)[2][0] + 1.0), 0], 36, colour=WHITE)      # it goes with the dot, and makes room for the line that comes by
 
 # ── lights and eye ────────────────────────────────────────────────────────────────────────────────────────────────────
 lit_look = own_light("lit", "OBJECT")
@@ -868,56 +864,141 @@ eye.dof.use_dof = True
 scene.camera = cam
 
 
+AWAKE = 0.6                                              # the dot lights up, and its ring opens
+CONFIRMED = (LAST + 0.1, LAST + 0.34)                    # the ring around the doors closes
+
+
+def recoil(t):
+    """The dot is hit from the right, gives way and comes back."""
+    return -0.2 * float(give(t, HIT, 0.07)) * (t < 9.39)
+
+
 def draw_lines(t):
     pen, half = Pen(), LINE / 2
     where = place(t)
     if where == "night":
-        k = float(between(t, 0.6, 1.5))
-        close = float(between(t, 8.45, 9.25))            # the ring becomes a band: what it always was
-        colour = lerp(LIT, EVENT, float(between(t, 8.12, 8.26)) * (1 - float(between(t, 8.75, 9.3))))
-        pen.ring((0, 0), lerp(RING - half, 1.40 / 2.7, close), lerp(RING + half, 3.05 / 2.7, close), colour, k, 0.03, "night")
+        open_ = float(arrive(t, AWAKE + 0.06, 0.9))
+        close = float(travel(t, 8.45, 9.3))              # the ring becomes a band: what it always was
+        colour = lerp(LIT, EVENT, float(between(t, HIT, HIT + 0.09)) * (1 - float(between(t, 8.75, 9.3))))
+        pen.ring((recoil(t), 0), lerp((RING - half) * open_, 1.40 / 2.7, close), lerp((RING - half) * open_ + LINE, 3.05 / 2.7, close), colour, float(t > AWAKE), 0.03, "night")
     if where != "floor":
         pen.done()
         return
     # from the fiftieth door on a ring grows around them. At the hundredth it is almost whole. A breath, and it closes
-    part = 0.94 * max(0.0, (tried(t) - HOLD) / (100 - HOLD)) + 0.06 * float(out((t - LAST - 0.15) / 0.2))
+    part = 0.94 * max(0.0, (tried(t) - HOLD) / (100 - HOLD)) + 0.06 * float(latch(t, *CONFIRMED))
     r = DOOR * 6.95
     pen.ring((0, 0), r - 0.09, r + 0.09, LIT, (1 - float(between(t, 31.0, 31.4))) * (part > 0), Z + 0.03, "floor", part)
     # the graph
-    fade = 1 - float(between(t, 43.6, 44.4))
+    fade = 1 - float(between(t, 43.2, 44.0))
     for i, (a, b) in enumerate(((0, 1), (1, 2))):
-        k = float(out((t - 40.75 - 0.2 * i) / 0.32))
+        k = float(travel(t, *TIES[i]))
         p, q = graph_at[a] + [0.95, 0], graph_at[b] - [0.95, 0]
         pen.path(np.linspace(p, lerp(p, q, k), 2), -0.05, 0.05, GREY, fade * (k > 0), Z + 0.03, "floor")
     # the line of work
-    on, b = float(between(t, 43.2, 44.0)), bend(t)
-    turning = float(between(t, 50.9, 51.9))
+    on = float(between(t, 42.6, 43.5))
+    turning = float(between(t, 50.9, WHOLE))
     line = np.linspace(-2.0, 38.0, 241)
     wide = lerp(0.045, LINE / 2 * SCALE, turning)
     pen.path(work_at(line, t), -wide, wide, lerp(GREY, LIT, turning), lerp(0.42, 1.0, turning) * on, Z + 0.02, "floor")
     away = 1 - float(between(t, 50.4, 51.0))
-    for i, a in ((0, PERSON_1), (4, PERSON_2)):          # open until a person closes them. After a failed test the first one is open again
+    for i, a in ((0, REPORT), (4, SIGNED)):              # open until a person closes them. After a failed test the first one is open again
         again = i == 0 and t > 45.6
-        shut = float(out((t - (AGAIN if again else a)) / 0.5)) if not again or t > AGAIN else 1 - float(between(t, 45.6, 46.1))
-        part, done = 0.72 + 0.28 * shut, float(soft((shut - 0.4) / 0.6))
-        pen.ring(work_at(STAGES[i], t), 1.45, 1.63, lerp(GREY, LIT, done), on * away, Z + 0.04, "floor", part, 90 + 180 * (i == 0) + 50)
+        shut = float(latch(t, *(AGAIN if again else a))) if not again or t > AGAIN[0] else 1 - float(travel(t, 45.6, 46.2))
+        since = max(0.0, t - (AGAIN if again else a)[1])
+        done = float(between(shut, 0.8, 1.0)) if since or not again else float(between(shut, 0.4, 1.0))
+        full = 0.10 * math.exp(-since / 0.14) * (since > 0)      # shut: it takes a breath
+        pen.ring(work_at(STAGES[i], t), 1.45 - full, 1.63 + full, lerp(GREY, LIT, done), on * away, Z + 0.04, "floor", 0.72 + 0.28 * shut, 90 + 180 * (i == 0) + 50)
     for i in (1, 3):
-        reached = float(between(t, (44.4, 48.2)[i == 3], (44.6, 48.4)[i == 3]))
+        reached = float(between(t, REACHED[i] - 0.05, REACHED[i] + 0.1))
         pen.ring(work_at(STAGES[i], t), 0.95, 1.05, WHITE, on * away * lerp(0.4, 1.0, reached), Z + 0.04, "floor")
     x = token(t)
     for j, g in enumerate(GATES):
-        passed = float(np.clip((x - g) * 4, 0, 1)) if t < FAIL + 0.1 or t > 47.2 else 0.0
-        stopped = (j == 3) * float(between(t, FAIL, FAIL + 0.1) * (1 - between(t, 46.4, 46.8)))
+        passed = float(np.clip((x - g) * 4, 0, 1)) if t < FAIL + 0.1 or t > 47.2 else float(1 - between(t, 45.4, 45.9)) * (j < 3)
+        stopped = (j == 3) * float(between(t, FAIL, FAIL + 0.05) * (1 - between(t, 46.4, 46.8)))
         tall = 1.05 + 0.25 * stopped
-        spot = work_at(g, t)
+        spot = work_at(g + 0.25 * (j == 3) * float(give(t, FAIL, 0.05)), t)
         pen.path(np.array([spot + [0, -tall], spot + [0, tall]]), -0.06 - 0.05 * stopped, 0.06 + 0.05 * stopped, WHITE, on * away * max(0.4, passed, stopped), Z + 0.05, "floor")
     # others open their rings, and calm down
     for i, o in enumerate(OTHERS):
-        k = float(out((t - 53.3 - 0.09 * i) / 0.8))
+        k = float(arrive(t, OTHERS_AT + 0.09 * i, 0.9))
         level = 0.8 * (k > 0) * (1 - float(between(t, 56.2, 57.2)))
         w = LINE / 2 * SCALE
         pen.ring(MIDDLE + np.array(o) * SCALE, max(0.0, k * RING * SCALE - w), k * RING * SCALE + w, WHITE, level, Z + 0.02, "floor")
     pen.done()
+
+
+TURN = (38.0, 38.35)                                      # the page changes
+TIES = ((40.65, 41.05), (40.95, 41.35))                  # the relations are drawn
+REACHED = {1: when(token, 9.0, 43.95, FAIL), 3: when(token, 27.0, 47.05, 49.0)}      # the proposal is made; the second look
+
+
+def felt(t, dt=1 / 240):
+    """How fast the picture goes past, in picture lengths a second: the middle of twelve places in it."""
+    if place(t) != place(t + dt):
+        return 0.0
+    at, turn, away, _, cx, cy = camera(t)
+    x, y = (q.ravel() for q in np.meshgrid(np.linspace(0.1, 0.9, 4) * W, np.linspace(0.15, 0.85, 3) * H))
+    ray = np.c_[(x - cx) / FOCAL, (cy - y) / FOCAL, -np.ones(12)] * away
+    u_, v_, _ = seen_from(t + dt, ray @ np.array(turn.to_matrix()).T + np.array(at))
+    return float(np.hypot(u_ - x, v_ - y).mean() / dt / LONG)
+
+
+def moments():
+    """What happens when, and where in the picture it is: from -1, left, to 1, right. The sound is made from this."""
+    def one(t, things=None, which=0, much=1.0):
+        side = 0.0
+        if things is not None:
+            x = seen_from(t, np.atleast_2d(things(t)[0])[which][None])[0][0]
+            side = float(np.clip(np.nan_to_num(x / W * 2 - 1), -1, 1))
+        return [round(float(t), 4), round(side, 3), round(float(much), 3)]
+
+    def gone_by(things, a, b, few, start):
+        """Things that come past the eye: when each is largest in the picture."""
+        times = np.arange(a, b, 1 / FPS)
+        big, side = [], []
+        for t in times:
+            pos, level, size, _ = things(t)
+            x, y, z = seen_from(t, pos)
+            inside = np.nan_to_num((x > 0) & (x < W) & (y > 0) & (y < H), nan=0).astype(bool) & (level > 0.25)
+            big.append(np.where(inside, np.nan_to_num(size * FOCAL / z / LONG), 0))
+            side.append(np.nan_to_num(x / W * 2 - 1))
+        big, side = np.array(big), np.array(side)
+        found = [(big[i, k], times[i], side[i, k]) for k in range(start, big.shape[1]) for i in [int(big[:, k].argmax())] if big[i, k] > 0 and 0 < i < len(times) - 1]
+        kept = []                                        # the largest first, and never two at once: that would be one louder sound
+        for one_ in sorted(found, reverse=True):
+            if len(kept) < few and all(abs(one_[1] - o[1]) > 0.07 for o in kept):
+                kept.append(one_)
+        return sorted([round(float(t), 4), round(float(np.clip(x, -1, 1)), 3), round(float(min(1, (s / kept[0][0]) ** 0.5)), 3)] for s, t, x in kept)
+
+    in_s = lambda s: when(lambda t: EVENT_WAY(t)[0], s, 15.0, 21.1)
+    event = lambda t: tuple(q[:1] for q in traffic(t))
+    first = lambda t: tuple(q[order[0]:order[0] + 1] for q in reds(t))
+    door = lambda k: lambda t: (np.append(doors[k], Z)[None] + np.array(FLOOR),)
+    stage = lambda q: lambda t: (np.append(work_at(q, t), Z)[None] + np.array(FLOOR),)
+    spot = lambda where, *at: lambda t: (np.array(PLACES[where])[None] + np.array(at),)
+    awake = 0.05 + 1.6 * chance + 0.03 * far + 0.25
+    near = [k for k in np.argsort(awake) if far[k] < 9 and P[k, 1] > -5 and 0.1 < awake[k] < 2.6][::9]
+    around = lambda i: lambda t: (np.append(MIDDLE + np.array(OTHERS[i]) * SCALE, Z)[None] + np.array(FLOOR),)
+    bars = lambda a, b, n: [one(when(token, g, a, b), one_token) for g in GATES[:n]]
+    return {
+        "wakes": [one(awake[k], night, k) for k in near], "awake": [one(AWAKE + 0.04, spot("night", 0, 0, 0))],
+        "steps": [one(when(leader, d, 4.9, HIT), the_leader, much=lerp(0.4, 1.0, 1 - d / 13)) for d in range(12, 0, -1)], "hit": [one(HIT, spot("night", 0, 0, 0))],
+        "gold": [one(9.42, spot("board", *HOLE, 0))], "visitors": gone_by(traffic, 14.0, 20.6, 46, 1),
+        "way": [one(in_s(s), event) for s in (42.0, 62.5, _seg[8], _seg[-2])],      # the mouth of the port, its back wall, up on the input chip, in under the edge
+        "floors": [one(PASSES[z], first) for z in FLOORS[:2]], "drops": gone_by(falling, 21.2, 24.3, 14, 0),
+        "doors": [one(door_time[order[k]], door(order[k]), much=0.35 + 0.65 * k / 99) for k in range(100)], "held": [one(door_time[order[HOLD - 1]], spot("floor", 0, 0, Z))], "confirmed": [one(CONFIRMED[1], spot("floor", 0, 0, Z))],
+        "groups": [one(WHITE_AT + 0.3 * g + 0.12, hundred, int(np.nonzero((rank < 24) & (group_of[rank % 24] == g))[0][0])) for g in range(8) if g != 5],
+        "lands": [one(LANDS - 0.2, hundred, order[0])], "turn": [one(sum(TURN) / 2)], "rise": [one(39.75 + 0.12 * i, graph, i) for i in range(3)], "ties": [one(b - 0.1, graph, i + 1) for i, (_, b) in enumerate(TIES)],
+        "report": [one(REPORT[1], stage(0))], "proposal": [one(REACHED[1], one_token)], "tests": bars(43.95, FAIL, 3), "fail": [one(FAIL, one_token)],
+        "back": [one(46.45, one_token)], "again": [one(AGAIN[1], stage(0))], "tests again": bars(47.05, 48.9, 7), "second": [one(REACHED[3], one_token)], "signed": [one(SIGNED[1], stage(36.0))],
+        "whole": [one(WHOLE - 0.08, spot("floor", *MIDDLE, Z))], "others": [one(OTHERS_AT + 0.09 * i + 0.03, around(i)) for i in range(len(OTHERS))],
+        "felt": [round(felt(f / FPS), 4) for f in range(int(film["seconds"] * FPS))],
+    }
+
+
+if job.get("moments"):
+    with open(job["moments"], "w", encoding="utf-8") as fh:
+        json.dump(moments(), fh)
 
 
 def at_time(sc, *_):
@@ -931,7 +1012,7 @@ def at_time(sc, *_):
     for name, things in SHOWN.items():
         for o in things:
             o.hide_render = name != where
-    OPEN.default_value = float(between(t, 18.5, 19.25))
+    OPEN.default_value = float(between(t, 18.1, 18.95))
     wall.hide_render = where != "board" or OPEN.default_value >= 1
 
     pos, size, col = np.zeros((TOTAL, 3), np.float32), np.zeros(TOTAL, np.float32), np.zeros((TOTAL, 3))
@@ -945,8 +1026,9 @@ def at_time(sc, *_):
     x, y, z = seen_from(t, pos)
     big = np.nan_to_num(size * FOCAL / z)
     level *= room(t, x, y, big * (where == "board"))     # a ball near the lens is large, and its edge counts
-    for kind in ("traffic", "fall", "red"):              # a ball that goes out gets smaller too: a dark one would be a speck in front of what is lit
+    for kind in ("traffic", "fall", "red"):              # a ball that goes out gets smaller too: a dark one would be a speck in front of what is lit. The doors below, too
         size[AT[kind]] *= np.sqrt(np.clip(level[AT[kind]] / 0.6, 0, 1))
+    size[AT["door"]] *= np.sqrt(np.clip(level[AT["door"]] / 0.24, 0, 1))
     reds_out = level[AT["red"]] > 0.004                   # and a red one keeps its colour: it flies in front of other red ones
     level[AT["red"]] = np.where(reds_out, 1.0, 0.0)
     if where == "night":
@@ -955,7 +1037,7 @@ def at_time(sc, *_):
         level[AT["night"].start + centre] = 0
     pad = 60 + big + blur * LONG
     see = (level > 0.004) & np.nan_to_num((x > -pad) & (x < W + pad) & (y > -pad) & (y < H + pad), nan=0).astype(bool) & ~np.isnan(z)
-    base = GROUND * (0.45 + 0.55 * f) if where != "board" else GROUND * 0.2
+    base = GROUND * lerp(0.45 + 0.27 * float(between(t, 50, 51)), 1.0, f) if where != "board" else GROUND * 0.2
     rgba = np.c_[linear(base * (1 - level[:, None]) + col * level[:, None]), np.ones(TOTAL)].astype(np.float32)
     cloud.vertices.foreach_set("co", pos.ravel())
     for name, value in (("size", size), ("near", see & (big > 5)), ("far", see & (big <= 5))):
@@ -964,14 +1046,14 @@ def at_time(sc, *_):
     cloud.update()
     draw_lines(t)
 
-    hit = float(between(t, 8.12, 8.26))
+    hit = float(between(t, HIT, HIT + 0.09))
     colour = lerp(LIT, EVENT, hit)
     LIT_E.inputs["Color"].default_value = (*linear(colour), 1)
-    k = float(between(t, 0.2, 0.9))
+    k = float(arrive(t, AWAKE, 0.48))
     if where == "night":
-        close = float(between(t, 8.45, 9.25))            # it grows with its ring, until it is the light in the hole
-        lamp.location, lamp.scale, lamp.hide_render = NIGHT, [k * lerp(NODE, 1.34 / 2.7, close) * (1 + 0.18 * math.exp(-max(0, t - 8.15) / 0.2) * (t > 8.12))] * 3, False
-        glow.location, glow.data.shadow_soft_size, glow.data.energy, glow.data.color = NIGHT + Vector((0, 0, 1.1)), 0.3, 26 * k * (1 + hit), linear(colour)
+        close = float(travel(t, 8.45, 9.3))              # it grows with its ring, until it is the light in the hole
+        lamp.location, lamp.scale, lamp.hide_render = NIGHT + Vector((recoil(t), 0, 0)), [k * lerp(NODE, 1.34 / 2.7, close) * (1 + 0.18 * float(give(t, HIT, 0.06)))] * 3, False
+        glow.location, glow.data.shadow_soft_size, glow.data.energy, glow.data.color = NIGHT + Vector((0, 0, 1.1)), 0.3, 26 * min(k, 1.0) * (1 + hit), linear(colour)
     elif where == "board":                               # the light sinks into the hole and glows there until the way of the event is seen
         k = 1 - 0.7 * float(between(t, 9.6, 10.6)) - 0.3 * float(between(t, 14.8, 15.6))
         lamp.location, lamp.scale, lamp.hide_render = BOARD + Vector((*HOLE, -0.9 - 0.9 * (1 - k))), [1.34, 1.34, 0.5], t > 15.7
@@ -1002,7 +1084,7 @@ def at_time(sc, *_):
     dot_look.node_tree.nodes["shade"].inputs["To Min"].default_value = lerp(0.28, 1.0, f)
     ground2.hide_render = where != "floor" or t < 23.4 and at[2] < Z
     if screens:
-        PAGE_ON.default_value, PAGE_TURN.default_value = float(between(t, 35.5, 36.3) * (1 - between(t, 39.6, 40.3))), float(between(t, 37.7, 38.0))
+        PAGE_ON.default_value, PAGE_TURN.default_value = float(between(t, 35.4, 36.2) * (1 - between(t, 39.6, 40.3))), float(between(t, *TURN))
         page_thing.hide_render = where != "floor" or PAGE_ON.default_value < 0.002
     for w in LABELS:
         o = w["thing"]

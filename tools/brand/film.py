@@ -388,6 +388,7 @@ def make(a):
             job["screens"] = photograph(browser, root, film, work)
         if film.get("scene"):
             job["fonts"] = {"ui": os.path.abspath(fonts["Inter"]), "mono": os.path.abspath(fonts["JetBrains Mono"])}
+            job["moments"] = os.path.join(work, "moments.json")      # what happens when: the picture says it, and the sound follows
         if a.draft:
             job["frames"] = list(range(1, int(film["seconds"] * fps) + 1, 2))
         else:
@@ -398,7 +399,7 @@ def make(a):
                 if f < int(film["seconds"] * fps):
                     shutil.copy(os.path.join(pictures, f"{f:04d}.png"), os.path.join(pictures, f"{f + 1:04d}.png"))
         sound = os.path.join(out, "sound.wav")
-        print(name, blender(blend, "film_sound.py", {"film": film, "sound": {**motion["sound"]["mix"], "early": ENCODER_LEAD}, "out": sound}, work, "sound"), flush=True)
+        print(name, blender(blend, "film_sound.py", {"film": film, "sound": {**motion["sound"]["mix"], "early": ENCODER_LEAD}, "out": sound, "moments": job.get("moments")}, work, "sound"), flush=True)
         dest = os.path.join(out, f"{film['id']}-{name}{'-draft' if a.draft else ''}.mp4")
         cut = {"do": "cut", "fps": fps, "size": form["size"], "pictures": pictures, "words": strips, "sound": sound, "out": dest, "video": motion["file"]["video"], "audio": motion["file"]["audio"]}
         if not a.draft:
@@ -410,7 +411,7 @@ def make(a):
         if not a.draft:
             finish(blend, film, name, motion, cut, dest, work)
         shown = {f"screen {i + 1}": digest(s["file"]) for i, s in enumerate(job.get("screens", []))}
-        sources = [film.get("page", {}).get("answers"), "brand/motion.json", "tokens.json", *(os.path.join(HERE, f) for f in ("film.py", "film_page.py", film.get("scene", "film_scene.py"), "film_sound.py", "film_tape.py", "film_cut.py"))]
+        sources = [film.get("page", {}).get("answers"), "brand/motion.json", "tokens.json", *(os.path.join(HERE, f) for f in ("film.py", "film_page.py", film.get("scene", "film_scene.py"), "film_sound.py", "film_tape.py", "film_moves.py", "film_cut.py"))]
         with open(dest + ".json", "w", encoding="utf-8") as fh:
             json.dump({"film": film["id"], "format": name, "draft": a.draft, "made with": [version, "Chromium", f"Python {sys.version.split()[0]}"], "sources": {os.path.relpath(os.path.join(root, p), root): digest(os.path.join(root, p)) for p in sources if p},
                        "drawn": story.drawn(film), "samples": job["samples"], "percent": job["percent"], "photographed": shown,

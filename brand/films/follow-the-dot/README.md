@@ -108,7 +108,7 @@
 | **Words on screen** | “Tonight, a stranger tries its doors.” (headline, 0:05.0 to 0:08.4) |
 | **Movements** | `scene.transition`, `typography.reveal` |
 | **Becomes the next scene** | The ring around the dot is the gold ring in the corner of a circuit board |
-| **Sound** | Quick dry knocks that come closer, then two low tones that rub |
+| **Sound** | A dry knock for each dot that the red point passes, faster and faster; a low knock and two tones that rub when it hits |
 | **Voice** | As in scene 1 |
 | **Assets** | The same grid |
 | **Tool** | Blender |
@@ -128,7 +128,7 @@
 | **Words on screen** | “Illustration” (small, at the edge, 0:09.6 to 0:15.2); “A small computer. It keeps watch.” (headline, 0:11.6 to 0:14.7) |
 | **Movements** | `scene.transition`, `typography.reveal` |
 | **Becomes the next scene** | The camera reaches the edge of the board, where the network cable goes in |
-| **Sound** | The bed opens; one clear note when the ring is seen for what it is |
+| **Sound** | The bed opens; one clear note when the ring is seen for what it is; air as the camera rises |
 | **Voice** | As in scene 1 |
 | **Assets** | Our own model of the module and the board, from the makers' published measurements |
 | **Tool** | Blender, modelled after the maker's datasheet |
@@ -148,7 +148,7 @@
 | **Words on screen** | “Illustration” (small, at the edge, 0:15.2 to 0:21.0); “Most visitors are welcome.” (headline, 0:16.2 to 0:18.7) |
 | **Movements** | `typography.reveal` |
 | **Becomes the next scene** | The red point goes under the edge of the processor, and it gets dark |
-| **Sound** | A soft stream; the red point knocks |
+| **Sound** | A soft tick for each visitor that comes past, from its side; the red point knocks at the opening, at the back wall, on the chip and under the edge |
 | **Voice** | As in scene 1 |
 | **Assets** | The same model; the port and its contacts |
 | **Tool** | Blender |
@@ -167,7 +167,7 @@
 | **Particles** | White points and a red one fall through the first two floors. On the third the red one stays |
 | **Words on screen** | “Illustration” (small, at the edge, 0:21.0 to 0:24.2). Beside the things: Broken?, A flood?, How many doors? |
 | **Becomes the next scene** | On the third floor each door has its own dot, and the red point stays on one |
-| **Sound** | One low step for each floor |
+| **Sound** | One low step for each floor, at the moment when the red point falls through |
 | **Voice** | As in scene 1 |
 | **Assets** | Three floors of dots; the questions in words |
 | **Tool** | Blender |
@@ -187,7 +187,7 @@
 | **Words on screen** | “Illustration” (small, at the edge, 0:24.2 to 0:31.0); “One door is a visit.” (headline, 0:24.4 to 0:27.1); “A hundred in ten seconds is not.” (headline, 0:27.3 to 0:30.7). Beside the things: How many doors? |
 | **Movements** | `detection.confirm`, `typography.reveal` |
 | **Becomes the next scene** | The hundred red dots draw together into one row |
-| **Sound** | A tick for each door, faster and higher; at a hundred silence, and then the clear note |
+| **Sound** | A tick for each door, faster and higher; a low knock at the fiftieth, when the device holds the stranger back; at a hundred silence, and the clear note when the ring is shut |
 | **Voice** | As in scene 1 |
 | **Assets** | The number, in our letters for figures |
 | **Tool** | Blender |
@@ -239,7 +239,7 @@
 | **Subject** | The threat, the stranger's address (its type is Device) and the connection, joined by the relations that the evidence graph has today |
 | **Environment** | The same plain, without the page |
 | **Camera position** | Almost straight above the three dots |
-| **Camera movement** | Swings over from the page, then comes slowly closer |
+| **Camera movement** | Comes over from the page in one curve, then slowly closer |
 | **Lighting** | Calm and even |
 | **Particles** | None. Three dots, and two lines that grow between them |
 | **Words on screen** | “And why.” (headline, 0:40.4 to 0:42.7); “Illustration” (small, at the edge, 0:40.6 to 0:42.8). Beside the things: Threat, Port scan, Device, the stranger’s, Connection, door 8443, detected on, connected to |
@@ -264,7 +264,7 @@
 | **Particles** | One white dot waits until the first ring closes. In the middle of the bars it stops: the test fails, the run ends, the dot goes back, and the first ring opens again. A person closes it a second time. Now the dot passes all bars and the second look, waits, and turns amber when the last ring closes |
 | **Words on screen** | “Illustration” (small, at the edge, 0:42.8 to 0:50.3); “Could it do better? A person asks.” (headline, 0:42.9 to 0:46.3); “Our software factory tests it. A person signs.” (headline, 0:46.6 to 0:50.6). Beside the things: A person reports, A proposal, Tests, Back to a person, A second look, Approved and signed, A person keeps the lesson |
 | **Becomes the next scene** | The lesson goes back to the start, and the line bends into a ring |
-| **Sound** | A step for each stage; a dull one when the test fails; the clear note at the signature |
+| **Sound** | A small breath and a click when a ring closes, a tick for each bar, a dull knock when the test fails, the clear note at the signature |
 | **Voice** | As in scene 1 |
 | **Assets** | The steps of the factory, from its rules |
 | **Tool** | Blender |
@@ -284,7 +284,7 @@
 | **Words on screen** | “One node’s detection. Everyone’s protection.” (headline, 0:52.2 to 0:59.0); “That is our aim. HookProbe OS is in pre-release. hookprobe.com” (below, 0:54.2 to 0:59.0). Beside the things: A person keeps the lesson |
 | **Movements** | `typography.reveal`, `logo.intro` |
 | **Becomes the next scene** | The end |
-| **Sound** | The note, then its whole chord |
+| **Sound** | The note when the line has become a ring, then its whole chord, and a small note for each ring that opens |
 | **Voice** | As in scene 1 |
 | **Assets** | The approved layout of the dot grid; the logo |
 | **Tool** | Blender for the grid, a Chromium browser for the words |
@@ -299,11 +299,11 @@
 | device | door | 0:14.6 to 0:15.6 | The red light in the ring, which goes out, and the white points that have begun to run over the board | One flight along the edge of the board, without a cut, to where the points come from. The red one is among them | Something comes in all the time. We go and look where |
 | door | floors | 0:20.7 to 0:21.2 | The red point. It is the last light before the dark | The camera follows it under the edge of the processor. In the dark the inside of the thing becomes the inside of the software | From what you can touch to what it asks |
 | floors | hundred | 0:23.8 to 0:24.6 | The red point | The camera falls with it on the third floor and turns until it looks straight down | Two questions found nothing. The third one counts |
-| hundred | record | 0:30.8 to 0:32.3 | The hundred red dots | They draw together and become one row of 24 | A hundred attempts are one event |
-| record | screen | 0:35.2 to 0:36.5 | The row of 24 dots, now white | It sinks into the page and lies where the line of this detection is | What the device noted is what you read |
+| hundred | record | 0:30.8 to 0:32.4 | The hundred red dots | They draw together and become one row of 24 | A hundred attempts are one event |
+| record | screen | 0:35.0 to 0:36.9 | The row of 24 dots, now white | It sinks into the page and lies where the line of this detection is | What the device noted is what you read |
 | screen | graph | 0:39.5 to 0:40.6 | The three things that the page joins: threat, device, connection | Three dots rise from their places on the page, and the page sinks away | The page shows three things that belong together |
-| graph | work | 0:42.6 to 0:43.6 | The threat itself: one white dot, the event on record | It walks along its own relations, past the stranger's address and the connection, out of the graph, and stops in front of an open ring | It goes no further until a person takes it up |
-| work | everyone | 0:50.2 to 0:51.7 | The dot, now amber, with the lesson | The line of the work bends and closes, and it is the ring around the dot | What was learned goes back to where it began |
+| graph | work | 0:42.2 to 0:43.9 | The threat itself: one white dot, the event on record | It walks along its own relations, past the stranger's address and the connection, out of the graph, and stops in front of an open ring | It goes no further until a person takes it up |
+| work | everyone | 0:50.2 to 0:51.8 | The dot, now amber, with the lesson | The line of the work bends and closes, and it is the ring around the dot | What was learned goes back to where it began |
 
 **The camera:** lens 50 mm, 30 pictures a second, motion blur of half a picture. Its 40 points, with place, height, tilt and softness, are in [`film.json`](film.json), under `camera`.
 
@@ -311,12 +311,12 @@
 
 | Part | Source and right |
 |---|---|
-| Dots, floors, graph, line, movement, light | Calculated by `tools/brand/film_journey.py` from this file. Ours |
+| Dots, floors, graph, line, movement, light | Calculated by `tools/brand/film_journey.py` and `film_moves.py` from this file. Ours |
 | The compute module | Modelled by us from the measurements in [the maker's datasheet](https://pip-assets.raspberrypi.com/categories/944-raspberry-pi-compute-module-5/documents/RP-008180-DS-9-cm5-datasheet.pdf), section 4.1.1, read on 2026-12-29. No picture, CAD file, logo or lettering of the maker is used. Where the parts sit is approximate |
 | The board around it | Our simplified drawing: 55 × 68 mm and two network ports, as [its maker says](https://www.waveshare.com/cm5-dual-eth-mini.htm). The places of the ports are not from a drawing |
 | The screens | Mission Control from this repository, with made-up data in the format of the device. The addresses are reserved for examples (RFC 5737) |
 | Words, logo | Our letters (SIL Open Font License) and `brand/logo/`. Ours |
-| Sound | Calculated by `tools/brand/film_sound.py`. No recording, no library. Ours |
+| Sound | Calculated by `tools/brand/film_sound.py`, at the moments that the picture program writes down. No recording, no library. Ours |
 | Sample data | `brand/films/data/port-scan.json`, on the pages `/detect/feed/` and `/investigate/incident/`. Ours |
 | Tools | FigCraft was looked at first: good for sketches and flat movement. This film needs space, light and depth, so Blender. [The comparison](../../../docs/research/film-studio-2026-12.md) |
 | Pictures or film made with a model | None. A model invents devices and screens |
@@ -326,4 +326,5 @@
 | Day | Shown | Who | Answer | Why the maker showed it |
 |---|---|---|---|---|
 | 2026-12-29 | The idea, the storyboard, eight key pictures and the rough film in three formats | The operator | Yes, draw the final film in all three formats | The viewer goes with one thing through every place, and at the end it matters what happens to it. That is a journey, and not an animation of a diagram |
-| 2026-12-29 | Nothing new yet. The film has changed since that yes: one red point at the port, three words beside the record, clearer headlines, “The door shuts” is now “Held back, and put on record”, the threat itself leaves the graph, and the red light stays in the ring until the way of the event is seen | Nobody yet | Not asked. The final film is shown together with this list | Two readers held the film against the brief and the code. It said things that the code does not do |
+| 2026-12-29 | The rough film, after that yes | The operator | Not yet: the sound has to fit the motion better, and the motion has to feel natural | The camera stood still and then rushed, and some notes came up to 0.9 seconds before what they belong to. Now everything moves as if it had weight, and the picture gives the sound its moments |
+| 2026-12-29 | Nothing new yet. The film has changed since that yes: one red point at the port, three words beside the record, clearer headlines, “The door shuts” is now “Held back, and put on record”, the threat itself leaves the graph, the red light stays in the ring until the way of the event is seen, and the movement and the sound are new | Nobody yet | Not asked. The final film is shown together with this list | Two readers held the film against the brief and the code, and it said things that the code does not do. The movement and the sound are what the operator asked for |
