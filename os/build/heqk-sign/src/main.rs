@@ -121,6 +121,26 @@ fn bundle_len() -> usize {
     32 + 8 + 8 + 8 + 32 + 32 + 64 + slh_dsa_sha2_128f::SIG_LEN + 32 * NUM_PCR
 }
 
+/// The development keys every bench image shares (SHA-256 of the key bytes): `heqk-boot-key-check.sh` reads this list.
+const DEV_KEYS: &str = include_str!("../../heqk-dev-key-fingerprints.txt");
+
+/// Why a bundle attests nothing, whatever its signatures say (finding F-13): the key is one that every development image
+/// carries, so anybody can sign with it, or the unit says itself that its key does not come from its device secret. The
+/// unit's own word (`hw_bound`) is not covered by the certificate, so the known keys are looked up as well.
+fn not_attested(hw_bound: u64, ak_ed_pk: &[u8; 32], ak_slh_pk: &[u8; 32], known: &str) -> Option<&'static str> {
+    let listed = |k: &[u8]| {
+        let fp = hex(&Sha256::digest(k));
+        known.lines().any(|l| l.split_whitespace().next() == Some(fp.as_str()))
+    };
+    if listed(ak_slh_pk) || listed(ak_ed_pk) {
+        Some("the key is the one development images share")
+    } else if hw_bound == 0 {
+        Some("the unit has no device secret")
+    } else {
+        None
+    }
+}
+
 /// Verify a device ephemeral bundle + enroll (TOFU) its per-device AK pubkey.
 /// Returns true iff the hybrid AK cert over the ephemeral key verifies AND the
 /// AK pubkey matches what was enrolled for this device_id (first sighting =
@@ -156,6 +176,11 @@ fn verify_bundle(enroll_dir: &str, d: &[u8]) -> bool {
     let slh_ok = slh_dsa_sha2_128f::PublicKey::try_from_bytes(&ak_slh_pk)
         .map(|pk| pk.verify(&body, &cert_slh_sig, EPH_CERT_CTX))
         .unwrap_or(false);
+
+    if let Some(why) = not_attested(hw_bound, &ak_ed_pk, &ak_slh_pk, DEV_KEYS) {
+        println!("attest-verify:\n  device_id    {device_id:#018x}\n  ATTESTATION: NOT ATTESTED — {why}; nothing enrolled");
+        return false;
+    }
 
     // TOFU enrollment keyed by device_id.
     let path = format!("{enroll_dir}/{device_id:016x}.ak");
@@ -259,8 +284,19 @@ fn attest_selftest() {
     let swapped = build(0xd00d_1234, &ak_ed2, &ak_slh_sk2, &ak_slh_pk2);
     assert!(!verify_bundle(dir, &swapped), "AK swap must be rejected");
 
+    println!("\n== 5. a unit without a device secret, and a shared key that claims one (expect NOT ATTESTED, not enrolled) ==");
+    let mut soft = build(0xd00d_5678, &ak_ed, &ak_slh_sk, &ak_slh_pk);
+    soft[48..56].copy_from_slice(&0u64.to_le_bytes()); // hw_bound: not covered by the certificate
+    assert!(!verify_bundle(dir, &soft), "no device secret must not verify");
+    assert!(!std::path::Path::new(&format!("{dir}/{:016x}.ak", 0xd00d_5678u64)).exists(), "and must not be enrolled");
+    let ed_pk: [u8; 32] = ak_ed.pk.as_ref().try_into().unwrap();
+    let list = format!("# known\n{}  # shared\n", hex(&Sha256::digest(ak_slh_pk)));
+    assert!(not_attested(1, &ed_pk, &ak_slh_pk, &list).is_some(), "a listed key must not attest");
+    assert!(not_attested(1, &ed_pk, &ak_slh_pk, DEV_KEYS).is_none(), "an unlisted per-device key attests");
+    assert!(DEV_KEYS.lines().any(|l| l.contains("AK_SLHDSA_PK")), "the list names the shared attestation key");
+
     fs::remove_dir_all(dir).ok();
-    println!("\nattest-selftest: PASS — verify + TOFU-enroll + tamper + key-swap all correct");
+    println!("\nattest-selftest: PASS — verify + TOFU-enroll + tamper + key-swap + not-attested all correct");
 }
 
 fn payload_hash(path: &str) -> [u8; 32] {

@@ -64,7 +64,7 @@ StevenBlack's list is one of dnsXai's sources and Pi-hole's standard list. It co
 | AdGuard's list | 209,360 | 18.3% (173) | 37.1% (3,641) | 0.0% (6) |
 | AdGuard's list and set 2 | 217,756 | 20.0% (291) | 42.4% (4,233) | 0.7% (11) |
 
-Per cent of lookups blocked, in brackets different names (of 890, 15,873 and 223). **Set 2 reaches most of what AdGuard's list does here, with a twentieth of the names**, and nearly all of it comes from adaway.org. Two limits: our recordings are from 2016 to 2026 and the office is from 2017, so they favour old, well-known advert names; and
+Per cent of lookups blocked, in brackets different names (of 890, 15,873 and 223). **Corrected 2026-12-29:** for the TVs and the smart-home devices the unit here is a row of the saved tables, (minute, answer address, name), not a lookup; a name with several addresses counts several times. The office column is one line per question and is not affected (checked in the program, `filter_answers.py`, which keeps the lines marked as questions). See section 11. **Set 2 reaches most of what AdGuard's list does here, with a twentieth of the names**, and nearly all of it comes from adaway.org. Two limits: our recordings are from 2016 to 2026 and the office is from 2017, so they favour old, well-known advert names; and
 the parts are what is left after StevenBlack's merge removes duplicates, so a name can be counted under another
 part, and the makers' own files can block more or less than these cuts. FadeMind's lists are archived and get no updates.
 
@@ -235,13 +235,47 @@ One count, agreed with intel-data: what share of the saved DNS lookups of the fi
 
 **Result (2026-12-28, one run, after the terms above were committed).**
 
-| recording | lookups | different names | our list blocks | AdGuard's blocks | both block |
+| recording | rows (called lookups until 2026-12-29, section 11) | different names | our list blocks | AdGuard's blocks | both block |
 |---|---|---|---|---|---|
 | 5 smart TVs | 212,853 | 890 | 14.7% (31,233), 236 names | 18.3% (39,010), 173 names | 12.8% (27,296), 117 names |
 | 27 smart-home devices | 1,223,038 | 222 | 0.73% (8,926), 10 names | 0.01% (62), 6 names | 46 lookups, 5 names |
 
-- **On TVs AdGuard's list stays ahead** by 3.7 points of lookups, though ours blocks more different names. The figure for ours is the one of the free sources in section 3 (14.6%): **the 25 own names add almost nothing on devices:** on the TVs they stop 56 lookups of one name (0.03%), on the smart-home devices none. That figure is intel-data's, counted as a total in its recount; no name was printed. The names were found on websites in a browser, and televisions call other names.
+- **On TVs AdGuard's list stays ahead** by 3.7 points of rows (3.1 points counted by name and minute, section 11), though ours blocks more different names. The figure for ours is the one of the free sources in section 3 (14.6%): **the 25 own names add almost nothing on devices:** on the TVs they stop 56 rows of one name (0.03%), on the smart-home devices none. That figure is intel-data's, counted as a total in its recount; no name was printed. The names were found on websites in a browser, and televisions call other names.
 - **On smart-home devices nearly nothing is blocked by either,** and ours is ahead only through one Amazon Echo's usage reports, which AdGuard's list has as a pattern our builder cannot read (section 3). Read as a tie.
 - So the lead of section 8 holds for browsing and not for devices. A list for devices needs its own source of names, with its own evidence for each, and for the TV recordings the operator's yes to that use.
 - The count of smart-home lookups is 2 lower than in section 3 (1,223,040, 223 names): this script leaves out names that are not public, section 3 did not. That is one name with 2 lookups; none was lost to a wrong clock (found by intel-data).
 - **Recounted by intel-data** with its own reader and matching: every blocked figure equal. Its entry: `2abb5d214c2f98ac591290fe2217fffa6d9699f1`. Both recordings are closed for this question.
+
+## 10. The list as it stands (2026-12-29)
+
+**Recipe:** the five free sources and 25 own names (`own_names.txt`; doc 134, section 20). The thirteen company domains and eight single names tried on 2026-12-28 are out.
+
+**In QEMU (main `6114b720b`, throwaway key).** A bench pair built from that recipe with a made-up malware name and a made-up repair name: BLOCK.TXT 8,332 names, sha256 `1eda568c1ee874275be0a4899f11ae027f9b764d1b7ebaa5982f2c0d0b8eb2cc`, the credits of the free sources inside the file; ALLOW.TXT `8ac4e86cdd969a01f820430eae67089e10d0bab06f8aa8f68707783a6063ce0f`. Loaded and signature accepted, no line skipped. On: 8,330 blocked, the two exceptions open. Paused and profile off: only the malware name. Back on: as before. The 38 ordinary names open throughout. All nine alias answers as wanted, the repair answer included.
+
+**What has run where**
+
+| list | QEMU | CM5 |
+|---|---|---|
+| free sources and the first ten own names | passed | passed (HomePods, 2026-12-28), aliases included |
+| free sources and the 25 own names | passed | not yet; handed to HomePods as a bench pair |
+
+Three of the first ten left the list after the blind judgement, so the list that ran on the CM5 is not the list as it stands.
+
+**Before a list for a product is signed** (intel-data, 2026-12-29; its reading, not legal advice): the credits must be in the build that is signed, and main must hold the 25, which it does. Signing is the operator's decision. Still open from section 6: who renews the sources, and a lawyer's view of the licences.
+
+**Correction of a wording used on 2026-12-28:** the thirteen company domains were never on main and never in a list for a product, but a list with them was built and ran in QEMU on the development machine; those files are deleted.
+
+**Renewing, built 2026-12-29:** `tools/shield-lists/renew.py` fetches the five sources again and refuses a newly built list that looks wrong (emptied, flooded, blocking a name of `must_open.txt`, missing an own name or an exception); `must_open.txt` holds 60 names people need, chosen by own judgement. Tried once on the sources of 2026-12-29: one source had changed since the day before (three more names), the check passed; given StevenBlack's unified list in place of ours, it failed as it should. That trial built no list for a device. It answers how a renewal is done, not who does it: that stays open with the operator.
+
+## 11. Correction: rows were called lookups (2026-12-29)
+
+Found by the intel-data session while reading the plan of doc 136; its own recount in section 9 had used the same rows. In the saved tables of the TVs and the smart-home devices one row is (minute, answer address, name). A name answered with eight addresses in one minute is eight rows. Sections 3 and 9 called rows "lookups".
+
+Counted by name and minute, by the intel-data session, totals only, no name printed (its entry `076deb39363b0af1828f266577138d526e22b795`; one more total on both recordings, disclosed as its look, not mine):
+
+| recording | rows | by name and minute | our list, rows | our list, name and minute | AdGuard's, rows | AdGuard's, name and minute |
+|---|---|---|---|---|---|---|
+| 5 smart TVs | 212,853 | 47,289 | 14.67% | 14.98% | 18.33% | 18.04% |
+| 27 smart-home devices | 1,223,040 | 414,299 | 0.73% | 1.97% | 0.01% | 0.01% |
+
+What changes: the gap on TVs is 3.1 points, not 3.7; on smart-home devices ours stops 1.97%, not 0.73%. What stays: the order on both, the counts of different names, and the reading that the 25 own names add almost nothing on devices. The other rows of the table in section 3 were not recounted and stay in rows. The office figures are per question and stand. I did not recount; these are the intel-data session's figures.

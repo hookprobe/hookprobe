@@ -19,7 +19,7 @@ use core::ptr::{read_volatile, write_volatile};
 
 mod ak_derive;
 mod attest;
-mod attest_keys;
+#[cfg(not(feature = "release-root"))] mod attest_keys; #[cfg(not(feature = "release-root"))] macro_rules! if_attested { ($ak:ident, $dev:expr, $none:expr) => { $dev }; ($ak:ident, $($b:tt)*) => { $($b)* } } #[cfg(feature = "release-root")] macro_rules! if_attested { ($ak:ident, $dev:expr, $none:expr) => { if $ak.hw_bound { $dev } else { $none } }; ($ak:ident, $($b:tt)*) => { if $ak.hw_bound { $($b)* } else { attest::withhold(); } } } // the default build expands to the plain code: its bytes are pinned
 mod mailbox;
 mod measure;
 mod mmu;
@@ -335,12 +335,12 @@ pub extern "C" fn hboot_main(dtb_pa: u64) -> ! {
     puts(if ak.hw_bound {
         " AK=hardware-bound (per-device, OTP-derived)\n"
     } else {
-        " AK=software (OTP unprovisioned/unreachable)\n"
+        if_attested!(ak, " AK=software (OTP unprovisioned/unreachable)\n", " AK=none (OTP unprovisioned/unreachable)\n")
     });
 
     // REMOTE ATTESTATION: sign nonce||svn||PCRs with the (per-device) AK (hybrid,
     // quantum-safe) so an off-device verifier can attest the exact boot state.
-    let pcrs = [m.pcr(0), m.pcr(1), m.pcr(2), m.pcr(3)];
+    let pcrs = [m.pcr(0), m.pcr(1), m.pcr(2), m.pcr(3)]; if_attested!(ak,
     let _ak_ed = attest::emit_quote(svn, &pcrs, &ak);
     puts(" attest : AK-signed quote (ed25519 + SLH-DSA) @ ");
     puthex(ATTEST_QUOTE_ADDR as u64);
@@ -351,9 +351,9 @@ pub extern "C" fn hboot_main(dtb_pa: u64) -> ! {
     // challenge service, then SCRUB all AK private material from RAM (neither the
     // derived nor the software AK persists post-boot; the kernel holds only the
     // ephemeral key).
-    attest::emit_ephemeral_cert(svn, device_id, otp_provisioned, &pcrs, &ak);
+    attest::emit_ephemeral_cert(svn, device_id, otp_provisioned, &pcrs, &ak); );
     ak.zeroize();
-    attest_keys::scrub();
+    #[cfg(not(feature = "release-root"))] attest_keys::scrub();
 
     // Relocate the payload to its link address.
     unsafe {
@@ -411,8 +411,8 @@ pub extern "C" fn hboot_main(dtb_pa: u64) -> ! {
                 svn_floor: floor,
                 measure_log_pa: MEASURE_LOG_ADDR as u64,
                 measure_count: m.count(),
-                quote_pa: ATTEST_QUOTE_ADDR as u64,
-                eph_pa: ATTEST_EPH_ADDR as u64,
+                quote_pa: if_attested!(ak, ATTEST_QUOTE_ADDR as u64, 0),
+                eph_pa: if_attested!(ak, ATTEST_EPH_ADDR as u64, 0),
                 boot_flags: BOOT_FLAG_TRIAL_WDOG | BOOT_FLAG_RT_WDOG | if wdog_reset { BOOT_FLAG_WDOG_RESET } else { 0 },
                 watchdog_secs: wdog_secs as u64,
             },
@@ -491,3 +491,7 @@ fn panic(_: &PanicInfo) -> ! {
     puts("\nHBoot PANIC\n");
     unsafe { park() }
 }
+
+// `boot-abi/release-root` alone would give the production trust root and still embed the shared attestation key.
+#[cfg(not(feature = "release-root"))]
+const _: () = assert!(!boot_abi::RELEASE_ROOT, "build HBoot with its own feature `release-root`, not `boot-abi/release-root`");

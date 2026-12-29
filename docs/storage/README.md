@@ -21,6 +21,7 @@ baseline for review. **They are specifications, not implemented code**, except w
 | `persistent-allocation-map.md` | Proposal for decision: keep the allocation map on disk so mount stops walking every tree (a format change) |
 | `namespace-quota.md` | Proposal for decision: count each namespace's blocks, with what snapshots hold, and refuse past a limit (a format change) |
 | `finding-changed-files.md` | Approved and built 2026-12-28/29, client only: files that have not changed are not read, and each is read again within 30 days |
+| `file-dates.md` | The date a file was last changed, sealed with its name (client only; approved and built) |
 | `snapshot-aware-reclaim.md` | Proposal for decision: reclaim on a volume with snapshots; a scheduled walk now, a format change only if the bench disk asks for it |
 
 Decisions: `docs/adr/0075` to `0082`. Research: `docs/research/heqk-nas-research-2026-12-08.md`.

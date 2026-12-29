@@ -13,7 +13,7 @@ PRODUCTION pair (boot-abi/src/release_root.rs, empty until the operator puts it 
     heqk_boot_root.py image --image F [--keydir D]    check an assembled image (HBoot padded, header, payload)
 
 The image check: HBoot holds both public keys of the chosen root; nothing in the image holds a key of the other
-root; and with --keydir, the pair that signs is the pair HBoot trusts (else no device could boot the image). Only
+root; an image with the production root holds no part of the shared attestation key (F-13); and with --keydir, the pair that signs is the pair HBoot trusts (else no device could boot the image). Only
 the public files of the keydir are read.
 """
 import argparse
@@ -68,6 +68,20 @@ def keys(root: str, tree: pathlib.Path = ROOT):
     return out
 
 
+def shared_key_parts(tree: pathlib.Path = ROOT):
+    """The shared attestation key a development HBoot embeds, in 32-byte parts. Never print these."""
+    path = "os/kernel/hboot/src/attest_keys.rs"
+    out = []
+    for m in re.finditer(r"pub (?:const|static mut) (AK_\w+)\s*:\s*\[u8;\s*(\d+)\]\s*=\s*\[(.*?)\];", (tree / path).read_text(), re.S):
+        b = bytes(int(x, 16) for x in re.findall(r"0x([0-9a-fA-F]{2})", m.group(3)))
+        if len(b) != int(m.group(2)):
+            raise Refused(f"{m.group(1)} in {path}: {len(b)} bytes, expected {m.group(2)}")
+        out += [(m.group(1), b[i:i + 32]) for i in range(0, len(b), 32)]
+    if len(out) != 5:  # two 64-byte private keys, one 32-byte public key
+        raise Refused(f"{path}: the shared attestation key is not laid out as expected ({len(out)} parts)")
+    return out
+
+
 def check_image(root: str, image: bytes, keydir=None, tree: pathlib.Path = ROOT) -> str:
     mine = keys(root, tree)
     if None in mine:
@@ -81,6 +95,10 @@ def check_image(root: str, image: bytes, keydir=None, tree: pathlib.Path = ROOT)
             raise Refused(f"HBoot in this image does not hold the {root} root's {name} key: it was built for another root")
     if any(k in image for k in other):
         raise Refused(f"the image holds a key of the other boot root (chosen: {root}): HBoot and payload must be built for one root")
+    if root == "release":
+        found = sorted({name for name, part in shared_key_parts(tree) if part in image})
+        if found:
+            raise Refused(f"the image holds the shared attestation key ({', '.join(found)}): HBoot was not built with `release-root`")
     if keydir is not None:
         for (name, f), k in zip(KEYS, mine):
             p = pathlib.Path(keydir) / f

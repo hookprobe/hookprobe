@@ -55,9 +55,12 @@ use std::path::{Component, Path, PathBuf};
 pub mod files;
 pub mod members;
 #[doc(hidden)]
+pub mod date;
+#[doc(hidden)]
 pub mod reading;
 
 use files::{replace, replace_private};
+use date::{give, Date};
 use reading::Reading;
 
 /// The most objects the index of this shell holds: 16 MB while a command runs.
@@ -975,20 +978,30 @@ fn digest(path: &Path) -> std::io::Result<([u8; 32], u64, String)> {
     Ok((h.finalize().into(), len, stamp(&meta)))
 }
 
-/// The manifest's own bytes: version 1, the file's length, then its name.
-fn manifest_of(name: &str, len: u64) -> Vec<u8> {
-    let mut m = vec![1u8];
+/// The manifest's own bytes: a version, the file's length, in version 2 its date, then its name. Version 1 is what
+/// was stored before 2026-12-29, and a file whose system tells no date.
+fn manifest_of(name: &str, len: u64, date: Option<Date>) -> Vec<u8> {
+    let mut m = vec![if date.is_some() { 2 } else { 1 }];
     m.extend(len.to_be_bytes());
+    m.extend(date.iter().flat_map(|d| d.bytes()));
     m.extend(name.as_bytes());
     m
 }
 
-fn manifest_read(m: &[u8]) -> Option<(u64, &str)> {
-    let (head, name) = m.split_at_checked(9)?;
-    if head[0] != 1 {
-        return None;
-    }
-    Some((u64::from_be_bytes(head[1..].try_into().ok()?), core::str::from_utf8(name).ok()?))
+/// The length, the name and the date, if the name is one to write.
+fn manifest_read(m: &[u8]) -> Option<(u64, &str, Option<Date>)> {
+    let (version, rest) = m.split_first()?;
+    let (len, rest) = rest.split_first_chunk()?;
+    let (date, name) = match version {
+        1 => (None, rest),
+        2 => {
+            let (date, name) = rest.split_first_chunk()?;
+            (Some(Date::read(date)?), name)
+        }
+        _ => return None,
+    };
+    let name = core::str::from_utf8(name).ok().filter(|n| name_ok(n))?;
+    Some((u64::from_be_bytes(*len), name, date))
 }
 
 /// A name this shell stores and restores: a relative path of plain parts, `/` between them.
@@ -996,26 +1009,41 @@ fn name_ok(name: &str) -> bool {
     !name.is_empty() && name.len() <= NAME_MAX && !name.contains(['\\', '\t']) && !name.chars().any(char::is_control) && name.split('/').all(|p| !p.is_empty() && p != "." && p != ".." && p != PARTIAL)
 }
 
-/// Every regular file under `folder`, by its name relative to it, in order. Links are not followed.
-fn files(folder: &Path, under: &str, out: &mut Vec<(String, PathBuf)>, skipped: &mut Vec<(String, String)>) -> Result<(), String> {
-    let mut entries: Vec<_> = std::fs::read_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))?.filter_map(Result::ok).collect();
+/// What [`files`] found besides files, each with why it is not stored.
+#[derive(Default)]
+struct Passed {
+    /// Never stored: links, pipes and the like.
+    left_out: Vec<(String, String)>,
+    /// Could not be looked at or stored under its name.
+    skipped: Vec<(String, String)>,
+}
+
+/// Every regular file under `folder`, by its name relative to it, in order. Links are not followed. Whatever else is
+/// there is in `passed`: nothing is passed over in silence.
+fn files(folder: &Path, under: &str, out: &mut Vec<(String, PathBuf)>, passed: &mut Passed) -> std::io::Result<()> {
+    let mut entries = std::fs::read_dir(folder)?.collect::<std::io::Result<Vec<_>>>()?;
     entries.sort_by_key(std::fs::DirEntry::file_name);
     for e in entries {
         if under.is_empty() && e.file_name() == reading::TRIAL {
             continue;
         }
         let Some(part) = e.file_name().to_str().map(str::to_string) else {
-            skipped.push((e.path().display().to_string(), "a name that is not UTF-8".into()));
+            passed.skipped.push((e.path().display().to_string(), "a name that is not UTF-8".into()));
             continue;
         };
         let name = if under.is_empty() { part } else { format!("{under}/{part}") };
-        let Ok(kind) = e.file_type() else { continue };
-        if kind.is_dir() {
-            files(&e.path(), &name, out, skipped)?;
-        } else if kind.is_file() && name_ok(&name) {
-            out.push((name, e.path()));
-        } else if kind.is_file() {
-            skipped.push((name, format!("a name this shell does not store (at most {NAME_MAX} bytes, no control characters)")));
+        match e.file_type() {
+            // One folder that cannot be read does not keep the others from being stored.
+            Ok(kind) if kind.is_dir() => {
+                if let Err(e) = files(&e.path(), &name, out, passed) {
+                    passed.skipped.push((name, format!("a folder that could not be read: {e}. Nothing in it was looked at")));
+                }
+            }
+            Ok(kind) if kind.is_file() && name_ok(&name) => out.push((name, e.path())),
+            Ok(kind) if kind.is_file() => passed.skipped.push((name, format!("a name this shell does not store (at most {NAME_MAX} bytes, no control characters)"))),
+            Ok(kind) if kind.is_symlink() => passed.left_out.push((name, "a link. What it points to is stored only where it is itself in this folder".into())),
+            Ok(_) => passed.left_out.push((name, "neither a file nor a folder".into())),
+            Err(e) => passed.skipped.push((name, format!("not looked at: {e}"))),
         }
     }
     Ok(())
@@ -1084,6 +1112,8 @@ pub struct Pushed {
     /// of them was read.
     pub unread: usize,
     pub oldest: Option<u64>,
+    /// In the folder and never stored, and why: links, pipes and the like. No fault of the run.
+    pub left_out: Vec<(String, String)>,
     /// Not stored, and why.
     pub skipped: Vec<(String, String)>,
     /// Of the stored: files that had another name before. The old name and the new one.
@@ -1114,7 +1144,7 @@ fn stored_after_all(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Cl
                 let (mut stored, place) = (manifest.to_vec(), Place { namespace: cfg.namespace, object: p.object, generation });
                 let key = hsp_client::seal::epoch_of(&stored).ok().and_then(|epoch| epochs.get(&epoch));
                 break at == generation
-                    && key.and_then(|k| hsp_client::seal::open_manifest(k, &place, &mut stored).ok()).is_some_and(|(key, _, m)| *key.expose() == p.key && manifest_read(m) == Some((p.len, &p.name)));
+                    && key.and_then(|k| hsp_client::seal::open_manifest(k, &place, &mut stored).ok()).is_some_and(|(key, _, m)| *key.expose() == p.key && manifest_read(m).is_some_and(|(len, name, _)| (len, name) == (p.len, p.name.as_str())));
             }
             Err(e) if again(&e, &mut tries) => {}
             // Deleted or written over since: not this upload any more.
@@ -1177,7 +1207,9 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
     let fetched = only_fetched(cfg.state, &table)?;
     let mut done = Pushed::default();
     let mut list = vec![];
-    files(folder, "", &mut list, &mut done.skipped)?;
+    let mut passed = Passed::default();
+    files(folder, "", &mut list, &mut passed).map_err(|e| format!("{}: {e}", folder.display()))?;
+    (done.left_out, done.skipped) = (passed.left_out, passed.skipped);
     let mut free = index.known().iter().rev().find(|k| k.0 < members::RESERVED).map_or(0, |k| k.0).max(table.values().map(|r| r.object).max().unwrap_or(0)).max(highest(cfg.state));
     // The highest number this state itself gave out: where it goes on if somebody took the last ones.
     let mut own = table.values().map(|r| r.object).max().unwrap_or(0).max(highest(cfg.state));
@@ -1254,8 +1286,8 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
         let mut was = None;
         let known = table.get(&name).or_else(|| fetched.get(&name));
         if known.is_none() {
-            // Gone from the disk, or there only because the disk takes the two names for one.
-            let gone = |n: &str| std::fs::symlink_metadata(folder.join(n)).is_err() || files::one_file(&folder.join(n), &path);
+            // Gone from the disk (one in a folder that cannot be read is not), or there only because the disk takes the two names for one.
+            let gone = |n: &str| std::fs::symlink_metadata(folder.join(n)).is_err_and(|e| matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory)) || files::one_file(&folder.join(n), &path);
             was = away.iter().position(|(n, r)| r.sha == sha && gone(n)).map(|i| away.remove(i));
         }
         let (mut object, base) = match known {
@@ -1319,7 +1351,6 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
         }
         let mut place = Place { namespace: cfg.namespace, object, generation: base + 1 };
         let (mut races, mut begun_again) = (0, false);
-        let plain = manifest_of(&name, len);
         let (result, root, resumed) = loop {
             let file = match std::fs::File::open(&path) {
                 Ok(f) => f,
@@ -1348,9 +1379,9 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
                 if upload.at_commit() && sealed.get().is_none() && !gave_up {
                     // The last moment to give it up: a file written since the first pass is not committed. Its
                     // transfer is aborted at the node, and the next run stores the file as it then is.
-                    let same = std::fs::metadata(&path).is_ok_and(|m| m.len() == len && stamp(&m) == written);
-                    let content = source.content().ok().filter(|_| same && !failed.get());
-                    let Some(content) = content else {
+                    let same = std::fs::metadata(&path).ok().filter(|m| m.len() == len && stamp(m) == written);
+                    let content = source.content().ok().filter(|_| !failed.get());
+                    let (Some(content), Some(meta)) = (content, same) else {
                         upload.give_up();
                         gave_up = true;
                         continue;
@@ -1372,6 +1403,7 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
                         }
                         (epoch, namespace_key) = newest_key(cfg.state)?;
                     }
+                    let plain = manifest_of(&name, len, Date::of(&meta));
                     let mut manifest = vec![0u8; plain.len() + MANIFEST_OVERHEAD];
                     if seal_manifest(&Wrap { namespace_key: &namespace_key, epoch, salt: &salt }, &object_key, &place, &content, &plain, &mut manifest).is_err() {
                         return Err("the manifest does not seal".into());
@@ -1534,7 +1566,7 @@ fn chunks_of(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, e
                 let place = Place { namespace: cfg.namespace, object, generation };
                 let Some(namespace_key) = hsp_client::seal::epoch_of(&stored).ok().and_then(|epoch| epochs.get(&epoch)) else { break Err("it is sealed under a key epoch this device does not hold".into()) };
                 let Ok((opening, m)) = Opening::new(namespace_key, &place, &mut stored) else { break Err("its manifest does not open with this key: not stored by a holder of it, or changed since".into()) };
-                let Some((len, name)) = manifest_read(m).filter(|(_, n)| name_ok(n)) else { break Err("its manifest is not one of this shell's".into()) };
+                let Some((len, name, _)) = manifest_read(m) else { break Err("its manifest is not one of this shell's".into()) };
                 // The count beside the record is the node's word; the one in it is the owner's.
                 if opening.chunks() != chunks {
                     break Err(format!("the node says it has {chunks} chunks, and its manifest {}", opening.chunks()));
@@ -1710,6 +1742,8 @@ pub struct Pulled {
     pub files: Vec<(String, u32, u64, u64)>,
     /// Of the written: files that had another name here. The old name and the new one.
     pub moved: Vec<(String, String)>,
+    /// Of the written: files whose date the disk here did not take.
+    pub undated: Vec<String>,
     /// Objects not written, and why.
     pub refused: Vec<(u32, String)>,
     /// Of the written: downloads an earlier run had begun and this one took up again.
@@ -1818,7 +1852,7 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
             // Renamed here and not stored since: the old name does not come back, and `push` stores the new one.
             if home && sha != EMPTY && table.contains_key(&name) && there(to, &name).is_none() {
                 let new = unnamed.get_or_insert_with(|| {
-                    let (mut list, mut other) = (vec![], vec![]);
+                    let (mut list, mut other) = (vec![], Passed::default());
                     let _ = files(to, "", &mut list, &mut other);
                     list.iter().filter(|(n, _)| !table.contains_key(n) && !fetched.contains_key(n)).filter_map(|(_, p)| digest(p).ok()).map(|d| d.0).collect()
                 });
@@ -1862,7 +1896,7 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
                 None => Download::new(client, object, cfg.window),
             }
             .at_least(held);
-            let mut state: Option<(Opening, String, u64, u64)> = None;
+            let mut state: Option<(Opening, String, u64, u64, Option<Date>)> = None;
             let mut file = None;
             let (mut written, mut tries) = (0u64, 0);
             let mut at = Fetching { object, generation: 0, chunks: 0, bytes: 0, first: 0 };
@@ -1882,7 +1916,7 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
                         let place = Place { namespace: cfg.namespace, object, generation };
                         let Some(namespace_key) = hsp_client::seal::epoch_of(&stored).ok().and_then(|epoch| epochs.get(&epoch)) else { break Err("it is sealed under a key epoch this device does not hold".into()) };
                         let Ok((mut opening, m)) = Opening::new(namespace_key, &place, &mut stored) else { break Err("its manifest does not open with this key: not stored by a holder of it, or changed since".into()) };
-                        let Some((len, name)) = manifest_read(m).filter(|(_, n)| name_ok(n)) else { break Err("its manifest is not one of this shell's".into()) };
+                        let Some((len, name, date)) = manifest_read(m) else { break Err("its manifest is not one of this shell's".into()) };
                         // Numbers are not used again, so of two objects with one name the higher was stored
                         // later. The lower is one that was deleted, or another device's file of that name:
                         // the node can list a deleted object again at any time, and it opens.
@@ -1900,7 +1934,7 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
                             },
                             None => files::create(&partial).map_err(|e| format!("{}: {e}", partial.display()))?,
                         });
-                        state = Some((opening, name.to_string(), generation, len));
+                        state = Some((opening, name.to_string(), generation, len, date));
                     }
                     Ok(Got::Part { index: i, last, .. }) => {
                         chunk.extend_from_slice(data);
@@ -1923,7 +1957,7 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
             };
             client = download.client();
             let whole = result.and_then(|()| {
-                let (opening, name, generation, len) = state.ok_or("no record")?;
+                let (opening, name, generation, len, date) = state.ok_or("no record")?;
                 opening.finish().map_err(|_| "the object is not whole: chunks are missing, or not the ones stored")?;
                 if written != len {
                     return Err(format!("{written} bytes, and its manifest says {len}"));
@@ -1982,6 +2016,11 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
                     files::rename(&to.join(n), &path).map_err(|e| format!("{}: {e}", path.display()))?;
                 }
                 let f = file.take().ok_or("no file")?;
+                // The same bytes that are there already keep the date they have here.
+                let date = if here == Some(new) { std::fs::metadata(&path).ok().and_then(|m| Date::of(&m)) } else { date };
+                if !give(&f, date) {
+                    done.undated.push(name.clone());
+                }
                 f.sync_all().and_then(|()| files::rename(&partial, &path)).map_err(|e| format!("{}: {e}", path.display()))?;
                 for n in old.iter().filter(|n| !files::one_file(&to.join(n), &path)) {
                     files::remove_from(to, &to.join(n));
@@ -2085,7 +2124,7 @@ fn snapshot_listing(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Cl
                         None => Err("it is sealed under a key epoch this device does not hold".to_string()),
                         Some(key) => match Opening::new(key, &place, &mut sealed) {
                             Err(_) => Err("its manifest does not open with this key: not stored by a holder of it, or changed".to_string()),
-                            Ok((_, m)) => manifest_read(m).filter(|(_, n)| name_ok(n)).map(|(len, n)| (n.to_string(), len)).ok_or_else(|| "its manifest is not one of this shell's".to_string()),
+                            Ok((_, m)) => manifest_read(m).map(|(len, n, _)| (n.to_string(), len)).ok_or_else(|| "its manifest is not one of this shell's".to_string()),
                         },
                     };
                     held.push((e.object, e.generation, record));
@@ -2138,6 +2177,8 @@ pub fn snapshot_files(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8) -
 pub struct FromSnapshot {
     /// Whole: name, object, generation, bytes. Written, by `pull_snapshot`.
     pub files: Vec<(String, u32, u64, u64)>,
+    /// Of the written: files whose date the disk here did not take.
+    pub undated: Vec<String>,
     /// Objects not whole or not opened, and why.
     pub refused: Vec<(u32, String)>,
     /// Bytes fetched, in the clear.
@@ -2190,7 +2231,7 @@ fn from_snapshot(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8, only: 
     for object in order {
         // No floor: an older generation than the index holds is what a snapshot is for.
         let mut download = Download::new(client, object, cfg.window);
-        let mut state: Option<(Opening, String, u64, u64)> = None;
+        let mut state: Option<(Opening, String, u64, u64, Option<Date>)> = None;
         let mut file = None;
         let (mut read, mut tries) = (0u64, 0);
         chunk.clear();
@@ -2208,11 +2249,11 @@ fn from_snapshot(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8, only: 
                     let place = Place { namespace: cfg.namespace, object, generation };
                     let Some(namespace_key) = hsp_client::seal::epoch_of(&stored).ok().and_then(|epoch| epochs.get(&epoch)) else { break Err("it is sealed under a key epoch this device does not hold".into()) };
                     let Ok((opening, m)) = Opening::new(namespace_key, &place, &mut stored) else { break Err("its manifest does not open with this key: not stored by a holder of it, or changed".into()) };
-                    let Some((len, name)) = manifest_read(m).filter(|(_, n)| name_ok(n)) else { break Err("its manifest is not one of this shell's".into()) };
+                    let Some((len, name, date)) = manifest_read(m) else { break Err("its manifest is not one of this shell's".into()) };
                     if let Some(p) = &partial {
                         file = Some(files::create(p).map_err(|e| format!("{}: {e}", p.display()))?);
                     }
-                    state = Some((opening, name.to_string(), generation, len));
+                    state = Some((opening, name.to_string(), generation, len, date));
                 }
                 Ok(Got::Part { index: i, last, .. }) => {
                     chunk.extend_from_slice(data);
@@ -2232,7 +2273,7 @@ fn from_snapshot(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8, only: 
         };
         client = download.client();
         let whole = result.and_then(|()| {
-            let (opening, name, generation, len) = state.ok_or("no record")?;
+            let (opening, name, generation, len, date) = state.ok_or("no record")?;
             opening.finish().map_err(|_| "the object is not whole: chunks are missing, or not the ones stored")?;
             if read != len {
                 return Err(format!("{read} bytes, and its manifest says {len}"));
@@ -2240,6 +2281,9 @@ fn from_snapshot(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8, only: 
             if let (Some(to), Some(p)) = (to, &partial) {
                 let path = target(to, &name)?;
                 let f = file.take().ok_or("no file")?;
+                if !give(&f, date) {
+                    done.undated.push(name.clone());
+                }
                 f.sync_all().and_then(|()| files::rename(p, &path)).map_err(|e| format!("{}: {e}", path.display()))?;
             }
             Ok((name, object, generation, len))
@@ -2345,7 +2389,13 @@ pub fn put_back(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8, name: &
         replace(&cfg.state.join("putting"), format!("{}\t{name}\n", hex(&sha)).as_bytes())?;
         // Beside the file first, then in its place in one step: a run that ends here leaves the file whole.
         let beside = path.with_file_name(PARTIAL);
-        std::fs::copy(&fetched, &beside).and_then(|_| std::fs::File::open(&beside)?.sync_all()).and_then(|()| files::rename(&beside, &path)).map_err(|e| {
+        // With the date it was fetched with, which the push then stores again.
+        let date = std::fs::metadata(&fetched).ok().and_then(|m| Date::of(&m));
+        let dated = |f: std::fs::File| {
+            give(&f, date);
+            f.sync_all()
+        };
+        std::fs::copy(&fetched, &beside).and_then(|_| dated(std::fs::OpenOptions::new().write(true).open(&beside)?)).and_then(|()| files::rename(&beside, &path)).map_err(|e| {
             files::remove(&beside);
             format!("{}: {e}", path.display())
         })?;
@@ -2441,7 +2491,7 @@ pub fn verify(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, only: Option<&str>, s
                     let place = Place { namespace: cfg.namespace, object, generation };
                     let Some(namespace_key) = hsp_client::seal::epoch_of(&sealed).ok().and_then(|epoch| epochs.get(&epoch)) else { break Err("it is sealed under a key epoch this device does not hold".into()) };
                     let Ok((opening, m)) = Opening::new(namespace_key, &place, &mut sealed) else { break Err("its manifest does not open with this key: not stored by a holder of it, or changed since".into()) };
-                    let Some((len, name)) = manifest_read(m).filter(|(_, n)| name_ok(n)) else { break Err("its manifest is not one of this shell's".into()) };
+                    let Some((len, name, _)) = manifest_read(m) else { break Err("its manifest is not one of this shell's".into()) };
                     state = Some((opening, name.to_string(), generation, len));
                 }
                 Ok(Got::Part { index: i, last, .. }) => {
@@ -2493,4 +2543,28 @@ pub fn verify(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, only: Option<&str>, s
     }
     done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0, records: None, schedule_changed: None, schedule_broken: None };
     Ok(done)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_description_is_read_as_it_was_written_or_not_at_all() {
+        let date = Date::read(&[0, 0, 0, 0, 85, 108, 26, 208, 0, 0, 0, 5]);
+        for d in [None, date] {
+            let m = manifest_of("sub/a", 7, d);
+            assert_eq!((m.len(), manifest_read(&m)), (9 + d.map_or(0, |_| Date::LEN) + 5, Some((7, "sub/a", d))));
+            // Cut before the name, of another version, or with a name that is not one to write.
+            assert!((0..=m.len() - 5).all(|n| manifest_read(&m[..n]).is_none()));
+            assert!([0, 3, 255].iter().all(|v| manifest_read(&[&[*v], &m[1..]].concat()).is_none()));
+            assert!(manifest_read(&manifest_of("../a", 7, d)).is_none());
+        }
+        // More than a second of nanoseconds.
+        let mut m = manifest_of("a", 7, date);
+        m[17] = 0xff;
+        assert!(manifest_read(&m).is_none());
+        let longest = manifest_of(&"n".repeat(NAME_MAX), u64::MAX, date).len() + MANIFEST_OVERHEAD;
+        assert_eq!(longest, 669);
+    }
 }

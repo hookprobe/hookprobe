@@ -8151,6 +8151,10 @@ fn attest_replay(bi: &boot_abi::BootInfo) {
 #[cfg(feature = "hboot")]
 fn attest_dump_quote(bi: &boot_abi::BootInfo) {
     use boot_abi::{AttestQuote, ATTEST_QUOTE_MAGIC};
+    if bi.quote_pa == 0 {
+        kprint!(" attest: NOT ATTESTED — this unit has no device secret, so HBoot signed no quote\n");
+        return;
+    }
     let q = bi.quote_pa as *const AttestQuote;
     let magic = unsafe { read_volatile(core::ptr::addr_of!((*q).magic)) };
     if magic != ATTEST_QUOTE_MAGIC {
@@ -8188,7 +8192,7 @@ fn attest_dump_quote(bi: &boot_abi::BootInfo) {
 fn cm5_attest_challenge(bi: &boot_abi::BootInfo) {
     use boot_abi::{AttestEphemeral, ATTEST_EPH_MAGIC};
     if bi.version < 5 || bi.eph_pa == 0 {
-        kprint!(" [P7d-B2] no ephemeral key in handoff (BootInfo v{})\n", bi.version);
+        kprint!(" [P7d-B2] NOT ATTESTED — no ephemeral key in handoff (BootInfo v{})\n", bi.version);
         return;
     }
     let e = unsafe { &*(bi.eph_pa as *const AttestEphemeral) };

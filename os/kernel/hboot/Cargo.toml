@@ -50,3 +50,6 @@ otp-provision = []
 # VC-mailbox GET tags, and the SMCCC/PSCI probe gated on DTB psci=smc AND EL3). Never in a production image;
 # a default build is unchanged.
 t0inv = []
+# A production HBoot: the production boot trust root, and NO shared attestation key (finding F-13). A unit without a
+# device secret then publishes no quote and no certificate. Set by the image scripts (HEQK_BOOT_ROOT=release).
+release-root = ["boot-abi/release-root"]

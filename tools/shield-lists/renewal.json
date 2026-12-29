@@ -1,0 +1,31 @@
+{
+ "date": "2026-12-29",
+ "names": 8334,
+ "sha256": "40dc93a3c41578dd6c71b28efd13d7d0e7a061e61baae339aa40b6b326b3f7ac",
+ "sources": {
+  "adaway": {
+   "names": 6538,
+   "sha256": "ab12df220d2c20e659b66e65f8a015cb4c6eafa863d7312c605d7efefbe93d55"
+  },
+  "hostsvn": {
+   "names": 1757,
+   "sha256": "3cfb1946eca2f656683379731826fb61ffaefea1558b4f5aad7126a0f7d9fbe7"
+  },
+  "original-trackers": {
+   "names": 98,
+   "sha256": "67f76babfc4c58176025e2edc01fbfd93791bb945a41d1f139baa2c861f141d6"
+  },
+  "own_names.txt": {
+   "names": 25,
+   "sha256": "632d9e439fb8eca9f8cf01e43bd88465127657ee66b8d702ac6b9ad11ea93566"
+  },
+  "stevenblack-own": {
+   "names": 3135,
+   "sha256": "dd3b360ca3536424a4cbfb6ef0af72291b0831892f9fea7e11fb53c82038bdf2"
+  },
+  "tiuxo": {
+   "names": 1729,
+   "sha256": "326cbb475a5866bad5c218a218b16f46ad4abec9829dbec41dad3053a86e26a2"
+  }
+ }
+}

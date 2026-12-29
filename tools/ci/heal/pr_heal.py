@@ -14,6 +14,9 @@ job need for a failed `ci` run of a pull request. No model here.
     push      in the propose job: puts the repair on the pull request's own branch. Never forced: if somebody pushed in
               the meantime, git refuses and theirs stays.
     refresh   after a green run of main: every red pull request that main itself had broken gets main merged in.
+    conflicts the pull requests that conflict with main and that the factory may push to, by number.
+    unstack   those that conflict only because another pull request they were built on was squash-merged: main gets
+              merged in without a question, see `unstacked`. A real conflict is left to a person.
     nudge     one pull request: `update`, or a second run of its failed jobs when heal found the gate already green.
 
 A repair that changes the kernel or edits an assertion turns the pull request into a draft before it is pushed: a
@@ -216,10 +219,82 @@ def merged_base(head: str, main: str) -> str:
         tree = git("merge-tree", "--write-tree", head, main).split("\n", 1)[0]
     except RuntimeError:
         raise RuntimeError("the pull request conflicts with main: a person merges it") from None
-    when = git("show", "-s", "--format=%ct", main) + " +0000"
+    return commit(tree, head, main, "Merge main, as the checks of this pull request do")
+
+
+def commit(tree: str, one: str, two: str, message: str) -> str:
+    when = git("show", "-s", "--format=%ct", two) + " +0000"
     env = dict(os.environ, GIT_AUTHOR_NAME=NAME, GIT_AUTHOR_EMAIL=EMAIL, GIT_COMMITTER_NAME=NAME,
                GIT_COMMITTER_EMAIL=EMAIL, GIT_AUTHOR_DATE=when, GIT_COMMITTER_DATE=when)
-    return git("commit-tree", tree, "-p", head, "-p", main, "-m", "Merge main, as the checks of this pull request do", env=env)
+    return git("commit-tree", tree, "-p", one, "-p", two, "-m", message, env=env)
+
+
+# ---------------------------------------------------------------- built on a pull request that is merged now
+SQUASH_RX = re.compile(r"^([0-9a-f]{40}) .*\(#(\d+)\)$", re.M)
+
+
+def unstacked(head: str, main: str, heads: dict) -> str:
+    """`head` with `main` merged in, when they conflict only because `head` was built on pull requests that were
+    squash-merged. Git does not know that such a commit S is what the branch has already, and compares both as strangers.
+
+    It is proven for each S: it is exactly its parent on main with the head of its pull request merged in, and that head is
+    part of this branch. So once the parent is merged in as well, the branch has everything S has, and S is
+    marked as merged without taking anything from it. `heads`: {number: head commit} of all pull requests.
+    Raises when a conflict is left."""
+    ours = set(git("rev-list", head, f"^{main}").split())
+    at, known = head, []
+    for sha, number in SQUASH_RX.findall(git("log", "--first-parent", "--reverse", "--format=%H %s", f"{head}..{main}")):
+        tip = heads.get(int(number))
+        if tip not in ours:
+            continue
+        parent = git("rev-parse", f"{sha}^1")
+        if tree_of(parent, tip) != git("rev-parse", f"{sha}^{{tree}}"):
+            raise RuntimeError(f"#{number} was changed while it was merged: a person merges main")
+        at = merged_base(at, parent)
+        at = commit(git("rev-parse", f"{at}^{{tree}}"), at, sha, f"Merge #{number}, which this branch has already")
+        known.append(number)
+    if not known:
+        raise RuntimeError("a real conflict: a person merges main")
+    return merged_base(at, main)
+
+
+def tree_of(one: str, two: str) -> str:
+    try:
+        return git("merge-tree", "--write-tree", one, two).split("\n", 1)[0]
+    except RuntimeError:
+        return ""
+
+
+def conflicts(repo: str, default_branch: str, run_fn=gh) -> list:
+    """The numbers. GitHub works out `mergeable` in the background: null is "not known yet", and the next run asks again."""
+    out = []
+    for pr in stream(run_fn("api", "--paginate", f"repos/{repo}/pulls?state=open&per_page=100", "-q", ".[] | " + PULL_JQ)):
+        if not not_eligible(pr, repo, default_branch, str(pr.get("sha") or "")):
+            if run_fn("api", f"repos/{repo}/pulls/{int(pr['number'])}", "-q", ".mergeable").strip() == "false":
+                out.append(int(pr["number"]))
+    return out
+
+
+def unstack(repo: str, default_branch: str, run_fn=gh, git_fn=git) -> int:
+    """In a clone with the whole history of main, whose `origin` can be pushed to. Returns how many went wrong."""
+    failed = 0
+    for n in conflicts(repo, default_branch, run_fn):
+        try:
+            pr = json.loads(run_fn("api", f"repos/{repo}/pulls/{n}", "-q", PULL_JQ))
+            git_fn("fetch", "-q", "origin", pr["sha"], f"+refs/heads/{default_branch}:refs/remotes/origin/{default_branch}")
+            heads = {int(r.split("/")[2]): s for s, r in (ln.split("\t") for ln in
+                     git_fn("ls-remote", "origin", "refs/pull/*/head").splitlines())}
+            new = unstacked(pr["sha"], git_fn("rev-parse", f"refs/remotes/origin/{default_branch}"), heads)
+        except RuntimeError as e:
+            print(f"#{n}: left alone: {e}")
+            continue
+        try:
+            git_fn("push", "--no-verify", "-q", "origin", f"{new}:refs/heads/{pr['ref']}")    # not forced
+            print(f"#{n}: main merged in, nothing was in question")
+        except RuntimeError as e:
+            failed += 1
+            print(f"::warning::#{n}: could not be pushed: {' '.join(str(e).split())}")
+    return failed
 
 
 # ---------------------------------------------------------------- the push
@@ -297,6 +372,10 @@ def main(argv=None) -> int:
     r = sub.add_parser("refresh")
     r.add_argument("--repo", required=True)
     r.add_argument("--default-branch", required=True)
+    for k in ("conflicts", "unstack"):
+        c = sub.add_parser(k)
+        c.add_argument("--repo", required=True)
+        c.add_argument("--default-branch", required=True)
     n = sub.add_parser("nudge")
     for k in ("repo", "pr", "head", "run-id", "run-attempt"):
         n.add_argument("--" + k, required=True)
@@ -314,6 +393,10 @@ def main(argv=None) -> int:
             print(f"the repair is on #{a.pr}")
         elif a.cmd == "refresh":
             return 1 if refresh(a.repo, a.default_branch) else 0
+        elif a.cmd == "conflicts":
+            print(" ".join(map(str, conflicts(a.repo, a.default_branch))))
+        elif a.cmd == "unstack":
+            return 1 if unstack(a.repo, a.default_branch) else 0
         elif not a.already_green:
             update(a.repo, a.pr, a.head)
             print(f"main merged into #{a.pr}")

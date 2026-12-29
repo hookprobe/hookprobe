@@ -128,9 +128,10 @@ fn three_runs_in_one_session_each_over_the_last() {
     let (r, commands) = measure_runs(0, Slow::No, &plans);
     assert_eq!(r.iter().map(|r| (r.generation, r.deleted, r.sessions, r.again)).collect::<Vec<_>>(), [(1, false, 1, 0), (2, false, 1, 0), (3, true, 1, 0)]);
     assert_eq!(commands, 35 + 35 + 36, "no command ran twice");
-    // The session was opened once, and a run's datagrams are its own: the same object costs the same.
+    // The session was opened once, and a run's datagrams are its own: with those of the run before it would be twice as
+    // many. A busy machine sends some parts again (5 % seen), so the two are not compared closer than a quarter.
     assert_eq!((r[1].connect_ms, r[2].connect_ms), (0, 0));
-    assert!(r[1].sent_bytes.abs_diff(r[2].sent_bytes) < CLEAN_BYTES / 50, "{} and {}", r[1].sent_bytes, r[2].sent_bytes);
+    assert!(r[1].sent_bytes.abs_diff(r[2].sent_bytes) < CLEAN_BYTES / 4, "{} and {}", r[1].sent_bytes, r[2].sent_bytes);
 }
 
 /// What the 1 MiB of the first test sends with nothing sent again: 1,611 datagrams, 1,123,396 bytes.
