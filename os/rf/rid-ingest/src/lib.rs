@@ -97,6 +97,12 @@ impl<const N: usize> Ingest<N> {
         self.table.len()
     }
 
+    /// Transmitters of which only Authentication pages have arrived (see
+    /// [`Reassembler::waiting`]).
+    pub fn waiting(&self) -> usize {
+        self.table.waiting()
+    }
+
     /// Forget transmitters not heard for longer than the time to live.
     pub fn expire(&mut self, now_us: u64) {
         self.table.expire(now_us);
@@ -637,7 +643,59 @@ mod tests {
         assert!(table.is_empty());
         // once the transmitter is known, the repeated page is kept
         table.ingest(bt(A), &location(450_000_000, 250_000_000), at(2_000)).unwrap();
-        assert!(table.ingest(bt(A), &pages[0], at(3_000)).unwrap().auth.is_some());
+        assert!(table.ingest(bt(A), &pages[0], at(3_000)).is_none(), "it was kept from before, so it is nothing new");
+        assert_eq!(table.waiting(), 0);
+    }
+
+    #[test]
+    fn pages_that_come_before_the_identifier_are_in_the_entry_it_creates() {
+        let mut table: Reassembler<4> = Reassembler::new(10_000_000);
+        let pages = auth_pages(5, &sig(60));
+        for (i, p) in [2, 0, 0].into_iter().enumerate() {
+            assert!(table.ingest(bt(A), &pages[p], at(1_000 + i as u64)).is_none());
+        }
+        assert_eq!((table.len(), table.waiting()), (0, 1));
+        assert!(table.auth(&bt(A)).is_none(), "not shown before there is an entry");
+        // another transmitter's identifier takes nothing of them; nor does the same
+        // address on another transport
+        assert!(table.ingest(bt(B), &basic_id(b"SN-B"), at(2_000)).unwrap().auth.is_none());
+        let other = TransmitterKey { transport: Transport::WifiBeacon, ..bt(A) };
+        assert!(table.ingest(other, &basic_id(b"SN-W"), at(2_100)).unwrap().auth.is_none());
+        // the identifier in one payload with the last page: complete at once
+        let t = table.ingest(bt(A), &pack(&[basic_id(b"SN-A"), pages[1]]), at(3_000)).unwrap();
+        assert!(t.auth.unwrap().complete && !t.evidence.integrity_verified);
+        assert_eq!((t.frames, t.first_seen_us, table.waiting()), (1, 3_000, 0));
+        assert_eq!(table.auth(&bt(A)).unwrap().data().unwrap(), &sig(60)[..]);
+    }
+
+    #[test]
+    fn senders_of_pages_alone_push_nobody_out_of_the_table_and_are_forgotten() {
+        let mut table: Reassembler<2> = Reassembler::new(10_000);
+        table.ingest(bt(A), &basic_id(b"SN-A"), at(0)).unwrap();
+        table.ingest(bt(B), &basic_id(b"SN-B"), at(0)).unwrap();
+        let pages = auth_pages(5, &sig(30));
+        let sender = |n: u8| bt([n, 0, 0, 0, 0, 9]);
+        for n in 1..=4u8 {
+            assert!(table.ingest(sender(n), &pages[0], at(n as u64)).is_none());
+        }
+        // the first adds a page, so the second is the one added to longest ago; a page
+        // it repeats adds nothing
+        assert!(table.ingest(sender(1), &pages[1], at(10)).is_none());
+        assert!(table.ingest(sender(2), &pages[0], at(11)).is_none());
+        assert!(table.ingest(sender(5), &pages[0], at(12)).is_none());
+        assert_eq!((table.len(), table.waiting()), (2, 4));
+        assert!(table.auth(&bt(A)).is_some() && table.auth(&bt(B)).is_some());
+        // a message that says neither who nor where, and no page, takes no place
+        assert!(table.ingest(sender(6), &self_id(), at(13)).is_none());
+        let kept = |n: u8| table.clone().ingest(sender(n), &basic_id(b"SN"), at(14)).unwrap().auth.map(|s| s.pages_received);
+        assert_eq!([1, 2, 3, 4, 5, 6].map(kept), [Some(2), None, Some(1), Some(1), Some(1), None]);
+        // forgotten after the time to live, counted from the last page added
+        table.expire(10_004);
+        assert_eq!(table.waiting(), 3);
+        table.expire(10_010);
+        assert_eq!(table.waiting(), 2);
+        table.expire(10_013);
+        assert_eq!(table.waiting(), 0);
     }
 
     #[test]

@@ -86,6 +86,31 @@ The frame period follows from the sample rate, so the shortest burst is set as a
 192 µs, the extractor's own default of three frames at the frame period it was chosen
 for (`min_duration_us`), and never fewer than three frames.
 
+## Ships and aircraft (`broadcasts`)
+
+`broadcasts::Listener` takes the same bytes and reads the positions ships and aircraft send
+for anyone to hear: aircraft through `adsb-decoder`'s `pulses`, each ship channel through
+`iq-spectrum`'s `channel` and `ais-decoder`'s `signal`. It is the one part of this crate that
+reads what a transmission carries. Which of the three it looks for follows from the stated
+frequency and rate:
+
+| Service | The band must hold | The sample rate must be |
+|---|---|---|
+| Aircraft | 1090 MHz and 1 MHz to either side | an even number of million a second, up to 20 |
+| Ships, each channel | 161.975 or 162.025 MHz and 12.5 kHz to either side | a multiple of some k × 9600 with k from 4 to 20, up to 20 million a second: 1.92 and 2.4 million will do, 2.048 million will not |
+
+```bash
+cargo run --release -p capture-replay --example broadcasts -- /tmp/recording.cu8 --format u8 --rate 2400000 --centre 162000000
+```
+
+The example prints counts and no address, number or place: those can lead to a person. The
+library hands the messages to its caller with the time each was sent, and keeps none.
+
+In the tests two ships send at once on both channels beside a carrier twenty times as
+strong on the next channel, three aircraft send within a millisecond, and a ship one count
+high in eight-bit samples is read; in every format, on recordings made by the tests. Of 21
+faults put into the module those tests stop all 21.
+
 ## What the made-up recordings show
 
 8 MS/s around 866.4 MHz in 256 bins, noise of 6 counts, a made-up link on the EU868 plan

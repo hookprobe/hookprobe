@@ -183,6 +183,48 @@ pub fn packs_with_values_beside() -> [Vec<u8>; 2] {
     ]
 }
 
+/// Signature pages that come before the identifier of their sender.
+fn early_seeds(out: &mut Vec<Seed>) {
+    let id = message(kind::BASIC_ID, |m| {
+        m[1] = (1 << 4) | 2;
+        m[2..14].copy_from_slice(b"HP-SEED-LATE");
+    });
+    // three pages of 60 bytes, one byte repeated so that a sender's can be told apart
+    let page = |sender: u8, p: u8| {
+        message(kind::AUTH, |m| {
+            m[1] = (1 << 4) | p;
+            m[2..25].fill(0x10 * sender + p);
+            if p == 0 {
+                m[2..4].copy_from_slice(&[2, 60]);
+                m[4..8].copy_from_slice(&250_000_000u32.to_le_bytes());
+            }
+        })
+    };
+    // one message in a legacy report from sender `n`, `step` tenths of a millisecond on
+    let heard = |step: u16, n: u8, m: [u8; 25]| {
+        let mut e = vec![hci::EV_LE_META, 43, hci::SUBEV_ADV_REPORT, 1, 0x03, 1, 0xE0 + n, 2, 3, 4, 5, 0xC6, 31];
+        e.extend_from_slice(&[30, remoteid_decoder::AD_TYPE_SERVICE_DATA_16]);
+        e.extend_from_slice(&remoteid_decoder::BT_SERVICE_UUID.to_le_bytes());
+        e.extend_from_slice(&[remoteid_decoder::ODID_APP_CODE, 7]);
+        e.extend_from_slice(&m);
+        e.push(0xC4);
+        e[1] = (e.len() - 2) as u8;
+        event(0, step, &e)
+    };
+    let mut scene = |name: &str, events: &[Vec<u8>]| add(out, "rid_ingest", name.into(), &events.concat());
+    scene("pages-before-the-identifier", &[heard(10, 1, page(1, 2)), heard(10, 1, page(1, 0)), heard(10, 1, page(1, 1)), heard(10, 1, id)]);
+    scene("pages-of-two-senders-mixed", &[heard(10, 1, page(1, 0)), heard(10, 2, page(2, 1)), heard(10, 1, page(1, 1)), heard(10, 2, page(2, 0)), heard(10, 2, id), heard(10, 1, id), heard(10, 1, page(1, 2))]);
+    // the first adds a page after the second, so the second's go when a fifth comes;
+    // a page the third repeats adds nothing
+    let mut five: Vec<_> = (1..=4).map(|n| heard(10, n, page(n, 0))).collect();
+    five.extend([heard(10, 1, page(1, 1)), heard(10, 2, page(2, 0)), heard(10, 5, page(5, 0))]);
+    five.extend((1..=5).map(|n| heard(10, n, id)));
+    scene("pages-of-five-senders", &five);
+    // two seconds is the time to live: one set waits just that long, one longer
+    scene("pages-that-waited-as-long-as-they-may", &[heard(10, 1, page(1, 0)), heard(20_000, 1, id)]);
+    scene("pages-that-waited-too-long", &[heard(10, 1, page(1, 0)), heard(20_001, 1, id)]);
+}
+
 fn add(out: &mut Vec<Seed>, target: &'static str, name: String, bytes: &[u8]) {
     if !bytes.is_empty() && !out.iter().any(|s| s.target == target && s.bytes == bytes) {
         out.push(Seed { target, name, bytes: bytes.to_vec() });
@@ -222,6 +264,9 @@ pub fn seeds() -> Vec<Seed> {
     channel_seeds(&mut out);
     change_seeds(&mut out);
     several_seeds(&mut out);
+    pulse_seeds(&mut out);
+    ship_signal_seeds(&mut out);
+    cut_seeds(&mut out);
 
     // ---- the ingest path: the replay, whole and in parts, and clocks that misbehave ----
     add(&mut out, "rid_ingest", "replay".into(), &replay_events(&STEPS, 0));
@@ -311,6 +356,7 @@ pub fn seeds() -> Vec<Seed> {
     let mut twice = event(0, 10, &hci_event);
     twice.extend(event(0, 1_000, &hci_event));
     add(&mut out, "rid_ingest", "every-kind-twice".into(), &twice);
+    early_seeds(&mut out);
 
     // ---- DJI DroneID ----
     // an invented aircraft near 44.43 N, 26.10 E; operator and home a little way off
@@ -2448,6 +2494,152 @@ fn change_seeds(out: &mut Vec<Seed>) {
     life("long-times-and-long-windows", setup(0, 3, 3, 3), &[vec![share(17, a_long_silence, four_seconds, nothing)], vec![share(17, the_gap, four_seconds, nothing); 2], vec![share(17, the_gap, four_seconds, busy); 2], vec![share(17, past_the_gap, four_seconds, nothing)], vec![next(17, nothing); 2], vec![share(17, at_once, four_seconds, nothing); 2]]);
     life("the-end-of-the-clock", usual, &[vec![next(18, nothing); 6], vec![share(18, far, a_second, busy); 5], vec![next(18, busy); 2], vec![share(18, before, a_second, busy)]]);
     life("shares-by-the-byte", usual, &[[0x07u8, 0x0F, 0x17, 0x27, 0x2F, 0x37].iter().map(|b| next(19, *b)).collect(), [0x3Fu8, 0x47, 0x7F, 0xF7, 0xFF, 0x4F].iter().map(|b| next(19, *b)).collect()]);
+}
+
+fn pulse_seeds(out: &mut Vec<Seed>) {
+    let (mhz_2, mhz_4, mhz_6, mhz_8) = (0u8, 1u8, 2u8, 3u8);
+    let (scene, loud, noise_8, noise_60, noise_400) = (4u8, 8u8, 0x10u8, 0x20u8, 0x30u8);
+    // a frame of made-up content; the check puts the format and the parity right
+    let on_air = |gap: u8, strength: u8, carrier: u8, flags: u8, n: u8| {
+        let mut b = vec![gap, strength, carrier, flags, 5, 0x00, 0x10, n, 11 << 3];
+        b.extend((0..9u8).map(|k| k.wrapping_mul(37).wrapping_add(n.wrapping_mul(91))));
+        b
+    };
+    let late = |quarters: u8| quarters << 2;
+    let (as_it_is, not_a_transponder, over_the_last) = (1u8, 2u8, 4u8);
+    let mut add = |name: &str, setup: u8, steps: &[Vec<u8>]| add(out, "aircraft_samples", name.into(), &[vec![setup], steps.concat()].concat());
+    add("one-frame-one-sample-a-half", mhz_2 | scene, &[on_air(20, 9, 1, 0, 1)]);
+    add("one-frame-four-samples-a-half", mhz_8 | scene, &[on_air(20, 9, 1, 0, 1)]);
+    add("frames-one-after-another", mhz_4 | scene, &[on_air(0, 9, 1, 0, 1), on_air(0, 255, 0, 0, 2), on_air(0, 0, 3, 0, 3), on_air(3, 9, 2, not_a_transponder, 4)]);
+    add("samples-that-begin-inside-a-pulse", mhz_4 | scene, &[on_air(9, 9, 1 | late(1), 0, 1), on_air(9, 9, 1 | late(2), 0, 2), on_air(9, 9, late(3), 0, 3)]);
+    add("one-sample-a-half-in-the-middle-of-a-pulse", mhz_2 | scene, &[on_air(9, 9, late(2), 0, 1)]);
+    add("one-sample-a-half-near-the-edge-of-a-pulse", mhz_2 | scene, &[on_air(9, 9, late(1), 0, 1), on_air(9, 9, late(3), 0, 2)]);
+    add("two-frames-on-top-of-each-other", mhz_4 | scene, &[on_air(9, 9, 1, 0, 1), on_air(100, 9, 1, over_the_last, 2)]);
+    add("a-weak-frame-under-a-strong-one", mhz_4 | scene, &[on_air(9, 99, 1, 0, 1), on_air(100, 0, 1, over_the_last, 2)]);
+    add("a-frame-whose-parity-does-not-hold", mhz_6 | scene, &[on_air(9, 9, 1, as_it_is, 1), on_air(9, 9, 1, 0, 2)]);
+    add("a-frame-in-little-noise", mhz_8 | scene | noise_8, &[on_air(200, 1, 1, 0, 1), on_air(200, 1, 1, 0, 2)]);
+    add("a-frame-in-noise", mhz_8 | scene | noise_60, &[on_air(200, 1, 1, 0, 1), on_air(200, 4, 1, 0, 2)]);
+    add("a-frame-lost-in-noise", mhz_8 | scene | noise_400, &[on_air(200, 1, 1, 0, 1), on_air(200, 4, 1, 0, 2)]);
+    // samples as they are
+    let mut x = 0x0F1E_2D3C_4B5A_6978u64;
+    let bytes: Vec<u8> = (0..4_000)
+        .map(|_| {
+            x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (x >> 40) as u8
+        })
+        .collect();
+    add("samples-of-noise-alone", mhz_2, &[bytes]);
+    add("samples-at-the-end-of-the-range", mhz_8 | loud, &[vec![0x80; 4_000]]);
+    add("samples-of-nothing", mhz_2, &[vec![0; 600]]);
+    // a frame's pulses in samples, one to a half microsecond: all ones, so the parity fails
+    let ones: Vec<u8> = (0..240).flat_map(|k| if [0, 2, 7, 9].contains(&k) || k >= 16 && k % 2 == 0 { [90, 0] } else { [1, 2] }).collect();
+    add("samples-with-a-preamble-and-no-frame", mhz_2, &[ones]);
+    add("samples-one-short-of-a-frame", mhz_2, &[vec![7; 478]]);
+    // whole frames in samples, one to a half microsecond, whose parity ends in a 1: the
+    // last half microsecond is empty
+    let whole = |from: u8| {
+        let frame = (from..=255)
+            .map(|n| {
+                let mut f = [17 << 3 | 5, 0x00, 0x20, n, 11 << 3, 1, 2, 3, 4, 5, 6, 0, 0, 0];
+                let parity = adsb_decoder::parity(&f[..11]);
+                f[11..].copy_from_slice(&parity.to_be_bytes()[1..]);
+                f
+            })
+            .find(|f| f[13] & 1 == 1)
+            .expect("half of all parities end in a 1");
+        let mut on = vec![[0u8; 2]; 240];
+        [0, 2, 7, 9].into_iter().for_each(|k| on[k] = [90, 0]);
+        (0..112).for_each(|bit| on[16 + 2 * bit + (frame[bit / 8] & 0x80 >> (bit % 8) == 0) as usize] = [90, 0]);
+        on
+    };
+    // the fourth bit of format 17 is a 0; with its two halves alike it still reads as one
+    let mut alike = whole(1);
+    alike[16 + 2 * 3] = [0, 90];
+    add("a-bit-with-two-equal-halves-is-a-0", mhz_2, &[alike.concat()]);
+    // the second frame, a weaker one, begins in the last, empty half of the first, and is
+    // lost
+    let (first, second) = (whole(1), whole(100).into_iter().map(|[i, q]| [i / 3 * 2, q]).collect::<Vec<_>>());
+    add("a-weaker-frame-that-begins-in-the-last-half-of-another", mhz_2, &[first[..239].concat(), second.concat()]);
+}
+
+fn ship_signal_seeds(out: &mut Vec<Seed>) {
+    let (four, five, eight, ten) = (0u8, 1u8, 2u8, 3u8);
+    let (scene, loud, noise_100, noise_1000, noise_4000) = (4u8, 8u8, 0x10u8, 0x20u8, 0x30u8);
+    let (wrong_check, no_first_flag, a_byte_more, not_stuffed, a_1_more) = (1u8, 2u8, 4u8, 8u8, 16u8);
+    // a message of made-up content after its type
+    let typed = |kind: u8, n: u8| {
+        let mut m = vec![kind << 2, 0x08, 0x10, 0x20, n];
+        m.extend((0..16u8).map(|k| k.wrapping_mul(29).wrapping_add(n.wrapping_mul(83))));
+        m
+    };
+    let on_air = |gap: u8, strength: u8, off: i8, flags: u8, message: Vec<u8>| [vec![gap, strength, off as u8, flags], message].concat();
+    let mut add = |name: &str, setup: u8, steps: &[Vec<u8>]| add(out, "ship_samples", name.into(), &[vec![setup], steps.concat()].concat());
+    add("one-message-at-four-samples-a-bit", four | scene, &[on_air(9, 40, 0, 0, typed(1, 1))]);
+    add("one-message-at-ten-samples-a-bit", ten | scene, &[on_air(9, 40, 0, 0, typed(18, 1))]);
+    add("three-messages-strong-and-weak", four | scene, &[on_air(0, 255, 10, 0, typed(1, 1)), on_air(30, 0, -10, 0, typed(3, 2)), on_air(1, 100, 50, 0, typed(18, 3))]);
+    add("carriers-as-far-off-as-they-go", five | scene, &[on_air(9, 40, 127, 0, typed(1, 1)), on_air(9, 40, -128, 0, typed(2, 2))]);
+    add("one-flag-between-two-messages", four | scene, &[on_air(9, 40, 0, 0, typed(1, 1)), on_air(0, 40, 0, no_first_flag, typed(2, 2))]);
+    add("a-message-with-no-flag-before-it", four | scene, &[on_air(9, 40, 0, no_first_flag, typed(1, 1))]);
+    add("a-check-sequence-with-a-wrong-bit", five | scene, &[on_air(9, 40, 0, wrong_check, typed(1, 1)), on_air(9, 40, 0, 0, typed(1, 2))]);
+    add("a-message-a-byte-too-long", five | scene, &[on_air(9, 40, 0, a_byte_more, typed(1, 1)), on_air(9, 40, 0, 0, typed(1, 2))]);
+    // every bit a 1 after the type: many stuffed 0s, and without them no message
+    let ones = [vec![1 << 2], vec![0xff; 20]].concat();
+    add("a-message-full-of-ones", five | scene, &[on_air(9, 40, 0, 0, ones.clone())]);
+    add("a-message-full-of-ones-and-not-stuffed", five | scene, &[on_air(9, 40, 0, not_stuffed, ones)]);
+    // the check sequence ends in a 0 and four 1s, and the 1 more makes five before the
+    // flag: the flag's first 0 must not be taken for a stuffed one
+    let four_ones = (0..=255).map(|n| typed(1, n)).find(|m| ais_decoder::signal::check_sequence(m) >> 11 == 0b11110).expect("one in 32 ends so");
+    add("five-ones-before-the-flag-and-nothing-stuffed", five | scene, &[on_air(9, 40, 0, a_1_more, four_ones)]);
+    add("a-message-of-another-type", eight | scene, &[on_air(9, 40, 0, 0, typed(24, 1))]);
+    add("a-message-in-little-noise", ten | scene | noise_100, &[on_air(200, 10, 9, 0, typed(1, 1))]);
+    add("a-message-in-noise", ten | scene | noise_1000, &[on_air(200, 20, 9, 0, typed(1, 1))]);
+    add("a-message-lost-in-noise", ten | scene | noise_4000, &[on_air(200, 20, 9, 0, typed(1, 1))]);
+    let mut x = 0x0F1E_2D3C_4B5A_6978u64;
+    let bytes: Vec<u8> = (0..4_000)
+        .map(|_| {
+            x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (x >> 40) as u8
+        })
+        .collect();
+    add("samples-of-noise-alone", four, &[bytes]);
+    add("samples-at-the-end-of-the-range", five | loud, &[(0..1_000).flat_map(|k| if k % 9 < 5 { [0x80, 0x80] } else { [0x7f, 0x80] }).collect()]);
+    add("samples-of-nothing", four, &[vec![0; 600]]);
+}
+
+fn cut_seeds(out: &mut Vec<Seed>) {
+    // averages of 1, 5, 24 and 64 samples; the lowest output rates left out; the gain
+    let setup = |average: u8, passed_over: u8, gain: u8| average | passed_over << 2 | gain << 4;
+    let quarters = |n: i8| [(n + 2) as u8 * 4, 0];
+    let fine = |steps_of_15_hz: i16| (steps_of_15_hz | 1).to_le_bytes();
+    let mut x = 0x0F1E_2D3C_4B5A_6978u64;
+    let mut noise = |bytes: usize| -> Vec<u8> {
+        (0..bytes)
+            .map(|_| {
+                x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                (x >> 40) as u8
+            })
+            .collect()
+    };
+    let steady = |i: i8, q: i8, samples: usize| [i as u8, q as u8].repeat(samples);
+    // a carrier a quarter of the sample rate up: a quarter turn a sample
+    let quarter_up: Vec<u8> = (0..400).flat_map(|n| [[100u8, 0], [0, 100], [156, 0], [0, 156]][n % 4]).collect();
+    let mut add = |name: &str, first: u8, middle: [u8; 2], samples: &[u8]| add(out, "channel_cut", name.into(), &[&[first][..], &middle, samples].concat());
+    add("a-steady-value-in-the-middle", setup(2, 0, 0), quarters(0), &steady(50, -50, 400));
+    add("a-carrier-a-quarter-up-in-its-channel", setup(2, 0, 0), quarters(1), &quarter_up);
+    add("the-same-carrier-looked-for-a-quarter-down", setup(2, 0, 0), quarters(-1), &quarter_up);
+    add("the-same-carrier-and-a-channel-at-nought", setup(3, 1, 0), quarters(0), &quarter_up);
+    add("the-same-carrier-near-the-channels-middle", setup(3, 0, 0), fine(16_100), &quarter_up);
+    add("noise-every-sample-out", setup(0, 0, 0), quarters(2), &noise(1_000));
+    add("noise-averages-of-five", setup(1, 1, 3), quarters(-2), &noise(1_500));
+    add("noise-averages-of-64-raised-by-all-there-is", setup(3, 0, 8), quarters(1), &noise(3_000));
+    add("noise-in-a-channel-at-no-round-place", setup(2, 2, 2), fine(-12_345), &noise(3_000));
+    add("raised-past-the-edge", setup(2, 0, 3), quarters(0), &steady(100, 20, 300));
+    // forty samples each at the end of the range, I and Q both
+    let ends: Vec<u8> = (0..24).flat_map(|k| if k % 3 == 2 { [0x7f, 0x7f] } else { [0x80, 0x80] }).collect();
+    add("the-end-of-the-range", setup(3, 0, 8), [2 | quarters(0)[0], 0], &ends);
+    add("the-end-of-the-range-turned", setup(1, 0, 0), [2 | fine(8_000)[0], fine(8_000)[1]], &ends);
+    add("a-gain-that-is-refused", setup(0, 0, 9), quarters(0), &steady(1, 1, 9));
+    add("fewer-samples-than-one-that-goes-out", setup(3, 0, 0), quarters(0), &steady(9, 9, 60));
 }
 
 fn several_seeds(out: &mut Vec<Seed>) {

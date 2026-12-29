@@ -10,6 +10,11 @@
 //! set is still an unauthenticated claim. The joined bytes stay in this table, are not
 //! copied into the evidence, and are forgotten with the entry.
 //!
+//! A page can come before anything that says who the transmitter is or where: each is an
+//! advertisement of its own. Such pages wait apart from the table, for at most
+//! [`EARLY_SENDERS`] transmitters, and join the entry when it is made. They create no
+//! entry and take no entry's place, so a sender of pages alone pushes nobody out.
+//!
 //! The address is a **reassembly key only**: it is how the standard expects a receiver
 //! to group one sender's messages. It is not copied into the evidence, it is forgotten
 //! when the entry expires, and it must not be used to create, select or merge a device
@@ -17,6 +22,10 @@
 
 use remoteid_decoder::{AuthAssembler, AuthStatus, Message};
 use rf_evidence::{Provenance, RfEvidence};
+
+/// Transmitters whose Authentication pages are kept before anything else of theirs has
+/// arrived. Chosen here, not taken from a specification.
+pub const EARLY_SENDERS: usize = 4;
 
 /// The radio transport a payload arrived on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,28 +73,44 @@ impl Slot {
     /// Add the Authentication pages a payload carries. Returns whether a page changed
     /// the set held.
     fn fold_auth(&mut self, payload: &[u8]) -> bool {
-        let mut changed = false;
-        for msg in remoteid_decoder::messages(payload).flatten() {
-            if let Message::Auth(page) = msg {
-                changed |= matches!(self.auth.push(&page), Ok(push) if push != remoteid_decoder::AuthPush::Duplicate);
-            }
-        }
+        let changed = fold_pages(&mut self.auth, payload);
         self.track.auth = self.auth.status();
         changed
     }
+}
+
+/// Add the Authentication pages a payload carries to `set`. Returns whether one changed it.
+fn fold_pages(set: &mut AuthAssembler, payload: &[u8]) -> bool {
+    let mut changed = false;
+    for msg in remoteid_decoder::messages(payload).flatten() {
+        if let Message::Auth(page) = msg {
+            changed |= matches!(set.push(&page), Ok(push) if push != remoteid_decoder::AuthPush::Duplicate);
+        }
+    }
+    changed
+}
+
+/// The pages of a transmitter of which nothing else has arrived.
+#[derive(Debug, Clone, Copy)]
+struct Early {
+    key: TransmitterKey,
+    /// When a page last changed the set.
+    last_seen_us: u64,
+    auth: AuthAssembler,
 }
 
 /// A fixed-size reassembly table for one sensor: `N` transmitters, no allocation.
 #[derive(Debug, Clone)]
 pub struct Reassembler<const N: usize> {
     slots: [Option<Slot>; N],
+    early: [Option<Early>; EARLY_SENDERS],
     ttl_us: u64,
 }
 
 impl<const N: usize> Reassembler<N> {
     /// `ttl_us`: an entry not heard for longer than this is dropped.
     pub const fn new(ttl_us: u64) -> Self {
-        Reassembler { slots: [None; N], ttl_us }
+        Reassembler { slots: [None; N], early: [None; EARLY_SENDERS], ttl_us }
     }
 
     /// Entries currently held.
@@ -97,7 +122,14 @@ impl<const N: usize> Reassembler<N> {
         self.len() == 0
     }
 
-    /// Drop every entry not heard for longer than the time to live.
+    /// Transmitters whose pages wait for the first identifier or position. They are not
+    /// entries and [`len`](Self::len) does not count them.
+    pub fn waiting(&self) -> usize {
+        self.early.iter().flatten().count()
+    }
+
+    /// Drop every entry not heard for longer than the time to live, and every waiting
+    /// set of pages to which none was added for as long.
     pub fn expire(&mut self, now_us: u64) {
         let ttl = self.ttl_us;
         for s in self.slots.iter_mut() {
@@ -105,6 +137,34 @@ impl<const N: usize> Reassembler<N> {
                 *s = None;
             }
         }
+        for e in self.early.iter_mut() {
+            if e.is_some_and(|early| now_us.saturating_sub(early.last_seen_us) > ttl) {
+                *e = None;
+            }
+        }
+    }
+
+    /// Keep the pages of a transmitter that is not in the table. When all places are
+    /// taken, the set to which a page was added longest ago goes.
+    fn hold_early(&mut self, key: TransmitterKey, payload: &[u8], now_us: u64) {
+        if let Some(early) = self.early.iter_mut().flatten().find(|e| e.key == key) {
+            if fold_pages(&mut early.auth, payload) {
+                early.last_seen_us = now_us;
+            }
+            return;
+        }
+        let mut auth = AuthAssembler::new();
+        if !fold_pages(&mut auth, payload) {
+            return;
+        }
+        let at = (0..EARLY_SENDERS).min_by_key(|i| self.early[*i].map(|e| e.last_seen_us)).unwrap_or(0);
+        self.early[at] = Some(Early { key, last_seen_us: now_us, auth });
+    }
+
+    /// The pages waiting for `key`, which wait no longer; an empty set if there are none.
+    fn take_early(&mut self, key: &TransmitterKey) -> AuthAssembler {
+        let at = self.early.iter_mut().find(|e| matches!(e, Some(early) if early.key == *key));
+        at.and_then(Option::take).map_or(AuthAssembler::new(), |early| early.auth)
     }
 
     /// The Authentication pages collected for `key`, if that transmitter is in the
@@ -119,8 +179,9 @@ impl<const N: usize> Reassembler<N> {
     /// payload carried nothing usable; such a payload never creates an entry.
     ///
     /// An Authentication page counts as usable only for a transmitter already in the
-    /// table: a page that arrives before any identifier or position is dropped, and is
-    /// picked up when the transmitter repeats it.
+    /// table. A page that arrives before any identifier or position gives `None` as
+    /// well; it waits apart from the table and is in the track that the first of those
+    /// creates. [`auth`](Self::auth) does not show it before that.
     ///
     /// When the table is full, the entry heard longest ago is replaced.
     pub fn ingest(&mut self, key: TransmitterKey, payload: &[u8], provenance: Provenance) -> Option<Track> {
@@ -139,9 +200,12 @@ impl<const N: usize> Reassembler<N> {
             return Some(slot.track);
         }
 
-        let evidence = rf_evidence::from_remote_id_payload(payload, provenance)?;
+        let Some(evidence) = rf_evidence::from_remote_id_payload(payload, provenance) else {
+            self.hold_early(key, payload, now);
+            return None;
+        };
         let track = Track { evidence, first_seen_us: now, frames: 1, unreported: beside(payload), auth: None };
-        let mut slot = Slot { key, last_seen_us: now, track, auth: AuthAssembler::new() };
+        let mut slot = Slot { key, last_seen_us: now, track, auth: self.take_early(&key) };
         slot.fold_auth(payload);
         let track = slot.track;
         let at = match self.slots.iter().position(|s| s.is_none()) {

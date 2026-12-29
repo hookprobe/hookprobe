@@ -209,11 +209,11 @@ and no receiver for these bands is planned.
 
 | What | Frequency | Read at | Reached by | What can be reported |
 |---|---|---|---|---|
-| Ship position broadcasts | 161.975 and 162.025 MHz, 25 kHz each | 47 CFR part 80 (United States) | Receiver unit; a dedicated receiver | Occupancy today. `ais-decoder` reads the position reports from a receiver's lines of text (backlog U-3, host tests only); no receiver is chosen |
+| Ship position broadcasts | 161.975 and 162.025 MHz, 25 kHz each | 47 CFR part 80 (United States) | Receiver unit; a dedicated receiver | Occupancy today. `ais-decoder` reads the position reports from a receiver's lines of text or raw samples of a channel (backlog U-3, host tests only); no receiver is chosen |
 | Ship calling and distress, channel 70 | 156.525 MHz | 47 CFR part 80 | Receiver unit | Occupancy; reception degraded. Calls are not decoded |
 | Distress beacons | 406 to 406.1 MHz; homing on 121.5 MHz | 47 CFR part 80 | Receiver unit | Energy on either |
 | Marine radar | 2900 to 3100 MHz; 9300 to 9500 MHz | 47 CFR part 80 | Receiver unit for the first; nothing for the second | The first: a pulse train as bursts |
-| Aircraft position broadcasts | 1090 MHz; 978 MHz in the United States | 14 CFR 91.225 | Receiver unit; a dedicated receiver | Occupancy today. `adsb-decoder` reads the 1090 MHz position and velocity reports from a receiver's frames (backlog U-4, host tests only); 978 MHz is not read; no receiver is chosen |
+| Aircraft position broadcasts | 1090 MHz; 978 MHz in the United States | 14 CFR 91.225 | Receiver unit; a dedicated receiver | Occupancy today. `adsb-decoder` reads the 1090 MHz position and velocity reports from a receiver's frames or raw samples (backlog U-4, host tests only); 978 MHz is not read; no receiver is chosen |
 | Light aircraft and gliders | 868.2 to 868.4 MHz | The makers' and the agency's published answers | Sub-GHz radio; receiver unit | Occupancy |
 | Aeronautical voice | 118 to 136.975 MHz | 47 CFR 87.173 | Receiver unit | Occupancy only. Voice is never decoded |
 | Satellite navigation | As 4.1 | | | As 4.1 |
@@ -238,9 +238,9 @@ of its own.
 | Any band | The band's noise floor against a calibrated range | `sensor-detect` (`reception`) | "Reception degraded in band X" and "restored" (OP-12). Never a cause |
 | Any band a DJI aircraft uses | The DroneID payload, once demodulated. The demodulator is not built | `dji-droneid-decoder` | The aircraft's position broadcast |
 | 2.4 GHz and 5 GHz scans | How many senders of each kind a scan sees, and when that changes; no address kept | `radio-environment` | Change records |
-| Any band | A file of raw samples through the whole chain | `capture-replay` | The chain's counts and a score against stated stretches |
-| 161.975 and 162.025 MHz | Ships' position reports, once a receiver built for that service has turned them into lines of text. No such receiver is chosen and no demodulator is built | `ais-decoder` | The position a sender claims, and "implausible track" for two reports that cannot both be true. The message with a vessel's name is not read |
-| 1090 MHz | Aircraft position and velocity reports, once a receiver built for that service has turned them into frames of 14 bytes. No such receiver is chosen and no demodulator is built | `adsb-decoder` | The position, altitude and velocity a sender claims, and "implausible track" for two places that cannot both be true. The message with a call sign is not read |
+| Any band | A file of raw samples through the whole chain; around 162 MHz and 1090 MHz also through the readers of the two rows below | `capture-replay` | The chain's counts and a score against stated stretches; counts of ships' and aircraft's position reports |
+| 161.975 and 162.025 MHz | Ships' position reports, from a receiver's lines of text or from raw samples of one channel at 38 400 to 192 000 a second (made-up samples only). No receiver is chosen | `ais-decoder` | The position a sender claims, and "implausible track" for two reports that cannot both be true. The message with a vessel's name is not read |
+| 1090 MHz | Aircraft position and velocity reports, from frames of 14 bytes or from raw samples of the band at 2 to 20 million a second (made-up samples only). No receiver is chosen | `adsb-decoder` | The position, altitude and velocity a sender claims, and "implausible track" for two places that cannot both be true. The message with a call sign is not read |
 
 No code exists yet for: a navigation module's own health figures (1575.42 MHz), a network name of ours on a foreign
 address, or a separated tracker tag. The aircraft broadcast on 978 MHz used in the United States is another format; it is not read and is not a backlog item. For the 433 MHz and 863 to 870 MHz bands the narrow set-up of

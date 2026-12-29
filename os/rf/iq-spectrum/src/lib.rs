@@ -48,6 +48,8 @@
 //! The sine table is computed with integer arithmetic when a [`Spectrum`] is built.
 //! `no_std`, no heap, no floating point.
 
+pub mod channel;
+
 use burst_extract::power_to_db10;
 
 /// The smallest and largest frame lengths. `N` must be a power of two between them.

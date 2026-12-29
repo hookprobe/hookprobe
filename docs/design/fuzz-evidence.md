@@ -660,3 +660,35 @@ not yet work a corrected sample out, and with that added the second run stopped 
 (`os/rf/rf-fuzz/README.md`). Run by hand in that form, five runs of 60 s side by side from its seeds (four of them new), each
 under a memory limit of 2048 MB, **without the address sanitizer**: 276,758 runs, cov 616 to between 702 and 708, no crash.
 It has not run in CI in this form.
+
+`rid_ingest` took the signature pages that come before anything else of their sender (`os/rf/rid-ingest` keeps those of up to
+four transmitters and hands them to the first track): the check keeps its own account of them beside the table. All of 18
+faults put in were stopped by a stated property (`os/rf/rf-fuzz/README.md`). Run by hand in that form, five runs of 60 s side
+by side from its seeds (five of them new), each under a memory limit of 2048 MB, **without the address sanitizer**:
+19,659,258 runs, cov 607 to between 1023 and 1027, no crash. It has not run in CI in this form.
+
+`aircraft_samples` is the thirty-second check: samples at 1090 MHz through `os/rf/adsb-decoder`'s `pulses`, either any
+samples or up to sixteen frames the check puts on air. It holds the frames, their starts and the places tried to a second
+account that makes every sum anew at every start, and asks that frames on air with nothing else all come out. Of 28 faults
+put in the first run stopped 26; two seeds were missing, and with them the second run stopped all 28 by a stated property
+(`os/rf/rf-fuzz/README.md`). Run by hand, five runs of 60 s side by side from nineteen seeds, each under a memory limit of
+2048 MB, **without the address sanitizer**: 765,787 runs, cov 98 to 159, no crash. It has not run in CI.
+
+`ship_samples` is the thirty-third check: samples of one ship channel through `os/rf/ais-decoder`'s `signal`, either any
+samples or up to eight messages the check puts on air. It holds the messages, their ends and the stretches tried to a second
+account that makes every average anew, and asks that messages on air with nothing else all come out once. Of 38 faults put in
+the second run stopped 35 by a stated property; the three left change nothing that can be seen (`os/rf/rf-fuzz/README.md`).
+Run by hand, five runs of 60 s side by side from eighteen seeds, each under a memory limit of 2048 MB, **without the address
+sanitizer**: 341,767 runs, cov 294 to between 333 and 335, no crash. It has not run in CI.
+
+`channel_cut` is the thirty-fourth check: samples of a band through `os/rf/iq-spectrum`'s `channel`, which cuts one channel
+out of it. It holds the refusals to their conditions, the output to the height of the input, and, at a quarter of the sample
+rate, a half and nought, every sample to a second account that makes every average anew. Of 32 faults put in the second run
+stopped 30 by a stated property, one more by a pinned figure, and the last is stopped by a test in the crate
+(`os/rf/rf-fuzz/README.md`). Run by hand, five runs of 60 s side by side from fourteen seeds, each under a memory limit of
+2048 MB, **without the address sanitizer**: 800,385 runs, cov 98 to 127, no crash. It has not run in CI.
+
+`iq_samples` was run again after the cutting of a recording's bytes into samples moved into a part that `os/rf/capture-replay`'s
+new `broadcasts` shares: by hand, five runs of 60 s side by side, each under a memory limit of 2048 MB, **without the address
+sanitizer**: 314,585 runs, cov up to 707, no crash. `broadcasts` itself has no fuzz check; the readers behind it have
+(`aircraft_samples`, `ship_samples`, `channel_cut`).

@@ -17,6 +17,9 @@ iq-spectrum = { path = "../iq-spectrum" }
 spectrum-ingest = { path = "../spectrum-ingest" }
 burst-extract = { path = "../burst-extract" }
 rf-evidence = { path = "../rf-evidence" }
+# samples to the positions aircraft and ships broadcast
+adsb-decoder = { path = "../adsb-decoder" }
+ais-decoder = { path = "../ais-decoder" }
 
 [dev-dependencies]
 # the channel plan and hop sequence of the made-up link in the test captures
