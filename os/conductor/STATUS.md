@@ -145,6 +145,7 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 | An ordinary week of two devices. Before: two files of one name made on two devices ended with one silently written over the other in the folder; a renamed file came back under its old name; a fetched file could not be removed. Now both files are kept, one as `name (object N)`; a rename is the same object on every device, though its bytes go up again; a fetched file can be removed; names a disk takes for one are both written | `hsp-sync/tests/week.rs`, `killed.rs` (2026-12-28), loopback |
 | A folder of many files: a run wrote its whole index and table again for each file (342 MB of state for 2,500 small files stored), now one record each (3.9 MB), and the index holds 1,048,576 objects, 65,536 before | `hsp-sync/tests/large.rs` (2026-12-28), loopback, up to 2,500 files |
 | Files that nothing says have changed are not read: a disk that does not record a date set back (exFAT) is found by a trial and read in full, each file is read again after 30 days, and a file whose bytes alone changed is named and not stored | `hsp-sync/src/reading.rs`, `tests/unread.rs` (2026-12-29), loopback; `docs/storage/finding-changed-files.md` |
+| What a `push` does not store is named: links, pipes, a folder that cannot be read, which before stopped the whole run | `hsp-sync/tests/left_out.rs` (2026-12-29), loopback |
 | One device's whole way in one test: pairing, a session, an upload that crosses the session's 24 hours, the next session on the kept keys, the upload taken up again, the file read back | `hsp-link/tests/journey.rs` (2026-12-18); the node is test code from the node's own pieces |
 | HSP across an HTP v2 session: a command and its answer in parts, lost parts sent again. Objects up and down through client, records, link layer and command core on a link losing one datagram in five | `hsp-link` (2026-12-16); HSP specification 3a |
 
@@ -251,5 +252,7 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 12. Decided 2026-12-16: a device may lock a snapshot it takes for at most 30 days from the node's clock
     (`hsp_core::DEVICE_LOCK_MAX`, #2527), the lock of a scheduled snapshot.
 13. Decided 2026-12-16: HSP is carried inside HTP v2, not over QUIC (ADR 0078 amendment 1).
-14. Decided 2026-12-28, all four: the client takes a file as unchanged without reading it, by its size, date, change
+16. Decided 2026-12-28, all four: the client takes a file as unchanged without reading it, by its size, date, change
     time and number, and reads each again within 30 days (`docs/storage/finding-changed-files.md`; built 2026-12-29).
+15. Open since 2026-12-29: may the client store the date a file was last changed, sealed with its name, and give it back
+    (`docs/storage/file-dates.md`, three decisions, nothing built).
