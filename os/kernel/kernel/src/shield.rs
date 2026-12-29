@@ -119,14 +119,14 @@ pub fn category_of(name: &[u8]) -> u8 {
     loop {
         let suf = &name[start..];
         if !suf.contains(&b'.') {
-            return CAT_NONE;
+            #[cfg(feature = "listkey")] return listkey::category_of(name); #[cfg(not(feature = "listkey"))] return CAT_NONE;
         }
         if let Some(c) = block_cat(bt, fnv(suf)) {
             return c;
         }
         match suf.iter().position(|&c| c == b'.') {
             Some(p) => start += p + 1,
-            None => return CAT_NONE,
+            None => { #[cfg(feature = "listkey")] return listkey::category_of(name); #[cfg(not(feature = "listkey"))] return CAT_NONE; }
         }
     }
 }
@@ -500,7 +500,7 @@ pub fn load<D: BlockDev>(dev: &D) -> LoadInfo {
         }
         unsafe { POLICY = pol };
     }
-    seal_tables();
+    seal_tables(); #[cfg(feature = "listkey")] listkey::load(dev, p1);
     unsafe { INFO = info };
     info
 }
@@ -829,13 +829,13 @@ fn classify(name: &[u8]) -> (Verdict, u8) {
     // longest match between ALLOW and BLOCK (ties -> allow); a bare TLD never matches
     let (bt, at) = (block_table(), allow_table());
     if bt.is_empty() && at.is_empty() {
-        return (Verdict::Allowed, CAT_NONE);
+        #[cfg(feature = "listkey")] return listkey::classify(name); #[cfg(not(feature = "listkey"))] return (Verdict::Allowed, CAT_NONE);
     }
     let mut start = 0usize;
     loop {
         let suf = &name[start..];
         if !suf.contains(&b'.') {
-            return (Verdict::Allowed, CAT_NONE);
+            #[cfg(feature = "listkey")] return listkey::classify(name); #[cfg(not(feature = "listkey"))] return (Verdict::Allowed, CAT_NONE);
         }
         let h = fnv(suf);
         if at.binary_search(&h).is_ok() {
@@ -846,7 +846,7 @@ fn classify(name: &[u8]) -> (Verdict, u8) {
         }
         match suf.iter().position(|&c| c == b'.') {
             Some(p) => start += p + 1,
-            None => return (Verdict::Allowed, CAT_NONE),
+            None => { #[cfg(feature = "listkey")] return listkey::classify(name); #[cfg(not(feature = "listkey"))] return (Verdict::Allowed, CAT_NONE); }
         }
     }
 }
@@ -1667,7 +1667,7 @@ fn reply_blocked(dns: &[u8], client: u32, mac: &[u8; 6], now: u64) -> Option<usi
         return None; // not a successful response with one question
     }
     let an = u16::from_be_bytes([h[6], h[7]]) as usize;
-    if an == 0 || (block_table().is_empty() && crate::ownerjournal::rule_count() == 0) {
+    if an == 0 || (block_table().is_empty() && { #[cfg(feature = "listkey")] { listkey::is_empty() } #[cfg(not(feature = "listkey"))] { true } } && crate::ownerjournal::rule_count() == 0) {
         return None; // nothing can block a name
     }
     // ADR 0050 D4 step 2: the answer walk runs in the EL0 LAN-services server (in-kernel only if it is not loaded)
@@ -2191,7 +2191,7 @@ pub fn render(out: &mut JsonBuf, epoch: &dyn Fn(u64) -> u64, recent: usize) {
             let _ = write!(out, "\"{:?}\"", e);
         }
         None => out.raw("null"),
-    }
+    } #[cfg(feature = "listkey")] listkey::render(out);
     let _ = write!(out, "}},\"policy\":{{\"encrypted_dns\":\"{}\",\"private_relay\":\"{}\",\"level\":\"{}\",\"strict_adult\":{}}},\"counters\":{{",
         if p.encrypted_dns_block { "block" } else { "allow" }, if p.private_relay_block { "block" } else { "report" }, p.level.name(), p.strict_adult);
     for (k, n) in s.c.iter().enumerate() {
@@ -2917,3 +2917,8 @@ pub fn selftest() -> bool {
     ));
     pass_all
 }
+
+/// BENCH ONLY: the renewed list under a key of its own (docs/research/neuro/135).
+#[cfg(feature = "listkey")]
+#[path = "listkey.rs"]
+pub mod listkey;
