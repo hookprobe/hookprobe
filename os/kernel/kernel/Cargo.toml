@@ -221,6 +221,9 @@ apmc = ["apmode", "mcserve", "hsh", "arch-aarch64/el0-keys"]
 # persistent TX freeze or a FWHALT event into wifiheal's classifier INPUT; the real kick / bounce / firmware reload /
 # reboot / degrade code acts on it. Never in a product image (tools/ci/shipping_guard.py forbids it).
 wifiheal-bench = []
+# BENCH ONLY (Neuro doc 120, operator go 2026-12-27): Wi-Fi leaves per day (largest group within 60 s, stayed, back,
+# reason codes, radio restarts) and connected minutes per station, on the console. No event, no alarm.
+wlstat = ["arch-aarch64/wlstat"]
 # BENCH ONLY (ADR 0059 Phase 0.4 metal proof): `artstore tamper-test <type>` on the web console (POST /api/hsh, owner
 # session + an owner-signed HQMGMT1 envelope, msg ARTSTORE_TAMPER_TEST = 41, arg = the type code) flips byte 0 of the
 # first data sector of that type's ACTIVE artifact-store half on the eMMC; the next boot's unchanged loader refuses it
@@ -547,6 +550,12 @@ prod-mc = ["prod-full", "mcserve"]
 detbench = ["netsvc"]
 # BENCH ONLY: the "Mirai control channel" signs (Neuro docs 113/114), counters and a console line, no event.
 ctlwatch = ["netsvc"]
+# BENCH ONLY (Neuro doc 122 section 12, operator go 2026-12-27): "1 MB or more within 24 h to a place this device never
+# used", for single-purpose devices; RAM only, a console line and a count, no event. About 440 KiB of tables.
+newplace = ["netsvc"]
+# BENCH ONLY (Neuro docs 123 to 125, operator go 2026-12-28): two counts per device, names that do not exist and places
+# that answered; RAM only, a console line and a count, no event. About 190 KiB of tables.
+devcounts = ["newplace"]
 appersist = ["apmc", "p15-write", "securechannel"]
 # BENCH-ONLY: the two-boot A/B commit proof on the CM5 eMMC ([P15-abcommit-metal]). Rewrites
 # config.txt/tryboot.txt every boot — never shipped; reflash the production image afterwards.

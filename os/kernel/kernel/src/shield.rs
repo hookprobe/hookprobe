@@ -1653,7 +1653,7 @@ fn dst_mac(f: &[u8]) -> [u8; 6] {
 /// name on the floor is not checked further. One that an allow (the signed list's, the owner's) or a session let
 /// through still loses an answer that leads into malware or phishing (operator 2026-12-28); ordinary categories pass.
 /// The way to repair a wrong malware entry behind an alias is to allow the alias itself.
-fn reply_blocked(dns: &[u8], client: u32, mac: &[u8; 6], now: u64) -> Option<usize> {
+fn reply_blocked(dns: &[u8], client: u32, mac: &[u8; 6], now: u64) -> Option<usize> { #[cfg(feature = "newplace")] let _ = crate::newplace::dns_reply(dns, client); #[cfg(feature = "devcounts")] crate::devcounts::dns_reply(dns, client);
     crate::dnswatch::reply(dns, client); // rule 151: a public name answered with an inside address (event only)
     let h = dns.get(..12)?;
     // the job issuer's DNS log: an upstream NXDOMAIN (rcode 3) for this client and name (observe-only)
