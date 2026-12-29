@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # 135. How a renewed Shield list reaches a device
 
-**Status:** design with three operator decisions (sections 7 and 8), written 2026-12-29 after the operator's decision "software factory, weekly" and their point that the factory is outside the device. Nothing here is built unless section 1 says so. Device changes belong to the kernel session; this document proposes, it decides nothing.
+**Status:** design with four operator decisions (sections 7 to 9), written 2026-12-29 after the operator's decision "software factory, weekly" and their point that the factory is outside the device. Nothing here is built unless section 1 says so. Device changes belong to the kernel session; this document proposes, it decides nothing.
 
 ## 1. What exists today
 
@@ -76,7 +76,7 @@ Still open from section 4: one maker key or one per owner (item 1 above assumes 
 
 - **A device fetches the list by itself: yes, with the option to turn it off.** The owner can switch the fetch off in Mission Control; a device with the fetch off, or with no way out, is renewed by upload or stick as in section 3.
 - **How old a list may get: a regular check against the central servers.** The device asks what the newest list is and Mission Control says so when its own is behind.
-- **One maker key or one per owner:** not answered yet.
+- **One maker key or one per owner:** answered afterwards, one per owner (section 9).
 
 What the two decisions need, none of it built, all of it the kernel session's design:
 
@@ -89,3 +89,20 @@ What the two decisions need, none of it built, all of it the kernel session's de
 7. **A first day on bench devices** before the newest number is published for everybody.
 
 In QEMU first: newer list taken, same number left alone, lower number refused, changed file refused, unsigned or wrongly signed "newest" refused, servers silent, fetch off sends nothing, power loss while fetching.
+
+## 9. Decided: one list key per owner (operator, 2026-12-29)
+
+Each owner's devices accept the weekly list under that owner's own list key, not under one key for all devices. With sections 7 and 8 this gives:
+
+**What it buys.** A stolen list key reaches one owner's devices, not every device. One owner's key can be replaced without new software for everybody. An owner who leaves, or who wants no maker's list, is one key removed.
+
+**What it costs, and what has to be designed for it:**
+
+1. **The list stays one file; the signature is per owner.** The job builds one `BLOCK.TXT` and `ALLOW.TXT` a week and writes one 512-byte signature pair per owner. Building and checking do not grow; signing does, by the number of owners.
+2. **The job holds many keys.** A break-in at the place that holds them reaches all of them at once, so keeping them apart matters more than their number: a store that signs on request and does not give keys out, a log of every signing, and a limit of one signing per owner and week. Otherwise "per owner" protects only against the theft of a single key.
+3. **The check is no longer the same for everybody.** Section 8 asked for a request that names no device and no owner. A device must now fetch its own signature, so the servers see which key asks and when. To keep most of it: the list files stay the same download for all; the signature is fetched under an identifier derived from the owner's public list key that says nothing else; the servers keep no record that joins it to an account. That they could is a stated limit, not a solved one.
+4. **Where an owner's list key comes from.** Made when the owner's devices are set up, its public half placed in the device beside the owner's own key and accepted for the two list files only (section 7, item 1). Who makes it, and how it reaches the signing store without a person carrying it, is open.
+5. **The stick and laptop cases** need the owner's signature pair beside the common list: the download is two common files and two files of that owner.
+6. **A device without an owner's list key** (never set up for renewals, or the owner said no) takes no weekly list and says so in Mission Control; the list on its card stays.
+
+**Open after this decision:** who makes and holds the per-owner keys; whether an owner may sign the common list with their own key themselves instead (the air-gapped owner who trusts nobody's store); how a lost or stolen owner list key is replaced on a running device.
