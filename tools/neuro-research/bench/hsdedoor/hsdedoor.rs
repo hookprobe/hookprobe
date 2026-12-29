@@ -3,7 +3,7 @@
 //! how much it writes. Recorded events of a 20-day network, through the real `Intake`; the disk is a model: a save takes
 //! 27 blocks and one page for each 50 events, 4 ms each. Results: docs/security/hsde-stream-audit-2026-12-29.md.
 //!
-//! Build: a crate with this file as `src/main.rs` and `hsde-store = { path = ".../os/conductor/hsde-store" }`.
+//! Build: a crate of edition 2024 with this file as `src/main.rs` and `hsde-store = { path = ".../os/conductor/hsde-store" }`.
 //! Usage: door <events dir of graph_budget3.py>
 use hsde_store::intake::*;
 use std::collections::HashMap;
