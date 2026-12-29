@@ -1,0 +1,35 @@
+{
+ "id": "open-an-alert",
+ "name": "From an alert to its proof",
+ "small": true,
+ "state": "proposed",
+ "seconds": 10,
+ "fps": 30,
+ "poster": 5.5,
+ "story": {"idea": "One click, and the alert shows what it stands on", "takeaway": "Behind an alert are the device, the connection and the threat it names"},
+ "page": {"site": "os/mission-control/dist", "answers": "brand/films/data/port-scan.json", "clock": 1798492470, "theme": "dark", "size": [1280, 720], "scale": 2, "out": 1.5},
+ "scenes": [
+  {
+   "id": "alert",
+   "from": 0,
+   "to": 10,
+   "shows": "The list of detections. Somebody opens the port scan, then its graph, then its evidence",
+   "kind": "footage",
+   "sample": true,
+   "proof": ["alert-with-evidence", "os/mission-control/src/components/IncidentApp.tsx"]
+  }
+ ],
+ "words": [{"id": "sample", "place": "mark", "in": 0, "out": 10, "parts": [{"after": 0, "style": "label", "text": "Mission Control with sample data"}]}],
+ "steps": [
+  {"at": 0, "open": "/detect/feed/", "until": "document.body.innerText.includes('Port scan')", "settle": 900},
+  {"at": 1.7, "click": {"css": "article a", "text": "Open story"}, "until": "document.body.innerText.includes('Port scan from')", "settle": 900},
+  {"at": 3.6, "click": {"css": "[role=tab]", "text": "Graph"}, "until": "document.querySelectorAll('.chain-node').length === 3", "settle": 500},
+  {"at": 4.1, "look": [228, 100, 690, 330], "air": 0},
+  {"at": 6.6, "click": {"css": "[role=tab]", "text": "Evidence"}, "settle": 500},
+  {"at": 8.9, "look": [0, 0, 1280, 720], "air": 0}
+ ],
+ "sources": [
+  {"part": "Screens", "source": "Mission Control, built from os/mission-control. Our own"},
+  {"part": "Data", "source": "Made up, in the format of the device: brand/films/data/port-scan.json"}
+ ]
+}

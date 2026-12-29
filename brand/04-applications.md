@@ -20,6 +20,7 @@ Social pages, video, paper and events have their sizes in [Everywhere people mee
 | Sign-in page of the device | [`sign-in.html`](templates/sign-in.html) | The kernel serves it; the build puts it there | Ours, HRL-1.0 | approved |
 | Slides, six layouts | [`slides.html`](templates/slides.html) | Talks and meetings | Ours, HRL-1.0 | approved |
 | Social card, 1200 by 630 px | [`social-card.html`](templates/social-card.html) | The picture a shared link shows | Ours, HRL-1.0 | approved |
+| The dot grid that moves, for a web page | [`motion.html`](templates/motion.html) | The top of a page; the web version of brand/10-motion.md | Ours, HRL-1.0 | review |
 | Web page | [`landing.html`](templates/landing.html) | A page on the website | Ours, HRL-1.0 | approved |
 <!-- END GENERATED:asset-templates -->
 

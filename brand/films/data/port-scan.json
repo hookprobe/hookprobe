@@ -1,0 +1,138 @@
+{
+ "$about": {
+  "note": "Made-up data in the format that the device writes (os/kernel/kernel/src/mcstate.rs), for films and pictures. The addresses are reserved for examples (RFC 5737). Whoever shows it says 'Sample data'"
+ },
+ "/api/health": {"ok": true, "status": "ok", "substrate": "heqk", "mode": "standalone", "version": "0.0-26", "capabilities": ["ids"]},
+ "/api/capabilities": {"source": "manifest", "schema": 2, "granted": ["ids"], "denied": {}},
+ "/api/detections": {
+  "detections": [
+   {
+    "id": "det:heqk:4127",
+    "ts": 1798492456.412,
+    "rule_id": 1200113,
+    "rule_msg": "Port scan (DROP, quarantine)",
+    "category": "port_scan",
+    "severity": 3,
+    "mitre": "T1046",
+    "src_ip": "203.0.113.7",
+    "dst_ip": "198.51.100.24",
+    "dst_port": 8443,
+    "confidence": 0.9,
+    "build": "0.0-26"
+   },
+   {
+    "id": "det:heqk:4126",
+    "ts": 1798490260.412,
+    "rule_id": 1200116,
+    "rule_msg": "Beaconing (PASS, observe)",
+    "category": "beaconing",
+    "severity": 3,
+    "mitre": "T1071",
+    "src_ip": "192.168.1.23",
+    "dst_ip": "198.51.100.80",
+    "dst_port": 443,
+    "confidence": 0.6,
+    "build": "0.0-26"
+   },
+   {
+    "id": "det:heqk:4125",
+    "ts": 1798483126.412,
+    "rule_id": 1200124,
+    "rule_msg": "Brute force on a login service (PASS, observe)",
+    "category": "brute_force",
+    "severity": 2,
+    "mitre": "T1110",
+    "src_ip": "192.0.2.41",
+    "dst_ip": "198.51.100.24",
+    "dst_port": 22,
+    "confidence": 0.6,
+    "build": "0.0-26"
+   },
+   {
+    "id": "det:heqk:4124",
+    "ts": 1798472052.412,
+    "rule_id": 1200113,
+    "rule_msg": "Port scan (DROP, quarantine)",
+    "category": "port_scan",
+    "severity": 3,
+    "mitre": "T1046",
+    "src_ip": "192.0.2.118",
+    "dst_ip": "198.51.100.24",
+    "dst_port": 3389,
+    "confidence": 0.9,
+    "build": "0.0-26"
+   }
+  ],
+  "count": 4
+ },
+ "/api/incidents": {
+  "incidents": [
+   {
+    "id": "inc:heqk:203.0.113.7",
+    "ts": 1798492456.412,
+    "title": "Port scan from 203.0.113.7 (1 detections)",
+    "device_ip": "203.0.113.7",
+    "priority": "Medium",
+    "status": "open",
+    "threat_score": 0.6
+   },
+   {
+    "id": "inc:heqk:192.168.1.23",
+    "ts": 1798490260,
+    "title": "Beaconing from 192.168.1.23 (1 detections)",
+    "device_ip": "192.168.1.23",
+    "priority": "Medium",
+    "status": "open",
+    "threat_score": 0.6
+   },
+   {
+    "id": "inc:heqk:192.0.2.41",
+    "ts": 1798483126,
+    "title": "Brute force on a login service from 192.0.2.41 (1 detections)",
+    "device_ip": "192.0.2.41",
+    "priority": "High",
+    "status": "open",
+    "threat_score": 0.8
+   },
+   {
+    "id": "inc:heqk:192.0.2.118",
+    "ts": 1798472052,
+    "title": "Port scan from 192.0.2.118 (1 detections)",
+    "device_ip": "192.0.2.118",
+    "priority": "Medium",
+    "status": "open",
+    "threat_score": 0.6
+   }
+  ],
+  "count": 4
+ },
+ "/api/incidents/inc:heqk:203.0.113.7": {
+  "id": "inc:heqk:203.0.113.7",
+  "ts": 1798492456.412,
+  "title": "Port scan from 203.0.113.7 (1 detections)",
+  "device_ip": "203.0.113.7",
+  "priority": "Medium",
+  "status": "open",
+  "threat_score": 0.6,
+  "explanation": {
+   "why": "1 detection(s) from 203.0.113.7 matched 1 rule(s) on this device: Port scan. Deterministic rule match (no AI planner run).",
+   "confidence": 0.9,
+   "evidence": 1,
+   "model": null,
+   "related_events": ["det:heqk:4127"]
+  },
+  "attack_path": {
+   "incident": "inc:heqk:203.0.113.7",
+   "node_count": 3,
+   "edge_count": 2,
+   "nodes": [
+    {"id": "ip:203.0.113.7", "type": "Device", "label": "203.0.113.7"},
+    {"id": "conn:198.51.100.24:8443", "type": "Connection", "label": "198.51.100.24:8443"},
+    {"id": "rule:1200113", "type": "Threat", "label": "Port scan"}
+   ],
+   "edges": [{"src": "ip:203.0.113.7", "type": "connected_to", "dst": "conn:198.51.100.24:8443"}, {"src": "rule:1200113", "type": "detected_on", "dst": "ip:203.0.113.7"}]
+  }
+ },
+ "/api/incidents/inc:heqk:203.0.113.7/timeline": {"incident_id": "inc:heqk:203.0.113.7", "events": [{"ts": 1798492456.412, "kind": "detection", "label": "Port scan (DROP, quarantine)"}]},
+ "/api/incidents/inc:heqk:203.0.113.7/processes": {"incident_id": "inc:heqk:203.0.113.7", "roots": []}
+}

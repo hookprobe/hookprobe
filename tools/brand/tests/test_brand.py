@@ -28,6 +28,7 @@ import lint  # noqa: E402
 import make  # noqa: E402
 import records  # noqa: E402
 import source  # noqa: E402
+import story  # noqa: E402
 import tokens as tk  # noqa: E402
 import work  # noqa: E402
 
@@ -37,6 +38,7 @@ with open(os.path.join(ROOT, "brand/rules.json"), encoding="utf-8") as _fh:
     RULES = json.load(_fh)
 HELD = {k: records.load(ROOT)[0].get(k, {}) for k in records.KINDS}
 PROOFS = sorted({e["file"] for rec in HELD.get("claims", {}).values() for e in rec["evidence"]} - {"README.md"})      # the claims are checked in the copy too
+SCENES = sorted({p.split(":")[0] for _, f in story.films(ROOT) for s in f["scenes"] for p in s.get("proof", []) if os.path.isfile(os.path.join(ROOT, p.split(":")[0]))})      # and the scenes of the films
 SHOWN = sorted({r["file"] for r in HELD.get("assets", {}).values()})     # and the assets
 LIMITS = make.limits(tk.Tokens(TREE), RULES, build.type_parts)
 
@@ -269,7 +271,7 @@ class Repository(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root)
         for d in ("brand", "tools/brand", "os/mission-control/src/styles", "os/mission-control/src/store"):
             shutil.copytree(os.path.join(ROOT, d), os.path.join(self.root, d), ignore=shutil.ignore_patterns("__pycache__"))
-        for f in ("tokens.json", "DESIGN.md", "README.md", *SHOWN, *lint.LOGO_COPIES, *build.DEVICE_PAGES, *build.SCRIPTS, *PROOFS):
+        for f in ("tokens.json", "DESIGN.md", "README.md", *SHOWN, *lint.LOGO_COPIES, *build.DEVICE_PAGES, *build.SCRIPTS, *PROOFS, *SCENES):
             os.makedirs(os.path.dirname(os.path.join(self.root, f)), exist_ok=True)
             shutil.copy(os.path.join(ROOT, f), os.path.join(self.root, f))
 
@@ -924,7 +926,7 @@ class Guidance(unittest.TestCase):
 
     def test_every_rule_the_code_reports_has_a_card(self):
         code = ""
-        for f in ("lint.py", "tokens.py", "styles.py", "channels.py", "records.py", "pages.py"):
+        for f in ("lint.py", "tokens.py", "styles.py", "channels.py", "records.py", "pages.py", "story.py"):
             with open(os.path.join(ROOT, "tools/brand", f), encoding="utf-8") as fh:
                 code += fh.read()
         self.assertEqual(sorted(c["id"] for c in RULES["checks"]), sorted(set(re.findall(r"[\"']([A-Z]\d)(?=[ \"'])", code))))

@@ -1,0 +1,11 @@
+{
+  "id": "motion-page",
+  "state": "review",
+  "name": "The dot grid that moves, for a web page",
+  "kind": "template",
+  "file": "brand/templates/motion.html",
+  "for": "The top of a page; the web version of brand/10-motion.md",
+  "rights": {"owner": "HookProbe", "licence": "LicenseRef-HookProbe-HRL-1.0", "source": "Written here as code with the help of a model, 2026-12"},
+  "claims": [],
+  "review": "2027-06-29"
+}

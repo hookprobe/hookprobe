@@ -1,0 +1,181 @@
+{
+ "id": "one-node",
+ "name": "One node",
+ "seconds": 25,
+ "fps": 30,
+ "seed": 7,
+ "state": "proposed",
+ "story": {
+  "subject": "One HookProbe device notices something hostile on its network, and the aim that every other device should profit from it",
+  "meaning": "A neighbour who has seen the burglar and tells the street. Alone, everybody has to be robbed once to learn it",
+  "idea": "A light goes on in one window at night, and then in the whole street",
+  "arc": "From a dark quiet, over a threat that nobody sees, to one that sees it, to all of them awake",
+  "carries": "The one amber dot. The camera finds it, stays with it, and at the end shows its place among all others",
+  "feeling": "Unease in the dark, then relief: somebody is awake",
+  "takeaway": "What one device learns is meant to protect the others. That is the aim, and it is not finished",
+  "why": "The dot grid with one lit dot is our approved picture. The film shows what that picture means, so everybody who sees it later, on a card or a page, knows the story"
+ },
+ "pictures": [
+  {"see": "The grid of dots", "means": "A network at night. Each dot is one device"},
+  {"see": "The dark patch", "means": "Something hostile. It has no face, because at first nobody knows what it is"},
+  {"see": "The amber dot", "means": "The one device that saw it"},
+  {"see": "The white dots that light up from neighbour to neighbour", "means": "The aim: what one knows, the others know"}
+ ],
+ "scenes": [
+  {
+   "id": "night",
+   "from": 0,
+   "to": 3.6,
+   "shows": "Dots wake up in the dark, close to the ground, a few sharp and the rest soft",
+   "kind": "illustration",
+   "proof": ["brand/09-channels.md"],
+   "camera": "Low, close, drifting slowly to the left",
+   "light": "One soft light from the upper left",
+   "sound": "A low bed; tiny ticks when dots wake",
+   "becomes": "The same grid, when a dark patch moves in",
+   "tool": "Blender"
+  },
+  {
+   "id": "shadow",
+   "from": 3.6,
+   "to": 7.2,
+   "shows": "A dark patch without a shape moves over the grid, and the dots under it go out",
+   "kind": "illustration",
+   "proof": ["port-scan-detection"],
+   "camera": "Sinks towards the place where the patch goes",
+   "light": "The patch takes the light away",
+   "sound": "Two low tones that rub, and rising air",
+   "becomes": "The patch stops at one dot",
+   "tool": "Blender"
+  },
+  {
+   "id": "seen",
+   "from": 7.2,
+   "to": 11,
+   "shows": "One dot lights up amber, its ring opens, and the patch is gone",
+   "kind": "illustration",
+   "proof": ["port-scan-detection", "alert-with-evidence"],
+   "camera": "Nearly still, the dot in the free part of the picture",
+   "light": "The dot lights the ground around it",
+   "sound": "One clear note",
+   "becomes": "The first step of the signal leaves the dot",
+   "tool": "Blender"
+  },
+  {
+   "id": "signal",
+   "from": 11,
+   "to": 16.5,
+   "shows": "From neighbour to neighbour the dots turn white; the camera rises and shows how many there are",
+   "kind": "planned",
+   "camera": "Rises and pulls back until the whole grid is in view",
+   "light": "The signal is the light",
+   "sound": "Small plucked notes, more and more",
+   "becomes": "The view from above, which comes to rest as our approved picture",
+   "tool": "Blender"
+  },
+  {
+   "id": "line",
+   "from": 16.5,
+   "to": 25,
+   "shows": "The grid at rest, one dot lit, the brand line, the caveat, the logo",
+   "kind": "planned",
+   "camera": "At rest, square to the grid",
+   "light": "None: the exact colours of the palette",
+   "sound": "The note again, then its whole chord",
+   "becomes": "End",
+   "tool": "Blender for the grid, a Chromium browser for the words"
+  }
+ ],
+ "sources": [
+  {"part": "Grid, light, movement", "source": "Calculated by `tools/brand/film_scene.py` from this file. Ours"},
+  {"part": "Words, logo", "source": "Our letters (SIL Open Font License) and `brand/logo/`. Ours"},
+  {"part": "Sound", "source": "Calculated by `tools/brand/film_sound.py`. No recording, no library. Ours"},
+  {"part": "Pictures or film made with a model", "source": "None"}
+ ],
+ "light": 6000,
+ "beats": {"shadow": 3.6, "lit": 7.2, "signal": 11.0, "settle": [16.5, 19.0], "clear": 17.2, "flat": [15.5, 18.6]},
+ "shadow": {"from": [22, 26], "to": [2.5, 1.5], "size": 7.5},
+ "signal": {"hops": 100, "seconds": 4.6},
+ "words": [
+  {"id": "quiet", "place": "head", "in": 0.7, "out": 3.3, "parts": [{"after": 0, "style": "head", "text": "Most nights,\nnothing happens."}]},
+  {"id": "something", "place": "head", "in": 4.1, "out": 6.4, "parts": [{"after": 0, "style": "head", "text": "Then something\ndoes."}]},
+  {"id": "one", "place": "head", "in": 7.7, "out": 10.2, "parts": [{"after": 0, "style": "head", "text": "One node\nsees it."}]},
+  {"id": "every", "place": "head", "in": 11.3, "out": 14.6, "parts": [{"after": 0, "style": "head", "text": "What if every\nnode knew?"}]},
+  {
+   "id": "line",
+   "place": "head",
+   "in": 17.8,
+   "out": 25,
+   "parts": [{"after": 0, "style": "head", "text": "One node’s detection."}, {"after": 1.3, "style": "head", "text": "Everyone’s protection."}]
+  },
+  {
+   "id": "end",
+   "place": "foot",
+   "in": 20.4,
+   "out": 25,
+   "parts": [
+    {"after": 0, "style": "lead", "text": "That is our aim. HookProbe OS is in pre-release."},
+    {"after": 0.9, "style": "logo"},
+    {"after": 1.1, "style": "link", "text": "hookprobe.com"}
+   ]
+  }
+ ],
+ "formats": {
+  "9x16": {
+   "size": [1080, 1920],
+   "units": 2,
+   "clear": 30,
+   "rest": {"field": [0, 400, 544, 624], "lit": [344, 488]},
+   "camera": [
+    {"t": 0, "look": [5, 3], "lean": 67, "turn": 24, "wide": 7.5, "blur": 1},
+    {"t": 4, "look": [3.5, 2.5], "lean": 64, "turn": 17, "wide": 8.5, "blur": 0.9},
+    {"t": 7.6, "look": [0.6, 0.6], "lean": 57, "turn": 9, "wide": 7, "blur": 0.8},
+    {"t": 11, "look": [0, 0.9], "lean": 51, "turn": 4, "wide": 6.4, "blur": 0.6},
+    {"t": 15.0, "look": [-3, 4], "lean": 40, "turn": -5, "wide": 58, "blur": 0.1},
+    {"t": 18.4},
+    {"t": 25}
+   ],
+   "safe": [270, 96, 380, 96],
+   "head": "h1"
+  },
+  "16x9": {
+   "size": [1920, 1080],
+   "units": 2,
+   "safe": [96, 96, 96, 96],
+   "clear": 34,
+   "head": "display",
+   "wide": 620,
+   "row": "flex-start",
+   "rest": {"field": [704, 0, 960, 544], "lit": [856, 184]},
+   "camera": [
+    {"t": 0, "look": [-1, 4], "lean": 68, "turn": 22, "wide": 14, "blur": 1},
+    {"t": 4, "look": [-2, 3], "lean": 65, "turn": 15, "wide": 15, "blur": 0.9},
+    {"t": 7.6, "look": [-3, 0.6], "lean": 57, "turn": 8, "wide": 12.5, "blur": 0.8},
+    {"t": 11, "look": [-2.6, 0.6], "lean": 51, "turn": 4, "wide": 11.4, "blur": 0.6},
+    {"t": 15.0, "look": [-14, 2], "lean": 44, "turn": -5, "wide": 100, "blur": 0.1},
+    {"t": 18.4},
+    {"t": 25}
+   ]
+  },
+  "1x1": {
+   "size": [1080, 1080],
+   "units": 2,
+   "safe": [96, 96, 96, 96],
+   "clear": 30,
+   "head": "h2",
+   "wide": 300,
+   "row": "flex-start",
+   "rest": {"field": [352, 0, 544, 544], "lit": [456, 168]},
+   "camera": [
+    {"t": 0, "look": [1, 3.4], "lean": 67, "turn": 22, "wide": 8.5, "blur": 1},
+    {"t": 4, "look": [0.6, 2.6], "lean": 64, "turn": 15, "wide": 9.2, "blur": 0.9},
+    {"t": 7.6, "look": [-1.1, 0.8], "lean": 57, "turn": 8, "wide": 7.6, "blur": 0.8},
+    {"t": 11, "look": [-0.9, 0.8], "lean": 51, "turn": 4, "wide": 7, "blur": 0.6},
+    {"t": 15.0, "look": [-6, 3], "lean": 42, "turn": -5, "wide": 60, "blur": 0.1},
+    {"t": 18.4},
+    {"t": 25}
+   ]
+  }
+ },
+ "sounds": [{"in": 4.1, "out": 6.4, "sound": "a low sound rises"}, {"in": 7.2, "out": 7.7, "sound": "one clear note"}, {"in": 14.7, "out": 17.6, "sound": "small notes spread"}]
+}

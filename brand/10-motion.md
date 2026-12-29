@@ -1,0 +1,210 @@
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+# Motion
+
+How HookProbe moves and sounds: in a film, on a page, in the product. The decision behind it is
+[ADR 0096](../docs/adr/0096-story-first-creative-work-and-motion.md). The numbers are in [`motion.json`](motion.json), and this chapter
+takes its tables from there.
+
+**In one line:** a movement of ours says something. If it says nothing, it is left out.
+
+**State: proposed.** The operator has not approved this chapter yet. [What is proposed](#what-is-proposed) lists what is new in it.
+
+## Start with the idea
+
+Nobody starts with an animation. Before the first picture, answer in writing:
+
+- What does the subject mean to a person who does not know our trade?
+- What changes in it? A story needs a before and an after.
+- Which one thing can carry the viewer from the first second to the last?
+- What should the viewer understand at the end, and feel?
+
+Then comes the storyboard, where every scene says **what it becomes in the next one**, then a rough film, and only then the real one. A
+moving picture of one screen needs one sentence for the idea, one for the takeaway, and its proof.
+
+## What things mean
+
+| Thing | Means | Rule |
+|---|---|---|
+| The grid of dots | A network | One step is 16 units, in every film and format. Dots change their light and size, never their place |
+| The lit dot, Sunlit Clay | This one saw something, and it is on record | One at a time |
+| White dots | They know | The signal is white, so the lit dot stays the only colour |
+| A dark patch without a shape | Something is wrong, and nobody has seen it yet | No face, no skull, no lock that breaks |
+| Raspberry | A hostile event, at the moment it happens | Only in a film, only for the event, and never for a whole scene. It ends when the event is on record |
+| A line between two things | This caused that | Only in a graph. The dots of the grid are never joined |
+
+## The movements
+
+Nine movements make every animation. They are names for a meaning, not for a program.
+
+<!-- BEGIN GENERATED:motion-primitives -->
+| Movement | It says | What happens | Time | Without movement |
+|---|---|---|---|---|
+| **The grid wakes** `grid.reveal` | This is a network | The dots appear in their places, in no order a person can guess, within 2 seconds. None of them travels | Cinematic | The whole grid is there from the start |
+| **One dot lights up** `node.activate` | This one saw something | The dot grows from 3 to 8 units and turns to the accent colour. Then its ring opens to 22 units and stays | Emphasis, then cinematic | The lit dot and its ring fade in together |
+| **The signal walks** `signal.propagate` | This one tells the next | From neighbour to neighbour, up, down, left and right, never across and never as a circle. Slow at first, then faster. A dot it reaches turns white and calms down again | Cinematic for the first step | The reached dots change together |
+| **A shadow passes** `shadow.pass` | Something is wrong here | The dots under it go dark and small. It has no face, no skull and no colour | Cinematic | The dark dots, without movement |
+| **Seen** `detection.confirm` | This is an event, and it is on record | One dot lights up while the rest stands still. The next movement waits half a second | Emphasis | The lit dot and the word |
+| **Two things belong together** `network.connect` | This caused that | A line of 1 unit grows from the cause to the effect. Only in a graph, never between the dots of the grid | Standard | The line is there |
+| **Words arrive** `typography.reveal` | Read this now | Line by line, 80 ms apart, each line rises 12 units and appears. Never letter by letter. Words leave together | Emphasis in, fast out | The words appear at once |
+| **The logo** `logo.intro` | This was HookProbe | It arrives like a line of words, whole and in its place. It never turns, grows, breaks apart or draws itself | Emphasis | The logo is there |
+| **One picture becomes the next** `scene.transition` | We are still in the same story | The camera moves on, or a thing of the first picture becomes a thing of the second. A plain cut is the second choice. No wipes, no glitches | Cinematic | A cut |
+<!-- END GENERATED:motion-primitives -->
+
+"Without movement" is what a person sees who has asked their computer for less motion, and what a printed page shows.
+
+### Where each one is built
+
+The nine share one card: owner, version, state and history are in [`motion.json`](motion.json). A movement starts as `proposed`. The operator approves it, and
+nobody else: not the maker, and never a program. A change gets a new version, and an old one that nobody should use any more is `deprecated`.
+
+<!-- BEGIN GENERATED:motion-cards -->
+| Movement | In a film | On a page | Version | State |
+|---|---|---|---|---|
+| `grid.reveal` | [one-node](films/one-node/README.md), [follow-the-dot](films/follow-the-dot/README.md) | [`motion.html`](templates/motion.html) | 1.0 | proposed |
+| `node.activate` | [one-node](films/one-node/README.md), [follow-the-dot](films/follow-the-dot/README.md) | [`motion.html`](templates/motion.html) | 1.0 | proposed |
+| `signal.propagate` | [one-node](films/one-node/README.md) | [`motion.html`](templates/motion.html) | 1.0 | proposed |
+| `shadow.pass` | [one-node](films/one-node/README.md) | — | 1.0 | proposed |
+| `detection.confirm` | [one-node](films/one-node/README.md), [follow-the-dot](films/follow-the-dot/README.md) | — | 1.0 | proposed |
+| `network.connect` | [follow-the-dot](films/follow-the-dot/README.md) | — | 1.0 | proposed |
+| `typography.reveal` | [one-node](films/one-node/README.md), [follow-the-dot](films/follow-the-dot/README.md) | [`motion.html`](templates/motion.html) | 1.0 | proposed |
+| `logo.intro` | [one-node](films/one-node/README.md), [follow-the-dot](films/follow-the-dot/README.md) | — | 1.0 | proposed |
+| `scene.transition` | [one-node](films/one-node/README.md), [follow-the-dot](films/follow-the-dot/README.md) | — | 1.0 | proposed |
+<!-- END GENERATED:motion-cards -->
+
+## Time
+
+<!-- BEGIN GENERATED:motion-timing -->
+| Name | Token | Time | For |
+|---|---|---|---|
+| **Micro** | `--hp-motion-duration-fast` | 120ms | The answer to a press, a hover, a switch |
+| **Fast** | `--hp-motion-duration-base` | 200ms | Words that leave; menus and panels |
+| **Standard** | `--hp-motion-duration-slow` | 320ms | Drawers, dialogs, a change of page |
+| **Emphasis** | `--hp-motion-duration-slower` | 480ms | Words that arrive; the dot that lights up |
+| **Cinematic** | `motion.json`, films only | 900ms | The ring that opens; one scene that becomes the next. Films only, never in the product |
+| **Ambient** | `--hp-motion-duration-pulse` | 2400ms | A living sign. The only loop |
+<!-- END GENERATED:motion-timing -->
+
+- **Curves** are the four in [`DESIGN.md`](../DESIGN.md): standard, enter, exit, linear. Nothing bounces, swings or overshoots.
+- **One thing at a time.** While words arrive, the picture is calm. While the picture tells something, no words arrive.
+- **Time to read.** Words stay at least a second and a third of a second for each word.
+- **Three flashes a second in one place is the limit** for anything brighter than its ground. The film check counts them as WCAG 2.2 does, where a quarter of a field flashes that is a third of the
+  picture wide and high, and counts a bright shape that passes as one.
+
+## Words and the logo
+
+- Words stand on the plain ground. In a film the dots under them go dark first, so no letter ever stands on a dot.
+- A sentence arrives line by line, in reading order. It never types itself, spins, stretches or flies in from a side.
+- One sentence at a time, eight words at most. The film must work with the sound off, so everything that matters is written.
+- The logo arrives whole, in its place, with the clear space of the [logo rules](03-visual-identity.md). It is the last thing that moves.
+
+## Camera and light, in films
+
+- The camera moves because it follows something or shows how large something is. It never shakes.
+- It may see the grid from the side. **It always comes to rest square to it**, in one of the approved layouts, so the last picture of a
+  film is a picture that we could also print.
+- One soft light from the upper left. The ground is Jet Black in its shade. The lit dot throws its own light on the ground near it and has no halo.
+- Sharp where the story is, soft in front and behind. At rest everything is sharp.
+- The last seconds show the exact colours of the palette, without light and shade.
+
+## Sound
+
+<!-- BEGIN GENERATED:motion-sound -->
+| Sound | What it is | When |
+|---|---|---|
+| `node` | One struck note, D5, clear and short | The dot lights up |
+| `everyone` | The same note with its chord, D major | The brand line, and nowhere else |
+| `step` | One soft pluck for each step of the signal | The signal walks |
+| `shadow` | Two low tones a half step apart, and a rising breath of air | Something is wrong |
+| `bed` | A low D and A, almost not there | Under everything else |
+<!-- END GENERATED:motion-sound -->
+
+The sound is calculated by `tools/brand/film_sound.py`. No recording and no library is used, so nobody else holds a right in it. There is no voice:
+whose voice it could be is not decided. Never an alarm, a boom or a heartbeat. The loudness is −14 LUFS with a peak of −1 dB.
+
+## Less motion
+
+- **Interfaces** follow `prefers-reduced-motion`. Movements become the still version in the table; a fade may stay.
+- **Films** cannot ask. They have captions, no flashes, and the whole message in the written words.
+- **Nothing important is said by movement alone.** The still version says the same.
+- **Nothing runs without end** except the sign of life in the product, and that stops when the page is hidden.
+- **A moving picture on a page** starts still when the visitor wants less motion, has a text alternative, and can be stopped if it is longer than five seconds.
+
+## The same movement everywhere
+
+| Place | How | State |
+|---|---|---|
+| Film | Blender draws the grid, a Chromium browser the words: `tools/brand/film.py` | Built |
+| Web page | CSS alone, with the durations and curves of `tokens.css`: [`templates/motion.html`](templates/motion.html), 5 KB | Built |
+| Mission Control | The product keeps its own short transitions from `tokens.json`. The grid is not used there | Exists |
+| Design program | FigCraft has timelines, keyframes and an export to MP4 and GIF. Four of the movements were made in it on 2026-12-29 and came out the same. It is for sketches; the result comes from the project | Tried |
+| Slides, print, a mail | The still version | Exists |
+
+A place that cannot do an effect does less, in this order: keep the words, keep the order of importance, keep the lit dot, then fade instead of moving.
+
+**What it may cost.** A page moves only `transform` and `opacity`, stays at 60 pictures a second, and loads under 20 KB for a movement. A moving picture for a page is
+at most 2 MB. In the product, work comes first: no movement may delay a click.
+
+## Truth
+
+Each scene says what it shows: `footage`, `architecture`, `illustration` or `planned` ([ADR 0096](../docs/adr/0096-story-first-creative-work-and-motion.md), D4). In practice:
+
+- A screen is a real screen. If its data is made up, "Sample data" stands beside it for as long as it is seen.
+- The inside of the device is drawn from the code, with the steps in their real order. A step that is not there is not drawn.
+- What is planned says so in words, in the same scene or the next.
+- "One node's detection. Everyone's protection." is an aim. A film that ends with it says so.
+- A film never names the company, a customer, a person or a price.
+
+## Platforms
+
+Read on the pages of the platforms themselves on 2026-12-29, unless the last column says otherwise. They change, so read them again before a campaign.
+
+<!-- BEGIN GENERATED:motion-platforms -->
+| Place | Shape | Length | File at most | Also |
+|---|---|---|---|---|
+| [Instagram reel](https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/media/) | 9:16 | 3 seconds to 15 minutes | 300 MB | H.264 or HEVC, AAC up to 48 kHz, no edit list, index first |
+| [Instagram story](https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/media/) | 9:16 | 3 to 60 seconds | 100 MB | As the reel |
+| [Facebook reel](https://developers.facebook.com/docs/video-api/guides/reels-publishing/) | 9:16 | 3 to 90 seconds | Not stated | 1080 × 1920 recommended, AAC 48 kHz stereo. As a story 60 seconds |
+| [YouTube Short](https://support.google.com/youtube/answer/15424877) | 9:16 | 1 seconds to 3 minutes | Not stated | Upright or square and up to three minutes makes it a Short |
+| [YouTube](https://support.google.com/youtube/answer/1722171) | 16:9 | Long films too | Not stated | MP4 with the index first, H.264 High, no edit list, 1080p at 8 Mbit/s or more, AAC 48 kHz |
+| [TikTok](https://developers.tiktok.com/doc/content-posting-api-media-requirements) | 9:16 | 1 seconds to 3 minutes | 4 GB | Some accounts may post up to 10 minutes |
+| [LinkedIn](https://www.linkedin.com/help/linkedin/answer/a548372) | 1:1 | 3 seconds to 15 minutes | 5 GB | Ratio from 1:2.4 to 2.4:1 |
+| [WhatsApp status](https://faq.whatsapp.com/823886715479103/) | 9:16 | 1 to 90 seconds | 16 MB | 90 seconds stands in WhatsApp's help, read through a search engine. 16 MB is our own cautious limit |
+<!-- END GENERATED:motion-platforms -->
+
+- **Nobody publishes how far their buttons reach** into the picture in pixels. Ours is a cautious choice: 270 px free at the top, 380 px at the bottom and 96 px at the sides
+  of an upright film.
+- **Each format is composed anew.** Upright: words above, grid below. Wide: words left, grid right. Square: the same, with smaller words. Nobody crops one from the other.
+
+## Make one
+
+```sh
+python3 tools/brand/film.py make  brand/films/one-node --fonts DIR --draft     # the rough film (animatic)
+python3 tools/brand/film.py make  brand/films/one-node --fonts DIR             # each format, about seven minutes
+python3 tools/brand/film.py check brand/films/one-node                         # measures the files and writes the report
+python3 tools/brand/film.py screen brand/films/open-an-alert --fonts DIR       # a real page that moves: MP4, GIF and a still picture
+```
+
+The project is one file, `film.json`: the story, the storyboard, the words, the times, the camera. The same file and the same programs give the same pictures and the same
+sound; the packed file may differ in a few bytes. Finished films go to `out/films/`, which git does not keep: an MP4 for each format, a small copy for messengers, a cover
+picture, captions, and the timeline as a file that opens in Blender.
+
+`film.py screen` opens a real page on this computer, does the steps of the project in it (open, click, type, look closer) and photographs each answer. The pointer and the
+camera are ours, the page is not touched. The example is [From an alert to its proof](films/open-an-alert/README.md).
+
+`film.py` refuses to draw when the story is not complete. `film.py check` measures the finished file: size, ratio, pictures a second, codec, index, length and file size for
+each platform, loudness, black or frozen pictures, flashes, whether words stand in the free area, whether they are long enough on screen, and whether the last picture has
+exactly our colours. What it cannot see, a person answers: the five questions in ADR 0096, D7.
+
+## What is proposed
+
+| New | Why | What the brand said before |
+|---|---|---|
+| The dot grid moves, in the ways above | The operator asked for films on 2026-12-29 | "It stands still: motion is not decided" ([channels](09-channels.md)) |
+| A film may see the grid from the side | A network has depth. It ends square | "It does not tilt" |
+| Light of the lit dot on the ground, in films | It shows that the dot matters to its neighbours | "No glow". It still has no halo, and none at rest |
+| 900 ms, for films only | Our longest duration is 480 ms, made for screens | — |
+| Raspberry for a hostile event | The operator asked for red. It is the colour that means critical already | Only a status in the product |
+| The sound | Until now there was none | "Until then: none" ([audit](06-audit-and-benchmark.md)) |
+
+The motion standard that the operator sent on 2026-12-29 proposes six durations. Five of them lie on tokens that are approved already, so the approved ones are used. It also names
+"dark navy" as a colour: that is Jet Black, `#1B2B36`.
