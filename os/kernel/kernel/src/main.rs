@@ -8358,19 +8358,19 @@ pub extern "C" fn kmain() -> ! {
         }
     }
 
-    // Prove the heap works.
+    // --- P1b: MMU + physical frame allocator ---
+    let mmu = arch_aarch64::Mmu;
+    mmu.init();
+    mmu.enable();
+    kprint!(" mmu: translation enabled = {}\n", mmu.enabled());
+    // Prove the heap works. After the MMU: its lock is an exclusive access, which some cores refuse on memory that
+    // is not cacheable yet (Apple's do, under a hypervisor).
     let mut v: Vec<u32> = Vec::new();
     for i in 0..8 {
         v.push(i * i);
     }
     let sum: u32 = v.iter().sum();
     kprint!(" heap: Vec sum(0..8 squared) = {} ({} bytes used)\n", sum, heap::used());
-
-    // --- P1b: MMU + physical frame allocator ---
-    let mmu = arch_aarch64::Mmu;
-    mmu.init();
-    mmu.enable();
-    kprint!(" mmu: translation enabled = {}\n", mmu.enabled());
     // Prove fine-grained translation: map a fresh physical frame at an unused VA
     // (GB3), write through the VA, read it back. VA != PA proves the walk works.
     let frame = mmu.alloc_frame();
