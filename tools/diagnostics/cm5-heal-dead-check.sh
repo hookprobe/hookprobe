@@ -12,7 +12,9 @@
 #
 #   tools/diagnostics/cm5-heal-dead-check.sh <owner-key-file> <serial-log> [mc] [pi]
 #   SIGN_KEY (default ~/heqk-owner-ca/bench-owner.key) = the enrolled bench owner key that signs the request.
-# Exit 0 = every check ok, 1 = a check failed, 2 = not runnable.
+# Exit 0 = every check ok, 1 = a check failed, 2 = not runnable, 3 = the run says nothing: the station was not online before
+# the freeze. Then its way back is not measured, however good the numbers look (seen 2026-12-29: a station that was still
+# offline from the run before came back with this reload and read as an outage of 0.2 s).
 set -u -o pipefail
 KEY="${1:?owner key file}"; LOG="${2:?serial log}"; MC="${3:-https://192.168.200.146}"; PI="${4:-claude@10.200.0.4}"
 ROOT=$(cd "$(dirname "$0")/../.." && pwd); SIGN="${SIGN_KEY:-$HOME/heqk-owner-ca/bench-owner.key}"
@@ -21,13 +23,14 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; ok=0; n=0
 chk() { n=$((n + 1)); if [ "$1" = 0 ]; then echo "ok  $2"; ok=$((ok + 1)); else echo "BAD $2"; fi; }
 $UP --hsh "wifi heal-test status" > "$T/st" 2>&1; grep -q "injection mode=off" "$T/st" || { echo "not a wifiheal-bench image, or an injection is on: $(head -c 200 "$T/st")"; exit 2; }
 grep -qE "bounces=0 reloads=[01]( |$)" "$T/st" || { echo "this boot has no reload left, or bounced: $(tail -1 "$T/st")"; exit 2; }
-IF=$(ssh -o BatchMode=yes -o ConnectTimeout=8 "$PI" "ip -4 -o addr | awk '\$4 ~ /^10\\.99\\.0\\./ {print \$2; exit}'"); [ -n "$IF" ] || { echo "the Pi is not on the access point"; exit 2; }
+IF="${IFACE:-}"; [ -n "$IF" ] || IF=$(ssh -o BatchMode=yes -o ConnectTimeout=8 "$PI" "ip -4 -o addr | awk '\$4 ~ /^10\\.99\\.0\\./ {print \$2; exit}'"); [ -n "$IF" ] || { echo "the Pi is not on the access point"; exit 2; }
+echo "measured over the Pi's interface $IF (another one: IFACE=...)"
 mark=$(stat -c %s "$LOG")
 # About four probes a second from the station for 80 s, each its own ping: one long ping does not send again after its
-# interface lost and regained its address, and then reads as an outage that never ends. A = an answer, E = the end of
-# the probing, both on the station's clock.
+# interface lost and regained its address, and then reads as an outage that never ends. S = the start, A = an answer,
+# E = the end of the probing, all on the station's clock.
 ssh -o BatchMode=yes "$PI" "IF=$IF bash -s" > "$T/ping" 2>&1 <<'STA' &
-e=$((SECONDS + 80))
+echo "S $EPOCHREALTIME"; e=$((SECONDS + 80))
 while [ $SECONDS -lt $e ]; do ping -n -c 1 -W 1 -I "$IF" 10.99.0.1 > /dev/null 2>&1 && echo "A $EPOCHREALTIME"; sleep 0.2; done
 echo "E $EPOCHREALTIME"
 STA
@@ -50,6 +53,11 @@ chk("cleared by the firmware reload" in S and "[SELF-HEAL]" not in S and "[CRASH
 P = P.replace(",", ".")
 a = [float(x) for x in re.findall(r"^A (\d+\.\d+)", P, re.M)]
 e = re.search(r"^E (\d+\.\d+)", P, re.M)
+# the freeze comes 10 s after the start: in the first 8 s the station has to answer all the time
+b = re.search(r"^S (\d+\.\d+)", P, re.M); b = float(b[1]) if b else None
+early = [x for x in a if b is not None and x < b + 8]
+online = len(early) >= 15 and all(y - x < 1.5 for x, y in zip([b] + early, early + [b + 8]))
+if not online: print(f"3|the station was not online before the freeze ({len(early)} answers in the first 8 s)")
 # the silence after the last answer counts as well: a station that never comes back is the longest outage of all
 t = a + [float(e[1])] if e else a
 gap, at = max(((b - c, c) for c, b in zip(t, t[1:])), default=(None, None))
@@ -58,5 +66,6 @@ chk(back, f"6 the station is back and stays: longest gap without an answer {gap 
 if back and r: chk(gap + r[2] / 1000 <= 8.0, f"7 freeze {r[2] / 1000:.1f} s + station outage {gap:.1f} s = {gap + r[2] / 1000:.1f} s (mark: at most 8 s)")
 else: chk(False, "7 no outage could be measured: the station was not back within the window")
 PY
+grep -q '^3|' "$T/out" && { grep '^3|' "$T/out" | cut -d'|' -f2-; echo "HEAL-DEAD: INVALID (no result; bring the station back first)"; exit 3; }
 while IFS= read -r l; do chk "${l%%|*}" "${l#*|}"; done < "$T/out"
 [ $n = 8 ] && [ $ok = $n ] && v=PASS || v=FAIL; echo "HEAL-DEAD: $v ($ok/$n)"; [ $v = PASS ]
