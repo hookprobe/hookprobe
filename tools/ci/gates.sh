@@ -188,11 +188,13 @@ gate_g1() {
   # Its test programs run side by side: one after another they took 11 minutes.
   if in_scope conductor "host tests: heqk Conductor (os/conductor)"; then
   step "host tests: heqk Conductor (os/conductor)" bash -c "cd os/conductor && CARGO_TARGET_DIR=$(tdir conductor) python3 -I '$ROOT/tools/ci/cargo_test_parallel.py' -- --workspace --release --locked --target $HOST_TRIPLE"
+  step "the Conductor's libraries build for heqk's processor" bash -c "CARGO_TARGET_DIR=$(cd os/conductor && mkdir -p $(tdir conductor) && cd $(tdir conductor) && pwd) python3 -I '$ROOT/tools/ci/heqk_target.py' os/conductor"
   fi
   # Receive-only RF sensing decision cores (os/rf): Remote ID and DJI DroneID parsers, the ExpressLRS burst-list
-  # detector, and the evidence hand-off type. no_std, no dependencies, not wired into the kernel; host tests only.
+  # detector, and the evidence hand-off type. no_std, no dependencies, not wired into the kernel; host tests, and a build check for heqk's processor.
   if in_scope rf "host tests: RF sensing decision cores (os/rf)"; then
   step "host tests: RF sensing decision cores (os/rf)" bash -c "cd os/rf && CARGO_TARGET_DIR=$(tdir rf) RUSTUP_TOOLCHAIN=stable python3 -I '$ROOT/tools/ci/cargo_test_parallel.py' -- --workspace --release --locked --target $HOST_TRIPLE"
+  step "the RF libraries build for heqk's processor" bash -c "CARGO_TARGET_DIR=$(cd os/rf && mkdir -p $(tdir rf) && cd $(tdir rf) && pwd) python3 -I '$ROOT/tools/ci/heqk_target.py' os/rf"
   fi
   # ADR 0070: the browser flasher's rpiboot + HQFL host code against mock devices (no dependencies, no npm).
   if need node; then
