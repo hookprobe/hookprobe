@@ -14,7 +14,8 @@
 
 Between the two stands build_list.py, as the README says. This tool builds nothing and signs nothing.
 check fails when: the new list lost more than 10% of the old names or grew by more than 25% (a source was emptied, replaced or flooded);
-a name of must_open.txt would be blocked; an own name is not blocked; an exception is not open; a source's header lost the words that
+a name of must_open.txt would be blocked; an own name is not blocked; an exception is not open; the list would change a setting of the
+device other than the level and the three categories it may use; a source's header lost the words that
 state its terms. A FAIL is a reason to look, not a verdict: read what changed, then decide. Read the terms again once a year anyway."""
 import hashlib, json, os, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -31,6 +32,12 @@ SOURCES = {"adaway": ("AdAway/adaway.github.io", "hosts.txt", ("AdAway", "CC Att
            "original-trackers": ("AdguardTeam/cname-trackers", "data/combined_original_trackers_justdomains.txt", ("AdGuard CNAME original trackers",))}
 OURS = ("own_names.txt", "exceptions.txt", "credits.txt", "must_open.txt", "build_list.py", "renew.py", "gate.py")   # our files that decide the bytes or the verdict
 LOSS, GROWTH, BIGGEST = 0.10, 0.25, 30_000_000
+# A list file can carry settings (`#! key=value`, shield.rs): the protection level, what happens to encrypted DNS and private relay, and categories.
+# Names marked malware or phishing stay blocked when the owner pauses. A weekly list may hold these lines and no others:
+SETTINGS = {"level=balanced", "category=general", "category=ads", "category=trackers"}
+
+
+def settings(path): return {"".join(l[2:].split()) for l in open(path, errors="replace") if l.lstrip().startswith("#!")}
 
 
 def names(path): return [l.split()[-1].lower() for l in open(path, errors="replace") if l.strip() and not l.startswith("#")]
@@ -70,21 +77,24 @@ def sums(here): return {f: hashlib.sha256(open(os.path.join(here, f), "rb").read
 def record(r, sources, here):
     """what a renewal was built from and what came out: enough for somebody else to build it again and compare"""
     cf = os.path.join(sources, "COMMITS.json"); commits = json.load(open(cf)) if os.path.exists(cf) else {}
-    return {"date": time.strftime("%Y-%m-%d", time.gmtime()), "names": r["names"], "sha256": r["sha256"], "ours": sums(here),
+    g = subprocess.run(["git", "-C", here, "rev-parse", "HEAD"], capture_output=True, text=True)
+    return {"date": time.strftime("%Y-%m-%d", time.gmtime()), "names": r["names"], "sha256": r["sha256"], "allow_sha256": r["allow_sha256"], "ours": sums(here),
+            "built_at_commit": g.stdout.strip() if g.returncode == 0 else "",   # a pointer to where our files of that day are; the sums decide
             "sources": {s[1]: dict({"names": s[2], "sha256": s[4]}, **({"commit": commits[s[1]]} if s[1] in commits else {})) for s in r["sources"]}}
 
 
 def construct(sources, work, here):
     p = lambda f: os.path.join(here, f)
-    return B.build(["%s:%s" % (CATEGORY[n], os.path.join(sources, n)) for n in SOURCES] + ["trackers:" + p("own_names.txt")], os.path.join(work, "BLOCK.TXT"),
-                   allow=p("exceptions.txt"), allow_out=os.path.join(work, "ALLOW.TXT"), least=10, credits=p("credits.txt"))
+    r = B.build(["%s:%s" % (CATEGORY[n], os.path.join(sources, n)) for n in SOURCES] + ["trackers:" + p("own_names.txt")], os.path.join(work, "BLOCK.TXT"),
+                allow=p("exceptions.txt"), allow_out=os.path.join(work, "ALLOW.TXT"), least=10, credits=p("credits.txt"))
+    r["allow_sha256"] = hashlib.sha256(open(os.path.join(work, "ALLOW.TXT"), "rb").read()).hexdigest(); return r
 
 
 def again(work, rec, sources=None, here=HERE, say=print):
     """build a recorded renewal a second time, from the recorded versions, and say whether the bytes are the same; True when they are"""
     os.makedirs(work, exist_ok=True); rec = json.load(open(rec)); same = True
     for f, h in rec.get("ours", {}).items():
-        if sums(here).get(f) != h: same = False; say("DIFFERENT: our %s is not the one the record was built with" % f)
+        if sums(here).get(f) != h: same = False; say("DIFFERENT: our %s is not the one the record was built with%s" % (f, rec.get("built_at_commit") and " (that one is at commit %s)" % rec["built_at_commit"] or ""))
     if not sources:
         pins = {n: s.get("commit") for n, s in rec["sources"].items()}
         if not all(pins.get(n) for n in SOURCES): say("the record names no fixed version for every source: it cannot be built again"); return False
@@ -93,7 +103,8 @@ def again(work, rec, sources=None, here=HERE, say=print):
     for s in r["sources"]:
         if s[1] in rec["sources"] and rec["sources"][s[1]]["sha256"] != s[4]: same = False; say("DIFFERENT: source %s" % s[1])
     if r["sha256"] != rec["sha256"]: same = False; say("DIFFERENT: BLOCK.TXT %s, the record says %s" % (r["sha256"], rec["sha256"]))
-    say("SAME: %d names, sha256 %s" % (r["names"], r["sha256"]) if same else "NOT THE SAME LIST"); return same
+    if rec.get("allow_sha256") != r["allow_sha256"]: same = False; say("DIFFERENT: ALLOW.TXT %s, the record says %s" % (r["allow_sha256"], rec.get("allow_sha256")))
+    say("SAME: %d names, BLOCK.TXT %s, ALLOW.TXT %s" % (r["names"], r["sha256"], r["allow_sha256"]) if same else "NOT THE SAME LIST"); return same
 
 
 def check(old, new, allow, must=(), own=(), exceptions=(), say=print):
@@ -103,6 +114,8 @@ def check(old, new, allow, must=(), own=(), exceptions=(), say=print):
         nonlocal good; good = False; say("FAIL: " + why)
     if len(gone) > LOSS * len(o): fail("more than %d%% of the old names are gone" % (LOSS * 100))
     if len(n) > (1 + GROWTH) * len(o): fail("the list grew by more than %d%%" % (GROWTH * 100))
+    for x in sorted(settings(new) - SETTINGS): fail("the list would set %s on the device" % x)
+    for x in sorted(settings(allow)): fail("the allow list holds a settings line: %s" % x)
     for m in must:
         if G.verdict(m, L) == "blocked": fail("%s would be blocked (must_open.txt)" % m)
     for m in own:
@@ -148,6 +161,7 @@ def selftest():
     assert not t(base[20:]) and not t(base + ["x%d.example" % i for i in range(40)])   # emptied, flooded
     assert not t(base + ["gov.example"], must=["www.gov.example"])                     # a name people need, also below a listed one
     assert t(base, own=["t.ad3.example"]) and not t(base, own=["own.example"])         # own name must be blocked
+    assert not t(["#! category=malware"] + base) and not t(["#! encrypted_dns=allow"] + base) and not t(["#!level = relaxed"] + base)   # a list may not set anything else
     assert t(base, exceptions=["ok.ad1.example"]) and not t(base, exceptions=["ad2.example"])
     os.makedirs(os.path.join(d, "s")); open(os.path.join(d, "s", "adaway"), "w").write("# AdAway default blocklist\n# License: CC Attribution 3.0\n127.0.0.1 a.example\n")
     open(os.path.join(d, "s", "hostsvn"), "w").write("# some other list\n0.0.0.0 a.example\n"); assert terms(os.path.join(d, "s")) == ["hostsvn"]
@@ -162,6 +176,8 @@ def selftest():
     put(); assert weekly(wk, src, h, quiet) and json.load(open(os.path.join(wk, "renewal.json")))["names"] == 112       # first record
     os.replace(os.path.join(wk, "renewal.json"), os.path.join(h, "renewal.json"))
     rec = os.path.join(h, "renewal.json"); assert again(os.path.join(d, "w2"), rec, src, h, quiet)                       # a second build of the same: same bytes
+    hw("exceptions.txt", "ok.b3.example\nok.b4.example\n"); sv = sums; globals()["sums"] = lambda here: dict(sv(here), **{"exceptions.txt": json.load(open(rec))["ours"]["exceptions.txt"]})
+    assert not again(os.path.join(d, "w6"), rec, src, h, quiet); globals()["sums"] = sv; hw("exceptions.txt", "ok.b3.example\n")     # only ALLOW.TXT differs: still caught
     hw("credits.txt", "made by somebody else\n"); assert not again(os.path.join(d, "w3"), rec, src, h, quiet); hw("credits.txt", "made by somebody\n")   # one of our files changed
     assert not again(os.path.join(d, "w4"), rec, None, h, quiet)                                                       # no fixed versions in the record: refused, nothing fetched
     put(21); assert not again(os.path.join(d, "w5"), rec, src, h, quiet)                                                 # a source changed
