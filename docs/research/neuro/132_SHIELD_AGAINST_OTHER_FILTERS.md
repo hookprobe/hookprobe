@@ -245,3 +245,22 @@ One count, agreed with intel-data: what share of the saved DNS lookups of the fi
 - So the lead of section 8 holds for browsing and not for devices. A list for devices needs its own source of names, with its own evidence for each, and for the TV recordings the operator's yes to that use.
 - The count of smart-home lookups is 2 lower than in section 3 (1,223,040, 223 names): this script leaves out names that are not public, section 3 did not. That is one name with 2 lookups; none was lost to a wrong clock (found by intel-data).
 - **Recounted by intel-data** with its own reader and matching: every blocked figure equal. Its entry: `2abb5d214c2f98ac591290fe2217fffa6d9699f1`. Both recordings are closed for this question.
+
+## 10. The list as it stands (2026-12-29)
+
+**Recipe:** the five free sources and 25 own names (`own_names.txt`; doc 134, section 20). The thirteen company domains and eight single names tried on 2026-12-28 are out.
+
+**In QEMU (main `6114b720b`, throwaway key).** A bench pair built from that recipe with a made-up malware name and a made-up repair name: BLOCK.TXT 8,332 names, sha256 `1eda568c1ee874275be0a4899f11ae027f9b764d1b7ebaa5982f2c0d0b8eb2cc`, the credits of the free sources inside the file; ALLOW.TXT `8ac4e86cdd969a01f820430eae67089e10d0bab06f8aa8f68707783a6063ce0f`. Loaded and signature accepted, no line skipped. On: 8,330 blocked, the two exceptions open. Paused and profile off: only the malware name. Back on: as before. The 38 ordinary names open throughout. All nine alias answers as wanted, the repair answer included.
+
+**What has run where**
+
+| list | QEMU | CM5 |
+|---|---|---|
+| free sources and the first ten own names | passed | passed (HomePods, 2026-12-28), aliases included |
+| free sources and the 25 own names | passed | not yet; handed to HomePods as a bench pair |
+
+Three of the first ten left the list after the blind judgement, so the list that ran on the CM5 is not the list as it stands.
+
+**Before a list for a product is signed** (intel-data, 2026-12-29; its reading, not legal advice): the credits must be in the build that is signed, and main must hold the 25, which it does. Signing is the operator's decision. Still open from section 6: who renews the sources, and a lawyer's view of the licences.
+
+**Correction of a wording used on 2026-12-28:** the thirteen company domains were never on main and never in a list for a product, but a list with them was built and ran in QEMU on the development machine; those files are deleted.
