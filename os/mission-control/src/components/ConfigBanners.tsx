@@ -1,5 +1,7 @@
 /**
  * ConfigBanners — the device-wide states every screen must show (ADR 0059):
+ *   red   owner settings were lost at the last start, or amber: the signed device list was refused
+ *          (GET /api/new-devices).
  *   amber  this address is not on the device certificate (GET /api/health tls.request_host_covered = false).
  *   red   "Configuration unprotected": the device accepts unsigned configuration files (GET /api/anchor
  *          state = "CONFIG UNPROTECTED") — fix: make your key the owner key.
@@ -11,6 +13,10 @@ import { type Component, Show, createSignal, onCleanup, onMount } from 'solid-js
 import { anchorView, refreshAnchor } from '../store/anchor';
 import { configView, refreshConfig, secondsLeft, confirmConfig, rollbackConfig } from '../store/configState';
 import { deviceCert } from '../store/deviceCert';
+import { newDevices, refreshNewDevices } from '../store/newDevices';
+
+const settingsLost = () => newDevices()?.journal_damaged === true || newDevices()?.journal_rollback === true;
+const listRefused = () => !settingsLost() && newDevices()?.devices_file_refused === true && !!newDevices()?.warning;
 
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
@@ -18,7 +24,7 @@ const ConfigBanners: Component = () => {
   const [now, setNow] = createSignal(Date.now());
   const [msg, setMsg] = createSignal('');
   onMount(() => {
-    void refreshAnchor(); void refreshConfig();
+    void refreshAnchor(); void refreshConfig(); void refreshNewDevices();
     const tick = setInterval(() => setNow(Date.now()), 1000);
     const poll = setInterval(() => { const c = configView(); if (c?.state === 'trial' || (c?.live && c.live.phase !== 'idle')) void refreshConfig(); }, 5000);
     onCleanup(() => { clearInterval(tick); clearInterval(poll); });
@@ -31,6 +37,18 @@ const ConfigBanners: Component = () => {
         <div class="hp-banner hp-banner--danger" role="alert">
           <strong>Configuration unprotected</strong> This device accepts internet, Wi-Fi and firewall files that nobody signed, so anyone with its boot card can change them.{' '}
           <a href="/admin/identity">Make the device trust your signing key</a> to protect it.
+        </div>
+      </Show>
+      <Show when={settingsLost()}>
+        <div class="hp-banner hp-banner--danger" role="alert" style={{ 'overflow-wrap': 'anywhere' }}>
+          <strong>Some of your settings were lost</strong> {newDevices()?.warning}{' '}
+          <a href="/network/devices">Check your devices in My Network</a>
+        </div>
+      </Show>
+      <Show when={listRefused()}>
+        <div class="hp-banner hp-banner--sample" role="status" aria-label="Signed device list" style={{ 'overflow-wrap': 'anywhere' }}>
+          <strong>The signed device list was refused</strong> {newDevices()?.warning}{' '}
+          <a href="/network/devices">Check your devices in My Network</a>
         </div>
       </Show>
       <Show when={deviceCert()?.requestHostCovered === false}>

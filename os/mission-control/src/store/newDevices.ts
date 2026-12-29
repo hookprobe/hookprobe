@@ -9,6 +9,10 @@ export interface WaitingDevice { mac: string; policy: string; private_mac: boole
 export interface NewDevicesView {
   setting: 'full' | 'internet_only' | 'quarantine';
   warning: string | null;
+  /** What the last start lost; absent on an older device. */
+  journal_damaged?: boolean;
+  journal_rollback?: boolean;
+  devices_file_refused?: boolean;
   waiting: WaitingDevice[];
   more: boolean;
 }
