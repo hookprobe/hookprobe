@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # 136. Ad names from the five TV recordings: the plan, before any look
 
-**Status:** plan, written 2026-12-29 before any name of the recordings is read for this purpose; amended the same day after the intel-data session's answer (section 7), still before any look. No result is in this document. The reading starts only after the intel-data session has answered this plan, its register entry is on main, and the operator has confirmed the yes in this session.
+**Status: run on 2026-12-29, no name to propose (section 9).** Plan, written 2026-12-29 before any name of the recordings is read for this purpose; amended the same day after the intel-data session's answer (section 7), still before any look. No result is in this document. The reading starts only after the intel-data session has answered this plan, its register entry is on main, and the operator has confirmed the yes in this session.
 
 **Why:** on TVs our list stops fewer lookups than AdGuard's (doc 132, section 9), and our own names from website visits add almost nothing there. A list for devices needs names found on devices.
 
@@ -73,3 +73,39 @@ A name at or below one of these registered domains is never proposed.
 **Google's and Amazon's own advertising, decided now:** their advertising runs partly under separate registered domains (for example doubleclick.net, googlesyndication.com, googleadservices.com, amazon-adsystem.com). Those are not on this list and pass through the rule like any other name. Advertising or measurement names that lie below a platform domain of this list (a name below google.com or amazon.com, say) are left out in this round, whatever they look like: the same domains carry the home screen, sign-in and updates, and there is no TV to test on. That choice costs names and is reported as a count.
 
 The list is not changed after the first run. A domain that should have been on it and was not is dealt with in section 4, name by name, and reported.
+
+## 9. Result (2026-12-29): the rule proposes five names, none can stay
+
+One run, after the intel-data session's entry was on main (`b0d8d4c11`) and the operator had confirmed in this session. Program `tools/shield-lists/tv_names.py`, sha256 `25f938c903ca97bb5c21228b562fba5dd4045ef2b36bb084689f3e00fd63216f`, committed before the run (`a075bc58f`, `01f15d92d` on the earlier branch); our list `1ca66bff…`; the five tables' sums begin a5030fc5 (Fire TV), b343569e (Hisense), bc37a5ad and 8cf21a7e (Sony), 158be497 (TCL). Recordings: the "Watching the Watchers" smart TV set, CC BY 4.0, credit to its authors.
+
+| | names |
+|---|---|
+| different public names in the five tables (47,289 name-minutes) | 890 |
+| looked up by one maker's TVs only | 621 |
+| two makers, but not in five hours on each | 171 |
+| below a platform domain of section 8 | 56 |
+| already blocked by our list | 35 |
+| on the builder's never-block list (connection checks and the like; both also lie below platform domains) | 2 |
+| **proposed by the rule** | **5** |
+
+The five, all seen on both systems (the Fire TV and the TCL), none with a label of a single TV:
+
+| name | company, by its own words | decision |
+|---|---|---|
+| `sessions.bugsnag.com` | Bugsnag (SmartBear). Its site, read 2026-12-29 at `www.bugsnag.com`: "Monitor crashes, track performance bottlenecks, and trace requests across your entire stack". Nothing about advertising or audiences. | out: no evidence of advertising or tracking of audiences (section 2) |
+| `nflx-android-tv.prod.partner.netflix.net` | Netflix | out: a watched service (section 4). `netflix.net` was missing from the platform list |
+| `preapp.prod.partner.netflix.net` | Netflix | out: the same |
+| `ark.tubi.video` | Tubi | out: a watched service. `tubi.video` was missing from the platform list |
+| `license.adrise.tv` | adRise, the company behind Tubi | out: the name says licence, so content protection (section 4) |
+
+**So no name is proposed, and nothing changes in `own_names.txt`.** By section 5 fewer than five names is the result. No reader ran: no proposal could have stayed whatever the answer, so a blind judgement had nothing to decide. That is a step of the plan left out, and it is named here as one. The 400 name-minutes of the five (0.85% of 47,289, on the data that found them) are not a figure for anything.
+
+**What the run shows about the method, not about TVs:**
+
+- The two-maker rule had almost nothing to work on. Three of the five TVs encrypt most lookups, so "two makers" meant the Fire TV with the TCL, and what those two share is mostly the same apps (Netflix, Tubi), not the same advertisers.
+- 621 of 890 names were seen with one maker only. Advertising that a TV's own maker or system runs lives there and below the platform domains (56), which this round left out on purpose because nothing could be tested on a TV.
+- The platform list missed two domains of services it already named. Both were caught by section 4, as the plan foresaw.
+
+**What is spent:** the five tables for this rule. Loosening it now (one maker, fewer hours) on the same tables would be choosing the rule after seeing what it returned; I saw the counts above and the five names, no other name. A second attempt would need a new plan, the intel-data session's answer, and a way to test on a TV, which is the real limit: a name that only one maker's TVs call cannot be told from that maker's own service without one.
+
+**Recounted by the intel-data session** with its own program written from the plan's text: the same five names and the same counts (its entry `847753da44adc46f9e444eb9294864c0bbff2a5b`). It accepted leaving the reader out. The program's line for the two names was renamed afterwards; the run itself is unchanged.
