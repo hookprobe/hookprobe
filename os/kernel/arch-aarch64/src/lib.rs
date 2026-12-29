@@ -94,6 +94,9 @@ pub mod emmc;
 pub mod bt;
 #[cfg(feature = "cm5")]
 pub mod mailbox;
+// Bench `ridtap`: what the radio scans receive, queued for el0-ridtap (backlog R0-1 / R0-3).
+#[cfg(feature = "ridtap")]
+pub mod ridtap;
 pub mod semihosting;
 pub mod syscall;
 pub mod thread;

@@ -23,9 +23,9 @@ An item with V1 and V2 only is reported as "not validated on hardware".
 |---|---|---|---|---|---|---|---|
 | P-1 | `heqk-only` feature list, manifest and CI build (first local result: [`PROFILE_CAPABILITY_MATRIX.md`](../architecture/PROFILE_CAPABILITY_MATRIX.md) section 8) | ADR draft `two-profiles` | Image builds with no RF, graph, conductor or mesh crate linked; symbol check in CI | Build check | Boots to the core marker set | Core image passes the CM5 metal gate | now |
 | P-2 | Measure the `heqk-only` profile's RAM and image size | P-1 | Figures recorded with method | — | QEMU figure | CM5 figure | now |
-| R0-1 | Keep Bluetooth advertising payload in the scan path | — | Payload bytes delivered to an EL0 consumer; bounded ring; loss counter | Unit test on recorded HCI events | QEMU with injected events | CM5 scan shows payloads | now |
+| R0-1 | Keep Bluetooth advertising payload in the scan path (bench feature `ridtap`, forbidden in the shipping image; see the note under this table) | — | Payload bytes delivered to an EL0 consumer; bounded ring; loss counter | Unit test on recorded HCI events | QEMU with injected events | CM5 scan shows payloads | now |
 | R0-2 | Remote ID message parser (isolated, no allocation) | R0-1; counsel for storage of fields | Parses valid messages; rejects invalid, truncated and malformed without panic | Unit tests + fuzz target with a seed corpus | QEMU injection | CM5 with a compliant test source | now (parse only) |
-| R0-3 | Wi-Fi scan-result element tap for Remote ID beacons | Confirmation that the vendor element is present in firmware scan results | Element extracted when present; absent case counted | Unit test on recorded scan replies | QEMU | CM5 with a test beacon | now |
+| R0-3 | Wi-Fi scan-result element tap for Remote ID beacons (bench feature `ridtap`, see the note under this table) | Confirmation that the vendor element is present in firmware scan results | Element extracted when present; absent case counted | Unit test on recorded scan replies | QEMU | CM5 with a test beacon | now |
 | R0-4 | Radio-environment change records (counts by type, no addresses) | — | Record emitted on change beyond a set threshold; no hardware address stored | Unit test | QEMU | CM5 | now |
 | G-1 | RF vocabulary amendment to ADR 0089 | Operator | Amendment accepted; node and edge types listed; quota set from G-2 | — | — | — | now (draft) |
 | G-2 | Measure graph cost of RF aggregates | G-1 | Nodes and edges per hour for a stated scenario; refusals counted | Host model | QEMU bench feature | CM5 | after G-1 |
@@ -41,6 +41,24 @@ An item with V1 and V2 only is reported as "not validated on hardware".
 | B-3 | Bitstream and firmware signing with recovery image | Key decision | Tampered image refused; recovery image boots; rollback refused | Verifier tests | Simulation | Evaluation board | after B-2 |
 | B-4 | Trial: heqk itself on the unit's own processor (owner's decision 2026-12-27; ADR draft `rf-sensing` D4a) | The board chosen; the architecture work in `os/kernel` (a third architecture if the board's cores are 32-bit Arm), which is the kernel owner's | heqk starts on the board's processor without another operating system, completes the `htp-noise` handshake with a node over the board's Ethernet, and sends one record `sensor-ingest` takes; image size, memory and handshake time recorded. A stated result that ends the trial either way | `os/rf` unit-side crates build for `armv7a-none-eabi` (done, build only) | Emulated board, if one models it | The board | kernel owner |
 | H-1 | Rev A schematic edits U1 to U5 | Operator; hardware lead | `validate.py` and `allocation_check.py` still pass | Design checks | — | Gate H4 | after approval |
+
+**R0-1 and R0-3, 2026-12-29: built as the bench feature `ridtap`; not validated on hardware.** `bt.rs` and `cyw43.rs`
+copy each scan event into a bounded ring (8 KiB Bluetooth, 16 KiB Wi-Fi; an event that does not fit is dropped whole and
+counted). `os/kernel/el0-ridtap` runs `os/rf/rid-ingest` on one event per call in its own address space and answers with
+counts only.
+
+- **V1:** host tests of the rings, the slice rules and the element walk (`hal::ridtap`). The events are **made up**: no
+  recording exists yet, so "recorded" in the V1 column is still open for both rows.
+- **V2:** `[P-ridtap]` (`HEQK_VALIDATE_FEATX=ridtap ./validate.sh`): made-up events go through the calls the drivers
+  make, the rings and the EL0 service, and give exactly the expected tracks. The drivers are CM5 code: QEMU runs none of
+  it, so the lines that make those calls are type-checked only.
+- **V3, open:** that the lines in the drivers deliver events at run time; the time per call and the effect on throughput;
+  **whether the firmware passes a Remote ID vendor element whole in a scan result, which nobody has confirmed** (the
+  service counts results with no elements, with no vendor element, with another vendor element and with Remote ID apart).
+- **Limits:** Bluetooth is one scan at boot, in a `p10bt` bench image, and asks for legacy reports only. Wi-Fi is read
+  when a scan runs anyway; no scan was added.
+- **Cost with the feature on:** 32,760 bytes of image payload, 53,616 bytes of `.bss`, and about 22 frames (88 KiB) for
+  the service. Off: the image has the same size as before, and only source line numbers in panic messages differ.
 
 ### 2.1 Use cases beyond drones (added 2026-12-27, proposal)
 

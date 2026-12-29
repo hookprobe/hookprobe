@@ -22,6 +22,9 @@ framefree = ["hal/framemap"]
 # Bench HTTP lens (kernel feature `httplens`, never shipped): a THIRD 2 MiB block in each per-server address space
 # (not the global window) for el0-httplens; without it the per-AS window stays the two blocks it always was.
 httplens = []
+# Backlog R0-1 / R0-3 (kernel feature `ridtap`, BENCH only, never shipped): bt.rs and cyw43.rs copy each scan event into
+# a bounded ring (src/ridtap.rs) for el0-ridtap, which lives in the upper half of the `httplens` window block.
+ridtap = ["hal/ridtap", "httplens"]
 # Bench storage service on the CM5 (kernel feature `storsvc`, never shipped): a FOURTH 2 MiB block in each per-server
 # address space (not the global window) for el0-stor (1 MiB image + stack + block buffers); without it nothing changes.
 storwin = []

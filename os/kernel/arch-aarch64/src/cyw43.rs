@@ -3318,6 +3318,8 @@ fn scan_after_up(aps: &mut [ApInfo], sv_ok: bool, ev_ok: bool, up_ok: bool, infr
         if status == 0 {
             break; // SUCCESS = scan complete
         }
+        #[cfg(feature = "ridtap")]
+        crate::ridtap::escan(&rx, ev, status, hw_len as usize);
         if status != 8 {
             continue; // want PARTIAL (8) = one BSS follows
         }
@@ -8066,6 +8068,8 @@ fn escan_event(rx: &[u8], ev: usize, status: u32, hw_len: usize) {
         return;
     }
     e.heard = e.heard.saturating_add(1);
+    #[cfg(feature = "ridtap")]
+    crate::ridtap::escan(rx, ev, status, hw_len);
     let bi = ev + 72 + 12; // escan_result, then bss_info (as the boot scan reads it)
     let lim = hw_len.min(rx.len()); #[cfg(feature = "wifi-diag")] escan_ie_note(rx, bi, lim);
     if e.n < SCAN_BSS_MAX && bi + 80 <= lim {

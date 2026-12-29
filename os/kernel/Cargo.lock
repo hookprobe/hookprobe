@@ -303,6 +303,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "dji-droneid-decoder"
+version = "0.0.26"
+
+[[package]]
 name = "ecdsa"
 version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -340,6 +344,10 @@ dependencies = [
  "subtle",
  "zeroize",
 ]
+
+[[package]]
+name = "elrs-detector"
+version = "0.0.26"
 
 [[package]]
 name = "ff"
@@ -438,6 +446,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f"
 dependencies = [
  "digest 0.11.3",
+]
+
+[[package]]
+name = "hop-detector"
+version = "0.0.26"
+dependencies = [
+ "elrs-detector",
 ]
 
 [[package]]
@@ -547,6 +562,7 @@ dependencies = [
  "neuro-core",
  "neuro-dp",
  "neuro-hnx",
+ "rid-ingest",
  "sae",
  "smoltcp",
  "x25519-dalek",
@@ -746,6 +762,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
+name = "remoteid-decoder"
+version = "0.0.26"
+
+[[package]]
+name = "rf-evidence"
+version = "0.0.26"
+dependencies = [
+ "dji-droneid-decoder",
+ "elrs-detector",
+ "hop-detector",
+ "remoteid-decoder",
+ "steady-detector",
+]
+
+[[package]]
 name = "rfc6979"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -753,6 +784,14 @@ checksum = "b4a459cddafb3fe76b31fd8f1108007566c40301feb64dc7b54656eb7388172b"
 dependencies = [
  "crypto-bigint",
  "hmac",
+]
+
+[[package]]
+name = "rid-ingest"
+version = "0.0.26"
+dependencies = [
+ "remoteid-decoder",
+ "rf-evidence",
 ]
 
 [[package]]
@@ -883,6 +922,10 @@ name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
+
+[[package]]
+name = "steady-detector"
+version = "0.0.26"
 
 [[package]]
 name = "subtle"

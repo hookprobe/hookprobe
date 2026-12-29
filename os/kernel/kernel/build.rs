@@ -129,6 +129,12 @@ fn main() {
             .unwrap_or_else(|| "unknown".into());
         println!("cargo:rustc-env=HTTPLENS_COMMIT={lens}");
     }
+    // Backlog R0-1 / R0-3 (bench): el0-ridtap, os/rf/rid-ingest as an EL0 server
+    if std::env::var("CARGO_FEATURE_RIDTAP").is_ok() {
+        let feat = std::env::var("CARGO_FEATURE_CM5").is_ok().then_some("cm5");
+        build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "el0-ridtap", "el0ridtap-target", feat, "el0_ridtap.elf");
+        println!("cargo:rerun-if-changed={}", std::path::Path::new(&dir).join("../hal/src/ridtap.rs").display());
+    }
     // ADR 0089 D4 (bench): el0-graph, the evidence graph server, lives in os/neuro (Neuro owns it, the kernel hosts it)
     if std::env::var("CARGO_FEATURE_GRAPHSRV").is_ok() {
         let feat = std::env::var("CARGO_FEATURE_CM5").is_ok().then_some("cm5");

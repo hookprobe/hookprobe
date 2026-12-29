@@ -115,6 +115,7 @@ FORBIDDEN = {
     "storsvc": "[STORSVC] bench, QEMU only: the EL0 storage service ABI (K6 / K7 / K8 step 1) with the exerciser el0-stor (operator go 2026-12-11)",
     "htpwire": "bench, QEMU only: HTP v2 session layer (htp-wire) beside the kernel record layer, seeded test keys (operator 2026-12-13: bench only first)",
     "htpframe": "bench: HTP v2 framing on the built record layer and handshake (operator 2026-12-13: bench only first)",
+    "ridtap": "[RIDTAP] bench: Bluetooth and Wi-Fi scan events to el0-ridtap (os/rf/rid-ingest), counts only (backlog R0-1 / R0-3; owner decides on shipping)",
     "httplens-replay": "doc 100 §3.2 replay of exported capture frames through the bench lens (QEMU semihosting reads)",
     "helplost": "[P-model-lost] bench: core 0 changes a running worker's tables to make a helper fault inside a piece",
     "arena-kq": "QEMU gate only: 8 MiB worker arenas for the K-quant gate model of [P-model-product] (32 MiB of .bss)",

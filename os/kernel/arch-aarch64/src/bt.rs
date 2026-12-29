@@ -411,6 +411,8 @@ pub fn ble_scan(out: &mut [BleDev]) -> usize {
                 if t != 0x04 || len < 2 || buf[0] != 0x3E {
                     continue; // not an LE meta event
                 }
+                #[cfg(feature = "ridtap")]
+                crate::ridtap::hci(&buf[..len]);
                 let plen = buf[1] as usize;
                 if plen < 2 || buf[2] != 0x02 {
                     continue; // not an Advertising Report
@@ -439,7 +441,7 @@ pub fn ble_scan(out: &mut [BleDev]) -> usize {
                     }
                     off += 10 + dlen;
                 }
-                if n >= out.len() {
+                if n >= out.len() && !cfg!(feature = "ridtap") {
                     break;
                 }
             }

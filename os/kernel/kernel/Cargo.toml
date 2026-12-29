@@ -17,6 +17,8 @@ hal          = { path = "../hal" }
 neuro-dp     = { path = "../../neuro/neuro-dp", optional = true }
 # ADR 0089 Amendment A2: the evidence graph's fixed tables, only with the bench feature `graphtab` (CM5 cost, A2.5 item 2)
 neuro-core   = { path = "../../neuro/neuro-core", optional = true }
+# Bench `ridtap`: only the made-up event sequence of its self-test; the reading runs in el0-ridtap
+rid-ingest   = { path = "../../rf/rid-ingest", features = ["replay"], optional = true }
 arch-aarch64 = { path = "../arch-aarch64" }
 abi          = { path = "../abi" }
 boot-abi     = { path = "../boot-abi", features = ["model"] }
@@ -331,6 +333,10 @@ planner = ["apmodel"]
 # from the IDS entry points analysed in el0-httplens (its own address space, a third per-AS 2 MiB window block on the
 # CM5), v5's windows in fixed memory (hal::httplens::agg). /api/health shows counts only, no alerts. Gate [P-httplens].
 httplens = ["netsvc", "hal/httplens", "arch-aarch64/httplens"]
+# BENCH ONLY (backlog R0-1 / R0-3, never shipped): whole events of the Bluetooth and Wi-Fi scans go through two bounded
+# rings to el0-ridtap, which runs os/rf/rid-ingest in its own address space (upper half of the third per-AS block on the
+# CM5). Counts only: no address, serial number or position leaves the server. Bluetooth also needs `p10bt`. Gate [P-ridtap].
+ridtap = ["hal/ridtap", "arch-aarch64/ridtap", "dep:rid-ingest"]
 # BENCH ONLY (ADR 0089 D3, Proposed; K-NIR KN-1..KN-4): hal::svcdeps (needs between probes) and the service-level
 # probes in kernel/src/svcprobe.rs + wandns.rs, with the [P-svcdeps] / [P-wandns] rows in mc-e2e
 # (HEQK_MCE2E_FEATX=svcdeps). Nothing in the AP loop uses it yet; never in the shipping flavour.

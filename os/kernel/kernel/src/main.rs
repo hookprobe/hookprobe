@@ -78,6 +78,9 @@ mod lansvc;
 // Bench HTTP lens (Neuro web rules v5, observe-only): request heads analysed in el0-httplens.
 #[cfg(feature = "httplens")]
 mod httplens;
+// Bench: Bluetooth and Wi-Fi scan events handed to el0-ridtap (rid-ingest), counts only.
+#[cfg(feature = "ridtap")]
+mod ridtap;
 // Storage K6 / K7 / K8 (bench): the EL0 storage service's event loop, datagrams and block requests. On the CM5 el0-stor
 // runs in the fourth private block of its own address space (arch `storwin`, 0x1_4060_0000); its gates run after the
 // lansvc self-test there (`storsvc::cm5_gates`). This block keeps its line count, so later lines do not move.
@@ -4640,6 +4643,8 @@ fn cm5_p10_probe() {
                                 let _ = crate::lansvc::selftest(); #[cfg(feature = "storsvc")] crate::storsvc::cm5_gates(); // ADR 0050 D4 step 2 on metal (incl. the 2A PMK-wipe check)
                                 #[cfg(feature = "httplens")]
                                 let _ = crate::httplens::selftest(); // bench HTTP lens: loads el0-httplens, clears its windows after
+                                #[cfg(feature = "ridtap")]
+                                let _ = crate::ridtap::selftest(); // bench: reads what the boot scan queued, then [P-ridtap]
                                 // Image budget (2026-11-12): [P-lansvc-sae] and the hsh self-test run on QEMU / mc-e2e only
                                 // (mcserve.rs); on metal the SAE path is proven by real stations (cm5-wpa3-check) and the
                                 // management shell by the live-apply / cfgd checks. ~18 KB of test vectors off the device.
@@ -4825,6 +4830,8 @@ fn cm5_p10_probe() {
                             ctdudect::step(now(), freq); // PS-31 bench: ~20 ms of SAE timing measurements per iteration
                             #[cfg(feature = "httplens")]
                             httplens::drain(now() / (freq / 1000).max(1)); // bench HTTP lens: up to 4 request excursions per pass
+                            #[cfg(feature = "ridtap")]
+                            ridtap::drain(); // bench: at most one scan event per pass
                             // G19: drive the super-PoP tunnel (handshake / keepalive / re-handshake); idle without a policy.
                             #[cfg(all(feature = "securechannel", feature = "hboot"))]
                             if g19::enabled() {
@@ -7607,11 +7614,17 @@ fn cm5_p10bt_probe() {
         return;
     }
     let mut devs = [bt::BleDev::new(); 24];
+    #[cfg(not(feature = "ridtap"))]
     let n = bt::ble_scan(&mut devs);
+    #[cfg(feature = "ridtap")]
+    let _ = ridtap::selftest(); // bench: [P-ridtap], and the server is loaded before the scan starts
+    #[cfg(feature = "ridtap")]
+    let n = ridtap::during_bt_scan(|| bt::ble_scan(&mut devs));
     let d = bt::bt_diag();
     kprint!("   [P10-BT le] evt_mask={:#04x} le_evt_mask={:#04x} scan_params={:#04x} scan_enable={:#04x}\n",
         d[2], d[3], d[4], d[5]);
-    for dev in &devs[..n] {
+    // bench `ridtap`: counts only, no address on the console
+    for dev in &devs[..if cfg!(feature = "ridtap") { 0 } else { n }] {
         // bdaddr arrives little-endian; print in display order
         kprint!("   [P10-BT dev] {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} type={} rssi={} adv={}\n",
             dev.addr[5], dev.addr[4], dev.addr[3], dev.addr[2], dev.addr[1], dev.addr[0],
@@ -8766,6 +8779,8 @@ pub extern "C" fn kmain() -> ! {
         let _ = storsvc::nvme_selftest(); // storage step 4: [P-stor-nvme], only with a labelled NVMe namespace attached
         #[cfg(all(feature = "httplens", not(feature = "cm5")))]
         let _ = httplens::selftest(); // bench HTTP lens: [P-httplens] (on the CM5 it runs after the lansvc self-test)
+        #[cfg(all(feature = "ridtap", not(feature = "cm5")))]
+        let _ = ridtap::selftest(); // bench: [P-ridtap]
         #[cfg(all(feature = "httplens-replay", not(feature = "cm5")))]
         httplens::replay(); // doc 100 §3.2: lab captures through the real lens path (bench, QEMU only)
         let _ = artstore::selftest(); #[cfg(feature = "kr2")] let _ = artstore::wl_selftest(); // kr2: K1 + the HQW1 store verifier
