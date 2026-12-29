@@ -201,7 +201,7 @@ def night(t):
         on = np.maximum(on, 0.7 * (chance > 0.8) * (far < 16) * (1 - float(between(t, 0.4, 1.6))))      # a few are awake from the first picture
         near = np.exp(-((P[:, 0] - leader(t)) ** 2 + P[:, 1] ** 2) / 6.0) * float(between(t, 4.8, 5.2) * (1 - between(t, HIT, HIT + 0.45)))
         dark = 0.45 * float(between(t, 5, 8.2)) * (1 - np.exp(-far / 9))
-        level = on * (rest * 1.4 * (1 - dark) + 0.25 * near) * (1 - (far < 1.2) * float(between(t, 8.6, 9.1)))
+        level = on * (rest * 1.4 * (1 - dark) + 0.25 * near) * (1 - (far < 1.2) * float(between(t, 8.45, 8.85)))
         return np.c_[P, np.zeros(len(P))] + np.array(NIGHT), level, DOT * shrink(level, 0.28), None
     k = float(between(t, 50.9, 52.4))
     wake = soft((t - 51.0 - 0.012 * hops) / 0.5)
