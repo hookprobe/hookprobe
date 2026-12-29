@@ -124,6 +124,15 @@ Every event has: `id` (device, start number, counter), `kind`, `schema`, `tenant
 - **No packet contents.** Names of websites are personal data: own retention, own right to read.
 - **A new schema** adds columns. An unknown schema is refused and counted, never half read.
 
+**The way in is built** (`hsde-store::intake`, 2026-12-29, on the build host):
+
+- Each kind has a lane of its own. A full lane refuses the new event; no flood of DNS questions takes the place of an alert.
+- Each number of a source ends in exactly one place: kept, never arrived, refused, no room. The last three are saved as losses with their time, so an answer can say how many events are missing in it. Events lost just before a restart, with none after them, cannot be noticed.
+- Tenant and class come from the queue, not from the event. A writer that only infers brings no detection.
+- An event leaves memory only after the save is confirmed.
+- **"At once" has one limit (decided by the operator 2026-12-29):** the first alert, action or sign-in is saved at once. While more follow, all of them are saved together once a second. Without this a flood of alerts could wear out the disk. A power cut then costs at most the last second of them, and only during such a series.
+- Memory: 440 bytes for each place in the lanes, five kinds together. 1,024 places are 0.45 MB.
+
 ## 4. Storage format (deliverable 4)
 
 | Part | Choice | Why |
@@ -276,7 +285,7 @@ Licences were read on the crates' pages; `cargo deny` decides before anything is
 ## 13. Decided by the operator, 2026-12-29: yes to all six
 
 1. **The design as a whole,** so that Phase 1b and 2 may start.
-2. **How much a power cut may cost:** proposed up to 60 seconds of ordinary events; alerts, actions and sign-ins are saved at once. (The first draft said 5 seconds; that wears the disk 12 times more.)
+2. **How much a power cut may cost:** proposed up to 60 seconds of ordinary events; alerts, actions and sign-ins are saved at once; while more follow, together once a second (decided later the same day). (The first draft said 5 seconds; that wears the disk 12 times more.)
 3. **No separate journal,** as HPSF already saves all or nothing.
 4. **No SQL on the device,** only typed questions.
 5. **How long events are kept:** proposed 30 days for flows and DNS, one year for alerts and sign-ins, as far as the disk allows, and the real reach is shown.

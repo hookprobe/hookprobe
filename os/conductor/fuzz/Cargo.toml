@@ -104,3 +104,10 @@ path = "fuzz_targets/hsde_pack.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "hsde_intake"
+path = "fuzz_targets/hsde_intake.rs"
+test = false
+doc = false
+bench = false
