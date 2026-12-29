@@ -3,7 +3,7 @@
 //! `cyw43.rs` make for each event they receive. Built on every target, so the QEMU gate feeds the rings through these
 //! same calls. An event is cut to its received length, stamped and copied; nothing in it is read here.
 
-use hal::ridtap::{escan_partial, le_meta, Tap};
+use hal::ridtap::{escan_partial, le_meta, scan_over, Tap};
 
 // SAFETY (all statics): core 0 only, never from an interrupt (ARCHITECTURE.md, concurrency invariant): the scans run
 // at boot and in the AP loop, and so does the one consumer, `kernel/src/ridtap.rs`.
@@ -41,6 +41,18 @@ pub fn hci(packet: &[u8]) {
     tap().bt.push(event, now_us());
     if let Some(f) = unsafe { BETWEEN } {
         f();
+    }
+}
+
+/// `bt.rs`: when the scan began; it asks `over` before each packet (`hal::ridtap::SCAN_US`).
+pub struct ScanTime(u64);
+
+impl ScanTime {
+    pub fn begin() -> Self {
+        Self(now_us())
+    }
+    pub fn over(&self) -> bool {
+        scan_over(self.0, now_us())
     }
 }
 

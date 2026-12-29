@@ -5,8 +5,11 @@ Drone detection in three layers, joined by one evidence record. Written for heqk
 `no_std` Rust crates with no dependencies, no allocation and no `unsafe`. No Linux, no host
 daemon, no vendor SDK. Nothing here transmits.
 
-**Not wired into the kernel.** This workspace adds no kernel code, no EL0 server and no
-driver change. It is the part that can be built and tested before the radio hardware exists.
+**In no shipping image.** This workspace holds no kernel code, no EL0 server and no driver
+change. It is the part that can be built and tested before the radio hardware exists. One
+crate, `rid-ingest`, is called by the kernel, and only with the bench feature `ridtap`, which
+the shipping image refuses (backlog R0-1 and R0-3). That path has run in QEMU on made-up
+events and on no device.
 
 | Crate | Layer | What it does | Protocol knowledge |
 |---|---|---|---|
@@ -57,7 +60,7 @@ cargo test --workspace --release --locked      # 941 tests, on the host
 | It decodes a real signal | **five published recordings, by hand** | 141 aircraft frames, 11 ship reports and 15 DroneID frames, each with a check sequence that held ([`capture-replay`](capture-replay/) says from which). How many were on air is not known. Nothing was received by a receiver of our own |
 | It detects a real hopping emitter | **twelve published recordings, by hand** | The unknown-hopper rule fired for 7 of the 9 that hop, and for none of the 3 that do not; each drone was alone on air in a chamber ([`capture-replay`](capture-replay/) has the table). No detection rate, false-alarm rate or range follows from it |
 | It detects a real ExpressLRS link, or a real steady or periodic emitter | **not tested** | No recording of one has been read |
-| It runs on a device | **not tested** | Not wired into the kernel; no hardware run of any kind |
+| It runs on a device | **not tested** | `rid-ingest` runs in QEMU behind the bench feature `ridtap`, on made-up events; the other crates are in no kernel build. No hardware run of any kind |
 
 ## What is missing before any of it works on a device
 
@@ -66,7 +69,7 @@ meaning). The decision stages are here, and the parts of the front ends that nee
 
 | Layer | Front end still to build |
 |---|---|
-| 1 | The parsing is built (`rid-ingest`); the **kernel hand-off is not**. Today `arch-aarch64` `bt.rs` (`ble_scan`) walks the legacy advertising reports and drops their data, and `cyw43.rs` reads each scanned BSS's fixed fields and not its elements. Passing those bytes to `rid-ingest` is a kernel change, not made here. Also open: `bt.rs` enables legacy scanning only, so Bluetooth 5 long-range Remote ID is not received; Wi-Fi NAN Remote ID does not arrive in a scan result: reading its action frame is built, receiving one is not. `rid-ingest`'s `replay` feature gives a fixed event sequence with expected results for a bench row |
+| 1 | The parsing is built (`rid-ingest`), and the kernel hand-off is built **as the bench feature `ridtap` only**: `bt.rs` and `cyw43.rs` queue each scan event for `os/kernel/el0-ridtap`, which answers with counts. The lines in the two drivers have not run on a CM5, and whether the firmware passes a Remote ID element whole is not known. Scans are rare: Bluetooth once at boot in a bench image, Wi-Fi when a scan runs anyway. Also open: `bt.rs` enables legacy scanning only, so Bluetooth 5 long-range Remote ID is not received; Wi-Fi NAN Remote ID does not arrive in a scan result: reading its action frame is built, receiving one is not. `rid-ingest`'s `replay` feature gives a fixed event sequence with expected results for a bench row |
 | 2 | From samples to payload bytes is built (`dji-droneid-signal`) and has read three published recordings. Still to build: a receiver of 15.36 million samples a second, and the choice of channels |
 | 3 | Finding bursts in power spectra is built (`burst-extract`), and so is the pipeline from spectra to events (`spectrum-ingest`); both are tested on synthetic spectra only. The transform from samples to spectra exists as a software model (`iq-spectrum`), tested on synthetic samples and never timed on a device. Still to build: the tuner and sampler that deliver I/Q, and a transform fast enough to give a frame well under 100 µs at the bandwidth wanted (2.4 GHz needs about 80 MHz): SDR and FPGA |
 

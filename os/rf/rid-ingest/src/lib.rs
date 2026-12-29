@@ -16,10 +16,10 @@
 //!
 //! The byte layouts are the ones heqk's own CYW43455 drivers already read on CM5
 //! (`arch-aarch64` `bt.rs` and `cyw43.rs`), checked against the Linux headers they were
-//! written from. **This crate is not called by the kernel.** Today `bt.rs` walks the
-//! advertising reports and drops their data, and `cyw43.rs` reads each BSS's fixed
-//! fields and not its elements; handing those bytes to [`Ingest`] is a kernel change
-//! that has not been made.
+//! written from. **The kernel calls this crate in a bench build only**: with the feature
+//! `ridtap`, which the shipping image refuses, both drivers queue each scan event for
+//! `os/kernel/el0-ridtap`, which hands it to [`Ingest`] and answers with counts. That has
+//! run in QEMU on made-up events; the lines in the drivers have not run on a CM5.
 //!
 //! Limits:
 //! - Only inputs built from the layouts have been parsed — no capture from a real

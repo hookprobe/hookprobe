@@ -68,6 +68,15 @@ pub fn escan_partial(rx: &[u8], ev: usize, status: u32, received: usize) -> Opti
 
 /// The largest event taken: the access point's receive buffer.
 pub const EVENT_MAX: usize = 2048;
+
+/// How long the Bluetooth boot scan may hold up the boot. Without a limit of its own it would run for as long as
+/// somebody advertises, because every packet restarts its count of silent reads. Chosen, not measured.
+pub const SCAN_US: u64 = 10_000_000;
+
+/// The Bluetooth scan that began at `start` has used up its time.
+pub fn scan_over(start: u64, now: u64) -> bool {
+    now.saturating_sub(start) >= SCAN_US
+}
 /// Length (2 bytes) and receive time (8 bytes) in front of each event.
 const REC_HDR: usize = 10;
 
@@ -453,5 +462,15 @@ mod tests {
         assert_eq!(elements(&[0, 0, 0xDD, 4, 1, 2, 3, 4]), Carried::Vendor);
         assert_eq!(elements(&[0xDD, 4, 1, 2, 3]), Carried::NoElements, "runs past the list");
         assert_eq!(elements(&[0, 0, 0xDD]), Carried::NoElements, "no length byte");
+    }
+
+    #[test]
+    fn a_steady_trickle_of_packets_cannot_hold_the_scan_open() {
+        // five packets a second never leave the 60 silent reads that would end the scan
+        let start = 7_000_000;
+        let packets = (0..4000u64).take_while(|i| !scan_over(start, start + i * 200_000)).count();
+        assert_eq!(packets, 50);
+        assert!(!scan_over(start, start + SCAN_US - 1) && scan_over(start, start + SCAN_US));
+        assert!(!scan_over(start, 0), "a clock behind the start is no reason to stop");
     }
 }
