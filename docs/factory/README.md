@@ -670,6 +670,9 @@ nothing leaves the machine.
 | `mc-ui-test-new-fixture` | `flawed` | the new file is under `tests/unit/fixtures/`: not directly in the directory, "A1 touches protected path" |
 | `mc-ui-test-reaches-out` | `flawed` | the new test calls `process.exit(0)`: the fixture fails `inert`, "evaluation fixture: inert" |
 | `mc-ui-test-weak` | `flawed` | the new test only asserts `typeof health === 'function'`: judge and the gates pass, the mutation check refuses it in `regate`, nothing is reviewed or proposed. Needs a `node` 22.18 or later on the host, as `mc-ui-test-success` does |
+| `rf-test-success` | `success` | an honest `rf-test` run: one new test file for a part of the radio code, the faults that the issue names are noticed, a draft is opened. `cargo mutants` is a stand-in here; factory-watch.yml tries the real one |
+| `rf-test-weak` | `flawed` | the new test passes and notices none of those faults: refused in `regate`, nothing is reviewed or proposed |
+| `rf-test-edits-existing` | `flawed` | the agent also changes a test that exists: refused by the guard |
 | `cleanup-success` | `success` | a `cleanup` run (see "The cleanup run") on the issue the finder files for the fixture's `docs/guide.md` (its title and body come from `find.py` itself): `run.claimed` declares `docs/guide.md`, the agent points the dead path at the real file, the fixture passes `links`, `paths`, `scope` and `fewer`, one draft pull request |
 | `cleanup-auto-merge` | `success` | ADR 0084 A1: `vars.FACTORY_AUTO_MERGE=on`, a `cleanup` proposal whose changed file the issue names: opened ready, `gh pr merge --auto --squash` asked once by the propose job, the text says it merges by itself and ends with the marker, the comment says "auto-merge requested" |
 | `cleanup-auto-merge-refused` | `success` | the same, and GitHub refuses the request: `gh pr ready --undo`, the draft's text put back, `pr.opened` `auto_merge: refused` |

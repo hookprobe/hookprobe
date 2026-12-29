@@ -5,6 +5,7 @@ specs and unit tests as protected paths, and what regate's evaluation step hands
 final_state, trace.py eval_verdicts)."""
 import copy
 import importlib.util
+import glob
 import json
 import os
 import subprocess
@@ -407,7 +408,7 @@ class TypesD7(unittest.TestCase):
         for g, paths in run.GATE_ACCEPTANCE.items():
             for p in paths:
                 self.assertFalse(p.startswith(("/", ".")) or ".." in p.split("/"), p)
-                self.assertTrue(os.path.exists(os.path.join(ROOT, p)), f"{g}: {p} is not in the tree")
+                self.assertTrue(glob.glob(os.path.join(ROOT, p)), f"{g}: {p} is not in the tree")
 
     def test_the_brand_gate_is_acceptance_material_no_type_can_reach(self):
         # ADR 0090 D4/D5: g0 runs the brand lint. What it runs and checks against is protected, and no type's scope
