@@ -210,7 +210,7 @@ def make_fixture(work: str, env: dict, files: dict) -> str:
         src, dst = os.path.join(ROOT, rel), os.path.join(seed, rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         if os.path.isdir(src):
-            shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__", "tests", "*.pyc"))
+            shutil.copytree(src, dst, ignore=drill.left_out)
         else:
             shutil.copy(src, dst)
     for rel, text in dict(BASE_FILES, **files).items():

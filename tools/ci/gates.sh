@@ -11,6 +11,7 @@
 #   tools/ci/gates.sh pr             g0 g1 g4        (fast PR set)
 #   tools/ci/gates.sh full           g0 g1 g2 g3 g4  (everything QEMU can prove)
 #   tools/ci/gates.sh nightly        full + g4r      (+ reproducibility)
+#   tools/ci/gates.sh --changed g0 g1   only the steps your commits can affect, as a pull request does (much faster)
 #   tools/ci/gates.sh --list         describe gates
 #
 # Gate ladder:
@@ -352,6 +353,16 @@ expand() {
     esac
   done
 }
+
+# --changed: what a pull request with the commits of this branch would run. Changes that are not committed would not
+# count, so with any of those it stops instead of passing over them.
+if [ "${1:-}" = "--changed" ]; then
+  shift
+  dirty="$(git status --porcelain)" || exit 2
+  [ -z "$dirty" ] || { echo "--changed looks at commits only. Not committed yet:"; echo "$dirty"; exit 2; }
+  CI_SCOPE_BASE="$(git merge-base origin/main HEAD)" || { echo "--changed: no common commit with origin/main"; exit 2; }
+  export CI_SCOPE_BASE
+fi
 
 if [ "${1:-}" = "--list" ] || [ $# -eq 0 ]; then
   for g in $ALL_GATES; do printf '  %-4s %s\n' "$g" "${DESC[$g]}"; done

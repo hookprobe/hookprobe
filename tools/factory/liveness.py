@@ -111,6 +111,7 @@ class Record:
     def __init__(self, archive_dir=None, traces_dir=None, since=None):
         self.archive_dir, self.traces_dir, self.since = archive_dir, traces_dir, since
         self.traces = {}      # trace id -> [(event, path)]
+        self._live = {}       # trace id -> (how many events it had, live(trace id)): every rule asks for all of them
         self.problems = []    # (path, why): files left out
         self.declared = []    # (path, why): invalid as published, declared archived_invalid by the index: not evidence,
         self.files = 0        # and not damage to the archive (ADR 0085 A1.1)
@@ -162,8 +163,11 @@ class Record:
 
     def live(self, tid: str) -> list:
         """The trace's live events, in time order: never a reconstructed or not_recorded one; --since applies."""
-        out = []
-        for ev, path in self.traces.get(tid, []):
+        evs, out = self.traces.get(tid, []), []
+        known = self._live.get(tid)
+        if known and known[0] == len(evs):
+            return list(known[1])
+        for ev, path in evs:
             attrs = ev.get("attrs") or {}
             if ev["op"]["status"] == "not_recorded" or ev["producer"] == "reconstruct":
                 continue
@@ -172,7 +176,9 @@ class Record:
             if self.since and ev["time"]["occurred_at"][:10] < self.since:
                 continue
             out.append((ev, path))
-        return sorted(out, key=lambda p: (_t(p[0]), p[0]["producer"], p[0]["seq"]))
+        out.sort(key=lambda p: (_t(p[0]), p[0]["producer"], p[0]["seq"]))
+        self._live[tid] = (len(evs), out)
+        return list(out)
 
     def kind(self, tid: str) -> str:
         evs = self.traces.get(tid) or []
