@@ -14,10 +14,10 @@ import new_place as N  # noqa: E402
 KINDS, WINDOWS, TALK, FLOOR, TOP, BAR = ("ip", "net", "host", "name"), (10, 60, 1440), int(os.environ.get("MANY_PLACES_TALK", "500")), 10, 100, 0.01   # minutes; bytes
 
 
-def keyed(d, kind, lo, hi, every=False):
+def keyed(d, kind, lo, hi, every=False, before=True):
     """[(minute, place, bytes)] in order of time, days lo <= day < hi. every: an address answered with several names in one minute counts
     under each of them, and an address that got an answer in the very minute of the traffic also counts under the names it had before that
-    minute, or under its network if it had none (doc 138); otherwise under the last name, as in doc 124."""
+    minute, or under its network if it had none (doc 138; before=False leaves that second part out); otherwise under the last name, as in doc 124."""
     names = collections.defaultdict(list); host = {}; more = collections.defaultdict(list)
     for m, a, n in sorted(map(tuple, d["dns"])): names[a].append(m); host[a, m] = n; more[a, m].append(n)
     out = []
@@ -29,7 +29,7 @@ def keyed(d, kind, lo, hi, every=False):
             if kind != "net" and i:
                 if every:
                     last = names[a][i - 1]; ks = {N.u.registered_domain(x) if kind == "name" else x for x in more[a, last]}
-                    if last == m:                                # answered within this very minute: frames before the answer went under what held before it
+                    if before and last == m:                     # answered within this very minute: frames before the answer went under what held before it
                         j = bisect.bisect_left(names[a], m)
                         ks |= {N.u.registered_domain(x) if kind == "name" else x for x in more[a, names[a][j - 1]]} if j else {k}
                     for x in sorted(ks): out.append((m, x, n))
@@ -66,16 +66,26 @@ def slide(ev, lim, w=1441):
     return top, hrs
 
 
+def call(strict, plain, rate, lim):
+    """the outcome of doc 138, section 4: strict and plain are the highest readings with and without the rule for an answer inside the minute"""
+    if strict < lim: return "SETTLED"
+    if plain < lim: return "NOT DECIDED: the tables' minutes are too coarse"
+    return "BAR HELD, NOT SETTLED" if rate <= BAR else "NOT SETTLED"
+
+
 def sliding(D, kind, lim):
-    tot, dd, tops = 0, sum(days(d, 0, 1 << 40) for d in D.values()), []
-    for n, d in D.items():
-        top, hrs = slide(keyed(d, kind, 0, 1 << 40, every=True), lim); tops.append(top); tot += len(hrs)
-        if hrs: print("  %s: alert hours %d, highest %d, in %.1f days" % (n.split("_")[0], len(hrs), top, days(d, 0, 1 << 40)))
-    rate = tot / max(dd, 1e-9); tops.sort(reverse=True)
-    call = "SETTLED" if tops[0] < lim else "BAR HELD, NOT SETTLED" if rate <= BAR else "NOT SETTLED"
-    print("%s, from %d byte(s): devices %d, device-days %.1f, highest readings %s, devices at %d or more: %d, alert hours %d, %.4f per device-day (bar %s): %s"
-          % (kind, TALK, len(D), dd, tops[:5], lim, sum(1 for t in tops if t >= lim), tot, rate, BAR, call))
-    return call
+    """Two counts side by side: strict (an answer inside the minute of the traffic also counts what held before it; a true upper bound) and
+    plain (only the newest names; what a device that looks up and connects within a minute really does)."""
+    dd = sum(days(d, 0, 1 << 40) for d in D.values()); res = {}
+    for label, before in (("strict", True), ("plain", False)):
+        tot, tops = 0, []
+        for n, d in D.items():
+            top, hrs = slide(keyed(d, kind, 0, 1 << 40, every=True, before=before), lim); tops.append(top); tot += len(hrs)
+            if hrs: print("  %s, %s: alert hours %d, highest %d, in %.1f days" % (label, n.split("_")[0], len(hrs), top, days(d, 0, 1 << 40)))
+        tops.sort(reverse=True); res[label] = (tops, tot)
+        print("%s, %s, from %d byte(s): devices %d, device-days %.1f, highest readings %s, devices at %d or more: %d, alert hours %d, %.4f per device-day (bar %s)"
+              % (kind, label, TALK, len(D), dd, tops[:5], lim, sum(1 for t in tops if t >= lim), tot, tot / max(dd, 1e-9), BAR))
+    c = call(res["strict"][0][0], res["plain"][0][0], res["strict"][1] / max(dd, 1e-9), lim); print("%s: %s" % (kind, c)); return c
 
 
 def days(d, lo, hi): return len({m // 60 for m in d["mins"] if lo <= m // 1440 < hi}) / 24
@@ -138,6 +148,8 @@ def selftest():
           "vol": [("aaaaaaaa", 5, 600), ("aaaaaaaa", 6, 600), ("bbbbbbbb", 7, 600)], "mins": [5]}
     k3 = [(m, k) for m, k, _ in keyed(d3, "name", 0, 9, every=True)]                                   # a new name inside the minute of the traffic
     assert k3 == [(5, "example.com"), (5, "example.org"), (6, "example.org"), (7, "bbbbbb/24"), (7, "example.net")], k3
+    assert [(m, k) for m, k, _ in keyed(d3, "name", 0, 9, every=True, before=False)] == [(5, "example.org"), (6, "example.org"), (7, "example.net")]
+    assert (call(47, 30, 0, 48), call(48, 47, 9, 48), call(60, 48, 0.01, 48), call(60, 50, 0.02, 48)) == ("SETTLED", "NOT DECIDED: the tables' minutes are too coarse", "BAR HELD, NOT SETTLED", "NOT SETTLED")
     print("PASS")
 
 

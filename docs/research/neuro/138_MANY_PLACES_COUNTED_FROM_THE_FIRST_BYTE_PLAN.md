@@ -28,17 +28,22 @@ The saved tables of doc 122 for the 27 UNSW smart-home devices: bytes sent per a
 
 ## 4. What the result will be called, fixed now
 
+**Two counts, both always reported.** The **strict** count has the rule for an answer inside the minute of the traffic (section 3) and is the true upper bound. But a device normally looks a name up and uses the address within the same minute, so in the strict count nearly every address with its first name counts twice, as the domain and as its /24, though no frame went there before the answer. A reading of 48 could come from that rule alone. So the **plain** count is made beside it: in a minute an address counts only under its newest names. (Raised by the intel-data session before the count.)
+
 | outcome | called |
 |---|---|
-| no device reaches 48 in any 24 hours, by name | **SETTLED for these devices, as long as the kernel has the name:** its count cannot have reached 48 on this traffic while it knew the names |
-| some 24 hours reach 48, and alert hours stay at or below 0.01 per device-day (the bar of doc 124) | **BAR HELD, NOT SETTLED:** reported with the number of alerts and devices |
-| more than 0.01 alert hours per device-day | **NOT SETTLED** |
+| no device reaches 48 in any 24 hours, by name, in the strict count | **SETTLED for these devices, as long as the kernel has the name:** its count cannot have reached 48 on this traffic while it knew the names |
+| the strict count reaches 48, the plain count stays below | **NOT DECIDED: the tables' minutes are too coarse.** Neither settled nor failed |
+| both counts reach 48, and the strict count's alert hours stay at or below 0.01 per device-day (the bar of doc 124) | **BAR HELD, NOT SETTLED:** reported with the number of alerts and devices |
+| both counts reach 48, and more than 0.01 alert hours per device-day in the strict count | **NOT SETTLED** |
 
 In the two lower cases no new limit is taken from this count: choosing a limit on the data that just exceeded the old one would be fitting it. The bench's daily readings decide then.
 
 Reported beside it, without a gate: the highest readings next to the 24 of the 500-byte count over the whole time (doc 124, section 6; 22 was the second half alone), and **the same count by `net`**, because that is what the kernel counts when it has lost a name. No name and no place is printed.
 
-**Prediction, stated anew after the change to any 24 hours:** by name the highest reading lies between 28 and 46, SETTLED (60%). By `net` it passes 48 on at least one device (90%): doc 124 already read 57 in a window.
+**Prediction, stated a third time, with the two counts (2026-12-29, before the count):** plain by name 28 to 46; strict by name 40 to 90, because first names count twice. SETTLED 30%, NOT DECIDED 45%, the two lower cases together 25%. By `net` above 48 on at least one device (90%).
+
+*The prediction before that, kept for the record:* by name the highest reading lies between 28 and 46, SETTLED (60%). By `net` it passes 48 on at least one device (90%): doc 124 already read 57 in a window.
 
 ## 5. Limits, stated before the count
 
