@@ -74,6 +74,8 @@ jobs:
           workspaces: |
             os/kernel -> target/ci-clippy
             os/kernel/actlog -> target/ci
+            os/kernel/site -> target/ci
+            tools/build/sitepack -> target/ci
             os/kernel/tlsprov -> target/ci
             os/kernel/passkey -> target/ci
             os/kernel/idlog -> target/ci

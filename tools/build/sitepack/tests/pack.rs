@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! A folder in, the same pages out through the page server of heqk.
+use heqk_site::{answer, Kind, OUT};
+use sitepack::{open, pack, read_folder, read_redirects, unzip};
+use std::path::PathBuf;
+
+fn folder(name: &str, files: &[(&str, &[u8])]) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("sitepack-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    for (file, body) in files {
+        let to = root.join(file);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::write(to, body).unwrap();
+    }
+    root
+}
+
+fn get(package: &[u8], path: &str) -> (u16, String, Vec<u8>) {
+    let (site, mut out) = (open(package).unwrap(), [0; OUT]);
+    let a = answer(&site, format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes(), &mut out).unwrap();
+    let head = String::from_utf8(out[..a.head].to_vec()).unwrap();
+    let body = &package[a.from..a.from + a.bytes];
+    let body = if head.contains("Content-Encoding: gzip") { unzip(body).unwrap() } else { body.to_vec() };
+    (a.status, head, body)
+}
+
+#[test]
+fn a_folder_becomes_its_pages() {
+    let long = "<p>the same words again</p>".repeat(100);
+    let root = folder("pages", &[("index.html", long.as_bytes()), ("blog/a/index.html", b"<p>a"), ("404.html", b"none"), ("_astro/x.css", b"a{}"), ("health", b"OK"),
+        ("a.png", b"\x89PNG"), (".well-known/security.txt", b"Contact"), ("myindex.html", b"mine")]);
+    let mut items = read_folder(&root).unwrap();
+    read_redirects(&mut items, "# remarks\n\n/old/ /blog/a/ 301\n/x https://example.org/ 302\n").unwrap();
+    let package = pack(&items, "X-Frame-Options: DENY\r\n", 3).unwrap();
+    assert_eq!(package, pack(&items, "X-Frame-Options: DENY\r\n", 3).unwrap());
+    assert!(package.len() < long.len() + 1500, "{}", package.len());
+    for (path, status, body, line) in [
+        ("/", 200, long.as_bytes(), "Content-Type: text/html; charset=utf-8"), ("/blog/a/", 200, b"<p>a", "X-Frame-Options: DENY"), ("/blog/a", 301, b"", "Location: /blog/a/"),
+        ("/none", 404, b"none", "Content-Length: 4"), ("/_astro/x.css", 200, b"a{}", "Cache-Control: public, max-age=31536000, immutable"),
+        ("/health", 200, b"OK", "Content-Type: text/plain; charset=utf-8"), ("/a.png", 200, b"\x89PNG", "Content-Type: image/png"),
+        ("/.well-known/security.txt", 200, b"Contact", "Content-Length: 7"), ("/myindex.html", 200, b"mine", "Content-Length: 4"),
+        ("/old/", 301, b"", "Location: /blog/a/"), ("/x", 302, b"", "Location: https://example.org/"),
+    ] {
+        let got = get(&package, path);
+        assert_eq!((got.0, got.2.as_slice()), (status, body), "{path}");
+        assert!(got.1.contains(&format!("\r\n{line}\r\n")), "{path}: {}", got.1);
+    }
+    assert!(get(&package, "/").1.contains("gzip") && !get(&package, "/a.png").1.contains("gzip"));
+    assert!(open(&package[..package.len() - 1]).is_err() && open(b"x").is_err());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn nothing_is_left_out_in_silence() {
+    for (name, file) in [("hidden", ".env"), ("hidden-below", "a/.git/config"), ("type", "a.php"), ("odd", "a?b.html")] {
+        let root = folder(name, &[(file, b"x")]);
+        assert!(read_folder(&root).is_err(), "{file}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    let root = folder("link", &[("a.html", b"x")]);
+    std::os::unix::fs::symlink("/etc/hostname", root.join("b.txt")).unwrap();
+    assert!(read_folder(&root).is_err());
+    std::fs::remove_dir_all(root).unwrap();
+    assert!(read_folder(&std::env::temp_dir().join("sitepack-not-there")).is_err());
+}
+
+#[test]
+fn a_wrong_redirect_or_line_stops_it() {
+    let root = folder("wrong", &[("a/index.html", b"x")]);
+    let items = || read_folder(&root).unwrap();
+    for bad in ["/b /c", "/b /c 307", "b /c 301", "/b //example.org 301", "/b http://example.org 301", "/a/ /c 301", "/b /c 301\n/b /d 301"] {
+        assert!(read_redirects(&mut items(), bad).is_err(), "{bad}");
+    }
+    assert!(pack(&items(), "Set-Cookie: a=b\r\n", 1).is_err());
+    let mut item = items();
+    item.get_mut("/a/").unwrap().kind = Kind::Moved;
+    assert!(pack(&item, "", 1).is_err());
+    std::fs::remove_dir_all(root).unwrap();
+}

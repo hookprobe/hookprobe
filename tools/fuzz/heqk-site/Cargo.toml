@@ -1,0 +1,30 @@
+[package]
+name = "heqk-site-fuzz"
+version = "0.0.26"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+heqk-site = { path = "../../../os/kernel/site" }
+sitepack = { path = "../../build/sitepack" }
+
+[workspace]
+
+[[bin]]
+name = "request"
+path = "fuzz_targets/request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "package"
+path = "fuzz_targets/package.rs"
+test = false
+doc = false
+bench = false

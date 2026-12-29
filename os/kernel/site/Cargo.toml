@@ -1,0 +1,12 @@
+[package]
+name = "heqk-site"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+description = "A public website on heqk: a signed, read-only package of pages, and what a request to it is answered with"
+publish = false
+
+[workspace]
+
+[dependencies]
+sha2 = { version = "=0.10.9", default-features = false }

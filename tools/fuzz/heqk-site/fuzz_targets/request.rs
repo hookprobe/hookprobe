@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+#![no_main]
+// What anybody on the internet can send to the page server. Whatever it is: an answer inside its buffer, only bytes of
+// a page of the package, one answer for one request, and no address in the answer that leads to another website.
+use heqk_site::{answer, front, Kind, Site, OUT};
+use libfuzzer_sys::fuzz_target;
+use sitepack::{pack, Item};
+use std::sync::LazyLock;
+
+static PACKAGE: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    let mut items = std::collections::BTreeMap::new();
+    for (path, content) in [("/", 1), ("/404.html", 1), ("/a.css", 2), ("/blog/", 1), ("/blog/one/", 1)] {
+        items.insert(path.to_string(), Item { kind: Kind::Page, content_type: content, body: path.repeat(60).into_bytes() });
+    }
+    items.insert("/old".to_string(), Item { kind: Kind::Moved, content_type: 0, body: b"/blog/".to_vec() });
+    pack(&items, "X-Frame-Options: DENY\r\n", 1).unwrap()
+});
+
+fuzz_target!(|data: &[u8]| {
+    let pages = front(&PACKAGE).unwrap();
+    let site = Site::open(&PACKAGE[..pages]).unwrap();
+    let mut out = [0; OUT];
+    let Some(a) = answer(&site, data, &mut out) else { return };
+    let head = std::str::from_utf8(&out[..a.head]).unwrap();
+    assert!(head.starts_with("HTTP/1.1 ") && head.find("\r\n\r\n") == Some(head.len() - 4));
+    assert!(a.bytes == 0 || (a.from >= pages && a.from + a.bytes <= PACKAGE.len()));
+    assert!(a.used <= data.len() && a.keep == (a.used > 0));
+    if let Some(to) = head.split("\r\nLocation: ").nth(1) {
+        assert!(to.starts_with('/') && !to.starts_with("//") && !to.starts_with("/\\"));
+    }
+});
