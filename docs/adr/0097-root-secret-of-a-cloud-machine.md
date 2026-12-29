@@ -35,6 +35,11 @@ hypervisor gives none, there is no secret and no HTTPS. **The secret is never pa
   Only after that is the secret used, so a power cut never leaves a key that was already shown to somebody and is then gone.
 - **Drawn only if both copies are empty,** which means all zero. One good copy repairs the other. If neither is good and the place is not empty, the kernel says so and
   HTTPS stays off. It never draws a new secret over a damaged one: a disk error must not change the machine's identity without a word.
+- **One exception: the first copy is damaged and the second is still all zero.** Then the power went during the very first write. The secret was never used, because both
+  copies are written before the first use, so a new one is drawn (software factory, #3299).
+- **The disk is laid out once, for everything that is planned:** boot, secret, programs with their data (the website), and records. heqk never writes partition tables, and an
+  image with a new layout replaces the disk and the secret with it. Partitions that nothing uses yet cost little: an empty 8 GiB disk with four of them is a 512 KiB file
+  (measured by the software factory). The sizes are fixed together with the Conductor, who stores the records.
 
 ### D3. What it is used for
 
@@ -60,6 +65,9 @@ machine that is prepared from outside. If both fit the key, the one in the parti
 **The first certificate comes in over the serial console.** The kernel prints the request there, and the owner pastes the certificate there. Only somebody with rights
 in the cloud account reaches that console, nothing of it crosses the network, and nobody has to sign in before HTTPS exists. Later ones go through Mission Control.
 
+After the paste the kernel prints the SHA-256 of the certificate it took, and the owner compares it: `accept` checks the key, not the signer's signature, so one wrong
+character in that part would otherwise show only in the browser. The port has no flow control; whether a paste of 1.5 to 5 KB arrives whole at Oracle is not tried yet.
+
 This is a narrow exception to [0059](0059-secure-configuration-management.md), which compiles serial input out of production images. It holds for `cloud` builds only.
 The port takes one thing, a certificate for the key of this machine, and `certreq::accept` checks it. It is no shell and changes no setting. On a CM5 and every other
 device serial input stays out of the image.
@@ -73,10 +81,10 @@ device serial input stays out of the image.
 
 ## How it is proven
 
-1. **Model:** first start draws a secret, second start finds the same one, with power cut after each single write in between.
+1. **Model:** first start draws a secret, second start finds the same one, with power cut after each single write in between, the very first one included.
 2. **Model:** one damaged copy is repaired, two damaged copies stop HTTPS and draw nothing, and a machine without random numbers gets no secret.
 3. **Image:** the build refuses a disk whose partition is not empty.
-4. **A real A1,** with the operator's yes: two starts, the same public key both times, then a signed certificate and a browser.
+4. **A real A1,** with the operator's yes: two starts, the same public key both times, then a certificate pasted through Oracle's console connection, its SHA-256 compared, and a browser.
 
 ## Answered, and left out for now
 
