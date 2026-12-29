@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # 138. Many places, counted from the first byte: the plan, before the count
 
-**Status: counted 2026-12-29. By name NOT DECIDED (the tables' minutes are too coarse); by network NOT SETTLED (section 7).** Plan, written 2026-12-29 at the operator's word ("Yes, plan it"), amended the same day after the intel-data session's answer (section 6), still before any count. Nothing is counted yet. The count starts only after the intel-data session has answered this plan and its register entry is on main.
+**Status: counted 2026-12-29. By name NOT DECIDED (the tables' minutes are too coarse); by network NOT SETTLED (section 7).** Plan, written 2026-12-29 at the operator's word ("Yes, plan it"), amended the same day after the intel-data session's answer (section 6), still before any count. Until the count (section 7) the plan said: nothing is counted, and the count starts only after the intel-data session has answered this plan and its register entry is on main.
 
 **Why:** the kernel's bench counter for "many places in a day" counts a place that answered the device once. The limit of 48 was measured in doc 124 by counting a place from 500 bytes sent. So 48 is not measured for the kernel's count (doc 137, section 3). The saved tables hold bytes sent, not answers, and cannot repeat the kernel's count. They can give an upper bound.
 
@@ -74,7 +74,7 @@ One run, after hookprobe/hookprobe#3253 was merged and a freshly fetched main he
 
 **What the two together say:**
 
-- **Counted the way devices really behave, the limit holds with room:** 27 from the first byte, against 24 from 500 bytes over the same time in doc 124. Counting from the first byte in place of 500 bytes adds three places at the top. The worry of doc 137, that the kernel's count is much higher because it counts every answer, finds no support here.
+- **If devices look a name up before they connect, the reading is 27,** against 24 from 500 bytes over the same time in doc 124: counting from the first byte in place of 500 bytes then adds three places at the top. The plain count rests on that "if", and the tables, kept by the minute, cannot show the order inside a minute. So this is not a finding that the limit holds; the outcome is NOT DECIDED, as fixed in the plan. It says only that the worry of doc 137, a much higher count because every answer counts, finds no support here. (Reworded 2026-12-29 after the Conductor's reading: an earlier version said "the way devices really behave, the limit holds with room".)
 - **The risk is the name, not the bytes.** A device whose service changes addresses often is one place while the kernel knows the name, and dozens of networks when it does not. The kernel keeps a limited number of answers and none across a restart. A report at 48 would then fire for hours on a light bulb and a hub that do nothing wrong.
 - So before "many places" becomes more than a counter, the kernel's count needs one of these, both the kernel session's choice: count a place only while its name is known, or do not report in the time after a restart until the names are learnt again. The bench's daily readings will show which matters.
 - **No new limit is taken from this count,** as fixed in section 4.
