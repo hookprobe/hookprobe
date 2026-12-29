@@ -226,14 +226,13 @@ back from a design file.
 ## Open for the operator
 
 1. ~~Accept or reject this record.~~ Accepted 2026-12-28.
-2. Say where the website's source is, and whether it joins this repository's checks.
-3. Decide whether an agent may drive the design tool directly. It needs a setting in the application.
-4. Decide when the word check starts to gate all of `docs/`. It would fail a change that writes one of 16 old
-   spellings, among them `QSECBIT`, which the project guide still uses.
+2. ~~Say where the website's source is, and whether it joins this repository's checks.~~ It has its own private repository and
+   runs our check from a pinned commit (ADR 0091 D3).
+3. ~~Decide whether an agent may drive the design tool directly.~~ No. The generated file is enough.
+4. ~~Decide when the word check starts to gate all of `docs/`.~~ It does since #3135, for every document we write.
 5. Decide what wins where a label is set in capitals and holds a name such as heqk or QSecBit. The pictures keep the
-   name; Mission Control's label style has the same question.
-6. Decide whether a factory run may write briefs. Today `brand/briefs/` is protected, so only a person's pull
-   request adds one.
+   name; Mission Control's label style has the same question. Still open; proposed: the name keeps its spelling.
+6. ~~Decide whether a factory run may write briefs.~~ No: `brand/` stays protected, and new work enters through a new type (ADR 0091 D6).
 
 ## Evidence
 

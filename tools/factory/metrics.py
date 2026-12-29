@@ -30,9 +30,13 @@ What D9 asks for, and what is reported:
                                    Ready, the task types that may run, and every check with its status and expiry
   the reviewer and people (9)      what a person did with each change the independent review let through: merged as
                                    it was, merged after a change by a person, or closed
+  the brand (section 10)           tools/brand/lint.py --figures, at the day of the report: records per state, what
+                                   somebody should look at again, drift; runs the brand check stopped; pull requests
+                                   on brand files that were closed without a merge
 """
 import argparse
 import datetime
+import functools
 import glob
 import importlib.util
 import json
@@ -46,6 +50,8 @@ ROOT = os.path.dirname(os.path.dirname(FACTORY))
 TRACES = os.path.join(ROOT, "docs", "factory", "traces")
 WORKFLOWS = {"factory.yml": "factory-trace", "autoheal.yml": "heal-trace"}
 FOLLOW_UP_DAYS = 14
+BRAND = ("brand/", "tools/brand/", "tokens.json", "DESIGN.md")   # a change to one of these is a brand change
+LISTED = 100   # `gh pr list` names at most this many files of a pull request
 FEW = 5   # below this many runs, a rate is shown with its counts and a warning, never alone
 PR_URL = re.compile(r"/pull/(\d+)$")
 
@@ -109,7 +115,7 @@ def summarise(lines) -> dict:
     s = {"trace_id": first["trace"]["trace_id"], "kind": first["run"]["kind"], "type": first["run"]["type"],
          "attempt": max(e["run"]["attempt"] for e in evs), "correlation": first["run"]["correlation_id"],
          "started": min(e["time"]["occurred_at"] for e in evs), "state": None, "reconstructed": False,
-         "complete": True, "gates": [], "costs": [], "pr": None, "lessons": None, "review": None}
+         "complete": True, "gates": [], "costs": [], "pr": None, "lessons": None, "review": None, "brand": None}
     for e in evs:
         name, status, attrs = e["op"]["name"], e["op"]["status"], e.get("attrs") or {}
         if status == "not_recorded":
@@ -122,6 +128,7 @@ def summarise(lines) -> dict:
             s["complete"] = False
         elif name == "gate.ran":
             s["gates"].append((attrs.get("gate"), status))
+            s["brand"] = (attrs.get("checks") or {}).get("brand", s["brand"])
         elif name == "review.ended":
             s["review"] = status
         elif name == "model.result" and isinstance(attrs.get("cost"), dict):
@@ -431,6 +438,48 @@ def reviewer_section(in_month: list, facts: dict, checked: bool) -> list:
     return out
 
 
+@functools.lru_cache(maxsize=1)
+def brand_figures() -> str:
+    return run_cmd([sys.executable, "-I", os.path.join(ROOT, "tools", "brand", "lint.py"), "--figures"]).decode()
+
+
+def closed_brand_prs(month: str, repo: str, gh) -> tuple:
+    """(the month's pull requests on brand files that were closed without a merge, how many could not be judged)"""
+    a, b = month_range(month)
+    prs = json.loads(gh(["gh", "pr", "list", "--repo", repo, "--state", "closed", "--limit", str(LIST_CAP), "--search",
+                         f"is:unmerged closed:{a}..{b}", "--json", "number,files,changedFiles"]))
+    brand = sorted(p["number"] for p in prs if any(f["path"].startswith(BRAND) for f in p["files"]))
+    return brand, sum(p["changedFiles"] > LISTED and p["number"] not in brand for p in prs) + (len(prs) >= LIST_CAP)
+
+
+def brand_section(month: str, in_month: list, repo: str, gh=None, compute=None) -> list:
+    """Section 10 (BF-12 of docs/factory/brand-factory-plan.md): what waits for a person, and what was stopped."""
+    out = ["## 10. The brand"]
+    try:
+        f = json.loads((compute or brand_figures)())
+        for kind, what in (("claims", "claims"), ("assets", "pictures and templates")):
+            states, due = f["states"][kind], f["due"][kind]
+            out.append(f"- {what}: {sum(states.values())}" + (f" ({', '.join(f'{s} {n}' for s, n in sorted(states.items()))})" if states else "")
+                       + f"; waiting for approval: {states.get('review', 0)}; to look at again: {len(due)}" + (f" ({', '.join(due)})" if due else ""))
+        named, raw = f["colours"]
+        out.append(f"- drift in Mission Control: {f['drift']} old spots; colours that come from a token: {named} of {named + raw}")
+        if f["unread"]:
+            out.append(f"- records that cannot be read: {f['unread']}")
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:
+        out.append(f"- records and drift: not checked ({type(e).__name__})")
+    judged = [s for s in in_month if s.get("brand")]
+    out.append(f"- factory runs that the brand check stopped: {sum(s['brand'] != 'pass' for s in judged)} of {len(judged)} it judged")
+    what = "pull requests on brand files, closed without a merge"
+    if gh is None:
+        return out + [f"- {what}: not checked (--offline)"]
+    try:
+        prs, unknown = closed_brand_prs(month, repo, gh)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:
+        return out + [f"- {what}: not checked ({type(e).__name__})"]
+    out.append(f"- {what}: {len(prs)}" + (f" ({', '.join(f'#{n}' for n in prs)}). Read why in each: one may have been refused, or replaced by another" if prs else ""))
+    return out + ([f"- too large to judge from the listing: {unknown}"] if unknown else [])
+
+
 def rate(n: int, d: int) -> str:
     if d == 0:
         return "no run reached it"
@@ -452,7 +501,7 @@ def spend(costs: list) -> tuple:
 
 
 def report(month: str, runs: dict, bad: list, fetched: list, repo: str, gh=None, git=None,
-           lessons_list=None, git_ref: str = "origin/main", incomplete=(), liveness=None, readiness=None) -> str:
+           lessons_list=None, git_ref: str = "origin/main", incomplete=(), liveness=None, readiness=None, brand=None) -> str:
     in_month = sorted((s for s in runs.values() if s["started"].startswith(month)), key=lambda s: s["started"])
     out = [f"# Factory metrics, {month} (ADR 0084 D9, from traces: ADR 0085 T5)", ""]
     for p in incomplete:
@@ -568,6 +617,8 @@ def report(month: str, runs: dict, bad: list, fetched: list, repo: str, gh=None,
     out += readiness_section(readiness)
     out.append("")
     out += reviewer_section(in_month, facts, gh is not None)
+    out.append("")
+    out += brand_section(month, in_month, repo, gh, brand)
     out.append("")
     out.append("Not measured (D9): the number of agents, lines of code, PR counts on their own.")
     return "\n".join(out) + "\n"

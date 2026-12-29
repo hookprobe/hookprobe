@@ -833,7 +833,7 @@ copy step changed too.
 
 ## Brand drift (ADR 0090)
 
-Brand work runs inside this factory (ADR 0090 D1, accepted 2026-12-28); there is no second queue. The brand's own
+Brand work runs inside this factory (ADR 0090 D1, accepted 2026-12-28); there is no second queue. **The open brand work belongs to the factory side since 2026-12-28:** [what to do next](brand-factory-plan.md#taking-over). The brand's own
 files (`brand/`, `tokens.json`, `DESIGN.md`, `tools/brand/`) are protected paths and gate g0 runs the brand lint, so
 no run can change them or pass by loosening a rule. `run.py` lists them as g0's acceptance material, and
 `types check` refuses a type whose scope reaches one that is not protected.
@@ -1145,6 +1145,7 @@ marks `not_recorded` are not counted.
 | Model spend per merged change | `model.result` costs; **not measured** while any run is `free_unmetered` or `unreported` (ADR 0085 D5) |
 | Reverts and follow-up fixes | per merged factory PR: commits on `main` that revert its merge commit, and commits touching its files within 14 days (candidates a person judges) |
 | The reviewer and people (section 9) | of the pull requests the independent review let through: merged as they were, merged after another commit (a merge of `main` is not one), or closed. Read each of the last two: a low share can mean that the review misses what people see. What the review stopped was never proposed, so it is counted and not rated |
+| The brand (section 10) | from `tools/brand/lint.py --figures` at the day of the report: claims, pictures and templates per state, what waits for approval, what somebody should look at again, and drift. From the traces: runs that the brand check stopped. From GitHub: pull requests on brand files that were closed without a merge; read why in each, because one may have been replaced |
 | Lessons (decided 2026-12-15, ADR 0084 D9) | runs given at least one lesson, per lesson id (from `context.assembled`); and the month's net lesson lifecycle changes on `main` (`tools/factory/lessons.py` events between the last commit before the month and the last in it, e.g. `candidate -> active`). Read-only `git`; `--offline` says "not checked" |
 
 A rate over fewer than 5 runs is printed with its counts and marked as not a rate to act on. A PR's own merge and

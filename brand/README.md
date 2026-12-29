@@ -46,5 +46,5 @@ python3 tools/brand/lint.py
 
 Edit `tokens.json` or `rules.json`, run both, and commit the inputs and outputs together.
 
-**Status: proposed.** The palette, the taglines and the messages take effect when the operator approves the pull request
-that adds them. Mission Control has loaded these tokens since 2026-12-28; `python3 tools/brand/lint.py --drift` counts what is left.
+**Status: approved by the operator, 2026-12-28.** That covers the palette, the taglines, the messages and the decisions in
+[the audit](06-audit-and-benchmark.md#6-decisions-for-the-operator); what is left for the operator is listed under that table. Mission Control has loaded these tokens since 2026-12-28; `python3 tools/brand/lint.py --drift` counts what is left.
