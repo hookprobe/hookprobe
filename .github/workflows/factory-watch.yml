@@ -2,7 +2,7 @@
 # factory-watch.yml — two weekly looks at what no gate sees (ADR 0084, Amendment A5; tools/factory/watch.py). No model.
 #
 #   films   an approved film (ADR 0096) whose proof has changed since it was made: a screen it shows, a function it explains
-#   gaps    three parts of os/rf in turn: `cargo mutants` puts faults into a part, one at a time, and runs its tests.
+#   gaps    three parts of os/apps and os/rf in turn: `cargo mutants` puts faults into a part, one at a time, and runs its tests.
 #           What no test notices is a finding
 #
 # At most ONE new issue a run, without a label, so it starts nothing. What was filed once is never filed again, also when it

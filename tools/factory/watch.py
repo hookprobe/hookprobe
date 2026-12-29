@@ -32,14 +32,15 @@ sys.path.insert(0, HERE)
 import find  # noqa: E402
 
 FILMS = "brand/films/"
-# Workspaces whose parts take turns, and the members that hold only checks for the others.
-TURNS = {"os/rf": {"rf-fuzz"}}
+# Workspaces whose parts take turns, and the members without tests of their own: checks for the others, or a tool of the build host.
+TURNS = {"os/apps": {"truth-tool"}, "os/rf": {"rf-fuzz"}}
 NAME_RX = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 MISSED_RX = re.compile(r"^(?P<file>[A-Za-z0-9_./-]+\.rs):(?P<line>\d+):(?P<col>\d+): (?P<what>.+)$")
 SHOWN = 25
 # The parts of a film project that say something about the film. Whoever changes them draws nothing.
 PAPERS = ("state", "stage", "looks", "review", "answers", "delivers", "sources", "references", "brief")
 LABEL = "factory:rf-test"
+WRITES = "os/rf/"         # the only parts for which that type may write a test
 # A crate with a lockfile of its own, measured by hand only (`--part`): the run tells the result and files nothing.
 ALONE_RX = re.compile(r"^os/kernel/[a-z][a-z0-9-]{0,40}$")
 DECLARES = r"^(?P<indent>\s*)(?:export |pub(?:\([a-z]+\))? |async |unsafe |default )*(?:fn|struct|enum|union|trait|mod|const|static|type|def|class|function|interface|let)\s+(?:mut\s+)?{}\b"
@@ -171,8 +172,8 @@ def gaps(root, part, missed, tried=None):
                       + (f"{tried} faults were tried." if tried else ""), "",
                       "| Where | The fault |", "|---|---|", *(f"| `{find.safe(f, 100)}` line {n} | `{clean(w)}` |" for f, n, w in rows[:SHOWN]), *more, "",
                       "Not every line needs a test. A fault that changes nothing anybody can notice, or that another part's tests catch, may stay. Whoever owns this part decides. "
-                      "If all may stay, close this, and the same list is not filed again.", "",
-                      f"A person can have the factory write one test file for them: the label `{LABEL}`."]}]
+                      "If all may stay, close this, and the same list is not filed again.",
+                      *(["", f"A person can have the factory write one test file for them: the label `{LABEL}`."] if part.startswith(WRITES) else [])]}]
 
 
 # ---------------------------------------------------------------- one issue
