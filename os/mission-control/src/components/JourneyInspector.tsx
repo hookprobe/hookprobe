@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 /** JourneyInspector — what is known about the selected box or step, how, and from which records. */
-import { type Component, For, Index, Show, createEffect, createMemo, createSignal } from 'solid-js';
-import { EVIDENCE, KIND_TEXT, stamp, type Journey, type ShownNode, type Step } from '../store/journey';
-import { fetchJson, type EvidenceGraphResponse } from '../store/api';
+import { type Component, For, Index, Show, createMemo } from 'solid-js';
+import { EVIDENCE, KIND_TEXT, seenAt, stamp, wayOf, type Journey, type ShownNode, type Step } from '../store/journey';
 import type { Pick } from './JourneyCanvas';
+import JourneyLinked from './JourneyLinked';
 import Icon from './Icon';
 
 interface Props {
@@ -15,12 +15,12 @@ interface Props {
   way: 'up' | 'down' | null;
   onWay: (w: 'up' | 'down' | null) => void;
   onSameDestination?: () => void;
+  nameOf: (ip: string) => string;
+  onDevice: (ip: string) => void;
   live: boolean;
   /** Playback runs: do not read every step out. */
   quiet: boolean;
 }
-
-const RELATION: Record<string, string> = { has_address: 'has address', connected_to: 'connected to', detected_on: 'detected on' };
 
 const JourneyInspector: Component<Props> = (p) => {
   const node = () => (p.selected?.type === 'node' ? p.nodes.find((n) => n.id === p.selected!.id) : undefined);
@@ -29,23 +29,12 @@ const JourneyInspector: Component<Props> = (p) => {
   const into = () => p.steps.filter((s) => s.to === node()?.id);
   const before = () => p.steps.some((s) => !s.back && s.to === node()?.id);
   const after = () => p.steps.some((s) => !s.back && s.from === node()?.id);
+  const when = createMemo(() => seenAt(p.steps, node()?.id ?? ''));
   /** One short line for a screen reader. The panel itself changes with every poll and every playback step. */
   const said = createMemo(() => {
     const n = node(), s = step();
     return p.quiet ? '' : n ? `Details: ${n.title}` : s ? `Details: ${name(s.from)} ${s.verb} ${name(s.to)}. ${EVIDENCE[s.evidence].word}.` : '';
   });
-
-  // The device's own graph around this address, asked for only when the operator wants it.
-  const [graph, setGraph] = createSignal<EvidenceGraphResponse | null>(null);
-  const [state, setState] = createSignal<'idle' | 'loading' | 'done' | 'none' | 'failed'>('idle');
-  let asked = '';
-  createEffect(() => { const id = node()?.graphId ?? ''; if (id !== asked) { asked = id; setGraph(null); setState('idle'); } });
-  const ask = async (id: string) => {
-    setState('loading');
-    try { const g = await fetchJson<EvidenceGraphResponse>(`/api/evidence/graph?node=${encodeURIComponent(id)}`); if (id === asked) { setGraph(g); setState('done'); } }
-    catch (e) { if (id === asked) setState(/HTTP 404/.test(String(e)) ? 'none' : 'failed'); }
-  };
-  const label = (id: string) => graph()?.nodes.find((n) => n.id === id)?.label || id;
 
   return (
     <section class="pcard ji" aria-label="Details">
@@ -55,6 +44,9 @@ const JourneyInspector: Component<Props> = (p) => {
           <p class="l0-label">{KIND_TEXT[n().kind]}</p>
           <h2 class="ji-title">{n().title}</h2>
           <Index each={n().facts ?? []}>{(f) => <span class="prow"><span>{f()[0]}</span><span>{f()[1]}</span></span>}</Index>
+          <span class="prow"><span>First recorded</span><span>{when().first === null ? 'No time reported' : stamp(when().first!)}</span></span>
+          <Show when={when().last !== when().first}><span class="prow"><span>Last recorded</span><span>{stamp(when().last!)}</span></span></Show>
+          <span class="prow"><span>Records</span><span class="ji-ids">{when().records.join(', ') || 'None'}</span></span>
           <Index each={into()}>{(s) => <p class="ji-why"><b><Icon name={EVIDENCE[s().evidence].icon} inline /> {EVIDENCE[s().evidence].word}:</b> {s().why}</p>}</Index>
           <Show when={before() || after()}>
             <div class="l0-chips" role="group" aria-label="Show part of the path">
@@ -63,18 +55,8 @@ const JourneyInspector: Component<Props> = (p) => {
             </div>
           </Show>
           <Show when={n().kind === 'destination' && p.onSameDestination}><button class="hp-btn" onClick={() => p.onSameDestination!()}>Other traffic to this address</button></Show>
-          <Show when={p.live && n().graphId}>
-            <Show when={state() !== 'done'} fallback={
-              <div>
-                <p class="l0-label">Linked in the evidence graph</p>
-                <For each={graph()?.edges ?? []} fallback={<p class="pcard-note">Nothing is linked to this address.</p>}>{(e) => <span class="prow"><span>{label(e.src)} {RELATION[e.type] ?? e.type}</span><span>{label(e.dst)}</span></span>}</For>
-              </div>
-            }>
-              <button class="hp-btn" disabled={state() === 'loading'} onClick={() => void ask(n().graphId!)}>Show linked evidence</button>
-              <Show when={state() === 'none'}><p class="pcard-note" role="status">The evidence graph holds nothing for this address right now.</p></Show>
-              <Show when={state() === 'failed'}><p class="pcard-note" role="status">Cannot read the evidence graph right now. Try again.</p></Show>
-            </Show>
-          </Show>
+          {/* Keyed: another address starts afresh, a live update of the same one does not. */}
+          <Show when={p.live && n().graphId} keyed>{(start) => <JourneyLinked start={start} nameOf={p.nameOf} onDevice={p.onDevice} />}</Show>
         </>
       )}</Show>
 
@@ -83,6 +65,7 @@ const JourneyInspector: Component<Props> = (p) => {
           <p class="l0-label">Step: {s().verb}</p>
           <h2 class="ji-title">{name(s().from)} → {name(s().to)}</h2>
           <p class="ji-class"><b><Icon name={EVIDENCE[s().evidence].icon} inline /> {EVIDENCE[s().evidence].word}</b> {EVIDENCE[s().evidence].line}</p>
+          <span class="prow"><span>Direction</span><span>{wayOf(s())}</span></span>
           <span class="prow"><span>Time</span><span>{s().ts === null ? 'Not reported' : stamp(s().ts!)}</span></span>
           <span class="prow"><span>Confidence</span><span>{s().confidence === null ? 'Not reported' : `${Math.round(s().confidence! * 100)}%`}</span></span>
           <span class="prow"><span>Recorded by</span><span>{s().source}</span></span>

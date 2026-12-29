@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 /**
- * NetworkHistory — "What this device did with that address" on the incident view (ADR 0089 A4).
+ * NetworkHistory — "What this device did with that address" on the incident view and in a detection's trace (ADR 0089 A4).
  *
- * For the incident's newest detections (at most three, one card row per distinct address) it asks the
+ * For the newest detections it is given (at most three, one card row per distinct address) it asks the
  * device what its evidence graph holds: the connections, the names the address was reached under and
  * how each is known, and how many other devices talk to the same address. Read-only. Rendered only
  * where the device states `graph_explain`.
@@ -41,7 +41,7 @@ const NetworkHistory: Component<{ related: string[] }> = (p) => {
       <div class="pcard" data-network-history>
         <p class="l0-label">Network history</p>
         <Show when={state() === 'loading'}><p class="pcard-note">Asking the device…</p></Show>
-        <Show when={state() === 'error'}><p class="pcard-note">The device did not answer for this incident.</p></Show>
+        <Show when={state() === 'error'}><p class="pcard-note">The device did not answer.</p></Show>
         <Show when={state() === 'done' && rows().length === 0}><p class="pcard-note">These detections have no destination address to look up.</p></Show>
         <For each={rows()}>{(h) => (
           <div data-address={h.address}>

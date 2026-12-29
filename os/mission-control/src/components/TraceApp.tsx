@@ -24,15 +24,16 @@ import { networkView, startNetworkLive } from '../store/networkLive';
 import { SAMPLE_NOW } from '../store/sampleClock';
 import { incidentHref, traceHref } from '../store/routes';
 import {
-  END_TEXT, EVIDENCE, EVIDENCE_ORDER, STEP_MS, advance, buildJourney, carry, deviceName, docFromDetection, docFromFlow, fold, follow, keepFlows, passes, pickRows, stamp, start,
+  END_TEXT, EVIDENCE, EVIDENCE_ORDER, STEP_MS, advance, buildJourney, carry, deviceName, docFromDetection, docFromFlow, fold, follow, keepFlows, moved, passes, pickRows, stamp, start,
   type Evidence, type Journey, type KeptFlow, type LiveFacts, type PathDoc, type Play,
 } from '../store/journey';
 import { demos } from '../store/journeyDemo';
 import AppShell from './AppShell';
 import Icon from './Icon';
-import JourneyCanvas, { type Pick } from './JourneyCanvas';
+import JourneyCanvas, { type Move, type Pick } from './JourneyCanvas';
 import JourneyTimeline from './JourneyTimeline';
 import JourneyInspector from './JourneyInspector';
+import NetworkHistory from './NetworkHistory';
 
 const POLL_MS = 10_000;
 const LIST_MAX = 50;
@@ -138,6 +139,7 @@ const TraceApp: Component = () => {
   const [classes, setClasses] = createSignal<ReadonlySet<Evidence>>(new Set(EVIDENCE_ORDER));
   const [stepWindow, setStepWindow] = createSignal(0);
   const [play, setPlay] = createSignal<Play>({ at: -1, playing: false, dir: 1, speed: 1 });
+  const [move, setMove] = createSignal<Move>(null);
   const steps = () => j()?.steps ?? [];
 
   // Another trace: the whole path is shown and the place it ended is explained. A live update of the same trace changes neither.
@@ -150,6 +152,7 @@ const TraceApp: Component = () => {
       if (sel?.type === 'step' && c.chosen !== sel.id) setSelected(c.chosen ? { type: 'step', id: c.chosen } : null);
       return;
     }
+    setMove(null);
     setPlay((p) => ({ ...p, at: now.steps.length - 1, playing: false }));
     setSelected(now.endNode ? { type: 'node', id: now.endNode } : null);
     setWay(null);
@@ -164,11 +167,13 @@ const TraceApp: Component = () => {
 
   const goTo = (i: number, playing = false) => {
     const at = Math.max(-1, Math.min(steps().length - 1, i));
+    const m = moved(steps(), play().at, at);
     setPlay((p) => ({ ...p, at, playing }));
     setWay(null);
     const s = steps()[at];
     setSelected(s ? { type: 'step', id: s.id } : null);
     if (s && !shown().steps.some((x) => x.id === s.id)) setFolded(new Set<string>());   // the step is inside a folded box: open it
+    setMove(m && { ...m, ms: (STEP_MS / play().speed) * 0.8 });
   };
   const pick = (p: Pick) => {
     if (p?.type === 'step') { goTo(steps().findIndex((s) => s.id === p.id)); return; }
@@ -192,7 +197,7 @@ const TraceApp: Component = () => {
   /** The state of the list this trace comes from. */
   const source = () => (id()?.startsWith('det:') ? detectStatus() : flowsStatus());
   const freshness = () => {
-    if (demo()) return 'DEMO DATA · simulated';
+    if (demo()) return 'DEMO DATA · simulated data';
     if (source() === 'error' || flowsStatus() === 'error') return updated() ? `Not updated since ${stamp(updated())}. Trying again.` : 'The device is not answering. Trying again.';
     if (found().gone) return 'History: the device no longer lists this';
     return `Live · updated ${stamp(updated())}`;
@@ -203,6 +208,8 @@ const TraceApp: Component = () => {
   };
   const filtered = () => !!(device() || dst() || incident() || proto() || windowS() || text());
   const clearFilters = () => { setDevice(''); setDst(''); setIncident(''); setOnly(undefined); setProto(''); setWindowS(0); setText(''); };
+  /** Go back to the list, narrowed to one device or one destination. */
+  const showList = (q: { device?: string; dst?: string }) => { clearFilters(); setDevice(q.device ?? ''); setDst(q.dst ?? ''); setPicking(true); document.querySelector('.tr-pick')?.scrollIntoView({ block: 'start' }); };
   const others = () => j()?.steps.filter((s) => s.alt) ?? [];
   const title = (n: string) => j()?.nodes.find((x) => x.id === n)?.title ?? n;
 
@@ -225,7 +232,7 @@ const TraceApp: Component = () => {
         </div>
 
         <Show when={demo() && !preview()}>
-          <div class="hp-banner hp-banner--sample" role="status"><strong>DEMO DATA</strong> Simulated traffic. Nothing here happened on your network.</div>
+          <div class="hp-banner hp-banner--sample tr-demo" role="status"><strong>DEMO DATA</strong> Simulated data. Nothing here happened on your network.</div>
         </Show>
 
         <details class="pcard tr-pick" open={picking()} onToggle={(e) => setPicking(e.currentTarget.open)} onInput={() => { auto = false; }}>
@@ -247,7 +254,7 @@ const TraceApp: Component = () => {
               <label>Search<input value={text()} onInput={(e) => setText(e.currentTarget.value)} placeholder="address, name or rule" /></label>
               <Show when={filtered()}><button class="hp-btn" onClick={clearFilters}>Clear</button></Show>
             </div>
-            <Show when={dst()}><p class="pcard-note">Only traffic to {dst()}.</p></Show>
+            <Show when={dst()}><p class="pcard-note">Only traffic to {dst()}. A service can have several addresses, so another device may have used it at a different one.</p></Show>
             <Show when={only()}><p class="pcard-note">Only the detections of incident {incident()}.</p></Show>
             <Show when={proto()}><p class="pcard-note">Detections do not report a protocol, so they are left out.</p></Show>
             <Show when={rows().length > 0} fallback={
@@ -311,14 +318,14 @@ const TraceApp: Component = () => {
               <div class="l0-chips" role="group" aria-label="How steps are known: show or fade">
                 <For each={EVIDENCE_ORDER.filter((c) => x().steps.some((s) => s.evidence === c))}>{(c) => (
                   <button class="l0-chip" classList={{ 'is-on': classes().has(c) }} aria-pressed={classes().has(c)} title={EVIDENCE[c].line} onClick={() => toggleClass(c)}>
-                    <svg class={`tr-key jw--${c}`} width="24" height="8" aria-hidden="true"><path class="jw-line" d="M0 4H24" /></svg>
+                    <svg class={`tr-key jw--${c}`} width="24" height="8" aria-hidden="true"><path class="jw-line" d="M0 4H24" /><Show when={c === 'verified'}><path class="jw-core" d="M0 4H24" /></Show></svg>
                     <Icon name={EVIDENCE[c].icon} inline /> {EVIDENCE[c].word}
                   </button>
                 )}</For>
                 <label class="tr-window">Time window<select value={String(stepWindow())} onChange={(e) => setStepWindow(Number(e.currentTarget.value))}><For each={STEP_WINDOWS}>{([v, l]) => <option value={String(v)}>{l}</option>}</For></select></label>
               </div>
               <JourneyCanvas nodes={shown().nodes} steps={shown().steps} dir={dir()} selected={selected()} reached={reached()} lit={lit()}
-                onPick={pick} folded={folded()} onFold={(g) => setFolded((f) => (f.has(g) ? new Set<string>() : new Set([g])))} />
+                onPick={pick} move={move()} folded={folded()} onFold={(g) => setFolded((f) => (f.has(g) ? new Set<string>() : new Set([g])))} />
               <p class="pcard-note">{END_TEXT[x().end].line}{x().note ? ` ${x().note}` : ''}</p>
             </section>
 
@@ -326,8 +333,10 @@ const TraceApp: Component = () => {
               <JourneyTimeline j={x()} play={play()} lit={lit()} onAt={goTo}
                 onPlay={(d) => setPlay((p) => start(p, steps().length, d))} onPause={() => setPlay((p) => ({ ...p, playing: false }))} onSpeed={(speed) => setPlay((p) => ({ ...p, speed }))} />
               <div class="tr-side">
-                <JourneyInspector j={x()} nodes={shown().nodes} steps={shown().steps} selected={selected()} way={way()} onWay={setWay} live={!demo()} quiet={play().playing}
-                  onSameDestination={demo() ? undefined : () => { clearFilters(); setDst(x().destination); setPicking(true); document.querySelector('.tr-pick')?.scrollIntoView({ block: 'start' }); }} />
+                <JourneyInspector j={x()} nodes={shown().nodes} steps={shown().steps} selected={selected()} way={way()} onWay={setWay} nameOf={(ip) => deviceName(ip, facts())} onDevice={(ip) => showList({ device: ip })} live={!demo()} quiet={play().playing}
+                  onSameDestination={demo() ? undefined : () => showList({ dst: x().destination })} />
+                {/* What the graph server holds about this detection's device and address; only where the device has the route (ADR 0089 A4). */}
+                <Show when={!demo()}><NetworkHistory related={[x().id]} /></Show>
                 <section class="pcard" aria-label="Related">
                   <p class="l0-label">Related</p>
                   <Index each={x().related} fallback={<p class="pcard-note">No detection matches this traffic.</p>}>{(r) => (

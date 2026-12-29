@@ -25,6 +25,8 @@ pub mod graphfill;
 #[cfg(feature = "graphtab")]
 pub mod graphsrv;
 #[cfg(feature = "graphtab")]
+pub mod placenum;
+#[cfg(feature = "graphtab")]
 pub mod labeltab;
 pub mod peerkey;
 

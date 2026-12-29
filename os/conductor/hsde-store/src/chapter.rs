@@ -5,11 +5,12 @@
 //! worked out while all of them are read. A [`Sealer`] does that once, with the same code ([`Place`]) that a question over the
 //! log uses, and leaves a [`Note`] with the time in it. A question may then skip segments and still tells every loss.
 //!
-//! **What it does not do:** store anything. The catalogue that keeps chapters on the disk is not built.
+//! **As bytes** ([`write_body`], [`Body`]), for [`crate::catalogue`], in a temporary layout (`HSDECHA0`): name, how many segments and notes
+//! (4 and 4), the length of each segment (4), the segments, the notes (104 each). The encryption tag around it notices damage.
 
 use crate::intake::{Clock, Loss, Many, SOURCES};
-use crate::log::{Entry, Log, LogError, Page, Store};
-use crate::segment::{Numbered, Segment};
+use crate::log::{get, put, u32_at, u64_at, Entry, Log, LogError, Page, Store, ENTRY};
+use crate::segment::{Numbered, Segment, SegmentError};
 
 /// Something that an answer has to tell, with the first and last time it may lie at, in milliseconds since 1970. `None`: nobody
 /// can say when.
@@ -34,7 +35,35 @@ pub struct Place {
     open: u32,
 }
 
+/// In place of a time difference: there is none, and there is no latest time either.
+const NO_OFFSET: i128 = i128::MIN;
+const NO_TIME: i128 = i128::MIN + 1;
+/// Bytes of a [`Place`].
+pub(crate) const PLACE: usize = 28;
+
 impl Place {
+    /// | 0..4 | 4..12 | 12..28 |
+    /// |---|---|---|
+    /// | restarts | last | offset, or why there is none |
+    pub(crate) fn write(&self) -> [u8; PLACE] {
+        let mut b = [0; PLACE];
+        put(&mut b, 0, self.open.to_le_bytes());
+        put(&mut b, 4, self.last.unwrap_or(0).to_le_bytes());
+        // an offset comes from an event with a time, so there is a last time too
+        put(&mut b, 12, self.last.map_or(NO_TIME, |_| self.offset.unwrap_or(NO_OFFSET)).to_le_bytes());
+        b
+    }
+    /// Whoever reads it compares the bytes with what is written for it.
+    pub(crate) fn read(b: &[u8; PLACE]) -> Option<Place> {
+        let (last, offset) = match i128::from_le_bytes(get(b, 12)) {
+            NO_TIME => (None, None),
+            NO_OFFSET => (Some(u64_at(b, 4)), None),
+            // no difference of two times is larger; a question adds to it
+            o if o.unsigned_abs() > u64::MAX.into() => return None,
+            o => (Some(u64_at(b, 4)), Some(o)),
+        };
+        Some(Place { last, offset, open: u32_at(b, 0) })
+    }
     /// Go past one entry.
     pub fn pass(&mut self, tenant: u16, e: &Entry) -> Option<Note> {
         match e {
@@ -153,5 +182,94 @@ impl Sealer {
     /// The chapter, with the segments and notes that the caller made of what it was given.
     pub fn end<'a>(self, segments: &'a [Segment<'a>], notes: &'a [Note]) -> Chapter<'a> {
         Chapter { tenant: self.tenant, sources: self.sources, from: self.from, to: self.page, first: self.first, segments, notes, end: self.place }
+    }
+}
+
+const NAME: &[u8; 8] = b"HSDECHA0";
+const HEAD: usize = 16;
+const NOTE: usize = 24 + ENTRY;
+
+impl Note {
+    /// | 0 | 1 | 8, 16 | 24.. |
+    /// |---|---|---|---|
+    /// | 1 with an entry, 2 damaged | 1 with a time | first and last time | the entry as in the log |
+    fn write(&self) -> [u8; NOTE] {
+        let (entry, span) = match self {
+            Note::Loss(l, span) => (Some(Entry::Loss(*l)), *span),
+            Note::Many(m, span) => (Some(Entry::Many(*m)), *span),
+            Note::Restarts(n, span) => (Some(Entry::Opened(*n)), Some(*span)),
+            Note::Damaged => (None, None),
+        };
+        let mut b = [0; NOTE];
+        put(&mut b, 0, [if entry.is_some() { 1 } else { 2 }, u8::from(span.is_some())]);
+        let (from, to) = span.unwrap_or((0, 0));
+        put(&mut b, 8, from.to_le_bytes());
+        put(&mut b, 16, to.to_le_bytes());
+        put(&mut b, 24, entry.map_or([0; ENTRY], |e| e.write()));
+        b
+    }
+    fn read(b: &[u8; NOTE]) -> Option<Note> {
+        let [kind, timed] = get(b, 0);
+        let span = (timed == 1).then_some((u64_at(b, 8), u64_at(b, 16)));
+        let note = match (kind, Entry::read(&get(b, 24)), span) {
+            (1, Some(Entry::Loss(l)), _) => Note::Loss(l, span),
+            (1, Some(Entry::Many(m)), _) => Note::Many(m, span),
+            (1, Some(Entry::Opened(n)), Some(span)) => Note::Restarts(n, span),
+            (2, None, None) => Note::Damaged,
+            _ => return None,
+        };
+        (note.write() == *b).then_some(note)
+    }
+}
+
+/// A chapter's segments and notes as bytes into `out`: how many. `None`: `out` is too small.
+pub fn write_body(segments: &[&[u8]], notes: &[Note], out: &mut [u8]) -> Option<usize> {
+    let mut used = 0_usize;
+    let mut add = |part: &[u8]| -> Option<()> {
+        out.get_mut(used..used.checked_add(part.len())?)?.copy_from_slice(part);
+        used += part.len();
+        Some(())
+    };
+    add(NAME)?;
+    for n in [segments.len(), notes.len()].into_iter().chain(segments.iter().map(|s| s.len())) {
+        add(&u32::try_from(n).ok()?.to_le_bytes())?;
+    }
+    segments.iter().try_for_each(|s| add(s))?;
+    notes.iter().try_for_each(|n| add(&n.write()))?;
+    Some(used)
+}
+
+/// The bytes of a chapter, opened.
+#[derive(Clone, Copy, Debug)]
+pub struct Body<'a> {
+    lengths: &'a [[u8; 4]],
+    segments: &'a [u8],
+    notes: &'a [[u8; NOTE]],
+}
+
+impl<'a> Body<'a> {
+    /// Exactly what [`write_body`] made.
+    pub fn open(bytes: &'a [u8]) -> Result<Body<'a>, SegmentError> {
+        let open = || {
+            let (head, rest) = bytes.split_first_chunk::<HEAD>()?;
+            let (lengths, rest) = rest.split_at_checked((u32_at(head, 8) as usize).checked_mul(4)?)?;
+            let (lengths, _) = lengths.as_chunks();
+            let all = lengths.iter().map(|l| u64::from(u32::from_le_bytes(*l))).sum::<u64>();
+            let (segments, notes) = rest.split_at_checked(usize::try_from(all).ok()?)?;
+            let (notes, left) = notes.as_chunks();
+            (head.starts_with(NAME) && left.is_empty() && notes.len() == u32_at(head, 12) as usize).then_some(Body { lengths, segments, notes })
+        };
+        open().ok_or(SegmentError::Damaged)
+    }
+    pub fn segments(&self) -> impl Iterator<Item = Result<Segment<'a>, SegmentError>> + use<'a> {
+        let mut rest = self.segments;
+        self.lengths.iter().map(move |l| {
+            let (this, after) = rest.split_at_checked(u32::from_le_bytes(*l) as usize).ok_or(SegmentError::Damaged)?;
+            rest = after;
+            Segment::open(this)
+        })
+    }
+    pub fn notes(&self) -> impl Iterator<Item = Result<Note, SegmentError>> + use<'a> {
+        self.notes.iter().map(|n| Note::read(n).ok_or(SegmentError::Damaged))
     }
 }

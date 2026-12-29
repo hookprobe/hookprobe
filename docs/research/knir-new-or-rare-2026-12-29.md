@@ -100,3 +100,30 @@ is judged with almost nothing learnt, so the count is higher.
 **One more limit, found by Neuro before the count:** strict "new and rare" is not the ceiling where two devices met a place in unclear minutes, as one
 perhaps-contact takes the rarity of the other. Strict "new" is a ceiling, a loose one. So a PASS is called *firm* if strict "new" passes the rule too, and
 otherwise *rarity corner not excluded*, with the figure beside it. The outcomes above stay.
+
+## Result: both rules FAIL
+
+Counted once by Neuro on `main` with the amended tool, recounted by intel-data with its own program, equal in all lines
+([output file](knir-new-or-rare-203-days-results.json)). 27 devices judged, 1,886 device-days, 203 days.
+
+| Whole memory, new and rare | Plain | Strict | Rule |
+|---|---|---|---|
+| Hits | 324 | 1,935 | |
+| For each device-day | **0.172** | 1.026 | at most 0.0476 |
+| Silent device-days | **90.9 %** | 69.3 % | at least 95 % |
+
+**Alert of its own: FAIL. Note beside an alert: FAIL.** Plain fails by itself, so neither the order within a minute nor the rarity corner matters.
+The prediction ("both pass") was wrong. The first count passed on 12.6 days; it must not be quoted without this one.
+
+- **Not a fault of the doubles.** 137 of the 324 are doubles. Without them 187 remain: 0.099 for each device-day and 94.96 % silent. Both still fail
+  (a look after the count, intel-data's).
+- **Longer memory helps less and less** (plain): 659 with 7 days, 454 with 30, 356 with 90, 324 with all. This count gives no reason to keep events longer than 90 days
+  **for this purpose**.
+- **The two counts are not the same measurement.** Besides the longer time, a contact here is any frame by the minute, there the start of a connection. The gap must not
+  be explained by time alone.
+- **A lead, not a result:** only 28 of the 324 have a name (0.015 for each device-day, 99.2 % silent), and 14 of those come from one plug. A rule for named
+  places only would be quiet, and blind to a bare address that nobody looked up, which much malware uses. It would need its own plan, other data and
+  an attack part.
+- **Nothing here says whether an attack would be caught.** The tables are spent for this question.
+
+**What follows:** no alert "new and rare" is built. "First contact on …" may stay a fact that somebody reads while looking into an incident; it raises nothing.

@@ -284,6 +284,10 @@ impl<'a> Segment<'a> {
         self.part(at).map(u64::from_le_bytes)
     }
 
+    /// The segment as it lies in memory.
+    pub fn bytes(&self) -> &'a [u8] {
+        self.bytes
+    }
     /// How many blocks. All hold [`BLOCK`] events but the last.
     pub fn blocks(&self) -> usize {
         self.events.div_ceil(BLOCK)
