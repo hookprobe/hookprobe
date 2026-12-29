@@ -785,7 +785,7 @@ the daily limit; a place counts for the device that brought it; no number twice,
 and when the owner erases the only device that used them. The recording gives 6,642 numbers and leaves nothing out, as reckoned.
 131,072 places take 6 MiB of memory. Names are kept as a keyed hash; their text is the store's. Not on a disk yet, not on heqk.
 
-### A6.3b · K-NIR's answer to "Follow the packet" (2026-12-29; A7 is not decided)
+### A6.3b · K-NIR's answer to "Follow the packet" (2026-12-29; A7 is withdrawn)
 
 [The design](../design/follow-the-packet.md) of Mission Control's trace page proposes new edges (its A7) and a longer walk (its P1). Stage P0 keeps the classes of D2.
 Measured on the same recording ([result](../research/knir-graph-walk-results-2026-12-29.json)):
@@ -806,9 +806,12 @@ Measured on the same recording ([result](../research/knir-graph-walk-results-202
 - **`entered_by` (device → interface) and `decided_by` (device → rule): possible.** Both are bounded by devices and rules. Before they are built, the question they answer
   that the path record does not has to be named.
 
+**Mission Control took this over the same day** (#3316): no walk that runs on by itself, no new node or edge kinds. The way out is a field of the path record,
+and "who else used this" is asked of the kernel as `GET /api/graph/users` (K7).
+
 ### A6.3c · The graph goes into the shipping image (operator, 2026-12-29)
 
-Asked whether the graph goes into the shipped product, the operator said yes. D10 kept it out until then. The yes does not waive a gate, and it covers neither A7 nor HSDE.
+Asked whether the graph goes into the shipped product, the operator said yes. D10 kept it out until then. The yes does not waive a gate, and it does not cover HSDE.
 **HomePods builds it and says when it is ready.** What this record shows as open for it:
 
 | Open | Whose |
