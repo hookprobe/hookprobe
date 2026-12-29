@@ -63,7 +63,7 @@
     {"topic": "Severity words", "rule": "Exactly five, in this order, capitalized as labels: Critical, High, Medium, Low, Info. No synonyms.", "right": "High: 3 devices", "wrong": "Severe, Urgent, Major, P1"}
   ],
   "terms": [
-    {"canonical": "HookProbe", "is": "The brand, owned by FORENSICS SRL. Also the short name once HookProbe OS has been named in full.", "never": ["Hookprobe", "HOOKPROBE", "Hook Probe", "Hook-Probe"]},
+    {"canonical": "HookProbe", "is": "The brand, owned by FORENSICS SRL. Also the short name once HookProbe OS has been named in full. It is not a company: no contract, invoice or legal text names it as a party, and no company form stands behind it.", "never": ["Hookprobe", "HOOKPROBE", "Hook Probe", "Hook-Probe", "HookProbe B.V.", "HookProbe BV", "HookProbe OÜ", "HookProbe SRL", "HookProbe Ltd", "HookProbe Limited", "HookProbe Inc", "HookProbe LLC", "HookProbe GmbH", "HookProbe Technologies"]},
     {"canonical": "HookProbe OS", "is": "The software. Always this name, on every platform. Written in full on first mention.", "never": ["HookProbeOS", "HookProbe-OS", "Hookprobe OS", "HookProbe Os", "HookprobeOS"]},
     {"canonical": "Mission Control", "is": "The operator console of HookProbe OS, served by the device.", "never": ["Mission control", "mission control", "MissionControl"]},
     {"canonical": "heqk", "is": "The microkernel under HookProbe OS. Always lower case, also in headings; reword a sentence so it does not start with it.", "never": ["HEQK", "Heqk"]},

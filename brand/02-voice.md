@@ -52,7 +52,7 @@ sentence, 25 words at most. If a technical term is needed, explain it the first 
 <!-- BEGIN GENERATED:terms -->
 | Write | What it is | Never write |
 |---|---|---|
-| **HookProbe** | The brand, owned by FORENSICS SRL. Also the short name once HookProbe OS has been named in full. | Hookprobe, HOOKPROBE, Hook Probe, Hook-Probe |
+| **HookProbe** | The brand, owned by FORENSICS SRL. Also the short name once HookProbe OS has been named in full. It is not a company: no contract, invoice or legal text names it as a party, and no company form stands behind it. | Hookprobe, HOOKPROBE, Hook Probe, Hook-Probe, HookProbe B.V., HookProbe BV, HookProbe OÜ, HookProbe SRL, HookProbe Ltd, HookProbe Limited, HookProbe Inc, HookProbe LLC, HookProbe GmbH, HookProbe Technologies |
 | **HookProbe OS** | The software. Always this name, on every platform. Written in full on first mention. | HookProbeOS, HookProbe-OS, Hookprobe OS, HookProbe Os, HookprobeOS |
 | **Mission Control** | The operator console of HookProbe OS, served by the device. | Mission control, mission control, MissionControl |
 | **heqk** | The microkernel under HookProbe OS. Always lower case, also in headings; reword a sentence so it does not start with it. | HEQK, Heqk |
