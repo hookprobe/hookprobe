@@ -4,6 +4,8 @@
 //! This is a bit-exact port of `tools/neuro-research/graph_table_ref.py`, which is the measured table of
 //! `graph_budget3.py` plus the node buckets a fixed layout needs. That file is the specification;
 //! `tests/graphtab.rs` replays its workload and checks every checkpoint.
+//! One difference since 2026-12-29 (ADR 0089 A6): an event older than the edge's last one does not move `last` back
+//! here. The reference takes every time as given; its workloads are in time order, so the checkpoints are the same.
 //!
 //! Edges: `asked` device -> name, `answered` name -> address, `connected` device -> address with the port
 //! and protocol on the edge, and one "many ports" edge per (device, address, protocol) once the port cap is
@@ -636,9 +638,19 @@ impl<const E: usize, const N: usize> GraphTab<E, N> {
         }
     }
 
+    /// Seen again. An event older than the last one (a refill from a store that arrives after live traffic) counts,
+    /// and may move the first hour back; it never moves `last` back.
     fn touch(&mut self, i: usize, ts: u32) {
         let e = &mut self.edges[i];
-        e.last = ts;
+        if ts >= e.last {
+            e.last = ts;
+        } else {
+            // hours are 16 bits and wrap: compared as distances before `last`
+            let (last_h, h) = ((e.last / 3600) as u16, (ts / 3600) as u16);
+            if last_h.wrapping_sub(h) > last_h.wrapping_sub(e.first_h) {
+                e.first_h = h;
+            }
+        }
         e.count = e.count.saturating_add(1);
     }
 
@@ -797,6 +809,27 @@ mod tests {
         };
         assert_eq!(e[0], EdgeView { kind: Kind::Asked, from: 1, to: 5, port: 0, last: 12, count: 2, first_h: 0, class: 0 });
         assert_eq!(e[1], EdgeView { kind: Kind::Tcp, from: 1, to: 77, port: 443, last: 20, count: 2, first_h: 0, class: 0 });
+    }
+
+    #[test]
+    fn an_older_event_never_makes_an_edge_older() {
+        const H: u32 = 3600;
+        let mut t: GraphTab<64, 64> = GraphTab::new(A2);
+        t.asked(1, 5, 50 * H);
+        t.asked(1, 5, 40 * H); // from a store, after the live one
+        t.asked(1, 5, 45 * H);
+        let e = t.edges().next().unwrap();
+        assert_eq!((e.last, e.first_h, e.count), (50 * H, 40, 3));
+        t.asked(1, 5, 60 * H);
+        let e = t.edges().next().unwrap();
+        assert_eq!((e.last, e.first_h, e.count), (60 * H, 40, 4));
+        // across the wrap of the 16-bit hour
+        let w = 65_536 * H;
+        t.asked(2, 6, w + 2 * H);
+        t.asked(2, 6, w - 3 * H);
+        t.asked(2, 6, w + H);
+        let e = t.edges().find(|e| e.from == 2).unwrap();
+        assert_eq!((e.last, e.first_h), (w + 2 * H, 65_533));
     }
 
     #[test]

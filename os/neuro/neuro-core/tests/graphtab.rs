@@ -217,3 +217,57 @@ fn graphtab_golden_a2() {
         ns / cfg.ops as u128
     );
 }
+
+/// ADR 0089 A6: a table refilled from the stored events of the last window is the table that never stopped, also when
+/// live traffic came first and the stored events after it. Within the quotas and the port cap; `examples/graph_refill.rs`
+/// says what is left of it on a recording, where they are reached.
+#[test]
+fn a_refill_from_the_last_window_gives_the_same_graph() {
+    const DAY: u32 = 86_400;
+    let mut r = Rng(0x0089A6);
+    let mut ev: Vec<(u8, u8, u64, u64, u16, u32)> = Vec::new();
+    let mut ts = 1_000 * DAY;
+    for _ in 0..40_000 {
+        ts += (r.next() % 90) as u32; // about 20 days
+        let (dev, a, n) = ((r.next() % 12) as u8, splitmix64(r.next() % 150), splitmix64((1 << 40) | (r.next() % 30)));
+        if r.next().is_multiple_of(3) {
+            ev.push((0, dev, n, 0, 0, ts));
+        } else {
+            ev.push((1, dev, a, 0, [443, 80, 22][(r.next() % 3) as usize], ts));
+            if r.next().is_multiple_of(2) {
+                ev.push((2, dev, n, a, 0, ts));
+            }
+        }
+    }
+    let put = |t: &mut GraphTab<16384, 1024>, e: &(u8, u8, u64, u64, u16, u32)| match e.0 {
+        0 => t.asked(e.1, e.2, e.5),
+        1 => {
+            t.connected(e.1, e.2, Proto::Tcp, e.4, e.5);
+        }
+        _ => t.answered(e.2, e.3, e.1, e.5),
+    };
+    let all = |t: &GraphTab<16384, 1024>| {
+        let mut v: Vec<_> = t.edges().map(|e| (e.kind, e.from, e.to, e.port, e.last)).collect();
+        v.sort();
+        v
+    };
+    let (mut live, mut hour) = (GraphTab::<16384, 1024>::new(A2), ev[0].5);
+    for e in &ev {
+        while e.5 >= hour {
+            live.sweep(hour);
+            hour += 3_600;
+        }
+        put(&mut live, e);
+    }
+    live.sweep(ts);
+    let from = ev.partition_point(|e| e.5 <= ts - 7 * DAY);
+    let want = all(&live);
+    assert!(from > 10_000 && want.len() > 4_000 && live.c.evictions == 0, "{from} {} {:?}", want.len(), live.c);
+    for late in [0, 3_600, 3 * DAY] {
+        let cut = ev.partition_point(|e| e.5 < ts - late);
+        let mut t = GraphTab::<16384, 1024>::new(A2);
+        ev[cut..].iter().chain(&ev[from..cut]).for_each(|e| put(&mut t, e));
+        t.sweep(ts);
+        assert!(all(&t) == want, "stored events after {late} s of live ones");
+    }
+}
