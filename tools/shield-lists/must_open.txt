@@ -52,7 +52,6 @@ fonts.gstatic.com
 ajax.googleapis.com
 # Functions pages need, refused as own names in doc 134
 www.recaptcha.net
-www.google.com.recaptcha.net
 syndication.x.com
 firebaseinstallations.googleapis.com
 firebaseremoteconfig.googleapis.com
