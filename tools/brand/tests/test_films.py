@@ -1,0 +1,368 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+"""The film studio must refuse what is wrong: a film without a story, a claim without proof, a file that a platform would not take.
+Each test starts from something right and breaks one thing. Only the last one needs Blender: it makes a bad film and measures it."""
+import copy
+import hashlib
+import json
+import os
+import shutil
+import struct
+import sys
+import tempfile
+import unittest
+import urllib.error
+import urllib.request
+import wave
+import zlib
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+
+import build  # noqa: E402
+import film  # noqa: E402
+import film_check  # noqa: E402
+import film_page  # noqa: E402
+import film_screen  # noqa: E402
+import story  # noqa: E402
+import tokens as tk  # noqa: E402
+
+ROOT = tk.repo_root()
+MOTION = film.read(os.path.join(ROOT, "brand/motion.json"))
+FILMS = {f["id"]: f for _, f in story.films(ROOT)}
+
+
+class Story(unittest.TestCase):
+    """A film is not drawn before its story is whole (ADR 0096, D2)."""
+
+    def setUp(self):
+        self.film = copy.deepcopy(FILMS["follow-the-dot"])
+
+    def said(self, text):
+        found = story.findings(ROOT, self.film)
+        self.assertTrue(any(text in f for f in found), f"“{text}” not in {found}")
+
+    def test_the_films_we_have_are_complete(self):
+        self.assertEqual({k: story.findings(ROOT, f) for k, f in FILMS.items()}, {k: [] for k in FILMS})
+
+    def test_every_answer_is_needed(self):
+        for key, question in story.STORY.items():
+            with self.subTest(key):
+                self.film = copy.deepcopy(FILMS["follow-the-dot"])
+                self.film["story"][key] = "yes"                      # an answer of one word is no answer
+                self.said(question.lower())
+
+    def test_a_scene_needs_its_fields(self):
+        for key in story.SCENE:
+            if key not in ("id", "from", "to"):
+                with self.subTest(key):
+                    self.film = copy.deepcopy(FILMS["follow-the-dot"])
+                    del self.film["scenes"][2][key]
+                    self.said(f"lacks {key}")
+
+    def test_no_storyboard(self):
+        self.film["scenes"] = []
+        self.said("there is no storyboard")
+
+    def test_a_gap_in_time(self):
+        self.film["scenes"][3]["from"] += 1
+        self.said("the one before ends at")
+
+    def test_scenes_that_end_too_early(self):
+        self.film["seconds"] += 5
+        self.said("and the film at")
+
+    def test_a_scene_without_proof(self):
+        self.film["scenes"][2]["proof"] = []
+        self.said("names no proof")
+
+    def test_a_proof_that_is_not_there(self):
+        self.film["scenes"][2]["proof"] = ["no-such-claim"]
+        self.said("there is no claim and no file no-such-claim")
+
+    def test_a_kind_that_does_not_exist(self):
+        self.film["scenes"][2]["kind"] = "magic"
+        self.said("`kind` is one of")
+
+    def test_a_claim_that_is_not_approved(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, "brand/records/claims"))
+            for state, right in (("review", False), ("approved", True)):
+                with open(os.path.join(root, "brand/records/claims/a.json"), "w", encoding="utf-8") as fh:
+                    json.dump({"state": state}, fh)
+                small = {**copy.deepcopy(FILMS["open-an-alert"])}
+                small["scenes"][0]["proof"] = ["a"]
+                self.assertEqual(any("not approved" in f for f in story.findings(root, small)), not right, state)
+
+    def test_made_up_data_says_so(self):
+        for g in self.film["words"]:
+            for p in g["parts"]:
+                p["text"] = p.get("text", "").replace("Sample data", "Our console")
+        self.said("with made-up data")
+
+    def test_a_plan_says_that_it_is_one(self):
+        for g in self.film["words"]:
+            for p in g["parts"]:
+                p["text"] = p.get("text", "").replace("aim", "work").replace("pre-release", "version 1")
+        self.said("is planned, and no word on screen says so")
+
+    def test_words_that_nobody_can_read_in_time(self):
+        g = self.film["words"][0]
+        g["out"] = g["in"] + 1
+        self.said("reading takes")
+
+    def test_a_long_sentence(self):
+        self.film["words"][0]["parts"][0].update(style="head", text="One two three four five six seven eight nine ten.")
+        self.said("has more than 9 words")
+
+    def test_a_small_picture_needs_an_idea_and_a_takeaway_only(self):
+        self.film = copy.deepcopy(FILMS["open-an-alert"])
+        self.assertEqual(story.findings(ROOT, self.film), [])
+        self.film["story"].pop("idea")
+        self.said("idea in one sentence")
+
+    def test_the_name_of_the_folder(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, "brand/films/other"))
+            with open(os.path.join(root, "brand/films/other/film.json"), "w", encoding="utf-8") as fh:
+                json.dump(FILMS["open-an-alert"], fh)
+            self.assertTrue(any("the folder has the name" in f for f in story.all_findings(root)))
+
+    def test_the_page_for_people_has_every_scene(self):
+        for name, f in FILMS.items():
+            text = story.page(f)
+            for s in f["scenes"]:
+                self.assertIn(f"**{s['id']}.**", text, name)
+
+
+class Motion(unittest.TestCase):
+    def test_every_time_is_a_name_of_the_tokens_or_for_films_only(self):
+        t = tk.Tokens(tk.load(ROOT))
+        for x in MOTION["timing"]:
+            with self.subTest(x["id"]):
+                self.assertEqual("value" in x, "ms" not in x)
+                if "value" in x:
+                    self.assertGreater(film.ms(t, x["value"]), 0)
+
+    def test_every_movement_has_a_still_version_and_a_place(self):
+        for p in MOTION["primitives"]:
+            with self.subTest(p["id"]):
+                self.assertTrue(p["still"] and p["says"] and p["does"])
+                self.assertTrue(p["films"], "a movement that no film uses is not proven")
+                self.assertLessEqual(set(p["films"]), set(FILMS))
+
+    def test_nothing_is_approved_without_the_operator(self):
+        self.assertEqual(MOTION["state"], "proposed")
+        self.assertEqual({f["state"] for f in FILMS.values()}, {"proposed"})
+
+    def test_the_tables_come_from_the_data(self):
+        ctx = {"motion": MOTION}
+        t = tk.Tokens(tk.load(ROOT))
+        for name, rows in (("motion-primitives", MOTION["primitives"]), ("motion-cards", MOTION["primitives"]), ("motion-timing", MOTION["timing"]), ("motion-platforms", MOTION["platforms"]), ("motion-sound", MOTION["sound"]["voices"])):
+            self.assertEqual(len(build.REGIONS[name](t, ctx).splitlines()), len(rows) + 2, name)
+
+
+def box(name, body=b""):
+    return struct.pack(">I", len(body) + 8) + name.encode() + body
+
+
+def mp4(index_first=False, edits=True):
+    """The smallest file that has everything facts() reads: 60 pictures in 2 seconds, one stereo sound track."""
+    data = box("mdat", b"PICTURES")
+    head = box("ftyp", b"isom")
+
+    def track(kind, scale, length, sample, count, where):
+        table = box("stbl", box("stsd", bytes(4) + struct.pack(">I", 1) + struct.pack(">I", len(sample) + 4) + sample) + box("stsz", bytes(8) + struct.pack(">I", count)) + box("stco", bytes(4) + struct.pack(">II", 1, where)))
+        media = box("mdia", box("mdhd", bytes(12) + struct.pack(">II", scale, length) + bytes(4)) + box("hdlr", bytes(8) + kind + bytes(12)) + box("minf", table))
+        return box("trak", (box("edts", box("elst", bytes(8))) if edits else b"") + media)
+    picture = b"avc1" + bytes(24) + struct.pack(">HH", 1080, 1920) + bytes(50) + b"avcC" + bytes([1, 100, 0, 40])
+    sound = b"mp4a" + bytes(16) + struct.pack(">HH", 2, 16) + bytes(4) + struct.pack(">I", 48000 << 16)
+
+    def moov(where):
+        return box("moov", track(b"vide", 30, 60, picture, 60, where) + track(b"soun", 48000, 96000, sound, 94, where))
+    if index_first:
+        return head + moov(len(head) + len(moov(0)) + 8) + data
+    return head + data + moov(len(head) + 8)
+
+
+class File(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.dir.name, "a.mp4")
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def put(self, data):
+        with open(self.path, "wb") as fh:
+            fh.write(data)
+
+    def test_it_reads_what_the_file_says(self):
+        self.put(mp4())
+        f = film.facts(self.path)
+        self.assertEqual((f["size"], f["fps"], f["seconds"], f["profile"], f["video"]), ([1080, 1920], 30, 2, 100, "avc1"))
+        self.assertEqual((f["audio"], f["rate"], f["channels"], f["audio_seconds"]), ("mp4a", 48000, 2, 2))
+        self.assertEqual((f["index first"], f["edit list"]), (False, True))
+
+    def test_the_index_goes_to_the_front_and_still_finds_the_pictures(self):
+        self.put(mp4())
+        film.tidy(self.path)
+        f = film.facts(self.path)
+        self.assertEqual((f["index first"], f["edit list"]), (True, False))
+        with open(self.path, "rb") as fh:
+            data = fh.read()
+        places = [struct.unpack(">I", data[a + h + 8:a + h + 12])[0] for a, h, _ in film.find(data, "stco")]
+        self.assertEqual([data[p:p + 8] for p in places], [b"PICTURES"] * 2)
+
+    def test_a_file_that_is_right_stays_as_it_is(self):
+        self.put(mp4(index_first=True, edits=False))
+        film.tidy(self.path)
+        with open(self.path, "rb") as fh:
+            self.assertEqual(fh.read(), mp4(index_first=True, edits=False))
+
+    def test_captions(self):
+        self.assertEqual([film.stamp(s) for s in (0, 1.9996, 59.9999, 3661.5)], ["00:00:00,000", "00:00:02,000", "00:01:00,000", "01:01:01,500"])
+        text = film.captions({"words": [{"in": 1, "out": 3, "parts": [{"text": "One dot."}, {"style": "logo"}]}], "sounds": [{"in": 0, "out": 1, "sound": "a low tone"}]})
+        self.assertEqual(text, "1\n00:00:00,000 --> 00:00:01,000\n[a low tone]\n\n2\n00:00:01,000 --> 00:00:03,000\nOne dot.\n\n")
+
+
+class Check(unittest.TestCase):
+    """The check of a finished film: a right one passes, and each fault is named."""
+    COLOURS = {"ground": [27, 43, 54], "lit": [238, 184, 104], "event": [211, 63, 73]}
+
+    def setUp(self):
+        self.film = {"fps": 30, "seconds": 4, "words": [{"id": "one", "in": 0, "out": 3, "parts": [{"after": 0}]}]}
+        self.form = {"size": [1080, 1920], "safe": [270, 96, 380, 96]}
+        self.facts = {"size": [1080, 1920], "fps": 30, "seconds": 4.0, "audio_seconds": 4.0, "video": "avc1", "profile": 100, "audio": "mp4a", "rate": 48000, "channels": 2, "index first": True, "edit list": False, "bytes": 4e6}
+        self.seen = {"light": [0.1] * 120, "change": [0.01] * 120, "flashes": 0, "flash_at": 0, "words": [{"id": "one", "contrast": 12.0}], "ground": [27, 43, 54], "near": {"lit": 150, "event": 0}, "sound": {"lufs": -14.0, "peak": -1.0}}
+        self.side = {"words": [{"id": "one", "box": [96, 300, 700, 500], "lines": 2}]}
+
+    def wrong(self):
+        return [r[1] for r in film_check.judge(self.film, "9x16", self.form, MOTION, self.facts, self.seen, self.side, self.COLOURS) if not r[3]]
+
+    def test_a_right_film(self):
+        self.assertEqual(self.wrong(), [])
+
+    def test_each_fault_is_named(self):
+        dark, still = [0.1] * 50 + [0.0] * 20 + [0.1] * 50, [0.01] * 10 + [0.0] * 70 + [0.01] * 40
+        self.film["words"].append({"id": "two", "in": 3.2, "out": 4, "parts": [{"after": 0}]})
+        for part, change, name in (
+                ("facts", {"size": [1920, 1080]}, "Size"), ("facts", {"fps": 25}, "Pictures a second"), ("facts", {"seconds": 5.0}, "Length"), ("facts", {"audio_seconds": 3.0}, "Length"), ("facts", {"video": "hvc1"}, "Codec"),
+                ("facts", {"channels": 1}, "Codec"), ("facts", {"index first": False}, "Index in front, no edit list"), ("facts", {"edit list": True}, "Index in front, no edit list"), ("seen", {"light": dark}, "Longest black stretch"),
+                ("seen", {"change": still}, "Longest stretch without movement"), ("seen", {"flashes": 4, "flash_at": 1.0}, "Flashes in one place within a second"), ("seen", {"words": [{"id": "one", "contrast": 3.0}]}, "Contrast of “one”"),
+                ("side", {"words": [{"id": "one", "box": [96, 100, 700, 300], "lines": 2}]}, "In the free area"), ("side", {"words": [{"id": "one", "box": [96, 300, 1070, 500], "lines": 2}]}, "In the free area"),
+                ("side", {"words": [{"id": "one", "box": [96, 300, 700, 1200], "lines": 8}]}, "Lines"), ("seen", {"ground": [40, 43, 54]}, "Ground of the last picture"), ("seen", {"near": {"lit": 0, "event": 0}}, "Lit dot in the last picture"),
+                ("seen", {"near": {"lit": 150, "event": 9}}, "No red in the last picture"), ("seen", {"sound": {"lufs": -20.0, "peak": -1.0}}, "Loudness"), ("seen", {"sound": {"lufs": None, "peak": -90.0}}, "Loudness"), ("seen", {"sound": {"lufs": -14.0, "peak": 0.0}}, "Highest point")):
+            with self.subTest(name, change=str(change)[:60]):
+                was = copy.deepcopy(getattr(self, part))
+                getattr(self, part).update(change)
+                self.assertEqual(self.wrong(), [name])
+                setattr(self, part, was)
+
+    def test_where_a_file_may_be_posted(self):
+        rows = lambda f, small=None: {p: ok for p, _, ok in film_check.places(MOTION, "9x16", f, small)}
+        self.assertTrue(all(rows({**self.facts, "seconds": 25.0, "bytes": 12e6}).values()))
+        large = {**self.facts, "seconds": 25.0, "bytes": 32e6}
+        self.assertEqual([p for p, ok in rows(large).items() if not ok], ["WhatsApp status"])
+        self.assertTrue(rows(large, {**large, "bytes": 12e6})["WhatsApp status"])      # the small copy is for that
+        self.assertFalse(rows({**large, "seconds": 75.0})["Instagram story"])
+
+    def test_a_source_that_changed_is_named(self):
+        with tempfile.TemporaryDirectory() as root:
+            with open(os.path.join(root, "a.py"), "wb") as fh:
+                fh.write(b"one")
+            side = {"sources": {"a.py": hashlib.sha256(b"one").hexdigest(), "gone.py": "0"}}
+            self.assertEqual(film_check.changed(root, side), ["gone.py"])
+            with open(os.path.join(root, "a.py"), "wb") as fh:
+                fh.write(b"two")
+            self.assertEqual(film_check.changed(root, side), ["a.py", "gone.py"])
+
+    def test_the_report_leaves_the_questions_open(self):
+        f = FILMS["one-node"]
+        rows = film_check.judge(self.film, "9x16", self.form, MOTION, self.facts, self.seen, self.side, self.COLOURS)
+        one = {"file": "a.mp4", "sha": "0" * 64, "with": ["Blender"], "changed": [], "rows": rows, "places": []}
+        text, good = film_check.report(f, {"9x16": one}, ROOT)
+        self.assertTrue(good)
+        self.assertEqual(text.count("- [ ] "), len(film_check.QUESTIONS))
+        text, good = film_check.report(f, {"9x16": {**one, "rows": [("File", "Size", "1 × 1", False)]}}, ROOT)
+        self.assertFalse(good)
+        self.assertIn("Something is wrong", text)
+
+
+BLENDER = next((b for b in map(shutil.which, film.BLENDERS) if b), None)
+
+
+@unittest.skipUnless(BLENDER, "Blender is not on this computer")
+class BadFilm(unittest.TestCase):
+    """Three seconds with everything that must not be in a film. The measuring itself is what is tested here."""
+    SIZE, SEC = [270, 480], 3
+
+    def picture(self, path, ground, box):
+        w, h = self.SIZE
+        plain = bytes(ground) * w
+        with_box = bytes(ground) * 95 + bytes(box) * 80 + bytes(ground) * (w - 175)      # 80 by 80 points: a twentieth of the picture
+        rows = b"".join(b"\0" + (with_box if 250 <= y < 330 else plain) for y in range(h))
+        part = lambda name, body: struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
+        with open(path, "wb") as fh:
+            fh.write(b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress(rows)) + part(b"IEND", b""))
+
+    def test_strobing_black_red_and_too_loud_are_all_seen(self):
+        t = tk.Tokens(tk.load(ROOT))
+        ground, red = film.rgb(t.hex("color.dark.surface.brand")), film.rgb(t.hex("color.signal.raspberry"))
+        colours = {"ground": ground, "lit": film.rgb(t.hex("color.dark.brand.accent")), "event": red}
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "pictures"))
+            for i in range(self.SEC * 30):
+                look = (ground, [255] * 3 if i // 3 % 2 else ground) if i < 40 else ([0] * 3,) * 2 if i < 70 else ([90, 43, 54], red)
+                self.picture(os.path.join(d, "pictures", f"{i:04d}.png"), *look)
+            with wave.open(os.path.join(d, "loud.wav"), "wb") as w:
+                w.setnchannels(2)
+                w.setsampwidth(2)
+                w.setframerate(48000)
+                w.writeframes((struct.pack("<hh", 32000, 32000) * 55 + struct.pack("<hh", -32000, -32000) * 55) * (48000 * self.SEC // 110))
+            path, result = os.path.join(d, "bad.mp4"), os.path.join(d, "result.json")
+            film.blender(BLENDER, "film_cut.py", {"do": "cut", "fps": 30, "size": self.SIZE, "pictures": os.path.join(d, "pictures"), "sound": os.path.join(d, "loud.wav"), "out": path, "video": 3000, "audio": 192}, d, "cut")
+            words = [{"id": "a", "in": 0, "out": 1, "lines": 1, "box": [10, 10, 100, 40]}]
+            with mock.patch("sys.stdout"):
+                film.blender(BLENDER, "film_measure.py", {"film": path, "fps": 30, "size": self.SIZE, "percent": 60, "work": d, "result": result, "words": words, "colours": colours}, d, "measure")
+            seen, facts = film.read(result), film.facts(path)
+        self.assertGreater(seen["flashes"], 3)
+        one = {"fps": 30, "seconds": self.SEC, "words": [{"id": "a", "in": 0, "out": 1, "parts": [{"after": 0}]}]}
+        rows = film_check.judge(one, "9x16", {"size": self.SIZE, "safe": [0, 0, 0, 0]}, MOTION, facts, seen, {"words": words}, colours)
+        self.assertEqual([r[1] for r in rows if not r[3]], ["Index in front, no edit list", "Longest black stretch", "Flashes in one place within a second", "Contrast of “a”", "Ground of the last picture",
+                                                            "Lit dot in the last picture", "No red in the last picture", "Loudness", "Highest point"])
+
+
+class Pages(unittest.TestCase):
+    def test_the_site_answers_like_the_device(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("incident", "queue"):
+                os.makedirs(os.path.join(folder, "investigate", name))
+                with open(os.path.join(folder, "investigate", name, "index.html"), "w", encoding="utf-8") as fh:
+                    fh.write(name)
+            site = film_page.Site(folder, {"/api/health": {"ok": True}})
+            get = lambda path: urllib.request.urlopen(site.url + path, timeout=5).read().decode()
+            try:
+                self.assertEqual(get("/investigate/inc%3Aheqk%3A1/"), "incident")
+                self.assertEqual(get("/investigate/queue/"), "queue")
+                self.assertEqual(json.loads(get("/api/health")), {"ok": True})
+                for path in ("/api/none", "/other/", "/../../etc/hosts"):
+                    with self.assertRaises(urllib.error.HTTPError) as e:
+                        get(path)
+                    e.exception.close()
+                    self.assertEqual(e.exception.code, 404, path)
+                self.assertEqual(site.server.server_address[0], "127.0.0.1")
+            finally:
+                site.close()
+
+    def test_the_stage_shows_the_mark_below_the_page_and_never_over_it(self):
+        value = {"answer": 1, "press": 1, "look": 1, "easeIn": "linear", "standard": "linear"}
+        f, states = FILMS["open-an-alert"], [{"at": 0, "file": "state-000.png"}]
+        text, size = film_screen.stage(f, states, value, "Sample data")
+        self.assertIn("<p>Sample data</p>", text)
+        self.assertGreater(size[1], f["page"]["size"][1])
+        self.assertEqual(film_screen.stage(f, states, value, "")[1], f["page"]["size"])
+
+
+if __name__ == "__main__":
+    unittest.main()

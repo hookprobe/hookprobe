@@ -1,0 +1,51 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+<!-- The movements of brand/10-motion.md on a page: CSS alone, the durations and curves of tokens.css, only `transform` and `opacity`.
+     It plays once. Whoever wants less motion gets the finished picture at once. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Motion on a page</title>
+<link rel="stylesheet" href="../dist/tokens.css"><link rel="stylesheet" href="../dist/type.css"><link rel="stylesheet" href="../dist/components.css"><link rel="stylesheet" href="layout.css">
+<style>
+.scene{position:relative;overflow:hidden;min-height:20rem;display:grid;align-items:center}
+.scene svg{position:absolute;inset:0 0 auto auto;width:352px;height:320px}
+.scene .page{width:100%}
+.scene .words{max-width:calc(100% - 20rem)}
+.line{display:block}
+.dot,.signal{fill:none;stroke-linecap:round;stroke-width:3}
+.signal path{stroke:var(--hp-color-text-on-brand);opacity:0}
+.hit,.ring{transform-box:fill-box;transform-origin:center}
+/* words never stand on dots: beside them, or below them where there is no room */
+@media (max-width:60rem){.scene svg{position:static;justify-self:end}.scene .words{max-width:none}}
+@media (prefers-reduced-motion:no-preference){
+/* the grid wakes, one dot lights up, its ring opens, the signal walks, and then the words arrive: one after another */
+.scene{--t1:var(--hp-motion-duration-slower);--t2:calc(var(--t1) + var(--hp-motion-duration-slower));--t3:calc(var(--t2) + var(--hp-motion-duration-slower));--t4:calc(var(--t3) + var(--hp-motion-duration-pulse) / 2)}
+.wake{animation:appear var(--hp-motion-duration-slower) var(--hp-motion-easing-enter) both}
+.hit{animation:light var(--hp-motion-duration-slower) var(--hp-motion-easing-enter) var(--t1) both}
+.ring{animation:open var(--hp-motion-duration-slower) var(--hp-motion-easing-enter) var(--t2) both}
+.signal path{animation:pass var(--hp-motion-duration-slower) var(--hp-motion-easing-standard) both;animation-delay:calc(var(--t3) + var(--hp-motion-duration-fast) * var(--hop))}
+.signal path:nth-child(1){--hop:0}.signal path:nth-child(2){--hop:1.4}.signal path:nth-child(3){--hop:2.6}.signal path:nth-child(4){--hop:3.6}.signal path:nth-child(5){--hop:4.5}.signal path:nth-child(6){--hop:5.3}.signal path:nth-child(7){--hop:6}
+.line{animation:arrive var(--hp-motion-duration-slower) var(--hp-motion-easing-enter) both;animation-delay:calc(var(--t4) + var(--hp-motion-duration-fast) * var(--row,0))}
+.line.second{--row:4}.line.third{--row:8}
+}
+@keyframes appear{from{opacity:0}}
+@keyframes light{from{opacity:0;transform:scale(.375)}}
+@keyframes open{from{opacity:0;transform:scale(.4)}}
+@keyframes pass{40%{opacity:1}}
+@keyframes arrive{from{opacity:0;transform:translateY(var(--hp-space-12))}}
+</style>
+</head>
+<body>
+<main>
+<section class="hp-hero ink web-top scene">
+<svg viewBox="0 0 352 320" aria-hidden="true"><defs class="web-dots"><pattern id="nodes" width="16" height="16" patternUnits="userSpaceOnUse"><circle class="grid" cx="8" cy="8" r="1.5"/></pattern></defs>
+<g class="web-dots wake"><rect width="352" height="320" fill="url(#nodes)"/></g>
+<g class="signal"><path d="M216 152h0M232 136h0M232 168h0M248 152h0"/><path d="M200 152h0M216 136h0M216 168h0M232 120h0M232 184h0M248 136h0M248 168h0M264 152h0"/><path d="M184 152h0M200 136h0M200 168h0M216 120h0M216 184h0M232 104h0M232 200h0M248 120h0M248 184h0M264 136h0M264 168h0M280 152h0"/><path d="M168 152h0M184 136h0M184 168h0M200 120h0M200 184h0M216 104h0M216 200h0M232 88h0M232 216h0M248 104h0M248 200h0M264 120h0M264 184h0M280 136h0M280 168h0M296 152h0"/><path d="M152 152h0M168 136h0M168 168h0M184 120h0M184 184h0M200 104h0M200 200h0M216 88h0M216 216h0M232 72h0M232 232h0M248 88h0M248 216h0M264 104h0M264 200h0M280 120h0M280 184h0M296 136h0M296 168h0M312 152h0"/><path d="M136 152h0M152 136h0M152 168h0M168 120h0M168 184h0M184 104h0M184 200h0M200 88h0M200 216h0M216 72h0M216 232h0M232 56h0M232 248h0M248 72h0M248 232h0M264 88h0M264 216h0M280 104h0M280 200h0M296 120h0M296 184h0M312 136h0M312 168h0M328 152h0"/><path d="M120 152h0M136 136h0M136 168h0M152 120h0M152 184h0M168 104h0M168 200h0M184 88h0M184 216h0M200 72h0M200 232h0M216 56h0M216 248h0M232 40h0M232 264h0M248 56h0M248 248h0M264 72h0M264 232h0M280 88h0M280 216h0M296 104h0M296 200h0M312 120h0M312 184h0M328 136h0M328 168h0M344 152h0"/></g>
+<g class="web-dots"><circle class="hit" cx="232" cy="152" r="4"/><circle class="ring" cx="232" cy="152" r="11"/></g></svg>
+<div class="page"><div class="words stack"><h1><span class="line">One node’s detection.</span> <span class="line second">Everyone’s protection.</span></h1>
+<p class="hp-type-expressive-lead lead line third">That is our aim. HookProbe OS is in pre-release.</p></div></div>
+</section>
+</main>
+</body>
+</html>

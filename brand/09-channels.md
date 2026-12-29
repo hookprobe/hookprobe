@@ -52,7 +52,7 @@ Outside our templates use [`dist/dot-grid.svg`](dist/dot-grid.svg).
 <!-- END GENERATED:dots -->
 
 The ways are the only ones. The grid is never an icon, a bullet or a badge. It does not tilt, fade, bend or draw lines between the dots. It means "our network of devices", and the lit
-dot means "this one saw something", so it never decorates a list, a table or a chart. It stands still: motion is not decided.
+dot means "this one saw something", so it never decorates a list, a table or a chart. It stands still. How it may move in a film is proposed in [Motion](10-motion.md) and waits for the operator.
 
 ## Lay out a new piece
 
@@ -240,9 +240,11 @@ Three to start with:
 
 ## Video and television
 
+How a film is made, from the idea to the check, and what each platform takes: [Motion](10-motion.md).
+
 - Title 3 to 5 seconds, then the thing itself. The last picture stays 8 seconds and leaves its right half free for links.
 - Show the real product. Write "simulated data" on the picture when it is.
-- Subtitles always. No music, no voice and no sound sign belong to the brand yet.
+- Subtitles always. No music, no voice and no sound sign belong to the brand yet. A sound that we calculate ourselves is proposed in [Motion](10-motion.md).
 - Nothing important moves faster than a person can read it aloud, and nothing flashes more than three times a second.
 
 ## Every place

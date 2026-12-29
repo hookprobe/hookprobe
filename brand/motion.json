@@ -1,0 +1,328 @@
+{
+ "$description": "SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0. How HookProbe moves and sounds, as data. tools/brand/film.py makes and checks films with it; tools/brand/build.py writes the tables of brand/10-motion.md from it. Durations and curves are names of tokens in tokens.json; `cinematic` is the one new value.",
+ "version": "1.0",
+ "state": "proposed",
+ "owner": "The operator",
+ "history": [
+  {
+   "version": "1.0",
+   "day": "2026-12-29",
+   "what": "First version, proposed with ADR 0096"
+  }
+ ],
+ "read": "2026-12-29",
+ "timing": [
+  {
+   "id": "micro",
+   "value": "fast",
+   "for": "The answer to a press, a hover, a switch"
+  },
+  {
+   "id": "fast",
+   "value": "base",
+   "for": "Words that leave; menus and panels"
+  },
+  {
+   "id": "standard",
+   "value": "slow",
+   "for": "Drawers, dialogs, a change of page"
+  },
+  {
+   "id": "emphasis",
+   "value": "slower",
+   "for": "Words that arrive; the dot that lights up"
+  },
+  {
+   "id": "cinematic",
+   "ms": 900,
+   "for": "The ring that opens; one scene that becomes the next. Films only, never in the product"
+  },
+  {
+   "id": "ambient",
+   "value": "pulse",
+   "for": "A living sign. The only loop"
+  }
+ ],
+ "primitives": [
+  {
+   "id": "grid.reveal",
+   "name": "The grid wakes",
+   "says": "This is a network",
+   "does": "The dots appear in their places, in no order a person can guess, within 2 seconds. None of them travels",
+   "timing": "cinematic",
+   "still": "The whole grid is there from the start",
+   "films": [
+    "one-node",
+    "follow-the-dot"
+   ],
+   "web": true
+  },
+  {
+   "id": "node.activate",
+   "name": "One dot lights up",
+   "says": "This one saw something",
+   "does": "The dot grows from 3 to 8 units and turns to the accent colour. Then its ring opens to 22 units and stays",
+   "timing": "emphasis, then cinematic",
+   "still": "The lit dot and its ring fade in together",
+   "films": [
+    "one-node",
+    "follow-the-dot"
+   ],
+   "web": true
+  },
+  {
+   "id": "signal.propagate",
+   "name": "The signal walks",
+   "says": "This one tells the next",
+   "does": "From neighbour to neighbour, up, down, left and right, never across and never as a circle. Slow at first, then faster. A dot it reaches turns white and calms down again",
+   "timing": "cinematic for the first step",
+   "still": "The reached dots change together",
+   "films": [
+    "one-node"
+   ],
+   "web": true
+  },
+  {
+   "id": "shadow.pass",
+   "name": "A shadow passes",
+   "says": "Something is wrong here",
+   "does": "The dots under it go dark and small. It has no face, no skull and no colour",
+   "timing": "cinematic",
+   "still": "The dark dots, without movement",
+   "films": [
+    "one-node"
+   ],
+   "web": false
+  },
+  {
+   "id": "detection.confirm",
+   "name": "Seen",
+   "says": "This is an event, and it is on record",
+   "does": "One dot lights up while the rest stands still. The next movement waits half a second",
+   "timing": "emphasis",
+   "still": "The lit dot and the word",
+   "films": [
+    "one-node",
+    "follow-the-dot"
+   ],
+   "web": false
+  },
+  {
+   "id": "network.connect",
+   "name": "Two things belong together",
+   "says": "This caused that",
+   "does": "A line of 1 unit grows from the cause to the effect. Only in a graph, never between the dots of the grid",
+   "timing": "standard",
+   "still": "The line is there",
+   "films": [
+    "follow-the-dot"
+   ],
+   "web": false
+  },
+  {
+   "id": "typography.reveal",
+   "name": "Words arrive",
+   "says": "Read this now",
+   "does": "Line by line, 80 ms apart, each line rises 12 units and appears. Never letter by letter. Words leave together",
+   "timing": "emphasis in, fast out",
+   "still": "The words appear at once",
+   "films": [
+    "one-node",
+    "follow-the-dot"
+   ],
+   "web": true
+  },
+  {
+   "id": "logo.intro",
+   "name": "The logo",
+   "says": "This was HookProbe",
+   "does": "It arrives like a line of words, whole and in its place. It never turns, grows, breaks apart or draws itself",
+   "timing": "emphasis",
+   "still": "The logo is there",
+   "films": [
+    "one-node",
+    "follow-the-dot"
+   ],
+   "web": false
+  },
+  {
+   "id": "scene.transition",
+   "name": "One picture becomes the next",
+   "says": "We are still in the same story",
+   "does": "The camera moves on, or a thing of the first picture becomes a thing of the second. A plain cut is the second choice. No wipes, no glitches",
+   "timing": "cinematic",
+   "still": "A cut",
+   "films": [
+    "one-node",
+    "follow-the-dot"
+   ],
+   "web": false
+  }
+ ],
+ "words": {
+  "enter": "slower",
+  "exit": "base",
+  "easeIn": "standard",
+  "easeOut": "exit",
+  "rise": 12,
+  "step": 80
+ },
+ "sound": {
+  "mix": {
+   "lufs": -14,
+   "peak": -1
+  },
+  "voices": [
+   {
+    "id": "node",
+    "is": "One struck note, D5, clear and short",
+    "when": "The dot lights up"
+   },
+   {
+    "id": "everyone",
+    "is": "The same note with its chord, D major",
+    "when": "The brand line, and nowhere else"
+   },
+   {
+    "id": "step",
+    "is": "One soft pluck for each step of the signal",
+    "when": "The signal walks"
+   },
+   {
+    "id": "shadow",
+    "is": "Two low tones a half step apart, and a rising breath of air",
+    "when": "Something is wrong"
+   },
+   {
+    "id": "bed",
+    "is": "A low D and A, almost not there",
+    "when": "Under everything else"
+   }
+  ]
+ },
+ "file": {
+  "video": 12000,
+  "audio": 256,
+  "small": {
+   "mb": 16,
+   "video": 4000,
+   "audio": 128,
+   "for": "Messengers, 16 MB at most"
+  }
+ },
+ "platforms": [
+  {
+   "id": "instagram-reel",
+   "name": "Instagram reel",
+   "format": "9x16",
+   "seconds": [
+    3,
+    900
+   ],
+   "mb": 300,
+   "fps": [
+    23,
+    60
+   ],
+   "mbit": 25,
+   "also": "H.264 or HEVC, AAC up to 48 kHz, no edit list, index first",
+   "source": "https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/media/"
+  },
+  {
+   "id": "instagram-story",
+   "name": "Instagram story",
+   "format": "9x16",
+   "seconds": [
+    3,
+    60
+   ],
+   "mb": 100,
+   "fps": [
+    23,
+    60
+   ],
+   "mbit": 25,
+   "also": "As the reel",
+   "source": "https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/media/"
+  },
+  {
+   "id": "facebook-reel",
+   "name": "Facebook reel",
+   "format": "9x16",
+   "seconds": [
+    3,
+    90
+   ],
+   "fps": [
+    24,
+    60
+   ],
+   "also": "1080 × 1920 recommended, AAC 48 kHz stereo. As a story 60 seconds",
+   "source": "https://developers.facebook.com/docs/video-api/guides/reels-publishing/"
+  },
+  {
+   "id": "youtube-short",
+   "name": "YouTube Short",
+   "format": "9x16",
+   "seconds": [
+    1,
+    180
+   ],
+   "also": "Upright or square and up to three minutes makes it a Short",
+   "source": "https://support.google.com/youtube/answer/15424877"
+  },
+  {
+   "id": "youtube",
+   "name": "YouTube",
+   "format": "16x9",
+   "also": "MP4 with the index first, H.264 High, no edit list, 1080p at 8 Mbit/s or more, AAC 48 kHz",
+   "source": "https://support.google.com/youtube/answer/1722171"
+  },
+  {
+   "id": "tiktok",
+   "name": "TikTok",
+   "format": "9x16",
+   "seconds": [
+    1,
+    180
+   ],
+   "mb": 4096,
+   "fps": [
+    23,
+    60
+   ],
+   "also": "Some accounts may post up to 10 minutes",
+   "source": "https://developers.tiktok.com/doc/content-posting-api-media-requirements"
+  },
+  {
+   "id": "linkedin",
+   "name": "LinkedIn",
+   "format": "1x1",
+   "seconds": [
+    3,
+    900
+   ],
+   "mb": 5120,
+   "fps": [
+    10,
+    60
+   ],
+   "mbit": 30,
+   "also": "Ratio from 1:2.4 to 2.4:1",
+   "source": "https://www.linkedin.com/help/linkedin/answer/a548372"
+  },
+  {
+   "id": "whatsapp-status",
+   "name": "WhatsApp status",
+   "format": "9x16",
+   "seconds": [
+    1,
+    90
+   ],
+   "mb": 16,
+   "small": true,
+   "also": "90 seconds stands in WhatsApp's help, read through a search engine. 16 MB is our own cautious limit",
+   "source": "https://faq.whatsapp.com/823886715479103/"
+  }
+ ]
+}

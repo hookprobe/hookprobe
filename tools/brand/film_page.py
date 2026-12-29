@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+"""Real pages for films and moving pictures: a built site, opened by a browser on this computer, with sample data.
+
+A page is described in the project (`page`): the folder of the built site, the file that answers for the device, the size
+and the theme. The clock of the page stands still at a chosen moment, so the same project gives the same picture. No
+network is used, and no device. The data is made up, in the format the device writes: whoever shows it says so.
+"""
+import functools
+import http.server
+import json
+import os
+import threading
+import urllib.parse
+
+CLOCK = """(() => { const at = %d, real = Date, begin = performance.now(); const now = () => at + (performance.now() - begin);
+ globalThis.Date = class extends real { constructor(...a) { a.length ? super(...a) : super(now()); } static now() { return now(); } };
+ try { localStorage.setItem('hp.theme', '%s'); } catch {} })()"""
+
+
+class Site:
+    """A folder of pages and a file of answers, on a port that only this computer can reach."""
+
+    def __init__(self, folder, answers=None):
+        self.asked = []
+        answers, site = answers or {}, self
+
+        class Handler(http.server.SimpleHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
+                if not path.startswith("/api/"):
+                    head, _, last = path.rstrip("/").rpartition("/")      # the device has one page for every incident (http.rs, asset_for)
+                    if head == "/investigate" and not os.path.exists(os.path.join(folder, "investigate", last)):
+                        self.path = "/investigate/incident/index.html"
+                    return super().do_GET()
+                site.asked.append(path)
+                body = json.dumps(answers.get(path, {"error": "unknown"})).encode()
+                self.send_response(200 if path in answers else 404)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Handler, directory=folder))
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def answers(root, page):
+    if not page.get("answers"):
+        return {}
+    with open(os.path.join(root, page["answers"]), encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def ready(browser, page):
+    """Set the clock, the language, the zone and the theme before the first page is opened."""
+    browser("Page.addScriptToEvaluateOnNewDocument", source=CLOCK % (page["clock"] * 1000, page.get("theme", "dark")))
+    browser("Emulation.setTimezoneOverride", timezoneId="UTC")
+    browser("Emulation.setLocaleOverride", locale="en-GB")
+    browser("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}, {"name": "prefers-color-scheme", "value": page.get("theme", "dark")}])
+
+
+def wait(browser, code, seconds=8):
+    """Until something is true on the page."""
+    ok = browser.js(f"new Promise(r => {{ const end = performance.now() + {seconds * 1000}; const f = () => {{ let v; try {{ v = {code}; }} catch {{}} v || performance.now() > end ? r(!!v) : setTimeout(f, 40); }}; f(); }})")
+    if not ok:
+        raise RuntimeError(f"the page never showed: {code}")
+
+
+FIND = """(t => { const box = e => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; };
+ if (t.css) { const e = [...document.querySelectorAll(t.css)].filter(x => !t.text || x.textContent.includes(t.text))[t.nth || 0]; return e ? box(e) : null; }
+ const all = [...document.querySelectorAll('a,button,input,[role=tab],h1,h2,h3,td,span,p')].filter(e => e.textContent.trim() === t.text && e.getClientRects().length); return all.length ? box(all[t.nth || 0]) : null; })(%s)"""
+
+
+def find(browser, what):
+    """The place of a thing on the page: x, y, width, height."""
+    wait(browser, FIND % json.dumps(what))
+    return browser.js(FIND % json.dumps(what))

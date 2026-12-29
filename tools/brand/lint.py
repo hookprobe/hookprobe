@@ -34,6 +34,7 @@ import colorlab  # noqa: E402
 import make  # noqa: E402
 import records  # noqa: E402
 import source  # noqa: E402
+import story  # noqa: E402
 import styles  # noqa: E402
 import tokens as tk  # noqa: E402
 import work  # noqa: E402
@@ -770,7 +771,7 @@ def check(root) -> list:
     errs += check_strays(root) + check_themes(t) + check_palette(t) + check_contrast(t) + check_more_contrast(t) + check_separation(t) + check_recipes(t) + check_pictures(root) + check_assets(root) + check_briefs(root, rules)
     for rel in documents(root):
         errs += check_text(read(root, rel), rules, rel)
-    return errs + check_logos(root) + check_templates(root, t) + check_debt(root, t) + check_theme_colour(root, t) + check_shown_colours(root, t) + check_fonts(root, t) + channels.findings(root, rules, check_text) + records.findings(root, rules, check_text) + check_names(root) + check_text_colour(root, t)
+    return errs + check_logos(root) + check_templates(root, t) + check_debt(root, t) + check_theme_colour(root, t) + check_shown_colours(root, t) + check_fonts(root, t) + channels.findings(root, rules, check_text) + records.findings(root, rules, check_text) + [f"A1 {e}" for e in story.all_findings(root, lambda text: check_text(text, rules, "words"))] + check_names(root) + check_text_colour(root, t)
 
 
 def main(argv=None) -> int:

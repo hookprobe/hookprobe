@@ -296,6 +296,7 @@ on a 24 px grid with a 1.7 px stroke and no fill, take the text colour, and are 
 Motion explains a change of state and then stops: 120 ms for a state, 200 ms in and 120 ms out for a surface, 320 ms for a layout.
 `var(--hp-motion-transition-surface-enter)` holds the time and the curve. The 2400 ms pulse is for live
 status only. When the reader prefers reduced motion the generated CSS sets every duration to 0 ms.
+Films and moving pictures: [`brand/10-motion.md`](brand/10-motion.md), proposed.
 
 ## Print and high contrast
 
