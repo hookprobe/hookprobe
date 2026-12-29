@@ -14,6 +14,8 @@ PROTECTED = autofix_guard.load_protected()
 
 NEVER = (
     "os/kernel/boot-abi/src/verify.rs",        # TRUSTED_ED25519_PUBKEY / TRUSTED_SLHDSA_PUBKEY
+    "os/kernel/boot-abi/src/release_root.rs",  # the production boot root
+    "os/build/heqk_boot_root.py",               # picks the root and checks the image for it
     "os/kernel/hboot/src/attest_keys.rs",
     "os/kernel/flashstub/src/release.rs",       # release/debug flag derived from the trust root
     "os/kernel/hal/src/release.rs",             # release identity

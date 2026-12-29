@@ -27,11 +27,15 @@ if [ ! -x "$SIGNER" ]; then
   ( cd "$ROOT/os/build/heqk-sign" && CARGO_TARGET_DIR="$ROOT/os/build/heqk-sign/target" cargo build --release )
 fi
 TGT=aarch64-unknown-none-softfloat
+# one boot trust root for HBoot and the stub (os/build/heqk_boot_root.py); mkimage-hboot.sh checks the image
+HEQK_BOOT_ROOT="$(python3 -I "$ROOT/os/build/heqk_boot_root.py" select)"; export HEQK_BOOT_ROOT
+ROOT_FEATURE=""; if [ "$HEQK_BOOT_ROOT" = release ]; then ROOT_FEATURE="boot-abi/release-root"; fi
+echo "== boot trust root: $HEQK_BOOT_ROOT"
 echo "== HBoot"
-( cd "$KROOT" && cargo build -p hboot --release )
+( cd "$KROOT" && cargo build -p hboot --release --features "$ROOT_FEATURE" )
 HBOOT="${CARGO_TARGET_DIR:-$KROOT/target}/$TGT/release/hboot"
 echo "== flash stub (--features flashstub: the whole-eMMC write gate; never in a device image)"
-( cd "$HERE" && env -u CARGO_TARGET_DIR cargo build --release --features flashstub --target $TGT \
+( cd "$HERE" && env -u CARGO_TARGET_DIR cargo build --release --features "flashstub,$ROOT_FEATURE" --target $TGT \
     -Z build-std=core,alloc,compiler_builtins -Z build-std-features=compiler-builtins-mem )
 STUB_ELF="$HERE/target/$TGT/release/flashstub"
 mkdir -p "$OUT"; W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
