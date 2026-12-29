@@ -21,6 +21,7 @@ Outputs (never edit):       brand/dist/tokens.css         semantic tokens, dark 
                             brand/assets.json             every approved asset with its use, limits and SHA-256
                             brand/dist/pieces.css         the size of every piece in brand/channels.json, for the templates and export.py
                             brand/dist/dot-grid.svg       the dot grid with one lit dot, for a place without a template of ours
+                            brand/dist/guide-*.svg        two rules as pictures: using the logo, and laying out a new piece (guide.py)
                             brand/dist/qr-hookprobe.svg   our address as a QR code, for paper
                             brand/dist/email-signature.html  the signature, with its colours written out because mail programs need that
                             brand/dist/figcraft-*.json    scripts for the design tool: the variables alone, and the whole library
@@ -47,6 +48,7 @@ if HERE not in sys.path:
 
 import colorlab  # noqa: E402
 import channels  # noqa: E402
+import guide  # noqa: E402
 import make  # noqa: E402
 import records  # noqa: E402
 import tokens as tk  # noqa: E402
@@ -776,6 +778,10 @@ def r_dots(t, ctx):
     return table(["Part", "Value", "Rule"], channels.dot_rows(ctx["channels"]))
 
 
+def r_layout(t, ctx):
+    return table(["Part", "Share of the diagonal", "Rule"], channels.layout_rows(ctx["channels"]))
+
+
 def r_places(t, ctx):
     return table(["", "Place", "State", "How"], channels.place_rows(ctx["channels"]))
 
@@ -794,7 +800,7 @@ def r_broadcast(t, ctx):
 
 
 REGIONS = {
-    "pieces": r_pieces, "dots": r_dots, "places": r_places, "profiles": r_profiles, "broadcast": r_broadcast,
+    "pieces": r_pieces, "dots": r_dots, "layout": r_layout, "places": r_places, "profiles": r_profiles, "broadcast": r_broadcast,
     "core": r_core, "print": r_print, "brand-palette": r_brand_palette, "palette": r_palette, "signal": r_signal, "semantic": r_semantic, "contrast-dark": r_contrast_dark, "contrast-light": r_contrast_light,
     "fill-dark": r_fill_dark, "fill-light": r_fill_light, "on-fill": r_on_fill, "type-product": r_type_product, "type-expressive": r_type_expressive,
     "fonts": r_fonts, "space": r_space, "size": r_size, "radius": r_radius, "layer": r_layer, "motion": r_motion, "elevation": r_elevation,
@@ -1142,6 +1148,7 @@ def outputs(root: str) -> dict:
         ctx["channels"] = data = channels.load(root)
         out[channels.CSS] = channels.css(data, t, type_parts)
         out["brand/dist/dot-grid.svg"] = channels.dot_svg(data, t)
+        out.update(guide.outputs(t, logos, data, {a["id"]: a["minWidth"] for a in json.loads(out["brand/assets.json"])["assets"]}))
         out["brand/dist/qr-hookprobe.svg"] = gen_qr(t, data["web"])
         out["brand/dist/email-signature.html"] = gen_signature(t, ctx["rules"], data["web"])
     out["brand/dist/figcraft-variables.json"] = gen_figcraft(t)

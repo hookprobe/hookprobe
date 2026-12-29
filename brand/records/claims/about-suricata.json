@@ -1,0 +1,13 @@
+{
+  "id": "about-suricata",
+  "state": "review",
+  "claim": "Suricata is an open-source engine that detects, prevents and monitors on the network.",
+  "status": "Read at the source",
+  "link": "https://github.com/OISF/suricata",
+  "evidence": [
+    {"file": "docs/research/product-cortex-competitive.md", "ref": "A network engine for detection, prevention and monitoring", "shows": "source"}
+  ],
+  "checked": "2026-12-29",
+  "never": ["is outdated"],
+  "about": "Suricata"
+}

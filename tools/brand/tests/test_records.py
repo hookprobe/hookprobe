@@ -284,6 +284,100 @@ class Assets(unittest.TestCase):
         self.assertEqual([on("2027-12-31"), on("2028-01-01")], [0, 1])
 
 
+class Others(unittest.TestCase):
+    """A fact about somebody else: their name, their page, and a note with the words that stand on it."""
+    setUp, write, found, one, says = Records.setUp, Records.write, Records.found, Records.one, Records.says
+    RIGHT = {"claim": "Their product is open source.", "status": records.OTHERS, "about": "Their product", "link": "https://example.com/",
+             "evidence": [{"file": "docs/research/market.md", "ref": "their product is open source", "shows": "source"}]}
+
+    def test_a_fact_about_somebody_else(self):
+        self.write("docs/research/market.md", "their product is open source\n")
+        self.assertEqual(self.one(**self.RIGHT), [])
+        self.says("K2", "has a link", **{**self.RIGHT, "link": None, "about": "HookProbe OS"})
+        self.says("K2", "has a link", link="https://example.com/", about="Their product")
+        self.says("K2", "about is a name", **{**self.RIGHT, "about": "HookProbe OS"})
+        self.says("K2", "about is a name", **{**self.RIGHT, "about": " "})
+        self.says("K3", "needs evidence that shows source", **{**self.RIGHT, "evidence": [PLAN]})
+        self.assertEqual(records.rows({"claims": {"x": {**GOOD, **self.RIGHT}}}, RULES)[0][3], "[example.com](https://example.com/), 2026-12-28")
+
+
+SITE_PAGE = {"id": "how", "state": "review", "path": "/how/", "purpose": "Explain how it works", "audience": "security engineers", "intent": "learn", "topic": "detection",
+             "claims": ["brute-force"], "next": "/buy/", "review": "2027-03-31"}
+WORK = {"id": "film", "state": "review", "stage": "production", "brief": {"objective": "People remember the name", "audience": "People at events", "message": "One true sentence", "claims": ["brute-force"]},
+        "deliverables": [{"what": "A film", "asset": "page", "due": "2027-01-31"}], "roles": {"owner": "brand-manager", "approver": "operator"},
+        "sets": [{"id": "desk", "scenes": ["hand"]}], "scenes": [{"id": "hand", "shots": ["s1"]}], "shots": [{"id": "s1", "shows": "The device", "equipment": ["camera"]}],
+        "equipment": [{"id": "camera"}], "schedule": [{"day": "2027-01-20", "set": "desk"}], "decisions": [{"day": "2027-01-02", "what": "Back to planning", "why": "No light"}]}
+
+
+class Work(unittest.TestCase):
+    """Pages and productions: they state only what we may say, and no part of them hangs loose."""
+    write, found = Records.write, Records.found
+
+    def setUp(self):
+        Records.setUp(self)
+        self.found({**GOOD, "state": "approved", **PULL})
+        self.write(PAGE["file"], "<!-- a page -->")
+        self.write(f"{records.FOLDER}/assets/page.json", json.dumps(PAGE))
+
+    def has(self, words, rec, **change):
+        kind, rec = "pages" if "path" in rec else "productions", {k: v for k, v in {**copy.deepcopy(rec), **change}.items() if v is not None}
+        self.write(f"{records.FOLDER}/{kind}/{rec.get('id', 'x')}.json", json.dumps(rec))
+        out = records.findings(self.root, RULES, lint.check_text)
+        os.remove(os.path.join(self.root, f"{records.FOLDER}/{kind}/{rec.get('id', 'x')}.json"))
+        self.assertEqual(len(out), 1 if words else 0, (words, out))
+        self.assertTrue(not words or out[0].startswith("K2 ") and words in out[0], (words, out))
+
+    def test_a_right_record_passes(self):
+        for rec in (SITE_PAGE, WORK):
+            self.has("", rec)
+            self.has("", sealed(rec))
+        self.has("", SITE_PAGE, next=None, claims=[])
+        self.has("", {k: WORK[k] for k in records.FIELDS["productions"]})          # a small job stays small
+
+    def test_a_page(self):
+        for k in set(records.FIELDS["pages"]) - {"id", "path"}:
+            self.has(f"{k} is missing", SITE_PAGE, **{k: None})
+        for words, change in (("a slash at both ends", {"path": "/how"}), ("a slash at both ends", {"path": "https://example.com/"}), ("intent is one of", {"intent": "sell"}), ("review is the day", {"review": "soon"}),
+                              ("next is an address", {"next": "buy"}), ("purpose is empty", {"purpose": " "}), ("claim nothing, which is missing", {"claims": ["nothing"]}), ("'unhackable'", {"purpose": "Show an unhackable device"}),
+                              ("claims holds text", {"claims": [1]}), ("no field price", {"price": "1"})):
+            self.has(words, SITE_PAGE, **change)
+        self.has("the purpose or the claims are not what was approved", {**sealed(SITE_PAGE), "purpose": "Sell it"})
+        self.write(f"{records.FOLDER}/pages/a.json", json.dumps({**SITE_PAGE, "id": "a"}))
+        self.has("the page /how/ has the record a", SITE_PAGE)
+
+    def test_an_approved_page_states_only_approved_claims(self):
+        self.found(GOOD)                            # the claim goes back to review
+        self.has("", SITE_PAGE)
+        self.has("which is review", sealed(SITE_PAGE))
+        self.has("which is review", sealed(WORK))
+
+    def test_a_production(self):
+        for words, change in (("the stage is one of", {"stage": "soon"}), ("owner is one of the roles", {"roles": {"owner": "me", "approver": "operator"}}), ("does not approve the work", {"roles": {"owner": "operator", "approver": "operator"}}),
+                              ("roles needs approver", {"roles": {"owner": "operator"}}), ("brief needs message", {"brief": {k: v for k, v in WORK["brief"].items() if k != "message"}}), ("deliverables is empty", {"deliverables": []}),
+                              ("brief has no field price", {"brief": {**WORK["brief"], "price": "1"}}), ("each of shots has id and shows", {"shots": [{"id": "s1"}]}), ("desk names foot, which is not in scenes", {"sets": [{"id": "desk", "scenes": ["hand", "foot"]}]}),
+                              ("nothing in shots uses lamp", {"equipment": [{"id": "camera"}, {"id": "lamp"}]}), ("equipment has camera twice", {"equipment": [{"id": "camera"}] * 2}), ("the schedule names roof", {"schedule": [{"day": "2027-01-20", "set": "roof"}]}),
+                              ("soon is not a day", {"deliverables": [{"what": "A film", "due": "soon"}]}), ("there is no asset film", {"deliverables": [{"what": "A film", "asset": "film"}]})):
+            self.has(words, WORK, **change)
+
+    def test_a_finished_production_ends_in_approved_assets(self):
+        done = sealed({**WORK, "stage": "approved"})
+        self.has("it is an approved asset", done)
+        self.write(f"{records.FOLDER}/assets/page.json", json.dumps(sealed(PAGE)))
+        self.has("", done)
+        self.has("the stage approved needs an approved record", WORK, stage="approved")
+
+    def test_another_repository_states_our_claims(self):
+        with tempfile.TemporaryDirectory() as site:
+            os.makedirs(os.path.join(site, records.FOLDER, "pages"))
+            with open(os.path.join(site, records.FOLDER, "pages/how.json"), "w", encoding="utf-8") as fh:
+                json.dump(sealed(SITE_PAGE), fh)
+            self.assertEqual(len(records.findings(site, RULES, lint.check_text)), 1)
+            self.assertEqual(records.findings(site, RULES, lint.check_text, records.load(self.root)[0]), [])
+
+    def test_a_page_is_due_on_its_day(self):
+        self.assertEqual(len(records.due({"pages": {"how": SITE_PAGE}}, datetime.date(2027, 4, 1))), 1)
+
+
 class Ours(unittest.TestCase):
     def test_the_gate_runs_the_record_check(self):
         with open(os.path.join(ROOT, "tools/brand/lint.py"), encoding="utf-8") as fh:

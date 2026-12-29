@@ -70,16 +70,21 @@ ROOM = """<script>document.fonts.ready.then(() => {
         if (dots && ground === side && near(r, dots.getBoundingClientRect(), CLEAR * zoom)) wrong.add(id + ': words stand on the dots, or too close');
       }
     }
+    for (const head of safe.querySelectorAll('h1')) {
+      const range = document.createRange();
+      range.selectNodeContents(head);
+      if (new Set([...range.getClientRects()].map(r => Math.round(r.top))).size > LINES) wrong.add(id + ': the headline has more than LINES lines');
+    }
     for (const img of safe.querySelectorAll('img')) if (dots && near(img.getBoundingClientRect(), dots.getBoundingClientRect(), CLEAR * zoom)) wrong.add(id + ': a picture stands on the dots, or too close');
   }
   document.documentElement.dataset.room = [...wrong].join('|') || 'ok';
 })</script>"""
 
 
-def crowded(browser: str, work: str, template: str, clear: float) -> list:
+def crowded(browser: str, work: str, template: str, clear: float, lines: int) -> list:
     """What does not fit in a template, measured with the fonts that are used."""
     src, page = pathlib.Path(work, "templates", template), pathlib.Path(work, "templates", "room-" + template)
-    page.write_text(src.read_text(encoding="utf-8").replace("</body>", ROOM.replace("CLEAR", str(clear)) + "</body>"), encoding="utf-8")
+    page.write_text(src.read_text(encoding="utf-8").replace("</body>", ROOM.replace("CLEAR", str(clear)).replace("LINES", str(lines)) + "</body>"), encoding="utf-8")
     r = subprocess.run([browser, "--headless", "--disable-gpu", "--allow-file-access-from-files", f"--user-data-dir={os.path.join(work, 'room-' + template)}-profile",
                         "--window-size=4000,3000", "--virtual-time-budget=4000", "--dump-dom", page.as_uri()], capture_output=True, text=True, timeout=120)
     m = re.search(r'data-room="([^"]*)"', r.stdout)
@@ -120,7 +125,8 @@ def main(argv=None) -> int:
         print("no Chromium browser found: name one with --browser")
         return 2
     root, fonts = tk.repo_root(), find_fonts(a.fonts)
-    pieces = [p for p in channels.load(root)["pieces"] if (p["id"] in a.only if a.only else not p.get("parked"))]
+    data = channels.load(root)
+    pieces = [p for p in data["pieces"] if (p["id"] in a.only if a.only else not p.get("parked"))]
     missing = [f for f, _ in FACES if f not in fonts]
     os.makedirs(a.out, exist_ok=True)
     with tempfile.TemporaryDirectory() as work:
@@ -133,7 +139,7 @@ def main(argv=None) -> int:
         with open(os.path.join(work, "dist", "pieces.css"), "a", encoding="utf-8") as fh:
             fh.writelines(faces)
         with concurrent.futures.ThreadPoolExecutor(4) as pool:
-            room = [w for ws in pool.map(lambda f: crowded(a.browser, work, f, channels.load(root)["dots"]["clear"]), sorted({p["template"] for p in pieces})) for w in ws]
+            room = [w for ws in pool.map(lambda f: crowded(a.browser, work, f, data["dots"]["clear"], data["layout"]["lines"]), sorted({p["template"] for p in pieces})) for w in ws]
             wrong = [w for w in pool.map(lambda p: one(a.browser, work, a.out, p, not missing), pieces) if w]
     print("\n".join(room + wrong + [f"{len(pieces) - len(wrong)} of {len(pieces)} pieces in {a.out}"]))
     if missing:

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
-"""What we may say and what we may show, one JSON file each: brand/records/claims/<id>.json and brand/records/assets/<id>.json.
-The formats are in brand/08-brand-brain.md.
+"""What we know about ourselves, one JSON file each: brand/records/<kind>/<id>.json. The kinds are claims (what we may say), assets (what we
+may show), productions (work that makes assets) and pages (why a page exists). The formats are in brand/08-brand-brain.md.
 
     tools/brand/records.py             check the records (rules K2 and K3); exit 1 on any finding
     tools/brand/records.py --due       list the records somebody should look at again; never fails
     tools/brand/records.py --used      list where each asset is used, and files with the same content; never fails
-    tools/brand/records.py --root DIR  check the records of another repository, with its evidence and our words
+    tools/brand/records.py --root DIR  check the records of another repository, with its evidence, our words, our claims and our assets
 
-lint.py runs the same check in gate g0. A folder without records passes. Standard library only, no network.
+lint.py runs the same check in gate g0. pages.py compares the page records with a built site. A folder without records passes. Standard library only, no network.
 """
 import argparse
 import datetime
@@ -18,23 +18,33 @@ import os
 import re
 import sys
 
-FOLDER, KINDS = "brand/records", ("assets", "claims")
+FOLDER, KINDS = "brand/records", ("assets", "claims", "pages", "productions")
 FIELDS = {"claims": {"id": str, "state": str, "claim": str, "status": str, "evidence": list, "checked": str, "never": list, "about": str},
-          "assets": {"id": str, "state": str, "name": str, "kind": str, "file": str, "for": str, "rights": dict, "claims": list, "review": str}}
+          "assets": {"id": str, "state": str, "name": str, "kind": str, "file": str, "for": str, "rights": dict, "claims": list, "review": str},
+          "pages": {"id": str, "state": str, "path": str, "purpose": str, "audience": str, "intent": str, "topic": str, "claims": list, "review": str},
+          "productions": {"id": str, "state": str, "stage": str, "brief": dict, "deliverables": list, "roles": dict}}
 # A state, and the field it asks for. The field stays when the record moves on.
 STATES = {"draft": (), "review": (), "approved": ("approval",), "published": ("approval", "published"), "archived": (),
           "rejected": ("reason",), "restricted": ("restriction",), "superseded": ("supersededBy",)}
-EXTRA = {"claims": "link", "assets": "sha256"}      # and the fields that a state asks for
+EXTRA = {"claims": ("link",), "assets": ("sha256",), "pages": ("next",),
+         "productions": ("sets", "scenes", "shots", "equipment", "schedule", "decisions", "result")}      # and the fields that a state asks for
 LIVE = ("draft", "review", "approved", "published", "restricted")
 HEIR = ("approved", "published", "restricted", "superseded")     # a record that may take the place of another
 # What a status needs, and where proof of each kind is kept. A run on the device is a written record of that run.
+OTHERS = "Read at the source"     # the status of a fact about somebody else
 PROOF = {"Proven on hardware": ("hardware",), "Tested in QEMU": ("qemu", "hardware"), "Built, not proven": ("code", "qemu", "hardware"),
-         "Planned": ("plan",), "Retired": ("code", "qemu", "hardware", "plan")}
+         "Planned": ("plan",), OTHERS: ("source",), "Retired": ("code", "qemu", "hardware", "plan")}
 GATE = "os/kernel/validate.sh"
-PLACES = {"code": ("os/",), "qemu": (GATE, "os/kernel/tools/"), "plan": ("README.md", "docs/"),
+PLACES = {"code": ("os/",), "qemu": (GATE, "os/kernel/tools/"), "plan": ("README.md", "docs/"), "source": ("docs/research/",),
           "hardware": ("docs/design/metal-evidence/", "docs/design/heqk-peer-review-2026-11-06.md")}      # the second is older than the folder
 ASSETS = ("logo", "icon", "font", "picture", "photo", "screenshot", "diagram", "video", "sound", "animation", "slides", "document", "print", "component", "template")
 RIGHTS = ("owner", "licence", "source")
+INTENTS = ("learn", "compare", "act", "find")
+PATH = re.compile(r"/(?:[a-z0-9._-]+/)*")
+STAGES = ("brief", "planning", "pre-production", "production", "post-production", "review", "approved", "distributed", "archived")
+ROLES = ("operator", "brand-manager", "designer", "creative-producer", "content-editor", "search-manager", "website-administrator", "reviewer")
+BRIEF = {"objective": str, "audience": str, "message": str, "claims": list}
+LINKS = (("sets", "scenes", "scenes"), ("scenes", "shots", "shots"), ("shots", "equipment", "equipment"))     # what holds what in a production
 US, OURS = "HookProbe", ("trademark", "LicenseRef-HookProbe-HRL-1.0", "CERN-OHL-S-2.0")      # who that is, and which licence covers what: LICENSING.md
 USABLE = ("approved", "published", "restricted")
 BITMAP = re.compile(r"\.(?:png|jpe?g|gif|webp|avif|bmp|tiff?|ico)$", re.I)       # the gate cannot read one, so the record holds its checksum
@@ -93,12 +103,17 @@ def digest(path: str) -> str:
 
 def form(rec: dict, kind: str = "claims") -> list:
     """What is wrong with the fields of one record. The rest can be read safely only when this is empty."""
-    fields, extra = FIELDS[kind], {f for need in STATES.values() for f in need} | {EXTRA[kind]}
+    fields, extra = FIELDS[kind], {f for need in STATES.values() for f in need} | set(EXTRA[kind])
     out = [f"{k} is missing" for k in fields if k not in rec]
     out += [f"{k} is not a {t.__name__}" for k, t in fields.items() if k in rec and not isinstance(rec[k], t)]
     out += [f"there is no field {k}" for k in rec if k not in fields and k not in extra]
     if out:
         return out
+    if kind == "pages":
+        out += ["claims holds text"] if not all(isinstance(c, str) for c in rec["claims"]) else []
+        return out + [f"{k} is empty" for k in ("purpose", "audience", "topic") if not rec[k].strip()]
+    if kind == "productions":
+        return production_form(rec)
     if kind == "assets":
         out += [f"rights has no field {k}" for k in rec["rights"] if k not in RIGHTS + ("consent",)]
         if not all(isinstance(v, str) for v in [*rec["rights"].values(), *rec["claims"]]):
@@ -114,9 +129,23 @@ def form(rec: dict, kind: str = "claims") -> list:
     return out
 
 
+def production_form(rec: dict) -> list:
+    out = [f"brief needs {k}, {'a list' if t is list else 'text'}" for k, t in BRIEF.items() if not isinstance(rec["brief"].get(k), t) or not rec["brief"][k] and t is str]
+    out += [f"brief has no field {k}" for k in rec["brief"] if k not in BRIEF] + [f"roles needs {k}" for k in ("owner", "approver") if not isinstance(rec["roles"].get(k), str)]
+    lists = {"deliverables": ("what",), "sets": ("id",), "scenes": ("id",), "shots": ("id", "shows"), "equipment": ("id",), "schedule": ("day", "set"), "decisions": ("day", "what", "why")}
+    for k, need in lists.items():
+        if not isinstance(rec.get(k, []), list) or not all(isinstance(x, dict) and all(isinstance(x.get(n), str) and x[n].strip() for n in need) for x in rec.get(k, [])):
+            out.append(f"each of {k} has {' and '.join(need)}")
+    return out + ([] if rec["deliverables"] else ["deliverables is empty"])
+
+
+SEALED = {"rights": ("file", "rights", "sha256"), "path": ("path", "purpose", "claims"), "stage": ("brief", "roles")}      # a field that only this kind has: what is approved
+
+
 def seal(rec: dict) -> str:
-    """A fingerprint of what was approved: the sentence and its status, or the file and its rights."""
-    what = json.dumps([rec["file"], rec["rights"], rec.get("sha256")], sort_keys=True, ensure_ascii=False) if "rights" in rec else f"{rec['status']}\n{rec['claim']}"
+    """A fingerprint of what was approved: the sentence and its status, the file and its rights, the page and what it states, or the brief."""
+    held = next((v for k, v in SEALED.items() if k in rec), None)
+    what = json.dumps([rec.get(k) for k in held], sort_keys=True, ensure_ascii=False) if held else f"{rec['status']}\n{rec['claim']}"
     return hashlib.sha256(what.encode("utf-8")).hexdigest()[:16]
 
 
@@ -131,7 +160,8 @@ def state_findings(rec: dict, recs: dict) -> list:
     elif pull and not pull.get("seal"):
         out.append(f"approval has no seal. For this record it is \"seal\": \"{seal(rec)}\"")
     elif pull and pull["seal"] != seal(rec):
-        out.append(f"{'the file or its rights are' if 'rights' in rec else 'the claim or its status is'} not what was approved. Take the change back, and write a new record that replaces this one")
+        what = {"rights": "the file or its rights are", "path": "the address, the purpose or the claims are", "stage": "the brief or the roles are"}
+        out.append(f"{next((v for k, v in what.items() if k in rec), 'the claim or its status is')} not what was approved. Take the change back, and write a new record that replaces this one")
     seen = rec.get("published")
     if seen and not (isinstance(seen, dict) and str(seen.get("where", "")).startswith("https://") and day(seen.get("since"))):
         out.append("published says where (an https address) and since (a day)")
@@ -149,8 +179,10 @@ def text_findings(rec: dict, rules: dict, words) -> list:
     text, out = rec["claim"], []
     if not text.endswith(".") or re.search(r"[.!?]\s", text) or len(text.split()) > WORDS:
         out.append(f"the claim is one sentence of at most {WORDS} words, with a full stop")
-    if rec["about"] not in {t["canonical"] for t in rules["terms"]}:
-        out.append(f"about is a name from the list of names, not {rec['about']}")
+    if ("link" in rec) != (rec["status"] == OTHERS):
+        out.append(f"a fact about somebody else, and no other claim, has a link and the status \"{OTHERS}\"")
+    if (rec["about"] in {t["canonical"] for t in rules["terms"]}) == ("link" in rec) or not rec["about"].strip():
+        out.append(f"about is a name from the list of names, or with a link the name of somebody else; not {rec['about']}")
     if not day(rec["checked"]):
         out.append("checked is a day, such as 2026-12-28")
     out += [f"the claim says what never forbids: {n}" for n in rec["never"] if n.lower() in text.lower()]
@@ -225,9 +257,65 @@ def asset_findings(rec: dict, name: str, kinds: dict, root: str, rules: dict, wo
     return out + [e.split(": ", 1)[1] for e in words(f"{rec['name']}. {rec['for']}", rules, "asset")]
 
 
-def findings(root: str, rules: dict, words) -> list:
-    """K2: a record is complete and its links hold. K3: the proof of a claim is there and is strong enough for the status."""
+def stated(rec: dict, claims: list, kinds: dict) -> list:
+    """The claims a page or a production states: they exist, and once it is approved they may be used."""
+    if rec["state"] not in LIVE:
+        return []
+    out, need = [], USABLE if rec["state"] in USABLE else LIVE
+    for c in claims:
+        claim = kinds.get("claims", {}).get(c, {"state": "missing"}) if isinstance(c, str) else {"state": "missing"}
+        if claim.get("state") not in need:
+            out.append(f"it states the claim {c}, which is {claim.get('state')}" + (f". Use {claim['supersededBy']}" if claim.get("supersededBy") else ""))
+    return out
+
+
+def page_findings(rec: dict, name: str, kinds: dict, rules: dict, words) -> list:
+    out, then = stated(rec, rec["claims"], kinds), rec.get("next", "/")
+    if not PATH.fullmatch(rec["path"]):
+        out.append("path is the address of the page on the site, with a slash at both ends")
+    if rec["intent"] not in INTENTS:
+        out.append(f"intent is one of {', '.join(INTENTS)}")
+    if not day(rec["review"]):
+        out.append("review is the day somebody looks at it again, such as 2027-12-31")
+    if not isinstance(then, str) or not (PATH.fullmatch(then) or then.startswith("https://")):
+        out.append("next is an address: on the site, or with https")
+    out += [f"the page {rec['path']} has the record {o}" for o, twin in kinds["pages"].items() if o < name and rec["state"] in LIVE and twin.get("state") in LIVE and twin.get("path") == rec["path"]]
+    return out + [e.split(": ", 1)[1] for e in words(f"{rec['purpose']}. {rec['topic']}", rules, "page")]
+
+
+def production_findings(rec: dict, kinds: dict, rules: dict, words) -> list:
+    """A stage, two people, and no loose end: a set holds scenes that exist, a scene shots, a shot equipment."""
+    out, roles, stage = stated(rec, rec["brief"]["claims"], kinds), rec["roles"], rec["stage"]
+    if stage not in STAGES:
+        return out + [f"the stage is one of {', '.join(STAGES)}"]
+    out += [f"{k} is one of the roles: {', '.join(ROLES)}" for k, v in sorted(roles.items()) if v not in ROLES]
+    if roles["owner"] == roles["approver"]:
+        out.append("the owner does not approve the work: name another role")
+    ids = {k: [x["id"] for x in rec.get(k, [])] for k in ("sets", "scenes", "shots", "equipment")}
+    out += [f"{k} has {i} twice" for k, all_ in ids.items() for i in sorted({i for i in all_ if all_.count(i) > 1})]
+    for of, field, to in LINKS:
+        held = [(x["id"], i) for x in rec.get(of, []) for i in x.get(field, [])]
+        out += [f"{at} names {i}, which is not in {to}" for at, i in held if i not in ids[to]]
+        out += [f"nothing in {of} uses {i}" for i in ids[to] if of in rec and i not in [i for _, i in held]]
+    out += [f"the schedule names {x['set']}, which is not in sets" for x in rec.get("schedule", []) if x["set"] not in ids["sets"]]
+    out += [f"{x} is not a day" for x in [d["due"] for d in rec["deliverables"] if "due" in d] + [d["day"] for d in rec.get("schedule", []) + rec.get("decisions", [])] if not day(x)]
+    done = STAGES.index(stage) >= STAGES.index("approved")
+    if done and rec["state"] not in USABLE + ("archived",):
+        out.append(f"the stage {stage} needs an approved record")
+    for d in rec["deliverables"]:
+        asset = kinds.get("assets", {}).get(d.get("asset"), {})
+        if "asset" in d and not asset:
+            out.append(f"{d['what']}: there is no asset {d['asset']}")
+        elif done and asset.get("state") not in USABLE:
+            out.append(f"{d['what']}: at the stage {stage} it is an approved asset")
+    return out + [e.split(": ", 1)[1] for e in words(f"{rec['brief']['objective']}. {rec['brief']['message']}", rules, "production")]
+
+
+def findings(root: str, rules: dict, words, shared: dict = None) -> list:
+    """K2: a record is complete and its links hold. K3: the proof of a claim is there and is strong enough for the status.
+    `shared` holds our records when `root` is another repository: its pages state our claims."""
     kinds, bad = load(root)
+    known = {k: {**(shared or {}).get(k, {}), **kinds.get(k, {})} for k in KINDS}
     out, cache = [f"K2 {rel}: {what}" for rel, what in bad], {}
 
     def read(rel):
@@ -244,7 +332,8 @@ def findings(root: str, rules: dict, words) -> list:
             if not wrong:
                 if rec["id"] != name or not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", name):
                     wrong.append("the id is the name of the file: small letters, digits and hyphens")
-                wrong += state_findings(rec, recs) + (text_findings(rec, rules, words) if kind == "claims" else asset_findings(rec, name, kinds, root, rules, words))
+                wrong += state_findings(rec, recs) + {"claims": lambda: text_findings(rec, rules, words), "assets": lambda: asset_findings(rec, name, {**known, "assets": recs}, root, rules, words),  # noqa: B023
+                                                      "pages": lambda: page_findings(rec, name, known, rules, words), "productions": lambda: production_findings(rec, known, rules, words)}[kind]()  # noqa: B023
                 if kind == "claims" and (rec["state"] not in STATES or rec["state"] in LIVE):      # a claim that nobody may use any more needs no proof
                     out += [f"K3 {at}: {w}" for w in proof_findings(rec, read)]
             out += [f"K2 {at}: {w}" for w in wrong]
@@ -264,7 +353,7 @@ def rows(kinds: dict, rules: dict) -> list:
     for rec in kinds.get("claims", {}).values():
         if form(rec) or rec["status"] not in order or rec["state"] not in LIVE[1:]:
             continue
-        proof = dict.fromkeys(f"[{label(e)}](../{e['file']})" for e in rec["evidence"])
+        proof = [f"[{rec['link'].split('/')[2]}]({rec['link']}), {rec['checked']}"] if "link" in rec else dict.fromkeys(f"[{label(e)}](../{e['file']})" for e in rec["evidence"])
         out.append([order.index(rec["status"]), rec["id"], rec["claim"], rec["status"], ", ".join(proof), standing(rec)])
     return [[f"`{r[1]}`"] + r[2:] for r in sorted(out)]
 
@@ -287,13 +376,15 @@ def asset_rows(kinds: dict, templates: bool) -> list:
 
 
 def due(kinds: dict, today: datetime.date) -> list:
-    out = [f"{name}: look at it again since {rec['review']}. {rec['file']}" for name, rec in kinds.get("assets", {}).items()
-           if not form(rec, "assets") and rec["state"] in LIVE and day(rec["review"]) and day(rec["review"]) < today]
-    for name, rec in kinds.get("claims", {}).items():
-        last = day(rec.get("checked"))
-        if rec.get("state") in LIVE and last and not 0 <= (today - last).days <= (DUE_LINK if "link" in rec else DUE):
-            out.append(f"{name}: checked {last}. {rec.get('claim', '')}")
-    return out
+    out = [f"{name}: look at it again since {rec['review']}. {rec.get('file') or rec['path']}" for kind in ("assets", "pages") for name, rec in kinds.get(kind, {}).items()
+           if not form(rec, kind) and rec["state"] in LIVE and day(rec["review"]) and day(rec["review"]) < today]
+    return out + [f"{name}: checked {rec['checked']}. {rec.get('claim', '')}" for name, rec in kinds.get("claims", {}).items() if rec.get("state") in LIVE and stale(rec, today)]
+
+
+def stale(claim: dict, today: datetime.date) -> bool:
+    """Nobody has compared the claim with its proof for too long, or the day lies ahead."""
+    last = day(claim.get("checked"))
+    return bool(last) and not 0 <= (today - last).days <= (DUE_LINK if "link" in claim else DUE)
 
 
 def main(argv=None) -> int:
@@ -312,7 +403,7 @@ def main(argv=None) -> int:
     if a.used:
         print("\n".join(lint.used(root)))
         return 0
-    errs = findings(root, json.loads(lint.read(ours, "brand/rules.json")), lint.check_text)
+    errs = findings(root, json.loads(lint.read(ours, "brand/rules.json")), lint.check_text, None if root == ours else load(ours)[0])
     print("\n".join(errs + [f"records: {'FAIL' if errs else 'ok'} ({len(errs)} finding(s))"]))
     return 1 if errs else 0
 

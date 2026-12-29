@@ -2,10 +2,15 @@
   "$description": "Every place a person can meet HookProbe, as data. People edit this file; tools/brand/build.py makes the sizes and the tables; rule K1 checks it. The guide is brand/09-channels.md.",
   "read": "2026-12-28",
   "web": "https://hookprobe.com",
-  "dots": {"approved": "2026-12-28", "step": 16, "dot": 1.5, "strength": 0.28, "node": 4, "ring": 11, "line": 1, "clear": 8, "ways": [
+  "dots": {"approved": "2026-12-28", "step": 16, "dot": 1.5, "strength": 0.28, "node": 4, "ring": 11, "least": [12, 8], "line": 1, "clear": 8, "ways": [
     {"id": "band", "is": "A band from the left edge to the right edge", "for": "Tall pieces: a post, a story, a poster"},
     {"id": "side", "is": "A block from the top edge to the bottom edge, at the right", "for": "Wide pieces: a cover, a thumbnail, a title"},
     {"id": "ground", "is": "The whole ground, with a plain Jet Black box under the words", "for": "A banner that every screen cuts differently"}]},
+  "layout": {"read": "2026-12-29", "logo": [18, 22, 28], "edge": 5, "letters": 5, "lines": 4, "free": {
+    "business-card": "It is held in the hand, so the logo is larger",
+    "letterhead": "The letter is the message, so the logo is small",
+    "roll-up": "It is far taller than wide, so the width sets the headline",
+    "video-end": "The right half belongs to the links of YouTube, so the headline is smaller"}},
   "pieces": [
     {"id": "profile-picture", "template": "social.html", "for": "Profile picture on every platform", "unit": "px", "size": [800, 800], "scale": 2, "safe": [120, 120, 120, 120], "keep": "The emblem alone. It stays clear of the round crop", "source": "https://www.linkedin.com/help/linkedin/answer/a563309"},
     {"id": "linkedin-cover", "template": "social.html", "for": "LinkedIn company page, top picture", "unit": "px", "size": [1128, 191], "safe": [24, 32, 24, 288], "keep": "No logo: the profile picture beside it is the logo. The left part lies under it", "source": "https://www.linkedin.com/help/linkedin/answer/a563309"},

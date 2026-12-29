@@ -2,7 +2,7 @@
 # The brand brain
 
 What HookProbe knows about itself, in a form that a person can read and a program can check. The decision behind it is
-[ADR 0091](../docs/adr/0091-brand-brain.md). **Claims and assets exist. The other records described here are planned.**
+[ADR 0091](../docs/adr/0091-brand-brain.md). Claims and assets are kept here. Productions and pages are kept in the website's private repository, and checked by the same code.
 
 ## Where to look
 
@@ -14,8 +14,8 @@ What HookProbe knows about itself, in a form that a person can read and a progra
 | Whether it is true | [`records/claims/`](records/claims/), as a table in [Voice](02-voice.md) | Exists |
 | Whether we may use this file | [`records/assets/`](records/assets/), as tables in [Applications](04-applications.md); the logo files are in [`assets.json`](assets.json) | Exists |
 | Where we speak in public | [`channels.json`](channels.json) | Exists |
-| Who made it, with whom and when | Production records, in the website's private repository | Planned |
-| What a page is for | Page records, in the website's private repository | Planned |
+| Who made it, with whom and when | Production records, in the website's private repository | Format and check exist |
+| What a page is for | Page records, in the website's private repository | Format and check exist |
 
 If two sources disagree about the product, the code and its tests win. Then correct the other one.
 
@@ -66,7 +66,8 @@ A claim is one sentence that we may say in public.
 | `evidence` | At least one file in this repository. `ref` is text that stands on one line of it. `shows` is `code`, `qemu`, `hardware` or `plan` |
 | `checked` | The day somebody last compared the claim with its evidence. After 90 days it is listed as due. It is no approval |
 | `never` | Stronger wordings that people reach for and that are not true. At least one |
-| `about` | A name from `terms` in `rules.json` |
+| `about` | A name from `terms` in `rules.json`; for a fact about somebody else, their name |
+| `link` | Only for a fact about somebody else: the https address of the page of theirs that says it |
 
 What each kind of proof is, and which status it carries:
 
@@ -76,12 +77,15 @@ What each kind of proof is, and which status it carries:
 | `qemu` | A test that runs, in `os/kernel/validate.sh` or `os/kernel/tools/` | Tested in QEMU |
 | `code` | A line in `os/` | Built, not proven |
 | `plan` | The README or a document in `docs/` | Planned. The sentence then says "planned" |
+| `source` | A note in `docs/research/` that says what the other side's own page states | Read at the source |
 
 A self-test that runs on the device with made-up input is no run on the device: real traffic, or a real operation, must have passed. A person checks that.
 
 `python3 tools/brand/records.py` checks the records, and gate g0 runs the same check (rules K2 and K3). It fails when a proof is moved, renamed or
-reports a failure, so whoever changes a test learns which public sentence stood on it. `--due` lists the records to look at again. A claim about a
-competitor also needs a public `link` and is due after 30 days.
+reports a failure, so whoever changes a test learns which public sentence stood on it. `--due` lists the records to look at again.
+
+**A fact about a competitor** is a claim too. It says what they say about themselves, in plain words, without praise and without a sting. It has a `link` and the status "Read at the
+source", and it is due after 30 days. `pages.py --publish` refuses a page that states one past its day.
 
 ## Assets
 
@@ -130,7 +134,7 @@ A production is the work that makes assets: a product video, a photo day, a laun
   "state": "review",
   "stage": "pre-production",
   "brief": {"objective": "People we meet remember the name", "audience": "People at events", "message": "brand line", "claims": []},
-  "deliverables": [{"what": "Card for the pin, front and back", "asset": "emblem-pin", "due": "2027-01-31"}],
+  "deliverables": [{"what": "Card for the pin, front and back", "asset": "pin-card", "due": "2027-01-31"}],
   "roles": {"owner": "brand-manager", "approver": "operator"},
   "sets": [{"id": "desk", "template": "table-top", "place": "studio", "scenes": ["pin-in-hand"]}],
   "scenes": [{"id": "pin-in-hand", "shots": ["s1"]}],
@@ -145,8 +149,10 @@ A production is the work that makes assets: a product video, a photo day, a laun
 The stages run in this order: `brief`, `planning`, `pre-production`, `production`, `post-production`, `review`, `approved`, `distributed`, `archived`. A
 production may go back one stage. The reason goes into `decisions`, which only grows.
 
-- **Links hold.** A shot names a scene that exists, a scene belongs to a set, a deliverable ends as an asset record. The check refuses a loose end.
-- **Sets can be reused.** A set with `template` takes its light, camera and background from `set-templates/`.
+- **Links hold.** A set names its scenes, a scene its shots, a shot its equipment. The check refuses a name that leads nowhere and a part that nothing uses.
+- **It ends in assets.** From the stage `approved` on, the record is approved and every deliverable is an approved asset record.
+- **Two people.** The owner of the work and the one who approves it are different roles.
+- **Sets can be reused.** Give a set a `template` and describe the template once, in the same repository.
 - **A small job stays small.** Only `brief`, `deliverables`, `roles` and `stage` are required. A social card needs no shot list.
 - **It is private.** People, places, budgets and call sheets stay in the private repository, in fields of the same record.
 
@@ -169,12 +175,22 @@ A page record says why a page exists. The words of the page stay in the page.
 }
 ```
 
-`intent` is `learn`, `compare`, `act` or `find`. The page check reads the built page and fails on: an address that vanished without a
-redirect, a missing or doubled title or description, a canonical address that is not the page's own, more than one main heading, structured data
-that cannot be read, a dead internal link, a picture without a text alternative, a wrong name, a banned word, and a claim that is not `approved`.
-It only reports a title over 60 characters, a description over 160, and a page that no other page links to.
+`intent` is `learn`, `compare`, `act` or `find`. `next` is the page a reader goes to from here; leave it out when there is none. A page in `review` may state a claim in `review`; an approved
+page states only approved ones. The seal holds the address, the purpose and the claims.
 
-Two pages with the same `topic` and `intent` compete with each other. The check lists them. A person decides which one stays.
+`python3 tools/brand/pages.py DIR --map FILE --records ROOT` reads a site as it was built. It uses no network, so save a page that a server makes into a folder first.
+
+| Rule | It fails on |
+|---|---|
+| M1 | An address that vanished without leading on; a canonical address that is not the page's own; a dead internal link |
+| M2 | A title or description that is missing or doubled; not exactly one main heading; structured data that cannot be read; a picture without a text alternative |
+| V1 to V3 | A wrong name, a banned word, one of our lines in other words |
+| K4 | A page without a record. With `--publish`: a page that is not approved, or a claim on it that is past its day |
+
+It only reports a title over 60 characters, a description over 160, and a page that no other page links to. `--allow FILE` holds what is left today, per page; a count may only fall.
+The map says which address the site has, which addresses may not vanish, which ones a server answers and where old ones lead; the fields are at the top of `pages.py`.
+
+Two pages with the same `topic` and `intent` compete with each other. `--competing` lists them. A person decides which one stays.
 
 ## Channels
 

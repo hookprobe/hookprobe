@@ -102,6 +102,7 @@ sentence, 25 words at most. If a technical term is needed, explain it the first 
 | **Tested in QEMU** | "Works in QEMU. Not yet run on hardware." | The gate is green in emulation only |
 | **Built, not proven** | "Built. Not yet tested end to end." | Code exists; nobody may plan around it |
 | **Planned** | "Planned" | A roadmap item. Never in the present tense |
+| **Read at the source** | The sentence, with the link and the day it was read | A fact about somebody else, from their own page. Read it again every 30 days |
 | **Retired** | Do not mention it, except in history | V1 products, protocols and tiers |
 <!-- END GENERATED:claims -->
 
@@ -152,6 +153,12 @@ publish it yet. A `restricted` row may be used only as its last column says. If 
 | `planned-other-hardware` | Support for RK3588 boards, x86 mini PCs and cloud images is planned. | Planned | [`README.md`](../README.md), [`heqk-everywhere-report-2026-10-09.md`](../docs/design/heqk-everywhere-report-2026-10-09.md) | approved |
 | `planned-outside-sources` | Outside threat feeds such as MISP and TAXII, and logs from your other machines, are planned. | Planned | [`mission-control-ui-requirements.md`](../docs/design/mission-control-ui-requirements.md), [`hookprobe-high-level-design.md`](../docs/design/hookprobe-high-level-design.md) | approved |
 | `planned-several-devices` | Sharing detections between devices, and one view over several devices, are planned. | Planned | [`README.md`](../README.md) | approved |
+| `about-crowdsec` | CrowdSec is open source under the MIT licence and covers intrusion detection and prevention. | Read at the source | [github.com](https://github.com/crowdsecurity/crowdsec), 2026-12-29 | review |
+| `about-elastic-security` | Elastic Security runs in the cloud, on your own premises and in air-gapped networks. | Read at the source | [www.elastic.co](https://www.elastic.co/security), 2026-12-29 | review |
+| `about-ossec` | OSSEC is an open-source intrusion detection system for hosts. | Read at the source | [www.ossec.net](https://www.ossec.net/), 2026-12-29 | review |
+| `about-snort` | Snort is an open-source intrusion prevention system that can run inline. | Read at the source | [www.snort.org](https://www.snort.org/), 2026-12-29 | review |
+| `about-suricata` | Suricata is an open-source engine that detects, prevents and monitors on the network. | Read at the source | [github.com](https://github.com/OISF/suricata), 2026-12-29 | review |
+| `about-wazuh` | Wazuh is free and open source, and puts an agent on each system it watches. | Read at the source | [github.com](https://github.com/wazuh/wazuh), 2026-12-29 | review |
 <!-- END GENERATED:claim-records -->
 
 ## Error messages

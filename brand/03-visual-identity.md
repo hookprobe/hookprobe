@@ -5,6 +5,8 @@ Every table here is generated from `tokens.json`. To change a value, change it t
 
 ## Logo
 
+![The two versions with their free edge, the three forms with their smallest widths, and six wrong uses](dist/guide-logo.svg)
+
 <!-- BEGIN GENERATED:logos -->
 | File | Use | Minimum width |
 |---|---|---|
