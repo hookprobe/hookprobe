@@ -24,6 +24,8 @@ import os
 import re
 from xml.sax.saxutils import escape
 
+import records
+
 BRIEFS = "brand/briefs"
 MADE = "brand/dist/made"
 THEMES = ("dark", "light")
@@ -61,7 +63,7 @@ def limits(t, rules: dict, type_parts) -> dict:
         p = type_parts(t, path)
         return p["size_px"] * scale, float(p["tracking"][:-2]) if p["tracking"].endswith("em") else 0.0
     card = {f: font("type.expressive." + r, CARD_SCALE) for f, r in (("headline", "h1"), ("lead", "lead"), ("eyebrow", "eyebrow"), ("status", "eyebrow"))}
-    return {"statuses": [PRE_RELEASE] + [c["status"] for c in rules.get("claims", []) if c["status"] != "Retired"],
+    return {"statuses": [PRE_RELEASE] + [c["status"] for c in rules.get("claims", []) if c["status"] not in ("Retired", records.OTHERS)],
             "fonts": {**card, "title": font("type.product.h3"), "label": font("type.product.label"), "note": font("type.product.caption")}}
 
 

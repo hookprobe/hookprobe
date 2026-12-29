@@ -5,12 +5,14 @@
     profiles  the public pages we own: the exact text for each field, and the room the platform gives it
     places    every place a person can meet us, with its state: made, rule (follow the written rule), operator (not decided) or parked (designed, not used now)
     dots      the dot grid with one lit dot: one geometry, three ways to place it
+    layout    how large the logo, the free edge and the headline of a piece are, as shares of its diagonal; `free` names the pieces that differ, and why
 
 A template holds words and arrangement and no size of its own: `<section class="piece" id="ID">`, one `<div class="side">` for
 each side, and what must be read inside `<div class="safe">`. The size comes from here, through brand/dist/pieces.css.
 export.py turns every piece into a file. Standard library only; the same input gives the same bytes.
 """
 import json
+import math
 import os
 import re
 
@@ -66,7 +68,28 @@ def dot_rows(data: dict) -> list:
             ["Lit dot", f"{num(2 * d['node'])} units wide", "`brand.accent`, solid. Exactly one, in the place of a dot"],
             ["Ring", f"{num(2 * d['ring'])} units wide, line {num(d['line'])}", "`brand.accent`. No glow, no blur, no gradient, no second ring"],
             ["Ground", "Jet Black, plain", "Never on white, on a photograph or on a screen of the product"],
-            ["Clear of words and logo", f"{num(d['clear'])} units at least", "`export.py` measures it"]] + [[f"Way: {w['id']}", w["is"], w["for"]] for w in d["ways"]]
+            ["Clear of words and logo", f"{num(d['clear'])} units at least", "`export.py` measures it"],
+            ["Smallest grid", f"{d['least'][0]} dots wide, {d['least'][1]} high", "It is a ground and never a sign: a small square of dots is the logo of somebody else"]] + [[f"Way: {w['id']}", w["is"], w["for"]] for w in d["ways"]]
+
+
+def layout_rows(data: dict) -> list:
+    r = data["layout"]
+    lo, aim, hi = r["logo"]
+    return [["Free edge", f"{num(r['edge'])} %", "On every side. More, where the platform or the knife takes more"],
+            ["Logo", f"{num(aim)} % wide; from {num(lo)} to {num(hi)} %", "Bottom left, or top left where the piece is read from the top. Once"],
+            ["Headline", f"Letters of {num(r['letters'])} % or more", f"Top left. One size, one colour, {num(r['lines'])} lines at most"]]
+
+
+def layout_findings(p: dict, rule: dict, body: str, sizes: dict) -> list:
+    """What is too large or too small in one piece, measured against its diagonal."""
+    if p["id"] in rule["free"]:
+        return []
+    unit, share = {"px": 25.4 / 96 if p["unit"] == "mm" else 1, "mm": 1}, 100 * p.get("scale", 1) / math.hypot(*p["size"])
+    lo, _, hi = rule["logo"]
+    out = [f"the logo is {num(round(w, 1))} % of the diagonal wide; it is from {num(lo)} to {num(hi)} %"
+           for w in (float(n) * unit[u] * share for n, u in re.findall(r"hookprobe-logo-[^>]*?width:([\d.]+)(px|mm)", body)) if not lo <= round(w, 1) <= hi]
+    return out + [f"the headline has letters of {num(round(h, 1))} % of the diagonal; it needs {num(rule['letters'])} %"
+                  for h in (sizes[c] * unit["px"] * share for c in re.findall(r'<h1 class="hp-type-expressive-([\w-]+)', body) if c in sizes) if round(h, 1) < rule["letters"]]
 
 
 def dot_svg(data: dict, t) -> str:
@@ -97,6 +120,8 @@ def dot_findings(p: dict, d: dict, body: str) -> list:
         (cx, cy, r), (rx, ry, rr) = ([float(g[k]) for k in ("cx", "cy", "r")] for g in (hits[0], rings[0]))
         if any(v % step for v in (x, y, w, h)) or (cx % step, cy % step) != (step / 2, step / 2) or (rx, ry) != (cx, cy) or (r, rr) != (d["node"], d["ring"]):
             out.append(f"the dot grid keeps its step of {num(step)}, and the lit dot with its ring stands in the place of a dot")
+        if w < d["least"][0] * step or h < d["least"][1] * step:
+            out.append(f"the dot grid is at least {d['least'][0]} dots wide and {d['least'][1]} high")
         if not (x < cx < x + w and y < cy < y + h):
             out.append("the lit dot stands inside the grid")
         cw, ch = canvas(p)
@@ -150,6 +175,10 @@ def findings(root: str, rules: dict, words) -> list:
             bad(f"{at}: the readable area is empty")
         if p["unit"] == "px" and "source" not in p:
             bad(f"{at}: name the page the size was read from")
+    with open(os.path.join(root, CSS), encoding="utf-8") as fh:
+        sizes = {name: float(px) for name, px in re.findall(r"--hp-type-expressive-([\w-]+): \d+ ([\d.]+)px", fh.read())}
+    for at in sorted(set(data["layout"]["free"]) - set(ids)):
+        bad(f"layout: there is no piece {at}")
     drawn = {}
     for f in sorted({p["template"] for p in data["pieces"]}):
         path = os.path.join(root, "brand/templates", f)
@@ -166,7 +195,7 @@ def findings(root: str, rules: dict, words) -> list:
                 bad(f"{m[1]} is drawn twice")
             drawn[m[1]] = f
             if m[1] in ids:
-                out += [f"K1 {DATA}: {m[1]}: {e}" for e in dot_findings(ids[m[1]], data["dots"], m[2])]
+                out += [f"K1 {DATA}: {m[1]}: {e}" for e in dot_findings(ids[m[1]], data["dots"], m[2]) + layout_findings(ids[m[1]], data["layout"], m[2], sizes)]
     for at in sorted(set(ids) | set(drawn)):
         if at not in ids:
             bad(f"{at} is drawn in {drawn[at]}, but has no entry")

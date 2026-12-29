@@ -88,8 +88,8 @@ Source: the published package `@atlaskit/tokens` v20.17.0 and the design system'
 
 Read on 2026-12-27 to check the five-colour palette against common practice. Sources: IBM Design Language and Carbon,
 Deutsche Telekom Scale, Orange Boosted, the Mastercard brand centre, the Dropbox brand site, PatternFly chart
-guidelines and Uber Base Web, each read on the brand's own site (**P**). Vodafone and the Red Hat brand standards were
-reached only through secondary sources (**S**): Vodafone's own guide could not be opened.
+guidelines and Uber Base Web, each read on the brand's own site (**P**). The Red Hat brand standards were reached only through secondary
+sources (**S**). Vodafone's own guide was read two days later: see the next section.
 
 | Rule most guides share | Found in | HookProbe |
 |---|---|---|
@@ -108,6 +108,36 @@ severity to three levels of attention (**P**); HookProbe keeps five levels and t
 word for the rest. For charts they use steps of one hue, a pattern on one part, and direct labels in place of a long
 legend (**P**). None of them caps the number of series: the limit of three is HookProbe's own choice, taken because the
 palette tells three apart and no more.
+
+### Nine more brands, and the market around us
+
+Read on 2026-12-29, to see what the best do and where security brands look alike. We take methods, never a look.
+
+| Brand | What was read | What is good in it | HookProbe |
+|---|---|---|---|
+| Vodafone | [Its guidelines of December 2017](https://www.scribd.com/document/801832967/Vodafone-2017), all 65 pages, in a copy that somebody else put online. Not the current ones | One measure, the diagonal, sets the logo, the edge and the type. A rule is a picture, with the wrong uses crossed out. A list says what changed, and old work may stay | Taken: [the layout shares](09-channels.md#lay-out-a-new-piece), the two pictures, [what changed](README.md#what-changed) |
+| Palo Alto Networks | [Guidelines of July 2026](https://www.paloaltonetworks.com/content/dam/creative-assets/brand-assets/guidelines/Palo_Alto_Networks_Brand_Guidelines_July2026.pdf), 103 pages; read in part: strategy, voice, logo, colour, type, texture, photographs | One texture made from the symbol, in a fine version for large formats and a plain one for small ones | Have it: one dot grid, scaled with the piece. Left out: a colour for each product, gradients, a filter over photographs |
+| Check Point | [Guidelines of February 2026](https://www.checkpoint.com/downloads/company/check-point-brand-guidelines-2024.pdf), all 42 pages | Second colours on 10 to 20 % of a layout. Products have no logos any more. No pictures from a model for now. A list of what needs no approval | Have it: one accent, parts without logos, who approves what. Ours is stricter |
+| Cisco | [Guidelines for partners of its Meraki brand](https://www.cisco.com/c/dam/m/zh_cn/partner/files/2017/Partner_Brand_Guidelines_2017.pdf), 2017 and 2020, and [the rules for its logo](https://www.cisco.com/c/en/us/about/brand-center/logo-usage-guidelines.html) | A partner keeps their own look, so nobody thinks they buy from Cisco. No "best" and no "biggest". The logo is closed; partners get a mark of their own | Proposed to the operator: what others may do with our name (section 6) |
+| Microsoft | [Rules for its trademarks](https://www.microsoft.com/en-us/legal/intellectualproperty/trademarks) and [Fluent 2](https://fluent2.microsoft.design/design-principles) | Two lists: what anybody may say because it is true, and what always needs a licence. A status colour never decorates | The first is in the same proposal. The second we have |
+| Orange | [Brand basics](https://brand.orange.com/en/brand-basics/orange-brand-basics) | One line for each topic. White for print, dark for digital | Have it: `DESIGN.md` is the short version |
+| Telefónica | [Announcement of its mark, 2021](https://www.telefonica.com/es/wp-content/uploads/sites/4/2021/09/ndp-nuevaimagen-telefonica.pdf). The guidelines need a sign-in | The new mark keeps the idea of the old one: five circles that form a T | The same thought: our logo keeps its shape |
+| Atos | Only the pages about its brand; the guidelines are sent on request. [The agency's account](https://royalties.fr/work/atos) | The energy, paper and ink of each part was measured | Left out: we have nothing to measure yet. Print is paused |
+| Fortinet | Nothing. The copy that a partner kept is gone | - | - |
+
+**The front pages of 18 security companies**, one picture each at 1280 by 900 pixels, looked at by one person on 2026-12-29. Eight more could not be opened. It is a
+look at one day, not a study.
+
+| What we saw | How many | What it means for us |
+|---|---|---|
+| A dark or black first screen | 10 of 18 | Dark is no difference. Our pages are light, and Jet Black is a block in them |
+| Orange as the main colour or on the buttons | 6 of 18 | Sunlit Clay stays exactly itself. A warmer or stronger one would join them |
+| AI in the main headline | 6 of the 17 that could be read | "AI-native" does not set us apart. Lead with the promise or the proof; the descriptor comes second |
+| Dots as a sign | 2 of 18: the logo of Tailscale is nine dots, and Tenable shows a ball of dots | Our grid is a wide ground with one lit dot, never a small square. Rule K1 now holds its smallest size |
+
+**What agencies advise.** Read: the accounts of Nomad for F-Secure, A LINE for Abnormal and for Rotate, Focus Lab for Doppel and for TrustedSec, Lovework for Smithy, and four
+articles about security brands. Most agree on this: drop the hooded figure, the shield, the padlock and the fear; write plain words; build everything from one idea; show proof. None gives
+a measured result with its method, so this is advice and not evidence. How we use it is in [Strategy](01-strategy.md#how-we-stand-apart).
 
 ### How others keep agents on brand
 
@@ -144,6 +174,7 @@ that pays debt down, because no run can lower the allowance.
 
 | From | Adopted | Changed for HookProbe | Left out |
 |---|---|---|---|
+| The brands read on 2026-12-29 | One measure for every layout. Rules as pictures. A list of what changed. | The shares come from our own approved pieces, not from theirs. Words stand beside a picture, never on it. | A colour or a logo for each product, gradients, photo filters, a broad second palette. |
 | General practice | One hero colour used with restraint. Every semantic token exists in both themes. State colours as overlays. | Overlays are tokens (6 %, 10 %, 14 %), not computed in each stylesheet. The focus ring is 2 px with a 2 px offset. | Light weights for large headings: thin strokes blur on a black canvas. |
 | IBM Carbon | Ramps named by grade. Identical role names across themes. Two type sets. A fixed categorical order. Sentence case. A token file as the source. | Grades are defined by luminance, so the distance rule holds for every pair: 5,151 pairs were checked, none fail. Carbon's own grade table has exceptions. | Four themes (two are enough). A 14-colour chart palette (three). Hundreds of component tokens (24 recipes). |
 | Atlassian | Line heights on the 4 px grid. Fixed personality with tone by context. The error pattern. | Tone is a table of eight contexts, each with reader, goal, length and rules. | A separate brand portal: the repository is the portal. |
@@ -207,4 +238,6 @@ stack, so a machine that has it shows it.
 - Which other pages under our name are ours, and which to close ([channels](09-channels.md)).
 - A sound or a voice for video. Until then: none.
 - A print reference such as Pantone for the five colours, when something is printed.
+- What others may do with our name. Nothing is written today. Proposed: anybody may name HookProbe in a sentence that is true, such as "runs HookProbe OS". The logo, the
+  emblem and the dot grid need our written yes. Nobody puts the name into their own product, company, address or profile. A partner keeps their own look and says who they are.
 - A label set in capitals that holds a name such as heqk or QSecBit. Proposed: the name keeps its spelling, as in the pictures.

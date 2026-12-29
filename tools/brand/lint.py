@@ -703,9 +703,9 @@ def check_site(folder, t, rules) -> list:
     return out
 
 
-def over(errs, allowed) -> tuple:
+def over(errs, allowed, rules=SITE_RULES) -> tuple:
     """(the findings of each rule and file that has more than `allowed` says, the counts)."""
-    counts, groups = {r: {} for r in SITE_RULES}, {}
+    counts, groups = {r: {} for r in rules}, {}
     for e in errs:
         rule, where = e.split(" ", 2)[:2]
         f = where.split(":")[0]

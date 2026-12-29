@@ -45,13 +45,33 @@ Outside our templates use [`dist/dot-grid.svg`](dist/dot-grid.svg).
 | Ring | 22 units wide, line 1 | `brand.accent`. No glow, no blur, no gradient, no second ring |
 | Ground | Jet Black, plain | Never on white, on a photograph or on a screen of the product |
 | Clear of words and logo | 8 units at least | `export.py` measures it |
+| Smallest grid | 12 dots wide, 8 high | It is a ground and never a sign: a small square of dots is the logo of somebody else |
 | Way: band | A band from the left edge to the right edge | Tall pieces: a post, a story, a poster |
 | Way: side | A block from the top edge to the bottom edge, at the right | Wide pieces: a cover, a thumbnail, a title |
 | Way: ground | The whole ground, with a plain Jet Black box under the words | A banner that every screen cuts differently |
 <!-- END GENERATED:dots -->
 
-The ways are the only ones. The grid does not tilt, fade, bend or draw lines between the dots. It means "our network of devices", and the lit
+The ways are the only ones. The grid is never an icon, a bullet or a badge. It does not tilt, fade, bend or draw lines between the dots. It means "our network of devices", and the lit
 dot means "this one saw something", so it never decorates a list, a table or a chart. It stands still: motion is not decided.
+
+## Lay out a new piece
+
+![Five steps: measure the diagonal, leave the edge free, place the logo, set the headline, light one dot](dist/guide-layout.svg)
+
+The diagonal of the piece sets everything, so a new format needs no new decision. The shares were measured on our approved pieces on
+2026-12-29. Rule K1 compares the logo and the headline of every template with them; `export.py` counts the lines.
+
+<!-- BEGIN GENERATED:layout -->
+| Part | Share of the diagonal | Rule |
+|---|---|---|
+| Free edge | 5 % | On every side. More, where the platform or the knife takes more |
+| Logo | 22 % wide; from 18 to 28 % | Bottom left, or top left where the piece is read from the top. Once |
+| Headline | Letters of 5 % or more | Top left. One size, one colour, 4 lines at most |
+<!-- END GENERATED:layout -->
+
+- **Pieces that differ** stand under `free` in `channels.json`, each with its reason. A platform that shows words only in the middle has its own free edge.
+- **A picture and words stand side by side.** The words and the logo stand on Jet Black or white, never on the picture. If there is no room, crop the picture and keep
+  what matters in it. Over film, the words stand in a plain Jet Black box, like the [name line](templates/video.html#lower-third). No gradient and no shadow helps them.
 
 ## The pieces
 

@@ -30,7 +30,7 @@ repository into line. A run follows the brand. It never changes it.
 | A picture for a social page, a video or paper; a profile text; a new place | [`channels.json`](channels.json) and a template, by pull request. How: [Everywhere people meet us](09-channels.md) | The reviewer; the operator before it is posted or printed |
 | A new text in `rules.json`, a rule, a recipe, a template | A pull request by a person | The reviewer |
 | The palette, logo, brand line, a name, a font, licence wording | A proposal. Work on it stops until there is an answer | The operator |
-| The website or the documentation site | They have their own repository. Check the folder with `python3 tools/brand/lint.py --site DIR` ([how](09-channels.md)) | The operator |
+| The website or the documentation site | They have their own repository. Check its source with `python3 tools/brand/lint.py --site DIR` ([how](09-channels.md)) and its built pages with `python3 tools/brand/pages.py DIR --map FILE` ([what it reads](08-brand-brain.md#pages)) | The operator |
 
 ## Instructions for an agent
 
@@ -99,6 +99,6 @@ goes into the gate, and a matter of taste goes to one person: the operator. The 
 - **The numbers to watch** are in the drift report: the share of colours that come from a token, the count per rule, and the
   counts that a merge has made too high.
 
-How the factory will also hold claims, assets, productions and pages is in the [build plan](../docs/factory/brand-factory-plan.md). Claims and assets are built; the rest is planned.
+Claims, assets, productions and pages are records with a check: [the brand brain](08-brand-brain.md). What is built and what is open is in the [build plan](../docs/factory/brand-factory-plan.md).
 
 What other companies do, and what we took from them, is in the [benchmark](06-audit-and-benchmark.md).

@@ -1,0 +1,13 @@
+{
+  "id": "about-elastic-security",
+  "state": "review",
+  "claim": "Elastic Security runs in the cloud, on your own premises and in air-gapped networks.",
+  "status": "Read at the source",
+  "link": "https://www.elastic.co/security",
+  "evidence": [
+    {"file": "docs/research/product-cortex-competitive.md", "ref": "in air-gapped networks", "shows": "source"}
+  ],
+  "checked": "2026-12-29",
+  "never": ["needs a cloud account"],
+  "about": "Elastic Security"
+}

@@ -12,6 +12,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 import zlib
 from unittest import mock
 
@@ -22,6 +23,7 @@ import build  # noqa: E402
 import channels  # noqa: E402
 import colorlab  # noqa: E402
 import export  # noqa: E402
+import guide  # noqa: E402
 import lint  # noqa: E402
 import make  # noqa: E402
 import records  # noqa: E402
@@ -33,7 +35,7 @@ ROOT = tk.repo_root()
 TREE = tk.load(ROOT)
 with open(os.path.join(ROOT, "brand/rules.json"), encoding="utf-8") as _fh:
     RULES = json.load(_fh)
-HELD = records.load(ROOT)[0]
+HELD = {k: records.load(ROOT)[0].get(k, {}) for k in records.KINDS}
 PROOFS = sorted({e["file"] for rec in HELD.get("claims", {}).values() for e in rec["evidence"]} - {"README.md"})      # the claims are checked in the copy too
 SHOWN = sorted({r["file"] for r in HELD.get("assets", {}).values()})     # and the assets
 LIMITS = make.limits(tk.Tokens(TREE), RULES, build.type_parts)
@@ -421,7 +423,7 @@ class Repository(unittest.TestCase):
     def test_the_figures_of_the_monthly_report(self):
         f = lint.figures(self.root, datetime.date(2026, 12, 29))
         self.assertEqual({k: sum(v.values()) for k, v in f["states"].items()}, {k: len(HELD[k]) for k in records.KINDS})
-        self.assertEqual((f["unread"], f["due"], f["drift"], f["colours"][1]), (0, {"assets": [], "claims": []}, 0, 0))
+        self.assertEqual((f["unread"], f["due"], f["drift"], f["colours"][1]), (0, {k: [] for k in records.KINDS}, 0, 0))
         self.append("os/mission-control/src/styles/shell.css", ".x { color: #FF6B6B; }\n")
         self.record("mine", state="draft")
         self.append("brand/records/claims/broken.json", "{")
@@ -505,9 +507,37 @@ class Repository(unittest.TestCase):
         self.assertEqual(found(), [])
         for errs, want in ((found(ground="paper"), "Jet Black only"), (found(more='<circle class="hit" cx="8" cy="8" r="4"/>'), "one lit dot"), (found(more='<line x1="0"/>'), "one lit dot"),
                            (found(at='cx="380" cy="408"'), "place of a dot"), (found(r="9"), "place of a dot"), (found(rect='x="0" y="330" width="544" height="144"'), "keeps its step"),
-                           (found(at='cx="376" cy="200"'), "inside the grid"), (found(rect='x="96" y="336" width="320" height="144"'), "edge to edge")):
+                           (found(at='cx="376" cy="200"'), "inside the grid"), (found(rect='x="96" y="336" width="320" height="144"'), "edge to edge"), (found(rect='x="0" y="368" width="544" height="112"'), "at least 12 dots wide and 8 high")):
             self.assertEqual(len(errs), 1, errs)
             self.assertIn(want, errs[0])
+
+    def test_a_piece_is_laid_out_by_its_diagonal(self):
+        data, sizes = channels.load(ROOT), {"display-lg": 60.0}
+        post = {"id": "post", "unit": "px", "size": [1080, 1350], "scale": 2}          # drawn at 540 by 675: its diagonal is 864
+
+        def found(width="190px", head="display-lg", **change):
+            body = f'<img src="../logo/hookprobe-logo-white.svg" alt="HookProbe" style="width:{width}"><h1 class="hp-type-expressive-{head}">x</h1>'
+            return channels.layout_findings({**post, **change}, data["layout"], body, sizes)
+        self.assertEqual(found(), [])
+        self.assertIn("the logo is 11.6 % of the diagonal wide", found("100px")[0])
+        self.assertIn("the logo is 34.7 %", found("300px")[0])
+        sizes["display-lg"] = 40.0
+        self.assertIn("letters of 4.6 % of the diagonal; it needs 5 %", found()[0])
+        self.assertEqual(found("100px", id="letterhead"), [])                            # it stands under `free`, with its reason
+        self.assertEqual(channels.layout_findings({"id": "x", "unit": "mm", "size": [120, 160]}, data["layout"], '<img src="hookprobe-logo-ink.svg" style="width:44mm">', sizes), [])
+        self.assertTrue(all(len(why) > 20 for why in data["layout"]["free"].values()))
+
+    def test_the_two_rule_pictures_show_the_rule_as_it_is(self):
+        out = build.outputs(ROOT)
+        logo, layout = out[guide.LOGO], out[guide.LAYOUT]
+        for words in guide.NEVER + ("120 px or more", "20 px or more", "16 px or more"):
+            self.assertIn(f">{words}<", logo)
+        rule = channels.load(ROOT)["layout"]
+        for words in (f"Free edge: {rule['edge']} %", f"Logo: {rule['logo'][1]} % wide", f"Letters {rule['letters']} % or more, {rule['lines']} lines."):
+            self.assertIn(words, layout)
+        for svg in (logo, layout):
+            ET.fromstring(svg)
+            self.assertEqual(len(re.findall(f'<circle[^>]* fill="{tk.Tokens(TREE).hex("color.light.brand.accent")}"', svg)), 1)          # one dot is lit
 
     def test_a_parked_piece_is_made_only_by_name_and_says_so(self):
         made = []
@@ -891,7 +921,7 @@ class Guidance(unittest.TestCase):
 
     def test_every_rule_the_code_reports_has_a_card(self):
         code = ""
-        for f in ("lint.py", "tokens.py", "styles.py", "channels.py", "records.py"):
+        for f in ("lint.py", "tokens.py", "styles.py", "channels.py", "records.py", "pages.py"):
             with open(os.path.join(ROOT, "tools/brand", f), encoding="utf-8") as fh:
                 code += fh.read()
         self.assertEqual(sorted(c["id"] for c in RULES["checks"]), sorted(set(re.findall(r"[\"']([A-Z]\d)(?=[ \"'])", code))))

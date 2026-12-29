@@ -1,0 +1,13 @@
+{
+  "id": "about-crowdsec",
+  "state": "review",
+  "claim": "CrowdSec is open source under the MIT licence and covers intrusion detection and prevention.",
+  "status": "Read at the source",
+  "link": "https://github.com/crowdsecurity/crowdsec",
+  "evidence": [
+    {"file": "docs/research/product-cortex-competitive.md", "ref": "Open source under the MIT licence", "shows": "source"}
+  ],
+  "checked": "2026-12-29",
+  "never": ["shares your logs"],
+  "about": "CrowdSec"
+}

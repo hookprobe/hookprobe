@@ -47,6 +47,20 @@ HYDRA, QSecBit and Senzorium are parts of one system and never separate products
 | **Operated by intent** | See the plan before anything changes; approve it. | The deterministic reconciler works with no model. An AI planner that turns plain language into a plan is planned; it will never enforce. Enforcement observes by default. | Autonomous security, or an AI that blocks by itself. |
 <!-- END GENERATED:pillars -->
 
+## How we stand apart
+
+We looked at the front pages and the guidelines of security companies ([what we saw](06-audit-and-benchmark.md#nine-more-brands-and-the-market-around-us)). They look alike in five ways.
+
+| Where many look alike | What we do |
+|---|---|
+| A promise without a proof | One sentence that can be checked, with its status beside it: proven, tested, built or planned |
+| Fear: attackers, fire, alarm, war words | The calm after it: what the device saw, and what you can do now |
+| The hooded figure, the shield, the padlock, the globe | One lit dot in a grid: one device saw something |
+| A dark page with bright colours | A light page, a Jet Black block, one warm mark |
+| AI in the headline | What the owner gets: a security operations centre of their own, with no account and no cloud |
+
+A piece that would still work with another company's logo on it is not finished.
+
 ## Who we speak to
 
 <!-- BEGIN GENERATED:personas -->

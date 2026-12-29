@@ -1,0 +1,13 @@
+{
+  "id": "about-snort",
+  "state": "review",
+  "claim": "Snort is an open-source intrusion prevention system that can run inline.",
+  "status": "Read at the source",
+  "link": "https://www.snort.org/",
+  "evidence": [
+    {"file": "docs/research/product-cortex-competitive.md", "ref": "It can run inline and stop traffic", "shows": "source"}
+  ],
+  "checked": "2026-12-29",
+  "never": ["only detects"],
+  "about": "Snort"
+}

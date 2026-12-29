@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # How the software factory takes in the brand factory: build plan
 
-**Status:** accepted by the operator 2026-12-28. Built: BF-1 to BF-4, BF-10 and BF-12. **Owner of what is open: the factory side (homepods).** It carries out [ADR 0091](../adr/0091-brand-brain.md). The formats
+**Status:** accepted by the operator 2026-12-28. Built: BF-1 to BF-4, BF-10, BF-12 and BF-14, and the checks for BF-7, BF-9 and BF-13. **Owner of what is open: the factory side (homepods).** It carries out [ADR 0091](../adr/0091-brand-brain.md). The formats
 are in [the brand brain](../../brand/08-brand-brain.md), the evidence is in the [discovery report](../research/brand-factory-discovery-2026-12.md).
 
 **In one line:** the factory keeps its queue, judge, reviewer, traces and limits. It gains one folder of records, one check, and later two task types.
@@ -9,7 +9,8 @@ are in [the brand brain](../../brand/08-brand-brain.md), the evidence is in the 
 ## Taking over
 
 The operator handed the open work to the factory side on 2026-12-28. That includes changes to `brand/`, `tools/brand/`, `tokens.json` and `DESIGN.md`, by pull request.
-The rules stay as they are: five colours and the greys, the shape of the logo, the approved lines.
+The rules stay as they are: five colours and the greys, the shape of the logo, the approved lines. On 2026-12-29 the brand side finished the parts that belong in this repository. **What is left is the
+website, and it is the factory side's to build.**
 
 **Start here.** [How the factory manages the brand](../../brand/07-factory.md) says what to read and in which order. Then:
 
@@ -17,7 +18,8 @@ The rules stay as they are: five colours and the greys, the shape of the logo, t
 python3 tools/brand/build.py --check      # what is generated is up to date
 python3 tools/brand/lint.py               # every rule; --explain C3 says why a rule exists and what to do
 python3 tools/brand/records.py --due      # claims, pictures and templates somebody should look at again
-python3 -m unittest discover -s tools/brand -t tools/brand      # about 15 seconds
+python3 tools/brand/pages.py DIR --map FILE      # a built site: addresses, links, titles, words, page records
+python3 -m unittest discover -s tools/brand -t tools/brand      # about 20 seconds
 ```
 
 **The next orders, in this order.** The details are under "Work orders".
@@ -25,11 +27,12 @@ python3 -m unittest discover -s tools/brand -t tools/brand      # about 15 secon
 | Order | Where | What is ready | Needs a person for |
 |---|---|---|---|
 | BF-0, the last step | GitHub's settings | The owners file | Switching on "Require review from Code Owners" in the rule on `main` |
+| BF-8, the guard before a deploy. **First**, because the new look is merged there and a rebuild would publish it | The website's repository | `pages.py DIR --map FILE --records ROOT --publish` ends with 1 while a page is not approved | Starting a deploy; saying that the search update is over |
 | BF-5, the website's check | The website's repository | `python3 tools/brand/lint.py --site DIR --allow FILE`: the counts in the file may only fall | - |
-| BF-14, competitors | Here | The claim format, with `link` | Approving the claims |
-| BF-7 and BF-8, pages and publishing | The website's repository | The page record in [the brand brain](../../brand/08-brand-brain.md#pages) | Starting a deploy |
-| BF-6, runs write records | Here | 58 records to learn from | Accepting the amendment to ADR 0084; from 2027-01-28 |
-| BF-9, BF-11, BF-13 | The website's repository | - | Print is paused, so BF-9 takes the next set of social pictures and not the pin card |
+| BF-7, page records | The website's repository | The format in [the brand brain](../../brand/08-brand-brain.md#pages), its check, and `pages.py` | Approving each page |
+| BF-14, competitors: approve | Here | Six claims in `review`, each with its link and day | Approving the claims |
+| BF-6, runs write records | Here | 64 records to learn from | Accepting the amendment to ADR 0084; from 2027-01-28 |
+| BF-9, BF-11, BF-13 | The website's repository | The production format and its check; `pages.py --competing` | Print is paused, so BF-9 takes the next set of social pictures and not the pin card |
 
 **Every month:** the factory's report has a section "The brand". Look again at each claim it lists, set `checked` to the day you looked, and lower the baseline if it says so.
 
@@ -73,7 +76,8 @@ A rule never changes because of one observation. Seen twice, it may be proposed,
 | Asset fields, rights, successor | P2: every picture and template has a record. K2: no use without rights | - |
 | Claims are verified | K2 and K3: every claim has its proof. B1: the status words in briefs | - |
 | Approval state | K2: an approved record names its pull request and is sealed | BF-7 for pages |
-| Page title, description, canonical address, links, sitemap, structured data | None | BF-7 |
+| Page title, description, canonical address, links, structured data, words | M1, M2, V1 to V3: `pages.py`, on a site as it was built | BF-7 runs it in the website's CI |
+| Every page has a purpose and an approval | K4: `pages.py --records ROOT`, with `--publish` before a deploy | BF-7 and BF-8 |
 | Meaning, tone, taste | A person | Stays with a person |
 
 ## Work orders
@@ -123,13 +127,17 @@ one line each in `NEW_FILES_ONLY_GLOBS` and `NEW_FILE_EXCEPTIONS`. It needs an a
 
 **BF-7. Page records and the page check.** After BF-5. In the website's repository: records for the 45 pages that are not articles; the check of the brand brain, "Pages", on the built
 site. Articles are checked by the same code, without a record each.
+*Built 2026-12-29, here:* the record check (K2) and `tools/brand/pages.py` (K4, M1, M2). Tried on the 45 public pages of that day: it finds the six dead links. *Left:* the map, the records and the job in the
+website's repository. The addresses in `known` may not vanish; a page that a server makes is saved into a folder first.
 *Done when* the check finds the six dead links known today, passes after they are repaired, and compares the addresses of a change with the live sitemap.
 
 **BF-8. Nothing is published without approval.** After BF-0 and BF-7. In the website's repository: pages and articles go out only in the state `approved`; a deploy refuses while a
 search update runs; one step takes the last deploy back.
+*Ready:* `pages.py --publish` refuses a page that is not approved or that states a claim past its day. *Left:* the deploy that calls it, the question to the search update, and the way back.
 *Done when* an unapproved article stays unpublished in a test, and the way back was used once.
 
 **BF-9. One real production.** After BF-4. In the website's repository: the record format for productions, tried on a job that exists: the pin and its card, or, while print is paused, the next set of social pictures.
+*Built 2026-12-29, here:* the format and its check in `records.py`. *Left:* the production.
 *Done when* brief, set, shots, approval and the finished card are in one record, and the card is an asset record. *Then decide* if the format is worth keeping.
 
 **BF-10. Channel records.** Done with this plan: `brand/channels.json`, the chapter `brand/09-channels.md` and rule K1. What is left: a person
@@ -145,9 +153,12 @@ position, and the date range. *Done when* the first baseline is written down, wi
 *Done when* January's report has it, with zeros where nothing happened.
 
 **BF-13. Content that competes with itself.** After BF-7. The check's list of pages with the same topic and intent becomes one issue a month.
+*Built 2026-12-29, here:* `pages.py --competing`. *Left:* the records it reads, and the monthly issue.
 *Done when* the first pair was merged by a person and its old address redirects.
 
 **BF-14. Competitors with a date.** After BF-2. Facts in `docs/research/product-cortex-competitive.md` that we use in public become claims with a link, due after 30 days.
+*Built 2026-12-29:* the status "Read at the source" and six claims in `review`: Wazuh, Suricata, Snort, OSSEC, CrowdSec and Elastic Security. For Darktrace and Splunk no fact worth stating was found on their own
+pages, so a page that compares us with them cannot name one yet.
 *Done when* a comparison page cannot be approved with a fact past its date.
 
 ## Order and size
@@ -180,7 +191,7 @@ grow", or a reason in ADR 0091.
 | A production has a brief, sets, scenes, shots, stages, results | BF-9 |
 | All pages are listed; findings have evidence | The website audit of 2026-12-28; BF-7 |
 | No publishing without approval | BF-0, BF-8 |
-| Brand checks run in the existing CI and say what to do | Today for look, words and claims; BF-7 for pages |
+| Brand checks run in the existing CI and say what to do | Today for look, words and claims, and by hand for pages; BF-7 for pages in CI |
 | Protected paths stay protected | BF-6: its drill |
 | No second orchestrator | ADR 0091 D1, D6 |
 | Approval can be traced | BF-0, BF-1 |

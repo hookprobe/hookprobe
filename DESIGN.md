@@ -183,6 +183,7 @@ The system is deep; a screen, a page or a diagram is not. In this order:
 | **Tested in QEMU** | "Works in QEMU. Not yet run on hardware." | The gate is green in emulation only |
 | **Built, not proven** | "Built. Not yet tested end to end." | Code exists; nobody may plan around it |
 | **Planned** | "Planned" | A roadmap item. Never in the present tense |
+| **Read at the source** | The sentence, with the link and the day it was read | A fact about somebody else, from their own page. Read it again every 30 days |
 | **Retired** | Do not mention it, except in history | V1 products, protocols and tiers |
 <!-- END GENERATED:claims -->
 

@@ -142,3 +142,22 @@ The AI-accelerated-attacker threat model is now in canon (`docs/architecture/Rea
 - **The positioning line** (above) stays **Amber** until product-steward + operator sign-off; the
   complement-not-competitor + telco-edge hook ships *with* it, never as a
   standalone competitive dig.
+
+## Products our pages compare HookProbe with
+
+Read on 2026-12-29, each on the maker's own page, and written down here in our words. A fact we use in public is a claim in
+[`brand/records/claims/`](../../brand/records/claims/). Somebody opens the page again every 30 days, and the operator approves the claim.
+
+| Product | What its own page states | Where | Claim |
+|---|---|---|---|
+| Wazuh | Free and open source. It installs an agent on every system that it watches | [repository](https://github.com/wazuh/wazuh) | `about-wazuh` |
+| Suricata | A network engine for detection, prevention and monitoring, under GPL-2.0 | [repository](https://github.com/OISF/suricata) | `about-suricata` |
+| Snort | An open-source intrusion prevention system. It can run inline and stop traffic | [snort.org](https://www.snort.org/) | `about-snort` |
+| OSSEC | A free, open-source intrusion detection system that runs on hosts | [ossec.net](https://www.ossec.net/) | `about-ossec` |
+| CrowdSec | Open source under the MIT licence: intrusion detection and prevention, a web application firewall, bot detection | [repository](https://github.com/crowdsecurity/crowdsec) | `about-crowdsec` |
+| Elastic Security | Runs in the cloud, on the customer's premises, in a mix of both, and in air-gapped networks | [elastic.co](https://www.elastic.co/security) | `about-elastic-security` |
+| Darktrace | Its network product takes in traffic passively. Price and version: not found | [darktrace.com](https://www.darktrace.com/products/network) | None yet |
+| Splunk Enterprise Security | Sold on request. Where it runs: not found on that page | [splunk.com](https://www.splunk.com/en_us/products/enterprise-security.html) | None yet |
+
+**Not to be used:** the version of OSSEC, because its home page, its release page and its repository each give another one; and any speed or detection
+figure, because we have measured none of these products.
