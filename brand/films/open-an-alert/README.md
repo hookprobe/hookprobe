@@ -8,14 +8,19 @@
 
 | Question | Answer |
 |---|---|
+| What the subject really stands for | The way from an alert to what it stands on |
+| Why it matters to a person | Nobody has to believe an alert: it can be checked |
+| The conflict, the chance or the change that makes it interesting | An alert only says that something happened, and somebody has to decide what it is worth |
 | What the audience should discover | Behind an alert are the device, the connection and the threat it names |
+| What it should feel | Calm: the answer is one click away |
 | The idea in one sentence: the picture that carries it | One click, and the alert shows what it stands on |
+| The journey from the beginning to the end | From one line in a list, over its graph, to its evidence |
 
 ## The storyboard
 
 | Time | We see | Words | Truth |
 |---|---|---|---|
-| 0:00.0 to 0:10.0 | **alert.** The list of detections. Somebody opens the port scan, then its graph, then its evidence | “Mission Control with sample data” | A real screen or device. [`alert-with-evidence`](../../records/claims/alert-with-evidence.json), [`IncidentApp.tsx`](../../../os/mission-control/src/components/IncidentApp.tsx) |
+| 0:00.0 to 0:10.0 | **alert.** The list of detections. Somebody opens the port scan, then its graph, then its evidence | “Mission Control with sample data” (small, at the edge, 0:00.0 to 0:10.0) | A real screen or device. [`alert-with-evidence`](../../records/claims/alert-with-evidence.json), [`IncidentApp.tsx`](../../../os/mission-control/src/components/IncidentApp.tsx) |
 
 ## Where everything comes from
 

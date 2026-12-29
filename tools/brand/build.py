@@ -1194,7 +1194,7 @@ def outputs(root: str) -> dict:
         ctx["motion"] = read_json(root, "brand/motion.json")
         for rel, film in story.films(root):
             if not story.findings(root, film):
-                out[os.path.join(os.path.dirname(rel), "README.md")] = story.page(film)
+                out[os.path.join(os.path.dirname(rel), "README.md")] = story.page(film, os.path.exists(os.path.join(root, os.path.dirname(rel), "report.md")))
     out["brand/dist/figcraft-variables.json"] = gen_figcraft(t)
     out["brand/dist/figcraft-library.json"] = gen_figcraft_library(t)
     with open(os.path.join(root, "tokens.json"), "rb") as fh:

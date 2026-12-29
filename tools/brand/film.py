@@ -7,7 +7,7 @@
 
 make    words (Chromium), the moving grid, the sound and the cut (Blender) -> out/films/ID/: an MP4 for each format, its
         captions, its first picture and the timeline as a .blend. --draft is the animatic: half the size, half the pictures.
-check   measures the finished files and writes out/films/ID/report.md. It ends with 1 when something is wrong.
+check   measures the finished files and writes report.md beside the project. It ends with 1 when something is wrong.
 screen  opens a real page on this computer, does the steps of the project in it and makes an MP4, a GIF and a still picture.
 
 It needs a Chromium browser and Blender, and nothing from the network. DIR holds the brand fonts, as for export.py.
@@ -528,13 +528,14 @@ def check(a):
         results[name]["rows"].append(("File", "The file is the one that was made", "same SHA-256" if digest(path) == side["file"] else "another file", digest(path) == side["file"]))
         shutil.rmtree(work)
     text, good = film_check.report(film, results, root)
-    with open(os.path.join(out, "report.md"), "w", encoding="utf-8") as fh:
+    kept = os.path.join(root, story.FOLDER, film["id"], "report.md")      # it is kept with the project (ADR 0096, D8). The README points to it after the next build.py
+    with open(kept, "w", encoding="utf-8") as fh:
         fh.write(text)
     for name, r in results.items():
         for row in r["rows"] + r["places"]:
             if not row[-1]:
                 print(f"{name}: {row[-3]}: {row[-2]}")
-    print(f"{'right' if good else 'WRONG'}: {os.path.relpath(out, root)}/report.md")
+    print(f"{'right' if good else 'WRONG'}: {os.path.relpath(kept, root)}")
     return 0 if good else 1
 
 

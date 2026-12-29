@@ -60,7 +60,7 @@
   {
    "id": "node.activate",
    "name": "One dot lights up",
-   "says": "This one saw something",
+   "says": "This node is watched",
    "does": "The dot grows from 3 to 8 units and turns to the accent colour. Then its ring opens to 22 units and stays",
    "timing": "emphasis, then cinematic",
    "still": "The lit dot and its ring fade in together",
@@ -197,6 +197,21 @@
     "id": "bed",
     "is": "A low D and A, almost not there",
     "when": "Under everything else"
+   },
+   {
+    "id": "run",
+    "is": "Dry knocks or ticks, faster and faster",
+    "when": "Somebody tries again and again"
+   },
+   {
+    "id": "stream",
+    "is": "Many soft ticks",
+    "when": "Ordinary traffic"
+   },
+   {
+    "id": "dull",
+    "is": "Two low tones, short",
+    "when": "A test failed"
    }
   ]
  },

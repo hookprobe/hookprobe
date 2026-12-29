@@ -99,7 +99,7 @@ LENGTH = 40.0                                            # of the whole line, fr
 ROUND = LENGTH / (2 * math.pi)                           # the ring that the line becomes
 MIDDLE = np.array([WORK[0] + 18.0, WORK[1] + ROUND])     # its middle: the lit dot of the last picture
 SCALE = ROUND / RING                                     # one step of the last grid
-GATES = 18.0 + (np.arange(7) - 3) * 0.75                 # the seven gates of tools/ci/gates.sh
+GATES = 18.0 + (np.arange(7) - 3) * 0.75                 # a bar for each gate that tools/ci/gates.sh knows. How many run depends on the change, so no word gives a number
 
 
 def on_screen_at(shot, rect):
@@ -121,7 +121,8 @@ def work_at(u, t):
     return np.stack([MIDDLE[0] + np.sin(k * s) / k, WORK[1] + (1 - np.cos(k * s)) / k], -1)
 
 
-HOPS = ((42.75, -14.5), (43.5, -1.9), (44.0, -1.9), (44.5, 9.0), (44.7, 9.0), (45.15, 18.35), (45.4, 18.35), (46.3, -1.9), (47.15, -1.9), (47.6, 14.4),
+HOPS = ((42.65, -29.5), (43.5, -1.9), (44.0, -1.9), (44.5, 9.0), (44.7, 9.0), (45.15, 18.35), (45.4, 18.35),      # it begins where the threat stands in the graph
+        (46.3, -1.9), (47.15, -1.9), (47.6, 14.4),
         (48.05, 21.6), (48.3, 27.0), (48.5, 27.0), (48.9, 34.1), (49.45, 34.1), (49.8, 36.0), (50.0, 36.0))
 
 
@@ -284,7 +285,7 @@ def tried(t):
     return 1 + 99 * float(np.clip((t - FIRST) / (LAST - FIRST), 0, 1)) ** 2.7
 
 
-HOLD = 50                                                # from this door on the stranger is held back, and at a hundred the scan is confirmed (ratelimit.rs)
+HOLD = 50                                                # from the fiftieth door on the stranger is held back, and at a hundred the scan is confirmed (ratelimit.rs)
 
 
 def reds(t):
@@ -293,7 +294,7 @@ def reds(t):
     if t < door_time[order[0]]:
         z[order[0]] = np.interp(t, *zip(*FIRST_DOWN))
     top = np.where(rank == 0, 10.0, lerp(10.0, Z + 8.0, float(between(t, 24.3, 24.9))))     # seen from above, one in the air would look like one that has landed
-    held = rank >= HOLD
+    held = rank >= HOLD - 1                              # the first one has rank 0, and the device counts a door before it compares
     late = t - (door_time - 1.6 / SPEED)                 # since a held one hangs
     level = soft((top - z) / 3) * np.where(held, 1 - soft(late / 0.3), z > Z)
     pos = np.c_[doors, np.where(held, np.maximum(z, Z + 1.6), np.maximum(z, Z))] + np.array(FLOOR)
@@ -309,13 +310,14 @@ def graph(t):
     z = Z + 0.1 + 3.0 * np.sin(np.pi * k)
     fade = 1 - float(between(t, 44.0, 44.8))
     level = soft((t - 39.5 - 0.12 * np.arange(3)) / 0.2) * fade
+    level[0] *= t < HOPS[0][0]                           # the threat itself is what goes on: along its own relations, and out to the work
     return np.c_[pos, z] + np.array(FLOOR), level, np.full(3, 0.62), np.array([WHITE, WHITE, WHITE])
 
 
 def one_token(t):
     """What people make of it. At the end it goes to the middle of the ring, and is the lit dot."""
     p = work_at(token(t), t)
-    level, size = float(between(t, 42.7, 42.8)), lerp(0.62, 0.42, float(between(t, 42.7, 43.4)))
+    level, size = float(t >= HOPS[0][0]), lerp(0.62, 0.42, float(between(t, 42.7, 43.4)))
     dull = float(between(t, FAIL, FAIL + 0.12) * (1 - between(t, AGAIN, AGAIN + 0.3)))
     k = float(soft((t - 50.5) / 1.1))
     p = lerp(p, MIDDLE, k)
@@ -880,7 +882,7 @@ def draw_lines(t):
     # from the fiftieth door on a ring grows around them. At the hundredth it is almost whole. A breath, and it closes
     part = 0.94 * max(0.0, (tried(t) - HOLD) / (100 - HOLD)) + 0.06 * float(out((t - LAST - 0.15) / 0.2))
     r = DOOR * 6.95
-    pen.ring((0, 0), r - 0.09, r + 0.09, LIT, (1 - float(between(t, 31.5, 32.0))) * (part > 0), Z + 0.03, "floor", part)
+    pen.ring((0, 0), r - 0.09, r + 0.09, LIT, (1 - float(between(t, 31.0, 31.4))) * (part > 0), Z + 0.03, "floor", part)
     # the graph
     fade = 1 - float(between(t, 43.6, 44.4))
     for i, (a, b) in enumerate(((0, 1), (1, 2))):
@@ -970,9 +972,9 @@ def at_time(sc, *_):
         close = float(between(t, 8.45, 9.25))            # it grows with its ring, until it is the light in the hole
         lamp.location, lamp.scale, lamp.hide_render = NIGHT, [k * lerp(NODE, 1.34 / 2.7, close) * (1 + 0.18 * math.exp(-max(0, t - 8.15) / 0.2) * (t > 8.12))] * 3, False
         glow.location, glow.data.shadow_soft_size, glow.data.energy, glow.data.color = NIGHT + Vector((0, 0, 1.1)), 0.3, 26 * k * (1 + hit), linear(colour)
-    elif where == "board":                               # the light sinks into the hole
-        k = 1 - float(between(t, 9.6, 10.6))
-        lamp.location, lamp.scale, lamp.hide_render = BOARD + Vector((*HOLE, -0.9 - 2.5 * (1 - k))), [1.34, 1.34, 0.5], t > 10.7
+    elif where == "board":                               # the light sinks into the hole and glows there until the way of the event is seen
+        k = 1 - 0.7 * float(between(t, 9.6, 10.6)) - 0.3 * float(between(t, 14.8, 15.6))
+        lamp.location, lamp.scale, lamp.hide_render = BOARD + Vector((*HOLE, -0.9 - 0.9 * (1 - k))), [1.34, 1.34, 0.5], t > 15.7
         glow.location, glow.data.energy, glow.data.color, glow.data.shadow_soft_size = BOARD + Vector((*HOLE, 1.5)), 14 * k, linear(EVENT), 0.5
     else:
         lamp.hide_render, glow.data.energy = True, 0
