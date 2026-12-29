@@ -1,0 +1,86 @@
+# The disk image of heqk for an Arm cloud machine (Oracle A1), built from nothing but this repository: a KVM image
+# (qcow2) with heqk alone on it. It is started on the QEMU model of that machine first (os/kernel/tools/oci-a1) and is
+# handed over only if it answers a request for a page there.
+#
+# By hand: gh workflow run cloud-image.yml   then   gh run download <run> -n heqk-cloud-image
+# It holds no secret and is not signed. Without a key of its own a machine that starts it serves no HTTPS (#3200).
+name: cloud-image
+on:
+  workflow_dispatch: {}
+  pull_request:
+    paths:
+      - ".github/workflows/cloud-image.yml"
+      - "os/kernel/tools/oci-a1/**"
+      - "os/kernel/efiboot/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-image-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"   # as in ci.yml
+  GIT_HTTP_LOW_SPEED_TIME: "60"
+
+jobs:
+  image:
+    name: "heqk image for an Arm cloud machine (built, then started on the model)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31   # master; toolchain = os/kernel/rust-toolchain.toml pin
+        with:
+          toolchain: nightly-2026-07-20
+          components: rust-src, llvm-tools
+          targets: aarch64-unknown-none-softfloat, aarch64-unknown-uefi, wasm32-wasip1
+      - uses: actions/setup-node@v7
+        with: { node-version: "24" }
+      - name: Tools
+        run: tools/ci/apt-install.sh qemu-system-arm qemu-efi-aarch64 ipxe-qemu qemu-utils mtools dosfstools gdisk fdisk
+      - name: Mission Control's pages, which heqk carries
+        run: cd os/mission-control && npm ci --no-audit --no-fund && npm run build
+      - name: Build the image
+        run: |
+          mkdir -p out/cloud
+          HEQK_BUILD_ID="${GITHUB_SHA:0:9}" HEQK_FEATURES=cloud,mcserve,wpa3 MKDISK_QCOW2=1 BOOT=0 \
+            os/kernel/tools/oci-a1/boot-heqk.sh "$PWD/target/cloud"
+          cp target/cloud/disk.qcow2 out/cloud/heqk-cloud-arm64.qcow2
+          qemu-img info out/cloud/heqk-cloud-arm64.qcow2
+      - name: Start that image on the model of the machine, and ask it for pages
+        run: |
+          set -euo pipefail
+          L=out/cloud/boot.log
+          qemu-img convert -O raw out/cloud/heqk-cloud-arm64.qcow2 target/cloud/started.img   # what is handed over is what starts
+          OCI_TIMEOUT=1500 os/kernel/tools/oci-a1/run-oci-a1.sh target/cloud/started.img \
+            -qmp unix:"$RUNNER_TEMP/qmp",server=on,wait=off < /dev/null > "$L" 2>&1 & Q=$!
+          for _ in $(seq 1200); do
+            if grep -qa 'Mission Control serving on http' "$L"; then break; fi
+            if grep -qaE 'heqk-exit|panicked|PANIC' "$L" || ! kill -0 "$Q" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          tail -n 40 "$L"
+          grep -qa 'Mission Control serving on http' "$L" || { echo "::error::heqk did not reach its web server on the model"; exit 1; }
+          python3 -I - "$RUNNER_TEMP/qmp" <<'PY'
+          import json, socket, sys
+          s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); f = s.makefile("rw")
+          f.readline()
+          for c in ({"execute": "qmp_capabilities"},
+                    {"execute": "human-monitor-command", "arguments": {"command-line": "hostfwd_add n0 tcp:127.0.0.1:18080-:80"}}):
+              f.write(json.dumps(c) + "\n"); f.flush(); print(f.readline().strip())
+          PY
+          for p in / /login /favicon.svg; do
+            code=$(curl -s -o /dev/null -m 60 --retry 3 --retry-all-errors -w '%{http_code}' "http://127.0.0.1:18080$p") || true
+            echo "$p $code"
+            case "$code" in 2??|3??) ;; *) echo "::error::$p answered '$code'"; exit 1 ;; esac
+          done
+          pkill -P "$Q" qemu-system || true
+      - name: What it is
+        run: cd out/cloud && sha256sum heqk-cloud-arm64.qcow2 | tee SHA256 && git rev-parse HEAD | tee COMMIT
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: heqk-cloud-image, path: out/cloud, if-no-files-found: ignore, retention-days: 7 }
