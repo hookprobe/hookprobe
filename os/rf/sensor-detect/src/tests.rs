@@ -313,6 +313,12 @@ fn dji_payload() -> [u8; 91] {
     b[59..63].copy_from_slice(&raw(45_600_000)); // take-off point
     b[63..67].copy_from_slice(&raw(25_600_000));
     b[68] = 19;
+    dji_summed(b)
+}
+
+fn dji_summed(mut b: [u8; 91]) -> [u8; 91] {
+    let sum = dji_droneid_decoder::checksum(&b[..89]);
+    b[89..91].copy_from_slice(&sum.to_le_bytes());
     b
 }
 
@@ -364,14 +370,17 @@ fn a_broadcast_that_cannot_be_read_is_counted_and_reported_as_nothing() {
     assert_eq!(message(&mut p, PROTOCOL_REMOTE_ID, &[0x02]), None, "one byte");
     let mut off_the_globe = dji_payload();
     off_the_globe[27..31].copy_from_slice(&i32::MAX.to_le_bytes());
-    assert_eq!(message(&mut p, PROTOCOL_DJI_DRONEID, &off_the_globe), None);
+    assert_eq!(message(&mut p, PROTOCOL_DJI_DRONEID, &dji_summed(off_the_globe)), None);
+    let mut changed = dji_payload();
+    changed[40] ^= 1;
+    assert_eq!(message(&mut p, PROTOCOL_DJI_DRONEID, &changed), None, "a bit is not the one that was sent");
     assert_eq!(message(&mut p, PROTOCOL_DJI_DRONEID, &dji_payload()[..40]), None, "cut short");
     assert_eq!(message(&mut p, 0, &remote_id_pack()), None);
     assert_eq!(message(&mut p, 9, &remote_id_pack()), None);
-    assert_eq!((p.stats().undecoded, p.stats().unknown_protocol, p.stats().broadcasts), (4, 2, 0));
+    assert_eq!((p.stats().undecoded, p.stats().unknown_protocol, p.stats().broadcasts), (5, 2, 0));
     // a pack read as the other protocol is not a frame of it
     assert_eq!(message(&mut p, PROTOCOL_DJI_DRONEID, &remote_id_pack()), None);
-    assert_eq!(p.stats().undecoded, 5);
+    assert_eq!(p.stats().undecoded, 6);
 }
 
 #[test]

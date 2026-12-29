@@ -25,6 +25,9 @@
 
 #[cfg(test)]
 extern crate std;
+#[cfg(test)]
+#[path = "../tests/support/mod.rs"]
+mod support;
 
 pub mod burst;
 pub mod code;

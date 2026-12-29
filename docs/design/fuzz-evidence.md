@@ -692,3 +692,13 @@ stopped 30 by a stated property, one more by a pinned figure, and the last is st
 new `broadcasts` shares: by hand, five runs of 60 s side by side, each under a memory limit of 2048 MB, **without the address
 sanitizer**: 314,585 runs, cov up to 707, no crash. `broadcasts` itself has no fuzz check; the readers behind it have
 (`aircraft_samples`, `ship_samples`, `channel_cut`).
+
+`droneid_levels` and `droneid_samples` are the thirty-fifth and thirty-sixth checks: the two modules of `os/rf/dji-droneid-signal`,
+which take a DJI DroneID burst from samples to its bytes. Each takes any input at all, or a frame the check codes itself from
+the standard, and holds it to coming back whole. `droneid_samples` found two defects: a burst that begins with the first sample
+was lost when its start was judged too early, and so was a burst whose spacing looked best one symbol late. Run by hand after the fix, five runs of 60 s side by side for each target, each
+under a memory limit of 2048 MB, **without the address sanitizer**: `droneid_levels` 348,395 runs, cov 88 to 96;
+`droneid_samples` 28,051 runs, cov 232 to 240; no crash. `dji_droneid` was run again in the same way after
+`dji-droneid-decoder`'s plausibility gate came to ask for the frame's CRC: 21,876,749 runs, cov 119 to 204, no crash; its
+fixed-seed test had found a record with nothing in it, which is no longer made. None of these has run in CI. The faults put in
+are in `os/rf/rf-fuzz/README.md`.

@@ -38,7 +38,7 @@ same way. This crate and
 | `sensor_ingest` | `sensor-ingest`: the reader of a record from a sensor unit and the table that takes or refuses it, on records through two sensors' channels at times that may jump or go back | A record read, a list of bursts included, is written back byte for byte; a record taken is what its bytes hold, names its own sensor and was never taken before; a refused record changes nothing the table knows; every record is counted once; no more get past the rate than the burst and the rate allow; time passing marks a sensor silent once and changes nothing else (run under ordinary limits and under limits so wide that nearly every readable record reaches the replay rule) |
 | `sensor_command` | `sensor-command` and `sensor-unit`'s `on_command`: a unit's reader of commands from its node, on datagrams that arrive with or without a channel, across restarts, at times that may jump or go back | A command read is written back byte for byte; a command taken was readable, came on an open channel, names this sensor and this boot and has a number above the last one taken; what is handed on is inside the image's tables; a time taken answers the last heartbeat of the channel once, and its bound holds the node's time and the node's time plus the round trip; a refused command changes nothing but a count |
 | `sensor_detect` | `sensor-detect` behind `sensor-ingest`'s table: one sensor's records into windows of bursts and the hopping detectors, broadcast messages into the Remote ID and DroneID decoders, on whatever times, offsets, frequencies and message bytes a unit sends | An estimate of common time exactly when there is a bound and a source; windows numbered in order, on the grid, never overlapping within a boot and never longer than one grid step; every firing inside its window and counted in it, an Observation of low confidence whose bound is the window's; a broadcast is a claim with no personal data unless the set-up keeps it; an aggregate passed on as stated; every burst taken, in a record of its own or in a list, is in a window or counted late; the reports of observations a unit dropped add up to its heartbeat's count, and the count of record numbers passed over is exact; a noise floor is passed on as stated, and a watch fed those floors (under two set-ups of ranges and times) says reception is degraded only on a reading shown outside its range that ends a stretch longer than the set time, says it is restored only after it said degraded and on a reading shown inside, says neither twice in a row, and states a length only within one boot (run with a list of 256 and windows of 400 ms, and with a list of 4, windows of 50 ms and the widest clock figures) |
-| `dji_droneid` | `dji-droneid-decoder` and the record made from a frame | Refused only when too short; text within its field; every position given is on the globe; a record exactly when the frame passes the plausibility gate |
+| `dji_droneid` | `dji-droneid-decoder` and the record made from a frame | Refused only when too short; text within its field; every position given is on the globe; a record exactly when the frame passes the plausibility gate, which asks for its CRC, and says something. Each input is tried again with the CRC that belongs to it |
 | `ais_line` | `ais-decoder`: lines of text from a receiver of ships' position broadcasts, the two position reports in them, and the check on two places in a row | A line is read or refused and nothing else; a line read has the checksum it states, and one character changed is refused for it; a report comes only from one line of the stated length with every field inside its width; any other message is named and not read; a place is given exactly when it is on the globe; the distance between two places is the same both ways. What the tracker of several senders is handed for a report is the sender's number, its place and the time given, and nothing for any other line; **every report with a place is ruled on against the same sender's last one**, however many senders' lines lie between, with one place in the tracker for every sender heard |
 | `adsb_frame` | `adsb-decoder`: frames of 14 bytes as aircraft broadcast them, the position and velocity reports in them, the place from two reports or from one beside a place, and the check on two places in a row | A frame is read or refused and nothing else, and only at 14 bytes, in format 17 or 18, with a parity that holds; each frame is also read with the right parity put in, and then one bit changed is refused; every field of a report is inside its range, and "no information" and a full field are never a measurement; any other message is named and not read; a pair gives a place on the globe or none, and the later report beside that place gives it again. The keeper of several senders pairs **each position report with the same sender's last of the other format and no other sender's**, when that is no older than the set time; a frame that is no position report is not taken; a keeper with two places that forgets gives no place one that forgets nothing does not; the books say what every report gave; and a sender's first place, and no other, is its first in the tracker |
 | `burst_list` | `burst-sorter`, `hop-detector` and `elrs-detector`: a list of bursts, each a time and a frequency, as a band may hold them (a set-up byte says what a frequency byte means, where the times start and how coarse they are; at most 272 bursts, of which the sorter examines 256) | Under both of the sorter's set-ups (trains on one frequency first, and timing alone): at most eight groups; every burst examined is in one group or in none, and the counts add up; a group's band is its members' lowest and highest frequency, it has at least the fewest bursts a group may have, and its fill is a percentage; a group copied out is its members in time order, whole or cut to the room given; the same list sorts the same way twice, and the same way when every burst is half a second later and 3 MHz higher; a group no wider than the frequency tolerance is never called a hopper; a firing's counts stay inside its group, its frequencies inside the group's band and its confidence under the rule's most; the count of groups a rule fired on is the count of firings |
@@ -65,6 +65,8 @@ same way. This crate and
 | `aircraft_samples` | `adsb-decoder`, module `pulses`: samples at 1090 MHz at one to four samples a half microsecond, either any at all or up to sixteen frames the check puts on air with a strength, a carrier that turns, a start between two samples and noise beside them (at most 4096 samples) | The same frames come out however the samples are cut; the frames, where each starts and how many places were tried are those of a second account that makes every sum anew at every start; frames on air with nothing else are all read, in order, and nothing more |
 | `ship_samples` | `ais-decoder`, module `signal`: samples of one ship channel at 4, 5, 8 or 10 samples a bit, either any at all or up to eight messages the check puts on air with a strength, a carrier up to 1500 Hz off and noise beside them (at most 4096 samples) | The same messages come out however the samples are cut; the messages, where each ends and how many stretches were tried are those of a second account that makes every average anew and looks for the flags in the bits of each place and offset by themselves; a report is the one a line of text with the same bits gives; messages on air with nothing else are all read, once each, in order |
 | `channel_cut` | `iq-spectrum`, module `channel`: up to 2000 samples of a band, a channel in it at any place, averages of 1, 5, 24 or 64 samples, output rates and gains that work and some that do not | A set-up is refused exactly when it cannot work; the same channel comes out however the samples are cut, one sample for as many as the rates say; nothing comes out higher than it went in, but for the gain; at a quarter of the sample rate, a half and nought every sample is that of a second account that makes every average anew, to a count |
+| `droneid_levels` | `dji-droneid-signal`, module `code`: 7200 levels, either any at all or those of a frame the check codes itself, some of them taken away or turned over | Nothing stops it; a frame that comes out has the 24-bit check a second account works out and is not all noughts; a frame the check coded comes back, in the first round if nothing was done to it and in some round with up to 2040 levels taken away and 1002 turned over; the same levels again give the same |
+| `droneid_samples` | `dji-droneid-signal`, module `burst`: up to 12,000 samples at 15.36 million a second, either any at all or a burst of eight or nine symbols the check puts on air, up to 178 kHz off, with noise beside it | The same frames come out however the samples are cut; a frame that comes out has the check; one burst on air is read once, wherever it begins, with where it began right to 24 samples and how far off it was to 400 Hz, or 2 kHz with the most noise |
 
 Every record made along the way is also checked against the evidence rules: an Observation
 of low confidence, never marked verified, never an identity, never an alert on its own, and
@@ -100,11 +102,13 @@ cargo run -p rf-fuzz --example seeds -- <directory>    # write the seed corpus
 
 ## The seed corpus
 
-803 inputs, written by `examples/seeds.rs` and never stored in the repository:
+831 inputs, written by `examples/seeds.rs` and never stored in the repository:
 the fixed replay sequence of `rid-ingest`, whole and in parts, with clocks that jump and go
 back; every layer found inside it (events, advertisements, elements, payloads, single
 messages); a message pack with one message of every kind and a two-page authentication
-set, alone and in each transport's wrapping; five DJI DroneID frames, two of them at
+set, alone and in each transport's wrapping; eight DJI DroneID frames,
+of them one with a serial number that cannot be printed, that one without its CRC, one
+with a bit changed, and two at
 and one unit past the edge of the globe; ten sequences of scan passes (senders that
 stay, arrive, leave, are replaced or change address every pass, a pass given up, senders
 with no address to count, a pass that ends before it began); twelve sequences of a sensor
@@ -339,7 +343,13 @@ alone, nothing, and the end of the range). A test pins the stretches tried and t
 messages read of each. And fourteen for `channel_cut` (a steady value; a carrier in its
 channel, looked for on the other side, beside a channel, and near its middle; noise with
 each average; the end of the range; raised past the edge; a gain refused; fewer samples
-than one that goes out). A test pins what came out of each. And twenty-four pairs
+than one that goes out). A test pins what came out of each. Twelve are for `droneid_levels`
+(a frame as coded, at the lowest and the highest level; levels taken away, turned
+over, both, and too many; a frame of noughts and one of ones; any levels, the ends of the range, none) and thirteen
+for `droneid_samples` (a burst of nine symbols and one of eight from the first sample; as
+far off as it goes to either side, and half a carrier off; little noise, more, and too
+much; a burst of noughts; noise alone, any samples, the end of the range, nothing). A test
+pins the rounds of each, and the places, bursts and frames. And twenty-four pairs
 of position reports for the track check (the same place; six degrees along the equator
 and three along a meridian; pole to pole, half way round the equator and the other side
 of the earth; across the date line, on the equator and off it, and across the prime
@@ -989,6 +999,21 @@ It has not run in CI.
 hand from nineteen seeds, five runs of 60 s side by side, without the sanitizer, each under
 a memory limit of 2048 MB: 765,787 runs, cov 98 to 159, no crash. It has not run in CI.
 
+`droneid_samples` found one defect. **A burst that begins with the first sample was lost** when
+its start was judged a sample or more too early, which would have been before there were any:
+of 60 made-up ones 8 were. Three of the first five runs stopped at it within a minute; it has
+a test in the crate. With more noise in the scenes a measurement of 9,600 bursts then showed a
+second: **two were lost whose spacing looked best one symbol late**, since the reader tried
+that place and one later and none earlier. It tries all three now, 25,000 bursts were all
+read, and that has a test too. Run by hand again after both from thirteen seeds, five runs of 60 s side
+by side, without the sanitizer, each under a memory limit of 2048 MB: 28,051 runs, cov 232
+to 240, no crash. `droneid_levels` found nothing in the module it checks:
+from twelve seeds, 348,395 runs in the same way, cov 88 to 96, no crash. `dji_droneid` was run
+again after the gate came to ask for the CRC: 21,876,749 runs, cov 119 to 204, no crash. Its
+fixed-seed test had found that a frame whose CRC holds, with no serial number that can be
+printed and no position, became a record with nothing in it; it becomes none now. None of
+these has run in CI.
+
 `channel_cut` was written beside the module it checks and found nothing in it; the crate's
 own tests had found a sample rate of nought dividing by nought in place of being refused.
 Run by hand from fourteen seeds, five runs of 60 s side by side, without the sanitizer, each
@@ -1373,6 +1398,21 @@ count dropped after the shift are seen by the pinned seeds alone, and a sum cut 
 needs a longer average than the check has: a test in the crate, with 4096 samples at the
 end of the range, stops it.
 
+### What the DroneID checks stop
+
+69 faults were put into `dji-droneid-signal` one at a time, in scratch copies. The first run
+had easy scenes and stopped few, since the code makes up for a great deal; the noise and the
+number of levels turned over were then raised, and what had passed was tried again.
+
+| | Faults | By a property | By the pinned seeds alone | Ran out of time | Not stopped |
+|---|---|---|---|---|---|
+| `code` with `droneid_levels` | 28 | 20 | 3 | 0 | 5 |
+| `burst` with `droneid_samples` | 41 | 21 | 5 | 2 | 13 |
+
+Those not stopped make the reader weaker and not wrong: fewer rounds, closing bits read
+badly, a path smoothed too much or too little, a start tried in fewer places. The crate's own
+tests, with echoes and noise up to the limit, are what holds those: they stopped 59 of 67.
+
 ### What the `two_nodes` check stops
 
 49 faults were put into `node` one at a time (a question too early, too late or never;
@@ -1706,6 +1746,12 @@ Limits:
   in it, and it says nothing of how weak a frame can be read.
 - `channel_cut` holds the filter to its own arithmetic at four places of the band. How much
   passes at any other place is a test of `iq-spectrum`, against the formula.
+- `droneid_samples` puts one burst on air with even noise and no echo; the crate's tests have
+  echoes, several bursts and bell-shaped noise. It makes the burst with `iq-spectrum`'s
+  transform, which the reader uses too, so a fault there would not show. Some 90 runs a
+  second is few.
+- `droneid_levels` promises a frame with 1002 levels turned over beside 2040 taken away. Of
+  4000 such frames none was lost at 1200 either, 7 at 1320 and 557 at 1440.
 - `ship_samples` turns its carrier in even steps, without the filter a sender has; the
   tests of `ais-decoder` have that filter. A message is taken to be read wrongly by no
   place or offset whose check sequence then holds by chance, which one in 65 536 would.

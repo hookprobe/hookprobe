@@ -246,69 +246,10 @@ fn level_off(sums: [i32; 8]) -> [i32; 8] {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
+    use crate::support::{coded, frame, Noise};
     use std::vec::Vec;
-
-    /// The coder, written from the standard for the tests alone: a frame of 173 bytes and
-    /// its check to 7200 scrambled bits. It keeps the matrix the standard draws, with its
-    /// empty places, where the decoder works out each place by itself.
-    pub(crate) fn coded(frame: &[u8; 173]) -> Vec<u8> {
-        let mut bytes = frame.to_vec();
-        bytes.extend(&check24(frame).to_be_bytes()[1..]);
-        let bits: Vec<u8> = bytes.iter().flat_map(|b| (0..8).rev().map(move |k| b >> k & 1)).collect();
-        let k = bits.len();
-        let mixed: Vec<u8> = (0..k).map(|i| bits[(43 * i + 88 * i * i) % k]).collect();
-        // each coder gives the added bits, then what closes it: bit and added bit in turn
-        let coder = |input: &[u8]| {
-            let mut d = [0u8; 3];
-            let mut added = Vec::new();
-            let mut closing = Vec::new();
-            for n in 0..k + 3 {
-                let back = d[1] ^ d[2];
-                let bit = input.get(n).copied().unwrap_or(back);
-                let fed = bit ^ back;
-                let z = fed ^ d[0] ^ d[2];
-                if n < k { added.push(z) } else { closing.extend([bit, z]) }
-                d = [fed, d[0], d[1]];
-            }
-            assert_eq!(d, [0; 3]);
-            (added, closing)
-        };
-        let ((z, mut end), (z2, end2)) = (coder(&bits), coder(&mixed));
-        end.extend(end2);
-        let mut streams = [bits, z, z2];
-        end.iter().enumerate().for_each(|(n, bit)| streams[n % 3].push(*bit));
-        // 45 rows of 32, the first 28 places empty
-        let padded = streams.map(|s| std::iter::repeat_n(None, 28).chain(s.into_iter().map(Some)).collect::<Vec<_>>());
-        let columns = [0, 16, 8, 24, 4, 20, 12, 28, 2, 18, 10, 26, 6, 22, 14, 30, 1, 17, 9, 25, 5, 21, 13, 29, 3, 19, 11, 27, 7, 23, 15, 31];
-        let by_column = |s: &[Option<u8>]| columns.iter().flat_map(|c| (0..45).map(move |r| (r, *c))).map(|(r, c)| s[32 * r + c]).collect::<Vec<_>>();
-        let shifted: Vec<_> = (0..1440).map(|n| padded[2][(n + 1) % 1440]).collect();
-        let (v0, v1, v2) = (by_column(&padded[0]), by_column(&padded[1]), by_column(&shifted));
-        let ring: Vec<_> = v0.into_iter().chain(v1.into_iter().zip(v2).flat_map(|(a, b)| [a, b])).collect();
-        let mut out: Vec<u8> = ring.iter().cycle().skip(90).filter_map(|b| *b).take(7_200).collect();
-        // the sequence by its definition, all of it kept
-        let (mut x1, mut x2): (Vec<u8>, Vec<u8>) = ((0..31).map(|n| (n == 0) as u8).collect(), (0..31).map(|n| (0x1234_5678u32 >> n & 1) as u8).collect());
-        for n in 0..1_600 + 7_200 {
-            x1.push(x1[n + 3] ^ x1[n]);
-            x2.push(x2[n + 3] ^ x2[n + 2] ^ x2[n + 1] ^ x2[n]);
-        }
-        out.iter_mut().enumerate().for_each(|(n, b)| *b ^= x1[n + 1_600] ^ x2[n + 1_600]);
-        out
-    }
-
-    pub(crate) struct Noise(pub u64);
-    impl Noise {
-        /// Bell-shaped, of spread 1.
-        pub fn next(&mut self) -> f64 {
-            (0..12).map(|_| { self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (self.0 >> 33) as f64 / (1u64 << 31) as f64 }).sum::<f64>() - 6.0
-        }
-    }
-
-    pub(crate) fn frame(seed: u64) -> [u8; 173] {
-        let mut noise = Noise(seed);
-        core::array::from_fn(|_| { noise.next(); (noise.0 >> 40) as u8 })
-    }
 
     fn levels(bits: &[u8], height: f64, spread: f64, noise: &mut Noise) -> [i8; LEVELS] {
         core::array::from_fn(|n| ((1.0 - 2.0 * bits[n] as f64) * height + spread * noise.next()).round() as i8)

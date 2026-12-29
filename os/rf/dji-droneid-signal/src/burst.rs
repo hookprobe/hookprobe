@@ -13,7 +13,7 @@
 //!    copies is the part of the tuning error below half a carrier.
 //! 2. **Is it one.** Each of the two known symbols, against what it should be, shows the
 //!    path's effect on every carrier. The two must show the same. That is tried with the
-//!    burst there and one symbol later, and up to [`CARRIERS_OFF`] carriers off: a
+//!    burst there, one symbol later and one earlier, and up to [`CARRIERS_OFF`] carriers off: a
 //!    wrong shift by a carrier looks like a shift in time in each, but not by as much in
 //!    both.
 //! 3. **Its levels.** The two known symbols give the path's effect on each carrier and
@@ -196,6 +196,14 @@ impl Reader {
         }
     }
 
+    /// The samples have ended: a burst that came just before, or that they cut off, is read
+    /// as if silence followed. With two of its symbols missing it may still be readable.
+    pub fn finish(&mut self, mut sink: impl FnMut(Received)) {
+        let samples = self.stats.samples;
+        (0..BURST).for_each(|_| self.push(&[[0; 2]], &mut sink));
+        self.stats.samples = samples;
+    }
+
     /// A sample `ago` before `n` times the mirror image of the one 1024 before it, and
     /// their powers' sum.
     fn pair(&self, n: u64, ago: usize) -> [i64; 3] {
@@ -226,9 +234,10 @@ impl Reader {
     fn burst(&mut self, best: Best) -> Option<Received> {
         // the turn over 1024 samples is the tuning error, less whole carriers
         let part = direction(best.turn) as i64;
-        let first = (best.last + 1).checked_sub((BURST - 8) as u64)?;
+        let first = best.last as i64 + 1 - (BURST - 8) as i64;
         let mut found: Option<(i64, u64, i32)> = None;
-        for start in [first, first + SYMBOL as u64] {
+        // one that begins with the samples may be judged to begin a few before them
+        for start in [first, first + SYMBOL as i64, first - SYMBOL as i64].into_iter().filter(|s| *s > -(PREFIX as i64)).map(|s| s.max(0) as u64) {
             if let Some((agreed, off)) = self.known_symbols(start, part) {
                 if found.is_none_or(|f| agreed > f.0) {
                     found = Some((agreed, start, off));
@@ -363,76 +372,22 @@ const fn carrier(k: usize) -> i32 {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
-    use crate::code::tests::{coded, frame, Noise};
+    use crate::support::{coded, frame, heard, sent};
     use std::boxed::Box;
     use std::f64::consts::PI;
     use std::vec;
     use std::vec::Vec;
 
-    pub(crate) type Wave = Vec<(f64, f64)>;
-
-    /// The nine symbols of a burst with their prefixes, a carrier of height 1/600 each: written
-    /// for the tests alone, from what the sources say and not from the reader.
-    pub(crate) fn sent(bits: &[u8], nine: bool) -> Wave {
-        let roots: Vec<(f64, f64)> = (0..1024).map(|n| { let a = 2.0 * PI * n as f64 / 1024.0; (a.cos(), a.sin()) }).collect();
-        let mut out = Vec::new();
-        let mut bits = bits.chunks(2);
-        for symbol in 1..=9 {
-            if symbol == 1 && !nine {
-                continue;
-            }
-            let mut values = Vec::new();
-            for n in 0..601usize {
-                if n == 300 {
-                    continue;
-                }
-                let zc = |u: f64| { let a = -PI * u * (n * (n + 1)) as f64 / 601.0; (a.cos(), a.sin()) };
-                let half = 0.5f64.sqrt();
-                values.push((n as i32 - 300, match symbol {
-                    1 => (half, if n % 3 == 0 { half } else { -half }),
-                    4 => zc(600.0),
-                    6 => zc(147.0),
-                    _ => { let b = bits.next().unwrap(); (half * (1.0 - 2.0 * b[0] as f64), half * (1.0 - 2.0 * b[1] as f64)) }
-                }));
-            }
-            let body: Wave = (0..1024).map(|t| {
-                values.iter().fold((0.0, 0.0), |a, (c, v)| { let (x, y) = roots[(c * t).rem_euclid(1024) as usize]; (a.0 + v.0 * x - v.1 * y, a.1 + v.0 * y + v.1 * x) })
-            }).map(|(x, y)| (x / 600f64.sqrt(), y / 600f64.sqrt())).collect();
-            let prefix = if symbol == 1 || symbol == 9 { 80 } else { 72 };
-            out.extend_from_slice(&body[1024 - prefix..]);
-            out.extend(body);
-        }
-        assert!(bits.next().is_none());
-        out
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    /// What a receiver tuned `off` hertz too low gets: the wave from sample `at` on, by two
-    /// ways if `echo` says how late and how strong, and noise. The spread of the noise is
-    /// against the wave's, over the carriers in use.
-    pub(crate) fn heard(wave: &[(f64, f64)], length: usize, at: usize, off: f64, echo: Option<(usize, f64)>, height: f64, noise: f64, seed: u64) -> Vec<[i16; 2]> {
-        let mut sum = vec![(0.0, 0.0); length];
-        for (late, size) in [Some((0, 1.0)), echo].into_iter().flatten() {
-            for (n, v) in wave.iter().enumerate() {
-                if let Some(s) = sum.get_mut(at + late + n) {
-                    *s = (s.0 + size * v.0, s.1 + size * v.1);
-                }
-            }
-        }
-        let mut air = Noise(seed);
-        // noise over all of the band, 1024 carriers and not 600
-        let spread = noise * (0.5f64 * 1024.0 / 600.0).sqrt();
-        sum.iter().enumerate().map(|(n, (x, y))| {
-            let a = 2.0 * PI * off * n as f64 / 15.36e6 + 0.7;
-            let (i, q) = (x * a.cos() - y * a.sin(), x * a.sin() + y * a.cos());
-            [i + spread * air.next(), q + spread * air.next()].map(|v| (v * height).round().clamp(-32_768.0, 32_767.0) as i16)
-        }).collect()
+    /// It is made on the stack, more than once in a debug build, and a test's own is 2 MB.
+    fn new_reader() -> Box<Reader> {
+        let made = || Box::new(Reader::new().unwrap());
+        std::thread::Builder::new().stack_size(16 << 20).spawn(made).unwrap().join().unwrap()
     }
 
     fn read(samples: &[[i16; 2]], piece: usize) -> (Vec<Received>, Stats) {
-        let mut reader = Box::new(Reader::new().unwrap());
+        let mut reader = new_reader();
         let mut out = Vec::new();
         samples.chunks(piece).for_each(|part| reader.push(part, |r| out.push(r)));
         (out, reader.stats())
@@ -508,8 +463,18 @@ pub(crate) mod tests {
         for piece in [1, 777, 1_024] {
             assert_eq!(read(&samples, piece), whole);
         }
-        // a burst whose end is missing is not one
-        assert_eq!(read(&samples[..8_776], 100).0, vec![]);
+        // one that ends with the samples is read when they are said to have ended
+        let mut reader = new_reader();
+        reader.push(&samples[..8_776], |r| panic!("{r:?}"));
+        let mut got = vec![];
+        reader.finish(|r| got.push((r.first_sample, r.decoded.bytes[..173].to_vec())));
+        assert_eq!((got, reader.stats().samples), (vec![(0, one.to_vec())], 8_776));
+        // and so is one that lost its last symbol
+        let mut reader = new_reader();
+        reader.push(&samples[..8_776 - 1_104], |r| panic!("{r:?}"));
+        let mut got = vec![];
+        reader.finish(|r| got.push(r.decoded.bytes[..173].to_vec()));
+        assert_eq!(got, vec![one.to_vec()]);
     }
 
     #[test]
@@ -538,6 +503,38 @@ pub(crate) mod tests {
             }
         }
         assert_eq!((direction([1, 0]).abs() < 50_000, direction([0, 0]).abs() < i32::MAX), (true, true));
+    }
+
+    #[test]
+    fn a_burst_that_begins_with_the_samples_is_read_wherever_its_start_is_judged_to_be() {
+        let mut lost = vec![];
+        for seed in 0..60 {
+            let one = frame(seed);
+            let mut reader = new_reader();
+            let mut got = vec![];
+            let samples = heard(&sent(&coded(&one), false), 10_000, 0, 0.0, None, 2_000.0, 1.0, seed);
+            reader.push(&samples, |r| got.push(r.decoded.bytes[..173].to_vec()));
+            if got != vec![one.to_vec()] {
+                lost.push(seed);
+            }
+        }
+        assert_eq!(lost, vec![]);
+    }
+
+    #[test]
+    fn a_burst_whose_first_symbol_is_lost_is_read() {
+        // the spacing is then as good one symbol later, and the noise says which is taken
+        let mut lost = vec![];
+        for seed in 0..40 {
+            let one = frame(seed);
+            let mut wave = sent(&coded(&one), false);
+            wave[..SYMBOL].fill((0.0, 0.0));
+            let got = read(&heard(&wave, 13_000, 1_001, 9_000.0, None, 2_000.0, 0.3, seed), usize::MAX).0;
+            if got.len() != 1 || got[0].decoded.bytes[..173] != one {
+                lost.push(seed);
+            }
+        }
+        assert_eq!(lost, vec![]);
     }
 
     #[test]

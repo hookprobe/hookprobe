@@ -13,7 +13,8 @@ identifiers, emitter summary). See the workspace [README](../README.md).
 - `update_from_remote_id_payload` — a further payload from the same transmitter, read the
   same way: its values replace the ones held, and the same payload a second time moves
   the provenance and nothing else.
-- `from_dji_droneid` — one DJI frame → one Observation; an implausible frame yields none.
+- `from_dji_droneid` — one DJI frame → one Observation; an implausible frame yields none, and
+  neither does one with no printable serial number and no position.
 - `from_elrs_detection` — one detector result → one Detection.
 - `from_hopper`, `from_classification` — a frequency hopper of unknown protocol → one
   Detection.

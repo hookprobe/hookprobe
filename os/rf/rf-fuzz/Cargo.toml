@@ -13,6 +13,7 @@ path = "src/lib.rs"
 [dependencies]
 remoteid-decoder = { path = "../remoteid-decoder" }
 dji-droneid-decoder = { path = "../dji-droneid-decoder" }
+dji-droneid-signal = { path = "../dji-droneid-signal" }
 rf-evidence = { path = "../rf-evidence" }
 rid-ingest = { path = "../rid-ingest" }
 radio-environment = { path = "../radio-environment" }

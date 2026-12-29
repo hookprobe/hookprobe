@@ -134,7 +134,10 @@ fn depth(target: &str, b: &[u8]) -> u32 {
         }
         "adsb_frame" => b.chunks(14).filter(|frame| adsb_decoder::read(frame).is_ok()).count() as u32,
         "ais_line" => b.split_inclusive(|c| *c == b'\n').filter(|l| ais_decoder::parse(l).is_ok_and(|l| matches!(ais_decoder::decode(&l), Ok(ais_decoder::Report::ClassA(_) | ais_decoder::Report::ClassB(_))))).count() as u32,
-        _ => dji_droneid_decoder::decode(b).is_ok_and(|d| rf_evidence::from_dji_droneid(&d, PROV).is_some()) as u32,
+        "droneid_levels" => rf_fuzz::droneid_levels_run(b).rounds as u32,
+        "droneid_samples" => rf_fuzz::droneid_samples_run(b).places,
+        // with the CRC that belongs to the bytes, as the check tries them too
+        _ => dji_droneid_decoder::decode(rf_fuzz::dji_summed(b).as_ref().map_or(b, |s| &s[..])).is_ok_and(|d| rf_evidence::from_dji_droneid(&d, PROV).is_some()) as u32,
     }
 }
 
@@ -279,6 +282,10 @@ fn iters_for(target: &str) -> u64 {
         "ship_samples" => iters() / 100,
         // up to 2000 samples cut three times, and four averages made anew for each
         "channel_cut" => iters() / 50,
+        // the code of 1408 bits, decoded in up to eight rounds, twice
+        "droneid_levels" => iters() / 500,
+        // up to 12,000 samples with a burst made by the check, read three times
+        "droneid_samples" => iters() / 1_000,
         _ => iters(),
     }
 }
@@ -462,14 +469,16 @@ fn there_is_a_seed_corpus_for_every_target_and_it_is_what_it_says() {
     // the DJI seeds are frames, and the first is one a record is made from
     for s in seeds.iter().filter(|s| s.target == "dji_droneid") {
         let d = dji_droneid_decoder::decode(&s.bytes).unwrap_or_else(|e| panic!("{}: {e:?}", s.name));
-        // all but the one that is off the globe by one unit pass the plausibility gate
-        assert_eq!(d.is_plausible(), s.name != "frame-past-the-pole", "{}", s.name);
+        // all pass the plausibility gate but the one that is off the globe by one unit, and
+        // the ones whose check word is not theirs or that have none and no serial number
+        let refused = ["frame-past-the-pole", "frame-with-a-bit-changed", "frame-without-serial-or-check-word"].contains(&s.name.as_str());
+        assert_eq!(d.is_plausible(), !refused, "{}", s.name);
         assert_eq!((d.frame_len, d.msg_type, d.sequence_number, d.yaw_cdeg()), (88, 16, 417, -4_500));
     }
     let frame = &seeds.iter().find(|s| s.target == "dji_droneid" && s.name == "frame").unwrap().bytes;
     let d = dji_droneid_decoder::decode(frame).unwrap();
     assert_eq!(d.serial_bytes(), b"HPSEEDDJI0000001");
-    assert_eq!((d.uuid_bytes(), d.crc, d.height_raw, d.altitude_raw), (&b"HP-SEED0"[..], Some(0x1234), 120, 310));
+    assert_eq!((d.uuid_bytes(), d.crc_holds, d.height_raw, d.altitude_raw), (&b"HP-SEED0"[..], Some(true), 120, 310));
     let (lat, lon) = d.drone_position_e7().unwrap();
     assert!((lat - 444_268_000).abs() < 100 && (lon - 261_025_000).abs() < 100, "{lat} {lon}");
     assert!(d.operator_position_e7().is_some() && d.home_position_e7().is_some());
@@ -758,9 +767,12 @@ fn the_seeds_for_the_path_from_records_hold_the_scenes_they_are_named_for() {
 #[test]
 fn every_seed_passes_every_check() {
     // its own check, and the others too: any bytes are an input to any of them
-    for s in support::seeds() {
-        for (_, check) in TARGETS {
-            check(&s.bytes);
+    for (k, s) in support::seeds().iter().enumerate() {
+        for (target, check) in TARGETS {
+            // these two put a whole burst together for each input: every tenth of the others'
+            if !target.starts_with("droneid_") || s.target == target || k % 10 == 0 {
+                check(&s.bytes);
+            }
         }
     }
 }
@@ -2692,5 +2704,53 @@ fn the_seeds_for_a_channel_cut_out_are_what_they_are_named_for() {
     for (seed, want) in seeds.iter().zip(rows) {
         let run = rf_fuzz::channel_cut_run(&seed.bytes);
         assert_eq!((seed.name.as_str(), run.taken, run.samples, run.out, run.held, run.most), want);
+    }
+}
+
+#[test]
+fn the_seeds_for_droneid_are_what_they_are_named_for() {
+    let seeds = support::seeds();
+    // whether a burst was sent, places where the spacing was right, bursts, frames
+    let air: [(&str, bool, u32, u32, u32); 13] = [
+        ("a-burst-of-nine", true, 1, 1, 1),
+        ("a-burst-of-eight-from-the-first-sample", true, 1, 1, 1),
+        ("as-far-above-as-it-goes", true, 1, 1, 1),
+        ("as-far-below-as-it-goes", true, 1, 1, 1),
+        ("half-a-carrier-off", true, 1, 1, 1),
+        ("little-noise", true, 2, 1, 1),
+        ("more-noise", true, 1, 1, 1),
+        ("too-much-noise", true, 0, 0, 0),
+        ("a-burst-of-noughts", true, 1, 1, 0),
+        ("noise-alone", false, 0, 0, 0),
+        ("any-samples", false, 0, 0, 0),
+        ("the-end-of-the-range", false, 10, 0, 0),
+        ("nothing", false, 0, 0, 0),
+    ];
+    let bursts: Vec<_> = seeds.iter().filter(|s| s.target == "droneid_samples").collect();
+    assert_eq!(bursts.len(), air.len());
+    for (seed, want) in bursts.iter().zip(air) {
+        let run = rf_fuzz::droneid_samples_run(&seed.bytes);
+        assert_eq!((seed.name.as_str(), run.sent, run.places, run.bursts, run.frames), want);
+    }
+    // whether the check coded a frame, levels hurt, rounds it took
+    let coded: [(&str, bool, u32, u8); 12] = [
+        ("a-frame-as-coded", true, 0, 1),
+        ("a-single-level-a-bit", true, 0, 1),
+        ("the-highest-levels", true, 0, 1),
+        ("two-thousand-taken-away", true, 2_040, 1),
+        ("a-thousand-turned-over", true, 1_002, 1),
+        ("both-at-once", true, 3_042, 2),
+        ("too-many-turned-over", true, 3_570, 0),
+        ("a-frame-of-noughts", true, 0, 0),
+        ("a-frame-of-ones", true, 0, 1),
+        ("any-levels", false, 0, 0),
+        ("the-ends-of-the-range", false, 0, 0),
+        ("no-levels", false, 0, 0),
+    ];
+    let levels: Vec<_> = seeds.iter().filter(|s| s.target == "droneid_levels").collect();
+    assert_eq!(levels.len(), coded.len());
+    for (seed, want) in levels.iter().zip(coded) {
+        let run = rf_fuzz::droneid_levels_run(&seed.bytes);
+        assert_eq!((seed.name.as_str(), run.coded, run.hurt, run.rounds), want);
     }
 }

@@ -156,16 +156,20 @@ impl DroneId {
         position_e7(self.home_lat_raw, self.home_lon_raw)
     }
 
-    /// A sanity gate that does not look at the CRC, which a short frame lacks: the version is the one
-    /// this layout was written for, the serial number is non-empty printable ASCII, and
-    /// every position is either absent or on the globe. A frame that fails this is
-    /// almost certainly corrupted or not a v2 DroneID frame. Passing it is **not** an
-    /// integrity guarantee.
-    pub fn is_plausible(&self) -> bool {
+    /// Whether there is a serial number and it is printable throughout. Real frames whose
+    /// CRC holds have been seen without.
+    pub fn serial_is_printable(&self) -> bool {
         let serial = self.serial_bytes();
+        !serial.is_empty() && serial.iter().all(|c| c.is_ascii_graphic())
+    }
+
+    /// Whether the frame can be taken for what it seems: the version is the one this layout
+    /// was written for, every position is absent or on the globe, and the CRC holds. A
+    /// frame too short to have one must have a serial number of printable characters in
+    /// its place. It says nothing about who sent the frame.
+    pub fn is_plausible(&self) -> bool {
         self.is_known_version()
-            && !serial.is_empty()
-            && serial.iter().all(|c| c.is_ascii_graphic())
+            && self.crc_holds.unwrap_or(self.serial_is_printable())
             && on_globe_or_absent(self.lat_raw, self.lon_raw)
             && on_globe_or_absent(self.app_lat_raw, self.app_lon_raw)
             && on_globe_or_absent(self.home_lat_raw, self.home_lon_raw)
@@ -354,7 +358,13 @@ mod tests {
         b[68] = 19; // uuid_length
         b[69..88].copy_from_slice(b"UUID0123456789ABCDE"); // uuid (19 bytes)
         b[88] = 0; // null
-        b[89..91].copy_from_slice(&8143i16.to_le_bytes()); // crc
+        summed(b)
+    }
+
+    /// The same with the CRC that belongs to it.
+    fn summed(mut b: [u8; FULL_PAYLOAD_LEN]) -> [u8; FULL_PAYLOAD_LEN] {
+        let sum = checksum(&b[..89]);
+        b[89..91].copy_from_slice(&sum.to_le_bytes());
         b
     }
 
@@ -364,7 +374,7 @@ mod tests {
         let mut b = sample();
         b[27..31].copy_from_slice(&15_707_963i32.to_le_bytes());
         b[23..27].copy_from_slice(&(-31_415_926i32).to_le_bytes());
-        let d = decode(&b).unwrap();
+        let d = decode(&summed(b)).unwrap();
         let (lat, lon) = d.drone_position_e7().expect("on the globe");
         assert!((899_999_900..=900_000_000).contains(&lat) && (-1_800_000_000..=-1_799_999_900).contains(&lon), "{lat} {lon}");
         assert!(d.is_plausible());
@@ -373,7 +383,7 @@ mod tests {
         for (lat_raw, lon_raw) in [(15_707_964i32, 0i32), (-15_707_964, 0), (1, 31_415_927), (1, -31_415_927)] {
             b[27..31].copy_from_slice(&lat_raw.to_le_bytes());
             b[23..27].copy_from_slice(&lon_raw.to_le_bytes());
-            let d = decode(&b).unwrap();
+            let d = decode(&summed(b)).unwrap();
             assert_eq!(d.drone_position_e7(), None, "{lat_raw} {lon_raw}");
             assert!(!d.is_plausible(), "{lat_raw} {lon_raw}");
         }
@@ -397,7 +407,7 @@ mod tests {
         assert_eq!(m.product_type, 63);
         assert_eq!(m.uuid_length, 19);
         assert_eq!(m.uuid_bytes(), b"UUID0123456789ABCDE");
-        assert_eq!((m.crc, m.crc_holds), (Some(8143), Some(false)));
+        assert_eq!((m.crc, m.crc_holds), (Some(checksum(&sample()[..89]) as i16), Some(true)));
     }
 
     #[test]
@@ -421,7 +431,7 @@ mod tests {
         let mut b = sample();
         b[59..63].copy_from_slice(&((139.7 * RAW_PER_DEGREE) as i32).to_le_bytes());
         b[63..67].copy_from_slice(&((35.7 * RAW_PER_DEGREE) as i32).to_le_bytes());
-        let m = decode(&b).unwrap();
+        let m = decode(&summed(b)).unwrap();
         let (lat, lon) = m.home_position_deg().unwrap();
         assert!((lat - 35.7).abs() < 1e-3 && (lon - 139.7).abs() < 1e-3, "{lat} {lon}");
         assert!(m.is_plausible());
@@ -429,9 +439,7 @@ mod tests {
 
     #[test]
     fn the_checksum_holds_until_any_bit_is_changed() {
-        let mut b = sample();
-        let sum = checksum(&b[..89]);
-        b[89..91].copy_from_slice(&sum.to_le_bytes());
+        let b = sample();
         assert_eq!(decode(&b).unwrap().crc_holds, Some(true));
         for bit in 0..8 * 91 {
             let mut one = b;
@@ -501,7 +509,7 @@ mod tests {
         assert!(decode(&b).unwrap().is_plausible());
         // 0x7FFFFFFF raw is ~12300 degrees: what a corrupted frame looks like
         b[27..31].copy_from_slice(&i32::MAX.to_le_bytes());
-        let m = decode(&b).unwrap();
+        let m = decode(&summed(b)).unwrap();
         assert_eq!(m.drone_position_deg(), None);
         assert_eq!(m.drone_position_e7(), None);
         assert!(!m.is_plausible());
@@ -514,10 +522,18 @@ mod tests {
     }
 
     #[test]
-    fn garbage_serial_fails_plausibility() {
+    fn the_crc_decides_and_the_serial_only_where_there_is_none() {
         let mut b = sample();
         b[7] = 0x01; // control character in the serial
-        assert!(!decode(&b).unwrap().is_plausible());
+        assert!(!decode(&b).unwrap().is_plausible(), "the CRC is of other bytes");
+        assert!(!decode(&b[..88]).unwrap().is_plausible(), "no CRC and no serial");
+        let m = decode(&summed(b)).unwrap();
+        assert_eq!((m.is_plausible(), m.serial_is_printable()), (true, false));
+        assert!(decode(&sample()[..88]).unwrap().is_plausible());
+        // a frame of another kind, whose CRC lies elsewhere
+        let mut other = sample();
+        other[2] = 49;
+        assert!(!decode(&summed(other)).unwrap().is_plausible());
     }
 
     #[test]

@@ -129,8 +129,9 @@ step (next section) is a count.
   padding wrongly by a few bits.
 - **Rate of turn** is given as coded and not turned back into degrees per minute.
 - **The 19 bits of communication state** are handed on unread.
-- **Samples are made up.** `signal::Reader` has read no receiver's samples, and no such
-  receiver is chosen. It does not pick a channel out of a wider band, and two messages on
+- **Samples in the tests are made up.** `signal::Reader` has read one published recording by
+  hand: 11 reports in 43 s, counted in [`capture-replay`](../capture-replay). No receiver is
+  chosen. It does not pick a channel out of a wider band, and two messages on
   top of each other are lost.
 - **Which reports are one sender's, and how much time passed**, are the caller's to say.
 
