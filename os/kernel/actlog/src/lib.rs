@@ -7,7 +7,9 @@
 //! ([`Ring::note`]) and written once a minute ([`Ring::tick`]), so a stranger cannot wear out the store.
 //!
 //! **Use two rings,** each with an area and an id of its own: one for what signed-in people do, one for what strangers are refused.
-//! When a ring is full, the oldest entries are overwritten, and guessing must not push out the others.
+//! When a ring is full, the oldest entries are overwritten, and guessing must not push out the others. **Limit how fast one
+//! person can act,** before `begin`: every act that is not the same as the one before takes a place and two writes, so somebody
+//! signed in could push out what others did, and wear out the store.
 //!
 //! An entry holds numbers only, never a name, a key or a code. The same act again within [`FOLD_SECS`] counts up in the same
 //! entry. That is still written before the act, and takes no more space: [`PER_PAGE`] entries in one block of [`BLOCK`] bytes.
@@ -20,7 +22,11 @@
 //! then a new one begins. Every block is sealed with its page number, so the store may be a raw one: whoever reads it sees
 //! nothing but page numbers, and what they change does not open.
 //!
-//! **Not noticed:** somebody with the store in hand who puts back an older copy of all of it. That takes a counter outside. **Not
+//! At the start all of it is read, once. A newer page behind the front, or a front that is gone, is [`Opened::Damaged`]. The record
+//! then goes on behind a number that stays free, so that the gap can be seen later too.
+//!
+//! **Not noticed:** somebody with the store in hand who puts back an older copy of all of it, or of the newest page alone. That
+//! takes a counter outside. A damaged last write looks like a power cut. **Not
 //! prevented:** when a write also damages its neighbours, the copy of a full page can cost older pages next to it. They are
 //! then missing in the numbers. An eMMC's reliable write avoids that.
 //!
@@ -42,6 +48,10 @@ pub const WRITE_SECS: u64 = 60;
 pub const OUTCOME: u8 = 255;
 
 const VERSION: u8 = 1;
+/// With the number of entries: the copy of a full page. A front block in the ring is no page, and the other way round.
+const CLOSED: u8 = 0x80;
+/// So many pages are looked at in a minute to find out how old the oldest one is.
+const LOOKS: usize = 8;
 /// Version, entries, revision, not written, how many older pages there are.
 const HEAD: usize = 1 + 1 + 4 + 4 + 4;
 /// What, flags, action, target, reason, user, session, address, first, last, begun, done, failed.
@@ -69,7 +79,8 @@ pub struct Time {
     pub up: u64,
     /// Seconds since 1970, or since the start when there is no clock.
     pub clock: u64,
-    /// Is the clock set from a source that is trusted?
+    /// Is the clock set, and does a second source agree? Entries are deleted by it. One time server that nobody has checked is
+    /// not enough: whoever sits on the way to it could set the clock years ahead.
     pub trusted: bool,
 }
 
@@ -139,7 +150,7 @@ pub enum Opened {
     Empty,
     /// The record goes on.
     There,
-    /// The newest page is gone, and it was no power cut. **Raise an alert.** The record goes on behind what is left.
+    /// The newest page is gone or older than the others, and it was no power cut. **Raise an alert.** The record goes on behind what is left.
     Damaged,
 }
 
@@ -173,19 +184,24 @@ pub struct Ring<S> {
     written: u64,
     /// A page was closed since then because of [`Ring::note`].
     turned: bool,
+    /// The first page at or behind this one may say how old the pages up to it are. See [`Ring::expire`].
+    look: u64,
 }
 
 struct Content {
     revision: u32,
     lost: u32,
     oldest: u64,
+    /// The page is full, and this is its copy in the ring.
+    closed: bool,
     entries: [Option<Entry>; PER_PAGE],
 }
 
 impl<S: Store> Ring<S> {
     /// `secret`: 32 bytes that belong to this device alone, and to this use alone. `id`: another one for each ring. `apart`:
-    /// how many blocks a torn write may hurt; 128 are 64 KiB. Always the same number. `None`: it is 0, or the store has no two blocks
-    /// left behind twice as many.
+    /// how many blocks a torn write may hurt; 128 are 64 KiB. Always the same number. `None`: it is 0, the store has no two blocks
+    /// left behind twice as many, or **a block could not be read**. Then nothing was written: try again, and until it works
+    /// nothing is on record.
     pub fn open(store: S, secret: &[u8; 32], id: [u8; 16], apart: u32) -> Option<(Self, Opened)> {
         if apart == 0 || store.blocks().checked_sub(apart.checked_mul(2)?)? < 2 {
             return None;
@@ -205,46 +221,69 @@ impl<S: Store> Ring<S> {
             dirty: false,
             written: 0,
             turned: false,
+            look: 0,
         };
-        let found = r.find();
+        let found = r.find()?;
         Some((r, found))
     }
 
-    fn find(&mut self) -> Opened {
-        let mut best: Option<(u64, u32, Content)> = None;
+    fn find(&mut self) -> Option<Opened> {
         let mut empty = true;
+        let mut newest: Option<(u64, u32, Content)> = None;
         for front in 0..2 {
-            let mut raw = [0; BLOCK];
-            empty &= self.store.read(self.front_place(front), &mut raw) && raw.iter().all(|b| *b == 0);
-            if let Some((page, c)) = self.unseal(&raw) {
-                if best.as_ref().is_none_or(|(p, _, b)| (page, c.revision) > (*p, b.revision)) {
-                    best = Some((page, front, c));
+            let raw = self.look_at(self.front_place(front), &mut empty)?;
+            if let Some((page, c)) = self.unseal(&raw).filter(|(_, c)| !c.closed) {
+                if newest.as_ref().is_none_or(|(p, _, n)| (page, c.revision) > (*p, n.revision)) {
+                    newest = Some((page, front, c));
                 }
             }
         }
-        if let Some((page, front, c)) = best {
-            self.old = c.entries.iter().flatten().count();
-            (self.page, self.front, self.revision, self.entries, self.lost, self.oldest) = (page, front, c.revision, c.entries, c.lost, c.oldest);
-            self.wipe();
-            return Opened::There;
-        }
-        // Behind everything there is, so that no number is used twice.
+        // A page in the ring that is as new as the front, or newer
+        let mut least = newest.as_ref().map_or(0, |n| n.0);
+        let mut last: Option<(u64, Content)> = None;
         for block in self.apart.saturating_mul(2)..self.store.blocks() {
-            let mut raw = [0; BLOCK];
-            empty &= self.store.read(block, &mut raw) && raw.iter().all(|b| *b == 0);
-            if let Some((page, c)) = self.unseal(&raw) {
-                if page >= self.page {
-                    (self.page, self.lost, self.oldest) = (page.saturating_add(1), c.lost, c.oldest);
-                }
+            let raw = self.look_at(block, &mut empty)?;
+            if number(&raw) < least {
+                continue;
+            }
+            if let Some((page, c)) = self.unseal(&raw).filter(|(_, c)| c.closed) {
+                least = page.saturating_add(1);
+                last = Some((page, c));
             }
         }
-        if empty { Opened::Empty } else { Opened::Damaged }
+        if let Some((page, front, c)) = &newest {
+            self.front = *front;
+            if last.is_none() {
+                self.old = c.entries.iter().flatten().count();
+                (self.page, self.revision, self.entries, self.lost, self.oldest) = (*page, c.revision, c.entries, c.lost, c.oldest);
+                self.wipe();
+                return Some(Opened::There);
+            }
+        }
+        let Some((page, c)) = last else {
+            self.page = u64::from(!empty);
+            return Some(if empty { Opened::Empty } else { Opened::Damaged });
+        };
+        (self.lost, self.oldest) = (c.lost, c.oldest);
+        // It was copied to the ring, and the power went before the next one was written.
+        let cut = newest.is_some_and(|n| n.0 == page);
+        self.page = page.saturating_add(if cut { 1 } else { 2 });
+        Some(if cut { Opened::There } else { Opened::Damaged })
+    }
+
+    fn look_at(&mut self, block: u32, empty: &mut bool) -> Option<[u8; BLOCK]> {
+        let mut raw = [0; BLOCK];
+        if !self.store.read(block, &mut raw) {
+            return None;
+        }
+        *empty &= raw.iter().all(|b| *b == 0);
+        Some(raw)
     }
 
     /// Write down that this is about to be done. Do it only after `Ok`, or decide what an act without a record is worth.
     pub fn begin(&mut self, act: Act, time: Time) -> Result<Ticket, NotWritten> {
         let Some(ticket) = self.add(act, time, (1, 0, 0)) else {
-            self.lost = self.lost.saturating_add(1);
+            (self.lost, self.dirty) = (self.lost.saturating_add(1), true);
             return Err(NotWritten(None));
         };
         if self.keep() { Ok(ticket) } else { Err(NotWritten(Some(ticket))) }
@@ -279,7 +318,7 @@ impl<S: Store> Ring<S> {
         }
         let there = self.add(act, time, (1, 1, 0)).is_some();
         if !there {
-            self.lost = self.lost.saturating_add(1);
+            (self.lost, self.dirty) = (self.lost.saturating_add(1), true);
         }
         there
     }
@@ -312,11 +351,16 @@ impl<S: Store> Ring<S> {
         if !(self.first()..self.page).contains(&number) {
             return None;
         }
+        self.load(number)?
+    }
+
+    /// A page of the ring. `None`: it could not be read. `Some(None)`: something else is there.
+    fn load(&mut self, number: u64) -> Option<Option<Page>> {
         let mut raw = [0; BLOCK];
         if !self.store.read(self.place(number), &mut raw) {
             return None;
         }
-        self.unseal(&raw).filter(|(page, _)| *page == number).map(|(_, c)| Page { number, entries: c.entries })
+        Some(self.unseal(&raw).filter(|(page, c)| *page == number && c.closed).map(|(_, c)| Page { number, entries: c.entries }))
     }
 
     /// Empty the whole store, for a device that is given away. `false`: not all of it.
@@ -325,7 +369,7 @@ impl<S: Store> Ring<S> {
         for block in 0..self.store.blocks() {
             done &= self.store.write(block, &[0; BLOCK]);
         }
-        (self.page, self.revision, self.front, self.entries, self.old, self.oldest, self.lost) = (0, 0, 0, [None; PER_PAGE], 0, 0, 0);
+        (self.page, self.revision, self.front, self.entries, self.old, self.oldest, self.lost, self.look) = (0, 0, 0, [None; PER_PAGE], 0, 0, 0, 0);
         (self.dirty, self.turned) = (false, false);
         done
     }
@@ -390,7 +434,7 @@ impl<S: Store> Ring<S> {
 
     /// Copy the page to the ring and begin a new one.
     fn turn(&mut self) -> bool {
-        let Some(raw) = self.seal() else { return false };
+        let Some(raw) = self.seal(true) else { return false };
         if !self.store.write(self.place(self.page), &raw) {
             return false;
         }
@@ -405,7 +449,7 @@ impl<S: Store> Ring<S> {
         }
         self.revision = self.revision.saturating_add(1);
         let to = 1u32.saturating_sub(self.front);
-        let Some(raw) = self.seal() else { return false };
+        let Some(raw) = self.seal(false) else { return false };
         if !self.store.write(self.front_place(to), &raw) {
             return false;
         }
@@ -413,23 +457,44 @@ impl<S: Store> Ring<S> {
         true
     }
 
-    /// Delete pages whose last entry is older than this.
+    /// Delete the oldest page if its last entry is older than this.
+    ///
+    /// A page that is damaged, or ends with an entry from a time without a clock, does not say how old it is. The next one that
+    /// says it speaks for those before it.
     fn expire(&mut self, before: u64) {
-        let old = |p: &Page| p.entries().all(|(_, e)| e.trusted && e.first.saturating_add(u64::from(e.span)) < before);
         let first = self.first();
-        // one a minute is more than can come in for long
-        if first < self.page {
-            if self.page(first).is_none_or(|p| old(&p)) {
+        self.look = self.look.max(first);
+        for _ in 0..LOOKS {
+            let page = if self.look == self.page {
+                Some(Page { number: self.page, entries: self.entries })
+            } else if let Some(p) = self.load(self.look) {
+                p
+            } else {
+                return; // It could not be read. That says nothing.
+            };
+            let Some(last) = page.and_then(|p| age(&p)) else {
+                if self.look == self.page {
+                    return;
+                }
+                self.look = self.look.saturating_add(1);
+                continue;
+            };
+            if last >= before {
+                return;
+            }
+            // one a minute is more than can come in for long
+            if first < self.page {
                 // First say that it is gone. A power cut before it is: `wipe` at the next start.
                 (self.oldest, self.dirty) = (first.saturating_add(1), true);
                 if self.keep() {
                     self.wipe();
                 }
+            } else if self.turn() {
+                // It is in the ring now, and in both front blocks. One of them is written now, the other when the page is
+                // deleted from the ring, a minute from now.
+                self.dirty = true;
             }
-        } else if self.entries.iter().any(Option::is_some) && self.page(self.page).is_some_and(|p| old(&p)) && self.turn() {
-            // It is in the ring now, and in both front blocks. One of them is written now, the other when the page is deleted from
-            // the ring, a minute from now.
-            self.dirty = true;
+            return;
         }
     }
 
@@ -442,10 +507,10 @@ impl<S: Store> Ring<S> {
         }
     }
 
-    fn seal(&self) -> Option<[u8; BLOCK]> {
+    fn seal(&self, closed: bool) -> Option<[u8; BLOCK]> {
         let mut plain = [0; PLAIN];
         let mut w = Writer(&mut plain);
-        w.put(&[VERSION, u8::try_from(self.entries.iter().flatten().count()).ok()?])?;
+        w.put(&[VERSION, u8::try_from(self.entries.iter().flatten().count()).ok()? | if closed { CLOSED } else { 0 }])?;
         w.put(&self.revision.to_be_bytes())?;
         w.put(&self.lost.to_be_bytes())?;
         w.put(&u32::try_from(self.page.saturating_sub(self.first())).ok()?.to_be_bytes())?;
@@ -477,6 +542,7 @@ impl<S: Store> Ring<S> {
         self.key.open(Kind::Change, &self.id, page, sealed, &mut plain)?;
         let mut r = Reader(&plain);
         let [version, n] = r.take()?;
+        let (n, closed) = (n & !CLOSED, n & CLOSED != 0);
         if version != VERSION || usize::from(n) > PER_PAGE {
             return None;
         }
@@ -497,7 +563,7 @@ impl<S: Store> Ring<S> {
             let [begun, done, failed] = [r.take()?, r.take()?, r.take()?].map(u16::from_be_bytes);
             *e = Some(Entry { act, first, trusted: trusted == 1, span, begun, done, failed });
         }
-        Some((page, Content { revision, lost, oldest: page.saturating_sub(older.into()), entries }))
+        Some((page, Content { revision, lost, oldest: page.saturating_sub(older.into()), closed, entries }))
     }
 }
 
@@ -506,8 +572,23 @@ fn split(number: u64) -> (u64, usize) {
     (number.checked_div(n).unwrap_or(0), usize::try_from(number.checked_rem(n).unwrap_or(0)).unwrap_or(0))
 }
 
-/// From the first time to now.
+/// The number in front of a sealed page.
+fn number(raw: &[u8; BLOCK]) -> u64 {
+    raw.first_chunk().map_or(0, |n| u64::from_be_bytes(*n))
+}
+
+/// When the page's last entry ended, if a clock says so.
+fn age(page: &Page) -> Option<u64> {
+    let entries = || page.entries.iter().flatten();
+    entries().next_back().filter(|e| e.trusted)?;
+    entries().filter(|e| e.trusted).map(|e| e.first.saturating_add(u64::from(e.span))).max()
+}
+
+/// From the first time to now, if both are from the same clock.
 fn span(e: &Entry, time: Time) -> u32 {
+    if e.trusted != time.trusted {
+        return e.span;
+    }
     u32::try_from(time.clock.saturating_sub(e.first)).unwrap_or(u32::MAX).max(e.span)
 }
 

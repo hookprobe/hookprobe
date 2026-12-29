@@ -52,6 +52,20 @@ impl Store for &mut Flash {
     }
 }
 
+/// The test looks at it while the ring has it.
+struct Seen<'a>(&'a std::cell::RefCell<Flash>);
+impl Store for Seen<'_> {
+    fn blocks(&self) -> u32 {
+        (&mut *self.0.borrow_mut()).blocks()
+    }
+    fn read(&mut self, b: u32, out: &mut [u8; BLOCK]) -> bool {
+        (&mut *self.0.borrow_mut()).read(b, out)
+    }
+    fn write(&mut self, b: u32, d: &[u8; BLOCK]) -> bool {
+        (&mut *self.0.borrow_mut()).write(b, d)
+    }
+}
+
 const SECRET: [u8; 32] = [7; 32];
 const T0: u64 = 1_800_000_000;
 fn open(f: &mut Flash) -> (Ring<&mut Flash>, Opened) {
@@ -320,14 +334,14 @@ fn a_store_in_other_hands() {
     for (secret, id) in [([8; 32], [1; 16]), (SECRET, [2; 16])] {
         assert_eq!(Ring::open(&mut f, &secret, id, APART).unwrap().1, Opened::Damaged);
     }
-    // the newest page is gone: said, and it goes on behind what is left
+    // the newest page is gone: said, and it goes on behind what is left. The number of the lost page stays free
     for block in [0, APART as usize] {
         f.blocks[block] = [0; BLOCK];
     }
     let (mut r, opened) = open(&mut f);
-    assert_eq!((opened, all(&mut r)), (Opened::Damaged, good[..24].to_vec()));
+    assert_eq!((opened, all(&mut r)), (Opened::Damaged, good[8..24].to_vec()));
     let _ = r.begin(act(77), at(100)).unwrap();
-    assert_eq!(all(&mut r).last().unwrap().0, 24);
+    assert_eq!((all(&mut r).last().unwrap().0, r.page(3)), (32, None));
     // given away
     assert!(r.erase());
     assert_eq!((all(&mut r), r.window().newest), (vec![], 0));
@@ -459,6 +473,159 @@ fn late_outcomes_stay_apart() {
     assert_eq!(late, [(5, 1, 0), (9, 0, 1)]);
 }
 
+/// Pages from a time without a clock are as old as the first page behind them that knows.
+#[test]
+fn pages_without_a_clock() {
+    let mut f = Flash::new(2 * APART as usize + 40);
+    let (mut r, _) = open(&mut f);
+    let none = |s: u64| Time { up: s, clock: s, trusted: false };
+    let mut n = 0;
+    let mut fill = |r: &mut Ring<&mut Flash>, time: Time, count: usize| {
+        for _ in 0..count {
+            n += 1;
+            let _ = r.begin(act(n), time).unwrap();
+        }
+    };
+    fill(&mut r, none(5), 12 * 8);
+    // nobody knows how old they are
+    for m in 1..5 {
+        assert!(r.tick(at(1_000_000 + 60 * m), Some(1000)));
+    }
+    assert_eq!(r.window().oldest, 0);
+    fill(&mut r, at(1_001_000), 8);
+    // new entries without a clock behind old ones with one: the page is not old
+    fill(&mut r, none(9), 4);
+    for m in 1..40 {
+        assert!(r.tick(at(1_001_500 + m), Some(1000)));
+    }
+    assert_eq!(r.window().oldest, 0);
+    for m in 1..40 {
+        assert!(r.tick(at(1_002_100 + 60 * m), Some(1000)));
+    }
+    assert_eq!(all(&mut r).iter().map(|(_, e)| e.first).collect::<Vec<_>>(), [9; 4]);
+    // an outcome under another clock does not make the entry look younger
+    let t = r.begin(act(500), at(1_005_000)).unwrap();
+    assert!(r.end(t, true, Time { trusted: false, ..at(9_000_000_000) }));
+    assert_eq!(all(&mut r).last().unwrap().1.span, 0);
+}
+
+/// A read that fails once says nothing about what is there: nothing is written, and nothing deleted.
+#[test]
+fn a_failed_read_changes_nothing() {
+    struct Once<'a>(&'a mut Flash, std::rc::Rc<std::cell::Cell<Option<u32>>>);
+    impl Store for Once<'_> {
+        fn blocks(&self) -> u32 {
+            self.0.blocks.len() as u32
+        }
+        fn read(&mut self, b: u32, out: &mut [u8; BLOCK]) -> bool {
+            self.1.get() != Some(b) && (&mut *self.0).read(b, out)
+        }
+        fn write(&mut self, b: u32, d: &[u8; BLOCK]) -> bool {
+            (&mut *self.0).write(b, d)
+        }
+    }
+    let mut f = Flash::new(16);
+    let (mut r, _) = open(&mut f);
+    for n in 0..20 {
+        let _ = r.begin(act(n), at(u64::from(n))).unwrap();
+    }
+    drop(r);
+    let before = f.blocks.clone();
+    for b in [0, APART].into_iter().chain(2 * APART..16) {
+        let bad = std::rc::Rc::new(std::cell::Cell::new(Some(b)));
+        assert!(Ring::open(Once(&mut f, bad), &SECRET, [1; 16], APART).is_none(), "{b}");
+    }
+    let bad = std::rc::Rc::new(std::cell::Cell::new(None));
+    let mut r = Ring::open(Once(&mut f, bad.clone()), &SECRET, [1; 16], APART).unwrap().0;
+    bad.set(Some(2 * APART));
+    assert!(r.tick(at(1_000_000), Some(1000)));
+    assert_eq!((r.window().oldest, r.page(0)), (0, None));
+    bad.set(None);
+    assert!(r.page(0).is_some());
+    drop(r);
+    assert!(f.blocks == before);
+}
+
+/// Somebody kept blocks and puts them back.
+#[test]
+fn older_blocks_put_back() {
+    let grow = |f: &mut Flash, from: u16, to: u16| {
+        let (mut r, _) = open(f);
+        for n in from..to {
+            let _ = r.begin(act(n), at(n.into())).unwrap();
+        }
+    };
+    let fronts = [0, APART as usize];
+    let mut f = Flash::new(2 * APART as usize + 32);
+    grow(&mut f, 0, 3);
+    let kept = fronts.map(|b| f.blocks[b]);
+    grow(&mut f, 3, 100);
+    let whole = f.clone();
+    // a front block is no page of the ring, although it has the right number
+    for k in kept {
+        f.blocks[2 * APART as usize] = k;
+        let (mut r, opened) = open(&mut f);
+        assert_eq!((opened, r.page(0)), (Opened::There, None));
+    }
+    // and a page of the ring is no front block
+    f = whole.clone();
+    f.blocks[0] = whole.blocks[2 * APART as usize + 11];
+    f.blocks[APART as usize] = [0; BLOCK];
+    assert_eq!(open(&mut f).1, Opened::Damaged);
+    // the front as it was long ago: the pages behind it are there and say so, and stay
+    f = whole.clone();
+    for (b, k) in fronts.into_iter().zip(kept) {
+        f.blocks[b] = k;
+    }
+    let (mut r, opened) = open(&mut f);
+    assert_eq!((opened, r.window().newest, all(&mut r).len()), (Opened::Damaged, 13, 96));
+    let _ = r.begin(act(500), at(500)).unwrap();
+    assert!(r.page(12).is_none());
+    drop(r);
+    // the lost page comes back: the newer one counts, and the gap stays
+    f.blocks[APART as usize] = whole.blocks[APART as usize];
+    let (mut r, opened) = open(&mut f);
+    assert_eq!((opened, r.window().newest, all(&mut r).last().unwrap().1.act.action), (Opened::There, 13, 500));
+    drop(r);
+    // the first page of all is lost: 0 stays free
+    let mut f = Flash::new(12);
+    grow(&mut f, 0, 3);
+    for b in fronts {
+        f.blocks[b] = [3; BLOCK];
+    }
+    let (r, opened) = open(&mut f);
+    assert_eq!((opened, r.window().newest), (Opened::Damaged, 1));
+}
+
+/// The full page is in the ring, and the power goes before the next one is written. Also when the ring does not take it.
+#[test]
+fn between_two_pages() {
+    let mut f = Flash::new(12);
+    let (mut r, _) = open(&mut f);
+    for n in 0..8 {
+        assert!(r.note(act(n), at(1)));
+    }
+    assert!(r.tick(at(60), None));
+    assert!(r.note(act(8), at(61))); // closes the page, and is in memory only
+    drop(r);
+    let (mut r, opened) = open(&mut f);
+    assert_eq!((opened, r.window(), all(&mut r).len()), (Opened::There, Window { oldest: 0, newest: 1, gone: 0, lost: 0 }, 8));
+    for n in 0..8 {
+        let _ = r.begin(act(n), at(100)).unwrap();
+    }
+    drop(r);
+    f.broken = true;
+    let shared = std::cell::RefCell::new(f);
+    let mut r = Ring::open(Seen(&shared), &SECRET, [1; 16], APART).unwrap().0;
+    assert_eq!(r.begin(act(50), at(200)), Err(NotWritten(None)));
+    assert!(!r.tick(at(300), None));
+    shared.borrow_mut().broken = false;
+    assert!(r.tick(at(360), None));
+    drop(r);
+    let mut f = shared.into_inner();
+    assert_eq!(open(&mut f).0.window().lost, 1);
+}
+
 /// The newest page is gone from both of its places. What the last full page knows is used.
 #[test]
 fn without_the_newest_page() {
@@ -475,7 +642,7 @@ fn without_the_newest_page() {
             let _ = open(&mut f).0.begin(act(n), at(0)).unwrap();
         }
         lose(&mut f);
-        assert_eq!(open(&mut f).0.window().newest, u64::from(pages));
+        assert_eq!(open(&mut f).0.window().newest, u64::from(pages) + 1);
     }
     // Some were too old, and some found no room
     let mut f = Flash::new(2 * APART as usize + 5);
@@ -498,7 +665,7 @@ fn without_the_newest_page() {
     drop(r);
     lose(&mut f);
     let (mut r, opened) = open(&mut f);
-    assert_eq!((opened, r.window()), (Opened::Damaged, before));
+    assert_eq!((opened, r.window()), (Opened::Damaged, Window { newest: before.newest + 1, ..before }));
     assert_eq!(all(&mut r).first().map(|e| e.0), Some(before.oldest * 8));
 }
 
@@ -569,19 +736,6 @@ fn a_deletion_is_finished() {
 /// What was deleted is on the store no more, not even sealed: neither in the ring nor in the two front places.
 #[test]
 fn deleted_is_deleted() {
-    /// The test looks at it while the ring has it.
-    struct Seen<'a>(&'a std::cell::RefCell<Flash>);
-    impl Store for Seen<'_> {
-        fn blocks(&self) -> u32 {
-            (&mut *self.0.borrow_mut()).blocks()
-        }
-        fn read(&mut self, b: u32, out: &mut [u8; BLOCK]) -> bool {
-            (&mut *self.0.borrow_mut()).read(b, out)
-        }
-        fn write(&mut self, b: u32, d: &[u8; BLOCK]) -> bool {
-            (&mut *self.0.borrow_mut()).write(b, d)
-        }
-    }
     let mut f = Flash::new(2 * APART as usize + 6);
     let (mut r, _) = open(&mut f);
     for n in 0..20 {
@@ -627,12 +781,14 @@ fn what_is_too_old() {
         assert!(open(&mut f).0.tick(at(now), Some(1000)));
         assert_eq!(open(&mut f).0.window().oldest, gone, "{now}");
     }
-    // a damaged page says nothing about its age. It does not keep the others from being deleted
+    // a damaged page says nothing about its age, and the next one speaks for it
     let mut f = Flash::new(12);
     fill(&mut f, at);
     f.blocks[2 * APART as usize] = [3; BLOCK];
-    assert!(open(&mut f).0.tick(at(100), Some(1000)));
-    assert_eq!(open(&mut f).0.window().oldest, 1);
+    for (now, gone) in [(5900, 0), (6100, 1)] {
+        assert!(open(&mut f).0.tick(at(now), Some(1000)));
+        assert_eq!(open(&mut f).0.window().oldest, gone);
+    }
 }
 
 /// The flash wears out by writing. Without anything new nothing is written, also after everything was deleted.
