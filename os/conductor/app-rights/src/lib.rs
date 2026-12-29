@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
-//! The rights of a signed program, as they stand in its manifest (ADR 0095, proposed; ADR 0074 D1 for the package).
+//! The rights of a signed program, as they stand in its manifest (ADR 0095; ADR 0074 D1 for the package).
 //!
 //! **Where.** 136 bytes of the manifest that ADR 0074 keeps at zero (offset [`OFFSET`]). A kernel that does not know rights
 //! refuses a package that has any, because a reserved byte is not zero.

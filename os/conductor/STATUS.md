@@ -278,7 +278,7 @@ Design accepted by the operator 2026-12-29: `docs/design/hsde-architecture-2026-
 
 | Part | State |
 |---|---|
-| What a program may do | ADR 0095, **proposed**. Waits for the kernel session's review and the operator |
+| What a program may do | ADR 0095, **accepted by the operator 2026-12-29**. The kernel session's review is open |
 | Reader and writer of the rights | `app-rights`, built and tested on the build host, fuzzed. **The kernel does not use it** |
 | Enforcing the rights, installing without a restart | Not started. The kernel session creates `feat/apps` with the operator's yes (2026-12-29): the rights check and giving memory back first, installing at run time after both (KR-14) |
 | A kit to write programs, with an example | Not started. Waits for the exchange memory's layout |
