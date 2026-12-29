@@ -231,7 +231,7 @@ pub fn complain_selftest() -> bool {
     let open = journal().newest_first().any(|e| e.outcome == Outcome::Pending);
     let _ = swap(saved);
     unsafe { COMPLAINTS = counters };
-    let pass = pass && ran >= 2 && !open;
+    let pass = pass && ran >= 2 - (cfg!(feature = "cloud") && crate::tlshost::probe(false).is_none()) as u32 && !open; // cloud: no key, no TLS server
     arch_aarch64::_print(format_args!(
         " [P-superv-complain] {} — autoheal harness H4c, the complaint channel: {} servers drilled; a reply that breaks the call protocol is refused, journaled kind complaint and the server reset; no entry left open={}\n",
         if pass { "PASS" } else { "FAIL" }, ran, !open
