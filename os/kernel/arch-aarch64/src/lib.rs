@@ -8,7 +8,7 @@
 use core::arch::global_asm;
 use core::fmt::{self, Write};
 
-mod uart;
+mod uart; pub mod mmio;
 mod exception;
 pub mod crashrec;
 pub mod bpf_jit;
@@ -280,3 +280,14 @@ pub mod bootstack;
 /// ADR 0061 M3/D3 (gap PS-27), BENCH feature `framefree`: the frame allocator with free shared by both MMU backends.
 #[cfg(feature = "framefree")]
 pub mod framefree;
+
+/// One word of a virtual machine's own entropy, strict: `None` when the source is absent, slow or fails its test,
+/// never a counter or a constant. Cloud: the hypervisor's SMCCC TRNG. QEMU integration profile: virtio-rng (the
+/// kernel's `entropy.rs` refuses a build with both). A build with neither has no entropy source at all.
+#[cfg(all(not(feature = "cm5"), any(feature = "smccc", feature = "virtio-rng")))]
+pub fn vm_word_strict() -> Option<u64> {
+    #[cfg(feature = "virtio-rng")]
+    return virtio_rng::next_word_strict();
+    #[cfg(not(feature = "virtio-rng"))]
+    return smccc::trng_word();
+}

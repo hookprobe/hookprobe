@@ -47,7 +47,10 @@ hdr += pq_sig                                            # slhdsa_sig[7856]
 assert len(hdr) == 40 + 32 + 64 + slh_len, len(hdr)
 open(out, 'wb').write(hdr)
 PY
-cat "$TMP/hdr" "$KERNEL_BIN" >> "$TMP/img"; cp "$TMP/img" "$OUT"
+cat "$TMP/hdr" "$KERNEL_BIN" >> "$TMP/img"
+# before the image exists under its name: it holds the chosen boot root, only that one, and that pair signed it
+python3 -I "$(cd "$(dirname "$0")/../../.." && pwd)/os/build/heqk_boot_root.py" image --image "$TMP/img" --keydir "$KEYDIR"
+cp "$TMP/img" "$OUT"
 echo "== $OUT: hboot ${HBOOT_SIZE}B | payload ${KSIZE}B @ $(printf 0x%x $LOAD_PA) | svn $SVN | sha $KHASH"
 echo "   header $(stat -c %s "$TMP/hdr")B (ed25519+SLH-DSA+svn) | total $(stat -c %s "$OUT")B"
 

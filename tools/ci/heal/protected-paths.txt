@@ -71,6 +71,8 @@ os/kernel/hboot/src/attest_keys.rs
 # patches (operator decision 2026-12-13, ADR 0084 D5); it may never change what the device trusts or what a
 # release claims to be.
 os/kernel/boot-abi/src/verify.rs
+os/kernel/boot-abi/src/release_root.rs
+os/build/heqk_boot_root.py
 os/kernel/flashstub/src/release.rs
 os/kernel/hal/src/release.rs
 os/build/heqk-dev-key-fingerprints.txt
