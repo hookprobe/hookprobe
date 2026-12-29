@@ -1,0 +1,81 @@
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+# ADR 0097 — The root secret of a cloud machine lives on its own disk
+
+**Status:** 🟡 **Proposed 2026-12-29.** The place of the secret (D1) was decided by the operator the same day. The rest is the kernel session's proposal; the
+questions at the end are open. Nothing is built yet.
+**Extends:** [0051](0051-mission-control-https.md) D3 (the TLS key comes from the device's root secret and is never stored) and
+[0068](0068-heqk-x86-64-port-boot-trust-entropy-isolation.md) D3 (a cloud machine without a vTPM). **Keeps:** no account and no cloud service is needed.
+
+## Context
+
+Every key of a device comes from one root secret. On a CM5 it comes from the chip. A cloud machine such as the Oracle A1 has no such chip: no vTPM, and Secure Boot is
+off (measured, `os/kernel/tools/oci-a1/README.md`). Without a root secret heqk refuses HTTPS there, because the only other key would be one that everybody knows.
+
+Since 2026-12-29 heqk reads, writes and flushes the disk of a real A1: 30 starts, each found what the one before had written.
+
+Three places were compared:
+
+| Place | For | Against |
+|---|---|---|
+| **The machine's own disk** | works without an account, on every cloud and at every start | a copy of the disk is a copy of the key |
+| The cloud's key service | a copy of the disk alone is not enough | needs the service to start, and code for each cloud |
+| Typed in at each start | nothing secret on the disk | after every restart the machine waits for a person |
+
+## Decision
+
+### D1. On its own disk, drawn at the first start
+
+32 bytes from the hypervisor's random numbers (`arch_aarch64::smccc`, the TRNG of Arm DEN0098), never from a clock or a counter. If the
+hypervisor gives none, there is no secret and no HTTPS. **The secret is never part of an image.** The build of an image fails if the place is not empty.
+
+### D2. A partition of its own, two copies
+
+- A small partition of 1 MiB with a type of its own, behind the boot partition. The kernel opens this one for writing and no other. The boot partition stays read only.
+- Two copies in different 4 KiB blocks, each with a version and a checksum. The kernel writes the first, flushes and reads it back, then the second.
+  Only after that is the secret used, so a power cut never leaves a key that was already shown to somebody and is then gone.
+- **Drawn only if both copies are empty,** which means all zero. One good copy repairs the other. If neither is good and the place is not empty, the kernel says so and
+  HTTPS stays off. It never draws a new secret over a damaged one: a disk error must not change the machine's identity without a word.
+
+### D3. What it is used for
+
+The same derivation as on a CM5, with a label of its own, so that no key of a cloud machine can equal one of a device. **It is a software key,** and Mission Control and
+the list of cryptography say so (0068: never "hardware-rooted").
+
+### D4. A copy of the disk is a copy of the key
+
+This holds for backups, clones and images made from a machine that has started. Whoever can read the disk can pretend to be this machine. Then:
+
+1. stop using the certificate and have it withdrawn by whoever signed it;
+2. empty the partition while the machine is stopped, so that the next start draws a new secret;
+3. ask for a new certificate.
+
+**An image for others is made only from a build, never from a machine that has started.**
+
+### D5. The certificate stands beside the secret
+
+`certreq::request` makes the request with the key; the owner has it signed and gives the certificate back; `certreq::accept` refuses one that was made for another
+key. The certificate is kept in the same partition, since the boot partition is never written. `MCTLS.CRT` on the boot partition is still read, for a
+machine that is prepared from outside. If both fit the key, the one in the partition wins, because it is the newer way.
+
+**The first certificate comes in over the serial console.** The kernel prints the request there, and the owner pastes the certificate there. Only somebody with rights
+in the cloud account reaches that console, nothing of it crosses the network, and nobody has to sign in before HTTPS exists. Later ones go through Mission Control.
+
+## Consequences
+
+- One machine has one disk with its own secret. Two machines never share a disk.
+- Replacing the boot disk with a new image loses the secret. An update that keeps it needs two boot slots on a cloud machine, as on a CM5; that is not in this record.
+- Needed: the partition in `mkdisk.sh`, writing to one opened partition in `cloud` builds, and reading the serial port, which the kernel cannot do on a PL011 today.
+- `efiboot` names the partition it started from, so that a second disk with the same layout is not taken for the first.
+
+## How it is proven
+
+1. **Model:** first start draws a secret, second start finds the same one, with power cut after each single write in between.
+2. **Model:** one damaged copy is repaired, two damaged copies stop HTTPS and draw nothing, and a machine without random numbers gets no secret.
+3. **Image:** the build refuses a disk whose partition is not empty.
+4. **A real A1,** with the operator's yes: two starts, the same public key both times, then a signed certificate and a browser.
+
+## Open for the operator
+
+1. **The first certificate over the serial console** (D5): yes or no?
+2. **A copied disk is not noticed by the machine.** It could keep the identity that the firmware gives and refuse to start HTTPS on another machine. That also stops a
+   machine that was restored from a backup, until its owner empties the partition. Proposal: leave it out now.
