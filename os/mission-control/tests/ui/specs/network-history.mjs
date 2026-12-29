@@ -56,7 +56,7 @@ export default async function (t) {
   ok(!(await vis(card.locator('button, input, a'))), 'it reads only: nothing to press');
 
   await device(true, {});
-  ok(await seen(card.locator('text=The device did not answer for this incident.'), 5000) && (await card.locator('[data-address]').count()) === 0, 'no answer: said so, nothing invented');
+  ok(await seen(card.locator('text=The device did not answer.'), 5000) && (await card.locator('[data-address]').count()) === 0, 'no answer: said so, nothing invented');
 
   await device(true, { 8: { ...full, names: [rec({ kind: 'answered', class: 'observed', name: '<img src=x onerror=alert(1)>' })], note: '<b>x</b>', complete: false } });
   ok(await seen(card.locator('[data-address="203.0.113.9"]'), 5000) && (await card.locator('img, b').count()) === 0 && !(await vis(card.locator('text=Known as'))), 'a name off the pattern is left out and never becomes markup');
