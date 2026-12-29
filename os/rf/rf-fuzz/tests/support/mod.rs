@@ -65,8 +65,8 @@ pub fn dji_frame(serial: &[u8], lat_raw: i32, lon_raw: i32, operator: (i32, i32)
     f[41..43].copy_from_slice(&(-4_500i16).to_le_bytes());
     f[51..55].copy_from_slice(&operator.0.to_le_bytes());
     f[55..59].copy_from_slice(&operator.1.to_le_bytes());
-    f[59..63].copy_from_slice(&home.0.to_le_bytes());
-    f[63..67].copy_from_slice(&home.1.to_le_bytes());
+    f[59..63].copy_from_slice(&home.1.to_le_bytes());
+    f[63..67].copy_from_slice(&home.0.to_le_bytes());
     f[67] = 0x10;
     f[68] = 8;
     f[69..77].copy_from_slice(b"HP-SEED0");

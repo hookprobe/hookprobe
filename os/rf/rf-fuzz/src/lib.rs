@@ -669,8 +669,32 @@ pub fn rid_ingest(data: &[u8]) {
     early_pages_under::<8>(data);
 }
 
+/// The frame's check as a long division of its bits, lowest first, with the start value
+/// laid over the first sixteen.
+fn dji_checksum(bytes: &[u8]) -> u16 {
+    let bit = |n: usize| (n / 8 < bytes.len() && bytes[n / 8] >> (n % 8) & 1 == 1) as u16 ^ if n < 16 { 0x3692 >> n & 1 } else { 0 };
+    // the remainder's highest power is its lowest bit
+    let mut rest = 0u16;
+    for n in 0..8 * bytes.len() + 16 {
+        let out = rest & 1;
+        rest = rest >> 1 | bit(n) << 15;
+        if out == 1 {
+            rest ^= 0x8408;
+        }
+    }
+    rest
+}
+
 fn frame_holds(d: &DroneId, data: &[u8]) {
     assert_eq!(d.crc.is_some(), data.len() >= dji_droneid_decoder::FULL_PAYLOAD_LEN);
+    assert_eq!(d.crc_holds, d.crc.map(|crc| dji_checksum(&data[..89]) == crc as u16));
+    // the home point has its longitude first
+    if let Some((lat, lon)) = d.home_position_e7() {
+        let raw = |at: usize| i32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]) as i64;
+        for (e7, raw) in [(lon, raw(59)), (lat, raw(63))] {
+            assert!((e7 as i64 * 174_532_925 / 10_000_000_000 - raw).abs() <= 1, "{e7} from {raw}");
+        }
+    }
     assert_eq!((d.frame_len, d.msg_type, d.version), (data[0], data[1], data[2]));
     let (serial, uuid) = (d.serial_bytes(), d.uuid_bytes());
     assert!(serial.len() <= 16 && !serial.contains(&0));

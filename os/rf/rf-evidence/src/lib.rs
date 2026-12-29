@@ -383,7 +383,7 @@ pub fn from_remote_id_message(msg: &Message, provenance: Provenance) -> Option<R
 }
 
 /// Layer 2: a decoded DJI DroneID frame becomes an Observation. Returns `None` for a
-/// frame that fails the parser's plausibility gate — with no CRC check available, an
+/// frame that fails the parser's plausibility gate — the CRC is not asked for, so an
 /// implausible frame is treated as corrupt and never enters the evidence graph.
 pub fn from_dji_droneid(frame: &DroneId, provenance: Provenance) -> Option<RfEvidence> {
     if !frame.is_plausible() {
@@ -559,8 +559,8 @@ mod tests {
         b[27..31].copy_from_slice(&raw(47.0)); // lat
         b[51..55].copy_from_slice(&raw(45.5)); // app lat
         b[55..59].copy_from_slice(&raw(25.5)); // app lon
-        b[59..63].copy_from_slice(&raw(45.6)); // home lat
-        b[63..67].copy_from_slice(&raw(25.6)); // home lon
+        b[59..63].copy_from_slice(&raw(25.6)); // home lon
+        b[63..67].copy_from_slice(&raw(45.6)); // home lat
         b[68] = 19;
         b
     }
