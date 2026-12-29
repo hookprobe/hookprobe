@@ -1,0 +1,169 @@
+{
+ "what": "ADR 0089 A6: the evidence graph refilled from stored events, against one that never stopped",
+ "date": "2026-12-29",
+ "tool": "os/neuro/neuro-core/examples/graph_refill.rs",
+ "recording": "the 20-day recording of knir-graph-budget-results-2026-12-17 (30 devices, 2016), a development set, IPv4 fragments after the first left out",
+ "late_1h_before_the_fix": {
+  "every_event_wrong_last": 12177,
+  "last_of_each_wrong_last": 2135
+ },
+ "events": 663030,
+ "days": 19.56,
+ "asked": 169571,
+ "tcp": 259916,
+ "udp": 104420,
+ "joined": 129123,
+ "per_second": {
+  "with_events": 183024,
+  "median": 2,
+  "p99": 16,
+  "max": 611
+ },
+ "per_minute": {
+  "with_events": 27698,
+  "median": 15,
+  "p99": 146,
+  "max": 26814
+ },
+ "per_day": {
+  "with_events": 21,
+  "median": 25895,
+  "p99": 114401,
+  "max": 114401
+ },
+ "as_recorded": {
+  "comparisons": 53,
+  "edges_compared": 334369,
+  "edges_max": 9553,
+  "every_event": {
+   "events_median": 244416,
+   "events_max": 283432,
+   "host_ms_median": 5.13,
+   "host_ms_max": 6.25,
+   "missing": 324,
+   "extra": 404,
+   "wrong_last": 26,
+   "wrong_count": 67017,
+   "relations_missing": 0
+  },
+  "last_of_each": {
+   "events_median": 14949,
+   "events_max": 74398,
+   "host_ms_median": 1.34,
+   "host_ms_max": 2.26,
+   "missing": 695,
+   "extra": 775,
+   "wrong_last": 90,
+   "wrong_count": 217089,
+   "relations_missing": 0
+  }
+ },
+ "late_1h": {
+  "comparisons": 53,
+  "edges_compared": 334369,
+  "edges_max": 9553,
+  "every_event": {
+   "events_median": 244416,
+   "events_max": 283432,
+   "host_ms_median": 5.49,
+   "host_ms_max": 6.68,
+   "missing": 399,
+   "extra": 479,
+   "wrong_last": 64,
+   "wrong_count": 67039,
+   "relations_missing": 0
+  },
+  "last_of_each": {
+   "events_median": 14949,
+   "events_max": 74398,
+   "host_ms_median": 1.34,
+   "host_ms_max": 2.33,
+   "missing": 727,
+   "extra": 807,
+   "wrong_last": 126,
+   "wrong_count": 217087,
+   "relations_missing": 0
+  }
+ },
+ "late_24h": {
+  "comparisons": 53,
+  "edges_compared": 334369,
+  "edges_max": 9553,
+  "every_event": {
+   "events_median": 244416,
+   "events_max": 283432,
+   "host_ms_median": 5.51,
+   "host_ms_max": 6.55,
+   "missing": 541,
+   "extra": 621,
+   "wrong_last": 76,
+   "wrong_count": 67063,
+   "relations_missing": 0
+  },
+  "last_of_each": {
+   "events_median": 14949,
+   "events_max": 74398,
+   "host_ms_median": 1.34,
+   "host_ms_max": 2.45,
+   "missing": 800,
+   "extra": 880,
+   "wrong_last": 133,
+   "wrong_count": 217087,
+   "relations_missing": 0
+  }
+ },
+ "scanner_1": {
+  "comparisons": 53,
+  "edges_compared": 377377,
+  "edges_max": 12625,
+  "every_event": {
+   "events_median": 249967,
+   "events_max": 464684,
+   "host_ms_median": 5.33,
+   "host_ms_max": 17.95,
+   "missing": 324,
+   "extra": 404,
+   "wrong_last": 26,
+   "wrong_count": 67017,
+   "relations_missing": 0
+  },
+  "last_of_each": {
+   "events_median": 73867,
+   "events_max": 214976,
+   "host_ms_median": 1.94,
+   "host_ms_max": 13.13,
+   "missing": 695,
+   "extra": 775,
+   "wrong_last": 90,
+   "wrong_count": 217089,
+   "relations_missing": 0
+  }
+ },
+ "scanners_3": {
+  "comparisons": 53,
+  "edges_compared": 463007,
+  "edges_max": 18688,
+  "every_event": {
+   "events_median": 249967,
+   "events_max": 864684,
+   "host_ms_median": 5.33,
+   "host_ms_max": 42.65,
+   "missing": 391,
+   "extra": 597,
+   "wrong_last": 26,
+   "wrong_count": 67017,
+   "relations_missing": 67
+  },
+  "last_of_each": {
+   "events_median": 73867,
+   "events_max": 614976,
+   "host_ms_median": 1.95,
+   "host_ms_max": 37.92,
+   "missing": 948,
+   "extra": 1066,
+   "wrong_last": 90,
+   "wrong_count": 216656,
+   "relations_missing": 253
+  }
+ }
+}

@@ -77,15 +77,17 @@
 //! An edge has no stored confidence: 16 bytes are full.
 //!
 //! Time: `ts` and `now` are seconds on one clock the kernel chooses. The table does not order events; an
-//! event older than one already stored only fails to refresh it.
+//! event older than one already stored counts, but never makes the edge older (until engine revision 2 it did).
+//! So the graph can be refilled from stored events after a restart, also when live traffic came first
+//! (`examples/graph_refill.rs`, ADR 0089 Amendment A6).
 use crate::labeltab::{class_of, LabelTab, Rec};
 use crate::accesstab::{Acc, AccessTab, K_DID, K_REFUSED_AT, K_SIGNED_IN, Q_TARGET};
 use crate::graphtab::{EdgeView, GraphTab, Hop, Kind, Params, Proto, CLASS_INFERRED, CLASS_OBSERVED};
 
 pub const ABI_MAJOR: u16 = 0;
 pub const ABI_MINOR: u16 = 10; // 0.2: `answers_unused` at the end of STATS. 0.3: walk records carry the class (no byte moves). 0.4: `EV_NAME_SAID`, `EV_NAME_JOINED`. 0.5: kind 2 (`EV_ANSWERED`) is refused. 0.6: `CMD_EVENTS_INFERRED`; `events_refused` at the end of STATS. 0.7: `CMD_LABEL`, `CMD_OUTCOME`, `CMD_LABELS`. 0.8: `CMD_EXPLAIN`. 0.9: `CMD_LABELS_LOAD`. 0.10: `CMD_ACCESS_EVENTS`, `CMD_ACCESS`
-/// Bump when `graphtab`'s rules change (the golden files pin them).
-pub const ENGINE_REV: u32 = 1;
+/// Bump when `graphtab`'s rules change (the golden files pin them). 2: an older event no longer moves `last` back.
+pub const ENGINE_REV: u32 = 2;
 
 /// The IO header, as `hal::neuroabi`: `[magic u32][cmd u32][in_len u32][status u32][out_len u32][abi u32]`.
 pub const MAGIC: u32 = u32::from_le_bytes(*b"HQGR");

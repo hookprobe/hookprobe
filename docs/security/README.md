@@ -9,6 +9,7 @@
 | Crypto agility / PQC | ADR 0002 · heqk boot: Ed25519 + SLH-DSA-128s · channel: ML-KEM + X25519 |
 | Enforcement separation (legit traffic always passes) | ADR 0023 |
 | Adversarial reviews | [`docs/design/`](../design/) (`*adversarial*`, `*peer-review*`) |
+| Event database (HSDE) streamed over HTP, relay and mesh: design audit | [hsde-stream-audit-2026-12-29](hsde-stream-audit-2026-12-29.md) |
 | Secret scanning | `.gitleaks.toml`, [`tools/build/git-hooks/pre-push`](../../tools/build/git-hooks/pre-push) |
 | Pi 4 wireless sensor: findings and per-owner fix plan | [pi4-assessment](pi4-assessment.md) |
 | Pi 4 wireless sensor: event schema and field contract | [pi4-wireless-monitoring](pi4-wireless-monitoring.md) |
