@@ -116,12 +116,12 @@ needs.
 |---|---|---|---|
 | G1 | `hsh` and `apmc` depend on `mcserve`, which embeds the whole Mission Control bundle | `heqk-only` cannot have a management interface without carrying the HookProbe workspaces | kernel and Mission Control owners |
 | G2 | Detection rules, incidents and the score are compiled into the kernel with no feature gate | The line between "HEQK" and "HookProbe services" does not exist in the build; `heqk-only` would still contain them | kernel owner; needs an operator decision on where the line is |
-| G3 | No deployment-profile manifest exists; optional parts are chosen at build time only | DEC-01 asks for signed, versioned capability manifests | draft 0090 |
+| G3 | No deployment-profile manifest exists; optional parts are chosen at build time only | DEC-01 asks for signed, versioned capability manifests | draft `two-profiles` |
 | G4 | The shipping image has about 34 KiB of room in HBoot's window | One image carrying every optional plane may not fit | measure; kernel owner |
 | G5 | No gate builds or boots a `heqk-only` feature list | Isolation is not enforced by CI | verification |
 | G6 | `/api/capabilities` reports grants from build and run-time facts, not from a signed profile | The interface cannot yet say "not in this profile" with a reason | kernel owner |
 
-## 6. The manifest (proposal; details in draft 0090)
+## 6. The manifest (proposal; details in draft `two-profiles`)
 
 | Field | Content |
 |---|---|

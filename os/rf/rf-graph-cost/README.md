@@ -8,7 +8,7 @@ Backlog item G-2 of
 [`SPECTRUM_AWARE_BACKLOG.md`](../../../docs/roadmap/SPECTRUM_AWARE_BACKLOG.md) ("measure
 graph cost of RF aggregates": nodes and edges for a stated scenario, refusals counted), at
 its first validation level. The draft RF vocabulary
-([`draft-0089-A3-rf-vocabulary.md`](../../../docs/architecture/adr-proposals/draft-0089-A3-rf-vocabulary.md),
+([`draft-rf-vocabulary.md`](../../../docs/architecture/adr-proposals/draft-rf-vocabulary.md),
 item 7) says RF kinds take a quota inside the graph's budget, "set from measurement before
 the kinds ship". This is that measurement, on the host.
 
@@ -138,8 +138,8 @@ These are the model's findings. The decisions are the operator's.
      where the graph table keeps a port.
    - ADR 0089 D1's `rests on` points at an edge; a table edge can only point at a node.
      The model points at the node at the far end.
-   - "Amendment A3" of ADR 0089 is now the learning record (accepted 2026-12-24) and A4
-     is proposed. The RF draft still carries "A3" in its name and needs another number.
+   - "Amendment A3" of ADR 0089 is now the learning record (accepted 2026-12-24). The RF
+     draft carried that number until 2026-12-29 and has a name since, `rf-vocabulary`.
 
 ## Limits
 

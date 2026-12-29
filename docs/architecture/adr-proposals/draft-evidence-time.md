@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
-# ADR 0092 (draft) — Evidence time carries its uncertainty
+# ADR draft `evidence-time` — Evidence time carries its uncertainty
 
 **Status:** 🟡 **Draft for the operator (2026-12-24).**
 **Deciders:** operator; os-architect; HomePods (kernel).

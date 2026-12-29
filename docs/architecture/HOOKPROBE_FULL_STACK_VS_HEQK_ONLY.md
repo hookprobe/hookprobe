@@ -28,7 +28,7 @@ correlation, on-device inference, mesh) get added without the base depending on 
 
 The project guide says "one system" and "capabilities, not branches". "Two operating modes" can be read as two
 products. This document proposes **two named profiles of the same image family**, expressed with the mechanisms
-that already exist, and flags the wording for the operator to settle (ADR draft 0090).
+that already exist, and flags the wording for the operator to settle (ADR draft `two-profiles`).
 
 | Term in the request | Proposed meaning | Existing mechanism |
 |---|---|---|

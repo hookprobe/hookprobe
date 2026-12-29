@@ -20,7 +20,7 @@ D2 reserves for the kernel. Both are corrected. The full schema is in
 
 | Stage | ADR 0089 class | Writer | May it alert? |
 |---|---|---|---|
-| Observation | `Observed` | The kernel, from an onboard radio tap or an enrolled sensor's authenticated record (needs amendment A3) | Operational alert only, for a listed sensor-health or reception condition |
+| Observation | `Observed` | The kernel, from an onboard radio tap or an enrolled sensor's authenticated record (needs the amendment draft `rf-vocabulary`) | Operational alert only, for a listed sensor-health or reception condition |
 | Detection | A signed rule firing, as existing detections (ADR 0023 D1) | The kernel's rule path | Provisional threat alert, through an authorised alert rule recording evidence, confidence, provenance and uncertainty |
 | Hypothesis | `Inferred`, an `explanation` node | A correlator or model at EL0 | Never (ADR 0089 D2 rule 3) |
 | Assessment | `Observed` from an authorised assessment rule, or `Declared` by the owner | The kernel's rule path, or the owner | Threat alert |
@@ -68,7 +68,7 @@ Which of these already exist under another name has to be checked against the gr
 | Identifier | Sensor identity + boot counter + sequence number | Unique without a central allocator |
 | Schema version | Integer | |
 | Sensor identity | Key reference; front-end identity | |
-| Time | Sensor monotonic time, wall-clock estimate, **uncertainty**, synchronisation source | heqk has no uncertainty value today (ADR draft 0092) |
+| Time | Sensor monotonic time, wall-clock estimate, **uncertainty**, synchronisation source | heqk has no uncertainty value today (ADR draft `evidence-time`) |
 | Hardware configuration | Band, gain state, sample rate, calibration reference and age, temperature | |
 | Detector version | Name and version, for Inferred records | |
 | Confidence | 0 to 100, as ADR 0089 D2; the calibration method must be documented per detector | An uncalibrated detector reports 0 |

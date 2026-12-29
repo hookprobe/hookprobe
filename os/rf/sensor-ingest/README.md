@@ -8,8 +8,8 @@ Backlog item I-1 of
 [`SPECTRUM_AWARE_BACKLOG.md`](../../../docs/roadmap/SPECTRUM_AWARE_BACKLOG.md) asks for a
 service that "accepts authentic records; rejects replayed, out-of-quota and malformed ones;
 never blocks the packet path", first with unit tests and a fuzz target. This crate is that
-level only, and only the part with no kernel in it. The item is listed "after 0091": ADR
-draft 0091 is not accepted, and this code follows it and the
+level only, and only the part with no kernel in it. The item is listed after that decision: ADR
+draft `rf-sensing` is not accepted, and this code follows it and the
 [trust-boundary document](../../../docs/hardware/RF_SENSOR_FIRMWARE_TRUST_BOUNDARY.md) as
 they stand.
 

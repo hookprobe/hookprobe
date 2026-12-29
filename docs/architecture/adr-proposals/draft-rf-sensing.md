@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
-# ADR 0091 (draft) — Receive-only RF sensing, network-attached first
+# ADR draft `rf-sensing` — Receive-only RF sensing, network-attached first
 
 **Status:** 🟡 **Draft for the operator (revised 2026-12-24 after the operator's decisions DEC-03 and DEC-04;
 D4a added 2026-12-27 on the operator's decision of that day).**
@@ -78,7 +78,7 @@ Until the trial reports, bare-metal firmware under D4 stays the other path, and 
 written so that their results hold for either.
 
 ### D5 · The unit emits observations only **[vision]**
-Detections, hypotheses, assessments and alerts are made on the heqk node, under the rules of amendment A3. The FPGA does fixed-rate work; policy, identity,
+Detections, hypotheses, assessments and alerts are made on the heqk node, under the rules of the amendment draft `rf-vocabulary`. The FPGA does fixed-rate work; policy, identity,
 correlation and signing authority stay in software.
 
 ### D6 · Raw samples and identifying fields are off by default **[vision]**
