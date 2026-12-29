@@ -92,6 +92,7 @@ The public list of that catalogue was read on 2026-12-29, without a key. It had 
 |---|---|---|
 | A film made bad on purpose | The check did not count a small strobing area | It follows the rule of WCAG 2.2, and a test keeps it so |
 | Rough film of "Follow the Dot", looked at in every format | Pictures that touched words, small labels on top of each other | Repaired |
+| The operator watched the rough film | The movement did not feel natural, and the sound did not fit it. The camera stood still and then rushed: up to 1.8 picture lengths a second. Sounds had times typed by hand, and some notes came up to 0.9 seconds too early | Everything moves as if it had weight: at most 0.9 picture lengths a second, and the hard changes of speed are less than a third of what they were. The picture program writes down what happens when, and the sound starts there. Rule: [Motion](../../brand/10-motion.md), “Weight” |
 | Key pictures in full size | Balls that had gone out stayed as black specks on the board | They get smaller too |
 | Rule A1 on our own film | Eight words on screen for three seconds; reading takes four | Four words |
 | A page of our documentation, moved by `film.py screen` | Words broken in the middle of tables, on the page itself | Repaired on the page, not in the picture |

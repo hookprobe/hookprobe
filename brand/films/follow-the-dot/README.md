@@ -223,7 +223,7 @@
 | **Camera movement** | Flies slowly along the page, as over a table |
 | **Lighting** | The page is the light |
 | **Particles** | The 24 white dots fade into the line. No other dot is over the page |
-| **Words on screen** | “Sample data” (small, at the edge, 0:35.9 to 0:40.0); “You see what it saw.” (headline, 0:36.0 to 0:39.6) |
+| **Words on screen** | “Sample data” (small, at the edge, 0:35.9 to 0:40.0); “You see what it saw.” (headline, 0:36.9 to 0:39.5) |
 | **Becomes the next scene** | Three things leave the page and are dots again |
 | **Sound** | The clear note, quietly |
 | **Voice** | As in scene 1 |
