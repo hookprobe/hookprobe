@@ -11059,6 +11059,19 @@ impl Line {
         self.frame(0x0A, 0x09, &p)
     }
 
+    /// An F10's gain: up to three blocks, the first band's among them or not.
+    fn bands(&mut self, gain: u16, how: u8, flags: u8) -> bool {
+        let mut p = [flags; 4 + 3 * 24];
+        let count = how >> 4 & 3;
+        (p[0], p[1]) = ((how == 255) as u8, count);
+        for (i, b) in p[4..].as_chunks_mut::<24>().0.iter_mut().enumerate() {
+            b[0] = i as u8 ^ how >> 6;
+            b[2] = how & 7;
+            b[14..16].copy_from_slice(&gain.wrapping_add(i as u16 * 300).to_le_bytes());
+        }
+        self.frame(0x0A, 0x38, &p[..4 + 24 * count as usize])
+    }
+
     fn satellites(&mut self, count: u8, carrier: u8, mix: u8) -> bool {
         let mut p = [mix; 8 + 40 * 12];
         (p[4], p[5]) = (1, count);
@@ -11077,16 +11090,30 @@ impl Line {
     }
 }
 
+/// Where a hardware message has its noise, its gain, its antenna and its flag, and by how
+/// much the flag is moved up: an M8's by its layout, an F10's in the block of band 0.
+fn hardware_places(kind: [u8; 2], p: &[u8]) -> Option<[usize; 5]> {
+    match kind {
+        [10, 9] if p.len() == 60 => Some([16, 18, 20, 22, 4]),
+        [10, 56] if p.len() >= 4 && p[0] == 0 && p.len() - 4 == p[1] as usize * 24 => {
+            let at = (4..p.len()).step_by(24).find(|at| p[*at] == 0)?;
+            Some([at + 12, at + 14, at + 2, at + 1, 1])
+        }
+        _ => None,
+    }
+}
+
 /// Each field that is handed on, read a second time.
-fn fields_are_those_of(message: &navigation_health::ubx::Message<'_>, p: &[u8]) {
+fn fields_are_those_of(message: &navigation_health::ubx::Message<'_>, kind: [u8; 2], p: &[u8]) {
     use navigation_health::ubx::{Antenna, Flag, Message};
     let flag = |f: Flag| [Flag::Unknown, Flag::No, Flag::Yes, Flag::Strongly].iter().position(|x| *x == f);
     match message {
         Message::Hardware(h) => {
-            assert_eq!((h.gain, h.noise), (p[18] as u16 + 256 * p[19] as u16, p[16] as u16 + 256 * p[17] as u16));
-            assert_eq!(flag(h.disturbed), Some((p[22] / 4 % 4) as usize));
+            let Some([noise, gain, antenna, flags, up]) = hardware_places(kind, p) else { panic!("a gain out of a message without one") };
+            assert_eq!((h.gain, h.noise), (p[gain] as u16 + 256 * p[gain + 1] as u16, p[noise] as u16 + 256 * p[noise + 1] as u16));
+            assert_eq!(flag(h.disturbed), Some(p[flags] as usize / up % 4));
             let says = [Antenna::Unknown, Antenna::Unknown, Antenna::Fine, Antenna::Short, Antenna::Open];
-            assert_eq!(h.antenna, *says.get(p[20] as usize).unwrap_or(&Antenna::Unknown));
+            assert_eq!(h.antenna, *says.get(p[antenna] as usize).unwrap_or(&Antenna::Unknown));
         }
         Message::Status(s) => assert_eq!((s.fix, flag(s.doubtful)), (p[5] % 2 == 1 && [2, 3, 4].contains(&p[4]), Some((p[7] / 8 % 4) as usize))),
         Message::Satellites(list) => {
@@ -11146,7 +11173,7 @@ const NEVER: u8 = 255;
 /// ([`NAVIGATION_GAP_US`]), 6 and 7 how many satellites ([`NAVIGATION_STRONGEST`]).
 ///
 /// Then steps of four bytes, up to [`NAVIGATION_STEPS`]. The low three bits of the first
-/// say what: 0 a hardware message, 1 a satellite list, 2 a status, 3 time goes on (or, with
+/// say what: 0 a hardware message, an M8's or, with bit 3 of the third byte, an F10's, 1 a satellite list, 2 a status, 3 time goes on (or, with
 /// bit 3 of the second byte, back), 4 three bytes of anything, 5 the beginning of a frame
 /// with no more behind it, 6 the next frame is spoiled in one byte, 7 whole seconds of all
 /// three messages, one more than the upper five bits say.
@@ -11173,6 +11200,7 @@ pub fn navigation_under(data: &[u8]) -> NavigationRun {
     let mut line = Line { bytes: [0; NAVIGATION_LINE], len: 0, came: [(0, 0); NAVIGATION_LINE], pieces: 0, now: 0, spoil: None };
     for &[what, a, b, c] in steps.as_chunks::<4>().0.iter().take(NAVIGATION_STEPS) {
         let room = match what & 7 {
+            0 if b & 8 != 0 => line.bands(NAVIGATION_GAINS[a as usize & 7], b, c),
             0 => line.hardware(NAVIGATION_GAINS[a as usize & 7], b & 7, c),
             1 => line.satellites(a % 41, b, c),
             2 => line.status(a & 7, b, c),
@@ -11257,7 +11285,7 @@ pub fn navigation_under(data: &[u8]) -> NavigationRun {
         reader.push(&bytes[from..to], |f| match read(&f) {
             Ok(Some(m)) => {
                 run.reports += 1;
-                fields_are_those_of(&m, f.payload);
+                fields_are_those_of(&m, [f.class, f.id], f.payload);
                 if let Some(change) = health.on(&m, now) {
                     told[told_n] = Some(change);
                     told_n += 1;
@@ -11278,7 +11306,7 @@ pub fn navigation_under(data: &[u8]) -> NavigationRun {
         let Some(&(_, now)) = came.iter().find(|(to, _)| *to >= known) else { unreachable!() };
         let kind = [bytes[from - 4], bytes[from - 3]];
         let fits = match kind {
-            [10, 9] => len == 60 && p[19] < 32,
+            [10, 9 | 56] => hardware_places(kind, p).is_some_and(|[_, gain, ..]| p[gain + 1] < 32),
             [1, 53] => len >= 8 && p[4] == 1 && (len - 8) == p[5] as usize * 12,
             [1, 3] => len == 16,
             _ => continue,
@@ -11295,12 +11323,13 @@ pub fn navigation_under(data: &[u8]) -> NavigationRun {
         last = now;
         let time = |good: bool| if good { setup.clear_us } else { setup.hold_us };
         let expected = match kind {
-            [10, 9] => {
-                gain_then = Some((p[18] as u16 + 256 * p[19] as u16, now));
-                if !(2..=4).contains(&p[20]) {
+            [10, _] => {
+                let Some([_, gain, antenna_at, ..]) = hardware_places(kind, p) else { unreachable!() };
+                gain_then = Some((p[gain] as u16 + 256 * p[gain + 1] as u16, now));
+                if !(2..=4).contains(&p[antenna_at]) {
                     continue;
                 }
-                let good = p[20] == 2;
+                let good = p[antenna_at] == 2;
                 antenna.report(good as u8, now, time(good), setup.max_gap_us).map(|since| (Fact::Antenna(good), since))
             }
             [1, 3] => {

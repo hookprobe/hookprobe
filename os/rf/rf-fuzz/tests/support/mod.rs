@@ -2785,6 +2785,8 @@ fn navigation_seeds(out: &mut Vec<Seed>) {
     line("a-list-without-a-gain", usual, &[[1, 12, 38, 0], [0, 0, 2, 0], wait(0), [1, 12, 38, 0], wait(2), [1, 12, 38, 0]]);
     line("every-gain", 1 | 1 << 2, &(0..8).flat_map(|g| [[0, g, 2, 0], wait(2), [1, 12, 38, 0], wait(2), [0, g, 2, 0], [1, 12, 38, 0]]).collect::<Vec<_>>());
     line("every-antenna-and-every-fix", 1 | 1 << 2, &(0..8).flat_map(|k| [[0, 0, k, 0xFF], [2, k, 1, 0xFF], wait(2), [0, 0, k, 0], [2, k, 1, 0], wait(2)]).collect::<Vec<_>>());
+    // an F10: one block, the first band second, no first band, none at all, another version
+    line("an-f10", 1 | 1 << 2, &[8 | 2 | 1 << 4, 8 | 3 | 2 << 4 | 1 << 6, 8 | 4 | 1 << 4 | 1 << 6, 8, 255].iter().flat_map(|how| [[0, 1, *how, 0], [1, 12, 20, 0], wait(2), [0, 1, *how, 2], [1, 12, 20, 0], wait(2)]).collect::<Vec<_>>());
     line("few-satellites-and-many", 1 | 1 << 2 | 2 << 6, &[[0, 1, 2, 0], [1, 11, 38, 0], wait(2), [1, 11, 38, 0], wait(2), [1, 12, 38, 0], [1, 40, 47, 3], wait(2), [1, 40, 47, 3], [1, 0, 0, 0]]);
     line("others-between", 1 | 1 << 2, &[[0, 0, 2, 0], [1, 40, 44, 0x7F], wait(2), [1, 40, 44, 0x9F], wait(2), [1, 40, 44, 0xFF]]);
 }

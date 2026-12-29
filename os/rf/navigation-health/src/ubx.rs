@@ -3,8 +3,13 @@
 //!
 //! The layouts are those of "u-blox 8 / u-blox M8 Receiver description" (UBX-13003221,
 //! R28), sections 32.16.4, 32.17.20 and 32.17.24. The manual shows the places of the
-//! bits in drawings only; they were read from the drawings. **The later families put the
-//! gain in another message and the flag beside it in other bits**: this is for the M8.
+//! bits in drawings only; they were read from the drawings.
+//!
+//! The F10 has the same satellite and status messages, and its gain in another one, once
+//! for each band it receives: "u-blox F10 SPG 6.00 Interface description" (UBX-23002975,
+//! R02), sections 3.13.6, 3.14.13 and 3.14.17. **Only the block of the band at 1575.42 MHz
+//! is read**, since that is the band the satellite message gives the carrier of for GPS
+//! and Galileo (its table 4).
 
 /// The longest payload of the three messages: a satellite list of 255.
 pub const MAX_PAYLOAD: usize = 8 + 255 * 12;
@@ -14,6 +19,8 @@ const FRAME: usize = MAX_PAYLOAD + AROUND;
 
 /// Class and number of the message with the gain, the noise and the antenna.
 pub const HARDWARE: (u8, u8) = (0x0A, 0x09);
+/// Of the one an F10 has in its place.
+pub const BANDS: (u8, u8) = (0x0A, 0x38);
 /// Of the one with the satellites.
 pub const SATELLITES: (u8, u8) = (0x01, 0x35);
 /// Of the one with the fix.
@@ -58,11 +65,23 @@ pub fn set_rate(message: (u8, u8), rate: u8) -> [u8; 11] {
     f
 }
 
-/// Whether a frame is the module's answer to [`set_rate`], and which: `true` for done,
+/// The same for an F10, which knows a message by the key of its rate on one line
+/// (UBX-CFG-VALSET, section 3.10.5.1; the keys are in section 4.9.10).
+///
+/// It is written to the working memory alone, so it saves nothing in the module either.
+pub fn set_rate_by_key(key: u32, rate: u8) -> [u8; 17] {
+    let k = key.to_le_bytes();
+    let mut f = [0xB5, 0x62, 0x06, 0x8A, 9, 0, 0, 1, 0, 0, k[0], k[1], k[2], k[3], rate, 0, 0];
+    let [a, b] = checksum(&f[2..15]);
+    (f[15], f[16]) = (a, b);
+    f
+}
+
+/// Whether a frame is the module's answer to one of the two requests, and which: `true` for done,
 /// `false` for refused. It does not say which message was asked for.
 pub fn rate_answer(frame: &Frame<'_>) -> Option<bool> {
     match (frame.class, frame.id, frame.payload) {
-        (0x05, id @ (0 | 1), [0x06, 0x01]) => Some(id == 1),
+        (0x05, id @ (0 | 1), [0x06, 0x01 | 0x8A]) => Some(id == 1),
         _ => None,
     }
 }
@@ -179,7 +198,7 @@ impl Flag {
 /// The highest gain figure: the whole of the gain there is.
 pub const FULL_GAIN: u16 = 8191;
 
-/// From the hardware message.
+/// From the hardware message of an M8, or an F10's block for the band at 1575.42 MHz.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hardware {
     /// The gain control's figure, 0 to [`FULL_GAIN`].
@@ -187,7 +206,8 @@ pub struct Hardware {
     /// The noise level as the module gives it. The manual states no unit.
     pub noise: u16,
     pub antenna: Antenna,
-    /// The module's flag for a disturbed reception.
+    /// The module's flag for a disturbed reception. An F10 whose firmware has a message of
+    /// its own for it leaves this one unknown.
     pub disturbed: Flag,
 }
 
@@ -240,7 +260,7 @@ pub enum Message<'a> {
     Status(Status),
 }
 
-/// Why a frame of one of the three messages was refused.
+/// Why a frame of one of these messages was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     /// Not as long as the message is, or as its own count says.
@@ -249,9 +269,25 @@ pub enum Error {
     Version,
     /// A gain above the whole.
     Gain,
+    /// No block of the band at 1575.42 MHz.
+    Band,
 }
 
-/// Reads a frame. `Ok(None)` for a message that is none of the three.
+fn hardware<'a>(noise: [u8; 2], gain: [u8; 2], antenna: u8, flag: u8) -> Result<Option<Message<'a>>, Error> {
+    let gain = u16::from_le_bytes(gain);
+    if gain > FULL_GAIN {
+        return Err(Error::Gain);
+    }
+    let antenna = match antenna {
+        2 => Antenna::Fine,
+        3 => Antenna::Short,
+        4 => Antenna::Open,
+        _ => Antenna::Unknown,
+    };
+    Ok(Some(Message::Hardware(Hardware { gain, noise: u16::from_le_bytes(noise), antenna, disturbed: Flag::of(flag) })))
+}
+
+/// Reads a frame. `Ok(None)` for a message that is none of these.
 pub fn read<'a>(frame: &Frame<'a>) -> Result<Option<Message<'a>>, Error> {
     let p = frame.payload;
     match (frame.class, frame.id) {
@@ -259,17 +295,20 @@ pub fn read<'a>(frame: &Frame<'a>) -> Result<Option<Message<'a>>, Error> {
             if p.len() != 60 {
                 return Err(Error::Length);
             }
-            let gain = u16::from_le_bytes([p[18], p[19]]);
-            if gain > FULL_GAIN {
-                return Err(Error::Gain);
+            hardware([p[16], p[17]], [p[18], p[19]], p[20], p[22] >> 2)
+        }
+        BANDS => {
+            if p.len() < 4 {
+                return Err(Error::Length);
             }
-            let antenna = match p[20] {
-                2 => Antenna::Fine,
-                3 => Antenna::Short,
-                4 => Antenna::Open,
-                _ => Antenna::Unknown,
-            };
-            Ok(Some(Message::Hardware(Hardware { gain, noise: u16::from_le_bytes([p[16], p[17]]), antenna, disturbed: Flag::of(p[22] >> 2) })))
+            if p[0] != 0 {
+                return Err(Error::Version);
+            }
+            if p.len() != 4 + 24 * p[1] as usize {
+                return Err(Error::Length);
+            }
+            let b = p[4..].as_chunks::<24>().0.iter().find(|b| b[0] == 0).ok_or(Error::Band)?;
+            hardware([b[12], b[13]], [b[14], b[15]], b[2], b[1])
         }
         SATELLITES => {
             if p.len() < 8 {
@@ -327,8 +366,11 @@ pub(crate) mod tests {
         assert_eq!(f, framed(0x06, 0x01, &[0x0A, 0x09, 1])[..]);
         // 6+1+3+0+10+9+1 = 30; the second sum is 6+7+10+10+20+29+30 = 112
         assert_eq!(f[9..], [30, 112]);
+        let f = set_rate_by_key(0x2091_035A, 1);
+        assert_eq!(f, framed(0x06, 0x8A, &[0, 1, 0, 0, 0x5A, 0x03, 0x91, 0x20, 1])[..]);
         let answer = |class, id, payload: &[u8]| rate_answer(&Frame { class, id, payload });
         assert_eq!([1, 0, 2].map(|id| answer(5, id, &[6, 1])), [Some(true), Some(false), None]);
+        assert_eq!(answer(5, 1, &[6, 0x8A]), Some(true));
         assert_eq!((answer(5, 1, &[6, 0]), answer(1, 1, &[6, 1]), answer(5, 1, &[6, 1, 0])), (None, None, None));
     }
 
@@ -380,6 +422,32 @@ pub(crate) mod tests {
         p[19] = 0;
         assert_eq!(read_it(&p[..59]), Err(Error::Length));
         assert_eq!(read_it(&[&p[..], &[0]].concat()), Err(Error::Length));
+    }
+
+    #[test]
+    fn an_f10s_block_of_the_first_band_is_read_wherever_it_stands() {
+        let block = |id: u8, gain: u16, flag: u8| {
+            let mut b = [0xFF; 24];
+            (b[0], b[1], b[2]) = (id, 0b1111_1100 | flag, 4);
+            b[12..14].copy_from_slice(&[0x34, 0x12]);
+            b[14..16].copy_from_slice(&gain.to_le_bytes());
+            b
+        };
+        let read_it = |version: u8, count: u8, blocks: &[[u8; 24]]| {
+            let p = [&[version, count, 0xFF, 0xFF], blocks.as_flattened()].concat();
+            match read(&Frame { class: 0x0A, id: 0x38, payload: &p }) {
+                Ok(Some(Message::Hardware(h))) => Ok(h),
+                Err(e) => Err(e),
+                other => panic!("{other:?}"),
+            }
+        };
+        let (one, five) = (block(0, 5_000, 2), block(1, 8_192, 1));
+        let is = Hardware { gain: 5_000, noise: 0x1234, antenna: Antenna::Open, disturbed: Flag::Yes };
+        assert_eq!([read_it(0, 1, &[one]), read_it(0, 2, &[one, five]), read_it(0, 2, &[five, one])], [Ok(is); 3]);
+        assert_eq!((read_it(0, 1, &[five]), read_it(0, 0, &[])), (Err(Error::Band), Err(Error::Band)));
+        assert_eq!(read_it(0, 1, &[block(0, 8_192, 1)]), Err(Error::Gain));
+        assert_eq!((read_it(1, 1, &[one]), read_it(0, 2, &[one]), read_it(0, 1, &[one, five])), (Err(Error::Version), Err(Error::Length), Err(Error::Length)));
+        assert_eq!(read(&Frame { class: 0x0A, id: 0x38, payload: &[0; 3] }).unwrap_err(), Error::Length);
     }
 
     #[test]

@@ -2783,6 +2783,9 @@ fn the_navigation_seeds_hold_the_lines_they_are_named_for() {
         ("a-list-without-a-gain", (4, 4, 0), [0, 0, 0]),
         ("every-gain", (32, 30, 2), [4, 0, 1]),
         ("every-antenna-and-every-fix", (32, 32, 0), [0, 2, 2]),
+        // five kinds of a gain, two gains and two lists each; three of the kinds are refused.
+        // The first is below the range with a fine antenna; the second in it, by its other block, with a short
+        ("an-f10", (20, 14, 6), [2, 0, 2]),
         ("few-satellites-and-many", (7, 7, 0), [2, 0, 0]),
         ("others-between", (4, 4, 0), [1, 0, 0]),
     ];
