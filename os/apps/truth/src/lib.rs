@@ -90,6 +90,11 @@ impl<'a> Text<'a> {
     }
 }
 
+/// The text of a page as a reader sees it, with single spaces: each tag is a space.
+pub fn text(markup: &str) -> Result<String, Unreadable> {
+    text_of(markup, Read::Everything)
+}
+
 /// The sentences that say something about us and that nobody approved. Empty: as far as this goes, the text may go online.
 pub fn findings(text: &Text, approved: &Approved) -> Result<Vec<Finding>, Unreadable> {
     let mut out = Vec::new();

@@ -9,6 +9,7 @@ none of them is an app yet:** an app is a small program around a library. What s
 |---|---|---|
 | [`truth`](truth/README.md) | May this text go online? | Library with tests |
 | [`ask`](ask/README.md) | Ask a language model and read its answer | Library with tests |
+| [`cvepost`](cvepost/README.md) | The post about a flaw that attackers already use | Library with tests |
 | `truth-tool` | For the build host: writes the list of approved sentences, checks many texts | Never on a device |
 
 ## Rules for a library in here
