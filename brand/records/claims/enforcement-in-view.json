@@ -1,0 +1,13 @@
+{
+  "id": "enforcement-in-view",
+  "state": "review",
+  "claim": "Mission Control lists every action in force against a device, with the time left.",
+  "status": "Tested in QEMU",
+  "evidence": [
+    {"file": "os/kernel/tools/mc-e2e.sh", "ref": "active actions show time left; the audit log records accepted AND refused attempts", "shows": "qemu"},
+    {"file": "os/mission-control/src/components/App.tsx", "ref": "Protective actions in force", "shows": "code"}
+  ],
+  "checked": "2026-12-29",
+  "never": ["blocks forever"],
+  "about": "Mission Control"
+}

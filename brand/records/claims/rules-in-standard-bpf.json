@@ -1,0 +1,14 @@
+{
+  "id": "rules-in-standard-bpf",
+  "state": "review",
+  "claim": "HookProbe OS runs its packet rules in the standard BPF instruction set (RFC 9669), with a verifier and a compiler of its own.",
+  "status": "Proven on hardware",
+  "evidence": [
+    {"file": "docs/design/metal-evidence/20261109-detection-network-series.md", "ref": "BPF CALL in the arm64 JIT", "shows": "hardware"},
+    {"file": "os/kernel/validate.sh", "ref": "PREVAIL verifier: statically proves rule memory-safety", "shows": "qemu"},
+    {"file": "os/kernel/arch-aarch64/src/bpf_jit.rs", "ref": "two-pass compiler for the verified RFC 9669 ISA subset", "shows": "code"}
+  ],
+  "checked": "2026-12-29",
+  "never": ["uses Linux eBPF", "runs any eBPF program"],
+  "about": "heqk"
+}

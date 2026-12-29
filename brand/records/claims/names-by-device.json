@@ -1,0 +1,13 @@
+{
+  "id": "names-by-device",
+  "state": "review",
+  "claim": "HookProbe OS shows which device asked for which name, from its DNS filter and the opening of TLS connections.",
+  "status": "Proven on hardware",
+  "evidence": [
+    {"file": "docs/design/metal-evidence/20261110-batch34-35.md", "ref": "\"client\": \"10.99.0.11\", \"qtype\": 443, \"name\": \"doubleclick.net\"", "shows": "hardware"},
+    {"file": "os/kernel/tools/mc-e2e.sh", "ref": "Shield v2 /api/dns answers", "shows": "qemu"}
+  ],
+  "checked": "2026-12-29",
+  "never": ["reads what you send"],
+  "about": "HookProbe OS"
+}
