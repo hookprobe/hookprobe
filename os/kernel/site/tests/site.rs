@@ -39,6 +39,8 @@ fn pages() -> Vec<E<'static>> {
         E("/blog/", 0, 0, 1, 0, b"blog"),
         E("/caf\u{e9}", 0, 0, 6, 0, b"coffee"),
         E("/empty.txt", 0, 0, 6, 0, b""),
+        E("/gone/", 1, 0, 0, 0, b"/blog/"),
+        E("/lent/", 2, 0, 0, 0, b"/"),
         E("/new", 2, 0, 0, 0, b"https://example.org/new"),
         E("/old", 1, 0, 0, 0, b"/blog/"),
     ]
@@ -124,7 +126,9 @@ fn one_page_has_one_path() {
 #[test]
 fn redirects() {
     for (path, status, to) in [("/old", 301, "/blog/"), ("/old?a=1", 301, "/blog/"), ("/new", 302, "https://example.org/new"), ("/blog", 301, "/blog/"),
-        ("/blog?utm=1", 301, "/blog/?utm=1"), ("/%62log", 301, "/%62log/")] {
+        ("/blog?utm=1", 301, "/blog/?utm=1"), ("/%62log", 301, "/%62log/"),
+        // Google knows old addresses without the slash: one step to the new one, not "not found"
+        ("/gone/", 301, "/blog/"), ("/gone", 301, "/blog/"), ("/gone?a=1", 301, "/blog/"), ("/lent", 302, "/")] {
         let g = get(path);
         assert_eq!((g.status, g.body.len(), g.keep), (status, 0, true), "{path}");
         assert!(g.head.contains(&format!("\r\nLocation: {to}\r\n")), "{path}: {}", g.head);
@@ -226,9 +230,9 @@ fn the_longest_head_of_an_answer_fits() {
 fn a_package_is_checked_to_the_last_byte() {
     let good = package(LINES, &pages());
     let site = open(&good).unwrap();
-    assert_eq!((site.len(), site.is_empty(), site.generation(), site.holds(&good)), (8, false, 7, true));
+    assert_eq!((site.len(), site.is_empty(), site.generation(), site.holds(&good)), (10, false, 7, true));
     assert_eq!(site.find("/old").map(|p| (p.kind, p.to)), Some((Kind::Moved, "/blog/")));
-    assert!(site.page(8).is_none() && site.find("/blog").is_none());
+    assert!(site.page(10).is_none() && site.find("/blog").is_none());
     let front = front(&good).unwrap();
     // one bit anywhere: refused, or another thing to sign, or not the pages that were packed
     for at in 0..good.len() {
