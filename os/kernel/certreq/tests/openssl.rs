@@ -226,3 +226,69 @@ fn all_three_endings_of_the_text() {
     seen.sort_unstable();
     assert_eq!(seen, [0, 1, 2]);
 }
+
+fn der(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
+    let content = parts.concat();
+    let n = content.len();
+    let head = match n {
+        0..=0x7f => vec![tag, n as u8],
+        0x80..=0xff => vec![tag, 0x81, n as u8],
+        _ => vec![tag, 0x82, (n >> 8) as u8, n as u8],
+    };
+    [head, content].concat()
+}
+
+/// A certificate with nothing in it but what `key_of` looks at. `change` is given each part by name before it is put in.
+fn by_hand(change: impl Fn(&str, Vec<u8>) -> Vec<u8>) -> Vec<u8> {
+    let bits = change("bits", der(3, &[&[0], PUBLIC]));
+    let kind = change("kind", CERTIFICATE[CERTIFICATE.windows(65).position(|w| w == PUBLIC).unwrap() - 24..][..21].to_vec());
+    let parts = [
+        change("version", der(0xa0, &[&[2, 1, 2]])),
+        change("serial", vec![2, 1, 7]),
+        change("algorithm", der(0x30, &[])),
+        change("issuer", der(0x30, &[&[5; 0x90]])), // longer than 127, shorter than 256
+        change("validity", der(0x30, &[])),
+        change("subject", der(0x30, &[])),
+        change("key", der(0x30, &[&kind, &bits, &change("after bits", vec![])])),
+    ];
+    let inner = change("inner", der(0x30, &[&parts.concat()]));
+    change("all", der(0x30, &[&inner]))
+}
+
+#[test]
+fn every_part_of_a_certificate_has_its_kind() {
+    assert_eq!(key_of(&by_hand(|_, part| part)), Some(PUBLIC));
+    assert_eq!(key_of(&by_hand(|name, part| if name == "version" { vec![] } else { part })), Some(PUBLIC), "version 1 names none");
+    assert_eq!(key_of(&by_hand(|name, part| if name == "after bits" { vec![5, 0] } else { part })), None);
+    for wrong in ["bits", "serial", "algorithm", "issuer", "validity", "subject", "key", "inner", "all"] {
+        let changed = by_hand(|name, mut part| {
+            part[0] ^= u8::from(name == wrong);
+            part
+        });
+        assert_eq!(key_of(&changed), None, "{wrong}");
+    }
+}
+
+#[test]
+fn text_that_would_read_the_same_but_is_not_right() {
+    let as_text = |der: &[u8]| pem(der, &mut [0; PEM_OUT]).unwrap().replace("CERTIFICATE REQUEST", "CERTIFICATE");
+    let read = |text: &str| accept(text, PUBLIC, &mut [0; CERTIFICATE_MAX]).map(<[u8]>::to_vec);
+    // three lengths in a row, ending in a zero byte: with "AA==", "AAA=" or without "="
+    for more in 1..4 {
+        let whole = by_hand(|name, part| if name == "issuer" { der(0x30, &[&vec![5; 0x90 + more]]) } else { part });
+        let zero = der(0x30, &[&whole[3..], &[4, 1, 0]]);
+        let zero = if whole[1] == 0x82 { der(0x30, &[&whole[4..], &[4, 1, 0]]) } else { zero };
+        let text = as_text(&zero);
+        assert_eq!(read(&text), Some(zero), "{more}");
+        assert_eq!(read(&text.replacen('A', "!", 1)), None, "a letter that is none, in place of a zero");
+        match text.matches('=').count() {
+            0 => assert_eq!(read(&text.replace("\n-----END", "A===\n-----END")), None, "three signs stand for nothing"),
+            2 => {
+                assert!(text.contains("AA==\n"));
+                assert_eq!(read(&text.replace("AA==\n", "A=A=\n")), None, "a letter behind the sign for the end");
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(CERTIFICATE_MAX, 4096 - 12, "the file on the device: 8 for its name, 2 for the number, 2 for the length");
+}
