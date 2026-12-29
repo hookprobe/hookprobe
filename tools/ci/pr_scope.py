@@ -44,7 +44,7 @@ GATES = ALL - {"qemu", "fuzz"}
 # A crate's area by where it lives.
 # The identity crates are linked by no image yet: the day the kernel depends on one, the graph adds its areas.
 IDENTITY = {"kernel", "identity"}
-CRATE_AREAS = (("os/kernel/passkey/", IDENTITY), ("os/kernel/idlog/", IDENTITY), ("os/kernel/iam/", IDENTITY),
+CRATE_AREAS = (("os/kernel/passkey/", IDENTITY), ("os/kernel/idlog/", IDENTITY), ("os/kernel/iam/", IDENTITY), ("os/kernel/actlog/", IDENTITY),
                ("os/kernel/idstore/", IDENTITY), ("onboarding/identity-store/", IDENTITY), ("tools/iam-e2e/", {"identity"}),
                ("os/conductor/", {"conductor"}), ("os/rf/", {"rf"}), ("os/kernel/", HEQK),
                ("os/build/", {"kernel", "factory", "qemu"}), ("onboarding/", {"kernel"}),

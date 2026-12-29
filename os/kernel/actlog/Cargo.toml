@@ -1,0 +1,12 @@
+[package]
+name = "heqk-actlog"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+description = "The lasting record of who did what on one device: written before the act, read back after a power cut (ADR 0092)"
+publish = false
+
+[workspace]
+
+[dependencies]
+heqk-idstore = { path = "../idstore" }

@@ -1,0 +1,343 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! The record on a store that loses its power in every write, refuses, breaks and is changed by somebody else.
+use heqk_actlog::*;
+
+const APART: u32 = 4;
+
+#[derive(Clone)]
+struct Flash {
+    blocks: Vec<[u8; BLOCK]>,
+    /// Writes until the power goes. The last one is torn, and so are its neighbours of the front.
+    left: Option<u32>,
+    /// It takes nothing.
+    broken: bool,
+    writes: u32,
+    x: u8,
+}
+impl Flash {
+    fn new(blocks: usize) -> Self {
+        Flash { blocks: vec![[0; BLOCK]; blocks], left: None, broken: false, writes: 0, x: 1 }
+    }
+}
+impl Store for &mut Flash {
+    fn blocks(&self) -> u32 {
+        self.blocks.len() as u32
+    }
+    fn read(&mut self, block: u32, out: &mut [u8; BLOCK]) -> bool {
+        *out = self.blocks[block as usize];
+        true
+    }
+    fn write(&mut self, block: u32, data: &[u8; BLOCK]) -> bool {
+        if self.broken || self.left == Some(0) {
+            return false;
+        }
+        self.writes += 1;
+        if let Some(n) = &mut self.left {
+            *n -= 1;
+            if *n == 0 {
+                self.x = self.x.wrapping_mul(31).wrapping_add(7);
+                let x = self.x;
+                if block < 2 * APART {
+                    let from = (block / APART * APART) as usize;
+                    self.blocks[from..from + APART as usize].iter_mut().for_each(|b| b.iter_mut().for_each(|b| *b ^= x | 1));
+                } else {
+                    let half = usize::from(x) * 2;
+                    self.blocks[block as usize][..half].copy_from_slice(&data[..half]);
+                }
+                return false;
+            }
+        }
+        self.blocks[block as usize] = *data;
+        true
+    }
+}
+
+const SECRET: [u8; 32] = [7; 32];
+const T0: u64 = 1_800_000_000;
+fn open(f: &mut Flash) -> (Ring<&mut Flash>, Opened) {
+    Ring::open(f, &SECRET, [1; 16], APART).unwrap()
+}
+fn at(s: u64) -> Time {
+    Time { up: s, clock: T0 + s, trusted: true }
+}
+fn act(action: u16) -> Act {
+    Act { what: 6, action, target: 70_000, reason: 3, user: Some(1), session: [1, 2, 3, 4], address: [9; 16] }
+}
+fn all(r: &mut Ring<&mut Flash>) -> Vec<(u64, Entry)> {
+    let w = r.window();
+    (w.oldest..=w.newest).filter_map(|n| r.page(n)).flat_map(|p| p.entries().map(|(n, e)| (n, *e)).collect::<Vec<_>>()).collect()
+}
+
+#[test]
+fn a_day() {
+    let mut f = Flash::new(12);
+    let (mut r, opened) = open(&mut f);
+    assert_eq!((opened, r.window()), (Opened::Empty, Window { oldest: 0, newest: 0, gone: 0, lost: 0 }));
+    let t = r.begin(act(1), at(0)).unwrap();
+    assert!(r.end(t, true, at(5)));
+    // the same again within a minute, counted from the last time: one entry
+    for s in [20, 79, 138] {
+        let t = r.begin(act(1), at(s)).unwrap();
+        assert!(r.end(t, s != 79, at(s)));
+    }
+    let _ = r.begin(act(1), at(198)).unwrap(); // a minute later: another one. Its outcome never comes
+    let nobody = Act { user: None, ..act(1) };
+    let _ = r.begin(nobody, Time { trusted: false, ..at(199) }).unwrap();
+    let want = [
+        (0, Entry { act: act(1), first: T0, trusted: true, span: 138, begun: 4, done: 3, failed: 1 }),
+        (1, Entry { act: act(1), first: T0 + 198, trusted: true, span: 0, begun: 1, done: 0, failed: 0 }),
+        (2, Entry { act: nobody, first: T0 + 199, trusted: false, span: 0, begun: 1, done: 0, failed: 0 }),
+    ];
+    assert_eq!(all(&mut r), want);
+    let (mut r, opened) = open(&mut f);
+    assert_eq!((opened, all(&mut r)), (Opened::There, want.to_vec()));
+    // what was open before the start stays open: the same act now is another entry
+    let t = r.begin(act(1), at(200)).unwrap();
+    assert!(r.end(t, true, at(200)));
+    assert_eq!(all(&mut r)[..3], want);
+    assert_eq!(all(&mut r)[3].1.done, 1);
+    // nothing of it can be read in the store
+    assert!(!f.blocks.iter().any(|b| b.windows(4).any(|w| w == [1, 2, 3, 4] || w == [9; 4])));
+}
+
+/// The ring goes round. The window always says what there is.
+#[test]
+fn round_and_round() {
+    let mut f = Flash::new(2 * APART as usize + 3);
+    let (mut r, _) = open(&mut f);
+    for n in 0..200u64 {
+        let t = r.begin(act(n as u16), at(n)).unwrap();
+        assert!(r.end(t, true, at(n)));
+        let w = r.window();
+        assert_eq!((w.newest, w.oldest, w.gone, w.lost), (n / 8, (n / 8).saturating_sub(2), (n / 8).saturating_sub(2), 0));
+        let there = all(&mut r);
+        assert_eq!(there.iter().map(|e| e.0).collect::<Vec<_>>(), (w.oldest * 8..=n).collect::<Vec<_>>());
+        assert!(there.iter().all(|(n, e)| e.act.action == *n as u16 && e.done == 1));
+        assert_eq!((r.page(w.newest + 1), w.oldest > 0 && r.page(w.oldest - 1).is_some()), (None, false));
+        if n % 7 == 0 {
+            let before = there;
+            r = open(&mut f).0;
+            assert_eq!((all(&mut r), r.window()), (before, w));
+        }
+    }
+}
+
+/// The power goes in every single write. Everything that `begin` returned as written is there afterwards, and every outcome
+/// that `end` returned as written.
+#[test]
+fn power_cut_in_every_write() {
+    let mut cuts = 0;
+    for cut in 1.. {
+        let mut f = Flash::new(2 * APART as usize + 3);
+        f.x = cut as u8;
+        f.left = Some(cut);
+        let (mut r, _) = open(&mut f);
+        let (mut begun, mut done) = (vec![], vec![]);
+        for n in 0..60 {
+            match r.begin(act(n), at(n.into())) {
+                Ok(t) => {
+                    begun.push(n);
+                    if !r.end(t, true, at(n.into())) {
+                        break;
+                    }
+                    done.push(n);
+                }
+                Err(_) => break,
+            }
+        }
+        if begun.len() == 60 && done.len() == 60 {
+            break;
+        }
+        cuts += 1;
+        f.left = None;
+        let (mut r, opened) = open(&mut f);
+        // a cut in the very first write leaves nothing, and that is no damage anybody made
+        assert!(opened == Opened::There || begun.is_empty(), "{cut}");
+        let there = all(&mut r);
+        let oldest = r.window().oldest * 8;
+        for n in begun.iter().filter(|n| u64::from(**n) >= oldest) {
+            let (number, e) = there.iter().find(|(_, e)| e.act.action == *n).unwrap_or_else(|| panic!("cut {cut}: {n} is gone"));
+            assert_eq!((*number, e.begun), (u64::from(*n), 1));
+            assert!(e.done == 1 || !done.contains(n), "cut {cut}: the outcome of {n} is gone");
+        }
+        // and it goes on, with new numbers only
+        let last = there.last().map(|e| e.0);
+        let t = r.begin(act(999), at(100)).unwrap();
+        assert!(r.end(t, false, at(100)));
+        let (number, e) = *all(&mut r).last().unwrap();
+        assert!(Some(number) > last && e.act.action == 999 && e.failed == 1);
+    }
+    assert!(cuts > 120, "{cuts}");
+}
+
+/// The store takes nothing for a while.
+#[test]
+fn a_store_that_fails() {
+    let mut f = Flash::new(12);
+    f.broken = true;
+    let (mut r, _) = open(&mut f);
+    let Err(NotWritten(Some(t))) = r.begin(act(0), at(0)) else { panic!() };
+    assert!(!r.end(t, true, at(0)) && !r.tick(at(60), None));
+    for n in 1..8 {
+        assert!(matches!(r.begin(act(n), at(60)), Err(NotWritten(Some(_)))));
+    }
+    // no room in memory either
+    assert_eq!(r.begin(act(8), at(60)), Err(NotWritten(None)));
+    assert!(!r.note(act(9), at(60)));
+    assert_eq!(r.window().lost, 2);
+    drop(r);
+    // a ring whose store works again writes what it has in memory
+    let mut f = Flash::new(12);
+    struct Sometimes<'a>(&'a mut Flash, &'a std::cell::Cell<bool>);
+    impl Store for Sometimes<'_> {
+        fn blocks(&self) -> u32 {
+            12
+        }
+        fn read(&mut self, b: u32, out: &mut [u8; BLOCK]) -> bool {
+            (&mut *self.0).read(b, out)
+        }
+        fn write(&mut self, b: u32, d: &[u8; BLOCK]) -> bool {
+            self.1.get() && (&mut *self.0).write(b, d)
+        }
+    }
+    let on = std::cell::Cell::new(false);
+    let (mut r, _) = Ring::open(Sometimes(&mut f, &on), &SECRET, [1; 16], APART).unwrap();
+    let Err(NotWritten(Some(t))) = r.begin(act(0), at(0)) else { panic!() };
+    assert!(!r.end(t, true, at(1)));
+    on.set(true);
+    assert!(r.tick(at(60), None));
+    drop(r);
+    let there = all(&mut open(&mut f).0);
+    assert_eq!((there.len(), there[0].1.done), (1, 1));
+}
+
+/// An outcome that comes after its page was closed is an entry of its own.
+#[test]
+fn a_late_outcome() {
+    let mut f = Flash::new(12);
+    let (mut r, _) = open(&mut f);
+    let slow = r.begin(act(0), at(0)).unwrap();
+    let mut tickets = vec![];
+    for n in 1..9 {
+        tickets.push(r.begin(act(n), at(0)).unwrap());
+    }
+    assert!(r.end(slow, false, at(30)));
+    assert!(r.end(tickets.pop().unwrap(), true, at(30)));
+    let there = all(&mut r);
+    let (n, late) = there[9];
+    assert_eq!((n, late.act.what, late.act.user, late.begun, late.done, late.failed), (9, OUTCOME, Some(0), 0, 0, 1));
+    assert_eq!((there[0].1.failed, there[8].1.done), (0, 1));
+}
+
+/// Strangers: at most two writes of the store and one page in a minute, and the rest is counted.
+#[test]
+fn a_flood() {
+    let mut f = Flash::new(2 * APART as usize + 64);
+    let (mut r, _) = open(&mut f);
+    let (mut there, mut tries) = (0, 0u32);
+    for s in 1..=3600u64 {
+        for n in 0..40u32 {
+            tries += 1;
+            there += u32::from(r.note(Act { target: s as u32 * 40 + n, user: None, ..act(1) }, at(s)));
+        }
+        assert!(r.tick(at(s), None));
+    }
+    let w = r.window();
+    assert_eq!(w.lost + there, tries);
+    assert!((55..=62).contains(&w.newest), "{w:?}");
+    // one address that tries all the time is one entry
+    let before = all(&mut r).len();
+    for s in 3601..=7200 {
+        assert!(r.note(act(7), at(s)) && r.tick(at(s), None));
+    }
+    let now = all(&mut r);
+    assert_eq!((now.len(), now.last().unwrap().1.begun, now.last().unwrap().1.span), (before + 1, 3600, 3599));
+    drop(r);
+    assert!((100..=62 * 2 + 62).contains(&f.writes), "{}", f.writes);
+}
+
+/// Old entries go, one page a minute, and only by a clock that is trusted.
+#[test]
+fn too_old() {
+    let mut f = Flash::new(2 * APART as usize + 20);
+    let (mut r, _) = open(&mut f);
+    for n in 0..20 {
+        let _ = r.begin(act(n), at(u64::from(n) * 100)).unwrap();
+    }
+    let keep = Some(1000);
+    assert!(r.tick(Time { trusted: false, ..at(9_000_000) }, keep));
+    assert_eq!(r.window().oldest, 0);
+    // pages 0 and 1 are older, one after the other; the open one is not
+    let mut up = 9_000_000;
+    let mut tick = |r: &mut Ring<&mut Flash>, clock: u64| {
+        up += 60;
+        assert!(r.tick(Time { up, clock: T0 + clock, trusted: true }, keep));
+        r.window().oldest
+    };
+    assert_eq!([1701, 1701, 2501, 2501].map(|c| tick(&mut r, c)), [1, 1, 2, 2]);
+    assert_eq!(all(&mut r).iter().map(|e| e.0).collect::<Vec<_>>(), [16, 17, 18, 19]);
+    r = open(&mut f).0;
+    assert_eq!(r.window(), Window { oldest: 2, newest: 2, gone: 2, lost: 0 });
+    // then the open one too, also from both of its places
+    assert_eq!([2901, 2901, 2901].map(|c| tick(&mut r, c)), [2, 3, 3]);
+    assert_eq!(all(&mut r), []);
+    drop(r);
+    let (r, _) = open(&mut f);
+    assert_eq!(r.window().newest, 3);
+    drop(r);
+    let gone = f.clone();
+    for b in 0..f.blocks.len() {
+        // whatever of the newest is damaged, no old entry comes back
+        f.blocks[b] = [1; BLOCK];
+        assert_eq!(all(&mut open(&mut f).0), [], "{b}");
+        f = gone.clone();
+    }
+}
+
+/// Somebody changes the store, or takes blocks of it.
+#[test]
+fn a_store_in_other_hands() {
+    let mut f = Flash::new(12);
+    let (mut r, _) = open(&mut f);
+    for n in 0..25 {
+        let t = r.begin(act(n), at(n.into())).unwrap();
+        r.end(t, true, at(n.into()));
+    }
+    let good = all(&mut r);
+    drop(r);
+    let store = f.clone();
+    for bit in 0..BLOCK * 8 {
+        f.blocks[9][bit / 8] ^= 1 << (bit % 8);
+        let mut r = open(&mut f).0;
+        assert_eq!((r.page(1), r.page(0).is_some(), r.page(2).is_some()), (None, true, true), "{bit}");
+        f.blocks[9] = store.blocks[9];
+    }
+    // a page in another place, with another secret, of another ring
+    f.blocks.swap(8, 9);
+    let mut r = open(&mut f).0;
+    assert_eq!((r.page(0), r.page(1)), (None, None));
+    f = store.clone();
+    for (secret, id) in [([8; 32], [1; 16]), (SECRET, [2; 16])] {
+        assert_eq!(Ring::open(&mut f, &secret, id, APART).unwrap().1, Opened::Damaged);
+    }
+    // the newest page is gone: said, and it goes on behind what is left
+    for block in [0, APART as usize] {
+        f.blocks[block] = [0; BLOCK];
+    }
+    let (mut r, opened) = open(&mut f);
+    assert_eq!((opened, all(&mut r)), (Opened::Damaged, good[..24].to_vec()));
+    let _ = r.begin(act(77), at(100)).unwrap();
+    assert_eq!(all(&mut r).last().unwrap().0, 24);
+    // given away
+    assert!(r.erase());
+    assert_eq!((all(&mut r), r.window().newest), (vec![], 0));
+    assert!(f.blocks.iter().all(|b| *b == [0; BLOCK]));
+    assert_eq!(open(&mut f).1, Opened::Empty);
+}
+
+#[test]
+fn too_small() {
+    for (blocks, apart, good) in [(2, 1, false), (3, 1, false), (4, 1, true), (9, 4, false), (10, 4, true), (10, 0, false), (10, u32::MAX, false)] {
+        assert_eq!(Ring::open(&mut Flash::new(blocks), &SECRET, [1; 16], apart).is_some(), good, "{blocks} {apart}");
+    }
+}
