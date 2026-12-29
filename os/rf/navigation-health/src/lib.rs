@@ -34,7 +34,7 @@
 pub mod ubx;
 
 use sensor_ingest::Op;
-use ubx::{Antenna, Hardware, Message, Satellites};
+use ubx::{Antenna, Hardware, Message, Satellite};
 
 /// The band the figures are of: GPS L1 C/A and Galileo E1, 1575.42 MHz.
 pub const CENTRE_KHZ: u32 = 1_575_420;
@@ -216,7 +216,7 @@ impl Health {
                     self.stats.unpaired += 1;
                     return None;
                 };
-                let carrier_cdb = carrier(list, s.strongest);
+                let carrier_cdb = carrier(list.iter(), s.strongest);
                 let picture = s.picture(h.gain, carrier_cdb);
                 self.reception.on(picture, at_us, time(picture == Picture::Usual), s.max_gap_us).map(|since| (Fact::Reception { picture, gain: h.gain, carrier_cdb }, since))
             }
@@ -244,10 +244,11 @@ impl Setup {
 
 /// The mean of the `strongest` strongest satellites that count, hundredths of a dB-Hz,
 /// cut down. `None` with fewer.
-pub fn carrier(list: &Satellites<'_>, strongest: u8) -> Option<u16> {
-    let mut of = [0u8; 256];
-    for s in list.iter().filter(|s| SYSTEMS.contains(&s.system) && s.quality >= LEAST_QUALITY) {
-        of[s.carrier as usize] += 1; // a list has 255 at most
+pub fn carrier(satellites: impl Iterator<Item = Satellite>, strongest: u8) -> Option<u16> {
+    let mut of = [0u16; 256];
+    for s in satellites.filter(|s| SYSTEMS.contains(&s.system) && s.quality >= LEAST_QUALITY) {
+        let n = &mut of[s.carrier as usize];
+        *n = n.saturating_add(1);
     }
     let (mut left, mut sum) = (strongest as u32, 0u32);
     for (level, &n) in of.iter().enumerate().rev() {
@@ -391,7 +392,7 @@ mod tests {
             let p = [&[0, 0, 0, 0, 1, of.len() as u8, 0, 0], of.concat().as_slice()].concat();
             let f = framed(1, 0x35, &p);
             let mut got = None;
-            Reader::new().push(&f, |f| if let Ok(Some(Message::Satellites(s))) = read(&f) { got = Some(carrier(&s, strongest)) });
+            Reader::new().push(&f, |f| if let Ok(Some(Message::Satellites(s))) = read(&f) { got = Some(carrier(s.iter(), strongest)) });
             got.unwrap()
         };
         let of = [one(0, 40, 4), one(2, 45, 7), one(6, 60, 7), one(1, 60, 7), one(0, 60, 3), one(0, 41, 5)];

@@ -5,7 +5,7 @@ How well a navigation module receives, from what the module itself reports. See 
 workspace [README](../README.md) for scope, verification status and boundaries.
 
 ```
-cargo test -p navigation-health                # 13 tests
+cargo test -p navigation-health                # 18 tests
 ```
 
 `no_std`, no heap, no floating point. It is backlog item U-5 of
@@ -51,6 +51,26 @@ It also says when a fix that was there is gone, and when the antenna is shorted 
 The carrier is the mean of the strongest few GPS and Galileo satellites, a number the
 caller sets. GLONASS is left out, since it sends beside 1575.42 MHz.
 
+## Recording a module
+
+The ranges have to come from the module itself. A tool for the bench records one on a serial
+line of a computer, with the board fed as its maker says and its serial pins at a level both
+sides take:
+
+```
+cargo run --release -p navigation-health --example record -- <device> <new file> --minutes 60
+cargo run --release -p navigation-health --example record -- --sum <file>
+```
+
+It switches the three messages on and the text sentences off, and at the end back to what the
+module sends when it starts. Nothing is saved in the module: taking its power away undoes it
+too. **No position is written, and nothing one can be worked out from**: of a satellite only
+its system, carrier and quality are kept, and times count from the start of the recording.
+The sum gives the lowest, middle and highest of each figure, and 1 and 99 in 100.
+
+It was tried on a stand-in over a pseudo-terminal, not on a module. A recording is not for
+the repository: when and how well a module at one place receives is its owner's to share.
+
 ## Limits
 
 - **No range and no time has a default.** A module has to be watched where it will stand,
@@ -64,8 +84,10 @@ caller sets. GLONASS is left out, since it sends beside 1575.42 MHz.
 - The gain figure may be of more than one system's signals. Whether GLONASS has to be
   switched off in the module for a steady figure is to be found out on the module.
 - At 9600 baud, the module's speed at first, a line carries 960 bytes a second. The three
-  messages with 20 satellites are 348. The text sentences it sends by itself share the line.
-- The three messages have to be switched on in the module. That is not done here.
+  messages with 20 satellites are 348. The text sentences it sends by itself share the line,
+  and with many satellites both may not fit.
+- The three messages have to be switched on in the module; `ubx::set_rate` makes the
+  requests. The recorder below sends them; on heqk nothing does yet.
 - What looks like the beginning of a long frame holds back what follows, by 3,068 bytes at
   most.
 - **The M8 only.** Later u-blox modules put the gain in another message (UBX-MON-RF).
