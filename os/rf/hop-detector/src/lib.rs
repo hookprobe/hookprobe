@@ -39,8 +39,10 @@
 //!   a narrow-channel hopper looks like it uses fewer frequencies than it does.
 //! - The interval is the smallest regular gap seen; with lost bursts it can be a
 //!   multiple of the true one. The same holds for the grid spacing.
-//! - Thresholds are heuristics. **Not validated against any real emitter or capture**;
-//!   no detection or false-alarm rate is claimed.
+//! - An emitter that waits for a free channel has no steady clock and is missed.
+//! - Thresholds are heuristics. Tried on twelve published recordings of drones alone on
+//!   air (see the README) and on no band in use; no detection or false-alarm rate is
+//!   claimed.
 //!
 //! `no_std`, no heap, integer arithmetic only.
 

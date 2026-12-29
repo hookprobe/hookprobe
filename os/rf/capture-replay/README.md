@@ -14,7 +14,7 @@ way such a file gets in. It runs the same stages the tests run and hands on the 
 events.
 
 Every capture in its tests is made by the tests. **`broadcasts` has read four published
-recordings** (below); the pipeline behind `Replay` has read none, and nothing here has read a
+recordings and the pipeline behind `Replay` twelve** (below); nothing here has read a
 recording from a receiver of our own. The tests show that bytes in a stated format reach the pipeline unchanged and that the counts
 are right. They say nothing about any receiver or any transmitter. **Not called by the
 kernel**: the library is `no_std` and reads the bytes it is handed, and the example beside
@@ -79,7 +79,8 @@ cargo run --release -p capture-replay --example replay -- /tmp/made-up.cs16 --fo
 The first writes a made-up recording (96 MB for three seconds) and prints the options
 that fit it. The second prints each firing, then the report and the score. `--windows`
 adds a line a window; `--bins` takes 256, 512, 1024 or 2048; `--threshold` is in tenths
-of a decibel above the floor; `--expect` may be given more than once. `--correct` reads
+of a decibel above the floor; `--merge` is how many hertz apart two pieces of a spectrum
+may lie and still be one burst (500,000 if not given); `--expect` may be given more than once. `--correct` reads
 the file twice and prints the second run, with the first run's correction taken out. A
 fourth argument to `synth`, Q's gain in percent, makes a recording to try that on.
 
@@ -133,6 +134,50 @@ the repository, and only the counts were kept.
 Every one of those passed its own check sequence. **How many were on air is not known**, so
 this is no rate of detection. The recordings were published as examples of a good signal.
 
+### Twelve recordings of drones, through the pipeline
+
+"Radio-Frequency Control and Video Signal Recordings of Drones" by M. Vuorenmaa, J. Marin,
+M. Heino, M. Turunen and T. Riihonen, version of 2020-11-05, CC BY 4.0
+([doi:10.5281/zenodo.4264467](https://doi.org/10.5281/zenodo.4264467)): one second each around
+2.44 GHz at 120 million samples a second, taken in an anechoic chamber with nothing else on
+air, and chosen to show the whole hopping pattern. All twelve of its 2.4 GHz files were read on
+2026-12-29 with `replay --format i16le --rate 120000000 --centre 2440000000 --bins 1024` and
+nothing else set. The files are not in the repository. The interval beside each was worked out
+apart from this code, from the gaps between bursts of like length in the first 200 ms.
+
+| Recording | Windows in which the hopping rule fired, of 3 | Interval it gave | Interval worked out apart |
+|---|---|---|---|
+| DJI Inspire 2 | 3 | 14 ms | 14 ms |
+| DJI Matrice 100 | 3 | 14 ms | 14 ms |
+| DJI Matrice 210 | 2 | 14 ms | 14 ms |
+| DJI Phantom 4 | 3 | 14 ms | 14 ms |
+| DJI Phantom 4 Pro Plus | 3 | 14 ms | 14 ms |
+| DJI Mavic Pro | 3 | 10 and 20 ms | 10 and 20 ms |
+| Parrot Mambo, control | 2 | 15 ms | **7.5 ms** |
+| Yuneec Typhoon H, two files | **0 and 0** | none | about 20 ms, wandering |
+| DJI Mavic Mini; Parrot Disco; Parrot Mambo, video | 0, 0, 0 | none | no steady one |
+
+- **A missed drone.** The Typhoon H does hop, but each gap is up to a millisecond longer or
+  shorter than the last and the differences add up. The rule asks for a steady clock, to 150
+  µs. A wider limit was not tried: it would also take more unrelated traffic for a hopper, and
+  how much more these recordings cannot say.
+- **An interval twice the true one.** The hop detector says that can happen when bursts are
+  missed. It did, for the Mambo.
+- **One drone is several firings.** The Mavic Pro gave up to five in a window and the Phantom 4
+  up to three. A firing is not a count of drones.
+- The third window is 0.2 s long, half the others. Both windows without a firing among the
+  first seven rows are third ones.
+- **What "lost" cost: nothing here.** Up to 10,613 bursts were counted as lost in one file,
+  because more than 16 were open at once. With 64 places none were lost, and every window of all
+  twelve gave as many firings as before: nearly all that had been lost was too short to count as a burst.
+- **A wide link falls into pieces.** With `--merge 3000000` in place of 500,000 the Phantom 4
+  and the Mambo's control gave one firing in every window and the Mavic Pro two. But the rule
+  then also fired twice, at an interval of 0.6 ms, on the Mambo's video, which does not hop on a
+  steady clock; and two narrow links side by side would become one. The setting was left alone.
+- The steady and periodic rules fired nowhere. The recordings are too short to try the first.
+- **What this is not.** Each drone was the only thing on air, strong, and beside the antenna.
+  It says nothing of a range, of a band with other traffic in it, or of false alarms there.
+
 ## What the made-up recordings show
 
 8 MS/s around 866.4 MHz in 256 bins, noise of 6 counts, a made-up link on the EU868 plan
@@ -175,7 +220,7 @@ with a packet every 5 ms. The figures are those recordings' and nothing else's.
 
 ## Limits
 
-- No recording from a receiver of our own has been read. Nothing here is a detection rate, a
+- No recording from a receiver of our own has been read, and none of a band in everyday use. Nothing here is a detection rate, a
   false-alarm rate or a range.
 - A correction is one set of figures for a whole recording and the whole band. A
   receiver whose two branches differ more at one frequency than at another, or whose

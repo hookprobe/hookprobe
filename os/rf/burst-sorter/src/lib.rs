@@ -55,7 +55,8 @@
 //!   taken for a second channel and left in.
 //! - An emitter needs enough bursts in the window to form a group (12 by default).
 //! - At most [`MAX_BURSTS`] bursts are examined, and at most [`MAX_GROUPS`] groups found.
-//! - Thresholds are heuristics. **Tested only on synthetic mixes**; no real capture.
+//! - Thresholds are heuristics. **Tested on synthetic mixes**; the
+//!   published recordings it has read hold one drone each and no mix.
 //!
 //! `no_std`, no heap, integer arithmetic only.
 

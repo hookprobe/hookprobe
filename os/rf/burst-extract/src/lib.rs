@@ -43,9 +43,11 @@
 //!
 //! ## Limits
 //!
-//! - **Not tested on real spectra.** Every test frame is synthetic: a flat or
-//!   exponentially distributed noise floor with rectangular signals added. Real
-//!   receivers have spurs, gain steps, sloping filters and impulsive noise.
+//! - **Every test frame is synthetic**: a flat or exponentially distributed noise floor
+//!   with rectangular signals added. Real receivers have spurs, gain steps, sloping
+//!   filters and impulsive noise. Twelve published recordings, each of one drone alone on
+//!   air, were read by hand (the README of `capture-replay`); links several megahertz
+//!   wide came out in pieces there at the default margin.
 //! - **Time resolution is one frame.** A burst's start is the time of the first frame it
 //!   was seen in, so it can be up to one frame early or late. A noise spike in the frame
 //!   directly before a burst is absorbed into it and makes the start one frame earlier
