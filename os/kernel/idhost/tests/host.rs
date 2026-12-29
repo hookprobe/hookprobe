@@ -1065,6 +1065,27 @@ fn nobody_pushes_out_alarms() {
     d.events.clear();
     d.run().unwrap();
     assert_eq!(d.events, [Event::Stopped(Alarm::RolledBack)]);
+    // and it has a place of its own: people who sign in and out all day, untold, do not take it
+    let mut e = Dev::two_people();
+    e.db.changes.push(vec![1; 90]);
+    e.restart();
+    e.run().unwrap();
+    e.events.clear();
+    for n in 1..20 {
+        let t = e.sign_in(&Pk { counter: n, ..pk(13) }).unwrap();
+        e.h.sign_out(&t);
+    }
+    e.h.reload();
+    for _ in 0..20 {
+        if let (Need::Send(job, _), bytes) = e.need_now() {
+            let r = e.db.answer(&bytes);
+            while e.h.replied(job, Some(&r), at(e.up)) {}
+        }
+    }
+    assert_eq!(e.h.health(), Health::Stopped(Alarm::Foreign(5)));
+    assert!(e.h.missed() > 0);
+    e.run().unwrap();
+    assert!(e.events.contains(&Event::Stopped(Alarm::Foreign(5))));
     let mut e = Dev::two_people();
     e.restart();
     let (Need::Send(job, _), _) = e.need() else { panic!() };

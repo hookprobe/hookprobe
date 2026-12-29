@@ -13,6 +13,8 @@ libfuzzer-sys = "0.4"
 heqk-passkey = { path = "../../../os/kernel/passkey" }
 heqk-idlog = { path = "../../../os/kernel/idlog" }
 heqk-idstore = { path = "../../../os/kernel/idstore" }
+heqk-iam = { path = "../../../os/kernel/iam" }
+heqk-idhost = { path = "../../../os/kernel/idhost" }
 ed25519-compact = { version = "2", default-features = false }
 
 [workspace]
@@ -34,6 +36,13 @@ bench = false
 [[bin]]
 name = "idstore"
 path = "fuzz_targets/idstore.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "idhost"
+path = "fuzz_targets/idhost.rs"
 test = false
 doc = false
 bench = false
