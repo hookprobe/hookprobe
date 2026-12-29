@@ -92,7 +92,9 @@ jobs:
         shell: bash   # with pipefail, so that a failure is not lost in the pipe
         run: os/kernel/tools/oci-a1/disk-gate.sh "$PWD/target/cloud-disk" | tee out/cloud/disk-gate.log
       - if: always()
-        run: cp target/cloud-disk/*.log out/cloud/ 2>/dev/null || true
+        run: |   # and the test build's disk, never started: for the same test on a real machine
+          cp target/cloud-disk/*.log out/cloud/ 2>/dev/null || true
+          [ ! -f target/cloud-disk/base.img ] || qemu-img convert -c -O qcow2 target/cloud-disk/base.img out/cloud/disk-test-arm64.qcow2
       - name: What it is
         run: cd out/cloud && sha256sum heqk-cloud-arm64.qcow2 | tee SHA256 && git rev-parse HEAD | tee COMMIT
       - if: always()
