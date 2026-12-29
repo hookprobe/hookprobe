@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+#![no_main]
+//! A catalogue on a damaged disk: refused, or its rows hold together and it goes on; and a chapter's bytes. Never a panic.
+use hsde_store::catalogue::{Catalogue, Shelf};
+use hsde_store::chapter::{Body, Chapter, Place};
+use hsde_store::log::{Page, PAGE};
+use std::collections::BTreeMap;
+
+struct Disk(BTreeMap<(u64, u64), Page>);
+impl Shelf for Disk {
+    type Error = ();
+    fn get(&mut self, thing: u64, page: u64, out: &mut Page) -> Result<bool, ()> {
+        Ok(self.0.get(&(thing, page)).map(|p| *out = *p).is_some())
+    }
+    fn put(&mut self, thing: u64, page: u64, from: &Page) -> Result<(), ()> {
+        self.0.insert((thing, page), *from);
+        Ok(())
+    }
+    fn remove(&mut self, thing: u64) -> Result<(), ()> {
+        self.0.retain(|k, _| k.0 != thing);
+        Ok(())
+    }
+    fn after(&mut self, thing: u64) -> Result<Option<u64>, ()> {
+        Ok(thing.checked_add(1).and_then(|t| self.0.range((t, 0)..).next()).map(|(k, _)| k.0))
+    }
+    fn commit(&mut self) -> Result<(), ()> {
+        Ok(())
+    }
+}
+
+fn chapter(tenant: u16, from: u64, to: u64) -> Chapter<'static> {
+    Chapter { tenant, sources: 1, from, to, first: Some(to), segments: &[], notes: &[], end: Place::default() }
+}
+
+// changes, 4 bytes each: which page, place, and what is added to the byte; the whole input is a chapter's bytes too
+libfuzzer_sys::fuzz_target!(|data: &[u8]| {
+    if let Ok(b) = Body::open(data) {
+        b.segments().for_each(|s| drop(s.map(|s| s.blocks())));
+        b.notes().for_each(|n| drop(n));
+    }
+    let mut d = Disk(BTreeMap::new());
+    let mut c = Catalogue::<8>::open(&mut d, 6, Some(1)).unwrap();
+    for to in 1..=3 {
+        let from = c.sealed();
+        c.add(&mut d, Some(to * 10), &[(chapter(1, from, to), &[1; 5_000]), (chapter(2, from, to), &[2; 9])]).unwrap();
+    }
+    let keys: Vec<_> = d.0.keys().copied().collect();
+    for x in data.chunks_exact(4) {
+        // mostly the parts in use: the head's 48 bytes and the list's rows
+        let at = usize::from(u16::from_le_bytes([x[1], x[2]])) % if x[0] & 128 == 0 { 480 } else { PAGE };
+        let b = &mut d.0.get_mut(&keys[usize::from(x[0] & 127) % keys.len()]).unwrap()[at];
+        *b = b.wrapping_add(x[3]);
+    }
+    let Ok(mut c) = Catalogue::<8>::open(&mut d, 6, None) else { return };
+    let mut out = vec![0; 20_000];
+    for r in c.rows() {
+        assert!(r.from < r.to && r.to <= c.sealed());
+        let _ = c.read(&mut d, r, &mut out);
+    }
+    let (from, tenants) = (c.sealed(), c.rows().iter().map(|r| r.tenant).collect::<std::collections::BTreeSet<_>>());
+    let new: Vec<(Chapter, &[u8])> = tenants.iter().map(|t| (chapter(*t, from, from.saturating_add(1)), &[3; 9][..])).collect();
+    let _ = c.add(&mut d, Some(50), &new);
+    if let Ok(mut c) = Catalogue::<8>::open(&mut d, 6, None) {
+        c.age(&mut d, u64::MAX, 1).unwrap();
+        assert_eq!(Catalogue::<8>::open(&mut d, 6, None).unwrap().rows(), c.rows());
+    }
+});
