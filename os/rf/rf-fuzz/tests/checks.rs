@@ -101,6 +101,7 @@ fn depth(target: &str, b: &[u8]) -> u32 {
             let run = rf_fuzz::changes_under(b);
             run.used + run.occupied + run.quiet
         }
+        "channel_cut" => rf_fuzz::channel_cut_run(b).out as u32,
         "ship_samples" => rf_fuzz::ship_samples_run(b).tries as u32,
         "aircraft_samples" => rf_fuzz::aircraft_samples_run(b).tries as u32,
         "tracks_several" => {
@@ -276,6 +277,8 @@ fn iters_for(target: &str) -> u64 {
         "aircraft_samples" => iters() / 50,
         // up to 4096 samples read three times, and every average made anew for five offsets
         "ship_samples" => iters() / 100,
+        // up to 2000 samples cut three times, and four averages made anew for each
+        "channel_cut" => iters() / 50,
         _ => iters(),
     }
 }
@@ -2662,5 +2665,32 @@ fn the_seeds_for_samples_of_a_ship_channel_are_what_they_are_named_for() {
     for (seed, want) in seeds.iter().zip(rows) {
         let run = rf_fuzz::ship_samples_run(&seed.bytes);
         assert_eq!((seed.name.as_str(), run.samples, run.sent, run.tries, run.messages), want);
+    }
+}
+
+#[test]
+fn the_seeds_for_a_channel_cut_out_are_what_they_are_named_for() {
+    // taken, samples in, samples out, held at the edge, the largest value that came out
+    let rows: [(&str, bool, u64, u64, u64, u16); 14] = [
+        ("a-steady-value-in-the-middle", true, 400, 16, 0, 12800),
+        ("a-carrier-a-quarter-up-in-its-channel", true, 400, 16, 0, 25600),
+        ("the-same-carrier-looked-for-a-quarter-down", true, 400, 16, 0, 354),
+        ("the-same-carrier-and-a-channel-at-nought", true, 400, 8, 0, 121),
+        ("the-same-carrier-near-the-channels-middle", true, 400, 6, 0, 22923),
+        ("noise-every-sample-out", true, 500, 500, 2, 32768),
+        ("noise-averages-of-five", true, 750, 375, 275, 32768),
+        ("noise-averages-of-64-raised-by-all-there-is", true, 1500, 23, 23, 32768),
+        ("noise-in-a-channel-at-no-round-place", true, 1500, 150, 0, 28571),
+        ("raised-past-the-edge", true, 300, 12, 11, 32767),
+        ("the-end-of-the-range", true, 648, 10, 10, 32768),
+        ("the-end-of-the-range-turned", true, 648, 129, 0, 10163),
+        ("a-gain-that-is-refused", false, 0, 0, 0, 0),
+        ("fewer-samples-than-one-that-goes-out", true, 60, 0, 0, 0),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "channel_cut").collect();
+    assert_eq!(seeds.len(), rows.len());
+    for (seed, want) in seeds.iter().zip(rows) {
+        let run = rf_fuzz::channel_cut_run(&seed.bytes);
+        assert_eq!((seed.name.as_str(), run.taken, run.samples, run.out, run.held, run.most), want);
     }
 }

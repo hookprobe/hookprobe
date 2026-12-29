@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # rf-fuzz
 
-Checks for the code in this workspace that reads bytes an unknown sender chose, and twenty
+Checks for the code in this workspace that reads bytes an unknown sender chose, and twenty-one
 for code a step further in: the reader of a recording of samples with the transform
 behind it, the sorter of a list of bursts with the two detectors of hoppers behind it,
 the whole path from spectra to events, the stage that forms hypotheses from times of
@@ -14,7 +14,8 @@ two nodes, what the two are said to have measured at once, how the clock of one 
 measured from the other, two whole nodes from what they measure to what they find that
 both heard, a node whose power goes at any moment with what it keeps across it, a
 node with its store and three peers whose records share its places, the meter of
-the energy on each 802.15.4 channel, and the follower of what those channels show. Each
+the energy on each 802.15.4 channel, the follower of what those channels show, and the
+filter that cuts one channel out of a band of samples. Each
 check takes any byte
 string, runs the code on it, and panics when something that must hold for every input
 does not. See the workspace [README](../README.md).
@@ -63,6 +64,7 @@ same way. This crate and
 | `tracks_several` | `track_check::several`: up to 256 position reports of sixteen senders into a table of six places, near and far, at once and up to ten minutes apart, some off the globe or out of order, under each choice of speed, allowances, time to forget and time that counts as together | Every report is ruled on, or refused for the first reason that applies and then changes nothing. A sender's first report, and its first after it was wiped, is no track; every other is the pair's own verdict against the sender's last, to the tenth of a knot. A sender not heard for longer than the set time is wiped, and with no place free the one heard longest ago. **The count with an implausible step is of the senders held whose latest such step was within the set time; it is never more than had one in that time, and exactly that many while no sender was wiped.** The books say what every report came to and who was wiped |
 | `aircraft_samples` | `adsb-decoder`, module `pulses`: samples at 1090 MHz at one to four samples a half microsecond, either any at all or up to sixteen frames the check puts on air with a strength, a carrier that turns, a start between two samples and noise beside them (at most 4096 samples) | The same frames come out however the samples are cut; the frames, where each starts and how many places were tried are those of a second account that makes every sum anew at every start; frames on air with nothing else are all read, in order, and nothing more |
 | `ship_samples` | `ais-decoder`, module `signal`: samples of one ship channel at 4, 5, 8 or 10 samples a bit, either any at all or up to eight messages the check puts on air with a strength, a carrier up to 1500 Hz off and noise beside them (at most 4096 samples) | The same messages come out however the samples are cut; the messages, where each ends and how many stretches were tried are those of a second account that makes every average anew and looks for the flags in the bits of each place and offset by themselves; a report is the one a line of text with the same bits gives; messages on air with nothing else are all read, once each, in order |
+| `channel_cut` | `iq-spectrum`, module `channel`: up to 2000 samples of a band, a channel in it at any place, averages of 1, 5, 24 or 64 samples, output rates and gains that work and some that do not | A set-up is refused exactly when it cannot work; the same channel comes out however the samples are cut, one sample for as many as the rates say; nothing comes out higher than it went in, but for the gain; at a quarter of the sample rate, a half and nought every sample is that of a second account that makes every average anew, to a count |
 
 Every record made along the way is also checked against the evidence rules: an Observation
 of low confidence, never marked verified, never an identity, never an alert on its own, and
@@ -98,7 +100,7 @@ cargo run -p rf-fuzz --example seeds -- <directory>    # write the seed corpus
 
 ## The seed corpus
 
-789 inputs, written by `examples/seeds.rs` and never stored in the repository:
+803 inputs, written by `examples/seeds.rs` and never stored in the repository:
 the fixed replay sequence of `rid-ingest`, whole and in parts, with clocks that jump and go
 back; every layer found inside it (events, advertisements, elements, payloads, single
 messages); a message pack with one message of every kind and a two-page authentication
@@ -334,7 +336,10 @@ strong and weak; carriers as far off as they go; one flag between two messages, 
 before one; a wrong check sequence; a byte too long; a message full of ones, stuffed and
 not; five ones before the flag; another type; little noise, more, and too much; noise
 alone, nothing, and the end of the range). A test pins the stretches tried and the
-messages read of each. And twenty-four pairs
+messages read of each. And fourteen for `channel_cut` (a steady value; a carrier in its
+channel, looked for on the other side, beside a channel, and near its middle; noise with
+each average; the end of the range; raised past the edge; a gain refused; fewer samples
+than one that goes out). A test pins what came out of each. And twenty-four pairs
 of position reports for the track check (the same place; six degrees along the equator
 and three along a meridian; pole to pole, half way round the equator and the other side
 of the earth; across the date line, on the equator and off it, and across the prime
@@ -984,6 +989,11 @@ It has not run in CI.
 hand from nineteen seeds, five runs of 60 s side by side, without the sanitizer, each under
 a memory limit of 2048 MB: 765,787 runs, cov 98 to 159, no crash. It has not run in CI.
 
+`channel_cut` was written beside the module it checks and found nothing in it; the crate's
+own tests had found a sample rate of nought dividing by nought in place of being refused.
+Run by hand from fourteen seeds, five runs of 60 s side by side, without the sanitizer, each
+under a memory limit of 2048 MB: 800,385 runs, cov 98 to 127, no crash. It has not run in CI.
+
 `ship_samples` was written beside the module it checks. Working out its second account
 showed one thing before it ever ran: a message one bit too long, with five 1s before the
 flag and no 0 stuffed after them, was read as one of the right length. The reader now
@@ -1349,6 +1359,20 @@ replaced. The second run stopped 35. The three left change nothing that can be s
 a tie moved by one unit, the offsets taken in mirrored order, and the time in which a
 message is not handed on again one sample longer.
 
+### What the `channel_cut` check stops
+
+32 faults were put into `iq_spectrum::channel` one at a time, in scratch copies: each
+refusal left out or moved by one; the shift the wrong way round, in too few steps or
+stopped at the end of its count; the branches mixed up; a sample left in an average or
+half in it; an average rounded down, or cut to 32 bits; the averages as long as the room
+for them; the first output too early or the rate wrong; the gain cut short; the edge of
+the range missed; and counts not kept. The first run stopped 28 by a stated property. The
+check then learned to try an output rate below the spacing and to say how many samples
+must be held at the edge, and the second run stopped 30. Of the two left, parts of a
+count dropped after the shift are seen by the pinned seeds alone, and a sum cut to 32 bits
+needs a longer average than the check has: a test in the crate, with 4096 samples at the
+end of the range, stops it.
+
 ### What the `two_nodes` check stops
 
 49 faults were put into `node` one at a time (a question too early, too late or never;
@@ -1680,6 +1704,8 @@ Limits:
 - `aircraft_samples` makes its frames from the description of the signal, with square
   pulses and a noise spread evenly. No receiver's filter, no echo and no other signal is
   in it, and it says nothing of how weak a frame can be read.
+- `channel_cut` holds the filter to its own arithmetic at four places of the band. How much
+  passes at any other place is a test of `iq-spectrum`, against the formula.
 - `ship_samples` turns its carrier in even steps, without the filter a sender has; the
   tests of `ais-decoder` have that filter. A message is taken to be read wrongly by no
   place or offset whose check sequence then holds by chance, which one in 65 536 would.

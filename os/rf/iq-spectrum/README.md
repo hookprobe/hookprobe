@@ -32,6 +32,24 @@ for `steady-detector`: a carrier that never pauses fires, one that comes in pack
 measured at half the time on air, does not, and has its period found by the second rule. `tests/iq_both.rs` puts a hopping link and
 a steady carrier in one stream and runs the whole pipeline: each path finds its own.
 
+## One channel out of a band (`channel`)
+
+`channel::Channel` stands beside the transform and before a reader of one service, such as
+`ais-decoder`'s `signal`: it takes the samples of a band, shifts the wanted channel to
+nought, puts it through four moving averages, each as long as one turn of a carrier one
+channel spacing away, and hands on one sample in so many. What lies a whole number of
+spacings off goes; what passes at `x` spacings from the middle is `(sin(πx) / πx)⁴`:
+
+| x | 0 | 0.1 | 0.2 | 0.3 | 0.5 | 0.8 | 1 |
+|---|---|---|---|---|---|---|---|
+| level, dB | 0 | −0.6 | −2.3 | −5.3 | −15.7 | −51 | nothing |
+
+It has no steep edge. Its sines have 1024 steps to a turn, so what is elsewhere in the band
+is found again some 60 dB weaker. A weak channel can be raised by up to 256 on the way out;
+samples that then do not fit in 16 bits are held at the edge and counted. The output rate
+must divide the sample rate, so 2.4 million samples a second give 48 000 and 2.048 million
+do not. The tests hold it to the formula at ten distances from the middle.
+
 **What it is not.** It is a software model: the reference a real-time front end (an FPGA,
 or faster code) can be checked against. Its speed has not been measured on any device.
 Every input is synthetic; a real receiver's DC offset, I/Q imbalance, spurs and filter

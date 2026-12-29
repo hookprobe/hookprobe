@@ -680,3 +680,10 @@ account that makes every average anew, and asks that messages on air with nothin
 the second run stopped 35 by a stated property; the three left change nothing that can be seen (`os/rf/rf-fuzz/README.md`).
 Run by hand, five runs of 60 s side by side from eighteen seeds, each under a memory limit of 2048 MB, **without the address
 sanitizer**: 341,767 runs, cov 294 to between 333 and 335, no crash. It has not run in CI.
+
+`channel_cut` is the thirty-fourth check: samples of a band through `os/rf/iq-spectrum`'s `channel`, which cuts one channel
+out of it. It holds the refusals to their conditions, the output to the height of the input, and, at a quarter of the sample
+rate, a half and nought, every sample to a second account that makes every average anew. Of 32 faults put in the second run
+stopped 30 by a stated property, one more by a pinned figure, and the last is stopped by a test in the crate
+(`os/rf/rf-fuzz/README.md`). Run by hand, five runs of 60 s side by side from fourteen seeds, each under a memory limit of
+2048 MB, **without the address sanitizer**: 800,385 runs, cov 98 to 127, no crash. It has not run in CI.

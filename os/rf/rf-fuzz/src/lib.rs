@@ -57,7 +57,7 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 33] = [
+pub const TARGETS: [(&str, Check); 34] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
@@ -91,6 +91,7 @@ pub const TARGETS: [(&str, Check); 33] = [
     ("tracks_several", tracks_several),
     ("aircraft_samples", aircraft_samples),
     ("ship_samples", ship_samples),
+    ("channel_cut", channel_cut),
 ];
 
 const SENSOR: u32 = 7;
@@ -10496,4 +10497,145 @@ pub fn ship_samples_run(data: &[u8]) -> ShipRun {
 ///   without a flag of their own between them.
 pub fn ship_samples(data: &[u8]) {
     ship_samples_run(data);
+}
+
+/// The sample rate of a [`channel_cut()`] run.
+pub const CUT_RATE_HZ: u32 = 960_000;
+/// The channel spacings, chosen by bits 0 and 1 of the first byte: averages of 1, 5, 24
+/// and 64 samples.
+pub const CUT_SPACING_HZ: [u32; 4] = [960_000, 192_000, 40_000, 15_000];
+/// The most samples of a run.
+pub const CUT_SAMPLES: usize = 2_000;
+
+/// What a run of [`channel_cut()`] came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CutRun {
+    /// Whether the set-up was one the crate takes.
+    pub taken: bool,
+    pub samples: u64,
+    pub out: u64,
+    pub held: u64,
+    /// The largest value that came out, without its sign.
+    pub most: u16,
+}
+
+/// Runs an input through `iq_spectrum::channel`, checks what must hold, and says what
+/// came of it. See [`channel_cut()`].
+///
+/// The first byte: the spacing (bits 0 and 1); how many of the lowest output rates at
+/// or above it to pass over (bits 2 and 3); and the gain (bits 4 to 7, so that some are
+/// refused). The next two: the channel's middle in steps of 15 Hz, bit 0 of the first of
+/// them set, or else in quarters of the sample rate, for which the check knows the sines
+/// without a table. Then samples, a signed byte each for I and Q, times 256; -128 for
+/// both with bit 1 of the second byte set gives a run of 40 of them.
+pub fn channel_cut_run(data: &[u8]) -> CutRun {
+    use iq_spectrum::channel::{Channel, Setup, MAX_GAIN_BITS};
+    let byte = |at: usize| data.get(at).copied().unwrap_or(0);
+    let spacing_hz = CUT_SPACING_HZ[(byte(0) & 3) as usize];
+    let length = (CUT_RATE_HZ / spacing_hz) as usize;
+    let output_hz = [960_000, 480_000, 192_000, 96_000, 48_000, 40_000, 20_000, 15_000].into_iter().rev().filter(|hz| *hz >= spacing_hz).nth((byte(0) >> 2 & 3) as usize).unwrap_or(CUT_RATE_HZ);
+    let gain_bits = (byte(0) >> 4) as u32;
+    let fine = byte(1) & 1 != 0;
+    let quarters = (byte(1) >> 2) as i32 % 5 - 2;
+    let offset_hz = if fine { i16::from_le_bytes([byte(1), byte(2)]) as i32 * 15 } else { quarters * (CUT_RATE_HZ / 4) as i32 };
+    let mut samples = [[0i16; 2]; CUT_SAMPLES];
+    let mut count = 0;
+    for raw in data.get(3..).unwrap_or(&[]).as_chunks::<2>().0 {
+        let times = if byte(1) & 2 != 0 && *raw == [0x80; 2] { 40 } else { 1 };
+        for free in samples.iter_mut().skip(count).take(times) {
+            *free = raw.map(|b| b as i8 as i16 * 256);
+            count += 1;
+        }
+    }
+    let samples = &samples[..count];
+    let setup = Setup { sample_rate_hz: CUT_RATE_HZ, offset_hz, spacing_hz, output_hz, gain_bits };
+    // one place too few for the average, and as many as it takes
+    if length == 64 {
+        assert!(Channel::<63>::new(setup).is_none(), "an average longer than there is room for");
+    }
+    if spacing_hz > 15_000 {
+        assert!(Channel::<64>::new(Setup { output_hz: 15_000, ..setup }).is_none(), "an output rate below the spacing");
+    }
+    let read_in = |piece: usize| {
+        let mut channel = Channel::<64>::new(setup)?;
+        let (mut out, mut n) = ([[0i16; 2]; CUT_SAMPLES], 0);
+        samples.chunks(piece).for_each(|part| {
+            channel.push(part, |s| {
+                out[n] = s;
+                n += 1;
+            })
+        });
+        Some((out, n, channel.stats()))
+    };
+    let whole = read_in(CUT_SAMPLES);
+    let Some((out, n, stats)) = whole else {
+        assert!(gain_bits > MAX_GAIN_BITS || offset_hz.unsigned_abs() > CUT_RATE_HZ / 2, "a set-up that works was refused");
+        return CutRun::default();
+    };
+    assert!(gain_bits <= MAX_GAIN_BITS && offset_hz.unsigned_abs() <= CUT_RATE_HZ / 2, "a set-up that cannot work was taken");
+    assert_eq!(whole, read_in(1), "a sample at a time, another channel");
+    assert_eq!(whole, read_in(77), "in pieces, another channel");
+    let every = (CUT_RATE_HZ / output_hz) as usize;
+    assert_eq!((stats.samples_in, stats.samples_out, n), (count as u64, n as u64, count / every));
+    let out = &out[..n];
+    let most = out.iter().flatten().map(|v| v.unsigned_abs()).max().unwrap_or(0);
+
+    // nothing comes out higher than it went in, but for the gain and a count or so
+    let highest = samples.iter().map(|[i, q]| (*i as i64).pow(2) + (*q as i64).pow(2)).max().unwrap_or(0);
+    for [i, q] in out {
+        let height = (*i as i64).pow(2) + (*q as i64).pow(2);
+        // the sines are good to a part in 32 768, and four averages round four times
+        let bound = highest.isqrt() + 3;
+        assert!(height <= (bound << gain_bits).pow(2) + (bound << gain_bits) * 4, "{height} from {highest}");
+    }
+    if !fine {
+        // the check's own account: each average made anew over the one before, in parts
+        // of a count, from samples turned by whole quarters
+        let mut stage = [[0i64; 2]; CUT_SAMPLES];
+        for (n, (to, [i, q])) in stage.iter_mut().zip(samples).enumerate() {
+            let (i, q) = (*i as i64 * 256, *q as i64 * 256);
+            *to = [[i, q], [q, -i], [-i, -q], [-q, i]][(n as i32 * quarters).rem_euclid(4) as usize];
+        }
+        for _ in 0..4 {
+            let before = stage;
+            for n in 0..count {
+                let from = (n + 1).saturating_sub(length);
+                for branch in 0..2 {
+                    let sum: i64 = before[from..=n].iter().map(|s| s[branch]).sum();
+                    // to the nearest part
+                    stage[n][branch] = (2 * sum + length as i64).div_euclid(2 * length as i64);
+                }
+            }
+        }
+        let (mut held, mut must) = (0, 0);
+        for (k, got) in out.iter().enumerate() {
+            let from = stage[k * every + every - 1];
+            held += got.iter().any(|v| [i16::MIN, i16::MAX].contains(v)) as u64;
+            // past the edge by more than the rounding can be
+            must += from.iter().any(|v| (*v << gain_bits).abs() > (32_768 << 8) + 256 + (4 << gain_bits)) as u64;
+            for (got, want) in got.iter().zip(from) {
+                let want = (want << gain_bits).clamp(-(32_768 << 8), 32_767 << 8);
+                // each average may round the other way by a part, and so may the end
+                assert!(((*got as i64) * 256 - want).abs() <= 128 + (4 << gain_bits), "sample {k}: {got} and {want}/256");
+            }
+        }
+        assert!((must..=held).contains(&stats.held), "{} samples said to be held, of {must} past the edge and {held} at it", stats.held);
+    }
+    CutRun { taken: true, samples: stats.samples_in, out: stats.samples_out, held: stats.held, most }
+}
+
+/// Fuzz target `channel_cut`: samples of a band through `iq_spectrum::channel`, which
+/// cuts one channel out of it.
+///
+/// What must hold:
+///
+/// - Nothing stops it, at either end of the range of a sample too. A set-up is refused
+///   exactly when it cannot work.
+/// - However the samples are cut into pieces, the same channel comes out, and one sample
+///   comes out for as many as the two rates say.
+/// - Nothing comes out higher than the highest sample that went in, but for the gain.
+/// - With the channel's middle at a quarter of the sample rate, a half, or nought, every
+///   sample is that of a second account that makes every average anew, to a count.
+pub fn channel_cut(data: &[u8]) {
+    channel_cut_run(data);
 }

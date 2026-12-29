@@ -266,6 +266,7 @@ pub fn seeds() -> Vec<Seed> {
     several_seeds(&mut out);
     pulse_seeds(&mut out);
     ship_signal_seeds(&mut out);
+    cut_seeds(&mut out);
 
     // ---- the ingest path: the replay, whole and in parts, and clocks that misbehave ----
     add(&mut out, "rid_ingest", "replay".into(), &replay_events(&STEPS, 0));
@@ -2603,6 +2604,42 @@ fn ship_signal_seeds(out: &mut Vec<Seed>) {
     add("samples-of-noise-alone", four, &[bytes]);
     add("samples-at-the-end-of-the-range", five | loud, &[(0..1_000).flat_map(|k| if k % 9 < 5 { [0x80, 0x80] } else { [0x7f, 0x80] }).collect()]);
     add("samples-of-nothing", four, &[vec![0; 600]]);
+}
+
+fn cut_seeds(out: &mut Vec<Seed>) {
+    // averages of 1, 5, 24 and 64 samples; the lowest output rates left out; the gain
+    let setup = |average: u8, passed_over: u8, gain: u8| average | passed_over << 2 | gain << 4;
+    let quarters = |n: i8| [(n + 2) as u8 * 4, 0];
+    let fine = |steps_of_15_hz: i16| (steps_of_15_hz | 1).to_le_bytes();
+    let mut x = 0x0F1E_2D3C_4B5A_6978u64;
+    let mut noise = |bytes: usize| -> Vec<u8> {
+        (0..bytes)
+            .map(|_| {
+                x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                (x >> 40) as u8
+            })
+            .collect()
+    };
+    let steady = |i: i8, q: i8, samples: usize| [i as u8, q as u8].repeat(samples);
+    // a carrier a quarter of the sample rate up: a quarter turn a sample
+    let quarter_up: Vec<u8> = (0..400).flat_map(|n| [[100u8, 0], [0, 100], [156, 0], [0, 156]][n % 4]).collect();
+    let mut add = |name: &str, first: u8, middle: [u8; 2], samples: &[u8]| add(out, "channel_cut", name.into(), &[&[first][..], &middle, samples].concat());
+    add("a-steady-value-in-the-middle", setup(2, 0, 0), quarters(0), &steady(50, -50, 400));
+    add("a-carrier-a-quarter-up-in-its-channel", setup(2, 0, 0), quarters(1), &quarter_up);
+    add("the-same-carrier-looked-for-a-quarter-down", setup(2, 0, 0), quarters(-1), &quarter_up);
+    add("the-same-carrier-and-a-channel-at-nought", setup(3, 1, 0), quarters(0), &quarter_up);
+    add("the-same-carrier-near-the-channels-middle", setup(3, 0, 0), fine(16_100), &quarter_up);
+    add("noise-every-sample-out", setup(0, 0, 0), quarters(2), &noise(1_000));
+    add("noise-averages-of-five", setup(1, 1, 3), quarters(-2), &noise(1_500));
+    add("noise-averages-of-64-raised-by-all-there-is", setup(3, 0, 8), quarters(1), &noise(3_000));
+    add("noise-in-a-channel-at-no-round-place", setup(2, 2, 2), fine(-12_345), &noise(3_000));
+    add("raised-past-the-edge", setup(2, 0, 3), quarters(0), &steady(100, 20, 300));
+    // forty samples each at the end of the range, I and Q both
+    let ends: Vec<u8> = (0..24).flat_map(|k| if k % 3 == 2 { [0x7f, 0x7f] } else { [0x80, 0x80] }).collect();
+    add("the-end-of-the-range", setup(3, 0, 8), [2 | quarters(0)[0], 0], &ends);
+    add("the-end-of-the-range-turned", setup(1, 0, 0), [2 | fine(8_000)[0], fine(8_000)[1]], &ends);
+    add("a-gain-that-is-refused", setup(0, 0, 9), quarters(0), &steady(1, 1, 9));
+    add("fewer-samples-than-one-that-goes-out", setup(3, 0, 0), quarters(0), &steady(9, 9, 60));
 }
 
 fn several_seeds(out: &mut Vec<Seed>) {

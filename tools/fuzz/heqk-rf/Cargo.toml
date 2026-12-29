@@ -245,3 +245,10 @@ path = "fuzz_targets/ship_samples.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "channel_cut"
+path = "fuzz_targets/channel_cut.rs"
+test = false
+doc = false
+bench = false
