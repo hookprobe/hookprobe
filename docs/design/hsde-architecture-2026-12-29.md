@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # HookProbe Security Data Engine (HSDE): architecture for review
 
-**Status:** Phase 1 of the operator's brief of 2026-12-29, for review. **No engine is built, and none is to be built before the operator has
-accepted this.** Measured figures and the first idea: [`heqk-event-store-2026-12-29.md`](heqk-event-store-2026-12-29.md).
+**Status:** ✅ **Accepted by the operator, 2026-12-29** ("Accept the design"), with all six points of section 13 as recommended there. Phase 1b may start. **Phase 2 waits** for Amendment A6 of ADR 0089, which K-NIR and the kernel session have to agree to first. Nothing here changes the kernel, and a CM5 run needs its own word.
+Measured figures and the first idea: [`heqk-event-store-2026-12-29.md`](heqk-event-store-2026-12-29.md).
 Words: *measured* = by us or by the named source; *estimate* = calculated here; *target* = wished, not shown.
 
 ## 0. The answer in short
@@ -131,7 +131,7 @@ Every event has: `id` (device, start number, counter), `kind`, `schema`, `tenant
 | Segment | One tenant, one kind, up to 65,536 events, never changed | Deleting by age or tenant drops whole segments |
 | Block | 1,024 values of one column | Fits the working memory |
 | Packing | Constant, list with numbers, difference to the smallest value; bits as needed; rare large values beside the block | Whole numbers only; choice by size per block |
-| Bit layout | **Interleaved** (32 lanes of 32 values, after FastLanes) | Measured: reading two columns 3 times faster than the plain layout, on the Mac. To be confirmed on the A76 before the format is fixed |
+| Bit layout | **Interleaved** (32 lanes of 32 values, after FastLanes) | Measured on the Mac: about twice as fast to read as the plain layout (`hsde-store`, the same numbers in both). To be confirmed on the A76 before the format is fixed |
 | Text | List of texts per segment; long rare texts packed with an existing small library | |
 | Index | Smallest and largest time per block; the sorted address list, which says exactly whether an address is there | A filter would only save reading that list |
 | Prepared answers | A sum per block for counted columns; one line per relation (K-NIR's edge kinds), sorted by both ends | Measured on data shaped like a home: 2 bytes an event; 14 to 480 times faster than reading the events |
@@ -273,7 +273,7 @@ Licences were read on the crates' pages; `cargo deny` decides before anything is
 **First targets, not shown:** lookup under 1 ms (p95), groups under 100 ms (p95) over 24 hours, 16 MB for one home and 64 MB for a large site, no lost event unseen.
 **Stop rule after 1b:** if the six questions over one day at the real event rate take more than 1 second on the CM5, the design is wrong and comes back here.
 
-## 13. For the operator to decide
+## 13. Decided by the operator, 2026-12-29: yes to all six
 
 1. **The design as a whole,** so that Phase 1b and 2 may start.
 2. **How much a power cut may cost:** proposed up to 60 seconds of ordinary events; alerts, actions and sign-ins are saved at once. (The first draft said 5 seconds; that wears the disk 12 times more.)

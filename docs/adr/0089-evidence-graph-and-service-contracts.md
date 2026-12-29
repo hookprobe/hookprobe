@@ -674,6 +674,23 @@ sign-in into a full table about 28 µs; **not timed on the CM5.** After a restar
 sessions again. The table refuses a name because it has no field for one. It **cannot** tell a digest
 from a piece of a cookie: that stays the kernel's duty.
 
+## Amendment A6 — D1: the graph gets a long memory, not a second store (direction accepted by the operator 2026-12-29; waits for K-NIR and HomePods)
+
+The operator accepted the design of the event store HSDE
+([`hsde-architecture-2026-12-29.md`](../design/hsde-architecture-2026-12-29.md)) on 2026-12-29. D1 says "No second store is created
+for self-healing, for Neuro or for the Conductor". **Proposed addition to D1:**
+
+> Events may be kept in one event store on the device's disk (HSDE). It is the long memory of this graph and not a graph of its own.
+
+1. **Vocabulary.** HSDE uses the node and edge kinds of D1. A new kind is an amendment here, never there.
+2. **Classes.** D2 holds unchanged. The class comes from the writer's right. An `Inferred` event raises no alert.
+3. **One way in for the reader.** Mission Control reads the graph and its history through the kernel's routes (D4).
+4. **Nothing depends on it.** If HSDE is down, the graph, the reflex and the supervisor go on. A walk past the window then says that the history is not available.
+5. **Limits.** The limits per device of A2.3 also hold for the relations HSDE prepares, and refusals are counted and shown.
+6. **What stays where it is:** the sealed evidence log is the record of detections; the record of who did what (ADR 0092 D9, `os/kernel/actlog`) is its own store. HSDE may hold a copy to search.
+
+**Open, for HomePods and K-NIR:** whether the graph is filled from the last 7 days after a restart, or starts empty as today.
+
 ## State of the work against D10's gates (2026-12-20)
 
 A record, not a decision. It is what HomePods' bench tests show today, read against D10, so that what is
