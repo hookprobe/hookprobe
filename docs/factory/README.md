@@ -301,6 +301,9 @@ files each one changes, and compares them with the files of its own patch. A ren
   closed issues too, so a recurrence is filed again.
   Red and then green on the same commit means that the test is unsteady: `tools/ci/heal/unsteady.py` opens one issue
   for each such test (label `unsteady-test`), and opens it again or adds to it when it happens again.
+  A pull request that conflicts with main only because the one it was built on was squash-merged gets main merged in by
+  `auto-merge.yml` (`pr_heal.py unstack`, no model): it is proven that the branch has the merged change already. Any other conflict
+  is left to a person.
 
 What it does not cover:
 

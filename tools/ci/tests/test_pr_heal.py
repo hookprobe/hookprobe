@@ -1,5 +1,7 @@
 """pr_heal.py (ADR 0084 Amendment A3): a red pull request that is not a draft is repaired on its own branch; when main
 was the cause, main is merged in and no model runs. The end-to-end checks are trace_drill.py's pull-request scenarios."""
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -158,6 +160,105 @@ class Base(unittest.TestCase):
             self.assertEqual(made[0], made[1])
             self.assertEqual(g(d + "/one", "rev-list", "--parents", "-1", made[0]).split()[1:], [head, main])
             self.assertEqual(g(d + "/one", "show", made[0] + ":a"), "4")
+
+
+class Unstack(unittest.TestCase):
+    """2026-12-29, #3213: built on #3199, which was squash-merged. Nine files in conflict, and nothing in question."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.origin, work, self.n = os.path.join(tmp.name, "o.git"), os.path.join(tmp.name, "w"), 0
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", self.origin], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", work], check=True)
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        os.chdir(work)
+        for k, v in (("user.name", "t"), ("user.email", "t@example.org"), ("commit.gpgsign", "false")):
+            ph.git("config", k, v)
+        ph.git("remote", "add", "origin", self.origin)
+        self.save("start", a="1\n", b="1\n")
+        ph.git("switch", "-q", "-c", "one")
+        self.save("part 1", a="1\none\n")
+        self.save("part 2", a="1\none, better\n")
+        ph.git("push", "-q", "origin", "one:refs/pull/1/head")
+        ph.git("switch", "-q", "-c", "two")
+        self.save("two", a="1\none, better, and two\n")
+        ph.git("switch", "-q", "main")
+        self.save("elsewhere", b="2\n")
+
+    def save(self, message, **files):
+        for name, text in files.items():
+            with open(name, "w", encoding="utf-8") as f:
+                f.write(text)
+        ph.git("add", "-A")
+        ph.git("commit", "-q", "-m", message)
+
+    def squash(self, **edited):
+        ph.git("merge", "-q", "--squash", "one")
+        self.save("The first (#1)", **edited)
+
+    def go(self, pr=None, mergeable="false", late=False):
+        ph.git("push", "-q", "origin", "main", "two")
+        pr = dict(PR, number=2, ref="two", sha=ph.git("rev-parse", "two"), **(pr or {}))
+        if late:
+            ph.git("switch", "-q", "two")
+            self.save("somebody was quicker", c="x")
+            ph.git("push", "-q", "origin", "two")
+
+        def hub(*a):
+            return mergeable if a[-1] == ".mergeable" else json.dumps(pr)
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            failed = ph.unstack("o/r", "main", hub)
+        new = ph.git("ls-remote", "origin", "refs/heads/two").split()[0]
+        return failed, said.getvalue(), new, pr["sha"]
+
+    def test_main_is_merged_in_without_a_question(self):
+        self.squash()
+        self.save("later", b="3\n")
+        main, two = ph.git("rev-parse", "main"), ph.git("rev-parse", "two")
+        with self.assertRaisesRegex(RuntimeError, "conflicts with main"):
+            ph.merged_base(two, main)
+        failed, said, new, old = self.go()
+        self.assertEqual((failed, ph.git("show", f"{new}:a"), ph.git("show", f"{new}:b")), (0, "1\none, better, and two", "3"), said)
+        for part in (old, main):
+            self.assertEqual(ph.git("merge-base", new, part), part)
+        self.assertEqual(ph.git("diff", "--name-only", main, new), "a")
+
+    def left(self, word, **kw):
+        failed, said, new, old = self.go(**kw)
+        self.assertEqual((failed, new), (0, old))
+        self.assertIn(word, said)
+
+    def test_a_real_conflict_stays(self):
+        self.save("the same line", a="1\nsomething else\n")
+        self.left("a real conflict")
+
+    def test_a_real_conflict_behind_it_stays(self):
+        self.squash()
+        self.save("the same line", a="1\nsomething else\n")
+        self.left("conflicts with main")
+
+    def test_a_squash_that_somebody_edited(self):
+        self.squash(a="1\none, edited while merging\n")
+        self.left("was changed while it was merged")
+
+    def test_who_is_left_alone(self):
+        self.squash()
+        for kw in ({"mergeable": "null"}, {"mergeable": "true"}, {"pr": {"draft": True}}, {"pr": {"base": "one"}}):
+            self.left("", **kw)
+
+    def test_a_push_in_between_stays(self):
+        self.squash()
+        failed, said, new, old = self.go(late=True)
+        self.assertEqual((failed, ph.git("log", "-1", "--format=%s", new)), (1, "somebody was quicker"))
+        self.assertIn("could not be pushed", said)
+
+    def test_the_workflow_runs_it_from_main(self):
+        with open(os.path.join(HEAL, "..", "..", "..", ".github", "workflows", "auto-merge.yml"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertLess(text.index("pr_heal.py conflicts"), text.index("pr_heal.py unstack"))
+        self.assertEqual(text.count("ref: ${{ github.event.repository.default_branch }}"), text.count("uses: actions/checkout"))
 
 
 class Elsewhere(unittest.TestCase):

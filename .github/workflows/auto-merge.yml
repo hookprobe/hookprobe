@@ -43,3 +43,27 @@ jobs:
         run: |
           [ -n "$GH_TOKEN" ] || { echo "::error::AUTOFIX_TOKEN is not set: nothing was changed"; exit 1; }
           python3 -I tools/ci/auto_merge.py --repo "$GITHUB_REPOSITORY"
+      # A conflict stops the checks and the merge. One kind needs no thought: the pull request was built on another one
+      # that was squash-merged since, and git takes the same change for two. pr_heal.py proves that and merges main in.
+      - id: conflicts
+        name: "which pull requests conflict with main"
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.AUTOFIX_TOKEN }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          PRS=$(python3 -I tools/ci/heal/pr_heal.py conflicts --repo "$GITHUB_REPOSITORY" --default-branch "$DEFAULT_BRANCH")
+          echo "conflicts: ${PRS:-none}"
+          echo "prs=$PRS" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 - with the history, and the token to push with
+        if: always() && steps.conflicts.outputs.prs != ''
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          token: ${{ secrets.AUTOFIX_TOKEN }}
+      - name: "merge main into those built on a merged pull request"
+        if: always() && steps.conflicts.outputs.prs != ''
+        env:
+          GH_TOKEN: ${{ secrets.AUTOFIX_TOKEN }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: python3 -I tools/ci/heal/pr_heal.py unstack --repo "$GITHUB_REPOSITORY" --default-branch "$DEFAULT_BRANCH"

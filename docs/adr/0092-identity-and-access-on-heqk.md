@@ -27,25 +27,20 @@ The part that decides who gets in is the part we watch least.
 
 | Part | Does | When it fails |
 |---|---|---|
-| `el0-iam`, a new isolated server | Checks passkeys and recovery codes. Holds no session | No new sign-in |
-| Kernel | Keeps sessions and roles, and gives the final yes or no on every request | Nothing is served |
-| Owner key | Always signs in on the device itself, and alone signs network, Wi-Fi and policy files | The device must be claimed again |
+| `el0-iam`, a new isolated server | All of `os/kernel/idhost`: checks passkeys, keeps sessions and roles, takes changes | Accounts cannot sign in and are signed out. The kernel and the owner key's way in go on |
+| Kernel | Network, clock, random numbers, the note and the record. Asks "who is this token?" on every request, and **keeps one line per session**: digest of the token, person, role, start | Nothing is served |
+| Owner key | Always signs in on the device itself, without `el0-iam`, and alone signs network, Wi-Fi and policy files | The device must be claimed again |
 
 It is not part of the HTTPS server: the code that reads bytes from strangers must not share memory with the code that checks identities.
 **A signed-in user, admin included, can never replace the owner's signature.**
 
-**Proposed change of D1, 2026-12-29. Not decided by the operator; the table above holds until then.** The code of step 3 does checking,
-sessions, roles and the order of writes in one place, and the kernel session agrees to run all of it in `el0-iam`:
-
-| Part | Does | When it fails |
-|---|---|---|
-| `el0-iam` | All of `os/kernel/idhost`: checks, sessions, roles, changes | Accounts cannot sign in and are signed out. The kernel and the owner key's way in go on |
-| Kernel | Network, clock, random numbers, the note and the record. Asks "who is this token?" on every request, and **keeps one line per session**: digest of the token, person, role, start. It writes the line only after the sign-in is on record | Nothing is served |
-| Owner key | As above. Its way in does not touch `el0-iam` | As above |
+**Changed by the operator on 2026-12-29.** Before, `el0-iam` was only to check passkeys, and the kernel was to keep sessions and roles.
+The code of step 3 does checking, sessions, roles and the order of writes in one place, so all of it runs in the isolated server:
 
 - **Why the line:** a taken-over server could otherwise answer "that is the admin" to any token. The answer must fit the line: the same
   person, never a higher role than at sign-in. If it does not, the request is refused and that is an event. A taken-over server could still
-  sign somebody in, as it could before this change, but not without leaving a record.
+  sign somebody in, as it could before this change, but not without leaving a record: the kernel writes the line only after the sign-in
+  is on record.
 - **After a crash** the server goes on with the bytes it kept after the last call that ended well, so that nobody gets fresh tries at
   guessing by crashing it. Two crashes in a row on the same bytes: it starts empty, and everybody signs in again.
 - **Open:** how long a call with a signature check takes on the device. It runs on the core that also serves the Wi-Fi.
@@ -292,7 +287,13 @@ key for HTTPS.
 2. Step 1 may add a detection for many refused sign-ins. It reports and blocks nothing.
 3. Every admin gets a hardware security key (D2).
 4. The cloud service keeps its identity data in an external database (D9).
-5. Records of who did what are kept for one year.
+5. Records of who did what are kept for one year. Confirmed 2026-12-29.
+
+2026-12-29:
+
+6. All of sign-in runs in the isolated server, and the kernel keeps one line per session (D1).
+7. A factory reset erases the device's record of who did what: the device may go to somebody else. The record of a cloud customer is in
+   the database, and no device's reset touches it.
 
 ## Sources
 
