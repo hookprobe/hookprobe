@@ -35,5 +35,5 @@ for i in $(seq 1 90); do
   sleep 1
 done
 rights=$("$oci" exec "$name" mysql -h127.0.0.1 -uroot -N -e "SHOW GRANTS FOR 'connector'@'%'")
-[ "$(grep -c GRANT <<<"$rights")" = 3 ] && grep -q 'GRANT SELECT, INSERT ON `identity`.`changes`' <<<"$rights" && grep -q 'GRANT SELECT, INSERT, UPDATE, DELETE ON `identity`.`names`' <<<"$rights" || { echo "with-mysql: rights: $rights" >&2; exit 1; }
+[ "$(grep -c GRANT <<<"$rights")" = 4 ] && grep -q 'GRANT SELECT, INSERT ON `identity`.`changes`' <<<"$rights" && grep -q 'GRANT SELECT, INSERT (`number`, `record`, `tenant`) ON `identity`.`entries`' <<<"$rights" && grep -q 'GRANT SELECT, INSERT, UPDATE, DELETE ON `identity`.`names`' <<<"$rights" || { echo "with-mysql: rights: $rights" >&2; exit 1; }
 IDSTORE_TEST_PORT=$port IDSTORE_TEST_CA=$tmp/ca.pem IDSTORE_TEST_OTHER_CA=$tmp/other.pem "$@"

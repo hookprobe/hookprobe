@@ -87,7 +87,13 @@ impl Client {
         self.reply().unwrap()
     }
     pub fn add(&mut self, tenant: u8, number: u64, record: &[u8]) -> Reply<'static> {
-        match Reply::decode(&self.ask(&Request::Add { tenant: self::tenant(tenant), number, record })).unwrap() {
+        self.append(&Request::Add { tenant: self::tenant(tenant), number, record })
+    }
+    pub fn log(&mut self, tenant: u8, number: u64, entry: &[u8]) -> Reply<'static> {
+        self.append(&Request::Log { tenant: self::tenant(tenant), number, entry })
+    }
+    fn append(&mut self, q: &Request) -> Reply<'static> {
+        match Reply::decode(&self.ask(q)).unwrap() {
             Reply::Kept => Reply::Kept,
             Reply::Taken => Reply::Taken,
             Reply::Gap => Reply::Gap,
@@ -116,6 +122,26 @@ impl Client {
                 return out;
             }
         }
+    }
+    /// Every entry of a customer's record, page by page.
+    pub fn logged(&mut self, tenant: u8) -> Vec<(u64, Vec<u8>)> {
+        let mut out: Vec<(u64, Vec<u8>)> = vec![];
+        loop {
+            let r = self.ask(&Request::Logged { tenant: self::tenant(tenant), from: out.last().map_or(0, |l| l.0 + 1) });
+            let Some(Reply::Page(p)) = Reply::decode(&r) else { panic!("{r:?}") };
+            let before = out.len();
+            out.extend(p.map(|e| numbered(e).map(|(n, b)| (n, b.to_vec())).unwrap()));
+            if out.len() == before {
+                return out;
+            }
+        }
+    }
+    pub fn last_logged(&mut self, tenant: u8) -> Option<(u64, Vec<u8>)> {
+        let r = self.ask(&Request::LastLogged { tenant: self::tenant(tenant) });
+        let Some(Reply::Page(mut p)) = Reply::decode(&r) else { panic!("{r:?}") };
+        let last = p.next().map(|e| numbered(e).map(|(n, b)| (n, b.to_vec())).unwrap());
+        assert_eq!(p.next(), None);
+        last
     }
     /// Everything of a customer, page by page. `None`: unavailable.
     pub fn all(&mut self, tenant: u8) -> Option<Vec<Vec<u8>>> {
@@ -180,5 +206,16 @@ pub fn behaves(at: SocketAddr) {
     let want: Vec<(u64, Vec<u8>)> = (1..=150).filter(|n| *n != 6).map(|n| (n, if n == 3 { b"new".to_vec() } else { long.clone() })).collect();
     assert_eq!(c.names(1), want);
     assert_eq!(c.names(2), [(3, b"of another customer".to_vec())]);
+    assert_eq!(c.all(1).map(|a| a.len()), Some(91));
+    // the record of who did what: a list of its own, by the same rules
+    assert_eq!((c.last_logged(1), c.logged(1)), (None, vec![]));
+    assert_eq!((c.log(1, 0, b"zero"), c.log(1, 2, b"two")), (Reply::Gap, Reply::Gap));
+    let long: Vec<u8> = (0..MAX_ENTRY).map(|i| i as u8).collect();
+    for n in 1..=80 {
+        assert_eq!(c.log(1, n, &long[n as usize..]), Reply::Kept);
+    }
+    assert_eq!((c.log(1, 80, &long[80..]), c.log(1, 80, b"other"), c.log(1, 82, b"far")), (Reply::Kept, Reply::Taken, Reply::Gap));
+    assert_eq!(c.logged(1), (1..=80).map(|n| (n, long[n as usize..].to_vec())).collect::<Vec<_>>());
+    assert_eq!((c.last_logged(1), c.last_logged(2)), (Some((80, long[80..].to_vec())), None));
     assert_eq!(c.all(1).map(|a| a.len()), Some(91));
 }

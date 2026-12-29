@@ -11,10 +11,13 @@
 //!    [`Need::Keep`]: keep the note in the device's sealed store, whole and in place of the one before, and call
 //!    [`Host::kept`] when it is safely there, not only in a cache. Never let an older note end up over a newer one;
 //!    [`Need::Send`]: send the bytes to the identity store, and give its answer (or
-//!    `None`) to [`Host::replied`], again and again while that says `true`. Give back the [`Job`] with it. [`Need::Tell`]: put the events on record.
+//!    `None`) to [`Host::replied`], again and again while that says `true`. Give back the [`Job`] with it. [`Need::Tell`]: put the events on record,
+//!    which [`record`] does.
 //! 2. Give a fresh random number wherever one is asked for. Without a source that is known to be random, do not call.
 //! 3. Give every browser a random visitor number in a cookie, and the session token in another one (`Secure`, `HttpOnly`,
 //!    `SameSite=Strict`), and take requests only from the site's own origin.
+//!    The token is the caller's own number: put the sign-in on record first, and only then give the token to the browser. If the
+//!    record cannot be written, call [`Host::sign_out`]. So nobody holds a token that works without a record.
 //! 4. Call [`Host::owner_change`] and [`Host::resume`] only for somebody who is at the device or has proven the owner key.
 //! 5. Tell a stranger only "refused". The reasons come out of [`Host::event`]; [`Event::alert`] says which of them somebody
 //!    must be told about at once.
@@ -30,6 +33,9 @@
 //! A note that is gone for good (another device, a broken store) is no first start either: with [`Start::NoNote`] the chain is
 //! read and nobody gets in, until the owner key has signed that it ends where it should ([`Host::the_end`], [`Host::resume`]).
 //!
+//! All of a [`Host`] is in the [`Host`]: it borrows nothing and points to nothing. An isolated server can work on a copy and keep
+//! it after every call that ended well, so that a crash does not give anybody fresh tries at guessing.
+//!
 //! A customer with 16 people takes about 60 KB. The calls need less than 16 KB of stack (measured on x86-64, release build).
 //!
 //! Not kept over a restart: sessions, open questions, a proposal that waits for a second admin, what [`watch`] has counted,
@@ -39,6 +45,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::arithmetic_side_effects)]
 
+pub mod record;
 pub mod watch;
 
 use heqk_iam::{Author, Desk, Ended, Refusal, Session, Step, Time, Visitor, Waiting, Why};
@@ -55,6 +62,8 @@ pub const RETRY_SECS: u64 = 2;
 pub const JOB_SECS: u64 = 60;
 /// The longest note: version, customer, number and digest of the last change, and the change that is being written.
 pub const MAX_NOTE: usize = NOTE_HEAD + heqk_idstore::MAX_RECORD;
+/// The longest `https://` name of a site.
+pub const MAX_ORIGIN: usize = 128;
 const NOTE_HEAD: usize = 1 + 16 + 8 + 32;
 const NOTE_VERSION: u8 = 1;
 /// What the owner key signs when a note is gone: this, customer, number and digest of the last change, its time, and the random
@@ -72,6 +81,7 @@ const PEOPLE: u8 = 1;
 const SECOND: u8 = 2;
 const NAMES: u8 = 3;
 const CHANGES: u8 = 4;
+const RECORD: u8 = 5;
 
 const _: () = assert!(MAX_RECORD + SEAL <= heqk_idstore::MAX_RECORD && heqk_idstore::MAX_REQUEST <= MAX_NOTE);
 
@@ -189,6 +199,10 @@ pub enum Event {
     Resumed(u64),
     /// This looks like an attack.
     Attack(Finding),
+    /// This person gives themselves a name. The record has numbers only, so who a number is has to be on record too.
+    Named(u64),
+    /// An admin deletes a name.
+    NameDropped { by: u64, whom: u64 },
 }
 
 impl Event {
@@ -206,6 +220,20 @@ impl Event {
             },
             _ => false,
         }
+    }
+
+    /// Whose doing it is, where one person could do a lot of it.
+    fn person(&self) -> Option<u64> {
+        match self {
+            Event::SignedIn(user) | Event::SignedOut(user) | Event::SessionEnded(user, _) | Event::Named(user) => Some(*user),
+            Event::Refused(r) => r.user,
+            _ => None,
+        }
+    }
+
+    /// Something that only an admin can cause.
+    fn of_admin(&self) -> bool {
+        matches!(self, Event::Proposed { .. } | Event::NameDropped { .. })
     }
 
     fn class(&self) -> usize {
@@ -284,10 +312,28 @@ struct Open {
     session: Session,
 }
 
+/// The site, as a [`Site`] of our own.
+struct Name {
+    origin: [u8; MAX_ORIGIN],
+    len: usize,
+    rp_id_hash: [u8; 32],
+}
+impl Name {
+    fn new(site: Site) -> Option<Self> {
+        let mut origin = [0; MAX_ORIGIN];
+        origin.get_mut(..site.origin.len())?.copy_from_slice(site.origin.as_bytes());
+        Some(Name { origin, len: site.origin.len(), rp_id_hash: *site.rp_id_hash })
+    }
+    /// Damaged, it is a site that nobody has a passkey for.
+    fn get(&self) -> Site<'_> {
+        Site { origin: self.origin.get(..self.len).and_then(|o| core::str::from_utf8(o).ok()).unwrap_or(""), rp_id_hash: &self.rp_id_hash }
+    }
+}
+
 /// One customer: `U` people, `K` passkeys, `Q` open questions, `S` sessions (at least [`PER_PERSON`] for everybody).
-pub struct Host<'a, const U: usize, const K: usize, const Q: usize, const S: usize> {
+pub struct Host<const U: usize, const K: usize, const Q: usize, const S: usize> {
     tenant: [u8; 16],
-    site: Site<'a>,
+    site: Name,
     /// `None`: not started.
     key: Option<CustomerKey>,
     log: Log<U, K>,
@@ -316,7 +362,7 @@ pub struct Host<'a, const U: usize, const K: usize, const Q: usize, const S: usi
     record: [u8; MAX_RECORD],
     watch: Watch<U>,
     events: [Option<Event>; EVENTS],
-    missed: u32,
+    missed: [u32; record::CLASSES],
 }
 
 const NOWHERE: Head = Head { number: u64::MAX, digest: [0; 32] };
@@ -352,13 +398,13 @@ fn takes(c: &Change) -> Option<u64> {
     matches!(what, What::KeyRemoved | What::Role(_) | What::Recovered | What::Removed).then_some(whom)
 }
 
-impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a, U, K, Q, S> {
+impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, Q, S> {
     /// Nobody's yet: it does nothing and lets nobody in before [`start`](Self::start).
     pub const fn empty() -> Self {
         const { assert!(S / PER_PERSON >= U, "a session too few: people would end each other's") };
         Host {
             tenant: [0; 16],
-            site: Site { origin: "", rp_id_hash: &[0; 32] },
+            site: Name { origin: [0; MAX_ORIGIN], len: 0, rp_id_hash: [0; 32] },
             key: None,
             log: Log::new([0; 16], [0; 32]),
             desk: Desk::new(),
@@ -379,13 +425,14 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
             record: [0; MAX_RECORD],
             watch: Watch::new(),
             events: [None; EVENTS],
-            missed: 0,
+            missed: [0; record::CLASSES],
         }
     }
 
-    /// Once. `false`: it has started already, or this is not a note of this customer. Raise an alert then; it stays empty, and
+    /// Once. `false`: it has started already, the site's name is longer than [`MAX_ORIGIN`], or this is not a note of this customer. Raise an alert then; it stays empty, and
     /// may be started without the note.
-    pub fn start(&mut self, tenant: [u8; 16], owner: [u8; 32], site: Site<'a>, key: CustomerKey, start: Start) -> bool {
+    pub fn start(&mut self, tenant: [u8; 16], owner: [u8; 32], site: Site, key: CustomerKey, start: Start) -> bool {
+        let Some(site) = Name::new(site) else { return false };
         if self.key.is_some() || !self.log.start(tenant, owner) {
             return false;
         }
@@ -599,8 +646,8 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
         first
     }
 
-    /// How many events found no room since the last call.
-    pub fn missed(&mut self) -> u32 {
+    /// How many events found no room since the last call: refusals, what signed-in people did, attacks, changes.
+    pub fn missed(&mut self) -> [u32; record::CLASSES] {
         core::mem::take(&mut self.missed)
     }
 
@@ -625,7 +672,7 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
 
     /// Take note of the pending record's touches, before anybody signs in: it stays good while their passkeys count on.
     fn hold(&mut self) -> bool {
-        self.mine().and_then(|n| self.record.get(..n)).is_some_and(|r| self.log.accept(r, &self.site).is_ok())
+        self.mine().and_then(|n| self.record.get(..n)).is_some_and(|r| self.log.accept(r, &self.site.get()).is_ok())
     }
 
     /// Open the pending record. Returns its length.
@@ -642,7 +689,7 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
         let (digest, change) = read(record)?;
         let (whom, what) = told(&change);
         let (was, known) = (admin(&self.log, whom), self.log.memory().head.number);
-        self.log.apply(record, &self.site).ok()?;
+        self.log.apply(record, &self.site.get()).ok()?;
         if change.number > known {
             // Only the announced one can be new. Also after a restart: nobody has been told of it yet.
             let e = Event::Changed { number: change.number, by: change.author, whom, what, admin_less: was && !admin(&self.log, whom) };
@@ -662,7 +709,11 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
         let room = self.room(e.class()) > 0;
         match self.events.iter_mut().find(|e| e.is_none()).filter(|_| room) {
             Some(place) => *place = Some(e),
-            None => self.missed = self.missed.saturating_add(1),
+            None => {
+                if let Some(n) = self.missed.get_mut(e.class()) {
+                    *n = n.saturating_add(1);
+                }
+            }
         }
     }
 
@@ -772,7 +823,7 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
     /// stays here.
     pub fn sign_in(&mut self, v: Visitor, touch: &Touch, time: Time, token: &[u8; 32]) -> Result<(u64, Role), No> {
         self.known()?;
-        let r = self.desk.sign_in(&mut self.log, v, touch, time, &self.site);
+        let r = self.desk.sign_in(&mut self.log, v, touch, time, &self.site.get());
         let (session, role) = self.no(r, v, time)?;
         let user = session.user;
         if self.on_the_way_out(user) {
@@ -837,7 +888,7 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
     /// The action that was confirmed, and the role of who confirmed it. Compare the action, and do it once.
     pub fn confirm(&mut self, token: &[u8; 32], v: Visitor, touch: &Touch, time: Time) -> Result<([u8; 32], Role), No> {
         let (s, role) = self.session(token, v, time)?;
-        let r = self.desk.confirm(&mut self.log, v, &s, touch, time, &self.site);
+        let r = self.desk.confirm(&mut self.log, v, &s, touch, time, &self.site.get());
         self.no(r, v, time).map(|action| (action, role))
     }
 
@@ -859,7 +910,7 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
     /// The new passkey. Next it has to approve its own change: the page asks for exactly that passkey.
     pub fn new_key(&mut self, v: Visitor, client_data: &[u8], attestation: &[u8], time: Time) -> Result<[u8; 32], No> {
         self.free()?;
-        let r = self.desk.new_key(&self.log, v, client_data, attestation, time, &self.site);
+        let r = self.desk.new_key(&self.log, v, client_data, attestation, time, &self.site.get());
         self.no(r, v, time)
     }
 
@@ -894,7 +945,7 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
         self.free()?;
         self.not_taken(v, time)?; // before the touch is taken note of, in place of the one that waits
         let author = self.desk.asked(v).map(|(_, c)| c.author).filter(|a| *a != OWNER);
-        let r = self.desk.approve(&mut self.log, v, proof, self.second.as_ref(), time, &self.site, &mut self.record).map_err(|r| Refusal { user: r.user.or(author), ..r });
+        let r = self.desk.approve(&mut self.log, v, proof, self.second.as_ref(), time, &self.site.get(), &mut self.record).map_err(|r| Refusal { user: r.user.or(author), ..r });
         let step = self.no(r, v, time)?;
         self.go_on(step, v, time)
     }
@@ -938,7 +989,7 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
         let w = self.second.as_ref().ok_or(No::NothingWaits)?;
         // whose passkey it is: the first admin's touch was good when it was kept, so a copy is this one
         let user = self.log.credential(touch.credential_id).map(|c| c.0);
-        let r = self.desk.approve_second(&mut self.log, v, w, touch, time, &self.site, &mut self.record).map_err(|r| Refusal { user: r.user.or(user), ..r });
+        let r = self.desk.approve_second(&mut self.log, v, w, touch, time, &self.site.get(), &mut self.record).map_err(|r| Refusal { user: r.user.or(user), ..r });
         let step = self.no(r, v, time)?;
         self.go_on(step, v, time)
     }
@@ -954,7 +1005,7 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
         let by = change.author;
         if second {
             let earlier = self.second.as_ref().filter(|w| w.open(&self.log, time).is_some()).map(Waiting::until);
-            self.second = Waiting::new(&self.log, record, time, &self.site);
+            self.second = Waiting::new(&self.log, record, time, &self.site.get());
             if let (Some(w), Some(until)) = (&mut self.second, earlier) {
                 w.not_after(until);
             }
@@ -991,6 +1042,22 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
         Ok(self.log.users().map(|(user, role)| (user, role, self.log.confirmed(user).unwrap_or(0))))
     }
 
+    // ------------------------------------------------------------ the record of who did what
+
+    /// The request for a page of the record, for an admin: the entries from this number on. The caller sends it and opens each
+    /// one with [`Host::recorded`]. Their numbers must follow each other.
+    pub fn ask_record(&mut self, token: &[u8; 32], v: Visitor, from: u64, time: Time, out: &mut [u8]) -> Result<usize, No> {
+        self.admin(token, v, time, RECORD)?;
+        Request::Logged { tenant: self.tenant, from }.encode(out).ok_or(No::Refused(Why::Space.into()))
+    }
+
+    /// Open one item of that page. `None`: this customer's device did not write it.
+    pub fn recorded<'b>(&self, item: &[u8], out: &'b mut [u8; record::MAX_PLAIN]) -> Option<record::Entry<'b>> {
+        let (number, sealed) = heqk_idstore::numbered(item)?;
+        let n = self.key.as_ref()?.open(Kind::Entry, &self.tenant, number, sealed, out)?;
+        record::Entry::read(number, out.get(..n)?)
+    }
+
     // ------------------------------------------------------------ names, which are not part of the chain
 
     /// The request that keeps this person's own name. The caller sends it and judges the answer.
@@ -1000,13 +1067,17 @@ impl<'a, const U: usize, const K: usize, const Q: usize, const S: usize> Host<'a
         let mut sealed = [0; MAX_NAME];
         let n = self.key.as_ref().and_then(|k| k.seal(Kind::Name, &self.tenant, person, name, &mut sealed)).ok_or(space)?;
         let name = sealed.get(..n).ok_or(space)?;
-        Request::SetName { tenant: self.tenant, person, name }.encode(out).ok_or(space)
+        let n = Request::SetName { tenant: self.tenant, person, name }.encode(out).ok_or(space)?;
+        self.tell(Event::Named(person));
+        Ok(n)
     }
 
     /// The request that deletes a name, by an admin.
     pub fn drop_name(&mut self, token: &[u8; 32], v: Visitor, person: u64, time: Time, out: &mut [u8]) -> Result<usize, No> {
-        self.admin(token, v, time, NAMES)?;
-        Request::DropName { tenant: self.tenant, person }.encode(out).ok_or(No::Refused(Why::Space.into()))
+        let by = self.admin(token, v, time, NAMES)?.user;
+        let n = Request::DropName { tenant: self.tenant, person }.encode(out).ok_or(No::Refused(Why::Space.into()))?;
+        self.tell(Event::NameDropped { by, whom: person });
+        Ok(n)
     }
 
     /// The request for the names from this person on, by an admin.

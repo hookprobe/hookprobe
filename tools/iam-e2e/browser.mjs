@@ -178,6 +178,26 @@ try {
   const sealedNames = (await ana.do('post', '/stored-names')).bytes;
   check(sealedNames.length > 100 && !sealedNames.includes(text('Example')) && !sealedNames.includes(text('Bob')), 'the database holds no readable name');
 
+  // the record of who did what
+  await later(60);
+  const record = async (u) => {
+    const all = {};
+    for (let from = 0; ;) {
+      const page = await u.do('post', '/record', { from: N(from) });
+      const keys = Object.keys(page).filter((k) => k !== 'ended');
+      for (const k of keys) all[k.slice(5)] = Buffer.from(page[k], 'hex').toString();
+      if (+page.ended) return all;
+      if (!keys.length) throw new Error('the end of the record is missing');
+      from = Math.max(...keys.map((k) => +k.slice(5))) + 1;
+    }
+  };
+  const inOrder = (r) => Object.keys(r).every((k, i) => +k === i + 1);
+  const before = await record(ana);
+  check(inOrder(before) && Object.values(before).join().includes('SignedIn(1)'), `an admin reads the record of who did what (${Object.keys(before).length} entries)`);
+  await refused(bob.do('post', '/record', { from: N(0) }), 'NotAllowed', 'somebody else does not');
+  const sealedRecord = (await ana.do('post', '/stored-record')).bytes;
+  check(sealedRecord.length > 1000 && !sealedRecord.includes('7f000001'), 'the database holds no readable entry');
+
   // the device starts again, in the middle of a change that never reached the store
   await stop(db);
   await refused(ana.do('change', 'role', { user: invited, role: '02' }), '', 'a change on its way when the power goes');
@@ -222,6 +242,14 @@ try {
 
   const events = Buffer.from((await ana.do('post', '/events')).events, 'hex').toString();
   check([`Changed { number: 12, by: 0, whom: ${cidNo}, what: Recovered, admin_less: true }`, `Changed { number: 15, by: 1, whom: ${invited}, what: Removed, admin_less: false }`, `SessionEnded(${invited}, Person)`, 'Attack(Finding { kind: SessionElsewhere, user: Some(1)', `Changed { number: 11, by: 1, whom: ${invited}, what: Role(Analyst)`].every((e) => events.includes(e)) && !events.includes('Example'), `what happened is on record, by numbers and without names`);
+
+  await later(60);
+  const after = await record(ana);
+  const lines = Object.values(after).join('\n');
+  check(inOrder(after) && Object.keys(before).every((k) => after[k] === before[k]) && lines.includes('SignedIn(1)'), `the record outlives the restart (${Object.keys(after).length} entries)`);
+  const changes = [...new Set([...lines.matchAll(/Changed { number: (\d+)/g)].map((m) => +m[1]))];
+  check(changes.join() === Array.from({ length: 15 }, (_, i) => i + 1).join() && !lines.includes('Example'), 'and has all 15 changes in order, by numbers and without names');
+  check(!os.out.includes('the record:'), 'nothing is wrong with it');
 
   // somebody cuts the last change off the store: the device remembers it. Here the note is made one change newer.
   await stop(os);

@@ -42,6 +42,11 @@ pub trait Store {
     fn set_name(&mut self, tenant: &[u8; 16], person: u64, name: Option<&[u8]>) -> Result<(), Down>;
     /// The names from this person on, by number, until `take` returns `false`. An entry is the person's number and the name.
     fn names(&mut self, tenant: &[u8; 16], from: u64, take: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), Down>;
+    /// Add to the record of who did what, by the rules of [`Store::add`].
+    fn log(&mut self, tenant: &[u8; 16], number: u64, entry: &[u8]) -> Result<Added, Down>;
+    /// The entries of the record from this number on, by number, until `take` returns `false`; `None`: only the last one. An
+    /// entry is its number and what is in it. Older ones may be deleted, so it need not begin with that number.
+    fn logged(&mut self, tenant: &[u8; 16], from: Option<u64>, take: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), Down>;
 }
 
 pub struct OsEntropy;
@@ -111,16 +116,18 @@ fn answer(store: &mut dyn Store, request: &Request, out: &mut [u8]) -> Option<us
         eprintln!("identity-store: database: {}", e.0);
         Reply::Unavailable
     };
+    let added = |r| match r {
+        Ok(Added::Kept) => Reply::Kept,
+        Ok(Added::Taken) => Reply::Taken,
+        Ok(Added::Gap) => Reply::Gap,
+        Err(e) => down(e),
+    };
     let reply = match *request {
-        Request::Add { tenant, number, record } => match store.add(&tenant, number, record) {
-            Ok(Added::Kept) => Reply::Kept,
-            Ok(Added::Taken) => Reply::Taken,
-            Ok(Added::Gap) => Reply::Gap,
-            Err(e) => down(e),
-        },
+        Request::Add { tenant, number, record } => added(store.add(&tenant, number, record)),
+        Request::Log { tenant, number, entry } => added(store.log(&tenant, number, entry)),
         Request::SetName { tenant, person, name } => store.set_name(&tenant, person, Some(name)).map_or_else(down, |()| Reply::Kept),
         Request::DropName { tenant, person } => store.set_name(&tenant, person, None).map_or_else(down, |()| Reply::Kept),
-        Request::Read { tenant, from } | Request::Names { tenant, from } => {
+        Request::Read { .. } | Request::Names { .. } | Request::LastLogged { .. } | Request::Logged { .. } => {
             let mut page = PageBuilder::new(out)?;
             let mut added = 0u32;
             let mut stopped = false;
@@ -129,10 +136,16 @@ fn answer(store: &mut dyn Store, request: &Request, out: &mut [u8]) -> Option<us
                 added += u32::from(!stopped);
                 !stopped
             };
-            let read = if matches!(request, Request::Read { .. }) { store.read(&tenant, from, &mut take) } else { store.names(&tenant, from, &mut take) };
+            let read = match *request {
+                Request::Read { tenant, from } => store.read(&tenant, from, &mut take),
+                Request::Names { tenant, from } => store.names(&tenant, from, &mut take),
+                Request::Logged { tenant, from } => store.logged(&tenant, Some(from), &mut take),
+                Request::LastLogged { tenant } => store.logged(&tenant, None, &mut take),
+                _ => return None,
+            };
             match read {
                 // an empty page would say that there are no more
-                Ok(()) if stopped && added == 0 => down(Down(format!("number {from} is not a record"))),
+                Ok(()) if stopped && added == 0 => down(Down("what is stored there is not a record".into())),
                 Ok(()) => return Some(page.finish()),
                 Err(e) => down(e),
             }

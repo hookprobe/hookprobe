@@ -34,6 +34,22 @@ The part that decides who gets in is the part we watch least.
 It is not part of the HTTPS server: the code that reads bytes from strangers must not share memory with the code that checks identities.
 **A signed-in user, admin included, can never replace the owner's signature.**
 
+**Proposed change of D1, 2026-12-29. Not decided by the operator; the table above holds until then.** The code of step 3 does checking,
+sessions, roles and the order of writes in one place, and the kernel session agrees to run all of it in `el0-iam`:
+
+| Part | Does | When it fails |
+|---|---|---|
+| `el0-iam` | All of `os/kernel/idhost`: checks, sessions, roles, changes | Accounts cannot sign in and are signed out. The kernel and the owner key's way in go on |
+| Kernel | Network, clock, random numbers, the note and the record. Asks "who is this token?" on every request, and **keeps one line per session**: digest of the token, person, role, start. It writes the line only after the sign-in is on record | Nothing is served |
+| Owner key | As above. Its way in does not touch `el0-iam` | As above |
+
+- **Why the line:** a taken-over server could otherwise answer "that is the admin" to any token. The answer must fit the line: the same
+  person, never a higher role than at sign-in. If it does not, the request is refused and that is an event. A taken-over server could still
+  sign somebody in, as it could before this change, but not without leaving a record.
+- **After a crash** the server goes on with the bytes it kept after the last call that ended well, so that nobody gets fresh tries at
+  guessing by crashing it. Two crashes in a row on the same bytes: it starts empty, and everybody signs in again.
+- **Open:** how long a call with a signature check takes on the device. It runs on the core that also serves the Wi-Fi.
+
 ### D2. Two ways in
 
 | Where | Sign-in |
@@ -142,7 +158,14 @@ What a breach of the database or the connector must not achieve, and what preven
   database can bring an older name back; a name decides nothing.
 - **The database is down:** heqk goes on with the verified copy in its memory. Nobody can be added or removed until it is back. After a
   restart without the database only the owner key signs in.
-- **Records of who did what** are appended, never changed, and go to a second machine as well, so that an intruder on one cannot erase them.
+- **Records of who did what** are appended and never changed. They are to go to a second machine as well, so that an intruder on one
+  cannot erase them. They hold numbers of people, network addresses and times, sealed like everything else, and no names; giving
+  oneself a name and deleting one are on record too. What strangers can cause is collected for a minute, so they cannot fill the
+  database, and strangers, each person and the acts of admins have places of their own, so nobody pushes out the others. The
+  connector can neither change nor delete an entry, nor say when one came, nor leave a number out; the database itself deletes it
+  after a year. The reader is told when entries are missing at the beginning, in the middle or at the end. A change is in force when
+  the store has it, and is called done when it is on record as well; when the store does not keep entries for five minutes, that is an
+  alert. **Not noticed:** an end without a change in it that is cut while the device is off. **Not built:** the second machine.
 - **The connector** exists because heqk cannot open a secure outgoing connection yet. It passes records along and holds no key that signs
   or decrypts them. It can go when heqk has a TLS client.
 
@@ -176,6 +199,7 @@ enter the component table of D7 with the image that contains them.
 | One customer's sign-in as a whole: sessions, the order of writes, the second admin, events, state for the component watch | `os/kernel/idhost` | The power cut at every step of a write, and again at every step of the restart: an approved change is always finished and always told; a store that is slow, silent, rolled back, changed by somebody else or refuses; fuzzing with the database in an attacker's hands |
 | The attacks of D8 | `os/kernel/idhost/src/watch.rs` | Each one at its limit and just below it; a made-up ordinary month raises none |
 | Records and names sealed with a key per customer | `os/kernel/idstore` | A record opens only in its place and with its key; the stored form agrees with a separate implementation |
+| The record of who did what | `os/kernel/idhost/src/record.rs`, table `entries` | A power cut at every step, a store that is away, cut or written to by somebody else, an hour of guessing, also from ever new addresses (about one entry a minute); a store that hides entries from the reader; a person inside who makes noise; the daily deletion on a real MySQL; fuzzing. An independent review found nine faults, all closed |
 | The connector to the database | `onboarding/identity-store` | Against a real MySQL. On the operator's database service: encrypted, and changing or deleting is denied |
 | The owner's tool, which says in words what is being signed | `tools/owner-sign` | It reads the bytes with its own decoder and refuses what it does not fully understand, and an invitation whose key is not the one the invited person told the owner |
 | All of it together | `tools/iam-e2e` | Chromium with passkeys, from the first invitation to a removed person and their deleted name, a dead connector, a restart, a lost admin and a store that lost a change |
@@ -267,7 +291,7 @@ key for HTTPS.
 2. Step 1 may add a detection for many refused sign-ins. It reports and blocks nothing.
 3. Every admin gets a hardware security key (D2).
 4. The cloud service keeps its identity data in an external database (D9).
-5. Records of who did what are kept for one year. The lasting record they go into is not built yet.
+5. Records of who did what are kept for one year.
 
 ## Sources
 

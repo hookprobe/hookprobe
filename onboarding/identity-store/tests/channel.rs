@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 struct Memory {
     rows: Arc<Mutex<BTreeMap<([u8; 16], u64), Vec<u8>>>>,
     names: Arc<Mutex<BTreeMap<([u8; 16], u64), Vec<u8>>>>,
+    entries: Arc<Mutex<BTreeMap<([u8; 16], u64), Vec<u8>>>>,
     calls: Arc<AtomicUsize>,
     down: Arc<AtomicBool>,
 }
@@ -24,18 +25,39 @@ impl Memory {
         if self.down.load(SeqCst) { Err(Down("off".into())) } else { Ok(()) }
     }
 }
+type Rows = BTreeMap<([u8; 16], u64), Vec<u8>>;
+fn append(m: &mut Rows, t: &[u8; 16], n: u64, r: &[u8]) -> Result<Added, Down> {
+    if let Some(there) = m.get(&(*t, n)) {
+        return Ok(if there == r { Added::Kept } else { Added::Taken });
+    }
+    if n == 0 || (n > 1 && !m.contains_key(&(*t, n - 1))) {
+        return Ok(Added::Gap);
+    }
+    m.insert((*t, n), r.to_vec());
+    Ok(Added::Kept)
+}
+fn give<'a>(rows: impl Iterator<Item = (&'a ([u8; 16], u64), &'a Vec<u8>)>, take: &mut dyn FnMut(&[u8]) -> bool) {
+    for ((_, n), r) in rows {
+        if !take(&[&n.to_be_bytes()[..], r].concat()) {
+            break;
+        }
+    }
+}
 impl Store for Memory {
     fn add(&mut self, t: &[u8; 16], n: u64, r: &[u8]) -> Result<Added, Down> {
         self.up()?;
-        let mut m = self.rows.lock().unwrap();
-        if let Some(there) = m.get(&(*t, n)) {
-            return Ok(if there == r { Added::Kept } else { Added::Taken });
-        }
-        if n == 0 || (n > 1 && !m.contains_key(&(*t, n - 1))) {
-            return Ok(Added::Gap);
-        }
-        m.insert((*t, n), r.to_vec());
-        Ok(Added::Kept)
+        append(&mut self.rows.lock().unwrap(), t, n, r)
+    }
+    fn log(&mut self, t: &[u8; 16], n: u64, r: &[u8]) -> Result<Added, Down> {
+        self.up()?;
+        append(&mut self.entries.lock().unwrap(), t, n, r)
+    }
+    fn logged(&mut self, t: &[u8; 16], from: Option<u64>, take: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), Down> {
+        self.up()?;
+        let m = self.entries.lock().unwrap();
+        let all = m.range((*t, from.unwrap_or(0))..=(*t, u64::MAX));
+        if from.is_some() { give(all, take) } else { give(all.rev().take(1), take) }
+        Ok(())
     }
     fn read(&mut self, t: &[u8; 16], from: u64, take: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), Down> {
         self.up()?;
@@ -57,11 +79,7 @@ impl Store for Memory {
     }
     fn names(&mut self, t: &[u8; 16], from: u64, take: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), Down> {
         self.up()?;
-        for ((_, person), name) in self.names.lock().unwrap().range((*t, from)..=(*t, u64::MAX)) {
-            if !take(&[&person.to_be_bytes()[..], name].concat()) {
-                break;
-            }
-        }
+        give(self.names.lock().unwrap().range((*t, from)..=(*t, u64::MAX)), take);
         Ok(())
     }
 }
