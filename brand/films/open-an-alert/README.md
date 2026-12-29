@@ -8,8 +8,8 @@
 
 | Question | Answer |
 |---|---|
-| The idea in one sentence | One click, and the alert shows what it stands on |
-| What the viewer should understand | Behind an alert are the device, the connection and the threat it names |
+| What the audience should discover | Behind an alert are the device, the connection and the threat it names |
+| The idea in one sentence: the picture that carries it | One click, and the alert shows what it stands on |
 
 ## The storyboard
 

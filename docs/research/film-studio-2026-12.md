@@ -110,12 +110,12 @@ The public list of that catalogue was read on 2026-12-29, without a key. It had 
 | 1 | Discovery report | New | This page |
 | 2 | FigCraft assessment | New, tested | Above |
 | 3 | Comparison of tools | New | Above |
-| 4 | Recommended tools | New, in use | [ADR 0096](../adr/0096-story-first-creative-work-and-motion.md), D6 |
+| 4 | Recommended tools | New, in use | [ADR 0096](../adr/0096-story-first-creative-work-and-motion.md), D4 |
 | 5 | Report on the models | New, from the public list only. **Nothing tried** | Above |
 | 6 | Material and licences | New | Above, and at the end of each project |
 | 7 | Motion identity | **Proposed** | [Motion](../../brand/10-motion.md) |
 | 8 | Library of movements | New, **proposed** | [`motion.json`](../../brand/motion.json), [`motion.html`](../../brand/templates/motion.html) |
-| 9 | Way of working for creative direction | **Proposed**, and the check for it works | ADR 0096, D1 and D2 |
+| 9 | Way of working for creative direction | **Proposed**, and the check for it works | ADR 0096, D1 to D9 |
 | 10 | Script and storyboard | New | `film.json`, and the page that is made from it |
 | 11 | Animation and drawing | New | `film.py`, `film_scene.py`, `film_journey.py` |
 | 12 | Editing | New | `film_cut.py`; the timeline opens in Blender |
@@ -140,4 +140,4 @@ The public list of that catalogue was read on 2026-12-29, without a key. It had 
 | P5 Material from models | Moods and sound, if wanted at all | Cost, terms, and whose voice |
 | P6 Regular work | A film as a normal order in the queue of the factory | P1 to P3 |
 
-**Not done:** no film was posted anywhere or tried on a real phone, and no viewer outside the project has seen one. No person has yet answered the five questions of ADR 0096, D7.
+**Not done:** no film was posted anywhere or tried on a real phone, and no viewer outside the project has seen one. No person has yet answered the questions of ADR 0096, D9.

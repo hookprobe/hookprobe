@@ -5,6 +5,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 import shutil
 import struct
 import sys
@@ -24,6 +25,7 @@ import film  # noqa: E402
 import film_check  # noqa: E402
 import film_page  # noqa: E402
 import film_screen  # noqa: E402
+import records  # noqa: E402
 import story  # noqa: E402
 import tokens as tk  # noqa: E402
 
@@ -33,7 +35,7 @@ FILMS = {f["id"]: f for _, f in story.films(ROOT)}
 
 
 class Story(unittest.TestCase):
-    """A film is not drawn before its story is whole (ADR 0096, D2)."""
+    """A film is not drawn before its story is whole (ADR 0096, D8)."""
 
     def setUp(self):
         self.film = copy.deepcopy(FILMS["follow-the-dot"])
@@ -115,9 +117,89 @@ class Story(unittest.TestCase):
         self.film["words"][0]["parts"][0].update(style="head", text="One two three four five six seven eight nine ten.")
         self.said("has more than 9 words")
 
+    def test_the_creative_direction_comes_before_the_storyboard(self):
+        self.film["stage"] = "planning"
+        self.said("first the creative direction, then the storyboard")
+        self.film["scenes"] = []
+        self.assertEqual(story.findings(ROOT, self.film), [])        # an idea without a storyboard is a right project in planning
+        del self.film["story"]["conflict"]
+        self.said("the conflict, the chance or the change")
+        self.film["stage"] = "started"
+        self.said("`stage` is one of")
+
+    def test_the_stages_are_the_words_we_have(self):
+        self.assertLessEqual(set(story.STAGES), set(records.STAGES))
+
+    def test_a_scene_says_how_it_passes_into_the_next(self):
+        for wrong in (None, [1, 2], [0, 1, "a dot", "a cut"], [9.3, 9.5, "", "a cut"]):
+            with self.subTest(wrong):
+                self.film["scenes"][1]["join"] = wrong
+                self.said("scene strike does not say how it passes into the next one")
+
+    def test_what_a_film_must_say_beside_its_scenes(self):
+        for key, text in (("pictures", "what the pictures stand for"), ("voice", "whose voice"), ("sources", "where its material comes from")):
+            with self.subTest(key):
+                self.film = copy.deepcopy(FILMS["follow-the-dot"])
+                del self.film[key]
+                self.said(text)
+        self.film["pictures"] = [{"see": "A dot"}]
+        self.said("what the pictures stand for")
+
+    def test_a_drawing_beside_a_real_screen_says_that_it_is_one(self):
+        self.film["words"] = [g for g in self.film["words"] if g["id"] != "illustration"]
+        self.said("scene record is architecture beside a real screen, and no word on screen says so (illustration)")
+
+    def test_a_label_that_is_gone_too_soon(self):
+        self.film["labels"][0]["out"] = self.film["labels"][0]["in"] + 0.5
+        self.said("the label “Broken?” is there for 0.5 s only")
+
+    def test_the_final_film_waits_for_the_operator(self):
+        self.assertEqual(story.ready(self.film), [])
+        for looks in ([], [{**self.film["looks"][0], "answer": "No, the port is unclear"}], [{**self.film["looks"][0], "who": "A program"}]):
+            self.film["looks"] = looks
+            self.assertEqual(len(story.ready(self.film)), 1)
+        self.assertEqual(story.ready(FILMS["open-an-alert"]), [])
+        with tempfile.TemporaryDirectory() as project:
+            with open(os.path.join(project, "film.json"), "w", encoding="utf-8") as fh:
+                json.dump(self.film, fh)
+            with mock.patch.object(film, "tools", side_effect=AssertionError("it went on")):
+                with self.assertRaisesRegex(SystemExit, "the operator has not said yes"):
+                    film.main(["make", project])
+                with self.assertRaisesRegex(AssertionError, "it went on"):
+                    film.main(["make", project, "--draft"])
+        self.film["looks"] = [{"day": "2026-12-29", "who": "The operator"}]
+        self.said("`looks`, number 1: it needs day, shown, who, answer, why")
+
+    def test_a_review_answers_every_question(self):
+        whole = {"day": "2026-12-30", "who": "Somebody else", "answers": [{"q": q, "a": "Yes", "why": "One can see it"} for q in story.QUESTIONS]}
+        self.film["state"] = "approved"
+        self.said("it is approved and has no review")
+        self.film["review"] = [whole]
+        self.assertEqual(story.findings(ROOT, self.film), [])
+        for wrong in (whole["answers"][:-1], [{**whole["answers"][0], "why": ""}] + whole["answers"][1:]):
+            self.film["review"] = [{**whole, "answers": wrong}]
+            self.said("does not answer each of the 11 questions with a reason")
+
+    def test_the_questions_are_those_of_the_decision(self):
+        with open(os.path.join(ROOT, "docs/adr/0096-story-first-creative-work-and-motion.md"), encoding="utf-8") as fh:
+            part = fh.read().split("### D9.")[1].split("### D10.")[0]
+        numbered = re.findall(r"^\d+\. (.+)$", part, re.M)
+        self.assertEqual([*numbered, re.search(r"\*\*(Is this merely.+?)\*\*", part)[1]], list(story.QUESTIONS))
+
+    def test_a_note_on_paper_does_not_make_the_film_old(self):
+        was = story.drawn(self.film)
+        self.film.update(stage="review", review=[], delivers=[])
+        self.film["story"]["idea"] += ", again"
+        self.assertEqual(story.drawn(self.film), was)
+        self.film["words"][0]["parts"][0]["text"] = "Two dots."
+        self.assertNotEqual(story.drawn(self.film), was)
+        self.assertEqual(film_check.changed(ROOT, {"drawn": was, "sources": {}}, self.film), ["film.json"])
+
     def test_a_small_picture_needs_an_idea_and_a_takeaway_only(self):
         self.film = copy.deepcopy(FILMS["open-an-alert"])
         self.assertEqual(story.findings(ROOT, self.film), [])
+        self.film["scenes"] *= 2
+        self.said("a small picture has one scene")
         self.film["story"].pop("idea")
         self.said("idea in one sentence")
 
@@ -131,8 +213,10 @@ class Story(unittest.TestCase):
     def test_the_page_for_people_has_every_scene(self):
         for name, f in FILMS.items():
             text = story.page(f)
-            for s in f["scenes"]:
-                self.assertIn(f"**{s['id']}.**", text, name)
+            for i, s in enumerate(f["scenes"], 1):
+                self.assertIn(f"**{s['id']}.**" if f.get("small") else f"### {i}. {s['id'].capitalize()}\n", text, name)
+                for key in () if f.get("small") else story.ASKED:
+                    self.assertIn(f"| **{story.ASKED[key]}** | {s[key]} |", text, name)
 
 
 class Motion(unittest.TestCase):
@@ -225,6 +309,16 @@ class File(unittest.TestCase):
         text = film.captions({"words": [{"in": 1, "out": 3, "parts": [{"text": "One dot."}, {"style": "logo"}]}], "sounds": [{"in": 0, "out": 1, "sound": "a low tone"}]})
         self.assertEqual(text, "1\n00:00:00,000 --> 00:00:01,000\n[a low tone]\n\n2\n00:00:01,000 --> 00:00:03,000\nOne dot.\n\n")
 
+    def test_captions_never_overlap_and_leave_nothing_out(self):
+        for name, f in FILMS.items():
+            text = film.captions(f)
+            seconds = lambda s: sum(float(x.replace(",", ".")) * m for x, m in zip(s.split(":"), (3600, 60, 1)))
+            times = [tuple(map(seconds, line.split(" --> "))) for line in text.splitlines() if " --> " in line]
+            self.assertTrue(all(b - a >= 0.69 for a, b in times), name)
+            self.assertTrue(all(b <= c for (_, b), (c, _) in zip(times, times[1:])), name)
+            for said in [p["text"].replace("\n", " ") for g in f["words"] for p in g["parts"] if p.get("text")] + [w["text"] for w in f.get("labels", [])] + [s["sound"] for s in f.get("sounds", [])]:
+                self.assertIn(said, text, name)
+
 
 class Check(unittest.TestCase):
     """The check of a finished film: a right one passes, and each fault is named."""
@@ -283,7 +377,7 @@ class Check(unittest.TestCase):
         one = {"file": "a.mp4", "sha": "0" * 64, "with": ["Blender"], "changed": [], "rows": rows, "places": []}
         text, good = film_check.report(f, {"9x16": one}, ROOT)
         self.assertTrue(good)
-        self.assertEqual(text.count("- [ ] "), len(film_check.QUESTIONS))
+        self.assertEqual(text.count("- [ ] "), len(story.QUESTIONS))
         text, good = film_check.report(f, {"9x16": {**one, "rows": [("File", "Size", "1 × 1", False)]}}, ROOT)
         self.assertFalse(good)
         self.assertIn("Something is wrong", text)

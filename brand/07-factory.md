@@ -28,7 +28,7 @@ repository into line. A run follows the brand. It never changes it.
 | A colour, size, symbol or word in Mission Control | Issue, `factory:mc-ui-fix` | The reviewer |
 | A social card or a diagram | A brief in [`briefs/`](briefs/), by pull request | The reviewer |
 | A picture for a social page, a video or paper; a profile text; a new place | [`channels.json`](channels.json) and a template, by pull request. How: [Everywhere people meet us](09-channels.md) | The reviewer; the operator before it is posted or printed |
-| A film, or a moving picture of a screen | A project in [`films/`](films/), by pull request: the story first, then a rough film, then the real one. How: [Motion](10-motion.md) | The operator, before the real film and before it is posted |
+| A film, or a moving picture of a screen | A project in [`films/`](films/), by pull request: the creative direction first, then the storyboard, a rough film, and the real one. How: [Motion](10-motion.md) | The operator, before the real film and before it is posted |
 | A new text in `rules.json`, a rule, a recipe, a template | A pull request by a person | The reviewer |
 | The palette, logo, brand line, a name, a font, licence wording | A proposal. Work on it stops until there is an answer | The operator |
 | The website or the documentation site | They have their own repository. Check its source with `python3 tools/brand/lint.py --site DIR` ([how](09-channels.md)) and its built pages with `python3 tools/brand/pages.py DIR --map FILE` ([what it reads](08-brand-brain.md#pages)) | The operator |
@@ -70,6 +70,8 @@ The gate cannot see these. Answer each with yes or no, from the change itself an
 - Is each claim true today, and does it carry its status?
 - Is it readable without colour, and right in the theme it ships in?
 - Did the change stay on its subject?
+- Does it move, or tell a story? Then: is it merely an animation of something, or does it make people understand and feel something? The other questions are in
+  [ADR 0096](../docs/adr/0096-story-first-creative-work-and-motion.md), D9.
 
 One "no" sends the change back. Refuse a change that adds to the brand, and send that to the operator as a question.
 

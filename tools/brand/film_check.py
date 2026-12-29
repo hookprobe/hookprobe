@@ -2,15 +2,12 @@
 """Judge a finished film. film_measure.py measured it; this file says what is right, in words. Standard library only.
 
 A machine sees sizes, colours, flashes and loudness. It does not see whether the film is good: the questions at the end of
-the report are for a person, and nobody but a person may answer them (ADR 0096, D7).
+the report are for a person, and nobody but a person may answer them (ADR 0096, D9).
 """
 import hashlib
 import os
 
 import story
-
-QUESTIONS = ("Does one idea hold the film together, and could you say it in a sentence?", "Does every movement and every change of scene tell a part of the story?", "Is everything that it shows about the product true, and is an illustration recognisable as one?",
-             "Would you know it as ours without the logo?", "Does it make a person understand and feel something, or is it only an animation of something?")
 
 
 def contrast(value):
@@ -90,9 +87,11 @@ def places(motion, name, facts, small):
     return rows
 
 
-def changed(root, sidecar):
+def changed(root, sidecar, film=None):
     """Which sources are different from the ones that made the file."""
     out = []
+    if "drawn" in sidecar and film is not None and sidecar["drawn"] != story.drawn(film):
+        out.append("film.json")
     for rel, was in sidecar.get("sources", {}).items():
         path = os.path.join(root, rel)
         now = None
@@ -116,5 +115,5 @@ def report(film, results, root, words=None):
             out += ["Changed since this file was made: " + ", ".join(f"`{c}`" for c in r["changed"]) + ".", ""]
         out += ["| Part | Measured | Result | Right |", "|---|---|---|---|"] + [f"| {a} | {b} | {c} | {'yes' if ok else '**no**'} |" for a, b, c, ok in r["rows"]]
         out += ["", "| Place | Result | Right |", "|---|---|---|"] + [f"| {a} | {b} | {'yes' if ok else '**no**'} |" for a, b, ok in r["places"]] + [""]
-    out += ["## For a person", "", "Whoever made the film does not answer these.", ""] + [f"- [ ] {q}" for q in QUESTIONS] + [""]
+    out += ["## For a person", "", "Whoever made the film does not answer these for the operator. If one answer is no, the film goes back.", ""] + [f"- [ ] {q}" for q in story.QUESTIONS] + [""]
     return "\n".join(out), good

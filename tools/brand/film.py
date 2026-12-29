@@ -159,6 +159,7 @@ def words_page(film, form, motion, t):
                 out.append(f'<p class="part {"label" if style == "label" else "hp-type-expressive-" + style}" data-after="{p["after"]}" data-text="{html.escape(p["text"])}"></p>')
         look = ["gap:0"] if g["place"] == "head" else []
         look += [f"width:{form['narrow'][g['id']]}px"] if g["id"] in form.get("narrow", {}) else []      # beside a grid that needs the room
+        look += [f"top:{form['at'][g['id']][0]}px;bottom:auto"] if g["id"] in form.get("at", {}) else []       # a mark that would stand on the picture
         gap = f' style="{";".join(look)}"' if look else ""
         groups.append(f'<div class="words {g["place"]}" id="{g["id"]}"{gap}>{"".join(out)}{"<div class=row>" + "".join(row) + "</div>" if row else ""}</div>')
     m = motion["words"]
@@ -300,9 +301,27 @@ def stamp(s):
 
 
 def captions(film):
-    """The words of the film and its sounds, as a caption file."""
-    rows = sorted([(g["in"], g["out"], " ".join(p["text"] for p in g["parts"] if p.get("text"))) for g in film["words"]] + [(c["in"], c["out"], f"[{c['sound']}]") for c in film.get("sounds", [])])
-    return "".join(f"{i}\n{stamp(a)} --> {stamp(b)}\n{text}\n\n" for i, (a, b, text) in enumerate(rows, 1))
+    """Everything there is to read or to hear, as a caption file. One caption at a time: two that overlap are a riddle for most players."""
+    text = lambda g: " ".join(p["text"].replace("\n", " ") for p in g["parts"] if p.get("text"))
+    rows = [(g["in"], min(g["out"], g["in"] + 3) if g.get("place") == "mark" else g["out"], text(g)) for g in film["words"] if text(g)] + [(c["in"], c["out"], f"[{c['sound']}]") for c in film.get("sounds", [])]
+    beside = film.get("labels", [])                      # small words beside things: they come and go together, scene by scene
+    groups = [[w for w in beside if s["from"] <= w["in"] < s["to"]] for s in film.get("scenes", [])]
+    edges, cues, early = sorted({t for a, b, _ in rows for t in (a, b)} | {f(w[k] for w in g) for g in groups if g for f, k in ((min, "in"), (max, "out"))}), [], None
+    for a, b in zip(edges, edges[1:]):
+        now = [t for i, o, t in rows if i <= a and o >= b and t[0] != "["]
+        now += ["(" + ", ".join(names) + ")" for names in [[w["text"] for w in beside if w["in"] < b and w["out"] > a]] if names]
+        now += [t for i, o, t in rows if i <= a and o >= b and t[0] == "["]
+        before = "\n".join(cues[-1][2]) if cues and cues[-1][1] == a and not early else None
+        if before is not None and (cues[-1][2] == now or b - a < 0.7 and all(name in before for t in now for name in t.strip("()").split(", "))):
+            cues[-1][1] = b                              # nothing new
+        elif now and b - a < 0.7 and b < edges[-1]:      # a blink is no caption: it begins the next one
+            early = early or [a, []]
+            early[1] += [t for t in now if t not in early[1]]
+        elif now:
+            here = "\n".join(now)
+            cues.append([early[0], b, now + [t for t in early[1] if not all(name in here for name in t.strip("()").split(", "))]] if early else [a, b, now])
+            early = None
+    return "".join(f"{i}\n{stamp(a)} --> {stamp(b)}\n" + "\n".join(t) + "\n\n" for i, (a, b, t) in enumerate(cues, 1))
 
 
 def photograph(browser, root, film, work):
@@ -341,8 +360,11 @@ def make(a):
     root, film = tk.repo_root(), read(os.path.join(a.project, "film.json"))
     t, motion, dots = tk.Tokens(tk.load(root)), read(os.path.join(root, "brand", "motion.json")), channels.load(root)["dots"]
     lacks = story.findings(root, film)
-    if lacks:                                            # the idea comes before the animation (ADR 0096, D2)
-        raise SystemExit("nothing is drawn before the story is complete:\n  " + "\n  ".join(lacks))
+    if film.get("stage") == "planning":
+        lacks.append(f"{film['id']}: it is still in planning. The storyboard comes first")
+    lacks += [] if a.draft else story.ready(film)
+    if lacks:                                            # the idea comes before the animation (ADR 0096, D1 and D6)
+        raise SystemExit("nothing is drawn yet:\n  " + "\n  ".join(lacks))
     browser, blend = tools(a)
     fonts = export.find_fonts(a.fonts)
     missing = [f for f, _ in export.FACES[:2] if f not in fonts]
@@ -355,7 +377,7 @@ def make(a):
     version = subprocess.run([blend, "--version"], capture_output=True, text=True).stdout.splitlines()[0]
     fps = film["fps"]
     for name in a.only or film["formats"]:
-        form, work = film["formats"][name], os.path.join(out, "work", name + ("-draft" if a.draft else ""))
+        form, work = film["formats"][name], os.path.join(out, *(("work", name + "-draft") if a.draft else ("project", name)))      # the project of the final film stays: its timeline needs it
         os.makedirs(work, exist_ok=True)
         boxes, strips = words(browser, work, film, name, motion, t, fonts, fps)
         pictures = os.path.join(work, "grid")
@@ -387,12 +409,14 @@ def make(a):
             fh.write(captions(film))
         if not a.draft:
             finish(blend, film, name, motion, cut, dest, work)
-        sources = [os.path.join(a.project, "film.json"), film.get("page", {}).get("answers"), "brand/motion.json", "tokens.json", *(os.path.join(HERE, f) for f in ("film.py", "film_page.py", film.get("scene", "film_scene.py"), "film_sound.py", "film_tape.py", "film_cut.py"))]
+        shown = {f"screen {i + 1}": digest(s["file"]) for i, s in enumerate(job.get("screens", []))}
+        sources = [film.get("page", {}).get("answers"), "brand/motion.json", "tokens.json", *(os.path.join(HERE, f) for f in ("film.py", "film_page.py", film.get("scene", "film_scene.py"), "film_sound.py", "film_tape.py", "film_cut.py"))]
         with open(dest + ".json", "w", encoding="utf-8") as fh:
             json.dump({"film": film["id"], "format": name, "draft": a.draft, "made with": [version, "Chromium", f"Python {sys.version.split()[0]}"], "sources": {os.path.relpath(os.path.join(root, p), root): digest(os.path.join(root, p)) for p in sources if p},
+                       "drawn": story.drawn(film), "samples": job["samples"], "percent": job["percent"], "photographed": shown,
                        "file": digest(dest), "words": boxes, "state": film["state"]}, fh, indent=1)
         if not a.keep:
-            shutil.rmtree(work)
+            shutil.rmtree(work if a.draft else pictures)      # the pictures of the grid are the large part. NAME-grid.blend draws them again into the same folder
     return 0
 
 
@@ -499,7 +523,7 @@ def check(a):
         result = os.path.join(work, "result.json")
         print(name, blender(blend, "film_measure.py", {"film": path, "fps": film["fps"], "size": film["formats"][name]["size"], "percent": 20, "work": work, "result": result, "words": side["words"], "colours": colours}, work, "measure"), flush=True)
         f = facts(path)
-        results[name] = {"file": os.path.basename(path), "sha": side["file"], "with": side["made with"], "changed": film_check.changed(root, side), "rows": film_check.judge(film, name, film["formats"][name], motion, f, read(result), side, colours),
+        results[name] = {"file": os.path.basename(path), "sha": side["file"], "with": side["made with"], "changed": film_check.changed(root, side, film), "rows": film_check.judge(film, name, film["formats"][name], motion, f, read(result), side, colours),
                          "places": film_check.places(motion, name, f, facts(small) if os.path.exists(small) else None)}
         results[name]["rows"].append(("File", "The file is the one that was made", "same SHA-256" if digest(path) == side["file"] else "another file", digest(path) == side["file"]))
         shutil.rmtree(work)
@@ -521,7 +545,7 @@ def main(argv=None) -> int:
     ap.add_argument("--fonts")
     ap.add_argument("--only", nargs="*")
     ap.add_argument("--draft", action="store_true")
-    ap.add_argument("--keep", action="store_true", help="keep the single pictures: the timeline in the .blend needs them")
+    ap.add_argument("--keep", action="store_true", help="keep the single pictures of the grid: the timeline in the .blend shows them")
     ap.add_argument("--go-on", action="store_true", help="keep the grid pictures that are there already")
     ap.add_argument("--browser")
     ap.add_argument("--site", help="screen: another folder with the built pages, for a site that is not in this repository")

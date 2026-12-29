@@ -11,15 +11,22 @@ takes its tables from there.
 
 ## Start with the idea
 
-Nobody starts with an animation. Before the first picture, answer in writing:
+**Never start with an animation. Start with an idea.** That is the HookProbe Art Standard, and it holds for a page, a drawing and a presentation as it does for a film. Seven questions come first:
 
-- What does the subject mean to a person who does not know our trade?
-- What changes in it? A story needs a before and an after.
-- Which one thing can carry the viewer from the first second to the last?
-- What should the viewer understand at the end, and feel?
+1. What does the subject actually represent?
+2. What is its significance?
+3. What conflict, opportunity or transformation makes it interesting?
+4. What should the audience discover?
+5. What emotional response should the work create?
+6. What visual metaphor can communicate the idea? Everything we see stands for something, and the project says for what.
+7. What journey takes the audience from the beginning to the conclusion?
 
-Then comes the storyboard, where every scene says **what it becomes in the next one**, then a rough film, and only then the real one. A
-moving picture of one screen needs one sentence for the idea, one for the takeaway, and its proof.
+The answers, the way the scenes join, and the camera, light, movement and sound are the stage **Creative Direction / Narrative Design**. It comes before the storyboard, always. Then the storyboard,
+where every scene says **what it becomes in the next one**, then a rough film, then the operator's yes, and only then the real one. A moving picture of one screen needs one sentence for the idea,
+one for the takeaway, and its proof.
+
+Before anybody shows a result, one last question: **is this merely an animation of something, or have we created a compelling visual experience that makes people understand and feel something?** If it
+is merely an animation, it goes back. All eleven steps are in the [ADR](../docs/adr/0096-story-first-creative-work-and-motion.md), D6.
 
 ## What things mean
 
@@ -94,7 +101,7 @@ nobody else: not the maker, and never a program. A change gets a new version, an
 
 - Words stand on the plain ground. In a film the dots under them go dark first, so no letter ever stands on a dot.
 - A sentence arrives line by line, in reading order. It never types itself, spins, stretches or flies in from a side.
-- One sentence at a time, eight words at most. The film must work with the sound off, so everything that matters is written.
+- One sentence at a time, nine words at most. The film must work with the sound off, so everything that matters is written.
 - The logo arrives whole, in its place, with the clear space of the [logo rules](03-visual-identity.md). It is the last thing that moves.
 
 ## Camera and light, in films
@@ -146,9 +153,10 @@ at most 2 MB. In the product, work comes first: no movement may delay a click.
 
 ## Truth
 
-Each scene says what it shows: `footage`, `architecture`, `illustration` or `planned` ([ADR 0096](../docs/adr/0096-story-first-creative-work-and-motion.md), D4). In practice:
+Each scene says what it shows: `footage`, `architecture`, `illustration` or `planned` ([ADR 0096](../docs/adr/0096-story-first-creative-work-and-motion.md), D5). In practice:
 
 - A screen is a real screen. If its data is made up, "Sample data" stands beside it for as long as it is seen.
+- A film that shows a real screen or a device writes "Illustration" beside everything that is drawn.
 - The inside of the device is drawn from the code, with the steps in their real order. A step that is not there is not drawn.
 - What is planned says so in words, in the same scene or the next.
 - "One node's detection. Everyone's protection." is an aim. A film that ends with it says so.
@@ -193,9 +201,10 @@ camera are ours, the page is not touched. The example is [From an alert to its p
 A step can also `do` what a visitor did before, such as answering the question about visits. `--site DIR` takes another built site, for example the documentation. If the
 GIF is over 2 MB, the tool says so: make it narrower with `gif` (960 pixels if nothing is said), or shorter.
 
-`film.py` refuses to draw when the story is not complete. `film.py check` measures the finished file: size, ratio, pictures a second, codec, index, length and file size for
+`film.py` refuses to draw when the story is not complete, and to draw the final film before the operator's yes to the rough one is written in the project (`looks`). The finished project stays in
+`out/films/NAME/project/`: `NAME-FORMAT.blend` is the timeline, and `NAME-FORMAT-grid.blend` draws its pictures again. `film.py check` measures the finished file: size, ratio, pictures a second, codec, index, length and file size for
 each platform, loudness, black or frozen pictures, flashes, whether words stand in the free area, whether they are long enough on screen, and whether the last picture has
-exactly our colours. What it cannot see, a person answers: the five questions in ADR 0096, D7.
+exactly our colours. What it cannot see, a person answers: the questions in ADR 0096, D9.
 
 ## What is proposed
 
