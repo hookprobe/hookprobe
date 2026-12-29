@@ -74,8 +74,9 @@ One run, after hookprobe/hookprobe#3253 was merged and a freshly fetched main he
 
 **What the two together say:**
 
-- **If devices look a name up before they connect, the reading is 27,** against 24 from 500 bytes over the same time in doc 124: counting from the first byte in place of 500 bytes then adds three places at the top. The plain count rests on that "if", and the tables, kept by the minute, cannot show the order inside a minute. So this is not a finding that the limit holds; the outcome is NOT DECIDED, as fixed in the plan. It says only that the worry of doc 137, a much higher count because every answer counts, finds no support here. (Reworded 2026-12-29 after the Conductor's reading: an earlier version said "the way devices really behave, the limit holds with room".)
-- **The risk is the name, not the bytes.** A device whose service changes addresses often is one place while the kernel knows the name, and dozens of networks when it does not. The kernel keeps a limited number of answers and none across a restart. A report at 48 would then fire for hours on a light bulb and a hub that do nothing wrong.
+- **If the lookup comes before the traffic, which is usual but not measured here, the highest reading is 27, below 48. This is no result of the plan.** The plain count rests on that "if", and the tables, kept by the minute, cannot show the order inside a minute. The outcome is NOT DECIDED.
+- **Of the same size as the 500-byte count, not "three more".** Two things differ from doc 124 at once, the bytes and the window (any 24 hours in place of a window from the first contact). The intel-data session's sliding count with 500 bytes read 25 in doc 124's first half; 27 is of that size. No step from 500 bytes to the first byte can be read off. (Reworded 2026-12-29 after the Conductor's and the intel-data session's reading: earlier versions said "the way devices really behave, the limit holds with room", "adds three places" and "finds no support".)
+- **The finding: a place without a name.** A device whose service changes addresses often is one place while the kernel knows the name, and dozens of networks when it does not. The count by network is the case in which **no** name is known: there a light bulb and a hub that do nothing wrong read 147 and 116 against the limit of 48, where by name the highest reading is 61 (strict) or 27 (plain). The kernel keeps a limited number of answers and none across a restart; a restart lies between the two counts. How long it takes a device to look its names up again was not measured.
 - So before "many places" becomes more than a counter, the kernel's count needs one of these, both the kernel session's choice: count a place only while its name is known, or do not report in the time after a restart until the names are learnt again. The bench's daily readings will show which matters.
 - **No new limit is taken from this count,** as fixed in section 4.
 
@@ -83,4 +84,6 @@ One run, after hookprobe/hookprobe#3253 was merged and a freshly fetched main he
 
 **Disclosed:** after the two planned runs I ran the same command once more with the 500-byte setting, to have a figure beside them. It was not in the plan, and its figures are not used: in the sliding count 500 bytes must fall into one minute, which is another count than doc 124's. Device kinds appeared in the program's output (a camera, a light bulb, a hub); no name and no place did.
 
-**Spent:** the saved tables for this question. The intel-data session recounts both counts with its own program.
+**Spent:** the saved tables for this question.
+
+**Recounted by the intel-data session** with its own program, written from the plan's text: every figure equal (device-days 1,567.46). Shared between the two programs: the function for the registered domain, and the saved tables themselves. Its entry: `3bbd0d9e00593588330e12c62e4a8510b09e71c0`. It accepted the disclosed extra run as not used.
