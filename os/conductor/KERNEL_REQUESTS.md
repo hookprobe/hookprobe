@@ -1100,3 +1100,14 @@ The operator accepted ADR 0095 on 2026-12-29. Asked now: a review of `docs/adr/0
 | 3 | A web page's ticket and the head of its answer | D3. Both are the kernel's work, never the program's |
 | 4 | Where a program runs that is not ours | D5, open. On a worker core it needs an amendment to ADR 0060 |
 | 5 | First user | The page server: `Io` and `Front`, nothing else |
+
+## KR-15 — The record that HSDE takes in (2026-12-29)
+
+**A proposal to look at, nothing to build yet.** `os/conductor/hsde-store/src/intake.rs`, 64 bytes a record.
+
+| # | Question | Note |
+|---|---|---|
+| 1 | Can the kernel give each source of events a number without gaps, 1, 2, 3, that starts anew with each start of the device? | Without it nobody can say how many events are missing. A number whose event was dropped is left out and never given again |
+| 2 | Is there a number for each start of the device that only goes up? | It orders the events of two starts |
+| 3 | Do detections fit the record: device, time, how far the clock is trusted, eight numbers of 32 bits? | Today's record of 24 bytes would go into the eight numbers |
+| 4 | The kernel fills in who writes, for which tenant, and whether the writer saw it or concluded it | One queue for each source is enough for that |
