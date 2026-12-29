@@ -46,7 +46,9 @@ def propose(tables, ours):
         often = {tv: len(h) for tv, h in per.items() if len(h) >= HOURS}
         if len({MAKER[tv][0] for tv in per}) < MAKERS: c["one maker only"] += 1; continue
         if len({MAKER[tv][0] for tv in often}) < MAKERS: c["two makers, not often enough"] += 1; continue
-        if G.verdict(n, ours) == "blocked": c["already blocked by our list"] += 1; continue
+        v = G.verdict(n, ours)
+        if v == "blocked": c["already blocked by our list"] += 1; continue
+        if v != "passed": c["excepted by us on purpose"] += 1; continue
         if platform(n): c["below a platform domain"] += 1; continue
         systems = {MAKER[tv][1] for tv in often}
         out.append((n, len(often), len({MAKER[tv][0] for tv in often}), min(often.values()), "both systems" if len(systems) == 2 else "Google TV only"))
@@ -58,15 +60,15 @@ def propose(tables, ours):
 
 def selftest():
     z = FIRST_MINUTE; rows = lambda n, k, step=60: [(z + i * step, "192.0.2.%d" % (i % 3), n) for i in range(k)]
-    T = {"fire": rows("ads.thirdparty.example", 6) + rows("ads.thirdparty.example", 6) + rows("x.amazon.com", 9) + rows("known.example", 9) + rows("rare.example", 2) + rows("burst.example", 40, 1),
-         "tcl-nonacr": rows("ads.thirdparty.example", 5) + rows("x.amazon.com", 9) + rows("known.example", 9) + rows("rare.example", 9) + rows("burst.example", 40, 1) + rows("g.example", 7),
+    T = {"fire": rows("ads.thirdparty.example", 6) + rows("ads.thirdparty.example", 6) + rows("x.amazon.com", 9) + rows("known.example", 9) + rows("kept.example", 9) + rows("rare.example", 2) + rows("burst.example", 40, 1),
+         "tcl-nonacr": rows("ads.thirdparty.example", 5) + rows("x.amazon.com", 9) + rows("known.example", 9) + rows("kept.example", 9) + rows("rare.example", 9) + rows("burst.example", 40, 1) + rows("g.example", 7),
          "sony": rows("g.example", 7) + rows("s.example", 9), "sony-nonacr": rows("s.example", 9), "hisense": [(5, "192.0.2.1", "old.example")] + rows("printer.local", 9)}
-    p, c = propose(T, ({"known.example"}, set()))
+    p, c = propose(T, ({"known.example"}, {"kept.example"}))
     assert [r[0] for r in p] == ["g.example", "ads.thirdparty.example"], p                       # two makers, five hours each, not ours, not a platform's
     assert p[1][1:] == (2, 2, 5, "both systems") and p[0][4] == "Google TV only"                 # the same row twice counts once; system named
     assert c["below a platform domain"] == 1 and c["already blocked by our list"] == 1 and c["one maker only"] == 1    # s.example: two Sony sets are one maker
     assert c["two makers, not often enough"] == 2                                                # rare (2 hours on one), burst (40 minutes are one hour)
-    assert c["names"] == 7 and c["stopped on the data that found them, name-minutes"] == 6 + 5 + 7 + 7 and platform("a.b.goog") and not platform("notgoogle.com")
+    assert c["excepted by us on purpose"] == 1 and c["names"] == 8 and c["stopped on the data that found them, name-minutes"] == 6 + 5 + 7 + 7 and platform("a.b.goog") and not platform("notgoogle.com")
     print("PASS")
 
 
