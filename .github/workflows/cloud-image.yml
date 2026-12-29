@@ -73,11 +73,15 @@ jobs:
                     {"execute": "human-monitor-command", "arguments": {"command-line": "hostfwd_add n0 tcp:127.0.0.1:18080-:80"}}):
               f.write(json.dumps(c) + "\n"); f.flush(); print(f.readline().strip())
           PY
-          for p in / /login /favicon.svg; do
-            code=$(curl -s -o /dev/null -m 60 --retry 3 --retry-all-errors -w '%{http_code}' "http://127.0.0.1:18080$p") || true
-            echo "$p $code"
-            case "$code" in 2??|3??) ;; *) echo "::error::$p answered '$code'"; exit 1 ;; esac
-          done
+          # The image belongs to nobody yet: heqk tells that it is alive and that it has no owner, and refuses the rest.
+          ask() {   # address, expected status, text that the answer holds
+            local code; code=$(curl -s -o "$RUNNER_TEMP/body" -m 60 --retry 3 --retry-all-errors -w '%{http_code}' "http://127.0.0.1:18080$1") || true
+            echo "$1 $code $(head -c 100 "$RUNNER_TEMP/body" | tr '\n' ' ')"
+            [ "$code" = "$2" ] && grep -qF "$3" "$RUNNER_TEMP/body" || { echo "::error::$1 answered '$code', expected $2 with: $3"; exit 1; }
+          }
+          ask /api/health 200 '"claimed":false'
+          ask / 403 '<html'
+          ask /api/detections 403 'device not claimed'
           pkill -P "$Q" qemu-system || true
       - name: What it is
         run: cd out/cloud && sha256sum heqk-cloud-arm64.qcow2 | tee SHA256 && git rev-parse HEAD | tee COMMIT
