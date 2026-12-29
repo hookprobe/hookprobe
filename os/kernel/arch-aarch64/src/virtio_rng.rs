@@ -50,11 +50,11 @@ const SPIN_MAX: u64 = 50_000_000;
 
 #[inline]
 unsafe fn r(base: usize, off: usize) -> u32 {
-    read_volatile((base + off) as *const u32)
+    crate::mmio::r32(base + off)
 }
 #[inline]
 unsafe fn w(base: usize, off: usize, v: u32) {
-    write_volatile((base + off) as *mut u32, v)
+    crate::mmio::w32(base + off, v)
 }
 
 struct Rng {

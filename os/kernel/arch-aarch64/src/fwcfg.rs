@@ -6,7 +6,7 @@
 //! Interface (QEMU docs/specs/fw_cfg.rst): selector register at +8 (16-bit, big-endian), data register at +0 (byte
 //! stream). Item 0x0000 = signature "QEMU"; item 0x0019 = the file directory: BE u32 count, then entries of
 //! { BE u32 size, BE u16 select, u16 reserved, char name[56] }.
-use core::ptr::{read_volatile, write_volatile};
+use crate::mmio;
 
 const BASE: usize = 0x0902_0000;
 const DATA: usize = BASE;
@@ -15,10 +15,10 @@ const SIG: u16 = 0x0000;
 const FILE_DIR: u16 = 0x0019;
 
 fn select(key: u16) {
-    unsafe { write_volatile(SEL as *mut u16, key.to_be()) };
+    unsafe { mmio::w16(SEL, key.to_be()) };
 }
 fn byte() -> u8 {
-    unsafe { read_volatile(DATA as *const u8) }
+    unsafe { mmio::r8(DATA) }
 }
 fn read(out: &mut [u8]) {
     for b in out.iter_mut() {

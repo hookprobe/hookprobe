@@ -46,23 +46,18 @@ const FR_TXFF: u32 = 1 << 5; // transmit FIFO full
 const FR_BUSY: u32 = 1 << 3; // UART busy transmitting
 
 #[inline]
-fn reg(base: usize, off: usize) -> *mut u32 {
-    (base + off) as *mut u32
-}
-
-#[inline]
 fn put_base(base: usize, byte: u8) {
     unsafe {
         // Bounded spin: a dead UART reads FR as 0xFFFFFFFF forever — drop the
         // byte rather than hang the kernel.
         let mut spins = 0u32;
-        while core::ptr::read_volatile(reg(base, R_FR)) & FR_TXFF != 0 {
+        while crate::mmio::r32(base + R_FR) & FR_TXFF != 0 {
             spins += 1;
             if spins > 100_000 {
                 return;
             }
         }
-        core::ptr::write_volatile((base + R_DR) as *mut u8, byte);
+        crate::mmio::w8(base + R_DR, byte);
     }
 }
 
@@ -127,7 +122,7 @@ impl fmt::Write for Pl011 {
 ///
 /// Core 0 only. Every ring access runs with IRQs masked, so a print from an interrupt handler cannot tear it.
 pub mod defer {
-    use super::{put_base, reg, FR_TXFF, R_DR, R_FR, UART0_BASE};
+    use super::{put_base, FR_TXFF, R_DR, R_FR, UART0_BASE};
 
     const N: usize = 16 * 1024;
     static mut RING: [u8; N] = [0; N];
@@ -177,8 +172,8 @@ pub mod defer {
             let mut n = 0;
             // SAFETY: core 0, IRQs masked; the UART is the console's (mapped device memory).
             unsafe {
-                while n < max && HEAD != TAIL && core::ptr::read_volatile(reg(UART0_BASE, R_FR)) & FR_TXFF == 0 {
-                    core::ptr::write_volatile((UART0_BASE + R_DR) as *mut u8, RING[TAIL % N]);
+                while n < max && HEAD != TAIL && crate::mmio::r32(UART0_BASE + R_FR) & FR_TXFF == 0 {
+                    crate::mmio::w8(UART0_BASE + R_DR, RING[TAIL % N]);
                     TAIL = TAIL.wrapping_add(1);
                     n += 1;
                 }

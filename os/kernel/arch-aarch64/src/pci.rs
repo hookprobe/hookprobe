@@ -13,7 +13,7 @@
 //! and loop-guarded, BAR indices checked.
 
 use crate::mmu::Mmu;
-use core::ptr::{read_volatile, write_volatile};
+use crate::mmio;
 
 const ECAM_PA: usize = 0x40_1000_0000;
 const BUS_LAST: u8 = 255;
@@ -55,7 +55,7 @@ impl Ecam {
     }
 
     pub fn r32(&self, b: Bdf, off: usize) -> u32 {
-        unsafe { read_volatile(self.addr(b, off) as *const u32) }
+        unsafe { mmio::r32(self.addr(b, off)) }
     }
 
     pub fn r8(&self, b: Bdf, off: usize) -> u8 {
@@ -65,7 +65,7 @@ impl Ecam {
     /// Write the 16-bit Command register only (a 32-bit write would also hit the RW1C
     /// Status bits).
     pub fn set_command(&self, b: Bdf, v: u16) {
-        unsafe { write_volatile(self.addr(b, 4) as *mut u16, v) };
+        unsafe { mmio::w16(self.addr(b, 4), v) };
     }
 
     pub fn command(&self, b: Bdf) -> u16 {
@@ -74,7 +74,7 @@ impl Ecam {
 
     /// Write a 32-bit configuration register (used for a BAR nobody assigned: no firmware in front of the kernel).
     pub fn w32(&self, b: Bdf, off: usize, v: u32) {
-        unsafe { write_volatile(self.addr(b, off) as *mut u32, v) };
+        unsafe { mmio::w32(self.addr(b, off), v) };
     }
 
     /// First function whose class code (base class, subclass, programming interface) is `class`, scanning every
