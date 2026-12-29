@@ -59,4 +59,21 @@ It fetches, builds `WORK/BLOCK.TXT` and `WORK/ALLOW.TXT` with `credits.txt` insi
 
 **A renewal can be built again by somebody else.** `fetch` takes each source at one fixed version and writes its commit to `COMMITS.json`; the record names those commits and the sums of our own files that decide the result. `renew.py again WORK renewal.json` fetches exactly those versions, builds, and ends in SAME or NOT THE SAME LIST. Tried on 2026-12-29: three more builds of the day's list on the same computer, one of them with another Python version, all with the same bytes. On a second computer it has not been tried.
 
+### What the weekly job needs
+
+Written for whoever wires it into the factory; nothing of it exists yet.
+
+| | |
+|---|---|
+| When | once a week, and on demand |
+| Runs on | a clean checkout of main; `python3` (3.9 or newer, standard library only), `git`, `curl` |
+| Network | outbound HTTPS to `github.com` (to look up each source's newest commit) and `raw.githubusercontent.com` (the five files). Nothing else |
+| Secrets | none. The job holds no key and signs nothing |
+| Command | `python3 tools/shield-lists/renew.py weekly WORK`; exit 0 is PASS, 1 is FAIL |
+| Keeps | `WORK/report.md`, `WORK/BLOCK.TXT`, `WORK/ALLOW.TXT`, `WORK/renewal.json`, `WORK/src/COMMITS.json` as files of the run |
+| On PASS with a changed record | proposes `WORK/renewal.json` as the new `tools/shield-lists/renewal.json`, in a pull request a person or the usual checks merge |
+| On PASS with nothing changed | nothing to commit; the run's files are the proof that the week was checked |
+| On FAIL | one issue with `report.md`; nothing is proposed, and nobody builds on that run |
+| Never | signs, uploads to a device, changes `own_names.txt`, `exceptions.txt` or `must_open.txt`, or lowers a limit to make a run pass |
+
 The job is not wired into the factory yet. It signs nothing and sends nothing to a device: how a renewed list is signed and how it reaches devices that are online, offline or never connected is a separate design, open (doc 135). Read every source's terms again once a year.
