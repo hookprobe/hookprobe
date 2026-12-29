@@ -55,7 +55,7 @@ for want in 0 0 0 60 300 900; do
   fi
   up 90; chk $? "$k.4 Mission Control serves again" || break
   h=$(health); [ "$h" = "$k $want bench" ]; chk $? "$k.5 /api/health says: crashes and wait = $h"
-  b=$(since | grep -ac 'this boot:'); [ "$b" = 1 ]; chk $? "$k.6 exactly one boot after the crash ($b): no reset during or after the wait"
+  b=$(since | grep -ac '\[OTA\] this boot:'); [ "$b" = 1 ]; chk $? "$k.6 exactly one boot after the crash ($b): no reset during or after the wait"
 done
 if [ $k = 6 ] && serves; then
   echo "     15 minutes of running, so that the count clears"; sleep 930

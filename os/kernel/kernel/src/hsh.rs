@@ -569,7 +569,7 @@ fn artstore_test(line: &[u8], env: &[u8], tag: [u8; 4], now_ms: u64, out: &mut [
     Some(w.len)
 }
 
-/// BENCH ONLY (feature `wifiheal-bench`, never shipped): `wifi heal-test [status|freeze|freeze-once|fwhalt|clear|panic]`,
+/// BENCH ONLY (feature `wifiheal-bench`, never shipped): `wifi heal-test [status|freeze|freeze-once|freeze-dead|fwhalt|clear|panic]`,
 /// the Wi-Fi self-heal metal trigger (wifiheal::bench). Fixed words only (exact compare, nothing else is parsed in
 /// EL1). `status` answers on the session; every change needs an owner-signed HQMGMT1 envelope (WIFI_HEAL_TEST, arg =
 /// the op code) verified by the same mgmtenv as every privileged operation, and is journaled. None = not this command.
@@ -586,7 +586,7 @@ fn heal_test(line: &[u8], env: &[u8], tag: [u8; 4], now_ms: u64, out: &mut [u8])
     let op = if word.is_empty() || word == b"status" { Some(0) } else { bench::op_code(word) };
     match op {
         None => {
-            let _ = write!(w, "usage: wifi heal-test [status|freeze|freeze-once|fwhalt|clear|panic]   (BENCH build)\n");
+            let _ = write!(w, "usage: wifi heal-test [status|freeze|freeze-once|freeze-dead|fwhalt|clear|panic]   (BENCH build)\n");
         }
         Some(0) => {}
         Some(code) => {

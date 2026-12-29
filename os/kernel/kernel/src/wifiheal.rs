@@ -366,8 +366,8 @@ impl Heal {
         // BENCH ONLY: a synthetic freeze has no real queued head to ask the firmware about (decided by the station
         // count, as for a broadcast head)
         #[cfg(feature = "wifiheal-bench")]
-        if !bench::frozen() && d >= PROBE_MS && self.probe.is_none_or(|(_, at)| now.saturating_sub(at) >= REPROBE_MS) {
-            self.probe = Some((p.probe(), now));
+        if (!bench::frozen() || bench::dead()) && d >= PROBE_MS && self.probe.is_none_or(|(_, at)| now.saturating_sub(at) >= REPROBE_MS) {
+            self.probe = Some((if bench::dead() { Probe::Failed } else { p.probe() }, now));
         }
         #[cfg(not(feature = "wifiheal-bench"))]
         if d >= PROBE_MS && self.probe.is_none_or(|(_, at)| now.saturating_sub(at) >= REPROBE_MS) {
@@ -382,7 +382,7 @@ impl Heal {
         if d >= DEAD_CTL_MS && matches!(self.probe, Some((Probe::Failed, _))) {
             if !self.dead_asked {
                 self.dead_asked = true;
-                self.probe = Some((p.probe(), now));
+                self.probe = Some((p.probe(), now)); #[cfg(feature = "wifiheal-bench")] if bench::dead() { self.probe = Some((Probe::Failed, now)); }
             }
             if matches!(self.probe, Some((Probe::Failed, _))) {
                 return self.reload(Class::Freeze, s, p);
@@ -647,7 +647,7 @@ pub mod bench {
     pub const OP_FREEZE: u64 = 1;
     pub const OP_FREEZE_ONCE: u64 = 2;
     pub const OP_FWHALT: u64 = 3;
-    pub const OP_CLEAR: u64 = 4; pub const OP_PANIC: u64 = 5; // panic: one deliberate kernel panic a second later (F-07's restart ladder)
+    pub const OP_CLEAR: u64 = 4; pub const OP_PANIC: u64 = 5; pub const OP_FREEZE_DEAD: u64 = 6; // freeze-dead: freeze-once with every station probe failing (a dead control path, #2970); then // panic: one deliberate kernel panic a second later (F-07's restart ladder)
 
     /// 0 off, 1 freeze (until clear), 2 freeze-once (cleared by the first firmware reload)
     static MODE: AtomicU32 = AtomicU32::new(0);
@@ -666,7 +666,7 @@ pub mod bench {
             b"freeze" => OP_FREEZE,
             b"freeze-once" => OP_FREEZE_ONCE,
             b"fwhalt" => OP_FWHALT,
-            b"clear" => OP_CLEAR, b"panic" => OP_PANIC,
+            b"clear" => OP_CLEAR, b"panic" => OP_PANIC, b"freeze-dead" => OP_FREEZE_DEAD,
             _ => return None,
         })
     }
@@ -674,7 +674,7 @@ pub mod bench {
     pub fn set(op: u64) -> bool {
         match op {
             OP_FREEZE => MODE.store(1, Relaxed),
-            OP_FREEZE_ONCE => MODE.store(2, Relaxed),
+            OP_FREEZE_ONCE => MODE.store(2, Relaxed), OP_FREEZE_DEAD => MODE.store(3, Relaxed),
             OP_FWHALT => {
                 HALTS.fetch_add(1, Relaxed);
             }
@@ -685,14 +685,14 @@ pub mod bench {
         true
     }
 
-    pub fn panic_due(now: u64) -> bool { match PANIC.load(Relaxed) { 0 => false, 1 => { PANIC.store(now.max(2), Relaxed); false } t => now >= t + 1000 } } /* a second after the first tick that saw it: the reply leaves first */ pub fn frozen() -> bool {
+    pub fn dead() -> bool { MODE.load(Relaxed) == 3 } pub fn panic_due(now: u64) -> bool { match PANIC.load(Relaxed) { 0 => false, 1 => { PANIC.store(now.max(2), Relaxed); false } t => now >= t + 1000 } } /* a second after the first tick that saw it: the reply leaves first */ pub fn frozen() -> bool {
         MODE.load(Relaxed) != 0
     }
     pub fn halts() -> u32 {
         HALTS.load(Relaxed)
     }
     pub fn mode_name() -> &'static str {
-        ["off", "freeze", "freeze-once"][MODE.load(Relaxed).min(2) as usize]
+        ["off", "freeze", "freeze-once", "freeze-dead"][MODE.load(Relaxed).min(3) as usize]
     }
     pub fn quiet() -> bool {
         QUIET.load(Relaxed)
@@ -729,7 +729,7 @@ pub mod bench {
 
     /// After a step: `freeze-once` ends with the first firmware reload.
     pub fn after(a: Action) {
-        if a == Action::FirmwareReload && MODE.load(Relaxed) == 2 {
+        if a == Action::FirmwareReload && MODE.load(Relaxed) >= 2 {
             MODE.store(0, Relaxed);
             GEN.fetch_add(1, Relaxed);
             SHOWN.store(GEN.load(Relaxed), Relaxed);
@@ -1137,16 +1137,26 @@ fn bench_selftest() -> bool {
     run(&mut h5, &mut m5, 1_000, 400_000, &mut healthy);
     let degrade = h5.degraded() && m5.count(b'D') == 1 && m5.count(b'R') == 0;
     set(OP_CLEAR);
+    // freeze-dead: kicks, then the reload at 5 s with no bounce, cleared by it. A fresh ladder counts from the
+    // first sample (1 s) that is already frozen
+    let mut h6 = Heal::from_boot(None, false);
+    h6.baseline(0);
+    let mut m6 = Mock::new(Probe::Awake); // the radio itself would answer: only the injection makes the probe fail
+    let dead_set = set(OP_FREEZE_DEAD) && frozen() && dead();
+    run(&mut h6, &mut m6, 1_000, 200_000, &mut healthy);
+    let mut l6 = [0u64; 2];
+    let dead_ok = dead_set && m6.times(b'L', &mut l6) == 1 && near(l6[0], 1_000 + DEAD_CTL_MS) && m6.count(b'b') + m6.count(b'R') + m6.count(b'D') == 0
+        && m6.count(b'k') >= 5 && m6.diag_first() && !frozen() && !dead() && h6.class == Class::Healthy;
     // f. the op words; anything else refused
     let ops = op_code(b"freeze") == Some(OP_FREEZE) && op_code(b"freeze-once") == Some(OP_FREEZE_ONCE) && op_code(b"fwhalt") == Some(OP_FWHALT)
-        && op_code(b"clear") == Some(OP_CLEAR) && op_code(b"reboot").is_none() && !set(0) && !set(9) && op_code(b"panic") == Some(OP_PANIC) && !panic_due(5) && set(OP_PANIC) && !panic_due(5_000) && !panic_due(5_999) && panic_due(6_000) && { PANIC.store(0, core::sync::atomic::Ordering::Relaxed); !panic_due(9_000) };
+        && op_code(b"clear") == Some(OP_CLEAR) && op_code(b"reboot").is_none() && !set(0) && !set(9) && op_code(b"panic") == Some(OP_PANIC) && op_code(b"freeze-dead") == Some(OP_FREEZE_DEAD) && !panic_due(5) && set(OP_PANIC) && !panic_due(5_000) && !panic_due(5_999) && panic_due(6_000) && { PANIC.store(0, core::sync::atomic::Ordering::Relaxed); !panic_due(9_000) };
     let heap = crate::heap::used() == heap0;
     selftest_leave(saved);
     publish(&Heal::from_boot(None, false));
-    let pass = idle && ladder && fwhalt && fwhalt_once && cleared && reboot && degrade && ops && heap;
+    let pass = idle && ladder && fwhalt && fwhalt_once && cleared && reboot && degrade && dead_ok && ops && heap;
     arch_aarch64::_print(format_args!(
-        " [P-wifiheal-bench] {} — BENCH ONLY metal trigger (feature wifiheal-bench, never shipped) shapes the classifier input, the real ladder acts: no injection = nothing={} freeze-once -> kick 100 ms -> bounce 10 s -> reload 25 s -> cleared by the reload, no probe of the synthetic head={} fwhalt -> diagnostics + reload at once={} once only={} freeze cleared before 10 s = kicks only={} persistent freeze -> reload #2 after the backoff -> ONE reboot={} the boot after it -> Degrade={} op words / unknown refused={} heap growth 0={}\n",
-        if pass { "PASS" } else { "FAIL" }, idle, ladder, fwhalt, fwhalt_once, cleared, reboot, degrade, ops, heap
+        " [P-wifiheal-bench] {} — BENCH ONLY metal trigger (feature wifiheal-bench, never shipped) shapes the classifier input, the real ladder acts: no injection = nothing={} freeze-once -> kick 100 ms -> bounce 10 s -> reload 25 s -> cleared by the reload, no probe of the synthetic head={} fwhalt -> diagnostics + reload at once={} once only={} freeze cleared before 10 s = kicks only={} persistent freeze -> reload #2 after the backoff -> ONE reboot={} the boot after it -> Degrade={} freeze-dead (the station probe fails too) -> reload at 5 s, no bounce={} op words / unknown refused={} heap growth 0={}\n",
+        if pass { "PASS" } else { "FAIL" }, idle, ladder, fwhalt, fwhalt_once, cleared, reboot, degrade, dead_ok, ops, heap
     ));
     pass
 }
