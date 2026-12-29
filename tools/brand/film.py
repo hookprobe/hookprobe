@@ -356,6 +356,15 @@ def tools(a, need_browser=True, need_blender=True):
     return browser, blend
 
 
+def letters(folder):
+    """Our own letters, all of them. Without this a film is drawn with a font of the computer, and nobody is told."""
+    fonts = export.find_fonts(folder)
+    missing = [f for f, _ in export.FACES if f not in fonts]
+    if missing:
+        raise SystemExit("a film leaves this computer, so it needs our own letters: name their folder with --fonts. Missing: " + ", ".join(missing))
+    return fonts
+
+
 def make(a):
     root, film = tk.repo_root(), read(os.path.join(a.project, "film.json"))
     t, motion, dots = tk.Tokens(tk.load(root)), read(os.path.join(root, "brand", "motion.json")), channels.load(root)["dots"]
@@ -366,10 +375,7 @@ def make(a):
     if lacks:                                            # the idea comes before the animation (ADR 0096, D1 and D6)
         raise SystemExit("nothing is drawn yet:\n  " + "\n  ".join(lacks))
     browser, blend = tools(a)
-    fonts = export.find_fonts(a.fonts)
-    missing = [f for f, _ in export.FACES[:2] if f not in fonts]
-    if missing:
-        raise SystemExit("a film leaves this computer, so it needs our own letters: name their folder with --fonts. Missing: " + ", ".join(missing))
+    fonts = letters(a.fonts)
     colour = {k: t.hex(f"color.dark.{v}").lower() for k, v in (("ground", "surface.brand"), ("dot", "text.on-brand-secondary"), ("lit", "brand.accent"), ("white", "text.on-brand"))}
     colour["event"] = t.hex("color.signal.raspberry").lower()
     out = os.path.join(root, "out", "films", film["id"])
@@ -429,7 +435,7 @@ def screen(a):
     if lacks:
         raise SystemExit("nothing is made before these are answered:\n  " + "\n  ".join(lacks))
     browser, blend = tools(a)
-    fonts, out = export.find_fonts(a.fonts), os.path.join(root, "out", "films", film["id"])
+    fonts, out = letters(a.fonts), os.path.join(root, "out", "films", film["id"])
     work = os.path.join(out, "work")
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(os.path.join(work, "pictures"))

@@ -20,7 +20,7 @@
 
 | Time | We see | Words | Truth |
 |---|---|---|---|
-| 0:00.0 to 0:10.0 | **alert.** The list of detections. Somebody opens the port scan, then its graph, then its evidence | “Mission Control with sample data” (small, at the edge, 0:00.0 to 0:10.0) | A real screen or device. [`alert-with-evidence`](../../records/claims/alert-with-evidence.json), [`IncidentApp.tsx`](../../../os/mission-control/src/components/IncidentApp.tsx) |
+| 0:00.0 to 0:10.0 | **alert.** The list of detections. Somebody opens the port scan, then its graph, then its evidence | “Mission Control with sample data” (small, at the edge, 0:00.0 to 0:10.0) | A real screen or device. [`alert-with-evidence`](../../records/claims/alert-with-evidence.json), [`DetectApp.tsx`](../../../os/mission-control/src/components/DetectApp.tsx), [`IncidentApp.tsx`](../../../os/mission-control/src/components/IncidentApp.tsx) |
 
 ## Where everything comes from
 
