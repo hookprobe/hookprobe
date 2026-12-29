@@ -7,7 +7,7 @@
 
 make    words (Chromium), the moving grid, the sound and the cut (Blender) -> out/films/ID/: an MP4 for each format, its
         captions, its first picture and the timeline as a .blend. --draft is the animatic: half the size, half the pictures.
-check   measures the finished files and writes out/films/ID/report.md. It ends with 1 when something is wrong.
+check   measures the finished files and writes report.md beside the project. It ends with 1 when something is wrong.
 screen  opens a real page on this computer, does the steps of the project in it and makes an MP4, a GIF and a still picture.
 
 It needs a Chromium browser and Blender, and nothing from the network. DIR holds the brand fonts, as for export.py.
@@ -388,6 +388,7 @@ def make(a):
             job["screens"] = photograph(browser, root, film, work)
         if film.get("scene"):
             job["fonts"] = {"ui": os.path.abspath(fonts["Inter"]), "mono": os.path.abspath(fonts["JetBrains Mono"])}
+            job["moments"] = os.path.join(work, "moments.json")      # what happens when: the picture says it, and the sound follows
         if a.draft:
             job["frames"] = list(range(1, int(film["seconds"] * fps) + 1, 2))
         else:
@@ -397,8 +398,8 @@ def make(a):
             for f in job["frames"]:
                 if f < int(film["seconds"] * fps):
                     shutil.copy(os.path.join(pictures, f"{f:04d}.png"), os.path.join(pictures, f"{f + 1:04d}.png"))
-        sound = os.path.join(out, "sound.wav")
-        print(name, blender(blend, "film_sound.py", {"film": film, "sound": {**motion["sound"]["mix"], "early": ENCODER_LEAD}, "out": sound}, work, "sound"), flush=True)
+        sound = os.path.join(out, f"{film['id']}-{name}{'-draft' if a.draft else ''}.wav")      # each format has its own: a sound comes from the side where one sees it
+        print(name, blender(blend, "film_sound.py", {"film": film, "sound": {**motion["sound"]["mix"], "early": ENCODER_LEAD}, "out": sound, "moments": job.get("moments")}, work, "sound"), flush=True)
         dest = os.path.join(out, f"{film['id']}-{name}{'-draft' if a.draft else ''}.mp4")
         cut = {"do": "cut", "fps": fps, "size": form["size"], "pictures": pictures, "words": strips, "sound": sound, "out": dest, "video": motion["file"]["video"], "audio": motion["file"]["audio"]}
         if not a.draft:
@@ -410,7 +411,7 @@ def make(a):
         if not a.draft:
             finish(blend, film, name, motion, cut, dest, work)
         shown = {f"screen {i + 1}": digest(s["file"]) for i, s in enumerate(job.get("screens", []))}
-        sources = [film.get("page", {}).get("answers"), "brand/motion.json", "tokens.json", *(os.path.join(HERE, f) for f in ("film.py", "film_page.py", film.get("scene", "film_scene.py"), "film_sound.py", "film_tape.py", "film_cut.py"))]
+        sources = [film.get("page", {}).get("answers"), "brand/motion.json", "tokens.json", *(os.path.join(HERE, f) for f in ("film.py", "film_page.py", film.get("scene", "film_scene.py"), "film_sound.py", "film_tape.py", "film_moves.py", "film_cut.py"))]
         with open(dest + ".json", "w", encoding="utf-8") as fh:
             json.dump({"film": film["id"], "format": name, "draft": a.draft, "made with": [version, "Chromium", f"Python {sys.version.split()[0]}"], "sources": {os.path.relpath(os.path.join(root, p), root): digest(os.path.join(root, p)) for p in sources if p},
                        "drawn": story.drawn(film), "samples": job["samples"], "percent": job["percent"], "photographed": shown,
@@ -509,6 +510,8 @@ def rgb(hexed):
 
 def check(a):
     root, film = tk.repo_root(), read(os.path.join(a.project, "film.json"))
+    if "formats" not in film:
+        raise SystemExit(f"{film['id']} is a moving picture of a page, made with `screen`. `check` measures films")
     t, motion = tk.Tokens(tk.load(root)), read(os.path.join(root, "brand", "motion.json"))
     _, blend = tools(a, need_browser=False)
     colours = {"ground": rgb(t.hex("color.dark.surface.brand")), "lit": rgb(t.hex("color.dark.brand.accent")), "event": rgb(t.hex("color.signal.raspberry"))}
@@ -528,13 +531,14 @@ def check(a):
         results[name]["rows"].append(("File", "The file is the one that was made", "same SHA-256" if digest(path) == side["file"] else "another file", digest(path) == side["file"]))
         shutil.rmtree(work)
     text, good = film_check.report(film, results, root)
-    with open(os.path.join(out, "report.md"), "w", encoding="utf-8") as fh:
+    kept = os.path.join(root, story.FOLDER, film["id"], "report.md")      # it is kept with the project (ADR 0096, D8). The README points to it after the next build.py
+    with open(kept, "w", encoding="utf-8") as fh:
         fh.write(text)
     for name, r in results.items():
         for row in r["rows"] + r["places"]:
             if not row[-1]:
                 print(f"{name}: {row[-3]}: {row[-2]}")
-    print(f"{'right' if good else 'WRONG'}: {os.path.relpath(out, root)}/report.md")
+    print(f"{'right' if good else 'WRONG'}: {os.path.relpath(kept, root)}")
     return 0 if good else 1
 
 

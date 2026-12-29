@@ -6,7 +6,15 @@
  "seconds": 10,
  "fps": 30,
  "poster": 5.5,
- "story": {"idea": "One click, and the alert shows what it stands on", "takeaway": "Behind an alert are the device, the connection and the threat it names"},
+ "story": {
+  "subject": "The way from an alert to what it stands on",
+  "meaning": "Nobody has to believe an alert: it can be checked",
+  "conflict": "An alert only says that something happened, and somebody has to decide what it is worth",
+  "takeaway": "Behind an alert are the device, the connection and the threat it names",
+  "feeling": "Calm: the answer is one click away",
+  "idea": "One click, and the alert shows what it stands on",
+  "arc": "From one line in a list, over its graph, to its evidence"
+ },
  "page": {"site": "os/mission-control/dist", "answers": "brand/films/data/port-scan.json", "clock": 1798492470, "theme": "dark", "size": [1280, 720], "scale": 2, "out": 1.5},
  "scenes": [
   {

@@ -7,7 +7,7 @@ takes its tables from there.
 
 **In one line:** a movement of ours says something. If it says nothing, it is left out.
 
-**State: proposed.** The operator has not approved this chapter yet. [What is proposed](#what-is-proposed) lists what is new in it.
+**State: proposed.** The art standard in it is the operator's and holds since 2026-12-29. The movements, the sound and the numbers wait for a yes: see [what is proposed](#what-is-proposed).
 
 ## Start with the idea
 
@@ -22,8 +22,8 @@ takes its tables from there.
 7. What journey takes the audience from the beginning to the conclusion?
 
 The answers, the way the scenes join, and the camera, light, movement and sound are the stage **Creative Direction / Narrative Design**. It comes before the storyboard, always. Then the storyboard,
-where every scene says **what it becomes in the next one**, then a rough film, then the operator's yes, and only then the real one. A moving picture of one screen needs one sentence for the idea,
-one for the takeaway, and its proof.
+where every scene says **what it becomes in the next one**, then a rough film, then the operator's yes, and only then the real one. A moving picture of one screen answers the same
+seven questions in one sentence each, and has its proof.
 
 Before anybody shows a result, one last question: **is this merely an animation of something, or have we created a compelling visual experience that makes people understand and feel something?** If it
 is merely an animation, it goes back. All eleven steps are in the [ADR](../docs/adr/0096-story-first-creative-work-and-motion.md), D6.
@@ -33,21 +33,22 @@ is merely an animation, it goes back. All eleven steps are in the [ADR](../docs/
 | Thing | Means | Rule |
 |---|---|---|
 | The grid of dots | A network | One step is 16 units, in every film and format. Dots change their light and size, never their place |
-| The lit dot, Sunlit Clay | This one saw something, and it is on record | One at a time |
-| White dots | They know | The signal is white, so the lit dot stays the only colour |
+| The lit dot, Sunlit Clay | A node that HookProbe watches. What it has seen, the scene says | One at a time |
+| An amber ring that closes | Here a decision was made, by the device or by a person | Only in a film, and only at a decision |
+| White dots | No alarm: ordinary traffic, an event once its record is shown, or a neighbour that was told | They are white, so the lit dot stays the only colour |
 | A dark patch without a shape | Something is wrong, and nobody has seen it yet | No face, no skull, no lock that breaks |
 | Raspberry | A hostile event, at the moment it happens | Only in a film, only for the event, and never for a whole scene. It ends when the event is on record |
-| A line between two things | This caused that | Only in a graph. The dots of the grid are never joined |
+| A line between two things | This caused that, or this goes on to there | Only in a graph, or as the way of a piece of work. The dots of the grid are never joined |
 
 ## The movements
 
-Nine movements make every animation. They are names for a meaning, not for a program.
+Nine movements are shared by everything we make. They are names for a meaning, not for a program. A film may have others of its own, such as falling or counting, and its project says what each one means.
 
 <!-- BEGIN GENERATED:motion-primitives -->
 | Movement | It says | What happens | Time | Without movement |
 |---|---|---|---|---|
 | **The grid wakes** `grid.reveal` | This is a network | The dots appear in their places, in no order a person can guess, within 2 seconds. None of them travels | Cinematic | The whole grid is there from the start |
-| **One dot lights up** `node.activate` | This one saw something | The dot grows from 3 to 8 units and turns to the accent colour. Then its ring opens to 22 units and stays | Emphasis, then cinematic | The lit dot and its ring fade in together |
+| **One dot lights up** `node.activate` | This node is watched | The dot grows from 3 to 8 units and turns to the accent colour. Then its ring opens to 22 units and stays | Emphasis, then cinematic | The lit dot and its ring fade in together |
 | **The signal walks** `signal.propagate` | This one tells the next | From neighbour to neighbour, up, down, left and right, never across and never as a circle. Slow at first, then faster. A dot it reaches turns white and calms down again | Cinematic for the first step | The reached dots change together |
 | **A shadow passes** `shadow.pass` | Something is wrong here | The dots under it go dark and small. It has no face, no skull and no colour | Cinematic | The dark dots, without movement |
 | **Seen** `detection.confirm` | This is an event, and it is on record | One dot lights up while the rest stands still. The next movement waits half a second | Emphasis | The lit dot and the word |
@@ -91,17 +92,29 @@ nobody else: not the maker, and never a program. A change gets a new version, an
 | **Ambient** | `--hp-motion-duration-pulse` | 2400ms | A living sign. The only loop |
 <!-- END GENERATED:motion-timing -->
 
-- **Curves** are the four in [`DESIGN.md`](../DESIGN.md): standard, enter, exit, linear. Nothing bounces, swings or overshoots.
+- **Curves** are the four in [`DESIGN.md`](../DESIGN.md): standard, enter, exit, linear. They hold for pages, for the product and for words. What moves in the space of a film follows [Weight](#weight). Nothing bounces, swings or overshoots.
 - **One thing at a time.** While words arrive, the picture is calm. While the picture tells something, no words arrive.
 - **Time to read.** Words stay at least a second and a third of a second for each word.
 - **Three flashes a second in one place is the limit** for anything brighter than its ground. The film check counts them as WCAG 2.2 does, where a quarter of a field flashes that is a third of the
   picture wide and high, and counts a bright shape that passes as one.
 
+## Weight
+
+The operator asked on 2026-12-29 that motion feels natural. How we do that is ours, and proposed: what moves in a film has weight.
+
+- **Nothing starts, stops or turns at once.** What changes its place gets faster and slower on the way, with the least jerk. The camera is heavy: it rounds the way between its points, and never goes past them.
+- **What falls gets faster.** What is held back is braked, as if in something soft.
+- **What is hit gives way a little and comes back, once.** It does not swing.
+- **One long way is better than five short ones.** A thing stops only where the story stops: at a person, at a failed test.
+- **Nobody walks exactly as fast as the others.** Many equal things differ a little.
+
+`tools/brand/film_moves.py` has these movements, and "Follow the Dot" is made with them. "One node" is older and has its own. No program can tell whether something feels natural: a person looks at it.
+
 ## Words and the logo
 
 - Words stand on the plain ground. In a film the dots under them go dark first, so no letter ever stands on a dot.
 - A sentence arrives line by line, in reading order. It never types itself, spins, stretches or flies in from a side.
-- One sentence at a time, nine words at most. The film must work with the sound off, so everything that matters is written.
+- At most two short sentences at a time, nine words at most in each. The film must work with the sound off, so everything that matters is written.
 - The logo arrives whole, in its place, with the clear space of the [logo rules](03-visual-identity.md). It is the last thing that moves.
 
 ## Camera and light, in films
@@ -123,7 +136,19 @@ nobody else: not the maker, and never a program. A change gets a new version, an
 | `step` | One soft pluck for each step of the signal | The signal walks |
 | `shadow` | Two low tones a half step apart, and a rising breath of air | Something is wrong |
 | `bed` | A low D and A, almost not there | Under everything else |
+| `run` | Dry knocks or ticks, faster and faster | Somebody tries again and again |
+| `stream` | Many soft ticks | Ordinary traffic |
+| `dull` | Two low tones, short | A test failed |
+| `air` | Moving air, louder and brighter the faster the picture goes past | The camera moves |
+| `knock` | Short, low and dry | Something is hit, or lands |
+| `latch` | A breath that grows and ends in a small click | A ring closes |
 <!-- END GENERATED:motion-sound -->
+
+**A sound belongs to something that one sees.** What strikes (a note, a knock, a click) starts at that moment and comes from that side. The picture program writes down what happens when, and
+the sound reads it, so when a movement changes, its sound goes with it. A low tone that warns, and a silence, end with something that one sees. Only what lies under a whole scene has times of its own.
+The check refuses a score that breaks this, and the picture program stops before its first picture when a sound waits for something that never happens. "One node" is older and has its own score.
+
+**The faster the picture goes past, the louder and brighter is the air.** While the picture rests, there is none.
 
 The sound is calculated by `tools/brand/film_sound.py`. No recording and no library is used, so nobody else holds a right in it. There is no voice:
 whose voice it could be is not decided. Never an alarm, a boom or a heartbeat. The loudness is −14 LUFS with a peak of −1 dB.
@@ -156,9 +181,9 @@ at most 2 MB. In the product, work comes first: no movement may delay a click.
 Each scene says what it shows: `footage`, `architecture`, `illustration` or `planned` ([ADR 0096](../docs/adr/0096-story-first-creative-work-and-motion.md), D5). In practice:
 
 - A screen is a real screen. If its data is made up, "Sample data" stands beside it for as long as it is seen.
-- A film that shows a real screen or a device writes "Illustration" beside everything that is drawn.
+- A film that shows a real screen or a device writes "Illustration" beside every drawn picture that somebody could take for a real one: a device, the inside of the software, a graph. The field of dots needs none.
 - The inside of the device is drawn from the code, with the steps in their real order. A step that is not there is not drawn.
-- What is planned says so in words, in the same scene or the next.
+- What is planned says so in words, in the same scene.
 - "One node's detection. Everyone's protection." is an aim. A film that ends with it says so.
 - A film never names the company, a customer, a person or a price.
 
@@ -211,9 +236,12 @@ exactly our colours. What it cannot see, a person answers: the questions in ADR 
 | New | Why | What the brand said before |
 |---|---|---|
 | The dot grid moves, in the ways above | The operator asked for films on 2026-12-29 | "It stands still: motion is not decided" ([channels](09-channels.md)) |
+| The lit dot is lit before it has seen anything | The operator's brief of 2026-12-29: it is a node that is being watched | "This one saw something" ([channels](09-channels.md)) |
+| An amber ring that closes is a decision | A film has to show that somebody decided | — |
 | A film may see the grid from the side | A network has depth. It ends square | "It does not tilt" |
 | Light of the lit dot on the ground, in films | It shows that the dot matters to its neighbours | "No glow". It still has no halo, and none at rest |
 | 900 ms, for films only | Our longest duration is 480 ms, made for screens | — |
+| Weight, and a sound for each thing one sees | The operator asked on 2026-12-29 for motion that feels natural, and for sound that is better aligned with it. These rules are our way to do it | — |
 | Raspberry for a hostile event | The operator asked for red. It is the colour that means critical already | Only a status in the product |
 | The sound | Until now there was none | "Until then: none" ([audit](06-audit-and-benchmark.md)) |
 

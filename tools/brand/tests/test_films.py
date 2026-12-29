@@ -29,6 +29,12 @@ import records  # noqa: E402
 import story  # noqa: E402
 import tokens as tk  # noqa: E402
 
+try:
+    import numpy as np
+    import film_moves
+except ImportError:
+    np = None
+
 ROOT = tk.repo_root()
 MOTION = film.read(os.path.join(ROOT, "brand/motion.json"))
 FILMS = {f["id"]: f for _, f in story.films(ROOT)}
@@ -131,7 +137,7 @@ class Story(unittest.TestCase):
         self.assertLessEqual(set(story.STAGES), set(records.STAGES))
 
     def test_a_scene_says_how_it_passes_into_the_next(self):
-        for wrong in (None, [1, 2], [0, 1, "a dot", "a cut"], [9.3, 9.5, "", "a cut"]):
+        for wrong in (None, [1, 2], [0, 1, "a dot", "a cut", "It goes on"], [9.3, 9.5, "", "a cut", "It goes on"], [9.3, 9.5, "a dot", "a cut"]):
             with self.subTest(wrong):
                 self.film["scenes"][1]["join"] = wrong
                 self.said("scene strike does not say how it passes into the next one")
@@ -149,13 +155,55 @@ class Story(unittest.TestCase):
         self.film["words"] = [g for g in self.film["words"] if g["id"] != "illustration"]
         self.said("scene record is architecture beside a real screen, and no word on screen says so (illustration)")
 
+    def test_a_sound_belongs_to_something_one_sees(self):
+        with open(os.path.join(ROOT, "tools", "brand", self.film["scene"]), encoding="utf-8") as fh:
+            text = fh.read()
+        moments = set(re.findall(r'"([a-z ]+)": (?:\[|gone_by|bars)', text.split("def moments():")[1].split("def at_time(")[0]))
+        named = {c["on"] for c in self.film["cues"] if "on" in c}
+        self.assertGreater(len(named), 20)
+        self.assertEqual(named - moments, set())
+        self.assertEqual({p[0] for c in [*self.film["cues"], {"points": self.film["hush"]}] for p in c.get("points", []) if isinstance(p[0], str)} - moments, set())
+        for change, said in (({"on": None}, "does not say what one sees when it plays"), ({"after": -0.9}, "`after` means nothing to it"), ({"play": "boom"}, "there is no such voice"),
+                             ({"play": "latch"}, "`takes` is missing")):
+            film_ = copy.deepcopy(self.film)
+            cue = next(c for c in film_["cues"] if c.get("on") == "hit" and c["play"] == "knock")
+            cue.update(change)
+            cue = {k: v for k, v in cue.items() if v is not None}
+            film_["cues"] = [cue]
+            self.assertIn(said, " ".join(story.findings(ROOT, film_)))
+        self.film["hush"] = [[0, 1], [29.62, 1], [29.68, 0.12], [59, 1]]
+        self.said("`hush` gets quieter at a time that somebody typed")
+
+    def test_a_drawn_device_says_that_it_is_drawn(self):
+        next(g for g in self.film["words"] if g["id"] == "illustration")["in"] = 15.4
+        self.said("scene device is illustration of a device, and no word on screen says so (illustration)")
+
+    def test_what_the_brief_asks_is_answered(self):
+        self.assertEqual(story.findings(ROOT, self.film), [])
+        for change in (lambda f: f["answers"].pop(), lambda f: f["answers"][3].update(a=""), lambda f: f["answers"][0].update(q="What is the dot?")):
+            self.film = copy.deepcopy(FILMS["follow-the-dot"])
+            change(self.film)
+            self.said("does not answer each question of its brief")
+        self.film = copy.deepcopy(FILMS["follow-the-dot"])
+        self.film["references"] = []
+        self.said("what was looked at")
+
+    def test_from_the_review_on_everything_has_its_place(self):
+        self.film.update(stage="review", delivers=[{"what": w, "where": "Here", "state": "There"} for w in story.DELIVERS])
+        self.assertEqual(story.findings(ROOT, self.film), [])
+        self.film["delivers"].pop()
+        self.said(f"each of the {len(story.DELIVERS)} things")
+
     def test_a_label_that_is_gone_too_soon(self):
         self.film["labels"][0]["out"] = self.film["labels"][0]["in"] + 0.5
         self.said("the label “Broken?” is there for 0.5 s only")
 
     def test_the_final_film_waits_for_the_operator(self):
         self.assertEqual(story.ready(self.film), [])
-        for looks in ([], [{**self.film["looks"][0], "answer": "No, the port is unclear"}], [{**self.film["looks"][0], "who": "A program"}]):
+        yes = self.film["looks"][0]
+        self.film["looks"] = [yes, {**yes, "answer": "Two wishes for the final film"}]      # a wish leaves the yes where it is
+        self.assertEqual(story.ready(self.film), [])
+        for looks in ([], [{**yes, "answer": "No, the port is unclear"}], [{**yes, "who": "A program"}], [yes, {**yes, "answer": "Not yet"}]):
             self.film["looks"] = looks
             self.assertEqual(len(story.ready(self.film)), 1)
         self.assertEqual(story.ready(FILMS["open-an-alert"]), [])
@@ -171,14 +219,30 @@ class Story(unittest.TestCase):
         self.said("`looks`, number 1: it needs day, shown, who, answer, why")
 
     def test_a_review_answers_every_question(self):
-        whole = {"day": "2026-12-30", "who": "Somebody else", "answers": [{"q": q, "a": "Yes", "why": "One can see it"} for q in story.QUESTIONS]}
+        for name in ("follow-the-dot", "one-node"):              # with the questions of its brief, and with the general ones
+            self.film = copy.deepcopy(FILMS[name])
+            asked = story.questions(self.film)
+            self.assertEqual((len(asked), asked[-1]), (len(story.QUESTIONS), story.QUESTIONS[-1]))
+            whole = {"day": "2026-12-30", "who": "Somebody else", "answers": [{"q": q, "a": "Yes", "why": "One can see it"} for q in asked]}
+            self.film["state"] = "approved"
+            self.said("it is approved and has no review")
+            self.film["review"] = [whole]
+            self.assertEqual(story.findings(ROOT, self.film), [])
+            for wrong in (whole["answers"][:-1], [{**whole["answers"][0], "why": ""}] + whole["answers"][1:]):
+                self.film["review"] = [{**whole, "answers": wrong}]
+                self.said(f"does not answer each of the {len(asked)} questions with a reason")
+        self.assertEqual(FILMS["follow-the-dot"]["brief"]["gate"], story.questions(FILMS["follow-the-dot"])[:-2])
+
+    def test_a_film_with_a_no_is_not_approved(self):
+        no = {"day": "2026-12-30", "who": "Somebody else", "answers": [{"q": q, "a": "No" if i == 2 else "Yes", "why": "One can see it"} for i, q in enumerate(story.questions(self.film))]}
+        self.film["review"] = [no]
+        self.assertEqual(story.findings(ROOT, self.film), [])        # it may be written down while the film is being made
         self.film["state"] = "approved"
+        self.said("an answer that is not yes")
+        self.film.update(state="proposed", stage="approved", delivers=[{"what": w, "where": "Here", "state": "There"} for w in story.DELIVERS])
+        self.said("an answer that is not yes")
+        self.film["review"] = []
         self.said("it is approved and has no review")
-        self.film["review"] = [whole]
-        self.assertEqual(story.findings(ROOT, self.film), [])
-        for wrong in (whole["answers"][:-1], [{**whole["answers"][0], "why": ""}] + whole["answers"][1:]):
-            self.film["review"] = [{**whole, "answers": wrong}]
-            self.said("does not answer each of the 11 questions with a reason")
 
     def test_the_questions_are_those_of_the_decision(self):
         with open(os.path.join(ROOT, "docs/adr/0096-story-first-creative-work-and-motion.md"), encoding="utf-8") as fh:
@@ -195,13 +259,16 @@ class Story(unittest.TestCase):
         self.assertNotEqual(story.drawn(self.film), was)
         self.assertEqual(film_check.changed(ROOT, {"drawn": was, "sources": {}}, self.film), ["film.json"])
 
-    def test_a_small_picture_needs_an_idea_and_a_takeaway_only(self):
+    def test_a_small_picture_answers_the_seven_questions(self):
         self.film = copy.deepcopy(FILMS["open-an-alert"])
         self.assertEqual(story.findings(ROOT, self.film), [])
         self.film["scenes"] *= 2
         self.said("a small picture has one scene")
-        self.film["story"].pop("idea")
-        self.said("idea in one sentence")
+        self.assertEqual(len(story.SMALL), 7)
+        for key in story.SMALL:
+            self.film = copy.deepcopy(FILMS["open-an-alert"])
+            self.film["story"].pop(key)
+            self.said(story.STORY[key].lower())
 
     def test_the_name_of_the_folder(self):
         with tempfile.TemporaryDirectory() as root:
@@ -217,6 +284,36 @@ class Story(unittest.TestCase):
                 self.assertIn(f"**{s['id']}.**" if f.get("small") else f"### {i}. {s['id'].capitalize()}\n", text, name)
                 for key in () if f.get("small") else story.ASKED:
                     self.assertIn(f"| **{story.ASKED[key]}** | {s[key]} |", text, name)
+
+
+@unittest.skipIf(np is None, "numpy is not here. Blender brings it, and the films are drawn there")
+class Weight(unittest.TestCase):
+    """brand/10-motion.md, "Weight"."""
+
+    def test_no_path_goes_past_its_points(self):
+        dice = np.random.default_rng(1)
+        for _ in range(60):
+            n = int(dice.integers(4, 9))
+            times, points, heavy = np.cumsum(dice.uniform(0.4, 3, n)), dice.uniform(-9, 9, n), dice.uniform(0.2, 1.5)
+            way = film_moves.Glide(times, points, heavy, exact=[times[0], times[-1]]).p[:, 0]
+            self.assertLess(max(way.max() - points.max(), points.min() - way.min()), 1e-9)
+            rising = film_moves.Glide(times, np.sort(points), heavy, exact=[times[0], times[-1]]).p[:, 0]
+            self.assertGreaterEqual(np.diff(rising).min(), -1e-9)
+
+    def test_what_rests_rests(self):
+        path = film_moves.Glide([0, 1, 3, 5, 8], [0, 1, 4, 4, 4], 1.4, exact=[0], still=5)
+        self.assertEqual(float(path(0)[0]), 0)
+        self.assertLess(abs(float(path(0.02)[0])), 0.001)
+        self.assertEqual({float(path(t)[0]) for t in (5, 6.3, 8)}, {4.0})
+
+    def test_a_hit_gives_way_once(self):
+        way = film_moves.give(np.linspace(-1, 3, 4000), 0, 0.07)
+        self.assertGreaterEqual(way.min(), 0)
+        self.assertEqual(int((np.diff(np.sign(np.diff(way[way > 1e-9]))) != 0).sum()), 1)
+
+    def test_what_falls_gets_faster(self):
+        self.assertGreater(np.diff(film_moves.dropped(np.linspace(0, 3, 50)), 2).min(), 0)
+        self.assertAlmostEqual(float(film_moves.drop_time(film_moves.dropped(1.7))), 1.7)
 
 
 class Motion(unittest.TestCase):
@@ -377,7 +474,7 @@ class Check(unittest.TestCase):
         one = {"file": "a.mp4", "sha": "0" * 64, "with": ["Blender"], "changed": [], "rows": rows, "places": []}
         text, good = film_check.report(f, {"9x16": one}, ROOT)
         self.assertTrue(good)
-        self.assertEqual(text.count("- [ ] "), len(story.QUESTIONS))
+        self.assertEqual(text.count("- [ ] "), len(story.questions(f)))
         text, good = film_check.report(f, {"9x16": {**one, "rows": [("File", "Size", "1 × 1", False)]}}, ROOT)
         self.assertFalse(good)
         self.assertIn("Something is wrong", text)

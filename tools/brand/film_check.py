@@ -115,5 +115,5 @@ def report(film, results, root, words=None):
             out += ["Changed since this file was made: " + ", ".join(f"`{c}`" for c in r["changed"]) + ".", ""]
         out += ["| Part | Measured | Result | Right |", "|---|---|---|---|"] + [f"| {a} | {b} | {c} | {'yes' if ok else '**no**'} |" for a, b, c, ok in r["rows"]]
         out += ["", "| Place | Result | Right |", "|---|---|---|"] + [f"| {a} | {b} | {'yes' if ok else '**no**'} |" for a, b, ok in r["places"]] + [""]
-    out += ["## For a person", "", "Whoever made the film does not answer these for the operator. If one answer is no, the film goes back.", ""] + [f"- [ ] {q}" for q in story.QUESTIONS] + [""]
+    out += ["## For a person", "", "Whoever made the film does not answer these for the operator. If one answer is no, the film goes back.", ""] + [f"- [ ] {q}" for q in story.questions(film)] + [""]
     return "\n".join(out), good
