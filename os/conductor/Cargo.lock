@@ -665,6 +665,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "hsde-store"
+version = "0.0.26"
+
+[[package]]
 name = "hsp-client"
 version = "0.0.26"
 dependencies = [

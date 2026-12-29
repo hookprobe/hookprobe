@@ -1,0 +1,15 @@
+# hsde-store: the storage half of HSDE, the HookProbe Security Data Engine
+# (docs/design/hsde-architecture-2026-12-29.md, accepted by the operator 2026-12-29). Today it holds phase 1b only: the
+# packing of one block of numbers, and a speed test of it for the CM5. The format is NOT fixed until that test has run
+# on an A76. no_std, no alloc, no unsafe, no floating point, no dependency.
+[package]
+name = "hsde-store"
+version = "0.0.26"
+edition = "2021"
+publish = false
+license = "LicenseRef-HookProbe-HRL-1.0"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
