@@ -996,26 +996,41 @@ fn name_ok(name: &str) -> bool {
     !name.is_empty() && name.len() <= NAME_MAX && !name.contains(['\\', '\t']) && !name.chars().any(char::is_control) && name.split('/').all(|p| !p.is_empty() && p != "." && p != ".." && p != PARTIAL)
 }
 
-/// Every regular file under `folder`, by its name relative to it, in order. Links are not followed.
-fn files(folder: &Path, under: &str, out: &mut Vec<(String, PathBuf)>, skipped: &mut Vec<(String, String)>) -> Result<(), String> {
-    let mut entries: Vec<_> = std::fs::read_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))?.filter_map(Result::ok).collect();
+/// What [`files`] found besides files, each with why it is not stored.
+#[derive(Default)]
+struct Passed {
+    /// Never stored: links, pipes and the like.
+    left_out: Vec<(String, String)>,
+    /// Could not be looked at or stored under its name.
+    skipped: Vec<(String, String)>,
+}
+
+/// Every regular file under `folder`, by its name relative to it, in order. Links are not followed. Whatever else is
+/// there is in `passed`: nothing is passed over in silence.
+fn files(folder: &Path, under: &str, out: &mut Vec<(String, PathBuf)>, passed: &mut Passed) -> std::io::Result<()> {
+    let mut entries = std::fs::read_dir(folder)?.collect::<std::io::Result<Vec<_>>>()?;
     entries.sort_by_key(std::fs::DirEntry::file_name);
     for e in entries {
         if under.is_empty() && e.file_name() == reading::TRIAL {
             continue;
         }
         let Some(part) = e.file_name().to_str().map(str::to_string) else {
-            skipped.push((e.path().display().to_string(), "a name that is not UTF-8".into()));
+            passed.skipped.push((e.path().display().to_string(), "a name that is not UTF-8".into()));
             continue;
         };
         let name = if under.is_empty() { part } else { format!("{under}/{part}") };
-        let Ok(kind) = e.file_type() else { continue };
-        if kind.is_dir() {
-            files(&e.path(), &name, out, skipped)?;
-        } else if kind.is_file() && name_ok(&name) {
-            out.push((name, e.path()));
-        } else if kind.is_file() {
-            skipped.push((name, format!("a name this shell does not store (at most {NAME_MAX} bytes, no control characters)")));
+        match e.file_type() {
+            // One folder that cannot be read does not keep the others from being stored.
+            Ok(kind) if kind.is_dir() => {
+                if let Err(e) = files(&e.path(), &name, out, passed) {
+                    passed.skipped.push((name, format!("a folder that could not be read: {e}. Nothing in it was looked at")));
+                }
+            }
+            Ok(kind) if kind.is_file() && name_ok(&name) => out.push((name, e.path())),
+            Ok(kind) if kind.is_file() => passed.skipped.push((name, format!("a name this shell does not store (at most {NAME_MAX} bytes, no control characters)"))),
+            Ok(kind) if kind.is_symlink() => passed.left_out.push((name, "a link. What it points to is stored only where it is itself in this folder".into())),
+            Ok(_) => passed.left_out.push((name, "neither a file nor a folder".into())),
+            Err(e) => passed.skipped.push((name, format!("not looked at: {e}"))),
         }
     }
     Ok(())
@@ -1084,6 +1099,8 @@ pub struct Pushed {
     /// of them was read.
     pub unread: usize,
     pub oldest: Option<u64>,
+    /// In the folder and never stored, and why: links, pipes and the like. No fault of the run.
+    pub left_out: Vec<(String, String)>,
     /// Not stored, and why.
     pub skipped: Vec<(String, String)>,
     /// Of the stored: files that had another name before. The old name and the new one.
@@ -1177,7 +1194,9 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
     let fetched = only_fetched(cfg.state, &table)?;
     let mut done = Pushed::default();
     let mut list = vec![];
-    files(folder, "", &mut list, &mut done.skipped)?;
+    let mut passed = Passed::default();
+    files(folder, "", &mut list, &mut passed).map_err(|e| format!("{}: {e}", folder.display()))?;
+    (done.left_out, done.skipped) = (passed.left_out, passed.skipped);
     let mut free = index.known().iter().rev().find(|k| k.0 < members::RESERVED).map_or(0, |k| k.0).max(table.values().map(|r| r.object).max().unwrap_or(0)).max(highest(cfg.state));
     // The highest number this state itself gave out: where it goes on if somebody took the last ones.
     let mut own = table.values().map(|r| r.object).max().unwrap_or(0).max(highest(cfg.state));
@@ -1254,8 +1273,8 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
         let mut was = None;
         let known = table.get(&name).or_else(|| fetched.get(&name));
         if known.is_none() {
-            // Gone from the disk, or there only because the disk takes the two names for one.
-            let gone = |n: &str| std::fs::symlink_metadata(folder.join(n)).is_err() || files::one_file(&folder.join(n), &path);
+            // Gone from the disk (one in a folder that cannot be read is not), or there only because the disk takes the two names for one.
+            let gone = |n: &str| std::fs::symlink_metadata(folder.join(n)).is_err_and(|e| matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory)) || files::one_file(&folder.join(n), &path);
             was = away.iter().position(|(n, r)| r.sha == sha && gone(n)).map(|i| away.remove(i));
         }
         let (mut object, base) = match known {
@@ -1818,7 +1837,7 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
             // Renamed here and not stored since: the old name does not come back, and `push` stores the new one.
             if home && sha != EMPTY && table.contains_key(&name) && there(to, &name).is_none() {
                 let new = unnamed.get_or_insert_with(|| {
-                    let (mut list, mut other) = (vec![], vec![]);
+                    let (mut list, mut other) = (vec![], Passed::default());
                     let _ = files(to, "", &mut list, &mut other);
                     list.iter().filter(|(n, _)| !table.contains_key(n) && !fetched.contains_key(n)).filter_map(|(_, p)| digest(p).ok()).map(|d| d.0).collect()
                 });

@@ -50,6 +50,9 @@
 //! last read, on a disk that records a date set back. Each file is read again after 30 days, at most 16 GiB a run;
 //! `--full` reads all. A file whose bytes changed and nothing else did is named and not stored.
 //!
+//! `push` stores files. Links, pipes and the like are named as `LEFT OUT` and are no reason for `RESULT attention`; a
+//! folder that cannot be read is `SKIPPED`, and the rest is stored. Empty folders are not stored.
+//!
 //! `usage` prints the blocks the namespace's files take, the blocks only snapshots still hold of what it
 //! deleted or replaced, and its limit. `limit` sets the limit for the two together; the node refuses a write
 //! past it, and deleting frees room only once no snapshot holds what was deleted. A megabyte here is
@@ -295,10 +298,16 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             for (name, reason) in &p.skipped {
                 println!("SKIPPED {name}: {reason}");
             }
+            for (name, reason) in p.left_out.iter().take(20) {
+                println!("LEFT OUT {name}: {reason}");
+            }
+            if p.left_out.len() > 20 {
+                println!("LEFT OUT and {} more", p.left_out.len() - 20);
+            }
             if p.unread > 0 {
                 println!("NOT READ {} files whose size, dates and number are as they were when they were last read, at most {} days ago. `--full` reads them all", p.unread, p.oldest.unwrap_or(0));
             }
-            println!("PUSH {} stored ({} taken up again), {} as they were, {} skipped", p.stored.len(), p.resumed, p.same, p.skipped.len());
+            println!("PUSH {} stored ({} taken up again), {} as they were, {} skipped, {} left out", p.stored.len(), p.resumed, p.same, p.skipped.len(), p.left_out.len());
             Ok(p.skipped.is_empty() && p.checked.open() == 0)
         }
         "pull" => {
