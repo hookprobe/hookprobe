@@ -146,6 +146,7 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 | A folder of many files: a run wrote its whole index and table again for each file (342 MB of state for 2,500 small files stored), now one record each (3.9 MB), and the index holds 1,048,576 objects, 65,536 before | `hsp-sync/tests/large.rs` (2026-12-28), loopback, up to 2,500 files |
 | Files that nothing says have changed are not read: a disk that does not record a date set back (exFAT) is found by a trial and read in full, each file is read again after 30 days, and a file whose bytes alone changed is named and not stored | `hsp-sync/src/reading.rs`, `tests/unread.rs` (2026-12-29), loopback; `docs/storage/finding-changed-files.md` |
 | What a `push` does not store is named: links, pipes, a folder that cannot be read, which before stopped the whole run | `hsp-sync/tests/left_out.rs` (2026-12-29), loopback |
+| A file keeps the date it was last changed through `push` and every way back; a new date alone sends nothing | `hsp-sync/tests/dates.rs`, `tests/killed.rs` (2026-12-29), loopback; one run on an exFAT disk image by hand |
 | One device's whole way in one test: pairing, a session, an upload that crosses the session's 24 hours, the next session on the kept keys, the upload taken up again, the file read back | `hsp-link/tests/journey.rs` (2026-12-18); the node is test code from the node's own pieces |
 | HSP across an HTP v2 session: a command and its answer in parts, lost parts sent again. Objects up and down through client, records, link layer and command core on a link losing one datagram in five | `hsp-link` (2026-12-16); HSP specification 3a |
 
@@ -254,5 +255,6 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 13. Decided 2026-12-16: HSP is carried inside HTP v2, not over QUIC (ADR 0078 amendment 1).
 16. Decided 2026-12-28, all four: the client takes a file as unchanged without reading it, by its size, date, change
     time and number, and reads each again within 30 days (`docs/storage/finding-changed-files.md`; built 2026-12-29).
-15. Open since 2026-12-29: may the client store the date a file was last changed, sealed with its name, and give it back
-    (`docs/storage/file-dates.md`, three decisions, nothing built).
+15. Decided 2026-12-29, all three, and **built** the same day: the client stores the date a file was last changed,
+    sealed with its name, and gives it back; a new date alone sends nothing; creation date, rights, owner and tags are
+    not kept (`docs/storage/file-dates.md`, "As built"). Tested on the Mac only.

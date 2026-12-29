@@ -202,6 +202,16 @@ impl Dir {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, bytes).unwrap();
     }
+    /// Give the file this date, in seconds since 1970 and the nanoseconds after them.
+    pub fn date(&self, name: &str, secs: i64, nanos: u32) {
+        let whole = std::time::Duration::from_secs(secs.unsigned_abs());
+        let t = if secs < 0 { std::time::UNIX_EPOCH - whole } else { std::time::UNIX_EPOCH + whole };
+        let f = std::fs::OpenOptions::new().write(true).open(self.0.join(name)).unwrap();
+        f.set_modified(t + std::time::Duration::from_nanos(nanos.into())).unwrap();
+    }
+    pub fn dated(&self, name: &str) -> std::time::SystemTime {
+        std::fs::metadata(self.0.join(name)).unwrap().modified().unwrap()
+    }
     pub fn read(&self, name: &str) -> Vec<u8> {
         std::fs::read(self.0.join(name)).unwrap()
     }

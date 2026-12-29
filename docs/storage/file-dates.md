@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
-# Keeping a file's date (proposed 2026-12-29)
+# Keeping a file's date (approved and built 2026-12-29)
 
-Status: **proposed, nothing is built.** It asks the operator for three decisions. Only the client on the owner's
-computer (`hsp-sync`) would change. The node and the wire stay as they are; the node would hold 12 more sealed bytes
-for each file.
+Status: **approved by the operator on 2026-12-29, all three decisions, and built the same day** in the client on the
+owner's computer (`hsp-sync`). Tested on the Mac only. The node and the wire stay as they are; the node holds 12 more
+sealed bytes for each file. The text from here to "As built" is the proposal as it was decided.
 
 ## The decisions asked for
 
@@ -64,3 +64,17 @@ date comes back through each of the three; a file of the old version beside a ne
 length is refused; a date before 1970 and one in the future; a date alone sends nothing; the runs that are cut off in
 every place, with the date looked at in the end. HSP's byte vectors do not change: they do not say what the client puts
 in the description.
+
+## As built (2026-12-29)
+
+`hsp-sync/src/date.rs`, tests in `hsp-sync/tests/dates.rs`. As proposed, with these points:
+
+- **The date is read back after it is set.** The Mac takes a date it has no room for, reports success and keeps another
+  one. So a date that is more than two seconds off counts as refused: the file is dated now, and `pull` and
+  `pull-snapshot` say `NO DATE` with its name. `put-back` does not say it.
+- **A file that is there with the same bytes keeps its own date,** also when a device fetches it that knows of no file
+  yet.
+- **A renamed file is stored again,** as before, and with the date it has then.
+- **exFAT holds no date before 1980.** Tried on an exFAT disk image: a file of 2015 and one dated 2100 came back within
+  1/50 s, and one of 1965 is whole, dated now and named (`onto_an_exfat_disk`, run by hand).
+- Not covered by a test: that `put-back` sets the date itself. On the Mac, copying a file keeps its date anyway.
