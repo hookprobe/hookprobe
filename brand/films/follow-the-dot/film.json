@@ -1,12 +1,12 @@
 {
  "id": "follow-the-dot",
  "name": "Follow the Dot",
- "seconds": 59,
+ "seconds": 60,
  "fps": 30,
  "seed": 11,
  "state": "proposed",
  "scene": "film_journey.py",
- "stage": "production",
+ "stage": "review",
  "brief": {
   "day": "2026-12-29",
   "from": "The operator, “Creative Director Brief: Follow the Dot”",
@@ -38,11 +38,11 @@
  "story": {
   "subject": "What happens to one hostile event: from the network to the device that sees it, to the record, and to the work that makes HookProbe better",
   "meaning": "Nobody can see what a security device does. It stands in a corner and blinks. This film lets you go inside, together with the thing it is there for",
-  "conflict": "At night a stranger tries the doors of one device, a hundred of them within ten seconds, in the middle of ordinary visitors. The device has to notice it without shutting out anybody who is welcome",
+  "conflict": "At night a stranger looks for an open door. It tries a hundred of them within ten seconds, in the middle of ordinary visitors. The device has to notice it without shutting out anybody who is welcome",
   "takeaway": "HookProbe does more than find an attack. It turns what happened into evidence that you can check, and into work that is tested and that people sign. That every device profits from it is the aim",
   "feeling": "Curiosity, then tension while the number rises to a hundred, then calm: this is in order, and somebody is responsible",
-  "idea": "Everything is made of the same dot. A device is a dot, a door is a dot, a record is 24 dots, and work is a ring around a dot",
-  "arc": "From a small light in the dark that is attacked, through the inside of the machine where the attack is counted, to a record that people learn from, and back to the light, now one of many",
+  "idea": "Everything is made of the same dot. A device is a dot, a stranger is a dot, a door is a dot, a record is 24 dots, and work is a ring around a dot",
+  "arc": "From a small light in the dark that is attacked, through the inside of the machine where the attack is counted, to a record that people learn from, and back to the light. The stranger comes along the same row once more, and this time the ring holds: that is the aim",
   "carries": "The event, as one dot. It is red as long as it is an attack, white when the film shows its record, and amber when a person has signed the change that came out of it. The camera follows it because it is the thread through every place",
   "direction": "Close to things: low over the field, inside the port, beside the falling point. It is dark, with one soft light, so the few lit things carry the story. Everything gets faster until the hundredth door, and calm after it. Knocks become ticks, then silence and one clear note, and at the end its whole chord",
   "why": "The dot grid with one lit dot is the picture people already know from us. The film never leaves it: it only changes how close we are. So the viewer always knows where they are, and the brand is there in every second without a logo"
@@ -50,7 +50,7 @@
  "pictures": [
   {
    "see": "The amber dot with its ring",
-   "means": "A node of the network that is being watched. In this film HookProbe itself stands on that node: it is attacked, and it sees the attack. At the end the event arrives in its place, amber: the same node, with what was learned from the attack"
+   "means": "A node of the network that is being watched. In this film HookProbe itself stands on that node: it is attacked, and it sees the attack. At the end the change that came out of the attack arrives in its place, amber: the same node, with what was learned"
   },
   {
    "see": "The dot turns red",
@@ -58,7 +58,7 @@
   },
   {
    "see": "The red point",
-   "means": "The hostile event itself. On the way in it is one point; at the doors there is one for each door that is tried; after that it is one record. It is a storyteller, and not one packet that travels through all of this"
+   "means": "The hostile event itself. On the way in it is one point. At the doors the stranger stands beside them, and one point flies from there to each door that is tried. After that it is one record. It is a storyteller, and not one packet that travels through all of this"
   },
   {
    "see": "White points",
@@ -68,41 +68,45 @@
    "see": "The small computer",
    "means": "The security device, a thing that you can touch. The gold ring in its corner is the ring around the dot: the dot was this thing all along"
   },
-  {"see": "The network port", "means": "The way into the system"},
+  {"see": "The network port, and eight wires", "means": "The way into the system. A network cable has eight wires, and each touches one contact"},
   {
    "see": "Three floors made of dots",
    "means": "The analysis: three of the questions that the software asks about a packet, in the order of the code. The third one looks only at attempts to open a connection"
   },
   {
    "see": "A hundred dots, lit one after another",
-   "means": "The doors that the stranger tries. At fifty different ones within ten seconds the device holds the stranger back; at a hundred the scan counts as confirmed"
+   "means": "The doors that the stranger tries. From the fiftieth within ten seconds on, every further try stops at a ring and never gets to its door, so they queue up in front of it; at a hundred the scan counts as confirmed"
   },
   {
-   "see": "A row of 24 dots",
+   "see": "24 dots in three lines",
    "means": "The record, as the device notes it in its memory: 24 bytes, in these groups. The device writes it at the fiftieth door; the film shows it after the count"
   },
   {"see": "Mission Control", "means": "Evidence that a person can trace, and what belongs together in it"},
   {
    "see": "Three dots with lines",
-   "means": "The evidence graph and its ontology: kinds of thing (threat, device, connection) and named relations between them (detected on, connected to), with the names that the device gives"
+   "means": "The evidence graph and its ontology: kinds of thing (threat, device, connection) and named relations between them. The film says it in plain words: seen from, tried. The device calls them “detected on” and “connected to”"
   },
   {
-   "see": "Signs along a line, which becomes a ring",
-   "means": "The software factory: learning, and engineering work that is governed. The lesson goes into the next round, so the line closes"
+   "see": "Gates that the dot goes through, on a line that becomes a ring",
+   "means": "The software factory: learning, and engineering work that is governed. A test that fails is a gate that shuts. The lesson goes into the next round, so the line closes"
   },
   {
    "see": "An amber ring that closes",
    "means": "Here somebody or something has decided: the device, when the scan is confirmed; a person at the report; a person at the signature"
   },
   {
+   "see": "The red point comes again, and the ring holds",
+   "means": "The aim: that the work makes the next night better than this one. It stands in the scene that says “That is our aim”. The device holds a scan back today from the fiftieth door on, and not at the first"
+  },
+  {
    "see": "Rings around the other dots",
-   "means": "What better protection could mean for everyone. It is an aim, and the film says so. They close again, because today only the one dot is lit"
+   "means": "What better protection could mean for everyone. It is an aim, and the film says so. They stay thin and grey, and nothing runs between the dots, because devices do not share detections today"
   }
  ],
  "answers": [
   {
    "q": "What does the glowing dot represent?",
-   "a": "A node of the network that is being watched. HookProbe stands on it, and it becomes the target. At the end the event arrives in its place, amber because a person has signed the change that came out of it: the same node, with what was learned from the attack."
+   "a": "A node of the network that is being watched. HookProbe stands on it, and it becomes the target. At the end the change that came out of the event arrives in its place, amber because a person has signed it: the same node, with what was learned from the attack."
   },
   {"q": "Why does it become red?", "a": "Because the hostile event reaches it."},
   {
@@ -115,7 +119,7 @@
   },
   {
    "q": "Why does the camera follow it?",
-   "a": "It is the thread. We lose sight of it once, when its light sinks into the ring on the table, and find it again at the door. Somebody who follows it has seen the whole system without a diagram."
+   "a": "It is the thread. On the table its light runs back to the door it came through, and there we see it come in. Somebody who follows it has seen the whole system without a diagram."
   },
   {
    "q": "Why does the transition into the CM5 matter?",
@@ -123,7 +127,7 @@
   },
   {
    "q": "What should the audience understand when entering the detection layers?",
-   "a": "That nothing magic happens. The device asks simple questions, and it counts. One door is a visit, a hundred in ten seconds is not, and visitors from other addresses keep passing."
+   "a": "That nothing magic happens. The device asks simple questions, and it counts. One door is a visit, fifty in ten seconds is not. From there on the stranger is held back, and visitors from other addresses keep passing."
   },
   {
    "q": "Why does the event become a graph in Mission Control?",
@@ -139,7 +143,7 @@
   },
   {
    "q": "How does the final scene communicate improvement at network scale?",
-   "a": "The line of work becomes the ring around the dot, and rings open around other dots. That is our aim, and the film says so in words: devices do not share detections today. Then the rings close and one dot stays lit, because that is how it is now. The words beside it name the aim."
+   "a": "The line of work becomes the ring around the dot. The stranger comes along the same row as at the beginning, and the ring holds. Then rings open around other dots. That is our aim, and the film says so in words at the same moment: devices do not share detections today. The other rings are thin and grey, and only one dot is lit, because that is how it is now."
   }
  ],
  "references": [
@@ -153,7 +157,11 @@
    "take": "Size, the gold rings at the corners, and roughly where the parts sit",
    "leave": "Every logo and lettering"
   },
-  {"what": "Mission Control, opened from our own build", "take": "The real pages, unchanged", "leave": "Nothing added: no signs, no lines, no numbers over the screen"},
+  {
+   "what": "Mission Control, opened from our own build",
+   "take": "The real pages, unchanged",
+   "leave": "Nothing is changed in them. For a second and a half three words and three lines of ours lie on the first page, on dark plates, and the picture says that they are ours"
+  },
   {
    "what": "The code of the detection and the rules of the software factory",
    "take": "The order of the questions, the two limits, the 24 bytes, the names in the graph, the steps of the work",
@@ -170,7 +178,7 @@
   {
    "id": "night",
    "from": 0,
-   "to": 4.8,
+   "to": 4.6,
    "kind": "illustration",
    "proof": ["brand/09-channels.md"],
    "shows": "A dot wakes up amber, and its ring opens",
@@ -184,15 +192,15 @@
    "moves": ["grid.reveal", "node.activate", "typography.reveal"],
    "needs": "The dot grid of the brand; our letters",
    "tool": "Blender",
-   "join": [4.7, 5.0, "The amber dot, which stays, and the red point, which enters far away", "One take. Nothing is cut", "The quiet is open to everybody, also to a stranger"]
+   "join": [4.5, 5.0, "The amber dot, which stays, and the red point, which enters far away", "One take. Nothing is cut", "The quiet is open to everybody, also to a stranger"]
   },
   {
    "id": "strike",
-   "from": 4.8,
+   "from": 4.6,
    "to": 9.4,
    "kind": "illustration",
    "proof": ["port-scan-detection"],
-   "shows": "A red point reaches the amber dot, and the dot turns red, and its ring with it. While the camera sinks, the ring grows into a broad band and is gold again, as on the board",
+   "shows": "A red point reaches the amber dot, and the dot turns red, and its ring with it. While the camera sinks, the ring grows into a broad band and gets the shine of metal, and its four neighbours come close. It stays red over the cut, and cools down to gold when it is a thing",
    "place": "The same field, now close",
    "position": "Low beside the row of dots, the amber one in the middle, red coming from the right; then straight above the amber dot",
    "camera": "Sinks and pushes in until the ring fills the picture",
@@ -206,8 +214,8 @@
    "join": [
     9.3,
     9.5,
-    "The red dot in its ring",
-    "Match cut: the ring around the dot has the place, the size and the colour of the gold ring on the board",
+    "The ring, red and in its place, and its four neighbours",
+    "Match cut: the ring around the dot has the place, the size and the colour of the gold ring on the board, and the four dots beside it are the four small gold rings there",
     "The dot is no sign. It is this thing"
    ]
   },
@@ -222,7 +230,7 @@
    "position": "Straight above the ring, then at an angle above the module, lower and lower",
    "camera": "Rises from the ring until the whole module is in view, then glides around it, down to about 30 degrees above the table",
    "light": "One large soft light that wanders over metal and gold",
-   "particles": "The red light sinks into the ring and glows there: the event is inside. At the end the first white points run along the copper, and the light goes out",
+   "particles": "The red light sinks into the ring and glows there: the event is inside. At the end the light leaves the ring and runs along the copper to the edge",
    "becomes": "The camera reaches the edge of the board, where the network cable goes in",
    "sound": "The bed opens; two clear notes when the ring is seen for what it is; air as the camera rises",
    "device": true,
@@ -230,10 +238,10 @@
    "needs": "Our own model of the module and the board, from the makers' published measurements",
    "tool": "Blender, modelled after the maker's datasheet",
    "join": [
-    14.6,
-    15.6,
-    "The red light in the ring, which goes out, and the white points that have begun to run over the board",
-    "One flight along the edge of the board, without a cut, to where the points come from. The red one is among them",
+    14.4,
+    16.5,
+    "The red light. It leaves the ring and runs back along the copper to the network port",
+    "One flight along the board with the light, without a cut, out through the door it came in by",
     "Something comes in all the time. We go and look where"
    ]
   },
@@ -243,14 +251,14 @@
    "to": 21,
    "kind": "illustration",
    "proof": ["appliance/waveshare-dual-eth/README.md", "os/kernel/RP1_GEM_BRINGUP.md", "observe-by-default"],
-   "shows": "Visitors stream into the network port, most of them white and one red, and run along the copper to the processor",
+   "shows": "Eight wires run into the network port. Visitors come along them, most of them white and one red, touch the contacts and run on over the copper to the processor",
    "place": "Inside a network port, then on the copper of the board",
    "position": "Outside in front of the port, then inside it, as high as the points",
    "camera": "Pushes in through the opening, over the gold contacts, and stays with the red point",
    "light": "The points are the brightest thing; the gold of the contacts answers them",
-   "particles": "A steady stream of white points on their own ways, and one red point in the middle of the picture",
-   "becomes": "The red point goes under the edge of the processor, and it gets dark",
-   "sound": "Soft ticks for the visitors that come close, from their side; the red point knocks at the opening, at the back wall, on the chip and under the edge",
+   "particles": "A steady stream of white points, one behind the other on their wires, and one red point in the middle of the picture",
+   "becomes": "The red point reaches the edge of the processor, and it gets dark around it",
+   "sound": "Soft ticks for the visitors that come close, from their side; the red point knocks at the opening, at the back wall, on the chip and at the edge of the processor",
    "device": true,
    "moves": ["typography.reveal"],
    "needs": "The same model; the port and its contacts",
@@ -258,8 +266,8 @@
    "join": [
     20.7,
     21.2,
-    "The red point. It is the last light before the dark",
-    "The camera follows it under the edge of the processor. In the dark the inside of the thing becomes the inside of the software",
+    "The red point. It is the last light before the dark, and after the cut it has the same place and size",
+    "The camera goes with it to the edge of the processor. In the dark the inside of the thing becomes the inside of the software",
     "From what you can touch to what it asks"
    ]
   },
@@ -274,7 +282,7 @@
    "position": "Beside the falling red point",
    "camera": "Falls with it",
    "light": "A floor lights up where a point goes through",
-   "particles": "White points and a red one fall through the first two floors. On the third the red one stays",
+   "particles": "White points and a red one fall through the first two floors. When the red one has passed a floor, the answer appears below the question: No. On the third it stays",
    "becomes": "On the third floor each door has its own dot, and the red point stays on one",
    "sound": "One low step for each floor, at the moment when the red point falls through, and soft ticks for the others that fall past",
    "needs": "Three floors of dots; the questions in words",
@@ -298,36 +306,42 @@
    "position": "Straight above the square",
    "camera": "Turns until it is square to it, and draws back very slowly while the number grows",
    "light": "The square gets brighter with each door",
-   "particles": "A red point falls on each door that is tried. From the fiftieth on they are held back above the floor, and a ring begins to close. At a hundred it is closed. White points keep passing. Beside the square a large number counts the doors, from 1 to 100",
-   "becomes": "The hundred red dots draw together into one row",
+   "particles": "The first red point lands on its door. Then the stranger stands beside the doors, and one red point flies from there to each door that is tried. From the fiftieth on they stop at a ring, which grows with each of them, first where they come from. They queue up in front of it, and their doors stay dark. At a hundred the ring is closed. White points keep passing. Beside the square a large number counts the doors, from 1 to 100",
+   "becomes": "The hundred red dots draw together into one record",
    "sound": "A tick for each door, faster and higher, and the two low tones that rub grow again; a low knock at the fiftieth, when the device holds the stranger back; at a hundred silence, and the clear note when the ring is shut",
    "moves": ["detection.confirm", "typography.reveal"],
    "needs": "The number, in our letters for figures",
    "tool": "Blender",
-   "join": [30.8, 32.4, "The hundred red dots", "They draw together and become one row of 24", "A hundred attempts are one event"]
+   "join": [30.9, 33.2, "The hundred red dots, those at their doors and those at the ring", "They draw together and become one record of 24", "A hundred attempts are one event"]
   },
   {
    "id": "record",
    "from": 31,
-   "to": 35.6,
+   "to": 35.0,
    "kind": "architecture",
    "proof": ["os/kernel/kernel/src/events.rs:Event", "os/kernel/kernel/src/rules.rs:alert_ok_rank"],
-   "shows": "The device has held the stranger back. The row has 24 dots in groups, among them when, who, and what was done",
+   "shows": "The record of 24 dots in three lines, as a form: when, who, and what was done (held back)",
    "place": "An empty dark plain",
-   "position": "Above the row, a little from the side",
-   "camera": "Stays over the middle of the row, turns by four degrees and comes a little closer",
+   "position": "Above the record, a little from the side",
+   "camera": "Stays over the middle of the record, turns by a few degrees and comes a little closer",
    "light": "Calm and even",
    "particles": "The red dots find their places, and group after group they turn white: this is the record",
-   "becomes": "The row lies down in a list and is a line of it",
+   "becomes": "The three groups fly to the page and lie down under the words that they are",
    "sound": "A soft step for each group; the low tones are gone",
    "needs": "The layout of the record, from the code",
    "tool": "Blender",
-   "join": [35.0, 36.9, "The row of 24 dots, now white", "It sinks into the page and lies where the line of this detection is", "What the device noted is what you read"]
+   "join": [
+    34.5,
+    36.1,
+    "The three named groups of the record: when, who, and what was done",
+    "Each flies to its own words on the real page, and becomes the line under them",
+    "What the device noted is what you read"
+   ]
   },
   {
    "id": "screen",
-   "from": 35.6,
-   "to": 40,
+   "from": 35.0,
+   "to": 39.5,
    "kind": "footage",
    "proof": ["alert-with-evidence", "console-on-the-device"],
    "shows": "Mission Control: the list of detections with this one in it, then its incident and its graph",
@@ -335,23 +349,23 @@
    "position": "Above the page, near enough to read",
    "camera": "Flies slowly along the page, as over a table",
    "light": "The page is the light",
-   "particles": "The 24 white dots fade into the line. No other dot is over the page",
+   "particles": "The dots of the record become three lines under the time, the address and what was done. Beside them three words of ours say what they are, on dark plates. While one reads, no dot lies over a word",
    "becomes": "Three things leave the page and are dots again",
-   "sound": "A low note and a soft knock when the row lies in its line, two quiet notes when the page changes, and one for each dot that rises",
+   "sound": "A low note and a soft knock when the record lies on the page, two quiet notes when the page changes, and one for each dot that rises",
    "needs": "Photographs of the real pages, with sample data",
    "tool": "A real page of Mission Control, photographed by a browser, placed by Blender",
    "join": [
-    39.5,
-    40.6,
+    38.4,
+    40.4,
     "The three things that the page joins: threat, device, connection",
-    "Three dots rise from their places on the page, and the page sinks away",
+    "Three dots rise beside their places on the page, and the page sinks away",
     "The page shows three things that belong together"
    ],
    "sample": true
   },
   {
    "id": "graph",
-   "from": 40,
+   "from": 39.5,
    "to": 42.8,
    "kind": "architecture",
    "proof": ["alert-with-evidence", "os/kernel/kernel/src/mcstate.rs:path_json"],
@@ -361,7 +375,7 @@
    "camera": "Comes over from the page in one curve, then slowly closer",
    "light": "Calm and even",
    "particles": "None. Three dots, and two lines that grow between them",
-   "becomes": "The threat leaves the graph and stops in front of an open ring",
+   "becomes": "The threat leaves the graph and stops in front of an open gate",
    "sound": "Two notes that belong together",
    "moves": ["network.connect", "typography.reveal"],
    "needs": "The names of the relations, from the code",
@@ -369,8 +383,8 @@
    "join": [
     42.2,
     43.9,
-    "The threat itself: one white dot, the event on record",
-    "It walks along its own relations, past the stranger's address and the connection, out of the graph, and stops in front of an open ring",
+    "The threat itself: one white dot, the event on record. It stays with the person, and a change begins",
+    "It walks along its own relations, past the stranger's address and the connection, out of the graph, and stops in front of an open gate",
     "It goes no further until a person takes it up"
    ]
   },
@@ -380,14 +394,14 @@
    "to": 50.8,
    "kind": "architecture",
    "proof": ["docs/factory/README.md", "docs/adr/0084-software-factory-and-lessons.md", ".github/workflows/release.yml"],
-   "shows": "The software factory: a person reports, a change is proposed, tests, a second look, a person signs",
-   "place": "A line on the plain with five signs: an open ring (a person reports), a small ring (a proposal), a row of bars (the tests), a small ring (a second look), an open ring (a person approves and signs)",
-   "position": "Above the line, tilted a little, with the dot in view",
-   "camera": "Moves along with the dot, and rests when it has to go back",
+   "shows": "The software factory: a person asks for a change, an agent or a person proposes one, tests, a second look if an agent wrote it, and a person signs the release",
+   "place": "A row of upright rings on the plain, which the dot goes through: an open one (a person asks), a small one (a proposal), seven close together (the tests), a small one (a second look, which only the work of an agent gets), an open one (a person signs the release)",
+   "position": "Low behind the dot, at its height, so that one looks through the gates",
+   "camera": "Goes along with the dot, stays when a gate shuts, and rises again at the end",
    "light": "Calm; the rings where a person decides are amber",
-   "particles": "One white dot waits until the first ring closes. In the middle of the bars it stops: the test fails, the run ends, the dot goes back, and the first ring opens again. A person closes it a second time. Now the dot passes all bars and the second look, waits, and turns amber when the last ring closes",
-   "becomes": "The lesson goes back to the start, and the line bends into a ring",
-   "sound": "A small breath and a click when a ring closes, a tick for each bar, a dull knock when the test fails, the clear note at the signature",
+   "particles": "The evidence waits in front of a ring until a person closes it. It stays there, and a new dot leaves the ring: the change. In the middle of the tests a gate shuts in front of it: the test fails, the run ends, the dot goes back, and the first ring opens again. A person closes it a second time. Now the dot passes all tests and the second look, waits, and turns amber when the last ring closes",
+   "becomes": "The gates lie down, the lesson goes back to the start, and the line bends into a ring",
+   "sound": "A small breath and a click when a ring closes, a tick for each test, a dull knock when a gate shuts, the clear note at the signature",
    "needs": "The steps of the factory, from its rules",
    "tool": "Blender",
    "join": [
@@ -401,17 +415,17 @@
   {
    "id": "everyone",
    "from": 50.8,
-   "to": 59,
+   "to": 60,
    "kind": "planned",
    "proof": [],
-   "shows": "The ring is the ring around the amber dot. Around it lies the network, and small rings open around other dots. Then the brand line",
+   "shows": "The ring is the ring around the amber dot. A red point comes along the same row as at the beginning, and this time the ring holds. It goes away, and small rings open around other dots, with the brand line and the words “That is our aim”",
    "place": "The field of dots from the beginning, seen from above",
    "position": "Straight above the grid",
-   "camera": "Pulls back until the approved picture stands in its frame, and rests",
+   "camera": "Stays with the lit dot until the ring has held, then pulls back until the approved picture stands in its frame, and rests",
    "light": "None at the end: the exact colours of the palette",
-   "particles": "None. The dots stay in their places, and rings open around a few of them with the brand line. They close again at the end: today only this one is lit",
+   "particles": "One red point, which the ring stops and which goes away again. The dots stay in their places, and rings open around a few of them with the brand line. They stay thin and grey, and nothing runs between the dots: today only this one is lit",
    "becomes": "The end",
-   "sound": "The note when the line has become a ring, then its whole chord, and a small note for each ring that opens",
+   "sound": "The note when the line has become a ring; the two dry steps of the beginning and a knock that stays outside; then the whole chord, and a small note for each ring that opens",
    "moves": ["typography.reveal", "logo.intro"],
    "needs": "The approved layout of the dot grid; the logo",
    "tool": "Blender for the grid, a Chromium browser for the words"
@@ -434,68 +448,365 @@
   },
   {
    "day": "2026-12-29",
-   "shown": "Nothing new yet. The film has changed since that yes: one red point at the port, three words beside the record, clearer headlines, “The door shuts” is now “Held back, and put on record”, the threat itself leaves the graph, the red light stays in the ring until the way of the event is seen, and the movement and the sound are new",
+   "shown": "Nothing new yet. The film has changed since that yes. The movement and the sound are new. The ring looks like metal before the picture changes. One red point comes in at the port along the wires of a cable, and its light runs back there from the ring. All tries come from one place. From the fiftieth door on they stop at the ring, and the words say so at that moment. The three named parts of the record lie down under their own words on the real page. The threat itself leaves the graph. The work of the factory is a row of gates that one goes through. At the end the stranger comes again, and the ring holds. The rings of the others stay thin and grey. The headlines are clearer",
    "who": "Nobody yet",
    "answer": "Not asked. The final film is shown together with this list",
-   "why": "Two readers held the film against the brief and the code, and it said things that the code does not do. The operator asked for natural motion and for sound that fits it. How we did it is ours: things move as if they had weight, and the picture gives the sound its moments"
+   "why": "Readers who had not made the film held it against the brief and the code, three times. It said things that the code does not do, and several questions of the brief got a No. The operator asked for natural motion and for sound that fits it. How we did it is ours: things move as if they had weight, and the picture gives the sound its moments"
+  }
+ ],
+ "delivers": [
+  {
+   "what": "Creative rationale",
+   "where": "On this page: “The creative direction”, “What the pictures stand for” and “Questions about the idea”",
+   "state": "Made, and the operator said yes to the idea"
+  },
+  {"what": "Narrative structure", "where": "On this page: “The creative direction”, and “The passages” from each scene into the next", "state": "Made"},
+  {"what": "Detailed storyboard", "where": "On this page: “The storyboard”, and `scenes` in `film.json`", "state": "Made"},
+  {
+   "what": "Visual reference board",
+   "where": "`reference-board.png` beside the films, made from “What we looked at”",
+   "state": "Made. Our own things only: no picture of anybody else is copied"
+  },
+  {
+   "what": "Animatic",
+   "where": "`follow-the-dot-FORMAT-draft.mp4`: the whole film, rough, with words and sound",
+   "state": "Made, and the operator said yes to it, with two wishes: see “What was shown, and the answer”"
+  },
+  {
+   "what": "Motion and transition specifications",
+   "where": "`camera` and `join` in `film.json`, the names in `brand/motion.json`, and “Weight” in `brand/10-motion.md`",
+   "state": "Made. The motion identity is proposed"
+  },
+  {"what": "Final master", "where": "`follow-the-dot-16x9.mp4`", "state": "Drawn and measured. It waits for the operator"},
+  {
+   "what": "9:16",
+   "where": "`follow-the-dot-9x16.mp4`, and a small copy for messengers",
+   "state": "Drawn and measured. It has its own camera, and is not cut out of the wide one"
+  },
+  {"what": "16:9", "where": "`follow-the-dot-16x9.mp4`", "state": "Drawn and measured"},
+  {"what": "1:1", "where": "`follow-the-dot-1x1.mp4`", "state": "Drawn and measured. It has its own camera"},
+  {
+   "what": "Captions",
+   "where": "`follow-the-dot.srt`: the words of the film, with their times",
+   "state": "Made. The words are in the picture too, so the file is for platforms and for machines that read aloud"
+  },
+  {
+   "what": "Sound design",
+   "where": "`cues` and `sounds` in `film.json`, calculated by `tools/brand/film_sound.py`",
+   "state": "Made. No recording and no music of anybody is in it. The sound identity is proposed"
+  },
+  {
+   "what": "Editable project",
+   "where": "This folder, `tools/brand/film_journey.py`, and the `.blend` files beside the films",
+   "state": "Made. Every picture can be drawn again"
+  },
+  {
+   "what": "Origin of every asset",
+   "where": "“Where everything comes from” on this page, and a `.json` beside each film with the checksum of every source",
+   "state": "Made"
+  },
+  {"what": "Report on technique and brand", "where": "[`report.md`](report.md), written by `film.py check`", "state": "Made"}
+ ],
+ "review": [
+  {
+   "day": "2026-12-29",
+   "who": "Two programs that had not made the film, as a viewer and as a director, and a third one that checked them. They looked at the rough film, and they approve nothing",
+   "answers": [
+    {
+     "q": "Does the audience understand what the dot represents?",
+     "a": "Mostly",
+     "why": "At 0.7 s 'One node' is a trade word. Only at about 11.6 s do the words say that it is a small computer. After that the same kind of dot is the stranger, a door, a piece of the record, the threat and the lesson. At 51 s the dot that was the threat sits in the place of the device, amber, and no word says so."
+    },
+    {
+     "q": "Does the attack feel meaningful?",
+     "a": "Mostly",
+     "why": "The count from 1 to 100 (25 to 30 s) builds real pressure. The hit at 8.3 s is only a change of colour. Nothing says what the stranger could do or what I could lose, and at 30 s every door is red, as if the stranger had won."
+    },
+    {
+     "q": "Does the hardware transition feel physically convincing?",
+     "a": "Mostly",
+     "why": "Ring and gold ring share place and size, and the rise over the board holds. But from about 9.0 to 9.4 s the ring is a flat disc without light, first salmon, then amber, and from one picture to the next it is metal on a board. At 15.4 s the board is nearly black on a phone. The port is a plain dark box until its gold contacts show at about 18.5 s."
+    },
+    {
+     "q": "Is the detection journey understandable?",
+     "a": "Mostly",
+     "why": "The number and the square of doors are clear. 'Broken?' and 'A flood?' (21.5 to 24 s) are small words in the dark with no headline, about 1.4 s each, and nobody sees an answer. The holding back at the fiftieth door cannot be seen."
+    },
+    {
+     "q": "Does Mission Control visibly explain the evidence?",
+     "a": "No",
+     "why": "From 35.5 to 37.1 s the white dots lie over the words of the page. The page shows 'T1046' and 'DROP, ratelimit_enforced', which a layman cannot read, and nowhere the hundred doors just counted. 'And why.' (40.4 s) is followed by three names and one door, 8443. That is a relation, not a reason."
+    },
+    {
+     "q": "Is the Software Factory's role clear?",
+     "a": "No",
+     "why": "From 43 to 50 s a dot passes rings and bars with very small labels. One sees that a person starts and a person signs. One does not see what is proposed, who proposes it, that a test has failed, or what is different when the second try passes."
+    },
+    {
+     "q": "Does the ending deliver an emotional and intellectual payoff?",
+     "a": "No",
+     "why": "The line that bends into the ring (50.6 to 51.8 s) is a good thought, but the words that explain it, 'A person keeps the lesson', are readable for about half a second in 9:16 and break off in 1:1. The rings of the others open without anything reaching them, and at 57 s they are gone while 'Everyone's protection.' still stands. The last two seconds look like protection being switched off."
+    },
+    {
+     "q": "Does the film look unmistakably like HookProbe?",
+     "a": "Mostly",
+     "why": "The dot grid, the one amber dot with its ring and the letters hold from 1 s to the end. But the name comes only at about 54 to 55 s, small, near the foot of the picture. Who leaves at 40 s has seen no sender, only 'NAPSE' in small type on the page. At 9.0 s the ring is salmon, between our red and our amber."
+    },
+    {
+     "q": "Would this production stand alongside the work of a professional technology film studio?",
+     "a": "No",
+     "why": "The board, the port and the count come close. From 31 to 50 s it is mostly small signs on an empty dark plain, and in 9:16 more than half of the picture is unused. A studio would not let out a ring on the brand line (53.4 s, 16:9), a label that blinks (49.6 to 50.6 s, 1:1), dots that turn black (31.4 s, 16:9) or dots over the words of the page (36.6 s)."
+    },
+    {
+     "q": "Is every scene true, and does the viewer know what is a picture for an idea?",
+     "a": "Mostly",
+     "why": "The limits of 50 and 100 doors, the 24 bytes and the two relation names are in the code. But 'Illustration' is about 1 mm high on a phone, is lost on the gold ring at 20.0 s in 16:9 and 9:16, and is missing before 9.6 s and after about 50.3 s. 'Sample data' does not say that the page is the real product. The scene from 43 to 50 s lets people believe that the factory improves the detection; its task types allow only documents and Mission Control screens and tests."
+    },
+    {
+     "q": "Is this merely an animation of something, or have we created a compelling visual experience that makes people understand and feel something?",
+     "a": "An experience until about 31 s, then mostly an animated diagram, and an ending that takes back its own promise.",
+     "why": "Up to the hundredth door one travels with the red point and feels the number rise. From the row of dots at 32 s to the signature at 49 s one reads labels. That evidence turns into better protection is said in words and signs; nobody lives through it. By the art standard this part has to be thought through again."
+    }
+   ],
+   "changed": [
+    "The holding back can be seen: from the fiftieth door on, every try stops at a ring, and its door stays dark",
+    "The red light leaves the ring on the board, runs back along the copper to the network port, and comes in there. It is one event, and one never loses it",
+    "The record is a form of three lines. When, who and what was done lie down under their own words on the real page, and no dot lies over a word",
+    "“And why.” is now “And what belongs together.”, in the order of the page",
+    "The work of the factory is a row of gates that one goes through. A test that fails is a gate that shuts, and each gate says who acts",
+    "The rings of the others stay open, thin and grey. Nothing runs between them, because it is an aim",
+    "Each question on the way down gets its answer",
+    "The name HookProbe is said at the twelfth second",
+    "“Illustration” stands in every scene that is not a real screen, larger and on a calm ground, and the page is called a real screen with sample data",
+    "No gate, label or dot stands behind a headline"
+   ]
+  },
+  {
+   "day": "2026-12-29",
+   "who": "The same three roles, new readers, after the first changes. They looked at the rough film, and they approve nothing",
+   "answers": [
+    {
+     "q": "Does the audience understand what the dot represents?",
+     "a": "Mostly",
+     "why": "At 1 s the words are \"One dot. One node, awake.\", and \"node\" is a trade word. Only from about 10 to 13 s, on the board with \"HookProbe runs on a small computer.\", does the dot become a thing. After that a dot is a door (25 s), a piece of a record (33 s), a threat (41 s) and a piece of work (44 s). At 49.5 to 51.5 s the event turns amber and takes the place of the node, and no word says so."
+    },
+    {
+     "q": "Does the attack feel meaningful?",
+     "a": "Mostly",
+     "why": "The count to 100 and the ring that closes (24.5 to 30.5 s) build tension. But the film never shows or says what the stranger could take or break. At 16.5 s the red point comes in through the port although it already glowed inside the gold ring at 10 s, and nothing tells the viewer that this is a look back."
+    },
+    {
+     "q": "Does the hardware transition feel physically convincing?",
+     "a": "Mostly",
+     "why": "The red ring keeps its place and size over the cut, and from 10 s gold shows through the red. But from about 9.0 to 9.8 s it is a flat red disc without light or shadow, first on an empty dark picture and then on the lit board like a sticker. At 16.5 to 18 s the ports are plain boxes with no cable, and the white balls float and run into each other."
+    },
+    {
+     "q": "Is the detection journey understandable?",
+     "a": "Mostly",
+     "why": "\"One door is a visit. A hundred in ten seconds is not.\" with the counter explains itself. The two questions before it do not: \"Broken?\" and \"A flood?\" pass in about three seconds and do not say what might be broken or flooded. In 9:16 and 1:1 \"Broken?\" also lies in a gap in the second floor. At 26 s the one stranger has become many red points from several sides."
+    },
+    {
+     "q": "Does Mission Control visibly explain the evidence?",
+     "a": "Mostly",
+     "why": "From about 36.5 to 37.9 s \"when\", \"what was done\" and \"who\" with the lines link the record to the page. But \"what was done\" points at \"DROP, ratelimit_enforced\", which is not plain language. The hundred doors just counted appear nowhere: the page says one door (8443) and \"1 detections\". The graph page at 38.5 s gets no help and is gone in about two seconds."
+    },
+    {
+     "q": "Is the Software Factory's role clear?",
+     "a": "No",
+     "why": "One can read that something is proposed, tested, sent back and signed. But no word from 43 to 50 s says what is being changed or what was not good enough. At 31 s the attack was \"Held back.\", and at 43 s the film asks \"Could it do better?\" without a reason. The dot that was the threat goes through the gates itself, as if the threat were tested. Three headlines and nine labels in eight seconds are too much beside a moving dot."
+    },
+    {
+     "q": "Does the ending deliver an emotional and intellectual payoff?",
+     "a": "No",
+     "why": "The thought closes when the line becomes the ring around the amber dot (51 to 52 s). The feeling does not: nothing shows what is better now, the amber dot shrinks to a small mark, and from about 55 s a card stands almost four seconds with no movement except rings that get a little dimmer. \"That is our aim\" comes later and much smaller than the line it limits."
+    },
+    {
+     "q": "Does the film look unmistakably like HookProbe?",
+     "a": "Mostly",
+     "why": "The dot grid with one amber dot and its ring at the start and from 52 s, the dark blue and the lettering belong together. The board, the empty ports and the white balls from 12 to 20 s could belong to any technology company, and the logo comes only at about 55 s."
+    },
+    {
+     "q": "Would this production stand alongside the work of a professional technology film studio?",
+     "a": "No",
+     "why": "The flat red disc at 9.3 to 9.6 s, chips and ports that are bare boxes at 16.5 to 18 s, white balls that run into each other at 18 to 19 s, thin rings with small labels from 43 to 50 s and a still end card look like an explainer diagram. In 9:16 two texts lie on each other for a moment at 24.1 s, and the \"Illustration\" tag lies on the gold ring at 20 s."
+    },
+    {
+     "q": "Is every scene true, and does the viewer know what is a picture for an idea?",
+     "a": "No",
+     "why": "Two places fail. At 37 s in 9:16 and 1:1 the film's own words stand on the detection card, in white like the product's text, under the tag \"Real screen, sample data\"; the added underlines are there in all formats. From 45.5 to 50 s one path with \"A second look\" and \"A person approves and signs\" stands under \"tests every change\", but the second look exists only for factory and repair runs, and since 2026-12-28 a pull request that is not a draft merges without a person once the tests pass. The limits of 50 and 100 and the two relations in the graph agree with the code, and nothing runs between the dots."
+    },
+    {
+     "q": "Is this merely an animation of something, or have we created a compelling visual experience that makes people understand and feel something?",
+     "a": "Only partly an experience: from about 24 to 33 s it is one, from 40 to 51 s it is an animated diagram.",
+     "why": "The count to a hundred, the ring that closes and the dots that fall together into one record can be followed and felt with few words. From 40 s on, labels on dots and rings have to be read, and nothing is at stake because the attack is over. At the end one understands a slogan and feels no relief."
+    }
+   ],
+   "changed": [
+    "At the end the stranger comes along the same row as at the beginning, and this time the ring holds. “That is our aim” appears at that moment, and not later",
+    "“Fifty in ten seconds is not. Held back.” stands there while the ring starts to grow. Before, the words spoke of a hundred",
+    "All tries come from one visible place, and those that are held queue up in front of the ring",
+    "“Could it act sooner?” names what could be better, and the first gate says that a person asks for a change",
+    "The gates say only what holds for every change: a second look is for the work of an agent, and a person signs the release. Labels that were already read do not come again",
+    "The film's own words on the real page stand on dark plates, and the picture says “Real screen, sample data, our notes”. Where the page says “DROP, ratelimit_enforced”, our note says “held back”",
+    "The dot is explained: “The node is a small computer with HookProbe.” The stranger “looks for an open door”",
+    "The questions are whole sentences: “Is the message damaged?”, “Too many at once?”",
+    "The ring gets the shine of metal before the picture changes, and its four neighbours become the four small gold rings",
+    "The visitors run along the eight wires of a network cable, one behind the other, and nobody runs into anybody",
+    "The graph has three plain names and two relations"
+   ]
+  },
+  {
+   "day": "2026-12-29",
+   "who": "The same three roles, new readers again, after the second changes. They looked at the rough film, and they approve nothing",
+   "answers": [
+    {
+     "q": "Does the audience understand what the dot represents?",
+     "a": "Mostly",
+     "why": "At 0.7 s the words say 'One node, awake', and 'node' is a trade word that is only explained at 11.3 s ('The node is a small computer'). Later the lit dot changes its meaning without a word: the red event turns white in the record (from 32.5 s), is labelled 'port scan' at 41 s, turns amber at 49.5 s and stands there as the node itself at 51.5 s."
+    },
+    {
+     "q": "Does the attack feel meaningful?",
+     "a": "Mostly",
+     "why": "'Tonight, a stranger looks for an open door' at 4.7 s is clear, and the queue of red dots at the ring (28 to 30 s) shows pressure. What is lost if a door opens is never shown, and about fifty doors stay red inside the ring without a word on whether he got in."
+    },
+    {
+     "q": "Does the hardware transition feel physically convincing?",
+     "a": "Mostly",
+     "why": "The ring keeps its place over the cut at 9.4 s, and from about 10.5 s the module looks like a real object. At 9.0 s the ring is a flat red disc like a sign, and at 16.4 to 18 s the network port is a plain box with eight bare rods, without a plug, a cable jacket or a latch notch."
+    },
+    {
+     "q": "Is the detection journey understandable?",
+     "a": "Mostly",
+     "why": "In the wide and the square film the number, the ring and 'Held back' explain themselves. On the phone the number fades at 13 and never shows 50 or 100, and in all three films the red point jumps across the picture at 21.07 s, just where the viewer should follow it into the software."
+    },
+    {
+     "q": "Does Mission Control visibly explain the evidence?",
+     "a": "No",
+     "why": "Three small notes (when, held back, who) stand for about one second (36.6 to 37.6 s) beside 'DROP, ratelimit_enforced' and a number address. Then two pages lie over each other, and the second page has no note. The one fact that the viewer has just learned, fifty and a hundred doors, is on neither page, so he sees that there is a record but not why it is proof."
+    },
+    {
+     "q": "Is the Software Factory's role clear?",
+     "a": "Mostly",
+     "why": "One sees: a person asks, somebody proposes, a test fails, it goes back, it passes, a person signs. It stays unclear what the white ball is, because it was the 'port scan' two seconds before. The person who reads and merges the change is missing, and under a question about the detection an agent seems able to change it."
+    },
+    {
+     "q": "Does the ending deliver an emotional and intellectual payoff?",
+     "a": "No",
+     "why": "The red dot touches the ring for about half a second (53.1 to 53.7 s) while the camera already pulls away, and nothing shows what is different from the first night. In the square film the lit dot even shrinks to a small point at that moment, so it looks beaten. The last two and a half seconds are a still card."
+    },
+    {
+     "q": "Does the film look unmistakably like HookProbe?",
+     "a": "Mostly",
+     "why": "The dot field with one amber dot opens and closes the film, and dots and rings run through most scenes. But the name appears first at 11.3 s and the logo only at about 55 s, and the flight over the board (10 to 20 s) could belong to any hardware maker."
+    },
+    {
+     "q": "Would this production stand alongside the work of a professional technology film studio?",
+     "a": "No",
+     "why": "The board from 11 to 15 s could. A studio would not release the cut-off red ball and the jump at 20.9 to 21.07 s, two console pages as double text at 37.9 s, the lit dot that shrinks at 53.6 s in the square film, the ring through the name HookProbe at 54 s, or a network port that is an empty box."
+    },
+    {
+     "q": "Is every scene true, and does the viewer know what is a picture for an idea?",
+     "a": "Mostly",
+     "why": "'Illustration' and 'Real screen, sample data, our notes' are there, and the limits of 50 and 100 and the names in the graph match the code. Three places do not hold: at 44.4 s an agent seems able to change the detection, at 48 s only an agent's change seems to get a second look, and at 53.2 s the ring stops the very first touch before 'That is our aim' can be read."
+    },
+    {
+     "q": "Is this merely an animation of something, or have we created a compelling visual experience that makes people understand and feel something?",
+     "a": "An experience up to the closed ring at about 30 s, an animated diagram after that",
+     "why": "From the red dot at 5 s to 'Held back' one follows one thing and wants to know what happens to it. From the record at 33 s on one reads labels, and the moment that should pay it off (53.2 s) is over before it is felt."
+    }
+   ],
+   "changed": [
+    "The stranger presses against the ring for almost a second, and the ring gets thicker while it holds. The whole sentence, and “That is our aim”, can be read before the stranger arrives",
+    "The lit dot keeps its size at the end, and no ring runs through a word any more",
+    "The red point stays in its place, with its size, while the picture goes from the board into the dark, and it is no longer cut off by the edge of the chip",
+    "On the phone, too, the number counts to 100 and stays there",
+    "The evidence stays with the person, and a new dot leaves the first gate: the change. “A change is proposed” does not say any more that an agent may change the detection, and at the end “A person approves and signs”",
+    "The film says who acts: “HookProbe asks simple questions.”, “Could HookProbe act sooner?”. The first words are “One dot. One computer, awake.”, and when the board is seen, the film says: “This computer with HookProbe is a node.”",
+    "The first real page with its notes stays almost a second longer, and the second one comes with a cut. The record and the page use the same three words: when, who, held back",
+    "In plain words the graph says “tried” and “seen from”. The names of the device, “connected to” and “detected on”, are in the storyboard",
+    "The network port has the notch for the latch of a plug, and the wires come out of a flat cable",
+    "“The stranger came this way.” says who came through the network port, where “Where did it come from?” left it open",
+    "“Held back.” appears at the moment when the ring does, and not half a second later. The line of the work closes to a whole ring beside the words",
+    "The film is one second longer, for the ending",
+    "Two more readers then looked for each fault again. All that had been wrong was gone or no longer wrong. Weak spots that stay: the labels in the software factory are many and small, the second page has no note, and the number of doors is on neither page, because the product does not show it there",
+    "The first finished films were measured, and two places flickered more than three times in a second: white visitors and gold close to the lens in the wide film, and the bright tests that sweep past in the upright one. Now fewer visitors come close to the lens, the gold is calmer in the wide film, and in the tests the light goes along with the change. All three films were drawn again, the wide one twice"
+   ]
   }
  ],
  "words": [
-  {"id": "one", "place": "head", "in": 0.7, "out": 4.0, "parts": [{"after": 0, "style": "head", "text": "One dot.\nOne node, awake."}]},
-  {"id": "doors", "place": "head", "in": 5.0, "out": 8.4, "parts": [{"after": 0, "style": "head", "text": "Tonight, a stranger\ntries its doors."}]},
-  {"id": "illustration", "place": "mark", "in": 9.6, "out": 35.2, "parts": [{"after": 0, "style": "label", "text": "Illustration"}]},
-  {"id": "small", "place": "head", "in": 11.6, "out": 14.7, "parts": [{"after": 0, "style": "head", "text": "A small computer.\nIt keeps watch."}]},
-  {"id": "welcome", "place": "head", "in": 16.2, "out": 18.7, "parts": [{"after": 0, "style": "head", "text": "Most visitors\nare welcome."}]},
-  {"id": "visit", "place": "head", "in": 24.4, "out": 27.1, "parts": [{"after": 0, "style": "head", "text": "One door\nis a visit."}]},
-  {"id": "not", "place": "head", "in": 27.3, "out": 30.7, "parts": [{"after": 0, "style": "head", "text": "A hundred in ten\nseconds is not."}]},
-  {"id": "notes", "place": "head", "in": 31.2, "out": 35.2, "parts": [{"after": 0, "style": "head", "text": "Held back, and\nput on record:\nwho, and when."}]},
-  {"id": "sample", "place": "mark", "in": 35.9, "out": 40.2, "parts": [{"after": 0, "style": "label", "text": "Sample data"}]},
-  {"id": "saw", "place": "head", "in": 36.75, "out": 39.42, "parts": [{"after": 0, "style": "head", "text": "You see\nwhat it saw."}]},
-  {"id": "why", "place": "head", "in": 40.4, "out": 42.7, "parts": [{"after": 0, "style": "head", "text": "And why."}]},
-  {"id": "drawing", "place": "mark", "in": 40.6, "out": 50.3, "parts": [{"after": 0, "style": "label", "text": "Illustration"}]},
-  {"id": "person", "place": "head", "in": 42.9, "out": 46.3, "parts": [{"after": 0, "style": "head", "text": "Could it do better?\nA person asks."}]},
-  {"id": "signs", "place": "head", "in": 46.6, "out": 50.6, "parts": [{"after": 0, "style": "head", "text": "Our software\nfactory tests it.\nA person signs."}]},
+  {"id": "illustration", "place": "mark", "in": 0.7, "out": 34.85, "parts": [{"after": 0, "style": "label", "text": "Illustration"}]},
+  {"id": "one", "place": "head", "in": 0.7, "out": 3.8, "parts": [{"after": 0, "style": "head", "text": "One dot.\nOne computer, awake."}]},
+  {"id": "doors", "place": "head", "in": 4.65, "out": 8.35, "parts": [{"after": 0, "style": "head", "text": "Tonight, a stranger\nlooks for an\nopen door."}]},
+  {"id": "small", "place": "head", "in": 11.25, "out": 14.6, "parts": [{"after": 0, "style": "head", "text": "This computer\nwith HookProbe\nis a node."}]},
+  {"id": "where", "place": "head", "in": 14.7, "out": 17.4, "parts": [{"after": 0, "style": "head", "text": "The stranger\ncame this way."}]},
+  {"id": "welcome", "place": "head", "in": 17.55, "out": 19.9, "parts": [{"after": 0, "style": "head", "text": "Most visitors\nare welcome."}]},
+  {"id": "asks", "place": "head", "in": 21.5, "out": 23.95, "parts": [{"after": 0, "style": "head", "text": "HookProbe asks\nsimple questions."}]},
+  {"id": "visit", "place": "head", "in": 24.15, "out": 26.85, "parts": [{"after": 0, "style": "head", "text": "One door\nis a visit."}]},
+  {
+   "id": "fifty",
+   "place": "head",
+   "in": 27.0,
+   "out": 31.05,
+   "parts": [{"after": 0, "style": "head", "text": "Fifty in ten\nseconds is not."}, {"after": 1.5, "style": "head", "text": "Held back."}]
+  },
+  {"id": "notes", "place": "head", "in": 31.4, "out": 34.65, "parts": [{"after": 0, "style": "head", "text": "A hundred tries.\nOne record."}]},
+  {"id": "sample", "place": "mark", "in": 35.15, "out": 39.35, "parts": [{"after": 0, "style": "label", "text": "Real screen,\nsample data,\nour notes"}]},
+  {"id": "saw", "place": "head", "in": 36.0, "out": 38.9, "parts": [{"after": 0, "style": "head", "text": "You see\nwhat it saw."}]},
+  {"id": "drawing", "place": "mark", "in": 39.7, "out": 52.5, "parts": [{"after": 0, "style": "label", "text": "Illustration"}]},
+  {"id": "together", "place": "head", "in": 40.3, "out": 42.65, "parts": [{"after": 0, "style": "head", "text": "And what\nbelongs together."}]},
+  {"id": "better", "place": "head", "in": 42.8, "out": 45.15, "parts": [{"after": 0, "style": "head", "text": "Could HookProbe\nact sooner?"}]},
+  {"id": "factory", "place": "head", "in": 45.3, "out": 48.3, "parts": [{"after": 0, "style": "head", "text": "Our software\nfactory tests\nevery change."}]},
+  {
+   "id": "signs",
+   "place": "head",
+   "in": 48.42,
+   "out": 52.1,
+   "parts": [{"after": 0, "style": "head", "text": "A person signs\nthe release."}, {"after": 1.65, "style": "head", "text": "The lesson stays."}]
+  },
   {
    "id": "line",
    "place": "head",
-   "in": 52.2,
-   "out": 59,
-   "parts": [{"after": 0, "style": "head", "text": "One node’s detection."}, {"after": 1.1, "style": "head", "text": "Everyone’s protection."}]
+   "in": 52.25,
+   "out": 60,
+   "parts": [{"after": 0, "style": "head", "text": "One node’s detection."}, {"after": 0.6, "style": "head", "text": "Everyone’s protection."}]
   },
   {
    "id": "end",
    "place": "foot",
-   "in": 54.2,
-   "out": 59,
+   "in": 52.9,
+   "out": 60,
    "parts": [
     {"after": 0, "style": "lead", "text": "That is our aim. HookProbe OS is in pre-release."},
-    {"after": 0.5, "style": "logo"},
-    {"after": 0.6, "style": "link", "text": "hookprobe.com"}
+    {"after": 2.45, "style": "logo"},
+    {"after": 2.55, "style": "link", "text": "hookprobe.com"}
    ]
   }
  ],
  "labels": [
-  {"id": "broken", "in": 21.5, "out": 22.9, "text": "Broken?"},
-  {"id": "flood", "in": 22.7, "out": 24.1, "text": "A flood?"},
-  {"id": "doors", "in": 23.8, "out": 30.8, "text": "How many doors?"},
-  {"id": "when", "in": 32.2, "out": 35.2, "text": "when"},
-  {"id": "who", "in": 32.5, "out": 35.2, "text": "who"},
-  {"id": "done", "in": 33.15, "out": 35.2, "text": "what was done"},
-  {"id": "threat", "in": 40.3, "out": 42.4, "text": "Threat"},
-  {"id": "scan", "in": 40.4, "out": 42.4, "text": "Port scan"},
-  {"id": "device", "in": 40.4, "out": 42.8, "text": "Device"},
-  {"id": "stranger", "in": 40.5, "out": 42.8, "text": "the stranger’s"},
-  {"id": "connection", "in": 40.5, "out": 42.8, "text": "Connection"},
-  {"id": "door", "in": 40.6, "out": 42.8, "text": "door 8443"},
-  {"id": "detected", "in": 40.75, "out": 42.35, "text": "detected on"},
-  {"id": "connected", "in": 41.05, "out": 42.7, "text": "connected to"},
-  {"id": "reports", "in": 43.1, "out": 50.2, "text": "A person reports"},
-  {"id": "proposal", "in": 44.25, "out": 50.2, "text": "A proposal"},
-  {"id": "tests", "in": 44.7, "out": 50.2, "text": "Tests"},
-  {"id": "back", "in": 45.2, "out": 47.55, "text": "Back to a person"},
-  {"id": "second", "in": 47.8, "out": 50.2, "text": "A second look"},
-  {"id": "signed", "in": 48.0, "out": 50.2, "text": "Approved and signed"},
-  {"id": "lesson", "in": 49.55, "out": 51.5, "text": "A person keeps the lesson"}
+  {"id": "broken", "in": 21.3, "out": 23.2, "text": "Is the message\ndamaged?"},
+  {"id": "broken no", "in": 22.0, "out": 23.3, "text": "No."},
+  {"id": "flood", "in": 22.55, "out": 24.3, "text": "Too many\nat once?"},
+  {"id": "flood no", "in": 23.1, "out": 24.27, "text": "No."},
+  {"id": "doors", "in": 24.2, "out": 30.8, "text": "How many doors?"},
+  {"id": "from", "in": 25.0, "out": 30.7, "text": "the stranger"},
+  {"id": "when", "in": 32.7, "out": 34.65, "text": "when"},
+  {"id": "who", "in": 32.9, "out": 34.65, "text": "who"},
+  {"id": "done", "in": 33.35, "out": 34.75, "text": "held back"},
+  {"id": "when here", "in": 35.75, "out": 37.75, "text": "when"},
+  {"id": "done here", "in": 35.8, "out": 37.75, "text": "held back"},
+  {"id": "who here", "in": 35.85, "out": 37.75, "text": "who"},
+  {"id": "scan", "in": 40.4, "out": 42.4, "text": "port scan"},
+  {"id": "stranger", "in": 40.5, "out": 42.6, "text": "the stranger"},
+  {"id": "door", "in": 40.6, "out": 42.6, "text": "door 8443"},
+  {"id": "detected", "in": 40.8, "out": 42.35, "text": "seen from"},
+  {"id": "connected", "in": 41.1, "out": 42.6, "text": "tried"},
+  {"id": "reports", "in": 42.75, "out": 44.95, "text": "A person\nasks for\na change"},
+  {"id": "proposal", "in": 44.1, "out": 45.95, "text": "A change\nis proposed"},
+  {"id": "tests", "in": 43.9, "out": 45.12, "text": "Tests"},
+  {"id": "failed", "in": 45.2, "out": 46.75, "text": "A test fails"},
+  {"id": "back", "in": 45.4, "out": 47.1, "text": "Back to a person"},
+  {"id": "second", "in": 46.95, "out": 49.8, "text": "A second look,\nif an agent\nwrote it"},
+  {"id": "signed", "in": 48.35, "out": 50.3, "text": "A person approves\nand signs"}
  ],
  "sources": [
   {"part": "Dots, floors, graph, line, movement, light", "source": "Calculated by `tools/brand/film_journey.py` and `film_moves.py` from this file. Ours"},
@@ -522,13 +833,22 @@
  ],
  "formats": {
   "16x9": {
+   "mark": 16,
+   "said": ["RIGHT", -12.7],
    "size": [1920, 1080],
    "units": 2,
    "safe": [96, 96, 96, 96],
    "clear": 34,
    "label": 1.2,
+   "camera": {
+    "11.9": {"look": [26, 22, 0], "box": [66, 51]},
+    "14.0": {"look": [25.5, 20, 0]},
+    "50.9": {"look": [44, -21.5, -21.2]},
+    "52.0": {"look": [35.6, -17.63, -22.0]},
+    "54.5": {"look": [35.6, -17.63, -22.0]}
+   },
    "count": [96, 790],
-   "ask": [-11.2, -8, "RIGHT"],
+   "ask": [-11.2, -8, "RIGHT", 2.7],
    "head": "h1",
    "wide": 620,
    "row": "flex-start",
@@ -537,52 +857,83 @@
    "others": [[4, 8], [-4, -6], [5, -4], [-7, -13], [-6, 4], [2, -11], [-2, 10], [5, -17], [-3, -19]]
   },
   "9x16": {
+   "mark": 18,
+   "gates": "beside",
+   "said": ["RIGHT", 9.8],
    "size": [1080, 1920],
    "units": 2,
    "safe": [270, 96, 380, 96],
    "clear": 30,
    "head": "h1",
    "label": 1.25,
-   "at": {"sample": [288]},
+   "at": {"sample": [270]},
    "camera": {
+    "50.9": {"look": [47, -19.2, -21.2]},
+    "52.0": {"look": [38.0, -19.3, -22.0]},
+    "54.5": {"look": [38.0, -19.3, -22.0]},
+    "0": {"box": [17, 8], "look": [3.4, 1.6, 0]},
+    "4.6": {"box": [13, 7], "look": [2.8, 0.6, 0]},
     "11.9": {"box": [80, 62], "look": [34, 31, 0]},
     "14.0": {"box": [78, 56], "look": [28, 28, 0]},
     "18.1": {"box": [18, 12]},
-    "24.7": {"stage": "lower"},
-    "26.3": {"stage": "lower", "box": [19, 19]},
-    "30.2": {"stage": "lower", "box": [19.2, 19.2]},
-    "37.2": {"look": [-7.4, -19.2, -22.0]},
-    "39.75": {"look": [-6.6, -18.6, -22.0]},
-    "45.6": {"look": [27.8, -24.3, -22.0]},
-    "47.0": {"look": [28.2, -24.3, -22.0]}
+    "24.7": {"stage": "count"},
+    "26.3": {"stage": "count", "box": [23, 23]},
+    "30.2": {"stage": "count", "box": [25, 25]},
+    "31.4": {"stage": "count", "box": [25, 25]},
+    "32.7": {"look": [-1.6, -0.2, -22.0], "box": [20, 9]},
+    "34.5": {"look": [-1.6, -0.2, -22.0], "box": [19.6, 9]},
+    "36.0": {"look": [-0.4, -18.4, -22.0]},
+    "37.9": {"look": [-0.4, -18.2, -22.0]},
+    "39.4": {"look": [-0.4, -17.8, -22.0]},
+    "41.2": {"stage": "lower"},
+    "42.1": {"stage": "lower"},
+    "43.7": {"stage": "work", "box": [8.8, 7], "lean": 65, "turn": -80},
+    "44.7": {"stage": "work", "box": [10, 7], "lean": 67, "turn": -81},
+    "45.5": {"stage": "work", "box": [10.5, 7], "lean": 67, "turn": -81},
+    "46.7": {"stage": "work", "box": [10, 7], "lean": 66, "turn": -81},
+    "48.1": {"stage": "work", "box": [10, 7], "lean": 66, "turn": -80},
+    "49.2": {"stage": "work", "box": [8.5, 7], "lean": 64, "turn": -75},
+    "49.9": {"stage": "work", "box": [8.5, 7], "lean": 60, "turn": -66}
    },
-   "count": [96, 730],
-   "ask": [0, -14.5, "CENTER"],
+   "count": [96, 865],
+   "ask": [-4.5, -5, "CENTER", 3.1],
    "rest": {"field": [0, 400, 544, 624], "lit": [344, 488]},
-   "stages": {"beside": [90, 700, 990, 1480], "lower": [90, 810, 990, 1510], "wide": [60, 780, 1020, 1360], "full": [60, 560, 1020, 1500]},
+   "stages": {
+    "beside": [90, 700, 990, 1480],
+    "lower": [90, 810, 990, 1510],
+    "count": [190, 860, 990, 1520],
+    "work": [340, 900, 1190, 1580],
+    "wide": [60, 780, 1020, 1360],
+    "full": [60, 560, 1020, 1500]
+   },
    "others": [[6, -4], [-14, -2], [9, 3], [-6, 3], [-10, -6], [-18, 3], [1, -7]]
   },
   "1x1": {
+   "mark": 15,
+   "said": ["RIGHT", 9.3],
    "size": [1080, 1080],
    "units": 2,
    "safe": [96, 96, 96, 96],
    "clear": 30,
    "label": 1.0,
    "camera": {
-    "11.9": {"box": [70, 56], "look": [34, 26, 0]},
+    "50.9": {"look": [47, -19.4, -21.2]},
+    "52.0": {"look": [35.0, -20.5, -22.0]},
+    "54.5": {"look": [35.0, -20.5, -22.0]},
+    "11.9": {"box": [70, 56], "look": [34, 29.5, 0]},
     "18.1": {"box": [18, 12]},
-    "22.3": {"box": [30, 20]},
-    "23.5": {"box": [30, 21]},
-    "26.3": {"look": [-1.6, 0, -22.0], "box": [20, 20]},
-    "30.2": {"look": [-1.8, 0, -22.0], "box": [21.5, 21.5]},
-    "37.2": {"look": [-7.8, -21.6, -22.0]},
-    "39.75": {"look": [-7.8, -20.4, -22.0]},
-    "45.6": {"look": [27.8, -24.3, -22.0]},
-    "47.0": {"look": [28.2, -24.3, -22.0]}
+    "22.2": {"box": [30, 20]},
+    "23.3": {"box": [30, 21]},
+    "26.3": {"look": [-1.2, 0, -22.0], "box": [22, 22]},
+    "30.2": {"look": [-1.2, 0, -22.0], "box": [23, 22.5]},
+    "31.4": {"look": [-1.2, 0, -22.0], "box": [23, 22.5]},
+    "36.0": {"look": [-0.8, -20.4, -22.0]},
+    "37.9": {"look": [-0.8, -20.2, -22.0]},
+    "39.4": {"look": [-0.8, -19.8, -22.0]}
    },
    "count": [96, 790],
-   "ask": [0, -12.8, "CENTER"],
-   "narrow": {"line": 256, "end": 300},
+   "ask": [-4.5, -5, "CENTER", 4.3],
+   "narrow": {"line": 256, "end": 236},
    "head": "h2",
    "wide": 440,
    "row": "flex-start",
@@ -592,14 +943,14 @@
   }
  },
  "cues": [
-  {"play": "hold", "at": 0, "to": 60, "steps": [0], "level": 0.045, "rise": 2.5, "fall": 3},
-  {"play": "hold", "at": 0, "to": 60, "steps": [7], "level": 0.034, "rise": 3, "fall": 3},
+  {"play": "hold", "at": 0, "to": 61, "steps": [0], "level": 0.045, "rise": 2.5, "fall": 3},
+  {"play": "hold", "at": 0, "to": 61, "steps": [7], "level": 0.034, "rise": 3, "fall": 3},
   {"play": "rush", "level": 0.1},
   {"play": "note", "on": "wakes", "steps": [48, 50, 55, 60, 62], "level": 0.026, "length": 0.25, "bright": 0.4, "soft": 0.001, "room": 0.7},
   {"play": "node", "on": "awake", "level": 0.19},
   {
    "play": "rub",
-   "points": [[0, 0], [4.9, 0], ["hit", -0.05, 0.13], ["hit", 0.05, 0.02], ["hit", 0.45, 0], [24.3, 0], ["hundredth", -0.05, 0.12], ["hundredth", 0.05, 0], [59, 0]]
+   "points": [[0, 0], [4.9, 0], ["hit", -0.05, 0.13], ["hit", 0.05, 0.02], ["hit", 0.45, 0], [24.3, 0], ["hundredth", -0.05, 0.12], ["hundredth", 0.05, 0], [60, 0]]
   },
   {"play": "note", "on": "steps", "steps": [24, 24], "level": 0.17, "length": 0.18, "bright": 0.5, "soft": 0.0015, "room": 0.3},
   {"play": "knock", "on": "hit", "level": 0.34},
@@ -637,9 +988,11 @@
   {"play": "note", "on": "second", "steps": [31], "level": 0.17, "length": 1.2},
   {"play": "latch", "on": "signed", "takes": 0.3, "level": 0.08},
   {"play": "node", "on": "signed", "level": 0.24},
-  {"play": "hold", "at": 50.2, "to": 60, "steps": [12, 19, 24], "level": 0.036, "rise": 1.8, "fall": 3, "wide": 0.9},
+  {"play": "hold", "at": 50.2, "to": 61, "steps": [12, 19, 24], "level": 0.036, "rise": 1.8, "fall": 3, "wide": 0.9},
   {"play": "latch", "on": "whole", "takes": 0.9, "level": 0.07},
   {"play": "note", "on": "whole", "steps": [24, 36], "level": 0.19, "gap": 0.012, "length": 3.5},
+  {"play": "note", "on": "steps again", "steps": [24], "level": 0.13, "length": 0.18, "bright": 0.5, "soft": 0.0015, "room": 0.3},
+  {"play": "knock", "on": "holds", "level": 0.24},
   {"play": "note", "on": "others", "steps": [48, 50, 55, 57, 60, 62, 67, 69, 72], "level": 0.055, "length": 0.9},
   {"play": "everyone", "on": "others", "level": 0.16}
  ],
@@ -661,29 +1014,33 @@
   {"t": 19.65, "place": "board", "look": [46.4, 40.3, 0.6], "away": 14.38, "lean": 66.6, "turn": 179.1, "blur": 0.012},
   {"t": 20.1, "place": "board", "look": [48.0, 32.0, 0.8], "away": 14.54, "lean": 60.3, "turn": 171.8, "blur": 0.012},
   {"t": 20.6, "place": "board", "look": [45.5, 21.5, 1.4], "box": [9.5, 6.4], "lean": 60, "turn": 146, "blur": 0.012},
-  {"t": 21.0, "place": "board", "look": [37, 17.6, 1.4], "box": [7.5, 5], "lean": 66, "turn": 126, "blur": 0.01},
-  {"t": 21.0, "place": "floor", "look": [0, 0, 3.5], "box": [18, 12.5], "lean": 78, "turn": 20, "blur": 0.016},
-  {"t": 22.3, "place": "floor", "look": [0, 0, -1.8], "box": [23, 14], "lean": 71, "turn": 13, "blur": 0.012},
-  {"t": 23.5, "place": "floor", "look": [0, 0, -11.8], "box": [22.5, 15], "lean": 61, "turn": 8, "blur": 0.01},
+  {"t": 21.0, "place": "board", "look": [42.8, 18.5, 1.75], "box": [8, 5.6], "lean": 64, "turn": 132, "blur": 0.01},
+  {"t": 21.0, "place": "floor", "look": [6.075, 3.375, 4.28], "box": [8.8, 6.16], "lean": 76, "turn": 20, "blur": 0.01},
+  {"t": 22.2, "place": "floor", "look": [0, 0, -1.6], "box": [23, 14], "lean": 70, "turn": 13, "blur": 0.012},
+  {"t": 23.3, "place": "floor", "look": [0, 0, -9.8], "box": [22.5, 15], "lean": 61, "turn": 8, "blur": 0.01},
   {"t": 24.7, "place": "floor", "look": [0, 0, -22.0], "box": [18.5, 16.5], "lean": 38, "turn": 3, "blur": 0.003},
-  {"t": 26.3, "place": "floor", "look": [0, 0, -22.0], "box": [17.5, 17.5], "lean": 12, "turn": 0, "blur": 0.002},
-  {"t": 30.2, "place": "floor", "look": [0, 0, -22.0], "box": [20, 20], "lean": 0, "turn": 0, "blur": 0},
-  {"t": 32.2, "place": "floor", "look": [0, -0.6, -22.0], "box": [33, 9], "lean": 13, "turn": -3, "blur": 0, "stage": "wide"},
-  {"t": 35.2, "place": "floor", "look": [0, -0.7, -22.0], "box": [31.5, 9], "lean": 9, "turn": 1, "blur": 0, "stage": "wide"},
-  {"t": 37.2, "place": "floor", "look": [-7.4, -22.6, -22.0], "box": [25, 18], "lean": 19, "turn": -6, "blur": 0.003},
-  {"t": 39.75, "place": "floor", "look": [-6.6, -23.6, -22.0], "box": [23.5, 17], "lean": 10, "turn": 2, "blur": 0.002},
-  {"t": 41.2, "place": "floor", "look": [5.2, -24.0, -22.0], "box": [23, 8], "lean": 8, "turn": 1, "blur": 0, "stage": "wide"},
-  {"t": 42.1, "place": "floor", "look": [6.6, -24.0, -22.0], "box": [21.5, 8], "lean": 3, "turn": 0, "blur": 0, "stage": "wide"},
-  {"t": 43.7, "place": "floor", "look": [22.0, -24.5, -22.0], "box": [18, 9], "lean": 14, "turn": -5, "blur": 0, "stage": "wide"},
-  {"t": 44.6, "place": "floor", "look": [26.0, -24.5, -22.0], "box": [21, 9], "lean": 15, "turn": -3, "blur": 0, "stage": "wide"},
-  {"t": 45.6, "place": "floor", "look": [29.5, -24.3, -22.0], "box": [27, 10], "lean": 14, "turn": 0, "blur": 0, "stage": "wide"},
-  {"t": 47.0, "place": "floor", "look": [30.5, -24.3, -22.0], "box": [27, 10], "lean": 12, "turn": 0, "blur": 0, "stage": "wide"},
-  {"t": 48.3, "place": "floor", "look": [42.0, -24.4, -22.0], "box": [24, 9], "lean": 13, "turn": -3, "blur": 0, "stage": "wide"},
-  {"t": 49.4, "place": "floor", "look": [51.5, -24.4, -22.0], "box": [18.5, 9], "lean": 11, "turn": -3, "blur": 0, "stage": "wide"},
-  {"t": 50.2, "place": "floor", "look": [51.5, -24.0, -22.0], "box": [19, 9], "lean": 7, "turn": -2, "blur": 0, "stage": "wide"},
-  {"t": 52.0, "place": "floor", "look": [38.0, -17.63, -22.0], "box": [21, 21], "lean": 0, "turn": 0, "blur": 0},
-  {"t": 54.4, "place": "floor", "rest": true},
-  {"t": 59, "place": "floor", "rest": true}
+  {"t": 26.3, "place": "floor", "look": [0.6, 0.4, -22.0], "box": [20.5, 20.5], "lean": 12, "turn": 0, "blur": 0.002},
+  {"t": 30.2, "place": "floor", "look": [0, 0, -22.0], "box": [21.6, 21.6], "lean": 0, "turn": 0, "blur": 0},
+  {"t": 31.4, "place": "floor", "look": [0, 0, -22.0], "box": [21.6, 21.6], "lean": 0, "turn": 0, "blur": 0},
+  {"t": 32.7, "place": "floor", "look": [0.4, -0.2, -22.0], "box": [17.5, 9], "lean": 16, "turn": -4, "blur": 0},
+  {"t": 34.5, "place": "floor", "look": [0.4, -0.2, -22.0], "box": [17, 9], "lean": 10, "turn": 1, "blur": 0},
+  {"t": 36.0, "place": "floor", "look": [-0.4, -26.6, -22.0], "box": [22.6, 14], "lean": 14, "turn": -4, "blur": 0.002},
+  {"t": 37.9, "place": "floor", "look": [-0.5, -26.4, -22.0], "box": [21.8, 14], "lean": 9, "turn": -2, "blur": 0.001},
+  {"t": 39.4, "place": "floor", "look": [-0.6, -21.6, -22.0], "box": [22.4, 19], "lean": 7, "turn": 1, "blur": 0.001},
+  {"t": 41.2, "place": "floor", "look": [1.9, -19.8, -22.0], "box": [17, 12.5], "lean": 30, "turn": -12, "blur": 0},
+  {"t": 42.1, "place": "floor", "look": [2.7, -20.1, -22.0], "box": [17, 12.5], "lean": 34, "turn": -16, "blur": 0},
+  {"t": 43.7, "place": "floor", "look": [22.2, -24.0, -20.1], "box": [12, 9.5], "lean": 70, "turn": -52, "blur": 0.002},
+  {"t": 44.7, "place": "floor", "look": [26.0, -24.0, -20.1], "box": [15, 11.5], "lean": 70, "turn": -57, "blur": 0.002},
+  {"t": 45.5, "place": "floor", "look": [27.0, -24.0, -20.1], "box": [16, 12], "lean": 69, "turn": -57, "blur": 0.002},
+  {"t": 46.7, "place": "floor", "look": [25.5, -24.0, -20.1], "box": [15, 11.5], "lean": 68, "turn": -54, "blur": 0.002},
+  {"t": 48.1, "place": "floor", "look": [43.5, -24.0, -20.1], "box": [20, 14.5], "lean": 69, "turn": -55, "blur": 0.002},
+  {"t": 49.2, "place": "floor", "look": [54.6, -24.0, -20.1], "box": [11.5, 9], "lean": 70, "turn": -50, "blur": 0.002},
+  {"t": 49.9, "place": "floor", "look": [55.0, -24.0, -20.1], "box": [11, 9], "lean": 68, "turn": -46, "blur": 0.001},
+  {"t": 50.9, "place": "floor", "look": [47.0, -21.5, -21.2], "box": [19, 17], "lean": 36, "turn": -20, "blur": 0},
+  {"t": 52.0, "place": "floor", "look": [38.0, -17.63, -22.0], "box": [24, 24], "lean": 0, "turn": 0, "blur": 0},
+  {"t": 54.5, "place": "floor", "look": [38.0, -17.63, -22.0], "box": [27, 27], "lean": 0, "turn": 0, "blur": 0},
+  {"t": 57.4, "place": "floor", "rest": true},
+  {"t": 60, "place": "floor", "rest": true}
  ],
  "sounds": [
   {"in": 5.4, "out": 8.15, "sound": "Knocking, faster and faster"},
@@ -691,11 +1048,21 @@
   {"in": 24.5, "out": 29.6, "sound": "Ticks, faster and higher"},
   {"in": 29.65, "out": 30.6, "sound": "Silence, then one clear note"},
   {"in": 45.15, "out": 46.0, "sound": "A dull tone"},
-  {"in": 53.3, "out": 59, "sound": "A warm chord"}
+  {"in": 53.7, "out": 54.4, "sound": "A knock that stays outside"},
+  {"in": 54.8, "out": 60, "sound": "A warm chord"}
  ],
- "page": {"site": "os/mission-control/dist", "answers": "brand/films/data/port-scan.json", "clock": 1798492470, "theme": "dark", "size": [800, 700], "scale": 3},
+ "page": {"site": "os/mission-control/dist", "answers": "brand/films/data/port-scan.json", "clock": 1798492470, "theme": "dark", "size": [480, 640], "scale": 4},
  "screens": [
-  {"open": "/detect/feed/", "steps": [{"until": "document.body.innerText.includes('Port scan')"}], "find": {"rect": {"css": "article", "text": "203.0.113.7"}}},
+  {
+   "open": "/detect/feed/",
+   "steps": [{"until": "document.body.innerText.includes('Port scan')"}],
+   "find": {
+    "rect": {"css": "article", "text": "203.0.113.7"},
+    "when": {"css": "article", "text": "203.0.113.7", "words": "21:14:16"},
+    "who": {"css": "article", "text": "203.0.113.7", "words": "203.0.113.7"},
+    "done": {"css": "article", "text": "203.0.113.7", "words": "DROP, ratelimit_enforced"}
+   }
+  },
   {
    "open": "/investigate/incident/?id=inc:heqk:203.0.113.7",
    "steps": [{"until": "document.body.innerText.includes('Port scan from')"}, {"do": "document.getElementById('tab-graph').click()"}],
@@ -703,6 +1070,6 @@
    "say": {}
   }
  ],
- "hush": [[0, 1], ["hundredth", 0.02, 1], ["hundredth", 0.08, 0.12], ["hundredth", 0.16, 0.12], ["confirmed", -0.01, 0.8], ["confirmed", 0, 1], [59, 1]],
- "poster": 30.4
+ "hush": [[0, 1], ["hundredth", 0.02, 1], ["hundredth", 0.08, 0.12], ["hundredth", 0.16, 0.12], ["confirmed", -0.01, 0.8], ["confirmed", 0, 1], [60, 1]],
+ "poster": 31.35
 }

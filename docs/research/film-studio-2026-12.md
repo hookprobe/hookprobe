@@ -82,9 +82,9 @@ The public list of that catalogue was read on 2026-12-29, without a key. It had 
 ## Money and computer time
 
 - **Money:** nothing. No paid service is connected, so none can create a bill.
-- **Time:** the 25-second film draws about seven minutes for each format on this computer. A 59-second film with three formats is expected to take about an hour.
+- **Time:** the 25-second film draws about seven minutes for each format on this computer, the 60-second film 10 to 20, so three formats take about 45 minutes. Blender broke off several times on the way. The program noticed it, went on with the next picture, and counted all of them at the end.
 - **Care for others:** one job at a time, at low priority. The rough film uses half the size and every second picture.
-- **Size:** a finished film is about 30 MB. It does not go into git ([ADR 0091](../adr/0091-brand-brain.md), point 4).
+- **Size:** a finished film is 30 to 90 MB. It does not go into git ([ADR 0091](../adr/0091-brand-brain.md), point 4).
 
 ## What the trials found
 
@@ -92,10 +92,12 @@ The public list of that catalogue was read on 2026-12-29, without a key. It had 
 |---|---|---|
 | A film made bad on purpose | The check did not count a small strobing area | It follows the rule of WCAG 2.2, and a test keeps it so |
 | Rough film of "Follow the Dot", looked at in every format | Pictures that touched words, small labels on top of each other | Repaired |
-| Our measurements, after the operator had asked for motion that feels natural and sound that fits it better | The camera stood still and then rushed: up to 1.8 picture lengths a second, in 16:9. Sounds had times typed by hand, and one came 1.1 seconds too early | The camera moves with weight, at most 1.0 picture lengths a second, and the hard changes of its speed are less than a third of what they were. The picture program writes down what happens when, and what strikes starts there. Rule: [Motion](../../brand/10-motion.md), “Weight” |
+| Our measurements, after the operator had asked for motion that feels natural and sound that fits it better | The camera stood still and then rushed: up to 1.8 picture lengths a second, in 16:9. Sounds had times typed by hand, and one came 1.1 seconds too early | The camera moves with weight, at most 1.05 picture lengths a second, and the hard changes of its speed are less than a third of what they were. The picture program writes down what happens when, and what strikes starts there. Rule: [Motion](../../brand/10-motion.md), “Weight” |
 | Two critical readers of that change | The new camera went a little past its points, a red point vanished in one picture, the third test lit up twice, and texts said more than the film does | No path goes past its points any more. A test for it runs with the numpy that Blender brings, and is skipped in the gate. The rest is repaired |
 | Key pictures in full size | Balls that had gone out stayed as black specks on the board | They get smaller too |
+| Three rounds of readers who had not made the film, on the rough film of "Follow the Dot" | Several times "No": a page one could not read, a factory one did not understand, an ending without a point, and words that said more than the product does | The story stayed, the weak passages were made again after each round. Every answer, also each "No", stands in [the project](../../brand/films/follow-the-dot/README.md). It costs minutes on a rough film and an hour on a finished one, so it comes first |
 | Rule A1 on our own film | Eight words on screen for three seconds; reading takes four | Four words |
+| "Follow the Dot", the first finished films, measured | Two moments flickered more than three times in a second, which no reader had seen: bright things close to the lens, one after the other | Fewer of them, and quieter. Drawn again. Next time the rough film is measured for this before the long drawing |
 | A page of our documentation, moved by `film.py screen` | Words broken in the middle of tables, on the page itself | Repaired on the page, not in the picture |
 
 ## Where it stands in the factory
@@ -127,7 +129,7 @@ The public list of that catalogue was read on 2026-12-29, without a key. It had 
 | 16 | Brand factory | New rule, A1 | [Governance](../../brand/05-governance.md) |
 | 17 | Mission Control | Decided: nothing in the product | ADR 0091, D8 |
 | 18 | Control of costs | New: no paid service is connected | Above |
-| 19 | First film | New, **waits for the operator** | [One node](../../brand/films/one-node/README.md) |
+| 19 | First films | New, **wait for the operator** | [One node](../../brand/films/one-node/README.md), [Follow the Dot](../../brand/films/follow-the-dot/README.md) |
 | 20 | Evidence and open work | New | The report of the check, and the next section |
 
 ## What comes next
@@ -137,7 +139,7 @@ The public list of that catalogue was read on 2026-12-29, without a key. It had 
 | P0 Find out | This report | Done |
 | P1 Language of motion | Chapter, numbers, web version, sketch in FigCraft | A yes from the operator |
 | P2 Proof | One short film in three formats | A yes from the operator |
-| P3 Main film | "Follow the Dot": story, storyboard, rough film and eight pictures in full size are there. The final film is not drawn | A yes to the rough film |
+| P3 Main film | "Follow the Dot": drawn and measured in three formats, after a yes from the operator to the rough film | A yes from the operator to the finished film |
 | P4 Screens | Moving pictures of real pages. Tried with Mission Control and with the documentation | A choice of the pages |
 | P5 Material from models | Moods and sound, if wanted at all | Cost, terms, and whose voice |
 | P6 Regular work | A film as a normal order in the queue of the factory | P1 to P3 |

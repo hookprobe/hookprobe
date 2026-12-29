@@ -74,11 +74,12 @@ def wait(browser, code, seconds=8):
 
 
 FIND = """(t => { const box = e => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; };
- if (t.css) { const e = [...document.querySelectorAll(t.css)].filter(x => !t.text || x.textContent.includes(t.text))[t.nth || 0]; return e ? box(e) : null; }
+ if (t.css) { const e = [...document.querySelectorAll(t.css)].filter(x => !t.text || x.textContent.includes(t.text))[t.nth || 0]; if (!e || !t.words) return e ? box(e) : null;
+  const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); for (let n; (n = w.nextNode());) { const i = n.data.indexOf(t.words); if (i >= 0) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + t.words.length); return box(r); } } return null; }
  const all = [...document.querySelectorAll('a,button,input,[role=tab],h1,h2,h3,td,span,p')].filter(e => e.textContent.trim() === t.text && e.getClientRects().length); return all.length ? box(all[t.nth || 0]) : null; })(%s)"""
 
 
 def find(browser, what):
-    """The place of a thing on the page: x, y, width, height."""
+    """The place of a thing on the page, or of `words` in it: x, y, width, height."""
     wait(browser, FIND % json.dumps(what))
     return browser.js(FIND % json.dumps(what))

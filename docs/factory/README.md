@@ -1141,7 +1141,7 @@ one new issue** without a label, by the finder's rules above.
 
 | Look | What it compares | By hand |
 |---|---|---|
-| Films | what an approved film's scenes name as proof, now and at the last change of its `film.json` | `python3 -I tools/factory/watch.py films --root . --all` (`--all`: proposals too) |
+| Films | what an approved film's scenes name as proof, now and when it was last drawn (an approval draws nothing) | `python3 -I tools/factory/watch.py films --root . --all` (`--all`: proposals too) |
 | Tests of `os/rf` | which faults, put in one at a time, a part's own tests do not notice. Three parts a week in turn, on the week's number | `cd os/rf && cargo mutants -p track-check --profile release` |
 
 - **A film** counts once for each version of it: the issue's marker is made of the file and the commit of its last
