@@ -152,8 +152,8 @@
   padding: var(--hp-space-16);
 }
 .hp-hero {
-  background-color: var(--hp-color-surface-canvas);
-  color: var(--hp-color-text-strong);
+  background-color: var(--hp-color-surface-brand);
+  color: var(--hp-color-text-on-brand);
   font: var(--hp-type-expressive-display);
   letter-spacing: var(--hp-type-expressive-display-tracking);
   padding-block: var(--hp-space-96);
@@ -183,7 +183,7 @@
   color: var(--hp-color-text-primary);
   font: var(--hp-type-expressive-body);
   letter-spacing: 0;
-  padding-block: var(--hp-space-96);
+  padding-block: var(--hp-space-80);
 }
 :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
   outline: var(--hp-border-width-strong) solid var(--hp-color-border-focus);

@@ -3,30 +3,50 @@
 <html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HookProbe OS: your network's own security operations centre</title>
+<title>HookProbe OS: a real SOC for small business, on one device you own</title>
 <link rel="stylesheet" href="../dist/tokens.css"><link rel="stylesheet" href="../dist/type.css"><link rel="stylesheet" href="../dist/components.css"><link rel="stylesheet" href="layout.css">
 </head>
 <body>
-<header class="page row" style="justify-content:space-between;padding-block:var(--hp-space-20)"><img class="on-dark" src="../logo/hookprobe-logo-white.svg" alt="HookProbe" width="160"><img class="on-light" src="../logo/hookprobe-logo-ink.svg" alt="HookProbe" width="160"><a class="btn hp-button-secondary" href="#licence">Licence</a></header>
+<header class="page row web-bar"><img src="../logo/hookprobe-logo-ink.svg" alt="HookProbe" width="144"><span class="hp-type-product-caption quiet">v0.0-26 "Zamolxis", pre-release</span>
+<nav class="row hp-type-product-body" aria-label="Main"><a href="#story">Features</a><a href="#parts">How detection works</a><a href="#status">What works today</a></nav><a class="btn hp-button-secondary" href="#source">Source</a></header>
 <main>
 <!-- COMPONENT: hero -->
-<section class="hp-hero"><div class="page stack"><p class="hp-type-expressive-eyebrow eyebrow">Security operating system, pre-release</p>
-<h1>Your network's own security operations centre.</h1>
-<p class="hp-type-expressive-lead lead prose">One device observes your network, explains every alert and keeps the evidence. No account and no cloud.</p>
-<p class="row"><a class="btn hp-button-primary" href="#try">Read the source</a></p>
-<div class="shot hp-type-product-caption">Real screenshot of Mission Control, lab data, version visible</div></div></section>
-<!-- COMPONENT: features -->
-<section class="hp-section alt"><div class="page stack"><p class="hp-type-expressive-eyebrow eyebrow">One system</p><h2 class="hp-type-expressive-h2">Observe, detect and respond in one place.</h2><div class="cols">
-<article class="hp-card stack-8"><h3 class="hp-type-expressive-h5">Observe</h3><p class="quiet">Senzorium records the flows that cross your network and shows how far back it can see.</p></article>
-<article class="hp-card stack-8"><h3 class="hp-type-expressive-h5">Detect</h3><p class="quiet">NAPSE raises an alert. HYDRA adds what is known about the address behind it.</p></article>
-<article class="hp-card stack-8"><h3 class="hp-type-expressive-h5">Respond</h3><p class="quiet">Every change is shown as a plan first. It is applied only when you approve it.</p></article>
+<section class="hp-hero ink web-top"><svg class="web-dots" aria-hidden="true"><defs><pattern id="nodes" width="16" height="16" patternUnits="userSpaceOnUse"><circle class="grid" cx="8" cy="8" r="1.5"/></pattern></defs><rect width="100%" height="100%" fill="url(#nodes)"/><g class="wide"><circle class="hit" cx="232" cy="152" r="4"/><circle class="ring" cx="232" cy="152" r="11"/></g><g class="phone"><circle class="hit" cx="280" cy="72" r="4"/><circle class="ring" cx="280" cy="72" r="11"/></g></svg>
+<div class="page stack"><p class="hp-type-product-label quiet">HookProbe OS v0.0-26 "Zamolxis", pre-release</p>
+<h1>A real SOC for small business, on one device you own.</h1>
+<p class="hp-type-expressive-lead lead">HookProbe OS watches your network, shows the evidence behind its alerts, and blocks only what your policy allows it to block. No account and no cloud.</p>
+<p class="row"><a class="btn hp-button-primary" href="#source">Open the source</a><a class="btn hp-button-secondary" href="#status">What works today</a></p></div></section>
+<!-- COMPONENT: section with a real screen -->
+<section class="hp-section alt" id="story"><div class="page web-split"><div class="stack"><h2 class="hp-type-expressive-h3">An alert that explains itself</h2>
+<p>You see each step in order, the rule that matched and what the device did about it.</p><p class="row"><a class="btn hp-button-secondary" href="#parts">See every part</a></p></div>
+<figure class="stack-8"><div class="shot hp-type-product-caption">Real screenshot of Mission Control</div><figcaption class="hp-type-product-caption quiet">Mission Control with sample data.</figcaption></figure></div></section>
+<!-- COMPONENT: columns -->
+<section class="hp-section" id="parts"><div class="page stack"><h2 class="hp-type-expressive-h3">One system: observe, detect, respond</h2><div class="cols web-cols">
+<article class="stack-8"><h3 class="hp-type-expressive-h5">Observe</h3><p class="quiet">Senzorium records the flows, names and devices on your network, and shows how far back it can see.</p></article>
+<article class="stack-8"><h3 class="hp-type-expressive-h5">Detect</h3><p class="quiet">NAPSE checks each packet inside the kernel. Every alert names the rule, the device and the connections behind it.</p></article>
+<article class="stack-8"><h3 class="hp-type-expressive-h5">Respond</h3><p class="quiet">Detectors raise alerts. One separate decision, bound by your policy, limits or blocks.</p></article>
 </div></div></section>
-<!-- COMPONENT: proof -->
-<section class="hp-section"><div class="page stack"><p class="hp-type-expressive-eyebrow eyebrow">Proof</p><h2 class="hp-type-expressive-h2">Read every line. Verify every boot.</h2>
-<div class="cols"><div class="stack-8"><p class="hp-type-expressive-stat strong">33</p><p class="quiet">rows in the separation matrix that blocks a release</p></div><div class="stack-8"><p class="hp-type-expressive-stat strong">2</p><p class="quiet">signatures on every boot image: Ed25519 and SLH-DSA</p></div><div class="stack-8"><p class="hp-type-expressive-stat strong">0</p><p class="quiet">accounts needed to run it</p></div></div></div></section>
-<!-- COMPONENT: licence -->
-<section class="hp-section alt" id="licence"><div class="page stack"><h2 class="hp-type-expressive-h2">Free for your household. Free for research.</h2><p class="prose">HookProbe OS is source-available. Businesses, governments and service providers need a commercial licence.</p><p class="row"><a class="btn hp-button-primary" href="#contact">Request a commercial licence</a></p></div></section>
+<!-- COMPONENT: numbers -->
+<section class="hp-section alt"><div class="page stack"><h2 class="hp-type-expressive-h3">Numbers you can check</h2><div class="cols">
+<div class="stack-8"><p class="hp-type-expressive-stat">0</p><p class="quiet">accounts and cloud services needed to detect or to block</p></div>
+<div class="stack-8"><p class="hp-type-expressive-stat">2</p><p class="quiet">signatures on every boot image, Ed25519 and SLH-DSA. An image that fails the check is refused</p></div>
+<div class="stack-8"><p class="hp-type-expressive-stat">0.3 µs</p><p class="quiet">to inspect a packet with all detection tiers, measured on a Compute Module 5 in November 2026</p></div></div></div></section>
+<!-- COMPONENT: status table -->
+<section class="hp-section" id="status"><div class="page stack"><h2 class="hp-type-expressive-h3">What works today, and what does not yet</h2>
+<table class="web-table"><thead><tr><th scope="col">Part</th><th scope="col">What it does</th><th scope="col">Status</th></tr></thead><tbody>
+<tr><th scope="row">Raspberry Pi Compute Module 5</th><td>Boots HookProbe OS with no Linux and serves Mission Control.</td><td><span class="web-status works">Works on CM5</span></td></tr>
+<tr><th scope="row">Shield</th><td>DNS filter with a profile for each device.</td><td><span class="web-status works">Works on CM5</span></td></tr>
+<tr><th scope="row">Other hardware</th><td>RK3588 boards, x86 mini PCs and cloud images.</td><td><span class="web-status">Planned</span></td></tr></tbody></table></div></section>
+<!-- COMPONENT: one next step -->
+<section class="hp-section alt" id="source"><div class="page stack"><h2 class="hp-type-expressive-h3">Read every line. Verify every boot.</h2><p class="prose">HookProbe OS is source-available. It is free for your household and for non-commercial university research. Everyone else needs a commercial licence.</p><p class="row"><a class="btn hp-button-secondary" href="#source">Open the source</a></p></div></section>
+<!-- COMPONENT: questions -->
+<section class="hp-section"><div class="page stack"><h2 class="hp-type-expressive-h3">Questions</h2><h3 class="hp-type-expressive-h5">Does the AI block traffic?</h3><p class="prose quiet">No. Blocking follows fixed rules and your policy. An AI planner that proposes changes for you to approve is planned; it will never enforce.</p></div></section>
 </main>
-<footer class="page row hp-type-product-caption quiet" style="justify-content:space-between;padding-block:var(--hp-space-32)"><span>HookProbe is a brand of FORENSICS SRL.</span><span>One system. Every platform.</span></footer>
+<!-- COMPONENT: footer -->
+<footer class="ink web-foot"><div class="page web-links"><div class="stack"><img src="../logo/hookprobe-logo-white.svg" alt="HookProbe" width="160"><p class="hp-type-expressive-lead">One node's detection. Everyone's protection.</p></div>
+<nav class="stack-8 hp-type-product-body" aria-label="Product"><span class="hp-type-product-label quiet">Product</span><a href="#story">Features</a><a href="#parts">How detection works</a></nav>
+<nav class="stack-8 hp-type-product-body" aria-label="About us"><span class="hp-type-product-label quiet">About us</span><a href="#source">About</a><a href="#source">Contact</a></nav>
+<nav class="stack-8 hp-type-product-body" aria-label="Legal"><span class="hp-type-product-label quiet">Legal</span><a href="#source">Licensing</a><a href="#source">Privacy policy</a></nav></div>
+<p class="page hp-type-product-caption quiet">HookProbe OS v0.0-26 "Zamolxis".</p></footer>
 </body>
 </html>

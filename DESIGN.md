@@ -107,10 +107,10 @@ components:
   tooltip: {backgroundColor: "{colors.dark.surface.inverse}", textColor: "{colors.dark.text.inverse}", typography: "{typography.product.caption}", rounded: "{rounded.sm}", padding: "{spacing.8}"}
   dialog: {backgroundColor: "{colors.dark.surface.overlay}", textColor: "{colors.dark.text.primary}", borderColor: "{colors.dark.border.default}", rounded: "{rounded.lg}", padding: "{spacing.24}"}
   code-block: {backgroundColor: "{colors.dark.surface.sunken}", textColor: "{colors.dark.text.primary}", borderColor: "{colors.dark.border.subtle}", typography: "{typography.product.code}", rounded: "{rounded.md}", padding: "{spacing.16}"}
-  hero: {backgroundColor: "{colors.dark.surface.canvas}", textColor: "{colors.dark.text.strong}", typography: "{typography.expressive.display}", padding: "{spacing.96}"}
+  hero: {backgroundColor: "{colors.dark.surface.brand}", textColor: "{colors.dark.text.on-brand}", typography: "{typography.expressive.display}", padding: "{spacing.96}"}
   diagram-node: {backgroundColor: "{colors.dark.surface.raised}", textColor: "{colors.dark.text.primary}", borderColor: "{colors.dark.border.control}", typography: "{typography.product.label}", rounded: "{rounded.sm}", padding: "{spacing.12}"}
   diagram-node-focus: {backgroundColor: "{colors.dark.surface.raised}", textColor: "{colors.dark.text.strong}", borderColor: "{colors.dark.brand.primary}", typography: "{typography.product.label}", rounded: "{rounded.sm}", padding: "{spacing.12}"}
-  section: {backgroundColor: "{colors.dark.surface.canvas}", textColor: "{colors.dark.text.primary}", typography: "{typography.expressive.body}", padding: "{spacing.96}"}
+  section: {backgroundColor: "{colors.dark.surface.canvas}", textColor: "{colors.dark.text.primary}", typography: "{typography.expressive.body}", padding: "{spacing.80}"}
 ---
 # HookProbe brand manual
 
