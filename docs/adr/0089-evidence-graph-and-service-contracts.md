@@ -739,6 +739,16 @@ graph's kinds only: no flow ends, no bytes, no alerts.
 answers. The bench feed (`graphfeed.rs`) already collects exactly these for the graph server, so a second reader there costs less than a
 new record in the packet path. HomePods judges that.
 
+**Tried on HSDE's first question engine (2026-12-29, `hsde-query`, on a host, store in memory):** the 20-day recording through the real way in,
+log and engine, "last of each" asked after every day for the 7 days before. **40 questions, every row equal to a plain count**
+(`tools/neuro-research/bench/hsdedoor/hsdeask.rs`). What is missing before a refill can use it:
+
+| Gap | Why it matters | Proposed |
+|---|---|---|
+| A question has 3 fields for a group and 4 tests, each of 32 bits; an IPv6 address alone is 4 | Neither "last of each" nor "this device with this address" can be asked for IPv6 | One number for each address and each name, from a table that lasts over restarts. It also gives names a way in and makes the record smaller |
+| Whether the writer saw or concluded an event is stored, but is not a field of a question | Said and joined names come back mixed (D2) | Make it a field |
+| Above the table's size there is no answer at all. One refill needs 16,651 rows (median), 77,839 at most (the week of a port scan), 56 bytes each | **One scanner would leave the graph empty after a restart** | Ask for each device alone; where it does not fit, ask again without the port. The relations come back, only ports are missing. Possible today |
+
 ### A6.4 · What is kept, and for how long (operator, 2026-12-29)
 
 The graph server never sees a name or an address, and forgets when the device restarts. HSDE would hold **who visited what, in

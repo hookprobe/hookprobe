@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! Does HSDE's question "the last of each" (`os/conductor/hsde-query`) give the evidence graph what a refill needs (ADR 0089 A6.3)?
+//! Recorded events go through the real way in, log and question engine; every answer is compared with a plain map. The store is
+//! memory. Addresses and names are 32-bit numbers from a table here, because the record has no room for them.
+//!
+//! Build: a crate with this file as `src/main.rs`, `hsde-store` and `hsde-query` as path dependencies.
+//! Usage: ask <events dir of graph_budget3.py>
+use hsde_query::*;
+use hsde_store::{intake::*, log::*};
+use std::{collections::{BTreeMap, HashMap}, time::Instant};
+
+#[derive(Default)]
+struct Mem(HashMap<u64, Box<Page>>);
+impl Store for Mem {
+    type Error = ();
+    fn get(&mut self, k: u64, out: &mut Page) -> Result<bool, ()> { Ok(self.0.get(&k).map(|p| *out = **p).is_some()) }
+    fn put(&mut self, k: u64, p: &Page) -> Result<(), ()> { self.0.insert(k, Box::new(*p)); Ok(()) }
+    fn commit(&mut self) -> Result<(), ()> { Ok(()) }
+}
+struct Ev { ts: u64, kind: Kind, dev: u32, x: u32, y: u32 }
+const WEEK: u64 = 7 * 86_400_000;
+
+fn main() {
+    let dir = std::env::args().nth(1).unwrap();
+    let mut fs: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "bin")).collect();
+    fs.sort();
+    let (mut ids, mut ev) = (HashMap::<(bool, i64), u32>::new(), vec![]);
+    for f in fs {
+        for r in std::fs::read(f).unwrap().chunks_exact(32) {
+            let g = |i: usize| i64::from_le_bytes(r[i * 8..i * 8 + 8].try_into().unwrap());
+            let mut id = |name, v| { let n = ids.len() as u32 + 1; *ids.entry((name, v)).or_insert(n) };
+            let (ts, k, a, b) = (g(0) as u64 * 1000, g(1), g(2), g(3));
+            ev.push(match k & 255 {
+                0 => Ev { ts, kind: Kind::Name, dev: a as u32, x: id(true, b), y: 0 },
+                1 => Ev { ts, kind: Kind::Name, dev: (k >> 8) as u32, x: id(true, a), y: id(false, b) },
+                p => Ev { ts, kind: Kind::Flow, dev: a as u32, x: id(false, b), y: (p as u32) << 16 | (k >> 8) as u32 },
+            });
+        }
+    }
+    ev.sort_by_key(|e| e.ts);
+    let (mut m, mut q, t0) = (Mem::default(), Box::new(Intake::<4096>::new()), ev[0].ts);
+    let mut log = Log::open(&mut m, 1 << 20).unwrap();
+    let w = Writer::new(0, 1, true, &Kind::ALL);
+    let right = Right::new(1, &Kind::ALL, &[0]);
+    let how = Count { by: [Some(Field::Device), Some(Field::Body(0)), Some(Field::Body(1))], sum: None, order: Order::Last };
+    let mut table = vec![Group::default(); 1 << 18];
+    let (mut rows, mut ms, mut asked) = (vec![], vec![], 0);
+    let mut next = t0 + 86_400_000;
+    for (n, e) in ev.iter().enumerate() {
+        if e.ts >= next || n + 1 == ev.len() {
+            log.save(&mut m, &mut q, e.ts).unwrap();
+            let (from, to) = (next.saturating_sub(WEEK), next);
+            let mut both = 0;
+            for kind in [Kind::Flow, Kind::Name] {
+                let at = Instant::now();
+                let which = Which { from, to, kinds: &[kind], tests: &[] };
+                let mut r = Run::count::<()>(&log, right, &which, how, &mut table, [5, 6], u64::MAX).unwrap();
+                let mut page = [0; PAGE];
+                let a = loop { if let Some(a) = r.step(&log, &mut m, &mut page).unwrap() { break a } };
+                ms.push((at.elapsed().as_secs_f64() * 1e3, log.pages().end));
+                let mut plain = BTreeMap::<[u64; 3], (u64, u64, u64)>::new();
+                for e in ev[..n].iter().filter(|e| e.kind == kind && (from..to).contains(&e.ts)) {
+                    let g = plain.entry([e.dev.into(), e.x.into(), e.y.into()]).or_insert((0, e.ts, 0));
+                    *g = (g.0 + 1, g.1.min(e.ts), g.2.max(e.ts));
+                }
+                assert_eq!(a.rows, plain.len());
+                for g in &table[..a.rows] { assert_eq!(plain[&g.key], (g.count, g.first, g.last)) }
+                assert!(table[..a.rows].windows(2).all(|g| g[0].last >= g[1].last) && a.lost == 0 && a.damaged == 0);
+                both += a.rows; asked += 1;
+            }
+            rows.push(both);
+            next += 86_400_000;
+        }
+        let r = Event { kind: e.kind, schema: 1, clock: Clock::Network, start: 1, seq: n as u64 + 1, occurred: e.ts, device: e.dev, body: [e.x, e.y, 0, 0, 0, 0, 0, 0] };
+        assert_eq!(q.take(&w, &r.write(), e.ts), Taken::Kept);
+        if q.due(e.ts) { log.save(&mut m, &mut q, e.ts).unwrap(); }
+    }
+    rows.sort();
+    ms.sort_by(|a, b| a.0.total_cmp(&b.0));
+    println!("{asked} questions, all equal to the plain map. events {}, places and names {}, pages {}", ev.len(), ids.len(), log.pages().end);
+    println!("rows of one refill: median {}, most {}; a row is {} bytes", rows[rows.len() / 2], rows[rows.len() - 1], size_of::<Group>());
+    println!("slowest question {:.1} ms over {} pages", ms[ms.len() - 1].0, ms[ms.len() - 1].1);
+}
