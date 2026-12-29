@@ -1,6 +1,6 @@
 {
  "allow_sha256": "2fc62cc521092cfeaf5ae90cee19e409efa47cfedbbc891fb4417de6362c8f42",
- "built_at_commit": "814cee08ec3e2f349e0b57e4825b4b8d64b861f2",
+ "built_at_commit": "8f1d95f8de802be1f6e315d72d23fb0c44d76015",
  "date": "2026-12-29",
  "names": 8334,
  "ours": {
@@ -10,7 +10,7 @@
   "gate.py": "76b332369241ed30aa5bfeef34f8be97c36ce0f96c45e2381723231f2736178c",
   "must_open.txt": "9f085d6cf93416cdb8f4bb2699ac92044db0c8688597289cc04d16d1a8d0fa63",
   "own_names.txt": "632d9e439fb8eca9f8cf01e43bd88465127657ee66b8d702ac6b9ad11ea93566",
-  "renew.py": "7985b82ae741145d56dad34ef1a3482a6ca37c62813669fd5dc52068b61a9144"
+  "renew.py": "9493e7520600c873183389a6b4a6043ba3a2cfdc45005b296e6843a8a7f9fc83"
  },
  "sha256": "40dc93a3c41578dd6c71b28efd13d7d0e7a061e61baae339aa40b6b326b3f7ac",
  "sources": {
