@@ -43,3 +43,5 @@ Only the counting cores were compared. Not compared: which frames reach the coun
 
 - **Upload to a new place** and **names that do not exist** count on the device what the studies counted. For smart-home devices their figures (2 alerts in 1,053 device-days; 0 in 584) can be expected of the counters, as far as section 4 allows. Turning either into a report-only alert is a request to the kernel session with the operator's yes there.
 - **Many places** waits for section 3.
+
+**Later, 2026-12-29:** the second way of section 3 was taken (doc 138). By name it could not decide, because the tables are kept by the minute; counted the way devices behave the limit holds (27 against 48). Without names three ordinary devices pass it by far. The risk is a lost name, not the bytes.
