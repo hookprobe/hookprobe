@@ -61,6 +61,7 @@ same way. This crate and
 | `channel_occupancy` | `channel-occupancy`: up to 256 steps of a radio that goes round the sixteen 802.15.4 channels at 2.4 GHz and says what energy it measured on each, with dwells of every length, readings whose own figures do not fit each other, readings out of order and at the end of the clock, and the meter asked to close a window at any time, beside a second account of each window worked out from the readings | Nothing stops it. **Every reading is counted, or refused for the first reason that applies**, and the books say which; one that is refused changes nothing else. A window closes exactly when its length has passed. **Every microsecond listened and every sample lies in exactly one window**, and the channels of a window were listened to for no more than the window. A channel has figures exactly when it was heard enough, and is never said to be empty otherwise. The share is of the samples at or above the level, cut down; the mean lies between the lowest and the highest; **a floor is given only where some sample was below the level**. Each figure is an observation the node's record layout takes and gives back, and none is said to single out a device |
 | `channel_change` | `channel_occupancy::change`, and `sensor_detect::occupancy` beside it: up to 256 shares of the sixteen channels, a window each, with shares on and beside the two set shares, gaps of every length, restarts of whatever measures, shares of the boot before, shares that do not fit and windows of every length up to the end of the clock, beside a second account read back from the list of shares that were used | Nothing stops it. **Every share is used, or refused for the first reason that applies**, and one that is refused changes nothing known of any channel. A share changes what is known of its own channel only. **A change is said exactly when the shares show it**: the ones of the channel that showed the same, each no further from the next than the gap and in one boot, reach back further than the set time, and the channel stood as the other. It is said at the first share that makes the stretch long enough, with the start of the stretch. **A channel's first stretch is not a change**, and after it the two changes take turns. How long after is given only within one boot. **The watch for any band says the same**, handed each share as the aggregate a unit would send: the same changes, counts and knowledge of each band, and nothing for a band it does not follow |
 | `tracks_several` | `track_check::several`: up to 256 position reports of sixteen senders into a table of six places, near and far, at once and up to ten minutes apart, some off the globe or out of order, under each choice of speed, allowances, time to forget and time that counts as together | Every report is ruled on, or refused for the first reason that applies and then changes nothing. A sender's first report, and its first after it was wiped, is no track; every other is the pair's own verdict against the sender's last, to the tenth of a knot. A sender not heard for longer than the set time is wiped, and with no place free the one heard longest ago. **The count with an implausible step is of the senders held whose latest such step was within the set time; it is never more than had one in that time, and exactly that many while no sender was wiped.** The books say what every report came to and who was wiped |
+| `aircraft_samples` | `adsb-decoder`, module `pulses`: samples at 1090 MHz at one to four samples a half microsecond, either any at all or up to sixteen frames the check puts on air with a strength, a carrier that turns, a start between two samples and noise beside them (at most 4096 samples) | The same frames come out however the samples are cut; the frames, where each starts and how many places were tried are those of a second account that makes every sum anew at every start; frames on air with nothing else are all read, in order, and nothing more |
 
 Every record made along the way is also checked against the evidence rules: an Observation
 of low confidence, never marked verified, never an identity, never an alert on its own, and
@@ -96,7 +97,7 @@ cargo run -p rf-fuzz --example seeds -- <directory>    # write the seed corpus
 
 ## The seed corpus
 
-752 inputs, written by `examples/seeds.rs` and never stored in the repository:
+771 inputs, written by `examples/seeds.rs` and never stored in the repository:
 the fixed replay sequence of `rid-ingest`, whole and in parts, with clocks that jump and go
 back; every layer found inside it (events, advertisements, elements, payloads, single
 messages); a message pack with one message of every kind and a two-page authentication
@@ -320,7 +321,14 @@ exactly the time and after one millisecond more; two reports at one moment; each
 refusal alone, both at once, and refused reports between the two of a jump; the date
 line and both poles; any movement too fast, and an airliner; the allowances on and off;
 forgetting at once, never, and together only at the same moment). A test pins what each
-came to, who was wiped and the most counted together. And twenty-four pairs
+came to, who was wiped and the most counted together. And nineteen stretches of samples
+for `aircraft_samples` (a frame at one and at four samples a half microsecond; frames one
+right after another; samples that begin inside a pulse, and in its middle; two frames on
+top of each other, alike and one far weaker; a parity that does not hold; little noise,
+more, and too much; noise alone, nothing, and the end of the range; four pulses with no
+frame behind them; one sample short; a bit whose halves are equal; a frame that begins in
+the empty last half of another). A test pins the places tried and the frames read of
+each. And twenty-four pairs
 of position reports for the track check (the same place; six degrees along the equator
 and three along a meridian; pole to pole, half way round the equator and the other side
 of the earth; across the date line, on the equator and off it, and across the prime
@@ -966,6 +974,10 @@ seed 5: 674925 runs in 61 s, cov 210 to 217
 
 It has not run in CI.
 
+`aircraft_samples` was written beside the module it checks and found nothing in it. Run by
+hand from nineteen seeds, five runs of 60 s side by side, without the sanitizer, each under
+a memory limit of 2048 MB: 765,787 runs, cov 98 to 159, no crash. It has not run in CI.
+
 `tracks_several` was written beside the module it checks and found nothing in it:
 39,191,385 random inputs in 25 s stopped nowhere. Run by hand from thirty seeds, five
 runs of 60 s side by side, without the sanitizer, each under a memory limit of 2048 MB;
@@ -1295,6 +1307,19 @@ one bit apart at each of the 32 places, and the second run stopped that fault an
 other 34, each by a stated property. The last one takes a free place from the other end
 of the table, which changes nothing that can be seen.
 
+### What the `aircraft_samples` check stops
+
+28 faults were put into `adsb_decoder::pulses` one at a time, in scratch copies: a pulse of
+the preamble moved, left out or added; the weakest pulse or the strongest gap not kept; a
+tie let through, or a pulse asked to be twice a gap; a bit read from the wrong halves, the
+other way round, in the other bit order, or a tie read as a 1; the next frame looked for
+too early or too late; a start stated one sample off; one branch left out, or taken
+without its square; a power kept too small, or taken off by half; a count not kept; and
+one sender's frames left out. The first run stopped 26. The two it missed were gaps in
+the seeds: no bit with two equal halves, and no frame that begins in the last half
+microsecond of another, which is empty when the last bit is a 1. With a seed for each the
+second run stopped all 28 by a stated property.
+
 ### What the `two_nodes` check stops
 
 49 faults were put into `node` one at a time (a question too early, too late or never;
@@ -1623,6 +1648,9 @@ Limits:
   their own. A fuzzer cannot find a 24-bit parity, so the check puts the right one in;
   the reading of a frame as received is checked too, but nearly every such frame is
   refused for its parity.
+- `aircraft_samples` makes its frames from the description of the signal, with square
+  pulses and a noise spread evenly. No receiver's filter, no echo and no other signal is
+  in it, and it says nothing of how weak a frame can be read.
 - The CI job that runs `tools/fuzz/run.sh` starts on changes under `tools/fuzz/` and the
   kernel; a change to `os/rf` alone does not start it. The fixed-seed tests above run on
   every `os/rf` change.

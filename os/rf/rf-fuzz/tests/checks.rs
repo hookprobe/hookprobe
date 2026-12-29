@@ -101,6 +101,7 @@ fn depth(target: &str, b: &[u8]) -> u32 {
             let run = rf_fuzz::changes_under(b);
             run.used + run.occupied + run.quiet
         }
+        "aircraft_samples" => (rf_fuzz::aircraft_samples_run(b).tries) as u32,
         "tracks_several" => {
             let run = rf_fuzz::several_under(b);
             run.reports + run.implausible
@@ -270,6 +271,8 @@ fn iters_for(target: &str) -> u64 {
         "node_restarts" => iters() / 50,
         // up to 128 steps of a node and three peers, with a store read at every start
         "station_peers" => iters() / 50,
+        // up to 4096 samples read three times, and every sum made anew
+        "aircraft_samples" => iters() / 50,
         _ => iters(),
     }
 }
@@ -2594,4 +2597,36 @@ fn the_seeds_for_several_senders_are_what_they_are_named_for() {
     // the other set-ups: the same steps with and without the allowances
     assert_eq!((row("fifty-metres-and-two-seconds-make-a-step-possible").3, row("the-same-steps-without-the-allowances").3), ((1, 2, 1, 0), (1, 0, 3, 0)));
     assert_eq!((row("any-movement-is-too-fast").3, row("an-airliner-is-not-too-fast-for-an-airliner").3), ((1, 1, 4, 0), (1, 6, 2, 0)));
+}
+
+#[test]
+fn the_seeds_for_samples_of_aircraft_are_what_they_are_named_for() {
+    // samples, frames sent, places tried, frames read
+    let rows: [(&str, usize, u32, u64, u64); 19] = [
+        ("one-frame-one-sample-a-half", 265, 1, 1, 1),
+        ("one-frame-four-samples-a-half", 985, 1, 1, 1),
+        ("frames-one-after-another", 1931, 4, 4, 4),
+        ("samples-that-begin-inside-a-pulse", 1474, 3, 3, 3),
+        ("one-sample-a-half-in-the-middle-of-a-pulse", 254, 1, 0, 0),
+        ("one-sample-a-half-near-the-edge-of-a-pulse", 504, 2, 2, 2),
+        ("two-frames-on-top-of-each-other", 594, 2, 1, 0),
+        ("a-weak-frame-under-a-strong-one", 594, 2, 1, 1),
+        ("a-frame-whose-parity-does-not-hold", 1464, 2, 4, 1),
+        ("a-frame-in-little-noise", 2326, 2, 2, 2),
+        ("a-frame-in-noise", 2326, 2, 2, 2),
+        ("a-frame-lost-in-noise", 2326, 2, 3, 0),
+        ("samples-of-noise-alone", 2000, 0, 0, 0),
+        ("samples-at-the-end-of-the-range", 2000, 0, 0, 0),
+        ("samples-of-nothing", 300, 0, 0, 0),
+        ("samples-with-a-preamble-and-no-frame", 240, 0, 1, 0),
+        ("samples-one-short-of-a-frame", 239, 0, 0, 0),
+        ("a-bit-with-two-equal-halves-is-a-0", 240, 0, 1, 1),
+        ("a-weaker-frame-that-begins-in-the-last-half-of-another", 479, 0, 1, 1),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "aircraft_samples").collect();
+    assert_eq!(seeds.len(), rows.len());
+    for (seed, want) in seeds.iter().zip(rows) {
+        let run = rf_fuzz::aircraft_samples_run(&seed.bytes);
+        assert_eq!((seed.name.as_str(), run.samples, run.sent, run.tries, run.frames), want);
+    }
 }

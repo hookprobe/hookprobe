@@ -8,8 +8,9 @@
 //! 112-bit extended squitter, and in it the airborne position report and the airborne
 //! velocity report.
 //!
-//! Three steps, each of which can refuse:
+//! Four steps, each of which can refuse:
 //!
+//! - [`pulses::Reader`] finds frames in samples of the band around 1090 MHz.
 //! - [`read`] takes the 14 bytes of one frame as a receiver hands them over, checks the
 //!   parity, and reads the message in it. Nothing is corrected: a frame whose parity
 //!   does not hold is refused.
@@ -48,6 +49,10 @@
 //! The documents that define the current formats (ICAO Doc 9871, RTCA DO-260B) were not
 //! read: they are sold, and no copy was found.
 //!
+//! The pulses of a frame ([`pulses`]) were read on 2026-12-29, in a state's publication
+//! of Volume IV with Amendment 92 (3.1.2.2.5.1), in FAA Order 6365.1A of 1983 (2.3.5.2)
+//! and in the same book. The three agree.
+//!
 //! Figures that rest on one source: that a height in type codes 20 to 22 is the whole
 //! 12-bit field in metres; that a longitude of 180° or more has 360° taken off. Where
 //! the sources differ, the Annex is followed: a difference of 127 between the two
@@ -57,6 +62,7 @@
 
 pub mod cpr;
 pub mod places;
+pub mod pulses;
 
 /// The check on two reports of one sender, from [`track_check`], with a place in the
 /// unit this crate hands on.

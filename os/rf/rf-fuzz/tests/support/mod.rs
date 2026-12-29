@@ -264,6 +264,7 @@ pub fn seeds() -> Vec<Seed> {
     channel_seeds(&mut out);
     change_seeds(&mut out);
     several_seeds(&mut out);
+    pulse_seeds(&mut out);
 
     // ---- the ingest path: the replay, whole and in parts, and clocks that misbehave ----
     add(&mut out, "rid_ingest", "replay".into(), &replay_events(&STEPS, 0));
@@ -2491,6 +2492,72 @@ fn change_seeds(out: &mut Vec<Seed>) {
     life("long-times-and-long-windows", setup(0, 3, 3, 3), &[vec![share(17, a_long_silence, four_seconds, nothing)], vec![share(17, the_gap, four_seconds, nothing); 2], vec![share(17, the_gap, four_seconds, busy); 2], vec![share(17, past_the_gap, four_seconds, nothing)], vec![next(17, nothing); 2], vec![share(17, at_once, four_seconds, nothing); 2]]);
     life("the-end-of-the-clock", usual, &[vec![next(18, nothing); 6], vec![share(18, far, a_second, busy); 5], vec![next(18, busy); 2], vec![share(18, before, a_second, busy)]]);
     life("shares-by-the-byte", usual, &[[0x07u8, 0x0F, 0x17, 0x27, 0x2F, 0x37].iter().map(|b| next(19, *b)).collect(), [0x3Fu8, 0x47, 0x7F, 0xF7, 0xFF, 0x4F].iter().map(|b| next(19, *b)).collect()]);
+}
+
+fn pulse_seeds(out: &mut Vec<Seed>) {
+    let (mhz_2, mhz_4, mhz_6, mhz_8) = (0u8, 1u8, 2u8, 3u8);
+    let (scene, loud, noise_8, noise_60, noise_400) = (4u8, 8u8, 0x10u8, 0x20u8, 0x30u8);
+    // a frame of made-up content; the check puts the format and the parity right
+    let on_air = |gap: u8, strength: u8, carrier: u8, flags: u8, n: u8| {
+        let mut b = vec![gap, strength, carrier, flags, 5, 0x00, 0x10, n, 11 << 3];
+        b.extend((0..9u8).map(|k| k.wrapping_mul(37).wrapping_add(n.wrapping_mul(91))));
+        b
+    };
+    let late = |quarters: u8| quarters << 2;
+    let (as_it_is, not_a_transponder, over_the_last) = (1u8, 2u8, 4u8);
+    let mut add = |name: &str, setup: u8, steps: &[Vec<u8>]| add(out, "aircraft_samples", name.into(), &[vec![setup], steps.concat()].concat());
+    add("one-frame-one-sample-a-half", mhz_2 | scene, &[on_air(20, 9, 1, 0, 1)]);
+    add("one-frame-four-samples-a-half", mhz_8 | scene, &[on_air(20, 9, 1, 0, 1)]);
+    add("frames-one-after-another", mhz_4 | scene, &[on_air(0, 9, 1, 0, 1), on_air(0, 255, 0, 0, 2), on_air(0, 0, 3, 0, 3), on_air(3, 9, 2, not_a_transponder, 4)]);
+    add("samples-that-begin-inside-a-pulse", mhz_4 | scene, &[on_air(9, 9, 1 | late(1), 0, 1), on_air(9, 9, 1 | late(2), 0, 2), on_air(9, 9, late(3), 0, 3)]);
+    add("one-sample-a-half-in-the-middle-of-a-pulse", mhz_2 | scene, &[on_air(9, 9, late(2), 0, 1)]);
+    add("one-sample-a-half-near-the-edge-of-a-pulse", mhz_2 | scene, &[on_air(9, 9, late(1), 0, 1), on_air(9, 9, late(3), 0, 2)]);
+    add("two-frames-on-top-of-each-other", mhz_4 | scene, &[on_air(9, 9, 1, 0, 1), on_air(100, 9, 1, over_the_last, 2)]);
+    add("a-weak-frame-under-a-strong-one", mhz_4 | scene, &[on_air(9, 99, 1, 0, 1), on_air(100, 0, 1, over_the_last, 2)]);
+    add("a-frame-whose-parity-does-not-hold", mhz_6 | scene, &[on_air(9, 9, 1, as_it_is, 1), on_air(9, 9, 1, 0, 2)]);
+    add("a-frame-in-little-noise", mhz_8 | scene | noise_8, &[on_air(200, 1, 1, 0, 1), on_air(200, 1, 1, 0, 2)]);
+    add("a-frame-in-noise", mhz_8 | scene | noise_60, &[on_air(200, 1, 1, 0, 1), on_air(200, 4, 1, 0, 2)]);
+    add("a-frame-lost-in-noise", mhz_8 | scene | noise_400, &[on_air(200, 1, 1, 0, 1), on_air(200, 4, 1, 0, 2)]);
+    // samples as they are
+    let mut x = 0x0F1E_2D3C_4B5A_6978u64;
+    let bytes: Vec<u8> = (0..4_000)
+        .map(|_| {
+            x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (x >> 40) as u8
+        })
+        .collect();
+    add("samples-of-noise-alone", mhz_2, &[bytes]);
+    add("samples-at-the-end-of-the-range", mhz_8 | loud, &[vec![0x80; 4_000]]);
+    add("samples-of-nothing", mhz_2, &[vec![0; 600]]);
+    // a frame's pulses in samples, one to a half microsecond: all ones, so the parity fails
+    let ones: Vec<u8> = (0..240).flat_map(|k| if [0, 2, 7, 9].contains(&k) || k >= 16 && k % 2 == 0 { [90, 0] } else { [1, 2] }).collect();
+    add("samples-with-a-preamble-and-no-frame", mhz_2, &[ones]);
+    add("samples-one-short-of-a-frame", mhz_2, &[vec![7; 478]]);
+    // whole frames in samples, one to a half microsecond, whose parity ends in a 1: the
+    // last half microsecond is empty
+    let whole = |from: u8| {
+        let frame = (from..=255)
+            .map(|n| {
+                let mut f = [17 << 3 | 5, 0x00, 0x20, n, 11 << 3, 1, 2, 3, 4, 5, 6, 0, 0, 0];
+                let parity = adsb_decoder::parity(&f[..11]);
+                f[11..].copy_from_slice(&parity.to_be_bytes()[1..]);
+                f
+            })
+            .find(|f| f[13] & 1 == 1)
+            .expect("half of all parities end in a 1");
+        let mut on = vec![[0u8; 2]; 240];
+        [0, 2, 7, 9].into_iter().for_each(|k| on[k] = [90, 0]);
+        (0..112).for_each(|bit| on[16 + 2 * bit + (frame[bit / 8] & 0x80 >> (bit % 8) == 0) as usize] = [90, 0]);
+        on
+    };
+    // the fourth bit of format 17 is a 0; with its two halves alike it still reads as one
+    let mut alike = whole(1);
+    alike[16 + 2 * 3] = [0, 90];
+    add("a-bit-with-two-equal-halves-is-a-0", mhz_2, &[alike.concat()]);
+    // the second frame, a weaker one, begins in the last, empty half of the first, and is
+    // lost
+    let (first, second) = (whole(1), whole(100).into_iter().map(|[i, q]| [i / 3 * 2, q]).collect::<Vec<_>>());
+    add("a-weaker-frame-that-begins-in-the-last-half-of-another", mhz_2, &[first[..239].concat(), second.concat()]);
 }
 
 fn several_seeds(out: &mut Vec<Seed>) {

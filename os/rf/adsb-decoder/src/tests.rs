@@ -722,3 +722,221 @@ fn frames_of_three_aircraft_go_to_places_and_to_the_count_of_those_that_jumped_t
     assert!(said.iter().filter(|s| s.0 == 2 && s.1 >= 2).all(|s| matches!(s.2, Step::Possible { .. })));
     assert!(said.iter().filter(|s| s.1 == 8).all(|s| matches!(s.2, Step::Possible { .. })), "{said:?}");
 }
+
+// ---- from samples to frames ----
+
+use crate::pulses::{Reader, Received, HALVES, MAX_PER_HALF};
+
+/// The pulses of a frame as the sources describe them, one flag to a half microsecond.
+fn halves_of(frame: &[u8; 14]) -> Vec<bool> {
+    let mut on = vec![false; HALVES];
+    // pulses that start 0, 1, 3.5 and 4.5 µs after the first
+    [0, 2, 7, 9].iter().for_each(|k| on[*k] = true);
+    for bit in 0..112 {
+        let one = frame[bit / 8] >> (7 - bit % 8) & 1 == 1;
+        on[16 + 2 * bit + !one as usize] = true;
+    }
+    on
+}
+
+/// What is on air, laid onto samples.
+struct Air {
+    samples: Vec<(f64, f64)>,
+    per_half: f64,
+}
+
+impl Air {
+    fn new(rate_hz: u32, samples: usize) -> Self {
+        Air { samples: vec![(0.0, 0.0); samples], per_half: rate_hz as f64 / 2e6 }
+    }
+    /// A frame whose first pulse starts `at` samples in, on a carrier that turns by
+    /// `turn` radians a sample. A sample a pulse covers in part has that part of it.
+    fn send(mut self, frame: &[u8; 14], at: f64, amplitude: f64, turn: f64) -> Self {
+        for (k, _) in halves_of(frame).iter().enumerate().filter(|(_, on)| **on) {
+            let (from, to) = (at + k as f64 * self.per_half, at + (k + 1) as f64 * self.per_half);
+            for n in from.floor() as usize..(to.ceil() as usize).min(self.samples.len()) {
+                let part = to.min(n as f64 + 1.0) - from.max(n as f64);
+                self.samples[n].0 += amplitude * part * (n as f64 * turn).cos();
+                self.samples[n].1 += amplitude * part * (n as f64 * turn).sin();
+            }
+        }
+        self
+    }
+    /// With noise of this spread in each branch, and an offset.
+    fn heard(self, noise: &mut Lcg, spread: f64, offset: f64) -> Vec<[i16; 2]> {
+        // twelve numbers spread evenly over one, less six: close to a normal spread of 1
+        let mut one = || spread * ((0..12).map(|_| noise.between(0.0, 1.0)).sum::<f64>() - 6.0) + offset;
+        self.samples.iter().map(|(i, q)| [(i + one()).round() as i16, (q + one()).round() as i16]).collect()
+    }
+}
+
+const MOST: usize = (HALVES - 1) * MAX_PER_HALF + 1;
+
+fn read_all(rate_hz: u32, samples: &[[i16; 2]]) -> (Vec<Received>, crate::pulses::Stats) {
+    let mut reader = Box::new(Reader::<MOST>::new(rate_hz).unwrap());
+    let mut out = Vec::new();
+    reader.push(samples, |r| out.push(r));
+    (out, reader.stats())
+}
+
+fn made_up(noise: &mut Lcg) -> [u8; 14] {
+    frame(DF17, noise.next(1 << 24) as u32, noise.next(1 << 31) << 25 ^ noise.next(1 << 31))
+}
+
+#[test]
+fn a_frame_on_air_comes_out_at_every_rate_and_wherever_the_samples_begin() {
+    let mut noise = Lcg(11);
+    for rate_mhz in [4, 6, 8, 10, 16, 20] {
+        for step in 0..20 {
+            let f = made_up(&mut noise);
+            let at = 100.0 + step as f64 / 20.0;
+            let samples = Air::new(rate_mhz * 1_000_000, 100 + 121 * rate_mhz as usize).send(&f, at, 900.0, 0.3).heard(&mut noise, 20.0, 0.0);
+            let (out, stats) = read_all(rate_mhz * 1_000_000, &samples);
+            assert_eq!(out.iter().map(|r| r.squitter).collect::<Vec<_>>(), [read(&f).unwrap()], "{rate_mhz} MHz, {at}");
+            assert!((out[0].first_sample as f64 - at).abs() <= rate_mhz as f64 / 2.0, "{out:?}");
+            assert_eq!((stats.frames, stats.samples), (1, samples.len() as u64));
+        }
+    }
+    // One sample to a half microsecond: a frame is read when the samples begin near a
+    // pulse's start and lost when they begin in its middle.
+    let found = |at: f64| {
+        let mut noise = Lcg(12);
+        let f = made_up(&mut noise);
+        read_all(2_000_000, &Air::new(2_000_000, 400).send(&f, at, 900.0, 0.3).heard(&mut noise, 20.0, 0.0)).0.len()
+    };
+    assert_eq!([100.0, 100.2, 100.4, 100.5, 100.6, 100.8].map(found), [1, 1, 1, 0, 1, 1]);
+}
+
+#[test]
+fn frames_one_after_another_all_come_out_and_the_pieces_do_not_matter() {
+    let mut noise = Lcg(13);
+    let rate = 8_000_000;
+    let frames: Vec<_> = (0..20).map(|_| made_up(&mut noise)).collect();
+    // back to back, 960 samples each, then the same with a gap, strong and weak in turn
+    let mut air = Air::new(rate, 20 * 1_000 + 200);
+    for (k, f) in frames.iter().enumerate() {
+        air = air.send(f, if k < 10 { 50.0 + 960.0 * k as f64 } else { 100.0 + 1_000.0 * k as f64 }, if k % 2 == 0 { 9_000.0 } else { 150.0 }, 0.7);
+    }
+    let samples = air.heard(&mut noise, 10.0, 0.0);
+    let (out, _) = read_all(rate, &samples);
+    assert_eq!(out.iter().map(|r| Ok(r.squitter)).collect::<Vec<_>>(), frames.iter().map(|f| read(f)).collect::<Vec<_>>());
+
+    let mut reader = Box::new(Reader::<957>::new(rate).unwrap());
+    let (mut pieces, mut rest) = (Vec::new(), &samples[..]);
+    while !rest.is_empty() {
+        let (piece, after) = rest.split_at((noise.next(700) as usize).min(rest.len()));
+        reader.push(piece, |r| pieces.push(r));
+        rest = after;
+    }
+    assert_eq!(pieces, out);
+    // 8 samples are a microsecond
+    assert_eq!((reader.time_us(0), reader.time_us(8), reader.time_us(u64::MAX)), (0, 1, u64::MAX / 8));
+}
+
+#[test]
+fn how_strong_a_frame_has_to_be() {
+    // Out of 200 frames at 8 million samples a second, by the amplitude of a pulse
+    // against the spread of the noise in one branch. The figures are this made-up
+    // noise's: no receiver's.
+    let mut noise = Lcg(14);
+    let mut found = |ratio: f64| {
+        (0..200)
+            .filter(|_| {
+                let f = made_up(&mut noise);
+                let samples = Air::new(8_000_000, 1_100).send(&f, 60.3, 40.0 * ratio, 0.4).heard(&mut noise, 40.0, 0.0);
+                read_all(8_000_000, &samples).0.iter().any(|r| Ok(r.squitter) == read(&f))
+            })
+            .count()
+    };
+    let by_ratio = [2.0, 3.0, 4.0, 5.0, 6.0].map(&mut found);
+    assert_eq!(by_ratio, [0, 144, 200, 200, 200]);
+}
+
+#[test]
+fn noise_passes_the_first_test_as_often_as_chance_says_and_is_no_frame() {
+    let mut noise = Lcg(15);
+    let samples = Air::new(2_000_000, 1_000_000).heard(&mut noise, 1_000.0, 0.0);
+    let (out, stats) = read_all(2_000_000, &samples);
+    // one start in 1820 is 549 of a million
+    assert!(out.is_empty());
+    assert_eq!(stats.tries, 594);
+    // silence, and a carrier that stays on, are never tried
+    for level in [0i16, 700, i16::MAX, i16::MIN] {
+        assert_eq!(read_all(8_000_000, &vec![[level, level]; 5_000]).1.tries, 0);
+    }
+}
+
+#[test]
+fn a_frame_with_a_bit_changed_or_of_another_format_is_not_handed_on() {
+    let mut noise = Lcg(16);
+    let good = made_up(&mut noise);
+    let on_air = |f: &[u8; 14]| read_all(8_000_000, &Air::new(8_000_000, 1_100).send(f, 40.0, 2_000.0, 0.1).heard(&mut Lcg(17), 5.0, 0.0));
+    assert_eq!(on_air(&good).0.len(), 1);
+    for bit in 0..112 {
+        let mut f = good;
+        f[bit / 8] ^= 0x80 >> (bit % 8);
+        let (out, stats) = on_air(&f);
+        assert!(out.is_empty() && stats.tries > 0, "bit {bit}");
+    }
+    let mut other = frame(20 << 3, 0x123456, 77);
+    assert!(on_air(&other).0.is_empty());
+    other = frame(18 << 3 | 2, 0x123456, 77);
+    assert!(on_air(&other).0.is_empty());
+}
+
+#[test]
+fn a_large_offset_of_the_receiver_hides_a_frame() {
+    // an offset adds a carrier that never stops, on the tuned frequency
+    let read_with = |offset: f64| {
+        let mut noise = Lcg(18);
+        let f = made_up(&mut noise);
+        read_all(8_000_000, &Air::new(8_000_000, 1_100).send(&f, 40.0, 1_000.0, 0.9).heard(&mut noise, 20.0, offset)).0.len()
+    };
+    // in each branch; the frame's own amplitude is 1000
+    assert_eq!([0.0, 100.0, 300.0, 1_000.0, 3_000.0].map(read_with), [1, 1, 1, 0, 0]);
+}
+
+#[test]
+fn a_reader_is_made_only_for_a_rate_it_can_cut_into_half_microseconds() {
+    assert_eq!([2, 4, 8, 20].map(|m| Reader::<1>::kept(m * 1_000_000)), [Some(240), Some(479), Some(957), Some(2_391)]);
+    for rate in [0, 1_000_000, 1_999_999, 2_400_000, 3_000_000, 22_000_000, u32::MAX] {
+        assert_eq!(Reader::<1>::kept(rate), None);
+        assert!(Reader::<MOST>::new(rate).is_none());
+    }
+    assert!(Reader::<956>::new(8_000_000).is_none() && Reader::<957>::new(8_000_000).is_some());
+}
+
+#[test]
+fn samples_of_two_aircraft_go_all_the_way_to_the_count_of_those_that_jumped() {
+    use crate::places::{sighting, Keeper, Placed, Setup};
+    use crate::track::{Setup as TrackSetup, Step, Tracker};
+    let rate = 4_000_000;
+    let mut noise = Lcg(19);
+    let mut reader = Box::new(Reader::<479>::new(rate).unwrap());
+    let mut keeper = Keeper::<8>::new(Setup { pair_within_ms: 10_000, forget_after_ms: 60_000 }).unwrap();
+    let limits = Limits { max_knots10: 10_000, place_error_m: 200 };
+    let mut tracker = Tracker::<8>::new(TrackSetup { limits, time_slack_ms: 100, forget_after_ms: 60_000, together_ms: 30_000 }).unwrap();
+    let mut most_together = 0;
+    // Two aircraft, a report each every half second, the two in the same stretch of
+    // samples; from the sixth on both are reported a degree north. Between the
+    // stretches nothing is on air, and the samples are left out: the clock is the test's.
+    for k in 0..12u64 {
+        let odd = k % 2 == 1;
+        let north = if k < 6 { 0.0 } else { 1.0 };
+        let report = |lat: f64, lon: f64| position_me(11, 0, 0, 0x5B0, 0, encode(lat + north, lon, odd).0);
+        let (a, b) = (frame(DF17, 0x00_1001, report(46.5, 25.5)), frame(DF17, 0x00_1002, report(45.2, 28.1)));
+        let samples = Air::new(rate, 1_200).send(&a, 30.0, 800.0, 0.2).send(&b, 600.5, 300.0, 1.1).heard(&mut noise, 15.0, 0.0);
+        let mut heard = Vec::new();
+        reader.push(&samples, |r| heard.push(r.squitter));
+        assert_eq!(heard.len(), 2, "report {k}");
+        let at_ms = 500 * k;
+        for squitter in heard {
+            if let Some(Placed::Place(place)) = keeper.frame(&squitter, at_ms) {
+                if let Ok(Step::Implausible { together, .. }) = tracker.report(&sighting(&squitter, place, at_ms)) {
+                    most_together = most_together.max(together);
+                }
+            }
+        }
+    }
+    assert_eq!((most_together, reader.stats().frames), (2, 24));
+}

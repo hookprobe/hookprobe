@@ -42,6 +42,31 @@ never handed on as a measurement.
 Not read: the identification message with its call sign, position on the surface, and
 every other message. Each is named by its type code.
 
+## From samples to frames (`pulses`)
+
+A frame is 120 µs of half-microsecond pulses on one carrier: four pulses at 0, 1, 3.5 and
+4.5 µs, then 112 bits from 8 µs on, each a pulse in the first half of its microsecond for
+a 1 and in the second half for a 0. `pulses::Reader` takes I and Q samples in pieces of
+any length, at 2, 4, 6 … 20 million samples a second, and adds up the power in half
+microseconds. It tries a frame wherever each of the four pulses holds more than each of
+the twelve halves that should be empty, reads each bit as the stronger of its halves, and
+hands the frame on only if its parity holds. No level is set, and the carrier's exact
+frequency does not matter.
+
+What the tests found, on samples made up by them (no receiver's):
+
+| What | Result |
+|---|---|
+| Frames at 4, 6, 8, 10, 16 and 20 million samples a second, starting at twenty places within a sample | all 120 read |
+| The same at 2 million a second | read, except when the samples begin in the middle of a pulse |
+| Pulse amplitude 2, 3, 4, 5, 6 times the noise's spread in one branch, 8 million a second | 0, 144, 200, 200, 200 of 200 read |
+| A million samples of noise alone | 594 tries (chance says 549), no frame |
+| Each of the 112 bits changed in turn | none handed on |
+| An offset in each branch of 0.1, 0.3, 1 and 3 times the pulse amplitude | read, read, lost, lost |
+
+The last row is why a receiver's offset is taken out first: `capture-replay` measures one.
+At 8 million samples a second the reader holds 957 sums, under 8 kB.
+
 ## Several aircraft at once (`places`)
 
 A receiver hands over the frames of every aircraft in range mixed, and a place needs two
@@ -114,8 +139,10 @@ sources differ on a full field of the altitude difference, the Annex is followed
 ## Limits
 
 - **No receiver.** Nothing was connected. No frame in the tests is a recording.
-- **No demodulation, no error correction.** From samples at 1090 MHz to 14 bytes is a
-  receiver's work, and no such receiver is chosen.
+- **Samples are made up.** `pulses::Reader` has read no receiver's samples, and no such
+  receiver is chosen. How far away an aircraft is heard cannot be said from here.
+- **No error correction, and no two frames at once.** A frame with one bit wrong is lost,
+  and so are frames that overlap, unless one is far stronger.
 - **The place is a claim.** A pair of reports too far apart in time, or a reference
   that is not near, gives a place on the globe that is wrong, and nothing here can tell.
   `places::Keeper` says which reports are one aircraft's by its address alone; when

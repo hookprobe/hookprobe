@@ -57,7 +57,7 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 31] = [
+pub const TARGETS: [(&str, Check); 32] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
@@ -89,6 +89,7 @@ pub const TARGETS: [(&str, Check); 31] = [
     ("channel_occupancy", channel_occupancy),
     ("channel_change", channel_change),
     ("tracks_several", tracks_several),
+    ("aircraft_samples", aircraft_samples),
 ];
 
 const SENSOR: u32 = 7;
@@ -10057,4 +10058,182 @@ pub fn several_under(data: &[u8]) -> SeveralRun {
 /// - The books say what every report came to and who was wiped.
 pub fn tracks_several(data: &[u8]) {
     several_under(data);
+}
+
+/// The sample rates of an [`aircraft_samples()`] run, chosen by bits 0 and 1 of its first
+/// byte: one to four samples to a half microsecond.
+pub const PULSE_RATES_HZ: [u32; 4] = [2_000_000, 4_000_000, 6_000_000, 8_000_000];
+/// The most samples of a run.
+pub const PULSE_SAMPLES: usize = 4_096;
+/// Bytes of one frame in a scene.
+pub const PULSE_STEP: usize = 18;
+/// The spread of the noise in a scene, counts either way, by bits 4 and 5 of the set-up.
+pub const PULSE_NOISE: [i32; 4] = [0, 8, 60, 400];
+
+/// What a run of [`aircraft_samples()`] came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PulseRun {
+    pub samples: usize,
+    /// Frames put on air, in a scene.
+    pub sent: u32,
+    pub tries: u64,
+    pub frames: u64,
+}
+
+/// The samples an input stands for, how many, and the frames that must come out of them
+/// (`None` if that is not known beforehand).
+///
+/// Bits 0 and 1 of the first byte choose the rate. With bit 2 clear, what follows is
+/// samples, a signed byte each for I and Q, times 256 if bit 3 is set. With bit 2 set it
+/// is a scene, steps of [`PULSE_STEP`] bytes, each a frame on air: the samples between
+/// it and the one before; its strength, in hundreds of counts; how its carrier turns
+/// (bits 0 and 1, quarter turns a sample) and how many quarters of a sample late it
+/// starts (bits 2 and 3); flags; and its 14 bytes. Unless flag 1 says to send them as
+/// they are, the format (17, or 18 with flag 2) and the parity are put right. Flag 4
+/// counts the gap from the start of the frame before, so that the two overlap.
+#[allow(clippy::type_complexity)]
+fn pulse_input(data: &[u8]) -> ([[i16; 2]; PULSE_SAMPLES], usize, u32, Option<[Option<adsb_decoder::Squitter>; 16]>) {
+    let mut samples = [[0i16; 2]; PULSE_SAMPLES];
+    let (setup, rest) = data.split_first().map_or((0, &[][..]), |(first, rest)| (*first, rest));
+    if setup & 4 == 0 {
+        let scale = if setup & 8 != 0 { 256 } else { 1 };
+        let count = (rest.len() / 2).min(PULSE_SAMPLES);
+        for (sample, raw) in samples.iter_mut().zip(rest.as_chunks::<2>().0) {
+            *sample = raw.map(|b| b as i8 as i16 * scale);
+        }
+        return (samples, count, 0, None);
+    }
+    let per_half = (setup & 3) as usize + 1;
+    // how much of each sample a pulse covers, in quarters of its strength
+    let (mut last_start, mut end, mut sent) = (0usize, 0usize, 0u32);
+    let mut wanted = [None; 16];
+    let mut known = PULSE_NOISE[(setup >> 4 & 3) as usize] == 0;
+    for step in rest.as_chunks::<PULSE_STEP>().0 {
+        let [gap, strength, carrier, flags, frame @ ..] = step;
+        let mut frame: [u8; adsb_decoder::FRAME_BYTES] = *frame;
+        if flags & 1 == 0 {
+            frame[0] = if flags & 2 != 0 { 18 << 3 } else { 17 << 3 | frame[0] & 7 };
+            let parity = adsb_decoder::parity(&frame[..11]);
+            frame[11..].copy_from_slice(&parity.to_be_bytes()[1..]);
+        }
+        let start = if flags & 4 != 0 { last_start } else { end } + *gap as usize;
+        // one sample more than the frame, for a start between two samples
+        let stop = start + pulses_long(per_half) + 1;
+        if stop > PULSE_SAMPLES {
+            break;
+        }
+        let late = (carrier >> 2 & 3) as usize;
+        // a frame that covers another, that is not one to be read, or whose pulses fall
+        // evenly on two samples of one half each
+        known &= start >= end && !(per_half == 1 && late == 2);
+        let mut put = |half: usize| {
+            for quarter in 0..4 * per_half {
+                let at = start + (4 * half * per_half + late + quarter) / 4;
+                let part = (*strength as i32 + 1) * 25;
+                let [i, q] = [[part, 0], [0, part], [-part, 0], [0, -part]][(*carrier & 3) as usize * at % 4];
+                samples[at] = [samples[at][0].saturating_add(i as i16), samples[at][1].saturating_add(q as i16)];
+            }
+        };
+        [0, 2, 7, 9].into_iter().for_each(&mut put);
+        for bit in 0..8 * adsb_decoder::FRAME_BYTES {
+            let one = frame[bit / 8] & 0x80 >> (bit % 8) != 0;
+            put(16 + 2 * bit + !one as usize);
+        }
+        match adsb_decoder::read(&frame) {
+            Ok(squitter) if (sent as usize) < wanted.len() => wanted[sent as usize] = Some(squitter),
+            _ => known = false,
+        }
+        (last_start, end, sent) = (start, end.max(stop), sent + 1);
+    }
+    let count = (end + 4).min(PULSE_SAMPLES);
+    let spread = PULSE_NOISE[(setup >> 4 & 3) as usize];
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let mut noise = || {
+        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        ((state >> 33) % (2 * spread as u64 + 1)) as i32 - spread
+    };
+    for s in samples[..count].iter_mut().filter(|_| spread > 0) {
+        *s = s.map(|v| v.saturating_add(noise() as i16));
+    }
+    (samples, count, sent, known.then_some(wanted))
+}
+
+/// The samples a frame with its preamble is long.
+const fn pulses_long(per_half: usize) -> usize {
+    240 * per_half
+}
+
+/// Runs an input through `adsb-decoder`'s reader of samples, checks what must hold, and
+/// says what came of it. See [`aircraft_samples()`].
+pub fn aircraft_samples_run(data: &[u8]) -> PulseRun {
+    use adsb_decoder::pulses::{Reader, Received};
+    let (samples, count, sent, wanted) = pulse_input(data);
+    let samples = &samples[..count];
+    let rate = PULSE_RATES_HZ[(data.first().copied().unwrap_or(0) & 3) as usize];
+    let per_half = (rate / 2_000_000) as usize;
+    let read_in = |piece: usize| {
+        let Some(mut reader) = Reader::<957>::new(rate) else { unreachable!("a rate of the check's own was refused") };
+        let (mut out, mut n) = ([None::<Received>; PULSE_SAMPLES / 240 + 1], 0);
+        let mut taken = |r: Received| {
+            out[n] = Some(r);
+            n += 1;
+        };
+        samples.chunks(piece).for_each(|part| reader.push(part, &mut taken));
+        (out, n, reader.stats())
+    };
+    let whole = read_in(PULSE_SAMPLES);
+    assert_eq!(whole, read_in(1), "a sample at a time, other frames");
+    assert_eq!(whole, read_in(77), "in pieces, other frames");
+    let (out, n, stats) = whole;
+    assert_eq!((stats.samples, stats.frames), (count as u64, n as u64));
+
+    // the check's own account, from the description of the signal: every start tried
+    // with sums made anew
+    let power = |s: &[i16; 2]| (s[0] as i64).pow(2) + (s[1] as i64).pow(2);
+    let (mut start, mut frames, mut tries) = (0, 0, 0u64);
+    while start + pulses_long(per_half) <= count {
+        let half = |k: usize| samples[start + k * per_half..][..per_half].iter().map(power).sum::<i64>();
+        let weakest = [0, 2, 7, 9].into_iter().map(half).min();
+        let strongest = [1, 3, 4, 5, 6, 8, 10, 11, 12, 13, 14, 15].into_iter().map(half).max();
+        if weakest <= strongest {
+            start += 1;
+            continue;
+        }
+        tries += 1;
+        let mut bits = 0u128;
+        for bit in 0..112 {
+            bits = bits << 1 | (half(16 + 2 * bit) > half(17 + 2 * bit)) as u128;
+        }
+        let frame = &bits.to_be_bytes()[2..];
+        match adsb_decoder::read(frame) {
+            Ok(squitter) => {
+                assert_eq!(out.get(frames).copied().flatten(), Some(Received { squitter, first_sample: start as u64 }), "frame {frames}");
+                frames += 1;
+                start += pulses_long(per_half);
+            }
+            Err(_) => start += 1,
+        }
+    }
+    assert_eq!((n, stats.tries), (frames, tries), "more frames or tries than the samples hold");
+
+    if let Some(wanted) = wanted {
+        assert!((0..sent as usize).all(|k| out[k].map(|r| r.squitter) == wanted[k]) && n == sent as usize, "{sent} frames on air with nothing else, and {n} read");
+    }
+    PulseRun { samples: count, sent, tries: stats.tries, frames: stats.frames }
+}
+
+/// Fuzz target `aircraft_samples`: samples at 1090 MHz through `adsb-decoder`'s `pulses`,
+/// either any samples at all or frames put on air by the check (`pulse_input`).
+///
+/// What must hold:
+///
+/// - Nothing stops it, at either end of the range of a sample too.
+/// - However the samples are cut into pieces, the same frames come out.
+/// - The frames, where each starts, and the number of tries are those of a second
+///   account that makes every sum anew at every start.
+/// - **Frames on air with nothing else are all read, in order, and nothing more**: at any
+///   strength, with any carrier, with samples that begin anywhere in a pulse (with one
+///   sample to a half microsecond, anywhere but in its middle), one right after another.
+pub fn aircraft_samples(data: &[u8]) {
+    aircraft_samples_run(data);
 }

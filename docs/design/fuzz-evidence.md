@@ -666,3 +666,10 @@ four transmitters and hands them to the first track): the check keeps its own ac
 faults put in were stopped by a stated property (`os/rf/rf-fuzz/README.md`). Run by hand in that form, five runs of 60 s side
 by side from its seeds (five of them new), each under a memory limit of 2048 MB, **without the address sanitizer**:
 19,659,258 runs, cov 607 to between 1023 and 1027, no crash. It has not run in CI in this form.
+
+`aircraft_samples` is the thirty-second check: samples at 1090 MHz through `os/rf/adsb-decoder`'s `pulses`, either any
+samples or up to sixteen frames the check puts on air. It holds the frames, their starts and the places tried to a second
+account that makes every sum anew at every start, and asks that frames on air with nothing else all come out. Of 28 faults
+put in the first run stopped 26; two seeds were missing, and with them the second run stopped all 28 by a stated property
+(`os/rf/rf-fuzz/README.md`). Run by hand, five runs of 60 s side by side from nineteen seeds, each under a memory limit of
+2048 MB, **without the address sanitizer**: 765,787 runs, cov 98 to 159, no crash. It has not run in CI.
