@@ -14,8 +14,9 @@
 //!   session never changes its user.
 //! - Refused sign-ins have places of their own, so somebody guessing keys pushes out no session.
 //! - One session cannot push out the others: it holds at most `USED_MAX` sources and `DID_MAX` actions.
-//!   A source past the limit is dropped (the first ones already show that the session moved); an action past
-//!   it replaces the session's own least recent action, a refused one first.
+//!   Past the limit a source replaces the session's own least recent one, but never its first (where it signed
+//!   in): a cookie used from a new place is always in the answer. An action replaces the session's own least
+//!   recent action, a refused one first.
 //! - When the places are full, the session that was quiet longest leaves as a whole, so no action is left
 //!   without its sign-in.
 
@@ -54,6 +55,8 @@ pub const D_USER: u8 = 10;
 pub const D_ROLE: u8 = 11;
 pub const D_KEY: u8 = 12;
 pub const D_END_SESSION: u8 = 13;
+pub const D_RESTART: u8 = 14;
+pub const D_FACTORY_RESET: u8 = 15;
 
 pub const R_DONE: u8 = 1;
 pub const R_NO_RIGHT: u8 = 2;
@@ -191,7 +194,7 @@ impl AccessTab {
                 K_SIGNED_IN => e.session != 0 && e.okind == O_USER && e.act == 0 && e.res == 0,
                 K_USED_FROM => e.session != 0 && source_ok(e.okind, e.target) && e.act == 0 && e.res == 0,
                 K_REFUSED_AT => e.session == 0 && (source_ok(e.okind, e.target) || (e.okind, e.target) == (O_NONE, 0)) && e.act == 0 && e.res == 0,
-                K_DID => e.session != 0 && target_ok(e.okind, e.target) && matches!(e.act, D_ACK..=D_END_SESSION) && matches!(e.res, R_DONE | R_NO_RIGHT),
+                K_DID => e.session != 0 && target_ok(e.okind, e.target) && matches!(e.act, D_ACK..=D_FACTORY_RESET) && matches!(e.res, R_DONE | R_NO_RIGHT),
                 _ => false,
             };
         // one session, one user
@@ -222,6 +225,13 @@ impl AccessTab {
         let held = |r: &Acc| r.kind == e.kind && r.session == e.session;
         if self.recs.iter().filter(|r| held(r)).count() >= max {
             self.c.over = self.c.over.wrapping_add(1);
+            if e.kind == K_USED_FROM {
+                // the first source stays: the earliest, of equals the lower place
+                let first = (0..SESSION_RECS).filter(|&i| held(&self.recs[i])).min_by_key(|&i| self.recs[i].first);
+                if let Some(i) = (0..SESSION_RECS).filter(|&i| held(&self.recs[i]) && Some(i) != first).min_by_key(|&i| self.recs[i].last) {
+                    self.recs[i] = e;
+                }
+            }
             if e.kind == K_DID {
                 // a refused action gives way before one that was done, then the least recent
                 if let Some(r) = self.recs.iter_mut().filter(|r| held(r)).min_by_key(|r| (r.res == R_DONE, r.last)) {
@@ -356,7 +366,7 @@ mod tests {
             ev(K_DID, 1, O_NONE, 1, D_SETTING, R_DONE, 10),
             ev(K_DID, 1, O_DETECTION, 0, D_ACK, R_DONE, 10),
             ev(K_DID, 1, O_NONE, 0, 0, R_DONE, 10),
-            ev(K_DID, 1, O_NONE, 0, D_END_SESSION + 1, R_DONE, 10),
+            ev(K_DID, 1, O_NONE, 0, D_FACTORY_RESET + 1, R_DONE, 10),
             ev(K_DID, 1, O_NONE, 0, D_SETTING, 3, 10),
             ev(5, 1, O_NONE, 0, 0, 0, 10),
             Acc { pad: [1, 0], ..signed(1, 4, 10) },
@@ -397,7 +407,8 @@ mod tests {
         assert_eq!(ask(&t, Q_SESSION, 0, 1).len(), 2);
         let two = ask(&t, Q_SESSION, 0, 2);
         assert_eq!(two.len(), 1 + USED_MAX + DID_MAX);
-        // refused tries did not hide what it really did, and its first source is still there
+        // refused tries did not hide what it really did; its first source and its newest are there
+        assert!(two.iter().any(|r| r.kind == K_USED_FROM && r.target == 50_000));
         assert!(two.iter().any(|r| r.act == D_ISOLATE) && two.iter().any(|r| r.kind == K_USED_FROM && r.okind == O_DEVICE));
         assert!(t.c.sessions_out == 0 && t.c.over > 90_000);
     }
@@ -421,6 +432,25 @@ mod tests {
         t.event(did(104, R_DONE));
         assert!(has(&t, 104) && !has(&t, 1));
         assert_eq!(t.c.over, 5);
+    }
+
+    #[test]
+    fn a_cookie_used_from_a_new_place_is_always_in_the_answer() {
+        let mut t = tab();
+        let src = |t: &AccessTab| {
+            let mut v: Vec<_> = ask(t, Q_SESSION, 0, 1).iter().filter(|r| r.kind == K_USED_FROM).map(|r| r.target).collect();
+            v.sort();
+            v
+        };
+        assert!(t.event(signed(1, 1, 10)));
+        for i in 1..=8u64 {
+            assert!(t.event(used(1, O_OUTSIDE, i, 10 + i as u32)));
+        }
+        t.event(used(1, O_OUTSIDE, 2, 50)); // 2 is used again: 3 is now the least recent after the first
+        t.event(used(1, O_OUTSIDE, 99, 60));
+        assert_eq!(src(&t), [1, 2, 4, 5, 6, 7, 8, 99]);
+        t.event(used(1, O_OUTSIDE, 100, 61));
+        assert_eq!((src(&t), t.c.over), ([1, 2, 5, 6, 7, 8, 99, 100].to_vec(), 2));
     }
 
     #[test]
@@ -451,7 +481,7 @@ mod tests {
             x = crate::splitmix64(x);
             // times mostly rise, with ties and steps back
             let ts = 10_000 + i / 2 - (x >> 59) as u32;
-            let e = ev((x % 6) as u8, (x >> 8) % 60, ((x >> 16) % 7) as u8, (x >> 24) % 40, ((x >> 32) % 15) as u8, ((x >> 40) % 4) as u8, ts);
+            let e = ev((x % 6) as u8, (x >> 8) % 60, ((x >> 16) % 7) as u8, (x >> 24) % 40, ((x >> 32) % 17) as u8, ((x >> 40) % 4) as u8, ts);
             // half the events are made well-formed, so sessions fill
             let e = match (x >> 48) % 8 {
                 0 => signed(e.session, e.session % 5, ts),
@@ -467,7 +497,7 @@ mod tests {
                 1 => e.session > 0 && e.okind == 1 && plain && !m.iter().any(|r| r.kind == 1 && r.session == e.session && r.target != e.target),
                 2 => e.session > 0 && src(&e) && plain,
                 3 => e.session == 0 && (src(&e) || (e.okind == 0 && e.target == 0)) && plain,
-                4 => e.session > 0 && (1..=13).contains(&e.act) && (1..=2).contains(&e.res) && (src(&e) || (e.okind == 0 && e.target == 0) || e.okind == 1 || ((4..=5).contains(&e.okind) && e.target > 0)),
+                4 => e.session > 0 && (1..=15).contains(&e.act) && (1..=2).contains(&e.res) && (src(&e) || (e.okind == 0 && e.target == 0) || e.okind == 1 || ((4..=5).contains(&e.okind) && e.target > 0)),
                 _ => false,
             };
             if !good {
@@ -503,6 +533,14 @@ mod tests {
             let own: Vec<usize> = (0..m.len()).filter(|&k| m[k].kind == e.kind && m[k].session == e.session).collect();
             if e.kind == 2 && own.len() == USED_MAX {
                 c.over += 1;
+                let begun = own.iter().map(|&k| m[k].first).min().unwrap();
+                let left = |k: usize| !t.iter().any(|r| r == &m[k]);
+                let gone: Vec<usize> = own.iter().copied().filter(|&k| left(k)).collect();
+                assert_eq!(gone.len(), 1);
+                // the one that left was the least recent of all but one, and that one is the first
+                let g = gone[0];
+                assert!(own.iter().any(|&f| f != g && m[f].first == begun && own.iter().all(|&k| k == f || m[k].last >= m[g].last)));
+                m[g] = n;
                 continue;
             }
             if e.kind == 4 && own.len() == DID_MAX {

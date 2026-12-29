@@ -27,6 +27,7 @@ import { postSigned, MSG } from '../store/envelope';
 import { approve, askOwnerKey } from '../store/approve';
 import SigningKeyPanel from './SigningKeyPanel';
 import RestartButton from './RestartButton';
+import SignIns from './SignIns';
 import { startNetworkLive } from '../store/networkLive';
 import Icon from './Icon';
 import PlanStep from './PlanStep';
@@ -233,6 +234,7 @@ const AdministrationApp: Component = () => {
             </Show>
 
             <Show when={sec() === 'identity'}>
+              <Show when={!sample()}><SignIns /></Show>
               <div class="pcard">
                 <p class="l0-label">Device password</p>
                 <p class="l0-card-sub">The device password (printed on its label) signs you in and confirms everyday changes. Changing it ends every session; the device keeps only a salted verifier, never the password. Settings that change how the device connects are signed with your signing key instead.</p>

@@ -615,7 +615,9 @@ its events in memory only. It is to be kept for one year (operator, 2026-12-28).
    for refused sign-ins. The server then uses 965,336 bytes of its 1 MiB window, read from the built file.
 4. **Only the kernel writes these edges.** `el0-iam` reports to the kernel; it gets no writer of its own, so a
    sign-in server that is taken over cannot write its own history.
-5. **One session cannot push out another.** It holds at most 8 sources and 48 actions. A full table drops the
+5. **One session cannot push out another.** It holds at most 8 sources and 48 actions. Past
+   that it gives up its own: the least recent source, but never the first (where it signed in), so a cookie used from
+   a new place is always in the answer (HomePods, 2026-12-28). A full table drops the
    session that was quiet longest, whole, so no action is left without its sign-in.
 
 ### A5.3 · Questions it answers
@@ -644,8 +646,9 @@ The last one shortens a response the most: it gives the list of sessions to end.
 
 - **At home today there is one user.** Until roles exist (ADR 0092 step 4) the gain is the device behind the sign-in,
   not the person.
-- **"Did" is complete for Mission Control only.** The management shell does not report its sign-ins or actions yet.
-- **Over IPv6 the source is not recorded yet,** so such a sign-in has no "used from".
+- **"Did" covers Mission Control and the shell inside it.**
+- **Mission Control is served over IPv4 only,** so every session has a "used from". If IPv6 comes, its address has to be
+  recorded in the same change.
 - **In the cloud service there is no local network**, so no device: only an outside address, often shared by many
   people. Most of A5.3 works only on a device at the customer's site.
 - **Privacy.** It shows who worked when and from where. Numbers only, 7 days, visible to the tenant's admin; in a
@@ -658,10 +661,14 @@ The last one shortens a response the most: it gives the list of sessions to end.
 | 1. Sign-in accepted or refused, and actions, become events with a session number (ADR 0092 step 1) | HomePods | Its own gate: a guessing run raises one detection, a week of normal use none |
 | 2. The table and its commands, on the host | K-NIR | Equal to a plain list over random writes; 100,000 refusals push out no accepted sign-in. **Done 2026-12-28** |
 | 3. The feed, and one read route | HomePods | QEMU: scan, then sign in from the same device: the answer shows both |
-| 4. "Who and from where" in Mission Control | K-NIR | Browser test; hidden where the device does not offer it |
+| 4. "Who and from where" in Mission Control | K-NIR | Browser test; hidden where the device does not offer it. **Done 2026-12-29 against a simulated device** |
+
+**Step 4 as built** (`SignIns.tsx`): "Who signed in" in Administration, under "Identity and access", and a link to it from
+an incident's device. The format of `GET /api/graph/access` was agreed with HomePods on #2664 (2026-12-29); the route is
+not merged yet and the page has **not been seen on a device.** Shown only where the device states `graph_access`.
 
 **Step 2 as built** (`neuro_core::accesstab`, wire format 0.10): `CMD_ACCESS_EVENTS` writes, `CMD_ACCESS` answers for
-one session, a user, a source or a target. It equals a plain list over 100,000 random events, and 16 of its rules
+one session, a user, a source or a target. It equals a plain list over 100,000 random events, and 18 of its rules
 were broken one at a time: a test noticed each. On an x86-64 host a question over a full table takes about 45 µs and a
 sign-in into a full table about 28 µs; **not timed on the CM5.** After a restart it is empty; the kernel sends the living
 sessions again. The table refuses a name because it has no field for one. It **cannot** tell a digest
