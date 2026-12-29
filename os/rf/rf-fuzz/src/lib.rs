@@ -542,8 +542,103 @@ fn drive<const N: usize>(data: &[u8]) {
     // nobody is remembered past the time to live
     if let Some(after) = latest.checked_add(TTL_US + 1) {
         ingest.expire(after);
-        assert_eq!(ingest.tracked(), 0);
+        assert_eq!((ingest.tracked(), ingest.waiting()), (0, 0));
     }
+}
+
+/// What a run of [`early_pages_under()`] came to: sets of pages that waited and were in
+/// the first track of their sender, and the most senders waiting at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct EarlyRun {
+    pub joined: u32,
+    pub joined_whole: u32,
+    pub most_waiting: usize,
+}
+
+/// The payloads of whole frames in the sequence, straight into the table of `N`, beside
+/// an account of the pages that came before anything else of their sender.
+pub fn early_pages_under<const N: usize>(data: &[u8]) -> EarlyRun {
+    use rid_ingest::{track::EARLY_SENDERS, Reassembler, TransmitterKey, Transport};
+    let mut table: Reassembler<N> = Reassembler::new(TTL_US);
+    // the check's account: sender, when a page last changed its set, the set
+    let mut account: [Option<(TransmitterKey, u64, AuthAssembler)>; EARLY_SENDERS] = [None; EARLY_SENDERS];
+    let mut run = EarlyRun::default();
+    let pages_into = |set: &mut AuthAssembler, payload: &[u8]| {
+        remoteid_decoder::messages(payload).flatten().fold(false, |changed, m| match m {
+            Message::Auth(page) => matches!(set.push(&page), Ok(AuthPush::Stored | AuthPush::Restarted)) || changed,
+            _ => changed,
+        })
+    };
+    // Which of two sets last added to at one moment goes when room is needed is not
+    // promised, so a run ends where that would decide.
+    let mut undecided = false;
+    let mut hear = |key: TransmitterKey, payload: &[u8], now: u64| {
+        if undecided {
+            return;
+        }
+        table.expire(now);
+        account.iter_mut().for_each(|a| *a = a.take().filter(|(_, at, _)| now.saturating_sub(*at) <= TTL_US));
+        let known = table.auth(&key).is_some();
+        let entries = table.len();
+        let heard = table.ingest(key, payload, Provenance { rx_time_us: now, ..PROV });
+        let mine = account.iter().position(|a| a.is_some_and(|(k, ..)| k == key));
+        assert!(!known || mine.is_none(), "a sender with an entry has pages waiting");
+        if !known {
+            let mut set = mine.and_then(|i| account[i]).map_or(AuthAssembler::new(), |(.., set)| set);
+            let changed = pages_into(&mut set, payload);
+            match heard {
+                Some(t) => {
+                    assert_eq!((t.auth, t.frames, t.first_seen_us), (set.status(), 1, now), "the first track does not hold the pages that waited");
+                    assert_eq!(table.auth(&key), Some(&set));
+                    if let Some(i) = mine {
+                        account[i] = None;
+                        run.joined += 1;
+                        run.joined_whole += set.is_complete() as u32;
+                    }
+                }
+                None => {
+                    assert!(table.auth(&key).is_none() && table.len() == entries, "pages alone made an entry or cost one");
+                    let times = || account.iter().flatten().map(|(_, at, _)| *at);
+                    let oldest = times().min();
+                    let at = mine.or(account.iter().position(Option::is_none)).or_else(|| {
+                        undecided = changed && times().filter(|t| Some(*t) == oldest).count() > 1;
+                        account.iter().position(|a| a.map(|(_, at, _)| at) == oldest)
+                    });
+                    if let (true, Some(at)) = (changed, at) {
+                        account[at] = Some((key, now, set));
+                    }
+                }
+            }
+        }
+        if !undecided {
+            let waiting = account.iter().flatten().count();
+            assert_eq!(table.waiting(), waiting, "more or fewer senders waiting than have sent pages alone");
+            run.most_waiting = run.most_waiting.max(waiting);
+        }
+    };
+    for e in events(data) {
+        match e.entry {
+            0 => {
+                for r in hci::le_reports(e.bytes) {
+                    if let Some(f) = rid_ingest::remote_id_from_adv(&r) {
+                        hear(TransmitterKey { transport: Transport::Bluetooth, addr: r.addr }, f.payload, e.now_us);
+                    }
+                }
+            }
+            1 => {
+                if let Some((bss, f)) = escan::bss_from_escan_result(e.bytes).and_then(|b| Some((b, rid_ingest::remote_id_from_bss(&b)?))) {
+                    hear(TransmitterKey { transport: Transport::WifiBeacon, addr: bss.bssid }, f.payload, e.now_us);
+                }
+            }
+            2 => {
+                if let Some((frame, f)) = nan::action_frame(e.bytes).and_then(|a| Some((a, rid_ingest::remote_id_from_nan_body(a.body)?))) {
+                    hear(TransmitterKey { transport: Transport::WifiNan, addr: frame.sa }, f.payload, e.now_us);
+                }
+            }
+            _ => {}
+        }
+    }
+    run
 }
 
 /// The whole Remote ID ingest path with its state, on any sequence of events (see
@@ -558,10 +653,17 @@ fn drive<const N: usize>(data: &[u8]) {
 ///   table of two, where one sender pushes another out all the time, and a table of
 ///   eight.
 /// - The fragment joiner's counters never go down, and no Wi-Fi event moves them.
-/// - After the time to live has passed with nothing heard, nobody is followed.
+/// - After the time to live has passed with nothing heard, nobody is followed and no
+///   signature page waits.
+/// - Pages that come before anything else of their sender are in the first track that
+///   sender gets, exactly as an account beside the table has them: byte for byte, no
+///   other sender's, none after the time to live. They make no entry and cost nobody
+///   one. (Whole frames only, handed to the table itself.)
 pub fn rid_ingest(data: &[u8]) {
     drive::<2>(data);
     drive::<8>(data);
+    early_pages_under::<2>(data);
+    early_pages_under::<8>(data);
 }
 
 fn frame_holds(d: &DroneId, data: &[u8]) {

@@ -183,6 +183,48 @@ pub fn packs_with_values_beside() -> [Vec<u8>; 2] {
     ]
 }
 
+/// Signature pages that come before the identifier of their sender.
+fn early_seeds(out: &mut Vec<Seed>) {
+    let id = message(kind::BASIC_ID, |m| {
+        m[1] = (1 << 4) | 2;
+        m[2..14].copy_from_slice(b"HP-SEED-LATE");
+    });
+    // three pages of 60 bytes, one byte repeated so that a sender's can be told apart
+    let page = |sender: u8, p: u8| {
+        message(kind::AUTH, |m| {
+            m[1] = (1 << 4) | p;
+            m[2..25].fill(0x10 * sender + p);
+            if p == 0 {
+                m[2..4].copy_from_slice(&[2, 60]);
+                m[4..8].copy_from_slice(&250_000_000u32.to_le_bytes());
+            }
+        })
+    };
+    // one message in a legacy report from sender `n`, `step` tenths of a millisecond on
+    let heard = |step: u16, n: u8, m: [u8; 25]| {
+        let mut e = vec![hci::EV_LE_META, 43, hci::SUBEV_ADV_REPORT, 1, 0x03, 1, 0xE0 + n, 2, 3, 4, 5, 0xC6, 31];
+        e.extend_from_slice(&[30, remoteid_decoder::AD_TYPE_SERVICE_DATA_16]);
+        e.extend_from_slice(&remoteid_decoder::BT_SERVICE_UUID.to_le_bytes());
+        e.extend_from_slice(&[remoteid_decoder::ODID_APP_CODE, 7]);
+        e.extend_from_slice(&m);
+        e.push(0xC4);
+        e[1] = (e.len() - 2) as u8;
+        event(0, step, &e)
+    };
+    let mut scene = |name: &str, events: &[Vec<u8>]| add(out, "rid_ingest", name.into(), &events.concat());
+    scene("pages-before-the-identifier", &[heard(10, 1, page(1, 2)), heard(10, 1, page(1, 0)), heard(10, 1, page(1, 1)), heard(10, 1, id)]);
+    scene("pages-of-two-senders-mixed", &[heard(10, 1, page(1, 0)), heard(10, 2, page(2, 1)), heard(10, 1, page(1, 1)), heard(10, 2, page(2, 0)), heard(10, 2, id), heard(10, 1, id), heard(10, 1, page(1, 2))]);
+    // the first adds a page after the second, so the second's go when a fifth comes;
+    // a page the third repeats adds nothing
+    let mut five: Vec<_> = (1..=4).map(|n| heard(10, n, page(n, 0))).collect();
+    five.extend([heard(10, 1, page(1, 1)), heard(10, 2, page(2, 0)), heard(10, 5, page(5, 0))]);
+    five.extend((1..=5).map(|n| heard(10, n, id)));
+    scene("pages-of-five-senders", &five);
+    // two seconds is the time to live: one set waits just that long, one longer
+    scene("pages-that-waited-as-long-as-they-may", &[heard(10, 1, page(1, 0)), heard(20_000, 1, id)]);
+    scene("pages-that-waited-too-long", &[heard(10, 1, page(1, 0)), heard(20_001, 1, id)]);
+}
+
 fn add(out: &mut Vec<Seed>, target: &'static str, name: String, bytes: &[u8]) {
     if !bytes.is_empty() && !out.iter().any(|s| s.target == target && s.bytes == bytes) {
         out.push(Seed { target, name, bytes: bytes.to_vec() });
@@ -311,6 +353,7 @@ pub fn seeds() -> Vec<Seed> {
     let mut twice = event(0, 10, &hci_event);
     twice.extend(event(0, 1_000, &hci_event));
     add(&mut out, "rid_ingest", "every-kind-twice".into(), &twice);
+    early_seeds(&mut out);
 
     // ---- DJI DroneID ----
     // an invented aircraft near 44.43 N, 26.10 E; operator and home a little way off

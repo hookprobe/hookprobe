@@ -660,3 +660,9 @@ not yet work a corrected sample out, and with that added the second run stopped 
 (`os/rf/rf-fuzz/README.md`). Run by hand in that form, five runs of 60 s side by side from its seeds (four of them new), each
 under a memory limit of 2048 MB, **without the address sanitizer**: 276,758 runs, cov 616 to between 702 and 708, no crash.
 It has not run in CI in this form.
+
+`rid_ingest` took the signature pages that come before anything else of their sender (`os/rf/rid-ingest` keeps those of up to
+four transmitters and hands them to the first track): the check keeps its own account of them beside the table. All of 18
+faults put in were stopped by a stated property (`os/rf/rf-fuzz/README.md`). Run by hand in that form, five runs of 60 s side
+by side from its seeds (five of them new), each under a memory limit of 2048 MB, **without the address sanitizer**:
+19,659,258 runs, cov 607 to between 1023 and 1027, no crash. It has not run in CI in this form.

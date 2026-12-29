@@ -422,6 +422,27 @@ fn there_is_a_seed_corpus_for_every_target_and_it_is_what_it_says() {
     assert_eq!((tracks[1].frames, tracks[1].auth.map(|a| a.complete)), (2, Some(true)));
     assert_eq!(tracks[1].evidence.aircraft_id.unwrap().as_bytes(), b"HP-SEED-EVERY");
 
+    // signature pages before the identifier: (name, sets that joined their sender's first
+    // track, whole ones among them, most senders waiting at once)
+    let early: Vec<_> = seeds
+        .iter()
+        .filter(|s| s.target == "rid_ingest" && s.name.starts_with("pages-"))
+        .map(|s| {
+            let run = rf_fuzz::early_pages_under::<8>(&s.bytes);
+            (s.name.as_str(), run.joined, run.joined_whole, run.most_waiting)
+        })
+        .collect();
+    assert_eq!(
+        early,
+        [
+            ("pages-before-the-identifier", 1, 1, 1),
+            ("pages-of-two-senders-mixed", 2, 0, 2),
+            ("pages-of-five-senders", 4, 0, 4),
+            ("pages-that-waited-as-long-as-they-may", 1, 0, 1),
+            ("pages-that-waited-too-long", 0, 0, 1),
+        ]
+    );
+
     // each transport is among the reader seeds with a payload in it
     let framing: Vec<_> = seeds.iter().filter(|s| s.target == "rid_framing").collect();
     assert!(framing.iter().any(|s| remoteid_decoder::from_bt_service_data(&s.bytes).is_some()));

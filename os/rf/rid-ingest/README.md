@@ -29,8 +29,10 @@ Two more things arrive in pieces and are joined here:
 - **Authentication pages.** A signature is sent as up to 16 Authentication messages. `track`
   joins them per transmitter and reports where the set stands. **Nothing is verified.** The
   joined bytes stay in the table, are not copied into the evidence, and go when the entry
-  expires. A page that arrives before any identifier or position creates no entry; it is
-  picked up when the transmitter repeats it.
+  expires. A page that arrives before any identifier or position creates no entry. It
+  waits apart from the table, for at most four transmitters and as long as an entry
+  lives, and is in the first track of its sender. A sender of pages alone therefore
+  costs no followed transmitter its entry; five of them cost one of the five its pages.
 
 **Not called by the kernel.** The layouts are the ones heqk's CYW43455 drivers already read
 on CM5, checked against Linux `hci.h` and brcmfmac `fwil_types.h`. The extended report's

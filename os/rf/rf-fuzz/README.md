@@ -32,7 +32,7 @@ same way. This crate and
 |---|---|---|
 | `rid_message` | `remoteid-decoder`: messages, message packs, authentication pages | A message is refused only for the stated reasons; bytes after it change nothing; a pack yields the number of messages it declares; a refused or repeated authentication page changes nothing; joined data only for a complete set. Of a payload's values, the first of each kind is the record's, and **every other value that is not the one kept is counted, and nothing else is**, against a second account taken message by message |
 | `rid_framing` | `remoteid-decoder` and `rid-ingest`: Bluetooth advertising data, HCI report events, Wi-Fi beacon elements, scan results, NAN frames | Whatever a reader hands back is a part of its input; a payload sits behind the identifiers the reader documents, in a structure whose own length covers exactly that payload; reports stay inside the event's own length; a fragment is never read as a payload; a scan result has a name, of at most 32 bytes, exactly when it is taken, and a node's own-name watch calls it ours, outside or not its name by the name and address alone |
-| `rid_ingest` | `rid-ingest`: the whole path with its state, on a sequence of events at times that may jump or go back | The count returned is the number of tracks handed on; every track is an unverified claim with positions on the globe; the table never holds more than its size (run at two and at eight); the joiner's counters never go down; after the time to live, nobody is followed |
+| `rid_ingest` | `rid-ingest`: the whole path with its state, on a sequence of events at times that may jump or go back | The count returned is the number of tracks handed on; every track is an unverified claim with positions on the globe; the table never holds more than its size (run at two and at eight); the joiner's counters never go down; after the time to live, nobody is followed. Signature pages that come before anything else of their sender are in the first track it gets, byte for byte as an account beside the table has them, and cost nobody an entry |
 | `radio_environment` | `radio-environment`: the count of what the scans see, on a sequence of Bluetooth reports and Wi-Fi scan results in passes that end, are given up, or end before they began | One census per pass, after at most one record per class; the census counts the reports fed and never more addresses than reports; a baseline once per class and no change before it; every change starts where the last record left off and is at or over the threshold; hearing every report twice changes no record (run at a threshold of one and at the starting values) |
 | `sensor_ingest` | `sensor-ingest`: the reader of a record from a sensor unit and the table that takes or refuses it, on records through two sensors' channels at times that may jump or go back | A record read, a list of bursts included, is written back byte for byte; a record taken is what its bytes hold, names its own sensor and was never taken before; a refused record changes nothing the table knows; every record is counted once; no more get past the rate than the burst and the rate allow; time passing marks a sensor silent once and changes nothing else (run under ordinary limits and under limits so wide that nearly every readable record reaches the replay rule) |
 | `sensor_command` | `sensor-command` and `sensor-unit`'s `on_command`: a unit's reader of commands from its node, on datagrams that arrive with or without a channel, across restarts, at times that may jump or go back | A command read is written back byte for byte; a command taken was readable, came on an open channel, names this sensor and this boot and has a number above the last one taken; what is handed on is inside the image's tables; a time taken answers the last heartbeat of the channel once, and its bound holds the node's time and the node's time plus the round trip; a refused command changes nothing but a count |
@@ -96,7 +96,7 @@ cargo run -p rf-fuzz --example seeds -- <directory>    # write the seed corpus
 
 ## The seed corpus
 
-747 inputs, written by `examples/seeds.rs` and never stored in the repository:
+752 inputs, written by `examples/seeds.rs` and never stored in the repository:
 the fixed replay sequence of `rid-ingest`, whole and in parts, with clocks that jump and go
 back; every layer found inside it (events, advertisements, elements, payloads, single
 messages); a message pack with one message of every kind and a two-page authentication
@@ -1171,6 +1171,25 @@ stretch said as a change; a change said with another boot, start or name, or wit
 for how long after across two clocks; and the bands kept in another order than they were
 given. The first run stopped 19, each by a stated property. The other names the band by
 the aggregate's own centre and width in place of the stored ones, which are equal.
+
+### What the `rid_ingest` check stops in the pages that wait
+
+`rid-ingest` keeps the signature pages of up to four transmitters of which nothing else
+has arrived. `rid_ingest` hands the payloads of whole frames to that table and keeps its
+own account of who has sent pages alone, when one last added something, and what. Five
+seeds were added: three pages before the identifier; two senders mixed; five senders for
+four places; and a wait of exactly the time to live, and of a tenth of a millisecond more.
+
+18 faults were put in one at a time, in scratch copies: pages not kept, not handed on or
+handed on twice; another sender's pages given; two senders taken for one; the wait
+counted wrongly or never ended; the wrong set given up when a fifth sender comes; a place
+taken by a payload with no page in it. All 18 were stopped, each by a stated property.
+When two sets were last added to at the same moment, which of them goes is not promised,
+and the check stops comparing there.
+
+Run by hand, five runs of 60 s side by side, without the sanitizer, each under a memory
+limit of 2048 MB: 19,659,258 runs, cov 607 to between 1023 and 1027, no crash. It has not
+run in CI in this form.
 
 ### What the `iq_samples` check stops in the correction of a recording
 
