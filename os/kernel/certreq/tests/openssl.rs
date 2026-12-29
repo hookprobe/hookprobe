@@ -262,7 +262,9 @@ fn every_part_of_a_certificate_has_its_kind() {
     assert_eq!(key_of(&by_hand(|name, part| if name == "after bits" { vec![5, 0] } else { part })), None);
     for wrong in ["bits", "serial", "algorithm", "issuer", "validity", "subject", "key", "inner", "all"] {
         let changed = by_hand(|name, mut part| {
-            part[0] ^= u8::from(name == wrong);
+            if name == wrong {
+                part[0] ^= 1;
+            }
             part
         });
         assert_eq!(key_of(&changed), None, "{wrong}");
