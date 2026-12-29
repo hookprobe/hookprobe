@@ -8,25 +8,28 @@
   renew.py weekly WORK [--sources DIR]            the whole renewal in one command, for the weekly job: fetch (or take DIR), build
                                                   WORK/BLOCK.TXT and WORK/ALLOW.TXT, check them against renewal.json, and write
                                                   WORK/report.md and WORK/renewal.json (the record to commit after a PASS)
+  renew.py again WORK RECORD [--sources DIR]      builds the renewal that RECORD (a renewal.json) describes a second time, from the source
+                                                  versions it names, and ends in SAME or NOT THE SAME LIST: the check of an independent builder
   renew.py --selftest
 
 Between the two stands build_list.py, as the README says. This tool builds nothing and signs nothing.
 check fails when: the new list lost more than 10% of the old names or grew by more than 25% (a source was emptied, replaced or flooded);
 a name of must_open.txt would be blocked; an own name is not blocked; an exception is not open; a source's header lost the words that
 state its terms. A FAIL is a reason to look, not a verdict: read what changed, then decide. Read the terms again once a year anyway."""
-import json, os, subprocess, sys, time
+import hashlib, json, os, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gate as G  # noqa: E402
 import build_list as B  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 CATEGORY = {"adaway": "ads", "tiuxo": "ads", "stevenblack-own": "general", "hostsvn": "ads", "original-trackers": "trackers"}
-RAW = "https://raw.githubusercontent.com/"
-# file name: (address, words its header must still hold; () when the file carries no statement of terms)
-SOURCES = {"adaway": (RAW + "AdAway/adaway.github.io/master/hosts.txt", ("AdAway", "CC Attribution 3.0")),
-           "tiuxo": (RAW + "tiuxo/hosts/master/ads", ()),
-           "stevenblack-own": (RAW + "StevenBlack/hosts/master/data/StevenBlack/hosts", ("Steven Black",)),
-           "hostsvn": (RAW + "bigdargon/hostsVN/master/option/hosts-VN", ("hostsVN",)),
-           "original-trackers": (RAW + "AdguardTeam/cname-trackers/master/data/combined_original_trackers_justdomains.txt", ("AdGuard CNAME original trackers",))}
+RAW, HUB = "https://raw.githubusercontent.com/", "https://github.com/"
+# file name: (repository, path in it, words its header must still hold; () when the file carries no statement of terms)
+SOURCES = {"adaway": ("AdAway/adaway.github.io", "hosts.txt", ("AdAway", "CC Attribution 3.0")),
+           "tiuxo": ("tiuxo/hosts", "ads", ()),
+           "stevenblack-own": ("StevenBlack/hosts", "data/StevenBlack/hosts", ("Steven Black",)),
+           "hostsvn": ("bigdargon/hostsVN", "option/hosts-VN", ("hostsVN",)),
+           "original-trackers": ("AdguardTeam/cname-trackers", "data/combined_original_trackers_justdomains.txt", ("AdGuard CNAME original trackers",))}
+OURS = ("own_names.txt", "exceptions.txt", "credits.txt", "must_open.txt", "build_list.py", "renew.py", "gate.py")   # our files that decide the bytes or the verdict
 LOSS, GROWTH, BIGGEST = 0.10, 0.25, 30_000_000
 
 
@@ -38,18 +41,59 @@ def head(path): return "".join(l for l in list(open(path, errors="replace"))[:60
 
 def terms(folder):
     """sources whose header no longer holds the words that state who made it and under which terms"""
-    return [n for n, (_, words) in SOURCES.items() if os.path.exists(os.path.join(folder, n)) and any(w not in head(os.path.join(folder, n)) for w in words)]
+    return [n for n, (_, _, words) in SOURCES.items() if os.path.exists(os.path.join(folder, n)) and any(w not in head(os.path.join(folder, n)) for w in words)]
 
 
-def fetch(folder):
+def fetch(folder, pins=None):
+    """Each source at one fixed version: the newest one (its commit is looked up and written to COMMITS.json), or the commits of pins.
+    A fixed version is what lets somebody else build the same bytes later."""
     if os.path.exists(folder) and os.listdir(folder): sys.exit("%s is not empty: every renewal gets its own folder" % folder)
-    os.makedirs(folder, exist_ok=True); bad = []
-    for n, (url, _) in SOURCES.items():
-        r = subprocess.run(["curl", "-fsSL", "--proto", "=https", "--max-time", "60", "--max-filesize", str(BIGGEST), "-o", os.path.join(folder, n), url])
+    os.makedirs(folder, exist_ok=True); bad, commits = [], {}
+    for n, (repo, path, _) in SOURCES.items():
+        c = (pins or {}).get(n)
+        if not c:
+            r = subprocess.run(["git", "ls-remote", HUB + repo, "HEAD"], capture_output=True, text=True, timeout=60)
+            c = r.stdout.split("\t")[0].strip() if r.returncode == 0 else ""
+        if len(c) != 40 or any(x not in "0123456789abcdef" for x in c): bad.append(n); continue
+        r = subprocess.run(["curl", "-fsSL", "--proto", "=https", "--max-time", "60", "--max-filesize", str(BIGGEST), "-o", os.path.join(folder, n), RAW + "%s/%s/%s" % (repo, c, path)])
         if r.returncode or not os.path.getsize(os.path.join(folder, n)): bad.append(n)
+        commits[n] = c
+    open(os.path.join(folder, "COMMITS.json"), "w").write(json.dumps(commits, indent=1, sort_keys=True) + "\n")
     subprocess.run(["shasum", "-a", "256"] + [n for n in SOURCES if n not in bad], cwd=folder)
     for n in terms(folder): print("LOOK: the header of %s no longer names its maker or terms; read the source's README before building" % n)
     if bad: sys.exit("FAILED to fetch: " + ", ".join(bad) + ". Build nothing from this folder.")
+
+
+def sums(here): return {f: hashlib.sha256(open(os.path.join(here, f), "rb").read()).hexdigest() for f in OURS}
+
+
+def record(r, sources, here):
+    """what a renewal was built from and what came out: enough for somebody else to build it again and compare"""
+    cf = os.path.join(sources, "COMMITS.json"); commits = json.load(open(cf)) if os.path.exists(cf) else {}
+    return {"date": time.strftime("%Y-%m-%d", time.gmtime()), "names": r["names"], "sha256": r["sha256"], "ours": sums(here),
+            "sources": {s[1]: dict({"names": s[2], "sha256": s[4]}, **({"commit": commits[s[1]]} if s[1] in commits else {})) for s in r["sources"]}}
+
+
+def construct(sources, work, here):
+    p = lambda f: os.path.join(here, f)
+    return B.build(["%s:%s" % (CATEGORY[n], os.path.join(sources, n)) for n in SOURCES] + ["trackers:" + p("own_names.txt")], os.path.join(work, "BLOCK.TXT"),
+                   allow=p("exceptions.txt"), allow_out=os.path.join(work, "ALLOW.TXT"), least=10, credits=p("credits.txt"))
+
+
+def again(work, rec, sources=None, here=HERE, say=print):
+    """build a recorded renewal a second time, from the recorded versions, and say whether the bytes are the same; True when they are"""
+    os.makedirs(work, exist_ok=True); rec = json.load(open(rec)); same = True
+    for f, h in rec.get("ours", {}).items():
+        if sums(here).get(f) != h: same = False; say("DIFFERENT: our %s is not the one the record was built with" % f)
+    if not sources:
+        pins = {n: s.get("commit") for n, s in rec["sources"].items()}
+        if not all(pins.get(n) for n in SOURCES): say("the record names no fixed version for every source: it cannot be built again"); return False
+        sources = os.path.join(work, "src"); fetch(sources, pins)
+    r = construct(sources, work, here)
+    for s in r["sources"]:
+        if s[1] in rec["sources"] and rec["sources"][s[1]]["sha256"] != s[4]: same = False; say("DIFFERENT: source %s" % s[1])
+    if r["sha256"] != rec["sha256"]: same = False; say("DIFFERENT: BLOCK.TXT %s, the record says %s" % (r["sha256"], rec["sha256"]))
+    say("SAME: %d names, sha256 %s" % (r["names"], r["sha256"]) if same else "NOT THE SAME LIST"); return same
 
 
 def check(old, new, allow, must=(), own=(), exceptions=(), say=print):
@@ -72,10 +116,7 @@ def weekly(work, sources=None, here=HERE, say=print):
     """fetch, build, check; True on PASS. Signs nothing and sends nothing anywhere: what a device gets is decided elsewhere."""
     os.makedirs(work, exist_ok=True); p = lambda f: os.path.join(here, f); w = lambda f: os.path.join(work, f)
     if not sources: sources = w("src"); fetch(sources)
-    r = B.build(["%s:%s" % (CATEGORY[n], os.path.join(sources, n)) for n in SOURCES] + ["trackers:" + p("own_names.txt")], w("BLOCK.TXT"),
-                allow=p("exceptions.txt"), allow_out=w("ALLOW.TXT"), least=10, credits=p("credits.txt"))
-    new = {"date": time.strftime("%Y-%m-%d", time.gmtime()), "names": r["names"], "sha256": r["sha256"],
-           "sources": {s[1]: {"names": s[2], "sha256": s[4]} for s in r["sources"]}}
+    r = construct(sources, work, here); new = record(r, sources, here)
     old = json.load(open(p("renewal.json"))) if os.path.exists(p("renewal.json")) else None
     out = ["# Shield list renewal, %s" % new["date"], "", "%d names, sha256 `%s`. Unsigned; nothing was sent to a device." % (r["names"], r["sha256"]), ""]
     good = check(w("BLOCK.TXT"), w("BLOCK.TXT"), w("ALLOW.TXT"), names(p("must_open.txt")), names(p("own_names.txt")), names(p("exceptions.txt")), say=lambda l: l.startswith("FAIL: ") and out.append(l))
@@ -113,12 +154,17 @@ def selftest():
     # the weekly run, on made-up sources and a made-up tool folder
     h, src, wk = os.path.join(d, "h"), os.path.join(d, "src"), os.path.join(d, "wk"); os.makedirs(h); os.makedirs(src)
     hw = lambda f, t: open(os.path.join(h, f), "w").write(t)
+    for o in OURS: hw(o, "x\n")
     hw("own_names.txt", "".join("own%d.example\n" % j for j in range(12))); hw("exceptions.txt", "ok.b3.example\n"); hw("must_open.txt", "www.need.example\n"); hw("credits.txt", "made by somebody\n")
     def put(k=20, extra=""):
         for i, n in enumerate(SOURCES):
-            open(os.path.join(src, n), "w").write("# %s\n" % " ".join(SOURCES[n][1]) + "".join("0.0.0.0 %s%d.example\n" % ("abcde"[i], j) for j in range(k)) + extra)
+            open(os.path.join(src, n), "w").write("# %s\n" % " ".join(SOURCES[n][2]) + "".join("0.0.0.0 %s%d.example\n" % ("abcde"[i], j) for j in range(k)) + extra)
     put(); assert weekly(wk, src, h, quiet) and json.load(open(os.path.join(wk, "renewal.json")))["names"] == 112       # first record
     os.replace(os.path.join(wk, "renewal.json"), os.path.join(h, "renewal.json"))
+    rec = os.path.join(h, "renewal.json"); assert again(os.path.join(d, "w2"), rec, src, h, quiet)                       # a second build of the same: same bytes
+    hw("credits.txt", "made by somebody else\n"); assert not again(os.path.join(d, "w3"), rec, src, h, quiet); hw("credits.txt", "made by somebody\n")   # one of our files changed
+    assert not again(os.path.join(d, "w4"), rec, None, h, quiet)                                                       # no fixed versions in the record: refused, nothing fetched
+    put(21); assert not again(os.path.join(d, "w5"), rec, src, h, quiet)                                                 # a source changed
     put(21); assert weekly(wk, src, h, quiet) and "-> 21 names" in open(os.path.join(wk, "report.md")).read()           # a small change passes and is named
     put(12); assert not weekly(wk, src, h, quiet)                                                                       # a source emptied
     put(20, "0.0.0.0 need.example\n"); assert not weekly(wk, src, h, quiet)                                             # a name people need
@@ -132,6 +178,7 @@ if __name__ == "__main__":
     def opt(k): return [x for x in names(a[a.index(k) + 1])] if k in a else []
     if a == ["--selftest"]: selftest()
     elif len(a) == 2 and a[0] == "fetch": fetch(a[1])
+    elif len(a) in (3, 5) and a[0] == "again" and (len(a) == 3 or a[3] == "--sources"): sys.exit(not again(a[1], a[2], a[4] if len(a) == 5 else None))
     elif len(a) in (2, 4) and a[0] == "weekly" and (len(a) == 2 or a[2] == "--sources"): sys.exit(not weekly(a[1], a[3] if len(a) == 4 else None))
     elif len(a) >= 4 and a[0] == "check": sys.exit(not check(a[1], a[2], a[3], opt("--open"), opt("--own"), opt("--exceptions")))
     else: sys.exit(__doc__)
