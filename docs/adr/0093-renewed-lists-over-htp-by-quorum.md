@@ -1,8 +1,10 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0093 — A renewed Shield list reaches a device over HTP v2, confirmed by a quorum of witnesses
 
-**Status:** 🟡 **Proposed (2026-12-29), nothing is built.** It asks the operator for five decisions. It is not a go for
-a kernel change, for making a key, or for a server.
+**Status:** 🟡 **Proposed (2026-12-29).** It asks the operator for five decisions. It is not a go for making a key or for
+a server. Read by Neuro and by HomePods; their corrections are in the text. One part has its own go (operator, in the
+HomePods session, 2026-12-29): a bench build of the device's check of a list-only key, proved in QEMU, with no real
+key. Nothing of the quorum or of the stream is built.
 **Date:** 2026-12-29 · **Deciders:** operator
 **Relates to:** [ADR 0052](0052-shield-v2-dns-protection-on-heqk.md) (signed lists),
 [ADR 0056](0056-device-upload-interface.md) (upload, two slots), [ADR 0083](0083-htp-v2-native-remote-access.md)
@@ -44,6 +46,10 @@ has. Decisions 2 and 3 ask for that.
 
 - A device checks a list's signature with one key, compiled in. The same key checks device policy, WAN policy, the
   indicator and maker tables and others. A key that signs lists for today's device could sign those too.
+- **A list file can change settings today.** Lines such as `#! level=` or `#! encrypted_dns=` in `BLOCK.TXT` are obeyed.
+- **The two list files are switched one after the other.** A power cut between them leaves the new block list beside the
+  old exceptions. One file for itself keeps its number and its slot across restarts (four uploads on the CM5,
+  2026-12-28).
 - A device keeps one HTP session, to its control plane, if it is enrolled. HTP v2 has no message for lists. A server
   side for it does not exist. Sessions between devices (the mesh) are not built.
 - A standalone device has no such session at all, and must stay a full product without one.
@@ -90,9 +96,10 @@ One of the three does more before it signs: it loads the list on a bench device 
 through that device. The site test of today runs in a browser on a computer against a copy of the list, not through a
 device; that part has to be built. So the first day on the bench is part of the rule and not a habit.
 
-*Needed for this:* `renew.py` fetches the newest version of each source today. It has to record and fetch a fixed
-version (the commit), or a witness that builds an hour later can get another list. All five sources can be fetched that
-way (tried by Neuro on 2026-12-29: twice each, equal bytes).
+*Needed for this:* the first `renew.py` fetched the newest version of each source. It has to record and fetch a fixed
+version (the commit), or a witness that builds an hour later can get another list. *Built by Neuro on 2026-12-29:*
+`renew.py again` builds a recorded renewal a second time and compares it. Four more builds on the same Mac gave the same
+bytes; a second computer has not been tried.
 
 ### What a device does
 
@@ -103,23 +110,36 @@ A new list becomes active only if all of these hold:
 3. the owner's list key signed these files with this number;
 4. the number is higher than that of the active list.
 
-Then it goes into the free slot and is read back, as in ADR 0056 (D5). In every other case the device keeps its list
-and says why. A dissenting witness is recorded and does not stop two that agree.
+Then it goes into the free slot and is read back, as in ADR 0056 (D5), and **both files are switched by one write**,
+so a power cut leaves the old pair or the new one. In every other case the device keeps its list and says why. A
+dissenting witness is recorded and does not stop two that agree.
+
+**The weekly files hold names and nothing else.** The device takes names and their category from them, and only the
+categories adverts, trackers and general. A line that would change a setting is counted and ignored, and so is a name
+in another category: names marked as malware or phishing cannot be released by the owner, and a key that signs by
+itself every week should not have that power.
 
 The three witness keys are part of the signed device software. The list key counts for the two weekly files only. The
 owner's own names, blocks and exceptions stay under the owner's key and win, as today. Lists that owners sign and
 upload themselves stay possible, as today, without witnesses.
 
-**Two kinds of list, two numbers.** ADR 0056 keeps one number for each kind of file, and it never goes back. After weekly
-list 2026122901 a list of the owner's with number 5 would be refused for good. So the weekly pair is a kind of its own,
-with its own number and slots. While a pair that the owner uploaded is active, it is the one in use and no weekly list is
-fetched; when the owner removes it, the weekly list is used again.
+**Two kinds of list, two numbers.** ADR 0056 keeps one number for each kind of file, and it never goes back. After
+weekly list 2026122901 a list of the owner's with number 5 would be refused for good; a stolen list key could even do
+that on purpose with a very high number. So the weekly pair is a kind of its own, with its own number and slots, and a
+number that is not a real day is refused.
+
+**Both are used together** (HomePods' proposal, simpler than switching between them). The owner's list is asked first,
+and the weekly list only for names about which the owner's says nothing. A name that the owner's list blocks therefore
+stays blocked after the weekly list has dropped it.
 
 ### The owner admits the list key
 
-The owner's own key signs a short record: *this list key may sign weekly lists for my devices*, with a number that only
-goes up. A newer record replaces the key, an empty one withdraws it. A device without a record takes no weekly list.
-Nothing is compiled in for each owner, and a stolen list key is answered by one signature of the owner.
+The owner's own key signs a short record: *this list key may sign weekly lists for my devices*, with a number that
+only goes up. It stands beside the record that holds the owner's configuration key (`anchor.rs`: two copies written in
+turn, checked against the owner's key). A factory reset keeps the owner's key, as today, and drops the list key. The
+list key is refused if it is also the owner's key or another key the device knows. A newer record replaces the key, an
+empty one withdraws it. A device without a record takes no weekly list. Nothing is compiled in for each owner, and a
+stolen list key is answered by one signature of the owner.
 
 ### On the wire
 
@@ -147,7 +167,6 @@ asks and the other side only answers, so nobody can push anything to a device.
 | Not checked since (day) | no confirmed statement for more than ten days, or fetching is off |
 | Never renewed | no list key admitted, or a list from the card |
 | List of (day), not checked | the device has no time it can rely on, for example because it was never online: the day comes from the list's number, and nothing is claimed about a check |
-| Your own list | a pair the owner uploaded is active |
 
 ### Devices without a session
 
@@ -163,8 +182,8 @@ device checks the same four points. An air-gapped device therefore gets the same
 | One witness is down | the other two are enough; with two down nothing is renewed, and Mission Control says so after ten days |
 | The server that carries the files holds them back | it cannot fake a newer day; after ten days the device says "not checked since" |
 | An old list is offered again | its number is not higher: refused |
-| A bad name slips through everything | the last good list is signed again under a higher number; two witnesses rebuild that one from the versions it names; until then the owner pauses Shield or allows the name |
-| Two witnesses **and** the list key are taken | a bad list loads: names wrongly blocked or no longer blocked. A list cannot run code or change settings |
+| A bad name slips through everything | the last good list is signed again under a higher number; two witnesses rebuild that one from the versions it names; until then the owner pauses Shield or allows the name, which works because the weekly list cannot mark a name as malware |
+| Two witnesses **and** the list key are taken | a bad list loads: names wrongly blocked or no longer blocked. The weekly files cannot run code or change settings |
 
 ## What it does not do
 
@@ -174,8 +193,8 @@ device checks the same four points. An air-gapped device therefore gets the same
   all of them unless `must_open.txt` or the day on the bench catches it.
 - **The control plane learns** that an enrolled device asked, and when. It knows the device anyway. Statement and lists
   are the same for everybody; only the owner's signatures differ.
-- **The day is read from the device's clock,** which comes from the network. Someone who controls it can hide that a
-  statement is old. They cannot make a device load anything.
+- **The day is read from the device's clock,** which comes from one time server on the network and from nowhere else.
+  Whoever sits on the way to it can hide that a statement is old. They cannot make a device load anything.
 - **Not post-quantum:** lists are signed with Ed25519 today, and so are statements. Moving both is one later step.
 
 ## Not proposed, and why
@@ -199,7 +218,8 @@ device checks the same four points. An air-gapped device therefore gets the same
 |---|---|
 | Fixed versions of the sources and of our own files in `renew.py`, and a proof that two machines build the same bytes | Neuro |
 | Statement, record of the list key and stream `0x16` in `htp-wire`: parsers, byte vectors, damaged copies, fuzzing | Conductor |
-| The four checks, the slot and the states, in QEMU: newer taken; same, older, changed, one witness only, wrong key refused; an owner's own list after a weekly one, and back; a dissenter; silence; off sends nothing; power loss | kernel (HomePods), after the operator's yes there |
+| The check of a list-only key, for the bench | HomePods, under way with the operator's go |
+| The four checks, the pair switched by one write, the record of the list key and the states, in QEMU: newer taken; same, older, changed, one witness only, wrong key refused; an owner's own list beside a weekly one; a dissenter; silence; off sends nothing; power loss | kernel (HomePods), after the operator's yes there |
 | The states in Mission Control | after the operator's yes for the page |
 | Witnesses and server | operator |
 | Stick and upload first, on the bench CM5; then the stream | all |
