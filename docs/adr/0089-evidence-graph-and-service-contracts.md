@@ -766,8 +766,7 @@ for each device, none used twice, 0 for "unknown" (2026-12-29, not built). It fi
 slot of this start. A device whose row was erased has no slot, so a refill cannot bring it back. The table for addresses and names belongs beside
 the store; it needs a limit for each device, or a flood of made-up names fills it for good.
 
-**That table, measured on the 20-day recording** ([result](../research/knir-place-numbers-results-2026-12-29.json), `tools/neuro-research/place_numbers.py`;
-proposed, not built):
+**That table, measured on the 20-day recording** ([result](../research/knir-place-numbers-results-2026-12-29.json), `tools/neuro-research/place_numbers.py`):
 
 | Rule | Numbers given | Places left without one |
 |---|---|---|
@@ -780,6 +779,30 @@ proposed, not built):
 - **Size:** at this rate about 100,000 addresses and 24,000 names a year for 30 devices (reckoned from 20 days). A row can go when the last event with its
   number has gone, and has to go when the owner erases what it belongs to. One device that scans every day brings up to 374,000 addresses a year,
   so the table needs a fixed size as well, and a number for "no room", 0.
+
+**Its rules are built, on the host** (`neuro-core/src/placenum.rs`, agreed with the Conductor, who keeps the storage): a share of the table for each device beside
+the daily limit; a place counts for the device that brought it; no number twice, also after a power cut; 0 is "unknown" and is counted by reason; rows go by age
+and when the owner erases the only device that used them. The recording gives 6,642 numbers and leaves nothing out, as reckoned.
+131,072 places take 6 MiB of memory. Names are kept as a keyed hash; their text is the store's. Not on a disk yet, not on heqk.
+
+### A6.3b · K-NIR's answer to "Follow the packet" (2026-12-29; A7 is not decided)
+
+[The design](https://github.com/hookprobe/hookprobe/pull/3312) of Mission Control's trace page proposes new edges (its A7) and a longer walk (its P1). Stage P0 keeps the classes of D2.
+Measured on the same recording ([result](../research/knir-graph-walk-results-2026-12-29.json)):
+
+| Walk from a device | Of the whole graph (median) | Cut short |
+|---|---|---|
+| 2 steps, no bounds | 3 % | 0 % |
+| 4 steps, no bounds | **98 %** | 0 % |
+| 4 steps, the proposed bounds (16, 128, 256) | 2.5 % | **96 %** |
+| 4 steps, not through a place that more than 3 devices use | 51 % | 0 % |
+
+- **No general walk of 4 steps.** Shared places (a time server, a large cloud) join everything, so it shows either the whole home or an arbitrary piece.
+  **Instead, a walk through one chosen place:** which other devices used this address, when first and when last. `explain` counts them already; the list is a small addition.
+- **`left_by` (address → interface): no.** One more edge for each address, up to 48 % more edges, and in most homes always the same interface.
+  It belongs in the path record, as address translation does.
+- **`entered_by` (device → interface) and `decided_by` (device → rule): possible.** Both are bounded by devices and rules. Before they are built, the question they answer
+  that the path record does not has to be named.
 
 ### A6.4 · What is kept, and for how long (operator, 2026-12-29)
 
@@ -810,8 +833,9 @@ record of who did what; each device has a quota in it, so a scanner cannot push 
 shows how far back the data really goes; all of it sealed, and never in an export by default.
 
 **What the longer memory is good for, measured:** "new and rare for this device" came up 3 times in 12.6 days for 21 things
-(cameras, plugs, sensors) with the whole memory, 11 times with 7 days. For computers it is useless: 1,889 times
-([result](../research/knir-new-or-rare-2026-12-29.md)). No such alert is built or decided.
+(cameras, plugs, sensors) with the whole memory, 11 times with 7 days. For computers it is useless: 1,889 times.
+**The second count, 203 days and 27 devices, failed both rules** ([result](../research/knir-new-or-rare-2026-12-29.md)): 324 times, 0.17 for each device and day.
+So it is no reason for a long memory, and no such alert is to be built on this rule. The reason for the year has to rest on looking back after an incident.
 
 Sending it off the device is audited apart: [design audit](../security/hsde-stream-audit-2026-12-29.md). In short: totals
 and detections may leave, single events only when the owner turns that on and sealed to the owner's key, and nothing
