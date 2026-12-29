@@ -58,7 +58,32 @@ has no session and sends nothing.
 8. **Deletion is part of the format:** one key per device or person, so forgetting is destroying a key, on both ends.
 9. **Before release:** every new parser fuzzed, and the outside review of the handshake done.
 
+## Finding 6 measured on the first code of HSDE (2026-12-29, later the same day)
+
+`hsde-store::intake` is on `main` now: a lane for each kind of event, none for each device. We sent the 20-day recording (886,290
+events, 30 devices) through it, as recorded and with one device that scans for an hour, at 6 hours of day 16. Lanes of 1,024; the
+disk is a **model**: 27 blocks and one page for 50 events a save, 4 ms each. Tool: `tools/neuro-research/bench/hsdedoor/hsdedoor.rs`.
+
+| Scan, connections a second | Events of the others lost | Pages written in the hour | That is so many days of the home |
+|---|---|---|---|
+| none | 0 | 65 | |
+| 100 | 0 | 7,747 | 4.7 |
+| 1,000 | 0 | 77,352 | **47** |
+| 5,000 | 10 % | 260,524 | 158 |
+| 10,000 | 22 % | 260,524 | 158 |
+| **any of these, at most 256 places of a lane for one device** | **0** | **363** | 0.2 |
+
+- **The door holds up to 3,000 a second. The disk does not:** in a ring of fixed size, one hour of scanning at 1,000 a second pushes
+  out what the home did in 47 days, and writes about 1.1 GB. A year of history is gone in under 8 hours. This is an estimate from pages,
+  for the temporary layout.
+- **A limit for each device closes both.** On the recording as it was, 256 places cost the other devices 2,289 events (0.26 %), all from
+  phones and computers, none from a camera, plug or sensor. The scanner in the recording (a laptop's port scan) lost 69,567.
+- **It is not the whole answer.** A device that scans all day still writes about 5 times what the home does. What a device brings above its limit
+  should become one line "many addresses" with a count, as K-NIR does, and the ring needs a share for each device.
+- **Not shown:** whether so many events reach the door at all (the queue from the kernel is not built, and heqk's own flood rules may stop the
+  scan first), the real time of a save on a CM5, and scans by several devices.
+
 ## Not covered
 
-No code of HSDE exists to read. The relay and the app are not built. Nothing here was tested on a device or in QEMU.
+Of HSDE only the way in and the saving of the newest events exist; the audit above was written before them. The relay and the app are not built. Nothing here was tested on a device or in QEMU.
 The legal side (household members, staff in a company) needs counsel, not an engineer.
