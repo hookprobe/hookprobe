@@ -59,12 +59,12 @@ jobs:
           OCI_TIMEOUT=1500 os/kernel/tools/oci-a1/run-oci-a1.sh target/cloud/started.img \
             -qmp unix:"$RUNNER_TEMP/qmp",server=on,wait=off < /dev/null > "$L" 2>&1 & Q=$!
           for _ in $(seq 1200); do
-            if grep -qa 'Mission Control serving on http' "$L"; then break; fi
+            if grep -qa 'serving on http.*(DHCP lease)' "$L"; then break; fi   # before the lease it has only 169.254.1.2
             if grep -qaE 'heqk-exit|panicked|PANIC' "$L" || ! kill -0 "$Q" 2>/dev/null; then break; fi
             sleep 1
           done
           tail -n 40 "$L"
-          grep -qa 'Mission Control serving on http' "$L" || { echo "::error::heqk did not reach its web server on the model"; exit 1; }
+          grep -qa 'serving on http.*(DHCP lease)' "$L" || { echo "::error::heqk did not reach its web server on the model"; exit 1; }
           python3 -I - "$RUNNER_TEMP/qmp" <<'PY'
           import json, socket, sys
           s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); f = s.makefile("rw")
