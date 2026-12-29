@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0097 — The root secret of a cloud machine lives on its own disk
 
-**Status:** 🟡 **Proposed 2026-12-29.** The place of the secret (D1) was decided by the operator the same day. The rest is the kernel session's proposal; the
-questions at the end are open. Nothing is built yet.
+**Status:** 🟡 **Proposed 2026-12-29.** The operator decided the place of the secret (D1) and the way of the first certificate (D5) the same day. The rest is the
+kernel session's proposal. Nothing is built yet.
 **Extends:** [0051](0051-mission-control-https.md) D3 (the TLS key comes from the device's root secret and is never stored) and
 [0068](0068-heqk-x86-64-port-boot-trust-entropy-isolation.md) D3 (a cloud machine without a vTPM). **Keeps:** no account and no cloud service is needed.
 
@@ -60,6 +60,10 @@ machine that is prepared from outside. If both fit the key, the one in the parti
 **The first certificate comes in over the serial console.** The kernel prints the request there, and the owner pastes the certificate there. Only somebody with rights
 in the cloud account reaches that console, nothing of it crosses the network, and nobody has to sign in before HTTPS exists. Later ones go through Mission Control.
 
+This is a narrow exception to [0059](0059-secure-configuration-management.md), which compiles serial input out of production images. It holds for `cloud` builds only.
+The port takes one thing, a certificate for the key of this machine, and `certreq::accept` checks it. It is no shell and changes no setting. On a CM5 and every other
+device serial input stays out of the image.
+
 ## Consequences
 
 - One machine has one disk with its own secret. Two machines never share a disk.
@@ -74,8 +78,8 @@ in the cloud account reaches that console, nothing of it crosses the network, an
 3. **Image:** the build refuses a disk whose partition is not empty.
 4. **A real A1,** with the operator's yes: two starts, the same public key both times, then a signed certificate and a browser.
 
-## Open for the operator
+## Answered, and left out for now
 
-1. **The first certificate over the serial console** (D5): yes or no?
+1. **The first certificate comes in over the serial console** (D5): yes (operator, 2026-12-29).
 2. **A copied disk is not noticed by the machine.** It could keep the identity that the firmware gives and refuse to start HTTPS on another machine. That also stops a
-   machine that was restored from a backup, until its owner empties the partition. Proposal: leave it out now.
+   machine that was restored from a backup, until its owner empties the partition. As proposed, this is not built now; D4 says what to do after a copy.
