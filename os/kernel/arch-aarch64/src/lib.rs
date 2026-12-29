@@ -294,3 +294,7 @@ pub fn vm_word_strict() -> Option<u64> {
     #[cfg(not(feature = "virtio-rng"))]
     return smccc::trng_word();
 }
+
+// At the end, so that the line numbers of the shipping build stay.
+#[cfg(feature = "vscsi")]
+pub mod virtio_scsi;

@@ -33,6 +33,7 @@ FORBIDDEN = {
     "lanbridge": "wired <-> Wi-Fi LAN bridge and IPv6 on eth1 (audit F5): QEMU proof only, no metal row yet",
     "wifi-pmkid-noexpire": "PMKID never-expire bench mode (REL-08)",
     "p15-bench": "eMMC write self-tests that clobber production LBAs",
+    "scsigate": "QEMU gate of the cloud disk: writes a test partition at every start",
     "crashtest": "deliberate kernel panic (metal test J10)",
     "wdtest": "deliberate watchdog hang (PS-36 metal: the journal across a watchdog reset)",
     "rngfault": "TRNG fault injection (cleanroom rng200 leaf; returns None or a predictable word while a fault is set)",

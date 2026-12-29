@@ -679,7 +679,7 @@ pub fn load_cert_file<D: hal::BlockDev>(dev: &D, out: &mut [u8; CERT_FILE_LEN]) 
     if dev.read_block(0, &mut sec).is_err() {
         return false;
     }
-    let p1 = crate::store::parse_mbr(&sec)[0].start;
+    let p1 = crate::store::parse_mbr(&sec)[0].start; #[cfg(all(feature = "cloud", not(feature = "cm5")))] let p1 = crate::clouddisk::boot_start(dev, p1);
     if p1 == 0 {
         return false;
     }

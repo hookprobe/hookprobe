@@ -74,7 +74,7 @@ pub fn parse_owner(file: &[u8]) -> Option<Owner> {
 pub fn load_owner<D: hal::BlockDev>(dev: &D) -> Option<Owner> {
     let mut sec = [0u8; 512];
     dev.read_block(0, &mut sec).ok()?;
-    let p1 = crate::store::parse_mbr(&sec)[0].start;
+    let p1 = crate::store::parse_mbr(&sec)[0].start; #[cfg(all(feature = "cloud", not(feature = "cm5")))] let p1 = crate::clouddisk::boot_start(dev, p1);
     if p1 == 0 {
         return None;
     }

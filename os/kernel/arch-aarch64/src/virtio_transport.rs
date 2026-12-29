@@ -104,7 +104,7 @@ impl Transport {
     }
 
     #[cfg(feature = "pci")]
-    fn find_pci(device_type: u32) -> Option<Transport> {
+    pub(crate) fn find_pci(device_type: u32) -> Option<Transport> {
         use crate::mmu::Mmu;
         let ecam = crate::pci::Ecam::open()?;
         // Modern-only device id = 0x1040 + type (what OCI exposes; transitional ids are not

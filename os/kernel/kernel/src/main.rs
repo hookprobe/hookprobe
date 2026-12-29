@@ -8412,7 +8412,7 @@ pub extern "C" fn kmain() -> ! {
 
     // ADR 0047 D2: a `mcserve` build boots straight into the device's Mission Control service
     // (IPS-gated datapath + evidence + the UI/API over HTTP). Never returns.
-    #[cfg(feature = "mcserve")]
+    #[cfg(all(feature = "cloud", not(feature = "cm5")))] let _ = clouddisk::selftest(); /* the machine's own disk */ #[cfg(feature = "mcserve")]
     mcserve::run();
 
     // --- P-wx: MULTI-BLOCK W^X proof ----------------------------------------
@@ -23683,6 +23683,8 @@ fn p_asid_reclaim() -> bool {
 
 // KR-3 (3)+(4), ADR 0071 C1 (bench kr3): the Conductor delegation keys and the conductor_sign EL1 service. Declared last
 // so the shipping build's line numbers do not move.
+#[cfg(all(feature = "cloud", not(feature = "cm5")))]
+mod clouddisk; // the machine's own disk behind virtio-scsi (Oracle A1)
 #[cfg(feature = "kr3")]
 mod condsign;
 

@@ -12,7 +12,7 @@ mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd) # absolute: the builds below cd into sub-crates
 [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
 SYSROOT=$(rustc --print sysroot)
-OBJCOPY=$(find "$SYSROOT" -name llvm-objcopy -type f | head -1)
+OBJCOPY=$(find "$SYSROOT" \( -name llvm-objcopy -o -name rust-objcopy \) -type f | head -1)
 [ -x "$OBJCOPY" ] || { echo "llvm-objcopy not found (rustup component add llvm-tools)" >&2; exit 2; }
 
 if [ "${PROBE_ONLY:-0}" = 1 ]; then

@@ -788,7 +788,7 @@ pub fn run() -> ! {
     st.set_clock(rtc_epoch_secs() * 1000, t0, frq);
     // Owner verifier from the attached boot disk's OWNER.TXT (ADR 0037 D3 (retired 2026-11-12; see in part 0051 / 0054 / 0058 / 0059)); none = unclaimed.
     let owner = arch_aarch64::virtio_blk::VirtioBlk::open().and_then(|d| crate::mcauth::load_owner(&d));
-    set_owner(owner);
+    #[cfg(all(feature = "cloud", not(feature = "cm5")))] let owner = owner.or_else(|| crate::clouddisk::disk().and_then(crate::mcauth::load_owner)); set_owner(owner);
     kprint!(" [MC] owner: {}\n", if owner.is_some() { "CLAIMED (OWNER.TXT verifier loaded) — sign-in required" } else { "UNCLAIMED — every protected route refuses (flash with the owner key)" });
     // R6 = D, QEMU ONLY (this fn is `not(cm5)`): an owner PUBLIC key from the test boot disk (MGMTPK.TXT, 64 hex) stands
     // in for an enrolled K_own — QEMU has no DataVolume to enroll into — so mc-e2e can send real HQMGMT1 envelopes
@@ -800,7 +800,7 @@ pub fn run() -> ! {
     }
     // ADR 0051: the EL0 TLS server + MCTLS.CRT from the same boot disk (before the node: it decides :443).
     #[cfg(feature = "mctls")]
-    crate::tlshost::bring_up(arch_aarch64::virtio_blk::VirtioBlk::open().as_ref());
+    { #[cfg(all(feature = "cloud", not(feature = "cm5")))] crate::tlshost::bring_up(crate::clouddisk::disk()); #[cfg(not(all(feature = "cloud", not(feature = "cm5"))))] crate::tlshost::bring_up(arch_aarch64::virtio_blk::VirtioBlk::open().as_ref()); }
     let _ = crate::tlshost::probe_selftest(); // autoheal harness H4b: the functional probe of el0-tlshost
     let _ = crate::lansvc::selftest(); // ADR 0050 D4 step 2 (loads the EL0 LAN-services server)
     let _ = crate::el0srv::selftest(); // ADR 0065 step 2: the resident EL0 driver substrate (el0-wifi + a fake device)
