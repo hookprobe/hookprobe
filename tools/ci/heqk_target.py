@@ -44,12 +44,14 @@ def check(workspace):
     # from the root: os/kernel/.cargo/config.toml would build the core library anew
     manifest = ["--manifest-path", os.path.join(workspace, "Cargo.toml"), "--locked"]
     cargo = ["cargo", "+" + pinned()]
+    # a relative one is meant from the workspace, as when cargo runs there
+    env = {**os.environ, "CARGO_TARGET_DIR": os.path.join(ROOT, workspace, os.environ.get("CARGO_TARGET_DIR", "target"))}
     found = subprocess.run([*cargo, "metadata", "--format-version", "1", "--no-deps", *manifest], cwd=ROOT, check=True, stdout=subprocess.PIPE)
     names = bare(json.loads(found.stdout))
     if not names:
         print(f"heqk target: {workspace}: no library for heqk found, which cannot be right")
         return False
-    done = subprocess.run([*cargo, "check", "--lib", "--target", TARGET, *manifest, *[a for n in names for a in ("-p", n)]], cwd=ROOT)
+    done = subprocess.run([*cargo, "check", "--lib", "--target", TARGET, *manifest, *[a for n in names for a in ("-p", n)]], cwd=ROOT, env=env)
     print(f"heqk target: {workspace}: {len(names)} libraries, {'ok' if done.returncode == 0 else 'FAIL'}: {' '.join(names)}")
     return done.returncode == 0
 
