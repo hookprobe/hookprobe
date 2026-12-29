@@ -14,6 +14,7 @@ type W = Watch<4>;
 
 #[test]
 fn guessing() {
+    assert_eq!((SOON, HOUR, DAY), (600, 3_600, 86_400));
     let mut w = W::new();
     for i in 0..9 {
         assert_eq!(w.see(Seen::Refused, ip(1), 100 + i, true), [None; 2]);
