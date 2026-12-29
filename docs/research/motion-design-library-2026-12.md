@@ -125,7 +125,7 @@ against 33. It would add 33 packages, and its last release is two years old. Its
 | Twelve examples: code, film, picture, sound | Built. Two were drawn a second time, and the pictures were identical |
 | 20 references with links | Pages read. No film watched and measured |
 | Seven skills in `.claude/skills/` | Written, and a test checks that what they name exists. Not yet used in real work |
-| Check: rules K2 and A2, 16 tests | Built, in gate g0. While we worked, A2 stopped us once: an example had been changed after it was recorded |
+| Check: rules K2 and A2, 17 tests | Built, in gate g0. While we worked, A2 stopped us once: an example had been changed after it was recorded |
 | Search, catalogue page, comparison with older films, study of a film | Built and used |
 | The benchmark | Drawn: A, B, C, and B with the notes from Motion Canvas. The operator chose A, and B to explain |
 | [ADR 0098](../adr/0098-motion-library.md), the chapter | Proposed. Only the way to make films is decided |
@@ -139,4 +139,6 @@ grow in the middle of the network. Both were invisible in every single picture t
 - **Nobody has heard the sound.** It begins at the right pictures; if it is good, a person must say.
 - **The quality is a draft:** 960 × 540 for the examples and 1280 × 720 for the benchmark, with 16 samples.
 - **The times** were measured while other drawings ran. They compare the ways, and they are no promise. B was drawn once more after that, because some points had crossed a line of text.
-- **The device** in three examples is the model of "Follow the Dot". If that film changes it, those examples must be looked at again. The fingerprint does not see that; a test only sees when the model has moved.
+- **The device** in three examples is the model of "Follow the Dot". If that film changes it, those examples must be looked at again, and the fingerprint does not
+  see that. A test only sees when the device needs a name that our kit does not give it. We added that test because it happened: the finished film uses one colour and one measure more, and all three examples
+  stopped, while git saw no conflict and our tests were green.

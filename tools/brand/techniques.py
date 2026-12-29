@@ -6,11 +6,13 @@ records.py asks here for rule K2 (the entry is whole) and lint.py for rule A2 (t
 are the ones that somebody looked at). library.py finds, draws and compares. The words are in brand/11-motion-library.md. Standard library only.
 """
 import ast
+import builtins
 import hashlib
 import json
 import os
 import pathlib
 import re
+import symtable
 
 import story
 
@@ -151,3 +153,35 @@ def rows(kinds: dict, category: str) -> list:
 def reference_rows(kinds: dict) -> list:
     return [[f"[{r['title'].replace('|', '/')}]({r['link']})", r["creator"], r["shows"], r["adapt"], "Nothing" if not r["needs"] else ", ".join(r["needs"]), r["state"]]
             for r in sorted(kinds.get("references", {}).values(), key=lambda r: (r["creator"].lower(), r["title"])) if not form(r, "references") and r["state"] != "dropped"]
+
+
+# ── the device of "Follow the Dot" ────────────────────────────────────────────
+def needs(source):
+    """The names that a piece of Python uses and does not make itself."""
+    used, made = set(), set(dir(builtins))
+
+    def look(table, top):
+        for s in table.get_symbols():
+            if top and (s.is_assigned() or s.is_imported() or s.is_namespace()):
+                made.add(s.get_name())
+            elif top or s.is_global():
+                used.add(s.get_name())
+        for inner in table.get_children():
+            look(inner, False)
+    look(symtable.symtable(source, "the device", "exec"), True)
+    return used - made
+
+
+def device_source(text, given):
+    """The device out of film_journey.py: its two parts, and before them the plain constants of that file which they use.
+    `given` are the names that the caller brings. What nobody brings is an error here, and not in the middle of a drawing."""
+    parts = [re.search(rf"^# ── {a}.*?(?=^# ── )", text, re.S | re.M) for a in ("the device: measured", "the device ──")]
+    if not all(parts):
+        raise ValueError("film_journey.py has no device in the places where we look for it")
+    source = "\n".join(p.group(0) for p in parts)
+    while missing := sorted(needs(source) - set(given)):
+        lines = [re.search(rf"^{name} = .+$", text, re.M) for name in missing]
+        if not all(lines):
+            raise ValueError("the device in film_journey.py uses names that nobody gives it: " + ", ".join(n for n, line in zip(missing, lines) if not line))
+        source = "\n".join(line.group(0) for line in lines) + "\n" + source
+    return source

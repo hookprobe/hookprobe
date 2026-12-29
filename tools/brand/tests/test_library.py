@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """The motion library: an entry must be whole, a tested one must be what somebody looked at, and an approved one must not change."""
+import ast
 import copy
 import hashlib
 import json
@@ -149,11 +150,22 @@ class OurOwn(unittest.TestCase):
     def test_sound_is_only_tested_when_somebody_heard_it(self):
         self.assertEqual({r["state"] for r in te.load(ROOT).values() if r["category"] == "sound"}, {"proposed"})
 
-    def test_the_device_is_where_the_kit_looks_for_it(self):
-        """film_kit.py reads the one model of the device out of film_journey.py, between two headings."""
-        text = lint.read(ROOT, "tools/brand/film_journey.py")
-        for a in ("the device: measured", "the device ──"):
-            self.assertRegex(text, rf"(?m)^# ── {a}")
+    def test_the_kit_gives_the_device_every_name_it_uses(self):
+        """film_kit.py reads the one model of the device out of film_journey.py. A new name there would stop our examples, and only Blender would say so."""
+        kit = ast.parse(lint.read(ROOT, "tools/brand/film_kit.py"))
+        given = next({k.value for k in n.value.keys} for n in ast.walk(kit) if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "space")
+        source = te.device_source(lint.read(ROOT, "tools/brand/film_journey.py"), given)
+        self.assertEqual(te.needs(source) - given, set())
+
+    def test_a_name_that_nobody_gives_is_an_error_at_once(self):
+        text = "WIDE = 4 * MANY\nMANY = 8\nA, B = 1, 2\n# ── the device: measured\nx = WIDE\n# ── the dots\n# ── the device ──\ny = add(x)\n# ── the end\n"
+        self.assertEqual(te.device_source(text, {"add"}).splitlines()[:2], ["MANY = 8", "WIDE = 4 * MANY"])
+        with self.assertRaisesRegex(ValueError, "nobody gives it: add"):
+            te.device_source(text, set())
+        with self.assertRaisesRegex(ValueError, "nobody gives it: B"):
+            te.device_source(text.replace("y = ", "y = B + "), {"add"})
+        with self.assertRaisesRegex(ValueError, "no device"):
+            te.device_source("", set())
 
     def test_the_skills_name_what_exists(self):
         folder, names = os.path.join(ROOT, ".claude/skills"), set(te.load(ROOT))

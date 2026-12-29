@@ -60,7 +60,7 @@
   "tested": {
     "day": "2026-12-29",
     "with": "Blender 5.3.0",
-    "code": "dbb9d4b7f0851136",
+    "code": "ab10656b9f1cdcba",
     "seen": "White light walks from dot to dot, turns a corner, and the lit dot answers. The camera goes with it and rests square"
   }
 }

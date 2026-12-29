@@ -8,7 +8,6 @@ before, so `Stage.draw` calculates all of it first and draws afterwards: then a 
 import json
 import math
 import os
-import re
 import sys
 
 import bpy
@@ -18,6 +17,7 @@ from mathutils import Euler, Vector
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import film_moves as mv  # noqa: E402
+import techniques  # noqa: E402
 
 LENS, SENSOR = 50.0, 36.0
 
@@ -388,14 +388,14 @@ class Stage:
         there, so there is one device and not two. Millimetres; returns its named places."""
         with open(os.path.join(HERE, "film_journey.py"), encoding="utf-8") as fh:
             text = fh.read()
-        parts = [re.search(rf"^# ── {a}.*?(?=^# ── )", text, re.S | re.M) for a in ("the device: measured", "the device ──")]
-        if not all(parts):
-            raise SystemExit("film_journey.py has no device in the places where the kit looks for it")
-        space = {"bpy": bpy, "np": np, "math": math, "Vector": Vector, "Glide": mv.Glide, "lerp": mv.lerp, "linear": linear, "GROUND": self.GROUND, "LIT": self.LIT, "nodes_of": self.nodes_of,
-                 "add": lambda name, data, where=None, at=(0, 0, 0): self.add(name, data, at),
-                 "solid": lambda name, colour, rough=0.5, metal=0.0, shine=0.5, bump=0.0: self.solid(name, colour, rough, metal, shine)}
-        for p in parts:
-            exec(compile(p.group(0), "film_journey.py, the device", "exec"), space)  # noqa: S102  our own file, beside this one
+
+        def add(name, data, where=None, at=(0, 0, 0)):                  # that film has more places than the board: what belongs there stays out of our picture
+            return self.add(name, data, at) if where in (None, "board") else bpy.data.objects.new(name, data)
+        space = {"bpy": bpy, "np": np, "math": math, "Vector": Vector, "Glide": mv.Glide, "lerp": mv.lerp, "linear": linear, "GROUND": self.GROUND, "LIT": self.LIT, "EVENT": self.EVENT,
+                 "nodes_of": self.nodes_of, "add": add, "solid": lambda name, colour, rough=0.5, metal=0.0, shine=0.5, bump=0.0: self.solid(name, colour, rough, metal, shine)}
+        exec(compile(techniques.device_source(text, space), "film_journey.py, the device", "exec"), space)  # noqa: S102  our own file, beside this one
+        if "HOT" in space:                                              # its ring can be red for a while. Here it is gold
+            space["HOT"].default_value = 0.0
         return space
 
     # the eye
