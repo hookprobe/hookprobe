@@ -34,8 +34,10 @@ Two more things arrive in pieces and are joined here:
   lives, and is in the first track of its sender. A sender of pages alone therefore
   costs no followed transmitter its entry; five of them cost one of the five its pages.
 
-**Not called by the kernel.** The layouts are the ones heqk's CYW43455 drivers already read
-on CM5, checked against Linux `hci.h` and brcmfmac `fwil_types.h`. The extended report's
+**Called by the kernel in a bench build only.** With the feature `ridtap`, which the shipping
+image refuses, `os/kernel/el0-ridtap` runs `Ingest<16>` on one scan event per call and answers
+with counts. That has run in QEMU on the events of `replay`, not on a CM5. The layouts are the
+ones heqk's CYW43455 drivers already read on CM5, checked against Linux `hci.h` and brcmfmac `fwil_types.h`. The extended report's
 status bits and the way a host joins fragments follow Zephyr's `hci_types.h` and host
 `scan.c` (Apache-2.0); no code from them is here. Only inputs built from those layouts have
 been parsed — no capture from a real controller, chip or aircraft.
