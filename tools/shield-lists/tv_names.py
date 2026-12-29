@@ -48,7 +48,7 @@ def propose(tables, ours):
         if len({MAKER[tv][0] for tv in often}) < MAKERS: c["two makers, not often enough"] += 1; continue
         v = G.verdict(n, ours)
         if v == "blocked": c["already blocked by our list"] += 1; continue
-        if v != "passed": c["excepted by us on purpose"] += 1; continue
+        if v != "passed": c["on our never-block or exception list"] += 1; continue
         if platform(n): c["below a platform domain"] += 1; continue
         systems = {MAKER[tv][1] for tv in often}
         out.append((n, len(often), len({MAKER[tv][0] for tv in often}), min(often.values()), "both systems" if len(systems) == 2 else "Google TV only"))
@@ -68,7 +68,7 @@ def selftest():
     assert p[1][1:] == (2, 2, 5, "both systems") and p[0][4] == "Google TV only"                 # the same row twice counts once; system named
     assert c["below a platform domain"] == 1 and c["already blocked by our list"] == 1 and c["one maker only"] == 1    # s.example: two Sony sets are one maker
     assert c["two makers, not often enough"] == 2                                                # rare (2 hours on one), burst (40 minutes are one hour)
-    assert c["excepted by us on purpose"] == 1 and c["names"] == 8 and c["stopped on the data that found them, name-minutes"] == 6 + 5 + 7 + 7 and platform("a.b.goog") and not platform("notgoogle.com")
+    assert c["on our never-block or exception list"] == 1 and c["names"] == 8 and c["stopped on the data that found them, name-minutes"] == 6 + 5 + 7 + 7 and platform("a.b.goog") and not platform("notgoogle.com")
     print("PASS")
 
 

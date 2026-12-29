@@ -85,7 +85,7 @@ One run, after the intel-data session's entry was on main (`b0d8d4c11`) and the 
 | two makers, but not in five hours on each | 171 |
 | below a platform domain of section 8 | 56 |
 | already blocked by our list | 35 |
-| excepted by us on purpose | 2 |
+| on the builder's never-block list (connection checks and the like; both also lie below platform domains) | 2 |
 | **proposed by the rule** | **5** |
 
 The five, all seen on both systems (the Fire TV and the TCL), none with a label of a single TV:
@@ -107,3 +107,5 @@ The five, all seen on both systems (the Fire TV and the TCL), none with a label 
 - The platform list missed two domains of services it already named. Both were caught by section 4, as the plan foresaw.
 
 **What is spent:** the five tables for this rule. Loosening it now (one maker, fewer hours) on the same tables would be choosing the rule after seeing what it returned; I saw the counts above and the five names, no other name. A second attempt would need a new plan, the intel-data session's answer, and a way to test on a TV, which is the real limit: a name that only one maker's TVs call cannot be told from that maker's own service without one.
+
+**Recounted by the intel-data session** with its own program written from the plan's text: the same five names and the same counts (its entry `847753da44adc46f9e444eb9294864c0bbff2a5b`). It accepted leaving the reader out. The program's line for the two names was renamed afterwards; the run itself is unchanged.
