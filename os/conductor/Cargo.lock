@@ -669,6 +669,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hsde-query"
+version = "0.0.26"
+dependencies = [
+ "hsde-store",
+]
+
+[[package]]
 name = "hsde-store"
 version = "0.0.26"
 dependencies = [

@@ -20,6 +20,7 @@ hsp-core = { path = "../hsp-core" }
 hsp-client = { path = "../hsp-client" }
 app-rights = { path = "../app-rights" }
 hsde-store = { path = "../hsde-store" }
+hsde-query = { path = "../hsde-query" }
 hpsf = { path = "../hpsf", features = ["sim"] }
 sha2 = { version = "0.10", default-features = false }
 
@@ -115,6 +116,13 @@ bench = false
 [[bin]]
 name = "hsde_log"
 path = "fuzz_targets/hsde_log.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hsde_query"
+path = "fuzz_targets/hsde_query.rs"
 test = false
 doc = false
 bench = false

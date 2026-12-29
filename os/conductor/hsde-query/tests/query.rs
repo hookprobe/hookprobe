@@ -1,0 +1,518 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! Every answer is compared with a plain counter that shares no code with the engine, on random events and random questions.
+use hsde_query::*;
+use hsde_store::intake::*;
+use hsde_store::log::*;
+use std::collections::BTreeMap;
+
+#[derive(Default, Clone)]
+struct Mem(BTreeMap<u64, Page>);
+impl Store for Mem {
+    type Error = ();
+    fn get(&mut self, key: u64, out: &mut Page) -> Result<bool, ()> {
+        Ok(self.0.get(&key).map(|p| *out = *p).is_some())
+    }
+    fn put(&mut self, key: u64, page: &Page) -> Result<(), ()> {
+        self.0.insert(key, *page);
+        Ok(())
+    }
+    fn commit(&mut self) -> Result<(), ()> {
+        Ok(())
+    }
+}
+
+struct Rng(u64);
+impl Rng {
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.0 >> 33) % n
+    }
+}
+
+const KEY: [u64; 2] = [3, 4];
+type Said = Result<(Answer, Vec<Group>), Stop<()>>;
+
+fn run(mut r: Run, log: &Log, m: &mut Mem) -> Result<Answer, Stop<()>> {
+    let mut b = [0; PAGE];
+    loop {
+        if let Some(a) = r.step(log, m, &mut b)? {
+            assert_eq!(r.step(log, m, &mut b), Err(Stop::Ended));
+            return Ok(a);
+        }
+    }
+}
+fn count(log: &Log, m: &mut Mem, right: Right, w: &Which, how: Count, places: usize) -> Said {
+    // rubbish from the question before
+    let mut t = vec![Group { key: [1; BY], count: 9, ..Group::default() }; places];
+    let a = Run::count(log, right, w, how, &mut t, KEY, 10_000).and_then(|r| run(r, log, m));
+    match a {
+        Ok(a) => {
+            assert!(t[a.rows..].iter().all(|g| *g == Group::default()));
+            t.truncate(a.rows);
+            Ok((a, t))
+        }
+        Err(e) => Err(e),
+    }
+}
+fn events(log: &Log, m: &mut Mem, right: Right, w: &Which, places: usize) -> Result<(Answer, Vec<Saved>), Stop<()>> {
+    let rubbish = Saved { event: event(Kind::Flow, 1, 1, 1, 1), source: 0, tenant: 1, observed: true, received: 1 };
+    let mut l = vec![Some(rubbish); places];
+    let a = run(Run::events(log, right, w, &mut l, 10_000)?, log, m)?;
+    assert!(l[a.rows..].iter().all(|e| e.is_none()));
+    Ok((a, l.into_iter().flatten().collect()))
+}
+
+const ALL: Which = Which { from: 0, to: u64::MAX, kinds: &Kind::ALL, tests: &[] };
+const BY_DEVICE: Count = Count { by: [Some(Field::Device), None, None], sum: None, order: Order::Key };
+
+fn event(kind: Kind, start: u32, seq: u64, occurred: u64, device: u32) -> Event {
+    Event { kind, schema: 1, clock: if occurred == 0 { Clock::Unknown } else { Clock::Network }, start, seq, occurred, device, body: [seq as u32; BODY] }
+}
+fn writer(source: u8, tenant: u16) -> Writer {
+    Writer::new(source, tenant, true, &Kind::ALL)
+}
+
+/// The plain counter: every event in a list, every question a loop over all of it.
+struct Plain(Vec<(u16, Event)>);
+impl Plain {
+    fn part(f: Field, e: &Event) -> u64 {
+        match f {
+            Field::Kind => match e.kind {
+                Kind::Detection => 1,
+                Kind::Action => 2,
+                Kind::SignIn => 3,
+                Kind::Flow => 4,
+                Kind::Name => 5,
+            },
+            Field::Device => e.device as u64,
+            Field::Body(i) => e.body[i as usize] as u64,
+            Field::Step(ms) => e.occurred / ms,
+        }
+    }
+    fn fits(&self, tenant: u16, w: &Which) -> (Vec<Event>, u64) {
+        let mut undated = 0;
+        let mut found = vec![];
+        for (t, e) in &self.0 {
+            let mut ok = *t == tenant && w.kinds.contains(&e.kind);
+            for x in w.tests {
+                let v = Self::part(x.field, e);
+                let inside = v >= x.low && v <= x.high;
+                ok = ok && if x.not { !inside } else { inside };
+            }
+            if ok && e.clock == Clock::Unknown {
+                undated += 1;
+            } else if ok && e.occurred >= w.from && e.occurred < w.to {
+                found.push(*e);
+            }
+        }
+        (found, undated)
+    }
+    fn groups(of: &[Event], how: Count) -> Vec<Group> {
+        let mut all: BTreeMap<[u64; BY], Vec<&Event>> = BTreeMap::new();
+        for e in of {
+            let part = |i: usize| how.by[i].map(|f| Self::part(f, e)).unwrap_or(0);
+            all.entry([part(0), part(1), part(2)]).or_default().push(e);
+        }
+        let mut rows: Vec<Group> = all
+            .into_iter()
+            .map(|(key, e)| Group {
+                key,
+                count: e.len() as u64,
+                sum: how.sum.map(|i| e.iter().map(|e| e.body[i as usize] as u64).sum()).unwrap_or(0),
+                first: e.iter().map(|e| e.occurred).min().unwrap(),
+                last: e.iter().map(|e| e.occurred).max().unwrap(),
+            })
+            .collect();
+        // stable: equal rows stay in the order of their keys
+        match how.order {
+            Order::Count => rows.sort_by_key(|g| std::cmp::Reverse(g.count)),
+            Order::Sum => rows.sort_by_key(|g| std::cmp::Reverse(g.sum)),
+            Order::Last => rows.sort_by_key(|g| std::cmp::Reverse(g.last)),
+            Order::Key => {}
+        }
+        rows
+    }
+}
+
+fn filled(r: &mut Rng, ring: u64) -> (Log, Mem, Plain) {
+    let mut m = Mem::default();
+    let mut log = Log::open(&mut m, ring).unwrap();
+    let mut i = Box::new(Intake::<256>::new());
+    let mut seq = [0u64; 3];
+    let mut now = 0;
+    for _ in 0..2 + r.below(12) {
+        for _ in 0..r.below(150) {
+            now += r.below(5);
+            let s = r.below(3) as usize;
+            seq[s] += 1;
+            let e = Event {
+                kind: Kind::ALL[r.below(5) as usize],
+                schema: 1,
+                clock: [Clock::Unknown, Clock::Own, Clock::Network][r.below(10).min(2) as usize],
+                start: 1,
+                seq: seq[s],
+                occurred: 1_000 + r.below(2_000),
+                device: r.below(6) as u32,
+                body: std::array::from_fn(|_| if r.below(9) == 0 { u32::MAX } else { r.below(4) as u32 }),
+            };
+            let e = Event { occurred: if e.clock == Clock::Unknown { 0 } else { e.occurred }, ..e };
+            assert_eq!(i.take(&writer(s as u8, [7, 7, 8][s]), &e.write(), now), Taken::Kept);
+        }
+        log.save(&mut m, &mut i, now).unwrap();
+    }
+    // the log's own tests show that it holds what was saved; here it says what is still in the ring
+    let mut b = [0; PAGE];
+    let mut plain = vec![];
+    for p in log.pages() {
+        for (_, e) in log.read(&mut m, p, &mut b).unwrap() {
+            if let Entry::Event(s) = e {
+                plain.push((s.tenant, s.event));
+            }
+        }
+    }
+    if log.pages().start == 0 {
+        assert_eq!(plain.len() as u64, seq.iter().sum::<u64>());
+    }
+    (log, m, Plain(plain))
+}
+
+#[test]
+fn every_answer_equals_the_plain_counter() {
+    let mut r = Rng(11);
+    let (mut asked, mut some, mut full) = (0, 0, 0);
+    for _ in 0..150 {
+        let ring = [5u64, 8, 60][r.below(3) as usize];
+        let (log, mut m, plain) = filled(&mut r, ring);
+        for _ in 0..60 {
+            let tenant = [7, 7, 7, 8, 8, 9][r.below(6) as usize];
+            let one = r.below(2) == 0;
+            let k: Vec<Kind> = if one { vec![Kind::ALL[r.below(5) as usize]] } else { Kind::ALL.into_iter().filter(|_| r.below(3) > 0).chain([Kind::Flow]).collect() };
+            let single = k.iter().all(|x| *x == k[0]);
+            let field = |r: &mut Rng, step: bool| match r.below(if step { 4 } else { 3 }) {
+                0 => Field::Device,
+                1 if single => Field::Body(r.below(8) as u8),
+                3 => Field::Step(1 + r.below(900)),
+                _ => Field::Kind,
+            };
+            let tests: Vec<Test> = (0..r.below(5).saturating_sub(2))
+                .map(|_| {
+                    let low = r.below(4);
+                    Test { field: field(&mut r, false), low, high: if r.below(4) == 0 { u64::MAX } else { low + r.below(3) }, not: r.below(3) == 0 }
+                })
+                .collect();
+            let from = r.below(3_200);
+            let w = Which { from, to: from + 1 + r.below(2_500), kinds: &k, tests: &tests };
+            let sum = (single && r.below(2) == 0).then(|| r.below(8) as u8);
+            let order = [Order::Count, Order::Key, Order::Last, Order::Sum][r.below(if sum.is_some() { 4 } else { 3 }) as usize];
+            let by = [0, 1, 1].map(|i| (r.below(3) > i).then(|| field(&mut r, true)));
+            let how = Count { by, sum, order };
+            let right = Right::new(tenant, &Kind::ALL, &[0, 1]);
+
+            let (want, undated) = plain.fits(tenant, &w);
+            let rows = Plain::groups(&want, how);
+            let places = 1 + r.below(80) as usize;
+            let got = count(&log, &mut m, right, &w, how, places);
+            asked += 1;
+            if rows.len() > places - places / 8 {
+                assert_eq!(got, Err(Stop::Groups));
+                full += 1;
+            } else {
+                let (a, got) = got.unwrap();
+                assert_eq!(got, rows, "{w:?} {how:?}");
+                assert_eq!((a.events, a.undated, a.upto), (want.len() as u64, undated, log.next()));
+                assert_eq!(a.own_clock, want.iter().filter(|e| e.clock == Clock::Own).count() as u64);
+                some += usize::from(!rows.is_empty());
+            }
+            let (a, list) = events(&log, &mut m, right, &w, places).unwrap();
+            let newest: Vec<Event> = want.iter().rev().take(places).copied().collect();
+            assert_eq!(list.iter().map(|s| s.event).collect::<Vec<_>>(), newest);
+            assert_eq!((a.events, a.rows), (want.len() as u64, newest.len()));
+        }
+    }
+    println!("{asked} questions, {some} with an answer that is not empty, {full} with too many groups");
+    assert!(some > asked / 3 && full > 100);
+}
+
+/// The answer to one tenant is the same whatever the other one does, as long as it fits the ring.
+#[test]
+fn nothing_of_another_tenant_shows() {
+    let build = |other: u64| {
+        let mut m = Mem::default();
+        let mut log = Log::open(&mut m, 40).unwrap();
+        let mut i = Intake::<64>::new();
+        for n in 1..=40u64 {
+            if n % 4 != 0 {
+                i.take(&writer(0, 7), &event(Kind::Flow, 1, n, 1_000 + n, n as u32 % 5).write(), n);
+            }
+            if other > 0 {
+                // it lies about its time, loses events, and brings what cannot be read
+                i.take(&writer(1, 8), &event(Kind::Flow, 1, n * other, other * 1_000_000 + n, 1).write(), n);
+                i.take(&writer(1, 8), &[255; RECORD], n);
+            }
+            if n % 10 == 0 {
+                log.save(&mut m, &mut i, n).unwrap();
+            }
+        }
+        let right = Right::new(7, &Kind::ALL, &[0]);
+        [ALL, Which { from: 1_010, to: 1_030, ..ALL }].map(|w| {
+            let (mut a, rows) = count(&log, &mut m, right, &w, BY_DEVICE, 64).unwrap();
+            assert!(a.upto > 30);
+            a.upto = 0;
+            let (mut b, list) = events(&log, &mut m, right, &w, 64).unwrap();
+            b.upto = 0;
+            (a, rows, b, list)
+        })
+    };
+    let alone = build(0);
+    assert!(alone[0].0.lost + alone[0].0.lost_undated == 9 && alone[1].0.lost > 0 && alone[1].0.lost < 9, "{:?}", alone[1].0);
+    assert_eq!(alone, build(1));
+    assert_eq!(alone, build(3));
+}
+
+#[test]
+fn what_is_not_a_question_or_not_allowed() {
+    let mut m = Mem::default();
+    let mut log = Log::open(&mut m, 9).unwrap();
+    let mut i = Intake::<128>::new();
+    for n in 1..=120 {
+        i.take(&writer(0, 7), &event(Kind::Flow, 1, n, 50, n as u32).write(), n);
+    }
+    log.save(&mut m, &mut i, 1).unwrap();
+    let right = Right::new(7, &[Kind::Flow, Kind::Name], &[0]);
+    let flow = Which { kinds: &[Kind::Flow], ..ALL };
+    let mut ask = |w: &Which, how: Count| count(&log, &mut m, right, w, how, 200).map(|x| x.0.events);
+    assert_eq!(ask(&flow, BY_DEVICE), Ok(120));
+    assert_eq!(ask(&Which { kinds: &[Kind::Flow, Kind::Name], ..flow }, BY_DEVICE), Ok(120));
+    assert_eq!(ask(&Which { kinds: &[Kind::Flow, Kind::SignIn], ..flow }, BY_DEVICE), Err(Stop::Right), "not answered with less");
+    let t = |field, low, high| [Test { field, low, high, not: false }];
+    let many = [t(Field::Device, 0, 1)[0]; TESTS + 1];
+    let q = Err(Stop::Question);
+    assert_eq!(ask(&Which { from: 5, to: 5, ..flow }, BY_DEVICE), q);
+    assert_eq!(ask(&Which { kinds: &[], ..flow }, BY_DEVICE), q);
+    assert_eq!(ask(&Which { tests: &many, ..flow }, BY_DEVICE), q);
+    assert_eq!(ask(&Which { tests: &many[..TESTS], ..flow }, BY_DEVICE), Ok(1));
+    assert_eq!(ask(&Which { tests: &t(Field::Device, 2, 1), ..flow }, BY_DEVICE), q);
+    assert_eq!(ask(&Which { tests: &t(Field::Body(8), 0, 1), ..flow }, BY_DEVICE), q);
+    assert_eq!(ask(&Which { tests: &t(Field::Step(60), 0, 1), ..flow }, BY_DEVICE), q);
+    assert_eq!(ask(&Which { kinds: &[Kind::Flow, Kind::Name], tests: &t(Field::Body(1), 0, 1), ..flow }, BY_DEVICE), q, "it means another thing in each kind");
+    let two = Which { kinds: &[Kind::Flow, Kind::Name], ..flow };
+    for how in [Count { by: [None, None, Some(Field::Step(0))], ..BY_DEVICE }, Count { by: [None, None, Some(Field::Body(8))], ..BY_DEVICE }, Count { sum: Some(8), ..BY_DEVICE }, Count { order: Order::Sum, ..BY_DEVICE }] {
+        assert_eq!(ask(&flow, how), q, "{how:?}");
+    }
+    assert_eq!(ask(&two, Count { sum: Some(1), ..BY_DEVICE }), q);
+    assert_eq!(count(&log, &mut m, right, &flow, BY_DEVICE, 0), q.map(|_: u64| unreachable!()));
+    assert!(matches!(events(&log, &mut m, right, &flow, 0), Err(Stop::Question)));
+    // three pages: known before anything is read
+    let mut table = [Group::default(); 9];
+    assert!(matches!(Run::count::<()>(&log, right, &flow, BY_DEVICE, &mut table, KEY, 2), Err(Stop::Pages(3))));
+    assert!(Run::count::<()>(&log, right, &flow, BY_DEVICE, &mut table, KEY, 3).is_ok());
+    // no part of an answer stays behind
+    let mut b = [0; PAGE];
+    let mut r = Run::count::<()>(&log, right, &flow, BY_DEVICE, &mut table, KEY, 3).unwrap();
+    assert_eq!(r.step(&log, &mut m, &mut b), Err(Stop::Groups));
+    assert_eq!(r.step(&log, &mut m, &mut b), Err(Stop::Ended));
+    assert_eq!(table, [Group::default(); 9]);
+}
+
+fn all_entries(log: &Log, m: &mut Mem) -> usize {
+    let mut b = [0; PAGE];
+    log.pages().map(|p| log.read(m, p, &mut b).unwrap().count()).sum()
+}
+
+#[test]
+fn saves_go_on_while_a_question_runs() {
+    let mut m = Mem::default();
+    let mut log = Log::open(&mut m, 5).unwrap();
+    let mut i = Intake::<64>::new();
+    let mut n = 0;
+    let mut more = |log: &mut Log, m: &mut Mem, k: u64| {
+        for _ in 0..k {
+            n += 1;
+            i.take(&writer(0, 7), &event(Kind::Flow, 1, n, 50 + n, 1).write(), n);
+        }
+        log.save(m, &mut i, n).unwrap();
+    };
+    more(&mut log, &mut m, 60);
+    let (right, mut b) = (Right::new(7, &Kind::ALL, &[0]), [0; PAGE]);
+    let (mut l, mut l2) = ([None; 100], [None; 100]);
+    let mut r = Run::events::<()>(&log, right, &ALL, &mut l, 9).unwrap();
+    assert_eq!(r.step(&log, &mut m, &mut b), Ok(None));
+    more(&mut log, &mut m, 60);
+    let a = r.step(&log, &mut m, &mut b).unwrap().unwrap();
+    assert!(all_entries(&log, &mut m) > 100);
+    assert_eq!((a.events, a.rows, a.upto), (60, 60, 62), "the moment of the start");
+    assert_eq!(l[0].unwrap().event.seq, 60);
+    // five pages are full after this; the first goes while it is still to be read
+    let mut r = Run::events::<()>(&log, right, &ALL, &mut l2, 9).unwrap();
+    for _ in 0..3 {
+        more(&mut log, &mut m, 60);
+    }
+    assert_eq!(r.step(&log, &mut m, &mut b), Err(Stop::Overtaken));
+}
+
+#[test]
+fn an_answer_says_what_may_be_missing() {
+    let mut m = Mem::default();
+    let right = Right::new(7, &Kind::ALL, &[0]);
+    let mut b = [0; PAGE];
+    // three starts, an hour apart: events at 1000 + 10 n, received at 10 n
+    for start in 1..=3u32 {
+        let mut log = Log::open(&mut m, 4).unwrap();
+        let mut i = Intake::<64>::new();
+        let t0 = u64::from(start) * 1_000_000;
+        // number 5 never comes; it is noticed at 60. Number 9 has no time
+        for n in [1u64, 2, 3, 4, 6, 7, 8, 9] {
+            i.take(&writer(0, 7), &event(Kind::Name, start, n, if n == 9 { 0 } else { t0 + 10 * n }, 1).write(), 10 * n);
+            log.save(&mut m, &mut i, 10 * n).unwrap();
+        }
+    }
+    let log = Log::open(&mut m, 4).unwrap();
+    let mut ask = |from, to| count(&log, &mut m, right, &Which { from, to, ..ALL }, BY_DEVICE, 9).unwrap().0;
+    let a = ask(0, u64::MAX);
+    assert_eq!((a.events, a.undated, a.lost, a.lost_undated, a.restarts, a.damaged, a.older_gone), (21, 3, 3, 0, 2, 0, false));
+    // the loss was noticed at 60, and lies there and nowhere else
+    assert_eq!((ask(2_000_060, 2_000_061).lost, ask(2_000_061, 2_900_000).lost, ask(2_000_000, 2_000_060).lost), (1, 0, 0));
+    // the restart lies somewhere between the last event before and the first after
+    assert_eq!([ask(1_000_010, 1_000_080), ask(1_000_010, 1_000_081), ask(1_500_000, 1_500_001), ask(2_000_010, 2_000_011), ask(2_000_011, 2_000_080)].map(|a| a.restarts), [0, 1, 1, 1, 0]);
+    // the clock of a device is not everybody's
+    assert_eq!(a.own_clock, 0);
+
+    // one page cannot be read: the rest is answered, and it is said
+    let good = m.clone();
+    m.0.get_mut(&2).unwrap()[32 + ENTRY] ^= 255;
+    let (d, rows) = count(&log, &mut m, right, &ALL, BY_DEVICE, 9).unwrap();
+    assert_eq!((d.damaged, d.events, rows[0].count), (1, 14, 14));
+    m = good;
+
+    // the ring turns: the first start is gone
+    let mut log = Log::open(&mut m, 4).unwrap();
+    let mut i = Intake::<64>::new();
+    for n in 1..=60u64 {
+        i.take(&writer(0, 7), &event(Kind::Name, 4, n, 4_000_000 + n, 1).write(), n);
+    }
+    log.save(&mut m, &mut i, 60).unwrap();
+    assert_eq!(log.pages(), 1..5);
+    let mut ask = |from| count(&log, &mut m, right, &Which { from, ..ALL }, BY_DEVICE, 9).unwrap().0;
+    assert_eq!([ask(0), ask(2_000_009), ask(2_000_010), ask(3_000_000)].map(|a| a.older_gone), [true, true, false, false]);
+    // for a tenant without a single event nobody can say when it begins
+    let nobody = count(&log, &mut m, Right::new(9, &Kind::ALL, &[]), &ALL, BY_DEVICE, 9).unwrap().0;
+    assert!(nobody.older_gone && nobody.events == 0 && nobody.lost + nobody.lost_undated == 0);
+
+    // an empty log is answered too
+    let mut empty = Mem::default();
+    let log = Log::open(&mut empty, 4).unwrap();
+    let mut r = Run::events::<()>(&log, right, &ALL, &mut [None; 1], 0).map(|mut r| r.step(&log, &mut empty, &mut b)).unwrap();
+    assert_eq!(r.as_mut().unwrap().unwrap(), Answer { upto: 1, ..Answer::default() });
+}
+
+/// A loss before the first event of a start, and a loss of a source that is not the caller's.
+#[test]
+fn a_loss_without_a_place_in_time() {
+    let mut m = Mem::default();
+    let mut log = Log::open(&mut m, 4).unwrap();
+    let mut i = Intake::<64>::new();
+    i.take(&writer(0, 7), &event(Kind::Name, 1, 4, 5_000, 1).write(), 10);
+    i.take(&writer(7, 7), &event(Kind::Name, 1, 3, 5_000, 1).write(), 10);
+    log.save(&mut m, &mut i, 10).unwrap();
+    let ask = |m: &mut Mem, s: &[u8]| {
+        let a = count(&log, m, Right::new(7, &Kind::ALL, s), &Which { from: 1, to: 2, ..ALL }, BY_DEVICE, 9).unwrap().0;
+        (a.lost, a.lost_undated)
+    };
+    assert_eq!([ask(&mut m, &[]), ask(&mut m, &[0]), ask(&mut m, &[7]), ask(&mut m, &[0, 7, 200])], [(0, 0), (0, 3), (0, 2), (0, 5)]);
+}
+
+/// A loss is placed by the tenant's latest event before it, in the same start and with nothing unreadable between.
+#[test]
+fn a_loss_is_placed_by_what_is_known_there() {
+    let mut m = Mem::default();
+    let right = Right::new(7, &Kind::ALL, &[0]);
+    let at = |log: &Log, m: &mut Mem, from, to| {
+        let a = count(log, m, right, &Which { from, to, ..ALL }, BY_DEVICE, 9).unwrap().0;
+        (a.lost, a.lost_undated, a.restarts)
+    };
+    let mut log = Log::open(&mut m, 9).unwrap();
+    let mut i = Intake::<64>::new();
+    let put = |log: &mut Log, m: &mut Mem, i: &mut Intake<64>, start, seq, occurred, now| {
+        i.take(&writer(0, 7), &event(Kind::Name, start, seq, occurred, 1).write(), now);
+        log.save(m, i, now).unwrap();
+    };
+    // the clock is set right by a jump of a million; the loss comes after it
+    put(&mut log, &mut m, &mut i, 1, 1, 1_000, 10);
+    put(&mut log, &mut m, &mut i, 1, 2, 1_000_020, 20);
+    put(&mut log, &mut m, &mut i, 1, 4, 1_000_030, 30);
+    assert_eq!((at(&log, &mut m, 1_000, 2_000), at(&log, &mut m, 1_000_030, 1_000_031)), ((0, 0, 0), (1, 0, 0)));
+
+    // a new start counts from its own zero: its first loss has no place, though an event stood before the restart
+    let mut log = Log::open(&mut m, 9).unwrap();
+    let mut i = Intake::<64>::new();
+    put(&mut log, &mut m, &mut i, 2, 3, 2_000_000, 30);
+    assert_eq!(at(&log, &mut m, 1_000_030, 1_000_031), (1, 2, 1));
+
+    // a start without an event of the tenant: it may lie at any time after the last one
+    let mut log = Log::open(&mut m, 9).unwrap();
+    let mut i = Intake::<64>::new();
+    i.take(&writer(1, 8), &event(Kind::Name, 3, 1, 9, 1).write(), 1);
+    log.save(&mut m, &mut i, 1).unwrap();
+    assert_eq!((at(&log, &mut m, 9_000_000, 9_000_001).2, at(&log, &mut m, 1, 2_000_000).2), (1, 1));
+
+    // an unreadable page may hide a start
+    let mut m = Mem::default();
+    let mut log = Log::open(&mut m, 9).unwrap();
+    let mut i = Box::new(Intake::<128>::new());
+    for n in 1..PER_PAGE as u64 * 2 {
+        i.take(&writer(0, 7), &event(Kind::Name, 1, n, 1_000 + n, 1).write(), n);
+    }
+    log.save(&mut m, &mut i, 200).unwrap();
+    i.take(&writer(0, 7), &event(Kind::Name, 1, 200, 1_200, 1).write(), 200);
+    log.save(&mut m, &mut i, 200).unwrap();
+    assert_eq!((log.pages(), at(&log, &mut m, 1_200, 1_201)), (0..3, (100, 0, 0)));
+    m.0.get_mut(&2).unwrap()[32] ^= 255;
+    assert_eq!(at(&log, &mut m, 1_200, 1_201), (0, 100, 0));
+}
+
+/// The three questions of the evidence graph (ADR 0089, A6.3). In the body here: 0 is the place, 1 the port.
+#[test]
+fn what_the_evidence_graph_asks() {
+    let mut m = Mem::default();
+    let mut log = Log::open(&mut m, 9).unwrap();
+    let mut i = Intake::<64>::new();
+    for (n, (device, place, port)) in [(1, 80, 443), (1, 80, 443), (2, 80, 443), (1, 80, 22), (1, 81, 443), (1, 80, 443)].into_iter().enumerate() {
+        let n = n as u64 + 1;
+        i.take(&writer(0, 7), &Event { body: [place, port, 0, 0, 0, 0, 0, 0], ..event(Kind::Flow, 1, n, 1_000 + n, device) }.write(), n);
+    }
+    log.save(&mut m, &mut i, 9).unwrap();
+    let right = Right::new(7, &Kind::ALL, &[0]);
+    let is = |field, v| Test { field, low: v, high: v, not: false };
+    let flow = Which { kinds: &[Kind::Flow], ..ALL };
+    let by = [Some(Field::Device), Some(Field::Body(0)), Some(Field::Body(1))];
+    let (_, rows) = count(&log, &mut m, right, &flow, Count { by, sum: None, order: Order::Last }, 9).unwrap();
+    assert_eq!(rows.iter().map(|g| (g.key, g.count, g.last)).collect::<Vec<_>>(), [([1, 80, 443], 3, 1_006), ([1, 81, 443], 1, 1_005), ([1, 80, 22], 1, 1_004), ([2, 80, 443], 1, 1_003)]);
+    let tests = [is(Field::Device, 1), is(Field::Body(0), 80)];
+    let (_, list) = events(&log, &mut m, right, &Which { tests: &tests, ..flow }, 9).unwrap();
+    assert_eq!(list.iter().map(|s| s.event.seq).collect::<Vec<_>>(), [6, 4, 2, 1]);
+    let (_, rows) = count(&log, &mut m, right, &Which { tests: &tests[1..], ..flow }, BY_DEVICE, 9).unwrap();
+    assert_eq!(rows.iter().map(|g| (g.key[0], g.first)).collect::<Vec<_>>(), [(1, 1_001), (2, 1_003)]);
+}
+
+/// Not a bar, a figure: 50,000 events on this computer.
+#[test]
+fn how_long_it_takes_here() {
+    let mut m = Mem::default();
+    let mut log = Log::open(&mut m, 1_100).unwrap();
+    let mut i = Box::new(Intake::<512>::new());
+    for n in 1..=50_000u64 {
+        i.take(&writer(0, 7), &event(Kind::Flow, 1, n, 1_000 + n, (n * 7 % 1_000) as u32).write(), n);
+        if n % 500 == 0 {
+            log.save(&mut m, &mut i, n).unwrap();
+        }
+    }
+    let right = Right::new(7, &Kind::ALL, &[0]);
+    let mut best = std::time::Duration::MAX;
+    for _ in 0..5 {
+        let t = std::time::Instant::now();
+        let (a, rows) = count(&log, &mut m, right, &ALL, Count { order: Order::Count, ..BY_DEVICE }, 1_200).unwrap();
+        best = best.min(t.elapsed());
+        assert_eq!((a.events, rows.len()), (50_000, 1_000));
+    }
+    println!("50,000 events in 1,000 groups: {best:?}, table {} bytes a group", size_of::<Group>());
+}

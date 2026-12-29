@@ -183,6 +183,16 @@ full segment in one step. A journal would only shorten the time that a power cut
 - **Totals per hour and day** are added up when a segment closes, beside the events and never instead of them.
 - An answer says how fresh it is, and how many events were lost in the time it covers.
 
+**The first questions are built** (`hsde-query`, 2026-12-29, on the build host, over the newest events only):
+
+- Groups by up to three fields with count, sum, first and last time; or the newest events that fit. They cover the three questions in ADR 0089, A6.3.
+- **The right comes from the caller.** A question for another kind is refused. What another tenant does changes no number in the answer, but it shares the ring: it can make old events go sooner (see the quota in A6.4, not built).
+- **The pages to read are known before the start** and compared with the budget. One page a step, so other work goes in between and the saves go on.
+- **An answer says** how many events were lost, where a restart may have cost some, how many have no time, which pages cannot be read, and whether older events are gone. The place of a loss in time is an estimate from the events around it.
+- **Tested** with 9,000 random questions against a plain counter that shares no code, with a damaged disk, and with saves during a question.
+- **Speed on the Mac:** 50,000 events in 1,000 groups in 14 ms, about 280 ns an event, on one core. Each entry is read twice and checked byte for byte; the lasting layout is to be quicker. *Not measured on a CM5.*
+- **Not built:** exact number of different values, "A, then B", small tables to join, several passes.
+
 ## 6. Resources (deliverable 8)
 
 **A real rate, from K-NIR's recording:** 29 devices made 886,425 relation events in 20 days. That is about 1,500 a day for each device, and
