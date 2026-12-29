@@ -4,7 +4,7 @@
 What we know about making moving pictures, so that the next film starts from it. An entry says what a way of moving **communicates**, when to use it, when not to, and how it is
 built. The decision behind it is [ADR 0098](../docs/adr/0098-motion-library.md). [Motion](10-motion.md) says how we move; this chapter says how we do it.
 
-**State: proposed.** An agent may propose an entry and show that it works. Only the operator approves one.
+**State: the library is accepted, no entry is approved yet.** An agent may propose an entry and show that it works. Only the operator approves one.
 
 ## Before you look for a technique
 

@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0098 — The motion library: what we know about moving pictures, kept as brand records
 
-**Status:** 🟡 Proposed 2026-12-29, at the operator's direction ("Build the HookProbe Motion Design Library"). One point is
-[decided](#decided-by-the-operator-2026-12-29-how-we-make-films): how we make films. What the operator asked for, and what is still our proposal, is in [the last section](#open-for-the-operator).
+**Status:** ✅ **Accepted by the operator 2026-12-29**, D1 to D7 and [the way to make films](#decided-by-the-operator-2026-12-29-how-we-make-films). Written at the operator's direction ("Build the HookProbe Motion Design
+Library"). No single technique is approved by this: that is a decision for each one ([what is open](#open-for-the-operator)).
 It extends [ADR 0091](0091-brand-brain.md) (records) and [ADR 0096](0096-story-first-creative-work-and-motion.md) (the story comes first). It replaces nothing.
 
 How to use it: [the chapter](../../brand/11-motion-library.md). What it was built from, the other programs and the measurements: [the research](../research/motion-design-library-2026-12.md).
@@ -81,12 +81,12 @@ Three ways to make one film were drawn and compared ([the benchmark](../research
 2. **B when a film has to explain.** Blender draws the scene, and our own page draws the notes over it: names, numbers, a limit. The notes stand at places that Blender measured, and the camera is calm while somebody reads.
 3. **No AI model is added.** The third way, a picture from a model as the sky, is not used. If somebody wants a model later, that is a new decision (D6).
 
-This decides the way only. The rest of this ADR is still proposed, and it approves no technique.
+## Decided by the operator, 2026-12-29: accepted
+
+1. **D1 to D7 as a whole.** That includes what we had added to the order: the form of the record, rule A2 with its fingerprint, that a sound needs a listener, and the kit.
+2. **No technique is approved by this.** All entries stay `proposed` or `tested`. Each one needs a yes of its own (D3).
 
 ## Open for the operator
 
-1. **Asked for by the operator:** the library, its states, the approval by the operator only, the seven skills, the examples, the comparison. **Ours:** the form of the record, rule A2, the fingerprint, that a
-   sound needs a listener, and the kit.
-2. **Which techniques are approved?** None is today. We propose to look at the board together and to approve the twelve one by one.
-3. **Light in the air** (`light-in-air`) meets our rule against glow. It stays an idea until the operator says if such light is allowed for hardware.
-4. **The rest of this ADR:** D1 to D7. Accept, change or refuse.
+1. **Which techniques are approved?** None is today. We propose to look at the board together and to approve the twelve with an example one by one.
+2. **Light in the air** (`light-in-air`) meets our rule against glow. It stays an idea until the operator says if such light is allowed for hardware.

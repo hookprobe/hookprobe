@@ -128,7 +128,7 @@ against 33. It would add 33 packages, and its last release is two years old. Its
 | Check: rules K2 and A2, 17 tests | Built, in gate g0. While we worked, A2 stopped us once: an example had been changed after it was recorded |
 | Search, catalogue page, comparison with older films, study of a film | Built and used |
 | The benchmark | Drawn: A, B, C, and B with the notes from Motion Canvas. The operator chose A, and B to explain |
-| [ADR 0098](../adr/0098-motion-library.md), the chapter | Proposed. Only the way to make films is decided |
+| [ADR 0098](../adr/0098-motion-library.md), the chapter | Accepted by the operator on 2026-12-29. No technique is approved by this |
 
 **Two mistakes that only the moving film showed**, and that the kit now prevents: motion blur joined dots that have nothing to do with each other, and it pushed a Simulation Zone on by itself, which made a dark disc
 grow in the middle of the network. Both were invisible in every single picture that we had tested. That is why a technique needs a film, and somebody who watches it.
