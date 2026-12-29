@@ -16,7 +16,8 @@ KINDS, WINDOWS, TALK, FLOOR, TOP, BAR = ("ip", "net", "host", "name"), (10, 60, 
 
 def keyed(d, kind, lo, hi, every=False):
     """[(minute, place, bytes)] in order of time, days lo <= day < hi. every: an address answered with several names in one minute counts
-    under each of them (doc 138); otherwise under the last, as in doc 124."""
+    under each of them, and an address that got an answer in the very minute of the traffic also counts under the names it had before that
+    minute, or under its network if it had none (doc 138); otherwise under the last name, as in doc 124."""
     names = collections.defaultdict(list); host = {}; more = collections.defaultdict(list)
     for m, a, n in sorted(map(tuple, d["dns"])): names[a].append(m); host[a, m] = n; more[a, m].append(n)
     out = []
@@ -27,7 +28,11 @@ def keyed(d, kind, lo, hi, every=False):
             k = a[:6] + "/24" if len(a) == 8 else a[:12] + "/48"; i = bisect.bisect_right(names[a], m) if a in names else 0
             if kind != "net" and i:
                 if every:
-                    for x in sorted(set(more[a, names[a][i - 1]])): out.append((m, N.u.registered_domain(x) if kind == "name" else x, n))
+                    last = names[a][i - 1]; ks = {N.u.registered_domain(x) if kind == "name" else x for x in more[a, last]}
+                    if last == m:                                # answered within this very minute: frames before the answer went under what held before it
+                        j = bisect.bisect_left(names[a], m)
+                        ks |= {N.u.registered_domain(x) if kind == "name" else x for x in more[a, names[a][j - 1]]} if j else {k}
+                    for x in sorted(ks): out.append((m, x, n))
                     continue
                 k = host[a, names[a][i - 1]]; k = N.u.registered_domain(k) if kind == "name" else k
         out.append((m, k, n))
@@ -129,6 +134,10 @@ def selftest():
     assert slide([(5, "a", TALK), (5, "b", TALK), (5, "c", TALK)], 3) == (3, {0}) and slide([(5, "a", TALK - 1)], 1) == (0, set())
     d2 = {"dns": [(1, "aaaaaaaa", "one.example.com"), (1, "aaaaaaaa", "two.example.org")], "vol": [("aaaaaaaa", 2, 600)], "mins": [2]}
     assert [k for _, k, _ in keyed(d2, "name", 0, 9, every=True)] == ["example.com", "example.org"] and len(keyed(d2, "name", 0, 9)) == 1   # two names in one minute
+    d3 = {"dns": [(1, "aaaaaaaa", "old.example.com"), (5, "aaaaaaaa", "new.example.org"), (7, "bbbbbbbb", "first.example.net")],
+          "vol": [("aaaaaaaa", 5, 600), ("aaaaaaaa", 6, 600), ("bbbbbbbb", 7, 600)], "mins": [5]}
+    k3 = [(m, k) for m, k, _ in keyed(d3, "name", 0, 9, every=True)]                                   # a new name inside the minute of the traffic
+    assert k3 == [(5, "example.com"), (5, "example.org"), (6, "example.org"), (7, "bbbbbb/24"), (7, "example.net")], k3
     print("PASS")
 
 

@@ -19,7 +19,7 @@ The saved tables of doc 122 for the 27 UNSW smart-home devices: bytes sent per a
 
 `MANY_PLACES_TALK=1 tools/neuro-research/lab/many_places.py slide … name 48`, and beside it the same with `net`.
 
-- **A place** = the registered domain of the name the device resolved for the address, else the /24 (/48). An address answered with several names in one minute counts under each of them.
+- **A place** = the registered domain of the name the device resolved for the address, else the /24 (/48). An address answered with several names in one minute counts under each of them. An address that got an answer in the very minute of the traffic also counts under the names it had before that minute, or under its network if it had none: the kernel can have counted the frames before the answer that way.
 - **Reading** = the most different places in **any** 24 hours. A place counts in a minute in which the device sent it at least one byte. The tables hold minutes and the kernel's window 86,400 seconds; a window that starts in the middle of a minute touches 1,441 different minutes, so the count takes 1,441.
 - **Alert hours** = hours in which the count of the 24 hours before reaches 48. Divided by device-days: hours with a sent frame, divided by 24, as in doc 124.
 - The program with this count and its self-test is committed before the count; nothing in it is changed afterwards.
@@ -51,4 +51,4 @@ Reported beside it, without a gate: the highest readings next to the 24 of the 5
 
 ## 6. Changes after the intel-data session's answer (2026-12-29, before any count)
 
-Accepted by the intel-data session with four changes, all made above: the count over any 24 hours in place of a window from the first contact; the same count by `net` beside it and the words "as long as the kernel has the name"; every name of an address in one minute; the late answer as a limit. Also corrected: the reading to compare with is 24, not 22. Two later points of the same session, also before the count: 1,441 minutes, and the mixture of name and /24. Its entry: `ac42aef18ce562dbbcf1609da9defcc3d48c3485`, to be on main before the count. It recounts the totals with its own program.
+Accepted by the intel-data session with four changes, all made above: the count over any 24 hours in place of a window from the first contact; the same count by `net` beside it and the words "as long as the kernel has the name"; every name of an address in one minute; the late answer as a limit. Also corrected: the reading to compare with is 24, not 22. Two later points of the same session, also before the count: 1,441 minutes, and the mixture of name and /24. One from the Conductor's reading, also before the count: a new name inside the minute of the traffic. All of them can only raise the reading. Its entry: `ac42aef18ce562dbbcf1609da9defcc3d48c3485`, to be on main before the count. It recounts the totals with its own program.
