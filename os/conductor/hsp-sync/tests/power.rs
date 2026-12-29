@@ -30,6 +30,11 @@ fn one(what: &str, wait: i64, set: &dyn Fn(&Served)) -> bool {
     set(&node);
     let first = work(&node, wait, &state, &folder);
     let went = node.power.starts.load(Relaxed) > 0;
+    // A busy machine: a command gave up before the cut was reached. That is not the end of the places to cut.
+    if !went && first.iter().any(Result::is_err) {
+        assert!(wait < 20_000, "{what}: no cut, and still (first {first:?})");
+        return one(what, wait * 10, set);
+    }
     // No cut after this one.
     node.power.fuse.store(usize::MAX, Relaxed);
     node.off_after.store(usize::MAX, Relaxed);
@@ -94,14 +99,14 @@ fn power_lost_in_any_write_or_flush() {
         })
     });
     println!("{n} writes and flushes");
-    assert!(n > 50);
+    assert!(n > 200, "it stopped before the end");
 }
 
 #[test]
 fn power_lost_after_any_answer() {
     let n = every(1, |at| one(&format!("datagram {at}"), 200, &|node| node.off_after.store(node.heard.load(Relaxed) + at, Relaxed)));
     println!("{n} datagrams");
-    assert!(n > 50);
+    assert!(n > 400, "it stopped before the end");
 }
 
 /// One program at work when the node goes away for a moment, with no word from it: its session is gone. The

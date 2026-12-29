@@ -171,7 +171,8 @@ impl Served {
         let mut link = Udp::open(self.addr).unwrap();
         let mut entropy = OsEntropy::open().unwrap();
         let mut shell = Shell::new(&mut device, &mut link, &mut entropy, command_ms);
-        shell.connect(if paired == 1 { 10_000 } else { 1500 }).ok()?;
+        // The handshake is sent again after 1, 3 and 7 s: a busy machine needs more than one of these.
+        shell.connect(10_000).ok()?;
         Some(f(&mut shell))
     }
 }
