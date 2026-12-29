@@ -13,6 +13,38 @@ Words: *measured* = by us or by the named source; *estimate* = calculated here; 
 - **100,000 events a second, all day, does not fit a CM5 with eMMC** (section 6). As a short burst it is a target to test.
 - **The largest cost is testing,** not writing the engine.
 
+## 0a. Alignment with K-NIR, the evidence graph (ADR 0089)
+
+K-NIR is decided and partly built on the bench. HSDE follows it and changes nothing in it.
+
+| | Evidence graph (K-NIR) | HSDE |
+|---|---|---|
+| Holds | Relations: who, with whom, how it is known | The events behind them, in order |
+| Reaches back | 7 days, in 1 MiB of memory; empty after a restart | As long as the disk allows |
+| Answers | "What is around this detection?" at once | "Since when, how often, how much?" over months |
+| If it is down | Detection and healing go on (D4) | The same |
+
+**One vocabulary, one graph.** Mission Control reads one graph, through the kernel's routes. HSDE is its long memory, not a second graph.
+ADR 0089 D1 says "No second store", so **this needs an amendment to ADR 0089 before Phase 2** (section 13, point 6).
+
+What HSDE takes over from K-NIR:
+
+1. **Its relations are the prepared answers.** Each segment keeps one line per relation, with K-NIR's edge kinds: from, to, first and last time, count, bytes. This replaces the line per address of the first draft.
+2. **Its evidence classes** (Declared, Observed, Verified, Inferred) are a column. The class comes from the right of the writer, never from the event. Confidence is fixed per kind and is not stored.
+3. **An Inferred event raises no alert** and feeds no decision.
+4. **Its identities:** user numbers, never names; a digest for a session; a refused sign-in names no user.
+5. **Its limits per device** (3,072 addresses, 1,024 names, 4 ports for each pair, then one line "many ports"). One bad device cannot spoil the summaries of the others.
+6. **Refusals are counted for each device and shown.**
+
+What HSDE gives K-NIR, for things its record names as open:
+
+| Open in ADR 0089 | With HSDE |
+|---|---|
+| An incident older than 7 days is explained by its detections only | The relations of that day are read from the segments |
+| After a restart the graph is empty | It could be filled from the last 7 days. **To be measured; the kernel session decides** |
+| The record of sign-ins and actions, kept for one year, does not exist yet (A5.1, ADR 0092 D9) | HSDE can be that record |
+| Rights not used for 90 days cannot be counted from 7 days | Counted from that record |
+
 ## 1. What others do (deliverable 1)
 
 | Engine | What to take | What it costs, or why not |
@@ -69,8 +101,8 @@ Every event has: `id` (device, start number, counter), `kind`, `schema`, `tenant
 | Bit layout | **Open:** plain or interleaved (FastLanes). Published figures show several times faster unpacking without vector instructions, on another processor | To be measured on the A76 **before** the format is fixed |
 | Text | List of texts per segment; long rare texts packed with an existing small library | |
 | Index | Smallest and largest time per block; the sorted address list, which says exactly whether an address is there | A filter would only save reading that list |
-| Prepared answers | A sum per block for counted columns; one line per address: which blocks, last row, bytes, count | Measured: 2.8 bytes an event, and lookups, tops and latest values 3 to 17 times faster |
-| Limit for them | A segment with more than a fixed number of different addresses gets no lines (first value 16,384) | In a flood they cost 12.7 bytes an event and help nothing |
+| Prepared answers | A sum per block for counted columns; one line per relation (K-NIR's edge kinds), sorted by both ends | Measured on data shaped like a home: 2 bytes an event; 14 to 480 times faster than reading the events |
+| Limit for them | K-NIR's limits for each device; above them one line "many addresses" for that device | In a flood lines cost 12.7 bytes an event and help nothing. Only the flooding device loses its lines |
 | Grouping | A fixed-size table with a secret key for each start | Nobody outside can choose addresses that collide |
 | Search over many segments | One coarse filter per hour, on disk | Filters for each segment in memory do not scale |
 | Catalogue | Small tree in HPSF: tenant, kind, time, place, checksum | |
@@ -102,6 +134,14 @@ full segment in one step. A journal would only shorten the time that a power cut
 
 ## 6. Resources (deliverable 8)
 
+**A real rate, from K-NIR's recording:** 29 devices made 886,425 relation events in 20 days. That is about 1,500 a day for each device, and
+**about one event a second for 64 devices**. At 29 bytes that is 3 MB a day and 1 GB a year. K-NIR counts connections, DNS questions
+and answers; more kinds of events will raise this. A home is therefore limited by **how often we save**, not by how many events come. A large
+site is limited by both.
+
+**So the save rule changes:** alerts, actions and sign-ins at once; all others after 60 seconds or 4,096 events, whichever is first.
+Ordinary saves then write at most about 0.15 GB a day instead of 1.8 GB with 5 seconds (estimate). The sealed evidence log saves every minute too.
+
 **Disk, estimate,** with 29 bytes an event, prepared answers included (measured on generated data; real data will differ):
 
 | Events a second | A day | 30 days |
@@ -115,6 +155,8 @@ the save interval matters more than the packing. Estimate with 26 blocks: every 
 
 **eMMC.** A block write took about 4 ms on the CM5 (HomePods, 2026-12-21), about 1 MB a second. With each event written twice (newest part,
 then segment) that is a ceiling near 17,000 events a second with nothing else on the disk (estimate). **NVMe is needed for more, and is not measured.**
+
+For a home the first draft's 64 MB is too much. **Target: 16 MB,** with smaller segments (8,192 events); to be measured in Phase 1b.
 
 **Memory, first budget (estimate):**
 
@@ -195,13 +237,14 @@ Licences were read on the crates' pages; `cargo deny` decides before anything is
 | 6 | Comparison on the CM5 | Published, also where we lose |
 | 7 | Several nodes | Own decision record first |
 
-**First targets, not shown:** lookup under 1 ms (p95), groups under 100 ms (p95) over 24 hours, 64 MB for one home, no lost event unseen.
+**First targets, not shown:** lookup under 1 ms (p95), groups under 100 ms (p95) over 24 hours, 16 MB for one home and 64 MB for a large site, no lost event unseen.
 **Stop rule after 1b:** if the six questions over one day at the real event rate take more than 1 second on the CM5, the design is wrong and comes back here.
 
 ## 13. For the operator to decide
 
 1. **The design as a whole,** so that Phase 1b and 2 may start.
-2. **How much a power cut may cost:** proposed 5 seconds of ordinary events, and alerts at once.
+2. **How much a power cut may cost:** proposed up to 60 seconds of ordinary events; alerts, actions and sign-ins are saved at once. (The first draft said 5 seconds; that wears the disk 12 times more.)
 3. **No separate journal,** as HPSF already saves all or nothing.
 4. **No SQL on the device,** only typed questions.
 5. **How long events are kept:** proposed 30 days for flows and DNS, one year for alerts and sign-ins, as far as the disk allows, and the real reach is shown.
+6. **An amendment to ADR 0089:** HSDE is the long memory of the one evidence graph, with its vocabulary, and the one-year record of sign-ins and actions. The kernel session and K-NIR have to agree first.

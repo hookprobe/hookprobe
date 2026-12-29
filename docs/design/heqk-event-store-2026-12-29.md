@@ -121,6 +121,21 @@ The first prototype read events one by one. The second one prepares more when a 
 - **A home with 200 addresses:** all six stay under 3 ms.
 - Still no disk, no checks for damage, no encryption, and no CM5.
 
+### Third prototype: relations, on data shaped like a home
+
+K-NIR's published figures give the shape: 29 devices, 6,634 pairs of device and address, 44,321 events a day. The values are generated; one
+year is 16.2 million events. Each segment keeps one line per relation. Mac, middle of 7 or 9 runs, milliseconds; answers equal a plain count:
+
+| Question over one year | Reading events | **Relations, 1 thread** | ClickHouse, daily totals, 1 thread | ClickHouse, daily totals, 15 threads |
+|---|---|---|---|---|
+| Who reached this address: first, last, how often | 7.7 | **0.016** | 1.1 | 0.9 |
+| Where did this device go, by bytes | not measured | **0.3** | 1.4 | 1.2 |
+| Relations first seen in the last 7 days | 57 | 4.0 | 4.9 | **2.1** |
+
+- Without prepared totals ClickHouse needs 50 to 113 ms with one thread.
+- Our size: 5.9 bytes an event with four columns, and 2.0 more for the relations.
+- ClickHouse's daily totals are finer than ours (a segment here holds about 1.5 days) and are read from files, ours from memory. Part of its 1 ms is reading and planning the question.
+
 ## 4. Order of work
 
 | Step | Result | Done when |
