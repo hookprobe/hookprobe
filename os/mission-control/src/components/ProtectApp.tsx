@@ -25,6 +25,7 @@ import AppShell from './AppShell';
 import Drawer from './Drawer';
 import Gate from './Gate';
 import LanAccessBlocked from './LanAccessBlocked';
+import LanBetweenDevices from './LanBetweenDevices';
 import OwnerChangePlan from './OwnerChangePlan';
 import RevokeAllPlan from './RevokeAllPlan';
 import PlanDiff from './PlanDiff';
@@ -155,6 +156,7 @@ const ProtectApp: Component = () => {
               </Show>
             </section>
             <LanAccessBlocked />
+            <LanBetweenDevices />
           </div>
         </Show>
 
