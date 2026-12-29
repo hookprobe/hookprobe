@@ -10,8 +10,8 @@
 films   A film names its proof for every scene (ADR 0096, D5): a claim, a file, or `file:symbol`. Gate g0 sees whether
         the file is there and the claim approved, on every change. It does not see that a function which the film
         explains does something else today, or that a screen it shows was changed. This does: the text of the symbol, or
-        for a real screen (`footage`) the whole file, now and at the last change of the film's project. Only approved
-        films, unless --all: a proposal is still being worked on. That something changed does not say that the film is
+        for a real screen (`footage`) the whole file, now and when the film was last drawn. An approval draws nothing, so
+        what changed before the yes is told too. Only approved films, unless --all: a proposal is still being worked on. That something changed does not say that the film is
         wrong. A person looks.
 gaps    `cargo mutants` put faults into one part, one at a time, and ran its tests. The faults that no test noticed are
         listed. Some of them change nothing that anybody could notice; a person decides.
@@ -37,6 +37,8 @@ TURNS = {"os/rf": {"rf-fuzz"}}
 NAME_RX = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 MISSED_RX = re.compile(r"^(?P<file>[A-Za-z0-9_./-]+\.rs):(?P<line>\d+):(?P<col>\d+): (?P<what>.+)$")
 SHOWN = 25
+# The parts of a film project that say something about the film. Whoever changes them draws nothing.
+PAPERS = ("state", "stage", "looks", "review", "answers", "delivers", "sources", "references", "brief")
 LABEL = "factory:rf-test"
 # A crate with a lockfile of its own, measured by hand only (`--part`): the run tells the result and files nothing.
 ALONE_RX = re.compile(r"^os/kernel/[a-z][a-z0-9-]{0,40}$")
@@ -87,6 +89,24 @@ def stale(film, then, now):
     return out
 
 
+def drawn(root, head, path):
+    """The commit at which the film was last drawn: more than its papers changed, or its report names other finished files."""
+    report = path.rsplit("/", 1)[0] + "/report.md"
+
+    def at(commit, file):
+        there = find.git(root, "ls-tree", commit, "--", file)
+        return find.git(root, "cat-file", "blob", f"{commit}:{file}") if there else ""
+
+    def film(commit):
+        project, measured = at(commit, path), at(commit, report)
+        return {k: v for k, v in json.loads(project or "{}").items() if k not in PAPERS}, re.findall(r"SHA-256 `([0-9a-f]+)", measured)
+    commits = find.git(root, "log", "--format=%H", head, "--", path, report).split()
+    for new, old in zip(commits, commits[1:]):
+        if film(new) != film(old):
+            return new
+    return commits[-1]
+
+
 def films(root, every=False):
     head = find.docs_fix.commit(root, "HEAD")
     tree = [p for p in find.git(root, "ls-tree", "-r", "-z", "--name-only", head).split("\0") if p]
@@ -101,11 +121,11 @@ def films(root, every=False):
         film = json.loads(at(head)(path))
         if not every and film.get("state") != "approved" and film.get("stage") not in ("approved", "distributed"):
             continue
-        made = find.git(root, "log", "-1", "--format=%H", head, "--", path).strip()
+        made = drawn(root, head, path)
         rows = stale(film, at(made), at(head))
         if rows:
             out.append({"id": find.finding_id("film", path, made), "title": f"film: what \"{film.get('name', '?')}\" shows has changed since it was made",
-                        "body": [f"**The film `{path}` names proof that is no longer what it was** (weekly look, `tools/factory/watch.py films`; no model). The film's project was last changed in {made[:12]}.", "",
+                        "body": [f"**The film `{path}` names proof that is no longer what it was** (weekly look, `tools/factory/watch.py films`; no model). The film was last drawn in {made[:12]}.", "",
                                  "| Scene | Proof | |", "|---|---|---|", *(f"| {find.safe(a)} | `{find.safe(b, 120)}` | {c} |" for a, b, c in rows), "",
                                  "This does not say that the film is wrong. Somebody who knows the film looks: does it still show what the product does? If yes, close this. If not, change the project, and take the film down until the new one is approved."]})
     return out

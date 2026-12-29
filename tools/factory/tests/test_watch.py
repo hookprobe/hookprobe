@@ -76,13 +76,19 @@ class Films(unittest.TestCase):
             put("ui/Page.tsx", "b")
             self.assertEqual(watch.films(d), [])                          # a proposal is still being worked on
             self.assertEqual(len(watch.films(d, every=True)), 1)
-            put("brand/films/one/film.json", json.dumps({"name": "One", "state": "approved", **self.FILM}))
-            self.assertEqual(watch.films(d), [])                          # made after the change
+            put("brand/films/one/film.json", json.dumps({"name": "One", "state": "approved", "looks": [{"answer": "Yes"}], **self.FILM}))
+            self.assertIn("ui/Page.tsx", "\n".join(watch.films(d)[0]["body"]))      # the yes draws nothing: the film still shows the old page
+            put("brand/films/one/film.json", json.dumps({"name": "One", "state": "approved", "seconds": 9, **self.FILM}))
+            self.assertEqual(watch.films(d), [])                          # drawn again after the change
             put("ui/Page.tsx", "c")
             first = watch.films(d)
             self.assertIn("ui/Page.tsx", "\n".join(first[0]["body"]))
             put("ui/Page.tsx", "d")
             self.assertEqual([f["id"] for f in watch.films(d)], [f["id"] for f in first])   # one issue for one version of a film
+            put("brand/films/one/report.md", "State of the film: approved.")
+            self.assertEqual([f["id"] for f in watch.films(d)], [f["id"] for f in first])   # measured, and no other file
+            put("brand/films/one/report.md", "`one-16x9.mp4`, SHA-256 `36b054c4`")
+            self.assertEqual(watch.films(d), [])                          # the same project, drawn again
 
     def test_the_real_films_name_things_that_are_there(self):
         for path in sorted(os.listdir(os.path.join(ROOT, watch.FILMS))):
