@@ -749,6 +749,11 @@ log and engine, "last of each" asked after every day for the 7 days before. **40
 | Whether the writer saw or concluded an event is stored, but is not a field of a question | Said and joined names come back mixed (D2) | Make it a field |
 | Above the table's size there is no answer at all. One refill needs 16,651 rows (median), 77,839 at most (the week of a port scan), 56 bytes each | **One scanner would leave the graph empty after a restart** | Ask for each device alone; where it does not fit, ask again without the port. The relations come back, only ports are missing. Possible today |
 
+**A lasting number for a device:** there is none in the kernel today. HomePods proposes a small table "number, hardware address": the next number
+for each device, none used twice, 0 for "unknown" (2026-12-29, not built). It fits the graph: the feed looks the number up and gives the device its
+slot of this start. A device whose row was erased has no slot, so a refill cannot bring it back. The table for addresses and names belongs beside
+the store; it needs the limits of A2.3 for each device, or a flood of made-up names fills it for good.
+
 ### A6.4 · What is kept, and for how long (operator, 2026-12-29)
 
 The graph server never sees a name or an address, and forgets when the device restarts. HSDE would hold **who visited what, in

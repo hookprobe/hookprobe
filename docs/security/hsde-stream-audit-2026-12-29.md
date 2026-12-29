@@ -68,7 +68,8 @@ disk is a **model**: 27 blocks and one page for 50 events a save, 4 ms each. Too
 |---|---|---|---|
 | none | 0 | 65 | |
 | 100 | 0 | 7,747 | 4.7 |
-| 1,000 | 0 | 77,352 | **47** |
+| **400: what heqk lets one device open over IPv4/TCP** | 0 | 30,944 | **19** |
+| 1,000 | 0 | 77,352 | 47 |
 | 5,000 | 10 % | 260,524 | 158 |
 | 10,000 | 22 % | 260,524 | 158 |
 | **any of these, at most 256 places of a lane for one device** | **0** | **363** | 0.2 |
@@ -80,8 +81,10 @@ disk is a **model**: 27 blocks and one page for 50 events a save, 4 ms each. Too
   phones and computers, none from a camera, plug or sensor. The scanner in the recording (a laptop's port scan) lost 69,567.
 - **It is not the whole answer.** A device that scans all day still writes about 5 times what the home does. What a device brings above its limit
   should become one line "many addresses" with a count, as K-NIR does, and the ring needs a share for each device.
-- **Not shown:** whether so many events reach the door at all (the queue from the kernel is not built, and heqk's own flood rules may stop the
-  scan first), the real time of a save on a CM5, and scans by several devices.
+- **How much of this passes heqk today** (the kernel session's answer from the code, 2026-12-29, not measured): over IPv4/TCP at most 400 new
+  connections a second for each device (rule 114). **At that rate a year of history lasts about 20 hours.** UDP to the internet is limited from
+  12,000 packets a second only (rule 132), and **for IPv6 there is no such limit at all.** So the limit at the door is needed.
+- **Not shown:** the real time of a save on a CM5, and scans by several devices.
 
 ## Not covered
 
