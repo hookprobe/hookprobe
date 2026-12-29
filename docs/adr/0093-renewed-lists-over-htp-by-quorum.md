@@ -11,18 +11,27 @@ words are in [Neuro doc 135](../research/neuro/135_HOW_A_RENEWED_LIST_REACHES_A_
 
 ## What the operator has already said (2026-12-29, directions for the design)
 
-- The software factory renews the list, weekly.
-- It is signed with a key that can sign lists and nothing else, one key per owner.
-- A device fetches the list by itself, with the option to turn that off.
-- A device checks regularly against the central servers whether its list is old.
-- No update service of its own: updates go over the HTP mesh, "quorum type".
+In the operator's own words, typed in the Neuro session:
+
+- "Software factory, weekly"
+- "A list-only key", and "One per owner"
+- "Whether a device fetches the list by itself - yes, but with the option to disable"
+- "How old a list may get before Mission Control says so regular check against the central servers"
+- "but that opens the question of a service for checking updates which could open a security flow. so any updates from
+  the central servers should go over htp mesh type qvorum"
+
+Our reading of the last one: no update service or port of its own, and no single server that a device has to believe.
+
+**Where this draft departs from the word "mesh":** devices do not talk to each other here, and devices of other homes
+have no vote. The quorum is three witnesses that we appoint, and their word travels in the one session a device already
+has. Decisions 2 and 3 ask for that.
 
 ## The decisions asked for
 
 1. **Two locks.** Does a device load a weekly list only when it carries the owner's list signature **and** the
    statements of at least two of three witnesses?
 2. **Who the witnesses are.** Three places that we appoint and that are run apart from each other, and never the
-   devices of other homes?
+   devices of other homes? This is a quorum without a mesh of devices.
 3. **One session.** May the list and all statements travel inside the one HTP session a device already keeps, with no
    new port and no session to each witness?
 4. **The owner admits the list key.** Is an owner's list key accepted because the owner's own key signed it, so that
@@ -67,18 +76,23 @@ One file for everybody, under 512 bytes. It names no device and no owner.
 
 ### What a witness does before it signs
 
-A witness that signs whatever the factory sends adds nothing. So each one, by itself:
+A witness that signs whatever the factory sends adds nothing, and **the factory, which signs with the list keys, is
+never one of the three.** So each witness, by itself:
 
-1. fetches the five sources at the exact versions the factory names, builds the list with the same program, and
-   compares the two sums;
+1. fetches the five sources at the exact versions the factory names, builds the list with our program and our own files
+   (own names, exceptions, credits) at the exact version of our repository it names, and compares the two sums;
 2. runs the checks of `renew.py`;
-3. never signs two different contents under one number.
+3. never signs two different contents under one number;
+4. signs a new statement every week, also when the list has not changed. Without that, "not checked since" could not be
+   told from "nothing new".
 
-One of the three also runs the list for a day on a bench device with the site test, and signs only after that. So the
-first day on the bench is part of the rule and not a habit.
+One of the three does more before it signs: it loads the list on a bench device for a day and opens the test sites
+through that device. The site test of today runs in a browser on a computer against a copy of the list, not through a
+device; that part has to be built. So the first day on the bench is part of the rule and not a habit.
 
 *Needed for this:* `renew.py` fetches the newest version of each source today. It has to record and fetch a fixed
-version (the commit), or a witness that builds an hour later gets another list.
+version (the commit), or a witness that builds an hour later can get another list. All five sources can be fetched that
+way (tried by Neuro on 2026-12-29: twice each, equal bytes).
 
 ### What a device does
 
@@ -95,6 +109,11 @@ and says why. A dissenting witness is recorded and does not stop two that agree.
 The three witness keys are part of the signed device software. The list key counts for the two weekly files only. The
 owner's own names, blocks and exceptions stay under the owner's key and win, as today. Lists that owners sign and
 upload themselves stay possible, as today, without witnesses.
+
+**Two kinds of list, two numbers.** ADR 0056 keeps one number for each kind of file, and it never goes back. After weekly
+list 2026122901 a list of the owner's with number 5 would be refused for good. So the weekly pair is a kind of its own,
+with its own number and slots. While a pair that the owner uploaded is active, it is the one in use and no weekly list is
+fetched; when the owner removes it, the weekly list is used again.
 
 ### The owner admits the list key
 
@@ -127,6 +146,8 @@ asks and the other side only answers, so nobody can push anything to a device.
 | Behind | a confirmed statement names a newer list; with the reason it was not taken |
 | Not checked since (day) | no confirmed statement for more than ten days, or fetching is off |
 | Never renewed | no list key admitted, or a list from the card |
+| List of (day), not checked | the device has no time it can rely on, for example because it was never online: the day comes from the list's number, and nothing is claimed about a check |
+| Your own list | a pair the owner uploaded is active |
 
 ### Devices without a session
 
@@ -142,7 +163,7 @@ device checks the same four points. An air-gapped device therefore gets the same
 | One witness is down | the other two are enough; with two down nothing is renewed, and Mission Control says so after ten days |
 | The server that carries the files holds them back | it cannot fake a newer day; after ten days the device says "not checked since" |
 | An old list is offered again | its number is not higher: refused |
-| A bad name slips through everything | the last good list is signed again under a higher number; until then the owner pauses Shield or allows the name |
+| A bad name slips through everything | the last good list is signed again under a higher number; two witnesses rebuild that one from the versions it names; until then the owner pauses Shield or allows the name |
 | Two witnesses **and** the list key are taken | a bad list loads: names wrongly blocked or no longer blocked. A list cannot run code or change settings |
 
 ## What it does not do
@@ -159,8 +180,8 @@ device checks the same four points. An air-gapped device therefore gets the same
 
 ## Not proposed, and why
 
-- **Devices of other homes as witnesses.** Anyone can set up a hundred devices, and a home device has not built the
-  list; it could only repeat what it was told.
+- **Devices of other homes as witnesses, a mesh in the word's usual sense.** Anyone can set up a hundred devices, and a
+  home device has not built the list; it could only repeat what it was told.
 - **A session to each witness.** Three doors to three addresses in place of none, for the same proof.
 - **All three must sign.** One machine that is down would stop the renewals of every device.
 - **A waiting time instead of witnesses.** It helps only if somebody looks during it.
@@ -176,9 +197,9 @@ device checks the same four points. An air-gapped device therefore gets the same
 
 | Step | Whose |
 |---|---|
-| Fixed source versions in `renew.py`, and a proof that two machines build the same bytes | Neuro |
+| Fixed versions of the sources and of our own files in `renew.py`, and a proof that two machines build the same bytes | Neuro |
 | Statement, record of the list key and stream `0x16` in `htp-wire`: parsers, byte vectors, damaged copies, fuzzing | Conductor |
-| The four checks, the slot and the states, in QEMU: newer taken; same, older, changed, one witness only, wrong key refused; a dissenter; silence; off sends nothing; power loss | kernel (HomePods), after the operator's yes there |
+| The four checks, the slot and the states, in QEMU: newer taken; same, older, changed, one witness only, wrong key refused; an owner's own list after a weekly one, and back; a dissenter; silence; off sends nothing; power loss | kernel (HomePods), after the operator's yes there |
 | The states in Mission Control | after the operator's yes for the page |
 | Witnesses and server | operator |
 | Stick and upload first, on the bench CM5; then the stream | all |
