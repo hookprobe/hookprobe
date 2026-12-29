@@ -12,7 +12,8 @@
 //! **Each start is marked.** The first save after a start begins with an [`Entry::Opened`]. Events that waited in memory when
 //! the power went are gone, and nobody can count them, so an answer over this place has to say that some may be missing.
 //!
-//! **When the ring is full** the oldest page goes. [`Log::oldest`] says from which number on the entries are there.
+//! **When the ring is full** the oldest page goes, unless it is held ([`Log::hold`]). [`Log::oldest`] says from which number on the
+//! entries are there.
 //!
 //! **The layout is temporary,** and its name says so (`HSDELOG0`): events lie here as they came, not packed. Nothing may rely
 //! on it for keeping.
@@ -52,6 +53,8 @@ pub enum LogError<E> {
     Damaged,
     /// The ring is too short for this batch, or not as long as the one on the disk.
     Size,
+    /// The ring is full of pages that must stay: [`Log::hold`]. Nothing was written.
+    Held,
 }
 
 impl<E> From<E> for LogError<E> {
@@ -81,18 +84,18 @@ pub enum Entry {
     Opened(u32),
 }
 
-fn put<const L: usize>(to: &mut [u8], at: usize, v: [u8; L]) {
+pub(crate) fn put<const L: usize>(to: &mut [u8], at: usize, v: [u8; L]) {
     if let Some(t) = to.get_mut(at..at + L) {
         t.copy_from_slice(&v);
     }
 }
-fn get<const L: usize>(from: &[u8], at: usize) -> [u8; L] {
+pub(crate) fn get<const L: usize>(from: &[u8], at: usize) -> [u8; L] {
     from.get(at..).and_then(|x| x.first_chunk()).copied().unwrap_or([0; L])
 }
-fn u64_at(from: &[u8], at: usize) -> u64 {
+pub(crate) fn u64_at(from: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(get(from, at))
 }
-fn u32_at(from: &[u8], at: usize) -> u32 {
+pub(crate) fn u32_at(from: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(get(from, at))
 }
 
@@ -106,7 +109,7 @@ impl Entry {
     /// | 16..80 | the record | count, first and last (start, number), noticed last | which start |
     ///
     /// Too many of one device: 4, kind; 4..6 tenant; 8..16 first; 16..24 count; 24..28 device; 32..40 last.
-    fn write(&self) -> [u8; ENTRY] {
+    pub(crate) fn write(&self) -> [u8; ENTRY] {
         let mut e = [0; ENTRY];
         match self {
             Entry::Event(s) => {
@@ -142,7 +145,7 @@ impl Entry {
     }
 
     /// Only what [`Entry::write`] writes, byte for byte.
-    fn read(e: &[u8; ENTRY]) -> Option<Entry> {
+    pub(crate) fn read(e: &[u8; ENTRY]) -> Option<Entry> {
         let [kind, source, flag] = get(e, 0);
         let found = match kind {
             1 => {
@@ -202,6 +205,8 @@ pub struct Log {
     ring: u64,
     at: State,
     tail: Page,
+    /// Pages from this one on are not written over.
+    hold: u64,
     /// A save failed: the page in memory may be ahead of `at`.
     stale: bool,
 }
@@ -229,7 +234,7 @@ impl Log {
         } else {
             State { first: 0, page: 0, fill: 0, next: 1, opened: 1, marked: false }
         };
-        Ok(Log { ring, at, tail: [0; PAGE], stale: false })
+        Ok(Log { ring, at, hold: u64::MAX, tail: [0; PAGE], stale: false })
     }
 
     /// The pages that are there, the oldest first: for [`Log::read`].
@@ -243,6 +248,11 @@ impl Log {
     /// Which start this is.
     pub fn opened(&self) -> u32 {
         self.at.opened
+    }
+
+    /// Never write over `page` or a later one: they are not kept anywhere else yet. Until the first call nothing is held.
+    pub fn hold(&mut self, page: u64) {
+        self.hold = page;
     }
 
     fn key(&self, page: u64) -> u64 {
@@ -300,6 +310,10 @@ impl Log {
         // the page that is filled now stays until the batch lasts: a failed save has to read it again
         if (self.at.fill + all).div_ceil(PER_PAGE) as u64 >= self.ring {
             return Err(LogError::Size);
+        }
+        let last = self.at.page + ((self.at.fill + all).div_ceil(PER_PAGE) as u64).saturating_sub(1);
+        if (last + 1).saturating_sub(self.ring) > self.hold {
+            return Err(LogError::Held);
         }
         if self.stale && self.at.fill > 0 {
             // it may hold entries of the failed save already: they are written again, the same bytes at the same places

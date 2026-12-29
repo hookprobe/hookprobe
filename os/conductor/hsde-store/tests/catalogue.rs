@@ -1,0 +1,473 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! The rules of the catalogue by hand, a cut after every single write, and a model of what must be there after random changes.
+use hsde_store::catalogue::*;
+use hsde_store::chapter::*;
+use hsde_store::intake::*;
+use hsde_store::log::*;
+use hsde_store::segment::SegmentError;
+use std::collections::BTreeMap;
+
+type Things = BTreeMap<(u64, u64), Page>;
+
+/// A disk that keeps each write at once, and stops after `left` of them.
+#[derive(Clone, Default)]
+struct Disk {
+    things: Things,
+    left: Option<usize>,
+    writes: usize,
+}
+impl Disk {
+    fn write(&mut self) -> Result<(), ()> {
+        self.writes += 1;
+        match &mut self.left {
+            Some(0) => Err(()),
+            Some(n) => {
+                *n -= 1;
+                Ok(())
+            }
+            None => Ok(()),
+        }
+    }
+    fn names(&self) -> Vec<u64> {
+        let mut n: Vec<u64> = self.things.keys().map(|k| k.0).collect();
+        n.dedup();
+        n
+    }
+}
+impl Shelf for Disk {
+    type Error = ();
+    fn get(&mut self, thing: u64, page: u64, out: &mut Page) -> Result<bool, ()> {
+        Ok(self.things.get(&(thing, page)).map(|p| *out = *p).is_some())
+    }
+    fn put(&mut self, thing: u64, page: u64, from: &Page) -> Result<(), ()> {
+        self.write()?;
+        self.things.insert((thing, page), *from);
+        Ok(())
+    }
+    fn remove(&mut self, thing: u64) -> Result<(), ()> {
+        self.write()?;
+        self.things.retain(|k, _| k.0 != thing);
+        Ok(())
+    }
+    fn after(&mut self, thing: u64) -> Result<Option<u64>, ()> {
+        Ok(self.things.range((thing + 1, 0)..).next().map(|(k, _)| k.0))
+    }
+    fn commit(&mut self) -> Result<(), ()> {
+        self.write()
+    }
+}
+
+struct Rng(u64);
+impl Rng {
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.0 >> 33) % n
+    }
+}
+
+/// The end of a chapter after one event, a loss and `starts` starts.
+fn end(tenant: u16, at: u64, starts: u32) -> Place {
+    let mut p = Place::default();
+    let event = Event { kind: Kind::Flow, schema: 1, clock: Clock::Network, start: 1, seq: 1, occurred: at, device: 1, body: [0; BODY] };
+    p.pass(tenant, &Entry::Event(Saved { event, source: 0, tenant, observed: true, received: at + 9 }));
+    (0..starts).for_each(|_| {
+        p.pass(tenant, &Entry::Opened(2));
+    });
+    p
+}
+fn chapter(tenant: u16, from: u64, to: u64) -> Chapter<'static> {
+    Chapter { tenant, sources: tenant as u8, from, to, first: (tenant != 3).then_some(to * 10), segments: &[], notes: &[], end: if tenant == 3 { Place::default() } else { end(tenant, to, (to % 3) as u32) } }
+}
+/// Bytes that say whose they are.
+fn bytes(tenant: u16, to: u64, len: usize) -> Vec<u8> {
+    (0..len).map(|i| (i as u64 * 7 + to * 31 + u64::from(tenant)) as u8).collect()
+}
+type C = Catalogue<60>;
+
+fn add(c: &mut C, d: &mut Disk, to: u64, now: Option<u64>, of: &[(u16, usize)]) -> Result<usize, CatalogueError<()>> {
+    let b: Vec<Vec<u8>> = of.iter().map(|(t, len)| bytes(*t, to, *len)).collect();
+    let new: Vec<(Chapter, &[u8])> = of.iter().zip(&b).map(|((t, _), b)| (chapter(*t, c.sealed(), to), &b[..])).collect();
+    c.add(d, now, &new)
+}
+/// Tenant, end, since, and the bytes from the disk.
+fn all(c: &C, d: &mut Disk) -> Vec<(u16, u64, Option<u64>, Vec<u8>)> {
+    let mut out = vec![0; 99_999];
+    c.rows().iter().map(|r| (r.tenant, r.to, r.since, c.read(d, r, &mut out).unwrap().to_vec())).collect()
+}
+fn short(c: &C) -> Vec<(u16, u64)> {
+    c.rows().iter().map(|r| (r.tenant, r.to)).collect()
+}
+
+#[test]
+fn chapters_are_there_after_a_start() {
+    let mut d = Disk::default();
+    let mut c = C::open(&mut d, 100, Some(500)).unwrap();
+    assert_eq!((c.sealed(), c.rows().len()), (0, 0));
+    // begun, not yet used: the first moment lasts too
+    c = C::open(&mut d, 100, Some(900)).unwrap();
+    assert_eq!(add(&mut c, &mut d, 4, Some(1_000), &[(1, 9_000), (3, 4_096)]), Ok(0));
+    assert_eq!(add(&mut c, &mut d, 9, None, &[(3, 1), (1, 0), (2, 4_097)]), Ok(0));
+    assert_eq!(add(&mut c, &mut d, 10, Some(3_000), &[(1, 5), (2, 5), (3, 5)]), Ok(0));
+    let want = |t, to, since, len| (t, to, Some(since), bytes(t, to, len));
+    let all_of = [want(1, 4, 500, 9_000), want(3, 4, 500, 4_096), want(3, 9, 1_000, 1), want(1, 9, 1_000, 0), want(2, 9, 1_000, 4_097), want(1, 10, 1_000, 5), want(2, 10, 1_000, 5), want(3, 10, 1_000, 5)];
+    assert_eq!(all(&c, &mut d), all_of);
+    assert_eq!((c.pages(), c.sealed()), (3 + 1 + 1 + 2 + 3, 10));
+    let again = C::open(&mut d, 100, None).unwrap();
+    assert_eq!(again.rows(), c.rows());
+    assert_eq!((all(&again, &mut d), again.sealed()), (all_of.to_vec(), 10));
+    let r = again.rows()[1];
+    assert_eq!((r.from, r.to, r.first, r.sources, r.end), (0, 4, None, 3, Place::default()));
+    assert_eq!((again.rows()[0].first, again.rows()[0].end), (Some(40), end(1, 4, 1)));
+    assert_eq!(d.names().len(), 1 + 1 + 7, "the head, the list, and all but the empty one");
+    assert_eq!(again.read(&mut d, &r, &mut [0; 4_095]), Err(CatalogueError::Room));
+    d.things.remove(&(r.thing, 0));
+    assert_eq!(again.read(&mut d, &r, &mut [0; 4_096]), Err(CatalogueError::Damaged));
+}
+
+#[test]
+fn what_does_not_follow_is_refused_and_changes_nothing() {
+    let mut d = Disk::default();
+    let mut c = C::open(&mut d, 10, Some(1)).unwrap();
+    add(&mut c, &mut d, 5, Some(2), &[(1, 10), (2, 10)]).unwrap();
+    let (before, rows) = (d.things.clone(), c.rows().to_vec());
+    let (a, b) = (chapter(1, 5, 8), chapter(2, 5, 8));
+    let e = Err(CatalogueError::Chapters);
+    assert_eq!(c.add(&mut d, None, &[]), e);
+    assert_eq!(c.add(&mut d, None, &[(a, &[])]), e, "tenant 2 is missing");
+    assert_eq!(c.add(&mut d, None, &[(a, &[]), (b, &[]), (a, &[])]), e);
+    assert_eq!(c.add(&mut d, None, &[(a, &[]), (chapter(2, 5, 9), &[])]), e);
+    for from in [4, 6] {
+        assert_eq!(c.add(&mut d, None, &[(chapter(1, from, 8), &[]), (chapter(2, from, 8), &[])]), e);
+    }
+    assert_eq!(c.add(&mut d, None, &[(chapter(1, 5, 5), &[]), (chapter(2, 5, 5), &[])]), e, "no pages");
+    assert_eq!(c.add(&mut d, None, &[(a, &[0; 5 * PAGE + 1]), (b, &[0; 5 * PAGE])]), Err(CatalogueError::Room));
+    assert_eq!(c.replace(&mut d, 99, None, &[]), Err(CatalogueError::Unknown));
+    let thing = c.rows()[0].thing;
+    assert_eq!(c.replace(&mut d, thing, None, &[0; 9 * PAGE + 1]), Err(CatalogueError::Room));
+    assert_eq!((&d.things, c.rows()), (&before, &rows[..]));
+    // and all of it may be used
+    c.replace(&mut d, thing, Some(77), &[0; 9 * PAGE]).unwrap();
+    assert_eq!((c.rows()[0].first, c.rows()[1].first), (Some(77), Some(50)));
+    assert_eq!(c.add(&mut d, None, &[(a, &[0; 5 * PAGE]), (b, &[0; 5 * PAGE])]), Ok(2));
+    assert_eq!(short(&c), [(1, 8), (2, 8)]);
+    let many: Vec<_> = (0..61).map(|t| (chapter(t, 8, 9), &[][..])).collect();
+    assert_eq!(c.add(&mut d, None, &many), Err(CatalogueError::Room), "more tenants than places");
+    assert_eq!((short(&c), add(&mut c, &mut d, 9, None, &[(1, 1), (2, 1)])), (vec![(1, 8), (2, 8)], Ok(1)), "and nothing went for it");
+}
+
+#[test]
+fn what_goes_by_age() {
+    let mut d = Disk::default();
+    let mut c = C::open(&mut d, 100, None).unwrap();
+    // since: unknown, 100, 100 (no clock), 300, 400
+    for (to, now) in [(1, Some(100)), (2, None), (3, Some(300)), (4, Some(400)), (5, Some(500))] {
+        add(&mut c, &mut d, to, now, &[(1, 10), (2, 10)]).unwrap();
+    }
+    assert_eq!(c.rows().iter().map(|r| r.since).step_by(2).collect::<Vec<_>>(), [None, Some(100), Some(100), Some(300), Some(400)]);
+    assert_eq!(c.age(&mut d, 199, 100), Ok(0));
+    assert_eq!(c.age(&mut d, 50, 100), Ok(0), "a clock that went back removes nothing");
+    let mut one = (d.clone(), C::open(&mut d.clone(), 100, None).unwrap());
+    assert_eq!(c.age(&mut d, 200, 100), Ok(6), "the one of unknown age is older than the next");
+    assert_eq!(short(&c), [(1, 4), (2, 4), (1, 5), (2, 5)]);
+    assert_eq!((c.sealed(), C::open(&mut d, 100, None).unwrap().rows()), (5, c.rows()));
+    assert_eq!(one.1.age(&mut one.0, 500, 100), Ok(10));
+    assert_eq!((one.1.sealed(), one.0.names().len()), (5, 1), "only the head is left");
+    add(&mut one.1, &mut one.0, 6, None, &[(9, 10)]).unwrap();
+    assert_eq!(one.1.rows()[0].since, Some(500));
+}
+
+#[test]
+fn who_makes_room() {
+    let mut d = Disk::default();
+    let mut c = C::open(&mut d, 20, Some(1)).unwrap();
+    let p = PAGE;
+    add(&mut c, &mut d, 1, None, &[(1, p), (2, 4 * p)]).unwrap();
+    add(&mut c, &mut d, 2, None, &[(1, p), (2, 4 * p)]).unwrap();
+    add(&mut c, &mut d, 3, None, &[(1, p), (2, 4 * p)]).unwrap();
+    assert_eq!(add(&mut c, &mut d, 4, None, &[(1, p), (2, 4 * p)]), Ok(0), "exactly full");
+    assert_eq!(add(&mut c, &mut d, 5, None, &[(1, p), (2, 4 * p)]), Ok(2));
+    assert_eq!(short(&c), [(1, 1), (1, 2), (1, 3), (2, 3), (1, 4), (2, 4), (1, 5), (2, 5)], "the oldest of the one that has the most");
+    assert_eq!(c.pages(), 17);
+    // by number of places
+    let mut c = C::open(&mut Disk::default(), 9_999, None).unwrap();
+    let mut d = Disk::default();
+    c = { let _ = c; C::open(&mut d, 9_999, None).unwrap() };
+    for to in 1..=20 {
+        assert_eq!(add(&mut c, &mut d, to, None, &[(1, 1), (2, p + 1), (3, 1)]), Ok(0));
+    }
+    assert_eq!(add(&mut c, &mut d, 21, None, &[(1, 1), (2, 1), (3, 1)]), Ok(3));
+    assert_eq!(c.rows().iter().filter(|r| r.tenant == 2).map(|r| r.to).collect::<Vec<_>>(), (4..=21).collect::<Vec<_>>());
+}
+
+/// Every change, cut after every single write: what is there is all of the old or all of the new, and nothing else.
+#[test]
+fn a_cut_after_every_write() {
+    let mut d = Disk::default();
+    let mut c = C::open(&mut d, 30, Some(10)).unwrap();
+    for to in 1..=4 {
+        add(&mut c, &mut d, to, Some(to * 100), &[(1, 9_000), (2, 5_000)]).unwrap();
+    }
+    let thing = c.rows()[3].thing;
+    type Change<'a> = &'a dyn Fn(&mut C, &mut Disk) -> Result<usize, CatalogueError<()>>;
+    let changes: [Change; 4] = [
+        &|c, d| add(c, d, 5, Some(900), &[(1, 9_000), (2, 5_000)]),
+        &|c, d| add(c, d, 5, Some(900), &[(1, 30_000), (2, 5_000), (3, 9_000)]),
+        &|c, d| c.age(d, 500, 250),
+        &|c, d| c.replace(d, thing, Some(7), &bytes(8, 8, 4_097)).map(|_| 0),
+    ];
+    let mut cuts = 0;
+    for change in changes {
+        let old = (all(&c, &mut d), c.sealed());
+        let mut whole = d.clone();
+        whole.writes = 0;
+        let mut after = C::open(&mut whole, 30, None).unwrap();
+        change(&mut after, &mut whole).unwrap();
+        let new = (all(&after, &mut whole), after.sealed());
+        assert_ne!(old, new);
+        let mut seen = [0, 0];
+        for left in 0..whole.writes {
+            let mut cut = d.clone();
+            let mut c = C::open(&mut cut, 30, None).unwrap();
+            cut.left = Some(left);
+            assert_eq!(change(&mut c, &mut cut), Err(CatalogueError::Shelf(())));
+            assert_eq!(change(&mut c, &mut cut), Err(CatalogueError::Reopen));
+            assert_eq!(c.age(&mut cut, 9_999, 1), Err(CatalogueError::Reopen));
+            assert_eq!(c.replace(&mut cut, thing, None, &[]), Err(CatalogueError::Reopen));
+            // the cleaning at the start is cut too
+            for more in 0..3 {
+                cut.left = Some(more);
+                let _ = C::open(&mut cut, 30, None);
+            }
+            cut.left = None;
+            let mut c = C::open(&mut cut, 30, None).unwrap();
+            let found = (all(&c, &mut cut), c.sealed());
+            assert!(found == old || found == new, "cut after {left}");
+            seen[usize::from(found == new)] += 1;
+            assert_eq!(cut.names().len(), 2 + c.rows().len(), "nothing is left lying about");
+            // and it goes on
+            if found == old {
+                change(&mut c, &mut cut).unwrap();
+                assert_eq!((all(&c, &mut cut), c.sealed()), new);
+            }
+            cuts += 1;
+        }
+        assert!(seen[0] > 1 && seen[1] > 0, "{seen:?}");
+    }
+    // the very first start
+    let mut e = Disk { left: Some(0), ..Disk::default() };
+    assert!(C::open(&mut e, 30, Some(1)).is_err());
+    e.left = None;
+    assert!(C::open(&mut e, 30, Some(1)).unwrap().rows().is_empty());
+    println!("{cuts} cuts");
+}
+
+/// Random changes against a plain list with the same rules.
+#[test]
+fn random_changes_equal_a_plain_list() {
+    let mut r = Rng(3);
+    let mut went = [0; 2];
+    for _ in 0..60 {
+        let (mut d, mut now, mut to) = (Disk::default(), 1_000, 0);
+        let mut c = C::open(&mut d, 40, Some(now)).unwrap();
+        let mut plain: Vec<(u16, u64, Option<u64>, Vec<u8>)> = vec![];
+        let mut last = now;
+        for _ in 0..40 {
+            now += r.below(100);
+            match r.below(8) {
+                0 => {
+                    let most = 200 + r.below(900);
+                    let before = plain.len();
+                    plain.retain(|p| now - p.2.unwrap() < most);
+                    assert_eq!(c.age(&mut d, now, most), Ok(before - plain.len()));
+                    went[0] += before - plain.len();
+                }
+                1 if !plain.is_empty() => {
+                    let i = r.below(plain.len() as u64) as usize;
+                    let less = plain[i].3.len() / 2;
+                    plain[i].3 = bytes(9, i as u64, less);
+                    let thing = c.rows()[i].thing;
+                    c.replace(&mut d, thing, None, &plain[i].3).unwrap();
+                }
+                2 => c = C::open(&mut d, 40, Some(now)).unwrap(),
+                _ => {
+                    to += 1 + r.below(9);
+                    let of: Vec<(u16, usize)> = (0..4).map(|t| (t, r.below(9_000) as usize, r.below(3) == 0)).filter(|(t, _, new)| *new || plain.iter().any(|p| p.0 == *t)).map(|(t, len, _)| (t, len)).collect();
+                    if of.is_empty() {
+                        to = c.sealed();
+                        continue;
+                    }
+                    let pages = |v: &[(u16, u64, Option<u64>, Vec<u8>)], t: Option<u16>| v.iter().filter(|p| t.is_none_or(|t| p.0 == t)).map(|p| p.3.len().div_ceil(PAGE)).sum::<usize>();
+                    let need: usize = of.iter().map(|o| o.1.div_ceil(PAGE)).sum();
+                    let mut gone = 0;
+                    while pages(&plain, None) + need > 40 || plain.len() + of.len() > 60 {
+                        let most = (0..4).map(|t| pages(&plain, Some(t))).max().unwrap();
+                        // of several with as much, the one whose chapter was sealed last
+                        let t = plain.iter().rev().map(|p| p.0).find(|t| pages(&plain, Some(*t)) == most).unwrap();
+                        plain.remove(plain.iter().position(|p| p.0 == t).unwrap());
+                        gone += 1;
+                    }
+                    assert_eq!(add(&mut c, &mut d, to, Some(now), &of), Ok(gone));
+                    went[1] += gone;
+                    plain.extend(of.iter().map(|(t, len)| (*t, to, Some(last), bytes(*t, to, *len))));
+                    last = now;
+                }
+            }
+            assert_eq!(all(&c, &mut d), plain);
+            assert_eq!(d.names().len(), 1 + usize::from(c.sealed() > 0) * usize::from(!plain.is_empty()) + plain.iter().filter(|p| !p.3.is_empty()).count());
+        }
+    }
+    assert!(went[0] > 100 && went[1] > 100, "{went:?}");
+}
+
+/// Each byte of the head and the list changed: refused, or it is still what somebody could have written.
+#[test]
+fn a_damaged_catalogue() {
+    let mut d = Disk::default();
+    let mut c = C::open(&mut d, 100, Some(1)).unwrap();
+    for to in 1..=30 {
+        add(&mut c, &mut d, to, Some(to), &[(1, 10), (2, 10)]).unwrap();
+    }
+    assert!(matches!(Catalogue::<59>::open(&mut d, 100, None), Err(CatalogueError::Room)));
+    let list = *d.names().iter().find(|n| **n != 0 && c.rows().iter().all(|r| r.thing != **n)).unwrap();
+    let damaged = |f: &dyn Fn(&mut Things)| {
+        let mut e = d.clone();
+        f(&mut e.things);
+        C::open(&mut e, 100, None).err()
+    };
+    let (mut refused, mut of) = (0, 0);
+    for key in [(0, 0), (list, 0), (list, 1)] {
+        for at in 0..PAGE {
+            for by in [1, 0x80] {
+                of += 1;
+                let no = damaged(&|t| t.get_mut(&key).unwrap()[at] ^= by).is_some();
+                let used = match key { (0, _) => 48, (_, 0) => 51 * 80, _ => 9 * 80 };
+                assert!(no || at < used, "{key:?} {at}: a byte that means nothing");
+                refused += usize::from(no);
+            }
+        }
+        assert_eq!(damaged(&|t| assert!(t.remove(&key).is_some())), Some(CatalogueError::Damaged), "never opened as empty");
+    }
+    println!("{refused} of {of} refused");
+    // by hand: the end of the head and of the list; two chapters in one place; the wrong order; a place not yet given out
+    let row = |t: &Things, i: usize| -> [u8; 80] { t[&(list, 0)][i * 80..][..80].try_into().unwrap() };
+    let set = |t: &mut Things, i: usize, at: usize, v: u64| t.get_mut(&(list, i as u64 / 51)).unwrap()[i % 51 * 80 + at..][..8].copy_from_slice(&v.to_le_bytes());
+    let cases: [(&str, &dyn Fn(&mut Things)); 10] = [
+        ("head", &|t| t.get_mut(&(0, 0)).unwrap()[4_095] = 1),
+        ("name", &|t| t.get_mut(&(0, 0)).unwrap()[0] = 1),
+        ("same place", &|t| { let v = u64::from_le_bytes(row(t, 0)[..8].try_into().unwrap()); set(t, 1, 0, v) }),
+        ("the list's place", &|t| set(t, 1, 0, list)),
+        ("place 0", &|t| set(t, 1, 0, 0)),
+        ("too high a place", &|t| set(t, 1, 0, 1 << 40)),
+        ("begins too early", &|t| set(t, 2, 8, 0)),
+        ("no pages", &|t| set(t, 58, 8, 30)),
+        ("ends after the end", &|t| set(t, 59, 16, 31)),
+        ("ends before an earlier one", &|t| set(t, 0, 16, 20)),
+    ];
+    for (name, f) in cases {
+        assert_eq!(damaged(f), Some(CatalogueError::Damaged), "{name}");
+    }
+    assert_eq!(damaged(&|t| set(t, 1, 72, 1 << 62)), Some(CatalogueError::Damaged), "a time difference that cannot be");
+    assert_eq!(damaged(&|t| t.get_mut(&(0, 0)).unwrap()[8..16].fill(0)), Some(CatalogueError::Damaged), "no list");
+    assert_eq!(damaged(&|t| { let h = t.get_mut(&(0, 0)).unwrap(); h[8..16].fill(0); h[32] = 0 }), Some(CatalogueError::Damaged), "no list and no chapters, but sealed pages");
+    // chapters of two tenants that do not end together
+    let (mut e, mut f) = (Disk::default(), Disk::default());
+    let mut two = C::open(&mut e, 9, None).unwrap();
+    add(&mut two, &mut e, 5, None, &[(1, 1), (2, 1)]).unwrap();
+    add(&mut two, &mut e, 10, None, &[(1, 1), (2, 1)]).unwrap();
+    f.things = e.things.clone();
+    let at = *f.names().iter().find(|n| **n != 0 && two.rows().iter().all(|r| r.thing != **n)).unwrap();
+    f.things.get_mut(&(at, 0)).unwrap()[3 * 80 + 16] = 9;
+    assert_eq!(C::open(&mut f, 9, None).err(), Some(CatalogueError::Damaged), "ends before an earlier one of somebody else");
+    let next = |t: &mut Things, v: u64| t.get_mut(&(0, 0)).unwrap()[16..24].copy_from_slice(&v.to_le_bytes());
+    assert_eq!(damaged(&|t| next(t, u64::MAX)), Some(CatalogueError::Damaged), "no place would be left");
+    assert_eq!(damaged(&|t| next(t, list)), Some(CatalogueError::Damaged));
+}
+
+/// The log does not write over what no chapter has.
+#[test]
+fn the_log_keeps_what_is_held() {
+    #[derive(Default)]
+    struct Mem(BTreeMap<u64, Page>);
+    impl Store for Mem {
+        type Error = ();
+        fn get(&mut self, key: u64, out: &mut Page) -> Result<bool, ()> {
+            Ok(self.0.get(&key).map(|p| *out = *p).is_some())
+        }
+        fn put(&mut self, key: u64, page: &Page) -> Result<(), ()> {
+            self.0.insert(key, *page);
+            Ok(())
+        }
+        fn commit(&mut self) -> Result<(), ()> {
+            Ok(())
+        }
+    }
+    let mut m = Mem::default();
+    let mut log = Log::open(&mut m, 5).unwrap();
+    log.hold(0);
+    let mut i = Intake::<256>::new();
+    let w = Writer::new(0, 1, true, &Kind::ALL);
+    let mut seq = 0;
+    let mut take = |i: &mut Intake<256>, n: u64| {
+        for _ in 0..n {
+            seq += 1;
+            let e = Event { kind: Kind::Flow, schema: 1, clock: Clock::Own, start: 1, seq, occurred: 1, device: seq as u32, body: [0; BODY] };
+            assert_eq!(i.take(&w, &e.write(), seq), Taken::Kept);
+        }
+    };
+    let per = PER_PAGE as u64;
+    take(&mut i, per - 1); // with the mark of the start: one page
+    log.save(&mut m, &mut i, 1).unwrap();
+    for _ in 0..4 {
+        take(&mut i, per);
+        log.save(&mut m, &mut i, 1).unwrap();
+    }
+    assert_eq!(log.pages(), 0..5, "all pages are full");
+    let before = m.0.clone();
+    take(&mut i, 1);
+    assert_eq!(log.save(&mut m, &mut i, 1), Err(LogError::Held));
+    assert!(m.0 == before && log.pages() == (0..5), "nothing was written");
+    log.hold(1);
+    assert_eq!(log.save(&mut m, &mut i, 1), Ok(1), "it was still waiting");
+    assert_eq!(log.pages(), 1..6);
+    take(&mut i, per);
+    assert_eq!(log.save(&mut m, &mut i, 1), Err(LogError::Held), "one entry more than fits the page");
+    log.hold(2);
+    assert_eq!(log.save(&mut m, &mut i, 1), Ok(PER_PAGE));
+}
+
+/// Notes and segments as bytes: back as they were, and never a panic when damaged.
+#[test]
+fn a_chapter_as_bytes() {
+    let loss = Loss { source: 7, why: Why::Refused, count: 9, first: (1, 2), last: (3, 4), from: 5, to: 6 };
+    let many = Many { tenant: 5, device: 6, kind: Kind::Name, count: 7, from: 8, to: 9 };
+    let notes = [Note::Loss(loss, Some((1, 2))), Note::Loss(loss, None), Note::Many(many, Some((0, 0))), Note::Many(many, None), Note::Restarts(3, (4, 5)), Note::Damaged];
+    let event = Event { kind: Kind::Flow, schema: 1, clock: Clock::Own, start: 1, seq: 1, occurred: 1, device: 1, body: [0; BODY] };
+    let n = hsde_store::segment::Numbered { number: 4, saved: Saved { event, source: 0, tenant: 1, observed: true, received: 1 } };
+    let mut one = vec![0; hsde_store::segment::room(1)];
+    let used = hsde_store::segment::write(&[n], &mut [0], &mut one).unwrap();
+    one.truncate(used);
+    let mut out = vec![0; 9_000];
+    let used = write_body(&[&one, &one], &notes, &mut out).unwrap();
+    assert_eq!(used, 16 + 2 * 4 + 2 * one.len() + 6 * 104);
+    assert_eq!(write_body(&[&one, &one], &notes, &mut out[..used - 1]), None);
+    let b = Body::open(&out[..used]).unwrap();
+    assert_eq!(b.notes().collect::<Vec<_>>(), notes.map(Ok));
+    assert_eq!(b.segments().map(|s| s.unwrap().events).collect::<Vec<_>>(), [1, 1]);
+    for cut in 0..used {
+        assert!(Body::open(&out[..cut]).is_err(), "{cut}");
+    }
+    out[used] = 0;
+    assert!(Body::open(&out[..used + 1]).is_err());
+    for at in 0..used {
+        for by in 1..=255 {
+            out[at] ^= by;
+            if let Ok(b) = Body::open(&out[..used]) {
+                let same = b.notes().collect::<Result<Vec<_>, SegmentError>>().is_ok_and(|n| n == notes) && b.segments().all(|s| s.is_ok());
+                assert!(!same || (24..24 + 2 * one.len()).contains(&at), "byte {at}");
+            }
+            out[at] ^= by;
+        }
+    }
+    let empty = write_body(&[], &[], &mut out).unwrap();
+    assert_eq!((empty, Body::open(&out[..16]).unwrap().notes().count()), (16, 0));
+}
