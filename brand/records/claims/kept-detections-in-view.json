@@ -1,0 +1,12 @@
+{
+  "id": "kept-detections-in-view",
+  "state": "review",
+  "claim": "Mission Control shows how many detections the device keeps, and how many of them survive a restart.",
+  "status": "Built, not proven",
+  "evidence": [
+    {"file": "os/mission-control/src/components/ObserveApp.tsx", "ref": "Keeps newest ${d.detectionsCap} detections", "shows": "code"}
+  ],
+  "checked": "2026-12-29",
+  "never": ["keeps everything"],
+  "about": "Mission Control"
+}

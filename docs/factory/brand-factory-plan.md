@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # How the software factory takes in the brand factory: build plan
 
-**Status:** accepted by the operator 2026-12-28. Built: BF-1 to BF-4, BF-10, BF-12 and BF-14, and the checks for BF-7, BF-9 and BF-13. **Owner of what is open: the factory side (homepods).** It carries out [ADR 0091](../adr/0091-brand-brain.md). The formats
+**Status:** accepted by the operator 2026-12-28. Built: BF-0 to BF-4, BF-10, BF-12 and BF-14, and the checks for BF-7, BF-9 and BF-13. **Owner of what is open: the factory side (homepods).** It carries out [ADR 0091](../adr/0091-brand-brain.md). The formats
 are in [the brand brain](../../brand/08-brand-brain.md), the evidence is in the [discovery report](../research/brand-factory-discovery-2026-12.md).
 
 **In one line:** the factory keeps its queue, judge, reviewer, traces and limits. It gains one folder of records, one check, and later two task types.
@@ -26,11 +26,10 @@ python3 -m unittest discover -s tools/brand -t tools/brand      # about 20 secon
 
 | Order | Where | What is ready | Needs a person for |
 |---|---|---|---|
-| BF-0, the last step | GitHub's settings | The owners file, and the operator's yes (2026-12-29) | Switching on "Require review from Code Owners" in the rule on `main`: only an admin can |
 | BF-8, the guard before a deploy. **First**, because the new look is merged there and a rebuild would publish it | The website's repository | `pages.py DIR --map FILE --records ROOT --publish` ends with 1 while a page is not approved | Starting a deploy; saying that the search update is over |
 | BF-5, the website's check | The website's repository | `python3 tools/brand/lint.py --site DIR --allow FILE`: the counts in the file may only fall | - |
 | BF-7, page records | The website's repository | The format in [the brand brain](../../brand/08-brand-brain.md#pages), its check, and `pages.py` | Approving each page |
-| BF-6, runs write records | Here | 64 records to learn from | Accepting the amendment to ADR 0084; from 2027-01-28 |
+| BF-6, runs write records | Here | The records in `brand/records/` to learn from | Accepting the amendment to ADR 0084; from 2027-01-28 |
 | BF-9, BF-11, BF-13 | The website's repository | The production format and its check; `pages.py --competing` | Print is paused, so BF-9 takes the next set of social pictures and not the pin card |
 
 **Every month:** the factory's report has a section "The brand". Look again at each claim it lists, set `checked` to the day you looked, and lower the baseline if it says so.
@@ -84,7 +83,7 @@ A rule never changes because of one observation. Seen twice, it may be proposed,
 ### P0 · Foundation
 
 **BF-0. Make approval real.** Owner: the operator, in GitHub's settings. An owners file for `brand/`, `tokens.json`, `DESIGN.md` and one required review.
-*Built 2026-12-28:* the owners file, `.github/CODEOWNERS`. The required review is a setting that is not on yet.
+*Built 2026-12-28:* the owners file, `.github/CODEOWNERS`. *Switched on 2026-12-29:* "Require review from Code Owners" in the rule on `main`. Pull request 3229 changed the brand files and waited for that review.
 *Done when* a pull request that changes `brand/rules.json` cannot merge without the operator's review, shown on one test pull request.
 
 **BF-1. The record check.** Files: `tools/brand/records.py`, `tools/brand/tests/test_records.py`, a call in `tools/brand/lint.py`, the new rules in `checks` of
@@ -197,7 +196,6 @@ grow", or a reason in ADR 0091.
 
 ## For the operator
 
-1. Do BF-0, or say who does.
-2. Answer points 2 to 6 at the end of ADR 0091. None of them blocks the next order.
+1. Answer points 2 to 6 at the end of ADR 0091. None of them blocks the next order.
 
 Done: ADR 0091 and this plan are accepted, and the first 39 claims are approved (2026-12-28).

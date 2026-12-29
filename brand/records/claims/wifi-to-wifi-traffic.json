@@ -1,0 +1,13 @@
+{
+  "id": "wifi-to-wifi-traffic",
+  "state": "review",
+  "claim": "HookProbe OS also inspects what one device on its Wi-Fi sends to another, because it passes that traffic on itself.",
+  "status": "Proven on hardware",
+  "evidence": [
+    {"file": "docs/design/metal-evidence/20261109-detection-network-series.md", "ref": "ping + the IDS sees B's 4444 attempt at A", "shows": "hardware"},
+    {"file": "docs/design/metal-evidence/20261110-batch29.md", "ref": "INTRA-BSS-V6: PASS", "shows": "hardware"}
+  ],
+  "checked": "2026-12-29",
+  "never": ["sees traffic that does not cross the device"],
+  "about": "HookProbe OS"
+}

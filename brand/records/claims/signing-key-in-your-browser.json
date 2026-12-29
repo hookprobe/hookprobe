@@ -1,0 +1,12 @@
+{
+  "id": "signing-key-in-your-browser",
+  "state": "review",
+  "claim": "Your signing key is made in your browser, the device never receives it, and the backup you download is encrypted.",
+  "status": "Built, not proven",
+  "evidence": [
+    {"file": "os/mission-control/src/components/SigningKeyPanel.tsx", "ref": "The private key and the passphrase never reach the device.", "shows": "code"}
+  ],
+  "checked": "2026-12-29",
+  "never": ["the key cannot be lost"],
+  "about": "Mission Control"
+}

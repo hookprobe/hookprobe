@@ -1,0 +1,12 @@
+{
+  "id": "planned-traffic-copy",
+  "state": "review",
+  "claim": "Watching a copy of the traffic, from a mirror port of your switch, is planned.",
+  "status": "Planned",
+  "evidence": [
+    {"file": "docs/roadmap/BuildPlan.md", "ref": "**Data plane** (out-of-band/inline, fail-open/closed)", "shows": "plan"}
+  ],
+  "checked": "2026-12-29",
+  "never": ["works beside your network today"],
+  "about": "HookProbe OS"
+}

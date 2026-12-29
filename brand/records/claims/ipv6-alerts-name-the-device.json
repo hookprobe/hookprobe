@@ -1,0 +1,12 @@
+{
+  "id": "ipv6-alerts-name-the-device",
+  "state": "review",
+  "claim": "An alert about IPv6 traffic names the device behind it, even a device without an IPv4 address.",
+  "status": "Proven on hardware",
+  "evidence": [
+    {"file": "docs/design/metal-evidence/20261110-batch52-53.md", "ref": "rule 124 over IPv6 from the IPv6-only device, attributed to its MAC", "shows": "hardware"}
+  ],
+  "checked": "2026-12-29",
+  "never": ["identifies the person"],
+  "about": "HookProbe OS"
+}
