@@ -199,14 +199,19 @@ impl Event {
         let clock = [Clock::Unknown, Clock::Own, Clock::Network].into_iter().find(|c| *c as u8 == clock)?;
         let (start, seq) = number(r);
         let occurred = u64::from_le_bytes(le(r, 16));
-        if schema != 1 || zero != 0 || le(r, 28) != [0; 4] || seq == 0 || (clock == Clock::Unknown) != (occurred == 0) {
+        if zero != 0 || le(r, 28) != [0; 4] {
             return None;
         }
         let mut body = [0; BODY];
         for (i, b) in body.iter_mut().enumerate() {
             *b = u32::from_le_bytes(le(r, 32 + 4 * i));
         }
-        Some(Event { kind, schema, clock, start, seq, occurred, device: u32::from_le_bytes(le(r, 24)), body })
+        let event = Event { kind, schema, clock, start, seq, occurred, device: u32::from_le_bytes(le(r, 24)), body };
+        event.sound().then_some(event)
+    }
+    /// What holds for every event, wherever it is read from.
+    pub(crate) fn sound(&self) -> bool {
+        self.schema == 1 && self.seq != 0 && (self.clock == Clock::Unknown) == (self.occurred == 0)
     }
 
     pub fn write(&self) -> [u8; RECORD] {
