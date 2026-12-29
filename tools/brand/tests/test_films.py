@@ -105,7 +105,7 @@ class Story(unittest.TestCase):
     def test_made_up_data_says_so(self):
         for g in self.film["words"]:
             for p in g["parts"]:
-                p["text"] = p.get("text", "").replace("Sample data", "Our console")
+                p["text"] = re.sub("sample data", "our console", p.get("text", ""), flags=re.I)
         self.said("with made-up data")
 
     def test_a_plan_says_that_it_is_one(self):
@@ -196,7 +196,7 @@ class Story(unittest.TestCase):
 
     def test_a_label_that_is_gone_too_soon(self):
         self.film["labels"][0]["out"] = self.film["labels"][0]["in"] + 0.5
-        self.said("the label “Broken?” is there for 0.5 s only")
+        self.said(f"the label “{self.film['labels'][0]['text']}” is there for 0.5 s only")
 
     def test_the_final_film_waits_for_the_operator(self):
         self.assertEqual(story.ready(self.film), [])
@@ -224,7 +224,7 @@ class Story(unittest.TestCase):
             asked = story.questions(self.film)
             self.assertEqual((len(asked), asked[-1]), (len(story.QUESTIONS), story.QUESTIONS[-1]))
             whole = {"day": "2026-12-30", "who": "Somebody else", "answers": [{"q": q, "a": "Yes", "why": "One can see it"} for q in asked]}
-            self.film["state"] = "approved"
+            self.film.update(state="approved", review=[])
             self.said("it is approved and has no review")
             self.film["review"] = [whole]
             self.assertEqual(story.findings(ROOT, self.film), [])

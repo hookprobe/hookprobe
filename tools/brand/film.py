@@ -126,7 +126,7 @@ WORDS = """<!doctype html><html lang="en" data-theme="dark"><meta charset="utf-8
 <style>html,body{margin:0;background:none}.piece{position:relative;width:%(w)spx;height:%(h)spx;zoom:%(units)s;overflow:hidden;color:var(--hp-color-text-on-brand)}
 .words{position:absolute;left:%(left)spx;width:%(wide)spx;display:grid;gap:var(--hp-space-16)}.head{top:%(top)spx}.foot{bottom:%(bottom)spx}.mark{bottom:%(bottom)spx}
 .part{display:block;margin:0}.line{display:block;white-space:nowrap;opacity:0}.row{display:flex;align-items:center;justify-content:%(row)s;flex-wrap:wrap;gap:var(--hp-space-8) var(--hp-space-32)}
-.hp-type-expressive-lead,.label{color:var(--hp-color-text-on-brand-secondary)}.label{font:var(--hp-type-product-label);font-size:%(label)spx;line-height:1.4}.row .hp-type-expressive-lead{color:inherit}img{display:block;width:200px}</style><main class="piece">%(groups)s</main>
+.hp-type-expressive-lead,.label{color:var(--hp-color-text-on-brand-secondary)}.label{font:var(--hp-type-product-label);font-size:%(label)spx;line-height:1.4}.mark .line{width:max-content;margin-left:-8px;padding:2px 8px;background:color-mix(in srgb,var(--hp-color-surface-brand) 80%%,transparent)}.row .hp-type-expressive-lead{color:inherit}img{display:block;width:200px}</style><main class="piece">%(groups)s</main>
 <script>const M=%(motion)s, G=%(data)s, all=[];
 const span=(el,a,b,after)=>{all.push(el.animate([{opacity:0,transform:`translateY(${M.rise}px)`},{opacity:1,transform:'none'}],{delay:a*1000+after,duration:M.enter,easing:M.easeIn,fill:'both'}));
  if(b<G.end) all.push(el.animate([{opacity:1},{opacity:0}],{delay:b*1000,duration:M.exit,easing:M.easeOut,fill:'forwards'}));};

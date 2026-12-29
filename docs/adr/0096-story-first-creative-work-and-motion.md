@@ -108,8 +108,9 @@ hardware and the software, and only then draws them. Nobody invents how the prod
 
 *Ours:* the first three need `proof`, the id of an approved claim or a file in this repository, and the check looks for it. What the viewer reads is our rule too.
 
-**The storyteller is not a packet.** The particle in "Follow the Dot" is one object that lasts through the whole film. It represents the same event in different places. It does not
-mean that a network packet travels into the Software Factory. Every later work keeps this distinction.
+**The storyteller is not a packet.** The particle in "Follow the Dot" is one object from the network to the person who takes up the case. It represents the same event in different
+places. There the evidence stays, and a new dot begins: the change that this person asks for. It does not mean that a network packet travels into the Software Factory. Every later
+work keeps this distinction.
 
 ### D6. The mandatory creative process
 
