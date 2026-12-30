@@ -275,4 +275,12 @@ mod tests {
         assert_eq!((t.replaced, t.evicted, t.refused), (rep, ev, refu));
         assert!(ev > 1000 && rep > 1000 && refu > 1000);
     }
+
+    #[test]
+    fn empty_until_a_record_comes() {
+        let mut t = LabelTab::zeroed();
+        assert!(t.is_empty());
+        assert!(t.label(1, 5, V_RIGHT, R_OTHER, 10));
+        assert!(!t.is_empty());
+    }
 }

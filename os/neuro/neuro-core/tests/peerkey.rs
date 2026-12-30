@@ -84,3 +84,25 @@ fn svc_state_matches_string_form() {
     assert_eq!(Fnv::new().dec(65535).0, Fnv::new().bytes(b"65535").0);
     assert_eq!(Fnv::new().hex(&[0x0a, 0xff]).0, Fnv::new().bytes(b"0aff").0);
 }
+
+/// A DNS answer names an address for `NAME_WINDOW_S`, and not before it was given.
+#[test]
+fn a_name_is_used_inside_its_window_only() {
+    let mut t: NameTable<64> = NameTable::new();
+    let ip = Ip::V4([198, 51, 100, 7]);
+    t.insert(1, &ip, 42, 1_000_000);
+    for (now, want) in [(999_999, None), (1_000_000, Some(42)), (1_000_000 + NAME_WINDOW_S, Some(42)), (1_000_001 + NAME_WINDOW_S, None), (u32::MAX, None)] {
+        assert_eq!(t.lookup(1, &ip, now), want, "{now}");
+    }
+}
+
+#[test]
+fn local_ipv6_is_the_three_ranges_and_no_more() {
+    let v6 = |a: u8, b: u8, last: u8| {
+        let mut x = [0u8; 16];
+        (x[0], x[1], x[15]) = (a, b, last);
+        is_local(&Ip::V6(x))
+    };
+    assert!(v6(0xFC, 0, 1) && v6(0xFD, 0x12, 1) && v6(0xFE, 0x80, 1) && v6(0xFE, 0xBF, 1) && v6(0, 0, 1));
+    assert!(!v6(0x20, 0x01, 1) && !v6(0x2A, 0x80, 1) && !v6(0xFE, 0xC0, 1) && !v6(0xFE, 0x00, 1) && !v6(0, 0, 2));
+}
