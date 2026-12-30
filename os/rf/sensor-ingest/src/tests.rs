@@ -61,6 +61,48 @@ fn every_kind_of_record_reads_back_as_it_was_written() {
     }
 }
 
+/// Every value a listed field can take is written as its own byte and read back as itself.
+#[test]
+fn every_listed_value_reads_back_as_itself_under_its_own_number() {
+    let there_and_back = |header: Header, body: Body<'static>, at: usize, number: u8| {
+        let record = Record { header, body };
+        let bytes = bytes_of(&record);
+        assert_eq!((bytes[at], decode(&bytes)), (number, Ok(record)));
+    };
+    for (n, reason) in [Reason::PowerOn, Reason::Watchdog, Reason::Commanded, Reason::Update, Reason::Fault].into_iter().enumerate() {
+        let body = Body::Boot(BootReport { firmware_version: 1, version_counter: 2, measurement: [3; MEASUREMENT_LEN], reason });
+        there_and_back(header(1), body, HEADER_LEN + 40, n as u8);
+    }
+    use UpdateState::*;
+    for (n, state) in [Offered, Verifying, Trial, Kept, RefusedSignature, RefusedVersion, ReturnedToPrevious].into_iter().enumerate() {
+        for slot in 0..2 {
+            there_and_back(header(1), Body::Update(UpdateStatus { state, slot, version_counter: 5 }), HEADER_LEN, n as u8 + 1);
+        }
+    }
+    let beat = Body::Heartbeat(Heartbeat { dropped: 1, buffered: 2 });
+    for (n, source) in [TimeSource::Rtc, TimeSource::Sntp, TimeSource::Ptp, TimeSource::Gnss].into_iter().enumerate() {
+        let time = UnitTime { source, ..header(1).time };
+        there_and_back(Header { time, ..header(1) }, beat, 40, n as u8 + 1);
+    }
+    for (n, unit) in [Unit::CentiDbm, Unit::CentiDbfs].into_iter().enumerate() {
+        there_and_back(header(1), Body::Observation(Observation { unit, ..aggregate() }), HEADER_LEN + 18, n as u8 + 1);
+    }
+    for (bit, op) in HEALTH_CONDITIONS.into_iter().enumerate() {
+        let body = Body::Health(Health { conditions: OpSet::of(op), temperature_dc: 1, band_plan: 2, gain_mode: 3 });
+        there_and_back(header(1), body, HEADER_LEN, 1 << bit);
+    }
+}
+
+#[test]
+fn a_header_with_no_body_is_whole_and_of_the_wrong_length() {
+    let mut bytes = bytes_of(&Record { header: header(1), body: Body::Heartbeat(Heartbeat { dropped: 0, buffered: 0 }) });
+    bytes.truncate(HEADER_LEN);
+    assert_eq!(decode(&bytes), Err(Refusal::Malformed(Field::Length)), "it states eight bytes and has none");
+    bytes[42..44].copy_from_slice(&[0, 0]);
+    assert_eq!(decode(&bytes), Err(Refusal::Malformed(Field::Length)), "a heartbeat of no bytes");
+    assert_eq!(decode(&bytes[..HEADER_LEN - 1]), Err(Refusal::Truncated));
+}
+
 #[test]
 fn the_layout_is_the_documented_one() {
     let record = Record { header: header(0x0102_0304_0506_0708), body: Body::Heartbeat(Heartbeat { dropped: 0xAABB_CCDD, buffered: 0x1122 }) };
@@ -88,6 +130,45 @@ fn a_record_cut_short_or_grown_at_any_byte_is_refused() {
         longer.push(0);
         assert_eq!(decode(&longer), Err(Refusal::Malformed(Field::Length)));
     }
+}
+
+/// The test above leaves the stated length wrong, so the header refuses it first. Here
+/// the length is stated truly and the body itself is too short.
+#[test]
+fn a_body_of_the_wrong_length_that_says_so_truly_is_refused_by_its_kind() {
+    for body in bodies() {
+        let whole = bytes_of(&Record { header: header(1), body });
+        let message = matches!(body, Body::Observation(Observation { detail: Detail::Message { .. }, .. }));
+        for len in 0..whole.len() - HEADER_LEN {
+            let mut bytes = whole[..HEADER_LEN + len].to_vec();
+            bytes[42..44].copy_from_slice(&(len as u16).to_le_bytes());
+            if message && len >= OBS_LEN + 2 {
+                assert!(decode(&bytes).is_ok(), "a message may be of any length from one byte: {len}");
+            } else {
+                assert_eq!(decode(&bytes), Err(Refusal::Malformed(Field::Length)), "{body:?} of {len}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_last_value_inside_each_limit_is_read() {
+    for detail in [
+        Detail::Aggregate { peak_cdb: 0, occupancy_pm: 1_000 },
+        Detail::Burst { offset_us: 999_999, duration_us: 1 },
+        Detail::Message { protocol: 2, bytes: &[7] },
+        Detail::Floor { covered_pm: 1_000 },
+        Detail::Floor { covered_pm: 1 },
+    ] {
+        let record = Record { header: header(1), body: Body::Observation(Observation { detail, ..aggregate() }) };
+        assert_eq!(decode(&bytes_of(&record)), Ok(record));
+    }
+    // twenty bytes are enough to be told what kind of observation this is not
+    let mut bytes = bytes_of(&Record { header: header(1), body: Body::Observation(aggregate()) });
+    bytes.truncate(HEADER_LEN + OBS_LEN);
+    bytes[42] = OBS_LEN as u8;
+    bytes[HEADER_LEN] = 9;
+    assert_eq!(decode(&bytes), Err(Refusal::Malformed(Field::Observation)));
 }
 
 #[test]
@@ -163,6 +244,13 @@ fn a_clock_never_set_states_no_time_and_no_bound() {
     assert_eq!(&bytes[36..40], &[0xFF; 4]);
     assert_eq!(decode(&bytes), Ok(record));
 
+    // Either one without a source is refused, not only the two together.
+    for at in [28, 36] {
+        let mut stated = bytes.clone();
+        stated[at] = 1;
+        assert_eq!(decode(&stated), Err(Refusal::Malformed(Field::Time)), "byte {at}");
+    }
+
     // A source with a time and no bound is a clock set from something not trusted.
     h.time = UnitTime { mono_us: 5, wall_us: Some(9), uncertainty_us: None, source: TimeSource::Rtc };
     let record = Record { header: h, body: record.body };
@@ -232,6 +320,28 @@ fn every_condition_has_its_number_and_the_schemas_wording() {
         }
     }
     assert_eq!(Op::ALL.iter().filter(|op| op.is_event()).count(), 3);
+}
+
+#[test]
+fn a_set_of_conditions_knows_when_it_is_empty_and_joins_what_two_sets_share() {
+    assert!(OpSet::EMPTY.is_empty() && !OpSet::of(Op::Silent).is_empty());
+    let (a, b) = (OpSet::of(Op::Silent).with(Op::Tamper), OpSet::of(Op::Tamper).with(Op::Restarted));
+    assert_eq!(a.union(b), a.with(Op::Restarted));
+    assert_eq!(a.union(a), a);
+}
+
+#[test]
+fn a_happening_that_happens_twice_before_it_is_read_is_still_shown() {
+    let limits = Limits { max_record: 320, rate_per_s: 50, burst: 20, heartbeat_limit_us: 3_000_000, max_time_uncertainty_us: 50_000 };
+    let mut table = Ingest::<1>::new(limits).unwrap();
+    assert!(table.enroll(0, KEY, None, 0));
+    for (seq, dropped) in [(1, 4), (2, 9)] {
+        let bytes = bytes_of(&Record { header: header(seq), body: Body::Heartbeat(Heartbeat { dropped, buffered: 0 }) });
+        assert!(table.on_record(0, &bytes, seq * 1_000).is_accepted());
+    }
+    assert_eq!(table.stats(0).unit_dropped, 9);
+    assert_eq!(table.take_events(0), OpSet::of(Op::RecordsDropped));
+    assert!(table.take_events(0).is_empty());
 }
 
 #[test]
@@ -305,6 +415,28 @@ fn a_list_of_bursts_reads_back_burst_for_burst() {
     let mut one = [0u8; LISTED_BURST_LEN];
     let single = Record { header: header(5), body: list_of(BurstList::pack(&most[..1], &mut one).unwrap(), 1_000) };
     assert_eq!(decode(&bytes_of(&single)), Ok(single));
+}
+
+#[test]
+fn a_record_of_the_size_limit_is_taken_and_a_slot_says_whether_a_sensor_has_it() {
+    let bytes = bytes_of(&Record { header: header(1), body: Body::Heartbeat(Heartbeat { dropped: 0, buffered: 0 }) });
+    let limits = Limits { max_record: bytes.len() as u16, rate_per_s: 50, burst: 20, heartbeat_limit_us: 3_000_000, max_time_uncertainty_us: 50_000 };
+    let mut table = Ingest::<2>::new(limits).unwrap();
+    assert!(!table.enrolled(0));
+    assert!(table.enroll(0, KEY, None, 0));
+    assert!(table.enrolled(0) && !table.enrolled(1) && !table.enrolled(2));
+    assert!(table.on_record(0, &bytes, 1).is_accepted());
+    assert!(!table.on_record(0, &bytes, 2).is_accepted(), "the same record again");
+    table.withdraw(0);
+    assert!(!table.enrolled(0));
+}
+
+#[test]
+fn a_list_of_one_burst_is_not_empty() {
+    let mut buf = [0u8; LISTED_BURST_LEN];
+    assert_eq!(BurstList::pack(&[], &mut buf), None, "none is not written as a list");
+    assert!(BurstList(&[]).is_empty());
+    assert!(!BurstList(&buf).is_empty());
 }
 
 #[test]
