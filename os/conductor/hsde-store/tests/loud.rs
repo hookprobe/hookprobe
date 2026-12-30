@@ -71,7 +71,7 @@ fn numbered(number: u64, kind: Kind, device: u32, occurred: u64, body: u32) -> N
 #[test]
 fn who_is_found() {
     let mut r = Rng(1);
-    let mut seen = [0; 8];
+    let (mut seen, mut alerts) = ([0; 8], 0);
     for round in 0..3_000 {
         let n = 200 + r.below(400);
         // from many alike to a few that have nearly all, in runs or mixed
@@ -79,16 +79,24 @@ fn who_is_found() {
         let mut of = vec![];
         while (of.len() as u64) < n {
             let device = if r.below(4) < round % 4 { r.below(few) } else { r.below(many) } as u32;
-            let kind = Kind::ALL[if r.below(9) == 0 { 0 } else { 3 }];
+            let kind = Kind::ALL[if r.below([9, 2][round as usize / 2 % 2]) == 0 { 0 } else { 3 }];
             for _ in 0..if runs { r.below(60) } else { 1 } {
                 let at = if r.below(2_000) == 0 { 0 } else { 1_000 + r.below(9_999) };
-                of.push(numbered(of.len() as u64, kind, device, at, 0));
+                of.push(numbered(of.len() as u64, kind, device, at, r.below(1 + round % 16) as u32));
             }
         }
         let loud = Loud::find(of.iter());
         let mut count: BTreeMap<(u32, u8), Vec<u64>> = BTreeMap::new();
         of.iter().for_each(|e| count.entry((e.saved.event.device, e.saved.event.kind as u8)).or_default().push(e.saved.event.occurred));
         count.retain(|_, v| of.len() >= Loud::LEAST && v.len() * 8 > of.len());
+        // of an alert the first and the last of each sort stay with the others
+        let same = |a: &Numbered, b: &Numbered| (a.saved.event.kind, a.saved.event.device, a.saved.event.body[0]) == (b.saved.event.kind, b.saved.event.device, b.saved.event.body[0]);
+        let stays = |i: usize| of[i].saved.event.kind == Kind::Detection && (!of[..i].iter().any(|e| same(e, &of[i])) || !of[i + 1..].iter().any(|e| same(e, &of[i])));
+        let theirs: Vec<bool> = (0..of.len()).map(|i| count.contains_key(&(of[i].saved.event.device, of[i].saved.event.kind as u8)) && !stays(i)).collect();
+        for (k, v) in &mut count {
+            *v = of.iter().zip(&theirs).filter(|(e, t)| **t && (e.saved.event.device, e.saved.event.kind as u8) == *k).map(|(e, _)| e.saved.event.occurred).collect();
+            alerts += usize::from(k.1 == Kind::Detection as u8);
+        }
         let found: BTreeMap<(u32, u8), (u64, Option<(u64, u64)>)> = loud
             .notes()
             .map(|n| match n {
@@ -101,15 +109,50 @@ fn who_is_found() {
             .collect();
         let want = count.iter().map(|(k, v)| (*k, (v.len() as u64, (!v.contains(&0)).then(|| (*v.iter().min().unwrap(), *v.iter().max().unwrap()))))).collect();
         assert_eq!(found, want);
-        for e in &of {
-            assert_eq!(loud.has(e), count.contains_key(&(e.saved.event.device, e.saved.event.kind as u8)));
-        }
+        assert_eq!(of.iter().map(|e| loud.has(e)).collect::<Vec<_>>(), theirs);
         seen[found.len()] += 1;
     }
-    assert!(seen[..6].iter().all(|n| *n > 5), "{seen:?}");
+    assert!(seen[..6].iter().all(|n| *n > 5) && alerts > 500, "{seen:?} {alerts}");
     // an eighth is not more than an eighth
     let exact: Vec<Numbered> = (0..512).map(|i| numbered(i, Kind::Flow, i as u32 % 8, 9, 0)).collect();
     assert_eq!(Loud::find(exact.iter()).notes().count(), 0);
+}
+
+/// Somebody covers one alert with thousands: before it and after it, of one sort or of more sorts than are kept.
+#[test]
+fn nobody_can_cover_an_alert() {
+    let mut r = Rng(7);
+    for round in 0..600 {
+        let kind = Kind::ALL[round % 3];
+        let (n, sorts) = (300 + r.below(3_000), 1 + r.below([1, 15, 60][round / 3 % 3]));
+        let at = r.below(n);
+        let of: Vec<Numbered> = (0..n).map(|i| numbered(i, kind, 9, 1_000 + i, if i == at { 77 } else { r.below(sorts) as u32 })).collect();
+        let loud = Loud::find(of.iter());
+        assert!(!loud.has(&of[at as usize]), "{round}");
+        let stay = of.iter().filter(|e| !loud.has(e)).count();
+        assert!((3..=32).contains(&stay), "bounded");
+        assert!(matches!(loud.notes().collect::<Vec<_>>()[..], [Note::Apart(m, Some(_))] if m.count == n - stay as u64));
+        // the same as connections: all of them lie apart
+        let of: Vec<Numbered> = of.iter().map(|e| numbered(e.number, Kind::Flow, 9, 1, e.saved.event.body[0])).collect();
+        let loud = Loud::find(of.iter());
+        assert!(of.iter().all(|e| loud.has(e)));
+    }
+    // of sorts that are as rare, those with the smallest numbers; from 255 on they are one
+    let stay = |what: &dyn Fn(u64) -> u32| -> Vec<u64> {
+        let of: Vec<Numbered> = (0..400).map(|i| numbered(i, Kind::SignIn, 9, 1, what(i))).collect();
+        let loud = Loud::find(of.iter());
+        of.iter().filter(|e| !loud.has(e)).map(|e| e.number).collect()
+    };
+    assert_eq!(stay(&|i| i as u32), (0..16).collect::<Vec<_>>());
+    assert_eq!(stay(&|i| 254 + (i as u32) * 9), [0, 1, 399]);
+    assert_eq!(stay(&|i| if i == 200 { u32::MAX } else { 3 }), [0, 200, 399]);
+    // seventeen: the one with the most gives way
+    let stays = stay(&|i| if i < 200 { 8 } else { (i as u32 - 200) % 17 });
+    assert_eq!(stays, (200..400).filter(|i| (*i < 217 || *i >= 383) && (i - 200) % 17 != 8).collect::<Vec<_>>());
+    // two devices do not share the places, nor do two kinds of one device
+    let of: Vec<Numbered> = (0..900).map(|i| numbered(i, Kind::ALL[i as usize % 3], 1 + i as u32 / 3 % 2, 1, i as u32 / 6 % 16)).collect();
+    let loud = Loud::find(of.iter());
+    assert_eq!((loud.notes().count(), of.iter().filter(|e| !loud.has(e)).count()), (6, 6 * 32));
 }
 
 type C = Catalogue<40>;
@@ -374,4 +417,48 @@ fn a_year_with_a_device_that_scans() {
     assert!(whole[0] > 350 && split[0] > 350 && split[1] > 350);
     assert!(was[0] < 100, "{was:?}");
     assert!(now[0] > 290 && worse[0] > 230, "{now:?} {worse:?}");
+}
+
+/// Weeks of alerts from one device on a disk that is too small for them. The one that matters is still there, and so are the others' alerts.
+#[test]
+fn the_alert_that_matters_outlasts_the_flood() {
+    let mut r = Rng(9);
+    let mut d = Disk::default();
+    let mut c = Box::new(Catalogue::<2_000>::open(&mut d, 300, Some(0)).unwrap());
+    let (mut number, mut gone) = (0, 0);
+    let (mut matter, mut others) = (vec![], vec![]);
+    for chapter in 0..60 {
+        let at = r.below(8_000);
+        let mut events = vec![];
+        for i in 0..8_000 {
+            // the flood is of twenty harmless sorts, one of the sort 77 is in it, and three devices have an alert now and then
+            let (device, what) = if i == at { (9, 77) } else if r.below(100) == 0 { (1 + r.below(3) as u32, 5) } else { (9, r.below(20) as u32) };
+            let e = numbered(number, Kind::Detection, device, 1 + number, what);
+            if what == 77 { matter.push(e.number) } else if device != 9 { others.push(e.number) }
+            events.push(e);
+            number += 1;
+        }
+        let loud = Loud::find(events.iter());
+        let notes: Vec<Note> = loud.notes().collect();
+        let (theirs, others): (Vec<Numbered>, Vec<Numbered>) = events.iter().partition(|e| loud.has(e));
+        let one = Chapter { tenant: 5, sources: 1, from: chapter, to: chapter + 1, first: None, end: Place::default(), loud: false };
+        let (a, b) = (body(&others, &notes), body(&theirs, &[]));
+        gone += c.add(&mut d, Some(number), &[(one, &a), (Chapter { loud: true, ..one }, &b)]).unwrap();
+    }
+    let mut left = vec![];
+    for row in c.rows() {
+        let mut out = vec![0; row.len as usize];
+        for s in Body::open(c.read(&mut d, row, &mut out).unwrap()).unwrap().segments() {
+            let s = s.unwrap();
+            for b in 0..s.blocks() {
+                let mut m = Box::new([[0; hsde_store::pack::BLOCK]; hsde_store::segment::COLUMNS]);
+                left.extend(s.pick(b, hsde_store::segment::Want::ALL, &mut std::iter::empty(), &mut m).unwrap().map(|e| (e.saved.event.device, e.saved.event.body[0], e.number)));
+            }
+        }
+    }
+    left.sort_by_key(|l| l.2);
+    println!("{gone} companions went, {} of {number} alerts are left", left.len());
+    assert!(gone > 30);
+    assert_eq!(left.iter().filter(|l| l.1 == 77).map(|l| l.2).collect::<Vec<_>>(), matter);
+    assert_eq!(left.iter().filter(|l| l.0 != 9).map(|l| l.2).collect::<Vec<_>>(), others);
 }
