@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 struct Mem(BTreeMap<u64, Page>);
 impl Store for Mem {
     type Error = ();
-    fn get(&mut self, key: u64, out: &mut Page) -> Result<bool, ()> {
-        Ok(self.0.get(&key).map(|p| *out = *p).is_some())
+    fn get(&mut self, key: u64, out: &mut Page) -> Result<Got, ()> {
+        Ok(self.0.get(&key).map(|p| *out = *p).is_some().into())
     }
     fn put(&mut self, key: u64, page: &Page) -> Result<(), ()> {
         self.0.insert(key, *page);

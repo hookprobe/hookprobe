@@ -18,11 +18,11 @@ mod samples;
 struct Disk(BTreeMap<(u64, u64), Page>);
 impl Store for Disk {
     type Error = ();
-    fn get(&mut self, key: u64, out: &mut Page) -> Result<bool, ()> {
-        Shelf::get(self, key, 0, out)
+    fn get(&mut self, key: u64, out: &mut Page) -> Result<Got, ()> {
+        Shelf::get(self, key, 0, None, out)
     }
     fn put(&mut self, key: u64, page: &Page) -> Result<(), ()> {
-        Shelf::put(self, key, 0, page)
+        Shelf::put(self, key, 0, None, page)
     }
     fn commit(&mut self) -> Result<(), ()> {
         Ok(())
@@ -30,10 +30,10 @@ impl Store for Disk {
 }
 impl Shelf for Disk {
     type Error = ();
-    fn get(&mut self, thing: u64, page: u64, out: &mut Page) -> Result<bool, ()> {
-        Ok(self.0.get(&(thing, page)).map(|p| *out = *p).is_some())
+    fn get(&mut self, thing: u64, page: u64, _: Option<u16>, out: &mut Page) -> Result<Got, ()> {
+        Ok(self.0.get(&(thing, page)).map(|p| *out = *p).is_some().into())
     }
-    fn put(&mut self, thing: u64, page: u64, from: &Page) -> Result<(), ()> {
+    fn put(&mut self, thing: u64, page: u64, _: Option<u16>, from: &Page) -> Result<(), ()> {
         self.0.insert((thing, page), *from);
         Ok(())
     }
@@ -194,7 +194,7 @@ fn what_a_newer_version_wrote_is_left_alone() {
     assert_eq!(Log::open(&mut d, 8).err(), Some(LogError::Layout));
     let mut shelf = Disk::default();
     Catalogue::<4>::open(&mut shelf, 100, None).unwrap().add(&mut shelf, None, &[(c, &bytes)]).unwrap();
-    shelf.0.get_mut(&(0, 0)).unwrap()[7] = b'2';
+    shelf.0.get_mut(&(0, 0)).unwrap()[7] = b'3';
     shelf.0.insert((99, 0), [1; PAGE]);
     let kept = shelf.clone();
     assert_eq!(Catalogue::<4>::open(&mut shelf, 100, None).err(), Some(CatalogueError::Layout));

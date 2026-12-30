@@ -5,7 +5,7 @@ use hsde_query::{Answer, Count, Field, Group, Order, Pair, Right, Run, Side, Sou
 use hsde_store::intake::{Clock, Event, Intake, Kind, Writer, BODY};
 use hsde_store::catalogue::{Catalogue, Shelf};
 use hsde_store::chapter::{write_body, Sealer};
-use hsde_store::log::{Log, Page, Store, PAGE};
+use hsde_store::log::{Got, Log, Page, Store, PAGE};
 use hsde_store::pack::BLOCK;
 use hsde_store::segment::{self, COLUMNS};
 use std::collections::BTreeMap;
@@ -14,10 +14,10 @@ use std::collections::BTreeMap;
 struct Things(BTreeMap<(u64, u64), Page>);
 impl Shelf for Things {
     type Error = ();
-    fn get(&mut self, thing: u64, page: u64, out: &mut Page) -> Result<bool, ()> {
-        Ok(self.0.get(&(thing, page)).map(|p| *out = *p).is_some())
+    fn get(&mut self, thing: u64, page: u64, _: Option<u16>, out: &mut Page) -> Result<Got, ()> {
+        Ok(self.0.get(&(thing, page)).map(|p| *out = *p).is_some().into())
     }
-    fn put(&mut self, thing: u64, page: u64, from: &Page) -> Result<(), ()> {
+    fn put(&mut self, thing: u64, page: u64, _: Option<u16>, from: &Page) -> Result<(), ()> {
         self.0.insert((thing, page), *from);
         Ok(())
     }
@@ -36,9 +36,9 @@ impl Shelf for Things {
 struct Disk([Page; 4]);
 impl Store for Disk {
     type Error = ();
-    fn get(&mut self, key: u64, out: &mut Page) -> Result<bool, ()> {
+    fn get(&mut self, key: u64, out: &mut Page) -> Result<Got, ()> {
         self.0.get(key as usize).map(|p| *out = *p).ok_or(())?;
-        Ok(key != 0 || out[0] != 0)
+        Ok((key != 0 || out[0] != 0).into())
     }
     fn put(&mut self, key: u64, page: &Page) -> Result<(), ()> {
         self.0.get_mut(key as usize).map(|p| *p = *page).ok_or(())

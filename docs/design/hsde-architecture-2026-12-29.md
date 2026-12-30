@@ -212,7 +212,7 @@ full segment in one step. A journal would only shorten the time that a power cut
 - **A cut after every single write** of each kind of change left all of the old or all of the new, nothing half and nothing lying about, even on a disk that keeps only the first part of the writes. Simulated; no real power cut.
 - From the intake through the log, the chapters, the disk and random restarts back to a question, the answers equalled those of a log that keeps everything.
 - **Known limits:** a tenant that first appears later is told that older events are gone, although there were none. The whole list is written with each change: 96 bytes a chapter. All chapters of one change have to fit into memory.
-- **Not built:** the encryption around them.
+- The encryption around them: below, "Sealing".
 
 **A question loads chapters one after another** (`Run::older`, 2026-12-30, on the build host, on a simulated disk):
 
@@ -227,12 +227,34 @@ full segment in one step. A journal would only shorten the time that a power cut
 - **What stays for a while:** HPSF writes to a new place, so the old encrypted blocks lie on the disk until they are used again, and a snapshot keeps them until it goes (30 days at most).
 - **Somebody has to call it:** after a person is erased, and after chapters went by age. After a start it has to be called again, in case it was cut off.
 
-**The layouts are lasting ones** (2026-12-30: `HSDELOG1`, `HSDESEG1`, `HSDECHA1`, `HSDECAT1`):
+**The layouts are lasting ones** (2026-12-30: `HSDELOG1`, `HSDESEG1`, `HSDECHA1`, `HSDECAT2`):
 
 - **Every later HSDE reads them.** Bytes of that day are kept beside the tests, and a test fails when they are written or read differently. A new layout gets a new name and keeps the old reader.
 - **What another version wrote is told apart from damage.** After a step back to an older system the log and the catalogue refuse to open with a reason of their own, and nothing is removed. A chapter with a part, kind or schema that is not known is left out, and the answer says that something is missing.
 - **A chapter is a list of parts.** Today segments and notes. The names of K-NIR's numbered places and prepared answers can be added without a new layout; an older version then leaves out the chapters that have them.
-- **Condition for keeping anything on a device:** the encryption with its check value around each thing. It is not built.
+- **Condition for keeping anything on a device:** the encryption with its check value around each page. HSDE's side is built (below), the kernel's is not.
+- **The catalogue's layout changed once more the same day,** `HSDECAT1` to `HSDECAT2`, to leave room for the seal. Nothing outside of tests had ever written the first one, so no reader for it was kept.
+
+**Sealing** (`hsde-store::seal`, 2026-12-30, on the build host, with XChaCha20-Poly1305 in place of the kernel):
+
+- **The last 64 bytes of every page are the seal's.** HSDE uses 4,032 of 4,096. So a sealed page is one block and one write, as an open one.
+- **Each page is sealed under its name:** what it is, whose chapter, which thing, which page. Moved to any other place, or to another tenant, it does not open.
+- **HSDE never sees a key.** It hands over the page and its name. The log, the list and the head have the machine's key, a chapter its tenant's.
+- **A page that does not open is damage, never "nothing there",** so nobody begins a new log over it. When the holder of the keys does not answer, that is an error and not damage.
+- Tested: every byte of every page changed; every page in every other place; a tenant's key gone; no event readable on the disk. 38 deliberate faults: 36 fail a test, 2 change nothing.
+- **Not noticed:** somebody who puts the whole disk back as it was before. That needs a number outside of the disk.
+
+**Keys: a proposal of 2026-12-30, not decided** (kernel session: can it be built? Then the operator)
+
+The kernel session asked what HSDE reads and what it erases at once. It reads **a page**. It erases **a tenant**, or **one person out of many chapters**. A key for each chapter would mean a table of thousands of keys that are really overwritten; HPSF cannot hold it, because it writes to a new place each time.
+
+1. **Two generations of keys for each tenant, and two for the machine.** Random, 32 bytes each, in the kernel's own sealed store, never in HPSF. New pages get the newer one. The tail says which one a page has.
+2. **To erase a person:** begin a new generation. Write every chapter of the tenant anew, those with the person without them, and clear the log. Then destroy the old key. Every old block is unreadable from then on, wherever it still lies.
+3. **Requests are gathered.** A round takes 14 days at most and the next one begins when it ends, if somebody asked. So a request waits 14 days at most and is done within the 28. A home with a full year writes 0.9 GB in a round, 64 MB a day (estimate from section 6).
+4. **To erase a tenant, or for a factory reset:** destroy its keys. Nothing has to be written.
+5. **The form of `idstore`** (XChaCha20-Poly1305, 40 bytes): it fits the tail. `HQKSEAL1` with 128 bytes does not. Its nonce comes from the name and the content, so it does not hang on good random numbers.
+
+*Limits:* flash can keep an old copy of the key's own block for a while; that copy is sealed under the device's root. The time of one page on a CM5 is not measured.
 
 **A question unpacks only the columns it needs** (2026-12-30). It tests packed numbers first and puts together only events that pass. On the Mac, one core, the same 200,000 made-up events, chapters on a disk in memory:
 
@@ -244,7 +266,7 @@ full segment in one step. A journal would only shorten the time that a power cut
 | The last tenth of the time | 0.7 ms | 0.7 ms |
 
 - The answers still equal those of the log in the 21,600 random questions, and in about 410,000 fuzz runs.
-- **Damage in a column that is not read stays unnoticed by that question;** its own numbers are checked as before. The encryption's check value is what notices it.
+- **Damage in a column that is not read stays unnoticed by that question;** its own numbers are checked as before. The seal's check value is what notices it.
 - *Not measured on a CM5.*
 
 ## 5. Questions (deliverable 6)
