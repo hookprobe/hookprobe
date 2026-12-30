@@ -155,6 +155,11 @@ pub fn encode(c: &Change, out: &mut [u8]) -> Option<usize> {
             w.put(&[11])?;
             w.put(key)?;
         }
+        Op::AskOwner { key } => {
+            w.put(&[12])?;
+            w.put(key)?;
+        }
+        Op::KeepOwner => w.put(&[13])?,
     }
     Some(w.len)
 }
@@ -175,6 +180,8 @@ pub fn decode(raw: &[u8]) -> Option<Change<'_>> {
         9 => Op::Review,
         10 => Op::HardwareOnly,
         11 => Op::NewOwner { key: r.array()? },
+        12 => Op::AskOwner { key: r.array()? },
+        13 => Op::KeepOwner,
         _ => return None,
     };
     r.end()?;

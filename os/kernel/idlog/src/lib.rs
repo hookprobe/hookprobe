@@ -19,9 +19,14 @@
 //!   [`Op::HardwareOnly`], for customers who want more or have others under them, an admin has only keys that cannot be
 //!   synced (as far as the key says so, see `heqk_passkey`), and nothing takes that back;
 //! * people cannot remove the last admin; the owner key can;
-//! * the owner key is replaced ([`Op::NewOwner`]) only by itself, the new key and a permanent admin's touch together. So a
+//! * the owner key is replaced ([`Op::NewOwner`]) by itself, the new key and a permanent admin's touch together. So a
 //!   copy of it is not enough to shut its owner out in one step, and nobody is left with a key that nobody holds. Whoever
 //!   has a copy can still recover an admin with it first: replace it as soon as it may be known;
+//! * a LOST owner key is replaced by a permanent admin alone, but slowly: [`Op::AskOwner`], which takes a second admin where
+//!   there is one, then [`OWNER_WAIT_SECS`], then [`Op::NewOwner`] with the new key and an admin's touch. Until then every
+//!   permanent admin can stop it ([`Op::KeepOwner`]), and **anything the old key signs stops it**. It cannot begin so soon
+//!   after an admin was taken away, or one could remove the others first and then ask alone. Not after [`Op::HardwareOnly`].
+//!   A thief with an admin's passkey whom nobody notices for that long can keep the account this way;
 //! * a person has at most [`MAX_KEYS_EACH`] passkeys and changes their own at most [`OWN_CHANGES`] times a day. Every
 //!   change makes the ones that wait void, so without a limit a viewer could keep others from ever changing anything;
 //! * every 90 days an admin confirms who has which role ([`Op::Review`]). Whoever was not confirmed has no role any more
@@ -75,6 +80,10 @@ pub const REVIEW_SECS: u64 = 90 * 24 * 3600;
 /// After this long without a change only the owner key makes the next one, and so confirms the time. Otherwise a wrong clock,
 /// once, could put the chain years ahead. Twice the time of a review, so that an admin who is late can still confirm the list.
 pub const QUIET_SECS: u64 = 2 * REVIEW_SECS;
+/// A new owner key without the old one: so long anybody can stop it, and so long before it no admin was taken away.
+pub const OWNER_WAIT_SECS: u64 = 30 * 24 * 3600;
+/// After that it can be finished for so long.
+pub const OWNER_FINISH_SECS: u64 = 14 * 24 * 3600;
 /// Passkeys of one person.
 pub const MAX_KEYS_EACH: usize = 5;
 /// Changes of a person's own passkeys within [`OWN_SECS`].
@@ -125,6 +134,10 @@ pub enum Op<'a> {
     HardwareOnly,
     /// This is the owner key from now on; the one before is worth nothing any more.
     NewOwner { key: [u8; 32] },
+    /// The owner key is lost: this one shall take its place after [`OWNER_WAIT_SECS`].
+    AskOwner { key: [u8; 32] },
+    /// The owner key stays as it is: nothing is left of [`Op::AskOwner`].
+    KeepOwner,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -155,9 +168,10 @@ pub enum Proof<'a> {
     /// The owner key's Ed25519 signature over the change.
     Owner([u8; 64]),
     Touch(Touch<'a>),
-    /// Enrolling: the invitation key's signature over the change, and a touch of the new passkey.
+    /// Enrolling: the invitation key's signature over the change, and a touch of the new passkey. For [`Op::NewOwner`] by an
+    /// admin: the new owner key's signature, and the admin's touch.
     Enrol([u8; 64], Touch<'a>),
-    /// For [`Op::NewOwner`]: the signatures of the present and of the new owner key, and a permanent admin's touch.
+    /// For [`Op::NewOwner`] by the owner key: the signatures of the present and of the new owner key, and a permanent admin's touch.
     NewOwner([u8; 64], [u8; 64], Touch<'a>),
     /// The author's touch and that of a second admin, both for the same change.
     Two(Touch<'a>, Touch<'a>),
@@ -218,7 +232,7 @@ pub enum Refused {
     NotEnrolled,
     /// This person has changed their own passkeys too often today.
     TooOften,
-    /// The end is not after the change, or too far away.
+    /// The end is not after the change, or too far away. For a new owner key without the old one: not yet, or too late.
     Until,
     /// The invitation has run out.
     Expired,
@@ -281,6 +295,15 @@ pub struct Passkey<'a> {
     pub device_bound: bool,
 }
 
+/// Somebody has asked for a new owner key without the old one. Show it to everybody.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct OwnerAsked {
+    pub key: [u8; 32],
+    /// The admin who asked.
+    pub by: u64,
+    pub time: u64,
+}
+
 impl Stored {
     fn id(&self) -> &[u8] {
         self.id.get(..self.len).unwrap_or(&[])
@@ -310,6 +333,9 @@ pub struct Log<const USERS: usize, const KEYS: usize> {
     memory: Memory,
     time: u64,
     hardware_only: bool,
+    asked: Option<OwnerAsked>,
+    /// When somebody last stopped being an admin.
+    admin_lost: Option<u64>,
     users: [Option<User>; USERS],
     keys: [Option<Stored>; KEYS],
     held: Option<Held>,
@@ -319,7 +345,7 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
     /// An empty chain. `owner` is the customer's first Ed25519 owner key and comes from outside the database.
     pub const fn new(tenant: [u8; 16], owner: [u8; 32]) -> Self {
         let start = Head { number: 0, digest: [0; 32] };
-        Log { tenant, owner, head: start, memory: Memory { head: start, next: None }, time: 0, hardware_only: false, users: [const { None }; USERS], keys: [const { None }; KEYS], held: None }
+        Log { tenant, owner, head: start, memory: Memory { head: start, next: None }, time: 0, hardware_only: false, asked: None, admin_lost: None, users: [const { None }; USERS], keys: [const { None }; KEYS], held: None }
     }
 
     /// Say whose it is, for a log that lives in a static. Only before anything was read; `false`: too late.
@@ -359,6 +385,11 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
     /// The owner key that counts now. `None`: the chain is not current, so it may be another one.
     pub fn owner(&self) -> Option<&[u8; 32]> {
         self.is_current().then_some(&self.owner)
+    }
+
+    /// A new owner key that waits, or that may be finished now.
+    pub fn owner_asked(&self, now: u64) -> Option<OwnerAsked> {
+        self.asked.filter(|a| now.saturating_sub(a.time) < OWNER_WAIT_SECS.saturating_add(OWNER_FINISH_SECS))
     }
 
     pub fn head(&self) -> Head {
@@ -463,6 +494,9 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
                 Op::SetRole { user, role } => role == Role::Admin && !admin(user),
                 Op::Lend { role, .. } => role == Role::Admin,
                 Op::Recover { user, .. } => admin(user) || self.user(user).and_then(|u| u.was_admin).is_some_and(|t| c.time.saturating_sub(t) < REVIEW_SECS),
+                // Only where there is one: somebody alone has to come back too. One who has to confirm the list first counts, or
+                // an admin would only have to wait for that; a review by either of them lets both sign again.
+                Op::AskOwner { .. } => self.users.iter().flatten().any(|u| u.number != c.author && self.active_admin(u.number)),
                 _ => false,
             }
     }
@@ -487,9 +521,10 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
         let r = self.check(record, site);
         if let (Ok(_) | Err(Refused::SecondPerson), Some((raw, proof))) = (r, wire::split(record)) {
             let touches = match proof {
-                Proof::Touch(t) | Proof::NewOwner(_, _, t) => [Some(t), None],
+                Proof::Enrol(..) if matches!(r, Ok(Change { op: Op::Enrol { .. }, .. })) => [None; 2], // a passkey that is not in the chain yet
+                Proof::Touch(t) | Proof::NewOwner(_, _, t) | Proof::Enrol(_, t) => [Some(t), None],
                 Proof::Two(a, b) => [Some(a), Some(b)],
-                Proof::Owner(_) | Proof::Enrol(..) => [None; 2],
+                Proof::Owner(_) => [None; 2],
             };
             let touches = touches.map(|t| t.and_then(|t| Some((t.credential_id, counter(&t)?))));
             for (id, counter) in touches.iter().flatten() {
@@ -510,6 +545,8 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
     pub fn apply<'a>(&mut self, record: &'a [u8], site: &Site) -> Result<Change<'a>, Refused> {
         let Examined { change, digest, counted } = self.examine(record, site, true)?;
         self.take_over(&change)?;
+        // The old key is there after all, or whoever asked is no admin any more.
+        self.asked = self.asked.filter(|a| change.author != OWNER && !self.hardware_only && self.active_admin(a.by));
         for (id, counter) in counted.into_iter().flatten() {
             self.seen(id, counter);
         }
@@ -652,8 +689,20 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
                 }
                 Ok(())
             }
+            Op::AskOwner { key } => {
+                gives?;
+                need(!owner && !self.hardware_only && key != self.owner && self.owner_asked(c.time).is_none())?;
+                if self.admin_lost.is_some_and(|t| c.time.saturating_sub(t) < OWNER_WAIT_SECS) { Err(Refused::Until) } else { Ok(()) }
+            }
+            Op::KeepOwner => gives.and(need(self.owner_asked(c.time).is_some())),
+            Op::NewOwner { key } if !owner => {
+                gives?;
+                let asked = self.asked.filter(|a| a.key == key).ok_or(Refused::NotAllowed)?;
+                let waited = c.time.saturating_sub(asked.time) >= OWNER_WAIT_SECS;
+                if waited && self.owner_asked(c.time).is_some() { Ok(()) } else { Err(Refused::Until) }
+            }
             Op::NewOwner { key } => {
-                need(owner && key != self.owner)?;
+                need(key != self.owner)?;
                 let one = self.users.iter().flatten().any(|u| self.second(OWNER, u.number, c.time));
                 if one { Ok(()) } else { Err(Refused::NotEnrolled) }
             }
@@ -737,8 +786,12 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
                 let fresh = Credential { id: key.id, public_key: key.public_key, backup_eligible: !key.device_bound, counter: 0 };
                 Ok([touched(&fresh, touch, key.device_bound)?, None])
             }
+            (Proof::Enrol(new, touch), Op::NewOwner { key }) if c.author != OWNER => {
+                signed(key, raw, new)?;
+                Ok([by(touch, &|user| user == c.author)?, None])
+            }
             (_, Op::Enrol { .. }) | (Proof::Enrol(..), _) => Err(Refused::Proof),
-            (Proof::NewOwner(old, new, touch), Op::NewOwner { key }) => {
+            (Proof::NewOwner(old, new, touch), Op::NewOwner { key }) if c.author == OWNER => {
                 signed(&self.owner, raw, old)?;
                 signed(key, raw, new)?;
                 Ok([by(touch, &|user| self.second(OWNER, user, c.time))?, None])
@@ -760,6 +813,15 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
 
     /// Everything has been checked; only a full table can still refuse, before anything is written.
     fn take_over(&mut self, c: &Change) -> Result<(), Refused> {
+        let admin = |user: u64| self.user(user).is_some_and(|u| u.role == Role::Admin);
+        let lost = match c.op {
+            Op::SetRole { user, role } => admin(user) && role != Role::Admin,
+            Op::Recover { user, .. } | Op::RemoveUser { user } => admin(user),
+            _ => false,
+        };
+        if lost {
+            self.admin_lost = Some(c.time);
+        }
         match c.op {
             Op::Invite { role, key, until } => {
                 let slot = self.users.iter_mut().find(|u| u.is_none()).ok_or(Refused::Full)?;
@@ -800,7 +862,9 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
             }
             Op::Review => self.users.iter_mut().flatten().for_each(|u| u.confirmed = c.time),
             Op::HardwareOnly => self.hardware_only = true,
-            Op::NewOwner { key } => self.owner = key,
+            Op::NewOwner { key } => (self.owner, self.asked) = (key, None),
+            Op::AskOwner { key } => self.asked = Some(OwnerAsked { key, by: c.author, time: c.time }),
+            Op::KeepOwner => self.asked = None,
         }
         Ok(())
     }
@@ -816,6 +880,7 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
             u.invite = u.invite.filter(|(_, until)| until.saturating_sub(now) <= MAX_INVITE_SECS);
         }
         self.keys.iter_mut().flatten().for_each(|k| k.added = k.added.min(now));
+        self.admin_lost = self.admin_lost.map(|t| t.min(now));
     }
 
     fn store(&mut self, user: u64, key: &Key, added: u64) -> Result<(), Refused> {

@@ -30,7 +30,8 @@ GOOD = {bytes([1, 4]) + bytes(32) + Q(NOW + 60): "INVITE a new person (number 7)
         bytes([7]) + Q(3) + bytes(32) + Q(NOW + 60): "RECOVER person 3",
         bytes([8]) + Q(3): "REMOVE person 3",
         bytes([10]): "HARDWARE KEYS ONLY",
-        bytes([11]) + bytes(32): "REPLACE THE OWNER KEY"}
+        bytes([11]) + bytes(32): "REPLACE THE OWNER KEY",
+        bytes([13]): "KEEP this owner key"}
 
 
 class Reading(unittest.TestCase):
@@ -50,7 +51,8 @@ class Reading(unittest.TestCase):
             raw = change(op)
             for bad in [raw[:n] for n in range(len(raw))] + [raw + b"\0", b"HQPOL1" + raw, b"X" + raw[1:]]:
                 self.assertRaises(t.Bad, t.read, bad)
-        for bad in (change(bytes([8]) + Q(3), author=1), change(bytes([2, 1, 1]) + bytes(65)), change(bytes([9])), change(bytes([10]) + Q(3)), change(bytes([12])),
+        for bad in (change(bytes([8]) + Q(3), author=1), change(bytes([2, 1, 1]) + bytes(65)), change(bytes([9])), change(bytes([10]) + Q(3)), change(bytes([12]) + bytes(32)),
+                    change(bytes([13]) + Q(3)), change(bytes([13]), author=1), change(bytes([14])),
                     change(bytes([5]) + Q(3) + b"\x05"), change(bytes([5]) + Q(3) + b"\0"), change(bytes([4]) + Q(3) + b"\0"),
                     change(bytes([6]) + Q(3) + b"\x03" + Q(2 ** 64 - 1))):
             self.assertRaises(t.Bad, t.read, bad)
@@ -138,6 +140,15 @@ class Signing(unittest.TestCase):
                 r = self.run_tool("sign", first, raw.hex(), *more, say=say)
                 self.assertEqual((r.returncode, r.stdout), (1, ""), more)
                 self.assertNotIn("Traceback", r.stderr)
+            # the old one is lost: the new one signs alone, for the admin who asked
+            raw = change(bytes([11]) + public, author=3)
+            r = self.run_tool("sign", second, raw.hex(), say="7\n")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("Person 3 asked", r.stderr)
+            new.public_key().verify(bytes.fromhex(r.stdout.strip()), raw)
+            for args in ([first, raw.hex()], [first, raw.hex(), second], [second, raw.hex(), second]):
+                r = self.run_tool("sign", *args, say="7\n")
+                self.assertEqual((r.returncode, r.stdout), (1, ""), args)
 
 
 if __name__ == "__main__":
