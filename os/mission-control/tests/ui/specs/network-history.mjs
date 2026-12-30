@@ -40,7 +40,7 @@ export default async function (t) {
   parts = { 0: { device: 3, from: 0, total: 8, served: 2, next: 2, complete: true, edges: [edge({ kind: 'tcp', port: 443, to: 'c1' }), edge({ kind: 'udp', port: 53, to: 'c2' })] },
     2: { device: 3, from: 2, total: 8, served: 6, next: null, complete: true, edges: [edge({ kind: 'many_tcp', to: 'c3' }), edge({ kind: 'asked', to: 'd1', name: 'cdn.example.net' }), edge({ kind: 'asked', to: 'd2', name: 'only.example' }),
       edge({ hop: 'named_asked', kind: 'answered', class: 'inferred', from: 'd1', to: 'c1', name: 'cdn.example.net' }), edge({ hop: 'named', kind: 'answered', from: 'd3', to: 'c3', name: 'odd.example' }), edge({ hop: 'named', kind: 'answered', from: 'd4', to: 'c3', name: '<img src=x>' })] } };
-  const none = { det: 6, device: null, address: '198.51.100.1', total: 0, others: 0, connections: [], asked: [], names: [], served: 0, complete: true, note: 'no network history kept for this period' };
+  const none = { det: 6, device: 3, address: '198.51.100.1', total: 0, others: 0, connections: [], asked: [], names: [], served: 0, complete: true, note: 'no network history kept for this period' };
 
   await go('/investigate/incident/', 1800);
   ok(!(await vis(card)), 'preview: no card');
@@ -59,6 +59,7 @@ export default async function (t) {
   ok(fits, 'no row is cut off: the text wraps inside the card');
   ok(await vis(a.locator('text=2 other devices on this network also talk to this address.')), 'how common the address is here');
   ok(await vis(card.locator('[data-address="198.51.100.1"]').locator('text=no network history kept for this period')), 'nothing held: the device’s own sentence');
+  ok(/only since it last started/.test(await card.innerText()), 'the card says how far back it can look');
   const reach = card.locator('[data-device-reach]');
   ok((await card.locator('button, input, a').count()) === 1 && await vis(reach.locator('button', { hasText: 'Where else did this device go?' })) && walks.length === 0, 'one button, and the walk is not asked for before it is pressed');
   await reach.locator('button').click();
@@ -74,6 +75,8 @@ export default async function (t) {
   ok(await seen(card.locator('text=no longer holds this'), 5000) && (await card.locator('[data-address]').count()) === 0, 'detections the device no longer has: said so');
   await device(true, { 8: { det: 8, device: 3, address: '203.0.113.9', total: null, others: null, connections: [], asked: [], names: [], served: 0, complete: false } });
   ok(await seen(card.locator('text=The device did not answer.'), 5000) && !/Nothing is held|No other device/.test(await card.innerText()), 'the graph server does not answer: not called "nothing is held"');
+  await device(true, { 8: { ...none, det: 8, device: null } });
+  ok(await seen(card.locator('text=cannot tell which device on this network this was'), 5000) && !/no network history kept|No other device/.test(await card.innerText()), 'a source the device cannot name: nothing was looked up, and that is what it says');
   busy = true;
   await device(true, { 8: full });
   ok(await seen(card.locator('text=The device did not answer.'), 5000) && (await card.locator('[data-address]').count()) === 0, 'no answer: said so, nothing invented');
@@ -93,6 +96,6 @@ export default async function (t) {
   await device(true, { 8: full });
   await seen(reach, 5000); await reach.locator('button').click();
   ok(await seen(reach.locator('text=The device did not answer. Press the button'), 5000) && (await reach.locator('li').count()) === 0 && await vis(reach.locator('button')), 'no walk: said so, with a way to try again');
-  await device(true, { 6: none });
-  ok(await seen(card.locator('text=no network history kept'), 5000) && !(await vis(reach)), 'a device that the graph does not know has no button');
+  await device(true, { 6: { ...none, device: null } });
+  ok(await seen(card.locator('text=cannot tell which device'), 5000) && !(await vis(reach)), 'a device that the graph does not know has no button');
 }

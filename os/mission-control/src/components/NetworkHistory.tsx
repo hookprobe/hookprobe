@@ -65,7 +65,7 @@ const NetworkHistory: Component<{ related: string[] }> = (p) => {
         <For each={rows()}>{(h) => (
           <div data-address={h.address}>
             <p style={{ margin: '0 0 4px' }}><strong>{h.address}</strong></p>
-            <Show when={h.connections.length + h.names.length > 0} fallback={<p class="pcard-note">{h.note || 'Nothing is held about this device and this address.'}</p>}>
+            <Show when={h.connections.length + h.names.length > 0} fallback={<p class="pcard-note">{!h.named ? 'The device cannot tell which device on this network this was, so nothing was looked up.' : h.note || 'Nothing is held about this device and this address.'}</p>}>
               <For each={h.connections}>{(c) => <p data-row style={{ margin: '0 0 var(--hp-space-8)' }}>This device connected: {connectionText(c)}.</p>}</For>
               <Show when={h.connections.length === 0}><p class="pcard-note">No connection from this device to it is held.</p></Show>
               <For each={h.names}>{(n) => (
@@ -78,7 +78,7 @@ const NetworkHistory: Component<{ related: string[] }> = (p) => {
         {/* one device: the detections of an incident have one source */}
         <Show when={device() !== null}><DeviceReach device={device()!} /></Show>
         <Show when={state() === 'part'}><p class="pcard-note">The device did not answer for every detection. Trying again every 10 s.</p></Show>
-        <p class="pcard-note">From the last 7 days of what this device saw. It reads only; nothing is decided from it.</p>
+        <p class="pcard-note">From what this device saw in the last 7 days, and only since it last started. It reads only; nothing is decided from it.</p>
       </div>
     </Show>
   );

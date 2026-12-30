@@ -59,6 +59,7 @@ test('nothing held, no address, and junk', () => {
   const odd = parseExplain({ address: '10.0.0.1', total: null, others: null, connections: 'x', names: [{ kind: 'answered' }], complete: false })!;
   assert.deepEqual([odd.connections, odd.names, odd.others, odd.answered, odd.complete], [[], [], null, false, false], 'the graph server did not answer: not known, and not nothing');
   assert.deepEqual([none.answered, none.others], [true, 0]);
+  assert.deepEqual([none.named, odd.named], [false, true], 'a source the device cannot name was not looked up');
 });
 
 test('which detections are asked about', () => {
