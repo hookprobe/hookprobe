@@ -16,7 +16,7 @@ os/kernel/validate.sh
 # the verifier/KAT harnesses validate.sh compiles (security-auditor H2, 2026-11-08)
 os/kernel/tools/
 # the other scripts tools/ci/gates.sh executes (g0 W7 checks this list against gates.sh): the HTTP-lens
-# parity checkers and the reference rules they compare against (g1), the browser-flasher tests (g1), the Mission Control UI suite runner and the
+# parity checkers and the reference rules they compare against (g1), the browser-flasher tests (g1), and the Mission Control
 # package.json whose `test:unit` / `build` scripts g3 runs
 # the RF sensing cores (os/rf): the rule vectors, simulated units and whole-path tests that judge them, and the
 # properties that their fuzz checks hold. Tests beside the code (src/) are the guard's matter, as everywhere
@@ -26,16 +26,13 @@ tools/build/httplens-parity/check/*.py
 tools/neuro-research/lab/http_rules.py
 tools/neuro-research/lab/http_rules_v5.py
 tools/flash/web/test/*.test.mjs
-os/mission-control/tests/ui/run.sh
-os/mission-control/tests/ui/run.mjs
-os/mission-control/tests/ui/pictures.sh
-os/mission-control/tests/ui/pictures.mjs
 os/mission-control/package.json
 os/mission-control/scripts/
 # the Mission Control UI specs and unit tests (with their fixtures) that g3 runs: ADR 0084 D7, closing the known gap
 # before `factory:mc-ui-fix` runs unattended. A run could otherwise make g3 pass by editing the check. People are
 # unaffected (this list binds only heal and factory runs); a spec change is a human-authored PR.
-os/mission-control/tests/ui/specs/
+# The whole folder, not file by file: a new helper beside the specs is covered on the day it is added.
+os/mission-control/tests/ui/
 os/mission-control/tests/unit/
 # the lesson store and its tool (ADR 0084 D6): lessons are injected into later prompts, so only a person
 # changes them, and g0 runs the tool
