@@ -1,6 +1,6 @@
 # Follow the packet: audit, gaps and proposal
 
-- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: six passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351), the seventh (section 5) follows them. Nothing in `os/kernel` or `os/neuro` is changed.
+- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: seven passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354), the eighth (section 5) follows them. Nothing in `os/kernel` or `os/neuro` is changed.
 - **Date:** 2026-12-29. Written against `main` at `e76ad0221`.
 - **Governs:** the "Follow the packet" page (`/investigate/trace`). It extends [ADR 0089](../adr/0089-evidence-graph-and-service-contracts.md) and does not replace any part of it.
 - **Kernel work:** asked for separately in [follow-the-packet-kernel-request.md](follow-the-packet-kernel-request.md).
@@ -292,6 +292,16 @@ clock (K8 part 6).
 - The card is read once and not again, so its last line says when: "as it stood at 19:07".
 - When `/api/graph/explain` carries `now_s` itself (K8 part 6), the page takes that and does not ask the second route.
 
+**Eighth pass, 2026-12-30:** the card says how often and when the device asked the name service: "this device asked for names in this domain
+3 times, last at 19:01". With the row above it, the card now reads in order: asked at 19:01, started a connection at 19:02.
+
+- It comes from the `asked` list of the same answer, which the card did not read before, matched to a name by its text.
+- The graph holds a name as its registered domain and counts each DNS question (`graphfeed.rs`: "one event per query"). So the count is of
+  questions for any name in the domain, and one lookup often sends two. The sentence says "names in this domain" for that reason.
+- A name the device is said to have asked for, whose question is not in the answer, gets no count: "this device asked for it", as before.
+- These are the last times the graph holds, each for its own record. The card does not say that this question led to this connection, or to
+  the detection: only the event store could (section 3.4). For the same reason nothing of it is drawn into the journey.
+
 **Changed outside the new files:** `obsLive.refetch` takes an optional row limit (default as before) and
 `detectLive` exports its read. No API, ontology, kernel or `os/neuro` change.
 
@@ -309,12 +319,15 @@ nothing was looked up, which is right there: the attacker is not a device of the
 
 Sixth pass (#3351): 753 browser checks and 23 live checks passed in CI.
 
-Seventh pass: 127 unit tests and 746 browser checks passed, 0 failed, 10 skipped (a Python package is missing on that computer; CI has it). The
-live spec passes, 9 of 9, on a stand-in that answers like the kernel source; CI runs it against heqk on a pull request. No check here or in CI
-has a graph that holds a connection: QEMU feeds it none. So the rows of the sixth and seventh pass, and the reading of `feed.since_s`, are
-tested with mocked answers only. That `/api/graph` carries `feed.since_s` on heqk is checked by the kernel's own test (`mc-e2e.sh`).
+Seventh pass (#3354): 758 browser checks and 23 live checks passed in CI.
 
-The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117 and the seventh 426. The size of the shipping image with them has not been
+Eighth pass: 128 unit tests and 748 browser checks passed, 0 failed, 10 skipped (a Python package is missing on that computer; CI has it).
+The live spec passes, 9 of 9, on a stand-in that answers like the kernel source; CI runs it against heqk on a pull request. No check here or in
+CI has a graph that holds a connection or a question: QEMU feeds it none. So the rows of the sixth, seventh and eighth pass, and the reading of
+`feed.since_s`, are tested with mocked answers only. That `/api/graph` carries `feed.since_s` on heqk is checked by the kernel's own test
+(`mc-e2e.sh`).
+
+The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426 and the eighth 162. The size of the shipping image with them has not been
 measured here; the kernel build in CI checks it against its limit. **The trace page has not been tried on a CM5.** The network
 history card has, on the incident page, by HomePods: it answered on five of five incidents (#3343).
 

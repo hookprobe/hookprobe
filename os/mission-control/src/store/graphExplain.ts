@@ -16,7 +16,11 @@ export const EXPLAIN_CAP = 'graph_explain';
  *  whether one was answered or blocked, so no sentence here says "connected".
  *  `last`: the device's seconds when it last saw one. They count from its start, not from midnight: see `ageS`. */
 export interface Connection { proto: 'TCP' | 'UDP'; port: number | null; count: number | null; many: boolean; last: number | null }
-export interface ReachedName { name: string; inferred: boolean; asked: boolean }
+/** `name`: the graph holds a name as its registered domain ("example.net" for "cdn.example.net").
+ *  `askedCount`, `askedLast`: how many DNS questions this device sent for names in that domain, and its seconds at the last one. null
+ *  when the answer does not carry the device's own questions. A question is counted where it comes in, whatever the answer was, and one
+ *  lookup often sends two (IPv4 and IPv6). */
+export interface ReachedName { name: string; inferred: boolean; asked: boolean; askedCount: number | null; askedLast: number | null }
 export interface NetworkHistory {
   address: string;
   connections: Connection[];
@@ -58,13 +62,20 @@ export function parseExplain(raw: unknown): NetworkHistory | null {
     if (k !== 'tcp' && k !== 'udp' && k !== 'many_tcp' && k !== 'many_udp') continue;
     connections.push({ proto: k.endsWith('tcp') ? 'TCP' : 'UDP', port: num(e.port), count: num(e.count), many: k.startsWith('many'), last: num(e.last_s) });
   }
+  // the device's own questions, by name: only a whole name that is on the pattern can be matched to a name below
+  const questions = new Map<string, { count: number | null; last: number | null }>();
+  for (const e of arr(r.asked)) {
+    if (e.kind !== 'asked' || typeof e.name !== 'string' || !NAME.test(e.name) || e.name_cut === true || questions.has(e.name)) continue;
+    questions.set(e.name, { count: num(e.count), last: num(e.last_s) });
+  }
   const names: ReachedName[] = [];
   for (const e of arr(r.names)) {
     if (typeof e.name !== 'string' || !NAME.test(e.name) || e.name_cut === true) continue;
     if (e.class !== 'observed' && e.class !== 'inferred') continue;
     const had = names.find((n) => n.name === e.name);
     const inferred = e.class === 'inferred';
-    if (had) { had.inferred &&= inferred; had.asked ||= e.asked === true; } else names.push({ name: e.name, inferred, asked: e.asked === true });
+    const q = questions.get(e.name);
+    if (had) { had.inferred &&= inferred; had.asked ||= e.asked === true; } else names.push({ name: e.name, inferred, asked: e.asked === true, askedCount: q?.count ?? null, askedLast: q?.last ?? null });
   }
   return {
     address: r.address, connections, names, named: r.device !== null, answered: num(r.total) !== null, others: num(r.others),
@@ -77,11 +88,15 @@ export function parseExplain(raw: unknown): NetworkHistory | null {
 /** The device counts in 16 bits and stops there, so this number means "that often or more". */
 export const COUNT_FULL = 65535;
 
+/** "12 times" · "once" · "65535 times or more" · '' when the device gave no count. */
+const often = (n: number | null): string => (!n ? '' : n >= COUNT_FULL ? `${COUNT_FULL} times or more` : n > 1 ? `${n} times` : 'once');
+/** ", last at 19:02" · ", at 19:02" for a single one · '' when no time can be said. */
+const lastAt = (n: number | null, at: string): string => (!at ? '' : n === 1 ? `, at ${at}` : `, last at ${at}`);
+
 /** "TCP port 443, 12 times, last at 19:02" · "UDP, many ports". `at`: the time of the last one, where it can be said. */
 export function connectionText(c: Connection, at = ''): string {
   const where = c.many ? `${c.proto}, many ports` : c.port === null ? c.proto : `${c.proto} port ${c.port}`;
-  const often = !c.count ? '' : c.count >= COUNT_FULL ? `, ${COUNT_FULL} times or more` : c.count > 1 ? `, ${c.count} times` : ', once';
-  return where + often + (!at ? '' : c.count === 1 ? `, at ${at}` : `, last at ${at}`);
+  return where + (c.count ? `, ${often(c.count)}` : '') + lastAt(c.count, at);
 }
 
 /** The device's seconds now, from `GET /api/graph` (`feed.since_s`): the same counter as a record's `last_s`. null when it is not there. */
@@ -112,10 +127,12 @@ export function minuteText(ts: number, today = Date.now() / 1000): string {
 /** What a count is, said once under the rows. */
 export const STARTED_NOTE = 'Counted when the first packet was sent, before any decision. Whether it was answered or blocked is not held here.';
 
-/** How a name is known, in the owner's words. */
-export function nameText(n: ReachedName): string {
+/** How a name is known, in the owner's words. `at`: the time of the device's last question for it, where it can be said. */
+export function nameText(n: ReachedName, at = ''): string {
   const how = n.inferred ? 'inferred from a DNS answer, not confirmed by the connection' : 'named by the connection itself';
-  return n.asked ? `${how}; this device asked for it` : how;
+  if (!n.asked) return how;
+  if (!n.askedCount) return `${how}; this device asked for it${lastAt(null, at)}`;
+  return `${how}; this device asked for ${n.askedCount === 1 ? 'a name' : 'names'} in this domain ${often(n.askedCount)}${lastAt(n.askedCount, at)}`;
 }
 
 /** One sentence on how common the destination is here. */
