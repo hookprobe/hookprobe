@@ -245,7 +245,10 @@ impl Srv {
                 has(r.end())?;
                 match h.approve(v, &proof, time)? {
                     Accepted::Writing(digest) => w.u8(0).raw(&digest),
-                    Accepted::WaitsForSecond => w.u8(1).raw(&[0; 32]),
+                    Accepted::WaitsForSecond => {
+                        h.drop_proposal();
+                        w.u8(1).raw(&[0; 32])
+                    }
                 };
             }
             CMD_WITHDRAW => {

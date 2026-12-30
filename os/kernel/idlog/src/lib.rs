@@ -29,7 +29,11 @@
 //!   the others and then go on alone. Not after [`Op::HardwareOnly`].
 //!   A thief with an admin's passkey whom nobody notices for that long can keep the account this way;
 //! * a person has at most [`MAX_KEYS_EACH`] passkeys and changes their own at most [`OWN_CHANGES`] times a day. Every
-//!   change makes the ones that wait void, so without a limit a viewer could keep others from ever changing anything;
+//!   change makes the ones that wait void, so without a limit a viewer could keep others from ever changing anything. For the
+//!   same reason an admin makes at most [`CHANGES`] others a day. Not counted is what takes something away and cannot be done
+//!   again without a counted one: stopping a new owner key, removing a person, lowering a role;
+//! * an invitation ends with the right of whoever made it: when an admin is removed, recovered or lowered, and when the owner
+//!   key is replaced. Otherwise somebody who had it for an hour would leave a way in behind;
 //! * every 90 days an admin confirms who has which role ([`Op::Review`]). Whoever was not confirmed has no role any more
 //!   until an admin gives it again or confirms the list. An admin who was not confirmed can look and confirm, nothing else,
 //!   so a customer who forgot is not locked out;
@@ -90,6 +94,10 @@ pub const MAX_KEYS_EACH: usize = 5;
 /// Changes of a person's own passkeys within [`OWN_SECS`].
 pub const OWN_CHANGES: u8 = 6;
 pub const OWN_SECS: u64 = 24 * 3600;
+/// Other changes of one admin within [`OWN_SECS`].
+pub const CHANGES: u8 = 60;
+/// For so long whoever the owner key lets in again goes before everybody else ([`Log::let_in`]).
+pub const LET_IN_SECS: u64 = 600;
 /// The author number of the owner key.
 pub const OWNER: u64 = 0;
 
@@ -131,7 +139,7 @@ pub enum Op<'a> {
     RemoveUser { user: u64 },
     /// The author has looked at the list of people and roles and confirms it as the change before this one left it.
     Review,
-    /// From now on an admin has only keys that cannot be synced, and nothing takes it back.
+    /// From now on an admin has only keys that cannot be synced, and nothing takes it back. It takes a second admin where there is one.
     HardwareOnly,
     /// This is the owner key from now on; the one before is worth nothing any more.
     NewOwner { key: [u8; 32] },
@@ -231,7 +239,7 @@ pub enum Refused {
     NeedsHardwareKey,
     /// Only somebody who has enrolled can become admin. For [`Op::NewOwner`]: there is no admin who can approve it.
     NotEnrolled,
-    /// This person has changed their own passkeys too often today.
+    /// This person has changed too much today: their own passkeys, or as an admin anything else.
     TooOften,
     /// The end is not after the change, or too far away. For a new owner key without the old one: not yet, or too late.
     Until,
@@ -267,6 +275,8 @@ struct User {
     was_admin: Option<u64>,
     /// Changes of their own passkeys: since when, and how many.
     own: (u64, u8),
+    /// The same for what counts towards [`CHANGES`].
+    others: (u64, u8),
 }
 
 /// The touches of a change that was checked and is not in the chain yet. Their owner may use the same passkey meanwhile,
@@ -390,12 +400,19 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
         self.is_current().then_some(&self.owner)
     }
 
-    /// Whom the owner key lets in again when nobody else can get in: of the permanent admins the one who has been here longest. That
+    /// Whom the owner key lets in again when nobody else can get in: of the permanent admins the one who joined first. That
     /// is the first person until somebody removes them, so whoever opened an account can leave it. The place of an admin who
     /// never came is only taken when there is nobody else.
     pub fn way_back(&self) -> Option<u64> {
         let admins = self.users.iter().flatten().filter(|u| u.role == Role::Admin);
         admins.min_by_key(|u| (!u.came, u.number)).map(|u| u.number).filter(|_| self.is_current())
+    }
+
+    /// Somebody whom the owner key has just recovered and who is not in yet. Nobody else's change goes first, or an admin who is to
+    /// be stopped could make each of their attempts void.
+    pub fn let_in(&self, now: u64) -> Option<u64> {
+        let back = |u: &&User| u.came && u.invite.is_some() && u.opened.0 == OWNER && now.saturating_sub(u.opened.1) < LET_IN_SECS;
+        self.users.iter().flatten().find(back).map(|u| u.number)
     }
 
     /// A new owner key that waits, or that may be finished now.
@@ -490,6 +507,7 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
             return Err(Refused::Ahead);
         }
         self.allowed(change)?;
+        self.others_change(change)?;
         if self.takes_two(change) && !self.users.iter().flatten().any(|u| self.second(change.author, u.number, change.time)) {
             return Err(Refused::OwnerKey);
         }
@@ -507,7 +525,7 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
                 Op::Recover { user, .. } => admin(user) || self.user(user).and_then(|u| u.was_admin).is_some_and(|t| c.time.saturating_sub(t) < REVIEW_SECS),
                 // Only where there is one: somebody alone has to come back too. One who has to confirm the list first counts, or
                 // an admin would only have to wait for that; a review by either of them lets both sign again.
-                Op::AskOwner { .. } => self.users.iter().flatten().any(|u| u.number != c.author && self.active_admin(u.number)),
+                Op::AskOwner { .. } | Op::HardwareOnly => self.users.iter().flatten().any(|u| u.number != c.author && self.active_admin(u.number)),
                 _ => false,
             }
     }
@@ -638,7 +656,10 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
                     return Err(Refused::NotAllowed); // the owner key recovers a person, it does not slip a key in
                 }
                 self.own_change(c)?;
-                self.new_key(c, &key)
+                self.new_key(c, &key)?;
+                // whoever is invited, or recovered, finds a place
+                let waiting = self.users.iter().flatten().filter(|u| self.keys_of(u.number).next().is_none()).count();
+                room(self.keys.iter().filter(|k| k.is_none()).count() > waiting)
             }
             Op::RemoveKey { user, id } => {
                 let target = self.known(user)?;
@@ -722,12 +743,18 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
 
     /// How often this person has changed their own passkeys, this time included.
     fn own_change(&self, c: &Change) -> Result<(u64, u8), Refused> {
-        let (since, n) = self.known(c.author)?.own;
-        match n {
-            1..OWN_CHANGES if c.time.saturating_sub(since) < OWN_SECS => Ok((since, n.saturating_add(1))),
-            OWN_CHANGES.. if c.time.saturating_sub(since) < OWN_SECS => Err(Refused::TooOften),
-            _ => Ok((c.time, 1)),
-        }
+        once_more(self.known(c.author)?.own, c.time, OWN_CHANGES)
+    }
+
+    /// How often this admin has changed something else, this time included. `None`: it does not count.
+    fn others_change(&self, c: &Change) -> Result<Option<(u64, u8)>, Refused> {
+        let free = match c.op {
+            Op::Enrol { .. } | Op::AddKey { .. } | Op::KeepOwner | Op::RemoveUser { .. } => true,
+            Op::RemoveKey { user, .. } => user == c.author,
+            Op::SetRole { user, role } => self.user(user).is_some_and(|u| role < u.role),
+            _ => false,
+        };
+        if free || c.author == OWNER { Ok(None) } else { once_more(self.known(c.author)?.others, c.time, CHANGES).map(Some) }
     }
 
     fn new_key(&self, c: &Change, key: &Key) -> Result<(), Refused> {
@@ -824,6 +851,7 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
 
     /// Everything has been checked; only a full table can still refuse, before anything is written.
     fn take_over(&mut self, c: &Change) -> Result<(), Refused> {
+        let others = self.others_change(c)?;
         let admin = |user: u64| self.user(user).is_some_and(|u| u.role == Role::Admin);
         let lost = match c.op {
             Op::SetRole { user, role } => admin(user) && role != Role::Admin,
@@ -836,10 +864,23 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
             // also what waits: whoever could have stopped it may be silent now
             (self.admin_lost, self.asked) = (Some(c.time), None);
         }
+        // What somebody made does not outlive their right to make it.
+        let over = match c.op {
+            Op::SetRole { user, .. } | Op::Recover { user, .. } | Op::RemoveUser { user } if lost => Some(user),
+            Op::NewOwner { .. } => Some(OWNER),
+            _ => None,
+        };
+        for u in self.users.iter_mut().flatten().filter(|u| Some(u.opened.0) == over) {
+            u.invite = None;
+        }
+        // Whoever finds a strange passkey among their own and removes it has not asked for a new owner key either.
+        if matches!(c.op, Op::RemoveKey { user, .. } if self.asked.is_some_and(|a| a.by == user)) {
+            self.asked = None;
+        }
         match c.op {
             Op::Invite { role, key, until } => {
                 let slot = self.users.iter_mut().find(|u| u.is_none()).ok_or(Refused::Full)?;
-                *slot = Some(User { number: c.number, role, lent: None, invite: Some((key, until)), came: false, confirmed: c.time, opened: (c.author, c.time), was_admin: None, own: (0, 0) });
+                *slot = Some(User { number: c.number, role, lent: None, invite: Some((key, until)), came: false, confirmed: c.time, opened: (c.author, c.time), was_admin: None, own: (0, 0), others: (0, 0) });
             }
             Op::Enrol { key } => {
                 self.store(c.author, &key, c.time)?;
@@ -880,6 +921,9 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
             Op::AskOwner { key } => self.asked = Some(OwnerAsked { key, by: c.author, time: c.time }),
             Op::KeepOwner => self.asked = None,
         }
+        if let Some(n) = others {
+            self.edit(c.author, |u| u.others = n);
+        }
         Ok(())
     }
 
@@ -891,6 +935,7 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
             u.confirmed = u.confirmed.min(now);
             u.was_admin = u.was_admin.map(|t| t.min(now));
             u.own.0 = u.own.0.min(now);
+            u.others.0 = u.others.0.min(now);
             u.invite = u.invite.filter(|(_, until)| until.saturating_sub(now) <= MAX_INVITE_SECS);
         }
         self.keys.iter_mut().flatten().for_each(|k| k.added = k.added.min(now));
@@ -939,6 +984,17 @@ impl User {
 /// The passkey's own count, which its signature covers. It stands behind the site's hash and the flags.
 fn counter(t: &Touch) -> Option<u32> {
     t.auth_data.get(33..37)?.try_into().ok().map(u32::from_be_bytes)
+}
+
+/// Once more within [`OWN_SECS`]: since when, and how often by now.
+fn once_more((since, n): (u64, u8), now: u64, most: u8) -> Result<(u64, u8), Refused> {
+    if n == 0 || now.saturating_sub(since) >= OWN_SECS {
+        Ok((now, 1))
+    } else if n < most {
+        Ok((since, n.saturating_add(1)))
+    } else {
+        Err(Refused::TooOften)
+    }
 }
 
 fn room(yes: bool) -> Result<(), Refused> {

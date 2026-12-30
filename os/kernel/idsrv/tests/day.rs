@@ -311,7 +311,24 @@ fn lists_of_passkeys_and_people() {
     let last = |d: &Dev| d.events.iter().rfind(|e| e.kind == EV_CHANGED).map(|e| (e.what, e.flags & F_ALERT));
     assert_eq!(last(&d), Some((WHAT_OWNER_ASKED, F_ALERT)));
     d.change(11, &ana, &pk(11), |w| { w.u8(OP_KEEP_OWNER); });
-    assert_eq!(last(&d), Some((WHAT_OWNER_KEPT, 0)));
+    assert_eq!(last(&d), Some((WHAT_OWNER_KEPT, F_ALERT)));
+}
+
+/// There is no command for a second admin yet, so a change that takes one is dropped and holds nobody up.
+#[test]
+fn nothing_waits_for_a_second_admin() {
+    let mut d = Dev::new();
+    d.begin(START_FIRST);
+    d.run();
+    for (user, key) in [(1, 11), (3, 13)] {
+        d.invite(4, 90 + key);
+        d.enrol(user, 90 + key, &pk(key));
+    }
+    let ((.., ana), (.., eva)) = (d.sign_in(11, &pk(11), None), d.sign_in(13, &pk(13), None));
+    for (who, token) in [(11, &ana), (13, &eva), (11, &ana)] {
+        d.change(who, token, &pk(who), |w| { w.u8(OP_ASK_OWNER).raw(&*ed(2).pk); });
+    }
+    assert!(d.ok(11, CMD_OWNER_ASKED, |w| { w.raw(&ana); }).is_empty());
 }
 
 /// Not a part of the day either: in with the touch that enrolled, and another owner key.
