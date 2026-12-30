@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
-"""identity-sign.py. That it agrees with heqk's own encoder is proven by tools/iam-e2e, where it signs for a real log."""
+"""identity-sign.py. That it agrees with heqk's own encoder is proven in the private repository of the cloud service, where it signs for a real log."""
 import importlib.util
 import os
 import struct

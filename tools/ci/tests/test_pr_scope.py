@@ -42,11 +42,9 @@ class Scope(unittest.TestCase):
                            (".github/workflows/factory-plan.yml", "tools"),
                            ("os/kernel/certreq/src/lib.rs", "kernel device qemu"),  # the HTTPS server links it
                            ("os/kernel/rootsecret/src/lib.rs", "kernel"),
-                           ("os/kernel/iam/tests/desk.rs", "kernel identity"),
-                           ("os/kernel/idhost/src/lib.rs", "kernel identity fuzz"),
-                           ("os/kernel/idlog/src/lib.rs", "kernel identity fuzz"),
-                           ("onboarding/identity-store/src/db.rs", "kernel identity"),
-                           ("tools/iam-e2e/browser.mjs", "identity"),
+                           ("os/kernel/iam/tests/desk.rs", "kernel"),
+                           ("os/kernel/idhost/src/lib.rs", "kernel fuzz"),
+                           ("os/kernel/idlog/src/lib.rs", "kernel fuzz"),
                            ("tools/factory/find.py", "factory tools")):
             self.assertEqual(s.place(path, self.graph, unused), set(want.split()), path)
         self.assertIn("rf", s.scope(ROOT, ["docs/hardware/RF_FREQUENCY_COVERAGE.md"]))      # a test of os/rf reads it
