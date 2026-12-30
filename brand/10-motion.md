@@ -95,7 +95,7 @@ version, and an old one that nobody should use any more is `deprecated`.
 <!-- END GENERATED:motion-timing -->
 
 - **A page never uses the 900 ms of the films.** Where a movement says Cinematic, a page takes Emphasis.
-- **Curves** are the four in [`DESIGN.md`](../DESIGN.md): standard, enter, exit, linear. They hold for pages, for the product and for words. What moves in the space of a film follows [Weight](#weight). Nothing bounces, swings or overshoots.
+- **Curves** are the four in [`DESIGN.md`](../DESIGN.md): standard, enter, exit, linear. They hold for pages, for the product and for words. What moves in the space of a film follows [Weight](#weight) and the two curves of [Craft](#craft). Nothing bounces, swings or overshoots.
 - **One thing at a time.** While words arrive, the picture is calm. While the picture tells something, no words arrive. On a page the words come first, so nobody waits for the picture.
 - **Time to read.** Words stay at least a second and a third of a second for each word.
 - **Three flashes a second in one place is the limit** for anything brighter than its ground. The film check counts them as WCAG 2.2 does, where a quarter of a field flashes that is a third of the
@@ -112,6 +112,44 @@ The operator asked on 2026-12-29 that motion feels natural. How we do that is ou
 - **Nobody walks exactly as fast as the others.** Many equal things differ a little.
 
 `tools/brand/film_moves.py` has these movements, and "Follow the Dot" is made with them. "One node" is older and has its own. No program can tell whether something feels natural: a person looks at it.
+
+## Craft
+
+The operator gave these principles on 2026-12-30, so that a film of ours looks made and not drafted. They hold for every film from now on. A film that the operator approved before stays as it is
+until the operator decides again.
+
+<!-- BEGIN GENERATED:motion-craft -->
+| Rule | Number | What it means |
+|---|---|---|
+| **Something takes its place** `settle` | `cubic-bezier(0.16, 1, 0.3, 1)` | Fast at first, then calm, and never past its place. Nothing that arrives or leaves moves at one even speed |
+| **The camera goes from rest to rest** `camera` | `cubic-bezier(0.65, 0, 0.35, 1)` | It starts softly and stops softly. Along a path, the heavy camera of `film_moves.py` does the same |
+| **The things of a group arrive one after another** `stagger` | 30 to 60 ms | First the one that matters, then its names, then the ground. At 30 pictures a second that is one or two pictures. Lines of words keep their approved 80 ms |
+| **A hold is never dead** `push` | up to 1.04 times | While the picture waits, the camera comes up to 4 % nearer, or the grid breathes. One of the two |
+| **Room** `air` | 30 % | At least 30 % of the picture is calm ground, with nothing on it |
+| **Words keep away from the edge** `margin` | 10 % | A tenth of the width and of the height stays free on every side |
+| **Time to read** `hold` | 1.2 s | A number or a name stays 1.2 s or more, and never less than the second and a third for each word of [Time](#time) |
+| **Words on a phone** `phone` | 12 px | Letters are 12 pixels high or more when the film is 390 pixels wide |
+| **The camera has no step** `step` | 10 % | From one picture to the next its speed changes by a tenth of its top speed at most |
+| **A cut has momentum** `cut` | 30 % | A film ends at rest, or on a cut at 30 % of the camera's top speed or more. Never while it brakes |
+<!-- END GENERATED:motion-craft -->
+
+**The order of work is strict.**
+
+1. **Take the reference apart, if there is one.** Its beats in seconds, its curves, its colours as numbers, what its camera does. Never its words, its pictures or its marks.
+2. **The beat sheet comes before any code.** Second by second: what one sees, what the camera does, how the scene leaves. In a project of ours that is the storyboard in `film.json`.
+3. **Build from parts, with the numbers in one place.** Colours and letters in `tokens.json`, times and these rules in `motion.json`, the parts in `film_kit.py`. A change of pace is one edit.
+4. **Ask the film before a person sees it.** `python3 tools/brand/library.py review ID` builds the scene without drawing it and answers in a second: no words on words or near the edge, time to read, a
+   camera without a step, an end with momentum, room.
+
+**What the numbers do not say**
+
+- **First the one that matters.** A group arrives in an order that a person can feel: the thing, then its names, then the ground.
+- **A cut joins.** Two scenes share a shape, a place or a direction, as in [`match-on-shape`](11-motion-library.md) and [`macro-dive`](11-motion-library.md). A scene never just ends.
+- **Words have two voices.** A large line says it. A small line gives the number, the source, or "Sample data".
+- **A hold lives without glow.** The grid breathes, something drifts slowly, or the camera comes a little nearer. The brand has no glow around a thing, and a hold does not change that.
+- `review` knows nothing about beauty. A person looks at the film, and for the sound a person listens.
+
+`tools/brand/film_craft.py` has the two curves (`settle`, `glide`), the step between things (`stagger`) and the questions (`judge`).
 
 ## Words and the logo
 

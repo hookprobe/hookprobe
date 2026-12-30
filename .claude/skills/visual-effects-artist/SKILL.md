@@ -16,4 +16,20 @@ First ask what is wrong with the picture. "It looks empty" is usually a problem 
 7. **Air** (`light-in-air`) is only proposed. The brand forbids glow around things, so light that one can see in the air waits for the operator.
 8. Draw one picture with and one without the effect, side by side. If you cannot say what the second one lost, leave the effect out.
 
-**Limits:** the five colours and the greys, from `tokens.json` through the job's `colours`. At most three flashes in a second. No bloom, lens flare, scan line, glitch or hologram. A plate that a model made needs the operator's yes for the model, its licence and its cost, and `tools/brand/bench.py` refuses it without that.
+**When it has to look as a camera would see it**
+
+`python3 tools/brand/library.py render ID --finish real --at 1,2.5,4 --fonts DIR` draws the same scene with light that is followed, in full HD. The look is proposed: the operator has not approved it, and it is never recorded. It costs seconds for each picture, so try single pictures first.
+
+A picture looks drawn for five reasons, and each has a cure. The numbers of the cures are in `finish` of `brand/motion.json`:
+
+| It looks drawn because | Cure |
+|---|---|
+| Every edge is sharp. No real thing has one | A round edge for the light (`bevel`) |
+| A surface is the same everywhere | Roughness that differs from place to place (`blotch`), a fine skin (`grain`), lacquer on a circuit board (`coat`) |
+| Nothing mirrors anything | Something bright and large beside the camera for metal to show, and a ground that is a little glossy |
+| A thing floats | A shadow of its own where it touches the ground |
+| Bright areas are plain white | Less light. The look keeps bright areas from burning out, and it cannot save a lamp that is too strong |
+
+One light has a reason, and the others only help it. Look at a still after each change and repair the worst thing first: three rounds at least. Small true parts convince more than any effect. A part that the real device does not have is not added.
+
+**Limits:** the five colours and the greys, from `tokens.json` through the job's `colours`. At most three flashes in a second. No bloom, lens flare, scan line, glitch or hologram, and no glow that pulses during a hold: a hold lives by a slow drift, by the grid, or by a camera that comes a little nearer. A plate that a model made needs the operator's yes for the model, its licence and its cost, and `tools/brand/bench.py` refuses it without that.

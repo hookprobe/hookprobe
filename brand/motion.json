@@ -1,6 +1,6 @@
 {
  "$description": "SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0. How HookProbe moves and sounds, as data. tools/brand/film.py makes and checks films with it; tools/brand/build.py writes the tables of brand/10-motion.md from it. Durations and curves are names of tokens in tokens.json; `cinematic` is the one new value.",
- "version": "1.1",
+ "version": "1.2",
  "state": "proposed",
  "owner": "The operator",
  "history": [
@@ -13,6 +13,11 @@
    "version": "1.1",
    "day": "2026-12-30",
    "what": "The operator approved the nine movements with their times, six of them in new words. Everything else in this file is still proposed"
+  },
+  {
+   "version": "1.2",
+   "day": "2026-12-30",
+   "what": "`craft`: the operator's principles for making a film, as numbers. `finish`: how a film is drawn as a camera would see it, proposed. The movements are as they were"
   }
  ],
  "read": "2026-12-29",
@@ -224,6 +229,207 @@
   "easeOut": "exit",
   "rise": 12,
   "step": 80
+ },
+ "craft": {
+  "about": "How a film is made well, as numbers. The operator gave these principles on 2026-12-30. tools/brand/film_craft.py reads them, and `library.py review` asks a film about them. They hold for what is made from now on: a film that the operator approved stays as it is until the operator decides again",
+  "rules": [
+   {
+    "id": "settle",
+    "name": "Something takes its place",
+    "value": [
+     0.16,
+     1,
+     0.3,
+     1
+    ],
+    "unit": "curve",
+    "says": "Fast at first, then calm, and never past its place. Nothing that arrives or leaves moves at one even speed"
+   },
+   {
+    "id": "camera",
+    "name": "The camera goes from rest to rest",
+    "value": [
+     0.65,
+     0,
+     0.35,
+     1
+    ],
+    "unit": "curve",
+    "says": "It starts softly and stops softly. Along a path, the heavy camera of `film_moves.py` does the same"
+   },
+   {
+    "id": "stagger",
+    "name": "The things of a group arrive one after another",
+    "value": [
+     30,
+     60
+    ],
+    "unit": "ms",
+    "says": "First the one that matters, then its names, then the ground. At 30 pictures a second that is one or two pictures. Lines of words keep their approved 80 ms"
+   },
+   {
+    "id": "push",
+    "name": "A hold is never dead",
+    "value": 1.04,
+    "unit": "times",
+    "says": "While the picture waits, the camera comes up to 4 % nearer, or the grid breathes. One of the two"
+   },
+   {
+    "id": "air",
+    "name": "Room",
+    "value": 0.3,
+    "unit": "share",
+    "says": "At least 30 % of the picture is calm ground, with nothing on it"
+   },
+   {
+    "id": "margin",
+    "name": "Words keep away from the edge",
+    "value": 0.1,
+    "unit": "share",
+    "says": "A tenth of the width and of the height stays free on every side"
+   },
+   {
+    "id": "hold",
+    "name": "Time to read",
+    "value": 1.2,
+    "unit": "s",
+    "says": "A number or a name stays 1.2 s or more, and never less than the second and a third for each word of [Time](#time)"
+   },
+   {
+    "id": "phone",
+    "name": "Words on a phone",
+    "value": 12,
+    "unit": "px",
+    "says": "Letters are 12 pixels high or more when the film is 390 pixels wide"
+   },
+   {
+    "id": "step",
+    "name": "The camera has no step",
+    "value": 0.1,
+    "unit": "share",
+    "says": "From one picture to the next its speed changes by a tenth of its top speed at most"
+   },
+   {
+    "id": "cut",
+    "name": "A cut has momentum",
+    "value": 0.3,
+    "unit": "share",
+    "says": "A film ends at rest, or on a cut at 30 % of the camera's top speed or more. Never while it brakes"
+   }
+  ]
+ },
+ "finish": {
+  "about": "How a film is drawn when it has to look as a camera would see it: light is followed where it goes, and a surface has round edges and a skin. A look that waits for the operator: no entry of the library is tested or approved with it. `tools/brand/film_real.py` reads every number from here",
+  "state": "proposed",
+  "real": {
+   "size": [
+    1920,
+    1080
+   ],
+   "view": "AgX",
+   "look": "None",
+   "exposure": 0.0,
+   "samples": 96,
+   "noise": 0.025,
+   "bounces": [
+    8,
+    4,
+    6
+   ],
+   "clamp": 8.0
+  },
+  "surfaces": {
+   "about": "By the name of a material. bevel: the radius of its edges, in the measure of the scene. grain: how fine and how strong. blotch: how much the roughness differs from place to place. coat: weight and roughness of a lacquer. brushed: the lines of worked metal. `*` is every other material",
+   "solder mask": {
+    "bevel": 0.05,
+    "grain": [
+     2.2,
+     0.035
+    ],
+    "blotch": 0.02,
+    "coat": [
+     0.55,
+     0.09
+    ],
+    "rough": 0.5
+   },
+   "copper under the mask": {
+    "bevel": 0.03,
+    "grain": [
+     2.2,
+     0.035
+    ],
+    "blotch": 0.02,
+    "coat": [
+     0.55,
+     0.09
+    ],
+    "rough": 0.42
+   },
+   "gold": {
+    "bevel": 0.04,
+    "grain": [
+     40,
+     0.03
+    ],
+    "blotch": 0.06,
+    "rough": 0.22
+   },
+   "gold that was red": {
+    "bevel": 0.04,
+    "grain": [
+     40,
+     0.03
+    ],
+    "blotch": 0.06,
+    "rough": 0.22
+   },
+   "metal": {
+    "bevel": 0.1,
+    "blotch": 0.008,
+    "rough": 0.24,
+    "brushed": 0.4
+   },
+   "tin": {
+    "bevel": 0.04,
+    "grain": [
+     50,
+     0.03
+    ],
+    "blotch": 0.04,
+    "rough": 0.3
+   },
+   "chip": {
+    "bevel": 0.1,
+    "grain": [
+     34,
+     0.07
+    ],
+    "blotch": 0.02,
+    "rough": 0.46
+   },
+   "part": {
+    "bevel": 0.04,
+    "grain": [
+     30,
+     0.08
+    ],
+    "blotch": 0.05,
+    "rough": 0.55
+   },
+   "inside of the port": {
+    "bevel": 0.05,
+    "grain": [
+     20,
+     0.05
+    ],
+    "rough": 0.7
+   },
+   "*": {
+    "bevel": 0.03,
+    "blotch": 0.015
+   }
+  }
  },
  "sound": {
   "mix": {

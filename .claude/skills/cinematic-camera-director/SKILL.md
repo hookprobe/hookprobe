@@ -20,7 +20,9 @@ The camera is a person who wants to know something. Write that wish before any n
    | None | Read. Or: now it is decided | `held-silence` |
 
 3. Build it with `Stage.camera`: a few points with `t`, `look`, `lean`, `turn`, `away`, `soft`. It has weight and does not overshoot. If a move feels wrong, remove a point before you add one.
+   The numbers are in `craft` of `brand/motion.json`: the camera goes from rest to rest on its own curve (`film_craft.glide`), its speed changes by a tenth of its top speed at most from one picture to the next, and a film ends at rest or on a cut that still moves. `python3 tools/brand/library.py review ID --fonts DIR` measures all three.
 4. **It rests square** when something must be read, and when a ring has closed. No shake, no roll, no swing past the target.
+   A rest is not a dead picture: the grid breathes, or the camera comes up to 4 % nearer while one reads. One of the two, never both.
 5. Focus follows meaning: `soft` below 0.02, and 0 where there are words. Say where words will stand (`Net.room`), so that no dot comes to lie behind them.
 6. Check three things in the moving film: Can one always say where one is? Is the important thing in the picture *before* it acts? Does the move end when its reason ends?
 

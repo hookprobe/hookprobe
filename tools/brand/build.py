@@ -815,6 +815,13 @@ def r_motion_timing(t, ctx):
     return table(["Name", "Token", "Time", "For"], rows)
 
 
+def r_motion_craft(t, ctx):
+    """The numbers of a well-made film, from `craft` in motion.json."""
+    unit = {"curve": lambda v: "`cubic-bezier(" + ", ".join(f"{x:g}" for x in v) + ")`", "ms": lambda v: f"{v[0]} to {v[1]} ms", "times": lambda v: f"up to {v:g} times", "share": lambda v: f"{v:.0%}".replace("%", " %"),
+            "s": lambda v: f"{v:g} s", "px": lambda v: f"{v} px"}
+    return table(["Rule", "Number", "What it means"], [[f"**{r['name']}** `{r['id']}`", unit[r["unit"]](r["value"]), r["says"]] for r in ctx["motion"]["craft"]["rules"]])
+
+
 def r_motion_sound(t, ctx):
     return table(["Sound", "What it is", "When"], [[f"`{v['id']}`", v["is"], v["when"]] for v in ctx["motion"]["sound"]["voices"]])
 
@@ -849,7 +856,7 @@ def r_references(t, ctx):
 
 REGIONS = {
     "techniques": r_techniques, "references": r_references,
-    "motion-primitives": r_motion_primitives, "motion-cards": r_motion_cards, "motion-timing": r_motion_timing, "motion-sound": r_motion_sound, "motion-platforms": r_motion_platforms,
+    "motion-primitives": r_motion_primitives, "motion-cards": r_motion_cards, "motion-timing": r_motion_timing, "motion-sound": r_motion_sound, "motion-platforms": r_motion_platforms, "motion-craft": r_motion_craft,
     "pieces": r_pieces, "dots": r_dots, "layout": r_layout, "places": r_places, "profiles": r_profiles, "broadcast": r_broadcast,
     "core": r_core, "print": r_print, "brand-palette": r_brand_palette, "palette": r_palette, "signal": r_signal, "semantic": r_semantic, "contrast-dark": r_contrast_dark, "contrast-light": r_contrast_light,
     "fill-dark": r_fill_dark, "fill-light": r_fill_light, "on-fill": r_on_fill, "type-product": r_type_product, "type-expressive": r_type_expressive,

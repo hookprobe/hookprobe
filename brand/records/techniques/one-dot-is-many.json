@@ -53,7 +53,7 @@
   "example": {
     "file": "tools/brand/film_examples.py",
     "name": "one-dot-is-many",
-    "seconds": 11,
+    "seconds": 11.5,
     "at": [
       0.1,
       0.18,
@@ -63,12 +63,12 @@
   },
   "preview": {
     "file": "brand/motion-library/one-dot-is-many.jpg",
-    "sha256": "60e6b6befab18c035db043a043ceef3794143a60f496bfa7b6b70e58c07db51a"
+    "sha256": "a637844be321e24fe3154d526cf0cdcfd16f6096d1e6c7bc7c0af0ca822f74b5"
   },
   "tested": {
     "day": "2026-12-30",
     "with": "Blender 5.3.0",
-    "code": "194d69f4869f171e",
-    "seen": "Eighteen pictures and every number. The dot at the end has the colour and the size of the one at the beginning. The full row is found and counted in the file, and with a file without such a row the film stops. The sound is at zero for 0.45 s before the ring closes. Nobody has listened to it"
+    "code": "369002ed7b4f56ae",
+    "seen": "Eighteen pictures and every number, and the review. The dot at the end has the colour and the size of the one at the beginning. The full row is found and counted in the file, and with a file without such a row the film stops. The count stays 2.1 s and all words keep a tenth of the picture free. The sound is at zero for 0.45 s before the ring closes. Nobody has listened to it"
   }
 }

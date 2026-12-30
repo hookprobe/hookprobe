@@ -413,7 +413,7 @@ def data_moves_it(s):
         if len(tried[who]) == 100:                                          # SCAN_PORTS_CONFIRM in os/kernel/kernel/src/ratelimit.rs
             sure[who] = sec
     turns = max(sees(max(sure.values(), default=last)), end) + 0.55         # a person finds it first, and only then it gets its colour
-    s.camera([{"t": 0, "look": (0, 0.25, 0), "lean": 12, "turn": -3, "away": 41, "soft": 0.003}, {"t": 5.0, "look": (0, 0.25, 0), "lean": 0, "turn": 0, "away": 37, "soft": 0.0}], 1.4, exact=(5.0,))
+    s.camera([{"t": 0, "look": (0, 0.25, 0), "lean": 12, "turn": -3, "away": 46.5, "soft": 0.003}, {"t": 5.0, "look": (0, 0.25, 0), "lean": 0, "turn": 0, "away": 42, "soft": 0.0}], 1.4, exact=(5.0,))
     ground = s.sheet(colour=s.GROUND)
     ground.data.materials[0] = s.tinted("plain ground", lambda t: s.GROUND)
     thing = s.points("records", places, at=[sees(r[0]) for r in records], bad=[float(r[1] in sure) for r in records], order=[(r[0] - first) / (last - first) for r in records])
@@ -426,9 +426,9 @@ def data_moves_it(s):
     level = there * (0.62 + 0.38 * fresh) * net.math("MAXIMUM", known * 1.6, calm)
     net.done(net.dots(net.start, s.ball("a record", s.own_light("a flat record", shade=1.0)), 0.115 * there * (1 + 0.7 * fresh + 0.25 * known), net.colour(level, net.mix(known, s.paint(s.WHITE), s.paint(s.EVENT)))))
     ui, shown = s.job["fonts"]["ui"], lambda t: float(between(t, 0.05, 0.4))
-    s.words("Sample data: one minute of connections", (-10.6, -6.05, 0.02), 0.92, s.GREY, shown, ui, "LEFT")
-    s.words("time", (10.6, -6.05, 0.02), 0.92, s.GREY, shown, ui, "RIGHT")
-    s.words("port", (-10.6, 6.85, 0.02), 0.92, s.GREY, shown, ui, "LEFT")
+    s.words("Sample data: one minute of connections", (-10.6, -6.05, 0.02), 1.06, s.GREY, shown, ui, "LEFT")
+    s.words("time", (10.6, -6.05, 0.02), 1.06, s.GREY, shown, ui, "RIGHT")
+    s.words("port", (-10.6, 6.6, 0.02), 1.06, s.GREY, shown, ui, "LEFT")
     scan = [i for i, r in enumerate(records) if r[1] in sure]
     for i in scan[::12]:
         s.moment("tried", sees(records[i][0]), places[i])
@@ -484,11 +484,11 @@ def one_dot_is_many(s):
     full = int(np.argmax(used))                                             # nobody names the row: it is the one with the most ports
     if used[full] < 100:                                                    # SCAN_PORTS_CONFIRM in os/kernel/kernel/src/ratelimit.rs
         raise SystemExit("nobody in this file tried a hundred ports: there is no event, and nobody may turn red")
-    opens, sorts, read, tries, tried, home, still, seen = 1.3, 2.5, 4.1, 4.9, 6.3, 7.8, 8.9, 10.0
+    opens, sorts, read, tries, tried, home, still, seen = 1.3, 2.5, 4.1, 4.9, 6.3, 8.35, 9.45, 10.55
     wide, high, up, held = 0.205, 0.56, 2.6, (3.0, 0.0, 0.0)
     spot = lambda w, p: np.array([(p - (len(ports) - 1) / 2) * wide, ((len(who) - 1) / 2 - w) * high, up])
     s.camera([{"t": t, "look": look, "lean": lean, "turn": turn, "away": away, "soft": soft} for t, look, lean, turn, away, soft in (
-        (0, (0.4, 0.3, 0), 56, -9, 12, 0.014), (opens, (0.1, 0.5, 0.3), 48, -5, 12.5, 0.014), (sorts, (0, 0.4, 1.8), 32, 2, 24, 0.010), (read, (0, -0.3, up), 0, 0, 33, 0.0), (home, (0, -0.3, up), 0, 0, 32.4, 0.0), (still, (1.5, 0.3, 0), 34, 5, 14, 0.010), (seen, (1.5, 0.2, 0), 40, 7, 12.6, 0.010))],
+        (0, (0.4, 0.3, 0), 56, -9, 12, 0.014), (opens, (0.1, 0.5, 0.3), 48, -5, 12.5, 0.014), (sorts, (0, 0.4, 1.8), 32, 2, 24, 0.010), (read, (0, -0.3, up), 0, 0, 37.4, 0.0), (home, (0, -0.3, up), 0, 0, 36.2, 0.0), (still, (1.5, 0.3, 0), 34, 5, 14, 0.010), (seen, (1.5, 0.2, 0), 40, 7, 12.6, 0.010))],
         0.9, exact=(read, home, seen))
     night(s)
     away = lambda t: float(between(t, opens + 0.3, sorts + 0.4) * (1 - between(t, home, home + 0.9)))           # while one reads the rows, the grid is gone

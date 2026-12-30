@@ -14,6 +14,7 @@ Nothing is drawn before this is done, and `film.py` refuses to. The questions ar
 5. **One conflict, one turning point, one discovery.** Let the audience see it a moment before the words say it.
 6. **Must the audience understand a number or a name?** Then notes are drawn over the scene. If not, everything is made in Blender. `brand/11-motion-library.md`, "Which way to make it", has the operator's decision.
 7. Write `story`, `pictures` and `scenes` in `brand/films/NAME/film.json`. Each scene says what it becomes in the next one.
+   The scenes are the **beat sheet**, and it comes before any code: second by second, what one sees, what the camera does, what must be read, and how the scene leaves. What moves may be quick. What must be read gets its own time: 1.2 s or more, and a second and a third for each word (`craft` in `brand/motion.json`). Something new comes every few seconds, and one moment of quiet stands before the turning point.
 8. `python3 tools/brand/lint.py` checks that it is complete. It cannot check that it is good: ask somebody to say in one sentence what the film is about. If it is a list of features, begin again.
 
 **What is true must look true.** A real screen comes from `film.py`'s own photograph of Mission Control, with "sample data" on it. A drawing says "Illustration". Never draw a screen, a device or a result that we do not have.

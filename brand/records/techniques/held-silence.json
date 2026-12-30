@@ -41,7 +41,7 @@
   "example": {
     "file": "tools/brand/film_examples.py",
     "name": "one-dot-is-many",
-    "seconds": 11,
+    "seconds": 11.5,
     "at": [
       0.1,
       0.18,

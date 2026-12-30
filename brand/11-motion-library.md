@@ -19,6 +19,8 @@ Never: pictures that every security company uses, particles that stand for nothi
 python3 tools/brand/library.py find "who is connected to whom"     # the entries that fit, by what they say
 python3 tools/brand/library.py show evidence-graph                 # one entry in full
 python3 tools/brand/library.py render evidence-graph --fonts DIR   # draws it: a film, a picture, the .blend file. With --at 0.5,2 only a try
+python3 tools/brand/library.py review evidence-graph --fonts DIR   # asks it the questions of craft, without drawing: words, camera, room
+python3 tools/brand/library.py render hardware-reveal --finish real --at 2,4 --fonts DIR   # the same scene as a camera would see it. Proposed, and never recorded
 python3 tools/brand/library.py board                               # all entries with their films, on one page
 python3 tools/brand/library.py repeats NAME                            # what this film has in common with our other ones
 ```
