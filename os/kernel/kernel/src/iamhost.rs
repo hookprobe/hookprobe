@@ -251,12 +251,20 @@ impl Server {
     }
 }
 
+/// One person in the answer to `CMD_PEOPLE`: `user:u64 role:u8 confirmed:u64`.
+const PERSON_LEN: usize = 17;
+
 /// Can an answer to this command be this long?
 fn answer_len(cmd: u32, status: u32, n: usize) -> bool {
     match (status, cmd) {
         (ST_NO, _) => n == NO_LEN,
         (ST_BAD_INPUT | ST_BAD_CMD | ST_NOT_STARTED, _) => n == 0,
-        (ST_OK, CMD_WHO | CMD_SIGN_IN) => n == WHO_LEN,
+        (ST_OK, CMD_WHO | CMD_SIGN_IN | CMD_ENTER) => n == WHO_LEN,
+        (ST_OK, CMD_OWNER) => n == 0 || n == 32,
+        (ST_OK, CMD_CONFIRMED) => n == 0 || n == 8,
+        (ST_OK, CMD_OWNER_ASKED) => n == 0 || n == 64,
+        (ST_OK, CMD_PEOPLE) => n <= OUT_MAX && n % PERSON_LEN == 0,
+        (ST_OK, CMD_KEYS) => n <= OUT_MAX,
         (ST_OK, CMD_ASK_SIGN_IN | CMD_ASK_ENROL | CMD_ASK_NEW_KEY | CMD_NEW_KEY | CMD_OWNER_CHANGE | CMD_ASK_CHANGE) => n == 32,
         (ST_OK, CMD_EVENT) => n == 0 || n == EV_LEN,
         (ST_OK, CMD_HEALTH) => n == HEALTH_LEN,
@@ -343,7 +351,7 @@ fn person(b: &[u8]) -> Option<(u64, u8)> {
     (p.0 != 0 && (1..=ROLE_MAX).contains(&p.1)).then_some(p)
 }
 
-/// The server says that this token is now `answer`. First the record, then the line, and only with both does the browser get
+/// After `CMD_SIGN_IN` or `CMD_ENTER`: the server says that this token is now `answer`. First the record, then the line, and only with both does the browser get
 /// the token. Without one of them the session ends again.
 pub fn signed_in(a: &Ask, token: &[u8; 32], answer: &[u8], record: impl FnOnce(u64, u8) -> bool) -> Option<(u64, u8)> {
     let p = person(answer);
