@@ -370,6 +370,20 @@ impl<const N: usize> Catalogue<N> {
         self.finish(shelf)
     }
 
+    /// The same chapters, with the list and the head written once more: under the newer key ([`crate::round`]).
+    pub fn renew<S: Shelf>(&mut self, shelf: &mut S) -> Result<(), CatalogueError<S::Error>> {
+        self.fresh()?;
+        self.stale = true;
+        if self.sealed == 0 {
+            // no chapter yet, so no list either
+            shelf.put(0, 0, None, &self.head())?;
+            shelf.commit()?;
+            self.stale = false;
+            return Ok(());
+        }
+        self.finish(shelf)
+    }
+
     /// The bytes of a chapter into `out`. [`Damaged`](CatalogueError::Damaged) when they are not all there: leave that chapter out of
     /// the question, and the answer tells it.
     pub fn read<'o, S: Shelf>(&self, shelf: &mut S, row: &Row, out: &'o mut [u8]) -> Result<&'o [u8], CatalogueError<S::Error>> {
