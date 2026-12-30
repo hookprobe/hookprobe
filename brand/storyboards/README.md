@@ -13,7 +13,7 @@ operator sees the rationale and the rough film, and says yes.
 | [`lexicon.md`](lexicon.md) | What each thing of a network story looks like: traffic, the device, the inside of the software, the score. One picture for one meaning |
 | [`template.md`](template.md) | The five acts, shot by shot, with three slots that a scenario fills |
 | [`scenarios.md`](scenarios.md), [`scenarios-2.md`](scenarios-2.md), [`scenarios-3.md`](scenarios-3.md) | Thirty-eight scenarios for the slots, each with its claim, its fact in the code and its words. The first page has the table of all of them |
-| [`worked-the-clock-in-the-dark.md`](worked-the-clock-in-the-dark.md) | One scenario worked out for 60 seconds: the seven answers, nine shots, every word with its time |
+| `worked-NAME.md` | Six scenarios worked out shot by shot: the seven answers, every shot with its seconds and its proof, every word with its time. [The clock in the dark](worked-the-clock-in-the-dark.md) (4), [The door gets narrow](worked-the-door-gets-narrow.md) (1), [What a look costs](worked-what-a-look-costs.md) (2), [One number for tonight](worked-one-number-for-tonight.md) (3), [The busy guest](worked-the-busy-guest.md) (15), [The light goes out](worked-the-light-goes-out.md) (11) |
 | [`production.md`](production.md) | Pace, camera, the way from the network into the device, Blender, and how a picture stays true and simple |
 
 ## How it fits what we have
@@ -34,7 +34,7 @@ This folder adds no movement, no colour and no technique. It only arranges what 
 2. **Check its claim again.** Run `python3 -I tools/factory/links.py show CLAIM` and read the record. A claim can change after this page was written.
 3. **Find the fact in the code**, at the place the scenario names. If the number there is not the number here, the code is right.
 4. **Answer the seven questions** of [Motion](../10-motion.md#start-with-the-idea) in your own words. The scenario gives a start for `conflict`, `takeaway` and `idea`.
-5. **Copy the shots** of [`template.md`](template.md) into `scenes` of a new `brand/films/NAME/film.json`, and fill slots A, B and C from the scenario. The entries have the names that `film.json` uses. [The worked example](worked-the-clock-in-the-dark.md) shows how far to take it.
+5. **Copy the shots** of [`template.md`](template.md) into `scenes` of a new `brand/films/NAME/film.json`, and fill slots A, B and C from the scenario. The entries have the names that `film.json` uses. [A worked storyboard](worked-the-clock-in-the-dark.md) shows how far to take it.
 6. **Run** `python3 tools/brand/library.py repeats NAME`. Two of our films should not look alike.
 7. Rough film, then the operator. Then the real one.
 

@@ -139,7 +139,7 @@ device can have its own setting (`devpolicy.rs:ShieldProfile`).
 |---|---|---|
 | A `arrival` | A busy evening: many white points from many places. A note beside the lit dot shows how hard the device works, and the number climbs | Slow drift. `stream`, full |
 | B `method` | Each source is a column of dots, one for each of its connections. Many are short. One is far higher than a mark at 100. The number of the device passes 40 %, and the high column is marked | Square, at rest. A low step when the number passes the mark |
-| C `decision` | **Limits.** A ring grows in front of the high column only, and its points queue. The short ones pass as before. The number falls, and the ring opens by itself | `knock`, low. Later `latch`, backwards and soft |
+| C `decision` | **Limits.** A ring grows in front of the high column only, and its points stay at the ring. The short ones pass as before. The number falls, and the ring opens by itself | `knock`, low. Later `latch`, backwards and soft |
 
 **Words:** "Tonight the device itself is busy." · "It does not shut the door for all." · "It slows the one who takes most." · "And stops when it can breathe."
 **Techniques:** notes over the scene. **Ending:** A.
