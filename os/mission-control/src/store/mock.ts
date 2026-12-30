@@ -8,8 +8,8 @@
  * corresponds to a real manifest grant (dns_filtering, segmentation, wan …).
  *
  * WIRED to the device's real read API (served by heqk): `store/live.ts`'s `startLiveUpdates()` (called from
- * `App.tsx`'s `onMount`) overwrites `qsecbit`/`heartbeat`/`security` with real
- * data from `/api/qsecbit` + `/api/incidents` (+ live deltas via `/api/stream`)
+ * `App.tsx`'s `onMount`) overwrites `qsecbit`/`heartbeat` with real
+ * data from `/api/qsecbit` (+ live deltas via `/api/stream`)
  * whenever the API is reachable. `shield`/`network`/`connectivity`/`timeline`
  * have no ingest path into the evidence graph yet and stay on the mock values
  * below — see `store/live.ts`'s doc comment for the exact split.
@@ -44,13 +44,6 @@ export interface ConnectivityStats {
   aps:       number;
   downMbps:  number;
   upMbps:    number;
-}
-
-export interface SecurityStats {
-  /** Backed by AEGIS/NAPSE/QSecBit */
-  openIncidents:      number;
-  allContained:       boolean;
-  autonomousActions:  number;
 }
 
 export interface TimelineStats {
@@ -110,12 +103,6 @@ export const [connectivity]                         = createSignal<ConnectivityS
   aps:       2,
   downMbps:  487,
   upMbps:    51,
-});
-
-export const [security,        setSecurity]         = createSignal<SecurityStats>({
-  openIncidents:     0,
-  allContained:      true,
-  autonomousActions: 3,
 });
 
 export const [timeline]                             = createSignal<TimelineStats>({

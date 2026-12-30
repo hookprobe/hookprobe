@@ -5,7 +5,7 @@
  */
 import { createSignal } from 'solid-js';
 import { fetchJson, type DetectionsResponse, type DevicesResponse } from './api';
-import { actionsView, refreshActions, runAction } from './actions';
+import { actionsView, refreshActions, refusal, runAction } from './actions';
 import { approve } from './approve';
 import { proposalsFromDevice, approval, actionFor, type Proposal } from './proposal.ts';
 
@@ -61,5 +61,5 @@ export async function approveProposal(p: Proposal, ttlS: number): Promise<string
   if (!a) return 'Cancelled.';
   const r = await runAction(body.kind as 'hold_ip' | 'isolate', body.target, ttlS, body.reason, isolate ? a.key : undefined);
   if (r.ok) setApprovedIds(new Set([...approvedIds(), p.prop_id]));
-  return r.ok ? `Done: it ends by itself in ${mins} min.` : `Refused by the device: ${r.refused}`;
+  return r.ok ? `Done: it ends by itself in ${mins} min.` : refusal(r);
 }

@@ -28,13 +28,16 @@
 
 import { createSignal } from 'solid-js';
 import {
-  fetchJson, openStream, parseStreamPayload,
+  fetchJson, openStream,
   type IncidentRow, type IncidentsResponse, type IncidentDetail, type DetectionRow, type DetectionsResponse,
   type IncidentTimelineResponse, type IncidentTimelineEvent,
   type ProcessTreeResponse, type ProcessTreeNode,
   type ReportRow, type ReportsResponse, type ReportDetail,
   type EvidenceGraphResponse, type EvidenceStatsResponse,
 } from './api';
+import { askAndRun } from './actions';
+import { needsReview, noteAcks, rememberAck } from './review';
+import { atMostEvery, newestOnly } from './timing';
 
 export type LiveStatus = 'loading' | 'live' | 'error';
 
@@ -44,10 +47,18 @@ export const [incidents, setIncidents] = createSignal<IncidentRow[]>([]);
 export const [queueStatus, setQueueStatus] = createSignal<LiveStatus>('loading');
 export const [queueError, setQueueError] = createSignal<string | null>(null);
 
-async function refetchQueue(): Promise<void> {
+/** The device has answered at least once. Until then nobody may say that there are no incidents. */
+export const [queueKnown, setQueueKnown] = createSignal(false);
+/** The incidents that still ask for a person (store/review.ts). */
+export const toReview = (): IncidentRow[] => incidents().filter(needsReview);
+
+export async function refetchQueue(): Promise<void> {
   try {
     const res = await fetchJson<IncidentsResponse>('/api/incidents?limit=100');
-    setIncidents(res.incidents ?? []);
+    const rows = res.incidents ?? [];
+    noteAcks(rows);
+    setIncidents(rows);
+    setQueueKnown(true);
     setQueueStatus('live');
     setQueueError(null);
   } catch (e) {
@@ -56,32 +67,52 @@ async function refetchQueue(): Promise<void> {
   }
 }
 
+const RETRY_MS = 5_000;
+let queueStarted = false;
+
+/** The incident list, read again whenever the device reports a change. Called on every page; a second call does nothing. */
+export function startIncidentQueue(): void {
+  if (queueStarted) return;
+  queueStarted = true;
+
+  const first = async (): Promise<void> => {
+    await refetchQueue();
+    // 404: nothing serves the API here (a preview build). Any other failure is a device that did not answer yet.
+    if (!queueKnown() && !/ HTTP 404$/.test(queueError() ?? '')) setTimeout(() => void first(), RETRY_MS);
+  };
+  void first();
+
+  try {
+    const es = openStream();
+    // heqk's update never carries incidents: every update means "something changed, read again" (mcstate.rs).
+    const again = atMostEvery(RETRY_MS, () => void refetchQueue());
+    es.addEventListener('update', again);
+  } catch (e) {
+    console.debug('[hookprobe] incident stream failed to open:', e);
+  }
+}
+
 let started = false;
 
 /** Call once from `InvestigateApp`'s `onMount`. Idempotent. */
 export function startInvestigateLive(): void {
+  startIncidentQueue();
   if (started) return;
   started = true;
 
-  void refetchQueue();
   void refetchReports();
   void fetchEvidenceStats();
+}
 
-  try {
-    const es = openStream();
-    es.addEventListener('update', (ev) => {
-      const message = ev as MessageEvent<string>;
-      const payload = parseStreamPayload(message.data);
-      if (payload?.incidents && payload.incidents.length > 0) {
-        void refetchQueue();
-      }
-    });
-    es.onerror = () => {
-      /* EventSource auto-reconnects */
-    };
-  } catch (e) {
-    console.debug('[hookprobe] Investigate SSE stream failed to open:', e);
+/** Ask, acknowledge, and read back what the device now says about it. Returns a message for the page. */
+export async function acknowledge(i: IncidentRow): Promise<string> {
+  const now = incidents().find((x) => x.id === i.id && x.ts > i.ts) ?? i;
+  const r = await askAndRun('ack', i.device_ip, 0);
+  if (r.ok) {
+    rememberAck(now);
+    await Promise.all([refetchQueue(), detailStatus() === 'live' && detail()?.id === i.id ? fetchIncidentDetail(i.id, true) : undefined]);
   }
+  return r.text;
 }
 
 // ── incident detail (selected incident's story/evidence/why-AEGIS) ─────────
@@ -90,14 +121,20 @@ export const [detail, setDetail] = createSignal<IncidentDetail | null>(null);
 export const [detailStatus, setDetailStatus] = createSignal<LiveStatus>('loading');
 export const [detailError, setDetailError] = createSignal<string | null>(null);
 
-export async function fetchIncidentDetail(id: string): Promise<void> {
-  setDetailStatus('loading');
+const newestDetail = newestOnly();
+
+/** `quiet` reads the same incident again without taking the page away meanwhile. */
+export async function fetchIncidentDetail(id: string, quiet = false): Promise<void> {
+  const mine = newestDetail();
+  if (!quiet) setDetailStatus('loading');
   try {
     const d = await fetchJson<IncidentDetail>(`/api/incidents/${encodeURIComponent(id)}`);
+    if (!mine()) return;
     setDetail(d);
     setDetailStatus('live');
     setDetailError(null);
   } catch (e) {
+    if (!mine() || quiet) return;
     setDetail(null);
     setDetailStatus('error');
     setDetailError(e instanceof Error ? e.message : String(e));
@@ -111,16 +148,18 @@ export async function fetchIncidentDetail(id: string): Promise<void> {
 // this window simply shows no MITRE row rather than a guessed one.
 
 const [detectionsById, setDetectionsById] = createSignal<Map<string, DetectionRow>>(new Map());
-let detectionsFetched = false;
+/** What the device was asked for and did not have (aged out): asking once more would not find it. */
+let gone = '';
 
-async function ensureDetectionsLoaded(): Promise<void> {
-  if (detectionsFetched) return;
-  detectionsFetched = true;
+async function ensureDetectionsLoaded(ids: string[]): Promise<void> {
+  const missing = () => ids.filter((id) => !detectionsById().has(id)).join();
+  if (!missing() || missing() === gone) return;
   try {
     const res = await fetchJson<DetectionsResponse>('/api/detections?limit=500');
     setDetectionsById(new Map((res.detections ?? []).map((d) => [d.id, d])));
+    gone = missing();
   } catch (e) {
-    // Non-fatal — the MITRE row just stays empty for this session; the next full reload retries.
+    // Not fatal: the row stays empty now, and the next incident asks again.
     console.debug('[hookprobe] MITRE cross-reference fetch failed:', e);
   }
 }
@@ -130,9 +169,9 @@ export interface RelatedMitre {
   detectionId: string;
 }
 
-/** Loads (once, lazily) the detections cache and returns the MITRE ids for `relatedEventIds`. */
+/** Loads the detections when one of them is not known yet, and returns the MITRE ids for `relatedEventIds`. */
 export async function mitreForRelatedEvents(relatedEventIds: string[]): Promise<RelatedMitre[]> {
-  await ensureDetectionsLoaded();
+  await ensureDetectionsLoaded(relatedEventIds);
   const byId = detectionsById();
   const out: RelatedMitre[] = [];
   const seen = new Set<string>();
@@ -152,15 +191,20 @@ export const [timelineEvents, setTimelineEvents] = createSignal<IncidentTimeline
 export const [timelineStatus, setTimelineStatus] = createSignal<LiveStatus>('loading');
 export const [timelineError, setTimelineError] = createSignal<string | null>(null);
 
+const newestTimeline = newestOnly();
+
 /** `GET /api/incidents/:id/timeline` — call whenever the selected incident changes. */
 export async function fetchIncidentTimeline(id: string): Promise<void> {
+  const mine = newestTimeline();
   setTimelineStatus('loading');
   try {
     const r = await fetchJson<IncidentTimelineResponse>(`/api/incidents/${encodeURIComponent(id)}/timeline`);
+    if (!mine()) return;
     setTimelineEvents(r.events ?? []);
     setTimelineStatus('live');
     setTimelineError(null);
   } catch (e) {
+    if (!mine()) return;
     setTimelineEvents([]);
     setTimelineStatus('error');
     setTimelineError(e instanceof Error ? e.message : String(e));
@@ -174,16 +218,21 @@ export const [processCount, setProcessCount] = createSignal<number>(0);
 export const [processStatus, setProcessStatus] = createSignal<LiveStatus>('loading');
 export const [processError, setProcessError] = createSignal<string | null>(null);
 
+const newestProcesses = newestOnly();
+
 /** `GET /api/incidents/:id/processes` — call whenever the selected incident changes. */
 export async function fetchIncidentProcessTree(id: string): Promise<void> {
+  const mine = newestProcesses();
   setProcessStatus('loading');
   try {
     const r = await fetchJson<ProcessTreeResponse>(`/api/incidents/${encodeURIComponent(id)}/processes`);
+    if (!mine()) return;
     setProcessRoots(r.roots ?? []);
     setProcessCount(r.process_count ?? 0);
     setProcessStatus('live');
     setProcessError(null);
   } catch (e) {
+    if (!mine()) return;
     setProcessRoots([]);
     setProcessCount(0);
     setProcessStatus('error');
@@ -214,15 +263,20 @@ export const [reportDetail, setReportDetail] = createSignal<ReportDetail | null>
 export const [reportDetailStatus, setReportDetailStatus] = createSignal<LiveStatus>('loading');
 export const [reportDetailError, setReportDetailError] = createSignal<string | null>(null);
 
+const newestReport = newestOnly();
+
 /** `GET /api/reports/:id` — the full drill-back-to-raw-evidence document. */
 export async function fetchReportDetail(id: string): Promise<void> {
+  const mine = newestReport();
   setReportDetailStatus('loading');
   try {
     const d = await fetchJson<ReportDetail>(`/api/reports/${encodeURIComponent(id)}`);
+    if (!mine()) return;
     setReportDetail(d);
     setReportDetailStatus('live');
     setReportDetailError(null);
   } catch (e) {
+    if (!mine()) return;
     setReportDetail(null);
     setReportDetailStatus('error');
     setReportDetailError(e instanceof Error ? e.message : String(e));
@@ -238,7 +292,9 @@ export async function fetchReportDetail(id: string): Promise<void> {
  * the common, non-error case.
  */
 export async function syncReportForIncident(incidentId: string): Promise<void> {
+  const mine = newestReport();
   await refetchReports();
+  if (!mine()) return;
   const match = reports().find((r) => r.incident_id === incidentId);
   if (match) {
     await fetchReportDetail(match.id);
@@ -253,8 +309,11 @@ export async function syncReportForIncident(incidentId: string): Promise<void> {
 
 export const [graphNodeQuery, setGraphNodeQuery] = createSignal<string>('');
 export const [graphResult, setGraphResult] = createSignal<EvidenceGraphResponse | null>(null);
-export const [graphStatus, setGraphStatus] = createSignal<LiveStatus>('loading');
+/** 'live' with no result: nobody has asked for a node yet. */
+export const [graphStatus, setGraphStatus] = createSignal<LiveStatus>('live');
 export const [graphError, setGraphError] = createSignal<string | null>(null);
+
+const newestGraph = newestOnly();
 
 /**
  * `GET /api/evidence/graph?node=<id>` — drills into the subgraph reachable from ANY node id
@@ -265,14 +324,17 @@ export const [graphError, setGraphError] = createSignal<string | null>(null);
 export async function exploreEvidenceNode(nodeId: string): Promise<void> {
   const id = nodeId.trim();
   if (!id) return;
+  const mine = newestGraph();
   setGraphNodeQuery(id);
   setGraphStatus('loading');
   try {
     const g = await fetchJson<EvidenceGraphResponse>(`/api/evidence/graph?node=${encodeURIComponent(id)}`);
+    if (!mine()) return;
     setGraphResult(g);
     setGraphStatus('live');
     setGraphError(null);
   } catch (e) {
+    if (!mine()) return;
     setGraphResult(null);
     setGraphStatus('error');
     setGraphError(e instanceof Error ? e.message : String(e));

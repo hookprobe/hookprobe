@@ -44,9 +44,12 @@ const [caps, setCaps] = createSignal<CapSet>({
 /** 'device' once the device reported its manifest; 'sample' before that. */
 export const capsSource = () => caps().source;
 
-/** Feed the device's answer in (store/health.ts). An empty list is a real answer, not "unknown". */
-export function setDeviceCapabilities(granted: string[], denied: Record<string, string> = {}): void {
-  setCaps({ granted: new Set(granted), denied: new Map(Object.entries(denied)), source: 'device' });
+/** Feed the device's answer in (store/health.ts). An empty list is a real answer, not "unknown". `/api/health` names only
+ *  what is granted: without `denied`, the reasons the device gave before stay, except for what is granted now. */
+export function setDeviceCapabilities(granted: string[], denied?: Record<string, string>): void {
+  const now = new Set(granted);
+  const before = caps().source === 'device' ? [...caps().denied].filter(([id]) => !now.has(id)) : [];
+  setCaps({ granted: now, denied: new Map(denied ? Object.entries(denied) : before), source: 'device' });
 }
 
 /** Grants the device states as `"<id>": true` at the top of `/api/capabilities` (what this BUILD can do, e.g.

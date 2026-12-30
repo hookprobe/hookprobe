@@ -463,13 +463,23 @@ class Repository(unittest.TestCase):
         t = tk.Tokens(tk.load(self.root))
         for rel in ("assets/x.svg", "docs/assets/x.svg"):
             for colour, want in (("#D33F49", set()), ("rgb(255,255,255)", set()), ("#00e08a", {"D1"}), ("#0f8", {"D1"}),
-                                 ("rgb(1, 2, 3)", {"D1"}), ("hsl(120, 50%, 50%)", {"D1"})):
+                                 ("rgb(1, 2, 3)", {"D1"}), ("hsl(120, 50%, 50%)", {"D1"}), ("orange", {"D1"}), ("Tomato", {"D1"}), ("white", set()), ("none", set()), ("currentColor", set()),
+                                 ("oklch(60% 0.2 30)", {"D1"}), ("lab(50 20 30)", {"D1"}), ("hwb(30 10% 10%)", {"D1"}), ("color(display-p3 1 0.5 0)", {"D1"}),
+                                 ("color-mix(in srgb, #D33F49, #04624E)", {"D1"}), ("color-mix(in srgb, #D33F49 40%, transparent)", set()), ("color-mix(in srgb, #0f8 40%, transparent)", {"D1"}),
+                                 ("color-mix(in oklch, var(--line) 60%, transparent)", set())):
                 with open(os.path.join(self.root, rel), "w", encoding="utf-8") as fh:
                     fh.write(svg % colour)
                 self.assertEqual(rules_hit(lint.check_shown_colours(self.root, t)), want, (rel, colour))
             os.rename(os.path.join(self.root, rel), os.path.join(self.root, "last"))
         os.rename(os.path.join(self.root, "last"), os.path.join(self.root, rel))
         self.assertEqual(rules_hit(lint.check(self.root)), {"D1", "P2"})      # and the gate asks for it, and for its record
+
+    def test_a_colour_name_counts_only_where_a_colour_is_expected(self):
+        ours = {"#ffffff"}
+        for name, text, want in (("x.css", "a { color: tan; border: 1px solid Navy }", 2), ("x.css", ".gold { margin: 0 } /* orange */", 0), ("x.css", "a { background: url(red.png) }", 0),
+                                 ("x.html", "<p>An orange, a red alert and a tan line</p>", 0), ("x.html", '<p style="color: orange">x</p><style>b { fill: red }</style>', 2),
+                                 ("x.tsx", "<p style={{ color: on ? 'crimson' : 'white' }}>gold</p>", 1), ("x.svg", '<svg><path stroke="teal"/><text>teal</text></svg>', 1)):
+            self.assertEqual(len(lint.foreign_colours(text, ours, src=lint._source(text, name))), want, text)
 
     def test_a_new_page_anywhere_takes_our_colours_and_fonts(self):
         t = tk.Tokens(tk.load(self.root))

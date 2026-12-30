@@ -33,8 +33,15 @@ test('an id with no grant, denial or default reason is unknown', () => {
   assert.deepEqual(cap('example_capability'), { state: 'unknown', reason: '' });
 });
 
+test('an answer that names only grants keeps the reasons, except for what is granted now', () => {
+  setDeviceCapabilities(['wan'], { wifi7: 'No Wi-Fi 7 radio.', guest_ssid: 'One network only.' });
+  setDeviceCapabilities(['wan', 'wifi7']);
+  assert.deepEqual(capList(), { granted: ['wan', 'wifi7'], denied: [['guest_ssid', 'One network only.']], source: 'device' });
+  assert.deepEqual(cap('guest_ssid'), { state: 'denied', reason: 'One network only.' });
+});
+
 test('an empty granted list is a real answer', () => {
-  setDeviceCapabilities([]);
+  setDeviceCapabilities([], {});
   assert.equal(capsSource(), 'device');
   assert.deepEqual(capList(), { granted: [], denied: [], source: 'device' });
   assert.deepEqual(cap('ids'), { state: 'denied', reason: 'The network sensor is not granted on this device.' });

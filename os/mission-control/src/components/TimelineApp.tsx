@@ -8,6 +8,7 @@
 import { type Component, For, Show, createMemo, createSignal, onMount } from 'solid-js';
 import { deviceStats, substrate } from '../store/mock';
 import { startStory, storyEvents, storySource, dayKey, dayLabel, hhmm, isUnsynced, type StoryCat, type StoryEvent } from '../store/story';
+import { csvCell } from '../store/csv';
 import AppShell from './AppShell';
 import PageHeader from './PageHeader';
 
@@ -21,8 +22,6 @@ function download(name: string, mime: string, body: string): void {
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-
-const csvCell = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
 
 const TimelineApp: Component = () => {
   const [filter, setFilter] = createSignal<StoryCat | 'All'>('All');

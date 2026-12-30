@@ -14,10 +14,10 @@ import { type Component, For, Show, createMemo, createSignal, onCleanup, onMount
 import { substrate, qsecbit, qsecbitShown, qsecbitGauge } from '../store/mock';
 import { healthChecked } from '../store/health';
 import { detections, startDetectLive } from '../store/detectLive';
-import { incidents, startInvestigateLive } from '../store/investigateLive';
-import { actionsView, refreshActions } from '../store/actions';
+import { incidents, startInvestigateLive, toReview } from '../store/investigateLive';
+import { protectiveActions, refreshActions } from '../store/actions';
 import { enforcement, refreshProtect } from '../store/protectLive';
-import { alertHook, refreshAlertHook, saveAlertHook, SEVERITY, type AlertHookSettings } from '../store/alertHook';
+import { alertHook, hookForm, validIpv4, refreshAlertHook, saveAlertHook, SEVERITY, type AlertHookSettings } from '../store/alertHook';
 import AppShell from './AppShell';
 import Drawer from './Drawer';
 
@@ -67,7 +67,7 @@ const AutomateApp: Component = () => {
   const [stage, setStage] = createSignal(0);
   const [hookOpen, setHookOpen] = createSignal(false);
   const [msg, setMsg] = createSignal('');
-  const [form, setForm] = createSignal<AlertHookSettings>({ ip: '', port: 80, format: 'ntfy', path: '/hookprobe', secret: '', min_severity: 'high' });
+  const [form, setForm] = createSignal<AlertHookSettings>(hookForm(null));
 
   onMount(() => {
     startDetectLive(); startInvestigateLive();
@@ -78,8 +78,8 @@ const AutomateApp: Component = () => {
   });
 
   const sample = () => healthChecked() && !substrate();
-  const openInc = () => incidents().filter((i) => i.status !== 'resolved' && i.status !== 'closed').length;
-  const acting = () => (enforcement()?.count ?? 0) + (actionsView()?.active.length ?? 0);
+  const openInc = () => toReview().length;
+  const acting = () => (enforcement()?.count ?? 0) + protectiveActions().length;
   const hook = () => alertHook();
 
   const liveStages = createMemo<Stage[]>(() => [
@@ -87,14 +87,14 @@ const AutomateApp: Component = () => {
     { name: 'Validate', state: incidents().length ? 'done' : 'idle', auto: true, count: `${incidents().length} incident${incidents().length === 1 ? '' : 's'}`, why: 'Detections are correlated per source into incidents with a deterministic explanation. No AI model decides.' },
     { name: 'Contain', state: acting() ? 'active' : 'idle', auto: true, count: `${acting()} in force`, why: 'Only a confirmed scan, a malformed frame, an L1/L2 flood or resource exhaustion is acted on, and every action reverts on its own. A legitimate connection always passes.' },
     { name: 'Notify', state: hook()?.configured ? (hook()!.sent ? 'done' : 'idle') : 'idle', auto: true, count: hook()?.configured ? `${hook()!.sent} sent` : 'off', why: hook()?.configured ? `Alerts at or above ${SEVERITY[hook()!.min_severity ?? 2]} go to ${hook()!.target} (${hook()!.format}), at most ${hook()!.max_per_hour} an hour.` : 'No alert destination is set. Add one to get alerts on your phone or in your own system.' },
-    { name: 'Recover', state: (actionsView()?.active.length ?? 0) ? 'active' : 'idle', auto: true, count: 'automatic', why: 'Every protective action has a time limit and ends by itself; nothing needs undoing by hand.' },
+    { name: 'Recover', state: protectiveActions().length ? 'active' : 'idle', auto: true, count: 'automatic', why: 'Every protective action has a time limit and ends by itself; nothing needs undoing by hand.' },
     { name: 'Verify', state: 'done', auto: true, count: `QSecBit ${qsecbitShown()}`, why: 'The resilience score is recomputed continuously over the recent risk window.' },
     { name: 'Close', state: openInc() ? 'waiting' : 'done', auto: false, count: `${openInc()} open`, why: 'Incidents stay open until you acknowledge them in Investigate.' },
   ]);
   const stages = () => (sample() ? SAMPLE_STAGES[book()] ?? SAMPLE_STAGES[0] : liveStages());
   const sel = () => stages()[stage()] ?? stages()[0];
   const tone = (s: Stage['state']) => (s === 'done' ? 'var(--hp-color-status-ok-fg)' : s === 'active' ? 'var(--hp-cyan)' : s === 'waiting' ? 'var(--hp-color-status-attention-fg)' : 'var(--hp-text-muted)');
-  const validHook = () => /^\d{1,3}(\.\d{1,3}){3}$/.test(form().ip) && form().port > 0 && form().port < 65536 && form().secret.length >= 16;
+  const validHook = () => validIpv4(form().ip) && form().port > 0 && form().port < 65536 && form().secret.length >= 16;
 
   return (
     <AppShell path="/automate/playbooks">
@@ -173,7 +173,7 @@ const AutomateApp: Component = () => {
                 </Show>
               </Show>
               <div class="l0-card-foot">
-                <button class="hp-btn" disabled={sample()} onClick={() => setHookOpen(true)}>{hook()?.configured ? 'Change' : 'Set up alerts'}</button>
+                <button class="hp-btn" disabled={sample()} onClick={() => { setForm(hookForm(hook())); setHookOpen(true); }}>{hook()?.configured ? 'Change' : 'Set up alerts'}</button>
                 <Show when={hook()?.configured}><button class="hp-btn" onClick={async () => setMsg(await saveAlertHook(null))}>Remove</button></Show>
               </div>
             </section>

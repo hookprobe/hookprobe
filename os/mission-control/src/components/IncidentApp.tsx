@@ -23,8 +23,9 @@ import {
   timelineEvents, timelineStatus, fetchIncidentTimeline,
   processRoots, fetchIncidentProcessTree,
   reportDetail, reportDetailStatus, syncReportForIncident,
-  type RelatedMitre,
+  acknowledge, type RelatedMitre,
 } from '../store/investigateLive';
+import { needsReview, statusText } from '../store/review';
 import { incidentIdFromLocation, incidentHref, traceHref } from '../store/routes';
 import { sourceText } from '../store/sourceName';
 import { RELATION } from '../store/graphWalk';
@@ -36,7 +37,7 @@ import DigDeeper from './DigDeeper';
 import { CaseCard, IncidentDeep, SAMPLE_INCIDENT, SAMPLE_DETECTIONS } from './IncidentExplain';
 import { DeviceExplanation } from './DeviceExplanation';
 import { detections, startDetectLive } from '../store/detectLive';
-import { parseIncident } from '../store/explain';
+import { confidencePct, parseIncident } from '../store/explain';
 import OwnerLabel from './OwnerLabel';
 import NetworkHistory from './NetworkHistory';
 import { SignInsLink } from './SignIns';
@@ -102,7 +103,7 @@ const IncidentApp: Component = () => {
   createEffect(() => {
     const d = detail();
     if (d && d.id === id()) {
-      void mitreForRelatedEvents(d.explanation.related_events).then(setMitre);
+      void mitreForRelatedEvents(d.explanation.related_events).then((m) => { if (detail() === d) setMitre(m); });
       remember({ key: `incident:${d.id}`, type: 'Incident', title: d.title, href: incidentHref(d.id), scope: sourceText(d.device_ip) });
     }
   });
@@ -119,13 +120,9 @@ const IncidentApp: Component = () => {
 
   const title = () => (sample() ? SAMPLE.title : d()?.title ?? (id() ?? 'Incident'));
   const priority = () => (sample() ? SAMPLE.priority : d()?.priority ?? '');
-  const status = () => (sample() ? SAMPLE.status : d()?.status ?? '');
+  const status = () => (sample() ? SAMPLE.status : d() ? statusText(d()!) : '');
   /** heqk reports a 0–1 fraction (0.5 / 0.9); planners may report 0–100. Show a percentage either way. */
-  const confidence = () => {
-    if (sample()) return SAMPLE.confidence;
-    const c = d()?.explanation.confidence ?? 0;
-    return Math.round(c <= 1 ? c * 100 : c);
-  };
+  const confidence = () => (sample() ? SAMPLE.confidence : confidencePct(d()?.explanation.confidence ?? 0));
   const askCopilot = () => { setCopilotQuery(`Explain incident ${id() ?? ''} and propose a plan`); setCopilotOpen(true); };
 
   const storyRows = (): { meta: string; title: string; body: string; kind: string }[] => {
@@ -157,7 +154,7 @@ const IncidentApp: Component = () => {
             </div>
             <div class="l0-head-actions">
               <Show when={!sample() && d()?.id.startsWith('inc:heqk:')}>
-                <button class="hp-btn" disabled={status() === 'acknowledged'} onClick={async () => setMsg(await promptAndRun('ack', d()!.device_ip, 0))}>Acknowledge</button>
+                <button class="hp-btn" disabled={!needsReview(d()!)} onClick={async () => setMsg(await acknowledge(d()!))}>Acknowledge</button>
                 <button class="hp-btn" title="Hold all traffic from/to this address for 1 hour (expires on its own)" onClick={async () => setMsg(await promptAndRun('hold_ip', d()!.device_ip, 3600))}>Hold source 1 h</button>
               </Show>
               <button class="hp-btn" onClick={askCopilot}>Ask Copilot</button>

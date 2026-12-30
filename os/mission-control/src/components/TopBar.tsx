@@ -7,7 +7,8 @@
  * Identical on every route; only the content and side panel change.
  */
 import { type Component, Show, For, createSignal, createEffect, onCleanup, onMount } from 'solid-js';
-import { qsecbit, qsecbitShown, qsecbitGauge, protectionStatus, deployMode, currentUser, substrate, security } from '../store/mock';
+import { qsecbit, qsecbitShown, qsecbitGauge, protectionStatus, deployMode, currentUser, substrate } from '../store/mock';
+import { toReview } from '../store/investigateLive';
 import { loadHealth, degraded } from '../store/health';
 import { proView, setProView, scope, setScope, SCOPES, setNavOpen } from '../store/layer';
 import { THEMES, theme, setTheme } from '../store/theme';
@@ -33,7 +34,7 @@ const TopBar: Component<Props> = (props) => {
     onCleanup(() => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', esc); });
   });
 
-  const pending = () => security().openIncidents;
+  const pending = () => toReview().length;
   const standalone = () => deployMode() === 'standalone';
 
   return (

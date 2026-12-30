@@ -108,6 +108,14 @@ export function wanFormFrom(w: Keys): WanForm {
   return { mode: (kv(w, 'mode') || 'dhcp') as WanForm['mode'], ip: kv(w, 'ip'), gw: kv(w, 'gw'), dns: kv(w, 'dns'), pppoeUser: kv(w, 'pppoe_user'), pppoePass: '',
     vlanOn: !!kv(w, 'vlan'), vlan: kv(w, 'vlan'), vlanOuter: kv(w, 'vlan_outer'), pcp: kv(w, 'pcp'), mgmtOn: !!kv(w, 'mgmt_vlan'), mgmtVlan: kv(w, 'mgmt_vlan'), mgmtIp: kv(w, 'mgmt_ip'), mgmtGw: kv(w, 'mgmt_gw'), mgmtFloor: kv(w, 'mgmt_floor') };
 }
+/** The internet form from what the device is running (`GET /api/network`), for a device without a bundle. It reports addresses
+ *  without their prefix length, so /24 is a guess the owner has to check, and never a PPPoE login. */
+export function wanFormNow(n: { wan?: { mode: string; ip: string; gateway: string; vlan: number }; management?: { vlan: number; ip: string } }, blank: WanForm): WanForm {
+  const w = n.wan, m = n.management, fixed = w?.mode === 'static';
+  return { ...blank,
+    ...(w ? { mode: (['dhcp', 'static', 'pppoe'] as const).find((x) => x === w.mode) ?? 'dhcp', vlanOn: w.vlan > 0, vlan: w.vlan ? String(w.vlan) : '', ip: fixed ? `${w.ip}/24` : '', gw: fixed ? w.gateway : '' } : {}),
+    ...(m ? { mgmtOn: true, mgmtVlan: String(m.vlan), mgmtIp: `${m.ip}/24` } : {}) };
+}
 /** The Wi-Fi form from the keys in force; `psk` starts empty (never served). */
 export function wifiFormFrom(f: Keys): WifiForm {
   return { ssid: kv(f, 'ssid'), psk: '', security: (kv(f, 'security') || 'wpa2') as WifiForm['security'], channel: kv(f, 'channel') || 'auto', maxClients: kv(f, 'max_clients'), country: kv(f, 'country'), utcOffset: kv(f, 'utc_offset') };

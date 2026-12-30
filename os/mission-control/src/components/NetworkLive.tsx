@@ -239,7 +239,7 @@ const NetworkLive: Component<{ path?: string }> = (props) => {
                   <Show keyed when={`${d().mac}|${moveTo()}`}>
                     <OwnerChangePlan title={`Move ${nameOf(d())}`}
                       change={{ op: 'set', kind: 'device_policy', target: d().mac!, value: moveTo()! }}
-                      onDone={() => setMoveTo(null)} />
+                      onVerified={() => void refetchDevices()} onDone={() => setMoveTo(null)} />
                   </Show>
                 </Show>
               </div>
