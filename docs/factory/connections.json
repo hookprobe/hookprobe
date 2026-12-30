@@ -40,7 +40,7 @@
     "connection-limits": [
       "os/kernel/kernel/src/ratelimit.rs:conn_rate_over_at",
       "os/kernel/kernel/src/ratelimit.rs:pressure_shed",
-      "os/kernel/kernel/src/ratelimit.rs:saturation_shed"
+      "os/kernel/kernel/src/rules.rs:conn_table_watch"
     ],
     "connection-list": [
       "os/kernel/kernel/src/mcstate.rs:render_flows"
