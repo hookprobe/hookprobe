@@ -18,6 +18,7 @@ import { severityLabel, formatTime, mitreLabel, mitreTactic, type DetectionRow }
 import { startDetectLive, detections, detectStatus, detectError, engines } from '../store/detectLive';
 import { incidents, startInvestigateLive } from '../store/investigateLive';
 import { incidentHref, traceHref } from '../store/routes';
+import { sourceText } from '../store/sourceName';
 import OwnerLabel from './OwnerLabel';
 import AppShell from './AppShell';
 import Icon from './Icon';
@@ -117,7 +118,7 @@ const DetectApp: Component = () => {
                     </span>
                     <span class="det-title story-title" style={{ 'white-space': 'normal', 'font-size': '14px' }}>{d.rule_msg}</span>
                     <span class="pcard-note">
-                      {sample() ? `Asset: ${d.src_ip}` : `${d.src_ip || '—'} → ${d.dst_ip ? `${d.dst_ip}${d.dst_port ? `:${d.dst_port}` : ''}` : '—'}`}
+                      {sample() ? `Asset: ${d.src_ip}` : `${sourceText(d.src_ip, d.src_device) || '—'} → ${d.dst_ip ? `${d.dst_ip}${d.dst_port ? `:${d.dst_port}` : ''}` : '—'}`}
                       {` · confidence ${pct(d.confidence)}%`}
                     </span>
                     <span class="l0-card-foot">

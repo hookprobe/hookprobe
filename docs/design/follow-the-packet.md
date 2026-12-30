@@ -1,6 +1,6 @@
 # Follow the packet: audit, gaps and proposal
 
-- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: the first pass is in `main` (#3312), the second pass (section 5) follows it. Nothing in `os/kernel` or `os/neuro` is changed.
+- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: three passes are in `main` (#3312, #3316, #3325), the fourth (section 5) follows them. Nothing in `os/kernel` or `os/neuro` is changed.
 - **Date:** 2026-12-29. Written against `main` at `e76ad0221`.
 - **Governs:** the "Follow the packet" page (`/investigate/trace`). It extends [ADR 0089](../adr/0089-evidence-graph-and-service-contracts.md) and does not replace any part of it.
 - **Kernel work:** asked for separately in [follow-the-packet-kernel-request.md](follow-the-packet-kernel-request.md).
@@ -43,6 +43,8 @@ total `nat_tx_fail`), traffic between two inside devices as a connection, and an
 | "Allowed" as a recorded decision | A NAT row exists only after the checks pass | The device saying so | Kernel (K3) |
 | Send failed | `nat_tx_fail` total | A bit per connection | Kernel (K4) |
 | From one device to others that share something with it | `/api/evidence/graph`, asked for each chosen address or rule | Done on the page (section 3.4). Still missing: class and time on the links; who else used an address **or its name** | Mission Control (done); Kernel (K6, K7) |
+| An IPv6 source by its address | A number of the device's own in its place, and the hardware address of an IPv6-only device until a restart | The address, or its /64 | Kernel (K8) |
+| A detection that keeps its number | The time of the record, exact to the millisecond | A number that a restart does not give out again | Mission Control finds the record by what it says (done); Kernel (K8) |
 | The same traffic seen at two points | Nothing | Second observation point, a match rule | Conductor (P2) |
 
 The kernel's own items cannot be closed from here: the user interface and the kernel ship in one image, so the page
@@ -68,7 +70,7 @@ The first version of this document proposed an Amendment A7 to ADR 0089. **It is
 
 | Thing | Id | Lives |
 |---|---|---|
-| Trace | The device's own id: `flow:heqk:<slot>:<first>` or `det:heqk:<seq>` | As long as the device keeps the row |
+| Trace | The device's own id: `flow:heqk:<slot>:<first>` or `det:heqk:<seq>` | As long as the device keeps the row. A restart gives the numbers of detections out again, so the page keeps the time beside the number (`&at=`) and checks source, destination, port and rule. It follows the record to its new number, and never shows another record in its place |
 | Step | `<from> > <to> : <class>` | Inside one trace |
 | Node | The existing graph id where there is one: `ip:<address>`, `conn:<address>:<port>`, `rule:<id>` | As in `/api/evidence/graph` |
 
@@ -148,8 +150,11 @@ For a live connection, from the shipping API:
 | Something came back | Observed, from beyond the gateway | The device counted the bytes. It does not say which address sent them or whether they were a refusal |
 
 For a detection: a DROP ends the journey at the decision. A PASS goes on only when a connection matches by
-device, address and port and was already there, and that match is Inferred. Every step after the match is Inferred at
-most, and such a journey never ends as "Answered". A detection that names no address draws no traffic.
+device, address and port and was already there, and that match is Inferred. When that connection ends, the path stays and says so;
+a connection that ended before the detection is never used. A record that does not say whether the traffic was let through ends in "not seen". Every step after the match is Inferred at
+most, and such a journey never ends as "Answered". A detection that names no address draws no traffic,
+and the list counts it with a link to Detect. An IPv6 source has no address in the record: the page says "IPv6 source no. N" and never
+shows the device's number as if it were an address (`store/sourceName.ts`).
 
 ### 3.6 Page
 
@@ -159,6 +164,7 @@ most, and such a journey never ends as "Answered". A detection that names no add
 |---|---|
 | `store/journey.ts` | The contract, the builder, live adapters, playback. No Solid, no fetch |
 | `store/graphWalk.ts` | The walk over the evidence graph, link after link. Pure |
+| `store/sourceName.ts` | The words for a source, with or without an address. Pure |
 | `store/journeyLayout.ts` | Positions, left to right or top to bottom. Pure |
 | `store/journeyDemo.ts` | The demo journeys. Pure, fixed for a given clock |
 | `components/TraceApp.tsx` | The page |
@@ -187,7 +193,8 @@ the gateway on the network map, and "other traffic to this destination" inside a
 ### 3.7 Resources
 
 - **Device:** no new kernel memory, no new request type. The page polls `/api/flows` and `/api/devices` every
-  10 s, the same as Observe, and only while it is open and visible. Linked evidence costs one request for each choice.
+  10 s, the same as Observe, and only while it is open and visible. An incident is read again with each of those polls. Linked evidence costs
+  one request for each choice. A page holds one live stream; before the fourth pass it held up to three, and the device has eight connections for everybody.
 - **Browser:** at most 256 connections and 256 detections are kept, in memory only.
 - **Image:** the added bytes are in section 5. No new dependency.
 
@@ -245,24 +252,37 @@ each step, when a box was recorded, and linked evidence. A block changed from re
 **Aligned with K-NIR and the Conductor** (their answers of the same day): no walk of four steps, no Amendment A7, the network history
 card reused for a detection, and the kernel request put in the order that helps the graph most.
 
+**Fourth pass, 2026-12-30,** a code review of the page as it was in `main`. What it changed:
+
+- The page said less than it knew, or more: the network history asked about the oldest detections of an incident and called a silent graph
+  server "nothing is held"; a missing decision read as "let through"; "nothing was detected" stood beside detections that name no address.
+- Things that change while the page is open: a restart that numbers detections afresh, a connection that ends, an incident that grows, a box
+  that is replaced, one list that stops answering while the other goes on.
+- Times carry their date when it is not today's, and say when the device's clock was not set yet.
+- Before and after a folded gateway shows the whole way again. "Other traffic to this address" no longer keeps to one port.
+- A saved link that opens without a device says that the demo journey is not what was asked for.
+- **Further gaps closed:** a detection's rule opens its linked evidence; a detection lists the others of the same traffic; the incident's Graph
+  tab says how its items are linked; the graph explorer opens a connection's traffic where it gave an error; IPv6 sources have their own words
+  in the views that name a detection's source; the page says when the device keeps more detections than it sent.
+
 **Changed outside the new files:** `obsLive.refetch` takes an optional row limit (default as before) and
 `detectLive` exports its read. No API, ontology, kernel or `os/neuro` change.
 
-**Checks run on 2026-12-29**
+**Checks run on 2026-12-29 and 2026-12-30**
 
-| Check | First pass (#3312) | Second pass (#3316) | Third pass, the brand review |
-|---|---|---|---|
-| Unit tests | 102 passed | 111 passed | 111 passed |
-| Browser suite, sample data and mocked device answers | 630 passed in CI | 662 passed in CI | 663 passed, 0 failed, 10 skipped (a Python package is missing on that computer; CI has it). One more check was added after that run and passes with the page's own specs |
-| heqk in QEMU with a real browser (gate g3) | Passed in CI, 14 live checks. None of them opened this page | Passed in CI, 22 live checks, 8 of them on this page. The evidence graph answered in 55 ms in QEMU, which is not a CM5 number | Not run yet; CI runs it on the pull request. The live spec passes on a stand-in that answers like the kernel source |
-| Type check, brand lint, licence headers, release check, shipping guard | Passed | Passed | Passed |
+| Check | First pass (#3312) | Second pass (#3316) | Third pass, the brand review (#3325) | Fourth pass, 2026-12-30 |
+|---|---|---|---|---|
+| Unit tests | 102 passed | 111 passed | 111 passed | 118 passed |
+| Browser suite, sample data and mocked device answers | 630 passed in CI | 662 passed in CI | 676 passed in CI | 697 passed, 0 failed, 10 skipped (a Python package is missing on that computer; CI has it) |
+| heqk in QEMU with a real browser (gate g3) | Passed in CI, 14 live checks. None of them opened this page | Passed in CI, 22 live checks, 8 of them on this page. The evidence graph answered in 55 ms in QEMU, which is not a CM5 number | Passed in CI, 22 live checks, 8 of them on this page. The evidence graph answered in 56 ms in QEMU, which is not a CM5 number | Not run yet; CI runs it on a pull request. The live spec passes, 8 of 8, on a stand-in that answers like the kernel source |
+| Type check, brand lint, licence headers, release check, shipping guard | Passed | Passed | Passed | Passed |
 
-The three passes together add 26,466 bytes to the embedded page, compressed; the third is 440 of them. The size of the shipping image with them has not been
+The four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them. The size of the shipping image with them has not been
 measured here; the kernel build in CI checks it against its limit. **Nothing has been tried on a CM5.**
 
 **Open**
 
-1. The kernel request, K1 to K7: agreed or not, and in which order. We ask for K2 first.
+1. The kernel request, K1 to K8: agreed or not, and in which order. We ask for K2 first.
 2. The gates before the graph server ships (ADR 0089 A6.3c). They are HomePods', not this page's.
 
 Decided by the brand rules, and open to change by the operator: a block is grey (the request asked for red), and demo data

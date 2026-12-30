@@ -14,6 +14,7 @@ import {
 } from '../store/mock';
 import { startLiveUpdates } from '../store/live';
 import { setProView } from '../store/layer';
+import { sourceText } from '../store/sourceName';
 import { dnsLive, startDnsLive } from '../store/dnsLive';
 import { devices } from '../store/obsLive';
 import { incidents } from '../store/investigateLive';
@@ -228,7 +229,7 @@ const App: Component = () => {
             <p class="l0-label">Open incidents</p>
             <Show when={openIncidents().length > 0} fallback={<p class="l0-muted">No open incidents.</p>}>
               <For each={openIncidents()}>{(i) => (
-                <a class="l0-link-row" href="/investigate/queue">{i.title} · {i.device_ip} · {i.priority} →</a>
+                <a class="l0-link-row" href="/investigate/queue">{i.title} · {sourceText(i.device_ip)} · {i.priority} →</a>
               )}</For>
             </Show>
           </div>

@@ -14,6 +14,7 @@
  */
 import type { DetectionRow, DeviceRow, FlowRow, IncidentRow, Severity } from './api';
 import { CLASS_TEXT, parseRuleMsg } from './explain.ts';
+import { sourceText, standIn } from './sourceName.ts';
 
 /** The four classes of ADR 0089, and `unknown`: no record at all. `unknown` is drawn as a gap and is never a graph edge. */
 export type Evidence = 'verified' | 'observed' | 'declared' | 'inferred' | 'unknown';
@@ -268,15 +269,18 @@ export function fold(j: Journey, folded: ReadonlySet<string>): { nodes: ShownNod
 
 export const groupsOf = (j: Journey): string[] => [...new Set(j.nodes.map((n) => n.group).filter((g): g is string => !!g))];
 
-/** Every step before (`up`) or after (`down`) a node on the way out. Bounded by the journey's own steps. */
-export function follow(j: Pick<Journey, 'steps'>, node: string, way: 'up' | 'down'): Set<string> {
+/** The boxes a drawn box stands for: itself, or every box of a folded group. */
+export const membersOf = (j: Pick<Journey, 'nodes'>, id: string): string[] => (id.startsWith('group:') ? j.nodes.filter((n) => `group:${n.group}` === id).map((n) => n.id) : [id]);
+
+/** Every step before (`up`) or after (`down`) a box on the way out; for a group, without the steps inside it. Bounded by the journey's own steps. */
+export function follow(j: Pick<Journey, 'steps'>, node: string | string[], way: 'up' | 'down'): Set<string> {
   const out = new Set<string>();
-  const queue = [node];
-  const done = new Set(queue);
+  const queue = Array.isArray(node) ? [...node] : [node];
+  const done = new Set(queue), own = new Set(queue);
   while (queue.length) {
     const n = queue.shift()!;
     for (const s of j.steps) {
-      if (s.back || (way === 'up' ? s.to : s.from) !== n) continue;
+      if (s.back || (way === 'up' ? s.to : s.from) !== n || (own.has(s.from) && own.has(s.to))) continue;
       out.add(s.id);
       const next = way === 'up' ? s.from : s.to;
       if (!done.has(next)) { done.add(next); queue.push(next); }
@@ -336,6 +340,8 @@ export interface LiveFacts {
   devices: Pick<DeviceRow, 'ip' | 'hostname' | 'label'>[];
   detections: DetectionRow[];
   flows: FlowRow[];
+  /** Connections the device has stopped listing since the page opened. */
+  past?: KeptFlow[];
   incidents: Pick<IncidentRow, 'id' | 'device_ip'>[];
   /** This device's own address on the inside, when it reported one. */
   gatewayIp?: string;
@@ -353,9 +359,9 @@ const listed = (at: number) => `Last listed ${stamp(at)}`;
 const bytes = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 export const place = (ip: string, port: number) => (ip ? `${ip}${port ? `:${port}` : ''}` : NOT_REPORTED);
 
-export function deviceName(ip: string, f: Pick<LiveFacts, 'devices'>): string {
+export function deviceName(ip: string, f: Pick<LiveFacts, 'devices'> & Partial<Pick<LiveFacts, 'detections'>>): string {
   const d = f.devices.find((x) => x.ip === ip);
-  return d?.label || d?.hostname || ip || 'Unknown device';
+  return d?.label || d?.hostname || sourceText(ip, standIn(ip) ? f.detections?.find((x) => x.src_ip === ip)?.src_device : undefined) || 'Unknown device';
 }
 
 /** True / false when the device reported its inside network; null when it did not. */
@@ -368,6 +374,9 @@ export function isInside(ip: string, cidr?: string): boolean | null {
 }
 
 function sourceNode(ip: string, f: LiveFacts): PathNode {
+  const v6 = standIn(ip);
+  if (v6) return { id: `ip:${ip}`, kind: v6.kind === 'device' ? 'device' : 'outside', title: sourceText(ip), sub: 'IPv6', graphId: `ip:${ip}`,
+    facts: [['Address', NOT_REPORTED], ['Number', `${v6.no}. The device gives an IPv6 source a number of its own; it can change with a restart.`]] };
   const inside = isInside(ip, f.lanCidr);
   const known = f.devices.some((d) => d.ip === ip);
   const kind: NodeKind = known || inside !== false ? 'device' : 'outside';
@@ -412,8 +421,12 @@ function outside(row: FlowRow, f: LiveFacts, from: string, firstTs: number | nul
 const isLimit = (d: DetectionRow, cls?: string) => cls === 'ratelimit_enforced' || d.category === 'resource_shed';
 /** Same addresses and port, and the connection was there when the detection was made (2 s for rounding). Detections outlive a restart. */
 const sameTraffic = (d: DetectionRow, r: FlowRow) => !!d.src_ip && d.src_ip === r.src_ip && d.dst_ip === r.dst_ip && d.dst_port === r.dst_port && r.ts <= d.ts + 2;
+/** Two detections of the same source, destination and port. */
+const sameTarget = (a: DetectionRow, b: DetectionRow) => !!a.src_ip && !!a.dst_ip && a.src_ip === b.src_ip && a.dst_ip === b.dst_ip && a.dst_port === b.dst_port;
 /** Who a detection is about. An IPv6-only device has a hardware address and no address to show. */
-const macOf = (d: DetectionRow) => (d as DetectionRow & { src_device?: string }).src_device;
+const macOf = (d: DetectionRow) => d.src_device;
+/** Some detections are about the network or the device itself and name no source: there is no traffic to follow. */
+export const namesSource = (d: DetectionRow): boolean => !!(d.src_ip || macOf(d));
 const whoOf = (d: DetectionRow, f: Pick<LiveFacts, 'devices'>) => (macOf(d) ? `Device ${macOf(d)}` : deviceName(d.src_ip, f));
 
 /** A live connection (`GET /api/flows` row). `goneAt`: when the device last listed it, once it no longer does. */
@@ -444,19 +457,20 @@ export function docFromFlow(row: FlowRow, f: LiveFacts, goneAt?: number): PathDo
 /** A detection (`GET /api/detections` row), joined to a connection only when address and port agree. */
 export function docFromDetection(d: DetectionRow, f: LiveFacts): PathDoc {
   const r = parseRuleMsg(d.rule_msg);
-  const drop = r.verdict === 'DROP';
+  const drop = r.verdict === 'DROP', passed = r.verdict === 'PASS';
   const limited = isLimit(d, r.cls);
   const rule = `rule:${d.rule_id}`;
   const mac = macOf(d);
-  const about = !!(mac || d.src_ip);
-  const src: PathNode = mac ? { id: 'src', kind: 'device', title: whoOf(d, f), sub: 'IPv6 only', facts: [['Hardware address', mac], ['Address', NOT_REPORTED]] }
+  const about = namesSource(d);
+  const src: PathNode = mac ? { id: 'src', kind: 'device', title: whoOf(d, f), sub: 'IPv6 only', facts: [['Hardware address', mac], ['Address', NOT_REPORTED]], graphId: d.src_ip ? `ip:${d.src_ip}` : undefined }
     : about ? sourceNode(d.src_ip, f)
       : { id: 'src', kind: 'gap', title: 'No address given', facts: [['Why it is empty', 'This detection names no address. It can be about the device itself and not about traffic.']] };
   const target = place(d.dst_ip, d.dst_port);
   const nodes: PathNode[] = [src, gatewayNode(f), {
     id: rule, kind: 'check', title: r.text || `Rule ${d.rule_id}`, sub: `Rule ${d.rule_id}`, group: 'gateway',
     stop: drop ? (limited ? 'dropped' : 'blocked') : undefined, severity: severityOf(d.severity),
-    facts: [['Decision', CLASS_TEXT[r.cls ?? 'unknown'] ?? CLASS_TEXT.unknown], ['Rule', String(d.rule_id)], ['Severity', SEVERITY_TEXT[severityOf(d.severity)]],
+    graphId: about ? rule : undefined,
+    facts: [['Decision', r.verdict ? CLASS_TEXT[r.cls ?? 'unknown'] ?? CLASS_TEXT.unknown : NOT_REPORTED], ['Rule', String(d.rule_id)], ['Severity', SEVERITY_TEXT[severityOf(d.severity)]],
       ['Heading for', target], ['Rule confidence', `${Math.round(d.confidence <= 1 ? d.confidence * 100 : d.confidence)}%`]],
   }];
   const seen = { id: d.id, ts: d.ts, evidence: 'observed' as const, confidence: null, source: 'Detection record' };
@@ -464,11 +478,15 @@ export function docFromDetection(d: DetectionRow, f: LiveFacts): PathDoc {
     about ? { ...seen, from: src.id, to: 'gw', verb: 'sent to', why: 'The device recorded a detection for traffic from this address.' }
       : { ...seen, ts: null, from: src.id, to: 'gw', verb: 'not seen', evidence: 'unknown', source: 'No record', why: 'The detection does not say where it came from.' },
     { ...seen, from: 'gw', to: rule, verb: drop ? (limited ? 'over the limit' : 'stopped by') : about ? 'matched' : 'recorded',
-      why: !about && !drop ? 'The device recorded this rule. The record names no traffic.' : drop ? 'The device recorded that this rule matched and that the traffic was not passed on.' : 'The device recorded that this rule matched and that the traffic was let through.' },
+      why: !about && !drop ? 'The device recorded this rule. The record names no traffic.' : drop ? 'The device recorded that this rule matched and that the traffic was not passed on.'
+        : passed ? 'The device recorded that this rule matched and that the traffic was let through.' : 'The device recorded that this rule matched. The record does not say whether the traffic was let through.' },
   ];
   const doc: PathDoc = {
-    format: 'hookprobe.path/1', id: d.id, mode: 'live', title: r.text || `Rule ${d.rule_id}`, proto: 'Not reported', source: mac || d.src_ip || NOT_REPORTED,
+    format: 'hookprobe.path/1', id: d.id, mode: 'live', title: r.text || `Rule ${d.rule_id}`, proto: 'Not reported', source: mac || sourceText(d.src_ip) || NOT_REPORTED,
     destination: target, nodes, events, incidentId: incidentOf(d.src_ip, f),
+    related: f.detections.filter((x) => x.id !== d.id && sameTarget(d, x)).slice(0, 8).map((x) => ({
+      id: x.id, label: parseRuleMsg(x.rule_msg).text, ts: x.ts, evidence: 'inferred', why: 'Same source, destination and port. The device does not link the two.',
+    })),
   };
   if (drop) {
     doc.note = `The traffic was heading for ${target}. It was not passed on, so nothing is drawn after the decision.`;
@@ -478,23 +496,48 @@ export function docFromDetection(d: DetectionRow, f: LiveFacts): PathDoc {
     doc.note = 'This detection names no address, so there is no traffic to follow.';
     return doc;
   }
-  const hits = f.flows.filter((x) => sameTraffic(d, x));
+  // A connection that has ended since is still the best match, if it was listed when the detection was made.
+  const listedNow = passed ? f.flows.filter((x) => sameTraffic(d, x)) : [];
+  const hits = listedNow.length || !passed ? listedNow : (f.past ?? []).filter((k) => sameTraffic(d, k.row) && k.listedAt + 10 >= d.ts).map((k) => k.row);
   if (hits.length) {
     const row = hits.reduce((a, b) => (Math.abs(b.ts - d.ts) < Math.abs(a.ts - d.ts) ? b : a));
     const out = outside(row, f, rule, null);
     out.events[0] = { ...out.events[0], verb: 'probably', evidence: 'inferred', source: 'This page',
-      why: `A connection from the same device to the same address and port is in the connection table${hits.length > 1 ? ` (${hits.length} match; the closest in time is shown)` : ''}. The device does not say that it is the same traffic.` };
+      why: `A connection from the same device to the same address and port ${listedNow.length ? 'is in the connection table' : 'was in the connection table while this page was open, and has ended'}${hits.length > 1 ? ` (${hits.length} match; the closest in time is shown)` : ''}. The device does not say that it is the same traffic.` };
     // Rule 1: all that follows hangs on the join, so nothing after it is called observed.
     out.events = out.events.map((e, i) => (i && seenClass(e.evidence) ? { ...e, evidence: 'inferred', source: 'This page', why: `If it is the same connection: ${e.why}` } : e));
     nodes.push(...out.nodes);
     events.push(...out.events);
     doc.proto = `${row.proto}, if it is the same connection`;
+    doc.related!.unshift({ id: row.id, label: `Connection to ${place(row.dst_ip, row.dst_port)}`, ts: row.ts, evidence: 'inferred', why: 'Same device, destination and port. The device does not link the two.' });
   } else {
     nodes.push({ id: 'after', kind: 'gap', title: 'What happened next', facts: [['Heading for', target]] });
     events.push({ id: d.id, ts: null, from: rule, to: 'after', verb: 'not seen', evidence: 'unknown', confidence: null, source: 'No record',
-      why: 'The detection says the traffic was let through. No connection in the table matches it now.' });
+      why: passed ? 'The detection says the traffic was let through. No connection in the table matches it now.' : 'The detection does not say whether the traffic was let through.' });
   }
   return doc;
+}
+
+/** What names a detection. Its number alone does not: the device gives the numbers out again after a restart. */
+export type Known = Pick<DetectionRow, 'ts'> & Partial<Pick<DetectionRow, 'rule_id' | 'src_ip' | 'dst_ip' | 'dst_port'>>;
+/** Before this (2020) the device had not set its clock yet and counts from 1970. */
+const CLOCK_SET = 1_577_836_800;
+/** The most a time already recorded can move while the device runs (MAX_RESYNC_STEP_MS in mcstate.rs), in seconds. */
+const RESYNC_S = 3600;
+
+/**
+ * The detection a trace is about. `known`: what was seen of it before, or only its time (from a saved link). Under the same
+ * number it must be the same record; if it is not, the same record is looked for under another number.
+ */
+export function findDetection(list: DetectionRow[], id: string, known?: Known): DetectionRow | undefined {
+  const own = list.find((d) => d.id === id);
+  if (!known) return own;
+  const full = known.rule_id !== undefined;
+  const alike = (d: DetectionRow) => !full || (d.rule_id === known.rule_id && d.src_ip === known.src_ip && d.dst_ip === known.dst_ip && d.dst_port === known.dst_port);
+  const off = (d: DetectionRow) => Math.abs(d.ts - known.ts);
+  if (own && alike(own) && (off(own) <= (full ? RESYNC_S : 2) || known.ts < CLOCK_SET)) return own;
+  const again = list.filter((d) => alike(d) && off(d) < 1);
+  return again.length === 1 ? again[0] : undefined;
 }
 
 // ── Live rows, kept while the page is open ───────────────────────────────────────────────────────
@@ -530,8 +573,8 @@ export function pickRows(f: LiveFacts, kept: ReadonlyMap<string, KeptFlow>, q: P
   const rows: PickRow[] = [
     ...[...kept.values()].map(({ row, gone }): PickRow => ({ id: row.id, kind: 'Connection', ts: row.ts, from: deviceName(row.src_ip, f), fromIp: row.src_ip,
       to: place(row.dst_ip, row.dst_port), proto: row.proto, result: row.resp_bytes > 0 ? 'Answered' : 'No answer seen', gone })),
-    ...f.detections.filter((d) => d.src_ip || macOf(d)).map((d): PickRow => { const r = parseRuleMsg(d.rule_msg); return { id: d.id, kind: 'Detection', ts: d.ts, from: whoOf(d, f), fromIp: d.src_ip,
-      to: place(d.dst_ip, d.dst_port), proto: '', result: `${r.verdict === 'DROP' ? (isLimit(d, r.cls) ? 'Dropped' : 'Blocked') : 'Let through'}: ${r.text}`, gone: false }; }),
+    ...f.detections.filter(namesSource).map((d): PickRow => { const r = parseRuleMsg(d.rule_msg); return { id: d.id, kind: 'Detection', ts: d.ts, from: whoOf(d, f), fromIp: d.src_ip,
+      to: place(d.dst_ip, d.dst_port), proto: '', result: `${r.verdict === 'DROP' ? (isLimit(d, r.cls) ? 'Dropped' : 'Blocked') : r.verdict ? 'Let through' : 'Decision not reported'}: ${r.text}`, gone: false }; }),
   ];
   const text = (q.text ?? '').trim().toLowerCase();
   return rows.filter((r) => (!q.device || r.fromIp === q.device)
@@ -543,10 +586,16 @@ export function pickRows(f: LiveFacts, kept: ReadonlyMap<string, KeptFlow>, q: P
     .sort((a, b) => b.ts - a.ts);
 }
 
-/** "19:02:11", with milliseconds when the record has them. */
-export function stamp(ts: number): string {
-  const d = new Date(ts * 1000);
+/**
+ * "19:02:11", with milliseconds when the record has them, and with the date when it is another day than `day` (today).
+ * A time from before the device set its clock says so.
+ */
+export function stamp(ts: number, day = Date.now() / 1000): string {
+  const d = new Date(ts * 1000), ref = new Date(day * 1000);
   const p = (n: number, w = 2) => String(n).padStart(w, '0');
-  const ms = Math.round((ts - Math.floor(ts)) * 1000);
-  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}${ms ? `.${p(ms, 3)}` : ''}`;
+  const ms = Math.min(999, Math.round((ts - Math.floor(ts)) * 1000));
+  const time = `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}${ms ? `.${p(ms, 3)}` : ''}`;
+  if (ts < CLOCK_SET) return `${time}, clock not set`;
+  if (d.toDateString() === ref.toDateString()) return time;
+  return `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: d.getFullYear() === ref.getFullYear() ? undefined : 'numeric' })} ${time}`;
 }

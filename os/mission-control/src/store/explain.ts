@@ -12,6 +12,7 @@
  */
 import type { DetectionRow, IncidentDetail, IncidentTimelineEvent, QsecbitScoreRow } from './api';
 import type { DnsLive } from './dnsLive';
+import { sourceText } from './sourceName.ts';
 
 // ── Incident: the record, tolerant of missing fields ─────────────────────────────────────────────
 
@@ -27,7 +28,7 @@ export interface IncidentExt {
 export type IncidentDetailX = IncidentDetail & IncidentExt;
 
 /** Optional fields a later build may add to a detection row. `build` is sent today. */
-export interface DetectionExt { wasm_module?: string; wasm_hash?: string; build?: string | null; src_device?: string }
+export interface DetectionExt { wasm_module?: string; wasm_hash?: string; build?: string | null }
 export type DetectionRowX = DetectionRow & DetectionExt;
 
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
@@ -204,7 +205,7 @@ export function attackPath(d: IncidentDetailX, dets: DetectionRowX[]): PathStep[
   const iface = d.ingress?.interface;
   steps.push({
     kind: 'ingress',
-    title: `Traffic from ${d.device_ip || 'an unknown source'} reached the device`,
+    title: `Traffic from ${sourceText(d.device_ip) || 'an unknown source'} reached the device`,
     detail: iface ? `It came in on ${iface}${d.ingress?.zone ? ` (${d.ingress.zone})` : ''}.` : 'The device does not report the interface it came in on yet.',
     known: !!iface,
   });

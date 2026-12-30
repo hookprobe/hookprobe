@@ -52,7 +52,7 @@ const JourneyTimeline: Component<Props> = (p) => {
             <Show when={s()}>{(x) => (
               <li>
                 <button class="jt-row" classList={{ 'jt-row--off': i() > p.play.at || !p.lit.has(id) }} aria-current={i() === p.play.at ? 'step' : undefined} onClick={() => p.onAt(i())}>
-                  <span class="jt-time">{x().ts === null ? 'No time' : stamp(x().ts!)}<Show when={x().ts !== null && since(x().ts!)}><small>{since(x().ts!)}</small></Show></span>
+                  <span class="jt-time">{x().ts === null ? 'No time' : stamp(x().ts!, p.j.firstSeen ?? undefined)}<Show when={x().ts !== null && since(x().ts!)}><small>{since(x().ts!)}</small></Show></span>
                   <span class="jt-what"><b>{x().verb}</b> {name(x().from)} → {name(x().to)}<small>{wayOf(x())} · {x().evidence === 'unknown' ? 'no record' : `source: ${x().source}`}</small></span>
                   <span class="jt-class"><Icon name={EVIDENCE[x().evidence].icon} inline /> {EVIDENCE[x().evidence].word}</span>
                 </button>

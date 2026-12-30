@@ -13,6 +13,8 @@ import type { EvidenceGraphResponse } from './api';
 
 export type Answer = Pick<EvidenceGraphResponse, 'nodes' | 'edges'>;
 export interface Link { src: string; type: string; dst: string }
+/** The device's words for a link. The links come from detections, stopped traffic included, so none of these says that something arrived. */
+export const RELATION: Record<string, string> = { has_address: 'has address', connected_to: 'sent traffic to', detected_on: 'fired on' };
 /** One item that was opened, and the links its answer added. */
 export interface Opened { id: string; links: Link[]; /** The answer was as long as it can be. */ full: boolean }
 export interface Walk {

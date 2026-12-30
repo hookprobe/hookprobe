@@ -1,21 +1,18 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 /**
- * JourneyLinked — what the device's evidence graph links to one address (store/graphWalk.ts). The operator goes on
+ * JourneyLinked — what the device's evidence graph links to one address or rule (store/graphWalk.ts). The operator goes on
  * through one chosen item at a time: one request for each choice, and none before the first.
  */
 import { type Component, For, Show, createMemo, createSignal, onCleanup } from 'solid-js';
 import { fetchJson } from '../store/api';
-import { WALK, beginWalk, openable, takeAnswer, tooFar, type Answer, type Walk } from '../store/graphWalk';
+import { RELATION, WALK, beginWalk, openable, takeAnswer, tooFar, type Answer, type Walk } from '../store/graphWalk';
 
 interface Props {
-  /** `ip:<address>` */
+  /** `ip:<address>` or `rule:<number>` */
   start: string;
   nameOf: (ip: string) => string;
   onDevice: (ip: string) => void;
 }
-
-/** The links come from detections, stopped traffic included, so none of these words says that something arrived. */
-const RELATION: Record<string, string> = { has_address: 'has address', connected_to: 'sent traffic to', detected_on: 'fired on' };
 
 const JourneyLinked: Component<Props> = (p) => {
   const [walk, setWalk] = createSignal<Walk | null>(null);
@@ -55,7 +52,7 @@ const JourneyLinked: Component<Props> = (p) => {
         <>
           <p class="l0-label">Linked in the evidence graph</p>
           <Show when={w().hops.size > 1} fallback={
-            <Show when={!w().failed}><p class="pcard-note" role="status">The evidence graph holds nothing for this address right now.</p></Show>
+            <Show when={!w().failed}><p class="pcard-note" role="status">The evidence graph holds nothing for this {p.start.startsWith('rule:') ? 'rule' : 'address'} right now.</p></Show>
           }>
             <div class="jk-list" ref={list} tabindex="0" role="group" aria-label="Linked evidence, in the order you opened it">
               <For each={w().opened}>{(o) => (

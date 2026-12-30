@@ -11,6 +11,7 @@
 import { type Component, For, Show, createEffect, createMemo, createSignal, onMount } from 'solid-js';
 import { substrate } from '../store/mock';
 import { CAMERA } from '../store/sampleClock';
+import { sourceText } from '../store/sourceName';
 import { healthChecked } from '../store/health';
 import { formatTime } from '../store/api';
 import { intel, refreshProtect } from '../store/protectLive';
@@ -53,7 +54,7 @@ const IntelligenceApp: Component = () => {
       if (t.ioc) out.push({ ts: Math.floor(t.last_ms / 1000), what: 'Known-bad TLS client (JA4 on your pack, rule 125)', who: t.lease || t.client, detail: t.ja4 });
       if (t.shield_bypass) out.push({ ts: Math.floor(t.last_ms / 1000), what: 'Bypassed Shield (rule 126)', who: t.lease || t.client, detail: t.sni });
     }
-    for (const d of detections()) if (d.category === 'ioc' || d.rule_id === 125) out.push({ ts: d.ts, what: d.rule_msg, who: d.src_ip, detail: `${d.dst_ip}${d.dst_port ? `:${d.dst_port}` : ''}` });
+    for (const d of detections()) if (d.category === 'ioc' || d.rule_id === 125) out.push({ ts: d.ts, what: d.rule_msg, who: sourceText(d.src_ip, d.src_device), detail: `${d.dst_ip}${d.dst_port ? `:${d.dst_port}` : ''}` });
     return out.sort((a, b) => b.ts - a.ts);
   });
 

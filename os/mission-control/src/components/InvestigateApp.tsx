@@ -36,7 +36,8 @@ const DEVICE_REPORT_CAP = 32;
 type Tone = 'green' | 'amber' | 'red' | 'blue' | 'purple' | 'cyan' | 'orange' | 'grey';
 import { formatTime, formatBytes, mitreName, mitreLabel, mitreTactic, type ProcessTreeNode } from '../store/api';
 import AppShell from './AppShell';
-import { incidentHref } from '../store/routes';
+import { incidentHref, traceHref } from '../store/routes';
+import { sourceText } from '../store/sourceName';
 import {
   startInvestigateLive, incidents, queueStatus, queueError,
   detail, detailStatus, detailError, fetchIncidentDetail, mitreForRelatedEvents,
@@ -57,12 +58,12 @@ function toneVar(t: Tone): string {
   }[t];
 }
 
-/** `attack_path` nodes carry no severity — a coarse, honest tone by node TYPE (id prefix). */
+/** `attack_path` nodes carry no severity — a coarse, honest tone by node TYPE: the device's word (`Device`, `Threat`, …), or a timeline kind. */
 function nodeTone(type: string): Tone {
   switch (type) {
     case 'inc': return 'purple';
-    case 'det': return 'amber';
-    case 'dev': return 'blue';
+    case 'det': case 'Threat': return 'amber';
+    case 'dev': case 'Device': return 'blue';
     case 'ioc': return 'red';
     default: return 'grey';
   }
@@ -186,7 +187,7 @@ const InvestigateApp: Component = () => {
                             <span class="inv-q-time">{formatTime(i.ts)}</span>
                           </div>
                           <div class="inv-q-title">{i.title}</div>
-                          <div class="inv-q-meta">{i.device_ip} · {i.status}</div>
+                          <div class="inv-q-meta">{sourceText(i.device_ip)} · {i.status}</div>
                         </button>
                       )}
                     </For>
@@ -225,7 +226,7 @@ const InvestigateApp: Component = () => {
                         <span class="inv-status">{d.status}</span>
                         <a class="inv-status" href={incidentHref(d.id)} style={{ 'text-decoration': 'none' }}>Open the full story →</a>
                       </div>
-                      <div class="inv-id">{d.device_ip} · {d.id}
+                      <div class="inv-id">{sourceText(d.device_ip)} · {d.id}
                         {/* ADR 0053: reversible, time-bounded actions (heqk device only; refused elsewhere) */}
                         <Show when={d.id.startsWith('inc:heqk:')}>
                           {' · '}
@@ -253,7 +254,7 @@ const InvestigateApp: Component = () => {
                                 <li class="inv-step">
                                   <span class="inv-step-time">{n.type}</span>
                                   <span class="inv-step-dot" style={{ background: toneVar(nodeTone(n.type)) }} aria-hidden="true" />
-                                  <span class="inv-step-text">{n.label || n.id}</span>
+                                  <span class="inv-step-text">{sourceText(n.label || n.id)}</span>
                                 </li>
                               )}
                             </For>
@@ -496,9 +497,14 @@ const InvestigateApp: Component = () => {
                                     <For each={g.nodes}>
                                       {(n) => (
                                         <li>
-                                          <button class="inv-node-chip" onClick={() => void exploreEvidenceNode(n.id)}>
-                                            <span class="inv-tactic-id">{n.type}</span> {n.label || n.id}
-                                          </button>
+                                          {/* The route has nothing for a connection, so that one opens its traffic. */}
+                                          <Show when={n.id.startsWith('conn:')} fallback={
+                                            <button class="inv-node-chip" onClick={() => void exploreEvidenceNode(n.id)}>
+                                              <span class="inv-tactic-id">{n.type}</span> {sourceText(n.label || n.id)}
+                                            </button>
+                                          }>
+                                            <a class="inv-node-chip" href={traceHref({ dst: n.id.slice(5).replace(/:0$/, '') })}><span class="inv-tactic-id">{n.type}</span> {n.label}</a>
+                                          </Show>
                                         </li>
                                       )}
                                     </For>

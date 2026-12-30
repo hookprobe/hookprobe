@@ -55,13 +55,15 @@ test('nothing held, no address, and junk', () => {
   assert.deepEqual([none.connections.length, none.names.length, none.note], [0, 0, 'no network history kept for this period']);
   for (const bad of [null, 7, {}, { address: null }, { address: 'not an address' }]) assert.equal(parseExplain(bad), null);
   const odd = parseExplain({ address: '10.0.0.1', total: null, others: null, connections: 'x', names: [{ kind: 'answered' }], complete: false })!;
-  assert.deepEqual([odd.connections, odd.names, odd.others, odd.complete], [[], [], 0, false]);
+  assert.deepEqual([odd.connections, odd.names, odd.others, odd.answered, odd.complete], [[], [], null, false, false], 'the graph server did not answer: not known, and not nothing');
+  assert.deepEqual([none.answered, none.others], [true, 0]);
 });
 
 test('which detections are asked about', () => {
   assert.equal(detSequence('det:heqk:41'), 41);
   for (const bad of ['det:heqk:', 'det:heqk:-1', 'det:other:4', 'inc:heqk:1.2.3.4', 'det:heqk:4x']) assert.equal(detSequence(bad), null);
   assert.deepEqual(sequencesToAsk(['det:heqk:7', 'det:heqk:8', 'x', 'det:heqk:9', 'det:heqk:9', 'det:heqk:10']), [10, 9, 8]);
+  assert.deepEqual(sequencesToAsk(['det:heqk:20', 'det:heqk:19', 'det:heqk:18', 'det:heqk:17']), [20, 19, 18], 'the device lists the newest first');
   assert.deepEqual(sequencesToAsk([]), []);
 });
 
@@ -70,6 +72,8 @@ test('the sentences', () => {
   assert.equal(connectionText({ proto: 'UDP', port: 0, count: 1, many: true }), 'UDP, many ports, once');
   assert.equal(nameText({ name: 'a', inferred: true, asked: true }), 'inferred from a DNS answer, not confirmed by the connection; this device asked for it');
   assert.equal(nameText({ name: 'a', inferred: false, asked: false }), 'named by the connection itself');
+  assert.equal(connectionText({ proto: 'TCP', port: null, count: null, many: false }), 'TCP', 'what is not given is not said');
+  assert.match(othersText(null), /not known/);
   assert.equal(othersText(0), 'No other device on this network talks to this address.');
   assert.equal(othersText(1), 'One other device on this network also talks to this address.');
   assert.equal(othersText(4), '4 other devices on this network also talk to this address.');

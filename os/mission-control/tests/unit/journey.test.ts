@@ -3,8 +3,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { advance, buildJourney, carry, docFromDetection, docFromFlow, fold, follow, isInside, keepFlows, moved, passes, pickRows, seenAt, start, wayOf, type LiveFacts, type PathDoc, type PathEvent, type Play } from '../../src/store/journey.ts';
+import { advance, buildJourney, carry, deviceName, docFromDetection, docFromFlow, findDetection, fold, follow, isInside, keepFlows, membersOf, moved, passes, pickRows, seenAt, stamp, start, wayOf, type LiveFacts, type PathDoc, type PathEvent, type Play } from '../../src/store/journey.ts';
 import { layout } from '../../src/store/journeyLayout.ts';
+import { sourceText, standIn } from '../../src/store/sourceName.ts';
 import { demos } from '../../src/store/journeyDemo.ts';
 import { ANSWER_MAX, WALK, beginWalk, openable, takeAnswer, tooFar, type Answer, type Walk } from '../../src/store/graphWalk.ts';
 
@@ -185,7 +186,8 @@ test('a detection that names no address draws no traffic and is not offered', ()
   assert.equal(pickRows(facts({ detections: [d] }), new Map(), {}, 0).length, 0);
   const v6 = docFromDetection(det({ src_ip: '248.1.2.3', src_device: '02:00:00:00:00:01' } as object), facts());
   assert.match(v6.nodes[0].title, /02:00:00:00:00:01/);
-  assert.doesNotMatch(JSON.stringify(v6.nodes) + v6.source, /248\.1\.2\.3/);
+  assert.doesNotMatch(JSON.stringify(v6.nodes.map((n) => ({ ...n, graphId: '' }))) + v6.source, /248\.1\.2\.3/);
+  assert.equal(v6.nodes[0].graphId, 'ip:248.1.2.3', 'the evidence graph knows it by that number');
 });
 
 test('the answer is not pinned on an address, and a new address keeps the box', () => {
@@ -356,4 +358,70 @@ test('graph walk: no answer is not an empty graph, and a full answer may have be
   assert.deepEqual([full(ANSWER_MAX.rules), full(ANSWER_MAX.rules - 1)], [true, false]);
   const kernel = readFileSync(new URL('../../../kernel/kernel/src/mcstate.rs', import.meta.url), 'utf8');
   for (const w of [`[u16; ${ANSWER_MAX.rules}], usize, [(u32, u16); ${ANSWER_MAX.targets}]`, `let mut srcs = [0u32; ${ANSWER_MAX.sources}]`, 'has_address', 'connected_to', 'detected_on']) assert.ok(kernel.includes(w), w);
+});
+
+test('an IPv6 source is never shown with the number that stands for it as if it were an address', () => {
+  assert.deepEqual([standIn('243.17.4.9')?.kind, standIn('248.1.2.3')?.kind, standIn('239.1.2.3'), standIn('10.0.0.1'), standIn('')], ['source', 'device', null, null, null]);
+  assert.notEqual(sourceText('243.17.4.9'), sourceText('243.17.4.10'), 'two of them stay apart');
+  for (const [ip, kind] of [['243.17.4.9', 'outside'], ['248.1.2.3', 'device']] as const) {
+    const d = det({ src_ip: ip }), doc = docFromDetection(d, facts());
+    assert.equal(doc.nodes[0].kind, kind);
+    assert.ok(!(JSON.stringify(doc.nodes.map((n) => ({ ...n, id: '', graphId: '' }))) + doc.source + doc.title).includes(ip));
+    assert.ok(!pickRows(facts({ detections: [d] }), new Map(), {}, 0)[0].from.includes(ip));
+  }
+  assert.equal(deviceName('248.1.2.3', facts({ detections: [det({ src_ip: '248.1.2.3', src_device: '02:00:00:00:00:01' })] })), 'Device 02:00:00:00:00:01');
+});
+
+test('a time of another day carries its date, and one from before the clock was set says so', () => {
+  const at = (y: number, m: number, d: number, h: number) => new Date(y, m, d, h, 2, 11).getTime() / 1000;
+  const today = at(2026, 11, 30, 9);
+  assert.equal(stamp(at(2026, 11, 30, 19), today), '19:02:11');
+  assert.equal(stamp(at(2026, 11, 27, 19), today), '27 Dec 19:02:11');
+  assert.equal(stamp(at(2025, 11, 30, 19), today), '30 Dec 2025 19:02:11');
+  assert.match(stamp(72, today), /clock not set$/);
+});
+
+test('a detection is found by what it is, because its number is given out again after a restart', () => {
+  const scan = det({ id: 'det:heqk:7', ts: T, rule_id: 1200113 }), beacon = det({ id: 'det:heqk:7', ts: T - 5000, rule_id: 1200116, src_ip: '10.99.0.12' });
+  assert.equal(findDetection([scan], 'det:heqk:7')?.rule_id, 1200113);
+  assert.equal(findDetection([beacon], 'det:heqk:7', scan), undefined, 'another record under the same number is not it');
+  assert.equal(findDetection([beacon, { ...scan, id: 'det:heqk:2' }], 'det:heqk:7', scan)?.id, 'det:heqk:2', 'the same record under its new number');
+  assert.equal(findDetection([{ ...scan, ts: T + 1.5 }], 'det:heqk:7', scan)?.id, 'det:heqk:7', 'the clock was set a little: still the same record');
+  assert.equal(findDetection([scan], 'det:heqk:7', { ...scan, ts: 40 })?.id, 'det:heqk:7', 'the clock was set for the first time');
+  assert.equal(findDetection([beacon, { ...scan, id: 'det:heqk:2' }], 'det:heqk:7', { ts: T })?.id, 'det:heqk:2', 'a saved link: by its time');
+  assert.equal(findDetection([beacon], 'det:heqk:7', { ts: T }), undefined);
+});
+
+test('a detection keeps its path when its connection ends, and never claims one from after its end', () => {
+  const d = det({ rule_msg: 'Beaconing (PASS, observe)' }), row = flow({ src_ip: d.src_ip, dst_ip: d.dst_ip, dst_port: d.dst_port, ts: d.ts - 60 });
+  const now = buildJourney(docFromDetection(d, facts({ flows: [row] })));
+  const later = buildJourney(docFromDetection(d, facts({ past: [{ row, listedAt: d.ts + 5, gone: true }] })));
+  assert.deepEqual(later.nodes.map((n) => n.id), now.nodes.map((n) => n.id));
+  assert.ok(later.steps.slice(2).every((s) => s.evidence === 'inferred' || s.evidence === 'unknown'), 'still only concluded');
+  assert.match(later.steps.map((s) => s.why).join(' '), /has ended/);
+  assert.equal(later.related[0].id, row.id, 'the connection is offered');
+  const before = buildJourney(docFromDetection(d, facts({ past: [{ row, listedAt: d.ts - 100, gone: true }] })));
+  assert.equal(before.endNode, 'after');
+});
+
+test('a decision that was not recorded is not called "let through"', () => {
+  const d = det({ rule_msg: 'A rule with a very long name (DROP, qua' });
+  const j = buildJourney(docFromDetection(d, facts({ flows: [flow({ src_ip: d.src_ip, dst_ip: d.dst_ip, dst_port: d.dst_port, ts: d.ts - 9 })] })));
+  assert.equal(j.end, 'unknown');
+  assert.equal(j.endNode, 'after');
+  assert.doesNotMatch(j.steps.map((s) => s.why).join(' '), /that the traffic was let through/);
+  assert.match(pickRows(facts({ detections: [d] }), new Map(), {}, 0)[0].result, /^Decision not reported: /);
+});
+
+test('other detections of the same traffic are related', () => {
+  const a = det({ id: 'det:heqk:1' }), b = det({ id: 'det:heqk:2' }), c = det({ id: 'det:heqk:3', dst_port: 8443 });
+  assert.deepEqual(docFromDetection(a, facts({ detections: [a, b, c] })).related!.map((r) => r.id), ['det:heqk:2']);
+});
+
+test('follow: a folded gateway loses nothing that came before or after it', () => {
+  const j = demo('answered');
+  assert.deepEqual(membersOf(j, 'group:gateway'), ['gw', 'checks', 'nat']);
+  assert.equal(follow(j, membersOf(j, 'dst'), 'up').size, 5, 'the steps inside the gateway are on the way');
+  assert.equal(follow(j, membersOf(j, 'group:gateway'), 'up').size, 1);
+  assert.equal(follow(j, membersOf(j, 'group:gateway'), 'down').size, 2);
 });

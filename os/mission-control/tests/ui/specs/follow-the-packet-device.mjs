@@ -126,7 +126,7 @@ export default async function (t) {
   await go('/investigate/trace/?device=10.99.0.7', 2200);
   ok(/203\.0\.113\.9:443/.test(await facts()), 'device: opens its newest traffic');
   await page.click('button:has-text("Other traffic to this address")'); await page.waitForTimeout(200);
-  ok(await page.locator('.tr-rows tbody tr').count() === 1 && await vis(page.locator('text=Only traffic to 203.0.113.9:443')) && await vis(page.locator('text=another device may have used it at a different one')), 'destination: lists the other traffic to it');
+  ok(await page.locator('.tr-rows tbody tr').count() === 1 && await vis(page.locator('text=Only traffic to 203.0.113.9.')) && await vis(page.locator('text=another device may have used it at a different one')), 'destination: lists the other traffic to it');
   await go('/investigate/trace/?id=flow:heqk:9:1', 1800);
   ok(await vis(page.locator('text=no longer in the device\'s list')), 'a link to traffic that is gone says so');
   down = true;
