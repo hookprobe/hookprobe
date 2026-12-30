@@ -22,8 +22,21 @@ test('live connection: what the row proves is observed, what this page concludes
   const j = buildJourney(docFromFlow(flow(), facts()));
   const by = Object.fromEntries(j.steps.map((s) => [s.verb, s]));
   assert.equal(by['sent to'].evidence, 'observed');
-  assert.equal(by['let through'].evidence, 'inferred');
-  assert.equal(by['handed out'].evidence, 'observed');
+  assert.equal(by['let through at first'].evidence, 'inferred');
+  assert.equal(by['counted before sending'].evidence, 'observed');
+  // What a connection row proves, as the kernel side read it on 2026-12-30: the first packet passed every check, and the
+  // bytes are counted before the sending. It does not prove that the connection is allowed now, or that anything left.
+  assert.match(by['let through at first'].why, /first packet/);
+  assert.match(by['let through at first'].why, /refuse the connection later/);
+  assert.match(by['counted before sending'].why, /before sending it\. A send that failed is counted the same/);
+  assert.equal(j.steps.some((s) => /^(handed out|sent out|let through)$/.test(s.verb)), false, 'no step says that it left, or that it is allowed');
+  // The same three facts in the kernel source, so that a change there is noticed here.
+  const nat = readFileSync(new URL('../../../kernel/arch-aarch64/src/nat.rs', import.meta.url), 'utf8');
+  const ap = readFileSync(new URL('../../../kernel/kernel/src/apcore.rs', import.meta.url), 'utf8');
+  assert.match(nat, /fn lookup_or_alloc\(proto: u8, in_if: u8, in_mac: &\[u8; 6\], in_ip: &\[u8; 4\], in_port: u16,/, 'a row is one for each port of the device: no destination in its key');
+  assert.match(nat, /e\.bytes_out \+= /, 'the bytes are counted where the frame is translated');
+  const made = ap.indexOf('nat::outbound_redirect(frame, nif, &cfg.inside_net, Some('), sent = ap.indexOf('nic.wan_tx(&nbuf[..k])', made), failed = ap.indexOf('c.nat_tx_fail += 1', sent);
+  assert.ok(made > 0 && sent > made && failed > sent, 'translated and counted first, sent after, and a failed send is only a counter of the device');
   assert.equal(by['reached'].evidence, 'inferred');
   assert.equal(by['answered'].evidence, 'observed');
   assert.equal(j.end, 'answered');

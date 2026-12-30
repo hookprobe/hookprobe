@@ -66,7 +66,7 @@ export function demos(now: number): Demo[] {
           ev('601', f, 'ip:10.66.0.55', 'dns', 'looked up', 'observed', 'Name lookups', 'The TV asked this gateway for the name, and got this address.'),
           ev('602', f + 0.018, 'dns', 'gw', 'then connected', 'inferred', 'This page', 'The TV connected to the address it had just been given. Nothing records that the lookup was for this connection.'),
           ev('603', f + 0.019, 'gw', 'rule', 'matched', 'observed', 'Detection record', 'The TV calls this address every 60 s. The rule takes note and does not stop it.'),
-          ev('604', f + 0.019, 'rule', 'nat', 'let through', 'observed', 'Connection table', 'The connection was translated, so it was not stopped.'),
+          ev('604', f + 0.019, 'rule', 'nat', 'let through', 'observed', 'Detection record', 'The detection records that the rule only took note, so this traffic was let through.'),
           ev('605', f + 0.02, 'nat', 'link', 'sent out', 'observed', 'Interface counter', 'The packet left on the main uplink.'),
           ev('606', f + 0.051, 'link', 'dst', 'reached', 'inferred', 'This page', 'An answer came back, so the packet very probably arrived.'),
           ev('607', f + 0.051, 'dst', 'gw', 'answered', 'observed', 'Connection table', 'The answer came in on the same connection.'),
@@ -103,10 +103,10 @@ export function demos(now: number): Demo[] {
       key: 'unknown', name: 'A hop nobody saw', line: 'The part past this gateway stays marked as not seen.',
       doc: {
         format: 'hookprobe.path/1', id: 'demo:trace:4', mode: 'demo', title: 'TV sends data, no answer', proto: 'udp', source: '10.66.0.55:40001', destination: '198.51.100.90:8443',
-        nodes: [device('10.66.0.55', 'Smart TV'), gw, checks, nat(40087), { id: 'beyond', kind: 'gap', title: 'Beyond this gateway', facts: [['Why it is empty', 'This device cannot see past its own outside link.']] }, dest('198.51.100.90', 8443)],
+        nodes: [device('10.66.0.55', 'Smart TV'), gw, { id: 'checks', kind: 'check', title: 'Checks at the start', group: 'gateway', facts: [['Decision record', 'Not reported'], ['Refused later', 'A connection row does not show it']] }, nat(40087), { id: 'beyond', kind: 'gap', title: 'Beyond this gateway', facts: [['Why it is empty', 'This device cannot see past its own outside link.']] }, dest('198.51.100.90', 8443)],
         events: [
           ev('401', d, 'ip:10.66.0.55', 'gw', 'sent to', 'observed', 'Connection table', 'The gateway received the packet from the TV.'),
-          ev('402', null, 'gw', 'checks', 'let through', 'inferred', 'This page', 'A connection row exists only for traffic the checks let through. The decision itself was not recorded.'),
+          ev('402', null, 'gw', 'checks', 'let through at first', 'inferred', 'This page', 'A connection row is made only after the checks let the first packet through. A refusal that came later would not show on it. The decision itself was not recorded.'),
           ev('403', d + 0.002, 'checks', 'nat', 'translated', 'observed', 'Connection table', 'The inside address was replaced by the outside one.'),
           ev('404', d + 0.003, 'nat', 'beyond', 'sent out', 'observed', 'Interface counter', 'The packet left this gateway.'),
           ev('405', null, 'beyond', 'dst', 'not seen', 'unknown', 'No record', 'Nothing came back and nothing past this gateway is visible.'),
