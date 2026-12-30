@@ -57,6 +57,8 @@ normal work; it is not enough for the highest NIST level, which needs a key that
 hardware-bound key, **with one exception (operator, 2026-12-30): while a customer is one person, any passkey does.** The page offers what
 the person's own phone or computer has: face, finger, or the PIN of the computer. A phone is not needed. Before the admin
 invites a second person, they add a hardware-bound key and remove the other one. An open invitation counts as a person.
+A partner needs hardware-bound keys also when alone: one signed change ("hardware keys only") ends the exception for that customer, and
+nothing takes it back.
 
 ### D3. Roles from ADR 0008, read inside a tenant
 
@@ -301,7 +303,7 @@ key for HTTPS.
 
 8. The simplest way is the default: face, finger or the computer's PIN, by a passkey. While a customer is one person that is enough for
    the admin too. As soon as there is a second person, and always for a partner, an admin needs a hardware-bound key (changes point 3).
-   The part for partners is not built: the chain does not know who is a partner.
+   The chain does not know who is a partner: whoever makes one waits until "hardware keys only" is in that customer's chain.
 
 ## Sources
 

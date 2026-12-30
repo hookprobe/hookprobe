@@ -28,7 +28,8 @@ GOOD = {bytes([1, 4]) + bytes(32) + Q(NOW + 60): "INVITE a new person (number 7)
         bytes([5]) + Q(3) + b"\x02": "SET THE ROLE of person 3 to analyst",
         bytes([6]) + Q(3) + b"\x03" + Q(NOW + 60): "LEND person 3 the role responder",
         bytes([7]) + Q(3) + bytes(32) + Q(NOW + 60): "RECOVER person 3",
-        bytes([8]) + Q(3): "REMOVE person 3"}
+        bytes([8]) + Q(3): "REMOVE person 3",
+        bytes([10]): "HARDWARE KEYS ONLY"}
 
 
 class Reading(unittest.TestCase):
@@ -48,7 +49,7 @@ class Reading(unittest.TestCase):
             raw = change(op)
             for bad in [raw[:n] for n in range(len(raw))] + [raw + b"\0", b"HQPOL1" + raw, b"X" + raw[1:]]:
                 self.assertRaises(t.Bad, t.read, bad)
-        for bad in (change(bytes([8]) + Q(3), author=1), change(bytes([2, 1, 1]) + bytes(65)), change(bytes([9])), change(bytes([10]) + Q(3)),
+        for bad in (change(bytes([8]) + Q(3), author=1), change(bytes([2, 1, 1]) + bytes(65)), change(bytes([9])), change(bytes([10]) + Q(3)), change(bytes([11])),
                     change(bytes([5]) + Q(3) + b"\x05"), change(bytes([5]) + Q(3) + b"\0"), change(bytes([4]) + Q(3) + b"\0"),
                     change(bytes([6]) + Q(3) + b"\x03" + Q(2 ** 64 - 1))):
             self.assertRaises(t.Bad, t.read, bad)

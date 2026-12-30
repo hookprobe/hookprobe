@@ -179,6 +179,8 @@ pub enum What {
     Recovered,
     Removed,
     Reviewed,
+    /// From now on only hardware keys for admins.
+    HardwareOnly,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -383,6 +385,7 @@ fn told(c: &Change) -> (u64, What) {
         Op::Recover { user, .. } => (user, What::Recovered),
         Op::RemoveUser { user } => (user, What::Removed),
         Op::Review => (c.author, What::Reviewed),
+        Op::HardwareOnly => (c.author, What::HardwareOnly),
     }
 }
 

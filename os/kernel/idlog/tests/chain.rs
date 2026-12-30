@@ -192,7 +192,7 @@ fn every_role_and_every_change() {
     let no = Err(Refused::NotAllowed);
     let two = Err(Refused::SecondPerson); // allowed, with a second admin
     #[rustfmt::skip]
-    let table: [(&str, [Result<(), Refused>; 6]); 17] = [
+    let table: [(&str, [Result<(), Refused>; 6]); 18] = [
         // author:                 owner key, admin, lent admin, responder, analyst, viewer
         ("invite viewer",          [ok, ok, no, no, no, no]),
         ("invite admin",           [ok, two, no, no, no, no]),
@@ -211,6 +211,7 @@ fn every_role_and_every_change() {
         ("lend myself admin",      [Err(Refused::Unknown), no, no, no, no, no]),
         ("add my own key",         [no, ok, ok, ok, ok, ok]),
         ("confirm all roles",      [no, ok, no, no, no, no]),
+        ("hardware keys only",     [ok, ok, no, no, no, no]),
     ];
     for (row, (what, wants)) in table.iter().enumerate() {
         for (who, want) in wants.iter().enumerate() {
@@ -249,7 +250,8 @@ fn every_role_and_every_change() {
                 13 => Op::SetRole { user: me, role: Role::Admin },
                 14 => Op::Lend { user: me, role: Role::Admin, until },
                 15 => Op::AddKey { key: more.key() },
-                _ => Op::Review,
+                16 => Op::Review,
+                _ => Op::HardwareOnly,
             };
             let mut start = World { log: w.log.clone(), now: w.now, records: vec![] };
             let got = w.go(by, op);
@@ -705,7 +707,7 @@ fn one_form_only() {
     // a kind of change that does not exist
     let mut raw = bytes(&Change { op: Op::Review, ..longest });
     assert!(decode(&raw).is_some());
-    for kind in (0..=255).filter(|k| *k != 9) {
+    for kind in (0..=255).filter(|k| ![9, 10].contains(k)) {
         *raw.last_mut().unwrap() = kind;
         assert_eq!(decode(&raw), None, "{kind}");
     }
@@ -989,6 +991,76 @@ fn no_way_around_the_second_person() {
     assert_eq!(other.go(By::Enrol(1, 23, &new), Op::Enrol { key: new.key() }), Err(Refused::NeedsHardwareKey));
     let hard = pk(13, true);
     other.go(By::Enrol(1, 23, &hard), Op::Enrol { key: hard.key() }).unwrap();
+}
+
+/// For a customer who has others under them: only hardware keys for admins, also for one who is alone, and for good.
+#[test]
+fn hardware_keys_only() {
+    let until = T0 + HOUR;
+    let (phone, key, key2) = (pk(11, false), pk(13, true), pk(14, true));
+    let mut w = World::empty();
+    // refused before there is an admin who can go on
+    assert_eq!(w.go(By::Owner, Op::HardwareOnly), Err(Refused::NeedsHardwareKey));
+    w.go(By::Owner, Op::Invite { role: Role::Admin, key: *invite(21).pk, until }).unwrap();
+    assert_eq!(w.go(By::Owner, Op::HardwareOnly), Err(Refused::NeedsHardwareKey));
+    w.go(By::Enrol(1, 21, &phone), Op::Enrol { key: phone.key() }).unwrap();
+    // refused while the admin has the other kind, alone or beside the right one
+    assert_eq!(w.go(By::Key(1, &phone), Op::HardwareOnly), Err(Refused::NeedsHardwareKey));
+    w.go(By::Key(1, &phone), Op::AddKey { key: key.key() }).unwrap();
+    for by in [By::Key(1, &phone), By::Key(1, &key), By::Owner] {
+        assert_eq!(w.go(by, Op::HardwareOnly), Err(Refused::NeedsHardwareKey));
+    }
+    w.go(By::Key(1, &key), Op::RemoveKey { user: 1, id: &phone.id }).unwrap();
+    w.go(By::Key(1, &key), Op::HardwareOnly).unwrap();
+    // once is enough, and there is no change that takes it back
+    for by in [By::Key(1, &key), By::Owner] {
+        assert_eq!(w.go(by, Op::HardwareOnly), Err(Refused::NotAllowed));
+    }
+    assert_eq!(w.go(By::Key(1, &key), Op::AddKey { key: phone.key() }), Err(Refused::NeedsHardwareKey));
+    w.go(By::Key(1, &key), Op::AddKey { key: key2.key() }).unwrap();
+    // not after a second person came and went, not after a recovery, not after a restart, not after the time was set back
+    w.go(By::Key(1, &key), Op::Invite { role: Role::Viewer, key: *invite(22).pk, until }).unwrap();
+    let second = w.log.head().number;
+    w.go(By::Key(1, &key), Op::RemoveUser { user: second }).unwrap();
+    w.go(By::Owner, Op::Recover { user: 1, key: *invite(23).pk, until }).unwrap();
+    w.now -= 60;
+    w.go(By::Owner, Op::Recover { user: 1, key: *invite(24).pk, until }).unwrap();
+    w.log = load(&w.records, w.log.memory()).unwrap();
+    assert_eq!(w.go(By::Enrol(1, 24, &phone), Op::Enrol { key: phone.key() }), Err(Refused::NeedsHardwareKey));
+    // the way in stays open for the right kind
+    w.go(By::Enrol(1, 24, &key), Op::Enrol { key: key.key() }).unwrap();
+    assert_eq!(w.role(1), Some(Role::Admin));
+    // whoever is no admin may still use a phone, and does not become one with it, also as the only one who is left
+    w.go(By::Key(1, &key), Op::Invite { role: Role::Viewer, key: *invite(25).pk, until }).unwrap();
+    let third = w.log.head().number;
+    w.go(By::Enrol(third, 25, &phone), Op::Enrol { key: phone.key() }).unwrap();
+    w.go(By::Owner, Op::RemoveUser { user: 1 }).unwrap();
+    assert_eq!(w.go(By::Owner, Op::SetRole { user: third, role: Role::Admin }), Err(Refused::NeedsHardwareKey));
+}
+
+/// A version that does not know a kind of change stops there. It must not skip it: it could be the one that forbids something.
+#[test]
+fn an_unknown_change_is_not_skipped() {
+    let (mut w, ana, ..) = office();
+    let mut raw = bytes(&w.change(&By::Owner, Op::Review));
+    *raw.last_mut().unwrap() = 11; // properly signed, by a newer version
+    let mut newer = vec![0; MAX_RECORD];
+    let n = record(&raw, &Proof::Owner(*owner().sk.sign(&raw, None)), &mut newer).unwrap();
+    newer.truncate(n);
+    assert_eq!(w.put(newer.clone()), Err(Refused::Malformed));
+    // what stands behind it is not taken either, and nobody signs in with half a chain
+    let head = Head { number: w.log.head().number + 1, digest: Sha256::digest(&raw).into() };
+    let next = Change { number: head.number + 1, previous: head.digest, ..w.change(&By::Key(1, &ana), Op::Review) };
+    let behind = sealed(&next, &By::Key(1, &ana));
+    let mut l: Chain = Log::new(T, *owner().pk);
+    l.remember(Memory { head: Head { number: next.number, digest: Sha256::digest(bytes(&next)).into() }, next: None });
+    let site = Site { origin: "https://hookprobe.example", rp_id_hash: &rp() };
+    for r in &w.records {
+        l.apply(r, &site).unwrap();
+    }
+    assert_eq!(l.apply(&newer, &site).map(|_| ()), Err(Refused::Malformed));
+    assert_eq!(l.apply(&behind, &site).map(|_| ()), Err(Refused::Order));
+    assert!(!l.is_current() && l.role(1, T0).is_none() && l.credential(&ana.id).is_none());
 }
 
 /// Every 90 days an admin confirms the list, or the roles end.
