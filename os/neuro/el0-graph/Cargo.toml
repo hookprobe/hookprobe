@@ -25,3 +25,4 @@ panic = "abort"
 opt-level = "s"
 lto = true
 codegen-units = 1
+strip = true # the image embeds this file; nothing reads its symbols
