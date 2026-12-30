@@ -9,7 +9,7 @@ fn main() {
     files.sort();
     let mut ev: Vec<[i64; 4]> = vec![];
     for f in files {
-        ev.extend(std::fs::read(f).unwrap().chunks_exact(32).map(|r| core::array::from_fn(|i| i64::from_le_bytes(r[i * 8..i * 8 + 8].try_into().unwrap()))));
+        ev.extend(std::fs::read(f).unwrap().as_chunks::<32>().0.iter().map(|r| core::array::from_fn(|i| i64::from_le_bytes(r[i * 8..i * 8 + 8].try_into().unwrap()))));
     }
     ev.sort_by_key(|e| e[0]);
     const ROWS: usize = 1 << 17; // a year of a home, reckoned from 20 days

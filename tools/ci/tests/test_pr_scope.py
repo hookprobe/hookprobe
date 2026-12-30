@@ -74,6 +74,9 @@ class Scope(unittest.TestCase):
         self.assertLessEqual({"conductor", "qemu"}, s.scope(ROOT, ["os/conductor/conductor-core/src/anything.rs"]))
         # the shipped flavours build Neuro, and the fuzzers compile the kernel's own parsers
         self.assertIn("qemu", s.scope(ROOT, ["os/neuro/el0-neuro/src/main.rs"]))
+        # the evidence graph ships since #3343: its server and its tables are built and asked in QEMU
+        self.assertLessEqual({"qemu", "device"}, s.scope(ROOT, ["os/neuro/el0-graph/src/main.rs"]))
+        self.assertLessEqual({"kernel", "qemu", "device"}, s.scope(ROOT, ["os/neuro/neuro-core/src/graphsrv.rs"]))
         self.assertIn("fuzz", s.scope(ROOT, ["os/kernel/kernel/src/dnswire.rs"]))
         self.assertIn("fuzz", s.scope(ROOT, ["os/kernel/hal/src/lib.rs"]))
 

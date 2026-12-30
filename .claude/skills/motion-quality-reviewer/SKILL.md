@@ -23,6 +23,7 @@ description: Review a finished or draft HookProbe film, animation or technique b
 4. **Send it back at once** for: particles that stand for nothing, neon, a made-up control panel, a word that lies on a dot, a camera without a reason, an effect that hides a weak picture, a second turning point.
 5. **Write the findings**: what one sees, at which second, why it hurts, what to change. The most important one first, at most five. Say too what must stay as it is.
    Then repair the weakest moment, draw again and look again. One round is rarely enough: plan two or three. For the last round, ask somebody who has not seen the film.
+   Has the same mistake come twice? Then write it once for all of us: a lesson with `status: candidate` and `paths: brand/films/**` in `docs/factory/lessons/`, checked with `python3 -I tools/factory/lessons.py check`. Only a person makes it active.
 6. For a technique: `library.py record ID --seen "..."` with what you **saw**, not with what was planned.
 
 You may say "tested" and "ready for the operator". Only the operator says "approved". Say openly what you could not judge: an agent does not hear, and it sees pictures and not movement.

@@ -566,7 +566,7 @@ impl<const E: usize, const N: usize> Server<E, N> {
             }
             CMD_LABELS_LOAD if !self.labels_live && inb.len().is_multiple_of(LABEL_IN) => {
                 let mut bad = false;
-                for r in inb.chunks_exact(LABEL_IN) {
+                for r in inb.as_chunks::<LABEL_IN>().0 {
                     let rec = Rec { target: le64(r), ts: le32(&r[8..]), tkind: r[12], what: r[13], verdict: r[14], reason: r[15] };
                     bad |= !self.labels.restore(rec);
                 }

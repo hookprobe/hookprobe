@@ -3,7 +3,8 @@
 
 For everyone who works in the factory: the operator, a reviewer, an agent on a run. The decision behind it is
 [ADR 0090](../docs/adr/0090-brand-factory.md). The factory itself is described in
-[`docs/factory/README.md`](../docs/factory/README.md).
+[`docs/factory/README.md`](../docs/factory/README.md), and how code, claims, films and pages hang together in
+[One organism](../docs/factory/README.md#one-organism-software-brand-and-films).
 
 **In one line:** people decide the brand, the build makes it, the gate holds it, and the factory brings the rest of the
 repository into line. A run follows the brand. It never changes it.
@@ -29,6 +30,8 @@ repository into line. A run follows the brand. It never changes it.
 | A social card or a diagram | A brief in [`briefs/`](briefs/), by pull request | The reviewer |
 | A picture for a social page, a video or paper; a profile text; a new place | [`channels.json`](channels.json) and a template, by pull request. How: [Everywhere people meet us](09-channels.md) | The reviewer; the operator before it is posted or printed |
 | A film, or a moving picture of a screen | A project in [`films/`](films/), by pull request: the creative direction first, then the storyboard, a rough film, and the real one. How: [Motion](10-motion.md) | The operator, before the real film and before it is posted |
+| How something moves, is lit or sounds in our films | A record in [`records/techniques/`](records/techniques/) with an example that somebody has watched, by pull request. How: [The motion library](11-motion-library.md#add-an-entry) | The operator, before it is `approved` |
+| A sentence about what the product can do | A claim record in the state `review`, with its proof, and the code behind it in [`connections.json`](../docs/factory/connections.json). How: [The brand brain](08-brand-brain.md) | The operator |
 | A new text in `rules.json`, a rule, a recipe, a template | A pull request by a person | The reviewer |
 | The palette, logo, brand line, a name, a font, licence wording | A proposal. Work on it stops until there is an answer | The operator |
 | The website or the documentation site | They have their own repository. Check its source with `python3 tools/brand/lint.py --site DIR` ([how](09-channels.md)) and its built pages with `python3 tools/brand/pages.py DIR --map FILE` ([what it reads](08-brand-brain.md#pages)) | The operator |

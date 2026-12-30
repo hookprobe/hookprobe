@@ -59,6 +59,8 @@ enum By<'a> {
     Enrol(u64, u8, &'a Pk),
     /// the author, and the second person's key
     Two(u64, &'a Pk, &'a Pk),
+    /// the seeds of the present and the new owner key, and an admin's key
+    NewOwner(u8, u8, &'a Pk),
 }
 
 fn bytes(c: &Change) -> Vec<u8> {
@@ -75,7 +77,7 @@ fn sealed(c: &Change, by: &By) -> Vec<u8> {
     let origin = "https://hookprobe.example";
     let n = match by {
         By::Owner => record(&raw, &Proof::Owner(ed(owner())), &mut out),
-        By::Key(_, k) | By::Enrol(_, _, k) | By::Two(_, k, _) => {
+        By::Key(_, k) | By::Enrol(_, _, k) | By::Two(_, k, _) | By::NewOwner(_, _, k) => {
             let (client_data, auth_data, signature) = k.touch(&d, origin);
             let t = Touch { credential_id: &k.id, client_data: &client_data, auth_data: &auth_data, signature: &signature };
             match by {
@@ -84,6 +86,7 @@ fn sealed(c: &Change, by: &By) -> Vec<u8> {
                     record(&raw, &Proof::Two(t, Touch { credential_id: &k.id, client_data: &client_data, auth_data: &auth_data, signature: &signature }), &mut out)
                 }
                 By::Enrol(_, i, _) => record(&raw, &Proof::Enrol(ed(invite(*i)), t), &mut out),
+                By::NewOwner(old, new, _) => record(&raw, &Proof::NewOwner(ed(invite(*old)), ed(invite(*new)), t), &mut out),
                 _ => record(&raw, &Proof::Touch(t), &mut out),
             }
         }
@@ -103,7 +106,7 @@ impl World {
     }
     fn change<'a>(&self, by: &By, op: Op<'a>) -> Change<'a> {
         let author = match by {
-            By::Owner => OWNER,
+            By::Owner | By::NewOwner(..) => OWNER,
             By::Key(u, _) | By::Enrol(u, _, _) | By::Two(u, ..) => *u,
         };
         Change { tenant: T, number: self.log.head().number + 1, previous: self.log.head().digest, time: self.now, author, op }
@@ -185,6 +188,23 @@ fn an_ordinary_life() {
     assert_eq!((l.head(), dump(&l, w.now)), (w.log.head(), dump(&w.log, w.now)));
 }
 
+/// What a page shows about a person's passkeys.
+#[test]
+fn the_list_of_ones_own_passkeys() {
+    let (mut w, ana, bob, cid) = office();
+    w.now += HOUR;
+    let bob2 = pk(14, true);
+    w.go(By::Key(3, &bob), Op::AddKey { key: bob2.key() }).unwrap();
+    let of = |w: &World, u| w.log.passkeys(u).map(|k| (k.id.to_vec(), k.added, k.device_bound)).collect::<Vec<_>>();
+    assert_eq!(of(&w, 1), [(ana.id, T0, true)]);
+    assert_eq!(of(&w, 3), [(bob.id.clone(), T0, false), (bob2.id, T0 + HOUR, true)]);
+    assert_eq!((of(&w, 5), of(&w, 7)), (vec![(cid.id, T0, true)], vec![]));
+    // the owner key sets a wrong clock right: nothing was added in the future
+    w.now = T0 + 60;
+    w.go(By::Owner, Op::RemoveUser { user: 5 }).unwrap();
+    assert_eq!(of(&w, 3).iter().map(|k| k.1).collect::<Vec<_>>(), [T0, T0 + 60]);
+}
+
 /// Who may do what: written down by hand, compared for every author and every kind of change.
 #[test]
 fn every_role_and_every_change() {
@@ -192,7 +212,7 @@ fn every_role_and_every_change() {
     let no = Err(Refused::NotAllowed);
     let two = Err(Refused::SecondPerson); // allowed, with a second admin
     #[rustfmt::skip]
-    let table: [(&str, [Result<(), Refused>; 6]); 17] = [
+    let table: [(&str, [Result<(), Refused>; 6]); 19] = [
         // author:                 owner key, admin, lent admin, responder, analyst, viewer
         ("invite viewer",          [ok, ok, no, no, no, no]),
         ("invite admin",           [ok, two, no, no, no, no]),
@@ -211,6 +231,8 @@ fn every_role_and_every_change() {
         ("lend myself admin",      [Err(Refused::Unknown), no, no, no, no, no]),
         ("add my own key",         [no, ok, ok, ok, ok, ok]),
         ("confirm all roles",      [no, ok, no, no, no, no]),
+        ("hardware keys only",     [ok, ok, no, no, no, no]),
+        ("new owner key",          [Err(Refused::Proof), no, no, no, no, no]), // allowed, with more than the owner key
     ];
     for (row, (what, wants)) in table.iter().enumerate() {
         for (who, want) in wants.iter().enumerate() {
@@ -249,7 +271,9 @@ fn every_role_and_every_change() {
                 13 => Op::SetRole { user: me, role: Role::Admin },
                 14 => Op::Lend { user: me, role: Role::Admin, until },
                 15 => Op::AddKey { key: more.key() },
-                _ => Op::Review,
+                16 => Op::Review,
+                17 => Op::HardwareOnly,
+                _ => Op::NewOwner { key: k },
             };
             let mut start = World { log: w.log.clone(), now: w.now, records: vec![] };
             let got = w.go(by, op);
@@ -418,7 +442,6 @@ fn invitations() {
     let c = w.change(&By::Enrol(7, 50, &thief), Op::Enrol { key: dan.key() });
     assert_eq!(w.put(sealed(&c, &By::Enrol(7, 50, &thief))), Err(Refused::Proof)); // a key one does not hold
     assert_eq!(w.go(By::Key(7, &dan), Op::Enrol { key: dan.key() }), Err(Refused::Proof)); // a touch alone
-    assert_eq!(w.go(By::Enrol(7, 50, &pk(42, false)), Op::Enrol { key: pk(42, false).key() }), Err(Refused::NeedsHardwareKey));
     assert_eq!(w.go(By::Enrol(7, 50, &ana), Op::Enrol { key: ana.key() }), Err(Refused::Duplicate));
     assert_eq!(w.go(By::Enrol(3, 50, &dan), Op::Enrol { key: dan.key() }), Err(Refused::NotAllowed)); // not invited
     w.now = until + 1;
@@ -450,12 +473,15 @@ fn limits_and_last_things() {
     w.go(By::Owner, Op::Invite { role: Role::Admin, key: k, until: T0 + 60 }).unwrap();
     assert_eq!(w.go(by(), Op::RemoveUser { user: 1 }), Err(Refused::LastAdmin));
     w.go(by(), Op::RemoveUser { user: 7 }).unwrap(); // an invitation can be withdrawn
-    // synced keys and admins do not mix
-    assert_eq!(w.go(by(), Op::SetRole { user: 3, role: Role::Admin }), Err(Refused::NeedsHardwareKey));
-    assert_eq!(w.go(by(), Op::Lend { user: 3, role: Role::Admin, until: T0 + 60 }), Err(Refused::NeedsHardwareKey));
-    assert_eq!(w.go(by(), Op::AddKey { key: pk(60, false).key() }), Err(Refused::NeedsHardwareKey));
+    // synced keys and admins do not mix where only hardware keys are allowed
+    let mut strict = World { log: w.log.clone(), now: w.now, records: vec![] };
+    strict.go(by(), Op::HardwareOnly).unwrap();
+    assert_eq!(strict.go(by(), Op::SetRole { user: 3, role: Role::Admin }), Err(Refused::NeedsHardwareKey));
+    assert_eq!(strict.go(by(), Op::Lend { user: 3, role: Role::Admin, until: T0 + 60 }), Err(Refused::NeedsHardwareKey));
+    assert_eq!(strict.go(by(), Op::AddKey { key: pk(60, false).key() }), Err(Refused::NeedsHardwareKey));
+    strict.go(By::Owner, Op::Lend { user: 5, role: Role::Admin, until: T0 + 60 }).unwrap();
+    assert_eq!(strict.go(By::Key(5, &cid), Op::AddKey { key: pk(60, false).key() }), Err(Refused::NeedsHardwareKey));
     w.go(By::Owner, Op::Lend { user: 5, role: Role::Admin, until: T0 + 60 }).unwrap();
-    assert_eq!(w.go(By::Key(5, &cid), Op::AddKey { key: pk(60, false).key() }), Err(Refused::NeedsHardwareKey));
     // with a lent admin role nobody makes something lasting for themselves
     assert_eq!(w.go(By::Key(5, &cid), Op::SetRole { user: 5, role: Role::Responder }), Err(Refused::NotAllowed));
     assert_eq!(w.go(By::Key(5, &cid), Op::Lend { user: 5, role: Role::Responder, until: T0 + HOUR }), Err(Refused::NotAllowed));
@@ -705,7 +731,7 @@ fn one_form_only() {
     // a kind of change that does not exist
     let mut raw = bytes(&Change { op: Op::Review, ..longest });
     assert!(decode(&raw).is_some());
-    for kind in (0..=255).filter(|k| *k != 9) {
+    for kind in (0..=255).filter(|k| ![9, 10].contains(k)) {
         *raw.last_mut().unwrap() = kind;
         assert_eq!(decode(&raw), None, "{kind}");
     }
@@ -909,6 +935,180 @@ fn the_second_person() {
     w.go(By::Key(1, &ana), Op::RemoveUser { user: 5 }).unwrap();
     w.go(By::Key(1, &ana), Op::SetRole { user: dan_number, role: Role::Viewer }).unwrap();
     assert_eq!(w.go(By::Key(1, &ana), Op::SetRole { user: dan_number, role: Role::Admin }), Err(Refused::OwnerKey));
+}
+
+/// A family with the passkeys that their phones and computers offer, from the first person to two admins.
+#[test]
+fn a_family_with_any_passkey() {
+    let until = T0 + HOUR;
+    let (phone, laptop, theirs) = (pk(11, false), pk(12, false), pk(13, false));
+    // the owner key invites, the phone enrols, the owner key makes the admin
+    let mut w = World::empty();
+    w.go(By::Owner, Op::Invite { role: Role::Viewer, key: *invite(21).pk, until }).unwrap();
+    w.go(By::Enrol(1, 21, &phone), Op::Enrol { key: phone.key() }).unwrap();
+    w.go(By::Owner, Op::SetRole { user: 1, role: Role::Admin }).unwrap();
+    assert_eq!(w.role(1), Some(Role::Admin));
+    // a second device, then the phone is lost
+    w.go(By::Key(1, &phone), Op::AddKey { key: laptop.key() }).unwrap();
+    w.go(By::Key(1, &laptop), Op::RemoveKey { user: 1, id: &phone.id }).unwrap();
+    // a second person, and the owner key makes them admin as well
+    w.go(By::Key(1, &laptop), Op::Invite { role: Role::Viewer, key: *invite(22).pk, until }).unwrap();
+    let second = w.log.head().number;
+    w.go(By::Enrol(second, 22, &theirs), Op::Enrol { key: theirs.key() }).unwrap();
+    // the admin role still takes two: with any passkey nobody gives it alone
+    assert_eq!(w.go(By::Key(1, &laptop), Op::SetRole { user: second, role: Role::Admin }), Err(Refused::OwnerKey));
+    w.go(By::Owner, Op::SetRole { user: second, role: Role::Admin }).unwrap();
+    let third = Op::Invite { role: Role::Admin, key: *invite(23).pk, until };
+    assert_eq!(w.go(By::Key(1, &laptop), third), Err(Refused::SecondPerson));
+    w.go(By::Two(1, &laptop, &theirs), third).unwrap();
+    assert!(load(&w.records, w.log.memory()).unwrap().is_current());
+}
+
+/// For a customer who wants more or has others under them: only hardware keys for admins, and for good.
+#[test]
+fn hardware_keys_only() {
+    let until = T0 + HOUR;
+    let (phone, key, key2) = (pk(11, false), pk(13, true), pk(14, true));
+    let mut w = World::empty();
+    // refused before there is an admin who can go on
+    assert_eq!(w.go(By::Owner, Op::HardwareOnly), Err(Refused::NeedsHardwareKey));
+    w.go(By::Owner, Op::Invite { role: Role::Admin, key: *invite(21).pk, until }).unwrap();
+    assert_eq!(w.go(By::Owner, Op::HardwareOnly), Err(Refused::NeedsHardwareKey));
+    w.go(By::Enrol(1, 21, &phone), Op::Enrol { key: phone.key() }).unwrap();
+    // refused while the admin has the other kind, alone or beside the right one
+    assert_eq!(w.go(By::Key(1, &phone), Op::HardwareOnly), Err(Refused::NeedsHardwareKey));
+    w.go(By::Key(1, &phone), Op::AddKey { key: key.key() }).unwrap();
+    for by in [By::Key(1, &phone), By::Key(1, &key), By::Owner] {
+        assert_eq!(w.go(by, Op::HardwareOnly), Err(Refused::NeedsHardwareKey));
+    }
+    w.go(By::Key(1, &key), Op::RemoveKey { user: 1, id: &phone.id }).unwrap();
+    w.go(By::Key(1, &key), Op::HardwareOnly).unwrap();
+    // once is enough, and there is no change that takes it back
+    for by in [By::Key(1, &key), By::Owner] {
+        assert_eq!(w.go(by, Op::HardwareOnly), Err(Refused::NotAllowed));
+    }
+    assert_eq!(w.go(By::Key(1, &key), Op::AddKey { key: phone.key() }), Err(Refused::NeedsHardwareKey));
+    w.go(By::Key(1, &key), Op::AddKey { key: key2.key() }).unwrap();
+    // not after a second person came and went, not after a recovery, not after a restart, not after the time was set back
+    w.go(By::Key(1, &key), Op::Invite { role: Role::Viewer, key: *invite(22).pk, until }).unwrap();
+    let second = w.log.head().number;
+    w.go(By::Key(1, &key), Op::RemoveUser { user: second }).unwrap();
+    w.go(By::Owner, Op::Recover { user: 1, key: *invite(23).pk, until }).unwrap();
+    w.now -= 60;
+    w.go(By::Owner, Op::Recover { user: 1, key: *invite(24).pk, until }).unwrap();
+    w.log = load(&w.records, w.log.memory()).unwrap();
+    assert_eq!(w.go(By::Enrol(1, 24, &phone), Op::Enrol { key: phone.key() }), Err(Refused::NeedsHardwareKey));
+    // the way in stays open for the right kind
+    w.go(By::Enrol(1, 24, &key), Op::Enrol { key: key.key() }).unwrap();
+    assert_eq!(w.role(1), Some(Role::Admin));
+    // whoever is no admin may still use a phone, and does not become one with it, not for an hour either
+    w.go(By::Key(1, &key), Op::Invite { role: Role::Viewer, key: *invite(25).pk, until }).unwrap();
+    let third = w.log.head().number;
+    w.go(By::Enrol(third, 25, &phone), Op::Enrol { key: phone.key() }).unwrap();
+    for op in [Op::SetRole { user: third, role: Role::Admin }, Op::Lend { user: third, role: Role::Admin, until: w.now + 60 }] {
+        assert_eq!(w.go(By::Owner, op), Err(Refused::NeedsHardwareKey), "{op:?}");
+    }
+    // it cannot begin while somebody with a phone was lent the role, or is an admin who has to confirm the list first
+    let (mut w, ana, ..) = office();
+    w.go(By::Owner, Op::Lend { user: 3, role: Role::Admin, until }).unwrap();
+    assert_eq!(w.go(By::Key(1, &ana), Op::HardwareOnly), Err(Refused::NeedsHardwareKey));
+    w.now = until;
+    let mut late = World { log: w.log.clone(), now: w.now, records: vec![] };
+    w.go(By::Key(1, &ana), Op::HardwareOnly).unwrap();
+    late.go(By::Owner, Op::SetRole { user: 3, role: Role::Admin }).unwrap();
+    late.now += REVIEW_SECS;
+    assert_eq!(late.go(By::Owner, Op::HardwareOnly), Err(Refused::NeedsHardwareKey));
+}
+
+/// The owner key may have been copied: a new one takes its place, by the old one, the new one and an admin together.
+#[test]
+fn a_new_owner_key() {
+    // the first owner key has the seed 1, as `owner()`
+    let (mut w, ana, bob, cid) = office();
+    let new = Op::NewOwner { key: *invite(2).pk };
+    // the owner key alone, an admin alone, two admins: not enough
+    assert_eq!(w.go(By::Owner, new), Err(Refused::Proof));
+    assert_eq!(w.go(By::Key(1, &ana), new), Err(Refused::NotAllowed));
+    // each of the three has to be right: the old key, the new key, a permanent admin
+    for by in [By::NewOwner(3, 2, &ana), By::NewOwner(1, 3, &ana), By::NewOwner(2, 1, &ana), By::NewOwner(1, 2, &bob), By::NewOwner(1, 2, &pk(99, true))] {
+        assert_eq!(w.go(by, new), Err(Refused::Proof));
+    }
+    w.go(By::Owner, Op::Lend { user: 5, role: Role::Admin, until: T0 + HOUR }).unwrap();
+    assert_eq!(w.go(By::NewOwner(1, 2, &cid), new), Err(Refused::Proof));
+    // the same key again is no new one, and this proof is for nothing else
+    assert_eq!(w.go(By::NewOwner(1, 1, &ana), Op::NewOwner { key: *owner().pk }), Err(Refused::NotAllowed));
+    assert_eq!(w.go(By::NewOwner(1, 2, &ana), Op::RemoveUser { user: 3 }), Err(Refused::Proof));
+    // an admin who has to confirm the list first cannot approve it
+    let mut late = World { log: w.log.clone(), now: T0 + REVIEW_SECS, records: vec![] };
+    assert_eq!(late.go(By::NewOwner(1, 2, &ana), new), Err(Refused::NotEnrolled));
+    assert_eq!(w.log.owner(), Some(&*owner().pk));
+    w.go(By::NewOwner(1, 2, &ana), new).unwrap();
+    assert_eq!(w.log.owner(), Some(&*invite(2).pk));
+    // from now on the old one is worth nothing, not for a change and not for the end of the chain
+    let text = b"HQIDEND1 and so on";
+    let signs = |w: &World, n: u8| w.log.owner_signed(text, &invite(n).sk.sign(text, None));
+    assert_eq!((signs(&w, 1), signs(&w, 2)), (false, true));
+    assert_eq!(w.go(By::Owner, Op::RemoveUser { user: 3 }), Err(Refused::Proof));
+    assert_eq!(w.go(By::NewOwner(1, 3, &ana), Op::NewOwner { key: *invite(3).pk }), Err(Refused::Proof));
+    // the new one does everything the old one did
+    let c = w.change(&By::Owner, Op::RemoveUser { user: 3 });
+    let raw = bytes(&c);
+    let mut rec = vec![0; MAX_RECORD];
+    let n = record(&raw, &Proof::Owner(*invite(2).sk.sign(&raw, None)), &mut rec).unwrap();
+    rec.truncate(n);
+    w.put(rec).unwrap();
+    w.go(By::NewOwner(2, 3, &ana), Op::NewOwner { key: *invite(3).pk }).unwrap();
+    // the chain is still read from the first owner key, and from no other
+    let l = load(&w.records, w.log.memory()).unwrap();
+    assert_eq!((l.is_current(), l.owner()), (true, Some(&*invite(3).pk)));
+    let mut other: Chain = Log::new(T, *invite(3).pk);
+    assert_eq!((other.remember(w.log.memory()), other.owner()), ((), None));
+    let site = Site { origin: "https://hookprobe.example", rp_id_hash: &rp() };
+    assert_eq!(other.apply(&w.records[0], &site).map(|_| ()), Err(Refused::Proof));
+}
+
+/// Every bit of the record that replaces the owner key counts.
+#[test]
+fn a_new_owner_key_bit_by_bit() {
+    let (w, ana, ..) = office();
+    let by = By::NewOwner(1, 2, &ana);
+    let rec = sealed(&w.change(&by, Op::NewOwner { key: *invite(2).pk }), &by);
+    let site = Site { origin: "https://hookprobe.example", rp_id_hash: &rp() };
+    assert!(w.log.check(&rec, &site).is_ok());
+    // the authenticator's flags for "backed up" are signed as well, so there is no bit that may differ
+    for i in 0..rec.len() * 8 {
+        let mut r = rec.clone();
+        r[i / 8] ^= 1 << (i % 8);
+        assert!(w.log.check(&r, &site).is_err(), "bit {i}");
+    }
+    for n in 0..rec.len() {
+        assert!(w.log.check(&rec[..n], &site).is_err(), "cut at {n}");
+    }
+}
+
+/// A version that does not know a kind of change stops there. It must not skip it: it could be the one that forbids something.
+#[test]
+fn an_unknown_change_is_not_skipped() {
+    let (mut w, ana, ..) = office();
+    let mut raw = bytes(&w.change(&By::Owner, Op::Review));
+    *raw.last_mut().unwrap() = 12; // properly signed, by a newer version
+    let mut newer = vec![0; MAX_RECORD];
+    let n = record(&raw, &Proof::Owner(*owner().sk.sign(&raw, None)), &mut newer).unwrap();
+    newer.truncate(n);
+    assert_eq!(w.put(newer.clone()), Err(Refused::Malformed));
+    // what stands behind it is not taken either, and nobody signs in with half a chain
+    let head = Head { number: w.log.head().number + 1, digest: Sha256::digest(&raw).into() };
+    let next = Change { number: head.number + 1, previous: head.digest, ..w.change(&By::Key(1, &ana), Op::Review) };
+    let behind = sealed(&next, &By::Key(1, &ana));
+    let mut l: Chain = Log::new(T, *owner().pk);
+    l.remember(Memory { head: Head { number: next.number, digest: Sha256::digest(bytes(&next)).into() }, next: None });
+    let site = Site { origin: "https://hookprobe.example", rp_id_hash: &rp() };
+    for r in &w.records {
+        l.apply(r, &site).unwrap();
+    }
+    assert_eq!(l.apply(&newer, &site).map(|_| ()), Err(Refused::Malformed));
+    assert_eq!(l.apply(&behind, &site).map(|_| ()), Err(Refused::Order));
+    assert!(!l.is_current() && l.role(1, T0).is_none() && l.credential(&ana.id).is_none());
 }
 
 /// Every 90 days an admin confirms the list, or the roles end.

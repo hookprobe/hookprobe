@@ -1,6 +1,6 @@
 # Follow the packet: audit, gaps and proposal
 
-- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: three passes are in `main` (#3312, #3316, #3325), the fourth (section 5) follows them. Nothing in `os/kernel` or `os/neuro` is changed.
+- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: eight passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357), the ninth (section 5) follows them. Nothing in `os/kernel` or `os/neuro` is changed.
 - **Date:** 2026-12-29. Written against `main` at `e76ad0221`.
 - **Governs:** the "Follow the packet" page (`/investigate/trace`). It extends [ADR 0089](../adr/0089-evidence-graph-and-service-contracts.md) and does not replace any part of it.
 - **Kernel work:** asked for separately in [follow-the-packet-kernel-request.md](follow-the-packet-kernel-request.md).
@@ -14,8 +14,8 @@ shown as not seen.
 | Part | Where | State |
 |---|---|---|
 | Evidence graph, its classes and its rules | `docs/adr/0089-*.md` | Accepted. Declared, Observed, Verified, Inferred; the class comes from the writer's capability; no promotion in place |
-| Graph table and server | `os/neuro/` (`graphtab`, `graphsrv`, `el0-graph`) | Written. Bench builds only (`graphsrv` feature), not in the shipping image |
-| Two-hop walk, explain, labels, access | `os/kernel/kernel/src/http.rs:800` | Bench only; the build states `graph_explain`, `graph_labels`, `graph_access` in `/api/capabilities` |
+| Graph table and server | `os/neuro/` (`graphtab`, `graphsrv`, `el0-graph`) | In the shipping image since 2026-12-30 (`graphsrv` feature, #3343). It only observes, holds 7 days, and is empty after a restart |
+| Two-hop walk, explain, labels, access | `os/kernel/kernel/src/http.rs:800` | Shipping, the same change. The build states `graph_explain`, `graph_labels`, `graph_access` in `/api/capabilities` |
 | Live connections | `/api/flows`, `mcstate.rs:895` | Shipping. The live NAT table: up to 256 rows, no history |
 | Detections | `/api/detections`, `mcstate.rs:762` | Shipping. Ring of 256 |
 | Incident, its timeline and its linked items | `/api/incidents/:id`, `mcstate.rs:1088`, `mcstate.rs:1415` | Shipping. Edges carry no class, confidence or time |
@@ -128,11 +128,11 @@ Nothing is asked twice, and a circle ends. Every link shown is one the device wr
 included, so the page says "sent traffic to" and not "connected to". It also says what the links leave out: when each was made, how
 sure the device is, and that the same rule on two devices does not mean they talked to each other.
 
-**From the graph server, once it ships:**
+**From the graph server, which ships since #3343:**
 
 | Question | Command | On the page |
 |---|---|---|
-| What did this device have to do with this address before? | `CMD_EXPLAIN`, `GET /api/graph/explain` (A4) | Built: the "Network history" card, for a detection, only where the device states `graph_explain` |
+| What did this device have to do with this address before? | `CMD_EXPLAIN`, `GET /api/graph/explain` (A4) | On the page: the "Network history" card, for a detection, where the device states `graph_explain`. The device can name its own devices only, so for a source on the internet, and for a record from before the last restart, the card says that nothing was looked up |
 | Who else used this address or name? | `CMD_USERS` (format 0.11), no route yet | Waits for the route (K7). **It has to ask for the name too:** in 34 % of the cases nobody else used the address, but another device had asked for the name. Until then "Other traffic to this address" says that a service can have several addresses |
 | When exactly, and more than 7 days back? | The event store HSDE (A6) | Later. Nothing of it is in heqk |
 
@@ -218,8 +218,8 @@ embedded page.
 | Stage | Content | Needs |
 |---|---|---|
 | P0 | Page, contract, demo journeys, entry points, linked evidence from the shipping route | Nothing. Done |
-| P1 | Who else used this address or name, with first and last time | `CMD_USERS` is built on the host (K-NIR). A route (K7), and the graph server in the shipping image: the operator said yes on 2026-12-29, its gates are open (ADR 0089 A6.3c) |
-| P2 | Interface, translation, decision and failed send per connection | Kernel request K1 to K5 |
+| P1 | Who else used this address or name, with first and last time | `CMD_USERS` is built on the host (K-NIR), and the graph server is in the image. Only the route is missing (K7): agreed by the kernel side on 2026-12-30, next in line for the graph |
+| P2 | Interface, translation, decision and failed send per connection | Kernel request K1 to K5. K2 is built on the kernel side and not in `main` yet; K1 and K4 are agreed and come with a run on the CM5; K3 and K5 are not answered |
 | P3 | The same traffic at two points | A second observation point and a match rule |
 
 ## 5. Report on stage P0
@@ -265,6 +265,53 @@ card reused for a detection, and the kernel request put in the order that helps 
   tab says how its items are linked; the graph explorer opens a connection's traffic where it gave an error; IPv6 sources have their own words
   in the views that name a detection's source; the page says when the device keeps more detections than it sent.
 
+**Fifth pass, 2026-12-30:** the graph server went into the shipping image (#3343), so the network history card is real on a device now. Its two
+sentences that were wrong there are corrected: "no network history kept" stood where the device had looked nothing up, and "the last 7 days" did not
+say that the graph starts empty at every start. The live spec now reads the card against heqk, and takes each answer the device can honestly give there.
+
+**Sixth pass, 2026-12-30:** the card's counts were read against the source of the graph, and two sentences said more than the device holds.
+
+- "This device connected: TCP port 443, 12 times." The graph counts the first packet of a connection (a TCP SYN, or the first packet of a UDP
+  flow after 120 s of silence), where a client's frame comes in and before the decision on it (`graphfeed::frame`, called before the IDS in
+  `main.rs`). A start that was blocked or never answered is counted as well, so the card could say "connected" next to a detection that says
+  "blocked". It says now "This device started a connection", and one line under the rows says that the graph does not hold whether a start was
+  answered or blocked. The sentence about other devices follows the same rule.
+- The count is 16 bits and stops at 65,535 (`touch`, a saturating add). The card says "65535 times or more" there.
+
+The time of the last start (`last_s`) was still left out then: it counts seconds since the device started, and the answer does not carry that
+clock (K8 part 6).
+
+**Seventh pass, 2026-12-30:** the card says when a connection was last started: "TCP port 443, 12 times, last at 19:02".
+
+- The clock comes from `GET /api/graph` (`feed.since_s`), which is the same tick counter as `last_s` (`graphfeed::now_s`). The page asks for it
+  once per reading, and only when a row has a time to show. A unit test reads both lines in the kernel source, so a change there fails here.
+- The time shown is the browser's clock at the reading, less the age the device counts. It is to the minute, because the two numbers are whole
+  seconds read a moment apart. The device's own time of day is not used, so a device with an unset clock gives the same answer.
+- No time is said when the device gives no clock, when the clock is behind the record (the device started again between the two answers), or when
+  the age is more than the graph can hold (7 days and one sweep).
+- The card is read once and not again, so its last line says when: "as it stood at 19:07".
+- When `/api/graph/explain` carries `now_s` itself (K8 part 6), the page takes that and does not ask the second route.
+
+**Eighth pass, 2026-12-30:** the card says how often and when the device asked the name service: "this device asked for names in this domain
+3 times, last at 19:01". With the row above it, the card now reads in order: asked at 19:01, started a connection at 19:02.
+
+- It comes from the `asked` list of the same answer, which the card did not read before, matched to a name by its text.
+- The graph holds a name as its registered domain and counts each DNS question (`graphfeed.rs`: "one event per query"). So the count is of
+  questions for any name in the domain, and one lookup often sends two. The sentence says "names in this domain" for that reason.
+- A name the device is said to have asked for, whose question is not in the answer, gets no count: "this device asked for it", as before.
+- These are the last times the graph holds, each for its own record. The card does not say that this question led to this connection, or to
+  the detection: only the event store could (section 3.4). For the same reason nothing of it is drawn into the journey.
+
+**Ninth pass, 2026-12-30:** the kernel side answered the request (its table is in the kernel request). Five points are built there and not in
+`main` yet. The page is made ready for the two whose meaning is plain from the answer, and waits with the others until their source can be read.
+
+- `truncated` on `/api/evidence/graph`: where the answer carries true or false, the page takes it. True: "The device says that it cut a long
+  list, so there is more than is shown." False: no warning, even for a list as long as it can be. No word: the page reads the lengths, as before.
+- Nobody looked (K8 part 5): the card decides by `device` being null alone. The graph server is not asked then, so it cannot have failed to
+  answer, and the card no longer says "did not answer" if such an answer comes without numbers.
+- Not done on purpose: `proto` and `src_port` of a detection (K2). The port is there "only when the detection is about the sender of the
+  frame". Whether a join by these values is exact depends on what that means in the source, and a guess here could call a guessed join a seen one.
+
 **Changed outside the new files:** `obsLive.refetch` takes an optional row limit (default as before) and
 `detectLive` exports its read. No API, ontology, kernel or `os/neuro` change.
 
@@ -273,17 +320,32 @@ card reused for a detection, and the kernel request put in the order that helps 
 | Check | First pass (#3312) | Second pass (#3316) | Third pass, the brand review (#3325) | Fourth pass, 2026-12-30 |
 |---|---|---|---|---|
 | Unit tests | 102 passed | 111 passed | 111 passed | 118 passed |
-| Browser suite, sample data and mocked device answers | 630 passed in CI | 662 passed in CI | 676 passed in CI | 697 passed, 0 failed, 10 skipped (a Python package is missing on that computer; CI has it) |
-| heqk in QEMU with a real browser (gate g3) | Passed in CI, 14 live checks. None of them opened this page | Passed in CI, 22 live checks, 8 of them on this page. The evidence graph answered in 55 ms in QEMU, which is not a CM5 number | Passed in CI, 22 live checks, 8 of them on this page. The evidence graph answered in 56 ms in QEMU, which is not a CM5 number | Not run yet; CI runs it on a pull request. The live spec passes, 8 of 8, on a stand-in that answers like the kernel source |
+| Browser suite, sample data and mocked device answers | 630 passed in CI | 662 passed in CI | 676 passed in CI | 709 passed in CI |
+| heqk in QEMU with a real browser (gate g3) | Passed in CI, 14 live checks. None of them opened this page | Passed in CI, 22 live checks, 8 of them on this page. The evidence graph answered in 55 ms in QEMU, which is not a CM5 number | Passed in CI, 22 live checks, 8 of them on this page. The evidence graph answered in 56 ms in QEMU, which is not a CM5 number | Passed in CI, 22 live checks, 8 of them on this page. The evidence graph answered in 54 ms in QEMU, which is not a CM5 number |
 | Type check, brand lint, licence headers, release check, shipping guard | Passed | Passed | Passed | Passed |
 
-The four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them. The size of the shipping image with them has not been
-measured here; the kernel build in CI checks it against its limit. **Nothing has been tried on a CM5.**
+Fifth pass (#3346): 752 browser checks and 23 live checks passed in CI, 9 of the live ones on this page. On heqk in QEMU the card answered that
+nothing was looked up, which is right there: the attacker is not a device of the network.
+
+Sixth pass (#3351): 753 browser checks and 23 live checks passed in CI.
+
+Seventh pass (#3354): 758 browser checks and 23 live checks passed in CI. Eighth pass (#3357): 760 and 23.
+
+Ninth pass: 129 unit tests and 752 browser checks passed, 0 failed, 10 skipped (a Python package is missing on that computer; CI has it).
+The live spec passes, 9 of 9, on a stand-in that answers like the kernel source; CI runs it against heqk on a pull request. No check here or in
+CI has a graph that holds a connection or a question: QEMU feeds it none. So the rows of the sixth, seventh and eighth pass, and the reading of
+`feed.since_s`, are tested with mocked answers only. That `/api/graph` carries `feed.since_s` on heqk is checked by the kernel's own test
+(`mc-e2e.sh`). The two readers of the ninth pass are tested against answers written from the kernel side's description, not against its code.
+
+The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162 and the ninth 73. The size of the shipping image with them has not been
+measured here; the kernel build in CI checks it against its limit. **The trace page has not been tried on a CM5.** The network
+history card has, on the incident page, by HomePods: it answered on five of five incidents (#3343).
 
 **Open**
 
-1. The kernel request, K1 to K8: agreed or not, and in which order. We ask for K2 first.
-2. The gates before the graph server ships (ADR 0089 A6.3c). They are HomePods', not this page's.
+1. The kernel request: K3 and K5 are not answered, and parts 1, 2 and 4 of K8 need a design on the kernel side. What is built there has to
+   reach `main`; then the page reads K2 and asks again for the rules it leaves out today (K8 part 3).
+2. The trace page on a CM5, with the operator.
 
 Decided by the brand rules, and open to change by the operator: a block is grey (the request asked for red), and demo data
 carries both "DEMO DATA" and "simulated data".

@@ -111,13 +111,29 @@ def run_of(pr, review="ok"):
 FIGURES = {"states": {"claims": {"approved": 38, "review": 1}, "assets": {}}, "due": {"claims": ["port-scan"], "assets": []}, "unread": 0, "drift": 3, "colours": [9, 1]}
 
 
+LINKS = {"claims": 4, "with_code": 3, "changed": ["port-scan"], "redraw": ["macro-dive"], "guides": 2, "reread": ["docs/a.md"], "unused": ["scan"], "strangers": ["brand/voices/"], "ideas": {"scan": ["4", "20"]}, "wanted": {"Tested in QEMU": ["score"]}, "waits": {"claims to approve": 0, "films to look at": 2}, "films": {"approved": 1}, "techniques": {}, "scenes": 5, "loose": ["one/c"],
+         "waiting": {"sharing": ["film one"]}, "new": {"tests": 2, "runs": 1}}
+
+
 def closed(number, *files, more=0):
     return {"number": number, "files": [{"path": f} for f in files], "changedFiles": len(files) + more}
 
 
 class Brand(unittest.TestCase):
     def lines(self, runs=(), gh=None, **figures):
-        return "\n".join(metrics.brand_section("2026-12", list(runs), REPO, gh, lambda: json.dumps({**FIGURES, **figures})))
+        return "\n".join(metrics.brand_section("2026-12", list(runs), REPO, gh, lambda: json.dumps({**FIGURES, **figures}), lambda: json.dumps(LINKS)))
+
+    def test_what_hangs_together(self):
+        text = self.lines()
+        self.assertIn("connected to the code that makes it true: 3 of 4; code changed since somebody last compared: 1 (port-scan)", text)
+        self.assertIn("in no film, picture or page yet: 1 (scan)\n- of these, an idea for a film is there for: scan (scenario 4, 20)\n", text)
+        self.assertIn("nothing connects yet: brand/voices/. Every part", text)
+        self.assertIn("a run there helps the films most: Tested in QEMU: score\n- waiting for the operator: claims to approve 0; films to look at 2.", text)
+        self.assertIn("- films: approved 1; ways to move: none; to draw again, because what they show has changed: 1 (macro-dive); scenes that stand on nothing: 1 of 5 (one/c)", text)
+        self.assertIn("- guides connected to the code that their steps stand on: 2; to read again, because it changed: 1 (docs/a.md)", text)
+        self.assertIn("- planned, and already in a film, a picture or a page: sharing (film one)", text)
+        self.assertIn("named by no claim: 2 tests, 1 runs on the device", text)
+        self.assertEqual(metrics.link_lines(lambda: "{}"), ["- how the software, the brand and the films hang together: not checked (KeyError)"])
 
     def test_what_waits_and_what_drifted(self):
         text = self.lines(unread=2)

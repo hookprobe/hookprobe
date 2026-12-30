@@ -173,6 +173,23 @@ const fn limits(role: Role) -> (u64, u64) {
 }
 
 impl Session {
+    /// Somebody who enrols has just touched the new passkey, for this change. That is as good as a sign-in, once the change is
+    /// in the chain: until then [`check`](Self::check) says no. `None`: it is another kind of change.
+    pub fn enrolled(change: &Change, time: Time) -> Option<Self> {
+        let Op::Enrol { key } = change.op else { return None };
+        Some(Session { tenant: change.tenant, user: change.author, key: hash(key.id), began: time.up, used: time.up })
+    }
+
+    /// Did this passkey sign in?
+    pub fn by(&self, id: &[u8]) -> bool {
+        hash(id) == self.key
+    }
+
+    /// Seconds since the sign-in. A clock that went back: for ever.
+    pub fn age(&self, time: Time) -> u64 {
+        time.up.checked_sub(self.began).unwrap_or(u64::MAX)
+    }
+
     /// The role this person has now, or why the session is over. It never comes back after it has ended: delete it.
     pub fn check<const U: usize, const K: usize>(&mut self, log: &Log<U, K>, time: Time) -> Result<Role, Ended> {
         let clock = time.clock.ok_or(Ended::NoClock)?;
@@ -180,14 +197,16 @@ impl Session {
             return Err(Ended::Person);
         }
         let role = log.role(self.user, clock).ok_or(Ended::Person)?;
-        if !log.keys(self.user).any(|id| hash(id) == self.key) {
+        if !log.keys(self.user).any(|id| self.by(id)) {
             return Err(Ended::Key);
         }
-        let (most, unused) = limits(role);
-        // A clock that went back gives no difference: over.
-        if time.up.checked_sub(self.began).is_none_or(|age| age >= most) {
+        // An admin who has to confirm the list first is a viewer, but one who may see everybody.
+        let admin = log.users().any(|u| u == (self.user, Role::Admin));
+        let (most, unused) = limits(if admin { Role::Admin } else { role });
+        if self.age(time) >= most {
             return Err(Ended::Age);
         }
+        // A clock that went back gives no difference: over.
         if time.up.checked_sub(self.used).is_none_or(|idle| idle >= unused) {
             return Err(Ended::Idle);
         }

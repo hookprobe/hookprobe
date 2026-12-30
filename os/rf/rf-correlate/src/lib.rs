@@ -1068,6 +1068,20 @@ mod tests {
     }
 
     #[test]
+    fn two_transmitters_of_one_kind_and_one_handle_in_two_kinds_are_not_one_broadcast() {
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        for t in 1..=3u64 {
+            c.broadcast(Source::RemoteId, 5, t * 100_000, |_| {});
+            c.broadcast(Source::RemoteId, 6, t * 100_000, |_| {}); // another handle, the same kind
+            c.broadcast(Source::DjiDroneId, 5, t * 100_000, |_| {}); // the same handle, another kind
+        }
+        assert_eq!(
+            c.activities().map(|a| (a.source, a.handle, a.sightings)).collect::<Vec<_>>(),
+            [(Source::RemoteId, Some(5), 3), (Source::RemoteId, Some(6), 3), (Source::DjiDroneId, Some(5), 3)]
+        );
+    }
+
+    #[test]
     fn a_link_on_air_with_no_broadcast_heard_is_proposed_once() {
         let mut c = Correlator::<8>::new(Config::default()).unwrap();
         let mut got = Vec::new();
@@ -1678,6 +1692,36 @@ mod tests {
             }
         }
         assert_eq!(at_two(&got).iter().map(|&(a, b, confidence, _)| (a, b, confidence)).collect::<Vec<_>>(), [(2, 1, 20), (2, 1, 10)]);
+    }
+
+    #[test]
+    fn two_seconds_together_are_enough_and_three_seconds_apart_are_still_together() {
+        // Times known exactly. Receiver 2 hears the link from window `from`, `shift_us` later.
+        let run = |from: u32, shift_us: u64| {
+            let mut c = Correlator::<8>::new(Config::default()).unwrap();
+            let mut got = Vec::new();
+            for seq in 0..20u32 {
+                heard(&mut c, 1, seq, 0, 0, 4_000, &mut got);
+                if seq >= from {
+                    heard(&mut c, 2, seq, shift_us, 0, 4_000, &mut got);
+                }
+            }
+            at_two(&got)
+        };
+        // on air together from 0 s: the fifth window ends at 2.0 s
+        assert_eq!(run(0, 0), [(2, 1, 20, 4)]);
+        // first heard at 3.0 s, and a microsecond after it
+        assert_eq!(run(7, 200 * MS).iter().map(|p| p.2).collect::<Vec<_>>(), [20]);
+        assert_eq!(run(7, 200 * MS + 1).iter().map(|p| p.2).collect::<Vec<_>>(), [10]);
+
+        // and three firings at each are enough, if so short a time together were
+        let mut c = Correlator::<8>::new(Config { min_overlap_us: 300 * MS, ..Config::default() }).unwrap();
+        let mut got = Vec::new();
+        for seq in 0..5u32 {
+            heard(&mut c, 2, seq, 0, 0, 4_000, &mut got);
+            heard(&mut c, 1, seq, 0, 0, 4_000, &mut got);
+        }
+        assert_eq!(at_two(&got), [(1, 2, 20, 2)]);
     }
 
     #[test]

@@ -4,12 +4,15 @@
 
   identity-sign.py show CHANGE                    # say in plain words what a change does; needs no key
   identity-sign.py sign KEYFILE CHANGE [INVITED]  # say it, ask, and print the signature as hex
+  identity-sign.py sign KEYFILE CHANGE NEWKEYFILE # for a new owner key: prints two signatures, of the old and the new key
 
 It also signs where a customer's list of changes ends, when a device has lost its memory of it.
 
 CHANGE is the hex text the service shows, or @FILE. KEYFILE is the owner key, as Mission Control saves it (PKCS#8 PEM,
 with or without a passphrase; HQ_KEY_PASSPHRASE or a prompt). INVITED is needed for an invitation or a recovery: the
-public key that the invited person made and told you themselves, not the one the service shows.
+public key that the invited person made and told you themselves, not the one the service shows. NEWKEYFILE is the new
+owner key, as you made it yourself. An admin has to touch their passkey for the same change as well. Keep the old key
+until the service says that the new one counts.
 
 Run it on the machine that holds the owner key, not on the service. The service is not believed: this program reads
 the bytes itself and signs them only if it understands every one of them. What it cannot know is whether the numbers
@@ -101,6 +104,11 @@ def read(raw: bytes) -> dict:
         c["key"] = key
     elif kind == 8:
         c["does"] = f"REMOVE person {r.number()} and end their sessions."
+    elif kind == 10:
+        c["does"] = "HARDWARE KEYS ONLY: from now on no admin may use a passkey that is copied between devices. This cannot be undone."
+    elif kind == 11:
+        c["new"] = r.take(32)
+        c["does"] = "REPLACE THE OWNER KEY. From now on the old one is worth nothing, and only the new one counts."
     else:
         raise Bad(f"the owner key does not sign this kind of change ({kind})")
     if r.at != len(raw):
@@ -118,6 +126,8 @@ def tell(c: dict, now: float) -> str:
     lines = [f"Customer   {c['customer'].hex()}", f"Change     number {c['number']}, made {when(c['time'])}", "", f"  {c['does']}"]
     if "key" in c:
         lines += ["", f"The invitation's public key: {c['key'].hex()}", "Whoever made this key becomes that person."]
+    if "new" in c:
+        lines += ["", f"The new owner key: {c['new'].hex()}", "Whoever holds it is the owner."]
     if "warn" in c:
         lines += ["", c["warn"]]
     if abs(now - c["time"]) > 600:
@@ -135,6 +145,17 @@ def same_key(c: dict, invited) -> None:
         raise Bad("give the invitation's public key as well, as the invited person told you")
     if invited.strip().lower() != c["key"].hex():
         raise Bad("NOT the key of the person you want to invite. Do not sign this, and find out where it came from")
+
+
+def new_owner(c: dict, path):
+    """The new owner key's file, opened: so it is the owner's own, and it works."""
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    if path is None:
+        raise Bad("give the file of the new owner key as well")
+    key = load(path)
+    if key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw) != c["new"]:
+        raise Bad("NOT the key in that file. Do not sign this, and find out where it came from")
+    return key
 
 
 def load(path: str):
@@ -178,13 +199,18 @@ def main(argv: list) -> int:
         print(tell(c, time.time()), file=sys.stderr)
         if keyfile is None:
             return 0
-        same_key(c, invited)
-        key = load(keyfile)
+        keys = []
+        if "new" in c:
+            keys.append(new_owner(c, invited))
+        else:
+            same_key(c, invited)
+        keys.insert(0, load(keyfile))
         print("\nType the number of the change to sign it, anything else to stop: ", end="", file=sys.stderr, flush=True)
         if sys.stdin.readline().strip() != str(c["number"]):
             print("Not signed.", file=sys.stderr)
             return 1
-        print(key.sign(raw).hex())
+        for key in keys:
+            print(key.sign(raw).hex())
         return 0
     except (Bad, OSError, UnicodeDecodeError) as e:
         print(f"identity-sign: {e}", file=sys.stderr)

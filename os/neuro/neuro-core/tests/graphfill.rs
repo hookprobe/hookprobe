@@ -151,6 +151,27 @@ fn limits_are_not_added_up() {
     assert_eq!((got.len(), rep.ports_cut), (140, 0));
 }
 
+/// Both protocols of one address are scanned: each is cut alone, and some ports of each come.
+#[test]
+fn a_scan_of_both_protocols_is_cut_twice() {
+    let v = (0..60_000).flat_map(|p| [conn(1, 7, p), conn(1, 7, 131_071 - p)]).collect();
+    let (got, rep) = fill(&Plain(v), Limits { devices: 1, places: 9, ..WIDE }, 100);
+    for kind in [3, 4] {
+        assert!((8..200).contains(&got.iter().filter(|e| e.0 == kind).count()));
+    }
+    assert_eq!((rep.ports_cut, rep.devices_cut, rep.given_up), (2, 0, 0));
+}
+
+/// Exactly as much as the limit, and nothing left to ask: nothing was cut, and the report does not say so.
+#[test]
+fn a_limit_that_cuts_nothing_is_not_reported() {
+    let of = |n: u32| Plain((0..n).map(|p| conn(1, 1, 400 + p)).collect());
+    let (got, rep) = fill(&of(3), Limits { devices: 1, places: 1, device_rows: 3, ..WIDE }, 100);
+    assert_eq!((got.len(), rep.devices_cut), (3, 0));
+    let (got, rep) = fill(&of(20), Limits { devices: 1, places: 1, ..WIDE }, 100);
+    assert_eq!((got.len(), rep.ports_cut), (20, 0));
+}
+
 /// The graph keeps the first ports it is told of, so they come in the order in which they were first seen.
 #[test]
 fn oldest_first() {

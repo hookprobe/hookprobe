@@ -5,12 +5,26 @@
 //! worked out while all of them are read. A [`Sealer`] does that once, with the same code ([`Place`]) that a question over the
 //! log uses, and leaves a [`Note`] with the time in it. A question may then skip segments and still tells every loss.
 //!
-//! **As bytes** ([`write_body`], [`Body`]), for [`crate::catalogue`], in a temporary layout (`HSDECHA0`): name, how many segments and notes
-//! (4 and 4), the length of each segment (4), the segments, the notes (104 each). The encryption tag around it notices damage.
+//! **As bytes** ([`write_body`], [`Body`]), for [`crate::catalogue`], in a lasting layout (`HSDECHA1`, 2026-12-30; `tests/lasting.rs`):
+//!
+//! | Bytes | |
+//! |---|---|
+//! | 8, 4, 4 | name, how many parts, zero |
+//! | 8 for each part | its kind (1 a segment, 2 the notes), three zeros, its length (4) |
+//! | | the parts, one after another |
+//!
+//! **A device that fills much of a chapter lies apart** ([`Loud`]), in a second chapter of the same pages, the companion. For want of
+//! room the catalogue lets go of companions first, so one device cannot push out the past of the others. A [`Note::Apart`] in the
+//! main chapter keeps how many there were, and an answer tells it once the companion is gone.
+//!
+//! The segments come first, then the notes, 104 bytes each, if there are any. **A kind of part that this HSDE does not know refuses the
+//! whole chapter** as [`SegmentError::Layout`], and an answer then says that something is missing. So later parts, such as the names
+//! of numbered places, need no new layout. The encryption tag around it notices damage.
 
-use crate::intake::{Clock, Loss, Many, SOURCES};
-use crate::log::{get, put, u32_at, u64_at, Entry, Log, LogError, Page, Store, ENTRY};
-use crate::segment::{Numbered, Segment, SegmentError};
+use crate::intake::{Clock, Kind, Loss, Many, SOURCES};
+use crate::log::{get, named, put, u32_at, u64_at, Entry, Log, LogError, Page, Store, ENTRY};
+use crate::log::Saved;
+use crate::segment::{Numbered, Segment, SegmentError, Times};
 
 /// Something that an answer has to tell, with the first and last time it may lie at, in milliseconds since 1970. `None`: nobody
 /// can say when.
@@ -18,6 +32,8 @@ use crate::segment::{Numbered, Segment, SegmentError};
 pub enum Note {
     Loss(Loss, Option<(u64, u64)>),
     Many(Many, Option<(u64, u64)>),
+    /// These lie in the companion of this chapter. The times in [`Many`] are 0; `None`: some of them have no time.
+    Apart(Many, Option<(u64, u64)>),
     /// So many starts between two events of the tenant.
     Restarts(u32, (u64, u64)),
     /// A page of the log that could not be read.
@@ -42,6 +58,8 @@ const NO_TIME: i128 = i128::MIN + 1;
 pub(crate) const PLACE: usize = 28;
 
 impl Place {
+    pub(crate) const NONE: Place = Place { last: None, offset: None, open: 0 };
+
     /// | 0..4 | 4..12 | 12..28 |
     /// |---|---|---|
     /// | restarts | last | offset, or why there is none |
@@ -104,9 +122,9 @@ impl Place {
     }
 }
 
-/// A sealed stretch of the log, of one tenant.
-#[derive(Clone, Copy, Debug)]
-pub struct Chapter<'a> {
+/// A sealed stretch of the log, of one tenant. Its segments and notes are what the caller made of what the [`Sealer`] gave.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Chapter {
     pub tenant: u16,
     /// The sources whose losses are in the notes, a bit for each.
     pub sources: u8,
@@ -115,10 +133,67 @@ pub struct Chapter<'a> {
     pub to: u64,
     /// The time of its first event that has one.
     pub first: Option<u64>,
-    pub segments: &'a [Segment<'a>],
-    pub notes: &'a [Note],
     /// How the log goes on after it.
     pub end: Place,
+    /// It is the companion of the chapter with the same pages.
+    pub loud: bool,
+}
+
+/// One device and kind with more than one in [`Loud::PART`] of a chapter's events: at most seven of them.
+///
+/// **Alerts, actions and sign-ins of a device that scans stay with the others,** for they are counted by themselves and are few. Many
+/// devices with a little each are not found, nor is one that takes a new name for every few events.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Loud {
+    found: [Option<(Many, Times)>; Loud::PART - 1],
+}
+
+impl Loud {
+    pub const PART: usize = 8;
+    /// Fewer events fill about one page, and a companion would need another.
+    pub const LEAST: usize = 256;
+
+    /// Go through a chapter's events three times. No memory is needed beside this.
+    pub fn find<'e>(events: impl Iterator<Item = &'e Numbered> + Clone) -> Loud {
+        let mut found: [Option<(Many, Times)>; Loud::PART - 1] = [None; Loud::PART - 1];
+        let all = events.clone().count();
+        if all < Loud::LEAST {
+            return Loud { found };
+        }
+        let same = |m: &Many, s: &Saved| m.device == s.event.device && m.kind == s.event.kind;
+        // seven counters: an event without one takes one off each, so whoever has more than an eighth keeps its own (Misra and Gries, 1982)
+        for Numbered { saved: s, .. } in events.clone() {
+            if let Some((m, _)) = found.iter_mut().flatten().find(|(m, _)| same(m, s)) {
+                m.count += 1;
+            } else if let Some(free) = found.iter_mut().find(|f| f.is_none()) {
+                *free = Some((Many { tenant: s.tenant, device: s.event.device, kind: s.event.kind, count: 1, from: 0, to: 0 }, Times::NONE));
+            } else {
+                for f in &mut found {
+                    *f = f.map(|(m, t)| (Many { count: m.count - 1, ..m }, t)).filter(|(m, _)| m.count > 0);
+                }
+            }
+        }
+        // some of them only had luck
+        found.iter_mut().flatten().for_each(|(m, _)| m.count = 0);
+        for Numbered { saved: s, .. } in events {
+            if let Some((m, t)) = found.iter_mut().flatten().find(|(m, _)| same(m, s)) {
+                m.count += 1;
+                *t = t.with(s.event.occurred);
+            }
+        }
+        Loud { found: found.map(|f| f.filter(|(m, _)| m.count.saturating_mul(Loud::PART as u64) > all as u64)) }
+    }
+    pub fn is(&self, device: u32, kind: Kind) -> bool {
+        self.found.iter().flatten().any(|(m, _)| (m.device, m.kind) == (device, kind))
+    }
+    /// Does this event belong into the companion?
+    pub fn has(&self, n: &Numbered) -> bool {
+        self.is(n.saved.event.device, n.saved.event.kind)
+    }
+    /// For the main chapter. None: no companion is needed.
+    pub fn notes(&self) -> impl Iterator<Item = Note> + '_ {
+        self.found.iter().flatten().map(|(m, t)| Note::Apart(*m, (t.undated == 0).then_some((t.first, t.last))))
+    }
 }
 
 /// Goes through the log page by page, once.
@@ -179,29 +254,31 @@ impl Sealer {
         Ok(())
     }
 
-    /// The chapter, with the segments and notes that the caller made of what it was given.
-    pub fn end<'a>(self, segments: &'a [Segment<'a>], notes: &'a [Note]) -> Chapter<'a> {
-        Chapter { tenant: self.tenant, sources: self.sources, from: self.from, to: self.page, first: self.first, segments, notes, end: self.place }
+    pub fn end(self) -> Chapter {
+        Chapter { tenant: self.tenant, sources: self.sources, from: self.from, to: self.page, first: self.first, end: self.place, loud: false }
     }
 }
 
-const NAME: &[u8; 8] = b"HSDECHA0";
+const NAME: &[u8; 8] = b"HSDECHA1";
 const HEAD: usize = 16;
+/// The kinds of parts.
+const SEGMENT: u8 = 1;
+const NOTES: u8 = 2;
 const NOTE: usize = 24 + ENTRY;
 
 impl Note {
     /// | 0 | 1 | 8, 16 | 24.. |
     /// |---|---|---|---|
-    /// | 1 with an entry, 2 damaged | 1 with a time | first and last time | the entry as in the log |
+    /// | 1 with an entry, 2 damaged, 3 with an entry of what lies apart | 1 with a time | first and last time | the entry as in the log |
     fn write(&self) -> [u8; NOTE] {
         let (entry, span) = match self {
             Note::Loss(l, span) => (Some(Entry::Loss(*l)), *span),
-            Note::Many(m, span) => (Some(Entry::Many(*m)), *span),
+            Note::Many(m, span) | Note::Apart(m, span) => (Some(Entry::Many(*m)), *span),
             Note::Restarts(n, span) => (Some(Entry::Opened(*n)), Some(*span)),
             Note::Damaged => (None, None),
         };
         let mut b = [0; NOTE];
-        put(&mut b, 0, [if entry.is_some() { 1 } else { 2 }, u8::from(span.is_some())]);
+        put(&mut b, 0, [match self { Note::Damaged => 2, Note::Apart(..) => 3, _ => 1 }, u8::from(span.is_some())]);
         let (from, to) = span.unwrap_or((0, 0));
         put(&mut b, 8, from.to_le_bytes());
         put(&mut b, 16, to.to_le_bytes());
@@ -215,6 +292,7 @@ impl Note {
             (1, Some(Entry::Loss(l)), _) => Note::Loss(l, span),
             (1, Some(Entry::Many(m)), _) => Note::Many(m, span),
             (1, Some(Entry::Opened(n)), Some(span)) => Note::Restarts(n, span),
+            (3, Some(Entry::Many(m)), _) => Note::Apart(m, span),
             (2, None, None) => Note::Damaged,
             _ => return None,
         };
@@ -231,18 +309,28 @@ pub fn write_body(segments: &[&[u8]], notes: &[Note], out: &mut [u8]) -> Option<
         Some(())
     };
     add(NAME)?;
-    for n in [segments.len(), notes.len()].into_iter().chain(segments.iter().map(|s| s.len())) {
-        add(&u32::try_from(n).ok()?.to_le_bytes())?;
+    let last = (!notes.is_empty()).then_some((NOTES, notes.len().checked_mul(NOTE)?));
+    add(&u32::try_from(segments.len() + usize::from(last.is_some())).ok()?.to_le_bytes())?;
+    add(&[0; 4])?;
+    for (kind, len) in segments.iter().map(|s| (SEGMENT, s.len())).chain(last) {
+        add(&[kind, 0, 0, 0])?;
+        add(&u32::try_from(len).ok()?.to_le_bytes())?;
     }
     segments.iter().try_for_each(|s| add(s))?;
     notes.iter().try_for_each(|n| add(&n.write()))?;
     Some(used)
 }
 
+fn kind(part: &[u8; 8]) -> u8 {
+    let [kind, ..] = *part;
+    kind
+}
+
 /// The bytes of a chapter, opened.
 #[derive(Clone, Copy, Debug)]
 pub struct Body<'a> {
-    lengths: &'a [[u8; 4]],
+    /// What says how long each segment is.
+    parts: &'a [[u8; 8]],
     segments: &'a [u8],
     notes: &'a [[u8; NOTE]],
 }
@@ -250,24 +338,53 @@ pub struct Body<'a> {
 impl<'a> Body<'a> {
     /// Exactly what [`write_body`] made.
     pub fn open(bytes: &'a [u8]) -> Result<Body<'a>, SegmentError> {
+        if named(bytes, NAME) == Some(false) {
+            return Err(SegmentError::Layout);
+        }
         let open = || {
             let (head, rest) = bytes.split_first_chunk::<HEAD>()?;
-            let (lengths, rest) = rest.split_at_checked((u32_at(head, 8) as usize).checked_mul(4)?)?;
-            let (lengths, _) = lengths.as_chunks();
-            let all = lengths.iter().map(|l| u64::from(u32::from_le_bytes(*l))).sum::<u64>();
-            let (segments, notes) = rest.split_at_checked(usize::try_from(all).ok()?)?;
-            let (notes, left) = notes.as_chunks();
-            (head.starts_with(NAME) && left.is_empty() && notes.len() == u32_at(head, 12) as usize).then_some(Body { lengths, segments, notes })
+            let (parts, rest) = rest.split_at_checked((u32_at(head, 8) as usize).checked_mul(8)?)?;
+            let (parts, _) = parts.as_chunks::<8>();
+            (head.starts_with(NAME) && u32_at(head, 12) == 0 && parts.iter().all(|p| get(p, 1) == [0; 3])).then_some((parts, rest))
+        };
+        let (parts, rest) = open().ok_or(SegmentError::Damaged)?;
+        if parts.iter().any(|p| ![SEGMENT, NOTES].contains(&kind(p))) {
+            return Err(SegmentError::Layout);
+        }
+        let open = || {
+            let (segments, noted) = parts.split_at_checked(parts.iter().take_while(|p| kind(p) == SEGMENT).count())?;
+            let long = |parts: &[[u8; 8]]| usize::try_from(parts.iter().map(|p| u64::from(u32_at(p, 4))).sum::<u64>()).ok();
+            let (bytes, rest) = rest.split_at_checked(long(segments)?)?;
+            let (notes, left) = rest.as_chunks();
+            // the notes stand once, at the end, and only when there are some
+            (left.is_empty() && noted.len() == usize::from(!notes.is_empty()) && long(noted)? == rest.len()).then_some(Body { parts: segments, segments: bytes, notes })
         };
         open().ok_or(SegmentError::Damaged)
     }
     pub fn segments(&self) -> impl Iterator<Item = Result<Segment<'a>, SegmentError>> + use<'a> {
-        let mut rest = self.segments;
-        self.lengths.iter().map(move |l| {
-            let (this, after) = rest.split_at_checked(u32::from_le_bytes(*l) as usize).ok_or(SegmentError::Damaged)?;
-            rest = after;
-            Segment::open(this)
+        let (body, mut at) = (*self, (0, 0));
+        core::iter::from_fn(move || {
+            let (segment, next) = body.segment(at)?;
+            at = next;
+            Some(segment)
         })
+    }
+    /// The segment at a place, and the next place. The first one is at `(0, 0)`.
+    #[allow(clippy::type_complexity)]
+    pub fn segment(&self, (i, from): (usize, usize)) -> Option<(Result<Segment<'a>, SegmentError>, (usize, usize))> {
+        // `open` has added the lengths up
+        let to = from.checked_add(u32_at(self.parts.get(i)?, 4) as usize)?;
+        Some((self.segments.get(from..to).ok_or(SegmentError::Damaged).and_then(Segment::open), (i + 1, to)))
+    }
+    /// The times of everything in it, also of what its notes tell. What cannot be read counts as something without a time.
+    pub fn times(&self) -> Times {
+        let unknown = Times { undated: 1, ..Times::NONE };
+        let segments = self.segments().map(|s| s.map_or(unknown, |s| s.times));
+        let notes = self.notes().map(|n| match n {
+            Ok(Note::Loss(_, Some(t)) | Note::Many(_, Some(t)) | Note::Apart(_, Some(t)) | Note::Restarts(_, t)) => Times { first: t.0.min(t.1), last: t.1.max(t.0), undated: 0 },
+            _ => unknown,
+        });
+        segments.chain(notes).fold(Times::NONE, Times::join)
     }
     pub fn notes(&self) -> impl Iterator<Item = Result<Note, SegmentError>> + use<'a> {
         self.notes.iter().map(|n| Note::read(n).ok_or(SegmentError::Damaged))

@@ -129,3 +129,24 @@ that it can hold for them, and it does not allow them.
 1. **The five rights and D1 to D6 as a whole.**
 2. **D3:** a program's page is a stranger to Mission Control, even where a closer tie would be more comfortable.
 3. **D4:** an update that wants more waits for the owner, also when it repairs a fault.
+
+## Proposed 2026-12-30, not decided: one more right, `Pages`
+
+**Status:** 🟡 Proposed by the Conductor. The operator decides. Until then no program may do it, and the format does not know it. The way itself was proposed by the software factory; the kernel session agrees with three conditions (both on #1815, 2026-12-30). Nothing of it is built.
+
+**What for.** The website's pages are one package, signed on another computer. A program should be able to add pages, such as a new article, without a new signature.
+
+| Right | Amount | What the kernel checks |
+|---|---|---|
+| `Pages` | 1 KiB to 2 MiB | Keeps a second, small page package that this program hands over, beside the signed one |
+
+- **The signed package lists what the second may bring,** each path with its content type. Anything else in it refuses the whole second package.
+- **Pages only:** no redirect and no header lines.
+- **Sealed, not signed:** the kernel adds a check value with a key of the device, bound to the generation of the signed package, and checks the second one again at each start. If it does not hold, the signed one answers alone.
+- **All or nothing** after a power cut. A new signed package empties the place.
+
+**Why a right of its own and not a part of `Web`:** `Web` answers people who are signed in. This changes what strangers see, and the owner should read that as its own sentence: *"May publish pages on your website, only at the addresses that the website allows."*
+
+**What stays:** a program that is taken over can write what it likes on those pages. On a cloud machine the device's secret lies on the same disk (ADR 0097), so there the seal finds damage, not somebody who has the disk; and an older second package made under the same signed one can be put back.
+
+**For the operator to decide:** add `Pages`, as above, or not. (Number 6 of the format is `Memory`, which the operator accepted on 2026-12-30; it comes with the kernel's part.)

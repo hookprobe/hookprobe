@@ -109,10 +109,13 @@ gate_g0() {
   step "SPDX headers (heqk sources + repo-wide: HookProbe licence only)" python3 -I tools/ci/spdx_check.py --root "$ROOT"
   step "driver provenance register"     python3 -I tools/ci/provenance_check.py --root "$ROOT"
   step "every component is watched (ADR 0092)" python3 -I tools/ci/component_watch.py --root "$ROOT"
+  step "the evidence graph only observes (ADR 0089 D2)" python3 -I tools/ci/graph_observe_check.py --root "$ROOT"
   step "factory lessons (ADR 0084)"     python3 -I tools/factory/lessons.py check
   step "factory task types (ADR 0084)"  python3 -I tools/factory/run.py types check
   step "factory feature backlog (ADR 0084 A4)" python3 -I tools/factory/plan.py check
   step "brand (tokens, contrast, names, logo)" python3 -I tools/brand/lint.py --root "$ROOT"
+  # ADR 0084 A7: what we say names the code that makes it true. On a pull request also: which claims and films it touches.
+  step "connections (code, claims, films)" python3 -I tools/factory/links.py check --root "$ROOT" --base "${CI_SCOPE_BASE:-}"
   if need shellcheck; then
     step "shellcheck tools/ci"          shellcheck -S warning tools/ci/*.sh tools/ci/heal/*.sh
   fi
@@ -170,6 +173,10 @@ gate_g1() {
   step "host tests: signing in, sessions, approvals (ADR 0092 D1, D5, D6)" bash -c "cd os/kernel/iam && CARGO_TARGET_DIR=$(tdir iam) cargo +stable clippy --release --locked --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir iam) cargo +stable test --release --locked --target $HOST_TRIPLE"
   step "host tests: one customer's sign-in as a whole, power cut at every step" bash -c "cd os/kernel/idhost && CARGO_TARGET_DIR=$(tdir idhost) cargo +stable clippy --release --locked --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir idhost) cargo +stable test --release --locked --target $HOST_TRIPLE"
   step "host tests: the isolated sign-in server's commands (ADR 0092 D1)" bash -c "cd os/kernel/idsrv && CARGO_TARGET_DIR=$(tdir idsrv) cargo +stable clippy --release --locked --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir idsrv) cargo +stable test --release --locked --target $HOST_TRIPLE"
+  # Neuro and the evidence graph's tables are linked into the shipping image (ADR 0089 A6.3c); a few seconds each.
+  step "host tests: the evidence graph's tables and server, and Neuro's memory (ADR 0089)" bash -c "cd os/neuro/neuro-core && CARGO_TARGET_DIR=$(tdir neuro-core) cargo +stable clippy --release --locked --all-targets --features graphtab --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir neuro-core) cargo +stable test --release --locked --features graphtab --target $HOST_TRIPLE"
+  step "host tests: Neuro's reading of frames" bash -c "cd os/neuro/neuro-dp && CARGO_TARGET_DIR=$(tdir neuro-dp) cargo +stable clippy --release --locked --all-targets --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir neuro-dp) cargo +stable test --release --locked --target $HOST_TRIPLE"
+  step "host tests: Neuro's hourly model (not in an image)" bash -c "cd os/neuro/neuro-l1 && CARGO_TARGET_DIR=$(tdir neuro-l1) cargo +stable clippy --release --locked --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir neuro-l1) cargo +stable test --release --locked --target $HOST_TRIPLE"
   step "host tests: responder-sim"     bash -c "cd onboarding/enrollment/responder-sim && CARGO_TARGET_DIR=$(tdir responder-sim) cargo +stable test --release"
   step "host tests: evidence-export"   bash -c "cd onboarding/enrollment/evidence-export && CARGO_TARGET_DIR=$(tdir evidence-export) cargo +stable test --release"
   step "host tests: identity store protocol (ADR 0092 D9)" bash -c "cd os/kernel/idstore && CARGO_TARGET_DIR=$(tdir idstore) cargo +stable clippy --release --locked --all-targets --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir idstore) cargo +stable test --release --locked --target $HOST_TRIPLE"
@@ -198,6 +205,7 @@ gate_g1() {
   if in_scope rf "host tests: RF sensing decision cores (os/rf)"; then
   step "host tests: RF sensing decision cores (os/rf)" bash -c "cd os/rf && CARGO_TARGET_DIR=$(tdir rf) RUSTUP_TOOLCHAIN=stable python3 -I '$ROOT/tools/ci/cargo_test_parallel.py' -- --workspace --release --locked --target $HOST_TRIPLE"
   step "the RF libraries build for heqk's processor" bash -c "CARGO_TARGET_DIR=$(tdir rf) python3 -I '$ROOT/tools/ci/heqk_target.py' os/rf"
+  step "host tests: a copied Wi-Fi network, over the band plan (not in an image)" bash -c "cd os/neuro/neuro-ownnet && CARGO_TARGET_DIR=$(tdir neuro-ownnet) cargo +stable clippy --release --locked --all-targets --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir neuro-ownnet) cargo +stable test --release --locked --target $HOST_TRIPLE"
   fi
   # ADR 0070: the browser flasher's rpiboot + HQFL host code against mock devices (no dependencies, no npm).
   if need node; then

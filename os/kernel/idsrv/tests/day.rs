@@ -264,6 +264,71 @@ fn everything_is_told_by_number() {
     assert_eq!(refused.len(), 3, "{refused:?}");
 }
 
+/// Not a part of the day, so that the file the kernel has stays as it is.
+#[test]
+fn hardware_keys_only() {
+    let mut d = a_day();
+    let (.., ana) = d.sign_in(11, &pk(11), None);
+    d.up += 5;
+    d.change(11, &ana, &pk(11), |w| { w.u8(OP_HARDWARE_ONLY); });
+    let last = d.events.iter().rfind(|e| e.kind == EV_CHANGED).unwrap();
+    assert_eq!((last.what, last.by, last.whom), (WHAT_HARDWARE_ONLY, 1, 1));
+    d.up += 5;
+    assert_eq!(d.no(11, CMD_ASK_CHANGE, |w| { w.raw(&ana).u8(OP_HARDWARE_ONLY); }).why, 24); // once is enough
+}
+
+/// The lists of the account page, byte by byte. Not a part of the day.
+#[test]
+fn lists_of_passkeys_and_people() {
+    let mut d = Dev::new();
+    d.begin(START_FIRST);
+    d.run();
+    d.invite(4, 101);
+    d.enrol(1, 101, &pk(11));
+    d.invite(1, 103);
+    d.enrol(3, 103, &Pk { flags: 13, ..pk(13) }); // a passkey that may be copied
+    let ((.., ana), (.., bob)) = (d.sign_in(11, &pk(11), None), d.sign_in(13, &Pk { flags: 13, ..pk(13) }, None));
+    let t = (T0 + 10).to_le_bytes();
+    let line = |flags: u8, id: u8| [&t[..], &[flags, 20, 0], &[id; 20]].concat();
+    assert_eq!(d.ok(11, CMD_KEYS, |w| { w.raw(&ana).u64(0); }), line(KEY_HERE, 11));
+    assert_eq!(d.ok(11, CMD_KEYS, |w| { w.raw(&ana).u64(3); }), line(KEY_COPIES, 13));
+    assert_eq!(d.ok(13, CMD_KEYS, |w| { w.raw(&bob).u64(0); }), line(KEY_HERE | KEY_COPIES, 13));
+    assert_eq!(d.no(13, CMD_KEYS, |w| { w.raw(&bob).u64(1); }).why, 5);
+    assert_eq!(d.ok(11, CMD_PEOPLE, |w| { w.raw(&ana); }), [&person(1, 4)[..], &t[..], &person(3, 1)[..], &t[..]].concat());
+    assert_eq!(d.no(13, CMD_PEOPLE, |w| { w.raw(&bob); }).why, 5);
+    assert_eq!(d.call(11, CMD_KEYS, |w| { w.raw(&ana); }).0, ST_BAD_INPUT);
+}
+
+/// Not a part of the day either: in with the touch that enrolled, and another owner key.
+#[test]
+fn one_touch_less_and_a_new_owner_key() {
+    let mut d = Dev::new();
+    d.begin(START_FIRST);
+    assert!(d.ok(0, CMD_OWNER, |_| {}).is_empty());
+    d.run();
+    d.invite(4, 101);
+    d.enrol(1, 101, &pk(11));
+    let token = d.random();
+    assert_eq!(d.no(202, CMD_ENTER, |w| { w.raw(&token); }).why, 4); // another browser
+    assert_eq!(d.ok(201, CMD_ENTER, |w| { w.raw(&token); }), person(1, 4));
+    assert_eq!(d.ok(201, CMD_WHO, |w| { w.raw(&token); }), person(1, 4));
+    assert_eq!(d.no(201, CMD_ENTER, |w| { w.raw(&token); }).why, 4); // once
+    assert_eq!(d.ok(0, CMD_OWNER, |_| {}), *ed(1).pk);
+    let c = d.ok(200, CMD_OWNER_CHANGE, |w| {
+        w.u8(OP_NEW_OWNER).raw(&*ed(2).pk);
+    });
+    let text = d.ok(200, CMD_ASKED, |_| {});
+    let (old, new, a) = (*ed(1).sk.sign(&text, None), *ed(2).sk.sign(&text, None), pk(11).get(&c));
+    d.ok(200, CMD_APPROVE, |w| {
+        w.u8(PROOF_NEW_OWNER).raw(&old).raw(&new);
+        put(w, &a);
+    });
+    d.run();
+    assert_eq!(d.ok(0, CMD_OWNER, |_| {}), *ed(2).pk);
+    let last = d.events.iter().rfind(|e| e.kind == EV_CHANGED).unwrap();
+    assert_eq!((last.what, last.by, last.whom, last.flags & F_ALERT), (WHAT_NEW_OWNER, 0, 0, F_ALERT));
+}
+
 /// A restart with the note: nobody is signed in, the people are there.
 #[test]
 fn after_a_restart() {

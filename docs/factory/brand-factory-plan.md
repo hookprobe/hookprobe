@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # How the software factory takes in the brand factory: build plan
 
-**Status:** accepted by the operator 2026-12-28. Built: BF-0 to BF-4, BF-10, BF-12 and BF-14, and the checks for BF-7, BF-9 and BF-13. **Owner of what is open: the factory side (homepods).** It carries out [ADR 0091](../adr/0091-brand-brain.md). The formats
+**Status:** accepted by the operator 2026-12-28. Built: BF-0 to BF-5, BF-7, BF-10, BF-12 and BF-14, the guard of BF-8, and the checks for BF-9 and BF-13. How the three factories hang together: [One organism](README.md#one-organism-software-brand-and-films). **Owner of what is open: the factory side (homepods).** It carries out [ADR 0091](../adr/0091-brand-brain.md). The formats
 are in [the brand brain](../../brand/08-brand-brain.md), the evidence is in the [discovery report](../research/brand-factory-discovery-2026-12.md).
 
 **In one line:** the factory keeps its queue, judge, reviewer, traces and limits. It gains one folder of records, one check, and later two task types.
@@ -26,10 +26,8 @@ python3 -m unittest discover -s tools/brand -t tools/brand      # about 20 secon
 
 | Order | Where | What is ready | Needs a person for |
 |---|---|---|---|
-| BF-8, the guard before a deploy. **First**, because the new look is merged there and a rebuild would publish it | The website's repository | `pages.py DIR --map FILE --records ROOT --publish` ends with 1 while a page is not approved | Starting a deploy; saying that the search update is over |
-| BF-5, the website's check | The website's repository | `python3 tools/brand/lint.py --site DIR --allow FILE`: the counts in the file may only fall | - |
-| BF-7, page records | The website's repository | The format in [the brand brain](../../brand/08-brand-brain.md#pages), its check, and `pages.py` | Approving each page |
 | BF-6, runs write records | Here | The records in `brand/records/` to learn from | Accepting the amendment to ADR 0084; from 2027-01-28 |
+| BF-8, the rest: the way back, used once | The website's repository | The guard: a page that is not approved is not published | Starting a deploy; saying that the search update is over |
 | BF-9, BF-11, BF-13 | The website's repository | The production format and its check; `pages.py --competing` | Print is paused, so BF-9 takes the next set of social pictures and not the pin card |
 
 **Every month:** the factory's report has a section "The brand". Look again at each claim it lists, set `checked` to the day you looked, and lower the baseline if it says so.
@@ -115,6 +113,7 @@ is still under 32 KB.
 **BF-5. The website runs our check.** After BF-1. In the website's repository: one job that fetches this repository at a pinned commit and runs the
 word check, the style check and the record check on the website's folder. No secret.
 *Done when* a wrong name or an invented colour turns the website's pull request red, and moving the pin is one line.
+*Built 2026-12-29* in the website's repository.
 
 **BF-6. The task type `brand-record`.** After BF-1 and one month of records written by people. Files: `tools/factory/types/brand-record.json`, its prompt, its evaluation fixture,
 one line each in `NEW_FILES_ONLY_GLOBS` and `NEW_FILE_EXCEPTIONS`. It needs an amendment to ADR 0084, as `mc-ui-test` did.
@@ -126,13 +125,13 @@ one line each in `NEW_FILES_ONLY_GLOBS` and `NEW_FILE_EXCEPTIONS`. It needs an a
 
 **BF-7. Page records and the page check.** After BF-5. In the website's repository: records for the 45 pages that are not articles; the check of the brand brain, "Pages", on the built
 site. Articles are checked by the same code, without a record each.
-*Built 2026-12-29, here:* the record check (K2) and `tools/brand/pages.py` (K4, M1, M2). Tried on the 45 public pages of that day: it finds the six dead links. *Left:* the map, the records and the job in the
+*Built 2026-12-29, here:* the record check (K2) and `tools/brand/pages.py` (K4, M1, M2). Tried on the 45 public pages of that day: it finds the six dead links. The map, the records and the job run in the
 website's repository. The addresses in `known` may not vanish; a page that a server makes is saved into a folder first.
 *Done when* the check finds the six dead links known today, passes after they are repaired, and compares the addresses of a change with the live sitemap.
 
 **BF-8. Nothing is published without approval.** After BF-0 and BF-7. In the website's repository: pages and articles go out only in the state `approved`; a deploy refuses while a
 search update runs; one step takes the last deploy back.
-*Ready:* `pages.py --publish` refuses a page that is not approved or that states a claim past its day. *Left:* the deploy that calls it, the question to the search update, and the way back.
+*Ready:* `pages.py --publish` refuses a page that is not approved or that states a claim past its day. The deploy there refuses too. *Left:* the way back, used once.
 *Done when* an unapproved article stays unpublished in a test, and the way back was used once.
 
 **BF-9. One real production.** After BF-4. In the website's repository: the record format for productions, tried on a job that exists: the pin and its card, or, while print is paused, the next set of social pictures.

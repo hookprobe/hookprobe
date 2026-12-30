@@ -1216,6 +1216,45 @@ mod tests {
         }
     }
 
+    #[test]
+    fn one_flag_or_accuracy_is_not_read_into_its_neighbour() {
+        let mut b = [0u8; MESSAGE_SIZE];
+        b[0] = header(1);
+        b[2] = 10;
+        // the direction's half circle beside every value of the status above it and the speed range below
+        for status in 0..16u8 {
+            for low in 0..8u8 {
+                b[1] = status << 4 | low;
+                let Ok(Message::Location(m)) = decode(&b) else { panic!("not a location") };
+                assert_eq!(m.direction_deg(), Some(if low & 2 != 0 { 190 } else { 10 }), "flags {:#04x}", b[1]);
+                assert_eq!(m.height_type == HeightType::AboveGround, low & 4 != 0);
+                assert_eq!(m.speed_horizontal_cm_s(), if low & 1 != 0 { 6_375 } else { 0 });
+            }
+        }
+        // two accuracies to a byte, and the reserved half of the last byte that has one
+        (b[19], b[20], b[23]) = (0x5A, 0x3C, 0xF7);
+        let Ok(Message::Location(m)) = decode(&b) else { panic!("not a location") };
+        assert_eq!((m.horizontal_accuracy, m.vertical_accuracy, m.speed_accuracy, m.baro_accuracy, m.timestamp_accuracy), (0xA, 5, 0xC, 3, 7));
+    }
+
+    #[test]
+    fn a_pack_of_no_messages_is_a_pack_and_holds_none() {
+        let empty = [header(0xF), MESSAGE_SIZE as u8, 0];
+        assert_eq!(pack_messages(&empty).map(|p| p.count()), Ok(0));
+        assert_eq!(messages(&empty).count(), 0);
+    }
+
+    #[test]
+    fn the_beacon_walk_reaches_an_element_behind_a_long_one_and_takes_no_elements_at_all() {
+        assert_eq!(from_wifi_beacon_ies(&[]), None);
+        assert_eq!(from_wifi_beacon_ies(&[WIFI_IE_VENDOR]), None);
+        // sixty-two bytes of another element before ten of ours
+        let mut ies = [0u8; 62 + 10];
+        (ies[0], ies[1]) = (0x30, 60);
+        ies[62..].copy_from_slice(&[WIFI_IE_VENDOR, 8, 0xFA, 0x0B, 0xBC, ODID_APP_CODE, 9, header(0xF), 25, 0]);
+        assert_eq!(from_wifi_beacon_ies(&ies).map(|f| (f.counter, f.payload.len())), Some((9, 3)));
+    }
+
     // tiny fixed-capacity helpers so the tests stay allocation-free
     #[allow(non_camel_case_types)]
     struct heapless_vec {

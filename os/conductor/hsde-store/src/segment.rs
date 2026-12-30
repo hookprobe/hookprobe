@@ -10,7 +10,8 @@
 //!
 //! **What it does not hold:** losses, starts, and what was above a share. They stand in the notes of a [`crate::chapter`].
 //!
-//! **The layout is temporary** (`HSDESEG0`), as that of [`crate::pack`], until the figures of the A76 are there.
+//! **The layout is a lasting one** (`HSDESEG1`, 2026-12-30), with that of [`crate::pack`] in it: every later HSDE reads it, and
+//! `tests/lasting.rs` holds it to that. What an A76 needs for it was measured before (KR-13).
 //!
 //! | Bytes | |
 //! |---|---|
@@ -26,7 +27,7 @@
 //! ones is the duty of the encryption tag around a segment, as with [`crate::pack`].
 
 use crate::intake::{Clock, Event, Kind, BODY};
-use crate::log::Saved;
+use crate::log::{named, Saved};
 use crate::pack::{self, Values, BLOCK};
 
 /// The most events of one segment.
@@ -34,7 +35,7 @@ pub const MOST: usize = 65_536;
 /// Columns before the device: see [`split`].
 const FIXED: usize = 10;
 pub const COLUMNS: usize = FIXED + 1 + BODY;
-const NAME: &[u8; 8] = b"HSDESEG0";
+const NAME: &[u8; 8] = b"HSDESEG1";
 const HEAD: usize = 40;
 const LISTS: usize = HEAD + 8 * COLUMNS;
 const TIMES: usize = 24;
@@ -58,6 +59,37 @@ impl Column {
     }
 }
 
+/// The columns that somebody needs. The time and what kind of clock it is from are always read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Want(u32);
+impl Want {
+    pub const ALL: Want = Want((1 << COLUMNS) - 1);
+    /// Flags, when it came, and the distance to when it happened.
+    pub const TIME: Want = Want(1 | 0b1111 << 6);
+    /// The event's own number: start and sequence.
+    pub const NAME: Want = Want(0b111 << 3);
+
+    pub fn and(self, o: Want) -> Want {
+        Want(self.0 | o.0)
+    }
+    /// A column that does not exist adds nothing.
+    pub fn with(self, c: Column) -> Want {
+        Want(self.0 | c.at().map_or(0, |c| 1 << c))
+    }
+    fn has(self, c: usize) -> bool {
+        self.0 >> c & 1 == 1
+    }
+}
+
+/// `low <= column <= high`, or the opposite: a test that is made on the packed column's numbers, before any event is put together.
+#[derive(Clone, Copy, Debug)]
+pub struct Among {
+    pub column: Column,
+    pub low: u32,
+    pub high: u32,
+    pub not: bool,
+}
+
 /// An event with its number in the log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Numbered {
@@ -71,10 +103,12 @@ pub enum SegmentError {
     Events,
     /// The room for the bytes, or the memory to sort in, is too small.
     Room,
-    /// Not a segment of this layout, or it contradicts itself.
+    /// Not a segment, or it contradicts itself.
     Damaged,
+    /// Made by another version of HSDE, most likely a newer one: a name, a part, a kind or a schema that this one does not know.
+    Layout,
 }
-use SegmentError::{Damaged, Events, Room};
+use SegmentError::{Damaged, Events, Layout, Room};
 
 /// The times of a block or of a whole segment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,14 +120,22 @@ pub struct Times {
     pub undated: u32,
 }
 impl Times {
-    const NONE: Times = Times { first: u64::MAX, last: 0, undated: 0 };
+    pub(crate) const NONE: Times = Times { first: u64::MAX, last: 0, undated: 0 };
 
-    fn add(&mut self, s: &Saved) {
-        if s.event.clock == Clock::Unknown {
+    pub(crate) fn join(self, o: Times) -> Times {
+        Times { first: self.first.min(o.first), last: self.last.max(o.last), undated: self.undated.saturating_add(o.undated) }
+    }
+    /// 0 is the time of an event without one, and of no other ([`Event::sound`]).
+    fn add(&mut self, occurred: u64) {
+        if occurred == 0 {
             self.undated += 1;
         } else {
-            (self.first, self.last) = (self.first.min(s.event.occurred), self.last.max(s.event.occurred));
+            (self.first, self.last) = (self.first.min(occurred), self.last.max(occurred));
         }
+    }
+    pub(crate) fn with(mut self, occurred: u64) -> Times {
+        self.add(occurred);
+        self
     }
     /// Has a question for `from..to` to read this? Events without a time always count: it has to say how many there are.
     pub fn needed(&self, from: u64, to: u64) -> bool {
@@ -117,13 +159,13 @@ fn split(n: &Numbered) -> [u32; COLUMNS] {
     [flags, n0, n1, e.start, q0, q1, r0, r1, o0, o1, e.device, b0, b1, b2, b3, b4, b5, b6, b7]
 }
 
+/// The columns back as an event. [`Segment::pick`] has looked at all the rules of [`Event::sound`].
 fn join(c: [u32; COLUMNS], tenant: u16, kind: Kind, schema: u8) -> Option<Numbered> {
     let [flags, n0, n1, start, q0, q1, r0, r1, o0, o1, device, body @ ..] = c;
     let clock = [Clock::Unknown, Clock::Own, Clock::Network].into_iter().find(|c| *c as u32 == flags >> 8 & 3)?;
     let received = whole(r0, r1);
     let event = Event { kind, schema, clock, start, seq: whole(q0, q1), occurred: whole(o0, o1).wrapping_add(received), device, body };
-    let sound = flags >> 11 == 0 && event.sound();
-    sound.then_some(Numbered { number: whole(n0, n1), saved: Saved { event, source: flags as u8, tenant, observed: flags >> 10 == 1, received } })
+    Some(Numbered { number: whole(n0, n1), saved: Saved { event, source: flags as u8, tenant, observed: flags >> 10 == 1, received } })
 }
 
 /// Bytes taken one after another.
@@ -178,8 +220,8 @@ pub fn write(events: &[Numbered], sort: &mut [u32], out: &mut [u8]) -> Result<us
     let mut all = Times::NONE;
     for (b, part) in events.chunks(BLOCK).enumerate() {
         let mut t = Times::NONE;
-        part.iter().for_each(|n| t.add(&n.saved));
-        part.iter().for_each(|n| all.add(&n.saved));
+        part.iter().for_each(|n| t.add(n.saved.event.occurred));
+        part.iter().for_each(|n| all.add(n.saved.event.occurred));
         let at = LISTS + b * TIMES;
         out.put(at, &t.first.to_le_bytes())?;
         out.put(at + 8, &t.last.to_le_bytes())?;
@@ -247,20 +289,23 @@ pub struct Segment<'a> {
 impl<'a> Segment<'a> {
     pub fn open(bytes: &'a [u8]) -> Result<Segment<'a>, SegmentError> {
         let head: &[u8; HEAD] = bytes.first_chunk().ok_or(Damaged)?;
+        if named(head, NAME) == Some(false) {
+            return Err(Layout);
+        }
         let s = Segment { bytes, tenant: 0, kind: Kind::Flow, schema: 0, events: 0, times: Times::NONE };
         let (events, used) = (s.u32(8)? as usize, s.u32(12)? as usize);
         let [t0, t1, kind, schema] = s.u32(16)?.to_le_bytes();
-        let kind = Kind::ALL.into_iter().find(|k| *k as u8 == kind).ok_or(Damaged)?;
         if !head.starts_with(NAME) || !(1..=MOST).contains(&events) {
             return Err(Damaged);
         }
+        let kind = Kind::ALL.into_iter().find(|k| *k as u8 == kind && schema == 1).ok_or(Layout)?;
         let times = Times { first: s.u64(24)?, last: s.u64(32)?, undated: s.u32(20)? };
         let s = Segment { bytes: bytes.get(..used).ok_or(Damaged)?, tenant: u16::from_le_bytes([t0, t1]), kind, schema, events, times };
         // the front is read once here, so that a question can rely on it
         let mut all = Times::NONE;
         for b in 0..s.blocks() {
             let t = s.times(b)?;
-            all = Times { first: all.first.min(t.first), last: all.last.max(t.last), undated: all.undated.saturating_add(t.undated) };
+            all = all.join(t);
             if t.undated as usize > s.len(b) || (t.first > t.last) != (t.undated as usize == s.len(b)) {
                 return Err(Damaged);
             }
@@ -345,19 +390,54 @@ impl<'a> Segment<'a> {
 
     /// The events of one block, in the order they were saved. A block with a single event that is none is damaged as a whole.
     pub fn read<'m>(&self, block: usize, memory: &'m mut Columns) -> Result<impl Iterator<Item = Numbered> + use<'m>, SegmentError> {
-        for (c, to) in memory.iter_mut().enumerate() {
-            self.unpack(block, c, to)?;
+        self.pick(block, Want::ALL, &mut core::iter::empty(), memory)
+    }
+
+    /// As [`Segment::read`], but only events that pass every test, and only the columns that are wanted: **the other parts of an event
+    /// mean nothing.** When no event passes, only the tested columns were looked at. A column that is not read may be damaged
+    /// without a word.
+    pub fn pick<'m>(&self, block: usize, want: Want, tests: &mut dyn Iterator<Item = Among>, memory: &'m mut Columns) -> Result<impl Iterator<Item = Numbered> + use<'m>, SegmentError> {
+        let (n, mut read, mut keep) = (self.len(block), 0, [true; BLOCK]);
+        for t in tests {
+            let c = t.column.at().ok_or(Damaged)?;
+            let values = memory.get_mut(c).ok_or(Damaged)?;
+            if !Want(read).has(c) {
+                self.unpack(block, c, values)?;
+                read |= 1 << c;
+            }
+            for (k, v) in keep.iter_mut().zip(values.iter()) {
+                *k &= (t.low <= *v && *v <= t.high) != t.not;
+            }
         }
-        let (memory, tenant, kind, schema, n) = (&*memory, self.tenant, self.kind, self.schema, self.len(block));
+        let any = n > 0 && keep.iter().take(n).any(|k| *k);
+        for (c, to) in memory.iter_mut().enumerate().filter(|(c, _)| any && !Want(read).has(*c)) {
+            if want.and(Want::TIME).has(c) {
+                self.unpack(block, c, to)?;
+            } else {
+                // not 0, which no event has as its number
+                to.fill(1);
+            }
+        }
+        let (memory, tenant, kind, schema) = (&*memory, self.tenant, self.kind, self.schema);
         let event = move |i: usize| join(memory.each_ref().map(|c| c.get(i).copied().unwrap_or(0)), tenant, kind, schema);
-        let mut found = Times::NONE;
-        for i in 0..n {
-            found.add(&event(i).ok_or(Damaged)?.saved);
-        }
-        // the front is what questions skip by, so it has to be true
-        if found != self.times(block)? {
+        if any {
+            // every event is one, also those that are not given out; and the front is what questions skip by, so it has to be true
+            let mut found = Times::NONE;
+            let [flags, _, _, _, q0, q1, r0, r1, o0, o1, ..] = memory;
+            for (((((((f, q0), q1), r0), r1), o0), o1), _) in flags.iter().zip(q0).zip(q1).zip(r0).zip(r1).zip(o0).zip(o1).zip(0..n) {
+                let occurred = whole(*o0, *o1).wrapping_add(whole(*r0, *r1));
+                let clock = f >> 8 & 3;
+                if f >> 11 != 0 || clock == 3 || (clock == 0) != (occurred == 0) || *q0 | *q1 == 0 {
+                    return Err(Damaged);
+                }
+                found.add(occurred);
+            }
+            if found != self.times(block)? {
+                return Err(Damaged);
+            }
+        } else if block >= self.blocks() {
             return Err(Damaged);
         }
-        Ok((0..n).filter_map(event))
+        Ok((0..if any { n } else { 0 }).filter(move |i| keep.get(*i).is_some_and(|k| *k)).filter_map(event))
     }
 }

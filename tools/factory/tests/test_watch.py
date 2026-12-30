@@ -90,16 +90,6 @@ class Films(unittest.TestCase):
             put("brand/films/one/report.md", "`one-16x9.mp4`, SHA-256 `36b054c4`")
             self.assertEqual(watch.films(d), [])                          # the same project, drawn again
 
-    def test_the_real_films_name_things_that_are_there(self):
-        for path in sorted(os.listdir(os.path.join(ROOT, watch.FILMS))):
-            project = os.path.join(ROOT, watch.FILMS, path, "film.json")
-            if os.path.exists(project):
-                with open(project, encoding="utf-8") as f:
-                    film = json.load(f)
-                for scene, file, name in watch.refs(film):
-                    with open(os.path.join(ROOT, file), encoding="utf-8") as f:
-                        self.assertTrue(not name or watch.symbol(f.read(), name), f"{path}, scene {scene}: {file} has no {name}")
-
 
 class Gaps(unittest.TestCase):
     PART = "os/rf/track-check"

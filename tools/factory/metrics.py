@@ -33,6 +33,7 @@ What D9 asks for, and what is reported:
   the brand (section 10)           tools/brand/lint.py --figures, at the day of the report: records per state, what
                                    somebody should look at again, drift; runs the brand check stopped; pull requests
                                    on brand files that were closed without a merge
+                                   tools/factory/links.py figures: code, claims, films, pictures and pages (A7)
 """
 import argparse
 import datetime
@@ -443,6 +444,31 @@ def brand_figures() -> str:
     return run_cmd([sys.executable, "-I", os.path.join(ROOT, "tools", "brand", "lint.py"), "--figures"]).decode()
 
 
+@functools.lru_cache(maxsize=1)
+def link_figures() -> str:
+    return run_cmd([sys.executable, "-I", os.path.join(ROOT, "tools", "factory", "links.py"), "figures", "--root", ROOT]).decode()
+
+
+def link_lines(compute=None) -> list:
+    """What holds the software, the brand and the films together, and what hangs loose (ADR 0084 A7)."""
+    try:
+        f = json.loads((compute or link_figures)())
+        states = lambda d: ", ".join(f"{s} {n}" for s, n in sorted(d.items())) or "none"  # noqa: E731
+        return [f"- what we say, connected to the code that makes it true: {f['with_code']} of {f['claims']}; code changed since somebody last compared: {len(f['changed'])}"
+                + (f" ({', '.join(f['changed'])})" if f["changed"] else ""),
+                f"- proven, but in no film, picture or page yet: {len(f['unused'])}" + (f" ({', '.join(f['unused'])})" if f["unused"] else ""),
+                "- of these, an idea for a film is there for: " + ("; ".join(f"{c} (scenario {', '.join(n)})" for c, n in f["ideas"].items()) or "none"),
+                f"- films: {states(f['films'])}; ways to move: {states(f['techniques'])}; to draw again, because what they show has changed: {len(f['redraw'])}" + (f" ({', '.join(f['redraw'])})" if f["redraw"] else "") + f"; scenes that stand on nothing: {len(f['loose'])} of {f['scenes']}" + (f" ({', '.join(f['loose'])})" if f["loose"] else ""),
+                f"- guides connected to the code that their steps stand on: {f['guides']}; to read again, because it changed: {len(f['reread'])}" + (f" ({', '.join(f['reread'])})" if f["reread"] else ""),
+                "- planned, and already in a film, a picture or a page: " + ("; ".join(f"{c} ({', '.join(u)})" for c, u in f["waiting"].items()) or "nothing"),
+                "- said with less than a proof on the device, so a run there helps the films most: " + ("; ".join(f"{k}: {', '.join(v) or 'none'}" for k, v in f["wanted"].items())),
+                "- waiting for the operator: " + "; ".join(f"{k} {n}" for k, n in f["waits"].items()) + ". The list: `python3 -I tools/factory/links.py waiting`",
+                f"- parts of the brand that nothing connects yet: {', '.join(f['strangers']) or 'none'}. Every part: `python3 -I tools/factory/links.py parts`",
+                f"- new in the last month and named by no claim: {f['new']['tests']} tests, {f['new']['runs']} runs on the device. What to say or show next: `python3 -I tools/factory/links.py news`"]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as e:
+        return [f"- how the software, the brand and the films hang together: not checked ({type(e).__name__})"]
+
+
 def closed_brand_prs(month: str, repo: str, gh) -> tuple:
     """(the month's pull requests on brand files that were closed without a merge, how many could not be judged)"""
     a, b = month_range(month)
@@ -452,7 +478,7 @@ def closed_brand_prs(month: str, repo: str, gh) -> tuple:
     return brand, sum(p["changedFiles"] > LISTED and p["number"] not in brand for p in prs) + (len(prs) >= LIST_CAP)
 
 
-def brand_section(month: str, in_month: list, repo: str, gh=None, compute=None) -> list:
+def brand_section(month: str, in_month: list, repo: str, gh=None, compute=None, links=None) -> list:
     """Section 10 (BF-12 of docs/factory/brand-factory-plan.md): what waits for a person, and what was stopped."""
     out = ["## 10. The brand"]
     try:
@@ -467,6 +493,7 @@ def brand_section(month: str, in_month: list, repo: str, gh=None, compute=None) 
             out.append(f"- records that cannot be read: {f['unread']}")
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:
         out.append(f"- records and drift: not checked ({type(e).__name__})")
+    out += link_lines(links)
     judged = [s for s in in_month if s.get("brand")]
     out.append(f"- factory runs that the brand check stopped: {sum(s['brand'] != 'pass' for s in judged)} of {len(judged)} it judged")
     what = "pull requests on brand files, closed without a merge"

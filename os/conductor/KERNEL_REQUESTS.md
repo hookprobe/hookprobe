@@ -1089,6 +1089,8 @@ It checks its own answers: `wrong` must be 0.
 **Not needed:** a new role for a worker core, an isolated server, anything in the shipping image. **The CM5 run needs the operator's word in
 HomePods' session.**
 
+**Answered by the kernel session, 2026-12-29 21:35Z: done.** 36 rows, none wrong. The table is in section 4 of the design. The interleaved layout stays, with the exact width.
+
 ## KR-14 — Rights of installed programs (2026-12-29)
 
 The operator accepted ADR 0095 on 2026-12-29. Asked now: a review of `docs/adr/0095-rights-of-installed-programs.md`, and the rights check first in `feat/apps`.
@@ -1096,6 +1098,7 @@ The operator accepted ADR 0095 on 2026-12-29. Asked now: a review of `docs/adr/0
 | # | Question or work | Note |
 |---|---|---|
 | 1 | Can the kernel check each of the five rights without trusting the program? | D2. The amounts are first values; please lower them where memory asks for it |
+| 1a | The sixth right, `Memory` | Asked by the kernel session, accepted by the operator 2026-12-30. The format's half is on `agent/app-rights-memory`; both halves land together |
 | 2 | Read the rights in `hal::workload` | The area is bytes 72 to 208 of the manifest, inside the part that must be zero today. `app-rights` has no dependency and no unsafe code |
 | 3 | A web page's ticket and the head of its answer | D3. Both are the kernel's work, never the program's |
 | 4 | Where a program runs that is not ours | D5, open. On a worker core it needs an amendment to ADR 0060 |
@@ -1119,6 +1122,18 @@ The operator accepted ADR 0095 on 2026-12-29. Asked now: a review of `docs/adr/0
 3. They fit. The clock has three states: not set, set from the board's clock, confirmed by the network. `Clock` has these three.
 4. Agreed, one queue for each source.
 
-**Follows for the record, not built:** the start is 32 bits there and 64 here; 0 has to mean "unknown"; two starts with the same number must not be taken for one.
+**Settled 2026-12-30:** the record keeps 32 bits for the start. The kernel sends the low 32 of its count, or 0 when it has none or the count is past 32 bits. 0 means "unknown", for the start and for the device. Two starts that both say 0 are not taken for one: the log marks each start itself (tested). The kernel can build the queue.
 
 **Added by K-NIR, open:** which number of a device outlives a restart (without it neither the refill of the graph nor erasing one person works); a way in for names of websites, which do not fit the 32 bytes; and whether a flood rule stops a scan before it reaches such a queue, and at what rate.
+
+## KR-16 — Keys and sealing for HSDE (2026-12-30)
+
+**A proposal to look at.** The keys need the operator's yes before anything is built. Design: "Sealing" and "Keys" in section 4 of `docs/design/hsde-architecture-2026-12-29.md`.
+
+| # | Question | Note |
+|---|---|---|
+| 1 | Can the kernel seal a page of 4,096 bytes in place: 4,032 of data, 64 for nonce, check value and the key's number? | `hsde_store::seal::Seal`, two functions. The form of `idstore` fits, `HQKSEAL1` does not |
+| 2 | Can it hold two generations of a key for the machine and for each tenant, and really overwrite one? | 64 bytes a tenant. Not in HPSF: that writes to a new place |
+| 3 | How long does one page take on a CM5, sealed and opened? | A question can open hundreds of pages. No figure yet |
+| 4 | Can a factory reset destroy these keys in the same step as the numbers of the devices? | Agreed earlier for the events; with this it is the keys |
+| 5 | Is there a number outside of the disk that only goes up? | Against a whole disk put back as it was. Can wait |

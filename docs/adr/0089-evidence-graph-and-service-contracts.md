@@ -477,7 +477,7 @@ a finding about the network, not a silent gap.
    - Limits: one client, one flow, 10 s runs; the receiving host was busy during boots 6 to 12, so the
      second day's loss figures are an upper bound. **Closed for one client. Many clients at once stays open.**
 
-## Amendment A3 — D6: the learning record (list accepted 2026-12-24; on the host, in no image)
+## Amendment A3 — D6: the learning record (list accepted 2026-12-24; in the shipping image since 2026-12-30)
 
 **Decided by the operator, 2026-12-24:** the reasons are the closed list D6 named, and "other" carries no
 text. The rest of this amendment is how that is stored; it is built and tested on the host and waits for
@@ -534,7 +534,7 @@ the kernel's side.
 - **Not built, open:** the export the owner starts.
 - **Mission Control's control is built (#2923, #2934):** "Was this right?" on the incident view, two taps,
   three verdicts and five reasons, no text box, shown only where the device states `graph_labels`.
-  Tested in a browser against a simulated device; **not seen on a device.** Not on a detection's row yet.
+  Seen on a CM5 on 2026-12-30, on an incident and on a detection (#3343).
 
 ## Amendment A4 — detections stay in the kernel; the graph answers one question about them (proposed 2026-12-25)
 
@@ -564,13 +564,13 @@ reads and decides nothing. Three passes over the edge table, 4 KiB of stack.
 - **Mission Control's view is built (#2946):** a "Network history" card on the incident view, read-only,
   shown only where the device states `graph_explain`. An `Inferred` name is shown as "Probably …,
   inferred from a DNS answer" (D2 rule 3 on the page). No time is shown: an edge's time counts from the
-  device's start. Tested in a browser against a simulated device; **not seen on a device.**
+  device's start. Seen on a CM5 on 2026-12-30, on five of five incidents (#3343).
 - **Known limit:** the graph forgets after 7 days and the alert ring does not. An incident older than the
   window is explained by its detections only; the answer then holds no edges, which is true, not a fault.
 - **Recoveries** (`caused by`, `restored` in D1) wait for KN-3: there is no cause to record while the
   dependency verdict is in shadow.
 
-## Amendment A5 — people in the graph: user, session, sign-in (direction accepted 2026-12-28; the table is on the host, in no image)
+## Amendment A5 — people in the graph: user, session, sign-in (direction accepted 2026-12-28; in the shipping image since 2026-12-30)
 
 [ADR 0092](0092-identity-and-access-on-heqk.md) D8 needs this before a sign-in can be a node. **Direction
 accepted by the operator, 2026-12-28; HomePods agreed to the kernel's side the same day.** The step after "it
@@ -664,8 +664,8 @@ The last one shortens a response the most: it gives the list of sessions to end.
 | 4. "Who and from where" in Mission Control | K-NIR | Browser test; hidden where the device does not offer it. **Done 2026-12-29 against a simulated device** |
 
 **Step 4 as built** (`SignIns.tsx`): "Who signed in" in Administration, under "Identity and access", and a link to it from
-an incident's device. The format of `GET /api/graph/access` was agreed with HomePods on #2664 (2026-12-29); the route is
-not merged yet and the page has **not been seen on a device.** Shown only where the device states `graph_access`.
+an incident's device. The format of `GET /api/graph/access` was agreed with HomePods on #2664 (2026-12-29); the page
+was seen on a CM5 on 2026-12-30 (#3343). Shown only where the device states `graph_access`.
 
 **Step 2 as built** (`neuro_core::accesstab`, wire format 0.10): `CMD_ACCESS_EVENTS` writes, `CMD_ACCESS` answers for
 one session, a user, a source or a target. It equals a plain list over 100,000 random events, and 18 of its rules
@@ -811,17 +811,49 @@ and "who else used this" is asked of the kernel as `GET /api/graph/users` (K7).
 
 ### A6.3c · The graph goes into the shipping image (operator, 2026-12-29)
 
-Asked whether the graph goes into the shipped product, the operator said yes. D10 kept it out until then. The yes does not waive a gate, and it does not cover HSDE.
-**HomePods builds it and says when it is ready.** What this record shows as open for it:
+Asked whether the graph goes into the shipped product, the operator said yes, to K-NIR and to HomePods. **It is in the shipping image since 2026-12-30** (#3343).
+It is the graph as described here, observe only; no new kinds of edges, and not HSDE.
 
-| Open | Whose |
+**What HomePods measured before** (#3343, #2664): the image grows by 81,928 bytes and 167,256 are left. On a CM5, one hour under load:
+
+| | |
 |---|---|
-| A test that a walk with `Inferred` edges raises no alert and changes no verdict (D10) | HomePods |
-| On the CM5: many clients, the sweep and slot reuse, `explain` on a full table | HomePods, with the operator at the bench |
-| The image size, and the kernel's memory with 1,088 KiB for the server | HomePods |
-| Erasing one device | **The graph's side is built:** `CMD_FORGET` takes what the device did, and the addresses and names only it used. To do: the call from the owner's "erase", the names in the kernel's own record, and events of the device that still wait |
+| Events | 96,761, none bad, none dropped |
+| Slowest call of the server | 196 µs (98 µs in the bench runs of A2.5, with one client; the budget is 5 ms) |
+| `GET /api/graph/explain`, 40 detections | 1 to 3 ms each, over the network |
+| Faults, timeouts, resets | 0 |
+| In a browser on the device | "Network history", "Who signed in", "Was this right?"; an answer still stood on its detection after a restart |
 
-The graph is in memory, holds 7 days and is empty after a restart. So it can ship before HSDE, whose events must not be stored in a shipped image before they can be erased (A6.4).
+**What is still open**
+
+| Open | What it means until then | Whose |
+|---|---|---|
+| The test of D10 that a walk with `Inferred` edges raises no alert and changes no verdict | **The sources are checked in CI since 2026-12-30** (below). A row in QEMU, with a real walk, the alert ring and the verdicts before and after, is still missing | HomePods |
+| The sweep of a full table, `explain` on a full table, reuse of a device's slot, many clients at once: on the CM5 | On a host and in QEMU only. The sweep needs a bench image with `graphtab` | HomePods |
+| Erasing one device: a route for the owner, over `CMD_FORGET` | Only the factory reset erases, and that erases everything | HomePods |
+| `GET /api/graph/users` over `CMD_USERS`; protocol and source port of a detection (K2) | The page cannot say which other devices used an address, only how many | HomePods |
+| The QUIC tap is not in the shipping image | A name over HTTP/3 is `Inferred` from the DNS answer, never said by the connection | HomePods, with check 3 |
+| Wired devices are not in the feed; `explain` takes IPv4 destinations only | For them "Network history" says that nothing is kept | HomePods |
+| `CMD_OUTCOME` has no sender (A3) | The learning record holds the owner's answers and not what happened after an action | HomePods |
+| The owner's export of the learning record (A3) | Not built, and it has no route | K-NIR and HomePods, when the operator wants it |
+| After a restart the graph is empty | Up to 7 days of history are gone. The refill is ready on the host (A6.5) and waits for HSDE | Conductor, HomePods |
+
+**Closed by K-NIR on 2026-12-30:**
+- **"Only observes" is checked on every pull request** (`tools/ci/graph_observe_check.py`, gate g0, under a second). It holds two lists against the kernel's sources: what the graph's
+  four files may call, and which files may ask the graph for what. A graph that begins to block or alert, or a detector that begins to read the graph, is a new name and fails
+  until somebody adds it in review. On this day no rule, verdict or policy read the graph, and the graph called none of them. It reads names in the sources; it does not
+  follow a value that an allowed reader passes on.
+- **"Where else did this device try to go?"** One button under "Network history" reads the walk that the image already serves, and shows three lists: names the device asked
+  for and tried, names it tried without asking, and names it only asked for ("tried": the graph holds a connection's start, not its answer; Mission Control's finding, #3351). The last two are kept apart because an `answered` edge belongs to no device: it says
+  that an address has a name, not that this device used it. Tested in a browser against a simulated device, **not seen on a device.**
+- **The tests of the graph run in CI.** Until this day nothing in CI ran the tests of `neuro-core`, `neuro-dp`, `neuro-l1` and `neuro-ownnet`, and a pull request
+  that changed only `el0-graph` ran no test at all.
+
+**A server on the internet is another case (K-NIR's view, 2026-12-30, not decided).** The yes is about the device at the customer's site. There the graph starts at a device of
+the home, and the source of an event has to hold a lease. On a server the sources are strangers without limit: one scanner would fill the tables, and `explain` has no device
+to start from. So no incoming connection goes into the graph there. Two smaller things would fit: the server's **own** outgoing connections, and who signed in from
+which outside address (A5, built). An outside source in HSDE needs a limit of its own first: the number table (A6.3) charges a place to a device of the home, and would
+charge all strangers to one.
 
 ### A6.4 · What is kept, and for how long (operator, 2026-12-29)
 
@@ -869,6 +901,8 @@ over device-to-device mesh.
 
 ## State of the work against D10's gates (2026-12-20)
 
+**The graph is in the shipping image since 2026-12-30; what is open today is in A6.3c.** Below is the record as it grew.
+
 A record, not a decision. It is what HomePods' bench tests show today, read against D10, so that what is
 still open is in one place. Everything below is behind bench features (`svcdeps`, `quictap`); each pull
 request carried the shipping payload hash, unchanged.
@@ -896,7 +930,7 @@ request carried the shipping payload hash, unchanged.
 | The probes fit the access-point loop's budget | **Passed on the CM5:** 1,659 µs worst against 3.9 ms |
 | The 1,000-injection campaign and the ADR 0023 matrix unchanged | **Not run with the resolver acting.** It cannot be until KN-3 leaves shadow |
 | An old warm-reset snapshot reads as "no cause" | **Open**, with KN-3 |
-| No alert, notification or enforcement from an `Inferred` edge | **Holds by construction, no test yet.** The graph server returns edges and decides nothing; nothing in the reflex or the supervisor reads it (D4). The one `Inferred` edge today is a joined name. **Open, HomePods:** a row that shows a walk with `Inferred` edges raises no alert and changes no verdict |
+| No alert, notification or enforcement from an `Inferred` edge | **Checked in CI on the sources since 2026-12-30** (A6.3c). The graph server returns edges and decides nothing; nothing in the reflex or the supervisor reads it (D4). The one `Inferred` edge today is a joined name. **Open, HomePods:** a row that shows a walk with `Inferred` edges raises no alert and changes no verdict |
 | A server with only the `Inferred` capability cannot write another class | **Passed on the host** (2026-12-24, wire format 0.6): `CMD_EVENTS_INFERRED` applies only a joined name; every other kind is refused, counted (`events_refused`) and stores nothing (`tests/graphsrv.rs`). No such writer exists yet: the kernel is the only caller and uses `CMD_EVENTS`. **Open, HomePods:** route a second writer's channel to this command when one exists |
 
 **D7, as the operator decided for the bench on 2026-12-20** (recorded by HomePods in #2658; repeated here

@@ -1133,15 +1133,58 @@ code "now lives under" it, "the contract is" there), `docs/architecture/Readme.m
 
 Declining a finding is closing its issue: it is never filed again.
 
+## One organism: software, brand and films
+
+The software factory, the brand factory and the motion graphics share one repository, one gate, one queue and one report.
+What connects them is a chain (ADR 0084 Amendment A7):
+
+```
+code  ->  claim  ->  film, picture, page  ->  people
+  ^         |                 |
+  +---------+-----------------+   what is changed, loose, missing or new comes back
+  |
+  +--->  guide: the steps that people follow
+```
+
+| When | What happens | Where |
+|---|---|---|
+| Code changes | The pull request is told which claims, films, techniques and guides it touches. It fails only if named code is gone | gate g0, step "connections" |
+| A claim changes | The same, for everything that uses it. Its proof must be there (rule K3) | gate g0 |
+| A new claim | It needs the code that makes it true, or the reason why no single place does | [`connections.json`](connections.json) |
+| A guide is written | Name the code that its steps stand on, under `guides`, with the day of the comparison. No gate asks for it | [`connections.json`](connections.json) |
+| A film idea is written | A scenario in [`brand/storyboards/`](../../brand/storyboards/README.md) stands on a claim and names its fact in the code: both must be there. Later changes are told | gate g0 |
+| A film, picture or page is made | It takes approved claims, and a scene names its proof (ADR 0096 D5): code that it names must be there | gate g0 |
+| Every week | Approved films whose proof changed; claims whose code changed since somebody last compared, and techniques of the motion library that show something which changed, and guides whose code changed (one issue a month for all) | `factory-watch.yml` |
+| Work on a film begins and ends | It takes the lessons that name its files, and gives back a mistake that came twice | the two motion skills, `lessons.py match` |
+| Every month | What hangs together and what hangs loose, in both directions; which proof on the device the films need most; what waits for the operator | the report, section 10 |
+
+```
+python3 -I tools/factory/links.py show port-scan-detection   # one claim: its code, its proof, and what uses it
+python3 -I tools/factory/links.py parts                      # every part of the three factories, and what reads it
+python3 -I tools/factory/links.py waiting                    # what waits for the operator, and which proof the films wait for
+python3 -I tools/factory/links.py news                       # new tests and runs that no claim names: what to say or show next
+python3 -I tools/factory/links.py check --base origin/main   # what my change touches
+```
+
+**When g0 says that code is gone:** correct the line it names in `connections.json`. If the product no longer does this, the claim is
+not true either: say so in the pull request, and the brand side withdraws it.
+**When it names a guide:** do the steps, or read them against the code. Then set its `checked` in `connections.json` to today.
+**When the monthly issue names a claim:** compare the sentence with the code. Still true: set `checked` in its record to today. Not true: propose a new
+record, and look at each film, picture and page beside it.
+
+Who does what: [How the software factory manages the brand](../../brand/07-factory.md). How a film is made:
+[Motion](../../brand/10-motion.md) and [the motion library](../../brand/11-motion-library.md).
+
 ## The weekly watch
 
-Built 2026-12-29 (ADR 0084 Amendment A5). `.github/workflows/factory-watch.yml`, Tuesdays 04:43 UTC and on demand
-from `main`, runs `tools/factory/watch.py`. No model. It looks at two things that no gate sees, and files **at most
+Built 2026-12-29 (ADR 0084 Amendments A5 and A7). `.github/workflows/factory-watch.yml`, Tuesdays 04:43 UTC and on demand
+from `main`, runs `tools/factory/watch.py` and `links.py`. No model. It looks at three things that no gate sees, and files **at most
 one new issue** without a label, by the finder's rules above.
 
 | Look | What it compares | By hand |
 |---|---|---|
 | Films | what an approved film's scenes name as proof, now and when it was last drawn (an approval draws nothing) | `python3 -I tools/factory/watch.py films --root . --all` (`--all`: proposals too) |
+| Claims | the code behind each claim, now and when somebody last compared the two (`checked` in its record) | `python3 -I tools/factory/links.py claims --root . --month 2026-12` |
 | Tests of `os/rf` | which faults, put in one at a time, a part's own tests do not notice. Three parts a week in turn, on the week's number | `cd os/rf && cargo mutants -p track-check --profile release` |
 
 - **A film** counts once for each version of it: the issue's marker is made of the file and the commit of its last

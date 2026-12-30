@@ -1,7 +1,8 @@
 # =============================================================================
-# factory-watch.yml — two weekly looks at what no gate sees (ADR 0084, Amendment A5; tools/factory/watch.py). No model.
+# factory-watch.yml — three weekly looks at what no gate sees (ADR 0084, Amendments A5 and A7; tools/factory/watch.py and links.py). No model.
 #
 #   films   an approved film (ADR 0096) whose proof has changed since it was made: a screen it shows, a function it explains
+#   claims  a sentence we say about the product whose code has changed since somebody last compared the two. One issue a month
 #   gaps    three parts of os/rf in turn: `cargo mutants` puts faults into a part, one at a time, and runs its tests.
 #           What no test notices is a finding
 #
@@ -28,6 +29,7 @@ on:
     paths:
       - ".github/workflows/factory-watch.yml"
       - "tools/factory/watch.py"
+      - "tools/factory/links.py"
       - "tools/factory/eval/rf_test_faults.py"
       - "tools/factory/tests/data/track_check_counters.rs"
 
@@ -44,7 +46,7 @@ env:
 
 jobs:
   look:
-    name: "films, and whose turn it is"
+    name: "films, claims, and whose turn it is"
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -58,6 +60,10 @@ jobs:
           python3 -I tools/factory/watch.py films --root . > found/films.json
           echo "approved films with a finding:"; cat found/films.json
           echo "all films, proposals too (told here, never filed):"; python3 -I tools/factory/watch.py films --root . --all
+      - name: What we say, and the code behind it
+        run: |
+          python3 -I tools/factory/links.py claims --root . --month "$(date -u +%Y-%m)" > found/links.json
+          cat found/links.json
       - id: turn
         env: { EVENT: "${{ github.event_name }}", PART: "${{ inputs.part }}" }
         run: |
@@ -65,7 +71,7 @@ jobs:
           [ "$EVENT" = pull_request ] || parts=$(python3 -I tools/factory/watch.py parts --root . --week "$(( $(date -u +%s) / 604800 ))" --part "$PART")
           echo "parts=$parts" | tee -a "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
-        with: { name: found-films, path: found/films.json, retention-days: 7 }
+        with: { name: found-films, path: found/*.json, retention-days: 7 }
 
   measure:
     name: "faults in ${{ matrix.part }}"
@@ -101,14 +107,15 @@ jobs:
           [ "$at" != "$PART" ] || { echo '[]' > "$RUNNER_TEMP/found/gaps.json"; echo "name=found-$(basename "$PART")" >> "$GITHUB_ENV"; exit 0; }
           python3 -I tools/factory/watch.py gaps --root . --part "$PART" --missed "$out/missed.txt" --tried "$tried" > "$RUNNER_TEMP/found/gaps.json"
           echo "name=found-$(basename "$PART")" >> "$GITHUB_ENV"
-      # Only on a pull request: the fault check of the type rf-test (A6), with the list just measured and the real tool. The
-      # example must pass; a test that asserts nothing about the faults must not.
+      # Only on a pull request: the fault check of the type rf-test (A6), with the real tool and a fixed list: the
+      # faults that no test noticed until #3348. The example must pass; a test that asserts nothing about the faults must not.
       - name: The fault check, tried on a good and on a weak test
         if: github.event_name == 'pull_request'
         run: |
           set -euo pipefail
+          python3 -I tools/factory/watch.py gaps --root . --part os/rf/track-check --missed tools/factory/tests/data/track_check_faults.txt > "$RUNNER_TEMP/fixed.json"
           python3 -I -c 'import json,sys; f=json.load(open(sys.argv[1]))[0]; print(json.dumps({"issue": {"body": "\n".join(f["body"])}}))' \
-            "$RUNNER_TEMP/found/gaps.json" > "$RUNNER_TEMP/event.json"
+            "$RUNNER_TEMP/fixed.json" > "$RUNNER_TEMP/event.json"
           T=os/rf/track-check/tests; mkdir -p "$T"
           check() { python3 -I tools/factory/eval/rf_test_faults.py --root . --test "$T/counters.rs" --event "$RUNNER_TEMP/event.json" --show; }
           cp tools/factory/tests/data/track_check_counters.rs "$T/counters.rs"; check

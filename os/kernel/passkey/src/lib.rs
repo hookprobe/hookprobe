@@ -187,7 +187,7 @@ fn client_data_ok(raw: &[u8], kind: &str, expect: &Expect) -> Result<[u8; 32], R
     if !json::is_base64url(c.challenge.as_bytes(), expect.challenge) {
         return Err(Refused::Challenge);
     }
-    if c.origin != expect.origin {
+    if !json::is_origin(c.origin, expect.origin) {
         return Err(Refused::Origin);
     }
     if c.cross_origin {

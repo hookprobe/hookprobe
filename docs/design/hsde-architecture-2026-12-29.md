@@ -135,14 +135,15 @@ Every event has: `id` (device, start number, counter), `kind`, `schema`, `tenant
 - **"At once" has one limit (decided by the operator 2026-12-29):** the first alert, action or sign-in is saved at once. While more follow, all of them are saved together once a second. Without this a flood of alerts could wear out the disk. A power cut then costs at most the last second of them, and only during such a series.
 - Memory: 440 bytes for each place in the lanes, five kinds together. 1,024 places are 0.45 MB.
 
-**Saving the newest events is built too** (`hsde-store::log`, 2026-12-29, on the build host, in a temporary layout):
+**Saving the newest events is built too** (`hsde-store::log`, 2026-12-29, on the build host):
 
 - A ring of pages in HPSF. A batch and the head that names it last together or not at all; no journal.
 - A failed save is repeated with the same batch at the same places, so no event is there twice, also when the failed save had reached the disk.
 - Every start leaves a mark. An answer over this place has to say that events may be missing there which nobody counted.
 - **Tested with a power cut after every write** of two series of saves, unconfirmed writes lost, kept or torn: what is found is always a whole save, and never less than the last confirmed one. A store that fails at each step in turn loses and doubles nothing. *This is a simulated disk. A physical power cut stays a gate of its own.*
 - **One small save writes 27 blocks of 4 KiB** (measured on that disk), as the estimate of 26 in section 6 assumed.
-- The layout holds events as they come, 80 bytes each. The packed one follows after the figures of the A76 (KR-13).
+- The layout holds events as they come, 80 bytes each. The packed form is that of the chapters (below); the log keeps events as they came.
+- **On a small or full volume (2026-12-30):** HPSF gives old blocks back only when it is asked. Saves and clearings run inside `Fs::run`, which undoes a failed one; then the volume is asked and the same save is done again. Tested over 150 rounds on a volume of 1 MB, with the power cut between the two.
 
 ## 4. Storage format (deliverable 4)
 
@@ -151,7 +152,7 @@ Every event has: `id` (device, start number, counter), `kind`, `schema`, `tenant
 | Segment | One tenant, one kind, up to 65,536 events, never changed | Deleting by age or tenant drops whole segments |
 | Block | 1,024 values of one column | Fits the working memory |
 | Packing | Constant, list with numbers, difference to the smallest value; bits as needed; rare large values beside the block | Whole numbers only; choice by size per block |
-| Bit layout | **Interleaved** (32 lanes of 32 values, after FastLanes) | Measured on the Mac: about twice as fast to read as the plain layout (`hsde-store`, the same numbers in both). To be confirmed on the A76 before the format is fixed |
+| Bit layout | **Interleaved** (32 lanes of 32 values, after FastLanes) | **Confirmed on the CM5 (KR-13, 2026-12-29):** on a worker core 3.5 to 5.6 times as fast to unpack as the plain layout, on core 0 without vector instructions about twice. Numbers keep their exact width: 12 bits are not slower than 16 |
 | Text | List of texts per segment; long rare texts packed with an existing small library | |
 | Index | Smallest and largest time per block; the sorted address list, which says exactly whether an address is there | A filter would only save reading that list |
 | Prepared answers | A sum per block for counted columns; one line per relation (K-NIR's edge kinds), sorted by both ends | Measured on data shaped like a home: 2 bytes an event; 14 to 480 times faster than reading the events |
@@ -162,13 +163,22 @@ Every event has: `id` (device, start number, counter), `kind`, `schema`, `tenant
 | Protection | Each segment is encrypted and checked as a whole block group (ChaCha20-Poly1305 or AES-GCM from the libraries that heqk already uses) under the tenant's key. **The kernel holds the keys and seals; HSDE names the segment and never gets a key** (agreed with the kernel session 2026-12-29) | Deleting the key deletes the data, copies too |
 | Changing things | A small table by key (verdicts, blocks, lists) | Events stay as they were |
 
+**Measured on a CM5** (kernel session, KR-13, 2026-12-29; million numbers a second, the middle of three runs, tables in memory, no disk, no traffic, one start; no wrong answer in 36 rows):
+
+| Core | Pack | Unpack, interleaved | Filter | Group |
+|---|---|---|---|---|
+| Worker, with vector instructions | 108 to 119 | 1,453 to 2,563 | 1,490 to 1,752 | 303 to 327 |
+| Core 0, without | 80 to 99 | 368 to 511 | 333 to 434 | 176 to 208 |
+
+Grouping is the narrow place, not unpacking. *These are the building blocks alone. A whole question has not run on a CM5.*
+
 **No separate journal.** HPSF saves several blocks together or not at all. The newest events are saved as small blocks and replaced by the
 full segment in one step. A journal would only shorten the time that a power cut can cost; that time is set by the save interval instead.
 *This differs from the brief (4.1), and is a decision for the operator.*
 
 **No background merging of large files.** Small segments of one hour are joined once at most.
 
-**A segment is built, in memory** (`hsde-store::segment`, 2026-12-29, on the build host, in a temporary layout):
+**A segment is built, in memory** (`hsde-store::segment`, 2026-12-29, on the build host):
 
 - Up to 65,536 events of one tenant and kind, packed by column. **8.2 bytes an event in place of 80,** on generated data shaped like a home; an event with more of its eight numbers in use, and real data, will take more. Prepared answers are not in it.
 - **What a question can skip:** each block names its first and last time. A column with few different numbers has them in a sorted list, so whether a device or an address is there at all is known exactly before a block is unpacked. A block with events that have no time is never skipped, because the answer has to count them.
@@ -193,16 +203,89 @@ full segment in one step. A journal would only shorten the time that a power cut
   *Sealing costs about 540 ns an event, once. Nothing here read a disk or decrypted anything, and nothing ran on a CM5.*
 - **A small limit of the lists:** a column gets one only where it saves space. Few small numbers next to each other have none, and then the blocks have to be read. It costs time, never a wrong answer.
 
-**The catalogue keeps chapters and lets go of them** (`hsde-store::catalogue`, 2026-12-29, on the build host, on a simulated disk, in a temporary layout):
+**The catalogue keeps chapters and lets go of them** (`hsde-store::catalogue`, 2026-12-29, on the build host, on a simulated disk):
 
 - **Nothing is let go before its chapter lasts.** The log refuses to write over a page that no chapter has (`Log::hold`). Events then wait in the intake, and what does not fit there is counted as lost.
 - **By age,** counted from before the oldest event of a chapter came in, by the machine's own trusted clock. The times that events carry are not asked, so nobody who sends events can make evidence vanish or stay for ever. Without a trusted clock nothing goes by age.
-- **For want of room** the oldest chapter of the tenant that uses the most goes, so one tenant cannot push out the past of another. **Inside one tenant a flood still shortens the past;** a share for each device is open.
+- **For want of room** the oldest chapter of the tenant that uses the most goes, so one tenant cannot push out the past of another. Inside one tenant, companions go first (next section).
 - **For one person** a chapter is written anew without them and takes the old one's place.
 - **A cut after every single write** of each kind of change left all of the old or all of the new, nothing half and nothing lying about, even on a disk that keeps only the first part of the writes. Simulated; no real power cut.
 - From the intake through the log, the chapters, the disk and random restarts back to a question, the answers equalled those of a log that keeps everything.
-- **Known limits:** pages of the log that are sealed are still on the disk until the ring writes over them, so **erasing a person also has to clear those** (not built). A tenant that first appears later is told that older events are gone, although there were none. The whole list is written with each change: 80 bytes a chapter. All chapters of one change have to fit into memory.
-- **Not built:** loading chapters one after another for a question (today all of them are in memory), the encryption around them, the lasting layout (KR-13).
+- **Known limits:** a tenant that first appears later is told that older events are gone, although there were none. The whole list is written with each change: 96 bytes a chapter. All chapters of one change have to fit into memory.
+- The encryption around them: below, "Sealing".
+
+**One device cannot push out the past of the others** (`chapter::Loud`, 2026-12-30, on the build host):
+
+- **Who is loud:** a device with more than an eighth of a chapter's events of one kind, at most seven of them. Found in three passes, with no table. Its events go into a second chapter of the same pages, the **companion**. Alerts, actions and sign-ins of a device that scans are counted by themselves, so they stay with those of the others.
+- **For want of room** a companion goes first, while companions have more than a quarter of what the tenant has. The one with the most pages for its time and its age goes: what was written ten times as fast stays a tenth as long. Without want of room nothing goes before its year.
+- **Nothing goes without a word.** The chapter keeps how many events of which device and kind lay apart, and when. Once the companion is gone, an answer counts them as `above`. In 243 random logs no event was missing without being counted.
+- **A made-up year, disk with room for about 400 quiet days** (2,000 events a day from 15 devices; from day 100 one more device scans). Days of the others that are left:
+
+| The device that scans writes | Before | Now |
+|---|---|---|
+| nothing | 360 | 360 |
+| 5 times what the home does | 75 | 301 |
+| 20 times | not run | 246 |
+
+  *Why not all of them: companions may keep a quarter, and each chapter begins a page of its own. In a quiet home the split costs 4 % more room.*
+- **Not covered:** many devices with a little each, or one that takes a new name for every few events. Such a flood still shortens the past of all.
+- **To take a person out,** both chapters are written anew, and the note of the chapter goes too. Tested: number and address are nowhere.
+- The layouts keep their names: a companion is one more flag in the list, its note one more kind. No device had stored anything yet.
+
+**A question loads chapters one after another** (`Run::older`, 2026-12-30, on the build host, on a simulated disk):
+
+- **The memory is that of the longest chapter,** not of all of them. One page or one block a step, so other work goes in between.
+- **A chapter outside the time asked for is not read at all.** The list names the earliest and the latest time in it. A chapter with an event or a loss that has no time is always read, because the answer has to count it.
+- **The pages to read are known before the start,** and compared with the budget. Too little memory is refused with the number of bytes needed.
+- **When a chapter goes or is replaced before it is read,** the question ends with "ask again", never with less. Somebody who takes a person out has to drop the questions under way: what they counted already stays counted.
+- The 21,600 random questions, and those after random starts, now go through a catalogue: the same answers as from a log that keeps everything. *On the Mac the times are about those of the table above, 0.13 ms for a device that is not there; the disk was memory.*
+
+**Clearing the log** (`Log::clear`, 2026-12-30): writes zeros over sealed pages and lets them go, oldest first, a few at a time. Only pages that the chapters have (`Log::hold`). Cut at every write like the saves. In a test one device was taken out of a chapter and the log cleared: neither its number nor the address that only it had was left in any page of either.
+
+- **What stays for a while:** HPSF writes to a new place, so the old encrypted blocks lie on the disk until they are used again, and a snapshot keeps them until it goes (30 days at most).
+- **Somebody has to call it:** after a person is erased, and after chapters went by age. After a start it has to be called again, in case it was cut off.
+
+**The layouts are lasting ones** (2026-12-30: `HSDELOG1`, `HSDESEG1`, `HSDECHA1`, `HSDECAT2`):
+
+- **Every later HSDE reads them.** Bytes of that day are kept beside the tests, and a test fails when they are written or read differently. A new layout gets a new name and keeps the old reader.
+- **What another version wrote is told apart from damage.** After a step back to an older system the log and the catalogue refuse to open with a reason of their own, and nothing is removed. A chapter with a part, kind or schema that is not known is left out, and the answer says that something is missing.
+- **A chapter is a list of parts.** Today segments and notes. The names of K-NIR's numbered places and prepared answers can be added without a new layout; an older version then leaves out the chapters that have them.
+- **Condition for keeping anything on a device:** the encryption with its check value around each page. HSDE's side is built (below), the kernel's is not.
+- **The catalogue's layout changed once more the same day,** `HSDECAT1` to `HSDECAT2`, to leave room for the seal. Nothing outside of tests had ever written the first one, so no reader for it was kept.
+
+**Sealing** (`hsde-store::seal`, 2026-12-30, on the build host, with XChaCha20-Poly1305 in place of the kernel):
+
+- **The last 64 bytes of every page are the seal's.** HSDE uses 4,032 of 4,096. So a sealed page is one block and one write, as an open one.
+- **Each page is sealed under its name:** what it is, whose chapter, which thing, which page. Moved to any other place, or to another tenant, it does not open.
+- **HSDE never sees a key.** It hands over the page and its name. The log, the list and the head have the machine's key, a chapter its tenant's.
+- **A page that does not open is damage, never "nothing there",** so nobody begins a new log over it. When the holder of the keys does not answer, that is an error and not damage.
+- Tested: every byte of every page changed; every page in every other place; a tenant's key gone; no event readable on the disk. 38 deliberate faults: 36 fail a test, 2 change nothing.
+- **Not noticed:** somebody who puts the whole disk back as it was before. That needs a number outside of the disk.
+
+**Keys: a proposal of 2026-12-30, not decided** (kernel session: can it be built? Then the operator)
+
+The kernel session asked what HSDE reads and what it erases at once. It reads **a page**. It erases **a tenant**, or **one person out of many chapters**. A key for each chapter would mean a table of thousands of keys that are really overwritten; HPSF cannot hold it, because it writes to a new place each time.
+
+1. **Two generations of keys for each tenant, and two for the machine.** Random, 32 bytes each, in the kernel's own sealed store, never in HPSF. New pages get the newer one. The tail says which one a page has.
+2. **To erase a person:** begin a new generation. Write every chapter of the tenant anew, those with the person without them, and clear the log. Then destroy the old key. Every old block is unreadable from then on, wherever it still lies.
+3. **Requests are gathered.** A round takes 14 days at most and the next one begins when it ends, if somebody asked. So a request waits 14 days at most and is done within the 28. A home with a full year writes 0.9 GB in a round, 64 MB a day (estimate from section 6).
+4. **To erase a tenant, or for a factory reset:** destroy its keys. Nothing has to be written.
+5. **The form of `idstore`** (XChaCha20-Poly1305, 40 bytes): it fits the tail. `HQKSEAL1` with 128 bytes does not. Its nonce comes from the name and the content, so it does not hang on good random numbers.
+
+*Limits:* flash can keep an old copy of the key's own block for a while; that copy is sealed under the device's root. The time of one page on a CM5 is not measured.
+
+**A question unpacks only the columns it needs** (2026-12-30). It tests packed numbers first and puts together only events that pass. On the Mac, one core, the same 200,000 made-up events, chapters on a disk in memory:
+
+| Question | Before | Now |
+|---|---|---|
+| All connections, by port | 11.2 ms | 6.6 ms |
+| One device | 4.8 ms | 0.8 ms |
+| A device that is not there | 0.1 ms | 0.1 ms |
+| The last tenth of the time | 0.7 ms | 0.7 ms |
+
+- The answers still equal those of the log in the 21,600 random questions, and in about 410,000 fuzz runs.
+- **Damage in a column that is not read stays unnoticed by that question;** its own numbers are checked as before. The seal's check value is what notices it.
+- *Not measured on a CM5.*
 
 ## 5. Questions (deliverable 6)
 
@@ -234,7 +317,7 @@ full segment in one step. A journal would only shorten the time that a power cut
   - *Exact number of different values* in each group. It needs 16 bytes for each of them; too many end the question with the reason, never with an estimate.
   - *"A, then B from the same device within N milliseconds"*, each B with the last A before it. All A and B of the time must fit into the memory, 72 bytes each. Two events of the same millisecond are no pair, because nobody knows their order. Events of the unknown device are counted, not paired.
   - Tested with 1,800 random questions for pairs against a plain search, and the 9,000 above now with these fields.
-- **A question still reads the whole log, but not the whole of what is sealed** (section 4). A time in the head of each page would not help: the page has to be fetched to read it. The time of a segment belongs in the catalogue, which waits for the lasting layout (KR-13).
+- **A question still reads the whole log, but not the whole of what is sealed** (section 4). A time in the head of each page would not help: the page has to be fetched to read it. The time of a chapter is in the catalogue since 2026-12-30.
 - **Not built:** small tables to join, several passes.
 
 ## 6. Resources (deliverable 8)
@@ -264,7 +347,7 @@ So a home can have its year. A large site reaches as far back as its disk, and i
 - **A person asks for their data to be deleted:** done in **28 days at most**, in every copy. The operator's limit is 30; one month can have 28 days.
 - **HSDE's blocks stay out of the storage snapshots.** Those are kept for 30 days and can be locked for as long, so they would hold on to what was to be deleted for longer than the 28 days.
 - **No flows, DNS or sign-ins of HSDE in a shipped image** before one person's data can be erased and that is tested. K-NIR proposed it, the kernel session and the Conductor agree. This needs a number of a device that outlives a restart; the kernel session is asked.
-- **A year is only worth something if nobody can push it out.** K-NIR sent a recorded home through `intake` with one device that scans: 1,000 connections a second for an hour take the place of 47 days, so a year is gone in under 8 hours (a model of the disk, temporary layout). Needed before the format is fixed, a limit of places for each device in a lane and one line with a count for what is above it (**built 2026-12-29**), and, **not built,** a share of the ring for each device.
+- **A year is only worth something if nobody can push it out.** K-NIR sent a recorded home through `intake` with one device that scans: 1,000 connections a second for an hour take the place of 47 days, so a year is gone in under 8 hours (a model of the disk, temporary layout). Needed before the format is fixed, a limit of places for each device in a lane and one line with a count for what is above it (**built 2026-12-29**), and a share of the kept year for each device (**built 2026-12-30,** `chapter::Loud`).
 
 **Wear.** One small save in HPSF writes about 15 to 28 blocks of 4 KiB (measured with its own test: a path of 12, the data, the commit), so
 the save interval matters more than the packing. Estimate with 26 blocks: every second 9.2 GB a day; **every 5 seconds 1.8 GB**; every minute 0.15 GB.
