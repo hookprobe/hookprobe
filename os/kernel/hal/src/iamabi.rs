@@ -130,6 +130,13 @@ pub const CMD_CONFIRMED: u32 = 28;
 pub const CMD_OWNER_ASKED: u32 = 29;
 /// -> `user:u64`, the person whom the owner key alone may let in again (nothing: not known yet)
 pub const CMD_WAY_BACK: u32 = 30;
+/// Set in the command: a page asks this by itself, nobody has done anything. The answer is the same, and the idle time of the session
+/// goes on. Only with a command that [`reads`]; with any other the answer is `ST_BAD_CMD`, and nothing happens.
+pub const BY_ITSELF: u32 = 1 << 31;
+/// The commands that only look at something for somebody who is signed in. Each input begins with the token.
+pub const fn reads(cmd: u32) -> bool {
+    matches!(cmd, CMD_WHO | CMD_KEYS | CMD_PEOPLE | CMD_CONFIRMED | CMD_OWNER_ASKED)
+}
 /// Self-test only: a crash on purpose, after the state was touched.
 pub const CMD_SELFTEST_FAULT: u32 = 99;
 

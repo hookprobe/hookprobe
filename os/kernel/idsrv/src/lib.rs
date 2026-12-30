@@ -61,6 +61,50 @@ fn has<T>(v: Option<T>) -> Result<T, Out> {
     v.ok_or(Out::Input)
 }
 
+/// The commands that [`reads`] names.
+fn read(h: &mut Customer, cmd: u32, r: &mut R, w: &mut W, v: Visitor, time: Time) -> Res {
+    match cmd {
+        CMD_WHO => {
+            let token = has(r.arr())?;
+            has(r.end())?;
+            let (user, role) = h.who(&token, v, time)?;
+            w.u64(user).u8(role as u8);
+        }
+        CMD_KEYS => {
+            let (token, user) = (has(r.arr())?, has(r.u64())?);
+            has(r.end())?;
+            for (k, here) in h.keys(&token, v, (user != 0).then_some(user), time)? {
+                let copies = if k.device_bound { 0 } else { KEY_COPIES };
+                w.u64(k.added).u8(copies | if here { KEY_HERE } else { 0 }).var(k.id);
+            }
+        }
+        CMD_PEOPLE => {
+            let token = has(r.arr())?;
+            has(r.end())?;
+            for (user, role, confirmed) in h.people(&token, v, time)? {
+                w.u64(user).u8(role as u8).u64(confirmed);
+            }
+        }
+        CMD_CONFIRMED => {
+            let token = has(r.arr())?;
+            has(r.end())?;
+            if let Some(since) = h.confirmed(&token, v, time)? {
+                w.u64(since);
+            }
+        }
+        CMD_OWNER_ASKED => {
+            let token = has(r.arr())?;
+            has(r.end())?;
+            if let Some(a) = h.owner_asked(&token, v, time)? {
+                let from = a.time.saturating_add(heqk_idlog::OWNER_WAIT_SECS);
+                w.u64(a.by).u64(a.time).u64(from).u64(from.saturating_add(heqk_idlog::OWNER_FINISH_SECS)).raw(&a.key);
+            }
+        }
+        _ => return Err(Out::Command),
+    }
+    Ok(())
+}
+
 impl Srv {
     /// Large: only for a static.
     pub const fn new() -> Self {
@@ -96,6 +140,11 @@ impl Srv {
         let ask = has(r.ask())?;
         let time = Time { up: ask.up, clock: (ask.clock != 0).then_some(ask.clock) };
         let v = Visitor::v6(ask.browser, ask.address);
+        let by_itself = cmd & BY_ITSELF != 0;
+        let cmd = cmd & !BY_ITSELF;
+        if by_itself && !reads(cmd) {
+            return Err(Out::Command);
+        }
         if cmd == CMD_START {
             return self.start(&mut r);
         }
@@ -156,11 +205,11 @@ impl Srv {
                     w.raw(&n.to_le_bytes());
                 }
             }
-            CMD_WHO => {
-                let token = has(r.arr())?;
-                has(r.end())?;
-                let (user, role) = h.who(&token, v, time)?;
-                w.u64(user).u8(role as u8);
+            c if reads(c) => {
+                // the token stays in the input: the command reads it again
+                let token = has(R(r.0).arr())?;
+                let mut look = |h: &mut Customer| read(h, c, &mut r, w, v, time);
+                return if by_itself { h.by_itself(&token, look) } else { look(h) };
             }
             CMD_ASK_SIGN_IN => {
                 let random = has(r.arr())?;
@@ -275,36 +324,6 @@ impl Srv {
                 let signature = has(r.arr())?;
                 has(r.end())?;
                 w.u8(h.resume(&signature) as u8);
-            }
-            CMD_KEYS => {
-                let (token, user) = (has(r.arr())?, has(r.u64())?);
-                has(r.end())?;
-                for (k, here) in h.keys(&token, v, (user != 0).then_some(user), time)? {
-                    let copies = if k.device_bound { 0 } else { KEY_COPIES };
-                    w.u64(k.added).u8(copies | if here { KEY_HERE } else { 0 }).var(k.id);
-                }
-            }
-            CMD_PEOPLE => {
-                let token = has(r.arr())?;
-                has(r.end())?;
-                for (user, role, confirmed) in h.people(&token, v, time)? {
-                    w.u64(user).u8(role as u8).u64(confirmed);
-                }
-            }
-            CMD_CONFIRMED => {
-                let token = has(r.arr())?;
-                has(r.end())?;
-                if let Some(since) = h.confirmed(&token, v, time)? {
-                    w.u64(since);
-                }
-            }
-            CMD_OWNER_ASKED => {
-                let token = has(r.arr())?;
-                has(r.end())?;
-                if let Some(a) = h.owner_asked(&token, v, time)? {
-                    let from = a.time.saturating_add(heqk_idlog::OWNER_WAIT_SECS);
-                    w.u64(a.by).u64(a.time).u64(from).u64(from.saturating_add(heqk_idlog::OWNER_FINISH_SECS)).raw(&a.key);
-                }
             }
             CMD_NOT_PERMITTED => {
                 let (user, area) = (has(r.u64())?, has(r.u8())?);
