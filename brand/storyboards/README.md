@@ -1,0 +1,64 @@
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+# Storyboards
+
+A pool of film ideas about what HookProbe OS does on a network, and one frame that all of them fit into. Take one, and turn it into a project in [`films/`](../films/).
+
+**In one line:** every storyboard here uses the same dot, the same ring and the same five acts, and every scene stands on something the product does today.
+
+**State: proposed, 2026-12-30.** Nothing here is approved. An idea becomes a film only through the steps of [ADR 0096](../../docs/adr/0096-story-first-creative-work-and-motion.md), D6: the
+operator sees the rationale and the rough film, and says yes.
+
+| File | What it is |
+|---|---|
+| [`lexicon.md`](lexicon.md) | What each thing of a network story looks like: traffic, the device, the inside of the software, the score. One picture for one meaning |
+| [`template.md`](template.md) | The five acts, shot by shot, with three slots that a scenario fills |
+| [`scenarios.md`](scenarios.md) | Fourteen scenarios for the slots, each with its claim, its fact in the code and its words |
+| [`production.md`](production.md) | Pace, camera, the way from the network into the device, Blender, and how a picture stays true and simple |
+
+## How it fits what we have
+
+This folder adds no movement, no colour and no technique. It only arranges what exists.
+
+| Question | Where the answer is |
+|---|---|
+| What may a movement mean? | [Motion](../10-motion.md): the nine movements, approved |
+| How is a way of moving made? | [The motion library](../11-motion-library.md): ten techniques approved, the others tested or proposed |
+| What may we say about the product? | [`records/claims/`](../records/claims/), and the table in [Voice](../02-voice.md#what-we-may-say-today) |
+| How is a film planned and drawn? | One `film.json`, made by [`film.py`](../../tools/brand/film.py) |
+| Which story do we tell next? | **Here** |
+
+## Use it
+
+1. **Pick a scenario** in [`scenarios.md`](scenarios.md) by what the audience should discover, not by the effect.
+2. **Check its claim again.** Run `python3 -I tools/factory/links.py show CLAIM` and read the record. A claim can change after this page was written.
+3. **Find the fact in the code**, at the place the scenario names. If the number there is not the number here, the code is right.
+4. **Answer the seven questions** of [Motion](../10-motion.md#start-with-the-idea) in your own words. The scenario gives a start for `conflict`, `takeaway` and `idea`.
+5. **Copy the shots** of [`template.md`](template.md) into `scenes` of a new `brand/films/NAME/film.json`, and fill slots A, B and C from the scenario. The entries have the names that `film.json` uses.
+6. **Run** `python3 tools/brand/library.py repeats NAME`. Two of our films should not look alike.
+7. Rough film, then the operator. Then the real one.
+
+## What the brief asked for, and what we draw
+
+The brief of 2026-12-30 describes an older HookProbe in several places. Where it and the product differ, the product wins ([ADR 0096](../../docs/adr/0096-story-first-creative-work-and-motion.md), D5). Each row
+names the claim that the picture stands on.
+
+| The brief says | True today | So we draw | Stands on |
+|---|---|---|---|
+| "eBPF/XDP kernel-level blocking" in the Linux kernel | HookProbe OS has its own kernel, heqk, and no Linux. Its packet rules are in the standard BPF instruction set | Floors of dots that a point falls through, one question on each | `runs-without-linux`, `rules-in-standard-bpf` |
+| A "wire-speed shield", about 10 µs, before the processor | The check runs on the processor. All detection tiers took about 0.3 µs for a packet on one core of a Compute Module 5 | The stream that does not slow down on the floors, with the measured number as a note | `inspection-cost` |
+| An AI engine that "inspects payload semantics" | Detection is a fixed row of questions and counts. The device decrypts nothing. An AI planner is planned, and it will never enforce | The questions. No brain, no face, no net of nerves | `signed-threat-lists`, `planned-ai-planner` |
+| A "zero-day" path traversal or crafted payload | No claim says that the device finds those | An event that it does find: a scan, a flood, a steady rhythm, a lie about an address, and ten more | The scenarios |
+| The packet is "dropped/shattered" | Most findings are only observed. A clear case is limited for a time, or blocked | A ring that closes. A point that stops and goes dark. Nothing breaks | `observe-by-default` |
+| "Qsecbit / cryptographic microblocks" | QSecBit is one score from recent alerts. Microblocks are not in the product. Alerts lie in a sealed log | The number on the real page, and a row of records that is still there after the dark | `health-score`, `alerts-survive-power-cut` |
+| A "collective defense mesh", from one city to another in 30 seconds | Sharing detections between devices is planned | An ending that says "That is our aim", with thin grey rings and nothing that runs between the dots | `planned-several-devices` |
+| A legacy product that chokes and overheats | We compare mechanisms, never vendors, and we name no weakness of others | What a look costs on our device, as measured | `inspection-cost` |
+| "Voiceover" | A film has no voice. Whose voice it could be is not decided | Words on the screen, so the film works with the sound off | [Motion](../10-motion.md#sound) |
+| A zoom from "a world map" into a circuit board | A map claims places and distances that no claim covers | The field of dots, and the dive from one dot into the device on the table | [`macro-dive`](../records/techniques/macro-dive.json) |
+| "a Raspberry Pi" | It runs on a Raspberry Pi Compute Module 5 on a carrier board. Other hardware is planned | That board, drawn from its profile, with "Illustration" beside it | `runs-without-linux`, `planned-other-hardware` |
+
+What has no claim at all is listed under [Parked](scenarios.md#parked) with what would bring it back.
+
+## Add a scenario
+
+Copy the nearest one in [`scenarios.md`](scenarios.md). It needs an approved claim, the place in the code, what the audience believes before and after, and a picture that is the method itself.
+If you take the words away and the picture says nothing, it is not ready. Then `python3 tools/brand/lint.py`, and a pull request.
