@@ -37,7 +37,7 @@ Forty seconds, thirty pictures a second. There is no `device`, no `door`, no `fl
 | # | `id` | Seconds | `kind` | `proof` |
 |---|---|---|---|---|
 | 1 | `arrival` | 0 to 9 | illustration | `alert-with-evidence` |
-| 2 | `method` | 9 to 24 | architecture | `signed-start`, `os/kernel/boot-abi/src/verify.rs:TRUSTED_SLHDSA_PUBKEY` |
+| 2 | `method` | 9 to 24 | architecture | `signed-start`, `os/kernel/boot-abi/src/verify.rs:verify_payload` |
 | 3 | `decision` | 24 to 32 | architecture | `alerts-survive-power-cut`, `os/kernel/kernel/src/evlog.rs:FLUSH_S`, `os/kernel/kernel/src/evlog.rs:PER_REC` |
 | 4 | `ending` | 32 to 40 | illustration | `signed-start` |
 
