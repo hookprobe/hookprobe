@@ -48,12 +48,12 @@
   },
   "preview": {
     "file": "brand/motion-library/hardware-reveal.jpg",
-    "sha256": "800118025da119c237ab4c1947517c7af7d113e443cca2ab2e81566b71717db7"
+    "sha256": "ed93ddd77b1fc9d9fdb4467e62f941aef61a6d962dae606ac457ac7f7d566129"
   },
   "tested": {
-    "day": "2026-12-29",
+    "day": "2026-12-30",
     "with": "Blender 5.3.0",
-    "code": "4b09cad004f18815",
-    "seen": "A line of light finds the edge of the processor, passes over its lid and leaves it dark and calm. The metal is grey and never a white patch"
+    "code": "d7df6cafa18fe796",
+    "seen": "Eight pictures and every number. The processor is sharp from 3.5 s to the end. The largest bright spot is under one half of a percent of the picture and passes. Corrected on 2026-12-30: the camera comes nearer, and comes to rest"
   }
 }

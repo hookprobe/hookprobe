@@ -121,7 +121,7 @@ against 33. It would add 33 packages, and its last release is two years old. Its
 
 | | State |
 |---|---|
-| 29 techniques in six groups | **20 tested:** drawn and looked at. **9 proposed:** five ideas, and four about sound that no person has heard yet. The operator approved the first five on 2026-12-30 |
+| 29 techniques in six groups | **20 tested:** drawn and looked at. **9 proposed:** five ideas, and four about sound that no person has heard yet. The operator approved ten on 2026-12-30 |
 | Twelve examples: code, film, picture, sound | Built. Two were drawn a second time, and the pictures were identical |
 | 20 references with links | Pages read. No film watched and measured |
 | Seven skills in `.claude/skills/` | Written, and a test checks that what they name exists. Not yet used in real work |
@@ -136,6 +136,19 @@ grow in the middle of the network. Both were invisible in every single picture t
 **Three entries did not keep their own promise**, although we had recorded them as tested. In `ethernet-passage` a contact hid the red one for four pictures. In `macro-dive` the amber dot moved by a fifth of the
 picture. And `evidence-graph` spoke of cause and effect, while the device only links things and knows no order. All three are corrected, the first two were measured. So whoever approves an entry goes through its `checks` one by
 one. Some of them only a person can answer, such as "a person who knows the board recognises it".
+
+**The other fifteen were measured on 2026-12-30**, picture by picture, before any of them is shown to the operator. Five examples were corrected:
+
+| Example | What was wrong | Now |
+|---|---|---|
+| `particle` | The camera stopped within one picture while the ball went on. 720 motes stood for nothing that is counted | It goes on until the cut. 100 motes, the number of doors that makes a port scan certain in `ratelimit.rs` |
+| `network-awakens` | After two seconds every dot in the picture knew it, so nobody saw an edge | 1 % of the picture at 1.5 s, 29 % at 3 s, 98 % at 5 s |
+| `signal-journey` | Slow at the end, although the approved movement says "slow at first, then faster". The last dot was black for three pictures | As the movement says. The last dot is grey until the amber one grows |
+| `hardware-reveal` | The camera went away and not nearer, and the processor was sharp for less than a second | Nearer, then still. Sharp from 3.5 s to the end |
+| `evidence-graph` | The camera stopped a little before it had come to rest | It comes to rest |
+
+`macro-dive` had the same fault at its last point, 0.2 s before the end. It is approved, so it was shown to the operator first, beside the repair, and repaired after their yes. Its picture is the same. The words of `ethernet-passage`, `detection-layers` and `camera-with-weight` said more than
+the films show, and were corrected. **`cause-to-effect` has no example that keeps its words:** the device knows no order, and the approved movement `network.connect` says "these two belong together".
 
 ## 6. What this does not show
 

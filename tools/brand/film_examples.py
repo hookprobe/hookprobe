@@ -99,14 +99,16 @@ def attack(s):
 
 
 def particle(s):
-    """Many small tries become one thing that a person can follow. Each mote keeps its own delay, so the form arrives as a swarm and then travels as one."""
-    n, whole, off = 720, 1.75, 2.0
+    """Many small tries become one thing that a person can follow. Each mote keeps its own delay, so the form arrives as a swarm and then travels as one.
+    One mote is one door that was tried: a hundred of them, as many as make a port scan certain (SCAN_PORTS_CONFIRM in os/kernel/kernel/src/ratelimit.rs)."""
+    n, whole, off = 100, 1.75, 2.0
     k = np.arange(n) + 0.5
     a, z = math.pi * (1 + 5 ** 0.5) * k, 1 - 2 * k / n
     r = np.sqrt(1 - z * z)
     s.sheet(at=(0, 0, -1.6))
     way = lambda t: 13.0 * float(travel(t, off, 5.2))
-    s.camera([{"t": 0, "look": (0, 0, 0.2), "lean": 70, "turn": -24, "away": 13, "soft": 0.014}, {"t": whole, "look": (0, 0, 0.1), "lean": 74, "turn": -10, "away": 6.4, "soft": 0.02}, {"t": 4.2, "look": (way(4.2) - 0.7, 0, 0.1), "lean": 72, "turn": 12, "away": 8.0, "soft": 0.02}], 0.8)
+    s.camera([{"t": 0, "look": (0, 0, 0.2), "lean": 70, "turn": -24, "away": 13, "soft": 0.014}, {"t": whole, "look": (0, 0, 0.1), "lean": 74, "turn": -10, "away": 6.4, "soft": 0.02}, *({"t": t, "look": (way(t - 0.1) - 0.8 * float(between(t, 2.0, 3.2)), 0, 0.1), "lean": 73, "turn": -10 + 22 * float(between(t, 1.75, 5.2)), "away": 6.4 + 1.8 * float(between(t, 1.75, 4.0)), "soft": 0.02}
+                for t in (2.2, 2.6, 3.0, 3.4, 3.8, 4.2, 4.6, 5.0))], 0.5)      # its way is longer than the film: it never stops while the ball still travels
     sky = s.lamp("sky", size=30)
     s.aim(sky, (-14, 18, 20), (2, 0, 0))
     sky.data.energy = 3000
@@ -121,8 +123,8 @@ def particle(s):
     moved = net.move(still, net.drift(place, 0.75, net.track(lambda t: 0.10 * t), 26.0 * come))
     away = net.node("ShaderNodeCombineXYZ", state["x"], 0, 0)
     lag = net.track(way) - state["x"]
-    size = 0.036 * (0.7 + 0.6 * own) * (1 - 0.35 * come)
-    net.done(net.dots(net.move(moved, away), s.ball("a mote", segments=10, rings=5), size, net.colour(1 - 0.55 * come - 0.10 * lag, net.mix(net.between(come, 0.0, 0.55), s.paint(s.EVENT), s.paint(s.GREY)))))
+    size = 0.098 * (0.85 + 0.3 * own) * (1 - 0.35 * come)
+    net.done(net.dots(net.move(moved, away), s.ball("a mote", segments=20, rings=10), size, net.colour(1 - 0.55 * come - 0.10 * lag, net.mix(net.between(come, 0.0, 0.55), s.paint(s.EVENT), s.paint(s.GREY)))))
     s.moment("whole", whole)
     s.moment("off", off + 0.6)
     return [{"play": "latch", "on": "whole", "takes": 1.3, "level": 0.12}, {"play": "knock", "on": "whole", "level": 0.28}, AIR]
@@ -136,10 +138,10 @@ for _d, _n in (((1, 0), 7), ((0, 1), 4), ((1, 0), 6), ((0, -1), 3), ((1, 0), 8))
 def signal_journey(s):
     """The light walks from neighbour to neighbour, and the camera walks with it. No dot moves: only their light does."""
     end = len(ROUTE) - 1
-    head = lambda t: end * float(travel(t, 0.4, 4.0)) if t < 4.0 else end + 0.0
+    head = lambda t: end * float(np.clip((t - 0.4) / 3.6, 0, 1)) ** 1.6       # slow at first, then faster, as brand/motion.json says it
     spot = lambda t: np.array([np.interp(head(t), range(end + 1), [p[i] for p in ROUTE]) for i in (0, 1)])
-    smooth = mv.Glide([i / 10 for i in range(48)], [spot(i / 10) for i in range(48)], 0.75)
-    s.camera([{"t": i / 4, "look": (*(float(v) for v in smooth(i / 4)), 0), "lean": 57 - 14 * between(i / 4, 2.6, 4.4), "turn": -26 + 26 * i / 18, "away": 13 + 3 * math.sin(math.pi * i / 18), "soft": 0.014} for i in range(19)], 0.5)
+    smooth = mv.Glide([i / 10 for i in range(60)], [spot(i / 10) for i in range(60)], 0.75)
+    s.camera([{"t": i / 4, "look": (*(float(v) for v in smooth(i / 4)), 0), "lean": 57 - 14 * between(i / 4, 2.6, 4.4), "turn": -26 + 26 * i / 19, "away": 13 + 3 * math.sin(math.pi * i / 19), "soft": 0.014} for i in range(20)], 0.5, exact=(4.75,))
     s.sheet()
     sky = s.lamp("sky", size=34)
     s.aim(sky, (0, 24, 26), (12, 2, 0))
@@ -151,8 +153,9 @@ def signal_journey(s):
     thing.data.attributes.new("step", "FLOAT", "POINT").data.foreach_set("value", np.asarray(on_way, np.float32))
     net = Net(s, thing, "signal")
     past = net.track(head) - net.said("step")
-    flash = net.between(past, -0.9, 0.1) * net.math("EXPONENT", net.math("MAXIMUM", past, 0.0) * -0.30)
-    level = (s.REST + 0.22 * net.between(past, 0.0, 1.0) + 0.75 * flash) * (net.math("ABSOLUTE", net.said("step") - end) > 0.5 - net.track(lambda t: float(t < 4.0)))
+    goal = net.math("ABSOLUTE", net.said("step") - end) < 0.5                # the last one does not turn white: it stays grey until the amber one grows around it
+    flash = net.between(past, -0.9, 0.1) * net.math("EXPONENT", net.math("MAXIMUM", past, 0.0) * -0.30) * (1 - goal)
+    level = s.REST + 0.22 * net.between(past, 0.0, 1.0) + 0.75 * flash
     net.done(net.dots(net.start, s.ball("a dot"), s.DOT * (1 + 1.25 * flash), net.colour(level, net.mix(flash, s.paint(s.GREY), s.paint(s.WHITE)))))
     turns = [0, 7, 11, 17, 20, end]
     grid = np.linspace(0, 4.4, 2000)
@@ -183,7 +186,7 @@ def board_light(s, sky_at, sky, side, dim=lambda t: 1.0):
 def macro_dive(s):
     """One camera, one move, two sizes: what was a dot among dots is the light on a chip. The grid goes out as the device comes up."""
     s.device()
-    s.camera([{"t": 0, "look": (*CHIP[:2], 18), "lean": 0, "turn": 0, "away": 330, "soft": 0.0}, {"t": 1.6, "look": (*CHIP[:2], 18), "lean": 14, "turn": 6, "away": 170, "soft": 0.004}, {"t": 3.2, "look": (*CHIP[:2], 3.2), "lean": 48, "turn": 24, "away": 62, "soft": 0.014}, {"t": 4.8, "look": (*CHIP[:2], 2.45), "lean": 63, "turn": 34, "away": 31, "soft": 0.024}], 1.0)
+    s.camera([{"t": 0, "look": (*CHIP[:2], 18), "lean": 0, "turn": 0, "away": 330, "soft": 0.0}, {"t": 1.6, "look": (*CHIP[:2], 18), "lean": 14, "turn": 6, "away": 170, "soft": 0.004}, {"t": 3.2, "look": (*CHIP[:2], 3.2), "lean": 48, "turn": 24, "away": 62, "soft": 0.014}, {"t": 4.8, "look": (*CHIP[:2], 2.45), "lean": 63, "turn": 34, "away": 31, "soft": 0.024}], 1.0, exact=(4.8,))
     up = lambda t: float(between(t, 1.0, 3.0))
     board_light(s, lambda t: (-40 + 30 * t / 5, 70, 80), 90000, 55000, up)
     step, size, high = 9.0, 9.0, 18.0                                        # the grid is higher than the ports, so no part of the device pokes through it
@@ -201,7 +204,7 @@ def macro_dive(s):
 def hardware_reveal(s):
     """Light tells the form: it grazes the board from the side, and the sharp place goes from the small parts in front to the processor."""
     s.device()
-    s.camera([{"t": 0, "look": (24, 12, 0.6), "lean": 73, "turn": -38, "away": 40, "soft": 0.030, "focus": -13}, {"t": 2.0, "look": (27, 14, 1.0), "lean": 71, "turn": -28, "away": 40, "soft": 0.030, "focus": -9}, {"t": 4.8, "look": (31, 17, 1.4), "lean": 66, "turn": -14, "away": 42, "soft": 0.022, "focus": 0}], 1.1)
+    s.camera([{"t": 0, "look": (24, 12, 0.6), "lean": 73, "turn": -38, "away": 43, "soft": 0.030, "focus": -13}, {"t": 1.8, "look": (27, 14, 1.0), "lean": 71, "turn": -28, "away": 42, "soft": 0.030, "focus": -9}, {"t": 3.8, "look": (31, 17, 1.4), "lean": 66, "turn": -14, "away": 41, "soft": 0.022, "focus": 0}], 1.1, exact=(3.8,))      # from here on only the light moves
     low = s.lamp("low light", size=16, spec=1.0)
     for i in range(s.last + 1):
         x = lerp(-75, 85, float(travel(i / s.fps, -0.6, 4.8)))
@@ -214,7 +217,7 @@ def hardware_reveal(s):
     s.keys(fill.data, "energy", lambda t: 52000 * float(between(t, 1.4, 3.6)))
     s.keys(s.air.inputs[1], "default_value", lambda t: 0.12 + 0.9 * float(between(t, 1.6, 4.4)))
     s.keys(s.back.inputs[1], "default_value", lambda t: 0.10 + 0.55 * float(between(t, 0.6, 4.0)))
-    s.moment("sharp", 3.6, CHIP)
+    s.moment("sharp", 3.7, CHIP)
     return [{"play": "note", "on": "sharp", "steps": [0, 7], "gap": 0.03, "level": 0.12, "length": 3.2}, AIR]
 
 
@@ -300,7 +303,7 @@ def line(s, name, a, b, wide, level, grown, colour):
 def evidence_graph(s):
     """Out of many records three belong together, and the lines say how. A line grows the way its name is read. The device links these things; it does not say which came first."""
     spots = np.array([(-7.0, 0, 0), (0, 0, 0), (7.0, 0, 0)])
-    s.camera([{"t": 0, "look": (0, 0.2, 0), "lean": 46, "turn": -22, "away": 36, "soft": 0.010}, {"t": 2.2, "look": (0, 0, 0), "lean": 24, "turn": -9, "away": 32, "soft": 0.006}, {"t": 4.4, "look": (0, 0, 0), "lean": 0, "turn": 0, "away": 30, "soft": 0.0}], 1.2)
+    s.camera([{"t": 0, "look": (0, 0.2, 0), "lean": 46, "turn": -22, "away": 36, "soft": 0.010}, {"t": 2.2, "look": (0, 0, 0), "lean": 24, "turn": -9, "away": 32, "soft": 0.006}, {"t": 4.4, "look": (0, 0, 0), "lean": 0, "turn": 0, "away": 30, "soft": 0.0}], 1.2, exact=(4.4,))
     ground = s.sheet(colour=s.GROUND)
     ground.data.materials[0] = s.tinted("plain ground", lambda t: s.GROUND)
     rng = np.random.default_rng(4)
@@ -344,7 +347,7 @@ def mission_control_reveal(s):
 def network_awakens(s):
     """What one knows, the next one hears: from neighbour to neighbour, never across and never as a circle. Each one takes its own time."""
     begin, half = 0.8, 46
-    s.camera([{"t": 0, "look": (0, 0, 0), "lean": 56, "turn": -14, "away": 11, "soft": 0.018}, {"t": 1.4, "look": (0.6, 0.6, 0), "lean": 50, "turn": -9, "away": 17, "soft": 0.012}, {"t": 4.8, "look": (0, 0, 0), "lean": 16, "turn": 0, "away": 62, "soft": 0.0}], 1.3)
+    s.camera([{"t": 0, "look": (0, 0, 0), "lean": 56, "turn": -14, "away": 11, "soft": 0.018}, {"t": 1.4, "look": (0.6, 0.6, 0), "lean": 50, "turn": -9, "away": 17, "soft": 0.012}, {"t": 4.8, "look": (0, 0, 0), "lean": 0, "turn": 0, "away": 62, "soft": 0.0}], 1.3, exact=(4.8,))
     s.sheet()
     sky = s.lamp("sky", size=90)
     s.aim(sky, (-30, 45, 60), (0, 0, 0))
@@ -359,12 +362,12 @@ def network_awakens(s):
     def step(shape, st):
         """A dot hears it when one of its four neighbours knows it, and only with some luck in each picture: the luck grows."""
         heard = net.node("GeometryNodeBlurAttribute", st["knows"], 1, 1.0, data_type="FLOAT")
-        luck = net.chance(0, 1, net.node("GeometryNodeInputSceneTime", out="Frame")) < net.track(lambda t: 0.0 if t < begin else min(0.93, 0.16 + 0.34 * (t - begin)))
+        luck = net.chance(0, 1, net.node("GeometryNodeInputSceneTime", out="Frame")) < net.track(lambda t: 0.0 if t < begin else min(0.9, 0.03 + 0.03 * (t - begin) ** 1.5))      # slow enough: the edge runs outward together with the camera, and one sees it all the time
         knows = net.math("MAXIMUM", st["knows"], net.math("MAXIMUM", (heard > 0.001) * luck, first * net.track(lambda t: float(t >= begin))))
         return shape, {"knows": knows, "since": st["since"] + (1 - st["knows"]) * knows * clock}
     shape, st = net.simulate(net.start, step, knows=0.0, since=0.0)
     flash = st["knows"] * net.math("EXPONENT", (clock - st["since"]) * -2.4)
-    level = (s.REST + 0.26 * st["knows"] + 0.5 * flash) * (net.far(place) > 0.5) * net.between(net.far(place), half - 12.0, half + 8.0, 1.0, 0.0)
+    level = (s.REST + 0.34 * st["knows"] + 0.45 * flash) * (net.far(place) > 0.5) * net.between(net.far(place), half - 12.0, half + 8.0, 1.0, 0.0)
     net.done(net.dots(shape, s.ball("a dot", segments=12, rings=5), s.DOT * (1 + 0.55 * st["knows"] + 0.8 * flash), net.colour(level, net.mix(st["knows"], s.paint(s.GREY), s.paint(s.WHITE)))))
     for i in range(9):
         s.moment("step", begin + 3.0 * (i / 9) ** 0.75, (1.5 * i * (-1) ** i, i, 0), 1 - 0.07 * i)
