@@ -16,8 +16,8 @@ path = "src/lib.rs"
 
 [dependencies]
 
-# The evidence graph's tables (ADR 0089 Amendment A2). Off by default: no image builds them until the
-# kernel side turns the feature on in a bench build.
+# The evidence graph's tables (ADR 0089 Amendment A2). The kernel's `graphsrv` switches them on; it is in the shipping image
+# since 2026-12-30 (#3343).
 [features]
 graphtab = []
 
