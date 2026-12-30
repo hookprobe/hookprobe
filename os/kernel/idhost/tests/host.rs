@@ -878,7 +878,11 @@ fn attacks() {
 
 #[test]
 fn what_is_an_alert() {
-    let changed = |by, admin_less| Event::Changed { number: 5, by, whom: 3, what: What::Reviewed, admin_less };
+    let what = |by, what, admin_less| Event::Changed { number: 5, by, whom: 3, what, admin_less };
+    let changed = |by, admin_less| what(by, What::Reviewed, admin_less);
+    // somebody gets in
+    assert!([What::Invited, What::Recovered].map(|w| what(1, w, false)).iter().all(Event::alert));
+    assert!([What::Enrolled, What::Removed, What::Role(Role::Viewer)].map(|w| what(1, w, false)).iter().all(|e| !e.alert()));
     let refused = |why| Event::Refused(heqk_iam::Refusal { why, user: None });
     assert!([changed(0, false), changed(1, true), Event::Stopped(Alarm::Own)].iter().all(Event::alert));
     assert!([changed(1, false), refused(Why::Unknown), Event::SignedIn(1), Event::Proposed { by: 1 }, Event::Reloading].iter().all(|e| !e.alert()));

@@ -221,7 +221,8 @@ impl Event {
     pub fn alert(&self) -> bool {
         match self {
             Event::Stopped(_) | Event::Resumed(_) | Event::Attack(_) => true,
-            Event::Changed { by, what, admin_less, .. } => *by == OWNER || *admin_less || matches!(what, What::OwnerAsked | What::NewOwner),
+            // somebody gets in, or an owner key may change: a device that was left open is enough for it
+            Event::Changed { by, what, admin_less, .. } => *by == OWNER || *admin_less || matches!(what, What::Invited | What::Recovered | What::OwnerAsked | What::NewOwner),
             Event::Refused(r) => match r.why {
                 // with a name it is an attack as well, and told there
                 Why::CopiedKey => r.user.is_none(),
@@ -541,6 +542,12 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
     /// The owner key that counts now. `None`: not known yet.
     pub fn owner(&self) -> Option<&[u8; 32]> {
         self.complete.then(|| self.log.owner()).flatten()
+    }
+
+    /// The person whom the owner key alone may let in again ([`Log::way_back`]). A service that offers that to somebody who has
+    /// shown the owner key and nothing else offers it for this person only, or a copy of the key would be a way to one more admin.
+    pub fn way_back(&self) -> Option<u64> {
+        self.complete.then(|| self.log.way_back()).flatten()
     }
 
     // ------------------------------------------------------------ what the caller does for it

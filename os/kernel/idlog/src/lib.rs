@@ -257,6 +257,8 @@ struct User {
     role: Role,
     lent: Option<(Role, u64)>,
     invite: Option<([u8; 32], u64)>,
+    /// They have had a passkey, so there is somebody behind it.
+    came: bool,
     /// When an admin last gave or confirmed this person's role.
     confirmed: u64,
     /// Who last invited or recovered this person, and when.
@@ -386,6 +388,14 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
     /// The owner key that counts now. `None`: the chain is not current, so it may be another one.
     pub fn owner(&self) -> Option<&[u8; 32]> {
         self.is_current().then_some(&self.owner)
+    }
+
+    /// Whom the owner key lets in again when nobody else can get in: of the permanent admins the one who has been here longest. That
+    /// is the first person until somebody removes them, so whoever opened an account can leave it. The place of an admin who
+    /// never came is only taken when there is nobody else.
+    pub fn way_back(&self) -> Option<u64> {
+        let admins = self.users.iter().flatten().filter(|u| u.role == Role::Admin);
+        admins.min_by_key(|u| (!u.came, u.number)).map(|u| u.number).filter(|_| self.is_current())
     }
 
     /// A new owner key that waits, or that may be finished now.
@@ -829,11 +839,11 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
         match c.op {
             Op::Invite { role, key, until } => {
                 let slot = self.users.iter_mut().find(|u| u.is_none()).ok_or(Refused::Full)?;
-                *slot = Some(User { number: c.number, role, lent: None, invite: Some((key, until)), confirmed: c.time, opened: (c.author, c.time), was_admin: None, own: (0, 0) });
+                *slot = Some(User { number: c.number, role, lent: None, invite: Some((key, until)), came: false, confirmed: c.time, opened: (c.author, c.time), was_admin: None, own: (0, 0) });
             }
             Op::Enrol { key } => {
                 self.store(c.author, &key, c.time)?;
-                self.edit(c.author, |u| u.invite = None);
+                self.edit(c.author, |u| (u.invite, u.came) = (None, true));
             }
             Op::AddKey { key } => {
                 let own = self.own_change(c)?;

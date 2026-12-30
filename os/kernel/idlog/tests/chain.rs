@@ -1124,6 +1124,34 @@ fn a_lost_owner_key() {
     assert_eq!(load(&w.records, w.log.memory()).unwrap().owner(), Some(&*invite(2).pk));
 }
 
+/// Whom the owner key lets in: the first person, and after them the next admin who is really there.
+#[test]
+fn the_way_back() {
+    let mut w = World::empty();
+    assert_eq!(w.log.way_back(), None);
+    let (until, ana, eva) = (T0 + HOUR, pk(11, true), pk(12, true));
+    let invite_admin = |i: u8| Op::Invite { role: Role::Admin, key: *invite(i).pk, until };
+    w.go(By::Owner, invite_admin(21)).unwrap();
+    assert_eq!(w.log.way_back(), Some(1)); // nobody else is there
+    w.go(By::Enrol(1, 21, &ana), Op::Enrol { key: ana.key() }).unwrap();
+    w.go(By::Owner, invite_admin(22)).unwrap(); // 3 never comes
+    w.go(By::Owner, invite_admin(23)).unwrap();
+    w.go(By::Enrol(4, 23, &eva), Op::Enrol { key: eva.key() }).unwrap();
+    assert_eq!(w.log.way_back(), Some(1));
+    // while the first person has lost their passkeys it is still them
+    let copy = |w: &World| World { log: w.log.clone(), now: w.now, records: vec![] };
+    let mut lost = copy(&w);
+    lost.go(By::Owner, Op::Recover { user: 1, key: *invite(24).pk, until }).unwrap();
+    assert_eq!(lost.log.way_back(), Some(1));
+    for op in [Op::RemoveUser { user: 1 }, Op::SetRole { user: 1, role: Role::Viewer }] {
+        let mut s = copy(&w);
+        s.go(By::Key(4, &eva), op).unwrap();
+        assert_eq!(s.log.way_back(), Some(4), "{op:?}");
+    }
+    // not from a list that may be an old one
+    assert_eq!(load(&w.records[..1], w.log.memory()).unwrap().way_back(), None);
+}
+
 /// The same with two admins: it takes both, and one cannot get rid of the other first.
 #[test]
 fn a_lost_owner_key_with_two_admins() {

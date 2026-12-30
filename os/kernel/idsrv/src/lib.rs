@@ -186,6 +186,12 @@ impl Srv {
                     w.raw(key);
                 }
             }
+            CMD_WAY_BACK => {
+                has(r.end())?;
+                if let Some(user) = h.way_back() {
+                    w.u64(user);
+                }
+            }
             CMD_SIGN_OUT => {
                 let token = has(r.arr())?;
                 has(r.end())?;

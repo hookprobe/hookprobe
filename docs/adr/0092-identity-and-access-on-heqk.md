@@ -238,7 +238,14 @@ build them a second time. What is left for its own caller is at the top of that 
 - ✓ Check one change in a call. A page of them could take longer than an isolated server is given.
 - When a person has just made a passkey, the page asks for exactly that one. Otherwise the browser may offer an older one of theirs.
 - Tell a stranger only "refused". The reason goes to the record.
-- The invited person makes the invitation's key and gives only its public half. Whoever holds the secret half becomes that person.
+- Whoever holds the secret half of an invitation's key becomes that person. **Two ways:** the invited person makes the key and gives only
+  its public half, or the admin's browser makes it and the link carries it. The link is one message instead of three, and whoever opens
+  it first is in. So a link works once, ends after seven days at most and for an admin after one, and goes to that person alone. An
+  account with "hardware keys only" uses the first way for its admins.
+- ✓ Every invitation and every recovery raises an alert, because a device that was left open is enough for one.
+- ✓ Offer the owner key alone only to let one person in again: the first one, and once they are gone the admin who has been there longest
+  (`Host::way_back`). **Whoever leaves and has the owner key gives it back first:** change that key, then remove them. Without its present
+  holder that takes 30 days, and they can stop it.
 - Begin a change for the owner key only for somebody who is at the device or has proven that key, never on the word of an admin. While
   that question is open, nobody else changes anything for the customer: otherwise an admin who is to be removed could make the owner's
   signature void again and again. It can be withdrawn.

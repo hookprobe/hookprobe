@@ -319,10 +319,11 @@ fn lists_of_passkeys_and_people() {
 fn one_touch_less_and_a_new_owner_key() {
     let mut d = Dev::new();
     d.begin(START_FIRST);
-    assert!(d.ok(0, CMD_OWNER, |_| {}).is_empty());
+    assert!(d.ok(0, CMD_OWNER, |_| {}).is_empty() && d.ok(0, CMD_WAY_BACK, |_| {}).is_empty());
     d.run();
     d.invite(4, 101);
     d.enrol(1, 101, &pk(11));
+    assert_eq!(d.ok(0, CMD_WAY_BACK, |_| {}), 1u64.to_le_bytes());
     let (token, sig) = (d.random(), d.touch.clone());
     assert_eq!(d.no(202, CMD_ENTER, |w| { w.raw(&token).var(&sig); }).why, 4); // another browser
     assert_eq!(d.no(201, CMD_ENTER, |w| { w.raw(&token).var(&sig[1..]); }).why, 4); // without the touch
