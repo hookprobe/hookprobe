@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseExplain, detSequence, sequencesToAsk, connectionText, nameText, othersText } from '../../src/store/graphExplain.ts';
+import { parseExplain, detSequence, sequencesToAsk, connectionText, nameText, othersText, STARTED_NOTE } from '../../src/store/graphExplain.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const rec = (o: object) => ({ hop: 'own', class: 'observed', confidence_permille: 950, from: 'a1', to: 'b2', port: 0, count: 1, last_s: 10, ...o });
@@ -71,11 +71,15 @@ test('which detections are asked about', () => {
 test('the sentences', () => {
   assert.equal(connectionText({ proto: 'TCP', port: 443, count: 12, many: false }), 'TCP port 443, 12 times');
   assert.equal(connectionText({ proto: 'UDP', port: 0, count: 1, many: true }), 'UDP, many ports, once');
+  assert.equal(connectionText({ proto: 'TCP', port: 443, count: 65534, many: false }), 'TCP port 443, 65534 times');
+  assert.equal(connectionText({ proto: 'TCP', port: 443, count: 65535, many: false }), 'TCP port 443, 65535 times or more', 'the device stops counting there');
+  assert.equal(connectionText({ proto: 'UDP', port: 0, count: 70000, many: true }), 'UDP, many ports, 65535 times or more', 'a larger number is not passed on as exact');
+  assert.ok(!/connected/.test(STARTED_NOTE + othersText(0) + othersText(1) + othersText(4) + othersText(null)), 'a first packet is not called a connection made');
   assert.equal(nameText({ name: 'a', inferred: true, asked: true }), 'inferred from a DNS answer, not confirmed by the connection; this device asked for it');
   assert.equal(nameText({ name: 'a', inferred: false, asked: false }), 'named by the connection itself');
   assert.equal(connectionText({ proto: 'TCP', port: null, count: null, many: false }), 'TCP', 'what is not given is not said');
   assert.match(othersText(null), /not known/);
-  assert.equal(othersText(0), 'No other device on this network talks to this address.');
-  assert.equal(othersText(1), 'One other device on this network also talks to this address.');
-  assert.equal(othersText(4), '4 other devices on this network also talk to this address.');
+  assert.equal(othersText(0), 'No other device on this network started a connection to this address.');
+  assert.equal(othersText(1), 'One other device on this network also started a connection to this address.');
+  assert.equal(othersText(4), '4 other devices on this network also started a connection to this address.');
 });

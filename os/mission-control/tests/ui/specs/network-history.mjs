@@ -47,12 +47,13 @@ export default async function (t) {
   const a = card.locator('[data-address="203.0.113.9"]');
   ok(await seen(a, 5000) && asked.slice().sort().join() === '6,7,8', 'granted: the three newest detections are asked about, the oldest is not');
   ok((await card.locator('[data-address]').count()) === 2, 'two detections to one address are one block');
-  ok(await vis(a.locator('text=TCP port 443, 12 times')), 'the connection in plain words');
+  ok(await vis(a.locator('[data-row]', { hasText: 'This device started a connection: TCP port 443, 12 times.' })), 'the connection in plain words');
+  ok(await vis(a.locator('[data-started-note]', { hasText: 'Whether it was answered or blocked is not held here.' })) && !/connected/.test(await a.innerText()), 'a first packet is not called a connection made');
   ok(await vis(a.locator('[data-row]', { hasText: 'Probably cdn.example.net' }).filter({ hasText: 'inferred from a DNS answer, not confirmed by the connection; this device asked for it' })), 'an inferred name is said to be inferred');
   ok(await vis(a.locator('[data-row]', { hasText: 'Known as example.net' }).filter({ hasText: 'named by the connection itself' })), 'a name from the connection is said to be known');
   const fits = await a.locator('[data-row]').evaluateAll((els) => els.every((e) => e.scrollWidth <= e.clientWidth + 1));
   ok(fits, 'no row is cut off: the text wraps inside the card');
-  ok(await vis(a.locator('text=2 other devices on this network also talk to this address.')), 'how common the address is here');
+  ok(await vis(a.locator('text=2 other devices on this network also started a connection to this address.')), 'how common the address is here');
   ok(await vis(card.locator('[data-address="198.51.100.1"]').locator('text=no network history kept for this period')), 'nothing held: the device’s own sentence');
   ok(/only since it last started/.test(await card.innerText()), 'the card says how far back it can look');
   ok(!(await vis(card.locator('button, input, a'))), 'it reads only: nothing to press');

@@ -1,6 +1,6 @@
 # Follow the packet: audit, gaps and proposal
 
-- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: four passes are in `main` (#3312, #3316, #3325, #3337), the fifth (section 5) follows them. Nothing in `os/kernel` or `os/neuro` is changed.
+- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: five passes are in `main` (#3312, #3316, #3325, #3337, #3346), the sixth (section 5) follows them. Nothing in `os/kernel` or `os/neuro` is changed.
 - **Date:** 2026-12-29. Written against `main` at `e76ad0221`.
 - **Governs:** the "Follow the packet" page (`/investigate/trace`). It extends [ADR 0089](../adr/0089-evidence-graph-and-service-contracts.md) and does not replace any part of it.
 - **Kernel work:** asked for separately in [follow-the-packet-kernel-request.md](follow-the-packet-kernel-request.md).
@@ -269,6 +269,18 @@ card reused for a detection, and the kernel request put in the order that helps 
 sentences that were wrong there are corrected: "no network history kept" stood where the device had looked nothing up, and "the last 7 days" did not
 say that the graph starts empty at every start. The live spec now reads the card against heqk, and takes each answer the device can honestly give there.
 
+**Sixth pass, 2026-12-30:** the card's counts were read against the source of the graph, and two sentences said more than the device holds.
+
+- "This device connected: TCP port 443, 12 times." The graph counts the first packet of a connection (a TCP SYN, or the first packet of a UDP
+  flow after 120 s of silence), where a client's frame comes in and before the decision on it (`graphfeed::frame`, called before the IDS in
+  `main.rs`). A start that was blocked or never answered is counted as well, so the card could say "connected" next to a detection that says
+  "blocked". It says now "This device started a connection", and one line under the rows says that the graph does not hold whether a start was
+  answered or blocked. The sentence about other devices follows the same rule.
+- The count is 16 bits and stops at 65,535 (`touch`, a saturating add). The card says "65535 times or more" there.
+
+The time of the last start (`last_s`) is still left out: it counts seconds since the device started, and the answer does not carry that clock
+(K8 part 6).
+
 **Changed outside the new files:** `obsLive.refetch` takes an optional row limit (default as before) and
 `detectLive` exports its read. No API, ontology, kernel or `os/neuro` change.
 
@@ -281,10 +293,14 @@ say that the graph starts empty at every start. The live spec now reads the card
 | heqk in QEMU with a real browser (gate g3) | Passed in CI, 14 live checks. None of them opened this page | Passed in CI, 22 live checks, 8 of them on this page. The evidence graph answered in 55 ms in QEMU, which is not a CM5 number | Passed in CI, 22 live checks, 8 of them on this page. The evidence graph answered in 56 ms in QEMU, which is not a CM5 number | Passed in CI, 22 live checks, 8 of them on this page. The evidence graph answered in 54 ms in QEMU, which is not a CM5 number |
 | Type check, brand lint, licence headers, release check, shipping guard | Passed | Passed | Passed | Passed |
 
-Fifth pass: 126 unit tests and 740 browser checks passed, 0 failed, 10 skipped (a Python package is missing on that computer; CI has it). The live
-spec passes, 9 of 9, on a stand-in that answers like the kernel source; CI runs it against heqk on a pull request.
+Fifth pass (#3346): 752 browser checks and 23 live checks passed in CI, 9 of the live ones on this page. On heqk in QEMU the card answered that
+nothing was looked up, which is right there: the attacker is not a device of the network.
 
-The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, and the fifth adds 80. The size of the shipping image with them has not been
+Sixth pass: 126 unit tests and 741 browser checks passed, 0 failed, 10 skipped (a Python package is missing on that computer; CI has it). The live
+spec passes, 9 of 9, on a stand-in that answers like the kernel source; CI runs it against heqk on a pull request. No check here has a graph
+that holds a connection: QEMU feeds it none, so the changed sentences are tested with mocked answers only.
+
+The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80 and the sixth 117. The size of the shipping image with them has not been
 measured here; the kernel build in CI checks it against its limit. **The trace page has not been tried on a CM5.** The network
 history card has, on the incident page, by HomePods: it answered on five of five incidents (#3343).
 
