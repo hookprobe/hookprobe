@@ -144,6 +144,60 @@ class Touched(Repo):
             self.assertEqual(links.check(self.root, ""), 1)
 
 
+class Moves(Repo):
+    JOURNEY = "import bpy\nA = 1\n# ── the device: measured ──\nWIDE = 55\n# ── words ──\nx = 1\n# ── the device ──\ny = WIDE\n# ── end ──\nz = 1\n"
+    PAGE = "---\nimport Shell from '../../layouts/Shell.astro';\nimport IncidentApp from '../../components/IncidentApp';\n---\n<IncidentApp />\n"
+    REC = {"id": "dive", "state": "tested", "tested": {"day": "2026-12-01"}, "assets": ["The dot grid of brand/channels.json", "The device in film_journey.py"],
+           "example": {"page": {"answers": "brand/films/data/scan.json"}, "screens": [{"open": "/investigate/incident/?id=1"}]}}
+
+    def setUp(self):
+        super().setUp()
+        self.write(links.JOURNEY, self.JOURNEY), self.write(links.DOTS, {"dots": 1, "texts": "a"}), self.write("brand/films/data/scan.json", {"a": 1})
+        self.write("os/mission-control/src/pages/investigate/incident.astro", self.PAGE)
+        self.write("os/mission-control/src/components/IncidentApp.tsx", "export const A = 1;\n")
+        self.write("brand/records/techniques/dive.json", self.REC)
+        self.write("brand/records/techniques/idea.json", {**self.REC, "id": "idea", "state": "proposed", "tested": None})
+        self.base = self.commit()
+
+    def told(self):
+        return links.touched(self.root, self.base)
+
+    def test_what_a_technique_shows(self):
+        for rel, text, what in ((links.JOURNEY, self.JOURNEY.replace("55", "56"), "the device in tools/brand/film_journey.py"),
+                                (links.DOTS, '{"dots": 2, "texts": "a"}', "the dot grid in brand/channels.json"),
+                                ("brand/films/data/scan.json", '{"a": 2}', "brand/films/data/scan.json"),
+                                ("os/mission-control/src/components/IncidentApp.tsx", "export const A = 2;\n", "the page /investigate/incident/"),
+                                ("os/mission-control/src/pages/investigate/incident.astro", self.PAGE.replace("<IncidentApp", "<Other"), "the page /investigate/incident/")):
+            self.write(rel, text)
+            self.assertEqual(self.told(), [f"motion library: {what} is shown by dive"], rel)
+            self.git("checkout", "--", rel)
+        self.assertEqual(self.told(), [])
+
+    def test_what_it_does_not_show(self):
+        self.write(links.JOURNEY, self.JOURNEY.replace("x = 1", "x = 2").replace("z = 1", "z = 2"))        # another part of that film
+        self.write(links.DOTS, {"dots": 1, "texts": "b"})
+        self.write("os/mission-control/src/components/IncidentApp.tsx", "// a note\nexport const A = 1;\n")
+        self.assertEqual(self.told(), [])
+
+    def test_until_it_is_drawn_again(self):
+        self.write("brand/films/data/scan.json", {"a": 2})
+        self.commit()
+        self.assertEqual(links.changed_moves(self.root), [("dive", ["brand/films/data/scan.json"])])
+        (f,) = links.claims_finding(self.root, "2026-12")
+        self.assertIn("| `dive` | brand/films/data/scan.json |", f["body"])
+        self.assertIn("0 sentence(s) and 1 technique(s)", f["title"])
+        self.write("brand/records/techniques/dive.json", {**self.REC, "tested": {"day": "2026-12-30"}})
+        self.commit()
+        self.assertEqual(links.changed_moves(self.root), [])
+
+    def test_the_real_records_name_things_that_are_there(self):
+        read = links.disk(ROOT)
+        self.assertTrue(any(links.moves(ROOT).values()))
+        for name, things in links.moves(ROOT).items():
+            for what, value in things.items():
+                self.assertTrue(value(read), f"{name} shows {what}, and links.py finds nothing there")
+
+
 class OverTime(Repo):
     def names(self):
         return links.changed_claims(self.root)

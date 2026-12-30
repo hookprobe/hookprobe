@@ -1146,11 +1146,11 @@ code  ->  claim  ->  film, picture, page  ->  people
 
 | When | What happens | Where |
 |---|---|---|
-| Code changes | The pull request is told which claims and films it touches. It fails only if named code is gone | gate g0, step "connections" |
+| Code changes | The pull request is told which claims, films and techniques it touches. It fails only if named code is gone | gate g0, step "connections" |
 | A claim changes | The same, for everything that uses it. Its proof must be there (rule K3) | gate g0 |
 | A new claim | It needs the code that makes it true, or the reason why no single place does | [`connections.json`](connections.json) |
 | A film, picture or page is made | It takes approved claims, and a scene names its proof (ADR 0096 D5): code that it names must be there | gate g0 |
-| Every week | Approved films whose proof changed; claims whose code changed since somebody last compared (at most one issue a month) | `factory-watch.yml` |
+| Every week | Approved films whose proof changed; claims whose code changed since somebody last compared, and techniques of the motion library that show something which changed (one issue a month for both) | `factory-watch.yml` |
 | Every month | What hangs together and what hangs loose, in both directions | the report, section 10 |
 
 ```

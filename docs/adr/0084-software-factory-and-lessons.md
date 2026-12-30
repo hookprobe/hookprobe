@@ -607,9 +607,12 @@ had been told.
 2. **Gate g0 holds it.** It fails when a claim has no entry, or when the code that an entry names is gone. The message says which line, and
    where the name probably is now. A film that names code which is not there fails in the pull request that writes the film. Whoever
    moves the code is only told, because the film is not theirs. (Before, a test found this on `main`, after the merge.)
-3. **Every pull request is told what it touches further down the line:** one line for each claim and each film. That never fails.
+3. **Every pull request is told what it touches further down the line:** one line for each claim, each film,
+   and each thing that the motion library shows. That never fails.
 4. **The weekly look of A5 also looks at claims:** is the code still what it was when somebody last compared the two? At most one
-   issue a month, without a label. Setting `checked` in the record answers it.
+   issue a month, without a label. Setting `checked` in the record answers it. The same issue names the techniques of the
+   motion library (ADR 0098) whose device model, sample data or Mission Control page has changed since they were drawn: the
+   fingerprint of a technique covers only the code that draws it.
 5. **The monthly report says what hangs together and what hangs loose:** claims in no film, picture or page; scenes that stand on nothing;
    planned things that are already shown; new tests and runs that no claim names. That is the way back: from the films to what
    the product still lacks, and from the product to what could be shown next.
