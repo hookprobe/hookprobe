@@ -3,10 +3,32 @@
 - **To:** the owner of `os/kernel` (HomePods).
 - **From:** the Mission Control session, for [follow-the-packet.md](follow-the-packet.md).
 - **Date:** 2026-12-29, K8 added and K6 withdrawn 2026-12-30, after the graph server went into the shipping image (#3343). Line numbers checked against `main` at `97f02fba4`, those of K8 at `a7150a205`. Part 6 of K8 added the same day, read at `be233b0e9`, and changed after the page learned to read the clock from `/api/graph`.
-- **Status:** Request. Not agreed, not started. No kernel file is changed by this.
+- **Status:** Answered by the kernel side on 2026-12-30, see the table below. Nothing of it was in `main` when this was written. No kernel file is changed by this document.
 - **Aligned with** K-NIR's review (#3312, ADR 0089 A6.3b and A6.3c in #3314) and the Conductor's KR-15.
 
 The page works without any of this and says "not reported" where a field is missing. Each item is independent.
+
+## The kernel side's answer, 2026-12-30
+
+"Built" means built on the kernel side and waiting for its tests and its pull request. It is not in `main` yet, so the page cannot count on
+it, and nothing here is a statement about a shipped image.
+
+| Item | Answer | What the page does with it |
+|---|---|---|
+| K2 | Built: `proto` and `src_port` on `/api/detections`. IPv4 only. Not in rows restored after a restart, so a missing key means "not said". The port is there only when the detection is about the sender of the frame. No `flow` | Nothing yet. The page will read them once the change is in `main` and its source can be read: what "about the sender" means decides whether a join is exact |
+| K6, the rest | Built: `truncated` on `/api/evidence/graph`, true or false | Ready: the page takes the device's word where the answer carries one, and reads the lengths where it does not |
+| K8 part 3 | Built: the rule node leaves out addresses that do not exist | Nothing yet. The page goes on not asking for those rules until the change is in `main` |
+| K8 part 5 | Built: `others` is null, with the note "this detection names no device of this network" | Ready: the card says "nothing was looked up" whenever no device is named, whatever numbers come with it |
+| K8 part 6 | Built: `now_s` in the answers of `/api/graph/explain` and `/api/graph/walk` | Ready since #3354: the card takes `now_s` and then leaves out its request to `/api/graph` |
+| K7 | Agreed, next in line for the graph | Stage P1 waits for it |
+| K1 and K4 | Agreed. They touch the packet loop's table, so they come together with a run on the CM5 | Stage P2 waits for them |
+| K3 and K5 | Not answered yet: it has to be read first whether a row can exist for a frame that is refused afterwards | |
+| K8 parts 1, 2 and 4 | Right as described. They change what is kept over a restart, so they need a design first | The page keeps its ways round them |
+
+**New on the kernel side, not asked for here:** `POST /api/graph/forget` with `mac=…`, by which the owner erases what the evidence graph holds of
+one device; `graph_forget` in `/api/capabilities` says that it is there. K-NIR asked for it and builds the button. The trace page stays
+read-only, so the button does not belong on it. After an erase the network history card has nothing for that device, and says so in the
+device's own sentence.
 
 | Order | Item | Why there |
 |---|---|---|

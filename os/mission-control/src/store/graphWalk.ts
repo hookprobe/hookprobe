@@ -11,12 +11,19 @@
  */
 import type { EvidenceGraphResponse } from './api';
 
-export type Answer = Pick<EvidenceGraphResponse, 'nodes' | 'edges'>;
+/** `truncated`: the device's own word on whether it cut a list (asked for as K6 of the kernel request). An answer without it does not say. */
+export type Answer = Pick<EvidenceGraphResponse, 'nodes' | 'edges'> & { truncated?: unknown };
 export interface Link { src: string; type: string; dst: string }
 /** The device's words for a link. The links come from detections, stopped traffic included, so none of these says that something arrived. */
 export const RELATION: Record<string, string> = { has_address: 'has address', connected_to: 'sent traffic to', detected_on: 'fired on' };
 /** One item that was opened, and the links its answer added. */
-export interface Opened { id: string; links: Link[]; /** The answer was as long as it can be. */ full: boolean }
+export interface Opened {
+  id: string; links: Link[];
+  /** A list was cut, or may have been: see `told`. */
+  full: boolean;
+  /** The device said itself whether it cut a list. False: it did not say, and `full` is the page's reading of the lengths. */
+  told: boolean;
+}
 export interface Walk {
   start: string;
   /** Every item seen so far, with its links away from the start. */
@@ -64,6 +71,9 @@ export function takeAnswer(w: Walk, id: string, a: Answer | null | 'failed'): Wa
     links.push({ src: e.src, type: e.type, dst: e.dst });
   }
   const count = (type: string, end: 'src' | 'dst') => mine.filter((e) => e.type === type && e[end] === id).length;
-  const full = count('detected_on', 'dst') >= ANSWER_MAX.rules || count('connected_to', 'src') >= ANSWER_MAX.targets || count('detected_on', 'src') >= ANSWER_MAX.sources;
-  return { ...w, hops, labels, opened: [...w.opened, { id, links, full }], failed: null, cut };
+  // The device's own word goes first. Without it the page reads the lengths: an answer as long as it can be may have been cut.
+  const told = typeof a?.truncated === 'boolean';
+  const full = told ? a!.truncated === true
+    : count('detected_on', 'dst') >= ANSWER_MAX.rules || count('connected_to', 'src') >= ANSWER_MAX.targets || count('detected_on', 'src') >= ANSWER_MAX.sources;
+  return { ...w, hops, labels, opened: [...w.opened, { id, links, full, told }], failed: null, cut };
 }

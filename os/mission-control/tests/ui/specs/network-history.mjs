@@ -84,6 +84,11 @@ export default async function (t) {
   ok(await seen(card.locator('text=The device did not answer.'), 5000) && !/Nothing is held|No other device/.test(await card.innerText()), 'the graph server does not answer: not called "nothing is held"');
   await device(true, { 8: { ...none, det: 8, device: null } });
   ok(await seen(card.locator('text=cannot tell which device on this network this was'), 5000) && !/no network history kept|No other device/.test(await card.innerText()), 'a source the device cannot name: nothing was looked up, and that is what it says');
+  // the same case as the kernel side has announced it (K8 part 5), with and without numbers
+  for (const a of [{ others: null, note: 'this detection names no device of this network' }, { others: null, total: null, complete: false, note: 'this detection names no device of this network' }]) {
+    await device(true, { 8: { ...none, det: 8, device: null, ...a } });
+    ok(await seen(card.locator('text=cannot tell which device on this network this was'), 5000) && !/did not answer|other device/.test(await card.innerText()), `nobody looked, as announced (total ${a.total === null ? 'null' : 0}): the same sentence, and not “did not answer”`);
+  }
   busy = true;
   await device(true, { 8: full });
   ok(await seen(card.locator('text=The device did not answer.'), 5000) && (await card.locator('[data-address]').count()) === 0, 'no answer: said so, nothing invented');

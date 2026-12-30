@@ -42,7 +42,8 @@ const JourneyLinked: Component<Props> = (p) => {
     return [
       tooFar(w) && `Links further than ${WALK.depth} away are not looked up.`,
       w.cut && `Only the first ${WALK.nodes} items are shown.`,
-      w.opened.some((o) => o.full) && 'The device cuts a long list without saying so, so there can be more.',
+      w.opened.some((o) => o.full && o.told) && 'The device says that it cut a long list, so there is more than is shown.',
+      w.opened.some((o) => o.full && !o.told) && 'The device cuts a long list without saying so, so there can be more.',
     ].filter(Boolean).join(' ');
   };
 
