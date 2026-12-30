@@ -1307,6 +1307,141 @@ mod tests {
     }
 
     #[test]
+    fn the_limits_of_a_joined_advertisement_are_the_last_values_that_pass() {
+        // 512 bytes in three fragments is joined, 513 is not
+        for (last, joined) in [(112usize, true), (113, false)] {
+            let chunk = [1u8; 200];
+            let mut ext = ExtAssembler::default();
+            assert_eq!(ext.push(&report(PARTIAL, A, 1, &chunk), 0), None);
+            assert_eq!(ext.push(&report(PARTIAL, A, 1, &chunk), 10), None);
+            assert_eq!(ext.push(&report(0, A, 1, &chunk[..last]), 20).map(<[u8]>::len), joined.then_some(hci::EXT_JOIN_MAX));
+            assert_eq!(ext.stats().too_long, !joined as u32);
+        }
+        // the most fragments, and one more: far under 512 bytes, so it is the count that stops it
+        for (fragments, joined) in [(hci::EXT_MAX_FRAGMENTS, true), (hci::EXT_MAX_FRAGMENTS + 1, false)] {
+            let mut ext = ExtAssembler::default();
+            for i in 1..fragments as u64 {
+                assert_eq!(ext.push(&report(PARTIAL, A, 1, &[7]), i), None);
+            }
+            assert_eq!(ext.push(&report(0, A, 1, &[7]), 100).map(<[u8]>::len), joined.then_some(fragments as usize));
+            assert_eq!(ext.stats().too_long, !joined as u32);
+        }
+    }
+
+    #[test]
+    fn the_advertisement_begun_longest_ago_gives_way_wherever_it_is_held() {
+        let data = [1u8; 4];
+        let mut ext = ExtAssembler::default();
+        for n in 0..hci::EXT_CHAINS as u8 {
+            assert_eq!(ext.push(&report(PARTIAL, sender(n), 1, &data), n as u64), None);
+        }
+        // the first is over and another begins in its place, so the second is now the oldest
+        assert!(ext.push(&report(0, sender(0), 1, &data), 10).is_some());
+        assert_eq!(ext.push(&report(PARTIAL, sender(10), 1, &data), 11), None);
+        assert_eq!(ext.push(&report(PARTIAL, sender(11), 1, &data), 12), None);
+        assert_eq!((ext.stats().evicted, ext.dropping()), (1, 1));
+        for n in [10, 11, 2, 3] {
+            assert_eq!(ext.push(&report(0, sender(n), 1, &data), 20).map(<[u8]>::len), Some(8), "sender {n}");
+        }
+        assert_eq!(ext.push(&report(0, sender(1), 1, &data), 20), None, "the end of the one that gave way");
+    }
+
+    #[test]
+    fn a_full_list_of_dropped_advertisers_forgets_the_one_due_first() {
+        // one fragment too long for the buffer puts its advertiser on the list
+        let chunk = [1u8; 200];
+        let gap = hci::EXT_FRAGMENT_TIMEOUT_US;
+        let mut ext = ExtAssembler::default();
+        let give_up = |ext: &mut ExtAssembler, n: u8, t: u64| {
+            for _ in 0..3 {
+                assert_eq!(ext.push(&report(PARTIAL, sender(n), 1, &chunk), t), None);
+            }
+        };
+        for n in 0..hci::EXT_DROPS as u8 {
+            give_up(&mut ext, n, n as u64);
+        }
+        // the first goes on sending, so it is now due last and the second first
+        assert_eq!(ext.push(&report(PARTIAL, sender(0), 1, &chunk), 100), None);
+        assert_eq!((ext.dropping(), ext.stats().forgotten), (hci::EXT_DROPS, 0));
+        give_up(&mut ext, 50, 101);
+        assert_eq!((ext.dropping(), ext.stats().forgotten), (hci::EXT_DROPS, 1));
+        assert!(ext.push(&report(0, sender(1), 1, &chunk), 102).is_some(), "the forgotten one's end passes, which is what is counted");
+        for n in [0, 2, 3, 4, 5, 6, 7, 50] {
+            assert_eq!(ext.push(&report(0, sender(n), 1, &chunk), 103), None, "sender {n}");
+        }
+
+        // it is remembered up to the moment it is due, and not after
+        for (late, dropped) in [(0, true), (1, false)] {
+            let mut ext = ExtAssembler::default();
+            give_up(&mut ext, 1, 1_000);
+            assert_eq!(ext.push(&report(0, sender(1), 1, &chunk), 1_000 + gap + late).is_none(), dropped);
+        }
+    }
+
+    #[test]
+    fn an_event_gives_the_reports_it_counts_and_holds_and_no_more() {
+        let one = legacy_report(A, -50, &[2, 0x01, 0x06]);
+        let other = legacy_report(B, -40, &[2, 0x01, 0x06]);
+        // two reports in the bytes, one by the count
+        let mut ev = le_meta(hci::SUBEV_ADV_REPORT, &[one.clone(), other.clone()]);
+        ev[3] = 1;
+        assert_eq!(hci::le_reports(&ev).map(|r| r.addr).collect::<Vec<_>>(), [A]);
+        // two by the count, one inside the event's own length; the other is a stale buffer's
+        let mut ev = le_meta(hci::SUBEV_ADV_REPORT, &[one]);
+        ev[3] = 2;
+        ev.extend_from_slice(&other);
+        assert_eq!(hci::le_reports(&ev).map(|r| r.addr).collect::<Vec<_>>(), [A]);
+        // an extended report with no data is a report
+        let ev = le_meta(hci::SUBEV_EXT_ADV_REPORT, &[ext_report(0, B, -60, &[])]);
+        assert_eq!(hci::le_reports(&ev).map(|r| (r.addr, r.data.len())).collect::<Vec<_>>(), [(B, 0)]);
+    }
+
+    #[test]
+    fn the_smallest_scan_result_and_management_frame_are_read() {
+        let mut bi = vec![0u8; 124];
+        bi[0..4].copy_from_slice(&109u32.to_le_bytes());
+        bi[4..8].copy_from_slice(&124u32.to_le_bytes());
+        bi[8..14].copy_from_slice(&A);
+        bi[116..118].copy_from_slice(&124u16.to_le_bytes());
+        assert_eq!(escan::bss_from_bss_info(&bi).map(|b| (b.bssid, b.ies.len())), Some((A, 0)));
+        assert_eq!(escan::bss_from_bss_info(&bi[..123]), None);
+        // elements said to begin inside the fixed part are refused
+        bi[116..118].copy_from_slice(&123u16.to_le_bytes());
+        assert_eq!(escan::bss_from_bss_info(&bi), None);
+
+        let frame = nan_frame(B, 1, &[]);
+        let got = nan::action_frame(&frame[..nan::MGMT_HEADER]).unwrap();
+        assert_eq!((got.sa, got.body.len()), (B, 0));
+        assert_eq!(nan::action_frame(&frame[..nan::MGMT_HEADER - 1]), None);
+    }
+
+    #[test]
+    fn a_full_table_gives_up_the_transmitter_heard_longest_ago_wherever_it_is_held() {
+        let mut table: Reassembler<3> = Reassembler::new(10_000_000);
+        assert!(table.is_empty());
+        for n in 0..3 {
+            table.ingest(bt(sender(n)), &basic_id(b"SN"), at(1_000 + n as u64)).unwrap();
+        }
+        assert!(!table.is_empty());
+        // the first is heard again, so the second is now the one heard longest ago
+        table.ingest(bt(sender(0)), &basic_id(b"SN"), at(2_000)).unwrap();
+        table.ingest(bt(sender(9)), &basic_id(b"SN"), at(3_000)).unwrap();
+        let held = [0, 1, 2, 9].map(|n| table.auth(&bt(sender(n))).is_some());
+        assert_eq!((table.len(), held), (3, [true, false, true, true]));
+    }
+
+    #[test]
+    fn signature_pages_that_wait_for_their_transmitter_are_counted() {
+        let mut ingest: Ingest<4> = Ingest::new(1, 0, 10_000_000);
+        let pages = auth_pages(77, &sig(10));
+        for (n, addr) in [(1, A), (2, B)] {
+            let ev = le_meta(hci::SUBEV_ADV_REPORT, &[legacy_report(addr, -60, &odid_ad(1, &pages[0]))]);
+            assert_eq!(ingest.on_hci_event(&ev, 1_000, |_| panic!("a page alone is no track")), 0);
+            assert_eq!((ingest.waiting(), ingest.tracked()), (n, 0));
+        }
+    }
+
+    #[test]
     fn a_long_range_message_pack_split_across_events_becomes_one_track() {
         let mut ingest: Ingest<8> = Ingest::new(42, 1_000, 10_000_000);
         let pages = auth_pages(77, &sig(40));
