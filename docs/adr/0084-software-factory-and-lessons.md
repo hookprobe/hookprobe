@@ -626,6 +626,9 @@ had been told.
      and whoever changes that code is told.
    - **From the films back to the product:** the report names the claims with less than a proof on the device, and who waits
      for each. It tells the kernel side which run helps most. It orders nothing.
+   - Code that any other page of the brand or a skill names is held the same way, such as a storyboard worked out shot by shot.
+   - **No part is an island:** `links.py parts` lists every part and what reads it. A new folder under `brand/` is told in
+     the pull request that adds it, and stands in the monthly report until it is connected.
    - **What waits for the operator** in all three factories is one list, `links.py waiting`.
    - The motion skills read the lessons of the software factory before a film and send back a mistake that came twice, as
      a candidate. Promoting a lesson stays a person's decision (D6).

@@ -463,6 +463,7 @@ def link_lines(compute=None) -> list:
                 "- planned, and already in a film, a picture or a page: " + ("; ".join(f"{c} ({', '.join(u)})" for c, u in f["waiting"].items()) or "nothing"),
                 "- said with less than a proof on the device, so a run there helps the films most: " + ("; ".join(f"{k}: {', '.join(v) or 'none'}" for k, v in f["wanted"].items())),
                 "- waiting for the operator: " + "; ".join(f"{k} {n}" for k, n in f["waits"].items()) + ". The list: `python3 -I tools/factory/links.py waiting`",
+                f"- parts of the brand that nothing connects yet: {', '.join(f['strangers']) or 'none'}. Every part: `python3 -I tools/factory/links.py parts`",
                 f"- new in the last month and named by no claim: {f['new']['tests']} tests, {f['new']['runs']} runs on the device. What to say or show next: `python3 -I tools/factory/links.py news`"]
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as e:
         return [f"- how the software, the brand and the films hang together: not checked ({type(e).__name__})"]

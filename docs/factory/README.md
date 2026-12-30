@@ -1160,6 +1160,7 @@ code  ->  claim  ->  film, picture, page  ->  people
 
 ```
 python3 -I tools/factory/links.py show port-scan-detection   # one claim: its code, its proof, and what uses it
+python3 -I tools/factory/links.py parts                      # every part of the three factories, and what reads it
 python3 -I tools/factory/links.py waiting                    # what waits for the operator, and which proof the films wait for
 python3 -I tools/factory/links.py news                       # new tests and runs that no claim names: what to say or show next
 python3 -I tools/factory/links.py check --base origin/main   # what my change touches
