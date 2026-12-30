@@ -63,9 +63,9 @@ const DeviceReach: Component<{ device: number }> = (p) => {
           <p class="l0-label">Where else this device tried to go</p>
           <p style={{ margin: 0 }}>{addressesText(data()!)}</p>
           <Show when={data()!.addresses > 0}><p class="pcard-note">{STARTED_NOTE}</p></Show>
-          <Names title="Asked for and tried" note="It asked for the name and started a connection to an address of that name." names={data()!.reached} />
-          <Names title="Tried without asking" note="It started a connection to an address with this name, and no question from it for the name is held. The name can come from another device." names={data()!.notAsked} />
-          <Names title="Only asked for" note="It asked for the name, and no connection to it is held." names={data()!.onlyAsked.map((name) => ({ name }))} />
+          <Names title="Asked for and tried" note="It asked for a name in this domain and started a connection to an address of the domain." names={data()!.reached} />
+          <Names title="Tried without asking" note="It started a connection to an address of this domain, and no question from it for a name in the domain is held. The domain can come from another device's question." names={data()!.notAsked} />
+          <Names title="Only asked for" note="It asked for a name in this domain, and no connection to it is held." names={data()!.onlyAsked.map((name) => ({ name }))} />
           <Show when={!data()!.complete}><p class="pcard-note">The device did not give everything it holds, so names can be missing here.</p></Show>
         </div>
       )}</Show>

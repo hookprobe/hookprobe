@@ -69,6 +69,7 @@ export default async function (t) {
   ok(walks.join() === '3:0,3:2', `the walk of the device in the answer, part after part (${walks})`);
   const list = (t) => reach.locator(`[data-reach="${t}"] li`).allInnerTexts();
   ok((await list('Asked for and tried')).join() === 'cdn.example.net (probably)', 'a joined name is said to be probable');
+  ok(await vis(reach.locator('text=It asked for a name in this domain and started')) && !/asked for the name|for the name is held/.test(await reach.innerText()), 'the graph holds domains, and the lists say no more than that');
   ok((await list('Tried without asking')).join() === 'odd.example', 'a name of an address that the device did not ask for stands apart');
   ok((await list('Only asked for')).join() === 'only.example', 'a name without a connection stands apart');
   ok(!(await vis(reach.locator('button'))) && (await reach.locator('img').count()) === 0, 'no markup from the device');
