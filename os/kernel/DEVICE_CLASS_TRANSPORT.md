@@ -24,8 +24,9 @@ EL0 driver is **UNTRUSTED**. So we take sDDF's structure and add four hardenings
 | H3 | **Copy-then-validate**: snapshot the 16-byte descriptor into kernel memory, then validate the copy | Cortex-A76 is Armv8.2-A with **no FEAT_LSE2** -> a 16-byte LDP is *not* single-copy atomic -> descriptors **can tear** |
 | H4 | **DMA-address authority stays in the kernel**: the driver's HW-ring grant is **read-only**; only the kernel writes buffer bus addresses | BCM2712's IOMMU has **no stream IDs**, so a driver that can write descriptor address fields could DMA anywhere |
 
-H4 is the strongest result: a fully compromised EL0 net driver **cannot redirect a
-single byte of NIC DMA** — materially better than sDDF achieves without an IOMMU.
+H4 aims at the strongest result: a compromised EL0 net driver cannot redirect NIC DMA by
+editing a descriptor. It does not yet hold against a driver that relocates the whole ring
+(see "Residual hole").
 
 ## Regions (sDDF §4.2.1 mapped onto heqk)
 
@@ -88,7 +89,8 @@ read, signal flags advisory-only (liveness never safety), revoke must also unmap
 The driver keeps RW on the MMIO page, so it can reprogram the ring base registers
 and relocate the whole ring. Closing that needs a doorbell-only MMIO sub-page or a
 kernel-mediated register-write syscall — tracked as **P11-R1**. Current mitigation
-is the `iommu::fence` whole-bus ceiling.
+is the `iommu::fence` whole-bus ceiling, which lies above the kernel's memory and so does
+not contain this.
 
 ## Sources
 

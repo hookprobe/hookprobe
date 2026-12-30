@@ -91,10 +91,10 @@ while (ring.available()) |desc| {
 
 | Layer | Mechanism | Guarantees | Proven by |
 |---|---|---|---|
-| **1 — Spatial / hardware** | microkernel capabilities + IOMMU | the IDS engine can address *only* the packet ring; a full compromise of the engine cannot touch the host runtime, FS, USB, or other tenants | capability model (`CAPABILITY_MODEL.md`); on seL4, machine-checked |
+| **1 — Spatial / hardware** (target: today the verdict engine and the JIT code run in the kernel, and no IOMMU confines device DMA) | microkernel capabilities + IOMMU | the IDS engine can address *only* the packet ring; a full compromise of the engine cannot touch the host runtime, FS, USB, or other tenants | capability model (`CAPABILITY_MODEL.md`); on seL4, machine-checked |
 | **2 — Logic / software** | BPF verifier (v2) or signature (v1) + W^X + constant-blinding + retpolines | a threat rule cannot read OOB, cannot loop forever, cannot be sprayed into a gadget, cannot leak via Spectre | PREVAIL-style abstract interpretation; JIT hardening |
 
-The two layers are **independent** — a defeat of the software sandbox (a verifier bug) is still contained by the hardware sandbox (the engine can't address anything but the ring), and vice-versa. That independence is the entire security argument, and it is why this design is genuinely stronger than eBPF-in-a-monolithic-kernel, where a verifier bug is a *kernel* compromise.
+As designed, the two layers are **independent** (layer 1 is not built, so today a verifier bug is a kernel bug) — a defeat of the software sandbox (a verifier bug) is still contained by the hardware sandbox (the engine can't address anything but the ring), and vice-versa. That independence is the entire security argument, and it is why this design is genuinely stronger than eBPF-in-a-monolithic-kernel, where a verifier bug is a *kernel* compromise.
 
 ---
 

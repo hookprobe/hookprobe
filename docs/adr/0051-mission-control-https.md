@@ -53,7 +53,8 @@ the EL0 target and interoperates (TLS 1.3, X25519, ECDSA) — using `rustls-rust
   field + the flasher's USB channel); the flasher signs the device certificate with the owner's CA and writes
   only the **certificate** (public) to the boot partition (`MCTLS.CRT`). The CA private key stays with the
   owner (flasher-side storage), never on the device.
-- Until a certificate is provisioned the device serves HTTP only (today's behaviour) and says so.
+- Until a certificate is provisioned nobody can sign in: port 80 shows a page that says what is missing, and refuses
+  every sign-in and API request (operator decision 2026-12-29; before that the device served plain HTTP).
 
 ### D4 — Serving **[vision]**
 

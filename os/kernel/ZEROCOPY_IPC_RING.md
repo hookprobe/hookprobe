@@ -162,7 +162,7 @@ The `prod_needs_wakeup`/`cons_needs_wakeup` fields also drive the symmetric case
 This is what a capability microkernel adds over "just DPDK on Linux": **the ring is unforgeable and minimally shared.**
 - The shared dataspace (Regions A/B/C) is a **memory capability** the root task grants to **exactly two** components — the NIC driver and the IDS engine. Nothing else in the system can map it. A compromised USB stack, filesystem server, or app-tier container **cannot even name** the packet buffers.
 - The **notification** is a single capability shared by the same two. No ambient authority to signal anyone else.
-- The NIC's **DMA is itself capability/IOMMU-gated:** the SMMU/IOMMU is programmed so the NIC can DMA *only* into Region C. A malicious or buggy NIC (or firmware) **cannot DMA over kernel memory or another component's frames** — the classic DMA attack is structurally impossible, not merely unlikely. This is the seL4 + IOMMU story and it is the strongest reason to build the datapath on a capability kernel rather than a monolith.
+- The NIC's **DMA is to be capability/IOMMU-gated (target, not built):** the design programs the SMMU/IOMMU so the NIC can DMA *only* into Region C, and a malicious or buggy NIC (or firmware) cannot write over kernel memory or another component's frames. On CM5 today device DMA is not confined. This is the seL4 + IOMMU story and it is the strongest reason to build the datapath on a capability kernel rather than a monolith.
 - Result: the fast path is *both* zero-copy *and* least-privilege. Speed and isolation stop being a trade-off.
 
 ---
@@ -202,7 +202,7 @@ This is what a capability microkernel adds over "just DPDK on Linux": **the ring
 
 ## 10. Data-path summary (one packet, start to finish, zero copies)
 
-1. IDS core has pre-posted free frame indices on the **FILL ring**; the IOMMU permits the NIC to DMA only into those Region-C frames.
+1. IDS core has pre-posted free frame indices on the **FILL ring**; the IOMMU is to permit the NIC to DMA only into those Region-C frames (target, not built).
 2. Packet arrives → **NIC DMAs bytes straight into a Region-C frame** (copy #0 — the only "move", and it's the unavoidable wire→RAM DMA every system does).
 3. PMD (producer) writes one **descriptor** (frame idx, len, hash, tstamp) into the **RX ring**, **store-releases** `prod_head` once per batch of 32.
 4. IDS core (consumer), spinning, **load-acquires** `prod_head`, reads the descriptor, and **inspects the payload in place** in Region C — signatures, the userspace BPF/XDP-style programs, QSecBit scoring. **No copy.**

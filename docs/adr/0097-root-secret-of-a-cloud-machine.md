@@ -98,3 +98,5 @@ client that trusts only that authority, before and after a restart. 4 is open.
 1. **The first certificate comes in over the serial console** (D5): yes (operator, 2026-12-29).
 2. **A copied disk is not noticed by the machine.** It could keep the identity that the firmware gives and refuse to start HTTPS on another machine. That also stops a
    machine that was restored from a backup, until its owner empties the partition. As proposed, this is not built now; D4 says what to do after a copy.
+3. **What goes into an image, and how a running machine is changed** (operator, 2026-12-30): an image never holds a secret. Daily changes go through `hsh` or Mission
+   Control. Typing on the serial console exists on the cloud machine only, for its set-up and for recovery.

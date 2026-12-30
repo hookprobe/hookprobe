@@ -57,17 +57,20 @@ devices update transactionally with rollback: heqk uses A/B `tryboot` slots veri
 
 - **Trust nothing unsigned.** heqk boot images are signed **hybrid Ed25519 + SLH-DSA-SHA2-128s**
   (`os/build/heqk-sign`) and verified fail-closed by `hboot` against the trust root in
-  `os/kernel/boot-abi/src/verify.rs`. The control channel is Noise IK with an ML-KEM-768 hybrid,
-  and Mission Control HTTPS offers TLS `X25519MLKEM768`. (Legacy Linux tier: cosign image signing,
+  `os/kernel/boot-abi/src/verify.rs`. No earlier stage verifies `hboot` itself: it is trusted on first
+  use, because Raspberry Pi signed boot is not provisioned. The trust root in this repository is a
+  development key pair; the release check refuses it. The control channel is Noise IK with an ML-KEM-768
+  hybrid. Mission Control is served over HTTPS only, with TLS `X25519MLKEM768`; without a
+  provisioned certificate nobody can sign in. (Legacy Linux tier: cosign image signing,
   hybrid ML-DSA-65 + Ed25519 module signing, ADR 0016/0017.)
-- **CBOM per image**; crypto-agile / PQC posture (ADR 0002) — the CBOM reports
-  implemented-vs-roadmap honestly.
+- **Bill of materials.** The release workflow makes a CycloneDX SBOM of the source tree; it is not tied to
+  the signed image. A CBOM per heqk image is planned; no generator exists yet (ADR 0002).
 - **Gates:** `os/kernel/validate.sh` (QEMU phase gates) and `os/kernel/tools/mc-e2e.sh`
-  (Mission Control API + browser) on every change, then CM5 metal. (Legacy Linux tier:
+  (Mission Control API + browser) on changes to the kernel, the build or Mission Control, and nightly.
+  CM5 metal runs are made on the bench; they are not part of the automatic gates. (Legacy Linux tier:
   `builder/gate-ladder.sh`.)
-- **Behavioral, on-device enforcement** that catches exploitation regardless of patch status —
-  the layer that defends the window between a vulnerability's disclosure and its fix reaching the
-  device.
+- **Behavioural detection on the device.** It can show the signs of an attack before a fix is installed.
+  It does not replace the fix, and most behavioural rules only observe (ADR 0023).
 
 ## Safe harbor
 

@@ -50,6 +50,10 @@ class BootRoot(unittest.TestCase):
         r = subprocess.run(["bash", str(self.tree / "os/build/heqk-boot-key-check.sh")], env={**e, **env}, capture_output=True, text=True)
         return r.returncode, r.stdout + r.stderr
 
+    def list_as_production(self, keys):
+        with open(self.tree / BR.ALLOW, "a") as f:
+            f.write("".join(hashlib.sha256(k).hexdigest() + "  # synthetic\n" for k in keys))
+
     def image(self, hboot_keys, payload_keys=()):
         h = b"code" + b"".join(hboot_keys)
         return h.ljust(BR.PAYLOAD_OFFSET, b"\0") + b"header" + b"".join(payload_keys)
@@ -68,14 +72,21 @@ class BootRoot(unittest.TestCase):
         self.assertIn("the production boot root is empty", out)
         rc, out = self.gate(HOOKPROBE_DEBUG_ACCESS="1", HEQK_BOOT_ROOT="release")
         self.assertEqual(rc, 1, "an empty root is refused in a debug build too")
-        rc, _ = self.gate(HOOKPROBE_DEBUG_ACCESS="1")
+        rc, out = self.gate(HOOKPROBE_DEBUG_ACCESS="1")
         self.assertEqual(rc, 0)
+        self.assertIn("DEV-KEY MATCH: TRUSTED_ED25519_PUBKEY", out, "the keys of the tree itself are found")
+        self.assertIn("DEV-KEY MATCH: TRUSTED_SLHDSA_PUBKEY", out)
+        self.assertNotIn("not found", out)
         rc, _ = self.gate(HEQK_BOOT_ROOT="dev")
         self.assertEqual(rc, 1)
 
     def test_the_gate_with_a_pair(self):
         put_in(self.tree, PAIR)
         self.assertEqual(BR.keys("release", self.tree), list(PAIR))
+        rc, out = self.gate()
+        self.assertEqual(rc, 1, "a pair that is not on the list of production keys is refused")
+        self.assertIn("NOT a production key: RELEASE_ED25519_PUBKEY", out)
+        self.list_as_production(PAIR)
         rc, out = self.gate()
         self.assertNotIn("PUBKEY", out, "neither root key is a listed development key")
         self.assertNotIn("is empty", out)
@@ -118,6 +129,7 @@ class BootRoot(unittest.TestCase):
         with self.assertRaisesRegex(BR.Refused, "no production"):
             check("release", self.image(PAIR))
         put_in(self.tree, PAIR)
+        self.list_as_production(PAIR)
         self.assertIn("fingerprint=" + hashlib.sha256(PAIR[0] + PAIR[1]).hexdigest(), check("release", self.image(PAIR, PAIR)))
         check("release", self.image(PAIR))  # a payload that verifies no image holds no root
         for root, img in (
@@ -129,6 +141,30 @@ class BootRoot(unittest.TestCase):
         ):
             with self.assertRaises(BR.Refused):
                 check(root, img)
+
+    def test_a_release_image_holds_listed_keys_only(self):
+        put_in(self.tree, PAIR)  # as if the pair had reached the source after the boot-key gate ran
+        img = self.image(PAIR)
+        with self.assertRaisesRegex(BR.Refused, "ED25519 and SLHDSA key is not on the list of production keys"):
+            BR.check_image("release", img, tree=self.tree)
+        BR.check_image("release", img, tree=self.tree, debug=True)  # a unit may be tried under the pair before it is listed
+        self.list_as_production(PAIR[:1])
+        with self.assertRaisesRegex(BR.Refused, "image's SLHDSA key is not on the list"):
+            BR.check_image("release", img, tree=self.tree)
+        self.list_as_production(PAIR[1:])
+        BR.check_image("release", img, tree=self.tree)
+
+    def test_a_key_under_another_name_or_from_a_file_is_refused(self):
+        p = self.tree / "os/kernel/hboot/src/attest_keys.rs"
+        kept = p.read_text()
+        for line in ('pub const SPARE: [u8; 32] = *include_bytes!("spare.bin");', 'static SEED_BYTES: &[u8] = b"0123";',
+                     'const AK_EXTRA: &[u8; 64] = include_bytes!("extra.bin");'):
+            p.write_text(kept + line + "\n")
+            rc, out = self.gate(HOOKPROBE_DEBUG_ACCESS="1")
+            self.assertEqual(rc, 1, line)
+            self.assertRegex(out, "cannot read.*" + re.search(r"(\w+)\s*:", line)[1])
+        p.write_text(kept)
+        self.assertEqual(self.gate(HOOKPROBE_DEBUG_ACCESS="1")[0], 0)
 
     def test_a_production_image_holds_no_part_of_the_shared_attestation_key(self):
         put_in(self.tree, PAIR)

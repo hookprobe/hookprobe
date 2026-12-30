@@ -29,7 +29,7 @@ If you discover a **critical security vulnerability** that could compromise Hook
 Instead, please report it privately:
 
 📧 **Report privately**: https://github.com/hookprobe/hookprobe/security/advisories/new  
-🔐 **PGP Key**: Available at upon request 
+🔐 **PGP Key**: none published yet; use the private advisory form
 ⏱️ **Response Time**: Within 24 hours for critical issues
 
 ### 📝 What to Include
@@ -108,12 +108,26 @@ Additional Information:
 > says so. Release readiness is decided by `tools/release-gate/items.txt`, not by this list.
 
 **Kernel & boot**
-- Rust `no_std` capability microkernel on aarch64; EL2 carve-out makes the OTP/mailbox unreachable from EL1.
-  **[metal-proven (`os/kernel/PRODUCTION_READINESS.md` "Done since July")]**
-- Signed boot (`hboot`), A/B tryboot with commit-on-health and anti-rollback.
-  **[metal-proven (`docs/design/metal-evidence/20261110-ota-a1.md`, `20261110-batch29.md`)]**
-- Sealed persistence bound to the device root key (SRK) and the measured-boot policy; crash-consistent A/B
-  snapshot slots. **[metal-proven (`docs/roadmap/BuildPlan.md` Change Log 2026-09-08, M3.2 / M3.3)]**
+- Rust `no_std` capability microkernel on aarch64; the EL2 carve-out refuses CPU accesses from EL1 to the
+  mailbox page that reaches OTP. **[metal-proven (`os/kernel/PRODUCTION_READINESS.md` "Done since July")]**
+  The carve-out bounds CPU access only; device DMA is not confined. **[gap]** The CM5 product isolates its EL0
+  servers with page tables and fixed mappings; it does not install capability spaces for them. **[not built]**
+- Signed boot: `hboot` verifies the kernel image; A/B tryboot with commit-on-health.
+  **[metal-proven (`docs/design/metal-evidence/20261110-ota-a1.md`, `20261110-batch29.md`)]** Nothing verifies
+  `hboot` itself: trust on first use until Raspberry Pi signed boot is provisioned (release gate
+  TC-03). **[gap]**
+- Anti-rollback: `hboot` refuses an image below the SVN floor. The floor is 1 and has never been raised, so it
+  does not yet refuse any released image; raising it takes a new `hboot` over USB or an OTP write
+  (`docs/design/heqk-svn-and-sec3-plan.md`). **[metal-proven (`os/kernel/SECURITY_AUDIT.md` B-8)]** for reading the
+  floor and checking it, not for raising it.
+- Attestation: a unit with a provisioned OTP secret signs with its own key. A unit without one falls back to a
+  development key that is public in this repository; its quote proves nothing about the device.
+  **[metal-proven (`os/kernel/SECURITY_AUDIT.md` B-1)]** for the provisioned case.
+- Sealed persistence bound to the device root key (SRK); crash-consistent A/B
+  snapshot slots. **[metal-proven (`docs/roadmap/BuildPlan.md` Change Log 2026-09-08, M3.2 / M3.3)]** The format can
+  also bind to the boot measurement; the stores the product writes (configuration, evidence) bind to the device
+  only, so that they survive an OS update. The SRK is handed to the kernel, so sealing does not protect against a
+  compromised kernel.
 - Seal nonce (HQKSEAL1) is now synthetic and content-derived (SIV-style): `HMAC(k_siv, salt ‖ seq ‖ cntpct ‖
   header ‖ plaintext)`, so a missing boot salt (no TRNG) can no longer repeat a CTR keystream; blob format
   unchanged, older blobs still unseal (PR #1017, `[P-sealnonce]`). **[QEMU only]** — metal pending: old-image
@@ -123,16 +137,19 @@ Additional Information:
 - Rule plane: verifier-checked BPF bytecode (RFC 9669 ISA), signature-checked against a pinned rule root,
   JIT on metal. **[metal-proven (`docs/design/metal-evidence/20261109-detection-network-series.md`)]**
 - Enforcement separation (ADR 0023): observe by default; drops only for confirmed attacks / resource
-  exhaustion; legitimate traffic always passes — the 33-row separation matrix.
-  **[metal-proven (`heqk-detection-parity.md`)]**
-- Signed Wasm detection modules run by a real wasmi interpreter in an isolated EL0 excursion.
+  exhaustion; the design rule is that legitimate traffic always passes. The 33-row separation matrix tests that
+  rule. **[metal-proven (`heqk-detection-parity.md`)]** for those rows; it is not a proof for every traffic mix,
+  and it does not cover forged source addresses.
+- Signed Wasm detection modules run by a real wasmi interpreter in an isolated EL0 excursion. Built and tested,
+  in no shipping flavour (`tools/ci/shipping-features.txt`).
   **[metal]** (`[P-wasmi-el0-metal]`, 2026-09-09; no in-repo evidence file located — see ADR 0050 Context)
 
 **Network (Wi-Fi AP / WAN)**
 - Stateful IPv4 NAT with address-dependent filtering, stateful IPv6 firewall, IPv6 SAVI, uRPF-lite WAN
   source filter, operator ACLs / prefix lists / metric routes (`POLICY.TXT`), management VLAN isolation.
   **[metal-proven (`heqk-parity-gaps.md`, `docs/design/metal-evidence/20261108-*.md`)]**
-- Every remote-reachable parser in the QEMU build is fuzzed on every gate run (`[P-fuzz]`). **[QEMU only]**
+- The main network parsers in the QEMU build are fuzzed on every gate run (`[P-fuzz]`; its PASS line names them).
+  Not every parser is covered: the tunnel's inner packets are not. **[QEMU only]**
   Host libFuzzer runs: `docs/design/fuzz-evidence.md`.
 - Parsers moved to isolated EL0 servers (ADR 0050 D4, SEC-01): TLS + HTTP request parse (step 1), Shield DNS
   (2a), DHCP server (2b), WAN DHCPv4 / RA / DHCPv6 / PPPoE / PPP (3a, 3b), EAPOL-Key + RSNE (5a).
@@ -219,9 +236,9 @@ Additional Information:
   `rekey_interop` runs with the server, outside this repository.
   **[QEMU only]** — metal pending (the four checks in `heqk-audit-2026-11-10.md` §2.1 #12).
 - Shipping-flavour guard: one source of truth `tools/ci/shipping-features.txt` (`hboot,apmc,wifi-bigtx,
-  appersist,wpa3`, PR #1011); `tools/ci/shipping_guard.py` fails CI / release / factory if any development-only
-  feature (hsh-dev, wpa3probe, wifi-pmkid-noexpire, p15-bench, crashtest, rpmb / otp-provision, …) is active in
-  that build (PR #1017). **[CI gate]** — not a runtime property.
+  appersist,wpa3` at PR #1011; the file holds the current list); `tools/ci/shipping_guard.py` fails CI / release /
+  factory if a development-only feature on its deny-list (hsh-dev, wpa3probe, wifi-pmkid-noexpire, p15-bench, crashtest, rpmb / otp-provision, …) is active in
+  that build (PR #1017). A feature missing from that list is not caught. **[CI gate]** — not a runtime property.
 
 **Not yet built (known gaps — do not assume these protections)**
 - Noise and the small fixed-format reply handlers (SNTP, WAN/mgmt ARP, ICMP echo) stay in EL1 **by operator
@@ -290,7 +307,8 @@ HookProbe can help meet various compliance requirements:
 - **MAC Anonymization**: Device ID masked (AA:BB:CC:11:22:33 → AA:BB:CC:00:00:00)
 - **No Payload Collection**: Headers only, never packet payloads (privacy violation)
 - **Short Retention**: 30-365 days (configurable) vs. years
-- **Encrypted Storage**: AES-256-GCM encryption at rest
+- **Encrypted Storage**: AES-256-GCM encryption at rest (V1 text; heqk does not use AES-GCM at rest, see
+  "heqk data handling" above)
 - **Encrypted Transit**: VXLAN PSK + TLS 1.3
 
 #### Data Minimization (Article 5(1)(c))
@@ -464,13 +482,8 @@ cat /var/log/hookprobe/compliance-reports/compliance-report-$(date +%Y-%m-%d).tx
 
 ### PGP Keys
 
-Security team PGP key fingerprint:
-```
-4096R/ABCD1234 2025-01-01 HookProbe Security Team <security@hookprobe.com>
-Key fingerprint = 1234 5678 9ABC DEF0 1234  5678 9ABC DEF0 1234 5678
-```
-
-Download: https://hookprobe.com/security/pgp-key.asc
+No PGP key is published yet. An earlier version of this page showed a placeholder fingerprint; do not use it.
+Report through the [private advisory form](https://github.com/hookprobe/hookprobe/security/advisories/new).
 
 ---
 
@@ -591,8 +604,8 @@ HookProbe security is built on:
 
 - [ ] Flash with an owner key (the factory default is UNCLAIMED — every protected route refuses until claimed).
 - [ ] Use a release-signed image (never a `HOOKPROBE_DEBUG_ACCESS` bench image in production).
-- [ ] Install the per-device Mission Control certificate (ADR 0051, offline provisioning): without it the login
-      is served over plain HTTP — keep such a unit on a trusted network.
+- [ ] Install the per-device Mission Control certificate (ADR 0051, offline provisioning): without it nobody
+      can sign in; port 80 only says what is missing.
 - [ ] Ship `POLICY.TXT` and every data pack signed with the operator key (ADR 0049 D1 / ADR 0056) — the first
       boot pins that key; an unsigned or differently-signed file is refused. `WAN.TXT` is signed too (ADR 0058,
       metal batch 59–63); once an owner key is enrolled, uploaded configuration verifies only with it.
@@ -610,7 +623,7 @@ restarted; the WPA keys live in a second server (`el0-wpa`) that a bus fault doe
 
 This is **not** a claim that a driver which has been taken over is contained. `el0-wifi` holds the register page
 of the SDIO controller. That controller can do DMA (capabilities `0x15eac832 / 0x8000a577`: ADMA2, SDMA, 64-bit
-addressing), and the CM5 has no IOMMU. Code running in the server could therefore program the controller to
+addressing), and no IOMMU confines it. Code running in the server could therefore program the controller to
 write any physical memory, the kernel's included. Our driver uses polled PIO only and never enables DMA, but
 nothing in the kernel prevents hostile code in the server from doing so. No proof-of-concept has been run; the
 limit is stated from the hardware's capabilities.

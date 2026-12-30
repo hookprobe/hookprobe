@@ -87,3 +87,11 @@ regexes = [
   # `\n` and base64, so a pasted real key still fires (verified with gitleaks v8.30.1 on generated keys).
   '''-----BEGIN [A-Z ]*PRIVATE KEY-----(["'`)\]]|(\\n|\s)*\$\{)''',
 ]
+
+# Key material written as a Rust byte array (the form `heqk-sign keygen` / `akgen` emit) has no armour or token prefix
+# for the default rules to see. Public keys (*_PUBKEY, *_PK) are not matched.
+[[rules]]
+id = "rust-secret-key-byte-array"
+description = "Secret key as a Rust byte array"
+regex = '''(?i)\b\w*(?:_sk|secret|priv(?:ate)?_?key)\w*\s*:\s*\[u8;\s*\d+\]\s*=\s*\[\s*(?:0x[0-9a-f]{2}\s*,\s*){16}'''
+keywords = ["[u8;"]

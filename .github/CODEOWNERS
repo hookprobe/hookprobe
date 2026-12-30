@@ -4,3 +4,17 @@
 /tools/brand/  @homepods @robobostes
 /tokens.json   @homepods @robobostes
 /DESIGN.md     @homepods @robobostes
+
+# Paths that decide what is built, gated and signed. With "require review from code owners" on the main ruleset, a
+# change here needs the owner's approval from an account other than the author's.
+# OPERATOR: confirm the owner handle (taken from the merge identity the workflows already use).
+
+/.github/                                 @homepods
+/.gitleaks.toml                           @homepods
+/tools/ci/                                @homepods
+/tools/release-gate/                      @homepods
+/os/build/                                @homepods
+/os/kernel/boot-abi/                      @homepods
+/os/kernel/hboot/                         @homepods
+/os/kernel/kernel/src/trustkeys.rs        @homepods
+/os/kernel/cm5-boot/mkimage-hboot.sh      @homepods

@@ -70,10 +70,13 @@ lines — rather than pulling a RustCrypto AEAD in and doubling the crypto TCB f
 <=3.5 KiB blob.
 
 **Two policies, and the difference is the whole update story:**
-- **`base`** (PCR0 only) — production default. Survives a signed kernel update,
+- **`base`** (PCR0 only) — the planned production default. Survives a signed kernel update,
   still refuses foreign firmware or a downgraded floor.
 - **`strict`** (PCR0|1|2) — the demo gate ("boot a modified image -> refuses to
   unseal") and assets that *should* die on any change.
+
+**What the product uses today (2026-12-28):** the stored configuration and the evidence log bind to the
+device only (no PCR, no SVN floor), so that they survive an OS update. They are not bound to the measured boot.
 
 Raw-PCR brittleness is a real availability bug in an appliance; this is why the
 two-policy split exists rather than sealing everything to strict.
@@ -88,6 +91,10 @@ So: closing V3 (split GB64 in stage-2 and leave the mailbox page invalid for EL1
 add an HBoot `hvc` mailbox proxy with a tag allowlist that hard-refuses the OTP
 tags) is a **hard prerequisite for the P15 security claim**. Until it ships, P15
 must print the limitation and the docs must not claim measurement enforcement.
+
+**Status (2026-12-28):** the proxy and the carve are in place since 2026-09-10 and stop CPU accesses from EL1.
+Device DMA is not confined, and the kernel receives the SRK itself, so a compromised kernel can still derive a key
+for any policy. Do not claim measurement enforcement.
 
 Likewise **do not claim rollback protection** before RPMB or an OTP monotonic
 counter exists — `svn_floor` in the policy plus two-slot `seq` defends against torn

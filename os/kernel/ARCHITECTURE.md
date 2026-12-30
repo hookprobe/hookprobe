@@ -4,6 +4,11 @@
 
 Status: **authoritative** · Supersedes the datacenter assumptions in the early draft of `ZEROCOPY_IPC_RING.md` (spin-poll-forever, 1 GiB hugepages, 100 GbE budget) — those are corrected here for edge. Companions: `CAPABILITY_MODEL.md`, `ZEROCOPY_IPC_RING.md`, `BPF_THREAT_PLANE.md`; grounding in `RESEARCH_LANDSCAPE.md`.
 
+> **Read this as the target design (note of 2026-12-28).** Some of it is not built on the CM5 product: device DMA is
+> not confined; the Ethernet and eMMC drivers run in the kernel (only the Wi-Fi bus driver is an EL0 server); the
+> EL0 servers are isolated by page tables, not by installed capability spaces; NIC receive is polled; there is no
+> VMM. [SECURITY.md](SECURITY.md) lists what heqk does today, with the evidence for each item.
+
 ---
 
 ## 0. The committed decisions (no relitigating)
@@ -74,7 +79,7 @@ This is the single hardest thing about the endgame target and it must shape the 
 
 - **aarch64 (QEMU virt / CM5):** firmware (QEMU or the Pi GPU firmware) loads the kernel image and hands the CPU in AArch64 state. The **HookProbe early-init stub** (the legitimately-custom boot code) then: **EL2→EL1 drop → set up stack → install exception vectors → build initial page tables + enable MMU → jump to Rust `kmain`.** That is custom and necessary.
 - **x86_64 (N100):** use **Limine** (BSD-2-Clause — matches the licensing stance) for long mode + higher-half + SMP startup. Hand-rolling UEFI here is wasted effort with nothing defensible to show for it.
-- **Image integrity** (both): signed + measured image, A/B slices with rollback — the same RO-image discipline as the FreeBSD/QNX tracks; W^X enforced by the capability model (`BPF_THREAT_PLANE.md` §3).
+- **Image integrity** (both): signed + measured image, A/B slices with rollback — the same RO-image discipline as the FreeBSD/QNX tracks; W^X enforced by the capability model (`BPF_THREAT_PLANE.md` §3) is the target. Built today: `hboot` verifies and measures the kernel on CM5, but nothing verifies `hboot` (trust on first use until signed boot is provisioned); W^X comes from the page tables and covers the identity mapping, not every CM5 alias.
 
 ---
 
@@ -93,7 +98,7 @@ This is the single hardest thing about the endgame target and it must shape the 
 The mechanism from `ZEROCOPY_IPC_RING.md` is correct; the **policy** is now edge-tuned:
 
 - **Adaptive NAPI, not permanent spin.** Default: the NIC interrupt (delivered as a Notification to the user-space driver) wakes the driver; it **polls a bounded budget** of packets from the ring, processes the batch, and **sleeps when the ring drains.** Only under *sustained* load does the detection thread get **pinned and allowed to spin** — that's the mode transition, not the default. On a 4-core CM5 with a 1–2.5 GbE link, permanent spinning would starve the AI detection; NAPI keeps cores available for QSecBit.
-- **Keep everything else from the ring design:** capability-shared zero-copy SPSC ring, descriptor/payload split, cache-line-isolated + thread-locally-cached indices, release/acquire ordering (real `STLR`/`LDAR` on aarch64), batch publishing, **IOMMU/SMMU-gated DMA** confining the NIC to the payload pool.
+- **Keep everything else from the ring design:** capability-shared zero-copy SPSC ring, descriptor/payload split, cache-line-isolated + thread-locally-cached indices, release/acquire ordering (real `STLR`/`LDAR` on aarch64), batch publishing, **IOMMU/SMMU-gated DMA** confining the NIC to the payload pool (target; not built: on CM5 the NIC's DMA is not confined).
 - **2 MiB hugepages** for the rings + payload pool (not 1 GiB — the TLB win is captured at 2 MiB and RAM is scarce).
 - **Throughput target is edge-honest:** the design point is **1–2.5 GbE line rate with headroom for detection**, not 100 GbE. The 100 GbE / ~20-cycle-per-packet math in the research is the *ceiling the pattern can reach on big silicon*, not this product's target — don't over-engineer the CM5 datapath toward it.
 
@@ -105,7 +110,7 @@ The mechanism from `ZEROCOPY_IPC_RING.md` is correct; the **policy** is now edge
 
 ## 7. Userspace tiers (Zones 2 & 4)
 
-- **Zone 2 (drivers):** PCI enumeration server mints IRQ + BAR caps and Grants them to driver sidecars; NIC/USB/storage drivers are user-space, capability-bounded, individually restartable. USB in the most-sandboxed sidecar (huge attack surface).
+- **Zone 2 (drivers):** PCI enumeration server mints IRQ + BAR caps and Grants them to driver sidecars; NIC/USB/storage drivers are user-space, capability-bounded, individually restartable (target; today only the Wi-Fi bus driver is a restartable EL0 server). USB in the most-sandboxed sidecar (huge attack surface).
 - **Zone 4 (apps):** a **user-space VMM hosts a monitored Linux guest** (Home Assistant etc.) whose virtual NIC routes through Zone 3 — the app tier is inside the inspection plane and cannot starve it (CPU budget). Containers run *inside* that guest. This is post-P6 work; it is the "grow with every user" surface, not the bringup.
 
 ---

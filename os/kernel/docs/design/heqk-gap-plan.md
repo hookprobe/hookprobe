@@ -24,7 +24,7 @@ can't prove is marked *metal-deferred*, not closed.
 | M3 persistence — sealed store, crash-safe fslog, A/B OTA; real eMMC write survives power-cycle | `heqk-persistence.md` |
 | M4 control plane — PQ-hybrid Noise, enrollment, secure-edge envelope, segmentation authority (armed on metal 2026-09-09) | `heqk-control-plane.md` |
 | M5 module runtime — real wasmi + WASI-p1 in isolated EL0 hosts, detection at parity on metal | `heqk-module-runtime.md` |
-| SEC-2 / V3 OTP carve-out — EL1 cannot read OTP; SRK HW-derived at EL2 | metal 2026-09-10 |
+| SEC-2 / V3 OTP carve-out — CPU accesses from EL1 cannot read OTP (device DMA is not confined); SRK derived at EL2 | metal 2026-09-10 |
 | CORE-1/CORE-2 capability keystones on the CM5 MMU backend | `[P-cm5-cap]`, `[P-cm5-cspace-iso]` metal |
 | WiFi **STA** (P10) — scan→assoc→host 4-way→PTK+GTK→DHCP→NAT→internet→DNS→TCP, on the production AP | metal 2026-09-10 |
 | WiFi **AP** (P11) — heqk as WPA2 authenticator+AP: 4-way, DHCP lease, reconnect-reliable persistent loop | metal 2026-09-10/11 |
