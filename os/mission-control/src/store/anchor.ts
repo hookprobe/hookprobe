@@ -30,6 +30,15 @@ export async function refreshAnchor(): Promise<void> {
   catch (e) { if (e instanceof Error && / HTTP 404$/.test(e.message)) setAnchorState('absent'); }
 }
 
+/** Asked after a rotation whose answer was lost: does the device trust this key now? null when it does not answer. */
+export async function trusts(publicKey: string): Promise<boolean | null> {
+  for (let i = 0; i < 5; i++) {
+    try { return (await fetchJson<AnchorView>('/api/anchor')).owner_key === publicKey; }
+    catch { await new Promise((r) => setTimeout(r, 2000)); }
+  }
+  return null;
+}
+
 type Res = { ok: boolean; refused?: string; note?: string; owner_generation?: number };
 export async function enroll(f: { public_key: string; proof: string; owner_key: string }): Promise<Res> {
   const r = await post<Res>('/api/anchor/enroll', f); await refreshAnchor(); return r;

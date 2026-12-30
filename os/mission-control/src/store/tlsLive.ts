@@ -14,10 +14,13 @@ export interface TlsClient {
 }
 export const [tlsClients, setTlsClients] = createSignal<TlsClient[]>([]);
 
+/** The device has answered at least once. */
+export const [tlsKnown, setTlsKnown] = createSignal(false);
+
 export async function refetchTls(): Promise<void> {
   try {
     const r = await fetchJson<{ hellos: number; clients: TlsClient[] }>('/api/tls');
-    setTlsClients(r.clients ?? []);
+    setTlsClients(r.clients ?? []); setTlsKnown(true);
   } catch {
     /* keep the last view — the device inventory carries its own status */
   }

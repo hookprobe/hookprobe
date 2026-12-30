@@ -14,7 +14,8 @@
 import { type Component, For, Show, createSignal, onMount } from 'solid-js';
 import { backupOk, verifyBackup, limitedBrowser, ownerKey, loadOwnerKey, checkSigning, signingSupported, generateOwnerKey, importOwnerKeyPem, exportOwnerKeyBackup, deleteOwnerKey, download, enrollProof, prepareRotation, MIN_PASSPHRASE } from '../store/signing';
 import { isEncryptedPem } from '../store/keyBackup';
-import { anchorView, anchorState, refreshAnchor, enroll, rotate } from '../store/anchor';
+import { anchorView, anchorState, refreshAnchor, enroll, rotate, trusts } from '../store/anchor';
+import { NoAnswer } from '../store/actions';
 import { networkView } from '../store/networkLive';
 import { approve, askOwnerKey } from '../store/approve';
 import Icon from './Icon';
@@ -79,10 +80,20 @@ const SigningKeyPanel: Component<{ compact?: boolean }> = (props) => {
     const gen = a.owner_generation + 1;
     // Signed with the current key (R6 = D) before the new one replaces it here; no owner token.
     const r0 = await prepareRotation(gen, pass());
-    const r = await rotate({ public_key: r0.publicKey, proof: r0.proof, generation: String(gen), signature: r0.signature }, a.owner_key!);
-    if (!r.ok) throw new Error(`The device refused (your current key is unchanged): ${r.refused}`);
-    await r0.commit();
-    download('owner-signing-key.pem', r0.backup, 'application/x-pem-file');
+    // The backup first: once the device says yes, the new key is the only one it accepts.
+    const file = `owner-signing-key-${gen}.pem`;
+    download(file, r0.backup, 'application/x-pem-file');
+    try {
+      const r = await rotate({ public_key: r0.publicKey, proof: r0.proof, generation: String(gen), signature: r0.signature }, a.owner_key!);
+      if (!r.ok) throw new Error(`The device refused (${r.refused}), so your current key is unchanged. The backup ${file} is not in use; delete it.`);
+    } catch (e) {
+      if (!(e instanceof NoAnswer)) throw e;
+      const yes = await trusts(r0.publicKey);
+      if (yes === false) throw new Error(`The device still trusts your current key. The backup ${file} is not in use; delete it and try again.`);
+      if (yes === null) throw new Error(`The device did not answer, so it is not known which key it trusts now. Keep the new backup ${file} and the old one. When the device answers again, this page says which key it trusts; import that backup if it is not the key in this browser.`);
+    }
+    try { await r0.commit(); } catch { throw new Error(`The device trusts the new key, but this browser could not store it. Import the backup ${file}.`); }
+    void refreshAnchor();
     setPass(''); setPass2('');
   }, 'Rotated: the device now trusts the new key, which replaced the old one here. Its encrypted backup downloaded. ' + LOSS);
 

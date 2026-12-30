@@ -17,22 +17,22 @@
  *    QSECBIT's `score` is a RISK score in `[0,1]`, LOWER = healthier (see
  *    heqk `mcstate.rs` `qs_row`: risk milli-units written as `0.xxx`), so resilience% is
  *    `(1.0 − score) * 100.0` — `resiliencePct` below applies exactly that.
- *  - Security pillar / "needs you": `GET /api/incidents` → open-incident count.
- *  - Live updates: `GET /api/stream` (SSE) → qsecbit/incident deltas as they land, so the orb
- *    and the incident count update without a page reload ("Living, not refreshing").
+ *  - "Needs you" and the bell: the incident list of `store/investigateLive.ts`, started here for every page.
+ *  - Live updates: `GET /api/stream` (SSE) → score deltas as they land, so the orb
+ *    updates without a page reload ("Living, not refreshing").
  *
  * What's NOT wired (stays on mock — no ingest path into the evidence graph yet for these):
  *  Shield (ads/malware blocked counts), My Network (device/zone counts), Get Online (WAN/Wi-Fi
- *  status), Timeline & Export's retention/storage figures, and `autonomousActions` (no
- *  `responses`-table read-API endpoint yet). The Mission Control (`/mission`) MSSP dashboard and
+ *  status), and Timeline & Export's retention/storage figures. The Mission Control (`/mission`) MSSP dashboard and
  *  the Investigate incident-story/hypotheses narrative also stay fully mocked.
  */
 
-import { setQsecbit, setQsecbitKnown, setHeartbeat, heartbeatLive, setHeartbeatLive, setSecurity, setLastCheckedAt, security } from './mock';
+import { setQsecbit, setQsecbitKnown, setHeartbeat, heartbeatLive, setHeartbeatLive, setLastCheckedAt } from './mock';
 import {
   fetchJson, openStream, parseStreamPayload,
-  type QsecbitScoreRow, type QsecbitResponse, type IncidentRow, type IncidentsResponse,
+  type QsecbitScoreRow, type QsecbitResponse,
 } from './api';
+import { startIncidentQueue } from './investigateLive';
 
 /** qsecbit's `score` is risk in `[0,1]`, lower = healthier; Mission Control shows resilience%. */
 function resiliencePct(score: number): number {
@@ -52,57 +52,37 @@ function applyQsecbitHistory(history: QsecbitScoreRow[]): void {
   setQsecbit(resiliencePct(history[0].score)); setQsecbitKnown(true);
 }
 
-function applyIncidents(incidents: IncidentRow[]): void {
-  const open = incidents.filter((i) => i.status !== 'resolved' && i.status !== 'closed');
-  setSecurity({
-    openIncidents: open.length,
-    allContained: open.length === 0,
-    // no `responses`-table read-API endpoint yet (see this module's doc comment) — keep the
-    // existing mock value rather than fabricate a number with no backing data.
-    autonomousActions: security().autonomousActions,
-  });
-}
-
-let started = false;
+const RETRY_MS = 5_000;
+let first: Promise<boolean> | null = null;
 
 /**
- * Call once from `App.tsx`'s `onMount` (client-only — fetch/EventSource don't exist during
- * Astro's build-time pre-render). Idempotent: a second call is a no-op, so it's safe to call
- * unconditionally. Returns `true` if the initial fetch succeeded (live data is now driving the
- * signals — the caller should skip starting its own mock random-walk), `false` if the API was
- * unreachable (the caller's mock fallback should run as before).
+ * Call from `onMount` (client-only: fetch/EventSource don't exist during Astro's build-time pre-render). A second call
+ * gets the first answer. Returns `true` when the device reported its score, `false` when it did not answer (the caller's
+ * sample animation may then run in a preview build). A device that was only slow is asked again until it answers.
  */
-export async function startLiveUpdates(): Promise<boolean> {
-  if (started) {
-    return true;
-  }
+export function startLiveUpdates(): Promise<boolean> {
+  return (first ??= begin());
+}
 
+async function readScore(): Promise<boolean> {
   try {
-    // Independent reads: a failed incidents read must not hide a score the device did report
-    // (the band and the status pill would then disagree).
-    const [qsecbitRes, incidentsRes] = await Promise.allSettled([
-      fetchJson<QsecbitResponse>('/api/qsecbit?limit=20'),
-      fetchJson<IncidentsResponse>('/api/incidents?limit=50'),
-    ]);
-    if (qsecbitRes.status === 'fulfilled') applyQsecbitHistory(qsecbitRes.value.history ?? []);
-    if (incidentsRes.status === 'fulfilled') applyIncidents(incidentsRes.value.incidents ?? []);
-    if (qsecbitRes.status === 'rejected' && incidentsRes.status === 'rejected') throw qsecbitRes.reason;
+    const r = await fetchJson<QsecbitResponse>('/api/qsecbit?limit=20');
+    applyQsecbitHistory(r.history ?? []);
     setLastCheckedAt(Date.now());
-    started = true;
+    return true;
   } catch (e) {
-    // API unreachable (dev box, or a device that hasn't first-booted yet) — stay on the mock
-    // values already seeded in store/mock.ts. Never throw into the caller; a dashboard must
-    // render something even when its data source is down.
-    // eslint-disable-next-line no-console
-    console.debug('[hookprobe] live API unavailable, staying on mock data:', e);
+    console.debug('[hookprobe] no score from a device:', e);
+    // 404: nothing serves the API here (a preview build).
+    if (!(e instanceof Error && / HTTP 404$/.test(e.message))) setTimeout(() => void readScore(), RETRY_MS);
     return false;
   }
+}
 
+async function begin(): Promise<boolean> {
+  startIncidentQueue();
   try {
-    const es = openStream();
-    es.addEventListener('update', (ev) => {
-      const message = ev as MessageEvent<string>;
-      const payload = parseStreamPayload(message.data);
+    openStream().addEventListener('update', (ev) => {
+      const payload = parseStreamPayload((ev as MessageEvent<string>).data);
       if (!payload) {
         console.debug('[hookprobe] malformed SSE payload, ignoring this tick');
         return;
@@ -116,23 +96,9 @@ export async function startLiveUpdates(): Promise<boolean> {
         setHeartbeatLive(true);
         setLastCheckedAt(Date.now());
       }
-      if (payload.incidents && payload.incidents.length > 0) {
-        // Re-fetch the authoritative open-incident list rather than hand-accumulating deltas
-        // (a status change on an EXISTING incident wouldn't show up as a "new" SSE row anyway).
-        fetchJson<IncidentsResponse>('/api/incidents?limit=50')
-          .then((r) => applyIncidents(r.incidents ?? []))
-          .catch(() => {
-            /* transient — the next tick will retry */
-          });
-      }
     });
-    es.onerror = () => {
-      // EventSource auto-reconnects on transient network errors; nothing to do here except not
-      // let an unhandled error surface as a console exception on every retry.
-    };
   } catch (e) {
     console.debug('[hookprobe] SSE stream failed to open, staying on the last fetched values:', e);
   }
-
-  return true;
+  return readScore();
 }

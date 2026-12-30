@@ -18,7 +18,7 @@ import { type Component, For, Show, createSignal, onCleanup, onMount } from 'sol
 import { substrate } from '../store/mock';
 import { CAMERA } from '../store/sampleClock';
 import { healthChecked } from '../store/health';
-import { actionsView, refreshActions, revokeAction } from '../store/actions';
+import { protectiveActions, refreshActions, revokeAction } from '../store/actions';
 import { ownerRules, refreshOwnerRules, lanExceptions, refreshLanExceptions, KIND_LABEL, type OwnerChange, type OwnerKind } from '../store/ownerRules';
 import { enforcement, intel, refreshProtect } from '../store/protectLive';
 import AppShell from './AppShell';
@@ -62,7 +62,7 @@ const ProtectApp: Component = () => {
     : enforcement()?.sources ?? []);
   const active = () => (sample()
     ? [{ id: 1, kind: 'isolate', target: 'Kitchen camera', expires_in_s: CAMERA.isolationLeft }]
-    : actionsView()?.active ?? []);
+    : protectiveActions());
   const policy = () => (sample()
     ? 'observe by default; only a confirmed scan, a malformed frame, an L1/L2 flood or resource exhaustion is acted on, and every action self-reverts (ADR 0023)'
     : enforcement()?.policy ?? '');
@@ -149,7 +149,7 @@ const ProtectApp: Component = () => {
                     <span style={{ display: 'flex', gap: '8px', 'align-items': 'center' }}>
                       {a.expires_in_s ? `${Math.ceil(a.expires_in_s / 60)} min left` : 'in force'}
                       <button class="hp-btn" style={{ 'min-height': '32px' }} disabled={sample()} title={sample() ? 'Preview: no device is answering' : undefined}
-                        onClick={async () => { const r = await revokeAction(a.id); setMsg(r.ok ? `Ended ${a.kind.replace('_', ' ')} on ${a.target}.` : `Refused: ${r.refused}`); }}>End now</button>
+                        onClick={async () => setMsg(await revokeAction(a))}>End now</button>
                     </span>
                   </span>
                 )}</For>

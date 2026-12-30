@@ -16,7 +16,7 @@ import { type Component, For, Show, createSignal, onMount } from 'solid-js';
 import { substrate, deviceStats } from '../store/mock';
 import { healthChecked, degraded } from '../store/health';
 import { capList } from '../store/capabilities';
-import { actionsView, refreshActions, post } from '../store/actions';
+import { actionsView, refreshActions, NoAnswer, post, whyFailed } from '../store/actions';
 import { ownerRules, refreshOwnerRules } from '../store/ownerRules';
 import { uploadView, refreshUploads, uploadPack, rollbackPack, PACK_LABEL, CONNECTIVITY, type UploadStep } from '../store/packUpload';
 import { fetchPlannerStatus, type PlannerStatus } from '../store/plannerApi';
@@ -109,7 +109,12 @@ const AdministrationApp: Component = () => {
     const cur = a.key, reason = a.reason;
     let r: { ok: boolean; refused?: string };
     try { r = await post<{ ok: boolean; refused?: string }>('/api/owner-key', { owner_key: cur, new_owner_key: newKey().trim(), reason: reason.trim(), permanent: 'true' }); }
-    catch { setMsg('The device did not answer. Your password is unchanged; try again.'); return; }
+    catch (e) {
+      setMsg(e instanceof NoAnswer
+        ? 'The device did not answer, so it is not known whether the password changed. Sign in again: try the new password first, then the old one.'
+        : `Your password is unchanged. ${whyFailed(e)}`);
+      return;
+    }
     if (r.ok) {
       setNewKey(''); setNewKey2('');
       setMsg('Device password changed. Every session has ended: sign in again with the new password.');

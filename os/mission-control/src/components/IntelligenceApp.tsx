@@ -8,15 +8,15 @@
  *         serves it; otherwise said so — never a sample count presented as yours
  *   Feeds STIX/TAXII and MISP subscriptions are a control-plane feature: shown greyed with why
  */
-import { type Component, For, Show, createEffect, createMemo, createSignal, onMount } from 'solid-js';
+import { type Component, For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 import { substrate } from '../store/mock';
 import { CAMERA } from '../store/sampleClock';
 import { sourceText } from '../store/sourceName';
 import { healthChecked } from '../store/health';
-import { formatTime } from '../store/api';
+import { formatTime, type DetectionRow } from '../store/api';
 import { intel, refreshProtect } from '../store/protectLive';
-import { tlsClients, refetchTls } from '../store/tlsLive';
-import { detections, startDetectLive } from '../store/detectLive';
+import { tlsClients, tlsKnown, refetchTls } from '../store/tlsLive';
+import { detections, detectStatus, refetchDetections, startDetectLive } from '../store/detectLive';
 import { exploitFindings, exploitStatus, startItlLive, type ExploitFinding } from '../store/itlLive';
 import AppShell from './AppShell';
 import Drawer from './Drawer';
@@ -33,7 +33,11 @@ const STATUS: Record<string, string> = { affected: 'Affected', not_affected: 'No
 const IntelligenceApp: Component = () => {
   const [tab, setTab] = createSignal<Tab>('ioc');
   const [sel, setSel] = createSignal<string | null>(null);
-  onMount(() => { void refreshProtect(); void refetchTls(); startDetectLive(); startItlLive(); });
+  onMount(() => {
+    void refreshProtect(); void refetchTls(); startDetectLive(); startItlLive();
+    const t = setInterval(() => { void refetchTls(); if (detectStatus() === 'error') void refetchDetections(); }, 30_000);
+    onCleanup(() => clearInterval(t));
+  });
 
   const sample = () => healthChecked() && !substrate();
   const cves = () => (sample() ? SAMPLE_CVES : exploitFindings().map((f) => ({ ...f, assets: [] as string[] })));
@@ -54,9 +58,17 @@ const IntelligenceApp: Component = () => {
       if (t.ioc) out.push({ ts: Math.floor(t.last_ms / 1000), what: 'Known-bad TLS client (JA4 on your pack, rule 125)', who: t.lease || t.client, detail: t.ja4 });
       if (t.shield_bypass) out.push({ ts: Math.floor(t.last_ms / 1000), what: 'Bypassed Shield (rule 126)', who: t.lease || t.client, detail: t.sni });
     }
-    for (const d of detections()) if (d.category === 'ioc' || d.rule_id === 125) out.push({ ts: d.ts, what: d.rule_msg, who: sourceText(d.src_ip, d.src_device), detail: `${d.dst_ip}${d.dst_port ? `:${d.dst_port}` : ''}` });
+    // Rule 125 is the TLS client above (heqk counts its rules from 1200000): one row is enough.
+    const shown = (d: DetectionRow) => d.rule_id % 100_000 === 125 && tlsClients().some((t) => t.ioc && (t.client === d.src_ip || t.lease === d.src_ip));
+    for (const d of detections()) if (/^ioc/.test(d.category) && !shown(d)) out.push({ ts: d.ts, what: d.rule_msg, who: sourceText(d.src_ip, d.src_device), detail: `${d.dst_ip}${d.dst_port ? `:${d.dst_port}` : ''}` });
     return out.sort((a, b) => b.ts - a.ts);
   });
+
+  /** Both lists were read, so an empty one means that nothing matched. */
+  const read = () => sample() || (tlsKnown() && detectStatus() === 'live');
+  const noHits = () => (!read() ? 'Not known yet: the device has not sent its detections and TLS clients.'
+    : intel()?.ioc.file === 'loaded' ? 'Nothing on your network matched the pack. That is good news.'
+    : 'Nothing matched, but no pack is loaded to compare with.');
 
   return (
     <AppShell path="/intelligence/cves">
@@ -87,8 +99,8 @@ const IntelligenceApp: Component = () => {
               </Show>
             </section>
             <section class="pcard span-8" aria-label="Matches on this network">
-              <p class="l0-label">Matched on this network · {iocHits().length}</p>
-              <Show when={iocHits().length > 0} fallback={<p class="pcard-note">Nothing on your network matched the pack. That is good news.</p>}>
+              <p class="l0-label">Matched on this network · {read() ? iocHits().length : '—'}</p>
+              <Show when={iocHits().length > 0} fallback={<p class="pcard-note">{noHits()}</p>}>
                 <For each={iocHits().slice(0, 30)}>{(h) => (
                   <span class="prow"><span>{h.what} · <b>{h.who}</b> <span class="l0-muted">{h.detail}</span></span><span>{formatTime(h.ts)}</span></span>
                 )}</For>

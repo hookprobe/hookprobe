@@ -4,7 +4,7 @@
  */
 import { createSignal } from 'solid-js';
 import { fetchJson } from './api';
-import { post } from './actions';
+import { post, refusal, said } from './actions';
 import { approve } from './approve';
 
 export interface AlertHookView {
@@ -16,6 +16,15 @@ export interface AlertHookSettings { ip: string; port: number; format: 'ntfy' | 
 
 export const [alertHook, setAlertHook] = createSignal<AlertHookView | null>(null);
 export const SEVERITY = ['', 'critical', 'high', 'medium', 'low'];
+
+/** The form filled with the destination in force. The device never shows the secret, so that is typed again. */
+export function hookForm(v: AlertHookView | null): AlertHookSettings {
+  const [, ip = '', port = ''] = v?.target?.match(/^(.*):(\d+)$/) ?? [];
+  const format = (['ntfy', 'gotify', 'json'] as const).find((f) => f === v?.format);
+  if (!v?.configured) return { ip: '', port: 80, format: 'ntfy', path: '/hookprobe', secret: '', min_severity: 'high' };
+  return { ip, port: Number(port) || 80, format: format ?? 'ntfy', path: v.path ?? '', secret: '', min_severity: (SEVERITY[v.min_severity ?? 2] || 'high') as AlertHookSettings['min_severity'] };
+}
+export const validIpv4 = (ip: string): boolean => /^\d{1,3}(\.\d{1,3}){3}$/.test(ip) && ip.split('.').every((n) => Number(n) <= 255);
 
 export async function refreshAlertHook(): Promise<void> {
   try { setAlertHook(await fetchJson<AlertHookView>('/api/alert-hook')); } catch { /* not a heqk device */ }
@@ -29,9 +38,9 @@ export async function saveAlertHook(s: AlertHookSettings | null): Promise<string
   const f: Record<string, string> = s
     ? { op: 'set', ip: s.ip, port: String(s.port), format: s.format, path: s.path, secret: s.secret, min_severity: s.min_severity, reason: reason.trim(), permanent: 'true', owner_key: key }
     : { op: 'remove', reason: reason.trim(), permanent: 'true', owner_key: key };
-  const r = await post<{ ok: boolean; seq?: number; refused?: string }>('/api/alert-hook', f);
+  const r = await said(post('/api/alert-hook', f));
   await refreshAlertHook();
-  if (!r.ok) return `Refused by the device: ${r.refused}`;
+  if (!r.ok) return refusal(r);
   const v = alertHook();
   if (s && v?.configured) return `Saved and read back: alerts go to ${v.target} (${v.format}).`;
   if (!s && v && !v.configured) return 'Removed. The device no longer sends alerts.';
