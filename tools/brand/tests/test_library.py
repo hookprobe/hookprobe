@@ -53,7 +53,7 @@ class Library(unittest.TestCase):
         self.write(f"{te.PICTURES}/one.jpg", "the picture")
         shutil.copytree(os.path.join(ROOT, "brand/records/references"), os.path.join(self.root, "brand/records/references"))
         shutil.copy(os.path.join(ROOT, "brand/motion.json"), os.path.join(self.root, "brand/motion.json"))
-        self.idea = without({**te.load(ROOT)["attack"], "id": "one", "state": "proposed"}, "example", "preview", "tested")
+        self.idea = without({**te.load(ROOT)["attack"], "id": "one", "state": "proposed"}, *te.MORE["techniques"])       # ours as a sample, without what its own state has added
         ex = {"file": "tools/brand/film_examples.py", "name": "one", "seconds": 4}
         self.tested = {**self.idea, "state": "tested", "example": ex, "preview": {"file": f"{te.PICTURES}/one.jpg", "sha256": hashlib.sha256(b"the picture").hexdigest()},
                        "tested": {"day": "2026-12-29", "with": "Blender 5.3.0", "code": te.code(self.root, ex), "seen": "It moves"}}
