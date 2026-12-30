@@ -34,7 +34,7 @@ SVN bound into signed message; load geometry pinned; AK zeroized (moot under SEC
 | ID | Sev | File:line | Gap | Fix |
 |---|---|---|---|---|
 | SEC-1 (V2) | High | ak_derive.rs:203 | first-boot OTP burn discards TRNG liveness → predictable per-device AK fused irreversibly | check live-word count; skip burn + SW-AK fallback if live<8 |
-| SEC-2 (V3) | ~~High~~ **CLOSED 2026-09-10 (metal: EL2 mailbox proxy + stage-2 carve)** | stage2.rs:63 | EL1 can read OTP secret via VC mailbox (GB4..511 RW) → reconstructs "non-extractable" AK | invalidate mailbox page in stage-2; expose OTP only via hvc |
+| SEC-2 (V3) | ~~High~~ **CLOSED 2026-09-10 for CPU accesses from EL1 (metal: EL2 mailbox proxy + stage-2 carve); REOPENED in part 2026-12-28: device DMA is not confined (DRV-2 / XC-3)** | stage2.rs:63 | EL1 can read OTP secret via VC mailbox (GB4..511 RW) → reconstructs "non-extractable" AK | invalidate mailbox page in stage-2; expose OTP only via hvc |
 | SEC-3 (V4) | High | config.txt:33 | os_check=0 + unsigned hboot8.img → whole chain TOFU | enable BCM2712 signed-boot; until then document TOFU |
 | SEC-4 (V7a) | High | main.rs:286→344 | measure→launch TOCTOU: payload hashed then copied, never re-hashed before EL1 entry | re-sha256(load_pa,size) after copy, park on mismatch |
 | SEC-5 (V5) | Med | ak_derive.rs:147 | AK = KDF(OTP) only, no PCR0 binding → tampered HBoot derives same AK | ak_seed = KDF(OTP, PCR0_after_self_measure) |
@@ -51,7 +51,7 @@ Verified-closed: D1/D2/D5, M-3/L-15 (in read_sdpcm_frame), M-4/M-5/M-6, H-1, L-1
 | ID | Sev | File:line | Gap | Fix |
 |---|---|---|---|---|
 | DRV-1 | High | main.rs:1081; gem.rs:610 | NO real IRQ-driven RX. BLOCKED (metal 2026-09-08): RP1 emits NO MSI (both sinks status=0 under load) because its PCI MSI-X table is unprogrammed AND unreachable — heqk EXT_CFG config access to RP1 (bus1) returns 0xffffffff. Polled RX fully works. NOT an M2 gate | needs a PCIe config-access subsystem OR RP1 datasheet OR Linux-ref boot (see DRV-1 detail) |
-| DRV-2 | High | main.rs:1054; iommu.rs:96; gem.rs:119 | P14 protects nothing live: iommu2(RTL) fenced but link DOWN; iommu5(GEM, the live master) unfenced; ceiling 1GiB sits ABOVE all kernel/DMA memory | fence iommu5 above live ring PAs; relocate kernel above ceiling or invert window (C1/X5) |
+| DRV-2 | High | main.rs:1054; iommu.rs:96; gem.rs:119 | P14 protects nothing live: iommu2(RTL) fenced but link DOWN (2026-12-28: eth1 is a live LAN port in the shipping build now; the fence is still only the 1 GiB ceiling); iommu5(GEM, the live master) unfenced; ceiling 1GiB sits ABOVE all kernel/DMA memory | fence iommu5 above live ring PAs; relocate kernel above ceiling or invert window (C1/X5) |
 | DRV-3 | Med | iommu.rs:102,45,74 | fence ceiling math unverified: wrapping_sub(1) underflow→0xFFFFFFFF no-op; ADDR_CAP_SHIFT guessed; weak present-check | read back ADDR_CAP + assert; saturating sub; confirm shift on metal (C3/C4) |
 | DRV-4 | Med latent | cyw43.rs:2370,2388 | bcdc_dcmd remainder read did NOT get the M-3 fix → control reply >576B assembles STALE bytes of prior frame | same clamp+zero as read_sdpcm_frame; loop transfer in ≤512B chunks |
 | DRV-5 | Low | rtl8111.rs:608 | poll_rx ignores FS/LS segment bits; RX-error frames returned as None (indistinguishable from idle) | check FS|LS; surface RX errors as counted, not masked |
@@ -552,7 +552,7 @@ AUD-BLD-1 was fixed, so this was the single largest unknown in the flash).
 ### Doc claims this run proved STALE (all in the project's favour)
 
 - **AK is hardware-bound**, not software-constant: `ak: customer OTP already provisioned -> deriving per-device AK`. `buildPlan.md:185` / the Track-C ledger still say "AK still software-constant = demo-grade".
-- **Anti-rollback is live**, not inert: `svn: image=1 floor=1 (BCM2712 OTP block3 (hardware monotonic thermometer))`. SEC-6 above is recorded as "FLOOR=0, never advanced".
+- **Anti-rollback is live**, not inert: `svn: image=1 floor=1 (BCM2712 OTP block3 (hardware monotonic thermometer))`. (2026-12-28: the check runs, but the floor of 1 is the compile-time one; OTP block 3 is blank and no release has raised it.) SEC-6 above is recorded as "FLOOR=0, never advanced".
 - **heqk needs no devicetree**: booted with `dtb 0x0`. `hboot` takes `dtb_pa` in x0 and only PRINTS it.
 - **The RTL8111 does NOT need firmware `dtparam=`**: with no DTB at all, `[P9] RC1 LINK UP — HEQK trained the external PCIe!` and `RTL8111H found @01:00.0`. heqk owns RC1 training itself (Path B).
 

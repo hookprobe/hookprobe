@@ -127,7 +127,7 @@ Legend: ✅ works on heqk metal · 🟡 partial · ⬜ absent (build) · N/A tie
 | Flow | Linux (today) | heqk status | Gap to close | Validation gate |
 |---|---|---|---|---|
 | **Boot → EL1 kernel** | mkosi image, `config.txt`→`kernel8.img`, initramfs | ✅ `hboot`→heqk, attested, hybrid-PQC-signed, EL2 stage-2 | — | M1: CM5 boots to inline-IPS in <target> s |
-| **Secure/measured boot + attestation** | UKI/Secure-Boot, dm-verity, PCR | ✅ OTP-rooted AK, PCR chain, anti-rollback (arguably ahead of Linux) | first-stage TOFU; TPM-2.0 vs custom protocol | M1: measured-boot report verifies; M4: remote attest over TLS |
+| **Secure/measured boot + attestation** | UKI/Secure-Boot, dm-verity, PCR | 🟡 OTP-rooted AK on provisioned units, PCR chain, anti-rollback check (floor 1, never raised) | first-stage TOFU; device DMA not confined; TPM-2.0 vs custom protocol | M1: measured-boot report verifies; M4: remote attest over TLS |
 | **Rollback** | greenboot → bootc/A-B image-sync | ✅ A/B `heqk8.img`/`-b` + watchdog tryboot | on-device (vs host-PC) staging | M1: forced-bad-boot reverts; M3: OTA-driven |
 | **Packet capture → detect** | AF_XDP/XDP/TC + CO-RE | ✅ GEM→zero-copy ring→RFC 9669 verifier/JIT | conntrack-equiv flow state; broader rule catalogue | M2: P8 rule-parity on shared corpus |
 | **Enforce (tri-state, legit-always-passes)** | `decide()`/TC-bpf/nft, PSI shed | 🟡 **tri-state `decide()` live on CM5 metal; 31/31 heqk-plane rows PROVEN-ON-METAL** (zero legit-drops); 0 QEMU-only; L5/L6 off-device (ADR 0044 D3) | full 33-row matrix (real Access interface for A1 via manifest reader; NAC/RA-guard/corroboration for L4-6/A9/A11 need M4) | **M2: heqk matrix (33) + Gate R on metal — 31/31 heqk-plane done; L5/L6 off-device; not yet Gate-R sign-off** |
@@ -157,7 +157,7 @@ ADR 0035 (retired 2026-11-12; see 0043 (D3) / 0047)'s byte-for-byte measurement 
 | Risk | Severity | Mitigation |
 |---|---|---|
 | heqk verifier bug = sandbox escape | High | v1 = signed first-party rules only (no open verifier); independent capability wall; machine-checked reduced-width soundness harness |
-| No per-device IOMMU on BCM2712; Spectre unmitigated | High | **single-tenant edge doctrine** — no untrusted multi-tenant VMs on this tier; ceiling-containment + cap-checked DMA descriptors |
+| No per-device IOMMU on BCM2712; Spectre unmitigated | High | **single-tenant edge doctrine** — no untrusted multi-tenant VMs on this tier; planned: DMA containment + cap-checked DMA descriptors (today's 1 GiB ceiling does not protect the kernel) |
 | Storage/net-stack/loader are large unbuilt items | High | Sequenced M3–M5, each independently gated; app tier stays in Linux guest until ready |
 | Over-claiming heqk readiness | Medium | market-intelligence gate; honesty tags in ADR 0043; "sensor kernel, not OS yet" |
 | Regressing the shipping M1 Linux image | Medium | heqk is a parallel tier; Linux rpi-native keeps shipping; promotion only on P8 + Gate 0.7 + Gate R |

@@ -35,8 +35,8 @@ Three different floors were being described as one item:
 | Boot image SVN, eMMC RPMB | the same | **not implemented** (needs an SDHCI/RPMB driver; `emmc.rs` deliberately excludes RPMB/partition commands) — **deferred** |
 | POLICY.TXT generation floor (ADR 0049 D1) | an older signed policy file | compile-time floor in the image (`HEQK_POLICY_GEN_FLOOR`); a persisted floor would need RPMB or OTP — **deferred** with RPMB |
 
-SEC-2 (EL1 reading OTP via the VC mailbox) is **closed** (metal, 2026-09-10: EL2 mailbox proxy +
-stage-2 carve). SEC-3 (BCM2712 signed boot not enabled → first stage TOFU) is **open**; enabling it
+SEC-2 (EL1 reading OTP via the VC mailbox) is **closed for CPU accesses** (metal, 2026-09-10: EL2 mailbox
+proxy + stage-2 carve). Reopened in part 2026-12-28: stage-2 does not bound device DMA, which is not confined. SEC-3 (BCM2712 signed boot not enabled → first stage TOFU) is **open**; enabling it
 programs boot-key fuses (irreversible) — it needs the same approved manufacturing/release operation as
 any fuse step. `GAP_REGISTER.md` is historical (July) and still lists SEC-2 open.
 

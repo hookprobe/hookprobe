@@ -14,7 +14,7 @@ relitigation.
 - **`runtime: wasm`** for detection/policy/enrichment; `container` only for heavy stateful
   services; `sysext`/image-layer for host-integral pieces.
 - **Trust nothing unsigned.** heqk images are hybrid Ed25519 + SLH-DSA signed (`os/build/heqk-sign`);
-  every image carries a CBOM; crypto choices are policy, not hardcoded.
+  a CBOM per heqk image is planned, not generated yet; crypto choices are policy, not hardcoded.
 - **Never gate the device on an account.** Cloud/account features are additive.
 - **Observe by default; enforce only genuine, high-confidence attacks.** A legitimate customer
   connection must always pass. See the enforcement-separation ADR and the `0.7-separation-matrix`

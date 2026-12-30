@@ -71,7 +71,7 @@ with the operator's go. Serial, verbatim:
 
 | Row | Result | Meaning |
 |---|---|---|
-| `[P-smp-tsc]` | **PASS on metal** | The S0b security fix holds on the A76: an EL1 `smc` is trapped and refused by HBoot, so EL3 is unreachable from EL1. |
+| `[P-smp-tsc]` | **PASS on metal** | The S0b security fix holds on the A76: an EL1 `smc` is trapped and refused by HBoot, so EL1 cannot call EL3. The row tests the instruction only. |
 | STOP → fallback | **worked** | The trial watchdog reset into the known-good slot; the AP image confirmed; no relay was needed. |
 | `[P-mem-discover]`, HBoot ` smp :` | FAIL: no DTB | The firmware log says `bcm2712-rpi-cm5-cm5io.dtb not found`. The card's boot partition has no DTB: the AP image never needed one, and OTA writes only `heqk8.img`. OTA cannot write it: by design OTA only writes a slot. `make-cm5-heqk-disk.sh`'s default layout puts the DTB on p1; `--zero-linux` leaves it off. Fix (operator, Red): rpiboot and copy only the `.dtb` onto p1, or reflash with the default layout. |
 | `[P-smp-boot]` | FAIL: engine ELF refused | `elf::parse` enforces the EL0 user window. The engine links at `ENGINE_VA` 0xB000_0000, which is inside QEMU's window only by coincidence and outside CM5's. Fixed: `elf::parse_in` with the engine's own window. |

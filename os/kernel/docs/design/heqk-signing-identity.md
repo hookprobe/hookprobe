@@ -92,9 +92,9 @@ compromise of one tier's key must not sign the other tier's artifacts.
 - The **Storage Root Key is derived from OTP inside HBoot at EL2 (SEC-2 / V3)**; the
   EL1 kernel can neither re-read OTP nor bypass the EL2 mailbox proxy (`hvc #2`
   6-tag allowlist refusing OTP/serial; the mailbox page is INVALID to EL1 via the
-  stage-2 carve). So a compromised EL1 kernel cannot recover the SRK — the sealed
-  store and attestation are tamper-proof on-device (metal-proven 2026-09-10,
-  `[P-sec2-carve]`, `[P15-BOUND]`).
+  stage-2 carve; metal-proven 2026-09-10, `[P-sec2-carve]`, `[P15-BOUND]`). This bounds
+  CPU access only; device DMA is not confined. HBoot hands the SRK to the kernel, so the
+  sealed store is bound to the device, not protected from a compromised kernel.
 - The `[P16-sha]` incremental-SHA-256 gate guards the metal-found short-tail HMAC
   authentication bug — the standing reason every crypto primitive here is KAT-gated.
 - **Brick-safety** (`[P15-guard2]`): the write allowlist REFUSES LBA 0/MBR + the
@@ -105,10 +105,11 @@ compromise of one tier's key must not sign the other tier's artifacts.
 
 | Item | Status |
 |------|--------|
-| Hybrid Ed25519+SLH-DSA boot verify, SVN-bound, anti-rollback, one shared verifier | proven (QEMU + metal boots) |
+| Hybrid Ed25519+SLH-DSA boot verify, SVN-bound, anti-rollback, one shared verifier | proven (QEMU + metal boots); the floor is 1 and has never been raised |
 | A/B trial boot + fallback | proven (`[HBoot-AB]`, metal) |
 | OTA verify-before-flip to the inactive slot, brick-safety guard | proven (`[P15-ota]`, `[P15-otafat]`, `[P15-guard2]`) |
-| SRK from OTP at EL2, EL1 blocked (SEC-2) | proven on metal 2026-09-10 |
+| SRK from OTP at EL2, EL1 CPU accesses blocked (SEC-2) | proven on metal 2026-09-10 |
+| Device DMA kept away from HBoot and the kernel | not built |
 | Sealed VEK + evidence surviving reboot | proven (`[P15-sealfs]`) |
 | Production key custody | **Decided 2026-12-28:** no key hardware or ceremony for this release (risk accepted) |
 | Production boot pair + co-rooting | **OPEN**: no production pair exists yet (TC-01) |

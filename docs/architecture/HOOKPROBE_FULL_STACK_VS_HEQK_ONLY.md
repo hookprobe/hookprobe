@@ -19,7 +19,7 @@ The request asks for a standalone, Linux-free heqk mode. **That is not something
 today.** ADR 0044 and ADR 0047 put heqk on the CM5 with no Linux, not even as a guest, and the zero-Linux factory
 image passed acceptance on metal on 2026-11-04. Mission Control is a static bundle embedded in the image and served
 by the kernel's own HTTP server; there is no Node, Python or Docker on the device, and a standalone unit exports
-nothing to a cloud (`os/kernel/SECURITY.md:274`).
+nothing to a cloud (`os/kernel/SECURITY.md:291`).
 
 So the design question is the reverse of the one asked: **how do the new capabilities (RF sensing, graph
 correlation, on-device inference, mesh) get added without the base depending on them?**

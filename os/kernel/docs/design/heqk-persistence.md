@@ -54,8 +54,9 @@ Gate-1 clamp holds; `p15-write` feature). See memory `hookprobe-heqk-m3-persiste
 DICE-style derivation `CDI_{n+1} = KDF(CDI_n, measurement)`: a layer that is not
 the measured one derives a different key and simply cannot decrypt — unsealing
 failure is automatic, no policy engine. The Storage Root Key is derived from **OTP
-inside HBoot at EL2** and the EL1 kernel cannot re-read OTP (SEC-2 / V3, metal-proven
-2026-09-10) — see `heqk-signing-identity.md` §5.
+inside HBoot at EL2** and the EL1 kernel's CPU accesses cannot re-read OTP (SEC-2 / V3, metal-proven
+2026-09-10; device DMA is not confined). The stores the product writes bind to the device, not
+to the boot measurement — see `heqk-signing-identity.md` §5.
 
 ## 4. Remaining (M3 is mechanism-complete; these are capacity/factory items)
 

@@ -85,7 +85,7 @@ jobs:
     outputs:
       skip: ${{ steps.areas.outputs.skip }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         if: github.event_name == 'pull_request'
         with: { fetch-depth: 0 }
       - id: areas
@@ -117,7 +117,7 @@ jobs:
     # case + the build). A hang can no longer hold a runner for GitHub's 6-hour default.
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
 
       - name: Install pinned nightly toolchain (os/kernel/rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31   # master; toolchain = os/kernel/rust-toolchain.toml pin
@@ -126,7 +126,7 @@ jobs:
           components: rust-src, llvm-tools
           targets: aarch64-unknown-none-softfloat, wasm32-wasip1
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0   # v2.9.3
         with:
           workspaces: os/kernel
 
@@ -229,7 +229,7 @@ jobs:
     if: ${{ !cancelled() && !contains(needs.scope.outputs.skip, 'fuzz') }}
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31   # master; toolchain = os/kernel/rust-toolchain.toml pin
         with:
           toolchain: nightly-2026-07-20
@@ -245,16 +245,16 @@ jobs:
     if: github.event_name == 'workflow_dispatch'   # ci.yml's g3 runs the same script on every pull request and on main
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31   # master; toolchain = os/kernel/rust-toolchain.toml pin
         with:
           toolchain: nightly-2026-07-20
           components: rust-src, llvm-tools
           targets: aarch64-unknown-none-softfloat
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0   # v2.9.3
         with:
           workspaces: os/kernel
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1   # v7.1.0
         with:
           node-version: "24"   # astro >= 7.4.7 requires node >= 22.23.4; match ci.yml / nightly.yml
       - name: Install qemu + FAT tools

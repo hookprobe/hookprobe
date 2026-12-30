@@ -47,8 +47,8 @@ The unit is secure (it fails closed), but it is not a sellable product.
   re-derived every boot.
 - Data sealed under the SRK (journal, evidence log, TLS key) is unreadable on any other unit and after any
   change of the derivation constants — a new derivation label is a data-loss event for every field unit.
-- The EL2 stage-2 carve (SEC-2, metal-proven) keeps a compromised EL1 kernel from reading OTP; on-device
-  supervisor code (HBoot) can. This is the documented ceiling — not HSM-grade.
+- The EL2 stage-2 carve (SEC-2, metal-proven) stops CPU accesses from a compromised EL1 kernel to the OTP
+  mailbox; it does not bound device DMA, which is not confined. On-device supervisor code (HBoot) can read OTP. This is the documented ceiling — not HSM-grade.
 
 ### Dependencies
 - Signing-key custody (register item 1): the factory image that carries `otp-provision` must itself be
