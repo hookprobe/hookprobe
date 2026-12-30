@@ -22,6 +22,8 @@ export interface Connection { proto: 'TCP' | 'UDP'; port: number | null; count: 
  *  lookup often sends two (IPv4 and IPv6). */
 export interface ReachedName { name: string; inferred: boolean; asked: boolean; askedCount: number | null; askedLast: number | null }
 export interface NetworkHistory {
+  /** The device's number in the graph now, for `/api/graph/walk?dev=`; null when the graph does not know the device. */
+  device: number | null;
   address: string;
   connections: Connection[];
   names: ReachedName[];
@@ -45,6 +47,7 @@ const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object'
 const arr = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.map(obj) : []);
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : null);
 const NAME = /^[a-z0-9._-]{1,253}$/;
+const slotOf = (v: unknown): number | null => { const n = num(v); return n !== null && n <= 255 ? n : null; };
 const ADDR = /^\d{1,3}(\.\d{1,3}){3}$/;
 
 /** `det:heqk:<n>` → n, as the route takes it. null for anything else. */
@@ -79,7 +82,7 @@ export function parseExplain(raw: unknown): NetworkHistory | null {
     if (had) { had.inferred &&= inferred; had.asked ||= e.asked === true; } else names.push({ name: e.name, inferred, asked: e.asked === true, askedCount: q?.count ?? null, askedLast: q?.last ?? null });
   }
   return {
-    address: r.address, connections, names, named: r.device !== null, answered: num(r.total) !== null || r.device === null, others: num(r.others),
+    device: slotOf(r.device), address: r.address, connections, names, named: r.device !== null, answered: num(r.total) !== null || r.device === null, others: num(r.others),
     complete: r.complete === true,
     note: typeof r.note === 'string' ? r.note.slice(0, 160) : '',
     now: num(r.now_s),
@@ -147,4 +150,73 @@ export function othersText(others: number | null): string {
 export function sequencesToAsk(related: string[], max = 3): number[] {
   const all = related.map(detSequence).filter((n): n is number => n !== null);
   return [...new Set(all)].sort((a, b) => b - a).slice(0, max);
+}
+
+/** Parts of a walk that are asked for. The device's longest walk so far, 874 records, came in two. */
+export const WALK_PARTS = 8;
+
+/** What the graph holds of one device, all of it: names it tried, names it only asked for, and addresses without a name. */
+export interface Reached {
+  /** It asked for the name and started a connection to an address of that name (`STARTED_NOTE`: whether it was answered is not held). The strongest way the name is known. */
+  reached: ReachedName[];
+  /** It started a connection to an address that has this name, and did not ask for the name. Another device may have brought the name. */
+  notAsked: ReachedName[];
+  /** It asked, and no connection to an address of that name is held. */
+  onlyAsked: string[];
+  /** Addresses it started connections to, and how many of them have no name that can be shown. */
+  addresses: number;
+  unnamed: number;
+  /** False when a part did not come: then every number here is "at least". */
+  complete: boolean;
+}
+
+/**
+ * The parts of `GET /api/graph/walk?dev=<n>&from=<k>` as one picture, or null when no part was answered.
+ * An `answered` edge belongs to no device: it says that the address has the name, not that this device used the name.
+ */
+export function reachedFrom(parts: unknown[]): Reached | null {
+  const names = new Map<string, ReachedName>();
+  const asked = new Set<string>(), addresses = new Set<string>(), named = new Set<string>();
+  let last: Record<string, unknown> | null = null;
+  const id = (v: unknown): string => (typeof v === 'string' && /^[0-9a-f]{1,16}$/.test(v) ? v : '');
+  for (const part of parts.map(obj)) {
+    if (num(part.total) === null || !Array.isArray(part.edges)) break;
+    last = part;
+    for (const e of arr(part.edges)) {
+      const to = id(e.to);
+      if (!to) continue;
+      if (e.hop === 'own' && (e.kind === 'tcp' || e.kind === 'udp' || e.kind === 'many_tcp' || e.kind === 'many_udp')) addresses.add(to);
+      if (typeof e.name !== 'string' || !NAME.test(e.name) || e.name_cut === true) continue;
+      if (e.hop === 'own' && e.kind === 'asked') asked.add(e.name);
+      if (e.kind !== 'answered' || (e.class !== 'observed' && e.class !== 'inferred')) continue;
+      named.add(to);
+      const had = names.get(e.name), inferred = e.class === 'inferred', ask = e.hop === 'named_asked';
+      if (had) { had.inferred &&= inferred; had.asked ||= ask; } else names.set(e.name, { name: e.name, inferred, asked: ask, askedCount: null, askedLast: null });
+    }
+  }
+  if (!last) return null;
+  const all = [...names.values()].sort((a, b) => Number(a.inferred) - Number(b.inferred) || (a.name < b.name ? -1 : 1));
+  return {
+    reached: all.filter((n) => n.asked), notAsked: all.filter((n) => !n.asked),
+    onlyAsked: [...asked].filter((n) => !names.has(n)).sort(),
+    addresses: addresses.size, unnamed: [...addresses].filter((a) => !named.has(a)).length,
+    complete: last.complete === true && last.next === null,
+  };
+}
+
+/** Where the next part of a walk begins, or null: that was the last one, or the answer makes no sense (it must go forward). */
+export function nextPart(raw: unknown, from: number): number | null {
+  const next = num(obj(raw).next);
+  return next !== null && next > from ? next : null;
+}
+
+const count = (n: number, one: string, many: string) => (n === 1 ? `one ${one}` : `${n} ${many}`);
+
+/** "This device started connections to 12 addresses. For 3 of them no name is known." */
+export function addressesText(r: Reached): string {
+  if (r.addresses === 0) return r.complete ? 'No connection started by this device is held.' : 'No connection started by this device was in the part that came.';
+  const what = `This device started connections to ${r.complete ? '' : 'at least '}${count(r.addresses, 'address', 'addresses')}.`;
+  if (r.unnamed === 0) return what;
+  if (!r.complete) return what;   // a name may be in the part that did not come
+  return `${what} ${r.addresses === 1 ? 'No name is known for it.' : r.unnamed === r.addresses ? 'No name is known for any of them.' : `For ${r.unnamed} of them no name is known.`}`;
 }

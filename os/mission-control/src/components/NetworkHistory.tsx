@@ -10,6 +10,7 @@
 import { type Component, For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
 import { cap } from '../store/capabilities';
 import { fetchJson } from '../store/api';
+import DeviceReach from './DeviceReach';
 import { EXPLAIN_CAP, STARTED_NOTE, ageS, connectionText, minuteText, parseGraphClock, nameText, othersText, parseExplain, sequencesToAsk, type NetworkHistory as History } from '../store/graphExplain';
 
 const AGAIN_MS = 10_000;
@@ -22,6 +23,7 @@ const NetworkHistory: Component<{ related: string[] }> = (p) => {
   /** When this page read the answers (its own clock, seconds), and the device's seconds then. */
   const [read, setRead] = createSignal<{ at: number; now: number | null } | null>(null);
   const granted = () => cap(EXPLAIN_CAP).state === 'granted';
+  const device = () => rows().find((h) => h.device !== null)?.device ?? null;
   let asked = '';
   let timer: ReturnType<typeof setTimeout> | undefined;
   const stop = () => { asked = ''; clearTimeout(timer); };
@@ -90,6 +92,8 @@ const NetworkHistory: Component<{ related: string[] }> = (p) => {
             </Show>
           </div>
         )}</For>
+        {/* one device: the detections of an incident have one source */}
+        <Show when={device() !== null}><DeviceReach device={device()!} /></Show>
         <Show when={state() === 'part'}><p class="pcard-note">The device did not answer for every detection. Trying again every 10 s.</p></Show>
         <p class="pcard-note">From what this device saw in the last 7 days, and only since it last started<Show when={read() && rows().length > 0}>, as it stood at {minuteText(read()!.at)}</Show>. It reads only; nothing is decided from it.</p>
       </div>
