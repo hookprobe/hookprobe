@@ -309,6 +309,14 @@ mod tests {
         t.report(&at(2, HERE, 0)).unwrap();
         t.report(&at(3, HERE, 0)).unwrap();
         assert_eq!(t.report(&at(1, FAR, 1)), Ok(Step::First));
+        // and that goes by when each was placed, not by where in the table it stands
+        let mut t = Tracker::<2, PER_DEGREE>::new(SETUP).unwrap();
+        for key in 1..=4 {
+            t.report(&at(key, HERE, 0)).unwrap();
+        }
+        // the third took the first's place, so the second was the one placed first when the fourth came
+        assert!(matches!(t.report(&at(3, FAR, 1)), Ok(Step::Implausible { together: 1, .. })));
+        assert!(matches!(t.report(&at(4, FAR, 1)), Ok(Step::Implausible { together: 2, .. })));
     }
 
     #[test]
@@ -348,6 +356,7 @@ mod tests {
         let mut t = Tracker::<4, PER_DEGREE>::new(Setup { time_slack_ms: 0, ..SETUP }).unwrap();
         t.report(&at(1, HERE, 10)).unwrap();
         assert_eq!(t.report(&at(1, FAR, 10)), Ok(Step::Unknown));
+        assert_eq!((t.stats().unknown, t.stats().reports), (1, 2));
         // 370 m in ten seconds is 72 knots: over sixty with no slack, under it with five seconds
         let mut strict = Tracker::<4, PER_DEGREE>::new(Setup { time_slack_ms: 0, limits: Limits { max_knots10: 600, place_error_m: 0 }, ..SETUP }).unwrap();
         let mut slack = Tracker::<4, PER_DEGREE>::new(Setup { time_slack_ms: 5_000, limits: Limits { max_knots10: 600, place_error_m: 0 }, ..SETUP }).unwrap();
