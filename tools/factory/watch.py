@@ -32,8 +32,8 @@ sys.path.insert(0, HERE)
 import find  # noqa: E402
 
 FILMS = "brand/films/"
-# Workspaces whose parts take turns, and the members without tests of their own: checks for the others, or a tool of the build host.
-TURNS = {"os/apps": {"truth-tool"}, "os/rf": {"rf-fuzz"}}
+# Workspaces whose parts take turns, and the members without tests of their own: checks for the others.
+TURNS = {"os/rf": {"rf-fuzz"}}
 NAME_RX = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 MISSED_RX = re.compile(r"^(?P<file>[A-Za-z0-9_./-]+\.rs):(?P<line>\d+):(?P<col>\d+): (?P<what>.+)$")
 SHOWN = 25

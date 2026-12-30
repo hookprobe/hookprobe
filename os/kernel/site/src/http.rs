@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! One request in, one answer out. Every byte of the request comes from a stranger.
-use crate::{is_name, Kind, Page, Site, MISSING, PATH_MAX};
+use crate::{is_name, Kind, Page, Served, Site, MISSING, PATH_MAX};
 use core::fmt::Write;
 
 /// The longest head of a request, up to and with its empty line.
@@ -16,6 +16,8 @@ pub struct Answer {
     /// Which bytes of the package follow the head: from where, and how many. None for `HEAD` and for an answer without a page.
     pub from: usize,
     pub bytes: usize,
+    /// These bytes are in the second package, not in the signed one.
+    pub added: bool,
     /// The connection may stay open; else close it after this answer.
     pub keep: bool,
     /// Bytes of the input that were this request. What follows is the next one.
@@ -61,6 +63,11 @@ impl core::fmt::Display for Tag<'_> {
 ///
 /// `input` may be cut anywhere and may hold the start of the next request.
 pub fn answer(site: &Site<'_>, input: &[u8], out: &mut [u8; OUT]) -> Option<Answer> {
+    answer_from(&Served::from(*site), input, out)
+}
+
+/// The same for a website with a second package.
+pub fn answer_from(site: &Served<'_>, input: &[u8], out: &mut [u8; OUT]) -> Option<Answer> {
     let window = input.get(..HEAD_MAX).unwrap_or(input);
     let Some(end) = window.windows(4).position(|w| w == b"\r\n\r\n") else {
         // a head that is wrong in its first line is not worth waiting for
@@ -98,7 +105,7 @@ fn refuse(out: &mut [u8; OUT], status: u16) -> Answer {
     };
     let mut o = Out { to: out, len: 0 };
     let _ = write!(o, "HTTP/1.1 {status} {why}\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
-    Answer { status, head: o.len, from: 0, bytes: 0, keep: false, used: 0 }
+    Answer { status, head: o.len, from: 0, bytes: 0, added: false, keep: false, used: 0 }
 }
 
 fn parse(head: &[u8]) -> Result<Request<'_>, u16> {
@@ -216,7 +223,7 @@ fn decode<'b>(path: &str, room: &'b mut [u8; PATH_MAX]) -> Result<&'b str, u16> 
     room.get(..len).and_then(|p| core::str::from_utf8(p).ok()).ok_or(400)
 }
 
-fn find(site: &Site<'_>, r: &Request<'_>, out: &mut [u8; OUT]) -> Result<Answer, core::fmt::Error> {
+fn find(site: &Served<'_>, r: &Request<'_>, out: &mut [u8; OUT]) -> Result<Answer, core::fmt::Error> {
     let mut room = [0u8; PATH_MAX];
     let path = match decode(r.path, &mut room) {
         Ok(p) => p,
@@ -252,12 +259,12 @@ fn find(site: &Site<'_>, r: &Request<'_>, out: &mut [u8; OUT]) -> Result<Answer,
 
 fn finish(mut o: Out<'_>, r: &Request<'_>, status: u16, page: Option<&Page<'_>>) -> Result<Answer, core::fmt::Error> {
     o.write_str(if r.keep { "Connection: keep-alive\r\n\r\n" } else { "Connection: close\r\n\r\n" })?;
-    let (from, bytes) = page.filter(|_| !r.head_only).map_or((0, 0), |p| (p.at, p.len));
-    Ok(Answer { status, head: o.len, from, bytes, keep: r.keep, used: 0 })
+    let (from, bytes, added) = page.filter(|_| !r.head_only).map_or((0, 0, false), |p| (p.at, p.len, p.added));
+    Ok(Answer { status, head: o.len, from, bytes, added, keep: r.keep, used: 0 })
 }
 
 /// To another address. The question of a page that only lacks its slash goes along.
-fn lead(site: &Site<'_>, r: &Request<'_>, status: u16, to: &str, slash: &str, out: &mut [u8; OUT]) -> Result<Answer, core::fmt::Error> {
+fn lead(site: &Served<'_>, r: &Request<'_>, status: u16, to: &str, slash: &str, out: &mut [u8; OUT]) -> Result<Answer, core::fmt::Error> {
     let mut o = Out { to: out, len: 0 };
     write!(o, "HTTP/1.1 {status} {}\r\n{}Location: {to}{slash}", if status == 301 { "Moved Permanently" } else { "Found" }, site.lines())?;
     // a question can be as long as the whole head; one that does not fit is left out, the page is the same without it
@@ -272,7 +279,7 @@ fn lead(site: &Site<'_>, r: &Request<'_>, status: u16, to: &str, slash: &str, ou
 const SHORT: &str = "public, max-age=0, s-maxage=60, stale-while-revalidate=300";
 const LASTING: &str = "public, max-age=31536000, immutable";
 
-fn send(site: &Site<'_>, r: &Request<'_>, page: &Page<'_>, status: u16, out: &mut [u8; OUT]) -> Result<Answer, core::fmt::Error> {
+fn send(site: &Served<'_>, r: &Request<'_>, page: &Page<'_>, status: u16, out: &mut [u8; OUT]) -> Result<Answer, core::fmt::Error> {
     if page.gzip && !r.gzip {
         return Ok(refuse(out, 406));
     }

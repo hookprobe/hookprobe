@@ -13,7 +13,12 @@
 //! **For the caller:** once, after loading: [`Site::open`], the signature over [`Site::message`], and the pages with [`Site::pages`], in
 //! pieces as they come from the store. `open` and `pages` read everything, so keep the [`Site`] and never do it for each request.
 //! Refuse a `generation` lower than the last one. If [`answer`] runs in an isolated server, read what it says with
-//! [`exchange::take`]. Limit connections and time; nothing here knows about either. After an answer with `keep` = false, close.
+//! [`exchange::take_from`]. Limit connections and time; nothing here knows about either. After an answer with `keep` = false, close.
+//!
+//! **New pages without a new signature:** a program on the device may make a second, small package in the same format. The signed one
+//! says in a list what the second may bring, as a type and a path: `text/html /blog/*`. [`Served::add`] refuses the whole second package
+//! if anything in it is not in the list, leads to another address, or is to be kept by visitors for a year. Header lines always come from the
+//! signed package, and its redirects stay. Nobody has signed the second one, so the caller proves in another way that it is its own.
 //!
 //! `no_std`, no allocation, no panic.
 //!
@@ -21,9 +26,9 @@
 //!
 //! | Bytes | What |
 //! |---|---|
-//! | 0..64 | magic `HQSITE1\0`, generation u64, length of the whole u64, entries u32, text u32, headers u32, 28 zero bytes |
+//! | 0..64 | magic `HQSITE1\0`, generation u64, length of the whole u64, entries u32, text u32, headers u32, list u32, 24 zero bytes |
 //! | 64 for each entry | path (offset u32, length u16), [`Kind`] u8, gzip u8, type u8, lasting u8, 2 zero bytes, page (offset u32, length u32), 12 zero bytes, sha256 of the page |
-//! | text | first the header lines that every answer gets, then paths and the addresses that redirects lead to |
+//! | text | first the header lines that every answer gets, then the list of what a second package may bring, then paths and the addresses that redirects lead to |
 //! | the rest | the pages, one after the other |
 //!
 //! Little-endian. Entries are in the order of their paths, each path once. A page's offset counts from the first page; that of
@@ -34,7 +39,7 @@
 
 pub mod exchange;
 mod http;
-pub use http::{answer, Answer, HEAD_MAX, OUT};
+pub use http::{answer, answer_from, Answer, HEAD_MAX, OUT};
 
 use sha2::{Digest, Sha256};
 
@@ -49,6 +54,13 @@ pub const ENTRY: usize = 64;
 pub const PATH_MAX: usize = 512;
 /// The most bytes of header lines that every answer gets.
 pub const LINES_MAX: usize = 2048;
+/// The most bytes of the list of what a second package may bring.
+pub const LIST_MAX: usize = 2048;
+/// And its most lines: each page of a second package is held against each of them, in one call with a fixed time.
+pub const LIST_LINES: usize = 16;
+/// The longest second package, and its longest front.
+pub const ADDED_MAX: usize = 2 << 20;
+pub const ADDED_FRONT_MAX: usize = 256 << 10;
 /// The page for everything that is not there.
 pub const MISSING: &str = "/404.html";
 
@@ -88,6 +100,10 @@ pub enum Refusal {
     Line,
     /// A redirect to something that is no address.
     Address,
+    /// The list of what a second package may bring is not one.
+    List,
+    /// A second package that brings what the signed one does not allow, or that is too large.
+    Closed,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -104,6 +120,8 @@ pub struct Page<'a> {
     pub sum: [u8; 32],
     /// Where a redirect leads. Empty for a page.
     pub to: &'a str,
+    /// It lies in the second package, not in the signed one.
+    pub added: bool,
 }
 
 /// The front of a package, all of it checked. The signature was not: see [`Site::message`].
@@ -113,6 +131,7 @@ pub struct Site<'a> {
     text: &'a [u8],
     whole: usize,
     lines: &'a str,
+    list: &'a str,
     generation: u64,
     front: usize,
     digest: [u8; 32],
@@ -165,6 +184,22 @@ pub fn are_lines(lines: &str) -> bool {
     }))
 }
 
+/// One line of the list: a type, a path, and whether everything below the path is meant too.
+fn listed(line: &str) -> Option<(&str, &str, bool)> {
+    let (kind, path) = line.split_once(' ')?;
+    let (path, below) = path.strip_suffix('*').map_or((path, false), |folder| (folder, true));
+    let known = TYPES.iter().any(|t| t.split(';').next() == Some(kind));
+    // a folder, and never the whole website
+    let good = is_path(path) && !path.contains('*') && (!below || (path.ends_with('/') && path != "/"));
+    (known && good).then_some((kind, path, below))
+}
+
+/// What a second package may bring: whole lines, each `type path`. `/blog/*` is `/blog/` and everything below it.
+pub fn is_list(list: &str) -> bool {
+    let good = |all: &str| all.split('\n').count() <= LIST_LINES && all.split('\n').all(|line| listed(line).is_some());
+    list.is_empty() || (list.len() <= LIST_MAX && list.strip_suffix('\n').is_some_and(good))
+}
+
 /// How long the front is, from the first [`HEADER`] bytes of a package. It is not checked further than that.
 pub fn front(package: &[u8]) -> Option<usize> {
     let head = package.get(..HEADER)?;
@@ -180,17 +215,18 @@ impl<'a> Site<'a> {
         if self::front(front) != Some(front.len()) {
             return Err(Refusal::Shape);
         }
-        if !zero(front, 36, HEADER) {
+        if !zero(front, 40, HEADER) {
             return Err(Refusal::Unknown);
         }
         let number = |at| u32_at(front, at).ok_or(Refusal::Shape);
-        let (count, lines_len) = (number(24)?, number(32)?);
+        let (count, lines_len, list_len) = (number(24)?, number(32)?, number(36)?);
         let entries = count.checked_mul(ENTRY).and_then(|n| part(front, HEADER, n)).ok_or(Refusal::Shape)?;
         let text = HEADER.checked_add(entries.len()).and_then(|at| front.get(at..)).ok_or(Refusal::Shape)?;
         let lines = text.get(..lines_len).and_then(|l| core::str::from_utf8(l).ok()).filter(|l| are_lines(l)).ok_or(Refusal::Line)?;
+        let list = part(text, lines_len, list_len).and_then(|l| core::str::from_utf8(l).ok()).filter(|l| is_list(l)).ok_or(Refusal::List)?;
         let whole = u64_at(front, 16).and_then(|n| usize::try_from(n).ok()).ok_or(Refusal::Shape)?;
         let generation = u64_at(front, 8).ok_or(Refusal::Shape)?;
-        let site = Self { entries, text, whole, lines, generation, front: front.len(), digest: Sha256::digest(front).into() };
+        let site = Self { entries, text, whole, lines, list, generation, front: front.len(), digest: Sha256::digest(front).into() };
         let (mut last, mut next) = ("", front.len());
         for i in 0..count {
             let page = site.read(i)?;
@@ -277,6 +313,12 @@ impl<'a> Site<'a> {
         self.lines
     }
 
+    /// Whether the list allows a second package to bring this page.
+    fn allows(&self, page: &Page<'_>) -> bool {
+        let kind = page.content_type.split(';').next();
+        self.list.split('\n').filter_map(listed).any(|(k, path, below)| kind == Some(k) && if below { page.path.starts_with(path) } else { page.path == path })
+    }
+
     fn entry(&self, i: usize) -> Option<&'a [u8]> {
         part(self.entries, i.checked_mul(ENTRY)?, ENTRY)
     }
@@ -311,7 +353,59 @@ impl<'a> Site<'a> {
             len: if page { len } else { 0 },
             sum: e.get(32..64).and_then(|s| s.try_into().ok()).ok_or(Refusal::Shape)?,
             to: if page { "" } else { words(at, len)? },
+            added: false,
         })
+    }
+}
+
+/// A website as visitors see it: the signed package, and what a program on the device has added to it.
+#[derive(Clone, Copy, Debug)]
+pub struct Served<'a> {
+    site: Site<'a>,
+    added: Option<Site<'a>>,
+}
+
+impl<'a> From<Site<'a>> for Served<'a> {
+    fn from(site: Site<'a>) -> Self {
+        Self { site, added: None }
+    }
+}
+
+impl<'a> Served<'a> {
+    /// Checks all of `front`, the front of a second package, and serves its pages from now on, before those of the signed one.
+    /// After a refusal everything is as it was. Its pages are the caller's to check, with [`Site::pages`] of [`Served::added`].
+    pub fn add(&mut self, front: &'a [u8]) -> Result<(), Refusal> {
+        if front.len() > ADDED_FRONT_MAX {
+            return Err(Refusal::Closed);
+        }
+        let added = Site::open(front)?;
+        let mut good = added.whole <= ADDED_MAX && added.lines.is_empty() && added.list.is_empty();
+        for i in 0..added.len() {
+            let page = added.read(i)?;
+            // an old address goes on leading where the signed package says
+            let leads = self.site.find(page.path).is_some_and(|p| p.kind != Kind::Page);
+            good &= page.kind == Kind::Page && !page.lasting && !leads && self.site.allows(&page);
+        }
+        if !good {
+            return Err(Refusal::Closed);
+        }
+        self.added = Some(added);
+        Ok(())
+    }
+
+    /// The second package, if there is one.
+    pub fn added(&self) -> Option<Site<'a>> {
+        self.added
+    }
+
+    /// The page with exactly this path, from the second package first.
+    pub fn find(&self, path: &str) -> Option<Page<'a>> {
+        let added = self.added.and_then(|a| a.find(path)).map(|p| Page { added: true, ..p });
+        added.or_else(|| self.site.find(path))
+    }
+
+    pub(crate) fn lines(&self) -> &'a str {
+        self.site.lines()
     }
 }
 
