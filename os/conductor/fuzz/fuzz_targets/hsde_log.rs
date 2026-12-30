@@ -2,14 +2,14 @@
 #![no_main]
 //! A log on a damaged disk: it is refused, or what it gives out was written like that; and it can go on.
 use hsde_store::intake::{Clock, Event, Intake, Kind, Writer, BODY};
-use hsde_store::log::{Log, Page, Store, PAGE};
+use hsde_store::log::{Got, Log, Page, Store, PAGE};
 
 struct Disk([Page; 4]);
 impl Store for Disk {
     type Error = ();
-    fn get(&mut self, key: u64, out: &mut Page) -> Result<bool, ()> {
+    fn get(&mut self, key: u64, out: &mut Page) -> Result<Got, ()> {
         self.0.get(key as usize).map(|p| *out = *p).ok_or(())?;
-        Ok(key != 0 || out[0] != 0)
+        Ok((key != 0 || out[0] != 0).into())
     }
     fn put(&mut self, key: u64, page: &Page) -> Result<(), ()> {
         self.0.get_mut(key as usize).map(|p| *p = *page).ok_or(())

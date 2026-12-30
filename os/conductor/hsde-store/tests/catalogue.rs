@@ -4,6 +4,7 @@ use hsde_store::catalogue::*;
 use hsde_store::chapter::*;
 use hsde_store::intake::*;
 use hsde_store::log::*;
+use hsde_store::seal::DATA;
 use hsde_store::segment::SegmentError;
 use std::collections::BTreeMap;
 
@@ -36,10 +37,10 @@ impl Disk {
 }
 impl Shelf for Disk {
     type Error = ();
-    fn get(&mut self, thing: u64, page: u64, out: &mut Page) -> Result<bool, ()> {
-        Ok(self.things.get(&(thing, page)).map(|p| *out = *p).is_some())
+    fn get(&mut self, thing: u64, page: u64, _: Option<u16>, out: &mut Page) -> Result<Got, ()> {
+        Ok(self.things.get(&(thing, page)).map(|p| *out = *p).is_some().into())
     }
-    fn put(&mut self, thing: u64, page: u64, from: &Page) -> Result<(), ()> {
+    fn put(&mut self, thing: u64, page: u64, _: Option<u16>, from: &Page) -> Result<(), ()> {
         self.write()?;
         self.things.insert((thing, page), *from);
         Ok(())
@@ -105,11 +106,11 @@ fn chapters_are_there_after_a_start() {
     assert_eq!((c.sealed(), c.rows().len()), (0, 0));
     // begun, not yet used: the first moment lasts too
     c = C::open(&mut d, 100, Some(900)).unwrap();
-    assert_eq!(add(&mut c, &mut d, 4, Some(1_000), &[(1, 9_000), (3, 4_096)]), Ok(0));
-    assert_eq!(add(&mut c, &mut d, 9, None, &[(3, 1), (1, 0), (2, 4_097)]), Ok(0));
+    assert_eq!(add(&mut c, &mut d, 4, Some(1_000), &[(1, 9_000), (3, 4_032)]), Ok(0));
+    assert_eq!(add(&mut c, &mut d, 9, None, &[(3, 1), (1, 0), (2, 4_033)]), Ok(0));
     assert_eq!(add(&mut c, &mut d, 10, Some(3_000), &[(1, 5), (2, 5), (3, 5)]), Ok(0));
     let want = |t, to, since, len| (t, to, Some(since), bytes(t, to, len));
-    let all_of = [want(1, 4, 500, 9_000), want(3, 4, 500, 4_096), want(3, 9, 1_000, 1), want(1, 9, 1_000, 0), want(2, 9, 1_000, 4_097), want(1, 10, 1_000, 5), want(2, 10, 1_000, 5), want(3, 10, 1_000, 5)];
+    let all_of = [want(1, 4, 500, 9_000), want(3, 4, 500, 4_032), want(3, 9, 1_000, 1), want(1, 9, 1_000, 0), want(2, 9, 1_000, 4_033), want(1, 10, 1_000, 5), want(2, 10, 1_000, 5), want(3, 10, 1_000, 5)];
     assert_eq!(all(&c, &mut d), all_of);
     assert_eq!((c.pages(), c.sealed()), (3 + 1 + 1 + 2 + 3, 10));
     let again = C::open(&mut d, 100, None).unwrap();
@@ -119,9 +120,9 @@ fn chapters_are_there_after_a_start() {
     assert_eq!((r.from, r.to, r.first, r.sources, r.end), (0, 4, None, 3, Place::default()));
     assert_eq!((again.rows()[0].first, again.rows()[0].end), (Some(40), end(1, 4, 1)));
     assert_eq!(d.names().len(), 1 + 1 + 7, "the head, the list, and all but the empty one");
-    assert_eq!(again.read(&mut d, &r, &mut [0; 4_095]), Err(CatalogueError::Room));
+    assert_eq!(again.read(&mut d, &r, &mut [0; 4_031]), Err(CatalogueError::Room));
     d.things.remove(&(r.thing, 0));
-    assert_eq!(again.read(&mut d, &r, &mut [0; 4_096]), Err(CatalogueError::Damaged));
+    assert_eq!(again.read(&mut d, &r, &mut [0; 4_032]), Err(CatalogueError::Damaged));
 }
 
 #[test]
@@ -140,10 +141,10 @@ fn what_does_not_follow_is_refused_and_changes_nothing() {
         assert_eq!(c.add(&mut d, None, &[(chapter(1, from, 8), &[]), (chapter(2, from, 8), &[])]), e);
     }
     assert_eq!(c.add(&mut d, None, &[(chapter(1, 5, 5), &[]), (chapter(2, 5, 5), &[])]), e, "no pages");
-    assert_eq!(c.add(&mut d, None, &[(a, &[0; 5 * PAGE + 1]), (b, &[0; 5 * PAGE])]), Err(CatalogueError::Room));
+    assert_eq!(c.add(&mut d, None, &[(a, &[0; 5 * DATA + 1]), (b, &[0; 5 * DATA])]), Err(CatalogueError::Room));
     assert_eq!(c.replace(&mut d, 99, None, &[]), Err(CatalogueError::Unknown));
     let thing = c.rows()[0].thing;
-    assert_eq!(c.replace(&mut d, thing, None, &[0; 9 * PAGE + 1]), Err(CatalogueError::Room));
+    assert_eq!(c.replace(&mut d, thing, None, &[0; 9 * DATA + 1]), Err(CatalogueError::Room));
     assert_eq!((&d.things, c.rows()), (&before, &rows[..]));
     // bytes that are no chapter are never passed by; ones that are, by their times; and a new one has times of its own
     assert_eq!(c.rows()[0].times.undated, 1);
@@ -154,9 +155,9 @@ fn what_does_not_follow_is_refused_and_changes_nothing() {
     assert_eq!((t.first, t.last, t.undated, c.rows()[0].times), (3, 4, 0, t));
     let thing = c.rows()[0].thing;
     // and all of it may be used
-    c.replace(&mut d, thing, Some(77), &[0; 9 * PAGE]).unwrap();
+    c.replace(&mut d, thing, Some(77), &[0; 9 * DATA]).unwrap();
     assert_eq!((c.rows()[0].first, c.rows()[1].first), (Some(77), Some(50)));
-    assert_eq!(c.add(&mut d, None, &[(a, &[0; 5 * PAGE]), (b, &[0; 5 * PAGE])]), Ok(2));
+    assert_eq!(c.add(&mut d, None, &[(a, &[0; 5 * DATA]), (b, &[0; 5 * DATA])]), Ok(2));
     assert_eq!(short(&c), [(1, 8), (2, 8)]);
     let many: Vec<_> = (0..61).map(|t| (chapter(t, 8, 9), &[][..])).collect();
     assert_eq!(c.add(&mut d, None, &many), Err(CatalogueError::Room), "more tenants than places");
@@ -188,7 +189,7 @@ fn what_goes_by_age() {
 fn who_makes_room() {
     let mut d = Disk::default();
     let mut c = C::open(&mut d, 20, Some(1)).unwrap();
-    let p = PAGE;
+    let p = DATA;
     add(&mut c, &mut d, 1, None, &[(1, p), (2, 4 * p)]).unwrap();
     add(&mut c, &mut d, 2, None, &[(1, p), (2, 4 * p)]).unwrap();
     add(&mut c, &mut d, 3, None, &[(1, p), (2, 4 * p)]).unwrap();
@@ -304,8 +305,8 @@ fn random_changes_equal_a_plain_list() {
                         to = c.sealed();
                         continue;
                     }
-                    let pages = |v: &[(u16, u64, Option<u64>, Vec<u8>)], t: Option<u16>| v.iter().filter(|p| t.is_none_or(|t| p.0 == t)).map(|p| p.3.len().div_ceil(PAGE)).sum::<usize>();
-                    let need: usize = of.iter().map(|o| o.1.div_ceil(PAGE)).sum();
+                    let pages = |v: &[(u16, u64, Option<u64>, Vec<u8>)], t: Option<u16>| v.iter().filter(|p| t.is_none_or(|t| p.0 == t)).map(|p| p.3.len().div_ceil(DATA)).sum::<usize>();
+                    let need: usize = of.iter().map(|o| o.1.div_ceil(DATA)).sum();
                     let mut gone = 0;
                     while pages(&plain, None) + need > 40 || plain.len() + of.len() > 60 {
                         let most = (0..4).map(|t| pages(&plain, Some(t))).max().unwrap();
@@ -400,8 +401,8 @@ fn the_log_keeps_what_is_held() {
     struct Mem(BTreeMap<u64, Page>);
     impl Store for Mem {
         type Error = ();
-        fn get(&mut self, key: u64, out: &mut Page) -> Result<bool, ()> {
-            Ok(self.0.get(&key).map(|p| *out = *p).is_some())
+        fn get(&mut self, key: u64, out: &mut Page) -> Result<Got, ()> {
+            Ok(self.0.get(&key).map(|p| *out = *p).is_some().into())
         }
         fn put(&mut self, key: u64, page: &Page) -> Result<(), ()> {
             self.0.insert(key, *page);

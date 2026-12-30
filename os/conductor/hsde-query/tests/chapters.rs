@@ -6,6 +6,7 @@ use hsde_store::catalogue::*;
 use hsde_store::chapter::*;
 use hsde_store::intake::*;
 use hsde_store::log::*;
+use hsde_store::seal::DATA;
 use hsde_store::pack::BLOCK;
 use hsde_store::segment::*;
 use std::collections::BTreeMap;
@@ -14,8 +15,8 @@ use std::collections::BTreeMap;
 struct Mem(BTreeMap<u64, Page>);
 impl Store for Mem {
     type Error = ();
-    fn get(&mut self, key: u64, out: &mut Page) -> Result<bool, ()> {
-        Ok(self.0.get(&key).map(|p| *out = *p).is_some())
+    fn get(&mut self, key: u64, out: &mut Page) -> Result<Got, ()> {
+        Ok(self.0.get(&key).map(|p| *out = *p).is_some().into())
     }
     fn put(&mut self, key: u64, page: &Page) -> Result<(), ()> {
         self.0.insert(key, *page);
@@ -94,14 +95,14 @@ struct Disk {
 }
 impl Shelf for Disk {
     type Error = ();
-    fn get(&mut self, thing: u64, page: u64, out: &mut Page) -> Result<bool, ()> {
+    fn get(&mut self, thing: u64, page: u64, _: Option<u16>, out: &mut Page) -> Result<Got, ()> {
         self.reads += 1;
         if self.fails {
             return Err(());
         }
-        Ok(self.things.get(&(thing, page)).map(|p| *out = *p).is_some())
+        Ok(self.things.get(&(thing, page)).map(|p| *out = *p).is_some().into())
     }
-    fn put(&mut self, thing: u64, page: u64, from: &Page) -> Result<(), ()> {
+    fn put(&mut self, thing: u64, page: u64, _: Option<u16>, from: &Page) -> Result<(), ()> {
         self.things.insert((thing, page), *from);
         Ok(())
     }
@@ -431,7 +432,7 @@ fn what_does_not_fit_is_refused_or_told() {
     });
     for (at, lost) in [(0, each[0]), (front, segments[0].events as u64), (front + last.unwrap(), segments[0].events as u64)] {
         let mut broken = copy(&kept);
-        broken.1.things.get_mut(&(rows[0].thing, (at / PAGE) as u64)).unwrap()[at % PAGE] ^= 0xff;
+        broken.1.things.get_mut(&(rows[0].thing, (at / DATA) as u64)).unwrap()[at % DATA] ^= 0xff;
         assert_eq!(say(&base, &mut broken)[0], Ok((events - lost, 1, false)), "{at}");
     }
     // a column that the question does not need: the answer is whole, and only a list of the events notices
@@ -442,7 +443,7 @@ fn what_does_not_fit_is_refused_or_told() {
     });
     let mut broken = copy(&kept);
     let at = front + unread.unwrap();
-    broken.1.things.get_mut(&(rows[0].thing, (at / PAGE) as u64)).unwrap()[at % PAGE] ^= 0xff;
+    broken.1.things.get_mut(&(rows[0].thing, (at / DATA) as u64)).unwrap()[at % DATA] ^= 0xff;
     let said = say(&base, &mut broken);
     assert_eq!((said[0], said[1]), (Ok((events, 0, false)), Ok((events - segments[0].events as u64, 1, false))));
     // the first chapter went by age: older events are gone, and only then

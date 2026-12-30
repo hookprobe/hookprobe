@@ -12,8 +12,8 @@ const RING: u64 = 6;
 struct OnFs<'m, D: BlockDev>(Fs<'m, D>);
 impl<D: BlockDev> Store for OnFs<'_, D> {
     type Error = FsError;
-    fn get(&mut self, key: u64, out: &mut Page) -> Result<bool, FsError> {
-        self.0.get(key, out)
+    fn get(&mut self, key: u64, out: &mut Page) -> Result<Got, FsError> {
+        Ok(self.0.get(key, out)?.into())
     }
     fn put(&mut self, key: u64, page: &Page) -> Result<(), FsError> {
         self.0.put(key, page)
@@ -47,11 +47,11 @@ impl Mem {
 }
 impl Store for Mem {
     type Error = &'static str;
-    fn get(&mut self, key: u64, out: &mut Page) -> Result<bool, Self::Error> {
+    fn get(&mut self, key: u64, out: &mut Page) -> Result<Got, Self::Error> {
         self.step()?;
         let found = self.put.get(&key).or(self.lasts.get(&key));
         found.map(|p| *out = *p);
-        Ok(found.is_some())
+        Ok(found.is_some().into())
     }
     fn put(&mut self, key: u64, page: &Page) -> Result<(), Self::Error> {
         self.step()?;
@@ -232,8 +232,8 @@ fn a_save_that_fails_anywhere_is_repeated_without_a_trace() {
 struct Lent<'f, 'm, D: BlockDev>(&'f mut Fs<'m, D>);
 impl<D: BlockDev> Store for Lent<'_, '_, D> {
     type Error = FsError;
-    fn get(&mut self, key: u64, out: &mut Page) -> Result<bool, FsError> {
-        self.0.get(key, out)
+    fn get(&mut self, key: u64, out: &mut Page) -> Result<Got, FsError> {
+        Ok(self.0.get(key, out)?.into())
     }
     fn put(&mut self, key: u64, page: &Page) -> Result<(), FsError> {
         self.0.put(key, page)

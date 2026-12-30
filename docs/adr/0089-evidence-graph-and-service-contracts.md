@@ -843,8 +843,8 @@ It is the graph as described here, observe only; no new kinds of edges, and not 
   four files may call, and which files may ask the graph for what. A graph that begins to block or alert, or a detector that begins to read the graph, is a new name and fails
   until somebody adds it in review. On this day no rule, verdict or policy read the graph, and the graph called none of them. It reads names in the sources; it does not
   follow a value that an allowed reader passes on.
-- **"Where else did this device go?"** One button under "Network history" reads the walk that the image already serves, and shows three lists: names the device asked
-  for and reached, names it reached without asking, and names it only asked for. The last two are kept apart because an `answered` edge belongs to no device: it says
+- **"Where else did this device try to go?"** One button under "Network history" reads the walk that the image already serves, and shows three lists: names the device asked
+  for and tried, names it tried without asking, and names it only asked for ("tried": the graph holds a connection's start, not its answer; Mission Control's finding, #3351). The last two are kept apart because an `answered` edge belongs to no device: it says
   that an address has a name, not that this device used it. Tested in a browser against a simulated device, **not seen on a device.**
 - **The tests of the graph run in CI.** Until this day nothing in CI ran the tests of `neuro-core`, `neuro-dp`, `neuro-l1` and `neuro-ownnet`, and a pull request
   that changed only `el0-graph` ran no test at all.

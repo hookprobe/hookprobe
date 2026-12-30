@@ -3,16 +3,16 @@
 //! A catalogue on a damaged disk: refused, or its rows hold together and it goes on; and a chapter's bytes. Never a panic.
 use hsde_store::catalogue::{Catalogue, Shelf};
 use hsde_store::chapter::{Body, Chapter, Place};
-use hsde_store::log::{Page, PAGE};
+use hsde_store::log::{Got, Page, PAGE};
 use std::collections::BTreeMap;
 
 struct Disk(BTreeMap<(u64, u64), Page>);
 impl Shelf for Disk {
     type Error = ();
-    fn get(&mut self, thing: u64, page: u64, out: &mut Page) -> Result<bool, ()> {
-        Ok(self.0.get(&(thing, page)).map(|p| *out = *p).is_some())
+    fn get(&mut self, thing: u64, page: u64, _: Option<u16>, out: &mut Page) -> Result<Got, ()> {
+        Ok(self.0.get(&(thing, page)).map(|p| *out = *p).is_some().into())
     }
-    fn put(&mut self, thing: u64, page: u64, from: &Page) -> Result<(), ()> {
+    fn put(&mut self, thing: u64, page: u64, _: Option<u16>, from: &Page) -> Result<(), ()> {
         self.0.insert((thing, page), *from);
         Ok(())
     }
