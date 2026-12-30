@@ -794,6 +794,18 @@ is given twice, and every event that is kept can be explained. What that needed:
 - **The hash key of names may change with each start,** as the text is in the store.
 - **A restart begins the daily limit of a device again.** Its share of the table still holds.
 
+**Erasing one device from the store, to the end** (2026-12-30, on a host, the same test). The store can write a chapter anew and clear its log, but it cannot clear the page that is being filled.
+So an erase is not done at once, and **somebody has to remember it on the disk:** the device's number, and the end of the log when the owner asked. The order:
+1. Save that note. Then the graph server forgets the device (`CMD_FORGET`), and the table of place numbers too (`Places::erase`).
+2. Write each chapter anew that has an event, a note or a place of it. A place that others use stays, without the device's number.
+3. Clear the log. While the note is there, a new chapter leaves the device out, and a refill does too.
+4. When the log has let go of the page that was open in 1, delete the note.
+
+Each step finds out from the disk what is left, so after a power cut one begins again at 2. Tried with the power cut after each of 21 steps (a device of the home) and 30 (one that scans): no address or name
+that only this device used is left in any page, it is in no graph after the next start, and the others keep every place and every edge.
+*Limits:* the test looks for the addresses and names in the pages as the store wrote them; old blocks below, in the file system or in the flash, are the matter of the keys (KR-16). How long step 4 takes
+depends on the traffic: a page has 50 entries, so minutes in a home.
+
 ### A6.3b · K-NIR's answer to "Follow the packet" (2026-12-29; A7 is withdrawn)
 
 [The design](../design/follow-the-packet.md) of Mission Control's trace page proposes new edges (its A7) and a longer walk (its P1). Stage P0 keeps the classes of D2.
@@ -862,7 +874,7 @@ It is the graph as described here, observe only; no new kinds of edges, and not 
   reaches thousands of addresses is cut and not left out, and an erased device does not come back although its events are still in the store
   (`os/neuro/graph-refill-check`, runs in CI with the store's tests). **On a disk that is too small,** the store lets go of the scanner's old events first (#3368): the
   others' edges are still all there, and the answers say that something has gone. **The table of place numbers is in it:** every event has
-  numbers only, a scanner gets 1,024 new ones a day, and when the owner erases a device the table forgets exactly the places that only it used. Not in it: the kernel's feed, a disk, encryption.
+  numbers only, a scanner gets 1,024 new ones a day, and erasing a device to the end is in it too (A6.3). Not in it: the kernel's feed, a disk, encryption.
 
 **A server on the internet is another case (K-NIR's view, 2026-12-30, not decided).** The yes is about the device at the customer's site. There the graph starts at a device of
 the home, and the source of an event has to hold a lease. On a server the sources are strangers without limit: one scanner would fill the tables, and `explain` has no device

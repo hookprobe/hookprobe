@@ -8,13 +8,13 @@
 //! (`placenum`), `body[1]` the port (plus 65,536 for UDP) or the number of the address of a name.
 use hsde_query::{Count, Field, Group, Order, Right, Run, Source, Stop, Test, Which, BY};
 use hsde_store::catalogue::{Catalogue, Names, Shelf};
-use hsde_store::chapter::{write_named, Chapter, Loud, Note, Sealer};
+use hsde_store::chapter::{write_named, Body, Chapter, Loud, Note, Sealer};
 use hsde_store::intake::{Clock, Event, Intake, Kind as Of, Writer, BODY};
 use hsde_store::log::{Entry, Got, Log, Page, Store, PAGE};
 use hsde_store::named::{self, Join, Named, What as Is};
 use hsde_store::pack::BLOCK;
 use hsde_store::seal::DATA;
-use hsde_store::segment::{room, write, Columns, Numbered, COLUMNS};
+use hsde_store::segment::{room, write, Columns, Numbered, Want, COLUMNS};
 use neuro_core::graphfill::*;
 use neuro_core::graphsrv::*;
 use neuro_core::graphtab::{Kind, A2, CLASS_INFERRED};
@@ -43,7 +43,7 @@ impl Rng {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Disk(BTreeMap<(u64, u64), Page>);
 impl Store for Disk {
     type Error = ();
@@ -207,6 +207,9 @@ impl Table {
 
 /// The power goes: only what is on the disk is left, and the mark. The table is filled again.
 fn restart(h: &mut Hsde) {
+    h.log = Log::open(&mut h.pages, RING).unwrap();
+    *h.chapters = Shelved::open(&mut h.shelf, h.room, None).unwrap();
+    h.log.hold(h.chapters.sealed());
     let mut t = Table::new(h.table.hash + 1, h.mark);
     let mut memory = vec![0; h.chapters.rows().iter().map(|r| r.len as usize).max().unwrap_or(0)];
     let mut names = Names::new(TENANT);
@@ -226,7 +229,8 @@ fn restart(h: &mut Hsde) {
             }
         }
     }
-    for s in &events {
+    // of a device that is being erased nobody has to explain anything
+    for s in events.iter().filter(|s| h.erasing.is_none_or(|(gone, _)| s.event.device != gone)) {
         for n in named::places(s).into_iter().filter(|n| *n != 0) {
             assert!(t.places.used(n, s.event.device, (s.event.occurred / 1000 / DAY) as u32), "an event that nobody can explain");
         }
@@ -251,6 +255,74 @@ struct Hsde {
     table: Table,
     /// Saved: no number from here on was given.
     mark: u32,
+    /// Saved: a device that the owner erases, and the end of the log when they asked. It stays until the log has let go of all before that.
+    erasing: Option<(u32, u64)>,
+    room: u64,
+}
+impl Hsde {
+    /// What is on the disk, for a device that starts from it.
+    fn copy(&self) -> Hsde {
+        let (mut pages, mut shelf) = (self.pages.clone(), self.shelf.clone());
+        let (log, chapters) = (Log::open(&mut pages, RING).unwrap(), Box::new(Shelved::open(&mut shelf, self.room, None).unwrap()));
+        let mut h = Hsde { log, pages, chapters, shelf, now_ms: self.now_ms, table: Table::new(self.table.hash, 1), mark: self.mark, erasing: self.erasing, room: self.room };
+        restart(&mut h);
+        h
+    }
+    /// The events, notes and places of a chapter.
+    fn chapter(&mut self, row: &hsde_store::catalogue::Row) -> (Vec<Numbered>, Vec<Note>, Vec<(u32, u32)>) {
+        let mut bytes = vec![0; row.len as usize];
+        let b = Body::open(self.chapters.read(&mut self.shelf, row, &mut bytes).unwrap()).unwrap();
+        let mut block: Box<Columns> = vec![[0; BLOCK]; COLUMNS].into_boxed_slice().try_into().unwrap();
+        let mut events = vec![];
+        for s in b.segments().map(|s| s.unwrap()) {
+            (0..s.blocks()).for_each(|i| events.extend(s.pick(i, Want::ALL, &mut std::iter::empty(), &mut block).unwrap()));
+        }
+        (events, b.notes().map(|n| n.unwrap()).collect(), b.places().map(|p| p.unwrap()).map(|p| (p.number, p.by)).collect())
+    }
+}
+
+/// Does this note name the device?
+fn names(n: &Note, device: u32) -> bool {
+    matches!(n, Note::Apart(m, _) | Note::Many(m, _) if m.device == device)
+}
+
+/// The next step of an erase that was asked for: at most one change of the disk. `false`: nothing to do now. Each step finds out from the
+/// disk what is left, so it does not matter where the power failed.
+fn erase(h: &mut Hsde) -> bool {
+    let Some((gone, until)) = h.erasing else { return false };
+    let rows = h.chapters.rows().to_vec();
+    let all: Vec<_> = rows.iter().map(|r| h.chapter(r)).collect();
+    // the places that others use
+    let mut left: BTreeSet<u32> = all.iter().flat_map(|c| &c.0).filter(|e| e.saved.event.device != gone).flat_map(|e| named::places(&e.saved)).collect();
+    let mut b = [0; PAGE];
+    for page in h.log.pages() {
+        for (_, e) in h.log.read(&mut h.pages, page, &mut b).unwrap() {
+            if let Entry::Event(s) = e {
+                left.extend(named::places(&s).into_iter().filter(|_| s.event.device != gone));
+            }
+        }
+    }
+    let Table { places, texts, .. } = &mut h.table;
+    places.erase(gone, |n| left.contains(&n), |n| drop(texts.remove(&n)), |_| ());
+    for (row, (events, notes, had)) in rows.iter().zip(all) {
+        let clean = events.iter().all(|e| e.saved.event.device != gone) && notes.iter().all(|n| !names(n, gone)) && had.iter().all(|(n, by)| *by != gone && h.table.places.place(*n).is_some());
+        if !clean {
+            let events: Vec<_> = events.into_iter().filter(|e| e.saved.event.device != gone).collect();
+            let notes: Vec<_> = notes.into_iter().filter(|n| !names(n, gone)).collect();
+            let came: Vec<u32> = had.iter().map(|p| p.0).collect();
+            let bytes = body(&h.table, &events, &notes, &came, &[]);
+            h.chapters.replace(&mut h.shelf, row.thing, events.iter().map(|e| e.saved.event.occurred).next(), &bytes).unwrap();
+            return true;
+        }
+    }
+    if h.log.clear(&mut h.pages, 5).unwrap() > 0 {
+        return true;
+    }
+    if h.log.pages().start < until {
+        return false; // the page that was being filled then: when it is full, it is sealed without the device, and cleared
+    }
+    h.erasing = None;
+    true
 }
 
 /// The bytes of one chapter. `came`: places that came with it. `but`: what its companion has.
@@ -287,6 +359,10 @@ fn seal(h: &mut Hsde) {
     for _ in h.chapters.sealed()..to {
         s.page(&h.log, &mut h.pages, &mut b, |e| events.push(e), |n| notes.push(n), |n| came.push(n)).unwrap();
     }
+    if let Some((gone, _)) = h.erasing {
+        events.retain(|e| e.saved.event.device != gone);
+        notes.retain(|n| !names(n, gone));
+    }
     let loud = Loud::find(events.iter());
     notes.extend(loud.notes());
     let (apart, main): (Vec<_>, Vec<_>) = events.iter().partition(|e| loud.has(e));
@@ -297,15 +373,17 @@ fn seal(h: &mut Hsde) {
     h.log.hold(h.chapters.sealed());
 }
 
+/// Pages of the log.
+const RING: u64 = 60;
 /// Pages for the chapters, more than they need.
 const PLENTY: u64 = 100_000;
 /// `room`: pages for the chapters.
 fn store(all: &[Seen], room: u64) -> Hsde {
     let (mut pages, mut shelf) = (Disk::default(), Disk::default());
-    let mut log = Log::open(&mut pages, 60).unwrap();
+    let mut log = Log::open(&mut pages, RING).unwrap();
     let chapters = Box::new(Shelved::open(&mut shelf, room, Some(0)).unwrap());
     log.hold(0);
-    let mut h = Hsde { log, pages, chapters, shelf, now_ms: 0, table: Table::new(77, 1), mark: 1 };
+    let mut h = Hsde { log, pages, chapters, shelf, now_ms: 0, table: Table::new(77, 1), mark: 1, erasing: None, room };
     let mut intake = Box::new(Intake::<256>::new());
     // what a writer concluded cannot be told apart later unless it is another writer
     let (saw, concluded) = (Writer::new(0, TENANT, true, &[Of::Flow, Of::Name]), Writer::new(1, TENANT, false, &[Of::Name]));
@@ -494,28 +572,77 @@ fn after_a_restart_the_graph_says_the_same() {
     let (other, _) = refill(&mut h, back, two, None, 2048);
     assert_eq!((calm(&edges(back, two, START_S + 60)) == calm(&before), other.given_up), (true, 0));
 
-    // the owner erases device 3. Its events are still in the store: it does not come back, nor what only it used
-    let gone = 3;
-    let used = |but: Option<u32>| -> BTreeSet<u32> {
+    // the owner erases a device, and the power fails after each step in turn
+    let used = |but: Option<u32>| -> BTreeSet<(bool, u32)> {
         let of = |s: &&Seen| Some(s.device) != but;
-        all.iter().filter(of).flat_map(|s| if matches!(s.what, What::Said | What::Joined) { vec![s.place, s.second] } else { vec![s.place] }).collect()
+        let address = |p| (false, p);
+        all.iter().filter(of).flat_map(|s| match s.what {
+            What::Said | What::Joined => vec![(true, s.place), address(s.second)],
+            What::Asked => vec![(true, s.place)],
+            What::Connected => vec![address(s.place)],
+        }).collect()
     };
-    let (every, rest) = (used(None), used(Some(gone)));
-    let own: BTreeSet<u32> = every.difference(&rest).copied().collect();
-    let which: BTreeMap<u32, u32> = (1..=h.table.places.highest()).filter_map(|n| h.table.place(n).map(|p| (n, p))).collect();
-    let mut erased = BTreeSet::new();
-    let mut stay = 0;
-    h.table.places.erase(gone, |n| rest.contains(&which[&n]), |n| assert!(erased.insert(which[&n])), |_| stay += 1);
-    assert_eq!(erased, own, "the table forgets exactly the places that only this device used");
-    assert!(own.len() > 20 && stay > 0);
-    let (report, _) = refill(&mut h, back, two, Some(gone), 1024);
-    assert!(report.unknown > 0 && report.given_up == 0);
-    let without = edges(back, two, START_S + 60);
-    assert!(without.keys().all(|k| (k.0 == Kind::Answered as u8 || k.1 != gone) && !own.contains(&k.2) && (k.0 != Kind::Answered as u8 || !own.contains(&k.1))), "a trace of the erased device");
-    let of_others = |e: &Edges| calm(e).into_iter().filter(|(k, _)| k.0 != Kind::Answered as u8 && k.1 != gone).collect::<Edges>();
-    assert_eq!(of_others(&without), of_others(&before));
-    // and an event that was written before, asked for with its numbers, names no place any more
-    assert!(which.iter().filter(|(_, p)| own.contains(p)).all(|(n, _)| h.table.place(*n).is_none()));
+    let known = |h: &Hsde| -> BTreeSet<(bool, u32)> { h.table.texts.values().map(|(is, t)| (*is == Is::Name, place(*is, t))).collect() };
+    let of_others = |e: &Edges, gone: u32| calm(e).into_iter().filter(|(k, _)| k.0 != Kind::Answered as u8 && k.1 != gone).collect::<Edges>();
+    let everything = known(&h);
+    for gone in [3, SCANNER] {
+        let rest = used(Some(gone));
+        let own: BTreeSet<(bool, u32)> = everything.difference(&rest).copied().collect();
+        assert!(own.len() > 20);
+        let raw: Vec<Vec<u8>> = own.iter().map(|(name, p)| text(if *name { Is::Name } else { Is::V6 }, *p)).collect();
+        // how many of them somebody finds who reads the whole disk
+        let found = |h: &Hsde| {
+            let there: BTreeSet<&[u8]> = [&h.pages, &h.shelf].iter().flat_map(|d| d.0.values()).flat_map(|p| (12..=16).flat_map(|n| p.windows(n))).filter(|w| w[0] == b'w' || w[..12] == [0x20; 12]).collect();
+            raw.iter().filter(|t| there.contains(&t[..])).count()
+        };
+        assert!(found(&h) > own.len() * 9 / 10, "the search finds what is there");
+        let open = h.log.pages().end - 1;
+        let in_open = h.log.read(&mut h.pages, open, &mut [0; PAGE]).unwrap().filter(|(_, e)| matches!(e, Entry::Event(s) if s.event.device == gone)).count();
+        assert!(gone != 3 || in_open > 0, "the page that is being filled has something of it, and cannot be cleared yet");
+        let mut steps = 0;
+        for cut in 0.. {
+            let mut h = h.copy();
+            h.erasing = Some((gone, h.log.pages().end));
+            let done = (0..cut).take_while(|_| erase(&mut h)).count();
+            if done < cut {
+                steps = done;
+            }
+            restart(&mut h); // it knows the device again from what was not written anew yet
+            while erase(&mut h) {}
+            assert!(h.erasing.is_some(), "the page that is being filled may still have it");
+            // from here on it is in no answer, also after another start
+            restart(&mut h);
+            while erase(&mut h) {}
+            assert!(known(&h).is_disjoint(&own));
+            // others go on, with what they did last, until that page is full
+            let last = *all.iter().rfind(|s| s.device == 1 && s.what == What::Connected).unwrap();
+            let (mut intake, w) = (Box::new(Intake::<256>::new()), Writer::new(0, TENANT, true, &[Of::Flow]));
+            for i in 1..=120 {
+                let numbered = Seen { place: h.table.number(&mut intake, &w, Is::V6, last.place, &last, h.now_ms), ..last };
+                intake.take(&w, &event(&numbered, i).write(), h.now_ms);
+                h.log.save(&mut h.pages, &mut intake, h.now_ms).unwrap();
+            }
+            seal(&mut h);
+            while erase(&mut h) {}
+            assert_eq!((h.erasing, found(&h)), (None, 0), "cut after {cut}: nothing is left on the disk");
+            // nothing remembers it now, and it does not come back
+            restart(&mut h);
+            assert_eq!(known(&h), everything.intersection(&rest).copied().collect(), "and nobody else lost a place");
+            assert!(h.table.rows().iter().all(|r| r.1 != gone));
+            if cut == 0 || steps > 0 {
+                let (report, _) = refill(&mut h, back, two, None, 1024);
+                assert_eq!((report.wrong, report.unknown, report.given_up), (0, 0, 0), "{report:?}");
+                let without = edges(back, two, START_S + 60);
+                assert!(without.keys().all(|k| k.0 == Kind::Answered as u8 || k.1 != gone), "a trace of the erased device");
+                assert_eq!(of_others(&without, gone), of_others(&before, gone));
+            }
+            if steps > 0 {
+                break;
+            }
+        }
+        assert!(steps > 5, "{steps}");
+        println!("device {gone}: {steps} steps, {} places of its own", own.len());
+    }
 
     // a disk that is too small for the scanner: what lay apart went first, the store says so, and nobody else lost anything
     let mut small = store(&all, pages(&h, false) + pages(&h, true) - 3);
