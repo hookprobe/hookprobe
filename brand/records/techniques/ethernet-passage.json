@@ -1,6 +1,6 @@
 {
   "id": "ethernet-passage",
-  "state": "tested",
+  "state": "approved",
   "version": "0.1.0",
   "name": "In through the port",
   "category": "transitions",
@@ -25,7 +25,7 @@
     "How many points",
     "When the wall opens"
   ],
-  "behaves": "The stream has room outside and is narrow inside. Who comes close to the eye makes room, so nothing stands in front of the red one",
+  "behaves": "The stream has room outside and is narrow inside. Who comes close to the eye makes room, so the red one is never hidden: at least half of it is seen in every picture",
   "camera": "It follows the red one at its own pace, through the back wall of the port, which opens",
   "light": "Little light in the port, more on the board. The points have their own light",
   "sound": "`knock`, soft, when the eye goes through the wall. The air of the camera",
@@ -64,5 +64,9 @@
     "with": "Blender 5.3.0",
     "code": "21c2ea6f15d92d61",
     "seen": "Along the wires of the cable, through the port, over the contacts and onto the board, behind the red ball. It can be seen in every picture from the first to the last; before, a contact hid it for four pictures. No white ball stands in front of the eye, and no streaks"
+  },
+  "approval": {
+    "pullRequest": "https://github.com/hookprobe/hookprobe/pull/3345",
+    "seal": "38426aa06966a13c"
   }
 }
