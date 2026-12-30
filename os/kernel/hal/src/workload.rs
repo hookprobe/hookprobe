@@ -27,6 +27,7 @@
 //! | 56 | 8 | `mem_max` (text + rodata + data + bss bound) |
 //! | 64 | 4 | `budget_us` (kind 1: per-excursion budget, > 0; kind 2: 0) |
 //! | 68 | 4 | `elf_len` |
+//! | 72 | 136 | an installed program's rights (ADR 0095). Zero in every other package: [`parse_header`] refuses anything else, and only `hal::apps` reads it |
 //!
 //! Signed: `sha256("HQ-workload-v1" ‖ LE64(svn) ‖ sha256(magic ‖ manifest ‖ ELF))`, the same 32-byte digest under
 //! both schemes and the same trust root as the OS image (interim, operator decision 2026-11-30; kind 2 is fixed to
@@ -39,6 +40,9 @@ pub const MAGIC: &[u8; 8] = b"HQW1\0\0\0\0";
 pub const TAG: &[u8; 14] = b"HQ-workload-v1";
 pub const MANIFEST_LEN: usize = 256;
 pub const HEADER_LEN: usize = 8 + MANIFEST_LEN;
+/// Where an installed program's rights stand inside the manifest (ADR 0095).
+pub const RIGHTS_AT: usize = 72;
+pub const RIGHTS_LEN: usize = 136;
 pub const ED25519_SIG_LEN: usize = 64;
 pub const SLHDSA_SIG_LEN: usize = 7856;
 pub const SIGS_LEN: usize = ED25519_SIG_LEN + SLHDSA_SIG_LEN;
@@ -131,8 +135,18 @@ fn check(m: &Manifest) -> Result<(), Refusal> {
 }
 
 /// Parse and validate the header alone (`magic ‖ manifest`): the manifest and the declared ELF length. The kernel's
-/// store verifier uses it on the first sector, then streams the rest (a package can be 1 MiB).
+/// store verifier uses it on the first sector, then streams the rest (a package can be 1 MiB). A package with rights is
+/// refused here: whoever admits one has to give them, and that is `hal::apps`.
 pub fn parse_header(h: &[u8]) -> Result<(Manifest, usize), Refusal> {
+    let (m, elf_len, rights) = parse_with_rights(h)?;
+    if rights.iter().any(|&x| x != 0) {
+        return Err(Refusal::Reserved);
+    }
+    Ok((m, elf_len))
+}
+
+/// [`parse_header`] without the check of the rights' area, which is given back as it stands.
+pub(crate) fn parse_with_rights(h: &[u8]) -> Result<(Manifest, usize, &[u8; RIGHTS_LEN]), Refusal> {
     if h.len() < HEADER_LEN {
         return Err(Refusal::Length);
     }
@@ -146,7 +160,7 @@ pub fn parse_header(h: &[u8]) -> Result<(Manifest, usize), Refusal> {
         x.copy_from_slice(&m[o..o + 8]);
         u64::from_le_bytes(x)
     };
-    let reserved = m[1..4].iter().chain(&m[33..36]).chain(&m[72..MANIFEST_LEN]);
+    let reserved = m[1..4].iter().chain(&m[33..36]).chain(&m[RIGHTS_AT + RIGHTS_LEN..]);
     if reserved.into_iter().any(|&x| x != 0) {
         return Err(Refusal::Reserved);
     }
@@ -169,7 +183,8 @@ pub fn parse_header(h: &[u8]) -> Result<(Manifest, usize), Refusal> {
         return Err(Refusal::Length);
     }
     check(&manifest)?;
-    Ok((manifest, elf_len))
+    let rights = m[RIGHTS_AT..].first_chunk().ok_or(Refusal::Length)?;
+    Ok((manifest, elf_len, rights))
 }
 
 /// The total package length a header declares.
@@ -179,10 +194,12 @@ pub fn package_len(elf_len: usize) -> usize {
 
 /// Parse and validate a package's layout and manifest. Signatures are NOT checked here (see [`signed_digest`]).
 pub fn parse(b: &[u8]) -> Result<Workload<'_>, Refusal> {
-    if b.len() < HEADER_LEN + SIGS_LEN || b.len() > MAX_PACKAGE {
-        return Err(Refusal::Length);
-    }
     let (manifest, elf_len) = parse_header(b)?;
+    split(b, manifest, elf_len)
+}
+
+/// A package's parts, once its header is read.
+pub(crate) fn split(b: &[u8], manifest: Manifest, elf_len: usize) -> Result<Workload<'_>, Refusal> {
     if package_len(elf_len) != b.len() {
         return Err(Refusal::Length);
     }

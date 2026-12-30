@@ -204,3 +204,19 @@ impl DataVol {
         (self.start + LASTING.0, self.start + LASTING.0 + LASTING.1)
     }
 }
+
+/// KR-15 (bench `devnum`): the lasting device numbers (kernel/src/devnums.rs), behind `LASTING`: two copies, 128 KiB apart.
+#[cfg(feature = "devnum")]
+pub const DEV_NUMBERS: (u64, u64) = (7680, 512);
+#[cfg(feature = "devnum")]
+const _: () = assert!(DEV_NUMBERS.0 >= JOURNAL.0 + JOURNAL.1 && DEV_NUMBERS.0 + DEV_NUMBERS.1 <= STORE.0);
+#[cfg(all(feature = "devnum", feature = "actlog"))]
+const _: () = assert!(DEV_NUMBERS.0 >= LASTING.0 + LASTING.1);
+#[cfg(feature = "devnum")]
+impl DataVol {
+    /// The absolute `[lo, hi)` range of `DEV_NUMBERS`.
+    #[cfg_attr(not(feature = "appersist"), allow(dead_code))]
+    pub fn dev_numbers(&self) -> (u64, u64) {
+        (self.start + DEV_NUMBERS.0, self.start + DEV_NUMBERS.0 + DEV_NUMBERS.1)
+    }
+}

@@ -69,7 +69,7 @@ pub struct BootServices {
     _install_protocol_interface: usize,
     _reinstall_protocol_interface: usize,
     _uninstall_protocol_interface: usize,
-    _handle_protocol: usize,
+    pub handle_protocol: extern "efiapi" fn(Handle, *const [u8; 16], *mut *const u8) -> Status,
     _reserved: usize,
     _register_protocol_notify: usize,
     _locate_handle: usize,
@@ -144,3 +144,13 @@ impl fmt::Write for ConOut {
         Ok(())
     }
 }
+
+/// EFI_LOADED_IMAGE_PROTOCOL 5b1b31a1-9562-11d2-8e3f-00a0c969723b; the device it was read from is at offset 24.
+pub const LOADED_IMAGE_GUID: [u8; 16] = [
+    0xa1, 0x31, 0x1b, 0x5b, 0x62, 0x95, 0xd2, 0x11, 0x8e, 0x3f, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b,
+];
+pub const LOADED_IMAGE_DEVICE: usize = 24;
+/// EFI_DEVICE_PATH_PROTOCOL 09576e91-6d3f-11d2-8e39-00a0c969723b.
+pub const DEVICE_PATH_GUID: [u8; 16] = [
+    0x91, 0x6e, 0x57, 0x09, 0x3f, 0x6d, 0xd2, 0x11, 0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b,
+];

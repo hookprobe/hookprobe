@@ -10,6 +10,8 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+pub mod paste;
+
 /// Room for a finished request, and for its text form.
 pub const OUT: usize = 1536;
 pub const PEM_OUT: usize = 2200;

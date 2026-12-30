@@ -298,3 +298,5 @@ pub fn vm_word_strict() -> Option<u64> {
 // At the end, so that the line numbers of the shipping build stay.
 #[cfg(feature = "vscsi")]
 pub mod virtio_scsi;
+#[cfg(feature = "uart-rx")]
+pub mod uart_rx;

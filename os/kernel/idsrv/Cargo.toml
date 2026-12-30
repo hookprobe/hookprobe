@@ -1,0 +1,24 @@
+# The commands of el0-iam, the isolated sign-in server (ADR 0092 D1), as safe code that runs on a build host as well.
+# el0-iam is only the shell around it. The ABI is hal::iamabi.
+[package]
+name = "heqk-idsrv"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+description = "The commands of the isolated sign-in server: bytes in, bytes out (ADR 0092 D1)"
+publish = false
+
+[workspace]
+
+[dependencies]
+hal = { path = "../hal", features = ["iamsrv"] }
+heqk-iam = { path = "../iam" }
+heqk-idhost = { path = "../idhost" }
+heqk-idlog = { path = "../idlog" }
+heqk-idstore = { path = "../idstore" }
+heqk-passkey = { path = "../passkey" }
+
+[dev-dependencies]
+p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
+ed25519-compact = { version = "2", default-features = false }
+sha2 = { version = "0.11", default-features = false }

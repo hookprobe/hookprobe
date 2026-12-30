@@ -5,7 +5,7 @@
 //!   heqk-sign keygen <keydir>            -> secret keys + printable pubkeys
 //!   heqk-sign sign   <keydir> <payload> <ed25519.sig> <slhdsa.sig>
 //!   heqk-sign workload <keydir> <elf> <out.hqw> --kind 1|2 --name N --version V --svn S --target cm5-a76|qemu-virt
-//!                      --abi A --window-lo LO --window-hi HI --mem-max M [--budget-us B]
+//!                      --abi A --window-lo LO --window-hi HI --mem-max M [--budget-us B] [--rights io=5,front=8]
 //!                                        -> an HQW1 signed workload package (ADR 0074 D1)
 //!   heqk-sign workload-verify <keydir> <in.hqw>   -> parse + both signatures against <keydir>'s public keys
 //!   heqk-sign model <keydir> <model.container> <out.hqm> --gen N
@@ -447,8 +447,13 @@ fn workload(keydir: &str, elf_path: &str, out: &str, flags: &[String]) {
         eprintln!("workload: {elf_path} is not an ELF");
         std::process::exit(2);
     }
-    let header = wl::header(&m, elf.len()).unwrap_or_else(|why| {
-        eprintln!("workload: manifest refused: {why:?}");
+    let rights = flag("--rights").map(app_rights);
+    let header = match &rights {
+        None => wl::header(&m, elf.len()).map_err(|why| format!("{why:?}")),
+        Some(r) => hal::apps::header(&m, r, elf.len()).map_err(|why| format!("{why:?}")),
+    }
+    .unwrap_or_else(|why| {
+        eprintln!("workload: manifest refused: {why}");
         std::process::exit(2)
     });
     let mut pkg = header.to_vec();
@@ -462,7 +467,11 @@ fn workload(keydir: &str, elf_path: &str, out: &str, flags: &[String]) {
     pkg.extend_from_slice(ed_sig.as_ref());
     pkg.extend_from_slice(&pq_sig);
     // Self-check: the bytes written parse back to the same manifest and both signatures verify.
-    if !workload_check(keydir, &pkg, &m) {
+    let good = match &rights {
+        None => workload_check(keydir, &pkg, &m),
+        Some(r) => hal::apps::read(&pkg, r).is_ok_and(|a| a.package.manifest == m && a.rights == *r && workload_sigs_ok(keydir, &a.package)),
+    };
+    if !good {
         eprintln!("workload: the package failed its own verification; nothing written");
         std::process::exit(1);
     }
@@ -470,6 +479,35 @@ fn workload(keydir: &str, elf_path: &str, out: &str, flags: &[String]) {
     println!("workload: {} kind {} v{} svn {} target {} -> {out} ({} B)", m.name_str(), m.kind, m.version, m.svn, need("--target"), pkg.len());
     println!("          signed digest (HQ-workload-v1) = {}", hex(&digest));
     println!("          ed25519 + SLH-DSA-SHA2-128s self-verified OK");
+}
+
+/// ADR 0095: what a program that people install may do, as `io=5,front=8`: `io` in pages of 4 KiB, `front`, `web` and
+/// `store` in KiB, `timer` in seconds. A right that is not named is not given.
+fn app_rights(text: &str) -> hal::apps::Rights {
+    let mut r = hal::apps::Rights::NONE;
+    for part in text.split(',') {
+        let (name, amount) = part.split_once('=').and_then(|(n, a)| Some((n, a.parse::<u32>().ok().filter(|a| *a > 0)?))).unwrap_or_else(|| {
+            eprintln!("workload: --rights {part:?} is not name=amount");
+            std::process::exit(2)
+        });
+        let field = match name {
+            "io" => &mut r.io_pages,
+            "front" => &mut r.front_kib,
+            "web" => &mut r.web_kib,
+            "store" => &mut r.store_kib,
+            "timer" => &mut r.timer_s,
+            _ => {
+                eprintln!("workload: --rights: {name:?} is not a right (io, front, web, store, timer)");
+                std::process::exit(2)
+            }
+        };
+        if *field != 0 {
+            eprintln!("workload: --rights names {name:?} twice");
+            std::process::exit(2)
+        }
+        *field = amount;
+    }
+    r
 }
 
 /// Parse an HQW1 package and verify both signatures against `keydir`'s public keys.
@@ -494,10 +532,17 @@ fn workload_verify(keydir: &str, path: &str) {
     let pkg = fs::read(path).expect("read package");
     let w = match hal::workload::parse(&pkg) {
         Ok(w) => w,
-        Err(why) => {
-            println!("workload-verify: REFUSED {why:?}");
-            std::process::exit(1)
-        }
+        Err(why) => match hal::apps::read(&pkg, &hal::apps::Rights { io_pages: 16, front_kib: 1024, web_kib: 1024, store_kib: 16 * 1024, timer_s: 10 }) {
+            // a program that people install: its manifest also says what it may do
+            Ok(a) => {
+                println!("workload-verify: {:?}", a.rights);
+                a.package
+            }
+            Err(_) => {
+                println!("workload-verify: REFUSED {why:?}");
+                std::process::exit(1)
+            }
+        },
     };
     let m = w.manifest;
     println!("workload-verify: {} kind {} v{} svn {} target {} abi {} window {:#x}..{:#x} mem_max {} budget_us {} elf {} B",

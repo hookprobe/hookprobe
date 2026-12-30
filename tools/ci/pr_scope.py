@@ -45,10 +45,10 @@ GATES = ALL - {"qemu", "fuzz"}
 # A crate's area by where it lives.
 # The identity crates are linked by no image yet: the day the kernel depends on one, the graph adds its areas.
 IDENTITY = {"kernel", "identity"}
-CRATE_AREAS = (("os/kernel/site/", {"kernel"}), ("tools/build/sitepack/", {"kernel"}),  # no image links the page server yet
-               ("os/kernel/certreq/", {"kernel"}), ("os/kernel/rootsecret/", {"kernel"}),  # nor the certificate request and the root secret
+CRATE_AREAS = (("os/kernel/site/", {"kernel"}), ("os/kernel/el0-pages/", {"kernel"}), ("tools/build/sitepack/", {"kernel"}),  # no image links the page server yet
+               ("os/kernel/certreq/", {"kernel"}), ("os/kernel/rootsecret/", {"kernel"}),  # the graph adds the areas of what links them
                ("os/kernel/passkey/", IDENTITY), ("os/kernel/idlog/", IDENTITY), ("os/kernel/iam/", IDENTITY),
-               ("os/kernel/idhost/", IDENTITY), ("os/kernel/idstore/", IDENTITY), ("onboarding/identity-store/", IDENTITY), ("tools/iam-e2e/", {"identity"}),
+               ("os/kernel/idhost/", IDENTITY), ("os/kernel/idsrv/", IDENTITY), ("os/kernel/idstore/", IDENTITY), ("onboarding/identity-store/", IDENTITY), ("tools/iam-e2e/", {"identity"}),
                ("os/conductor/", {"conductor"}), ("os/rf/", {"rf"}), ("os/apps/", {"apps"}), ("os/kernel/", HEQK),
                ("os/build/", {"kernel", "factory", "qemu"}), ("onboarding/", {"kernel"}),
                # of the host tools, build.rs runs one, g1 runs one, and no check builds the third
@@ -95,7 +95,8 @@ KERNEL = "os/kernel/kernel"
 BUILDS = {"kernel": ("tools/ci/clippy_ratchet.py",), "device": ("os/kernel/tools/mc-e2e.sh",),
           "qemu": ("os/kernel/validate.sh", "tools/detbench/run.sh", ".github/workflows/build-heqk.yml",
                    "tools/ci/shipping-features.txt")}
-SERVERS = {"os/kernel/el0-stor": "storsvc", "os/neuro/el0-graph": "graphsrv", "os/kernel/el0-ridtap": "ridtap"}
+SERVERS = {"os/kernel/el0-stor": "storsvc", "os/kernel/el0-iam": "iamsrv", "os/neuro/el0-graph": "graphsrv",
+           "os/kernel/el0-ridtap": "ridtap", "os/kernel/el0-apptest": "apps"}
 
 
 def git(root, *args) -> str:

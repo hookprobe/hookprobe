@@ -79,7 +79,7 @@ pub fn lookup(id: u16) -> Option<RuleInfo> {
         150 => r("Contacted many addresses on one port without an answer (slow)", "port_sweep", "T1046", SEV_LOW),
         151 => r("A public name was answered with an address inside the home (DNS rebinding sign)", "dns_rebinding", "", SEV_LOW),
         152 => r("Many wrong owner keys at Mission Control (someone may be guessing)", "owner_key_guessing", "T1110", SEV_MEDIUM),
-        153 => r("A part of the system keeps failing", "component_failing", "", SEV_MEDIUM),
+        153 => r("A part of the system keeps failing", "component_failing", "", SEV_MEDIUM), #[cfg(feature = "conn6")] 154 => r("Very many new IPv6 connections in one second (nothing was dropped)", "conn_rate_v6", "T1498.001", SEV_LOW),
         129 => r("Inspection reduced under load (behaviour detectors paused; no traffic dropped)", "inspection_shed", "", SEV_LOW),
         201 => r("TCP NULL scan", "port_scan", "T1046", SEV_MEDIUM),
         202 => r("TCP FIN scan", "port_scan", "T1046", SEV_MEDIUM),

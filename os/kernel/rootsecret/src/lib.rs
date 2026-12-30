@@ -9,6 +9,8 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+pub mod certificate;
+
 /// One copy fills one block.
 pub const BLOCK: usize = 4096;
 /// Where the two copies begin, in bytes from the start of the partition.

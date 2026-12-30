@@ -1,0 +1,406 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! The commands of `el0-iam`, the isolated sign-in server (ADR 0092 D1): bytes in, bytes out.
+//!
+//! `heqk_idhost::Host` is one customer's sign-in as a whole. This crate puts it behind `hal::iamabi`: it reads a command,
+//! makes the call and writes the answer, and holds nothing else but the number of the open job. It is safe code without an
+//! index, an unwrap or an unchecked sum, and the host tests run it as the server does. `el0-iam` is the shell around it.
+//!
+//! The kernel does not trust what comes out of here. It checks the form of each answer, and the answer about a session has
+//! to fit the line the kernel wrote at sign-in (`hal::iamabi::Line`).
+//!
+//! Not here yet: the approval by a second admin, names, and the sealed record of the cloud service. A change that needs a
+//! second admin is therefore withdrawn, and `CMD_APPROVE` says so.
+#![cfg_attr(not(test), no_std)]
+#![forbid(unsafe_code)]
+#![deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::arithmetic_side_effects)]
+
+use hal::iamabi::*;
+use heqk_iam::{Ended, Refusal, Time, Visitor, Why};
+use heqk_idhost::{watch::Finding, Accepted, Alarm, Event, Health, Host, Job, Need, What, Written, MAX_NOTE};
+use heqk_idlog::{Op, Proof, Role, Site, Touch, OWNER};
+use heqk_idstore::CustomerKey;
+
+/// 16 people with 32 passkeys, 16 open questions, 64 sessions.
+type Customer = Host<16, 32, 16, 64>;
+
+/// A place for each session, also for the kernel's lines.
+pub const SESSIONS: usize = 64;
+
+// The longest answer of the store with its head fits in, and the longest note or request with its head out.
+const _: () = assert!(ASK_LEN + 11 + heqk_idstore::MAX_REPLY <= IN_MAX && NEED_HEAD + MAX_NOTE <= OUT_MAX);
+
+pub struct Srv {
+    host: Customer,
+    started: bool,
+    /// The job that is open, and the number the kernel knows it by.
+    job: Option<(u64, Job)>,
+    jobs: u64,
+}
+
+impl Default for Srv {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// How a command ends, if not well.
+enum Out {
+    Input,
+    Command,
+    NotStarted,
+    No(No),
+}
+impl From<heqk_idhost::No> for Out {
+    fn from(n: heqk_idhost::No) -> Self {
+        Out::No(no_of(n))
+    }
+}
+type Res = Result<(), Out>;
+
+fn has<T>(v: Option<T>) -> Result<T, Out> {
+    v.ok_or(Out::Input)
+}
+
+impl Srv {
+    /// Large: only for a static.
+    pub const fn new() -> Self {
+        Srv { host: Host::empty(), started: false, job: None, jobs: 0 }
+    }
+
+    /// One command. The status, and how many bytes of `out` are the answer.
+    pub fn run(&mut self, cmd: u32, input: &[u8], out: &mut [u8]) -> (u32, usize) {
+        let mut w = W::new(out);
+        let r = self.command(cmd, input, &mut w);
+        match (r, w.len()) {
+            (Ok(()), Some(n)) => (ST_OK, n),
+            // no answer is that long; without room for it there is none
+            (Ok(()), None) => (ST_BAD_INPUT, 0),
+            (Err(Out::Input), _) => (ST_BAD_INPUT, 0),
+            (Err(Out::Command), _) => (ST_BAD_CMD, 0),
+            (Err(Out::NotStarted), _) => (ST_NOT_STARTED, 0),
+            (Err(Out::No(n)), _) => {
+                let mut w = W::new(out);
+                w.u8(n.why).u8(n.detail).u64(n.user);
+                (ST_NO, w.len().unwrap_or(0))
+            }
+        }
+    }
+
+    /// The self-test's crash happens after this: the state is not what it was.
+    pub fn wreck(&mut self) {
+        self.started = false;
+    }
+
+    fn command(&mut self, cmd: u32, input: &[u8], w: &mut W) -> Res {
+        let mut r = R(input);
+        let ask = has(r.ask())?;
+        let time = Time { up: ask.up, clock: (ask.clock != 0).then_some(ask.clock) };
+        let v = Visitor::v6(ask.browser, ask.address);
+        if cmd == CMD_START {
+            return self.start(&mut r);
+        }
+        if !self.started {
+            return Err(Out::NotStarted);
+        }
+        let h = &mut self.host;
+        match cmd {
+            CMD_NEED => {
+                has(r.end())?;
+                let mut buf = [0u8; MAX_NOTE];
+                let (what, job, n) = match h.need(time, &mut buf) {
+                    Need::Nothing => (NEED_NOTHING, None, 0),
+                    Need::Tell => (NEED_TELL, None, 0),
+                    Need::Keep(j, n) => (NEED_KEEP, Some(j), n),
+                    Need::Send(j, n) => (NEED_SEND, Some(j), n),
+                };
+                if let Some(j) = job {
+                    self.jobs = self.jobs.wrapping_add(1);
+                    self.job = Some((self.jobs, j));
+                }
+                w.u8(what).u64(if job.is_some() { self.jobs } else { 0 }).raw(buf.get(..n).unwrap_or(&[]));
+            }
+            CMD_KEPT => {
+                let n = has(r.u64())?;
+                has(r.end())?;
+                if let Some((_, job)) = self.job.take_if(|(open, _)| *open == n) {
+                    h.kept(job);
+                }
+            }
+            CMD_REPLIED => {
+                let (n, answered) = (has(r.u64())?, has(r.u8())?);
+                let reply = has(r.var())?;
+                has(r.end())?;
+                let more = match self.job {
+                    Some((open, job)) if open == n => h.replied(job, (answered == 1).then_some(reply), time),
+                    _ => false,
+                };
+                self.job.take_if(|(open, _)| !more && *open == n);
+                w.u8(more as u8);
+            }
+            CMD_EVENT => {
+                has(r.end())?;
+                if let Some(e) = h.event() {
+                    event_of(&e).write(w);
+                }
+            }
+            CMD_HEALTH => {
+                has(r.end())?;
+                let (health, alarm, number) = match h.health() {
+                    Health::Loading => (0, 0, 0),
+                    Health::Writing => (1, 0, 0),
+                    Health::Ready => (2, 0, 0),
+                    Health::Stopped(a) => (3, alarm_of(&a).0, alarm_of(&a).1),
+                };
+                w.u8(health).u8(alarm).u64(number).u64(h.changes());
+                for n in h.missed() {
+                    w.raw(&n.to_le_bytes());
+                }
+            }
+            CMD_WHO => {
+                let token = has(r.arr())?;
+                has(r.end())?;
+                let (user, role) = h.who(&token, v, time)?;
+                w.u64(user).u8(role as u8);
+            }
+            CMD_ASK_SIGN_IN => {
+                let random = has(r.arr())?;
+                has(r.end())?;
+                w.raw(&h.ask_sign_in(v, time, random)?);
+            }
+            CMD_SIGN_IN => {
+                let token = has(r.arr())?;
+                let t = has(touch(&mut r))?;
+                has(r.end())?;
+                let (user, role) = h.sign_in(v, &t, time, &token)?;
+                w.u64(user).u8(role as u8);
+            }
+            CMD_SIGN_OUT => {
+                let token = has(r.arr())?;
+                has(r.end())?;
+                h.sign_out(&token);
+            }
+            CMD_SIGN_OUT_ALL => {
+                let token = has(r.arr())?;
+                has(r.end())?;
+                h.sign_out_everywhere(&token, v, time)?;
+            }
+            CMD_ASK_ENROL => {
+                let (invited, random) = (has(r.u64())?, has(r.arr())?);
+                has(r.end())?;
+                w.raw(&h.ask_enrol(v, invited, time, random)?);
+            }
+            CMD_ASK_NEW_KEY => {
+                let (token, random) = (has(r.arr())?, has(r.arr())?);
+                has(r.end())?;
+                w.raw(&h.ask_new_key(&token, v, time, random)?);
+            }
+            CMD_NEW_KEY => {
+                let (client, attestation) = (has(r.var())?, has(r.var())?);
+                has(r.end())?;
+                w.raw(&h.new_key(v, client, attestation, time)?);
+            }
+            CMD_OWNER_CHANGE => {
+                let op = has(operation(&mut r))?;
+                has(r.end())?;
+                w.raw(&h.owner_change(v, op, time)?);
+            }
+            CMD_ASK_CHANGE => {
+                let token = has(r.arr())?;
+                let op = has(operation(&mut r))?;
+                has(r.end())?;
+                w.raw(&h.ask_change(&token, v, op, time)?);
+            }
+            CMD_ASKED => {
+                has(r.end())?;
+                if let Some((bytes, _)) = h.asked(v) {
+                    w.raw(bytes);
+                }
+            }
+            CMD_APPROVE => {
+                let proof = match has(r.u8())? {
+                    PROOF_OWNER => Proof::Owner(has(r.arr())?),
+                    PROOF_TOUCH => Proof::Touch(has(touch(&mut r))?),
+                    PROOF_ENROL => Proof::Enrol(has(r.arr())?, has(touch(&mut r))?),
+                    _ => return Err(Out::Input),
+                };
+                has(r.end())?;
+                match h.approve(v, &proof, time)? {
+                    Accepted::Writing(digest) => w.u8(0).raw(&digest),
+                    Accepted::WaitsForSecond => w.u8(1).raw(&[0; 32]),
+                };
+            }
+            CMD_WITHDRAW => {
+                has(r.end())?;
+                h.withdraw(v);
+            }
+            CMD_WRITTEN => {
+                let digest = has(r.arr())?;
+                has(r.end())?;
+                w.u8(match h.written(&digest) {
+                    Written::Unknown => 0,
+                    Written::NotYet => 1,
+                    Written::WillBe => 2,
+                    Written::Yes => 3,
+                });
+            }
+            CMD_THE_END => {
+                has(r.end())?;
+                if let Some(end) = h.the_end() {
+                    w.raw(&end);
+                }
+            }
+            CMD_RESUME => {
+                let signature = has(r.arr())?;
+                has(r.end())?;
+                w.u8(h.resume(&signature) as u8);
+            }
+            CMD_NOT_PERMITTED => {
+                let (user, area) = (has(r.u64())?, has(r.u8())?);
+                has(r.end())?;
+                h.not_permitted(user, area, v, time);
+            }
+            _ => return Err(Out::Command),
+        }
+        Ok(())
+    }
+
+    fn start(&mut self, r: &mut R) -> Res {
+        use heqk_idhost::Start;
+        let (tenant, owner, rp, key) = (has(r.arr())?, has(r.arr())?, has(r.arr::<32>())?, has(r.arr::<32>())?);
+        let (kind, random) = (has(r.u8())?, has(r.arr())?);
+        let (origin, note) = (has(r.var())?, has(r.var())?);
+        has(r.end())?;
+        let origin = has(core::str::from_utf8(origin).ok())?;
+        let start = match kind {
+            START_FIRST if note.is_empty() => Start::First,
+            START_KEPT => Start::Kept(note),
+            START_NO_NOTE if note.is_empty() => Start::NoNote(random),
+            _ => return Err(Out::Input),
+        };
+        if self.started || !self.host.start(tenant, owner, Site { origin, rp_id_hash: &rp }, CustomerKey::new(&key), start) {
+            return Err(Out::No(No { why: NO_START, detail: 0, user: 0 }));
+        }
+        self.started = true;
+        Ok(())
+    }
+}
+
+fn touch<'b>(r: &mut R<'b>) -> Option<Touch<'b>> {
+    Some(Touch { credential_id: r.var()?, client_data: r.var()?, auth_data: r.var()?, signature: r.var()? })
+}
+
+fn role(n: u8) -> Option<Role> {
+    [Role::Viewer, Role::Analyst, Role::Responder, Role::Admin].into_iter().find(|r| *r as u8 == n)
+}
+
+fn operation<'b>(r: &mut R<'b>) -> Option<Op<'b>> {
+    Some(match r.u8()? {
+        OP_INVITE => Op::Invite { role: role(r.u8()?)?, key: r.arr()?, until: r.u64()? },
+        OP_REMOVE_KEY => Op::RemoveKey { user: r.u64()?, id: r.var()? },
+        OP_ROLE => Op::SetRole { user: r.u64()?, role: role(r.u8()?)? },
+        OP_LEND => Op::Lend { user: r.u64()?, role: role(r.u8()?)?, until: r.u64()? },
+        OP_RECOVER => Op::Recover { user: r.u64()?, key: r.arr()?, until: r.u64()? },
+        OP_REMOVE => Op::RemoveUser { user: r.u64()? },
+        OP_REVIEW => Op::Review,
+        _ => return None,
+    })
+}
+
+/// `No::why` when the server cannot start with what it was given: another customer's note, or it runs already.
+pub const NO_START: u8 = 9;
+
+fn ended_of(e: &Ended) -> u8 {
+    match e {
+        Ended::Person => 1,
+        Ended::Key => 2,
+        Ended::Age => 3,
+        Ended::Idle => 4,
+        Ended::NoClock => 5,
+    }
+}
+
+fn why_of(w: &Why) -> (u8, u8) {
+    match w {
+        Why::NoClock => (16, 0),
+        Why::TooMany => (17, 0),
+        Why::NotAsked => (18, 0),
+        Why::TooLate => (19, 0),
+        Why::Tenant => (20, 0),
+        Why::Unknown => (21, 0),
+        Why::Answer(d) => (22, *d as u8),
+        Why::CopiedKey => (23, 0),
+        Why::Change(d) => (24, *d as u8),
+        Why::Writing => (25, 0),
+        Why::Space => (26, 0),
+    }
+}
+
+/// The numbers of `hal::iamabi::No`.
+fn no_of(n: heqk_idhost::No) -> No {
+    use heqk_idhost::No as N;
+    let (why, detail, user) = match n {
+        N::NotLoaded => (1, 0, 0),
+        N::Stopped => (2, 0, 0),
+        N::Busy => (3, 0, 0),
+        N::NotSignedIn => (4, 0, 0),
+        N::NotAllowed => (5, 0, 0),
+        N::NothingWaits => (6, 0, 0),
+        N::Ended(e) => (7, ended_of(&e), 0),
+        N::AnotherWaits => (8, 0, 0),
+        N::Refused(Refusal { why, user }) => (why_of(&why).0, why_of(&why).1, user.unwrap_or(0)),
+    };
+    No { why, detail, user }
+}
+
+fn alarm_of(a: &Alarm) -> (u8, u64) {
+    match a {
+        Alarm::RolledBack => (1, 0),
+        Alarm::Foreign(n) => (2, *n),
+        Alarm::OldNote(n) => (3, *n),
+        Alarm::NoNote => (4, 0),
+        Alarm::NotTaken => (5, 0),
+        Alarm::Own => (6, 0),
+    }
+}
+
+fn event_of(e: &Event) -> Ev {
+    let by = |kind: u8, user: u64| Ev { kind, by: user, flags: F_BY, ..Ev::default() };
+    let mut out = match e {
+        Event::SignedIn(u) => by(EV_SIGNED_IN, *u),
+        Event::SignedOut(u) => by(EV_SIGNED_OUT, *u),
+        Event::SessionEnded(u, why) => Ev { what: ended_of(why), ..by(EV_SESSION_ENDED, *u) },
+        Event::Refused(r) => {
+            let (what, role) = why_of(&r.why);
+            Ev { kind: EV_REFUSED, what, role, by: r.user.unwrap_or(0), flags: if r.user.is_some() { F_BY } else { 0 }, ..Ev::default() }
+        }
+        Event::Proposed { by: u } => by(EV_PROPOSED, *u),
+        Event::Changed { number, by: author, whom, what, admin_less } => {
+            let (what, role, until) = match what {
+                What::Invited => (WHAT_INVITED, 0, 0),
+                What::Enrolled => (WHAT_ENROLLED, 0, 0),
+                What::KeyAdded => (WHAT_KEY_ADDED, 0, 0),
+                What::KeyRemoved => (WHAT_KEY_REMOVED, 0, 0),
+                What::Role(r) => (WHAT_ROLE, *r as u8, 0),
+                What::Lent(r, until) => (WHAT_LENT, *r as u8, *until),
+                What::Recovered => (WHAT_RECOVERED, 0, 0),
+                What::Removed => (WHAT_REMOVED, 0, 0),
+                What::Reviewed => (WHAT_REVIEWED, 0, 0),
+            };
+            let less = if *admin_less { F_ADMIN_LESS } else { 0 };
+            Ev { what, role, until, whom: *whom, number: *number, flags: F_BY | less, ..by(EV_CHANGED, *author) }
+        }
+        Event::Reloading => Ev { kind: EV_RELOADING, ..Ev::default() },
+        Event::Stopped(a) => Ev { kind: EV_STOPPED, what: alarm_of(a).0, number: alarm_of(a).1, ..Ev::default() },
+        Event::Resumed(n) => Ev { number: *n, ..by(EV_RESUMED, OWNER) },
+        Event::Attack(Finding { kind, user, address, count }) => {
+            let count = u64::try_from(*count).unwrap_or(u64::MAX);
+            Ev { kind: EV_ATTACK, what: (*kind as u8).saturating_add(1), by: user.unwrap_or(0), flags: if user.is_some() { F_BY } else { 0 }, number: count, address: *address, ..Ev::default() }
+        }
+        Event::Named(u) => by(EV_NAMED, *u),
+        Event::NameDropped { by: u, whom } => Ev { whom: *whom, ..by(EV_NAME_DROPPED, *u) },
+    };
+    if e.alert() {
+        out.flags |= F_ALERT;
+    }
+    out
+}

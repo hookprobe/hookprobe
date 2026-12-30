@@ -341,3 +341,73 @@ fn no_input_stops_it() {
     }
     assert!(full > 1000, "{full}");
 }
+
+mod exchange {
+    use super::*;
+    use heqk_site::exchange::{take, Server, ANSWER_MAX, PLACE};
+
+    /// The same request answered directly, and through the exchange.
+    #[test]
+    fn nothing_is_lost_on_the_way() {
+        let p = package(LINES, &pages());
+        let n = front(&p).unwrap();
+        let mut server = Server::new();
+        assert_eq!(server.page(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n", &mut [0; ANSWER_MAX]), None, "before the start");
+        assert!(server.start(&p[..n]));
+        let site = open(&p).unwrap();
+        for request in [
+            "GET / HTTP/1.1\r\nHost: a\r\n\r\n", "HEAD / HTTP/1.1\r\nHost: a\r\n\r\n", "GET /blog/ HTTP/1.1\r\nHost: a\r\n\r\nGET /",
+            "GET /none HTTP/1.1\r\nHost: a\r\n\r\n", "GET /old HTTP/1.1\r\nHost: a\r\n\r\n", "GET /empty.txt HTTP/1.0\r\n\r\n",
+            "POST / HTTP/1.1\r\nHost: a\r\n\r\n", "GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", "nonsense\r\n\r\n",
+        ] {
+            let (mut head, mut out) = ([0; OUT], [0xaa; ANSWER_MAX]);
+            let a = answer(&site, request.as_bytes(), &mut head).unwrap();
+            let said = server.page(request.as_bytes(), &mut out).unwrap();
+            let t = take(&out[..said], request.len(), n, p.len()).expect(request);
+            assert_eq!((t.status, t.head, t.from, t.bytes, t.keep, t.used), (a.status, &head[..a.head], a.from, a.bytes, a.keep, a.used), "{request}");
+        }
+        assert_eq!(server.page(b"GET / HTTP/1.1\r\n", &mut [0; ANSWER_MAX]), Some(0), "not complete");
+        assert_eq!(server.page(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n", &mut [0; ANSWER_MAX - 1]), None, "no room");
+        // a front that is none ends the service, also after a good one
+        assert!(!server.start(&p[..n - 1]));
+        assert_eq!(server.page(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n", &mut [0; ANSWER_MAX]), None);
+    }
+
+    fn said(status: u16, keep: u16, used: u32, from: u64, bytes: u64, zero: u64, head: &str) -> Vec<u8> {
+        let mut o = [status.to_le_bytes(), keep.to_le_bytes()].concat();
+        o.extend(used.to_le_bytes());
+        for n in [from, bytes, zero] {
+            o.extend(n.to_le_bytes());
+        }
+        o.extend(head.as_bytes());
+        o
+    }
+
+    #[test]
+    fn the_kernel_believes_nothing() {
+        const H: &str = "HTTP/1.1 200 OK\r\n\r\n";
+        let ok = |o: Vec<u8>| take(&o, 40, 100, 1000).is_some(); // 40 bytes of request, front 0..100, pages 100..1000
+        for good in [
+            said(200, 1, 40, 100, 900, 0, H), said(200, 0, 0, 999, 1, 0, H), said(599, 1, 1, 1000, 0, 0, H),
+            said(304, 0, 40, 0, 0, 0, H), said(200, 0, 0, u64::MAX, 0, 0, H), // without bytes the place means nothing
+        ] {
+            assert!(ok(good));
+        }
+        let long = |n: usize| format!("HTTP/1.1 {}\r\n\r\n", "a".repeat(n - 13));
+        assert!(ok(said(200, 0, 0, 0, 0, 0, &long(OUT))));
+        for (why, bad) in [
+            ("in the front", said(200, 0, 0, 99, 1, 0, H)), ("behind the package", said(200, 0, 0, 100, 901, 0, H)),
+            ("behind it by one", said(200, 0, 0, 1000, 1, 0, H)), ("round the end of the numbers", said(200, 0, 0, u64::MAX, 2, 0, H)),
+            ("too many bytes", said(200, 0, 0, 100, u64::MAX, 0, H)), ("more than the request", said(200, 1, 41, 100, 1, 0, H)),
+            ("more than the request, closed", said(200, 0, 41, 100, 1, 0, H)), ("open and no step further", said(200, 1, 0, 100, 1, 0, H)),
+            ("neither open nor closed", said(200, 2, 1, 100, 1, 0, H)), ("no zero", said(200, 0, 0, 100, 1, 1, H)),
+            ("status 199", said(199, 0, 0, 100, 1, 0, H)), ("status 600", said(600, 0, 0, 100, 1, 0, H)),
+            ("no head", said(200, 0, 0, 100, 1, 0, "")), ("another head", said(200, 0, 0, 100, 1, 0, "HTTP/1.0 200 OK\r\n\r\n")),
+            ("a head without an end", said(200, 0, 0, 100, 1, 0, "HTTP/1.1 200 OK\r\n")), ("too long a head", said(200, 0, 0, 0, 0, 0, &long(OUT + 1))),
+        ] {
+            assert!(!ok(bad), "{why}");
+        }
+        assert_eq!(take(&[0; PLACE - 1], 40, 100, 1000), None);
+        assert_eq!(take(&[], 40, 100, 1000), None);
+    }
+}

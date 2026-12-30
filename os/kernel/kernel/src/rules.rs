@@ -1002,7 +1002,7 @@ pub fn flow_scan_observe6_at(frame: &[u8], src: u64, dst: u64, attr: u32) -> boo
     } else if flags & 0x10 != 0 {
         crate::ratelimit::flow_ack_observe(src, meta.dst_port);
     } else if flags & 0x02 != 0 {
-        crate::ratelimit::syn_scan_observe(src, meta.dst_port, false);
+        crate::ratelimit::syn_scan_observe(src, meta.dst_port, false); #[cfg(feature = "conn6")] crate::conn6::syn(src, attr);
     }
     if crate::ratelimit::scan_over_ratelimit(src) {
         let confirmed = crate::ratelimit::scan_confirmed(src);
@@ -2890,4 +2890,13 @@ mod slow_gate {
         ));
         pass
     }
+}
+
+/// More new IPv6 connections in one second than IPv4's limit allows (bench `conn6`, operator 2026-12-29, report only).
+#[cfg(feature = "conn6")]
+pub const RULE_CONN6: u16 = 154;
+/// Rule 154; `attr` names the device or the internet source, as for the other IPv6 events.
+#[cfg(feature = "conn6")]
+pub fn conn6_event(attr: u32) {
+    report(RULE_CONN6, SEV_LOW, attr);
 }
