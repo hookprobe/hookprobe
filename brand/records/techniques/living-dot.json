@@ -1,6 +1,6 @@
 {
   "id": "living-dot",
-  "state": "tested",
+  "state": "approved",
   "version": "0.1.0",
   "name": "The living dot",
   "category": "systems",
@@ -64,5 +64,9 @@
     "with": "Blender 5.3.0",
     "code": "a23a138394c70ee8",
     "seen": "The dot lights up, the ring closes around it, and the light of its neighbours rises and falls with it. No dot moves"
+  },
+  "approval": {
+    "pullRequest": "https://github.com/hookprobe/hookprobe/pull/3334",
+    "seal": "a07296dde1c2d57a"
   }
 }

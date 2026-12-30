@@ -1,6 +1,6 @@
 {
   "id": "logo-resolution",
-  "state": "tested",
+  "state": "approved",
   "version": "0.1.0",
   "name": "The logo has room",
   "category": "transitions",
@@ -47,7 +47,7 @@
   "checks": [
     "The logo is whole in every picture in which it can be seen",
     "It is the last thing that moves",
-    "The room around it is at least as large as its emblem"
+    "The room around it is at least the clear space of the logo rules, also toward the nearest dot"
   ],
   "example": {
     "file": "tools/brand/film_examples.py",
@@ -63,5 +63,9 @@
     "with": "Blender 5.3.0",
     "code": "a57681b53e0922f2",
     "seen": "The dots make room, the logo arrives whole in the empty half, and the lit dot stays on the right. Nothing moves after it"
+  },
+  "approval": {
+    "pullRequest": "https://github.com/hookprobe/hookprobe/pull/3334",
+    "seal": "debe3f46c9ea44e6"
   }
 }
