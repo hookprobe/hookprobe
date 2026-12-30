@@ -39,7 +39,7 @@ Forty-five seconds, thirty pictures a second. There is no `night`, no `device` a
 | # | `id` | Seconds | `kind` | `proof` |
 |---|---|---|---|---|
 | 1 | `arrival` | 0 to 8 | illustration | `observe-by-default` |
-| 2 | `screen` | 8 to 20 | footage | `hold-a-device`, `console-on-the-device`, `os/mission-control/src/components/InvestigateApp.tsx:promptAndRun` |
+| 2 | `screen` | 8 to 20 | footage | `hold-a-device`, `console-on-the-device`, `os/mission-control/src/store/actions.ts:promptAndRun` |
 | 3 | `method` | 20 to 31 | architecture | `hold-a-device`, `os/kernel/kernel/src/actions.rs:MAX_TTL_S` |
 | 4 | `decision` | 31 to 38 | architecture | `hold-a-device` |
 | 5 | `ending` | 38 to 45 | illustration | `no-account-no-cloud` |
