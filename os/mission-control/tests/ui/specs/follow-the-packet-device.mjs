@@ -51,7 +51,7 @@ export default async function (t) {
   ok(!(await page.locator('.jn').count()), 'device: nothing is drawn before something is chosen');
   await page.click('.tr-open:has-text("203.0.113.9:443")'); await page.waitForTimeout(300);
   ok(/Live · updated/.test(await text('.tr-head')) && !/DEMO DATA/.test(await text('main')), 'device: live, and no demo data on the screen');
-  ok(/Sent, no answer seen/.test(await facts()) && /1 inferred, 1 not seen/.test(await facts()), 'device: no answer yet, the way out is not seen');
+  ok(/No answer seen/.test(await facts()) && !/Sent,|Checks passed/.test(await facts()) && /1 inferred, 1 not seen/.test(await facts()), 'device: no answer yet, the way out is not seen');
   ok(!(await page.evaluate(() => window.pwned)) && await vis(node('<img src=x')), 'device: a device name is text, never markup');
   await shot('live', true);
 

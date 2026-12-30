@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # The scenario pool
 
-Thirty-eight stories for the three slots of [the five acts](template.md). Each stands on an approved claim, names the place in the code, and has one picture that is the method itself. Scenarios 1 to 14 are on this page, 15 to 28 in [part two](scenarios-2.md), and 29 to 38 in [part three](scenarios-3.md). Nine are worked out shot by shot: [1](worked-the-door-gets-narrow.md), [2](worked-what-a-look-costs.md), [3](worked-one-number-for-tonight.md), [4](worked-the-clock-in-the-dark.md), [5](worked-an-answer-nobody-asked-for.md), [11](worked-the-light-goes-out.md), [15](worked-the-busy-guest.md), [21](worked-the-update-that-went-back.md) and [37](worked-the-only-way-in-and-out.md).
+Thirty-eight stories for the three slots of [the five acts](template.md). Each stands on an approved claim, names the place in the code, and has one picture that is the method itself. Scenarios 1 to 14 are on this page, 15 to 28 in [part two](scenarios-2.md), and 29 to 38 in [part three](scenarios-3.md). Twelve are worked out shot by shot: [1](worked-the-door-gets-narrow.md), [2](worked-what-a-look-costs.md), [3](worked-one-number-for-tonight.md), [4](worked-the-clock-in-the-dark.md), [5](worked-an-answer-nobody-asked-for.md), [11](worked-the-light-goes-out.md), [13](worked-you-decide.md), [15](worked-the-busy-guest.md), [17](worked-names-no-person-would-type.md), [21](worked-the-update-that-went-back.md), [30](worked-one-line-changed.md) and [37](worked-the-only-way-in-and-out.md).
 
 **State: all are ideas, proposed on 2026-12-30.** None has a rough film, and none is approved. The claims and the numbers were read on that day: read them again before you start
 ([how](README.md#use-it)).
@@ -292,14 +292,15 @@ from one device to the outside within a minute is an event (`behavioral.rs:EXFIL
 | Slot | We see | Camera and sound |
 |---|---|---|
 | A `arrival` | The end of scenario 4, 6 or 7: a ring has closed around a device of the house, and its traffic goes on | Close on the ring. `bed` |
-| B `method` | The real page: the alert, the device, and the button. The pointer presses it. Back in the field, a second ring closes around the dot of that device, and its points to the outside stop at it. Its points inside the house go on | Square in front of the page, then back to the field. `latch` |
+| B `method` | The real page: the alert, the device, and the button. The pointer presses it. Back in the field, a second ring closes around the dot of that device, and its points to the outside stop at it | Square in front of the page, then back to the field. `latch` |
 | C `decision` | **A person decides.** Beside the ring the time left counts down. Then the person ends it, and the ring opens at once | `latch`, backwards. `node` |
 
 **Words:** "It saw. It did not decide for you." · "Hold this device for an hour?" · "One press." · "And one press to let go."
 **Techniques:** [`mission-control-reveal`](../records/techniques/mission-control-reveal.json). **Ending:** A.
 **Never:** "isolates infected devices automatically", "blocks forever".
 **Take care:** a ring for a person's decision is still proposed in [Motion](../10-motion.md#what-is-proposed). This film waits for that yes. Read the page for the real words of the button before
-the storyboard is final.
+the storyboard is final. The page says that all traffic from and to the address is held: ask the kernel side about traffic inside the house before a film shows any.
+[Worked out](worked-you-decide.md).
 
 ## 14 · A new question arrives
 

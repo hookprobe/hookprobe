@@ -64,7 +64,8 @@ refused while an admin still has another kind of passkey. After it an admin has 
 chain does not know who is a partner: whoever makes one waits until this change is in that customer's chain.
 
 **One touch less when somebody enrols.** The touch that approves the enrolment also signs the person in: once, in the same browser,
-within two minutes, and only when the enrolment is written.
+within two minutes, and only when the enrolment is written. The browser shows the signature of that touch once more, because another site of the
+same domain could plant a cookie.
 
 ### D3. Roles from ADR 0008, read inside a tenant
 
@@ -88,7 +89,7 @@ many customers.** D9 says where their data is kept.
 | Check again before a dangerous action | A fresh passkey touch for users, roles, keys and blocking |
 | Stop someone now | Ending a user ends all their sessions at once |
 | Emergency access | The owner key, kept offline in two places, tested every 90 days. **Every use raises an alert** |
-| Another owner key | One signed change, by the present owner key, the new one and a permanent admin's touch together. A device always begins with the customer's first owner key and finds in the chain which one counts now. **Not covered:** a lost owner key cannot be replaced; whoever has copied it can first recover an admin with it, so replace it at once; and after a device has lost its note, an old copy of the database would bring the old key back |
+| Another owner key | One signed change, by the present owner key, the new one and a permanent admin's touch together. A device always begins with the customer's first owner key and finds in the chain which one counts now. If the present key is lost, an admin gets another one after 30 days in which every admin and the old key can stop it; not with "hardware keys only" ([how](../design/lost-owner-key-2026-12-30.md)). **Not covered:** a thief with an admin's passkey whom nobody notices for 30 days can keep the account that way; whoever has copied the owner key can first recover an admin with it, so replace it at once; and after a device has lost its note, an old copy of the database would bring the old key back |
 | Review | Every 90 days an admin confirms the list of who can do what, with a touch. Giving a role confirms it as well. Unconfirmed roles end. An unconfirmed admin can still get in, but only to look and to confirm the list, so a customer who forgot is not locked out |
 | Record of what was done | Every change: who, what, before, after |
 
@@ -201,7 +202,7 @@ enter the component table of D7 with the image that contains them.
 | Passkey check | `os/kernel/passkey` | The examples of the W3C standard, attacks, fuzzing |
 | Signed changes of people, roles and keys; two people for the admin role; another owner key; any passkey, or only hardware keys for admins | `os/kernel/idlog` | Every role against every change; every changed bit of a stored chain is refused; fuzzing |
 | Roles that end after 90 days unless an admin confirms them | `os/kernel/idlog` | Each role to the second, before and after; a clock years ahead does not make them last |
-| Limits against people inside who block others: 5 passkeys each, 6 changes of one's own passkeys a day, 2 open questions | `os/kernel/idlog`, `os/kernel/iam` | A person being removed cannot make the removal void by changing keys all the time, and an admin not by changing anything else |
+| Limits against people inside who block others: 5 passkeys each, 6 changes of one's own passkeys a day, 60 other changes of an admin, 2 open questions | `os/kernel/idlog`, `os/kernel/iam` | A person being removed cannot make the removal void by changing keys all the time, and an admin not by changing anything else, neither for the owner key nor for another admin |
 | Signing in, sessions, approvals | `os/kernel/iam` | Late, repeated, swapped and copied answers are refused; the limits of D6 to the second |
 | One customer's sign-in as a whole: sessions, the order of writes, the second admin, events, state for the component watch | `os/kernel/idhost` | The power cut at every step of a write, and again at every step of the restart: an approved change is always finished and always told; a store that is slow, silent, rolled back, changed by somebody else or refuses; fuzzing with the database in an attacker's hands |
 | The attacks of D8 | `os/kernel/idhost/src/watch.rs` | Each one at its limit and just below it; a made-up ordinary month raises none |
@@ -237,7 +238,15 @@ build them a second time. What is left for its own caller is at the top of that 
 - ✓ Check one change in a call. A page of them could take longer than an isolated server is given.
 - When a person has just made a passkey, the page asks for exactly that one. Otherwise the browser may offer an older one of theirs.
 - Tell a stranger only "refused". The reason goes to the record.
-- The invited person makes the invitation's key and gives only its public half. Whoever holds the secret half becomes that person.
+- Whoever holds the secret half of an invitation's key becomes that person. **Two ways:** the invited person makes the key and gives only
+  its public half, or the admin's browser makes it and the link carries it. The link is one message instead of three, and whoever opens
+  it first is in. So a link works once, ends after seven days at most and for an admin after one, and goes to that person alone. An
+  account with "hardware keys only" uses the first way for its admins.
+- ✓ Every invitation and every recovery raises an alert, because a device that was left open is enough for one. An invitation ends when the
+  admin who made it is removed, recovered or lowered, and when the owner key that made it is replaced.
+- ✓ Offer the owner key alone only to let one person in again: the first one, and once they are gone the admin who joined first
+  (`Host::way_back`). **Whoever leaves and has the owner key gives it back first:** change that key, then remove them. Without its present
+  holder that takes 30 days, and they can stop it.
 - Begin a change for the owner key only for somebody who is at the device or has proven that key, never on the word of an admin. While
   that question is open, nobody else changes anything for the customer: otherwise an admin who is to be removed could make the owner's
   signature void again and again. It can be withdrawn.

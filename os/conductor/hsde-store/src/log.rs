@@ -30,6 +30,7 @@
 //! | 32.. | entries of [`ENTRY`] bytes; the rest is zero. The last 64 bytes always are: they are for the [`crate::seal`] |
 
 use crate::intake::{Clock, Event, Intake, Kind, Loss, Many, Why, RECORD};
+use crate::named::{Piece, What};
 
 pub const PAGE: usize = 4096;
 pub type Page = [u8; PAGE];
@@ -103,6 +104,8 @@ pub enum Entry {
     Many(Many),
     /// HSDE started here for the so-manieth time. Events just before it may be missing uncounted.
     Opened(u32),
+    /// What a number in later events stands for, or a part of it: [`crate::named::Join`].
+    Named(Piece),
 }
 
 /// Do these bytes begin with the name? `Some(false)`: with that of another version, which differs in the last letter.
@@ -135,6 +138,7 @@ impl Entry {
     /// | 16..80 | the record | count, first and last (start, number), noticed last | which start |
     ///
     /// Too many of one device: 4, kind; 4..6 tenant; 8..16 first; 16..24 count; 24..28 device; 32..40 last.
+    /// A place: 5, what (and 128 when shared), where its bytes begin, how long it is; 4..6 tenant; 8..12 number; 12..16 device; 16..80 bytes.
     pub(crate) fn write(&self) -> [u8; ENTRY] {
         let mut e = [0; ENTRY];
         match self {
@@ -165,6 +169,13 @@ impl Entry {
             Entry::Opened(n) => {
                 put(&mut e, 0, [3]);
                 put(&mut e, 16, n.to_le_bytes());
+            }
+            Entry::Named(p) => {
+                put(&mut e, 0, [5, p.what as u8 | u8::from(p.shared) << 7, p.at, p.len]);
+                put(&mut e, 4, p.tenant.to_le_bytes());
+                put(&mut e, 8, p.number.to_le_bytes());
+                put(&mut e, 12, p.by.to_le_bytes());
+                put(&mut e, 16, p.bytes);
             }
         }
         e
@@ -197,6 +208,11 @@ impl Entry {
                 from: u64_at(e, 8),
                 to: u64_at(e, 32),
             }),
+            5 => {
+                let [at, len] = get(e, 2);
+                let p = Piece { tenant: u16::from_le_bytes(get(e, 4)), number: u32_at(e, 8), what: What::from(source & 127)?, by: u32_at(e, 12), shared: source & 128 != 0, at, len, bytes: get(e, 16) };
+                Entry::Named(Some(p).filter(Piece::sound)?)
+            }
             _ => return None,
         };
         (found.write() == *e).then_some(found)
@@ -293,7 +309,7 @@ impl Log {
     /// Write zeros over up to `most` of the oldest pages that are kept elsewhere ([`Log::hold`]), and let them go. How many; 0 when
     /// none is left. For when somebody was taken out of the chapters, or a chapter went by age: the log still has those events.
     ///
-    /// The page that was written last stays. After an error, and after a start, do it again. **What lies below may keep the old bytes for
+    /// The page that was written last stays. **Whoever takes a person out therefore leaves their events in it out at the next sealing,** too. After an error, and after a start, do it again. **What lies below may keep the old bytes for
     /// a while:** HPSF writes to a new place, and a snapshot holds the old one until it goes.
     pub fn clear<S: Store>(&mut self, store: &mut S, most: u64) -> Result<u64, LogError<S::Error>> {
         if self.stale {
@@ -372,7 +388,7 @@ impl Log {
             return Err(LogError::Unfinished);
         }
         let cut = intake.cut(now);
-        let losses = intake.losses().count() + intake.many().count();
+        let losses = intake.losses().count() + intake.many().count() + intake.names().count();
         if cut.events + losses == 0 {
             intake.saved(cut, now);
             return Ok(0);
@@ -398,7 +414,7 @@ impl Log {
         let events = intake.events().map(|k| {
             Entry::Event(Saved { event: k.event, source: k.writer.source, tenant: k.writer.tenant, observed: k.writer.observed, received: k.received })
         });
-        for e in mark.into_iter().chain(intake.losses().map(|l| Entry::Loss(*l))).chain(intake.many().map(|m| Entry::Many(*m))).chain(events) {
+        for e in mark.into_iter().chain(intake.losses().map(|l| Entry::Loss(*l))).chain(intake.many().map(|m| Entry::Many(*m))).chain(intake.names().map(|p| Entry::Named(*p))).chain(events) {
             if s.fill == PER_PAGE {
                 store.put(self.key(s.page), &self.tail)?;
                 (s.page, s.fill) = (s.page + 1, 0);

@@ -101,9 +101,9 @@ export default async function (t) {
   t.at = 'filter';
   await go('/investigate/trace/?demo=unknown', 1500);
   await page.click('.l0-chip:has-text("Inferred")'); await page.waitForTimeout(100);
-  ok(await step('let through').evaluate((e) => e.classList.contains('js--off')) && await page.locator('.js').count() === 5, 'filter: a class fades, no step disappears');
+  ok(await step('let through at first').evaluate((e) => e.classList.contains('js--off')) && await page.locator('.js').count() === 5, 'filter: a class fades, no step disappears');
   t.at = 'demo: unknown hop';
-  ok(/Sent, no answer seen/.test(await facts()) && !/Answered/.test(await facts()), 'demo 4: delivery is not claimed');
+  ok(/No answer seen/.test(await facts()) && !/Answered|Sent,/.test(await facts()), 'demo 4: neither sending nor delivery is claimed');
   ok(/Not seen/.test(await step('not seen').innerText()), 'demo 4: the unknown hop says so');
   await step('not seen').click(); await page.waitForTimeout(100);
   ok(/Records None/.test(await details()) && /Time Not reported/.test(await details()), 'demo 4: no record and no time are made up');

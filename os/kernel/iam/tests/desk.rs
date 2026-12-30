@@ -765,3 +765,50 @@ fn after_a_change_was_lost() {
     w.log.apply(&out[..lost.len], &site(&rp)).unwrap();
     w.change(&a, &ana, Op::RemoveUser { user: 3 }).unwrap();
 }
+
+/// One of two admins changes something all the time. The other one still gets in again with the owner key, and still stops a new
+/// owner key that they did not want after all.
+#[test]
+fn an_admin_who_is_in_the_way() {
+    let (mut w, ana, _, a, _) = office();
+    let (dan, until, rp) = (pk(15), T0 + w.up + HOUR, w.rp);
+    let n = w.owner(Op::Invite { role: Role::Admin, key: *ed(24).pk, until }).unwrap();
+    w.enrol(n, 24, &dan).unwrap();
+    let d = w.sign_in(&dan).unwrap().0;
+    let start = |w: &World| World { desk: Desk::new(), log: w.log.clone(), n: w.n, written: vec![], ..*w };
+
+    // the owner key lets Ana in again, and Dan is in the way
+    let mut x = start(&w);
+    x.owner(Op::Recover { user: 1, key: *ed(25).pk, until }).unwrap();
+    for op in [Op::Review, Op::RemoveUser { user: 1 }] {
+        assert_eq!(why(x.change(&d, &dan, op)), Why::Writing, "{op:?}");
+    }
+    let mut late = start(&x);
+    late.up += heqk_idlog::LET_IN_SECS;
+    late.change(&d, &dan, Op::Review).unwrap(); // not for ever
+    x.enrol(1, 25, &pk(16)).unwrap();
+    x.change(&d, &dan, Op::Review).unwrap();
+
+    // both ask for a new owner key, then Ana wants to stop it
+    let mut x = start(&w);
+    let (va, vd, s, mut out) = (who(6), who(7), site(&rp), [0; MAX_RECORD]);
+    let c = x.desk.ask_change(&x.log, Author::Person(&d), vd, Op::AskOwner { key: *ed(2).pk }, at(x.up)).unwrap();
+    let Step::Second(len) = x.desk.approve(&mut x.log, vd, &Proof::Touch(dan.get(&c).touch()), None, at(x.up), &s, &mut out).unwrap() else { panic!() };
+    let wait = Waiting::new(&x.log, &out[..len], at(x.up), &s).unwrap();
+    let c = x.desk.ask_second(&x.log, va, &a, &wait, at(x.up)).unwrap();
+    let Step::Write(done) = x.desk.approve_second(&mut x.log, va, &wait, &ana.get(&c).touch(), at(x.up), &s, &mut out).unwrap() else { panic!() };
+    x.log.apply(&out[..done.len], &s).unwrap();
+    let c = x.desk.ask_change(&x.log, Author::Person(&a), va, Op::KeepOwner, at(x.up)).unwrap();
+    assert_eq!(why(x.change(&d, &dan, Op::Review)), Why::Writing);
+    // a second one who stops it as well is not held up, and Ana's question does not count for ever
+    let mut both = start(&x);
+    both.desk.ask_change(&both.log, Author::Person(&a), va, Op::KeepOwner, at(both.up)).unwrap();
+    let mut late = start(&both);
+    late.desk.ask_change(&late.log, Author::Person(&a), va, Op::KeepOwner, at(late.up)).unwrap();
+    both.change(&d, &dan, Op::KeepOwner).unwrap();
+    late.up += ANSWER_SECS;
+    late.change(&d, &dan, Op::Review).unwrap();
+    x.finish(va, &Proof::Touch(ana.get(&c).touch())).unwrap();
+    assert_eq!(x.log.owner_asked(T0 + x.up), None);
+    x.change(&d, &dan, Op::Review).unwrap();
+}

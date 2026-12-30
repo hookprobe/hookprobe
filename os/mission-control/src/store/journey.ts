@@ -97,7 +97,7 @@ export interface PathDoc {
 export type End = 'answered' | 'sent' | 'blocked' | 'dropped' | 'unknown';
 export const END_TEXT: Record<End, { word: string; line: string }> = {
   answered: { word: 'Answered', line: 'Something came back on this connection. It can be data or a refusal.' },
-  sent: { word: 'Sent, no answer seen', line: 'This gateway handed it out. No answer has been counted, which does not say whether it was delivered.' },
+  sent: { word: 'No answer seen', line: 'No answer has been counted on this connection. That alone does not say where it stopped: each step says how far it was seen.' },
   blocked: { word: 'Blocked here', line: 'A security decision on this device ended the journey.' },
   dropped: { word: 'Dropped here', line: 'It went over a limit on this device, so it was discarded. The limit does not say whether it was an attack.' },
   unknown: { word: 'End not seen', line: 'No record says how this ended.' },
@@ -388,7 +388,14 @@ function gatewayNode(f: LiveFacts): PathNode {
 }
 const incidentOf = (ip: string, f: LiveFacts) => f.incidents.find((i) => i.device_ip === ip)?.id ?? null;
 
-/** The part of a path a connection row proves: translated and handed out, then what came back. */
+/**
+ * The part of a path a connection row proves: translated and counted on its way out, then what came back.
+ *
+ * What a row does not prove (`apcore::forward4`, `nat::outbound_redirect` and `nat::lookup_or_alloc`, read on 2026-12-30): the row is
+ * written after every check, so its first packet was let through. It is also written before the sending, so a failed send has a row
+ * with bytes. A connection refused while it runs (a site by its name in HTTPS, a hold, a quarantine) keeps its row. And the row is one
+ * for each port of the device, not for each connection. So no word here says "allowed" or "sent" of the connection.
+ */
 function outside(row: FlowRow, f: LiveFacts, from: string, firstTs: number | null): { nodes: PathNode[]; events: PathEvent[] } {
   const src = 'Connection table';
   const dst = 'dest';   // not the address: the device can list another one for the same connection later
@@ -399,16 +406,16 @@ function outside(row: FlowRow, f: LiveFacts, from: string, firstTs: number | nul
     { id: 'beyond', kind: 'gap', title: 'Beyond this gateway', facts: [['Why it is empty', 'This device cannot see past its own ports.']] },
     { id: dst, kind: 'destination', title: row.dst_ip, sub: row.dst_port ? `port ${row.dst_port}` : undefined,
       facts: [['Address', row.dst_ip], ['Port', row.dst_port ? String(row.dst_port) : '—'], ['Counted on this connection', `${bytes(row.orig_bytes)} out, ${bytes(row.resp_bytes)} back`],
-        ['Other addresses', 'The device lists one address for each connection. If it talks to more, they are not reported.']] },
+        ['Other addresses', 'The device keeps one row for each port of the sending device, not for each connection. If that port talks to several places, this is one of them, and the others are not reported.']] },
   ];
   const events: PathEvent[] = [
     { id: row.id, ts: firstTs, from, to: 'nat', verb: 'translated', evidence: 'observed', confidence: null, source: src,
       why: 'The device keeps a row for this connection, and that row is the address translation.' },
-    { id: row.id, ts: null, from: 'nat', to: 'beyond', verb: 'handed out', evidence: 'observed', confidence: null, source: src,
-      why: `The device counted ${bytes(row.orig_bytes)} from this connection on its way out. It does not report which way out was used, or a send that failed.` },
+    { id: row.id, ts: null, from: 'nat', to: 'beyond', verb: 'counted before sending', evidence: 'observed', confidence: null, source: src,
+      why: `The device counted ${bytes(row.orig_bytes)} from this connection before sending it. A send that failed is counted the same, so this does not say that it left. It does not report which way out was used.` },
     back
       ? { id: row.id, ts: null, from: 'beyond', to: dst, verb: 'reached', evidence: 'inferred', confidence: null, source: 'This page',
-          why: 'Something came back on this connection, so the traffic probably reached this address. The way there was not seen.' }
+          why: 'Something came back on this connection, so the traffic probably reached this address. If the same port of the device talks to several places, the answer can be from another of them. The way there was not seen.' }
       : { id: row.id, ts: null, from: 'beyond', to: dst, verb: 'not seen', evidence: 'unknown', confidence: null, source: 'No record',
           why: 'Nothing has come back on this connection and nothing past this gateway is visible.' },
   ];
@@ -433,7 +440,7 @@ const whoOf = (d: DetectionRow, f: Pick<LiveFacts, 'devices'>) => (macOf(d) ? `D
 export function docFromFlow(row: FlowRow, f: LiveFacts, goneAt?: number): PathDoc {
   const from = `ip:${row.src_ip}`;
   const out = outside(row, f, 'checks', null);
-  const checks: PathNode = { id: 'checks', kind: 'check', title: 'Checks passed', group: 'gateway', facts: [['Decision record', NOT_REPORTED]] };
+  const checks: PathNode = { id: 'checks', kind: 'check', title: 'Checks at the start', group: 'gateway', facts: [['Decision record', NOT_REPORTED], ['Refused later', 'A connection row does not show it']] };
   return {
     format: 'hookprobe.path/1', id: row.id, mode: 'live', title: `${deviceName(row.src_ip, f)} to ${place(row.dst_ip, row.dst_port)}`,
     proto: row.proto, source: place(row.src_ip, row.src_port), destination: place(row.dst_ip, row.dst_port),
@@ -441,8 +448,8 @@ export function docFromFlow(row: FlowRow, f: LiveFacts, goneAt?: number): PathDo
     events: [
       { id: row.id, ts: row.ts, from, to: 'gw', verb: 'sent to', evidence: 'observed', confidence: null, source: 'Connection table',
         why: 'The device holds a connection row that starts at this address.' },
-      { id: row.id, ts: null, from: 'gw', to: 'checks', verb: 'let through', evidence: 'inferred', confidence: null, source: 'This page',
-        why: 'The device makes a connection row only for traffic its checks let through. It does not report the decision itself.' },
+      { id: row.id, ts: null, from: 'gw', to: 'checks', verb: 'let through at first', evidence: 'inferred', confidence: null, source: 'This page',
+        why: 'The device makes a connection row only after its checks let the first packet through. It can refuse the connection later, for example a site by its name or a device put on hold, and the row does not show that. It does not report the decision itself.' },
       ...out.events,
     ],
     related: f.detections.filter((d) => sameTraffic(d, row)).slice(0, 8).map((d) => ({

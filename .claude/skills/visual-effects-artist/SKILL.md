@@ -16,4 +16,20 @@ First ask what is wrong with the picture. "It looks empty" is usually a problem 
 7. **Air** (`light-in-air`) is only proposed. The brand forbids glow around things, so light that one can see in the air waits for the operator.
 8. Draw one picture with and one without the effect, side by side. If you cannot say what the second one lost, leave the effect out.
 
-**Limits:** the five colours and the greys, from `tokens.json` through the job's `colours`. At most three flashes in a second. No bloom, lens flare, scan line, glitch or hologram. A plate that a model made needs the operator's yes for the model, its licence and its cost, and `tools/brand/bench.py` refuses it without that.
+**When it has to look real**
+
+Light makes the picture. Detail does not, and the way of drawing does not: we tried both first, and the operator saw no difference to a draft. The rules and the numbers are `light` in `brand/motion.json`, and `tools/brand/film_light.py` builds a scene from them. `Night` is the stage of the kit at night; `field`, `glowing`, `answer` and `watch` are its parts. An example names its light (`"light": "night"`), and `python3 tools/brand/library.py render ID --at 4,7 --fonts DIR` draws single pictures in it, in full HD, in seconds.
+
+| Rule | What you do |
+|---|---|
+| `behind` | The lamp that shows a shape stands above and behind it, large and soft. Never beside the camera |
+| `dark` | Most of the picture is dark, in the colour of our ground. Give a lamp a narrow cone before you add a second lamp |
+| `warm` | One warm light, our amber, exact on the screen. All other light is cool |
+| `mirror` | The ground mirrors. A lamp that would show in it as a white sheet lights the things only. A mirror image is never brighter than the thing |
+| `depth` | A low camera with an open lens: something soft in front, the subject sharp, soft lights behind |
+| `answer` | When something happens, a lamp answers (`Night.answer`) |
+| `job` | Every lamp has one job, written beside its numbers. A lamp without a job is taken out |
+
+Show the operator one still before you build a look: they decide whether it fits. Look at a still after each change, name its worst fault, and repair that one. The tool says how much of a picture is plain white; give the scene less light until it is under half a percent. Small true parts convince more than any effect. A part that the real device does not have is not added.
+
+**Limits:** the five colours and the greys, from `tokens.json` through the job's `colours`. At most three flashes in a second. No bloom, lens flare, scan line, glitch or hologram, and no glow that pulses during a hold: a hold lives by a slow drift, by the grid, or by a camera that comes a little nearer. A plate that a model made needs the operator's yes for the model, its licence and its cost, and `tools/brand/bench.py` refuses it without that.

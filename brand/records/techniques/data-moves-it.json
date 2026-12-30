@@ -1,6 +1,6 @@
 {
   "id": "data-moves-it",
-  "state": "proposed",
+  "state": "tested",
   "version": "0.1.0",
   "name": "The data moves it",
   "category": "systems",
@@ -12,20 +12,20 @@
   ],
   "purpose": "This is what happened, as it happened",
   "feels": "Trust: nobody arranged this",
-  "looks": "A picture whose places, times and sizes come from a file of sample data and from nothing else",
+  "looks": "One minute of connections. From left to right the time, from below to above the port. Ordinary visitors make rows, and one makes a slanting line through all of them. After a while the line turns red",
   "use": "when the pattern in the data is itself the story, such as a scan of a hundred ports in a few seconds",
   "avoid": "when the data shows no pattern without an explanation",
   "assets": [
-    "A file in brand/films/data"
+    "brand/films/data/connections.json, made-up data"
   ],
   "inputs": [
     "The records"
   ],
-  "behaves": "Each record appears at its own time, at a place that comes from its numbers",
-  "camera": "Still, or slowly nearer",
+  "behaves": "Each record appears at its own time, at a place that comes from its numbers. The event is found by the rule of the detector, a hundred different ports, and it gets its colour only after a person had time to see it",
+  "camera": "Slowly nearer, and square when the colour comes",
   "light": "Even",
-  "sound": "One soft tick for each record, as long as they can be told apart",
-  "build": "The points of `Stage.points` with the numbers of the records as fields. The file is one in brand/films/data",
+  "sound": "A soft note for every twelfth try, higher each time, and a low one when the colour comes",
+  "build": "`data_moves_it`: the points of `Stage.points` with the numbers of the records as fields. Nothing in the code knows who the event is",
   "engines": [
     "Blender"
   ],
@@ -40,7 +40,22 @@
     "motion-canvas-in-depth"
   ],
   "checks": [
-    "Another file gives another picture",
+    "Another file gives another picture, and without an event nothing turns red",
     "Somebody finds the event without being told"
-  ]
+  ],
+  "example": {
+    "file": "tools/brand/film_examples.py",
+    "name": "data-moves-it",
+    "seconds": 6
+  },
+  "preview": {
+    "file": "brand/motion-library/data-moves-it.jpg",
+    "sha256": "d1b35cdd0e703660bde612d4d8676006dcbd5adfcd7e4712b0eef003419cacb0"
+  },
+  "tested": {
+    "day": "2026-12-30",
+    "with": "Blender 5.3.0",
+    "code": "baffe6411cdcd781",
+    "seen": "Ten pictures and every number, and the review. The slanting line is there from 2.9 s and gets its colour at 4.5 s. With another file, in which nobody tries a hundred ports, the picture was another one and nothing turned red. All words keep a tenth of the picture free at every edge and are 13 pixels high on a phone"
+  }
 }

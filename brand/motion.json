@@ -1,6 +1,6 @@
 {
  "$description": "SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0. How HookProbe moves and sounds, as data. tools/brand/film.py makes and checks films with it; tools/brand/build.py writes the tables of brand/10-motion.md from it. Durations and curves are names of tokens in tokens.json; `cinematic` is the one new value.",
- "version": "1.1",
+ "version": "1.3",
  "state": "proposed",
  "owner": "The operator",
  "history": [
@@ -13,6 +13,16 @@
    "version": "1.1",
    "day": "2026-12-30",
    "what": "The operator approved the nine movements with their times, six of them in new words. Everything else in this file is still proposed"
+  },
+  {
+   "version": "1.2",
+   "day": "2026-12-30",
+   "what": "`craft`: the operator's principles for making a film, as numbers. `finish`: how a film is drawn as a camera would see it, proposed. The movements are as they were"
+  },
+  {
+   "version": "1.3",
+   "day": "2026-12-30",
+   "what": "`finish` is taken out: the operator did not like that look. `light`: how a film is lit, learned from films that look real. The operator saw one still of it and asked for it to be built in. The movements and `craft` are as they were"
   }
  ],
  "read": "2026-12-29",
@@ -224,6 +234,219 @@
   "easeOut": "exit",
   "rise": 12,
   "step": 80
+ },
+ "craft": {
+  "about": "How a film is made well, as numbers. The operator gave these principles on 2026-12-30. tools/brand/film_craft.py reads them, and `library.py review` asks a film about them. They hold for what is made from now on: a film that the operator approved stays as it is until the operator decides again",
+  "rules": [
+   {
+    "id": "settle",
+    "name": "Something takes its place",
+    "value": [
+     0.16,
+     1,
+     0.3,
+     1
+    ],
+    "unit": "curve",
+    "says": "Fast at first, then calm, and never past its place. Nothing that arrives or leaves moves at one even speed"
+   },
+   {
+    "id": "camera",
+    "name": "The camera goes from rest to rest",
+    "value": [
+     0.65,
+     0,
+     0.35,
+     1
+    ],
+    "unit": "curve",
+    "says": "It starts softly and stops softly. Along a path, the heavy camera of `film_moves.py` does the same"
+   },
+   {
+    "id": "stagger",
+    "name": "The things of a group arrive one after another",
+    "value": [
+     30,
+     60
+    ],
+    "unit": "ms",
+    "says": "First the one that matters, then its names, then the ground. At 30 pictures a second that is one or two pictures. Lines of words keep their approved 80 ms"
+   },
+   {
+    "id": "push",
+    "name": "A hold is never dead",
+    "value": 1.04,
+    "unit": "times",
+    "says": "While the picture waits, the camera comes up to 4 % nearer, or the grid breathes. One of the two"
+   },
+   {
+    "id": "air",
+    "name": "Room",
+    "value": 0.3,
+    "unit": "share",
+    "says": "At least 30 % of the picture is calm ground, with nothing on it"
+   },
+   {
+    "id": "margin",
+    "name": "Words keep away from the edge",
+    "value": 0.1,
+    "unit": "share",
+    "says": "A tenth of the width and of the height stays free on every side"
+   },
+   {
+    "id": "hold",
+    "name": "Time to read",
+    "value": 1.2,
+    "unit": "s",
+    "says": "A number or a name stays 1.2 s or more, and never less than the second and a third for each word of [Time](#time)"
+   },
+   {
+    "id": "phone",
+    "name": "Words on a phone",
+    "value": 12,
+    "unit": "px",
+    "says": "Letters are 12 pixels high or more when the film is 390 pixels wide"
+   },
+   {
+    "id": "step",
+    "name": "The camera has no step",
+    "value": 0.1,
+    "unit": "share",
+    "says": "From one picture to the next its speed changes by a tenth of its top speed at most"
+   },
+   {
+    "id": "cut",
+    "name": "A cut has momentum",
+    "value": 0.3,
+    "unit": "share",
+    "says": "A film ends at rest, or on a cut at 30 % of the camera's top speed or more. Never while it brakes"
+   }
+  ]
+ },
+ "light": {
+  "about": "How a film is lit when it has to look real. Learned from films that look real: none of them lights its subject from the front, and none of them is evenly bright. Every lamp has one job, and the job stands beside its numbers. `tools/brand/film_light.py` reads every number from here. Lengths are steps of the dot grid",
+  "state": "proposed",
+  "seen": "The operator saw one still of `night` on 2026-12-30, said that it fits the brief, and asked for it to be built in. The operator then saw the test film `one-light-at-night` and said that it fits. No film that is drawn with it is approved: that is a decision of its own",
+  "rules": [
+   {
+    "id": "behind",
+    "says": "The lamp that shows a shape stands above and behind it: its edge is lit, and its side to the camera stays dark. No lamp stands beside the camera"
+   },
+   {
+    "id": "dark",
+    "says": "Most of the picture is dark, and the dark has the colour of our ground. Never grey, never black"
+   },
+   {
+    "id": "warm",
+    "says": "One warm light, our amber, exact on the screen. Everything else is cool"
+   },
+   {
+    "id": "mirror",
+    "says": "The ground mirrors. A mirror image is never brighter than the thing"
+   },
+   {
+    "id": "depth",
+    "says": "Something soft in front, the subject sharp, soft lights behind"
+   },
+   {
+    "id": "answer",
+    "says": "When something happens, the light answers"
+   },
+   {
+    "id": "job",
+    "says": "Every lamp has one job. A lamp without a job is taken out"
+   }
+  ],
+  "night": {
+   "size": [
+    1920,
+    1080
+   ],
+   "view": "Standard",
+   "samples": 220,
+   "noise": 0.02,
+   "bounces": [
+    6,
+    4
+   ],
+   "clamp": 6.0,
+   "white": 0.005,
+   "step": 0.05,
+   "air": 0.012,
+   "lamps": [
+    {
+     "id": "behind",
+     "job": "An edge of light on every dot, while its side to the camera stays dark. The cone is narrow, so the far field stays dark",
+     "on": "things",
+     "at": [
+      10,
+      60,
+      22
+     ],
+     "to": [
+      0,
+      4,
+      0
+     ],
+     "size": 32,
+     "watts": 4400,
+     "cone": 38,
+     "cool": 0.7
+    },
+    {
+     "id": "floor",
+     "job": "One soft pool on the ground, which fades into the dark",
+     "on": "ground",
+     "at": [
+      18,
+      52,
+      18
+     ],
+     "to": [
+      2,
+      6,
+      0
+     ],
+     "size": 18,
+     "watts": 40,
+     "cone": 34,
+     "cool": 1.0
+    }
+   ],
+   "horizon": {
+    "job": "The dark is navy and not black, and the ground has something to mirror",
+    "away": 520,
+    "width": 2800,
+    "height": 320,
+    "level": 1.52
+   },
+   "ground": {
+    "job": "It mirrors what is lit, and not quite evenly",
+    "half": 4000,
+    "rough": [
+     0.08,
+     0.22
+    ]
+   },
+   "things": {
+    "job": "A dot is a dome with a satin skin: it has an edge that catches light",
+    "dot": 0.124,
+    "up": 0.016,
+    "flat": 0.78,
+    "shade": 0.55,
+    "rough": 0.34
+   },
+   "lit": {
+    "job": "The one warm light. A small lamp above it lights the ground and the neighbours; no camera and no mirror sees that lamp, they see the dot",
+    "size": 0.21,
+    "up": 0.024,
+    "edge": 0.62,
+    "watts": 44,
+    "soft": 0.22,
+    "lamp": 0.32
+   },
+   "answer": 1.5
+  }
  },
  "sound": {
   "mix": {

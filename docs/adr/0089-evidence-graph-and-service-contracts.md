@@ -830,7 +830,7 @@ It is the graph as described here, observe only; no new kinds of edges, and not 
 |---|---|---|
 | The test of D10 that a walk with `Inferred` edges raises no alert and changes no verdict | **The sources are checked in CI since 2026-12-30** (below). A row in QEMU, with a real walk, the alert ring and the verdicts before and after, is still missing | HomePods |
 | The sweep of a full table, `explain` on a full table, reuse of a device's slot, many clients at once: on the CM5 | On a host and in QEMU only. The sweep needs a bench image with `graphtab` | HomePods |
-| Erasing one device: a route for the owner, over `CMD_FORGET` | Only the factory reset erases, and that erases everything. The route is written (HomePods, #1815) and not on main; the control in Mission Control is ready and hidden until a device states `graph_forget` | HomePods |
+| Erasing one device: a route for the owner, over `CMD_FORGET` | Only the factory reset erases, and that erases everything. The route is written (HomePods, #1815) and not on main; the control in Mission Control is ready on a branch and comes after the route | HomePods |
 | `GET /api/graph/users` over `CMD_USERS`; protocol and source port of a detection (K2) | The page cannot say which other devices used an address, only how many | HomePods |
 | The QUIC tap is not in the shipping image | A name over HTTP/3 is `Inferred` from the DNS answer, never said by the connection | HomePods, with check 3 |
 | Wired devices are not in the feed; `explain` takes IPv4 destinations only | For them "Network history" says that nothing is kept | HomePods |

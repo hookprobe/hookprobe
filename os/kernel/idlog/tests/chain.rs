@@ -212,7 +212,7 @@ fn every_role_and_every_change() {
     let no = Err(Refused::NotAllowed);
     let two = Err(Refused::SecondPerson); // allowed, with a second admin
     #[rustfmt::skip]
-    let table: [(&str, [Result<(), Refused>; 6]); 19] = [
+    let table: [(&str, [Result<(), Refused>; 6]); 21] = [
         // author:                 owner key, admin, lent admin, responder, analyst, viewer
         ("invite viewer",          [ok, ok, no, no, no, no]),
         ("invite admin",           [ok, two, no, no, no, no]),
@@ -231,8 +231,10 @@ fn every_role_and_every_change() {
         ("lend myself admin",      [Err(Refused::Unknown), no, no, no, no, no]),
         ("add my own key",         [no, ok, ok, ok, ok, ok]),
         ("confirm all roles",      [no, ok, no, no, no, no]),
-        ("hardware keys only",     [ok, ok, no, no, no, no]),
+        ("hardware keys only",     [ok, two, no, no, no, no]),
         ("new owner key",          [Err(Refused::Proof), no, no, no, no, no]), // allowed, with more than the owner key
+        ("the owner key is lost",  [no, two, no, no, no, no]),
+        ("the owner key stays",    [no, no, no, no, no, no]), // nobody has asked for another one
     ];
     for (row, (what, wants)) in table.iter().enumerate() {
         for (who, want) in wants.iter().enumerate() {
@@ -273,7 +275,9 @@ fn every_role_and_every_change() {
                 15 => Op::AddKey { key: more.key() },
                 16 => Op::Review,
                 17 => Op::HardwareOnly,
-                _ => Op::NewOwner { key: k },
+                18 => Op::NewOwner { key: k },
+                19 => Op::AskOwner { key: k },
+                _ => Op::KeepOwner,
             };
             let mut start = World { log: w.log.clone(), now: w.now, records: vec![] };
             let got = w.go(by, op);
@@ -517,6 +521,11 @@ fn full_tables() {
         assert_eq!(w.log.keys(1).count(), i as usize + 2);
     }
     assert_eq!(w.go(By::Key(1, &ana), Op::AddKey { key: pk(120, true).key() }), Err(Refused::Full));
+    // five are invited and have to find a place each, so nobody else takes one of the last five
+    assert_eq!(w.go(By::Key(3, &bob), Op::AddKey { key: pk(110, true).key() }), Err(Refused::Full));
+    for user in 7..12 {
+        w.go(By::Key(1, &ana), Op::RemoveUser { user }).unwrap();
+    }
     for i in 0..4 {
         w.go(By::Key(3, &bob), Op::AddKey { key: pk(110 + i, true).key() }).unwrap();
     }
@@ -731,7 +740,7 @@ fn one_form_only() {
     // a kind of change that does not exist
     let mut raw = bytes(&Change { op: Op::Review, ..longest });
     assert!(decode(&raw).is_some());
-    for kind in (0..=255).filter(|k| ![9, 10].contains(k)) {
+    for kind in (0..=255).filter(|k| ![9, 10, 13].contains(k)) {
         *raw.last_mut().unwrap() = kind;
         assert_eq!(decode(&raw), None, "{kind}");
     }
@@ -1067,6 +1076,233 @@ fn a_new_owner_key() {
     assert_eq!(other.apply(&w.records[0], &site).map(|_| ()), Err(Refused::Proof));
 }
 
+/// The owner key is lost. An admin gets another one: slowly, and everybody who may can stop it.
+#[test]
+fn a_lost_owner_key() {
+    let (mut w, ana, bob, cid) = office();
+    let at = |w: &World, now: u64| World { log: w.log.clone(), now, records: vec![] };
+    let (ask, new) = (Op::AskOwner { key: *invite(2).pk }, Op::NewOwner { key: *invite(2).pk });
+    assert_eq!(w.go(By::Key(1, &ana), Op::KeepOwner), Err(Refused::NotAllowed));
+    assert_eq!(w.go(By::Enrol(1, 2, &ana), new), Err(Refused::NotAllowed)); // not without asking
+    assert_eq!(w.go(By::Key(1, &ana), Op::AskOwner { key: *owner().pk }), Err(Refused::NotAllowed));
+    w.go(By::Key(1, &ana), ask).unwrap();
+    assert_eq!(w.log.owner_asked(w.now), Some(OwnerAsked { key: *invite(2).pk, by: 1, time: T0 }));
+    assert_eq!(w.go(By::Key(1, &ana), Op::AskOwner { key: *invite(3).pk }), Err(Refused::NotAllowed)); // one at a time
+    assert_eq!(w.log.owner(), Some(&*owner().pk)); // the old one counts until then
+
+    let ready = T0 + OWNER_WAIT_SECS;
+    let end = ready + OWNER_FINISH_SECS;
+    for (now, want) in [(T0, Err(Refused::Until)), (ready - 1, Err(Refused::Until)), (ready, Ok(())), (end - 1, Ok(())), (end, Err(Refused::Until))] {
+        assert_eq!(at(&w, now).go(By::Enrol(1, 2, &ana), new), want, "{}", now - T0);
+        assert_eq!(w.log.owner_asked(now).is_some(), now < end);
+    }
+    at(&w, end).go(By::Key(1, &ana), ask).unwrap(); // it was forgotten: from the start
+
+    // each of the two proofs, and nobody else
+    let mut late = at(&w, ready);
+    assert_eq!(late.go(By::Key(1, &ana), new), Err(Refused::Proof));
+    assert_eq!(late.go(By::Enrol(1, 3, &ana), new), Err(Refused::Proof));
+    assert_eq!(late.go(By::Enrol(1, 2, &cid), new), Err(Refused::Proof));
+    assert_eq!(late.go(By::Enrol(3, 2, &bob), new), Err(Refused::NotAllowed));
+    assert_eq!(late.go(By::Enrol(1, 3, &ana), Op::NewOwner { key: *invite(3).pk }), Err(Refused::NotAllowed));
+    assert_eq!(late.go(By::Two(1, &ana, &cid), new), Err(Refused::Proof));
+
+    // stopped on the last day: by an admin, by the old key, by anything the old key signs, by "hardware keys only"
+    let stops = [(By::Key(1, &ana), Op::KeepOwner), (By::Owner, Op::KeepOwner), (By::Owner, Op::RemoveUser { user: 5 }), (By::Key(1, &ana), Op::HardwareOnly)];
+    for (by, op) in stops {
+        let mut s = at(&w, ready - 1);
+        s.go(by, op).unwrap();
+        s.now = ready;
+        assert_eq!(s.log.owner_asked(ready), None, "{op:?}");
+        assert_eq!(s.go(By::Enrol(1, 2, &ana), new), Err(Refused::NotAllowed), "{op:?}");
+        assert_eq!(s.go(By::Key(1, &ana), ask).is_ok(), op != Op::HardwareOnly);
+    }
+    for (user, key) in [(3, &bob), (5, &cid)] {
+        assert_eq!(at(&w, ready).go(By::Key(user, key), Op::KeepOwner), Err(Refused::NotAllowed));
+    }
+    // other work goes on meanwhile
+    w.go(By::Key(1, &ana), Op::SetRole { user: 5, role: Role::Analyst }).unwrap();
+    w.now = ready;
+    w.go(By::Enrol(1, 2, &ana), new).unwrap();
+    assert_eq!((w.log.owner(), w.log.owner_asked(w.now)), (Some(&*invite(2).pk), None));
+    assert_eq!(w.go(By::Owner, Op::RemoveUser { user: 5 }), Err(Refused::Proof));
+    assert_eq!(load(&w.records, w.log.memory()).unwrap().owner(), Some(&*invite(2).pk));
+}
+
+/// The same with an admin, who could otherwise keep the other one from ever stopping them.
+#[test]
+fn an_admin_who_changes_something_all_the_time() {
+    let (mut w, ana, bob, cid) = office();
+    w.go(By::Owner, Op::SetRole { user: 5, role: Role::Admin }).unwrap();
+    w.now += OWN_SECS; // what the office took is over
+    let began = w.now;
+    let up_and_down = [Op::SetRole { user: 3, role: Role::Viewer }, Op::SetRole { user: 3, role: Role::Analyst }];
+    for i in 0..CHANGES {
+        w.now += 1;
+        match i % 3 {
+            0 => w.go(By::Key(1, &ana), Op::Review).unwrap(),
+            1 => up_and_down.map(|op| w.go(By::Key(1, &ana), op).unwrap()).into_iter().collect(), // the way down is free
+            _ => w.go(By::Key(1, &ana), Op::SetRole { user: 3, role: Role::Analyst }).unwrap(),
+        }
+    }
+    w.now = began + OWN_SECS;
+    for op in [Op::Review, up_and_down[1], Op::Lend { user: 3, role: Role::Responder, until: w.now + HOUR }, Op::Invite { role: Role::Viewer, key: *invite(30).pk, until: w.now + HOUR }] {
+        assert_eq!(w.go(By::Key(1, &ana), op), Err(Refused::TooOften), "{op:?}");
+    }
+    let copy = |w: &World| World { log: w.log.clone(), now: w.now, records: vec![] };
+    // it is about them only, and they can still take away
+    w.go(By::Key(5, &cid), Op::Review).unwrap();
+    for op in [up_and_down[0], Op::RemoveUser { user: 3 }, Op::RemoveUser { user: 5 }] {
+        copy(&w).go(By::Key(1, &ana), op).unwrap();
+    }
+    copy(&w).go(By::Key(3, &bob), Op::AddKey { key: pk(70, false).key() }).unwrap();
+    assert_eq!(load(&w.records, w.log.memory()).unwrap().head(), w.log.head());
+    w.now += 1;
+    w.go(By::Key(1, &ana), Op::Review).unwrap();
+}
+
+/// What somebody made does not outlive their right to make it.
+#[test]
+fn invitations_end_with_whoever_made_them() {
+    let until = T0 + HOUR;
+    let (mut w, ana, _, cid) = office();
+    w.go(By::Owner, Op::SetRole { user: 5, role: Role::Admin }).unwrap();
+    let copy = |w: &World| World { log: w.log.clone(), now: w.now, records: vec![] };
+    let comes = |w: &World, user, i| copy(w).go(By::Enrol(user, i, &pk(90, true)), Op::Enrol { key: pk(90, true).key() });
+    let invited = |w: &mut World, by, i| {
+        w.go(by, Op::Invite { role: Role::Viewer, key: *invite(i).pk, until }).unwrap();
+        w.log.head().number
+    };
+    let (by_ana, by_cid, by_owner) = (invited(&mut w, By::Key(1, &ana), 31), invited(&mut w, By::Key(5, &cid), 32), invited(&mut w, By::Owner, 33));
+    let all = |w: &World| [comes(w, by_ana, 31), comes(w, by_cid, 32), comes(w, by_owner, 33)].map(|r| r.is_ok());
+    assert_eq!(all(&w), [true; 3]);
+    let gone = [(By::Key(5, &cid), Op::RemoveUser { user: 1 }), (By::Key(5, &cid), Op::SetRole { user: 1, role: Role::Viewer }), (By::Owner, Op::Recover { user: 1, key: *invite(34).pk, until })];
+    for (by, op) in gone {
+        let mut s = copy(&w);
+        s.go(by, op).unwrap();
+        assert_eq!(all(&s), [false, true, true], "{op:?}");
+    }
+    // a copied owner key leaves nothing behind either
+    w.go(By::NewOwner(1, 2, &ana), Op::NewOwner { key: *invite(2).pk }).unwrap();
+    assert_eq!(all(&w), [true, true, false]);
+}
+
+/// Whoever the owner key lets in again goes first for ten minutes, but nobody who is only invited.
+#[test]
+fn let_in_again() {
+    let (mut w, ..) = office();
+    let until = T0 + HOUR;
+    w.go(By::Owner, Op::Invite { role: Role::Viewer, key: *invite(31).pk, until }).unwrap();
+    assert_eq!(w.log.let_in(w.now), None);
+    w.go(By::Owner, Op::Recover { user: 1, key: *invite(32).pk, until }).unwrap();
+    assert_eq!([0, LET_IN_SECS - 1, LET_IN_SECS].map(|s| w.log.let_in(w.now + s)), [Some(1), Some(1), None]);
+    let ana = pk(33, true);
+    w.go(By::Enrol(1, 32, &ana), Op::Enrol { key: ana.key() }).unwrap();
+    assert_eq!(w.log.let_in(w.now), None);
+}
+
+/// Whom the owner key lets in: the first person, and after them the next admin who is really there.
+#[test]
+fn the_way_back() {
+    let mut w = World::empty();
+    assert_eq!(w.log.way_back(), None);
+    let (until, ana, eva) = (T0 + HOUR, pk(11, true), pk(12, true));
+    let invite_admin = |i: u8| Op::Invite { role: Role::Admin, key: *invite(i).pk, until };
+    w.go(By::Owner, invite_admin(21)).unwrap();
+    assert_eq!(w.log.way_back(), Some(1)); // nobody else is there
+    w.go(By::Enrol(1, 21, &ana), Op::Enrol { key: ana.key() }).unwrap();
+    w.go(By::Owner, invite_admin(22)).unwrap(); // 3 never comes
+    w.go(By::Owner, invite_admin(23)).unwrap();
+    w.go(By::Enrol(4, 23, &eva), Op::Enrol { key: eva.key() }).unwrap();
+    assert_eq!(w.log.way_back(), Some(1));
+    // while the first person has lost their passkeys it is still them
+    let copy = |w: &World| World { log: w.log.clone(), now: w.now, records: vec![] };
+    let mut lost = copy(&w);
+    lost.go(By::Owner, Op::Recover { user: 1, key: *invite(24).pk, until }).unwrap();
+    assert_eq!(lost.log.way_back(), Some(1));
+    for op in [Op::RemoveUser { user: 1 }, Op::SetRole { user: 1, role: Role::Viewer }] {
+        let mut s = copy(&w);
+        s.go(By::Key(4, &eva), op).unwrap();
+        assert_eq!(s.log.way_back(), Some(4), "{op:?}");
+    }
+    // not from a list that may be an old one
+    assert_eq!(load(&w.records[..1], w.log.memory()).unwrap().way_back(), None);
+}
+
+/// The same with two admins: it takes both, and one cannot get rid of the other first.
+#[test]
+fn a_lost_owner_key_with_two_admins() {
+    let (mut w, ana, _, cid) = office();
+    let ask = Op::AskOwner { key: *invite(2).pk };
+    let new = Op::NewOwner { key: *invite(2).pk };
+    w.go(By::Owner, Op::SetRole { user: 5, role: Role::Admin }).unwrap();
+    let copy = |w: &World| World { log: w.log.clone(), now: w.now, records: vec![] };
+    assert_eq!(w.go(By::Key(1, &ana), ask), Err(Refused::SecondPerson));
+    // without the other one it takes thirty days more, however they went
+    for op in [Op::RemoveUser { user: 5 }, Op::SetRole { user: 5, role: Role::Viewer }] {
+        let mut alone = copy(&w);
+        alone.now += HOUR;
+        alone.go(By::Key(1, &ana), op).unwrap();
+        alone.now += OWNER_WAIT_SECS - 1;
+        assert_eq!(alone.go(By::Key(1, &ana), ask), Err(Refused::Until), "{op:?}");
+        alone.now += 1;
+        alone.go(By::Key(1, &ana), ask).unwrap();
+    }
+    // nor by waiting until the other one has to confirm the list, while one's own role was given again
+    let mut later = copy(&w);
+    later.now += OWNER_WAIT_SECS;
+    later.go(By::Key(1, &ana), Op::SetRole { user: 1, role: Role::Admin }).unwrap();
+    later.now = w.now + REVIEW_SECS;
+    assert_eq!(later.go(By::Key(1, &ana), ask), Err(Refused::OwnerKey));
+    later.go(By::Key(1, &ana), Op::Review).unwrap();
+    assert_eq!(later.go(By::Key(1, &ana), ask), Err(Refused::SecondPerson));
+    later.go(By::Two(1, &ana, &cid), ask).unwrap();
+
+    w.go(By::Two(1, &ana, &cid), ask).unwrap();
+    // the other one stops it, or removes who asked
+    for op in [Op::KeepOwner, Op::RemoveUser { user: 1 }, Op::SetRole { user: 1, role: Role::Viewer }] {
+        let mut s = copy(&w);
+        s.go(By::Key(5, &cid), op).unwrap();
+        assert_eq!(s.log.owner_asked(s.now), None, "{op:?}");
+    }
+    // who asked cannot silence the other one: whatever they take from them ends it, and it cannot begin again for as long
+    w.go(By::Key(5, &cid), Op::AddKey { key: pk(41, true).key() }).unwrap();
+    for op in [Op::RemoveUser { user: 5 }, Op::SetRole { user: 5, role: Role::Viewer }, Op::RemoveKey { user: 5, id: &cid.id }] {
+        let mut s = copy(&w);
+        s.now += 5 * 24 * HOUR;
+        s.go(By::Key(1, &ana), op).unwrap();
+        assert_eq!(s.log.owner_asked(s.now), None, "{op:?}");
+        assert_eq!(s.go(By::Key(1, &ana), ask), Err(Refused::Until), "{op:?}");
+        s.now = w.now + OWNER_WAIT_SECS;
+        assert_eq!(s.go(By::Enrol(1, 2, &ana), new), Err(Refused::NotAllowed), "{op:?}");
+    }
+    // one's own passkeys are one's own matter
+    let mut own = copy(&w);
+    own.go(By::Key(5, &cid), Op::RemoveKey { user: 5, id: &pk(41, true).id }).unwrap();
+    assert!(own.log.owner_asked(own.now).is_some());
+    // unless it is a passkey of whoever asked: they may have found a strange one, and then the request is none of theirs
+    let extra = pk(42, true);
+    own.go(By::Key(1, &ana), Op::AddKey { key: extra.key() }).unwrap();
+    assert!(own.log.owner_asked(own.now).is_some());
+    own.go(By::Key(1, &ana), Op::RemoveKey { user: 1, id: &extra.id }).unwrap();
+    assert_eq!(own.log.owner_asked(own.now), None);
+    own.go(By::Two(1, &ana, &cid), ask).unwrap(); // it may begin again at once
+    // whoever of the two is there finishes it
+    w.now += OWNER_WAIT_SECS;
+    copy(&w).go(By::Enrol(5, 2, &cid), new).unwrap();
+    // she signs in while the store is slow, and the record stays good
+    let site = Site { origin: "https://hookprobe.example", rp_id_hash: &rp() };
+    let (mut slow, by) = (w.log.clone(), By::Enrol(1, 2, &ana));
+    let change = w.change(&by, new);
+    let record = sealed(&change, &by);
+    slow.accept(&record, &site).unwrap();
+    slow.announce(&bytes(&change));
+    slow.seen(&ana.id, 900);
+    slow.apply(&record, &site).unwrap();
+    assert_eq!(slow.owner(), Some(&*invite(2).pk));
+    w.go(By::Enrol(1, 2, &ana), new).unwrap();
+}
+
 /// Every bit of the record that replaces the owner key counts.
 #[test]
 fn a_new_owner_key_bit_by_bit() {
@@ -1091,7 +1327,7 @@ fn a_new_owner_key_bit_by_bit() {
 fn an_unknown_change_is_not_skipped() {
     let (mut w, ana, ..) = office();
     let mut raw = bytes(&w.change(&By::Owner, Op::Review));
-    *raw.last_mut().unwrap() = 12; // properly signed, by a newer version
+    *raw.last_mut().unwrap() = 14; // properly signed, by a newer version
     let mut newer = vec![0; MAX_RECORD];
     let n = record(&raw, &Proof::Owner(*owner().sk.sign(&raw, None)), &mut newer).unwrap();
     newer.truncate(n);

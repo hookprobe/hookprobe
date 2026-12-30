@@ -339,7 +339,8 @@ class Motion(unittest.TestCase):
     def test_the_tables_come_from_the_data(self):
         ctx = {"motion": MOTION}
         t = tk.Tokens(tk.load(ROOT))
-        for name, rows in (("motion-primitives", MOTION["primitives"]), ("motion-cards", MOTION["primitives"]), ("motion-timing", MOTION["timing"]), ("motion-platforms", MOTION["platforms"]), ("motion-sound", MOTION["sound"]["voices"])):
+        for name, rows in (("motion-primitives", MOTION["primitives"]), ("motion-cards", MOTION["primitives"]), ("motion-timing", MOTION["timing"]), ("motion-platforms", MOTION["platforms"]), ("motion-sound", MOTION["sound"]["voices"]), ("motion-craft", MOTION["craft"]["rules"]), ("motion-light", MOTION["light"]["rules"]),
+                           ("motion-night", MOTION["light"]["night"]["lamps"] + list(build.NIGHT))):
             self.assertEqual(len(build.REGIONS[name](t, ctx).splitlines()), len(rows) + 2, name)
 
 

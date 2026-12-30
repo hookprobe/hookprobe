@@ -194,7 +194,7 @@ fn seal(h: &mut Hsde) {
     let mut s = Sealer::new(TENANT, &[0, 1], h.chapters.sealed(), before);
     let (mut events, mut notes): (Vec<Numbered>, _) = (vec![], vec![]);
     for _ in h.chapters.sealed()..to {
-        s.page(&h.log, &mut h.pages, &mut b, |e| events.push(e), |n| notes.push(n)).unwrap();
+        s.page(&h.log, &mut h.pages, &mut b, |e| events.push(e), |n| notes.push(n), |_| {}).unwrap();
     }
     let loud = Loud::find(events.iter());
     notes.extend(loud.notes());

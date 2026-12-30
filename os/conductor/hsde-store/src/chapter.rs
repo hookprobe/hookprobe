@@ -10,20 +10,21 @@
 //! | Bytes | |
 //! |---|---|
 //! | 8, 4, 4 | name, how many parts, zero |
-//! | 8 for each part | its kind (1 a segment, 2 the notes), three zeros, its length (4) |
+//! | 8 for each part | its kind (1 a segment, 2 the notes, 3 the places), three zeros, its length (4) |
 //! | | the parts, one after another |
 //!
 //! **A device that fills much of a chapter lies apart** ([`Loud`]), in a second chapter of the same pages, the companion. For want of
 //! room the catalogue lets go of companions first, so one device cannot push out the past of the others. A [`Note::Apart`] in the
 //! main chapter keeps how many there were, and an answer tells it once the companion is gone.
 //!
-//! The segments come first, then the notes, 104 bytes each, if there are any. **A kind of part that this HSDE does not know refuses the
-//! whole chapter** as [`SegmentError::Layout`], and an answer then says that something is missing. So later parts, such as the names
-//! of numbered places, need no new layout. The encryption tag around it notices damage.
+//! The segments come first, then the notes, 104 bytes each, if there are any, then the places ([`crate::named`]), if there are any. **A kind of part that this HSDE does not know refuses the
+//! whole chapter** as [`SegmentError::Layout`], and an answer then says that something is missing. So later parts need
+//! no new layout. The encryption tag around it notices damage.
 
 use crate::intake::{Clock, Kind, Loss, Many, SOURCES};
 use crate::log::{get, named, put, u32_at, u64_at, Entry, Log, LogError, Page, Store, ENTRY};
 use crate::log::Saved;
+use crate::named::Named;
 use crate::segment::{Numbered, Segment, SegmentError, Times};
 
 /// Something that an answer has to tell, with the first and last time it may lie at, in milliseconds since 1970. `None`: nobody
@@ -91,7 +92,7 @@ impl Place {
                 self.offset = Some(i128::from(s.event.occurred) - i128::from(s.received));
                 note
             }
-            Entry::Event(_) => None,
+            Entry::Event(_) | Entry::Named(_) => None,
             Entry::Loss(l) => Some(Note::Loss(*l, self.span(l.from, l.to))),
             Entry::Many(m) => (m.tenant == tenant).then(|| Note::Many(*m, self.span(m.from, m.to))),
             Entry::Opened(n) => {
@@ -224,9 +225,10 @@ impl Sealer {
         Sealer { tenant, sources, from: page, page, first: None, place }
     }
 
-    /// The next page: its events of the tenant, and what has to be noted. Not the page that is still being filled: that is
+    /// The next page: its events of the tenant, what has to be noted, and the numbers of the places that came in it. **These belong into the
+    /// chapter too, also when no event of it uses them yet:** the event may stand in the next page, and this one goes. Not the page that is still being filled: that is
     /// [`LogError::Size`]. After an error of the store nothing has happened.
-    pub fn page<S: Store>(&mut self, log: &Log, store: &mut S, scratch: &mut Page, mut event: impl FnMut(Numbered), mut note: impl FnMut(Note)) -> Result<(), LogError<S::Error>> {
+    pub fn page<S: Store>(&mut self, log: &Log, store: &mut S, scratch: &mut Page, mut event: impl FnMut(Numbered), mut note: impl FnMut(Note), mut place: impl FnMut(u32)) -> Result<(), LogError<S::Error>> {
         if self.page.saturating_add(1) >= log.pages().end || self.page < log.pages().start {
             return Err(LogError::Size);
         }
@@ -240,6 +242,7 @@ impl Sealer {
                             self.first = self.first.or(e.occurred());
                             event(Numbered { number, saved });
                         }
+                        Entry::Named(p) if p.tenant == self.tenant && p.at == 0 => place(p.number),
                         _ => {}
                     }
                 }
@@ -264,6 +267,7 @@ const HEAD: usize = 16;
 /// The kinds of parts.
 const SEGMENT: u8 = 1;
 const NOTES: u8 = 2;
+const PLACES: u8 = 3;
 const NOTE: usize = 24 + ENTRY;
 
 impl Note {
@@ -302,6 +306,10 @@ impl Note {
 
 /// A chapter's segments and notes as bytes into `out`: how many. `None`: `out` is too small.
 pub fn write_body(segments: &[&[u8]], notes: &[Note], out: &mut [u8]) -> Option<usize> {
+    write_named(segments, notes, &[], out)
+}
+/// The same with the places that its events use, as [`crate::named::write`] made them.
+pub fn write_named(segments: &[&[u8]], notes: &[Note], places: &[u8], out: &mut [u8]) -> Option<usize> {
     let mut used = 0_usize;
     let mut add = |part: &[u8]| -> Option<()> {
         out.get_mut(used..used.checked_add(part.len())?)?.copy_from_slice(part);
@@ -309,8 +317,8 @@ pub fn write_body(segments: &[&[u8]], notes: &[Note], out: &mut [u8]) -> Option<
         Some(())
     };
     add(NAME)?;
-    let last = (!notes.is_empty()).then_some((NOTES, notes.len().checked_mul(NOTE)?));
-    add(&u32::try_from(segments.len() + usize::from(last.is_some())).ok()?.to_le_bytes())?;
+    let last = [(NOTES, notes.len().checked_mul(NOTE)?), (PLACES, places.len())].into_iter().filter(|p| p.1 > 0);
+    add(&u32::try_from(segments.len() + last.clone().count()).ok()?.to_le_bytes())?;
     add(&[0; 4])?;
     for (kind, len) in segments.iter().map(|s| (SEGMENT, s.len())).chain(last) {
         add(&[kind, 0, 0, 0])?;
@@ -318,7 +326,23 @@ pub fn write_body(segments: &[&[u8]], notes: &[Note], out: &mut [u8]) -> Option<
     }
     segments.iter().try_for_each(|s| add(s))?;
     notes.iter().try_for_each(|n| add(&n.write()))?;
+    add(places)?;
     Some(used)
+}
+
+/// Where the places lie in a chapter, from its first bytes: `Ok(from..to)`, or how many of the first bytes are needed to tell.
+/// `None`: these are no first bytes of a chapter.
+pub(crate) fn places_at(start: &[u8], len: u64) -> Option<Result<core::ops::Range<u64>, u64>> {
+    let (head, rest) = start.split_first_chunk::<HEAD>()?;
+    let parts = u32_at(head, 8) as usize;
+    let need = (parts as u64) * 8 + HEAD as u64;
+    if !head.starts_with(NAME) || need > len {
+        return None;
+    }
+    let Some(parts) = rest.as_chunks::<8>().0.get(..parts) else { return Some(Err(need)) };
+    let places = parts.last().filter(|p| kind(p) == PLACES).map_or(0, |p| u64::from(u32_at(p, 4)));
+    // they are the last part
+    Some(Ok(len.checked_sub(places).filter(|from| *from >= need)?..len))
 }
 
 fn kind(part: &[u8; 8]) -> u8 {
@@ -333,6 +357,7 @@ pub struct Body<'a> {
     parts: &'a [[u8; 8]],
     segments: &'a [u8],
     notes: &'a [[u8; NOTE]],
+    places: &'a [u8],
 }
 
 impl<'a> Body<'a> {
@@ -348,16 +373,26 @@ impl<'a> Body<'a> {
             (head.starts_with(NAME) && u32_at(head, 12) == 0 && parts.iter().all(|p| get(p, 1) == [0; 3])).then_some((parts, rest))
         };
         let (parts, rest) = open().ok_or(SegmentError::Damaged)?;
-        if parts.iter().any(|p| ![SEGMENT, NOTES].contains(&kind(p))) {
+        if parts.iter().any(|p| ![SEGMENT, NOTES, PLACES].contains(&kind(p))) {
             return Err(SegmentError::Layout);
         }
+        let all = parts.len();
         let open = || {
+            let (parts, named) = match parts.split_last() {
+                Some((p, before)) if kind(p) == PLACES => (before, u32_at(p, 4) as usize),
+                _ => (parts, 0),
+            };
+            let (rest, places) = rest.split_at_checked(rest.len().checked_sub(named)?)?;
+            // an empty part is never written
+            if places.is_empty() && parts.len() < all {
+                return None;
+            }
             let (segments, noted) = parts.split_at_checked(parts.iter().take_while(|p| kind(p) == SEGMENT).count())?;
             let long = |parts: &[[u8; 8]]| usize::try_from(parts.iter().map(|p| u64::from(u32_at(p, 4))).sum::<u64>()).ok();
             let (bytes, rest) = rest.split_at_checked(long(segments)?)?;
             let (notes, left) = rest.as_chunks();
             // the notes stand once, at the end, and only when there are some
-            (left.is_empty() && noted.len() == usize::from(!notes.is_empty()) && long(noted)? == rest.len()).then_some(Body { parts: segments, segments: bytes, notes })
+            (left.is_empty() && noted.iter().all(|p| kind(p) == NOTES) && noted.len() == usize::from(!notes.is_empty()) && long(noted)? == rest.len()).then_some(Body { parts: segments, segments: bytes, notes, places })
         };
         open().ok_or(SegmentError::Damaged)
     }
@@ -385,6 +420,10 @@ impl<'a> Body<'a> {
             _ => unknown,
         });
         segments.chain(notes).fold(Times::NONE, Times::join)
+    }
+    /// What the numbers in its events stand for. After a damaged one there are no more.
+    pub fn places(&self) -> impl Iterator<Item = Result<Named<'a>, SegmentError>> + use<'a> {
+        crate::named::read(self.places).map(|p| p.map_err(|()| SegmentError::Damaged))
     }
     pub fn notes(&self) -> impl Iterator<Item = Result<Note, SegmentError>> + use<'a> {
         self.notes.iter().map(|n| Note::read(n).ok_or(SegmentError::Damaged))

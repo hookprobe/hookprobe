@@ -324,5 +324,5 @@ fn every_number_is_accounted_for() {
 #[test]
 fn the_size_that_the_documentation_names() {
     let each = (size_of::<Intake<1025>>() - size_of::<Intake<1>>()) / 1024;
-    assert_eq!(each, 440);
+    assert_eq!(each, 528);
 }

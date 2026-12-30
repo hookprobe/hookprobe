@@ -96,7 +96,43 @@ Three ways to make one film were drawn and compared ([the benchmark](../research
 1. **`ethernet-passage`, `particle`, `detection-layers`, `evidence-graph` and `signal-journey` are approved** ([the pull request](https://github.com/hookprobe/hookprobe/pull/3345)), under the same rule.
 2. **The camera of `macro-dive` comes to rest** in place of stopping with a jerk. The operator saw both versions first. The words and the picture are the same, so the approval holds.
 
+## Decided by the operator, 2026-12-30: how a film is made well
+
+The operator said that our films look like drafts, gave five principles and a strict order of work, and allowed us to change how the engine makes films.
+
+1. **The principles are numbers.** Two curves, the step between things that arrive, room, the free edge, time to read, a camera without a step and an end with momentum are in `craft` of
+   [`motion.json`](../../brand/motion.json). [The motion chapter](../../brand/10-motion.md#craft) explains them, and `tools/brand/film_craft.py` reads them.
+2. **The order is strict:** take the reference apart, write the beat sheet, build from parts with the numbers in one place, ask the film before a person sees it.
+3. **The last step is a program.** `library.py review ID` builds the scene of an example without drawing it and says in about a second what is wrong. It is a tool and no gate: an approved film that it
+   faults stays as it is, and the operator sees the finding.
+4. **What exists does not change.** `film_moves.py`, `film_kit.py` and the approved entries are as they were. A new film takes its curves from `film_craft.py`.
+5. **One point is left out: a glow that pulses during a hold.** The brand has no glow. A hold lives by a slow drift, by the grid that breathes, or by a camera that comes a little nearer. The operator can decide otherwise.
+
+## Decided by the operator, 2026-12-30: how a film is lit
+
+We first answered "our films look like drafts" with a look that changed how light is calculated and what a surface is made of, and kept the lamps and the shapes. The operator saw its pictures, said that
+they looked like the first draft, and then that they did not like the look. The operator asked us to take the references apart first.
+
+1. **That look is taken out:** `finish` in `motion.json`, `film_real.py` and `render --finish`. No entry was tested with it.
+2. **Light is where the lamps stand.** The films that look real do not light their subject from the front, and they are not evenly bright. Seven rules and the numbers of one light, `night`, are `light` in
+   [`motion.json`](../../brand/motion.json): a lamp above and behind, a dark picture in the colour of our ground, one warm light, a ground that mirrors, an open lens, light that answers, and one job for
+   every lamp. [The motion chapter](../../brand/10-motion.md#light) shows them, and [what we found](../research/motion-design-library-2026-12.md#7-why-our-films-looked-like-drafts) says where they come from.
+3. **One still came first.** The operator saw one still in this light beside the first draft, said that it fits the brief, and asked for it to be built in.
+4. **It is a part of its own.** `tools/brand/film_light.py` has the stage `Night` and the first example, [`one-light-at-night`](../../brand/records/techniques/one-light-at-night.json). An example names
+   its light, and `library.py render` draws it that way. `film_kit.py`, `film_examples.py` and the fingerprint of every approved entry are as they were.
+5. **A cut is asked for its speed.** `library.py review` measures a film on its own stage, does not take a cut for a movement, and says when a shot is cut while its camera has nearly stopped.
+6. **The operator saw the test film and said that it fits.** `one-light-at-night` is tested, from sixteen of its pictures and from numbers.
+7. **Nothing is approved by this.** `light` is proposed, and the approval of the entry is a decision of its own.
+
 ## Open for the operator
 
 1. **The other techniques:** ten are tested and wait for a yes, one by one. We propose to drop `cause-to-effect`: the device does not know what led to what.
 2. **Light in the air** (`light-in-air`) meets our rule against glow. It stays an idea until the operator says if such light is allowed for hardware.
+3. **The approved films keep the light they have.** One of them in the light of 2026-12-30 is another picture, so each needs a new yes. The hardware films need a light of their own first: `night`
+   is built for the dot field.
+4. **A film drawn by a page alone,** for words, numbers and data. It would be a third way beside the two of 2026-12-29. A trial exists outside the repository; nothing of it is in the engine.
+5. **Three approved films do not keep the new free edge,** and one of them shows two words too briefly: `detection-layers`, `evidence-graph`, `mission-control-reveal`. They stay as they are. A repair
+   changes the picture, so it needs a new yes.
+6. **True detail of the device.** The board in our films is built by hand from the datasheet. It has the right parts at the right places, and no markings, pins or tracks. The maker's drawing of the board
+   would give them. That is a file to download, with a licence to read first.
+7. **A course about light that costs money,** and a guide that asks for an e-mail address. The operator named both as sources. Nothing was bought and no address was given: both are the operator's to decide.

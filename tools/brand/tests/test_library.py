@@ -16,6 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
 import bench  # noqa: E402
+import film_craft  # noqa: E402
 import library  # noqa: E402
 import lint  # noqa: E402
 import records  # noqa: E402
@@ -159,9 +160,125 @@ class OurOwn(unittest.TestCase):
         self.assertEqual([k for k, r in te.load(ROOT).items() if r["state"] == "approved" and not r.get("approval")], [])
 
     def test_every_example_has_an_entry(self):
-        listed = set(re.findall(r'"([a-z-]+)": [a-z_]+[,}]', lint.read(ROOT, "tools/brand/film_examples.py").split("EXAMPLES = ")[1]))
-        self.assertEqual(listed, {r["example"]["name"] for r in te.load(ROOT).values() if r.get("example")})
+        named = [r["example"] for r in te.load(ROOT).values() if r.get("example")]
+        listed = set()
+        for file in {e["file"] for e in named} | {"tools/brand/film_examples.py"}:           # an example may stand in a file of its own, such as film_light.py
+            listed |= set(re.findall(r'"([a-z-]+)": [a-z_]+[,}]', lint.read(ROOT, file).split("EXAMPLES = ")[1].split("\n\n")[0]))
+        self.assertEqual(listed, {e["name"] for e in named})
         self.assertGreaterEqual(len(listed), 12)
+
+    def test_a_film_calls_an_attack_what_the_detector_calls_one(self):
+        """The films show a hundred doors because the product counts to a hundred. When the product changes its number, the films are wrong, and this says so."""
+        sure = int(re.search(r"SCAN_PORTS_CONFIRM: u64 = (\d+);", lint.read(ROOT, "os/kernel/kernel/src/ratelimit.rs"))[1])
+        tried = {}
+        for _, who, port in json.loads(lint.read(ROOT, "brand/films/data/connections.json"))["records"]:
+            tried.setdefault(who, set()).add(port)
+        self.assertEqual([who for who, ports in tried.items() if len(ports) >= sure], ["203.0.113.7"])
+        self.assertLess(sorted(len(p) for p in tried.values())[-2], 10)      # and nobody else comes near it
+        code = lint.read(ROOT, "tools/brand/film_examples.py")
+        self.assertIn(f"n, whole, off = {sure}, ", code)
+        self.assertIn(f"len(tried[who]) == {sure}:", code)
+        self.assertIn(f"used[full] < {sure}:", code)
+
+    def test_the_curves_of_craft_arrive_and_never_go_past(self):
+        n = film_craft.craft(ROOT)
+        self.assertEqual(set(n), {"settle", "camera", "stagger", "push", "air", "margin", "hold", "phone", "step", "cut"})
+        for name in ("settle", "camera"):
+            f = film_craft.curve(name, ROOT)
+            way = [f(i / 200) for i in range(-20, 221)]
+            self.assertEqual((way[0], f(0), f(1), way[-1]), (0.0, 0.0, 1.0, 1.0), name)
+            self.assertTrue(all(b >= a - 1e-9 for a, b in zip(way, way[1:])), name)     # it never comes back
+            self.assertLessEqual(max(way), 1.0, name)                                  # and nothing of ours overshoots
+        self.assertGreater(film_craft.settle(0.1, 0, 0.5), 0.6)                         # fast at first: a fifth of the time, most of the way
+        self.assertAlmostEqual(film_craft.glide(1.5, 1, 2), 0.5, places=6)              # the camera's curve is the same from both ends
+        self.assertLess(film_craft.glide(1.1, 1, 2), 0.05)
+        self.assertAlmostEqual(film_craft.bezier(0, 0, 1, 1)(0.3), 0.3, places=6)
+        with self.assertRaises(ValueError):
+            film_craft.bezier(1.2, 0, 0.3, 1)
+
+    def test_things_of_a_group_begin_one_after_another(self):
+        low, high = (ms / 1000 for ms in film_craft.craft(ROOT)["stagger"])
+        self.assertEqual(film_craft.stagger(0), 0)
+        self.assertTrue(low <= film_craft.stagger(1) <= high)
+        for fps in (24, 25, 30, 60):
+            step = film_craft.stagger(1, fps)
+            self.assertAlmostEqual(step * fps, round(step * fps))                       # whole pictures
+            self.assertGreaterEqual(step * fps, 1)                                      # and never in the same picture
+        self.assertAlmostEqual(film_craft.stagger(3, 30), 0.1)
+
+    def test_a_film_is_asked_before_a_person_sees_it(self):
+        n = film_craft.craft(ROOT)
+        word = lambda text, a, b, box, phone=14: {"text": text, "from": a, "to": b, "box": box, "phone": phone}
+        good = {"words": [word("Sample data", 0, 3, [0.12, 0.8, 0.4, 0.88]), word("100 different ports", 1, 3.2, [0.6, 0.12, 0.88, 0.2])], "overlaps": [],
+                "camera": {"peak": 0.5, "step": 0.06, "at": 2.0, "end": 0.0, "rests": [[4.0, 4.6]]}, "air": [0.9, 0.5, 0.31, 0.6]}
+        self.assertEqual([r[0] for r in film_craft.judge(good, n) if r[3] is not True], [])
+        failing = lambda change: [r[0] for r in film_craft.judge({**copy.deepcopy(good), **change}, n) if r[3] is False]
+        self.assertEqual(failing({"words": [word("Too near", 0, 3, [0.05, 0.5, 0.3, 0.6])]}), ["Edge"])
+        self.assertEqual(failing({"words": [word("Low", 0, 3, [0.2, 0.85, 0.5, 0.93])]}), ["Edge"])
+        self.assertEqual(failing({"overlaps": [["Sample data", "100 different ports"]]}), ["Overlap"])
+        self.assertEqual(failing({"words": [word("A flood?", 1.0, 2.4, [0.3, 0.4, 0.5, 0.5])]}), ["Time to read"])              # two words: a second and two thirds
+        self.assertEqual(failing({"words": [word("Go", 1.0, 2.1, [0.3, 0.4, 0.5, 0.5])]}), ["Time to read"])                    # and never under 1.2 s
+        self.assertEqual(failing({"words": [word("Small", 0, 3, [0.3, 0.4, 0.5, 0.5], 9)]}), ["Phone"])
+        self.assertEqual(failing({"camera": {**good["camera"], "step": 0.52}}), ["Camera"])                                    # the jerk that macro-dive had
+        self.assertEqual(failing({"camera": {**good["camera"], "end": 0.2}}), ["Last picture"])                                # it brakes when the film ends
+        self.assertEqual(failing({"camera": {**good["camera"], "end": 0.8}}), [])                                              # a cut that still moves
+        self.assertEqual(failing({"air": [0.9, 0.5, 0.24, 0.6]}), ["Room"])
+        held = film_craft.judge({**good, "camera": {**good["camera"], "rests": [[2.0, 4.6]]}}, n)
+        self.assertEqual([r[3] for r in held if r[0] == "Hold"], [None])                                                       # only a person sees whether the picture lives
+        without = {"words": [word("One", 0, 3, [0.1, 0.1, 0.3, 0.2]), word("Two", 1, 4, [0.2, 0.15, 0.4, 0.25])]}             # no Blender measured it: the boxes decide
+        self.assertEqual([r[0] for r in film_craft.judge(without, n) if r[3] is False], ["Overlap"])
+
+    def test_the_review_reads_every_number_from_the_data(self):
+        """A number that stands only in the code is a second source. The questions take theirs from motion.json."""
+        code = lint.read(ROOT, "tools/brand/film_craft.py")
+        judge = code.split("def judge")[1]
+        for name in ("margin", "hold", "phone", "step", "cut", "push", "air"):
+            self.assertIn(f'n["{name}"]', judge.replace("n['" + name + "']", f'n["{name}"]'), name)
+        self.assertEqual(re.findall(r"cubic|0\.16|0\.65", code.split('"""', 2)[2].replace("cubic-bezier(x1, y1, x2, y2)", "")), [])
+        self.assertIn("film_review.py", lint.read(ROOT, "tools/brand/library.py"))
+
+    def test_a_light_is_data_and_every_lamp_has_a_job(self):
+        """An example that names a `light` of brand/motion.json is drawn in it. The numbers stand in the data, each lamp says what it
+        is for, none stands beside the camera, and the films that the operator approved do not know that this file exists."""
+        light = json.loads(lint.read(ROOT, "brand/motion.json"))["light"]
+        self.assertEqual(light["state"], "proposed")                                  # the operator saw one still of it. No film with it is approved
+        self.assertNotIn("finish", json.loads(lint.read(ROOT, "brand/motion.json")))  # the look that the operator did not like is gone
+        self.assertFalse(os.path.exists(os.path.join(ROOT, "tools/brand/film_real.py")))
+        night = light["night"]
+        self.assertEqual((night["size"], night["view"]), ([1920, 1080], "Standard"))  # the only view in which a colour of ours stays exact
+        self.assertTrue(0 < night["white"] <= 0.02 and 16 <= night["samples"] <= 512 and 0 < night["noise"] < 0.2)
+        for lamp in night["lamps"]:
+            self.assertTrue(lamp["job"].strip() and lamp["on"] in ("things", "ground"), lamp["id"])
+            self.assertGreater(lamp["at"][1], lamp["to"][1], lamp["id"])              # it stands behind what it lights: the camera looks along +y
+            self.assertGreater(lamp["at"][2], 0, lamp["id"])                          # and above it
+        for part in ("horizon", "ground", "things", "lit"):
+            self.assertTrue(night[part]["job"].strip(), part)
+        self.assertEqual({r["id"] for r in light["rules"]}, {"behind", "dark", "warm", "mirror", "depth", "answer", "job"})
+        code, lib = lint.read(ROOT, "tools/brand/film_light.py"), lint.read(ROOT, "tools/brand/library.py")
+        made = code.split("class Night(Stage):")[1].split("\ndef one_light")[0]
+        self.assertEqual(re.findall(r"(?:energy|size|spread|samples|adaptive_threshold|sample_clamp_indirect) = \d", made), [])      # no number of the light is written into the code
+        self.assertIn("visible_glossy = False", made)                                 # a mirror image is never brighter than the thing
+        self.assertIn("light_linking.receiver_collection", made)                      # the ground mirrors: the lamp behind lights the things only
+        self.assertIn('d.use = d.type != "CPU"', made)                                # others share the computer
+        self.assertIn('print("SCENE done"', code)                                     # film.py takes any other last word for a break, and draws the last picture for ever
+        for kept in ("film_kit.py", "film_examples.py", "techniques.py"):
+            self.assertNotIn("film_light", lint.read(ROOT, "tools/brand/" + kept), kept)      # an approved example is drawn as before, and its fingerprint is as before
+        self.assertIn('job.get("light")', lib)
+        entry = te.load(ROOT)["one-light-at-night"]
+        self.assertEqual((entry["example"]["light"], entry["example"]["file"]), ("night", "tools/brand/film_light.py"))
+        self.assertIsNotNone(te.code(ROOT, entry["example"]))                         # its code has a fingerprint, like every other example
+
+    def test_a_cut_is_asked_for_its_speed(self):
+        """A film may be cut. The review does not take the cut for a movement, and asks whether the camera moved when it came."""
+        rows = {r[0]: r for r in film_craft.judge({"words": [], "camera": {"peak": 0.1, "step": 0.0, "at": 1.0, "end": 0.0, "rests": [], "cuts": [{"at": 6.0, "speed": 0.17}]}})}
+        self.assertIs(rows["Cut"][3], False)
+        self.assertIn("17% at 6.00 s", rows["Cut"][2])
+        rows = {r[0]: r for r in film_craft.judge({"words": [], "camera": {"peak": 0.1, "step": 0.0, "at": 1.0, "end": 0.0, "rests": [], "cuts": [{"at": 6.0, "speed": 0.42}]}})}
+        self.assertIs(rows["Cut"][3], True)
+        self.assertNotIn("Cut", {r[0] for r in film_craft.judge({"words": [], "camera": {"peak": 0.1, "step": 0.0, "at": 1.0, "end": 0.0, "rests": []}})})
+        review = lint.read(ROOT, "tools/brand/film_review.py")
+        self.assertIn('getattr(made, "STAGE", Stage)', review)                        # a file with a stage of its own is measured on that stage
+        self.assertIn('getattr(s, "cuts", ())', review)
 
     def test_sound_is_only_tested_when_somebody_heard_it(self):
         self.assertEqual({r["state"] for r in te.load(ROOT).values() if r["category"] == "sound"}, {"proposed"})

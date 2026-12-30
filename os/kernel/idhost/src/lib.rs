@@ -22,6 +22,8 @@
 //!    the one of [`Host::owner`], which may be a newer one than that of [`Host::start`].
 //! 5. Tell a stranger only "refused". The reasons come out of [`Host::event`]; [`Event::alert`] says which of them somebody
 //!    must be told about at once.
+//!    [`Host::enter`] asks for the signature of the touch that enrolled: the visitor's number alone is no secret, because another
+//!    site of the same domain can plant a cookie.
 //! 6. Give the clock only when it is set and a second source agrees, otherwise `None`. Without a clock nobody is in and nothing
 //!    changes; so the owner's own way to the device must not lead through here.
 //! 7. Say with [`Host::not_permitted`] when a role does not allow something elsewhere in the product.
@@ -50,7 +52,7 @@ pub mod record;
 pub mod watch;
 
 use heqk_iam::{Author, Desk, Ended, Refusal, Session, Step, Time, Visitor, Waiting, Why, ANSWER_SECS};
-use heqk_idlog::{Change, Head, Log, Memory, Op, Passkey, Proof, Refused, Role, Site, Touch, MAX_RECORD, OWNER};
+use heqk_idlog::{Change, Head, Log, Memory, Op, OwnerAsked, Passkey, Proof, Refused, Role, Site, Touch, MAX_RECORD, OWNER};
 use heqk_idstore::{CustomerKey, Kind, Reply, Request, MAX_NAME, SEAL};
 use sha2::{Digest, Sha256};
 use watch::{Finding, Seen, Watch};
@@ -184,6 +186,10 @@ pub enum What {
     HardwareOnly,
     /// Another owner key counts from now on.
     NewOwner,
+    /// The old one is said to be lost, and another one takes its place in [`heqk_idlog::OWNER_WAIT_SECS`].
+    OwnerAsked,
+    /// That was stopped.
+    OwnerKept,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -215,7 +221,8 @@ impl Event {
     pub fn alert(&self) -> bool {
         match self {
             Event::Stopped(_) | Event::Resumed(_) | Event::Attack(_) => true,
-            Event::Changed { by, admin_less, .. } => *by == OWNER || *admin_less,
+            // Somebody gets in, an owner key may change, or something cannot be undone: a device that was left open is enough for it.
+            Event::Changed { by, what, admin_less, .. } => *by == OWNER || *admin_less || matches!(what, What::Invited | What::Recovered | What::HardwareOnly | What::OwnerAsked | What::OwnerKept | What::NewOwner),
             Event::Refused(r) => match r.why {
                 // with a name it is an attack as well, and told there
                 Why::CopiedKey => r.user.is_none(),
@@ -321,6 +328,8 @@ struct Open {
 struct Fresh {
     visitor: [u8; 16],
     digest: [u8; 32],
+    /// Of the signature of their touch.
+    touch: [u8; 32],
     session: Session,
 }
 
@@ -398,6 +407,8 @@ fn told(c: &Change) -> (u64, What) {
         Op::Review => (c.author, What::Reviewed),
         Op::HardwareOnly => (c.author, What::HardwareOnly),
         Op::NewOwner { .. } => (c.author, What::NewOwner),
+        Op::AskOwner { .. } => (c.author, What::OwnerAsked),
+        Op::KeepOwner => (c.author, What::OwnerKept),
     }
 }
 
@@ -531,6 +542,12 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
     /// The owner key that counts now. `None`: not known yet.
     pub fn owner(&self) -> Option<&[u8; 32]> {
         self.complete.then(|| self.log.owner()).flatten()
+    }
+
+    /// The person whom the owner key alone may let in again ([`Log::way_back`]). A service that offers that to somebody who has
+    /// shown the owner key and nothing else offers it for this person only, or a copy of the key would be a way to one more admin.
+    pub fn way_back(&self) -> Option<u64> {
+        self.complete.then(|| self.log.way_back()).flatten()
     }
 
     // ------------------------------------------------------------ what the caller does for it
@@ -865,15 +882,19 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
     }
 
     /// Sign in with the touch that approved one's own enrolment, instead of one more: once, from the same browser, within
-    /// [`ANSWER_SECS`] of it, and only after the change is written ([`No::Busy`] until then: ask again). `token`: as in
-    /// [`sign_in`](Self::sign_in). [`No::NotSignedIn`]: sign in the usual way.
-    pub fn enter(&mut self, v: Visitor, time: Time, token: &[u8; 32]) -> Result<(u64, Role), No> {
+    /// [`ANSWER_SECS`] of it, and only after the change is written ([`No::Busy`] until then: ask again). `signature`: the one of
+    /// that touch, which only that browser has. `token`: as in [`sign_in`](Self::sign_in). [`No::NotSignedIn`]: sign in the usual way.
+    pub fn enter(&mut self, v: Visitor, signature: &[u8], time: Time, token: &[u8; 32]) -> Result<(u64, Role), No> {
         self.known()?;
-        let Some(fresh) = self.fresh.as_ref().filter(|f| f.visitor == v.id() && f.session.age(time) < ANSWER_SECS) else { return Err(No::NotSignedIn) };
-        if self.pending.is_some_and(|p| p.digest == fresh.digest) {
+        let fresh = self.fresh.as_ref().filter(|f| f.visitor == v.id() && f.session.age(time) < ANSWER_SECS);
+        let Some((touch, digest, mut session)) = fresh.map(|f| (f.touch, f.digest, f.session)) else { return Err(No::NotSignedIn) };
+        if touch != hash(signature) {
+            self.saw(Seen::Refused, v, time); // somebody has this visitor's number and nothing else
+            return Err(No::NotSignedIn);
+        }
+        if self.pending.is_some_and(|p| p.digest == digest) {
             return Err(No::Busy);
         }
-        let mut session = fresh.session;
         let role = session.check(&self.log, time).map_err(No::Ended)?;
         let who = self.admit(session, role, v, time, token)?;
         self.fresh = None;
@@ -1002,9 +1023,14 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
         self.free()?;
         self.not_taken(v, time)?; // before the touch is taken note of, in place of the one that waits
         let author = self.desk.asked(v).map(|(_, c)| c.author).filter(|a| *a != OWNER);
+        let enrolled = self.desk.asked(v).and_then(|(_, c)| Session::enrolled(&c, time));
         let r = self.desk.approve(&mut self.log, v, proof, self.second.as_ref(), time, &self.site.get(), &mut self.record).map_err(|r| Refusal { user: r.user.or(author), ..r });
         let step = self.no(r, v, time)?;
-        self.go_on(step, v, time)
+        let accepted = self.go_on(step, v, time)?;
+        if let (Proof::Enrol(_, t), Accepted::Writing(digest), Some(session)) = (proof, accepted, enrolled) {
+            self.fresh = Some(Fresh { visitor: v.id(), digest, touch: hash(t.signature), session });
+        }
+        Ok(accepted)
     }
 
     /// This visitor's change takes a second admin, and a proposal of somebody else waits for one already. That is not
@@ -1030,6 +1056,11 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
     pub fn take_back(&mut self, token: &[u8; 32], v: Visitor, time: Time) -> Result<(), No> {
         let user = self.session(token, v, time)?.0.user;
         self.second.take_if(|w| w.change().is_some_and(|c| c.author == user)).map(|_| ()).ok_or(No::NothingWaits)
+    }
+
+    /// The caller has no way to a second admin: nothing waits for one any more.
+    pub fn drop_proposal(&mut self) {
+        self.second = None;
     }
 
     /// `shown`: the [`Proposal::digest`] of what this admin was shown.
@@ -1070,16 +1101,12 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
             return Ok(Accepted::WaitsForSecond);
         }
         let adds = matches!(change.op, Op::AddKey { .. });
-        let enrolled = Session::enrolled(&change, time);
         let whom = takes(&change);
         // It always has room: checked above.
         let len = self.key.as_ref().and_then(|k| k.seal(Kind::Change, &self.tenant, change.number, record, &mut self.sealed)).ok_or(SPACE)?;
         self.pending = Some(Pending { digest, whom, len });
         (self.second, self.retry, self.refused) = (None, 0, false);
         self.state = State::Keep(Then::Write);
-        if let Some(session) = enrolled {
-            self.fresh = Some(Fresh { visitor: v.id(), digest, session });
-        }
         if adds {
             self.saw(Seen::KeyAdded(by), v, time);
         }
@@ -1102,6 +1129,21 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
     pub fn people(&mut self, token: &[u8; 32], v: Visitor, time: Time) -> Result<impl Iterator<Item = (u64, Role, u64)> + '_, No> {
         self.looks(token, v, time, PEOPLE)?;
         Ok(self.log.users().map(|(user, role)| (user, role, self.log.confirmed(user).unwrap_or(0))))
+    }
+
+    /// Since when nobody has confirmed the list for everybody in it, for who is an admin for good, and nothing for others. A role
+    /// ends [`heqk_idlog::REVIEW_SECS`] after that. Asking is no attempt at anything, so every page can.
+    pub fn confirmed(&mut self, token: &[u8; 32], v: Visitor, time: Time) -> Result<Option<u64>, No> {
+        let user = self.session(token, v, time)?.0.user;
+        let admin = self.log.users().any(|u| u == (user, Role::Admin));
+        Ok(self.log.users().filter_map(|(u, _)| self.log.confirmed(u)).min().filter(|_| admin))
+    }
+
+    /// Somebody has asked for a new owner key without the old one. For everybody who is in: show it on every page, with who, when
+    /// and until when it can be stopped.
+    pub fn owner_asked(&mut self, token: &[u8; 32], v: Visitor, time: Time) -> Result<Option<OwnerAsked>, No> {
+        self.session(token, v, time)?;
+        Ok(time.clock.and_then(|now| self.log.owner_asked(now)))
     }
 
     /// The passkeys of this person, and whether this session came with each: one's own, or anybody's for who may see the list of
