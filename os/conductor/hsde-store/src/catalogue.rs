@@ -9,17 +9,19 @@
 //! - **by age** ([`Catalogue::age`]), measured from the moment before the oldest event of a chapter came in, by the clock of this
 //!   machine. The times that events carry are not asked: somebody who sends events could otherwise make them last or vanish;
 //! - **for want of room** when a new chapter comes: the oldest chapter of the tenant that has the most, so one tenant cannot push out
-//!   the past of another;
+//!   the past of another. **Nor can one device push out that of the others:** while the companions ([`crate::chapter::Loud`]) have more
+//!   than a quarter of what this tenant has, one of them goes in its place, the one with the most pages for its time and age. So what
+//!   was written ten times as fast stays a tenth as long, and all of it goes sooner than a chapter of the others;
 //! - **a person or device** by [`Catalogue::replace`]: the same chapter, written anew without them.
 //!
 //! **A cut at any write is harmless.** New things are written under names that nothing uses, then the list, then the head, and only
 //! then is anything removed. Whatever the head does not lead to is removed at the next start. This holds even on a disk that keeps
 //! only some first part of the writes; HPSF keeps all or none.
 //!
-//! **Encryption** is around this, by whoever holds the key: it seals each thing under its name, so that one cannot stand in for
-//! another. A name is used again only if what had it never lasted; so it must not serve as a nonce.
+//! **Encryption** is around this ([`crate::seal`]): each page is sealed under its name, so that one cannot stand in for another. A name
+//! is used again only if what had it never lasted; so it must not serve as a nonce.
 //!
-//! **The layout is a lasting one** (`HSDECAT1`, 2026-12-30), like those of [`crate::log`] and [`crate::segment`]; `tests/lasting.rs` holds
+//! **The layout is a lasting one** (`HSDECAT2`, 2026-12-30), like those of [`crate::log`] and [`crate::segment`]; `tests/lasting.rs` holds
 //! every later HSDE to it. Thing 0 is the head:
 //!
 //! | Bytes | |
@@ -28,22 +30,24 @@
 //! | 32, 36 | chapters, 1 when the next field is known |
 //! | 40 | when the last chapters were sealed |
 //!
-//! The list has 96 bytes for each chapter: place, from, to, length, first time, since, earliest, latest, tenant, sources, flags, end.
+//! The list has 96 bytes for each chapter: place, from, to, length, first time, since, earliest, latest, tenant, sources, flags (1 a first time, 2 a moment,
+//! 4 something without a time, 8 a companion), end. A companion stands directly behind its chapter.
 
 use crate::chapter::{Body, Chapter, Place, PLACE};
-use crate::log::{get, named, put, u32_at, u64_at, Page, PAGE};
+use crate::log::{get, named, put, u32_at, u64_at, Got, Page, PAGE};
+use crate::seal::DATA;
 use crate::segment::Times;
 
-const MAGIC: &[u8; 8] = b"HSDECAT1";
+const MAGIC: &[u8; 8] = b"HSDECAT2";
 const ROW: usize = 64 + 4 + PLACE;
-const PER_PAGE: usize = PAGE / ROW;
+const PER_PAGE: usize = DATA / ROW;
 
 /// What holds the things. Each has a number and pages from 0.
 pub trait Shelf {
     type Error;
-    /// `false` when nothing was put there.
-    fn get(&mut self, thing: u64, page: u64, out: &mut Page) -> Result<bool, Self::Error>;
-    fn put(&mut self, thing: u64, page: u64, from: &Page) -> Result<(), Self::Error>;
+    /// `tenant`: whose chapter it is, for its key; `None` for the head and the list, which are about all.
+    fn get(&mut self, thing: u64, page: u64, tenant: Option<u16>, out: &mut Page) -> Result<Got, Self::Error>;
+    fn put(&mut self, thing: u64, page: u64, tenant: Option<u16>, from: &Page) -> Result<(), Self::Error>;
     /// The whole thing. It is no error when there is none.
     fn remove(&mut self, thing: u64) -> Result<(), Self::Error>;
     /// The thing with the smallest number above this one.
@@ -96,14 +100,16 @@ pub struct Row {
     /// The earliest and the latest time in it ([`Body::times`]), so that a question can pass it by. `undated` is 1 when something in it
     /// has no time.
     pub times: Times,
+    /// The companion of the chapter before it.
+    pub loud: bool,
 }
 
 impl Row {
-    const NONE: Row = Row { thing: 0, tenant: 0, sources: 0, from: 0, to: 0, len: 0, first: None, end: Place::NONE, since: None, times: Times::NONE };
+    const NONE: Row = Row { thing: 0, tenant: 0, sources: 0, from: 0, to: 0, len: 0, first: None, end: Place::NONE, since: None, times: Times::NONE, loud: false };
 
     /// Pages that its bytes use.
     pub fn pages(&self) -> u64 {
-        self.len.div_ceil(PAGE as u64)
+        self.len.div_ceil(DATA as u64)
     }
     fn write(&self) -> [u8; ROW] {
         let mut b = [0; ROW];
@@ -111,7 +117,7 @@ impl Row {
             put(&mut b, i * 8, v.to_le_bytes());
         }
         put(&mut b, 64, self.tenant.to_le_bytes());
-        put(&mut b, 66, [self.sources, u8::from(self.first.is_some()) | u8::from(self.since.is_some()) << 1 | (self.times.undated as u8) << 2]);
+        put(&mut b, 66, [self.sources, u8::from(self.first.is_some()) | u8::from(self.since.is_some()) << 1 | (self.times.undated as u8) << 2 | u8::from(self.loud) << 3]);
         put(&mut b, 68, self.end.write());
         b
     }
@@ -129,6 +135,7 @@ impl Row {
             tenant: u16::from_le_bytes(get(b, 64)),
             sources,
             end: Place::read(&get(b, 68))?,
+            loud: flags & 8 != 0,
         })
     }
 }
@@ -169,11 +176,15 @@ impl<const N: usize> Catalogue<N> {
     pub fn open<S: Shelf>(shelf: &mut S, room: u64, now: Option<u64>) -> Result<Self, CatalogueError<S::Error>> {
         let mut c = Catalogue { room, rows: [Row::NONE; N], len: 0, list: 0, next: 1, sealed: 0, at: now, stale: false };
         let mut b = [0; PAGE];
-        if !shelf.get(0, 0, &mut b)? {
+        let got = shelf.get(0, 0, None, &mut b)?;
+        if got == Got::Broken {
+            return Err(Damaged);
+        }
+        if got == Got::Nothing {
             if shelf.after(0)?.is_some() {
                 return Err(Damaged);
             }
-            shelf.put(0, 0, &c.head())?;
+            shelf.put(0, 0, None, &c.head())?;
             shelf.commit()?;
             return Ok(c);
         }
@@ -187,7 +198,7 @@ impl<const N: usize> Catalogue<N> {
             return Err(Damaged);
         }
         for (page, rows) in (0..).zip(c.rows.get_mut(..c.len).ok_or(Room)?.chunks_mut(PER_PAGE)) {
-            if !shelf.get(c.list, page, &mut b)? {
+            if shelf.get(c.list, page, None, &mut b)? != Got::Page {
                 return Err(Damaged);
             }
             for (to, from) in rows.iter_mut().zip(b.as_chunks().0) {
@@ -220,15 +231,16 @@ impl<const N: usize> Catalogue<N> {
     }
 
     /// Keep the next chapter of each tenant, all of the same pages of the log, with their bytes. A tenant that has chapters must be
-    /// among them, also when nothing of it came. How many old chapters went to make room.
+    /// among them, also when nothing of it came. A companion follows its chapter and is the same but for its bytes. How many old chapters went to make room.
     pub fn add<S: Shelf>(&mut self, shelf: &mut S, now: Option<u64>, new: &[(Chapter, &[u8])]) -> Result<usize, CatalogueError<S::Error>> {
         self.fresh()?;
         let to = new.first().ok_or(Chapters)?.0.to;
-        let twice = new.iter().enumerate().any(|(i, (c, _))| new.iter().take(i).any(|(d, _)| c.tenant == d.tenant));
-        if to <= self.sealed || twice || new.iter().any(|(c, _)| (c.from, c.to) != (self.sealed, to)) || self.rows().iter().any(|r| !new.iter().any(|(c, _)| c.tenant == r.tenant)) {
+        let twice = new.iter().enumerate().any(|(i, (c, _))| new.iter().take(i).any(|(d, _)| (c.tenant, c.loud) == (d.tenant, d.loud)));
+        let alone = new.iter().enumerate().any(|(i, (c, _))| c.loud && !i.checked_sub(1).and_then(|i| new.get(i)).is_some_and(|(d, _)| Chapter { loud: true, ..*d } == *c));
+        if to <= self.sealed || twice || alone || new.iter().any(|(c, _)| (c.from, c.to) != (self.sealed, to)) || self.rows().iter().any(|r| !new.iter().any(|(c, _)| c.tenant == r.tenant)) {
             return Err(Chapters);
         }
-        let need = new.iter().map(|(_, b)| b.len().div_ceil(PAGE) as u64).sum::<u64>();
+        let need = new.iter().map(|(_, b)| b.len().div_ceil(DATA) as u64).sum::<u64>();
         if need > self.room || new.len() > N {
             return Err(Room);
         }
@@ -236,12 +248,14 @@ impl<const N: usize> Catalogue<N> {
         let mut gone = 0;
         while self.pages() + need > self.room || self.len + new.len() > N {
             let most = self.rows().iter().map(|r| r.tenant).max_by_key(|t| self.used(*t)).ok_or(Room)?;
-            let mut first = true;
-            self.keep(|r| r.tenant != most || !core::mem::take(&mut first));
-            gone += 1;
+            let goes = self.loudest(most, self.len + new.len() > N).or_else(|| self.rows().iter().find(|r| r.tenant == most).copied()).ok_or(Room)?;
+            let before = self.len;
+            // a chapter takes its companion with it
+            self.keep(|r| r.tenant != most || r.to != goes.to || (goes.loud && !r.loud));
+            gone += before - self.len;
         }
         for (c, bytes) in new {
-            let row = Row { thing: self.put(shelf, bytes)?, tenant: c.tenant, sources: c.sources, from: c.from, to, len: bytes.len() as u64, first: c.first, end: c.end, since: self.at, times: times(bytes) };
+            let row = Row { thing: self.put(shelf, c.tenant, bytes)?, tenant: c.tenant, sources: c.sources, from: c.from, to, len: bytes.len() as u64, first: c.first, end: c.end, since: self.at, times: times(bytes), loud: c.loud };
             *self.rows.get_mut(self.len).ok_or(Room)? = row;
             self.len += 1;
         }
@@ -270,12 +284,12 @@ impl<const N: usize> Catalogue<N> {
     pub fn replace<S: Shelf>(&mut self, shelf: &mut S, thing: u64, first: Option<u64>, bytes: &[u8]) -> Result<(), CatalogueError<S::Error>> {
         self.fresh()?;
         let i = self.rows().iter().position(|r| r.thing == thing).ok_or(Unknown)?;
-        let old = self.rows.get(i).map_or(0, Row::pages);
-        if self.pages() - old + bytes.len().div_ceil(PAGE) as u64 > self.room {
+        let (old, tenant) = self.rows.get(i).map_or((0, 0), |r| (r.pages(), r.tenant));
+        if self.pages() - old + bytes.len().div_ceil(DATA) as u64 > self.room {
             return Err(Room);
         }
         self.stale = true;
-        let thing = self.put(shelf, bytes)?;
+        let thing = self.put(shelf, tenant, bytes)?;
         if let Some(r) = self.rows.get_mut(i) {
             *r = Row { thing, first, len: bytes.len() as u64, times: times(bytes), ..*r };
         }
@@ -294,9 +308,9 @@ impl<const N: usize> Catalogue<N> {
     /// One page of them, to its place in `out`.
     pub fn page<S: Shelf>(&self, shelf: &mut S, row: &Row, page: u64, out: &mut [u8]) -> Result<(), CatalogueError<S::Error>> {
         let out = usize::try_from(row.len).ok().and_then(|n| out.get_mut(..n)).ok_or(Room)?;
-        let to = usize::try_from(page).ok().and_then(|p| out.chunks_mut(PAGE).nth(p)).ok_or(Room)?;
+        let to = usize::try_from(page).ok().and_then(|p| out.chunks_mut(DATA).nth(p)).ok_or(Room)?;
         let mut b = [0; PAGE];
-        if !shelf.get(row.thing, page, &mut b)? {
+        if shelf.get(row.thing, page, Some(row.tenant), &mut b)? != Got::Page {
             return Err(Damaged);
         }
         to.iter_mut().zip(b).for_each(|(to, x)| *to = x);
@@ -305,6 +319,26 @@ impl<const N: usize> Catalogue<N> {
 
     fn fresh<E>(&self) -> Result<(), CatalogueError<E>> {
         if self.stale { Err(Reopen) } else { Ok(()) }
+    }
+    /// The companion that goes next, while they have more than a quarter of what the tenant has.
+    fn loudest(&self, tenant: u16, places: bool) -> Option<Row> {
+        let mine = || self.rows().iter().filter(|r| r.tenant == tenant);
+        let share = |size: fn(&Row) -> u64| mine().filter(|r| r.loud).map(size).sum::<u64>().saturating_mul(4) > mine().map(size).sum();
+        if !(share(Row::pages) || places && share(|_| 1)) {
+            return None;
+        }
+        // pages times age, and the time that they cover, both small enough to be multiplied
+        let weight = |r: &Row| {
+            let next = mine().find(|n| n.from >= r.to).map_or(self.at, |n| n.since);
+            let (since, next, now) = (r.since?, next?, self.at?);
+            let ms = |t: u64| u128::from(t.clamp(1, 1 << 44));
+            Some((u128::from(r.pages().clamp(1, 1 << 32)) * ms(now.saturating_sub(since)), ms(next.saturating_sub(since))))
+        };
+        // of two alike the older one; those of unknown age are the oldest of all
+        mine().filter(|r| r.loud).copied().reduce(|a, b| match (weight(&a), weight(&b)) {
+            (Some((a_size, a_time)), Some((b_size, b_time))) if b_size * a_time > a_size * b_time => b,
+            _ => a,
+        })
     }
     fn used(&self, tenant: u16) -> u64 {
         self.rows().iter().filter(|r| r.tenant == tenant).map(Row::pages).sum()
@@ -320,25 +354,26 @@ impl<const N: usize> Catalogue<N> {
         self.len = n;
     }
 
-    /// Every chapter ends where the next one of the same tenant begins, the last one where everything sealed ends; and nothing has two
-    /// places.
+    /// Every chapter ends where the next one of the same tenant begins, the last one where everything sealed ends; a companion stands
+    /// behind its chapter; and nothing has two places.
     fn sound(&self) -> bool {
         let rows = self.rows();
         rows.iter().enumerate().all(|(i, r)| {
             let earlier = rows.get(..i).unwrap_or(&[]);
             let after = earlier.iter().all(|e| e.thing != r.thing && e.to <= r.to);
-            let next = rows.iter().skip(i + 1).find(|n| n.tenant == r.tenant).map_or(self.sealed, |n| n.from);
-            after && (1..self.next).contains(&r.thing) && r.thing != self.list && r.from < r.to && r.to == next
+            let paired = !r.loud || earlier.last().is_some_and(|e| !e.loud && (e.tenant, e.from, e.to) == (r.tenant, r.from, r.to));
+            let next = rows.iter().skip(i + 1).find(|n| n.tenant == r.tenant && !n.loud).map_or(self.sealed, |n| n.from);
+            after && paired && (1..self.next).contains(&r.thing) && r.thing != self.list && r.from < r.to && r.to == next
         })
     }
 
-    fn put<S: Shelf>(&mut self, shelf: &mut S, bytes: &[u8]) -> Result<u64, S::Error> {
+    fn put<S: Shelf>(&mut self, shelf: &mut S, tenant: u16, bytes: &[u8]) -> Result<u64, S::Error> {
         let thing = self.next;
         self.next += 1;
-        for (page, part) in (0..).zip(bytes.chunks(PAGE)) {
+        for (page, part) in (0..).zip(bytes.chunks(DATA)) {
             let mut b = [0; PAGE];
             b.iter_mut().zip(part).for_each(|(to, x)| *to = *x);
-            shelf.put(thing, page, &b)?;
+            shelf.put(thing, page, Some(tenant), &b)?;
         }
         Ok(thing)
     }
@@ -348,9 +383,9 @@ impl<const N: usize> Catalogue<N> {
         self.list = self.next;
         self.next += 1;
         for (page, rows) in (0..).zip(self.rows().chunks(PER_PAGE)) {
-            shelf.put(self.list, page, &list(rows))?;
+            shelf.put(self.list, page, None, &list(rows))?;
         }
-        shelf.put(0, 0, &self.head())?;
+        shelf.put(0, 0, None, &self.head())?;
         self.sweep(shelf)?;
         shelf.commit()?;
         self.stale = false;

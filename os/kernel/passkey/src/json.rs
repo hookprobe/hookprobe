@@ -8,13 +8,14 @@ const MAX_DEPTH: u8 = 4;
 pub struct ClientData<'a> {
     pub kind: &'a str,
     pub challenge: &'a str,
+    /// As it is written, with its escapes: compare with [`is_origin`].
     pub origin: &'a str,
     /// `crossOrigin` is true, or a `topOrigin` is named.
     pub cross_origin: bool,
 }
 
-/// Read the object. `None`: not UTF-8, not JSON, something after it, a known member missing, repeated, escaped or of
-/// the wrong type, or any member name written with an escape (it could hide a known one).
+/// Read the object. `None`: not UTF-8, not JSON, something after it, a known member missing, repeated, of the
+/// wrong type or escaped (the origin is given as it is written), or any member name written with an escape (it could hide a known one).
 pub fn client_data(raw: &[u8]) -> Option<ClientData<'_>> {
     let mut p = Json { rest: core::str::from_utf8(raw).ok()? };
     let (mut kind, mut challenge, mut origin, mut cross, mut top) = (None, None, None, None, None);
@@ -25,7 +26,7 @@ pub fn client_data(raw: &[u8]) -> Option<ClientData<'_>> {
         let again = match name {
             "type" => kind.replace(p.plain()?).is_some(),
             "challenge" => challenge.replace(p.plain()?).is_some(),
-            "origin" => origin.replace(p.plain()?).is_some(),
+            "origin" => origin.replace(p.string()?.0).is_some(),
             "crossOrigin" => cross.replace(p.boolean()?).is_some(),
             "topOrigin" => top.replace(p.plain()?).is_some(),
             _ => {
@@ -44,6 +45,27 @@ pub fn client_data(raw: &[u8]) -> Option<ClientData<'_>> {
     p.space();
     p.rest.is_empty().then_some(())?;
     Some(ClientData { kind: kind?, challenge: challenge?, origin: origin?, cross_origin: cross == Some(true) || top.is_some() })
+}
+
+/// The JSON text `raw` is exactly `origin`. One escape is taken, `\/` for `/`: Google Play services on Android 13 and older
+/// write it that way, and Firefox there passes it on. Any other could hide something, and no origin needs one.
+pub fn is_origin(raw: &str, origin: &str) -> bool {
+    let (mut raw, mut origin) = (raw.chars(), origin.chars());
+    loop {
+        let c = match raw.next() {
+            Some('\\') => match raw.next() {
+                Some('/') => Some('/'),
+                _ => return false,
+            },
+            c => c,
+        };
+        if c != origin.next() {
+            return false;
+        }
+        if c.is_none() {
+            return true;
+        }
+    }
 }
 
 /// `text` is exactly the unpadded base64url form of `raw`.

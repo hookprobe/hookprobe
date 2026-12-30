@@ -59,6 +59,8 @@ enum By<'a> {
     Enrol(u64, u8, &'a Pk),
     /// the author, and the second person's key
     Two(u64, &'a Pk, &'a Pk),
+    /// the seeds of the present and the new owner key, and an admin's key
+    NewOwner(u8, u8, &'a Pk),
 }
 
 fn bytes(c: &Change) -> Vec<u8> {
@@ -75,7 +77,7 @@ fn sealed(c: &Change, by: &By) -> Vec<u8> {
     let origin = "https://hookprobe.example";
     let n = match by {
         By::Owner => record(&raw, &Proof::Owner(ed(owner())), &mut out),
-        By::Key(_, k) | By::Enrol(_, _, k) | By::Two(_, k, _) => {
+        By::Key(_, k) | By::Enrol(_, _, k) | By::Two(_, k, _) | By::NewOwner(_, _, k) => {
             let (client_data, auth_data, signature) = k.touch(&d, origin);
             let t = Touch { credential_id: &k.id, client_data: &client_data, auth_data: &auth_data, signature: &signature };
             match by {
@@ -84,6 +86,7 @@ fn sealed(c: &Change, by: &By) -> Vec<u8> {
                     record(&raw, &Proof::Two(t, Touch { credential_id: &k.id, client_data: &client_data, auth_data: &auth_data, signature: &signature }), &mut out)
                 }
                 By::Enrol(_, i, _) => record(&raw, &Proof::Enrol(ed(invite(*i)), t), &mut out),
+                By::NewOwner(old, new, _) => record(&raw, &Proof::NewOwner(ed(invite(*old)), ed(invite(*new)), t), &mut out),
                 _ => record(&raw, &Proof::Touch(t), &mut out),
             }
         }
@@ -103,7 +106,7 @@ impl World {
     }
     fn change<'a>(&self, by: &By, op: Op<'a>) -> Change<'a> {
         let author = match by {
-            By::Owner => OWNER,
+            By::Owner | By::NewOwner(..) => OWNER,
             By::Key(u, _) | By::Enrol(u, _, _) | By::Two(u, ..) => *u,
         };
         Change { tenant: T, number: self.log.head().number + 1, previous: self.log.head().digest, time: self.now, author, op }
@@ -185,6 +188,23 @@ fn an_ordinary_life() {
     assert_eq!((l.head(), dump(&l, w.now)), (w.log.head(), dump(&w.log, w.now)));
 }
 
+/// What a page shows about a person's passkeys.
+#[test]
+fn the_list_of_ones_own_passkeys() {
+    let (mut w, ana, bob, cid) = office();
+    w.now += HOUR;
+    let bob2 = pk(14, true);
+    w.go(By::Key(3, &bob), Op::AddKey { key: bob2.key() }).unwrap();
+    let of = |w: &World, u| w.log.passkeys(u).map(|k| (k.id.to_vec(), k.added, k.device_bound)).collect::<Vec<_>>();
+    assert_eq!(of(&w, 1), [(ana.id, T0, true)]);
+    assert_eq!(of(&w, 3), [(bob.id.clone(), T0, false), (bob2.id, T0 + HOUR, true)]);
+    assert_eq!((of(&w, 5), of(&w, 7)), (vec![(cid.id, T0, true)], vec![]));
+    // the owner key sets a wrong clock right: nothing was added in the future
+    w.now = T0 + 60;
+    w.go(By::Owner, Op::RemoveUser { user: 5 }).unwrap();
+    assert_eq!(of(&w, 3).iter().map(|k| k.1).collect::<Vec<_>>(), [T0, T0 + 60]);
+}
+
 /// Who may do what: written down by hand, compared for every author and every kind of change.
 #[test]
 fn every_role_and_every_change() {
@@ -192,7 +212,7 @@ fn every_role_and_every_change() {
     let no = Err(Refused::NotAllowed);
     let two = Err(Refused::SecondPerson); // allowed, with a second admin
     #[rustfmt::skip]
-    let table: [(&str, [Result<(), Refused>; 6]); 18] = [
+    let table: [(&str, [Result<(), Refused>; 6]); 19] = [
         // author:                 owner key, admin, lent admin, responder, analyst, viewer
         ("invite viewer",          [ok, ok, no, no, no, no]),
         ("invite admin",           [ok, two, no, no, no, no]),
@@ -212,6 +232,7 @@ fn every_role_and_every_change() {
         ("add my own key",         [no, ok, ok, ok, ok, ok]),
         ("confirm all roles",      [no, ok, no, no, no, no]),
         ("hardware keys only",     [ok, ok, no, no, no, no]),
+        ("new owner key",          [Err(Refused::Proof), no, no, no, no, no]), // allowed, with more than the owner key
     ];
     for (row, (what, wants)) in table.iter().enumerate() {
         for (who, want) in wants.iter().enumerate() {
@@ -251,7 +272,8 @@ fn every_role_and_every_change() {
                 14 => Op::Lend { user: me, role: Role::Admin, until },
                 15 => Op::AddKey { key: more.key() },
                 16 => Op::Review,
-                _ => Op::HardwareOnly,
+                17 => Op::HardwareOnly,
+                _ => Op::NewOwner { key: k },
             };
             let mut start = World { log: w.log.clone(), now: w.now, records: vec![] };
             let got = w.go(by, op);
@@ -998,12 +1020,78 @@ fn hardware_keys_only() {
     assert_eq!(late.go(By::Owner, Op::HardwareOnly), Err(Refused::NeedsHardwareKey));
 }
 
+/// The owner key may have been copied: a new one takes its place, by the old one, the new one and an admin together.
+#[test]
+fn a_new_owner_key() {
+    // the first owner key has the seed 1, as `owner()`
+    let (mut w, ana, bob, cid) = office();
+    let new = Op::NewOwner { key: *invite(2).pk };
+    // the owner key alone, an admin alone, two admins: not enough
+    assert_eq!(w.go(By::Owner, new), Err(Refused::Proof));
+    assert_eq!(w.go(By::Key(1, &ana), new), Err(Refused::NotAllowed));
+    // each of the three has to be right: the old key, the new key, a permanent admin
+    for by in [By::NewOwner(3, 2, &ana), By::NewOwner(1, 3, &ana), By::NewOwner(2, 1, &ana), By::NewOwner(1, 2, &bob), By::NewOwner(1, 2, &pk(99, true))] {
+        assert_eq!(w.go(by, new), Err(Refused::Proof));
+    }
+    w.go(By::Owner, Op::Lend { user: 5, role: Role::Admin, until: T0 + HOUR }).unwrap();
+    assert_eq!(w.go(By::NewOwner(1, 2, &cid), new), Err(Refused::Proof));
+    // the same key again is no new one, and this proof is for nothing else
+    assert_eq!(w.go(By::NewOwner(1, 1, &ana), Op::NewOwner { key: *owner().pk }), Err(Refused::NotAllowed));
+    assert_eq!(w.go(By::NewOwner(1, 2, &ana), Op::RemoveUser { user: 3 }), Err(Refused::Proof));
+    // an admin who has to confirm the list first cannot approve it
+    let mut late = World { log: w.log.clone(), now: T0 + REVIEW_SECS, records: vec![] };
+    assert_eq!(late.go(By::NewOwner(1, 2, &ana), new), Err(Refused::NotEnrolled));
+    assert_eq!(w.log.owner(), Some(&*owner().pk));
+    w.go(By::NewOwner(1, 2, &ana), new).unwrap();
+    assert_eq!(w.log.owner(), Some(&*invite(2).pk));
+    // from now on the old one is worth nothing, not for a change and not for the end of the chain
+    let text = b"HQIDEND1 and so on";
+    let signs = |w: &World, n: u8| w.log.owner_signed(text, &invite(n).sk.sign(text, None));
+    assert_eq!((signs(&w, 1), signs(&w, 2)), (false, true));
+    assert_eq!(w.go(By::Owner, Op::RemoveUser { user: 3 }), Err(Refused::Proof));
+    assert_eq!(w.go(By::NewOwner(1, 3, &ana), Op::NewOwner { key: *invite(3).pk }), Err(Refused::Proof));
+    // the new one does everything the old one did
+    let c = w.change(&By::Owner, Op::RemoveUser { user: 3 });
+    let raw = bytes(&c);
+    let mut rec = vec![0; MAX_RECORD];
+    let n = record(&raw, &Proof::Owner(*invite(2).sk.sign(&raw, None)), &mut rec).unwrap();
+    rec.truncate(n);
+    w.put(rec).unwrap();
+    w.go(By::NewOwner(2, 3, &ana), Op::NewOwner { key: *invite(3).pk }).unwrap();
+    // the chain is still read from the first owner key, and from no other
+    let l = load(&w.records, w.log.memory()).unwrap();
+    assert_eq!((l.is_current(), l.owner()), (true, Some(&*invite(3).pk)));
+    let mut other: Chain = Log::new(T, *invite(3).pk);
+    assert_eq!((other.remember(w.log.memory()), other.owner()), ((), None));
+    let site = Site { origin: "https://hookprobe.example", rp_id_hash: &rp() };
+    assert_eq!(other.apply(&w.records[0], &site).map(|_| ()), Err(Refused::Proof));
+}
+
+/// Every bit of the record that replaces the owner key counts.
+#[test]
+fn a_new_owner_key_bit_by_bit() {
+    let (w, ana, ..) = office();
+    let by = By::NewOwner(1, 2, &ana);
+    let rec = sealed(&w.change(&by, Op::NewOwner { key: *invite(2).pk }), &by);
+    let site = Site { origin: "https://hookprobe.example", rp_id_hash: &rp() };
+    assert!(w.log.check(&rec, &site).is_ok());
+    // the authenticator's flags for "backed up" are signed as well, so there is no bit that may differ
+    for i in 0..rec.len() * 8 {
+        let mut r = rec.clone();
+        r[i / 8] ^= 1 << (i % 8);
+        assert!(w.log.check(&r, &site).is_err(), "bit {i}");
+    }
+    for n in 0..rec.len() {
+        assert!(w.log.check(&rec[..n], &site).is_err(), "cut at {n}");
+    }
+}
+
 /// A version that does not know a kind of change stops there. It must not skip it: it could be the one that forbids something.
 #[test]
 fn an_unknown_change_is_not_skipped() {
     let (mut w, ana, ..) = office();
     let mut raw = bytes(&w.change(&By::Owner, Op::Review));
-    *raw.last_mut().unwrap() = 11; // properly signed, by a newer version
+    *raw.last_mut().unwrap() = 12; // properly signed, by a newer version
     let mut newer = vec![0; MAX_RECORD];
     let n = record(&raw, &Proof::Owner(*owner().sk.sign(&raw, None)), &mut newer).unwrap();
     newer.truncate(n);

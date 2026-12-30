@@ -18,7 +18,8 @@
 //!    `SameSite=Strict`), and take requests only from the site's own origin.
 //!    The token is the caller's own number: put the sign-in on record first, and only then give the token to the browser. If the
 //!    record cannot be written, call [`Host::sign_out`]. So nobody holds a token that works without a record.
-//! 4. Call [`Host::owner_change`] and [`Host::resume`] only for somebody who is at the device or has proven the owner key.
+//! 4. Call [`Host::owner_change`] and [`Host::resume`] only for somebody who is at the device or has proven the owner key:
+//!    the one of [`Host::owner`], which may be a newer one than that of [`Host::start`].
 //! 5. Tell a stranger only "refused". The reasons come out of [`Host::event`]; [`Event::alert`] says which of them somebody
 //!    must be told about at once.
 //! 6. Give the clock only when it is set and a second source agrees, otherwise `None`. Without a clock nobody is in and nothing
@@ -48,8 +49,8 @@
 pub mod record;
 pub mod watch;
 
-use heqk_iam::{Author, Desk, Ended, Refusal, Session, Step, Time, Visitor, Waiting, Why};
-use heqk_idlog::{Change, Head, Log, Memory, Op, Proof, Refused, Role, Site, Touch, MAX_RECORD, OWNER};
+use heqk_iam::{Author, Desk, Ended, Refusal, Session, Step, Time, Visitor, Waiting, Why, ANSWER_SECS};
+use heqk_idlog::{Change, Head, Log, Memory, Op, Passkey, Proof, Refused, Role, Site, Touch, MAX_RECORD, OWNER};
 use heqk_idstore::{CustomerKey, Kind, Reply, Request, MAX_NAME, SEAL};
 use sha2::{Digest, Sha256};
 use watch::{Finding, Seen, Watch};
@@ -181,6 +182,8 @@ pub enum What {
     Reviewed,
     /// From now on only hardware keys for admins.
     HardwareOnly,
+    /// Another owner key counts from now on.
+    NewOwner,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -314,6 +317,13 @@ struct Open {
     session: Session,
 }
 
+/// Somebody who has just enrolled, for [`Host::enter`].
+struct Fresh {
+    visitor: [u8; 16],
+    digest: [u8; 32],
+    session: Session,
+}
+
 /// The site, as a [`Site`] of our own.
 struct Name {
     origin: [u8; MAX_ORIGIN],
@@ -355,6 +365,7 @@ pub struct Host<const U: usize, const K: usize, const Q: usize, const S: usize> 
     /// The store has refused the change once.
     refused: bool,
     sessions: [Option<Open>; S],
+    fresh: Option<Fresh>,
     second: Option<Waiting>,
     pending: Option<Pending>,
     /// Its record, as the store and the note get it.
@@ -386,6 +397,7 @@ fn told(c: &Change) -> (u64, What) {
         Op::RemoveUser { user } => (user, What::Removed),
         Op::Review => (c.author, What::Reviewed),
         Op::HardwareOnly => (c.author, What::HardwareOnly),
+        Op::NewOwner { .. } => (c.author, What::NewOwner),
     }
 }
 
@@ -421,6 +433,7 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
             retry: 0,
             refused: false,
             sessions: [const { None }; S],
+            fresh: None,
             second: None,
             pending: None,
             sealed: [0; heqk_idstore::MAX_RECORD],
@@ -432,7 +445,7 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
         }
     }
 
-    /// Once. `false`: it has started already, the site's name is longer than [`MAX_ORIGIN`], or this is not a note of this customer. Raise an alert then; it stays empty, and
+    /// `owner`: the customer's FIRST owner key, always. Once. `false`: it has started already, the site's name is longer than [`MAX_ORIGIN`], or this is not a note of this customer. Raise an alert then; it stays empty, and
     /// may be started without the note.
     pub fn start(&mut self, tenant: [u8; 16], owner: [u8; 32], site: Site, key: CustomerKey, start: Start) -> bool {
         let Some(site) = Name::new(site) else { return false };
@@ -513,6 +526,11 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
         self.state = State::Load;
         self.tell(Event::Resumed(head.number));
         true
+    }
+
+    /// The owner key that counts now. `None`: not known yet.
+    pub fn owner(&self) -> Option<&[u8; 32]> {
+        self.complete.then(|| self.log.owner()).flatten()
     }
 
     // ------------------------------------------------------------ what the caller does for it
@@ -809,6 +827,21 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
         Ok(s)
     }
 
+    /// For the list of people. An admin who has not confirmed it for too long has only the role of a viewer until they do, and has
+    /// to see it for that.
+    fn looks(&mut self, token: &[u8; 32], v: Visitor, time: Time, area: u8) -> Result<Session, No> {
+        let (s, role) = self.session(token, v, time)?;
+        if self.sees(&s, role) {
+            return Ok(s);
+        }
+        self.not_permitted(s.user, area, v, time);
+        Err(No::NotAllowed)
+    }
+
+    fn sees(&self, s: &Session, role: Role) -> bool {
+        role == Role::Admin || self.log.users().any(|u| u == (s.user, Role::Admin))
+    }
+
     /// Somebody asked for something that their role does not allow. `area`: the caller's number for that part of the
     /// product, from 16 on.
     pub fn not_permitted(&mut self, user: u64, area: u8, v: Visitor, time: Time) {
@@ -828,6 +861,26 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
         self.known()?;
         let r = self.desk.sign_in(&mut self.log, v, touch, time, &self.site.get());
         let (session, role) = self.no(r, v, time)?;
+        self.admit(session, role, v, time, token)
+    }
+
+    /// Sign in with the touch that approved one's own enrolment, instead of one more: once, from the same browser, within
+    /// [`ANSWER_SECS`] of it, and only after the change is written ([`No::Busy`] until then: ask again). `token`: as in
+    /// [`sign_in`](Self::sign_in). [`No::NotSignedIn`]: sign in the usual way.
+    pub fn enter(&mut self, v: Visitor, time: Time, token: &[u8; 32]) -> Result<(u64, Role), No> {
+        self.known()?;
+        let Some(fresh) = self.fresh.as_ref().filter(|f| f.visitor == v.id() && f.session.age(time) < ANSWER_SECS) else { return Err(No::NotSignedIn) };
+        if self.pending.is_some_and(|p| p.digest == fresh.digest) {
+            return Err(No::Busy);
+        }
+        let mut session = fresh.session;
+        let role = session.check(&self.log, time).map_err(No::Ended)?;
+        let who = self.admit(session, role, v, time, token)?;
+        self.fresh = None;
+        Ok(who)
+    }
+
+    fn admit(&mut self, session: Session, role: Role, v: Visitor, time: Time, token: &[u8; 32]) -> Result<(u64, Role), No> {
         let user = session.user;
         if self.on_the_way_out(user) {
             return Err(No::Busy);
@@ -877,6 +930,7 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
         for slot in self.sessions.iter_mut().filter(|s| s.as_ref().is_some_and(|s| s.session.user == user)) {
             *slot = None;
         }
+        self.fresh.take_if(|f| f.session.user == user);
         self.tell(Event::SignedOut(user));
         Ok(())
     }
@@ -1016,12 +1070,16 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
             return Ok(Accepted::WaitsForSecond);
         }
         let adds = matches!(change.op, Op::AddKey { .. });
+        let enrolled = Session::enrolled(&change, time);
         let whom = takes(&change);
         // It always has room: checked above.
         let len = self.key.as_ref().and_then(|k| k.seal(Kind::Change, &self.tenant, change.number, record, &mut self.sealed)).ok_or(SPACE)?;
         self.pending = Some(Pending { digest, whom, len });
         (self.second, self.retry, self.refused) = (None, 0, false);
         self.state = State::Keep(Then::Write);
+        if let Some(session) = enrolled {
+            self.fresh = Some(Fresh { visitor: v.id(), digest, session });
+        }
         if adds {
             self.saw(Seen::KeyAdded(by), v, time);
         }
@@ -1039,10 +1097,23 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
         }
     }
 
-    /// The people, their roles, and when each was last confirmed. For admins; the person's own entry is in [`Self::who`].
+    /// The people, their roles, and when each was last confirmed. For admins, also for one who has to confirm the list; the
+    /// person's own entry is in [`Self::who`].
     pub fn people(&mut self, token: &[u8; 32], v: Visitor, time: Time) -> Result<impl Iterator<Item = (u64, Role, u64)> + '_, No> {
-        self.admin(token, v, time, PEOPLE)?;
+        self.looks(token, v, time, PEOPLE)?;
         Ok(self.log.users().map(|(user, role)| (user, role, self.log.confirmed(user).unwrap_or(0))))
+    }
+
+    /// The passkeys of this person, and whether this session came with each: one's own, or anybody's for who may see the list of
+    /// [`people`](Self::people). A change that is still being written is not in it. Whoever is only invited has none.
+    pub fn keys(&mut self, token: &[u8; 32], v: Visitor, person: Option<u64>, time: Time) -> Result<impl Iterator<Item = (Passkey<'_>, bool)> + '_, No> {
+        let (own, role) = self.session(token, v, time)?;
+        let person = person.unwrap_or(own.user);
+        if person != own.user && !self.sees(&own, role) {
+            self.not_permitted(own.user, PEOPLE, v, time);
+            return Err(No::NotAllowed);
+        }
+        Ok(self.log.passkeys(person).map(move |k| (k, own.by(k.id))))
     }
 
     // ------------------------------------------------------------ the record of who did what
@@ -1083,9 +1154,9 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
         Ok(n)
     }
 
-    /// The request for the names from this person on, by an admin.
+    /// The request for the names from this person on, by an admin, also by one who has to confirm the list.
     pub fn ask_names(&mut self, token: &[u8; 32], v: Visitor, from: u64, time: Time, out: &mut [u8]) -> Result<usize, No> {
-        self.admin(token, v, time, NAMES)?;
+        self.looks(token, v, time, NAMES)?;
         Request::Names { tenant: self.tenant, from }.encode(out).ok_or(No::Refused(Why::Space.into()))
     }
 

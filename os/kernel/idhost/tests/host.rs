@@ -3,7 +3,7 @@
 use heqk_iam::{Ended, Time, Visitor, Why};
 use heqk_idhost::*;
 use heqk_idhost::watch::{Finding, Kind};
-use heqk_idlog::{Op, Proof, Role, Site};
+use heqk_idlog::{Op, Proof, Role, Site, OWNER};
 use heqk_idstore::{CustomerKey, PageBuilder, Reply, Request, MAX_REPLY};
 
 #[path = "../../iam/tests/software/mod.rs"]
@@ -289,6 +289,149 @@ fn a_day() {
     assert_eq!((d.me(&ana), d.me(&ana)), (Err(No::Ended(Ended::Idle)), Err(No::NotSignedIn)));
     d.run().unwrap();
     assert_eq!(d.events.last(), Some(&Event::SessionEnded(1, Ended::Idle)));
+}
+
+/// One's own passkeys, those of others for an admin, and what an admin needs to confirm the list after it has run out.
+#[test]
+fn lists_of_passkeys_and_people() {
+    let mut d = Dev::two_people();
+    let (ana, bob) = (d.sign_in(&pk(11)).unwrap(), d.sign_in(&pk(13)).unwrap());
+    let keys = |d: &mut Dev, token: &[u8; 32], of: Option<u64>| d.h.keys(token, here(), of, at(d.up)).map(|k| k.map(|(k, here)| (k.id[0], k.added, k.device_bound, here)).collect::<Vec<_>>());
+    let t = T0 + 10;
+    assert_eq!(keys(&mut d, &ana, None), Ok(vec![(11, t, true, true)]));
+    assert_eq!((keys(&mut d, &ana, Some(3)), keys(&mut d, &ana, Some(99))), (Ok(vec![(13, t, true, false)]), Ok(vec![])));
+    assert_eq!((keys(&mut d, &bob, None), keys(&mut d, &bob, Some(3))), (Ok(vec![(13, t, true, true)]), Ok(vec![(13, t, true, true)])));
+    assert_eq!((keys(&mut d, &bob, Some(1)), keys(&mut d, &[9; 32], None)), (Err(No::NotAllowed), Err(No::NotSignedIn)));
+    // nobody has confirmed the list for 90 days: the admin still sees it, and confirms it
+    d.up += heqk_idlog::REVIEW_SECS;
+    assert!(d.sign_in(&pk(13)).is_err()); // Bob's role has ended
+    let ana = d.sign_in(&pk(11)).unwrap();
+    assert_eq!(d.me(&ana), Ok((1, Role::Viewer)));
+    // their session has the times of an admin all the same
+    d.up += 15 * 60 - 1;
+    assert!(d.me(&ana).is_ok());
+    d.up += 15 * 60;
+    assert_eq!(d.me(&ana), Err(No::Ended(Ended::Idle)));
+    let ana = d.sign_in(&pk(11)).unwrap();
+    let now = at(d.up);
+    assert_eq!(d.h.people(&ana, here(), now).unwrap().map(|p| p.0).collect::<Vec<_>>(), [1, 3]);
+    assert_eq!(keys(&mut d, &ana, Some(3)), Ok(vec![(13, t, true, false)]));
+    assert!(d.h.ask_names(&ana, here(), 0, now, &mut buffer()[..]).is_ok());
+    // no more than that
+    assert_eq!(d.h.ask_record(&ana, here(), 1, now, &mut buffer()[..]), Err(No::NotAllowed));
+    assert_eq!(d.h.drop_name(&ana, here(), 3, now, &mut buffer()[..]), Err(No::NotAllowed));
+    d.change(&ana, &pk(11), Op::Review).unwrap();
+    d.run().unwrap();
+    assert_eq!(d.me(&ana), Ok((1, Role::Admin)));
+    assert!(d.sign_in(&pk(13)).is_ok());
+}
+
+/// Whoever has just enrolled is in with that touch: once, in that browser, soon, and only when the enrolment is written.
+#[test]
+fn in_with_the_touch_that_enrolled() {
+    let enrolled = || {
+        let mut d = Dev::new();
+        d.invite(Role::Admin, 101).unwrap();
+        d.run().unwrap();
+        d.enrol(1, 101, &pk(11)).unwrap();
+        d
+    };
+    let enter = |d: &mut Dev, v: Visitor| {
+        let token = d.random();
+        d.h.enter(v, at(d.up), &token).map(|who| (who, token))
+    };
+    let (mine, other) = (who(201), who(203));
+    let mut d = enrolled();
+    // not yet in the note, on its way to the store, there
+    assert_eq!(enter(&mut d, mine), Err(No::Busy));
+    let (job, bytes) = d.sent();
+    assert_eq!(enter(&mut d, mine), Err(No::Busy));
+    let r = d.db.answer(&bytes);
+    while d.h.replied(job, Some(&r), at(d.up)) {}
+    d.run().unwrap();
+    assert_eq!(enter(&mut d, other), Err(No::NotSignedIn));
+    d.events.clear();
+    let (person, token) = enter(&mut d, mine).unwrap();
+    assert_eq!((person, d.h.who(&token, mine, at(d.up))), ((1, Role::Admin), Ok((1, Role::Admin))));
+    d.run().unwrap();
+    assert_eq!(d.events, [Event::SignedIn(1)]);
+    assert_eq!(enter(&mut d, mine), Err(No::NotSignedIn)); // once
+    d.up += 15 * 60 - 1;
+    assert!(d.h.who(&token, mine, at(d.up)).is_ok());
+    // up to two minutes, and not after a restart
+    for (secs, good) in [(119, true), (120, false)] {
+        let mut d = enrolled();
+        d.run().unwrap();
+        d.up += secs;
+        assert_eq!(enter(&mut d, mine).is_ok(), good, "{secs}");
+    }
+    let mut d = enrolled();
+    d.run().unwrap();
+    d.restart();
+    assert_eq!(enter(&mut d, mine), Err(No::NotLoaded));
+    d.run().unwrap();
+    assert_eq!(enter(&mut d, mine), Err(No::NotSignedIn));
+    // removed, or signed out everywhere, in the meantime
+    let mut d = enrolled();
+    d.run().unwrap();
+    d.owner(Op::RemoveUser { user: 1 }).unwrap();
+    assert_eq!(enter(&mut d, mine), Err(No::Busy));
+    d.run().unwrap();
+    assert_eq!(enter(&mut d, mine), Err(No::Ended(Ended::Person)));
+    let mut d = enrolled();
+    d.run().unwrap();
+    let ana = d.sign_in(&pk(11)).unwrap();
+    d.h.sign_out_everywhere(&ana, here(), at(d.up)).unwrap();
+    assert_eq!(enter(&mut d, mine), Err(No::NotSignedIn));
+    // a change of another kind lets nobody in
+    let mut d = Dev::two_people();
+    let ana = d.sign_in(&pk(11)).unwrap();
+    d.up += 200;
+    d.change(&ana, &pk(11), Op::RemoveUser { user: 3 }).unwrap();
+    d.run().unwrap();
+    assert_eq!(enter(&mut d, here()), Err(No::NotSignedIn));
+}
+
+/// The owner key is replaced, and the old one opens nothing any more: also after a restart, and without a note.
+#[test]
+fn a_new_owner_key() {
+    let mut d = Dev::two_people();
+    let (old, new) = (Some(*ed(1).pk), Some(*ed(2).pk));
+    let change = |d: &mut Dev, first: u8, second: u8, key: &Pk| {
+        let v = who(200);
+        let c = d.h.owner_change(v, Op::NewOwner { key: *ed(2).pk }, at(d.up))?;
+        let text = d.h.asked(v).unwrap().0.to_vec();
+        let (one, two, a) = (*ed(first).sk.sign(&text, None), *ed(second).sk.sign(&text, None), key.get(&c));
+        d.writing(v, &Proof::NewOwner(one, two, a.touch()))
+    };
+    assert_eq!(d.h.owner().copied(), old);
+    for (first, second, key) in [(2, 2, 11), (1, 1, 11), (1, 2, 13)] {
+        assert_eq!(why(change(&mut d, first, second, &pk(key))), Why::Change(heqk_idlog::Refused::Proof));
+    }
+    assert_eq!(why(d.owner(Op::NewOwner { key: *ed(2).pk })), Why::Change(heqk_idlog::Refused::Proof)); // not alone
+    let ana = d.sign_in(&pk(11)).unwrap();
+    assert_eq!(why(d.change(&ana, &pk(11), Op::NewOwner { key: *ed(2).pk })), Why::Change(heqk_idlog::Refused::NotAllowed));
+    d.run().unwrap();
+    d.events.clear();
+    change(&mut d, 1, 2, &pk(11)).unwrap();
+    assert_eq!(d.h.owner().copied(), old); // until it is written
+    d.run().unwrap();
+    let told = Event::Changed { number: 5, by: OWNER, whom: OWNER, what: What::NewOwner, admin_less: false };
+    assert_eq!((d.h.owner().copied(), &d.events[..], told.alert()), (new, &[told][..], true));
+    assert!(d.me(&ana).is_ok());
+    assert_eq!(why(d.owner(Op::RemoveUser { user: 3 })), Why::Change(heqk_idlog::Refused::Proof));
+    // a restart begins with the first key, and finds the new one
+    d.restart();
+    assert_eq!(d.h.owner(), None);
+    d.run().unwrap();
+    assert_eq!((d.h.owner().copied(), d.h.health()), (new, Health::Ready));
+    // without a note, too
+    d.h = begin(T, Start::NoNote([5; 32])).unwrap();
+    d.run().unwrap();
+    let end = d.h.the_end().unwrap();
+    assert_eq!((d.h.owner().copied(), d.h.resume(&ed(1).sk.sign(&end, None)), d.h.resume(&ed(2).sk.sign(&end, None))), (None, false, true));
+    d.run().unwrap();
+    assert_eq!((d.h.owner().copied(), d.h.health()), (new, Health::Ready));
 }
 
 /// The power goes after every single step, and again after every step of the restart. Afterwards the change is there, once,

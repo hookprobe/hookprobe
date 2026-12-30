@@ -29,7 +29,7 @@ These stories are quieter than the first fourteen. Seven of them have no attack 
 **Techniques:** [`detection-layers`](../records/techniques/detection-layers.json), notes over the scene. **Ending:** A.
 **Never:** "never blocks legitimate traffic", "zero false positives", "autonomous protection".
 **Take care:** the film says how the device counts. It does not say that the device is never wrong. It is the counterpart of Follow the Dot and uses its square on purpose: say so in the project,
-because `library.py repeats` will report it.
+because `library.py repeats` will report it. [Worked out](worked-the-busy-guest.md).
 
 ## 16 · Every dot gets a name
 
@@ -130,8 +130,8 @@ in `ndwatch.rs`). These rules only write an event.
 ## 21 · The update that went back
 
 **Stands on:** `update-goes-back`, with `signed-start`.
-**In the code:** the device has two places for its software. A new version goes into the one that is not running and gets one trial start. If nobody confirms it, the next start is the old
-version again (`abboot.rs`, `ota.rs:confirm`).
+**In the code:** the device has two places for its software. A new version goes into the one that is not running and gets one trial start. If it does not report in time that it runs well, the next start is the old
+version again (`abboot.rs`, `ota.rs:confirm`). No person has to confirm anything.
 **Before:** an update can turn a small box into a brick. **After:** the new version gets one try. If it fails, the old one is back, and nobody had to come.
 **The idea:** the lit dot has a dark twin beside it. The light moves over for one try, and comes home.
 
@@ -144,7 +144,7 @@ version again (`abboot.rs`, `ota.rs:confirm`).
 **Words:** "A new version arrives." · "It gets one try." · "It does not pass." · "The old one is back. Nobody came."
 **Techniques:** `node.activate`. **Ending:** A, with the approved line "Read every line. Verify every boot."
 **Never:** "updates never fail", "updates itself", "tamper-proof".
-**Take care:** the owner starts an update. Do not show it arriving by itself. A short film, 30 to 45 seconds, without the dive and the floors.
+**Take care:** the owner starts an update. Do not show it arriving by itself. A short film, 30 to 45 seconds, without the dive and the floors. [Worked out](worked-the-update-that-went-back.md).
 
 ## 22 · The setting that undid itself
 

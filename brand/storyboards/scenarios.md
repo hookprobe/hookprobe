@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # The scenario pool
 
-Thirty-eight stories for the three slots of [the five acts](template.md). Each stands on an approved claim, names the place in the code, and has one picture that is the method itself. Scenarios 1 to 14 are on this page, 15 to 28 in [part two](scenarios-2.md), and 29 to 38 in [part three](scenarios-3.md). One is [worked out shot by shot](worked-the-clock-in-the-dark.md).
+Thirty-eight stories for the three slots of [the five acts](template.md). Each stands on an approved claim, names the place in the code, and has one picture that is the method itself. Scenarios 1 to 14 are on this page, 15 to 28 in [part two](scenarios-2.md), and 29 to 38 in [part three](scenarios-3.md). Nine are worked out shot by shot: [1](worked-the-door-gets-narrow.md), [2](worked-what-a-look-costs.md), [3](worked-one-number-for-tonight.md), [4](worked-the-clock-in-the-dark.md), [5](worked-an-answer-nobody-asked-for.md), [11](worked-the-light-goes-out.md), [15](worked-the-busy-guest.md), [21](worked-the-update-that-went-back.md) and [37](worked-the-only-way-in-and-out.md).
 
 **State: all are ideas, proposed on 2026-12-30.** None has a rough film, and none is approved. The claims and the numbers were read on that day: read them again before you start
 ([how](README.md#use-it)).
@@ -58,21 +58,22 @@ first draft: every line has nine words at most. *Never* comes from the claim's o
 ## 1 · The door gets narrow
 
 **Stands on:** `connection-limits`. Status to show: "Works in QEMU. Not yet run on hardware."
-**In the code:** more than 400 new connections a second from one source are limited, and the limit ends with the next window (`ratelimit.rs:DEFAULT_NEW_CONN_PPS`, `rules.rs:conn_rate_shed_verdict`).
+**In the code:** more than 400 new connections a second from one source are limited, and the limit ends with the next window (`ratelimit.rs:DEFAULT_NEW_CONN_PPS`, `rules.rs:verdict_flow`, `rules.rs:conn_rate_shed_verdict`).
 **Before:** a flood can only be stopped by shutting the door for everybody. **After:** the door gets narrow for the one who floods, and wide again when it is over.
 **The idea:** a ring is a door that can be narrow. Nobody is locked out, and nobody has to come and open it.
 
 | Slot | We see | Camera and sound |
 |---|---|---|
 | A `arrival` | A crowd of points from one place in the field. They come faster than a row can carry, and the white visitors among them slow down | Pushes in from the side of the crowd. `run`, faster and faster |
-| B `method` | The fourth floor as a plan: a row of doors, and one source in front of it. A large number counts its new connections in one second and passes 400 | Square, at rest. A tick for each ten, higher and higher |
-| C `decision` | **Limits.** A ring grows in front of that one source. Its points queue and pass one at a time. Beside the queue the white points of all others pass as before. Then the crowd thins, and the ring opens by itself | `knock`, low. When it opens: `latch`, backwards and soft |
+| B `method` | The floor that counts new connections, as a plan: a row of doors, and one source in front of it. A large number counts its new connections in one second and passes 400 | Square, at rest. A tick for each ten, higher and higher |
+| C `decision` | **Limits.** A ring grows in front of that one source. In each second its first 400 points pass, and the rest stay at the ring. Beside them the white points of all others pass as before. Then the crowd thins, and the ring opens by itself | `knock`, low. When it opens: `latch`, backwards and soft |
 
 **Words:** "Tonight, one visitor brings a crowd." · "More than 400 new connections a second." · "Held back. Only this one." · "And let go again."
 **Techniques:** [`particle`](../records/techniques/particle.json), [`detection-layers`](../records/techniques/detection-layers.json). **Ending:** A.
 **Never:** "DDoS protection", "stops every flood".
 **Take care:** this is a flood of new connections from a source. A flood larger than the line into the house cannot be answered by a device at the end of that line, so do not draw one. A full
-table of connections is recorded as an event and limits nobody: do not show it as the reason.
+table of connections is recorded as an event and limits nobody: do not show it as the reason. A request beyond the limit is refused, not kept for later: no point at the ring passes afterwards.
+[Worked out](worked-the-door-gets-narrow.md).
 
 ## 2 · What a look costs
 
@@ -91,7 +92,7 @@ table of connections is recorded as an event and limits nobody: do not show it a
 **Techniques:** [`detection-layers`](../records/techniques/detection-layers.json), notes over the scene; [`data-moves-it`](../records/techniques/data-moves-it.json) if it is approved by then. **Ending:** A.
 **Never:** "no performance impact", "faster than other products", "wire speed".
 **Take care:** this is the brief's plug-in B without the rival. We show no other product, no machine that overheats and no comparison. Do not turn the number into packets a second: that is another
-measurement, and nobody made it. This film has no attack, so its `arrival` is quiet and the shot `record` is left out.
+measurement, and nobody made it. This film has no attack, so its `arrival` is quiet and the shot `record` is left out. [Worked out](worked-what-a-look-costs.md).
 
 ## 3 · One number for tonight
 
@@ -111,7 +112,7 @@ score out of 100.
 **Techniques:** [`mission-control-reveal`](../records/techniques/mission-control-reveal.json), [`remembered-state`](../records/techniques/remembered-state.json) (tested). **Ending:** A.
 **Never:** "measures how secure you are", "predicts attacks".
 **Take care:** the bands have colours on the real page, and there they stay. In the drawn field no dot and no ground takes the colour of a band: Sunlit Clay and Raspberry mean something else in a
-film. If the operator wants the bands in the drawing, that is a new meaning and needs a yes.
+film. If the operator wants the bands in the drawing, that is a new meaning and needs a yes. [Worked out](worked-one-number-for-tonight.md).
 
 ## 4 · The clock in the dark
 
@@ -151,7 +152,7 @@ film. If the operator wants the bands in the drawing, that is a new meaning and 
 **Never:** "prevents ARP spoofing". Write "on-path attacker", never the older term.
 **A second film in the same form:** a device that answers for the router or the DHCP server: [scenario 19](scenarios-2.md#19--two-routers-in-one-house).
 **Take care:** an address that changes hands after more than 10 minutes is learned without an event, because a new device may get an old address. An answer to a real question is not an event
-either. Show neither as a lie.
+either. Show neither as a lie. [Worked out](worked-an-answer-nobody-asked-for.md).
 
 ## 6 · One door, twenty keys
 
@@ -255,12 +256,13 @@ from one device to the outside within a minute is an event (`behavioral.rs:EXFIL
 |---|---|---|
 | A `arrival` | The row of records of an evening, the newest in front. The lit dot above it. Then everything is gone at once: no dot, no ring, no ground light | At rest. All sound stops in the middle of a note. This is the held silence of the film |
 | B `method` | Dark. Two questions appear, one under the other, each with its answer: "Signed?" "Yes." "Signed, in a second way?" "Yes." Only then does the dot light up again | At rest. One low step for each answer, then `node` |
-| C `decision` | **No decision about traffic.** The light comes back over the row, and every record lies where it lay | `bed` returns |
+| C `decision` | **No decision about traffic.** The light comes back over the row, and the records lie where they lay. The newest one may be missing | `bed` returns |
 
-**Words:** "Somebody pulls the plug." · "First it checks itself. Twice." · "Then it remembers."
+**Words:** "Somebody pulls the plug." · "First it checks itself. Twice." · "Then it remembers." · "The last minute may be missing."
 **Techniques:** [`held-silence`](../records/techniques/held-silence.json) (proposed, needs a person who listens), `node.activate`. **Ending:** A, with the approved line "Read every line. Verify every boot."
 **Never:** "keeps everything forever", "unlimited history", "no data is ever lost", "hardware secure boot", "tamper-proof", "certified".
-**Take care:** a dark picture of three seconds will fail the check for black pictures. Say so in the project, with the reason. This film has no `device` dive and no floors: it is short, 30 to 45 seconds.
+**Take care:** alerts are written to storage once a minute at the latest (`evlog.rs:FLUSH_S`), so an alert of the last minute can be gone: show that, do not hide it.
+[Worked out](worked-the-light-goes-out.md). A dark picture of three seconds will fail the check for black pictures. Say so in the project, with the reason. This film has no `device` dive and no floors: it is short, 30 to 45 seconds.
 
 ## 12 · The cable is pulled
 

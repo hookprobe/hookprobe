@@ -851,7 +851,8 @@ It is the graph as described here, observe only; no new kinds of edges, and not 
 - **The refill against the real store.** Events go to a graph and to HSDE (its log and its sealed chapters, the lasting layouts of #3356); a new graph with other slots and
   other place ids is filled from HSDE's answers. For ten made-up devices over 12 days the two graphs hold the same edges with the same times. A port scan is still one, a device that
   reaches thousands of addresses is cut and not left out, and an erased device does not come back although its events are still in the store
-  (`os/neuro/graph-refill-check`, runs in CI with the store's tests). Not in it: the kernel's feed, a disk, encryption, the table of place numbers.
+  (`os/neuro/graph-refill-check`, runs in CI with the store's tests). **On a disk that is too small,** the store lets go of the scanner's old events first (#3368): the
+  others' edges are still all there, and the answers say that something has gone. Not in it: the kernel's feed, a disk, encryption, the table of place numbers.
 
 **A server on the internet is another case (K-NIR's view, 2026-12-30, not decided).** The yes is about the device at the customer's site. There the graph starts at a device of
 the home, and the source of an event has to hold a lease. On a server the sources are strangers without limit: one scanner would fill the tables, and `explain` has no device

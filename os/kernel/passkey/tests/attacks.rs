@@ -176,6 +176,20 @@ fn tricky_client_data() {
     ] {
         assert!(raw(good).is_ok(), "{good}");
     }
+    // Android 13 and older writes `\/` for `/`. No other escape is taken, also not one that means the same.
+    let origin = |o: &str| raw(&ok.replace("https://hookprobe.example", o));
+    for good in [r"https:\/\/hookprobe.example", r"https:/\/hookprobe.example"] {
+        assert!(origin(good).is_ok(), "{good}");
+    }
+    for bad in [
+        r"https:\u002f\u002fhookprobe.example", r"https:\/\/hookprobe\u002eexample", r"https:\/\/\hookprobe.example", r"https:\\/hookprobe.example",
+        r"https:\/\/hookprobe.example\/", r"https:\/\/hookprobe.exampl", r"https:\/\/evil.example", r"https:\/\/hookprobe.example.evil.example",
+        r"https:\/hookprobe.example", r#"https:\/\/hookprobe.example\""#, "",
+    ] {
+        assert!(matches!(origin(bad), Err(Refused::Origin | Refused::ClientData)), "{bad}");
+    }
+    // only in the origin
+    assert_eq!(raw(&ok.replace("webauthn.get", r"webauthn\/get")), Err(Refused::ClientData));
     let base = r#""type":"webauthn.get","challenge":"CH","origin":"https://hookprobe.example""#;
     for bad in [
         format!(r#"{{{base},"origin":"https://evil.example"}}"#),            // said twice: which one counts?
@@ -196,7 +210,6 @@ fn tricky_client_data() {
         format!(r#"{{{base},"x":[[[[[1]]]]]}}"#),
         format!("{{{base},\"x\":\"\n\"}}"),
         format!("\u{feff}{{{base}}}"),
-        r#"{"type":"webauthn.get","challenge":"CH","origin":"https:\/\/hookprobe.example"}"#.into(),
         r#"{"type":"webauthn.get","challenge":"CH"}"#.into(),
         r#"{"challenge":"CH","origin":"https://hookprobe.example"}"#.into(),
         r#"{"type":"webauthn.get","origin":"https://hookprobe.example"}"#.into(),

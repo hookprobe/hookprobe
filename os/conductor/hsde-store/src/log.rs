@@ -27,7 +27,7 @@
 //! | 8..16 | the number of its first entry, from 1 |
 //! | 16..20 | the start it belongs to |
 //! | 20..22 | how many entries |
-//! | 32.. | entries of [`ENTRY`] bytes; the rest is zero |
+//! | 32.. | entries of [`ENTRY`] bytes; the rest is zero. The last 64 bytes always are: they are for the [`crate::seal`] |
 
 use crate::intake::{Clock, Event, Intake, Kind, Loss, Many, Why, RECORD};
 
@@ -39,11 +39,25 @@ const HEAD: usize = 32;
 pub const PER_PAGE: usize = (PAGE - HEAD) / ENTRY;
 const MAGIC: &[u8; 8] = b"HSDELOG1";
 
+/// What a [`Store`] or a [`crate::catalogue::Shelf`] has under a name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Got {
+    /// Nothing was ever put there, or it was removed.
+    Nothing,
+    Page,
+    /// Something is there, and it is not what was put there ([`crate::seal`]).
+    Broken,
+}
+impl From<bool> for Got {
+    fn from(there: bool) -> Got {
+        if there { Got::Page } else { Got::Nothing }
+    }
+}
+
 /// What holds the pages. Keys are 0 (the head) to the ring's length.
 pub trait Store {
     type Error;
-    /// `false` when nothing was put under the key.
-    fn get(&mut self, key: u64, out: &mut Page) -> Result<bool, Self::Error>;
+    fn get(&mut self, key: u64, out: &mut Page) -> Result<Got, Self::Error>;
     fn put(&mut self, key: u64, page: &Page) -> Result<(), Self::Error>;
     /// Everything put since the last commit lasts from now on, together. After an error it may or may not.
     fn commit(&mut self) -> Result<(), Self::Error>;
@@ -232,7 +246,11 @@ impl Log {
             return Err(LogError::Size);
         }
         let mut b = [0; PAGE];
-        let at = if store.get(0, &mut b)? {
+        let got = store.get(0, &mut b)?;
+        if got == Got::Broken {
+            return Err(LogError::Damaged);
+        }
+        let at = if got == Got::Page {
             let (first, page, fill) = (u64_at(&b, 16), u64_at(&b, 24), usize::from(u16::from_le_bytes(get(&b, 44))));
             let (next, opened) = (u64_at(&b, 32), u32_at(&b, 40));
             if named(&b, MAGIC) == Some(false) {
@@ -292,7 +310,7 @@ impl Log {
         self.clearing = n;
         let first = self.at.first + n;
         let mut head = [0; PAGE];
-        if !store.get(0, &mut head)? {
+        if store.get(0, &mut head)? != Got::Page {
             return Err(LogError::Damaged);
         }
         for page in self.at.first..first {
@@ -320,7 +338,7 @@ impl Log {
 
     /// Read a page and check its head. The entries in it that count.
     fn load<S: Store>(&self, store: &mut S, page: u64, out: &mut Page) -> Result<usize, LogError<S::Error>> {
-        if !self.pages().contains(&page) || !store.get(self.key(page), out)? {
+        if !self.pages().contains(&page) || store.get(self.key(page), out)? != Got::Page {
             return Err(LogError::Damaged);
         }
         let n = usize::from(u16::from_le_bytes(get(out, 20)));
