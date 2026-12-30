@@ -194,9 +194,14 @@ fn a_day() -> Dev {
     // before it has started it does nothing
     assert_eq!(d.call(0, CMD_WHO, |w| { w.raw(&t); }).0, ST_NOT_STARTED);
     assert_eq!((d.begin(START_FIRST), d.begin(START_FIRST)), (ST_OK, ST_NO));
+    assert!(d.ok(0, CMD_OWNER, |_| {}).is_empty()); // it has not read the list yet
     d.run();
     d.invite(4, 101);
     d.enrol(1, 101, &pk(11));
+    // in with the same touch, and out again: the kernel's self-test counts the lines of `CMD_SIGN_IN` only
+    let (token, sig) = (d.random(), d.touch.clone());
+    assert_eq!(d.ok(201, CMD_ENTER, |w| { w.raw(&token).var(&sig); }), person(1, 4));
+    d.ok(201, CMD_SIGN_OUT, |w| { w.raw(&token); });
     d.invite(1, 103);
     d.enrol(3, 103, &pk(13));
     // the admin and a viewer
@@ -222,8 +227,22 @@ fn a_day() -> Dev {
     assert_eq!((n.why, n.detail), (7, 1));
     assert_eq!(d.ok(11, CMD_WHO, |w| { w.raw(&ana); }), person(1, 4));
     d.run();
+    // what the pages ask for. Not one second later: the kernel's self-test asks for the admin right after this day
+    let (one, since) = (1u64.to_le_bytes(), (T0 + 10).to_le_bytes());
+    assert_eq!(d.ok(0, CMD_OWNER, |_| {}), *ed(1).pk);
+    assert_eq!(d.ok(0, CMD_WAY_BACK, |_| {}), one);
+    assert_eq!(d.ok(11, CMD_PEOPLE, |w| { w.raw(&ana); }), [&person(1, 4)[..], &since[..]].concat());
+    assert_eq!(d.ok(11, CMD_KEYS, |w| { w.raw(&ana).u64(0); }), [&since[..], &[KEY_HERE, 20, 0], &[11; 20]].concat());
+    assert_eq!(d.ok(11, CMD_CONFIRMED, |w| { w.raw(&ana); }), since);
+    assert!(d.ok(11, CMD_OWNER_ASKED, |w| { w.raw(&ana); }).is_empty());
+    d.change(11, &ana, &pk(11), |w| { w.u8(OP_ASK_OWNER).raw(&*ed(2).pk); });
+    let (asked, day) = (T0 + d.up, 24 * 3600);
+    let when = [asked, asked + 30 * day, asked + 44 * day].map(u64::to_le_bytes).concat();
+    assert_eq!(d.ok(11, CMD_OWNER_ASKED, |w| { w.raw(&ana); }), [&one[..], &when[..], &ed(2).pk[..]].concat());
+    d.change(11, &ana, &pk(11), |w| { w.u8(OP_KEEP_OWNER); });
+    assert!(d.ok(11, CMD_OWNER_ASKED, |w| { w.raw(&ana); }).is_empty());
     let h = d.ok(0, CMD_HEALTH, |_| {});
-    assert_eq!((h.len(), h[0], u64::from_le_bytes(h[10..18].try_into().unwrap()), &h[18..]), (HEALTH_LEN, 2, 6, &[0u8; 16][..]));
+    assert_eq!((h.len(), h[0], u64::from_le_bytes(h[10..18].try_into().unwrap()), &h[18..]), (HEALTH_LEN, 2, 8, &[0u8; 16][..]));
     d
 }
 
@@ -254,6 +273,8 @@ fn everything_is_told_by_number() {
         [
             (EV_CHANGED, WHAT_INVITED, 0, 0, 1, owner),
             (EV_CHANGED, WHAT_ENROLLED, 0, 1, 1, by),
+            (EV_SIGNED_IN, 0, 0, 1, 0, by),
+            (EV_SIGNED_OUT, 0, 0, 1, 0, by),
             (EV_CHANGED, WHAT_INVITED, 0, 0, 3, owner),
             (EV_CHANGED, WHAT_ENROLLED, 0, 3, 3, by),
             (EV_SIGNED_IN, 0, 0, 1, 0, by),
@@ -261,6 +282,8 @@ fn everything_is_told_by_number() {
             (EV_CHANGED, WHAT_ROLE, 2, 1, 3, by),
             (EV_CHANGED, WHAT_REMOVED, 0, 1, 3, by),
             (EV_SESSION_ENDED, 1, 0, 3, 0, by),
+            (EV_CHANGED, WHAT_OWNER_ASKED, 0, 1, 1, owner),
+            (EV_CHANGED, WHAT_OWNER_KEPT, 0, 1, 1, owner),
         ]
     );
     let refused: Vec<_> = d.events.iter().filter(|e| e.kind == EV_REFUSED).map(|e| (e.what, e.by)).collect();
