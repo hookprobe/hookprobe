@@ -5,6 +5,7 @@ import copy
 import hashlib
 import json
 import os
+import pathlib
 import re
 import shutil
 import sys
@@ -138,6 +139,21 @@ class Library(unittest.TestCase):
 
 class OurOwn(unittest.TestCase):
     """The library as it is today."""
+
+    def test_an_approved_movement_does_not_change_its_meaning(self):
+        motion = json.loads(pathlib.Path(ROOT, "brand/motion.json").read_text(encoding="utf-8"))
+        wrong = lambda change: (m := json.loads(json.dumps(motion)), change(m), te.movement_findings(m, records.PULL))[2]
+        first, nine = motion["primitives"][0], len(motion["primitives"])
+        self.assertEqual((nine, {p["state"] for p in motion["primitives"]}, wrong(lambda m: None)), (9, {"approved"}, []))
+        for field in ("name", "says", "does", "timing", "still"):
+            with self.subTest(field):
+                self.assertIn(f"{first['id']}: it is not what was approved", " ".join(wrong(lambda m: m["primitives"][0].update({field: "Something else"}))))
+        self.assertEqual(len(wrong(lambda m: m["words"].update(step=400))), nine)                                  # the times are part of every yes
+        self.assertEqual(len(wrong(lambda m: next(x for x in m["timing"] if x["id"] == "cinematic").update(ms=2000))), nine)
+        self.assertEqual(wrong(lambda m: m["primitives"][0].update(films=[], web=False)), [])                       # where it is used is not its meaning
+        self.assertEqual(wrong(lambda m: m["primitives"][0].update(says="Something new", state="proposed")), [])
+        self.assertIn("approval names the pull request", " ".join(wrong(lambda m: m["primitives"][0].pop("approval"))))
+        self.assertIn("is proposed, approved or deprecated", " ".join(wrong(lambda m: m["primitives"][0].update(state="done"))))
 
     def test_nobody_but_the_operator_approves(self):
         self.assertEqual([k for k, r in te.load(ROOT).items() if r["state"] == "approved" and not r.get("approval")], [])

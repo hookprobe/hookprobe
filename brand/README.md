@@ -17,7 +17,7 @@ One source, checked on every change.
 | [`07-factory.md`](07-factory.md) | How the software factory manages the brand: the steps, the routes, instructions for an agent | People |
 | [`08-brand-brain.md`](08-brand-brain.md) | What we know about ourselves: the format of claims, assets, productions and pages, states and roles. Claims, assets, productions and pages, each with its check | People |
 | [`09-channels.md`](09-channels.md) | Every place people meet us: pages, posts, video, television, paper, events. Sizes, texts, and what is ready | People; tables generated |
-| [`10-motion.md`](10-motion.md) | How we move and sound, in films, on pages and in the product. **Proposed** | People; tables generated |
+| [`10-motion.md`](10-motion.md) | How we move and sound, in films, on pages and in the product. The nine movements are approved, the rest is **proposed** | People; tables generated |
 | [`11-motion-library.md`](11-motion-library.md) | How we make moving pictures: techniques with what they say, when to use them, and their code; what we learn from others. Accepted; the first five techniques are approved | People; tables generated |
 | [`motion.json`](motion.json) | The same as data: times, movements, sounds, limits of the platforms | People |
 | [`films/`](films/) | Film projects: story, storyboard, words and times in one file each. The page beside it is generated | People |

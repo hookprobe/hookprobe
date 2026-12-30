@@ -29,6 +29,7 @@ STATES = {"proposed": (), "tested": ("example", "preview", "tested"), "approved"
 KNOWN = {"found": (), "studied": (), "dropped": ("reason",)}        # of a reference: its page was read, its film was watched and measured, we do not use it
 MORE = {"techniques": ("example", "preview", "tested", "approval", "reason", "supersededBy"), "references": ("reason",)}
 SHAPES = {"example": {"file": str, "name": str, "seconds": (int, float)}, "preview": {"file": str, "sha256": str}, "tested": {"day": str, "with": str, "code": str, "seen": str}}
+MOVEMENT = ("id", "name", "says", "does", "timing", "still")      # what a movement of brand/motion.json means and shows
 FREE = ("state", "approval", "tested", "reason", "supersededBy", "also", "references")      # an approved entry may still change in these: they are not its meaning
 WHOLE = {"techniques": TECHNIQUE, "references": REFERENCE}
 
@@ -52,15 +53,35 @@ def seal(rec: dict) -> str:
     return hashlib.sha256(json.dumps({k: v for k, v in rec.items() if k not in FREE}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
 
 
+def movement_seal(p: dict, motion: dict) -> str:
+    """The same for a movement of the brand: what it says, what one sees, and the times and distances it is made with. Where it is used may change."""
+    said = {**{k: p.get(k) for k in MOVEMENT}, "times": {x["id"]: x.get("value", x.get("ms")) for x in motion["timing"]}, "words": motion["words"]}
+    return hashlib.sha256(json.dumps(said, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+
+
+def approval_findings(yes, now: str, pull) -> list:
+    if not (isinstance(yes, dict) and pull.fullmatch(str(yes.get("pullRequest")))):
+        return ["approval names the pull request that the operator approved: {\"pullRequest\": \"https://github.com/hookprobe/...\"}"]
+    return [] if yes.get("seal") == now else [f"it is not what was approved. Take the change back, or write a new entry. The seal of this one is {now}"]
+
+
+def movement_findings(motion: dict, pull) -> list:
+    """A movement that the operator approved says and shows what they approved. A new meaning needs a new yes, and is proposed until then."""
+    out = []
+    for p in motion.get("primitives", []):
+        if p.get("state") not in ("proposed", "approved", "deprecated"):
+            out.append(f"the movement {p['id']} is proposed, approved or deprecated")
+        elif p["state"] == "approved":
+            out += [f"the movement {p['id']}: {e}" for e in approval_findings(p.get("approval"), movement_seal(p, motion), pull)]
+    return out
+
+
 def state_findings(rec: dict, kind: str, recs: dict, pull) -> list:
     states = STATES if kind == "techniques" else KNOWN
     if rec["state"] not in states:
         return [f"the state is one of {', '.join(states)}"]
     out, yes = [f"the state {rec['state']} needs {f}" for f in states[rec["state"]] if not rec.get(f)], rec.get("approval")
-    if yes and not (isinstance(yes, dict) and pull.fullmatch(str(yes.get("pullRequest")))):
-        out.append("approval names the pull request that the operator approved: {\"pullRequest\": \"https://github.com/hookprobe/...\"}")
-    elif yes and yes.get("seal") != seal(rec):
-        out.append(f"it is not what was approved. Take the change back, or write a new entry. The seal of this one is {seal(rec)}")
+    out += approval_findings(yes, seal(rec), pull) if yes else []
     then = rec.get("supersededBy")
     if then and (then == rec["id"] or recs.get(then, {}).get("state") not in ("tested", "approved")):
         out.append(f"supersededBy names an entry that nobody can use: {then}")
@@ -117,7 +138,9 @@ def load(root: str, kind: str = "techniques") -> dict:
 
 
 def findings(root: str) -> list:
-    out, recs = [], load(root)
+    import records
+    out, recs, motion = [], load(root), pathlib.Path(root, "brand/motion.json")
+    out += movement_findings(json.loads(motion.read_text(encoding="utf-8")), records.PULL) if motion.is_file() else []
     for name, rec in recs.items():
         at, ex, pic = f"{name}:", rec.get("example"), rec.get("preview")
         if rec["state"] not in ("tested", "approved") or not ex or not pic or not rec.get("tested"):
