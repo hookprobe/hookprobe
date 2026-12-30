@@ -72,7 +72,6 @@ updates:
       - "/os/conductor/neon-proof"
       - "/tools/neuro-research/bench/promptparts"
       - "/os/rf"
-      - "/os/apps"
     schedule: { interval: "weekly", day: "monday" }
     labels: ["dependencies", "rust"]
     commit-message: { prefix: "chore(deps)", include: "scope" }

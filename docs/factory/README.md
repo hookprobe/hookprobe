@@ -1142,14 +1142,13 @@ one new issue** without a label, by the finder's rules above.
 | Look | What it compares | By hand |
 |---|---|---|
 | Films | what an approved film's scenes name as proof, now and when it was last drawn (an approval draws nothing) | `python3 -I tools/factory/watch.py films --root . --all` (`--all`: proposals too) |
-| Tests of `os/apps` and `os/rf` | which faults, put in one at a time, a part's own tests do not notice. Three parts a week in turn, on the week's number | `cd os/rf && cargo mutants -p track-check --profile release` |
+| Tests of `os/rf` | which faults, put in one at a time, a part's own tests do not notice. Three parts a week in turn, on the week's number | `cd os/rf && cargo mutants -p track-check --profile release` |
 
 - **A film** counts once for each version of it: the issue's marker is made of the file and the commit of its last
   change. Changing `film.json` therefore says "looked at".
 - **A part** counts once for each list of unnoticed faults, without line numbers. A part whose tests already fail, or
   whose run ends early, fails its job and is no finding.
-- `rf-fuzz` and `truth-tool` take no turn: the one holds only checks for the others, the other is a tool of the build host.
-- For a part of `os/apps` the issue offers no label: `rf-test` writes tests for `os/rf` only. A person or their session writes them.
+- `rf-fuzz` takes no turn: it holds only checks for the others.
 - One part now: `gh workflow run factory-watch.yml -f part=os/rf/hop-detector`.
 - A pull request that changes the workflow or the tool runs it with one small part and files nothing.
 

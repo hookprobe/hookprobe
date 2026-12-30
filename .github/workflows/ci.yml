@@ -92,7 +92,6 @@ jobs:
             os/build/heqk-sign -> target/ci
             os/conductor -> target/ci
             os/rf -> target/ci
-            os/apps -> target/ci
       - run: tools/ci/gates.sh g1
         env:
           CI_BASE_REF: ${{ github.base_ref && format('origin/{0}', github.base_ref) || '' }}

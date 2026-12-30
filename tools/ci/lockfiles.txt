@@ -60,4 +60,3 @@ cargo os/conductor/el0-engine
 cargo os/conductor/neon-proof
 cargo tools/neuro-research/bench/promptparts
 cargo os/rf
-cargo os/apps
