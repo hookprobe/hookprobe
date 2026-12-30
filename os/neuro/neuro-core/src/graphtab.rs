@@ -1050,4 +1050,41 @@ mod tests {
         assert_eq!((t.c.cap_drop - drops, t.addr_count() + t.device_count()), (49, 63));
         assert!((1..50).any(|x| t.connected(1, 1000 + i + x, Proto::Tcp, 443, 2)), "one address of a known device fits");
     }
+
+    /// The window is one rule everywhere: not seen for exactly `window_s` is gone.
+    #[test]
+    fn exactly_a_window_later_is_gone() {
+        let mut t: GraphTab<64, 64> = GraphTab::new(P);
+        t.connected(1, 77, Proto::Tcp, 443, 10);
+        t.connected(1, 77, Proto::Tcp, 443, 109);
+        assert_eq!(t.edges().next().unwrap().count, 2);
+        t.connected(1, 77, Proto::Tcp, 443, 209);
+        assert_eq!(t.edges().next().unwrap().count, 1, "a new connection, not the third of the old one");
+        // old ports do not count towards the port cap
+        let mut t: GraphTab<64, 64> = GraphTab::new(P);
+        for p in 0..4 {
+            t.connected(1, 77, Proto::Tcp, 80 + p, 10);
+        }
+        t.connected(1, 77, Proto::Tcp, 90, 110);
+        assert_eq!((t.c.folded_ports, t.edges().filter(|e| e.kind == Kind::ManyTcp).count()), (0, 0));
+        // an edge pushed out after a whole window was not pushed out early
+        let mut t: GraphTab<16, 64> = GraphTab::new(P);
+        for i in 0..16 {
+            t.asked(1, 500 + i, 10);
+        }
+        t.asked(1, 999, 110);
+        assert_eq!((t.c.evictions, t.c.premature), (1, 0));
+    }
+
+    #[test]
+    fn the_first_hour_is_the_earliest_for_any_time() {
+        for last in (3600 * 24..3600 * 24 * 40).step_by(97) { // a wrong hour for `last` shows only at some times
+            let mut t: GraphTab<64, 64> = GraphTab::new(A2);
+            for back in [0, 7_000, 40_000, 20_000] {
+                t.asked(1, 5, last - back);
+            }
+            let e = t.edges().next().unwrap();
+            assert_eq!((e.last, e.first_h, e.count), (last, ((last - 40_000) / 3600) as u16, 4));
+        }
+    }
 }
