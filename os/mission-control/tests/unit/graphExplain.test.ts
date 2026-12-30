@@ -37,7 +37,7 @@ test('an answer becomes connections, names and a count', () => {
   const h = parseExplain(ANSWER)!;
   assert.equal(h.address, '203.0.113.9');
   assert.deepEqual(h.connections, [{ proto: 'TCP', port: 443, count: 12, many: false, last: 10 }, { proto: 'UDP', port: 0, count: 40, many: true, last: 10 }]);
-  assert.deepEqual(h.names, [{ name: 'cdn.example.net', inferred: true, asked: true }, { name: 'example.net', inferred: false, asked: false }]);
+  assert.deepEqual(h.names, [{ name: 'cdn.example.net', inferred: true, asked: true, askedCount: 1, askedLast: 10 }, { name: 'example.net', inferred: false, asked: false, askedCount: null, askedLast: null }]);
   assert.equal(h.others, 2);
   assert.equal(h.complete, true);
 });
@@ -51,7 +51,7 @@ test('a name seen both ways is the stronger one; a cut or odd name is left out',
     rec({ kind: 'answered', class: 'declared', name: 'b.example' }),
     rec({ kind: 'answered', class: 'observed' }),
   ] })!;
-  assert.deepEqual(h.names, [{ name: 'a.example', inferred: false, asked: true }]);
+  assert.deepEqual(h.names, [{ name: 'a.example', inferred: false, asked: true, askedCount: null, askedLast: null }], 'the device’s question is not in this answer, so its count and time stay unknown');
 });
 
 test('nothing held, no address, and junk', () => {
@@ -79,8 +79,8 @@ test('the sentences', () => {
   assert.equal(connectionText({ proto: 'TCP', port: 443, count: 65535, many: false, last: null }), 'TCP port 443, 65535 times or more', 'the device stops counting there');
   assert.equal(connectionText({ proto: 'UDP', port: 0, count: 70000, many: true, last: null }), 'UDP, many ports, 65535 times or more', 'a larger number is not passed on as exact');
   assert.ok(!/connected/.test(STARTED_NOTE + othersText(0) + othersText(1) + othersText(4) + othersText(null)), 'a first packet is not called a connection made');
-  assert.equal(nameText({ name: 'a', inferred: true, asked: true }), 'inferred from a DNS answer, not confirmed by the connection; this device asked for it');
-  assert.equal(nameText({ name: 'a', inferred: false, asked: false }), 'named by the connection itself');
+  assert.equal(nameText({ name: 'a', inferred: true, asked: true, askedCount: null, askedLast: null }), 'inferred from a DNS answer, not confirmed by the connection; this device asked for it');
+  assert.equal(nameText({ name: 'a', inferred: false, asked: false, askedCount: null, askedLast: null }), 'named by the connection itself');
   assert.equal(connectionText({ proto: 'TCP', port: null, count: null, many: false, last: null }), 'TCP', 'what is not given is not said');
   assert.match(othersText(null), /not known/);
   assert.equal(othersText(0), 'No other device on this network started a connection to this address.');
@@ -113,4 +113,25 @@ test('when a connection was last started', () => {
   assert.equal(connectionText(h.connections[1], '19:02'), 'UDP port 53, once, at 19:02');
   assert.equal(connectionText({ proto: 'TCP', port: null, count: null, many: false, last: 1 }, '19:02'), 'TCP, last at 19:02');
   assert.equal(connectionText(h.connections[0]), 'TCP port 443, 12 times', 'no time, nothing said about it');
+});
+
+test('when the device asked for a name', () => {
+  const answer = { det: 8, device: 3, address: '203.0.113.9', total: 4, others: 0, complete: true, connections: [],
+    asked: [rec({ kind: 'asked', name: 'cdn.example.net', count: 3, last_s: 4640 }), rec({ kind: 'asked', name: 'cdn.example.net', count: 9, last_s: 9 }), rec({ kind: 'asked', name: 'cut.example', name_cut: true, count: 5 }), rec({ kind: 'tcp', name: 'odd.example', count: 7 }), rec({ kind: 'asked', count: 2 })],
+    names: [rec({ hop: 'named_asked', kind: 'answered', class: 'inferred', name: 'cdn.example.net', asked: true }), rec({ hop: 'named', kind: 'answered', class: 'observed', name: 'odd.example', asked: false }), rec({ hop: 'named_asked', kind: 'answered', class: 'inferred', name: 'other.example', asked: true })] };
+  const [cdn, odd, other] = parseExplain(answer)!.names;
+  assert.deepEqual([cdn.askedCount, cdn.askedLast], [3, 4640], 'the first record for a name is taken');
+  assert.deepEqual([odd.askedCount, odd.askedLast], [null, null], 'a record of another kind is not a question');
+  assert.deepEqual([other.askedCount, other.askedLast], [null, null], 'asked, says the device, but its question is not in the answer: no count is made up');
+
+  const how = 'inferred from a DNS answer, not confirmed by the connection';
+  // the graph holds a name as its registered domain, so a count is of questions for any name in it
+  assert.equal(nameText(cdn), `${how}; this device asked for names in this domain 3 times`);
+  assert.equal(nameText(cdn, '19:01'), `${how}; this device asked for names in this domain 3 times, last at 19:01`);
+  assert.equal(nameText({ ...cdn, askedCount: 1 }, '19:01'), `${how}; this device asked for a name in this domain once, at 19:01`);
+  assert.equal(nameText({ ...cdn, askedCount: 65535 }), `${how}; this device asked for names in this domain 65535 times or more`);
+  const feed = readFileSync(join(here, '../../../kernel/kernel/src/graphfeed.rs'), 'utf8');
+  assert.ok(feed.includes('one event per query. The name is its registered domain.'), 'graphfeed.rs no longer says that a question is counted per query, under the registered domain');
+  assert.equal(nameText(other, '19:01'), `${how}; this device asked for it, last at 19:01`, 'a time without a count');
+  assert.equal(nameText({ ...cdn, asked: false }, '19:01'), how, 'a name the device did not ask for says nothing about asking');
 });

@@ -42,7 +42,7 @@ const NetworkHistory: Component<{ related: string[] }> = (p) => {
     // A record's time counts from the device's start. Only the graph's state route says what that counter shows now, so it
     // is asked once, and only when a row has a time to show.
     let now: number | null = null;
-    if (out.some((h) => h.now === null && h.connections.some((c) => c.last !== null))) {
+    if (out.some((h) => h.now === null && (h.connections.some((c) => c.last !== null) || h.names.some((n) => n.asked && n.askedLast !== null)))) {
       now = await fetchJson<unknown>('/api/graph').then(parseGraphClock, () => null);
       if (key !== asked) return;
     }
@@ -84,7 +84,7 @@ const NetworkHistory: Component<{ related: string[] }> = (p) => {
               <Show when={h.connections.length > 0}><p class="pcard-note" data-started-note>{STARTED_NOTE}</p></Show>
               <Show when={h.connections.length === 0}><p class="pcard-note">No connection started by this device to it is held.</p></Show>
               <For each={h.names}>{(n) => (
-                <p data-row style={{ margin: '0 0 var(--hp-space-8)', 'overflow-wrap': 'anywhere' }}>{n.inferred ? 'Probably' : 'Known as'} <strong>{n.name}</strong><br /><span class="l0-muted">{nameText(n)}</span></p>
+                <p data-row style={{ margin: '0 0 var(--hp-space-8)', 'overflow-wrap': 'anywhere' }}>{n.inferred ? 'Probably' : 'Known as'} <strong>{n.name}</strong><br /><span class="l0-muted">{nameText(n, n.asked ? at(h, n.askedLast) : '')}</span></p>
               )}</For>
               <p class="pcard-note">{othersText(h.others)}{h.complete ? '' : ' The device could not give everything it holds.'}</p>
             </Show>

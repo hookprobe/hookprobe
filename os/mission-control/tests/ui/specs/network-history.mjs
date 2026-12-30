@@ -50,7 +50,7 @@ export default async function (t) {
   ok((await card.locator('[data-address]').count()) === 2, 'two detections to one address are one block');
   ok(await vis(a.locator('[data-row]', { hasText: 'This device started a connection: TCP port 443, 12 times.' })), 'the connection in plain words');
   ok(await vis(a.locator('[data-started-note]', { hasText: 'Whether it was answered or blocked is not held here.' })) && !/connected/.test(await a.innerText()), 'a first packet is not called a connection made');
-  ok(await vis(a.locator('[data-row]', { hasText: 'Probably cdn.example.net' }).filter({ hasText: 'inferred from a DNS answer, not confirmed by the connection; this device asked for it' })), 'an inferred name is said to be inferred');
+  ok(await vis(a.locator('[data-row]', { hasText: 'Probably cdn.example.net' }).filter({ hasText: 'inferred from a DNS answer, not confirmed by the connection; this device asked for a name in this domain once' })), 'an inferred name is said to be inferred, with the device’s own question for it');
   ok(await vis(a.locator('[data-row]', { hasText: 'Known as example.net' }).filter({ hasText: 'named by the connection itself' })), 'a name from the connection is said to be known');
   const fits = await a.locator('[data-row]').evaluateAll((els) => els.every((e) => e.scrollWidth <= e.clientWidth + 1));
   ok(fits, 'no row is cut off: the text wraps inside the card');
@@ -62,12 +62,15 @@ export default async function (t) {
 
   // the record was last seen at second 4,700 of the device's running, and the device is at second 5,000: five minutes ago
   clock = 5000;
-  await device(true, { 8: { ...full, connections: [rec({ kind: 'tcp', port: 443, count: 12, last_s: 4700 })] } });
+  await device(true, { 8: { ...full, connections: [rec({ kind: 'tcp', port: 443, count: 12, last_s: 4700 })], asked: [rec({ kind: 'asked', name: 'cdn.example.net', count: 3, last_s: 4700 })] } });
   const row = card.locator('[data-address="203.0.113.9"] [data-row]').first();
   const five = new Date(Date.now() - 300e3), near = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   const said = (await seen(row, 5000)) ? await row.innerText() : '';
   ok([near(five), near(new Date(five.getTime() - 60e3))].some((m) => said === `This device started a connection: TCP port 443, 12 times, last at ${m}.`), `when the last one was, from the device’s own seconds (“${said}”)`);
   ok(/as it stood at \d\d:\d\d\./.test(await card.innerText()), 'the card says when it was read');
+  const lookup = await card.locator('[data-row]', { hasText: 'Probably cdn.example.net' }).innerText();
+  ok(/this device asked for names in this domain 3 times, last at \d\d:\d\d$/.test(lookup.trim()) && lookup.includes(said.slice(-6, -1)), `when the device last asked for the name, by the same clock (“${lookup.replace(/\s+/g, ' ')}”)`);
+  ok(/named by the connection itself$/.test((await card.locator('[data-row]', { hasText: 'Known as example.net' }).innerText()).trim()), 'a name the device did not ask for says nothing about asking');
   clock = 12;
   await device(true, { 8: { ...full, connections: [rec({ kind: 'tcp', port: 443, count: 12, last_s: 4700 })] } });
   ok(await seen(row, 5000) && (await row.innerText()) === 'This device started a connection: TCP port 443, 12 times.', 'a clock behind the record (the device started again): no time, not a wrong one');
