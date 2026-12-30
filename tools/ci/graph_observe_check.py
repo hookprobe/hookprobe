@@ -13,6 +13,7 @@ What it cannot see: a value that an allowed reader passes on by itself, and call
 files make alerts and end sessions on purpose, so a function with `selftest` in its name is not looked at, and neither is TEST_ONLY.
 """
 import argparse
+import functools
 import os
 import re
 import sys
@@ -49,13 +50,25 @@ IN = {
 # Parts of self-tests with another name. Called from anywhere else they fail.
 TEST_ONLY = {"graphlabel": ("found_answers", "found_rows")}
 # Writing to Mission Control's state is how a detection gets into the alert ring.
-FORBIDDEN = (re.compile(r"&\s*(?:'\w+\s+)?mut\s+(?:crate::mcstate::)?McState"), re.compile(r"\bpush_(?:event|restored)\b"))
+# Any `mut` before a path that ends in McState, on one line or more, and any other name for it.
+FORBIDDEN = (re.compile(r"\bmut\s[^,;(){}]*\bMcState\b"), re.compile(r"\btype\s[^;]*\bMcState\b"), re.compile(r"\bMcState\s+as\b"),
+             re.compile(r"\bpush_(?:event|restored)\b"))
+# A self-test may do what the graph may not, so nothing but a self-test calls one.
+SELFTEST = re.compile(r"\b\w*selftest\w*\s*(?:\(|::<|[,;)])")
+# Other crates, each path named to its second part: what the graph's files may use of them.
+CRATES = {
+    "graphaccess": ("arch_aarch64::dhcpd", "hal::access"),               # the address a sign-in came from, the access record
+    "graphhost": ("arch_aarch64::Mmu", "arch_aarch64::_print", "arch_aarch64::mmu", "arch_aarch64::mmu_cm5", "hal::Mmu"),   # the server's own memory
+}
+# Libraries that calculate and touch no hardware and no kernel state.
+PLAIN = {"neuro_core", "neuro_dp", "core", "crate", "super", "self", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "bool", "char", "str"}
 FN = re.compile(r"^(?:pub(?:\([a-z]+\))?\s+)?(?:(?:const|unsafe|extern)\s+)*fn\s+(\w+)")
 # `crate::{a, b}`, `crate::*`, `use crate as x`, `$crate`: paths that this check could not follow.
 UNCLEAR = re.compile(r"\b(?:crate|super)\s*::\s*[{*]|\b(?:crate|super)\s+as\b|\b(?:crate|super)\s*(?:::)?\s*$|::\s*(?:self|super)::")
 USE = re.compile(r"\b(?:crate|super)::([a-z0-9_]+)(?:::(\w+|\{[^}]*\}|\*))?(?:\s+as\s+(\w+))?")
 
 
+@functools.lru_cache(maxsize=None)
 def code(text: str) -> str:
     """The text without comments, strings and character literals; line numbers stay."""
     keep = lambda m: "\n" * m.group(0).count("\n")
@@ -97,20 +110,47 @@ def called(lines) -> dict:
     return got
 
 
+def crates(lines) -> dict:
+    """{crate::module: line} of every path that begins with neither a type nor a name that the file has taken in with `use`."""
+    text = "\n".join(line for _, line in lines)
+    uses = re.findall(r"\buse\s+([^;]*);", text)
+    # `use a::b::c`, `a::b as c`, `a::{b, c as d}` give c; c; b and d. The first name of the path is not one of them.
+    taken = {w for u in uses for w in re.findall(r"\w+(?=\s*(?:,|\}|$))", u)} | set(re.findall(r"\bmod\s+(\w+)", text))
+    got = {}
+    for n, line in lines:
+        for first, second in re.findall(r"(?<![\w:>])(?:::)?([a-z_]\w*)\s*::\s*(\w+|[{*])", line):
+            if first not in PLAIN and first not in taken:
+                got.setdefault(f"{first}::{second}", n)
+        m = re.search(r"\b(?:use\s+(?:::)?|extern\s+crate\s+)(\w+)\s*(?:;|as\b)", line)
+        if m:
+            got.setdefault(f"{m.group(1)} (the whole crate)", n)
+    return got
+
+
 def check(files: dict, out=None, into=None) -> list:
     """`files`: {name without .rs: text}. The problems, as sentences."""
     out, into, bad = OUT if out is None else out, IN if into is None else into, []
     seen_out, seen_in = {}, {}
+    seen_crates = {}
     names = "|".join(GRAPH)
     for f in sorted(files):
+        if f not in GRAPH and not any(g in files[f] for g in GRAPH):
+            continue
         text = code(files[f])
         if f in GRAPH:
             lines = outside_selftests(text, TEST_ONLY.get(f, ()))
             for h in TEST_ONLY.get(f, ()):
                 bad += [f"{f}.rs:{n}: `{h}` is for self-tests" for n, line in lines if re.search(rf"\b{h}\b", line)]
             seen_out[f] = {k: n for k, n in called(lines).items() if k.split("::")[0] not in GRAPH}
+            seen_crates[f] = crates(lines)
+            whole = "\n".join(line for _, line in lines)
+            for p in FORBIDDEN:
+                for m in p.finditer(whole):
+                    n, line = lines[whole.count("\n", 0, m.start())]
+                    bad.append(f"{f}.rs:{n}: the graph writes to the alert state: {line.strip()[:100]}")
             for n, line in lines:
-                bad += [f"{f}.rs:{n}: the graph writes to the alert state: {line.strip()[:100]}" for p in FORBIDDEN if p.search(line)]
+                if SELFTEST.search(line):
+                    bad.append(f"{f}.rs:{n}: only a self-test calls a self-test: {line.strip()[:100]}")
                 if UNCLEAR.search(line):
                     bad.append(f"{f}.rs:{n}: write the path in full, `crate::<module>::<name>`: {line.strip()[:100]}")
             continue
@@ -122,7 +162,7 @@ def check(files: dict, out=None, into=None) -> list:
     for g in GRAPH:
         if g not in files:
             bad.append(f"{g}.rs is not there: this check looks at nothing (was the file renamed?)")
-    for what, seen, want in (("calls", seen_out, out), ("asks the graph for", seen_in, into)):
+    for what, seen, want in (("calls", seen_out, out), ("uses another crate,", seen_crates, CRATES), ("asks the graph for", seen_in, into)):
         for f in sorted(set(seen) | set(want)):
             have, may = seen.get(f, {}), set(want.get(f, ()))
             bad += [f"{f}.rs:{have[k]}: {what} `{k}`, which is not on the list" for k in sorted(set(have) - may)]
