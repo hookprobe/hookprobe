@@ -1159,6 +1159,8 @@ pub mod appabi;
 pub mod appstore;
 #[cfg(any(test, feature = "apps"))]
 pub mod appweb;
+#[cfg(any(test, feature = "apps"))]
+pub mod appdata;
 /// ADR 0061 M3/D3 (gap PS-27): the runtime frame pool's free bitmap. Behind the `framemap` feature (the kernel's bench
 /// `framefree`); the host tests always build it.
 #[cfg(any(test, feature = "framemap"))]
