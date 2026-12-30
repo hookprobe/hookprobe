@@ -49,7 +49,7 @@ list is an alert and stops nothing.
 **Words:** "A list of known bad addresses." · "Signed? Yes." · "Somebody changes one line." · "Signed? No. None of it is used."
 **Techniques:** notes over the scene. **Ending:** A, with the approved line "Read every line. Verify every boot."
 **Never:** "knows every threat", "live threat feed", "inspects encrypted content".
-**Take care:** the list is made away from the device and brought to it. It is not a feed that runs all the time. Do not show the old list coming back: the code refuses, and says so.
+**Take care:** the list is made away from the device and brought to it. It is not a feed that runs all the time. Do not show the old list coming back: the code refuses, and says so. [Worked out](worked-one-line-changed.md).
 
 ## 31 · The card in another computer
 
