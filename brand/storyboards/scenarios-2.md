@@ -29,7 +29,7 @@ These stories are quieter than the first fourteen. Seven of them have no attack 
 **Techniques:** [`detection-layers`](../records/techniques/detection-layers.json), notes over the scene. **Ending:** A.
 **Never:** "never blocks legitimate traffic", "zero false positives", "autonomous protection".
 **Take care:** the film says how the device counts. It does not say that the device is never wrong. It is the counterpart of Follow the Dot and uses its square on purpose: say so in the project,
-because `library.py repeats` will report it.
+because `library.py repeats` will report it. [Worked out](worked-the-busy-guest.md).
 
 ## 16 · Every dot gets a name
 
