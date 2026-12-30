@@ -569,4 +569,21 @@ mod tests {
         assert_eq!(t.c, c);
         assert!(c.bad > 1000 && c.unknown > 100 && c.sessions_out > 100 && c.refused_out > 100 && c.over > 100, "{c:?}");
     }
+
+    /// A session leaves when all of it is old, with or without other records; refused sign-ins that are not old stay.
+    #[test]
+    fn the_sweep_takes_what_is_old_and_nothing_else() {
+        let mut t = tab();
+        assert!(t.is_empty());
+        t.event(signed(1, 0, 10)); // old, nothing but the sign-in
+        t.event(signed(2, 0, 10)); // old sign-in, used lately
+        t.event(used(2, O_DEVICE, 5, 60));
+        t.event(ev(K_REFUSED_AT, 0, O_DEVICE, 5, 0, 0, 10));
+        t.event(ev(K_REFUSED_AT, 0, O_DEVICE, 6, 0, 0, 60));
+        assert!(!t.is_empty() && t.len() == 5);
+        t.sweep(110, 100);
+        let mut left: Vec<_> = t.iter().map(|r| (r.kind, r.session, r.target)).collect();
+        left.sort();
+        assert_eq!(left, [(K_SIGNED_IN, 2, 0), (K_USED_FROM, 2, 5), (K_REFUSED_AT, 0, 6)]);
+    }
 }

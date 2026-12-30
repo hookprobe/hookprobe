@@ -863,3 +863,103 @@ fn bad_input_is_refused_and_counted_and_never_panics() {
     assert!(decode_walk(&bad, 3).is_none(), "a named hop that is not an answered edge");
     assert!(decode_walk(&rec[1..], 3).is_none() && decode_stats(&[0; 107]).is_none() && decode_info(&[0; 39]).is_none());
 }
+
+/// The window's parts lie one after the other. Both sides take these numbers from here, so nothing else would notice an overlap.
+#[test]
+fn the_layout_and_the_version_word() {
+    assert_eq!((ABI_WORD >> 16, ABI_WORD & 0xFFFF), (u32::from(ABI_MAJOR), u32::from(ABI_MINOR)));
+    assert_eq!((STACK_OFF, IO_OFF, WINDOW_END), (IMAGE_MAX, IMAGE_MAX + STACK_SIZE, IMAGE_MAX + STACK_SIZE + IO_SIZE));
+    const { assert!(IN_OFF >= H_ABI + 4 && OUT_OFF == IN_OFF + IN_MAX && OUT_OFF + OUT_MAX == IO_SIZE) };
+}
+
+/// A reply of any size holds as many whole records as fit, and the pages together are the whole answer.
+#[test]
+fn a_page_of_any_size_is_filled_and_not_overrun() {
+    static S: Mutex<Small> = Mutex::new(Server::zeroed());
+    let mut g = S.lock().unwrap();
+    let s = &mut *g;
+    let mut b = Vec::new();
+    for p in 0..9u16 {
+        b.extend_from_slice(&encode_event(EV_TCP, 1, 1000 + p, 10, 600, 0).unwrap()); // four ports, then "many"
+        b.extend_from_slice(&encode_event(EV_UDP, 1, 1000 + p, 10, 600, 0).unwrap());
+    }
+    assert_eq!(cmd(s, CMD_EVENTS, &b).0, ST_OK);
+    let mut kinds = Vec::new();
+    s.tab.walk(1, |_, e| kinds.push(e.kind));
+    kinds.sort();
+    assert_eq!(kinds.len(), 10);
+    assert!(kinds.contains(&Kind::ManyTcp) && kinds.contains(&Kind::ManyUdp));
+    for (c, hdr) in [(CMD_WALK, WALK_HDR), (CMD_EXPLAIN, EXPLAIN_HDR)] {
+        for size in hdr + WALK_REC..hdr + 4 * WALK_REC {
+            let (mut skip, mut got) = (0u32, Vec::new());
+            while skip < 10 {
+                let mut inb = [&[1u8, 0, 0, 0][..], &skip.to_le_bytes()].concat();
+                if c == CMD_EXPLAIN {
+                    inb.extend_from_slice(&600u64.to_le_bytes());
+                }
+                let mut out = vec![0u8; size];
+                let (st, n) = s.run(P, c, &inb, &mut out);
+                let full = ((size - hdr) / WALK_REC).min(10 - skip as usize);
+                assert_eq!((st, n), (ST_OK, hdr + full * WALK_REC), "command {c}, {size} bytes, from {skip}");
+                got.extend(out[hdr..n].chunks(WALK_REC).map(|r| decode_walk(r, 1).unwrap().edge.kind));
+                skip = u32::from_le_bytes(out[4..8].try_into().unwrap());
+            }
+            got.sort();
+            assert_eq!(got, kinds);
+        }
+    }
+}
+
+/// A field that the format says is 0 is refused when it is not, for the kinds that `bad_input_is_refused...` does not try.
+#[test]
+fn an_event_with_a_stray_field_stores_nothing() {
+    static S: Mutex<Small> = Mutex::new(Server::zeroed());
+    let mut g = S.lock().unwrap();
+    let s = &mut *g;
+    assert_eq!(cmd(s, CMD_EVENTS, &encode_event(EV_TCP, 1, 443, 10, 600, 0).unwrap()).0, ST_OK);
+    let mut name = encode_event(EV_NAME_SAID, 1, 0, 11, 500, 600).unwrap();
+    name[2] = 1; // a name has no port
+    let mut udp = encode_event(EV_UDP, 1, 53, 11, 601, 0).unwrap();
+    udp[16] = 1; // a connection has no second place
+    for r in [name, udp] {
+        assert_eq!(cmd(s, CMD_EVENTS, &r).0, ST_BAD_INPUT);
+    }
+    let x = stats(s);
+    assert_eq!((x.edges, x.names, x.addrs, x.devices, x.events_ok, x.events_bad), (1, 0, 1, 1, 1, 2));
+}
+
+/// What the kernel decodes comes from a server it does not trust: one wrong byte at a time.
+#[test]
+fn a_record_outside_the_format_is_refused_by_the_kernel_side() {
+    use neuro_core::accesstab as acc;
+    static S: Mutex<Small> = Mutex::new(Server::zeroed());
+    let mut g = S.lock().unwrap();
+    let s = &mut *g;
+    let set = |r: &[u8], i: usize, v: u8| {
+        let mut b = r.to_vec();
+        b[i] = v;
+        b
+    };
+    assert_eq!(cmd(s, CMD_ACCESS_EVENTS, &encode_access(acc::K_SIGNED_IN, 7, acc::O_USER, 3, 0, 0, 1234)).0, ST_OK);
+    let q = [&[acc::Q_ALL, 0, 0, 0][..], &[0; 12]].concat();
+    let rec = cmd(s, CMD_ACCESS, &q).1[ACCESS_HDR..].to_vec();
+    let (r, class) = decode_access(&rec).unwrap();
+    assert_eq!((r.session, r.target, r.first, r.last, r.count, class), (7, 3, 1234, 1234, 1, CLASS_VERIFIED));
+    assert!(decode_access(&rec[..ACCESS_REC - 1]).is_none() && decode_access(&[&rec[..], &[0]].concat()).is_none());
+    for (i, v, why) in [(31, 1, "the pad byte"), (26, 0, "no kind"), (26, 9, "an unknown kind"), (30, CLASS_INFERRED, "another class"), (24, 0, "seen 0 times"), (0, 0, "a sign-in without a session")] {
+        assert!(decode_access(&set(&rec, i, v)).is_none(), "{why}");
+    }
+    let mut inb = [0u8; LABEL_IN];
+    inb.copy_from_slice(&encode_label(T_DETECTION, 5, V_RIGHT, R_OTHER, 99));
+    assert_eq!(cmd(s, CMD_LABEL, &inb).0, ST_OK);
+    let rec = cmd(s, CMD_LABELS, &[0; 4]).1[LABELS_HDR..].to_vec();
+    assert!(decode_label(&rec).is_some_and(|(r, _)| (r.target, r.ts) == (5, 99)));
+    assert!(decode_label(&set(&rec, 17, 1)).is_none() && decode_label(&set(&rec, LABEL_REC - 1, 1)).is_none());
+    assert!(decode_label(&[&rec[..], &[0]].concat()).is_none() && decode_label(&rec[..LABEL_REC - 1]).is_none());
+    let info = cmd(s, CMD_INFO, &[]).1;
+    assert!(decode_info(&info).is_some());
+    for i in [33, 38, 39] {
+        assert!(decode_info(&set(&info, i, 1)).is_none(), "byte {i}");
+    }
+    assert!(decode_info(&[&info[..], &[0]].concat()).is_none());
+}
