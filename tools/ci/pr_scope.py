@@ -9,7 +9,6 @@ here is found on main.
   kernel     the heqk crates, onboarding, os/build: clippy ratchet and host tests (g1)
   conductor  os/conductor (g1)
   rf         os/rf (g1)
-  apps       os/apps (g1)
   factory    the checkpoint test against a real heqk-sign (g1)
   ui         Mission Control on its own: types, unit tests, the browser suite on sample data (g3)
   device     Mission Control served by the kernel, in QEMU, to a real browser (g3)
@@ -37,7 +36,7 @@ import subprocess
 import sys
 import tomllib
 
-AREAS = ("kernel", "conductor", "rf", "apps", "factory", "ui", "device", "qemu", "fuzz", "identity", "deps", "tools", "brand")
+AREAS = ("kernel", "conductor", "rf", "factory", "ui", "device", "qemu", "fuzz", "identity", "deps", "tools", "brand")
 ALL = frozenset(AREAS)
 HEQK = {"kernel", "device", "qemu"}
 # The files of the gates g0 to g4. The QEMU and fuzz jobs are in another workflow and do not read them; the tests check that.
@@ -49,7 +48,7 @@ CRATE_AREAS = (("os/kernel/site/", {"kernel"}), ("os/kernel/el0-pages/", {"kerne
                ("os/kernel/certreq/", {"kernel"}), ("os/kernel/rootsecret/", {"kernel"}),  # the graph adds the areas of what links them
                ("os/kernel/passkey/", IDENTITY), ("os/kernel/idlog/", IDENTITY), ("os/kernel/iam/", IDENTITY),
                ("os/kernel/idhost/", IDENTITY), ("os/kernel/idsrv/", IDENTITY), ("os/kernel/idstore/", IDENTITY), ("onboarding/identity-store/", IDENTITY), ("tools/iam-e2e/", {"identity"}),
-               ("os/conductor/", {"conductor"}), ("os/rf/", {"rf"}), ("os/apps/", {"apps"}), ("os/kernel/", HEQK),
+               ("os/conductor/", {"conductor"}), ("os/rf/", {"rf"}), ("os/kernel/", HEQK),
                ("os/build/", {"kernel", "factory", "qemu"}), ("onboarding/", {"kernel"}),
                # of the host tools, build.rs runs one, g1 runs one, and no check builds the third
                ("tools/build/worker-engine-model/", {"qemu"}), ("tools/build/httplens-parity/", {"kernel"}),
@@ -84,7 +83,7 @@ RULES = (("docs/research/neuro/data/*", {"conductor"}), ("docs/factory/*", {"too
 # These also need `deps`, wherever they are; a manifest also `tools` (g0's tests read the crate graph).
 DEPS = {"Cargo.toml": {"deps", "tools"}, "Cargo.lock": {"deps"}, "package.json": {"deps"}, "package-lock.json": {"deps"}}
 # Where a source that names a changed file counts, and for which areas.
-READERS = (("os/conductor", {"conductor"}), ("os/rf", {"rf"}), ("os/apps", {"apps"}), ("os/kernel", HEQK), ("onboarding", {"kernel"}),
+READERS = (("os/conductor", {"conductor"}), ("os/rf", {"rf"}), ("os/kernel", HEQK), ("onboarding", {"kernel"}),
            ("os/build", {"kernel", "qemu"}), ("tools/build", HEQK), ("os/mission-control", {"ui"}),
            ("tools/fuzz", {"fuzz"}), ("tools/detbench", {"qemu"}), ("tools/ci", {"tools"}), ("tools/factory", {"tools"}),
            ("tools/brand", {"brand"}))

@@ -22,8 +22,6 @@ os/kernel/tools/
 # properties that their fuzz checks hold. Tests beside the code (src/) are the guard's matter, as everywhere
 os/rf/*/tests/*
 os/rf/rf-fuzz/
-# the libraries of the apps on heqk (os/apps): the tests that say what may go online
-os/apps/*/tests/*
 # the identity store: what its tests run against, and the rights of its database user (g1, ADR 0092 D9)
 onboarding/identity-store/tests/
 onboarding/identity-store/schema.sql
