@@ -527,7 +527,9 @@ pub fn wan_ingress(buf: &mut [u8], n: usize, now_ms: i64) -> Option<usize> {
     match ty {
         T_DATA => {
             let a = t.assign?;
-            if len < 20 || pkt[0] >> 4 != 4 || pkt[16..20] != a.inner || 14 + len > buf.len() {
+            // The header length field is the peer's: it must describe a header that is whole and inside the packet.
+            let ihl = ((pkt[0] & 0x0f) as usize) * 4;
+            if len < 20 || pkt[0] >> 4 != 4 || ihl < 20 || ihl > len || pkt[16..20] != a.inner || 14 + len > buf.len() {
                 return None;
             }
             let r = rt();
@@ -562,14 +564,19 @@ pub fn readdress_dst(pkt: &mut [u8], new: [u8; 4]) {
     if pkt.len() < 20 {
         return;
     }
+    // A header length that is short, or that runs past the packet, is refused before anything is written: the
+    // packet is left as it came. `ihl` is a multiple of 4, so the pair walk below ends exactly on it.
+    let ihl = ((pkt[0] & 0x0f) as usize) * 4;
+    if ihl < 20 || ihl > pkt.len() {
+        return;
+    }
     let old = [pkt[16], pkt[17], pkt[18], pkt[19]];
     pkt[16..20].copy_from_slice(&new);
     pkt[10] = 0;
     pkt[11] = 0;
-    let ihl = ((pkt[0] & 0x0f) as usize) * 4;
     let mut s: u32 = 0;
-    for k in (0..ihl.min(pkt.len())).step_by(2) {
-        s += u16::from_be_bytes([pkt[k], pkt[k + 1]]) as u32;
+    for w in pkt[..ihl].chunks_exact(2) {
+        s += u16::from_be_bytes([w[0], w[1]]) as u32;
     }
     while s > 0xffff {
         s = (s & 0xffff) + (s >> 16);

@@ -132,11 +132,18 @@ pub struct VirtioBlk {
     hdr: usize,
     data: usize,
     status: usize,
-    avail_idx: u16,
-    used_seen: u16,
+    // Cells: the trait's read takes `&self` and still advances them, so the compiler must not assume they stand still.
+    avail_idx: core::cell::Cell<u16>,
+    used_seen: core::cell::Cell<u16>,
     /// The device offered the flush command and the driver took it.
     #[cfg(feature = "storvol")]
     flush: bool,
+}
+
+/// The used index says that everything published so far (`avail`) is done. Requests go one at a time, so nothing else
+/// is an answer to the request being waited for.
+fn completed(used: u16, avail: u16) -> bool {
+    used == avail
 }
 
 impl VirtioBlk {
@@ -240,12 +247,27 @@ impl VirtioBlk {
                 hdr,
                 data,
                 status,
-                avail_idx: 0,
-                used_seen: 0,
+                avail_idx: core::cell::Cell::new(0),
+                used_seen: core::cell::Cell::new(0),
                 #[cfg(feature = "storvol")]
                 flush: low != 0,
             })
         }
+    }
+
+    /// No request is outstanding: the last one completed, or it timed out and its late completion has since arrived
+    /// (taken here, never as the answer to another request). While one is outstanding the device may still read or
+    /// write the shared header, data and status buffers, so nothing may touch them.
+    fn idle(&self) -> bool {
+        if self.used_seen.get() == self.avail_idx.get() {
+            return true;
+        }
+        barrier();
+        let uidx = unsafe { read_volatile((self.used + 2) as *const u16) };
+        if completed(uidx, self.avail_idx.get()) {
+            self.used_seen.set(uidx);
+        }
+        self.used_seen.get() == self.avail_idx.get()
     }
 
     /// Submit one 3-descriptor blk request (header RO, data, status WO) and poll
@@ -257,6 +279,9 @@ impl VirtioBlk {
 
     /// `submit` with the data descriptor pointing at `addr` (physical), `len` bytes.
     unsafe fn submit_buf(&mut self, req_type: u32, lba: u64, data_dev_writable: bool, addr: u64, len: u32) -> Option<u8> {
+        if !self.idle() {
+            return None; // an earlier request timed out and is still with the device
+        }
         // Header: type u32, reserved u32, sector u64 (all little-endian).
         write_volatile(self.hdr as *mut u32, req_type);
         write_volatile((self.hdr + 4) as *mut u32, 0);
@@ -287,10 +312,10 @@ impl VirtioBlk {
         write_volatile((self.desc + 46) as *mut u16, 0);
 
         // Publish the head descriptor (index 0) into the avail ring, bump idx.
-        let slot = (self.avail_idx as usize) % QSZ;
+        let slot = (self.avail_idx.get() as usize) % QSZ;
         write_volatile((self.avail + 4 + slot * 2) as *mut u16, 0u16);
-        self.avail_idx = self.avail_idx.wrapping_add(1);
-        write_volatile((self.avail + 2) as *mut u16, self.avail_idx);
+        self.avail_idx.set(self.avail_idx.get().wrapping_add(1));
+        write_volatile((self.avail + 2) as *mut u16, self.avail_idx.get());
         barrier();
         w(self.base, QUEUE_NOTIFY, 0);
 
@@ -299,8 +324,8 @@ impl VirtioBlk {
         loop {
             barrier();
             let uidx = read_volatile((self.used + 2) as *const u16);
-            if uidx != self.used_seen {
-                self.used_seen = uidx;
+            if completed(uidx, self.avail_idx.get()) {
+                self.used_seen.set(uidx);
                 // The device-written `id` is untrusted — bound it before use.
                 let ue = self.used + 4 + ((uidx.wrapping_sub(1) as usize) % QSZ) * 8;
                 let id = read_volatile(ue as *const u32) as usize;
@@ -344,6 +369,9 @@ impl VirtioBlk {
         }
         if lba >= self.sectors {
             return Err(BlockErr::OutOfRange);
+        }
+        if !self.idle() {
+            return Err(BlockErr::Io); // the device may still read the data buffer of a request that timed out
         }
         unsafe {
             for (i, b) in buf.iter().enumerate() {
@@ -399,6 +427,9 @@ impl BlockDev for VirtioBlk {
         }
         if lba >= self.sectors {
             return Err(BlockErr::OutOfRange);
+        }
+        if !self.idle() {
+            return Err(BlockErr::Io); // the device may still read the data buffer of a request that timed out
         }
         unsafe {
             for (i, b) in buf.iter().enumerate() {

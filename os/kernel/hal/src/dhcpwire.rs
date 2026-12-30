@@ -309,3 +309,9 @@ pub fn decode_facts(o: &[u8; FACTS_LEN]) -> ReplyFacts {
     let a = |i: usize| -> [u8; 4] { [o[i], o[i + 1], o[i + 2], o[i + 3]] };
     ReplyFacts { udp68: o[0] != 0, mt: o[1], yiaddr: a(2), server: a(6), router: a(10), mask: a(14), dns: a(18), lease: u32::from_le_bytes(a(22)) }
 }
+
+/// `mac` can be a device's own address: not all zero, not a group (multicast or broadcast) address. A group address as
+/// a source would make every answer to it a multicast, and all such senders one device in every per-device table.
+pub fn src_ok(mac: &[u8]) -> bool {
+    mac.len() >= 6 && mac[0] & 1 == 0 && mac[..6] != [0; 6]
+}

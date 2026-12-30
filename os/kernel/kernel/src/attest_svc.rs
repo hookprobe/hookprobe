@@ -74,17 +74,32 @@ impl Attestor {
 /// (`EPH_CERT_CTX || eph_pk || svn || PCRs`) against the device AK public key —
 /// the on-device half of the chain (AK certifies this boot's ephemeral key).
 /// The verifier checks the SLH-DSA half off-device for the full quantum-safe
-/// chain. Returns true iff the ephemeral key is genuinely AK-certified.
-pub fn verify_cert_ed(ak_ed_pk: &[u8; 32], e: &boot_abi::AttestEphemeral) -> bool {
-    let pk = match PublicKey::from_slice(ak_ed_pk) {
-        Ok(p) => p,
-        Err(_) => return false,
-    };
-    let sig = match Signature::from_slice(&e.cert_ed_sig) {
-        Ok(s) => s,
-        Err(_) => return false,
-    };
-    // Reconstruct EPH_CERT_CTX || (eph_pk || svn || PCRs).
+/// chain. `Some(version)` iff the ephemeral key is genuinely AK-certified; only version 2 signs the hardware-bound flag.
+pub fn verify_cert_ed(ak_ed_pk: &[u8; 32], e: &boot_abi::AttestEphemeral) -> Option<u8> {
+    let pk = PublicKey::from_slice(ak_ed_pk).ok()?;
+    let sig = Signature::from_slice(&e.cert_ed_sig).ok()?;
+    // Version 2 (what HBoot signs now): the hardware-bound flag is INSIDE the signed bytes, so the flag in the
+    // handoff cannot be changed without breaking the signature.
+    //   "HEQK-EPHCERT-v2" || eph_pk(32) || svn(8 LE) || device_id(8 LE) || ak_hw_bound(8 LE) || PCR0..3
+    const CTX_V2: &[u8] = b"HEQK-EPHCERT-v2";
+    const BODY_V2: usize = boot_abi::EPH_CERT_BODY_LEN + 8;
+    let mut m2 = [0u8; CTX_V2.len() + BODY_V2];
+    m2[..CTX_V2.len()].copy_from_slice(CTX_V2);
+    {
+        let b = &mut m2[CTX_V2.len()..];
+        b[..32].copy_from_slice(&e.eph_ed_pk);
+        b[32..40].copy_from_slice(&e.svn.to_le_bytes());
+        b[40..48].copy_from_slice(&e.device_id.to_le_bytes());
+        b[48..56].copy_from_slice(&e.ak_hw_bound.to_le_bytes());
+        for i in 0..boot_abi::NUM_PCR {
+            b[56 + 32 * i..56 + 32 * (i + 1)].copy_from_slice(&e.pcr[i]);
+        }
+    }
+    if pk.verify(&m2[..], &sig).is_ok() {
+        return Some(2);
+    }
+    // Version 1, from an HBoot installed before the change (a new kernel can arrive by OTA on an old HBoot):
+    // EPH_CERT_CTX || (eph_pk || svn || device_id || PCRs). Its hardware-bound flag is not signed.
     let c = boot_abi::EPH_CERT_CTX;
     let clen = c.len();
     let mut msg = [0u8; 32 + boot_abi::EPH_CERT_BODY_LEN];
@@ -96,7 +111,7 @@ pub fn verify_cert_ed(ak_ed_pk: &[u8; 32], e: &boot_abi::AttestEphemeral) -> boo
     for i in 0..boot_abi::NUM_PCR {
         b[48 + 32 * i..48 + 32 * (i + 1)].copy_from_slice(&e.pcr[i]);
     }
-    pk.verify(&msg[..clen + boot_abi::EPH_CERT_BODY_LEN], &sig).is_ok()
+    pk.verify(&msg[..clen + boot_abi::EPH_CERT_BODY_LEN], &sig).is_ok().then_some(1)
 }
 
 /// Verify a challenge response against an ephemeral public key (what a remote

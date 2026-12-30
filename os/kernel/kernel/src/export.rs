@@ -98,10 +98,34 @@ pub fn set_mac_pseudonym_key(srk: &[u8; 32]) {
     unsafe { MAC_PSEUDO_KEY = Some(boot_abi::kdf::hkdf_expand32(&prk, b"v1")) };
 }
 
-/// The `src` value that may LEAVE the device for this event.
+/// Every IPv4 address that is not a globally routable host: a device's own address, or one that means nothing outside
+/// (ADR 0066 D3; the same ranges as `anon::is_internal_v4` of `onboarding/enrollment/evidence-export`).
+pub fn is_internal_v4(ip: u32) -> bool {
+    const BLOCKS: [(u32, u32); 15] = [
+        (0x0000_0000, 8),  // 0.0.0.0/8       "this network"
+        (0x0A00_0000, 8),  // 10.0.0.0/8      RFC 1918
+        (0x6440_0000, 10), // 100.64.0.0/10   CGNAT
+        (0x7F00_0000, 8),  // 127.0.0.0/8     loopback
+        (0xA9FE_0000, 16), // 169.254.0.0/16  link-local
+        (0xAC10_0000, 12), // 172.16.0.0/12   RFC 1918
+        (0xC000_0000, 24), // 192.0.0.0/24    IETF protocol assignments
+        (0xC000_0200, 24), // 192.0.2.0/24    documentation
+        (0xC058_6300, 24), // 192.88.99.0/24  6to4 relay
+        (0xC0A8_0000, 16), // 192.168.0.0/16  RFC 1918
+        (0xC612_0000, 15), // 198.18.0.0/15   benchmarking
+        (0xC633_6400, 24), // 198.51.100.0/24 documentation
+        (0xCB00_7100, 24), // 203.0.113.0/24  documentation
+        (0xE000_0000, 4),  // 224.0.0.0/4     multicast
+        (0xF000_0000, 4),  // 240.0.0.0/4     reserved, broadcast
+    ];
+    BLOCKS.iter().any(|&(net, len)| (ip ^ net) >> (32 - len) == 0)
+}
+
+/// The `src` value that may LEAVE the device for this event: a public address as it is, 0 for an internal one, a keyed
+/// pseudonym where a rule names a station by its MAC address.
 pub fn export_src(ev: &events::Event) -> u32 {
     if !MAC_KEYED_RULES.contains(&ev.rule_id) {
-        return ev.src;
+        return if is_internal_v4(ev.src) { 0 } else { ev.src }; // ADR 0066 D3: an internal address never leaves
     }
     match unsafe { MAC_PSEUDO_KEY } {
         Some(k) => {
@@ -389,7 +413,7 @@ mod selftest {
                         && f.hdr.qsecbit_score == qs && f.hdr.first_ev_seq == 0
                         && (0..nev).all(|i| {
                             let (w, e) = (f.recs[i], evbuf[i]);
-                            w.rule_id == e.rule_id && w.verdict == e.verdict && w.src == e.src
+                            w.rule_id == e.rule_id && w.verdict == e.verdict && w.src == 0 && is_internal_v4(e.src)
                                 && w.ts == e.ts && w.class == e.class
                         })
                         && nev >= 1
@@ -690,7 +714,7 @@ mod selftest {
                         && (0..np).all(|i| {
                             f.recs[i].rule_id == persisted[i].rule_id
                                 && f.recs[i].verdict == persisted[i].verdict
-                                && f.recs[i].src == persisted[i].src
+                                && f.recs[i].src == 0 && is_internal_v4(persisted[i].src)
                                 && f.recs[i].ts == persisted[i].ts
                         })
                         && f.records().iter().any(|w| w.verdict == crate::packet::DROP as u8)
@@ -741,10 +765,10 @@ mod selftest {
         })();
 
         // MAC pseudonym at the export boundary (RA rules 121-123): never the raw octets, stable per key,
-        // 0 without a key; IPv4-keyed rules unchanged.
+        // 0 without a key. IPv4-keyed rules: a public source as it is, an internal one as 0, key or not.
         let pseudo_ok = {
             let ra = events::Event { ts: 1, src: 0x4433_2211, rule_id: 121, severity: 3, verdict: 1, class: crate::verdict::CLASS_OBSERVE, dst: 0, dport: 0 };
-            let v4 = events::Event { ts: 1, src: 0xC612_0001, rule_id: 1, severity: 3, verdict: 2, class: crate::verdict::CLASS_FRAMEDROP, dst: 0, dport: 0 };
+            let v4 = events::Event { ts: 1, src: 0x0808_0808, rule_id: 1, severity: 3, verdict: 2, class: crate::verdict::CLASS_FRAMEDROP, dst: 0, dport: 0 };
             let saved = unsafe { MAC_PSEUDO_KEY };
             unsafe { MAC_PSEUDO_KEY = None };
             let unkeyed = export_src(&ra) == 0;
@@ -753,11 +777,17 @@ mod selftest {
             let stable = export_src(&ra) == p1;
             set_mac_pseudonym_key(&[0x22; 32]);
             let other_key = export_src(&ra) != p1;
-            let ok = unkeyed && p1 != ra.src && p1 != 0 && stable && other_key && export_src(&v4) == v4.src;
+            let ok = unkeyed && p1 != ra.src && p1 != 0 && stable && other_key && export_src(&v4) == v4.src
+                // each range at its first and last address, and the public address just outside it
+                && [(0x0A00_0000, 0x0AFF_FFFF), (0x6440_0000, 0x647F_FFFF), (0x7F00_0000, 0x7FFF_FFFF), (0xA9FE_0000, 0xA9FE_FFFF), (0xAC10_0000, 0xAC1F_FFFF),
+                    (0xC0A8_0000, 0xC0A8_FFFF), (0xC612_0000, 0xC613_FFFF), (0xE000_0000, 0xFFFF_FFFFu32)].iter().all(|&(lo, hi)| {
+                    let at = |src| export_src(&events::Event { src, ..v4 });
+                    at(lo) == 0 && at(hi) == 0 && at(lo - 1) == lo - 1 && (hi == u32::MAX || at(hi + 1) == hi + 1)
+                });
             unsafe { MAC_PSEUDO_KEY = saved };
             ok
         };
-        kprint!("   MAC pseudonym at export (RA rules: keyed, stable, never raw, 0 unkeyed; v4 unchanged)={}\n", yn(pseudo_ok));
+        kprint!("   MAC pseudonym at export (RA rules: keyed, stable, never raw, 0 unkeyed); IPv4 rules: public kept, internal exported as 0={}\n", yn(pseudo_ok));
         let pass = full_a && airgap_disk && a_ram && b && c && buffers_ok && pseudo_ok;
         kprint!(
             "   full: M2-verdict->M3-disk-persist->M4-export->MC-verify(a)={} air-gap-on-disk(unenrolled persists, no export)(b)={}\n",

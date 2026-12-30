@@ -121,9 +121,23 @@ pub fn scalar_from_tnum(t: Tnum) -> Abs {
     }
 }
 
+/// Saturating add, for BOUND CHECKS only (a load's `offset + width` against the packet limit: saturating there
+/// can only refuse). It is NOT a model of the machine's addition, which wraps; see [`add_iv`].
 #[inline]
 pub fn sat_add(a: i64, b: i64) -> i64 {
     a.saturating_add(b)
+}
+
+/// The interval of `x + y` for `x` in `[lo, hi]` and `y` in `[a, b]`, under the machine's WRAPPING 64-bit add.
+/// When neither end overflows, no sum in between does, and the result is the plain interval. When either end
+/// overflows, some sums wrap, so nothing is known about the result: the full range. (Not a
+/// saturated end: the register wraps, so the interval must hold every value that the register can hold.)
+#[inline]
+pub fn add_iv(lo: i64, hi: i64, a: i64, b: i64) -> (i64, i64) {
+    match (lo.checked_add(a), hi.checked_add(b)) {
+        (Some(l), Some(h)) => (l, h),
+        _ => (i64::MIN, i64::MAX),
+    }
 }
 
 /// Join (⊔) at a control-flow merge: widen to cover both incoming states.
@@ -160,12 +174,14 @@ pub fn mov_k(imm: i64) -> Abs {
 #[inline]
 pub fn add_k(dst: Abs, imm: i64) -> Option<Abs> {
     match dst {
-        Abs::Pkt { lo, hi } => Some(Abs::Pkt { lo: sat_add(lo, imm), hi: sat_add(hi, imm) }),
-        Abs::Scalar { lo, hi, t } => Some(Abs::Scalar {
-            lo: sat_add(lo, imm),
-            hi: sat_add(hi, imm),
-            t: tnum_add(t, tnum_const(imm as u64)),
-        }),
+        Abs::Pkt { lo, hi } => {
+            let (lo, hi) = add_iv(lo, hi, imm, imm);
+            Some(Abs::Pkt { lo, hi })
+        }
+        Abs::Scalar { lo, hi, t } => {
+            let (lo, hi) = add_iv(lo, hi, imm, imm);
+            Some(Abs::Scalar { lo, hi, t: tnum_add(t, tnum_const(imm as u64)) })
+        }
         Abs::Uninit => None,
     }
 }
@@ -177,10 +193,13 @@ pub fn add_x(dst: Abs, src: Abs) -> Result<Abs, XErr> {
     match (dst, src) {
         (Abs::Uninit, _) | (_, Abs::Uninit) => Err(XErr::Uninit),
         (Abs::Pkt { lo, hi }, Abs::Scalar { lo: a, hi: b, .. }) => {
-            Ok(Abs::Pkt { lo: sat_add(lo, a), hi: sat_add(hi, b) })
+            // An offset whose range is unknown makes every later load through this pointer fail its bound check.
+            let (lo, hi) = add_iv(lo, hi, a, b);
+            Ok(Abs::Pkt { lo, hi })
         }
         (Abs::Scalar { lo, hi, t: t1 }, Abs::Scalar { lo: a, hi: b, t: t2 }) => {
-            Ok(Abs::Scalar { lo: sat_add(lo, a), hi: sat_add(hi, b), t: tnum_add(t1, t2) })
+            let (lo, hi) = add_iv(lo, hi, a, b);
+            Ok(Abs::Scalar { lo, hi, t: tnum_add(t1, t2) })
         }
         _ => Err(XErr::NonScalar),
     }

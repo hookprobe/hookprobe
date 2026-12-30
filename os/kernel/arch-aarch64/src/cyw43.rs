@@ -1654,7 +1654,20 @@ pub fn firmware_upload(nvram_scratch: &mut [u8]) -> bool {
     if !backplane_write(RAM_BASE, fw_bin()) {
         return false;
     }
-    unsafe { FW_VERIFY = backplane_verify(RAM_BASE, fw_bin()) };
+    // The read-back decides: a chip whose memory does not hold the firmware we signed is never started. Read twice
+    // before refusing, so one bad bus read does not cost the radio; the caller retries the whole bring-up.
+    let mut v = backplane_verify(RAM_BASE, fw_bin());
+    if v.0 != 0 {
+        v = backplane_verify(RAM_BASE, fw_bin());
+    }
+    unsafe { FW_VERIFY = v };
+    if v.0 != 0 {
+        crate::_print(format_args!(
+            "   [P10-B fwverify] FAIL: {} words differ after the download, first at {:#010x}: the radio is not started\n",
+            v.0, v.1
+        ));
+        return false;
+    }
     #[cfg(all(feature = "wifi-pmkid-noexpire", not(feature = "wifi-pmkid-fix")))]
     unsafe {
         PMKID_PATCH = pmkid_noexpire_patch();
@@ -2396,6 +2409,43 @@ pub fn bus_recover_after_el0_fault() -> u8 {
         }
     }
     r
+}
+
+#[path = "dmaquiet.rs"]
+mod dmaquiet;
+static mut DMA_LAST: Option<dmaquiet::DmaState> = None;
+/// The SDHCI DMA registers as they are now, read by EL1 itself (never routed to the server, reload or not).
+fn dma_state() -> dmaquiet::DmaState {
+    let rd = |off: usize| unsafe { read_volatile((SDHCI + off) as *const u32) };
+    dmaquiet::DmaState { xfer_mode: rd(CMD_XFER), host_ctrl: rd(HOST_CTRL1), adma_lo: rd(0x58), adma_hi: rd(0x5C) }
+}
+/// Around a call of the EL0 bus server: `after` = false notes the state if none is noted yet, true compares with the
+/// noted one. False = the controller's DMA was turned on since; its DMA fields are cleared again here, and the caller
+/// treats the call as a fault.
+pub fn el0_dma_check(after: bool) -> bool {
+    let was = unsafe { *core::ptr::addr_of!(DMA_LAST) };
+    if !after && was.is_some() {
+        return true;
+    }
+    let now = dma_state();
+    let ok = was.is_none_or(|w| !dmaquiet::dma_turned_on(w, now));
+    if ok {
+        unsafe { DMA_LAST = Some(now) };
+    }
+    ok
+}
+/// Turn the controller's DMA off again after `el0_dma_check` said no (once the server is off its core and the
+/// controller recovered). The next command writes its own transfer mode, which never has the DMA bit.
+pub fn el0_dma_off() {
+    unsafe {
+        write_volatile((SDHCI + 0x58) as *mut u32, 0);
+        write_volatile((SDHCI + 0x5C) as *mut u32, 0);
+        let hc = read_volatile((SDHCI + HOST_CTRL1) as *const u8);
+        write_volatile((SDHCI + HOST_CTRL1) as *mut u8, hc & !0x18);
+        write_volatile((SDHCI + CMD_XFER) as *mut u16, 0);
+        core::arch::asm!("dsb sy");
+        DMA_LAST = None;
+    }
 }
 
 /// Terminate the F2 frame currently being read — a port of brcmf_sdio_rxfail
@@ -4110,6 +4160,7 @@ pub fn ap_security_install(p: SecPrep, ssid: &[u8], passphrase: &[u8]) -> u8 {
     let changed = s.pw[..s.pw_len as usize] != *passphrase || s.ssid[..s.ssid_len as usize] != *ssid;
     if changed {
         unsafe { (*core::ptr::addr_of_mut!(PMKSA)).clear() };
+        unsafe { (*core::ptr::addr_of_mut!(PMKID_KNOWN)).clear(); RETURNING = hal::rsnassoc::Returning::none() };
     }
     s.mode = p.mode;
     for b in s.pw.iter_mut() {
@@ -4249,10 +4300,19 @@ struct AuthSt {
 #[cfg(feature = "wpa3")]
 fn wpa3_auth_status(sta: &[u8; 6], status: u16, pmkid: &[u8; 16]) -> AuthSt {
     let _wait = KeyingWait::new();
-    let s = w3();
     // PMKSA first (brcmfmac's ext-auth order): this station's entry added to the firmware's list, the others kept
     unsafe { (*core::ptr::addr_of_mut!(FW_PMKSA)).put(sta, pmkid) };
+    if status == 0 {
+        unsafe { (*core::ptr::addr_of_mut!(RETURNING)).drop(sta) }; // it logs in anew
+        unsafe { (*core::ptr::addr_of_mut!(PMKID_KNOWN)).put(sta, pmkid) };
+    }
     let pk = fw_pmksa_set();
+    auth_status_say(sta, status, pmkid, pk)
+}
+/// The `auth_status` part alone.
+#[cfg(feature = "wpa3")]
+fn auth_status_say(sta: &[u8; 6], status: u16, pmkid: &[u8; 16], pk: i32) -> AuthSt {
+    let s = w3();
     // variants until the firmware takes one: flags = 802.11 status (upstream brcmfmac) or WL_EXTAUTH_SUCCESS 4
     // (bcmdhd); with and without the SSID. The one this firmware took last time is tried first.
     let success = status == 0;
@@ -4626,6 +4686,8 @@ pub fn ap_pmksa_drop(sta: &[u8; 6]) {
         (h.pmksa_remove)(sta, false);
     }
     wpa3_drop_pmksa(sta); // el0-wpa no longer holds it: neither may the firmware (the keep experiment's removal path)
+    unsafe { (*core::ptr::addr_of_mut!(PMKID_KNOWN)).remove(sta) };
+    unsafe { (*core::ptr::addr_of_mut!(RETURNING)).drop(sta) };
     unsafe { (*core::ptr::addr_of_mut!(PMKSA)).remove(sta) }
 }
 
@@ -4672,7 +4734,7 @@ pub fn ap_sae_forget(sta: &[u8; 6], now_ms: u64) -> bool {
     if let Some(b) = el0().and_then(|h| (h.sae_forget)(sta, now_ms, 0)) {
         unsafe { (*core::ptr::addr_of_mut!(SAE_TAB)).forget_at(sta, now_ms) }; // the in-kernel copy, if it ever served
         if b {
-            wpa3_drop_pmksa(sta);
+            wpa3_drop_left(sta);
         }
         return b;
     }
@@ -4682,7 +4744,7 @@ pub fn ap_sae_forget(sta: &[u8; 6], now_ms: u64) -> bool {
         return false;
     }
     tab.forget_at(sta, now_ms);
-    wpa3_drop_pmksa(sta);
+    wpa3_drop_left(sta);
     true
 }
 
@@ -4700,6 +4762,20 @@ pub fn ap_sae_forget_all() {
 /// The firmware's PMKSA list, mirrored (hal::rsnassoc::FwPmksa): `pmkid_info` is always set from it, whole.
 #[cfg(feature = "wpa3")]
 static mut FW_PMKSA: hal::rsnassoc::FwPmksa = hal::rsnassoc::FwPmksa::new();
+/// The last PMKID of each station that completed SAE, kept after it keyed or left (`ap_pmksa_restore`).
+#[cfg(feature = "wpa3")]
+static mut PMKID_KNOWN: hal::rsnassoc::FwPmksa = hal::rsnassoc::FwPmksa::new();
+/// When `ap_pmksa_restore` last ran (`ms_now`; 0 = never).
+#[cfg(feature = "wpa3")]
+static mut PMKID_RESTORED_MS: u64 = 0;
+/// `sta` left: its PMKSA leaves the firmware, except right after a reload (`hal::rsnassoc::RELOAD_LEAVE_MS`). It still goes
+/// when the station has keyed, and when its saved key does not verify.
+#[cfg(feature = "wpa3")]
+fn wpa3_drop_left(sta: &[u8; 6]) {
+    if !hal::rsnassoc::leave_predates_reload(unsafe { PMKID_RESTORED_MS }, ms_now()) {
+        wpa3_drop_pmksa(sta);
+    }
+}
 /// The `auth_status` variant this firmware accepted (0xff = none yet).
 #[cfg(feature = "wpa3")]
 static mut AUTH_VARIANT: u8 = 0xff;
@@ -4721,7 +4797,59 @@ fn fw_pmksa_set() -> i32 {
 #[cfg(feature = "wpa3")]
 fn fw_pmksa_clear() -> i32 {
     unsafe { (*core::ptr::addr_of_mut!(FW_PMKSA)).clear() };
+    unsafe { (*core::ptr::addr_of_mut!(PMKID_KNOWN)).clear(); RETURNING = hal::rsnassoc::Returning::none() };
     fw_pmksa_set()
+}
+/// Is this station's saved login still good? Asked of the holder of the key, with the question its return would ask. No
+/// answer (el0-wpa down or in its restart pause) = no.
+#[cfg(feature = "wpa3")]
+fn ap_login_held(sta: &[u8; 6], pmkid: &[u8; 16], now_ms: u64) -> bool {
+    let r = hal::rsnassoc::AssocRsn::saved_login(pmkid);
+    if let Some(h) = el0() {
+        return (h.sae_keying)(sta, now_ms, hal::rsnassoc::OFFER_SAE, Some(&r)).is_some_and(|(how, ..)| how.holds_login());
+    }
+    #[cfg(not(el0_keys))]
+    return unsafe { (*core::ptr::addr_of_mut!(PMKSA)).get(sta, pmkid, now_ms) }.is_some();
+    #[cfg(el0_keys)]
+    false
+}
+/// The stations of before a reload that the new firmware is still to be told about.
+#[cfg(feature = "wpa3")]
+static mut RETURNING: hal::rsnassoc::Returning = hal::rsnassoc::Returning::none();
+/// After a firmware RELOAD: name the saved logins that el0-wpa still holds to the new firmware. A station that returns with
+/// one is refused all the same (status 16, 10 of 10 reloads, 3.2 s each) until the firmware is told that it is
+/// authenticated: `ap_returning` does that, at the station's first sign.
+/// This admits nobody: the key stays in el0-wpa, which decides the 4-way; without it the port stays shut. A login that
+/// expired, was revoked or went with a wipe is forgotten here. Each entry leaves the firmware when its station has keyed.
+/// (entries, status of `pmkid_info`)
+#[cfg(feature = "wpa3")]
+pub fn ap_pmksa_restore() -> (usize, i32) {
+    let now = ms_now();
+    unsafe { (*core::ptr::addr_of_mut!(PMKID_KNOWN)).retain(&mut |sta, pmkid| ap_login_held(sta, pmkid, now)) };
+    let known = unsafe { &*core::ptr::addr_of!(PMKID_KNOWN) };
+    let at = ms_now().max(1);
+    unsafe {
+        core::ptr::copy_nonoverlapping(core::ptr::addr_of!(PMKID_KNOWN), core::ptr::addr_of_mut!(FW_PMKSA), 1);
+        PMKID_RESTORED_MS = at;
+        RETURNING = hal::rsnassoc::Returning::after_reload(known, at);
+    }
+    (known.len(), fw_pmksa_set())
+}
+/// An event of `sta` after a reload: its first sign of coming back tells the firmware that it is authenticated.
+#[cfg(feature = "wpa3")]
+fn ap_returning(sta: &[u8; 6], et: u32, reason: u32) {
+    use hal::rsnassoc::Sign;
+    let sign = match et {
+        WLC_E_AUTH_IND => Sign::Login,
+        WLC_E_DEAUTH => Sign::SentAway(reason),
+        _ => return,
+    };
+    let Some(id) = (unsafe { (*core::ptr::addr_of_mut!(RETURNING)).sign(sta, sign, ms_now()) }) else { return };
+    let t0 = ticks();
+    let a = auth_status_say(sta, 0, &id, 0);
+    let ms = ticks_to_ms(ticks().wrapping_sub(t0));
+    crate::_print(format_args!(" [WIFI-HEAL] {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} told to the new firmware as authenticated at its first sign {:?}: taken={} in {} ms\n",
+        sta[0], sta[1], sta[2], sta[3], sta[4], sta[5], sign, a.took.is_some(), ms));
 }
 /// Drop `sta`'s PMKSA from the firmware (the others stay). Done when its SAE 4-way keyed (hypothesis from metal
 /// batches 45/46: a station that did SAE and returns with plain WPA2-PSK is refused at association, status 38, while
@@ -5968,6 +6096,7 @@ pub fn ap_poll(rx: &mut [u8], force: bool) -> ApEvent {
                     return ApEvent::Other;
                 }
                 let rs = rx.get(ev + 36..ev + 40).map_or(0, |b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
+                ap_returning(&sta, et, rs);
                 sae_watch_event(et, st, rs, &sta);
             }
             if (et == WLC_E_ASSOC_IND || et == WLC_E_REASSOC_IND) && st == 0 {

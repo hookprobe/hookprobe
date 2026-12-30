@@ -59,7 +59,7 @@ export CARGO_TARGET_DIR=target/mc
 export HEQK_BUILD_ID="${HEQK_BUILD_ID:-mc-e2e}"
 # HEQK_MCE2E_FEATX=a,b: extra BENCH features for this build; rows that only exist with one are checked below.
 FEATX="${HEQK_MCE2E_FEATX:-}"
-cargo build -p kernel --features mcserve,wpa3,hsh,smplend-gate${FEATX:+,$FEATX} >"$RUN/build.log" 2>&1 || { tail -20 "$RUN/build.log"; exit 2; }
+cargo build -p kernel --features plainmc,mcserve,wpa3,hsh,smplend-gate${FEATX:+,$FEATX} >"$RUN/build.log" 2>&1 || { tail -20 "$RUN/build.log"; exit 2; }
 KERNEL=target/mc/aarch64-unknown-none-softfloat/debug/kernel
 
 echo "[1b] boot disk with an owner key (ADR 0037 D3 (retired 2026-11-12; see in part 0051 / 0054 / 0058 / 0059): the device stores only a salted verifier)"
@@ -189,6 +189,7 @@ grep -qa "\[P-lansvc-sae\] PASS" "$LOG" && ok "ADR 0050 D4 step 5c: the WPA3-SAE
 grep -qa "\[P-el0srv\] PASS" "$LOG" && ok "ADR 0065 step 2: the resident EL0 driver substrate — device grant, RX/TX rings re-checked by the kernel, resident state, fault reset + backoff ([P-el0srv])" || bad "el0srv: $(grep -a 'P-el0srv' "$LOG" | head -2 | cut -c1-400)"
 grep -qa "\[P-el0srv-keyer\] PASS" "$LOG" && ok "ADR 0065 step 3b: the WPA 4-way authenticator in el0-wifi — full handshake vs a simulated station, no key left on the shared page, a fault forgets the handshake ([P-el0srv-keyer])" || bad "el0srv-keyer: $(grep -a 'P-el0srv-keyer' "$LOG" | head -2 | cut -c1-400)"
 grep -qa "\[P-el0srv-sae\] PASS" "$LOG" && ok "ADR 0065 steps 3c/3d: WPA3-SAE + PMKSA in el0-wifi vs a real SAE station — 4-way keyed from the server's own PMK, the kernel never holds it ([P-el0srv-sae])" || bad "el0srv-sae: $(grep -a 'P-el0srv-sae' "$LOG" | head -2 | cut -c1-500)"
+grep -qa "\[P-relogin\] PASS" "$LOG" && ok "after a Wi-Fi firmware reload the radio is told only about logins el0-wpa still holds; a copied MAC + PMKID without the key gets no M3 and no keys; revoked and expired logins are gone ([P-relogin])" || bad "relogin: $(grep -a 'P-relogin' "$LOG" | head -1)"
 grep -qa "\[P-el0-as\] PASS" "$LOG" && ok "ADR 0065 S0: every resident EL0 server (el0-wifi, el0-hsh, el0-lansvc, el0-tlshost) in its own address space — no server can read another's pages, none is in the kernel's EL0 table ([P-el0-as])" || bad "el0-as: $(grep -a 'P-el0-as' "$LOG" | head -3 | cut -c1-400)"
 grep -qa "\[P-el0srv-stream\] PASS" "$LOG" && ok "M3.5c: el0-wifi as a stream on a worker core (QEMU -smp 2): frames both ways through the two rings with both cores running, commands served by the loop, a faulting command and a command that never answers each reset and restarted on the same core, the core handed back ([P-el0srv-stream])" || bad "el0srv-stream: $(grep -a 'P-el0srv-stream' "$LOG" | head -1)"
 grep -qa "\[P-el0srv-lend\] PASS" "$LOG" && ok "M3.5e: a job ran on the stream's core while frames crossed both ways, interrupted for the server ([P-el0srv-lend])" || bad "el0srv-lend: $(grep -a 'P-el0srv-lend' "$LOG" | head -1)"
@@ -527,6 +528,7 @@ SC=$(echo | timeout 30 openssl s_client -connect "$HOST:$HTTPS" -servername heqk
 echo "$SC" | grep -q "TLSv1.3, Cipher is TLS_CHACHA20_POLY1305_SHA256" && echo "$SC" | grep -q "Server Temp Key: X25519" \
   && echo "$SC" | grep -q "Verify return code: 0" && ok "negotiated TLS 1.3 / CHACHA20_POLY1305 / X25519 / ECDSA, chain verified" || bad "unexpected TLS parameters"
 RD=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -m 10 -H "Host: heqk.local:$HTTP" "$B/detect/feed?x=1")
+PR=$(curl -s -m 5 -o /dev/null -w '%{http_code} %{redirect_url}' --data "token=not-the-key" "$B/api/login"); [ "$PR" = "403 " ] && ok "plain :80 refuses a sign-in form (403, no redirect that would send it on)" || bad "POST on plain :80: $PR"
 [ "$RD" = "308 https://heqk.local/detect/feed?x=1" ] && ok "plain :80 now only redirects to https (308, path + query kept)" || bad "redirect: $RD"
 JAR2=$(mktemp)
 curl "${C[@]}" -o /dev/null -D "$TLSD/h" --data-urlencode "token=$TOKEN" "$BS/api/login" -c "$JAR2"

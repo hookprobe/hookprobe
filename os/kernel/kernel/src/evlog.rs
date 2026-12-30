@@ -114,12 +114,15 @@ pub fn ledger_seal_of(vek: &[u8; 32]) -> [u8; 32] {
 const _: () = assert!(RT_LEDGER == crate::condsign::RT_COND_LEDGER);
 
 impl EvLog {
-    /// Mount (sealed) or format the ring at `[lo, lo + EVLOG_SECT)`.
+    /// Mount (sealed) or format the ring at `[lo, lo + EVLOG_SECT)`. A ring whose records this key opens none of is not
+    /// an empty log: it is refused (`WrongKey`) and stays as it is, because the first write would start to overwrite
+    /// history that the right key still reads. A factory reset erases it and starts a new one.
     #[cfg(feature = "p15-write")]
     pub fn open<D: BlockDev>(store: &mut SealedStore<D>, lo: u64, hi: u64, srk: &[u8; 32], policy: Policy) -> Result<EvLog, fslog::FsErr> {
         let vek = vek_of(srk);
         let lseal = ledger_seal_of(&vek);
         let log = match LogStore::mount_sealed_shared(store, &SealCtx { vek: &vek, policy: &policy }, (RT_LEDGER, &SealCtx { vek: &lseal, policy: &policy }), lo, hi) {
+            Ok(l) if l.count() == 0 && l.foreign() > 0 => return Err(fslog::FsErr::WrongKey),
             Ok(l) => l,
             Err(fslog::FsErr::NotFormatted) => fslog::format(store, lo, hi)?,
             Err(e) => return Err(e),
@@ -260,6 +263,14 @@ mod ap {
     pub static mut LOG: Option<EvLog> = None;
 }
 
+/// The log on this card belongs to another device key: nothing is written to it.
+#[cfg(feature = "appersist")]
+static WRONG_KEY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+#[cfg(feature = "appersist")]
+pub fn wrong_key() -> bool {
+    WRONG_KEY.load(core::sync::atomic::Ordering::Relaxed)
+}
+
 /// Boot: open the ring in the DataVolume `Evidence` region. Returns (records, events) or None.
 #[cfg(feature = "appersist")]
 pub fn install(srk: &[u8; 32], policy: Policy) -> Option<(u64, u64)> {
@@ -281,7 +292,13 @@ pub fn install(srk: &[u8; 32], policy: Policy) -> Option<(u64, u64)> {
         let s = (*core::ptr::addr_of_mut!(STORE)).insert(SealedStore::open(d).ok()?);
         // the store layer's allowlist (Gate 1) = the evidence ring only, matching the driver's Gate 2
         s.add_region(lo, hi, crate::store::RegionKind::DataVolume).ok()?;
-        let l = (*core::ptr::addr_of_mut!(LOG)).insert(EvLog::open(s, lo, hi, srk, policy).ok()?);
+        let l = (*core::ptr::addr_of_mut!(LOG)).insert(match EvLog::open(s, lo, hi, srk, policy) {
+            Ok(l) => l,
+            Err(e) => {
+                WRONG_KEY.store(e == fslog::FsErr::WrongKey, core::sync::atomic::Ordering::Relaxed);
+                return None;
+            }
+        });
         Some((l.log.count(), l.log.count() * PER_REC as u64))
     }
 }
@@ -403,11 +420,21 @@ pub fn selftest() -> bool {
         l2b.for_each(&store, &mut |_, _| got2 += 1);
     }
     let ota = after_ota && got2 == 52; // the 50 + the 2 untagged ones
-    // another device id on the same SRK reads nothing (the binding that stays)
-    let other_dev = EvLog::open(&mut store, lo, hi, &srk, evidence_policy(8)).map_or(false, |o| o.log.count() == 0);
-    // another device key reads nothing (the records are sealed under HKDF(SRK))
-    let Ok(other) = EvLog::open(&mut store, lo, hi, &[0x11; 32], pol) else { return false };
-    let foreign = other.log.count() == 0;
+    // another device id on the same SRK, or another device key (the records are sealed under HKDF(SRK)): the log is
+    // refused, and every byte of it is still there for the right key
+    let sum = |st: &SealedStore<_>| {
+        let mut h = boot_abi::sha256::Hasher::new();
+        let mut sec = [0u8; 512];
+        for l in lo..hi {
+            let _ = st.read_sector(l, &mut sec);
+            h.update(&sec);
+        }
+        h.finish()
+    };
+    let before = sum(&store);
+    let other_dev = EvLog::open(&mut store, lo, hi, &srk, evidence_policy(8)).err() == Some(fslog::FsErr::WrongKey);
+    let foreign = EvLog::open(&mut store, lo, hi, &[0x11; 32], pol).err() == Some(fslog::FsErr::WrongKey) && sum(&store) == before
+        && EvLog::open(&mut store, lo, hi, &srk, pol).is_ok_and(|l| l.log.count() == 4 && l.log.foreign() == 0);
     // a flipped ciphertext byte: that record is dropped (fail-closed), the others survive
     let _ = store.read_sector(lo + 2, &mut raw);
     raw[200] ^= 1;
@@ -524,7 +551,7 @@ pub fn selftest() -> bool {
     };
     let pass = fresh && batched && !clear && survives && build_tags && ota && other_dev && foreign && tamper && ring && fill && unknown_ok && provenance && shared;
     arch_aarch64::_print(format_args!(
-        " [P-evlog] {} — #54 sealed evidence log (fslog ring in the DataVolume Evidence region, HQKSEAL1 records under HKDF(SRK)): formatted on first use={} batched {} events/record, held < 60 s then flushed={} ciphertext at rest (no plaintext source)={} remount reads every event back in order={} each record names its build, an untagged older record reads as unknown={} EVID-01: the boot after an OTA (other PCRs, raised floor) reads the whole history={} another device id reads nothing={} another device key reads nothing={} flipped ciphertext byte drops only that record={} bounded ring (oldest overwritten)={} a full batch is written at once, paced, and an overflow is counted (never silently lost)={} pre-clock batch = time unknown={}\n",
+        " [P-evlog] {} — #54 sealed evidence log (fslog ring in the DataVolume Evidence region, HQKSEAL1 records under HKDF(SRK)): formatted on first use={} batched {} events/record, held < 60 s then flushed={} ciphertext at rest (no plaintext source)={} remount reads every event back in order={} each record names its build, an untagged older record reads as unknown={} EVID-01: the boot after an OTA (other PCRs, raised floor) reads the whole history={} under another device id refused={} under another device key refused, not one byte changed={} flipped ciphertext byte drops only that record={} bounded ring (oldest overwritten)={} a full batch is written at once, paced, and an overflow is counted (never silently lost)={} pre-clock batch = time unknown={}\n",
         if pass { "PASS" } else { "FAIL" }, fresh, PER_REC, batched, !clear, survives, build_tags, ota, other_dev, foreign, tamper, ring, fill, unknown_ok
     ));
     arch_aarch64::_print(format_args!(

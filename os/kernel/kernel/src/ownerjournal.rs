@@ -191,6 +191,8 @@ pub struct Replay {
     /// the anchor this boot: 0 none / inactive, 1 verified, 2 verified + caught up (journal ahead after a power
     /// cut), 3 first anchoring, 4 RPMB faulted (alert; the journal is used as before)
     pub anchor: u8,
+    /// Records of kinds this image does not know. They are kept as they are and never used as rules.
+    pub unknown: u32,
 }
 
 // ---- RPMB anchor (decision record 2026-11-10 D-RPMB) -------------------------------------------------------------
@@ -226,6 +228,9 @@ pub enum JErr {
 /// A valid epoch header: (epoch, base seq, its MAC).
 type Hdr = (u32, u64, [u8; 32]);
 
+/// The most records a compaction writes: header, rules, audits, owner key, webhook, labels, unknown kinds.
+const CKPT_N: usize = 3 + MAX_RULES + ART_N + LABELS_N + KEEP_N;
+
 /// The journal over one region `[lo, hi)` of a block device (two halves, see the module note).
 pub struct Journal {
     lo: u64,
@@ -246,6 +251,17 @@ pub struct Journal {
 
 /// The latest artifact audit records (replayed with the rules; ADR 0056 D6).
 pub const ART_N: usize = 16;
+/// Of those, the slots kept for records of operations that were carried out.
+const ART_DONE_KEPT: usize = 8;
+
+/// Which record leaves a full audit ring (oldest first in `done`; true = carried out) when one arrives. A refusal
+/// needs no owner signature, so refusals may push out refusals but never the last `ART_DONE_KEPT` done records.
+fn art_victim(done: &[bool]) -> usize {
+    if done.iter().filter(|d| **d).count() > ART_DONE_KEPT {
+        return 0;
+    }
+    done.iter().position(|d| !d).unwrap_or(0)
+}
 static mut ART: [Record; ART_N] = [R0; ART_N];
 static mut ART_LEN: usize = 0;
 pub fn for_each_artifact(f: &mut dyn FnMut(&Record)) {
@@ -312,7 +328,35 @@ pub fn factory_reset_requested() -> bool {
     unsafe { RESET_REQ }
 }
 
-fn apply(r: &Record) -> Result<(), JErr> { #[cfg(feature = "kr3")] if r.kind == Kind::Conductor as u8 { return crate::condsign::journal_apply(r); } #[cfg(feature = "htprt")] if r.kind == Kind::HtpDevice as u8 { return crate::htppaired::journal_apply(r); } #[cfg(feature = "htprt")] if r.kind == Kind::NodeKeys as u8 { return crate::htpkeys::journal_apply(r); } #[cfg(feature = "graphsrv")] if r.kind == Kind::GraphLabel as u8 { return crate::graphlabel::journal_apply(r); }
+// ---- records of kinds this image does not know ----
+
+/// How many of them this image can carry through a compaction.
+const KEEP_N: usize = 64;
+/// Records another image wrote with a kind this one does not know (a newer image before a fallback, or a bench build),
+/// oldest first. They are never read as rules, and a compaction writes them back with kind, operation, target, value
+/// and reason unchanged. A "start over" between two of them is kept at its place, because the image that knows the
+/// kinds must see which of them it ended.
+static mut KEEP: [Record; KEEP_N] = [R0; KEEP_N];
+static mut KEEP_LEN: usize = 0;
+/// More of them than `KEEP_N`: a compaction would lose some, so it is refused (except for a factory reset).
+static mut KEEP_OVER: bool = false;
+
+fn keep(r: &Record) {
+    unsafe {
+        if KEEP_LEN < KEEP_N {
+            KEEP[KEEP_LEN] = *r;
+            KEEP_LEN += 1;
+        } else {
+            KEEP_OVER = true;
+        }
+    }
+}
+
+fn keep_reset() {
+    unsafe { (KEEP_LEN, KEEP_OVER) = (0, false) };
+}
+
+fn apply(r: &Record) -> Result<(), JErr> { if Kind::from_u8(r.kind).is_none() { keep(r); return Ok(()); } #[cfg(feature = "kr3")] if r.kind == Kind::Conductor as u8 { return crate::condsign::journal_apply(r); } #[cfg(feature = "htprt")] if r.kind == Kind::HtpDevice as u8 { return crate::htppaired::journal_apply(r); } #[cfg(feature = "htprt")] if r.kind == Kind::NodeKeys as u8 { return crate::htpkeys::journal_apply(r); } #[cfg(feature = "graphsrv")] if r.kind == Kind::GraphLabel as u8 { return crate::graphlabel::journal_apply(r); }
     if r.kind == Kind::DeviceLabel as u8 {
         let tl = r.tlen as usize;
         if tl < 6 {
@@ -384,6 +428,9 @@ fn apply(r: &Record) -> Result<(), JErr> { #[cfg(feature = "kr3")] if r.kind == 
         return Ok(());
     }
     if r.op == OP_CLEAR {
+        if unsafe { KEEP_LEN } > 0 {
+            keep(r);
+        }
         unsafe { NRULES = 0 };
         crate::lanaccess::table().clear(); #[cfg(feature = "kr3")] crate::condsign::journal_reset(); // "start over" ends every owner exception too (kr3: and every Conductor pairing)
         return Ok(());
@@ -392,7 +439,8 @@ fn apply(r: &Record) -> Result<(), JErr> { #[cfg(feature = "kr3")] if r.kind == 
         let a = unsafe { &mut *core::ptr::addr_of_mut!(ART) };
         unsafe {
             if ART_LEN == ART_N {
-                a.copy_within(1.., 0);
+                let done: [bool; ART_N] = core::array::from_fn(|i| a[i].value == 1);
+                a.copy_within(art_victim(&done) + 1.., art_victim(&done));
                 ART_LEN -= 1;
             }
             a[ART_LEN] = *r;
@@ -499,6 +547,7 @@ impl Journal {
             RESET_REQ = false;
             NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset(); #[cfg(feature = "htprt")] crate::htppaired::journal_reset(); #[cfg(feature = "htprt")] crate::htpkeys::journal_reset(); #[cfg(feature = "graphsrv")] crate::graphlabel::journal_reset();
         }
+        keep_reset();
         self.last_mac = [0; 32];
         self.next_seq = 1;
         self.next_idx = 0;
@@ -609,6 +658,7 @@ impl Journal {
                     out.damaged = true;
                     break 'outer;
                 }
+                out.unknown += Kind::from_u8(r.kind).is_none() as u32;
                 self.last_mac = want;
                 self.next_seq += 1;
                 self.next_idx += 1;
@@ -635,18 +685,23 @@ impl Journal {
         Ok(())
     }
 
-    /// Start a new epoch in the other half holding the current live state (rules + artifact audits).
-    fn compact<D: BlockDev + ?Sized>(&mut self, dev: &mut D) -> Result<(), JErr> {
-        let (nr, na) = unsafe { (NRULES, ART_LEN) };
+    /// Start a new epoch in the other half holding the current live state (rules + artifact audits), after the records of
+    /// unknown kinds. More of those than this image can carry: refused, nothing is dropped (`erasing` = the record that
+    /// needs the room asks for a factory reset, which ends them all anyway).
+    fn compact<D: BlockDev + ?Sized>(&mut self, dev: &mut D, erasing: bool) -> Result<(), JErr> {
+        let (nr, na, nk) = unsafe { (NRULES, ART_LEN, KEEP_LEN) };
+        if unsafe { KEEP_OVER } && !erasing {
+            return Err(JErr::Full);
+        }
         let rot = owner_rotation();
         let hook = unsafe { *core::ptr::addr_of!(HOOK_REC) };
-        let nl = unsafe { NLABELS }; #[cfg(feature = "htprt")] if 2 + nr + na + usize::from(rot.is_some()) + usize::from(hook.is_some()) + nl + crate::htppaired::journal_count() + crate::htpkeys::journal_count() + Self::kr3_count() > (3 + MAX_RULES + ART_N + LABELS_N).min(self.half_cap() as usize) { return Err(JErr::Full); } #[cfg(feature = "kr3")] if 2 + nr + na + usize::from(rot.is_some()) + usize::from(hook.is_some()) + nl + crate::condsign::journal_count() > (3 + MAX_RULES + ART_N + LABELS_N).min(self.half_cap() as usize) { return Err(JErr::Full); }
-        if 1 + nr as u64 + na as u64 + rot.is_some() as u64 + hook.is_some() as u64 + nl as u64 + 1 > self.half_cap() || nr + na > 600 {
+        let nl = unsafe { NLABELS }; #[cfg(feature = "htprt")] if 2 + nr + na + nk + usize::from(rot.is_some()) + usize::from(hook.is_some()) + nl + crate::htppaired::journal_count() + crate::htpkeys::journal_count() + Self::kr3_count() > CKPT_N.min(self.half_cap() as usize) { return Err(JErr::Full); } #[cfg(feature = "kr3")] if 2 + nr + na + nk + usize::from(rot.is_some()) + usize::from(hook.is_some()) + nl + crate::condsign::journal_count() > CKPT_N.min(self.half_cap() as usize) { return Err(JErr::Full); }
+        if 1 + nr as u64 + na as u64 + nk as u64 + rot.is_some() as u64 + hook.is_some() as u64 + nl as u64 + 1 > self.half_cap() || nr + na > 600 {
             return Err(JErr::Full);
         }
         let e2 = self.epoch + 1;
         let other = 1 - self.half;
-        static mut CKPT: [[u8; REC_LEN]; 3 + MAX_RULES + ART_N + LABELS_N] = [[0u8; REC_LEN]; 3 + MAX_RULES + ART_N + LABELS_N];
+        static mut CKPT: [[u8; REC_LEN]; CKPT_N] = [[0u8; REC_LEN]; CKPT_N];
         let recs = unsafe { &mut *core::ptr::addr_of_mut!(CKPT) };
         let (h, mut prev) = self.seal(&[0u8; 32], &Self::hdr(e2, self.next_seq), e2);
         recs[0] = h;
@@ -654,8 +709,20 @@ impl Journal {
         let rules = unsafe { &(&*core::ptr::addr_of!(RULES))[..nr] };
         let arts = unsafe { &(&*core::ptr::addr_of!(ART))[..na] };
         let mut n = 1;
+        // the unknown kinds first: a "start over" among them must not end the rules written after it
+        for k in unsafe { &(&*core::ptr::addr_of!(KEEP))[..nk] } {
+            let mut r = *k;
+            r.seq = seq;
+            let (b, m) = self.seal(&prev, &r, e2);
+            recs[n] = b;
+            prev = m;
+            seq += 1;
+            n += 1;
+        }
         for x in rules {
-            let mut r = rec(Kind::from_u8(x.kind).unwrap_or(Kind::ShieldAllow), OP_SET, &x.target[..x.tlen as usize], x.value, b"checkpoint");
+            // (a rule of an unknown kind does not exist: `apply` keeps those records apart)
+            let Some(kind) = Kind::from_u8(x.kind) else { continue };
+            let mut r = rec(kind, OP_SET, &x.target[..x.tlen as usize], x.value, b"checkpoint");
             r.seq = seq;
             let (b, m) = self.seal(&prev, &r, e2);
             recs[n] = b;
@@ -727,7 +794,7 @@ impl Journal {
             RESET_REQ = false;
             NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset(); #[cfg(feature = "htprt")] crate::htppaired::journal_reset(); #[cfg(feature = "htprt")] crate::htpkeys::journal_reset(); #[cfg(feature = "graphsrv")] crate::graphlabel::journal_reset();
         }
-        for b in &recs[1..n] {
+        for b in &recs[1 + nk..n] {
             let _ = apply(&Record::decode(b));
         }
         self.half = other;
@@ -777,7 +844,7 @@ impl Journal {
     }
 
     /// Append one record (seq + MAC are assigned here) and apply it. The device must be armed for the region.
-    pub fn append<D: BlockDev + ?Sized>(&mut self, dev: &mut D, mut r: Record) -> Result<u64, JErr> {
+    pub fn append<D: BlockDev + ?Sized>(&mut self, dev: &mut D, r: Record) -> Result<u64, JErr> {
         if Kind::from_u8(r.kind).is_none() || !(r.op == OP_SET || r.op == OP_REMOVE || r.op == OP_CLEAR) || r.tlen == 0 {
             return Err(JErr::Invalid);
         }
@@ -786,6 +853,11 @@ impl Journal {
         if self.rolled_back && r.kind != Kind::FactoryReset as u8 {
             return Err(JErr::RolledBack);
         }
+        self.put(dev, r)
+    }
+
+    /// `append` after its checks.
+    fn put<D: BlockDev + ?Sized>(&mut self, dev: &mut D, mut r: Record) -> Result<u64, JErr> {
         if self.half_cap() < 4 {
             return Err(JErr::Full);
         }
@@ -800,7 +872,7 @@ impl Journal {
             self.next_idx = 1;
         }
         if self.next_idx >= self.half_cap() {
-            self.compact(dev)?;
+            self.compact(dev, r.kind == Kind::FactoryReset as u8)?;
         }
         r.seq = self.next_seq;
         let (rec, mac) = self.seal(&self.last_mac, &r, self.epoch);
@@ -838,9 +910,12 @@ impl Journal {
     /// nothing. (Builds with `kr3` / `htprt` carry more records through a compaction and apply a tighter bound there.)
     #[cfg_attr(not(feature = "netsvc"), allow(dead_code))]
     pub fn room_for(&self, extra: usize) -> bool {
-        let (nr, na, nl) = unsafe { (NRULES + extra, ART_LEN, NLABELS) };
+        let (nr, na, nl) = unsafe { (NRULES + extra, ART_LEN + KEEP_LEN, NLABELS) };
+        if unsafe { KEEP_OVER } && self.next_idx + extra as u64 >= self.half_cap() {
+            return false; // no compaction makes room
+        }
         let fixed = owner_rotation().is_some() as usize + unsafe { (*core::ptr::addr_of!(HOOK_REC)).is_some() } as usize;
-        !self.rolled_back && nr <= MAX_RULES && (2 + nr + na + fixed + nl) as u64 <= self.half_cap() && nr + na <= 600
+        !self.rolled_back && nr <= MAX_RULES && (2 + nr + na + fixed + nl) as u64 <= self.half_cap() && nr + na <= 600 + KEEP_N
     }
 
     /// A rollback was detected at the last replay (the API reports it; appends are refused).
@@ -930,6 +1005,7 @@ pub fn for_each(f: &mut dyn FnMut(&Rule)) {
 
 /// Test hook: forget every rule (the selftests share the global table).
 pub fn clear() {
+    keep_reset();
     unsafe {
         NRULES = 0;
         ART_LEN = 0;
@@ -1699,4 +1775,91 @@ pub fn graph_selftest() -> ([bool; 4], u32) {
     let carried = more && e1 > e0 && !r.damaged && rule && gl::kept(&label(30, 0)).is_some() && gl::kept(&label(1, 0)).is_none() && gl::journal_count() == live;
     gl::journal_reset();
     ([bounded, replayed, skipped, carried], e1)
+}
+
+// ---- [P-journal-keep] ----
+
+/// `[P-journal-keep]`: records of kinds this image does not know. [they are no rules, and rules and "start over" beside
+/// them work, compactions carry them unchanged and in order (with the "start over" at its place), a replay agrees, more
+/// of them than fit: replay goes on, a compaction is refused and changes nothing, a factory reset is still accepted].
+#[cfg(not(feature = "cm5"))]
+pub fn keep_selftest() -> bool {
+    const SECT: usize = 80; // two halves of 80 records
+    struct Disk(&'static mut [[u8; 512]; SECT]);
+    impl BlockDev for Disk {
+        fn block_count(&self) -> u64 {
+            SECT as u64
+        }
+        fn read_block(&self, lba: u64, b: &mut [u8; 512]) -> Result<(), BlockErr> {
+            *b = *self.0.get(lba as usize).ok_or(BlockErr::OutOfRange)?;
+            Ok(())
+        }
+        fn write_block(&mut self, lba: u64, b: &[u8; 512]) -> Result<(), BlockErr> {
+            *self.0.get_mut(lba as usize).ok_or(BlockErr::OutOfRange)? = *b;
+            Ok(())
+        }
+    }
+    static mut MEM: [[u8; 512]; SECT] = [[0; 512]; SECT];
+    let srk = [0x45u8; 32];
+    let other = |kind: u8, op: u8, target: &[u8], value: u8, reason: &[u8]| Record { kind, flags: 0x82, session: 0x51, ms: 7, prev: 3, ..rec(Kind::ShieldAllow, op, target, value, reason) };
+    let written = [other(200, OP_SET, b"first.example", 1, b"a newer image"), other(201, OP_REMOVE, b"\x00\xff", 9, b""), other(200, OP_CLEAR, b"*", 0, b"its own clear"),
+        rec(Kind::DevicePolicy, OP_CLEAR, b"*", 0, b"start over"), other(200, OP_SET, b"first.example", 2, b"again")];
+    let kept = || unsafe { &(&*core::ptr::addr_of!(KEEP))[..KEEP_LEN] };
+    let same = |k: &[Record]| {
+        k.len() == written.len() && k.iter().zip(&written).all(|(a, b)| {
+            let (mut x, mut y) = ([0u8; REC_LEN], [0u8; REC_LEN]);
+            a.encode(&mut x);
+            b.encode(&mut y);
+            x[12..] == y[12..] // all but magic and sequence number
+        })
+    };
+    clear();
+    let (mut d, mut j) = (MemDisk::new(), Journal::new(0, 8, &srk));
+    let mut ok = j.put(&mut d, written[0]).is_ok() && j.append(&mut d, rec(Kind::ShieldBlock, OP_SET, b"old.example", 1, b"x")).is_ok();
+    ok &= j.put(&mut d, written[1]).is_ok() && j.put(&mut d, written[2]).is_ok() && rule_count() == 1; // their clear is not ours
+    ok &= j.append(&mut d, written[3]).is_ok() && rule_count() == 0 && j.put(&mut d, written[4]).is_ok();
+    ok &= j.append(&mut d, rec(Kind::ShieldBlock, OP_SET, b"new.example", 1, b"x")).is_ok();
+    let apart = ok && rule_count() == 1 && !shield_allowed(b"first.example") && shield_blocked(b"new.example") && !shield_blocked(b"old.example") && same(kept())
+        && j.append(&mut d, written[0]) == Err(JErr::Invalid); // this image writes none
+    // the half holds 8: every append from here on compacts
+    let e0 = j.epoch();
+    let mut toggled = true;
+    for i in 0..6u8 {
+        toggled &= j.append(&mut d, rec(Kind::ShieldBlock, OP_SET, b"new.example", 1 + i % 2, b"toggle")).is_ok();
+    }
+    let carried = toggled && j.epoch() >= e0 + 3 && same(kept()) && rule_count() == 1 && shield_blocked(b"new.example");
+    clear();
+    let r = Journal::new(0, 8, &srk).replay(&d);
+    let replayed = !r.damaged && r.unknown == 4 && same(kept()) && rule_count() == 1 && shield_blocked(b"new.example") && !shield_blocked(b"old.example");
+    // more of them than this image can carry: written by an image that knows them, read by this one
+    clear();
+    let mut b = Disk(unsafe { &mut *core::ptr::addr_of_mut!(MEM) });
+    let mut j = Journal::new(0, SECT as u64, &srk);
+    let mut ok = true;
+    for i in 0..KEEP_N as u8 + 2 {
+        ok &= j.put(&mut b, other(202, OP_SET, &[i, 1], i, b"many")).is_ok();
+    }
+    ok &= j.append(&mut b, rec(Kind::ShieldBlock, OP_SET, b"after.example", 1, b"behind them")).is_ok();
+    clear();
+    let mut j = Journal::new(0, SECT as u64, &srk);
+    let r = j.replay(&b);
+    ok &= !r.damaged && r.unknown == KEEP_N as u32 + 2 && shield_blocked(b"after.example"); // the replay went on
+    let mut left = 0;
+    ok &= j.room_for(5);
+    while j.append(&mut b, rec(Kind::ShieldBlock, OP_SET, b"after.example", 1, b"fill")).is_ok() {
+        left += 1;
+    }
+    let (e, seq) = (j.epoch(), j.next_seq);
+    ok &= left == 80 - 1 - 67 && j.append(&mut b, rec(Kind::ShieldBlock, OP_SET, b"x.example", 1, b"")) == Err(JErr::Full) && !j.room_for(1);
+    clear();
+    let mut j = Journal::new(0, SECT as u64, &srk);
+    let r = j.replay(&b);
+    ok &= !r.damaged && r.unknown == KEEP_N as u32 + 2 && (j.epoch(), j.next_seq) == (e, seq) && !shield_blocked(b"x.example");
+    let over = ok && j.append(&mut b, rec(Kind::FactoryReset, OP_SET, b"erase", 0, b"selling it")).is_ok() && factory_reset_requested();
+    clear();
+    let pass = apart && carried && replayed && over;
+    arch_aarch64::_print(format_args!(
+        " [P-journal-keep] {} — owner journal: records of kinds this image does not know are no rules={} compactions carry them unchanged and in order={} a replay agrees={} more of them than fit ({}): the replay goes on, a compaction is refused and changes nothing, a factory reset is accepted={}\n",
+        if pass { "PASS" } else { "FAIL" }, apart, carried, replayed, KEEP_N, over));
+    pass
 }

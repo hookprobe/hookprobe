@@ -1211,7 +1211,7 @@ fn udp53(s: &Seg, now: u64) -> (Dec, Option<Q>) {
         stat_unparsable();
         return (Dec::Pass, None);
     };
-    let Some(q) = crate::lansvc::dns_query(dns) else {
+    let Some(q) = crate::lansvc::dns_query_for(client, dns) else {
         stat_unparsable();
         return (Dec::Pass, None);
     };
@@ -1531,7 +1531,7 @@ fn part_feed(p: &mut Part, pay: &[u8], o: &mut usize, s: &Seg, now: u64, b: &mut
     }
     if !p.judged {
         // 17 = the shortest query (header, root name, type, class), as the single-segment check always required
-        match p.buf.get(2..have.min(TJ_CAP)).filter(|d| d.len() >= 17).and_then(crate::lansvc::dns_query) {
+        match p.buf.get(2..have.min(TJ_CAP)).filter(|d| d.len() >= 17).and_then(|d| crate::lansvc::dns_query_for(s.client, d)) {
             Some(q) => {
                 p.judged = true;
                 if tcp_verdict(&q, s, now) {
@@ -1672,7 +1672,7 @@ fn reply_blocked(dns: &[u8], client: u32, mac: &[u8; 6], now: u64) -> Option<usi
     }
     // ADR 0050 D4 step 2: the answer walk runs in the EL0 LAN-services server (in-kernel only if it is not loaded)
     let w = unsafe { &mut *core::ptr::addr_of_mut!(WALK) };
-    crate::lansvc::dns_walk(dns, w)?;
+    crate::lansvc::dns_walk_for(client, dns, w)?;
     let (qn, qnl, qend) = (&w.qname, w.qnl, w.qend);
     let qname = qn.get(..qnl)?;
     let qv = decide_for_dev(qname, client, mac);

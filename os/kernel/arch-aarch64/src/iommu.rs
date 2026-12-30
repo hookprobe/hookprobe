@@ -38,12 +38,15 @@ const CTRL_CAP_EXCEEDED_ABORT_EN: u32 = 1 << 3; // abort on ADDR_CAP violation
 const CTRL_BYPASS: u32 = 1 << 8;
 const ADDR_CAP_ENABLE: u32 = 1 << 31;
 
-/// Address-cap granularity shift. The aperture math in the driver is
-/// `(top >> SHIFT) - 1`; page granularity (12) matches the 4 KiB PTE model.
-/// ⚠️ Confirm on metal (read back ADDR_CAP after `fence`) before relying on the
-/// exact ceiling — this is the one bit-layout the offline investigation could not
-/// pin down.
-const ADDR_CAP_SHIFT: u32 = 12;
+/// One step of the ceiling is 256 MiB: the field holds 12 bits of a 40-bit address (a CM5 reads 0x8003_ffff back as
+/// 0x8000_0fff).
+/// `[P14-fence]` compares the read-back with what was written.
+const ADDR_CAP_SHIFT: u32 = 28;
+
+/// ADDR_CAP for a ceiling at `top`: enabled, and the last permitted step.
+pub const fn cap_for(top: usize) -> u32 {
+    ADDR_CAP_ENABLE | ((top as u64 >> ADDR_CAP_SHIFT) as u32).saturating_sub(1)
+}
 
 #[inline]
 unsafe fn r(base: usize, off: usize) -> u32 {
@@ -92,8 +95,8 @@ pub fn probe(base: usize) -> IommuInfo {
 /// SAFETY/RISK: this is on the INBOUND DMA path of whatever masters route through
 /// `base`. For iommu2 (external PCIe/RTL) that is safe while the RTL link is down
 /// and HEQK drives no ISP/HEVC; for iommu5 (RP1/GEM) the ceiling MUST sit above
-/// the live GEM ring + buffer PAs or the datapath breaks. Confirm ADDR_CAP_SHIFT
-/// on metal via the read-back before trusting the exact ceiling.
+/// the live GEM ring + buffer PAs or the datapath breaks. The caller compares
+/// the read-back with [`cap_for`]: a field that did not take the value is no fence.
 pub fn fence(base: usize, granted_top: usize) -> (u32, u32) {
     unsafe {
         // No transparent bypass range.
@@ -104,20 +107,18 @@ pub fn fence(base: usize, granted_top: usize) -> (u32, u32) {
         // cap-unit into 0xFFFF_FFFF — a ceiling so high it aborts NOTHING (fail-OPEN)
         // while the register still read "enabled". Reject that: never arm a no-op
         // fence. saturating_sub can no longer wrap.
-        let units = (granted_top as u64 >> ADDR_CAP_SHIFT) as u32;
-        if units == 0 {
+        if granted_top as u64 >> ADDR_CAP_SHIFT == 0 {
             // Too small to express a meaningful ceiling — do NOT enable. Caller sees
             // ADDR_CAP read-back 0 = not armed (fail closed vs a silent no-op).
             return (0, 0);
         }
-        let cap = ADDR_CAP_ENABLE | units.saturating_sub(1);
+        let cap = cap_for(granted_top);
         w(base, ADDR_CAP, cap);
         // Enable with cap-exceeded abort; no bypass, no page tables.
         w(base, CTRL, CTRL_ENABLE | CTRL_CAP_EXCEEDED_ABORT_EN);
         core::arch::asm!("dsb sy");
         // DRV-3/C4: return the read-back ADDR_CAP + CTRL so the caller can ASSERT the
-        // decoded ceiling matches intent before trusting containment (ADDR_CAP_SHIFT is
-        // still to be confirmed on metal via this read-back).
+        // decoded ceiling matches intent before trusting containment.
         (r(base, ADDR_CAP), r(base, CTRL))
     }
 }

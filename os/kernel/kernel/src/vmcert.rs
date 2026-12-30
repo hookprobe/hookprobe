@@ -89,6 +89,7 @@ fn printable(b: &[u8]) -> &str {
 pub(super) fn at_start(h: &mut TlsHost) -> bool {
     let mut certificate = [0u8; certreq::CERTIFICATE_MAX];
     if let Some(c) = crate::clouddisk::certificate(&mut certificate) {
+        unsafe { PROVISIONED = true };
         if certreq::key_of(c) == Some(&h.pubkey) && h.serve(c) {
             kprint!(" [MC-TLS] HTTPS ready on :443 — the certificate beside the root secret, TLS1.3, EL0 server (ADR 0051, ADR 0097)\n");
             return true;

@@ -4,7 +4,7 @@
 The shipping feature set is `tools/ci/shipping-features.txt` (the one source of truth for CI, release and the
 factory). Cargo features are additive and imply others, so a check of the LIST alone is not enough: this resolves
 every crate's enabled features for that set (`cargo tree --format '{p} |{f}|'`) and fails when any development-only
-feature of ANY crate in the graph is active — a bench transport, a debug shell extra, a seeded test path, a
+feature of ANY crate in the graph is active, or a `kernel` feature outside the allow-list — a bench transport, a debug shell extra, a seeded test path, a
 self-rebooting or manufacturing-only build, a bench diagnostic.
 
     tools/ci/shipping_guard.py                    resolve with cargo (run from anywhere in the repo)
@@ -26,6 +26,10 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 # notes in os/kernel/kernel/Cargo.toml and os/kernel/arch-aarch64/Cargo.toml.
 FORBIDDEN = {
     "hsh-dev": "development shell extras",
+    "qemu-itest": "QEMU integration-test profile (virtio-rng entropy)",
+    "plainmc": "Mission Control over plain HTTP without a certificate (QEMU tests only)",
+    "swifi": "software fault-injection campaign ([P-swifi], QEMU)",
+    "wasmhost": "Wasm-host beachhead and its QEMU gate (not in the release product)",
     "mboxdiag": "bench boot print of the firmware clock / throttle queries",
     "securechannel-selftest": "seeded / deterministic secure-channel entropy and test keys",
     "securechannel-host-responder": "seeded responder static (host PoP / responder-sim only)",
@@ -135,6 +139,16 @@ FORBIDDEN = {
     "gem-bna-test": "MVP plan B4 bench: holds the WAN GEM RX ring 3 s on a trigger frame and bounces NCR.RE (BNA injection)",
 }
 
+# Allow-list for the `kernel` crate: the features of the shipping set and of `prod-mc` (with what they imply), and
+# `p10bt` (the documented Bluetooth sensor add-on of `prod`). Any other kernel feature is refused until it is named
+# here, so a new bench feature cannot ship by being left out of FORBIDDEN.
+ALLOWED_KERNEL = {
+    "apmc", "apmode", "appersist", "ari", "cleanroom-drivers", "cm5", "conring", "credit-probe", "ctl-kick-fast",
+    "el0stream", "emmchs", "eth1-rx-ack", "gem-async-tx", "hboot", "hsh", "idle-deep", "mcserve", "mctls", "netsvc",
+    "neuro", "p10bt", "p15-write", "prod", "prod-full", "prod-mc", "securechannel", "smp", "wifi-bigrx",
+    "wifi-bigtx", "wifi-pmkid-fix", "wpa3",
+}
+
 LINE = re.compile(r"^([A-Za-z0-9_\-]+) v\S+.*?\|([A-Za-z0-9_,\-]*)\|")
 
 
@@ -201,7 +215,7 @@ def test_key_gating(main_rs):
 
 
 def violations(pairs):
-    return sorted((c, f) for c, f in pairs if f in FORBIDDEN)
+    return sorted((c, f) for c, f in pairs if f in FORBIDDEN or (c == "kernel" and f not in ALLOWED_KERNEL))
 
 
 def main(argv=None):
@@ -221,7 +235,7 @@ def main(argv=None):
         return 2
     bad = violations(pairs)
     for c, f in bad:
-        print(f"shipping-guard: FAIL {c} feature \"{f}\" is active in the shipping flavour — {FORBIDDEN[f]}")
+        print(f"shipping-guard: FAIL {c} feature \"{f}\" is active in the shipping flavour — {FORBIDDEN.get(f, 'not on the release allow-list')}")
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     key_bad = test_key_gating(os.path.join(root, "os/kernel/kernel/src/main.rs"))
     for b in key_bad:

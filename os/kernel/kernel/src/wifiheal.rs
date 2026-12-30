@@ -754,15 +754,17 @@ pub mod bench {
     }
 }
 
-/// Associated stations (the loop's view: ASSOC_IND adds, DEAUTH / DISASSOC removes).
+/// Associated stations (the loop's view: ASSOC_IND adds, DEAUTH / DISASSOC removes). As many as `max_clients` allows:
+/// with a shorter list a station past its end is not known as one, and a wired frame with its address is served as it.
 pub struct StaSet {
-    m: [[u8; 6]; 16],
+    m: [[u8; 6]; StaSet::MAX],
     n: usize,
 }
 
 impl StaSet {
+    pub const MAX: usize = 64;
     pub const fn new() -> StaSet {
-        StaSet { m: [[0; 6]; 16], n: 0 }
+        StaSet { m: [[0; 6]; StaSet::MAX], n: 0 }
     }
     pub fn add(&mut self, mac: &[u8; 6]) {
         if !self.m[..self.n].contains(mac) && self.n < self.m.len() {
@@ -1041,7 +1043,12 @@ pub fn selftest() -> bool {
     ss.add(&[2, 0, 0, 0, 0, 1]);
     ss.add(&[2, 0, 0, 0, 0, 2]);
     ss.remove(&[2, 0, 0, 0, 0, 1]);
-    let sta = ss.len() == 1;
+    let mut sta = ss.len() == 1;
+    // full: the last of `max_clients` (1..64) stations is known, one more is not added
+    for k in 0..=StaSet::MAX as u8 {
+        ss.add(&[2, 0, 0, 0, 1, k]);
+    }
+    sta &= ss.len() == 64 && ss.macs().contains(&[2, 0, 0, 0, 1, 62]) && !ss.macs().contains(&[2, 0, 0, 0, 1, 63]);
     publish(&h2);
     let st = status().0.starts_with("degraded") && status().5;
     publish(&Heal::from_boot(None, false));
