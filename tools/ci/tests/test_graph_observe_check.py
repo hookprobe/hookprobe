@@ -27,7 +27,14 @@ class Observe(unittest.TestCase):
                            ("graphfeed", "use crate::{clock, shield};"), ("graphfeed", "use crate::*;"), ("graphhost", "super::shield::block(1);"),
                            ("graphhost", "use crate as k;"), ("graphhost", "crate::\n        shield::block(1);"), ("graphhost", "use crate::shield::{block, allow};"),
                            ("graphlabel", "fn f(st: &mut crate::mcstate::McState) {}"), ("graphaccess", "let f = |st: &mut McState| 1;"),
-                           ("graphhost", "st.push_event(&e);"), ("graphlabel", "found_rows(&ev, 0, 1);")):
+                           ("graphhost", "st.push_event(&e);"),
+                           # the four that the Software factory got past the first version (2026-12-30)
+                           ("graphfeed", "use crate::mcstate;\n    fn f(st: &mut mcstate::McState) {}"), ("graphhost", "type S = crate::mcstate::McState;"),
+                           ("graphaccess", "type S = McState;"), ("graphaccess", "use crate::mcstate::McState as S;"), ("graphaccess", "let p = st as *mut McState;"),
+                           ("graphaccess", "fn f(st: &mut\n        McState) {}"), ("graphlabel", "fn f(st: &'static mut McState) {}"),
+                           ("graphhost", "hal::gpio::set(1);"), ("graphfeed", "arch_aarch64::reset();"), ("graphfeed", "::hal::x();"), ("graphlabel", "use hal as h;"),
+                           ("graphlabel", "use hal::{gpio, access};"), ("graphfeed", "extern crate hal;"), ("graphhost", "let _ = selftest();"),
+                           ("graphfeed", "crate::graphhost::selftest();"), ("graphlabel", "let f = keep_selftest;"), ("graphlabel", "found_rows(&ev, 0, 1);")):
             self.assertTrue(self.with_line(name, line), (name, line))
 
     def test_a_detector_that_reads_the_graph_is_found(self):
