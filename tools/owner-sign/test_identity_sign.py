@@ -29,7 +29,8 @@ GOOD = {bytes([1, 4]) + bytes(32) + Q(NOW + 60): "INVITE a new person (number 7)
         bytes([6]) + Q(3) + b"\x03" + Q(NOW + 60): "LEND person 3 the role responder",
         bytes([7]) + Q(3) + bytes(32) + Q(NOW + 60): "RECOVER person 3",
         bytes([8]) + Q(3): "REMOVE person 3",
-        bytes([10]): "HARDWARE KEYS ONLY"}
+        bytes([10]): "HARDWARE KEYS ONLY",
+        bytes([11]) + bytes(32): "REPLACE THE OWNER KEY"}
 
 
 class Reading(unittest.TestCase):
@@ -49,7 +50,7 @@ class Reading(unittest.TestCase):
             raw = change(op)
             for bad in [raw[:n] for n in range(len(raw))] + [raw + b"\0", b"HQPOL1" + raw, b"X" + raw[1:]]:
                 self.assertRaises(t.Bad, t.read, bad)
-        for bad in (change(bytes([8]) + Q(3), author=1), change(bytes([2, 1, 1]) + bytes(65)), change(bytes([9])), change(bytes([10]) + Q(3)), change(bytes([11])),
+        for bad in (change(bytes([8]) + Q(3), author=1), change(bytes([2, 1, 1]) + bytes(65)), change(bytes([9])), change(bytes([10]) + Q(3)), change(bytes([12])),
                     change(bytes([5]) + Q(3) + b"\x05"), change(bytes([5]) + Q(3) + b"\0"), change(bytes([4]) + Q(3) + b"\0"),
                     change(bytes([6]) + Q(3) + b"\x03" + Q(2 ** 64 - 1))):
             self.assertRaises(t.Bad, t.read, bad)
@@ -115,6 +116,28 @@ class Signing(unittest.TestCase):
                     self.assertEqual((r.returncode, r.stdout), (1, ""), wrong)
             r = self.run_tool("sign", path, change(bytes([8]) + Q(3)).hex(), mine.hex(), say="7\n")
             self.assertEqual((r.returncode, r.stdout), (1, ""))
+
+    def test_a_new_owner_key_only_with_its_file(self):
+        from cryptography.hazmat.primitives import serialization as ser
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        old, new = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+        public = new.public_key().public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw)
+        raw = change(bytes([11]) + public)
+        with tempfile.TemporaryDirectory() as d:
+            for name, key in (("old", old), ("new", new)):
+                with open(os.path.join(d, name), "wb") as f:
+                    f.write(key.private_bytes(ser.Encoding.PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption()))
+            first, second = os.path.join(d, "old"), os.path.join(d, "new")
+            r = self.run_tool("sign", first, raw.hex(), second, say="7\n")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn(public.hex(), r.stderr)
+            one, two = r.stdout.split()
+            old.public_key().verify(bytes.fromhex(one), raw)
+            new.public_key().verify(bytes.fromhex(two), raw)
+            for more, say in (([], "7\n"), ([first], "7\n"), ([public.hex()], "7\n"), ([second], "y\n")):
+                r = self.run_tool("sign", first, raw.hex(), *more, say=say)
+                self.assertEqual((r.returncode, r.stdout), (1, ""), more)
+                self.assertNotIn("Traceback", r.stderr)
 
 
 if __name__ == "__main__":

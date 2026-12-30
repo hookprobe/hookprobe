@@ -151,6 +151,10 @@ pub fn encode(c: &Change, out: &mut [u8]) -> Option<usize> {
         }
         Op::Review => w.put(&[9])?,
         Op::HardwareOnly => w.put(&[10])?,
+        Op::NewOwner { key } => {
+            w.put(&[11])?;
+            w.put(key)?;
+        }
     }
     Some(w.len)
 }
@@ -170,6 +174,7 @@ pub fn decode(raw: &[u8]) -> Option<Change<'_>> {
         8 => Op::RemoveUser { user: r.u64()? },
         9 => Op::Review,
         10 => Op::HardwareOnly,
+        11 => Op::NewOwner { key: r.array()? },
         _ => return None,
     };
     r.end()?;
@@ -199,6 +204,12 @@ pub fn record(change: &[u8], proof: &Proof, out: &mut [u8]) -> Option<usize> {
             w.touch(first)?;
             w.touch(second)?;
         }
+        Proof::NewOwner(old, new, t) => {
+            w.put(&[5])?;
+            w.put(old)?;
+            w.put(new)?;
+            w.touch(t)?;
+        }
     }
     Some(w.len)
 }
@@ -212,6 +223,7 @@ pub fn split(record: &[u8]) -> Option<(&[u8], Proof<'_>)> {
         2 => Proof::Touch(r.touch()?),
         3 => Proof::Enrol(r.array()?, r.touch()?),
         4 => Proof::Two(r.touch()?, r.touch()?),
+        5 => Proof::NewOwner(r.array()?, r.array()?, r.touch()?),
         _ => return None,
     };
     r.end()?;

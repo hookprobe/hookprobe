@@ -277,6 +277,36 @@ fn hardware_keys_only() {
     assert_eq!(d.no(11, CMD_ASK_CHANGE, |w| { w.raw(&ana).u8(OP_HARDWARE_ONLY); }).why, 24); // once is enough
 }
 
+/// Not a part of the day either: in with the touch that enrolled, and another owner key.
+#[test]
+fn one_touch_less_and_a_new_owner_key() {
+    let mut d = Dev::new();
+    d.begin(START_FIRST);
+    assert!(d.ok(0, CMD_OWNER, |_| {}).is_empty());
+    d.run();
+    d.invite(4, 101);
+    d.enrol(1, 101, &pk(11));
+    let token = d.random();
+    assert_eq!(d.no(202, CMD_ENTER, |w| { w.raw(&token); }).why, 4); // another browser
+    assert_eq!(d.ok(201, CMD_ENTER, |w| { w.raw(&token); }), person(1, 4));
+    assert_eq!(d.ok(201, CMD_WHO, |w| { w.raw(&token); }), person(1, 4));
+    assert_eq!(d.no(201, CMD_ENTER, |w| { w.raw(&token); }).why, 4); // once
+    assert_eq!(d.ok(0, CMD_OWNER, |_| {}), *ed(1).pk);
+    let c = d.ok(200, CMD_OWNER_CHANGE, |w| {
+        w.u8(OP_NEW_OWNER).raw(&*ed(2).pk);
+    });
+    let text = d.ok(200, CMD_ASKED, |_| {});
+    let (old, new, a) = (*ed(1).sk.sign(&text, None), *ed(2).sk.sign(&text, None), pk(11).get(&c));
+    d.ok(200, CMD_APPROVE, |w| {
+        w.u8(PROOF_NEW_OWNER).raw(&old).raw(&new);
+        put(w, &a);
+    });
+    d.run();
+    assert_eq!(d.ok(0, CMD_OWNER, |_| {}), *ed(2).pk);
+    let last = d.events.iter().rfind(|e| e.kind == EV_CHANGED).unwrap();
+    assert_eq!((last.what, last.by, last.whom, last.flags & F_ALERT), (WHAT_NEW_OWNER, 0, 0, F_ALERT));
+}
+
 /// A restart with the note: nobody is signed in, the people are there.
 #[test]
 fn after_a_restart() {
