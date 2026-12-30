@@ -147,6 +147,7 @@ Citations give our file:line. Quotes are the comment's own words.
 | `arch-aarch64/src/thread.rs` | Thread trap-frame context | none | no external source cited | — | A |
 | `arch-aarch64/src/timer.rs` | Arm generic timer | Arm architecture | register facts | — | A |
 | `arch-aarch64/src/uart.rs` | PL011 console | Arm PL011; board wiring ("Linux's ttyAMA0" at :9 names the port) | register facts | — | A |
+| `arch-aarch64/src/uart_rx.rs` | PL011 receive side, polled (cloud tier) | Arm PL011 register facts | register facts | — | A |
 | `arch-aarch64/src/uplink.rs` | Wired WAN uplink (DHCP, ARP, PPPoE dial) | own `cyw43.rs` builders (:9) | no external source cited | — | A |
 | `arch-aarch64/src/virtio.rs` | virtio-net one-shot (QEMU / cloud) | virtio specification | specification facts | — | A |
 | `arch-aarch64/src/virtio_blk.rs` | virtio-blk | virtio specification | specification facts | — | A |

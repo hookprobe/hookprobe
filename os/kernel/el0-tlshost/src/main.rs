@@ -13,7 +13,7 @@ extern crate alloc;
 /// now executed in this isolated server (ADR 0050 D4 step 1).
 #[path = "../../kernel/src/httpreq.rs"]
 #[allow(dead_code)]
-mod httpreq;
+mod httpreq; #[cfg(feature = "vmcert")] mod vmcert;
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -261,7 +261,7 @@ pub extern "C" fn _start() -> ! {
             Err(httpreq::ParseErr::Bad) => exit(ST_HTTP_BAD, 0, 0, 0),
         }
     }
-    if cmd == CMD_INIT {
+    #[cfg(feature = "vmcert")] if cmd == CMD_CERT_REQUEST || cmd == CMD_CERT_ACCEPT { vmcert::run(cmd, input) } if cmd == CMD_INIT {
         let r = init(input);
         input.fill(0); // the key scalar leaves the shared region
         match r {

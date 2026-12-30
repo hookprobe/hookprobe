@@ -2,7 +2,7 @@
 # ADR 0097 — The root secret of a cloud machine lives on its own disk
 
 **Status:** 🟡 **Proposed 2026-12-29.** The operator decided the place of the secret (D1) and the way of the first certificate (D5) the same day. The rest is the
-kernel session's proposal. Nothing is built yet.
+kernel session's proposal. Built the same night and tested in QEMU (below); not yet run on a real A1.
 **Extends:** [0051](0051-mission-control-https.md) D3 (the TLS key comes from the device's root secret and is never stored) and
 [0068](0068-heqk-x86-64-port-boot-trust-entropy-isolation.md) D3 (a cloud machine without a vTPM). **Keeps:** no account and no cloud service is needed.
 
@@ -69,15 +69,18 @@ After the paste the kernel prints the SHA-256 of the certificate it took, and th
 character in that part would otherwise show only in the browser. The port has no flow control; whether a paste of 1.5 to 5 KB arrives whole at Oracle is not tried yet.
 
 This is a narrow exception to [0059](0059-secure-configuration-management.md), which compiles serial input out of production images. It holds for `cloud` builds only.
-The port takes one thing, a certificate for the key of this machine, and `certreq::accept` checks it. It is no shell and changes no setting. On a CM5 and every other
+The port takes two things: the line `certificate <name> [<name> ...]`, which prints a request, and a certificate for the key of this machine, which `certreq::accept` checks.
+Both are worked on in the isolated HTTPS process, not in the kernel. It is no shell and changes no setting. On a CM5 and every other
 device serial input stays out of the image.
 
 ## Consequences
 
 - One machine has one disk with its own secret. Two machines never share a disk.
 - Replacing the boot disk with a new image loses the secret. An update that keeps it needs two boot slots on a cloud machine, as on a CM5; that is not in this record.
-- Needed: the partition in `mkdisk.sh`, writing to one opened partition in `cloud` builds, and reading the serial port, which the kernel cannot do on a PL011 today.
-- `efiboot` names the partition it started from, so that a second disk with the same layout is not taken for the first.
+- The disk (`tools/oci-a1/mkdisk.sh`): boot 256 MiB, secret 1 MiB, programs 2 GiB, records 8 GiB (Conductor, #1815). An empty disk is an image file of 5.5 MB with the loader in it.
+- `efiboot` names the partition it started from, so that a second disk with the same layout is not taken for the first. A copy of the same disk attached as a second volume has the
+  same numbers and cannot be told apart: do not attach one.
+- The certificate has two copies too, 64 KiB behind the secret. A new one is written over the older copy first, so a power cut leaves the last one. At most 4,060 bytes, one certificate, no chain.
 
 ## How it is proven
 
@@ -85,6 +88,10 @@ device serial input stays out of the image.
 2. **Model:** one damaged copy is repaired, two damaged copies stop HTTPS and draw nothing, and a machine without random numbers gets no secret.
 3. **Image:** the build refuses a disk whose partition is not empty.
 4. **A real A1,** with the operator's yes: two starts, the same public key both times, then a certificate pasted through Oracle's console connection, its SHA-256 compared, and a browser.
+
+**State 2026-12-30:** 1 and 2 are host tests of `heqk-rootsecret`, and `tools/oci-a1/disk-gate.sh` does the same on a disk in QEMU over seven starts. 3 is in `mkdisk.sh`.
+`tools/oci-a1/cert-gate.sh` asks for a certificate over QEMU's serial port, has it signed by an authority made for the test, pastes it, and reads Mission Control over HTTPS as a
+client that trusts only that authority, before and after a restart. 4 is open.
 
 ## Answered, and left out for now
 

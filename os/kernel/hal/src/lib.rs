@@ -1092,6 +1092,15 @@ pub mod nop;
 /// `workload` feature (the host tests always build it).
 #[cfg(any(test, feature = "workload"))]
 pub mod workload;
+/// KR-15: a number for each device that outlives a restart (bench `devnum`).
+#[cfg(any(test, feature = "devnum"))]
+pub mod devnum;
+/// ADR 0095: a program that people install, and the rights its signed package gives it (bench `apps`).
+#[cfg(any(test, feature = "apps"))]
+pub mod apps;
+/// ADR 0095: the memory of an installed program and what it exchanges with the kernel (bench `apps`).
+#[cfg(any(test, feature = "apps"))]
+pub mod appabi;
 /// ADR 0061 M3/D3 (gap PS-27): the runtime frame pool's free bitmap. Behind the `framemap` feature (the kernel's bench
 /// `framefree`); the host tests always build it.
 #[cfg(any(test, feature = "framemap"))]
@@ -1117,6 +1126,9 @@ pub mod ridtap;
 /// `docs/storage/kernel-interface-requirements.md` K6 / K7 / K8. The host tests always build it.
 #[cfg(any(test, feature = "storsvc"))]
 pub mod storabi;
+/// The call ABI of `el0-iam`, the isolated sign-in server (bench feature `iamsrv`, ADR 0092 D1). The host tests always build it.
+#[cfg(any(test, feature = "iamsrv"))]
+pub mod iamabi;
 /// P4 model phase 2 (PR #1838): segment geometry from the HNX header and the GB3 worker-arena planner (pure).
 /// Behind the `model` feature (the host tests always build it).
 #[cfg(any(test, feature = "model"))]

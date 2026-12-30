@@ -456,7 +456,7 @@ impl McNode {
     /// changed (so the caller can announce the new address).
     #[allow(static_mut_refs)]
     pub fn service(&mut self, st: &McState, now_ms: i64) -> bool {
-        let mut changed = false; #[cfg(feature = "actlog")] crate::lastrec::tick(st, now_ms.max(0) as u64);
+        let mut changed = false; #[cfg(feature = "actlog")] crate::lastrec::tick(st, now_ms.max(0) as u64); #[cfg(feature = "devnum")] crate::devnums::tick(st, now_ms.max(0) as u64);
         if let Some(dh) = self.dhcp {
             use smoltcp::socket::dhcpv4::Event;
             match self.sockets.get_mut::<smoltcp::socket::dhcpv4::Socket>(dh).poll() {
@@ -891,7 +891,7 @@ pub fn run() -> ! {
                 None => kprint!(" [MC] SNTP re-sync REFUSED (step > 1 h)\n"),
             }
         }
-        if node.service(st, now) {
+        #[cfg(all(feature = "cloud", feature = "mctls", not(feature = "cm5")))] { crate::tlshost::vmcert::poll(now as i64); node.https_on(); } if node.service(st, now) {
             kprint!(" [MC] heqk Mission Control serving on http://{}.{}.{}.{}:{} ({})\n",
                 node.ip[0], node.ip[1], node.ip[2], node.ip[3], HTTP_PORT, if node.leased { "DHCP lease" } else { "link-local fallback" });
         }
@@ -1632,5 +1632,25 @@ fn model_reply<P: Pipe>(_s: &mut P, c: &mut Conn, head: &mut [u8; http::HEAD_MAX
 impl McNode {
     pub fn tls_idle(&self, k: usize) -> bool {
         !self.tls_open.get(k).copied().unwrap_or(true)
+    }
+}
+
+/// ADR 0097 D5: the first certificate of a cloud machine comes while Mission Control runs already.
+#[cfg(all(feature = "cloud", feature = "mctls", not(feature = "cm5")))]
+impl McNode {
+    /// Opens :443 as `new` does, once there is a certificate.
+    fn https_on(&mut self) {
+        if self.handles[CONNS].is_some() || !crate::tlshost::host().is_some_and(|h| h.ready) {
+            return;
+        }
+        for i in CONNS..ALL {
+            let rx = tcp::SocketBuffer::new(unsafe { &mut TCP_RX_BUF[i][..] });
+            let tx = tcp::SocketBuffer::new(unsafe { &mut TCP_TX_BUF[i][..] });
+            let mut s = tcp::Socket::new(rx, tx);
+            reap_dead_peers(&mut s);
+            let _ = s.listen(HTTPS_PORT);
+            self.handles[i] = Some(self.sockets.add(s));
+        }
+        kprint!(" [MC-TLS] HTTPS ready on :443\n");
     }
 }

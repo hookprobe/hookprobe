@@ -9,7 +9,7 @@ use hal::tlsabi::*;
 
 macro_rules! kprint {
     ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) };
-}
+} #[cfg(all(feature = "cloud", not(feature = "cm5")))] #[path = "vmcert.rs"] pub mod vmcert;
 
 // The server's ELF is stored in the image as one LZ4 block (image budget under HBoot's 5 MiB limit) and unpacked
 // at every load, reset and restore (kernel/src/packed.rs): a reset restores from what the boot signature covers.
@@ -612,7 +612,7 @@ fn fill_entropy(out: &mut [u8]) -> usize {
         out.len()
     }
     // QEMU integration-test profile: virtio-rng, fail closed (no counter/timer source in this profile)
-    #[cfg(all(any(feature = "cloud", feature = "qemu-itest"), not(feature = "cm5")))]
+    #[cfg(all(any(feature = "cloud", feature = "qemu-itest"), not(any(feature = "cm5", feature = "vmgate"))))]
     {
         let mut i = 0;
         while i < out.len() {
@@ -624,7 +624,7 @@ fn fill_entropy(out: &mut [u8]) -> usize {
         }
         out.len()
     }
-    #[cfg(not(any(feature = "cm5", feature = "cloud", feature = "qemu-itest")))]
+    #[cfg(any(feature = "vmgate", not(any(feature = "cm5", feature = "cloud", feature = "qemu-itest"))))]
     {
         // QEMU ONLY (no TRNG in the virt machine): SHA-256 over a counter + the cycle counter. Fine for the
         // QEMU HTTPS proof; never present in a CM5 image.
@@ -652,10 +652,10 @@ fn fill_entropy(out: &mut [u8]) -> usize {
 pub fn device_tls_scalar(attempt: u8) -> Option<[u8; 32]> {
     #[cfg(feature = "cm5")]
     let ikm = crate::seal_srk()?;
-    #[cfg(all(feature = "cloud", not(feature = "cm5")))] let ikm: [u8; 32] = None?; /* no device root key there yet: no HTTPS */ #[cfg(not(any(feature = "cm5", feature = "cloud")))]
+    #[cfg(all(feature = "cloud", not(feature = "cm5")))] let ikm: [u8; 32] = crate::clouddisk::root_secret()?; /* ADR 0097: a software key on its own disk */ #[cfg(not(any(feature = "cm5", feature = "cloud")))]
     let ikm = [0x7Eu8; 32]; // QEMU test key: public, so never in a CM5 or a cloud build
     let mut label = *b"HEQK-MC-TLS-p256-v1-0";
-    label[20] = b'0' + attempt;
+    label[20] = b'0' + attempt; #[cfg(all(feature = "cloud", not(feature = "cm5")))] label[5..7].copy_from_slice(b"VM"); // no key of a cloud machine can equal one of a device
     Some(boot_abi::kdf::hkdf_expand32(&ikm, &label))
 }
 
@@ -860,7 +860,7 @@ pub fn bring_up<D: hal::BlockDev>(dev: Option<&D>) {
         hex[2 * i] = H[(b >> 4) as usize];
         hex[2 * i + 1] = H[(b & 15) as usize];
     }
-    kprint!(" [MC-TLS] device TLS key (P-256, SRK-derived) pub={}\n", core::str::from_utf8(&hex).unwrap_or("?"));
+    #[cfg(all(feature = "cloud", not(feature = "cm5")))] kprint!(" [MC-TLS] this machine's TLS key (P-256, a software key from the secret on its disk) pub={}\n", core::str::from_utf8(&hex).unwrap_or("?")); #[cfg(all(feature = "cloud", not(feature = "cm5")))] if vmcert::at_start(h) { return; } #[cfg(not(all(feature = "cloud", not(feature = "cm5"))))] kprint!(" [MC-TLS] device TLS key (P-256, SRK-derived) pub={}\n", core::str::from_utf8(&hex).unwrap_or("?"));
     if h.ready {
         kprint!(" [MC-TLS] HTTPS ready on :443 — certificate chain of {} from MCTLS.CRT, TLS1.3 CHACHA20_POLY1305 / X25519 / ECDSA-P256, EL0 server (ADR 0051)\n", n);
     } else if have {

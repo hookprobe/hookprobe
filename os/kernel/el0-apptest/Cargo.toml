@@ -1,0 +1,26 @@
+# Bench `apps` (ADR 0095, never shipped): the program with which the kernel's host for installed programs is tested. It
+# does on request what a broken or hostile program would do. A detached crate, built by the kernel's build.rs.
+[package]
+name = "el0-apptest"
+version = "0.0.26"
+edition = "2021"
+publish = false  # first-party: never published to crates.io (ADR 0063 G4)
+license = "LicenseRef-HookProbe-HRL-1.0"
+
+[workspace]
+
+[[bin]]
+name = "el0-apptest"
+path = "src/main.rs"
+
+[features]
+cm5 = []
+
+[dependencies]
+hal = { path = "../hal", features = ["apps"] }
+
+[profile.release]
+panic = "abort"
+opt-level = "z"
+lto = true
+codegen-units = 1

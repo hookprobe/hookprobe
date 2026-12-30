@@ -88,6 +88,11 @@ fn main() {
         build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "worker-engine", "workerengine-target", feat, "worker_engine.elf");
         engine_byte_load_gate(&std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("worker_engine.elf"));
     }
+    // KR-13 (bench `hsdeprobe`): the event store's speed test for a worker core, in the place of an engine
+    if std::env::var("CARGO_FEATURE_HSDEPROBE").is_ok() && std::env::var("CARGO_FEATURE_CM5").is_ok() {
+        build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "worker-hsde", "workerhsde-target", None, "worker_hsde.elf");
+        engine_byte_load_gate(&std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("worker_hsde.elf"));
+    }
     // The engine gate's signed model: QEMU `smpboot`, and the CM5 bench `smpengine` (P4, built for the A76 target).
     if std::env::var("CARGO_FEATURE_SMPBOOT").is_ok() || std::env::var("CARGO_FEATURE_SMPENGINE").is_ok() || std::env::var("CARGO_FEATURE_APMODEL").is_ok() {
         build_worker_engine_model(&dir, &std::env::var("OUT_DIR").unwrap());
@@ -111,6 +116,21 @@ fn main() {
         let feat = std::env::var("CARGO_FEATURE_CM5").is_ok().then_some("cm5");
         build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "el0-stor", "el0stor-target", feat, "el0_stor.elf");
         println!("cargo:rerun-if-changed={}", std::path::Path::new(&dir).join("../hal/src/storabi.rs").display());
+    }
+    // ADR 0095 (bench): the test program for the host of installed programs, and its signed packages
+    if std::env::var("CARGO_FEATURE_APPS").is_ok() && std::env::var("CARGO_FEATURE_CM5").is_err() {
+        build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "el0-apptest", "el0apptest-target", None, "el0_apptest.elf");
+        build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "el0-pages", "el0pages-target", None, "el0_pages.elf");
+        gen_test_site(&dir, &std::env::var("OUT_DIR").unwrap());
+        gen_app_packages(&dir, &std::env::var("OUT_DIR").unwrap());
+    }
+    // ADR 0092 D1 (bench): el0-iam, everything that checks who somebody is, in a process of its own
+    if std::env::var("CARGO_FEATURE_IAMSRV").is_ok() {
+        let feat = std::env::var("CARGO_FEATURE_CM5").is_ok().then_some("cm5");
+        build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "el0-iam", "el0iam-target", feat, "el0_iam.elf");
+        for d in ["hal/src/iamabi.rs", "iam/src", "idhost/src", "idlog/src", "idstore/src", "passkey/src"] {
+            println!("cargo:rerun-if-changed={}", std::path::Path::new(&dir).join("..").join(d).display());
+        }
     }
     // Bench HTTP lens: el0-httplens (Neuro web rules v5); needs only the EL0 substrate every build has (el0as, elf)
     if std::env::var("CARGO_FEATURE_HTTPLENS").is_ok() {
@@ -379,7 +399,8 @@ fn build_el0_wasmhost(kernel_manifest_dir: &str, out_dir: &str) {
 
 // ADR 0050 D2 / ADR 0051 — the EL0 TLS server (el0-tlshost) for Mission Control HTTPS, built the same way.
 fn build_el0_tlshost(kernel_manifest_dir: &str, out_dir: &str) {
-    let feat = std::env::var("CARGO_FEATURE_CM5").is_ok().then_some("cm5");
+    let on = |f: &str| std::env::var(f).is_ok();
+    let feat = if on("CARGO_FEATURE_CM5") { Some("cm5") } else { on("CARGO_FEATURE_CLOUD").then_some("vmcert") };
     build_el0_crate(kernel_manifest_dir, out_dir, "el0-tlshost", "el0tls-target", feat, "el0_tlshost.elf");
     // its provider + shared ABI are sources of the image too
     let dir = std::path::Path::new(kernel_manifest_dir);
@@ -918,15 +939,11 @@ const WL_ENGINE_VA: u64 = 0xB000_0000; // arch_aarch64::smp::ENGINE_VA
 const WL_ENGINE_MAX: u64 = 0x20_0000; // arch_aarch64::smp::ENGINE_MAX
 const WL_NAMES: [&str; 19] = ["h1", "e1real", "e1", "e2", "ew3", "e9", "eun", "eent", "eout", "ekey", "etgt", "eabi", "emem", "hwx", "hout", "hmem", "hwin", "hname", "hbud"];
 
-fn gen_wl_packages(kdir: &str, out_dir: &str) {
+/// The in-tree signer, built, with the boot key pair and a throwaway pair for wrong-key cases. None: no key, or not the
+/// kernel's trust root; the rows that need signed packages SKIP.
+fn test_signer(kdir: &str, out_dir: &str) -> Option<(std::path::PathBuf, std::path::PathBuf, std::path::PathBuf)> {
     use std::path::{Path, PathBuf};
     use std::process::Command;
-    let wl = Path::new(out_dir).join("wl");
-    std::fs::create_dir_all(&wl).expect("create OUT_DIR/wl");
-    for n in WL_NAMES {
-        std::fs::write(wl.join(format!("{n}.hqw")), b"").expect("write an empty package");
-    }
-    std::fs::write(wl.join("signed"), b"0").expect("write wl/signed");
     println!("cargo:rerun-if-env-changed=HEQK_KEYDIR");
     // Fail-closed keydir (as os/build/make-cm5-heqk-image.sh): only an EXPLICIT HEQK_KEYDIR, never a silent
     // fall-through to a key in $HOME. Unset = the [P-wl-*] gates SKIP (as in CI).
@@ -934,7 +951,7 @@ fn gen_wl_packages(kdir: &str, out_dir: &str) {
         Ok(k) if !k.is_empty() => PathBuf::from(k),
         _ => {
             println!("cargo:warning=KR-2: HEQK_KEYDIR unset: the [P-wl-*] QEMU gates will SKIP (set it to the dev keydir to run them)");
-            return;
+            return None;
         }
     };
     for f in ["ed25519.pk", "slhdsa.pk", "ed25519.sk", "slhdsa.sk"] {
@@ -942,7 +959,7 @@ fn gen_wl_packages(kdir: &str, out_dir: &str) {
     }
     if !keydir.join("ed25519.sk").exists() || !keydir.join("slhdsa.sk").exists() {
         println!("cargo:warning=KR-2: no boot key pair at {} (HEQK_KEYDIR): the [P-wl-*] QEMU gates will SKIP", keydir.display());
-        return;
+        return None;
     }
     // the key pair must be the kernel's trust root (the public halves compiled into boot-abi's verifier)
     let verify_rs = Path::new(kdir).join("../boot-abi/src/verify.rs");
@@ -958,7 +975,7 @@ fn gen_wl_packages(kdir: &str, out_dir: &str) {
     let same = |f: &str, name: &str| std::fs::read(keydir.join(f)).is_ok_and(|k| k.len() == 32 && k == root(name));
     if !same("ed25519.pk", "TRUSTED_ED25519_PUBKEY") || !same("slhdsa.pk", "TRUSTED_SLHDSA_PUBKEY") {
         println!("cargo:warning=KR-2: the key pair at {} is not the kernel's boot trust root: the [P-wl-*] QEMU gates will SKIP", keydir.display());
-        return;
+        return None;
     }
     // the in-tree signer (host tool), nested build in a clean environment
     let tool = Path::new(kdir).join("../../build/heqk-sign").canonicalize().expect("os/build/heqk-sign missing");
@@ -1000,6 +1017,19 @@ fn gen_wl_packages(kdir: &str, out_dir: &str) {
         let ok = Command::new(&signer).arg("keygen").arg(&wrong).stdout(std::process::Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
         assert!(ok, "heqk-sign keygen (wrong-key case) FAILED");
     }
+    Some((signer, keydir, wrong))
+}
+
+fn gen_wl_packages(kdir: &str, out_dir: &str) {
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    let wl = Path::new(out_dir).join("wl");
+    std::fs::create_dir_all(&wl).expect("create OUT_DIR/wl");
+    for n in WL_NAMES {
+        std::fs::write(wl.join(format!("{n}.hqw")), b"").expect("write an empty package");
+    }
+    std::fs::write(wl.join("signed"), b"0").expect("write wl/signed");
+    let Some((signer, keydir, wrong)) = test_signer(kdir, out_dir) else { return };
     // synthetic ELFs: (vaddr, p_flags, filesz, memsz) per PT_LOAD, entry
     let (rx, r, rw, rwx) = (5u32, 4u32, 6u32, 7u32);
     let ev = WL_ENGINE_VA;
@@ -1062,6 +1092,76 @@ fn gen_wl_packages(kdir: &str, out_dir: &str) {
         assert!(ok, "heqk-sign workload {n} FAILED");
     }
     std::fs::write(wl.join("signed"), b"1").expect("write wl/signed");
+}
+
+/// A host tool of the tree, built and run in an environment without this build's settings.
+fn host_tool(manifest: &std::path::Path, target: &std::path::Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new("cargo");
+    cmd.args(["run", "--release", "--quiet", "--locked", "--manifest-path"]).arg(manifest).arg("--target-dir").arg(target).current_dir(manifest.parent().unwrap());
+    for (k, _) in std::env::vars() {
+        let ours = ["RUSTFLAGS", "RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "OUT_DIR", "TARGET", "HOST", "NUM_JOBS"].contains(&k.as_str());
+        if ours || k.starts_with("CARGO") && k != "CARGO_HOME" {
+            cmd.env_remove(k);
+        }
+    }
+    cmd
+}
+
+/// ADR 0095 (bench `apps`): a small website, packed with the tool that packs the real one, for [P-app-site].
+fn gen_test_site(kdir: &str, out_dir: &str) {
+    let dir = std::path::Path::new(out_dir).join("app");
+    let www = dir.join("www");
+    std::fs::create_dir_all(&www).expect("create OUT_DIR/app/www");
+    std::fs::write(www.join("index.html"), "<!doctype html><title>heqk</title>").expect("write the test site");
+    std::fs::write(www.join("404.html"), "<!doctype html>not here").expect("write the test site");
+    let mut x = 1u32;
+    let picture: Vec<u8> = (0..20_000).map(|_| { x = x.wrapping_mul(1_103_515_245).wrapping_add(12_345); (x >> 16) as u8 }).collect();
+    std::fs::write(www.join("picture.png"), picture).expect("write the test site");
+    let tool = std::path::Path::new(kdir).join("../../../tools/build/sitepack").canonicalize().expect("tools/build/sitepack missing");
+    println!("cargo:rerun-if-changed={}", tool.join("src").display());
+    println!("cargo:rerun-if-changed={}", tool.join("Cargo.lock").display());
+    println!("cargo:rerun-if-changed={}", std::path::Path::new(kdir).join("../site/src").display());
+    let mut cmd = host_tool(&tool.join("Cargo.toml"), &std::path::Path::new(out_dir).join("sitepack-target"));
+    let ok = cmd.args(["--", "pack"]).arg(&www).arg(dir.join("site.pkg")).args(["--generation", "1"]).stdout(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
+    assert!(ok, "sitepack FAILED");
+}
+
+/// ADR 0095 (bench `apps`): the test program in the packages of [P-app-host], signed with the boot key pair.
+fn gen_app_packages(kdir: &str, out_dir: &str) {
+    const BASE: u64 = 0xB200_0000; // hal::appabi::BASE_QEMU (the kernel refuses a drifted window)
+    const WINDOW: u64 = 0x30_0000; // hal::appabi::WINDOW
+    let dir = std::path::Path::new(out_dir).join("app");
+    std::fs::create_dir_all(&dir).expect("create OUT_DIR/app");
+    let real = std::path::Path::new(out_dir).join("el0_apptest.elf");
+    let site = std::path::Path::new(out_dir).join("el0_pages.elf");
+    let wx = dir.join("wx.elf");
+    std::fs::write(&wx, wl_elf(BASE, &[(BASE, 7, 64, 64)])).expect("write wx.elf");
+    let keys = test_signer(kdir, out_dir);
+    // name, program, rights, end of the window, the right key
+    let jobs = [
+        ("a", &real, "io=5,front=8", WINDOW, true),
+        ("b", &real, "io=1", WINDOW, true),
+        ("key", &real, "io=1", WINDOW, false),
+        ("web", &real, "io=1,web=64", WINDOW, true),
+        ("none", &real, "", WINDOW, true),
+        ("win", &real, "io=1", 2 * WINDOW, true),
+        ("wx", &wx, "io=1", WINDOW, true),
+        ("site", &site, "io=5,front=64", WINDOW, true),
+    ];
+    for (name, elf, rights, window, trusted) in jobs {
+        let out = dir.join(format!("{name}.hqw"));
+        let Some((signer, keydir, wrong)) = &keys else {
+            std::fs::write(&out, b"").expect("write an empty package");
+            continue;
+        };
+        let mut cmd = std::process::Command::new(signer);
+        cmd.arg("workload").arg(if trusted { keydir } else { wrong }).arg(elf).arg(&out).stdout(std::process::Stdio::null());
+        cmd.args(format!("--kind 1 --name app-{name} --version 1 --svn 1 --target qemu-virt --abi 1 --window-lo {BASE:#x} --window-hi {:#x} --mem-max 0x100000 --budget-us 200000", BASE + window).split(' '));
+        if !rights.is_empty() {
+            cmd.args(["--rights", rights]);
+        }
+        assert!(cmd.status().is_ok_and(|s| s.success()), "heqk-sign workload app-{name} FAILED");
+    }
 }
 
 /// A minimal static ELF64/aarch64 (ET_EXEC) with the given PT_LOADs; executable segments hold `ret` words.

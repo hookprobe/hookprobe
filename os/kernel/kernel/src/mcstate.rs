@@ -125,7 +125,7 @@ pub struct Det {
     pub dport: u16,
     /// The build that detected it: an index into `McState::builds` (1-based; 0 = unknown, e.g. a record written
     /// before builds were tagged).
-    pub build: u8, #[cfg(feature = "graphsrv")] first: [u8; 6], // bench: see `McState::label_first_for`
+    pub build: u8, #[cfg(feature = "graphsrv")] first: [u8; 6], #[cfg(feature = "graphsrv")] stored_ms: u64, // bench: see `McState::label_first_for`, `stored_time`
 }
 
 /// Distinct builds a detection list can name at once (the running one + those its restored history came from).
@@ -275,7 +275,7 @@ pub const MAX_RESYNC_STEP_MS: i64 = 3_600_000;
 impl McState {
     pub const fn new() -> Self {
         McState {
-            dets: [Det { seq: 0, ts_ms: 0, src: 0, rule_id: 0, sev_points: 0, verdict: 0, class: 0, abs: false, dst: 0, dport: 0, build: 0, #[cfg(feature = "graphsrv")] first: [0; 6] }; DET_CAP],
+            dets: [Det { seq: 0, ts_ms: 0, src: 0, rule_id: 0, sev_points: 0, verdict: 0, class: 0, abs: false, dst: 0, dport: 0, build: 0, #[cfg(feature = "graphsrv")] stored_ms: 0, #[cfg(feature = "graphsrv")] first: [0; 6] }; DET_CAP],
             builds: [[0; 16]; BUILDS_CAP],
             nbuilds: 0,
             cur_build: 0,
@@ -358,7 +358,7 @@ impl McState {
         let mv = |t: u64| (t as i64).saturating_add(step).max(0) as u64;
         self.boot_epoch_ms = mv(self.boot_epoch_ms);
         for d in self.dets.iter_mut().filter(|d| !d.abs) {
-            d.ts_ms = mv(d.ts_ms);
+            d.ts_ms = mv(d.ts_ms); #[cfg(feature = "graphsrv")] if d.stored_ms == 0 { d.stored_ms = stored_time(d.ts_ms); }
         }
         for q in self.qs.iter_mut() {
             q.0 = mv(q.0);
@@ -452,7 +452,7 @@ impl McState {
             abs,
             dst: ev.dst,
             dport: ev.dport,
-            build, #[cfg(feature = "graphsrv")] first: self.label_first_for(ev.src, ev.rule_id),
+            build, #[cfg(feature = "graphsrv")] stored_ms: stored_time(ts_ms), #[cfg(feature = "graphsrv")] first: self.label_first_for(ev.src, ev.rule_id),
         };
         self.next_seq += 1;
         self.dets[(self.dhead + self.dlen) % DET_CAP] = d;
@@ -792,7 +792,7 @@ impl McState {
         match self.builds.get((d.build as usize).wrapping_sub(1)).filter(|_| d.build != 0) {
             Some(b) => out.string(core::str::from_utf8(&b[..b.iter().position(|&c| c == 0).unwrap_or(16)]).unwrap_or("")),
             None => out.raw("null"),
-        } #[cfg(feature = "graphsrv")] label_show(out, neuro_core::labeltab::T_DETECTION, Some(d.seq), false);
+        } #[cfg(feature = "graphsrv")] label_show(out, neuro_core::labeltab::T_DETECTION, self.label_target(neuro_core::labeltab::T_DETECTION, Some(d.seq)), false);
         out.raw("}");
     }
 
@@ -874,7 +874,7 @@ impl McState {
             let worst = e.1.clamp(1, 5);
             let score = match worst { 1 => "1.0", 2 => "0.8", 3 => "0.6", 4 => "0.4", _ => "0.2" };
             let _ = write!(out, ",\"priority\":\"{}\",\"status\":\"{}\",\"threat_score\":{}}}",
-                if worst <= rulecat::SEV_HIGH { "High" } else { "Medium" }, if crate::actions::acked(e.0) { "acknowledged" } else { "open" }, score); #[cfg(feature = "graphsrv")] label_show(out, neuro_core::labeltab::T_INCIDENT, self.label_incident_seq(e.0), true);
+                if worst <= rulecat::SEV_HIGH { "High" } else { "Medium" }, if crate::actions::acked(e.0) { "acknowledged" } else { "open" }, score); #[cfg(feature = "graphsrv")] label_show(out, neuro_core::labeltab::T_INCIDENT, self.label_target(neuro_core::labeltab::T_INCIDENT, self.label_incident_seq(e.0)), true);
         }
         let _ = write!(out, "],\"count\":{}}}", n);
     }
@@ -1056,7 +1056,7 @@ impl McState {
         // attack path: source -> each target; each rule -> source
         let _ = write!(out, "]}},\"attack_path\":{{\"incident\":\"inc:heqk:{}\",", ip);
         self.path_json(src, out);
-        out.raw("}}"); #[cfg(feature = "graphsrv")] label_show(out, neuro_core::labeltab::T_INCIDENT, self.label_incident_seq(src), true); // closes attack_path and the incident object
+        out.raw("}}"); #[cfg(feature = "graphsrv")] label_show(out, neuro_core::labeltab::T_INCIDENT, self.label_target(neuro_core::labeltab::T_INCIDENT, self.label_incident_seq(src)), true); // closes attack_path and the incident object
         !out.overflow
     }
 
@@ -1524,7 +1524,7 @@ impl McState {
     /// This is the whole per-incident state: six bytes in each ring entry (they were padding, checked below), no
     /// table, so nothing can be full. Its limit: a source with NO detection left in the ring has no incident and
     /// nothing is remembered of it; detected again, it starts with a new number, and a label given to its earlier
-    /// incident is not shown on the new one. Nothing is kept across a restart (the epoch tells boots apart).
+    /// incident is not shown on the new one. A restored detection has a new number: `graphlabel::target_of` finds its answer.
     /// A sequence number of 2^48 or more would be cut here; `graphlabel::target_id` has the same 48-bit limit.
     fn label_first_for(&self, src: u32, rule_id: u16) -> [u8; 6] {
         let own = self.next_seq;
@@ -1547,6 +1547,65 @@ impl McState {
     }
 }
 
+/// The time under which the evidence log keeps a detection shown at `ts_ms`: that time once a clock is known, 0 before.
+/// It is taken at the detection, or when the first clock arrives (`EvLog::anchor` does the same), and never moves
+/// again; `ts_ms` follows every later correction of the clock (K-NIR, #2664 2026-12-29).
+#[cfg(feature = "graphsrv")]
+fn stored_time(ts_ms: u64) -> u64 {
+    if ts_ms / 1000 >= NTP_FLOOR_UNIX { ts_ms } else { 0 }
+}
+
+/// Finding an answered row again after a restart (`graphlabel::target_of`).
+#[cfg(feature = "graphsrv")]
+impl McState {
+    /// The target id a row's label is looked up under; None outside a request that shows labels.
+    fn label_target(&self, tkind: u8, seq: Option<u64>) -> Option<u64> {
+        if !crate::graphlabel::showing() {
+            return None;
+        }
+        crate::graphlabel::target_of(self, tkind, seq?)
+    }
+
+    fn label_rows(&self) -> impl Iterator<Item = &Det> {
+        (0..self.dlen).filter_map(|i| self.newest(i))
+    }
+
+    /// (source, rule) of target `seq` if it can have been answered before a restart: a restored detection, or an
+    /// incident (its `seq` is `label_incident_seq`) that holds one. None for a row of this boot.
+    pub fn label_restored(&self, tkind: u8, seq: u64) -> Option<(u32, u16)> {
+        if tkind == neuro_core::labeltab::T_DETECTION {
+            return self.label_rows().find(|d| d.seq == seq).filter(|d| d.abs).map(|d| (d.src, d.rule_id));
+        }
+        self.label_rows().find(|d| d.abs && d.src != 0 && d.label_first() == seq && !rulecat::src_is_mac_hash(d.rule_id)).map(|d| (d.src, 0))
+    }
+
+    /// The restored detection of the key's source and rule nearest to its time, `NEAR_MS` at most (the newest of equals).
+    pub fn label_nearest(&self, key: &crate::graphlabel::Key) -> Option<u64> {
+        self.label_rows().filter(|d| d.abs && d.src == key.src && d.rule_id == key.rule && d.ts_ms.abs_diff(key.ms) <= crate::graphlabel::NEAR_MS)
+            .min_by_key(|d| d.ts_ms.abs_diff(key.ms)).map(|d| d.seq)
+    }
+
+    /// Does `src`'s incident hold a restored detection from `ms` or earlier?
+    pub fn label_restored_before(&self, src: u32, ms: u64) -> bool {
+        self.label_rows().any(|d| d.abs && d.src == src && d.ts_ms <= ms && !rulecat::src_is_mac_hash(d.rule_id))
+    }
+
+    /// The key kept with an answer to target `seq` given at `now_ms` (wall clock). `NO_KEY` when that time, or the
+    /// detection's, is not a real one.
+    pub fn label_key(&self, tkind: u8, seq: u64, now_ms: u64) -> crate::graphlabel::Key {
+        let k = match (tkind, self.label_rows().find(|d| if tkind == neuro_core::labeltab::T_DETECTION { d.seq == seq } else { d.label_first() == seq })) {
+            (_, None) => return crate::graphlabel::NO_KEY,
+            (neuro_core::labeltab::T_DETECTION, Some(d)) => crate::graphlabel::Key { src: d.src, rule: d.rule_id, ms: d.stored_ms },
+            (_, Some(d)) => {
+                // not before any time already stored: the clock may have been set back since
+                let last = self.label_rows().filter(|r| r.label_first() == seq).map(|r| r.stored_ms).max().unwrap_or(0);
+                crate::graphlabel::Key { src: d.src, rule: 0, ms: if now_ms / 1000 >= NTP_FLOOR_UNIX { now_ms.max(last) } else { 0 } }
+            }
+        };
+        if k.ms / 1000 >= NTP_FLOOR_UNIX { k } else { crate::graphlabel::NO_KEY }
+    }
+}
+
 #[cfg(feature = "graphsrv")]
 impl Det {
     fn label_first(&self) -> u64 {
@@ -1555,19 +1614,19 @@ impl Det {
     }
 }
 
-/// `Det::first` took padding: the ring is no larger than in a build without `graphsrv`, where a `Det` is 33 bytes
-/// of fields in 40.
+/// `Det::first` took padding, `Det::stored_ms` did not: 8 bytes more for each entry of the ring than in a build without
+/// `graphsrv`, where a `Det` is 33 bytes of fields in 40.
 #[cfg(feature = "graphsrv")]
-const _: () = assert!(core::mem::size_of::<Det>() == 40);
+const _: () = assert!(core::mem::size_of::<Det>() == 48);
 
-/// Bench `graphsrv`: `,"label":{"verdict":..,"reason":..,"at":..,"clock":..}` for the target `seq` names, when the
+/// Bench `graphsrv`: `,"label":{"verdict":..,"reason":..,"at":..,"clock":..}` for the target id `target`, when the
 /// labels read for this request (`graphlabel::show_begin`) hold one; nothing otherwise. `at` is the time the label
 /// was stored with; `clock` is false when that time is seconds since start, not wall-clock seconds
 /// (`graphlabel::label_time`). `reopen`: `out` ends with the `}` of the object the label belongs in; the label goes
 /// before it. A label that does not fit is left out: the answer is then the one a build without this would give.
 #[cfg(feature = "graphsrv")]
-fn label_show(out: &mut JsonBuf, tkind: u8, seq: Option<u64>, reopen: bool) {
-    let Some((verdict, reason, at, clock)) = seq.and_then(|s| crate::graphlabel::shown(tkind, s)) else { return };
+fn label_show(out: &mut JsonBuf, tkind: u8, target: Option<u64>, reopen: bool) {
+    let Some((verdict, reason, at, clock)) = target.and_then(|t| crate::graphlabel::shown_id(tkind, t)) else { return };
     let mut b = [0u8; 128];
     let mut w = JsonBuf::new(&mut b[..]);
     let _ = write!(w, ",\"label\":{{\"verdict\":\"{}\",\"reason\":\"{}\",\"at\":{},\"clock\":{}}}{}", verdict, reason, at, clock, if reopen { "}" } else { "" });
@@ -1629,6 +1688,17 @@ impl McState {
     pub fn access_detections(&self, src: u32, max: usize, mut f: impl FnMut(u64, u16, u64)) {
         for d in (0..self.dlen).filter_map(|i| self.newest(i)).filter(|d| d.src == src && !rulecat::src_is_mac_hash(d.rule_id)).take(max) {
             f(d.seq, d.rule_id, d.ts_ms);
+        }
+    }
+}
+
+/// KR-15 (bench `devnum`): every device with a lease, the hour it was last seen (0: no clock yet) and whether it has a name.
+#[cfg(feature = "devnum")]
+impl McState {
+    pub fn for_each_device(&self, f: &mut dyn FnMut(&[u8; 6], u32, bool)) {
+        for l in self.leases[..self.nleases].iter().filter(|l| l.used) {
+            let ms = if self.boot_epoch_ms == 0 { 0 } else { self.epoch_ms(l.last.saturating_mul(self.frq())) };
+            f(&l.mac, u32::try_from(ms / 3_600_000).unwrap_or(0), crate::devpolicy::label_of(&l.mac, &mut [0; 31]) > 0);
         }
     }
 }

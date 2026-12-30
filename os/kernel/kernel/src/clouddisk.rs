@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
-//! The disk of a cloud machine (Oracle A1, virtio-scsi): opened once, read only. What Mission Control reads from the boot
-//! partition of a CM5 (`OWNER.TXT`, `MCTLS.CRT`) it reads here from the machine's EFI partition.
+//! The disk of a cloud machine (Oracle A1, virtio-scsi): opened once. What Mission Control reads from the boot partition of a
+//! CM5 (`OWNER.TXT`, `MCTLS.CRT`) it reads here from the machine's EFI partition, which is never written.
 //!
-//! **Not decided here:** where the root secret, the records and the website live. The driver can write one opened partition
-//! (`p15-write`), and nothing in a cloud image does. This disk is on purpose not what `VirtioBlk::open()` gives: the
-//! self-tests behind `p15-write` write from sector 8192 on, which is inside the boot partition here.
+//! **The root secret** (ADR 0097) has a partition of its own, and that is the only one opened for writing. Everything about
+//! the two copies is in the crate `heqk-rootsecret`; here are only the sectors and the random numbers.
+//!
+//! This disk is on purpose not what `VirtioBlk::open()` gives: the self-tests behind `p15-write` write from sector 8192 on,
+//! which is inside the boot partition here.
 
 use arch_aarch64::virtio_scsi::VirtioScsi;
 use hal::{gpt, BlockDev};
+use heqk_rootsecret as rootsecret;
 
 enum Slot {
     New,
@@ -17,11 +20,24 @@ enum Slot {
 /// Core 0 only, as the other device slots of the boot path.
 static mut SLOT: Slot = Slot::New;
 
+/// `efiboot` writes behind the mark which partition it started this kernel from; zero: it does not know.
+#[repr(C, align(16))]
+struct StartedBy([u8; 16], [u8; 16]);
+#[link_section = ".data"]
+static mut STARTED_BY: StartedBy = StartedBy(*b"HEQK-STARTED-BY:", [0; 16]);
+
+fn started_by() -> [u8; 16] {
+    // SAFETY: written before this kernel ran; volatile, so that nobody takes the zeros of the source for the answer
+    unsafe { core::ptr::read_volatile(&raw const STARTED_BY).1 }
+}
+
 fn slot() -> &'static mut Slot {
     let s = unsafe { &mut *core::ptr::addr_of_mut!(SLOT) };
     if let Slot::New = s {
-        // the first disk with a sound table and an EFI partition; units come in rising order, the boot volume first
-        *s = match VirtioScsi::open(|d| matches!(gpt::find(d, &gpt::ESP), Ok(Some(_)))) {
+        // the disk with the EFI partition that this kernel was started from: another one of the same layout may be there. If
+        // the loader could not tell, the first with a sound table and an EFI partition; units come in rising order
+        let id = started_by();
+        *s = match VirtioScsi::open(|d| matches!(gpt::find(d, &gpt::ESP), Ok(Some(p)) if id == [0; 16] || *p.id() == id)) {
             Ok(d) => Slot::Open(d),
             Err(why) => Slot::None(why),
         };
@@ -40,6 +56,150 @@ pub fn disk() -> Option<&'static VirtioScsi> {
 /// Where the boot partition begins: `mbr` for a disk of the old kind, the EFI partition for a GPT one.
 pub fn boot_start<D: BlockDev>(dev: &D, mbr: u64) -> u64 {
     gpt::find(dev, &gpt::ESP).ok().flatten().map_or(mbr, |p| p.first())
+}
+
+/// The type of the root secret's partition; tools/oci-a1/mkdisk.sh makes it.
+const ROOT_KIND: [u8; 16] = *b"HEQK-ROOT-SECRET";
+
+enum Root {
+    New,
+    Here([u8; rootsecret::SECRET]),
+    None,
+}
+/// Core 0 only.
+static mut ROOT: Root = Root::New;
+/// Where its partition begins, once it is open for writing.
+static mut ROOT_FIRST: u64 = 0;
+
+struct Place<'a> {
+    d: &'a mut VirtioScsi,
+    first: u64,
+}
+impl rootsecret::Disk for Place<'_> {
+    fn read(&mut self, at: u64, block: &mut [u8; rootsecret::BLOCK]) -> bool {
+        self.d.read_blocks(self.first + at / 512, block).is_ok()
+    }
+    fn write(&mut self, at: u64, block: &[u8; rootsecret::BLOCK]) -> bool {
+        self.d.write(self.first + at / 512, block).is_ok()
+    }
+    fn flush(&mut self) -> bool {
+        self.d.flush().is_ok()
+    }
+}
+
+/// 32 bytes of the hypervisor's own random numbers, or `false`; never a clock or a counter.
+#[cfg(not(feature = "vmgate"))]
+fn random(out: &mut [u8; rootsecret::SECRET]) -> bool {
+    out.chunks_exact_mut(8).all(|c| arch_aarch64::vm_word_strict().map(|w| c.copy_from_slice(&w.to_le_bytes())).is_some())
+}
+/// The gates' builds only: QEMU's model has no such source. The time of the start is enough to tell two draws apart.
+#[cfg(feature = "vmgate")]
+fn random(out: &mut [u8; rootsecret::SECRET]) -> bool {
+    let t: u64;
+    // SAFETY: reads the counter
+    unsafe { core::arch::asm!("mrs {}, cntpct_el0", out(reg) t, options(nomem, nostack)) };
+    out.copy_from_slice(&boot_abi::sha256::digest(&t.to_le_bytes()));
+    true
+}
+
+/// The root secret of this machine, a software key (ADR 0097 D3); `None`: no HTTPS, and the console says why. Drawn at the
+/// very first call on a new disk, read once in a start.
+pub fn root_secret() -> Option<[u8; rootsecret::SECRET]> {
+    let r = unsafe { &mut *core::ptr::addr_of_mut!(ROOT) };
+    if let Root::New = r {
+        *r = open_root().map_or(Root::None, Root::Here);
+    }
+    match r {
+        Root::Here(s) => Some(*s),
+        _ => None,
+    }
+}
+
+fn open_root() -> Option<[u8; rootsecret::SECRET]> {
+    use rootsecret::{How, Stop};
+    let Slot::Open(d) = slot() else {
+        kprint!(" [ROOT] no secret: this machine has no usable disk\n");
+        return None;
+    };
+    let part = match gpt::find(d, &ROOT_KIND) {
+        Ok(Some(p)) if p.last() - p.first() + 1 >= 2 * (rootsecret::BLOCK / 512) as u64 => p,
+        Ok(_) => {
+            kprint!(" [ROOT] no secret: the disk has no partition for it (made by an older mkdisk.sh)\n");
+            return None;
+        }
+        Err(why) => {
+            kprint!(" [ROOT] no secret: {}\n", why);
+            return None;
+        }
+    };
+    unsafe { ROOT_FIRST = part.first() };
+    if !d.open_writes(&part) {
+        kprint!(" [ROOT] no secret: its partition cannot be written\n");
+        return None;
+    }
+    static mut BLOCK: [u8; rootsecret::BLOCK] = [0; rootsecret::BLOCK];
+    let block = unsafe { &mut *core::ptr::addr_of_mut!(BLOCK) };
+    let mut secret = [0; rootsecret::SECRET];
+    match rootsecret::open(&mut Place { d, first: part.first() }, random, block, &mut secret) {
+        Ok(how) => {
+            kprint!(" [ROOT] {}\n", match how {
+                How::Found => "the secret of this machine is there, both copies good",
+                How::Drawn => "a new secret was drawn: this machine has a new identity, and it needs a new certificate",
+                How::Repaired => "one copy of the secret was damaged and is good again",
+                How::OneCopy => "WARNING only one copy of the secret is good, and the other cannot be written: replace this disk",
+            });
+            Some(secret)
+        }
+        Err(why) => {
+            kprint!(" [ROOT] no secret, so no HTTPS: {}\n", match why {
+                Stop::Damaged => "both copies are damaged. Nothing was drawn: a new secret is a new identity. The owner empties the partition for that",
+                Stop::Different => "the two copies hold different secrets. Nothing was changed",
+                Stop::Newer => "it was written by a newer version. Nothing was changed",
+                Stop::Unreadable => "the disk does not read",
+                Stop::NotWritten => "the disk does not take it",
+                Stop::NoRandom => "the hypervisor gives no random numbers",
+            });
+            None
+        }
+    }
+}
+
+/// The place of the certificate, if there is a secret: it stands in the same partition (ADR 0097 D5).
+#[cfg(feature = "mctls")]
+fn beside() -> Option<Place<'static>> {
+    root_secret()?;
+    match slot() {
+        Slot::Open(d) => Some(Place { d, first: unsafe { ROOT_FIRST } }),
+        _ => None,
+    }
+}
+
+/// The certificate that was kept last.
+#[cfg(feature = "mctls")]
+pub fn certificate(out: &mut [u8]) -> Option<&[u8]> {
+    let mut block = [0; rootsecret::BLOCK];
+    let c = rootsecret::certificate::load(&mut beside()?, &mut block)?;
+    let to = out.get_mut(..c.len())?;
+    to.copy_from_slice(c);
+    Some(to)
+}
+
+/// Keeps it in the place of the last one. `false`: the last one is still there.
+#[cfg(feature = "mctls")]
+pub fn keep_certificate(certificate: &[u8]) -> bool {
+    beside().is_some_and(|mut p| rootsecret::certificate::store(&mut p, certificate, &mut [0; rootsecret::BLOCK]))
+}
+
+/// `[P-root]` (feature `scsigate`): the secret over several starts. The name is made from the secret and tells nothing of it.
+#[cfg(feature = "scsigate")]
+fn root_gate() -> bool {
+    let Some(s) = root_secret() else {
+        kprint!(" [P-root] NONE\n");
+        return true;
+    };
+    let id = boot_abi::kdf::hkdf_expand32(&s, b"HEQK-ROOT-gate-name");
+    kprint!(" [P-root] name {:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}\n", id[0], id[1], id[2], id[3], id[4], id[5], id[6], id[7]);
+    true
 }
 
 /// What the disk says of its write cache.
@@ -84,7 +244,7 @@ fn rows() -> bool {
     kprint!(" [P-scsi] {} disk {}:{}, {} MiB, boot partition at sector {} (FAT32 {}), long read = single reads {}, past the end refused {}, write cache {}\n",
         if ok { "PASS" } else { "FAIL" }, u.target, u.lun, d.block_count() / 2048, first, fat, same, past, cache(d));
     #[cfg(feature = "scsigate")]
-    return ok & write_gate(d);
+    return write_gate(d) & ok & root_gate();
     #[cfg(not(feature = "scsigate"))]
     ok
 }

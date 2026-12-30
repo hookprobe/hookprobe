@@ -12,7 +12,8 @@
 //!
 //! **For the caller:** once, after loading: [`Site::open`], the signature over [`Site::message`], and the pages with [`Site::pages`], in
 //! pieces as they come from the store. `open` and `pages` read everything, so keep the [`Site`] and never do it for each request.
-//! Refuse a `generation` lower than the last one. Send no range that [`Site::open`] of your own did not allow. Limit connections and time; nothing here knows about either. After an answer with `keep` = false, close.
+//! Refuse a `generation` lower than the last one. If [`answer`] runs in an isolated server, read what it says with
+//! [`exchange::take`]. Limit connections and time; nothing here knows about either. After an answer with `keep` = false, close.
 //!
 //! `no_std`, no allocation, no panic.
 //!
@@ -31,6 +32,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::arithmetic_side_effects)]
 
+pub mod exchange;
 mod http;
 pub use http::{answer, Answer, HEAD_MAX, OUT};
 

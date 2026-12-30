@@ -29,7 +29,7 @@ use rustls::crypto::{
     KeyProvider, SecureRandom, SharedSecret, SupportedKxGroup, WebPkiSupportedAlgorithms,
 };
 use rustls::pki_types::PrivateKeyDer;
-use rustls::sign::{Signer, SigningKey};
+use rustls::sign::{Signer, SigningKey}; #[cfg(feature = "vmcert")] pub mod raw;
 use rustls::{
     CipherSuite, ConnectionTrafficSecrets, ContentType, Error, NamedGroup, PeerMisbehaved, ProtocolVersion,
     SignatureAlgorithm, SignatureScheme, SupportedCipherSuite, Tls13CipherSuite,

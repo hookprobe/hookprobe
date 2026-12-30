@@ -93,7 +93,7 @@ mod lanrelay;
 mod lanport;
 mod dhcpwatch;
 mod ndwatch;
-mod dnswatch; #[cfg(feature = "newplace")] mod newplace; #[cfg(feature = "devcounts")] mod devcounts; #[cfg(feature = "ctlwatch")] mod ctlwatch;
+mod dnswatch; #[cfg(feature = "newplace")] mod newplace; #[cfg(feature = "devcounts")] mod devcounts; #[cfg(feature = "conn6")] mod conn6; #[cfg(feature = "ctlwatch")] mod ctlwatch;
 mod inspstats;
 mod mdnsresp;
 mod lanaccess;
@@ -234,7 +234,7 @@ mod mcstate;
 #[cfg(feature = "netsvc")]
 mod wanntp; #[cfg(feature = "svcdeps")] mod wandns; #[cfg(feature = "svcdeps")] mod svcprobe; #[cfg(feature = "quictap")] mod quictap; #[cfg(feature = "graphtab")] mod graphcost; #[cfg(feature = "graphsrv")] mod graphhost; #[cfg(feature = "graphsrv")] mod graphfeed; #[cfg(feature = "graphsrv")] mod graphlabel; #[cfg(feature = "graphsrv")] mod graphaccess; // ADR 0089 D3 probes, D7 QUIC Initials, A2.5 graph cost (bench)
 #[cfg(feature = "netsvc")]
-mod access; #[cfg(feature = "actlog")] mod lastrec; // ADR 0092 step 1: who did what in Mission Control
+mod access; #[cfg(feature = "iamsrv")] mod iamhost; #[cfg(feature = "actlog")] mod lastrec; #[cfg(feature = "devnum")] mod devnums; // ADR 0092 step 1: who did what in Mission Control
 #[cfg(feature = "netsvc")]
 mod mcauth;
 #[cfg(feature = "netsvc")]
@@ -316,7 +316,7 @@ use hal::{Console, IrqController, Mmu, Timer};
 /// Formatted print to the early console (arch seam).
 macro_rules! kprint {
     ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) };
-}
+} #[cfg(feature = "hsdeprobe")] mod hsdeprobe;
 // ADR 0071 P0 on the device (P5 step 2): the Conductor's node on core 0, its compute on worker cores.
 #[cfg(any(feature = "smpboot", feature = "apjoin"))]
 mod p0node;
@@ -331,7 +331,7 @@ mod dnslog;
 mod jobissue;
 // #161: the Conductor harness as an EL0 excursion server (fed by the job issuer)
 #[cfg(all(any(feature = "smpboot", feature = "apjoin"), feature = "netsvc"))]
-mod harness; #[cfg(feature = "kr2")] mod wlboot; #[cfg(any(feature = "kr2", feature = "modelup"))] mod trustkeys; // ADR 0074 D3 (KR-2 PR-3): boot admission of HQW1 workloads
+mod harness; #[cfg(feature = "kr2")] mod wlboot; #[cfg(any(feature = "kr2", feature = "modelup", feature = "apps"))] mod trustkeys; #[cfg(feature = "apps")] mod apps; // ADR 0074 D3 (KR-2 PR-3): boot admission of HQW1 workloads
 // Bench `apjoin`: one Conductor job joined from the access point loop (KR-11 on the device, first step).
 #[cfg(feature = "apjoin")]
 mod apjoin;
@@ -1043,7 +1043,7 @@ fn boot_confirm() {
             boot_ms(), bi.watchdog_secs);
     } else {
         kprint!(" [HBoot-AB] PASS — no trial watchdog in handoff; nothing to confirm\n");
-    } #[cfg(any(feature = "wlmetal", feature = "apengine"))] wlboot::on_confirm_metal(true); // K2: the floors advance only on a committed boot (a withheld confirm returned above)
+    } #[cfg(any(feature = "wlmetal", feature = "apengine"))] wlboot::on_confirm_metal(true); #[cfg(all(feature = "hsdeprobe", feature = "smp", not(feature = "smp-gates")))] hsdeprobe::run(); // K2: the floors advance only on a committed boot (a withheld confirm returned above)
 }
 
 /// Milliseconds since the ARM generic counter started (SoC power-on on the CM5) — the clock the
@@ -4583,7 +4583,7 @@ fn cm5_p10_probe() {
                         // Phase 7: a replayed factory-reset request wipes the owner data HERE — before the artifact
                         // store, the evidence log or Mission Control are brought up — and reboots (never returns then).
                         #[cfg(feature = "appersist")]
-                        factoryreset::run(&mut pf); #[cfg(all(feature = "actlog", feature = "appersist"))] lastrec::install();
+                        factoryreset::run(&mut pf); #[cfg(all(feature = "actlog", feature = "appersist"))] lastrec::install(); #[cfg(all(feature = "devnum", feature = "appersist"))] devnums::install();
                         // ADR 0056: the artifact store + upload staging — a THIRD eMMC handle whose Gate 2 covers
                         // ONLY Store ∪ Staging (contiguous in the registry), so an upload bug can never write the
                         // journal, the keystore or the boot partition. Without an operator key uploads are refused.
@@ -4640,7 +4640,7 @@ fn cm5_p10_probe() {
                                 #[cfg(all(feature = "mctls", not(all(feature = "apmc", feature = "wpa3"))))]
                                 let _ = el0_keys_ok;
                                 let _ = crate::lansvc::excursion_cost(2000); // out-of-kernel Wi-Fi driver ADR, step 1 (once, ~tens of ms)
-                                let _ = crate::lansvc::selftest(); #[cfg(feature = "storsvc")] crate::storsvc::cm5_gates(); // ADR 0050 D4 step 2 on metal (incl. the 2A PMK-wipe check)
+                                let _ = crate::lansvc::selftest(); #[cfg(feature = "storsvc")] crate::storsvc::cm5_gates(); #[cfg(feature = "iamsrv")] let _ = crate::iamhost::selftest(); // ADR 0050 D4 step 2 on metal (incl. the 2A PMK-wipe check)
                                 #[cfg(feature = "httplens")]
                                 let _ = crate::httplens::selftest(); // bench HTTP lens: loads el0-httplens, clears its windows after
                                 #[cfg(feature = "ridtap")]
@@ -6489,7 +6489,7 @@ fn cm5_p10_probe() {
                                                     let la = lanaccess::counts();
                                                     kprint!("   [P11-AP3 policy] A-01 upstream private: refused={} (fwd {}) allowed by owner exception={} by POLICY ACL={} exception refused by a guardrail={} | attributed blocks={} | refused by device policy or owner hold={}\n",
                                                         la[0], fc.upstream_private_refused, la[1], la[2], la[3], lanaccess::blocks().n, fc.dev_refused);
-                                                    kprint!("   [P11-AP3 slow-sweep] rule 150 table: SYNs not counted (slot held by another device and port)={} slots taken from a nearly empty holder={}\n", crate::ratelimit::SLOW_SKIPPED.load(core::sync::atomic::Ordering::Relaxed), crate::ratelimit::SLOW_TAKEN.load(core::sync::atomic::Ordering::Relaxed));
+                                                    #[cfg(feature = "conn6")] conn6::status(); kprint!("   [P11-AP3 slow-sweep] rule 150 table: SYNs not counted (slot held by another device and port)={} slots taken from a nearly empty holder={}\n", crate::ratelimit::SLOW_SKIPPED.load(core::sync::atomic::Ordering::Relaxed), crate::ratelimit::SLOW_TAKEN.load(core::sync::atomic::Ordering::Relaxed));
                                                 }
                                                 // #129: the HTTPS server's own counters on the AP image too (only the wired production loop
                                                 // printed them) — rate limiting vs a server fault / restart under back-to-back logins
@@ -8717,7 +8717,7 @@ pub extern "C" fn kmain() -> ! {
         #[cfg(not(feature = "cm5"))]
         let _ = http::cfgview_selftest(); // UI 2026-11-12: /api/config shows the bundle in force, never a secret
         let _ = mcauth::mcauth_selftest();
-        let _ = access::selftest(); #[cfg(all(feature = "actlog", not(feature = "cm5")))] let _ = lastrec::selftest(); // [P-access], [P-actlog]
+        let _ = access::selftest(); #[cfg(all(feature = "iamsrv", not(feature = "cm5")))] let _ = iamhost::selftest(); #[cfg(all(feature = "actlog", not(feature = "cm5")))] let _ = lastrec::selftest(); #[cfg(all(feature = "devnum", not(feature = "cm5")))] let _ = devnums::selftest(); // [P-access], [P-actlog], [P-devnum]
         acs_selftest();
         {
             // ADR 0073 ARI: the pure decision core (no radio). Rows = the plan's QEMU matrix Q1-Q23 (Q18 = the evidence log, Q19-Q23 = Phase 1 verdicts).
@@ -8751,7 +8751,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = lanrelay::selftest();
         let _ = lanport::selftest();
         let _ = lanaccess::selftest();
-        let _ = datavol::selftest();
+        let _ = datavol::selftest(); #[cfg(all(feature = "apps", not(feature = "cm5")))] let _ = apps::selftest() && apps::site_selftest(); // ADR 0095: [P-app-host], [P-app-site]
         #[cfg(not(feature = "cm5"))]
         let _ = mempressure::selftest(); #[cfg(feature = "framefree")] let _ = p_frame_free(); #[cfg(feature = "framefree")] let _ = p_asid_reclaim(); // ADR 0061 M3/D3: [P-frame-free] + G60
         #[cfg(all(feature = "smpboot", feature = "netsvc"))]
@@ -8955,7 +8955,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = rules::rm13_selftest();
         let _ = dhcpwatch::selftest(); // audit E1 (Neuro doc 103): DHCP starvation / rogue server events
         let _ = ndwatch::selftest(); // audit E3 (Neuro doc 104): redirects / IPv6 neighbour spoofing events
-        let _ = dnswatch::selftest(); let _ = dnswatch::private_selftest(); #[cfg(feature = "newplace")] let _ = newplace::selftest(); #[cfg(feature = "devcounts")] let _ = devcounts::selftest(); #[cfg(feature = "wlstat")] let _ = wlstat::selftest(); #[cfg(feature = "ctlwatch")] let _ = ctlwatch::selftest(); // audit E7 (Neuro doc 105): DNS tunnelling volume events
+        let _ = dnswatch::selftest(); let _ = dnswatch::private_selftest(); #[cfg(all(feature = "hsdeprobe", not(feature = "cm5")))] let _ = hsdeprobe::selftest(); #[cfg(all(feature = "conn6", not(feature = "cm5")))] let _ = conn6::selftest(); #[cfg(feature = "newplace")] let _ = newplace::selftest(); #[cfg(feature = "devcounts")] let _ = devcounts::selftest(); #[cfg(feature = "wlstat")] let _ = wlstat::selftest(); #[cfg(feature = "ctlwatch")] let _ = ctlwatch::selftest(); // audit E7 (Neuro doc 105): DNS tunnelling volume events
         let _ = rules::rm4_selftest();
         let _ = arilog::selftest();
         let _ = securechannel::rekey_selftest(); // W4: in-session Noise rekey on the record layer
@@ -15538,7 +15538,7 @@ pub extern "C" fn handle_lower_sync(frame: *mut u64) -> usize {
                 return p12_task_exit(cur, frame);
             }
             unsafe { arch_aarch64::syscall::resume_kernel() }; // cooperative EL0 done -> kernel
-        }
+        } #[cfg(feature = "apps")] if apps::running() { EXC_FAULTED.store(true, Ordering::SeqCst); unsafe { arch_aarch64::syscall::resume_kernel() }; } // ADR 0095: an installed program has no other call
         // A bounded excursion is run-to-exit code borrowed into the kernel's own flow: it is not a scheduled TCB, and
         // `cur` is whoever the scheduler last ran (on the cooperative CM5 loop, the boot thread). The calls that end
         // or block a scheduled TCB would act on THAT thread from inside the excursion, so they are refused here
@@ -20068,7 +20068,7 @@ fn p_mem_discover() -> Option<boot_abi::fdt::Inventory> {
         // firmware would): the hardware facts stay NOT MEASURED and /api/capabilities omits them. Not a failure.
         kprint!(" [P-mem-discover] SKIP no device tree at RAM base: RAM and cores not measured, not published\n");
         return None;
-    }
+    } #[cfg(feature = "cloud")] if total > DTB_MAX { kprint!(" [P-mem-discover] SKIP the firmware's own device tree is {} B, larger than this test reads: a cloud machine is described by ACPI\n", total); return None; }
     if !(40..=DTB_MAX).contains(&total) {
         kprint!(" [P-mem-discover] FAIL a device tree header at RAM base with an impossible size {}\n", total);
         arch_aarch64::semihosting::exit(1);
@@ -20354,7 +20354,7 @@ mod smpship {
             m & 0xff_00ff_ffff
         };
         #[cfg(feature = "apmodel")]
-        crate::apmodel::reserve(&inv);
+        crate::apmodel::reserve(&inv); #[cfg(feature = "hsdeprobe")] crate::hsdeprobe::load();
         #[cfg(feature = "apengine")]
         let (engine_bytes, engine_ms) = {
             let t = now().0;
@@ -20411,7 +20411,7 @@ mod smpship {
 
     /// The AP status block's line: per worker, one job answered now and the idle ticks since the last beat.
     /// Bench `apjoin`: the first serving worker's port, for the device's node.
-    #[cfg(feature = "apjoin")]
+    #[cfg(any(feature = "apjoin", feature = "hsdeprobe"))]
     pub fn first_port() -> Option<&'static mut Port> {
         // SAFETY: core 0 only (see POOL).
         unsafe { (*core::ptr::addr_of_mut!(POOL)).iter_mut().flatten().next() }
@@ -23684,7 +23684,7 @@ fn p_asid_reclaim() -> bool {
 // KR-3 (3)+(4), ADR 0071 C1 (bench kr3): the Conductor delegation keys and the conductor_sign EL1 service. Declared last
 // so the shipping build's line numbers do not move.
 #[cfg(all(feature = "cloud", not(feature = "cm5")))]
-mod clouddisk; // the machine's own disk behind virtio-scsi (Oracle A1)
+#[cfg_attr(not(feature = "mcserve"), allow(dead_code))] mod clouddisk; // the machine's own disk behind virtio-scsi (Oracle A1)
 #[cfg(feature = "kr3")]
 mod condsign;
 

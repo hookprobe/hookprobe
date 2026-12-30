@@ -19,6 +19,7 @@ const ENTRY: usize = 128;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Part {
     kind: [u8; 16],
+    id: [u8; 16],
     first: u64,
     last: u64,
 }
@@ -26,6 +27,10 @@ pub struct Part {
 impl Part {
     pub fn kind(&self) -> &[u8; 16] {
         &self.kind
+    }
+    /// Its own number, which no other partition has except one in a copy of this disk.
+    pub fn id(&self) -> &[u8; 16] {
+        &self.id
     }
     pub fn first(&self) -> u64 {
         self.first
@@ -90,7 +95,9 @@ pub fn find<D: BlockDev>(dev: &D, kind: &[u8; 16]) -> Result<Option<Part>, &'sta
         left -= used.len();
         for e in used.chunks_exact(ENTRY) {
             if found.is_none() && e[..16] == kind[..] {
-                found = Some(Part { kind: *kind, first: u64_at(e, 32), last: u64_at(e, 40) });
+                let mut id = [0; 16];
+                id.copy_from_slice(&e[16..32]);
+                found = Some(Part { kind: *kind, id, first: u64_at(e, 32), last: u64_at(e, 40) });
             }
         }
     }
@@ -148,6 +155,7 @@ pub(crate) mod tests {
         for (i, (k, a, b)) in parts.iter().enumerate() {
             let e = 1024 + i * 128;
             d[e..e + 16].copy_from_slice(k);
+            d[e + 16..e + 32].fill(i as u8 + 0xa0);
             d[e + 32..e + 40].copy_from_slice(&a.to_le_bytes());
             d[e + 40..e + 48].copy_from_slice(&b.to_le_bytes());
         }
@@ -160,7 +168,7 @@ pub(crate) mod tests {
         assert_eq!(crc(b"123456789"), 0xcbf4_3926);
         let good = disk(200, &[([7; 16], 40, 49), (ESP, 50, 99), (ESP, 100, 120)]);
         let p = find(&Mem(good.clone()), &ESP).unwrap().unwrap();
-        assert_eq!((p.first(), p.last(), p.kind()), (50, 99, &ESP));
+        assert_eq!((p.first(), p.last(), p.kind(), p.id()), (50, 99, &ESP, &[0xa1; 16]));
         assert_eq!(find(&Mem(good.clone()), &[9; 16]), Ok(None));
         for at in (512..512 + 92).chain((1024..1024 + 128 * 128).step_by(61)) {
             let mut d = good.clone();

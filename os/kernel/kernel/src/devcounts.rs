@@ -61,10 +61,11 @@ struct Dev {
     id: u32,
     last: u64,
     nx: [Win<NX_KEEP>; 3],
+    /// The hour of the last report, plus one; 0 = none yet. All zero at the start, so the 177 KB table is not part of the image.
     nx_hour: u64,
     places: Win<PLACES_KEEP>,
 }
-const DEV0: Dev = Dev { id: 0, last: 0, nx: [Win::NEW; 3], nx_hour: u64::MAX, places: Win::NEW };
+const DEV0: Dev = Dev { id: 0, last: 0, nx: [Win::NEW; 3], nx_hour: 0, places: Win::NEW };
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct Count {
@@ -113,10 +114,10 @@ impl Counts {
                 hit = hit.or(Some((span, n)));
             }
         }
-        if hit.is_none() || d.nx_hour == t / 3600 {
+        if hit.is_none() || d.nx_hour == t / 3600 + 1 {
             return None;
         }
-        d.nx_hour = t / 3600;
+        d.nx_hour = t / 3600 + 1;
         self.n.nx_reports += 1;
         hit
     }
@@ -285,6 +286,7 @@ pub fn selftest() -> bool {
     };
     let nx = [
         run(&[(1000, 1, 19)], true, &[]),
+        run(&[(0, 1, 20)], true, &[(19, 600, 20)]),
         run(&[(1000, 1, 20)], true, &[(1019, 600, 20)]),
         // the lab's 300 invented names: one report, at the 20th; the 24 h window's own limit falls in the same hour
         run(&[(7200, 1, 300)], true, &[(7219, 600, 20)]),
