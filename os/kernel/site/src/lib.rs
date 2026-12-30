@@ -56,6 +56,8 @@ pub const PATH_MAX: usize = 512;
 pub const LINES_MAX: usize = 2048;
 /// The most bytes of the list of what a second package may bring.
 pub const LIST_MAX: usize = 2048;
+/// And its most lines: each page of a second package is held against each of them, in one call with a fixed time.
+pub const LIST_LINES: usize = 16;
 /// The longest second package, and its longest front.
 pub const ADDED_MAX: usize = 2 << 20;
 pub const ADDED_FRONT_MAX: usize = 256 << 10;
@@ -194,7 +196,8 @@ fn listed(line: &str) -> Option<(&str, &str, bool)> {
 
 /// What a second package may bring: whole lines, each `type path`. `/blog/*` is `/blog/` and everything below it.
 pub fn is_list(list: &str) -> bool {
-    list.is_empty() || (list.len() <= LIST_MAX && list.strip_suffix('\n').is_some_and(|all| all.split('\n').all(|line| listed(line).is_some())))
+    let good = |all: &str| all.split('\n').count() <= LIST_LINES && all.split('\n').all(|line| listed(line).is_some());
+    list.is_empty() || (list.len() <= LIST_MAX && list.strip_suffix('\n').is_some_and(good))
 }
 
 /// How long the front is, from the first [`HEADER`] bytes of a package. It is not checked further than that.
