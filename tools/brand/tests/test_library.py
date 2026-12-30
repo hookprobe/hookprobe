@@ -244,15 +244,19 @@ class OurOwn(unittest.TestCase):
         self.assertEqual(light["state"], "proposed")                                  # the operator saw one still of it. No film with it is approved
         self.assertNotIn("finish", json.loads(lint.read(ROOT, "brand/motion.json")))  # the look that the operator did not like is gone
         self.assertFalse(os.path.exists(os.path.join(ROOT, "tools/brand/film_real.py")))
-        night = light["night"]
-        self.assertEqual((night["size"], night["view"]), ([1920, 1080], "Standard"))  # the only view in which a colour of ours stays exact
-        self.assertTrue(0 < night["white"] <= 0.02 and 16 <= night["samples"] <= 512 and 0 < night["noise"] < 0.2)
-        for lamp in night["lamps"]:
-            self.assertTrue(lamp["job"].strip() and lamp["on"] in ("things", "ground"), lamp["id"])
-            self.assertGreater(lamp["at"][1], lamp["to"][1], lamp["id"])              # it stands behind what it lights: the camera looks along +y
-            self.assertGreater(lamp["at"][2], 0, lamp["id"])                          # and above it
-        for part in ("horizon", "ground", "things", "lit"):
-            self.assertTrue(night[part]["job"].strip(), part)
+        looks = {k: v for k, v in light.items() if isinstance(v, dict)}
+        self.assertEqual(set(looks), {"night", "bench"})                              # every light is asked the same things
+        for name, look in looks.items():
+            self.assertEqual((look["size"], look["view"]), ([1920, 1080], "Standard"), name)      # the only view in which a colour of ours stays exact
+            self.assertTrue(0 < look["white"] <= 0.02 and 16 <= look["samples"] <= 512 and 0 < look["noise"] < 0.2, name)
+            self.assertTrue(look["lamps"], name)
+            for lamp in look["lamps"]:
+                self.assertTrue(lamp["job"].strip() and lamp["on"] in ("things", "ground"), (name, lamp["id"]))
+                self.assertGreater(lamp["at"][1], lamp["to"][1], (name, lamp["id"]))  # it stands behind what it lights: the camera looks along +y
+                self.assertGreater(lamp["at"][2], 0, (name, lamp["id"]))              # and above it
+            for part in ("horizon", "ground", "things", "lit"):
+                self.assertTrue(look[part]["job"].strip(), (name, part))
+        self.assertEqual([lamp["id"] for lamp in looks["bench"]["lamps"]], ["behind"])      # a second lamp changed nothing in that picture, so it is not there
         self.assertEqual({r["id"] for r in light["rules"]}, {"behind", "dark", "warm", "mirror", "depth", "answer", "job"})
         code, lib = lint.read(ROOT, "tools/brand/film_light.py"), lint.read(ROOT, "tools/brand/library.py")
         made = code.split("class Night(Stage):")[1].split("\ndef one_light")[0]
@@ -264,9 +268,14 @@ class OurOwn(unittest.TestCase):
         for kept in ("film_kit.py", "film_examples.py", "techniques.py"):
             self.assertNotIn("film_light", lint.read(ROOT, "tools/brand/" + kept), kept)      # an approved example is drawn as before, and its fingerprint is as before
         self.assertIn('job.get("light")', lib)
-        entry = te.load(ROOT)["one-light-at-night"]
-        self.assertEqual((entry["example"]["light"], entry["example"]["file"]), ("night", "tools/brand/film_light.py"))
-        self.assertIsNotNone(te.code(ROOT, entry["example"]))                         # its code has a fingerprint, like every other example
+        for name, look in (("one-light-at-night", "night"), ("device-at-night", "bench")):
+            entry = te.load(ROOT)[name]
+            self.assertEqual((entry["example"]["light"], entry["example"]["file"]), (look, "tools/brand/film_light.py"))
+            self.assertIsNotNone(te.code(ROOT, entry["example"]))                     # its code has a fingerprint, like every other example
+        device = code.split("\ndef device_at_night")[1].split("\nEXAMPLES")[0]
+        self.assertEqual(re.findall(r"(?:energy|watts|size|spread)\W{1,4}= ?\d", device), [])      # the device film writes no number of its light either
+        self.assertIn("Illustration", device)                                         # the amber dot is our sign, and no lamp of the device
+        self.assertIn("Illustration", te.load(ROOT)["device-at-night"]["brand"])
 
     def test_a_cut_is_asked_for_its_speed(self):
         """A film may be cut. The review does not take the cut for a movement, and asks whether the camera moved when it came."""

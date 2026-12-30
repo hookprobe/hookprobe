@@ -171,9 +171,26 @@ The first light that is built this way is `night`: our dot field at night, with 
 | The lit dot | The one warm light. A small lamp above it lights the ground and the neighbours; no camera and no mirror sees that lamp, they see the dot |
 <!-- END GENERATED:motion-night -->
 
+The second is `bench`: the device on a table, seen very near. The rules are the same, and three things are different. The lamp stands exactly behind the device
+**as the camera sees it**, so the camera, the device and the lamp are on one line; a lamp that is only somewhere behind leaves the flat parts black. It stands higher than
+the angle at which the lid of the processor would mirror it into the lens: lower, and the lid is plain white and the amber is no longer the brightest thing. And the lens is
+less open than a small thing invites, so that the small parts read as parts. A second lamp changed nothing in the picture, so by the rule `job` it is not there.
+
+<!-- BEGIN GENERATED:motion-bench -->
+| In the light `bench` | Its one job |
+|---|---|
+| The lamp `behind` | An edge of light on every part, and a soft sheen on the lid of the processor. It stands exactly behind the device as the camera sees it, and higher than the angle at which the lid would mirror it into the lens: lower, and the lid is white |
+| The far wall | The dark is navy and not black, and the table has something to mirror |
+| The table | The table under the device. It mirrors the far wall, so the device does not hang in black |
+| The dot before it is lit | Too small to be seen. The device has no such part, so the dot is not there before it is lit |
+| The lit dot | The one warm light, on the lid of the processor. It is our sign, and no lamp of the device. A small lamp above it lights the parts beside it; no camera and no mirror sees that lamp, they see the dot. Heights are above the lid |
+<!-- END GENERATED:motion-bench -->
+
+The amber dot on the device is our sign for "this is watched". The device has no such lamp, so a film with it says "Illustration" on the screen.
+
 The numbers are `light` in [`motion.json`](motion.json), and [`film_light.py`](../tools/brand/film_light.py) builds the scene from them. An example of the
-[library](11-motion-library.md) names its light, and `library.py render` draws it that way: [`one-light-at-night`](records/techniques/one-light-at-night.json) is the first one.
-A picture costs about 7 seconds at 1920 by 1080, on the graphics chip, so ten seconds of film take 37 minutes. The operator saw one still of `night` on 2026-12-30 and asked for it to be built in, then saw the test film and said that it fits.
+[library](11-motion-library.md) names its light, and `library.py render` draws it that way: [`one-light-at-night`](records/techniques/one-light-at-night.json) is the first one, and [`device-at-night`](records/techniques/device-at-night.json) the second.
+A picture costs about 7 seconds at 1920 by 1080 in `night` and about 5 in `bench`, on the graphics chip, so ten seconds of film take 37 or 27 minutes. The operator saw one still of `night` on 2026-12-30 and asked for it to be built in, then saw the test film and said that it fits. The same day the operator saw one still of `bench` and asked for it to be built in.
 No film that is drawn with it is approved, and an example that the operator approved before is drawn as before.
 
 **What the numbers do not say**

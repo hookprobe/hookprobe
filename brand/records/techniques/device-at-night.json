@@ -1,0 +1,87 @@
+{
+  "id": "device-at-night",
+  "state": "tested",
+  "version": "0.1.0",
+  "name": "The device at night",
+  "category": "effects",
+  "also": [
+    "cinematic lighting",
+    "photoreal",
+    "product shot",
+    "macro",
+    "rim light",
+    "back light",
+    "rack focus",
+    "night",
+    "hardware",
+    "device",
+    "cm5",
+    "processor"
+  ],
+  "purpose": "This is a real thing on a table, and one place on it is watched",
+  "feels": "Closeness, and then attention: the eye is led to the lid, and the light comes on there",
+  "looks": "The small computer at night, seen from low and very near. A line of cool light lies on the edge of every part, and the lid of the processor has a soft sheen. One amber dot sits on the lid, and the lid mirrors it",
+  "use": "when the device itself has to look real: a hero picture, or the moment in which a story arrives at the thing in the house",
+  "avoid": "to explain what the device does, for a list of parts, or when the board in the picture is not the one that somebody can buy",
+  "assets": [
+    "The device in film_journey.py"
+  ],
+  "inputs": [
+    "The part in front that is sharp first",
+    "When the dot arrives",
+    "Where the camera stands after the cut"
+  ],
+  "behaves": "The camera only comes nearer. The sharp place travels from a small part in front to the lid, and one picture after it is there the dot arrives and warms. Half a second later the lamp behind gives half as much again",
+  "camera": "Low, 85 mm, on one line with the lamp. Very near at first, with an open lens; it comes 4 % nearer and is cut while it moves. Then further away and a little higher, with a smaller opening, so that the small parts read as parts",
+  "light": "`light.bench` of brand/motion.json. One large soft lamp exactly behind the device as the camera sees it and high above it, a far wall in the colour of the ground, a table that mirrors, and the lit dot. No lamp stands beside the camera",
+  "sound": "The note `node` when the dot arrives",
+  "build": "`device_at_night` in film_light.py, on the stage `Night`. The places come from the device itself. Cycles follows the light, on the graphics chip",
+  "engines": [
+    "Blender",
+    "film_sound.py"
+  ],
+  "needs": [],
+  "reuse": "Any part of the device can be the place: the camera and the lamp must stay on one line. Another thing on a table needs its own numbers in `light` of brand/motion.json",
+  "cost": "About 19 minutes for 7 seconds at 1920 by 1080, on the graphics chip: 5.4 seconds for each picture",
+  "brand": "The device is the CM5 of the maker's datasheet, drawn by us. The amber dot is our sign and no lamp of the device: say \"Illustration\" on the screen. Ground, greys and amber only",
+  "movements": [
+    "node.activate"
+  ],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "The light was learned in December 2026 from how films that look real are lit, and a sharp place that travels is old in photography. No picture, model or setting of another maker is in it",
+  "references": [
+    "stefan-night-castle",
+    "onlyrj-light-behind",
+    "proffitt-pull-focus"
+  ],
+  "checks": [
+    "The lamp, the device and the camera stand on one line",
+    "The lid of the processor is never plain white",
+    "The amber dot is the brightest thing in the picture",
+    "The dot is on the same spot of the picture before and after the cut",
+    "The small parts read as parts",
+    "At least half of the picture is dark"
+  ],
+  "example": {
+    "file": "tools/brand/film_light.py",
+    "name": "device-at-night",
+    "seconds": 7,
+    "light": "bench",
+    "at": [
+      0.07,
+      0.3,
+      0.56,
+      0.95
+    ]
+  },
+  "preview": {
+    "file": "brand/motion-library/device-at-night.jpg",
+    "sha256": "9562c8b6a9a33f8c6c008defba87cce60a13476ed5937d5787bac18561e70b63"
+  },
+  "tested": {
+    "day": "2026-12-30",
+    "with": "Blender 5.3.0",
+    "code": "d6643ba58b1f5716",
+    "seen": "In eight pictures of the film at full size: the near corner of the processor is sharp at first, with a line of light on its edge, and the rest is soft. The sharp place travels to the middle of the lid. The dot arrives there small and dark amber, grows, and is our amber; the lid mirrors it, and then the lid is brighter. After the cut the whole device is seen, with the dot on the same spot of the picture, and the small parts read as parts. In all 210 pictures nothing flickers. Nobody has watched it as a film or heard its sound"
+  }
+}
