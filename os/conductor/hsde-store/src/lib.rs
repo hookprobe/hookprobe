@@ -3,11 +3,12 @@
 //!
 //! **What is here today:** [`pack`], the packing of one block of numbers, [`probe`], a speed test of it that a CM5 can run
 //! (phase 1b of its road), and of phase 2 [`intake`], the way in for events, and [`log`], the newest events on the disk in a
-//! temporary layout. Of phase 3 [`segment`], the packed form of older events, and [`chapter`],
-//! what is missing in the stretch of the log they came from; [`catalogue`] keeps chapters and lets go of them, in a temporary layout.
+//! lasting layout. Of phase 3 [`segment`], the packed form of older events, and [`chapter`],
+//! what is missing in the stretch of the log they came from; [`catalogue`] keeps chapters and lets go of them.
 //!
-//! **The format is not fixed.** The interleaved layout was chosen from figures of a Mac. The A76 has to confirm it
-//! first, so nothing may store these bytes for keeping.
+//! **The layouts are lasting ones since 2026-12-30** (`HSDELOG1`, `HSDESEG1`, `HSDECHA1`, `HSDECAT1`), after an A76 had measured the
+//! packing. Every later HSDE reads them: `tests/lasting.rs` keeps bytes of that day. What another version wrote is told apart from
+//! damage and left alone. Whoever keeps such bytes on a disk puts encryption with a check value around them first.
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic)]

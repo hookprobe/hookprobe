@@ -130,7 +130,7 @@ that it can hold for them, and it does not allow them.
 2. **D3:** a program's page is a stranger to Mission Control, even where a closer tie would be more comfortable.
 3. **D4:** an update that wants more waits for the owner, also when it repairs a fault.
 
-## Proposed 2026-12-30, not decided: a sixth right, `Pages`
+## Proposed 2026-12-30, not decided: one more right, `Pages`
 
 **Status:** 🟡 Proposed by the Conductor. The operator decides. Until then no program may do it, and the format does not know it. The way itself was proposed by the software factory; the kernel session agrees with three conditions (both on #1815, 2026-12-30). Nothing of it is built.
 
@@ -149,4 +149,4 @@ that it can hold for them, and it does not allow them.
 
 **What stays:** a program that is taken over can write what it likes on those pages. On a cloud machine the device's secret lies on the same disk (ADR 0097), so there the seal finds damage, not somebody who has the disk; and an older second package made under the same signed one can be put back.
 
-**For the operator to decide:** add `Pages` as the sixth right, as above, or leave it at five.
+**For the operator to decide:** add `Pages`, as above, or not. (Number 6 of the format is `Memory`, which the operator accepted on 2026-12-30; it comes with the kernel's part.)

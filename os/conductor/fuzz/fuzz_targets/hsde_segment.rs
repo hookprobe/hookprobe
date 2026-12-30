@@ -4,14 +4,22 @@
 use hsde_store::intake::{Event, RECORD};
 use hsde_store::log::Saved;
 use hsde_store::pack::BLOCK;
-use hsde_store::segment::{room, write, Column, Columns, Numbered, Segment, COLUMNS};
+use hsde_store::segment::{room, write, Among, Column, Columns, Numbered, Segment, Want, COLUMNS};
 
 fn all(bytes: &[u8]) -> Option<Vec<Numbered>> {
     let s = Segment::open(bytes).ok()?;
     let mut m: Box<Columns> = vec![[0; BLOCK]; COLUMNS].into_boxed_slice().try_into().unwrap();
     let mut out = vec![];
     for b in 0..s.blocks() {
-        out.extend(s.read(b, &mut m).ok()?);
+        let read: Vec<Numbered> = s.read(b, &mut m).ok()?.collect();
+        // a test on a column is the same as leaving events out afterwards
+        let (low, high) = read.first().zip(read.last()).map(|(a, b)| (a.saved.event.device, b.saved.event.device))?;
+        let test = Among { column: Column::Device, low, high, not: read.len() % 2 == 1 };
+        let mut fits = read.iter().filter(|n| (low..=high).contains(&n.saved.event.device) != test.not);
+        assert!(s.pick(b, Want::ALL, &mut [test].into_iter(), &mut m).unwrap().eq(fits.by_ref().copied()));
+        let (some, all) = (s.pick(b, Want::TIME, &mut std::iter::empty(), &mut m).unwrap().map(|n| n.saved.event.occurred).collect::<Vec<_>>(), &read);
+        assert!(some.iter().eq(all.iter().map(|n| &n.saved.event.occurred)));
+        out.extend(read);
         for c in (0..9).map(Column::Body).chain([Column::Device]) {
             let _ = (s.column(b, c, &mut m[0]), s.has(c, m[0][0], m[0][1]));
         }

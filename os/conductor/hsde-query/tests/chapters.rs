@@ -427,13 +427,24 @@ fn what_does_not_fit_is_refused_or_told() {
     let last = (0..segments[0].bytes().len()).rev().find(|i| {
         let mut b = segments[0].bytes().to_vec();
         b[*i] ^= 0xff;
-        Segment::open(&b).is_ok_and(|s| (0..s.blocks()).any(|k| s.read(k, &mut memory()).is_err()))
+        Segment::open(&b).is_ok_and(|s| (0..s.blocks()).any(|k| s.pick(k, Want::TIME, &mut std::iter::empty(), &mut memory()).is_err()))
     });
     for (at, lost) in [(0, each[0]), (front, segments[0].events as u64), (front + last.unwrap(), segments[0].events as u64)] {
         let mut broken = copy(&kept);
         broken.1.things.get_mut(&(rows[0].thing, (at / PAGE) as u64)).unwrap()[at % PAGE] ^= 0xff;
         assert_eq!(say(&base, &mut broken)[0], Ok((events - lost, 1, false)), "{at}");
     }
+    // a column that the question does not need: the answer is whole, and only a list of the events notices
+    let unread = (0..segments[0].bytes().len()).rev().find(|i| {
+        let mut b = segments[0].bytes().to_vec();
+        b[*i] ^= 0xff;
+        Segment::open(&b).is_ok_and(|s| s.read(0, &mut memory()).is_err() && s.pick(0, Want::TIME, &mut std::iter::empty(), &mut memory()).is_ok())
+    });
+    let mut broken = copy(&kept);
+    let at = front + unread.unwrap();
+    broken.1.things.get_mut(&(rows[0].thing, (at / PAGE) as u64)).unwrap()[at % PAGE] ^= 0xff;
+    let said = say(&base, &mut broken);
+    assert_eq!((said[0], said[1]), (Ok((events, 0, false)), Ok((events - segments[0].events as u64, 1, false))));
     // the first chapter went by age: older events are gone, and only then
     let mut less = copy(&kept);
     assert_eq!(less.0.age(&mut less.1, rows[0].to, rows[0].to), Ok(1));

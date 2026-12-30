@@ -135,14 +135,14 @@ Every event has: `id` (device, start number, counter), `kind`, `schema`, `tenant
 - **"At once" has one limit (decided by the operator 2026-12-29):** the first alert, action or sign-in is saved at once. While more follow, all of them are saved together once a second. Without this a flood of alerts could wear out the disk. A power cut then costs at most the last second of them, and only during such a series.
 - Memory: 440 bytes for each place in the lanes, five kinds together. 1,024 places are 0.45 MB.
 
-**Saving the newest events is built too** (`hsde-store::log`, 2026-12-29, on the build host, in a temporary layout):
+**Saving the newest events is built too** (`hsde-store::log`, 2026-12-29, on the build host):
 
 - A ring of pages in HPSF. A batch and the head that names it last together or not at all; no journal.
 - A failed save is repeated with the same batch at the same places, so no event is there twice, also when the failed save had reached the disk.
 - Every start leaves a mark. An answer over this place has to say that events may be missing there which nobody counted.
 - **Tested with a power cut after every write** of two series of saves, unconfirmed writes lost, kept or torn: what is found is always a whole save, and never less than the last confirmed one. A store that fails at each step in turn loses and doubles nothing. *This is a simulated disk. A physical power cut stays a gate of its own.*
 - **One small save writes 27 blocks of 4 KiB** (measured on that disk), as the estimate of 26 in section 6 assumed.
-- The layout holds events as they come, 80 bytes each. The packed one comes with the lasting layout; the figures of the A76 are there (below).
+- The layout holds events as they come, 80 bytes each. The packed form is that of the chapters (below); the log keeps events as they came.
 - **On a small or full volume (2026-12-30):** HPSF gives old blocks back only when it is asked. Saves and clearings run inside `Fs::run`, which undoes a failed one; then the volume is asked and the same save is done again. Tested over 150 rounds on a volume of 1 MB, with the power cut between the two.
 
 ## 4. Storage format (deliverable 4)
@@ -178,7 +178,7 @@ full segment in one step. A journal would only shorten the time that a power cut
 
 **No background merging of large files.** Small segments of one hour are joined once at most.
 
-**A segment is built, in memory** (`hsde-store::segment`, 2026-12-29, on the build host, in a temporary layout):
+**A segment is built, in memory** (`hsde-store::segment`, 2026-12-29, on the build host):
 
 - Up to 65,536 events of one tenant and kind, packed by column. **8.2 bytes an event in place of 80,** on generated data shaped like a home; an event with more of its eight numbers in use, and real data, will take more. Prepared answers are not in it.
 - **What a question can skip:** each block names its first and last time. A column with few different numbers has them in a sorted list, so whether a device or an address is there at all is known exactly before a block is unpacked. A block with events that have no time is never skipped, because the answer has to count them.
@@ -203,7 +203,7 @@ full segment in one step. A journal would only shorten the time that a power cut
   *Sealing costs about 540 ns an event, once. Nothing here read a disk or decrypted anything, and nothing ran on a CM5.*
 - **A small limit of the lists:** a column gets one only where it saves space. Few small numbers next to each other have none, and then the blocks have to be read. It costs time, never a wrong answer.
 
-**The catalogue keeps chapters and lets go of them** (`hsde-store::catalogue`, 2026-12-29, on the build host, on a simulated disk, in a temporary layout):
+**The catalogue keeps chapters and lets go of them** (`hsde-store::catalogue`, 2026-12-29, on the build host, on a simulated disk):
 
 - **Nothing is let go before its chapter lasts.** The log refuses to write over a page that no chapter has (`Log::hold`). Events then wait in the intake, and what does not fit there is counted as lost.
 - **By age,** counted from before the oldest event of a chapter came in, by the machine's own trusted clock. The times that events carry are not asked, so nobody who sends events can make evidence vanish or stay for ever. Without a trusted clock nothing goes by age.
@@ -212,7 +212,7 @@ full segment in one step. A journal would only shorten the time that a power cut
 - **A cut after every single write** of each kind of change left all of the old or all of the new, nothing half and nothing lying about, even on a disk that keeps only the first part of the writes. Simulated; no real power cut.
 - From the intake through the log, the chapters, the disk and random restarts back to a question, the answers equalled those of a log that keeps everything.
 - **Known limits:** a tenant that first appears later is told that older events are gone, although there were none. The whole list is written with each change: 96 bytes a chapter. All chapters of one change have to fit into memory.
-- **Not built:** the encryption around them, the lasting layout.
+- **Not built:** the encryption around them.
 
 **A question loads chapters one after another** (`Run::older`, 2026-12-30, on the build host, on a simulated disk):
 
@@ -226,6 +226,26 @@ full segment in one step. A journal would only shorten the time that a power cut
 
 - **What stays for a while:** HPSF writes to a new place, so the old encrypted blocks lie on the disk until they are used again, and a snapshot keeps them until it goes (30 days at most).
 - **Somebody has to call it:** after a person is erased, and after chapters went by age. After a start it has to be called again, in case it was cut off.
+
+**The layouts are lasting ones** (2026-12-30: `HSDELOG1`, `HSDESEG1`, `HSDECHA1`, `HSDECAT1`):
+
+- **Every later HSDE reads them.** Bytes of that day are kept beside the tests, and a test fails when they are written or read differently. A new layout gets a new name and keeps the old reader.
+- **What another version wrote is told apart from damage.** After a step back to an older system the log and the catalogue refuse to open with a reason of their own, and nothing is removed. A chapter with a part, kind or schema that is not known is left out, and the answer says that something is missing.
+- **A chapter is a list of parts.** Today segments and notes. The names of K-NIR's numbered places and prepared answers can be added without a new layout; an older version then leaves out the chapters that have them.
+- **Condition for keeping anything on a device:** the encryption with its check value around each thing. It is not built.
+
+**A question unpacks only the columns it needs** (2026-12-30). It tests packed numbers first and puts together only events that pass. On the Mac, one core, the same 200,000 made-up events, chapters on a disk in memory:
+
+| Question | Before | Now |
+|---|---|---|
+| All connections, by port | 11.2 ms | 6.6 ms |
+| One device | 4.8 ms | 0.8 ms |
+| A device that is not there | 0.1 ms | 0.1 ms |
+| The last tenth of the time | 0.7 ms | 0.7 ms |
+
+- The answers still equal those of the log in the 21,600 random questions, and in about 410,000 fuzz runs.
+- **Damage in a column that is not read stays unnoticed by that question;** its own numbers are checked as before. The encryption's check value is what notices it.
+- *Not measured on a CM5.*
 
 ## 5. Questions (deliverable 6)
 
