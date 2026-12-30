@@ -53,13 +53,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }   # g1's clippy ratchet lints the base commit (W2c)
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31   # master
+        with: { toolchain: stable }
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31   # master; toolchain = os/kernel/rust-toolchain.toml pin
         with:
           toolchain: nightly-2026-07-20
           components: rust-src, llvm-tools, clippy
           targets: aarch64-unknown-none-softfloat, wasm32-wasip1
-      - uses: actions/setup-node@v7   # g4r: the shipping flavour embeds the Mission Control UI (gates.sh ensure_ui)
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1   # v7.1.0 — g4r: the shipping flavour embeds the Mission Control UI (gates.sh ensure_ui)
         with: { node-version: "24" }
       - name: Gate tooling (idempotent; the VM is pre-provisioned with the same list)
         run: tools/ci/apt-install.sh qemu-system-arm mtools dosfstools fdisk device-tree-compiler shellcheck python3-yaml

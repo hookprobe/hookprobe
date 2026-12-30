@@ -3,7 +3,7 @@
 Decision register §B: integrate libcrux in parallel behind the ML-KEM interface; switch only after FIPS 203
 vectors, no_std/CM5 build, memory, CM5 benchmarks, Chromium hybrid interop, differential/fuzz and a secret
 review; keep `X25519MLKEM768` hybrid, never ML-KEM alone. **Nothing is switched.** The shipping
-implementation stays RustCrypto ml-kem — **0.3.4 since 2026-11-08** (was 0.2.3; see the constant-time finding).
+implementation stays RustCrypto ml-kem — **0.3.8 since 2026-12-20** (0.3.4 from 2026-11-08, 0.2.3 before; see the constant-time finding). The results below were recorded on 0.3.4.
 
 Harness: `os/build/kem-diff/` (host differential, `acvp`, `fuzz`), `os/build/kem-diff/nostd-check/` (CM5-target build),
 `os/build/kem-diff/ctgrind/` (constant-time under valgrind).
@@ -44,7 +44,7 @@ the same way `build.rs` now refuses a dev-API UI bundle.
 
 See the constant-time row. Upstream had already fixed it: RustCrypto ml-kem **0.3.3** (2026-10-17, Security:
 "Eliminate secret-dependent CBD table lookups", RustCrypto/KEMs#386); **0.3.4** (2026-10-31) also hardens
-equality, reduction and zeroization. heqk now ships **ml-kem 0.3.4** (kernel `securechannel`, `tlsprov` /
+equality, reduction and zeroization. heqk moved to **ml-kem 0.3.4** (kernel `securechannel`, `tlsprov` /
 el0-tlshost, `responder-sim`) — within the decision to keep RustCrypto; libcrux stays the parallel candidate.
 
 | Check on 0.3.4 | Result |

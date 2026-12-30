@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
-//! `POST /api/graph/label` (bench `graphsrv`; ADR 0089 D6): the owner's judgement on a detection or an incident,
+//! `POST /api/graph/label` (ADR 0089 D6): the owner's judgement on a detection or an incident,
 //! sent to the graph server as `CMD_LABEL`. **This route is the only sender of that command**: it runs only for an
 //! owner session, with the same guards as every owner write (origin, CSRF token, the per-session write budget).
 //!
@@ -451,7 +451,7 @@ pub fn selftest() -> bool {
     let stable = stable_selftest();
     let pass = ids && unset && first && last && wraps && good && bad && no_session && stored && again && refused && counted && showed && time && stable;
     arch_aarch64::_print(format_args!(
-        " [P-graphlabel] {} — ADR 0089 D6 the owner's label route (bench): id = epoch << 48 | sequence={} | epoch from the boot counter: none keeps {:#x}={} first boot 1={} 65534={} then wraps to 1={} | detection and incident targets parsed={} 11 malformed or off-list requests refused={} | no owner session refused before any read={} | CMD_LABEL stored={} relabel replaces={} off-list value refused={} counts moved by exactly that={} | a stored label read once and found by kind and sequence, nothing shown outside a request={} | time: wall-clock seconds from 2026-01-01 on, else seconds since start={} | an incident keeps its first sequence number when the ring overwrites that detection, also when its own detection overwrites it; a source with nothing left in the ring starts again={}\n",
+        " [P-graphlabel] {} — ADR 0089 D6 the owner's label route: id = epoch << 48 | sequence={} | epoch from the boot counter: none keeps {:#x}={} first boot 1={} 65534={} then wraps to 1={} | detection and incident targets parsed={} 11 malformed or off-list requests refused={} | no owner session refused before any read={} | CMD_LABEL stored={} relabel replaces={} off-list value refused={} counts moved by exactly that={} | a stored label read once and found by kind and sequence, nothing shown outside a request={} | time: wall-clock seconds from 2026-01-01 on, else seconds since start={} | an incident keeps its first sequence number when the ring overwrites that detection, also when its own detection overwrites it; a source with nothing left in the ring starts again={}\n",
         if pass { "PASS" } else { "FAIL" }, ids, EPOCH_NOT_KEPT, unset, first, last, wraps, good, bad, no_session, stored, again, refused, counted, showed, time, stable
     ));
     pass
@@ -490,7 +490,7 @@ pub fn keep_selftest() -> bool {
     let found = found_selftest();
     let pass = bounded && replayed && skipped && carried && restart && newer && fault && empty && honest && found.iter().all(|&x| x);
     arch_aarch64::_print(format_args!(
-        " [P-graphkeep] {} — the owner's answers across a restart (bench, K-NIR #2664): the newest {} are kept, one given again counts once={} | back after a replay of the owner journal={} | damaged records and ids without a boot are skipped={} | a small journal keeps the newest that fit and every rule (epoch {})={} | the graph server has them at its first command={} | a newer answer replaces the kept one={} | back after a reset of the server={} | forgotten when asked={} | a unit without a boot counter keeps none and says \"until restart\"={} | after a restart the restored row shows its answer: the detection answered, among others of its source and rule={}, the incident={}, nothing on other rows={}, in /api/detections={}, answered again it is the same target={}, without a clock nothing is claimed={}, the clock set forward and back in between={}\n",
+        " [P-graphkeep] {} — the owner's answers across a restart (K-NIR #2664): the newest {} are kept, one given again counts once={} | back after a replay of the owner journal={} | damaged records and ids without a boot are skipped={} | a small journal keeps the newest that fit and every rule (epoch {})={} | the graph server has them at its first command={} | a newer answer replaces the kept one={} | back after a reset of the server={} | forgotten when asked={} | a unit without a boot counter keeps none and says \"until restart\"={} | after a restart the restored row shows its answer: the detection answered, among others of its source and rule={}, the incident={}, nothing on other rows={}, in /api/detections={}, answered again it is the same target={}, without a clock nothing is claimed={}, the clock set forward and back in between={}\n",
         if pass { "PASS" } else { "FAIL" }, KEEP, bounded, replayed, skipped, epoch, carried, restart, newer, fault, empty, honest, found[0], found[1], found[2], found[3], found[4], found[5], found[6]
     ));
     pass

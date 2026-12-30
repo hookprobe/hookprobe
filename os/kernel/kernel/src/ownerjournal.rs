@@ -1705,7 +1705,7 @@ pub fn node_keys_selftest() -> (bool, u32) {
     (dead && made && kept && other_srk && tampered && rotated && carried && fresh, e1)
 }
 
-// ---- the owner's answers about detections, bench `graphsrv` (graphlabel.rs): carried through compaction ----
+// ---- the owner's answers about detections, feature `graphsrv` (graphlabel.rs): carried through compaction ----
 #[cfg(feature = "graphsrv")]
 impl Journal {
     /// Write the newest of the owner's answers into the checkpoint being built (`compact`): as many as fit beside

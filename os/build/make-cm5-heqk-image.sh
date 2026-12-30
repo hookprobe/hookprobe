@@ -15,6 +15,15 @@
 # the shipping Linux rpi-native image (make-pi-image.sh) and must not be wired into the
 # default Pi build until the M2 gates (P8 rule-parity + the 0.7 enforcement-separation
 # matrix + Gate R) pass on heqk metal.
+#
+# Signing keys and builds are separated: HEQK_KEYDIR (and KEYDIR / SIGNER) leave the environment before the first
+# cargo call, and only the sign step is given them. The key files are still readable by this user, so for custody
+# sign ATTESTED payloads on a host that builds nothing from the dependency tree:
+#   HEQK_ATTESTED_SUMS=SHA256SUMS HEQK_ATTESTED_HBOOT=heqk-<tag>-hboot.elf HEQK_ATTESTED_KERNEL=heqk-<tag>-ap.elf \
+#   HEQK_ATTESTED_INFO=heqk-<tag>-build.txt SVN=<the release's security version>
+# (the files of the release workflow; verify SHA256SUMS's provenance with `gh attestation verify` first). Each file
+# must hash to the line that names it in the list, or nothing is signed; neither HBoot nor the kernel is rebuilt.
+# (heqk-sign is still built here if missing: build it beforehand, or point HEQK_SIGNER at it.)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -24,6 +33,7 @@ OUT="${OUT:-$ROOT/os/build/generated/cm5-heqk}"
 
 # Feature set: hboot (attested EL2 boot) + prod (the running IDS/IPS sensor loop). Add p10bt
 # for the Bluetooth LE-scan sensor path; omit for a faster boot.
+FEATURES_GIVEN="${FEATURES:+1}"   # an explicit FEATURES must match an attested build (below)
 FEATURES="${FEATURES:-prod}"
 # FEATURES=shipping = the shipping Wi-Fi AP flavour, read from tools/ci/shipping-features.txt (one source of truth)
 if [ "$FEATURES" = shipping ]; then FEATURES=$(grep -v "^#" "$(cd "$(dirname "$0")/../.." && pwd)/tools/ci/shipping-features.txt" | tr -d "[:space:]"); fi
@@ -32,7 +42,10 @@ if [ "$FEATURES" = shipping ]; then FEATURES=$(grep -v "^#" "$(cd "$(dirname "$0
 # sessions) MUST pass a private dir — two builds writing cm5-boot/ race each other's flashes.
 IMG_DIR="${IMG_DIR:-$HEQK/cm5-boot}"
 # CARGO_TARGET_DIR is honoured as-is; set it per build job for the same reason.
+SVN_GIVEN="${SVN:+1}"   # attested signing never falls back to 1 (below)
 SVN="${SVN:-1}"
+TMPDIRS=()
+trap 'rm -rf "${TMPDIRS[@]}"' EXIT
 
 # heqk is flattened into the monorepo (its history was inherited via -s ours merge,
 # ADR 0046) — it is a subdir, not a nested repo, so probe for the workspace markers,
@@ -55,6 +68,47 @@ if [ -z "${HEQK_KEYDIR:-}" ]; then
   exit 1
 fi
 [ -d "$HEQK_KEYDIR" ] || { echo "FATAL: HEQK_KEYDIR=$HEQK_KEYDIR is not a directory" >&2; exit 1; }
+# Only the sign step below sees the keys: no cargo, rustc or build script inherits them.
+unset SIGN_KEYDIR
+SIGN_KEYDIR="$HEQK_KEYDIR"
+unset HEQK_KEYDIR KEYDIR SIGNER
+export -n HEQK_SIGNER 2>/dev/null || true
+
+# Attested payloads (see the header): private copies are checked, and the copies are what gets signed.
+ATTESTED=0
+if [ -n "${HEQK_ATTESTED_SUMS:-}${HEQK_ATTESTED_HBOOT:-}${HEQK_ATTESTED_KERNEL:-}${HEQK_ATTESTED_INFO:-}" ]; then
+  ATTESTED=1
+  AT="$(mktemp -d)"; TMPDIRS+=("$AT")
+  [ -f "${HEQK_ATTESTED_SUMS:-}" ] || { echo "FATAL: HEQK_ATTESTED_SUMS (the attested SHA256SUMS) is not a file" >&2; exit 1; }
+  cp "$HEQK_ATTESTED_SUMS" "$AT/.sums"
+  for v in HEQK_ATTESTED_HBOOT HEQK_ATTESTED_KERNEL HEQK_ATTESTED_INFO; do
+    f="${!v:-}"
+    [ -f "$f" ] || { echo "FATAL: $v is not a file — attested signing takes all four HEQK_ATTESTED_* files" >&2; exit 1; }
+    n="$(basename "$f")"
+    cp "$f" "$AT/$n"
+    h="$(sha256sum "$AT/$n" | cut -d' ' -f1)"
+    grep -Fqx -- "$h  $n" "$AT/.sums" || { echo "FATAL: $n (sha256 $h) is not in the attested digest list — refusing to sign" >&2; exit 1; }
+  done
+  HBOOT_ELF="$AT/$(basename "$HEQK_ATTESTED_HBOOT")"
+  KERNEL_ELF="$AT/$(basename "$HEQK_ATTESTED_KERNEL")"
+  info() { sed -n "s/^$1=//p" "$AT/$(basename "$HEQK_ATTESTED_INFO")" | head -1; }
+  A_FEATURES="$(info features)"
+  [ -n "$A_FEATURES" ] || { echo "FATAL: the attested build info names no features" >&2; exit 1; }
+  [ -z "$FEATURES_GIVEN" ] || [ "$FEATURES" = "$A_FEATURES" ] || { echo "FATAL: FEATURES=$FEATURES but the attested kernel was built with $A_FEATURES" >&2; exit 1; }
+  FEATURES="$A_FEATURES"
+  [ "$(info policy_pubkey)" = "${HEQK_POLICY_PUBKEY:-}" ] || { echo "FATAL: the attested kernel carries another operator policy key than HEQK_POLICY_PUBKEY (or one of the two has none)" >&2; exit 1; }
+  [ "$(info policy_gen_floor)" = "${HEQK_POLICY_GEN_FLOOR:-0}" ] || { echo "FATAL: the attested kernel has policy generation floor $(info policy_gen_floor), HEQK_POLICY_GEN_FLOOR is ${HEQK_POLICY_GEN_FLOOR:-0}" >&2; exit 1; }
+  # The security version is what the rollback floor compares: a forgotten variable would sign the release as version 1.
+  [[ "$(info svn)" =~ ^[1-9][0-9]*$ ]] || { echo "FATAL: the attested build info names no security version (svn=)" >&2; exit 1; }
+  [ -n "$SVN_GIVEN" ] || { echo "FATAL: SVN is not set: name the security version to sign (the attested build says $(info svn))" >&2; exit 1; }
+  [ "$SVN" = "$(info svn)" ] || { echo "FATAL: SVN=$SVN but the attested build is security version $(info svn)" >&2; exit 1; }
+  if [ "${HOOKPROBE_DEBUG_ACCESS:-0}" != 1 ]; then
+    # The key gate below reads this checkout's sources: it must be the commit the payloads were built from.
+    [ "$(info git)" = "$(git -C "$ROOT" rev-parse HEAD)" ] || { echo "FATAL: this checkout is not the commit of the attested build ($(info git))" >&2; exit 1; }
+  fi
+  [ -z "${HBOOT_FEATURES:-}" ] || { echo "FATAL: HBOOT_FEATURES has no effect on an attested HBoot" >&2; exit 1; }
+fi
+
 # In-tree vendored signer (os/build/heqk-sign) — NOT the external ~/heqk-sign. Build if missing.
 HEQK_SIGNER="${HEQK_SIGNER:-$ROOT/os/build/heqk-sign/target/release/heqk-sign}"
 if [ ! -x "$HEQK_SIGNER" ] && [ -f "$ROOT/os/build/heqk-sign/Cargo.toml" ]; then
@@ -109,6 +163,17 @@ case ",$FEATURES," in
     fi ;;
 esac
 
+# A release image: no bench Wi-Fi key (read at compile time), and only release features in the resolved graph.
+if [ "${HOOKPROBE_DEBUG_ACCESS:-0}" != 1 ]; then
+  [ -z "${HEQK_AP_PSK:-}" ] || { echo "FATAL: HEQK_AP_PSK is set — a release image never carries a bench Wi-Fi key" >&2; exit 1; }
+  GUARD_FEATURES="$FEATURES"
+  # The one-off manufacturing build (checked above) is allowed its named operation and nothing else.
+  if [ "${HEQK_MANUFACTURING_OP:-}" = rpmb-provision ]; then
+    GUARD_FEATURES="$(printf '%s' "$FEATURES" | tr ',' '\n' | grep -vx rpmb-provision | paste -sd, -)"
+  fi
+  python3 -I "$ROOT/tools/ci/shipping_guard.py" --features "$GUARD_FEATURES"
+fi
+
 echo "== [M1] building heqk substrate (features=$FEATURES svn=$SVN) at $HEQK"
 cd "$HEQK"
 
@@ -138,6 +203,9 @@ if [ -f tools/verifier-harness.rs ]; then
   rm -f "$VH_LOG" "$OUT.vh"
 fi
 
+if [ "$ATTESTED" = 1 ]; then
+  echo "== [M1] signing attested payloads (no HBoot or kernel build)"
+else
 # HBOOT_FEATURES (bench only, e.g. `t0inv` = ADR 0062 T0 read-only inventory): HBoot features are not in the kernel
 # graph the shipping guard resolves, so this script refuses them in any release build. Unset = the default HBoot.
 if [ -n "${HBOOT_FEATURES:-}" ]; then
@@ -149,14 +217,17 @@ else
 fi
 export HEQK_GIT="${HEQK_GIT:-$(git -C "$(dirname "$0")" rev-parse --short=10 HEAD 2>/dev/null || echo unknown)}"  # [ID] line
 cargo build -p kernel --features "$FEATURES,$ROOT_FEATURE" --release
-
-KBIN="$(mktemp -d)/kernel.bin"
 TDIR="${CARGO_TARGET_DIR:-target}"
-llvm-objcopy -O binary "$TDIR/aarch64-unknown-none-softfloat/release/kernel" "$KBIN"
+HBOOT_ELF="$TDIR/aarch64-unknown-none-softfloat/release/hboot"
+KERNEL_ELF="$TDIR/aarch64-unknown-none-softfloat/release/kernel"
+fi
+
+KBIN="$(mktemp -d)"; TMPDIRS+=("$KBIN"); KBIN="$KBIN/kernel.bin"
+llvm-objcopy -O binary "$KERNEL_ELF" "$KBIN"
 
 # Hybrid-sign (ed25519 + SLH-DSA) + assemble the combined hboot image = the CM5 kernel8 drop-in.
-SVN="$SVN" KEYDIR="$HEQK_KEYDIR" SIGNER="$HEQK_SIGNER" ./cm5-boot/mkimage-hboot.sh \
-  "$TDIR/aarch64-unknown-none-softfloat/release/hboot" "$KBIN" "$IMG_DIR/heqk8.img"
+SVN="$SVN" KEYDIR="$SIGN_KEYDIR" SIGNER="$HEQK_SIGNER" ./cm5-boot/mkimage-hboot.sh \
+  "$HBOOT_ELF" "$KBIN" "$IMG_DIR/heqk8.img"
 
 # Stage the CM5 boot-partition contents (what flash-now.sh copies onto the FAT boot part).
 mkdir -p "$OUT"

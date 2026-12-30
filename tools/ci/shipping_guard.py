@@ -144,7 +144,7 @@ FORBIDDEN = {
 # here, so a new bench feature cannot ship by being left out of FORBIDDEN.
 ALLOWED_KERNEL = {
     "apmc", "apmode", "appersist", "ari", "cleanroom-drivers", "cm5", "conring", "credit-probe", "ctl-kick-fast",
-    "el0stream", "emmchs", "eth1-rx-ack", "gem-async-tx", "hboot", "hsh", "idle-deep", "mcserve", "mctls", "netsvc",
+    "el0stream", "emmchs", "eth1-rx-ack", "gem-async-tx", "graphsrv", "hboot", "hsh", "idle-deep", "mcserve", "mctls", "netsvc",
     "neuro", "p10bt", "p15-write", "prod", "prod-full", "prod-mc", "securechannel", "smp", "wifi-bigrx",
     "wifi-bigtx", "wifi-pmkid-fix", "wpa3",
 }

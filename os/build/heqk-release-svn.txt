@@ -1,0 +1,4 @@
+# The security version (SVN) of the next release: what the rollback floor on the device compares. One number.
+# Raise it with every release that fixes a security problem. The first production release is 2 (operator decision,
+# 2026-12-29). The release workflow writes it into the attested build information; signing refuses any other number.
+2

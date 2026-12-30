@@ -18,7 +18,7 @@
 > isolation → 6 Wi-Fi features → 7 legal / factory).
 
 ### Done since July (metal-proven)
-Product AP image with persistence (G12), SEC-2 OTP carve-out, signed POLICY/lists/IOC/rules/OUI/devices
+Product AP image with persistence (G12), SEC-2 OTP carve-out (CPU accesses only; device DMA is not confined), signed POLICY/lists/IOC/rules/OUI/devices
 (ADR 0049/0052), Shield v2 + levels (ADR 0057), owner journal (ADR 0055), signed data-pack upload (ADR 0056
 ph.1), sealed evidence log (#54), WPA2 AP + NAT at 100–150 Mbps, IPv6 (PPPoE/DHCP/RA/PD), VLAN/mgmt/ACLs,
 TLS 1.3 with X25519MLKEM768 on Mission Control, eMMC at 25 MHz (boot 60 s), G0 apcore steps 1–3c, runtime watchdog (metal: armed, worst loop gap 330–347 ms), **OS update over Mission Control

@@ -12,6 +12,8 @@
 //!                                        -> an HQMSIG1 signed model package (P4 phase 2, `hal::modelsig`)
 //!   heqk-sign model-verify <keydir> <in.hqm>      -> parse + digest + both signatures against <keydir>'s public keys
 //!
+//! `keygen` and `akgen` never overwrite a file, and write secret keys with mode 0600.
+//!
 //! Both signatures are over the 32-byte SHA-256 of the payload (the same
 //! measurement HBoot recomputes and binds the verification to).
 
@@ -34,12 +36,14 @@ const NUM_PCR: usize = 4;
 /// hardware-bound AK from OTP is the follow-on).
 fn akgen(keydir: &str) {
     fs::create_dir_all(keydir).unwrap();
+    refuse_overwrite(keydir, &["ak_ed.sk", "ak_ed.pk", "ak_slh.sk", "ak_slh.pk", "attest_keys.rs"])
+        .unwrap_or_else(|e| checkpoint_fail("akgen", e, 2));
     let ed = KeyPair::generate();
-    fs::write(format!("{keydir}/ak_ed.sk"), ed.sk.as_ref()).unwrap();
+    new_secret("akgen", &format!("{keydir}/ak_ed.sk"), ed.sk.as_ref());
     fs::write(format!("{keydir}/ak_ed.pk"), ed.pk.as_ref()).unwrap();
     let (pq_pk, pq_sk) = slh_dsa_sha2_128f::try_keygen().expect("ak slh keygen");
     let pq_sk_bytes = pq_sk.into_bytes();
-    fs::write(format!("{keydir}/ak_slh.sk"), pq_sk_bytes).unwrap();
+    new_secret("akgen", &format!("{keydir}/ak_slh.sk"), &pq_sk_bytes);
     fs::write(format!("{keydir}/ak_slh.pk"), pq_pk.into_bytes()).unwrap();
 
     let mut src = String::new();
@@ -48,8 +52,23 @@ fn akgen(keydir: &str) {
     src.push_str("// bound AK (derived from BCM2712 OTP) is the follow-on that anchors it.\n\n");
     src.push_str(&rust_array("AK_ED25519_SK", ed.sk.as_ref()));
     src.push_str(&rust_array("AK_SLHDSA_SK", &pq_sk_bytes));
-    fs::write(format!("{keydir}/attest_keys.rs"), src).unwrap();
+    new_secret("akgen", &format!("{keydir}/attest_keys.rs"), src.as_bytes());
     println!("akgen: wrote AK (ed25519+SLH-DSA) to {keydir}; attest_keys.rs ready to embed");
+}
+
+/// (Ed25519 ok, SLH-DSA ok) for a full-length quote. Hybrid: the caller requires both; an absent (zeroed)
+/// post-quantum signature is a failed one.
+fn quote_sigs(ed_pk: &[u8], slh_pk: &[u8], q: &[u8]) -> (bool, bool) {
+    let body = &q[..32 + 8 + 32 * NUM_PCR];
+    let ed_ok = PublicKey::from_slice(ed_pk)
+        .and_then(|pk| pk.verify(body, &Signature::from_slice(&q[body.len()..body.len() + 64])?))
+        .is_ok();
+    let slh_ok = match (slh_pk.try_into(), <[u8; slh_dsa_sha2_128f::SIG_LEN]>::try_from(&q[body.len() + 64..])) {
+        (Ok(pk), Ok(sig)) => slh_dsa_sha2_128f::PublicKey::try_from_bytes(&pk)
+            .is_ok_and(|pk| pk.verify(body, &sig, AK_CTX)),
+        _ => false,
+    };
+    (ed_ok, slh_ok)
 }
 
 /// Verify a device-emitted attestation quote (extracted from serial). File
@@ -60,25 +79,12 @@ fn quote_verify(keydir: &str, quote_file: &str) {
     let ed_len = 64;
     let expect = body_len + ed_len + slh_dsa_sha2_128f::SIG_LEN;
     assert_eq!(q.len(), expect, "quote length {} != {}", q.len(), expect);
-    let body = &q[..body_len];
-    let ed_sig = Signature::from_slice(&q[body_len..body_len + ed_len]).unwrap();
-    let slh_sig: [u8; slh_dsa_sha2_128f::SIG_LEN] =
-        q[body_len + ed_len..].try_into().unwrap();
-
     let nonce = &q[..32];
     let svn = u64::from_le_bytes(q[32..40].try_into().unwrap());
 
-    let ed_pk = PublicKey::from_slice(&fs::read(format!("{keydir}/ak_ed.pk")).unwrap()).unwrap();
-    let ed_ok = ed_pk.verify(body, &ed_sig).is_ok();
-    let pq_present = slh_sig.iter().any(|&b| b != 0);
-    let slh_ok = if pq_present {
-        let slh_pk_bytes: [u8; slh_dsa_sha2_128f::PK_LEN] =
-            fs::read(format!("{keydir}/ak_slh.pk")).unwrap().try_into().unwrap();
-        let slh_pk = slh_dsa_sha2_128f::PublicKey::try_from_bytes(&slh_pk_bytes).unwrap();
-        slh_pk.verify(body, &slh_sig, AK_CTX)
-    } else {
-        false
-    };
+    let ed_pk = fs::read(format!("{keydir}/ak_ed.pk")).unwrap();
+    let slh_pk = fs::read(format!("{keydir}/ak_slh.pk")).unwrap();
+    let (ed_ok, slh_ok) = quote_sigs(&ed_pk, &slh_pk, &q);
     // The nonce is now a fresh per-boot hardware-TRNG value (B-2), not the old
     // compile-time constant — so we DON'T compare it to CHALLENGE_NONCE. Real
     // freshness is proven by the interactive challenge/response (ephemeral-key)
@@ -91,8 +97,8 @@ fn quote_verify(keydir: &str, quote_file: &str) {
         println!("  PCR{i}       {}", hex(&q[40 + 32 * i..40 + 32 * (i + 1)]));
     }
     println!("  AK ed25519 {}", if ed_ok { "OK" } else { "FAIL" });
-    println!("  AK SLH-DSA {}", if pq_present { if slh_ok { "OK (quantum-safe)" } else { "FAIL" } } else { "deferred (not signed)" });
-    if ed_ok && (!pq_present || slh_ok) {
+    println!("  AK SLH-DSA {}", if slh_ok { "OK (quantum-safe)" } else { "FAIL" });
+    if ed_ok && slh_ok {
         println!("  ATTESTATION: VALID — AK signatures verify over the quote (nonce echoed, not challenge-checked)");
         std::process::exit(0);
     } else {
@@ -102,6 +108,16 @@ fn quote_verify(keydir: &str, quote_file: &str) {
 }
 
 const EPH_CERT_CTX: &[u8] = b"HEQK-EPHCERT-v1";
+/// Certificate version whose body also signs the hw-bound flag (`cert_body_v2`).
+const EPH_CERT_CTX_V2: &[u8] = b"HEQK-EPHCERT-v2";
+
+/// v2 body = eph_pk(32) || svn(8 LE) || device_id(8 LE) || ak_hw_bound(8 LE, 0 or 1) || PCRs, signed like v1
+/// with `EPH_CERT_CTX_V2` in place of `EPH_CERT_CTX`. Bundle layout unchanged.
+fn cert_body_v2(eph_pk: &[u8; 32], svn: u64, device_id: u64, hw_bound: u64, pcr: &[u8]) -> Vec<u8> {
+    let mut b = cert_body(eph_pk, svn, device_id, &hw_bound.to_le_bytes());
+    b.extend_from_slice(pcr);
+    b
+}
 
 /// Cert body the AK signs = eph_pk(32) || svn(8 LE) || device_id(8 LE) || PCRs.
 /// Must match HBoot `attest::emit_ephemeral_cert` byte-for-byte.
@@ -126,7 +142,7 @@ const DEV_KEYS: &str = include_str!("../../heqk-dev-key-fingerprints.txt");
 
 /// Why a bundle attests nothing, whatever its signatures say (finding F-13): the key is one that every development image
 /// carries, so anybody can sign with it, or the unit says itself that its key does not come from its device secret. The
-/// unit's own word (`hw_bound`) is not covered by the certificate, so the known keys are looked up as well.
+/// unit's own word (`hw_bound`) is covered only by a v2 certificate, so the known keys are looked up as well.
 fn not_attested(hw_bound: u64, ak_ed_pk: &[u8; 32], ak_slh_pk: &[u8; 32], known: &str) -> Option<&'static str> {
     let listed = |k: &[u8]| {
         let fp = hex(&Sha256::digest(k));
@@ -142,11 +158,13 @@ fn not_attested(hw_bound: u64, ak_ed_pk: &[u8; 32], ak_slh_pk: &[u8; 32], known:
 }
 
 /// Verify a device ephemeral bundle + enroll (TOFU) its per-device AK pubkey.
-/// Returns true iff the hybrid AK cert over the ephemeral key verifies AND the
-/// AK pubkey matches what was enrolled for this device_id (first sighting =
-/// enrolled). This is exactly what a remote verifier does: bind THIS device's
-/// AK to THIS device_id, and detect any later key swap.
-fn verify_bundle(enroll_dir: &str, d: &[u8]) -> bool {
+/// Returns true iff the AK can attest at all (`not_attested`, with `known` as the
+/// list of shared keys), the hybrid AK cert over the ephemeral key verifies AND the AK pubkey matches what was enrolled for this device_id (first
+/// sighting = enrolled; a bundle that fails the other checks enrolls nothing).
+/// This is exactly what a remote verifier does: bind THIS device's AK to THIS
+/// device_id, and detect any later key swap. "Hardware-bound" is reported only
+/// when the certificate signs that flag (v2).
+fn verify_bundle(enroll_dir: &str, d: &[u8], known: &str) -> bool {
     assert_eq!(d.len(), bundle_len(), "bundle {} != {}", d.len(), bundle_len());
     let sig_len = slh_dsa_sha2_128f::SIG_LEN;
     let mut o = 0usize;
@@ -165,19 +183,24 @@ fn verify_bundle(enroll_dir: &str, d: &[u8]) -> bool {
     let cert_slh_sig: [u8; slh_dsa_sha2_128f::SIG_LEN] = take(sig_len).try_into().unwrap();
     let pcr = take(32 * NUM_PCR);
 
-    // Verify the hybrid AK cert over (eph_pk || svn || device_id || PCRs).
-    let body = cert_body(&eph_pk, svn, device_id, &pcr);
-    let mut ed_msg = Vec::new();
-    ed_msg.extend_from_slice(EPH_CERT_CTX);
-    ed_msg.extend_from_slice(&body);
-    let ed_ok = PublicKey::from_slice(&ak_ed_pk)
-        .and_then(|pk| pk.verify(&ed_msg, &cert_ed_sig).map(|_| true))
-        .unwrap_or(false);
-    let slh_ok = slh_dsa_sha2_128f::PublicKey::try_from_bytes(&ak_slh_pk)
-        .map(|pk| pk.verify(&body, &cert_slh_sig, EPH_CERT_CTX))
-        .unwrap_or(false);
+    // Verify the hybrid AK cert: both signatures, under one certificate version.
+    let sigs = |ctx: &[u8], body: &[u8]| -> (bool, bool) {
+        let mut ed_msg = ctx.to_vec();
+        ed_msg.extend_from_slice(body);
+        let ed_ok = PublicKey::from_slice(&ak_ed_pk)
+            .and_then(|pk| pk.verify(&ed_msg, &cert_ed_sig).map(|_| true))
+            .unwrap_or(false);
+        let slh_ok = slh_dsa_sha2_128f::PublicKey::try_from_bytes(&ak_slh_pk)
+            .map(|pk| pk.verify(body, &cert_slh_sig, ctx))
+            .unwrap_or(false);
+        (ed_ok, slh_ok)
+    };
+    let v2 = sigs(EPH_CERT_CTX_V2, &cert_body_v2(&eph_pk, svn, device_id, hw_bound, &pcr));
+    let flag_signed = v2 == (true, true) && hw_bound <= 1;
+    let (ed_ok, slh_ok) = if flag_signed { v2 } else { sigs(EPH_CERT_CTX, &cert_body(&eph_pk, svn, device_id, &pcr)) };
+    let cert_ok = ed_ok && slh_ok;
 
-    if let Some(why) = not_attested(hw_bound, &ak_ed_pk, &ak_slh_pk, DEV_KEYS) {
+    if let Some(why) = not_attested(hw_bound, &ak_ed_pk, &ak_slh_pk, known) {
         println!("attest-verify:\n  device_id    {device_id:#018x}\n  ATTESTATION: NOT ATTESTED — {why}; nothing enrolled");
         return false;
     }
@@ -194,6 +217,7 @@ fn verify_bundle(enroll_dir: &str, d: &[u8]) -> bool {
                 "KEY MISMATCH — this device_id was enrolled with a DIFFERENT AK (spoof / re-provision?)".into()
             }
         }
+        _ if !cert_ok => "not enrolled (certificate refused)".into(),
         _ => {
             let mut rec = Vec::new();
             rec.extend_from_slice(&ak_ed_pk);
@@ -206,7 +230,12 @@ fn verify_bundle(enroll_dir: &str, d: &[u8]) -> bool {
 
     println!("attest-verify:");
     println!("  device_id    {device_id:#018x}");
-    println!("  AK           {} (ak_ed_pk {})", if hw_bound != 0 { "hardware-bound (OTP-derived)" } else { "software" }, hex(&ak_ed_pk[..6]));
+    let ak_kind = if flag_signed {
+        "hardware-bound, as signed by the AK (only as good as the way this AK was enrolled)"
+    } else {
+        "claims hardware-bound, NOT proven (the certificate does not sign this flag)"
+    };
+    println!("  AK           {ak_kind} (ak_ed_pk {})", hex(&ak_ed_pk[..6]));
     println!("  svn          {svn}");
     for i in 0..NUM_PCR {
         println!("  PCR{i}         {}", hex(&pcr[32 * i..32 * (i + 1)]));
@@ -214,7 +243,7 @@ fn verify_bundle(enroll_dir: &str, d: &[u8]) -> bool {
     println!("  AK cert ed   {}", if ed_ok { "OK" } else { "FAIL" });
     println!("  AK cert slh  {}", if slh_ok { "OK (quantum-safe)" } else { "FAIL" });
     println!("  enrollment   {enroll_status}");
-    let valid = ed_ok && slh_ok && enroll_ok;
+    let valid = cert_ok && enroll_ok;
     println!("  ATTESTATION: {}", if valid { "VALID — per-device AK certifies this boot's ephemeral key" } else { "INVALID" });
     valid
 }
@@ -222,7 +251,7 @@ fn verify_bundle(enroll_dir: &str, d: &[u8]) -> bool {
 /// `attest-verify <enroll_dir> <bundle_file>` — verify + enroll a device bundle.
 fn attest_verify(enroll_dir: &str, bundle_file: &str) {
     let d = fs::read(bundle_file).expect("read bundle");
-    std::process::exit(if verify_bundle(enroll_dir, &d) { 0 } else { 1 });
+    std::process::exit(if verify_bundle(enroll_dir, &d, DEV_KEYS) { 0 } else { 1 });
 }
 
 /// `attest-selftest` — generate a synthetic per-device AK + ephemeral key + cert
@@ -266,28 +295,28 @@ fn attest_selftest() {
 
     println!("== 1. genuine bundle (expect VALID + ENROLLED) ==");
     let good = build(0xd00d_1234, &ak_ed, &ak_slh_sk, &ak_slh_pk);
-    assert!(verify_bundle(dir, &good), "genuine bundle must verify");
+    assert!(verify_bundle(dir, &good, DEV_KEYS), "genuine bundle must verify");
 
     println!("\n== 2. same device again (expect recognized) ==");
-    assert!(verify_bundle(dir, &good), "re-verify must recognize");
+    assert!(verify_bundle(dir, &good, DEV_KEYS), "re-verify must recognize");
 
     println!("\n== 3. tampered PCR (expect INVALID) ==");
     let mut bad = good.clone();
     let plen = bad.len();
     bad[plen - 1] ^= 0x01; // flip a PCR bit -> cert no longer covers it
-    assert!(!verify_bundle(dir, &bad), "tampered bundle must fail");
+    assert!(!verify_bundle(dir, &bad, DEV_KEYS), "tampered bundle must fail");
 
     println!("\n== 4. DIFFERENT AK on same device_id (expect KEY MISMATCH) ==");
     let ak_ed2 = KeyPair::generate();
     let (ak_slh_pk2_o, ak_slh_sk2) = slh_dsa_sha2_128f::try_keygen().unwrap();
     let ak_slh_pk2: [u8; 32] = ak_slh_pk2_o.into_bytes();
     let swapped = build(0xd00d_1234, &ak_ed2, &ak_slh_sk2, &ak_slh_pk2);
-    assert!(!verify_bundle(dir, &swapped), "AK swap must be rejected");
+    assert!(!verify_bundle(dir, &swapped, DEV_KEYS), "AK swap must be rejected");
 
     println!("\n== 5. a unit without a device secret, and a shared key that claims one (expect NOT ATTESTED, not enrolled) ==");
     let mut soft = build(0xd00d_5678, &ak_ed, &ak_slh_sk, &ak_slh_pk);
-    soft[48..56].copy_from_slice(&0u64.to_le_bytes()); // hw_bound: not covered by the certificate
-    assert!(!verify_bundle(dir, &soft), "no device secret must not verify");
+    soft[48..56].copy_from_slice(&0u64.to_le_bytes()); // hw_bound: a v1 certificate does not cover it
+    assert!(!verify_bundle(dir, &soft, DEV_KEYS), "no device secret must not verify");
     assert!(!std::path::Path::new(&format!("{dir}/{:016x}.ak", 0xd00d_5678u64)).exists(), "and must not be enrolled");
     let ed_pk: [u8; 32] = ak_ed.pk.as_ref().try_into().unwrap();
     let list = format!("# known\n{}  # shared\n", hex(&Sha256::digest(ak_slh_pk)));
@@ -308,15 +337,17 @@ fn payload_hash(path: &str) -> [u8; 32] {
 
 fn keygen(keydir: &str) {
     fs::create_dir_all(keydir).unwrap();
+    refuse_overwrite(keydir, &["ed25519.sk", "ed25519.pk", "slhdsa.sk", "slhdsa.pk", "trusted_keys.rs"])
+        .unwrap_or_else(|e| checkpoint_fail("keygen", e, 2));
 
     // Classical.
     let ed = KeyPair::generate();
-    fs::write(format!("{keydir}/ed25519.sk"), ed.sk.as_ref()).unwrap();
+    new_secret("keygen", &format!("{keydir}/ed25519.sk"), ed.sk.as_ref());
     fs::write(format!("{keydir}/ed25519.pk"), ed.pk.as_ref()).unwrap();
 
     // Post-quantum (SLH-DSA).
     let (pq_pk, pq_sk) = slh_dsa_sha2_128s::try_keygen().expect("slh keygen");
-    fs::write(format!("{keydir}/slhdsa.sk"), pq_sk.into_bytes()).unwrap();
+    new_secret("keygen", &format!("{keydir}/slhdsa.sk"), &pq_sk.into_bytes());
     let pq_pk_bytes = pq_pk.into_bytes();
     fs::write(format!("{keydir}/slhdsa.pk"), pq_pk_bytes).unwrap();
 
@@ -332,6 +363,19 @@ fn keygen(keydir: &str) {
     println!("keygen: wrote ed25519 + SLH-DSA-SHA2-128s keypairs to {keydir}");
     println!("        trusted_keys.rs ({} + {} byte pubkeys) ready to embed in HBoot",
         ed.pk.as_ref().len(), pq_pk_bytes.len());
+}
+
+/// Err if `dir` already holds any of `names`: a key is never replaced in place.
+fn refuse_overwrite(dir: &str, names: &[&str]) -> Result<(), String> {
+    match names.iter().find(|f| std::path::Path::new(dir).join(f).exists()) {
+        Some(f) => Err(format!("{dir} already holds {f}; refusing to overwrite a key")),
+        None => Ok(()),
+    }
+}
+
+/// Create a new secret file (mode 0600), or exit.
+fn new_secret(cmd: &str, path: &str, bytes: &[u8]) {
+    write_secret(std::path::Path::new(path), bytes).unwrap_or_else(|e| checkpoint_fail(cmd, e, 2));
 }
 
 fn rust_array(name: &str, bytes: &[u8]) -> String {
@@ -1033,5 +1077,118 @@ mod checkpoint_tests {
         assert!(checkpoint_verify_digest(&k, &d, &ed, &pq[..pq.len() - 1]).is_err());
         assert!(checkpoint_verify_digest(&k, &d, &[], &[]).is_err());
         fs::remove_dir_all(&k).ok();
+    }
+}
+
+#[cfg(test)]
+mod attest_tests {
+    use super::*;
+
+    /// A fresh throwaway directory under the system temp dir (never the repository).
+    fn tmpdir(tag: &str) -> String {
+        let p = std::env::temp_dir().join(format!("heqk-sign-at-{}-{tag}", std::process::id()));
+        fs::remove_dir_all(&p).ok();
+        fs::create_dir_all(&p).unwrap();
+        p.to_str().unwrap().to_string()
+    }
+
+    struct Ak {
+        ed: KeyPair,
+        slh_sk: slh_dsa_sha2_128f::PrivateKey,
+        slh_pk: [u8; 32],
+    }
+
+    fn ak() -> Ak {
+        let (pk, slh_sk) = slh_dsa_sha2_128f::try_keygen().unwrap();
+        Ak { ed: KeyPair::generate(), slh_sk, slh_pk: pk.into_bytes() }
+    }
+
+    /// A bundle as HBoot exports it: `signed_flag` = None for a v1 certificate, else the flag the v2 body signs.
+    fn bundle(a: &Ak, hw_bound: u64, signed_flag: Option<u64>) -> Vec<u8> {
+        let (eph, device_id, svn, pcr) = ([7u8; 32], 0x1234u64, 1u64, [0u8; 32 * NUM_PCR]);
+        let (ctx, body) = match signed_flag {
+            Some(f) => (EPH_CERT_CTX_V2, cert_body_v2(&eph, svn, device_id, f, &pcr)),
+            None => (EPH_CERT_CTX, cert_body(&eph, svn, device_id, &pcr)),
+        };
+        let ed = a.ed.sk.sign([ctx, &body].concat(), None);
+        let slh: [u8; slh_dsa_sha2_128f::SIG_LEN] = a.slh_sk.try_sign(&body, ctx, false).unwrap();
+        let mut b = Vec::new();
+        for part in [&eph[..], &device_id.to_le_bytes(), &svn.to_le_bytes(), &hw_bound.to_le_bytes(),
+                     a.ed.pk.as_ref(), &a.slh_pk, ed.as_ref(), &slh, &pcr] {
+            b.extend_from_slice(part);
+        }
+        b
+    }
+
+    fn enrolled(dir: &str) -> bool {
+        std::path::Path::new(dir).join(format!("{:016x}.ak", 0x1234u64)).exists()
+    }
+
+    #[test]
+    fn refused_ak_is_invalid_and_not_enrolled() {
+        let (a, dir) = (ak(), tmpdir("refused"));
+        let list = format!("{}  # AK_SLHDSA_PK\n", hex(&Sha256::digest(a.slh_pk)));
+        for b in [bundle(&a, 1, None), bundle(&a, 0, None), bundle(&a, 1, Some(1))] {
+            assert!(!verify_bundle(&dir, &b, &list));
+            assert!(!enrolled(&dir));
+        }
+        assert!(!verify_bundle(&dir, &bundle(&a, 0, Some(0)), ""), "no device secret, whoever signs it");
+        assert!(!enrolled(&dir));
+        assert!(verify_bundle(&dir, &bundle(&a, 1, None), ""), "the same bundle is well-formed");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn signed_flag_cannot_be_edited_and_bad_certificates_do_not_enroll() {
+        let (a, dir) = (ak(), tmpdir("v2"));
+        let mut b = bundle(&a, 0, Some(0));
+        b[48] = 1; // flip the exported flag: the v2 certificate no longer covers it
+        assert!(!verify_bundle(&dir, &b, ""));
+        assert!(!enrolled(&dir));
+        assert!(verify_bundle(&dir, &bundle(&a, 1, Some(1)), ""));
+        assert!(enrolled(&dir));
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The registry covers the software AK that is committed now (only its PUBLIC constant is read).
+    #[test]
+    fn committed_software_ak_is_on_the_list() {
+        let src = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/hboot/src/attest_keys.rs")).unwrap();
+        let at = src.find("pub const AK_SLHDSA_PK").expect("AK_SLHDSA_PK");
+        let body = src[at..].split_once('=').unwrap().1.split_once(']').unwrap().0;
+        let pk: Vec<u8> = body.split(|c: char| c == ',' || c == '[' || c.is_whitespace())
+            .filter_map(|t| t.strip_prefix("0x")).map(|h| u8::from_str_radix(h, 16).unwrap()).collect();
+        assert_eq!(pk.len(), 32);
+        let slh: [u8; 32] = pk.try_into().unwrap();
+        assert!(not_attested(1, &[9; 32], &slh, DEV_KEYS).is_some());
+    }
+
+    #[test]
+    fn quote_needs_both_signatures() {
+        let a = ak();
+        let body = [3u8; 32 + 8 + 32 * NUM_PCR];
+        let ed = a.ed.sk.sign(body, None);
+        let slh: [u8; slh_dsa_sha2_128f::SIG_LEN] = a.slh_sk.try_sign(&body, AK_CTX, false).unwrap();
+        let q = [&body[..], ed.as_ref(), &slh].concat();
+        assert_eq!(quote_sigs(a.ed.pk.as_ref(), &a.slh_pk, &q), (true, true));
+        let mut zeroed = q.clone();
+        zeroed[body.len() + 64..].fill(0);
+        assert_eq!(quote_sigs(a.ed.pk.as_ref(), &a.slh_pk, &zeroed), (true, false));
+    }
+
+    #[test]
+    fn keys_are_never_overwritten_and_secrets_are_private() {
+        let dir = tmpdir("ow");
+        refuse_overwrite(&dir, &["ed25519.sk"]).unwrap();
+        new_secret("test", &format!("{dir}/ed25519.sk"), b"synthetic");
+        assert!(refuse_overwrite(&dir, &["ed25519.pk", "ed25519.sk"]).unwrap_err().contains("overwrite"));
+        assert!(write_secret(&std::path::Path::new(&dir).join("ed25519.sk"), b"x").is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(format!("{dir}/ed25519.sk")).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "{mode:o}");
+        }
+        fs::remove_dir_all(&dir).ok();
     }
 }

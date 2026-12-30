@@ -29,7 +29,7 @@ exists and to place the new work. No plane is a new privileged component.
 ## 2. Privileged versus isolated
 
 heqk is a capability microkernel in design, but today much of the appliance runs in one privileged image
-(the Ethernet, storage and NAT code are kernel modules; `os/kernel/SECURITY.md:226` lists what stays in EL1 by decision). The rule proposed for all new work:
+(the Ethernet, storage and NAT code are kernel modules; `os/kernel/SECURITY.md:243` lists what stays in EL1 by decision). The rule proposed for all new work:
 
 | Must be privileged (EL1 or EL2) | Should be isolated (EL0 service) |
 |---|---|
@@ -77,7 +77,7 @@ What the request lists, mapped to what exists:
 | 3. Identify dependencies | Build-time acyclic dependency graph and service probes (ADR 0089 D3, KN-1, KN-2 on metal) | KN-3: `Blocked` and `cause` are computed but not journaled and withhold no rung |
 | 4. Decide whether recovery is safe | Per-row policy in the signed table: critical, exhausted, backoff, budget | — |
 | 5. Restart or isolate | Rungs: restart, kick, bounce, reload, reboot, degrade, throttle, wipe | Memory reclaim on restart needs the frame allocator with free |
-| 6. Restore known-good configuration | Live config with rollback is QEMU-only (`os/kernel/SECURITY.md:195`) | Metal proof |
+| 6. Restore known-good configuration | Live config with rollback is QEMU-only (`os/kernel/SECURITY.md:212`) | Metal proof |
 | 7. Verify recovery | Probes | Re-validation of an external sensor's firmware and bitstream measurement |
 | 8. Record a signed recovery event | `/api/recoveries` | Export through the sealed evidence stream |
 | 9. Escalate | "Exhausted" state per row | Operator-visible reason in Mission Control |

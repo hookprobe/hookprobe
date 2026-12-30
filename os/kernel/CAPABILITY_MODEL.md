@@ -111,7 +111,7 @@ When a container/sidecar is torn down, its authority must vanish **completely an
 1. **No ACLs, ever.** Authority is the cap's presence in the CSpace. The kernel never iterates a subject list.
 2. **Fast-path IPC = direct switch.** For a short register-only control message to a waiting receiver, jump straight from sender to receiver context, bypassing the scheduler run-queue (seL4 fastpath ≈600 cycles x64; the slow path >1100). Data-plane packets never use this — they use the shared ring (`ZEROCOPY_IPC_RING.md`); IPC is for control only.
 3. **Deterministic, GC-free destruction** via the CDT (§5).
-4. **The datapath's safety rests here.** The zero-copy ring is safe *because* its shared dataspace is a Frame cap granted to exactly two components and the NIC's DMA is confined by an IOMMU/SMMU cap — both are capability facts, not conventions. The capability model and the ring are one design.
+4. **The datapath's safety rests here.** The zero-copy ring is safe *because* its shared dataspace is a Frame cap granted to exactly two components and the NIC's DMA is confined by an IOMMU/SMMU cap — both are capability facts, not conventions. (Target. The IOMMU cap is not built: on CM5 device DMA is not confined, and the product does not install capability spaces for its EL0 servers.) The capability model and the ring are one design.
 
 ---
 

@@ -52,7 +52,7 @@ The design is organized as **strict functional zones** communicating only throug
 - **PCI enumeration server** — scans the bus at boot; for each device, retypes untyped into the device's **IRQHandler** cap + **BAR Frame** caps and **Grants** them to that device's driver sidecar (`CAPABILITY_MODEL.md` §4). Nothing else can touch that hardware.
 - **Interrupt handling** — the kernel's only IRQ job: acknowledge, mask, and **send an async Notification** to the owning driver. All device logic is in user space.
 - **NIC drivers = Poll Mode Drivers** — interrupts off, busy-poll the NIC rings from user space, DMA straight into hugepage payload frames. This is the DPDK/AF_XDP model (`RESEARCH_LANDSCAPE.md` §2). A driver crash takes down only its (restartable) sidecar.
-- **DMA is IOMMU/SMMU-gated** — the NIC can DMA *only* into the granted payload pool; a malicious NIC/firmware cannot DMA over kernel or other-tenant memory. The classic DMA attack is structurally impossible (this is why the datapath belongs on a capability kernel, not a monolith).
+- **DMA is to be IOMMU/SMMU-gated (target, not built)** — the design limits the NIC's DMA to the granted payload pool, so that a malicious NIC or firmware cannot write over kernel or other-tenant memory. On CM5 today device DMA is not confined.
 - **USB in the lowest-privilege, most-sandboxed sidecar** — USB is a huge attack surface; isolate it so a malicious device cannot reach the threat engine.
 
 ## 4. Zone 3 — the data & threat plane (the moat)

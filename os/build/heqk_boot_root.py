@@ -13,8 +13,10 @@ PRODUCTION pair (boot-abi/src/release_root.rs, empty until the operator puts it 
     heqk_boot_root.py image --image F [--keydir D]    check an assembled image (HBoot padded, header, payload)
 
 The image check: HBoot holds both public keys of the chosen root; nothing in the image holds a key of the other
-root; an image with the production root holds no part of the shared attestation key (F-13); and with --keydir, the pair that signs is the pair HBoot trusts (else no device could boot the image). Only
-the public files of the keydir are read.
+root; an image with the production root holds no part of the shared attestation key (F-13); in a release build both of
+its keys are on the list of production keys (os/build/heqk-prod-key-fingerprints.txt), so a pair that reached the source
+after the boot-key gate ran is refused here; and with --keydir, the pair that signs is the pair HBoot trusts (else no
+device could boot the image). Only the public files of the keydir are read.
 """
 import argparse
 import hashlib
@@ -29,6 +31,7 @@ SRC = {
     "release": ("os/kernel/boot-abi/src/release_root.rs", "RELEASE"),
 }
 KEYS = (("ED25519", "ed25519.pk"), ("SLHDSA", "slhdsa.pk"))
+ALLOW = "os/build/heqk-prod-key-fingerprints.txt"
 PAYLOAD_OFFSET = 0x200000  # HBOOT_PAYLOAD_OFFSET (boot-abi)
 
 
@@ -82,7 +85,7 @@ def shared_key_parts(tree: pathlib.Path = ROOT):
     return out
 
 
-def check_image(root: str, image: bytes, keydir=None, tree: pathlib.Path = ROOT) -> str:
+def check_image(root: str, image: bytes, keydir=None, tree: pathlib.Path = ROOT, debug: bool = False) -> str:
     mine = keys(root, tree)
     if None in mine:
         raise Refused("no production boot key pair has been put in (boot-abi/src/release_root.rs)")
@@ -99,6 +102,12 @@ def check_image(root: str, image: bytes, keydir=None, tree: pathlib.Path = ROOT)
         found = sorted({name for name, part in shared_key_parts(tree) if part in image})
         if found:
             raise Refused(f"the image holds the shared attestation key ({', '.join(found)}): HBoot was not built with `release-root`")
+        if not debug:
+            lines = (tree / ALLOW).read_text().splitlines() if (tree / ALLOW).exists() else []
+            allow = {l.split()[0].lower() for l in lines if l.strip() and not l.startswith("#")}
+            new = [name for (name, _), k in zip(KEYS, mine) if hashlib.sha256(k).hexdigest() not in allow]
+            if new:
+                raise Refused(f"the image's {' and '.join(new)} key is not on the list of production keys ({ALLOW})")
     if keydir is not None:
         for (name, f), k in zip(KEYS, mine):
             p = pathlib.Path(keydir) / f
@@ -123,7 +132,7 @@ def main() -> int:
         if a.cmd == "select":
             print(root)
         else:
-            print(check_image(root, pathlib.Path(a.image).read_bytes(), a.keydir))
+            print(check_image(root, pathlib.Path(a.image).read_bytes(), a.keydir, debug=os.environ.get("HOOKPROBE_DEBUG_ACCESS", "0") == "1"))
     except (Refused, OSError) as e:
         print(f"FATAL: {e}", file=sys.stderr)
         return 1

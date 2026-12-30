@@ -109,6 +109,11 @@ only that gap. Three layers, all keyed on a **measured resource fact**, never a 
 - **Layer 2 — conntrack-saturation guard** (`DEFAULT_CONNTRACK_SATURATION_PCT = 80`,
   `scan_responder.rs:1826`): only once the conntrack table itself is ≥80% full does it temporarily
   cap the highest-*measured*-concurrent-flow source (`top_talkers`), not a reputation pick.
+  **Amended for heqk (operator, 2026-12-28): this layer reports and drops nothing.** heqk's "top talker" counts
+  frames, so the source it names is the busiest one (a video server, the busiest client), not the one filling the
+  table; its fill gauge counted connection attempts, which anyone can forge; and dropping the named source frees no
+  entry. heqk reads the fill of the real NAT table, raises an observe-only event at ≥80%, and protects the table
+  by recycling its own entries per client. Layers 1 and 3 are unchanged.
 - **Layer 3 — PSI CPU/mem pressure** (`psi_under_sustained_pressure`, `scan_responder.rs:1401`;
   `DEFAULT_CPU_SOME_AVG60_PCT = 40`, `DEFAULT_MEM_FULL_AVG60_PCT = 15`): keyed on the kernel's own
   `/proc/pressure` stall fraction — the operator's literal "the box is maxing out RAM/CPU".

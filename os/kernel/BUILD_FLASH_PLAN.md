@@ -47,7 +47,7 @@ sudo cm5-boot/flash-now.sh        # runs rpiboot mass-storage-gadget, writes eMM
 | `[P7c-4c] PASS … counter=~1.3e9 … not wedged` | EL0 driver = preemptible scheduled TCB in own ASID |
 | `[P8] rule plane: 11 rules verified, 9 JIT-compiled to native ARM64 on metal` | 4-tier detection plane on silicon |
 | `[P8-JIT] PASS … EL1 RO+X … matches interpreter` | native BPF codegen on metal |
-| **`[P8-WX] PASS … alias sealed RO`** | **B-9 (JIT half): no writable alias of exec code** |
+| **`[P8-WX] PASS … alias sealed RO`** | **B-9 (JIT half): the identity alias of exec code is read-only** (other CM5 aliases of the first GiB stay writable) |
 | `[P8] PASS — inline IPS … forward :53 / drop :4444` | inline enforcement |
 | `[P8] 3 real frame(s) … IDS verdict` | real GEM RX → verdict |
 | **`[P14] … iommu2/8/5 … present/enabled/bypass`** | **IOMMU containment recon (DMA-window fix seed)** |
@@ -64,12 +64,12 @@ capability rights model, metal-validated with zero unexpected faults.
 
 | Gap | Status | Resolution |
 |---|---|---|
-| **JIT code-frame RW alias (W^X)** | ✅ **FIXED (CM5)**, flash-validate `[P8-WX]` | Dedicated L3-mapped JIT pool; `jit_seal` flips the GB0 identity page RO after emit → no writable alias. (QEMU coarse-block path still rides block-splitting; metal is the product.) |
+| **JIT code-frame RW alias (W^X)** | ✅ **FIXED (CM5)**, flash-validate `[P8-WX]` | Dedicated L3-mapped JIT pool; `jit_seal` flips the GB0 identity page RO after emit. Two whole-GiB alias mappings stay writable at EL1, so this is not yet full W^X (scope note 2026-12-28). (QEMU coarse-block path still rides block-splitting; metal is the product.) |
 | **OOM / unwrap kernel-fatal** | ✅ **RESOLVED** | Adversary-reachable paths already fail closed (Err/None/fail-safe DROP); one runtime cap `unwrap` tidied. Remaining unwraps are test-code (panic = correct fail) or boot invariants (panic = intended fail-closed EL2 reboot). |
 | **Capability rights unenforced** | ✅ **FIXED** | `mint` (monotonic rights diminution, Grant-gated) + `has_rights`/`as_frame_rights` enforcement point; `[P2]` proves RO-frame write DENIED, amplification REFUSED. |
 | **Recursive revoke stack depth** | ✅ **FIXED** | `caps::revoke` iterative (fixpoint over the flat parent-linked array). |
 | **Verifier soundness (attack surface)** | ✅ **PROVEN** (reduced width) | `absdom.rs` modular operators + `[P16]` harness now does an **EXHAUSTIVE/COMPLETE** tnum soundness proof over a reduced bit-width (every tnum, every pair, fully concretized). and/or/xor/lshift generalize to full 64-bit by bit-independence; add proven up to width w. Only a full-64-bit SMT/Kani proof remains (kani/z3 not installed). |
-| **64 GiB no-IOMMU DMA window** | ◕ **FENCE ARMED in boot** (`[P14-fence]`), flash-validate | `iommu::fence()` now armed on **iommu2** (ext-PCIe/RTL — safe, link down) every boot, ADDR_CAP/CTRL read back. Closes the whole-block window for that RC. iommu5 (live GEM) left alone; full *windowed* (2-level) containment still blocked on the `bcm2712_iommu_map` PTE layout. §5.1. |
+| **64 GiB no-IOMMU DMA window** | **CEILING ONLY, not containment** (`[P14-fence]`) | `iommu::fence()` arms a 1 GiB ceiling on **iommu2** (ext-PCIe/RTL) at boot, ADDR_CAP/CTRL read back but the decoded ceiling is not checked. The kernel and `hboot` lie below that ceiling, so it does not protect them. iommu5 (live GEM) left alone; full *windowed* (2-level) containment still blocked on the `bcm2712_iommu_map` PTE layout. §5.1. |
 | **GEM RX-IRQ for adaptive NAPI** | ◕ **ENABLED in boot** (`[P8-irq]`), flash-validate | Self-contained bounded probe now in the boot: masks timer at source, routes SPI 166, waits, re-masks. fires → poll retired; silent → RP1 `MSIX_CFG_6` not preprogrammed (poll remains). §5.2. |
 | **JIT ↔ interpreter equivalence** | ✅ **EXHAUSTIVE on metal** (`[P8-JIT]`) | Differential now sweeps **all 65536** L4 inputs (was 3 samples) — a per-rule Jitterbug/Serval-style equivalence proof on silicon. Full symbolic per-instruction SMT proof (host) still wants ARM64 modeling; §6. |
 | **P9 second interface (RTL8111H)** | ⏸ **HARDWARE-GATED** (verdict), last software tries staged | Schematic proves NO board reset/power GPIO. §5.3. |
@@ -78,7 +78,7 @@ capability rights model, metal-validated with zero unexpected faults.
 
 ## 5. Staged metal experiments (separate, careful flashes)
 
-### 5.1 IOMMU fence — close the 64 GiB DMA window
+### 5.1 IOMMU fence — narrow the 64 GiB DMA window (open)
 `iommu::probe()` (already in boot, `[P14]`) confirms which block is live + whether
 firmware left it enabled/bypass. **Next flash:** call `iommu::fence(base, granted_top)`
 on the block gating the target RC — read back `ADDR_CAP`/`CTRL` to confirm the
