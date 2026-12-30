@@ -818,10 +818,16 @@ Asked whether the graph goes into the shipped product, the operator said yes. D1
 |---|---|
 | A test that a walk with `Inferred` edges raises no alert and changes no verdict (D10) | HomePods |
 | On the CM5: many clients, the sweep and slot reuse, `explain` on a full table | HomePods, with the operator at the bench |
-| The image size, and the kernel's memory with 1,088 KiB for the server | HomePods |
+| The kernel's memory with 1,088 KiB for the server. **The image has room** (HomePods, 2026-12-30): the graph adds about 86 KB, about 100 KB stay free | HomePods |
 | Erasing one device | **The graph's side is built:** `CMD_FORGET` takes what the device did, and the addresses and names only it used. To do: the call from the owner's "erase", the names in the kernel's own record, and events of the device that still wait |
 
 The graph is in memory, holds 7 days and is empty after a restart. So it can ship before HSDE, whose events must not be stored in a shipped image before they can be erased (A6.4).
+
+**A server on the internet is another case (K-NIR's view, 2026-12-30, not decided).** The yes is about the device at the customer's site. There the graph starts at a device of
+the home, and the source of an event has to hold a lease. On a server the sources are strangers without limit: one scanner would fill the tables, and `explain` has no device
+to start from. So no incoming connection goes into the graph there. Two smaller things would fit: the server's **own** outgoing connections, and who signed in from
+which outside address (A5, built). An outside source in HSDE needs a limit of its own first: the number table (A6.3) charges a place to a device of the home, and would
+charge all strangers to one.
 
 ### A6.4 · What is kept, and for how long (operator, 2026-12-29)
 
