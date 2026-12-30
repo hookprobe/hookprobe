@@ -1,0 +1,12 @@
+track-check/src/lib.rs:79:19: replace - with + in sine_low
+track-check/src/lib.rs:79:19: replace - with / in sine_low
+track-check/src/lib.rs:88:25: replace - with + in cosine_low
+track-check/src/lib.rs:88:25: replace - with / in cosine_low
+track-check/src/lib.rs:88:16: replace + with - in cosine_low
+track-check/src/lib.rs:88:16: replace + with * in cosine_low
+track-check/src/lib.rs:88:51: replace + with - in cosine_low
+track-check/src/lib.rs:88:51: replace + with * in cosine_low
+track-check/src/several.rs:188:36: replace += with -= in Tracker<N, PER_DEGREE>::report
+track-check/src/several.rs:188:36: replace += with *= in Tracker<N, PER_DEGREE>::report
+track-check/src/several.rs:211:21: replace += with -= in Tracker<N, PER_DEGREE>::place
+track-check/src/several.rs:211:21: replace += with *= in Tracker<N, PER_DEGREE>::place

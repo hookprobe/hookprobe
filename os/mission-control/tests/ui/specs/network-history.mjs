@@ -12,9 +12,9 @@ export default async function (t) {
   const { page, ok, go, vis, seen } = t;
   const json = (b, s = 200) => ({ status: s, contentType: 'application/json', body: JSON.stringify(b) });
   const card = page.locator('[data-network-history]');
-  let asked = [], busy = false, walks = [], parts = {};
+  let asked = [], busy = false, clock = null, clockAsked = 0, walks = [], parts = {};
   const device = async (grant, answers) => {
-    asked = []; walks = [];
+    asked = []; clockAsked = 0; walks = [];
     await page.unroute('**/api/**').catch(() => {});
     await page.route('**/api/**', (r) => {
       const u = new URL(r.request().url());
@@ -22,6 +22,7 @@ export default async function (t) {
       if (p === '/api/health') return r.fulfill(json({ substrate: 'heqk', mode: 'standalone', capabilities: ['ids'] }));
       if (p === '/api/capabilities') return r.fulfill(json({ source: 'manifest', schema: 2, granted: ['ids'], ...(grant ? { graph_explain: true } : {}), denied: {} }));
       if (p === '/api/graph/walk') { const n = u.searchParams.get('from'); walks.push(`${u.searchParams.get('dev')}:${n}`); return parts[n] ? r.fulfill(json(parts[n])) : r.fulfill(json({}, 503)); }
+      if (p === '/api/graph') { clockAsked += 1; return clock === null ? r.fulfill(json({}, 503)) : r.fulfill(json({ mode: 'observe', feed: { since_s: clock } })); }
       if (p === '/api/graph/explain' && busy) return r.fulfill(json({}, 503));
       if (p === '/api/graph/explain') { const n = u.searchParams.get('det'); asked.push(n); return answers[n] ? r.fulfill(json(answers[n])) : r.fulfill(json({ error: 'unknown' }, 404)); }
       if (p === `/api/incidents/${encodeURIComponent(ID)}`) {
@@ -71,6 +72,22 @@ export default async function (t) {
   ok((await list('Tried without asking')).join() === 'odd.example', 'a name of an address that the device did not ask for stands apart');
   ok((await list('Only asked for')).join() === 'only.example', 'a name without a connection stands apart');
   ok(!(await vis(reach.locator('button'))) && (await reach.locator('img').count()) === 0, 'no markup from the device');
+  ok(clockAsked === 1 && !/last at/.test(await card.innerText()), 'the device gives no clock: no time is said, and it is asked for once');
+
+  // the record was last seen at second 4,700 of the device's running, and the device is at second 5,000: five minutes ago
+  clock = 5000;
+  await device(true, { 8: { ...full, connections: [rec({ kind: 'tcp', port: 443, count: 12, last_s: 4700 })] } });
+  const row = card.locator('[data-address="203.0.113.9"] [data-row]').first();
+  const five = new Date(Date.now() - 300e3), near = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const said = (await seen(row, 5000)) ? await row.innerText() : '';
+  ok([near(five), near(new Date(five.getTime() - 60e3))].some((m) => said === `This device started a connection: TCP port 443, 12 times, last at ${m}.`), `when the last one was, from the device’s own seconds (“${said}”)`);
+  ok(/as it stood at \d\d:\d\d\./.test(await card.innerText()), 'the card says when it was read');
+  clock = 12;
+  await device(true, { 8: { ...full, connections: [rec({ kind: 'tcp', port: 443, count: 12, last_s: 4700 })] } });
+  ok(await seen(row, 5000) && (await row.innerText()) === 'This device started a connection: TCP port 443, 12 times.', 'a clock behind the record (the device started again): no time, not a wrong one');
+  clock = null;
+  await device(true, { 8: { ...none, det: 8, device: null } });
+  ok(await seen(card.locator('text=cannot tell which device'), 5000) && clockAsked === 0, 'nothing to time: the clock is not asked for');
 
   await device(true, {});
   ok(await seen(card.locator('text=no longer holds this'), 5000) && (await card.locator('[data-address]').count()) === 0, 'detections the device no longer has: said so');

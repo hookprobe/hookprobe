@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseExplain, detSequence, sequencesToAsk, connectionText, nameText, othersText, STARTED_NOTE, reachedFrom, nextPart, addressesText } from '../../src/store/graphExplain.ts';
+import { parseExplain, detSequence, sequencesToAsk, connectionText, nameText, othersText, STARTED_NOTE, ageS, minuteText, parseGraphClock, reachedFrom, nextPart, addressesText } from '../../src/store/graphExplain.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const rec = (o: object) => ({ hop: 'own', class: 'observed', confidence_permille: 950, from: 'a1', to: 'b2', port: 0, count: 1, last_s: 10, ...o });
@@ -25,14 +25,19 @@ const ANSWER = {
 test('the words read are the words the route writes', () => {
   const rs = readFileSync(join(here, '../../../kernel/kernel/src/graphhost.rs'), 'utf8');
   for (const w of ['"tcp"', '"udp"', '"many_tcp"', '"many_udp"', '"observed"', '"inferred"', '\\"connections\\":[', '\\"names\\":[', '\\"others\\":', '\\"complete\\":', '\\"address\\":', '\\"asked\\":', '\\"name\\":', '\\"name_cut\\":true', '\\"note\\":', '\\"device\\":', '\\"edges\\":[', '\\"next\\":null', '\\"total\\":null', '"own"', '"named_asked"', '"named"', '"asked"', '"answered"']) {
+  for (const w of ['"tcp"', '"udp"', '"many_tcp"', '"many_udp"', '"observed"', '"inferred"', '\\"connections\\":[', '\\"names\\":[', '\\"others\\":', '\\"complete\\":', '\\"address\\":', '\\"asked\\":', '\\"name\\":', '\\"name_cut\\":true', '\\"note\\":', '\\"last_s\\":', '\\"feed\\":']) {
     assert.ok(rs.includes(w), `graphhost.rs no longer writes ${w}`);
   }
+  // the clock of `last_s`: the same counter, written by the feed into `GET /api/graph`
+  const feed = readFileSync(join(here, '../../../kernel/kernel/src/graphfeed.rs'), 'utf8');
+  assert.ok(feed.includes('\\"since_s\\":') && /fn now_s\(\) -> u32 \{\s*\(crate::clock::ticks\(\) \/ crate::clock::freq\(\)\.max\(1\)\) as u32/.test(feed), 'graphfeed.rs no longer writes since_s, or a record’s time is no longer the tick counter in seconds');
+  assert.ok(/crate::clock::ticks\(\) \/ freq, f\.names/.test(feed), 'since_s is no longer that same counter');
 });
 
 test('an answer becomes connections, names and a count', () => {
   const h = parseExplain(ANSWER)!;
   assert.equal(h.address, '203.0.113.9');
-  assert.deepEqual(h.connections, [{ proto: 'TCP', port: 443, count: 12, many: false }, { proto: 'UDP', port: 0, count: 40, many: true }]);
+  assert.deepEqual(h.connections, [{ proto: 'TCP', port: 443, count: 12, many: false, last: 10 }, { proto: 'UDP', port: 0, count: 40, many: true, last: 10 }]);
   assert.deepEqual(h.names, [{ name: 'cdn.example.net', inferred: true, asked: true }, { name: 'example.net', inferred: false, asked: false }]);
   assert.equal(h.others, 2);
   assert.equal(h.device, 3);
@@ -71,15 +76,15 @@ test('which detections are asked about', () => {
 });
 
 test('the sentences', () => {
-  assert.equal(connectionText({ proto: 'TCP', port: 443, count: 12, many: false }), 'TCP port 443, 12 times');
-  assert.equal(connectionText({ proto: 'UDP', port: 0, count: 1, many: true }), 'UDP, many ports, once');
-  assert.equal(connectionText({ proto: 'TCP', port: 443, count: 65534, many: false }), 'TCP port 443, 65534 times');
-  assert.equal(connectionText({ proto: 'TCP', port: 443, count: 65535, many: false }), 'TCP port 443, 65535 times or more', 'the device stops counting there');
-  assert.equal(connectionText({ proto: 'UDP', port: 0, count: 70000, many: true }), 'UDP, many ports, 65535 times or more', 'a larger number is not passed on as exact');
+  assert.equal(connectionText({ proto: 'TCP', port: 443, count: 12, many: false, last: null }), 'TCP port 443, 12 times');
+  assert.equal(connectionText({ proto: 'UDP', port: 0, count: 1, many: true, last: null }), 'UDP, many ports, once');
+  assert.equal(connectionText({ proto: 'TCP', port: 443, count: 65534, many: false, last: null }), 'TCP port 443, 65534 times');
+  assert.equal(connectionText({ proto: 'TCP', port: 443, count: 65535, many: false, last: null }), 'TCP port 443, 65535 times or more', 'the device stops counting there');
+  assert.equal(connectionText({ proto: 'UDP', port: 0, count: 70000, many: true, last: null }), 'UDP, many ports, 65535 times or more', 'a larger number is not passed on as exact');
   assert.ok(!/connected/.test(STARTED_NOTE + othersText(0) + othersText(1) + othersText(4) + othersText(null)), 'a first packet is not called a connection made');
   assert.equal(nameText({ name: 'a', inferred: true, asked: true }), 'inferred from a DNS answer, not confirmed by the connection; this device asked for it');
   assert.equal(nameText({ name: 'a', inferred: false, asked: false }), 'named by the connection itself');
-  assert.equal(connectionText({ proto: 'TCP', port: null, count: null, many: false }), 'TCP', 'what is not given is not said');
+  assert.equal(connectionText({ proto: 'TCP', port: null, count: null, many: false, last: null }), 'TCP', 'what is not given is not said');
   assert.match(othersText(null), /not known/);
   assert.equal(othersText(0), 'No other device on this network started a connection to this address.');
   assert.equal(othersText(1), 'One other device on this network also started a connection to this address.');
@@ -121,4 +126,31 @@ test('half a walk is not a whole one, and no answer is not an empty one', () => 
 test('the next part goes forward or the walk ends', () => {
   assert.equal(nextPart({ next: 463 }, 0), 463);
   for (const next of [null, 0, 463, 'x', undefined]) assert.equal(nextPart({ next }, 463), null);
+});
+
+test('when a connection was last started', () => {
+  const answer = { det: 8, device: 3, address: '203.0.113.9', total: 1, others: 0, complete: true, names: [], connections: [{ kind: 'tcp', port: 443, count: 12, last_s: 4700 }, { kind: 'udp', port: 53, count: 1 }] };
+  const h = parseExplain(answer)!;
+  assert.deepEqual(h.connections.map((c) => c.last), [4700, null], 'the time is the device’s own count of seconds; one that is not given stays unknown');
+  assert.equal(h.now, null, 'the answer carries no clock today');
+  assert.equal(parseExplain({ ...answer, now_s: 5000 })!.now, 5000, 'a clock in the answer is taken (K8 part 6)');
+
+  assert.equal(parseGraphClock({ feed: { since_s: 5000 } }), 5000);
+  assert.deepEqual([parseGraphClock(null), parseGraphClock({}), parseGraphClock({ feed: {} }), parseGraphClock({ feed: { since_s: '5000' } }), parseGraphClock({ feed: { since_s: -1 } })], [null, null, null, null, null]);
+
+  assert.equal(ageS(4700, 5000), 300);
+  assert.equal(ageS(0, 0), 0);
+  assert.deepEqual([ageS(null, 5000), ageS(4700, null)], [null, null], 'no record time or no clock: no age');
+  assert.equal(ageS(4700, 12), null, 'a clock from after a restart is behind the record: no time is better than a wrong one');
+  assert.equal(ageS(0, 7 * 86400 + 3000), 7 * 86400 + 3000, 'the oldest the graph can hold');
+  assert.equal(ageS(0, 8 * 86400), null, 'older than the graph can hold: not an age');
+
+  const day = new Date(2026, 11, 30, 19, 7, 12).getTime() / 1000;
+  assert.equal(minuteText(day - 300, day), '19:02');
+  assert.equal(minuteText(day - 2 * 86400, day), '28 Dec 19:07', 'another day carries its date');
+
+  assert.equal(connectionText(h.connections[0], '19:02'), 'TCP port 443, 12 times, last at 19:02');
+  assert.equal(connectionText(h.connections[1], '19:02'), 'UDP port 53, once, at 19:02');
+  assert.equal(connectionText({ proto: 'TCP', port: null, count: null, many: false, last: 1 }, '19:02'), 'TCP, last at 19:02');
+  assert.equal(connectionText(h.connections[0]), 'TCP port 443, 12 times', 'no time, nothing said about it');
 });

@@ -2,7 +2,7 @@
 
 - **To:** the owner of `os/kernel` (HomePods).
 - **From:** the Mission Control session, for [follow-the-packet.md](follow-the-packet.md).
-- **Date:** 2026-12-29, K8 added and K6 withdrawn 2026-12-30, after the graph server went into the shipping image (#3343). Line numbers checked against `main` at `97f02fba4`, those of K8 at `a7150a205`. Part 6 of K8 added the same day, read at `be233b0e9`.
+- **Date:** 2026-12-29, K8 added and K6 withdrawn 2026-12-30, after the graph server went into the shipping image (#3343). Line numbers checked against `main` at `97f02fba4`, those of K8 at `a7150a205`. Part 6 of K8 added the same day, read at `be233b0e9`, and changed after the page learned to read the clock from `/api/graph`.
 - **Status:** Request. Not agreed, not started. No kernel file is changed by this.
 - **Aligned with** K-NIR's review (#3312, ADR 0089 A6.3b and A6.3c in #3314) and the Conductor's KR-15.
 
@@ -102,8 +102,10 @@ Six small parts, each useful alone. The page works around all of them today.
    reads as if somebody had looked. The page tells it by `device` being null. Wanted: `others` null in that case, and a note of its own, for example
    "this detection names no device of this network".
 6. **The clock of `last_s`.** `last_s` counts seconds since the device started (`graphfeed::now_s`, the tick counter), not the time of day. The
-   answers of `/api/graph/explain` and `/api/graph/walk` do not say what that clock shows now; only `/api/graph` does (`since_s`). So a reader
-   cannot say "last 5 minutes ago" from one answer, and the page leaves the time out. Wanted: `now_s` in both answers.
+   answers of `/api/graph/explain` and `/api/graph/walk` do not say what that clock shows now; only `/api/graph` does (`feed.since_s`). So a
+   reader cannot say "last 5 minutes ago" from one answer. The page asks `/api/graph` as well, one request more for each reading that has a
+   time to show, and that route makes three calls to the graph server for numbers the page does not use. Wanted: `now_s` in both answers. The
+   page takes it already when it is there, and then leaves the second request out.
 
 **Not a request, a fact for every reader of these answers:** a record of the kind `tcp`, `udp` or `many_*` is a connection started, not a
 connection made. The feed counts a client's SYN, or the first packet of a UDP flow after 120 s of silence, before the decision on the frame

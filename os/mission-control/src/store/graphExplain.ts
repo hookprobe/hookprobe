@@ -13,8 +13,9 @@ export const EXPLAIN_CAP = 'graph_explain';
 
 /** `port`, `count`: null when the device did not give it. A count is of connections started: the device counts the first packet
  *  (a TCP SYN, or the first packet of a UDP flow after 120 s of silence) where it comes in, before any decision. It does not hold
- *  whether one was answered or blocked, so no sentence here says "connected". */
-export interface Connection { proto: 'TCP' | 'UDP'; port: number | null; count: number | null; many: boolean }
+ *  whether one was answered or blocked, so no sentence here says "connected".
+ *  `last`: the device's seconds when it last saw one. They count from its start, not from midnight: see `ageS`. */
+export interface Connection { proto: 'TCP' | 'UDP'; port: number | null; count: number | null; many: boolean; last: number | null }
 export interface ReachedName { name: string; inferred: boolean; asked: boolean }
 export interface NetworkHistory {
   /** The device's number in the graph now, for `/api/graph/walk?dev=`; null when the graph does not know the device. */
@@ -33,6 +34,8 @@ export interface NetworkHistory {
   complete: boolean;
   /** The device's own sentence when it holds nothing ("no network history kept for this period"). */
   note: string;
+  /** The device's seconds when it answered, where the answer gives them (`now_s`, asked for as K8 part 6). null today. */
+  now: number | null;
 }
 
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
@@ -56,7 +59,7 @@ export function parseExplain(raw: unknown): NetworkHistory | null {
   for (const e of arr(r.connections)) {
     const k = e.kind;
     if (k !== 'tcp' && k !== 'udp' && k !== 'many_tcp' && k !== 'many_udp') continue;
-    connections.push({ proto: k.endsWith('tcp') ? 'TCP' : 'UDP', port: num(e.port), count: num(e.count), many: k.startsWith('many') });
+    connections.push({ proto: k.endsWith('tcp') ? 'TCP' : 'UDP', port: num(e.port), count: num(e.count), many: k.startsWith('many'), last: num(e.last_s) });
   }
   const names: ReachedName[] = [];
   for (const e of arr(r.names)) {
@@ -70,18 +73,43 @@ export function parseExplain(raw: unknown): NetworkHistory | null {
     device: slotOf(r.device), address: r.address, connections, names, named: r.device !== null, answered: num(r.total) !== null, others: num(r.others),
     complete: r.complete === true,
     note: typeof r.note === 'string' ? r.note.slice(0, 160) : '',
+    now: num(r.now_s),
   };
 }
 
 /** The device counts in 16 bits and stops there, so this number means "that often or more". */
 export const COUNT_FULL = 65535;
 
-/** "TCP port 443, 12 times" · "UDP, many ports". */
-export function connectionText(c: Connection): string {
+/** "TCP port 443, 12 times, last at 19:02" · "UDP, many ports". `at`: the time of the last one, where it can be said. */
+export function connectionText(c: Connection, at = ''): string {
   const where = c.many ? `${c.proto}, many ports` : c.port === null ? c.proto : `${c.proto} port ${c.port}`;
-  if (!c.count) return where;
-  if (c.count >= COUNT_FULL) return `${where}, ${COUNT_FULL} times or more`;
-  return c.count > 1 ? `${where}, ${c.count} times` : `${where}, once`;
+  const often = !c.count ? '' : c.count >= COUNT_FULL ? `, ${COUNT_FULL} times or more` : c.count > 1 ? `, ${c.count} times` : ', once';
+  return where + often + (!at ? '' : c.count === 1 ? `, at ${at}` : `, last at ${at}`);
+}
+
+/** The device's seconds now, from `GET /api/graph` (`feed.since_s`): the same counter as a record's `last_s`. null when it is not there. */
+export function parseGraphClock(raw: unknown): number | null {
+  return num(obj(obj(raw).feed).since_s);
+}
+
+/** The graph drops what it has not seen for 7 days and sweeps once an hour, so nothing it holds is older than this. */
+const HELD_S = 7 * 86400 + 3600 + 60;
+
+/**
+ * How many seconds before `now` the device last saw a record. Both count from the device's start. null when that cannot
+ * be said: no clock, a clock from after a restart (it is then behind the record), or an age the graph cannot hold.
+ */
+export function ageS(last: number | null, now: number | null): number | null {
+  if (last === null || now === null || now < last || now - last > HELD_S) return null;
+  return now - last;
+}
+
+/** "19:02", with the date on another day than today. To the minute, because it is worked out from an age in whole seconds. */
+export function minuteText(ts: number, today = Date.now() / 1000): string {
+  const d = new Date(ts * 1000), ref = new Date(today * 1000);
+  const p = (n: number) => String(n).padStart(2, '0');
+  const time = `${p(d.getHours())}:${p(d.getMinutes())}`;
+  return d.toDateString() === ref.toDateString() ? time : `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${time}`;
 }
 
 /** What a count is, said once under the rows. */

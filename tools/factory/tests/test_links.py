@@ -185,7 +185,7 @@ class Moves(Repo):
         self.assertEqual(links.changed_moves(self.root), [("dive", ["brand/films/data/scan.json"])])
         (f,) = links.claims_finding(self.root, "2026-12")
         self.assertIn("| `dive` | brand/films/data/scan.json |", f["body"])
-        self.assertIn("0 sentence(s) and 1 technique(s)", f["title"])
+        self.assertIn("the product behind 1 technique(s) has changed", f["title"])
         self.write("brand/records/techniques/dive.json", {**self.REC, "tested": {"day": "2026-12-30"}})
         self.commit()
         self.assertEqual(links.changed_moves(self.root), [])
@@ -196,6 +196,57 @@ class Moves(Repo):
         for name, things in links.moves(ROOT).items():
             for what, value in things.items():
                 self.assertTrue(value(read), f"{name} shows {what}, and links.py finds nothing there")
+
+
+class Guides(Repo):
+    GUIDE = "docs/start.md"
+
+    def setUp(self):
+        super().setUp()
+        self.write(self.GUIDE, "Sign in.\n")
+        self.guide()
+        self.base = self.commit()
+
+    def guide(self, day="2026-12-01", code=(f"{SCAN}:verdict",), **more):
+        self.write(links.MAP, {"schema": 1, "claims": {"scan": [f"{SCAN}:PORTS"]}, "guides": {self.GUIDE: {"checked": day, "code": list(code)}, **more}})
+
+    def test_the_form_and_code_that_is_gone(self):
+        self.assertEqual(links.problems(self.root), [])
+        for bad in ({"checked": "soon"}, {"code": []}, {"code": ["x"]}, {"extra": 1}):
+            self.write(links.MAP, {"schema": 1, "claims": {"scan": [f"{SCAN}:PORTS"]}, "guides": {self.GUIDE: {"checked": "2026-12-01", "code": [f"{SCAN}:verdict"], **bad}}})
+            self.one("the guide docs/start.md has")
+        self.guide(**{"docs/none.md": {"checked": "2026-12-01", "code": [f"{SCAN}:verdict"]}})
+        self.one("there is no guide docs/none.md")
+        self.guide(code=[f"{SCAN}:sign_in"])
+        self.assertIn("does the step still work?", self.one("docs/start.md names os/kernel/kernel/src/scan.rs:sign_in"))
+
+    def test_a_change_is_told_until_somebody_reads_the_guide(self):
+        self.write(SCAN, RUST.replace("n > PORTS", "n >= PORTS"))
+        told = "guide docs/start.md (verdict): do its steps still work?"
+        self.assertIn(told, links.touched(self.root, self.base))
+        self.write(self.GUIDE, "Sign in over HTTPS.\n")
+        self.assertNotIn(told, links.touched(self.root, self.base))       # whoever changes both knows
+        self.commit()
+        self.assertEqual(links.changed_guides(self.root), [(self.GUIDE, [f"{SCAN}:verdict"])])      # but a changed word is no comparison
+        (f,) = links.claims_finding(self.root, "2026-12")
+        self.assertIn("| `docs/start.md` | `verdict` in `os/kernel/kernel/src/scan.rs` |", f["body"])
+        self.assertIn("the product behind 1 guide(s) has changed", f["title"])
+        self.guide(code=[f"{SCAN}:verdict", f"{SCAN}:PORTS"])
+        self.commit()
+        self.assertEqual(len(links.changed_guides(self.root)), 1)         # naming more code is none either
+        self.guide(day="2026-12-30")
+        self.commit()
+        self.assertEqual(links.changed_guides(self.root), [])
+
+    def test_guides_that_are_kept_elsewhere(self):
+        self.write(SCAN, RUST.replace("n > PORTS", "n >= PORTS"))
+        self.commit()
+        os.remove(os.path.join(self.root, SCAN))                          # a checkout without the kernel is enough
+        self.write("list.json", {"guides": {"a": {"compared": self.base, "code": [f"{SCAN}:verdict", f"{SCAN}:PORTS"]}, "b": {"compared": self.base, "code": [f"{SCAN}:none"]},
+                                            "c": {"compared": "main", "code": [f"{SCAN}:PORTS"]}, "d": {"compared": self.base, "code": [f"{SCAN}:PORTS"]}}})
+        out = links.since(self.root, os.path.join(self.root, "list.json"))
+        self.assertEqual((out["a"], out["d"]), ({"changed": [f"{SCAN}:verdict"]}, {"changed": []}))
+        self.assertIn("not at", out["b"]["error"]), self.assertIn("a full commit id", out["c"]["error"])
 
 
 class OverTime(Repo):
