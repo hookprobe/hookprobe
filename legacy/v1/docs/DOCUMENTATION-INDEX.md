@@ -121,7 +121,6 @@ HookProbe provides built-in support for EU NIS2 Directive requirements:
 
 ### Deployment
 - **[Edge Deployment](../deploy/edge/README.md)** - Single-site deployment
-- **[Cloud Deployment](../deploy/cloud/README.md)** - Multi-tenant backend
 - **[Addon: n8n Automation](../deploy/addons/n8n/README.md)** - Workflow automation
 - **[Addon: Web Server](../deploy/addons/webserver/README.md)** - Web hosting
 

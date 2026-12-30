@@ -82,7 +82,7 @@
   - One PoP; at most 8 IPv4 split prefixes; IPv4 only.
   - Evaluated after the route lookup, and only when egress is not `Mgmt` (`apcore.rs:163` vs
     `:183`). **A `route … via mgmt` silently bypasses the tunnel.**
-  - The PoP responder is a **Linux service** (`onboarding/enrollment/superpop/README.md`).
+  - The PoP responder is a **Linux service** (its format: `docs/design/g19-wire-format.md`).
 - **ACLs** [IMPL]: 8 ACLs × 32 entries; prefix lists 8 × 16 (`policy.rs:35-41`). The assessment
   doc says 16 prefix lists; the code says `PL_MAX = 8`.
 - **Fixed limits:**

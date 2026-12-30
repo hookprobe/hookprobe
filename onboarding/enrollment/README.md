@@ -10,7 +10,7 @@ policy. Without enrollment it keeps running as a full local SOC.
 | Device side | [`enroll.rs`](../../os/kernel/kernel/src/enroll.rs), [`securechannel.rs`](../../os/kernel/kernel/src/securechannel.rs), [`controlplane.rs`](../../os/kernel/kernel/src/controlplane.rs), [`exportwire.rs`](../../os/kernel/kernel/src/exportwire.rs) |
 | **Control-plane responder** (host) | [`responder-sim/`](responder-sim/): it links the kernel's own `securechannel.rs`, so the wire bytes are identical; it also receives the sealed evidence stream (de-duplicated on the log cursor, acked) |
 | **Sealed evidence export** (library, not wired yet) | [`evidence-export/`](evidence-export/): reads the sealed evidence log, strips internal addresses, sends HQX3 batches with acks and an offline queue ([ADR 0066](../../docs/adr/0066-sealed-evidence-export.md)) |
-| **G19 super-PoP** (host, operator-run SASE tunnel endpoint) | [`superpop/`](superpop/): the same Noise channel carries tunnelled traffic to the internet; wire spec + runbook in its README |
+| **G19 tunnel**, optional | [`g19.rs`](../../os/kernel/kernel/src/g19.rs): the same Noise channel carries traffic to a tunnel server. [What is sent](../../docs/design/g19-wire-format.md). The server is not part of this repository |
 | Design | [heqk-control-plane](../../docs/design/heqk-control-plane.md) |
 
 ```sh
