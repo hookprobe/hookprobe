@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # The scenario pool
 
-Thirty-eight stories for the three slots of [the five acts](template.md). Each stands on an approved claim, names the place in the code, and has one picture that is the method itself. Scenarios 1 to 14 are on this page, 15 to 28 in [part two](scenarios-2.md), and 29 to 38 in [part three](scenarios-3.md). Fifteen are worked out shot by shot: [1](worked-the-door-gets-narrow.md), [2](worked-what-a-look-costs.md), [3](worked-one-number-for-tonight.md), [4](worked-the-clock-in-the-dark.md), [5](worked-an-answer-nobody-asked-for.md), [6](worked-one-door-twenty-keys.md), [11](worked-the-light-goes-out.md), [13](worked-you-decide.md), [15](worked-the-busy-guest.md), [16](worked-every-dot-gets-a-name.md), [17](worked-names-no-person-would-type.md), [21](worked-the-update-that-went-back.md), [22](worked-the-setting-that-undid-itself.md), [30](worked-one-line-changed.md) and [37](worked-the-only-way-in-and-out.md).
+Thirty-eight stories for the three slots of [the five acts](template.md). Each stands on an approved claim, names the place in the code, and has one picture that is the method itself. Scenarios 1 to 14 are on this page, 15 to 28 in [part two](scenarios-2.md), and 29 to 38 in [part three](scenarios-3.md). Eighteen are worked out shot by shot: [1](worked-the-door-gets-narrow.md), [2](worked-what-a-look-costs.md), [3](worked-one-number-for-tonight.md), [4](worked-the-clock-in-the-dark.md), [5](worked-an-answer-nobody-asked-for.md), [6](worked-one-door-twenty-keys.md), [11](worked-the-light-goes-out.md), [12](worked-the-cable-is-pulled.md), [13](worked-you-decide.md), [15](worked-the-busy-guest.md), [16](worked-every-dot-gets-a-name.md), [17](worked-names-no-person-would-type.md), [21](worked-the-update-that-went-back.md), [22](worked-the-setting-that-undid-itself.md), [28](worked-between-two-of-your-own.md), [30](worked-one-line-changed.md), [32](worked-who-asked-for-that.md) and [37](worked-the-only-way-in-and-out.md).
 
 **State: all are ideas, proposed on 2026-12-30.** None has a rough film, and none is approved. The claims and the numbers were read on that day: read them again before you start
 ([how](README.md#use-it)).
@@ -283,7 +283,8 @@ from one device to the outside within a minute is an event (`behavioral.rs:EXFIL
 **Words:** "The internet is gone tonight." · "Your network is not." · "No account. No cloud. Still watching."
 **Techniques:** [`mission-control-reveal`](../records/techniques/mission-control-reveal.json). **Ending:** A.
 **Never:** "never connects to the internet", "backup internet", "never goes down", "manage it from anywhere", "mobile app".
-**Take care:** the page is opened from inside the house. Do not show a phone on the road.
+**Take care:** the page is opened from inside the house. Do not show a phone on the road. Not everything works without the internet: say "your network", never "everything".
+[Worked out](worked-the-cable-is-pulled.md).
 
 ## 13 · You decide
 
