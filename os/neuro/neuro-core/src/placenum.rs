@@ -12,8 +12,12 @@
 //! - **A row goes when its last event has gone** ([`Places::expire`]) and when the owner erases the device that alone used it ([`Places::erase`]).
 //! - **The table is personal data** as the events are: who went where. Same time limits, same erasing, not in a storage snapshot.
 //!
-//! **What the caller has to do.** Save a row that is marked `save` together with the event it was given for, or before it. Give a number at the first
-//! connection, not at the DNS answer. For a name, `key` is a keyed hash of 128 bits of its text.
+//! **What the caller has to do.** Save a row that is marked `save` together with the event it was given for, or before it; if there is no room for it,
+//! say so ([`Places::refused`]) and write 0. Give a number at the first connection, not at the DNS answer. For a name, `key` is a keyed hash of
+//! 128 bits of its text; the hash key may be another one after each start, when the text is saved.
+//!
+//! **After a restart:** [`Places::restore`] for all that was saved, in any order, and then [`Places::used`] for each event that is not in a
+//! chapter yet. The day of the last use is not saved: the latest day of the chapter that has the place is never too early.
 
 /// An address or a name in 16 bytes. IPv4 as `::ffff:a.b.c.d`.
 pub type Key = [u8; 16];
@@ -40,10 +44,12 @@ pub struct Row {
     pub kind: Kind,
     /// Another device used it too, at some time.
     pub shared: bool,
+    /// Not saved yet as it is now.
+    pub save: bool,
 }
 
 impl Row {
-    pub const FREE: Row = Row { key: [0; 16], number: 0, by: 0, last: 0, kind: Kind::Address, shared: false };
+    pub const FREE: Row = Row { key: [0; 16], number: 0, by: 0, last: 0, kind: Kind::Address, shared: false, save: false };
 }
 
 /// What one device has.
@@ -80,7 +86,7 @@ pub enum Why {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Given {
-    /// `save`: the row is new or has changed, and has to be on the disk with the event.
+    /// `save`: the row is new, or another device uses it for the first time. It has to be on the disk with the event.
     Number { number: u32, save: bool },
     /// Write 0 into the event.
     Unknown(Why),
@@ -213,12 +219,15 @@ impl<'a> Places<'a> {
 
     /// The place of a number. `None`: 0, or its row has gone.
     pub fn place(&self, number: u32) -> Option<&Row> {
+        self.at(number).map(|i| &self.rows[i])
+    }
+    fn at(&self, number: u32) -> Option<usize> {
         let mask = self.by_number.len() - 1;
         let mut i = Self::number_home(number) as usize & mask;
         while self.by_number[i] != 0 {
-            let r = &self.rows[self.by_number[i] as usize - 1];
-            if r.number == number {
-                return Some(r);
+            let at = self.by_number[i] as usize - 1;
+            if self.rows[at].number == number {
+                return Some(at);
             }
             i = (i + 1) & mask;
         }
@@ -230,8 +239,8 @@ impl<'a> Places<'a> {
         if let Some(i) = self.find(kind, key) {
             let r = &mut self.rows[i as usize];
             let shared = r.shared || r.by != device; // a row that device 0 brought is shared from the start
-            let save = r.last < day || r.shared != shared;
-            (r.last, r.shared) = (r.last.max(day), shared);
+            let save = r.save || r.shared != shared;
+            (r.last, r.shared, r.save) = (r.last.max(day), shared, false);
             return Given::Number { number: r.number, save };
         }
         let given = self.add(kind, key, device, day);
@@ -262,10 +271,25 @@ impl<'a> Places<'a> {
             dev.new[kind as usize] += 1;
             let number = self.next;
             self.next += 1;
-            self.insert(d, Row { key: *key, number, by: device, last: day, kind, shared: device == 0 });
+            self.insert(d, Row { key: *key, number, by: device, last: day, kind, shared: device == 0, save: false });
             return Given::Number { number, save: true };
         };
         Given::Unknown(why)
+    }
+
+    /// There was no room to save this row, and its event got 0: the next use says `save` again.
+    pub fn refused(&mut self, number: u32) {
+        if let Some(i) = self.at(number) {
+            self.rows[i].save = true;
+        }
+    }
+
+    /// After a restart: an event that is kept says that `device` used the place on `day`. `false`: nobody can say which place that was.
+    pub fn used(&mut self, number: u32, device: u32, day: u32) -> bool {
+        let Some(i) = self.at(number) else { return false };
+        let r = &mut self.rows[i];
+        (r.last, r.shared) = (r.last.max(day), r.shared || r.by != device);
+        true
     }
 
     /// The entry of a device; a new one takes a free entry, or one that holds nothing and brought nothing today.
@@ -304,16 +328,33 @@ impl<'a> Places<'a> {
         self.len -= 1;
     }
 
-    /// A saved row, after a restart. `false`, and nothing changes: it is damaged, there already, not below the mark, or has no room. The limits
-    /// do not apply, but the row counts for its device. The new places of the day begin at 0 again.
+    /// A saved row, after a restart. The same place may come many times and in any order, from each chapter that has it: what one of them knows
+    /// stays known (a later day, another user, that its device was erased). `false`, and nothing changes: it is damaged, contradicts what
+    /// is there, is not below the mark, or has no room. The limits do not apply, but the row counts for its device. The new
+    /// places of the day begin at 0 again.
     pub fn restore(&mut self, row: Row) -> bool {
-        let old = row.number != 0 && row.number < self.next;
-        if !old || self.free as usize == self.rows.len() || self.find(row.kind, &row.key).is_some() || self.place(row.number).is_some() {
+        if row.number == 0 || row.number >= self.next {
+            return false;
+        }
+        let (same, at) = (self.find(row.kind, &row.key).map(|i| i as usize), self.at(row.number));
+        if same.is_some() || at.is_some() {
+            let Some(i) = same.filter(|_| same == at) else { return false };
+            let r = &mut self.rows[i];
+            (r.last, r.shared) = (r.last.max(row.last), r.shared || row.shared || r.by != row.by);
+            if row.by == NOBODY && r.by != NOBODY {
+                let by = core::mem::replace(&mut r.by, NOBODY);
+                if let Some(d) = self.devices.iter_mut().find(|d| d.used && d.device == by) {
+                    d.held -= 1;
+                }
+            }
+            return true;
+        }
+        if self.free as usize == self.rows.len() {
             return false;
         }
         let d = if row.by == NOBODY { Some(usize::MAX) } else { self.device(row.by, 0) };
         let Some(d) = d else { return false };
-        self.insert(d, Row { shared: row.shared || row.by == 0 || row.by == NOBODY, ..row });
+        self.insert(d, Row { shared: row.shared || row.by == 0 || row.by == NOBODY, save: false, ..row });
         true
     }
 

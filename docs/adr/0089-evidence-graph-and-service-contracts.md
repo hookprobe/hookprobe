@@ -785,6 +785,15 @@ the daily limit; a place counts for the device that brought it; no number twice,
 and when the owner erases the only device that used them. The recording gives 6,642 numbers and leaves nothing out, as reckoned.
 131,072 places take 6 MiB of memory. Names are kept as a keyed hash; their text is the store's. Not on a disk yet, not on heqk.
 
+**After a restart the table is filled from the store alone** (2026-12-30, on a host, `os/neuro/graph-refill-check`). HSDE keeps each place with the events that use it, so there is no
+second file that could disagree with them. Tried with more than 200 restarts in 12 made-up days, also with events that are only in the log: every place comes back with its number and its device, no number
+is given twice, and every event that is kept can be explained. What that needed:
+- **The last use of a place is not saved.** The latest day of the newest chapter that has it is never too early, and `Places::used` adds what is in the log.
+- **A place is saved when it is new and when a second device uses it, not once a day:** 1,741 saves in place of 6,853 in that home.
+- **When the way into the store is full,** the event gets 0 and the place is offered again (`Places::refused`). Before, later events could have a number that nobody can explain after a power cut.
+- **The hash key of names may change with each start,** as the text is in the store.
+- **A restart begins the daily limit of a device again.** Its share of the table still holds.
+
 ### A6.3b · K-NIR's answer to "Follow the packet" (2026-12-29; A7 is withdrawn)
 
 [The design](../design/follow-the-packet.md) of Mission Control's trace page proposes new edges (its A7) and a longer walk (its P1). Stage P0 keeps the classes of D2.
