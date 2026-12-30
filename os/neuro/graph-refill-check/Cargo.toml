@@ -1,0 +1,15 @@
+# The evidence graph filled from the real event store, on a host (ADR 0089 A6). A test and nothing else: no image links it. A crate of its own,
+# so that neuro-core, which the kernel links, does not depend on the store, and a change to the store does not boot every image.
+[workspace]
+
+[package]
+name = "graph-refill-check"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+
+[dev-dependencies]
+hsde-query = { path = "../../conductor/hsde-query" }
+hsde-store = { path = "../../conductor/hsde-store" }
+neuro-core = { path = "../neuro-core", features = ["graphtab"] }

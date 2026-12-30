@@ -1,0 +1,409 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! The whole way of ADR 0089 A6, on a host: events go to the graph server and to HSDE, the device restarts, and a new graph server is
+//! filled from what HSDE kept, in sealed chapters and in its log. The two graphs must then say the same.
+//!
+//! **What is not here:** the kernel's feed, a disk and encryption. The body of an event
+//! as written in `event` below is K-NIR's proposal: `body[0]` the number of the place
+//! (`placenum`), `body[1]` the port (plus 65,536 for UDP) or the number of the address of a name.
+use hsde_query::{Count, Field, Group, Order, Right, Run, Source, Stop, Test, Which, BY};
+use hsde_store::catalogue::{Catalogue, Shelf};
+use hsde_store::chapter::{write_body, Chapter, Loud, Note, Sealer};
+use hsde_store::intake::{Clock, Event, Intake, Kind as Of, Writer, BODY};
+use hsde_store::log::{Got, Log, Page, Store, PAGE};
+use hsde_store::pack::BLOCK;
+use hsde_store::seal::DATA;
+use hsde_store::segment::{room, write, Columns, Numbered, COLUMNS};
+use neuro_core::graphfill::*;
+use neuro_core::graphsrv::*;
+use neuro_core::graphtab::{Kind, A2, CLASS_INFERRED};
+use neuro_core::placenum::{self, Given, Key, Places, Why};
+use neuro_core::splitmix64;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Mutex;
+
+const TENANT: u16 = 7;
+const DAY: u64 = 86_400;
+/// The recording begins; the device restarts 12 days later.
+const BEGIN: u64 = 1_795_000_000;
+const NOW: u64 = BEGIN + 12 * DAY;
+/// Devices 1 to 10 are a household. 8 also scans the ports of one place, and 11 reaches thousands of addresses.
+const PORTS: u32 = 8;
+const SCANNER: u32 = 11;
+const TARGET: u32 = 3000;
+const SCANNED: u32 = 5000;
+const SCAN: u32 = 20_000;
+
+struct Rng(u64);
+impl Rng {
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        (splitmix64(self.0) >> 20) % n
+    }
+}
+
+#[derive(Default)]
+struct Disk(BTreeMap<(u64, u64), Page>);
+impl Store for Disk {
+    type Error = ();
+    fn get(&mut self, key: u64, out: &mut Page) -> Result<Got, ()> {
+        Shelf::get(self, 0, key, None, out)
+    }
+    fn put(&mut self, key: u64, page: &Page) -> Result<(), ()> {
+        Shelf::put(self, 0, key, None, page)
+    }
+    fn commit(&mut self) -> Result<(), ()> {
+        Ok(())
+    }
+}
+impl Shelf for Disk {
+    type Error = ();
+    fn get(&mut self, thing: u64, page: u64, _: Option<u16>, out: &mut Page) -> Result<Got, ()> {
+        Ok(self.0.get(&(thing, page)).map(|p| *out = *p).is_some().into())
+    }
+    fn put(&mut self, thing: u64, page: u64, _: Option<u16>, from: &Page) -> Result<(), ()> {
+        self.0.insert((thing, page), *from);
+        Ok(())
+    }
+    fn remove(&mut self, thing: u64) -> Result<(), ()> {
+        self.0.retain(|k, _| k.0 != thing);
+        Ok(())
+    }
+    fn after(&mut self, thing: u64) -> Result<Option<u64>, ()> {
+        Ok(self.0.range((thing + 1, 0)..).next().map(|(k, _)| k.0))
+    }
+    fn commit(&mut self) -> Result<(), ()> {
+        Ok(())
+    }
+}
+
+/// What happened: at a second since 1970, by a device's number, at a place's number.
+#[derive(Clone, Copy, Debug)]
+struct Seen {
+    at: u64,
+    what: What,
+    device: u32,
+    place: u32,
+    second: u32,
+}
+
+/// Places 1 to 400 are addresses, 1,001 to 1,400 their names. `TARGET` is scanned for ports, `SCANNED` and up are scanned.
+fn household() -> Vec<Seen> {
+    let mut r = Rng(41);
+    let mut v = vec![];
+    for _ in 0..9_000 {
+        let device = 1 + r.below(10) as u32;
+        // half of the places are the device's own, the others are everybody's
+        let place = if r.below(2) == 0 { device * 30 + r.below(30) as u32 } else { 1 + r.below(29) as u32 };
+        let at = BEGIN + 1 + r.below(12 * DAY - 2);
+        let second = [443, 80, UDP + 443][r.below(3) as usize];
+        let seen = |at, what, place, second| Seen { at, what, device, place, second };
+        if r.below(3) == 0 {
+            v.push(seen(at, What::Asked, 1000 + place, 0));
+        }
+        v.push(seen(at, What::Connected, place, second));
+        match r.below(4) {
+            0 => v.push(seen(at, What::Said, 1000 + place, place)),
+            1 | 2 => v.push(seen(at, What::Joined, 1000 + place, place)),
+            _ => {}
+        }
+    }
+    v.extend((0..500).map(|p| Seen { at: BEGIN + 9 * DAY + u64::from(p), what: What::Connected, device: PORTS, place: TARGET, second: 1 + p }));
+    v.extend((0..SCAN).map(|p| Seen { at: BEGIN + 10 * DAY + u64::from(p / 20), what: What::Connected, device: SCANNER, place: SCANNED + p, second: 23 }));
+    v.sort_by_key(|s| s.at);
+    v
+}
+const UDP: u32 = 65_536;
+
+/// A place of `household` as the kernel knows it, an address or a name of 16 bytes, and back.
+fn key(place: u32) -> Key {
+    let mut k = [0x20; 16];
+    k[12..].copy_from_slice(&place.to_be_bytes());
+    k
+}
+fn place(k: &Key) -> u32 {
+    u32::from_be_bytes(k[12..].try_into().unwrap())
+}
+
+/// The table of lasting numbers: a store has numbers for places, and only this table says which place is which.
+fn numbers() -> Places<'static> {
+    let rows = 8192;
+    let index = || vec![0; 2 * rows].leak();
+    let limits = placenum::Limits { day: [1024, 512], share: 4096 };
+    Places::new(vec![placenum::Row::FREE; rows].leak(), index(), index(), vec![placenum::Device::default(); 32].leak(), limits, 77, 1).unwrap()
+}
+
+/// `s` with numbers in place of places; 0 where the table gave none.
+fn numbered(t: &mut Places, s: &Seen) -> Seen {
+    // what the kernel saves before it goes on
+    if let Some(mark) = t.reserve(8, 1000) {
+        t.reserved(mark);
+    }
+    let mut of = |kind, place| match t.number(kind, &key(place), s.device, (s.at / DAY) as u32) {
+        Given::Number { number, .. } => number,
+        Given::Unknown(why) => {
+            assert_eq!((why, s.device), (Why::Day, SCANNER), "only the scanner is held back");
+            0
+        }
+    };
+    match s.what {
+        What::Connected => Seen { place: of(placenum::Kind::Address, s.place), ..*s },
+        What::Asked => Seen { place: of(placenum::Kind::Name, s.place), ..*s },
+        What::Said | What::Joined => Seen { place: of(placenum::Kind::Name, s.place), second: of(placenum::Kind::Address, s.second), ..*s },
+    }
+}
+
+fn event(s: &Seen, seq: u64) -> Event {
+    let mut body = [0; BODY];
+    (body[0], body[1]) = (s.place, s.second);
+    Event { kind: if s.what == What::Connected { Of::Flow } else { Of::Name }, schema: 1, clock: Clock::Network, start: 1, seq, occurred: s.at * 1000, device: s.device, body }
+}
+
+type Shelved = Catalogue<200>;
+struct Hsde {
+    log: Log,
+    pages: Disk,
+    chapters: Box<Shelved>,
+    shelf: Disk,
+    now_ms: u64,
+    places: Places<'static>,
+}
+
+/// The bytes of one chapter.
+fn body(events: &[Numbered], notes: &[Note]) -> Vec<u8> {
+    let mut parts = vec![];
+    for k in Of::ALL {
+        let of: Vec<Numbered> = events.iter().filter(|e| e.saved.event.kind == k).copied().collect();
+        for part in of.chunks(700) {
+            let mut out = vec![0; room(part.len())];
+            let used = write(part, &mut vec![0; part.len()], &mut out).unwrap();
+            out.truncate(used);
+            parts.push(out);
+        }
+    }
+    let whole: Vec<&[u8]> = parts.iter().map(|b| &b[..]).collect();
+    let mut out = vec![0; 200 + 200 * notes.len() + parts.iter().map(|b| b.len() + 4).sum::<usize>()];
+    let used = write_body(&whole, notes, &mut out).unwrap();
+    out.truncate(used);
+    out
+}
+
+/// The pages of the log that are in no chapter yet become one, with a companion for a device that fills much of it.
+fn seal(h: &mut Hsde) {
+    let (mut b, to) = ([0; PAGE], h.log.pages().end - 1); // not the page that is still being filled
+    let before = h.chapters.rows().last().map(|r| (r.to, r.end));
+    let mut s = Sealer::new(TENANT, &[0, 1], h.chapters.sealed(), before);
+    let (mut events, mut notes): (Vec<Numbered>, _) = (vec![], vec![]);
+    for _ in h.chapters.sealed()..to {
+        s.page(&h.log, &mut h.pages, &mut b, |e| events.push(e), |n| notes.push(n), |_| {}).unwrap();
+    }
+    let loud = Loud::find(events.iter());
+    notes.extend(loud.notes());
+    let (apart, main): (Vec<_>, Vec<_>) = events.iter().partition(|e| loud.has(e));
+    let (main, companion) = (body(&main, &notes), body(&apart, &[]));
+    let end = s.end();
+    let new: [(Chapter, &[u8]); 2] = [(end, &main), (Chapter { loud: true, ..end }, &companion)];
+    h.chapters.add(&mut h.shelf, Some(h.now_ms), &new[..1 + usize::from(!apart.is_empty())]).unwrap();
+    h.log.hold(h.chapters.sealed());
+}
+
+/// `room`: pages for the chapters.
+fn store(all: &[Seen], room: u64) -> Hsde {
+    let (mut pages, mut shelf) = (Disk::default(), Disk::default());
+    let mut log = Log::open(&mut pages, 60).unwrap();
+    let chapters = Box::new(Shelved::open(&mut shelf, room, Some(0)).unwrap());
+    log.hold(0);
+    let mut h = Hsde { log, pages, chapters, shelf, now_ms: 0, places: numbers() };
+    let mut intake = Box::new(Intake::<256>::new());
+    // what a writer concluded cannot be told apart later unless it is another writer
+    let (saw, concluded) = (Writer::new(0, TENANT, true, &[Of::Flow, Of::Name]), Writer::new(1, TENANT, false, &[Of::Name]));
+    let mut seq = [0u64; 2];
+    for (i, s) in all.iter().enumerate() {
+        let w = if s.what == What::Joined { &concluded } else { &saw };
+        seq[usize::from(w.source)] += 1;
+        let now = (s.at - BEGIN) * 1000;
+        intake.take(w, &event(&numbered(&mut h.places, s), seq[usize::from(w.source)]).write(), now);
+        if i % 16 == 15 || i + 1 == all.len() {
+            h.log.save(&mut h.pages, &mut intake, now).unwrap();
+            h.now_ms = now;
+            if h.log.pages().end - h.chapters.sealed() > 40 {
+                seal(&mut h);
+            }
+        }
+    }
+    assert!(h.chapters.rows().len() > 3 && h.log.pages().start > 0, "old events must be in chapters only");
+    h
+}
+
+/// One of the planner's questions, as HSDE takes it.
+/// `above`: adds how many events the store says it let go of.
+fn ask(h: &mut Hsde, q: &Question, table: &mut [Group], above: &mut u64) -> Result<Vec<Row>, TooMany> {
+    let test = |field, (low, high): (u32, u32)| Test { field, low: low.into(), high: high.into(), not: false };
+    let (kind, seen) = match q.what {
+        What::Connected => (Of::Flow, 1),
+        What::Asked | What::Said => (Of::Name, 1),
+        What::Joined => (Of::Name, 0),
+    };
+    let tests = [test(Field::Device, q.device), test(Field::Body(0), q.place), test(Field::Body(1), q.second), test(Field::Observed, (seen, seen))];
+    let which = Which { from: q.from, to: q.to + 1, kinds: &[kind], tests: &tests };
+    let how = Count { by: [Some(Field::Device), Some(Field::Body(0)), Some(Field::Body(1))], sum: None, distinct: None, order: Order::Key };
+    let mut block: Box<Columns> = vec![[0; BLOCK]; COLUMNS].into_boxed_slice().try_into().unwrap();
+    let mut bytes = vec![0; h.chapters.rows().iter().map(|r| r.len as usize).max().unwrap_or(0)];
+    let source = Source::new(&h.log, &h.chapters, &mut bytes, &mut block);
+    let mut b = [0; PAGE];
+    let go = || -> Result<_, Stop<()>> {
+        let mut run = Run::count(source, Right::new(TENANT, &[Of::Flow, Of::Name], &[0, 1]), &which, how, table, &mut [], [3, 4], 100_000)?;
+        while !run.older(&h.chapters, &mut h.shelf)? {}
+        loop {
+            if let Some(a) = run.step(&h.log, &mut h.pages, &mut b)? {
+                return Ok(a);
+            }
+        }
+    };
+    match go() {
+        Err(Stop::Groups) => Err(TooMany),
+        Err(e) => panic!("{e:?}"),
+        Ok(a) => {
+            assert_eq!((a.lost, a.lost_undated, a.damaged, a.undated, a.older_gone), (0, 0, 0, 0, false));
+            *above += a.above;
+            let n = |g: &Group, i: usize| g.key[i] as u32;
+            const { assert!(BY == 3) };
+            Ok(table[..a.rows].iter().map(|g| Row { device: n(g, 0), place: n(g, 1), second: n(g, 2), first: g.first, last: g.last }).collect())
+        }
+    }
+}
+
+type Graph = Server<40960, 16384>;
+static LIVE: Mutex<Graph> = Mutex::new(Server::zeroed());
+static BACK: Mutex<Graph> = Mutex::new(Server::zeroed());
+
+fn give(s: &mut Graph, batch: &mut Vec<u8>) {
+    if !batch.is_empty() {
+        assert_eq!(s.run(A2, CMD_EVENTS, batch, &mut []), (ST_OK, 0));
+        batch.clear();
+    }
+}
+
+/// Which start of the device: its slots and its ids are its own.
+#[derive(Clone, Copy)]
+struct Start(u64);
+impl Start {
+    fn slot(self, device: u32) -> u8 {
+        if self.0 == 1 { device as u8 } else { 200 - device as u8 }
+    }
+    fn id(self, place: u32) -> u64 {
+        splitmix64(self.0 << 32 | u64::from(place)) | 1
+    }
+}
+
+/// The graph's edges in numbers that outlast a start, with their age: (kind, from, to, port, class) to seconds before now.
+type Edges = BTreeMap<(u8, u32, u32, u16, u8), u32>;
+fn edges(s: &Graph, of: Start, now: u32) -> Edges {
+    let places: BTreeMap<u64, u32> = (1..SCANNED + SCAN).map(|p| (of.id(p), p)).collect();
+    let device = |slot: u64| (1..=SCANNER).find(|d| u64::from(of.slot(*d)) == slot).unwrap();
+    let from = |k: Kind, v: u64| if k == Kind::Answered { places[&v] } else { device(v) };
+    s.tab.edges().map(|e| ((e.kind as u8, from(e.kind, e.from), places[&e.to], e.port, e.class), now - e.last)).collect()
+}
+
+/// Runs the refill into `s`. `gone`: a device that the owner has erased.
+fn refill(h: &mut Hsde, s: &mut Graph, start: Start, gone: Option<u32>, rows: usize) -> (Report, u64) {
+    s.run(A2, CMD_RESET, &[], &mut []);
+    let limits = Limits { devices: SCANNER, places: h.places.highest(), device_rows: 800, questions: 1000 };
+    let mut r = Refill::new(limits, NOW * 1000, START_S + 60).unwrap();
+    let (mut table, mut batch, mut above) = (vec![Group::default(); rows], vec![], 0);
+    while let Some(q) = r.question() {
+        let mut got = ask(h, &q, &mut table, &mut above);
+        let rows = got.as_mut().map(|v| &mut v[..]).map_err(|_| TooMany);
+        r.answer(rows, |d| (Some(d) != gone).then(|| start.slot(d)), |n| h.places.place(n).map(|r| start.id(place(&r.key))), |e| batch.extend_from_slice(&e));
+        // as the kernel sends them: at most 512 at once
+        for part in batch.chunks(512 * EV_SIZE) {
+            assert_eq!(s.run(A2, CMD_EVENTS, part, &mut []), (ST_OK, 0));
+        }
+        batch.clear();
+    }
+    (r.report(), above)
+}
+
+#[test]
+fn after_a_restart_the_graph_says_the_same() {
+    let all = household();
+    let mut h = store(&all, 100_000);
+    let pages = |h: &Hsde, loud| h.chapters.rows().iter().filter(|r| r.loud == loud).map(|r| r.len.div_ceil(DATA as u64)).sum::<u64>();
+    assert!(pages(&h, true) > 0, "the scanner lies apart");
+    // the start before: 13 days of running
+    let (one, two) = (Start(1), Start(2));
+    let clock = |at: u64| (at - BEGIN + DAY) as u32;
+    let mut g = LIVE.lock().unwrap();
+    let live = &mut *g;
+    let mut batch = vec![];
+    for s in &all {
+        let (kind, port, b) = match s.what {
+            What::Connected if s.second < UDP => (EV_TCP, s.second as u16, 0),
+            What::Connected => (EV_UDP, (s.second - UDP) as u16, 0),
+            What::Asked => (EV_ASKED, 0, 0),
+            What::Said => (EV_NAME_SAID, 0, one.id(s.second)),
+            What::Joined => (EV_NAME_JOINED, 0, one.id(s.second)),
+        };
+        batch.extend_from_slice(&encode_event(kind, one.slot(s.device), port, clock(s.at), one.id(s.place), b).unwrap());
+        if batch.len() == 64 * EV_SIZE {
+            give(live, &mut batch);
+        }
+    }
+    give(live, &mut batch);
+    assert_eq!(live.run(A2, CMD_SWEEP, &clock(NOW).to_le_bytes(), &mut []).0, ST_OK);
+    let before = edges(live, one, clock(NOW));
+
+    // a table of 300 places: many of the planner's questions do not fit and are halved
+    let mut g = BACK.lock().unwrap();
+    let back = &mut *g;
+    let (report, above) = refill(&mut h, back, two, None, 300);
+    assert_eq!(above, 0, "nothing has gone yet");
+    assert_eq!((report.wrong, report.unknown, report.given_up), (0, 0, 0), "{report:?}");
+    assert!(report.questions > 8 && report.devices_cut == 1, "{report:?}");
+    let after = edges(back, two, START_S + 60);
+
+    // the two that scan are compared by what they reached, everybody else edge by edge, with the time of the last
+    let scan = |k: &(u8, u32, u32, u16, u8)| k.0 != Kind::Answered as u8 && (k.1 == SCANNER || (k.1 == PORTS && k.2 == TARGET));
+    let calm = |e: &Edges| e.iter().filter(|(k, _)| !scan(k)).map(|(k, v)| (*k, *v)).collect::<Edges>();
+    assert_eq!(calm(&after), calm(&before));
+    assert!(calm(&before).len() > 1200 && calm(&before).keys().any(|k| k.4 == CLASS_INFERRED), "{}", calm(&before).len());
+    let many = |e: &Edges| e.keys().any(|k| k.0 == Kind::ManyTcp as u8 && k.1 == PORTS && k.2 == TARGET);
+    assert!(many(&before) && many(&after), "a port scan is still one");
+    let reached = after.keys().filter(|k| k.1 == SCANNER && scan(k)).count();
+    assert!((800..=1024).contains(&reached), "a scanner is cut and not left out: {reached}");
+    // the same, whatever the memory for an answer is
+    let (other, _) = refill(&mut h, back, two, None, 2048);
+    assert_eq!((calm(&edges(back, two, START_S + 60)) == calm(&before), other.given_up), (true, 0));
+
+    // the owner erases device 3. Its events are still in the store: it does not come back, nor what only it used
+    let gone = 3;
+    let used = |but: Option<u32>| -> BTreeSet<u32> {
+        let of = |s: &&Seen| Some(s.device) != but;
+        all.iter().filter(of).flat_map(|s| if matches!(s.what, What::Said | What::Joined) { vec![s.place, s.second] } else { vec![s.place] }).collect()
+    };
+    let (every, rest) = (used(None), used(Some(gone)));
+    let own: BTreeSet<u32> = every.difference(&rest).copied().collect();
+    let which: BTreeMap<u32, u32> = (1..=h.places.highest()).filter_map(|n| h.places.place(n).map(|r| (n, place(&r.key)))).collect();
+    let mut erased = BTreeSet::new();
+    let mut stay = 0;
+    h.places.erase(gone, |n| rest.contains(&which[&n]), |n| assert!(erased.insert(which[&n])), |_| stay += 1);
+    assert_eq!(erased, own, "the table forgets exactly the places that only this device used");
+    assert!(own.len() > 20 && stay > 0);
+    let (report, _) = refill(&mut h, back, two, Some(gone), 1024);
+    assert!(report.unknown > 0 && report.given_up == 0);
+    let without = edges(back, two, START_S + 60);
+    assert!(without.keys().all(|k| (k.0 == Kind::Answered as u8 || k.1 != gone) && !own.contains(&k.2) && (k.0 != Kind::Answered as u8 || !own.contains(&k.1))), "a trace of the erased device");
+    let of_others = |e: &Edges| calm(e).into_iter().filter(|(k, _)| k.0 != Kind::Answered as u8 && k.1 != gone).collect::<Edges>();
+    assert_eq!(of_others(&without), of_others(&before));
+    // and an event that was written before, asked for with its numbers, names no place any more
+    assert!(which.iter().filter(|(_, p)| own.contains(p)).all(|(n, _)| h.places.place(*n).is_none()));
+
+    // a disk that is too small for the scanner: what lay apart went first, the store says so, and nobody else lost anything
+    let mut small = store(&all, pages(&h, false) + pages(&h, true) - 3);
+    assert_eq!(pages(&small, false), pages(&h, false));
+    assert!(pages(&small, true) < pages(&h, true));
+    let (report, above) = refill(&mut small, back, two, None, 1024);
+    assert_eq!((report.wrong, report.unknown, report.given_up), (0, 0, 0));
+    assert!(above > 0, "the store says that something has gone");
+    let quiet = |e: &Edges| calm(e).into_iter().filter(|(k, _)| k.0 != Kind::Answered as u8 && k.1 != PORTS).collect::<Edges>();
+    assert_eq!(quiet(&edges(back, two, START_S + 60)), quiet(&before));
+}
