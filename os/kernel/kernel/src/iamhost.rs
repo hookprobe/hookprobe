@@ -417,9 +417,7 @@ pub fn events(a: &Ask, mut f: impl FnMut(&Ev)) {
 
 /// What an event means for the lines: a higher role needs a new sign-in, so that the line says it.
 fn noted(e: &Ev) {
-    if e.kind == EV_CHANGED && matches!(e.what, WHAT_ROLE | WHAT_LENT) {
-        host().lines.drop(|l| l.user == e.whom && e.role > l.role);
-    }
+    host().lines.drop(|l| l.outgrown(e));
 }
 
 pub fn counts() -> Counts {
