@@ -53,8 +53,15 @@ The code of step 3 does checking, sessions, roles and the order of writes in one
 | A service with its own domain name | Passkeys. **No password is stored anywhere** |
 
 Browsers do not accept a passkey for a bare address, so passkeys cannot replace the owner key at home. A synced passkey is enough for
-normal work; it is not enough for the highest NIST level, which needs a key that cannot leave its hardware. Admin roles therefore need a
-hardware-bound key.
+normal work; it is not enough for the highest NIST level, which needs a key that cannot leave its hardware.
+
+**The simplest way is the default (operator, 2026-12-30): any passkey does, also for an admin.** The page offers what the person's own
+phone or computer has: face, finger, or the PIN of the computer. A phone is not needed. The price: whoever takes over the account that
+copies an admin's passkeys between devices (Apple, Google, a password manager) can sign in as that admin.
+
+**Hardware keys only** is one signed change for customers who want more, and for every partner, because others depend on them. It is
+refused while an admin still has another kind of passkey. After it an admin has only hardware-bound keys, and nothing takes it back. The
+chain does not know who is a partner: whoever makes one waits until this change is in that customer's chain.
 
 ### D3. Roles from ADR 0008, read inside a tenant
 
@@ -188,7 +195,7 @@ enter the component table of D7 with the image that contains them.
 |---|---|---|
 | The record of who did what on one device, without accounts or a database | `os/kernel/actlog` | The power cut in every write, also one that damages the blocks next to it: what was said to be written is there. A store that fails, is changed by somebody else or is full; an hour of guessing |
 | Passkey check | `os/kernel/passkey` | The examples of the W3C standard, attacks, fuzzing |
-| Signed changes of people, roles and keys; two people for the admin role | `os/kernel/idlog` | Every role against every change; every changed bit of a stored chain is refused; fuzzing |
+| Signed changes of people, roles and keys; two people for the admin role; any passkey, or only hardware keys for admins | `os/kernel/idlog` | Every role against every change; every changed bit of a stored chain is refused; fuzzing |
 | Roles that end after 90 days unless an admin confirms them | `os/kernel/idlog` | Each role to the second, before and after; a clock years ahead does not make them last |
 | Limits against people inside who block others: 5 passkeys each, 6 changes of one's own passkeys a day, 2 open questions | `os/kernel/idlog`, `os/kernel/iam` | A person being removed cannot make the removal void by changing keys all the time, and an admin not by changing anything else |
 | Signing in, sessions, approvals | `os/kernel/iam` | Late, repeated, swapped and copied answers are refused; the limits of D6 to the second |
@@ -294,6 +301,11 @@ key for HTTPS.
 6. All of sign-in runs in the isolated server, and the kernel keeps one line per session (D1).
 7. A factory reset erases the device's record of who did what: the device may go to somebody else. The record of a cloud customer is in
    the database, and no device's reset touches it.
+
+2026-12-30:
+
+8. The simplest way is the default: face, finger or the computer's PIN, by a passkey. In a personal account every person may use any
+   passkey, an admin too. A partner needs hardware-bound keys, and any other customer can choose them (changes point 3).
 
 ## Sources
 

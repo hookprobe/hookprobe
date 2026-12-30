@@ -1152,12 +1152,16 @@ code  ->  claim  ->  film, picture, page  ->  people
 | A claim changes | The same, for everything that uses it. Its proof must be there (rule K3) | gate g0 |
 | A new claim | It needs the code that makes it true, or the reason why no single place does | [`connections.json`](connections.json) |
 | A guide is written | Name the code that its steps stand on, under `guides`, with the day of the comparison. No gate asks for it | [`connections.json`](connections.json) |
+| A film idea is written | A scenario in [`brand/storyboards/`](../../brand/storyboards/README.md) stands on a claim and names its fact in the code: both must be there. Later changes are told | gate g0 |
 | A film, picture or page is made | It takes approved claims, and a scene names its proof (ADR 0096 D5): code that it names must be there | gate g0 |
 | Every week | Approved films whose proof changed; claims whose code changed since somebody last compared, and techniques of the motion library that show something which changed, and guides whose code changed (one issue a month for all) | `factory-watch.yml` |
-| Every month | What hangs together and what hangs loose, in both directions | the report, section 10 |
+| Work on a film begins and ends | It takes the lessons that name its files, and gives back a mistake that came twice | the two motion skills, `lessons.py match` |
+| Every month | What hangs together and what hangs loose, in both directions; which proof on the device the films need most; what waits for the operator | the report, section 10 |
 
 ```
 python3 -I tools/factory/links.py show port-scan-detection   # one claim: its code, its proof, and what uses it
+python3 -I tools/factory/links.py parts                      # every part of the three factories, and what reads it
+python3 -I tools/factory/links.py waiting                    # what waits for the operator, and which proof the films wait for
 python3 -I tools/factory/links.py news                       # new tests and runs that no claim names: what to say or show next
 python3 -I tools/factory/links.py check --base origin/main   # what my change touches
 ```

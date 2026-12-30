@@ -1,6 +1,6 @@
 # Follow the packet: audit, gaps and proposal
 
-- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: six passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351), the seventh (section 5) follows them. Nothing in `os/kernel` or `os/neuro` is changed.
+- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: eight passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357), the ninth (section 5) follows them. Nothing in `os/kernel` or `os/neuro` is changed.
 - **Date:** 2026-12-29. Written against `main` at `e76ad0221`.
 - **Governs:** the "Follow the packet" page (`/investigate/trace`). It extends [ADR 0089](../adr/0089-evidence-graph-and-service-contracts.md) and does not replace any part of it.
 - **Kernel work:** asked for separately in [follow-the-packet-kernel-request.md](follow-the-packet-kernel-request.md).
@@ -218,8 +218,8 @@ embedded page.
 | Stage | Content | Needs |
 |---|---|---|
 | P0 | Page, contract, demo journeys, entry points, linked evidence from the shipping route | Nothing. Done |
-| P1 | Who else used this address or name, with first and last time | `CMD_USERS` is built on the host (K-NIR), and the graph server is in the image. Only the route is missing (K7) |
-| P2 | Interface, translation, decision and failed send per connection | Kernel request K1 to K5 |
+| P1 | Who else used this address or name, with first and last time | `CMD_USERS` is built on the host (K-NIR), and the graph server is in the image. Only the route is missing (K7): agreed by the kernel side on 2026-12-30, next in line for the graph |
+| P2 | Interface, translation, decision and failed send per connection | Kernel request K1 to K5. K2 is built on the kernel side and not in `main` yet; K1 and K4 are agreed and come with a run on the CM5; K3 and K5 are not answered |
 | P3 | The same traffic at two points | A second observation point and a match rule |
 
 ## 5. Report on stage P0
@@ -292,6 +292,26 @@ clock (K8 part 6).
 - The card is read once and not again, so its last line says when: "as it stood at 19:07".
 - When `/api/graph/explain` carries `now_s` itself (K8 part 6), the page takes that and does not ask the second route.
 
+**Eighth pass, 2026-12-30:** the card says how often and when the device asked the name service: "this device asked for names in this domain
+3 times, last at 19:01". With the row above it, the card now reads in order: asked at 19:01, started a connection at 19:02.
+
+- It comes from the `asked` list of the same answer, which the card did not read before, matched to a name by its text.
+- The graph holds a name as its registered domain and counts each DNS question (`graphfeed.rs`: "one event per query"). So the count is of
+  questions for any name in the domain, and one lookup often sends two. The sentence says "names in this domain" for that reason.
+- A name the device is said to have asked for, whose question is not in the answer, gets no count: "this device asked for it", as before.
+- These are the last times the graph holds, each for its own record. The card does not say that this question led to this connection, or to
+  the detection: only the event store could (section 3.4). For the same reason nothing of it is drawn into the journey.
+
+**Ninth pass, 2026-12-30:** the kernel side answered the request (its table is in the kernel request). Five points are built there and not in
+`main` yet. The page is made ready for the two whose meaning is plain from the answer, and waits with the others until their source can be read.
+
+- `truncated` on `/api/evidence/graph`: where the answer carries true or false, the page takes it. True: "The device says that it cut a long
+  list, so there is more than is shown." False: no warning, even for a list as long as it can be. No word: the page reads the lengths, as before.
+- Nobody looked (K8 part 5): the card decides by `device` being null alone. The graph server is not asked then, so it cannot have failed to
+  answer, and the card no longer says "did not answer" if such an answer comes without numbers.
+- Not done on purpose: `proto` and `src_port` of a detection (K2). The port is there "only when the detection is about the sender of the
+  frame". Whether a join by these values is exact depends on what that means in the source, and a guess here could call a guessed join a seen one.
+
 **Changed outside the new files:** `obsLive.refetch` takes an optional row limit (default as before) and
 `detectLive` exports its read. No API, ontology, kernel or `os/neuro` change.
 
@@ -309,18 +329,22 @@ nothing was looked up, which is right there: the attacker is not a device of the
 
 Sixth pass (#3351): 753 browser checks and 23 live checks passed in CI.
 
-Seventh pass: 127 unit tests and 746 browser checks passed, 0 failed, 10 skipped (a Python package is missing on that computer; CI has it). The
-live spec passes, 9 of 9, on a stand-in that answers like the kernel source; CI runs it against heqk on a pull request. No check here or in CI
-has a graph that holds a connection: QEMU feeds it none. So the rows of the sixth and seventh pass, and the reading of `feed.since_s`, are
-tested with mocked answers only. That `/api/graph` carries `feed.since_s` on heqk is checked by the kernel's own test (`mc-e2e.sh`).
+Seventh pass (#3354): 758 browser checks and 23 live checks passed in CI. Eighth pass (#3357): 760 and 23.
 
-The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117 and the seventh 426. The size of the shipping image with them has not been
+Ninth pass: 129 unit tests and 752 browser checks passed, 0 failed, 10 skipped (a Python package is missing on that computer; CI has it).
+The live spec passes, 9 of 9, on a stand-in that answers like the kernel source; CI runs it against heqk on a pull request. No check here or in
+CI has a graph that holds a connection or a question: QEMU feeds it none. So the rows of the sixth, seventh and eighth pass, and the reading of
+`feed.since_s`, are tested with mocked answers only. That `/api/graph` carries `feed.since_s` on heqk is checked by the kernel's own test
+(`mc-e2e.sh`). The two readers of the ninth pass are tested against answers written from the kernel side's description, not against its code.
+
+The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162 and the ninth 73. The size of the shipping image with them has not been
 measured here; the kernel build in CI checks it against its limit. **The trace page has not been tried on a CM5.** The network
 history card has, on the incident page, by HomePods: it answered on five of five incidents (#3343).
 
 **Open**
 
-1. The kernel request, K1 to K8: agreed or not, and in which order. We ask for K2 first.
+1. The kernel request: K3 and K5 are not answered, and parts 1, 2 and 4 of K8 need a design on the kernel side. What is built there has to
+   reach `main`; then the page reads K2 and asks again for the rules it leaves out today (K8 part 3).
 2. The trace page on a CM5, with the operator.
 
 Decided by the brand rules, and open to change by the operator: a block is grey (the request asked for red), and demo data

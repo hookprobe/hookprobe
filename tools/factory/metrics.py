@@ -457,9 +457,13 @@ def link_lines(compute=None) -> list:
         return [f"- what we say, connected to the code that makes it true: {f['with_code']} of {f['claims']}; code changed since somebody last compared: {len(f['changed'])}"
                 + (f" ({', '.join(f['changed'])})" if f["changed"] else ""),
                 f"- proven, but in no film, picture or page yet: {len(f['unused'])}" + (f" ({', '.join(f['unused'])})" if f["unused"] else ""),
+                "- of these, an idea for a film is there for: " + ("; ".join(f"{c} (scenario {', '.join(n)})" for c, n in f["ideas"].items()) or "none"),
                 f"- films: {states(f['films'])}; ways to move: {states(f['techniques'])}; to draw again, because what they show has changed: {len(f['redraw'])}" + (f" ({', '.join(f['redraw'])})" if f["redraw"] else "") + f"; scenes that stand on nothing: {len(f['loose'])} of {f['scenes']}" + (f" ({', '.join(f['loose'])})" if f["loose"] else ""),
                 f"- guides connected to the code that their steps stand on: {f['guides']}; to read again, because it changed: {len(f['reread'])}" + (f" ({', '.join(f['reread'])})" if f["reread"] else ""),
                 "- planned, and already in a film, a picture or a page: " + ("; ".join(f"{c} ({', '.join(u)})" for c, u in f["waiting"].items()) or "nothing"),
+                "- said with less than a proof on the device, so a run there helps the films most: " + ("; ".join(f"{k}: {', '.join(v) or 'none'}" for k, v in f["wanted"].items())),
+                "- waiting for the operator: " + "; ".join(f"{k} {n}" for k, n in f["waits"].items()) + ". The list: `python3 -I tools/factory/links.py waiting`",
+                f"- parts of the brand that nothing connects yet: {', '.join(f['strangers']) or 'none'}. Every part: `python3 -I tools/factory/links.py parts`",
                 f"- new in the last month and named by no claim: {f['new']['tests']} tests, {f['new']['runs']} runs on the device. What to say or show next: `python3 -I tools/factory/links.py news`"]
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as e:
         return [f"- how the software, the brand and the films hang together: not checked ({type(e).__name__})"]

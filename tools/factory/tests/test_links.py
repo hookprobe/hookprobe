@@ -198,6 +198,87 @@ class Moves(Repo):
                 self.assertTrue(value(read), f"{name} shows {what}, and links.py finds nothing there")
 
 
+class Ideas(Repo):
+    PAGE = links.IDEAS + "scenarios.md"
+    TEXT = ("# The pool\n\n## 1 · The row\n\n**Stands on:** `scan`. Status: \"x\".\n**In the code:** more than 50 (`scan.rs:PORTS`, `docs/x.md`).\n\n"
+            "## 2 · Later\n\n**Stands on:** `later`.\n\n## 3 · No scenario\n\nWords, `scan.rs:gone`.\n")
+
+    def setUp(self):
+        super().setUp()
+        self.write(self.PAGE, self.TEXT)
+        self.base = self.commit()
+
+    def check(self):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            return links.check(self.root, self.base), out.getvalue()
+
+    def test_a_scenario_and_its_code(self):
+        self.assertEqual({n: (i["title"], i["claims"], i["code"]) for n, i in links.ideas(self.root).items()},
+                         {"1": ("The row", ["scan"], ["scan.rs:PORTS"]), "2": ("Later", ["later"], [])})
+        self.write(SCAN, RUST.replace("= 50", "= 40"))
+        self.assertIn("scenario 1, The row (PORTS): is its fact still the same?", links.touched(self.root, self.base))
+        self.write(self.PAGE, self.TEXT.replace("more than 50", "more than 40"))
+        self.assertFalse([r for r in links.touched(self.root, self.base) if r.startswith("scenario")])      # whoever changes both knows
+
+    def test_whoever_writes_it_names_what_is_there(self):
+        self.map(scan=[f"{SCAN}:verdict"])
+        self.write(SCAN, RUST.replace("PORTS", "DOORS"))
+        self.assertEqual(self.check()[0], 0)                              # the page belongs to somebody else: told
+        self.assertIn("scenario 1, The row (PORTS)", self.check()[1])
+        self.write(self.PAGE, self.TEXT.replace("`later`", "`never`") + "\nmore\n")
+        code, text = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("scenario 1 names scan.rs:PORTS, which is not there", text)
+        self.assertIn("scenario 2 stands on never, and there is no such claim", text)
+
+    def test_what_waits_for_proof_and_for_a_person(self):
+        self.write("brand/records/claims/weak.json", {**CLAIM, "id": "weak", "status": "Tested in QEMU"})
+        self.write("brand/records/claims/ask.json", {**CLAIM, "id": "ask", "state": "review"})
+        self.write("brand/records/techniques/dive.json", {"id": "dive", "state": "tested"})
+        self.write(self.PAGE, self.TEXT.replace("`later`", "`weak`"))
+        self.assertEqual(links.wanted(self.root), {"Built, not proven": {}, "Tested in QEMU": {"weak": ["scenario 2"]}})
+        self.assertEqual(list(links.waiting(self.root).values()), [["ask"], [], ["dive"], ["one"]])
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(links.main(["waiting", "--root", self.root]), 0)
+        self.assertIn("  weak: scenario 2", out.getvalue())
+
+    def test_a_page_beside_the_scenarios_names_code_too(self):
+        page = links.IDEAS + "worked.md"
+        self.write(page, "# Worked out\n\nMore than fifty (`scan.rs:PORTS`).\n")
+        self.write(".claude/skills/teller/SKILL.md", f"Look at `{SCAN}:verdict`.\n")
+        self.assertEqual(links.written(self.root), {page: ["scan.rs:PORTS"], ".claude/skills/teller/SKILL.md": [f"{SCAN}:verdict"],
+                                                          self.PAGE: ["scan.rs:gone"]})      # what a scenario names is not told twice
+        self.base = self.commit()
+        self.write(SCAN, RUST.replace("= 50", "= 40"))
+        told = links.touched(self.root, self.base)
+        self.assertIn(f"page {page} names PORTS: is what it says still right?", told)
+        self.assertFalse([r for r in told if "teller" in r])              # verdict is what it was
+        self.write(page, "More than forty (`scan.rs:DOORS`).\n")
+        self.assertIn(f"{page}: names scan.rs:DOORS, which is not there", self.check()[1])
+
+    def test_a_new_part_is_noticed(self):
+        self.assertEqual(links.strangers(self.root), [])
+        self.write("brand/voices/one.md", "x\n")
+        self.write("brand/records/people/one.json", {"id": "one"})
+        self.assertEqual(links.strangers(self.root), ["brand/voices/", "brand/records/people/"])
+        after = self.commit()
+        self.assertTrue([r for r in links.touched(self.root, self.base) if r.startswith("brand/voices/ is new")])
+        self.assertEqual(self.check()[0], 0)                              # told, and nothing fails
+        self.base = after
+        self.assertFalse([r for r in links.touched(self.root, self.base) if "is new" in r])
+        rows = "\n".join(links.parts(self.root))
+        self.assertIn("NOT CONNECTED", rows)
+        self.assertRegex(rows, r"brand/storyboards/ +2 ")
+
+    def test_every_real_part_is_known(self):
+        self.assertEqual(links.strangers(ROOT), [])
+
+    def test_the_real_pool_is_read(self):
+        pool = links.ideas(ROOT)
+        self.assertGreater(len(pool), 30)
+        self.assertTrue(all(i["claims"] for i in pool.values()))
+
+
 class Guides(Repo):
     GUIDE = "docs/start.md"
 

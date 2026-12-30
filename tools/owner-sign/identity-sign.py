@@ -101,6 +101,8 @@ def read(raw: bytes) -> dict:
         c["key"] = key
     elif kind == 8:
         c["does"] = f"REMOVE person {r.number()} and end their sessions."
+    elif kind == 10:
+        c["does"] = "HARDWARE KEYS ONLY: from now on no admin may use a passkey that is copied between devices. This cannot be undone."
     else:
         raise Bad(f"the owner key does not sign this kind of change ({kind})")
     if r.at != len(raw):

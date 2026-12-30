@@ -458,7 +458,7 @@ fn a_chapter_as_bytes() {
     one.truncate(used);
     let mut out = vec![0; 9_000];
     let used = write_body(&[&one, &one], &notes, &mut out).unwrap();
-    assert_eq!(used, 16 + 2 * 4 + 2 * one.len() + 6 * 104);
+    assert_eq!(used, 16 + 3 * 8 + 2 * one.len() + 6 * 104);
     assert_eq!(write_body(&[&one, &one], &notes, &mut out[..used - 1]), None);
     let b = Body::open(&out[..used]).unwrap();
     assert_eq!(b.notes().collect::<Vec<_>>(), notes.map(Ok));
@@ -473,7 +473,7 @@ fn a_chapter_as_bytes() {
             out[at] ^= by;
             if let Ok(b) = Body::open(&out[..used]) {
                 let same = b.notes().collect::<Result<Vec<_>, SegmentError>>().is_ok_and(|n| n == notes) && b.segments().all(|s| s.is_ok());
-                assert!(!same || (24..24 + 2 * one.len()).contains(&at), "byte {at}");
+                assert!(!same || (40..40 + 2 * one.len()).contains(&at), "byte {at}");
             }
             out[at] ^= by;
         }
@@ -492,6 +492,20 @@ fn a_chapter_as_bytes() {
         assert_eq!(times(&[&one], &[n]), (1, 1, 1));
     }
     assert_eq!(times(&[&one, &one[1..]], &[]), (1, 1, 1), "a segment that cannot be read");
+    // the notes stand once, last, and only when there are some
+    let used = write_body(&[&one], &notes[..2], &mut out).unwrap();
+    let mut b = out[..used].to_vec();
+    assert!(Body::open(&b).is_ok());
+    (b[16], b[24]) = (2, 1);
+    assert!(Body::open(&b).is_err(), "notes before a segment");
+    b[16] = 1;
+    assert!(Body::open(&b).unwrap().segments().any(|s| s.is_err()), "notes that say they are a segment");
+    let half: Vec<u8> = [&out[..8], &[3, 0, 0, 0], &out[12..24], &[2, 0, 0, 0, 104, 0, 0, 0, 2, 0, 0, 0, 104, 0, 0, 0], &out[32..used]].concat();
+    assert!(Body::open(&half).is_err(), "notes in two parts");
+    let long = [&out[..28], &[209, 0, 0, 0], &out[32..used], &[0]].concat();
+    assert!(Body::open(&long).is_err(), "a byte after the last note that the part's length counts");
+    let nothing = [&out[..8], &[1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0]].concat();
+    assert!(Body::open(&nothing).is_err(), "notes without a note");
     let empty = write_body(&[], &[], &mut out).unwrap();
     assert_eq!((empty, Body::open(&out[..16]).unwrap().notes().count()), (16, 0));
 }

@@ -18,8 +18,8 @@
 //! **When the ring is full** the oldest page goes, unless it is held ([`Log::hold`]). [`Log::oldest`] says from which number on the
 //! entries are there. Pages that are kept elsewhere can go before that ([`Log::clear`]).
 //!
-//! **The layout is temporary,** and its name says so (`HSDELOG0`): events lie here as they came, not packed. Nothing may rely
-//! on it for keeping.
+//! **The layout is a lasting one** (`HSDELOG1`, 2026-12-30): every later HSDE reads it, and `tests/lasting.rs` holds it to that.
+//! Events lie here as they came, not packed; a chapter packs them.
 //!
 //! | Page | |
 //! |---|---|
@@ -37,7 +37,7 @@ pub const ENTRY: usize = 80;
 const HEAD: usize = 32;
 /// Entries in a page.
 pub const PER_PAGE: usize = (PAGE - HEAD) / ENTRY;
-const MAGIC: &[u8; 8] = b"HSDELOG0";
+const MAGIC: &[u8; 8] = b"HSDELOG1";
 
 /// What holds the pages. Keys are 0 (the head) to the ring's length.
 pub trait Store {
@@ -54,6 +54,8 @@ pub enum LogError<E> {
     Store(E),
     /// What is there is not a log of this layout, or it contradicts itself. Never opened as an empty one.
     Damaged,
+    /// Made by another version of HSDE, most likely a newer one. Keep it, and do not begin a new one in its place.
+    Layout,
     /// The ring is too short for this batch, or not as long as the one on the disk.
     Size,
     /// The ring is full of pages that must stay: [`Log::hold`]. Nothing was written.
@@ -89,6 +91,11 @@ pub enum Entry {
     Opened(u32),
 }
 
+/// Do these bytes begin with the name? `Some(false)`: with that of another version, which differs in the last letter.
+pub(crate) fn named(b: &[u8], name: &[u8; 8]) -> Option<bool> {
+    let (is, name) = (b.first_chunk::<8>()?.split_last()?, name.split_last()?);
+    (is.1 == name.1).then_some(is.0 == name.0)
+}
 pub(crate) fn put<const L: usize>(to: &mut [u8], at: usize, v: [u8; L]) {
     if let Some(t) = to.get_mut(at..at + L) {
         t.copy_from_slice(&v);
@@ -228,6 +235,9 @@ impl Log {
         let at = if store.get(0, &mut b)? {
             let (first, page, fill) = (u64_at(&b, 16), u64_at(&b, 24), usize::from(u16::from_le_bytes(get(&b, 44))));
             let (next, opened) = (u64_at(&b, 32), u32_at(&b, 40));
+            if named(&b, MAGIC) == Some(false) {
+                return Err(LogError::Layout);
+            }
             let sound = b.starts_with(MAGIC) && b.iter().skip(46).all(|x| *x == 0);
             let sound = sound && first <= page && page - first < u64_at(&b, 8) && page < u64::MAX && next > 1 && (1..=PER_PAGE).contains(&fill);
             if !sound {

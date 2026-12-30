@@ -18,7 +18,7 @@ export default async function (t) {
   const now = Math.floor(Date.now() / 1000);
   const F = (o = {}) => ({ id: 'flow:heqk:3:77', ts: now - 40, src_ip: '10.99.0.7', src_port: 51000, dst_ip: '203.0.113.9', dst_port: 443, proto: 'tcp', conn_state: 'active', orig_bytes: 900, resp_bytes: 0, ...o });
   const D = (o = {}) => ({ id: 'det:heqk:5', ts: now - 30, rule_id: 1200113, rule_msg: 'Port scan (DROP, framedrop)', category: 'port_scan', severity: 2, mitre: 'T1046', src_ip: '10.99.0.8', dst_ip: '10.99.0.1', dst_port: 22, confidence: 0.9, ...o });
-  let flows = [F()], dets = [D()], down = false, noIncident = false, noGraph = false, many = false, explains = false, asked = [], nodes = [];
+  let flows = [F()], dets = [D()], down = false, noIncident = false, noGraph = false, many = false, cutWord, explains = false, asked = [], nodes = [];
   // What the shipping route answers: around an address its rules and targets, around a rule the addresses it fired on.
   const near = (ip, rules, targets) => ({ node: `ip:${ip}`, nodes: [{ id: `ip:${ip}`, type: 'Device', label: ip }, ...targets.map((x) => ({ id: `conn:${x}`, type: 'Connection', label: x })), ...rules.map(([n, l]) => ({ id: `rule:${n}`, type: 'Threat', label: l }))],
     edges: [...targets.map((x) => ({ src: `ip:${ip}`, type: 'connected_to', dst: `conn:${x}` })), ...rules.map(([n]) => ({ src: `rule:${n}`, type: 'detected_on', dst: `ip:${ip}` }))] });
@@ -40,7 +40,7 @@ export default async function (t) {
     if (p === '/api/evidence/graph' && noGraph) return r.fulfill(json({}, 503));
     if (p === '/api/incidents/inc%3Aheqk%3A10.99.0.8') return r.fulfill(json({ id: 'inc:heqk:10.99.0.8', device_ip: '10.99.0.8', explanation: { related_events: ['det:heqk:5'] } }));
     if (p === '/api/network') return r.fulfill(json({ available: true, wan: { up: true, mode: 'dhcp', ip: '192.0.2.44', gateway: '192.0.2.1', vlan: 0, clients: 1 }, lan: { ip: '10.99.0.1', prefix: 24, cidr: '10.99.0.0/24' } }));
-    if (p === '/api/evidence/graph') { const n = u.searchParams.get('node'); nodes.push(n); const a = many ? wide(n) : graph[n]; return r.fulfill(a ? json(a) : json({ error: 'no such node' }, 404)); }
+    if (p === '/api/evidence/graph') { const n = u.searchParams.get('node'); nodes.push(n); const a = many ? { ...wide(n), ...(cutWord === undefined ? {} : { truncated: cutWord }) } : graph[n]; return r.fulfill(a ? json(a) : json({ error: 'no such node' }, 404)); }
     return r.fulfill(json({}, 404));
   });
   const poll = async () => { await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await page.waitForTimeout(500); };
@@ -102,6 +102,16 @@ export default async function (t) {
   ok(nodes.length === 0, 'evidence graph: not asked before the operator wants it');
   await page.click('button:has-text("Show linked evidence")'); await page.waitForTimeout(500);
   ok(nodes.length === 1 && await page.locator('[data-next] button').count() === 8 && /there can be more/.test(await details()), 'evidence graph: a long list is one request, and it says that the list may be cut');
+  // the device's own word on it (`truncated`), where the answer carries one
+  for (const [word, want, no] of [[false, null, /can be more|more than is shown/], [true, /says that it cut a long list, so there is more than is shown/, /can be more/]]) {
+    cutWord = word; nodes = [];
+    await go('/investigate/trace/?device=10.99.0.7', 2200);
+    await node('<img').click(); await page.waitForTimeout(100);
+    await page.click('button:has-text("Show linked evidence")'); await page.waitForTimeout(500);
+    const d = await details();
+    ok(nodes.length === 1 && await page.locator('[data-next] button').count() === 8 && (!want || want.test(d)) && !no.test(d), `evidence graph: the device says the long list was ${word ? 'cut: said as a fact' : 'not cut: no warning'}`);
+  }
+  cutWord = undefined;
   many = false;
 
   t.at = 'device: detection and entry points';

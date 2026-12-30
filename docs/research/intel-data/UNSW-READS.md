@@ -24,6 +24,6 @@ Part of the register entry `unsw-iotraffic` ([sources.json](../../../tools/intel
 | 2026-12-29 | doc 138: places in any 24 hours, from the first byte | all days | NOT DECIDED by name (27 to 61, limit 48); 147 by /24. Recounted |
 | 2026-12-29 | doc 139: the same after a made-up loss of all names | all days | plain stays below 48 (30), strict does not (88). Recounted; one small extra look by intel-data at the highest windows |
 | 2026-12-29 | K-NIR, [new or rare](../knir-new-or-rare-2026-12-29.md): places new to device and home | all days | FAIL: 0.172 per device-day (limit 0.048), 90.9% silent (at least 95%). Recounted; one extra look by intel-data without doubles, fails too |
-| 2026-12-29 | **doc 141: how long a place stays new (1 to 30 days), uploads of 1 MB or more** | all days, both halves beside it | **entered before the count.** An estimate on used data, not a test |
+| 2026-12-30 | doc 141: how long a place stays new (1 to 30 days), uploads of 1 MB or more | all days, both halves beside it | An estimate on used data. Any 24 hours inside the new time: 30 days keep both bars (5 alerts in 2,012 device-days). The sum since the first contact, as the kernel counts: breaks the bar per device at 2 days (9 alerts; 0.154, limit 0.14). Recounted, 216 of 216 lines; one small extra look by intel-data at the alerts per device |
 
 The 27 extracted recordings matched the names, sizes and CRC-32 values in `pcaps.zip`; they were deleted on 2026-12-25, the zip is kept ([ARCHIVE.md](ARCHIVE.md)).
