@@ -121,8 +121,8 @@ against 33. It would add 33 packages, and its last release is two years old. Its
 
 | | State |
 |---|---|
-| 29 techniques in six groups | **20 tested:** drawn and looked at. **9 proposed:** five ideas, and four about sound that no person has heard yet. The operator approved ten on 2026-12-30 |
-| Twelve examples: code, film, picture, sound | Built. Two were drawn a second time, and the pictures were identical |
+| 29 techniques in six groups | **23 were drawn and looked at.** The operator approved ten of them on 2026-12-30. **6 are proposed:** `light-in-air`, and five about sound that no person has heard yet |
+| Fifteen examples: code, film, picture, sound | Built, the last three on 2026-12-30. Two were drawn a second time, and the pictures were identical |
 | 20 references with links | Pages read. No film watched and measured |
 | Seven skills in `.claude/skills/` | Written, and a test checks that what they name exists. Not yet used in real work |
 | Check: rules K2 and A2, 17 tests | Built, in gate g0. While we worked, A2 stopped us once: an example had been changed after it was recorded |
@@ -149,6 +149,11 @@ one. Some of them only a person can answer, such as "a person who knows the boar
 
 `macro-dive` had the same fault at its last point, 0.2 s before the end. It is approved, so it was shown to the operator first, beside the repair, and repaired after their yes. Its picture is the same. The words of `ethernet-passage`, `detection-layers` and `camera-with-weight` said more than
 the films show, and were corrected. **`cause-to-effect` has no example that keeps its words:** the device knows no order, and the approved movement `network.connect` says "these two belong together".
+
+**Three ideas got their film on the same day.** `data-moves-it` and `one-dot-is-many` read one file of made-up connections, and nothing in the code names the attacker: the film finds who tried a hundred ports. With a file in
+which nobody does, the first film stays white, and the second one refuses to be drawn. Before that check, it would have coloured a harmless visitor with nine ports red. `match-on-shape` is one ball and one camera for two
+worlds: the dot jumps by 0.2 pixels at the cut. **`light-in-air` was tried outside the library**, with and without the beam. The beam gives size, and it hides the ports behind it in grey. By its own check ("the scene is worse
+without it") it did not win. The operator decides.
 
 ## 6. What this does not show
 

@@ -161,7 +161,8 @@ def draw(root, name, ex, browser, blend, fonts, go_on=False, at=None):
         return picture, (datetime.datetime.now() - began).total_seconds(), None
     took = (datetime.datetime.now() - began).total_seconds()
     mix = studio.read(os.path.join(root, "brand", "motion.json"))
-    film = {"id": name, "seconds": ex["seconds"], "fps": FPS, "seed": 7, "cues": studio.read(job["cues"])}
+    cues = studio.read(job["cues"])
+    film = {"id": name, "seconds": ex["seconds"], "fps": FPS, "seed": 7, "cues": [c for c in cues if c["play"] != "hush"], "hush": next((c["points"] for c in cues if c["play"] == "hush"), None)}      # where a film holds its breath
     sound, dest = os.path.join(work, "sound.wav"), os.path.join(out, name + ".mp4")
     studio.blender(blend, "film_sound.py", {"film": film, "sound": {**mix["sound"]["mix"], "early": studio.ENCODER_LEAD}, "out": sound, "moments": job["moments"]}, work, "sound")
     studio.blender(blend, "film_cut.py", {"do": "cut", "fps": FPS, "size": SIZE, "pictures": job["out"], "sound": sound, "out": dest, "video": 5000, "audio": 160}, work, "cut")

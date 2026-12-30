@@ -48,7 +48,7 @@ Work that is finished may stay as it is. New work follows the newest line. The f
 
 | Day | Change |
 |---|---|
-| 2026-12-29 | [The motion library](11-motion-library.md): twelve ways of moving with working examples, and rule A2. Accepted by the operator, and ten techniques approved on 2026-12-30 |
+| 2026-12-29 | [The motion library](11-motion-library.md): fifteen working examples, and rule A2. Accepted by the operator, and ten techniques approved on 2026-12-30 |
 | 2026-12-29 | One measure lays out a new piece. Two rules as pictures: [the logo](dist/guide-logo.svg) and [the layout](dist/guide-layout.svg). The dot grid has a smallest size. Records for pages and productions, and facts about other products. [What others may do with our name](05-governance.md#what-others-may-do-with-our-name) |
 | 2026-12-28 | The dot grid with one lit dot is a brand element. The logo ink is Jet Black. Claims and pictures have records. The operator approved the system |
 | 2026-12-27 | Five colours and the greys, and nothing else. The light theme is the default |

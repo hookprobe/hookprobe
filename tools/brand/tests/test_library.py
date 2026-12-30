@@ -163,6 +163,19 @@ class OurOwn(unittest.TestCase):
         self.assertEqual(listed, {r["example"]["name"] for r in te.load(ROOT).values() if r.get("example")})
         self.assertGreaterEqual(len(listed), 12)
 
+    def test_a_film_calls_an_attack_what_the_detector_calls_one(self):
+        """The films show a hundred doors because the product counts to a hundred. When the product changes its number, the films are wrong, and this says so."""
+        sure = int(re.search(r"SCAN_PORTS_CONFIRM: u64 = (\d+);", lint.read(ROOT, "os/kernel/kernel/src/ratelimit.rs"))[1])
+        tried = {}
+        for _, who, port in json.loads(lint.read(ROOT, "brand/films/data/connections.json"))["records"]:
+            tried.setdefault(who, set()).add(port)
+        self.assertEqual([who for who, ports in tried.items() if len(ports) >= sure], ["203.0.113.7"])
+        self.assertLess(sorted(len(p) for p in tried.values())[-2], 10)      # and nobody else comes near it
+        code = lint.read(ROOT, "tools/brand/film_examples.py")
+        self.assertIn(f"n, whole, off = {sure}, ", code)
+        self.assertIn(f"len(tried[who]) == {sure}:", code)
+        self.assertIn(f"used[full] < {sure}:", code)
+
     def test_sound_is_only_tested_when_somebody_heard_it(self):
         self.assertEqual({r["state"] for r in te.load(ROOT).values() if r["category"] == "sound"}, {"proposed"})
 
