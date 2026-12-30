@@ -18,6 +18,9 @@ export interface NetworkHistory {
   address: string;
   connections: Connection[];
   names: ReachedName[];
+  /** False when the device could not say which of its network's devices the detection was about (a source on the internet, or a
+   *  record older than every lease). Then the graph was not asked, and nothing here says what it holds. */
+  named: boolean;
   /** False when the device answered and its graph server did not: then nothing here says what is held. */
   answered: boolean;
   /** Other devices on this network holding a connection to the same address; null = not known. */
@@ -59,7 +62,7 @@ export function parseExplain(raw: unknown): NetworkHistory | null {
     if (had) { had.inferred &&= inferred; had.asked ||= e.asked === true; } else names.push({ name: e.name, inferred, asked: e.asked === true });
   }
   return {
-    address: r.address, connections, names, answered: num(r.total) !== null, others: num(r.others),
+    address: r.address, connections, names, named: r.device !== null, answered: num(r.total) !== null, others: num(r.others),
     complete: r.complete === true,
     note: typeof r.note === 'string' ? r.note.slice(0, 160) : '',
   };

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 // Live leg of "Follow the packet" (/investigate/trace; docs/design/follow-the-packet.md), run by os/kernel/tools/mc-e2e.sh
 // against heqk after it has attacked the device on port 4444. READ-ONLY: the page only reads.
-// It proves what mocked answers cannot: that the kernel's own rows and evidence graph have the shape the page reads.
+// It proves what mocked answers cannot: that the kernel's own rows, evidence graph and network history have the shape the page reads.
 export default async function (t) {
   const { page, ok, go, vis, seen } = t;
   const text = async (sel) => (await page.locator(sel).first().innerText().catch(() => '')).replace(/\s+/g, ' ');
@@ -24,6 +24,15 @@ export default async function (t) {
   ok(await page.locator('.jn').count() === 3 && await page.locator('.jn--blocked').count() === 1 && !(await page.locator('.jn--destination').count()), 'follow the packet: device, gateway and rule are drawn, and no destination');
   ok(await vis(page.locator('.jn-sev.sev--high')), 'follow the packet: the rule shows the severity its record has');
   ok(/Live · updated/.test(await text('.tr-head')), 'follow the packet: marked as live');
+
+  // The attacker is not a device of this network, and QEMU feeds the graph no traffic, so the honest answers are few:
+  // nothing was looked up, nothing is held, or the record names no destination. A missing card, a card that keeps asking,
+  // "did not answer" and "no longer holds" are faults.
+  t.at = 'follow the packet: network history';
+  const card = page.locator('[data-network-history]');
+  const answered = await seen(card.locator('[data-address], p:has-text("No destination address was recorded")'), 12000);
+  const history = await text('[data-network-history]');
+  ok(answered && !/Asking the device|did not answer|no longer holds/.test(history), `follow the packet: the device answers the network history of this detection (“${history.slice(0, 120)}…”)`);
 
   t.at = 'follow the packet: linked evidence';
   await page.locator('.jn').first().click();

@@ -28,7 +28,7 @@
   "camera": "50 mm. Each point has a place, a tilt, a turn, a distance and a softness",
   "light": "Any",
   "sound": "`rush`, the air of the camera, as fast as the picture goes past",
-  "build": "`Stage.camera` with `film_moves.Glide`: `heavy` is how much weight it has, `exact` names the moments that it must meet",
+  "build": "`Stage.camera` with `film_moves.Glide`: `heavy` is how much weight it has, `exact` names the moments that it must meet. If the film goes on after the last point, that point is `exact`, or the camera stops with a jerk",
   "engines": [
     "Blender"
   ],
@@ -44,7 +44,7 @@
     "proffitt-pull-focus"
   ],
   "checks": [
-    "The speed has no step",
+    "The speed has no step, also at the last point",
     "It stands square when words must be read",
     "For each movement one can say what it tells"
   ],
@@ -55,12 +55,12 @@
   },
   "preview": {
     "file": "brand/motion-library/signal-journey.jpg",
-    "sha256": "9bed2be6feb0f441c8d277662f84d8b7e3f94d31c2cba019682153ba4624b5c2"
+    "sha256": "3ef1bac358cd2747977a9c3e4991a8326cff2ff55b18f390b05dd41ccf506bed"
   },
   "tested": {
-    "day": "2026-12-29",
+    "day": "2026-12-30",
     "with": "Blender 5.3.0",
-    "code": "ab10656b9f1cdcba",
-    "seen": "White light walks from dot to dot, turns a corner, and the lit dot answers. The camera goes with it and rests square"
+    "code": "b9f5455a435fd37b",
+    "seen": "Sixteen pictures and every number. The light never goes across, and is never more than 14 % of the picture from the middle. The camera comes to rest without a step. Corrected on 2026-12-30: slow at first, then faster, as the approved movement says, and the last dot is not dark before it lights up"
   }
 }
