@@ -331,7 +331,7 @@ mod dnslog;
 mod jobissue;
 // #161: the Conductor harness as an EL0 excursion server (fed by the job issuer)
 #[cfg(all(any(feature = "smpboot", feature = "apjoin"), feature = "netsvc"))]
-mod harness; #[cfg(feature = "kr2")] mod wlboot; #[cfg(any(feature = "kr2", feature = "modelup", feature = "apps"))] mod trustkeys; #[cfg(feature = "apps")] mod apps; #[cfg(feature = "apps")] mod applive; #[cfg(all(feature = "apps", feature = "netsvc"))] mod appsapi; #[cfg(all(feature = "apps", feature = "netsvc"))] mod appsweb; // ADR 0074 D3 (KR-2 PR-3): boot admission of HQW1 workloads
+mod harness; #[cfg(feature = "kr2")] mod wlboot; #[cfg(any(feature = "kr2", feature = "modelup", feature = "apps"))] mod trustkeys; #[cfg(feature = "apps")] mod apps; #[cfg(feature = "apps")] mod applive; #[cfg(feature = "apps")] mod appsdata; #[cfg(all(feature = "apps", feature = "netsvc"))] mod appsapi; #[cfg(all(feature = "apps", feature = "netsvc"))] mod appsweb; // ADR 0074 D3 (KR-2 PR-3): boot admission of HQW1 workloads
 // Bench `apjoin`: one Conductor job joined from the access point loop (KR-11 on the device, first step).
 #[cfg(feature = "apjoin")]
 mod apjoin;
@@ -8778,7 +8778,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = lanaccess::selftest();
         let _ = datavol::selftest();
         #[cfg(not(feature = "cm5"))]
-        let _ = mempressure::selftest(); #[cfg(feature = "framefree")] let _ = p_frame_free(); #[cfg(feature = "framefree")] let _ = p_asid_reclaim(); #[cfg(all(feature = "apps", not(feature = "cm5")))] { let _ = apps::selftest() && apps::site_selftest(); let _ = apps::memory_selftest() & apps::store_selftest() & applive::selftest(); } // ADR 0061 M3/D3: [P-frame-free] + G60. The programs (ADR 0095) after it: it wants the same 1,000 pages twice, and they give thousands back
+        let _ = mempressure::selftest(); #[cfg(feature = "framefree")] let _ = p_frame_free(); #[cfg(feature = "framefree")] let _ = p_asid_reclaim(); #[cfg(all(feature = "apps", not(feature = "cm5")))] { let _ = apps::selftest() && apps::site_selftest(); let _ = apps::memory_selftest() & apps::store_selftest() & applive::selftest() & appsdata::selftest(); } // ADR 0061 M3/D3: [P-frame-free] + G60. The programs (ADR 0095) after it: it wants the same 1,000 pages twice, and they give thousands back
         #[cfg(all(feature = "smpboot", feature = "netsvc"))]
         let _ = jobissue::selftest();
         #[cfg(all(feature = "smpboot", feature = "netsvc"))]

@@ -25,6 +25,44 @@ static mut NEXT: u32 = 0;
 /// The body of a web answer that is under way: how many bytes are still to come, of `WHOLE`.
 static mut WEB_LEFT: usize = 0;
 
+/// What to do with the block that was asked for, and the clock's last word.
+static mut TASK: u8 = 0;
+static mut TIME: u64 = 0;
+/// The block the clock counts in.
+const CLOCK: u32 = 15;
+
+/// Ask for a block, or have it written: the exchange memory holds its bytes already.
+fn block(io: Io, task: u8, write: bool, n: u32) -> ! {
+    unsafe { TASK = task };
+    w32(io.out_at(), n);
+    end(if write { ST_WRITE } else { ST_READ }, if write { BLOCK_MAX as u32 } else { 4 })
+}
+
+/// The kernel's word about it, and the request goes on.
+fn goes_on(io: Io, input: &[u8]) -> ! {
+    use hal::appweb::HEAD;
+    let word = u32::from_le_bytes([input[0], input[1], input[2], input[3]]);
+    let o = unsafe { core::slice::from_raw_parts_mut((IO + io.out_at()) as *mut u8, io.out_max()) };
+    match unsafe { TASK } {
+        // a page of three bytes: the word, and how the block begins and ends
+        b'w' => {
+            let d = &input[4..];
+            o[..HEAD].copy_from_slice(&[0, 4, 0, 0, 3, 0, 0, 0]);
+            o[HEAD..HEAD + 3].copy_from_slice(&[b'0' + word as u8, d.first().copied().unwrap_or(b'-'), d.last().copied().unwrap_or(b'-')]);
+            end(ST_OK, HEAD as u32 + 3)
+        }
+        b'f' => block(io, b'f', false, 0),
+        b't' => {
+            let d = &mut o[4..BLOCK_MAX];
+            if word == BLOCK_DATA { d.copy_from_slice(&input[4..]) } else { d.fill(0) }
+            d[0] += 1;
+            d[d.len() - 1] = (unsafe { TIME } != 0) as u8;
+            block(io, b'e', true, CLOCK)
+        }
+        _ => end(ST_OK, 0),
+    }
+}
+
 fn r32(at: usize) -> u32 {
     unsafe { read_volatile((IO + at) as *const u32) }
 }
@@ -104,6 +142,17 @@ fn web(io: Io, input: &[u8]) -> ! {
             end(ST_OK, HEAD as u32 + gives)
         }
         "/panic" => panic!(),
+        "/forever" => block(io, b'f', false, 0),
+        "/beyond" => block(io, b'w', true, 16),
+        // /get/<block> and /put/<block>/<byte>, both one letter from 'a' on
+        p if p.len() >= 6 && (p.starts_with("/get/") || p.starts_with("/put/")) => {
+            let p = p.as_bytes();
+            let n = (p[5] - b'a') as u32;
+            if p[1] == b'p' {
+                o[4..BLOCK_MAX].fill(p[7]);
+            }
+            block(io, b'w', p[1] == b'p', n)
+        }
         _ => {
             say(3, 4, 0);
             end(ST_OK, HEAD as u32)
@@ -129,6 +178,13 @@ pub extern "C" fn _start() -> ! {
         },
         CMD_MORE => piece(io),
         CMD_WEB => web(io, input),
+        CMD_BLOCK if input.len() >= 4 => goes_on(io, input),
+        CMD_TIMER => {
+            let mut t = [0; 8];
+            t.copy_from_slice(&input[..8]);
+            unsafe { TIME = u64::from_le_bytes(t) };
+            block(io, b't', false, CLOCK)
+        }
         CMD_PAGE => {}
         _ => end(ST_BAD_INPUT, 0),
     }

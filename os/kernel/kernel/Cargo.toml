@@ -349,7 +349,7 @@ planner = ["apmodel"]
 # BENCH ONLY (ADR 0095, never shipped): programs that people install. hal::apps reads the package and its rights,
 # kernel/src/apps.rs runs it in its own address space with exactly those, and gives the memory back at its end
 # (`framefree`). Gates [P-app-host], [P-app-memory] (need HEQK_KEYDIR).
-apps = ["framefree", "hal/apps", "boot-abi/otaverify", "dep:fips205", "dep:heqk-site"]
+apps = ["framefree", "hal/apps", "boot-abi/otaverify", "dep:fips205", "dep:heqk-site", "dep:chacha20poly1305"]
 # Bench HTTP lens (Neuro web rules v5, observe-only; operator go 2026-12-09, bench only; never shipped): request heads
 # from the IDS entry points analysed in el0-httplens (its own address space, a third per-AS 2 MiB window block on the
 # CM5), v5's windows in fixed memory (hal::httplens::agg). /api/health shows counts only, no alerts. Gate [P-httplens].

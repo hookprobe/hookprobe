@@ -1144,6 +1144,9 @@ fn gen_app_packages(kdir: &str, out_dir: &str) {
         ("key", &real, "io=1", WINDOW, false),
         ("web", &real, "io=1,web=8", WINDOW, true),
         ("store", &real, "io=1,store=64", WINDOW, true),
+        ("keep", &real, "io=2,web=8,store=64,timer=10", WINDOW, true),
+        ("keep2", &real, "io=2,web=8,store=64,timer=10", WINDOW, true), // the next version of `keep`
+        ("other", &real, "io=2,web=8,store=64", WINDOW, true),
         ("none", &real, "", WINDOW, true),
         ("win", &real, "io=1", 2 * WINDOW, true),
         ("wx", &wx, "io=1", WINDOW, true),
@@ -1160,7 +1163,7 @@ fn gen_app_packages(kdir: &str, out_dir: &str) {
         };
         let mut cmd = std::process::Command::new(signer);
         cmd.arg("workload").arg(if trusted { keydir } else { wrong }).arg(elf).arg(&out).stdout(std::process::Stdio::null());
-        let (program, version) = if name == "b2" { ("b", 2) } else { (name, 1) };
+        let (program, version) = name.strip_suffix('2').map_or((name, 1), |n| (n, 2));
         cmd.args(format!("--kind 1 --name app-{program} --version {version} --svn {version} --target qemu-virt --abi 1 --window-lo {BASE:#x} --window-hi {:#x} --mem-max 0x100000 --budget-us 200000", BASE + window).split(' '));
         if !rights.is_empty() {
             cmd.args(["--rights", rights]);

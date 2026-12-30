@@ -233,4 +233,10 @@ impl DataVol {
         let at = self.sect.checked_sub(hal::appstore::SECTORS)? & !7;
         (at >= EVIDENCE_OFF + EVIDENCE_USED).then_some((self.start + at, self.start + at + hal::appstore::SECTORS))
     }
+    /// What they keep (`hal::appdata`), right before them. `None`: the partition is too small.
+    pub fn program_data(&self) -> Option<(u64, u64)> {
+        let hi = self.programs()?.0;
+        let lo = hi.checked_sub(hal::appdata::SECTORS)?;
+        (lo >= self.start + EVIDENCE_OFF + EVIDENCE_USED).then_some((lo, hi))
+    }
 }
