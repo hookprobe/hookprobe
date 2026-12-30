@@ -1771,7 +1771,7 @@ pub fn htp_keys_persist() -> bool {
     unsafe { PERSISTENT }
 }
 
-// ---- the owner's answers about detections, bench `graphsrv` (graphlabel.rs) ----
+// ---- the owner's answers about detections, feature `graphsrv` (graphlabel.rs) ----
 /// Append an answer to the persistent journal. False if there is none (a RAM journal keeps nothing across a restart)
 /// or it refused the record.
 #[cfg(feature = "graphsrv")]

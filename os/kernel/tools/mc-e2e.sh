@@ -59,6 +59,7 @@ export CARGO_TARGET_DIR=target/mc
 export HEQK_BUILD_ID="${HEQK_BUILD_ID:-mc-e2e}"
 # HEQK_MCE2E_FEATX=a,b: extra BENCH features for this build; rows that only exist with one are checked below.
 FEATX="${HEQK_MCE2E_FEATX:-}"
+case ",$FEATX," in *,graphsrv,*) ;; *) FEATX="graphsrv${FEATX:+,$FEATX}" ;; esac  # the evidence graph ships, so its rows always run
 cargo build -p kernel --features plainmc,mcserve,wpa3,hsh,smplend-gate${FEATX:+,$FEATX} >"$RUN/build.log" 2>&1 || { tail -20 "$RUN/build.log"; exit 2; }
 KERNEL=target/mc/aarch64-unknown-none-softfloat/debug/kernel
 

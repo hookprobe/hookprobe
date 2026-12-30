@@ -57,7 +57,7 @@ fn ms() -> u64 {
     c.saturating_mul(1000) / f.max(1)
 }
 
-/// The destination of the datagram `datagram` is handling, for the evidence graph's feed (bench `graphsrv`): set by
+/// The destination of the datagram `datagram` is handling, for the evidence graph's feed (feature `graphsrv`): set by
 /// `observe` / `observe6` around their call, so a hello completed by that datagram is said to its own address. The
 /// self-test calls `datagram` directly and leaves it unset: nothing reaches the feed.
 #[cfg(feature = "graphsrv")]
@@ -163,7 +163,7 @@ pub fn datagram(d: &[u8], src: u32, src6: [u8; 16], sport: u16, mac: &[u8; 6], l
                 if crate::ja4::observe_quic(rec, src, src6, mac, lan) {
                     st.hellos += 1;
                 }
-                // the server name this connection said, to the evidence graph (bench graphsrv; observe only)
+                // the server name this connection said, to the evidence graph (graphsrv; observe only)
                 #[cfg(feature = "graphsrv")]
                 if let Some((dst, v6)) = unsafe { *core::ptr::addr_of!(DST) } {
                     crate::graphfeed::said_quic(mac, &dst, v6, rec);
