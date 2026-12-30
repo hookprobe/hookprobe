@@ -3,7 +3,7 @@
 //!
 //! `a/index.html` becomes the page `/a/`, every other file keeps its name. Text is stored compressed. What lies under
 //! `/_astro/` has its content's sum in its name and may be kept for a year. It signs nothing.
-use heqk_site::{are_lines, front, is_address, is_path, Kind, Site, ENTRY, HEADER, MAGIC, TYPES};
+use heqk_site::{are_lines, front, is_address, is_list, is_path, Kind, Served, Site, ENTRY, HEADER, MAGIC, TYPES};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -110,11 +110,19 @@ pub fn unzip(body: &[u8]) -> Result<Vec<u8>, String> {
 
 /// The package. `lines` are header lines for every answer, each ending in CR LF.
 pub fn pack(items: &Items, lines: &str, generation: u64) -> Result<Vec<u8>, String> {
+    pack_open(items, lines, "", generation)
+}
+
+/// The same, with the list of what a second package may bring: lines of `type path`, each ending in LF.
+pub fn pack_open(items: &Items, lines: &str, list: &str, generation: u64) -> Result<Vec<u8>, String> {
     if !are_lines(lines) {
         return Err("a header line that is not allowed".into());
     }
+    if !is_list(list) {
+        return Err("not a list of what a second package may bring".into());
+    }
     let small = |n: usize| u32::try_from(n).map(u32::to_le_bytes).map_err(|_| "too large".to_string());
-    let (mut entries, mut text, mut pages) = (Vec::new(), lines.as_bytes().to_vec(), Vec::new());
+    let (mut entries, mut text, mut pages) = (Vec::new(), [lines, list].concat().into_bytes(), Vec::new());
     for (path, item) in items {
         let page = item.kind == Kind::Page;
         let packed = if page && is_text(item.content_type) { gzip(&item.body) } else { Vec::new() };
@@ -139,6 +147,7 @@ pub fn pack(items: &Items, lines: &str, generation: u64) -> Result<Vec<u8>, Stri
     package.extend(small(entries.len() / ENTRY)?);
     package.extend(small(text.len())?);
     package.extend(small(lines.len())?);
+    package.extend(small(list.len())?);
     package.resize(HEADER, 0);
     package.extend(entries);
     package.extend(text);
@@ -155,4 +164,15 @@ pub fn open(package: &[u8]) -> Result<Site<'_>, String> {
         return Err("refused: a page is not the one that was packed".into());
     }
     Ok(site)
+}
+
+/// A second package beside its signed one, both checked as heqk checks them.
+pub fn open_both<'a>(signed: &'a [u8], second: &'a [u8]) -> Result<Served<'a>, String> {
+    let mut served = Served::from(open(signed)?);
+    let n = front(second).filter(|n| *n <= second.len()).ok_or("the second one is not a package")?;
+    served.add(&second[..n]).map_err(|e| format!("the second one is refused: {e:?}"))?;
+    if !served.added().is_some_and(|s| s.holds(second)) {
+        return Err("refused: a page of the second one is not the one that was packed".into());
+    }
+    Ok(served)
 }

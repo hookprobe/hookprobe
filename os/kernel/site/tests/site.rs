@@ -8,7 +8,11 @@ const LINES: &str = "X-Content-Type-Options: nosniff\r\nStrict-Transport-Securit
 struct E<'a>(&'a str, u8, u8, u8, u8, &'a [u8]); // path, kind, gzip, type, lasting, page or address
 
 fn package(lines: &str, entries: &[E]) -> Vec<u8> {
-    let (mut table, mut text, mut pages) = (vec![], lines.as_bytes().to_vec(), vec![]);
+    package_with(lines, "", entries)
+}
+
+fn package_with(lines: &str, list: &str, entries: &[E]) -> Vec<u8> {
+    let (mut table, mut text, mut pages) = (vec![], [lines, list].concat().into_bytes(), vec![]);
     for E(path, kind, gzip, content, lasting, body) in entries {
         table.extend((text.len() as u32).to_le_bytes());
         table.extend((path.len() as u16).to_le_bytes());
@@ -27,7 +31,8 @@ fn package(lines: &str, entries: &[E]) -> Vec<u8> {
     p.extend((entries.len() as u32).to_le_bytes());
     p.extend((text.len() as u32).to_le_bytes());
     p.extend((lines.len() as u32).to_le_bytes());
-    p.extend([0; 28]);
+    p.extend((list.len() as u32).to_le_bytes());
+    p.extend([0; 24]);
     [p, table, text, pages].concat()
 }
 
@@ -409,5 +414,174 @@ mod exchange {
         }
         assert_eq!(take(&[0; PLACE - 1], 40, 100, 1000), None);
         assert_eq!(take(&[], 40, 100, 1000), None);
+    }
+}
+
+mod second {
+    use super::*;
+    use heqk_site::exchange::{take, take_from, Server, ANSWER_MAX};
+    use heqk_site::{answer_from, is_list, Served, ADDED_FRONT_MAX, ADDED_MAX, LIST_MAX};
+
+    const LIST: &str = "text/html /blog/*\napplication/xml /rss.xml\n";
+
+    fn signed() -> Vec<u8> {
+        let mut entries = pages();
+        entries.insert(5, E("/blog/moved/", 1, 0, 0, 0, b"/blog/"));
+        entries.sort_by_key(|e| e.0);
+        package_with(LINES, LIST, &entries)
+    }
+
+    fn fresh() -> Vec<E<'static>> {
+        vec![E("/blog/", 0, 0, 1, 0, b"blog, and a new one"), E("/blog/new/", 0, 1, 1, 0, b"<zipped>"), E("/rss.xml", 0, 0, 5, 0, b"<rss/>")]
+    }
+
+    fn both<'a>(signed: &'a [u8], second: &'a [u8]) -> Result<Served<'a>, Refusal> {
+        let mut served = Served::from(open(signed).unwrap());
+        served.add(front(second).and_then(|n| second.get(..n)).ok_or(Refusal::Shape)?).map(|()| served)
+    }
+
+    /// Status, head, page, and whether it came from the second package.
+    fn get(p: &[u8], second: &[u8], request: &str) -> (u16, String, Vec<u8>, bool) {
+        let mut out = [0; OUT];
+        let a = answer_from(&both(p, second).unwrap(), format!("{request} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes(), &mut out).unwrap();
+        let from = if a.added { second } else { p };
+        (a.status, String::from_utf8(out[..a.head].to_vec()).unwrap(), from[a.from..a.from + a.bytes].to_vec(), a.added)
+    }
+
+    #[test]
+    fn new_pages_stand_beside_the_signed_ones() {
+        let (p, second) = (signed(), package("", &fresh()));
+        for (request, status, body, added) in [
+            ("GET /blog/new/", 200, b"<zipped>".as_slice(), true), ("GET /blog/", 200, b"blog, and a new one", true), ("GET /rss.xml", 200, b"<rss/>", true),
+            ("GET /", 200, b"<front, zipped>", false), ("GET /nope", 404, b"nothing here", false), ("GET /blog/nope/", 404, b"nothing here", false),
+            ("HEAD /blog/new/", 200, b"", false), ("GET /blog/new", 301, b"", false), ("GET /blog/moved/", 301, b"", false),
+        ] {
+            let got = get(&p, &second, request);
+            assert_eq!((got.0, got.2.as_slice(), got.3), (status, body, added), "{request}");
+            // the header lines are the signed ones, whichever package the page is from
+            assert!(got.1.contains("\r\nX-Content-Type-Options: nosniff\r\nStrict-Transport-Security: max-age=1\r\n"), "{request}: {}", got.1);
+        }
+        assert!(get(&p, &second, "GET /blog/new/").1.contains("Content-Encoding: gzip"));
+        assert!(get(&p, &second, "GET /blog/new").1.contains("Location: /blog/new/\r\n"));
+        let served = both(&p, &second).unwrap();
+        assert!(served.added().unwrap().holds(&second) && served.find("/rss.xml").unwrap().added && !served.find("/").unwrap().added);
+        // the same website without it
+        assert_eq!(ask_in(&p, b"GET /blog/ HTTP/1.1\r\nHost: x\r\n\r\n").unwrap().body, b"blog");
+        assert_eq!(ask_in(&p, b"GET /blog/new/ HTTP/1.1\r\nHost: x\r\n\r\n").unwrap().status, 404);
+    }
+
+    #[test]
+    fn it_brings_what_the_list_says_and_nothing_else() {
+        let p = signed();
+        let page = |path| E(path, 0, 0, 1, 0, b"x");
+        assert!(both(&p, &package("", &[])).is_ok() && both(&p, &package("", &[page("/blog/a/b/")])).is_ok());
+        for (why, e) in [
+            ("the front page", page("/")), ("beside the folder", page("/blogs/")), ("the folder without its slash", page("/blog")), ("another file", page("/404.html")),
+            ("a script where a page is meant", E("/blog/a.js", 0, 0, 3, 0, b"x")), ("a page where the feed is meant", page("/rss.xml")),
+            ("the feed's type in the folder", E("/blog/a.xml", 0, 0, 5, 0, b"x")), ("below a single file", E("/rss.xml/a", 0, 0, 5, 0, b"x")),
+            ("kept for a year", E("/blog/a/", 0, 0, 1, 1, b"x")), ("a redirect", E("/blog/a/", 1, 0, 0, 0, b"/blog/")), ("a short redirect", E("/blog/a/", 2, 0, 1, 0, b"/blog/")),
+            ("over a signed redirect", page("/blog/moved/")),
+        ] {
+            assert_eq!(both(&p, &package("", &[e])).err(), Some(Refusal::Closed), "{why}");
+        }
+        // one that is not allowed refuses all of them, wherever it stands
+        assert_eq!(both(&p, &package("", &[page("/"), page("/blog/a/")])).err(), Some(Refusal::Closed));
+        assert_eq!(both(&p, &package("", &[page("/blog/a/"), page("/z")])).err(), Some(Refusal::Closed));
+        for (lines, list) in [(LINES, ""), ("", LIST)] {
+            assert_eq!(both(&p, &package_with(lines, list, &fresh())).err(), Some(Refusal::Closed));
+        }
+        // a signed package without a list allows nothing
+        let shut = package(LINES, &pages());
+        assert_eq!(both(&shut, &package("", &fresh())).err(), Some(Refusal::Closed));
+        assert!(both(&shut, &package("", &[])).is_ok());
+    }
+
+    #[test]
+    fn it_has_a_size() {
+        let p = signed();
+        let empty = package("", &[E("/blog/", 0, 0, 1, 0, b"")]).len();
+        let body = vec![b'x'; ADDED_MAX - empty + 1];
+        assert!(both(&p, &package("", &[E("/blog/", 0, 0, 1, 0, &body[1..])])).is_ok());
+        assert_eq!(both(&p, &package("", &[E("/blog/", 0, 0, 1, 0, &body)])).err(), Some(Refusal::Closed));
+        let paths: Vec<String> = (0..1000).map(|n| format!("/blog/{n:04}{}", "a".repeat(300))).collect();
+        let many = |n: usize| package("", &paths[..n].iter().map(|p| E(p, 0, 0, 1, 0, b"")).collect::<Vec<_>>());
+        let each = 64 + paths[0].len();
+        let most = (ADDED_FRONT_MAX - 64) / each;
+        assert!(both(&p, &many(most)).is_ok());
+        assert_eq!(both(&p, &many(most + 1)).err(), Some(Refusal::Closed));
+    }
+
+    #[test]
+    fn after_a_refusal_everything_is_as_it_was() {
+        let (p, good, bad) = (signed(), package("", &fresh()), package("", &[E("/", 0, 0, 1, 0, b"x")]));
+        let mut served = both(&p, &good).unwrap();
+        assert_eq!(served.add(&bad[..front(&bad).unwrap()]), Err(Refusal::Closed));
+        assert_eq!(served.add(&bad[..10]), Err(Refusal::Shape));
+        assert!(served.find("/blog/new/").is_some_and(|page| page.added) && !served.find("/").unwrap().added);
+    }
+
+    #[test]
+    fn what_is_no_list() {
+        for good in ["", "text/html /\n", "text/html /a/*\n", "image/png /a b/*\n", LIST] {
+            assert!(is_list(good) && open(&package_with("", good, &[])).is_ok(), "{good:?}");
+        }
+        let long = format!("text/html /{}\n", "a".repeat(400));
+        assert!(!is_list(&long.repeat(LIST_MAX / long.len() + 1)) && is_list(&long.repeat(LIST_MAX / long.len())));
+        for bad in ["\n", "text/html /a", "text/html\n", "/a\n", "text/html  /a\n", "text/html /*\n", "text/html *\n", "text/html /a*\n", "text/html /*/a\n", "text/html /a/**\n",
+            "text/html a\n", "text/html /a/../b\n", "html /a\n", "text/html; charset=utf-8 /a\n", " /a\n", "text/html /a\r\n", "text/html /a\n\n", "text/html /a\ntext/html\n"] {
+            assert!(!is_list(bad), "{bad:?}");
+            assert_eq!(open(&package_with("", bad, &[])).err(), Some(Refusal::List), "{bad:?}");
+        }
+        // the list is signed: another one is another thing to sign
+        assert_ne!(open(&package_with("", LIST, &[])).unwrap().message(), open(&package_with("", "text/html /blog/*\n", &[])).unwrap().message());
+    }
+
+    #[test]
+    fn through_the_exchange() {
+        let (p, second) = (signed(), package("", &fresh()));
+        let (n, m) = (front(&p).unwrap(), front(&second).unwrap());
+        let fronts = [&p[..n], &second[..m]].concat();
+        let mut server = Server::new();
+        assert!(server.start(&fronts));
+        for (path, body, added) in [("/blog/new/", b"<zipped>".as_slice(), true), ("/", b"<front, zipped>", false)] {
+            let (request, mut out) = (format!("GET {path} HTTP/1.1\r\nHost: a\r\n\r\n"), [0xaa; ANSWER_MAX]);
+            let said = server.page(request.as_bytes(), &mut out).unwrap();
+            let t = take_from(&out[..said], request.len(), (n, p.len()), Some((m, second.len()))).unwrap();
+            let from = if t.added { &second } else { &p };
+            assert_eq!((t.added, &from[t.from..t.from + t.bytes]), (added, body), "{path}");
+            // a kernel that knows of no second package sends nothing from it
+            assert_eq!(take(&out[..said], request.len(), n, p.len()).is_some(), !added, "{path}");
+        }
+        // the place is held against the package it is in, not against the other
+        let mut out = [0; ANSWER_MAX];
+        let request = b"GET /blog/new/ HTTP/1.1\r\nHost: a\r\n\r\n";
+        let said = server.page(request, &mut out).unwrap();
+        assert!(take_from(&out[..said], request.len(), (n, p.len()), Some((m, m))).is_none());
+        for which in [2u64, u64::MAX] {
+            out[24..32].copy_from_slice(&which.to_le_bytes());
+            assert!(take_from(&out[..said], request.len(), (n, p.len()), Some((m, second.len()))).is_none());
+        }
+        // a second front that is cut, longer, or not allowed: no start
+        let starts = |fronts: &[u8]| Server::new().start(fronts);
+        assert!(!starts(&fronts[..fronts.len() - 1]) && !starts(&[fronts.as_slice(), b"x"].concat()));
+        let bad = package("", &[E("/", 0, 0, 1, 0, b"x")]);
+        assert!(!starts(&[&p[..n], &bad[..front(&bad).unwrap()]].concat()) && starts(&p[..n]) && starts(&fronts));
+    }
+
+    #[test]
+    fn every_bit_of_it_is_checked() {
+        let (p, good) = (signed(), package("", &fresh()));
+        let whole = both(&p, &good).unwrap().added().unwrap();
+        for at in 0..good.len() {
+            for bit in 0..8 {
+                let mut bad = good.clone();
+                bad[at] ^= 1 << bit;
+                let same = both(&p, &bad).is_ok_and(|s| s.added().is_some_and(|a| a.message() == whole.message() && a.holds(&bad)));
+                assert!(!same, "byte {at}, bit {bit}");
+                if let Ok(served) = both(&p, &bad) {
+                    assert!(!served.find("/").unwrap().added && served.find("/blog/moved/").unwrap().kind == Kind::Moved, "byte {at}, bit {bit}");
+                }
+            }
+        }
     }
 }

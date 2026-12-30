@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! A folder in, the same pages out through the page server of heqk.
 use heqk_site::{answer, Kind, OUT};
-use sitepack::{open, pack, read_folder, read_redirects, unzip};
+use sitepack::{open, open_both, pack, pack_open, read_folder, read_redirects, unzip};
 use std::path::PathBuf;
 
 fn folder(name: &str, files: &[(&str, &[u8])]) -> PathBuf {
@@ -76,5 +76,21 @@ fn a_wrong_redirect_or_line_stops_it() {
     let mut item = items();
     item.get_mut("/a/").unwrap().kind = Kind::Moved;
     assert!(pack(&item, "", 1).is_err());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_second_package_beside_the_signed_one() {
+    let root = folder("second", &[("blog/new/index.html", "<p>new</p>".repeat(50).as_bytes()), ("rss.xml", b"<rss/>")]);
+    let items = read_folder(&root).unwrap();
+    let list = "text/html /blog/*\napplication/xml /rss.xml\n";
+    let (signed, second) = (pack_open(&items, "X-Frame-Options: DENY\r\n", list, 1).unwrap(), pack(&items, "", 1).unwrap());
+    assert_eq!(open_both(&signed, &second).unwrap().added().unwrap().len(), 2);
+    assert!(open_both(&pack(&items, "", 1).unwrap(), &second).is_err(), "no list");
+    assert!(open_both(&signed, &second[..second.len() - 1]).is_err() && open_both(&signed, b"x").is_err());
+    let mut bad = second.clone();
+    *bad.last_mut().unwrap() ^= 1;
+    assert!(open_both(&signed, &bad).is_err());
+    assert!(pack_open(&items, "", "text/html /*\n", 1).is_err());
     std::fs::remove_dir_all(root).unwrap();
 }
