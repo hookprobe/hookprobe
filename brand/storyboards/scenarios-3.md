@@ -1,0 +1,227 @@
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+# The scenario pool, part three
+
+Scenarios 29 to 38, for the three slots of [the five acts](template.md). The table of all scenarios and how to read one are in [`scenarios.md`](scenarios.md); scenarios 15 to 28 are in
+[part two](scenarios-2.md).
+
+**State: all are ideas, proposed on 2026-12-30.** None has a rough film, and none is approved. The claims and the numbers were read on that day: read them again before you start
+([how](README.md#use-it)).
+
+Most of these are about trust: who may change what, what the device refuses, and what stays readable only where it belongs. Three questions return in them, each as a label on a floor: "Signed?",
+"Safe to run?" and "Who asked?".
+
+---
+
+## 29 · The rule that was refused
+
+**Stands on:** `rules-in-standard-bpf`, with `signed-rule-packs`.
+**In the code:** every rule of a pack is checked by a verifier before it may run. A rule that fails is left out and counted, and the others are loaded (`rulepack.rs:load_body`,
+`bpf.rs:verify_prevail`).
+**Before:** a signed rule is a safe rule. **After:** a signature says who wrote it. Whether it is safe to run is a second question, and the device answers it itself, for every rule.
+**The idea:** a rule is a floor. Before a floor goes in, a test point walks every way across it. One floor has a way that leads over its edge.
+
+| Slot | We see | Camera and sound |
+|---|---|---|
+| A `arrival` | A flat pack arrives at the lit dot. It is asked "Signed?" and answers "Yes". It opens into five floors, which wait beside the stream | Follows the pack. `knock`, then a low step for the answer |
+| B `method` | One floor after the other is tried. A grey point walks across it, by every way there is, and comes back. On the fourth floor one way ends beyond the edge: the point would leave the floor. That floor gets dark. A number beside the pack says "Refused: 1" | From the side, at rest. A soft tick for each way. `dull` for the fourth floor |
+| C `decision` | **No decision about traffic.** Four floors slide in between the others, and the stream never stops. The fifth stays outside | Four low steps. `stream` all the time |
+
+**Words:** "Five new rules, all signed." · "Each one is tried before it runs." · "One would read past the end of a packet." · "Four go in. One stays out."
+**Techniques:** [`detection-layers`](../records/techniques/detection-layers.json). The question "Signed?" is a new picture of the [lexicon](lexicon.md#the-questions-the-score-and-the-record) and needs a yes. **Ending:** A.
+**Never:** "uses Linux eBPF", "runs any eBPF program", "updates its rules automatically".
+**Take care:** a film shows at most four floors that ask questions of traffic. Here the floors are the subject and no traffic is judged, so five are shown once. Say so in the project.
+It is the sister of [scenario 14](scenarios.md#14--a-new-question-arrives): make one of them, or a pair.
+
+## 30 · One line changed
+
+**Stands on:** `signed-threat-lists`.
+**In the code:** the list of known bad addresses and names comes with the owner's signature. A list whose signature does not fit is refused, and none of it is used (`ioc.rs`). A match on the
+list is an alert and stops nothing.
+**Before:** a blocklist is a file, and whoever can write the file decides who is an enemy. **After:** the list counts only with the owner's signature. Change one line, and the device takes none of it.
+**The idea:** the same block of dots twice. In the second one a single dot has moved, and that is enough.
+
+| Slot | We see | Camera and sound |
+|---|---|---|
+| A `arrival` | A block of many short rows of dots arrives: a list. It is asked "Signed?" and answers "Yes", and lies down on its floor | Follows the block. A low step for the answer |
+| B `method` | The same block arrives again. One dot in one row is not where it was: the camera finds it, and a small mark shows the place. The question is the same: "Signed?" The answer is "No." The whole block stays outside, not only the row | Close on the one dot, then back until the block is whole. `dull` |
+| C `decision` | **No decision about traffic.** A note beside the floor says that the list was refused. The stream goes on | `bed` |
+
+**Words:** "A list of known bad addresses." · "Signed? Yes." · "Somebody changes one line." · "Signed? No. None of it is used."
+**Techniques:** notes over the scene. **Ending:** A, with the approved line "Read every line. Verify every boot."
+**Never:** "knows every threat", "live threat feed", "inspects encrypted content".
+**Take care:** the list is made away from the device and brought to it. It is not a feed that runs all the time. Do not show the old list coming back: the code refuses, and says so.
+
+## 31 · The card in another computer
+
+**Stands on:** `settings-encrypted`.
+**In the code:** the settings are sealed with a key that the device derives for itself (`seal.rs`).
+**Before:** whoever takes the memory card has my Wi-Fi password and my settings. **After:** the settings on the card are sealed. Away from their device they are noise.
+**The idea:** the same dots, in order and out of order. Nothing is lost when they scatter, and nothing can be read.
+
+| Slot | We see | Camera and sound |
+|---|---|---|
+| A `arrival` | The board on its table, and beside the processor a short tidy row of white dots: the settings. A small flat card slides out of the board, and the row goes with it | Close on the board. `knock`, soft, when the card is out |
+| B `method` | The card lies somewhere else, on plain ground. The dots of the row are all there, but scattered without any order, and they do not hold still. Then the card slides back into the board, and the dots fall into their row | At rest on the card. Quiet noise while they are scattered; `node` when they are a row again |
+| C `decision` | **No decision about traffic.** The lit dot lights up, as before | `bed` |
+
+**Words:** "Your settings live on a small card." · "Somebody takes the card." · "Elsewhere it is noise." · "In its own device, it reads again."
+**Techniques:** [`quiet-noise`](../records/techniques/quiet-noise.json) (tested), [`macro-dive`](../records/techniques/macro-dive.json). **Ending:** A.
+**Never:** "all data is encrypted", "cannot be read by anyone".
+**Take care:** the claim is about the settings, not about everything on the card. Read in `seal.rs` what the key is bound to before slot B is final. No hand and no thief in the picture: the card
+moves, and that is enough. "Illustration" stands beside the board.
+
+## 32 · Who asked for that?
+
+**Stands on:** `names-by-device`.
+**In the code:** each question for a name is kept together with the device that asked (`dnslog.rs`). The name in the opening of a TLS connection is read too (`tlshello.rs`). Nothing inside a
+connection is read.
+**Before:** a router knows that somebody in the house went somewhere. **After:** this one knows which device asked for which name.
+**The idea:** every name that rises from the field keeps the place of the dot it came from. So the names sort themselves under their devices.
+
+| Slot | We see | Camera and sound |
+|---|---|---|
+| A `arrival` | Names rise from the house as short rows of dots and gather at the lit dot in one heap. One of them is a name that nobody in the house expected | From above, sinking. `stream`, as single plucks |
+| B `method` | The heap as a plan. The names of four devices stand as headings. Each name of the heap goes to its heading, and under each device a short list grows, in the code face. The unexpected name goes to the television | Square, at rest. A soft `step` for each name that finds its place |
+| C `decision` | **Observes.** Nothing is wrong, and no ring closes. The real page shows the same list | Cut to the page |
+
+**Words:** "Somebody in this house asked for that." · "Each question keeps its sender." · "The television. Not the laptop." · "Only the name. Never what was sent."
+**Techniques:** [`mission-control-reveal`](../records/techniques/mission-control-reveal.json), notes over the scene. **Ending:** A.
+**Never:** "reads what you send", "identifies the person".
+**Take care:** a device, never a person: the heading is "television", not a name of somebody. Names under a domain reserved for examples, and "Sample data" beside them.
+
+## 33 · The same name, two answers
+
+**Stands on:** `dns-filter-levels`.
+**In the code:** Shield, the DNS filter, has three levels. Names known for malware and phishing are refused at every level, and ads and trackers from the middle one on (`shield.rs:Level`). A
+device can have its own setting (`devpolicy.rs:ShieldProfile`).
+**Before:** a filter is on or off, for the whole house. **After:** the same question gets a different answer for different devices, and I choose which.
+**The idea:** a small table of dots. A lit dot is an answer, a dark one is "no such name". One part of the table is dark in every column.
+
+| Slot | We see | Camera and sound |
+|---|---|---|
+| A `arrival` | Two devices of the house ask for the same name at the same moment: two short rows of dots rise to the lit dot. One answer comes back lit. The other comes back dark | Close, both devices in the picture. `step` twice up; `step` and `dull` back |
+| B `method` | A table: three columns for the three levels, four rows for four kinds of names, with a label of one word each. A dot is lit where a name of that kind is answered. Two rows are dark in every column. Two more are lit in the first column only | Square, at rest. A soft tick as each row appears |
+| C `decision` | **A person decides.** On the real page the two devices stand with their levels | Cut to the page |
+
+**Words:** "Two devices ask for the same name." · "One gets an answer. One does not." · "You chose that, device by device." · "Some names nobody gets."
+**Techniques:** [`mission-control-reveal`](../records/techniques/mission-control-reveal.json), notes over the scene. **Ending:** A.
+**Never:** "blocks all ads", "keeps children safe", "cannot be bypassed".
+**Take care:** kinds of names, never the name of a company. No child and no family in the picture: the film is about devices. Read the names of the levels on the real page.
+[Scenario 18](scenarios-2.md#18--the-side-door) follows this one well.
+
+## 34 · Fifty megabytes in a minute
+
+**Stands on:** `bulk-uploads-and-dns-tunnels`. Status to show: "Works in QEMU. Not yet run on hardware."
+**In the code:** 50 MB from one device to the outside within 60 seconds is an event (`behavioral.rs:EXFIL_BYTES_THRESH`). It counts what goes out, and it only observes.
+**Before:** an upload is the internet being used. **After:** when one device pours that much out of the house in a minute, it is written down, and I can say whether it was my backup.
+**The idea:** a measure beside a dot. Every point that leaves the house adds to it, and a minute is a hand that goes round once.
+
+| Slot | We see | Camera and sound |
+|---|---|---|
+| A `arrival` | The edge of the field. Now and then a point leaves the house. Then one device begins to send, and its points go out one close behind the other | From above, at the edge. `stream`, thin, then dense on one side |
+| B `method` | Beside that device stands a column, with a mark near its top and the label "50 MB". Each point that crosses the edge adds a dot to the column. A thin ring beside it fills once in a minute. The column passes the mark before the ring is full | Square, at rest. A tick for each ten dots, higher and higher |
+| C `decision` | **Observes.** An amber ring closes around the column. The points keep leaving: nothing is stopped | `latch`, `node` |
+
+**Words:** "Most of the time, little leaves." · "Tonight one device pours." · "50 MB out, in under a minute." · "Seen. Was that your backup?"
+**Techniques:** notes over the scene. **Ending:** A, or lead into [scenario 13](scenarios.md#13--you-decide).
+**Never:** "prevents data theft", "stops data leaks".
+**Take care:** the thin ring that fills is a clock, not a decision: keep it grey and thin, so nobody takes it for the amber one. The film ends with a question on purpose. It may have been a backup.
+
+## 35 · Short of breath
+
+**Stands on:** `connection-limits`. Status to show: "Works in QEMU. Not yet run on hardware."
+**In the code:** when the device itself is under load, it holds back only the one source that takes most, and only if that one holds 100 connections or more. It stops as soon as the load falls
+(`rules.rs:resource_shed_verdict`, `ratelimit.rs:PSI_SHED_PCT`, `ratelimit.rs:SHED_TOPTALKER_MIN_FLOWS`).
+**Before:** a small box that is overloaded drops whatever comes next. **After:** it slows the one who takes most, whoever that is, and lets go when it can breathe again.
+**The idea:** the sources stand as columns of dots. One towers over the rest. The door gets narrow for that one only.
+
+| Slot | We see | Camera and sound |
+|---|---|---|
+| A `arrival` | A busy evening: many white points from many places. A note beside the lit dot shows how hard the device works, and the number climbs | Slow drift. `stream`, full |
+| B `method` | Each source is a column of dots, one for each of its connections. Many are short. One is far higher than a mark at 100. The number of the device passes 40 %, and the high column is marked | Square, at rest. A low step when the number passes the mark |
+| C `decision` | **Limits.** A ring grows in front of the high column only, and its points queue. The short ones pass as before. The number falls, and the ring opens by itself | `knock`, low. Later `latch`, backwards and soft |
+
+**Words:** "Tonight the device itself is busy." · "It does not shut the door for all." · "It slows the one who takes most." · "And stops when it can breathe."
+**Techniques:** notes over the scene. **Ending:** A.
+**Never:** "DDoS protection", "stops every flood".
+**Take care:** the reason is the load on the processor. A full table of connections is recorded and limits nobody: do not show it as the reason. It is the sister of
+[scenario 1](scenarios.md#1--the-door-gets-narrow): there the limit follows what one source does, here it follows how the device is.
+
+## 36 · Every ring has a clock
+
+**Stands on:** `enforcement-in-view`. Status to show: "Works in QEMU. Not yet run on hardware." With `hold-a-device`.
+**In the code:** Mission Control lists every action in force against a device, with the time that is left (`actions.rs`, `os/mission-control/src/components/App.tsx`).
+**Before:** what a security box blocks stays blocked, and months later nobody knows why something does not work. **After:** everything that is held is on one list, each with a clock, and each runs out.
+**The idea:** three closed rings in the field, and a number beside each that counts down at its own pace.
+
+| Slot | We see | Camera and sound |
+|---|---|---|
+| A `arrival` | The field from above. Around three dots of the house a ring is closed. Nothing else happens | Slow drift. `bed` |
+| B `method` | Beside each ring stands the time that is left, in the code face. The three numbers run. The real page shows the same three, in one list, with the same times | Square over the field, then square in front of the page |
+| C `decision` | **A person decided, and the clock ends it.** The first number reaches zero, and its ring opens. The entry leaves the list | `latch`, backwards. `node` |
+
+**Words:** "Three things are held back tonight." · "Each has a clock." · "One runs out, and opens." · "Nothing is held and forgotten."
+**Techniques:** [`mission-control-reveal`](../records/techniques/mission-control-reveal.json). **Ending:** A.
+**Never:** "blocks forever", "isolates infected devices automatically".
+**Take care:** a ring for a person's decision is still proposed in [Motion](../10-motion.md#what-is-proposed). The film lets time run fast: say so with a note, so nobody thinks a hold lasts seconds.
+
+## 37 · The only way in and out
+
+**Stands on:** `router-and-access-point`.
+**In the code:** the device is the router and the Wi-Fi access point of the house (`docs/design/metal-evidence/20261124-presoak-e2e-cand-e478bca62.md`).
+**Before:** security is a second box beside the router, and it sees what somebody sends to it. **After:** this one is the router. Whatever goes in or out goes through it.
+**The idea:** the field has an edge, and the edge has one opening. The lit dot stands in it.
+
+| Slot | We see | Camera and sound |
+|---|---|---|
+| A `arrival` | The house from above: white dots, and points that leave them in all directions | High above the field. `stream`, from all sides |
+| B `method` | The camera rises until the edge of the field is seen. Every point that leaves the house, wherever it began, turns towards one place on the edge and goes out there. Every point that comes in, comes in there. The lit dot stands at that place | Rises slowly, and rests. The stream draws together to one side |
+| C `decision` | **Observes.** No ring closes: nothing happened. A point falls through the floors on its way out, as every point does | One low step for each floor |
+
+**Words:** "Every device in the house has one way out." · "It goes through here." · "So it sees without being shown."
+**Techniques:** [`signal-journey`](../records/techniques/signal-journey.json). **Ending:** A.
+**Never:** "replaces every router", "faster Wi-Fi", "works beside your network today".
+**Take care:** watching a copy of the traffic beside another router is planned (`planned-traffic-copy`). Do not show the device beside a router. A good first film of a series: it explains why
+the others can see what they see. [Scenario 28](scenarios-2.md#28--between-two-of-your-own) is its second half.
+
+## 38 · Only your hand
+
+**Stands on:** `signed-settings`.
+**In the code:** once the owner's key is known to the device, the settings must carry a signature of that key, and the signature is checked before the settings are read (`policysig.rs`).
+**Before:** whoever gets to the settings can change them. **After:** once I have enrolled my key, a change without my signature is not taken.
+**The idea:** the question "Signed?" once more. This time it is asked of a change, and it is my signature that counts.
+
+| Slot | We see | Camera and sound |
+|---|---|---|
+| A `arrival` | The row of settings beside the lit dot, tidy and at rest. A change comes along the row: one new dot that wants a place in it | Close. `step` |
+| B `method` | The change stops before the row and is asked "Signed?" It has no answer, and stays outside: the row is as it was. A second change comes, is asked the same, and answers "Yes". It takes its place, and the row is one dot different | Square, at rest. `dull` for the first, a low step and `node` for the second |
+| C `decision` | **The device decides, as it was told.** The real page shows the setting, and that it was signed | Cut to the page |
+
+**Words:** "You enrol your key, once." · "After that, settings need your signature." · "Without it: not taken." · "With it: done."
+**Techniques:** [`mission-control-reveal`](../records/techniques/mission-control-reveal.json). **Ending:** A.
+**Never:** "nobody can ever change your settings", "the key cannot be lost".
+**Take care:** do not show how the key is made. That part is built and not yet tested end to end (`signing-key-in-your-browser`). This film is the first half of
+[scenario 22](scenarios-2.md#22--the-setting-that-undid-itself): a signed change can still be a wrong one, and then it goes back.
+
+---
+
+## More films that belong together
+
+| Series | Scenarios | What joins them |
+|---|---|---|
+| **Signed?** | 30, 38, 29, 14, 11 | One question, asked of a list, a setting, a rule and the software itself |
+| **When it limits, and whom** | 1, 35, 15 | A source that floods, a device that is busy, and a guest who is only busy |
+| **Names** | 32, 33, 18, 17, 10 | Who asked, who gets an answer, who goes around, and names that are not names |
+| **Why it can see** | 37, 28, 16 | It is the router, it passes on what two devices say, and it listens to what they announce |
+| **Held, and let go** | 13, 36, 23 | A person holds a device, every hold has a clock, and each device has its kind of access |
+
+## Not yet: claims that wait
+
+These claims are approved, and no scenario is built on them, because their status says that nobody may plan around them yet.
+
+| Claim | Status | A scenario comes when |
+|---|---|---|
+| `connection-list` | Built, not proven | it is tested end to end |
+| `kept-detections-in-view` | Built, not proven | it is tested end to end |
+| `signing-key-in-your-browser` | Built, not proven | it is tested end to end. Until then scenario 38 does not show how the key is made |
+| `planned-ai-planner`, `planned-other-hardware`, `planned-outside-sources`, `planned-several-devices`, `planned-traffic-copy` | Planned | the thing is built. Until then: ending B, or the word "Planned" in the scene |
