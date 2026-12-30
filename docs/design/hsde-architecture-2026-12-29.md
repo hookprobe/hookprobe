@@ -217,6 +217,7 @@ full segment in one step. A journal would only shorten the time that a power cut
 **One device cannot push out the past of the others** (`chapter::Loud`, 2026-12-30, on the build host):
 
 - **Who is loud:** a device with more than an eighth of a chapter's events of one kind, at most seven of them. Found in three passes, with no table. Its events go into a second chapter of the same pages, the **companion**. Alerts, actions and sign-ins of a device that scans are counted by themselves, so they stay with those of the others.
+- **Nobody can cover an alert with others** (found by the software factory, 2026-12-30). When a device has very many alerts, actions or sign-ins, the first and the last of its 16 rarest sorts stay with those of the others, at most 32 events a chapter. The sort is the first number of the event: the rule, what was done, how a sign-in ended. *Limits:* sorts from 255 on count as one; somebody who can set off 16 other sorts that are as rare can still cover one; and of the same rule only the first and the last stay.
 - **For want of room** a companion goes first, while companions have more than a quarter of what the tenant has. The one with the most pages for its time and its age goes: what was written ten times as fast stays a tenth as long. Without want of room nothing goes before its year.
 - **Nothing goes without a word.** The chapter keeps how many events of which device and kind lay apart, and when. Once the companion is gone, an answer counts them as `above`. In 243 random logs no event was missing without being counted.
 - **A made-up year, disk with room for about 400 quiet days** (2,000 events a day from 15 devices; from day 100 one more device scans). Days of the others that are left:
@@ -279,12 +280,14 @@ full segment in one step. A journal would only shorten the time that a power cut
 The kernel session asked what HSDE reads and what it erases at once. It reads **a page**. It erases **a tenant**, or **one person out of many chapters**. A key for each chapter would mean a table of thousands of keys that are really overwritten; HPSF cannot hold it, because it writes to a new place each time.
 
 1. **Two generations of keys for each tenant, and two for the machine.** Random, 32 bytes each, in the kernel's own sealed store, never in HPSF. New pages get the newer one. The tail says which one a page has.
-2. **To erase a person:** begin a new generation. Write every chapter of the tenant anew, those with the person without them, and clear the log. Then destroy the old key. Every old block is unreadable from then on, wherever it still lies.
+2. **To erase a person:** begin a new generation. Write every chapter of the tenant anew, those with the person without them, and clear the log. Then overwrite the old key. From then on the device cannot read any old block, wherever it still lies.
 3. **Requests are gathered.** A round takes 14 days at most and the next one begins when it ends, if somebody asked. So a request waits 14 days at most and is done within the 28. A home with a full year writes 0.9 GB in a round, 64 MB a day (estimate from section 6).
-4. **To erase a tenant, or for a factory reset:** destroy its keys. Nothing has to be written.
+4. **To erase a tenant, or for a factory reset:** overwrite its keys. No event has to be written anew.
 5. **The form of `idstore`** (XChaCha20-Poly1305, 40 bytes): it fits the tail. `HQKSEAL1` with 128 bytes does not. Its nonce comes from the name and the content, so it does not hang on good random numbers.
 
-*Limits:* flash can keep an old copy of the key's own block for a while; that copy is sealed under the device's root. The time of one page on a CM5 is not measured.
+*Limits:* flash can keep an old copy of the key's own block for a while; that copy is sealed under the device's root. So a page for people says **"no longer readable by the device"**, never "destroyed". The chip has commands that clear such leftovers (Sanitize); nothing in heqk uses them yet. On a rented machine the provider's copies of the disk are out of reach. The time of one page on a CM5 is not measured.
+
+*The kernel session's answer, 2026-12-30:* it can be built: sealing in place, two generations for the machine and for each tenant, and the factory reset in one step with the numbers of the devices. There is no counter outside of the disk today. **The operator has not decided yet.**
 
 **A question unpacks only the columns it needs** (2026-12-30). It tests packed numbers first and puts together only events that pass. On the Mac, one core, the same 200,000 made-up events, chapters on a disk in memory:
 

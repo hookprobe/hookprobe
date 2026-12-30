@@ -1112,7 +1112,7 @@ The operator accepted ADR 0095 on 2026-12-29. Asked now: a review of `docs/adr/0
 |---|---|---|
 | 1 | Can the kernel give each source of events a number without gaps, 1, 2, 3, that starts anew with each start of the device? | Without it nobody can say how many events are missing. A number whose event was dropped is left out and never given again |
 | 2 | Is there a number for each start of the device that only goes up? | It orders the events of two starts |
-| 3 | Do detections fit the record: device, time, how far the clock is trusted, eight numbers of 32 bits? | Today's record of 24 bytes would go into the eight numbers |
+| 3 | Do detections fit the record: device, time, how far the clock is trusted, eight numbers of 32 bits? | Today's record of 24 bytes would go into the eight numbers. **Added 2026-12-30, open:** the first of the eight says what it is, as a number below 255: the rule of an alert, what an action did, how a sign-in ended. The store keeps rare ones when a device floods it |
 | 4 | The kernel fills in who writes, for which tenant, and whether the writer saw it or concluded it | One queue for each source is enough for that |
 
 **Answered by the kernel session, 2026-12-29 11:41Z:**
@@ -1137,3 +1137,11 @@ The operator accepted ADR 0095 on 2026-12-29. Asked now: a review of `docs/adr/0
 | 3 | How long does one page take on a CM5, sealed and opened? | A question can open hundreds of pages. No figure yet |
 | 4 | Can a factory reset destroy these keys in the same step as the numbers of the devices? | Agreed earlier for the events; with this it is the keys |
 | 5 | Is there a number outside of the disk that only goes up? | Against a whole disk put back as it was. Can wait |
+
+**Answered by the kernel session, 2026-12-30 18:02Z** (answers, not an approval):
+
+1. Yes, in the form of `idstore`; the nonce is a keyed hash over the name and the page.
+2. Yes. It asked how many tenants at most; the Conductor answered with 8, its working figure. Overwriting alone does not prove that an old key is gone from the chip, so nobody writes "destroyed" yet.
+3. No figure yet. A measurement comes with a CM5 run.
+4. Yes, in the same step, the keys first.
+5. Not today. The chip's own counter needs a key that can be written once, which is the operator's decision.
