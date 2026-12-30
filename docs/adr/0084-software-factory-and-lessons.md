@@ -617,6 +617,11 @@ had been told.
    planned things that are already shown; new tests and runs that no claim names. That is the way back: from the films to what
    the product still lacks, and from the product to what could be shown next.
 
+6. **Guides are part of it** (added the same day, asked for by the brand factory). When sign-in over `http://` was closed, no claim
+   said "http", so nothing told the guides, and they sent people to an address that refuses them. The same file now names,
+   for a guide, the code that its steps stand on, and the day when somebody last compared the two. Points 2 to 5 hold for it.
+   `links.py since` does the same for a list of guides that is kept in another repository.
+
 ### Who decides
 A person, as before. Changed code does not make a sentence wrong, and a film stays until somebody has looked. The operator
 alone approves a claim, a film and publishing.
