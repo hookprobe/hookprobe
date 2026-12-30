@@ -22,6 +22,7 @@ import PageHeader from './PageHeader';
 import Drawer from './Drawer';
 import OwnerChangePlan from './OwnerChangePlan';
 import NewDevicesCard from './NewDevicesCard';
+import ForgetDevice from './ForgetDevice';
 import { ownerRules, refreshOwnerRules, checkLabel } from '../store/ownerRules';
 import { traceHref } from '../store/routes';
 
@@ -259,6 +260,7 @@ const NetworkLive: Component<{ path?: string }> = (props) => {
                   </Show>
                 </div>
               </Show>
+              <Show when={!sample() && d().mac}><ForgetDevice mac={d().mac!} name={nameOf(d())} /></Show>
               <a class="l0-link-row" href={traceHref({ device: d().ip })}>Follow this device's traffic →</a>
               <a class="l0-link-row" href="/investigate/queue">See incidents for {d().ip} →</a>
             </>
