@@ -18,7 +18,7 @@ export default async function (t) {
   const now = Math.floor(Date.now() / 1000);
   const F = (o = {}) => ({ id: 'flow:heqk:3:77', ts: now - 40, src_ip: '10.99.0.7', src_port: 51000, dst_ip: '203.0.113.9', dst_port: 443, proto: 'tcp', conn_state: 'active', orig_bytes: 900, resp_bytes: 0, ...o });
   const D = (o = {}) => ({ id: 'det:heqk:5', ts: now - 30, rule_id: 1200113, rule_msg: 'Port scan (DROP, framedrop)', category: 'port_scan', severity: 2, mitre: 'T1046', src_ip: '10.99.0.8', dst_ip: '10.99.0.1', dst_port: 22, confidence: 0.9, ...o });
-  let flows = [F()], dets = [D()], down = false, noIncident = false, noGraph = false, many = false, cutWord, explains = false, asked = [], nodes = [];
+  let flows = [F()], dets = [D()], down = false, noIncident = false, noGraph = false, many = false, cutWord, explains = false, asked = [], nodes = [], walks = [];
   // What the shipping route answers: around an address its rules and targets, around a rule the addresses it fired on.
   const near = (ip, rules, targets) => ({ node: `ip:${ip}`, nodes: [{ id: `ip:${ip}`, type: 'Device', label: ip }, ...targets.map((x) => ({ id: `conn:${x}`, type: 'Connection', label: x })), ...rules.map(([n, l]) => ({ id: `rule:${n}`, type: 'Threat', label: l }))],
     edges: [...targets.map((x) => ({ src: `ip:${ip}`, type: 'connected_to', dst: `conn:${x}` })), ...rules.map(([n]) => ({ src: `rule:${n}`, type: 'detected_on', dst: `ip:${ip}` }))] });
@@ -37,6 +37,7 @@ export default async function (t) {
     if (p.startsWith('/api/incidents/') && noIncident) return r.fulfill(json({}, 503));
     if (p === '/api/capabilities' && explains) return r.fulfill(json({ source: 'manifest', schema: 2, granted: ['ids'], graph_explain: true, denied: {} }));
     if (p === '/api/graph/explain' && u.searchParams.get('det') === '5') return r.fulfill(json({ det: 5, device: 3, address: '10.99.0.1', total: 1, others: 0, served: 1, complete: true, connections: [{ hop: 'own', kind: 'tcp', class: 'observed', port: 22, count: 4 }], asked: [], names: [] }));
+    if (p === '/api/graph/walk' && explains) { walks.push(u.search); return r.fulfill(json({ total: 1, complete: true, next: null, edges: [{ hop: 'own', kind: 'tcp', class: 'observed', confidence_permille: 1000, from: 'd3', to: 'a1', port: 22, count: 4 }] })); }
     if (p === '/api/evidence/graph' && noGraph) return r.fulfill(json({}, 503));
     if (p === '/api/incidents/inc%3Aheqk%3A10.99.0.8') return r.fulfill(json({ id: 'inc:heqk:10.99.0.8', device_ip: '10.99.0.8', explanation: { related_events: ['det:heqk:5'] } }));
     if (p === '/api/network') return r.fulfill(json({ available: true, wan: { up: true, mode: 'dhcp', ip: '192.0.2.44', gateway: '192.0.2.1', vlan: 0, clients: 1 }, lan: { ip: '10.99.0.1', prefix: 24, cidr: '10.99.0.0/24' } }));
@@ -122,6 +123,14 @@ export default async function (t) {
   explains = true;
   await go('/investigate/trace/?id=det:heqk:5', 2200);
   ok(await seen(page.locator('[data-network-history] >> text=TCP port 22, 4 times'), 5000), 'detection: what the graph server holds about this device and address');
+  // The button under the card (#3364) is on this page too. It reads only when pressed, and the journey does not change by it.
+  const reach = page.locator('[data-network-history] [data-device-reach]');
+  const drawn = async () => [await page.locator('.jn').count(), await page.locator('.js').count()].join();
+  const before = await drawn();
+  ok(await vis(reach.locator('button', { hasText: 'Where else did this device try to go?' })) && walks.length === 0, 'detection: the walk of the device is offered, and not asked for before the button is pressed');
+  await reach.locator('button').click();
+  ok(await seen(reach.locator('text=This device started connections to one address. No name is known for it.'), 5000) && walks.join() === '?dev=3&from=0', `detection: the walk is read once, for the device that the answer names (${walks})`);
+  ok(await drawn() === before && before !== '0,0', `detection: the walk is a list under the card, and no step of the journey comes from it (${before})`);
   explains = false;
   noIncident = true;
   await go('/investigate/trace/?incident=inc%3Aheqk%3A10.99.0.8', 2200);

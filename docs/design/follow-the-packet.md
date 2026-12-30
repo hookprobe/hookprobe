@@ -1,6 +1,6 @@
 # Follow the packet: audit, gaps and proposal
 
-- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: nine passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362), the tenth (section 5) follows them. Nothing in `os/kernel` or `os/neuro` is changed.
+- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: ten passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369), the eleventh (section 5) follows them. Nothing in `os/kernel` or `os/neuro` is changed.
 - **Date:** 2026-12-29. Written against `main` at `e76ad0221`.
 - **Governs:** the "Follow the packet" page (`/investigate/trace`). It extends [ADR 0089](../adr/0089-evidence-graph-and-service-contracts.md) and does not replace any part of it.
 - **Kernel work:** asked for separately in [follow-the-packet-kernel-request.md](follow-the-packet-kernel-request.md).
@@ -326,6 +326,11 @@ The classes stay as they were: the page's conclusion is Inferred, the counted by
 the kernel source (`nat.rs`, `apcore.rs`), so that a change there is noticed here. A journey that begins at a detection which the device
 recorded as let through keeps that word: there the device says it itself, of that one frame.
 
+**Eleventh pass, 2026-12-30:** since #3364 (K-NIR and the Conductor) the network history card carries a button, "Where else did this device
+try to go?". The card is on the trace page, so the button is there too, and nothing tested it there. Three browser checks hold it now: it is
+offered and nothing is asked of the device before it is pressed; pressing it reads `GET /api/graph/walk` once, for the device that the answer
+names; and the journey does not change by it, because nothing of the walk is drawn into the journey. No page code is changed.
+
 **Changed outside the new files:** `obsLive.refetch` takes an optional row limit (default as before) and
 `detectLive` exports its read. No API, ontology, kernel or `os/neuro` change.
 
@@ -343,15 +348,15 @@ nothing was looked up, which is right there: the attacker is not a device of the
 
 Sixth pass (#3351): 753 browser checks and 23 live checks passed in CI.
 
-Seventh pass (#3354): 758 browser checks and 23 live checks passed in CI. Eighth pass (#3357): 760 and 23. Ninth pass (#3362): 764 and 23.
+Seventh pass (#3354): 758 browser checks and 23 live checks passed in CI. Eighth pass (#3357): 760 and 23. Ninth pass (#3362): 764 and 23. Tenth pass (#3369): 773 and 23, on the second run: in the first, one check of the home page failed, which looks for the heading once, 0.9 s after the page loads, and loads none of the files of that pass.
 
-Tenth pass: 132 unit tests and 761 browser checks passed, 0 failed, 10 skipped (a Python package is missing on that computer; CI has it).
+Eleventh pass: 132 unit tests and 765 browser checks passed, 0 failed, 10 skipped (a Python package is missing on that computer; CI has it).
 The live spec passes, 9 of 9, on a stand-in that answers like the kernel source; CI runs it against heqk on a pull request. No check here or in
 CI has a graph that holds a connection or a question: QEMU feeds it none. So the rows of the sixth, seventh and eighth pass, and the reading of
 `feed.since_s`, are tested with mocked answers only. That `/api/graph` carries `feed.since_s` on heqk is checked by the kernel's own test
 (`mc-e2e.sh`). The two readers of the ninth pass are tested against answers written from the kernel side's description, not against its code.
 
-The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162, the ninth 73 and the tenth 187. The size of the shipping image with them has not been
+The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162, the ninth 73 and the tenth 187. The eleventh changes no page code. The size of the shipping image with them has not been
 measured here; the kernel build in CI checks it against its limit. **The trace page has not been tried on a CM5.** The network
 history card has, on the incident page, by HomePods: it answered on five of five incidents (#3343).
 
