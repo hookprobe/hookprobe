@@ -242,6 +242,37 @@ class Ideas(Repo):
             self.assertEqual(links.main(["waiting", "--root", self.root]), 0)
         self.assertIn("  weak: scenario 2", out.getvalue())
 
+    def test_a_page_beside_the_scenarios_names_code_too(self):
+        page = links.IDEAS + "worked.md"
+        self.write(page, "# Worked out\n\nMore than fifty (`scan.rs:PORTS`).\n")
+        self.write(".claude/skills/teller/SKILL.md", f"Look at `{SCAN}:verdict`.\n")
+        self.assertEqual(links.written(self.root), {page: ["scan.rs:PORTS"], ".claude/skills/teller/SKILL.md": [f"{SCAN}:verdict"],
+                                                          self.PAGE: ["scan.rs:gone"]})      # what a scenario names is not told twice
+        self.base = self.commit()
+        self.write(SCAN, RUST.replace("= 50", "= 40"))
+        told = links.touched(self.root, self.base)
+        self.assertIn(f"page {page} names PORTS: is what it says still right?", told)
+        self.assertFalse([r for r in told if "teller" in r])              # verdict is what it was
+        self.write(page, "More than forty (`scan.rs:DOORS`).\n")
+        self.assertIn(f"{page}: names scan.rs:DOORS, which is not there", self.check()[1])
+
+    def test_a_new_part_is_noticed(self):
+        self.assertEqual(links.strangers(self.root), [])
+        self.write("brand/voices/one.md", "x\n")
+        self.write("brand/records/people/one.json", {"id": "one"})
+        self.assertEqual(links.strangers(self.root), ["brand/voices/", "brand/records/people/"])
+        after = self.commit()
+        self.assertTrue([r for r in links.touched(self.root, self.base) if r.startswith("brand/voices/ is new")])
+        self.assertEqual(self.check()[0], 0)                              # told, and nothing fails
+        self.base = after
+        self.assertFalse([r for r in links.touched(self.root, self.base) if "is new" in r])
+        rows = "\n".join(links.parts(self.root))
+        self.assertIn("NOT CONNECTED", rows)
+        self.assertRegex(rows, r"brand/storyboards/ +2 ")
+
+    def test_every_real_part_is_known(self):
+        self.assertEqual(links.strangers(ROOT), [])
+
     def test_the_real_pool_is_read(self):
         pool = links.ideas(ROOT)
         self.assertGreater(len(pool), 30)

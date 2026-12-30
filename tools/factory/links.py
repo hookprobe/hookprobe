@@ -10,6 +10,7 @@
     links.py figures --root DIR                the same connections as numbers, for section 10 of the monthly report
     links.py show    --root DIR [ID]           the chain of one claim, or of all
     links.py waiting --root DIR                what waits for a person, in all three factories; and what the films wait for
+    links.py parts   --root DIR                every part of the three factories, how much is in it, and what reads it
     links.py news    --root DIR [--days N]     new tests and new runs on the device that no claim names: what we could say or show next
     links.py since   --root DIR --list FILE    for a list of guides kept elsewhere ({page: {"compared": COMMIT, "code": [FILE:NAME]}}):
                                                which of the named code is not what it was at COMMIT, as JSON
@@ -120,6 +121,68 @@ def scenarios(read, files):
 def ideas(root):
     base = os.path.join(root, IDEAS)
     return scenarios(disk(root), [IDEAS + f for f in os.listdir(base)] if os.path.isdir(base) else [])
+
+
+WRITTEN = ("brand", ".claude/skills")                      # pages that people write by hand and that may name code
+PARTS = {                                                # what reads a part, so that no part is an island. A folder that is not here is told
+    "brand/records/claims/": "tied to code, films, pictures and pages",
+    "brand/records/assets/": "tied to claims by what each picture says",
+    "brand/records/techniques/": "tied to the pages and to the code of the films that they show",
+    "brand/records/references/": "sources of the techniques; tools/brand/library.py reads them",
+    "brand/films/": "each scene is tied to its claim or its code",
+    "brand/storyboards/": "scenarios are tied to claims and code, the other pages to the code they name",
+    "brand/briefs/": "read by tools/brand/make.py",
+    "brand/templates/": "read by tools/brand/export.py and channels.py; their records are in brand/records/assets/",
+    "brand/motion-library/": "pictures of the techniques; tools/brand/library.py compares them",
+    "brand/logo/": "listed in brand/assets.json",
+    "brand/dist/": "made by tools/brand/build.py; gate g0 compares it",
+    ".claude/skills/": "tied to the code they name",
+    "docs/factory/lessons/": "given to each factory run whose files they name, and to the film skills",
+    "tools/factory/types/": "the work that a factory run may do",
+}
+
+
+def pages(read, files):
+    """{page: [FILE:NAME]}: code that a page of the brand or a skill names, outside of the scenarios."""
+    out = {}
+    for path in sorted(f for f in files if f.endswith(".md") and f.startswith(tuple(w + "/" for w in WRITTEN))):
+        text = read(path) or ""
+        for one in IDEA_RX.finditer(text) if path.startswith(IDEAS) else []:
+            if "**Stands on:**" in one.group(3):
+                text = text.replace(one.group(0), "")
+        if named := list(dict.fromkeys(f"{f}:{n}" for f, n in NAMED_RX.findall(text))):
+            out[path] = named
+    return out
+
+
+def written(root):
+    here = [os.path.relpath(os.path.join(at_, n), root).replace(os.sep, "/") for w in WRITTEN for at_, _, names_ in os.walk(os.path.join(root, w)) for n in names_]
+    return pages(disk(root), here)
+
+
+def strangers(root):
+    """Folders of the brand that this file does not know: something new, and nobody is told when the product behind it changes."""
+    have = [f"{base}{d}/" for base in ("brand/", "brand/records/") if os.path.isdir(os.path.join(root, base)) for d in sorted(os.listdir(os.path.join(root, base)))
+            if os.path.isdir(os.path.join(root, base, d)) and not d.startswith(".")]
+    return [d for d in have if d != "brand/records/" and d not in PARTS]
+
+
+def parts(root):
+    """One line for each part: how much is in it, in which states, and what reads it."""
+    out = []
+    for part, reads in PARTS.items():
+        folder = part.split("/")
+        if part == FILMS:
+            things = films(root)
+        elif part.startswith("brand/records/"):
+            things = records(root, folder[2])
+        elif part == IDEAS:
+            things = {f"scenario {n}": {} for n in ideas(root)}
+        else:
+            things = {n: {} for n in os.listdir(os.path.join(root, part)) if not n.startswith((".", "README"))} if os.path.isdir(os.path.join(root, part)) else {}
+        states = collections.Counter(t["state"] for t in things.values() if t.get("state"))
+        out.append(f"{part:30}{len(things):4}  {reads}" + (f" ({', '.join(f'{s} {n}' for s, n in sorted(states.items()))})" if states else ""))
+    return out + [f"{d:30}   ?  NOT CONNECTED: add it to PARTS in tools/factory/links.py, with what reads it" for d in strangers(root)]
 
 
 def whole(read, ref):
@@ -291,8 +354,12 @@ def loose_ideas(root, changed):
     for number, idea in ideas(root).items():
         if idea["file"] in changed:
             out += [f"{idea['file']}: scenario {number} stands on {c}, and there is no such claim" for c in idea["claims"] if c not in claims]
-            out += [f"{idea['file']}: scenario {number} names {ref}, which is not there" for ref in idea["code"] if not (at_ := whole(read, ref)) or code(read, at_) is None]
-    return out
+            out += [f"{idea['file']}: scenario {number} names {ref}, which is not there" for ref in idea["code"] if not there(read, ref)]
+    return out + [f"{page}: names {ref}, which is not there" for page, named in written(root).items() if page in changed for ref in named if not there(read, ref)]
+
+
+def there(read, ref):
+    return bool(at_ := whole(read, ref)) and code(read, at_) is not None
 
 
 def unfounded(root, changed):
@@ -328,11 +395,16 @@ def touched(root, base):
         why = [r.split(":")[1] for r in full if r.split(":")[0] in changed and code(old, r) not in (None, code(new, r))]
         if why and idea["file"] not in changed:
             out.append(f"scenario {number}, {idea['title']} ({', '.join(why)}): is its fact still the same?")
+    for page, named in written(root).items():
+        why = [r.split(":")[1] for r in (whole(old, n) for n in named) if r and r.split(":")[0] in changed and code(old, r) not in (None, code(new, r))]
+        if why and page not in changed:
+            out.append(f"page {page} names {', '.join(why)}: is what it says still right?")
     show = collections.defaultdict(list)                 # one line for each thing: ten techniques can show the same device
     for name, things in moves(root).items():
         for what, value in things.items():
             if f"{MOVES}{name}.json" not in changed and value(old) != value(new):
                 show[what].append(name)
+    out += [f"{d} is new, and nothing connects it yet: add it to PARTS in tools/factory/links.py, with what reads it" for d in strangers(root) if any(f.startswith(d) for f in changed)]
     return out + [f"motion library: {what} is shown by {', '.join(who)}" for what, who in show.items()]
 
 
@@ -490,7 +562,7 @@ def figures(root, days=31):
             "scenes": len(scenes), "loose": [f"{f}/{s.get('id', '?')}" for f, s in scenes if not s.get("proof")],
             "techniques": dict(collections.Counter(r.get("state", "?") for r in records(root, "techniques").values())),
             "waiting": {n: on[n] for n in sorted(on) if claims.get(n, {}).get("status") == "Planned"},
-            "new": {k: len(v) for k, v in new_proof(root, days).items()}}
+            "new": {k: len(v) for k, v in new_proof(root, days).items()}, "strangers": strangers(root)}
 
 
 def show(root, only=None):
@@ -531,7 +603,7 @@ def check(root, base):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("check", "claims", "figures", "show", "news", "since", "waiting"):
+    for name in ("check", "claims", "figures", "show", "news", "since", "waiting", "parts"):
         sub.add_parser(name).add_argument("--root", default=os.path.join(HERE, "..", ".."))
     sub.choices["check"].add_argument("--base", default="")
     sub.choices["claims"].add_argument("--month", required=True)
@@ -552,6 +624,8 @@ def main(argv=None):
             for status, rows in wanted(a.root).items():
                 print(f"\n{status}. A proof here lets a film, a picture or a page say more:")
                 print("\n".join(f"  {n}: {', '.join(on) or 'nobody waits for it'}" for n, on in rows.items()))
+        elif a.cmd == "parts":
+            print("\n".join(parts(a.root)))
         elif a.cmd == "since":
             print(json.dumps(since(a.root, a.list)))
         elif a.cmd == "figures":
