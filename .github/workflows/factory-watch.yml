@@ -113,7 +113,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           set -euo pipefail
-          python3 -I tools/factory/watch.py gaps --root . --part track-check --missed tools/factory/tests/data/track_check_faults.txt > "$RUNNER_TEMP/fixed.json"
+          python3 -I tools/factory/watch.py gaps --root . --part os/rf/track-check --missed tools/factory/tests/data/track_check_faults.txt > "$RUNNER_TEMP/fixed.json"
           python3 -I -c 'import json,sys; f=json.load(open(sys.argv[1]))[0]; print(json.dumps({"issue": {"body": "\n".join(f["body"])}}))' \
             "$RUNNER_TEMP/fixed.json" > "$RUNNER_TEMP/event.json"
           T=os/rf/track-check/tests; mkdir -p "$T"
