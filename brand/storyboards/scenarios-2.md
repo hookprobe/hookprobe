@@ -91,6 +91,8 @@ event (`dga.rs:score`, `dga.rs:DGA_THRESHOLD`). It never blocks. A second check 
 **Never:** "cannot be bypassed", "blocks all ads", "keeps children safe".
 **Take care:** the lines are in a graph, never between dots of the grid. Use the words on the lines that Mission Control uses on its trace page, and read them there before the storyboard is final.
 The claim says "notices": show nothing that is stopped.
+**Check first, before this is worked out:** since 2026-11-10 the code also refuses a connection from a device of the house to a name that its own filter blocks (`ja4.rs:observe`), and
+no claim says so. So "It went there anyway." may be untrue on a device today. The claim and the code must agree before a film is made of this.
 
 ## 19 · Two routers in one house
 
@@ -278,6 +280,7 @@ most one alert an hour for one device (`alerthook.rs`).
 **Techniques:** [`signal-journey`](../records/techniques/signal-journey.json), [`detection-layers`](../records/techniques/detection-layers.json). **Ending:** A.
 **Never:** "sees traffic that does not cross the device", "replaces every router", "faster Wi-Fi".
 **Take care:** this holds for devices on the Wi-Fi of the device. Two devices on a cable behind another switch talk without passing it: do not show those. This film opens scenario 7 well.
+[Worked out](worked-between-two-of-your-own.md).
 
 ---
 
