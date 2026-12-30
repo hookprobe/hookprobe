@@ -1,6 +1,6 @@
 # Follow the packet: audit, gaps and proposal
 
-- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: five passes are in `main` (#3312, #3316, #3325, #3337, #3346), the sixth (section 5) follows them. Nothing in `os/kernel` or `os/neuro` is changed.
+- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: six passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351), the seventh (section 5) follows them. Nothing in `os/kernel` or `os/neuro` is changed.
 - **Date:** 2026-12-29. Written against `main` at `e76ad0221`.
 - **Governs:** the "Follow the packet" page (`/investigate/trace`). It extends [ADR 0089](../adr/0089-evidence-graph-and-service-contracts.md) and does not replace any part of it.
 - **Kernel work:** asked for separately in [follow-the-packet-kernel-request.md](follow-the-packet-kernel-request.md).
@@ -278,8 +278,19 @@ say that the graph starts empty at every start. The live spec now reads the card
   answered or blocked. The sentence about other devices follows the same rule.
 - The count is 16 bits and stops at 65,535 (`touch`, a saturating add). The card says "65535 times or more" there.
 
-The time of the last start (`last_s`) is still left out: it counts seconds since the device started, and the answer does not carry that clock
-(K8 part 6).
+The time of the last start (`last_s`) was still left out then: it counts seconds since the device started, and the answer does not carry that
+clock (K8 part 6).
+
+**Seventh pass, 2026-12-30:** the card says when a connection was last started: "TCP port 443, 12 times, last at 19:02".
+
+- The clock comes from `GET /api/graph` (`feed.since_s`), which is the same tick counter as `last_s` (`graphfeed::now_s`). The page asks for it
+  once per reading, and only when a row has a time to show. A unit test reads both lines in the kernel source, so a change there fails here.
+- The time shown is the browser's clock at the reading, less the age the device counts. It is to the minute, because the two numbers are whole
+  seconds read a moment apart. The device's own time of day is not used, so a device with an unset clock gives the same answer.
+- No time is said when the device gives no clock, when the clock is behind the record (the device started again between the two answers), or when
+  the age is more than the graph can hold (7 days and one sweep).
+- The card is read once and not again, so its last line says when: "as it stood at 19:07".
+- When `/api/graph/explain` carries `now_s` itself (K8 part 6), the page takes that and does not ask the second route.
 
 **Changed outside the new files:** `obsLive.refetch` takes an optional row limit (default as before) and
 `detectLive` exports its read. No API, ontology, kernel or `os/neuro` change.
@@ -296,11 +307,14 @@ The time of the last start (`last_s`) is still left out: it counts seconds since
 Fifth pass (#3346): 752 browser checks and 23 live checks passed in CI, 9 of the live ones on this page. On heqk in QEMU the card answered that
 nothing was looked up, which is right there: the attacker is not a device of the network.
 
-Sixth pass: 126 unit tests and 741 browser checks passed, 0 failed, 10 skipped (a Python package is missing on that computer; CI has it). The live
-spec passes, 9 of 9, on a stand-in that answers like the kernel source; CI runs it against heqk on a pull request. No check here has a graph
-that holds a connection: QEMU feeds it none, so the changed sentences are tested with mocked answers only.
+Sixth pass (#3351): 753 browser checks and 23 live checks passed in CI.
 
-The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80 and the sixth 117. The size of the shipping image with them has not been
+Seventh pass: 127 unit tests and 746 browser checks passed, 0 failed, 10 skipped (a Python package is missing on that computer; CI has it). The
+live spec passes, 9 of 9, on a stand-in that answers like the kernel source; CI runs it against heqk on a pull request. No check here or in CI
+has a graph that holds a connection: QEMU feeds it none. So the rows of the sixth and seventh pass, and the reading of `feed.since_s`, are
+tested with mocked answers only. That `/api/graph` carries `feed.since_s` on heqk is checked by the kernel's own test (`mc-e2e.sh`).
+
+The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117 and the seventh 426. The size of the shipping image with them has not been
 measured here; the kernel build in CI checks it against its limit. **The trace page has not been tried on a CM5.** The network
 history card has, on the incident page, by HomePods: it answered on five of five incidents (#3343).
 
