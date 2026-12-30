@@ -231,7 +231,7 @@ The numbers are `light.bench`, and the example is [`device-at-night`](../../bran
 from the near corner of the processor to the middle of its lid, the dot arrives there, the light answers, and the film is cut to the whole device with the dot on the same spot of the picture.
 It is tested from eight of its pictures at full size and from numbers over all 210: from one picture to the next it changes by 0.11 of 255 in the middle and by 1.1 at most, except at the cut;
 the amber is our amber to the last digit, nothing else in a picture is brighter once the dot is lit, and the dot stands at 39 % and 61 % of the picture before the cut and after it.
-Two things in it are thin: for a second before the cut, and for all of the second shot, nothing happens but the camera coming nearer.
+Two things in it are thin: for a second before the cut, and for all of the second shot, nothing happens but the camera coming nearer. The operator watched it on 2026-12-30 and said that it fits.
 
 The amber dot on the device is our sign for "this is watched". The device has no such lamp. The entry says so, and a film with it says "Illustration" on the screen.
 

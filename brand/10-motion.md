@@ -190,7 +190,7 @@ The amber dot on the device is our sign for "this is watched". The device has no
 
 The numbers are `light` in [`motion.json`](motion.json), and [`film_light.py`](../tools/brand/film_light.py) builds the scene from them. An example of the
 [library](11-motion-library.md) names its light, and `library.py render` draws it that way: [`one-light-at-night`](records/techniques/one-light-at-night.json) is the first one, and [`device-at-night`](records/techniques/device-at-night.json) the second.
-A picture costs about 7 seconds at 1920 by 1080 in `night` and about 5 in `bench`, on the graphics chip, so ten seconds of film take 37 or 27 minutes. The operator saw one still of `night` on 2026-12-30 and asked for it to be built in, then saw the test film and said that it fits. The same day the operator saw one still of `bench` and asked for it to be built in.
+A picture costs about 7 seconds at 1920 by 1080 in `night` and about 5 in `bench`, on the graphics chip, so ten seconds of film take 37 or 27 minutes. The operator saw one still of `night` on 2026-12-30 and asked for it to be built in, then saw the test film and said that it fits. The same day the operator saw one still of `bench`, asked for it to be built in, and said of its test film that it fits.
 No film that is drawn with it is approved, and an example that the operator approved before is drawn as before.
 
 **What the numbers do not say**

@@ -331,7 +331,7 @@
  "light": {
   "about": "How a film is lit when it has to look real. Learned from films that look real: none of them lights its subject from the front, and none of them is evenly bright. Every lamp has one job, and the job stands beside its numbers. `tools/brand/film_light.py` reads every number from here. Lengths are steps of the dot grid in `night`, and millimetres of the device in `bench`",
   "state": "proposed",
-  "seen": "The operator saw one still of `night` on 2026-12-30, said that it fits the brief, and asked for it to be built in. The operator then saw the test film `one-light-at-night` and said that it fits. No film that is drawn with it is approved: that is a decision of its own. The operator saw one still of `bench` on 2026-12-30, said that it fits, and asked for it to be built in",
+  "seen": "The operator saw one still of `night` on 2026-12-30, said that it fits the brief, and asked for it to be built in. The operator then saw the test film `one-light-at-night` and said that it fits. No film that is drawn with it is approved: that is a decision of its own. The operator saw one still of `bench` on 2026-12-30, said that it fits, and asked for it to be built in, then saw the test film `device-at-night` and said that it fits. Nothing is approved by that either",
   "rules": [
    {
     "id": "behind",

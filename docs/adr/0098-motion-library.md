@@ -125,7 +125,7 @@ they looked like the first draft, and then that they did not like the look. The 
 7. **The device has a light of its own.** The operator saw one still of the device beside the picture of today's film, said that it fits, and asked for it to be built in. `light.bench` has the same
    rules and other numbers: the camera, the device and the lamp are on one line, the lamp stands higher than the angle at which the lid would mirror it into the lens, and there is one lamp, because a
    second one changed nothing. The example is [`device-at-night`](../../brand/records/techniques/device-at-night.json), tested from eight of its pictures and from numbers. Its amber dot is our sign and no lamp of the device, so it says
-   "Illustration". The operator has not seen the film yet.
+   "Illustration". The operator saw the film and said that it fits.
 8. **Nothing is approved by this.** `light` is proposed, and the approval of an entry is a decision of its own.
 
 ## Open for the operator
