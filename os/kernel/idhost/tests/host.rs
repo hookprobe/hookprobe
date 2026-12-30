@@ -307,6 +307,12 @@ fn lists_of_passkeys_and_people() {
     assert!(d.sign_in(&pk(13)).is_err()); // Bob's role has ended
     let ana = d.sign_in(&pk(11)).unwrap();
     assert_eq!(d.me(&ana), Ok((1, Role::Viewer)));
+    // their session has the times of an admin all the same
+    d.up += 15 * 60 - 1;
+    assert!(d.me(&ana).is_ok());
+    d.up += 15 * 60;
+    assert_eq!(d.me(&ana), Err(No::Ended(Ended::Idle)));
+    let ana = d.sign_in(&pk(11)).unwrap();
     let now = at(d.up);
     assert_eq!(d.h.people(&ana, here(), now).unwrap().map(|p| p.0).collect::<Vec<_>>(), [1, 3]);
     assert_eq!(keys(&mut d, &ana, Some(3)), Ok(vec![(13, t, true, false)]));

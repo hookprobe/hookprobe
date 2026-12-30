@@ -200,7 +200,9 @@ impl Session {
         if !log.keys(self.user).any(|id| self.by(id)) {
             return Err(Ended::Key);
         }
-        let (most, unused) = limits(role);
+        // An admin who has to confirm the list first is a viewer, but one who may see everybody.
+        let admin = log.users().any(|u| u == (self.user, Role::Admin));
+        let (most, unused) = limits(if admin { Role::Admin } else { role });
         if self.age(time) >= most {
             return Err(Ended::Age);
         }
