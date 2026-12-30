@@ -130,8 +130,8 @@ in `ndwatch.rs`). These rules only write an event.
 ## 21 · The update that went back
 
 **Stands on:** `update-goes-back`, with `signed-start`.
-**In the code:** the device has two places for its software. A new version goes into the one that is not running and gets one trial start. If nobody confirms it, the next start is the old
-version again (`abboot.rs`, `ota.rs:confirm`).
+**In the code:** the device has two places for its software. A new version goes into the one that is not running and gets one trial start. If it does not report in time that it runs well, the next start is the old
+version again (`abboot.rs`, `ota.rs:confirm`). No person has to confirm anything.
 **Before:** an update can turn a small box into a brick. **After:** the new version gets one try. If it fails, the old one is back, and nobody had to come.
 **The idea:** the lit dot has a dark twin beside it. The light moves over for one try, and comes home.
 
@@ -144,7 +144,7 @@ version again (`abboot.rs`, `ota.rs:confirm`).
 **Words:** "A new version arrives." · "It gets one try." · "It does not pass." · "The old one is back. Nobody came."
 **Techniques:** `node.activate`. **Ending:** A, with the approved line "Read every line. Verify every boot."
 **Never:** "updates never fail", "updates itself", "tamper-proof".
-**Take care:** the owner starts an update. Do not show it arriving by itself. A short film, 30 to 45 seconds, without the dive and the floors.
+**Take care:** the owner starts an update. Do not show it arriving by itself. A short film, 30 to 45 seconds, without the dive and the floors. [Worked out](worked-the-update-that-went-back.md).
 
 ## 22 · The setting that undid itself
 
