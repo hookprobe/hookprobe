@@ -22,7 +22,7 @@
     "Which floor holds it"
   ],
   "behaves": "It falls like a thing with weight. Where it goes through, the dots shine and fade. The floor that is done goes dark",
-  "camera": "It sinks with the red point and stops when it is held. The words stand to the left, where the floors have ended",
+  "camera": "It sinks with the red point, and hardly moves any more when it is held. The words stand to the left, where the floors have ended",
   "light": "No lamp. The dots have their own light, and more where it passed",
   "sound": "A lower `note` at each floor, `latch` and `node` when it is held",
   "build": "`detection_layers`: a glow that a Simulation Zone remembers, and words that stand in the space",

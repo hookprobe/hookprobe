@@ -25,7 +25,7 @@
     "How many points",
     "When the wall opens"
   ],
-  "behaves": "The stream has room outside and is narrow inside. Who comes close to the eye makes room, so nothing stands in front of the red one",
+  "behaves": "The stream has room outside and is narrow inside. Who comes close to the eye makes room, so the red one is never hidden: at least half of it is seen in every picture",
   "camera": "It follows the red one at its own pace, through the back wall of the port, which opens",
   "light": "Little light in the port, more on the board. The points have their own light",
   "sound": "`knock`, soft, when the eye goes through the wall. The air of the camera",

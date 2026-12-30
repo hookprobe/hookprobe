@@ -15,7 +15,7 @@
   ],
   "purpose": "These many small things are one event",
   "feels": "First disorder, then: there it is. One can follow it from now on",
-  "looks": "Hundreds of grey motes come from everywhere, turn red as they arrive, and are one ball. The ball sets off, and the motes follow it like a swarm",
+  "looks": "A hundred grey motes come from everywhere, turn red as they arrive, and are one ball. The ball sets off, and the motes follow it like a swarm",
   "use": "when many small tries have one cause, such as the hundred doors of a port scan",
   "avoid": "as an opening for a logo, as weather in the background, or where the motes stand for nothing that was counted",
   "assets": [],
@@ -24,7 +24,7 @@
     "When it is whole, when it leaves"
   ],
   "behaves": "Each mote has a delay of its own, so the form arrives as a swarm. Later each one is behind the head by its own bit, and the lag adds up",
-  "camera": "It goes along, a little late. The ball stays in the right half while it travels",
+  "camera": "It goes along, a little late, and does not stop before the cut. The ball stays in the right half while it travels",
   "light": "From the upper left. The motes have their own colour",
   "sound": "`latch` while they gather, a soft `knock` when it is whole",
   "build": "`particle`: points on a ball, a noise that pushes them away, and a Simulation Zone that remembers how far each one is behind",
@@ -33,8 +33,8 @@
   ],
   "needs": [],
   "reuse": "The number, the form and the way are free. Points can come from a list of real events",
-  "cost": "About one minute for 5 seconds with 720 motes",
-  "brand": "Raspberry, because it is the event. The motes are not the dots of the grid: they may move. State how many tries a mote stands for",
+  "cost": "About one minute for 5 seconds with 100 motes",
+  "brand": "Raspberry, because it is the event. The motes are not the dots of the grid: they may move. In the example one mote is one door that was tried: a hundred of them make a port scan certain (`SCAN_PORTS_CONFIRM`). State what a mote stands for",
   "movements": [
     "scene.transition"
   ],
@@ -46,7 +46,7 @@
     "blender-manual-simulation-zone"
   ],
   "checks": [
-    "One can say what a mote stands for",
+    "One can say what a mote stands for, and their number is the number in the code",
     "The form is whole at one clear moment",
     "No mote is left over where the form was"
   ],
@@ -57,12 +57,12 @@
   },
   "preview": {
     "file": "brand/motion-library/particle.jpg",
-    "sha256": "eafcc246532b2f30b28689eabe2670b255446b4df2d813519dd4a1ea074d4170"
+    "sha256": "ae0d7b681e13c199f010c4ec76e844cb144f925d3392bf5314fa9df87b492131"
   },
   "tested": {
-    "day": "2026-12-29",
+    "day": "2026-12-30",
     "with": "Blender 5.3.0",
-    "code": "ecb21acd26a853a4",
-    "seen": "Grey motes gather into one red ball, and it travels to the right with a tail. No streaks between motes"
+    "code": "30c35ea2be1a3c81",
+    "seen": "Six pictures and every number. A hundred motes, whole at 1.75 s, the ball stays in the right half, the camera moves until the cut, and nothing is left behind. Corrected on 2026-12-30: before, there were 720 motes and the camera stopped in one picture at 4.2 s"
   }
 }
