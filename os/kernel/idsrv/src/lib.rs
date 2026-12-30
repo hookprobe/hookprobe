@@ -175,9 +175,9 @@ impl Srv {
                 w.u64(user).u8(role as u8);
             }
             CMD_ENTER => {
-                let token = has(r.arr())?;
+                let (token, signature) = (has(r.arr())?, has(r.var())?);
                 has(r.end())?;
-                let (user, role) = h.enter(v, time, &token)?;
+                let (user, role) = h.enter(v, signature, time, &token)?;
                 w.u64(user).u8(role as u8);
             }
             CMD_OWNER => {
@@ -282,6 +282,21 @@ impl Srv {
                     w.u64(user).u8(role as u8).u64(confirmed);
                 }
             }
+            CMD_CONFIRMED => {
+                let token = has(r.arr())?;
+                has(r.end())?;
+                if let Some(since) = h.confirmed(&token, v, time)? {
+                    w.u64(since);
+                }
+            }
+            CMD_OWNER_ASKED => {
+                let token = has(r.arr())?;
+                has(r.end())?;
+                if let Some(a) = h.owner_asked(&token, v, time)? {
+                    let from = a.time.saturating_add(heqk_idlog::OWNER_WAIT_SECS);
+                    w.u64(a.by).u64(a.time).u64(from).u64(from.saturating_add(heqk_idlog::OWNER_FINISH_SECS)).raw(&a.key);
+                }
+            }
             CMD_NOT_PERMITTED => {
                 let (user, area) = (has(r.u64())?, has(r.u8())?);
                 has(r.end())?;
@@ -332,6 +347,8 @@ fn operation<'b>(r: &mut R<'b>) -> Option<Op<'b>> {
         OP_REVIEW => Op::Review,
         OP_HARDWARE_ONLY => Op::HardwareOnly,
         OP_NEW_OWNER => Op::NewOwner { key: r.arr()? },
+        OP_ASK_OWNER => Op::AskOwner { key: r.arr()? },
+        OP_KEEP_OWNER => Op::KeepOwner,
         _ => return None,
     })
 }
@@ -417,6 +434,8 @@ fn event_of(e: &Event) -> Ev {
                 What::Reviewed => (WHAT_REVIEWED, 0, 0),
                 What::HardwareOnly => (WHAT_HARDWARE_ONLY, 0, 0),
                 What::NewOwner => (WHAT_NEW_OWNER, 0, 0),
+                What::OwnerAsked => (WHAT_OWNER_ASKED, 0, 0),
+                What::OwnerKept => (WHAT_OWNER_KEPT, 0, 0),
             };
             let less = if *admin_less { F_ADMIN_LESS } else { 0 };
             Ev { what, role, until, whom: *whom, number: *number, flags: F_BY | less, ..by(EV_CHANGED, *author) }

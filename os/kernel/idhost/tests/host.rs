@@ -101,6 +101,8 @@ struct Dev {
     left: Option<u32>,
     steps: u32,
     events: Vec<Event>,
+    /// The signature of the last touch that enrolled somebody.
+    touch: Vec<u8>,
 }
 /// The power is gone.
 #[derive(Debug, PartialEq)]
@@ -108,7 +110,7 @@ struct Dark;
 
 impl Dev {
     fn new() -> Self {
-        let mut d = Dev { h: begin(T, Start::First).unwrap(), note: vec![], db: Db::default(), up: 10, n: 0, left: None, steps: 0, events: vec![] };
+        let mut d = Dev { h: begin(T, Start::First).unwrap(), note: vec![], db: Db::default(), up: 10, n: 0, left: None, steps: 0, events: vec![], touch: vec![] };
         d.run().unwrap();
         d
     }
@@ -219,7 +221,9 @@ impl Dev {
         let (cd, att) = key.create(&c);
         let c = self.h.new_key(v, &cd, &att, at(self.up))?;
         let sig = *ed(invitation).sk.sign(self.h.asked(v).unwrap().0, None);
-        self.writing(v, &Proof::Enrol(sig, key.get(&c).touch()))
+        let a = key.get(&c);
+        self.touch = a.sig.clone();
+        self.writing(v, &Proof::Enrol(sig, a.touch()))
     }
     fn sign_in(&mut self, key: &Pk) -> Result<[u8; 32], No> {
         let (v, r, token) = (here(), self.random(), self.random());
@@ -302,6 +306,13 @@ fn lists_of_passkeys_and_people() {
     assert_eq!((keys(&mut d, &ana, Some(3)), keys(&mut d, &ana, Some(99))), (Ok(vec![(13, t, true, false)]), Ok(vec![])));
     assert_eq!((keys(&mut d, &bob, None), keys(&mut d, &bob, Some(3))), (Ok(vec![(13, t, true, true)]), Ok(vec![(13, t, true, true)])));
     assert_eq!((keys(&mut d, &bob, Some(1)), keys(&mut d, &[9; 32], None)), (Err(No::NotAllowed), Err(No::NotSignedIn)));
+    // since when nobody has confirmed the list: only an admin is told, and asking is no attempt at anything
+    d.run().unwrap();
+    d.events.clear();
+    for _ in 0..20 {
+        assert_eq!((d.h.confirmed(&ana, here(), at(d.up)), d.h.confirmed(&bob, here(), at(d.up))), (Ok(Some(t)), Ok(None)));
+    }
+    assert_eq!((d.h.event(), d.h.confirmed(&[9; 32], here(), at(d.up))), (None, Err(No::NotSignedIn)));
     // nobody has confirmed the list for 90 days: the admin still sees it, and confirms it
     d.up += heqk_idlog::REVIEW_SECS;
     assert!(d.sign_in(&pk(13)).is_err()); // Bob's role has ended
@@ -316,6 +327,7 @@ fn lists_of_passkeys_and_people() {
     let now = at(d.up);
     assert_eq!(d.h.people(&ana, here(), now).unwrap().map(|p| p.0).collect::<Vec<_>>(), [1, 3]);
     assert_eq!(keys(&mut d, &ana, Some(3)), Ok(vec![(13, t, true, false)]));
+    assert_eq!(d.h.confirmed(&ana, here(), now), Ok(Some(t)));
     assert!(d.h.ask_names(&ana, here(), 0, now, &mut buffer()[..]).is_ok());
     // no more than that
     assert_eq!(d.h.ask_record(&ana, here(), 1, now, &mut buffer()[..]), Err(No::NotAllowed));
@@ -338,7 +350,7 @@ fn in_with_the_touch_that_enrolled() {
     };
     let enter = |d: &mut Dev, v: Visitor| {
         let token = d.random();
-        d.h.enter(v, at(d.up), &token).map(|who| (who, token))
+        d.h.enter(v, &d.touch, at(d.up), &token).map(|who| (who, token))
     };
     let (mine, other) = (who(201), who(203));
     let mut d = enrolled();
@@ -350,6 +362,10 @@ fn in_with_the_touch_that_enrolled() {
     while d.h.replied(job, Some(&r), at(d.up)) {}
     d.run().unwrap();
     assert_eq!(enter(&mut d, other), Err(No::NotSignedIn));
+    // somebody who knows the visitor's number, and nothing else
+    for guess in [&[][..], &[0; 70], &d.touch[1..]] {
+        assert_eq!(d.h.enter(mine, guess, at(d.up), &[8; 32]), Err(No::NotSignedIn));
+    }
     d.events.clear();
     let (person, token) = enter(&mut d, mine).unwrap();
     assert_eq!((person, d.h.who(&token, mine, at(d.up))), ((1, Role::Admin), Ok((1, Role::Admin))));
@@ -432,6 +448,46 @@ fn a_new_owner_key() {
     assert_eq!((d.h.owner().copied(), d.h.resume(&ed(1).sk.sign(&end, None)), d.h.resume(&ed(2).sk.sign(&end, None))), (None, false, true));
     d.run().unwrap();
     assert_eq!((d.h.owner().copied(), d.h.health()), (new, Health::Ready));
+}
+
+/// The owner key is lost: everybody sees that a new one is on its way, and it is an alert.
+#[test]
+fn a_lost_owner_key() {
+    let mut d = Dev::two_people();
+    let (ana, bob) = (d.sign_in(&pk(11)).unwrap(), d.sign_in(&pk(13)).unwrap());
+    let asked = |d: &mut Dev, token: &[u8; 32]| d.h.owner_asked(token, here(), at(d.up));
+    assert_eq!((asked(&mut d, &bob), asked(&mut d, &[9; 32])), (Ok(None), Err(No::NotSignedIn)));
+    d.run().unwrap();
+    d.events.clear();
+    let key = *ed(2).pk;
+    d.change(&ana, &pk(11), Op::AskOwner { key }).unwrap();
+    d.run().unwrap();
+    let told = |number, what| Event::Changed { number, by: 1, whom: 1, what, admin_less: false };
+    assert_eq!((&d.events[..], told(5, What::OwnerAsked).alert()), (&[told(5, What::OwnerAsked)][..], true));
+    let waits = heqk_idlog::OwnerAsked { key, by: 1, time: T0 + d.up };
+    assert_eq!((asked(&mut d, &ana), asked(&mut d, &bob)), (Ok(Some(waits)), Ok(Some(waits))));
+    // stopped, and asked for again; a restart does not forget it
+    d.change(&ana, &pk(11), Op::KeepOwner).unwrap();
+    d.run().unwrap();
+    assert_eq!((asked(&mut d, &bob), told(6, What::OwnerKept).alert()), (Ok(None), false));
+    d.change(&ana, &pk(11), Op::AskOwner { key }).unwrap();
+    d.run().unwrap();
+    d.restart();
+    d.run().unwrap();
+    d.up += heqk_idlog::OWNER_WAIT_SECS;
+    d.events.clear();
+    let ana = d.sign_in(&pk(11)).unwrap();
+    assert!(asked(&mut d, &ana).unwrap().is_some());
+    let v = here();
+    let c = d.h.ask_change(&ana, v, Op::NewOwner { key }, at(d.up)).unwrap();
+    let sig = *ed(2).sk.sign(d.h.asked(v).unwrap().0, None);
+    d.writing(v, &Proof::Enrol(sig, pk(11).get(&c).touch())).unwrap();
+    d.run().unwrap();
+    assert_eq!((d.h.owner().copied(), asked(&mut d, &ana)), (Some(key), Ok(None)));
+    assert!(d.events.contains(&told(8, What::NewOwner)) && told(8, What::NewOwner).alert());
+    // that proof is not an enrolment
+    let touch = pk(11).get(&c).sig;
+    assert_eq!(d.h.enter(v, &touch, at(d.up), &[8; 32]), Err(No::NotSignedIn));
 }
 
 /// The power goes after every single step, and again after every step of the restart. Afterwards the change is there, once,

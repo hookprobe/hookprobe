@@ -1,12 +1,13 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # A lost owner key: a way to a new one
 
-**Status:** Proposed 2026-12-30. Nothing of it is built. The operator decides. Belongs to [ADR 0092](../adr/0092-identity-and-access-on-heqk.md), D5.
+**Status:** Choice B is built as proposed below and waits for the operator: merging it is the yes. Not used by any account, and an
+independent look comes before the first one. Belongs to [ADR 0092](../adr/0092-identity-and-access-on-heqk.md), D5.
 
 ## The problem
 
 A customer's owner key is the way back in when all passkeys are gone. We never have it, so we cannot make a new one. Replacing it with the
-old key at hand is a change of its own (`Op::NewOwner`, proposed in #3363). This page is about the case in which the old key is **lost**.
+old key at hand is a change of its own (`Op::NewOwner`, #3363). This page is about the case in which the old key is **lost**.
 
 Losing it does not lock anybody out at once: passkeys go on working. But from then on
 
@@ -33,17 +34,18 @@ unseen for a month. Accounts with "hardware keys only", and so every partner, ke
 
 ## How B would work
 
-1. **Ask.** A permanent admin makes a new owner key. The new key signs, and the admin touches their passkey. With two or more permanent admins
-   it takes two of them.
+1. **Ask.** A permanent admin makes a new owner key and touches their passkey. With two or more permanent admins it takes two of them. The new
+   key itself signs only at the end, so the page has to read its file back before it asks.
 2. **Wait 30 days.** Everybody in the account sees at the top of every page who asked, when, and the day it counts. It raises an alert at
-   the start and again at every sign-in of an admin.
+   the start and at the end.
 3. **Stop it.** Any permanent admin can, with one touch. So can the old owner key, and **any use of the old owner key stops it**: it is not lost.
 4. **Finish.** After the 30 days the new key signs once more and an admin touches again. If nobody does that within 14 days, it is void.
 
 Two more rules close ways around it:
 
-- **It cannot begin within 30 days after an admin was removed or recovered.** Otherwise one admin removes the others first, then asks alone.
-- **It ends when the admin who asked is removed or recovered,** or loses the role.
+- **It cannot begin within 30 days after somebody took anything from an admin:** removed or recovered them, or took their role or one of their
+  passkeys. Otherwise one admin removes the others first, then asks alone.
+- **The same ends a request that is waiting.** Otherwise whoever asked silences the one who could stop it.
 
 ## What it does not solve
 
@@ -58,8 +60,10 @@ Two more rules close ways around it:
 - Ask now and then, while the person is in, whether they still have it. If they have, and only one copy, that is the moment for a second one.
 - Suggest a second passkey on another device.
 
-## If the operator says yes
+## What is built
 
-Two kinds of change (ask, stop) and one more proof for `Op::NewOwner`, in `os/kernel/idlog`; the notice as an event in `os/kernel/idhost`.
-Tests before it is used: each step a second too early and too late, a stop on the last day, a power cut during the wait, both ways around it
-from above, and a clock that jumps. An independent look before the first real account.
+`Op::AskOwner` and `Op::KeepOwner`, and `Op::NewOwner` by an admin, in `os/kernel/idlog`; the events and `Host::owner_asked` for the notice in
+`os/kernel/idhost`; the owner's tool signs both the stop and the end. Tested: each step a second too early and too late, a stop on the last
+day in every way, both ways around it from above, waiting until the other admin has to confirm the list, silencing the other admin during the wait, and a restart during the wait.
+
+Still to do: the notice and the pages, and an independent look before the first real account.

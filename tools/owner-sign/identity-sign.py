@@ -76,9 +76,9 @@ def read(raw: bytes) -> dict:
     if magic != MAGIC:
         raise Bad("this is not a change of people, roles or keys")
     c = {"customer": r.take(16), "number": r.number(), "previous": r.take(32), "time": r.number(), "author": r.number()}
-    if c["author"] != 0:
-        raise Bad(f"this change is to be signed by person {c['author']}, not by the owner")
     kind = r.take(1)[0]
+    if c["author"] != 0 and kind != 11:
+        raise Bad(f"this change is to be signed by person {c['author']}, not by the owner")
     if kind == 1:
         role, key, until = r.role(), r.take(32), r.number()
         c["does"] = f"INVITE a new person (number {c['number']}) as {role}. The invitation ends {when(until)}."
@@ -109,6 +109,10 @@ def read(raw: bytes) -> dict:
     elif kind == 11:
         c["new"] = r.take(32)
         c["does"] = "REPLACE THE OWNER KEY. From now on the old one is worth nothing, and only the new one counts."
+        if c["author"] != 0:
+            c["does"] += f" The old one is said to be lost. Person {c['author']} asked for this at least 30 days ago."
+    elif kind == 13:
+        c["does"] = "KEEP this owner key. Somebody has asked for another one because this one is said to be lost. That stops now."
     else:
         raise Bad(f"the owner key does not sign this kind of change ({kind})")
     if r.at != len(raw):
@@ -200,11 +204,16 @@ def main(argv: list) -> int:
         if keyfile is None:
             return 0
         keys = []
-        if "new" in c:
-            keys.append(new_owner(c, invited))
+        if "new" in c and c["author"] != 0:  # the old key is lost, so only the new one signs
+            if invited is not None:
+                raise Bad("give only the file of the new owner key")
+            keys.append(new_owner(c, keyfile))
         else:
-            same_key(c, invited)
-        keys.insert(0, load(keyfile))
+            if "new" in c:
+                keys.append(new_owner(c, invited))
+            else:
+                same_key(c, invited)
+            keys.insert(0, load(keyfile))
         print("\nType the number of the change to sign it, anything else to stop: ", end="", file=sys.stderr, flush=True)
         if sys.stdin.readline().strip() != str(c["number"]):
             print("Not signed.", file=sys.stderr)

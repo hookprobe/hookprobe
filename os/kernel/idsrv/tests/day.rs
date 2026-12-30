@@ -21,6 +21,8 @@ struct Dev {
     note: Vec<u8>,
     db: Vec<Vec<u8>>,
     events: Vec<Ev>,
+    /// The signature of the last touch that enrolled somebody.
+    touch: Vec<u8>,
     /// The day: command, input, status, answer.
     day: Vec<(u32, Vec<u8>, u32, Vec<u8>)>,
 }
@@ -33,7 +35,7 @@ fn browser(n: u8) -> ([u8; 16], [u8; 16]) {
 
 impl Dev {
     fn new() -> Self {
-        Dev { s: Box::new(Srv::new()), up: 10, n: 0, note: vec![], db: vec![], events: vec![], day: vec![] }
+        Dev { s: Box::new(Srv::new()), up: 10, n: 0, note: vec![], db: vec![], events: vec![], touch: vec![], day: vec![] }
     }
     fn call(&mut self, who: u8, cmd: u32, f: impl FnOnce(&mut W)) -> (u32, Vec<u8>) {
         let (mut i, mut o) = (vec![0u8; IN_MAX], vec![0u8; OUT_MAX]);
@@ -146,6 +148,7 @@ impl Dev {
         let text = self.ok(201, CMD_ASKED, |_| {});
         let sig = *ed(invitation).sk.sign(&text, None);
         let a = key.get(&c);
+        self.touch = a.sig.clone();
         self.ok(201, CMD_APPROVE, |w| {
             w.u8(PROOF_ENROL).raw(&sig);
             put(w, &a);
@@ -297,6 +300,18 @@ fn lists_of_passkeys_and_people() {
     assert_eq!(d.ok(11, CMD_PEOPLE, |w| { w.raw(&ana); }), [&person(1, 4)[..], &t[..], &person(3, 1)[..], &t[..]].concat());
     assert_eq!(d.no(13, CMD_PEOPLE, |w| { w.raw(&bob); }).why, 5);
     assert_eq!(d.call(11, CMD_KEYS, |w| { w.raw(&ana); }).0, ST_BAD_INPUT);
+    assert_eq!(d.ok(11, CMD_CONFIRMED, |w| { w.raw(&ana); }), t);
+    assert!(d.ok(13, CMD_CONFIRMED, |w| { w.raw(&bob); }).is_empty());
+    // the owner key is lost
+    assert!(d.ok(13, CMD_OWNER_ASKED, |w| { w.raw(&bob); }).is_empty());
+    d.change(11, &ana, &pk(11), |w| { w.u8(OP_ASK_OWNER).raw(&*ed(2).pk); });
+    let day = 24 * 3600;
+    let want = [&1u64.to_le_bytes()[..], &t[..], &(T0 + 10 + 30 * day).to_le_bytes()[..], &(T0 + 10 + 44 * day).to_le_bytes()[..], &ed(2).pk[..]].concat();
+    assert_eq!(d.ok(13, CMD_OWNER_ASKED, |w| { w.raw(&bob); }), want);
+    let last = |d: &Dev| d.events.iter().rfind(|e| e.kind == EV_CHANGED).map(|e| (e.what, e.flags & F_ALERT));
+    assert_eq!(last(&d), Some((WHAT_OWNER_ASKED, F_ALERT)));
+    d.change(11, &ana, &pk(11), |w| { w.u8(OP_KEEP_OWNER); });
+    assert_eq!(last(&d), Some((WHAT_OWNER_KEPT, 0)));
 }
 
 /// Not a part of the day either: in with the touch that enrolled, and another owner key.
@@ -308,11 +323,12 @@ fn one_touch_less_and_a_new_owner_key() {
     d.run();
     d.invite(4, 101);
     d.enrol(1, 101, &pk(11));
-    let token = d.random();
-    assert_eq!(d.no(202, CMD_ENTER, |w| { w.raw(&token); }).why, 4); // another browser
-    assert_eq!(d.ok(201, CMD_ENTER, |w| { w.raw(&token); }), person(1, 4));
+    let (token, sig) = (d.random(), d.touch.clone());
+    assert_eq!(d.no(202, CMD_ENTER, |w| { w.raw(&token).var(&sig); }).why, 4); // another browser
+    assert_eq!(d.no(201, CMD_ENTER, |w| { w.raw(&token).var(&sig[1..]); }).why, 4); // without the touch
+    assert_eq!(d.ok(201, CMD_ENTER, |w| { w.raw(&token).var(&sig); }), person(1, 4));
     assert_eq!(d.ok(201, CMD_WHO, |w| { w.raw(&token); }), person(1, 4));
-    assert_eq!(d.no(201, CMD_ENTER, |w| { w.raw(&token); }).why, 4); // once
+    assert_eq!(d.no(201, CMD_ENTER, |w| { w.raw(&token).var(&sig); }).why, 4); // once
     assert_eq!(d.ok(0, CMD_OWNER, |_| {}), *ed(1).pk);
     let c = d.ok(200, CMD_OWNER_CHANGE, |w| {
         w.u8(OP_NEW_OWNER).raw(&*ed(2).pk);

@@ -64,7 +64,8 @@ refused while an admin still has another kind of passkey. After it an admin has 
 chain does not know who is a partner: whoever makes one waits until this change is in that customer's chain.
 
 **One touch less when somebody enrols.** The touch that approves the enrolment also signs the person in: once, in the same browser,
-within two minutes, and only when the enrolment is written.
+within two minutes, and only when the enrolment is written. The browser shows the signature of that touch once more, because another site of the
+same domain could plant a cookie.
 
 ### D3. Roles from ADR 0008, read inside a tenant
 
@@ -88,7 +89,7 @@ many customers.** D9 says where their data is kept.
 | Check again before a dangerous action | A fresh passkey touch for users, roles, keys and blocking |
 | Stop someone now | Ending a user ends all their sessions at once |
 | Emergency access | The owner key, kept offline in two places, tested every 90 days. **Every use raises an alert** |
-| Another owner key | One signed change, by the present owner key, the new one and a permanent admin's touch together. A device always begins with the customer's first owner key and finds in the chain which one counts now. **Not covered:** a lost owner key cannot be replaced; whoever has copied it can first recover an admin with it, so replace it at once; and after a device has lost its note, an old copy of the database would bring the old key back |
+| Another owner key | One signed change, by the present owner key, the new one and a permanent admin's touch together. A device always begins with the customer's first owner key and finds in the chain which one counts now. If the present key is lost, an admin gets another one after 30 days in which every admin and the old key can stop it; not with "hardware keys only" ([how](../design/lost-owner-key-2026-12-30.md)). **Not covered:** a thief with an admin's passkey whom nobody notices for 30 days can keep the account that way; whoever has copied the owner key can first recover an admin with it, so replace it at once; and after a device has lost its note, an old copy of the database would bring the old key back |
 | Review | Every 90 days an admin confirms the list of who can do what, with a touch. Giving a role confirms it as well. Unconfirmed roles end. An unconfirmed admin can still get in, but only to look and to confirm the list, so a customer who forgot is not locked out |
 | Record of what was done | Every change: who, what, before, after |
 

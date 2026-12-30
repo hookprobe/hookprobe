@@ -96,7 +96,7 @@ pub const CMD_ASKED: u32 = 16;
 pub const CMD_APPROVE: u32 = 17;
 pub const PROOF_OWNER: u8 = 0; // signature[64]
 pub const PROOF_TOUCH: u8 = 1; // a touch
-pub const PROOF_ENROL: u8 = 2; // signature[64] + a touch
+pub const PROOF_ENROL: u8 = 2; // signature[64] + a touch; also of the new owner key, after `OP_ASK_OWNER`
 pub const PROOF_NEW_OWNER: u8 = 3; // signature[64] of the present owner key, signature[64] of the new one + an admin's touch
 pub const CMD_WITHDRAW: u32 = 18;
 /// `digest[32]` -> `written:u8`: 0 not known, 1 not in the note yet, 2 it will be, 3 yes
@@ -109,7 +109,8 @@ pub const CMD_RESUME: u32 = 21;
 pub const CMD_ASK_NEW_KEY: u32 = 22;
 /// `user:u64 area:u8`: a role did not allow something elsewhere in the product
 pub const CMD_NOT_PERMITTED: u32 = 23;
-/// `token[32]` -> as `CMD_SIGN_IN`: signed in by the touch that approved one's own enrolment, once it is written
+/// `token[32]` + the signature of the touch that approved one's own enrolment -> as `CMD_SIGN_IN`: signed in by that touch, once it
+/// is written
 pub const CMD_ENTER: u32 = 24;
 /// -> the owner key that counts now, `key[32]` (nothing: not known yet). `CMD_START` always takes the first one.
 pub const CMD_OWNER: u32 = 25;
@@ -122,6 +123,11 @@ pub const KEY_HERE: u8 = 1;
 pub const KEY_COPIES: u8 = 2;
 /// `token[32]` -> for each person `user:u64 role:u8 confirmed:u64`, for an admin, also for one who has to confirm the list
 pub const CMD_PEOPLE: u32 = 27;
+/// `token[32]` -> `confirmed:u64`, since when nobody has confirmed the whole list, for an admin for good (nothing: for others)
+pub const CMD_CONFIRMED: u32 = 28;
+/// `token[32]` -> `by:u64 asked:u64 from:u64 until:u64 key[32]`: a new owner key without the old one, and when it can be finished
+/// (nothing: nobody has asked for one). For everybody who is in.
+pub const CMD_OWNER_ASKED: u32 = 29;
 /// Self-test only: a crash on purpose, after the state was touched.
 pub const CMD_SELFTEST_FAULT: u32 = 99;
 
@@ -134,7 +140,9 @@ pub const OP_RECOVER: u8 = 5; // user:u64 key[32] until:u64
 pub const OP_REMOVE: u8 = 6; // user:u64
 pub const OP_REVIEW: u8 = 7;
 pub const OP_HARDWARE_ONLY: u8 = 8;
-pub const OP_NEW_OWNER: u8 = 9; // key[32], with `CMD_OWNER_CHANGE` and `PROOF_NEW_OWNER` only
+pub const OP_NEW_OWNER: u8 = 9; // key[32], with `CMD_OWNER_CHANGE` and `PROOF_NEW_OWNER`, or after `OP_ASK_OWNER` with `CMD_ASK_CHANGE` and `PROOF_ENROL`
+pub const OP_ASK_OWNER: u8 = 10; // key[32]: the owner key is lost
+pub const OP_KEEP_OWNER: u8 = 11;
 
 /// Who asks (the browser's number and its address, IPv4 as `::ffff:a.b.c.d`) and the two clocks.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -298,6 +306,8 @@ pub const WHAT_REMOVED: u8 = 8;
 pub const WHAT_REVIEWED: u8 = 9;
 pub const WHAT_HARDWARE_ONLY: u8 = 10;
 pub const WHAT_NEW_OWNER: u8 = 11;
+pub const WHAT_OWNER_ASKED: u8 = 12;
+pub const WHAT_OWNER_KEPT: u8 = 13;
 
 pub const ROLE_MAX: u8 = 4;
 
