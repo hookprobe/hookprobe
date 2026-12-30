@@ -11,6 +11,7 @@
  */
 import { type Component, For, Show, createSignal } from 'solid-js';
 import { formatTime, mitreLabel, type IncidentTimelineEvent } from '../store/api';
+import { sourceText } from '../store/sourceName';
 import {
   attackPath, confidencePct, evidenceExport, evidenceRef, exportFileName, triggers,
   type DetectionRowX, type IncidentDetailX,
@@ -45,7 +46,7 @@ export const CaseCard: Component<Props> = (p) => {
   const rows = (): [string, string][] => [
     ['Priority', p.d.priority || '—'],
     ['Action', t()?.action ?? 'Recorded'],
-    ['Asset', p.d.device_ip || '—'],
+    ['Asset', sourceText(p.d.device_ip) || '—'],
     ['Confidence', `${confidencePct(p.d.explanation.confidence)}%`],
     ['Evidence', `${p.d.explanation.evidence} item${p.d.explanation.evidence === 1 ? '' : 's'} · ${ev().recordId ? (ev().verified === true ? 'seal verified' : ev().verified === false ? 'seal FAILED' : 'sealed') : 'sealed on device'}`],
     ['Status', p.d.status || '—'],

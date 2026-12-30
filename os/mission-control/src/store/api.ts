@@ -35,9 +35,12 @@ export async function fetchJson<T>(path: string): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-/** Opens the one shared `/api/stream` SSE connection (detections/incidents/qsecbit deltas). */
+let stream: EventSource | null = null;
+/** The one shared `/api/stream` SSE connection (detections/incidents/qsecbit deltas), opened by the first who asks. A browser
+ *  allows six connections to one device and the device eight in all, so a page must never hold more than one for this. */
 export function openStream(): EventSource {
-  return new EventSource(`${API_BASE}/api/stream`);
+  if (!stream || stream.readyState === EventSource.CLOSED) stream = new EventSource(`${API_BASE}/api/stream`);
+  return stream;
 }
 
 // ── response shapes (mirror heqk's mcstate.rs render_* output exactly) ─────────────────────────
@@ -56,6 +59,8 @@ export interface DetectionRow {
   dst_ip: string;
   dst_port: number;
   confidence: number;
+  /** The hardware address of a device that uses IPv6 only. Its `src_ip` is then a number of the device's own (store/sourceName.ts). */
+  src_device?: string;
 }
 export interface DetectionsResponse {
   count: number;

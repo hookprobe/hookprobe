@@ -50,7 +50,8 @@ interface EnginesResponse {
 export const [engines, setEngines] = createSignal<EngineRow[]>([]);
 export const [enginesStatus, setEnginesStatus] = createSignal<LiveStatus>('loading');
 
-const LIMIT = 200;
+/** All the device keeps (DET_CAP in mcstate.rs). It answers fewer, without saying so, when they do not fit its buffer. */
+const LIMIT = 256;
 
 /** Read the list again (the trace page does this on a timer: a stream that dropped may have missed a row). */
 export async function refetchDetections(): Promise<void> {
