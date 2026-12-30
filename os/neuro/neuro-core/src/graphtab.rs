@@ -464,12 +464,9 @@ impl<const E: usize, const N: usize> GraphTab<E, N> {
     fn node_find(&self, kind: u8, id: u64) -> Option<u16> {
         let (b1, b2) = Self::buckets(kind, id);
         for b in [b1, b2] {
-            #[allow(clippy::needless_range_loop)] // written this way when it was measured on the CM5
-            for s in b * BUCKET..(b + 1) * BUCKET {
-                let n = &self.nodes[s];
-                if n.kind == kind && n.id == id {
-                    return Some(s as u16);
-                }
+            let first = b * BUCKET;
+            if let Some(i) = self.nodes[first..first + BUCKET].iter().position(|n| n.kind == kind && n.id == id) {
+                return Some((first + i) as u16);
             }
         }
         None

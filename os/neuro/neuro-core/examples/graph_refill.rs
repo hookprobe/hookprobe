@@ -73,7 +73,7 @@ fn load(dir: &str) -> Vec<Ev> {
     files.sort();
     let mut raw: Vec<[i64; 4]> = Vec::new();
     for f in files {
-        for r in std::fs::read(f).unwrap().as_chunks::<32>().0.iter() {
+        for r in std::fs::read(f).unwrap().as_chunks::<32>().0 {
             raw.push(std::array::from_fn(|i| i64::from_le_bytes(r[8 * i..8 * i + 8].try_into().unwrap())));
         }
     }
