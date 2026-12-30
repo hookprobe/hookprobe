@@ -19,6 +19,7 @@ and nothing ships from it.
 | `hsde_log` | a damaged disk | it is refused, or every page is read whole; a save after it can be read |
 | `hsde_query` | the one who asks, and a damaged disk | a reason, or an answer whose rows add up and lie in the time asked for; the same answer when the older pages are sealed first |
 | `hsde_catalogue` | a damaged disk (the tag is checked first) | it is refused, or every row holds together and it can go on; a chapter's bytes give segments and notes, or an error |
+| `hsde_round` | a damaged disk (the tag is checked first), when somebody is taken out | it is refused, or the new chapter opens, has nobody who went and every event of the others; doing it again changes nothing |
 | `hsde_segment` | a damaged disk (the segment is authenticated first) | an error, or events that are events; an undamaged one gives back what went in |
 | `hsde_pack` | a damaged disk (the block is authenticated first) | no panic; what is unpacked comes back after packing |
 

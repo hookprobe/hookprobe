@@ -306,6 +306,18 @@ impl Log {
         self.hold = page;
     }
 
+    /// The next save begins a page of its own, as after a start, and the page that was being filled is never written again. `false`: a save or
+    /// a clearing failed and has to be done again first.
+    pub fn turn(&mut self) -> bool {
+        if self.stale || self.clearing > 0 {
+            return false;
+        }
+        if self.at.fill > 0 {
+            (self.at.page, self.at.fill) = (self.at.page + 1, 0);
+        }
+        true
+    }
+
     /// Write zeros over up to `most` of the oldest pages that are kept elsewhere ([`Log::hold`]), and let them go. How many; 0 when
     /// none is left. For when somebody was taken out of the chapters, or a chapter went by age: the log still has those events.
     ///
@@ -339,7 +351,7 @@ impl Log {
         Ok(n)
     }
 
-    fn key(&self, page: u64) -> u64 {
+    pub(crate) fn key(&self, page: u64) -> u64 {
         1 + page % self.ring
     }
 

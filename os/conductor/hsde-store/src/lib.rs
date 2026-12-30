@@ -19,6 +19,7 @@ pub mod intake;
 pub mod log;
 pub mod named;
 pub mod pack;
+pub mod round;
 pub mod probe;
 pub mod seal;
 pub mod segment;

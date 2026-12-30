@@ -140,3 +140,10 @@ path = "fuzz_targets/hsde_segment.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "hsde_round"
+path = "fuzz_targets/hsde_round.rs"
+test = false
+doc = false
+bench = false

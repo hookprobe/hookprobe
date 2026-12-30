@@ -108,7 +108,7 @@ impl<S: Store, K: Seal> Store for Sealed<S, K> {
     }
 }
 
-fn name(thing: u64, page: u64, tenant: Option<u16>) -> Name {
+pub(crate) fn name(thing: u64, page: u64, tenant: Option<u16>) -> Name {
     match tenant {
         Some(tenant) => Name::Chapter { tenant, thing, page },
         None => Name::List { thing, page },
