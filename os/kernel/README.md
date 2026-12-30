@@ -153,6 +153,6 @@ Legend: **Metal** = validated on CM5 (BCM2712) hardware · **QEMU** = validated 
 
 | Feature | Phase | Proves | Validated | Marker |
 |---|---|---|---|---|
-| RTL8111H external PCIe RC1 bring-up — pcie-brcmstb train: RESCAL, SERDES, refclk-MDIO, DIS_PLL_PD, Gen1, tperst; then enumerate | P9 | HEQK trains the external PCIe (RC1 LINK UP, status 0x0003e0bf) and enumerates the RTL8111H at 01:00.0 (vendor/device 0x816810ec) on metal. The long 'won't train' was PHYSICAL — the CM5 was not fully seated in the carrier (Linux failed identically); once reseated it trains. RX datapath (BAR2 MMIO window + ring → IDS, mirrors the GEM) is the remaining step. | **Metal** | [P9] PASS · RTL8111H found |
+| RTL8111H external PCIe RC1 bring-up — pcie-brcmstb train: RESCAL, SERDES, refclk-MDIO, DIS_PLL_PD, Gen1, tperst; then enumerate | P9 | heqk trains the external PCIe (RC1 LINK UP, status 0x0003e0bf) and enumerates the RTL8111H at 01:00.0 (vendor/device 0x816810ec) on metal. The long 'won't train' was PHYSICAL — the CM5 was not fully seated in the carrier (Linux failed identically); once reseated it trains. RX datapath (BAR2 MMIO window + ring → IDS, mirrors the GEM) is the remaining step. | **Metal** | [P9] PASS · RTL8111H found |
 
 <!-- VALIDATION-MATRIX:END -->
