@@ -953,8 +953,10 @@ pub fn flow_scan_verdict(frame: &[u8], src: u32) -> Option<Verdict> {
         crate::ratelimit::syn_scan_observe(src64, meta.dst_port, crate::ratelimit::is_local_ip(dst));
     }
 
-    if crate::ratelimit::is_local_ip(src) || !crate::ratelimit::scan_over_ratelimit(src64) {
-        return None; // the device's own frame (A-03), or below the distinct-port wall (or established) → Observe
+    if crate::ratelimit::is_local_ip(src) || !crate::ratelimit::scan_enforce_frame(src64, flags) {
+        // the device's own frame, below the distinct-port wall (or established), or not a connection
+        // attempt: the wall stops a source's SYNs, never its replies on a connection → Observe
+        return None;
     }
     // The distinct-port wall is crossed with zero establishment. Build the ctx: `for_src`
     // already sources `confirmed` from `scan_confirmed` (>= CONFIRM ports ⇒ durable
@@ -1235,10 +1237,10 @@ pub const RULE_TRUNCATED: u16 = 120; // SG-2: net::parse None -> fail-closed dro
 
 /// M2.3 L2/L3 RESOURCE-SHED (matrix A7 conntrack-saturation / A8 scheduler-pressure / L9
 /// legit-heavy-no-shed) — wired live off the connection stream. Records `src` into the
-/// top-talker census, then sheds IFF a real resource wall is crossed AND `src` is the
-/// dominant top-talker: A7 = flow-table >=80% full, A8 = CPU/scheduler pressure >= the PSI
-/// floor. Identity-BLIND + SELF-REVERTING (windowed top + re-checked every frame → the
-/// source PASSes again the moment the wall clears; L9's legit heavy source in an
+/// top-talker census, then sheds IFF the scheduler-pressure wall is crossed AND `src` is the
+/// dominant top-talker (A8 = CPU/scheduler pressure at or over the PSI floor). A7 (the connection
+/// table 80% full or more) is recorded as an event and drops nothing. Identity-BLIND +
+/// SELF-REVERTING (windowed top + re-checked every frame → the source PASSes again the moment the wall clears; L9's legit heavy source in an
 /// un-saturated table / low-PSI box never fires). mgmt `Allowlisted` floor honored in
 /// `shed_verdict`. Returns `None` (no shed) in the common case.
 pub fn resource_shed_verdict(src: u32) -> Option<Verdict> {
@@ -1247,21 +1249,32 @@ pub fn resource_shed_verdict(src: u32) -> Option<Verdict> {
     }
     let s = src as u64;
     crate::ratelimit::flow_record(s); // top-talker census (windowed → self-reverting)
-    // G34: both triggers below also require `s` to be THE top talker — two atomic loads. Almost every packet
+    // G34: both checks below also require `s` to be THE top talker — two atomic loads. Almost every packet
     // is not, so answer that first and skip the flow-count clock read and the run-queue query (same verdict).
     if !crate::ratelimit::is_top_talker(s) {
         return None;
     }
-    let saturated = crate::ratelimit::saturation_shed(
-        s,
-        crate::ratelimit::flow_count(),
-        crate::ratelimit::flow_table_max(),
-    );
-    let pressured = crate::ratelimit::pressure_shed(s);
-    if saturated || pressured {
-        Some(shed_verdict(RULE_RESOURCE_SHED, src, true))
-    } else {
-        None
+    if crate::ratelimit::pressure_shed(s) {
+        return Some(shed_verdict(RULE_RESOURCE_SHED, src, true));
+    }
+    conn_table_watch(src);
+    None
+}
+
+/// A7: how full the real connection table (the NAT's) is, looked at once per `CONN_LOOK_SECS` (the count walks the
+/// table). Over the wall it raises an observe-only event naming the current top talker. It never drops: the talker
+/// with the most frames is not the one that filled the table, and the table recycles its own entries, per client.
+fn conn_table_watch(src: u32) {
+    const CONN_LOOK_SECS: u64 = 10;
+    static NEXT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+    let now = crate::clock::ticks();
+    if now < NEXT.load(Ordering::Relaxed) {
+        return;
+    }
+    NEXT.store(now.saturating_add(crate::clock::freq().max(1).saturating_mul(CONN_LOOK_SECS)), Ordering::Relaxed);
+    let live = arch_aarch64::nat::live_entries(now) as u64;
+    if crate::ratelimit::table_saturated(live, arch_aarch64::nat::TABLE_SLOTS as u64) {
+        fire(RULE_RESOURCE_SHED, SEV_MED, Verdict::Observe, src);
     }
 }
 

@@ -84,7 +84,7 @@ pub fn reset_cfg_floors() -> Result<(), &'static str> {
     if !store(&mut dev, lo, prev, Anchor { cfg: CfgGens::ZERO, ..p }) {
         return Err("anchor write / readback failed");
     }
-    unsafe { CFG = CfgGens::ZERO };
+    unsafe { (CFG, SAVED) = (CfgGens::ZERO, Saved::Yes) };
     Ok(())
 }
 
@@ -93,20 +93,62 @@ pub fn test_set_cfg(c: CfgGens) {
     unsafe { CFG = c };
 }
 
-/// cfgd committed a bundle: persist its generation as the bundle floor (never lowers it).
-pub fn commit_cfg_floor(g: u64) {
-    let mut n = cfg_gens();
-    if g <= n.cfg_floor {
-        return;
+/// Where the generation floors in force are kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Saved {
+    /// Written and read back, or nothing to write.
+    Yes,
+    /// This image or this card has no place for them (no DataVolume): they last until the restart.
+    NoPlace,
+    /// The write failed. The new floors hold until the restart; after it, an older signed file would pass again.
+    Failed,
+}
+static mut SAVED: Saved = Saved::Yes;
+
+/// The state of the last write of the generation floors (`/api/anchor`).
+pub fn cfg_saved() -> Saved {
+    unsafe { SAVED }
+}
+
+/// Take `n` as the generations in force and write them. After a failed write the next call tries again, also when
+/// nothing changed.
+fn put_cfg(n: CfgGens, save: &mut dyn FnMut(CfgGens) -> Saved) -> Saved {
+    if n == cfg_gens() && cfg_saved() != Saved::Failed {
+        return cfg_saved();
     }
-    n.cfg_floor = g;
     unsafe { CFG = n };
+    let s = save(n);
+    if s == Saved::Failed {
+        arch_aarch64::_print(format_args!(" [ANCHOR] the generation floors could NOT be written: they hold until the restart, then an older signed configuration would be accepted again\n"));
+    }
+    unsafe { SAVED = s };
+    s
+}
+
+/// The floors into the record at `lo`. No valid record there = failed: a new one would look like a first start.
+#[cfg_attr(not(feature = "cm5"), allow(dead_code))]
+fn save_at<D: BlockDev>(dev: &mut D, lo: u64, n: CfgGens) -> Saved {
+    match load(dev, lo) {
+        Some(p) if store(dev, lo, Some(p), Anchor { cfg: n, ..p }) => Saved::Yes,
+        _ => Saved::Failed,
+    }
+}
+
+fn save_cfg(_n: CfgGens) -> Saved {
     #[cfg(all(feature = "cm5", feature = "p15-write"))]
     if let Some((mut dev, lo)) = header_dev() {
-        if let Some(p) = load(&dev, lo) {
-            let _ = store(&mut dev, lo, Some(p), Anchor { cfg: n, ..p });
-        }
+        return save_at(&mut dev, lo, _n);
     }
+    Saved::NoPlace
+}
+
+/// cfgd committed a bundle: persist its generation as the bundle floor (never lowers it).
+pub fn commit_cfg_floor(g: u64) -> Saved {
+    commit_with(g, &mut save_cfg)
+}
+fn commit_with(g: u64, save: &mut dyn FnMut(CfgGens) -> Saved) -> Saved {
+    let n = cfg_gens();
+    put_cfg(CfgGens { cfg_floor: n.cfg_floor.max(g), ..n }, save)
 }
 
 /// The pure acceptance rule: `Err` = below the floor (a replay); `Ok((cur, floor))` = the new pair.
@@ -328,9 +370,13 @@ pub enum CfgTy {
 }
 
 /// ADR 0059 Phase 0.3: check a verified WAN / WIFI generation against its floor and, when accepted, persist the
-/// new (cur, floor). Err = a replay below the floor (the caller refuses the file). A persist failure keeps the
-/// RAM state (the floor still applies this boot) and is reported by the caller's log.
-pub fn accept_cfg(t: CfgTy, g: u64, from_store: bool) -> Result<(), u64> {
+/// new (cur, floor). Err = a replay below the floor (the caller refuses the file). Ok = the file is accepted, and
+/// whether its generation is also on the card: the caller goes on in either case (a device whose card refuses a write
+/// must keep its network), the failure is on the console and in `/api/anchor`.
+pub fn accept_cfg(t: CfgTy, g: u64, from_store: bool) -> Result<Saved, u64> {
+    accept_with(t, g, from_store, &mut save_cfg)
+}
+fn accept_with(t: CfgTy, g: u64, from_store: bool, save: &mut dyn FnMut(CfgGens) -> Saved) -> Result<Saved, u64> {
     let c = cfg_gens();
     let (cur, floor) = match t {
         CfgTy::Wan => (c.wan_cur, c.wan_floor),
@@ -343,23 +389,12 @@ pub fn accept_cfg(t: CfgTy, g: u64, from_store: bool) -> Result<(), u64> {
         return Err(cur);
     }
     let (ncur, nfloor) = accept_gen(cur, floor, g).map_err(|_| floor)?;
-    if (ncur, nfloor) == (cur, floor) {
-        return Ok(());
-    }
     let mut n = c;
     match t {
         CfgTy::Wan => (n.wan_cur, n.wan_floor) = (ncur, nfloor),
         CfgTy::Wifi => (n.wifi_cur, n.wifi_floor) = (ncur, nfloor),
     }
-    unsafe { CFG = n };
-    #[cfg(all(feature = "cm5", feature = "p15-write"))]
-    if let Some((mut dev, lo)) = header_dev() {
-        let prev = load(&dev, lo);
-        if let Some(p) = prev {
-            let _ = store(&mut dev, lo, prev, Anchor { cfg: n, ..p });
-        }
-    }
-    Ok(())
+    Ok(put_cfg(n, save))
 }
 static mut OWNER_GEN: u64 = 0;
 
@@ -509,8 +544,26 @@ pub fn selftest() -> bool {
     unsafe { CFG = CfgGens { wan_cur: 6, wan_floor: 5, ..CfgGens::ZERO } };
     let card = accept_cfg(CfgTy::Wan, 5, false) == Err(6);
     let store_rb = accept_cfg(CfgTy::Wan, 5, true).is_ok() && cfg_gens().wan_floor == 5;
-    unsafe { CFG = saved };
-    let floors = rule && v3 && v2compat && card && store_rb;
+    // a refused write: the generation is accepted and in force, "failed" is reported, the next acceptance writes it even
+    // though nothing changed; a card without a valid record stays "failed" and gets no new one
+    let saved_state = cfg_saved();
+    unsafe { (CFG, SAVED) = (g3, Saved::Yes) };
+    let mut m4 = Mem([[0; 512]; 2]);
+    let none = save_at(&mut m4, 0, g3) == Saved::Failed && m4.0 == [[0; 512]; 2];
+    let w6 = store(&mut m4, 0, None, Anchor { cfg: g3, ..cur });
+    let mut tries = 0;
+    let mut broken = |_: CfgGens| {
+        tries += 1;
+        Saved::Failed
+    };
+    let fail = accept_with(CfgTy::Wan, 11, false, &mut broken) == Ok(Saved::Failed) && cfg_gens().wan_cur == 11 && cfg_saved() == Saved::Failed
+        && commit_with(3, &mut broken) == Saved::Failed && accept_with(CfgTy::Wan, 10, false, &mut broken) == Err(11) && tries == 2;
+    let again = accept_with(CfgTy::Wan, 11, false, &mut |n| save_at(&mut m4, 0, n)) == Ok(Saved::Yes) && cfg_saved() == Saved::Yes
+        && load(&m4, 0).is_some_and(|a| (a.cfg.wan_cur, a.cfg.wan_floor, a.cfg.cfg_floor, a.owner) == (11, 9, 4, Some(p1)));
+    let quiet = accept_with(CfgTy::Wan, 11, false, &mut |_| Saved::Failed) == Ok(Saved::Yes); // nothing to write
+    let lost = none && w6 && fail && again && quiet;
+    unsafe { (CFG, SAVED) = (saved, saved_state) };
+    let floors = rule && v3 && v2compat && card && store_rb && lost;
     let owner_ok = compat && enroll && rotate && weak_refused && persist && scope && floors;
     let pass = table && empty && round && torn && owner_ok;
     arch_aarch64::_print(format_args!(
@@ -519,6 +572,9 @@ pub fn selftest() -> bool {
     arch_aarch64::_print(format_args!(
         " [P-anchor] G46 F1: a small-order owner key (forged R = identity, S = 0) refused at enroll and rotate, and it verifies nothing={}\n",
         weak_refused));
+    arch_aarch64::_print(format_args!(
+        " [P-anchor] a failed write of the generation floors is reported, not lost: the file is accepted, the floor holds and the next acceptance writes it={} | no valid record on the card: failed, and no new record={}\n",
+        fail && again && quiet, none));
     pass
 }
 
@@ -546,9 +602,11 @@ pub fn boot(image: Option<[u8; 32]>) -> (Decision, Option<Anchor>, bool) {
     (d, prev, wrote)
 }
 
-/// A newer signed POLICY generation was accepted: persist it as the floor (never lowers it).
+/// A newer signed POLICY generation was accepted: it is the floor from now on (never lowers it). False = not written,
+/// so it holds until the restart only.
 #[cfg(all(feature = "cm5", feature = "p15-write"))]
 pub fn raise_policy_floor(gen: u64) -> bool {
+    unsafe { FLOOR = FLOOR.max(gen) };
     let Some((mut dev, lo)) = header_dev() else { return false };
     let prev = load(&dev, lo);
     let cur = prev.map_or(0, |a| a.policy_floor);
@@ -556,11 +614,7 @@ pub fn raise_policy_floor(gen: u64) -> bool {
         return true;
     }
     let key = prev.and_then(|a| a.key).or_else(|| effective().flatten());
-    let ok = store(&mut dev, lo, prev, Anchor { key, policy_floor: gen, seq: 0, owner: prev.and_then(|a| a.owner), owner_gen: prev.map_or(0, |a| a.owner_gen), cfg: prev.map_or(CfgGens::ZERO, |a| a.cfg) });
-    if ok {
-        unsafe { FLOOR = gen };
-    }
-    ok
+    store(&mut dev, lo, prev, Anchor { key, policy_floor: gen, seq: 0, owner: prev.and_then(|a| a.owner), owner_gen: prev.map_or(0, |a| a.owner_gen), cfg: prev.map_or(CfgGens::ZERO, |a| a.cfg) })
 }
 
 /// ADR 0058 D3: enroll (rotate = None) or rotate (Some((gen, sig))) the owner key and persist it. The vendor key

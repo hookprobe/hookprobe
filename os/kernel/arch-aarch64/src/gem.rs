@@ -181,23 +181,76 @@ fn nc_desc(phys: usize) -> *mut u32 {
 /// so RP1/GEM DMA can reach system RAM (firmware only set the outbound window).
 const PCIE_RC: usize = 0x10_0012_0000;
 
-/// Program the brcmstb (BCM7712 path) inbound DMA window: map PCIe bus
-/// 0x10_0000_0000 (64 GiB) → system RAM 0x0, via RC_BAR1 + UBUS_BAR1 remap +
-/// SCB_ACCESS_EN. Confirmed vs Linux pcie-brcmstb.c. Returns the pre-write
-/// (RC_BAR1_LO, UBUS_REMAP_LO) so we can see if firmware already set it.
+/// The physical ranges this NIC's DMA uses, all of them: the RX and TX rings with their buffers (and the bench sweep
+/// buffer). The Non-Cacheable window and the PCIe inbound window are built from this list, so a buffer that is not in
+/// it is reachable by neither.
+pub const DMA_REGIONS: usize = 3;
+pub fn dma_regions() -> [crate::mmu_cm5::cm5map::Region; DMA_REGIONS] {
+    use crate::mmu_cm5::cm5map::Region;
+    // together inside the one 2 MiB block the linker script starts them on (20 KiB for the gaps between them
+    // and the 8 KiB sweep buffer of the bench feature `txsweep`)
+    const _: () = assert!(core::mem::size_of::<RxRing>() + core::mem::size_of::<TxRing>() + (20 << 10) <= 2 << 20);
+    [
+        Region { pa: core::ptr::addr_of!(RXRING) as u64, len: core::mem::size_of::<RxRing>() as u64 },
+        Region { pa: core::ptr::addr_of!(TXRING) as u64, len: core::mem::size_of::<TxRing>() as u64 },
+        #[cfg(feature = "txsweep")]
+        Region { pa: core::ptr::addr_of!(SWEEPBUF) as u64, len: core::mem::size_of::<SweepBuf>() as u64 },
+        #[cfg(not(feature = "txsweep"))]
+        Region { pa: 0, len: 0 },
+    ]
+}
+
+/// Program the inbound DMA window of RC2 (RP1): PCIe bus 0x10_0000_0000 + pa → system RAM pa, for the smallest window
+/// that covers this NIC's rings. Returns the pre-write (RC_BAR1_LO, UBUS_REMAP_LO) so we can see if firmware already
+/// set it.
 pub fn pcie_inbound_window() -> (u32, u32) {
-    let rd = |off: usize| unsafe { read_volatile((PCIE_RC + off) as *const u32) };
-    let wr = |off: usize, v: u32| unsafe { write_volatile((PCIE_RC + off) as *mut u32, v) };
+    pcie_inbound(PCIE_RC, "RC2 (GEM)", &dma_regions())
+}
+
+/// Program one brcmstb (BCM7712 path) root complex's inbound DMA window via RC_BAR1 + UBUS_BAR1 remap + SCB_ACCESS_EN
+/// (confirmed vs Linux pcie-brcmstb.c), read it back and compare. If the controller does not hold the narrow window,
+/// the whole 64 GiB is opened as before (the NIC must work) and the console says so. EL1 owns these registers, so this
+/// bounds the device, not a hostile kernel. Returns the pre-write (RC_BAR1_LO, UBUS_REMAP_LO).
+pub(crate) fn pcie_inbound(rc: usize, name: &str, regions: &[crate::mmu_cm5::cm5map::Region]) -> (u32, u32) {
+    use crate::mmu_cm5::cm5map::{inbound_for, inbound_matches, inbound_regs, Inbound, INBOUND_ALL};
+    let rd = |off: usize| unsafe { read_volatile((rc + off) as *const u32) };
+    let wr = |off: usize, v: u32| unsafe { write_volatile((rc + off) as *mut u32, v) };
     let bar1_lo_before = rd(0x402c);
     let ubus_lo_before = rd(0x40ac);
     // SCB_ACCESS_EN (global inbound gate) — RMW.
     wr(0x4008, rd(0x4008) | 0x1000);
-    // RC_BAR1: bus addr 0x10_0000_0000, size field 0x15 (2^36 = 64 GiB). HI first.
-    wr(0x4030, 0x0000_0010);
-    wr(0x402c, 0x0000_0015);
-    // UBUS_BAR1 remap: system target 0x0 + ACCESS_EN(bit0). HI first, LO arms it.
-    wr(0x40b0, 0x0000_0000);
-    wr(0x40ac, 0x0000_0001);
+    let set = |w: Inbound| {
+        let (bar_lo, bar_hi, map_lo, map_hi) = inbound_regs(w);
+        // RC_BAR1: bus address | size code. HI first.
+        wr(0x4030, bar_hi);
+        wr(0x402c, bar_lo);
+        // UBUS_BAR1 remap: system target + ACCESS_EN(bit0). HI first, LO arms it.
+        wr(0x40b0, map_hi);
+        wr(0x40ac, map_lo);
+        let got = (rd(0x402c), rd(0x4030), rd(0x40ac), rd(0x40b0));
+        (got, inbound_matches(w, got))
+    };
+    let want = inbound_for(regions);
+    let (got, ok) = set(want);
+    extern "C" {
+        static __text_start: u8;
+        static __rodata_end: u8;
+    }
+    let (ts, re) = unsafe { (core::ptr::addr_of!(__text_start) as u64, core::ptr::addr_of!(__rodata_end) as u64) };
+    if ok && want.base < re && want.base + (1u64 << want.log2) > ts {
+        crate::_print(format_args!("   [PCIe inbound] {} FAIL: window {:#x} + 2^{} covers kernel code or constants ({:#x}..{:#x})\n", name, want.base, want.log2, ts, re));
+    } else if ok {
+        crate::_print(format_args!(
+            "   [PCIe inbound] {} window {:#x}..{:#x} read back as set, no kernel code or constants in it\n",
+            name, want.base, want.base + (1u64 << want.log2)
+        ));
+    } else {
+        let (_, wide) = set(INBOUND_ALL);
+        crate::_print(format_args!(
+            "   [PCIe inbound] {} FAIL: window {:#x} + 2^{} read back {:#x?}; opened 64 GiB instead (held: {})\n",
+            name, want.base, want.log2, got, wide
+        ));
+    }
     // Defensive: make a stray inbound error return data, not wedge the bridge.
     wr(0x40a4, rd(0x40a4) | (1 << 13) | (1 << 19));
     wr(0x4170, 0xffff_ffff);
@@ -324,6 +377,7 @@ struct RxRing {
     desc: [[u32; DESC_W]; NRX], // 24-byte extended DMA64+PTP descriptors
     buf: [[u8; RXBUF]; NRX],
 }
+#[link_section = ".bss.dma.gem"] // grouped by the linker script, so one small inbound window covers both rings
 static mut RXRING: RxRing = RxRing {
     desc: [[0; DESC_W]; NRX],
     buf: [[0; RXBUF]; NRX],
@@ -361,6 +415,7 @@ struct TxRing {
     desc: [[u32; DESC_W]; NTX], // 24-byte extended DMA64+PTP descriptors
     buf: [[u8; TXBUF]; NTX],
 }
+#[link_section = ".bss.dma.gem"]
 static mut TXRING: TxRing = TxRing {
     desc: [[0; DESC_W]; NTX],
     buf: [[0; TXBUF]; NTX],
@@ -377,6 +432,7 @@ struct SweepBuf {
     b: [u8; 8192],
 }
 #[cfg(feature = "txsweep")]
+#[link_section = ".bss.dma.gem"]
 static mut SWEEPBUF: SweepBuf = SweepBuf { b: [0; 8192] };
 #[cfg(feature = "txsweep")]
 static mut TX_BUF_OVERRIDE: Option<(usize, u64)> = None;
@@ -1075,17 +1131,29 @@ pub fn tx_init() {
     w(GEM, TBQP, ringbus as u32);
 }
 
+static mut TX_OVERSIZE: u32 = 0;
+/// Transmits refused because the frame does not fit a TX buffer.
+pub fn tx_oversize() -> u32 {
+    unsafe { TX_OVERSIZE }
+}
+
 /// Transmit one frame out end0 (synchronous: kick TSTART, poll TX completion).
 /// Returns Some(tx_ctrl) — the completed descriptor status word (USED set) — or
 /// None on timeout. This is the IPS enforcement primitive: the datapath calls it
 /// ONLY for frames whose BPF verdict is PASS; a DROP frame is simply never sent,
 /// so the verdict now acts on the wire instead of only being logged.
 pub fn tx_frame(bytes: &[u8]) -> Option<u32> {
+    // A frame larger than one buffer is refused and counted, never sent cut short (the largest Ethernet frame this
+    // link carries, two VLAN tags included, is 1526 bytes).
+    if bytes.len() > TXBUF {
+        unsafe { TX_OVERSIZE = TX_OVERSIZE.wrapping_add(1) };
+        return None;
+    }
     #[cfg(feature = "gem-async-tx")]
     if txa::on() {
         return txa::send(bytes);
     }
-    let n = bytes.len().min(TXBUF);
+    let n = bytes.len();
     // Advance the slot BEFORE arming so consecutive frames use different descriptors —
     // the whole point of NTX>=2 (see the NTX doc comment).
     let slot = unsafe {

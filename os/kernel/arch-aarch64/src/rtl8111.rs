@@ -343,19 +343,22 @@ pub fn rc1_train() -> RcDiag {
     }
 }
 
-/// Program RC1's INBOUND DMA window (PCIe bus 0x10_0000_0000 → RAM 0x0, 64 GiB).
-/// Byte-for-byte `gem.rs::pcie_inbound_window`, base only differs. Returns the
-/// pre-write (RC_BAR1_LO, UBUS_REMAP_LO) to see if firmware already set it.
+/// The physical ranges this NIC's DMA uses: the RX and TX rings with their buffers.
+pub const DMA_REGIONS: usize = 2;
+pub fn dma_regions() -> [crate::mmu_cm5::cm5map::Region; DMA_REGIONS] {
+    use crate::mmu_cm5::cm5map::Region;
+    // together inside the one 2 MiB block the linker script starts them on (8 KiB for the gap between them)
+    const _: () = assert!(core::mem::size_of::<RxRing>() + core::mem::size_of::<TxRing>() + (8 << 10) <= 2 << 20);
+    [
+        Region { pa: core::ptr::addr_of!(RX) as u64, len: core::mem::size_of::<RxRing>() as u64 },
+        Region { pa: core::ptr::addr_of!(TX) as u64, len: core::mem::size_of::<TxRing>() as u64 },
+    ]
+}
+
+/// Program RC1's INBOUND DMA window: the smallest one that covers this NIC's rings (`gem::pcie_inbound`, base only
+/// differs). Returns the pre-write (RC_BAR1_LO, UBUS_REMAP_LO) to see if firmware already set it.
 pub fn pcie_inbound_window() -> (u32, u32) {
-    let before = (rc_r(0x402c), rc_r(0x40ac));
-    rc_w(0x4008, rc_r(0x4008) | 0x1000); // SCB_ACCESS_EN
-    rc_w(0x4030, 0x0000_0010); // RC_BAR1 HI = upper32(0x10_00000000)
-    rc_w(0x402c, 0x0000_0015); // RC_BAR1 LO = size code 0x15 (2^36 = 64 GiB)
-    rc_w(0x40b0, 0x0000_0000); // UBUS_BAR1 remap HI
-    rc_w(0x40ac, 0x0000_0001); // UBUS_BAR1 remap LO | ACCESS_EN
-    rc_w(0x40a4, rc_r(0x40a4) | (1 << 13) | (1 << 19)); // UBUS_CTRL err-suppress
-    rc_w(0x4170, 0xffff_ffff); // AXI_READ_ERROR_DATA
-    before
+    crate::gem::pcie_inbound(RC1, "RC1 (RTL8111)", &dma_regions())
 }
 
 // --- PCIe config space (indirect index/data) ---------------------------------
@@ -497,18 +500,21 @@ const NRX: usize = 256;
 const NTX: usize = 256;
 const RXBUF: usize = 2048;
 
+/// Page-aligned (the NIC needs 256): the rings' pages hold nothing else, so mapping them Non-Cacheable exposes only them.
 /// 16-byte RTL descriptor: {opts1, opts2, addr_lo, addr_hi}.
-#[repr(C, align(256))]
+#[repr(C, align(4096))]
 struct RxRing {
     desc: [[u32; 4]; NRX],
     buf: [[u8; RXBUF]; NRX],
 }
-#[repr(C, align(256))]
+#[repr(C, align(4096))]
 struct TxRing {
     desc: [[u32; 4]; NTX],
     buf: [[u8; RXBUF]; NTX],
 }
+#[link_section = ".bss.dma.rtl"] // grouped by the linker script, so one small inbound window covers both rings
 static mut RX: RxRing = RxRing { desc: [[0; 4]; NRX], buf: [[0; RXBUF]; NRX] };
+#[link_section = ".bss.dma.rtl"]
 static mut TX: TxRing = TxRing { desc: [[0; 4]; NTX], buf: [[0; RXBUF]; NTX] };
 
 /// Stage 4: reset the MAC, build the RX ring (buffers' bus addrs = phys+offset,
@@ -710,7 +716,7 @@ pub fn poll_rx(i: usize, out: &mut [u8]) -> Option<usize> {
             core::arch::asm!("dsb sy");
             core::ptr::copy_nonoverlapping(bufpa as *const u8, out.as_mut_ptr(), n);
         }
-        result = Some(len);
+        result = Some(n); // the bytes copied: a caller may slice `out` with it
     }
     // Re-arm: set OWN (no doorbell needed for RX).
     unsafe {
@@ -745,6 +751,11 @@ pub fn rx_next(out: &mut [u8]) -> Option<usize> {
 /// Audit B3: transmits refused because the link was down / the descriptor was still NIC-owned.
 static mut TX_NOLINK: u32 = 0;
 static mut TX_BUSY: u32 = 0;
+static mut TX_OVERSIZE: u32 = 0;
+/// Transmits refused because the frame does not fit the TX buffer.
+pub fn tx_oversize() -> u32 {
+    unsafe { TX_OVERSIZE }
+}
 /// Audit B3: (no link, descriptor busy) transmit refusals, for the console beat.
 pub fn tx_refused() -> (u32, u32) {
     unsafe { (TX_NOLINK, TX_BUSY) }
@@ -753,7 +764,12 @@ pub fn tx_refused() -> (u32, u32) {
 /// Stage 5: transmit one frame via TX descriptor 0 + the NPQ doorbell; polls
 /// OWN-cleared. Returns true on completion.
 pub fn tx_frame(frame: &[u8]) -> bool {
-    let n = frame.len().min(RXBUF);
+    // Refused and counted, never sent cut short.
+    if frame.len() > RXBUF {
+        unsafe { TX_OVERSIZE = TX_OVERSIZE.wrapping_add(1) };
+        return false;
+    }
+    let n = frame.len();
     // Audit B3 (2026-12-09): no link, no transmit. With the cable out every reply for an eth1 flow used to spin up to
     // 1,000,000 descriptor reads (the AP loop stalled per frame) and then reuse the buffer the NIC might still own.
     if !link_up() {

@@ -196,11 +196,13 @@ pub use hal::dhcpwire::{client_identity, ClientId};
 /// an unparseable frame — no reply, the client retries). Unset = parse in-kernel with the same `hal::dhcpwire`.
 pub static mut EL0_PARSE: Option<fn(&[u8]) -> Option<hal::dhcpwire::ClientReq>> = None;
 
-/// Audit A1 (2026-12-09): the lease table is keyed on BOOTP `chaddr`; it must be the frame's own source MAC (no
+pub use hal::dhcpwire::src_ok;
+
+/// Audit A1 (2026-12-09): the lease table is keyed on BOOTP `chaddr`; it must be the frame's own source MAC, and one a device can have (no
 /// relay agent sits in front of an AP), or one station could release, renew or claim leases for another. False =
 /// drop it unanswered; the refusal is counted in `chaddr_spoof`. A non-DHCP frame (`mt == 0`) is not judged here.
 pub fn chaddr_ok(eth: &[u8], req: &hal::dhcpwire::ClientReq, out: &mut ApDhcp) -> bool {
-    if req.mt == 0 || eth.len() < 12 || req.cmac[..] == eth[6..12] {
+    if req.mt == 0 || eth.len() < 12 || (req.cmac[..] == eth[6..12] && src_ok(&eth[6..12])) {
         return true;
     }
     out.chaddr_spoof = out.chaddr_spoof.wrapping_add(1);

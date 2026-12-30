@@ -94,6 +94,17 @@ enum Job {
     Install { tag: [u8; 4], now_ms: u64, reason: [u8; 64], rl: usize, job: crate::otaimg::InstallJob },
 }
 static mut JOB: Job = Job::None;
+/// An asynchronous install is copying the checked image out of Staging: nothing else may write Staging until it ends.
+fn installing() -> bool {
+    #[cfg(feature = "p15-write")]
+    // SAFETY: single-threaded (the AP loop).
+    unsafe {
+        matches!(&*core::ptr::addr_of!(JOB), Job::Install { .. })
+    }
+    #[cfg(not(feature = "p15-write"))]
+    false
+}
+const BUSY_INSTALL: &str = "an OS update is being installed: wait for it to finish";
 /// activate's `async=1` (set by the HTTP wrapper only; the management ABI path stays synchronous).
 static ACT_ASYNC: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 fn async_req(body: &[u8]) -> bool {
@@ -438,6 +449,9 @@ fn begin_inner(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<B
     if size.div_ceil(512) > shi - slo {
         return Err("size");
     }
+    if installing() {
+        return Err(BUSY_INSTALL);
+    }
     if up().is_some() {
         return Err("another upload is in flight");
     }
@@ -469,6 +483,9 @@ pub fn chunk(c: &Ctx, query: &str, body: &[u8]) -> Result<u64, &'static str> {
     expire(c.now_ms);
     let id = query.split('&').find_map(|kv| kv.strip_prefix("id=")).and_then(id_of);
     let off: u64 = query.split('&').find_map(|kv| kv.strip_prefix("off=")).and_then(|v| v.parse().ok()).ok_or("off")?;
+    if installing() {
+        return Err(BUSY_INSTALL);
+    }
     let u = mine(c, id)?;
     if u.phase != Phase::Receiving || off != u.got || body.is_empty() || body.len() > CHUNK_MAX || u.got + body.len() as u64 > u.size {
         return Err("chunk out of order or too large");
@@ -836,6 +853,10 @@ fn rollback_inner(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Resul
     let _ = (b1, auth);
     if up().is_some() {
         return Err("an upload is in flight (finish or abort it first)");
+    }
+    // as at activation: while a configuration change is in flight the other half is its last-known-good
+    if ty == Ty::Config && crate::cfgd::busy() {
+        return Err("a configuration change is already in progress");
     }
     // R6 = D (operator 2026-11-12): authorised ONLY by an owner-signed HQMGMT1 envelope (UPLOAD_ROLLBACK) bound to the
     // type code and the generation it rolls back TO. The signature, device, boot and sequence first (nothing touched);

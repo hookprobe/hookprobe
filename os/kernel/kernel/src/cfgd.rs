@@ -397,7 +397,7 @@ pub fn commit<D: BlockDev + ?Sized>(dev: &mut D) -> Result<u64, &'static str> {
             x.trials = 0;
         })
         .map_err(|_| "store write failed")?;
-        crate::anchor::commit_cfg_floor(g);
+        let _ = crate::anchor::commit_cfg_floor(g); // a failed write is on the console and in /api/anchor
     }
     unsafe {
         TRIAL = false;

@@ -23,6 +23,15 @@ const NEIGH_ACTIVE_MS: u64 = 300_000; // a phone holds link-local + stable + tem
 pub const FLOW_N: usize = 256;
 /// Idle timeouts (ms): established flows, and anything else.
 const FLOW_IDLE_MS: u64 = 600_000;
+/// The idle time by protocol: UDP 5 minutes and ICMPv6 1 minute (RFC 6092 REC-14, REC-19), so that finished DNS and QUIC
+/// exchanges do not fill the table.
+fn flow_idle_ms(proto: u8) -> u64 {
+    match proto {
+        17 => 300_000,
+        58 => 60_000,
+        _ => FLOW_IDLE_MS,
+    }
+}
 const NEIGH_IDLE_MS: u64 = 1_800_000;
 pub const LAN_MTU: u32 = 1492;
 
@@ -43,7 +52,12 @@ struct Flow {
     rport: u16,
     seen: u64,
     used: bool,
+    /// The station that started it: a full table is shared out by station, not by address (it holds several).
+    mac: [u8; 6],
 }
+
+/// A flow not yet recorded: local, remote, protocol, local port / id, remote port, the station's MAC.
+type Pending = ([u8; 16], [u8; 16], u8, u16, u16, [u8; 6]);
 
 /// Largest Echo Request body the router answers (an IPv6 minimum-MTU packet's ICMPv6 payload).
 pub const ECHO_MAX: usize = 1280 - 40;
@@ -133,7 +147,7 @@ pub struct V6Lan {
     /// The flow of the last `Forward` — recorded only when the caller `commit`s it (after policy, the
     /// IDS and a successful send). Peer review SEC-M4: recording it inside on_lan let a BLOCKED
     /// outbound SYN open a 10-minute inbound pinhole.
-    pending: Option<([u8; 16], [u8; 16], u8, u16, u16)>,
+    pending: Option<Pending>,
     /// NS throttle (re-review L1): last NS per target (8 slots) + a global per-second budget.
     ns_last: [([u8; 16], u64); 8],
     ns_win: (u64, u32),
@@ -185,7 +199,7 @@ impl V6Lan {
             preferred: 0,
             router_lifetime: 1800,
             neigh: [Neigh { ip: [0; 16], mac: [0; 6], seen: 0 }; NEIGH_N],
-            flows: [Flow { local: [0; 16], remote: [0; 16], proto: 0, lport: 0, rport: 0, seen: 0, used: false }; FLOW_N],
+            flows: [Flow { local: [0; 16], remote: [0; 16], proto: 0, lport: 0, rport: 0, seen: 0, used: false, mac: [0; 6] }; FLOW_N],
             stats: Stats {
                 ra_tx: 0, rs_rx: 0, na_tx: 0, out_fwd: 0, in_fwd: 0, in_icmp_err: 0, drop_no_flow: 0,
                 drop_no_neigh: 0, drop_hop: 0, drop_src: 0, drop_bad: 0, flow_evict: 0, savi_refused: 0, ns_tx: 0, echo_tx: 0,
@@ -329,31 +343,42 @@ impl V6Lan {
         self.neigh.iter().find(|n| n.seen != 0 && n.ip == *ip && now.wrapping_sub(n.seen) < NEIGH_IDLE_MS).map(|n| n.mac)
     }
 
-    fn flow_note(&mut self, local: &[u8; 16], remote: &[u8; 16], proto: u8, lport: u16, rport: u16, now: u64) {
+    /// The entry to reuse in a full table: the least recently used. While one station holds more than three quarters of
+    /// the table it is the least recently used of that station, so no station can push the others out.
+    fn flow_victim(&self) -> usize {
+        // the only station that can hold more than half (majority vote), then its real count
+        let (mut hog, mut votes) = ([0u8; 6], 0usize);
+        for f in self.flows.iter() {
+            match (votes, f.mac == hog) {
+                (0, _) => (hog, votes) = (f.mac, 1),
+                (_, true) => votes += 1,
+                _ => votes -= 1,
+            }
+        }
+        let over = self.flows.iter().filter(|f| f.mac == hog).count() > FLOW_N * 3 / 4;
+        self.flows.iter().enumerate().filter(|(_, f)| !over || f.mac == hog).min_by_key(|(_, f)| f.seen).map_or(0, |(i, _)| i)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn flow_note(&mut self, local: &[u8; 16], remote: &[u8; 16], proto: u8, lport: u16, rport: u16, mac: &[u8; 6], now: u64) {
         let same = |f: &Flow| f.used && f.local == *local && f.remote == *remote && f.proto == proto && f.lport == lport && f.rport == rport;
-        let live = |f: &Flow| f.used && now.wrapping_sub(f.seen) < FLOW_IDLE_MS;
-        // 1. refresh the existing entry; 2. a free or expired slot; 3. evict the least recently seen.
+        let live = |f: &Flow| f.used && now.wrapping_sub(f.seen) < flow_idle_ms(f.proto);
+        // 1. refresh the existing entry; 2. a free or expired slot; 3. `flow_victim`.
         let i = if let Some(i) = self.flows.iter().position(|f| same(f)) {
             i
         } else if let Some(i) = self.flows.iter().position(|f| !live(f)) {
             i
         } else {
             self.stats.flow_evict += 1;
-            let mut j = 0;
-            for (k, f) in self.flows.iter().enumerate() {
-                if f.seen < self.flows[j].seen {
-                    j = k;
-                }
-            }
-            j
+            self.flow_victim()
         };
-        self.flows[i] = Flow { local: *local, remote: *remote, proto, lport, rport, seen: now.max(1), used: true };
+        self.flows[i] = Flow { local: *local, remote: *remote, proto, lport, rport, seen: now.max(1), used: true, mac: *mac };
     }
 
     fn flow_match(&mut self, local: &[u8; 16], remote: &[u8; 16], proto: u8, lport: u16, rport: u16, now: u64) -> bool {
         for f in self.flows.iter_mut() {
             if f.used && f.local == *local && f.remote == *remote && f.proto == proto && f.lport == lport && f.rport == rport
-                && now.wrapping_sub(f.seen) < FLOW_IDLE_MS
+                && now.wrapping_sub(f.seen) < flow_idle_ms(proto)
             {
                 f.seen = now.max(1);
                 return true;
@@ -493,6 +518,10 @@ impl V6Lan {
         if !self.up || f.len() < 54 || f[12] != 0x86 || f[13] != 0xdd || f[14] >> 4 != 6 {
             return LanAction::Ignore;
         }
+        if !hal::dhcpwire::src_ok(&f[6..12]) {
+            self.stats.drop_src += 1; // not an address a device can have: nothing learned, answered or forwarded
+            return LanAction::Drop;
+        }
         let ip = &f[14..];
         let plen = u16::from_be_bytes([ip[4], ip[5]]) as usize;
         // Peer review P1: bound by the caller's output buffer too (an 802.11 MSDU may exceed it). PS-38: and never
@@ -578,7 +607,9 @@ impl V6Lan {
         }
         self.pending = None;
         if let Some((proto, sp, dp)) = ports(ip) {
-            self.pending = Some((src, dst, proto, sp, dp));
+            let mut mac = [0u8; 6];
+            mac.copy_from_slice(&f[6..12]);
+            self.pending = Some((src, dst, proto, sp, dp, mac));
         } else if !(ip[6] == 58) {
             // Extension headers / other protocols: no stateful entry possible -> outbound refused
             // (fail-closed; IPv6 TCP/UDP/ICMPv6 cover the client traffic we serve).
@@ -595,8 +626,8 @@ impl V6Lan {
     /// Record the flow of the last `Forward` — call only once it was allowed by policy, passed the IDS
     /// and was sent. A no-op otherwise.
     pub fn commit(&mut self, now: u64) {
-        if let Some((l, r, p, sp, dp)) = self.pending.take() {
-            self.flow_note(&l, &r, p, sp, dp, now);
+        if let Some((l, r, p, sp, dp, mac)) = self.pending.take() {
+            self.flow_note(&l, &r, p, sp, dp, &mac, now);
         }
     }
 

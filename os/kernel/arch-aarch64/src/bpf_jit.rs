@@ -402,8 +402,8 @@ fn acquire_code_frame() -> usize {
 
 #[cfg(feature = "cm5")]
 fn publish_exec_page(frame: usize) -> usize {
-    // B-9: seal the writable GB0 identity alias RO before exposing RO+X, so the
-    // executable code has no writable alias anywhere (full W^X on metal).
+    // B-9: seal the writable GB0 identity alias RO before exposing RO+X, so no
+    // CPU mapping of the executable code is writable (device DMA is not covered).
     crate::mmu_cm5::jit_seal(frame);
     crate::mmu_cm5::map_kernel_code_page(frame)
 }

@@ -98,6 +98,8 @@ mod el0 {
         probe_at: usize,
     }
     pub static mut SRV: Option<Server> = None;
+    static mut DNS_SHARE: hal::superv::ClientShare = hal::superv::ClientShare::new();
+    static mut DHCP_SHARE: hal::superv::ClientShare = hal::superv::ClientShare::new();
     static mut TRIED: bool = false;
 
     fn alloc() -> usize {
@@ -230,6 +232,23 @@ mod el0 {
             let mut b = [0u8; 4];
             self.read(off, &mut b);
             u32::from_le_bytes(b)
+        }
+        /// `call` for a message a LAN device caused (`key` = that device): each device has a share of the server's
+        /// window, so that one of them cannot use it up for the others. Over its share the message reads as not
+        /// parsed (ST_PANIC, nothing runs, no fault). Enforced where the CPU budget is (metal).
+        pub fn call_for(&mut self, key: u64, cmd: u32, input: &[u8]) -> (u32, usize) {
+            let (share, lim) = if cmd == CMD_DHCP_PARSE {
+                (unsafe { &mut *core::ptr::addr_of_mut!(DHCP_SHARE) }, hal::superv::LANSVC_DHCP_SHARE)
+            } else {
+                (unsafe { &mut *core::ptr::addr_of_mut!(DNS_SHARE) }, hal::superv::LANSVC_DNS_SHARE)
+            };
+            if cfg!(all(feature = "cm5", not(feature = "swifi"))) && !share.admit(crate::superv::now_ms(), key, lim) {
+                return (ST_PANIC, 0);
+            }
+            let t0 = crate::clock::ticks();
+            let r = self.call(cmd, input);
+            share.charge(key, crate::clock::ticks().wrapping_sub(t0).saturating_mul(1_000_000) / crate::clock::freq().max(1));
+            r
         }
         /// One command; `(status, out_len)`. A fault / timeout resets the server and reports ST_PANIC.
         pub fn call(&mut self, cmd: u32, input: &[u8]) -> (u32, usize) {
@@ -515,13 +534,18 @@ pub fn swifi() -> Option<&'static mut el0::Server> {
 
 /// A client DNS query → its question facts (None = not a standard one-question query, or the parser failed).
 pub fn dns_query(dns: &[u8]) -> Option<Q> {
+    dns_query_for(0, dns)
+}
+
+/// `dns_query` for a query of the device `client` (its share of the parser; 0 = not attributed).
+pub fn dns_query_for(client: u32, dns: &[u8]) -> Option<Q> {
     #[cfg(feature = "mctls")]
     if let Some(s) = el0::server() {
         use hal::lansvcabi::*;
         if dns.len() > IN_MAX {
             return None;
         }
-        let (st, n) = s.call(CMD_DNS_QUERY, dns);
+        let (st, n) = s.call_for(client as u64, CMD_DNS_QUERY, dns);
         if st != ST_OK || n < Q_REC_HDR {
             return None;
         }
@@ -536,19 +560,26 @@ pub fn dns_query(dns: &[u8]) -> Option<Q> {
         s.read(OUT_OFF + Q_REC_HDR, &mut q.name[..nl]);
         return Some(q);
     }
+    let _ = client;
     unsafe { IN_KERNEL += 1 };
     crate::dnswire::parse_query(dns)
 }
 
 /// An upstream DNS answer → question name + end + CNAME targets (None = malformed: Shield passes it untouched).
+#[allow(dead_code)] // the service probe and self-tests; absent in partial builds
 pub fn dns_walk(dns: &[u8], w: &mut Walk) -> Option<()> {
+    dns_walk_for(0, dns, w)
+}
+
+/// `dns_walk` for an answer on its way to the device `client` (counted against its share, like its queries).
+pub fn dns_walk_for(client: u32, dns: &[u8], w: &mut Walk) -> Option<()> {
     #[cfg(feature = "mctls")]
     if let Some(s) = el0::server() {
         use hal::lansvcabi::*;
         if dns.len() > IN_MAX {
             return None;
         }
-        let (st, n) = s.call(CMD_DNS_WALK, dns);
+        let (st, n) = s.call_for(client as u64, CMD_DNS_WALK, dns);
         if st != ST_OK || n < WALK_HDR {
             return None;
         }
@@ -577,6 +608,7 @@ pub fn dns_walk(dns: &[u8], w: &mut Walk) -> Option<()> {
         }
         return Some(());
     }
+    let _ = client;
     unsafe { IN_KERNEL += 1 };
     crate::dnswire::walk_answers(dns, w)
 }
@@ -591,7 +623,8 @@ fn dhcp_el0(eth: &[u8]) -> Option<hal::dhcpwire::ClientReq> {
         if eth.len() > IN_MAX {
             return None;
         }
-        let (st, n) = s.call(CMD_DHCP_PARSE, eth);
+        let key = eth.get(6..12).map_or(0, |m| m.iter().fold(0u64, |a, &b| (a << 8) | b as u64)); // the sender's MAC
+        let (st, n) = s.call_for(key, CMD_DHCP_PARSE, eth);
         if st != ST_OK || n != hal::dhcpwire::REC_LEN {
             return None;
         }

@@ -14,6 +14,14 @@ pub enum Syscall {
     // P3/P4: IpcCall, IpcReplyRecv, CapCopy, CapRevoke, UntypedRetype, ...
 }
 
+// --- P3 calls: they name no capability. ---
+pub const SYS_GETVAL: u64 = 2;
+pub const SYS_HELLO: u64 = 3;
+pub const SYS_PRINTVAL: u64 = 4;
+pub const SYS_CAP_IDENTIFY: u64 = 5; // Identify(CPtr): the object type of a cap the caller holds
+pub const SYS_EXIT_USER: u64 = 6; // an EL0 server returns control to the kernel
+pub const SYS_DRIVER_REPORT: u64 = 7; // an EL0 driver reports a value it read from its device
+
 // --- P12 syscall ABI: notification objects + capability pub-sub ---------------
 // Numbers 8..15 are RESERVED for P11 (automation underlay). P12 owns 16..23.
 // Every one is invoked on a CAPABILITY (a CPtr in x0) — the badge is stamped in
@@ -47,3 +55,35 @@ pub const RC_EMPTY: u64 = 2; // nothing to receive (bounded queue empty / word 0
 pub const RC_REVOKED: u64 = 3; // stale (index,generation) — object was destroyed
 pub const RC_NORESOURCE: u64 = 4; // table/quota exhausted, or a second concurrent waiter
 pub const RC_BADARG: u64 = 5; // wrong object type / malformed CPtr
+
+// --- Calls from inside a bounded excursion (ADR 0050 D5) -----------------------------
+/// Every call number of this interface, and what EL0 gets for it inside a bounded excursion: `None` = served as usual,
+/// `Some(x0)` = refused with this value. An excursion is code the kernel borrowed into its own flow. It has no thread
+/// and no CSpace of its own, so a call that names a capability would be checked against the thread that ran last, and a
+/// call that ends or blocks a thread would hit that one. Both kinds are refused. The value is what the call returns
+/// when it finds nothing: identify and an unknown number give u64::MAX, poll gives the empty word.
+pub const EXCURSION_CALLS: [(u64, &str, Option<u64>); 17] = [
+    (SYS_GETVAL, "getval", None),
+    (SYS_HELLO, "hello", None),
+    (SYS_PRINTVAL, "printval", None),
+    (SYS_CAP_IDENTIFY, "cap_identify", Some(u64::MAX)),
+    (SYS_EXIT_USER, "exit_user", None),
+    (SYS_DRIVER_REPORT, "driver_report", None),
+    (SYS_SIGNAL, "signal", Some(RC_DENIED)),
+    (SYS_WAIT, "wait", Some(RC_DENIED)),
+    (SYS_POLL, "poll", Some(0)),
+    (SYS_PUBLISH, "publish", Some(RC_DENIED)),
+    (SYS_RECV, "recv", Some(RC_DENIED)),
+    (SYS_SUBSCRIBE, "subscribe", Some(RC_DENIED)),
+    (SYS_TASK_EXIT, "task_exit", Some(RC_DENIED)),
+    (SYS_CAP_BADGE, "cap_badge", Some(u64::MAX)),
+    (SYS_CALL, "call", Some(RC_DENIED)),
+    (SYS_EP_RECV, "ep_recv", Some(RC_DENIED)),
+    (SYS_REPLY, "reply", Some(RC_DENIED)),
+];
+
+/// The value a call from inside an excursion is refused with; `None` = it is served. A number that is not in the table
+/// is refused.
+pub fn excursion_refusal(num: u64) -> Option<u64> {
+    EXCURSION_CALLS.iter().find(|c| c.0 == num).map_or(Some(u64::MAX), |c| c.2)
+}

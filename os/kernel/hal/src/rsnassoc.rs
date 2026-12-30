@@ -35,6 +35,12 @@ impl AssocRsn {
     pub fn pmkids(&self) -> &[[u8; 16]] {
         &self.pmkid[..(self.n_pmkid as usize).min(PMKIDS)]
     }
+    /// The RSNE of a station that returns with one saved SAE login: AKM 8 and that PMKID.
+    pub fn saved_login(pmkid: &[u8; 16]) -> AssocRsn {
+        let mut r = AssocRsn { akm: AKM_SAE, n_akm: 1, n_pmkid: 1, pmkid: [[0; 16]; PMKIDS] };
+        r.pmkid[0] = *pmkid;
+        r
+    }
 }
 
 fn u16le(b: &[u8], i: usize) -> Option<u16> {
@@ -153,6 +159,10 @@ impl Keying {
             Keying::NotOffered => "AKM not offered by this BSS: reject",
             Keying::StaleView => "stale view after a live security change: refused once to rescan",
         }
+    }
+    /// The answer to [`AssocRsn::saved_login`]: is the PMK of exactly that login still held?
+    pub fn holds_login(&self) -> bool {
+        matches!(self, Keying::SaeFresh | Keying::SaeCached(_))
     }
     /// The deauthentication reason for a refusal; None = key the 4-way.
     pub fn reason(&self) -> Option<u16> {
@@ -293,6 +303,90 @@ pub fn leave_predates_sae(accepted: bool, age_ms: u64) -> bool {
     accepted && age_ms < LEAVE_GRACE_MS
 }
 
+/// How long after a firmware reload a leave does not take the station's saved login off the new firmware's list. The new
+/// firmware does not know the stations: what they still send on their old association is reported as a leave, dozens of
+/// times, before they come back (metal 2026-12-28: both stations' entries were gone that way, and both were refused).
+pub const RELOAD_LEAVE_MS: u64 = 30_000;
+
+/// A leave that belongs to the association before the reload at `reloaded_ms` (0 = no reload in this boot).
+pub fn leave_predates_reload(reloaded_ms: u64, now_ms: u64) -> bool {
+    reloaded_ms != 0 && now_ms.saturating_sub(reloaded_ms) < RELOAD_LEAVE_MS
+}
+
+/// Which stations a reloaded firmware is still to be told are authenticated, and when. Told at the reload itself, it no longer
+/// sends the "not authenticated" (reason 6) that makes one of the two Pi radios log in again: that one stayed away in 6 of 6
+/// runs (metal 2026-12-29). So each station is told once, at the first sign that it is coming back.
+pub struct Returning {
+    e: [([u8; 6], [u8; 16], u8); FwPmksa::MAX],
+    n: usize,
+    since_ms: u64,
+}
+/// The first sign of a station after a reload.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sign {
+    /// Its first login frame.
+    Login,
+    /// The firmware sent it away with this reason.
+    SentAway(u32),
+}
+/// So many "not associated" (reason 7) stand for a station that ignores them: the other Pi radio got 57 to 214 in each of 5
+/// reloads and never a reason 6. The one that heeds reason 6 got it after 5 to 8 of them.
+pub const IGNORED: u8 = 16;
+
+impl Default for Returning {
+    fn default() -> Self {
+        Self::none()
+    }
+}
+impl Returning {
+    pub const fn none() -> Self {
+        Returning { e: [([0; 6], [0; 16], 0); FwPmksa::MAX], n: 0, since_ms: 0 }
+    }
+    /// The firmware was reloaded at `now_ms`; `known` holds the logins that are still good.
+    pub fn after_reload(known: &FwPmksa, now_ms: u64) -> Self {
+        let mut r = Self::none();
+        for ((m, p), o) in known.entries().zip(r.e.iter_mut()) {
+            *o = (*m, *p, 0);
+            r.n += 1;
+        }
+        r.since_ms = now_ms;
+        r
+    }
+    /// `Some(PMKID)`: tell the firmware now. At most once for each station, and only within [`RELOAD_LEAVE_MS`].
+    pub fn sign(&mut self, sta: &[u8; 6], sign: Sign, now_ms: u64) -> Option<[u8; 16]> {
+        if self.n == 0 {
+            return None;
+        }
+        if now_ms.saturating_sub(self.since_ms) >= RELOAD_LEAVE_MS {
+            self.n = 0;
+            return None;
+        }
+        let i = self.e[..self.n].iter().position(|e| e.0 == *sta)?;
+        let now = match sign {
+            Sign::Login | Sign::SentAway(6) => true,
+            Sign::SentAway(7) => {
+                self.e[i].2 += 1;
+                self.e[i].2 >= IGNORED
+            }
+            Sign::SentAway(_) => false,
+        };
+        if !now {
+            return None;
+        }
+        let id = self.e[i].1;
+        self.n -= 1;
+        self.e[i] = self.e[self.n];
+        Some(id)
+    }
+    /// This station is handled another way: it logs in anew, or its login was revoked.
+    pub fn drop(&mut self, sta: &[u8; 6]) {
+        if let Some(i) = self.e[..self.n].iter().position(|e| e.0 == *sta) {
+            self.n -= 1;
+            self.e[i] = self.e[self.n];
+        }
+    }
+}
+
 /// The firmware's PMKSA list (`pmkid_info` is replaced WHOLE on every set: brcmf_pmksa_v1 {npmk, {bssid, pmkid}[]}),
 /// mirrored on the host so one station's PMKSA is added or dropped without touching the others'. Bounded: a full list
 /// replaces the oldest entry.
@@ -317,6 +411,10 @@ impl FwPmksa {
     }
     pub fn is_empty(&self) -> bool {
         self.n == 0
+    }
+    /// The entries, the oldest first.
+    pub fn entries(&self) -> impl Iterator<Item = (&[u8; 6], &[u8; 16])> {
+        self.e[..self.len()].iter().map(|(m, p)| (m, p))
     }
     /// Add / replace `sta`'s PMKSA (moved to the newest place).
     pub fn put(&mut self, sta: &[u8; 6], pmkid: &[u8; 16]) {
@@ -343,6 +441,14 @@ impl FwPmksa {
     }
     pub fn clear(&mut self) {
         *self = FwPmksa::new();
+    }
+    /// Keep the entries `held` says yes to, in order.
+    pub fn retain(&mut self, held: &mut dyn FnMut(&[u8; 6], &[u8; 16]) -> bool) {
+        let mut l = FwPmksa::new();
+        for (m, p) in self.entries().filter(|(m, p)| held(m, p)) {
+            l.put(m, p);
+        }
+        *self = l;
     }
     /// The `pmkid_info` payload: le32 count ‖ {peer[6], pmkid[16]} per entry. `out` >= 4 + 22 * MAX.
     pub fn encode(&self, out: &mut [u8]) -> usize {
@@ -608,6 +714,17 @@ fn pmksa_list_selftest() -> bool {
     l.put(&b, &[0xb; 16]);
     l.put(&a, &[0xc; 16]); // replaced, not duplicated
     ok &= l.len() == 2 && l.encode(&mut o) == 48 && o[0] == 2 && o[4..10] == b && o[26..32] == a && o[32] == 0xc;
+    ok &= l.entries().eq([(&b, &[0xb; 16]), (&a, &[0xc; 16])]);
+    // a saved login that is held stays, one that is not (expired, revoked, another key's id) goes
+    let mut k = FwPmksa { e: l.e, n: l.n };
+    k.retain(&mut |m, p| *m == a && *p == [0xc; 16]);
+    ok &= k.entries().eq([(&a, &[0xc; 16])]) && k.encode(&mut o) == 26;
+    k.retain(&mut |_, _| false);
+    ok &= k.is_empty();
+    let saved = |p: u8, held: u8, fresh: Option<&[u8; 16]>| {
+        decide(Some(&AssocRsn::saved_login(&[p; 16])), OFFER_SAE, fresh, &mut |q| *q == [held; 16]).holds_login()
+    };
+    ok &= saved(1, 1, None) && saved(1, 0, Some(&[1; 16])) && !saved(1, 2, None) && !saved(1, 2, Some(&[2; 16]));
     // dropping one station's PMKSA keeps the other's (the house-check defect: a leave wiped the whole list)
     ok &= l.remove(&a) && !l.remove(&c) && l.len() == 1 && l.encode(&mut o) == 26 && o[4..10] == b && o[10] == 0xb;
     // bounded: the oldest goes
@@ -620,6 +737,24 @@ fn pmksa_list_selftest() -> bool {
     // a leave right after the station's SAE Accepted belongs to its earlier attempt
     ok &= leave_predates_sae(true, 0) && leave_predates_sae(true, LEAVE_GRACE_MS - 1);
     ok &= !leave_predates_sae(true, LEAVE_GRACE_MS) && !leave_predates_sae(false, 0);
+    // leaves right after a reload are from the association before it; without a reload, or later, a leave is a leave
+    ok &= leave_predates_reload(5, 5) && leave_predates_reload(5, 4 + RELOAD_LEAVE_MS);
+    ok &= !leave_predates_reload(5, 5 + RELOAD_LEAVE_MS) && !leave_predates_reload(0, 5);
+    // after a reload: each station once, at its first sign
+    let (x, y, z) = ([1u8; 6], [2u8; 6], [3u8; 6]);
+    let mut k = FwPmksa::new();
+    k.put(&x, &[0x1a; 16]);
+    k.put(&y, &[0x2a; 16]);
+    let mut r = Returning::after_reload(&k, 1000);
+    ok &= (0..8).all(|_| r.sign(&x, Sign::SentAway(7), 1100).is_none());
+    ok &= r.sign(&x, Sign::SentAway(6), 1101) == Some([0x1a; 16]) && r.sign(&x, Sign::SentAway(6), 1102).is_none() && r.sign(&x, Sign::Login, 1103).is_none();
+    ok &= (1..IGNORED).all(|_| r.sign(&y, Sign::SentAway(7), 1200).is_none()) && r.sign(&y, Sign::SentAway(7), 1200) == Some([0x2a; 16]) && r.sign(&y, Sign::Login, 1201).is_none();
+    let mut r = Returning::after_reload(&k, 1000);
+    ok &= r.sign(&y, Sign::SentAway(3), 1001).is_none() && r.sign(&y, Sign::Login, 1002) == Some([0x2a; 16]) && r.sign(&z, Sign::Login, 1003).is_none();
+    r.drop(&x);
+    ok &= r.sign(&x, Sign::Login, 1004).is_none();
+    let mut r = Returning::after_reload(&k, 1000);
+    ok &= r.sign(&x, Sign::Login, 1000 + RELOAD_LEAVE_MS).is_none() && Returning::none().sign(&x, Sign::Login, 0).is_none();
     // 201's argument: reason LE32, the MAC, 2 bytes of tail padding
     ok &= scb_val(2, &[1, 2, 3, 4, 5, 6]) == [2, 0, 0, 0, 1, 2, 3, 4, 5, 6, 0, 0];
     // auth_status: the accepted variant first, the rest in order

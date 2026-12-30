@@ -181,6 +181,10 @@ neuro = ["mcserve", "dep:neuro-dp"]
 # securechannel-host-responder (entropy.rs). Never in a shipping, bench or cloud image.
 qemu-itest = ["mcserve", "securechannel", "p15-write", "arch-aarch64/virtio-rng"]
 mcserve = ["netsvc", "mctls"]
+# EMULATOR TESTS ONLY (tools/mc-e2e.sh and its like): a device without a certificate serves Mission Control over plain HTTP.
+# Without it such a device shows a page that says what is missing, and nobody signs in (operator decision 2026-12-29).
+# Refused at compile time with cm5 / cloud / hboot / apmode / prod (main.rs).
+plainmc = ["mcserve"]
 # M4 GEM↔smoltcp bridge FIRST-LIGHT (metal) — a persistent EL1 smoltcp instance fed from the
 # prod GEM drain loop that answers ARP/ICMP for heqk's own IP on the real wire. Pulls netsvc
 # (smoltcp) into the cm5 build; prod stays byte-identical without it. os-architect design

@@ -37,6 +37,13 @@ class ShippingGuard(unittest.TestCase):
             self.assertIn((crate, feat), sg.active(bad))
             self.assertEqual(self.run_tree(bad), 1, feat)
 
+    def test_kernel_features_are_an_allow_list(self):
+        for feat in ("qemu-itest", "swifi", "wasmhost", "a-feature-added-tomorrow"):
+            bad = CLEAN + f"kernel v0.1.0 (/src/x) |cm5,{feat}|\n"
+            self.assertEqual(self.run_tree(bad), 1, feat)
+        self.assertFalse(sg.ALLOWED_KERNEL & set(sg.FORBIDDEN))
+        self.assertTrue(set(sg.shipping_features().split(",")) <= sg.ALLOWED_KERNEL)
+
     def test_unresolvable_graph_is_never_clean(self):
         self.assertEqual(self.run_tree(""), 2)
         self.assertEqual(self.run_tree("error: package `kernel` not found\n"), 2)
