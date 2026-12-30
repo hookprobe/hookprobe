@@ -356,6 +356,11 @@ test('graph walk: no answer is not an empty graph, and a full answer may have be
   assert.equal(takeAnswer(ask('failed'), 'ip:10.99.0.7', null).failed, null);
   const full = (n: number) => ask(around('10.99.0.7', Array.from({ length: n }, (_, i) => i + 1), [])).opened[0].full;
   assert.deepEqual([full(ANSWER_MAX.rules), full(ANSWER_MAX.rules - 1)], [true, false]);
+  // the device's own word (`truncated`, K6 of the kernel request) goes before the page's reading of the lengths, both ways
+  const opened = (n: number, truncated?: unknown) => ask({ ...around('10.99.0.7', Array.from({ length: n }, (_, i) => i + 1), []), truncated }).opened[0];
+  assert.deepEqual([opened(ANSWER_MAX.rules, false).full, opened(ANSWER_MAX.rules, false).told], [false, true], 'a list as long as it can be, which the device says is whole, is whole');
+  assert.deepEqual([opened(1, true).full, opened(1, true).told], [true, true], 'a short list that the device says it cut was cut');
+  assert.deepEqual([opened(ANSWER_MAX.rules).told, opened(ANSWER_MAX.rules, 'yes').told, opened(ANSWER_MAX.rules, 'yes').full, opened(1, 1).full], [false, false, true, false], 'a word that is not true or false is no word: the lengths decide');
   const kernel = readFileSync(new URL('../../../kernel/kernel/src/mcstate.rs', import.meta.url), 'utf8');
   for (const w of [`[u16; ${ANSWER_MAX.rules}], usize, [(u32, u16); ${ANSWER_MAX.targets}]`, `let mut srcs = [0u32; ${ANSWER_MAX.sources}]`, 'has_address', 'connected_to', 'detected_on']) assert.ok(kernel.includes(w), w);
 });

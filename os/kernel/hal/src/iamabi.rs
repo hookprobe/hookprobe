@@ -97,6 +97,7 @@ pub const CMD_APPROVE: u32 = 17;
 pub const PROOF_OWNER: u8 = 0; // signature[64]
 pub const PROOF_TOUCH: u8 = 1; // a touch
 pub const PROOF_ENROL: u8 = 2; // signature[64] + a touch
+pub const PROOF_NEW_OWNER: u8 = 3; // signature[64] of the present owner key, signature[64] of the new one + an admin's touch
 pub const CMD_WITHDRAW: u32 = 18;
 /// `digest[32]` -> `written:u8`: 0 not known, 1 not in the note yet, 2 it will be, 3 yes
 pub const CMD_WRITTEN: u32 = 19;
@@ -108,6 +109,10 @@ pub const CMD_RESUME: u32 = 21;
 pub const CMD_ASK_NEW_KEY: u32 = 22;
 /// `user:u64 area:u8`: a role did not allow something elsewhere in the product
 pub const CMD_NOT_PERMITTED: u32 = 23;
+/// `token[32]` -> as `CMD_SIGN_IN`: signed in by the touch that approved one's own enrolment, once it is written
+pub const CMD_ENTER: u32 = 24;
+/// -> the owner key that counts now, `key[32]` (nothing: not known yet). `CMD_START` always takes the first one.
+pub const CMD_OWNER: u32 = 25;
 /// Self-test only: a crash on purpose, after the state was touched.
 pub const CMD_SELFTEST_FAULT: u32 = 99;
 
@@ -119,6 +124,8 @@ pub const OP_LEND: u8 = 4; // user:u64 role:u8 until:u64
 pub const OP_RECOVER: u8 = 5; // user:u64 key[32] until:u64
 pub const OP_REMOVE: u8 = 6; // user:u64
 pub const OP_REVIEW: u8 = 7;
+pub const OP_HARDWARE_ONLY: u8 = 8;
+pub const OP_NEW_OWNER: u8 = 9; // key[32], with `CMD_OWNER_CHANGE` and `PROOF_NEW_OWNER` only
 
 /// Who asks (the browser's number and its address, IPv4 as `::ffff:a.b.c.d`) and the two clocks.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -280,6 +287,8 @@ pub const WHAT_LENT: u8 = 6;
 pub const WHAT_RECOVERED: u8 = 7;
 pub const WHAT_REMOVED: u8 = 8;
 pub const WHAT_REVIEWED: u8 = 9;
+pub const WHAT_HARDWARE_ONLY: u8 = 10;
+pub const WHAT_NEW_OWNER: u8 = 11;
 
 pub const ROLE_MAX: u8 = 4;
 

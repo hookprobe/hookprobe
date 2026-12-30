@@ -18,7 +18,8 @@
 //!    `SameSite=Strict`), and take requests only from the site's own origin.
 //!    The token is the caller's own number: put the sign-in on record first, and only then give the token to the browser. If the
 //!    record cannot be written, call [`Host::sign_out`]. So nobody holds a token that works without a record.
-//! 4. Call [`Host::owner_change`] and [`Host::resume`] only for somebody who is at the device or has proven the owner key.
+//! 4. Call [`Host::owner_change`] and [`Host::resume`] only for somebody who is at the device or has proven the owner key:
+//!    the one of [`Host::owner`], which may be a newer one than that of [`Host::start`].
 //! 5. Tell a stranger only "refused". The reasons come out of [`Host::event`]; [`Event::alert`] says which of them somebody
 //!    must be told about at once.
 //! 6. Give the clock only when it is set and a second source agrees, otherwise `None`. Without a clock nobody is in and nothing
@@ -48,7 +49,7 @@
 pub mod record;
 pub mod watch;
 
-use heqk_iam::{Author, Desk, Ended, Refusal, Session, Step, Time, Visitor, Waiting, Why};
+use heqk_iam::{Author, Desk, Ended, Refusal, Session, Step, Time, Visitor, Waiting, Why, ANSWER_SECS};
 use heqk_idlog::{Change, Head, Log, Memory, Op, Proof, Refused, Role, Site, Touch, MAX_RECORD, OWNER};
 use heqk_idstore::{CustomerKey, Kind, Reply, Request, MAX_NAME, SEAL};
 use sha2::{Digest, Sha256};
@@ -179,6 +180,10 @@ pub enum What {
     Recovered,
     Removed,
     Reviewed,
+    /// From now on only hardware keys for admins.
+    HardwareOnly,
+    /// Another owner key counts from now on.
+    NewOwner,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -312,6 +317,13 @@ struct Open {
     session: Session,
 }
 
+/// Somebody who has just enrolled, for [`Host::enter`].
+struct Fresh {
+    visitor: [u8; 16],
+    digest: [u8; 32],
+    session: Session,
+}
+
 /// The site, as a [`Site`] of our own.
 struct Name {
     origin: [u8; MAX_ORIGIN],
@@ -353,6 +365,7 @@ pub struct Host<const U: usize, const K: usize, const Q: usize, const S: usize> 
     /// The store has refused the change once.
     refused: bool,
     sessions: [Option<Open>; S],
+    fresh: Option<Fresh>,
     second: Option<Waiting>,
     pending: Option<Pending>,
     /// Its record, as the store and the note get it.
@@ -383,6 +396,8 @@ fn told(c: &Change) -> (u64, What) {
         Op::Recover { user, .. } => (user, What::Recovered),
         Op::RemoveUser { user } => (user, What::Removed),
         Op::Review => (c.author, What::Reviewed),
+        Op::HardwareOnly => (c.author, What::HardwareOnly),
+        Op::NewOwner { .. } => (c.author, What::NewOwner),
     }
 }
 
@@ -418,6 +433,7 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
             retry: 0,
             refused: false,
             sessions: [const { None }; S],
+            fresh: None,
             second: None,
             pending: None,
             sealed: [0; heqk_idstore::MAX_RECORD],
@@ -429,7 +445,7 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
         }
     }
 
-    /// Once. `false`: it has started already, the site's name is longer than [`MAX_ORIGIN`], or this is not a note of this customer. Raise an alert then; it stays empty, and
+    /// `owner`: the customer's FIRST owner key, always. Once. `false`: it has started already, the site's name is longer than [`MAX_ORIGIN`], or this is not a note of this customer. Raise an alert then; it stays empty, and
     /// may be started without the note.
     pub fn start(&mut self, tenant: [u8; 16], owner: [u8; 32], site: Site, key: CustomerKey, start: Start) -> bool {
         let Some(site) = Name::new(site) else { return false };
@@ -510,6 +526,11 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
         self.state = State::Load;
         self.tell(Event::Resumed(head.number));
         true
+    }
+
+    /// The owner key that counts now. `None`: not known yet.
+    pub fn owner(&self) -> Option<&[u8; 32]> {
+        self.complete.then(|| self.log.owner()).flatten()
     }
 
     // ------------------------------------------------------------ what the caller does for it
@@ -825,6 +846,26 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
         self.known()?;
         let r = self.desk.sign_in(&mut self.log, v, touch, time, &self.site.get());
         let (session, role) = self.no(r, v, time)?;
+        self.admit(session, role, v, time, token)
+    }
+
+    /// Sign in with the touch that approved one's own enrolment, instead of one more: once, from the same browser, within
+    /// [`ANSWER_SECS`] of it, and only after the change is written ([`No::Busy`] until then: ask again). `token`: as in
+    /// [`sign_in`](Self::sign_in). [`No::NotSignedIn`]: sign in the usual way.
+    pub fn enter(&mut self, v: Visitor, time: Time, token: &[u8; 32]) -> Result<(u64, Role), No> {
+        self.known()?;
+        let Some(fresh) = self.fresh.as_ref().filter(|f| f.visitor == v.id() && f.session.age(time) < ANSWER_SECS) else { return Err(No::NotSignedIn) };
+        if self.pending.is_some_and(|p| p.digest == fresh.digest) {
+            return Err(No::Busy);
+        }
+        let mut session = fresh.session;
+        let role = session.check(&self.log, time).map_err(No::Ended)?;
+        let who = self.admit(session, role, v, time, token)?;
+        self.fresh = None;
+        Ok(who)
+    }
+
+    fn admit(&mut self, session: Session, role: Role, v: Visitor, time: Time, token: &[u8; 32]) -> Result<(u64, Role), No> {
         let user = session.user;
         if self.on_the_way_out(user) {
             return Err(No::Busy);
@@ -874,6 +915,7 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
         for slot in self.sessions.iter_mut().filter(|s| s.as_ref().is_some_and(|s| s.session.user == user)) {
             *slot = None;
         }
+        self.fresh.take_if(|f| f.session.user == user);
         self.tell(Event::SignedOut(user));
         Ok(())
     }
@@ -1013,12 +1055,16 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
             return Ok(Accepted::WaitsForSecond);
         }
         let adds = matches!(change.op, Op::AddKey { .. });
+        let enrolled = Session::enrolled(&change, time);
         let whom = takes(&change);
         // It always has room: checked above.
         let len = self.key.as_ref().and_then(|k| k.seal(Kind::Change, &self.tenant, change.number, record, &mut self.sealed)).ok_or(SPACE)?;
         self.pending = Some(Pending { digest, whom, len });
         (self.second, self.retry, self.refused) = (None, 0, false);
         self.state = State::Keep(Then::Write);
+        if let Some(session) = enrolled {
+            self.fresh = Some(Fresh { visitor: v.id(), digest, session });
+        }
         if adds {
             self.saw(Seen::KeyAdded(by), v, time);
         }

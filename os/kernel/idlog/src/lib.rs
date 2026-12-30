@@ -15,8 +15,13 @@
 //!   account for themselves, and ask for the role back;
 //! * the admin role is given only to somebody who has enrolled, never to an open invitation;
 //! * so nobody raises their own role, not even through another person's number;
-//! * an admin has only keys that cannot be synced (as far as the key says so, see `heqk_passkey`);
+//! * any passkey does, also for an admin, so that people start with the phone or computer they have. After
+//!   [`Op::HardwareOnly`], for customers who want more or have others under them, an admin has only keys that cannot be
+//!   synced (as far as the key says so, see `heqk_passkey`), and nothing takes that back;
 //! * people cannot remove the last admin; the owner key can;
+//! * the owner key is replaced ([`Op::NewOwner`]) only by itself, the new key and a permanent admin's touch together. So a
+//!   copy of it is not enough to shut its owner out in one step, and nobody is left with a key that nobody holds. Whoever
+//!   has a copy can still recover an admin with it first: replace it as soon as it may be known;
 //! * a person has at most [`MAX_KEYS_EACH`] passkeys and changes their own at most [`OWN_CHANGES`] times a day. Every
 //!   change makes the ones that wait void, so without a limit a viewer could keep others from ever changing anything;
 //! * every 90 days an admin confirms who has which role ([`Op::Review`]). Whoever was not confirmed has no role any more
@@ -25,6 +30,8 @@
 //! * a person's number is the number of the change that invited them, so it is never used twice.
 //!
 //! What the CALLER must do, because this crate cannot:
+//! * always begin with the customer's FIRST owner key, also after it was replaced: the chain says which one counts now
+//!   ([`Log::owner`]);
 //! * [`Log::accept`] a new record before it is written;
 //! * keep the [`Memory`] outside the database: [`Log::announce`] a change and store the memory, write the record, then
 //!   [`Log::apply`] it and store the memory again. When loading, [`Log::remember`] comes first. That is what tells the
@@ -114,6 +121,10 @@ pub enum Op<'a> {
     RemoveUser { user: u64 },
     /// The author has looked at the list of people and roles and confirms it as the change before this one left it.
     Review,
+    /// From now on an admin has only keys that cannot be synced, and nothing takes it back.
+    HardwareOnly,
+    /// This is the owner key from now on; the one before is worth nothing any more.
+    NewOwner { key: [u8; 32] },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -146,6 +157,8 @@ pub enum Proof<'a> {
     Touch(Touch<'a>),
     /// Enrolling: the invitation key's signature over the change, and a touch of the new passkey.
     Enrol([u8; 64], Touch<'a>),
+    /// For [`Op::NewOwner`]: the signatures of the present and of the new owner key, and a permanent admin's touch.
+    NewOwner([u8; 64], [u8; 64], Touch<'a>),
     /// The author's touch and that of a second admin, both for the same change.
     Two(Touch<'a>, Touch<'a>),
 }
@@ -198,9 +211,10 @@ pub enum Refused {
     LastAdmin,
     /// It would leave a person without a key; remove or recover the person instead.
     LastKey,
-    /// An admin needs keys that cannot be synced.
+    /// After [`Op::HardwareOnly`] an admin needs keys that cannot be synced. For that change itself: an admin still has another
+    /// key, or no admin has a key yet.
     NeedsHardwareKey,
-    /// Only somebody who has enrolled can become admin.
+    /// Only somebody who has enrolled can become admin. For [`Op::NewOwner`]: there is no admin who can approve it.
     NotEnrolled,
     /// This person has changed their own passkeys too often today.
     TooOften,
@@ -279,20 +293,22 @@ struct Examined<'a> {
 #[derive(Clone)]
 pub struct Log<const USERS: usize, const KEYS: usize> {
     tenant: [u8; 16],
+    /// The one that counts now.
     owner: [u8; 32],
     head: Head,
     memory: Memory,
     time: u64,
+    hardware_only: bool,
     users: [Option<User>; USERS],
     keys: [Option<Stored>; KEYS],
     held: Option<Held>,
 }
 
 impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
-    /// An empty chain. `owner` is the customer's Ed25519 owner key and comes from outside the database.
+    /// An empty chain. `owner` is the customer's first Ed25519 owner key and comes from outside the database.
     pub const fn new(tenant: [u8; 16], owner: [u8; 32]) -> Self {
         let start = Head { number: 0, digest: [0; 32] };
-        Log { tenant, owner, head: start, memory: Memory { head: start, next: None }, time: 0, users: [const { None }; USERS], keys: [const { None }; KEYS], held: None }
+        Log { tenant, owner, head: start, memory: Memory { head: start, next: None }, time: 0, hardware_only: false, users: [const { None }; USERS], keys: [const { None }; KEYS], held: None }
     }
 
     /// Say whose it is, for a log that lives in a static. Only before anything was read; `false`: too late.
@@ -327,6 +343,11 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
 
     pub fn tenant(&self) -> &[u8; 16] {
         &self.tenant
+    }
+
+    /// The owner key that counts now. `None`: the chain is not current, so it may be another one.
+    pub fn owner(&self) -> Option<&[u8; 32]> {
+        self.is_current().then_some(&self.owner)
     }
 
     pub fn head(&self) -> Head {
@@ -450,7 +471,7 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
         let r = self.check(record, site);
         if let (Ok(_) | Err(Refused::SecondPerson), Some((raw, proof))) = (r, wire::split(record)) {
             let touches = match proof {
-                Proof::Touch(t) => [Some(t), None],
+                Proof::Touch(t) | Proof::NewOwner(_, _, t) => [Some(t), None],
                 Proof::Two(a, b) => [Some(a), Some(b)],
                 Proof::Owner(_) | Proof::Enrol(..) => [None; 2],
             };
@@ -602,6 +623,24 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
             }
             // The owner key does not: whoever signs on a machine apart from the service does not see the list.
             Op::Review => need(!owner).and(gives),
+            Op::HardwareOnly => {
+                gives?;
+                need(!self.hardware_only)?;
+                // Somebody must be there who can go on, otherwise the first admin might find out too late.
+                if !self.users.iter().flatten().any(|u| self.active_admin(u.number)) {
+                    return Err(Refused::NeedsHardwareKey);
+                }
+                // also one who was lent the role, or who has to confirm the list first
+                if self.users.iter().flatten().any(|u| u.is_admin(c.time) && self.syncs(u.number)) {
+                    return Err(Refused::NeedsHardwareKey);
+                }
+                Ok(())
+            }
+            Op::NewOwner { key } => {
+                need(owner && key != self.owner)?;
+                let one = self.users.iter().flatten().any(|u| self.second(OWNER, u.number, c.time));
+                if one { Ok(()) } else { Err(Refused::NotEnrolled) }
+            }
         }
     }
 
@@ -617,7 +656,7 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
 
     fn new_key(&self, c: &Change, key: &Key) -> Result<(), Refused> {
         let u = self.known(c.author)?;
-        if !key.device_bound && (u.role == Role::Admin || u.role_at(c.time) == Some(Role::Admin)) {
+        if !key.device_bound && self.hardware_only && u.is_admin(c.time) {
             return Err(Refused::NeedsHardwareKey);
         }
         if self.find(key.id).is_some() {
@@ -630,10 +669,15 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
         if role == Role::Admin && self.keys_of(user).next().is_none() {
             return Err(Refused::NotEnrolled);
         }
-        if role == Role::Admin && self.keys_of(user).any(|k| !k.device_bound) {
+        if role == Role::Admin && self.hardware_only && self.syncs(user) {
             return Err(Refused::NeedsHardwareKey);
         }
         Ok(())
+    }
+
+    /// Has this person a passkey that can be synced?
+    fn syncs(&self, user: u64) -> bool {
+        self.keys_of(user).any(|k| !k.device_bound)
     }
 
     /// If `user` is an admin who can sign in, another one must be left. The owner key may do without.
@@ -661,6 +705,15 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
                     _ => Refused::Proof,
                 })
         };
+        // Not asked for a hardware key here: where it is needed, an admin has no other kind (`hardware_keys`, `new_key`).
+        // A key that is suddenly of another kind is refused either way.
+        let by = |t: &Touch<'a>, who: &dyn Fn(u64) -> bool| {
+            let (user, mut credential) = self.find(t.credential_id).ok_or(Refused::Proof)?;
+            if self.holds(digest, t) {
+                credential.counter = counter(t).unwrap_or(0).saturating_sub(1); // as it was when it was accepted
+            }
+            if who(user) { touched(&credential, t, false) } else { Err(Refused::Proof) }
+        };
         match (proof, &c.op) {
             (Proof::Enrol(sig, touch), Op::Enrol { key }) => {
                 let (invite, _) = self.user(c.author).and_then(|u| u.invite).ok_or(Refused::Proof)?;
@@ -669,17 +722,14 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
                 Ok([touched(&fresh, touch, key.device_bound)?, None])
             }
             (_, Op::Enrol { .. }) | (Proof::Enrol(..), _) => Err(Refused::Proof),
+            (Proof::NewOwner(old, new, touch), Op::NewOwner { key }) => {
+                signed(&self.owner, raw, old)?;
+                signed(key, raw, new)?;
+                Ok([by(touch, &|user| self.second(OWNER, user, c.time))?, None])
+            }
+            (_, Op::NewOwner { .. }) | (Proof::NewOwner(..), _) => Err(Refused::Proof),
             (Proof::Owner(sig), _) if c.author == OWNER => signed(&self.owner, raw, sig).map(|()| [None; 2]),
             (Proof::Touch(first) | Proof::Two(first, _), _) => {
-                // Not asked for a hardware key here: whoever acts on others is an admin, and an admin has no other kind
-                // (`hardware_keys`, `new_key`). A key that is suddenly of another kind is refused either way.
-                let by = |t: &Touch<'a>, who: &dyn Fn(u64) -> bool| {
-                    let (user, mut credential) = self.find(t.credential_id).ok_or(Refused::Proof)?;
-                    if self.holds(digest, t) {
-                        credential.counter = counter(t).unwrap_or(0).saturating_sub(1); // as it was when it was accepted
-                    }
-                    if who(user) { touched(&credential, t, false) } else { Err(Refused::Proof) }
-                };
                 let one = by(first, &|user| user == c.author)?;
                 match (proof, self.takes_two(c)) {
                     (Proof::Two(_, second), true) => Ok([one, by(second, &|user| self.second(c.author, user, c.time))?]),
@@ -733,6 +783,8 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
                 }
             }
             Op::Review => self.users.iter_mut().flatten().for_each(|u| u.confirmed = c.time),
+            Op::HardwareOnly => self.hardware_only = true,
+            Op::NewOwner { key } => self.owner = key,
         }
         Ok(())
     }
@@ -776,6 +828,11 @@ impl User {
             Some((role, until)) if now < until => Some(role), // always higher: a new role ends the loan
             _ => Some(self.role),
         }
+    }
+
+    /// Permanent, also one who has to confirm the list first, or lent.
+    fn is_admin(&self, now: u64) -> bool {
+        self.role == Role::Admin || self.role_at(now) == Some(Role::Admin)
     }
 
     fn overdue(&self, now: u64) -> bool {
