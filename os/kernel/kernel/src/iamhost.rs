@@ -261,7 +261,7 @@ fn answer_len(cmd: u32, status: u32, n: usize) -> bool {
         (ST_BAD_INPUT | ST_BAD_CMD | ST_NOT_STARTED, _) => n == 0,
         (ST_OK, CMD_WHO | CMD_SIGN_IN | CMD_ENTER) => n == WHO_LEN,
         (ST_OK, CMD_OWNER) => n == 0 || n == 32,
-        (ST_OK, CMD_CONFIRMED) => n == 0 || n == 8,
+        (ST_OK, CMD_CONFIRMED | CMD_WAY_BACK) => n == 0 || n == 8,
         (ST_OK, CMD_OWNER_ASKED) => n == 0 || n == 64,
         (ST_OK, CMD_PEOPLE) => n <= OUT_MAX && n % PERSON_LEN == 0,
         (ST_OK, CMD_KEYS) => n <= OUT_MAX,
