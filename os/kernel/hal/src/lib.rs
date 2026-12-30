@@ -1148,6 +1148,9 @@ pub mod workload;
 /// KR-15: a number for each device that outlives a restart (bench `devnum`).
 #[cfg(any(test, feature = "devnum"))]
 pub mod devnum;
+/// KR-16: the keys that seal the pages of the event store (bench `hsdekeys`).
+#[cfg(any(test, feature = "pagekeys"))]
+pub mod pagekeys;
 /// ADR 0095: a program that people install, and the rights its signed package gives it (bench `apps`).
 #[cfg(any(test, feature = "apps"))]
 pub mod apps;

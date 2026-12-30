@@ -383,6 +383,9 @@ case ",$FEATX," in
   *,actlog,*) PHASES+=("Pactlog|[P-actlog] PASS|impl|Validation|BENCH ONLY (feature actlog): ADR 0092 D8 who did what, kept across restarts — two sealed rings on the data partition (crate heqk-actlog, kernel/src/lastrec.rs), an act written before it runs and its outcome after it; real requests onto a store in memory: a sign-in is on the store at once, reading writes nothing, a refused change shows as failed, a power cut during an act leaves it with an unknown outcome, a stranger's wrong keys go to their own ring once a minute, a failing store never stops the owner and is said; no key or cookie is ever shown") ;;
 esac
 case ",${HEQK_VALIDATE_FEATX:-}," in
+  *,hsdekeys,*) PHASES+=("Phsdekeys|[P-hsdekeys] PASS|impl|Validation|BENCH ONLY (feature hsdekeys, forbidden in the shipping flavour; nothing on a device calls it): KR-16 the kernel seals the pages of the event store and HSDE never gets a key (hal::pagekeys, kernel/src/hsdekeys.rs) — the round of the store that takes a device out, a tenant that leaves, a power cut between the two copies, the disk in another device") ;;
+esac
+case ",${HEQK_VALIDATE_FEATX:-}," in
   *,devnum,*) PHASES+=("Pdevnum|[P-devnum] PASS|impl|Validation|BENCH ONLY (feature devnum): KR-15 a number for each device that outlives a restart (hal::devnum, kernel/src/devnums.rs) — two sealed copies, the power cut at every block of a save, one or both copies damaged, an erased device") ;;
 esac
 case ",$FEATX," in

@@ -240,3 +240,18 @@ impl DataVol {
         (lo >= self.start + EVIDENCE_OFF + EVIDENCE_USED).then_some((lo, hi))
     }
 }
+
+/// KR-16 (bench `hsdekeys`): the keys of the event store (hal::pagekeys), in the free space before `Journal`: two copies, 128 KiB
+/// apart. `factoryreset` erases all of it.
+#[cfg(feature = "hsdekeys")]
+pub const PAGE_KEYS: (u64, u64) = (2560, 512);
+#[cfg(feature = "hsdekeys")]
+const _: () = assert!(PAGE_KEYS.0 >= ARI_LOG.0 + ARI_LOG.1 + 2 && PAGE_KEYS.0 + PAGE_KEYS.1 <= JOURNAL.0);
+#[cfg(feature = "hsdekeys")]
+impl DataVol {
+    /// The absolute `[lo, hi)` range of `PAGE_KEYS`.
+    #[cfg_attr(not(feature = "appersist"), allow(dead_code))]
+    pub fn page_keys(&self) -> (u64, u64) {
+        (self.start + PAGE_KEYS.0, self.start + PAGE_KEYS.0 + PAGE_KEYS.1)
+    }
+}

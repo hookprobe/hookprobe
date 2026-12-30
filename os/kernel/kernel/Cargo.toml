@@ -378,6 +378,9 @@ actlog = ["netsvc", "dep:heqk-actlog"]
 # KR-15 (bench): a number for each device of the home that outlives a restart (hal::devnum), two sealed copies on the data
 # partition. For the event store HSDE and the graph; nothing uses it yet. Gate [P-devnum]. Not in shipping-features.txt.
 devnum = ["netsvc", "hal/devnum"]
+# KR-16 (bench): the kernel's half of sealing the event store's pages (hal::pagekeys, kernel/src/hsdekeys.rs). Only its test
+# calls it; no image has the store. Gate [P-hsdekeys]. Not in shipping-features.txt.
+hsdekeys = ["netsvc", "hal/pagekeys", "dep:hsde-store", "dep:chacha20poly1305"]
 # BENCH ONLY, QEMU: doc 100 §3.2 replay of exported capture frames through the real lens path (semihosting reads).
 httplens-replay = ["httplens"]
 # Storage K6 / K7 / K8, step 1 (operator go 2026-12-11; BENCH, QEMU only, never shipped): the EL0 storage service's
