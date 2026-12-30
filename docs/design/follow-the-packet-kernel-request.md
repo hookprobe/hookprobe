@@ -2,7 +2,7 @@
 
 - **To:** the owner of `os/kernel` (HomePods).
 - **From:** the Mission Control session, for [follow-the-packet.md](follow-the-packet.md).
-- **Date:** 2026-12-29, K8 added and K6 withdrawn 2026-12-30, after the graph server went into the shipping image (#3343). Line numbers checked against `main` at `97f02fba4`, those of K8 at `a7150a205`.
+- **Date:** 2026-12-29, K8 added and K6 withdrawn 2026-12-30, after the graph server went into the shipping image (#3343). Line numbers checked against `main` at `97f02fba4`, those of K8 at `a7150a205`. Part 6 of K8 added the same day, read at `be233b0e9`.
 - **Status:** Request. Not agreed, not started. No kernel file is changed by this.
 - **Aligned with** K-NIR's review (#3312, ADR 0089 A6.3b and A6.3c in #3314) and the Conductor's KR-15.
 
@@ -82,7 +82,7 @@ Today it can only say that there may be more. The page asks this route once for 
 
 ## K8. Sources and numbers that mean the same tomorrow
 
-Five small parts, each useful alone. The page works around all of them today.
+Six small parts, each useful alone. The page works around all of them today.
 
 1. **The address of an IPv6 source.** `src_ip` carries a number of the kernel's own that looks like an address: 240.0.0.0/5 for an internet
    source, 248.0.0.0/5 for a device that uses IPv6 only (`v6_peer`, `v6_only` in `srckey.rs`). Nobody can look such an address up. The page now
@@ -101,6 +101,14 @@ Five small parts, each useful alone. The page works around all of them today.
    lease) the graph is not asked, and the answer is `total` 0, `others` 0 and "no network history kept for this period" (`render_explain`). That
    reads as if somebody had looked. The page tells it by `device` being null. Wanted: `others` null in that case, and a note of its own, for example
    "this detection names no device of this network".
+6. **The clock of `last_s`.** `last_s` counts seconds since the device started (`graphfeed::now_s`, the tick counter), not the time of day. The
+   answers of `/api/graph/explain` and `/api/graph/walk` do not say what that clock shows now; only `/api/graph` does (`since_s`). So a reader
+   cannot say "last 5 minutes ago" from one answer, and the page leaves the time out. Wanted: `now_s` in both answers.
+
+**Not a request, a fact for every reader of these answers:** a record of the kind `tcp`, `udp` or `many_*` is a connection started, not a
+connection made. The feed counts a client's SYN, or the first packet of a UDP flow after 120 s of silence, before the decision on the frame
+(`graphfeed::frame`, called before the IDS in `main.rs`). A start that was blocked or never answered counts too, and so does a SYN sent again.
+The page said "connected" until 2026-12-30 and says "started a connection" now. `count` stops at 65,535.
 
 ## Conditions we ask for on all of them
 
