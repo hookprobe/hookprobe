@@ -141,6 +141,41 @@ until the operator decides again.
 4. **Ask the film before a person sees it.** `python3 tools/brand/library.py review ID` builds the scene without drawing it and answers in a second: no words on words or near the edge, time to read, a
    camera without a step, an end with momentum, room.
 
+## Light
+
+A picture of ours looked like a draft, and the operator said so on 2026-12-30. A look that changed how light is calculated and what a surface is made of did not help, and the
+operator did not like it: it is gone. What helped was where the lamps stand. Films that look real do not light their subject from the front, and they are not evenly bright.
+
+<!-- BEGIN GENERATED:motion-light -->
+| Rule | What it means |
+|---|---|
+| `behind` | The lamp that shows a shape stands above and behind it: its edge is lit, and its side to the camera stays dark. No lamp stands beside the camera |
+| `dark` | Most of the picture is dark, and the dark has the colour of our ground. Never grey, never black |
+| `warm` | One warm light, our amber, exact on the screen. Everything else is cool |
+| `mirror` | The ground mirrors. A mirror image is never brighter than the thing |
+| `depth` | Something soft in front, the subject sharp, soft lights behind |
+| `answer` | When something happens, the light answers |
+| `job` | Every lamp has one job. A lamp without a job is taken out |
+<!-- END GENERATED:motion-light -->
+
+The first light that is built this way is `night`: our dot field at night, with one dot that is lit.
+
+<!-- BEGIN GENERATED:motion-night -->
+| In the light `night` | Its one job |
+|---|---|
+| The lamp `behind` | An edge of light on every dot, while its side to the camera stays dark. The cone is narrow, so the far field stays dark |
+| The lamp `floor` | One soft pool on the ground, which fades into the dark |
+| The far wall | The dark is navy and not black, and the ground has something to mirror |
+| The ground | It mirrors what is lit, and not quite evenly |
+| A dot | A dot is a dome with a satin skin: it has an edge that catches light |
+| The lit dot | The one warm light. A small lamp above it lights the ground and the neighbours; no camera and no mirror sees that lamp, they see the dot |
+<!-- END GENERATED:motion-night -->
+
+The numbers are `light` in [`motion.json`](motion.json), and [`film_light.py`](../tools/brand/film_light.py) builds the scene from them. An example of the
+[library](11-motion-library.md) names its light, and `library.py render` draws it that way: [`one-light-at-night`](records/techniques/one-light-at-night.json) is the first one.
+A picture costs about 7 seconds at 1920 by 1080, on the graphics chip, so ten seconds of film take 37 minutes. The operator saw one still of `night` on 2026-12-30 and asked for it to be built in. No film that is drawn with it is
+approved, and an example that the operator approved before is drawn as before.
+
 **What the numbers do not say**
 
 - **First the one that matters.** A group arrives in an order that a person can feel: the thing, then its names, then the ground.
@@ -285,6 +320,7 @@ These points still wait:
 | Weight, and a sound for each thing one sees | The operator asked on 2026-12-29 for motion that feels natural, and for sound that is better aligned with it. These rules are our way to do it | — |
 | Raspberry for a hostile event | The operator asked for red. It is the colour that means critical already | Only a status in the product |
 | The sound | Until now there was none | "Until then: none" ([audit](06-audit-and-benchmark.md)) |
+| [Light](#light) for a film that has to look real: lamps above and behind, a dark picture, one warm light, a ground that mirrors | The operator said on 2026-12-30 that our films look like drafts, saw one still in this light, and asked for it to be built in. No film with it is approved | — |
 
 The motion standard that the operator sent on 2026-12-29 proposes six durations. Five of them lie on tokens that are approved already, so the approved ones are used. It also names
 "dark navy" as a colour: that is Jet Black, `#1B2B36`.

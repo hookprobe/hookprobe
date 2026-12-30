@@ -85,6 +85,9 @@ def judge(facts, numbers=None):
     if cam:
         rows.append(("Camera", f"Its speed changes by {n['step']:.0%} of its top speed at most from one picture to the next", f"{cam['step']:.0%}, at {cam['at']:.2f} s", cam["step"] <= n["step"] + 1e-9))
         rows.append(("Last picture", f"The film ends at rest, under {n['step']:.0%} of the camera's top speed, or on a cut at {n['cut']:.0%} of it or more", "at rest" if cam["end"] <= n["step"] else f"{cam['end']:.0%} of the top speed", cam["end"] <= n["step"] or cam["end"] >= n["cut"] - 1e-9))
+        slow = [f"{c['speed']:.0%} at {c['at']:.2f} s" for c in cam.get("cuts", []) if c["speed"] < n["cut"] - 1e-9]
+        if cam.get("cuts"):
+            rows.append(("Cut", f"A shot is cut while its camera moves, at {n['cut']:.0%} of the top speed of that shot or more", said(slow) or "every cut has that speed", not slow))
         long = [f"{a:.1f} to {b:.1f} s" for a, b in cam.get("rests", []) if b - a > n["hold"]]
         rows.append(("Hold", f"While the camera stands, something else lives, or it comes up to {n['push'] - 1:.0%} nearer", ("it stands from " + said(long) + ": look whether the picture lives") if long else "it never stands for long", None if long else True))
     if facts.get("air"):

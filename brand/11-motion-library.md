@@ -20,7 +20,7 @@ python3 tools/brand/library.py find "who is connected to whom"     # the entries
 python3 tools/brand/library.py show evidence-graph                 # one entry in full
 python3 tools/brand/library.py render evidence-graph --fonts DIR   # draws it: a film, a picture, the .blend file. With --at 0.5,2 only a try
 python3 tools/brand/library.py review evidence-graph --fonts DIR   # asks it the questions of craft, without drawing: words, camera, room
-python3 tools/brand/library.py render hardware-reveal --finish real --at 2,4 --fonts DIR   # the same scene as a camera would see it. Proposed, and never recorded
+python3 tools/brand/library.py render one-light-at-night --at 4,7 --fonts DIR   # an example that names a light of motion.json is drawn in it, in full HD: seconds for each picture
 python3 tools/brand/library.py board                               # all entries with their films, on one page
 python3 tools/brand/library.py repeats NAME                            # what this film has in common with our other ones
 ```
@@ -72,6 +72,7 @@ The studio makes the film, as before: [`film.py`](../tools/brand/film.py). The l
 | Entry | What it says | Use it | Not | Picture | State |
 |---|---|---|---|---|---|
 | [Light in the air](records/techniques/light-in-air.json) `light-in-air` | This place is large, and there is air in it | once, for a room or a device that needs size | for the grid, for words, or because a scene looks empty | — | proposed 0.1.0 |
+| [One light at night](records/techniques/one-light-at-night.json) `one-light-at-night` | This is a real place, and one thing in it matters | for the picture that has to look real: an opening, a hero picture, the moment in which one device matters | for a diagram, for words, or for a film that has to be drawn in a minute | — | proposed 0.1.0 |
 | [The dark opens](records/techniques/opening-dark.json) `opening-dark` | Under what you saw there is more | to change the environment while the camera goes on | as a plain fade to black. A cut is more honest | [picture](motion-library/macro-dive.jpg) | tested 0.1.0 |
 | [The dot is a lamp](records/techniques/light-from-the-dot.json) `light-from-the-dot` | It is there, in this place | when a dot matters more than all others | for more than one dot at a time, or as a glow around words | [picture](motion-library/living-dot.jpg) | tested 0.1.0 |
 
@@ -167,9 +168,11 @@ People whose work teaches us something. We take the principle and never the pict
 | [Behind The Scenes Of A Motion Design Project](https://www.youtube.com/watch?v=0ULwK7IKqLs) | Jack Vaughan | The steps of a professional project: sketch, style pictures, rough film, animation, sound | Our rough film is `film.py make --draft`. The operator sees it before the final one is drawn | Nothing | found |
 | [Pull focus and smooth camera motion](https://www.youtube.com/watch?v=6IdfvRshNPo) | Kenan Proffitt | The sharp place moves from one thing to another while the camera hardly does | The sharp place goes from the small parts to the processor: from the crowd to the one that decides | Nothing | found |
 | [3D Motion Design - Behind The Scenes Process Breakdown](https://www.youtube.com/watch?v=z-J8IdB6TCc) | Mikey Dowdle | How a 3D motion piece grows from blocks to light and surface | film.py draws a draft with few samples and without blur, to judge the timing alone | Nothing | found |
+| [A lesson on lighting a product in Blender](https://www.youtube.com/watch?v=EjSQGpt56Uc) | OnlyRJ | A product on a dark glossy floor, lit only from above and from behind | The lamp above and behind, the dark floor that mirrors, and the light as an event. We use no sky video: our far wall has the colour of our ground | Nothing | found |
 | [How to Make Particles Follow a Path](https://www.youtube.com/watch?v=55NBuxUDs0E) | Rasheed's Edit | Particles that travel along a curve with places of their own around it | Traffic follows the real way of the signal in the device, from the port to the processor | Nothing | found |
 | [Blender 3D Design Essentials, and the channel Robin Squares](https://bringyourownlaptop.com/bio/robin) | Robin Ruud, Bring Your Own Laptop | Reusable node groups for movement in Blender | film_kit.py: the camera, the swarm and the news from neighbour to neighbour are parts with a few numbers | Nothing | found |
 | [Match cuts](https://www.schoolofmotion.com/tutorials/match-cuts) | School of Motion | Two scenes that are joined by a shape or a movement that both have | The lit dot stays in its place in the picture while everything around it changes | Nothing | found |
+| [Procedural Blender Cinematic Motion](https://www.inspoai.io/motion-graphics/procedural-blender-cinematic-motion) | Stefan 3D AI | A castle of plain cones and boxes by a lake at night, built in Blender by a program. The film shows the grey build and the finished picture of the same shapes | Our night is navy, our one warm light is amber, and our ground mirrors. The shapes stay plain | Nothing | found |
 | [Videos about films written by an AI agent](https://www.youtube.com/watch?v=t6HWvc1II1M) | Tool Drop, The AI Drill, The Tech Girl | An agent writes a film as a program, mostly with Remotion | We work like this already: film.json and Python. What such films lack is a story, and our rule A1 asks for it first | Nothing | found |
 <!-- END GENERATED:references -->
 

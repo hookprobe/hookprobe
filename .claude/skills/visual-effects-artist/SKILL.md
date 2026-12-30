@@ -16,20 +16,20 @@ First ask what is wrong with the picture. "It looks empty" is usually a problem 
 7. **Air** (`light-in-air`) is only proposed. The brand forbids glow around things, so light that one can see in the air waits for the operator.
 8. Draw one picture with and one without the effect, side by side. If you cannot say what the second one lost, leave the effect out.
 
-**When it has to look as a camera would see it**
+**When it has to look real**
 
-`python3 tools/brand/library.py render ID --finish real --at 1,2.5,4 --fonts DIR` draws the same scene with light that is followed, in full HD. The look is proposed: the operator has not approved it, and it is never recorded. It costs seconds for each picture, so try single pictures first.
+Light makes the picture. Detail does not, and the way of drawing does not: we tried both first, and the operator saw no difference to a draft. The rules and the numbers are `light` in `brand/motion.json`, and `tools/brand/film_light.py` builds a scene from them. `Night` is the stage of the kit at night; `field`, `glowing`, `answer` and `watch` are its parts. An example names its light (`"light": "night"`), and `python3 tools/brand/library.py render ID --at 4,7 --fonts DIR` draws single pictures in it, in full HD, in seconds.
 
-A picture looks drawn for five reasons, and each has a cure. The numbers of the cures are in `finish` of `brand/motion.json`:
-
-| It looks drawn because | Cure |
+| Rule | What you do |
 |---|---|
-| Every edge is sharp. No real thing has one | A round edge for the light (`bevel`) |
-| A surface is the same everywhere | Roughness that differs from place to place (`blotch`), a fine skin (`grain`), lacquer on a circuit board (`coat`) |
-| Nothing mirrors anything | Something bright and large beside the camera for metal to show, and a ground that is a little glossy |
-| A thing floats | A shadow of its own where it touches the ground |
-| Bright areas are plain white | Less light. The look keeps bright areas from burning out, and it cannot save a lamp that is too strong |
+| `behind` | The lamp that shows a shape stands above and behind it, large and soft. Never beside the camera |
+| `dark` | Most of the picture is dark, in the colour of our ground. Give a lamp a narrow cone before you add a second lamp |
+| `warm` | One warm light, our amber, exact on the screen. All other light is cool |
+| `mirror` | The ground mirrors. A lamp that would show in it as a white sheet lights the things only. A mirror image is never brighter than the thing |
+| `depth` | A low camera with an open lens: something soft in front, the subject sharp, soft lights behind |
+| `answer` | When something happens, a lamp answers (`Night.answer`) |
+| `job` | Every lamp has one job, written beside its numbers. A lamp without a job is taken out |
 
-One light has a reason, and the others only help it. Look at a still after each change and repair the worst thing first: three rounds at least. Small true parts convince more than any effect. A part that the real device does not have is not added.
+Show the operator one still before you build a look: they decide whether it fits. Look at a still after each change, name its worst fault, and repair that one. The tool says how much of a picture is plain white; give the scene less light until it is under half a percent. Small true parts convince more than any effect. A part that the real device does not have is not added.
 
 **Limits:** the five colours and the greys, from `tokens.json` through the job's `colours`. At most three flashes in a second. No bloom, lens flare, scan line, glitch or hologram, and no glow that pulses during a hold: a hold lives by a slow drift, by the grid, or by a camera that comes a little nearer. A plate that a model made needs the operator's yes for the model, its licence and its cost, and `tools/brand/bench.py` refuses it without that.

@@ -25,4 +25,4 @@ A rule is worth it when it **says** something: a signal goes from neighbour to n
 - Let `Stage.draw` do the drawing. It calculates the simulation first; without that, motion blur pushes it on by itself.
 - Give dots to `Net.dots`. It gives each a number that stays; without it, motion blur draws streaks between strangers.
 - Use a plain function of the time where it is enough. It is simpler, and it can start anywhere.
-- In the look `--finish real`, a particle has to be a thing with a body (`Net.dots`, an instance). Light that is followed does not draw the halos and paths of Blender's old particle system.
+- In a light of `film_light.py`, a particle has to be a thing with a body (`Net.dots`, an instance). Light that is followed does not draw the halos and paths of Blender's old particle system.

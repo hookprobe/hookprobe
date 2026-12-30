@@ -5,7 +5,6 @@
     tools/brand/library.py find WORDS ...        the entries that fit: what they say, when to use them, when not
     tools/brand/library.py show ID               one entry in full
     tools/brand/library.py render ID ...         draw the example of an entry: a short film and a strip of four pictures, in out/motion-library/
-    tools/brand/library.py render ID --finish real     the same scene as a camera would see it, in full HD: a proposed look, slower, never recorded
     tools/brand/library.py record ID --seen "what you saw"     after you looked at that film: write its picture and the day into the entry, as tested
     tools/brand/library.py review ID ...         ask an example the questions of brand/motion.json, `craft`: its words, its camera, its room. Nothing is drawn
     tools/brand/library.py board                 a page with all entries and their films, for this computer: out/motion-library/index.html
@@ -148,12 +147,16 @@ def task(root, name, ex, browser, fonts, work):
            "screens": {"logo": logo(root, browser, os.path.join(work, "logo.png"))}}
     if ex.get("screens"):
         job["screens"]["page"] = studio.photograph(browser, root, ex, work)[0]
+    if ex.get("light"):                                  # drawn in a light of motion.json, at the size that the light says
+        look = studio.read(os.path.join(root, "brand", "motion.json"))["light"][ex["light"]]
+        job.update(light=look, size=look["size"])
+    job["script"] = os.path.basename(ex["file"])
     return job
 
 
-def draw(root, name, ex, browser, blend, fonts, go_on=False, at=None, finish=None):
+def draw(root, name, ex, browser, blend, fonts, go_on=False, at=None):
     """-> the film, seconds of drawing, and how far its strip is from the one on file. With `at`, only the pictures at these seconds, side by side.
-    With `finish`, the same scene in a look of `finish` in motion.json: its files are NAME-LOOK.*, and it is compared with nothing on file."""
+    An example that names a `light` of motion.json is drawn in that light, at the size that the light says."""
     out = os.path.join(root, OUT)
     work = os.path.join(out, "work", name)
     if not go_on:
@@ -162,34 +165,34 @@ def draw(root, name, ex, browser, blend, fonts, go_on=False, at=None, finish=Non
     job = task(root, name, ex, browser, fonts, work)
     job.update(save=os.path.join(out, name + ".blend"))
     mix = studio.read(os.path.join(root, "brand", "motion.json"))
-    script, tag, size, rate = os.path.basename(ex["file"]), "", SIZE, 5000
-    if finish:
-        look = mix["finish"]
-        job.update(save=None, real={**look[finish], "surfaces": {k: v for k, v in look["surfaces"].items() if k != "about"}})
-        script, tag, size, rate = f"film_{finish}.py", "-" + finish, tuple(look[finish]["size"]), 12000
+    look = job.get("light")
+    size, rate = (tuple(look["size"]), 12000) if look else (SIZE, 5000)
     began = datetime.datetime.now()
     if at:
         job.update(frames=[min(round(ex["seconds"] * FPS), int(t * FPS) + 1) for t in at], save=None)
-    studio.blender(blend, script, job, work, "scene")
-    if finish:
-        each = studio.read(os.path.join(work, "real.json"))["seconds"]
+    studio.blender(blend, job["script"], job, work, "scene")
+    if look:
+        note = studio.read(os.path.join(work, "light.json"))
+        each, burnt = note["seconds"], max(note["white"], default=0)
         print(f"{name}: {len(each)} pictures of {size[0]} x {size[1]}, {sum(each) / max(1, len(each)):.1f} s each", flush=True)
+        if burnt > look["white"]:
+            print(f"{name}: {burnt:.1%} of a picture is plain white. Nothing can be seen there: give the scene less light", flush=True)
     if at:
-        picture = os.path.join(out, name + tag + "-try.jpg")
+        picture = os.path.join(out, name + "-try.jpg")
         strip(browser, sorted(pathlib.Path(job["out"]).glob("*.png"))[:4], picture)
         shutil.rmtree(work)
         return picture, (datetime.datetime.now() - began).total_seconds(), None
     took = (datetime.datetime.now() - began).total_seconds()
     cues = studio.read(job["cues"])
     film = {"id": name, "seconds": ex["seconds"], "fps": FPS, "seed": 7, "cues": [c for c in cues if c["play"] != "hush"], "hush": next((c["points"] for c in cues if c["play"] == "hush"), None)}      # where a film holds its breath
-    sound, dest = os.path.join(work, "sound.wav"), os.path.join(out, name + tag + ".mp4")
+    sound, dest = os.path.join(work, "sound.wav"), os.path.join(out, name + ".mp4")
     studio.blender(blend, "film_sound.py", {"film": film, "sound": {**mix["sound"]["mix"], "early": studio.ENCODER_LEAD}, "out": sound, "moments": job["moments"]}, work, "sound")
     studio.blender(blend, "film_cut.py", {"do": "cut", "fps": FPS, "size": size, "pictures": job["out"], "sound": sound, "out": dest, "video": rate, "audio": 160}, work, "cut")
     studio.tidy(dest)
     drawn = sorted(pathlib.Path(job["out"]).glob("*.png"))
     at = ex.get("at") or [0.16, 0.42, 0.68, 0.96]
-    picture = os.path.join(out, name + tag + ".jpg")
-    far = strip(browser, [drawn[min(len(drawn) - 1, int(k * len(drawn)))] for k in at], picture, None if finish else os.path.join(root, te.PICTURES, name + ".jpg"))
+    picture = os.path.join(out, name + ".jpg")
+    far = strip(browser, [drawn[min(len(drawn) - 1, int(k * len(drawn)))] for k in at], picture, os.path.join(root, te.PICTURES, name + ".jpg"))
     shutil.rmtree(work)
     return dest, took, far
 
@@ -242,13 +245,10 @@ def render(a, root):
             continue
         code = te.code(root, ex)
         if a.at:
-            dest, took, _ = draw(root, ex["name"], ex, browser, blend, fonts, at=[float(t) for t in a.at.split(",")][:4], finish=a.finish)
+            dest, took, _ = draw(root, ex["name"], ex, browser, blend, fonts, at=[float(t) for t in a.at.split(",")][:4])
             print(f"{n}: {os.path.relpath(dest, root)}, drawn in {took:.0f} s. Only a try: it cannot be recorded", flush=True)
             continue
-        dest, took, far = draw(root, ex["name"], ex, browser, blend, fonts, a.go_on, finish=a.finish)
-        if a.finish:                                     # no note of what was drawn: `record` files only the picture of the example as it is
-            print(f"{n}: {os.path.relpath(dest, root)}, drawn in {took:.0f} s. A look that is proposed: it cannot be recorded", flush=True)
-            continue
+        dest, took, far = draw(root, ex["name"], ex, browser, blend, fonts, a.go_on)
         with open(dest[:-4] + ".json", "w", encoding="utf-8") as fh:
             json.dump({"example": ex["name"], "day": datetime.date.today().isoformat(), "with": version, "code": code, "far": far, "seconds": round(took, 1), "film": studio.digest(dest)}, fh, indent=1)
         said = "no picture on file yet" if far is None else f"the same picture as on file ({far:.2f})" if far <= SAME else f"NOT the picture on file: it differs by {far:.1f} of 255"
@@ -437,7 +437,6 @@ def main(argv=None) -> int:
     p.add_argument("--fonts", default="", help="the folder with Inter, Space Grotesk and JetBrains Mono")
     p.add_argument("--go-on", action="store_true", help="keep the pictures that are drawn already")
     p.add_argument("--at", help="only try it: up to four pictures, at these seconds, for example 0.5,2,3.5")
-    p.add_argument("--finish", choices=["real"], help="draw it in another look of `finish` in motion.json. real: as a camera would see it. Proposed, slower, and never recorded")
     p.add_argument("--browser")
     p = sub.add_parser("record")
     p.add_argument("id")

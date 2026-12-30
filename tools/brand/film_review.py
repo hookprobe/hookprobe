@@ -3,9 +3,11 @@
 
     Blender -b --factory-startup -P film_review.py -- job.json        `library.py review` does this
 
-The job is the one of film_examples.py, with `result` (where the facts go) and `strip` (the four pictures on file, or nothing).
+The job is the one of the example's own file (`script`; film_examples.py where none is named), with `result` (where the facts go)
+and `strip` (the four pictures on file, or nothing). A file that has a stage of its own names it as `STAGE`.
 film_craft.judge says what is right about the facts. Nothing is drawn, nothing is changed.
 """
+import importlib
 import json
 import math
 import os
@@ -19,7 +21,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import film_craft  # noqa: E402
-import film_examples as fe  # noqa: E402
 from film_kit import Stage  # noqa: E402
 
 SUB = 4                                                  # the camera is asked four times in a picture
@@ -79,7 +80,12 @@ def camera(s):
     peak = float(f.max())
     if peak < 1e-4:
         return {"peak": 0.0, "step": 0.0, "at": 0.0, "end": 0.0, "rests": [[0.0, float(s.seconds)]]}
-    jump = np.abs(f[SUB:] - f[:-SUB])
+    jump, cuts, since = np.abs(f[SUB:] - f[:-SUB]), [], 0.0
+    for c in getattr(s, "cuts", ()):                     # a cut is not a movement: the camera is another one after it
+        jump[(times[:-SUB] < c) & (times[SUB:] >= c)] = 0.0
+        shot = f[(times >= since) & (times < c)]
+        cuts.append({"at": round(float(c), 2), "speed": round(float(shot[-SUB:].mean()) / max(1e-9, float(shot.max())), 4)})
+        since = c
     still, rests, began = f < 0.002, [], None
     for t, quiet in zip(times, still):
         if quiet and began is None:
@@ -89,7 +95,7 @@ def camera(s):
     if began is not None:
         rests.append([round(float(began), 2), round(float(s.seconds), 2)])
     return {"peak": round(peak, 4), "step": round(float(jump.max()) / peak, 4), "at": round(float(times[int(jump.argmax())]), 2), "end": round(float(f[-SUB:].mean()) / peak, 4),
-            "rests": [r for r in rests if r[1] - r[0] >= 0.2]}
+            "rests": [r for r in rests if r[1] - r[0] >= 0.2], "cuts": cuts}
 
 
 def air(path, parts=4, edge=4 / 255):
@@ -112,8 +118,9 @@ def air(path, parts=4, edge=4 / 255):
 
 if __name__ == "__main__":
     job = json.load(open(sys.argv[sys.argv.index("--") + 1], encoding="utf-8"))
-    stage = Stage(job)
-    fe.EXAMPLES[job["example"]](stage)
+    made = importlib.import_module(os.path.splitext(job.get("script") or "film_examples.py")[0])
+    stage = getattr(made, "STAGE", Stage)(job)
+    made.EXAMPLES[job["example"]](stage)
     said, over = words(stage)
     with open(job["result"], "w", encoding="utf-8") as fh:
         json.dump({"example": job["example"], "seconds": stage.seconds, "words": said, "overlaps": over, "camera": camera(stage), "air": air(job.get("strip"))}, fh, indent=1)

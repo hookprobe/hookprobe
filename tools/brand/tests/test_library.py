@@ -160,8 +160,11 @@ class OurOwn(unittest.TestCase):
         self.assertEqual([k for k, r in te.load(ROOT).items() if r["state"] == "approved" and not r.get("approval")], [])
 
     def test_every_example_has_an_entry(self):
-        listed = set(re.findall(r'"([a-z-]+)": [a-z_]+[,}]', lint.read(ROOT, "tools/brand/film_examples.py").split("EXAMPLES = ")[1]))
-        self.assertEqual(listed, {r["example"]["name"] for r in te.load(ROOT).values() if r.get("example")})
+        named = [r["example"] for r in te.load(ROOT).values() if r.get("example")]
+        listed = set()
+        for file in {e["file"] for e in named} | {"tools/brand/film_examples.py"}:           # an example may stand in a file of its own, such as film_light.py
+            listed |= set(re.findall(r'"([a-z-]+)": [a-z_]+[,}]', lint.read(ROOT, file).split("EXAMPLES = ")[1].split("\n\n")[0]))
+        self.assertEqual(listed, {e["name"] for e in named})
         self.assertGreaterEqual(len(listed), 12)
 
     def test_a_film_calls_an_attack_what_the_detector_calls_one(self):
@@ -234,31 +237,48 @@ class OurOwn(unittest.TestCase):
         self.assertEqual(re.findall(r"cubic|0\.16|0\.65", code.split('"""', 2)[2].replace("cubic-bezier(x1, y1, x2, y2)", "")), [])
         self.assertIn("film_review.py", lint.read(ROOT, "tools/brand/library.py"))
 
-    def test_another_look_is_never_recorded(self):
-        """`render --finish real` draws the scene of an example as a camera would see it. The operator has not approved that look, so it
-        gets files of its own, leaves no note that `record` could read, and takes every number from the data."""
-        look = json.loads(lint.read(ROOT, "brand/motion.json"))["finish"]
-        self.assertEqual(look["state"], "proposed")
-        real = look["real"]
-        self.assertEqual(real["size"], [1920, 1080])
-        self.assertEqual(real["view"], "AgX")                                         # light that does not burn out to white
-        self.assertTrue(16 <= real["samples"] <= 512 and 0 < real["noise"] < 0.2)
-        for name, how in look["surfaces"].items():
-            if name != "about":
-                self.assertLessEqual(set(how), {"bevel", "grain", "blotch", "coat", "rough", "brushed"}, name)
-                self.assertTrue(0 < how.get("bevel", 0.01) <= 0.2 and 0 <= how.get("blotch", 0) <= 0.1, name)
-        self.assertIn("*", look["surfaces"])
-        code, lib = lint.read(ROOT, "tools/brand/film_real.py"), lint.read(ROOT, "tools/brand/library.py")
-        self.assertNotIn("def draw(self", code)                                         # it does not replace the kit: it stands beside it
-        self.assertEqual(re.findall(r"(?:samples|adaptive_threshold|Radius|Roughness)\"?\]?(?:\.default_value)? = (?:\d|0\.)", code.split("def finish")[1].split("def draw")[0]), [])
-        self.assertIn('d.use = d.type != "CPU"', code)                                  # others share the computer
-        turn = lib.split("def render(a, root):")[1].split("\ndef ")[0]
-        self.assertLess(turn.index("if a.finish:"), turn.index('".json"'))             # the note for `record` is written only after this
-        self.assertIn("continue", turn[turn.index("if a.finish:"):turn.index('".json"')])
-        draw = lib.split("def draw(root")[1].split("\ndef ")[0]
-        self.assertIn('None if finish else os.path.join(root, te.PICTURES', draw)       # and its strip is compared with nothing on file
-        self.assertIn('name + tag + ".mp4"', draw)
-        self.assertNotIn("film_real", lint.read(ROOT, "tools/brand/techniques.py"))     # the fingerprint of an approved entry does not know it
+    def test_a_light_is_data_and_every_lamp_has_a_job(self):
+        """An example that names a `light` of brand/motion.json is drawn in it. The numbers stand in the data, each lamp says what it
+        is for, none stands beside the camera, and the films that the operator approved do not know that this file exists."""
+        light = json.loads(lint.read(ROOT, "brand/motion.json"))["light"]
+        self.assertEqual(light["state"], "proposed")                                  # the operator saw one still of it. No film with it is approved
+        self.assertNotIn("finish", json.loads(lint.read(ROOT, "brand/motion.json")))  # the look that the operator did not like is gone
+        self.assertFalse(os.path.exists(os.path.join(ROOT, "tools/brand/film_real.py")))
+        night = light["night"]
+        self.assertEqual((night["size"], night["view"]), ([1920, 1080], "Standard"))  # the only view in which a colour of ours stays exact
+        self.assertTrue(0 < night["white"] <= 0.02 and 16 <= night["samples"] <= 512 and 0 < night["noise"] < 0.2)
+        for lamp in night["lamps"]:
+            self.assertTrue(lamp["job"].strip() and lamp["on"] in ("things", "ground"), lamp["id"])
+            self.assertGreater(lamp["at"][1], lamp["to"][1], lamp["id"])              # it stands behind what it lights: the camera looks along +y
+            self.assertGreater(lamp["at"][2], 0, lamp["id"])                          # and above it
+        for part in ("horizon", "ground", "things", "lit"):
+            self.assertTrue(night[part]["job"].strip(), part)
+        self.assertEqual({r["id"] for r in light["rules"]}, {"behind", "dark", "warm", "mirror", "depth", "answer", "job"})
+        code, lib = lint.read(ROOT, "tools/brand/film_light.py"), lint.read(ROOT, "tools/brand/library.py")
+        made = code.split("class Night(Stage):")[1].split("\ndef one_light")[0]
+        self.assertEqual(re.findall(r"(?:energy|size|spread|samples|adaptive_threshold|sample_clamp_indirect) = \d", made), [])      # no number of the light is written into the code
+        self.assertIn("visible_glossy = False", made)                                 # a mirror image is never brighter than the thing
+        self.assertIn("light_linking.receiver_collection", made)                      # the ground mirrors: the lamp behind lights the things only
+        self.assertIn('d.use = d.type != "CPU"', made)                                # others share the computer
+        self.assertIn('print("SCENE done"', code)                                     # film.py takes any other last word for a break, and draws the last picture for ever
+        for kept in ("film_kit.py", "film_examples.py", "techniques.py"):
+            self.assertNotIn("film_light", lint.read(ROOT, "tools/brand/" + kept), kept)      # an approved example is drawn as before, and its fingerprint is as before
+        self.assertIn('job.get("light")', lib)
+        entry = te.load(ROOT)["one-light-at-night"]
+        self.assertEqual((entry["state"], entry["example"]["light"], entry["example"]["file"]), ("proposed", "night", "tools/brand/film_light.py"))
+        self.assertIsNotNone(te.code(ROOT, entry["example"]))                         # its code has a fingerprint, like every other example
+
+    def test_a_cut_is_asked_for_its_speed(self):
+        """A film may be cut. The review does not take the cut for a movement, and asks whether the camera moved when it came."""
+        rows = {r[0]: r for r in film_craft.judge({"words": [], "camera": {"peak": 0.1, "step": 0.0, "at": 1.0, "end": 0.0, "rests": [], "cuts": [{"at": 6.0, "speed": 0.17}]}})}
+        self.assertIs(rows["Cut"][3], False)
+        self.assertIn("17% at 6.00 s", rows["Cut"][2])
+        rows = {r[0]: r for r in film_craft.judge({"words": [], "camera": {"peak": 0.1, "step": 0.0, "at": 1.0, "end": 0.0, "rests": [], "cuts": [{"at": 6.0, "speed": 0.42}]}})}
+        self.assertIs(rows["Cut"][3], True)
+        self.assertNotIn("Cut", {r[0] for r in film_craft.judge({"words": [], "camera": {"peak": 0.1, "step": 0.0, "at": 1.0, "end": 0.0, "rests": []}})})
+        review = lint.read(ROOT, "tools/brand/film_review.py")
+        self.assertIn('getattr(made, "STAGE", Stage)', review)                        # a file with a stage of its own is measured on that stage
+        self.assertIn('getattr(s, "cuts", ())', review)
 
     def test_sound_is_only_tested_when_somebody_heard_it(self):
         self.assertEqual({r["state"] for r in te.load(ROOT).values() if r["category"] == "sound"}, {"proposed"})

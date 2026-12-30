@@ -1,0 +1,15 @@
+{
+  "id": "stefan-night-castle",
+  "state": "found",
+  "title": "Procedural Blender Cinematic Motion",
+  "creator": "Stefan 3D AI",
+  "link": "https://www.inspoai.io/motion-graphics/procedural-blender-cinematic-motion",
+  "shows": "A castle of plain cones and boxes by a lake at night, built in Blender by a program. The film shows the grey build and the finished picture of the same shapes",
+  "works": "The grey build looks like a draft and the finished picture does not, and only light and colour changed between them: a blue sky that is lighter at the horizon, dark hills in layers, warm light only in the castle, and water that mirrors it",
+  "adapt": "Our night is navy, our one warm light is amber, and our ground mirrors. The shapes stay plain",
+  "ours": "Yes: `light.night` of brand/motion.json",
+  "needs": [],
+  "licence": "The maker's own work, shown on a gallery page: watch it and learn from it. No picture, model or setting of it may be used",
+  "read": "The page, and 24 pictures of the film in a browser, on 2026-12-30. Nobody has measured it with `library.py study`",
+  "checked": "2026-12-30"
+}
