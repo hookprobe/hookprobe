@@ -420,7 +420,6 @@ fn invitations() {
     let c = w.change(&By::Enrol(7, 50, &thief), Op::Enrol { key: dan.key() });
     assert_eq!(w.put(sealed(&c, &By::Enrol(7, 50, &thief))), Err(Refused::Proof)); // a key one does not hold
     assert_eq!(w.go(By::Key(7, &dan), Op::Enrol { key: dan.key() }), Err(Refused::Proof)); // a touch alone
-    assert_eq!(w.go(By::Enrol(7, 50, &pk(42, false)), Op::Enrol { key: pk(42, false).key() }), Err(Refused::NeedsHardwareKey));
     assert_eq!(w.go(By::Enrol(7, 50, &ana), Op::Enrol { key: ana.key() }), Err(Refused::Duplicate));
     assert_eq!(w.go(By::Enrol(3, 50, &dan), Op::Enrol { key: dan.key() }), Err(Refused::NotAllowed)); // not invited
     w.now = until + 1;
@@ -452,12 +451,15 @@ fn limits_and_last_things() {
     w.go(By::Owner, Op::Invite { role: Role::Admin, key: k, until: T0 + 60 }).unwrap();
     assert_eq!(w.go(by(), Op::RemoveUser { user: 1 }), Err(Refused::LastAdmin));
     w.go(by(), Op::RemoveUser { user: 7 }).unwrap(); // an invitation can be withdrawn
-    // synced keys and admins do not mix
-    assert_eq!(w.go(by(), Op::SetRole { user: 3, role: Role::Admin }), Err(Refused::NeedsHardwareKey));
-    assert_eq!(w.go(by(), Op::Lend { user: 3, role: Role::Admin, until: T0 + 60 }), Err(Refused::NeedsHardwareKey));
-    assert_eq!(w.go(by(), Op::AddKey { key: pk(60, false).key() }), Err(Refused::NeedsHardwareKey));
+    // synced keys and admins do not mix where only hardware keys are allowed
+    let mut strict = World { log: w.log.clone(), now: w.now, records: vec![] };
+    strict.go(by(), Op::HardwareOnly).unwrap();
+    assert_eq!(strict.go(by(), Op::SetRole { user: 3, role: Role::Admin }), Err(Refused::NeedsHardwareKey));
+    assert_eq!(strict.go(by(), Op::Lend { user: 3, role: Role::Admin, until: T0 + 60 }), Err(Refused::NeedsHardwareKey));
+    assert_eq!(strict.go(by(), Op::AddKey { key: pk(60, false).key() }), Err(Refused::NeedsHardwareKey));
+    strict.go(By::Owner, Op::Lend { user: 5, role: Role::Admin, until: T0 + 60 }).unwrap();
+    assert_eq!(strict.go(By::Key(5, &cid), Op::AddKey { key: pk(60, false).key() }), Err(Refused::NeedsHardwareKey));
     w.go(By::Owner, Op::Lend { user: 5, role: Role::Admin, until: T0 + 60 }).unwrap();
-    assert_eq!(w.go(By::Key(5, &cid), Op::AddKey { key: pk(60, false).key() }), Err(Refused::NeedsHardwareKey));
     // with a lent admin role nobody makes something lasting for themselves
     assert_eq!(w.go(By::Key(5, &cid), Op::SetRole { user: 5, role: Role::Responder }), Err(Refused::NotAllowed));
     assert_eq!(w.go(By::Key(5, &cid), Op::Lend { user: 5, role: Role::Responder, until: T0 + HOUR }), Err(Refused::NotAllowed));
@@ -913,87 +915,34 @@ fn the_second_person() {
     assert_eq!(w.go(By::Key(1, &ana), Op::SetRole { user: dan_number, role: Role::Admin }), Err(Refused::OwnerKey));
 }
 
-/// One person starts with the passkey that their phone or computer offers. With a second person the admin needs another kind.
+/// A family with the passkeys that their phones and computers offer, from the first person to two admins.
 #[test]
-fn one_person_and_any_passkey() {
+fn a_family_with_any_passkey() {
     let until = T0 + HOUR;
-    let (phone, phone2, key) = (pk(11, false), pk(12, false), pk(13, true));
-    let invites = |n: u8| Op::Invite { role: Role::Viewer, key: *invite(n).pk, until };
-    // an account that somebody opens alone: the owner key invites, the phone enrols, the owner key makes the admin
+    let (phone, laptop, theirs) = (pk(11, false), pk(12, false), pk(13, false));
+    // the owner key invites, the phone enrols, the owner key makes the admin
     let mut w = World::empty();
-    w.go(By::Owner, invites(21)).unwrap();
+    w.go(By::Owner, Op::Invite { role: Role::Viewer, key: *invite(21).pk, until }).unwrap();
     w.go(By::Enrol(1, 21, &phone), Op::Enrol { key: phone.key() }).unwrap();
     w.go(By::Owner, Op::SetRole { user: 1, role: Role::Admin }).unwrap();
     assert_eq!(w.role(1), Some(Role::Admin));
-    // alone, everything works with it: a computer as well, a lost phone, the confirmation of the list
-    w.go(By::Key(1, &phone), Op::AddKey { key: phone2.key() }).unwrap();
-    w.go(By::Key(1, &phone2), Op::RemoveKey { user: 1, id: &phone.id }).unwrap();
-    w.go(By::Key(1, &phone2), Op::Review).unwrap();
-    assert!(load(&w.records, w.log.memory()).unwrap().is_current());
-    // nobody else comes in while the admin has such a key: not by the admin, not by the owner key, in no role
-    let to_admin = Op::Invite { role: Role::Admin, key: *invite(22).pk, until };
-    assert_eq!(w.go(By::Key(1, &phone2), invites(22)), Err(Refused::NeedsHardwareKey));
-    for op in [invites(22), to_admin] {
-        assert_eq!(w.go(By::Owner, op), Err(Refused::NeedsHardwareKey), "{op:?}");
-    }
-    // one of the right kind beside it is not enough; it must be the only kind
-    w.go(By::Key(1, &phone2), Op::AddKey { key: key.key() }).unwrap();
-    assert_eq!(w.go(By::Key(1, &key), invites(22)), Err(Refused::NeedsHardwareKey));
-    w.go(By::Key(1, &key), Op::RemoveKey { user: 1, id: &phone2.id }).unwrap();
-    w.go(By::Key(1, &key), invites(22)).unwrap();
+    // a second device, then the phone is lost
+    w.go(By::Key(1, &phone), Op::AddKey { key: laptop.key() }).unwrap();
+    w.go(By::Key(1, &laptop), Op::RemoveKey { user: 1, id: &phone.id }).unwrap();
+    // a second person, and the owner key makes them admin as well
+    w.go(By::Key(1, &laptop), Op::Invite { role: Role::Viewer, key: *invite(22).pk, until }).unwrap();
     let second = w.log.head().number;
-    // from now on it is as strict as before, also while the invitation is only open; the invited person may use a phone
-    assert_eq!(w.go(By::Key(1, &key), Op::AddKey { key: phone.key() }), Err(Refused::NeedsHardwareKey));
-    w.go(By::Enrol(second, 22, &phone), Op::Enrol { key: phone.key() }).unwrap();
-    assert_eq!(w.go(By::Owner, Op::SetRole { user: second, role: Role::Admin }), Err(Refused::NeedsHardwareKey));
-    assert_eq!(w.go(By::Key(1, &key), Op::AddKey { key: phone2.key() }), Err(Refused::NeedsHardwareKey));
-    // alone again
-    w.go(By::Key(1, &key), Op::RemoveUser { user: second }).unwrap();
-    w.go(By::Key(1, &key), Op::AddKey { key: phone2.key() }).unwrap();
+    w.go(By::Enrol(second, 22, &theirs), Op::Enrol { key: theirs.key() }).unwrap();
+    // the admin role still takes two: with any passkey nobody gives it alone
+    assert_eq!(w.go(By::Key(1, &laptop), Op::SetRole { user: second, role: Role::Admin }), Err(Refused::OwnerKey));
+    w.go(By::Owner, Op::SetRole { user: second, role: Role::Admin }).unwrap();
+    let third = Op::Invite { role: Role::Admin, key: *invite(23).pk, until };
+    assert_eq!(w.go(By::Key(1, &laptop), third), Err(Refused::SecondPerson));
+    w.go(By::Two(1, &laptop, &theirs), third).unwrap();
     assert!(load(&w.records, w.log.memory()).unwrap().is_current());
 }
 
-/// The other ways to an admin with a passkey that can be synced beside other people.
-#[test]
-fn no_way_around_the_second_person() {
-    let until = T0 + HOUR;
-    let phone = pk(11, false);
-    let person = |w: &mut World, role, n: u8, k: &Pk| {
-        w.go(By::Owner, Op::Invite { role, key: *invite(n).pk, until }).unwrap();
-        let number = w.log.head().number;
-        w.go(By::Enrol(number, n, k), Op::Enrol { key: k.key() }).map(|()| number)
-    };
-    // the only person was invited as admin, or was lent the role: such a passkey does
-    let mut w = World::empty();
-    assert_eq!(person(&mut w, Role::Admin, 21, &phone), Ok(1));
-    let mut lent = World::empty();
-    person(&mut lent, Role::Viewer, 21, &phone).unwrap();
-    lent.go(By::Owner, Op::Lend { user: 1, role: Role::Admin, until }).unwrap();
-    // and then a loan keeps others out as well, until it is over
-    let invites = Op::Invite { role: Role::Viewer, key: *invite(22).pk, until: until + HOUR };
-    lent.now = until - 1;
-    assert_eq!(lent.go(By::Owner, invites), Err(Refused::NeedsHardwareKey));
-    lent.now = until;
-    lent.go(By::Owner, invites).unwrap();
-    assert_eq!(lent.go(By::Owner, Op::Lend { user: 1, role: Role::Admin, until: until + 60 }), Err(Refused::NeedsHardwareKey));
-    // an admin who must confirm the list first is still one
-    w.now = T0 + REVIEW_SECS;
-    let late = Op::Invite { role: Role::Viewer, key: *invite(22).pk, until: w.now + HOUR };
-    assert_eq!(w.go(By::Owner, late), Err(Refused::NeedsHardwareKey));
-    // the way out when the phone is lost: the owner key recovers the one person, again with any passkey
-    w.go(By::Owner, Op::Recover { user: 1, key: *invite(23).pk, until: w.now + HOUR }).unwrap();
-    let new = pk(12, false);
-    let mut other = World { log: w.log.clone(), now: w.now, records: vec![] };
-    w.go(By::Enrol(1, 23, &new), Op::Enrol { key: new.key() }).unwrap();
-    assert_eq!(w.role(1), Some(Role::Admin));
-    // but not when somebody was invited in the meantime
-    other.go(By::Owner, late).unwrap();
-    assert_eq!(other.go(By::Enrol(1, 23, &new), Op::Enrol { key: new.key() }), Err(Refused::NeedsHardwareKey));
-    let hard = pk(13, true);
-    other.go(By::Enrol(1, 23, &hard), Op::Enrol { key: hard.key() }).unwrap();
-}
-
-/// For a customer who has others under them: only hardware keys for admins, also for one who is alone, and for good.
+/// For a customer who wants more or has others under them: only hardware keys for admins, and for good.
 #[test]
 fn hardware_keys_only() {
     let until = T0 + HOUR;
@@ -1030,12 +979,23 @@ fn hardware_keys_only() {
     // the way in stays open for the right kind
     w.go(By::Enrol(1, 24, &key), Op::Enrol { key: key.key() }).unwrap();
     assert_eq!(w.role(1), Some(Role::Admin));
-    // whoever is no admin may still use a phone, and does not become one with it, also as the only one who is left
+    // whoever is no admin may still use a phone, and does not become one with it, not for an hour either
     w.go(By::Key(1, &key), Op::Invite { role: Role::Viewer, key: *invite(25).pk, until }).unwrap();
     let third = w.log.head().number;
     w.go(By::Enrol(third, 25, &phone), Op::Enrol { key: phone.key() }).unwrap();
-    w.go(By::Owner, Op::RemoveUser { user: 1 }).unwrap();
-    assert_eq!(w.go(By::Owner, Op::SetRole { user: third, role: Role::Admin }), Err(Refused::NeedsHardwareKey));
+    for op in [Op::SetRole { user: third, role: Role::Admin }, Op::Lend { user: third, role: Role::Admin, until: w.now + 60 }] {
+        assert_eq!(w.go(By::Owner, op), Err(Refused::NeedsHardwareKey), "{op:?}");
+    }
+    // it cannot begin while somebody with a phone was lent the role, or is an admin who has to confirm the list first
+    let (mut w, ana, ..) = office();
+    w.go(By::Owner, Op::Lend { user: 3, role: Role::Admin, until }).unwrap();
+    assert_eq!(w.go(By::Key(1, &ana), Op::HardwareOnly), Err(Refused::NeedsHardwareKey));
+    w.now = until;
+    let mut late = World { log: w.log.clone(), now: w.now, records: vec![] };
+    w.go(By::Key(1, &ana), Op::HardwareOnly).unwrap();
+    late.go(By::Owner, Op::SetRole { user: 3, role: Role::Admin }).unwrap();
+    late.now += REVIEW_SECS;
+    assert_eq!(late.go(By::Owner, Op::HardwareOnly), Err(Refused::NeedsHardwareKey));
 }
 
 /// A version that does not know a kind of change stops there. It must not skip it: it could be the one that forbids something.

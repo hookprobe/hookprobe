@@ -15,10 +15,9 @@
 //!   account for themselves, and ask for the role back;
 //! * the admin role is given only to somebody who has enrolled, never to an open invitation;
 //! * so nobody raises their own role, not even through another person's number;
-//! * an admin has only keys that cannot be synced (as far as the key says so, see `heqk_passkey`), with one exception: while
-//!   a customer is one person, any passkey does, so that somebody can start with the phone or computer they have. Before a
-//!   second person is invited the admin adds a key that cannot be synced and removes the other one. An open invitation
-//!   counts as a person. [`Op::HardwareOnly`] ends the exception for good, for a customer who has others under them;
+//! * any passkey does, also for an admin, so that people start with the phone or computer they have. After
+//!   [`Op::HardwareOnly`], for customers who want more or have others under them, an admin has only keys that cannot be
+//!   synced (as far as the key says so, see `heqk_passkey`), and nothing takes that back;
 //! * people cannot remove the last admin; the owner key can;
 //! * a person has at most [`MAX_KEYS_EACH`] passkeys and changes their own at most [`OWN_CHANGES`] times a day. Every
 //!   change makes the ones that wait void, so without a limit a viewer could keep others from ever changing anything;
@@ -117,7 +116,7 @@ pub enum Op<'a> {
     RemoveUser { user: u64 },
     /// The author has looked at the list of people and roles and confirms it as the change before this one left it.
     Review,
-    /// From now on an admin has only keys that cannot be synced, also when they are alone. Nothing takes it back.
+    /// From now on an admin has only keys that cannot be synced, and nothing takes it back.
     HardwareOnly,
 }
 
@@ -203,8 +202,8 @@ pub enum Refused {
     LastAdmin,
     /// It would leave a person without a key; remove or recover the person instead.
     LastKey,
-    /// An admin needs keys that cannot be synced, unless the customer is one person. For an invitation and for
-    /// [`Op::HardwareOnly`]: there is an admin who still has another key; for the second also: no admin has a key yet.
+    /// After [`Op::HardwareOnly`] an admin needs keys that cannot be synced. For that change itself: an admin still has another
+    /// key, or no admin has a key yet.
     NeedsHardwareKey,
     /// Only somebody who has enrolled can become admin.
     NotEnrolled,
@@ -546,7 +545,6 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
             Op::Invite { until, .. } => {
                 gives?;
                 within(until, MAX_INVITE_SECS)?;
-                self.no_admin_syncs(c.time)?;
                 room(self.users.iter().any(Option::is_none))
             }
             Op::Enrol { key } => {
@@ -617,7 +615,11 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
                 if !self.users.iter().flatten().any(|u| self.active_admin(u.number)) {
                     return Err(Refused::NeedsHardwareKey);
                 }
-                self.no_admin_syncs(c.time)
+                // also one who was lent the role, or who has to confirm the list first
+                if self.users.iter().flatten().any(|u| u.is_admin(c.time) && self.syncs(u.number)) {
+                    return Err(Refused::NeedsHardwareKey);
+                }
+                Ok(())
             }
         }
     }
@@ -634,7 +636,7 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
 
     fn new_key(&self, c: &Change, key: &Key) -> Result<(), Refused> {
         let u = self.known(c.author)?;
-        if !key.device_bound && u.is_admin(c.time) && !self.any_key_does() {
+        if !key.device_bound && self.hardware_only && u.is_admin(c.time) {
             return Err(Refused::NeedsHardwareKey);
         }
         if self.find(key.id).is_some() {
@@ -647,7 +649,7 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
         if role == Role::Admin && self.keys_of(user).next().is_none() {
             return Err(Refused::NotEnrolled);
         }
-        if role == Role::Admin && self.syncs(user) && !self.any_key_does() {
+        if role == Role::Admin && self.hardware_only && self.syncs(user) {
             return Err(Refused::NeedsHardwareKey);
         }
         Ok(())
@@ -656,16 +658,6 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
     /// Has this person a passkey that can be synced?
     fn syncs(&self, user: u64) -> bool {
         self.keys_of(user).any(|k| !k.device_bound)
-    }
-
-    fn no_admin_syncs(&self, now: u64) -> Result<(), Refused> {
-        let one = self.users.iter().flatten().any(|u| u.is_admin(now) && self.syncs(u.number));
-        if one { Err(Refused::NeedsHardwareKey) } else { Ok(()) }
-    }
-
-    /// May an admin have a passkey that can be synced? Only while nobody else is there, also nobody who is only invited.
-    fn any_key_does(&self) -> bool {
-        !self.hardware_only && self.users.iter().flatten().nth(1).is_none()
     }
 
     /// If `user` is an admin who can sign in, another one must be left. The owner key may do without.
@@ -703,8 +695,8 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
             (_, Op::Enrol { .. }) | (Proof::Enrol(..), _) => Err(Refused::Proof),
             (Proof::Owner(sig), _) if c.author == OWNER => signed(&self.owner, raw, sig).map(|()| [None; 2]),
             (Proof::Touch(first) | Proof::Two(first, _), _) => {
-                // Not asked for a hardware key here: whoever acts on others is an admin, and with others there an admin has no
-                // other kind (`hardware_keys`, `new_key`, the invitation). A key that is suddenly of another kind is refused either way.
+                // Not asked for a hardware key here: where it is needed, an admin has no other kind (`hardware_keys`, `new_key`).
+                // A key that is suddenly of another kind is refused either way.
                 let by = |t: &Touch<'a>, who: &dyn Fn(u64) -> bool| {
                     let (user, mut credential) = self.find(t.credential_id).ok_or(Refused::Proof)?;
                     if self.holds(digest, t) {
