@@ -15,14 +15,14 @@ it, and nothing here is a statement about a shipped image.
 
 | Item | Answer | What the page does with it |
 |---|---|---|
-| K2 | Built: `proto` and `src_port` on `/api/detections`. IPv4 only. Not in rows restored after a restart, so a missing key means "not said". The port is there only when the detection is about the sender of the frame. No `flow` | Nothing yet. The page will read them once the change is in `main` and its source can be read: what "about the sender" means decides whether a join is exact |
+| K2 | Built: `proto` and `src_port` on `/api/detections`. IPv4 only. Not in rows restored after a restart, so a missing key means "not said". The port is there only when the detection is about the sender of the frame. No `flow`. `proto` is a word, as on `/api/flows`. `src_port` is the row's port, so a join by device, protocol and port finds the right row: exact for the row, not for the destination | Nothing yet. Once the change is in `main` and its source is read, the page joins by device, protocol and port, compares the destination too, and says "probably" where it differs |
 | K6, the rest | Built: `truncated` on `/api/evidence/graph`, true or false | Ready: the page takes the device's word where the answer carries one, and reads the lengths where it does not |
 | K8 part 3 | Built: the rule node leaves out addresses that do not exist | Nothing yet. The page goes on not asking for those rules until the change is in `main` |
 | K8 part 5 | Built: `others` is null, with the note "this detection names no device of this network" | Ready: the card says "nothing was looked up" whenever no device is named, whatever numbers come with it |
 | K8 part 6 | Built: `now_s` in the answers of `/api/graph/explain` and `/api/graph/walk` | Ready since #3354: the card takes `now_s` and then leaves out its request to `/api/graph` |
 | K7 | Agreed, next in line for the graph | Stage P1 waits for it |
 | K1 and K4 | Agreed. They touch the packet loop's table, so they come together with a run on the CM5 | Stage P2 waits for them |
-| K3 and K5 | Not answered yet: it has to be read first whether a row can exist for a frame that is refused afterwards | |
+| K3 and K5 | Answered. The frame that makes a row has passed every check, so no row exists for a frame that was refused. But a row does not mean "allowed": a site refused by its name in HTTPS, or anything refused while it runs, keeps its row; a packet that could not be sent has a row with its bytes; and one port of a device to several places is one row. An honest "allowed" needs a mark for "refused after it began" and one for "not sent", and a path per connection needs a row per connection. Both go with K1 and K4 into one speed test on the CM5. No date | Done in the tenth pass: the page says "let through at first", "counted before sending" and "No answer seen", and no longer "checks passed", "handed out" or "sent" |
 | K8 parts 1, 2 and 4 | Right as described. They change what is kept over a restart, so they need a design first | The page keeps its ways round them |
 
 **New on the kernel side, not asked for here:** `POST /api/graph/forget` with `mac=…`, by which the owner erases what the evidence graph holds of
@@ -74,7 +74,7 @@ Please confirm first that no path creates a row for a frame that is then refused
 ## K4. A send that failed
 
 `nat_tx_fail` is one total. One bit per mapping, set where the total is counted (`apcore.rs:429` and `:508`),
-would let the page end a journey at "not sent" instead of "handed out".
+would let the page end a journey at "not sent" instead of "counted before sending" ("handed out", when this was written).
 
 ## K5. One path per connection
 

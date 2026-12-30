@@ -1,6 +1,6 @@
 # Follow the packet: audit, gaps and proposal
 
-- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: eight passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357), the ninth (section 5) follows them. Nothing in `os/kernel` or `os/neuro` is changed.
+- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: nine passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362), the tenth (section 5) follows them. Nothing in `os/kernel` or `os/neuro` is changed.
 - **Date:** 2026-12-29. Written against `main` at `e76ad0221`.
 - **Governs:** the "Follow the packet" page (`/investigate/trace`). It extends [ADR 0089](../adr/0089-evidence-graph-and-service-contracts.md) and does not replace any part of it.
 - **Kernel work:** asked for separately in [follow-the-packet-kernel-request.md](follow-the-packet-kernel-request.md).
@@ -143,10 +143,10 @@ For a live connection, from the shipping API:
 | Step | Class | Why that class |
 |---|---|---|
 | Device → this gateway | Observed | The device's connection row |
-| Gateway → its checks passed | Inferred | The row exists only after the checks pass (`apcore.rs`), but no decision is served |
-| Address translated → handed out | Observed | The row is the translation. Internet, tunnel and management connections share the table, so the way out is not named; a failed send is not visible |
+| Gateway → let through at first | Inferred | The row is made only after every check let its first packet through (`apcore::forward4`), but no decision is served. A refusal that comes later (a site by its name in HTTPS, a hold, a quarantine) leaves the row as it is, so the page never says "allowed" |
+| Address translated → counted before sending | Observed | The row is the translation, and its bytes are counted there, before the sending (`nat::outbound_redirect`, then `wan_tx`). A failed send is counted the same and shows only in a total of the device, so the page does not say "sent". Internet, tunnel and management connections share the table, so the way out is not named |
 | Beyond the gateway | Unknown | Nothing sees it |
-| Destination reached | Inferred when bytes came back, otherwise Unknown | A connection may have more than one remote address, and the one listed can change |
+| Destination reached | Inferred when bytes came back, otherwise Unknown | The row is one for each port of the device (`nat::lookup_or_alloc`), not for each connection. If that port talks to several places, the row lists one of them, and an answer can be from another |
 | Something came back | Observed, from beyond the gateway | The device counted the bytes. It does not say which address sent them or whether they were a refusal |
 
 For a detection: a DROP ends the journey at the decision. A PASS goes on only when a connection matches by
@@ -219,7 +219,7 @@ embedded page.
 |---|---|---|
 | P0 | Page, contract, demo journeys, entry points, linked evidence from the shipping route | Nothing. Done |
 | P1 | Who else used this address or name, with first and last time | `CMD_USERS` is built on the host (K-NIR), and the graph server is in the image. Only the route is missing (K7): agreed by the kernel side on 2026-12-30, next in line for the graph |
-| P2 | Interface, translation, decision and failed send per connection | Kernel request K1 to K5. K2 is built on the kernel side and not in `main` yet; K1 and K4 are agreed and come with a run on the CM5; K3 and K5 are not answered |
+| P2 | Interface, translation, decision and failed send per connection | Kernel request K1 to K5. K2 is built on the kernel side and not in `main` yet; K1 and K4 are agreed. K3 and K5 are answered: a row does not mean "allowed", and a row is not one connection, so both need marks on the row. All four come with one speed test on the CM5, with no date |
 | P3 | The same traffic at two points | A second observation point and a match rule |
 
 ## 5. Report on stage P0
@@ -312,6 +312,20 @@ clock (K8 part 6).
 - Not done on purpose: `proto` and `src_port` of a detection (K2). The port is there "only when the detection is about the sender of the
   frame". Whether a join by these values is exact depends on what that means in the source, and a guess here could call a guessed join a seen one.
 
+**Tenth pass, 2026-12-30:** the kernel side answered K3 and K5: a row on `/api/flows` does not mean "allowed". Read again in the source,
+the page said more than a row proves in three places, and no longer does.
+
+| The page said | It says now | Why |
+|---|---|---|
+| "Checks passed", step "let through" | "Checks at the start", step "let through at first" | The checks let the first packet through. A connection refused while it runs keeps its row |
+| step "handed out" | step "counted before sending" | The bytes are counted before the sending, and a failed send is counted the same |
+| ended as "Sent, no answer seen" | ended as "No answer seen" | Nothing says that it left this gateway |
+| "The device lists one address for each connection" | "one row for each port of the sending device" | One port to several places is one row |
+
+The classes stay as they were: the page's conclusion is Inferred, the counted bytes are Observed. A unit test holds the three facts against
+the kernel source (`nat.rs`, `apcore.rs`), so that a change there is noticed here. A journey that begins at a detection which the device
+recorded as let through keeps that word: there the device says it itself, of that one frame.
+
 **Changed outside the new files:** `obsLive.refetch` takes an optional row limit (default as before) and
 `detectLive` exports its read. No API, ontology, kernel or `os/neuro` change.
 
@@ -329,22 +343,23 @@ nothing was looked up, which is right there: the attacker is not a device of the
 
 Sixth pass (#3351): 753 browser checks and 23 live checks passed in CI.
 
-Seventh pass (#3354): 758 browser checks and 23 live checks passed in CI. Eighth pass (#3357): 760 and 23.
+Seventh pass (#3354): 758 browser checks and 23 live checks passed in CI. Eighth pass (#3357): 760 and 23. Ninth pass (#3362): 764 and 23.
 
-Ninth pass: 129 unit tests and 752 browser checks passed, 0 failed, 10 skipped (a Python package is missing on that computer; CI has it).
+Tenth pass: 132 unit tests and 761 browser checks passed, 0 failed, 10 skipped (a Python package is missing on that computer; CI has it).
 The live spec passes, 9 of 9, on a stand-in that answers like the kernel source; CI runs it against heqk on a pull request. No check here or in
 CI has a graph that holds a connection or a question: QEMU feeds it none. So the rows of the sixth, seventh and eighth pass, and the reading of
 `feed.since_s`, are tested with mocked answers only. That `/api/graph` carries `feed.since_s` on heqk is checked by the kernel's own test
 (`mc-e2e.sh`). The two readers of the ninth pass are tested against answers written from the kernel side's description, not against its code.
 
-The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162 and the ninth 73. The size of the shipping image with them has not been
+The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162, the ninth 73 and the tenth 187. The size of the shipping image with them has not been
 measured here; the kernel build in CI checks it against its limit. **The trace page has not been tried on a CM5.** The network
 history card has, on the incident page, by HomePods: it answered on five of five incidents (#3343).
 
 **Open**
 
-1. The kernel request: K3 and K5 are not answered, and parts 1, 2 and 4 of K8 need a design on the kernel side. What is built there has to
-   reach `main`; then the page reads K2 and asks again for the rules it leaves out today (K8 part 3).
+1. The kernel request: K1, K3, K4 and K5 wait for one speed test on a CM5, with no date, and parts 1, 2 and 4 of K8 need a design on the
+   kernel side. What is built there has to reach `main`; then the page reads K2 (a join by device, protocol and port, with the destination
+   compared) and asks again for the rules it leaves out today (K8 part 3).
 2. The trace page on a CM5, with the operator.
 
 Decided by the brand rules, and open to change by the operator: a block is grey (the request asked for red), and demo data
