@@ -119,8 +119,28 @@ pub fn bring_up() {
         if r.is_err() { " (their table does not read)" } else { "" }, crate::clock::ticks().wrapping_sub(t) / (crate::clock::freq() / 1000).max(1)));
 }
 
+/// The emulator has no disk for programs: they live in memory until it ends. For tests with a real browser.
+#[cfg(all(feature = "mcserve", not(any(feature = "appersist", feature = "cm5"))))]
+pub fn bring_up() {
+    use crate::apps::testdisk::{Disk, KEPT, ROOM, SECTORS_KEPT, START};
+    static mut SECTORS: [[u8; 512]; SECTORS_KEPT] = [[0; 512]; SECTORS_KEPT];
+    static mut DEV: Option<Disk> = None;
+    static mut ROOMS: [[u8; ROOM]; PLACES] = [[0; ROOM]; PLACES];
+    static mut DESK: [u8; ROOM] = [0; ROOM];
+    let vault = crate::appsdata::Vault { start: KEPT, root: [0x5a; 32], random: crate::mcserve::rand16 };
+    // on a device the time server sets this one; here the machine's own clock does
+    crate::ioc::set_now_unix((crate::mcserve::state().epoch_ms(crate::clock::ticks()) / 1000) as u32);
+    // SAFETY: once, at boot, core 0; nothing else names these four
+    let (dev, rooms, desk) = unsafe {
+        let disk = Disk::new(&mut *core::ptr::addr_of_mut!(SECTORS));
+        ((*core::ptr::addr_of_mut!(DEV)).insert(disk), &mut *core::ptr::addr_of_mut!(ROOMS), &mut *core::ptr::addr_of_mut!(DESK))
+    };
+    let r = install(dev, START, rooms.each_mut().map(|r| &mut r[..]), desk, |_| &[], Some(vault));
+    arch_aarch64::_print(format_args!(" [APPS] programs in memory, for tests: {}\n", if r.is_ok() { "ready" } else { "FAIL" }));
+}
+
 /// Look after one program.
-#[cfg(feature = "appersist")]
+#[cfg(any(feature = "appersist", all(feature = "mcserve", not(feature = "cm5"))))]
 pub fn beat(now_ms: u64) {
     if let Some(h) = host() {
         h.live.beat(&mut *h.dev, now_ms);

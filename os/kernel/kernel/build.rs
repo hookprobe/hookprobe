@@ -400,8 +400,11 @@ fn build_el0_wasmhost(kernel_manifest_dir: &str, out_dir: &str) {
 // ADR 0050 D2 / ADR 0051 — the EL0 TLS server (el0-tlshost) for Mission Control HTTPS, built the same way.
 fn build_el0_tlshost(kernel_manifest_dir: &str, out_dir: &str) {
     let on = |f: &str| std::env::var(f).is_ok();
-    let feat = if on("CARGO_FEATURE_CM5") { Some("cm5") } else { on("CARGO_FEATURE_CLOUD").then_some("vmcert") };
-    build_el0_crate(kernel_manifest_dir, out_dir, "el0-tlshost", "el0tls-target", feat, "el0_tlshost.elf");
+    let mut feat = Vec::new();
+    feat.extend(if on("CARGO_FEATURE_CM5") { Some("cm5") } else { on("CARGO_FEATURE_CLOUD").then_some("vmcert") });
+    feat.extend(on("CARGO_FEATURE_APPS").then_some("apps")); // over HTTPS this server reads the request, not the kernel
+    let feat = feat.join(",");
+    build_el0_crate(kernel_manifest_dir, out_dir, "el0-tlshost", "el0tls-target", (!feat.is_empty()).then_some(feat.as_str()), "el0_tlshost.elf");
     // its provider + shared ABI are sources of the image too
     let dir = std::path::Path::new(kernel_manifest_dir);
     println!("cargo:rerun-if-changed={}", dir.join("../tlsprov/src/lib.rs").display());

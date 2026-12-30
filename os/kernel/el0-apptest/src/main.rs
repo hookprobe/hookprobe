@@ -115,6 +115,13 @@ fn web(io: Io, input: &[u8]) -> ! {
             o[HEAD..HEAD + 14].copy_from_slice(b"<h1>Hello</h1>");
             end(ST_OK, HEAD as u32 + 14)
         }
+        // a page with a script, for a real browser
+        "/page" => {
+            const PAGE: &[u8] = b"<!doctype html><title>Test</title><h1>Hello</h1><p id=a></p><script>fetch('echo/from-its-script').then(r=>r.text()).then(t=>{document.querySelector('#a').textContent=t})</script>";
+            say(0, 0, PAGE.len());
+            o[HEAD..HEAD + PAGE.len()].copy_from_slice(PAGE);
+            end(ST_OK, (HEAD + PAGE.len()) as u32)
+        }
         // what came over, sent back
         p if p.starts_with("/echo") => {
             let n = 1 + p.len() + body.len();
