@@ -465,8 +465,8 @@ class Repository(unittest.TestCase):
             for colour, want in (("#D33F49", set()), ("rgb(255,255,255)", set()), ("#00e08a", {"D1"}), ("#0f8", {"D1"}),
                                  ("rgb(1, 2, 3)", {"D1"}), ("hsl(120, 50%, 50%)", {"D1"}), ("orange", {"D1"}), ("Tomato", {"D1"}), ("white", set()), ("none", set()), ("currentColor", set()),
                                  ("oklch(60% 0.2 30)", {"D1"}), ("lab(50 20 30)", {"D1"}), ("hwb(30 10% 10%)", {"D1"}), ("color(display-p3 1 0.5 0)", {"D1"}),
-                                 ("color-mix(in srgb, #D33F49, #04624E)", {"D1"}), ("color-mix(in srgb, #D33F49 40%, transparent)", set()), ("color-mix(in srgb, #0f8 40%, transparent)", {"D1"}),
-                                 ("color-mix(in oklch, var(--line) 60%, transparent)", set())):
+                                 ("color-mix(in srgb, #D33F49 40%, transparent)", set()), ("color-mix(in oklch, var(--line) 60%, transparent)", set()),
+                                 ("color-mix(in srgb, #0f8 40%, transparent)", {"D1"}), ("color-mix(in srgb, #D33F49, #04624E)", {"D1"})):
                 with open(os.path.join(self.root, rel), "w", encoding="utf-8") as fh:
                     fh.write(svg % colour)
                 self.assertEqual(rules_hit(lint.check_shown_colours(self.root, t)), want, (rel, colour))

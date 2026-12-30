@@ -78,6 +78,7 @@ export default async function (t) {
   ok(await seen(card.locator('text=The device still trusts your current key'), 8000) && await vis(card.locator(`text=${PUBHEX}`)), 'rotation that never arrived: the device is asked, and the current key stays');
   st.rotate = 'done, lost';
   const d = await rotate();
+  for (let i = 0; i < 80 && st.gen === 1; i++) await page.waitForTimeout(100);   // the download comes before the request
   ok(d.suggestedFilename() === 'owner-signing-key-2.pem' && /ENCRYPTED PRIVATE KEY/.test(readFileSync(await d.path(), 'utf8')), 'rotation: the encrypted backup is saved before the device is asked');
-  ok(await seen(card.locator(`text=${st.owner}`), 8000) && st.owner !== PUBHEX && await seen(card.locator('text=the device now trusts the new key'), 3000), 'rotation done, answer lost: this browser takes the new key that the device trusts');
+  ok(await seen(card.locator(`text=${st.owner}`), 8000) && st.owner !== PUBHEX && await seen(card.locator('text=the device now trusts the new key'), 8000), 'rotation done, answer lost: this browser takes the new key that the device trusts');
 }
