@@ -52,22 +52,23 @@ export default async function (t) {
   const a = card.locator('[data-address="203.0.113.9"]');
   ok(await seen(a, 5000) && asked.slice().sort().join() === '6,7,8', 'granted: the three newest detections are asked about, the oldest is not');
   ok((await card.locator('[data-address]').count()) === 2, 'two detections to one address are one block');
-  ok(await vis(a.locator('text=TCP port 443, 12 times')), 'the connection in plain words');
+  ok(await vis(a.locator('[data-row]', { hasText: 'This device started a connection: TCP port 443, 12 times.' })), 'the connection in plain words');
+  ok(await vis(a.locator('[data-started-note]', { hasText: 'Whether it was answered or blocked is not held here.' })) && !/connected/.test(await a.innerText()), 'a first packet is not called a connection made');
   ok(await vis(a.locator('[data-row]', { hasText: 'Probably cdn.example.net' }).filter({ hasText: 'inferred from a DNS answer, not confirmed by the connection; this device asked for it' })), 'an inferred name is said to be inferred');
   ok(await vis(a.locator('[data-row]', { hasText: 'Known as example.net' }).filter({ hasText: 'named by the connection itself' })), 'a name from the connection is said to be known');
   const fits = await a.locator('[data-row]').evaluateAll((els) => els.every((e) => e.scrollWidth <= e.clientWidth + 1));
   ok(fits, 'no row is cut off: the text wraps inside the card');
-  ok(await vis(a.locator('text=2 other devices on this network also talk to this address.')), 'how common the address is here');
+  ok(await vis(a.locator('text=2 other devices on this network also started a connection to this address.')), 'how common the address is here');
   ok(await vis(card.locator('[data-address="198.51.100.1"]').locator('text=no network history kept for this period')), 'nothing held: the device’s own sentence');
   ok(/only since it last started/.test(await card.innerText()), 'the card says how far back it can look');
   const reach = card.locator('[data-device-reach]');
-  ok((await card.locator('button, input, a').count()) === 1 && await vis(reach.locator('button', { hasText: 'Where else did this device go?' })) && walks.length === 0, 'one button, and the walk is not asked for before it is pressed');
+  ok((await card.locator('button, input, a').count()) === 1 && await vis(reach.locator('button', { hasText: 'Where else did this device try to go?' })) && walks.length === 0, 'one button, and the walk is not asked for before it is pressed');
   await reach.locator('button').click();
-  ok(await seen(reach.locator('text=This device connected to 3 addresses. For 1 of them no name is known.'), 5000), 'the addresses are counted over both parts');
+  ok(await seen(reach.locator('text=This device started connections to 3 addresses. For 1 of them no name is known.'), 5000), 'the addresses are counted over both parts');
   ok(walks.join() === '3:0,3:2', `the walk of the device in the answer, part after part (${walks})`);
   const list = (t) => reach.locator(`[data-reach="${t}"] li`).allInnerTexts();
-  ok((await list('Asked for and reached')).join() === 'cdn.example.net (probably)', 'a joined name is said to be probable');
-  ok((await list('Reached without asking')).join() === 'odd.example', 'a name of an address that the device did not ask for stands apart');
+  ok((await list('Asked for and tried')).join() === 'cdn.example.net (probably)', 'a joined name is said to be probable');
+  ok((await list('Tried without asking')).join() === 'odd.example', 'a name of an address that the device did not ask for stands apart');
   ok((await list('Only asked for')).join() === 'only.example', 'a name without a connection stands apart');
   ok(!(await vis(reach.locator('button'))) && (await reach.locator('img').count()) === 0, 'no markup from the device');
 
@@ -91,7 +92,7 @@ export default async function (t) {
   delete parts[2];
   await device(true, { 8: full });
   await seen(reach, 5000); await reach.locator('button').click();
-  ok(await seen(reach.locator('text=This device connected to at least 2 addresses.'), 5000) && await vis(reach.locator('text=names can be missing here')), 'half a walk is said to be half');
+  ok(await seen(reach.locator('text=This device started connections to at least 2 addresses.'), 5000) && await vis(reach.locator('text=names can be missing here')), 'half a walk is said to be half');
   parts = {};
   await device(true, { 8: full });
   await seen(reach, 5000); await reach.locator('button').click();

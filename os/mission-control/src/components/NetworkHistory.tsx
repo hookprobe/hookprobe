@@ -11,7 +11,7 @@ import { type Component, For, Show, createEffect, createSignal, onCleanup } from
 import { cap } from '../store/capabilities';
 import { fetchJson } from '../store/api';
 import DeviceReach from './DeviceReach';
-import { EXPLAIN_CAP, connectionText, nameText, othersText, parseExplain, sequencesToAsk, type NetworkHistory as History } from '../store/graphExplain';
+import { EXPLAIN_CAP, STARTED_NOTE, connectionText, nameText, othersText, parseExplain, sequencesToAsk, type NetworkHistory as History } from '../store/graphExplain';
 
 const AGAIN_MS = 10_000;
 /** `none`: the detections name no address; `gone`: the device does not hold them any more; `part`, `error`: some or all were not answered. */
@@ -66,8 +66,9 @@ const NetworkHistory: Component<{ related: string[] }> = (p) => {
           <div data-address={h.address}>
             <p style={{ margin: '0 0 4px' }}><strong>{h.address}</strong></p>
             <Show when={h.connections.length + h.names.length > 0} fallback={<p class="pcard-note">{!h.named ? 'The device cannot tell which device on this network this was, so nothing was looked up.' : h.note || 'Nothing is held about this device and this address.'}</p>}>
-              <For each={h.connections}>{(c) => <p data-row style={{ margin: '0 0 var(--hp-space-8)' }}>This device connected: {connectionText(c)}.</p>}</For>
-              <Show when={h.connections.length === 0}><p class="pcard-note">No connection from this device to it is held.</p></Show>
+              <For each={h.connections}>{(c) => <p data-row style={{ margin: '0 0 var(--hp-space-8)' }}>This device started a connection: {connectionText(c)}.</p>}</For>
+              <Show when={h.connections.length > 0}><p class="pcard-note" data-started-note>{STARTED_NOTE}</p></Show>
+              <Show when={h.connections.length === 0}><p class="pcard-note">No connection started by this device to it is held.</p></Show>
               <For each={h.names}>{(n) => (
                 <p data-row style={{ margin: '0 0 var(--hp-space-8)', 'overflow-wrap': 'anywhere' }}>{n.inferred ? 'Probably' : 'Known as'} <strong>{n.name}</strong><br /><span class="l0-muted">{nameText(n)}</span></p>
               )}</For>

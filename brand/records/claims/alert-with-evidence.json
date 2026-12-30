@@ -8,7 +8,7 @@
     {"file": "os/kernel/validate.sh", "ref": "[P-mc] PASS", "shows": "qemu"},
     {"file": "os/kernel/tools/mc-e2e/ui-check.mjs", "ref": "Detect feed shows the heqk C2-4444 detection", "shows": "qemu"}
   ],
-  "checked": "2026-12-28",
+  "checked": "2026-12-30",
   "never": ["explains every attack", "root cause in one click"],
   "about": "Mission Control"
 }

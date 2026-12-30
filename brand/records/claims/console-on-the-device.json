@@ -7,7 +7,7 @@
   "evidence": [
     {"file": "docs/design/metal-evidence/20261129-sec03-mc-e2e.md", "ref": "17 passed / 0 failed on each path", "shows": "hardware"}
   ],
-  "checked": "2026-12-28",
+  "checked": "2026-12-30",
   "never": ["manage it from anywhere", "mobile app"],
   "about": "Mission Control"
 }

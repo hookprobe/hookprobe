@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseExplain, detSequence, sequencesToAsk, connectionText, nameText, othersText, reachedFrom, nextPart, addressesText } from '../../src/store/graphExplain.ts';
+import { parseExplain, detSequence, sequencesToAsk, connectionText, nameText, othersText, STARTED_NOTE, reachedFrom, nextPart, addressesText } from '../../src/store/graphExplain.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const rec = (o: object) => ({ hop: 'own', class: 'observed', confidence_permille: 950, from: 'a1', to: 'b2', port: 0, count: 1, last_s: 10, ...o });
@@ -73,13 +73,17 @@ test('which detections are asked about', () => {
 test('the sentences', () => {
   assert.equal(connectionText({ proto: 'TCP', port: 443, count: 12, many: false }), 'TCP port 443, 12 times');
   assert.equal(connectionText({ proto: 'UDP', port: 0, count: 1, many: true }), 'UDP, many ports, once');
+  assert.equal(connectionText({ proto: 'TCP', port: 443, count: 65534, many: false }), 'TCP port 443, 65534 times');
+  assert.equal(connectionText({ proto: 'TCP', port: 443, count: 65535, many: false }), 'TCP port 443, 65535 times or more', 'the device stops counting there');
+  assert.equal(connectionText({ proto: 'UDP', port: 0, count: 70000, many: true }), 'UDP, many ports, 65535 times or more', 'a larger number is not passed on as exact');
+  assert.ok(!/connected/.test(STARTED_NOTE + othersText(0) + othersText(1) + othersText(4) + othersText(null)), 'a first packet is not called a connection made');
   assert.equal(nameText({ name: 'a', inferred: true, asked: true }), 'inferred from a DNS answer, not confirmed by the connection; this device asked for it');
   assert.equal(nameText({ name: 'a', inferred: false, asked: false }), 'named by the connection itself');
   assert.equal(connectionText({ proto: 'TCP', port: null, count: null, many: false }), 'TCP', 'what is not given is not said');
   assert.match(othersText(null), /not known/);
-  assert.equal(othersText(0), 'No other device on this network talks to this address.');
-  assert.equal(othersText(1), 'One other device on this network also talks to this address.');
-  assert.equal(othersText(4), '4 other devices on this network also talk to this address.');
+  assert.equal(othersText(0), 'No other device on this network started a connection to this address.');
+  assert.equal(othersText(1), 'One other device on this network also started a connection to this address.');
+  assert.equal(othersText(4), '4 other devices on this network also started a connection to this address.');
 });
 
 const part = (edges: object[], o: object = {}) => ({ device: 3, from: 0, edges, total: edges.length, served: edges.length, next: null, complete: true, ...o });
@@ -97,19 +101,19 @@ test('a walk becomes three lists of names', () => {
   assert.deepEqual(r.notAsked.map((n) => n.name), ['other.example'], "a name is not called this device's because its address has it");
   assert.deepEqual(r.onlyAsked, ['only.example']);
   assert.deepEqual([r.addresses, r.unnamed, r.complete], [3, 1, true], 'two ports of one address are one address');
-  assert.equal(addressesText(r), 'This device connected to 3 addresses. For 1 of them no name is known.');
+  assert.equal(addressesText(r), 'This device started connections to 3 addresses. For 1 of them no name is known.');
 });
 
 test('half a walk is not a whole one, and no answer is not an empty one', () => {
   const half = reachedFrom([part([rec({ kind: 'tcp', to: 'c1' })], { total: 900, next: 463 })])!;
-  assert.deepEqual([half.complete, addressesText(half)], [false, 'This device connected to at least one address.'], 'no word on names: they come last');
+  assert.deepEqual([half.complete, addressesText(half)], [false, 'This device started connections to at least one address.'], 'no word on names: they come last');
   const broken = part([], { total: null, complete: false });
   assert.equal(reachedFrom([broken]), null);
   assert.equal(reachedFrom([null]), null);
   assert.equal(reachedFrom([]), null);
   assert.equal(reachedFrom([part([rec({ kind: 'tcp', to: 'c1' })], { next: 1 }), broken])!.complete, false);
-  assert.equal(addressesText(reachedFrom([part([])])!), 'No connection from this device is held.');
-  assert.equal(addressesText(reachedFrom([part([rec({ kind: 'tcp', to: 'c1' })])])!), 'This device connected to one address. No name is known for it.');
+  assert.equal(addressesText(reachedFrom([part([])])!), 'No connection started by this device is held.');
+  assert.equal(addressesText(reachedFrom([part([rec({ kind: 'tcp', to: 'c1' })])])!), 'This device started connections to one address. No name is known for it.');
   const odd = reachedFrom([part([rec({ kind: 'tcp', to: '<b>' }), rec({ kind: 'x', to: 'c1' }), rec({ kind: 'answered', class: 'declared', name: 'a.example' }), rec({ kind: 'asked', name: '<img>' })])])!;
   assert.deepEqual([odd.addresses, odd.reached, odd.notAsked, odd.onlyAsked], [0, [], [], []]);
 });

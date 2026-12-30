@@ -6,7 +6,7 @@ use hsde_store::intake::*;
 use hsde_store::log::*;
 use std::collections::BTreeMap;
 
-const DISK: usize = 512;
+const DISK: usize = 1024;
 const RING: u64 = 6;
 
 struct OnFs<'m, D: BlockDev>(Fs<'m, D>);
@@ -190,6 +190,19 @@ fn a_save_that_fails_anywhere_is_repeated_without_a_trace() {
                 i.take(&w(0), &ev(1, n), n);
                 assert!(failed < 3);
             }
+            // all but the last two pages are kept elsewhere; the second try asks for fewer pages than the first
+            log.hold(log.pages().end.saturating_sub(2));
+            let mut most = 3;
+            while let Err(e) = log.clear(&mut m, most) {
+                assert_eq!(e, LogError::Store("failed"));
+                assert_eq!(log.save(&mut m, &mut i, n), Err(LogError::Unfinished), "not between the two");
+                (failed, most) = (failed + 1, 1);
+                assert!(failed < 3);
+            }
+            // every page that the log says is there can be read
+            let (fail, steps) = (m.fail.take(), m.steps);
+            all(&log, &mut m);
+            (m.fail, m.steps) = (fail, steps);
         }
         while i.waiting() > 0 {
             log.save(&mut m, &mut i, n).unwrap();
@@ -199,6 +212,9 @@ fn a_save_that_fails_anywhere_is_repeated_without_a_trace() {
         let live = all(&log, &mut m);
         let again = Log::open(&mut m, RING).unwrap();
         assert_eq!(live, all(&again, &mut m));
+        // of the pages that went, nothing is left but zeros
+        let there = m.lasts.iter().filter(|(k, p)| **k > 0 && p.iter().any(|x| *x != 0)).count();
+        assert_eq!(there, log.pages().count(), "fail {fail:?} lie {lie} undo {undo}");
         let seen = numbers(&live);
         assert_eq!(seen, (n + 1 - seen.len() as u64..=n).collect::<Vec<_>>(), "fail {fail:?} lie {lie} undo {undo}");
         steps
@@ -210,6 +226,136 @@ fn a_save_that_fails_anywhere_is_repeated_without_a_trace() {
             run(Some(at), lie, undo);
         }
     }
+}
+
+/// A log on a file system that somebody else holds.
+struct Lent<'f, 'm, D: BlockDev>(&'f mut Fs<'m, D>);
+impl<D: BlockDev> Store for Lent<'_, '_, D> {
+    type Error = FsError;
+    fn get(&mut self, key: u64, out: &mut Page) -> Result<bool, FsError> {
+        self.0.get(key, out)
+    }
+    fn put(&mut self, key: u64, page: &Page) -> Result<(), FsError> {
+        self.0.put(key, page)
+    }
+    fn commit(&mut self) -> Result<(), FsError> {
+        self.0.commit()
+    }
+}
+
+/// HPSF gives old blocks back only when it is asked to, so a small volume is full after a while. Then it is asked, and the same save or
+/// clearing is done again. No event is lost by it, also when the power goes between the two.
+#[test]
+fn a_full_volume_is_not_the_end() {
+    const SMALL: usize = 256;
+    let mut disk = Ram::new(SMALL);
+    Fs::format(&mut disk).unwrap();
+    let (mut bits, mut node) = (vec![0u64; Space::words(SMALL as u64)], [0u8; PAGE]);
+    let mut fs = Fs::mount(disk, &mut bits, &mut node).unwrap();
+    let mut log = Log::open(&mut Lent(&mut fs), RING).unwrap();
+    let mut i = Intake::<128>::new();
+    let (mut n, mut full) = (0, [0, 0]);
+    let mut lasts = vec![];
+    for _ in 0..150 {
+        for _ in 0..60 {
+            n += 1;
+            i.take(&w(0), &ev(1, n), n);
+        }
+        for (what, full) in full.iter_mut().enumerate() {
+            log.hold(log.pages().end.saturating_sub(1));
+            loop {
+                let done = fs.run(|fs| {
+                    let s = &mut Lent(fs);
+                    let done = if what == 0 { log.save(s, &mut i, n).map(|_| ()) } else { log.clear(s, 1).map(|_| ()) };
+                    done.map_err(|e| if let LogError::Store(e) = e { e } else { panic!("{e:?}") })
+                });
+                if done.is_ok() {
+                    break;
+                }
+                assert_eq!(done, Err(FsError::Full));
+                fs.reclaim().unwrap();
+                *full += 1;
+                // the power goes here
+                let (mut bits, mut node) = (vec![0u64; Space::words(SMALL as u64)], [0u8; PAGE]);
+                let mut s = OnFs(Fs::mount(fs.dev_mut().clone(), &mut bits, &mut node).unwrap());
+                let found = Log::open(&mut s, RING).unwrap();
+                assert_eq!(all(&found, &mut s), lasts);
+            }
+            lasts = all(&log, &mut Lent(&mut fs));
+        }
+        let got = numbers(&lasts);
+        assert_eq!(got, (n + 1 - got.len() as u64..=n).collect::<Vec<_>>());
+    }
+    assert!(full[0] > 5 && full[1] > 5, "{full:?}");
+}
+
+#[test]
+fn only_what_is_kept_elsewhere_is_cleared() {
+    let mut m = Mem::default();
+    let mut log = Log::open(&mut m, RING).unwrap();
+    let mut i = Intake::<256>::new();
+    let mut n = 0;
+    let mut pages = |log: &mut Log, m: &mut Mem, count: u64| {
+        for _ in 0..count * PER_PAGE as u64 {
+            n += 1;
+            i.take(&w(0), &ev(1, n), n);
+            if n % 50 == 0 {
+                log.save(m, &mut i, n).unwrap();
+            }
+        }
+    };
+    log.hold(0);
+    assert_eq!(log.clear(&mut m, 9), Ok(0), "an empty log");
+    pages(&mut log, &mut m, 4);
+    let before = m.lasts.clone();
+    assert_eq!((log.clear(&mut m, 9), log.pages().start), (Ok(0), 0), "the first page is held");
+    log.hold(3);
+    assert_eq!((log.clear(&mut m, 0), m.lasts == before), (Ok(0), true));
+    assert_eq!((log.clear(&mut m, 2), log.pages().start), (Ok(2), 2));
+    assert!((1..=2).all(|k| m.lasts[&k] == [0; PAGE]) && (3..=4).all(|k| m.lasts[&k] == before[&k]));
+    assert_eq!((log.clear(&mut m, 9), log.clear(&mut m, 9)), (Ok(1), Ok(0)));
+    let mut b = [0; PAGE];
+    assert!(matches!(log.read(&mut m, 2, &mut b).map(|_| ()), Err(LogError::Damaged)), "it is not there any more");
+    // round the ring, and more than there is: the page written last stays, a start finds it
+    log.hold(6);
+    pages(&mut log, &mut m, 5);
+    let (first, last) = (log.pages().start, log.pages().end - 1);
+    assert!(first > 3 && last > first);
+    log.hold(last + 9);
+    assert_eq!((log.clear(&mut m, 99), log.pages()), (Ok(last - first), last..last + 1));
+    let mut log = Log::open(&mut m, RING).unwrap();
+    assert_eq!(log.pages(), last..last + 1);
+    // after a start the page before the new one is the last
+    log.hold(last + 1);
+    assert_eq!(log.clear(&mut m, 9), Ok(0));
+    // not between a save that failed and its repetition
+    let mut i = Intake::<8>::new();
+    i.take(&w(0), &ev(2, 1), 1);
+    m.fail = Some(m.steps + 1);
+    assert!(log.save(&mut m, &mut i, 1).is_err());
+    assert_eq!(log.clear(&mut m, 9), Err(LogError::Unfinished));
+    log.save(&mut m, &mut i, 1).unwrap();
+    assert_eq!(log.clear(&mut m, 9), Ok(1));
+}
+
+/// A device without a disk has no number for its start: it says 0 each time. Two such starts are not one.
+#[test]
+fn starts_without_a_number() {
+    let mut m = Mem::default();
+    for start in 1..=2 {
+        let mut log = Log::open(&mut m, RING).unwrap();
+        let mut i = Intake::<8>::new();
+        for n in 1..=2 {
+            assert_eq!(i.take(&w(0), &ev(0, n), n), Taken::Kept);
+            assert_eq!(i.take(&w(0), &ev(0, n), n), Taken::Again);
+        }
+        log.save(&mut m, &mut i, 5).unwrap();
+        assert_eq!(log.opened(), start);
+    }
+    let log = Log::open(&mut m, RING).unwrap();
+    let got = all(&log, &mut m);
+    assert_eq!(numbers(&got), [1, 2, 1, 2]);
+    assert_eq!(got.iter().filter(|(_, e)| matches!(e, Entry::Opened(_))).count(), 2, "the log knows of both");
 }
 
 /// Each number in the head and in a page that cannot be true is refused, one at a time.
@@ -287,7 +433,7 @@ fn damage_is_noticed_or_harmless() {
 }
 
 /// The gate: the power goes after every write of a series of saves, with what the drive had not confirmed lost, kept or torn.
-/// What is found is always the state of a save, never less than the last one confirmed.
+/// and pages cleared in between. What is found is always the state after a save or a clearing, never less than the last one confirmed.
 #[test]
 fn a_power_cut_anywhere_leaves_whole_saves() {
     let mut base = Ram::new(DISK);
@@ -296,7 +442,7 @@ fn a_power_cut_anywhere_leaves_whole_saves() {
     // (events recorded when the save was confirmed, what the log then held)
     let mut states = vec![(0usize, vec![])];
     let mut n = 0u64;
-    let (mut writes, mut saves) = (0, 0);
+    let (mut writes, mut saves, mut cleared) = (0, 0, 0);
     for start in 1..=2u32 {
         let (mut bits, mut node) = (vec![0u64; Space::words(DISK as u64)], [0u8; PAGE]);
         let mut s = OnFs(Fs::mount(&mut rec, &mut bits, &mut node).unwrap());
@@ -314,18 +460,25 @@ fn a_power_cut_anywhere_leaves_whole_saves() {
                 saves += 1;
             }
             states.push((s.0.dev_mut().events.len(), all(&log, &mut s)));
+            if batch > 50 {
+                log.hold(log.pages().end - 1);
+                cleared += log.clear(&mut s, 2).unwrap();
+                states.push((s.0.dev_mut().events.len(), all(&log, &mut s)));
+            }
         }
     }
     println!("blocks written for a small save, in the middle: {:.1}", writes as f64 / saves as f64);
-    let mut x = 7u64;
-    let mut dice = move || {
-        x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        x >> 40
-    };
-    let mut in_flight_found = 0;
-    for cut in 0..=rec.events.len() {
-        let sure = states.iter().rposition(|(at, _)| *at <= cut).unwrap();
-        for way in 0..7 {
+    assert!(cleared > 5);
+    let (rec, states) = (&rec, &states);
+    let one = |way: u64| {
+        let mut x = 7 + way;
+        let mut dice = move || {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            x >> 40
+        };
+        let mut in_flight_found = 0;
+        for cut in 0..=rec.events.len() {
+            let sure = states.iter().rposition(|(at, _)| *at <= cut).unwrap();
             let r: Vec<Fate> = (0..rec.events.len()).map(|_| [Fate::Lost, Fate::Kept, Fate::TornHead, Fate::TornTail][dice() as usize % 4]).collect();
             let last = cut.saturating_sub(1);
             let disk = rec.image_at(cut, &|e| match way {
@@ -353,6 +506,8 @@ fn a_power_cut_anywhere_leaves_whole_saves() {
                 assert!(matches!(after[after.len() - 2..], [(_, Entry::Opened(_)), (_, Entry::Event(e))] if e.event.start == 99));
             }
         }
-    }
+        in_flight_found
+    };
+    let in_flight_found: usize = std::thread::scope(|s| (0..7).map(|way| s.spawn(move || one(way))).collect::<Vec<_>>().into_iter().map(|t| t.join().unwrap()).sum());
     assert!(in_flight_found > 0, "the test reaches the moment in which a save is on the disk and not confirmed");
 }

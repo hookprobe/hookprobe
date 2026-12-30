@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 /**
- * DeviceReach — "Where else did this device go?", under the network history of an incident or a detection (ADR 0089 D1, KN-5).
+ * DeviceReach — "Where else did this device try to go?", under the network history of an incident or a detection (ADR 0089 D1, KN-5).
  *
  * One button. Nothing is asked before it is pressed. Then the whole walk of the device is read, part by part, from
  * `GET /api/graph/walk`, and shown as three lists of names. Read-only. The graph's number of a device can pass to another one after
@@ -8,7 +8,7 @@
  */
 import { type Component, For, Show, createEffect, createSignal, on } from 'solid-js';
 import { fetchJson } from '../store/api';
-import { WALK_PARTS, addressesText, nextPart, reachedFrom, type Reached } from '../store/graphExplain';
+import { STARTED_NOTE, WALK_PARTS, addressesText, nextPart, reachedFrom, type Reached } from '../store/graphExplain';
 
 const SHOWN = 12;
 
@@ -55,15 +55,16 @@ const DeviceReach: Component<{ device: number }> = (p) => {
   return (
     <div data-device-reach>
       <Show when={state() !== 'done'}>
-        <button class="hp-btn" disabled={state() === 'asking'} onClick={() => void ask()}>{state() === 'asking' ? 'Asking the device…' : 'Where else did this device go?'}</button>
+        <button class="hp-btn" disabled={state() === 'asking'} onClick={() => void ask()}>{state() === 'asking' ? 'Asking the device…' : 'Where else did this device try to go?'}</button>
       </Show>
       <Show when={state() === 'error'}><p class="pcard-note" role="status">The device did not answer. Press the button to try again.</p></Show>
       <Show when={state() === 'done' && data()}>{(_) => (
         <div role="status">
-          <p class="l0-label">Where else this device went</p>
+          <p class="l0-label">Where else this device tried to go</p>
           <p style={{ margin: 0 }}>{addressesText(data()!)}</p>
-          <Names title="Asked for and reached" note="It asked for the name and connected to an address of that name." names={data()!.reached} />
-          <Names title="Reached without asking" note="It connected to an address with this name, and no question from it for the name is held. The name can come from another device." names={data()!.notAsked} />
+          <Show when={data()!.addresses > 0}><p class="pcard-note">{STARTED_NOTE}</p></Show>
+          <Names title="Asked for and tried" note="It asked for the name and started a connection to an address of that name." names={data()!.reached} />
+          <Names title="Tried without asking" note="It started a connection to an address with this name, and no question from it for the name is held. The name can come from another device." names={data()!.notAsked} />
           <Names title="Only asked for" note="It asked for the name, and no connection to it is held." names={data()!.onlyAsked.map((name) => ({ name }))} />
           <Show when={!data()!.complete}><p class="pcard-note">The device did not give everything it holds, so names can be missing here.</p></Show>
         </div>

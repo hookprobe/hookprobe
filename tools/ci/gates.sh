@@ -114,6 +114,8 @@ gate_g0() {
   step "factory task types (ADR 0084)"  python3 -I tools/factory/run.py types check
   step "factory feature backlog (ADR 0084 A4)" python3 -I tools/factory/plan.py check
   step "brand (tokens, contrast, names, logo)" python3 -I tools/brand/lint.py --root "$ROOT"
+  # ADR 0084 A7: what we say names the code that makes it true. On a pull request also: which claims and films it touches.
+  step "connections (code, claims, films)" python3 -I tools/factory/links.py check --root "$ROOT" --base "${CI_SCOPE_BASE:-}"
   if need shellcheck; then
     step "shellcheck tools/ci"          shellcheck -S warning tools/ci/*.sh tools/ci/heal/*.sh
   fi

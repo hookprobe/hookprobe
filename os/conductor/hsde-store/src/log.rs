@@ -7,13 +7,16 @@
 //! between a save that failed and the next one that succeeds, and the oldest page may not be readable in that time.
 //!
 //! **A save that fails is done again with the same batch, at the same places.** Whether the failed one reached the disk makes
-//! no difference: it holds the same bytes. No event is there twice.
+//! no difference: it holds the same bytes. No event is there twice. 
+//!
+//! **On HPSF, save and clear inside `Fs::run`.** It undoes what a failed one had put. A volume that says it is full is then asked for its
+//! old blocks (`Fs::reclaim`), and the save is done again. Without `run` that reclaim would commit the half that was put.
 //!
 //! **Each start is marked.** The first save after a start begins with an [`Entry::Opened`]. Events that waited in memory when
 //! the power went are gone, and nobody can count them, so an answer over this place has to say that some may be missing.
 //!
 //! **When the ring is full** the oldest page goes, unless it is held ([`Log::hold`]). [`Log::oldest`] says from which number on the
-//! entries are there.
+//! entries are there. Pages that are kept elsewhere can go before that ([`Log::clear`]).
 //!
 //! **The layout is temporary,** and its name says so (`HSDELOG0`): events lie here as they came, not packed. Nothing may rely
 //! on it for keeping.
@@ -55,6 +58,8 @@ pub enum LogError<E> {
     Size,
     /// The ring is full of pages that must stay: [`Log::hold`]. Nothing was written.
     Held,
+    /// A [`Log::save`] or a [`Log::clear`] failed before: that one has to be done again first.
+    Unfinished,
 }
 
 impl<E> From<E> for LogError<E> {
@@ -209,6 +214,8 @@ pub struct Log {
     hold: u64,
     /// A save failed: the page in memory may be ahead of `at`.
     stale: bool,
+    /// So many of the oldest pages are being cleared, and it is not confirmed.
+    clearing: u64,
 }
 
 impl Log {
@@ -234,7 +241,7 @@ impl Log {
         } else {
             State { first: 0, page: 0, fill: 0, next: 1, opened: 1, marked: false }
         };
-        Ok(Log { ring, at, hold: u64::MAX, tail: [0; PAGE], stale: false })
+        Ok(Log { ring, at, hold: u64::MAX, tail: [0; PAGE], stale: false, clearing: 0 })
     }
 
     /// The pages that are there, the oldest first: for [`Log::read`].
@@ -253,6 +260,39 @@ impl Log {
     /// Never write over `page` or a later one: they are not kept anywhere else yet. Until the first call nothing is held.
     pub fn hold(&mut self, page: u64) {
         self.hold = page;
+    }
+
+    /// Write zeros over up to `most` of the oldest pages that are kept elsewhere ([`Log::hold`]), and let them go. How many; 0 when
+    /// none is left. For when somebody was taken out of the chapters, or a chapter went by age: the log still has those events.
+    ///
+    /// The page that was written last stays. After an error, and after a start, do it again. **What lies below may keep the old bytes for
+    /// a while:** HPSF writes to a new place, and a snapshot holds the old one until it goes.
+    pub fn clear<S: Store>(&mut self, store: &mut S, most: u64) -> Result<u64, LogError<S::Error>> {
+        if self.stale {
+            return Err(LogError::Unfinished);
+        }
+        if self.hold == u64::MAX {
+            return Err(LogError::Held);
+        }
+        let old = self.hold.min(self.pages().end.saturating_sub(1)).saturating_sub(self.at.first);
+        let n = old.min(most).max(self.clearing);
+        if n == 0 {
+            return Ok(0);
+        }
+        self.clearing = n;
+        let first = self.at.first + n;
+        let mut head = [0; PAGE];
+        if !store.get(0, &mut head)? {
+            return Err(LogError::Damaged);
+        }
+        for page in self.at.first..first {
+            store.put(self.key(page), &[0; PAGE])?;
+        }
+        put(&mut head, 16, first.to_le_bytes());
+        store.put(0, &head)?;
+        store.commit()?;
+        (self.at.first, self.clearing) = (first, 0);
+        Ok(n)
     }
 
     fn key(&self, page: u64) -> u64 {
@@ -300,6 +340,9 @@ impl Log {
     /// Save what waits in `intake`, and let go of it when it lasts. The number of entries. After an error nothing is lost: call
     /// it again.
     pub fn save<S: Store, const N: usize>(&mut self, store: &mut S, intake: &mut Intake<N>, now: u64) -> Result<usize, LogError<S::Error>> {
+        if self.clearing > 0 {
+            return Err(LogError::Unfinished);
+        }
         let cut = intake.cut(now);
         let losses = intake.losses().count() + intake.many().count();
         if cut.events + losses == 0 {

@@ -11,7 +11,9 @@
  */
 export const EXPLAIN_CAP = 'graph_explain';
 
-/** `port`, `count`: null when the device did not give it. */
+/** `port`, `count`: null when the device did not give it. A count is of connections started: the device counts the first packet
+ *  (a TCP SYN, or the first packet of a UDP flow after 120 s of silence) where it comes in, before any decision. It does not hold
+ *  whether one was answered or blocked, so no sentence here says "connected". */
 export interface Connection { proto: 'TCP' | 'UDP'; port: number | null; count: number | null; many: boolean }
 export interface ReachedName { name: string; inferred: boolean; asked: boolean }
 export interface NetworkHistory {
@@ -25,7 +27,7 @@ export interface NetworkHistory {
   named: boolean;
   /** False when the device answered and its graph server did not: then nothing here says what is held. */
   answered: boolean;
-  /** Other devices on this network holding a connection to the same address; null = not known. */
+  /** Other devices on this network that started a connection to the same address; null = not known. */
   others: number | null;
   /** False when the device could not give everything it holds. */
   complete: boolean;
@@ -71,11 +73,19 @@ export function parseExplain(raw: unknown): NetworkHistory | null {
   };
 }
 
+/** The device counts in 16 bits and stops there, so this number means "that often or more". */
+export const COUNT_FULL = 65535;
+
 /** "TCP port 443, 12 times" · "UDP, many ports". */
 export function connectionText(c: Connection): string {
   const where = c.many ? `${c.proto}, many ports` : c.port === null ? c.proto : `${c.proto} port ${c.port}`;
-  return !c.count ? where : c.count > 1 ? `${where}, ${c.count} times` : `${where}, once`;
+  if (!c.count) return where;
+  if (c.count >= COUNT_FULL) return `${where}, ${COUNT_FULL} times or more`;
+  return c.count > 1 ? `${where}, ${c.count} times` : `${where}, once`;
 }
+
+/** What a count is, said once under the rows. */
+export const STARTED_NOTE = 'Counted when the first packet was sent, before any decision. Whether it was answered or blocked is not held here.';
 
 /** How a name is known, in the owner's words. */
 export function nameText(n: ReachedName): string {
@@ -85,9 +95,9 @@ export function nameText(n: ReachedName): string {
 
 /** One sentence on how common the destination is here. */
 export function othersText(others: number | null): string {
-  if (others === null) return 'How many other devices on this network talk to this address is not known.';
-  if (others === 0) return 'No other device on this network talks to this address.';
-  return others === 1 ? 'One other device on this network also talks to this address.' : `${others} other devices on this network also talk to this address.`;
+  if (others === null) return 'How many other devices on this network started a connection to this address is not known.';
+  if (others === 0) return 'No other device on this network started a connection to this address.';
+  return others === 1 ? 'One other device on this network also started a connection to this address.' : `${others} other devices on this network also started a connection to this address.`;
 }
 
 /** The detections worth asking about: the newest first, at most `max`. A later one has a higher number, in whatever order they come. */
@@ -99,15 +109,15 @@ export function sequencesToAsk(related: string[], max = 3): number[] {
 /** Parts of a walk that are asked for. The device's longest walk so far, 874 records, came in two. */
 export const WALK_PARTS = 8;
 
-/** What the graph holds of one device, all of it: names it reached, names it only asked for, and addresses without a name. */
+/** What the graph holds of one device, all of it: names it tried, names it only asked for, and addresses without a name. */
 export interface Reached {
-  /** It asked for the name and connected to an address of that name. The strongest way the name is known. */
+  /** It asked for the name and started a connection to an address of that name (`STARTED_NOTE`: whether it was answered is not held). The strongest way the name is known. */
   reached: ReachedName[];
-  /** It connected to an address that has this name, and did not ask for the name. Another device may have brought the name. */
+  /** It started a connection to an address that has this name, and did not ask for the name. Another device may have brought the name. */
   notAsked: ReachedName[];
   /** It asked, and no connection to an address of that name is held. */
   onlyAsked: string[];
-  /** Addresses it connected to, and how many of them have no name that can be shown. */
+  /** Addresses it started connections to, and how many of them have no name that can be shown. */
   addresses: number;
   unnamed: number;
   /** False when a part did not come: then every number here is "at least". */
@@ -156,10 +166,10 @@ export function nextPart(raw: unknown, from: number): number | null {
 
 const count = (n: number, one: string, many: string) => (n === 1 ? `one ${one}` : `${n} ${many}`);
 
-/** "This device connected to 12 addresses. For 3 of them no name is known." */
+/** "This device started connections to 12 addresses. For 3 of them no name is known." */
 export function addressesText(r: Reached): string {
-  if (r.addresses === 0) return r.complete ? 'No connection from this device is held.' : 'No connection from this device was in the part that came.';
-  const what = `This device connected to ${r.complete ? '' : 'at least '}${count(r.addresses, 'address', 'addresses')}.`;
+  if (r.addresses === 0) return r.complete ? 'No connection started by this device is held.' : 'No connection started by this device was in the part that came.';
+  const what = `This device started connections to ${r.complete ? '' : 'at least '}${count(r.addresses, 'address', 'addresses')}.`;
   if (r.unnamed === 0) return what;
   if (!r.complete) return what;   // a name may be in the part that did not come
   return `${what} ${r.addresses === 1 ? 'No name is known for it.' : r.unnamed === r.addresses ? 'No name is known for any of them.' : `For ${r.unnamed} of them no name is known.`}`;

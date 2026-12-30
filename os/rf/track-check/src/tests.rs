@@ -2,7 +2,7 @@
 //! The distance bound is held against the distance on a sphere worked out in floating
 //! point, which a test on a host may use and the library may not.
 
-use crate::{metres_at_least, verdict, Limits, Verdict, RADIUS_LOW_M};
+use crate::{cosine_low, metres_at_least, sine_low, verdict, Limits, Verdict, ONE, RADIUS_LOW_M};
 
 /// Ten-thousandths of a minute of arc, as ships' reports carry a place.
 const UNITS_PER_DEGREE: i64 = 600_000;
@@ -65,6 +65,24 @@ fn the_bound_is_never_above_the_distance_on_the_sphere_and_close_to_it_nearby() 
         if round % 2 == 0 && a.lat.abs() < 70 * DEGREE && sphere > 100.0 {
             assert!(bound > sphere * 0.98 - 2.0, "round {round}: {a:?} {b:?} bound {bound} sphere {sphere}");
         }
+    }
+}
+
+#[test]
+fn the_sine_and_the_cosine_are_rounded_down_to_the_last_digit() {
+    // An angle of nothing has the sine 0 and the cosine 1, and the smallest angle a sine
+    // under itself: each comes out at the promise's own side, by no more than it takes.
+    assert_eq!((sine_low(0), sine_low(1), sine_low(2)), (0, 0, 1));
+    assert_eq!(cosine_low(0), ONE - 2);
+    // 2^-15: its square is one in the last digit, so half of it is rounded up before it comes off
+    assert_eq!(cosine_low(1 << 15), ONE - 3);
+    // and nowhere from 0 to a right angle is either above the true value
+    let right = std::f64::consts::FRAC_PI_2;
+    for step in 0..=100_000i128 {
+        let x = crate::PI_Q30 / 2 * step / 100_000;
+        let angle = (x as f64 / ONE as f64).min(right);
+        assert!(sine_low(x) as f64 <= angle.sin() * ONE as f64, "sine at step {step}");
+        assert!(cosine_low(x) as f64 <= angle.cos() * ONE as f64, "cosine at step {step}");
     }
 }
 

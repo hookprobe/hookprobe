@@ -426,13 +426,14 @@ class Repository(unittest.TestCase):
         self.assertEqual(lint.check_assets(self.root), ["P2 README.md: shows assets/hookprobe-os-architecture.svg, which is superseded: take `kernel-diagram`"])
 
     def test_the_figures_of_the_monthly_report(self):
-        f = lint.figures(self.root, datetime.date(2026, 12, 29))
+        newest = max(records.day(r["checked"]) for r in HELD["claims"].values())      # a claim compared again later is no fault
+        f = lint.figures(self.root, newest)
         self.assertEqual({k: sum(v.values()) for k, v in f["states"].items()}, {k: len(HELD[k]) for k in records.KINDS})
         self.assertEqual((f["unread"], f["due"], f["drift"], f["colours"][1]), (0, {k: [] for k in records.KINDS}, 0, 0))
         self.append("os/mission-control/src/styles/shell.css", ".x { color: #FF6B6B; }\n")
         self.record("mine", state="draft")
         self.append("brand/records/claims/broken.json", "{")
-        f = lint.figures(self.root, datetime.date(2028, 12, 29))
+        f = lint.figures(self.root, newest + datetime.timedelta(days=731))
         self.assertEqual((f["unread"], f["drift"], f["colours"][1], f["states"]["assets"]["draft"]), (1, 1, 1, 1))
         self.assertEqual({k: len(v) for k, v in f["due"].items()}, {k: sum(r["state"] in records.LIVE for r in HELD[k].values()) + (k == "assets") for k in records.KINDS})      # and the draft above
 

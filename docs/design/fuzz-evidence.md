@@ -50,6 +50,10 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 
 ## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
 
+**All thirty-seven targets now run in CI every night**, with the address sanitizer, 60 s each. The run of 2026-12-30 on
+commit a7150a205 (Actions run 52734166214) found no crash; between 493 (`droneid_samples`) and 5,062,557 (`track_pair`)
+inputs were tried. Where an entry below says "It has not run in CI", that was so on the day of the entry.
+
 `tools/fuzz/heqk-rf`, five targets (a sixth to a thirtieth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
 inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`, and
 `radio_environment` (the count of what the Bluetooth and Wi-Fi scans see, added later the same day). Each

@@ -3,10 +3,35 @@
 //! Any question to a log on a disk that may be damaged: an answer whose rows add up, or a reason. Never a panic.
 use hsde_query::{Answer, Count, Field, Group, Order, Pair, Right, Run, Side, Source, Test, Value, Which};
 use hsde_store::intake::{Clock, Event, Intake, Kind, Writer, BODY};
-use hsde_store::chapter::Sealer;
+use hsde_store::catalogue::{Catalogue, Shelf};
+use hsde_store::chapter::{write_body, Sealer};
 use hsde_store::log::{Log, Page, Store, PAGE};
 use hsde_store::pack::BLOCK;
-use hsde_store::segment::{self, Segment, COLUMNS};
+use hsde_store::segment::{self, COLUMNS};
+use std::collections::BTreeMap;
+
+#[derive(Default)]
+struct Things(BTreeMap<(u64, u64), Page>);
+impl Shelf for Things {
+    type Error = ();
+    fn get(&mut self, thing: u64, page: u64, out: &mut Page) -> Result<bool, ()> {
+        Ok(self.0.get(&(thing, page)).map(|p| *out = *p).is_some())
+    }
+    fn put(&mut self, thing: u64, page: u64, from: &Page) -> Result<(), ()> {
+        self.0.insert((thing, page), *from);
+        Ok(())
+    }
+    fn remove(&mut self, thing: u64) -> Result<(), ()> {
+        self.0.retain(|k, _| k.0 != thing);
+        Ok(())
+    }
+    fn after(&mut self, thing: u64) -> Result<Option<u64>, ()> {
+        Ok(self.0.range((thing + 1, 0)..).next().map(|(k, _)| k.0))
+    }
+    fn commit(&mut self) -> Result<(), ()> {
+        Ok(())
+    }
+}
 
 struct Disk([Page; 4]);
 impl Store for Disk {
@@ -97,19 +122,31 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
             return;
         }
         if !of.is_empty() {
-            segment::write(&of, &mut vec![0; of.len()], &mut out).unwrap();
+            let used = segment::write(&of, &mut vec![0; of.len()], &mut out).unwrap();
+            out.truncate(used);
             bytes.push(out);
         }
     }
-    let segments: Vec<Segment> = bytes.iter().map(|b| Segment::open(b).unwrap()).collect();
-    let chapters = [sealer.end(&segments, &notes)];
+    let mut things = Things::default();
+    let mut catalogue = Catalogue::<4>::open(&mut things, 99, None).unwrap();
+    // a chapter begins where the last one ended, so only a log that still has its first page can be sealed
+    if pages.start == 0 && pages.end > 1 {
+        let parts: Vec<&[u8]> = bytes.iter().map(|b| &b[..]).collect();
+        let mut out = vec![0; 99 + 200 * notes.len() + bytes.iter().map(|b| b.len() + 4).sum::<usize>()];
+        let used = write_body(&parts, &notes, &mut out).unwrap();
+        catalogue.add(&mut things, None, &[(sealer.end(), &out[..used])]).unwrap();
+    }
+    let mut chapter = vec![0; 99_999];
     let mut columns: Box<[[u32; BLOCK]; COLUMNS]> = vec![[0; BLOCK]; COLUMNS].into_boxed_slice().try_into().unwrap();
     let (mut other, mut more) = (table.clone(), values.clone());
-    let sealed: Option<Answer> = Run::count::<()>(Source::new(&log, &chapters, &mut columns), right, &which, how, &mut other, &mut more, [1, 2], 99).ok().and_then(|mut run| loop {
-        match run.step(&log, &mut d, &mut b) {
-            Ok(None) => {}
-            Ok(Some(a)) => break Some(a),
-            Err(_) => break None,
+    let sealed: Option<Answer> = Run::count::<()>(Source::new(&log, &catalogue, &mut chapter, &mut columns), right, &which, how, &mut other, &mut more, [1, 2], 99).ok().and_then(|mut run| {
+        while !run.older(&catalogue, &mut things).ok()? {}
+        loop {
+            match run.step(&log, &mut d, &mut b) {
+                Ok(None) => {}
+                Ok(Some(a)) => break Some(a),
+                Err(_) => break None,
+            }
         }
     });
     let Ok(mut run) = Run::count::<()>(&log, right, &which, how, &mut table, &mut values, [1, 2], 3) else { return };
