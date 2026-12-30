@@ -1,6 +1,6 @@
 {
   "id": "match-on-shape",
-  "state": "proposed",
+  "state": "tested",
   "version": "0.1.0",
   "name": "Two scenes, one shape",
   "category": "transitions",
@@ -11,10 +11,13 @@
   ],
   "purpose": "This is that",
   "feels": "The pleasure of having understood it oneself",
-  "looks": "The lit dot of one scene is, in the same place of the picture and in the same size, something else in the next",
+  "looks": "The lit dot on the grid. A cut, and the same dot, in the same place and in the same size, is a light on a real board",
   "use": "to say that two things are the same thing, seen twice",
   "avoid": "for two things that only look alike",
-  "assets": [],
+  "assets": [
+    "The dot grid of brand/channels.json",
+    "The device in film_journey.py"
+  ],
   "inputs": [
     "The shape in both scenes"
   ],
@@ -22,7 +25,7 @@
   "camera": "The place, the size and the speed in the picture are the same before and after",
   "light": "The colour of the shape stays. All else may change",
   "sound": "It goes on across the cut, without a new beginning",
-  "build": "Two scenes with `Stage.seen` to measure the place of the shape in both",
+  "build": "`match_on_shape`: one ball and one camera for both scenes. What is around the ball changes in one picture, and the board is made as large as the dot asks for",
   "engines": [
     "Blender"
   ],
@@ -39,7 +42,28 @@
     "som-match-cuts"
   ],
   "checks": [
-    "The shape jumps by less than 4 pixels",
+    "The shape jumps by less than 4 pixels, and keeps its size",
     "Somebody can say why the two are the same"
-  ]
+  ],
+  "example": {
+    "file": "tools/brand/film_examples.py",
+    "name": "match-on-shape",
+    "seconds": 4.5,
+    "at": [
+      0.2,
+      0.47,
+      0.52,
+      0.92
+    ]
+  },
+  "preview": {
+    "file": "brand/motion-library/match-on-shape.jpg",
+    "sha256": "28a0660deb81788f2b9e0dea9bfaa20b0d3e2256a7557ca6eee671d806a390e6"
+  },
+  "tested": {
+    "day": "2026-12-30",
+    "with": "Blender 5.3.0",
+    "code": "68d66ec6ea74747e",
+    "seen": "Ten pictures around the cut, and every number. The dot jumps by 0.2 pixels at the cut and keeps its colour and its size. The camera has no step"
+  }
 }

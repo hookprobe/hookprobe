@@ -1,0 +1,15 @@
+{
+  "id": "onlyrj-light-behind",
+  "state": "found",
+  "title": "A lesson on lighting a product in Blender",
+  "creator": "OnlyRJ",
+  "link": "https://www.youtube.com/watch?v=EjSQGpt56Uc",
+  "shows": "A product on a dark glossy floor, lit only from above and from behind",
+  "works": "No lamp stands in front of the subject. A large lamp above shines through a sheet that scatters it, a second one stands at the side and a little behind, bright panels behind the subject show in its edges, and the floor mirrors all of it. The lamp is switched on as an event",
+  "adapt": "The lamp above and behind, the dark floor that mirrors, and the light as an event. We use no sky video: our far wall has the colour of our ground",
+  "ours": "Yes: `light.night` of brand/motion.json",
+  "needs": [],
+  "licence": "YouTube's standard licence: watch it and learn from it. No picture, sound, file or layout of it may be used",
+  "read": "Its spoken text in full, on 2026-12-30. Its pictures were not looked at one by one, and nobody has measured it with `library.py study`",
+  "checked": "2026-12-30"
+}

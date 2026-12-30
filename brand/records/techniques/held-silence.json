@@ -22,7 +22,7 @@
   "camera": "It hardly moves",
   "light": "It may go down a little",
   "sound": "None. That is the sound",
-  "build": "The voice `hold` and the voice `rub` end before the moment, and `hush` in film.json holds the room",
+  "build": "The cue `hush` in the example, or `hush` in film.json: a line of seconds and levels for the whole sound. The voice `hold` ends just before it",
   "engines": [
     "film_sound.py"
   ],
@@ -37,5 +37,16 @@
   "checks": [
     "Nobody thinks that the film has stopped",
     "It is there only once"
-  ]
+  ],
+  "example": {
+    "file": "tools/brand/film_examples.py",
+    "name": "one-dot-is-many",
+    "seconds": 11.5,
+    "at": [
+      0.1,
+      0.18,
+      0.62,
+      0.97
+    ]
+  }
 }

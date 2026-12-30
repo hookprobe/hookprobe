@@ -6,6 +6,7 @@
     tools/brand/library.py show ID               one entry in full
     tools/brand/library.py render ID ...         draw the example of an entry: a short film and a strip of four pictures, in out/motion-library/
     tools/brand/library.py record ID --seen "what you saw"     after you looked at that film: write its picture and the day into the entry, as tested
+    tools/brand/library.py review ID ...         ask an example the questions of brand/motion.json, `craft`: its words, its camera, its room. Nothing is drawn
     tools/brand/library.py board                 a page with all entries and their films, for this computer: out/motion-library/index.html
     tools/brand/library.py repeats FILM          which techniques a film shares with our other films, and in the same order
     tools/brand/library.py study FILE.mp4        measure a reference film that is on this computer: its cuts, its pauses, its light, a sheet of pictures
@@ -31,6 +32,7 @@ sys.path.insert(0, HERE)
 import channels  # noqa: E402
 import export  # noqa: E402
 import film as studio  # noqa: E402
+import film_craft  # noqa: E402
 import records  # noqa: E402
 import story  # noqa: E402
 import techniques as te  # noqa: E402
@@ -138,33 +140,54 @@ def strip(browser, files, dest, old=None):
         page.unlink()
 
 
+def task(root, name, ex, browser, fonts, work):
+    """What Blender is told about an example: its length, the colours, the dots, the letters, and the pictures of our logo and of a page."""
+    job = {"example": name, "seconds": ex["seconds"], "fps": FPS, "size": SIZE, "colours": paint(root), "dots": channels.load(root)["dots"], "samples": 16, "blur": True, "out": os.path.join(work, "pictures"),
+           "cues": os.path.join(work, "cues.json"), "moments": os.path.join(work, "moments.json"), "fonts": {"ui": os.path.abspath(fonts["Inter"])},
+           "screens": {"logo": logo(root, browser, os.path.join(work, "logo.png"))}}
+    if ex.get("screens"):
+        job["screens"]["page"] = studio.photograph(browser, root, ex, work)[0]
+    if ex.get("light"):                                  # drawn in a light of motion.json, at the size that the light says
+        look = studio.read(os.path.join(root, "brand", "motion.json"))["light"][ex["light"]]
+        job.update(light=look, size=look["size"])
+    job["script"] = os.path.basename(ex["file"])
+    return job
+
+
 def draw(root, name, ex, browser, blend, fonts, go_on=False, at=None):
-    """-> the film, seconds of drawing, and how far its strip is from the one on file. With `at`, only the pictures at these seconds, side by side."""
+    """-> the film, seconds of drawing, and how far its strip is from the one on file. With `at`, only the pictures at these seconds, side by side.
+    An example that names a `light` of motion.json is drawn in that light, at the size that the light says."""
     out = os.path.join(root, OUT)
     work = os.path.join(out, "work", name)
     if not go_on:
         shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work, exist_ok=True)
-    job = {"example": name, "seconds": ex["seconds"], "fps": FPS, "size": SIZE, "colours": paint(root), "dots": channels.load(root)["dots"], "samples": 16, "blur": True, "out": os.path.join(work, "pictures"),
-           "cues": os.path.join(work, "cues.json"), "moments": os.path.join(work, "moments.json"), "save": os.path.join(out, name + ".blend"), "fonts": {"ui": os.path.abspath(fonts["Inter"])},
-           "screens": {"logo": logo(root, browser, os.path.join(work, "logo.png"))}}
-    if ex.get("screens"):
-        job["screens"]["page"] = studio.photograph(browser, root, ex, work)[0]
+    job = task(root, name, ex, browser, fonts, work)
+    job.update(save=os.path.join(out, name + ".blend"))
+    mix = studio.read(os.path.join(root, "brand", "motion.json"))
+    look = job.get("light")
+    size, rate = (tuple(look["size"]), 12000) if look else (SIZE, 5000)
     began = datetime.datetime.now()
     if at:
         job.update(frames=[min(round(ex["seconds"] * FPS), int(t * FPS) + 1) for t in at], save=None)
-    studio.blender(blend, os.path.basename(ex["file"]), job, work, "scene")
+    studio.blender(blend, job["script"], job, work, "scene")
+    if look:
+        note = studio.read(os.path.join(work, "light.json"))
+        each, burnt = note["seconds"], max(note["white"], default=0)
+        print(f"{name}: {len(each)} pictures of {size[0]} x {size[1]}, {sum(each) / max(1, len(each)):.1f} s each", flush=True)
+        if burnt > look["white"]:
+            print(f"{name}: {burnt:.1%} of a picture is plain white. Nothing can be seen there: give the scene less light", flush=True)
     if at:
         picture = os.path.join(out, name + "-try.jpg")
         strip(browser, sorted(pathlib.Path(job["out"]).glob("*.png"))[:4], picture)
         shutil.rmtree(work)
         return picture, (datetime.datetime.now() - began).total_seconds(), None
     took = (datetime.datetime.now() - began).total_seconds()
-    mix = studio.read(os.path.join(root, "brand", "motion.json"))
-    film = {"id": name, "seconds": ex["seconds"], "fps": FPS, "seed": 7, "cues": studio.read(job["cues"])}
+    cues = studio.read(job["cues"])
+    film = {"id": name, "seconds": ex["seconds"], "fps": FPS, "seed": 7, "cues": [c for c in cues if c["play"] != "hush"], "hush": next((c["points"] for c in cues if c["play"] == "hush"), None)}      # where a film holds its breath
     sound, dest = os.path.join(work, "sound.wav"), os.path.join(out, name + ".mp4")
     studio.blender(blend, "film_sound.py", {"film": film, "sound": {**mix["sound"]["mix"], "early": studio.ENCODER_LEAD}, "out": sound, "moments": job["moments"]}, work, "sound")
-    studio.blender(blend, "film_cut.py", {"do": "cut", "fps": FPS, "size": SIZE, "pictures": job["out"], "sound": sound, "out": dest, "video": 5000, "audio": 160}, work, "cut")
+    studio.blender(blend, "film_cut.py", {"do": "cut", "fps": FPS, "size": size, "pictures": job["out"], "sound": sound, "out": dest, "video": rate, "audio": 160}, work, "cut")
     studio.tidy(dest)
     drawn = sorted(pathlib.Path(job["out"]).glob("*.png"))
     at = ex.get("at") or [0.16, 0.42, 0.68, 0.96]
@@ -231,6 +254,41 @@ def render(a, root):
         said = "no picture on file yet" if far is None else f"the same picture as on file ({far:.2f})" if far <= SAME else f"NOT the picture on file: it differs by {far:.1f} of 255"
         print(f"{n}: {os.path.relpath(dest, root)}, drawn in {took:.0f} s. {said}", flush=True)
     return 0
+
+
+def review(a, root):
+    """The questions that a film is asked before a person looks at it. The scene is built and measured, not drawn. An approved film is asked too, and stays as it is."""
+    browser, blend = studio.tools(a)
+    fonts = export.find_fonts(a.fonts)
+    if "Inter" not in fonts:
+        raise SystemExit("the words in an example need our own letters: name their folder with --fonts")
+    recs, wrong = entries(root), 0
+    for n in ([r["id"] for r in recs.values() if (r.get("example") or {}).get("name") == r["id"]] if a.all else a.ids):
+        ex = one(root, n).get("example")
+        if not ex:
+            print(f"{n}: it has no example yet")
+            continue
+        work = os.path.join(root, OUT, "work", ex["name"] + "-review")
+        shutil.rmtree(work, ignore_errors=True)
+        os.makedirs(work)
+        job = task(root, ex["name"], ex, browser, fonts, work)
+        job.update(result=os.path.join(work, "facts.json"), strip=os.path.join(root, te.PICTURES, ex["name"] + ".jpg"))
+        studio.blender(blend, "film_review.py", job, work, "review")
+        facts = studio.read(job["result"])
+        rows = film_craft.judge(facts, film_craft.craft(root))
+        shutil.rmtree(work)
+        bad = [r for r in rows if r[3] is False]
+        wrong += len(bad)
+        state = recs[n]["state"]
+        print(f"{n} ({state}): " + ("right" if not bad else f"{len(bad)} to change" + (". It is approved, and stays as it is until the operator decides" if state == "approved" else "")), flush=True)
+        for what, rule, found, good in rows:
+            if good is not True:
+                print(f"  {'look' if good is None else 'WRONG'}  {what}: {rule}. Found: {found}")
+        if a.numbers:
+            for w in facts["words"]:
+                print(f"  words {w['text']!r}: {w['from']:.2f} to {w['to']:.2f} s, {w['phone']:.1f} px on a phone, left {w['box'][0]:.1%}, top {w['box'][1]:.1%}, right {w['box'][2]:.1%}, bottom {w['box'][3]:.1%}")
+            print(f"  camera {facts['camera']}, calm ground {facts['air']}")
+    return 1 if wrong else 0
 
 
 # ── a page to look at ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -384,6 +442,12 @@ def main(argv=None) -> int:
     p.add_argument("id")
     p.add_argument("--seen", required=True, help="what you saw when you looked at the film")
     p.add_argument("--heard", help="what a person heard. Without it, the entries about sound stay as they are: a program cannot listen")
+    p = sub.add_parser("review")
+    p.add_argument("ids", nargs="*")
+    p.add_argument("--all", action="store_true")
+    p.add_argument("--fonts", default="", help="the folder with Inter, Space Grotesk and JetBrains Mono")
+    p.add_argument("--browser")
+    p.add_argument("--numbers", action="store_true", help="say what was measured, too")
     sub.add_parser("board")
     sub.add_parser("repeats").add_argument("film")
     p = sub.add_parser("study")
@@ -391,7 +455,7 @@ def main(argv=None) -> int:
     p.add_argument("--browser")
     a = ap.parse_args(argv)
     root = os.path.abspath(a.root) if a.root else tk.repo_root()
-    return {"find": find, "show": show, "render": render, "record": record, "board": board, "repeats": repeats, "study": study}[a.do](a, root)
+    return {"find": find, "show": show, "render": render, "review": review, "record": record, "board": board, "repeats": repeats, "study": study}[a.do](a, root)
 
 
 if __name__ == "__main__":

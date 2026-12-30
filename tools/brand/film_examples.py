@@ -399,8 +399,147 @@ def logo_resolution(s):
     return [{"play": "everyone", "on": "logo", "level": 0.12}]
 
 
+def data_moves_it(s):
+    """One minute of connections, and nothing arranged: the time says where from left to right, the port how high. A visitor comes back to the same few ports. One tries a hundred, and that is a line which everybody sees."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "brand", "films", "data", "connections.json"), encoding="utf-8") as fh:
+        records = json.load(fh)["records"]
+    first, last, begin, end = records[0][0], records[-1][0], 0.4, 3.9                                       # one minute of the data in three and a half seconds of the film
+    sees = lambda sec: begin + (end - begin) * (sec - first) / (last - first)
+    low, high = (math.log(f(r[2] for r in records)) for f in (min, max))
+    places = np.array([((r[0] - first) / (last - first) * 21 - 10.5, (math.log(r[2]) - low) / (high - low) * 10.4 - 4.6, 0) for r in records])
+    tried, sure = {}, {}                                                    # the rule of the detector, on the same records: who asks for a hundred different ports
+    for sec, who, port in records:
+        tried.setdefault(who, set()).add(port)
+        if len(tried[who]) == 100:                                          # SCAN_PORTS_CONFIRM in os/kernel/kernel/src/ratelimit.rs
+            sure[who] = sec
+    turns = max(sees(max(sure.values(), default=last)), end) + 0.55         # a person finds it first, and only then it gets its colour
+    s.camera([{"t": 0, "look": (0, 0.25, 0), "lean": 12, "turn": -3, "away": 46.5, "soft": 0.003}, {"t": 5.0, "look": (0, 0.25, 0), "lean": 0, "turn": 0, "away": 42, "soft": 0.0}], 1.4, exact=(5.0,))
+    ground = s.sheet(colour=s.GROUND)
+    ground.data.materials[0] = s.tinted("plain ground", lambda t: s.GROUND)
+    thing = s.points("records", places, at=[sees(r[0]) for r in records], bad=[float(r[1] in sure) for r in records], order=[(r[0] - first) / (last - first) for r in records])
+    net = Net(s, thing, "records")
+    clock = net.track(lambda t: t)
+    there = net.between(clock - net.said("at"), 0.0, 0.12)
+    fresh = there * net.math("EXPONENT", net.math("MAXIMUM", clock - net.said("at"), 0.0) * -4.0)
+    known = net.said("bad") * net.between(clock, turns, turns + 0.35)
+    calm = net.track(lambda t: 1 - (0.45 if sure else 0.0) * float(between(t, turns, turns + 0.5)))      # no event, and nothing changes
+    level = there * (0.62 + 0.38 * fresh) * net.math("MAXIMUM", known * 1.6, calm)
+    net.done(net.dots(net.start, s.ball("a record", s.own_light("a flat record", shade=1.0)), 0.115 * there * (1 + 0.7 * fresh + 0.25 * known), net.colour(level, net.mix(known, s.paint(s.WHITE), s.paint(s.EVENT)))))
+    ui, shown = s.job["fonts"]["ui"], lambda t: float(between(t, 0.05, 0.4))
+    s.words("Sample data: one minute of connections", (-10.6, -6.05, 0.02), 1.06, s.GREY, shown, ui, "LEFT")
+    s.words("time", (10.6, -6.05, 0.02), 1.06, s.GREY, shown, ui, "RIGHT")
+    s.words("port", (-10.6, 6.6, 0.02), 1.06, s.GREY, shown, ui, "LEFT")
+    scan = [i for i, r in enumerate(records) if r[1] in sure]
+    for i in scan[::12]:
+        s.moment("tried", sees(records[i][0]), places[i])
+    if scan:
+        s.moment("sure", turns, places[scan[len(scan) // 2]])
+    return [{"play": "note", "on": "tried", "steps": [7, 31], "level": 0.07, "length": 0.9}, {"play": "note", "on": "sure", "steps": [0, 7], "gap": 0.03, "level": 0.12, "length": 2.6}, AIR]
+
+
+def match_on_shape(s):
+    """The dot on the grid, a cut, and the same dot is a light on a real board. The eye never moves, because the dot does not: it is one ball, and the world around it changes."""
+    cut = 2.2
+    s.camera([{"t": 0, "look": (0, 0, 0), "lean": 57, "turn": -30, "away": 12.5, "soft": 0.014}, {"t": 5.2, "look": (0, 0, 0), "lean": 50, "turn": 16, "away": 7.6, "soft": 0.016}], 1.0)      # one way, longer than the film: it does not know of the cut
+    before, after = (lambda t: float(t < cut - 1e-6)), (lambda t: float(t >= cut - 1e-6))
+    there = set(s.scene.objects)
+    s.sheet()
+    thing, _ = s.grid(30)
+    net = Net(s, thing, "grid")
+    level = s.REST * 1.2 * (net.far(net.where()) > 0.5)
+    net.done(net.dots(net.start, s.ball("a dot"), s.DOT * net.between(level, 0.0, 0.05), net.colour(level, s.GREY)))
+    for o in [o for o in s.scene.objects if o not in there and not o.hide_render]:      # what is hidden is the pattern of a dot, and stays hidden
+        s.shown(o, before)
+    there = set(s.scene.objects)
+    s.device()
+    f = s.NODE / 0.9                                                        # the light on the board is 0.9 mm: the board is made as large as the dot asks for
+    hold = s.add("the board")
+    hold.scale, hold.location = [f] * 3, (-CHIP[0] * f, -CHIP[1] * f, -CHIP[2] * f)
+    for o in [o for o in s.scene.objects if o not in there and o is not hold]:
+        if o.parent is None:
+            o.parent = hold
+        if not o.hide_render:
+            s.shown(o, after)
+    sky, side = s.lamp("sky", size=20), s.lamp("window", size=17, spec=0.8)
+    s.aim(sky, (-16, 24, 26), (1, 2, 0))
+    s.keys(sky.data, "energy", lambda t: lerp(5200, 6500, after(t)))
+    s.aim(side, (16, -21, 14), (0, 0, 0))
+    s.keys(side.data, "energy", lambda t: 4200 * after(t))
+    s.keys(s.air.inputs[1], "default_value", lambda t: 0.9 * after(t))
+    lit(s)
+    light = s.scene.objects["its light"].data                               # metal shows every lamp: here it may not look like a halo
+    s.keys(light, "energy", lambda t: lerp(26, 5, after(t)))
+    s.keys(light, "specular_factor", lambda t: lerp(1.0, 0.06, after(t)))
+    s.moment("same", cut)
+    return [{"play": "note", "on": "same", "steps": [12], "level": 0.07, "length": 2.8}, {**AIR, "level": 0.14}]
+
+
+def one_dot_is_many(s):
+    """The dot opens, and what comes out are its connections: one row for each visitor. Every visitor uses a few ports. One row is full from end to end."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "brand", "films", "data", "connections.json"), encoding="utf-8") as fh:
+        records = json.load(fh)["records"]
+    who, ports = list(dict.fromkeys(r[1] for r in records)), sorted({r[2] for r in records})
+    pairs = sorted({(who.index(r[1]), ports.index(r[2])) for r in records})
+    used = [sum(p[0] == w for p in pairs) for w in range(len(who))]
+    full = int(np.argmax(used))                                             # nobody names the row: it is the one with the most ports
+    if used[full] < 100:                                                    # SCAN_PORTS_CONFIRM in os/kernel/kernel/src/ratelimit.rs
+        raise SystemExit("nobody in this file tried a hundred ports: there is no event, and nobody may turn red")
+    opens, sorts, read, tries, tried, home, still, seen = 1.3, 2.5, 4.1, 4.9, 6.3, 8.35, 9.45, 10.55
+    wide, high, up, held = 0.205, 0.56, 2.6, (3.0, 0.0, 0.0)
+    spot = lambda w, p: np.array([(p - (len(ports) - 1) / 2) * wide, ((len(who) - 1) / 2 - w) * high, up])
+    s.camera([{"t": t, "look": look, "lean": lean, "turn": turn, "away": away, "soft": soft} for t, look, lean, turn, away, soft in (
+        (0, (0.4, 0.3, 0), 56, -9, 12, 0.014), (opens, (0.1, 0.5, 0.3), 48, -5, 12.5, 0.014), (sorts, (0, 0.4, 1.8), 32, 2, 24, 0.010), (read, (0, -0.3, up), 0, 0, 37.4, 0.0), (home, (0, -0.3, up), 0, 0, 36.2, 0.0), (still, (1.5, 0.3, 0), 34, 5, 14, 0.010), (seen, (1.5, 0.2, 0), 40, 7, 12.6, 0.010))],
+        0.9, exact=(read, home, seen))
+    night(s)
+    away = lambda t: float(between(t, opens + 0.3, sorts + 0.4) * (1 - between(t, home, home + 0.9)))           # while one reads the rows, the grid is gone
+    thing, _ = s.grid(34)
+    net = Net(s, thing, "grid")
+    level = s.REST * 1.2 * (net.far(net.where()) > 0.5) * (1 - (net.far(net.where(), held) < 0.5) * net.track(lambda t: float(t > read))) * net.track(lambda t: 1 - away(t))
+    net.done(net.dots(net.start, s.ball("a dot"), s.DOT * net.between(level, 0.0, 0.05), net.colour(level, s.GREY)))
+    closed = lambda t: 1 - float(between(t, opens, opens + 0.45) * (1 - between(t, home + 0.65, home + 1.0)))
+    lit(s, closed)
+    s.ring("watching", lambda t: s.RING, s.LINE, s.tinted("watching", lambda t: s.LIT), lambda t: 1 - float(between(t, opens - 0.4, opens)))
+    n, rng = len(pairs), np.random.default_rng(5)
+    k = np.arange(n) + 0.5
+    a, z, mixed = math.pi * (1 + 5 ** 0.5) * k, 1 - 2 * k / n, rng.permutation(n)
+    ball = np.c_[np.cos(a) * np.sqrt(1 - z * z), np.sin(a) * np.sqrt(1 - z * z), z][mixed]
+    cloud, table = ball * rng.uniform(2.2, 5.2, (n, 1)) * [1.25, 0.62, 0.42] + [0, 0, 2.6], np.array([spot(*p) for p in pairs])
+    thing = s.points("connections", ball * s.NODE * 0.8, bad=[float(p[0] == full) for p in pairs], order=[p[1] / (len(ports) - 1) for p in pairs], row=[p[0] / len(who) for p in pairs], late=rng.random(n),
+                     **{f"c{i}": cloud[:, i] for i in range(3)}, **{f"t{i}": table[:, i] for i in range(3)})
+    net = Net(s, thing, "connections")
+    clock, late, bad, order = net.track(lambda t: t), net.said("late"), net.said("bad"), net.said("order")
+    to = lambda name: net.node("ShaderNodeCombineXYZ", *(net.said(f"{name}{i}") for i in range(3)))
+    between_ = lambda p, q, f: net.node("ShaderNodeMix", named={"Factor": f, "A": p, "B": q}, data_type="VECTOR", clamp_factor=True)
+    out, lined = net.between(clock - late * 0.5, opens, opens + 0.8), net.between(clock - net.said("row") * 0.6 - late * 0.2, sorts, sorts + 0.75)
+    back = net.between(clock - (1 - bad) * late * 0.25 - bad * order * 0.3, home, home + 0.75)
+    drift = net.drift(net.where(), 6.0, net.track(lambda t: 0.25 * t), 1.6 * out * (1 - lined))
+    now = net.node("ShaderNodeVectorMath", between_(between_(between_(net.where(), to("c"), out), to("t"), lined), between_((0.0, 0.0, 0.1), held, bad), back), drift, operation="ADD")
+    known = bad * net.between(clock - order * (tried - tries), tries, tries + 0.18)
+    flash = known * net.math("EXPONENT", net.math("MAXIMUM", clock - order * (tried - tries) - tries, 0.0) * -5.0)
+    shine = net.math("MAXIMUM", known, (1 - known) * net.track(lambda t: 1 - 0.45 * float(between(t, tries, tried))))
+    size = net.between(lined, 0.0, 1.0, 0.13, 0.092) * net.between(clock, opens - 0.05, opens + 0.3) * (1 + 0.6 * flash) * net.between(back, 0.8, 1.0, 1.0, 0.0)
+    net.done(net.dots(net.node("GeometryNodeSetPosition", named={"Geometry": net.start, "Position": now}), s.ball("a connection", segments=16, rings=8), size, net.colour(shine, net.mix(known, s.paint(s.WHITE), s.paint(s.EVENT)))))
+    red = s.ball("the event", s.tinted("the event", lambda t: s.EVENT), 40, 14, hidden=False)
+    red.location = held
+    s.keys(red, "scale", lambda t: [max(1e-4, s.NODE * 0.8 * float(mv.arrive(t, home + 0.8, 0.35)))] * 3)
+    s.ring("decided", lambda t: s.RING + 0.05 * float(mv.give(t, seen, 0.1)), s.LINE * 1.2, s.tinted("decided", lambda t: s.LIT), lambda t: float(mv.latch(t, seen - 0.5, seen)), (*held[:2], 0.03))
+    ui, left, right = s.job["fonts"]["ui"], spot(full, 0), spot(full, len(ports) - 1)
+    s.words("Sample data. One row, one visitor", (left[0] - 0.1, spot(0, 0)[1] + 1.4, up), 0.82, s.GREY, lambda t: float(between(t, read - 0.3, read) * (1 - between(t, home - 0.2, home))), ui, "LEFT")
+    s.words(f"{used[full]} different ports", (right[0] + 0.1, spot(len(who) - 1, 0)[1] - 1.2, up), 0.92, s.WHITE, lambda t: float(between(t, tried - 0.1, tried + 0.2) * (1 - between(t, home - 0.2, home))), ui, "RIGHT")
+    s.moment("opens", opens)
+    for w in range(len(who)):
+        s.moment("row", sorts + w / len(who) * 0.6 + 0.75, spot(w, 4), 1 - 0.03 * w)
+    for p in range(0, len(ports), 9):
+        s.moment("tried", tries + p / (len(ports) - 1) * (tried - tries), spot(full, p))
+    s.moment("one", home + 0.85, held)
+    s.moment("seen", seen, held)
+    return [{"play": "hold", "steps": [0, 7], "at": 0, "to": seen - 1.0, "rise": 0.8, "fall": 0.08, "level": 0.05}, {"play": "note", "on": "row", "steps": [0, 24], "level": 0.05, "length": 0.8}, {"play": "note", "on": "tried", "steps": [12, 31], "level": 0.07, "length": 0.7},
+            {"play": "knock", "on": "one", "level": 0.16}, {"play": "hush", "points": [[0, 1], [seen - 1.02, 1], [seen - 0.95, 0], [seen - 0.5, 0], [seen - 0.45, 1]]}, {"play": "latch", "on": "seen", "takes": 0.45, "level": 0.14}, {"play": "node", "on": "seen", "level": 0.16}, {**AIR, "level": 0.12}]
+
+
 EXAMPLES = {"living-dot": living_dot, "attack": attack, "particle": particle, "signal-journey": signal_journey, "macro-dive": macro_dive, "hardware-reveal": hardware_reveal, "ethernet-passage": ethernet_passage,
-            "detection-layers": detection_layers, "evidence-graph": evidence_graph, "mission-control-reveal": mission_control_reveal, "network-awakens": network_awakens, "logo-resolution": logo_resolution}
+            "detection-layers": detection_layers, "evidence-graph": evidence_graph, "mission-control-reveal": mission_control_reveal, "network-awakens": network_awakens, "logo-resolution": logo_resolution,
+            "data-moves-it": data_moves_it, "match-on-shape": match_on_shape, "one-dot-is-many": one_dot_is_many}
 
 if __name__ == "__main__":
     job = json.load(open(sys.argv[sys.argv.index("--") + 1], encoding="utf-8"))

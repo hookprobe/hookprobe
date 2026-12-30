@@ -1,6 +1,6 @@
 {
   "id": "one-dot-is-many",
-  "state": "proposed",
+  "state": "tested",
   "version": "0.1.0",
   "name": "One dot is many",
   "category": "transitions",
@@ -17,7 +17,10 @@
   "looks": "The dot opens, and about a hundred points come out: its connections. They stand in rows, one row for each visitor. One row is full from end to end, and it turns red",
   "use": "where a story must say what a dot on a map really is",
   "avoid": "where the number of points stands for nothing",
-  "assets": [],
+  "assets": [
+    "The dot grid of brand/channels.json",
+    "brand/films/data/connections.json, made-up data"
+  ],
   "inputs": [
     "The list: who, and which port",
     "Which row is the event"
@@ -25,15 +28,15 @@
   "behaves": "It opens from the middle, and each point has a delay. The points come to rest in rows and columns, row after row. The event is counted along its row. In the end the ordinary points go back into the dot, and the red ones become one",
   "camera": "Near while there is one dot, far and square while one reads the rows, near again at the end",
   "light": "From the dot first, then even",
-  "sound": "A climbing `note` for each row, faster ones along the full row, `latch` when the ring closes",
-  "build": "`lab` in tools/brand/film_lab.py, the scene of the benchmark. It is no example of the library yet: cut it out when a film needs it",
+  "sound": "A climbing `note` for each row, faster ones along the full row. Before the ring closes, half a second of silence",
+  "build": "`one_dot_is_many`: a place for each point at each time, and a mix between them. The rows, the ports and the full row come from the file",
   "engines": [
     "Blender"
   ],
   "needs": [],
   "reuse": "Rows, columns and the event are a list, so they can come from real sample data",
   "cost": "About four minutes for 17 seconds in 1280 by 720, while three others were drawn",
-  "brand": "The points are not the dots of the grid. Say \"Illustration\", and state what a point is",
+  "brand": "The points are not the dots of the grid. Say \"Sample data\", and state what a point is. A row turns red only when it has as many ports as `SCAN_PORTS_CONFIRM`",
   "movements": [
     "scene.transition"
   ],
@@ -44,6 +47,28 @@
   ],
   "checks": [
     "One can say what a point is",
-    "The dot at the end is the dot of the beginning"
-  ]
+    "The dot at the end is the dot of the beginning",
+    "The number on the screen is counted, and not written"
+  ],
+  "example": {
+    "file": "tools/brand/film_examples.py",
+    "name": "one-dot-is-many",
+    "seconds": 11.5,
+    "at": [
+      0.1,
+      0.18,
+      0.62,
+      0.97
+    ]
+  },
+  "preview": {
+    "file": "brand/motion-library/one-dot-is-many.jpg",
+    "sha256": "a637844be321e24fe3154d526cf0cdcfd16f6096d1e6c7bc7c0af0ca822f74b5"
+  },
+  "tested": {
+    "day": "2026-12-30",
+    "with": "Blender 5.3.0",
+    "code": "369002ed7b4f56ae",
+    "seen": "Eighteen pictures and every number, and the review. The dot at the end has the colour and the size of the one at the beginning. The full row is found and counted in the file, and with a file without such a row the film stops. The count stays 2.1 s and all words keep a tenth of the picture free. The sound is at zero for 0.45 s before the ring closes. Nobody has listened to it"
+  }
 }

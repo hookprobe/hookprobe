@@ -95,7 +95,7 @@ version, and an old one that nobody should use any more is `deprecated`.
 <!-- END GENERATED:motion-timing -->
 
 - **A page never uses the 900 ms of the films.** Where a movement says Cinematic, a page takes Emphasis.
-- **Curves** are the four in [`DESIGN.md`](../DESIGN.md): standard, enter, exit, linear. They hold for pages, for the product and for words. What moves in the space of a film follows [Weight](#weight). Nothing bounces, swings or overshoots.
+- **Curves** are the four in [`DESIGN.md`](../DESIGN.md): standard, enter, exit, linear. They hold for pages, for the product and for words. What moves in the space of a film follows [Weight](#weight) and the two curves of [Craft](#craft). Nothing bounces, swings or overshoots.
 - **One thing at a time.** While words arrive, the picture is calm. While the picture tells something, no words arrive. On a page the words come first, so nobody waits for the picture.
 - **Time to read.** Words stay at least a second and a third of a second for each word.
 - **Three flashes a second in one place is the limit** for anything brighter than its ground. The film check counts them as WCAG 2.2 does, where a quarter of a field flashes that is a third of the
@@ -112,6 +112,79 @@ The operator asked on 2026-12-29 that motion feels natural. How we do that is ou
 - **Nobody walks exactly as fast as the others.** Many equal things differ a little.
 
 `tools/brand/film_moves.py` has these movements, and "Follow the Dot" is made with them. "One node" is older and has its own. No program can tell whether something feels natural: a person looks at it.
+
+## Craft
+
+The operator gave these principles on 2026-12-30, so that a film of ours looks made and not drafted. They hold for every film from now on. A film that the operator approved before stays as it is
+until the operator decides again.
+
+<!-- BEGIN GENERATED:motion-craft -->
+| Rule | Number | What it means |
+|---|---|---|
+| **Something takes its place** `settle` | `cubic-bezier(0.16, 1, 0.3, 1)` | Fast at first, then calm, and never past its place. Nothing that arrives or leaves moves at one even speed |
+| **The camera goes from rest to rest** `camera` | `cubic-bezier(0.65, 0, 0.35, 1)` | It starts softly and stops softly. Along a path, the heavy camera of `film_moves.py` does the same |
+| **The things of a group arrive one after another** `stagger` | 30 to 60 ms | First the one that matters, then its names, then the ground. At 30 pictures a second that is one or two pictures. Lines of words keep their approved 80 ms |
+| **A hold is never dead** `push` | up to 1.04 times | While the picture waits, the camera comes up to 4 % nearer, or the grid breathes. One of the two |
+| **Room** `air` | 30 % | At least 30 % of the picture is calm ground, with nothing on it |
+| **Words keep away from the edge** `margin` | 10 % | A tenth of the width and of the height stays free on every side |
+| **Time to read** `hold` | 1.2 s | A number or a name stays 1.2 s or more, and never less than the second and a third for each word of [Time](#time) |
+| **Words on a phone** `phone` | 12 px | Letters are 12 pixels high or more when the film is 390 pixels wide |
+| **The camera has no step** `step` | 10 % | From one picture to the next its speed changes by a tenth of its top speed at most |
+| **A cut has momentum** `cut` | 30 % | A film ends at rest, or on a cut at 30 % of the camera's top speed or more. Never while it brakes |
+<!-- END GENERATED:motion-craft -->
+
+**The order of work is strict.**
+
+1. **Take the reference apart, if there is one.** Its beats in seconds, its curves, its colours as numbers, what its camera does. Never its words, its pictures or its marks.
+2. **The beat sheet comes before any code.** Second by second: what one sees, what the camera does, how the scene leaves. In a project of ours that is the storyboard in `film.json`.
+3. **Build from parts, with the numbers in one place.** Colours and letters in `tokens.json`, times and these rules in `motion.json`, the parts in `film_kit.py`. A change of pace is one edit.
+4. **Ask the film before a person sees it.** `python3 tools/brand/library.py review ID` builds the scene without drawing it and answers in a second: no words on words or near the edge, time to read, a
+   camera without a step, an end with momentum, room.
+
+## Light
+
+A picture of ours looked like a draft, and the operator said so on 2026-12-30. A look that changed how light is calculated and what a surface is made of did not help, and the
+operator did not like it: it is gone. What helped was where the lamps stand. Films that look real do not light their subject from the front, and they are not evenly bright.
+
+<!-- BEGIN GENERATED:motion-light -->
+| Rule | What it means |
+|---|---|
+| `behind` | The lamp that shows a shape stands above and behind it: its edge is lit, and its side to the camera stays dark. No lamp stands beside the camera |
+| `dark` | Most of the picture is dark, and the dark has the colour of our ground. Never grey, never black |
+| `warm` | One warm light, our amber, exact on the screen. Everything else is cool |
+| `mirror` | The ground mirrors. A mirror image is never brighter than the thing |
+| `depth` | Something soft in front, the subject sharp, soft lights behind |
+| `answer` | When something happens, the light answers |
+| `job` | Every lamp has one job. A lamp without a job is taken out |
+<!-- END GENERATED:motion-light -->
+
+The first light that is built this way is `night`: our dot field at night, with one dot that is lit.
+
+<!-- BEGIN GENERATED:motion-night -->
+| In the light `night` | Its one job |
+|---|---|
+| The lamp `behind` | An edge of light on every dot, while its side to the camera stays dark. The cone is narrow, so the far field stays dark |
+| The lamp `floor` | One soft pool on the ground, which fades into the dark |
+| The far wall | The dark is navy and not black, and the ground has something to mirror |
+| The ground | It mirrors what is lit, and not quite evenly |
+| A dot | A dot is a dome with a satin skin: it has an edge that catches light |
+| The lit dot | The one warm light. A small lamp above it lights the ground and the neighbours; no camera and no mirror sees that lamp, they see the dot |
+<!-- END GENERATED:motion-night -->
+
+The numbers are `light` in [`motion.json`](motion.json), and [`film_light.py`](../tools/brand/film_light.py) builds the scene from them. An example of the
+[library](11-motion-library.md) names its light, and `library.py render` draws it that way: [`one-light-at-night`](records/techniques/one-light-at-night.json) is the first one.
+A picture costs about 7 seconds at 1920 by 1080, on the graphics chip, so ten seconds of film take 37 minutes. The operator saw one still of `night` on 2026-12-30 and asked for it to be built in, then saw the test film and said that it fits.
+No film that is drawn with it is approved, and an example that the operator approved before is drawn as before.
+
+**What the numbers do not say**
+
+- **First the one that matters.** A group arrives in an order that a person can feel: the thing, then its names, then the ground.
+- **A cut joins.** Two scenes share a shape, a place or a direction, as in [`match-on-shape`](11-motion-library.md) and [`macro-dive`](11-motion-library.md). A scene never just ends.
+- **Words have two voices.** A large line says it. A small line gives the number, the source, or "Sample data".
+- **A hold lives without glow.** The grid breathes, something drifts slowly, or the camera comes a little nearer. The brand has no glow around a thing, and a hold does not change that.
+- `review` knows nothing about beauty. A person looks at the film, and for the sound a person listens.
+
+`tools/brand/film_craft.py` has the two curves (`settle`, `glide`), the step between things (`stagger`) and the questions (`judge`).
 
 ## Words and the logo
 
@@ -247,6 +320,7 @@ These points still wait:
 | Weight, and a sound for each thing one sees | The operator asked on 2026-12-29 for motion that feels natural, and for sound that is better aligned with it. These rules are our way to do it | — |
 | Raspberry for a hostile event | The operator asked for red. It is the colour that means critical already | Only a status in the product |
 | The sound | Until now there was none | "Until then: none" ([audit](06-audit-and-benchmark.md)) |
+| [Light](#light) for a film that has to look real: lamps above and behind, a dark picture, one warm light, a ground that mirrors | The operator said on 2026-12-30 that our films look like drafts, saw one still and then a test film in this light, and said that they fit. No film with it is approved | — |
 
 The motion standard that the operator sent on 2026-12-29 proposes six durations. Five of them lie on tokens that are approved already, so the approved ones are used. It also names
 "dark navy" as a colour: that is Jet Black, `#1B2B36`.

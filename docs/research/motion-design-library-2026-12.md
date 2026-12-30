@@ -121,8 +121,8 @@ against 33. It would add 33 packages, and its last release is two years old. Its
 
 | | State |
 |---|---|
-| 29 techniques in six groups | **20 tested:** drawn and looked at. **9 proposed:** five ideas, and four about sound that no person has heard yet. The operator approved ten on 2026-12-30 |
-| Twelve examples: code, film, picture, sound | Built. Two were drawn a second time, and the pictures were identical |
+| 29 techniques in six groups | **23 were drawn and looked at.** The operator approved ten of them on 2026-12-30. **6 are proposed:** `light-in-air`, and five about sound that no person has heard yet |
+| Fifteen examples: code, film, picture, sound | Built, the last three on 2026-12-30. Two were drawn a second time, and the pictures were identical |
 | 20 references with links | Pages read. No film watched and measured |
 | Seven skills in `.claude/skills/` | Written, and a test checks that what they name exists. Not yet used in real work |
 | Check: rules K2 and A2, 17 tests | Built, in gate g0. While we worked, A2 stopped us once: an example had been changed after it was recorded |
@@ -150,6 +150,11 @@ one. Some of them only a person can answer, such as "a person who knows the boar
 `macro-dive` had the same fault at its last point, 0.2 s before the end. It is approved, so it was shown to the operator first, beside the repair, and repaired after their yes. Its picture is the same. The words of `ethernet-passage`, `detection-layers` and `camera-with-weight` said more than
 the films show, and were corrected. **`cause-to-effect` has no example that keeps its words:** the device knows no order, and the approved movement `network.connect` says "these two belong together".
 
+**Three ideas got their film on the same day.** `data-moves-it` and `one-dot-is-many` read one file of made-up connections, and nothing in the code names the attacker: the film finds who tried a hundred ports. With a file in
+which nobody does, the first film stays white, and the second one refuses to be drawn. Before that check, it would have coloured a harmless visitor with nine ports red. `match-on-shape` is one ball and one camera for two
+worlds: the dot jumps by 0.2 pixels at the cut. **`light-in-air` was tried outside the library**, with and without the beam. The beam gives size, and it hides the ports behind it in grey. By its own check ("the scene is worse
+without it") it did not win. The operator decides.
+
 ## 6. What this does not show
 
 - **B is not in the film engine yet.** The benchmark tool lays the notes over the scene. `film.py` has no step for it, so the first film that explains needs one.
@@ -159,3 +164,84 @@ the films show, and were corrected. **`cause-to-effect` has no example that keep
 - **The device** in three examples is the model of "Follow the Dot". If that film changes it, those examples must be looked at again, and the fingerprint does not
   see that. A test only sees when the device needs a name that our kit does not give it. We added that test because it happened: the finished film uses one colour and one measure more, and all three examples
   stopped, while git saw no conflict and our tests were green.
+
+## 7. Why our films looked like drafts
+
+On 2026-12-30 the operator said that our films look like drafts, even though they are made in Blender, and sent sources to learn from. The operator is right. Our first answer was wrong, and it is
+written down here because the mistake is the finding.
+
+### The first answer, and why it failed
+
+We read the pages of the sources and their chapter lists, and concluded that a picture looks drawn because of how it is calculated and what its surfaces are made of. We built a look for that: light
+that is followed where it goes, full HD, round edges, a skin on every surface. It kept the lamps and the shapes of each scene. The operator saw the pictures and said that they looked like the first
+draft, and then that they did not like the look. It is taken out.
+
+We had not looked at one picture of the films that the operator sent. A film has to be taken apart as pictures, not as a page about it.
+
+### The sources, picture by picture
+
+We then looked at the films themselves: a sheet of stills for each, at known seconds, and the spoken text where there is one. No picture, sound or file of them is in the repository.
+
+| Source | What its pictures show |
+|---|---|
+| A designer's video of 32 minutes about films that a language model writes | The rooms that look like photographs are not drawn in 3D. A model that makes pictures gives a still of a room and a second still of the same room in another light, and a model that makes video gives the change between them. The product screens are the real ones, laid over the picture with depth and shadow. The operator decided on 2026-12-29 that no such model is added, so this way is closed to us |
+| A castle by a lake at night, built in Blender by a program, 46 s ([the record](../../brand/records/references/stefan-night-castle.json)) | The film shows the grey build and the finished picture of the same plain cones and boxes. The grey build looks like our drafts. The finished picture does not, and only light and colour changed: a blue sky that is lighter at the horizon, dark hills in layers, warm light only in the castle, water that mirrors it, and much empty space |
+| A small synthesizer on black, made in Blender, 10 s, in a gallery of such films | Light from above and behind, so that edges shine and the sides to the camera stay dark. A pool of light on the floor that fades to black. Close shots with a very soft front and back first, the whole device last, small, with more than half of the picture dark. The key that is pressed lights up |
+| A journey through a particle collider, made in Blender, 34 s, same gallery | Lamps that one sees, as long bright lines on glossy round surfaces. The camera always travels forward. The brightest picture is the climax |
+| A glass skull of a robot, made in Blender, 30 s, same gallery | A charcoal background, not black. Soft light from above. A close shot needs true small detail |
+| Two flat films of the same gallery, 40 s and 26 s | No 3D at all. They win by structure, rhythm and letters: one idea and one number in a scene, a small figure that carries the story, an end that returns to the start |
+| A lesson on lighting a product in Blender, 14 minutes ([the record](../../brand/records/references/onlyrj-light-behind.json)) | No lamp in front of the subject: the lesson calls that boring. A large lamp above, through a sheet that scatters it. A second lamp at the side and a little behind. Bright panels behind the subject, a dark floor that mirrors, and the lamp switched on as an event |
+| A course on cinematic light in Blender, 13 hours, for money | Read: its page and its free trailer. It names a key light from behind, a night built in layers, and projectors. Not bought: a purchase is the operator's decision |
+| A free guide to light in 3D | Read: its outline, which ends with "Every light must have a job". The guide itself asks for an e-mail address. None was given |
+
+What we read before, and what it was worth: a skill for films made in Blender (MIT licence) says that a picture gets real from its scene and not from an effect afterwards, which is right and which we
+applied to surfaces only. The course of Blender Studio needs a subscription, and we read its chapter list alone. A shop for stock films showed dense detail, a short depth of field, strong contrast and
+much neon; the brand has no neon and no glow.
+
+### What the films that look real share
+
+None of them lights its subject from the front, and none of them is evenly bright. From that we took seven rules, which are `light` in [`motion.json`](../../brand/motion.json) and are shown in
+[the motion chapter](../../brand/10-motion.md#light): the lamp behind, the dark picture, one warm light, the ground that mirrors, depth, the light that answers, and one job for every lamp.
+They fit the brand without a new colour: our night is the colour of our ground, and our one warm light is our amber.
+
+### What we built
+
+- **The principles as numbers, and a program that asks a film about them:** `craft` in `motion.json`, `film_craft.py`, `library.py review` ([ADR 0098](../adr/0098-motion-library.md)). It found words too near the edge in five
+  films, and in two of them words that stood too briefly to be read. Two of the five were ours to repair. Three are approved and stay as they are.
+- **One still, before anything was built.** Our dot field at night, with the same dots and the same three colours as the first draft. Eight rounds, each for one named fault: a pale sky over half of the
+  picture, a ground burnt white because it mirrored the lamp, a far field that was too bright, a mirror image brighter than the dot. The operator saw it beside the first draft and said that it fits the brief.
+- **The light as a part of the engine:** [`film_light.py`](../../tools/brand/film_light.py), with its numbers in `light`. The engine draws that still again from the data.
+- **A film of ten seconds from a beat sheet:** [`one-light-at-night`](../../brand/records/techniques/one-light-at-night.json), two shots and one cut. The review found that the first version was cut
+  while its camera had nearly stopped, and now asks every cut for its speed.
+
+### One view
+
+A view decides how the light of a scene becomes the colours of a picture. We drew the same moments in three views, with the look that is gone. The finding holds for any light.
+
+| View | Our amber and our ground | Bright areas |
+|---|---|---|
+| Standard | Exact | Burn to plain white where a lamp is too strong |
+| Khronos PBR Neutral | About a tenth darker | Stay soft |
+| AgX | Amber gets pale, the ground grey | Stay soft |
+
+So the view is **Standard**, and the light has to fit it: the engine says how much of a picture is plain white, and the maker gives the scene less light. In the night it is under a tenth of a percent.
+
+### What it costs
+
+Measured on the operator's computer, on its graphics chip alone, because other people work on it.
+
+| Way | One picture | Ten seconds of film |
+|---|---|---|
+| As the library draws its approved examples, 960 × 540 | about a quarter of a second | about a minute |
+| In the light `night`, 1920 × 1080, up to 220 samples | 7.4 s on average over 300 pictures | 37 minutes |
+| A page alone, 1920 × 1080: words, numbers and data, no light and no depth | 0.04 s | about 20 seconds with the cut |
+
+### What this does not show
+
+- **We have not watched the film.** We looked at sixteen of its pictures and at numbers: from one picture to the next it changes by less than 1.5 of 255 on average, except at the cut. A program
+  cannot say whether a picture is beautiful, and it cannot listen. The operator watched it on 2026-12-30 and said that it fits.
+- **The second shot is weaker than the first.** Its pool of light has a harder edge than in the films we learned from, and from further away less of the picture is soft.
+- **It is one scene.** The dot field has plain round shapes, which light alone can carry. A film of the device needs a light of its own, and its model has no markings, pins or tracks.
+- **Rooms that look like photographs are out of reach this way.** In the sources they come from a model that makes pictures.
+- **The approved films are as they were.** Each of them in this light is another picture, and needs a new yes.
+- **Most of the sources were read in part.** Of the two galleries we took seven films apart. The course for money and the guide behind an e-mail address were not read.
