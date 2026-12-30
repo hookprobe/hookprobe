@@ -605,7 +605,8 @@ had been told.
    limit that counts. Where no single place makes a claim true, it says why. The list belongs to the software side, so
    whoever moves a function corrects it in the same pull request. The records of the brand stay as they are.
 2. **Gate g0 holds it.** It fails when a claim has no entry, or when the code that an entry names is gone. The message says which line, and
-   where the name probably is now. A film scene could already name code; g0 checks that since ADR 0096.
+   where the name probably is now. A film that names code which is not there fails in the pull request that writes the film. Whoever
+   moves the code is only told, because the film is not theirs. (Before, a test found this on `main`, after the merge.)
 3. **Every pull request is told what it touches further down the line:** one line for each claim and each film. That never fails.
 4. **The weekly look of A5 also looks at claims:** is the code still what it was when somebody last compared the two? At most one
    issue a month, without a label. Setting `checked` in the record answers it.

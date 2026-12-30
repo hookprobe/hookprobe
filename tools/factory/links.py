@@ -175,10 +175,22 @@ def problems(root):
     return out
 
 
+def difference(root, base):
+    """(the commit where the change began, the files that it changes)"""
+    fork = find.git(root, "merge-base", find.docs_fix.commit(root, base), "HEAD").strip()
+    return fork, {p for p in find.git(root, "diff", "--no-renames", "--name-only", "-z", fork).split("\0") if p}
+
+
+def unfounded(root, changed):
+    """A film that this change writes and that names code which is not there. Whoever moves code is only told (`touched`): the film is not theirs."""
+    read = disk(root)
+    return [f"{FILMS}{name}/film.json: scene {s} names {f}:{n}, which is not there" for name, film in films(root).items()
+            if f"{FILMS}{name}/film.json" in changed for s, f, n in watch.refs(film) if n and code(read, f"{f}:{n}") is None]
+
+
 def touched(root, base):
     """One line for each claim and each film that the change from `base` to the files on disk reaches."""
-    fork = find.git(root, "merge-base", find.docs_fix.commit(root, base), "HEAD").strip()
-    changed = {p for p in find.git(root, "diff", "--no-renames", "--name-only", "-z", fork).split("\0") if p}
+    fork, changed = difference(root, base)
     old, new, on, given, out = at(root, fork), disk(root), users(root), table(root), []
     claims = records(root, "claims")
     for name in sorted(claims):
@@ -310,6 +322,10 @@ def show(root, only=None):
 
 def check(root, base):
     bad = problems(root)
+    try:
+        bad += unfounded(root, difference(root, base)[1]) if base else []
+    except RuntimeError:
+        pass                                             # no such commit: said below
     print("\n".join(bad + [f"connections: {'FAIL' if bad else 'ok'} ({len(bad)} finding(s))"]))
     if base:
         try:

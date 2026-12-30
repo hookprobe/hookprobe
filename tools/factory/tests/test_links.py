@@ -112,6 +112,18 @@ class Touched(Repo):
         self.write("brand/films/one/film.json", {**FILM, "seconds": 3})
         self.assertEqual(len(links.touched(self.root, base)), 1)      # whoever changes the film too knows
 
+    def test_a_film_names_code_that_is_there(self):
+        base = self.git("rev-parse", "HEAD").strip()
+        self.map(scan=[f"{SCAN}:PORTS"])
+        self.write(SCAN, RUST.replace("fn verdict", "fn judge"))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(links.check(self.root, base), 0)            # the film belongs to somebody else: told
+        self.assertIn("film one: scene a shows scan.rs:verdict", out.getvalue())
+        self.write("brand/films/one/film.json", {**FILM, "seconds": 3})
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(links.check(self.root, base), 1)            # whoever writes the film corrects it
+        self.assertIn("one/film.json: scene a names os/kernel/kernel/src/scan.rs:verdict, which is not there", out.getvalue())
+
     def test_a_claim_that_says_something_else(self):
         base = self.git("rev-parse", "HEAD").strip()
         self.write("brand/records/claims/scan.json", {**CLAIM, "checked": "2026-12-30"})
