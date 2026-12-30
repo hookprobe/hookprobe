@@ -56,8 +56,6 @@ updates:
       - "/onboarding/enrollment/responder-sim"
       - "/onboarding/enrollment/superpop"
       - "/os/kernel/idstore"
-      - "/onboarding/identity-store"
-      - "/tools/iam-e2e"
       - "/os/build/kem-diff"
       - "/os/build/kem-diff/nostd-check"
       - "/os/neuro/el0-graph"

@@ -2,7 +2,7 @@
 //! What heqk and the identity store's connector say to each other (ADR 0092 D9).
 //!
 //! heqk keeps nothing of the cloud service's people on its own disk. It hands signed changes to a small program next to
-//! the database, the connector (`onboarding/identity-store`), and reads them back. Both ends use this crate.
+//! the database, the connector (kept in a private repository), and reads them back. Both ends use this crate.
 //!
 //! The channel is heqk's own (`htp-noise`: X25519 + ML-KEM-768, ChaCha20-Poly1305) over one TCP connection. heqk knows
 //! the connector's public key and the connector knows heqk's, so there is no password between them. Every message is a

@@ -22,10 +22,6 @@ os/kernel/tools/
 # properties that their fuzz checks hold. Tests beside the code (src/) are the guard's matter, as everywhere
 os/rf/*/tests/*
 os/rf/rf-fuzz/
-# the identity store: what its tests run against, and the rights of its database user (g1, ADR 0092 D9)
-onboarding/identity-store/tests/
-onboarding/identity-store/schema.sql
-tools/iam-e2e/
 tools/build/httplens-parity/check/*.py
 tools/neuro-research/lab/http_rules.py
 tools/neuro-research/lab/http_rules_v5.py
