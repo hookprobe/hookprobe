@@ -808,9 +808,8 @@ impl<const A: usize> Correlator<A> {
 
         if !a.continuing_reported {
             a.continuing_reported = true;
-            // more windows, more confidence; halved when two fired at once
-            let extra = core::cmp::min(a.sightings - self.cfg.min_firings, 6) as u8 * 5;
-            let confidence = if a.concurrent_max > 1 { (30 + extra) / 2 } else { 30 + extra };
+            // said once, when enough windows have fired; halved when two fired at once
+            let confidence = if a.concurrent_max > 1 { 15 } else { 30 };
             sink(hypothesis(Candidate::ContinuingEmitter, &a, None, confidence));
         }
 
