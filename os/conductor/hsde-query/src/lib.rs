@@ -245,7 +245,8 @@ pub struct Answer {
     pub lost_undated: u64,
     /// Events of the kinds and devices asked for that were not kept, because the device brought more than its share. Tests of
     /// other fields cannot be made on them, so it is the most that may be missing here. Where the caller sees the losses of the
-    /// source, they are in `lost` or `lost_undated` too. Those whose time cannot be estimated are included.
+    /// source, they are in `lost` or `lost_undated` too. **Also those that were kept and let go of later,** before the rest of their time,
+    /// because their device had filled much of it; these are in no other number. Those whose time cannot be estimated are included.
     pub above: u64,
     /// Restarts that may lie in this time. Events just before each may be missing, and nobody counted them.
     pub restarts: u32,
@@ -328,8 +329,8 @@ impl Fit {
 /// The chapters that are still to be read.
 struct Older<'a> {
     room: Room<'a>,
-    /// Those of the log's pages from `from` to `to`, so many.
-    from: u64,
+    /// Those after this one (its last page, is it a companion), of the log's pages up to `to`, so many.
+    after: (u64, bool),
     to: u64,
     left: usize,
     now: Option<Now>,
@@ -440,7 +441,7 @@ impl<'a> Run<'a> {
                 place.blind();
             }
             page = end.max(pages.start);
-            older = Some(Older { room, from: 0, to: end, left: read().count(), now: None });
+            older = Some(Older { room, after: (0, false), to: end, left: read().count(), now: None });
         }
         need += pages.end - page;
         if need > budget {
@@ -470,7 +471,7 @@ impl<'a> Run<'a> {
         let now = match &mut o.now {
             Some(now) => now,
             None => {
-                let mut rows = catalogue.rows().iter().filter(|r| r.tenant == self.right.tenant && r.from >= o.from && r.to <= o.to && r.times.needed(self.from, self.to));
+                let mut rows = catalogue.rows().iter().filter(|r| r.tenant == self.right.tenant && (r.to, r.loud) > o.after && r.to <= o.to && r.times.needed(self.from, self.to));
                 if rows.clone().count() != o.left {
                     return Err(Stop::Overtaken);
                 }
@@ -498,9 +499,14 @@ impl<'a> Run<'a> {
             Ok(body) if there => {
                 if !now.noted {
                     now.noted = true;
+                    // when it goes later, the question ends as overtaken
+                    let apart = catalogue.rows().iter().any(|r| r.loud && (r.tenant, r.to) == (now.row.tenant, now.row.to));
                     for n in body.notes() {
                         // one that cannot be read may have been anything
-                        self.note(&n.unwrap_or(Note::Damaged));
+                        match n.unwrap_or(Note::Damaged) {
+                            Note::Apart(..) if apart => {}
+                            n => self.note(&n),
+                        }
                     }
                 }
                 if self.block(&body, now, o.room.block)? {
@@ -509,7 +515,7 @@ impl<'a> Run<'a> {
             }
             _ => self.answer.damaged += 1,
         }
-        (o.from, o.left, o.now) = (now.row.to, o.left - 1, None);
+        (o.after, o.left, o.now) = ((now.row.to, now.row.loud), o.left - 1, None);
         Ok(())
     }
 
@@ -690,7 +696,7 @@ impl<'a> Run<'a> {
                 Some(true) => self.answer.lost += l.count,
                 Some(false) => {}
             },
-            Note::Many(m, span) => {
+            Note::Many(m, span) | Note::Apart(m, span) => {
                 let fits = self.fit.many(m) || matches!(&self.rows, Rows::Pairs { then, .. } if then.many(m));
                 if fits && within(span) != Some(false) {
                     self.answer.above += m.count;

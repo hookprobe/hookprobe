@@ -52,7 +52,7 @@ fn both(r: &mut Rng, ring: u64) -> [(Log, Mem); 2] {
     let mut logs = open(&mut m);
     let mut i = [Intake::<64>::new(), Intake::<64>::new()];
     let (mut seq, mut start, mut now, mut base) = ([0u64; 3], 1, 0, 1_000);
-    for _ in 0..8 + r.below(25) {
+    for _ in 0..8 + r.below(25) * (1 + r.below(3)) {
         if r.below(6) == 0 {
             logs = open(&mut m);
             i = [Intake::new(), Intake::new()];
@@ -121,6 +121,27 @@ type Shelved = Catalogue<200>;
 /// Chapters on a disk.
 type Kept = (Box<Shelved>, Disk);
 
+/// The bytes of a chapter, with segments of at most `most` events.
+fn bytes(events: &[Numbered], notes: &[Note], most: usize) -> Vec<u8> {
+    let mut parts = vec![];
+    for k in Kind::ALL {
+        let of: Vec<Numbered> = events.iter().filter(|e| e.saved.event.kind == k).copied().collect();
+        for part in of.chunks(most) {
+            let mut out = vec![0; room(part.len())];
+            let used = write(part, &mut vec![0; part.len()], &mut out).unwrap();
+            out.truncate(used);
+            parts.push(out);
+        }
+    }
+    let whole: Vec<&[u8]> = parts.iter().map(|b| &b[..]).collect();
+    let mut out = vec![0; 200 + 200 * notes.len() + parts.iter().map(|b| b.len() + 8).sum::<usize>()];
+    let used = write_body(&whole, notes, &mut out).unwrap();
+    out.truncate(used);
+    let body = Body::open(&out).unwrap();
+    assert_eq!(body.notes().map(|n| n.unwrap()).collect::<Vec<_>>(), notes);
+    assert_eq!(body.segments().map(|s| s.unwrap().events).sum::<usize>(), events.len());
+    out
+}
 /// Seal the pages before `to` that are in no chapter, with segments of at most `most` events.
 fn put_away((c, d): &mut Kept, log: &Log, m: &mut Mem, tenants: &[u16], to: u64, most: usize) {
     if to <= c.sealed() {
@@ -130,27 +151,17 @@ fn put_away((c, d): &mut Kept, log: &Log, m: &mut Mem, tenants: &[u16], to: u64,
     for tenant in tenants {
         let before = c.rows().iter().rev().find(|r| r.tenant == *tenant).map(|r| (r.to, r.end));
         let mut s = Sealer::new(*tenant, &[0, 1, 99], c.sealed(), before);
-        let (mut events, mut notes, mut parts) = (vec![], vec![], vec![]);
+        let (mut events, mut notes) = (vec![], vec![]);
         for _ in c.sealed()..to {
             s.page(log, m, &mut b, |e| events.push(e), |n| notes.push(n)).unwrap();
         }
-        for k in Kind::ALL {
-            let of: Vec<Numbered> = events.iter().filter(|e| e.saved.event.kind == k).copied().collect();
-            for part in of.chunks(most) {
-                let mut out = vec![0; room(part.len())];
-                let used = write(part, &mut vec![0; part.len()], &mut out).unwrap();
-                out.truncate(used);
-                parts.push(out);
-            }
+        let (loud, one) = (Loud::find(events.iter()), s.end());
+        notes.extend(loud.notes());
+        let (theirs, others): (Vec<Numbered>, Vec<Numbered>) = events.iter().partition(|e| loud.has(e));
+        made.push((one, bytes(&others, &notes, most)));
+        if loud.notes().count() > 0 {
+            made.push((Chapter { loud: true, ..one }, bytes(&theirs, &[], most)));
         }
-        let whole: Vec<&[u8]> = parts.iter().map(|b| &b[..]).collect();
-        let mut out = vec![0; 200 + 200 * notes.len() + parts.iter().map(|b| b.len() + 4).sum::<usize>()];
-        let used = write_body(&whole, &notes, &mut out).unwrap();
-        out.truncate(used);
-        let body = Body::open(&out).unwrap();
-        assert_eq!(body.notes().map(|n| n.unwrap()).collect::<Vec<_>>(), notes);
-        assert_eq!(body.segments().map(|s| s.unwrap().events).sum::<usize>(), events.len());
-        made.push((s.end(), out));
     }
     let new: Vec<(Chapter, &[u8])> = made.iter().map(|(c, b)| (*c, &b[..])).collect();
     // the clock shows the page
@@ -170,6 +181,27 @@ fn bodies((c, d): &mut Kept) -> Vec<Vec<u8>> {
 fn copy(k: &Kept) -> Kept {
     let mut d = k.1.clone();
     (Box::new(Shelved::open(&mut d, 100_000, None).unwrap()), d)
+}
+/// The same chapters after companions went for want of room: all, or every other one. Another tenant has all of its own.
+fn alone(kept: &mut Kept, all_go: bool) -> (Kept, usize) {
+    let mut d = Disk::default();
+    let mut c = Box::new(Shelved::open(&mut d, 100_000, Some(0)).unwrap());
+    let (rows, all) = (kept.0.rows().to_vec(), bodies(kept));
+    let mut went = 0;
+    for (i, (r, b)) in rows.iter().zip(&all).enumerate().filter(|(_, (r, _))| !r.loud) {
+        let one = Chapter { tenant: r.tenant, sources: r.sources, from: r.from, to: r.to, first: r.first, end: r.end, loud: false };
+        let other = Chapter { tenant: 99, ..one };
+        let mut new = vec![(other, &[][..]), (Chapter { loud: true, ..other }, &[]), (one, b)];
+        if rows.get(i + 1).is_some_and(|n| n.loud) {
+            if all_go || r.to % 2 == 0 {
+                went += 1;
+            } else {
+                new.push((Chapter { loud: true, ..one }, &all[i + 1]));
+            }
+        }
+        c.add(&mut d, None, &new).unwrap();
+    }
+    ((c, d), went)
 }
 /// Memory for the longest chapter, and not a byte more.
 fn longest(k: &Kept) -> Vec<u8> {
@@ -260,6 +292,7 @@ fn random<'a>(r: &mut Rng, tests: &'a mut Vec<Test>, kinds: &'a [Kind], tenant: 
 fn chapters_answer_like_the_log_they_came_from() {
     let mut r = Rng(21);
     let (mut asked, mut some, mut told, mut steps) = (0, 0, [0u64; 7], [0, 0]);
+    let (mut companions, mut above) = (0, 0);
     for round in 0..250 {
         let [(whole, mut all), (log, mut m)] = both(&mut r, RING);
         assert_eq!((whole.next(), whole.pages().end), (log.next(), log.pages().end), "the same pages");
@@ -297,8 +330,22 @@ fn chapters_answer_like_the_log_they_came_from() {
                 *t += u64::from(n > 0);
             }
         }
+        // without the companions no event is missing without a word, and nothing else changes
+        let (mut less, went) = alone(&mut kept, round % 2 == 0);
+        companions += went;
+        for device in 0..6 {
+            let tests = [Test { field: Field::Device, low: device, high: device, not: false }];
+            let how = Count { by: [None; 3], sum: None, distinct: None, order: Order::Count };
+            let which = Which { from: 0, to: u64::MAX, kinds: &Kind::ALL[r.below(5) as usize..], tests: &tests };
+            let q = Ask { right: Right::new(tenant, &Kind::ALL, &[0, 1]), which, how, side: Side { kinds: &Kind::ALL, tests: &[] }, within: 9, places: 9, budget: 100_000 };
+            let (a, b) = (ask(&q, &whole, &mut all, None).0[0].as_ref().unwrap().0, ask(&q, &log, &mut m, Some(&mut less)).0[0].as_ref().unwrap().0);
+            assert_eq!(a.events + a.undated + a.above, b.events + b.undated + b.above, "round {round}");
+            assert_eq!((a.lost, a.lost_undated, a.restarts, a.damaged, a.older_gone), (b.lost, b.lost_undated, b.restarts, b.damaged, b.older_gone));
+            above += b.above - a.above;
+        }
     }
-    println!("{asked} questions, {some} with events; lost, lost_undated, above, restarts, damaged, undated, own_clock: {told:?}; steps {steps:?}");
+    println!("{asked} questions, {some} with events; lost, lost_undated, above, restarts, damaged, undated, own_clock: {told:?}; steps {steps:?}; {companions} companions, {above} events in them");
+    assert!(companions > 60 && above > 1_000);
     assert!(some > asked / 15 && told.iter().all(|t| *t > 50));
 }
 
@@ -794,16 +841,16 @@ fn one_device_is_nowhere() {
         pages.filter(|p| MARKS.iter().any(|x| p.windows(4).any(|w| w == x.to_le_bytes()))).count()
     };
     assert!(there(&m, &kept) > 4);
-    // the chapter anew, without it
-    let (row, bytes) = (kept.0.rows()[0], bodies(&mut kept).remove(0));
-    let body = Body::open(&bytes).unwrap();
+    // the chapters anew, without it: also the companion, where its events lie, and the note that tells of them
+    let (rows, all) = (kept.0.rows().to_vec(), bodies(&mut kept));
+    assert!(rows.iter().any(|r| r.loud));
     let mut c = memory();
-    let left: Vec<Numbered> = body.segments().flat_map(|s| { let s = s.unwrap(); (0..s.blocks()).flat_map(|b| s.read(b, &mut c).unwrap().collect::<Vec<_>>()).collect::<Vec<_>>() }).filter(|n| n.saved.event.device != MARKS[0]).collect();
-    let mut out = vec![0; room(left.len())];
-    let used = write(&left, &mut vec![0; left.len()], &mut out).unwrap();
-    let mut anew = vec![0; used + 99];
-    let used = write_body(&[&out[..used]], &[], &mut anew).unwrap();
-    kept.0.replace(&mut kept.1, row.thing, left[0].saved.event.occurred.into(), &anew[..used]).unwrap();
+    for (row, old) in rows.iter().zip(&all) {
+        let body = Body::open(old).unwrap();
+        let left: Vec<Numbered> = body.segments().flat_map(|s| { let s = s.unwrap(); (0..s.blocks()).flat_map(|b| s.read(b, &mut c).unwrap().collect::<Vec<_>>()).collect::<Vec<_>>() }).filter(|n| n.saved.event.device != MARKS[0]).collect();
+        let notes: Vec<Note> = body.notes().map(|n| n.unwrap()).filter(|n| !matches!(n, Note::Apart(m, _) | Note::Many(m, _) if m.device == MARKS[0])).collect();
+        kept.0.replace(&mut kept.1, row.thing, left.first().map(|n| n.saved.event.occurred), &bytes(&left, &notes, MOST)).unwrap();
+    }
     assert!(there(&m, &kept) > 3, "the log still has it");
     let mut n = 0;
     loop {

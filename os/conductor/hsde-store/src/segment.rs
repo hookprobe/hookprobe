@@ -133,6 +133,10 @@ impl Times {
             (self.first, self.last) = (self.first.min(occurred), self.last.max(occurred));
         }
     }
+    pub(crate) fn with(mut self, occurred: u64) -> Times {
+        self.add(occurred);
+        self
+    }
     /// Has a question for `from..to` to read this? Events without a time always count: it has to say how many there are.
     pub fn needed(&self, from: u64, to: u64) -> bool {
         self.undated > 0 || (self.first < to && self.last >= from)

@@ -9,7 +9,9 @@
 //! - **by age** ([`Catalogue::age`]), measured from the moment before the oldest event of a chapter came in, by the clock of this
 //!   machine. The times that events carry are not asked: somebody who sends events could otherwise make them last or vanish;
 //! - **for want of room** when a new chapter comes: the oldest chapter of the tenant that has the most, so one tenant cannot push out
-//!   the past of another;
+//!   the past of another. **Nor can one device push out that of the others:** while the companions ([`crate::chapter::Loud`]) have more
+//!   than a quarter of what this tenant has, one of them goes in its place, the one with the most pages for its time and age. So what
+//!   was written ten times as fast stays a tenth as long, and all of it goes sooner than a chapter of the others;
 //! - **a person or device** by [`Catalogue::replace`]: the same chapter, written anew without them.
 //!
 //! **A cut at any write is harmless.** New things are written under names that nothing uses, then the list, then the head, and only
@@ -28,7 +30,8 @@
 //! | 32, 36 | chapters, 1 when the next field is known |
 //! | 40 | when the last chapters were sealed |
 //!
-//! The list has 96 bytes for each chapter: place, from, to, length, first time, since, earliest, latest, tenant, sources, flags, end.
+//! The list has 96 bytes for each chapter: place, from, to, length, first time, since, earliest, latest, tenant, sources, flags (1 a first time, 2 a moment,
+//! 4 something without a time, 8 a companion), end. A companion stands directly behind its chapter.
 
 use crate::chapter::{Body, Chapter, Place, PLACE};
 use crate::log::{get, named, put, u32_at, u64_at, Got, Page, PAGE};
@@ -97,10 +100,12 @@ pub struct Row {
     /// The earliest and the latest time in it ([`Body::times`]), so that a question can pass it by. `undated` is 1 when something in it
     /// has no time.
     pub times: Times,
+    /// The companion of the chapter before it.
+    pub loud: bool,
 }
 
 impl Row {
-    const NONE: Row = Row { thing: 0, tenant: 0, sources: 0, from: 0, to: 0, len: 0, first: None, end: Place::NONE, since: None, times: Times::NONE };
+    const NONE: Row = Row { thing: 0, tenant: 0, sources: 0, from: 0, to: 0, len: 0, first: None, end: Place::NONE, since: None, times: Times::NONE, loud: false };
 
     /// Pages that its bytes use.
     pub fn pages(&self) -> u64 {
@@ -112,7 +117,7 @@ impl Row {
             put(&mut b, i * 8, v.to_le_bytes());
         }
         put(&mut b, 64, self.tenant.to_le_bytes());
-        put(&mut b, 66, [self.sources, u8::from(self.first.is_some()) | u8::from(self.since.is_some()) << 1 | (self.times.undated as u8) << 2]);
+        put(&mut b, 66, [self.sources, u8::from(self.first.is_some()) | u8::from(self.since.is_some()) << 1 | (self.times.undated as u8) << 2 | u8::from(self.loud) << 3]);
         put(&mut b, 68, self.end.write());
         b
     }
@@ -130,6 +135,7 @@ impl Row {
             tenant: u16::from_le_bytes(get(b, 64)),
             sources,
             end: Place::read(&get(b, 68))?,
+            loud: flags & 8 != 0,
         })
     }
 }
@@ -225,12 +231,13 @@ impl<const N: usize> Catalogue<N> {
     }
 
     /// Keep the next chapter of each tenant, all of the same pages of the log, with their bytes. A tenant that has chapters must be
-    /// among them, also when nothing of it came. How many old chapters went to make room.
+    /// among them, also when nothing of it came. A companion follows its chapter and is the same but for its bytes. How many old chapters went to make room.
     pub fn add<S: Shelf>(&mut self, shelf: &mut S, now: Option<u64>, new: &[(Chapter, &[u8])]) -> Result<usize, CatalogueError<S::Error>> {
         self.fresh()?;
         let to = new.first().ok_or(Chapters)?.0.to;
-        let twice = new.iter().enumerate().any(|(i, (c, _))| new.iter().take(i).any(|(d, _)| c.tenant == d.tenant));
-        if to <= self.sealed || twice || new.iter().any(|(c, _)| (c.from, c.to) != (self.sealed, to)) || self.rows().iter().any(|r| !new.iter().any(|(c, _)| c.tenant == r.tenant)) {
+        let twice = new.iter().enumerate().any(|(i, (c, _))| new.iter().take(i).any(|(d, _)| (c.tenant, c.loud) == (d.tenant, d.loud)));
+        let alone = new.iter().enumerate().any(|(i, (c, _))| c.loud && !i.checked_sub(1).and_then(|i| new.get(i)).is_some_and(|(d, _)| Chapter { loud: true, ..*d } == *c));
+        if to <= self.sealed || twice || alone || new.iter().any(|(c, _)| (c.from, c.to) != (self.sealed, to)) || self.rows().iter().any(|r| !new.iter().any(|(c, _)| c.tenant == r.tenant)) {
             return Err(Chapters);
         }
         let need = new.iter().map(|(_, b)| b.len().div_ceil(DATA) as u64).sum::<u64>();
@@ -241,12 +248,14 @@ impl<const N: usize> Catalogue<N> {
         let mut gone = 0;
         while self.pages() + need > self.room || self.len + new.len() > N {
             let most = self.rows().iter().map(|r| r.tenant).max_by_key(|t| self.used(*t)).ok_or(Room)?;
-            let mut first = true;
-            self.keep(|r| r.tenant != most || !core::mem::take(&mut first));
-            gone += 1;
+            let goes = self.loudest(most, self.len + new.len() > N).or_else(|| self.rows().iter().find(|r| r.tenant == most).copied()).ok_or(Room)?;
+            let before = self.len;
+            // a chapter takes its companion with it
+            self.keep(|r| r.tenant != most || r.to != goes.to || (goes.loud && !r.loud));
+            gone += before - self.len;
         }
         for (c, bytes) in new {
-            let row = Row { thing: self.put(shelf, c.tenant, bytes)?, tenant: c.tenant, sources: c.sources, from: c.from, to, len: bytes.len() as u64, first: c.first, end: c.end, since: self.at, times: times(bytes) };
+            let row = Row { thing: self.put(shelf, c.tenant, bytes)?, tenant: c.tenant, sources: c.sources, from: c.from, to, len: bytes.len() as u64, first: c.first, end: c.end, since: self.at, times: times(bytes), loud: c.loud };
             *self.rows.get_mut(self.len).ok_or(Room)? = row;
             self.len += 1;
         }
@@ -311,6 +320,26 @@ impl<const N: usize> Catalogue<N> {
     fn fresh<E>(&self) -> Result<(), CatalogueError<E>> {
         if self.stale { Err(Reopen) } else { Ok(()) }
     }
+    /// The companion that goes next, while they have more than a quarter of what the tenant has.
+    fn loudest(&self, tenant: u16, places: bool) -> Option<Row> {
+        let mine = || self.rows().iter().filter(|r| r.tenant == tenant);
+        let share = |size: fn(&Row) -> u64| mine().filter(|r| r.loud).map(size).sum::<u64>().saturating_mul(4) > mine().map(size).sum();
+        if !(share(Row::pages) || places && share(|_| 1)) {
+            return None;
+        }
+        // pages times age, and the time that they cover, both small enough to be multiplied
+        let weight = |r: &Row| {
+            let next = mine().find(|n| n.from >= r.to).map_or(self.at, |n| n.since);
+            let (since, next, now) = (r.since?, next?, self.at?);
+            let ms = |t: u64| u128::from(t.clamp(1, 1 << 44));
+            Some((u128::from(r.pages().clamp(1, 1 << 32)) * ms(now.saturating_sub(since)), ms(next.saturating_sub(since))))
+        };
+        // of two alike the older one; those of unknown age are the oldest of all
+        mine().filter(|r| r.loud).copied().reduce(|a, b| match (weight(&a), weight(&b)) {
+            (Some((a_size, a_time)), Some((b_size, b_time))) if b_size * a_time > a_size * b_time => b,
+            _ => a,
+        })
+    }
     fn used(&self, tenant: u16) -> u64 {
         self.rows().iter().filter(|r| r.tenant == tenant).map(Row::pages).sum()
     }
@@ -325,15 +354,16 @@ impl<const N: usize> Catalogue<N> {
         self.len = n;
     }
 
-    /// Every chapter ends where the next one of the same tenant begins, the last one where everything sealed ends; and nothing has two
-    /// places.
+    /// Every chapter ends where the next one of the same tenant begins, the last one where everything sealed ends; a companion stands
+    /// behind its chapter; and nothing has two places.
     fn sound(&self) -> bool {
         let rows = self.rows();
         rows.iter().enumerate().all(|(i, r)| {
             let earlier = rows.get(..i).unwrap_or(&[]);
             let after = earlier.iter().all(|e| e.thing != r.thing && e.to <= r.to);
-            let next = rows.iter().skip(i + 1).find(|n| n.tenant == r.tenant).map_or(self.sealed, |n| n.from);
-            after && (1..self.next).contains(&r.thing) && r.thing != self.list && r.from < r.to && r.to == next
+            let paired = !r.loud || earlier.last().is_some_and(|e| !e.loud && (e.tenant, e.from, e.to) == (r.tenant, r.from, r.to));
+            let next = rows.iter().skip(i + 1).find(|n| n.tenant == r.tenant && !n.loud).map_or(self.sealed, |n| n.from);
+            after && paired && (1..self.next).contains(&r.thing) && r.thing != self.list && r.from < r.to && r.to == next
         })
     }
 

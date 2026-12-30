@@ -207,12 +207,30 @@ full segment in one step. A journal would only shorten the time that a power cut
 
 - **Nothing is let go before its chapter lasts.** The log refuses to write over a page that no chapter has (`Log::hold`). Events then wait in the intake, and what does not fit there is counted as lost.
 - **By age,** counted from before the oldest event of a chapter came in, by the machine's own trusted clock. The times that events carry are not asked, so nobody who sends events can make evidence vanish or stay for ever. Without a trusted clock nothing goes by age.
-- **For want of room** the oldest chapter of the tenant that uses the most goes, so one tenant cannot push out the past of another. **Inside one tenant a flood still shortens the past;** a share for each device is open.
+- **For want of room** the oldest chapter of the tenant that uses the most goes, so one tenant cannot push out the past of another. Inside one tenant, companions go first (next section).
 - **For one person** a chapter is written anew without them and takes the old one's place.
 - **A cut after every single write** of each kind of change left all of the old or all of the new, nothing half and nothing lying about, even on a disk that keeps only the first part of the writes. Simulated; no real power cut.
 - From the intake through the log, the chapters, the disk and random restarts back to a question, the answers equalled those of a log that keeps everything.
 - **Known limits:** a tenant that first appears later is told that older events are gone, although there were none. The whole list is written with each change: 96 bytes a chapter. All chapters of one change have to fit into memory.
 - The encryption around them: below, "Sealing".
+
+**One device cannot push out the past of the others** (`chapter::Loud`, 2026-12-30, on the build host):
+
+- **Who is loud:** a device with more than an eighth of a chapter's events of one kind, at most seven of them. Found in three passes, with no table. Its events go into a second chapter of the same pages, the **companion**. Alerts, actions and sign-ins of a device that scans are counted by themselves, so they stay with those of the others.
+- **For want of room** a companion goes first, while companions have more than a quarter of what the tenant has. The one with the most pages for its time and its age goes: what was written ten times as fast stays a tenth as long. Without want of room nothing goes before its year.
+- **Nothing goes without a word.** The chapter keeps how many events of which device and kind lay apart, and when. Once the companion is gone, an answer counts them as `above`. In 243 random logs no event was missing without being counted.
+- **A made-up year, disk with room for about 400 quiet days** (2,000 events a day from 15 devices; from day 100 one more device scans). Days of the others that are left:
+
+| The device that scans writes | Before | Now |
+|---|---|---|
+| nothing | 360 | 360 |
+| 5 times what the home does | 75 | 301 |
+| 20 times | not run | 246 |
+
+  *Why not all of them: companions may keep a quarter, and each chapter begins a page of its own. In a quiet home the split costs 4 % more room.*
+- **Not covered:** many devices with a little each, or one that takes a new name for every few events. Such a flood still shortens the past of all.
+- **To take a person out,** both chapters are written anew, and the note of the chapter goes too. Tested: number and address are nowhere.
+- The layouts keep their names: a companion is one more flag in the list, its note one more kind. No device had stored anything yet.
 
 **A question loads chapters one after another** (`Run::older`, 2026-12-30, on the build host, on a simulated disk):
 
@@ -329,7 +347,7 @@ So a home can have its year. A large site reaches as far back as its disk, and i
 - **A person asks for their data to be deleted:** done in **28 days at most**, in every copy. The operator's limit is 30; one month can have 28 days.
 - **HSDE's blocks stay out of the storage snapshots.** Those are kept for 30 days and can be locked for as long, so they would hold on to what was to be deleted for longer than the 28 days.
 - **No flows, DNS or sign-ins of HSDE in a shipped image** before one person's data can be erased and that is tested. K-NIR proposed it, the kernel session and the Conductor agree. This needs a number of a device that outlives a restart; the kernel session is asked.
-- **A year is only worth something if nobody can push it out.** K-NIR sent a recorded home through `intake` with one device that scans: 1,000 connections a second for an hour take the place of 47 days, so a year is gone in under 8 hours (a model of the disk, temporary layout). Needed before the format is fixed, a limit of places for each device in a lane and one line with a count for what is above it (**built 2026-12-29**), and, **not built,** a share of the ring for each device.
+- **A year is only worth something if nobody can push it out.** K-NIR sent a recorded home through `intake` with one device that scans: 1,000 connections a second for an hour take the place of 47 days, so a year is gone in under 8 hours (a model of the disk, temporary layout). Needed before the format is fixed, a limit of places for each device in a lane and one line with a count for what is above it (**built 2026-12-29**), and a share of the kept year for each device (**built 2026-12-30,** `chapter::Loud`).
 
 **Wear.** One small save in HPSF writes about 15 to 28 blocks of 4 KiB (measured with its own test: a path of 12, the data, the commit), so
 the save interval matters more than the packing. Estimate with 26 blocks: every second 9.2 GB a day; **every 5 seconds 1.8 GB**; every minute 0.15 GB.
