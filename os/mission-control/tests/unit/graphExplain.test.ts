@@ -135,3 +135,15 @@ test('when the device asked for a name', () => {
   assert.equal(nameText(other, '19:01'), `${how}; this device asked for it, last at 19:01`, 'a time without a count');
   assert.equal(nameText({ ...cdn, asked: false }, '19:01'), how, 'a name the device did not ask for says nothing about asking');
 });
+
+test('nobody looked: today’s answer and the announced one read the same', () => {
+  const today = { det: 6, device: null, address: '198.51.100.1', total: 0, others: 0, connections: [], asked: [], names: [], served: 0, complete: true, note: 'no network history kept for this period' };
+  const announced = { ...today, others: null, note: 'this detection names no device of this network' };   // K8 part 5, as the kernel side described it
+  const bare = { ...announced, total: null, complete: false };
+  for (const a of [today, announced, bare]) {
+    const h = parseExplain(a)!;
+    assert.deepEqual([h.named, h.answered], [false, true], 'no device named: nothing was looked up, and that is not “the graph did not answer”');
+  }
+  assert.equal(parseExplain(announced)!.others, null, 'then no number of other devices is told');
+  assert.equal(parseExplain({ ...bare, device: 3 })!.answered, false, 'a device that is named and no numbers: the graph server did not answer');
+});
