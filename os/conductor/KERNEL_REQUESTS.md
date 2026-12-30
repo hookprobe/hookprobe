@@ -1089,6 +1089,8 @@ It checks its own answers: `wrong` must be 0.
 **Not needed:** a new role for a worker core, an isolated server, anything in the shipping image. **The CM5 run needs the operator's word in
 HomePods' session.**
 
+**Answered by the kernel session, 2026-12-29 21:35Z: done.** 36 rows, none wrong. The table is in section 4 of the design. The interleaved layout stays, with the exact width.
+
 ## KR-14 — Rights of installed programs (2026-12-29)
 
 The operator accepted ADR 0095 on 2026-12-29. Asked now: a review of `docs/adr/0095-rights-of-installed-programs.md`, and the rights check first in `feat/apps`.
@@ -1119,6 +1121,6 @@ The operator accepted ADR 0095 on 2026-12-29. Asked now: a review of `docs/adr/0
 3. They fit. The clock has three states: not set, set from the board's clock, confirmed by the network. `Clock` has these three.
 4. Agreed, one queue for each source.
 
-**Follows for the record, not built:** the start is 32 bits there and 64 here; 0 has to mean "unknown"; two starts with the same number must not be taken for one.
+**Settled 2026-12-30:** the record keeps 32 bits for the start. The kernel sends the low 32 of its count, or 0 when it has none or the count is past 32 bits. 0 means "unknown", for the start and for the device. Two starts that both say 0 are not taken for one: the log marks each start itself (tested). The kernel can build the queue.
 
 **Added by K-NIR, open:** which number of a device outlives a restart (without it neither the refill of the graph nor erasing one person works); a way in for names of websites, which do not fit the 32 bytes; and whether a flood rule stops a scan before it reaches such a queue, and at what rate.

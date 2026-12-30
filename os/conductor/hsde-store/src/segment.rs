@@ -10,7 +10,7 @@
 //!
 //! **What it does not hold:** losses, starts, and what was above a share. They stand in the notes of a [`crate::chapter`].
 //!
-//! **The layout is temporary** (`HSDESEG0`), as that of [`crate::pack`], until the figures of the A76 are there.
+//! **The layout is temporary** (`HSDESEG0`), as that of [`crate::pack`]; the lasting one is next.
 //!
 //! | Bytes | |
 //! |---|---|
@@ -86,8 +86,11 @@ pub struct Times {
     pub undated: u32,
 }
 impl Times {
-    const NONE: Times = Times { first: u64::MAX, last: 0, undated: 0 };
+    pub(crate) const NONE: Times = Times { first: u64::MAX, last: 0, undated: 0 };
 
+    pub(crate) fn join(self, o: Times) -> Times {
+        Times { first: self.first.min(o.first), last: self.last.max(o.last), undated: self.undated.saturating_add(o.undated) }
+    }
     fn add(&mut self, s: &Saved) {
         if s.event.clock == Clock::Unknown {
             self.undated += 1;
@@ -260,7 +263,7 @@ impl<'a> Segment<'a> {
         let mut all = Times::NONE;
         for b in 0..s.blocks() {
             let t = s.times(b)?;
-            all = Times { first: all.first.min(t.first), last: all.last.max(t.last), undated: all.undated.saturating_add(t.undated) };
+            all = all.join(t);
             if t.undated as usize > s.len(b) || (t.first > t.last) != (t.undated as usize == s.len(b)) {
                 return Err(Damaged);
             }

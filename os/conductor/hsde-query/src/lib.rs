@@ -3,8 +3,9 @@
 //!
 //! **What is here today:** one [`Run`] reads the newest events ([`hsde_store::log`]) and counts them in groups, with the exact
 //! number of different values if asked; or lists the newest ones that fit; or finds "A, then B from the same device" ([`Run::pairs`]).
-//! **Older events** come from sealed chapters ([`Source::new`]): their segments are skipped by time, device and body where their
-//! front allows it, and the answer is the same as if the log were still there. No catalogue keeps chapters yet.
+//! **Older events** come from the chapters of a catalogue ([`Source::new`], [`Run::older`]), one after another through the same memory.
+//! A chapter is passed by where its times allow it, a segment by time, device and body, and the answer is the same as if the log still
+//! had everything.
 //!
 //! What the evidence graph needs (ADR 0089, A6.3) are three of these: "the last of each device, place and port" is a count by
 //! these three in the order [`Order::Last`], one kind at a time; "the events of this device with this address" is a list with two tests; "has any
@@ -14,7 +15,7 @@
 //!   question for more is refused; it is not answered with less. Nothing of another tenant changes a number in the answer, except
 //!   through the shared ring: how far back it reaches, and which of its pages are damaged.
 //! - **The cost is known before the start.** The pages to read are compared with the budget first. The memory is the caller's.
-//! - **One page a step.** The caller may do something else in between, or drop the run. Saves may go on meanwhile: the
+//! - **One page or one block a step.** The caller may do something else in between, or drop the run. Saves may go on meanwhile: the
 //!   answer stands for the moment of the start.
 //! - **A part is never given out as the whole.** Too many groups, or a page that a save has taken over meanwhile, end the run with
 //!   the reason, and the memory is emptied.
@@ -25,7 +26,8 @@
 #![deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use core::hash::Hasher;
-use hsde_store::chapter::{Chapter, Note, Place};
+use hsde_store::catalogue::{Catalogue, CatalogueError, Row, Shelf};
+use hsde_store::chapter::{Body, Note, Place};
 use hsde_store::intake::{BODY, Clock, Kind, Many, SOURCES};
 use hsde_store::log::{Entry, Log, LogError, Page, Saved, Store};
 use hsde_store::segment::{Column, Columns, Numbered, Segment};
@@ -170,22 +172,25 @@ pub struct Pair {
     pub then: Option<Point>,
 }
 
-/// Where a question reads: the log alone (`&log.into()`), or sealed chapters and then the log.
+/// Where a question reads: the log alone (`&log.into()`), or first the chapters of a catalogue and then the log from where they end.
 pub struct Source<'l, 'a> {
     log: &'l Log,
-    chapters: &'a [Chapter<'a>],
-    memory: Option<&'a mut Columns>,
+    sealed: Option<(&'l [Row], u64, Room<'a>)>,
+}
+/// Memory for the bytes of one chapter and for one block of it.
+struct Room<'a> {
+    bytes: &'a mut [u8],
+    block: &'a mut Columns,
 }
 impl<'l> From<&'l Log> for Source<'l, '_> {
     fn from(log: &'l Log) -> Self {
-        Source { log, chapters: &[], memory: None }
+        Source { log, sealed: None }
     }
 }
 impl<'l, 'a> Source<'l, 'a> {
-    /// `chapters`: of the caller's tenant, the oldest first. Pages between two of them count as pages that cannot be read.
-    /// `memory`: for one block of a segment.
-    pub fn new(log: &'l Log, chapters: &'a [Chapter<'a>], memory: &'a mut Columns) -> Source<'l, 'a> {
-        Source { log, chapters, memory: Some(memory) }
+    /// `bytes`: at least as long as the longest chapter that has to be read, or the question is refused with [`Stop::Memory`].
+    pub fn new<const N: usize>(log: &'l Log, catalogue: &'l Catalogue<N>, bytes: &'a mut [u8], block: &'a mut Columns) -> Source<'l, 'a> {
+        Source { log, sealed: Some((catalogue.rows(), catalogue.sealed(), Room { bytes, block })) }
     }
 }
 
@@ -194,13 +199,17 @@ impl<'l, 'a> Source<'l, 'a> {
 pub enum Stop<E> {
     /// The question makes no sense: an empty time, no kind, a field that is none, too many tests, no memory.
     Question,
-    /// It asks for a kind that the caller may not see, or a chapter is of another tenant or lacks the losses of a source.
+    /// It asks for a kind that the caller may not see, or a chapter lacks the losses of a source.
     Right,
-    /// It would read so many pages and blocks of segments, more than allowed.
+    /// It would read so many pages of chapters and of the log, more than allowed.
     Pages(u64),
+    /// The longest chapter has so many bytes, more than there is memory for.
+    Memory(u64),
+    /// The chapters come first: [`Run::older`].
+    Older,
     /// More groups, different values, or events for pairs than the memory holds. Ask for a shorter time or larger steps.
     Groups,
-    /// A save took over a page that was still to be read. Ask again.
+    /// A page or a chapter that was still to be read has gone or was replaced. Ask again.
     Overtaken,
     /// The run had ended before.
     Ended,
@@ -232,7 +241,7 @@ pub struct Answer {
     pub above: u64,
     /// Restarts that may lie in this time. Events just before each may be missing, and nobody counted them.
     pub restarts: u32,
-    /// Pages, or blocks of segments, that cannot be read. What was in them is unknown.
+    /// Pages of the log, chapters, segments, or blocks of them, that cannot be read. What was in them is unknown.
     pub damaged: u64,
     /// Older events were let go, and the time asked for begins before what is left.
     pub older_gone: bool,
@@ -302,6 +311,26 @@ impl Fit {
     }
 }
 
+/// The chapters that are still to be read.
+struct Older<'a> {
+    room: Room<'a>,
+    /// Those of the log's pages from `from` to `to`, so many.
+    from: u64,
+    to: u64,
+    left: usize,
+    now: Option<Now>,
+}
+/// The chapter that is being read.
+struct Now {
+    row: Row,
+    /// Its next page.
+    page: u64,
+    noted: bool,
+    /// Its next segment, and the next block of that.
+    segment: (usize, usize),
+    block: usize,
+}
+
 /// A question under way.
 pub struct Run<'a> {
     right: Right,
@@ -309,10 +338,8 @@ pub struct Run<'a> {
     to: u64,
     fit: Fit,
     rows: Rows<'a>,
-    chapters: &'a [Chapter<'a>],
-    memory: Option<&'a mut Columns>,
-    /// The next chapter, segment and block to look at, and the next page after all of them.
-    at: (usize, usize, usize),
+    older: Option<Older<'a>>,
+    /// The next page of the log.
     page: u64,
     pages: u64,
     answer: Answer,
@@ -371,104 +398,161 @@ impl<'a> Run<'a> {
         if from >= to {
             return Err(Stop::Question);
         }
-        let Source { log, chapters, memory } = source;
-        let mut answer = Answer { upto: log.next(), ..Answer::default() };
-        let (mut place, mut first, mut upto) = (Place::default(), None, None);
-        for c in chapters {
-            // losses that the chapter does not know of would be missing without a word
-            if c.tenant != right.tenant || right.sources & !c.sources != 0 {
+        let Source { log, sealed } = source;
+        let pages = log.pages();
+        let mut answer = Answer { upto: log.next(), older_gone: pages.start > 0, ..Answer::default() };
+        let (mut place, mut first, mut older, mut page, mut need) = (Place::default(), None, None, pages.start, 0);
+        if let Some((rows, end, room)) = sealed {
+            let mine = || rows.iter().filter(|r| r.tenant == right.tenant);
+            // losses that a chapter does not know of would be missing without a word
+            if mine().any(|r| right.sources & !r.sources != 0) {
                 return Err(Stop::Right);
             }
-            if c.from > c.to || upto.is_some_and(|u| c.from < u) {
+            // a catalogue of another log
+            if end > pages.end {
                 return Err(Stop::Question);
             }
-            // a chapter that begins later than the one before ended knows of the gap; only the pages are counted here
-            answer.damaged += upto.map_or(0, |u| c.from - u);
-            (upto, place, first) = (Some(c.to), c.end, first.or(c.first));
+            let read = || mine().filter(|r| r.times.needed(from, to));
+            need = read().map(Row::pages).sum();
+            let longest = read().map(|r| r.len).max().unwrap_or(0);
+            if longest > room.bytes.len() as u64 {
+                return Err(Stop::Memory(longest));
+            }
+            (first, place) = (mine().find_map(|r| r.first), mine().next_back().map_or(place, |r| r.end));
+            answer.older_gone = mine().next().map_or(end, |r| r.from) > 0;
+            // pages between the chapters and the log that nobody sealed
+            answer.damaged = pages.start.saturating_sub(end);
+            if end < pages.start {
+                place.blind();
+            }
+            page = end.max(pages.start);
+            older = Some(Older { room, from: 0, to: end, left: read().count(), now: None });
         }
-        let pages = log.pages();
-        let page = upto.unwrap_or(pages.start);
-        if page > pages.end {
-            return Err(Stop::Question);
-        }
-        if page < pages.start {
-            answer.damaged += pages.start - page;
-            place.blind();
-        }
-        answer.older_gone = chapters.first().map_or(pages.start, |c| c.from) > 0;
-        let page = page.max(pages.start);
-        let mut run = Run { right, from, to, fit, rows, chapters, memory, at: (0, 0, 0), page, pages: pages.end, answer, ended: false, first, place };
-        for n in chapters.iter().flat_map(|c| c.notes) {
-            run.note(n);
-        }
-        let mut need = pages.end - page;
-        while run.block().is_some() {
-            need += 1;
-            run.at.2 += 1;
-        }
+        need += pages.end - page;
         if need > budget {
             return Err(Stop::Pages(need));
         }
-        run.at = (0, 0, 0);
-        Ok(run)
+        Ok(Run { right, from, to, fit, rows, older, page, pages: pages.end, answer, ended: false, first, place })
     }
 
-    /// The next block that the question has to read, from the place it is at.
-    fn block(&mut self) -> Option<Segment<'a>> {
-        loop {
-            let (c, s, b) = self.at;
-            let chapter = self.chapters.get(c)?;
-            let Some(segment) = chapter.segments.get(s) else {
-                self.at = (c + 1, 0, 0);
-                continue;
-            };
-            let fits = self.fit.segment(segment) || matches!(&self.rows, Rows::Pairs { then, .. } if then.segment(segment));
-            // times that cannot be read: reading the block will tell
-            let needed = |b: &usize| segment.times(*b).map_or(true, |t| t.needed(self.from, self.to));
-            match (b..segment.blocks()).find(|b| fits && needed(b)) {
-                Some(b) => {
-                    self.at.2 = b;
-                    return Some(*segment);
+    /// Read the next page of a chapter, or its next block. `true` when all chapters are read and [`Run::step`] may go on with the log.
+    ///
+    /// **When somebody is taken out of the chapters, drop the runs under way:** what they have counted already stays counted.
+    pub fn older<S: Shelf, const N: usize>(&mut self, catalogue: &Catalogue<N>, shelf: &mut S) -> Result<bool, Stop<S::Error>> {
+        if self.ended {
+            return Err(Stop::Ended);
+        }
+        let Some(mut older) = self.older.take() else { return Ok(true) };
+        let done = self.chapter(&mut older, catalogue, shelf);
+        if done.is_err() {
+            self.fail();
+        } else if older.left > 0 {
+            self.older = Some(older);
+        }
+        done.map(|()| self.older.is_none())
+    }
+
+    fn chapter<S: Shelf, const N: usize>(&mut self, o: &mut Older, catalogue: &Catalogue<N>, shelf: &mut S) -> Result<(), Stop<S::Error>> {
+        let now = match &mut o.now {
+            Some(now) => now,
+            None => {
+                let mut rows = catalogue.rows().iter().filter(|r| r.tenant == self.right.tenant && r.from >= o.from && r.to <= o.to && r.times.needed(self.from, self.to));
+                if rows.clone().count() != o.left {
+                    return Err(Stop::Overtaken);
                 }
-                None => self.at = (c, s + 1, 0),
+                let Some(row) = rows.next() else { return Ok(()) };
+                o.now.insert(Now { row: *row, page: 0, noted: false, segment: (0, 0), block: 0 })
+            }
+        };
+        if !catalogue.rows().contains(&now.row) {
+            return Err(Stop::Overtaken);
+        }
+        let mut there = true;
+        if now.page < now.row.pages() {
+            match catalogue.page(shelf, &now.row, now.page, o.room.bytes) {
+                Ok(()) => {
+                    now.page += 1;
+                    return Ok(());
+                }
+                Err(CatalogueError::Shelf(e)) => return Err(Stop::Store(e)),
+                Err(CatalogueError::Room) => return Err(Stop::Memory(now.row.len)),
+                Err(_) => there = false,
             }
         }
+        let bytes = o.room.bytes.get(..now.row.len as usize).unwrap_or(&[]);
+        match Body::open(bytes) {
+            Ok(body) if there => {
+                if !now.noted {
+                    now.noted = true;
+                    for n in body.notes() {
+                        // one that cannot be read may have been anything
+                        self.note(&n.unwrap_or(Note::Damaged));
+                    }
+                }
+                if self.block(&body, now, o.room.block)? {
+                    return Ok(());
+                }
+            }
+            _ => self.answer.damaged += 1,
+        }
+        (o.from, o.left, o.now) = (now.row.to, o.left - 1, None);
+        Ok(())
     }
 
-    /// Read the next block of a segment or the next page. The answer after the last one.
+    /// Read the next block that the question needs. `false`: there is none left.
+    fn block<E>(&mut self, body: &Body, now: &mut Now, memory: &mut Columns) -> Result<bool, Stop<E>> {
+        while let Some((segment, next)) = body.segment(now.segment) {
+            if let Ok(s) = segment {
+                let fits = self.fit.segment(&s) || matches!(&self.rows, Rows::Pairs { then, .. } if then.segment(&s));
+                // times that cannot be read: reading the block will tell
+                let needed = |b: &usize| s.times(*b).map_or(true, |t| t.needed(self.from, self.to));
+                if let Some(b) = (now.block..s.blocks()).find(|b| fits && needed(b)) {
+                    now.block = b + 1;
+                    match s.read(b, memory) {
+                        Ok(mut events) => events.try_for_each(|n| self.event(&n))?,
+                        Err(_) => self.answer.damaged += 1,
+                    }
+                    return Ok(true);
+                }
+            } else {
+                self.answer.damaged += 1;
+            }
+            (now.segment, now.block) = (next, 0);
+        }
+        Ok(false)
+    }
+
+    /// Read the next page of the log. The answer after the last one.
     pub fn step<S: Store>(&mut self, log: &Log, store: &mut S, scratch: &mut Page) -> Result<Option<Answer>, Stop<S::Error>> {
         if self.ended {
             return Err(Stop::Ended);
         }
         let done = self.advance(log, store, scratch);
         if done.is_err() {
-            match &mut self.rows {
-                Rows::Groups { table, values, .. } => {
-                    table.fill(Group::default());
-                    values.fill(Value::default());
-                }
-                Rows::Events { list, .. } => list.fill(None),
-                Rows::Pairs { list, .. } => list.fill(Pair::default()),
-            }
+            self.fail();
         }
         self.ended = !matches!(done, Ok(None));
         done
     }
 
+    /// Nothing of a part is given out.
+    fn fail(&mut self) {
+        self.ended = true;
+        match &mut self.rows {
+            Rows::Groups { table, values, .. } => {
+                table.fill(Group::default());
+                values.fill(Value::default());
+            }
+            Rows::Events { list, .. } => list.fill(None),
+            Rows::Pairs { list, .. } => list.fill(Pair::default()),
+        }
+    }
+
     fn advance<S: Store>(&mut self, log: &Log, store: &mut S, scratch: &mut Page) -> Result<Option<Answer>, Stop<S::Error>> {
-        if let Some(segment) = self.block() {
-            let memory = self.memory.take().ok_or(Stop::Question)?;
-            let found = match segment.read(self.at.2, memory) {
-                Ok(mut events) => events.try_for_each(|n| self.event(&n)),
-                Err(_) => {
-                    self.answer.damaged += 1;
-                    Ok(())
-                }
-            };
-            self.memory = Some(memory);
-            found?;
-            self.at.2 += 1;
-        } else if self.page < self.pages {
+        if self.older.as_ref().is_some_and(|o| o.left > 0) {
+            return Err(Stop::Older);
+        }
+        if self.page < self.pages {
             if self.page < log.pages().start {
                 return Err(Stop::Overtaken);
             }
@@ -494,7 +578,7 @@ impl<'a> Run<'a> {
             }
             self.page += 1;
         }
-        Ok((self.page >= self.pages && self.block().is_none()).then(|| self.finish()))
+        Ok((self.page >= self.pages).then(|| self.finish()))
     }
 
     fn event<E>(&mut self, n: &Numbered) -> Result<(), Stop<E>> {
