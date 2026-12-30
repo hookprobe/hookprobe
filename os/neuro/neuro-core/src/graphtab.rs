@@ -997,4 +997,57 @@ mod tests {
         assert!(t.edges().all(|e| e.to != 501) && t.edges().any(|e| e.to == 500));
         assert_eq!(t.name_count(), 16);
     }
+
+    /// A device number and a node's slot are both small numbers in `from`. An `answered` edge comes from a name's slot and is no device's.
+    #[test]
+    fn a_name_in_a_low_slot_is_not_the_device_of_that_number() {
+        let mut t: GraphTab<256, 64> = GraphTab::new(P);
+        assert!(t.connected(200, 77, Proto::Tcp, 443, 1)); // the only device; every slot is below 64
+        for i in 0..16 {
+            t.answered(300 + i, 77, 200, 1);
+        }
+        for d in 0..=255u8 {
+            let mut own = 0;
+            let others = t.explain(d, 77, |h, _| own += u32::from(h == Hop::Own));
+            assert_eq!((d, own, others), (d, u32::from(d == 200), u32::from(d != 200)));
+        }
+    }
+
+    /// Connections on several ports are one user, first seen at the earliest of them, wherever each lies in the table.
+    #[test]
+    fn a_user_is_first_seen_at_its_earliest_connection() {
+        let mut t: GraphTab<256, 64> = GraphTab::new(Params { port_cap: 100, ..P });
+        for d in 0..8u8 {
+            for i in 0..4u32 {
+                assert!(t.connected(d, 77, Proto::Tcp, 1000 + i as u16, (5 - i) * 3600)); // the later call is the earlier hour
+            }
+        }
+        let mut seen = 0;
+        t.users(false, 77, |u| {
+            assert_eq!((u.first_h, u.last, u.count), (2, 5 * 3600, 4));
+            seen += 1;
+        });
+        assert_eq!(seen, 8);
+    }
+
+    /// The table counts a device that it sees for the first time as one more entry, and a device that it knows not again.
+    #[test]
+    fn the_last_free_entry_goes_to_a_device_that_is_known() {
+        let fill = || {
+            let mut t: GraphTab<256, 64> = GraphTab::new(P);
+            let mut i = 0;
+            while t.addr_count() + t.device_count() < 63 {
+                i += 1;
+                t.connected(1, 1000 + i, Proto::Tcp, 443, 1);
+            }
+            (t, i)
+        };
+        let (mut t, i) = fill();
+        let drops = t.c.cap_drop;
+        for x in 1..50 {
+            assert!(!t.connected(2, 1000 + i + x, Proto::Tcp, 443, 2)); // the address and the device would be two
+        }
+        assert_eq!((t.c.cap_drop - drops, t.addr_count() + t.device_count()), (49, 63));
+        assert!((1..50).any(|x| t.connected(1, 1000 + i + x, Proto::Tcp, 443, 2)), "one address of a known device fits");
+    }
 }
