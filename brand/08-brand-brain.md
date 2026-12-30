@@ -13,7 +13,7 @@ What HookProbe knows about itself, in a form that a person can read and a progra
 | How it looks | [`DESIGN.md`](../DESIGN.md), from `tokens.json` | Exists |
 | Whether it is true | [`records/claims/`](records/claims/), as a table in [Voice](02-voice.md) | Exists |
 | Whether we may use this file | [`records/assets/`](records/assets/), as tables in [Applications](04-applications.md); the logo files are in [`assets.json`](assets.json) | Exists |
-| How we show it in a moving picture | [`records/techniques/`](records/techniques/) and [`records/references/`](records/references/), as tables in [The motion library](11-motion-library.md) | Format and check exist; five techniques are approved |
+| How we show it in a moving picture | [`records/techniques/`](records/techniques/) and [`records/references/`](records/references/), as tables in [The motion library](11-motion-library.md) | Format and check exist; ten techniques are approved |
 | Where we speak in public | [`channels.json`](channels.json) | Exists |
 | Who made it, with whom and when | Production records, in the website's private repository | Format and check exist |
 | What a page is for | Page records, in the website's private repository | Format and check exist |

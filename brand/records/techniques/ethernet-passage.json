@@ -1,6 +1,6 @@
 {
   "id": "ethernet-passage",
-  "state": "tested",
+  "state": "approved",
   "version": "0.1.0",
   "name": "In through the port",
   "category": "transitions",
@@ -64,5 +64,9 @@
     "with": "Blender 5.3.0",
     "code": "21c2ea6f15d92d61",
     "seen": "Along the wires of the cable, through the port, over the contacts and onto the board, behind the red ball. It can be seen in every picture from the first to the last; before, a contact hid it for four pictures. No white ball stands in front of the eye, and no streaks"
+  },
+  "approval": {
+    "pullRequest": "https://github.com/hookprobe/hookprobe/pull/3345",
+    "seal": "38426aa06966a13c"
   }
 }

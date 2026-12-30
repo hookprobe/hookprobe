@@ -1,6 +1,6 @@
 {
   "id": "signal-journey",
-  "state": "tested",
+  "state": "approved",
   "version": "0.1.0",
   "name": "The journey of a signal",
   "category": "camera",
@@ -64,5 +64,9 @@
     "with": "Blender 5.3.0",
     "code": "b9f5455a435fd37b",
     "seen": "Sixteen pictures and every number. The light never goes across, and is never more than 14 % of the picture from the middle. The camera comes to rest without a step. Corrected on 2026-12-30: slow at first, then faster, as the approved movement says, and the last dot is not dark before it lights up"
+  },
+  "approval": {
+    "pullRequest": "https://github.com/hookprobe/hookprobe/pull/3345",
+    "seal": "66b70f6adda7fd4b"
   }
 }

@@ -121,7 +121,7 @@ against 33. It would add 33 packages, and its last release is two years old. Its
 
 | | State |
 |---|---|
-| 29 techniques in six groups | **20 tested:** drawn and looked at. **9 proposed:** five ideas, and four about sound that no person has heard yet. The operator approved the first five on 2026-12-30 |
+| 29 techniques in six groups | **20 tested:** drawn and looked at. **9 proposed:** five ideas, and four about sound that no person has heard yet. The operator approved ten on 2026-12-30 |
 | Twelve examples: code, film, picture, sound | Built. Two were drawn a second time, and the pictures were identical |
 | 20 references with links | Pages read. No film watched and measured |
 | Seven skills in `.claude/skills/` | Written, and a test checks that what they name exists. Not yet used in real work |

@@ -1,6 +1,6 @@
 {
   "id": "detection-layers",
-  "state": "tested",
+  "state": "approved",
   "version": "0.1.0",
   "name": "One question on each floor",
   "category": "graphics",
@@ -61,5 +61,9 @@
     "with": "Blender 5.3.0",
     "code": "80cc564a8f1ee394",
     "seen": "The red ball falls through two floors, each with its question on the left, and stays on the third, where a ring closes around it. Every question can be read and none lies on a dot"
+  },
+  "approval": {
+    "pullRequest": "https://github.com/hookprobe/hookprobe/pull/3345",
+    "seal": "25153d1d958a5baa"
   }
 }

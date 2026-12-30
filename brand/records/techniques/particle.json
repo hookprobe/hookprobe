@@ -1,6 +1,6 @@
 {
   "id": "particle",
-  "state": "tested",
+  "state": "approved",
   "version": "0.1.0",
   "name": "Many become one",
   "category": "systems",
@@ -64,5 +64,9 @@
     "with": "Blender 5.3.0",
     "code": "30c35ea2be1a3c81",
     "seen": "Six pictures and every number. A hundred motes, whole at 1.75 s, the ball stays in the right half, the camera moves until the cut, and nothing is left behind. Corrected on 2026-12-30: before, there were 720 motes and the camera stopped in one picture at 4.2 s"
+  },
+  "approval": {
+    "pullRequest": "https://github.com/hookprobe/hookprobe/pull/3345",
+    "seal": "799a90f6b401fee5"
   }
 }
