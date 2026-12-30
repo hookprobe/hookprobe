@@ -25,7 +25,6 @@ const ANSWER = {
 test('the words read are the words the route writes', () => {
   const rs = readFileSync(join(here, '../../../kernel/kernel/src/graphhost.rs'), 'utf8');
   for (const w of ['"tcp"', '"udp"', '"many_tcp"', '"many_udp"', '"observed"', '"inferred"', '\\"connections\\":[', '\\"names\\":[', '\\"others\\":', '\\"complete\\":', '\\"address\\":', '\\"asked\\":', '\\"name\\":', '\\"name_cut\\":true', '\\"note\\":', '\\"device\\":', '\\"edges\\":[', '\\"next\\":null', '\\"total\\":null', '"own"', '"named_asked"', '"named"', '"asked"', '"answered"']) {
-  for (const w of ['"tcp"', '"udp"', '"many_tcp"', '"many_udp"', '"observed"', '"inferred"', '\\"connections\\":[', '\\"names\\":[', '\\"others\\":', '\\"complete\\":', '\\"address\\":', '\\"asked\\":', '\\"name\\":', '\\"name_cut\\":true', '\\"note\\":', '\\"last_s\\":', '\\"feed\\":']) {
     assert.ok(rs.includes(w), `graphhost.rs no longer writes ${w}`);
   }
   // the clock of `last_s`: the same counter, written by the feed into `GET /api/graph`
