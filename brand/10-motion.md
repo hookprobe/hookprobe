@@ -7,7 +7,8 @@ takes its tables from there.
 
 **In one line:** a movement of ours says something. If it says nothing, it is left out. How the movements are made, with examples to take, is in [the motion library](11-motion-library.md).
 
-**State: proposed.** The art standard in it is the operator's and holds since 2026-12-29. The movements, the sound and the numbers wait for a yes: see [what is proposed](#what-is-proposed).
+**State: partly approved.** The art standard is the operator's and holds since 2026-12-29. [The nine movements](#the-movements) are approved since 2026-12-30, with their times. The sound, the weight and
+the rest wait for a yes: see [what is proposed](#what-is-proposed).
 
 ## Start with the idea
 
@@ -38,7 +39,7 @@ is merely an animation, it goes back. All eleven steps are in the [ADR](../docs/
 | White dots | No alarm: ordinary traffic, an event once its record is shown, or a neighbour that was told | They are white, so the lit dot stays the only colour |
 | A dark patch without a shape | Something is wrong, and nobody has seen it yet | No face, no skull, no lock that breaks |
 | Raspberry | A hostile event, at the moment it happens | Only in a film, only for the event, and never for a whole scene. It ends when the event is on record |
-| A line between two things | This caused that, or this goes on to there | Only in a graph, or as the way of a piece of work. The dots of the grid are never joined |
+| A line between two things | These two belong together, or this goes on to there | Only in a graph, or as the way of a piece of work. The dots of the grid are never joined |
 
 ## The movements
 
@@ -47,12 +48,12 @@ Nine movements are shared by everything we make. They are names for a meaning, n
 <!-- BEGIN GENERATED:motion-primitives -->
 | Movement | It says | What happens | Time | Without movement |
 |---|---|---|---|---|
-| **The grid wakes** `grid.reveal` | This is a network | The dots appear in their places, in no order a person can guess, within 2 seconds. None of them travels | Cinematic | The whole grid is there from the start |
-| **One dot lights up** `node.activate` | This node is watched | The dot grows from 3 to 8 units and turns to the accent colour. Then its ring opens to 22 units and stays | Emphasis, then cinematic | The lit dot and its ring fade in together |
-| **The signal walks** `signal.propagate` | This one tells the next | From neighbour to neighbour, up, down, left and right, never across and never as a circle. Slow at first, then faster. A dot it reaches turns white and calms down again | Cinematic for the first step | The reached dots change together |
-| **A shadow passes** `shadow.pass` | Something is wrong here | The dots under it go dark and small. It has no face, no skull and no colour | Cinematic | The dark dots, without movement |
-| **Seen** `detection.confirm` | This is an event, and it is on record | One dot lights up while the rest stands still. The next movement waits half a second | Emphasis | The lit dot and the word |
-| **Two things belong together** `network.connect` | This caused that | A line of 1 unit grows from the cause to the effect. Only in a graph, never between the dots of the grid | Standard | The line is there |
+| **The grid wakes** `grid.reveal` | This is a network | The dots appear in their places, in no order a person can guess. The last one begins after about 2 seconds. None of them travels | Cinematic | The whole grid is there from the start |
+| **One dot lights up** `node.activate` | This node is watched | The dot grows from 3 to 8 units and turns to the accent colour. Just after it begins, its ring opens to 22 units and stays | Emphasis, then cinematic | The lit dot and its ring fade in together |
+| **The signal walks** `signal.propagate` | This one tells the next | From neighbour to neighbour, up, down, left and right, never across and never as a circle. Slow at first, then faster. A dot it reaches turns white and calms down again | Emphasis for the first step | The reached dots change together |
+| **A shadow passes** `shadow.pass` | Something is wrong here | The dots under it go dark and small. It has no face, no skull and no colour | As long as its scene; one dot goes dark in about a quarter of a second | The dark dots, without movement |
+| **Seen** `detection.confirm` | This is an event, and it is on record | An amber ring closes around what happened, while everything else is calm. The next movement waits half a second | Emphasis | The closed ring and the word |
+| **Two things belong together** `network.connect` | These two belong together | A line of 1 unit grows from one thing to the other, and a word says how they belong together. Only in a graph, never between the dots of the grid | Standard | The line is there |
 | **Words arrive** `typography.reveal` | Read this now | Line by line, 80 ms apart, each line rises 12 units and appears. Never letter by letter. Words leave together | Emphasis in, fast out | The words appear at once |
 | **The logo** `logo.intro` | This was HookProbe | It arrives like a line of words, whole and in its place. It never turns, grows, breaks apart or draws itself | Emphasis | The logo is there |
 | **One picture becomes the next** `scene.transition` | We are still in the same story | The camera moves on, or a thing of the first picture becomes a thing of the second. A plain cut is the second choice. No wipes, no glitches | Cinematic | A cut |
@@ -62,21 +63,22 @@ Nine movements are shared by everything we make. They are names for a meaning, n
 
 ### Where each one is built
 
-The nine share one card: owner, version, state and history are in [`motion.json`](motion.json). A movement starts as `proposed`. The operator approves it, and
-nobody else: not the maker, and never a program. A change gets a new version, and an old one that nobody should use any more is `deprecated`.
+Each one has its version, its state and its approval in [`motion.json`](motion.json). A movement starts as `proposed`. The operator approves it, and
+nobody else: not the maker, and never a program. The approval has a seal over the words and the times, so a changed one fails the check (rule A2) until the operator says yes again. A change gets a new
+version, and an old one that nobody should use any more is `deprecated`.
 
 <!-- BEGIN GENERATED:motion-cards -->
 | Movement | In a film | On a page | Version | State |
 |---|---|---|---|---|
-| `grid.reveal` | [one-node](films/one-node/README.md), [follow-the-dot](films/follow-the-dot/README.md) | [`motion.html`](templates/motion.html) | 1.0 | proposed |
-| `node.activate` | [one-node](films/one-node/README.md), [follow-the-dot](films/follow-the-dot/README.md) | [`motion.html`](templates/motion.html) | 1.0 | proposed |
-| `signal.propagate` | [one-node](films/one-node/README.md) | [`motion.html`](templates/motion.html) | 1.0 | proposed |
-| `shadow.pass` | [one-node](films/one-node/README.md) | — | 1.0 | proposed |
-| `detection.confirm` | [one-node](films/one-node/README.md), [follow-the-dot](films/follow-the-dot/README.md) | — | 1.0 | proposed |
-| `network.connect` | [follow-the-dot](films/follow-the-dot/README.md) | — | 1.0 | proposed |
-| `typography.reveal` | [one-node](films/one-node/README.md), [follow-the-dot](films/follow-the-dot/README.md) | [`motion.html`](templates/motion.html) | 1.0 | proposed |
-| `logo.intro` | [one-node](films/one-node/README.md), [follow-the-dot](films/follow-the-dot/README.md) | — | 1.0 | proposed |
-| `scene.transition` | [one-node](films/one-node/README.md), [follow-the-dot](films/follow-the-dot/README.md) | — | 1.0 | proposed |
+| `grid.reveal` | [one-node](films/one-node/README.md), [follow-the-dot](films/follow-the-dot/README.md) | [`motion.html`](templates/motion.html) | 1.1 | approved |
+| `node.activate` | [one-node](films/one-node/README.md), [follow-the-dot](films/follow-the-dot/README.md) | [`motion.html`](templates/motion.html) | 1.1 | approved |
+| `signal.propagate` | [one-node](films/one-node/README.md) | [`motion.html`](templates/motion.html) | 1.1 | approved |
+| `shadow.pass` | [one-node](films/one-node/README.md) | — | 1.1 | approved |
+| `detection.confirm` | [follow-the-dot](films/follow-the-dot/README.md) | — | 1.1 | approved |
+| `network.connect` | [follow-the-dot](films/follow-the-dot/README.md) | — | 1.1 | approved |
+| `typography.reveal` | [one-node](films/one-node/README.md), [follow-the-dot](films/follow-the-dot/README.md) | [`motion.html`](templates/motion.html) | 1.0 | approved |
+| `logo.intro` | [one-node](films/one-node/README.md), [follow-the-dot](films/follow-the-dot/README.md) | — | 1.0 | approved |
+| `scene.transition` | [one-node](films/one-node/README.md), [follow-the-dot](films/follow-the-dot/README.md) | — | 1.0 | approved |
 <!-- END GENERATED:motion-cards -->
 
 ## Time
@@ -92,8 +94,9 @@ nobody else: not the maker, and never a program. A change gets a new version, an
 | **Ambient** | `--hp-motion-duration-pulse` | 2400ms | A living sign. The only loop |
 <!-- END GENERATED:motion-timing -->
 
+- **A page never uses the 900 ms of the films.** Where a movement says Cinematic, a page takes Emphasis.
 - **Curves** are the four in [`DESIGN.md`](../DESIGN.md): standard, enter, exit, linear. They hold for pages, for the product and for words. What moves in the space of a film follows [Weight](#weight). Nothing bounces, swings or overshoots.
-- **One thing at a time.** While words arrive, the picture is calm. While the picture tells something, no words arrive.
+- **One thing at a time.** While words arrive, the picture is calm. While the picture tells something, no words arrive. On a page the words come first, so nobody waits for the picture.
 - **Time to read.** Words stay at least a second and a third of a second for each word.
 - **Three flashes a second in one place is the limit** for anything brighter than its ground. The film check counts them as WCAG 2.2 does, where a quarter of a field flashes that is a third of the
   picture wide and high, and counts a bright shape that passes as one.
@@ -166,7 +169,7 @@ whose voice it could be is not decided. Never an alarm, a boom or a heartbeat. T
 | Place | How | State |
 |---|---|---|
 | Film | Blender draws the grid, a Chromium browser the words: `tools/brand/film.py` | Built |
-| Web page | CSS alone, with the durations and curves of `tokens.css`: [`templates/motion.html`](templates/motion.html), 5 KB | Built |
+| Web page | CSS alone, with the durations and curves of `tokens.css`: [`templates/motion.html`](templates/motion.html), 9 KB | Built |
 | Mission Control | The product keeps its own short transitions from `tokens.json`. The grid is not used there | Exists |
 | Design program | FigCraft has timelines, keyframes and an export to MP4 and GIF. Four of the movements were made in it on 2026-12-29 and came out the same. It is for sketches; the result comes from the project | Tried |
 | Slides, print, a mail | The still version | Exists |
@@ -233,14 +236,14 @@ exactly our colours. What it cannot see, a person answers: the questions in ADR 
 
 ## What is proposed
 
+The operator approved the nine movements on 2026-12-30: that the grid moves, that the lit dot means a node that is watched, that an amber ring closes around an event, and the 900 ms for films.
+These points still wait:
+
 | New | Why | What the brand said before |
 |---|---|---|
-| The dot grid moves, in the ways above | The operator asked for films on 2026-12-29 | "It stands still: motion is not decided" ([channels](09-channels.md)) |
-| The lit dot is lit before it has seen anything | The operator's brief of 2026-12-29: it is a node that is being watched | "This one saw something" ([channels](09-channels.md)) |
-| An amber ring that closes is a decision | A film has to show that somebody decided | — |
+| An amber ring that closes when a person decides | A film has to show that somebody decided. Around an event it is approved | — |
 | A film may see the grid from the side | A network has depth. It ends square | "It does not tilt" |
 | Light of the lit dot on the ground, in films | It shows that the dot matters to its neighbours | "No glow". It still has no halo, and none at rest |
-| 900 ms, for films only | Our longest duration is 480 ms, made for screens | — |
 | Weight, and a sound for each thing one sees | The operator asked on 2026-12-29 for motion that feels natural, and for sound that is better aligned with it. These rules are our way to do it | — |
 | Raspberry for a hostile event | The operator asked for red. It is the colour that means critical already | Only a status in the product |
 | The sound | Until now there was none | "Until then: none" ([audit](06-audit-and-benchmark.md)) |

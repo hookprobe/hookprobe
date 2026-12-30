@@ -806,7 +806,7 @@ def r_motion_cards(t, ctx):
     """Where each movement is built today: a film by its name, a page by the template."""
     m = ctx["motion"]
     film = lambda i: f"[{i}](films/{i}/README.md)"
-    rows = [[f"`{p['id']}`", ", ".join(map(film, p["films"])) or "—", "[`motion.html`](templates/motion.html)" if p["web"] else "—", m["version"], m["state"]] for p in m["primitives"]]
+    rows = [[f"`{p['id']}`", ", ".join(map(film, p["films"])) or "—", "[`motion.html`](templates/motion.html)" if p["web"] else "—", p["version"], p["state"]] for p in m["primitives"]]
     return table(["Movement", "In a film", "On a page", "Version", "State"], rows)
 
 

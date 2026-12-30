@@ -1,6 +1,6 @@
 {
  "$description": "SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0. How HookProbe moves and sounds, as data. tools/brand/film.py makes and checks films with it; tools/brand/build.py writes the tables of brand/10-motion.md from it. Durations and curves are names of tokens in tokens.json; `cinematic` is the one new value.",
- "version": "1.0",
+ "version": "1.1",
  "state": "proposed",
  "owner": "The operator",
  "history": [
@@ -8,6 +8,11 @@
    "version": "1.0",
    "day": "2026-12-29",
    "what": "First version, proposed with ADR 0096"
+  },
+  {
+   "version": "1.1",
+   "day": "2026-12-30",
+   "what": "The operator approved the nine movements with their times, six of them in new words. Everything else in this file is still proposed"
   }
  ],
  "read": "2026-12-29",
@@ -48,76 +53,111 @@
    "id": "grid.reveal",
    "name": "The grid wakes",
    "says": "This is a network",
-   "does": "The dots appear in their places, in no order a person can guess, within 2 seconds. None of them travels",
+   "does": "The dots appear in their places, in no order a person can guess. The last one begins after about 2 seconds. None of them travels",
    "timing": "cinematic",
    "still": "The whole grid is there from the start",
    "films": [
     "one-node",
     "follow-the-dot"
    ],
-   "web": true
+   "web": true,
+   "version": "1.1",
+   "state": "approved",
+   "approval": {
+    "pullRequest": "https://github.com/hookprobe/hookprobe/pull/3335",
+    "seal": "653577b829b49cb0"
+   }
   },
   {
    "id": "node.activate",
    "name": "One dot lights up",
    "says": "This node is watched",
-   "does": "The dot grows from 3 to 8 units and turns to the accent colour. Then its ring opens to 22 units and stays",
+   "does": "The dot grows from 3 to 8 units and turns to the accent colour. Just after it begins, its ring opens to 22 units and stays",
    "timing": "emphasis, then cinematic",
    "still": "The lit dot and its ring fade in together",
    "films": [
     "one-node",
     "follow-the-dot"
    ],
-   "web": true
+   "web": true,
+   "version": "1.1",
+   "state": "approved",
+   "approval": {
+    "pullRequest": "https://github.com/hookprobe/hookprobe/pull/3335",
+    "seal": "e296f6b1fb34f380"
+   }
   },
   {
    "id": "signal.propagate",
    "name": "The signal walks",
    "says": "This one tells the next",
    "does": "From neighbour to neighbour, up, down, left and right, never across and never as a circle. Slow at first, then faster. A dot it reaches turns white and calms down again",
-   "timing": "cinematic for the first step",
+   "timing": "emphasis for the first step",
    "still": "The reached dots change together",
    "films": [
     "one-node"
    ],
-   "web": true
+   "web": true,
+   "version": "1.1",
+   "state": "approved",
+   "approval": {
+    "pullRequest": "https://github.com/hookprobe/hookprobe/pull/3335",
+    "seal": "3f7e935918864425"
+   }
   },
   {
    "id": "shadow.pass",
    "name": "A shadow passes",
    "says": "Something is wrong here",
    "does": "The dots under it go dark and small. It has no face, no skull and no colour",
-   "timing": "cinematic",
+   "timing": "as long as its scene; one dot goes dark in about a quarter of a second",
    "still": "The dark dots, without movement",
    "films": [
     "one-node"
    ],
-   "web": false
+   "web": false,
+   "version": "1.1",
+   "state": "approved",
+   "approval": {
+    "pullRequest": "https://github.com/hookprobe/hookprobe/pull/3335",
+    "seal": "9183be5b07658fed"
+   }
   },
   {
    "id": "detection.confirm",
    "name": "Seen",
    "says": "This is an event, and it is on record",
-   "does": "One dot lights up while the rest stands still. The next movement waits half a second",
+   "does": "An amber ring closes around what happened, while everything else is calm. The next movement waits half a second",
    "timing": "emphasis",
-   "still": "The lit dot and the word",
+   "still": "The closed ring and the word",
    "films": [
-    "one-node",
     "follow-the-dot"
    ],
-   "web": false
+   "web": false,
+   "version": "1.1",
+   "state": "approved",
+   "approval": {
+    "pullRequest": "https://github.com/hookprobe/hookprobe/pull/3335",
+    "seal": "6d6eedbad84d3ad1"
+   }
   },
   {
    "id": "network.connect",
    "name": "Two things belong together",
-   "says": "This caused that",
-   "does": "A line of 1 unit grows from the cause to the effect. Only in a graph, never between the dots of the grid",
+   "says": "These two belong together",
+   "does": "A line of 1 unit grows from one thing to the other, and a word says how they belong together. Only in a graph, never between the dots of the grid",
    "timing": "standard",
    "still": "The line is there",
    "films": [
     "follow-the-dot"
    ],
-   "web": false
+   "web": false,
+   "version": "1.1",
+   "state": "approved",
+   "approval": {
+    "pullRequest": "https://github.com/hookprobe/hookprobe/pull/3335",
+    "seal": "0e95062cd1efc5e4"
+   }
   },
   {
    "id": "typography.reveal",
@@ -130,7 +170,13 @@
     "one-node",
     "follow-the-dot"
    ],
-   "web": true
+   "web": true,
+   "version": "1.0",
+   "state": "approved",
+   "approval": {
+    "pullRequest": "https://github.com/hookprobe/hookprobe/pull/3335",
+    "seal": "d30f985a4df3fe02"
+   }
   },
   {
    "id": "logo.intro",
@@ -143,7 +189,13 @@
     "one-node",
     "follow-the-dot"
    ],
-   "web": false
+   "web": false,
+   "version": "1.0",
+   "state": "approved",
+   "approval": {
+    "pullRequest": "https://github.com/hookprobe/hookprobe/pull/3335",
+    "seal": "c7494106b8520e98"
+   }
   },
   {
    "id": "scene.transition",
@@ -156,7 +208,13 @@
     "one-node",
     "follow-the-dot"
    ],
-   "web": false
+   "web": false,
+   "version": "1.0",
+   "state": "approved",
+   "approval": {
+    "pullRequest": "https://github.com/hookprobe/hookprobe/pull/3335",
+    "seal": "d5ccf341882d2e00"
+   }
   }
  ],
  "words": {

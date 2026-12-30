@@ -333,7 +333,7 @@ class Motion(unittest.TestCase):
                 self.assertLessEqual(set(p["films"]), set(FILMS))
 
     def test_nothing_is_approved_without_the_operator(self):
-        self.assertEqual(MOTION["state"], "proposed")
+        self.assertEqual(MOTION["state"], "proposed")                      # the sound, the weight and the platforms. The movements have their own state
         self.assertEqual({f["state"] for f in FILMS.values()}, {"proposed"})
 
     def test_the_tables_come_from_the_data(self):
