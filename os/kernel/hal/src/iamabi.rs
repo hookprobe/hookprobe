@@ -119,6 +119,7 @@ pub const OP_LEND: u8 = 4; // user:u64 role:u8 until:u64
 pub const OP_RECOVER: u8 = 5; // user:u64 key[32] until:u64
 pub const OP_REMOVE: u8 = 6; // user:u64
 pub const OP_REVIEW: u8 = 7;
+pub const OP_HARDWARE_ONLY: u8 = 8;
 
 /// Who asks (the browser's number and its address, IPv4 as `::ffff:a.b.c.d`) and the two clocks.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -280,6 +281,7 @@ pub const WHAT_LENT: u8 = 6;
 pub const WHAT_RECOVERED: u8 = 7;
 pub const WHAT_REMOVED: u8 = 8;
 pub const WHAT_REVIEWED: u8 = 9;
+pub const WHAT_HARDWARE_ONLY: u8 = 10;
 
 pub const ROLE_MAX: u8 = 4;
 

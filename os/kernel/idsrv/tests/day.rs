@@ -264,6 +264,19 @@ fn everything_is_told_by_number() {
     assert_eq!(refused.len(), 3, "{refused:?}");
 }
 
+/// Not a part of the day, so that the file the kernel has stays as it is.
+#[test]
+fn hardware_keys_only() {
+    let mut d = a_day();
+    let (.., ana) = d.sign_in(11, &pk(11), None);
+    d.up += 5;
+    d.change(11, &ana, &pk(11), |w| { w.u8(OP_HARDWARE_ONLY); });
+    let last = d.events.iter().rfind(|e| e.kind == EV_CHANGED).unwrap();
+    assert_eq!((last.what, last.by, last.whom), (WHAT_HARDWARE_ONLY, 1, 1));
+    d.up += 5;
+    assert_eq!(d.no(11, CMD_ASK_CHANGE, |w| { w.raw(&ana).u8(OP_HARDWARE_ONLY); }).why, 24); // once is enough
+}
+
 /// A restart with the note: nobody is signed in, the people are there.
 #[test]
 fn after_a_restart() {

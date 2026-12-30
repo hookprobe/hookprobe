@@ -302,6 +302,7 @@ fn operation<'b>(r: &mut R<'b>) -> Option<Op<'b>> {
         OP_RECOVER => Op::Recover { user: r.u64()?, key: r.arr()?, until: r.u64()? },
         OP_REMOVE => Op::RemoveUser { user: r.u64()? },
         OP_REVIEW => Op::Review,
+        OP_HARDWARE_ONLY => Op::HardwareOnly,
         _ => return None,
     })
 }
@@ -385,6 +386,7 @@ fn event_of(e: &Event) -> Ev {
                 What::Recovered => (WHAT_RECOVERED, 0, 0),
                 What::Removed => (WHAT_REMOVED, 0, 0),
                 What::Reviewed => (WHAT_REVIEWED, 0, 0),
+                What::HardwareOnly => (WHAT_HARDWARE_ONLY, 0, 0),
             };
             let less = if *admin_less { F_ADMIN_LESS } else { 0 };
             Ev { what, role, until, whom: *whom, number: *number, flags: F_BY | less, ..by(EV_CHANGED, *author) }
