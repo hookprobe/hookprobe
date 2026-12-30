@@ -1098,6 +1098,7 @@ The operator accepted ADR 0095 on 2026-12-29. Asked now: a review of `docs/adr/0
 | # | Question or work | Note |
 |---|---|---|
 | 1 | Can the kernel check each of the five rights without trusting the program? | D2. The amounts are first values; please lower them where memory asks for it |
+| 1a | The sixth right, `Memory` | Asked by the kernel session, accepted by the operator 2026-12-30. The format's half is on `agent/app-rights-memory`; both halves land together |
 | 2 | Read the rights in `hal::workload` | The area is bytes 72 to 208 of the manifest, inside the part that must be zero today. `app-rights` has no dependency and no unsafe code |
 | 3 | A web page's ticket and the head of its answer | D3. Both are the kernel's work, never the program's |
 | 4 | Where a program runs that is not ours | D5, open. On a worker core it needs an amendment to ADR 0060 |

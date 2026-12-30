@@ -30,7 +30,7 @@ use hsde_store::catalogue::{Catalogue, CatalogueError, Row, Shelf};
 use hsde_store::chapter::{Body, Note, Place};
 use hsde_store::intake::{BODY, Clock, Kind, Many, SOURCES};
 use hsde_store::log::{Entry, Log, LogError, Page, Saved, Store};
-use hsde_store::segment::{Column, Columns, Numbered, Segment};
+use hsde_store::segment::{Among, Column, Columns, Numbered, Segment, Want};
 
 /// Tests in one question; all of them must hold.
 pub const TESTS: usize = 4;
@@ -71,6 +71,14 @@ pub enum Field {
 }
 
 impl Field {
+    /// Its column in a segment, if it has one of its own.
+    fn column(self) -> Option<Column> {
+        match self {
+            Field::Device => Some(Column::Device),
+            Field::Body(i) => Some(Column::Body(i)),
+            Field::Kind | Field::Observed | Field::Step(_) => None,
+        }
+    }
     fn of(self, s: &Saved) -> u64 {
         match self {
             Field::Kind => s.event.kind as u64,
@@ -295,16 +303,22 @@ impl Fit {
     /// May an event that fits be in this segment? Its lists know, without reading a block.
     fn segment(&self, s: &Segment) -> bool {
         let there = |t: &Test| {
-            let column = match t.field {
-                Field::Device => Column::Device,
-                Field::Body(i) => Column::Body(i),
-                _ => return true,
-            };
+            let Some(column) = t.field.column() else { return true };
             let (Ok(low), high) = (u32::try_from(t.low), u32::try_from(t.high).unwrap_or(u32::MAX)) else { return t.not };
             // a list that cannot be read: reading the blocks will tell
             t.not || s.has(column, low, high).ok().flatten().unwrap_or(true)
         };
         self.of(s.kind) && self.tests.iter().flatten().all(there)
+    }
+    fn fields(&self) -> impl Iterator<Item = Field> + '_ {
+        self.tests.iter().flatten().map(|t| t.field)
+    }
+    /// The tests that can be made on a column. [`Fit::event`] makes all of them again.
+    fn among(&self) -> impl Iterator<Item = Among> + '_ {
+        self.tests.iter().flatten().filter_map(|t| {
+            let (low, high) = (u32::try_from(t.low).ok()?, u32::try_from(t.high).unwrap_or(u32::MAX));
+            Some(Among { column: t.field.column()?, low, high, not: t.not })
+        })
     }
     fn of(&self, k: Kind) -> bool {
         self.kinds & 1 << (k as u8 - 1) != 0
@@ -499,6 +513,17 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
+    /// The columns that [`Run::event`] looks at.
+    fn want(&self) -> Want {
+        let and = |w: Want, f: Field| f.column().map_or(w, |c| w.with(c));
+        let tested = self.fit.fields().fold(Want::TIME, and);
+        match &self.rows {
+            Rows::Events { .. } => Want::ALL,
+            Rows::Groups { how, .. } => how.by.into_iter().flatten().chain(how.sum.map(Field::Body)).chain(how.distinct).fold(tested, and),
+            Rows::Pairs { then, .. } => then.fields().chain([Field::Device]).fold(tested, and).and(Want::NAME),
+        }
+    }
+
     /// Read the next block that the question needs. `false`: there is none left.
     fn block<E>(&mut self, body: &Body, now: &mut Now, memory: &mut Columns) -> Result<bool, Stop<E>> {
         while let Some((segment, next)) = body.segment(now.segment) {
@@ -508,7 +533,9 @@ impl<'a> Run<'a> {
                 let needed = |b: &usize| s.times(*b).map_or(true, |t| t.needed(self.from, self.to));
                 if let Some(b) = (now.block..s.blocks()).find(|b| fits && needed(b)) {
                     now.block = b + 1;
-                    match s.read(b, memory) {
+                    // either half of a pair will do, so its tests wait for the whole event
+                    let (fit, both) = (self.fit, matches!(self.rows, Rows::Pairs { .. }));
+                    match s.pick(b, self.want(), &mut fit.among().filter(|_| !both), memory) {
                         Ok(mut events) => events.try_for_each(|n| self.event(&n))?,
                         Err(_) => self.answer.damaged += 1,
                     }

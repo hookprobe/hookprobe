@@ -5,11 +5,20 @@
 //! worked out while all of them are read. A [`Sealer`] does that once, with the same code ([`Place`]) that a question over the
 //! log uses, and leaves a [`Note`] with the time in it. A question may then skip segments and still tells every loss.
 //!
-//! **As bytes** ([`write_body`], [`Body`]), for [`crate::catalogue`], in a temporary layout (`HSDECHA0`): name, how many segments and notes
-//! (4 and 4), the length of each segment (4), the segments, the notes (104 each). The encryption tag around it notices damage.
+//! **As bytes** ([`write_body`], [`Body`]), for [`crate::catalogue`], in a lasting layout (`HSDECHA1`, 2026-12-30; `tests/lasting.rs`):
+//!
+//! | Bytes | |
+//! |---|---|
+//! | 8, 4, 4 | name, how many parts, zero |
+//! | 8 for each part | its kind (1 a segment, 2 the notes), three zeros, its length (4) |
+//! | | the parts, one after another |
+//!
+//! The segments come first, then the notes, 104 bytes each, if there are any. **A kind of part that this HSDE does not know refuses the
+//! whole chapter** as [`SegmentError::Layout`], and an answer then says that something is missing. So later parts, such as the names
+//! of numbered places, need no new layout. The encryption tag around it notices damage.
 
 use crate::intake::{Clock, Loss, Many, SOURCES};
-use crate::log::{get, put, u32_at, u64_at, Entry, Log, LogError, Page, Store, ENTRY};
+use crate::log::{get, named, put, u32_at, u64_at, Entry, Log, LogError, Page, Store, ENTRY};
 use crate::segment::{Numbered, Segment, SegmentError, Times};
 
 /// Something that an answer has to tell, with the first and last time it may lie at, in milliseconds since 1970. `None`: nobody
@@ -184,8 +193,11 @@ impl Sealer {
     }
 }
 
-const NAME: &[u8; 8] = b"HSDECHA0";
+const NAME: &[u8; 8] = b"HSDECHA1";
 const HEAD: usize = 16;
+/// The kinds of parts.
+const SEGMENT: u8 = 1;
+const NOTES: u8 = 2;
 const NOTE: usize = 24 + ENTRY;
 
 impl Note {
@@ -230,18 +242,28 @@ pub fn write_body(segments: &[&[u8]], notes: &[Note], out: &mut [u8]) -> Option<
         Some(())
     };
     add(NAME)?;
-    for n in [segments.len(), notes.len()].into_iter().chain(segments.iter().map(|s| s.len())) {
-        add(&u32::try_from(n).ok()?.to_le_bytes())?;
+    let last = (!notes.is_empty()).then_some((NOTES, notes.len().checked_mul(NOTE)?));
+    add(&u32::try_from(segments.len() + usize::from(last.is_some())).ok()?.to_le_bytes())?;
+    add(&[0; 4])?;
+    for (kind, len) in segments.iter().map(|s| (SEGMENT, s.len())).chain(last) {
+        add(&[kind, 0, 0, 0])?;
+        add(&u32::try_from(len).ok()?.to_le_bytes())?;
     }
     segments.iter().try_for_each(|s| add(s))?;
     notes.iter().try_for_each(|n| add(&n.write()))?;
     Some(used)
 }
 
+fn kind(part: &[u8; 8]) -> u8 {
+    let [kind, ..] = *part;
+    kind
+}
+
 /// The bytes of a chapter, opened.
 #[derive(Clone, Copy, Debug)]
 pub struct Body<'a> {
-    lengths: &'a [[u8; 4]],
+    /// What says how long each segment is.
+    parts: &'a [[u8; 8]],
     segments: &'a [u8],
     notes: &'a [[u8; NOTE]],
 }
@@ -249,14 +271,26 @@ pub struct Body<'a> {
 impl<'a> Body<'a> {
     /// Exactly what [`write_body`] made.
     pub fn open(bytes: &'a [u8]) -> Result<Body<'a>, SegmentError> {
+        if named(bytes, NAME) == Some(false) {
+            return Err(SegmentError::Layout);
+        }
         let open = || {
             let (head, rest) = bytes.split_first_chunk::<HEAD>()?;
-            let (lengths, rest) = rest.split_at_checked((u32_at(head, 8) as usize).checked_mul(4)?)?;
-            let (lengths, _) = lengths.as_chunks();
-            let all = lengths.iter().map(|l| u64::from(u32::from_le_bytes(*l))).sum::<u64>();
-            let (segments, notes) = rest.split_at_checked(usize::try_from(all).ok()?)?;
-            let (notes, left) = notes.as_chunks();
-            (head.starts_with(NAME) && left.is_empty() && notes.len() == u32_at(head, 12) as usize).then_some(Body { lengths, segments, notes })
+            let (parts, rest) = rest.split_at_checked((u32_at(head, 8) as usize).checked_mul(8)?)?;
+            let (parts, _) = parts.as_chunks::<8>();
+            (head.starts_with(NAME) && u32_at(head, 12) == 0 && parts.iter().all(|p| get(p, 1) == [0; 3])).then_some((parts, rest))
+        };
+        let (parts, rest) = open().ok_or(SegmentError::Damaged)?;
+        if parts.iter().any(|p| ![SEGMENT, NOTES].contains(&kind(p))) {
+            return Err(SegmentError::Layout);
+        }
+        let open = || {
+            let (segments, noted) = parts.split_at_checked(parts.iter().take_while(|p| kind(p) == SEGMENT).count())?;
+            let long = |parts: &[[u8; 8]]| usize::try_from(parts.iter().map(|p| u64::from(u32_at(p, 4))).sum::<u64>()).ok();
+            let (bytes, rest) = rest.split_at_checked(long(segments)?)?;
+            let (notes, left) = rest.as_chunks();
+            // the notes stand once, at the end, and only when there are some
+            (left.is_empty() && noted.len() == usize::from(!notes.is_empty()) && long(noted)? == rest.len()).then_some(Body { parts: segments, segments: bytes, notes })
         };
         open().ok_or(SegmentError::Damaged)
     }
@@ -272,7 +306,7 @@ impl<'a> Body<'a> {
     #[allow(clippy::type_complexity)]
     pub fn segment(&self, (i, from): (usize, usize)) -> Option<(Result<Segment<'a>, SegmentError>, (usize, usize))> {
         // `open` has added the lengths up
-        let to = from.checked_add(u32::from_le_bytes(*self.lengths.get(i)?) as usize)?;
+        let to = from.checked_add(u32_at(self.parts.get(i)?, 4) as usize)?;
         Some((self.segments.get(from..to).ok_or(SegmentError::Damaged).and_then(Segment::open), (i + 1, to)))
     }
     /// The times of everything in it, also of what its notes tell. What cannot be read counts as something without a time.

@@ -377,7 +377,7 @@ fn numbers_that_cannot_be_true() {
         m.lasts.get_mut(&key).unwrap()[at..at + v.len()].copy_from_slice(v);
         matches!(Log::open(&mut m, RING), Err(LogError::Damaged))
     };
-    assert!(refused(0, 0, b"HSDELOG1"), "another layout");
+    assert!(refused(0, 0, b"HSDFLOG1"), "another name");
     assert!(refused(0, 16, &2u64.to_le_bytes()), "the oldest page after the newest");
     assert!(refused(0, 24, &RING.to_le_bytes()), "more pages than the ring has");
     assert!(refused(0, 24, &u64::MAX.to_le_bytes()));

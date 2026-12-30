@@ -277,3 +277,88 @@ fn how_small_and_how_fast_here() {
     println!("8,192 events: {:.1} bytes an event", small.len() as f64 / 8_192.0);
     assert!(used < n * 20 && small.len() < 8_192 * 20);
 }
+
+/// With tests and only some columns: the same events as a plain filter over all of them, and the wanted parts of each are true.
+#[test]
+fn picking_is_reading_and_leaving_out() {
+    let mut r = Rng(31);
+    let (mut some, mut none, mut all) = (0, 0, 0);
+    for round in 0..300 {
+        let n = 1 + r.below(2_500) as usize;
+        let events = if round % 2 == 0 { home(&mut r, n) } else { any(&mut r, n) };
+        let bytes = pack(&events);
+        let s = Segment::open(&bytes).unwrap();
+        let column = |r: &mut Rng| if r.below(3) == 0 { Column::Device } else { Column::Body(r.below(8) as u8) };
+        let of = |e: &Numbered, c: Column| match c {
+            Column::Device => e.saved.event.device,
+            Column::Body(i) => e.saved.event.body[usize::from(i)],
+        };
+        // the bounds are often numbers that are there, so that the edges count
+        let tests: Vec<Among> = (0..r.below(4))
+            .map(|_| {
+                let column = column(&mut r);
+                let [a, b] = [0; 2].map(|_| of(&events[r.below(n as u64) as usize], column));
+                Among { column, low: a.min(b), high: a.max(b), not: r.below(3) == 0 }
+            })
+            .collect();
+        let wanted: Vec<Column> = (0..r.below(3)).map(|_| column(&mut r)).collect();
+        let named = r.below(2) == 0;
+        let want = wanted.iter().fold(if named { Want::NAME } else { Want::TIME }, |w, c| w.with(*c)).with(Column::Body(8));
+        // what lay in the memory before does not matter
+        let mut m = memory();
+        m.iter_mut().for_each(|c| c.fill(r.next() as u32));
+        for (b, part) in events.chunks(BLOCK).enumerate() {
+            let fits = |e: &&Numbered| tests.iter().all(|t| (t.low..=t.high).contains(&of(e, t.column)) != t.not);
+            let right: Vec<&Numbered> = part.iter().filter(fits).collect();
+            let got: Vec<Numbered> = s.pick(b, want, &mut tests.iter().copied(), &mut m).unwrap().collect();
+            assert_eq!(got.len(), right.len());
+            for (g, e) in got.iter().zip(&right) {
+                let (g, e) = (g.saved, e.saved);
+                assert_eq!((g.source, g.observed, g.received, g.event.clock, g.event.occurred), (e.source, e.observed, e.received, e.event.clock, e.event.occurred));
+                assert!(!named || (g.event.start, g.event.seq) == (e.event.start, e.event.seq));
+                assert!(wanted.iter().chain(tests.iter().map(|t| &t.column)).all(|c| of(&Numbered { number: 0, saved: g }, *c) == of(&Numbered { number: 0, saved: e }, *c)));
+            }
+            *[&mut some, &mut none, &mut all][if right.is_empty() { 1 } else if right.len() == part.len() { 2 } else { 0 }] += 1;
+            assert!(s.pick(b, Want::ALL, &mut tests.iter().copied(), &mut m).unwrap().eq(right.into_iter().copied()));
+        }
+        let lone = Among { column: Column::Device, low: 1, high: 0, not: false };
+        assert!(s.pick(s.blocks(), want, &mut [lone].into_iter(), &mut m).is_err(), "a block that is not there");
+        assert!(s.pick(0, want, &mut [Among { column: Column::Body(8), ..lone }].into_iter(), &mut m).is_err());
+    }
+    assert!(some > 100 && none > 20 && all > 50, "{some} {none} {all}");
+}
+
+/// Each rule for an event is checked also when only the time is wanted.
+#[test]
+fn an_event_that_cannot_be_damages_its_block() {
+    let mut events = home(&mut Rng(3), 40);
+    // nothing in the first ten columns varies, so each number stands alone in the head of its packed block
+    for (i, e) in events.iter_mut().enumerate() {
+        e.number = 7;
+        (e.saved.received, e.saved.event.seq, e.saved.event.occurred, e.saved.event.clock) = (5, 9, 5, Clock::Own);
+        e.saved.event.device = i as u32;
+    }
+    let good = pack(&events);
+    let place = |c: usize| u32::from_le_bytes(good[40 + 8 * COLUMNS + 24 + 4 * c..][..4].try_into().unwrap()) as usize;
+    let try_with = |c: usize, v: u32| {
+        let mut b = good.clone();
+        assert_eq!(b[place(c) + 2], 0, "one number for all");
+        b[place(c) + 4..][..4].copy_from_slice(&v.to_le_bytes());
+        let s = Segment::open(&b).unwrap();
+        let time = s.pick(0, Want::TIME, &mut std::iter::empty(), &mut memory()).is_ok();
+        (time, s.pick(0, Want::NAME, &mut std::iter::empty(), &mut memory()).is_ok(), s.read(0, &mut memory()).is_ok())
+    };
+    let flags = events[0].saved.source as u32 | u32::from(events[0].saved.observed) << 10;
+    assert_eq!(try_with(0, flags | 1 << 8), (true, true, true));
+    for v in [flags, flags | 3 << 8, flags | 1 << 8 | 1 << 11, u32::MAX] {
+        assert_eq!(try_with(0, v), (false, false, false), "flags {v:x}");
+    }
+    assert_eq!(try_with(4, 0), (true, false, false), "number 0");
+    let mut far = events.clone();
+    far.iter_mut().for_each(|e| e.saved.event.seq = 3 << 32);
+    assert!(read(&pack(&far)).unwrap() == far, "a number with nothing in its lower half");
+    assert_eq!(try_with(5, 1), (true, true, true), "a large number");
+    for c in [6, 7, 8, 9] {
+        assert_eq!(try_with(c, 77), (false, false, false), "another time than in the front, {c}");
+    }
+}

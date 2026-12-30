@@ -19,7 +19,8 @@
 //! **Encryption** is around this, by whoever holds the key: it seals each thing under its name, so that one cannot stand in for
 //! another. A name is used again only if what had it never lasted; so it must not serve as a nonce.
 //!
-//! **The layout is temporary** (`HSDECAT0`), like those of [`crate::log`] and [`crate::segment`]. Thing 0 is the head:
+//! **The layout is a lasting one** (`HSDECAT1`, 2026-12-30), like those of [`crate::log`] and [`crate::segment`]; `tests/lasting.rs` holds
+//! every later HSDE to it. Thing 0 is the head:
 //!
 //! | Bytes | |
 //! |---|---|
@@ -30,10 +31,10 @@
 //! The list has 96 bytes for each chapter: place, from, to, length, first time, since, earliest, latest, tenant, sources, flags, end.
 
 use crate::chapter::{Body, Chapter, Place, PLACE};
-use crate::log::{get, put, u32_at, u64_at, Page, PAGE};
+use crate::log::{get, named, put, u32_at, u64_at, Page, PAGE};
 use crate::segment::Times;
 
-const MAGIC: &[u8; 8] = b"HSDECAT0";
+const MAGIC: &[u8; 8] = b"HSDECAT1";
 const ROW: usize = 64 + 4 + PLACE;
 const PER_PAGE: usize = PAGE / ROW;
 
@@ -54,8 +55,10 @@ pub trait Shelf {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CatalogueError<E> {
     Shelf(E),
-    /// What is there is no catalogue of this layout, or it contradicts itself. Never opened as an empty one.
+    /// What is there is no catalogue, or it contradicts itself. Never opened as an empty one.
     Damaged,
+    /// Made by another version of HSDE, most likely a newer one. Nothing was removed. Keep it, and do not begin a new one in its place.
+    Layout,
     /// The chapters do not go on where the last ones ended, one is there twice, or a tenant that has some is missing.
     Chapters,
     /// It would not fit if everything else went.
@@ -65,7 +68,7 @@ pub enum CatalogueError<E> {
     /// A change failed before. What lasts is only known after [`Catalogue::open`].
     Reopen,
 }
-use CatalogueError::{Chapters, Damaged, Reopen, Room, Unknown};
+use CatalogueError::{Chapters, Damaged, Layout, Reopen, Room, Unknown};
 
 impl<E> From<E> for CatalogueError<E> {
     fn from(e: E) -> Self {
@@ -173,6 +176,9 @@ impl<const N: usize> Catalogue<N> {
             shelf.put(0, 0, &c.head())?;
             shelf.commit()?;
             return Ok(c);
+        }
+        if named(&b, MAGIC) == Some(false) {
+            return Err(Layout);
         }
         (c.list, c.next, c.sealed, c.len) = (u64_at(&b, 8), u64_at(&b, 16), u64_at(&b, 24), u32_at(&b, 32) as usize);
         c.at = (u32_at(&b, 36) != 0).then_some(u64_at(&b, 40));
