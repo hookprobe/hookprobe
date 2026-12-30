@@ -10,6 +10,7 @@
 import { type Component, For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
 import { cap } from '../store/capabilities';
 import { fetchJson } from '../store/api';
+import DeviceReach from './DeviceReach';
 import { EXPLAIN_CAP, connectionText, nameText, othersText, parseExplain, sequencesToAsk, type NetworkHistory as History } from '../store/graphExplain';
 
 const AGAIN_MS = 10_000;
@@ -20,6 +21,7 @@ const NetworkHistory: Component<{ related: string[] }> = (p) => {
   const [rows, setRows] = createSignal<History[]>([]);
   const [state, setState] = createSignal<State>('loading');
   const granted = () => cap(EXPLAIN_CAP).state === 'granted';
+  const device = () => rows().find((h) => h.device !== null)?.device ?? null;
   let asked = '';
   let timer: ReturnType<typeof setTimeout> | undefined;
   const stop = () => { asked = ''; clearTimeout(timer); };
@@ -73,6 +75,8 @@ const NetworkHistory: Component<{ related: string[] }> = (p) => {
             </Show>
           </div>
         )}</For>
+        {/* one device: the detections of an incident have one source */}
+        <Show when={device() !== null}><DeviceReach device={device()!} /></Show>
         <Show when={state() === 'part'}><p class="pcard-note">The device did not answer for every detection. Trying again every 10 s.</p></Show>
         <p class="pcard-note">From the last 7 days of what this device saw. It reads only; nothing is decided from it.</p>
       </div>

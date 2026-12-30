@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseExplain, detSequence, sequencesToAsk, connectionText, nameText, othersText } from '../../src/store/graphExplain.ts';
+import { parseExplain, detSequence, sequencesToAsk, connectionText, nameText, othersText, reachedFrom, nextPart, addressesText } from '../../src/store/graphExplain.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const rec = (o: object) => ({ hop: 'own', class: 'observed', confidence_permille: 950, from: 'a1', to: 'b2', port: 0, count: 1, last_s: 10, ...o });
@@ -24,7 +24,7 @@ const ANSWER = {
 
 test('the words read are the words the route writes', () => {
   const rs = readFileSync(join(here, '../../../kernel/kernel/src/graphhost.rs'), 'utf8');
-  for (const w of ['"tcp"', '"udp"', '"many_tcp"', '"many_udp"', '"observed"', '"inferred"', '\\"connections\\":[', '\\"names\\":[', '\\"others\\":', '\\"complete\\":', '\\"address\\":', '\\"asked\\":', '\\"name\\":', '\\"name_cut\\":true', '\\"note\\":']) {
+  for (const w of ['"tcp"', '"udp"', '"many_tcp"', '"many_udp"', '"observed"', '"inferred"', '\\"connections\\":[', '\\"names\\":[', '\\"others\\":', '\\"complete\\":', '\\"address\\":', '\\"asked\\":', '\\"name\\":', '\\"name_cut\\":true', '\\"note\\":', '\\"device\\":', '\\"edges\\":[', '\\"next\\":null', '\\"total\\":null', '"own"', '"named_asked"', '"named"', '"asked"', '"answered"']) {
     assert.ok(rs.includes(w), `graphhost.rs no longer writes ${w}`);
   }
 });
@@ -35,6 +35,8 @@ test('an answer becomes connections, names and a count', () => {
   assert.deepEqual(h.connections, [{ proto: 'TCP', port: 443, count: 12, many: false }, { proto: 'UDP', port: 0, count: 40, many: true }]);
   assert.deepEqual(h.names, [{ name: 'cdn.example.net', inferred: true, asked: true }, { name: 'example.net', inferred: false, asked: false }]);
   assert.equal(h.others, 2);
+  assert.equal(h.device, 3);
+  for (const device of [null, -1, 256, '3']) assert.equal(parseExplain({ ...ANSWER, device })!.device, null);
   assert.equal(h.complete, true);
 });
 
@@ -77,4 +79,41 @@ test('the sentences', () => {
   assert.equal(othersText(0), 'No other device on this network talks to this address.');
   assert.equal(othersText(1), 'One other device on this network also talks to this address.');
   assert.equal(othersText(4), '4 other devices on this network also talk to this address.');
+});
+
+const part = (edges: object[], o: object = {}) => ({ device: 3, from: 0, edges, total: edges.length, served: edges.length, next: null, complete: true, ...o });
+
+test('a walk becomes three lists of names', () => {
+  const r = reachedFrom([
+    part([rec({ kind: 'tcp', to: 'c1' }), rec({ kind: 'tcp', to: 'c1', port: 80 }), rec({ kind: 'many_udp', to: 'c2' }), rec({ kind: 'udp', to: 'c3' })], { next: 4 }),
+    part([rec({ kind: 'asked', to: 'd1', name: 'b.example' }), rec({ kind: 'asked', to: 'd2', name: 'only.example' }), rec({ kind: 'asked', to: 'd9', name: 'long.example', name_cut: true }),
+      rec({ hop: 'named_asked', kind: 'answered', class: 'inferred', to: 'c1', name: 'b.example' }),
+      rec({ hop: 'named_asked', kind: 'answered', class: 'observed', to: 'c2', name: 'b.example' }),
+      rec({ hop: 'named_asked', kind: 'answered', class: 'inferred', to: 'c2', name: 'a.example' }),
+      rec({ hop: 'named', kind: 'answered', class: 'observed', to: 'c2', name: 'other.example' })]),
+  ])!;
+  assert.deepEqual(r.reached.map((n) => [n.name, n.inferred]), [['b.example', false], ['a.example', true]], 'the stronger way counts, and what is certain comes first');
+  assert.deepEqual(r.notAsked.map((n) => n.name), ['other.example'], "a name is not called this device's because its address has it");
+  assert.deepEqual(r.onlyAsked, ['only.example']);
+  assert.deepEqual([r.addresses, r.unnamed, r.complete], [3, 1, true], 'two ports of one address are one address');
+  assert.equal(addressesText(r), 'This device connected to 3 addresses. For 1 of them no name is known.');
+});
+
+test('half a walk is not a whole one, and no answer is not an empty one', () => {
+  const half = reachedFrom([part([rec({ kind: 'tcp', to: 'c1' })], { total: 900, next: 463 })])!;
+  assert.deepEqual([half.complete, addressesText(half)], [false, 'This device connected to at least one address.'], 'no word on names: they come last');
+  const broken = part([], { total: null, complete: false });
+  assert.equal(reachedFrom([broken]), null);
+  assert.equal(reachedFrom([null]), null);
+  assert.equal(reachedFrom([]), null);
+  assert.equal(reachedFrom([part([rec({ kind: 'tcp', to: 'c1' })], { next: 1 }), broken])!.complete, false);
+  assert.equal(addressesText(reachedFrom([part([])])!), 'No connection from this device is held.');
+  assert.equal(addressesText(reachedFrom([part([rec({ kind: 'tcp', to: 'c1' })])])!), 'This device connected to one address. No name is known for it.');
+  const odd = reachedFrom([part([rec({ kind: 'tcp', to: '<b>' }), rec({ kind: 'x', to: 'c1' }), rec({ kind: 'answered', class: 'declared', name: 'a.example' }), rec({ kind: 'asked', name: '<img>' })])])!;
+  assert.deepEqual([odd.addresses, odd.reached, odd.notAsked, odd.onlyAsked], [0, [], [], []]);
+});
+
+test('the next part goes forward or the walk ends', () => {
+  assert.equal(nextPart({ next: 463 }, 0), 463);
+  for (const next of [null, 0, 463, 'x', undefined]) assert.equal(nextPart({ next }, 463), null);
 });
