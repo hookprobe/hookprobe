@@ -105,10 +105,30 @@ fn the_same_as_a_plain_list() {
                     }
                 }
                 10 if step > 700 && other.is_some() => {
-                    // the power fails: everything saved comes back, numbers go on at the mark
+                    // the power fails: everything saved comes back, numbers go on at the mark. Each place comes from up to three
+                    // chapters, in any order, and only one of them has all that was known; the rest comes from an event
                     let rows: Vec<Row> = plain.values().map(|p| *t.place(p.number).unwrap()).collect();
                     t = other.take().unwrap().table(limits, mark);
-                    for w in &rows { assert!(t.restore(*w) && !t.restore(*w)) }
+                    let mut saved: Vec<(u64, Row)> = vec![];
+                    for w in &rows {
+                        let event = w.by != 0 && w.by != u32::MAX && r.below(4) == 0;
+                        let one = if event { Row { last: w.last - 1, shared: false, ..*w } } else { *w };
+                        saved.push((r.below(1 << 30), one));
+                        for _ in 0..r.below(3) {
+                            // before: another device had not used it yet, and nobody was erased
+                            let by = if w.by == u32::MAX { 1 + r.below(5) as u32 } else { w.by };
+                            saved.push((r.below(1 << 30), Row { by, last: w.last - r.below(5) as u32 - 1, shared: false, ..*w }));
+                        }
+                    }
+                    saved.sort_by_key(|s| s.0);
+                    for (_, w) in &saved { assert!(t.restore(*w)) }
+                    for w in &rows {
+                        if w.by != 0 && w.by != u32::MAX {
+                            assert!(t.used(w.number, if w.shared { w.by + 1 } else { w.by }, w.last) && t.used(w.number, w.by, 0));
+                        }
+                        assert_eq!(t.place(w.number), Some(w));
+                    }
+                    assert!(!t.used(next, 1, day) && !t.used(0, 1, day));
                     (next, none) = (mark, [0; 4]);
                     new.clear();
                 }
@@ -117,10 +137,10 @@ fn the_same_as_a_plain_list() {
                     let got = t.number(if name { Kind::Name } else { A }, &key(k), d, day);
                     if let Some(p) = plain.get_mut(&(name, k)) {
                         let shared = |p: &P| p.by.is_none() || p.users.len() > 1 || p.users.contains(&0);
-                        let before = (p.last, shared(p));
+                        let before = shared(p);
                         p.users.insert(d);
                         p.last = day;
-                        assert_eq!(got, Given::Number { number: p.number, save: before != (day, shared(p)) });
+                        assert_eq!(got, Given::Number { number: p.number, save: before != shared(p) });
                     } else {
                         let held = plain.values().filter(|p| p.by == Some(d)).count();
                         let n = new.entry((d, name)).or_default();
@@ -209,7 +229,7 @@ fn what_makes_no_sense_is_refused() {
     let mut m = Mem::new(2, 4, 1);
     let mut t = m.table(WIDE, 10);
     assert_eq!(t.number(A, &key(1), 1, 1), Given::Unknown(Why::Reserve));
-    let row = Row { key: key(1), number: 9, by: 1, last: 3, kind: A, shared: false };
+    let row = Row { key: key(1), number: 9, by: 1, last: 3, kind: A, shared: false, save: false };
     for r in [Row { number: 0, ..row }, Row { number: 10, ..row }] { assert!(!t.restore(r)) }
     assert!(t.restore(row));
     assert!(!t.restore(Row { number: 8, ..row }) && !t.restore(Row { key: key(2), ..row }), "the same place, the same number");
@@ -238,4 +258,23 @@ fn what_makes_no_sense_is_refused() {
     t.reserved(u32::MAX);
     assert_eq!(num(t.number(A, &key(1), 1, 1)), u32::MAX - 1);
     assert_eq!((t.number(A, &key(2), 1, 1), t.reserve(5, 5)), (Given::Unknown(Why::Reserve), None));
+}
+
+/// A row that could not be saved is offered again, each time until it was taken, and nothing else about it changes.
+#[test]
+fn a_refused_row_comes_again() {
+    let mut m = Mem::new(4, 8, 2);
+    let mut t = m.table(WIDE, 1);
+    t.reserved(10);
+    let given = |number, save| Given::Number { number, save };
+    for (device, times) in [(1, 3), (2, 2)] {
+        for _ in 0..times {
+            assert_eq!(t.number(A, &key(1), device, 5), given(1, true));
+            t.refused(1);
+        }
+        assert_eq!((t.number(A, &key(1), device, 5), t.number(A, &key(1), device, 6)), (given(1, true), given(1, false)), "another day is not worth a save");
+    }
+    t.refused(7);
+    assert_eq!((t.len(), t.highest(), t.place(1).unwrap().shared), (1, 1, true));
+    assert_eq!(core::mem::size_of::<Row>(), 32);
 }
