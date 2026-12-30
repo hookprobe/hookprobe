@@ -107,14 +107,15 @@ jobs:
           [ "$at" != "$PART" ] || { echo '[]' > "$RUNNER_TEMP/found/gaps.json"; echo "name=found-$(basename "$PART")" >> "$GITHUB_ENV"; exit 0; }
           python3 -I tools/factory/watch.py gaps --root . --part "$PART" --missed "$out/missed.txt" --tried "$tried" > "$RUNNER_TEMP/found/gaps.json"
           echo "name=found-$(basename "$PART")" >> "$GITHUB_ENV"
-      # Only on a pull request: the fault check of the type rf-test (A6), with the list just measured and the real tool. The
-      # example must pass; a test that asserts nothing about the faults must not.
+      # Only on a pull request: the fault check of the type rf-test (A6), with the real tool and a fixed list: the
+      # faults that no test noticed until #3348. The example must pass; a test that asserts nothing about the faults must not.
       - name: The fault check, tried on a good and on a weak test
         if: github.event_name == 'pull_request'
         run: |
           set -euo pipefail
+          python3 -I tools/factory/watch.py gaps --root . --part os/rf/track-check --missed tools/factory/tests/data/track_check_faults.txt > "$RUNNER_TEMP/fixed.json"
           python3 -I -c 'import json,sys; f=json.load(open(sys.argv[1]))[0]; print(json.dumps({"issue": {"body": "\n".join(f["body"])}}))' \
-            "$RUNNER_TEMP/found/gaps.json" > "$RUNNER_TEMP/event.json"
+            "$RUNNER_TEMP/fixed.json" > "$RUNNER_TEMP/event.json"
           T=os/rf/track-check/tests; mkdir -p "$T"
           check() { python3 -I tools/factory/eval/rf_test_faults.py --root . --test "$T/counters.rs" --event "$RUNNER_TEMP/event.json" --show; }
           cp tools/factory/tests/data/track_check_counters.rs "$T/counters.rs"; check

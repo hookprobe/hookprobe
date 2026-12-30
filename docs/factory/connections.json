@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "$about": "For each thing we say about HookProbe OS (brand/records/claims/): the code that makes it true, as file:name. tools/factory/links.py reads it. Name what decides, such as a threshold or the function that judges, not everything that takes part",
+  "$about": "For each thing we say about HookProbe OS (brand/records/claims/): the code that makes it true, as file:name. tools/factory/links.py reads it. Name what decides, such as a threshold or the function that judges, not everything that takes part. The same for each guide whose steps stand on code; checked is the day when somebody last compared the two",
   "claims": {
     "alert-export": [
       "os/kernel/kernel/src/siem.rs:rfc5424",
@@ -166,5 +166,23 @@
       "os/kernel/kernel/src/wanhealth.rs:WanHealth",
       "os/kernel/kernel/src/wanhealth.rs:report"
     ]
+  },
+  "guides": {
+    "docs/getting-started/README.md": {
+      "checked": "2026-12-30",
+      "code": [
+        "os/kernel/kernel/src/http.rs:plain_rule",
+        "os/kernel/kernel/src/apcred.rs:derive",
+        "os/kernel/kernel/src/tlshost.rs:CERT_8_3",
+        "os/build/heqk_boot_root.py:select"
+      ]
+    },
+    "os/build/README.md": {
+      "checked": "2026-12-30",
+      "code": [
+        "os/build/heqk_boot_root.py:select",
+        "os/build/heqk_boot_root.py:check_image"
+      ]
+    }
   }
 }
