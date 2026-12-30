@@ -199,8 +199,7 @@ GATE_ACCEPTANCE = {
     "g2": ("tools/ci/", "os/kernel/validate.sh", "os/kernel/tools/"),
     # the UI suite and its specs, the unit tests and their fixtures, the typecheck's and the build's settings,
     # and the device end-to-end (os/kernel/tools/mc-e2e.sh)
-    "g3": ("tools/ci/", "os/mission-control/tests/ui/run.sh", "os/mission-control/tests/ui/run.mjs",
-           "os/mission-control/tests/ui/specs/", "os/mission-control/tests/unit/",
+    "g3": ("tools/ci/", "os/mission-control/tests/ui/", "os/mission-control/tests/unit/",
            "os/mission-control/package.json", "os/mission-control/tsconfig.json", "os/mission-control/astro.config.mjs",
            "os/mission-control/scripts/", "os/kernel/tools/"),
     "g4": ("tools/ci/",),

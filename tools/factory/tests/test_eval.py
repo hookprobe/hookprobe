@@ -25,7 +25,7 @@ TR = __import__("agentstream")._trace_module()
 DOCS_FIX = run.load_type("docs-fix")
 PROTECTED = run.load_protected()
 FIXTURE = os.path.join(ROOT, DOCS_FIX["eval"]["fixture"])
-GATE_EVAL_SPECS = ("os/mission-control/tests/ui/specs/", "os/mission-control/tests/unit/")
+GATE_EVAL_SPECS = ("os/mission-control/tests/ui/", "os/mission-control/tests/unit/")
 # the protected list as it was before ADR 0084 D7's gap was closed
 PROTECTED_BEFORE = [p for p in PROTECTED if p not in GATE_EVAL_SPECS]
 
@@ -448,7 +448,7 @@ class ProtectedSpecs(unittest.TestCase):
     def test_the_ui_specs_and_unit_tests_are_protected(self):
         for p in GATE_EVAL_SPECS:
             self.assertIn(p, PROTECTED)
-        for path in ("os/mission-control/tests/ui/specs/shell.mjs", "os/mission-control/tests/ui/specs/live/x.mjs",
+        for path in ("os/mission-control/tests/ui/a-new-helper.mjs", "os/mission-control/tests/ui/specs/shell.mjs", "os/mission-control/tests/ui/specs/live/x.mjs",
                      "os/mission-control/tests/unit/explain.test.ts",
                      "os/mission-control/tests/unit/fixtures/device-answer/a.json"):
             self.assertTrue(autofix_guard.is_protected(path, PROTECTED), path)
