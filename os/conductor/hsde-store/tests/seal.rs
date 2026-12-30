@@ -109,7 +109,7 @@ fn fill(d: &mut On, log: &mut Log, i: &mut Intake<1024>, from: u64, n: u64) {
     log.save(d, i, from + n).unwrap();
 }
 fn chapter(tenant: u16, from: u64, to: u64) -> Chapter {
-    Chapter { tenant, sources: 1, from, to, first: None, end: Place::default() }
+    Chapter { tenant, sources: 1, from, to, first: None, end: Place::default(), loud: false }
 }
 fn text(tenant: u16) -> Vec<u8> {
     [&MARK.to_le_bytes()[..], &tenant.to_le_bytes()].concat().repeat(2_000)

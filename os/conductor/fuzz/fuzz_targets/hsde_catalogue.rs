@@ -29,7 +29,7 @@ impl Shelf for Disk {
 }
 
 fn chapter(tenant: u16, from: u64, to: u64) -> Chapter {
-    Chapter { tenant, sources: 1, from, to, first: Some(to), end: Place::default() }
+    Chapter { tenant, sources: 1, from, to, first: Some(to), end: Place::default(), loud: false }
 }
 
 // changes, 4 bytes each: which page, place, and what is added to the byte; the whole input is a chapter's bytes too
@@ -40,19 +40,20 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
         assert!(whole || b.times().undated > 0, "what cannot be read is never passed by");
     }
     let mut d = Disk(BTreeMap::new());
-    let mut c = Catalogue::<8>::open(&mut d, 6, Some(1)).unwrap();
+    let mut c = Catalogue::<9>::open(&mut d, 9, Some(1)).unwrap();
     for to in 1..=3 {
         let from = c.sealed();
-        c.add(&mut d, Some(to * 10), &[(chapter(1, from, to), &[1; 5_000]), (chapter(2, from, to), &[2; 9])]).unwrap();
+        let one = chapter(1, from, to);
+        c.add(&mut d, Some(to * 10), &[(one, &[1; 5_000]), (Chapter { loud: true, ..one }, &[4; 9]), (chapter(2, from, to), &[2; 9])]).unwrap();
     }
     let keys: Vec<_> = d.0.keys().copied().collect();
     for x in data.chunks_exact(4) {
-        // mostly the parts in use: the head's 48 bytes and the list's six rows of 96
-        let at = usize::from(u16::from_le_bytes([x[1], x[2]])) % if x[0] & 128 == 0 { 576 } else { PAGE };
+        // mostly the parts in use: the head's 48 bytes and the list's nine rows of 96
+        let at = usize::from(u16::from_le_bytes([x[1], x[2]])) % if x[0] & 128 == 0 { 864 } else { PAGE };
         let b = &mut d.0.get_mut(&keys[usize::from(x[0] & 127) % keys.len()]).unwrap()[at];
         *b = b.wrapping_add(x[3]);
     }
-    let Ok(mut c) = Catalogue::<8>::open(&mut d, 6, None) else { return };
+    let Ok(mut c) = Catalogue::<9>::open(&mut d, 9, None) else { return };
     let mut out = vec![0; 20_000];
     for r in c.rows() {
         assert!(r.from < r.to && r.to <= c.sealed());
@@ -61,8 +62,8 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
     let (from, tenants) = (c.sealed(), c.rows().iter().map(|r| r.tenant).collect::<std::collections::BTreeSet<_>>());
     let new: Vec<(Chapter, &[u8])> = tenants.iter().map(|t| (chapter(*t, from, from.saturating_add(1)), &[3; 9][..])).collect();
     let _ = c.add(&mut d, Some(50), &new);
-    if let Ok(mut c) = Catalogue::<8>::open(&mut d, 6, None) {
+    if let Ok(mut c) = Catalogue::<9>::open(&mut d, 9, None) {
         c.age(&mut d, u64::MAX, 1).unwrap();
-        assert_eq!(Catalogue::<8>::open(&mut d, 6, None).unwrap().rows(), c.rows());
+        assert_eq!(Catalogue::<9>::open(&mut d, 9, None).unwrap().rows(), c.rows());
     }
 });

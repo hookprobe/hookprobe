@@ -2,9 +2,9 @@
 #![no_main]
 //! Any question to a log on a disk that may be damaged: an answer whose rows add up, or a reason. Never a panic.
 use hsde_query::{Answer, Count, Field, Group, Order, Pair, Right, Run, Side, Source, Test, Value, Which};
-use hsde_store::intake::{Clock, Event, Intake, Kind, Writer, BODY};
+use hsde_store::intake::{Clock, Event, Intake, Kind, Many, Writer, BODY};
 use hsde_store::catalogue::{Catalogue, Shelf};
-use hsde_store::chapter::{write_body, Sealer};
+use hsde_store::chapter::{write_body, Chapter, Note, Sealer};
 use hsde_store::log::{Got, Log, Page, Store, PAGE};
 use hsde_store::pack::BLOCK;
 use hsde_store::segment::{self, COLUMNS};
@@ -108,14 +108,19 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
     }
     // the same question to a chapter of the pages before the last, and the rest of the log: the same answer
     let pages = log.pages();
-    let (mut events, mut notes, mut bytes) = (vec![], vec![], vec![]);
+    let (mut events, mut notes, mut bytes) = (vec![], vec![], [vec![], vec![]]);
     let mut sealer = Sealer::new(1, &[0], pages.start, None);
     for _ in pages.start..pages.end.saturating_sub(1) {
         sealer.page(&log, &mut d, &mut b, |e| events.push(e), |n| notes.push(n)).unwrap();
     }
-    for k in Kind::ALL {
+    // one device lies apart, in a companion, and a note tells of it
+    let apart = |device: u32| head[2] & 4 != 0 && device == 3;
+    if events.iter().any(|e| apart(e.saved.event.device)) {
+        notes.push(Note::Apart(Many { tenant: 1, device: 3, kind: Kind::Flow, count: 1, from: 0, to: 0 }, None));
+    }
+    for (k, loud) in Kind::ALL.into_iter().flat_map(|k| [(k, false), (k, true)]) {
         let mut of = events.clone();
-        of.retain(|e| e.saved.event.kind == k);
+        of.retain(|e| e.saved.event.kind == k && apart(e.saved.event.device) == loud);
         let mut out = vec![0; segment::room(of.len())];
         let schemas = of.iter().any(|e| e.saved.event.schema != of[0].saved.event.schema);
         if schemas {
@@ -124,17 +129,23 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
         if !of.is_empty() {
             let used = segment::write(&of, &mut vec![0; of.len()], &mut out).unwrap();
             out.truncate(used);
-            bytes.push(out);
+            bytes[usize::from(loud)].push(out);
         }
     }
     let mut things = Things::default();
     let mut catalogue = Catalogue::<4>::open(&mut things, 99, None).unwrap();
     // a chapter begins where the last one ended, so only a log that still has its first page can be sealed
     if pages.start == 0 && pages.end > 1 {
-        let parts: Vec<&[u8]> = bytes.iter().map(|b| &b[..]).collect();
-        let mut out = vec![0; 99 + 200 * notes.len() + bytes.iter().map(|b| b.len() + 4).sum::<usize>()];
-        let used = write_body(&parts, &notes, &mut out).unwrap();
-        catalogue.add(&mut things, None, &[(sealer.end(), &out[..used])]).unwrap();
+        let body = |bytes: &[Vec<u8>], notes: &[Note]| {
+            let parts: Vec<&[u8]> = bytes.iter().map(|b| &b[..]).collect();
+            let mut out = vec![0; 99 + 200 * notes.len() + bytes.iter().map(|b| b.len() + 8).sum::<usize>()];
+            let used = write_body(&parts, notes, &mut out).unwrap();
+            out.truncate(used);
+            out
+        };
+        let (one, main, other) = (sealer.end(), body(&bytes[0], &notes), body(&bytes[1], &[]));
+        let both = [(one, &main[..]), (Chapter { loud: true, ..one }, &other[..])];
+        catalogue.add(&mut things, None, &both[..1 + usize::from(!bytes[1].is_empty())]).unwrap();
     }
     let mut chapter = vec![0; 99_999];
     let mut columns: Box<[[u32; BLOCK]; COLUMNS]> = vec![[0; BLOCK]; COLUMNS].into_boxed_slice().try_into().unwrap();
