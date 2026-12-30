@@ -283,7 +283,45 @@ def one_light(s):
     return [{"play": "node", "on": "lit", "level": 0.2}, {"play": "latch", "on": "seen", "takes": takes, "level": 0.12}]
 
 
-EXAMPLES = {"one-light-at-night": one_light}
+def device_at_night(s):
+    """The device on a table at night, and the one place on it that is watched. No word in it.
+    The amber dot is our sign for that place. The device has no such lamp: on a screen this film says "Illustration".
+
+    0.0  very near and low, most of the picture dark. The near corner of the processor is sharp, with a line of light on its edge;
+         the rest of the lid is soft. The camera already comes nearer, and is in the middle of its way at the cut
+    1.0  the sharp place travels along the lid, from its corner to its middle. The camera does not turn
+    2.4  it is there. A picture later the dot arrives on the lid and warms to amber: fast at first, then calm. The lid mirrors it
+    2.9  its light reaches the parts beside it, and the light answers: the lamp behind gives half as much again
+    4.4  cut, while the camera moves. From further away: the whole device, and the dot on the same spot of the picture
+    7.0  the camera is still coming nearer, slowly. Nothing pulses"""
+    L, travels, arrives, cut = s.L, 1.0, 2.4, 4.4
+    bpy.data.objects["ground"].location.z = -L["ground"]["under"]       # the table lies under the board
+    s.device()
+    bpy.context.view_layer.update()
+    for o in bpy.data.objects:                           # the lamp behind lights the device and never the table: that one mirrors
+        if o.type in ("MESH", "CURVE") and o.name not in ("ground", "horizon"):
+            s.thing(o)
+
+    def box(name):                                       # the corners of a part, from the device itself: no measure is written twice
+        return [bpy.data.objects[name].matrix_world @ Vector(c) for c in bpy.data.objects[name].bound_box]
+
+    def top(name):
+        return sum(v.x for v in box(name)) / 8, sum(v.y for v in box(name)) / 8, max(v.z for v in box(name))
+    lid = top("processor")
+    L["lit"] = {**L["lit"], "up": lid[2] + L["lit"]["up"], "lamp": lid[2] + L["lit"]["lamp"]}      # in the data both are heights above the lid
+    wake = arrives + craft.stagger(1, s.fps)
+    s.glowing(lid[:2], lambda t: craft.settle(t, wake, 1.2), lambda t: craft.settle(t, wake + 0.4, 1.0))       # its light comes when it is amber: before, it would whiten the dot itself
+    s.answer(lambda t: craft.settle(t, wake + 0.5, 1.0))
+    sharp, eye = (lid[0], lid[1], lid[2] + 0.5), (-1.8, -22.5, 8.0)
+    first = min((v for v in box("processor") if v.z >= lid[2] - 1e-6), key=lambda v: (v - Vector(eye)).length)      # the corner of the lid that is nearest
+    s.watch([{"from": 0, "eye": eye, "aim": (36.0, 18.0, 3.6), "lens": 85, "f": 14, "sharp": sharp, "glide": (-cut, 2 * cut)},
+             {"from": cut, "eye": (-24.2, -48.5, 12.4), "aim": (37.5, 17.5, 4.2), "lens": 95, "f": 24, "sharp": sharp, "glide": (cut - 2.0, s.seconds + 0.6)}])
+    s.keys(s.eye.data.dof, "focus_distance", lambda t: (first + (Vector(sharp) - first) * craft.glide(t, travels, arrives) - s.at(t)[0]).length)
+    s.moment("lit", wake, sharp)
+    return [{"play": "node", "on": "lit", "level": 0.2}]
+
+
+EXAMPLES = {"one-light-at-night": one_light, "device-at-night": device_at_night}
 STAGE = Night                                            # film_review.py builds the scene on this stage
 
 if __name__ == "__main__":

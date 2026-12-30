@@ -87,7 +87,7 @@ connection is read.
 **Words:** "Somebody in this house asked for that." · "Each question keeps its sender." · "The television. Not the laptop." · "Only the name. Never what was sent."
 **Techniques:** [`mission-control-reveal`](../records/techniques/mission-control-reveal.json), notes over the scene. **Ending:** A.
 **Never:** "reads what you send", "identifies the person".
-**Take care:** a device, never a person: the heading is "television", not a name of somebody. Names under a domain reserved for examples, and "Sample data" beside them.
+**Take care:** a device, never a person: the heading is "television", not a name of somebody. Names under a domain reserved for examples, and "Sample data" beside them. [Worked out](worked-who-asked-for-that.md).
 
 ## 33 · The same name, two answers
 

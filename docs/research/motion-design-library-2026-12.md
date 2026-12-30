@@ -214,6 +214,27 @@ They fit the brand without a new colour: our night is the colour of our ground, 
 - **A film of ten seconds from a beat sheet:** [`one-light-at-night`](../../brand/records/techniques/one-light-at-night.json), two shots and one cut. The review found that the first version was cut
   while its camera had nearly stopped, and now asks every cut for its speed.
 
+### The device, in the same kind of light
+
+The operator said that the film of the dot field fits, and the next step was the device. The numbers of `night` do not carry over, and the seven rules do.
+
+| What we tried | What the picture showed | What we keep |
+|---|---|---|
+| The lamp somewhere behind the device, as in `night` | Only the nearest edge of the processor was lit. The lid and every other part stayed black | The lamp stands exactly behind the device **as the camera sees it**: camera, device and lamp are on one line |
+| That lamp at the height of `night` | The flat metal lid mirrored the lamp into the lens. It was plain white, and the amber dot was no longer the brightest thing | The lamp stands higher than that angle. The lid is dim with a gradient, and its edges still catch the light |
+| An open lens, as for the dots | The small parts were a soft band without shape | A smaller opening: front and back are still soft, and the parts read as parts |
+| The second lamp of `night`, for a pool on the ground | With it, without it and with ten times as much, no point of the picture changed by more than 3 of 255 | By the rule `job` it is not there. `bench` has one lamp |
+| The dot's own small lamp, from its first picture | While the dot was still half grey, its own lamp made it white | Its light comes when the dot is amber |
+
+Seventeen stills at a quarter of the size, each for one named fault, and then one at full size. The operator saw it beside the picture of today's film and said that it fits.
+The numbers are `light.bench`, and the example is [`device-at-night`](../../brand/records/techniques/device-at-night.json): seven seconds, two shots, one cut. The sharp place travels
+from the near corner of the processor to the middle of its lid, the dot arrives there, the light answers, and the film is cut to the whole device with the dot on the same spot of the picture.
+It is tested from eight of its pictures at full size and from numbers over all 210: from one picture to the next it changes by 0.11 of 255 in the middle and by 1.1 at most, except at the cut;
+the amber is our amber to the last digit, nothing else in a picture is brighter once the dot is lit, and the dot stands at 39 % and 61 % of the picture before the cut and after it.
+Two things in it are thin: for a second before the cut, and for all of the second shot, nothing happens but the camera coming nearer. The operator watched it on 2026-12-30 and said that it fits.
+
+The amber dot on the device is our sign for "this is watched". The device has no such lamp. The entry says so, and a film with it says "Illustration" on the screen.
+
 ### One view
 
 A view decides how the light of a scene becomes the colours of a picture. We drew the same moments in three views, with the look that is gone. The finding holds for any light.
@@ -234,6 +255,7 @@ Measured on the operator's computer, on its graphics chip alone, because other p
 |---|---|---|
 | As the library draws its approved examples, 960 × 540 | about a quarter of a second | about a minute |
 | In the light `night`, 1920 × 1080, up to 220 samples | 7.4 s on average over 300 pictures | 37 minutes |
+| In the light `bench`, the same size and samples | 5.4 s on average over 210 pictures | 27 minutes; the film of seven seconds took 19 |
 | A page alone, 1920 × 1080: words, numbers and data, no light and no depth | 0.04 s | about 20 seconds with the cut |
 
 ### What this does not show
@@ -241,7 +263,8 @@ Measured on the operator's computer, on its graphics chip alone, because other p
 - **We have not watched the film.** We looked at sixteen of its pictures and at numbers: from one picture to the next it changes by less than 1.5 of 255 on average, except at the cut. A program
   cannot say whether a picture is beautiful, and it cannot listen. The operator watched it on 2026-12-30 and said that it fits.
 - **The second shot is weaker than the first.** Its pool of light has a harder edge than in the films we learned from, and from further away less of the picture is soft.
-- **It is one scene.** The dot field has plain round shapes, which light alone can carry. A film of the device needs a light of its own, and its model has no markings, pins or tracks.
+- **They are two scenes.** The dot field has plain round shapes, which light alone can carry. The device has a light of its own now, and its model still has no markings, pins or tracks: its
+  lid is an even plate, and its port is a black block.
 - **Rooms that look like photographs are out of reach this way.** In the sources they come from a model that makes pictures.
 - **The approved films are as they were.** Each of them in this light is another picture, and needs a new yes.
 - **Most of the sources were read in part.** Of the two galleries we took seven films apart. The course for money and the guide behind an e-mail address were not read.
