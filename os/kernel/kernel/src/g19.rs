@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! G19 — the SASE tunnel to the operator's super-PoP (device side). Wire format v1, mirrored from the PoP's
-//! authoritative spec (`onboarding/enrollment/superpop/README.md`):
+//! authoritative spec (`docs/design/g19-wire-format.md`):
 //!
 //! * handshake: the existing PQ-hybrid Noise IK (`controlplane`, chunked msg1/msg2) sent UNICAST to `<pop>:7654`
 //!   through the WAN gateway; msg1 payload = sha256(device pk) ‖ ctr (LE u64, ADR 0069: durable, strictly

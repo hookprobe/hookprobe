@@ -3,7 +3,7 @@
 Operator decisions, 2026-11-22:
 - (1) entropy: virtio-rng only in a dedicated QEMU integration-test profile;
 - (2) S1 runs as an isolated QEMU guest on a test host, over a dedicated restricted interface, to the S0 test PoP
-  (`onboarding/enrollment/superpop/deploy/S0-RUNBOOK.md`). Never on the PoP's own production host;
+  (its runbook is not in this repository). Never on the PoP's own production host;
 - per-VM VEK;
 - separate evidence classes;
 - no production or release-gate changes.

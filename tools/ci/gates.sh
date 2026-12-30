@@ -171,7 +171,6 @@ gate_g1() {
   step "host tests: one customer's sign-in as a whole, power cut at every step" bash -c "cd os/kernel/idhost && CARGO_TARGET_DIR=$(tdir idhost) cargo +stable clippy --release --locked --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir idhost) cargo +stable test --release --locked --target $HOST_TRIPLE"
   step "host tests: the isolated sign-in server's commands (ADR 0092 D1)" bash -c "cd os/kernel/idsrv && CARGO_TARGET_DIR=$(tdir idsrv) cargo +stable clippy --release --locked --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir idsrv) cargo +stable test --release --locked --target $HOST_TRIPLE"
   step "host tests: responder-sim"     bash -c "cd onboarding/enrollment/responder-sim && CARGO_TARGET_DIR=$(tdir responder-sim) cargo +stable test --release"
-  step "host tests: superpop (G19)"    bash -c "cd onboarding/enrollment/superpop && CARGO_TARGET_DIR=$(tdir superpop) cargo +stable test --release"
   step "host tests: evidence-export"   bash -c "cd onboarding/enrollment/evidence-export && CARGO_TARGET_DIR=$(tdir evidence-export) cargo +stable test --release"
   step "host tests: identity store protocol (ADR 0092 D9)" bash -c "cd os/kernel/idstore && CARGO_TARGET_DIR=$(tdir idstore) cargo +stable clippy --release --locked --all-targets --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir idstore) cargo +stable test --release --locked --target $HOST_TRIPLE"
   step "host tests: the owner's tool for identity changes (ADR 0092 D9)" python3 -I tools/owner-sign/test_identity_sign.py

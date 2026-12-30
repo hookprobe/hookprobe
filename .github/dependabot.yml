@@ -54,7 +54,6 @@ updates:
       - "/os/build/heqk-sign"
       - "/onboarding/enrollment/evidence-export"
       - "/onboarding/enrollment/responder-sim"
-      - "/onboarding/enrollment/superpop"
       - "/os/kernel/idstore"
       - "/os/build/kem-diff"
       - "/os/build/kem-diff/nostd-check"

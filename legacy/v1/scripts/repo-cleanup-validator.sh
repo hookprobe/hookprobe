@@ -293,8 +293,6 @@ products/nexus/setup.sh
         "deploy/edge/provision.sh"
         "deploy/edge/cleanup.sh"
         "deploy/edge/update.sh"
-        "deploy/cloud/setup.sh"
-        "deploy/cloud/config.sh"
         "deploy/addons/n8n/setup.sh"
         "deploy/addons/n8n/config.sh"
         "deploy/addons/webserver/setup-webserver.sh"
