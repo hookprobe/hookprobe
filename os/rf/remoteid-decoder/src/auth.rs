@@ -319,6 +319,40 @@ mod tests {
     }
 
     #[test]
+    fn a_set_without_its_last_page_is_not_complete_whatever_its_length() {
+        for last in 1..AUTH_MAX_PAGES as u8 {
+            let f = frames(1, last, 20, 9, &signature(20));
+            let mut a = AuthAssembler::new();
+            for frame in &f[..last as usize] {
+                assert_eq!(a.push(&page(frame)), Ok(AuthPush::Stored));
+            }
+            assert!(!a.is_empty() && !a.is_complete() && a.data().is_none() && a.additional_data().is_none(), "last page {last}");
+            assert_eq!(a.push(&page(&f[last as usize])), Ok(AuthPush::Stored));
+            assert_eq!(a.data(), Some(&signature(20)[..]), "last page {last}");
+        }
+    }
+
+    #[test]
+    fn a_page_zero_that_differs_in_its_header_alone_or_in_its_bytes_alone_starts_a_new_set() {
+        let sig = signature(40);
+        let held = frames(1, 1, 40, 100, &sig);
+        let mut other_bytes = sig.clone();
+        other_bytes[0] ^= 0x80;
+        let later = frames(1, 1, 40, 101, &sig);
+        let shorter = frames(1, 1, 39, 100, &sig);
+        let changed = frames(1, 1, 40, 100, &other_bytes);
+        for (what, next) in [("time", later), ("length", shorter), ("bytes", changed)] {
+            let mut a = AuthAssembler::new();
+            for frame in &held {
+                a.push(&page(frame)).unwrap();
+            }
+            assert_eq!(a.push(&page(&held[0])), Ok(AuthPush::Duplicate));
+            assert_eq!(a.push(&page(&next[0])), Ok(AuthPush::Restarted), "{what}");
+            assert_eq!(a.status().map(|s| (s.pages_received, s.complete)), Some((1, false)), "{what}");
+        }
+    }
+
+    #[test]
     fn pages_in_order_join_into_the_declared_length() {
         let sig = signature(63);
         let f = frames(1, 2, 63, 0x0102_0304, &sig);
