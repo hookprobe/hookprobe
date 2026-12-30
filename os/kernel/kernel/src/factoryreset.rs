@@ -15,7 +15,7 @@
 //! the device comes up exactly as shipped: OWNER.TXT is the owner key again, nothing restored.
 //!   2b. the WAN / WIFI / bundle generation floors are reset (the enrolled owner configuration key is NOT cleared —
 //!   ADR 0059 Phase 0.6; a reflash resets it; the POLICY floor stays, ADR 0049 D1);
-//!   2c. the ARI calibration history (`AriLog`, 16 sectors: the radio environment learned at the owner's site);
+//!   2c. the ARI calibration history (`AriLog`, 16 sectors: the radio environment learned at the owner's site); 2d. (bench `apps`) the table of installed programs.
 //! Never touched: boot slots, POLICY.TXT / WAN.TXT, the device key (SRK), anti-rollback floors, OTP.
 
 macro_rules! kprint {
@@ -72,7 +72,7 @@ pub fn run(pf: &mut crate::prodfull::ProdFull) {
     let own = crate::anchor::reset_cfg_floors();
     kprint!(" [FACTORY-RESET] 2b/4 configuration generation floors reset (owner key + POLICY floor kept): {:?}\n", own);
     let ari = region(crate::datavol::Region::AriLog).ok_or("no DataVolume").and_then(|(lo, hi)| zero_dv(lo, hi));
-    kprint!(" [FACTORY-RESET] 2c/4 ARI calibration history: {:?}\n", ari);
+    kprint!(" [FACTORY-RESET] 2c/4 ARI calibration history: {:?}\n", ari); #[cfg(feature = "apps")] programs();
     #[cfg(feature = "actlog")] let ari = ari.and_then(|n| who_did_what().map(|m| n + m)); #[cfg(feature = "devnum")] let ari = ari.and_then(|n| device_numbers().map(|m| n + m)); let snap = pf.erase_snapshot();
     kprint!(" [FACTORY-RESET] 3/4 sealed snapshot (both A/B slots rewritten empty): {}\n", snap);
     if ev.is_err() || man.is_err() || own.is_err() || ari.is_err() || !snap {
@@ -115,4 +115,18 @@ fn device_numbers() -> Result<u64, &'static str> {
     let done = at.ok_or("no DataVolume").and_then(|dv| zero_dv(dv.dev_numbers().0, dv.dev_numbers().1));
     kprint!(" [FACTORY-RESET] 2e/4 the device numbers: {:?}\n", done);
     done
+}
+
+/// 2d. ADR 0095 (bench `apps`): the table of installed programs, both copies. Without it no package on the disk is anybody's:
+/// nothing starts, and what the owner agreed to is gone. The packages themselves are signed code without owner data.
+#[cfg(feature = "apps")]
+fn programs() {
+    let done = (|| {
+        let dev = arch_aarch64::emmc::Emmc::probe().map_err(|_| "eMMC probe")?;
+        let mut mbr = [0u8; 512];
+        dev.read_block(0, &mut mbr).map_err(|_| "MBR read")?;
+        let (lo, _) = crate::datavol::DataVol::from_mbr(&mbr).and_then(|v| v.programs()).ok_or("no DataVolume")?;
+        zero_dv(lo, lo + hal::appstore::HEAD)
+    })();
+    kprint!(" [FACTORY-RESET] 2d/4 installed programs: {:?}\n", done);
 }

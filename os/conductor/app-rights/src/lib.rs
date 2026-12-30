@@ -25,7 +25,7 @@
 pub const OFFSET: usize = 72;
 /// The area's bytes.
 pub const LEN: usize = HEAD + MOST * ONE;
-/// The most rights the area has room for. Format 1 knows five kinds.
+/// The most rights the area has room for. Format 1 knows six kinds.
 pub const MOST: usize = 8;
 const HEAD: usize = 8;
 const ONE: usize = 16;
@@ -61,10 +61,12 @@ pub enum Kind {
     Store = 4,
     /// Be called by the clock, at the earliest every so many seconds.
     Timer = 5,
+    /// Working memory beside the program, up to so many KiB: zero at each start, never executable, gone when it ends.
+    Memory = 6,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 5] = [Kind::Io, Kind::Front, Kind::Web, Kind::Store, Kind::Timer];
+    pub const ALL: [Kind; 6] = [Kind::Io, Kind::Front, Kind::Web, Kind::Store, Kind::Timer, Kind::Memory];
 
     /// The smallest and the largest amount of this kind.
     pub const fn limits(self) -> (u32, u32) {
@@ -74,6 +76,7 @@ impl Kind {
             Kind::Web => (1, 1024),
             Kind::Store => (1, 16 * 1024),
             Kind::Timer => (10, 86_400),
+            Kind::Memory => (64, 2048),
         }
     }
 }
@@ -86,11 +89,12 @@ pub struct Rights {
     pub web_kib: u32,
     pub store_kib: u32,
     pub timer_s: u32,
+    pub memory_kib: u32,
 }
 
 impl Rights {
     /// No rights at all.
-    pub const NONE: Rights = Rights { io_pages: 0, front_kib: 0, web_kib: 0, store_kib: 0, timer_s: 0 };
+    pub const NONE: Rights = Rights { io_pages: 0, front_kib: 0, web_kib: 0, store_kib: 0, timer_s: 0, memory_kib: 0 };
 
     pub const fn get(&self, k: Kind) -> u32 {
         match k {
@@ -99,6 +103,7 @@ impl Rights {
             Kind::Web => self.web_kib,
             Kind::Store => self.store_kib,
             Kind::Timer => self.timer_s,
+            Kind::Memory => self.memory_kib,
         }
     }
 
@@ -109,6 +114,7 @@ impl Rights {
             Kind::Web => &mut self.web_kib,
             Kind::Store => &mut self.store_kib,
             Kind::Timer => &mut self.timer_s,
+            Kind::Memory => &mut self.memory_kib,
         } = amount;
     }
 

@@ -1787,7 +1787,7 @@ pub fn append_graph_label(r: oj::Record) -> bool {
 }
 
 /// Is the owner journal the persistent one (the DataVolume's), not the RAM one?
-#[cfg(feature = "graphsrv")]
+#[cfg(any(feature = "graphsrv", feature = "apps"))]
 pub fn persistent() -> bool {
     unsafe { PERSISTENT }
 }

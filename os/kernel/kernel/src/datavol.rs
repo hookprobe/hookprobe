@@ -220,3 +220,17 @@ impl DataVol {
         (self.start + DEV_NUMBERS.0, self.start + DEV_NUMBERS.0 + DEV_NUMBERS.1)
     }
 }
+
+/// ADR 0095 D4 (bench `apps`): the installed programs (`hal::appstore`), at the end of the partition. The evidence log has a
+/// fixed size and ends long before, on the smallest partition too; `None` would mean no room for both.
+#[cfg(feature = "apps")]
+pub const EVIDENCE_USED: u64 = 4097;
+#[cfg(all(feature = "apps", feature = "securechannel"))]
+const _: () = assert!(EVIDENCE_USED == crate::evlog::EVLOG_SECT);
+#[cfg(feature = "apps")]
+impl DataVol {
+    pub fn programs(&self) -> Option<(u64, u64)> {
+        let at = self.sect.checked_sub(hal::appstore::SECTORS)? & !7;
+        (at >= EVIDENCE_OFF + EVIDENCE_USED).then_some((self.start + at, self.start + at + hal::appstore::SECTORS))
+    }
+}

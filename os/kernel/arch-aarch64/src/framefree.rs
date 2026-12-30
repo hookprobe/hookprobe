@@ -191,6 +191,35 @@ pub fn free(pa: usize, kernel_l1: usize) -> Result<(), Refuse> {
     })
 }
 
+/// Frames one walk checks together.
+const BATCH: usize = 32;
+
+/// Free many frames, with one walk of the tables for each `BATCH` of them instead of one for each frame. The checks are
+/// those of `free`, and a batch is one masked section as there. How many went back; the others are kept and counted.
+pub fn free_many(frames: &[usize], kernel_l1: usize) -> usize {
+    if !ready() || refused_context() {
+        return 0;
+    }
+    let mut done = 0;
+    for part in frames.chunks(BATCH) {
+        done += with(|m| {
+            if ROOTS_LOST.load(Ordering::Relaxed) != 0 {
+                part.iter().for_each(|_| m.refuse_unwalked());
+                return 0;
+            }
+            let mut mapped = 0u32;
+            reached(kernel_l1, &mut |lo, hi| {
+                for (k, f) in part.iter().enumerate() {
+                    mapped |= ((lo..hi).contains(&(*f as u64)) as u32) << k;
+                }
+                false
+            });
+            part.iter().enumerate().filter(|(k, f)| m.free_with(**f, |_| mapped >> k & 1 != 0, |f| zero(f, FRAME)).is_ok()).count()
+        });
+    }
+    done
+}
+
 /// Pin an allocated frame (a DMA owner's). Refused from IRQ context / another core.
 pub fn pin(pa: usize) -> Result<(), Refuse> {
     if refused_context() {
@@ -300,9 +329,10 @@ pub fn walked() -> u64 {
 }
 const AP_EL0: u64 = 1 << 6;
 
-/// Does the table at `t` (level 1..=3), or anything below it, reference `frame` — as a table, or as an EL0-accessible
-/// leaf? `skip`: an L1 whose entries equal to it are not walked (the kernel's, already walked).
-fn refs(t: usize, level: u32, frame: u64, skip: Option<usize>) -> bool {
+/// Tell `seen` each range of physical memory that the table at `t` (level 1..=3) and all below it reach: a table, or an
+/// EL0-accessible leaf. It stops when `seen` answers true. `skip`: an L1 whose entries equal to it are not walked (the
+/// kernel's, already walked).
+fn refs(t: usize, level: u32, skip: Option<usize>, seen: &mut dyn FnMut(u64, u64) -> bool) -> bool {
     let p = t as *const u64;
     WALKED.fetch_add(512, Ordering::Relaxed);
     for i in 0..512 {
@@ -317,7 +347,7 @@ fn refs(t: usize, level: u32, frame: u64, skip: Option<usize>) -> bool {
         }
         let oa = e & OA;
         if level < 3 && e & 3 == 3 {
-            if oa == frame || refs(oa as usize, level + 1, frame, None) {
+            if seen(oa, oa + FRAME as u64) || refs(oa as usize, level + 1, None, seen) {
                 return true;
             }
         } else if (level == 3 && e & 3 == 3) || (level < 3 && e & 3 == 1) {
@@ -330,9 +360,23 @@ fn refs(t: usize, level: u32, frame: u64, skip: Option<usize>) -> bool {
                 _ => 1 << 12,
             };
             let base = oa & !(size - 1);
-            if frame >= base && frame < base + size {
+            if seen(base, base + size) {
                 return true;
             }
+        }
+    }
+    false
+}
+
+/// `refs` over the kernel's root and every registered address space, whose roots are told too.
+fn reached(kernel_l1: usize, seen: &mut dyn FnMut(u64, u64) -> bool) -> bool {
+    if refs(kernel_l1, 1, None, seen) {
+        return true;
+    }
+    for r in ROOT_TAB.iter() {
+        let l1 = r.load(Ordering::Relaxed);
+        if l1 != 0 && (seen(l1 as u64, (l1 + FRAME) as u64) || refs(l1, 1, Some(kernel_l1), seen)) {
+            return true;
         }
     }
     false
@@ -341,20 +385,7 @@ fn refs(t: usize, level: u32, frame: u64, skip: Option<usize>) -> bool {
 /// True when `frame` is still reachable from the kernel's root or a registered address space (as a root, a table or
 /// an EL0-accessible leaf).
 pub fn still_mapped(frame: usize, kernel_l1: usize) -> bool {
-    let f = frame as u64;
-    if refs(kernel_l1, 1, f, None) {
-        return true;
-    }
-    for r in ROOT_TAB.iter() {
-        let l1 = r.load(Ordering::Relaxed);
-        if l1 == 0 {
-            continue;
-        }
-        if l1 == frame || refs(l1, 1, f, Some(kernel_l1)) {
-            return true;
-        }
-    }
-    false
+    reached(kernel_l1, &mut |lo, hi| (lo..hi).contains(&(frame as u64)))
 }
 
 /// `[P-frame-free]` timing helpers: the counter and its frequency.

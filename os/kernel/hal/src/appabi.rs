@@ -11,6 +11,7 @@
 //! | 0x11_0000 | 64 KiB | stack | |
 //! | 0x13_0000 | 64 KiB | the exchange memory, as many pages as its right says | `Io` |
 //! | 0x20_0000 | 1 MiB | the front of its data package, read-only | `Front` |
+//! | 0x30_0000 | 2 MiB | more data memory, zero at each start, as much as its right says | `Memory` |
 //!
 //! Nothing else is there. Between the parts are gaps, so a program that runs over an end stops and does not reach the next part.
 //!
@@ -25,7 +26,7 @@
 //! | 16 | program | bytes of output, at [`Io::out_at`] |
 //! | 20 | kernel | bytes of the front, 0 without one |
 //! | 24 | kernel | how many bytes the exchange memory has |
-//! | 28 | | zero |
+//! | 28 | kernel | bytes of the memory at 0x30_0000, 0 without the right |
 //!
 //! The input has the first half and the output the second. The kernel copies the input in before each call and the output
 //! out after it; it never follows a number of the program without checking it here.
@@ -40,7 +41,7 @@
 pub const VERSION: u32 = 1;
 
 pub const BASE_QEMU: usize = 0xB200_0000;
-/// The first 4 MiB of the user window. Other isolated servers have these addresses too, each in its own address space.
+/// The first 5 MiB of the user window. Other isolated servers have these addresses too, each in its own address space.
 pub const BASE_CM5: usize = 0x1_4000_0000;
 pub const IMAGE_MAX: usize = 0x10_0000;
 pub const STACK_AT: usize = 0x11_0000;
@@ -49,11 +50,13 @@ pub const IO_AT: usize = 0x13_0000;
 pub const IO_PAGES_MAX: usize = 16;
 pub const FRONT_AT: usize = 0x20_0000;
 pub const FRONT_MAX: usize = 0x10_0000;
+pub const MEMORY_AT: usize = 0x30_0000;
+pub const MEMORY_MAX: usize = 0x20_0000;
 /// The window a manifest names: `BASE..BASE + WINDOW`.
-pub const WINDOW: usize = FRONT_AT + FRONT_MAX;
+pub const WINDOW: usize = MEMORY_AT + MEMORY_MAX;
 
 const PAGE: usize = 4096;
-const _: () = assert!(IMAGE_MAX < STACK_AT && STACK_AT + STACK < IO_AT && IO_AT + IO_PAGES_MAX * PAGE < FRONT_AT && WINDOW <= 0x40_0000);
+const _: () = assert!(IMAGE_MAX < STACK_AT && STACK_AT + STACK < IO_AT && IO_AT + IO_PAGES_MAX * PAGE < FRONT_AT && FRONT_AT + FRONT_MAX <= MEMORY_AT && WINDOW <= 0x60_0000);
 
 pub const MAGIC: u32 = u32::from_le_bytes(*b"HQAP");
 pub const HEAD: usize = 32;
@@ -63,6 +66,7 @@ pub const H_STATUS: usize = 12;
 pub const H_OUT: usize = 16;
 pub const H_FRONT: usize = 20;
 pub const H_SIZE: usize = 24;
+pub const H_MEMORY: usize = 28;
 
 /// Once after each start, without input: get ready. No other command comes before it was answered with [`ST_OK`].
 pub const CMD_START: u32 = 1;
@@ -70,6 +74,8 @@ pub const CMD_START: u32 = 1;
 pub const CMD_MORE: u32 = 2;
 /// A visitor's request for a page of the data package. Only the kernel's public web host sends it.
 pub const CMD_PAGE: u32 = 3;
+/// A signed-in visitor's request for the program's own web page ([`crate::appweb`]). Only with the right `Web`.
+pub const CMD_WEB: u32 = 4;
 
 pub const ST_OK: u32 = 0;
 /// The input makes no sense. No output.
@@ -169,6 +175,7 @@ mod tests {
         use app_rights::Kind;
         assert_eq!(Kind::Io.limits().1 as usize, IO_PAGES_MAX);
         assert_eq!(Kind::Front.limits().1 as usize * 1024, FRONT_MAX);
+        assert_eq!(Kind::Memory.limits().1 as usize * 1024, MEMORY_MAX);
         assert_eq!(crate::workload::MAX_PACKAGE, IMAGE_MAX);
     }
 }
