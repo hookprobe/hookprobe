@@ -664,6 +664,22 @@ def lowerable(root, counts) -> list:
 SHEER = re.compile(r"rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)\s*[,/]\s*[\d.]+%?\s*\)", re.I)
 
 
+def _label(src, at) -> bool:
+    """Whether the colour name at `at` is only a word in a list of data (`{ label: 'Approved', color: 'green' }`): in a script, a field draws
+    a colour only inside `style=`."""
+    prop = [m for m in source.COLOUR_PROP.finditer(src.code, 0, at)][-1:]
+    if src.css_end(at) is not None or not prop or prop[0].group("op") != ":":
+        return False
+    depth = 0
+    for i in range(at - 1, -1, -1):
+        depth += (src.code[i] == "}") - (src.code[i] == "{")
+        if depth < 0:
+            if re.search(r"\bstyle\s*=\s*$", src.code[max(0, i - 20):i]):
+                return False
+            depth = 0
+    return True
+
+
 def foreign_colours(text, ours, sheer=False, src=None) -> list:
     """[(line, message)] for each written colour that is not in `ours`; with `sheer`, one of ours may be see-through.
 
@@ -671,7 +687,7 @@ def foreign_colours(text, ours, sheer=False, src=None) -> list:
     out = [(text.count("\n", 0, m.start()) + 1, f"{m.group(0)} mixes a new shade") for m in MIXED.finditer(text) if not SHEER_MIX.fullmatch(m.group(0))]
     for at in src.colours() if src else ():
         name = source.WORD.match(src.code, at)
-        if name and (name.group(0).lower() != "white" or "#ffffff" not in ours):
+        if name and (name.group(0).lower() != "white" or "#ffffff" not in ours) and not _label(src, at):
             out.append((src.line(at), f"{name.group(0)} is not a colour of the palette"))
     for m in WRITTEN.finditer(text):
         rgb = re.fullmatch(r"rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)", m.group(0), re.I)

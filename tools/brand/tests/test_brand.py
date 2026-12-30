@@ -478,7 +478,10 @@ class Repository(unittest.TestCase):
         ours = {"#ffffff"}
         for name, text, want in (("x.css", "a { color: tan; border: 1px solid Navy }", 2), ("x.css", ".gold { margin: 0 } /* orange */", 0), ("x.css", "a { background: url(red.png) }", 0),
                                  ("x.html", "<p>An orange, a red alert and a tan line</p>", 0), ("x.html", '<p style="color: orange">x</p><style>b { fill: red }</style>', 2),
-                                 ("x.tsx", "<p style={{ color: on ? 'crimson' : 'white' }}>gold</p>", 1), ("x.svg", '<svg><path stroke="teal"/><text>teal</text></svg>', 1)):
+                                 ("x.tsx", "<p style={{ color: on ? 'crimson' : 'white' }}>gold</p>", 1), ("x.tsx", "<p style={on ? { color: 'crimson' } : {}}>{list.map((x) => <b>{x}</b>)}</p>", 1),
+                                 ("x.astro", "---\nconst s = [{ label: 'Approved', color: 'green' }];\n---\n<p class={s[0].color}>x</p>", 0),
+                                 ("x.astro", "---\nconst s = [{ color: 'green' }];\n---\n{s.map((x) => <rect fill=\"orange\"/>)}<style>b { color: red }</style>", 2),
+                                 ("x.svg", '<svg><path stroke="teal"/><text>teal</text></svg>', 1)):
             self.assertEqual(len(lint.foreign_colours(text, ours, src=lint._source(text, name))), want, text)
 
     def test_a_new_page_anywhere_takes_our_colours_and_fonts(self):
