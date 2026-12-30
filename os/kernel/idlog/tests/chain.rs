@@ -188,6 +188,23 @@ fn an_ordinary_life() {
     assert_eq!((l.head(), dump(&l, w.now)), (w.log.head(), dump(&w.log, w.now)));
 }
 
+/// What a page shows about a person's passkeys.
+#[test]
+fn the_list_of_ones_own_passkeys() {
+    let (mut w, ana, bob, cid) = office();
+    w.now += HOUR;
+    let bob2 = pk(14, true);
+    w.go(By::Key(3, &bob), Op::AddKey { key: bob2.key() }).unwrap();
+    let of = |w: &World, u| w.log.passkeys(u).map(|k| (k.id.to_vec(), k.added, k.device_bound)).collect::<Vec<_>>();
+    assert_eq!(of(&w, 1), [(ana.id, T0, true)]);
+    assert_eq!(of(&w, 3), [(bob.id.clone(), T0, false), (bob2.id, T0 + HOUR, true)]);
+    assert_eq!((of(&w, 5), of(&w, 7)), (vec![(cid.id, T0, true)], vec![]));
+    // the owner key sets a wrong clock right: nothing was added in the future
+    w.now = T0 + 60;
+    w.go(By::Owner, Op::RemoveUser { user: 5 }).unwrap();
+    assert_eq!(of(&w, 3).iter().map(|k| k.1).collect::<Vec<_>>(), [T0, T0 + 60]);
+}
+
 /// Who may do what: written down by hand, compared for every author and every kind of change.
 #[test]
 fn every_role_and_every_change() {

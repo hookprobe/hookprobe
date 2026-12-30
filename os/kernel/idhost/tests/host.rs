@@ -291,6 +291,41 @@ fn a_day() {
     assert_eq!(d.events.last(), Some(&Event::SessionEnded(1, Ended::Idle)));
 }
 
+/// One's own passkeys, those of others for an admin, and what an admin needs to confirm the list after it has run out.
+#[test]
+fn lists_of_passkeys_and_people() {
+    let mut d = Dev::two_people();
+    let (ana, bob) = (d.sign_in(&pk(11)).unwrap(), d.sign_in(&pk(13)).unwrap());
+    let keys = |d: &mut Dev, token: &[u8; 32], of: Option<u64>| d.h.keys(token, here(), of, at(d.up)).map(|k| k.map(|(k, here)| (k.id[0], k.added, k.device_bound, here)).collect::<Vec<_>>());
+    let t = T0 + 10;
+    assert_eq!(keys(&mut d, &ana, None), Ok(vec![(11, t, true, true)]));
+    assert_eq!((keys(&mut d, &ana, Some(3)), keys(&mut d, &ana, Some(99))), (Ok(vec![(13, t, true, false)]), Ok(vec![])));
+    assert_eq!((keys(&mut d, &bob, None), keys(&mut d, &bob, Some(3))), (Ok(vec![(13, t, true, true)]), Ok(vec![(13, t, true, true)])));
+    assert_eq!((keys(&mut d, &bob, Some(1)), keys(&mut d, &[9; 32], None)), (Err(No::NotAllowed), Err(No::NotSignedIn)));
+    // nobody has confirmed the list for 90 days: the admin still sees it, and confirms it
+    d.up += heqk_idlog::REVIEW_SECS;
+    assert!(d.sign_in(&pk(13)).is_err()); // Bob's role has ended
+    let ana = d.sign_in(&pk(11)).unwrap();
+    assert_eq!(d.me(&ana), Ok((1, Role::Viewer)));
+    // their session has the times of an admin all the same
+    d.up += 15 * 60 - 1;
+    assert!(d.me(&ana).is_ok());
+    d.up += 15 * 60;
+    assert_eq!(d.me(&ana), Err(No::Ended(Ended::Idle)));
+    let ana = d.sign_in(&pk(11)).unwrap();
+    let now = at(d.up);
+    assert_eq!(d.h.people(&ana, here(), now).unwrap().map(|p| p.0).collect::<Vec<_>>(), [1, 3]);
+    assert_eq!(keys(&mut d, &ana, Some(3)), Ok(vec![(13, t, true, false)]));
+    assert!(d.h.ask_names(&ana, here(), 0, now, &mut buffer()[..]).is_ok());
+    // no more than that
+    assert_eq!(d.h.ask_record(&ana, here(), 1, now, &mut buffer()[..]), Err(No::NotAllowed));
+    assert_eq!(d.h.drop_name(&ana, here(), 3, now, &mut buffer()[..]), Err(No::NotAllowed));
+    d.change(&ana, &pk(11), Op::Review).unwrap();
+    d.run().unwrap();
+    assert_eq!(d.me(&ana), Ok((1, Role::Admin)));
+    assert!(d.sign_in(&pk(13)).is_ok());
+}
+
 /// Whoever has just enrolled is in with that touch: once, in that browser, soon, and only when the enrolment is written.
 #[test]
 fn in_with_the_touch_that_enrolled() {
