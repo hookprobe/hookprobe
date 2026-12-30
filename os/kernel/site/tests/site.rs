@@ -420,7 +420,7 @@ mod exchange {
 mod second {
     use super::*;
     use heqk_site::exchange::{take, take_from, Server, ANSWER_MAX};
-    use heqk_site::{answer_from, is_list, Served, ADDED_FRONT_MAX, ADDED_MAX, LIST_MAX};
+    use heqk_site::{answer_from, is_list, Served, ADDED_FRONT_MAX, ADDED_MAX, LIST_LINES, LIST_MAX};
 
     const LIST: &str = "text/html /blog/*\napplication/xml /rss.xml\n";
 
@@ -527,6 +527,8 @@ mod second {
         }
         let long = format!("text/html /{}\n", "a".repeat(400));
         assert!(!is_list(&long.repeat(LIST_MAX / long.len() + 1)) && is_list(&long.repeat(LIST_MAX / long.len())));
+        let lines = |n: usize| "text/html /a\n".repeat(n);
+        assert!(is_list(&lines(LIST_LINES)) && !is_list(&lines(LIST_LINES + 1)));
         for bad in ["\n", "text/html /a", "text/html\n", "/a\n", "text/html  /a\n", "text/html /*\n", "text/html *\n", "text/html /a*\n", "text/html /*/a\n", "text/html /a/**\n",
             "text/html a\n", "text/html /a/../b\n", "html /a\n", "text/html; charset=utf-8 /a\n", " /a\n", "text/html /a\r\n", "text/html /a\n\n", "text/html /a\ntext/html\n"] {
             assert!(!is_list(bad), "{bad:?}");
