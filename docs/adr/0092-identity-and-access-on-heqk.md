@@ -196,9 +196,9 @@ enter the component table of D7 with the image that contains them.
 | The attacks of D8 | `os/kernel/idhost/src/watch.rs` | Each one at its limit and just below it; a made-up ordinary month raises none |
 | Records and names sealed with a key per customer | `os/kernel/idstore` | A record opens only in its place and with its key; the stored form agrees with a separate implementation |
 | The record of who did what | `os/kernel/idhost/src/record.rs`, table `entries` | A power cut at every step, a store that is away, cut or written to by somebody else, an hour of guessing, also from ever new addresses (about one entry a minute); a store that hides entries from the reader; a person inside who makes noise; the daily deletion on a real MySQL; fuzzing. An independent review found nine faults, all closed |
-| The connector to the database | `onboarding/identity-store` | Against a real MySQL. On the operator's database service: encrypted, and changing or deleting is denied |
+| The connector to the database | Private repository since 2026-12-30: it belongs to the cloud service | Against a real MySQL. On the operator's database service: encrypted, and changing or deleting is denied |
 | The owner's tool, which says in words what is being signed | `tools/owner-sign` | It reads the bytes with its own decoder and refuses what it does not fully understand, and an invitation whose key is not the one the invited person told the owner |
-| All of it together | `tools/iam-e2e` | Chromium with passkeys, from the first invitation to a removed person and their deleted name, a dead connector, a restart, a lost admin and a store that lost a change |
+| All of it together | Private repository, with the connector | Chromium with passkeys, from the first invitation to a removed person and their deleted name, a dead connector, a restart, a lost admin and a store that lost a change |
 
 **What the caller must do,** learned while building the proof. `os/kernel/idhost` does the points marked with ✓, so that nobody has to
 build them a second time. What is left for its own caller is at the top of that crate.

@@ -15,7 +15,9 @@
 //! The label table lives in the server's memory. On a unit with a persistent owner journal and a boot counter, each
 //! answer is also a journal record (ADR 0055; K-NIR, #2664 2026-12-28), and the newest `KEEP` are put back
 //! (`CMD_LABELS_LOAD`) after a restart and after a reset of the server. Elsewhere an answer is kept until restart.
-//! The HTTP answer says which (`kept`). An outcome is not kept: its alert has its own record.
+//! After a restart a detection has a new sequence number, so its answer is found by what does come back: its source,
+//! its rule and its time (`Key`, `target_of`; K-NIR, #2664 2026-12-29). An answer given again after a restart goes to
+//! the same target. The HTTP answer says which (`kept`). An outcome is not kept: its alert has its own record.
 //!
 //! The label's time is wall-clock seconds when the device has a clock, else seconds since start; the answer's
 //! `clock` says which (`label_time`).
@@ -107,14 +109,45 @@ pub const KEEP: usize = 64;
 /// A record's target: the 16 bytes `CMD_LABELS_LOAD` takes for one answer.
 const KEPT_LEN: usize = neuro_core::graphsrv::LABEL_IN;
 
+/// What finds an answered detection again after a restart, where it has a new sequence number: its source, its rule and
+/// its wall-clock time in ms as it was stored, all three of which the evidence log gives back. For an incident: its source, rule 0 and
+/// the time of the answer. `ms` 0 = the clock was not known; such an answer is not shown after a restart.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Key {
+    pub src: u32,
+    pub rule: u16,
+    pub ms: u64,
+}
+pub const NO_KEY: Key = Key { src: 0, rule: 0, ms: 0 };
+/// How far a restored detection's time may be from the answer's: the evidence log and the alert ring convert the time
+/// each on their own, microseconds apart. A corrected clock does not count here: the key has the time as it was stored.
+pub const NEAR_MS: u64 = 100;
+
+impl Key {
+    fn bytes(&self) -> [u8; 14] {
+        let mut b = [0u8; 14];
+        b[..4].copy_from_slice(&self.src.to_le_bytes());
+        b[4..6].copy_from_slice(&self.rule.to_le_bytes());
+        b[6..].copy_from_slice(&self.ms.to_le_bytes());
+        b
+    }
+    /// Anything but 14 bytes is no key (an answer kept before there were keys has none).
+    fn of(b: &[u8]) -> Key {
+        let Ok(b) = <&[u8; 14]>::try_from(b) else { return NO_KEY };
+        let le = |s: &[u8]| s.iter().rev().fold(0u64, |a, &x| a << 8 | x as u64);
+        Key { src: le(&b[..4]) as u32, rule: le(&b[4..6]) as u16, ms: le(&b[6..]) }
+    }
+}
+
 struct Kept {
     n: usize,
     /// Oldest first; an answer given again moves to the end.
     recs: [lt::Rec; KEEP],
+    keys: [Key; KEEP],
     /// The server may not hold them (they came from the journal, or it was reset).
     due: bool,
 }
-static mut KEPT: Kept = Kept { n: 0, recs: [lt::Rec { target: 0, ts: 0, tkind: 0, what: 0, verdict: 0, reason: 0 }; KEEP], due: false };
+static mut KEPT: Kept = Kept { n: 0, recs: [lt::Rec { target: 0, ts: 0, tkind: 0, what: 0, verdict: 0, reason: 0 }; KEEP], keys: [NO_KEY; KEEP], due: false };
 
 fn tab() -> &'static mut Kept {
     // SAFETY: Mission Control's core only, one request at a time; no reference is kept across a call.
@@ -129,15 +162,22 @@ fn image_of(r: &lt::Rec) -> [u8; KEPT_LEN] {
     b
 }
 
-/// The journal record of an answer.
+/// The journal record of an answer whose detection cannot be found again (the self-tests).
+#[cfg(not(feature = "cm5"))]
 pub fn journal_record(r: &lt::Rec) -> oj::Record {
-    oj::rec(oj::Kind::GraphLabel, oj::OP_SET, &image_of(r), 0, b"")
+    journal_record_of(r, NO_KEY)
+}
+
+/// The journal record of an answer; the key goes in the record's reason field.
+pub fn journal_record_of(r: &lt::Rec, key: Key) -> oj::Record {
+    oj::rec(oj::Kind::GraphLabel, oj::OP_SET, &image_of(r), 0, &key.bytes())
 }
 
 /// The journal applies a `GraphLabel` record (append, replay and compaction). One that is not an answer of the closed
 /// lists, or that names no boot, is skipped and the replay goes on.
 pub fn journal_apply(r: &oj::Record) -> Result<(), oj::JErr> {
     let Ok(b) = <&[u8; KEPT_LEN]>::try_from(r.target()) else { return Ok(()) };
+    let key = Key::of(&r.reason[..(r.rlen as usize).min(oj::REASON_MAX)]);
     let le = |s: &[u8]| s.iter().rev().fold(0u64, |a, &x| a << 8 | x as u64);
     let r = lt::Rec { target: le(&b[..8]), ts: le(&b[8..12]) as u32, tkind: b[12], what: b[13], verdict: b[14], reason: b[15] };
     let boot = (r.target >> 48) as u16;
@@ -147,9 +187,10 @@ pub fn journal_apply(r: &oj::Record) -> Result<(), oj::JErr> {
     let k = tab();
     if let Some(i) = k.recs[..k.n].iter().position(|e| e.tkind == r.tkind && e.target == r.target).or((k.n == KEEP).then_some(0)) {
         k.recs.copy_within(i + 1..k.n, i);
+        k.keys.copy_within(i + 1..k.n, i);
         k.n -= 1;
     }
-    k.recs[k.n] = r;
+    (k.recs[k.n], k.keys[k.n]) = (r, key);
     k.n += 1;
     k.due = true;
     Ok(())
@@ -166,9 +207,28 @@ pub fn journal_count() -> usize {
 /// The kept answers from number `skip` on, oldest first, as journal records (the compaction checkpoint).
 pub fn journal_records(skip: usize, f: &mut dyn FnMut(oj::Record)) {
     let k = tab();
-    for r in k.recs[..k.n].iter().skip(skip) {
-        f(journal_record(r));
+    for (r, key) in k.recs[..k.n].iter().zip(&k.keys).skip(skip) {
+        f(journal_record_of(r, *key));
     }
+}
+
+/// The target id of a row on the page: the id under which it was answered before a restart, else this boot's own.
+/// A restored detection takes the answer whose source and rule are its own and to whose time it is the nearest
+/// restored detection, `NEAR_MS` at most. Two detections of one source and rule at the same millisecond cannot be told
+/// apart: the newer one takes the answer. An incident takes the newest answer for its source while it still holds a
+/// detection from before that answer.
+pub fn target_of(st: &crate::mcstate::McState, tkind: u8, seq: u64) -> Option<u64> {
+    let own = target_id(epoch(), seq).filter(|&i| i != 0)?;
+    let Some((src, rule)) = st.label_restored(tkind, seq) else { return Some(own) };
+    let k = tab();
+    let old = k.recs[..k.n].iter().zip(&k.keys).rev().find(|(r, key)| {
+        r.tkind == tkind && r.target >> 48 != epoch() as u64 && key.ms != 0 && key.src == src
+            && match tkind {
+                lt::T_DETECTION => key.rule == rule && st.label_nearest(key) == Some(seq),
+                _ => st.label_restored_before(src, key.ms + NEAR_MS),
+            }
+    });
+    Some(old.map_or(own, |(r, _)| r.target))
 }
 
 /// The kept answer about the same target, if there is one (the self-tests).
@@ -284,14 +344,23 @@ pub fn show_end() {
     (sh.on, sh.n) = (false, 0);
 }
 
+/// Is a request that shows labels being answered?
+pub fn showing() -> bool {
+    shown_tab().on
+}
+
 /// The label of target `seq` of this boot among those `show_begin` read: (verdict, reason, time, the time is
 /// wall-clock). None outside a request that shows labels, for a target with no label, or for a value off the lists.
 pub fn shown(tkind: u8, seq: u64) -> Option<(&'static str, &'static str, u32, bool)> {
+    shown_id(tkind, target_id(epoch(), seq).filter(|&i| i != 0)?)
+}
+
+/// `shown` for a target id (`target_of`).
+pub fn shown_id(tkind: u8, id: u64) -> Option<(&'static str, &'static str, u32, bool)> {
     let sh = shown_tab();
     if !sh.on {
         return None;
     }
-    let id = target_id(epoch(), seq).filter(|&i| i != 0)?;
     let r = sh.recs[..sh.n.min(lt::LABELS)].iter().find(|r| r.tkind == tkind && r.target == id)?;
     Some((verdict_name(r.verdict)?, reason_name(r.reason)?, r.ts, time_is_clock(r.ts)))
 }
@@ -322,12 +391,13 @@ pub fn submit(c: &crate::actionapi::Ctx, body: &[u8], st: &crate::mcstate::McSta
         Target::Incident(ip) => (lt::T_INCIDENT, "incident", st.label_incident_seq(ip)),
     };
     let seq = seq.ok_or("unknown target")?;
-    let id = target_id(epoch(), seq).filter(|&i| i != 0).ok_or("unknown target")?;
+    let id = target_of(st, tkind, seq).ok_or("unknown target")?;
+    let key = st.label_key(tkind, seq, st.epoch_at_ms(c.now_ms));
     let (ts, clock) = label_time(st.epoch_at_ms(c.now_ms), crate::clock::ticks() / crate::clock::freq().max(1));
     match crate::graphhost::label(tkind, id, verdict, reason, ts) {
         Some(true) => {
             let r = lt::Rec { target: id, ts, tkind, what: lt::W_LABEL, verdict, reason };
-            let kept = keeps() && crate::ownerapi::append_graph_label(journal_record(&r));
+            let kept = keeps() && crate::ownerapi::append_graph_label(journal_record_of(&r, key)) && key.ms != 0;
             Ok(Stored { kind, id, seq, clock, kept })
         }
         Some(false) => Err("the graph server refused the label"),
@@ -417,12 +487,101 @@ pub fn keep_selftest() -> bool {
     let empty = crate::graphhost::labels().is_some_and(|l| l.total == 0);
     // this unit (QEMU) has no boot counter: it keeps nothing, and says so
     let honest = !keeps() && kept_text(false) == "until restart";
-    let pass = bounded && replayed && skipped && carried && restart && newer && fault && empty && honest;
+    let found = found_selftest();
+    let pass = bounded && replayed && skipped && carried && restart && newer && fault && empty && honest && found.iter().all(|&x| x);
     arch_aarch64::_print(format_args!(
-        " [P-graphkeep] {} — the owner's answers across a restart (bench, K-NIR #2664): the newest {} are kept, one given again counts once={} | back after a replay of the owner journal={} | damaged records and ids without a boot are skipped={} | a small journal keeps the newest that fit and every rule (epoch {})={} | the graph server has them at its first command={} | a newer answer replaces the kept one={} | back after a reset of the server={} | forgotten when asked={} | a unit without a boot counter keeps none and says \"until restart\"={}\n",
-        if pass { "PASS" } else { "FAIL" }, KEEP, bounded, replayed, skipped, epoch, carried, restart, newer, fault, empty, honest
+        " [P-graphkeep] {} — the owner's answers across a restart (bench, K-NIR #2664): the newest {} are kept, one given again counts once={} | back after a replay of the owner journal={} | damaged records and ids without a boot are skipped={} | a small journal keeps the newest that fit and every rule (epoch {})={} | the graph server has them at its first command={} | a newer answer replaces the kept one={} | back after a reset of the server={} | forgotten when asked={} | a unit without a boot counter keeps none and says \"until restart\"={} | after a restart the restored row shows its answer: the detection answered, among others of its source and rule={}, the incident={}, nothing on other rows={}, in /api/detections={}, answered again it is the same target={}, without a clock nothing is claimed={}, the clock set forward and back in between={}\n",
+        if pass { "PASS" } else { "FAIL" }, KEEP, bounded, replayed, skipped, epoch, carried, restart, newer, fault, empty, honest, found[0], found[1], found[2], found[3], found[4], found[5], found[6]
     ));
     pass
+}
+
+/// The answers after a restart, on ring states of their own: boot 5 answers, boot 6 has the restored detections.
+#[cfg(not(feature = "cm5"))]
+#[inline(never)]
+fn found_selftest() -> [bool; 7] {
+    const MS: u64 = 1_800_000_000_000;
+    const A: u32 = 0x0a63_0014;
+    let ev = |src: u32, rule_id: u16| crate::events::Event { ts: 0, src, rule_id, severity: 5, verdict: 1, class: 0, dst: 0x0a63_0001, dport: 22 };
+    let e0 = epoch();
+    journal_reset();
+    let _ = crate::graphhost::forget();
+    // boot 5: three detections of one source and rule, one of another rule; the second and the incident are answered
+    set_boots(5);
+    let [no_clock, moved] = found_answers(&ev, MS, A);
+    // boot 6: the same rows come back 3 ms off, after one of another source; then a live one
+    set_boots(6);
+    let out = found_rows(&ev, MS, A);
+    journal_reset();
+    let _ = crate::graphhost::forget();
+    // SAFETY: as `set_boots`.
+    unsafe { EPOCH = e0 };
+    [out[0], out[1], out[2], out[3], out[4], no_clock, moved]
+}
+
+#[cfg(not(feature = "cm5"))]
+#[inline(never)]
+fn found_answers(ev: &dyn Fn(u32, u16) -> crate::events::Event, ms: u64, a: u32) -> [bool; 2] {
+    let mut t = crate::mcstate::McState::new();
+    t.set_clock(ms, 0, 1000);
+    for (at, rule) in [(0, 113), (1_500, 113), (9_000, 113), (9_500, 101)] {
+        t.push_event(&crate::events::Event { ts: at, ..ev(a, rule) });
+    }
+    // the answer comes after the clock was set forward by 45 s: the page shows the new time, the log keeps the old one
+    let moved = t.sync_clock(ms + 55_000, 10_000) == Some(45_000);
+    for (tkind, seq, verdict) in [(lt::T_DETECTION, 1, lt::V_WRONG), (lt::T_INCIDENT, 0, lt::V_RIGHT)] {
+        let r = lt::Rec { target: target_of(&t, tkind, seq).unwrap_or(0), ts: ((ms + 60_000) / 1000) as u32, tkind, what: lt::W_LABEL, verdict, reason: lt::R_OTHER };
+        let _ = journal_apply(&journal_record_of(&r, t.label_key(tkind, seq, ms + 60_000)));
+    }
+    // detected before any clock: the first one gives the stored time, later ones do not move it; an incident answered
+    // after the clock went back is not older than its detections
+    let mut u = crate::mcstate::McState::new();
+    u.set_clock(0, 0, 1000);
+    u.push_event(&crate::events::Event { ts: 1_500, ..ev(a, 113) });
+    let none = u.label_key(lt::T_DETECTION, 0, 5_000) == NO_KEY;
+    let _ = u.set_clock_provisional(ms + 10_000, 10_000);
+    let back = u.sync_clock(ms - 30_000, 12_000) == Some(-42_000);
+    let moved = moved && none && back && u.label_key(lt::T_DETECTION, 0, ms).ms == ms + 1_500
+        && u.label_key(lt::T_INCIDENT, 0, ms - 29_000).ms == ms + 1_500 && u.label_key(lt::T_INCIDENT, 0, ms + 90_000).ms == ms + 90_000;
+    // a unit whose clock was never set: no key, so no promise
+    t.set_clock(0, 0, 1000);
+    t.push_event(&ev(a, 113));
+    [t.label_key(lt::T_DETECTION, 4, 5_000) == NO_KEY && t.label_key(lt::T_INCIDENT, 0, 5_000) == NO_KEY && Key::of(b"short") == NO_KEY, moved]
+}
+
+#[cfg(not(feature = "cm5"))]
+#[inline(never)]
+fn found_rows(ev: &dyn Fn(u32, u16) -> crate::events::Event, ms: u64, a: u32) -> [bool; 5] {
+    let mut t = crate::mcstate::McState::new();
+    t.set_clock(ms + 600_000, 0, 1000);
+    t.push_restored(&ev(a + 1, 113), ms + 1_500);
+    for (at, rule) in [(3, 113), (1_503, 113), (9_003, 113), (9_503, 101)] {
+        t.push_restored(&ev(a, rule), ms + at);
+    }
+    t.push_event(&ev(a, 113)); // sequence 5, live
+    let old = |s: u64| 5u64 << 48 | s;
+    let own = |s: u64| Some(6u64 << 48 | s);
+    let det = |s: u64| target_of(&t, lt::T_DETECTION, s);
+    let detection = det(2) == Some(old(1));
+    let first = t.label_incident_seq(a).unwrap_or(99);
+    let incident = first == 1 && target_of(&t, lt::T_INCIDENT, first) == Some(old(0));
+    let others = [0, 1, 3, 4, 5].iter().all(|&s| det(s) == own(s)) && target_of(&t, lt::T_INCIDENT, 0) == own(0);
+    // the page: one label in the whole list, on the second row of the source, and none outside a request
+    show_begin();
+    let mut b = [0u8; 4096];
+    let mut w = crate::mcstate::JsonBuf::new(&mut b[..]);
+    t.render_detections(50, &mut w);
+    let n = w.len;
+    show_end();
+    let txt = core::str::from_utf8(&b[..n]).unwrap_or("");
+    let at = txt.find("\"label\":{\"verdict\":\"wrong\"");
+    let page = txt.matches("\"label\":").count() == 1
+        && at.is_some_and(|i| txt[..i].rfind("det:heqk:").is_some_and(|k| txt[k + 9..].starts_with("2\"")));
+    // answered again: the same target, still one kept answer for it, with a key that finds it again
+    let r = lt::Rec { target: det(2).unwrap_or(0), ts: 1, tkind: lt::T_DETECTION, what: lt::W_LABEL, verdict: lt::V_RIGHT, reason: lt::R_OTHER };
+    let _ = journal_apply(&journal_record_of(&r, t.label_key(lt::T_DETECTION, 2, ms + 700_000)));
+    let again = journal_count() == 2 && det(2) == Some(old(1)) && kept(&r).is_some_and(|k| k.verdict == lt::V_RIGHT);
+    [detection, incident, others, page, again]
 }
 
 /// An incident's sequence number over a ring that wraps, on a state of its own (no server needed).

@@ -13,6 +13,7 @@
  * the reconciler's progress; without it the plan honestly stays at Staged.
  */
 import { type Component, For, Show, createSignal, onCleanup } from 'solid-js';
+import { NoAnswer } from '../store/actions';
 import Icon from './Icon';
 import PlanStep from './PlanStep';
 
@@ -43,6 +44,8 @@ const PlanDiff: Component<Props> = (props) => {
   const [note, setNote] = createSignal('');
   /** Whether staging succeeded before a failure (so the step list shows where it stopped). */
   const [wasStaged, setWasStaged] = createSignal(false);
+  /** The change was sent and no answer came back: it may be in force. */
+  const [unsure, setUnsure] = createSignal(false);
   let stop: (() => void) | undefined;
   onCleanup(() => stop?.());
 
@@ -51,6 +54,7 @@ const PlanDiff: Component<Props> = (props) => {
     setPhase('staging');
     setNote('');
     setWasStaged(false);
+    setUnsure(false);
     try {
       const { id, note: n } = await props.onApprove();
       setWasStaged(true);
@@ -64,6 +68,7 @@ const PlanDiff: Component<Props> = (props) => {
         });
       }
     } catch (e) {
+      setUnsure(e instanceof NoAnswer);
       setPhase('failed');
       setNote(e instanceof Error ? e.message : String(e));
     }
@@ -110,7 +115,7 @@ const PlanDiff: Component<Props> = (props) => {
         {phase() === 'applying' && 'Applying. The reconciler is making the change.'}
         {phase() === 'verified' && <><Icon name="check" inline /> Applied and verified.</>}
         {phase() === 'volatile' && 'Applied, but not kept across a restart.'}
-        {phase() === 'failed' && 'Failed. Nothing new was applied.'}
+        {phase() === 'failed' && (unsure() ? 'Not confirmed.' : wasStaged() ? 'Not confirmed. The device took the change, but it is not shown to be in force.' : 'Failed. Nothing new was applied.')}
         {note() && ` ${note()}`}
       </p>
 

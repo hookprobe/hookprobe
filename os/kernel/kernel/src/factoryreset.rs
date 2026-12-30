@@ -73,7 +73,7 @@ pub fn run(pf: &mut crate::prodfull::ProdFull) {
     kprint!(" [FACTORY-RESET] 2b/4 configuration generation floors reset (owner key + POLICY floor kept): {:?}\n", own);
     let ari = region(crate::datavol::Region::AriLog).ok_or("no DataVolume").and_then(|(lo, hi)| zero_dv(lo, hi));
     kprint!(" [FACTORY-RESET] 2c/4 ARI calibration history: {:?}\n", ari);
-    #[cfg(feature = "actlog")] let ari = ari.and_then(|n| who_did_what().map(|m| n + m)); let snap = pf.erase_snapshot();
+    #[cfg(feature = "actlog")] let ari = ari.and_then(|n| who_did_what().map(|m| n + m)); #[cfg(feature = "devnum")] let ari = ari.and_then(|n| device_numbers().map(|m| n + m)); let snap = pf.erase_snapshot();
     kprint!(" [FACTORY-RESET] 3/4 sealed snapshot (both A/B slots rewritten empty): {}\n", snap);
     if ev.is_err() || man.is_err() || own.is_err() || ari.is_err() || !snap {
         // never a reboot loop on a failing eMMC: boot normally, keep the request, retry on the next boot
@@ -104,5 +104,15 @@ fn who_did_what() -> Result<u64, &'static str> {
     let at = arch_aarch64::emmc::Emmc::probe().ok().and_then(|d| d.read_block(0, &mut mbr).ok()).and_then(|_| crate::datavol::DataVol::from_mbr(&mbr));
     let done = at.ok_or("no DataVolume").and_then(|dv| zero_dv(dv.lasting().0, dv.lasting().1));
     kprint!(" [FACTORY-RESET] 2d/4 the record of who did what: {:?}\n", done);
+    done
+}
+
+/// 2e. BENCH ONLY (`devnum`): the device numbers go together with the events that carry them. All of it or an error.
+#[cfg(feature = "devnum")]
+fn device_numbers() -> Result<u64, &'static str> {
+    let mut mbr = [0u8; 512];
+    let at = arch_aarch64::emmc::Emmc::probe().ok().and_then(|d| d.read_block(0, &mut mbr).ok()).and_then(|_| crate::datavol::DataVol::from_mbr(&mbr));
+    let done = at.ok_or("no DataVolume").and_then(|dv| zero_dv(dv.dev_numbers().0, dv.dev_numbers().1));
+    kprint!(" [FACTORY-RESET] 2e/4 the device numbers: {:?}\n", done);
     done
 }

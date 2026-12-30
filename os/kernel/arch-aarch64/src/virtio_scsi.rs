@@ -194,17 +194,17 @@ impl VirtioScsi {
         self.0.refused()
     }
 
-    /// Open one partition for writing (`hal::scsi`: never the boot partition). Without `p15-write` nothing can be written.
-    #[cfg(feature = "p15-write")]
+    /// Open one partition for writing (`hal::scsi`: never the boot partition). Without `p15-write` or `vscsi-write` nothing can be written.
+    #[cfg(any(feature = "p15-write", feature = "vscsi-write"))]
     pub fn open_writes(&mut self, part: &hal::gpt::Part) -> bool {
         self.0.open_writes(part)
     }
-    #[cfg(feature = "p15-write")]
+    #[cfg(any(feature = "p15-write", feature = "vscsi-write"))]
     pub fn write(&mut self, lba: u64, data: &[u8]) -> Result<(), BlockErr> {
         self.0.write(lba, data)
     }
     /// Everything written is on the disk for good (`hal::scsi`).
-    #[cfg(feature = "p15-write")]
+    #[cfg(any(feature = "p15-write", feature = "vscsi-write"))]
     pub fn flush(&mut self) -> Result<(), BlockErr> {
         self.0.flush()
     }

@@ -89,3 +89,11 @@ pub const F_PEER_CLOSED: u32 = 2;
 pub const F_CLOSED: u32 = 4;
 /// The session's key exchange is the hybrid post-quantum X25519MLKEM768.
 pub const F_PQ: u32 = 8;
+
+/// ADR 0097 D5, cloud builds (feature `vmcert` of el0-tlshost). IN = the key (32 bytes), then the names with spaces between
+/// them. OUT_PLAIN = the certificate request as text. Works before INIT, as the next one.
+pub const CMD_CERT_REQUEST: u32 = 7;
+/// IN = the public key (65 bytes), then a certificate as text. OUT_PLAIN = the certificate (DER), if it is for that key.
+pub const CMD_CERT_ACCEPT: u32 = 8;
+/// No request for these names, or not a certificate for this key.
+pub const ST_CERT_REFUSED: u32 = 12;

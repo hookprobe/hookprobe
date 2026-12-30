@@ -24,7 +24,7 @@ import {
   createSignal, createMemo, For, Show, batch, onMount,
 } from 'solid-js';
 import { dnsLive, startDnsLive, VERDICT_LABEL, QTYPE, type DnsLive, dnsState, dnsFailures } from '../store/dnsLive';
-import { actionsView, refreshActions, promptAndRun, revokeAction } from '../store/actions';
+import { actionsView, protectiveActions, refreshActions, promptAndRun, revokeAction } from '../store/actions';
 import { setCopilotOpen, substrate } from '../store/mock';
 import AppShell from './AppShell';
 import { dnsAudit, blockSource, type DnsLiveX } from '../store/explain';
@@ -288,14 +288,14 @@ const ShieldLive: Component<{ d: DnsLive }> = (props) => {
 
       <Show when={msg()}><div class="shield-scope-note" role="status">{msg()}</div></Show>
       <Panel title="Temporary actions">
-        <Show when={(actionsView()?.active.length ?? 0) > 0} fallback={<div class="shield-empty">No temporary actions in force. Every action expires on its own; a reboot clears them all.</div>}>
+        <Show when={protectiveActions().length > 0} fallback={<div class="shield-empty">No temporary actions in force. Every action expires on its own; a reboot clears them all.</div>}>
           <ul class="shield-list">
-            <For each={actionsView()!.active}>
+            <For each={protectiveActions()}>
               {(a) => (
                 <li class="shield-list-row">
                   <span class="shield-domain">{a.kind.replace('_', ' ')} · {a.target}</span>
-                  <span>{a.expires_in_s ? `${Math.ceil(a.expires_in_s / 60)} min left` : 'acknowledged'}</span>
-                  <button class="shield-remove" onClick={async () => { await revokeAction(a.id); }}>End now</button>
+                  <span>{a.expires_in_s ? `${Math.ceil(a.expires_in_s / 60)} min left` : 'in force'}</span>
+                  <button class="shield-remove" onClick={async () => setMsg(await revokeAction(a))}>End now</button>
                 </li>
               )}
             </For>

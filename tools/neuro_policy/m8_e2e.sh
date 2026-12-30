@@ -28,7 +28,7 @@ UI_DIST=${HEQK_UI_DIST:-$ROOT/os/mission-control/dist}
 [ -f "$UI_DIST/index.html" ] || { echo "  no Mission Control dist at $UI_DIST (build it: cd os/mission-control && npm ci && PUBLIC_API_BASE='' npm run build)"; exit 2; }
 echo "  UI dist: $UI_DIST"
 (cd "$K" && HEQK_UI_DIST="$UI_DIST" HEQK_BUILD_ID=m8-e2e CARGO_TARGET_DIR=target/m8 \
-  cargo build -p kernel --features mcserve,wpa3,hsh >"$RUN/build.log" 2>&1) || { tail -20 "$RUN/build.log"; exit 2; }
+  cargo build -p kernel --features plainmc,mcserve,wpa3,hsh >"$RUN/build.log" 2>&1) || { tail -20 "$RUN/build.log"; exit 2; }
 KERNEL="$K/target/m8/aarch64-unknown-none-softfloat/debug/kernel"
 
 echo "[2] boot disk with an owner key (salted verifier only, as mc-e2e.sh)"

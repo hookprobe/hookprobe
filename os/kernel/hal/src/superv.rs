@@ -713,6 +713,70 @@ impl CpuWindow {
     }
 }
 
+/// How much of a server's CPU window requests made for LAN devices may use: each device `per_key_us`, all of them
+/// together `total_us`. What is left of the window is for the device's own work and the other classes of request.
+#[derive(Clone, Copy)]
+pub struct ShareLimit {
+    pub per_key_us: u64,
+    pub total_us: u64,
+}
+/// `el0-lansvc`, of its 500 ms: DNS questions and answers may use 350 ms, one device 100 ms of them; DHCP parsing
+/// 100 ms, one device 25 ms of them. At least 50 ms stay for the WAN and Wi-Fi parsers.
+pub const LANSVC_DNS_SHARE: ShareLimit = ShareLimit { per_key_us: 100_000, total_us: 350_000 };
+pub const LANSVC_DHCP_SHARE: ShareLimit = ShareLimit { per_key_us: 25_000, total_us: 100_000 };
+/// Devices told apart in one window; any further ones share one device's share.
+pub const SHARE_SLOTS: usize = 32;
+
+/// The use of one class of request in the current window, by requesting device. Pure, like `CpuWindow`.
+pub struct ClientShare {
+    start_ms: u64,
+    total_us: u64,
+    used: [(u64, u64); SHARE_SLOTS],
+    n: usize,
+    rest_us: u64,
+}
+
+impl Default for ClientShare {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ClientShare {
+    pub const fn new() -> Self {
+        ClientShare { start_ms: 0, total_us: 0, used: [(0, 0); SHARE_SLOTS], n: 0, rest_us: 0 }
+    }
+    fn slot(&mut self, key: u64) -> &mut u64 {
+        let i = match self.used.iter().take(self.n).position(|e| e.0 == key) {
+            Some(i) => Some(i),
+            None if self.n < SHARE_SLOTS => {
+                let i = self.n;
+                self.used[i] = (key, 0);
+                self.n += 1;
+                Some(i)
+            }
+            None => None,
+        };
+        match i {
+            Some(i) => &mut self.used[i].1,
+            None => &mut self.rest_us,
+        }
+    }
+    /// May a request for device `key` run now?
+    pub fn admit(&mut self, now_ms: u64, key: u64, lim: ShareLimit) -> bool {
+        if now_ms.saturating_sub(self.start_ms) >= CPU_WINDOW_MS {
+            *self = ClientShare { start_ms: now_ms, ..ClientShare::new() };
+        }
+        self.total_us < lim.total_us && *self.slot(key) < lim.per_key_us
+    }
+    /// A request for `key` took `us`.
+    pub fn charge(&mut self, key: u64, us: u64) {
+        self.total_us = self.total_us.saturating_add(us);
+        let s = self.slot(key);
+        *s = s.saturating_add(us);
+    }
+}
+
 /// H4a functional probes: every `PROBE_PERIOD_MS` the kernel asks ONE supervised server (in turn) a question whose
 /// answer it knows. A server that answers wrongly WITHOUT faulting (corrupted data, a wedged state machine) is
 /// invisible to the fault path; a failed probe restarts it like a fault (kind `probe`). Pure schedule: which
@@ -842,6 +906,28 @@ mod tests {
 
     const W: u8 = 0;
     const H: u8 = 5;
+
+    #[test]
+    fn one_device_cannot_use_up_the_share_of_others() {
+        let (mut c, lim) = (ClientShare::new(), LANSVC_DNS_SHARE);
+        let mut spent = 0;
+        while c.admit(10_000, 1, lim) {
+            c.charge(1, 1_000);
+            spent += 1_000;
+        }
+        assert_eq!(spent, lim.per_key_us);
+        assert!(c.admit(10_001, 2, lim), "another device is still served");
+        // many devices together stop at the class total, below the server's window budget
+        for k in 3..100u64 {
+            while c.admit(10_002, k, lim) {
+                c.charge(k, 1_000);
+                spent += 1_000;
+            }
+        }
+        assert!(spent <= lim.total_us && lim.total_us + LANSVC_DHCP_SHARE.total_us < cpu_budget_ms(C_LANSVC) as u64 * 1_000);
+        // the next window starts afresh
+        assert!(c.admit(10_000 + CPU_WINDOW_MS, 1, lim));
+    }
 
     #[test]
     fn open_close_recovered() {

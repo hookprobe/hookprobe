@@ -54,7 +54,7 @@ const JourneyInspector: Component<Props> = (p) => {
               <Show when={after()}><button class="l0-chip" classList={{ 'is-on': p.way === 'down' }} aria-pressed={p.way === 'down'} onClick={() => p.onWay(p.way === 'down' ? null : 'down')}>What came after</button></Show>
             </div>
           </Show>
-          <Show when={n().kind === 'destination' && p.onSameDestination}><button class="hp-btn" onClick={() => p.onSameDestination!()}>Other traffic to this address</button></Show>
+          <Show when={(n().kind === 'destination' || n().stop || n().id === 'after') && p.onSameDestination}><button class="hp-btn" onClick={() => p.onSameDestination!()}>Other traffic to this address</button></Show>
           {/* Keyed: another address starts afresh, a live update of the same one does not. */}
           <Show when={p.live && n().graphId} keyed>{(start) => <JourneyLinked start={start} nameOf={p.nameOf} onDevice={p.onDevice} />}</Show>
         </>

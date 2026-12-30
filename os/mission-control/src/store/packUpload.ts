@@ -11,7 +11,7 @@
  */
 import { createSignal } from 'solid-js';
 import { fetchJson } from './api';
-import { post } from './actions';
+import { NoAnswer, post, whyFailed } from './actions';
 import { postSigned, MSG, TYPE_CODE } from './envelope';
 import { sha256Pure } from './sha256';
 
@@ -52,6 +52,17 @@ async function session(): Promise<{ csrf: string }> {
   return fetchJson<{ csrf: string }>('/api/session');
 }
 
+/** The upload this browser opened and has not seen the end of. The device takes one at a time and frees a forgotten one only
+ *  after ten minutes, so it is ended as soon as the device answers again. Without an id, the answer to `begin` was lost. */
+let open: { id?: string; type: string; size: number } | null = null;
+
+async function endOpen(): Promise<void> {
+  if (!open) return;
+  const f = (await fetchJson<UploadView>('/api/upload')).in_flight;
+  if (f && (open.id ? f.id === open.id : f.type === open.type && f.size === open.size && f.received === 0)) await post('/api/upload/abort', { id: f.id });
+  open = null;
+}
+
 /** Run the whole flow; `progress` reports the step and the bytes sent. Throws with the device's refusal. */
 export async function uploadPack(type: string, file: File, askKey: () => Promise<string | null> | string | null, progress: (s: UploadStep, sent: number) => void): Promise<UploadResult> {
   const bytes = new Uint8Array(await file.arrayBuffer());
@@ -59,15 +70,29 @@ export async function uploadPack(type: string, file: File, askKey: () => Promise
   const key = await askKey();
   if (!key) throw new Error('Cancelled.');
   progress('begin', 0);
+  await endOpen().catch((e) => { throw new Error(whyFailed(e)); });
+  open = { type, size: bytes.length };
+  let activating = false;
+  try {
+    return await send(type, bytes, sha, key, progress, () => { activating = true; });
+  } catch (e) {
+    await endOpen().catch(() => undefined);
+    if (activating || !(e instanceof NoAnswer)) throw e;
+    throw new Error('The connection dropped while the file was being sent. Nothing changed; try again.');
+  }
+}
+
+async function send(type: string, bytes: Uint8Array, sha: string, key: string, progress: (s: UploadStep, sent: number) => void, activating: () => void): Promise<UploadResult> {
   const b = await post<Resp>('/api/upload/begin', { type, size: String(bytes.length), sha256: sha, owner_key: key });
-  if (!b.ok || !b.id) throw new Error(`Refused at begin: ${b.refused}`);
+  if (!b.ok || !b.id) { open = null; throw new Error(`Refused at begin: ${b.refused}`); }
+  open!.id = b.id;
   const max = b.chunk_max ?? 16384;
   const { csrf } = await session();
   for (let off = 0; off < bytes.length; off += max) {
     progress('upload', off);
-    const r = await fetch(`/api/upload/chunk?id=${b.id}&off=${off}`, { method: 'POST', credentials: 'same-origin', headers: { 'X-HQ-CSRF': csrf, 'content-type': 'application/octet-stream' }, body: bytes.slice(off, off + max) });
+    const r = await fetch(`/api/upload/chunk?id=${b.id}&off=${off}`, { method: 'POST', credentials: 'same-origin', headers: { 'X-HQ-CSRF': csrf, 'content-type': 'application/octet-stream' }, body: bytes.slice(off, off + max) }).catch(() => { throw new NoAnswer(); });
     const j = (await r.json().catch(() => ({ ok: false, refused: `HTTP ${r.status}` }))) as Resp;
-    if (!j.ok) { await post('/api/upload/abort', { id: b.id }).catch(() => undefined); throw new Error(`Refused while uploading: ${j.refused}`); }
+    if (!j.ok) throw new Error(`Refused while uploading: ${j.refused}`);
   }
   progress('verify', bytes.length);
   const f = await post<Resp>('/api/upload/finish', { id: b.id });
@@ -76,22 +101,18 @@ export async function uploadPack(type: string, file: File, askKey: () => Promise
   // its type code, staged generation and staged digest (GET /api/upload → in_flight). The browser checks that digest
   // against its own SHA-256 of the same bytes (everything after the 512-byte signature) before it signs.
   progress('activate', bytes.length);
-  const abort = () => post('/api/upload/abort', { id: b.id! }).catch(() => undefined);
   await refreshUploads();
   const fl = uploadView()?.in_flight;
   if (!fl || fl.id !== b.id || !fl.verified || fl.type_code === undefined || fl.generation === undefined || !fl.digest) {
-    await abort();
     throw new Error('The device did not report what it verified, so this browser cannot sign the activation. Nothing changed.');
   }
   if (type !== 'os_image' && (await sha256Hex(bytes.subarray(512))) !== fl.digest.toLowerCase()) {
-    await abort();
     throw new Error('The device verified different bytes from the file in this browser. Nothing was activated.');
   }
-  let a: Resp;
-  try {
-    a = await postSigned<Resp>('/api/upload/activate', { id: b.id }, { msg: MSG.UPLOAD_ACTIVATE, arg: BigInt(fl.type_code), generation: fl.generation, digest: fl.digest });
-  } catch (e) { await abort(); throw e; }
-  if (!a.ok) { await abort(); throw new Error(`Activation refused (the previous pack stays active): ${a.refused}`); }
+  activating();
+  const a = await postSigned<Resp>('/api/upload/activate', { id: b.id }, { msg: MSG.UPLOAD_ACTIVATE, arg: BigInt(fl.type_code), generation: fl.generation, digest: fl.digest });
+  if (!a.ok) throw new Error(`Activation refused (the previous pack stays active): ${a.refused}`);
+  open = null;
   progress('done', bytes.length);
   await refreshUploads();
   // `staged` comes from the device: next-boot types (wan / wifi / policy / os_image) only take effect at the next restart.

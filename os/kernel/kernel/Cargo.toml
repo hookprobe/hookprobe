@@ -14,6 +14,10 @@ hsp-link = { path = "../../conductor/hsp-link", default-features = false, option
 htp-wire = { path = "../../conductor/htp-wire", optional = true, default-features = false }
 # ADR 0092 D8 (bench feature `actlog`): the lasting record of who did what, two sealed rings on the data partition.
 heqk-actlog = { path = "../actlog", optional = true }
+hsde-store = { path = "../../conductor/hsde-store", optional = true } # bench hsdeprobe
+# ADR 0097 (feature `cloud`): the root secret of a cloud machine, two copies on its own disk.
+heqk-rootsecret = { path = "../rootsecret", optional = true }
+heqk-certreq = { path = "../certreq", optional = true }
 hal          = { path = "../hal" }
 # HookProbe Neuro: the data-plane adapter (EL1; frames -> fingerprints), only with the feature `neuro`
 neuro-dp     = { path = "../../neuro/neuro-dp", optional = true }
@@ -49,6 +53,8 @@ neuro-contract   = { path = "../../conductor/neuro-contract", optional = true }
 ed25519-compact = { version = "2", default-features = false, features = ["opt_size"] }
 # trustkeys.rs (TC-08 / TC-09 key slots): SLH-DSA under a key that is not the boot root. The same crate, version and
 # feature boot-abi/otaverify links; only with kr2 or modelup (never the shipping image, which has p15-write alone).
+# ADR 0095 (bench `apps`): what the page server of an installed website answers, checked by the kernel.
+heqk-site = { path = "../site", optional = true }
 fips205 = { version = "0.4", default-features = false, features = ["slh_dsa_sha2_128s"], optional = true }
 # PH6 — smoltcp TCP/IP stack for the net service (behind `netsvc`, OFF by default so the
 # default/prod kernel TCB is untouched). no_std, no heap. The production target runs this
@@ -175,6 +181,10 @@ neuro = ["mcserve", "dep:neuro-dp"]
 # securechannel-host-responder (entropy.rs). Never in a shipping, bench or cloud image.
 qemu-itest = ["mcserve", "securechannel", "p15-write", "arch-aarch64/virtio-rng"]
 mcserve = ["netsvc", "mctls"]
+# EMULATOR TESTS ONLY (tools/mc-e2e.sh and its like): a device without a certificate serves Mission Control over plain HTTP.
+# Without it such a device shows a page that says what is missing, and nobody signs in (operator decision 2026-12-29).
+# Refused at compile time with cm5 / cloud / hboot / apmode / prod (main.rs).
+plainmc = ["mcserve"]
 # M4 GEM↔smoltcp bridge FIRST-LIGHT (metal) — a persistent EL1 smoltcp instance fed from the
 # prod GEM drain loop that answers ARP/ICMP for heqk's own IP on the real wire. Pulls netsvc
 # (smoltcp) into the cm5 build; prod stays byte-identical without it. os-architect design
@@ -258,10 +268,13 @@ cm5 = ["arch-aarch64/cm5"]
 fwfiles = ["arch-aarch64/fwfiles"]
 # arm64-cloud tier (OCI Ampere A1), booted by efiboot (UEFI) — see tools/oci-a1/README.md.
 # GICv3 + virtio-pci (modern) + virtio-scsi + SMCCC (PSCI power, hypervisor TRNG). ACPI-driven discovery follows.
-cloud = ["arch-aarch64/gicv3", "arch-aarch64/pci", "arch-aarch64/smccc", "arch-aarch64/vscsi"]
+# Its root secret is on its own disk, in a partition that the kernel alone writes (ADR 0097).
+cloud = ["arch-aarch64/gicv3", "arch-aarch64/pci", "arch-aarch64/smccc", "arch-aarch64/vscsi-write", "arch-aarch64/uart-rx", "dep:heqk-rootsecret", "dep:heqk-certreq"]
 # QEMU gate (tools/oci-a1/disk-gate.sh), never shipped: the cloud disk is written, flushed and read again after a restart,
 # in a partition of a type that only the gate's own disk has.
-scsigate = ["cloud", "arch-aarch64/p15-write"]
+scsigate = ["cloud", "vmgate", "arch-aarch64/p15-write"]
+# QEMU gates, never shipped: QEMU's machine has no random numbers for its guest, so the root secret is made from the clock.
+vmgate = ["cloud"]
 # ADR 0060 amendment S0a + its [P-smp-boot] QEMU gate: core 0 starts cores 1..n over PSCI HVC; each comes up at
 # EL1 on the kernel's translation table, answers a challenge and parks (one deliberately faults: contained).
 # Refused with cm5 (its gates exit by semihosting and need the QEMU model disk); the CM5 form is `smpmetal`.
@@ -333,6 +346,9 @@ apgoldjob = ["apgolden"]
 # BENCH ONLY (Conductor sync note 2026-12-08 05:17Z): /api/planner/status and /api/planner/incidents/:id/explain
 # served by the device's own model, one Conductor job per press, job after job (the heap's job arena).
 planner = ["apmodel"]
+# BENCH ONLY (ADR 0095, never shipped): programs that people install. hal::apps reads the package and its rights,
+# kernel/src/apps.rs runs it in its own address space with exactly those. Gate [P-app-host] (needs HEQK_KEYDIR).
+apps = ["hal/apps", "boot-abi/otaverify", "dep:fips205", "dep:heqk-site"]
 # Bench HTTP lens (Neuro web rules v5, observe-only; operator go 2026-12-09, bench only; never shipped): request heads
 # from the IDS entry points analysed in el0-httplens (its own address space, a third per-AS 2 MiB window block on the
 # CM5), v5's windows in fixed memory (hal::httplens::agg). /api/health shows counts only, no alerts. Gate [P-httplens].
@@ -357,12 +373,20 @@ graphsrv = ["mcserve", "dep:neuro-core", "dep:neuro-dp", "neuro-core/graphtab", 
 # ADR 0092 D8 (bench): who did what, kept across restarts (crate heqk-actlog, kernel/src/lastrec.rs): written before an act
 # runs, its outcome after it; GET /api/access/log (owner). Gate [P-actlog]. Not in tools/ci/shipping-features.txt.
 actlog = ["netsvc", "dep:heqk-actlog"]
+# KR-15 (bench): a number for each device of the home that outlives a restart (hal::devnum), two sealed copies on the data
+# partition. For the event store HSDE and the graph; nothing uses it yet. Gate [P-devnum]. Not in shipping-features.txt.
+devnum = ["netsvc", "hal/devnum"]
 # BENCH ONLY, QEMU: doc 100 §3.2 replay of exported capture frames through the real lens path (semihosting reads).
 httplens-replay = ["httplens"]
 # Storage K6 / K7 / K8, step 1 (operator go 2026-12-11; BENCH, QEMU only, never shipped): the EL0 storage service's
 # call ABI (hal::storabi) and the kernel's side of it (storsvc.rs: event loop, datagrams for UDP 7443, block requests
 # on one volume), proven with the exerciser service el0-stor. Gate [P-stor-svc] (HEQK_VALIDATE_FEATX=storsvc).
 storsvc = ["hal/storsvc", "arch-aarch64/storvol", "arch-aarch64/storwin", "dep:hsp-wire", "dep:hsp-link"]
+# ADR 0092 D1 (operator 2026-12-29; BENCH, nobody signs in with it): el0-iam, all sign-in code in an address space of its
+# own (os/kernel/idsrv around heqk-idhost), and the kernel's line for each session (iamhost.rs). On the CM5 it is linked at
+# el0-stor's block; each server has its own address space. No `mcserve` here: the boot self-tests must run.
+# Gate [P-iamsrv] (HEQK_VALIDATE_FEATX=iamsrv).
+iamsrv = ["netsvc", "hal/iamsrv", "arch-aarch64/storwin"]
 # HTP v2 under the kernel's control channel, step 1 (operator 2026-12-13: "bench only first"; BENCH, QEMU only, never
 # shipped): the Conductor's session layer (os/conductor/htp-wire: 8-byte outer header as associated data, sessions
 # found by receiver index, roaming) beside the kernel's own record layer, started from the keys of the kernel's
@@ -469,6 +493,9 @@ heatrow = ["modeltwo", "soctemp"]
 walkrow = ["enginepair", "prof", "soctemp", "storsvc", "arch-aarch64/p15-write"]
 # Bench (CM5): [P-stor-lat], each storage command on the eMMC storage volume timed (in place of [P-stor-emmc]).
 storlat = ["storsvc"]
+# BENCH ONLY (KR-13, the operator's yes of 2026-12-29 for one CM5 run): the Conductor's speed test of the event store's packing, on a
+# worker core with vector instructions (worker-hsde, in the place of an engine) and on core 0 without. Never with an engine.
+hsdeprobe = ["dep:hsde-store"]
 # Bench (CM5): a 4 KiB block of the eMMC storage volume in one CMD25 (was eight CMD24); measured by [P-stor-lat].
 stormulti = ["storsvc", "arch-aarch64/emmc-wmulti"]
 # The storage gates and the live storage path ask the engine to hold changes to the tree and write a path at a
@@ -572,6 +599,9 @@ devcounts = ["newplace"]
 # BENCH ONLY (Neuro doc 135, operator go 2026-12-29): a renewed Shield list (RBLOCK.TXT / RALLOW.TXT) under a key that signs
 # lists and nothing else (HEQK_LIST_PUBKEY), asked after the operator's list. About 2.1 MiB of tables. Gate [P-listkey].
 listkey = ["netsvc"]
+# Operator 2026-12-29 (bench): new IPv6 TCP connections of each source counted against the IPv4 limit of 400 a second. Rule
+# 154, report only: nothing is dropped. kernel/src/conn6.rs, gate [P-conn6]. Not in tools/ci/shipping-features.txt.
+conn6 = []
 appersist = ["apmc", "p15-write", "securechannel"]
 # BENCH-ONLY: the two-boot A/B commit proof on the CM5 eMMC ([P15-abcommit-metal]). Rewrites
 # config.txt/tryboot.txt every boot — never shipped; reflash the production image afterwards.

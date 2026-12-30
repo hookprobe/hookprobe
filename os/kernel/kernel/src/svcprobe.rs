@@ -119,6 +119,7 @@ pub fn selftest() -> bool {
 
 /// The local UDP port of the resolver probe (beside `wanntp::NTP_PORT_LOCAL`).
 pub const DNS_PORT_LOCAL: u16 = 39_153;
+const _: () = assert!(DNS_PORT_LOCAL < arch_aarch64::nat::EXT_BASE);
 /// One target resolved per period; the four targets cover every chain, so each is seen once a minute.
 pub const PERIOD_MS: u64 = 15_000;
 /// The resolver's last accepted answer counts as fresh for two periods plus slack (one lost reply is tolerated).

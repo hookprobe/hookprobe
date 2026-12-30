@@ -4,7 +4,7 @@
 The shipping feature set is `tools/ci/shipping-features.txt` (the one source of truth for CI, release and the
 factory). Cargo features are additive and imply others, so a check of the LIST alone is not enough: this resolves
 every crate's enabled features for that set (`cargo tree --format '{p} |{f}|'`) and fails when any development-only
-feature of ANY crate in the graph is active — a bench transport, a debug shell extra, a seeded test path, a
+feature of ANY crate in the graph is active, or a `kernel` feature outside the allow-list — a bench transport, a debug shell extra, a seeded test path, a
 self-rebooting or manufacturing-only build, a bench diagnostic.
 
     tools/ci/shipping_guard.py                    resolve with cargo (run from anywhere in the repo)
@@ -26,6 +26,10 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 # notes in os/kernel/kernel/Cargo.toml and os/kernel/arch-aarch64/Cargo.toml.
 FORBIDDEN = {
     "hsh-dev": "development shell extras",
+    "qemu-itest": "QEMU integration-test profile (virtio-rng entropy)",
+    "plainmc": "Mission Control over plain HTTP without a certificate (QEMU tests only)",
+    "swifi": "software fault-injection campaign ([P-swifi], QEMU)",
+    "wasmhost": "Wasm-host beachhead and its QEMU gate (not in the release product)",
     "mboxdiag": "bench boot print of the firmware clock / throttle queries",
     "securechannel-selftest": "seeded / deterministic secure-channel entropy and test keys",
     "securechannel-host-responder": "seeded responder static (host PoP / responder-sim only)",
@@ -34,6 +38,7 @@ FORBIDDEN = {
     "wifi-pmkid-noexpire": "PMKID never-expire bench mode (REL-08)",
     "p15-bench": "eMMC write self-tests that clobber production LBAs",
     "scsigate": "QEMU gate of the cloud disk: writes a test partition at every start",
+    "vmgate": "QEMU gates of a cloud machine: the root secret is made from the clock",
     "crashtest": "deliberate kernel panic (metal test J10)",
     "wdtest": "deliberate watchdog hang (PS-36 metal: the journal across a watchdog reset)",
     "rngfault": "TRNG fault injection (cleanroom rng200 leaf; returns None or a predictable word while a fault is set)",
@@ -60,7 +65,9 @@ FORBIDDEN = {
     "ctlwatch": "Mirai control-channel signs, bench counters (Neuro docs 113/114)",
     "wlstat": "Wi-Fi leave and connected-time counters on the console (Neuro doc 120)",
     "listkey": "a renewed Shield list under a key of its own, no floor under its number yet (Neuro doc 135)",
+    "conn6": "new IPv6 connections counted against the IPv4 limit, report only, until traffic is measured (rule 154)",
     "devcounts": "missing names and answered places per device, bench counters (Neuro docs 123 to 125)",
+    "devnum": "lasting device numbers for the event store, not yet proven on the CM5 (KR-15)",
     "actlog": "the lasting record of who did what, not yet proven on the CM5 (ADR 0092 D8)",
     "newplace": "uploads to a place a device never used, bench counters (Neuro doc 122)",
     "wifiheal-bench": "Wi-Fi self-heal metal trigger (injects a synthetic TX freeze / FWHALT)",
@@ -114,7 +121,9 @@ FORBIDDEN = {
     "apgolden": "[AP-GOLDEN] bench: the golden window answered from an access point image (embeds the golden window and answer; pulls apmodel)",
     "apgoldjob": "[AP-GOLDJOB] bench: the golden window as a Conductor job from an access point image (pulls apgolden)",
     "planner": "[PLANNER] bench: the incident view's explanation by the device's own model (pulls apmodel, the test-key model)",
+    "apps": "[APPS] bench: programs that people install (ADR 0095), run with exactly the rights of their signed package",
     "httplens": "[HTTPLENS] bench: Neuro's web rules v5 over request heads in el0-httplens, observe-only (operator go 2026-12-09: bench only)",
+    "iamsrv": "[IAM] bench: el0-iam, the isolated sign-in server, with its self-test at every boot; nobody signs in with it (ADR 0092 D1, operator 2026-12-29)",
     "storsvc": "[STORSVC] bench, QEMU only: the EL0 storage service ABI (K6 / K7 / K8 step 1) with the exerciser el0-stor (operator go 2026-12-11)",
     "htpwire": "bench, QEMU only: HTP v2 session layer (htp-wire) beside the kernel record layer, seeded test keys (operator 2026-12-13: bench only first)",
     "htpframe": "bench: HTP v2 framing on the built record layer and handshake (operator 2026-12-13: bench only first)",
@@ -123,10 +132,21 @@ FORBIDDEN = {
     "helplost": "[P-model-lost] bench: core 0 changes a running worker's tables to make a helper fault inside a piece",
     "arena-kq": "QEMU gate only: 8 MiB worker arenas for the K-quant gate model of [P-model-product] (32 MiB of .bss)",
     "lendhelp": "[P-model-lend] bench: an engine helper on a core that hosts the EL0 probe task",
+    "hsdeprobe": "KR-13 bench: the event store's speed test at the start of an access point image",
     "membw": "[P-model-membw] bench: sustained read bandwidth on the worker cores; adds a worker read job with no window check",
     "modeltwo": "KR-6 bench: two resident models and one arena on the lead worker (second model window and volume); rides on the enginepair pair",
     "txasync-bench": "ADR 0067 E2 bench: the [P-txasync] measurement, a 2x2000-frame inert broadcast burst on the WAN 150 s after boot",
     "gem-bna-test": "MVP plan B4 bench: holds the WAN GEM RX ring 3 s on a trigger frame and bounces NCR.RE (BNA injection)",
+}
+
+# Allow-list for the `kernel` crate: the features of the shipping set and of `prod-mc` (with what they imply), and
+# `p10bt` (the documented Bluetooth sensor add-on of `prod`). Any other kernel feature is refused until it is named
+# here, so a new bench feature cannot ship by being left out of FORBIDDEN.
+ALLOWED_KERNEL = {
+    "apmc", "apmode", "appersist", "ari", "cleanroom-drivers", "cm5", "conring", "credit-probe", "ctl-kick-fast",
+    "el0stream", "emmchs", "eth1-rx-ack", "gem-async-tx", "hboot", "hsh", "idle-deep", "mcserve", "mctls", "netsvc",
+    "neuro", "p10bt", "p15-write", "prod", "prod-full", "prod-mc", "securechannel", "smp", "wifi-bigrx",
+    "wifi-bigtx", "wifi-pmkid-fix", "wpa3",
 }
 
 LINE = re.compile(r"^([A-Za-z0-9_\-]+) v\S+.*?\|([A-Za-z0-9_,\-]*)\|")
@@ -195,7 +215,7 @@ def test_key_gating(main_rs):
 
 
 def violations(pairs):
-    return sorted((c, f) for c, f in pairs if f in FORBIDDEN)
+    return sorted((c, f) for c, f in pairs if f in FORBIDDEN or (c == "kernel" and f not in ALLOWED_KERNEL))
 
 
 def main(argv=None):
@@ -215,7 +235,7 @@ def main(argv=None):
         return 2
     bad = violations(pairs)
     for c, f in bad:
-        print(f"shipping-guard: FAIL {c} feature \"{f}\" is active in the shipping flavour — {FORBIDDEN[f]}")
+        print(f"shipping-guard: FAIL {c} feature \"{f}\" is active in the shipping flavour — {FORBIDDEN.get(f, 'not on the release allow-list')}")
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     key_bad = test_key_gating(os.path.join(root, "os/kernel/kernel/src/main.rs"))
     for b in key_bad:

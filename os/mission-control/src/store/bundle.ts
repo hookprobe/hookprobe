@@ -17,11 +17,24 @@ export const bundleGen = () => Math.max(configView()?.generation ?? 0, configVie
 export const deviceIdHex = () => { const h = anchorView()?.device_id; return h && /^[0-9a-f]{32}$/i.test(h) && /[1-9a-f]/i.test(h) ? h : ''; };
 export const deviceIdBytes = () => (deviceIdHex() ? Uint8Array.from(deviceIdHex().match(/../g)!, (x) => parseInt(x, 16)) : new Uint8Array(16));
 
+/** Sections in force whose content the device did not send. A new bundle would leave them out, and so remove them. */
+export function unreported(): ('internet' | 'Wi-Fi' | 'firewall')[] {
+  const c = configView(), s = c?.sections;
+  return [...(s?.wan?.present && !c?.wan_keys ? ['internet' as const] : []), ...(s?.wifi?.present && !c?.wifi_keys ? ['Wi-Fi' as const] : []), ...(s?.policy?.present && !c?.policy_text ? ['firewall' as const] : [])];
+}
+
+/** The generation for a single signed file: above the active one and above the oldest the device still takes. */
+export function nextGeneration(type: 'wan' | 'wifi'): number {
+  const f = anchorView()?.floors?.[type];
+  return Math.max(uploadView()?.types.find((t) => t.type === type)?.generation ?? 0, ...(typeof f === 'number' ? [f] : f ? [f.current, f.floor] : [])) + 1;
+}
+
 /** Why a home user cannot change the Wi-Fi from the simple sheet right now ('' = they can). */
 export function wifiBlock(): string {
   const a = anchorView(), k = ownerKey();
   if (!takesBundles()) return 'This device does not take signed settings over the network yet.';
   if (bundleInForce() && !configView()?.sections) return 'This device does not report its settings in force, so the change has to be made in the advanced editor.';
+  if (unreported().length) return `This device did not send its ${unreported().join(' and ')} settings, so a change from here would remove them. Change the Wi-Fi with a signed file made offline instead.`;
   if (unknownKeys(configView()?.wan_keys, WAN_KEYS).length || unknownKeys(configView()?.wifi_keys, WIFI_KEYS).length)
     return 'This device has settings this screen cannot keep, so a change from here would remove them. Change the Wi-Fi with a signed file made offline instead.';
   if (!a?.owner_enrolled) return 'Wi-Fi changes are signed with your signing key, and this device does not trust one yet.';

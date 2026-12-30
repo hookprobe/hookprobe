@@ -10,14 +10,15 @@
  */
 import { type Component, For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 import {
-  qsecbit, qsecbitShown, qsecbitGauge, heartbeatShown, setHeartbeat, protectionStatus, lastCheckedAt, security, shield, network, substrate,
+  qsecbit, qsecbitShown, qsecbitGauge, heartbeatShown, setHeartbeat, protectionStatus, lastCheckedAt, shield, network, substrate,
 } from '../store/mock';
 import { startLiveUpdates } from '../store/live';
 import { setProView } from '../store/layer';
+import { sourceText } from '../store/sourceName';
 import { dnsLive, startDnsLive } from '../store/dnsLive';
 import { devices } from '../store/obsLive';
-import { incidents } from '../store/investigateLive';
-import { actionsView, refreshActions } from '../store/actions';
+import { queueKnown, queueStatus, toReview } from '../store/investigateLive';
+import { protectiveActions, refreshActions } from '../store/actions';
 import { startStory, todayEvents, hhmm, storySource } from '../store/story';
 import { healthChecked } from '../store/health';
 import AppShell from './AppShell';
@@ -57,6 +58,7 @@ const App: Component = () => {
     void startLiveUpdates().then((live) => {
       if (live || noMotion) return;
       iv = setInterval(() => {
+        if (!sampleMode()) return;
         setHeartbeat((prev) => {
           const next = prev.slice(1);
           const last = next[next.length - 1] ?? 90;
@@ -99,11 +101,14 @@ const App: Component = () => {
   });
 
   // ── Needs you ──────────────────────────────────────────────────────────
-  const open = () => security().openIncidents;
-  const openIncidents = () => incidents().filter((i) => i.status !== 'resolved' && i.status !== 'closed').slice(0, 5);
-  const handled = () => actionsView()?.active ?? [];
+  const open = () => toReview().length;
+  const openIncidents = () => toReview().slice(0, 5);
+  const handled = protectiveActions;
+  /** The device has to say that there is nothing: silence is not good news. */
+  const known = () => sampleMode() || queueKnown();
+  const notKnown = () => (queueStatus() === 'error' ? 'The device did not send its incidents. Trying again.' : 'Checking for incidents…');
 
-  const lead = () => (open() === 0 ? 'Nothing needs you right now.' : `${open()} thing${open() === 1 ? '' : 's'} to look at.`);
+  const lead = () => (!known() ? notKnown() : open() === 0 ? 'Nothing needs you right now.' : `${open()} thing${open() === 1 ? '' : 's'} to look at.`);
 
   // What waits for the operator comes before the pillars; with nothing waiting it is the last thing on the page.
   const needs = () => (
@@ -112,7 +117,7 @@ const App: Component = () => {
         <p class="l0-label">Needs you</p>
         {/* Same wording as before: the browser gate reads it. */}
         <p class="needs-msg">
-          {open() === 0
+          {!known() ? notKnown() : open() === 0
             ? 'Nothing to approve. Everything detected today was handled automatically.'
             : `${open()} incident${open() !== 1 ? 's' : ''} need your review.`}
         </p>
@@ -226,9 +231,9 @@ const App: Component = () => {
           </div>
           <div>
             <p class="l0-label">Open incidents</p>
-            <Show when={openIncidents().length > 0} fallback={<p class="l0-muted">No open incidents.</p>}>
+            <Show when={openIncidents().length > 0} fallback={<p class="l0-muted">{known() ? 'No open incidents.' : notKnown()}</p>}>
               <For each={openIncidents()}>{(i) => (
-                <a class="l0-link-row" href="/investigate/queue">{i.title} · {i.device_ip} · {i.priority} →</a>
+                <a class="l0-link-row" href="/investigate/queue">{i.title} · {sourceText(i.device_ip)} · {i.priority} →</a>
               )}</For>
             </Show>
           </div>

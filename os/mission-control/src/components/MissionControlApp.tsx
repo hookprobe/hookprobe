@@ -18,9 +18,9 @@ import { type Component, For, Show, createMemo, createSignal, onMount } from 'so
 import { qsecbit, qsecbitShown, qsecbitGauge, heartbeatShown, protectionStatus, deployMode, deviceStats, substrate } from '../store/mock';
 import { healthChecked } from '../store/health';
 import { startLiveUpdates } from '../store/live';
-import { incidents, startInvestigateLive } from '../store/investigateLive';
+import { queueKnown, queueStatus, startInvestigateLive, toReview } from '../store/investigateLive';
 import { detections, engines, startDetectLive } from '../store/detectLive';
-import { actionsView, refreshActions } from '../store/actions';
+import { actionsView, protectiveActions, refreshActions } from '../store/actions';
 import { devices } from '../store/obsLive';
 import { networkView, startNetworkLive } from '../store/networkLive';
 import { startStory, storyEvents, hhmm } from '../store/story';
@@ -70,13 +70,14 @@ const MissionControlApp: Component = () => {
   const maxHits = () => Math.max(1, ...engineRows().map((e) => e.hits));
 
   // ── Incidents / actions ──────────────────────────────────────────────
-  const openInc = () => incidents().filter((i) => i.status !== 'resolved' && i.status !== 'closed');
+  const openInc = toReview;
+  const incKnown = () => sample() || queueKnown();
   const SAMPLE_INC = [
     { id: 's1', priority: 'HIGH', title: 'Kitchen camera contacted malware host', when: sampleWhen(CAMERA.isolated) },
     { id: 's2', priority: 'MEDIUM', title: 'Brute force on admin page', when: sampleWhen(SAMPLE_AT.bruteForce) },
     { id: 's3', priority: 'LOW', title: 'New unknown device', when: sampleWhen(SAMPLE_AT.unknownDevice) },
   ];
-  const actions = () => actionsView()?.active ?? [];
+  const actions = protectiveActions;
   const audit = () => (actionsView()?.audit ?? []).filter((a) => a.ok).slice(0, 3);
 
   // ── Infrastructure / performance ─────────────────────────────────────
@@ -156,7 +157,7 @@ const MissionControlApp: Component = () => {
             </Show>
             <span class="pcard-note">
               {sample() ? '3 escalated · 20 fixed on its own · avg confidence 91%'
-                : `${openInc().length} open incident${openInc().length === 1 ? '' : 's'} · ${actions().length} protective action${actions().length === 1 ? '' : 's'} in force`}
+                : !incKnown() ? 'Checking for incidents…' : `${openInc().length} open incident${openInc().length === 1 ? '' : 's'} · ${actions().length} protective action${actions().length === 1 ? '' : 's'} in force`}
             </span>
           </button>
 
@@ -173,10 +174,10 @@ const MissionControlApp: Component = () => {
 
           <div class="pcard span-6">
             <button class="tab" style={{ padding: 0, 'min-height': '24px', 'text-align': 'left' }} onClick={() => setOpen('incidents')}>
-              <span class="l0-label">Active incidents · {sample() ? 3 : openInc().length}</span>
+              <span class="l0-label">Active incidents · {sample() ? 3 : incKnown() ? openInc().length : '—'}</span>
             </button>
             <Show when={sample()} fallback={
-              <Show when={openInc().length > 0} fallback={<span class="pcard-note">No open incidents.</span>}>
+              <Show when={openInc().length > 0} fallback={<span class="pcard-note">{incKnown() ? 'No open incidents.' : queueStatus() === 'error' ? 'The device did not send its incidents. Trying again.' : 'Checking for incidents…'}</span>}>
                 <For each={openInc().slice(0, 4)}>{(i) => (
                   <a class="prow" href={incidentHref(i.id)} style={{ 'text-decoration': 'none', color: 'inherit' }}>
                     <span><span class={`sev sev--${i.priority.toLowerCase()}`}>{i.priority}</span>{i.title}</span>

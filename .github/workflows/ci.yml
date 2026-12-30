@@ -86,13 +86,10 @@ jobs:
             os/kernel/iam -> target/ci
             os/kernel/idhost -> target/ci
             onboarding/enrollment/responder-sim -> target/ci
-            onboarding/enrollment/superpop -> target/ci
             os/kernel/idstore -> target/ci
-            onboarding/identity-store -> target/ci
             os/build/heqk-sign -> target/ci
             os/conductor -> target/ci
             os/rf -> target/ci
-            os/apps -> target/ci
       - run: tools/ci/gates.sh g1
         env:
           CI_BASE_REF: ${{ github.base_ref && format('origin/{0}', github.base_ref) || '' }}
@@ -127,7 +124,7 @@ jobs:
         continue-on-error: true
         run: |
           got="$(python3 -I tools/ci/pr_scope.py --base "$CI_SCOPE_BASE" --why)"; [ -n "$got" ] || exit 1   # no answer: everything
-          case " $got " in *" ui "*|*" device "*|*" identity "*) ;; *) echo "skip=true" >> "$GITHUB_OUTPUT";; esac
+          case " $got " in *" ui "*|*" device "*) ;; *) echo "skip=true" >> "$GITHUB_OUTPUT";; esac
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31   # master; toolchain = os/kernel/rust-toolchain.toml pin
         if: steps.scope.outputs.skip != 'true'
         with:

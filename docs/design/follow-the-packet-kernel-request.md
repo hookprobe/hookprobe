@@ -2,7 +2,7 @@
 
 - **To:** the owner of `os/kernel` (HomePods).
 - **From:** the Mission Control session, for [follow-the-packet.md](follow-the-packet.md).
-- **Date:** 2026-12-29. Line numbers checked against `main` at `97f02fba4`.
+- **Date:** 2026-12-29, K8 added 2026-12-30. Line numbers checked against `main` at `97f02fba4`, those of K8 at `2ccad9ce9`.
 - **Status:** Request. Not agreed, not started. No kernel file is changed by this.
 - **Aligned with** K-NIR's review (#3312, ADR 0089 A6.3b and A6.3c in #3314) and the Conductor's KR-15.
 
@@ -13,7 +13,8 @@ The page works without any of this and says "not reported" where a field is miss
 | 1 | **K2**, protocol, source port and connection of a detection | K-NIR: it helps the graph most. A guessed join becomes a seen one. It also touches the record that HSDE takes in (KR-15, question 3), so both are better decided once |
 | 2 | **K1**, facts already held on `/api/flows` | The most for the least: every value is already in the NAT table |
 | 3 | **K7**, who else used this address or name | Needs the graph server in the image; goes with that work |
-| 4 | K3, K4, K5 | Each closes one gap in the picture |
+| 4 | **K8**, sources and numbers that mean the same tomorrow | The page has a way round each part, but no page can bring the address back |
+| 5 | K3, K4, K5 | Each closes one gap in the picture |
 | Last | K6 | Only for the time before the graph routes ship, see there |
 
 ## K1. Four facts already held, on `/api/flows`
@@ -79,6 +80,23 @@ Today it can only say that there may be more. The page asks this route once for 
   was said or joined (D2).
 - Devices as `/api/devices` names them, not as slots. A device whose lease is younger than the record is not named, as in A4.
 - Stated as `"graph_users": true` in `/api/capabilities`, like `graph_explain`.
+
+## K8. Sources and numbers that mean the same tomorrow
+
+Four small parts, each useful alone. The page works around all of them today.
+
+1. **The address of an IPv6 source.** `src_ip` carries a number of the kernel's own that looks like an address: 240.0.0.0/5 for an internet
+   source, 248.0.0.0/5 for a device that uses IPv6 only (`v6_peer`, `v6_only` in `srckey.rs`). Nobody can look such an address up. The page now
+   says "IPv6 source no. N". Wanted: the address, or its /64 if the full one is not to be kept, and `src_ipv6: true` for both kinds, so that a
+   reader does not have to know the ranges. An empty `src_ip` with a separate key for the number would be the clearest.
+2. **`src_device` after a restart.** A restored row of an IPv6-only device has lost its hardware address (`V6ONLY` lives in memory), so the
+   device becomes a number that nothing else on the page knows.
+3. **The rule node of `/api/evidence/graph`.** `render_graph` lists the sources of every detection of a rule. For rules whose source field is
+   not an address (`rulecat::src_is_mac_hash`) those are addresses that do not exist. `path_parts` leaves them out already; please do the same
+   there. Until then the page does not ask for these rules.
+4. **Detection numbers.** `next_seq` starts at 0 again with each start, and restored rows are numbered afresh, so `det:heqk:5` in a saved link
+   is another detection tomorrow. The page finds the record by its time and its facts. A number that goes on counting, or a boot number
+   inside the id, would make the id enough. `/api/graph/explain?det=` takes the same number and has the same trouble.
 
 ## Conditions we ask for on all of them
 

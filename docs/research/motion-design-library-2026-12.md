@@ -19,7 +19,7 @@ Every fact about a program or a licence below was read at its source on 2026-12-
 | `film_sound.py`: eight voices, driven by events of the scene | Works | Reused for every example |
 | `film_measure.py`: reads a finished film back | Works, for our own films | Reused to study the films of others |
 | `film_journey.py`: "Follow the Dot", with a device model from the maker's datasheet | Works. In the hands of another session | Read only. The kit takes the device from it, so there is one model |
-| `brand/motion.json`: nine movements, times, sounds | Complete as a proposal. **No movement is approved yet** | Named by the entries, not changed |
+| `brand/motion.json`: nine movements, times, sounds | Complete. The operator approved the nine movements on 2026-12-30; times and sounds beside them are proposed | Named by the entries, not changed |
 | Records with states, seals and a check (ADR 0091) | Works for claims, assets, productions, pages | Extended by two kinds |
 | FigCraft | Works, for flat sketches. It has no space, light, camera or sound | Not used for films |
 
@@ -121,7 +121,7 @@ against 33. It would add 33 packages, and its last release is two years old. Its
 
 | | State |
 |---|---|
-| 29 techniques in six groups | **20 tested:** drawn and looked at. **9 proposed:** five ideas, and four about sound that no person has heard yet. **None approved** |
+| 29 techniques in six groups | **20 tested:** drawn and looked at. **9 proposed:** five ideas, and four about sound that no person has heard yet. The operator approved the first five on 2026-12-30 |
 | Twelve examples: code, film, picture, sound | Built. Two were drawn a second time, and the pictures were identical |
 | 20 references with links | Pages read. No film watched and measured |
 | Seven skills in `.claude/skills/` | Written, and a test checks that what they name exists. Not yet used in real work |

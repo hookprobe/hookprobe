@@ -1,6 +1,6 @@
 {
   "id": "mission-control-reveal",
-  "state": "tested",
+  "state": "approved",
   "version": "0.1.0",
   "name": "The real page",
   "category": "graphics",
@@ -96,5 +96,9 @@
     "with": "Blender 5.3.0",
     "code": "e4bc825c873ebcc4",
     "seen": "It begins at one line of the real page and ends with the whole page, square, with the words Mission Control with sample data below it"
+  },
+  "approval": {
+    "pullRequest": "https://github.com/hookprobe/hookprobe/pull/3334",
+    "seal": "ffb9a4b1f5f0f907"
   }
 }

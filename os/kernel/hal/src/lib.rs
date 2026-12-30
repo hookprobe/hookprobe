@@ -531,6 +531,59 @@ pub fn glom_split(sup: &[u8], subl: &[u16], out: &mut [GlomSub; GLOM_MAX_SUBS]) 
 // ── Internet checksum (RFC 1071) + IPv4 pseudo-header sum — pure, shared by the Wi-Fi driver,
 // the NAT engine and the QEMU self-tests. ──
 
+/// SipHash-2-4 (Aumasson & Bernstein) of `b` under the key (`k0`, `k1`).
+pub fn siphash24(k0: u64, k1: u64, b: &[u8]) -> u64 {
+    let mut v = [k0 ^ 0x736f_6d65_7073_6575, k1 ^ 0x646f_7261_6e64_6f6d, k0 ^ 0x6c79_6765_6e65_7261, k1 ^ 0x7465_6462_7974_6573];
+    fn round(v: &mut [u64; 4]) {
+        v[0] = v[0].wrapping_add(v[1]);
+        v[1] = v[1].rotate_left(13) ^ v[0];
+        v[0] = v[0].rotate_left(32);
+        v[2] = v[2].wrapping_add(v[3]);
+        v[3] = v[3].rotate_left(16) ^ v[2];
+        v[0] = v[0].wrapping_add(v[3]);
+        v[3] = v[3].rotate_left(21) ^ v[0];
+        v[2] = v[2].wrapping_add(v[1]);
+        v[1] = v[1].rotate_left(17) ^ v[2];
+        v[2] = v[2].rotate_left(32);
+    }
+    let (words, r) = b.as_chunks::<8>();
+    for c in words {
+        let m = u64::from_le_bytes(*c);
+        v[3] ^= m;
+        round(&mut v);
+        round(&mut v);
+        v[0] ^= m;
+    }
+    let mut last = [0u8; 8];
+    last[..r.len()].copy_from_slice(r);
+    let m = u64::from_le_bytes(last) | ((b.len() as u64 & 0xff) << 56);
+    v[3] ^= m;
+    round(&mut v);
+    round(&mut v);
+    v[0] ^= m;
+    v[2] ^= 0xff;
+    for _ in 0..4 {
+        round(&mut v);
+    }
+    v[0] ^ v[1] ^ v[2] ^ v[3]
+}
+
+#[cfg(test)]
+mod siphash_tests {
+    /// Key 00..0f, message 00..n-1. Length 15 is the worked example of the SipHash paper (appendix A).
+    #[test]
+    fn siphash24_gives_the_reference_values() {
+        let (k0, k1) = (0x0706_0504_0302_0100, 0x0f0e_0d0c_0b0a_0908);
+        let m: [u8; 23] = core::array::from_fn(|i| i as u8);
+        for (n, want) in [
+            (0, 0x726f_db47_dd0e_0e31u64), (1, 0x74f8_39c5_93dc_67fd), (7, 0xab02_00f5_8b01_d137), (8, 0x93f5_f579_9a93_2462),
+            (15, 0xa129_ca61_49be_45e5), (16, 0x3f2a_cc7f_57c2_9bdb), (23, 0xa80c_038c_cd5c_cec8),
+        ] {
+            assert_eq!(super::siphash24(k0, k1, &m[..n]), want, "length {n}");
+        }
+    }
+}
+
 /// One's-complement checksum of `data` starting from the partial sum `init`.
 pub fn inet_csum(data: &[u8], init: u32) -> u16 {
     let mut sum = init;
@@ -1092,6 +1145,15 @@ pub mod nop;
 /// `workload` feature (the host tests always build it).
 #[cfg(any(test, feature = "workload"))]
 pub mod workload;
+/// KR-15: a number for each device that outlives a restart (bench `devnum`).
+#[cfg(any(test, feature = "devnum"))]
+pub mod devnum;
+/// ADR 0095: a program that people install, and the rights its signed package gives it (bench `apps`).
+#[cfg(any(test, feature = "apps"))]
+pub mod apps;
+/// ADR 0095: the memory of an installed program and what it exchanges with the kernel (bench `apps`).
+#[cfg(any(test, feature = "apps"))]
+pub mod appabi;
 /// ADR 0061 M3/D3 (gap PS-27): the runtime frame pool's free bitmap. Behind the `framemap` feature (the kernel's bench
 /// `framefree`); the host tests always build it.
 #[cfg(any(test, feature = "framemap"))]
@@ -1117,6 +1179,9 @@ pub mod ridtap;
 /// `docs/storage/kernel-interface-requirements.md` K6 / K7 / K8. The host tests always build it.
 #[cfg(any(test, feature = "storsvc"))]
 pub mod storabi;
+/// The call ABI of `el0-iam`, the isolated sign-in server (bench feature `iamsrv`, ADR 0092 D1). The host tests always build it.
+#[cfg(any(test, feature = "iamsrv"))]
+pub mod iamabi;
 /// P4 model phase 2 (PR #1838): segment geometry from the HNX header and the GB3 worker-arena planner (pure).
 /// Behind the `model` feature (the host tests always build it).
 #[cfg(any(test, feature = "model"))]

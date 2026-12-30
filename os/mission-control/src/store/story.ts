@@ -12,6 +12,7 @@ import { substrate } from './mock';
 import { CAMERA, SAMPLE_AT } from './sampleClock';
 import { healthChecked } from './health';
 import { incidentHref } from './routes';
+import { sourceText } from './sourceName';
 
 export type StoryCat = 'Security' | 'Devices' | 'Shield' | 'Network';
 export interface StoryEvent { ts: number; cat: StoryCat; title: string; sub: string; href: string; id: string }
@@ -36,7 +37,7 @@ function devName(d: { label?: string | null; mdns_name?: string | null; hostname
 const live = createMemo<StoryEvent[]>(() => {
   const out: StoryEvent[] = [];
   for (const i of incidents()) {
-    out.push({ id: `inc-${i.id}`, ts: i.ts, cat: 'Security', title: i.title, sub: `${i.device_ip} · ${i.priority} priority · ${i.status}`, href: incidentHref(i.id) });
+    out.push({ id: `inc-${i.id}`, ts: i.ts, cat: 'Security', title: i.title, sub: `${sourceText(i.device_ip)} · ${i.priority} priority · ${i.status}`, href: incidentHref(i.id) });
   }
   // One line per rule and source (the device already collapses repeats; keep the newest).
   const seen = new Set<string>();
@@ -44,7 +45,7 @@ const live = createMemo<StoryEvent[]>(() => {
     const k = `${d.rule_id}|${d.src_ip}`;
     if (seen.has(k)) continue;
     seen.add(k);
-    out.push({ id: `det-${d.id}`, ts: d.ts, cat: 'Security', title: d.rule_msg, sub: `${d.src_ip} → ${d.dst_ip}${d.dst_port ? `:${d.dst_port}` : ''}`, href: '/detect/feed' });
+    out.push({ id: `det-${d.id}`, ts: d.ts, cat: 'Security', title: d.rule_msg, sub: `${sourceText(d.src_ip, d.src_device)} → ${d.dst_ip}${d.dst_port ? `:${d.dst_port}` : ''}`, href: '/detect/feed' });
   }
   for (const d of devices()) {
     if (!d.first_seen) continue;

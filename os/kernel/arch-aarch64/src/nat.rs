@@ -3,28 +3,34 @@
 //! eth1-LAN side (10.99.0.0/24, heqk = 10.99.0.1) and the end0 WAN lease.
 //!
 //! Shape (uplink/NAT deep review 2026-09-11, B3/B4/B5): a fixed table of `N` entries
-//! keyed on (proto, inside ip, inside port-or-icmp-id); the OUTSIDE port/id is simply
-//! `EXT_BASE + index`, so the reverse lookup is O(1) and never needs a hash. Every
+//! keyed on (proto, inside ip, inside port-or-icmp-id); the OUTSIDE port/id comes from a keyed
+//! PRF (its key from the hardware TRNG) and is resolved back through `OWNER` (O(1), no hash). Every
 //! rewrite recomputes the IPv4 + L4 checksums in full (segments are small — the SDIO
 //! data path caps a WiFi-bound frame at ~496 B, so the TCP MSS is clamped on every SYN
 //! / SYN-ACK crossing the WiFi leg). TTL is decremented (drop at ≤1). GEM RX frames
 //! carry the 4-byte FCS (NCFGR bit 17 not set): the inbound path trims to the IPv4
-//! total length before forwarding. Entries expire by `last` (cntpct) and are LRU-
-//! evicted when full.
+//! total length before forwarding. Entries expire by `last` (cntpct); a full table gives up
+//! the longest idle entry in reach, and a client that holds more than half of it pays with its own.
 
 use hal::{csum_adjust, inet_csum, pseudo_sum};
 
 /// Concurrent IPv4 mappings (audit 2026-11-10 A7: a household's phones, TVs and IoT easily hold more than
 /// the old 256 flows; the forward lookup is hashed, so the size no longer costs per-packet time).
 const N: usize = 4096;
+/// The table's size (the connection table the saturation event is keyed on).
+pub const TABLE_SLOTS: usize = N;
 /// Remote addresses one mapping remembers (address-dependent filtering, RFC 4787 §5). Audit F6 (2026-12-10): 4 lost
 /// inbound for P2P / ICE with more peers (a client probes several candidates from one socket). 8 keeps the
 /// filtering (never endpoint-independent) and costs 16 bytes per entry: 96 B x 4096 = 384 KiB of .bss (was 320).
 pub const REMOTES: usize = 8;
 /// Forward index: open addressing over `HN` buckets (load <= 50 %), value = entry index + 1 (0 = empty).
 const HN: usize = 2 * N;
-/// First outside port / ICMP id; entry `i` owns `EXT_BASE + i`.
+/// First outside port / ICMP id; they run from here to 65535.
 pub const EXT_BASE: u16 = 40000;
+const PORTS: usize = 65536 - EXT_BASE as usize;
+/// Lists of mappings per inside station. A station is its Ethernet address, however many IP addresses it sends from; the
+/// list is a keyed hash of it (`station`), so two stations share one with a chance of 1 in `CLIENTS`.
+const CLIENTS: usize = 1024;
 /// Largest ethernet frame the WiFi data path can SEND to a station: one byte-mode CMD53
 /// (512 B) minus the 16-B SDPCM/BDC header. RX now takes full-MTU frames (chunked remainder
 /// reads, proven on metal); TX beyond this must wait for a proven block-mode CMD53 —
@@ -102,6 +108,19 @@ static mut FRESH: u16 = 0;
 static mut FREE: [u16; N] = [0; N];
 static mut NFREE: u16 = 0;
 static mut HAND: u16 = 0;
+/// The outside port of the mapping in slot `i` (0 = none), and the reverse: slot + 1 holding port `EXT_BASE + p`.
+static mut XPORT: [u16; N] = [0; N];
+static mut OWNER: [u16; PORTS] = [0; PORTS];
+/// The list slot `i` is in (its station may change its Ethernet address meanwhile).
+static mut SLOT_CL: [u16; N] = [0; N];
+/// Each station's mappings, oldest first: how many, the ends of its list, and the links (slot + 1, 0 = none).
+static mut CL_N: [u16; CLIENTS] = [0; CLIENTS];
+/// The client that holds more than half of the table, + 1 (0 = none; there can be only one).
+static mut HOG: u16 = 0;
+static mut CL_HEAD: [u16; CLIENTS] = [0; CLIENTS];
+static mut CL_TAIL: [u16; CLIENTS] = [0; CLIENTS];
+static mut NEXT: [u16; N] = [0; N];
+static mut PREV: [u16; N] = [0; N];
 
 /// Forget every mapping (the boot self-tests, which own the table before any traffic).
 fn reset_all() {
@@ -113,7 +132,174 @@ fn reset_all() {
         FRESH = 0;
         NFREE = 0;
         HAND = 0;
+        (*core::ptr::addr_of_mut!(XPORT)).fill(0);
+        (*core::ptr::addr_of_mut!(OWNER)).fill(0);
+        (*core::ptr::addr_of_mut!(CL_N)).fill(0);
+        HOG = 0;
+        (*core::ptr::addr_of_mut!(CL_HEAD)).fill(0);
+        (*core::ptr::addr_of_mut!(CL_TAIL)).fill(0);
     }
+}
+
+/// The list of the station with Ethernet address `mac`.
+fn station(mac: &[u8; 6]) -> usize {
+    let k = unsafe { HKEY };
+    (hal::siphash24(k[0], k[1], mac) % CLIENTS as u64) as usize
+}
+
+// SAFETY of the statics below: the NAT's single writer (the forwarding path on core 0), as TABLE.
+
+/// Put slot `i` at the young end of client `c`'s list.
+fn link(i: usize, c: usize) {
+    unsafe {
+        let (next, prev) = (&mut *core::ptr::addr_of_mut!(NEXT), &mut *core::ptr::addr_of_mut!(PREV));
+        let (head, tail) = (&mut *core::ptr::addr_of_mut!(CL_HEAD), &mut *core::ptr::addr_of_mut!(CL_TAIL));
+        SLOT_CL[i] = c as u16;
+        next[i] = 0;
+        prev[i] = tail[c];
+        match tail[c] {
+            0 => head[c] = i as u16 + 1,
+            t => next[t as usize - 1] = i as u16 + 1,
+        }
+        tail[c] = i as u16 + 1;
+        CL_N[c] += 1;
+        if CL_N[c] as usize > N / 2 {
+            HOG = c as u16 + 1;
+        }
+    }
+}
+
+fn unlink(i: usize, c: usize) {
+    unsafe {
+        let (next, prev) = (&mut *core::ptr::addr_of_mut!(NEXT), &mut *core::ptr::addr_of_mut!(PREV));
+        let (head, tail) = (&mut *core::ptr::addr_of_mut!(CL_HEAD), &mut *core::ptr::addr_of_mut!(CL_TAIL));
+        match prev[i] {
+            0 => head[c] = next[i],
+            p => next[p as usize - 1] = next[i],
+        }
+        match next[i] {
+            0 => tail[c] = prev[i],
+            n => prev[n as usize - 1] = prev[i],
+        }
+        CL_N[c] -= 1;
+        if HOG as usize == c + 1 && CL_N[c] as usize <= N / 2 {
+            HOG = 0;
+        }
+    }
+}
+
+/// Take slot `i`'s used mapping out of the index, its outside port and its client's list.
+fn detach(t: &[Entry; N], i: usize) {
+    index_remove(t, i);
+    unsafe {
+        let x = XPORT[i];
+        if x >= EXT_BASE {
+            OWNER[(x - EXT_BASE) as usize] = 0;
+            XPORT[i] = 0;
+        }
+    }
+    unlink(i, unsafe { SLOT_CL[i] } as usize);
+}
+
+/// Drop the mapping in slot `i` and free the slot.
+fn release(t: &mut [Entry; N], i: usize) {
+    detach(t, i);
+    t[i] = EMPTY;
+    unsafe {
+        (*core::ptr::addr_of_mut!(FREE))[NFREE as usize] = i as u16;
+        NFREE += 1;
+    }
+}
+
+/// The slot holding outside port `ext`.
+fn slot_of_port(ext: u16) -> Option<usize> {
+    let p = ext.checked_sub(EXT_BASE)? as usize;
+    (unsafe { OWNER[p] } as usize).checked_sub(1)
+}
+
+/// Give slot `i` an unused outside port. An outside sender cannot predict it from earlier ones: it is SipHash-2-4 of
+/// a counter under a key from the TRNG, taken once (`key_once`), so a new flow never waits for the generator. Without
+/// a key the search starts at the slot's own number (a mapping is still made: forwarding does not stop).
+fn port_take(i: usize) {
+    unsafe {
+        let mut p = i;
+        if KEYED {
+            PCTR = PCTR.wrapping_add(1);
+            p = (hal::siphash24(PKEY[0], PKEY[1], &PCTR.to_le_bytes()) % PORTS as u64) as usize;
+        }
+        while OWNER[p] != 0 {
+            p = (p + 1) % PORTS;
+        }
+        OWNER[p] = i as u16 + 1;
+        XPORT[i] = EXT_BASE + p as u16;
+    }
+}
+
+/// A mapping without a packet for this long counts as at rest (`victim`), seconds.
+const REST_S: u64 = 5;
+
+/// The slot to reuse on a full table, at most `SWEEP` entries examined: an expired one from the rotating hand; else, of
+/// the entries seen, one at rest that was reset or never answered; else the least recently used. So a connection in
+/// use stays while an idle one is in reach, whoever holds how many. One exception: while a station holds more than half
+/// of the table, the entry is taken from its own oldest, so no station can push the others out, from however many
+/// addresses it sends. (Several stations together still can: the table is shared.)
+fn victim(t: &[Entry; N], now: u64, st: &mut NatStats, scanned: &mut u32) -> usize {
+    let expired = |e: &Entry| now.wrapping_sub(e.last) > timeout(e.proto);
+    let rest = ticks_secs(REST_S);
+    let rank = |e: &Entry| {
+        let done = e.tcp & (TCP_RST_IN | TCP_RST_OUT) != 0 || e.bytes_in == 0;
+        (!(done && now.wrapping_sub(e.last) > rest), e.last)
+    };
+    let (hand, hog) = unsafe { (HAND as usize, HOG as usize) };
+    let reach = if hog == 0 { SWEEP } else { SWEEP / 2 };
+    let mut pick = hand;
+    for k in 0..reach {
+        let i = (hand + k) % N;
+        *scanned += 1;
+        if expired(&t[i]) {
+            unsafe { HAND = ((i + 1) % N) as u16 };
+            return i;
+        }
+        if rank(&t[i]) < rank(&t[pick]) {
+            pick = i;
+        }
+    }
+    if hog == 0 {
+        unsafe { HAND = ((pick + 1) % N) as u16 };
+        st.table_evict += 1;
+        return pick;
+    }
+    unsafe { HAND = ((hand + reach) % N) as u16 };
+    let c = hog - 1;
+    let mut seen = [0u16; SWEEP / 2];
+    let (mut n, mut best) = (0, 0);
+    let mut cur = unsafe { CL_HEAD[c] };
+    while cur != 0 && n < seen.len() {
+        let i = cur as usize - 1;
+        seen[n] = i as u16;
+        *scanned += 1;
+        if rank(&t[i]) < rank(&t[seen[best] as usize]) {
+            best = n;
+        }
+        n += 1;
+        cur = unsafe { NEXT[i] };
+    }
+    // the ones kept go to the young end, so the next search looks further
+    for (k, &i) in seen[..n].iter().enumerate() {
+        if k != best {
+            unlink(i as usize, c);
+            link(i as usize, c);
+        }
+    }
+    let i = seen[best] as usize;
+    st.table_evict += !expired(&t[i]) as u32;
+    i
+}
+
+/// Live (not expired at `now`) mappings. Walks the table: for a periodic look, not per packet.
+pub fn live_entries(now: u64) -> usize {
+    let t = unsafe { &*core::ptr::addr_of!(TABLE) };
+    t.iter().filter(|e| e.used && now.wrapping_sub(e.last) <= timeout(e.proto)).count()
 }
 static mut CSUM_BYTES: u32 = 0;
 
@@ -122,6 +308,9 @@ static mut CSUM_BYTES: u32 = 0;
 /// client could put thousands of mappings into one run of the index, and every lookup that lands there walks it.
 static mut HKEY: [u64; 2] = [0; 2];
 static mut KEYED: bool = false;
+/// The key and the counter of the outside-port draw (`port_take`); set together with `HKEY`.
+static mut PKEY: [u64; 2] = [0; 2];
+static mut PCTR: u64 = 0;
 
 /// Is the index keyed from the TRNG? (False where there is none, as under QEMU: the mixer is then public.)
 pub fn index_keyed() -> bool {
@@ -134,8 +323,11 @@ fn key_once() {
     #[cfg(feature = "cm5")]
     unsafe {
         if !KEYED && FRESH == 0 {
-            if let (Some(a), Some(b)) = (crate::rng200::next_word_strict(), crate::rng200::next_word_strict()) {
-                HKEY = [a, b];
+            // four words, or none: a generator that fails is asked once, never again per flow
+            let mut w = [0u64; 4];
+            if w.iter_mut().all(|w| crate::rng200::next_word_strict().map(|r| *w = r).is_some()) {
+                HKEY = [w[0], w[1]];
+                PKEY = [w[2], w[3]];
                 KEYED = true;
             }
         }
@@ -274,9 +466,8 @@ fn lookup_or_alloc(proto: u8, in_if: u8, in_mac: &[u8; 6], in_ip: &[u8; 4], in_p
     }
     key_once();
     // A NEW flow (once per mapping, not per packet). ADR 0067 E3: no table scan.
-    //   1. a slot `flush_wan` released, 2. a slot never used yet, 3. the table is full: look at the
-    //   next SWEEP slots from a rotating hand and take the first expired one, else the least recently
-    //   used of those SWEEP. A flood of new flows therefore costs a bounded SWEEP entries each (it was
+    //   1. a slot `flush_wan` released, 2. a slot never used yet, 3. the table is full: `victim`, which looks at no
+    //   more than SWEEP entries. A flood of new flows therefore costs a bounded SWEEP entries each (it was
     //   the whole table, 4,096 entries of ~100 bytes, per new flow).
     let mut scanned = 0u32;
     let i = unsafe {
@@ -287,29 +478,7 @@ fn lookup_or_alloc(proto: u8, in_if: u8, in_mac: &[u8; 6], in_ip: &[u8; 4], in_p
             FRESH += 1;
             FRESH as usize - 1
         } else {
-            let mut pick: Option<usize> = None;
-            let mut oldest = (HAND as usize, u64::MAX);
-            for k in 0..SWEEP {
-                let i = (HAND as usize + k) % N;
-                let e = &t[i];
-                scanned += 1;
-                if now.wrapping_sub(e.last) > timeout(e.proto) {
-                    pick = Some(i); // expired — reusable
-                    break;
-                }
-                if e.last < oldest.1 {
-                    oldest = (i, e.last);
-                }
-            }
-            let i = match pick {
-                Some(i) => i,
-                None => {
-                    st.table_evict += 1;
-                    oldest.0
-                }
-            };
-            HAND = ((i + 1) % N) as u16;
-            i
+            victim(t, now, st, &mut scanned)
         }
     };
     unsafe {
@@ -318,10 +487,12 @@ fn lookup_or_alloc(proto: u8, in_if: u8, in_mac: &[u8; 6], in_ip: &[u8; 4], in_p
         }
     }
     if t[i].used {
-        index_remove(t, i);
+        detach(t, i);
     }
     t[i] = Entry { used: true, proto, in_if, in_mac: *in_mac, in_ip: *in_ip, in_port, last: now, dnat_from: [0; 4], remotes: [[0; 4]; REMOTES], rnext: 0, tcp: 0, dnat_to: [0; 4], first: now, dport: 0, bytes_out: 0, bytes_in: 0, wan: [0; 4] };
     index_insert(proto, in_ip, in_port, i);
+    port_take(i);
+    link(i, station(in_mac));
     st.table_alloc += 1;
     i
 }
@@ -343,14 +514,13 @@ impl Entry {
     }
 }
 
-fn entry_for_ext(proto: u8, ext: u16, now: u64) -> Option<Entry> {
-    let i = (ext as usize).checked_sub(EXT_BASE as usize)?;
-    if i >= N {
-        return None;
-    }
+/// Only a packet from a remote the mapping has sent to counts as use: any other sender cannot keep a mapping alive or
+/// off the reuse order by knowing its port.
+fn entry_for_ext(proto: u8, ext: u16, remote: &[u8], now: u64) -> Option<Entry> {
+    let i = slot_of_port(ext)?;
     let t = unsafe { &mut *core::ptr::addr_of_mut!(TABLE) };
     let e = t[i];
-    if !e.used || e.proto != proto {
+    if !e.used || e.proto != proto || !e.knows(remote) {
         return None;
     }
     if now.wrapping_sub(e.last) > timeout(proto) {
@@ -766,7 +936,7 @@ pub fn outbound_redirect(f: &[u8], in_if: u8, inside_net: &[u8; 3], dns: Option<
         return None;
     }
     let idx = lookup_or_alloc(proto, in_if, &in_mac, &in_ip, in_port, now, st);
-    let ext = EXT_BASE + idx as u16;
+    let ext = unsafe { XPORT[idx] };
     unsafe {
         let t = &mut *core::ptr::addr_of_mut!(TABLE);
         t[idx].dnat_from = match redirect { Some((ap, _)) => ap, None => [0; 4] };
@@ -885,8 +1055,8 @@ pub fn inbound(f: &[u8], wan_ip: &[u8; 4], wan_mac: &[u8; 6], inside_macs: [&[u8
                 return None;
             }
         };
-        let e = match entry_for_ext(qproto, qext, now) {
-            Some(e) if e.knows(&f[q + 16..q + 20]) => e, // the quoted packet went to a remote we talked to
+        let e = match entry_for_ext(qproto, qext, &f[q + 16..q + 20], now) {
+            Some(e) => e, // the quoted packet went to a remote we talked to
             _ => {
                 st.in_drop += 1;
                 return None;
@@ -952,8 +1122,8 @@ pub fn inbound(f: &[u8], wan_ip: &[u8; 4], wan_mac: &[u8; 6], inside_macs: [&[u8
             return None;
         }
     };
-    let e = match entry_for_ext(proto, ext, now) {
-        Some(e) if e.knows(&f[26..30]) => e,
+    let e = match entry_for_ext(proto, ext, &f[26..30], now) {
+        Some(e) => e,
         _ => {
             st.in_drop += 1;
             return None;
@@ -984,7 +1154,7 @@ pub fn inbound(f: &[u8], wan_ip: &[u8; 4], wan_mac: &[u8; 6], inside_macs: [&[u8
         frag_note(f, false, ihl, ip_end, FragTo { ip: e.in_ip, from, mac: e.in_mac, in_if: e.in_if }, now);
         st.frag_fwd = st.frag_fwd.wrapping_add(1);
     }
-    if let Some(i) = (ext as usize).checked_sub(EXT_BASE as usize).filter(|&i| i < N) {
+    if let Some(i) = slot_of_port(ext) {
         let e = unsafe { &mut (*core::ptr::addr_of_mut!(TABLE))[i] };
         e.bytes_in += (ip_end - 14) as u64;
         if proto == 6 && l4 + 14 <= ip_end {
@@ -1012,12 +1182,7 @@ pub fn flush_wan(old: [u8; 4]) -> usize {
     let mut n = 0;
     for i in 0..N {
         if t[i].used && t[i].wan == old {
-            index_remove(t, i);
-            t[i] = EMPTY;
-            unsafe {
-                (*core::ptr::addr_of_mut!(FREE))[NFREE as usize] = i as u16;
-                NFREE += 1;
-            }
+            release(t, i);
             n += 1;
         }
     }
@@ -1112,16 +1277,8 @@ pub fn frag_selftest() -> bool {
     for e in frags().iter_mut() {
         *e = FRAG0;
     }
-    if let Some(i) = (ext as usize).checked_sub(EXT_BASE as usize).filter(|&i| i < N) {
-        let t = unsafe { &mut *core::ptr::addr_of_mut!(TABLE) };
-        if t[i].used {
-            index_remove(t, i);
-            t[i] = EMPTY;
-            unsafe {
-                (*core::ptr::addr_of_mut!(FREE))[NFREE as usize] = i as u16;
-                NFREE += 1;
-            }
-        }
+    if let Some(i) = slot_of_port(ext) {
+        release(unsafe { &mut *core::ptr::addr_of_mut!(TABLE) }, i);
     }
     let pass = first_out && mid_out && overlap && forgotten && c1 && c2 && again && orphan && tcp && odd && stale && first_in && last_in && stranger && counted;
     crate::_print(format_args!(
@@ -1193,16 +1350,8 @@ pub fn peers_selftest() -> bool {
     let evict = more && !from(peer(1), ext, &mut st) && from(peer(REMOTES as u8 + 1), ext, &mut st) && from(peer(2), ext, &mut st);
     // leave nothing behind
     for x in [ext, ext2] {
-        if let Some(i) = (x as usize).checked_sub(EXT_BASE as usize).filter(|&i| i < N) {
-            let t = unsafe { &mut *core::ptr::addr_of_mut!(TABLE) };
-            if t[i].used {
-                index_remove(t, i);
-                t[i] = EMPTY;
-                unsafe {
-                    (*core::ptr::addr_of_mut!(FREE))[NFREE as usize] = i as u16;
-                    NFREE += 1;
-                }
-            }
+        if let Some(i) = slot_of_port(x) {
+            release(unsafe { &mut *core::ptr::addr_of_mut!(TABLE) }, i);
         }
     }
     let pass = one_map && all_in && stranger && no_inherit && evict;
@@ -1377,23 +1526,24 @@ pub fn index_selftest() -> bool {
     let mut st = NatStats::default();
     unsafe { SCAN_MAX = 0 };
     let key = |k: usize| ([10u8, 99, (k >> 8) as u8, k as u8], 1024 + (k % 7000) as u16);
+    let mac = |k: usize| [2u8, 0, 0, 0, (k >> 8) as u8, k as u8]; // each address its own station
     // 1. fill the table: N distinct flows, each gets its own slot, each lookup returns it
     let mut fill = true;
     for k in 0..N {
         let (ip, port) = key(k);
-        let i = lookup_or_alloc(6, 0, &[0; 6], &ip, port, 1000 + k as u64, &mut st);
+        let i = lookup_or_alloc(6, 0, &mac(k), &ip, port, 1000 + k as u64, &mut st);
         fill &= i == k;
     }
     let mut hits = true;
     for k in 0..N {
         let (ip, port) = key(k);
-        hits &= lookup_or_alloc(6, 0, &[0; 6], &ip, port, 1000 + k as u64, &mut st) == k;
+        hits &= lookup_or_alloc(6, 0, &mac(k), &ip, port, 1000 + k as u64, &mut st) == k;
     }
     // 2. 512 new flows on a full table evict the least recently used; the evicted keys are gone,
     //    every other live key still resolves to its own slot
     for k in N..N + 512 {
         let (ip, port) = key(k);
-        let _ = lookup_or_alloc(6, 0, &[0; 6], &ip, port, 100_000 + k as u64, &mut st);
+        let _ = lookup_or_alloc(6, 0, &mac(k), &ip, port, 100_000 + k as u64, &mut st);
     }
     let mut consistent = st.table_evict == 512;
     for i in 0..N {
@@ -1458,12 +1608,84 @@ pub fn index_selftest() -> bool {
     let run_public = run_of([0; 2]);
     let run_keyed = run_of([0x6b8b_4567_327b_23c6, 0x643c_9869_6633_4873]);
     let keyed_spread = run_public >= 2048 && run_public != usize::MAX && run_keyed < 96;
+    // 5. a full table. One client opens three tables' worth of flows: another's idle mappings stay. Then ten clients
+    //    keep opening flows: the connections an eleventh one is using stay, however many it holds.
+    let t0 = ticks_secs(1000);
+    let mut st = NatStats::default();
+    reset_all();
+    let new = |ip: u8, port: usize, at: u64, st: &mut NatStats| lookup_or_alloc(6, 0, &[2, 0, 0, 0, 0, ip], &[10, 99, 0, ip], port as u16, at, st);
+    for k in 0..10 {
+        let i = new(3, 2000 + k, t0, &mut st);
+        t[i].bytes_in = 1;
+    }
+    for k in 0..3 * N {
+        let i = new(4, 1 + k, t0 + 1 + k as u64, &mut st);
+        t[i].bytes_in = 1;
+    }
+    let flood_kept = (0..10).filter(|&k| index_find(t, 6, &[10, 99, 0, 3], 2000 + k).is_some()).count();
+    // ... and the same flood from one station that sends from 50 addresses
+    reset_all();
+    for k in 0..10 {
+        let i = new(3, 2000 + k, t0, &mut st);
+        t[i].bytes_in = 1;
+    }
+    for k in 0..3 * N {
+        let i = lookup_or_alloc(6, 0, &[2, 0, 0, 0, 0, 4], &[10, 99, 0, 100 + (k % 50) as u8], 1 + k as u16, t0 + 1 + k as u64, &mut st);
+        t[i].bytes_in = 1;
+    }
+    let many_kept = (0..10).filter(|&k| index_find(t, 6, &[10, 99, 0, 3], 2000 + k).is_some()).count();
+    reset_all();
+    let mut in_use = [(0usize, 0u16); 400];
+    for k in 0..N {
+        let mine = k % 10 == 0 && k / 10 < in_use.len();
+        let i = new(if mine { 5 } else { 20 + (k % 10) as u8 }, 1 + k, t0, &mut st);
+        t[i].bytes_in = 1;
+        if mine {
+            in_use[k / 10] = (i, unsafe { XPORT[i] });
+        }
+    }
+    for r in 1..=64usize {
+        let at = t0 + ticks_secs(r as u64);
+        for k in 0..in_use.len() {
+            new(5, 1 + 10 * k, at, &mut st);
+        }
+        for k in 0..64 {
+            let i = new(20 + (k % 10) as u8, 10_000 + 64 * r + k, at + 1, &mut st);
+            t[i].bytes_in = 1;
+        }
+    }
+    let use_kept = (0..in_use.len()).filter(|&k| in_use[k].1 != 0 && index_find(t, 6, &[10, 99, 0, 5], 1 + 10 * k as u16) == Some(in_use[k].0) && unsafe { XPORT[in_use[k].0] } == in_use[k].1).count();
+    // a download: its last outbound packet is older than REST_S, inbound ones keep coming. Never at rest.
+    reset_all();
+    let dl = new(6, 7000, t0, &mut st);
+    let port = unsafe { XPORT[dl] };
+    let (peer, other) = ([203, 0, 113, 5], [203, 0, 113, 66]);
+    note_remote(dl, &peer);
+    for k in 0..N - 1 {
+        let i = new(20 + (k % 10) as u8, 1 + k, t0 + 1, &mut st);
+        t[i].bytes_in = 1;
+    }
+    let mut dl_kept = true;
+    for r in 1..=64usize {
+        let at = t0 + ticks_secs(r as u64);
+        dl_kept &= entry_for_ext(6, port, &peer, at).is_some_and(|e| e.in_ip == [10, 99, 0, 6] && e.in_port == 7000);
+        // a sender it never wrote to is no use of it
+        dl_kept &= entry_for_ext(6, port, &other, at + 7).is_none() && t[dl].last == at;
+        t[dl].bytes_in += 1;
+        for k in 0..64 {
+            let i = new(20 + (k % 10) as u8, 10_000 + 64 * r + k, at + 1, &mut st);
+            t[i].bytes_in = 1;
+        }
+    }
+    // ... and the bound of item 3 held on both ways through `victim`
+    let bounded = bounded && unsafe { SCAN_MAX } as usize <= SWEEP;
+    let fair = flood_kept == 10 && many_kept == 10 && use_kept == in_use.len() && dl_kept;
     reset_all();
     unsafe {
         HKEY = real_key;
         KEYED = real_keyed;
     }
-    let pass = fill && hits && consistent && gone && bounded && reuse && csum && keyed_spread;
+    let pass = fill && hits && consistent && gone && bounded && reuse && csum && keyed_spread && fair;
     crate::_print(format_args!(
         " [P-nat-index] {} — NAT table {} mappings with a hashed forward index (was 256 with a linear scan per packet): full table each flow in its own slot={} every lookup O(1) to its entry={} 512 evictions keep the index exact={} evicted keys no longer resolve={}\n",
         if pass { "PASS" } else { "FAIL" }, N, fill, hits, consistent, gone));
@@ -1473,5 +1695,8 @@ pub fn index_selftest() -> bool {
     crate::_print(format_args!(
         "   index key: 4096 mappings of one client with ports chosen against a public mixer: longest run {} with key 0, {} under a secret key (< 96)={} | this boot's key from the TRNG={}\n",
         run_public, run_keyed, keyed_spread, real_keyed));
+    crate::_print(format_args!(
+        "   full table: another client's idle mappings left after a flood of {} flows: {} of 10, from one station with 50 addresses: {} of 10 | connections in use left while ten clients open 4096 more: {} of {}, and one that only receives={} | entries examined at most {}\n",
+        3 * N, flood_kept, many_kept, use_kept, in_use.len(), dl_kept, unsafe { SCAN_MAX }));
     pass
 }

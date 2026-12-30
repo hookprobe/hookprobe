@@ -32,11 +32,6 @@ class Scope(unittest.TestCase):
         for path, want in (("docs/design/heqk-gate-status.md", ""),
                            ("docs/research/neuro/data/attack-ids.json", "conductor"),
                            ("os/rf/band-plan/src/tests.rs", "rf fuzz"),
-                           ("os/apps/truth/src/lib.rs", "apps fuzz"),
-                           ("os/apps/truth-tool/src/main.rs", "apps"),
-                           ("os/apps/ask/src/lib.rs", "apps fuzz"),
-                           ("os/apps/cvepost/src/feed.rs", "apps fuzz"),
-                           ("os/apps/press/src/markup.rs", "apps fuzz"),
                            ("os/mission-control/src/store/capabilities.ts", "ui device"),
                            ("os/mission-control/src/styles/shell.css", "ui brand"),
                            ("brand/dist/tokens.css", "ui brand"),
@@ -45,13 +40,11 @@ class Scope(unittest.TestCase):
                            ("os/kernel/heqk-validation.html", ""),
                            ("os/conductor/hsp-link/src/lib.rs", "conductor"),
                            (".github/workflows/factory-plan.yml", "tools"),
-                           ("os/kernel/certreq/src/lib.rs", "kernel"),
+                           ("os/kernel/certreq/src/lib.rs", "kernel device qemu"),  # the HTTPS server links it
                            ("os/kernel/rootsecret/src/lib.rs", "kernel"),
-                           ("os/kernel/iam/tests/desk.rs", "kernel identity"),
-                           ("os/kernel/idhost/src/lib.rs", "kernel identity fuzz"),
-                           ("os/kernel/idlog/src/lib.rs", "kernel identity fuzz"),
-                           ("onboarding/identity-store/src/db.rs", "kernel identity"),
-                           ("tools/iam-e2e/browser.mjs", "identity"),
+                           ("os/kernel/iam/tests/desk.rs", "kernel"),
+                           ("os/kernel/idhost/src/lib.rs", "kernel fuzz"),
+                           ("os/kernel/idlog/src/lib.rs", "kernel fuzz"),
                            ("tools/factory/find.py", "factory tools")):
             self.assertEqual(s.place(path, self.graph, unused), set(want.split()), path)
         self.assertIn("rf", s.scope(ROOT, ["docs/hardware/RF_FREQUENCY_COVERAGE.md"]))      # a test of os/rf reads it

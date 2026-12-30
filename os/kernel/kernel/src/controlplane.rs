@@ -18,7 +18,7 @@
 
 use crate::netsvc::{build_hs_datagram, is_for_heqk, udp_payload_for_port};
 use crate::securechannel::{
-    hs_chunk, initiator_read_msg2, initiator_write_msg1, HsReasm, InitiatorPending,
+    hs_chunk, initiator_try_msg2, initiator_write_msg1, HsReasm, InitiatorPending,
     InitiatorRandomness, ResponderPub, Session, HS_MAX_CHUNKS,
 };
 use ed25519_compact::KeyPair;
@@ -36,6 +36,8 @@ const HTP_EXTRA: usize = 0;
 /// that answers every copy with a NEW session leaves the device on the first, already-replaced sid (S1 F-S1-1).
 const RETX_MS: i64 = 500;
 const MAX_ATTEMPTS: u8 = 4;
+/// At most this many msg2 candidates are opened a second (about 1 % of a core).
+const TRIES_PER_S: u8 = 32;
 
 /// How long to wait for msg2 after sending msg1 for the `attempts`-th time (1-based).
 fn retx_after(attempts: u8) -> i64 {
@@ -79,6 +81,10 @@ pub struct ControlPlane {
     last_tx_ms: i64,
     /// for-heqk UDP:7654 frames ingested (heartbeat diagnostic).
     pub seen: u32,
+    /// Answers opened in this second: (second, count) — `TRIES_PER_S`.
+    tries: (i64, u8),
+    /// This attempt got at least one answer that was not the responder's.
+    forged: bool,
     /// The tenant the MSSP assigned in msg2's payload (LE u64) — authenticated by the handshake,
     /// so the device never hard-codes it. `None` until Established (or if msg2 carried none).
     tenant: Option<u64>,
@@ -127,6 +133,8 @@ impl ControlPlane {
             attempts: 0,
             last_tx_ms: 0,
             seen: 0,
+            tries: (0, 0),
+            forged: false,
             tenant: None,
             peer_mac: [0xff; 6],
             peer_ip: [255, 255, 255, 255],
@@ -292,7 +300,10 @@ impl ControlPlane {
     fn fail(&mut self, now_ms: i64) {
         self.pending = None;
         self.state = CpState::Failed;
-        self.fails = self.fails.saturating_add(1);
+        // an attempt that ended under forged answers says nothing about the responder: the wait stays at 2 min or less, so
+        // the device is back soon after such an attack ends
+        self.fails = if self.forged { self.fails.saturating_add(1).min(3) } else { self.fails.saturating_add(1) };
+        self.forged = false;
         let back = RETRY_BASE_MS.saturating_mul(1i64 << (self.fails.min(8) - 1)).min(RETRY_MAX_MS);
         self.next_try_ms = now_ms + back;
     }
@@ -384,17 +395,31 @@ impl ControlPlane {
         } else {
             payload
         };
-        match self.reasm.feed(payload) {
+        // a datagram that does not fit the message being assembled may be the genuine one after a forged one: it starts
+        // a message of its own
+        let mut fed = self.reasm.feed(payload);
+        if fed.is_err() {
+            self.reasm.reset();
+            fed = self.reasm.feed(payload);
+        }
+        match fed {
             Ok(Some(_len)) => {
-                let ipend = match self.pending.take() {
-                    Some(p) => p,
-                    None => {
-                        self.fail(now_ms);
-                        return;
-                    }
+                // opening an answer costs an X25519 and an ML-KEM operation, and anyone can send one
+                if self.tries.0 != now_ms / 1000 {
+                    self.tries = (now_ms / 1000, 0);
+                }
+                if self.tries.1 >= TRIES_PER_S {
+                    self.reasm.reset();
+                    return;
+                }
+                self.tries.1 += 1;
+                let Some(ipend) = self.pending.as_ref() else {
+                    self.fail(now_ms);
+                    return;
                 };
-                match initiator_read_msg2(ipend, self.reasm.message()) {
+                match initiator_try_msg2(ipend, self.reasm.message()) {
                     Ok((session, p2)) => {
+                        self.pending = None;
                         let p2 = p2.as_slice();
                         if p2.len() == 8 {
                             let mut t = [0u8; 8];
@@ -412,7 +437,12 @@ impl ControlPlane {
                         self.established_at_ms = now_ms;
                         self.fails = 0;
                     }
-                    Err(_) => self.fail(now_ms), // a rejected msg2: back off too (never a tight re-handshake loop)
+                    // Not the responder's answer (anyone can send these datagrams): drop it and keep waiting for the
+                    // genuine one. The retransmit budget still ends the attempt and backs off.
+                    Err(_) => {
+                        self.forged = true;
+                        self.reasm.reset();
+                    }
                 }
             }
             Ok(None) => {} // more datagrams expected
@@ -479,6 +509,18 @@ pub fn cp_selftest() {
             }
         }
     }
+
+    // (2b) datagrams anyone can send (an empty one, a whole msg2 of zeros) leave the pending handshake in place:
+    //      still waiting, no backoff, and the genuine msg2 below completes it.
+    let mut forged = |framed: &[u8]| {
+        let mut dg = [0u8; DGRAM_CAP];
+        let n = build_hs_datagram(resp_mac, [10, 200, 0, 1], cp_mac, [10, 200, 0, 2], HS_PORT, framed, &mut dg);
+        cp.ingress(&dg[..n], 1);
+        true
+    };
+    forged(&[0; 4]);
+    hs_chunk(&[0u8; 1200], &mut forged);
+    let forged_ignored = cp.state() == CpState::SentMsg1 && cp.pending.is_some() && cp.fails == 0;
 
     // (3) responder authenticates the device + writes msg2.
     let msg2_ok = if msg1_complete {
@@ -613,9 +655,9 @@ pub fn cp_selftest() {
     let withheld = cn.state() == CpState::Idle && cn.poll_egress().is_none();
     let counter = carried && withheld;
 
-    let pass = started && msg1_complete && msg2_ok.0 && msg2_ok.1 && lifecycle && counter;
-    kprint!(" [P19-controlplane] {} — smoltcp-FREE hand-framed Noise handshake over the single-drain transport: msg1-chunked({} dgrams)+started={} responder-reassembled-msg1={} Established={} crossed-keys-match+tenant/peer-learned={} | session lifecycle: retired at 24 h with key wiped={} re-handshake with FRESH ephemerals -> new keys={} unanswered handshake fails={} backs off={} retries={} | ADR 0069 msg1 counter: fp||ctr carried={} not durable -> no msg1={}\n",
-        yn(pass), msg1_dgrams, yn(started), yn(msg1_complete), yn(msg2_ok.0), yn(msg2_ok.1), yn(retired), yn(rekeyed), yn(failed), yn(held), yn(retried), yn(carried), yn(withheld));
+    let pass = started && forged_ignored && msg1_complete && msg2_ok.0 && msg2_ok.1 && lifecycle && counter;
+    kprint!(" [P19-controlplane] {} — smoltcp-FREE hand-framed Noise handshake over the single-drain transport: msg1-chunked({} dgrams)+started={} responder-reassembled-msg1={} Established={} crossed-keys-match+tenant/peer-learned={} | session lifecycle: retired at 24 h with key wiped={} re-handshake with FRESH ephemerals -> new keys={} unanswered handshake fails={} backs off={} retries={} | ADR 0069 msg1 counter: fp||ctr carried={} not durable -> no msg1={} | forged datagrams ignored={}\n",
+        yn(pass), msg1_dgrams, yn(started), yn(msg1_complete), yn(msg2_ok.0), yn(msg2_ok.1), yn(retired), yn(rekeyed), yn(failed), yn(held), yn(retried), yn(carried), yn(withheld), yn(forged_ignored));
 }
 
 /// `[P-htp-hs]` — BENCH (feature `htpwire`, ADR 0083 step 2a): the control plane's handshake with its datagrams

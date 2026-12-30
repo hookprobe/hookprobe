@@ -1,0 +1,26 @@
+# BENCH ONLY (kernel `hsdeprobe`, KR-13): the Conductor's speed test of the event store's packing, on a worker core with vector
+# instructions. Takes the place of the engine image in the workers' tables, so it is never in an image with an engine.
+# Detached workspace, built by os/kernel/kernel/build.rs.
+[package]
+name = "worker-hsde"
+version = "0.0.26"
+license = "LicenseRef-HookProbe-HRL-1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "worker-hsde"
+path = "src/main.rs"
+
+[dependencies]
+heqk-worker = { path = "../worker" }
+hsde-store = { path = "../../conductor/hsde-store" }
+
+[profile.release]
+panic = "abort"
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

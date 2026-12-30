@@ -21,7 +21,7 @@ echo "  (ports ${HTTP}/${HTTPS}, run dir $RUN)"
 [ -d tools/mc-e2e/node_modules/playwright ] || { echo "Playwright not installed in tools/mc-e2e"; exit 2; }
 [ -f ../mission-control/dist/index.html ] || { echo "os/mission-control/dist missing (see tools/mc-e2e.sh [1])"; exit 2; }
 export CARGO_TARGET_DIR=target/mc
-cargo build -p kernel --features mcserve,wpa3,hsh >"$RUN/build.log" 2>&1 || { tail -20 "$RUN/build.log"; exit 2; }
+cargo build -p kernel --features plainmc,mcserve,wpa3,hsh >"$RUN/build.log" 2>&1 || { tail -20 "$RUN/build.log"; exit 2; }
 KERNEL=target/mc/aarch64-unknown-none-softfloat/debug/kernel
 
 TOKEN="E2E$(python3 -I -c 'import secrets;print(secrets.token_hex(12))')"

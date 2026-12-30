@@ -1150,8 +1150,9 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
             // ADR 0059 0.5: no key at all = anyone with the card reconfigures the device; Mission Control shows a banner
             let protected = crate::policysig::config_key().is_some();
             let g = crate::anchor::cfg_gens();
-            let _ = write!(w, ",\"config_protected\":{},\"state\":\"{}\",\"floors\":{{\"wan\":{{\"current\":{},\"floor\":{}}},\"wifi\":{{\"current\":{},\"floor\":{}}},\"policy\":{}}}",
-                protected, if protected { "protected" } else { "CONFIG UNPROTECTED" }, g.wan_cur, g.wan_floor, g.wifi_cur, g.wifi_floor, crate::policysig::floor());
+            let _ = write!(w, ",\"config_protected\":{},\"state\":\"{}\",\"floors\":{{\"wan\":{{\"current\":{},\"floor\":{}}},\"wifi\":{{\"current\":{},\"floor\":{}}},\"policy\":{},\"saved\":{}}}",
+                protected, if protected { "protected" } else { "CONFIG UNPROTECTED" }, g.wan_cur, g.wan_floor, g.wifi_cur, g.wifi_floor, crate::policysig::floor(),
+                match crate::anchor::cfg_saved() { crate::anchor::Saved::Yes => "true", crate::anchor::Saved::NoPlace => "null", crate::anchor::Saved::Failed => "false" });
             let _ = write!(w, ",\"owner_enrolled\":{},\"owner_generation\":{},\"config_files_verified_by\":\"{}\",\"can\":\"{}\",\"enroll_message\":\"HQENR1 || public_key (proof = Ed25519 by the new key)\",\"rotate_message\":\"HQROT1 || new public_key || generation u64 LE (signed by the enrolled key)\"}}",
                 crate::anchor::owner().is_some(), crate::anchor::owner_gen(),
                 if crate::anchor::owner().is_some() { "owner" } else if crate::policysig::key().is_some() { "vendor" } else { "none (standalone)" },
@@ -1422,6 +1423,61 @@ pub fn sse_update(st: &McState, out: &mut [u8]) -> usize {
 }
 
 pub const SSE_PING: &[u8] = b": ping\n\n";
+
+/// What a request over plain HTTP gets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlainRule {
+    /// Served without encryption: only in a test build for the emulator (`plainmc`), which no device can run.
+    Serve,
+    /// HTTPS is up: a page load is sent there.
+    Redirect,
+    /// HTTPS is up and the request carries a body: refused, not sent on. A redirect would hide that the body (a sign-in
+    /// key, say) has just crossed the network unencrypted.
+    RefusePost,
+    /// A certificate was provisioned and HTTPS did not start: no page, no sign-in, no API.
+    Closed,
+    /// No certificate yet: a page that says what is missing, no sign-in, no API (operator decision 2026-12-29).
+    NoCertificate,
+}
+pub fn plain_rule(https_ready: bool, provisioned: bool, post: bool, test_build: bool) -> PlainRule {
+    match (https_ready, provisioned, post) {
+        (true, _, false) => PlainRule::Redirect,
+        (true, _, true) => PlainRule::RefusePost,
+        (false, true, _) => PlainRule::Closed,
+        (false, false, _) if test_build => PlainRule::Serve,
+        (false, false, _) => PlainRule::NoCertificate,
+    }
+}
+
+/// What a browser shows on a device without a certificate. Plain text: nothing on this page is secret or can be signed in to.
+#[cfg(not(feature = "cloud"))]
+const NO_CERTIFICATE: &str = "HookProbe OS: this device has no HTTPS certificate yet.\n\n\
+Mission Control opens only over an encrypted connection, so that nobody on the network can read your sign-in key. \
+The protection of the network does not depend on it.\n\n\
+What is missing: the file MCTLS.CRT on the boot partition, signed for the key of this device.\n\
+How to get it: finish the setup with the HookProbe flasher, then restart the device and open this address again.\n";
+#[cfg(feature = "cloud")]
+const NO_CERTIFICATE: &str = "HookProbe OS: this device has no HTTPS certificate yet.\n\n\
+Mission Control opens only over an encrypted connection, so that nobody on the network can read your sign-in key. \
+The protection of the network does not depend on it.\n\n\
+How to get one: type  certificate <name>  at the serial console of this machine (ADR 0097), and open this address again.\n";
+
+/// The answer of a plain-HTTP request that is not served (0 = it is served, or the answer did not fit).
+pub fn plain_answer(rule: PlainRule, r: &Req, out: &mut [u8]) -> usize {
+    use core::fmt::Write;
+    let (st, why) = match rule {
+        PlainRule::Serve => return 0,
+        PlainRule::Redirect => return https_redirect(r, out),
+        PlainRule::RefusePost => ("403 Forbidden", "{\"ok\":false,\"refused\":\"use https: this request was sent unencrypted. If it carried a sign-in key, change the key\"}"),
+        PlainRule::Closed => ("503 Service Unavailable", "{\"ok\":false,\"refused\":\"this device has a certificate but HTTPS did not start: Mission Control is not served without encryption. Renew MCTLS.CRT (tools/mctls-provision.py)\"}"),
+        PlainRule::NoCertificate if r.post || r.path.starts_with("/api/") => ("503 Service Unavailable", "{\"ok\":false,\"refused\":\"this device has no HTTPS certificate yet: Mission Control is not served without encryption. If this request carried a sign-in key, change the key\"}"),
+        PlainRule::NoCertificate => ("503 Service Unavailable", NO_CERTIFICATE),
+    };
+    let ctype = if why == NO_CERTIFICATE { "text/plain; charset=utf-8" } else { "application/json" };
+    let mut w = JsonBuf::new(out);
+    let _ = write!(w, "HTTP/1.1 {}\r\nContent-Type: {}\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", st, ctype, why.len(), why);
+    if w.overflow { 0 } else { w.len }
+}
 
 /// `308` to the same path over https (ADR 0051 D4: once a certificate is installed, :80 never serves the
 /// UI in cleartext). The port is dropped (443 is implied); `host` was charset-checked by `parse`.
@@ -1792,6 +1848,29 @@ pub fn mc_selftest() -> bool {
         let r6 = parse(b"GET / HTTP/1.1\r\nHost: [fd00::1]:80\r\n\r\n").unwrap();
         let n6 = https_redirect(&r6, &mut o);
         let v6 = has(&o[..n6], "Location: https://[fd00::1]/\r\n");
+        #[cfg(all(feature = "mctls", not(feature = "cm5")))]
+        let cert_files = crate::tlshost::cert_state_selftest();
+        #[cfg(not(all(feature = "mctls", not(feature = "cm5"))))]
+        let cert_files = true;
+        // what plain HTTP gets, every case: a certificate that did not start HTTPS never opens the sign-in
+        let rules = [(true, true, false, PlainRule::Redirect), (true, true, true, PlainRule::RefusePost), (false, true, false, PlainRule::Closed), (false, true, true, PlainRule::Closed),
+            (false, false, false, PlainRule::NoCertificate), (false, false, true, PlainRule::NoCertificate)].iter().all(|&(h, p, post, want)| plain_rule(h, p, post, false) == want)
+            // the test build changes one case only: a device without a certificate
+            && [(true, true, PlainRule::RefusePost), (false, true, PlainRule::Closed), (false, false, PlainRule::Serve)].iter().all(|&(h, p, want)| plain_rule(h, p, true, true) == want);
+        let post = parse(b"POST /api/login HTTP/1.1\r\nHost: heqk.local\r\nContent-Length: 7\r\n\r\ntoken=x").unwrap();
+        let mut ans = |rule: PlainRule, r: &Req| {
+            let n = plain_answer(rule, r, &mut o);
+            (has(&o[..n], "HTTP/1.1 403 "), has(&o[..n], "HTTP/1.1 503 "), has(&o[..n], "Location:"), n)
+        };
+        let red = red && rules && cert_files && matches!(ans(PlainRule::RefusePost, &post), (true, false, false, _)) && matches!(ans(PlainRule::Closed, &r1), (false, true, false, _))
+            && matches!(ans(PlainRule::Redirect, &r1), (false, false, true, _)) && ans(PlainRule::Serve, &r1).3 == 0
+            && matches!(ans(PlainRule::NoCertificate, &post), (false, true, false, _));
+        // the page a browser gets fits the buffer that the server really uses, and is whole
+        let red = red && {
+            let mut b = [0u8; HEAD_MAX];
+            let n = plain_answer(PlainRule::NoCertificate, &r1, &mut b);
+            has(&b[..n], "HTTP/1.1 503 ") && has(&b[..n], "text/plain") && b[..n].ends_with(NO_CERTIFICATE.as_bytes())
+        };
         let bad = parse(b"GET / HTTP/1.1\r\nHost: evil.com\rSet-Cookie: x=1\r\n\r\n").map_or(true, |r| r.host.is_empty())
             && parse(b"GET / HTTP/1.1\r\nHost: a b/c\r\n\r\n").map_or(true, |r| r.host.is_empty());
         let login = handle(&parse(b"POST /api/login HTTP/1.1\r\nContent-Length: 29\r\n\r\ntoken=hq-owner-selftest-token").unwrap(), &st, &mut auth, 0, || Some([0x5A; 16]), &mut scratch);

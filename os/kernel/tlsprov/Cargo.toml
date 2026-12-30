@@ -11,6 +11,10 @@ license = "LicenseRef-HookProbe-HRL-1.0"
 
 [workspace]
 
+[features]
+# ADR 0097 D5: the signature of a certificate request, as its two numbers (cloud builds, through el0-tlshost).
+vmcert = []
+
 [dependencies]
 rustls = { version = "0.23", default-features = false }
 chacha20poly1305 = { version = "0.10", default-features = false }

@@ -297,7 +297,7 @@ Motion explains a change of state and then stops: 120 ms for a state, 200 ms in 
 `var(--hp-motion-transition-surface-enter)` holds the time and the curve. The 2400 ms pulse is for live
 status only. When the reader prefers reduced motion the generated CSS sets every duration to 0 ms.
 Before anything moves: the idea, what each thing stands for, and what the viewer understands and feels (ADR 0096).
-Films and moving pictures: [`brand/10-motion.md`](brand/10-motion.md), proposed.
+Films and moving pictures: [`brand/10-motion.md`](brand/10-motion.md). Its nine movements are approved, the rest is proposed.
 
 ## Print and high contrast
 

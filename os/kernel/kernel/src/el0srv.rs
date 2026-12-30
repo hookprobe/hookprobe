@@ -154,6 +154,9 @@ mod imp {
         Backoff,
     }
 
+    /// `Server::dma_watch`: the check (before = false, after = true; -> still off?) and the turn-off.
+    pub type DmaWatch = (fn(bool) -> bool, fn());
+
     pub struct Server {
         #[allow(dead_code)] // name() — reports
         name: &'static str,
@@ -196,6 +199,9 @@ mod imp {
         /// Run once after each fault / budget overrun, before the server's next call (the bus server: recover the SDHCI
         /// controller if the fault left a transfer in flight — ADR 0065 claims C1/C5).
         pub on_fault: Option<fn() -> u8>,
+        /// The DMA check around each call of a server that holds a DMA-capable device it must drive by PIO:
+        /// (before = false / after = true -> still off?, turn it off). None = no such device.
+        pub dma_watch: Option<DmaWatch>,
         pages: Pages,
         /// M3.5c: the worker core this server runs on as a stream (None = excursions on core 0).
         #[cfg(feature = "el0stream")]
@@ -340,6 +346,7 @@ mod imp {
             sup: hal::superv::Sup::new(hal::superv::entry(sp.name).unwrap_or(&hal::superv::TABLE[0])),
             cid: hal::superv::component_id(sp.name),
             on_fault: None,
+            dma_watch: None,
             pages: Pages { list: [(0, 0, Kind::Data); PAGES_MAX], n: 0, over: false },
             #[cfg(feature = "el0stream")]
             stream: None,
@@ -460,6 +467,11 @@ mod imp {
             self.w32(H_CMD, cmd);
             self.w32(H_STATUS, ST_PANIC);
             self.calls += 1;
+            // (not around INIT: it touches no device register, and the controller's clock may not be on yet)
+            let watch = self.dma_watch.filter(|_| cmd != CMD_INIT);
+            if let Some((check, _)) = watch {
+                let _ = check(false);
+            }
             let t0 = crate::clock::ticks();
             #[cfg(feature = "el0stream")]
             let how = if self.stream.is_some() {
@@ -470,7 +482,8 @@ mod imp {
             #[cfg(not(feature = "el0stream"))]
             let how = crate::el0as::excursion(&self.aspace, self.entry, self.sp_top, self.budget_us);
             crate::superv::cpu_charge(self.cid, t0); // H5
-            let st = if how == crate::Excursion::Exited { self.r32(H_STATUS) } else { ST_PANIC };
+            let quiet = watch.is_none_or(|(check, _)| check(true));
+            let st = if how == crate::Excursion::Exited && quiet { self.r32(H_STATUS) } else { ST_PANIC };
             if st == ST_PANIC {
                 self.faults += 1;
                 self.last_fault_ticks = crate::clock::ticks();
@@ -479,6 +492,10 @@ mod imp {
                 #[cfg(feature = "el0stream")]
                 self.stream_park();
                 let rec = self.on_fault.map_or(9, |h| h());
+                if let (false, Some((_, off))) = (quiet, watch) {
+                    off();
+                    arch_aarch64::_print(format_args!(" [EL0-FAULT] {} turned the controller's own DMA on (cmd={}): turned off, the server is reset\n", self.name, cmd));
+                }
                 // claims C1/C5: every fault of a recovering server, with what it was doing and how it ended
                 if self.on_fault.is_some() && self.faults <= 40 {
                     let us = crate::clock::ticks().saturating_sub(t0) / (crate::clock::freq() / 1_000_000).max(1);
@@ -1548,8 +1565,8 @@ pub mod keyer {
     fn tick(now: u64, frame: &mut [u8]) -> Option<Out> {
         out_call(CMD_KEY_TICK, &now.to_le_bytes(), frame, None)
     }
-    #[cfg(feature = "cm5")] // only the CM5 AP loop (main.rs cm5_p10_probe) wires the keyer in
-    fn abort(sta: &[u8; 6]) {
+    #[cfg(any(feature = "cm5", feature = "wpa3"))] // the CM5 AP loop (main.rs cm5_p10_probe) and `[P-relogin]`
+    pub(crate) fn abort(sta: &[u8; 6]) {
         let _ = wpa_call(CMD_KEY_ABORT, sta, &mut [], Some(*sta));
     }
 
@@ -1634,7 +1651,7 @@ pub mod keyer {
         let mut o = [0u8; 1];
         (ok_call(CMD_SAE_FORGET, &inp, &mut o)? == 1).then_some(o[0] != 0)
     }
-    fn pmksa_remove(sta: &[u8; 6], all: bool) {
+    pub(crate) fn pmksa_remove(sta: &[u8; 6], all: bool) {
         let mut inp = [0u8; 7];
         inp[..6].copy_from_slice(sta);
         inp[6] = all as u8;
@@ -2193,6 +2210,7 @@ pub mod keyer {
                 #[cfg(feature = "cm5")]
                 {
                     s.on_fault = Some(arch_aarch64::cyw43::bus_recover_after_el0_fault);
+                    s.dma_watch = Some((arch_aarch64::cyw43::el0_dma_check, arch_aarch64::cyw43::el0_dma_off));
                 }
                 let ok = matches!(s.call(CMD_INIT), Call::Done(ST_OK, ..));
                 unsafe { (*core::ptr::addr_of_mut!(WIFI)).put(s) };
@@ -3104,12 +3122,82 @@ pub fn sae_selftest() -> bool {
     let _ = keyer::state_selftest(); // autoheal harness H7: a corrupted saved state is wiped, never reused
     #[cfg(not(feature = "cm5"))]
     let _ = keyer::probe_selftest(); // D1: the functional probe of el0-wpa
+    let _ = relogin_selftest(pw);
     unsafe { (*core::ptr::addr_of_mut!(WPA)).clear() };
     let pass = setup && committed && ok_peer && accepted && clean1 && fresh && m1 && m3 && keyed && clean2 && cached && nosae && psk_own && group_own && k1 && unseeded_refuses && seeded_works;
     arch_aarch64::_print(format_args!(
         " [P-el0srv-sae] {} — ADR 0065 steps 3c/3d + 4g S2: WPA3 in el0-wpa against a real SAE station: setup (PT derived in EL0)={} its commit answered with ours={} our commit verifies at the station={} confirm -> Accepted, PMKID = the station's, our confirm verifies={} no secret on the shared page={} keying decided in EL0 (SaeFresh)={} 4-way started from the server's own PMK (the kernel passed none)={} M2 -> M3={} M4 -> keyed with the station's SAE-derived TK={} page clean={} after the station left: PMKSA-caching reconnect -> SaeCached={} no PMKID -> SaeNoSae={} S3a: a WPA2-PSK station keyed from el0-wpa's own PMK (the kernel passed none)={} S3b: group keys generated in el0-wpa, its GTK the one in M3={} D-c: an unseeded DRBG refuses to generate={} seeded from the kernel TRNG it works={}\n",
         if pass { "PASS" } else { "FAIL" }, setup, committed, ok_peer, accepted, clean1, fresh, m1, m3, keyed, clean2, cached, nosae, psk_own, group_own, unseeded_refuses, seeded_works
     ));
+    pass
+}
+
+/// `[P-relogin]` (QEMU): which saved logins the radio may be told about after its firmware is reloaded
+/// (`cyw43::ap_pmksa_restore`), and what such a login is worth without its key. Two stations log in to el0-wpa with SAE and
+/// leave. The same question the restore asks is answered yes for exactly (station, PMKID), and no for another PMKID,
+/// another station, after `ap_pmksa_drop`'s removal and after the lifetime. A device that copies a known station's MAC and
+/// PMKID (both are sent in the clear) but not its key gets M1 and nothing more: no M3, no keys.
+#[cfg(all(feature = "mctls", feature = "wpa3"))]
+fn relogin_selftest(pw: &[u8]) -> bool {
+    use hal::rsnassoc::{AssocRsn, OFFER_SAE};
+    use hal::wpakeyer::{KeyData, Out, Start, FRAME_MAX};
+    use keyer::*;
+    let ap = [2, 0xaa, 0, 0, 0, 1];
+    let (a, b) = ([2, 0x5a, 0, 0, 0, 0x21], [2, 0x5a, 0, 0, 0, 0x22]);
+    let setup = test::sae_setup(1, true, b"hq-test", pw);
+    let join = |sta: &[u8; 6], t: u64| -> Option<sae::Sae> {
+        let mut st = sae::Sae::new(pw, sta, &ap, &[0x41; 32], &[0x42; 32]).ok()?;
+        let mut m = [0u8; 104];
+        (m[0], m[2], m[6]) = (3, 1, 19);
+        m[8..40].copy_from_slice(&st.own_scalar);
+        m[40..].copy_from_slice(&st.own_element);
+        let r = test::sae_rx(&ap, sta, t, &m).filter(|r| r.ev == 2 && r.n >= 1 && r.lens[0] == 104)?;
+        st.process_commit(r.frames[0][8..40].try_into().ok()?, r.frames[0][40..104].try_into().ok()?).ok()?;
+        let (sc, cf) = st.confirm();
+        let mut m = [0u8; 40];
+        (m[0], m[2]) = (3, 2);
+        m[6..8].copy_from_slice(&sc.to_le_bytes());
+        m[8..].copy_from_slice(&cf);
+        let r = test::sae_rx(&ap, sta, t + 10, &m)?;
+        // it leaves 5 s later: only the saved login stays
+        (r.ev == 3 && r.pmkid == st.pmkid && test::sae_forget(sta, t + 5_000, 0) == Some(true)).then_some(st)
+    };
+    let held = |sta: &[u8; 6], id: &[u8; 16], t: u64| test::sae_keying(sta, t, OFFER_SAE, Some(&AssocRsn::saved_login(id))).is_some_and(|(k, ..)| k.holds_login());
+    let (Some(sa), Some(sb)) = (join(&a, 100), join(&b, 200)) else {
+        arch_aarch64::_print(format_args!(" [P-relogin] FAIL the test stations did not log in (setup={})\n", setup));
+        return false;
+    };
+    let t = 6_000;
+    let yes = held(&a, &sa.pmkid, t) && held(&b, &sb.pmkid, t);
+    let other = !held(&a, &sb.pmkid, t) && !held(&b, &sa.pmkid, t) && !held(&a, &[0; 16], t) && !held(&[2, 0x5a, 0, 0, 0, 0x23], &sa.pmkid, t);
+    // the 4-way from A's saved login, by a station that holds `pmk`: does its M2 bring M3?
+    let m3 = |pmk: &[u8; 32], t: u64| {
+        let mut rsne = [0u8; 40];
+        rsne[..4].copy_from_slice(&[0x30, 0x02, 0x01, 0x00]);
+        let s = Start { sta: a, aa: ap, pmk: [0; 32], akm8: true, pmkid: Some(sa.pmkid), anonce: [0x27; 32],
+            kd: KeyData { rsne, rsne_len: 4, gtk: [0x33; 16], gtk_keyid: 1, igtk_kde: None } };
+        let mut fr = [0u8; FRAME_MAX];
+        let m1 = matches!(test::key_start_sae(&s, t, 2, &sa.pmkid, &mut fr), Some(Out::Send(_)));
+        let sn = [0x58u8; 32];
+        let ptk = hal::wpaauth::ptk(true, pmk, &ap, &a, &s.anonce, &sn);
+        let mut f = [0u8; 99];
+        (f[0], f[1], f[3], f[4], f[5], f[6], f[16]) = (2, 3, 95, 2, 1, 8, 1);
+        f[17..49].copy_from_slice(&sn);
+        let mic = hal::wpaauth::mic(ptk[..16].try_into().unwrap(), &f, true);
+        f[81..97].copy_from_slice(&mic);
+        let r = test::eapol(&a, &f, t + 10, &mut fr);
+        let _ = abort(&a);
+        (m1, matches!(r, Some(Out::Send(_))), matches!(r, Some(Out::Keyed { .. })))
+    };
+    let copied = m3(&[0x77; 32], t) == (true, false, false) && m3(&sb.pmk, t + 100) == (true, false, false);
+    let own = m3(&sa.pmk, t + 200) == (true, true, false);
+    pmksa_remove(&a, false);
+    let revoked = !held(&a, &sa.pmkid, t + 300) && held(&b, &sb.pmkid, t + 300);
+    let expired = !held(&b, &sb.pmkid, 210 + sae::PMKSA_LIFETIME_MS + 1) && !held(&b, &sb.pmkid, t + 400);
+    let pass = setup && yes && other && copied && own && revoked && expired;
+    arch_aarch64::_print(format_args!(
+        " [P-relogin] {} — the saved logins the radio is told about after a firmware reload are those el0-wpa still holds: held after the station left={} another PMKID or station is not={} a copied MAC + PMKID without the key gets no M3 and no keys={} (the real key does get M3={}) revoked is gone, the other stays={} expired is gone={}\n",
+        if pass { "PASS" } else { "FAIL" }, yes, other, copied, own, revoked, expired));
     pass
 }
 

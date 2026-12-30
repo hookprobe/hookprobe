@@ -169,11 +169,11 @@ gate_g1() {
   step "host tests: signed identity changes (ADR 0092 D9)" bash -c "cd os/kernel/idlog && CARGO_TARGET_DIR=$(tdir idlog) cargo +stable clippy --release --locked --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir idlog) cargo +stable test --release --locked --target $HOST_TRIPLE"
   step "host tests: signing in, sessions, approvals (ADR 0092 D1, D5, D6)" bash -c "cd os/kernel/iam && CARGO_TARGET_DIR=$(tdir iam) cargo +stable clippy --release --locked --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir iam) cargo +stable test --release --locked --target $HOST_TRIPLE"
   step "host tests: one customer's sign-in as a whole, power cut at every step" bash -c "cd os/kernel/idhost && CARGO_TARGET_DIR=$(tdir idhost) cargo +stable clippy --release --locked --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir idhost) cargo +stable test --release --locked --target $HOST_TRIPLE"
+  step "host tests: the isolated sign-in server's commands (ADR 0092 D1)" bash -c "cd os/kernel/idsrv && CARGO_TARGET_DIR=$(tdir idsrv) cargo +stable clippy --release --locked --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir idsrv) cargo +stable test --release --locked --target $HOST_TRIPLE"
   step "host tests: responder-sim"     bash -c "cd onboarding/enrollment/responder-sim && CARGO_TARGET_DIR=$(tdir responder-sim) cargo +stable test --release"
-  step "host tests: superpop (G19)"    bash -c "cd onboarding/enrollment/superpop && CARGO_TARGET_DIR=$(tdir superpop) cargo +stable test --release"
   step "host tests: evidence-export"   bash -c "cd onboarding/enrollment/evidence-export && CARGO_TARGET_DIR=$(tdir evidence-export) cargo +stable test --release"
   step "host tests: identity store protocol (ADR 0092 D9)" bash -c "cd os/kernel/idstore && CARGO_TARGET_DIR=$(tdir idstore) cargo +stable clippy --release --locked --all-targets --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir idstore) cargo +stable test --release --locked --target $HOST_TRIPLE"
-  step "host tests: identity store connector, against a real MySQL" bash -c "cd onboarding/identity-store && export CARGO_TARGET_DIR=$(tdir identity-store) && cargo +stable clippy --release --locked -- -D warnings && tests/with-mysql.sh cargo +stable test --release --locked"
+  step "host tests: the owner's tool for identity changes (ADR 0092 D9)" python3 -I tools/owner-sign/test_identity_sign.py
   step "host tests: heqk-sign"         bash -c "cd os/build/heqk-sign && CARGO_TARGET_DIR=$(tdir heqk-sign) cargo +stable test --release"
   fi
   # ADR 0085 A1.2: tools/factory/checkpoint.py against the real signer (throwaway keys in a temp dir). g0 never builds
@@ -198,11 +198,6 @@ gate_g1() {
   if in_scope rf "host tests: RF sensing decision cores (os/rf)"; then
   step "host tests: RF sensing decision cores (os/rf)" bash -c "cd os/rf && CARGO_TARGET_DIR=$(tdir rf) RUSTUP_TOOLCHAIN=stable python3 -I '$ROOT/tools/ci/cargo_test_parallel.py' -- --workspace --release --locked --target $HOST_TRIPLE"
   step "the RF libraries build for heqk's processor" bash -c "CARGO_TARGET_DIR=$(tdir rf) python3 -I '$ROOT/tools/ci/heqk_target.py' os/rf"
-  fi
-  # The libraries of the apps on heqk (os/apps): may a text go online, and what comes after it. no_std, linked by no image yet.
-  if in_scope apps "host tests: the apps' libraries (os/apps)"; then
-  step "host tests: the apps' libraries (os/apps)" bash -c "cd os/apps && CARGO_TARGET_DIR=$(tdir apps) RUSTUP_TOOLCHAIN=stable python3 -I '$ROOT/tools/ci/cargo_test_parallel.py' -- --workspace --release --locked --target $HOST_TRIPLE"
-  step "the apps' libraries build for heqk's processor" bash -c "CARGO_TARGET_DIR=$(tdir apps) python3 -I '$ROOT/tools/ci/heqk_target.py' os/apps"
   fi
   # ADR 0070: the browser flasher's rpiboot + HQFL host code against mock devices (no dependencies, no npm).
   if need node; then
@@ -249,16 +244,6 @@ ensure_browser() {   # the real-browser leg (HTTP + HTTPS pinned to the device k
 }
 
 gate_g3() {
-  # Signing in (ADR 0092): Chromium with passkeys -> the identity crates -> the connector -> a MySQL that is thrown away.
-  if in_scope identity "signing in with a real browser, down to MySQL"; then
-    if ensure_browser; then
-      step "signing in: real browser, every part, MySQL" bash -c "cd tools/iam-e2e && cargo +stable clippy --locked -- -D warnings && ./run.sh"
-    elif [ "$STRICT" = 1 ]; then
-      echo "  [FAIL] signing in: Playwright unavailable (CI_STRICT)"; fail_inc
-    else
-      echo "  [skip] signing in: Playwright unavailable"
-    fi
-  fi
   local UI=0 DEVICE=0
   in_scope ui "Mission Control typecheck, unit tests and UI suite" && UI=1
   in_scope device "Mission Control on the device (QEMU, browser)" && DEVICE=1

@@ -236,6 +236,12 @@ asset record. A project that names a person, a place or a price lives in the pri
 - **To withdraw:** the operator made this a permanent capability, so only the operator can withdraw it. The tools can be replaced. `lint.py`, `build.py`, `DESIGN.md` and `brand/07-factory.md` use them and
   change with them.
 
+## Decided by the operator, 2026-12-30: the nine movements
+
+The nine movements of [Motion](../../brand/10-motion.md#the-movements) are approved, with their times and the 900 ms that only films use ([the pull request](https://github.com/hookprobe/hookprobe/pull/3335)). Two got a
+clearer meaning: "Seen" is an amber ring that closes around the event, because a dot that lights up means that a node is watched; and a line says that two things belong together, not that one caused the other.
+Sound, weight, any film and the website are not part of this.
+
 ## Open for the operator
 
 What the operator ordered on 2026-12-29 holds from that day. These points are ours, or were left open, and need a yes:
@@ -245,6 +251,6 @@ What the operator ordered on 2026-12-29 holds from that day. These points are ou
 2. **Our additions beside them:** one language of motion (D10), the fifteen deliverables for every film (D11), and where things live (D12).
 3. **Models from outside.** The brief for "Follow the Dot" allows OpenRouter and approved integrations where they are appropriate. The studio has connected none. We propose: for a mood only, never
    for a product, a screen, a device or proof, and the first use needs a yes to the model, the cost and the terms.
-4. The motion of the dot grid, the new duration of 900 ms, the rules of weight, the sound, and the check that a sound belongs to something one sees: [Motion](../../brand/10-motion.md), "What is proposed".
+4. The rules of weight, the sound, and the check that a sound belongs to something one sees: [Motion](../../brand/10-motion.md), "What is proposed".
 5. Raspberry as the red of a hostile event in a film. It is the colour that already means critical.
 6. A voice. None is used, and a voice needs a decision about whose it is.

@@ -238,6 +238,6 @@ stack, so a machine that has it shows it.
 
 - What the website sells, and the prices (decision 9).
 - Which other pages under our name are ours, and which to close ([channels](09-channels.md)).
-- The motion of the dot grid and a sound for films: proposed in [Motion](10-motion.md), with a first film to judge them by. A voice: none, until it is decided whose.
+- A sound for films, and the rules of weight: proposed in [Motion](10-motion.md), with a first film to judge them by. The nine movements are approved since 2026-12-30. A voice: none, until it is decided whose.
 - A print reference such as Pantone for the five colours, when something is printed.
 - A label set in capitals that holds a name such as heqk or QSecBit. Proposed: the name keeps its spelling, as in the pictures.

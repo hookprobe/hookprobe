@@ -27,7 +27,7 @@ htpwire = []
 # HTP v2 framing (securechannel::htp_hs, htp_rec) for `--live --htp` (ADR 0083, bench): on here, the simulator is never shipped
 htpframe = []
 # declared (off) so the shared securechannel.rs `cfg(feature = "securechannel-host-responder")` is a known cfg here
-# (unexpected_cfgs); responder-sim uses the selftest constructors, superpop uses the host-responder ones
+# (unexpected_cfgs); responder-sim uses the selftest constructors, the tunnel server (not in this repository) uses the host-responder ones
 securechannel-host-responder = ["securechannel", "htp-noise/seeded-responder"]
 
 [dependencies]

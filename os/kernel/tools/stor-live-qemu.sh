@@ -14,7 +14,7 @@ RUN="$(mktemp -d)"; LOG="$RUN/qemu.log"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target/storlive}"
 KERNEL="$CARGO_TARGET_DIR/aarch64-unknown-none-softfloat/debug/kernel"
 echo "[1] build (mcserve + storsvc)"
-cargo build -p kernel --features mcserve,storsvc >"$RUN/build.log" 2>&1 || { tail -20 "$RUN/build.log"; exit 2; }
+cargo build -p kernel --features plainmc,mcserve,storsvc >"$RUN/build.log" 2>&1 || { tail -20 "$RUN/build.log"; exit 2; }
 echo "[2] boot in QEMU (host udp :$PORT -> guest :7443)"
 qemu-system-aarch64 -M virt -cpu cortex-a72 -smp 2 -m 512M -nographic -serial mon:stdio -semihosting \
   -global virtio-mmio.force-legacy=false \

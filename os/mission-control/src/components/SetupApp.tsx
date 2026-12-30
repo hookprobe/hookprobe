@@ -14,16 +14,17 @@
 import { type Component, For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 import { substrate, deviceStats } from '../store/mock';
 import { healthChecked, loadHealth } from '../store/health';
-import { networkView, startNetworkLive } from '../store/networkLive';
+import { networkState, networkView, startNetworkLive } from '../store/networkLive';
 import { uploadPack, refreshUploads, uploadView } from '../store/packUpload';
 import { backupOk, ownerKey, loadOwnerKey, signPack, signBundle, ownerKeyId, enrollProof, PACKS, download } from '../store/signing';
 import { anchorView, anchorState, refreshAnchor, enroll } from '../store/anchor';
 import { configView, refreshConfig, restNote } from '../store/configState';
 import { buildBundle, fromLegacy } from '../store/hqcfg';
+import { nextGeneration } from '../store/bundle';
 import ConfigBanners from './ConfigBanners';
 import { askOwnerKey } from '../store/approve';
 import ApproveSheet from './ApproveSheet';
-import { buildWan, buildWifi, checkWifi, checkWan, type WanForm } from '../store/configBuild';
+import { buildWan, buildWifi, checkWifi, checkWan, wanFormNow, type WanForm } from '../store/configBuild';
 import SampleDataNotice from './SampleDataNotice';
 import SigningKeyPanel from './SigningKeyPanel';
 import RestartButton from './RestartButton';
@@ -32,7 +33,8 @@ import { Logo } from './LogoMark';
 
 type Step = 'hi' | 'internet' | 'wifi' | 'key' | 'review' | 'launch' | 'done';
 const ORDER: Step[] = ['hi', 'internet', 'wifi', 'key', 'review', 'launch', 'done'];
-interface Out { name: string; txt: Uint8Array; sig: Uint8Array; sigName: string; result: string; staged: boolean }
+interface Out { name: string; txt: Uint8Array; sig: Uint8Array; sigName: string; result: string; staged: boolean;
+  /** The device does not know this file over the network (older kernels), so only the boot card is left. */ unknown?: boolean }
 
 function strength(pw: string): number {
   let s = 0;
@@ -46,7 +48,8 @@ const field = { font: 'inherit', 'font-size': '16px', 'min-height': '48px', padd
 
 const SetupApp: Component = () => {
   const [step, setStep] = createSignal<Step>('hi');
-  const [mode, setMode] = createSignal<'dhcp' | 'pppoe'>('dhcp');
+  /** What the owner picked; until then setup keeps the kind of connection the device has. */
+  const [chosen, setChosen] = createSignal<'dhcp' | 'pppoe' | null>(null);
   const [user, setUser] = createSignal('');
   const [pass, setPass] = createSignal('');
   const [ssid, setSsid] = createSignal('');
@@ -87,13 +90,23 @@ const SetupApp: Component = () => {
   const sample = () => healthChecked() && !substrate();
   const wanUp = () => networkView()?.wan?.up ?? deviceStats()?.wan?.up ?? false;
   const wanMode = () => networkView()?.wan?.mode ?? deviceStats()?.wan?.mode ?? '';
+  const mode = () => chosen() ?? (!sample() && wanMode() === 'pppoe' ? 'pppoe' : 'dhcp');
+  /** What this device has and setup has no fields for. Sending setup's file would end it, so the owner has to say so first. */
+  const beyond = () => (sample() || chosen() ? '' : wanMode() === 'static' ? 'a fixed internet address' : networkView()?.management ? 'a management network' : '');
+  const looking = () => !sample() && !wanMode() && networkState() === 'loading';
   const sees = () => (sample() ? 'I see a cable on the internet port already getting an address.'
-    : wanUp() ? `I see the internet port already ${wanMode() === 'dhcp' ? 'getting an address automatically' : `connected (${wanMode()})`}.`
+    : looking() ? 'Checking the internet port…'
+    : wanUp() ? `I see the internet port already ${{ dhcp: 'getting an address automatically', pppoe: 'online with your PPPoE login', static: 'online with a fixed address' }[wanMode()] ?? 'connected'}.`
     : 'I don’t see an internet connection on the internet port yet.');
+  const asks = () => (beyond() ? `Setup cannot keep ${beyond()}. Change your settings in Advanced instead, or pick a new kind of connection here.`
+    : mode() === 'pppoe' && !chosen() ? 'To keep it, type your login again: the device never shows it.'
+    : wanUp() || sample() ? 'Use it as your internet?' : looking() ? '' : 'Plug the cable from your modem into the internet port, or use your ISP login.');
+  const vlan = () => (sample() ? 0 : networkView()?.wan?.vlan ?? 0);
 
-  const wanForm = (): WanForm => ({ mode: mode(), ip: '', gw: '', dns: '', pppoeUser: user(), pppoePass: pass(), vlanOn: false, vlan: '', vlanOuter: '', pcp: '', mgmtOn: false, mgmtVlan: '', mgmtIp: '', mgmtGw: '', mgmtFloor: '' });
+  const BLANK: WanForm = { mode: 'dhcp', ip: '', gw: '', dns: '', pppoeUser: '', pppoePass: '', vlanOn: false, vlan: '', vlanOuter: '', pcp: '', mgmtOn: false, mgmtVlan: '', mgmtIp: '', mgmtGw: '', mgmtFloor: '' };
+  const wanForm = (): WanForm => ({ ...wanFormNow({ wan: sample() ? undefined : networkView()?.wan }, BLANK), mode: mode(), ip: '', gw: '', pppoeUser: user(), pppoePass: pass() });
   const wifiForm = () => ({ ssid: ssid(), psk: psk(), security: 'wpa3-transition' as const, channel: 'auto', maxClients: '' });
-  const wanErrors = createMemo(() => (mode() === 'pppoe' ? checkWan(wanForm()) : []));
+  const wanErrors = createMemo(() => (beyond() ? [`This device has ${beyond()}, and setup cannot keep it.`] : checkWan(wanForm())));
   const wifiErrors = createMemo(() => checkWifi(wifiForm()));
   const go = (s: Step) => setStep(s);
   const idx = () => ORDER.indexOf(step());
@@ -117,7 +130,7 @@ const SetupApp: Component = () => {
     if (bundleMode()) return launchBundle();
     go('launch');
     const res: Out[] = [];
-    let files: [string, string, string, typeof PACKS.wan, string][];
+    let files: [string, string, 'wan' | 'wifi', typeof PACKS.wan, string][];
     try {
       files = [
         ['WAN.TXT', 'WAN.SIG', 'wan', PACKS.wan, buildWan(wanForm())],
@@ -128,7 +141,7 @@ const SetupApp: Component = () => {
       setBusy(`Signing ${name}…`);
       const txt = new TextEncoder().encode(text);
       try {
-        const sig = await signPack(kind, 1, txt);
+        const sig = await signPack(kind, nextGeneration(type), txt);
         if (sample()) { res.push({ name, txt, sig, sigName, result: 'signed (preview: no device)', staged: false }); continue; }
         setBusy(`Sending ${name} to the device…`);
         try {
@@ -136,7 +149,8 @@ const SetupApp: Component = () => {
           res.push({ name, txt, sig, sigName, result: r.staged ? 'staged for the next restart' : 'applied', staged: true });
         } catch (e) {
           const m = e instanceof Error ? e.message : String(e);
-          res.push({ name, txt, sig, sigName, result: /: type$/.test(m) ? 'the device can’t take it over the network yet' : m, staged: false });
+          const unknown = /: type$/.test(m);
+          res.push({ name, txt, sig, sigName, result: unknown ? 'the device can’t take it over the network yet' : m, staged: false, unknown });
         }
       } catch (e) {
         res.push({ name, txt, sig: new Uint8Array(), sigName, result: e instanceof Error ? e.message : String(e), staged: false });
@@ -145,6 +159,7 @@ const SetupApp: Component = () => {
     setOuts(res); setBusy(''); go('done');
   };
 
+  const onlyCard = () => sample() || outs().some((o) => o.unknown);
   const allStaged = () => outs().length > 0 && outs().every((o) => o.staged);
 
   return (
@@ -172,20 +187,29 @@ const SetupApp: Component = () => {
 
         <Show when={step() === 'internet'}>
           <p class="l0-label">Step 1 of 4 · Internet</p>
-          <div class="setup-bubble">{sees()} {wanUp() || sample() ? 'Use it as your internet?' : 'Plug the cable from your modem into the internet port, or use your ISP login.'}</div>
-          <Show when={mode() === 'pppoe'}>
+          <div class="setup-bubble" role="status">{sees()} {asks()}</div>
+          <Show when={mode() === 'pppoe' && !beyond()}>
             <label class="l0-card-sub">PPPoE username<input style={field} value={user()} onInput={(e) => setUser(e.currentTarget.value)} autocomplete="off" placeholder="from your ISP letter" /></label>
             <label class="l0-card-sub">PPPoE password<input style={field} type="password" value={pass()} onInput={(e) => setPass(e.currentTarget.value)} autocomplete="new-password" /></label>
             <For each={wanErrors()}>{(e) => <p class="plan-diff-warn" style={{ margin: 0 }}>{e}</p>}</For>
           </Show>
           <div class="setup-grow" />
-          <Show when={mode() === 'dhcp'} fallback={
-            <button class="hp-btn hp-btn--primary setup-cta" disabled={wanErrors().length > 0} onClick={() => go('wifi')}>Continue</button>
+          <Show when={vlan() > 0 && !beyond()}><p class="pcard-note">Your provider's VLAN {vlan()} is kept.</p></Show>
+          <Show when={!beyond()} fallback={
+            <>
+              <a class="hp-btn hp-btn--primary setup-cta" href="/network/wan/advanced">Open Advanced settings</a>
+              <button class="hp-btn setup-cta" onClick={() => setChosen('dhcp')}>Use automatic instead</button>
+              <button class="hp-btn setup-cta" onClick={() => setChosen('pppoe')}>I have a PPPoE login</button>
+            </>
           }>
-            <button class="hp-btn hp-btn--primary setup-cta" onClick={() => go('wifi')}>{wanUp() || sample() ? 'Yes, use it' : 'Continue with automatic'}</button>
+            <Show when={mode() === 'dhcp'} fallback={
+              <button class="hp-btn hp-btn--primary setup-cta" disabled={wanErrors().length > 0} onClick={() => go('wifi')}>Continue</button>
+            }>
+              <button class="hp-btn hp-btn--primary setup-cta" disabled={looking()} onClick={() => go('wifi')}>{(wanUp() && wanMode() === 'dhcp') || sample() ? 'Yes, use it' : 'Continue with automatic'}</button>
+            </Show>
+            <button class="hp-btn setup-cta" onClick={() => setChosen(mode() === 'pppoe' ? 'dhcp' : 'pppoe')}>{mode() === 'pppoe' ? 'Use automatic instead' : 'I have a PPPoE login'}</button>
+            <a class="setup-link" href="/network/wan/advanced">Advanced (static address, VLANs)</a>
           </Show>
-          <button class="hp-btn setup-cta" onClick={() => setMode(mode() === 'pppoe' ? 'dhcp' : 'pppoe')}>{mode() === 'pppoe' ? 'Use automatic instead' : 'I have a PPPoE login'}</button>
-          <a class="setup-link" href="/network/wan/advanced">Advanced (static address, VLANs)</a>
         </Show>
 
         <Show when={step() === 'wifi'}>
@@ -224,7 +248,7 @@ const SetupApp: Component = () => {
           <div class="setup-bubble">Here's what I'll set up. Nothing changes until you tap Launch.</div>
           <Show when={busy()}><p class="plan-diff-warn" role="alert" style={{ margin: 0 }}>{busy()}</p></Show>
           <div class="plan-diff-lines">
-            <div class="plan-diff-line plan-diff-line--added"><span class="plan-diff-mark">+</span>internet: {mode() === 'pppoe' ? `PPPoE as ${user()}` : 'automatic (DHCP)'}</div>
+            <div class="plan-diff-line plan-diff-line--added"><span class="plan-diff-mark">+</span>internet: {mode() === 'pppoe' ? `PPPoE as ${user()}` : 'automatic (DHCP)'}{vlan() ? ` · VLAN ${vlan()}` : ''}</div>
             <div class="plan-diff-line plan-diff-line--added"><span class="plan-diff-mark">+</span>wifi: "{ssid()}" · WPA3 + WPA2</div>
             <div class="plan-diff-line plan-diff-line--added"><span class="plan-diff-mark">+</span>signed with your key {ownerKey()?.pubHex.slice(0, 8)}…</div>
           </div>
@@ -238,7 +262,8 @@ const SetupApp: Component = () => {
           <Show when={bundleMode() && overBundle()}>
             <p class="plan-diff-warn" role="alert" style={{ margin: 0 }}>This device already runs a signed configuration (generation {configView()!.generation}). Setup sends only internet and Wi-Fi, which would remove its firewall. Change settings in Get Online → Advanced instead, where all three go together.</p>
           </Show>
-          <button class="hp-btn hp-btn--primary setup-cta" disabled={bundleMode() && overBundle()} onClick={() => void launch()}>Launch</button>
+          <For each={wanErrors()}>{(e) => <p class="plan-diff-warn" role="alert" style={{ margin: 0 }}>{e} Go back to Internet.</p>}</For>
+          <button class="hp-btn hp-btn--primary setup-cta" disabled={(bundleMode() && overBundle()) || wanErrors().length > 0} onClick={() => void launch()}>Launch</button>
         </Show>
 
         <Show when={step() === 'launch'}>
@@ -266,7 +291,8 @@ const SetupApp: Component = () => {
             <>
               <h1 class="setup-h1" style={{ 'font-size': '24px' }}>Your settings are signed.</h1>
               <For each={outs()}>{(o) => <p class="l0-card-sub" style={{ margin: 0 }}>{o.name}: {o.result}</p>}</For>
-              <p class="setup-p" style={{ 'font-size': '14px' }}>{sample() ? 'Preview: no device is connected.' : 'This device can’t take them over the network yet.'} Copy these files to the device's boot card, replacing the old ones, then restart it.</p>
+              <p class="setup-p" style={{ 'font-size': '14px' }}>{sample() ? 'Preview: no device is connected.' : onlyCard() ? 'This device can’t take them over the network yet.' : 'The device did not take them; the reason is above. Try again, or use the files:'} Copy these files to the device's boot card, replacing the old ones, then restart it.</p>
+              <Show when={!onlyCard()}><button class="hp-btn hp-btn--primary" onClick={() => go('review')}>Try again</button></Show>
               <div style={{ display: 'grid', gap: '8px' }}>
                 <For each={outs().filter((o) => o.sig.length)}>{(o) => (
                   <div style={{ display: 'flex', gap: '8px' }}>

@@ -9,6 +9,8 @@ publish = false  # first-party: never published to crates.io (ADR 0063 G4)
 # ADR 0074 D1: the HQW1 workload package (hal::workload). Off by default so a kernel that does not use it (the
 # shipping image, frozen before the soak) is byte-identical; heqk-sign, the fuzz target and the kernel's `kr2` enable it.
 workload = []
+# ADR 0095: a program that people install, with its rights (hal::apps). Off = the shipping hal is unchanged.
+apps = ["workload", "dep:app-rights"]
 # ADR 0061 M3/D3 (PS-27): the frame pool's free bitmap (hal::framemap). Enabled only by the kernel's BENCH feature
 # `framefree` (via arch-aarch64); the host tests always build it.
 framemap = []
@@ -22,6 +24,8 @@ httplens = []
 ridtap = []
 # Storage K6/K7/K8 (operator go 2026-12-11, bench only): hal::storabi, the EL0 storage service's call ABI.
 storsvc = ["boot-abi/model"]  # + the storage volume's finder and label (boot_abi::modelvol), CM5
+# ADR 0092 D1 (bench only): hal::iamabi, the call ABI of el0-iam, the isolated sign-in server. Off = the shipping hal is unchanged.
+iamsrv = []
 modelsig = ["boot-abi/model"]  # P4 phase 2 (bench `modelup` only): hal::modelsig; off = the shipping hal is unchanged
 # K-NIR KN-1/KN-3 (bench only): hal::svcdeps, the probe dependency table and resolver. Off = the shipping hal is unchanged.
 svcdeps = []
@@ -29,12 +33,17 @@ svcdeps = []
 quicinit = []
 # Cloud machines (kernel `cloud`): hal::scsi and hal::gpt, the disk behind virtio-scsi. Off = the shipping hal is unchanged.
 scsi = []
+# KR-15 (bench only): hal::devnum, the lasting number of a device. Off = the shipping hal is unchanged.
+devnum = []
 
 [dependencies]
 # ADR 0050 D4 step 5b: HMAC-SHA256 for the AKM-8 (SAE) PTK KDF in `wpaauth` (boot-abi has no dependencies by default)
 boot-abi = { path = "../boot-abi" }
+# The rights' format is the Conductor's (ADR 0095). No code but that, no dependency of its own.
+app-rights = { path = "../../conductor/app-rights", optional = true }
 
 [dev-dependencies]
+app-rights = { path = "../../conductor/app-rights" }
 # the host tests build hal::modelsig, which reads boot_abi::modelvol
 boot-abi = { path = "../boot-abi", features = ["model"] }
 # smallorder tests: the forged signature verifies under a small-order key with the pinned verifier

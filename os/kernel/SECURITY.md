@@ -215,7 +215,8 @@ Additional Information:
 - Noise control channel: in-session record-layer rekey (Noise §11.3, one-way) at 2^20 records / 1 GiB / 1 h,
   per-epoch replay windows, 5 s previous-epoch grace, older epochs refused without decrypting; G19 tunnel
   rekeys only after the peer's CAPS record. The handshake and the identity key stay in EL1 (operator
-  2026-11-11). PR #1017, `[P-rekey]`, `[P-g19-rekey]`, superpop `rekey_interop` (host), fuzz target `record_rx`.
+  2026-11-11). PR #1017, `[P-rekey]`, `[P-g19-rekey]`, fuzz target `record_rx`; the server's test
+  `rekey_interop` runs with the server, outside this repository.
   **[QEMU only]** — metal pending (the four checks in `heqk-audit-2026-11-10.md` §2.1 #12).
 - Shipping-flavour guard: one source of truth `tools/ci/shipping-features.txt` (`hboot,apmc,wifi-bigtx,
   appersist,wpa3`, PR #1011); `tools/ci/shipping_guard.py` fails CI / release / factory if any development-only

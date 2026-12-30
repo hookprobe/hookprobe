@@ -26,6 +26,8 @@ import { type Component, For, Show, createSignal, createEffect, onMount } from '
 import LiveState from './LiveState';
 import ProposalPanel from './ProposalPanel';
 import { promptAndRun } from '../store/actions';
+import { confidencePct } from '../store/explain';
+import { needsReview, statusText } from '../store/review';
 import { setCopilotOpen, substrate } from '../store/mock';
 import { healthChecked } from '../store/health';
 import { cap } from '../store/capabilities';
@@ -36,9 +38,10 @@ const DEVICE_REPORT_CAP = 32;
 type Tone = 'green' | 'amber' | 'red' | 'blue' | 'purple' | 'cyan' | 'orange' | 'grey';
 import { formatTime, formatBytes, mitreName, mitreLabel, mitreTactic, type ProcessTreeNode } from '../store/api';
 import AppShell from './AppShell';
-import { incidentHref } from '../store/routes';
+import { incidentHref, traceHref } from '../store/routes';
+import { sourceText } from '../store/sourceName';
 import {
-  startInvestigateLive, incidents, queueStatus, queueError,
+  startInvestigateLive, incidents, queueStatus, queueError, queueKnown, acknowledge,
   detail, detailStatus, detailError, fetchIncidentDetail, mitreForRelatedEvents,
   timelineEvents, timelineStatus, timelineError, fetchIncidentTimeline,
   processRoots, processCount, processStatus, processError, fetchIncidentProcessTree,
@@ -57,12 +60,12 @@ function toneVar(t: Tone): string {
   }[t];
 }
 
-/** `attack_path` nodes carry no severity — a coarse, honest tone by node TYPE (id prefix). */
+/** `attack_path` nodes carry no severity — a coarse, honest tone by node TYPE: the device's word (`Device`, `Threat`, …), or a timeline kind. */
 function nodeTone(type: string): Tone {
   switch (type) {
     case 'inc': return 'purple';
-    case 'det': return 'amber';
-    case 'dev': return 'blue';
+    case 'det': case 'Threat': return 'amber';
+    case 'dev': case 'Device': return 'blue';
     case 'ioc': return 'red';
     default: return 'grey';
   }
@@ -129,13 +132,14 @@ const InvestigateApp: Component = () => {
   createEffect(() => {
     const d = detail();
     if (d) {
-      void mitreForRelatedEvents(d.explanation.related_events).then(setRelatedMitre);
+      void mitreForRelatedEvents(d.explanation.related_events).then((m) => { if (detail() === d) setRelatedMitre(m); });
     } else {
       setRelatedMitre([]);
     }
   });
 
   function select(id: string) {
+    setActMsg('');              // what was done to one incident says nothing about the next
     setSelectedId(id);
   }
 
@@ -145,6 +149,115 @@ const InvestigateApp: Component = () => {
   }
 
   const sample = () => healthChecked() && !substrate();
+  /** The reports and the evidence graph belong to the whole device, so they are there without an incident too. */
+  const everywhere = () => (
+    <>
+      {/* Reports — GET /api/reports, the full list across every incident (browse any report). */}
+      <section class="hp-terminal inv-plan">
+        <div class="hp-terminal-bar">
+          <span class="l0-label">All reports</span>
+        </div>
+        <div class="hp-terminal-body inv-plan-body">
+          <Show when={reportsStatus() !== 'loading'} fallback={<LiveState kind="loading" label="Loading reports…" />}>
+            <Show when={reportsStatus() !== 'error'} fallback={<LiveState kind="error" label="Report list unavailable" reason={reportsError() ?? undefined} />}>
+              <Show when={reports().length > 0} fallback={<LiveState kind="empty" label="No executive reports generated yet on this device" />}>
+                <ul class="inv-reports-list">
+                  <For each={reports()}>
+                    {(r) => (
+                      <li>
+                        <button
+                          class={`inv-report-row${r.incident_id === selectedId() ? ' inv-report-row--active' : ''}`}
+                          onClick={() => { select(r.incident_id); void fetchReportDetail(r.id); }}
+                        >
+                          <span class="inv-q-time">{formatTime(r.ts)}</span>
+                          <span class="inv-q-title">{r.title}</span>
+                          <span class="inv-q-meta">{r.incident_id}</span>
+                        </button>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+                <Show when={reports().length >= DEVICE_REPORT_CAP}>
+                  <p class="pcard-note" role="note">Showing the {DEVICE_REPORT_CAP} most recently active incidents, the most this device lists. Older ones are not shown here.</p>
+                </Show>
+              </Show>
+            </Show>
+          </Show>
+        </div>
+      </section>
+
+      {/* Evidence Graph explorer — GET /api/evidence/graph?node= + GET /api/evidence/stats:
+          "everything clickable" — drill into ANY node id from anywhere in the UI. */}
+      <section class="hp-terminal inv-plan">
+        <div class="hp-terminal-bar">
+          <span class="l0-label">Evidence graph</span>
+        </div>
+        <div class="hp-terminal-body inv-plan-body">
+          <form class="inv-graph-form" onSubmit={submitGraphQuery}>
+            <input
+              class="inv-graph-input"
+              type="text"
+              placeholder="node id (e.g. inc:…, det:…, dev:…, proc:…)"
+              value={graphInput()}
+              onInput={(e) => setGraphInput(e.currentTarget.value)}
+            />
+            <button type="submit" class="inv-modify">Explore</button>
+          </form>
+
+          <Show when={graphStatus() !== 'loading'} fallback={<LiveState kind="loading" label="Loading subgraph…" />}>
+            <Show when={graphStatus() !== 'error'} fallback={<LiveState kind="error" label="Node not found or unavailable" reason={graphError() ?? undefined} />}>
+              {(() => {
+                const g = graphResult();
+                if (!g) return <LiveState kind="empty" label="No node explored yet" />;
+                return (
+                  <>
+                    <div class="inv-intel-row"><span class="inv-intel-label">Nodes / edges</span><span class="inv-intel-val">{g.node_count} / {g.edge_count}</span></div>
+                    <ul class="inv-graph-nodes">
+                      <For each={g.nodes}>
+                        {(n) => (
+                          <li>
+                            {/* The route has nothing for a connection, so that one opens its traffic. */}
+                            <Show when={n.id.startsWith('conn:')} fallback={
+                              <button class="inv-node-chip" onClick={() => void exploreEvidenceNode(n.id)}>
+                                <span class="inv-tactic-id">{n.type}</span> {sourceText(n.label || n.id)}
+                              </button>
+                            }>
+                              <a class="inv-node-chip" href={traceHref({ dst: n.id.slice(5).replace(/:0$/, '') })}><span class="inv-tactic-id">{n.type}</span> {n.label}</a>
+                            </Show>
+                          </li>
+                        )}
+                      </For>
+                    </ul>
+                  </>
+                );
+              })()}
+            </Show>
+          </Show>
+
+          <div class="inv-hyp-label" style={{ 'margin-top': 'var(--hp-space-12)' }}>Retention &amp; storage</div>
+          <Show when={evidenceStatsStatus() !== 'loading'} fallback={<LiveState kind="loading" label="Loading evidence stats…" />}>
+            <Show when={evidenceStatsStatus() !== 'error'} fallback={<LiveState kind="error" label="Evidence stats unavailable" reason={evidenceStatsError() ?? undefined} />}>
+              {(() => {
+                const s = evidenceStats();
+                if (!s) return <LiveState kind="empty" label="No evidence stats yet" />;
+                return (
+                  <ul class="inv-intel">
+                    <li class="inv-intel-row"><span class="inv-intel-label">DB size</span><span class="inv-intel-val">{formatBytes(s.db_size_bytes)}</span></li>
+                    <li class="inv-intel-row"><span class="inv-intel-label">Total edges</span><span class="inv-intel-val">{s.total_edges}</span></li>
+                    <li class="inv-intel-row"><span class="inv-intel-label">Incidents / reports</span><span class="inv-intel-val">{s.nodes.incidents ?? 0} / {s.nodes.reports ?? 0}</span></li>
+                    <li class="inv-intel-row">
+                      <span class="inv-intel-label">Last prune</span>
+                      <span class="inv-intel-val">{s.last_prune ? formatTime(s.last_prune.ts) : 'never'}</span>
+                    </li>
+                  </ul>
+                );
+              })()}
+            </Show>
+          </Show>
+        </div>
+      </section>
+    </>
+  );
   return (
     <AppShell path="/investigate/queue">
 
@@ -173,7 +286,7 @@ const InvestigateApp: Component = () => {
                 </a>
               }>
               <Show when={queueStatus() !== 'loading'} fallback={<LiveState kind="loading" label="Loading incidents…" />}>
-                <Show when={queueStatus() !== 'error'} fallback={<LiveState kind="error" label="Incident queue unavailable" reason={queueError() ?? undefined} />}>
+                <Show when={queueStatus() !== 'error' || queueKnown()} fallback={<LiveState kind="error" label="Incident queue unavailable" reason={queueError() ?? undefined} />}>
                   <Show when={incidents().length > 0} fallback={<LiveState kind="empty" label="No incidents yet" reason="Nothing has correlated into an incident on this device yet." />}>
                     <For each={incidents()}>
                       {(i) => (
@@ -186,7 +299,7 @@ const InvestigateApp: Component = () => {
                             <span class="inv-q-time">{formatTime(i.ts)}</span>
                           </div>
                           <div class="inv-q-title">{i.title}</div>
-                          <div class="inv-q-meta">{i.device_ip} · {i.status}</div>
+                          <div class="inv-q-meta">{sourceText(i.device_ip)} · {statusText(i)}</div>
                         </button>
                       )}
                     </For>
@@ -202,6 +315,14 @@ const InvestigateApp: Component = () => {
             <div class="inv-detail"><section class="pcard"><p class="l0-label">Sample data</p>
               <p class="l0-card-sub">No device is answering, so the queue shows one sample incident. Open it to see how an incident reads as a story: what happened, why, the evidence and what to do.</p>
               <div class="l0-card-foot"><a class="hp-btn" href="/investigate/incident">Open the sample incident</a></div></section></div>
+          }>
+          <Show when={selectedId() !== null || (queueStatus() === 'loading')} fallback={
+            <div class="inv-detail">
+              <Show when={queueKnown()} fallback={<LiveState kind="error" label="Incidents unavailable" reason={queueError() ?? undefined} />}>
+                <LiveState kind="empty" label="Nothing to investigate" reason="Incidents appear here by themselves as soon as the device links detections into one." />
+              </Show>
+              {everywhere()}
+            </div>
           }>
           <Show
             when={detailStatus() !== 'loading'}
@@ -222,15 +343,15 @@ const InvestigateApp: Component = () => {
                       <div class="inv-headline-top">
                         <span class={`inv-pri pri--${d.priority.toLowerCase()}`}>{d.priority}</span>
                         <h2 class="inv-title">{d.title}</h2>
-                        <span class="inv-status">{d.status}</span>
+                        <span class="inv-status">{statusText(d)}</span>
                         <a class="inv-status" href={incidentHref(d.id)} style={{ 'text-decoration': 'none' }}>Open the full story →</a>
                       </div>
-                      <div class="inv-id">{d.device_ip} · {d.id}
+                      <div class="inv-id">{sourceText(d.device_ip)} · {d.id}
                         {/* ADR 0053: reversible, time-bounded actions (heqk device only; refused elsewhere) */}
                         <Show when={d.id.startsWith('inc:heqk:')}>
                           {' · '}
-                          <button class="inv-status" disabled={d.status === 'acknowledged'}
-                            onClick={async () => { setActMsg(await promptAndRun('ack', d.device_ip, 0)); }}>Acknowledge</button>
+                          <button class="inv-status" disabled={!needsReview(d)}
+                            onClick={async () => { setActMsg(await acknowledge(d)); }}>Acknowledge</button>
                           {' '}
                           <button class="inv-status" title="Hold all traffic from/to this address for 1 hour (expires on its own)"
                             onClick={async () => { setActMsg(await promptAndRun('hold_ip', d.device_ip, 3600)); }}>Hold source 1 h</button>
@@ -253,7 +374,7 @@ const InvestigateApp: Component = () => {
                                 <li class="inv-step">
                                   <span class="inv-step-time">{n.type}</span>
                                   <span class="inv-step-dot" style={{ background: toneVar(nodeTone(n.type)) }} aria-hidden="true" />
-                                  <span class="inv-step-text">{n.label || n.id}</span>
+                                  <span class="inv-step-text">{sourceText(n.label || n.id)}</span>
                                 </li>
                               )}
                             </For>
@@ -265,7 +386,7 @@ const InvestigateApp: Component = () => {
                       <Panel ctx="aegis" title="WHY AEGIS DECIDED THIS">
                         <div class="inv-why-top">
                           <div class="inv-why-stat">
-                            <div class="inv-why-big hp-text-gradient">{Math.round(d.explanation.confidence <= 1 ? d.explanation.confidence * 100 : d.explanation.confidence)}%</div>
+                            <div class="inv-why-big hp-text-gradient">{confidencePct(d.explanation.confidence)}%</div>
                             <div class="inv-why-k">Confidence</div>
                           </div>
                           <div class="inv-why-stat">
@@ -389,7 +510,7 @@ const InvestigateApp: Component = () => {
                                     <p class="inv-plan-summary">{rep.summary}</p>
                                     <div class="inv-why-top">
                                       <div class="inv-why-stat">
-                                        <div class="inv-why-big hp-text-gradient">{Math.round(rep.report.confidence)}%</div>
+                                        <div class="inv-why-big hp-text-gradient">{confidencePct(rep.report.confidence)}%</div>
                                         <div class="inv-why-k">Confidence</div>
                                       </div>
                                       <div class="inv-why-stat">
@@ -432,110 +553,12 @@ const InvestigateApp: Component = () => {
                       </div>
                     </section>
 
-                    {/* Reports — GET /api/reports, the full list across every incident (browse any report). */}
-                    <section class="hp-terminal inv-plan">
-                      <div class="hp-terminal-bar">
-                        <span class="l0-label">All reports</span>
-                      </div>
-                      <div class="hp-terminal-body inv-plan-body">
-                        <Show when={reportsStatus() !== 'loading'} fallback={<LiveState kind="loading" label="Loading reports…" />}>
-                          <Show when={reportsStatus() !== 'error'} fallback={<LiveState kind="error" label="Report list unavailable" reason={reportsError() ?? undefined} />}>
-                            <Show when={reports().length > 0} fallback={<LiveState kind="empty" label="No executive reports generated yet on this device" />}>
-                              <ul class="inv-reports-list">
-                                <For each={reports()}>
-                                  {(r) => (
-                                    <li>
-                                      <button
-                                        class={`inv-report-row${r.incident_id === selectedId() ? ' inv-report-row--active' : ''}`}
-                                        onClick={() => { setSelectedId(r.incident_id); void fetchReportDetail(r.id); }}
-                                      >
-                                        <span class="inv-q-time">{formatTime(r.ts)}</span>
-                                        <span class="inv-q-title">{r.title}</span>
-                                        <span class="inv-q-meta">{r.incident_id}</span>
-                                      </button>
-                                    </li>
-                                  )}
-                                </For>
-                              </ul>
-                              <Show when={reports().length >= DEVICE_REPORT_CAP}>
-                                <p class="pcard-note" role="note">Showing the {DEVICE_REPORT_CAP} most recently active incidents, the most this device lists. Older ones are not shown here.</p>
-                              </Show>
-                            </Show>
-                          </Show>
-                        </Show>
-                      </div>
-                    </section>
-
-                    {/* Evidence Graph explorer — GET /api/evidence/graph?node= + GET /api/evidence/stats:
-                        "everything clickable" — drill into ANY node id from anywhere in the UI. */}
-                    <section class="hp-terminal inv-plan">
-                      <div class="hp-terminal-bar">
-                        <span class="l0-label">Evidence graph</span>
-                      </div>
-                      <div class="hp-terminal-body inv-plan-body">
-                        <form class="inv-graph-form" onSubmit={submitGraphQuery}>
-                          <input
-                            class="inv-graph-input"
-                            type="text"
-                            placeholder="node id (e.g. inc:…, det:…, dev:…, proc:…)"
-                            value={graphInput()}
-                            onInput={(e) => setGraphInput(e.currentTarget.value)}
-                          />
-                          <button type="submit" class="inv-modify">Explore</button>
-                        </form>
-
-                        <Show when={graphStatus() !== 'loading'} fallback={<LiveState kind="loading" label="Loading subgraph…" />}>
-                          <Show when={graphStatus() !== 'error'} fallback={<LiveState kind="error" label="Node not found or unavailable" reason={graphError() ?? undefined} />}>
-                            {(() => {
-                              const g = graphResult();
-                              if (!g) return <LiveState kind="empty" label="No node explored yet" />;
-                              return (
-                                <>
-                                  <div class="inv-intel-row"><span class="inv-intel-label">Nodes / edges</span><span class="inv-intel-val">{g.node_count} / {g.edge_count}</span></div>
-                                  <ul class="inv-graph-nodes">
-                                    <For each={g.nodes}>
-                                      {(n) => (
-                                        <li>
-                                          <button class="inv-node-chip" onClick={() => void exploreEvidenceNode(n.id)}>
-                                            <span class="inv-tactic-id">{n.type}</span> {n.label || n.id}
-                                          </button>
-                                        </li>
-                                      )}
-                                    </For>
-                                  </ul>
-                                </>
-                              );
-                            })()}
-                          </Show>
-                        </Show>
-
-                        <div class="inv-hyp-label" style={{ 'margin-top': 'var(--hp-space-12)' }}>Retention &amp; storage</div>
-                        <Show when={evidenceStatsStatus() !== 'loading'} fallback={<LiveState kind="loading" label="Loading evidence stats…" />}>
-                          <Show when={evidenceStatsStatus() !== 'error'} fallback={<LiveState kind="error" label="Evidence stats unavailable" reason={evidenceStatsError() ?? undefined} />}>
-                            {(() => {
-                              const s = evidenceStats();
-                              if (!s) return <LiveState kind="empty" label="No evidence stats yet" />;
-                              return (
-                                <ul class="inv-intel">
-                                  <li class="inv-intel-row"><span class="inv-intel-label">DB size</span><span class="inv-intel-val">{formatBytes(s.db_size_bytes)}</span></li>
-                                  <li class="inv-intel-row"><span class="inv-intel-label">Total edges</span><span class="inv-intel-val">{s.total_edges}</span></li>
-                                  <li class="inv-intel-row"><span class="inv-intel-label">Incidents / reports</span><span class="inv-intel-val">{s.nodes.incidents ?? 0} / {s.nodes.reports ?? 0}</span></li>
-                                  <li class="inv-intel-row">
-                                    <span class="inv-intel-label">Last prune</span>
-                                    <span class="inv-intel-val">{s.last_prune ? formatTime(s.last_prune.ts) : 'never'}</span>
-                                  </li>
-                                </ul>
-                              );
-                            })()}
-                          </Show>
-                        </Show>
-                      </div>
-                    </section>
-
+                    {everywhere()}
                   </div>
                 );
               })()}
             </Show>
+          </Show>
           </Show>
           </Show>
         </div>

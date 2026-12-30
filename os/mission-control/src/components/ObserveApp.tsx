@@ -19,6 +19,7 @@ import { detections, startDetectLive } from '../store/detectLive';
 import { tlsClients, refetchTls } from '../store/tlsLive';
 import { incidents, startInvestigateLive } from '../store/investigateLive';
 import { incidentHref, traceHref } from '../store/routes';
+import { sourceText } from '../store/sourceName';
 import AppShell from './AppShell';
 import Drawer from './Drawer';
 
@@ -73,7 +74,7 @@ const ObserveApp: Component = () => {
       facts: [['Name', r.name], ['Type', String(QTYPE[r.qtype] ?? r.qtype)], ['Verdict', VERDICT_LABEL[r.verdict] ?? r.verdict], ['Client', r.client]],
     });
     for (const d of detections()) out.push({
-      id: `x-${d.id}`, ts: d.ts, src: 'Detections', entity: d.src_ip, sev: severityLabel(d.severity),
+      id: `x-${d.id}`, ts: d.ts, src: 'Detections', entity: sourceText(d.src_ip, d.src_device), sev: severityLabel(d.severity),
       sum: d.rule_msg,
       facts: [['Rule', `${d.rule_id} · ${d.rule_msg}`], ['Category', d.category], ['ATT&CK', d.mitre || '—'], ['Target', d.dst_ip ? `${d.dst_ip}${d.dst_port ? `:${d.dst_port}` : ''}` : '—']],
       href: storyFor(d.src_ip), trace: d.src_ip ? traceHref({ id: d.id }) : undefined,

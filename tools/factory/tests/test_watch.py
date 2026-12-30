@@ -108,12 +108,11 @@ class Gaps(unittest.TestCase):
     def test_every_part_has_its_turn(self):
         parts = watch.members(ROOT)
         self.assertIn(self.PART, parts)
-        self.assertIn("os/apps/truth", parts)
-        self.assertFalse({"os/rf/rf-fuzz", "os/apps/truth-tool"} & set(parts))
+        self.assertNotIn("os/rf/rf-fuzz", parts)
         seen = [p for week in range(len(parts)) for p in watch.turn(parts, week, 3)]
         self.assertEqual({seen.count(p) for p in parts}, {3})
         self.assertEqual(watch.turn(["a"], 7, 3), ["a"])
-        for part, rc in ((self.PART, 0), ("os/kernel/certreq", 0), ("os/rf/rf-fuzz", 1), ("os/apps/truth", 0), ("os/apps/truth-tool", 1), ("os/kernel/hal", 1), ("os/kernel/../rf", 1), ("x; id", 1)):
+        for part, rc in ((self.PART, 0), ("os/kernel/certreq", 0), ("os/rf/rf-fuzz", 1), ("os/kernel/hal", 1), ("os/kernel/../rf", 1), ("x; id", 1)):
             with mock.patch("sys.stdout"), mock.patch("sys.stderr"):
                 self.assertEqual(watch.main(["parts", "--root", ROOT, "--week", "1", "--part", part]), rc)
 
@@ -125,7 +124,8 @@ class Gaps(unittest.TestCase):
         self.assertNotEqual(one["id"], watch.gaps(ROOT, self.PART, self.MISSED.replace("true", "false"))[0]["id"])
         self.assertEqual(watch.gaps(ROOT, self.PART, "\n"), [])
         self.assertIn(watch.LABEL, one["body"][-1])
-        self.assertNotIn(watch.LABEL, "\n".join(watch.gaps(ROOT, "os/apps/truth", self.MISSED)[0]["body"]))    # no task type writes tests there
+        with mock.patch.object(watch, "members", return_value=["os/other/part"]):    # no task type writes tests there
+            self.assertNotIn(watch.LABEL, "\n".join(watch.gaps(ROOT, "os/other/part", self.MISSED)[0]["body"]))
         rows = [x for x in watch.gaps(ROOT, self.PART, "b.rs:3:1: z\na.rs:12:1: y\na.rs:9:10: x\na.rs:9:4: w\n")[0]["body"] if x.startswith("| `")]
         self.assertEqual([x.split("|")[1].strip() for x in rows], ["`a.rs` line 9:4", "`a.rs` line 9:10", "`a.rs` line 12:1", "`b.rs` line 3:1"])
         for part, text in ((self.PART, "what is this\n"), ("os/kernel/hal", self.MISSED), ("../x", self.MISSED)):

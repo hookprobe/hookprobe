@@ -9,7 +9,6 @@ deploy/
 ├── install/     # Installation scripts
 ├── containers/  # Podman/Docker configurations
 ├── edge/        # Edge-specific deployment (systemd)
-├── cloud/       # Cloud deployment configs
 └── addons/      # Optional add-ons
     ├── n8n/         # Workflow automation
     ├── webserver/   # Web hosting
@@ -155,9 +154,7 @@ sudo journalctl -u hookprobe-guardian -f
 
 ## Cloud Deployment
 
-**Location:** `deploy/cloud/`
-
-For large-scale Nexus and service provider deployments.
+Not in this repository any more.
 
 See also: `docs/deployment/` for production deployment guides.
 

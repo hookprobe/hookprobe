@@ -118,7 +118,7 @@ The public list of that catalogue was read on 2026-12-29, without a key. It had 
 | 5 | Report on the models | New, from the public list only. **Nothing tried** | Above |
 | 6 | Material and licences | New | Above, and at the end of each project |
 | 7 | Motion identity | **Proposed** | [Motion](../../brand/10-motion.md) |
-| 8 | Library of movements | New, **proposed** | [`motion.json`](../../brand/motion.json), [`motion.html`](../../brand/templates/motion.html) |
+| 8 | Library of movements | New, approved by the operator on 2026-12-30 | [`motion.json`](../../brand/motion.json), [`motion.html`](../../brand/templates/motion.html) |
 | 9 | Way of working for creative direction | **Proposed**, and the check for it works | ADR 0096, D1 to D9 |
 | 10 | Script and storyboard | New | `film.json`, and the page that is made from it |
 | 11 | Animation and drawing | New | `film.py`, `film_scene.py`, `film_journey.py` |

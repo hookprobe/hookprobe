@@ -5,15 +5,15 @@
  * Pick a connection or a detection; see each step it took as a picture, a timeline and the evidence behind it.
  * The three views share one selection. Read-only: nothing here changes the device.
  *
- *   ?id=flow:…|det:…   that trace            ?device=<ip>  ?dst=<ip[:port]>  ?incident=<id>   what to list
+ *   ?id=flow:…|det:…   that trace (&at= a detection's time)   ?device=<ip>  ?dst=<ip[:port]>  ?incident=<id>   what to list
  *   ?demo=<key>        a simulated journey, labelled DEMO DATA and never listed with live rows
  *
  * Live rows come from /api/flows, /api/devices, /api/detections, /api/incidents and /api/network, as Observe
  * reads them. The device lists live connections only, so one it stops listing stays here as history until the page closes.
  */
-import { type Component, For, Index, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from 'solid-js';
+import { type Component, For, Index, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from 'solid-js';
 import '../styles/trace.css';
-import { substrate } from '../store/mock';
+import { deviceStats, substrate } from '../store/mock';
 import { healthChecked } from '../store/health';
 import { fetchJson } from '../store/api';
 import { parseIncident } from '../store/explain';
@@ -24,8 +24,8 @@ import { networkView, startNetworkLive } from '../store/networkLive';
 import { SAMPLE_NOW } from '../store/sampleClock';
 import { incidentHref, traceHref } from '../store/routes';
 import {
-  END_TEXT, EVIDENCE, EVIDENCE_ORDER, STEP_MS, advance, buildJourney, carry, deviceName, docFromDetection, docFromFlow, fold, follow, groupsOf, keepFlows, moved, passes, pickRows, stamp, start,
-  type Evidence, type Journey, type KeptFlow, type LiveFacts, type PathDoc, type Play,
+  END_TEXT, EVIDENCE, EVIDENCE_ORDER, STEP_MS, advance, buildJourney, carry, deviceName, docFromDetection, docFromFlow, findDetection, fold, follow, groupsOf, keepFlows, membersOf, moved, namesSource, passes, pickRows, stamp, start,
+  type Evidence, type Journey, type KeptFlow, type Known, type LiveFacts, type PathDoc, type Play,
 } from '../store/journey';
 import { demos } from '../store/journeyDemo';
 import { layout } from '../store/journeyLayout';
@@ -53,6 +53,8 @@ const TraceApp: Component = () => {
   const [dst, setDst] = createSignal(q.get('dst') ?? '');
   const [incident, setIncident] = createSignal(q.get('incident') ?? '');
   const [only, setOnly] = createSignal<ReadonlySet<string> | undefined>();
+  /** How many detections the incident has; the device names its newest ones only. */
+  const [incidentSize, setIncidentSize] = createSignal(0);
   const [incidentFault, setIncidentFault] = createSignal<'' | 'gone' | 'error'>('');
   const [round, setRound] = createSignal(0);
   const [proto, setProto] = createSignal('');
@@ -67,7 +69,9 @@ const TraceApp: Component = () => {
 
   // ── live rows ────────────────────────────────────────────────────────────────────────────────
   const [kept, setKept] = createSignal<ReadonlyMap<string, KeptFlow>>(new Map());
+  /** When the connections and the detections were last answered. */
   const [updated, setUpdated] = createSignal(0);
+  const [detectedAt, setDetectedAt] = createSignal(0);
   const [clock, setClock] = createSignal(nowS());
   onMount(() => {
     startDetectLive(); startInvestigateLive(); startNetworkLive();
@@ -79,20 +83,26 @@ const TraceApp: Component = () => {
   });
   // `flows` changes only when the device answered; the store sets it before its status, so the status is not asked here.
   createEffect(on(flows, (rows) => { setKept((k) => keepFlows(k, rows, nowS())); setUpdated(nowS()); setClock(nowS()); }, { defer: true }));
+  createEffect(on(detections, () => setDetectedAt(nowS()), { defer: true }));
   createEffect(() => {
     const i = incident();
-    if (!i || only() || demo() || !substrate()) return;
-    round();   // asked again with every poll until the device answers
+    if (!i) { setIncidentFault(''); return; }
+    if (demo() || !substrate()) return;
+    round();   // asked again with every poll: an incident grows
+    if (document.hidden) return;
     const failed = (why: 'gone' | 'error') => { if (incident() === i) setIncidentFault(why); };
     void fetchJson<unknown>(`/api/incidents/${encodeURIComponent(i)}`).then((r) => {
       const d = parseIncident(r);
       if (!d) { failed('error'); return; }
-      if (incident() === i) { setIncidentFault(''); setDevice(d.device_ip); setOnly(new Set(d.explanation.related_events)); }
+      if (incident() !== i) return;
+      setIncidentFault(''); setIncidentSize(d.explanation.evidence);
+      if (!untrack(only)) setDevice(d.device_ip);
+      setOnly(new Set(d.explanation.related_events));
     }).catch((e: unknown) => failed(/HTTP 404/.test(String(e)) ? 'gone' : 'error'));
   });
 
   const facts = createMemo<LiveFacts>(() => ({
-    devices: devices(), detections: detections(), flows: [...kept().values()].filter((k) => !k.gone).map((k) => k.row), incidents: incidents(),
+    devices: devices(), detections: detections(), flows: [...kept().values()].filter((k) => !k.gone).map((k) => k.row), past: [...kept().values()].filter((k) => k.gone), incidents: incidents(),
     gatewayIp: networkView()?.lan?.ip, wanIp: networkView()?.wan?.ip || undefined, lanCidr: networkView()?.lan?.cidr,
   }));
   /** The list of an incident is empty until the device says what belongs to it: never everybody's traffic instead. */
@@ -117,21 +127,31 @@ const TraceApp: Component = () => {
   const chooseDemo = (key: string) => { setDemoKey(key); setPicking(false); history.replaceState(null, '', traceHref({ demo: key })); };
 
   // ── the journey ──────────────────────────────────────────────────────────────────────────────
-  let last: { doc: PathDoc; at: number } | null = null;
-  const found = createMemo<{ doc: PathDoc | null; gone: boolean }>(() => {
+  let last: { id: string; doc: PathDoc; at: number; known?: Known } | null = null;
+  const linked = { id: q.get('id'), ts: Number(q.get('at')) };
+  /** `stray`: something else was asked for than the demo journey that is shown, because no device answers. */
+  const found = createMemo<{ doc: PathDoc | null; gone: boolean; stray?: boolean }>(() => {
     if (demo()) {
       const own = list().find((d) => d.key === demoKey()) ?? list().find((d) => incident() && d.doc.incidentId === incident()) ?? list().find((d) => device() && d.doc.source.startsWith(`${device()}:`));
-      return { doc: (own ?? list()[0]).doc, gone: false };
+      return { doc: (own ?? list()[0]).doc, gone: false, stray: !own && !demoAsked() && !!(id() || device() || dst() || incident()) };
     }
     const i = id();
     if (!i) return { doc: null, gone: false };
     const k = kept().get(i);
-    const d = detections().find((x) => x.id === i);
+    const d = findDetection(detections(), i, last?.id === i ? last.known : linked.id === i && linked.ts > 0 ? { ts: linked.ts } : undefined);
     const now = k ? docFromFlow(k.row, facts(), k.gone ? k.listedAt : undefined) : d ? docFromDetection(d, facts()) : null;
-    if (now) { last = { doc: now, at: k?.listedAt ?? nowS() }; return { doc: now, gone: !!k?.gone }; }
-    return { doc: last?.doc.id === i ? { ...last.doc, lastSeenText: `Last listed ${stamp(last.at)}` } : null, gone: true };   // rolled out of the device's list: keep what was shown
+    if (now) { last = { id: now.id, doc: now, at: k?.listedAt ?? nowS(), known: k ? undefined : d }; return { doc: now, gone: !!k?.gone }; }
+    return { doc: last?.id === i ? { ...last.doc, lastSeenText: `Last listed ${stamp(last.at)}` } : null, gone: true };   // rolled out of the device's list: keep what was shown
   });
   const doc = () => found().doc;
+  // The address of the page names what is shown: a detection with its time, and under its new number after a restart.
+  createEffect(() => {
+    const now = doc(), i = id();
+    if (!now || !i || demo()) return;
+    if (now.id !== i) { setId(now.id); return; }
+    const at = last?.id === i ? last.known?.ts : undefined;
+    if (at) history.replaceState(null, '', traceHref({ id: i, at: String(at) }));
+  });
   const j = createMemo<Journey | null>(() => { const d = doc(); return d ? buildJourney(d) : null; });
 
   const narrow = matchMedia('(max-width: 767px)');
@@ -159,6 +179,7 @@ const TraceApp: Component = () => {
       const c = carry(before.steps, now.steps, play().at, sel?.type === 'step' ? sel.id : null);
       if (c.at !== play().at) setPlay((p) => ({ ...p, at: c.at }));
       if (sel?.type === 'step' && c.chosen !== sel.id) setSelected(c.chosen ? { type: 'step', id: c.chosen } : null);
+      if (sel?.type === 'node' && !membersOf(now, sel.id).some((m) => now.nodes.some((n) => n.id === m))) setSelected(now.endNode ? { type: 'node', id: now.endNode } : null);   // another box took its place
       return;
     }
     setMove(null);
@@ -181,7 +202,7 @@ const TraceApp: Component = () => {
   });
   const reached = createMemo(() => new Set(steps().slice(0, play().at + 1).map((s) => s.id)));
   const lit = createMemo(() => {
-    const only_ = way() && drawn()?.type === 'node' ? follow(shown(), drawn()!.id, way()!) : null;
+    const only_ = way() && drawn()?.type === 'node' ? follow(j()!, membersOf(j()!, drawn()!.id), way()!) : null;
     return new Set(steps().filter((s) => passes(j()!, s, { classes: classes(), windowS: stepWindow() }) && (!only_ || only_.has(s.id))).map((s) => s.id));
   });
 
@@ -210,18 +231,27 @@ const TraceApp: Component = () => {
 
   /** The state of the list this trace comes from. */
   const source = () => (id()?.startsWith('det:') ? detectStatus() : flowsStatus());
+  const isDetection = () => !!id()?.startsWith('det:');
+  /** When the lists this trace needs and cannot read were last read; empty = both answer. */
+  const failing = () => [...(flowsStatus() === 'error' ? [updated()] : []), ...(isDetection() && detectStatus() === 'error' ? [detectedAt()] : [])];
   const freshness = () => {
     if (demo()) return 'DEMO DATA · simulated data';
-    if (source() === 'error' || flowsStatus() === 'error') return updated() ? `Not updated since ${stamp(updated())}. Trying again.` : 'The device is not answering. Trying again.';
+    if (failing().length) { const since = Math.min(...failing()); return since ? `Not updated since ${stamp(since)}. Trying again.` : 'The device is not answering. Trying again.'; }
     if (found().gone) return 'History: the device no longer lists this';
-    return `Live · updated ${stamp(updated())}`;
+    return `Live · updated ${stamp(isDetection() ? detectedAt() : updated())}`;
   };
+  /** Detections about the network or the device itself: there is no traffic to follow, but they are there. */
+  const unnamed = createMemo(() => detections().filter((d) => !namesSource(d)).length);
+  /** The address without its port, when there is one. */
+  const addressOf = (place: string) => /^(\d+(?:\.\d+){3})(?::\d+)?$/.exec(place)?.[1];
   const evidenceLine = (x: Journey) => {
     const rest = (['declared', 'inferred', 'unknown'] as Evidence[]).filter((c) => x.counts[c]).map((c) => `${x.counts[c]} ${EVIDENCE[c].word.toLowerCase()}`);
     return `${x.seen} of ${x.total} steps seen${rest.length ? `, ${rest.join(', ')}` : ''}`;
   };
   const filtered = () => !!(device() || dst() || incident() || proto() || windowS() || text());
   const clearFilters = () => { setDevice(''); setDst(''); setIncident(''); setOnly(undefined); setProto(''); setWindowS(0); setText(''); };
+  /** Detections the device keeps and did not send: its answer ends when its buffer is full. (Its count is up to 30 s old.) */
+  const cut = () => (detectStatus() === 'live' ? (deviceStats()?.detections ?? 0) - detections().length : 0);
   /** Go back to the list, narrowed to one device or one destination. */
   const showList = (q: { device?: string; dst?: string }) => { clearFilters(); setDevice(q.device ?? ''); setDst(q.dst ?? ''); setPicking(true); document.querySelector('.tr-pick')?.scrollIntoView({ block: 'start' }); };
   const others = () => j()?.steps.filter((s) => s.alt) ?? [];
@@ -249,6 +279,10 @@ const TraceApp: Component = () => {
           <div class="hp-banner hp-banner--sample tr-demo" role="status"><strong>DEMO DATA</strong> Simulated data. Nothing here happened on your network.</div>
         </Show>
 
+        <Show when={found().stray}>
+          <p class="plan-diff-warn" role="note">No device is answering, so {id() ? `the trace ${id()}` : incident() ? `the incident ${incident()}` : `the traffic of ${device() || dst()}`} cannot be shown. This is a demo journey.</p>
+        </Show>
+
         <details class="pcard tr-pick" open={picking()} onToggle={(e) => setPicking(e.currentTarget.open)} onInput={() => { auto = false; }}>
           <summary>{demo() ? `Demo journeys (${list().length})` : `What to follow (${rows().length})`}</summary>
           <Show when={!demo()} fallback={
@@ -269,14 +303,15 @@ const TraceApp: Component = () => {
               <Show when={filtered()}><button class="hp-btn" onClick={clearFilters}>Clear</button></Show>
             </div>
             <Show when={dst()}><p class="pcard-note">Only traffic to {dst()}. A service can have several addresses, so another device may have used it at a different one.</p></Show>
-            <Show when={only()}><p class="pcard-note">Only the detections of incident {incident()}.</p></Show>
+            <Show when={only()}><p class="pcard-note">Only the detections of incident {incident()}.{incidentSize() > only()!.size ? ` The device names the newest ${only()!.size} of ${incidentSize()}.` : ''}
+              <Show when={incidentSize() > only()!.size}>{' '}<button class="tr-open" onClick={() => { setIncident(''); setOnly(undefined); }}>Show everything of this device</button></Show></p></Show>
             <Show when={proto()}><p class="pcard-note">Detections do not report a protocol, so they are left out.</p></Show>
             <Show when={rows().length > 0} fallback={
-              <p class="l0-muted" role="status">{incidentFault() === 'gone' ? 'The device no longer has this incident.'
-                : incidentFault() ? 'Cannot read this incident right now. Trying again every 10 s.'
+              <p class="l0-muted" role="status">{incidentFault() === 'gone' && !only() ? 'The device no longer has this incident.'
+                : incidentFault() && !only() ? 'Cannot read this incident right now. Trying again every 10 s.'
                 : !loaded() || (incident() && !only()) ? 'Loading traffic from this device…'
                 : flowsStatus() === 'error' && detectStatus() === 'error' ? 'Cannot read traffic from this device right now. Trying again every 10 s. Nothing shown here is demo data.'
-                : filtered() ? 'Nothing matches these filters.' : 'No connection is listed and nothing was detected. Traffic shows up here as soon as a device goes online.'}</p>
+                : filtered() ? 'Nothing matches these filters.' : `No connection is listed and ${unnamed() ? 'no detection names an address' : 'nothing was detected'}. Traffic shows up here as soon as a device goes online.`}</p>
             }>
               <div class="l0-table-wrap tr-rows">
                 <table class="l0-table obs-table">
@@ -300,13 +335,18 @@ const TraceApp: Component = () => {
               <Show when={rows().length > LIST_MAX}><p class="pcard-note">Showing the newest {LIST_MAX} of {rows().length}. Use the filters to narrow the list.</p></Show>
               <Show when={flows().length >= FLOWS_MAX}><p class="pcard-note">The device lists at most {FLOWS_MAX} connections, so more can be open than are shown.</p></Show>
             </Show>
+            <Show when={cut() > 0}><p class="pcard-note">The device keeps {deviceStats()!.detections} detections and sent the newest {detections().length}, so older ones are not listed here.</p></Show>
+            <Show when={unnamed() > 0}><p class="pcard-note">{unnamed() === 1 ? '1 detection is' : `${unnamed()} detections are`} about the network or the device itself, so there is no traffic to follow. <a href="/detect/feed">See {unnamed() === 1 ? 'it' : 'them'} in Detect</a>.</p></Show>
           </Show>
         </details>
 
         <Show when={!demo() && id() && !j() && source() !== 'loading'}>
           <div class="pcard" role="status">
             <Show when={source() === 'live'} fallback={<p>Cannot read this traffic from the device right now. Trying again every 10 s.</p>}>
-              <p>This traffic is no longer in the device's list.</p><p class="pcard-note">The device lists live connections and its newest detections only. Pick something else above.</p>
+              <Show when={isDetection() && cut() > 0} fallback={<p>This traffic is no longer in the device's list.</p>}>
+                <p>This detection is not among the newest {detections().length} that the device sent. It keeps {deviceStats()!.detections}, so it may still have it.</p>
+              </Show>
+              <p class="pcard-note">The device lists live connections and its newest detections only. Pick something else above.</p>
             </Show>
           </div>
         </Show>
@@ -317,7 +357,7 @@ const TraceApp: Component = () => {
               <div class="tr-head">
                 <h2 class="tr-title">{x().title}</h2>
                 {/* Read out only when it is a problem, not every ten seconds. */}
-                <span class="inc-status" role={!demo() && (source() === 'error' || flowsStatus() === 'error' || found().gone) ? 'status' : undefined}>{freshness()}</span>
+                <span class="inc-status" role={!demo() && (failing().length || found().gone) ? 'status' : undefined}>{freshness()}</span>
               </div>
               <div class="tr-facts">
                 <p>Ended<b>{END_TEXT[x().end].word}</b></p>
@@ -346,18 +386,19 @@ const TraceApp: Component = () => {
                 onPlay={(d) => setPlay((p) => start(p, steps().length, d))} onPause={() => setPlay((p) => ({ ...p, playing: false }))} onSpeed={(speed) => setPlay((p) => ({ ...p, speed }))} />
               <div class="tr-side">
                 <JourneyInspector j={x()} nodes={shown().nodes} steps={shown().steps} selected={drawn()} way={way()} onWay={setWay} nameOf={(ip) => deviceName(ip, facts())} onDevice={(ip) => showList({ device: ip })} live={!demo()} quiet={play().playing}
-                  onSameDestination={demo() ? undefined : () => showList({ dst: x().destination })} />
+                  onSameDestination={!demo() && addressOf(x().destination) ? () => showList({ dst: addressOf(x().destination) }) : undefined} />
                 {/* What the graph server holds about this detection's device and address; only where the device has the route (ADR 0089 A4). */}
                 <Show when={!demo()}><NetworkHistory related={[x().id]} /></Show>
                 <section class="pcard" aria-label="Related">
                   <p class="l0-label">Related</p>
-                  <Index each={x().related} fallback={<p class="pcard-note">No detection matches this traffic.</p>}>{(r) => (
+                  <Index each={x().related} fallback={<p class="pcard-note">{!demo() && isDetection() ? 'No other detection and no connection matches this one.' : 'No detection matches this traffic.'}</p>}>{(r) => (
                     <div class="tr-rel">
                       <Show when={!demo()} fallback={<b>{r().label}</b>}><button class="tr-open" onClick={() => choose(r().id)}>{r().label}</button></Show>
                       <span class="pcard-note">{stamp(r().ts)} · {EVIDENCE[r().evidence].word}: {r().why}</span>
                     </div>
                   )}</Index>
-                  <Show when={x().incidentId}><a class="hp-btn" href={incidentHref(x().incidentId!)}>Open incident</a></Show>
+                  {/* The sample incident of a demo exists only where no device answers. */}
+                  <Show when={x().incidentId && (!demo() || preview())}><a class="hp-btn" href={incidentHref(x().incidentId!)}>Open incident</a></Show>
                   <p class="l0-label">Other paths</p>
                   <For each={others()} fallback={<p class="pcard-note">{demo() ? 'None in this journey.' : 'This device does not report other routes.'}</p>}>{(s) => (
                     <span class="prow"><span>{title(s.from)} {s.verb} {title(s.to)}</span><span>{EVIDENCE[s.evidence].word}</span></span>

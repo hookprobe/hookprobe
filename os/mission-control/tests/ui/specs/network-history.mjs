@@ -12,7 +12,7 @@ export default async function (t) {
   const { page, ok, go, vis, seen } = t;
   const json = (b, s = 200) => ({ status: s, contentType: 'application/json', body: JSON.stringify(b) });
   const card = page.locator('[data-network-history]');
-  let asked = [];
+  let asked = [], busy = false;
   const device = async (grant, answers) => {
     asked = [];
     await page.unroute('**/api/**').catch(() => {});
@@ -21,10 +21,11 @@ export default async function (t) {
       const p = u.pathname;
       if (p === '/api/health') return r.fulfill(json({ substrate: 'heqk', mode: 'standalone', capabilities: ['ids'] }));
       if (p === '/api/capabilities') return r.fulfill(json({ source: 'manifest', schema: 2, granted: ['ids'], ...(grant ? { graph_explain: true } : {}), denied: {} }));
+      if (p === '/api/graph/explain' && busy) return r.fulfill(json({}, 503));
       if (p === '/api/graph/explain') { const n = u.searchParams.get('det'); asked.push(n); return answers[n] ? r.fulfill(json(answers[n])) : r.fulfill(json({ error: 'unknown' }, 404)); }
       if (p === `/api/incidents/${encodeURIComponent(ID)}`) {
         return r.fulfill(json({ id: ID, ts: 1795000000, title: 'Beaconing from 10.0.0.7', device_ip: '10.0.0.7', priority: 'medium', status: 'open', threat_score: 0.4,
-          explanation: { why: 'Regular connections seen.', confidence: 0.8, evidence: 4, model: null, related_events: ['det:heqk:5', 'det:heqk:6', 'det:heqk:7', 'det:heqk:8'] },
+          explanation: { why: 'Regular connections seen.', confidence: 0.8, evidence: 4, model: null, related_events: ['det:heqk:8', 'det:heqk:7', 'det:heqk:6', 'det:heqk:5'] },
           attack_path: { incident: ID, node_count: 0, edge_count: 0, nodes: [], edges: [] } }));
       }
       return r.fulfill(json({}, 404));
@@ -56,7 +57,14 @@ export default async function (t) {
   ok(!(await vis(card.locator('button, input, a'))), 'it reads only: nothing to press');
 
   await device(true, {});
+  ok(await seen(card.locator('text=no longer holds this'), 5000) && (await card.locator('[data-address]').count()) === 0, 'detections the device no longer has: said so');
+  await device(true, { 8: { det: 8, device: 3, address: '203.0.113.9', total: null, others: null, connections: [], asked: [], names: [], served: 0, complete: false } });
+  ok(await seen(card.locator('text=The device did not answer.'), 5000) && !/Nothing is held|No other device/.test(await card.innerText()), 'the graph server does not answer: not called "nothing is held"');
+  busy = true;
+  await device(true, { 8: full });
   ok(await seen(card.locator('text=The device did not answer.'), 5000) && (await card.locator('[data-address]').count()) === 0, 'no answer: said so, nothing invented');
+  busy = false;
+  ok(await seen(card.locator('[data-address="203.0.113.9"]'), 14000) && !(await vis(card.locator('text=did not answer'))), 'it asks again by itself, and the answer takes the place of the message');
 
   await device(true, { 8: { ...full, names: [rec({ kind: 'answered', class: 'observed', name: '<img src=x onerror=alert(1)>' })], note: '<b>x</b>', complete: false } });
   ok(await seen(card.locator('[data-address="203.0.113.9"]'), 5000) && (await card.locator('img, b').count()) === 0 && !(await vis(card.locator('text=Known as'))), 'a name off the pattern is left out and never becomes markup');

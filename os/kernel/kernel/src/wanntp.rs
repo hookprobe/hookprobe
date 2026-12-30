@@ -9,6 +9,7 @@
 
 /// Our UDP source port (outside the NAT's external range 40000+).
 pub const NTP_PORT_LOCAL: u16 = 39_123;
+const _: () = assert!(NTP_PORT_LOCAL < arch_aarch64::nat::EXT_BASE);
 const RETRY_S: u64 = 15;
 const RESYNC_S: u64 = 3600;
 /// Public anycast servers tried after the WAN gateway (IP literals: no DNS needed to set the clock).

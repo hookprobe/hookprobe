@@ -1,0 +1,28 @@
+# el0-iam (ADR 0092 D1, bench feature `iamsrv`): everything that checks who somebody is, in an address space of its own.
+# A detached crate (own [workspace]) built by the kernel's build.rs like el0-stor. Allocation-free. The commands are
+# heqk-idsrv, which the host tests run; this is only the shell.
+[package]
+name = "el0-iam"
+version = "0.0.26"
+edition = "2021"
+publish = false  # first-party: never published to crates.io (ADR 0063 G4)
+license = "LicenseRef-HookProbe-HRL-1.0"
+
+[workspace]
+
+[[bin]]
+name = "el0-iam"
+path = "src/main.rs"
+
+[features]
+cm5 = []
+
+[dependencies]
+hal = { path = "../hal", features = ["iamsrv"] }
+heqk-idsrv = { path = "../idsrv" }
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1

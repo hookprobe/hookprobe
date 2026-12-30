@@ -52,7 +52,7 @@ Outside our templates use [`dist/dot-grid.svg`](dist/dot-grid.svg).
 <!-- END GENERATED:dots -->
 
 The ways are the only ones. The grid is never an icon, a bullet or a badge. It does not tilt, fade, bend or draw lines between the dots. It means "our network of devices", and the lit
-dot means "this one saw something", so it never decorates a list, a table or a chart. It stands still. How it may move in a film is proposed in [Motion](10-motion.md) and waits for the operator.
+dot means "this one saw something", so it never decorates a list, a table or a chart. In a picture it stands still. In a film and on a page it has nine movements, approved on 2026-12-30: [Motion](10-motion.md#the-movements). There a dot that lights up means "this node is watched".
 
 ## Lay out a new piece
 

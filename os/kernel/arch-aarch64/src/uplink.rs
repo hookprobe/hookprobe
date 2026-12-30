@@ -1816,9 +1816,27 @@ pub fn wan_poll(up: &mut UplinkResult, buf: &mut [u8]) -> WanEvent {
                 return WanEvent::Idle;
             }
         }
+        // As the IPv4 gateway (audit A2): an RA from another MAC never moves the router by itself. It only makes
+        // us ask who holds the router's address; the solicited answer to our question, within GW_VERIFY_MS, moves it.
+        let asked = unsafe { GW6_ASKED_MS };
+        if asked != 0 && buf[0..6] == up.mac && ms_now().wrapping_sub(asked) < GW_VERIFY_MS {
+            if let Some(m) = router_na_mac(&buf[14..n], &e.router_ll, &e.ll) {
+                e.router_mac = m; // confirmed: the known MAC, or a new one after a failover
+                unsafe { GW6_ASKED_MS = 0 };
+                return WanEvent::Idle;
+            }
+        }
         if let Some(ra) = crate::wanparse::ra(&buf[14..n]) {
             if ra.router == e.router_ll && smac != e.router_mac {
-                e.router_mac = smac; // the router's MAC changed (failover)
+                unsafe { GW_UNSOLICITED = GW_UNSOLICITED.wrapping_add(1) };
+                let now = ms_now();
+                if asked == 0 || now.wrapping_sub(asked) >= GW_VERIFY_MS {
+                    let mut ns = [0u8; 72];
+                    let dmac = router_ns(&e.router_ll, &e.ll, &up.mac, &mut ns);
+                    if eth6_tx(nic, &up.mac, &dmac, &ns) {
+                        unsafe { GW6_ASKED_MS = now.max(1) };
+                    }
+                }
             }
             unsafe { WAN6_LIVE[1] += 1 };
             return WanEvent::Idle;
@@ -1912,8 +1930,65 @@ pub fn wan_poll(up: &mut UplinkResult, buf: &mut [u8]) -> WanEvent {
 static mut GW_ASKED_MS: u64 = 0;
 /// Audit A2: how long the answer to that question is accepted, ms.
 const GW_VERIFY_MS: u64 = 3000;
-/// Audit A2: ARP frames that claimed the gateway's address with another MAC, unsolicited (counted, never used).
+/// Audit A2: ARP frames (and IPv6 RAs) that claimed the gateway's address with another MAC, unsolicited
+/// (counted, never used).
 static mut GW_UNSOLICITED: u32 = 0;
+
+/// When we asked for the IPv6 router's MAC after an RA came from another one (0 = no question open).
+static mut GW6_ASKED_MS: u64 = 0;
+
+/// A Neighbor Solicitation (RFC 4861 §4.3) for the router's link-local, as a bare IPv6 packet. Returns the
+/// solicited-node multicast MAC to send it to.
+fn router_ns(router: &[u8; 16], ours: &[u8; 16], our_mac: &[u8; 6], out: &mut [u8; 72]) -> [u8; 6] {
+    let dst: [u8; 16] = [0xff, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0xff, router[13], router[14], router[15]];
+    out.fill(0);
+    out[0] = 0x60;
+    out[5] = 32;
+    out[6] = 58;
+    out[7] = 255;
+    out[8..24].copy_from_slice(ours);
+    out[24..40].copy_from_slice(&dst);
+    out[40] = 135;
+    out[48..64].copy_from_slice(router);
+    out[64] = 1; // source link-layer address
+    out[65] = 1;
+    out[66..72].copy_from_slice(our_mac);
+    let c = crate::ip6::l4_csum(ours, &dst, 58, &out[40..72]);
+    out[42..44].copy_from_slice(&c.to_be_bytes());
+    [0x33, 0x33, 0xff, router[13], router[14], router[15]]
+}
+
+/// The router's MAC from a solicited Neighbor Advertisement for its link-local, addressed to ours (hop limit 255 =
+/// on-link, checksum checked, target link-layer address option).
+fn router_na_mac(ip: &[u8], router: &[u8; 16], ours: &[u8; 16]) -> Option<[u8; 6]> {
+    if ip.len() < 72 || ip[0] >> 4 != 6 || ip[6] != 58 || ip[7] != 255 || ip[24..40] != ours[..] {
+        return None;
+    }
+    let plen = u16::from_be_bytes([ip[4], ip[5]]) as usize;
+    let icmp = ip.get(40..40 + plen).filter(|i| i.len() >= 32)?;
+    if icmp[0] != 136 || icmp[1] != 0 || icmp[4] & 0x40 == 0 || icmp[8..24] != router[..] {
+        return None;
+    }
+    let mut src = [0u8; 16];
+    src.copy_from_slice(&ip[8..24]);
+    if crate::ip6::l4_csum(&src, ours, 58, icmp) != 0 {
+        return None;
+    }
+    let mut o = &icmp[24..];
+    while o.len() >= 8 {
+        let l = o[1] as usize * 8;
+        if l == 0 || l > o.len() {
+            return None;
+        }
+        if o[0] == 2 {
+            let mut m = [0u8; 6];
+            m.copy_from_slice(&o[2..8]);
+            return Some(m);
+        }
+        o = &o[l..];
+    }
+    None
+}
 
 /// Audit A2: unsolicited gateway-MAC claims seen on the WAN (the console beat's `gw_claims`).
 pub fn gw_unsolicited() -> u32 {

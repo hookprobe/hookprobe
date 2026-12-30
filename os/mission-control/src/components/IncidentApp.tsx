@@ -23,9 +23,12 @@ import {
   timelineEvents, timelineStatus, fetchIncidentTimeline,
   processRoots, fetchIncidentProcessTree,
   reportDetail, reportDetailStatus, syncReportForIncident,
-  type RelatedMitre,
+  acknowledge, type RelatedMitre,
 } from '../store/investigateLive';
+import { needsReview, statusText } from '../store/review';
 import { incidentIdFromLocation, incidentHref, traceHref } from '../store/routes';
+import { sourceText } from '../store/sourceName';
+import { RELATION } from '../store/graphWalk';
 import { CAMERA } from '../store/sampleClock';
 import { remember } from '../store/recents';
 import AppShell from './AppShell';
@@ -34,7 +37,7 @@ import DigDeeper from './DigDeeper';
 import { CaseCard, IncidentDeep, SAMPLE_INCIDENT, SAMPLE_DETECTIONS } from './IncidentExplain';
 import { DeviceExplanation } from './DeviceExplanation';
 import { detections, startDetectLive } from '../store/detectLive';
-import { parseIncident } from '../store/explain';
+import { confidencePct, parseIncident } from '../store/explain';
 import OwnerLabel from './OwnerLabel';
 import NetworkHistory from './NetworkHistory';
 import { SignInsLink } from './SignIns';
@@ -100,8 +103,8 @@ const IncidentApp: Component = () => {
   createEffect(() => {
     const d = detail();
     if (d && d.id === id()) {
-      void mitreForRelatedEvents(d.explanation.related_events).then(setMitre);
-      remember({ key: `incident:${d.id}`, type: 'Incident', title: d.title, href: incidentHref(d.id), scope: d.device_ip });
+      void mitreForRelatedEvents(d.explanation.related_events).then((m) => { if (detail() === d) setMitre(m); });
+      remember({ key: `incident:${d.id}`, type: 'Incident', title: d.title, href: incidentHref(d.id), scope: sourceText(d.device_ip) });
     }
   });
 
@@ -110,19 +113,16 @@ const IncidentApp: Component = () => {
     if (sample()) remember({ key: `incident:${SAMPLE.id}`, type: 'Incident', title: SAMPLE.title, href: incidentHref(SAMPLE.id), scope: SAMPLE.device_ip });
   });
   const d = () => (detail() && detail()!.id === id() ? detail() : null);
+  const item = (nid: string) => sourceText(d()?.attack_path.nodes.find((n) => n.id === nid)?.label || nid);
   /** The record with its optional extensions (explain.ts), or the labelled sample in preview. */
   const xd = () => (sample() ? SAMPLE_INCIDENT : parseIncident(d()));
   const xdets = () => (sample() ? SAMPLE_DETECTIONS : detections());
 
   const title = () => (sample() ? SAMPLE.title : d()?.title ?? (id() ?? 'Incident'));
   const priority = () => (sample() ? SAMPLE.priority : d()?.priority ?? '');
-  const status = () => (sample() ? SAMPLE.status : d()?.status ?? '');
+  const status = () => (sample() ? SAMPLE.status : d() ? statusText(d()!) : '');
   /** heqk reports a 0–1 fraction (0.5 / 0.9); planners may report 0–100. Show a percentage either way. */
-  const confidence = () => {
-    if (sample()) return SAMPLE.confidence;
-    const c = d()?.explanation.confidence ?? 0;
-    return Math.round(c <= 1 ? c * 100 : c);
-  };
+  const confidence = () => (sample() ? SAMPLE.confidence : confidencePct(d()?.explanation.confidence ?? 0));
   const askCopilot = () => { setCopilotQuery(`Explain incident ${id() ?? ''} and propose a plan`); setCopilotOpen(true); };
 
   const storyRows = (): { meta: string; title: string; body: string; kind: string }[] => {
@@ -149,12 +149,12 @@ const IncidentApp: Component = () => {
               </div>
               <p class="pro-sub">
                 {sample() ? `Sample data · ${SAMPLE.device_ip} · ATT&CK T1071 Application Layer Protocol · opened ${formatTime(CAMERA.isolated)}`
-                  : d() ? `${d()!.device_ip} · ${d()!.explanation.related_events.length} related detection${d()!.explanation.related_events.length === 1 ? '' : 's'} · opened ${formatTime(d()!.ts)}` : ''}
+                  : d() ? `${sourceText(d()!.device_ip)} · ${d()!.explanation.related_events.length} related detection${d()!.explanation.related_events.length === 1 ? '' : 's'} · opened ${formatTime(d()!.ts)}` : ''}
               </p>
             </div>
             <div class="l0-head-actions">
               <Show when={!sample() && d()?.id.startsWith('inc:heqk:')}>
-                <button class="hp-btn" disabled={status() === 'acknowledged'} onClick={async () => setMsg(await promptAndRun('ack', d()!.device_ip, 0))}>Acknowledge</button>
+                <button class="hp-btn" disabled={!needsReview(d()!)} onClick={async () => setMsg(await acknowledge(d()!))}>Acknowledge</button>
                 <button class="hp-btn" title="Hold all traffic from/to this address for 1 hour (expires on its own)" onClick={async () => setMsg(await promptAndRun('hold_ip', d()!.device_ip, 3600))}>Hold source 1 h</button>
               </Show>
               <button class="hp-btn" onClick={askCopilot}>Ask Copilot</button>
@@ -205,7 +205,7 @@ const IncidentApp: Component = () => {
                     }>
                       <p class="l0-label">Linked evidence · {d()?.attack_path.node_count ?? 0} items</p>
                       <div class="l0-table-wrap"><table class="l0-table"><thead><tr><th>Type</th><th>Item</th></tr></thead><tbody>
-                        <For each={d()?.attack_path.nodes ?? []}>{(nd) => <tr class={rowClass(nd.id)}><td>{NODE[nd.type] ?? nd.type}</td><td style={{ 'overflow-wrap': 'anywhere' }}>{nd.label || nd.id}</td></tr>}</For>
+                        <For each={d()?.attack_path.nodes ?? []}>{(nd) => <tr class={rowClass(nd.id)}><td>{NODE[nd.type] ?? nd.type}</td><td style={{ 'overflow-wrap': 'anywhere' }}>{item(nd.id)}</td></tr>}</For>
                       </tbody></table></div>
                       <Show when={processRoots().length > 0}>
                         <p class="l0-label">Process tree</p>
@@ -224,10 +224,14 @@ const IncidentApp: Component = () => {
                       }>
                         {/* No arrows: the device links these items to the incident, it does not say in which order traffic met them. */}
                         <For each={d()?.attack_path.nodes ?? []}>{(nd) => (
-                          <span role="listitem"><button class="chain-node chain-link" onClick={() => showEvidence(nd.id)}><em>{NODE[nd.type] ?? nd.type}</em>{nd.label || nd.id}</button></span>
+                          <span role="listitem"><button class="chain-node chain-link" onClick={() => showEvidence(nd.id)}><em>{NODE[nd.type] ?? nd.type}</em>{item(nd.id)}</button></span>
                         )}</For>
                       </Show>
                     </div>
+                    {/* The items above say what is linked; these say how. */}
+                    <Show when={!sample()}>
+                      <For each={d()?.attack_path.edges ?? []}>{(e) => <p class="l0-card-sub" data-link style={{ margin: 0, 'overflow-wrap': 'anywhere' }}><b>{item(e.src)}</b> {RELATION[e.type] ?? e.type} <b>{item(e.dst)}</b></p>}</For>
+                    </Show>
                     <p class="pcard-note">{sample() ? 'Select a step to see its evidence.' : `Select an item to see it in the evidence. ${d()?.attack_path.node_count ?? 0} items linked by ${d()?.attack_path.edge_count ?? 0} relations in the evidence graph, in no order.`}</p>
                     <Show when={sample() || id()}><div><a class="hp-btn" href={traceHref({ incident: sample() ? SAMPLE.id : id()! })}>Follow the packet</a></div></Show>
                   </Show>

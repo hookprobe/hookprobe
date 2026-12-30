@@ -55,7 +55,11 @@ SHOWN_FILES = (".svg", ".html", ".css")
 SHOWN_SPECS = ("docs/architecture/MissionControl.md", "docs/design/mission-control-ui-requirements.md")
 DATED = RECORDS + ("docs/design/heqk-status-",)
 STRICTER = ("os/mission-control/src/", "brand/templates/")         # read by rules of their own, which allow no written colour at all
-WRITTEN = re.compile(r"(?<!&)#(?:[0-9a-f]{6}\b|[0-9a-f]{3,8}(?=\s*[;}\"']))|\b(?:rgb|hsl)a?\([^)]*\)", re.I)
+WRITTEN = re.compile(r"(?<!&)#(?:[0-9a-f]{6}\b|[0-9a-f]{3,8}(?=\s*[;}\"']))|\b(?:rgb|hsl)a?\([^)]*\)"
+                     r"|(?<![\w.-])(?:(?:hwb|lab|lch|oklab|oklch|device-cmyk)\(\s*(?:[-+.]?\d|none\b)|color\(\s*[\w-]+\s+[-+.\d])[^)]*\)", re.I)
+MIXED = re.compile(r"(?<![\w.-])color-mix\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)", re.I)
+# One colour made see-through is still that colour, and where it is written it is read by itself. Any other mix is a new shade.
+SHEER_MIX = re.compile(r"color-mix\(\s*in\s+[\w-]+(?:\s+\w+\s+hue)?\s*,\s*(?:var\(\s*--[\w-]+\s*\)|#[0-9a-f]{6}|\$\{[^}]*\})\s*[^,()]*(?:\([^()]*\)[^,()]*)*,\s*transparent(?:\s+[\d.]+%)?\s*\)", re.I)
 LINK = re.compile(r"(?:\]\(|\b(?:src|href)=[\"']|url\([\"']?)([^)\s\"'#?]+)")      # what a page shows or leads to
 SVG = "{http://www.w3.org/2000/svg}"
 SVG_ACTIVE = ("script", "foreignObject", "iframe", "image", "feImage", "audio", "video", "animate", "animateTransform", "animateMotion", "set")
@@ -660,9 +664,31 @@ def lowerable(root, counts) -> list:
 SHEER = re.compile(r"rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)\s*[,/]\s*[\d.]+%?\s*\)", re.I)
 
 
-def foreign_colours(text, ours, sheer=False) -> list:
-    """[(line, message)] for each written colour that is not in `ours`; with `sheer`, one of ours may be see-through."""
-    out = []
+def _label(src, at) -> bool:
+    """Whether the colour name at `at` is only a word in a list of data (`{ label: 'Approved', color: 'green' }`): in a script, a field draws
+    a colour only inside `style=`."""
+    prop = [m for m in source.COLOUR_PROP.finditer(src.code, 0, at)][-1:]
+    if src.css_end(at) is not None or not prop or prop[0].group("op") != ":":
+        return False
+    depth = 0
+    for i in range(at - 1, -1, -1):
+        depth += (src.code[i] == "}") - (src.code[i] == "{")
+        if depth < 0:
+            if re.search(r"\bstyle\s*=\s*$", src.code[max(0, i - 20):i]):
+                return False
+            depth = 0
+    return True
+
+
+def foreign_colours(text, ours, sheer=False, src=None) -> list:
+    """[(line, message)] for each written colour that is not in `ours`; with `sheer`, one of ours may be see-through.
+
+    `src` is the same file as a `source.Source`: a colour written as a name is read only where a colour is expected."""
+    out = [(text.count("\n", 0, m.start()) + 1, f"{m.group(0)} mixes a new shade") for m in MIXED.finditer(text) if not SHEER_MIX.fullmatch(m.group(0))]
+    for at in src.colours() if src else ():
+        name = source.WORD.match(src.code, at)
+        if name and (name.group(0).lower() != "white" or "#ffffff" not in ours) and not _label(src, at):
+            out.append((src.line(at), f"{name.group(0)} is not a colour of the palette"))
     for m in WRITTEN.finditer(text):
         rgb = re.fullmatch(r"rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)", m.group(0), re.I)
         clear = SHEER.fullmatch(m.group(0)) if sheer else None
@@ -678,7 +704,8 @@ def check_shown_colours(root, t) -> list:
     ours = {t.hex(p).lower() for p in t.index if p.startswith(("color.palette.", "color.signal."))}
     out = []
     for rel in shown_files(root):
-        out += [f"D1 {rel}:{n}: {m}" for n, m in foreign_colours(read(root, rel), ours)]
+        text = read(root, rel)
+        out += [f"D1 {rel}:{n}: {m}" for n, m in foreign_colours(text, ours, src=_source(text, rel) if rel.endswith(SHOWN_FILES) else None)]
     for rel in build.SCRIPTS:
         text = blank(read(root, rel), build.COLOUR_BLOCK)
         out += [f"D1 {rel}:{text.count(chr(10), 0, m.start()) + 1}: {m.group(0)} is written by hand. Name its role in SCRIPTS, tools/brand/build.py"
@@ -700,7 +727,7 @@ def check_site(folder, t, rules) -> list:
             continue        # an exact copy of a file that the build makes is checked here; one that was edited is checked there
         src = _source(text, rel)
         code = src.shown() if rel.endswith(UI_FILES + (".html", ".svg")) else text
-        out += [f"D1 {rel}:{n}: {m}" for n, m in foreign_colours(src.code if rel.endswith(UI_FILES) else text, ours, sheer=True)]
+        out += [f"D1 {rel}:{n}: {m}" for n, m in foreign_colours(src.code if rel.endswith(UI_FILES) else text, ours, sheer=True, src=src if rel.endswith(UI_FILES + SHOWN_FILES) else None)]
         out += [f"{r} {rel}:{n}: {m}" for r, n, m in (font_findings(src, t) if rel.endswith(UI_FILES + SHOWN_FILES) else [])]
         out += [f"{r} {rel}:{n}: {m}" for r, n, m in word_hits(code, rules) + line_hits(code, rules)]
     return out

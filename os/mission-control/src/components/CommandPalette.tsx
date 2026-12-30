@@ -37,6 +37,7 @@ import {
   type PlannerStatus, type PlannerResponse,
 } from '../store/plannerApi';
 import PlanDiff from './PlanDiff';
+import { confidencePct } from '../store/explain';
 import Icon from './Icon';
 
 type Phase = 'checking' | 'not-configured' | 'unreachable' | 'idle' | 'loading' | 'answered' | 'error';
@@ -208,7 +209,7 @@ const CommandPalette: Component<Props> = (props) => {
                     {/* why · confidence · evidence · model (MissionControl.md §AI explanation panel) */}
                     <div class="cmd-meta">
                       <div class="cmd-meta-line"><span class="k"># why</span>{resp().explanation.why}</div>
-                      <div class="cmd-meta-line"><span class="k"># confidence</span>{Math.round(resp().explanation.confidence)}%</div>
+                      <div class="cmd-meta-line"><span class="k"># confidence</span>{confidencePct(resp().explanation.confidence)}%</div>
                       <div class="cmd-meta-line"><span class="k"># model</span>{resp().explanation.model}</div>
                     </div>
 

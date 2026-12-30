@@ -58,12 +58,26 @@ fn set_tval(ticks: u64) {
 /// — and the ring header also publishes a kernel-stamped `time_us` fallback so
 /// the grant can be revoked without breaking the service.
 pub fn enable_el0_counter() {
+    cntkctl_update(0, 1); // EL0PCTEN = 1 (physical counter readable at EL0)
+}
+
+/// CNTKCTL_EL1 bits the kernel ever sets: EL0PCTEN and the event stream (EVNTEN, EVNTDIR, EVNTI). Its reset value is
+/// architecturally unknown, so every write here drops the rest: EL0 never holds the virtual counter or either
+/// timer's compare registers because firmware left a bit on.
+const CNTKCTL_USED: u64 = 1 | 0b1111_1100;
+
+/// The EL0 timer-access register to a known value: nothing granted, no event stream. Called once per boot before any
+/// grant.
+pub fn cntkctl_init() {
+    unsafe { core::arch::asm!("msr cntkctl_el1, xzr", "isb", options(nomem, nostack)) };
+}
+
+fn cntkctl_update(clear: u64, set: u64) {
     unsafe {
         let mut v: u64;
-        core::arch::asm!("mrs {}, cntkctl_el1", out(reg) v);
-        v |= 1; // EL0PCTEN = 1 (physical counter readable at EL0)
-        core::arch::asm!("msr cntkctl_el1, {}", in(reg) v);
-        core::arch::asm!("isb");
+        core::arch::asm!("mrs {}, cntkctl_el1", out(reg) v, options(nomem, nostack));
+        v = (v & CNTKCTL_USED & !clear) | set;
+        core::arch::asm!("msr cntkctl_el1, {}", "isb", in(reg) v, options(nomem, nostack));
     }
 }
 
@@ -72,14 +86,8 @@ pub fn enable_el0_counter() {
 /// `wfe` instead of spinning the A76 at 100 % (the thermal fix that previously reached
 /// only the prod drain loop). Idempotent; leaves EL0PCTEN and the compare bits untouched.
 pub fn enable_event_stream() {
-    unsafe {
-        let mut v: u64;
-        core::arch::asm!("mrs {}, cntkctl_el1", out(reg) v, options(nomem, nostack));
-        v &= !0b1111_1000; // clear EVNTI(7:4) + EVNTDIR(3) + EVNTEN(2)
-        v |= (10u64 << 4) | (1u64 << 2);
-        core::arch::asm!("msr cntkctl_el1, {}", in(reg) v, options(nomem, nostack));
-        core::arch::asm!("isb");
-    }
+    // clear EVNTI(7:4) + EVNTDIR(3) + EVNTEN(2), then EVNTI = 10, EVNTEN = 1
+    cntkctl_update(0b1111_1100, (10u64 << 4) | (1u64 << 2));
 }
 
 /// The generic timer as a HAL `Timer`.
@@ -89,6 +97,7 @@ impl hal::Timer for GenericTimer {
     fn start(&self, hz: u32) {
         let interval = cntfrq() / hz as u64;
         INTERVAL.store(interval, Ordering::Relaxed);
+        cntkctl_update(0, 0); // the timer itself never grants EL0 anything
         set_tval(interval);
         // CNTP_CTL_EL0: ENABLE=1, IMASK=0.
         unsafe { core::arch::asm!("msr cntp_ctl_el0, {}", in(reg) 1u64) };

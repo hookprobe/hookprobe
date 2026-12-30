@@ -15,7 +15,7 @@
  */
 import WifiDriverStatus from './WifiDriverStatus';
 import WifiCalibration from './WifiCalibration';
-import { type Component, For, Show, createEffect, createMemo, createSignal, onMount } from 'solid-js';
+import { type Component, For, Show, createEffect, createMemo, createSignal, onMount, untrack } from 'solid-js';
 import { substrate } from '../store/mock';
 import { healthChecked } from '../store/health';
 import { networkView, startNetworkLive } from '../store/networkLive';
@@ -23,7 +23,7 @@ import { uploadView, refreshUploads, uploadPack } from '../store/packUpload';
 import { ownerKey, loadOwnerKey, signPack, signPolicy, signBundle, ownerKeyId, PACKS, download } from '../store/signing';
 import {
   buildWan, checkWan, buildWifi, checkWifi, buildPolicyText, parsePolicyText, checkPolicy, wanFormFrom, wifiFormFrom, unknownKeys, WAN_KEYS, WIFI_KEYS, stagePolicy, lineDiff,
-  type WanForm, type WifiForm, type PolicyForm, type AclRow,
+  type WanForm, type WifiForm, type PolicyForm, type AclRow, wanFormNow,
 } from '../store/configBuild';
 import AppShell, { normPath } from './AppShell';
 import Drawer from './Drawer';
@@ -31,7 +31,7 @@ import SigningKeyPanel from './SigningKeyPanel';
 import RestartButton from './RestartButton';
 import { approve, askOwnerKey } from '../store/approve';
 import { buildBundle, fromLegacy } from '../store/hqcfg';
-import { bundleInForce, takesBundles, bundleGen, deviceIdHex, deviceIdBytes } from '../store/bundle';
+import { bundleInForce, takesBundles, bundleGen, deviceIdHex, deviceIdBytes, unreported } from '../store/bundle';
 import { configView, refreshConfig, restNote } from '../store/configState';
 import { anchorView, refreshAnchor } from '../store/anchor';
 import Icon from './Icon';
@@ -50,6 +50,8 @@ const field = { font: 'inherit', 'font-size': '16px', 'min-height': '44px', padd
 const cell = { ...field, 'min-height': '36px', padding: '0 8px', 'font-size': '14px' };
 /** Solid applies static style keys before a spread, so `{ ...cell, width }` kept width:100%; build the object first. */
 const cellW = (width: string) => ({ ...cell, width });
+
+const EXAMPLE_ONLY = 'These rules are only an example. Change them to what you want before you sign them.';
 
 type Step = 'review' | 'sign' | 'upload' | 'done' | 'card';
 
@@ -80,22 +82,38 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
   const devPolicy = () => (configView()?.sections?.policy?.present ? configView()!.policy_text ?? null : null);
   const [polEditable, setPolEditable] = createSignal(true);
   const [fromDevice, setFromDevice] = createSignal(false);
+  // Both forms start from today's settings: the bundle in force when the device sends its keys, else what it is running
+  // now. Either answer may come first or late, so what the owner has already changed on the page stays on top.
+  let wanStart = wan(), wifiStart = wifi();
+  const under = <T extends object>(now: T, form: T, start: T): T => ({ ...now, ...Object.fromEntries(Object.entries(form).filter(([k, v]) => v !== start[k as keyof T])) });
+  const loadWan = (now: WanForm) => { setWan(under(now, wan(), wanStart)); wanStart = now; };
+  const loadWifi = (now: WifiForm) => { setWifi(under(now, wifi(), wifiStart)); wifiStart = now; };
+  let wanFilled = false, wifiFilled = false;
   createEffect(() => {
     const c = configView();
     if (!c || fromDevice() || (!c.wan_keys && !c.wifi_keys && !c.sections)) return;
     setFromDevice(true);
-    if (c.wan_keys) setWan(wanFormFrom(c.wan_keys));
-    if (c.wifi_keys) setWifi(wifiFormFrom(c.wifi_keys));
-    const t = devPolicy();
-    if (t) { const parsed = parsePolicyText(t); if (parsed) { setPol(parsed); setPolBase(JSON.stringify(parsed)); } else setPolEditable(false); }
-    setPrefilled(true);
+    untrack(() => {
+      if (c.wan_keys) { wanFilled = true; loadWan(wanFormFrom(c.wan_keys)); }
+      if (c.wifi_keys) { wifiFilled = true; loadWifi(wifiFormFrom(c.wifi_keys)); }
+      const t = devPolicy();
+      // Edits of the example give way: they were made on rules that this device does not have.
+      if (t) { const parsed = parsePolicyText(t); if (parsed) { setPol(parsed); setPolBase(JSON.stringify(parsed)); } else setPolEditable(false); }
+    });
+  });
+  createEffect(() => {
+    const n = networkView();
+    if (!n?.available) return;
+    untrack(() => {
+      if (!wanFilled && (n.wan || n.management)) { wanFilled = true; loadWan(wanFormNow(n, wanStart)); }
+      if (!wifiFilled && n.wifi) { wifiFilled = true; loadWifi({ ...wifiStart, ssid: n.wifi.ssid, channel: n.wifi.channel ? String(n.wifi.channel) : 'auto', security: /wpa3/i.test(n.wifi.security) ? 'wpa3-transition' : 'wpa2' }); }
+    });
   });
   const [gen, setGen] = createSignal('');
   const [open, setOpen] = createSignal(false);
   const [step, setStep] = createSignal<Step>('review');
   const [signed, setSigned] = createSignal<{ txt: Uint8Array; sig: Uint8Array } | null>(null);
   const [msg, setMsg] = createSignal('');
-  const [prefilled, setPrefilled] = createSignal(false);
 
   onMount(() => {
     setSec(secFor(normPath(location.pathname)));
@@ -105,15 +123,8 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
   });
 
   const sample = () => healthChecked() && !substrate();
-  // Prefill from what the device reports (once), so the draft starts from today's settings.
-  const prefill = () => {
-    const n = networkView();
-    if (prefilled() || !n?.available) return;
-    setPrefilled(true);
-    if (n.wan) setWan({ ...wan(), mode: (n.wan.mode as WanForm['mode']) ?? 'dhcp', vlanOn: n.wan.vlan > 0, vlan: n.wan.vlan ? String(n.wan.vlan) : '', ip: n.wan.mode === 'static' ? `${n.wan.ip}/24` : '', gw: n.wan.mode === 'static' ? n.wan.gateway : '' });
-    if (n.management) setWan({ ...wan(), mgmtOn: true, mgmtVlan: String(n.management.vlan), mgmtIp: `${n.management.ip}/24` });
-    if (n.wifi) setWifi({ ...wifi(), ssid: n.wifi.ssid, channel: n.wifi.channel ? String(n.wifi.channel) : 'auto', security: /wpa3/i.test(n.wifi.security) ? 'wpa3-transition' : 'wpa2' });
-  };
+  /** The firewall form still shows the built-in example: signing it would replace the owner's firewall with it. */
+  const exampleOnly = () => sec() === 'firewall' && !polDirty() && !devPolicy();
 
   // The builders refuse (throw) rather than emit a file the device would reject; show that as a problem.
   const built = createMemo(() => {
@@ -198,6 +209,9 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
     // A bundle is the WHOLE configuration (metal, 12 Nov): over a bundle in force, a section left out is REMOVED,
     // not kept. The device does not report the firewall in force, so the owner must supply it.
     else if (bundleInForce() && !configView()?.sections) e.push('Firewall: a configuration bundle is in force, and a new bundle replaces all of it. This device does not report the firewall in force, so include the firewall you want (edit the Firewall tab): leaving it out removes it.');
+    // the same for a section in force that the device did not send, unless the owner fills it in here
+    const hidden = unreported().filter((x) => !(x === 'firewall' ? polDirty() : x === 'internet' ? wanTouched() : wifiTouched()));
+    if (hidden.length) e.push(`This device did not send its ${hidden.join(' and ')} settings in force, and a bundle from here would remove or replace them. Reload the page, or fill that part in yourself.`);
     // a key the device reports that this editor cannot carry would be DROPPED by a bundle (it is the whole configuration)
     const lost = [...(carry('wan') ? unknownKeys(configView()?.wan_keys, WAN_KEYS).map((k) => `internet "${k}"`) : []), ...(carry('wifi') ? unknownKeys(configView()?.wifi_keys, WIFI_KEYS).map((k) => `Wi-Fi "${k}"`) : [])];
     if (lost.length) e.push(`This device has settings this editor cannot keep (${lost.join(', ')}); a bundle from here would remove them. Change them with a signed file made offline instead.`);
@@ -267,7 +281,7 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
 
   return (
     <AppShell path={props.path ?? '/network/wan/advanced'}>
-      <main class="pro-main" aria-label="Advanced settings" ref={() => queueMicrotask(prefill)}>
+      <main class="pro-main" aria-label="Advanced settings">
         <div class="pro-head">
           <div>
             <p class="pro-crumb"><a href="/network/wan">Get Online</a> / Advanced</p>
@@ -281,7 +295,7 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
           <For each={SECS}>{([s, label, href]) => <a class="tab" href={href} onClick={(e) => { e.preventDefault(); history.pushState(null, '', href); setSec(s); setOpen(false); }} aria-current={sec() === s ? 'page' : undefined} aria-selected={sec() === s} style={{ display: 'inline-flex', 'align-items': 'center', 'text-decoration': 'none' }}>{label}</a>}</For>
         </nav>
 
-        <div class={`tl adv-grid${sec() === 'firewall' ? ' adv-grid--wide' : ''}`} ref={() => queueMicrotask(prefill)}>
+        <div class={`tl adv-grid${sec() === 'firewall' ? ' adv-grid--wide' : ''}`}>
           <section style={{ display: 'flex', 'flex-direction': 'column', gap: '16px', 'min-width': 0 }}>
             <Show when={sec() === 'internet'}>
               <div class="pcard">
@@ -447,7 +461,8 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
                 <Show when={bundleInForce()}>
                   <p class="plan-diff-warn" role="alert" style={{ margin: 0 }}>A configuration bundle is in force (generation {configView()!.generation}), so the device refuses single-file changes. Use "Apply all three together" below, with every section you want to keep.</p>
                 </Show>
-                <button class="hp-btn hp-btn--primary" disabled={errors().length > 0 || bundleInForce()} onClick={startApply}>Review and sign →</button>
+                <button class="hp-btn hp-btn--primary" disabled={errors().length > 0 || bundleInForce() || exampleOnly()} onClick={startApply}>Review and sign →</button>
+                <Show when={exampleOnly()}><p class="pcard-note" style={{ margin: 0 }}>{EXAMPLE_ONLY}</p></Show>
                 <a class="hp-btn" href="/network/wan" style={{ 'justify-content': 'center' }}>Discard draft</a>
                 <div class="pcard" aria-label="Apply all together">
                   <p class="l0-label">Or apply all three together</p>
@@ -462,7 +477,8 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
               <Show when={!bundleInForce()} fallback={
                 <p class="pcard-note" style={{ margin: 0 }}>A configuration bundle is in force (generation {configView()!.generation}), so single-file changes are refused: every change goes in a bundle.</p>
               }>
-                <button class="hp-btn" style={{ 'font-size': '13px' }} disabled={errors().length > 0} onClick={startApply}>Send just this file instead · next restart, no automatic rollback</button>
+                <button class="hp-btn" style={{ 'font-size': '13px' }} disabled={errors().length > 0 || exampleOnly()} onClick={startApply}>Send just this file instead · next restart, no automatic rollback</button>
+                <Show when={exampleOnly()}><p class="pcard-note" style={{ margin: 0 }}>{EXAMPLE_ONLY}</p></Show>
               </Show>
             </Show>
           </aside>

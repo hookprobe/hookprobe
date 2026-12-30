@@ -25,7 +25,7 @@ ok() { N=$((N+1)); echo "    ok   $1"; }
 bad() { N=$((N+1)); BAD=$((BAD+1)); echo "    FAIL $1"; }
 jget() { python3 -I -c "import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1], {'d': d}))" "$1"; }
 echo "[1] build (mcserve + htpstor + htplive; htp-probe)"
-cargo build -p kernel --features mcserve,htpstor,htplive >"$RUN/build.log" 2>&1 || { tail -20 "$RUN/build.log"; exit 2; }
+cargo build -p kernel --features plainmc,mcserve,htpstor,htplive >"$RUN/build.log" 2>&1 || { tail -20 "$RUN/build.log"; exit 2; }
 PROBE_T="${HTP_PROBE_TARGET_DIR:-$PWD/$CARGO_TARGET_DIR/htp-probe}"
 (cd "$ROOT/tools/build/htp-probe" && CARGO_TARGET_DIR="$PROBE_T" cargo +stable build --release -q) >"$RUN/probe.log" 2>&1 || { tail -20 "$RUN/probe.log"; exit 2; }
 P="$PROBE_T/release/htp-probe"

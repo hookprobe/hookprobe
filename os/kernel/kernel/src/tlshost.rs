@@ -9,7 +9,7 @@ use hal::tlsabi::*;
 
 macro_rules! kprint {
     ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) };
-}
+} #[cfg(all(feature = "cloud", not(feature = "cm5")))] #[path = "vmcert.rs"] pub mod vmcert;
 
 // The server's ELF is stored in the image as one LZ4 block (image budget under HBoot's 5 MiB limit) and unpacked
 // at every load, reset and restore (kernel/src/packed.rs): a reset restores from what the boot signature covers.
@@ -612,7 +612,7 @@ fn fill_entropy(out: &mut [u8]) -> usize {
         out.len()
     }
     // QEMU integration-test profile: virtio-rng, fail closed (no counter/timer source in this profile)
-    #[cfg(all(any(feature = "cloud", feature = "qemu-itest"), not(feature = "cm5")))]
+    #[cfg(all(any(feature = "cloud", feature = "qemu-itest"), not(any(feature = "cm5", feature = "vmgate"))))]
     {
         let mut i = 0;
         while i < out.len() {
@@ -624,7 +624,7 @@ fn fill_entropy(out: &mut [u8]) -> usize {
         }
         out.len()
     }
-    #[cfg(not(any(feature = "cm5", feature = "cloud", feature = "qemu-itest")))]
+    #[cfg(any(feature = "vmgate", not(any(feature = "cm5", feature = "cloud", feature = "qemu-itest"))))]
     {
         // QEMU ONLY (no TRNG in the virt machine): SHA-256 over a counter + the cycle counter. Fine for the
         // QEMU HTTPS proof; never present in a CM5 image.
@@ -652,10 +652,10 @@ fn fill_entropy(out: &mut [u8]) -> usize {
 pub fn device_tls_scalar(attempt: u8) -> Option<[u8; 32]> {
     #[cfg(feature = "cm5")]
     let ikm = crate::seal_srk()?;
-    #[cfg(all(feature = "cloud", not(feature = "cm5")))] let ikm: [u8; 32] = None?; /* no device root key there yet: no HTTPS */ #[cfg(not(any(feature = "cm5", feature = "cloud")))]
+    #[cfg(all(feature = "cloud", not(feature = "cm5")))] let ikm: [u8; 32] = crate::clouddisk::root_secret()?; /* ADR 0097: a software key on its own disk */ #[cfg(not(any(feature = "cm5", feature = "cloud")))]
     let ikm = [0x7Eu8; 32]; // QEMU test key: public, so never in a CM5 or a cloud build
     let mut label = *b"HEQK-MC-TLS-p256-v1-0";
-    label[20] = b'0' + attempt;
+    label[20] = b'0' + attempt; #[cfg(all(feature = "cloud", not(feature = "cm5")))] label[5..7].copy_from_slice(b"VM"); // no key of a cloud machine can equal one of a device
     Some(boot_abi::kdf::hkdf_expand32(&ikm, &label))
 }
 
@@ -673,27 +673,56 @@ pub fn cert_facts() -> Option<hal::x509lite::Facts> {
     unsafe { CERT_FACTS }
 }
 
-/// Read `MCTLS.CRT` (all zeros / absent = not provisioned).
-pub fn load_cert_file<D: hal::BlockDev>(dev: &D, out: &mut [u8; CERT_FILE_LEN]) -> bool {
+/// What is in `MCTLS.CRT`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CertFile {
+    /// Absent, or all zeros (as the image ships it): this device was never given a certificate.
+    None,
+    /// There, but it does not read, is not whole, or is no certificate file. Not the same as never given one.
+    Bad,
+    Loaded,
+}
+
+/// Read `MCTLS.CRT` into `out` (zeroed unless `Loaded`).
+pub fn load_cert_file<D: hal::BlockDev>(dev: &D, out: &mut [u8; CERT_FILE_LEN]) -> CertFile {
     let mut sec = [0u8; 512];
+    out.fill(0);
     if dev.read_block(0, &mut sec).is_err() {
-        return false;
+        return CertFile::Bad;
     }
     let p1 = crate::store::parse_mbr(&sec)[0].start; #[cfg(all(feature = "cloud", not(feature = "cm5")))] let p1 = crate::clouddisk::boot_start(dev, p1);
     if p1 == 0 {
-        return false;
+        return CertFile::None;
     }
-    let Some((lba, n)) = crate::fat::locate_contiguous(dev, p1, CERT_8_3) else { return false };
-    if (n as usize) * 512 < CERT_FILE_LEN {
-        return false;
+    let Some(file) = crate::fat::parse(dev, p1).and_then(|fs| crate::fat::find_file(dev, &fs, CERT_8_3)) else { return CertFile::None };
+    let whole = file.contiguous().filter(|&(_, n)| n as usize * 512 >= CERT_FILE_LEN).is_some_and(|(lba, _)| {
+        out.chunks_exact_mut(512).enumerate().all(|(i, c)| dev.read_block(lba + i as u64, &mut sec).is_ok() && { c.copy_from_slice(&sec); true })
+    });
+    let r = cert_state(whole, out);
+    if r != CertFile::Loaded {
+        out.fill(0);
     }
-    for i in 0..CERT_FILE_LEN / 512 {
-        if dev.read_block(lba + i as u64, &mut sec).is_err() {
-            return false;
-        }
-        out[i * 512..(i + 1) * 512].copy_from_slice(&sec);
+    r
+}
+
+/// The state of a certificate file that exists: `whole` = every byte of it was read into `file`.
+fn cert_state(whole: bool, file: &[u8; CERT_FILE_LEN]) -> CertFile {
+    match (whole, &file[..8] == CERT_MAGIC) {
+        (true, true) => CertFile::Loaded,
+        (true, false) if file.iter().all(|&b| b == 0) => CertFile::None,
+        _ => CertFile::Bad,
     }
-    &out[..8] == CERT_MAGIC
+}
+
+/// Empty, whole, damaged and half-read files are told apart (part of `[P-mc]`).
+#[cfg(not(feature = "cm5"))]
+pub fn cert_state_selftest() -> bool {
+    let mut f = [0u8; CERT_FILE_LEN];
+    let empty = cert_state(true, &f) == CertFile::None && cert_state(false, &f) == CertFile::Bad;
+    f[..8].copy_from_slice(CERT_MAGIC);
+    let good = cert_state(true, &f) == CertFile::Loaded && cert_state(false, &f) == CertFile::Bad;
+    f[0] ^= 1;
+    empty && good && cert_state(true, &f) == CertFile::Bad
 }
 
 /// Split a loaded `MCTLS.CRT` into its DER certificates (leaf first). Bounded; malformed = empty.
@@ -832,13 +861,21 @@ pub fn http_el0_stats() -> (u64, u64) {
     unsafe { (HTTP_EL0, HTTP_EL0_FAULTS) }
 }
 
+/// This device was given a certificate (`MCTLS.CRT`), whether or not HTTPS then started. Port 80 then never serves
+/// Mission Control (`http::plain_rule`).
+pub fn provisioned() -> bool {
+    unsafe { PROVISIONED }
+}
+static mut PROVISIONED: bool = false;
+
 pub fn bring_up<D: hal::BlockDev>(dev: Option<&D>) {
+    let mut file = [0u8; CERT_FILE_LEN];
+    let have = dev.map_or(CertFile::None, |d| load_cert_file(d, &mut file)) != CertFile::None;
+    unsafe { PROVISIONED = have };
     let Some(scalar) = device_tls_scalar(0) else {
         kprint!(" [MC-TLS] OFF — no device root key (SRK): refusing a guessable TLS key\n");
         return;
     };
-    let mut file = [0u8; CERT_FILE_LEN];
-    let have = dev.is_some_and(|d| load_cert_file(d, &mut file));
     let (chain, n) = cert_chain(&file);
     // L-02: what the certificate covers (names, addresses, expiry), for Mission Control's certificate facts
     if n > 0 {
@@ -860,12 +897,12 @@ pub fn bring_up<D: hal::BlockDev>(dev: Option<&D>) {
         hex[2 * i] = H[(b >> 4) as usize];
         hex[2 * i + 1] = H[(b & 15) as usize];
     }
-    kprint!(" [MC-TLS] device TLS key (P-256, SRK-derived) pub={}\n", core::str::from_utf8(&hex).unwrap_or("?"));
+    #[cfg(all(feature = "cloud", not(feature = "cm5")))] kprint!(" [MC-TLS] this machine's TLS key (P-256, a software key from the secret on its disk) pub={}\n", core::str::from_utf8(&hex).unwrap_or("?")); #[cfg(all(feature = "cloud", not(feature = "cm5")))] if vmcert::at_start(h) { return; } #[cfg(not(all(feature = "cloud", not(feature = "cm5"))))] kprint!(" [MC-TLS] device TLS key (P-256, SRK-derived) pub={}\n", core::str::from_utf8(&hex).unwrap_or("?"));
     if h.ready {
         kprint!(" [MC-TLS] HTTPS ready on :443 — certificate chain of {} from MCTLS.CRT, TLS1.3 CHACHA20_POLY1305 / X25519 / ECDSA-P256, EL0 server (ADR 0051)\n", n);
     } else if have {
-        kprint!(" [MC-TLS] HTTPS OFF — MCTLS.CRT present but rejected by the server (wrong key / malformed)\n");
+        kprint!(" [MC-TLS] HTTPS OFF — MCTLS.CRT present but rejected by the server (wrong key / malformed / not readable): Mission Control is NOT served on plain HTTP either. Renew the certificate for the key above\n");
     } else {
-        kprint!(" [MC-TLS] HTTPS OFF — no certificate provisioned (MCTLS.CRT empty); certify the key above with the factory CA (mctls-provision.py)\n");
+        kprint!(" [MC-TLS] HTTPS OFF — no certificate provisioned (MCTLS.CRT empty); certify the key above with the factory CA (mctls-provision.py). Until then nobody can sign in: Mission Control is not served without encryption\n");
     }
 }

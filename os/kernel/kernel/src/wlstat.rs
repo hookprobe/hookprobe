@@ -271,6 +271,9 @@ mod on_device {
     static mut S: Stat = Stat::new();
     static mut SEEN: (u32, u32) = (0, 0);
     static mut HOUR: u64 = 0;
+    /// The last leave printed, and how often the same one came again.
+    static mut LAST: ([u8; 6], u32, u32) = ([0; 6], 0, 0);
+    static mut MORE: u32 = 0;
 
     fn with(now: u64) -> &'static mut Stat {
         // SAFETY: the access point loop runs on one core.
@@ -300,7 +303,17 @@ mod on_device {
     pub fn leave(mac: &[u8; 6], now: u64) {
         let (event, reason) = arch_aarch64::cyw43::wl_last_leave();
         with(now).leave(mac, event, reason, now);
-        arch_aarch64::_print(format_args!("   [WLSTAT] leave {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} event {} reason {}\n", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], event, reason));
+        // One line for a run of equal events: a reloaded radio sends up to 200 of them for one station, and a line is 5 ms
+        // on the wire, in which the loop answers nobody.
+        // SAFETY: the access point loop runs on one core.
+        let (last, more) = unsafe { (&mut *core::ptr::addr_of_mut!(LAST), &mut *core::ptr::addr_of_mut!(MORE)) };
+        if *last == (*mac, event, reason) {
+            *more = more.saturating_add(1);
+            return;
+        }
+        let before = core::mem::take(more);
+        *last = (*mac, event, reason);
+        arch_aarch64::_print(format_args!("   [WLSTAT] leave {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} event {} reason {} (the one before: {} more times)\n", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], event, reason, before));
     }
 
     /// The self-heal bounced the BSS (also counted as a stop by the driver; this names it).

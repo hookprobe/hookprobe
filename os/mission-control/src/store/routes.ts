@@ -8,8 +8,9 @@
  */
 export const incidentHref = (id: string) => `/investigate/${encodeURIComponent(id)}`;
 
-/** "Follow the packet": one trace by its device id, a demo journey, or a list narrowed to a device, a destination or an incident. */
-export function traceHref(o: { id?: string; demo?: string; device?: string; dst?: string; incident?: string } = {}): string {
+/** "Follow the packet": one trace by its device id (`at` = a detection's time, because its number is given out again after a
+ *  restart), a demo journey, or a list narrowed to a device, a destination or an incident. */
+export function traceHref(o: { id?: string; at?: string; demo?: string; device?: string; dst?: string; incident?: string } = {}): string {
   const q = new URLSearchParams(Object.entries(o).filter((e): e is [string, string] => !!e[1])).toString();
   return `/investigate/trace${q ? `?${q}` : ''}`;
 }

@@ -17,9 +17,12 @@ path = "src/main.rs"
 [features]
 # Link at the CM5 GB5 user window (USER_VA_BASE + 0x8_0000) instead of the QEMU 0xA000_0000 map.
 cm5 = []
+# ADR 0097 D5: makes the certificate request of a cloud machine and reads the certificate that comes back.
+vmcert = ["heqk-tlsprov/vmcert", "dep:heqk-certreq"]
 
 [dependencies]
 heqk-tlsprov = { path = "../tlsprov" }
+heqk-certreq = { path = "../certreq", optional = true }
 rustls = { version = "0.23", default-features = false }
 hal = { path = "../hal" }
 talc = { version = "4", default-features = false, features = ["lock_api"] }

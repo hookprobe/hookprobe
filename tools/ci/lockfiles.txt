@@ -17,13 +17,18 @@ cargo os/kernel/idhost
 cargo os/kernel/el0-tlshost
 cargo os/kernel/el0-wasmhost
 cargo os/kernel/el0-lansvc
+cargo os/kernel/el0-apptest
+cargo os/kernel/el0-pages
 cargo os/kernel/el0-httplens
 cargo os/kernel/el0-ridtap
 cargo os/kernel/el0-stor
 cargo os/kernel/el0-hsh
+cargo os/kernel/el0-iam
+cargo os/kernel/idsrv
 cargo os/kernel/el0-wifi
 cargo os/kernel/el0-wpa
 cargo os/kernel/worker-engine
+cargo os/kernel/worker-hsde
 cargo tools/build/worker-engine-model
 cargo tools/build/httplens-parity
 cargo tools/build/sitepack
@@ -35,10 +40,7 @@ cargo os/kernel/arch-x86_64
 cargo os/build/heqk-sign
 cargo onboarding/enrollment/evidence-export
 cargo onboarding/enrollment/responder-sim
-cargo onboarding/enrollment/superpop
 cargo os/kernel/idstore
-cargo onboarding/identity-store
-cargo tools/iam-e2e
 npm   os/mission-control
 npm   os/kernel/tools/mc-e2e
 cargo os/build/kem-diff
@@ -55,4 +57,3 @@ cargo os/conductor/el0-engine
 cargo os/conductor/neon-proof
 cargo tools/neuro-research/bench/promptparts
 cargo os/rf
-cargo os/apps

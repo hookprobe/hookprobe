@@ -50,6 +50,44 @@ pub struct Plan {
     pub hi: u64,
     /// The cold-boot slot (`config.txt`), b'a' or b'b' — the one never written.
     pub active: u8,
+    /// First sector of that slot: its HBoot prefix is the installed one.
+    pub active_lo: u64,
+    /// SHA-256 of the image header as verified.
+    pub hdr: [u8; 32],
+}
+
+/// SHA-256 of header bytes already read into memory (so what is recorded is exactly what was verified).
+fn header_digest(h: &PayloadHeader) -> [u8; 32] {
+    // SAFETY: `PayloadHeader` is the plain repr(C) record these HDR_LEN bytes were read into.
+    let b = unsafe { core::slice::from_raw_parts(h as *const PayloadHeader as *const u8, HDR_LEN as usize) };
+    let mut s = Hasher::new();
+    s.update(b);
+    s.finish()
+}
+
+/// After the slot is written: the parts the payload hash does not cover must be what `check` accepted, read back from
+/// the slot. The HBoot prefix (not signed: it must equal the installed one) is put back from the running slot if it
+/// differs, so the slot never keeps an unchecked boot loader; the header must be the verified one.
+/// `written` / `installed` = SHA-256 of the first OFF bytes of the written slot and of the running one.
+fn slot_front<D: BlockDev>(d: &mut D, plan: &Plan, written: [u8; 32], installed: [u8; 32]) -> Result<(), &'static str> {
+    const DIFF: &str = "slot read-back does not match the verified image";
+    if written != installed {
+        if matches!(d.admit_inactive_slot(), Some((lo, hi, _)) if lo == plan.lo && hi == plan.hi) {
+            let mut s = [0u8; 512];
+            for i in 0..OFF / 512 {
+                if d.read_block(plan.active_lo + i, &mut s).is_err() || d.write_block(plan.lo + i, &s).is_err() {
+                    d.revoke_inactive_slot();
+                    return Err("slot prefix differs and could not be put back (disk error): do not start this slot");
+                }
+            }
+        }
+        d.revoke_inactive_slot();
+        return Err(DIFF);
+    }
+    match header(&*d, plan.lo) {
+        Some(h) if header_digest(h) == plan.hdr => Ok(()),
+        _ => Err(DIFF),
+    }
 }
 
 /// Visit bytes [off, off+len) of the image that starts at sector `base`, in order.
@@ -113,6 +151,7 @@ pub fn check<D: BlockDev>(d: &D, slo: u64, len: u64, floor: u64, running: Option
         return Err("image length does not match its header");
     }
     let body = hash(d, slo, OFF + HDR_LEN, hdr.size).ok_or("staging read failed")?;
+    let hdr_hash = header_digest(hdr);
     let v = verify::verify_digest(hdr, &body, floor).map_err(|e| match e {
         VerifyErr::BelowFloor => "rollback refused: security version below the running image / floor",
         VerifyErr::BadEd25519 | VerifyErr::BadSlhDsa => "bad signature (not the release keys)",
@@ -138,7 +177,7 @@ pub fn check<D: BlockDev>(d: &D, slo: u64, len: u64, floor: u64, running: Option
             return Err("a trial boot is running — commit or reboot before the next update");
         }
     }
-    Ok(Plan { svn: v.svn, hash: v.hash, len, lo: run.lo, hi: run.hi, active: run.active })
+    Ok(Plan { svn: v.svn, hash: v.hash, len, lo: run.lo, hi: run.hi, active: run.active, active_lo: run.active_lo, hdr: hdr_hash })
 }
 
 /// Copy the checked image into the inactive slot through the driver's own admission, then re-hash
@@ -161,6 +200,10 @@ pub fn install<D: BlockDev>(d: &mut D, slo: u64, plan: &Plan) -> Result<(), &'st
         }
     }
     d.revoke_inactive_slot();
+    let (Some(written), Some(installed)) = (hash(&*d, plan.lo, 0, OFF), hash(&*d, plan.active_lo, 0, OFF)) else {
+        return Err("slot read-back does not match the verified image");
+    };
+    slot_front(d, plan, written, installed)?;
     if payload_hash(&*d, plan.lo) != Some(plan.hash) {
         return Err("slot read-back does not match the verified image");
     }
@@ -253,11 +296,12 @@ pub struct CheckJob {
     run_active: u8,
     run_active_lo: u64,
     hb_new: [u8; 32],
+    hdr_hash: [u8; 32],
 }
 
 impl CheckJob {
     pub fn new(slo: u64, len: u64, floor: u64, running: Option<[u8; 32]>) -> Self {
-        CheckJob { slo, len, floor, running, st: 0, hr: HashRun::new(0, 0, 0), svn: 0, vhash: [0; 32], run_lo: 0, run_hi: 0, run_active: 0, run_active_lo: 0, hb_new: [0; 32] }
+        CheckJob { slo, len, floor, running, st: 0, hr: HashRun::new(0, 0, 0), svn: 0, vhash: [0; 32], run_lo: 0, run_hi: 0, run_active: 0, run_active_lo: 0, hb_new: [0; 32], hdr_hash: [0; 32] }
     }
     /// (bytes hashed so far in this stage, total of this stage, stage 0..=4).
     pub fn progress(&self) -> (u64, u64, u8) {
@@ -287,6 +331,7 @@ impl CheckJob {
                 Some(true) => {
                     let body = self.hr.digest();
                     let Some(hdr) = header_dyn(d, self.slo) else { return Some(Err("staging read failed")) };
+                    self.hdr_hash = header_digest(hdr);
                     let v = match verify::verify_digest(hdr, &body, self.floor) {
                         Ok(v) => v,
                         Err(VerifyErr::BelowFloor) => return Some(Err("rollback refused: security version below the running image / floor")),
@@ -359,7 +404,7 @@ impl CheckJob {
     }
     fn plan(&mut self) -> Plan {
         self.st = 5;
-        Plan { svn: self.svn, hash: self.vhash, len: self.len, lo: self.run_lo, hi: self.run_hi, active: self.run_active }
+        Plan { svn: self.svn, hash: self.vhash, len: self.len, lo: self.run_lo, hi: self.run_hi, active: self.run_active, active_lo: self.run_active_lo, hdr: self.hdr_hash }
     }
 }
 
@@ -371,18 +416,22 @@ pub struct InstallJob {
     i: u64,
     st: u8,
     hr: HashRun,
+    /// SHA-256 of the written slot's HBoot prefix (stage 3), compared with the running slot's (stage 4).
+    front: [u8; 32],
+    /// The payload read back from the slot matched (stage 2).
+    body_ok: bool,
 }
 
 impl InstallJob {
     pub fn new(slo: u64, plan: Plan) -> Self {
-        InstallJob { slo, plan, i: 0, st: 0, hr: HashRun::new(0, 0, 0) }
+        InstallJob { slo, plan, i: 0, st: 0, hr: HashRun::new(0, 0, 0), front: [0; 32], body_ok: false }
     }
     pub fn plan(&self) -> Plan {
         self.plan
     }
     /// (sectors copied, sectors total, stage 0..=2).
     pub fn progress(&self) -> (u64, u64, u8) {
-        if self.st == 2 { let (p, e) = self.hr.progress(); (p, e, 2) } else { (self.i, self.plan.len.div_ceil(512), self.st) }
+        if self.st >= 2 { let (p, e) = self.hr.progress(); (p, e, 2) } else { (self.i, self.plan.len.div_ceil(512), self.st) }
     }
     pub fn step<D: BlockDev>(&mut self, d: &mut D, sectors: u64, hash_bytes: u64) -> Option<Result<(), &'static str>> {
         match self.st {
@@ -412,7 +461,13 @@ impl InstallJob {
                     d.revoke_inactive_slot();
                     let size = match header_dyn(&*d, self.plan.lo) {
                         Some(h) if h.size != 0 && h.size <= verify::MAX_PAYLOAD_BODY => h.size,
-                        _ => return Some(Err("slot read-back does not match the verified image")),
+                        _ => {
+                            // not the image we wrote: still check the prefix and put it back
+                            self.body_ok = false;
+                            self.hr = HashRun::new(self.plan.lo, 0, OFF);
+                            self.st = 3;
+                            return None;
+                        }
                     };
                     self.hr = HashRun::new(self.plan.lo, OFF + HDR_LEN, size);
                     self.st = 2;
@@ -423,8 +478,27 @@ impl InstallJob {
                 None => Some(Err("slot read-back does not match the verified image")),
                 Some(false) => None,
                 Some(true) => {
+                    // the prefix is checked (and put back) whatever the payload says
+                    self.body_ok = self.hr.digest() == self.plan.hash;
+                    self.hr = HashRun::new(self.plan.lo, 0, OFF);
                     self.st = 3;
-                    if self.hr.digest() == self.plan.hash { Some(Ok(())) } else { Some(Err("slot read-back does not match the verified image")) }
+                    None
+                }
+            },
+            3 | 4 => match self.hr.step(&*d, hash_bytes) {
+                None => Some(Err("slot read-back does not match the verified image")),
+                Some(false) => None,
+                Some(true) if self.st == 3 => {
+                    self.front = self.hr.digest();
+                    self.hr = HashRun::new(self.plan.active_lo, 0, OFF);
+                    self.st = 4;
+                    None
+                }
+                Some(true) => {
+                    self.st = 5;
+                    let installed = self.hr.digest();
+                    let front = slot_front(d, &self.plan, self.front, installed);
+                    Some(if self.body_ok { front } else { Err("slot read-back does not match the verified image") })
                 }
             },
             _ => Some(Err("internal: job already finished")),

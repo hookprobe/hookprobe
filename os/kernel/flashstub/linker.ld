@@ -17,6 +17,8 @@ SECTIONS
     __text_end = .;
 
     .rodata : { *(.rodata .rodata.*) }
+    . = ALIGN(4096);
+    __rodata_end = .;            /* mmu_cm5's W^X maps [__text_end,__rodata_end) RO+NX */
     .data   : { *(.data .data.*) }
 
     .bss (NOLOAD) : ALIGN(16) {

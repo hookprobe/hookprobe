@@ -263,6 +263,7 @@ name = "el0-tlshost"
 version = "0.0.26"
 dependencies = [
  "hal",
+ "heqk-certreq",
  "heqk-tlsprov",
  "rustls",
  "spin",
@@ -349,6 +350,10 @@ version = "0.0.26"
 dependencies = [
  "boot-abi",
 ]
+
+[[package]]
+name = "heqk-certreq"
+version = "0.0.26"
 
 [[package]]
 name = "heqk-tlsprov"

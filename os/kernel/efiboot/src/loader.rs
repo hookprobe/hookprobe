@@ -133,6 +133,46 @@ extern "C" {
 
 static mut MMAP: [u8; 32768] = [0; 32768];
 
+/// Where the kernel wants to be told which partition it was started from (`clouddisk.rs`): these 16 bytes, then 16 zeros.
+const TOLD_HERE: &[u8; 16] = b"HEQK-STARTED-BY:";
+
+/// The GPT number of the partition this program was read from, out of the firmware's device path. `None`: not from a GPT disk.
+fn own_partition(image: Handle, bs: &BootServices) -> Option<[u8; 16]> {
+    let of = |h: Handle, guid: &[u8; 16]| {
+        let mut p = core::ptr::null();
+        ((bs.handle_protocol)(h, guid, &mut p) == SUCCESS && !p.is_null()).then_some(p)
+    };
+    let loaded = of(image, &LOADED_IMAGE_GUID)?;
+    // SAFETY: both structures are the firmware's own, laid out as the UEFI specification says
+    let device = unsafe { loaded.add(LOADED_IMAGE_DEVICE).cast::<Handle>().read_unaligned() };
+    let mut node = of(device, &DEVICE_PATH_GUID)?;
+    for _ in 0..32 {
+        let head = unsafe { node.cast::<[u8; 4]>().read_unaligned() }; // type, subtype, length
+        let len = usize::from(u16::from_le_bytes([head[2], head[3]]));
+        match (head[0], head[1]) {
+            // a partition: its number at 4, its place at 8 and 16, its signature at 24, and at 41 what that is (2: a GUID)
+            (4, 1) if len == 42 => {
+                let b = unsafe { node.cast::<[u8; 42]>().read_unaligned() };
+                let mut id = [0; 16];
+                id.copy_from_slice(&b[24..40]);
+                return (b[41] == 2 && id != [0; 16]).then_some(id);
+            }
+            (0x7f, _) => return None,
+            _ if len < 4 => return None,
+            _ => node = unsafe { node.add(len) },
+        }
+    }
+    None
+}
+
+/// Writes `id` into the loaded image, if the kernel has one place for it.
+fn tell(image: &mut [u8], id: &[u8; 16]) -> bool {
+    let mut places = (0..image.len().saturating_sub(31)).step_by(16).filter(|at| image[*at..*at + 16] == *TOLD_HERE);
+    let (Some(at), None) = (places.next(), places.next()) else { return false };
+    image[at + 16..at + 32].copy_from_slice(id);
+    true
+}
+
 pub fn boot(image: Handle, bs: &BootServices, c: &mut ConOut) -> Status {
     let (lo, span, entry) = match elf_span(PAYLOAD) {
         Ok(v) => v,
@@ -152,6 +192,11 @@ pub fn boot(image: Handle, bs: &BootServices, c: &mut ConOut) -> Status {
         core::ptr::copy_nonoverlapping(PAYLOAD.as_ptr().add(s.off as usize), s.pa as *mut u8, s.filesz as usize);
         core::ptr::write_bytes((s.pa + s.filesz) as *mut u8, 0, (s.memsz - s.filesz) as usize);
     });
+    if let Some(id) = own_partition(image, bs) {
+        // SAFETY: claimed above, and written by nobody else
+        let told = tell(unsafe { core::slice::from_raw_parts_mut(lo as *mut u8, span as usize) }, &id);
+        let _ = write!(c, "[efiboot] started from partition {:02x}{:02x}{:02x}{:02x}..., kernel told: {}\n", id[3], id[2], id[1], id[0], told);
+    }
     let _ = write!(c, "[efiboot] heqk ELF {} B -> [{:#x}, {:#x}) entry {:#x}; ExitBootServices + jump (EL1, MMU off)\n",
         PAYLOAD.len(), lo, lo + span, entry);
 
