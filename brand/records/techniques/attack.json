@@ -1,6 +1,6 @@
 {
   "id": "attack",
-  "state": "tested",
+  "state": "approved",
   "version": "0.1.0",
   "name": "The attack",
   "category": "systems",
@@ -63,5 +63,9 @@
     "with": "Blender 5.3.0",
     "code": "58f7599a78dfe401",
     "seen": "The red point comes from the right, the dot turns red, the dark runs outward, and the ring closes a second later. The hit is one picture"
+  },
+  "approval": {
+    "pullRequest": "https://github.com/hookprobe/hookprobe/pull/3334",
+    "seal": "65b4a8131f72c2e8"
   }
 }

@@ -18,7 +18,7 @@ One source, checked on every change.
 | [`08-brand-brain.md`](08-brand-brain.md) | What we know about ourselves: the format of claims, assets, productions and pages, states and roles. Claims, assets, productions and pages, each with its check | People |
 | [`09-channels.md`](09-channels.md) | Every place people meet us: pages, posts, video, television, paper, events. Sizes, texts, and what is ready | People; tables generated |
 | [`10-motion.md`](10-motion.md) | How we move and sound, in films, on pages and in the product. **Proposed** | People; tables generated |
-| [`11-motion-library.md`](11-motion-library.md) | How we make moving pictures: techniques with what they say, when to use them, and their code; what we learn from others. Accepted, no technique is approved yet | People; tables generated |
+| [`11-motion-library.md`](11-motion-library.md) | How we make moving pictures: techniques with what they say, when to use them, and their code; what we learn from others. Accepted; the first five techniques are approved | People; tables generated |
 | [`motion.json`](motion.json) | The same as data: times, movements, sounds, limits of the platforms | People |
 | [`films/`](films/) | Film projects: story, storyboard, words and times in one file each. The page beside it is generated | People |
 | [`motion-library/`](motion-library/) | The picture of each tested technique. `tools/brand/library.py record` puts it there | Nobody: recorded |
@@ -48,7 +48,7 @@ Work that is finished may stay as it is. New work follows the newest line. The f
 
 | Day | Change |
 |---|---|
-| 2026-12-29 | [The motion library](11-motion-library.md): twelve ways of moving with working examples, and rule A2. Accepted by the operator; no technique is approved yet |
+| 2026-12-29 | [The motion library](11-motion-library.md): twelve ways of moving with working examples, and rule A2. Accepted by the operator, and the first five techniques approved on 2026-12-30 |
 | 2026-12-29 | One measure lays out a new piece. Two rules as pictures: [the logo](dist/guide-logo.svg) and [the layout](dist/guide-layout.svg). The dot grid has a smallest size. Records for pages and productions, and facts about other products. [What others may do with our name](05-governance.md#what-others-may-do-with-our-name) |
 | 2026-12-28 | The dot grid with one lit dot is a brand element. The logo ink is Jet Black. Claims and pictures have records. The operator approved the system |
 | 2026-12-27 | Five colours and the greys, and nothing else. The light theme is the default |

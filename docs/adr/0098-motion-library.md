@@ -86,7 +86,12 @@ Three ways to make one film were drawn and compared ([the benchmark](../research
 1. **D1 to D7 as a whole.** That includes what we had added to the order: the form of the record, rule A2 with its fingerprint, that a sound needs a listener, and the kit.
 2. **No technique is approved by this.** All entries stay `proposed` or `tested`. Each one needs a yes of its own (D3).
 
+## Decided by the operator, 2026-12-30: the first five techniques
+
+`living-dot`, `attack`, `macro-dive`, `mission-control-reveal` and `logo-resolution` are approved ([the pull request](https://github.com/hookprobe/hookprobe/pull/3334)). Their meaning, picture and behaviour change only with a new yes. The nine brand movements in
+`motion.json` are not part of this: they stay proposed.
+
 ## Open for the operator
 
-1. **Which techniques are approved?** None is today. We propose to look at the board together and to approve the twelve with an example one by one.
+1. **The other techniques:** 15 are tested and wait for a yes, one by one.
 2. **Light in the air** (`light-in-air`) meets our rule against glow. It stays an idea until the operator says if such light is allowed for hardware.
