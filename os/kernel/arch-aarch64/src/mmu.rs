@@ -807,6 +807,11 @@ impl Mmu {
         crate::framefree::free(pa, kernel_l1())
     }
 
+    /// `free_frame_checked` for many frames at once (`framefree::free_many`): how many went back.
+    pub fn free_frames(&self, frames: &[usize]) -> usize {
+        crate::framefree::free_many(frames, kernel_l1())
+    }
+
     /// Tear an address space from `new_addr_space` down. Refused (nothing changed) for the kernel root, while it is
     /// the live TTBR0, or while ANY thread's saved TTBR0 names it (`framefree::root_busy`; none installed =
     /// refused). The whole teardown runs IRQ-masked: the root leaves the walker's registry, its ASID is invalidated

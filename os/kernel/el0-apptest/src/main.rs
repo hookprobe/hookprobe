@@ -22,6 +22,9 @@ static mut FIRST: u32 = 0x5157_0001;
 static mut LEFT: u32 = 0;
 static mut NEXT: u32 = 0;
 
+/// The body of a web answer that is under way: how many bytes are still to come, of `WHOLE`.
+static mut WEB_LEFT: usize = 0;
+
 fn r32(at: usize) -> u32 {
     unsafe { read_volatile((IO + at) as *const u32) }
 }
@@ -59,6 +62,55 @@ fn piece(io: Io) -> ! {
     }
 }
 
+/// A web page (`hal::appweb`): the honest ones, and what a broken program would say.
+fn web(io: Io, input: &[u8]) -> ! {
+    use hal::appweb::{asked, GET, HEAD};
+    let Some((method, path, body)) = asked(input) else { end(ST_BAD_INPUT, 0) };
+    let o = unsafe { core::slice::from_raw_parts_mut((IO + io.out_at()) as *mut u8, io.out_max()) };
+    // status, type, the length it says; the body goes from HEAD on
+    let mut say = |status: u8, kind: u8, len: usize| {
+        o[..HEAD].copy_from_slice(&[status, kind, 0, 0, len as u8, (len >> 8) as u8, (len >> 16) as u8, 0]);
+    };
+    match path {
+        "/" => {
+            say(0, 0, 14);
+            o[HEAD..HEAD + 14].copy_from_slice(b"<h1>Hello</h1>");
+            end(ST_OK, HEAD as u32 + 14)
+        }
+        // what came over, sent back
+        p if p.starts_with("/echo") => {
+            let n = 1 + p.len() + body.len();
+            say(0, 4, n);
+            o[HEAD] = if method == GET { b'G' } else { b'P' };
+            o[HEAD + 1..][..p.len()].copy_from_slice(p.as_bytes());
+            o[HEAD + 1 + p.len()..][..body.len()].copy_from_slice(body);
+            end(ST_OK, (HEAD + n) as u32)
+        }
+        "/big" | "/over" => {
+            let len = if path == "/big" { 8192 } else { 8193 };
+            say(0, 11, len);
+            o[HEAD..].fill(b'x');
+            unsafe { WEB_LEFT = len - (io.out_max() - HEAD) };
+            end(ST_MORE, io.out_max() as u32)
+        }
+        "/status" => {
+            say(99, 0, 0);
+            end(ST_OK, HEAD as u32)
+        }
+        // says ten and gives five, and the other way round
+        "/short" | "/long" => {
+            let (says, gives) = if path == "/short" { (10, 5) } else { (5, 10) };
+            say(0, 4, says);
+            end(ST_OK, HEAD as u32 + gives)
+        }
+        "/panic" => panic!(),
+        _ => {
+            say(3, 4, 0);
+            end(ST_OK, HEAD as u32)
+        }
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn _start() -> ! {
     let Some(io) = Io::new(r32(H_SIZE) as usize / 4096).filter(|_| r32(0) == MAGIC) else { leave() };
@@ -69,7 +121,14 @@ pub extern "C" fn _start() -> ! {
     };
     match r32(H_CMD) {
         CMD_START => end(ST_OK, 0),
+        CMD_MORE if unsafe { WEB_LEFT } > 0 => unsafe {
+            let n = WEB_LEFT.min(io.out_max());
+            core::slice::from_raw_parts_mut((IO + io.out_at()) as *mut u8, n).fill(b'x');
+            WEB_LEFT -= n;
+            end(if WEB_LEFT == 0 { ST_OK } else { ST_MORE }, n as u32)
+        },
         CMD_MORE => piece(io),
+        CMD_WEB => web(io, input),
         CMD_PAGE => {}
         _ => end(ST_BAD_INPUT, 0),
     }
@@ -101,6 +160,18 @@ pub extern "C" fn _start() -> ! {
                 let len = r32(H_FRONT) as usize;
                 let sum = (0..len).fold(0u32, |s, i| s.wrapping_mul(31).wrapping_add(read_volatile((BASE + FRONT_AT + i) as *const u8) as u32));
                 let (a, b) = ((len as u32).to_le_bytes(), sum.to_le_bytes());
+                out(&[a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3]])
+            }
+            // its memory: how much, and how many words were not what they should be before this call (0 after a start,
+            // `n` after a call with another `n`). Then every word is made `n`.
+            b'M' => {
+                let len = r32(H_MEMORY) as usize;
+                let words = core::slice::from_raw_parts_mut((BASE + MEMORY_AT) as *mut u64, len / 8);
+                let was = u64::from_le_bytes(KEPT);
+                let odd = words.iter().filter(|w| **w != was).count() as u32;
+                words.fill(n);
+                KEPT = eight;
+                let (a, b) = ((len as u32).to_le_bytes(), odd.to_le_bytes());
                 out(&[a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3]])
             }
             b'P' => {

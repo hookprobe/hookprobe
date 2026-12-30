@@ -846,6 +846,13 @@ pub fn free_frame(pa: usize) -> Result<(), hal::framemap::Refuse> {
     crate::framefree::free(pa, kernel_ttbr0() as usize)
 }
 
+/// `free_frame` for many frames at once (`framefree::free_many`): how many went back.
+#[cfg(feature = "framefree")]
+pub fn free_frames(frames: &[usize]) -> usize {
+    ff_ready();
+    crate::framefree::free_many(frames, kernel_ttbr0() as usize)
+}
+
 /// Tear an address space from `new_addr_space` down. Refused (nothing changed) for the kernel root, while it is the
 /// live TTBR0, or while ANY thread's saved TTBR0 names it (`framefree::root_busy`, the scheduler's check; none
 /// installed = refused). The whole teardown runs IRQ-masked (no switch onto it in between): the root leaves the

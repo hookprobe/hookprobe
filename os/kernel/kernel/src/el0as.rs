@@ -251,3 +251,24 @@ static REG_SEEN: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsi
 fn reg_seen() {
     REG_SEEN.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
 }
+
+#[cfg(feature = "apps")]
+impl El0As {
+    /// Take the address space down (ADR 0061 D3): its own tables and its ASID are free again. The pages mapped in it are
+    /// the caller's to free after this. False: it is in use, nothing has changed.
+    pub fn end(&self) -> bool {
+        #[cfg(feature = "cm5")]
+        return arch_aarch64::mmu_cm5::free_addr_space(self.root, self.asid);
+        #[cfg(not(feature = "cm5"))]
+        arch_aarch64::Mmu.free_addr_space(self.root, self.asid)
+    }
+}
+
+/// Run `f` with `a` as the current address space (gate `[P-app-memory]`).
+#[cfg(all(feature = "apps", not(feature = "cm5")))]
+pub fn inside<R>(a: &El0As, f: impl FnOnce() -> R) -> R {
+    set_ttbr0(a.ttbr0());
+    let r = f();
+    set_ttbr0(kernel_ttbr0());
+    r
+}

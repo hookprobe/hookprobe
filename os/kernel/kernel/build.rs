@@ -1129,7 +1129,7 @@ fn gen_test_site(kdir: &str, out_dir: &str) {
 /// ADR 0095 (bench `apps`): the test program in the packages of [P-app-host], signed with the boot key pair.
 fn gen_app_packages(kdir: &str, out_dir: &str) {
     const BASE: u64 = 0xB200_0000; // hal::appabi::BASE_QEMU (the kernel refuses a drifted window)
-    const WINDOW: u64 = 0x30_0000; // hal::appabi::WINDOW
+    const WINDOW: u64 = 0x50_0000; // hal::appabi::WINDOW
     let dir = std::path::Path::new(out_dir).join("app");
     std::fs::create_dir_all(&dir).expect("create OUT_DIR/app");
     let real = std::path::Path::new(out_dir).join("el0_apptest.elf");
@@ -1142,11 +1142,15 @@ fn gen_app_packages(kdir: &str, out_dir: &str) {
         ("a", &real, "io=5,front=8", WINDOW, true),
         ("b", &real, "io=1", WINDOW, true),
         ("key", &real, "io=1", WINDOW, false),
-        ("web", &real, "io=1,web=64", WINDOW, true),
+        ("web", &real, "io=1,web=8", WINDOW, true),
+        ("store", &real, "io=1,store=64", WINDOW, true),
         ("none", &real, "", WINDOW, true),
         ("win", &real, "io=1", 2 * WINDOW, true),
         ("wx", &wx, "io=1", WINDOW, true),
+        ("large", &real, "io=1,memory=2048", WINDOW, true),
+        ("small", &real, "io=1,memory=65", WINDOW, true),
         ("site", &site, "io=5,front=64", WINDOW, true),
+        ("b2", &real, "io=1", WINDOW, true), // the next version of `b`
     ];
     for (name, elf, rights, window, trusted) in jobs {
         let out = dir.join(format!("{name}.hqw"));
@@ -1156,7 +1160,8 @@ fn gen_app_packages(kdir: &str, out_dir: &str) {
         };
         let mut cmd = std::process::Command::new(signer);
         cmd.arg("workload").arg(if trusted { keydir } else { wrong }).arg(elf).arg(&out).stdout(std::process::Stdio::null());
-        cmd.args(format!("--kind 1 --name app-{name} --version 1 --svn 1 --target qemu-virt --abi 1 --window-lo {BASE:#x} --window-hi {:#x} --mem-max 0x100000 --budget-us 200000", BASE + window).split(' '));
+        let (program, version) = if name == "b2" { ("b", 2) } else { (name, 1) };
+        cmd.args(format!("--kind 1 --name app-{program} --version {version} --svn {version} --target qemu-virt --abi 1 --window-lo {BASE:#x} --window-hi {:#x} --mem-max 0x100000 --budget-us 200000", BASE + window).split(' '));
         if !rights.is_empty() {
             cmd.args(["--rights", rights]);
         }

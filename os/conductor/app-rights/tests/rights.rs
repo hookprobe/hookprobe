@@ -22,7 +22,15 @@ fn it_lies_in_the_reserved_part_of_the_manifest() {
 fn the_page_server_has_exactly_its_two_rights() {
     let r = read(&area(&[(1, 2), (2, 64)])).unwrap();
     assert_eq!(r, Rights { io_pages: 2, front_kib: 64, ..Rights::NONE });
-    assert_eq!([r.web_kib, r.store_kib, r.timer_s], [0; 3]);
+    assert_eq!([r.web_kib, r.store_kib, r.timer_s, r.memory_kib], [0; 4]);
+}
+
+#[test]
+fn the_publishing_program_has_memory_of_its_own() {
+    let r = read(&area(&[(1, 16), (6, 1000)])).unwrap();
+    assert_eq!(r, Rights { io_pages: 16, memory_kib: 1000, ..Rights::NONE });
+    assert_eq!(Kind::Memory.limits(), (64, 2048));
+    assert_eq!(read(&area(&[(6, 1000)])), Err(Refusal::NoIo));
 }
 
 #[test]
@@ -34,7 +42,7 @@ fn nothing_written_means_no_rights() {
 
 #[test]
 fn every_set_of_rights_has_one_form() {
-    for set in 0..32u32 {
+    for set in 0..64u32 {
         let mut by_hand = vec![];
         for (i, k) in Kind::ALL.into_iter().enumerate() {
             if set >> i & 1 == 1 {
@@ -73,7 +81,7 @@ fn an_amount_outside_the_limits_is_refused_on_both_sides() {
 
 #[test]
 fn unknown_twice_or_out_of_order_refuses_the_package() {
-    for k in [0, 6, 7, 255] {
+    for k in [0, 7, 8, 255] {
         assert_eq!(read(&area(&[(1, 1), (k, 10)])), Err(Refusal::Kind));
     }
     assert_eq!(read(&area(&[(1, 1), (1, 1)])), Err(Refusal::Order));
@@ -120,6 +128,9 @@ fn an_update_that_wants_more_asks_again() {
     assert!(old.more_than(&Rights::NONE));
     assert!(Rights { store_kib: 101, ..old }.more_than(&old));
     assert!(!Rights { store_kib: 99, ..old }.more_than(&old));
+    assert!(Rights { memory_kib: 64, ..old }.more_than(&old));
+    let large = Rights { memory_kib: 1000, ..old };
+    assert!(Rights { memory_kib: 1001, ..old }.more_than(&large) && !Rights { memory_kib: 999, ..old }.more_than(&large));
     assert!(Rights { web_kib: 1, store_kib: 1, ..old }.more_than(&old), "less of one does not pay for another");
     assert!(Rights { timer_s: 59, ..old }.more_than(&old), "called more often");
     assert!(!Rights { timer_s: 61, ..old }.more_than(&old));
