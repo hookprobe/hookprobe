@@ -54,20 +54,22 @@ card (`oui.rs`).
 
 **Stands on:** `beaconing-and-generated-names`.
 **In the code:** a name is scored by how it is built: how mixed its letters are, how few vowels it has, how long its rows of consonants are, how many digits. From 600 of 1,000 points it is an
-event. Only a part of 12 letters or more is scored (`dga.rs:score`, `dga.rs:DGA_THRESHOLD`, `behavioral.rs:DNS_DGA_MIN_LABEL`). It never blocks.
+event (`dga.rs:score`, `dga.rs:DGA_THRESHOLD`). It never blocks. A second check in the packet path looks at long parts with many different characters and many digits
+(`behavioral.rs:DNS_DGA_MIN_LABEL`).
 **Before:** a strange name is a strange website. **After:** people choose names that they can say. A program that makes up a new name every hour does not care, and the letters show it.
 **The idea:** under each letter stands a dot. A vowel is bright, a consonant dim. A name that people chose has a rhythm. A made-up one is a long dim row.
 
 | Slot | We see | Camera and sound |
 |---|---|---|
 | A `arrival` | Night. One device asks for a name, then for another, then for a third. Each is different, and none looks like a word | Low and close. A dry `step` for each question |
-| B `method` | Names one under the other in the code face, with the row of dots under each: `weather.example`, `printer.example`, and then `xkqzvwplhtrbn.example`. The first two flicker bright and dim. The third is dim from end to end, and a number counts its letters and finds no vowel | Square, at rest. The rhythm of each row is heard as it is read |
+| B `method` | Names one under the other in the code face, with the row of dots under each: `weather.example`, `printer.example`, and then `xkqzvwplhtrbnmdg.example`. The first two flicker bright and dim. The third is dim from end to end, and a number counts its letters and finds no vowel | Square, at rest. The rhythm of each row is heard as it is read |
 | C `decision` | **Observes.** An amber ring closes around the dim row, and the device that asked is named. The question is answered as before | `latch`, `node` |
 
-**Words:** "People pick names they can say." · "A program does not care." · "Thirteen letters. No vowel." · "Seen. Not blocked: it could be a mistake."
+**Words:** "People pick names they can say." · "A program does not care." · "Sixteen letters. No vowel." · "Seen. Not blocked: it could be a mistake."
 **Techniques:** notes over the scene. **Ending:** A.
 **Never:** "finds all malware", "detects every infected device".
-**Take care:** count the letters of the name that the picture really shows. Use only names under a domain reserved for examples.
+**Take care:** count the letters of the name that the picture really shows. Use only names under a domain reserved for examples. With the arithmetic of the code this name gets 830 of 1,000 points; one of thirteen letters gets exactly 600, which is too close to the line for a film.
+[Worked out](worked-names-no-person-would-type.md).
 
 ## 18 · The side door
 
