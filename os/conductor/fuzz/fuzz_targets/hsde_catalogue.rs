@@ -28,15 +28,16 @@ impl Shelf for Disk {
     }
 }
 
-fn chapter(tenant: u16, from: u64, to: u64) -> Chapter<'static> {
-    Chapter { tenant, sources: 1, from, to, first: Some(to), segments: &[], notes: &[], end: Place::default() }
+fn chapter(tenant: u16, from: u64, to: u64) -> Chapter {
+    Chapter { tenant, sources: 1, from, to, first: Some(to), end: Place::default() }
 }
 
 // changes, 4 bytes each: which page, place, and what is added to the byte; the whole input is a chapter's bytes too
 libfuzzer_sys::fuzz_target!(|data: &[u8]| {
     if let Ok(b) = Body::open(data) {
-        b.segments().for_each(|s| drop(s.map(|s| s.blocks())));
-        b.notes().for_each(|n| drop(n));
+        b.segments().for_each(|s| assert!(s.is_err() || s.is_ok_and(|s| s.blocks() > 0)));
+        let whole = b.notes().all(|n| n.is_ok()) && b.segments().all(|s| s.is_ok());
+        assert!(whole || b.times().undated > 0, "what cannot be read is never passed by");
     }
     let mut d = Disk(BTreeMap::new());
     let mut c = Catalogue::<8>::open(&mut d, 6, Some(1)).unwrap();
@@ -46,8 +47,8 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
     }
     let keys: Vec<_> = d.0.keys().copied().collect();
     for x in data.chunks_exact(4) {
-        // mostly the parts in use: the head's 48 bytes and the list's rows
-        let at = usize::from(u16::from_le_bytes([x[1], x[2]])) % if x[0] & 128 == 0 { 480 } else { PAGE };
+        // mostly the parts in use: the head's 48 bytes and the list's six rows of 96
+        let at = usize::from(u16::from_le_bytes([x[1], x[2]])) % if x[0] & 128 == 0 { 576 } else { PAGE };
         let b = &mut d.0.get_mut(&keys[usize::from(x[0] & 127) % keys.len()]).unwrap()[at];
         *b = b.wrapping_add(x[3]);
     }

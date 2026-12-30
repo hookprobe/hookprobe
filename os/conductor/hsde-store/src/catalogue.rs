@@ -27,14 +27,14 @@
 //! | 32, 36 | chapters, 1 when the next field is known |
 //! | 40 | when the last chapters were sealed |
 //!
-//! The list has 80 bytes for each chapter: place, from, to, length, first time, since, tenant, sources, flags, end.
+//! The list has 96 bytes for each chapter: place, from, to, length, first time, since, earliest, latest, tenant, sources, flags, end.
 
-use crate::chapter::{Chapter, Note, Place, PLACE};
+use crate::chapter::{Body, Chapter, Place, PLACE};
 use crate::log::{get, put, u32_at, u64_at, Page, PAGE};
-use crate::segment::Segment;
+use crate::segment::Times;
 
 const MAGIC: &[u8; 8] = b"HSDECAT0";
-const ROW: usize = 48 + 4 + PLACE;
+const ROW: usize = 64 + 4 + PLACE;
 const PER_PAGE: usize = PAGE / ROW;
 
 /// What holds the things. Each has a number and pages from 0.
@@ -74,7 +74,7 @@ impl<E> From<E> for CatalogueError<E> {
 }
 
 /// One chapter in the catalogue.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Row {
     /// Where its bytes lie.
     pub thing: u64,
@@ -90,29 +90,31 @@ pub struct Row {
     pub end: Place,
     /// Its events came in after this moment, by this machine's clock.
     pub since: Option<u64>,
+    /// The earliest and the latest time in it ([`Body::times`]), so that a question can pass it by. `undated` is 1 when something in it
+    /// has no time.
+    pub times: Times,
 }
 
 impl Row {
-    fn pages(&self) -> u64 {
+    const NONE: Row = Row { thing: 0, tenant: 0, sources: 0, from: 0, to: 0, len: 0, first: None, end: Place::NONE, since: None, times: Times::NONE };
+
+    /// Pages that its bytes use.
+    pub fn pages(&self) -> u64 {
         self.len.div_ceil(PAGE as u64)
-    }
-    /// The chapter, with what [`crate::chapter::Body`] found in its bytes.
-    pub fn chapter<'a>(&self, segments: &'a [Segment<'a>], notes: &'a [Note]) -> Chapter<'a> {
-        Chapter { tenant: self.tenant, sources: self.sources, from: self.from, to: self.to, first: self.first, segments, notes, end: self.end }
     }
     fn write(&self) -> [u8; ROW] {
         let mut b = [0; ROW];
-        for (i, v) in [self.thing, self.from, self.to, self.len, self.first.unwrap_or(0), self.since.unwrap_or(0)].into_iter().enumerate() {
+        for (i, v) in [self.thing, self.from, self.to, self.len, self.first.unwrap_or(0), self.since.unwrap_or(0), self.times.first, self.times.last].into_iter().enumerate() {
             put(&mut b, i * 8, v.to_le_bytes());
         }
-        put(&mut b, 48, self.tenant.to_le_bytes());
-        put(&mut b, 50, [self.sources, u8::from(self.first.is_some()) | u8::from(self.since.is_some()) << 1]);
-        put(&mut b, 52, self.end.write());
+        put(&mut b, 64, self.tenant.to_le_bytes());
+        put(&mut b, 66, [self.sources, u8::from(self.first.is_some()) | u8::from(self.since.is_some()) << 1 | (self.times.undated as u8) << 2]);
+        put(&mut b, 68, self.end.write());
         b
     }
     /// [`list`] shows whether it was written like that.
     fn read(b: &[u8; ROW]) -> Option<Row> {
-        let [sources, flags] = get(b, 50);
+        let [sources, flags] = get(b, 66);
         Some(Row {
             thing: u64_at(b, 0),
             from: u64_at(b, 8),
@@ -120,11 +122,18 @@ impl Row {
             len: u64_at(b, 24),
             first: (flags & 1 != 0).then_some(u64_at(b, 32)),
             since: (flags & 2 != 0).then_some(u64_at(b, 40)),
-            tenant: u16::from_le_bytes(get(b, 48)),
+            times: Times { first: u64_at(b, 48), last: u64_at(b, 56), undated: u32::from(flags >> 2 & 1) },
+            tenant: u16::from_le_bytes(get(b, 64)),
             sources,
-            end: Place::read(&get(b, 52))?,
+            end: Place::read(&get(b, 68))?,
         })
     }
+}
+
+/// The times of a chapter's bytes. What is no chapter is never passed by.
+fn times(bytes: &[u8]) -> Times {
+    let t = Body::open(bytes).map_or(Times { undated: 1, ..Times::NONE }, |b| b.times());
+    Times { undated: t.undated.min(1), ..t }
 }
 
 /// One page of the list.
@@ -155,7 +164,7 @@ impl<const N: usize> Catalogue<N> {
     /// Open the catalogue, or begin one where there is nothing: before the first event is saved, for the age of the first
     /// chapters. `now`: milliseconds since 1970 by a clock that can be trusted, or `None`. Removes what an interrupted change left.
     pub fn open<S: Shelf>(shelf: &mut S, room: u64, now: Option<u64>) -> Result<Self, CatalogueError<S::Error>> {
-        let mut c = Catalogue { room, rows: [Row::default(); N], len: 0, list: 0, next: 1, sealed: 0, at: now, stale: false };
+        let mut c = Catalogue { room, rows: [Row::NONE; N], len: 0, list: 0, next: 1, sealed: 0, at: now, stale: false };
         let mut b = [0; PAGE];
         if !shelf.get(0, 0, &mut b)? {
             if shelf.after(0)?.is_some() {
@@ -226,7 +235,7 @@ impl<const N: usize> Catalogue<N> {
             gone += 1;
         }
         for (c, bytes) in new {
-            let row = Row { thing: self.put(shelf, bytes)?, tenant: c.tenant, sources: c.sources, from: c.from, to, len: bytes.len() as u64, first: c.first, end: c.end, since: self.at };
+            let row = Row { thing: self.put(shelf, bytes)?, tenant: c.tenant, sources: c.sources, from: c.from, to, len: bytes.len() as u64, first: c.first, end: c.end, since: self.at, times: times(bytes) };
             *self.rows.get_mut(self.len).ok_or(Room)? = row;
             self.len += 1;
         }
@@ -262,7 +271,7 @@ impl<const N: usize> Catalogue<N> {
         self.stale = true;
         let thing = self.put(shelf, bytes)?;
         if let Some(r) = self.rows.get_mut(i) {
-            *r = Row { thing, first, len: bytes.len() as u64, ..*r };
+            *r = Row { thing, first, len: bytes.len() as u64, times: times(bytes), ..*r };
         }
         self.finish(shelf)
     }
@@ -271,14 +280,21 @@ impl<const N: usize> Catalogue<N> {
     /// the question, and the answer tells it.
     pub fn read<'o, S: Shelf>(&self, shelf: &mut S, row: &Row, out: &'o mut [u8]) -> Result<&'o [u8], CatalogueError<S::Error>> {
         let out = usize::try_from(row.len).ok().and_then(|n| out.get_mut(..n)).ok_or(Room)?;
-        let mut b = [0; PAGE];
-        for (page, to) in (0..).zip(out.chunks_mut(PAGE)) {
-            if !shelf.get(row.thing, page, &mut b)? {
-                return Err(Damaged);
-            }
-            to.iter_mut().zip(b).for_each(|(to, x)| *to = x);
+        for page in 0..row.pages() {
+            self.page(shelf, row, page, out)?;
         }
         Ok(out)
+    }
+    /// One page of them, to its place in `out`.
+    pub fn page<S: Shelf>(&self, shelf: &mut S, row: &Row, page: u64, out: &mut [u8]) -> Result<(), CatalogueError<S::Error>> {
+        let out = usize::try_from(row.len).ok().and_then(|n| out.get_mut(..n)).ok_or(Room)?;
+        let to = usize::try_from(page).ok().and_then(|p| out.chunks_mut(PAGE).nth(p)).ok_or(Room)?;
+        let mut b = [0; PAGE];
+        if !shelf.get(row.thing, page, &mut b)? {
+            return Err(Damaged);
+        }
+        to.iter_mut().zip(b).for_each(|(to, x)| *to = x);
+        Ok(())
     }
 
     fn fresh<E>(&self) -> Result<(), CatalogueError<E>> {
@@ -298,13 +314,15 @@ impl<const N: usize> Catalogue<N> {
         self.len = n;
     }
 
-    /// Every chapter goes on where the one before it of the same tenant ended, or later; and nothing has two places.
+    /// Every chapter ends where the next one of the same tenant begins, the last one where everything sealed ends; and nothing has two
+    /// places.
     fn sound(&self) -> bool {
         let rows = self.rows();
         rows.iter().enumerate().all(|(i, r)| {
             let earlier = rows.get(..i).unwrap_or(&[]);
-            let after = earlier.iter().all(|e| e.thing != r.thing && e.to <= r.to && (e.tenant != r.tenant || e.to <= r.from));
-            after && (1..self.next).contains(&r.thing) && r.thing != self.list && r.from < r.to && r.to <= self.sealed
+            let after = earlier.iter().all(|e| e.thing != r.thing && e.to <= r.to);
+            let next = rows.iter().skip(i + 1).find(|n| n.tenant == r.tenant).map_or(self.sealed, |n| n.from);
+            after && (1..self.next).contains(&r.thing) && r.thing != self.list && r.from < r.to && r.to == next
         })
     }
 

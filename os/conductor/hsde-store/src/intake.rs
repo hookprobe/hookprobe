@@ -100,7 +100,8 @@ pub struct Event {
     pub kind: Kind,
     pub schema: u8,
     pub clock: Clock,
-    /// The device's start number and the source's number in it.
+    /// The device's start number, 0 when it has none to give, and the source's number in it. A start is told by [`crate::log::Entry::Opened`],
+    /// so two that both say 0 are not taken for one.
     pub start: u32,
     pub seq: u64,
     /// Milliseconds since 1970, or 0.
