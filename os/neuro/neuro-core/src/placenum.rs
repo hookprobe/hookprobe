@@ -353,3 +353,36 @@ impl<'a> Places<'a> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The most rows that want the same place of an index of 8,192 for 4,096 rows. By chance about 7.
+    fn heap(homes: impl Iterator<Item = u64>) -> u32 {
+        let mut n = [0u32; 8192];
+        homes.for_each(|h| n[h as usize & 8191] += 1);
+        n.into_iter().max().unwrap_or(0)
+    }
+
+    /// Addresses in a row, and addresses that differ in one half or in a few bits only, are spread; and another seed spreads them
+    /// otherwise, or a device could pick addresses that all want one place.
+    #[test]
+    fn neither_habit_nor_intent_fills_one_place() {
+        let v4 = |i: u32| { let mut k = [0; 16]; (k[10], k[11]) = (255, 255); k[12..].copy_from_slice(&(0x0A00_0000 + i).to_be_bytes()); k };
+        let high = |i: u32| { let mut k = [0; 16]; k[..8].copy_from_slice(&(u64::from(i) << 24).to_be_bytes()); k };
+        let low = |i: u32| { let mut k = [0x20; 16]; k[8..].copy_from_slice(&(u64::from(i) << 52).to_be_bytes()); k };
+        for (name, key) in [("v4", &v4 as &dyn Fn(u32) -> Key), ("high", &high), ("low", &low)] {
+            for (seed, kind) in [(1, Kind::Address), (u64::MAX, Kind::Address), (99, Kind::Name)] {
+                let most = heap((0..4096).map(|i| Places::key_home(seed, kind, &key(i))));
+                assert!(most < 14, "{name}, seed {seed}: {most}");
+            }
+        }
+        // 200 addresses that want one place under a seed, chosen by somebody who knows it
+        let picked = || (0..2_000_000).filter(|i| Places::key_home(1, Kind::Address, &v4(*i)) & 8191 == 5);
+        assert!(picked().count() > 150);
+        let most = heap(picked().map(|i| Places::key_home(2, Kind::Address, &v4(i))));
+        assert!(most < 8, "the seed changes nothing: {most}");
+        assert!(heap((1..4097).map(Places::number_home)) < 14);
+    }
+}
