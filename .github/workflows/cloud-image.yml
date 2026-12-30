@@ -77,15 +77,15 @@ jobs:
                     {"execute": "human-monitor-command", "arguments": {"command-line": "hostfwd_add n0 tcp:127.0.0.1:18080-:80"}}):
               f.write(json.dumps(c) + "\n"); f.flush(); print(f.readline().strip())
           PY
-          # The image belongs to nobody yet: heqk tells that it is alive and that it has no owner, and refuses the rest.
+          # The image has no certificate yet, and Mission Control opens over HTTPS only: port 80 says what is missing, and serves nothing.
           ask() {   # address, expected status, text that the answer holds
             local code; code=$(curl -s -o "$RUNNER_TEMP/body" -m 60 --retry 3 --retry-all-errors -w '%{http_code}' "http://127.0.0.1:18080$1") || true
             echo "$1 $code $(head -c 100 "$RUNNER_TEMP/body" | tr '\n' ' ')"
             [ "$code" = "$2" ] && grep -qF "$3" "$RUNNER_TEMP/body" || { echo "::error::$1 answered '$code', expected $2 with: $3"; exit 1; }
           }
-          ask /api/health 200 '"claimed":false'
-          ask / 403 '<html'
-          ask /api/detections 403 'device not claimed'
+          ask /api/health 503 'no HTTPS certificate yet'
+          ask / 503 'no HTTPS certificate yet'
+          ask /api/detections 503 'no HTTPS certificate yet'
           pkill -P "$Q" qemu-system || true
           grep -a '\[P-scsi\]' "$L" && grep -qaF '[P-scsi] PASS' "$L" || { echo "::error::heqk did not find its disk"; exit 1; }
       - name: The disk of that machine, written and found again after a restart (a test build, not the image above)
