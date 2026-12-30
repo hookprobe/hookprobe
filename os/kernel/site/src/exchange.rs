@@ -42,8 +42,8 @@ impl<'a> Server<'a> {
         let Some(a) = answer(site, input, rest.first_chunk_mut()?) else { return Some(0) };
         let all = u32::from(a.status) | u32::from(a.keep) << 16;
         let numbers = [u64::from(all) | u64::from(u32::try_from(a.used).ok()?) << 32, u64::try_from(a.from).ok()?, u64::try_from(a.bytes).ok()?, 0];
-        for (to, n) in place.chunks_exact_mut(8).zip(numbers) {
-            to.copy_from_slice(&n.to_le_bytes());
+        for (to, n) in place.as_chunks_mut::<8>().0.iter_mut().zip(numbers) {
+            *to = n.to_le_bytes();
         }
         PLACE.checked_add(a.head)
     }
@@ -72,8 +72,8 @@ pub struct Taken<'o> {
 pub fn take(out: &[u8], input: usize, front: usize, package: usize) -> Option<Taken<'_>> {
     let (place, head) = out.split_first_chunk::<PLACE>()?;
     let mut numbers = [0u64; 4];
-    for (n, from) in numbers.iter_mut().zip(place.chunks_exact(8)) {
-        *n = u64::from_le_bytes(from.try_into().ok()?);
+    for (n, from) in numbers.iter_mut().zip(place.as_chunks::<8>().0) {
+        *n = u64::from_le_bytes(*from);
     }
     let [all, from, bytes, zero] = numbers;
     let (status, keep, used) = (u16::try_from(all & 0xffff).ok()?, (all >> 16) & 0xffff, usize::try_from(all >> 32).ok()?);
