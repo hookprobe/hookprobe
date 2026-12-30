@@ -186,6 +186,12 @@ impl Srv {
                     w.raw(key);
                 }
             }
+            CMD_WAY_BACK => {
+                has(r.end())?;
+                if let Some(user) = h.way_back() {
+                    w.u64(user);
+                }
+            }
             CMD_SIGN_OUT => {
                 let token = has(r.arr())?;
                 has(r.end())?;
@@ -239,7 +245,10 @@ impl Srv {
                 has(r.end())?;
                 match h.approve(v, &proof, time)? {
                     Accepted::Writing(digest) => w.u8(0).raw(&digest),
-                    Accepted::WaitsForSecond => w.u8(1).raw(&[0; 32]),
+                    Accepted::WaitsForSecond => {
+                        h.drop_proposal();
+                        w.u8(1).raw(&[0; 32])
+                    }
                 };
             }
             CMD_WITHDRAW => {

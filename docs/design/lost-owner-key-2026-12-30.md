@@ -38,7 +38,9 @@ unseen for a month. Accounts with "hardware keys only", and so every partner, ke
    key itself signs only at the end, so the page has to read its file back before it asks.
 2. **Wait 30 days.** Everybody in the account sees at the top of every page who asked, when, and the day it counts. It raises an alert at
    the start and at the end.
-3. **Stop it.** Any permanent admin can, with one touch. So can the old owner key, and **any use of the old owner key stops it**: it is not lost.
+3. **Stop it.** Any permanent admin can, with one touch. So can the old owner key, and **any change it signs stops it**: it is not lost. While
+   an admin is about to stop it, nobody else's change goes first. It also ends when whoever asked removes a passkey of their own, because they may have found
+   a strange one.
 4. **Finish.** After the 30 days the new key signs once more and an admin touches again. If nobody does that within 14 days, it is void.
 
 Two more rules close ways around it:

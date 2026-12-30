@@ -469,7 +469,7 @@ fn a_lost_owner_key() {
     // stopped, and asked for again; a restart does not forget it
     d.change(&ana, &pk(11), Op::KeepOwner).unwrap();
     d.run().unwrap();
-    assert_eq!((asked(&mut d, &bob), told(6, What::OwnerKept).alert()), (Ok(None), false));
+    assert_eq!((asked(&mut d, &bob), told(6, What::OwnerKept).alert()), (Ok(None), true));
     d.change(&ana, &pk(11), Op::AskOwner { key }).unwrap();
     d.run().unwrap();
     d.restart();
@@ -878,7 +878,11 @@ fn attacks() {
 
 #[test]
 fn what_is_an_alert() {
-    let changed = |by, admin_less| Event::Changed { number: 5, by, whom: 3, what: What::Reviewed, admin_less };
+    let what = |by, what, admin_less| Event::Changed { number: 5, by, whom: 3, what, admin_less };
+    let changed = |by, admin_less| what(by, What::Reviewed, admin_less);
+    // somebody gets in
+    assert!([What::Invited, What::Recovered, What::HardwareOnly].map(|w| what(1, w, false)).iter().all(Event::alert));
+    assert!([What::Enrolled, What::Removed, What::Role(Role::Viewer)].map(|w| what(1, w, false)).iter().all(|e| !e.alert()));
     let refused = |why| Event::Refused(heqk_iam::Refusal { why, user: None });
     assert!([changed(0, false), changed(1, true), Event::Stopped(Alarm::Own)].iter().all(Event::alert));
     assert!([changed(1, false), refused(Why::Unknown), Event::SignedIn(1), Event::Proposed { by: 1 }, Event::Reloading].iter().all(|e| !e.alert()));
@@ -930,6 +934,7 @@ fn the_second_admin() {
     let until = T0 + d.up + 3600;
     d.owner(Op::Recover { user: 3, key: *ed(108).pk, until }).unwrap();
     d.run().unwrap();
+    d.up += heqk_idlog::LET_IN_SECS; // until then nobody else goes first
     d.change(&ana, &pk(11), Op::RemoveUser { user: 3 }).unwrap();
     d.run().unwrap();
     d.change(&ana, &pk(11), Op::RemoveUser { user: 6 }).unwrap();

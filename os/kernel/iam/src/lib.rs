@@ -452,8 +452,9 @@ impl<const N: usize> Desk<N> {
         let Goal::Change { raw, len, author, .. } = q.goal else { return Err(Why::NotAsked.into()) };
         let raw = raw.get(..len).ok_or(Why::Space)?;
         // Somebody who is not an admin can only do this to their own keys.
-        let keys = matches!(decode(raw).ok_or(Why::Space)?.op, Op::AddKey { .. } | Op::RemoveKey { .. });
-        if author != OWNER && self.owner_asks(log, time) || keys && self.goes_first(log, author, waits, time) {
+        let change = decode(raw).ok_or(Why::Space)?;
+        let keys = matches!(change.op, Op::AddKey { .. } | Op::RemoveKey { .. });
+        if author != OWNER && (self.owner_asks(log, time) || self.waits_for(log, &change, time)) || keys && self.goes_first(log, author, waits, time) {
             return Err(Refusal { why: Why::Writing, user: Some(author) });
         }
         write(log, raw, proof, site, out)
@@ -469,6 +470,14 @@ impl<const N: usize> Desk<N> {
     /// to be removed would only have to change something all the time.
     fn owner_asks<const U: usize, const K: usize>(&self, log: &Log<U, K>, time: Time) -> bool {
         self.open(log, time).any(|g| matches!(g, Goal::Change { author: OWNER, .. }))
+    }
+
+    /// Two more go before everybody else: whoever the owner key has just let in again, and an admin who is about to stop a new
+    /// owner key. Otherwise the admin whom that is aimed at would only have to change something all the time.
+    fn waits_for<const U: usize, const K: usize>(&self, log: &Log<U, K>, change: &Change, time: Time) -> bool {
+        let Some(now) = time.clock else { return false };
+        let stops = |g: &Goal| matches!(g, Goal::Change { raw, len, author, .. } if *author != change.author && raw.get(..*len).and_then(decode).is_some_and(|c| c.op == Op::KeepOwner));
+        log.let_in(now).is_some_and(|user| user != change.author) || change.op != Op::KeepOwner && log.owner_asked(now).is_some() && self.open(log, time).any(stops)
     }
 
     /// The same for an admin's change and somebody who is not one.
@@ -511,7 +520,7 @@ impl<const N: usize> Desk<N> {
         if time.up >= w.until {
             return Err(Why::TooLate.into());
         }
-        if self.owner_asks(log, time) {
+        if self.owner_asks(log, time) || self.waits_for(log, &decode(raw).ok_or(Why::Space)?, time) {
             return Err(Refusal { why: Why::Writing, user: Some(user) });
         }
         if log.credential(touch.credential_id).is_none_or(|(who, _)| who != user) {

@@ -231,7 +231,7 @@ fn every_role_and_every_change() {
         ("lend myself admin",      [Err(Refused::Unknown), no, no, no, no, no]),
         ("add my own key",         [no, ok, ok, ok, ok, ok]),
         ("confirm all roles",      [no, ok, no, no, no, no]),
-        ("hardware keys only",     [ok, ok, no, no, no, no]),
+        ("hardware keys only",     [ok, two, no, no, no, no]),
         ("new owner key",          [Err(Refused::Proof), no, no, no, no, no]), // allowed, with more than the owner key
         ("the owner key is lost",  [no, two, no, no, no, no]),
         ("the owner key stays",    [no, no, no, no, no, no]), // nobody has asked for another one
@@ -521,6 +521,11 @@ fn full_tables() {
         assert_eq!(w.log.keys(1).count(), i as usize + 2);
     }
     assert_eq!(w.go(By::Key(1, &ana), Op::AddKey { key: pk(120, true).key() }), Err(Refused::Full));
+    // five are invited and have to find a place each, so nobody else takes one of the last five
+    assert_eq!(w.go(By::Key(3, &bob), Op::AddKey { key: pk(110, true).key() }), Err(Refused::Full));
+    for user in 7..12 {
+        w.go(By::Key(1, &ana), Op::RemoveUser { user }).unwrap();
+    }
     for i in 0..4 {
         w.go(By::Key(3, &bob), Op::AddKey { key: pk(110 + i, true).key() }).unwrap();
     }
@@ -1124,6 +1129,106 @@ fn a_lost_owner_key() {
     assert_eq!(load(&w.records, w.log.memory()).unwrap().owner(), Some(&*invite(2).pk));
 }
 
+/// The same with an admin, who could otherwise keep the other one from ever stopping them.
+#[test]
+fn an_admin_who_changes_something_all_the_time() {
+    let (mut w, ana, bob, cid) = office();
+    w.go(By::Owner, Op::SetRole { user: 5, role: Role::Admin }).unwrap();
+    w.now += OWN_SECS; // what the office took is over
+    let began = w.now;
+    let up_and_down = [Op::SetRole { user: 3, role: Role::Viewer }, Op::SetRole { user: 3, role: Role::Analyst }];
+    for i in 0..CHANGES {
+        w.now += 1;
+        match i % 3 {
+            0 => w.go(By::Key(1, &ana), Op::Review).unwrap(),
+            1 => up_and_down.map(|op| w.go(By::Key(1, &ana), op).unwrap()).into_iter().collect(), // the way down is free
+            _ => w.go(By::Key(1, &ana), Op::SetRole { user: 3, role: Role::Analyst }).unwrap(),
+        }
+    }
+    w.now = began + OWN_SECS;
+    for op in [Op::Review, up_and_down[1], Op::Lend { user: 3, role: Role::Responder, until: w.now + HOUR }, Op::Invite { role: Role::Viewer, key: *invite(30).pk, until: w.now + HOUR }] {
+        assert_eq!(w.go(By::Key(1, &ana), op), Err(Refused::TooOften), "{op:?}");
+    }
+    let copy = |w: &World| World { log: w.log.clone(), now: w.now, records: vec![] };
+    // it is about them only, and they can still take away
+    w.go(By::Key(5, &cid), Op::Review).unwrap();
+    for op in [up_and_down[0], Op::RemoveUser { user: 3 }, Op::RemoveUser { user: 5 }] {
+        copy(&w).go(By::Key(1, &ana), op).unwrap();
+    }
+    copy(&w).go(By::Key(3, &bob), Op::AddKey { key: pk(70, false).key() }).unwrap();
+    assert_eq!(load(&w.records, w.log.memory()).unwrap().head(), w.log.head());
+    w.now += 1;
+    w.go(By::Key(1, &ana), Op::Review).unwrap();
+}
+
+/// What somebody made does not outlive their right to make it.
+#[test]
+fn invitations_end_with_whoever_made_them() {
+    let until = T0 + HOUR;
+    let (mut w, ana, _, cid) = office();
+    w.go(By::Owner, Op::SetRole { user: 5, role: Role::Admin }).unwrap();
+    let copy = |w: &World| World { log: w.log.clone(), now: w.now, records: vec![] };
+    let comes = |w: &World, user, i| copy(w).go(By::Enrol(user, i, &pk(90, true)), Op::Enrol { key: pk(90, true).key() });
+    let invited = |w: &mut World, by, i| {
+        w.go(by, Op::Invite { role: Role::Viewer, key: *invite(i).pk, until }).unwrap();
+        w.log.head().number
+    };
+    let (by_ana, by_cid, by_owner) = (invited(&mut w, By::Key(1, &ana), 31), invited(&mut w, By::Key(5, &cid), 32), invited(&mut w, By::Owner, 33));
+    let all = |w: &World| [comes(w, by_ana, 31), comes(w, by_cid, 32), comes(w, by_owner, 33)].map(|r| r.is_ok());
+    assert_eq!(all(&w), [true; 3]);
+    let gone = [(By::Key(5, &cid), Op::RemoveUser { user: 1 }), (By::Key(5, &cid), Op::SetRole { user: 1, role: Role::Viewer }), (By::Owner, Op::Recover { user: 1, key: *invite(34).pk, until })];
+    for (by, op) in gone {
+        let mut s = copy(&w);
+        s.go(by, op).unwrap();
+        assert_eq!(all(&s), [false, true, true], "{op:?}");
+    }
+    // a copied owner key leaves nothing behind either
+    w.go(By::NewOwner(1, 2, &ana), Op::NewOwner { key: *invite(2).pk }).unwrap();
+    assert_eq!(all(&w), [true, true, false]);
+}
+
+/// Whoever the owner key lets in again goes first for ten minutes, but nobody who is only invited.
+#[test]
+fn let_in_again() {
+    let (mut w, ..) = office();
+    let until = T0 + HOUR;
+    w.go(By::Owner, Op::Invite { role: Role::Viewer, key: *invite(31).pk, until }).unwrap();
+    assert_eq!(w.log.let_in(w.now), None);
+    w.go(By::Owner, Op::Recover { user: 1, key: *invite(32).pk, until }).unwrap();
+    assert_eq!([0, LET_IN_SECS - 1, LET_IN_SECS].map(|s| w.log.let_in(w.now + s)), [Some(1), Some(1), None]);
+    let ana = pk(33, true);
+    w.go(By::Enrol(1, 32, &ana), Op::Enrol { key: ana.key() }).unwrap();
+    assert_eq!(w.log.let_in(w.now), None);
+}
+
+/// Whom the owner key lets in: the first person, and after them the next admin who is really there.
+#[test]
+fn the_way_back() {
+    let mut w = World::empty();
+    assert_eq!(w.log.way_back(), None);
+    let (until, ana, eva) = (T0 + HOUR, pk(11, true), pk(12, true));
+    let invite_admin = |i: u8| Op::Invite { role: Role::Admin, key: *invite(i).pk, until };
+    w.go(By::Owner, invite_admin(21)).unwrap();
+    assert_eq!(w.log.way_back(), Some(1)); // nobody else is there
+    w.go(By::Enrol(1, 21, &ana), Op::Enrol { key: ana.key() }).unwrap();
+    w.go(By::Owner, invite_admin(22)).unwrap(); // 3 never comes
+    w.go(By::Owner, invite_admin(23)).unwrap();
+    w.go(By::Enrol(4, 23, &eva), Op::Enrol { key: eva.key() }).unwrap();
+    assert_eq!(w.log.way_back(), Some(1));
+    // while the first person has lost their passkeys it is still them
+    let copy = |w: &World| World { log: w.log.clone(), now: w.now, records: vec![] };
+    let mut lost = copy(&w);
+    lost.go(By::Owner, Op::Recover { user: 1, key: *invite(24).pk, until }).unwrap();
+    assert_eq!(lost.log.way_back(), Some(1));
+    for op in [Op::RemoveUser { user: 1 }, Op::SetRole { user: 1, role: Role::Viewer }] {
+        let mut s = copy(&w);
+        s.go(By::Key(4, &eva), op).unwrap();
+        assert_eq!(s.log.way_back(), Some(4), "{op:?}");
+    }
+    // not from a list that may be an old one
+    assert_eq!(load(&w.records[..1], w.log.memory()).unwrap().way_back(), None);
+}
+
 /// The same with two admins: it takes both, and one cannot get rid of the other first.
 #[test]
 fn a_lost_owner_key_with_two_admins() {
@@ -1175,6 +1280,13 @@ fn a_lost_owner_key_with_two_admins() {
     let mut own = copy(&w);
     own.go(By::Key(5, &cid), Op::RemoveKey { user: 5, id: &pk(41, true).id }).unwrap();
     assert!(own.log.owner_asked(own.now).is_some());
+    // unless it is a passkey of whoever asked: they may have found a strange one, and then the request is none of theirs
+    let extra = pk(42, true);
+    own.go(By::Key(1, &ana), Op::AddKey { key: extra.key() }).unwrap();
+    assert!(own.log.owner_asked(own.now).is_some());
+    own.go(By::Key(1, &ana), Op::RemoveKey { user: 1, id: &extra.id }).unwrap();
+    assert_eq!(own.log.owner_asked(own.now), None);
+    own.go(By::Two(1, &ana, &cid), ask).unwrap(); // it may begin again at once
     // whoever of the two is there finishes it
     w.now += OWNER_WAIT_SECS;
     copy(&w).go(By::Enrol(5, 2, &cid), new).unwrap();

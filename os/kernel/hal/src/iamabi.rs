@@ -128,6 +128,8 @@ pub const CMD_CONFIRMED: u32 = 28;
 /// `token[32]` -> `by:u64 asked:u64 from:u64 until:u64 key[32]`: a new owner key without the old one, and when it can be finished
 /// (nothing: nobody has asked for one). For everybody who is in.
 pub const CMD_OWNER_ASKED: u32 = 29;
+/// -> `user:u64`, the person whom the owner key alone may let in again (nothing: not known yet)
+pub const CMD_WAY_BACK: u32 = 30;
 /// Self-test only: a crash on purpose, after the state was touched.
 pub const CMD_SELFTEST_FAULT: u32 = 99;
 

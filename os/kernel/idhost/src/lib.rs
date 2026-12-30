@@ -221,7 +221,8 @@ impl Event {
     pub fn alert(&self) -> bool {
         match self {
             Event::Stopped(_) | Event::Resumed(_) | Event::Attack(_) => true,
-            Event::Changed { by, what, admin_less, .. } => *by == OWNER || *admin_less || matches!(what, What::OwnerAsked | What::NewOwner),
+            // Somebody gets in, an owner key may change, or something cannot be undone: a device that was left open is enough for it.
+            Event::Changed { by, what, admin_less, .. } => *by == OWNER || *admin_less || matches!(what, What::Invited | What::Recovered | What::HardwareOnly | What::OwnerAsked | What::OwnerKept | What::NewOwner),
             Event::Refused(r) => match r.why {
                 // with a name it is an attack as well, and told there
                 Why::CopiedKey => r.user.is_none(),
@@ -541,6 +542,12 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
     /// The owner key that counts now. `None`: not known yet.
     pub fn owner(&self) -> Option<&[u8; 32]> {
         self.complete.then(|| self.log.owner()).flatten()
+    }
+
+    /// The person whom the owner key alone may let in again ([`Log::way_back`]). A service that offers that to somebody who has
+    /// shown the owner key and nothing else offers it for this person only, or a copy of the key would be a way to one more admin.
+    pub fn way_back(&self) -> Option<u64> {
+        self.complete.then(|| self.log.way_back()).flatten()
     }
 
     // ------------------------------------------------------------ what the caller does for it
@@ -879,11 +886,15 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
     /// that touch, which only that browser has. `token`: as in [`sign_in`](Self::sign_in). [`No::NotSignedIn`]: sign in the usual way.
     pub fn enter(&mut self, v: Visitor, signature: &[u8], time: Time, token: &[u8; 32]) -> Result<(u64, Role), No> {
         self.known()?;
-        let Some(fresh) = self.fresh.as_ref().filter(|f| f.visitor == v.id() && f.touch == hash(signature) && f.session.age(time) < ANSWER_SECS) else { return Err(No::NotSignedIn) };
-        if self.pending.is_some_and(|p| p.digest == fresh.digest) {
+        let fresh = self.fresh.as_ref().filter(|f| f.visitor == v.id() && f.session.age(time) < ANSWER_SECS);
+        let Some((touch, digest, mut session)) = fresh.map(|f| (f.touch, f.digest, f.session)) else { return Err(No::NotSignedIn) };
+        if touch != hash(signature) {
+            self.saw(Seen::Refused, v, time); // somebody has this visitor's number and nothing else
+            return Err(No::NotSignedIn);
+        }
+        if self.pending.is_some_and(|p| p.digest == digest) {
             return Err(No::Busy);
         }
-        let mut session = fresh.session;
         let role = session.check(&self.log, time).map_err(No::Ended)?;
         let who = self.admit(session, role, v, time, token)?;
         self.fresh = None;
@@ -1045,6 +1056,11 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
     pub fn take_back(&mut self, token: &[u8; 32], v: Visitor, time: Time) -> Result<(), No> {
         let user = self.session(token, v, time)?.0.user;
         self.second.take_if(|w| w.change().is_some_and(|c| c.author == user)).map(|_| ()).ok_or(No::NothingWaits)
+    }
+
+    /// The caller has no way to a second admin: nothing waits for one any more.
+    pub fn drop_proposal(&mut self) {
+        self.second = None;
     }
 
     /// `shown`: the [`Proposal::digest`] of what this admin was shown.
