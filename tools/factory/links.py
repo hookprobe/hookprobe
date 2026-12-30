@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
-"""What holds the software, the brand and the films together: code -> claim -> film, picture, page, and code -> guide. No model in here.
+"""What holds the software, the brand and the films together: code -> claim -> film, picture, page, scenario, and code -> guide. No model in here.
 
     links.py check   --root DIR [--base REF]   gate g0. A claim about us names the code that makes it true, and that code is
                                                there. With REF it also tells what the change touches further down the line;
@@ -9,6 +9,7 @@
                                                of the motion library that show something which changed (a finding for watch.py file)
     links.py figures --root DIR                the same connections as numbers, for section 10 of the monthly report
     links.py show    --root DIR [ID]           the chain of one claim, or of all
+    links.py waiting --root DIR                what waits for a person, in all three factories; and what the films wait for
     links.py news    --root DIR [--days N]     new tests and new runs on the device that no claim names: what we could say or show next
     links.py since   --root DIR --list FILE    for a list of guides kept elsewhere ({page: {"compared": COMMIT, "code": [FILE:NAME]}}):
                                                which of the named code is not what it was at COMMIT, as JSON
@@ -37,7 +38,7 @@ import find  # noqa: E402
 import watch  # noqa: E402
 
 MAP = "docs/factory/connections.json"
-CLAIMS, FILMS, MOVES, GATE, RUNS = "brand/records/claims/", "brand/films/", "brand/records/techniques/", "os/kernel/validate.sh", "docs/design/metal-evidence/"
+CLAIMS, FILMS, MOVES, IDEAS, GATE, RUNS = "brand/records/claims/", "brand/films/", "brand/records/techniques/", "brand/storyboards/", "os/kernel/validate.sh", "docs/design/metal-evidence/"
 NO_CODE = ("Planned", "Read at the source", "Retired")      # nothing of ours is there yet, somebody else's product, or gone
 LIVE = ("draft", "review", "approved", "published", "restricted")
 REF_RX = re.compile(r"(?:os|tools|onboarding)/[A-Za-z0-9_./-]+:[A-Za-z_][A-Za-z0-9_]*")
@@ -97,6 +98,34 @@ def films(root):
             with open(path, encoding="utf-8") as fh:
                 out[name] = json.load(fh)
     return out
+
+
+IDEA_RX = re.compile(r"^## (\d+) · (.+?)\s*$(.*?)(?=^## |\Z)", re.S | re.M)
+NAMED_RX = re.compile(r"(?<![\w/.-])((?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_-]+\.(?:rs|tsx?|py)):([A-Za-z_]\w*)")
+SHORT = ("os/kernel/kernel/src/", "os/kernel/hal/src/", "os/mission-control/src/components/")      # where a scenario's `rules.rs:NAME` is
+
+
+def scenarios(read, files):
+    """The film ideas in brand/storyboards: {number: {"file", "title", "claims", "code": [FILE:NAME, as it is written]}}. `files`: what is in the folder."""
+    out = {}
+    for path in sorted(f for f in files if f.startswith(IDEAS) and f.endswith(".md")):
+        for number, title, text in IDEA_RX.findall(read(path) or ""):
+            stands = re.search(r"^\*\*Stands on:\*\*(.*)$", text, re.M)
+            if stands:                                   # another numbered heading is no scenario
+                out[number] = {"file": path, "title": title, "claims": re.findall(r"`([a-z][a-z0-9-]*)`", stands.group(1)),
+                               "code": list(dict.fromkeys(f"{f}:{n}" for f, n in NAMED_RX.findall(text)))}
+    return out
+
+
+def ideas(root):
+    base = os.path.join(root, IDEAS)
+    return scenarios(disk(root), [IDEAS + f for f in os.listdir(base)] if os.path.isdir(base) else [])
+
+
+def whole(read, ref):
+    """`rules.rs:NAME` with its folder, or None when no such file is there."""
+    file, name = ref.split(":")
+    return next((f"{p}{file}:{name}" for p in (("",) if "/" in file else SHORT) if read(p + file) is not None), None)
 
 
 def table(root, part="claims"):
@@ -256,6 +285,16 @@ def difference(root, base):
     return fork, {p for p in find.git(root, "diff", "--no-renames", "--name-only", "-z", fork).split("\0") if p}
 
 
+def loose_ideas(root, changed):
+    """The same for a scenario: whoever writes the page corrects it."""
+    read, claims, out = disk(root), records(root, "claims"), []
+    for number, idea in ideas(root).items():
+        if idea["file"] in changed:
+            out += [f"{idea['file']}: scenario {number} stands on {c}, and there is no such claim" for c in idea["claims"] if c not in claims]
+            out += [f"{idea['file']}: scenario {number} names {ref}, which is not there" for ref in idea["code"] if not (at_ := whole(read, ref)) or code(read, at_) is None]
+    return out
+
+
 def unfounded(root, changed):
     """A film that this change writes and that names code which is not there. Whoever moves code is only told (`touched`): the film is not theirs."""
     read = disk(root)
@@ -284,6 +323,11 @@ def touched(root, base):
         why = [r.split(":")[1] for r in entry if r.split(":")[0] in changed and code(old, r) not in (None, code(new, r))]
         if why and name not in changed:
             out.append(f"guide {name} ({', '.join(why)}): do its steps still work?")
+    for number, idea in ideas(root).items():
+        full = [w for w in (whole(old, r) for r in idea["code"]) if w]
+        why = [r.split(":")[1] for r in full if r.split(":")[0] in changed and code(old, r) not in (None, code(new, r))]
+        if why and idea["file"] not in changed:
+            out.append(f"scenario {number}, {idea['title']} ({', '.join(why)}): is its fact still the same?")
     show = collections.defaultdict(list)                 # one line for each thing: ten techniques can show the same device
     for name, things in moves(root).items():
         for what, value in things.items():
@@ -404,6 +448,23 @@ def claims_finding(root, month):
              "title": f"brand and films: the product behind {', '.join(f'{len(part)} {word}(s)' for part, word in ((rows, 'sentence'), (drawn, 'technique'), (read, 'guide')) if part)} has changed ({month})"}]
 
 
+def wanted(root):
+    """{claim: who waits for it}: approved, ours, and with less proof than a film needs to say it without a note beside it."""
+    claims, on = records(root, "claims"), users(root)
+    for number, idea in ideas(root).items():
+        for c in idea["claims"]:
+            on[c].append(f"scenario {number}")
+    return {status: {n: on.get(n, []) for n in sorted(claims) if claims[n].get("status") == status and claims[n].get("state") in LIVE}
+            for status in ("Built, not proven", "Tested in QEMU")}
+
+
+def waiting(root):
+    """What only a person can decide: {what: [ids]}."""
+    held = lambda folder, *states: sorted(n for n, r in records(root, folder).items() if r.get("state") in states)  # noqa: E731
+    return {"claims to approve": held("claims", "review"), "pictures to approve": held("assets", "review"), "techniques to approve, tested and watched": held("techniques", "tested"),
+            "films to look at": sorted(n for n, f in films(root).items() if f.get("state") in ("proposed", "review"))}
+
+
 def new_proof(root, days, today=None):
     """Tests and runs on the device since `days` ago that no claim names: what we could say or show next."""
     today = today or datetime.datetime.now(datetime.timezone.utc)
@@ -423,7 +484,8 @@ def figures(root, days=31):
     scenes = [(f, s) for f, film in shows.items() for s in film.get("scenes") or []]
     return {"claims": len(ours), "with_code": sum(bool(refs(given.get(n))) for n in ours), "changed": [n for n, _ in changed_claims(root)], "redraw": [n for n, _ in changed_moves(root)],
             "guides": len(guides(root)), "reread": [n for n, _ in changed_guides(root)],
-            "unused": sorted(n for n in ours if n not in on),
+            "unused": sorted(n for n in ours if n not in on), "ideas": {n: v for n in ours if n not in on and (v := [k for k, i in ideas(root).items() if n in i["claims"]])},
+            "waits": {k: len(v) for k, v in waiting(root).items()}, "wanted": {k: list(v) for k, v in wanted(root).items()},
             "films": dict(collections.Counter(f.get("state", "?") for f in shows.values())),
             "scenes": len(scenes), "loose": [f"{f}/{s.get('id', '?')}" for f, s in scenes if not s.get("proof")],
             "techniques": dict(collections.Counter(r.get("state", "?") for r in records(root, "techniques").values())),
@@ -432,7 +494,7 @@ def figures(root, days=31):
 
 
 def show(root, only=None):
-    claims, given, on = records(root, "claims"), table(root), users(root)
+    claims, given, on, told = records(root, "claims"), table(root), users(root), ideas(root)
     if only and only not in claims:
         raise ValueError(f"there is no claim {only}")
     for name in [only] if only else sorted(claims):
@@ -440,12 +502,14 @@ def show(root, only=None):
         print(f"{name} [{rec.get('status')}, {rec.get('state')}]\n  we say   {rec.get('claim')}")
         print(f"  code     {', '.join(refs(entry)) or (entry or {}).get('none') or 'none: ' + str(rec.get('status')).lower()}")
         print(f"  proof    {', '.join(dict.fromkeys(e.get('file', '?') for e in rec.get('evidence') or []))}\n  used by  {', '.join(on.get(name, [])) or 'nothing yet'}")
+        if ready := [f"{n} ({i['title']})" for n, i in told.items() if name in i["claims"]]:
+            print(f"  ideas    scenario {', '.join(ready)}")
 
 
 def check(root, base):
     bad = problems(root)
     try:
-        bad += unfounded(root, difference(root, base)[1]) if base else []
+        bad += [b for look in (unfounded, loose_ideas) for b in look(root, difference(root, base)[1])] if base else []
     except RuntimeError:
         pass                                             # no such commit: said below
     print("\n".join(bad + [f"connections: {'FAIL' if bad else 'ok'} ({len(bad)} finding(s))"]))
@@ -456,7 +520,7 @@ def check(root, base):
             rows = []
             print(f"what this change touches further down the line: not checked ({find.docs_fix.plain(e, 200)})")
         if rows:
-            print(f"\nThis change touches {len(rows)} thing(s) that the brand, a film or a guide stands on. Nothing fails for that. Is each still true?")
+            print(f"\nThis change touches {len(rows)} thing(s) that the brand, a film, an idea or a guide stands on. Nothing fails for that. Is each still true?")
             print("\n".join(f"  {r}" for r in rows))
             if os.environ.get("GITHUB_ACTIONS") == "true":
                 text = "\n".join(rows[:SHOWN]).replace("%", "%25").replace("\n", "%0A")
@@ -467,7 +531,7 @@ def check(root, base):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("check", "claims", "figures", "show", "news", "since"):
+    for name in ("check", "claims", "figures", "show", "news", "since", "waiting"):
         sub.add_parser(name).add_argument("--root", default=os.path.join(HERE, "..", ".."))
     sub.choices["check"].add_argument("--base", default="")
     sub.choices["claims"].add_argument("--month", required=True)
@@ -483,6 +547,11 @@ def main(argv=None):
         elif a.cmd == "news":
             new = new_proof(a.root, a.days)
             print("\n".join([f"{k}  {find.docs_fix.plain(v, 160)}" for k, v in new["tests"].items()] + new["runs"]))
+        elif a.cmd == "waiting":
+            print("\n".join(f"{what}: {', '.join(ids) or 'none'}" for what, ids in waiting(a.root).items()))
+            for status, rows in wanted(a.root).items():
+                print(f"\n{status}. A proof here lets a film, a picture or a page say more:")
+                print("\n".join(f"  {n}: {', '.join(on) or 'nobody waits for it'}" for n, on in rows.items()))
         elif a.cmd == "since":
             print(json.dumps(since(a.root, a.list)))
         elif a.cmd == "figures":

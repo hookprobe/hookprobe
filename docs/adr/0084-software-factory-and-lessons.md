@@ -621,6 +621,14 @@ had been told.
    said "http", so nothing told the guides, and they sent people to an address that refuses them. The same file now names,
    for a guide, the code that its steps stand on, and the day when somebody last compared the two. Points 2 to 5 hold for it.
    `links.py since` does the same for a list of guides that is kept in another repository.
+7. **Ideas, proof and lessons go both ways** (the same day).
+   - A scenario in `brand/storyboards/` is held like a film scene: whoever writes it names a claim and code that are there,
+     and whoever changes that code is told.
+   - **From the films back to the product:** the report names the claims with less than a proof on the device, and who waits
+     for each. It tells the kernel side which run helps most. It orders nothing.
+   - **What waits for the operator** in all three factories is one list, `links.py waiting`.
+   - The motion skills read the lessons of the software factory before a film and send back a mistake that came twice, as
+     a candidate. Promoting a lesson stays a person's decision (D6).
 
 ### Who decides
 A person, as before. Changed code does not make a sentence wrong, and a film stays until somebody has looked. The operator
