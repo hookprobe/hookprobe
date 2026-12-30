@@ -960,8 +960,13 @@ mod tests {
     #[test]
     fn the_stored_form_does_not_change() {
         use sha2::Digest;
+        // added later, so not in the sum: what was stored before has to stay as it was
+        let (new, old): (Vec<_>, Vec<_>) = all().into_iter().partition(|e| matches!(e, Event::Changed { what: What::HardwareOnly, .. }));
+        for e in new {
+            assert_eq!(write(&[e])[HEAD + 8..HEAD + 12], [6, 10, 0, 0], "{e:?}");
+        }
         let mut buf = Vec::new();
-        for e in all() {
+        for e in old {
             buf.extend(write(&[e]));
         }
         let digest: std::string::String = sha2::Sha256::digest(&buf).iter().take(8).map(|b| std::format!("{b:02x}")).collect();
