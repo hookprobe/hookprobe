@@ -59,6 +59,7 @@ updates:
       - "/os/build/kem-diff/nostd-check"
       - "/os/neuro/el0-graph"
       - "/os/neuro/el0-neuro"
+      - "/os/neuro/graph-refill-check"
       - "/os/neuro/neuro-core"
       - "/os/neuro/neuro-dp"
       - "/os/neuro/neuro-l1"

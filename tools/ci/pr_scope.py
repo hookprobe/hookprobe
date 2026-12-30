@@ -53,6 +53,7 @@ CRATE_AREAS = (("os/kernel/site/", {"kernel"}), ("os/kernel/el0-pages/", {"kerne
                ("tools/build/htp-probe/", set()),
                # g1 tests Neuro's crates; the servers are built only with the kernel, and the graph adds the areas of what it links
                ("os/neuro/el0-neuro/", {"qemu"}), ("os/neuro/el0-graph/", {"qemu", "device"}), ("os/neuro/neuro-ownnet/", {"rf"}),
+               ("os/neuro/graph-refill-check/", {"conductor"}),  # the event store and the graph together; no image links it
                ("os/neuro/", {"kernel"}), ("tools/fuzz/", {"fuzz"}), ("tools/neuro-research/", {"conductor"}))
 # First match wins. An empty set: only the steps of g0 that always run read the file.
 RULES = (("docs/research/neuro/data/*", {"conductor"}), ("docs/factory/*", {"tools"}), ("docs/adr/*", {"tools"}),

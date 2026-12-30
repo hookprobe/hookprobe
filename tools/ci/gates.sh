@@ -198,6 +198,7 @@ gate_g1() {
   # Its test programs run side by side: one after another they took 11 minutes.
   if in_scope conductor "host tests: heqk Conductor (os/conductor)"; then
   step "host tests: heqk Conductor (os/conductor)" bash -c "cd os/conductor && CARGO_TARGET_DIR=$(tdir conductor) python3 -I '$ROOT/tools/ci/cargo_test_parallel.py' -- --workspace --release --locked --target $HOST_TRIPLE"
+  step "host tests: the evidence graph filled from the event store (ADR 0089 A6)" bash -c "cd os/neuro/graph-refill-check && CARGO_TARGET_DIR=$(tdir graph-refill) cargo +stable clippy --release --locked --all-targets --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir graph-refill) cargo +stable test --release --locked --target $HOST_TRIPLE"
   step "the Conductor's libraries build for heqk's processor" bash -c "CARGO_TARGET_DIR=$(tdir conductor) python3 -I '$ROOT/tools/ci/heqk_target.py' os/conductor"
   fi
   # Receive-only RF sensing decision cores (os/rf): Remote ID and DJI DroneID parsers, the ExpressLRS burst-list
