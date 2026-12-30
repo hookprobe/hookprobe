@@ -174,6 +174,18 @@ impl Srv {
                 let (user, role) = h.sign_in(v, &t, time, &token)?;
                 w.u64(user).u8(role as u8);
             }
+            CMD_ENTER => {
+                let token = has(r.arr())?;
+                has(r.end())?;
+                let (user, role) = h.enter(v, time, &token)?;
+                w.u64(user).u8(role as u8);
+            }
+            CMD_OWNER => {
+                has(r.end())?;
+                if let Some(key) = h.owner() {
+                    w.raw(key);
+                }
+            }
             CMD_SIGN_OUT => {
                 let token = has(r.arr())?;
                 has(r.end())?;
@@ -221,6 +233,7 @@ impl Srv {
                     PROOF_OWNER => Proof::Owner(has(r.arr())?),
                     PROOF_TOUCH => Proof::Touch(has(touch(&mut r))?),
                     PROOF_ENROL => Proof::Enrol(has(r.arr())?, has(touch(&mut r))?),
+                    PROOF_NEW_OWNER => Proof::NewOwner(has(r.arr())?, has(r.arr())?, has(touch(&mut r))?),
                     _ => return Err(Out::Input),
                 };
                 has(r.end())?;
@@ -303,6 +316,7 @@ fn operation<'b>(r: &mut R<'b>) -> Option<Op<'b>> {
         OP_REMOVE => Op::RemoveUser { user: r.u64()? },
         OP_REVIEW => Op::Review,
         OP_HARDWARE_ONLY => Op::HardwareOnly,
+        OP_NEW_OWNER => Op::NewOwner { key: r.arr()? },
         _ => return None,
     })
 }
@@ -387,6 +401,7 @@ fn event_of(e: &Event) -> Ev {
                 What::Removed => (WHAT_REMOVED, 0, 0),
                 What::Reviewed => (WHAT_REVIEWED, 0, 0),
                 What::HardwareOnly => (WHAT_HARDWARE_ONLY, 0, 0),
+                What::NewOwner => (WHAT_NEW_OWNER, 0, 0),
             };
             let less = if *admin_less { F_ADMIN_LESS } else { 0 };
             Ev { what, role, until, whom: *whom, number: *number, flags: F_BY | less, ..by(EV_CHANGED, *author) }

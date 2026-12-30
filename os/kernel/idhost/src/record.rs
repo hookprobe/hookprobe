@@ -505,6 +505,7 @@ fn of_what(w: What) -> (u8, u8, u64) {
         What::Removed => (8, 0, 0),
         What::Reviewed => (9, 0, 0),
         What::HardwareOnly => (10, 0, 0),
+        What::NewOwner => (11, 0, 0),
     }
 }
 fn to_what(w: (u8, u8, u64)) -> Option<What> {
@@ -519,6 +520,7 @@ fn to_what(w: (u8, u8, u64)) -> Option<What> {
         (8, 0, 0) => What::Removed,
         (9, 0, 0) => What::Reviewed,
         (10, 0, 0) => What::HardwareOnly,
+        (11, 0, 0) => What::NewOwner,
         _ => return None,
     })
 }
@@ -692,7 +694,7 @@ mod tests {
     #[test]
     fn every_event_and_back() {
         let all = all();
-        assert_eq!(all.len(), 7 + 5 + (9 + 18 + 22) + (8 + 4 + 2 * 4) + (6 + 2) + 8);
+        assert_eq!(all.len(), 7 + 5 + (9 + 18 + 22) + (9 + 4 + 2 * 4) + (6 + 2) + 8);
         for (i, e) in all.iter().enumerate() {
             assert!(!all[..i].contains(e), "{e:?} twice");
             let b = write(&[*e, *e]);
@@ -961,9 +963,9 @@ mod tests {
     fn the_stored_form_does_not_change() {
         use sha2::Digest;
         // added later, so not in the sum: what was stored before has to stay as it was
-        let (new, old): (Vec<_>, Vec<_>) = all().into_iter().partition(|e| matches!(e, Event::Changed { what: What::HardwareOnly, .. }));
-        for e in new {
-            assert_eq!(write(&[e])[HEAD + 8..HEAD + 12], [6, 10, 0, 0], "{e:?}");
+        let (new, old): (Vec<_>, Vec<_>) = all().into_iter().partition(|e| matches!(e, Event::Changed { what: What::HardwareOnly | What::NewOwner, .. }));
+        for (e, code) in new.into_iter().zip([10, 11]) {
+            assert_eq!(write(&[e])[HEAD + 8..HEAD + 12], [6, code, 0, 0], "{e:?}");
         }
         let mut buf = Vec::new();
         for e in old {
