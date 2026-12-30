@@ -24,8 +24,9 @@
 //!   has a copy can still recover an admin with it first: replace it as soon as it may be known;
 //! * a LOST owner key is replaced by a permanent admin alone, but slowly: [`Op::AskOwner`], which takes a second admin where
 //!   there is one, then [`OWNER_WAIT_SECS`], then [`Op::NewOwner`] with the new key and an admin's touch. Until then every
-//!   permanent admin can stop it ([`Op::KeepOwner`]), and **anything the old key signs stops it**. It cannot begin so soon
-//!   after an admin was taken away, or one could remove the others first and then ask alone. Not after [`Op::HardwareOnly`].
+//!   permanent admin can stop it ([`Op::KeepOwner`]), and **anything the old key signs stops it**. It ends, and cannot
+//!   begin for so long, when an admin is taken away or somebody else takes a passkey from one. Otherwise one admin could silence
+//!   the others and then go on alone. Not after [`Op::HardwareOnly`].
 //!   A thief with an admin's passkey whom nobody notices for that long can keep the account this way;
 //! * a person has at most [`MAX_KEYS_EACH`] passkeys and changes their own at most [`OWN_CHANGES`] times a day. Every
 //!   change makes the ones that wait void, so without a limit a viewer could keep others from ever changing anything;
@@ -80,7 +81,7 @@ pub const REVIEW_SECS: u64 = 90 * 24 * 3600;
 /// After this long without a change only the owner key makes the next one, and so confirms the time. Otherwise a wrong clock,
 /// once, could put the chain years ahead. Twice the time of a review, so that an admin who is late can still confirm the list.
 pub const QUIET_SECS: u64 = 2 * REVIEW_SECS;
-/// A new owner key without the old one: so long anybody can stop it, and so long before it no admin was taken away.
+/// A new owner key without the old one: so long anybody can stop it, and so long before it nobody took anything from an admin.
 pub const OWNER_WAIT_SECS: u64 = 30 * 24 * 3600;
 /// After that it can be finished for so long.
 pub const OWNER_FINISH_SECS: u64 = 14 * 24 * 3600;
@@ -334,7 +335,7 @@ pub struct Log<const USERS: usize, const KEYS: usize> {
     time: u64,
     hardware_only: bool,
     asked: Option<OwnerAsked>,
-    /// When somebody last stopped being an admin.
+    /// When somebody last stopped being an admin, or lost a passkey as one to somebody else.
     admin_lost: Option<u64>,
     users: [Option<User>; USERS],
     keys: [Option<Stored>; KEYS],
@@ -545,8 +546,8 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
     pub fn apply<'a>(&mut self, record: &'a [u8], site: &Site) -> Result<Change<'a>, Refused> {
         let Examined { change, digest, counted } = self.examine(record, site, true)?;
         self.take_over(&change)?;
-        // The old key is there after all, or whoever asked is no admin any more.
-        self.asked = self.asked.filter(|a| change.author != OWNER && !self.hardware_only && self.active_admin(a.by));
+        // the old key is there after all
+        self.asked = self.asked.filter(|_| change.author != OWNER && !self.hardware_only);
         for (id, counter) in counted.into_iter().flatten() {
             self.seen(id, counter);
         }
@@ -817,10 +818,13 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
         let lost = match c.op {
             Op::SetRole { user, role } => admin(user) && role != Role::Admin,
             Op::Recover { user, .. } | Op::RemoveUser { user } => admin(user),
+            // the one that is left may be one that they lost long ago
+            Op::RemoveKey { user, .. } => user != c.author && admin(user),
             _ => false,
         };
         if lost {
-            self.admin_lost = Some(c.time);
+            // also what waits: whoever could have stopped it may be silent now
+            (self.admin_lost, self.asked) = (Some(c.time), None);
         }
         match c.op {
             Op::Invite { role, key, until } => {

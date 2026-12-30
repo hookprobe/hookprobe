@@ -43,8 +43,9 @@ unseen for a month. Accounts with "hardware keys only", and so every partner, ke
 
 Two more rules close ways around it:
 
-- **It cannot begin within 30 days after an admin was removed or recovered.** Otherwise one admin removes the others first, then asks alone.
-- **It ends when the admin who asked is removed or recovered,** or loses the role.
+- **It cannot begin within 30 days after somebody took anything from an admin:** removed or recovered them, or took their role or one of their
+  passkeys. Otherwise one admin removes the others first, then asks alone.
+- **The same ends a request that is waiting.** Otherwise whoever asked silences the one who could stop it.
 
 ## What it does not solve
 
@@ -63,6 +64,6 @@ Two more rules close ways around it:
 
 `Op::AskOwner` and `Op::KeepOwner`, and `Op::NewOwner` by an admin, in `os/kernel/idlog`; the events and `Host::owner_asked` for the notice in
 `os/kernel/idhost`; the owner's tool signs both the stop and the end. Tested: each step a second too early and too late, a stop on the last
-day in every way, both ways around it from above, waiting until the other admin has to confirm the list, and a restart during the wait.
+day in every way, both ways around it from above, waiting until the other admin has to confirm the list, silencing the other admin during the wait, and a restart during the wait.
 
 Still to do: the notice and the pages, and an independent look before the first real account.

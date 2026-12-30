@@ -1160,6 +1160,21 @@ fn a_lost_owner_key_with_two_admins() {
         s.go(By::Key(5, &cid), op).unwrap();
         assert_eq!(s.log.owner_asked(s.now), None, "{op:?}");
     }
+    // who asked cannot silence the other one: whatever they take from them ends it, and it cannot begin again for as long
+    w.go(By::Key(5, &cid), Op::AddKey { key: pk(41, true).key() }).unwrap();
+    for op in [Op::RemoveUser { user: 5 }, Op::SetRole { user: 5, role: Role::Viewer }, Op::RemoveKey { user: 5, id: &cid.id }] {
+        let mut s = copy(&w);
+        s.now += 5 * 24 * HOUR;
+        s.go(By::Key(1, &ana), op).unwrap();
+        assert_eq!(s.log.owner_asked(s.now), None, "{op:?}");
+        assert_eq!(s.go(By::Key(1, &ana), ask), Err(Refused::Until), "{op:?}");
+        s.now = w.now + OWNER_WAIT_SECS;
+        assert_eq!(s.go(By::Enrol(1, 2, &ana), new), Err(Refused::NotAllowed), "{op:?}");
+    }
+    // one's own passkeys are one's own matter
+    let mut own = copy(&w);
+    own.go(By::Key(5, &cid), Op::RemoveKey { user: 5, id: &pk(41, true).id }).unwrap();
+    assert!(own.log.owner_asked(own.now).is_some());
     // whoever of the two is there finishes it
     w.now += OWNER_WAIT_SECS;
     copy(&w).go(By::Enrol(5, 2, &cid), new).unwrap();
