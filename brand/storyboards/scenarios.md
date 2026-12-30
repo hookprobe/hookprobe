@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # The scenario pool
 
-Fourteen stories for the three slots of [the five acts](template.md). Each stands on an approved claim, names the place in the code, and has one picture that is the method itself.
+Twenty-eight stories for the three slots of [the five acts](template.md). Each stands on an approved claim, names the place in the code, and has one picture that is the method itself. Scenarios 1 to 14 are on this page, and 15 to 28 in [part two](scenarios-2.md). One is [worked out shot by shot](worked-the-clock-in-the-dark.md).
 
 **State: all are ideas, proposed on 2026-12-30.** None has a rough film, and none is approved. The claims and the numbers were read on that day: read them again before you start
 ([how](README.md#use-it)).
@@ -15,7 +15,7 @@ Fourteen stories for the three slots of [the five acts](template.md). Each stand
 | 2 | [What a look costs](#2--what-a-look-costs) | Looking at every packet has a price, and it was measured | observes | `inspection-cost`, proven on hardware | Plug-in B |
 | 3 | [One number for tonight](#3--one-number-for-tonight) | The score rises with what happens, and falls back afterwards | observes | `health-score`, tested in QEMU | Plug-in C |
 | 4 | [The clock in the dark](#4--the-clock-in-the-dark) | A rhythm that is too even gives a device away | observes | `beaconing-and-generated-names`, proven on hardware | New |
-| 5 | [Two answers to one question](#5--two-answers-to-one-question) | Somebody inside lies about an address, and gets a name | observes | `arp-spoofing-detection`, proven on hardware | New |
+| 5 | [An answer nobody asked for](#5--an-answer-nobody-asked-for) | Somebody inside claims an address unasked, and gets a name | observes | `arp-spoofing-detection`, proven on hardware | New |
 | 6 | [One door, twenty keys](#6--one-door-twenty-keys) | Trying one door again and again is not a visit | observes | `brute-force-detection`, proven on hardware | New |
 | 7 | [The printer goes visiting](#7--the-printer-goes-visiting) | A device of the house that calls on all the others | observes | `lateral-movement-detection`, tested in QEMU | New |
 | 8 | [The camera learns a new word](#8--the-camera-learns-a-new-word) | A thing with one job that starts a second one | observes | `behaviour-change-detection`, tested in QEMU | New |
@@ -25,6 +25,20 @@ Fourteen stories for the three slots of [the five acts](template.md). Each stand
 | 12 | [The cable is pulled](#12--the-cable-is-pulled) | It works with no internet, no account and no cloud | — | `works-without-internet`, `no-account-no-cloud`, proven on hardware | New |
 | 13 | [You decide](#13--you-decide) | The device saw it. A person holds the device, for a time | a person | `hold-a-device`, proven on hardware | New |
 | 14 | [A new question arrives](#14--a-new-question-arrives) | A new rule comes signed, and nothing stops while it goes in | — | `signed-rule-packs`, proven on hardware | The hook of section 1 |
+| 15 | [The busy guest](scenarios-2.md#15--the-busy-guest) | It counts knocks that nobody answers, not how busy somebody is | observes | `observe-by-default`, proven on hardware | New |
+| 16 | [Every dot gets a name](scenarios-2.md#16--every-dot-gets-a-name) | A list of numbers becomes my television and my printer | observes | `device-names`, proven on hardware | New |
+| 17 | [Names no person would type](scenarios-2.md#17--names-no-person-would-type) | A made-up name shows in its letters | observes | `beaconing-and-generated-names`, proven on hardware | New |
+| 18 | [The side door](scenarios-2.md#18--the-side-door) | A device that goes around the DNS filter is seen | observes | `dns-filter-bypass-detection`, proven on hardware | New |
+| 19 | [Two routers in one house](scenarios-2.md#19--two-routers-in-one-house) | Somebody answers a newcomer in place of the router | observes | `fake-network-services-detection`, tested in QEMU | New |
+| 20 | [Knocks that nobody makes](scenarios-2.md#20--knocks-that-nobody-makes) | A connection that does not begin like the others | observes | `port-scan-detection`, proven on hardware | New |
+| 21 | [The update that went back](scenarios-2.md#21--the-update-that-went-back) | A new version gets one try, and the old one returns by itself | — | `update-goes-back`, proven on hardware | New |
+| 22 | [The setting that undid itself](scenarios-2.md#22--the-setting-that-undid-itself) | A change that cuts the connection goes back in five minutes | — | `signed-settings`, proven on hardware | New |
+| 23 | [Four kinds of welcome](scenarios-2.md#23--four-kinds-of-welcome) | Each device gets as much of the house as it needs | a person | `device-access-rules`, tested in QEMU | New |
+| 24 | [The reading room](scenarios-2.md#24--the-reading-room) | The part that reads strangers' messages sits alone | — | `network-messages-isolated`, proven on hardware | The kernel layers of section 1 |
+| 25 | [Agreed twice](scenarios-2.md#25--agreed-twice) | The page is sealed in two different ways | — | `post-quantum-https`, proven on hardware | New |
+| 26 | [Only where you send it](scenarios-2.md#26--only-where-you-send-it) | An alert leaves the house only to the place you name | a person | `alert-export`, proven on hardware | New |
+| 27 | [The device with no old address](scenarios-2.md#27--the-device-with-no-old-address) | The alert names the device, not a number that changes | observes | `ipv6-alerts-name-the-device`, proven on hardware | New |
+| 28 | [Between two of your own](scenarios-2.md#28--between-two-of-your-own) | What two Wi-Fi devices say to each other is asked the same questions | observes | `wifi-to-wifi-traffic`, proven on hardware | New |
 
 **How to read a scenario.** *Before* and *after* are what the audience believes at the start and knows at the end. *Slot A, B and C* go into the shots `arrival`, `method` and `decision`. *Words* are a
 first draft: every line has nine words at most. *Never* comes from the claim's own record.
@@ -108,24 +122,26 @@ film. If the operator wants the bands in the drawing, that is a new meaning and 
 **Never:** "finds all malware", "detects every infected device".
 **Take care:** one line may be the clock of the house, which asks for the time on the dot and is allowed to. It makes a good last beat: "The clock may. Nothing else has a reason."
 
-## 5 · Two answers to one question
+## 5 · An answer nobody asked for
 
 **Stands on:** `arp-spoofing-detection`, with `device-names` for the name.
-**In the code:** the first floor reads every frame before anything else (`rules.rs:run_l2`).
-**Before:** inside my own network everybody tells the truth. **After:** a device can claim to be the router, and HookProbe OS notices it and says which device it is.
-**The idea:** one question, two dots that answer "Here". Only one of them stood in that place before.
+**In the code:** the device remembers which network card held an address. When another card claims that address within 10 minutes, and nobody had asked, that is an event
+(`rules.rs:arp_binding_conflict`, `rules.rs:RULE_ARP_POISON`). An answer to a question of the last two seconds is not counted: a range extender does that honestly. It only observes.
+**Before:** inside my own network everybody tells the truth. **After:** a device can announce that it is the router now, and HookProbe OS notices it and says which device it is.
+**The idea:** nobody asked, and somebody answers. The device has a note of who stood in that place a moment ago.
 
 | Slot | We see | Camera and sound |
 |---|---|---|
-| A `arrival` | Inside the field. A white dot asks where the router is: its light goes out along the row and comes back from the lit dot. Then a second answer comes, from a dot nearby that was never asked | Close and low. `step` out, `step` back. The second answer is the same note, a half step off |
-| B `method` | The first floor as a plan: two dots, and one address written between them. The device has a note of who held that address until now. The note and the new answer do not fit | Square, at rest. `dull` |
-| C `decision` | **Observes, and names.** An amber ring closes around the dot that lied, and its name appears beside it, as the device knows it | `latch`, `node` |
+| A `arrival` | Inside the field, at night. Nobody asks anything. A white dot gets bright and sends an announcement along its row to all the others: the router is here now | Close and low. One `step`, without the question that should come before it |
+| B `method` | The first floor as a plan: two dots, and one address written between them. Beside the first dot stands a note: this address, this card, four minutes ago. Beside the second: the same address, another card, now. A third line stays empty: "Asked by: nobody" | Square, at rest. `dull` |
+| C `decision` | **Observes, and names.** An amber ring closes around the dot that announced itself, and its name appears beside it, as the device knows it | `latch`, `node` |
 
-**Words:** "Where is the router?" · "Two devices say: here." · "One of them is new at this." · "Seen, and named."
+**Words:** "Nobody asked." · "One device says: I am the router now." · "Four minutes ago, another one was." · "Seen, and named."
 **Techniques:** [`words-in-space`](../records/techniques/words-in-space.json) (tested) for the address and the name. **Ending:** A.
 **Never:** "prevents ARP spoofing". Write "on-path attacker", never the older term.
-**A second film in the same form:** a device that poses as the router or the DHCP server for the whole house (`fake-network-services-detection`, tested in QEMU).
-**Take care:** find in `rules.rs` how the device knows who held the address, before slot B is drawn. The picture of the note is a guess until then.
+**A second film in the same form:** a device that answers for the router or the DHCP server: [scenario 19](scenarios-2.md#19--two-routers-in-one-house).
+**Take care:** an address that changes hands after more than 10 minutes is learned without an event, because a new device may get an old address. An answer to a real question is not an event
+either. Show neither as a lie.
 
 ## 6 · One door, twenty keys
 
