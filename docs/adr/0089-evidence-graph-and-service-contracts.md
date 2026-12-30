@@ -830,13 +830,13 @@ It is the graph as described here, observe only; no new kinds of edges, and not 
 |---|---|---|
 | The test of D10 that a walk with `Inferred` edges raises no alert and changes no verdict | **The sources are checked in CI since 2026-12-30** (below). A row in QEMU, with a real walk, the alert ring and the verdicts before and after, is still missing | HomePods |
 | The sweep of a full table, `explain` on a full table, reuse of a device's slot, many clients at once: on the CM5 | On a host and in QEMU only. The sweep needs a bench image with `graphtab` | HomePods |
-| Erasing one device: a route for the owner, over `CMD_FORGET` | Only the factory reset erases, and that erases everything | HomePods |
+| Erasing one device: a route for the owner, over `CMD_FORGET` | Only the factory reset erases, and that erases everything. The route is written (HomePods, #1815) and not on main; the control in Mission Control is ready on a branch and comes after the route | HomePods |
 | `GET /api/graph/users` over `CMD_USERS`; protocol and source port of a detection (K2) | The page cannot say which other devices used an address, only how many | HomePods |
 | The QUIC tap is not in the shipping image | A name over HTTP/3 is `Inferred` from the DNS answer, never said by the connection | HomePods, with check 3 |
 | Wired devices are not in the feed; `explain` takes IPv4 destinations only | For them "Network history" says that nothing is kept | HomePods |
 | `CMD_OUTCOME` has no sender (A3) | The learning record holds the owner's answers and not what happened after an action | HomePods |
 | The owner's export of the learning record (A3) | Not built, and it has no route | K-NIR and HomePods, when the operator wants it |
-| After a restart the graph is empty | Up to 7 days of history are gone. The refill is ready on the host (A6.5) and waits for HSDE | Conductor, HomePods |
+| After a restart the graph is empty | Up to 7 days of history are gone. The refill works on the host against the real store (A6.5) and waits for the store on the device | Conductor, HomePods |
 
 **Closed by K-NIR on 2026-12-30:**
 - **"Only observes" is checked on every pull request** (`tools/ci/graph_observe_check.py`, gate g0, under a second). It holds two lists against the kernel's sources: what the graph's
@@ -848,6 +848,12 @@ It is the graph as described here, observe only; no new kinds of edges, and not 
   that an address has a name, not that this device used it. Tested in a browser against a simulated device, **not seen on a device.**
 - **The tests of the graph run in CI.** Until this day nothing in CI ran the tests of `neuro-core`, `neuro-dp`, `neuro-l1` and `neuro-ownnet`, and a pull request
   that changed only `el0-graph` ran no test at all.
+- **The refill against the real store.** Events go to a graph and to HSDE (its log and its sealed chapters, the lasting layouts of #3356); a new graph with other slots and
+  other place ids is filled from HSDE's answers. For ten made-up devices over 12 days the two graphs hold the same edges with the same times. A port scan is still one, a device that
+  reaches thousands of addresses is cut and not left out, and an erased device does not come back although its events are still in the store
+  (`os/neuro/graph-refill-check`, runs in CI with the store's tests). **On a disk that is too small,** the store lets go of the scanner's old events first (#3368): the
+  others' edges are still all there, and the answers say that something has gone. **The table of place numbers is in it:** every event has
+  numbers only, a scanner gets 1,024 new ones a day, and when the owner erases a device the table forgets exactly the places that only it used. Not in it: the kernel's feed, a disk, encryption.
 
 **A server on the internet is another case (K-NIR's view, 2026-12-30, not decided).** The yes is about the device at the customer's site. There the graph starts at a device of
 the home, and the source of an event has to hold a lease. On a server the sources are strangers without limit: one scanner would fill the tables, and `explain` has no device
@@ -894,7 +900,7 @@ over device-to-device mesh.
 
 ### A6.5 · Order
 
-1. The table takes older events correctly, and the planner of the refill. **Done 2026-12-29, on the host.**
+1. The table takes older events correctly, and the planner of the refill. **Done 2026-12-29, on the host;** against the real store 2026-12-30.
 2. HSDE holds the graph's events and answers A6.3. The Conductor's, with HomePods for the feed.
 3. The feed starts its clock at 8 days and refills. HomePods'.
 4. Proof: QEMU, traffic, restart, the same walk. Then the CM5, on the operator's word.

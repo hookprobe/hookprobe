@@ -77,6 +77,9 @@ class Scope(unittest.TestCase):
         # the evidence graph ships since #3343: its server and its tables are built and asked in QEMU
         self.assertLessEqual({"qemu", "device"}, s.scope(ROOT, ["os/neuro/el0-graph/src/main.rs"]))
         self.assertLessEqual({"kernel", "qemu", "device"}, s.scope(ROOT, ["os/neuro/neuro-core/src/graphsrv.rs"]))
+        # the graph filled from the event store: a change to either side runs it, and one to the store boots no image for it
+        self.assertIn("conductor", s.scope(ROOT, ["os/neuro/neuro-core/src/graphfill.rs"]))
+        self.assertEqual({"conductor"}, s.scope(ROOT, ["os/conductor/hsde-query/src/lib.rs"]))
         self.assertIn("fuzz", s.scope(ROOT, ["os/kernel/kernel/src/dnswire.rs"]))
         self.assertIn("fuzz", s.scope(ROOT, ["os/kernel/hal/src/lib.rs"]))
 
