@@ -588,3 +588,36 @@ As in A5: the weekly look files an issue without a label. The owner of the radio
 - It never changes the radio code. A test that shows a mistake in it ends as `manual`, for a person.
 - It is V1 evidence of the radio backlog, never V2 or V3.
 - A new type has no live run yet. Readiness treats it as it did the others (A2, A4).
+
+## Amendment A7 · Software, brand and motion factory work as one (2026-12-30)
+
+**Status: accepted 2026-12-30.** Asked for by the operator the same day: "software factory + brand factory + motion graphics
+factory should be one organism". It adds connections, and no second queue, database or orchestrator (ADR 0091, D1 and D6).
+
+### Why
+A film scene, a picture and a page stand on a claim (ADR 0091, ADR 0096), and a claim named only the report that once
+proved it. Nothing connected it to the code that makes it true. Whoever changed the port scan detection was not told that
+three films explain it. Two days after the claims were approved, the code behind five of 42 had changed, and nobody
+had been told.
+
+### What changes
+1. **`docs/factory/connections.json` names the code behind each claim about us,** as `file:name`: the function that judges or the
+   limit that counts. Where no single place makes a claim true, it says why. The list belongs to the software side, so
+   whoever moves a function corrects it in the same pull request. The records of the brand stay as they are.
+2. **Gate g0 holds it.** It fails when a claim has no entry, or when the code that an entry names is gone. The message says which line, and
+   where the name probably is now. A film scene could already name code; g0 checks that since ADR 0096.
+3. **Every pull request is told what it touches further down the line:** one line for each claim and each film. That never fails.
+4. **The weekly look of A5 also looks at claims:** is the code still what it was when somebody last compared the two? At most one
+   issue a month, without a label. Setting `checked` in the record answers it.
+5. **The monthly report says what hangs together and what hangs loose:** claims in no film, picture or page; scenes that stand on nothing;
+   planned things that are already shown; new tests and runs that no claim names. That is the way back: from the films to what
+   the product still lacks, and from the product to what could be shown next.
+
+### Who decides
+A person, as before. Changed code does not make a sentence wrong, and a film stays until somebody has looked. The operator
+alone approves a claim, a film and publishing.
+
+### What this does not do
+- It writes no claim, makes no film and publishes nothing.
+- It does not prove that the named code is the right one. A person chose it, and a reviewer can correct it.
+- It says nothing about the website, which is another repository and takes the claims from here at a pinned commit.

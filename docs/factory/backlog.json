@@ -309,22 +309,6 @@
       "reason": "No part of it exists, and it was planned for the retired Linux tier: it needs a design decision for heqk first."
     },
     {
-      "id": "brand-website-check",
-      "state": "hold",
-      "title": "Brand: the website runs the brand check at a pinned commit",
-      "source": {"file": "docs/adr/0091-brand-brain.md", "ref": "D3. One format, one check, two repositories"},
-      "owner": "homepods",
-      "reason": "Plan BF-5. The work is in the website's repository, which no factory run can reach. The check is ready: lint.py --site DIR --allow FILE."
-    },
-    {
-      "id": "brand-pages-approved",
-      "state": "hold",
-      "title": "Website: page records, page check, and publishing only what is approved",
-      "source": {"file": "docs/adr/0091-brand-brain.md", "ref": "D9. Publishing is a separate act"},
-      "owner": "homepods",
-      "reason": "Plan BF-8 first, then BF-7. In the website's repository. The check is ready: pages.py DIR --map FILE --records ROOT, with --publish before a deploy. Only the operator starts a deploy (decided 2026-12-28), and not while a search update runs."
-    },
-    {
       "id": "brand-record-type",
       "state": "hold",
       "title": "Factory: a task type that writes brand records as drafts",
@@ -346,7 +330,7 @@
       "title": "Website: figures beside each page's purpose, and pages that compete with each other",
       "source": {"file": "docs/adr/0091-brand-brain.md", "ref": "D7. Three modules, one brain"},
       "owner": "homepods",
-      "reason": "Plan BF-11 and BF-13, after brand-pages-approved. pages.py --competing lists the pairs. The figures need access to the search data, which never enters this repository."
+      "reason": "Plan BF-11 and BF-13. pages.py --competing lists the pairs. The figures need access to the search data, which never enters this repository."
     }
   ]
 }

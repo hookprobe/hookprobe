@@ -1,0 +1,170 @@
+{
+  "schema": 1,
+  "$about": "For each thing we say about HookProbe OS (brand/records/claims/): the code that makes it true, as file:name. tools/factory/links.py reads it. Name what decides, such as a threshold or the function that judges, not everything that takes part",
+  "claims": {
+    "alert-export": [
+      "os/kernel/kernel/src/siem.rs:rfc5424",
+      "os/kernel/kernel/src/alerthook.rs:encode"
+    ],
+    "alert-with-evidence": [
+      "os/kernel/kernel/src/mcstate.rs:path_json",
+      "os/mission-control/src/components/IncidentApp.tsx:IncidentApp"
+    ],
+    "alerts-as-ocsf": [
+      "os/kernel/kernel/src/siem.rs:ocsf_json"
+    ],
+    "alerts-survive-power-cut": [
+      "os/kernel/kernel/src/evlog.rs:append_rt",
+      "os/kernel/kernel/src/evlog.rs:rescan"
+    ],
+    "arp-spoofing-detection": [
+      "os/kernel/kernel/src/rules.rs:arp_binding_conflict"
+    ],
+    "beaconing-and-generated-names": [
+      "os/kernel/kernel/src/behavioral.rs:beacon_observe_at",
+      "os/kernel/kernel/src/dga.rs:score"
+    ],
+    "behaviour-change-detection": [
+      "os/kernel/kernel/src/devbase.rs:observe",
+      "os/kernel/kernel/src/devbase.rs:is_single_purpose"
+    ],
+    "brute-force-detection": [
+      "os/kernel/kernel/src/behavioral.rs:brute_attempt_at",
+      "os/kernel/kernel/src/behavioral.rs:BRUTE_THRESHOLD"
+    ],
+    "bulk-uploads-and-dns-tunnels": [
+      "os/kernel/kernel/src/behavioral.rs:exfil_observe",
+      "os/kernel/kernel/src/behavioral.rs:EXFIL_BYTES_THRESH",
+      "os/kernel/kernel/src/behavioral.rs:dns_qname_anomaly"
+    ],
+    "connection-limits": [
+      "os/kernel/kernel/src/ratelimit.rs:conn_rate_over_at",
+      "os/kernel/kernel/src/ratelimit.rs:pressure_shed",
+      "os/kernel/kernel/src/ratelimit.rs:saturation_shed"
+    ],
+    "connection-list": [
+      "os/kernel/kernel/src/mcstate.rs:render_flows"
+    ],
+    "console-on-the-device": [
+      "os/kernel/kernel/src/mcserve.rs:serve_conn"
+    ],
+    "device-access-rules": [
+      "os/kernel/kernel/src/devpolicy.rs:allows",
+      "os/kernel/kernel/src/devpolicy.rs:Pol"
+    ],
+    "device-names": [
+      "os/kernel/kernel/src/discovery.rs:observe",
+      "os/kernel/kernel/src/oui.rs:vendor"
+    ],
+    "dns-filter-bypass-detection": [
+      "os/kernel/kernel/src/shield.rs:bypass"
+    ],
+    "dns-filter-levels": [
+      "os/kernel/kernel/src/shield.rs:decide_for_dev",
+      "os/kernel/kernel/src/shield.rs:Level"
+    ],
+    "enforcement-in-view": [
+      "os/kernel/kernel/src/http.rs:render_actions",
+      "os/mission-control/src/store/actions.ts:protectiveActions"
+    ],
+    "fake-network-services-detection": [
+      "os/kernel/kernel/src/dhcpwatch.rs:observe_at",
+      "os/kernel/kernel/src/ndwatch.rs:observe_at"
+    ],
+    "health-score": [
+      "os/kernel/kernel/src/telemetry.rs:weight",
+      "os/kernel/kernel/src/mcstate.rs:sample_qsecbit"
+    ],
+    "hold-a-device": [
+      "os/kernel/kernel/src/actions.rs:isolated",
+      "os/kernel/kernel/src/actions.rs:clamp_ttl",
+      "os/kernel/kernel/src/actions.rs:revoke"
+    ],
+    "inspection-cost": [
+      "os/kernel/kernel/src/packet.rs:classify_tiers_n"
+    ],
+    "ipv6-alerts-name-the-device": [
+      "os/kernel/kernel/src/rules.rs:flow_scan_observe6_at",
+      "os/kernel/kernel/src/rules.rs:behavioral_observe6"
+    ],
+    "kept-detections-in-view": [
+      "os/kernel/kernel/src/mcstate.rs:DET_CAP",
+      "os/kernel/kernel/src/mcstate.rs:render_evidence_stats"
+    ],
+    "lateral-movement-detection": [
+      "os/kernel/kernel/src/behavioral.rs:lateral_observe",
+      "os/kernel/kernel/src/behavioral.rs:LATERAL_THRESHOLD"
+    ],
+    "names-by-device": [
+      "os/kernel/kernel/src/dnslog.rs:note_query",
+      "os/kernel/kernel/src/dnslog.rs:for_client"
+    ],
+    "network-messages-isolated": [
+      "os/kernel/hal/src/superv.rs:COMPONENTS"
+    ],
+    "no-account-no-cloud": {
+      "none": "Nothing in the code asks for an account. Only something new could break this, and a new question at sign-in is a change that a person reviews"
+    },
+    "observe-by-default": [
+      "os/kernel/kernel/src/verdict.rs:decide_core",
+      "os/kernel/kernel/src/verdict.rs:FindingClass"
+    ],
+    "port-scan-detection": [
+      "os/kernel/kernel/src/rules.rs:flow_scan_verdict",
+      "os/kernel/kernel/src/ratelimit.rs:SCAN_PORTS_RATELIMIT",
+      "os/kernel/kernel/src/ratelimit.rs:SCAN_PORTS_CONFIRM"
+    ],
+    "post-quantum-https": [
+      "os/kernel/tlsprov/src/lib.rs:start_and_complete",
+      "os/kernel/tlsprov/src/lib.rs:mlkem_ek_ok"
+    ],
+    "router-and-access-point": [
+      "os/kernel/kernel/src/apcore.rs:forward4",
+      "os/kernel/kernel/src/apcore.rs:wan6"
+    ],
+    "rules-in-standard-bpf": [
+      "os/kernel/kernel/src/bpf.rs:verify_prevail",
+      "os/kernel/arch-aarch64/src/bpf_jit.rs:compile"
+    ],
+    "runs-without-linux": {
+      "none": "The whole image makes it true, not one function. A build with Linux in it would be another product"
+    },
+    "settings-encrypted": [
+      "os/kernel/kernel/src/seal.rs:seal_with",
+      "os/kernel/kernel/src/seal.rs:Policy"
+    ],
+    "signed-rule-packs": [
+      "os/kernel/kernel/src/rulepack.rs:check_sig",
+      "os/kernel/kernel/src/rulepack.rs:load"
+    ],
+    "signed-settings": [
+      "os/kernel/kernel/src/policysig.rs:verify_wan",
+      "os/kernel/kernel/src/cfgbundle.rs:verify"
+    ],
+    "signed-start": [
+      "os/kernel/boot-abi/src/verify.rs:verify_digest",
+      "os/kernel/boot-abi/src/verify.rs:verify_slhdsa"
+    ],
+    "signed-threat-lists": [
+      "os/kernel/kernel/src/ioc.rs:check_sig",
+      "os/kernel/kernel/src/ioc.rs:ip_listed",
+      "os/kernel/kernel/src/ioc.rs:ja4_listed"
+    ],
+    "signing-key-in-your-browser": [
+      "os/mission-control/src/store/signing.ts:generateOwnerKey",
+      "os/mission-control/src/store/keyBackup.ts:wrapPkcs8"
+    ],
+    "update-goes-back": [
+      "os/kernel/kernel/src/otaimg.rs:CommitGate",
+      "os/kernel/kernel/src/abboot.rs:commit"
+    ],
+    "wifi-to-wifi-traffic": [
+      "os/kernel/kernel/src/lanrelay.rs:relay_target",
+      "os/kernel/kernel/src/apcore.rs:station_relay"
+    ],
+    "works-without-internet": [
+      "os/kernel/kernel/src/wanhealth.rs:WanHealth",
+      "os/kernel/kernel/src/wanhealth.rs:report"
+    ]
+  }
+}

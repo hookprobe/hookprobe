@@ -1,0 +1,192 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+"""tools/factory/links.py — code, claims, films and pictures stay connected (ADR 0084 A7)."""
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+import links  # noqa: E402
+
+ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+SCAN = "os/kernel/kernel/src/scan.rs"
+RUST = "pub const PORTS: usize = 50;\n// a note\nfn verdict(n: usize) -> bool {\n    n > PORTS\n}\n"
+CLAIM = {"id": "scan", "state": "approved", "status": "Proven on hardware", "claim": "It notices port scans.", "checked": "2026-12-01",
+         "evidence": [{"file": "docs/design/metal-evidence/one.md", "ref": "scan seen", "shows": "hardware"}]}
+PLANNED = {"id": "later", "state": "approved", "status": "Planned", "claim": "Sharing is planned.", "checked": "2026-12-01", "evidence": []}
+FILM = {"name": "One", "state": "proposed", "scenes": [{"id": "a", "proof": ["scan", f"{SCAN}:verdict"]}, {"id": "b", "proof": ["later"]}, {"id": "c"}]}
+
+
+class Repo(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.root = d.name
+        links.blob.cache_clear(), links.commits.cache_clear()
+        self.git("init", "-q", "-b", "main")
+        self.write(SCAN, RUST)
+        self.write("brand/records/claims/scan.json", CLAIM)
+        self.write("brand/records/claims/later.json", PLANNED)
+        self.write("brand/records/assets/card.json", {"id": "card", "state": "approved", "claims": ["scan"]})
+        self.write("brand/records/assets/old.json", {"id": "old", "state": "superseded", "claims": ["scan"]})
+        self.write("brand/films/one/film.json", FILM)
+        self.write(links.GATE, '  "P1|[P-one] PASS|impl|Verification|the first"\n')
+        self.map(scan=[f"{SCAN}:verdict", f"{SCAN}:PORTS"])
+        self.commit()
+
+    def git(self, *a, when="2026-12-01T00:00:00Z"):
+        env = {**os.environ, "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when}
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", *a], cwd=self.root, check=True, capture_output=True, text=True, env=env).stdout
+
+    def write(self, rel, what):
+        path = os.path.join(self.root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(what if isinstance(what, str) else json.dumps(what))
+
+    def map(self, **claims):
+        self.write(links.MAP, {"schema": 1, "claims": claims})
+
+    def commit(self, **kw):
+        links.commits.cache_clear()
+        self.git("add", "-A", **kw), self.git("commit", "-qm", "x", **kw)
+        return self.git("rev-parse", "HEAD").strip()
+
+    def one(self, words):
+        out = links.problems(self.root)
+        self.assertEqual(len(out), 1, out)
+        self.assertIn(words, out[0])
+        return out[0]
+
+
+class Check(Repo):
+    def test_a_claim_about_us_names_its_code(self):
+        self.assertEqual(links.problems(self.root), [])        # and a planned one needs none
+        self.map()
+        self.assertIn('"scan": ["FILE:NAME"]', self.one("the claim scan has no code"))
+        self.map(scan={"none": "The whole image does"})
+        self.assertEqual(links.problems(self.root), [])
+
+    def test_a_form_that_says_nothing(self):
+        for entry in ([], {"none": " "}, {}, "x", [f"{SCAN}"], ["/etc/passwd:x"], ["os/../../x:y"], [f"{SCAN}:verdict", 3], None):
+            self.map(scan=entry)
+            self.one("is a list of FILE:NAME")
+        self.map(scan=[f"{SCAN}:PORTS"], gone=[f"{SCAN}:PORTS"])
+        self.one("there is no claim gone")
+
+    def test_code_that_went_away_and_where_it_probably_is(self):
+        self.write(SCAN, "// verdict and PORTS were here\nfn verdict_two() {}\n")
+        self.map(scan=[f"{SCAN}:verdict"])
+        self.assertIn("brand/records/claims/scan.json is not true either", self.one("Name what does its work now"))
+        self.write("os/kernel/hal/src/judge.rs", "    pub(crate) fn verdict(n: usize) -> bool { n > 1 }\n")
+        self.one("Probably now os/kernel/hal/src/judge.rs:verdict")
+        self.write("os/kernel/hal/src/other.rs", "fn verdict() {}\n")
+        self.one("The name is in os/kernel/hal/src/judge.rs, os/kernel/hal/src/other.rs")
+        self.write("os/kernel/hal/target/x/verdict.rs", "fn verdict() {}\n")
+        self.assertNotIn("target", self.one("The name is in"))
+
+    def test_the_real_map_is_complete(self):
+        self.assertEqual(links.problems(ROOT), [])
+
+
+class Touched(Repo):
+    def test_only_what_the_code_does_counts(self):
+        base = self.git("rev-parse", "HEAD").strip()
+        self.write(SCAN, "fn new() {}\n" + RUST.replace("// a note", "// another note").replace("    n >", "    // why\n        n >"))
+        self.assertEqual(links.touched(self.root, base), [])   # moved down, another comment, another indent
+        self.write(SCAN, RUST.replace("= 50", "= 40"))
+        out = links.touched(self.root, base)
+        self.assertEqual(len(out), 1)
+        self.assertTrue(out[0].startswith('claim scan (PORTS): "It notices port scans." Used by: picture card, film one'), out)
+
+    def test_a_film_whose_scene_shows_the_code(self):
+        base = self.git("rev-parse", "HEAD").strip()
+        self.write(SCAN, RUST.replace("n > PORTS", "n >= PORTS"))
+        self.assertEqual(links.touched(self.root, base)[1:], ["film one: scene a shows scan.rs:verdict"])
+        self.write("brand/films/one/film.json", {**FILM, "seconds": 3})
+        self.assertEqual(len(links.touched(self.root, base)), 1)      # whoever changes the film too knows
+
+    def test_a_claim_that_says_something_else(self):
+        base = self.git("rev-parse", "HEAD").strip()
+        self.write("brand/records/claims/scan.json", {**CLAIM, "checked": "2026-12-30"})
+        self.assertEqual(links.touched(self.root, base), [])
+        self.write("brand/records/claims/scan.json", {**CLAIM, "state": "archived"})
+        self.assertIn("claim scan (the claim itself)", links.touched(self.root, base)[0])
+
+    def test_it_tells_and_never_fails(self):
+        base = self.git("rev-parse", "HEAD").strip()
+        self.write(SCAN, RUST.replace("= 50", "= 40"))
+        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(links.check(self.root, base), 0)
+            self.assertEqual(links.check(self.root, "no-such-branch"), 0)
+        self.assertIn("::notice title=Is this still true?::claim scan (PORTS)", out.getvalue())
+        self.assertIn("not checked", out.getvalue())
+        self.map()
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(links.check(self.root, ""), 1)
+
+
+class OverTime(Repo):
+    def names(self):
+        return links.changed_claims(self.root)
+
+    def test_until_somebody_compares(self):
+        self.assertEqual(self.names(), [])
+        self.write(SCAN, RUST.replace("= 50", "= 40"))
+        self.commit()
+        self.assertEqual(self.names(), [("scan", [f"{SCAN}:PORTS"])])
+        self.map(scan=[f"{SCAN}:PORTS", f"{SCAN}:verdict"])
+        self.commit()
+        self.assertEqual(self.names(), [("scan", [f"{SCAN}:PORTS"])])      # naming the code is not comparing it
+        self.write("brand/records/claims/scan.json", {**CLAIM, "never": ["x"]})
+        self.commit()
+        self.assertEqual(len(self.names()), 1)                             # nor is any other edit of the record
+        self.write("brand/records/claims/scan.json", {**CLAIM, "checked": "2026-12-30"})
+        self.commit()
+        self.assertEqual(self.names(), [])
+
+    def test_code_named_later_counts_from_that_day(self):
+        self.write("os/kernel/hal/src/late.rs", "const LATE: u8 = 1;\n")
+        self.map(scan=["os/kernel/hal/src/late.rs:LATE"])
+        self.commit()
+        self.assertEqual(self.names(), [])
+        self.write("os/kernel/hal/src/late.rs", "const LATE: u8 = 2;\n")
+        self.commit()
+        self.assertEqual(len(self.names()), 1)
+
+    def test_one_issue_a_month(self):
+        self.assertEqual(links.claims_finding(self.root, "2026-12"), [])
+        self.write(SCAN, RUST.replace("= 50", "= 40"))
+        self.commit()
+        (f,), (again,), (later,) = (links.claims_finding(self.root, m) for m in ("2026-12", "2026-12", "2027-01"))
+        self.assertEqual(f["id"], again["id"])
+        self.assertNotEqual(f["id"], later["id"])
+        self.assertIn(f"| It notices port scans. (`scan`) | `PORTS` in `{SCAN}` | picture card, film one |", f["body"])
+        with mock.patch.object(links.watch.find, "filed_ids", return_value={f["id"]}):
+            self.assertEqual(links.watch.file_one("a/b", [f], say=lambda *_: None), "")
+
+    def test_the_numbers(self):
+        self.write(links.GATE, '  "P1|[P-one] PASS|impl|Verification|the first"\n  "P2|[P-two] PASS|impl|Verification|the second"\n  "P3|[P-no] PASS|plan|Verification|later"\n')
+        self.write("docs/design/metal-evidence/one.md", "scan seen"), self.write("docs/design/metal-evidence/two.md", "other")
+        self.commit(when="2027-01-20T00:00:00Z")
+        when = links.datetime.datetime(2027, 1, 21, tzinfo=links.datetime.timezone.utc)
+        self.assertEqual(links.new_proof(self.root, 31, when), {"tests": {"[P-two] PASS": "the second"}, "runs": ["two.md"]})
+        self.assertEqual(links.new_proof(self.root, 90, when), {"tests": {}, "runs": []})      # before the first commit
+        f = links.figures(self.root)
+        self.assertEqual({k: f[k] for k in ("claims", "with_code", "changed", "unused", "scenes", "loose", "waiting")},
+                         {"claims": 1, "with_code": 1, "changed": [], "unused": [], "scenes": 3, "loose": ["one/c"], "waiting": {"later": ["film one"]}})
+
+    def test_the_command_line(self):
+        for args, code in ((["show"], 0), (["show", "scan"], 0), (["show", "none"], 1), (["news"], 0), (["claims", "--month", "2026-12"], 0), (["claims", "--month", "12"], 1)):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(links.main([args[0], "--root", self.root, *args[1:]]), code, args)
+
+
+if __name__ == "__main__":
+    unittest.main()
