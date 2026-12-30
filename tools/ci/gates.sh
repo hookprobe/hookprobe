@@ -109,6 +109,7 @@ gate_g0() {
   step "SPDX headers (heqk sources + repo-wide: HookProbe licence only)" python3 -I tools/ci/spdx_check.py --root "$ROOT"
   step "driver provenance register"     python3 -I tools/ci/provenance_check.py --root "$ROOT"
   step "every component is watched (ADR 0092)" python3 -I tools/ci/component_watch.py --root "$ROOT"
+  step "the evidence graph only observes (ADR 0089 D2)" python3 -I tools/ci/graph_observe_check.py --root "$ROOT"
   step "factory lessons (ADR 0084)"     python3 -I tools/factory/lessons.py check
   step "factory task types (ADR 0084)"  python3 -I tools/factory/run.py types check
   step "factory feature backlog (ADR 0084 A4)" python3 -I tools/factory/plan.py check

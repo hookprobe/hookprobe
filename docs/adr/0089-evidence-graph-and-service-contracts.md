@@ -828,7 +828,7 @@ It is the graph as described here, observe only; no new kinds of edges, and not 
 
 | Open | What it means until then | Whose |
 |---|---|---|
-| The test of D10 that a walk with `Inferred` edges raises no alert and changes no verdict | It holds by reading: `graphhost.rs` and `graphfeed.rs` call nothing that alerts, notifies or decides. No test would notice if that changed | HomePods |
+| The test of D10 that a walk with `Inferred` edges raises no alert and changes no verdict | **The sources are checked in CI since 2026-12-30** (below). A row in QEMU, with a real walk, the alert ring and the verdicts before and after, is still missing | HomePods |
 | The sweep of a full table, `explain` on a full table, reuse of a device's slot, many clients at once: on the CM5 | On a host and in QEMU only. The sweep needs a bench image with `graphtab` | HomePods |
 | Erasing one device: a route for the owner, over `CMD_FORGET` | Only the factory reset erases, and that erases everything | HomePods |
 | `GET /api/graph/users` over `CMD_USERS`; protocol and source port of a detection (K2) | The page cannot say which other devices used an address, only how many | HomePods |
@@ -839,6 +839,10 @@ It is the graph as described here, observe only; no new kinds of edges, and not 
 | After a restart the graph is empty | Up to 7 days of history are gone. The refill is ready on the host (A6.5) and waits for HSDE | Conductor, HomePods |
 
 **Closed by K-NIR on 2026-12-30:**
+- **"Only observes" is checked on every pull request** (`tools/ci/graph_observe_check.py`, gate g0, under a second). It holds two lists against the kernel's sources: what the graph's
+  four files may call, and which files may ask the graph for what. A graph that begins to block or alert, or a detector that begins to read the graph, is a new name and fails
+  until somebody adds it in review. On this day no rule, verdict or policy read the graph, and the graph called none of them. It reads names in the sources; it does not
+  follow a value that an allowed reader passes on.
 - **"Where else did this device go?"** One button under "Network history" reads the walk that the image already serves, and shows three lists: names the device asked
   for and reached, names it reached without asking, and names it only asked for. The last two are kept apart because an `answered` edge belongs to no device: it says
   that an address has a name, not that this device used it. Tested in a browser against a simulated device, **not seen on a device.**
@@ -926,7 +930,7 @@ request carried the shipping payload hash, unchanged.
 | The probes fit the access-point loop's budget | **Passed on the CM5:** 1,659 µs worst against 3.9 ms |
 | The 1,000-injection campaign and the ADR 0023 matrix unchanged | **Not run with the resolver acting.** It cannot be until KN-3 leaves shadow |
 | An old warm-reset snapshot reads as "no cause" | **Open**, with KN-3 |
-| No alert, notification or enforcement from an `Inferred` edge | **Holds by construction, no test yet.** The graph server returns edges and decides nothing; nothing in the reflex or the supervisor reads it (D4). The one `Inferred` edge today is a joined name. **Open, HomePods:** a row that shows a walk with `Inferred` edges raises no alert and changes no verdict |
+| No alert, notification or enforcement from an `Inferred` edge | **Checked in CI on the sources since 2026-12-30** (A6.3c). The graph server returns edges and decides nothing; nothing in the reflex or the supervisor reads it (D4). The one `Inferred` edge today is a joined name. **Open, HomePods:** a row that shows a walk with `Inferred` edges raises no alert and changes no verdict |
 | A server with only the `Inferred` capability cannot write another class | **Passed on the host** (2026-12-24, wire format 0.6): `CMD_EVENTS_INFERRED` applies only a joined name; every other kind is refused, counted (`events_refused`) and stores nothing (`tests/graphsrv.rs`). No such writer exists yet: the kernel is the only caller and uses `CMD_EVENTS`. **Open, HomePods:** route a second writer's channel to this command when one exists |
 
 **D7, as the operator decided for the bench on 2026-12-20** (recorded by HomePods in #2658; repeated here
