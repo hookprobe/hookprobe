@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # The scenario pool, part two
 
-Scenarios 15 to 28, for the three slots of [the five acts](template.md). The first fourteen, the table of all of them and how to read a scenario are in [`scenarios.md`](scenarios.md).
+Scenarios 15 to 28, for the three slots of [the five acts](template.md). The first fourteen, the table of all of them and how to read a scenario are in [`scenarios.md`](scenarios.md); scenarios 29 to 38 are in [part three](scenarios-3.md).
 
 **State: all are ideas, proposed on 2026-12-30.** None has a rough film, and none is approved. The claims and the numbers were read on that day: read them again before you start
 ([how](README.md#use-it)).

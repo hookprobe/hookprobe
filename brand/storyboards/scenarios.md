@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # The scenario pool
 
-Twenty-eight stories for the three slots of [the five acts](template.md). Each stands on an approved claim, names the place in the code, and has one picture that is the method itself. Scenarios 1 to 14 are on this page, and 15 to 28 in [part two](scenarios-2.md). One is [worked out shot by shot](worked-the-clock-in-the-dark.md).
+Thirty-eight stories for the three slots of [the five acts](template.md). Each stands on an approved claim, names the place in the code, and has one picture that is the method itself. Scenarios 1 to 14 are on this page, 15 to 28 in [part two](scenarios-2.md), and 29 to 38 in [part three](scenarios-3.md). One is [worked out shot by shot](worked-the-clock-in-the-dark.md).
 
 **State: all are ideas, proposed on 2026-12-30.** None has a rough film, and none is approved. The claims and the numbers were read on that day: read them again before you start
 ([how](README.md#use-it)).
@@ -39,6 +39,16 @@ Twenty-eight stories for the three slots of [the five acts](template.md). Each s
 | 26 | [Only where you send it](scenarios-2.md#26--only-where-you-send-it) | An alert leaves the house only to the place you name | a person | `alert-export`, proven on hardware | New |
 | 27 | [The device with no old address](scenarios-2.md#27--the-device-with-no-old-address) | The alert names the device, not a number that changes | observes | `ipv6-alerts-name-the-device`, proven on hardware | New |
 | 28 | [Between two of your own](scenarios-2.md#28--between-two-of-your-own) | What two Wi-Fi devices say to each other is asked the same questions | observes | `wifi-to-wifi-traffic`, proven on hardware | New |
+| 29 | [The rule that was refused](scenarios-3.md#29--the-rule-that-was-refused) | A signed rule must still prove that it is safe to run | — | `rules-in-standard-bpf`, proven on hardware | The hook of section 1 |
+| 30 | [One line changed](scenarios-3.md#30--one-line-changed) | A list with one changed line is refused whole | — | `signed-threat-lists`, proven on hardware | New |
+| 31 | [The card in another computer](scenarios-3.md#31--the-card-in-another-computer) | Away from their device, the settings are noise | — | `settings-encrypted`, proven on hardware | New |
+| 32 | [Who asked for that?](scenarios-3.md#32--who-asked-for-that) | Each question for a name keeps its sender | observes | `names-by-device`, proven on hardware | New |
+| 33 | [The same name, two answers](scenarios-3.md#33--the-same-name-two-answers) | The filter has a level for each device | a person | `dns-filter-levels`, proven on hardware | New |
+| 34 | [Fifty megabytes in a minute](scenarios-3.md#34--fifty-megabytes-in-a-minute) | A device that pours data out of the house is written down | observes | `bulk-uploads-and-dns-tunnels`, tested in QEMU | New |
+| 35 | [Short of breath](scenarios-3.md#35--short-of-breath) | Under load it slows the one who takes most, and lets go again | limits | `connection-limits`, tested in QEMU | Plug-in A, second half |
+| 36 | [Every ring has a clock](scenarios-3.md#36--every-ring-has-a-clock) | Everything that is held is on one list, and runs out | a person | `enforcement-in-view`, tested in QEMU | New |
+| 37 | [The only way in and out](scenarios-3.md#37--the-only-way-in-and-out) | It is the router, so everything passes it | observes | `router-and-access-point`, proven on hardware | The perimeter of act 1 |
+| 38 | [Only your hand](scenarios-3.md#38--only-your-hand) | Once a key is enrolled, a setting needs its signature | — | `signed-settings`, proven on hardware | New |
 
 **How to read a scenario.** *Before* and *after* are what the audience believes at the start and knows at the end. *Slot A, B and C* go into the shots `arrival`, `method` and `decision`. *Words* are a
 first draft: every line has nine words at most. *Never* comes from the claim's own record.

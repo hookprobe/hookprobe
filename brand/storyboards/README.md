@@ -12,7 +12,7 @@ operator sees the rationale and the rough film, and says yes.
 |---|---|
 | [`lexicon.md`](lexicon.md) | What each thing of a network story looks like: traffic, the device, the inside of the software, the score. One picture for one meaning |
 | [`template.md`](template.md) | The five acts, shot by shot, with three slots that a scenario fills |
-| [`scenarios.md`](scenarios.md), [`scenarios-2.md`](scenarios-2.md) | Twenty-eight scenarios for the slots, each with its claim, its fact in the code and its words. The first page has the table of all of them |
+| [`scenarios.md`](scenarios.md), [`scenarios-2.md`](scenarios-2.md), [`scenarios-3.md`](scenarios-3.md) | Thirty-eight scenarios for the slots, each with its claim, its fact in the code and its words. The first page has the table of all of them |
 | [`worked-the-clock-in-the-dark.md`](worked-the-clock-in-the-dark.md) | One scenario worked out for 60 seconds: the seven answers, nine shots, every word with its time |
 | [`production.md`](production.md) | Pace, camera, the way from the network into the device, Blender, and how a picture stays true and simple |
 
