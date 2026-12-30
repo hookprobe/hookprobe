@@ -240,6 +240,8 @@ class Guides(Repo):
 
     def test_guides_that_are_kept_elsewhere(self):
         self.write(SCAN, RUST.replace("n > PORTS", "n >= PORTS"))
+        self.commit()
+        os.remove(os.path.join(self.root, SCAN))                          # a checkout without the kernel is enough
         self.write("list.json", {"guides": {"a": {"compared": self.base, "code": [f"{SCAN}:verdict", f"{SCAN}:PORTS"]}, "b": {"compared": self.base, "code": [f"{SCAN}:none"]},
                                             "c": {"compared": "main", "code": [f"{SCAN}:PORTS"]}, "d": {"compared": self.base, "code": [f"{SCAN}:PORTS"]}}})
         out = links.since(self.root, os.path.join(self.root, "list.json"))

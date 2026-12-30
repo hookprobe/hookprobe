@@ -362,7 +362,7 @@ def changed_guides(root):
 def since(root, path):
     """The same for guides that are kept elsewhere: {guide: {"changed": [...]}}, or {"error": why}. The list names the commit that each was compared with."""
     with open(path, encoding="utf-8") as fh:
-        doc, new, out = json.load(fh), disk(root), {}
+        doc, new, out = json.load(fh), at(root, "HEAD"), {}          # not from disk: a small checkout is enough
     for name, entry in doc["guides"].items():
         if not re.fullmatch(r"[0-9a-f]{40}", str(entry.get("compared"))) or not named(entry.get("code")):
             out[name] = {"error": "needs \"compared\", a full commit id, and \"code\", a list of FILE:NAME"}
