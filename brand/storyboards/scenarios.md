@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # The scenario pool
 
-Thirty-eight stories for the three slots of [the five acts](template.md). Each stands on an approved claim, names the place in the code, and has one picture that is the method itself. Scenarios 1 to 14 are on this page, 15 to 28 in [part two](scenarios-2.md), and 29 to 38 in [part three](scenarios-3.md). Six are worked out shot by shot: [1](worked-the-door-gets-narrow.md), [2](worked-what-a-look-costs.md), [3](worked-one-number-for-tonight.md), [4](worked-the-clock-in-the-dark.md), [11](worked-the-light-goes-out.md) and [15](worked-the-busy-guest.md).
+Thirty-eight stories for the three slots of [the five acts](template.md). Each stands on an approved claim, names the place in the code, and has one picture that is the method itself. Scenarios 1 to 14 are on this page, 15 to 28 in [part two](scenarios-2.md), and 29 to 38 in [part three](scenarios-3.md). Nine are worked out shot by shot: [1](worked-the-door-gets-narrow.md), [2](worked-what-a-look-costs.md), [3](worked-one-number-for-tonight.md), [4](worked-the-clock-in-the-dark.md), [5](worked-an-answer-nobody-asked-for.md), [11](worked-the-light-goes-out.md), [15](worked-the-busy-guest.md), [21](worked-the-update-that-went-back.md) and [37](worked-the-only-way-in-and-out.md).
 
 **State: all are ideas, proposed on 2026-12-30.** None has a rough film, and none is approved. The claims and the numbers were read on that day: read them again before you start
 ([how](README.md#use-it)).
@@ -152,7 +152,7 @@ film. If the operator wants the bands in the drawing, that is a new meaning and 
 **Never:** "prevents ARP spoofing". Write "on-path attacker", never the older term.
 **A second film in the same form:** a device that answers for the router or the DHCP server: [scenario 19](scenarios-2.md#19--two-routers-in-one-house).
 **Take care:** an address that changes hands after more than 10 minutes is learned without an event, because a new device may get an old address. An answer to a real question is not an event
-either. Show neither as a lie.
+either. Show neither as a lie. [Worked out](worked-an-answer-nobody-asked-for.md).
 
 ## 6 · One door, twenty keys
 

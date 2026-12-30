@@ -182,7 +182,7 @@ device can have its own setting (`devpolicy.rs:ShieldProfile`).
 **Techniques:** [`signal-journey`](../records/techniques/signal-journey.json). **Ending:** A.
 **Never:** "replaces every router", "faster Wi-Fi", "works beside your network today".
 **Take care:** watching a copy of the traffic beside another router is planned (`planned-traffic-copy`). Do not show the device beside a router. A good first film of a series: it explains why
-the others can see what they see. [Scenario 28](scenarios-2.md#28--between-two-of-your-own) is its second half.
+the others can see what they see. [Scenario 28](scenarios-2.md#28--between-two-of-your-own) is its second half. [Worked out](worked-the-only-way-in-and-out.md).
 
 ## 38 · Only your hand
 
