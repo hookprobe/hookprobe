@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
-//! ADR 0089 D4 / KN-6 step 2 (bench feature `graphsrv`): the evidence graph's feed. It turns the frames that cross the
+//! ADR 0089 D4 / KN-6 step 2 (feature `graphsrv`): the evidence graph's feed. It turns the frames that cross the
 //! Wi-Fi boundary into `el0-graph` events (`graphhost::events`).
 //!
 //! The rules are the ones A2 was measured with (Neuro's `graph_budget3.py`, confirmed on #2664):
@@ -860,7 +860,7 @@ pub fn selftest() -> bool {
     let _ = crate::graphhost::forget();
     let pass = asked && used && udp && aged && stored && slots;
     arch_aarch64::_print(format_args!(
-        " [P-graphfeed] {} — ADR 0089 KN-6 frames to graph events (bench, ids only, observe-only): a query is asked, its reply only remembered={} | the connection first; to TCP 443 its name waits 3 s, then is joined (Inferred); a ClientHello says the name (Observed) and drops the waiting join, one id for one name; a hello without a name says nothing={} | a UDP flow once and again after 120 s, no multicast, no later fragment, no other device's name={} | an answer ages out at 24 h={} | the server stored the graph and used every answer; a hello before its join leaves a mark and the join is not sent; an HTTP Host says the name, an address or no Host says nothing, the same connection saying it again is not sent, the names are held by id (a long one cut, a full set gives up its least recent, an id two names made shows none)={} | 256 device slots, reused only past the window and a sweep={}\n",
+        " [P-graphfeed] {} — ADR 0089 KN-6 frames to graph events (ids only, observe-only): a query is asked, its reply only remembered={} | the connection first; to TCP 443 its name waits 3 s, then is joined (Inferred); a ClientHello says the name (Observed) and drops the waiting join, one id for one name; a hello without a name says nothing={} | a UDP flow once and again after 120 s, no multicast, no later fragment, no other device's name={} | an answer ages out at 24 h={} | the server stored the graph and used every answer; a hello before its join leaves a mark and the join is not sent; an HTTP Host says the name, an address or no Host says nothing, the same connection saying it again is not sent, the names are held by id (a long one cut, a full set gives up its least recent, an id two names made shows none)={} | 256 device slots, reused only past the window and a sweep={}\n",
         if pass { "PASS" } else { "FAIL" }, asked, used, udp, aged, stored, slots
     ));
     pass
@@ -949,7 +949,7 @@ pub fn explain_selftest() -> bool {
     let covers = crate::mcstate::explain_lease_covers(600, 599_000) && crate::mcstate::explain_lease_covers(600, 600_900) && !crate::mcstate::explain_lease_covers(600, 602_000) && !crate::mcstate::explain_lease_covers(0, 86_400_000);
     let pass = ids && fed && found && nothing && covers;
     arch_aarch64::_print(format_args!(
-        " [P-graphexplain] {} — GET /api/graph/explain (bench, ids only, observe-only): a detection's dst (net::eth_ipv4_dst of a frame) through the route's conversion gives the id the feed makes from the same frame's address, the other byte order does not={} | the feed stored that frame's connection, a slot is found by MAC and none is made for an unknown one={} | the answer for that device and address: its connection, the name it asked for, the name the connection said (asked), one other device={} | an address nobody connected to, a device without a slot and a detection without a destination: total 0 and a note={}\n",
+        " [P-graphexplain] {} — GET /api/graph/explain (ids only, observe-only): a detection's dst (net::eth_ipv4_dst of a frame) through the route's conversion gives the id the feed makes from the same frame's address, the other byte order does not={} | the feed stored that frame's connection, a slot is found by MAC and none is made for an unknown one={} | the answer for that device and address: its connection, the name it asked for, the name the connection said (asked), one other device={} | an address nobody connected to, a device without a slot and a detection without a destination: total 0 and a note={}\n",
         if pass { "PASS" } else { "FAIL" }, ids, fed, found, nothing
     ));
     pass

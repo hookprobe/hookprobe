@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
-//! ADR 0089 D4 / KN-6 step 1 (bench feature `graphsrv`): heqk hosts `el0-graph`, the evidence graph server.
+//! ADR 0089 D4 / KN-6 step 1 (feature `graphsrv`): heqk hosts `el0-graph`, the evidence graph server.
 //!
 //! The server is Neuro's (`os/neuro/el0-graph`, `neuro_core::graphsrv`, #2719): the A2 table in its own `.bss`, one
 //! command an excursion. The kernel owns the rest (D4): its address space and window (QEMU `0xB600_0000`, CM5 the
@@ -94,7 +94,7 @@ fn server() -> Option<&'static mut Server> {
                 Ok(s) => {
                     SRV = Some(s);
                     FRESH = true;
-                    arch_aarch64::_print(format_args!(" [GRAPH] EL0 evidence graph server loaded at {:#x} (bench, ADR 0089 D4, ids only, observe-only)\n", BASE));
+                    arch_aarch64::_print(format_args!(" [GRAPH] EL0 evidence graph server loaded at {:#x} (ADR 0089 D4, ids only, observe-only)\n", BASE));
                 }
                 Err(why) => {
                     counts().load_failed = true;
@@ -439,7 +439,7 @@ fn edge_json(w: &mut crate::mcstate::JsonBuf, first: bool, r: &gs::WalkRec) {
     }
 }
 
-/// `GET /api/graph/walk?dev=N` (bench `graphsrv`, owner session; ADR 0089 KN-5): the two-hop walk from one
+/// `GET /api/graph/walk?dev=N` (owner session; ADR 0089 KN-5): the two-hop walk from one
 /// device, each edge with its class (stored, D2) and its confidence (the table above). Ids only: a name or an
 /// address is its id in hex, as the server holds it. Edges are written while the answer has room; `served` of
 /// `total` says how many. `&from=K` starts at the walk's record K (0 first); `next` is the `from` of the part
@@ -540,11 +540,11 @@ pub fn labels_each(mut f: impl FnMut(neuro_core::labeltab::Rec)) -> Option<bool>
     Some(next == total)
 }
 
-/// `GET /api/graph` (bench `graphsrv`, owner session): the server's state. Counts only; no id is shown.
+/// `GET /api/graph` (owner session): the server's state. Counts only; no id is shown.
 pub fn render(w: &mut crate::mcstate::JsonBuf) {
     let c = *counts();
     let freq = crate::clock::freq().max(1);
-    let _ = write!(w, "{{\"mode\":\"bench\",\"base\":\"{:#x}\",\"loaded\":{},\"calls\":{},\"faults\":{},\"timeouts\":{},\"complaints\":{},\"resets\":{},\"worst_us\":{},",
+    let _ = write!(w, "{{\"mode\":\"observe\",\"base\":\"{:#x}\",\"loaded\":{},\"calls\":{},\"faults\":{},\"timeouts\":{},\"complaints\":{},\"resets\":{},\"worst_us\":{},",
         BASE, !c.load_failed && server().is_some(), c.calls, c.faults, c.timeouts, c.complaints, c.resets, c.worst_ticks.saturating_mul(1_000_000) / freq);
     match info() {
         Some(i) => {
@@ -674,7 +674,7 @@ pub fn selftest() -> bool {
     let forgot = forget() == Some(gs::ST_OK) && stats().is_some_and(|s| s.edges == 0);
     let pass = identity && applied && walked && served && skipped && paged && recovered && timed_out && swept && forgot;
     arch_aarch64::_print(format_args!(
-        " [P-graph] {} — ADR 0089 D4 el0-graph hosted (bench, ids only, observe-only): INFO gives A2's table={} | four events applied={} | served with class and confidence, whole and in parts (KN-5), a said name observed at 950 and a joined one inferred at 850 (format 0.4)={} | the walk from device 1: 2 own edges + 1 asked name={} | a bad record skipped and counted, the good one applied={} | a 700-edge walk in pages={} | a fault resets it to an empty table and it answers again={} | a timeout is stopped and reset={} | a sweep past the window empties it={} | RESET forgets={} | worst excursion {} us (QEMU)\n",
+        " [P-graph] {} — ADR 0089 D4 el0-graph hosted (ids only, observe-only): INFO gives A2's table={} | four events applied={} | served with class and confidence, whole and in parts (KN-5), a said name observed at 950 and a joined one inferred at 850 (format 0.4)={} | the walk from device 1: 2 own edges + 1 asked name={} | a bad record skipped and counted, the good one applied={} | a 700-edge walk in pages={} | a fault resets it to an empty table and it answers again={} | a timeout is stopped and reset={} | a sweep past the window empties it={} | RESET forgets={} | worst excursion {} us (QEMU)\n",
         if pass { "PASS" } else { "FAIL" }, identity, applied, served, walked, skipped, paged, recovered, timed_out, swept, forgot, counts().worst_ticks.saturating_mul(1_000_000) / crate::clock::freq().max(1)
     ));
     pass
@@ -833,7 +833,7 @@ pub fn render_fullcost(w: &mut crate::mcstate::JsonBuf) {
     let _ = write!(w, ",\"emptied\":{}}}", forget() == Some(gs::ST_OK) && stats().is_some_and(|s| s.edges == 0));
 }
 
-/// `GET /api/graph/explain?det=<sequence>` (bench `graphsrv`, owner session): the incident view's join. For one
+/// `GET /api/graph/explain?det=<sequence>` (owner session): the incident view's join. For one
 /// detection: what the graph holds about its device (`slot`, the feed's slot, None when the feed has none for the
 /// detection's source) and its destination (`dst`, as `Det::dst`; 0 = the detection has none).
 ///

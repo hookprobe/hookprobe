@@ -1945,7 +1945,7 @@ pub fn mc_selftest() -> bool {
     pass
 }
 
-/// `POST /api/graph/label` (bench `graphsrv`): see `graphlabel`. 403 for a failed owner guard, 404 for a target this
+/// `POST /api/graph/label` (feature `graphsrv`): see `graphlabel`. 403 for a failed owner guard, 404 for a target this
 /// boot does not show, 503 when the graph server cannot take it, 400 otherwise. `clock` in the answer: the label's
 /// time is wall-clock seconds (false: the device has no clock yet and the time is seconds since start).
 #[cfg(feature = "graphsrv")]
@@ -1971,7 +1971,7 @@ fn graph_label(req: &Req, st: &McState, now_ms: u64, scratch: &mut [u8]) -> Resp
     }
 }
 
-/// The GET routes whose rows show a stored label (bench `graphsrv`): the detection list, the incident list and
+/// The GET routes whose rows show a stored label (feature `graphsrv`): the detection list, the incident list and
 /// one incident. Not an incident's `/timeline` or `/processes`.
 #[cfg(feature = "graphsrv")]
 fn graph_shows_labels(p: &str) -> bool {
@@ -2000,7 +2000,7 @@ fn graph_labelled(req: &Req, st: &McState, scratch: &mut [u8]) -> Response {
     r
 }
 
-/// `GET /api/graph/explain?det=<sequence>` (bench `graphsrv`; the owner session is checked above, as for every
+/// `GET /api/graph/explain?det=<sequence>` (feature `graphsrv`; the owner session is checked above, as for every
 /// `/api` read): what the evidence graph holds about one detection's device and destination
 /// (`graphhost::render_explain`). 400 without a decimal `det`, 404 for a sequence number the alert ring does not
 /// hold. A detection whose device has no feed slot, or whose pair the graph holds nothing for, is 200 with
@@ -2018,7 +2018,7 @@ fn graph_explain(req: &Req, st: &McState, now_ms: u64, scratch: &mut [u8]) -> Re
     json(scratch, |w| crate::graphhost::render_explain(w, seq, slot, dst))
 }
 
-/// `GET /api/graph/access` (bench `graphsrv`; the owner session is checked above, as for every read): `graphaccess`.
+/// `GET /api/graph/access` (feature `graphsrv`; the owner session is checked above, as for every read): `graphaccess`.
 #[cfg(feature = "graphsrv")]
 fn graph_access(req: &Req, st: &McState, now_ms: u64, scratch: &mut [u8]) -> Response {
     let mut why = Ok(());

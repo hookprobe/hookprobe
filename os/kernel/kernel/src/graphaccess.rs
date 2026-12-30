@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
-//! ADR 0089 A5 step 3 (bench feature `graphsrv`): people in the evidence graph. What the access record
+//! ADR 0089 A5 step 3 (feature `graphsrv`): people in the evidence graph. What the access record
 //! (`crate::access`) notes about a request goes to `el0-graph` as a relation: this session signed in, was used from
 //! this device, did this. `GET /api/graph/access` asks the questions of A5.3, e.g. which sessions came from a device.
 //!
@@ -610,7 +610,7 @@ pub fn selftest() -> bool {
     crate::access::swap(saved);
     let pass = done && both && refused && act && two && again && bad && ended && clean;
     arch_aarch64::_print(format_args!(
-        " [P-graphaccess] {} — ADR 0089 A5 people in the graph (bench), real requests into the hosted server: sign-ins answered={} | a sign-in from a device that scanned: one question shows the session, the device's name for it and the detection, no part of the cookie={} | a wrong key is a refused sign-in at its address={} | an action is found by its address, an acknowledged incident by its detection and its address, a replayed request is none={} | one cookie at two addresses shows two sources, a device the graph does not know is counted and not guessed, and the answer says it is not complete={} | a server that failed is told the living session again, before the question is answered={} | wrong questions 400, no session 401={} | signing out ends the session={} | the server refused no event={}\n",
+        " [P-graphaccess] {} — ADR 0089 A5 people in the graph, real requests into the hosted server: sign-ins answered={} | a sign-in from a device that scanned: one question shows the session, the device's name for it and the detection, no part of the cookie={} | a wrong key is a refused sign-in at its address={} | an action is found by its address, an acknowledged incident by its detection and its address, a replayed request is none={} | one cookie at two addresses shows two sources, a device the graph does not know is counted and not guessed, and the answer says it is not complete={} | a server that failed is told the living session again, before the question is answered={} | wrong questions 400, no session 401={} | signing out ends the session={} | the server refused no event={}\n",
         if pass { "PASS" } else { "FAIL" }, done, both, refused, act, two, again, bad, ended, clean));
     pass
 }

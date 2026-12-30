@@ -366,9 +366,10 @@ quictap = ["mcserve", "hal/quicinit"]
 # ADR 0089 Amendment A2.5 item 2 (bench): GET /api/graphcost times neuro_core::graphtab's insert, touch, refusal and sweep
 # on a full-size A2 table kept in .bss (0 bytes in the image). Not in tools/ci/shipping-features.txt.
 graphtab = ["mcserve", "dep:neuro-core", "neuro-core/graphtab"]
-# ADR 0089 D4 / KN-6 step 1 (bench): host el0-graph, the evidence graph server (os/neuro/el0-graph, neuro_core::graphsrv),
-# in its own address space: a fifth per-AS 2 MiB block on the CM5 (graphwin). Gate [P-graph]; GET /api/graph (owner).
-# graphfeed turns the AP loop's frames into its events (step 2; needs `neuro` for the taps). Gate [P-graphfeed]. Not in tools/ci/shipping-features.txt.
+# ADR 0089 D4 / KN-6: host el0-graph, the evidence graph server (os/neuro/el0-graph, neuro_core::graphsrv), in its own
+# address space: a fifth per-AS 2 MiB block on the CM5 (graphwin). Gate [P-graph]; GET /api/graph (owner). graphfeed turns
+# the AP loop's frames into its events (needs `neuro` for the taps). Gate [P-graphfeed]. Shipping since the operator's
+# decision of 2026-12-29 (tools/ci/shipping-features.txt).
 graphsrv = ["mcserve", "dep:neuro-core", "dep:neuro-dp", "neuro-core/graphtab", "arch-aarch64/graphwin"]
 # ADR 0092 D8 (bench): who did what, kept across restarts (crate heqk-actlog, kernel/src/lastrec.rs): written before an act
 # runs, its outcome after it; GET /api/access/log (owner). Gate [P-actlog]. Not in tools/ci/shipping-features.txt.
