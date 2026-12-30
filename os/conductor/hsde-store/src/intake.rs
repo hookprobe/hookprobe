@@ -21,6 +21,8 @@
 //!
 //! The 64 bytes of a record are a proposal for the queue between the kernel and HSDE. **Nothing stores them.**
 
+use crate::named::{Named, Piece};
+
 /// A record in the queue.
 pub const RECORD: usize = 64;
 /// Numbers an event can carry; what they mean depends on kind and schema.
@@ -118,6 +120,13 @@ pub struct Kept {
     /// Milliseconds since the device started. Never goes back.
     pub received: u64,
     ticket: u64,
+}
+
+/// Pieces of places that wait for the next save.
+struct Names<const N: usize> {
+    at: [Option<(u64, Piece)>; N],
+    head: usize,
+    len: usize,
 }
 
 /// Why an event was not kept.
@@ -274,7 +283,7 @@ impl<const N: usize> Lane<N> {
 
 type Losses = [[Option<Loss>; WHYS]; SOURCES];
 
-/// All of the way in. `N` is the length of each kind's lane. It is large (about 440 bytes for each `N`), so it belongs in a
+/// All of the way in. `N` is the length of each kind's lane. It is large (about 530 bytes for each `N`), so it belongs in a
 /// `static` and not on a stack.
 pub struct Intake<const N: usize> {
     lanes: [Lane<N>; KINDS],
@@ -283,12 +292,15 @@ pub struct Intake<const N: usize> {
     /// Since the last cut, and those of the cut that is not saved yet.
     losses: Losses,
     cut_losses: Losses,
+    names: Names<N>,
     many: [Option<Many>; OVER],
     cut_many: [Option<Many>; OVER],
     cut: Option<Cut>,
     /// When a save was begun last.
     tried: u64,
     ticket: u64,
+    /// Since when a place waits.
+    named: Option<u64>,
     now: u64,
     urgent_saved: Option<u64>,
     strays: u64,
@@ -311,11 +323,13 @@ impl<const N: usize> Intake<N> {
             seen: [None; SOURCES],
             losses: [[None; WHYS]; SOURCES],
             cut_losses: [[None; WHYS]; SOURCES],
+            names: Names { at: [None; N], head: 0, len: 0 },
             many: [None; OVER],
             cut_many: [None; OVER],
             cut: None,
             tried: 0,
             ticket: 0,
+            named: None,
             now: 0,
             urgent_saved: None,
             strays: 0,
@@ -350,6 +364,25 @@ impl<const N: usize> Intake<N> {
             Some(m) => *m = Some(Many { tenant, device: e.device, kind: e.kind, count: 1, from: now, to: now }),
             None => {}
         }
+    }
+
+    /// What a number stands for, from the giver of numbers: **before the first event that has it.** Both are then saved together, or the
+    /// place first. `false`: it does not fit, or is none; write 0 into the event, which says that the place is unknown.
+    pub fn name(&mut self, w: &Writer, place: &Named, now: u64) -> bool {
+        self.now = self.now.max(now);
+        let n = place.pieces(w.tenant).count();
+        if !place.sound() || self.names.len + n > N {
+            return false;
+        }
+        self.ticket += 1;
+        for p in place.pieces(w.tenant) {
+            if let Some(to) = self.names.at.get_mut((self.names.head + self.names.len) % N) {
+                *to = Some((self.ticket, p));
+                self.names.len += 1;
+            }
+        }
+        self.named.get_or_insert(self.now);
+        true
     }
 
     /// Take one record. `now` is the time since the device started, in milliseconds; a step back is taken as no step.
@@ -405,10 +438,11 @@ impl<const N: usize> Intake<N> {
             return true;
         }
         let oldest = self.lanes.iter().filter_map(|l| l.get(0)).map(|k| k.received);
-        let oldest = oldest.chain(self.losses.iter().flatten().flatten().map(|l| l.from)).min();
+        let oldest = oldest.chain(self.losses.iter().flatten().flatten().map(|l| l.from)).chain(self.named).min();
         oldest.is_some_and(|t| now.saturating_sub(t) >= WAIT_MS)
             || self.waiting() >= WAIT_EVENTS
             || self.lanes.iter().any(|l| l.len * 2 >= N)
+            || self.names.len * 2 >= N
     }
 
     /// Fix what waits now as one batch. While a batch is not saved, this gives the same one again.
@@ -420,6 +454,7 @@ impl<const N: usize> Intake<N> {
         }
         self.cut_losses = core::mem::replace(&mut self.losses, [[None; WHYS]; SOURCES]);
         self.cut_many = core::mem::replace(&mut self.many, [None; OVER]);
+        self.named = None;
         let c = Cut { upto: self.ticket, events: self.waiting() };
         self.cut = Some(c);
         c
@@ -434,6 +469,12 @@ impl<const N: usize> Intake<N> {
             *i += 1;
             Some(k)
         })
+    }
+
+    /// The places of the open cut, in pieces.
+    pub fn names(&self) -> impl Iterator<Item = &Piece> {
+        let upto = self.cut.map_or(0, |c| c.upto);
+        (0..self.names.len).filter_map(|i| self.names.at.get((self.names.head + i) % N)?.as_ref()).take_while(move |(t, _)| *t <= upto).map(|(_, p)| p)
     }
 
     /// The losses of the open cut.
@@ -458,6 +499,8 @@ impl<const N: usize> Intake<N> {
         for l in &mut self.lanes {
             l.drop_upto(c.upto);
         }
+        let gone = self.names().count();
+        (self.names.head, self.names.len) = ((self.names.head + gone) % N, self.names.len - gone);
         self.cut_losses = [[None; WHYS]; SOURCES];
         self.cut_many = [None; OVER];
         self.cut = None;

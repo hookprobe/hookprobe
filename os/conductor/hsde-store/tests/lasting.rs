@@ -98,7 +98,7 @@ fn chapter(l: &Log, d: &mut Disk) -> (hsde_store::chapter::Chapter, Vec<u8>, Vec
     let (mut events, mut notes) = (vec![], vec![]);
     let mut s = Sealer::new(7, &[1], 0, None);
     for _ in 1..l.pages().end {
-        s.page(l, d, &mut [0; PAGE], |e| events.push(e), |n| notes.push(n)).unwrap();
+        s.page(l, d, &mut [0; PAGE], |e| events.push(e), |n| notes.push(n), |_| {}).unwrap();
     }
     events.sort_by_key(|e| (e.saved.event.kind as u8, e.number));
     let segments: Vec<Vec<u8>> = events
@@ -209,7 +209,7 @@ fn what_a_newer_version_wrote_is_left_alone() {
     assert!(Body::open(&bytes).unwrap().segment((0, 0)).unwrap().0.is_ok() && bytes[segment..].starts_with(b"HSDESEG1"));
     assert_eq!(Body::open(&changed(7, b'2')).err(), Some(SegmentError::Layout));
     for part in 0..3 {
-        assert_eq!(Body::open(&changed(16 + 8 * part, 3)).err(), Some(SegmentError::Layout), "a part that nobody knows");
+        assert_eq!(Body::open(&changed(16 + 8 * part, 4)).err(), Some(SegmentError::Layout), "a part that nobody knows");
     }
     for (at, to) in [(7, b'2'), (18, 200), (19, 2)] {
         let b = changed(segment + at, to);

@@ -111,7 +111,7 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
     let (mut events, mut notes, mut bytes) = (vec![], vec![], [vec![], vec![]]);
     let mut sealer = Sealer::new(1, &[0], pages.start, None);
     for _ in pages.start..pages.end.saturating_sub(1) {
-        sealer.page(&log, &mut d, &mut b, |e| events.push(e), |n| notes.push(n)).unwrap();
+        sealer.page(&log, &mut d, &mut b, |e| events.push(e), |n| notes.push(n), |_| {}).unwrap();
     }
     // one device lies apart, in a companion, and a note tells of it
     let apart = |device: u32| head[2] & 4 != 0 && device == 3;
@@ -168,7 +168,9 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
             Err(_) => break None,
         }
     };
-    assert_eq!((sealed, other), (end, table.clone()));
+    // a log that let go of pages which no chapter has: with chapters, the answer counts the gap as damage
+    let gap = |a: Answer| if pages.start > 0 { Answer { damaged: a.damaged + 1, older_gone: false, ..a } } else { a };
+    assert_eq!((sealed, other), (end.map(gap), table.clone()));
     let rows = end.map_or(0, |a| a.rows);
     assert_eq!(table[..rows].iter().map(|g| g.count).sum::<u64>(), end.map_or(0, |a| a.events));
     assert!(table[..rows].iter().all(|g| g.count > 0 && g.distinct <= g.count && (g.distinct > 0) == how.distinct.is_some() && which.from <= g.first && g.first <= g.last && g.last < which.to));

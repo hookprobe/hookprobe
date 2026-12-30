@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 #![no_main]
 //! A catalogue on a damaged disk: refused, or its rows hold together and it goes on; and a chapter's bytes. Never a panic.
-use hsde_store::catalogue::{Catalogue, Shelf};
-use hsde_store::chapter::{Body, Chapter, Place};
+use hsde_store::catalogue::{Catalogue, Names, Shelf};
+use hsde_store::chapter::{write_named, Body, Chapter, Place};
+use hsde_store::named::{self, Named, What};
 use hsde_store::log::{Got, Page, PAGE};
 use std::collections::BTreeMap;
 
@@ -39,12 +40,22 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
         let whole = b.notes().all(|n| n.is_ok()) && b.segments().all(|s| s.is_ok());
         assert!(whole || b.times().undated > 0, "what cannot be read is never passed by");
     }
+    // there is one way to write places: what is read before the first damage is written as the same bytes
+    let places: Vec<_> = named::read(data).map_while(|p| p.ok()).collect();
+    let mut again = vec![0; data.len()];
+    let used = named::write(places.iter().copied(), &mut again).unwrap();
+    assert_eq!(again[..used], data[..used]);
     let mut d = Disk(BTreeMap::new());
     let mut c = Catalogue::<9>::open(&mut d, 9, Some(1)).unwrap();
+    // two pages of places
+    let (mut part, mut body) = (vec![0; 9_999], vec![0; 9_999]);
+    let used = named::write((1..=150).map(|n| Named { number: n * 2, what: What::Name, by: n, shared: false, bytes: &[b'n'; 30] }), &mut part).unwrap();
+    let used = write_named(&[], &[], &part[..used], &mut body).unwrap();
+    body.truncate(used);
     for to in 1..=3 {
         let from = c.sealed();
         let one = chapter(1, from, to);
-        c.add(&mut d, Some(to * 10), &[(one, &[1; 5_000]), (Chapter { loud: true, ..one }, &[4; 9]), (chapter(2, from, to), &[2; 9])]).unwrap();
+        c.add(&mut d, Some(to * 10), &[(one, &body), (Chapter { loud: true, ..one }, &[4; 9]), (chapter(2, from, to), &[2; 9])]).unwrap();
     }
     let keys: Vec<_> = d.0.keys().copied().collect();
     for x in data.chunks_exact(4) {
@@ -58,6 +69,14 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
     for r in c.rows() {
         assert!(r.from < r.to && r.to <= c.sealed());
         let _ = c.read(&mut d, r, &mut out);
+    }
+    let mut names = Names::new(1);
+    // at most two steps more than pages for each chapter
+    for step in 0.. {
+        assert!(step < 200);
+        if names.step(&c, &mut d, &mut out, |r, p| assert!(r.tenant == 1 && p.number != 0)).unwrap_or(true) {
+            break;
+        }
     }
     let (from, tenants) = (c.sealed(), c.rows().iter().map(|r| r.tenant).collect::<std::collections::BTreeSet<_>>());
     let new: Vec<(Chapter, &[u8])> = tenants.iter().map(|t| (chapter(*t, from, from.saturating_add(1)), &[3; 9][..])).collect();

@@ -153,7 +153,7 @@ fn put_away((c, d): &mut Kept, log: &Log, m: &mut Mem, tenants: &[u16], to: u64,
         let mut s = Sealer::new(*tenant, &[0, 1, 99], c.sealed(), before);
         let (mut events, mut notes) = (vec![], vec![]);
         for _ in c.sealed()..to {
-            s.page(log, m, &mut b, |e| events.push(e), |n| notes.push(n)).unwrap();
+            s.page(log, m, &mut b, |e| events.push(e), |n| notes.push(n), |_| {}).unwrap();
         }
         let (loud, one) = (Loud::find(events.iter()), s.end());
         notes.extend(loud.notes());
@@ -511,14 +511,14 @@ fn the_last_page_is_not_sealed() {
     let (mut b, end) = ([0; PAGE], log.pages().end);
     let mut s = Sealer::new(7, &[0], end - 2, None);
     let mut n = 0;
-    s.page(&log, &mut m, &mut b, |_| n += 1, |_| ()).unwrap();
+    s.page(&log, &mut m, &mut b, |_| n += 1, |_| (), |_| ()).unwrap();
     assert!(n > 0);
-    assert_eq!(s.page(&log, &mut m, &mut b, |_| panic!(), |_| panic!()), Err(LogError::Size));
+    assert_eq!(s.page(&log, &mut m, &mut b, |_| panic!(), |_| panic!(), |_| panic!()), Err(LogError::Size));
     assert_eq!(s.end().to, end - 1);
     let mut gone = Sealer::new(7, &[0], 0, None);
     let (short, mut m) = both(&mut Rng(3), RING).into_iter().nth(1).unwrap();
     assert!(short.pages().start > 0);
-    assert_eq!(gone.page(&short, &mut m, &mut b, |_| panic!(), |_| panic!()), Err(LogError::Size), "that page is gone");
+    assert_eq!(gone.page(&short, &mut m, &mut b, |_| panic!(), |_| panic!(), |_| panic!()), Err(LogError::Size), "that page is gone");
 }
 
 /// Time goes back at the second start, source 1 is not asked for, and pages between the chapters and the log are gone.
@@ -545,7 +545,7 @@ fn what_a_sealer_notes() {
         let mut s = Sealer::new(7, &[0], from, before);
         let mut notes = vec![];
         for _ in from..to {
-            s.page(&log, &mut m, &mut b, |_| (), |n| notes.push(n)).unwrap();
+            s.page(&log, &mut m, &mut b, |_| (), |n| notes.push(n), |_| {}).unwrap();
         }
         (s.end(), notes)
     };
