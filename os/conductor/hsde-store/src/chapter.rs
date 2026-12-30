@@ -21,7 +21,7 @@
 //! whole chapter** as [`SegmentError::Layout`], and an answer then says that something is missing. So later parts need
 //! no new layout. The encryption tag around it notices damage.
 
-use crate::intake::{Clock, Kind, Loss, Many, SOURCES};
+use crate::intake::{Clock, Loss, Many, SOURCES};
 use crate::log::{get, named, put, u32_at, u64_at, Entry, Log, LogError, Page, Store, ENTRY};
 use crate::log::Saved;
 use crate::named::Named;
@@ -142,24 +142,35 @@ pub struct Chapter {
 
 /// One device and kind with more than one in [`Loud::PART`] of a chapter's events: at most seven of them.
 ///
-/// **Alerts, actions and sign-ins of a device that scans stay with the others,** for they are counted by themselves and are few. Many
-/// devices with a little each are not found, nor is one that takes a new name for every few events.
+/// **Alerts, actions and sign-ins of a device that scans stay with the others,** for they are counted by themselves and are few. When a
+/// device has many of these, the first and the last of its [`SORTS`](Loud::SORTS) rarest sorts stay:
+/// nobody can cover the one that matters with many others. **The sort is the first number of the event** (KR-15): the rule, what was done, how
+/// it ended. From [`OTHER`](Loud::OTHER) on they are one sort.
+///
+/// Many devices with a little each are not found, nor is one that takes a new name for every few events.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Loud {
     found: [Option<(Many, Times)>; Loud::PART - 1],
+    /// The first and the last of a sort, by their numbers in the log.
+    stay: [[Option<(u64, u64)>; Loud::SORTS]; Loud::PART - 1],
 }
+
+// so a companion is never empty
+const _: () = assert!(2 * Loud::SORTS <= Loud::LEAST / Loud::PART);
 
 impl Loud {
     pub const PART: usize = 8;
     /// Fewer events fill about one page, and a companion would need another.
     pub const LEAST: usize = 256;
+    pub const SORTS: usize = 16;
+    pub const OTHER: usize = 255;
 
-    /// Go through a chapter's events three times. No memory is needed beside this.
+    /// Go through a chapter's events three times, and twice more for each device with many alerts, actions or sign-ins. No memory is needed beside this.
     pub fn find<'e>(events: impl Iterator<Item = &'e Numbered> + Clone) -> Loud {
         let mut found: [Option<(Many, Times)>; Loud::PART - 1] = [None; Loud::PART - 1];
         let all = events.clone().count();
         if all < Loud::LEAST {
-            return Loud { found };
+            return Loud::default();
         }
         let same = |m: &Many, s: &Saved| m.device == s.event.device && m.kind == s.event.kind;
         // seven counters: an event without one takes one off each, so whoever has more than an eighth keeps its own (Misra and Gries, 1982)
@@ -176,20 +187,50 @@ impl Loud {
         }
         // some of them only had luck
         found.iter_mut().flatten().for_each(|(m, _)| m.count = 0);
-        for Numbered { saved: s, .. } in events {
-            if let Some((m, t)) = found.iter_mut().flatten().find(|(m, _)| same(m, s)) {
+        for Numbered { saved: s, .. } in events.clone() {
+            if let Some((m, _)) = found.iter_mut().flatten().find(|(m, _)| same(m, s)) {
                 m.count += 1;
-                *t = t.with(s.event.occurred);
             }
         }
-        Loud { found: found.map(|f| f.filter(|(m, _)| m.count.saturating_mul(Loud::PART as u64) > all as u64)) }
+        let mut loud = Loud { found: found.map(|f| f.filter(|(m, _)| m.count.saturating_mul(Loud::PART as u64) > all as u64)), ..Loud::default() };
+        for (f, stay) in loud.found.iter().zip(&mut loud.stay) {
+            let Some((m, _)) = f.filter(|(m, _)| m.kind.urgent()) else { continue };
+            let sort = |n: &Numbered| (n.saved.event.body[0] as usize).min(Loud::OTHER);
+            let mine = events.clone().filter(|n| same(&m, &n.saved));
+            let mut count = [0_u32; Loud::OTHER + 1];
+            mine.clone().for_each(|n| count.get_mut(sort(n)).into_iter().for_each(|c| *c = c.saturating_add(1)));
+            let mut rare = [None; Loud::SORTS];
+            for to in &mut rare {
+                *to = count.iter().enumerate().filter(|(_, c)| **c > 0).min_by_key(|(_, c)| **c).map(|(s, _)| s);
+                to.and_then(|s| count.get_mut(s)).into_iter().for_each(|c| *c = 0);
+            }
+            for n in mine {
+                if let Some((_, to)) = rare.iter().zip(&mut *stay).find(|(r, _)| **r == Some(sort(n))) {
+                    *to = Some((to.map_or(n.number, |(first, _)| first), n.number));
+                }
+            }
+        }
+        // what the note tells is what lies in the companion
+        loud.found.iter_mut().flatten().for_each(|(m, _)| m.count = 0);
+        for n in events {
+            if let Some(i) = loud.apart(n) {
+                if let Some((m, t)) = loud.found.get_mut(i).and_then(Option::as_mut) {
+                    m.count += 1;
+                    *t = t.with(n.saved.event.occurred);
+                }
+            }
+        }
+        loud
     }
-    pub fn is(&self, device: u32, kind: Kind) -> bool {
-        self.found.iter().flatten().any(|(m, _)| (m.device, m.kind) == (device, kind))
+    fn apart(&self, n: &Numbered) -> Option<usize> {
+        let e = &n.saved.event;
+        let i = self.found.iter().position(|f| f.is_some_and(|(m, _)| (m.device, m.kind) == (e.device, e.kind)))?;
+        let stays = self.stay.get(i)?.iter().flatten().any(|(first, last)| n.number == *first || n.number == *last);
+        (!stays).then_some(i)
     }
     /// Does this event belong into the companion?
     pub fn has(&self, n: &Numbered) -> bool {
-        self.is(n.saved.event.device, n.saved.event.kind)
+        self.apart(n).is_some()
     }
     /// For the main chapter. None: no companion is needed.
     pub fn notes(&self) -> impl Iterator<Item = Note> + '_ {
