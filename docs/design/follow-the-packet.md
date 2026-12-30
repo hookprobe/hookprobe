@@ -1,6 +1,6 @@
 # Follow the packet: audit, gaps and proposal
 
-- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: ten passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369), the eleventh (section 5) follows them. Nothing in `os/kernel` or `os/neuro` is changed.
+- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: eleven passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375), the twelfth (section 5) follows them. Nothing in `os/kernel` or `os/neuro` is changed.
 - **Date:** 2026-12-29. Written against `main` at `e76ad0221`.
 - **Governs:** the "Follow the packet" page (`/investigate/trace`). It extends [ADR 0089](../adr/0089-evidence-graph-and-service-contracts.md) and does not replace any part of it.
 - **Kernel work:** asked for separately in [follow-the-packet-kernel-request.md](follow-the-packet-kernel-request.md).
@@ -195,7 +195,8 @@ the gateway on the network map, and "other traffic to this destination" inside a
 - **Device:** no new kernel memory, no new request type. The page polls `/api/flows` and `/api/devices` every
   10 s, the same as Observe, and only while it is open and visible. An incident is read again with each of those polls. Linked evidence costs
   one request for each choice. A page holds one live stream; before the fourth pass it held up to three, and the device has eight connections for everybody.
-- **Browser:** at most 256 connections and 256 detections are kept, in memory only.
+- **Browser:** at most 256 connections and 256 detections are kept, in memory only, and the list draws 50 rows. With both lists full,
+  one answer of the device costs the page 6 to 8 ms, and the page does not grow (measured in section 5, twelfth pass).
 - **Image:** the added bytes are in section 5. No new dependency.
 
 ### 3.8 Security
@@ -331,6 +332,39 @@ try to go?". The card is on the trace page, so the button is there too, and noth
 offered and nothing is asked of the device before it is pressed; pressing it reads `GET /api/graph/walk` once, for the device that the answer
 names; and the journey does not change by it, because nothing of the walk is drawn into the journey. No page code is changed.
 
+**Twelfth pass, 2026-12-30:** the request asks that the page "remain responsive under simultaneous ingestion", and nobody had measured
+it. It is measured now, and no fault was found, so no page code is changed. The device in the measurement is made up and its lists are
+full: 256 connections, 256 detections and 200 devices. With every answer all connections have carried more, 16 have ended and 16 begun,
+and 8 detections are new.
+
+| | The list | One trace, playing back |
+|---|---|---|
+| The page's working time for one answer | 5.6 ms on average, 7.9 at most | 7.8 ms on average, 29.9 at most |
+| The same with the processor slowed six times | 28.8 ms, 39.7 at most | 38.1 ms, 54.2 at most, in several pieces |
+| A piece of work that held the page for more than 50 ms | None, at both speeds | None, at both speeds |
+| Longest gap between two frames | 17 ms, one frame | 17 ms, one frame |
+| From a click to its result on the screen | 65 ms to open a row, 156 slowed | 31 ms to choose a step, 64 slowed |
+| Memory after 0, 100, 200, 300 and 400 answers | 2.7, 2.9, 3.0, 3.0, 3.0 MB | 3.1, 3.7, 3.9, 3.9, 3.9 MB |
+| Elements and listeners over those 400 answers | The same number throughout | The same number throughout |
+
+The working time is all the page did from its question until 0.35 s after the answer, so the playing back is in it. The 400 answers
+follow each other at once, where a device gives one in 10 s. Also then nothing held the page for more than 50 ms; the
+longest gap between two frames was 17 ms, and 33 ms slowed.
+
+What this does not say:
+
+- **Nothing about the device.** The device is made up. What three answers every 10 s for each open page cost heqk belongs to the speed test
+  on the CM5.
+- **Not a slow tablet.** It is Chromium without a window on the build host. "Slowed six times" is the browser's own brake.
+- **Not the live stream.** The made-up device has none. On a device, a detection on the stream makes the page read `/api/detections`
+  again: one more answer of the kind measured, as often as the stream says so.
+
+`os/mission-control/tests/ui/measure-trace.mjs` repeats the measurement. It is a record and not a gate, because a time limit fails on a
+busy machine. What makes the cost small is held by 9 browser checks that do not depend on the clock
+(`specs/follow-the-packet-full.mjs`): the list draws 50 rows of 512 and says so; a row that stays is moved and not drawn again; an open
+trace keeps its boxes and the chosen step while its numbers change; and after 10 more answers the page has as many elements as before.
+With two deliberate faults in the page (60 rows, and rows kept by their place), three of those checks failed.
+
 **Changed outside the new files:** `obsLive.refetch` takes an optional row limit (default as before) and
 `detectLive` exports its read. No API, ontology, kernel or `os/neuro` change.
 
@@ -350,13 +384,16 @@ Sixth pass (#3351): 753 browser checks and 23 live checks passed in CI.
 
 Seventh pass (#3354): 758 browser checks and 23 live checks passed in CI. Eighth pass (#3357): 760 and 23. Ninth pass (#3362): 764 and 23. Tenth pass (#3369): 773 and 23, on the second run: in the first, one check of the home page failed, which looks for the heading once, 0.9 s after the page loads, and loads none of the files of that pass.
 
-Eleventh pass: 132 unit tests and 765 browser checks passed, 0 failed, 10 skipped (a Python package is missing on that computer; CI has it).
+Eleventh pass (#3375): 777 browser checks and 23 live checks passed in CI, on the first run.
+
+Twelfth pass: 132 unit tests and 774 browser checks passed, 0 failed, 10 skipped (a Python package is missing on that computer; CI has it).
+The new spec alone passed 16 times of 16, eight of them at once.
 The live spec passes, 9 of 9, on a stand-in that answers like the kernel source; CI runs it against heqk on a pull request. No check here or in
 CI has a graph that holds a connection or a question: QEMU feeds it none. So the rows of the sixth, seventh and eighth pass, and the reading of
 `feed.since_s`, are tested with mocked answers only. That `/api/graph` carries `feed.since_s` on heqk is checked by the kernel's own test
 (`mc-e2e.sh`). The two readers of the ninth pass are tested against answers written from the kernel side's description, not against its code.
 
-The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162, the ninth 73 and the tenth 187. The eleventh changes no page code. The size of the shipping image with them has not been
+The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162, the ninth 73 and the tenth 187. The eleventh and the twelfth change no page code. The size of the shipping image with them has not been
 measured here; the kernel build in CI checks it against its limit. **The trace page has not been tried on a CM5.** The network
 history card has, on the incident page, by HomePods: it answered on five of five incidents (#3343).
 
