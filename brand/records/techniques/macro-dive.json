@@ -61,10 +61,10 @@
     "sha256": "cfdc1710d1dadc9afff8da6184f68d5f82a331f57936527e0a4a3a2ebd7fe703"
   },
   "tested": {
-    "day": "2026-12-29",
+    "day": "2026-12-30",
     "with": "Blender 5.3.0",
-    "code": "462ae536185d94dd",
-    "seen": "The grid goes out while the board comes up under the same amber dot, and the dot ends as a light on the processor. It stays in the middle of the picture all the time: measured, it moves by four hundredths of the height. No cut"
+    "code": "da8f685d59c54e9f",
+    "seen": "Twenty-two pictures beside the approved film, and every number. The camera comes to rest without a step: 4 % of its top speed from picture to picture, where it was 52 %. The operator asked for this repair on 2026-12-30. The picture is the approved one"
   },
   "approval": {
     "pullRequest": "https://github.com/hookprobe/hookprobe/pull/3334",

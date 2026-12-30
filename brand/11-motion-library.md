@@ -48,20 +48,20 @@ The studio makes the film, as before: [`film.py`](../tools/brand/film.py). The l
 
 | Entry | What it says | Use it | Not | Picture | State |
 |---|---|---|---|---|---|
+| [The journey of a signal](records/techniques/signal-journey.json) `signal-journey` | This one tells the next, and so it gets there | to join two places of a story, when the way itself matters | for a distance that nobody has to understand. A cut is shorter | [picture](motion-library/signal-journey.jpg) | approved 0.1.0 |
 | [A camera with weight](records/techniques/camera-with-weight.json) `camera-with-weight` | Somebody is there and looks | in every scene in which the camera moves | for a camera that has no reason to move. Then it stands still | [picture](motion-library/signal-journey.jpg) | tested 0.1.0 |
 | [Light finds the hardware](records/techniques/hardware-reveal.json) `hardware-reveal` | This is a real thing, made with care | when hardware is shown for the first time, and only then | for a list of features, or when the board in the picture is not the one that somebody can buy | [picture](motion-library/hardware-reveal.jpg) | tested 0.1.0 |
-| [The journey of a signal](records/techniques/signal-journey.json) `signal-journey` | This one tells the next, and so it gets there | to join two places of a story, when the way itself matters | for a distance that nobody has to understand. A cut is shorter | [picture](motion-library/signal-journey.jpg) | tested 0.1.0 |
 | [The sharp place moves](records/techniques/rack-focus.json) `rack-focus` | Not this. This | to go from many to one, or from the outside to the inside, without a cut | as decoration, or while words must be read | [picture](motion-library/hardware-reveal.jpg) | tested 0.1.0 |
 
 ### Things that move by a rule
 
 | Entry | What it says | Use it | Not | Picture | State |
 |---|---|---|---|---|---|
+| [Many become one](records/techniques/particle.json) `particle` | These many small things are one event | when many small tries have one cause, such as the hundred doors of a port scan | as an opening for a logo, as weather in the background, or where the motes stand for nothing that was counted | [picture](motion-library/particle.jpg) | approved 0.1.0 |
 | [The attack](records/techniques/attack.json) `attack` | Something ordinary was hit, and from now on it is not the same | at the turning point of a story, once | for a warning that has no consequence, twice in one film, or to make a dull scene louder | [picture](motion-library/attack.jpg) | approved 0.1.0 |
 | [The living dot](records/techniques/living-dot.json) `living-dot` | This dot stands for something real, and somebody watches over it | at the beginning of a story about one device, before anything happens to it | where nothing will happen to the dot later, or as a loop behind a text | [picture](motion-library/living-dot.jpg) | approved 0.1.0 |
 | [The data moves it](records/techniques/data-moves-it.json) `data-moves-it` | This is what happened, as it happened | when the pattern in the data is itself the story, such as a scan of a hundred ports in a few seconds | when the data shows no pattern without an explanation | — | proposed 0.1.0 |
 | [Dots that remember](records/techniques/remembered-state.json) `remembered-state` | Something was here | when the picture must tell what happened before | for a thing that a plain function of the time can do. That is simpler and can start anywhere | [picture](motion-library/detection-layers.jpg) | tested 0.1.0 |
-| [Many become one](records/techniques/particle.json) `particle` | These many small things are one event | when many small tries have one cause, such as the hundred doors of a port scan | as an opening for a logo, as weather in the background, or where the motes stand for nothing that was counted | [picture](motion-library/particle.jpg) | tested 0.1.0 |
 | [Quiet noise](records/techniques/quiet-noise.json) `quiet-noise` | It is alive, but nothing happens | under a scene that must wait for something | where people must read, or where a change of light means an event | [picture](motion-library/living-dot.jpg) | tested 0.1.0 |
 | [The network wakes up](records/techniques/network-awakens.json) `network-awakens` | What one knows, soon everybody knows | at the end of a story, when one case becomes something for many | to say that devices already share what they learn, if the product cannot do that yet | [picture](motion-library/network-awakens.jpg) | tested 0.1.0 |
 
@@ -77,21 +77,21 @@ The studio makes the film, as before: [`film.py`](../tools/brand/film.py). The l
 
 | Entry | What it says | Use it | Not | Picture | State |
 |---|---|---|---|---|---|
+| [One question on each floor](records/techniques/detection-layers.json) `detection-layers` | It is not magic: it asks one plain question after the other | to explain how a decision is made, when the audience already cares about the result | for more than four steps, or when the code asks in another order | [picture](motion-library/detection-layers.jpg) | approved 0.1.0 |
+| [The evidence comes together](records/techniques/evidence-graph.json) `evidence-graph` | These three belong together, and this is why | after the event, when somebody asks how we know | as a picture of a network, where our dots have no lines, or to say what came first: the device links these things and knows no order | [picture](motion-library/evidence-graph.jpg) | approved 0.1.0 |
 | [The real page](records/techniques/mission-control-reveal.json) `mission-control-reveal` | This is not a picture for an idea. This is the product | after the idea was understood, to show where a person finds it | in the first seconds, or for a page that does not show what the story told | [picture](motion-library/mission-control-reveal.jpg) | approved 0.1.0 |
 | [A line with a direction](records/techniques/cause-to-effect.json) `cause-to-effect` | This led to that | in a graph, for a relation that the product knows | between the dots of the grid, for things that only stand near each other, or for a link of which the product does not know what led to what | [picture](motion-library/evidence-graph.jpg) | tested 0.1.0 |
-| [One question on each floor](records/techniques/detection-layers.json) `detection-layers` | It is not magic: it asks one plain question after the other | to explain how a decision is made, when the audience already cares about the result | for more than four steps, or when the code asks in another order | [picture](motion-library/detection-layers.jpg) | tested 0.1.0 |
-| [The evidence comes together](records/techniques/evidence-graph.json) `evidence-graph` | These three belong together, and this is why | after the event, when somebody asks how we know | as a picture of a network, where our dots have no lines, or to say what came first: the device links these things and knows no order | [picture](motion-library/evidence-graph.jpg) | tested 0.1.0 |
 | [Words that stand in the place](records/techniques/words-in-space.json) `words-in-space` | This is the name of that | for names and questions of up to four words, beside the thing | for a sentence. That is a headline: it lies flat on the picture and Chromium draws it | [picture](motion-library/detection-layers.jpg) | tested 0.1.0 |
 
 ### From one place to the next
 
 | Entry | What it says | Use it | Not | Picture | State |
 |---|---|---|---|---|---|
+| [In through the port](records/techniques/ethernet-passage.json) `ethernet-passage` | The danger comes in through the same door as everybody else | where a story goes from the network into the device, and the attack goes with it | for ordinary traffic without an event. Then the way is long and nothing happens | [picture](motion-library/ethernet-passage.jpg) | approved 0.1.0 |
 | [The logo has room](records/techniques/logo-resolution.json) `logo-resolution` | This was HookProbe | as the last three seconds of a film that already felt like us | as an opening, or to rescue a film that could be from anybody | [picture](motion-library/logo-resolution.jpg) | approved 0.1.0 |
 | [The macro dive](records/techniques/macro-dive.json) `macro-dive` | The dot on the map is this device, on this table | where a story goes from the idea of a network to the thing that stands in the house | to show hardware for its own sake, or twice in the same film | [picture](motion-library/macro-dive.jpg) | approved 0.1.0 |
 | [One dot is many](records/techniques/one-dot-is-many.json) `one-dot-is-many` | What looked like one dot is a device with a life of its own | where a story must say what a dot on a map really is | where the number of points stands for nothing | — | proposed 0.1.0 |
 | [Two scenes, one shape](records/techniques/match-on-shape.json) `match-on-shape` | This is that | to say that two things are the same thing, seen twice | for two things that only look alike | — | proposed 0.1.0 |
-| [In through the port](records/techniques/ethernet-passage.json) `ethernet-passage` | The danger comes in through the same door as everybody else | where a story goes from the network into the device, and the attack goes with it | for ordinary traffic without an event. Then the way is long and nothing happens | [picture](motion-library/ethernet-passage.jpg) | tested 0.1.0 |
 
 ### Sound
 

@@ -89,9 +89,14 @@ Three ways to make one film were drawn and compared ([the benchmark](../research
 ## Decided by the operator, 2026-12-30: the first five techniques
 
 `living-dot`, `attack`, `macro-dive`, `mission-control-reveal` and `logo-resolution` are approved ([the pull request](https://github.com/hookprobe/hookprobe/pull/3334)). Their meaning, picture and behaviour change only with a new yes. The nine brand movements in
-`motion.json` are not part of this: they stay proposed.
+`motion.json` are not part of this. The operator approved them later on the same day ([ADR 0096](0096-story-first-creative-work-and-motion.md)).
+
+## Decided by the operator, 2026-12-30: five more, and one repair
+
+1. **`ethernet-passage`, `particle`, `detection-layers`, `evidence-graph` and `signal-journey` are approved** ([the pull request](https://github.com/hookprobe/hookprobe/pull/3345)), under the same rule.
+2. **The camera of `macro-dive` comes to rest** in place of stopping with a jerk. The operator saw both versions first. The words and the picture are the same, so the approval holds.
 
 ## Open for the operator
 
-1. **The other techniques:** 15 are tested and wait for a yes, one by one.
+1. **The other techniques:** ten are tested and wait for a yes, one by one. We propose to drop `cause-to-effect`: the device does not know what led to what.
 2. **Light in the air** (`light-in-air`) meets our rule against glow. It stays an idea until the operator says if such light is allowed for hardware.

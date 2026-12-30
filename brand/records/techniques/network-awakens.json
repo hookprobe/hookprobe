@@ -23,7 +23,7 @@
   ],
   "inputs": [
     "Where and when it begins",
-    "The luck"
+    "The luck, slow enough for the camera to stay ahead of the edge"
   ],
   "behaves": "A dot hears it only from one of its four neighbours, and with some luck. So the edge is rough, and it gets faster. A dot shines when it hears it, and then stays calm and a little lighter",
   "camera": "It rises and goes back while the edge runs outward, and is square at the end",
@@ -49,7 +49,8 @@
   "checks": [
     "The edge is no circle",
     "It is the same in every drawing",
-    "The lit dot stays the only amber one"
+    "The lit dot stays the only amber one",
+    "The edge is seen in the picture until it has reached every side of it"
   ],
   "example": {
     "file": "tools/brand/film_examples.py",
@@ -58,12 +59,12 @@
   },
   "preview": {
     "file": "brand/motion-library/network-awakens.jpg",
-    "sha256": "fb6e2c8e092f459d0ca26324de5377bcf24dbee707dce61806eba462a0e159a6"
+    "sha256": "05b23ab15924edd4af17155250e22970b4d5848749129cc045ba3e64c59da479"
   },
   "tested": {
-    "day": "2026-12-29",
+    "day": "2026-12-30",
     "with": "Blender 5.3.0",
-    "code": "eef99b6596fac24f",
-    "seen": "From the lit dot the white spreads to its neighbours with an uneven edge, until the whole field is awake. The amber dot stays visible"
+    "code": "8e75494e33969b1c",
+    "seen": "Eight pictures, and the share of the picture that knows it, counted in them: 1 % at 1.5 s, 29 % at 3 s, 52 % at 4 s, 98 % at 5 s, with a rough edge. Corrected on 2026-12-30: before, every dot in the picture knew it after 2 s, and nobody saw an edge"
   }
 }
