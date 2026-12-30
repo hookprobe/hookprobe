@@ -51,8 +51,9 @@ CRATE_AREAS = (("os/kernel/site/", {"kernel"}), ("os/kernel/el0-pages/", {"kerne
                # of the host tools, build.rs runs one, g1 runs one, and no check builds the third
                ("tools/build/worker-engine-model/", {"qemu"}), ("tools/build/httplens-parity/", {"kernel"}),
                ("tools/build/htp-probe/", set()),
-               # only the shipped flavours build Neuro: this server, and the crates the kernel links
-               ("os/neuro/el0-neuro/", {"qemu"}), ("os/neuro/", set()), ("tools/fuzz/", {"fuzz"}), ("tools/neuro-research/", {"conductor"}))
+               # g1 tests Neuro's crates; the servers are built only with the kernel, and the graph adds the areas of what it links
+               ("os/neuro/el0-neuro/", {"qemu"}), ("os/neuro/el0-graph/", {"qemu", "device"}), ("os/neuro/neuro-ownnet/", {"rf"}),
+               ("os/neuro/", {"kernel"}), ("tools/fuzz/", {"fuzz"}), ("tools/neuro-research/", {"conductor"}))
 # First match wins. An empty set: only the steps of g0 that always run read the file.
 RULES = (("docs/research/neuro/data/*", {"conductor"}), ("docs/factory/*", {"tools"}), ("docs/adr/*", {"tools"}),
          ("docs/*", set()), ("legacy/*", set()), ("hardware/*", set()), ("assets/*", {"brand"}),
@@ -162,7 +163,8 @@ def unused_edges(root: str) -> dict:
             with open(os.path.join(root, rel), encoding="utf-8") as f:
                 text = "\n".join(ln for ln in f.read().splitlines() if not ln.lstrip().startswith("#"))
             found = [text] if rel.endswith("shipping-features.txt") else \
-                re.findall(r"--features[\"', ]+(?:default=\")?([a-z0-9_,;-]+)", text)
+                re.findall(r"--features[\"', ]+(?:default=\")?([a-z0-9_,;-]+)", text) + \
+                re.findall(r'FEATX="([a-z0-9_,-]+)\$\{FEATX', text)        # mc-e2e.sh: what it adds to every build
             if not found:
                 asked = None
                 break
