@@ -50,7 +50,7 @@ pub mod record;
 pub mod watch;
 
 use heqk_iam::{Author, Desk, Ended, Refusal, Session, Step, Time, Visitor, Waiting, Why, ANSWER_SECS};
-use heqk_idlog::{Change, Head, Log, Memory, Op, Proof, Refused, Role, Site, Touch, MAX_RECORD, OWNER};
+use heqk_idlog::{Change, Head, Log, Memory, Op, Passkey, Proof, Refused, Role, Site, Touch, MAX_RECORD, OWNER};
 use heqk_idstore::{CustomerKey, Kind, Reply, Request, MAX_NAME, SEAL};
 use sha2::{Digest, Sha256};
 use watch::{Finding, Seen, Watch};
@@ -827,6 +827,21 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
         Ok(s)
     }
 
+    /// For the list of people. An admin who has not confirmed it for too long has only the role of a viewer until they do, and has
+    /// to see it for that.
+    fn looks(&mut self, token: &[u8; 32], v: Visitor, time: Time, area: u8) -> Result<Session, No> {
+        let (s, role) = self.session(token, v, time)?;
+        if self.sees(&s, role) {
+            return Ok(s);
+        }
+        self.not_permitted(s.user, area, v, time);
+        Err(No::NotAllowed)
+    }
+
+    fn sees(&self, s: &Session, role: Role) -> bool {
+        role == Role::Admin || self.log.users().any(|u| u == (s.user, Role::Admin))
+    }
+
     /// Somebody asked for something that their role does not allow. `area`: the caller's number for that part of the
     /// product, from 16 on.
     pub fn not_permitted(&mut self, user: u64, area: u8, v: Visitor, time: Time) {
@@ -1082,10 +1097,23 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
         }
     }
 
-    /// The people, their roles, and when each was last confirmed. For admins; the person's own entry is in [`Self::who`].
+    /// The people, their roles, and when each was last confirmed. For admins, also for one who has to confirm the list; the
+    /// person's own entry is in [`Self::who`].
     pub fn people(&mut self, token: &[u8; 32], v: Visitor, time: Time) -> Result<impl Iterator<Item = (u64, Role, u64)> + '_, No> {
-        self.admin(token, v, time, PEOPLE)?;
+        self.looks(token, v, time, PEOPLE)?;
         Ok(self.log.users().map(|(user, role)| (user, role, self.log.confirmed(user).unwrap_or(0))))
+    }
+
+    /// The passkeys of this person, and whether this session came with each: one's own, or anybody's for who may see the list of
+    /// [`people`](Self::people). A change that is still being written is not in it. Whoever is only invited has none.
+    pub fn keys(&mut self, token: &[u8; 32], v: Visitor, person: Option<u64>, time: Time) -> Result<impl Iterator<Item = (Passkey<'_>, bool)> + '_, No> {
+        let (own, role) = self.session(token, v, time)?;
+        let person = person.unwrap_or(own.user);
+        if person != own.user && !self.sees(&own, role) {
+            self.not_permitted(own.user, PEOPLE, v, time);
+            return Err(No::NotAllowed);
+        }
+        Ok(self.log.passkeys(person).map(move |k| (k, own.by(k.id))))
     }
 
     // ------------------------------------------------------------ the record of who did what
@@ -1126,9 +1154,9 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
         Ok(n)
     }
 
-    /// The request for the names from this person on, by an admin.
+    /// The request for the names from this person on, by an admin, also by one who has to confirm the list.
     pub fn ask_names(&mut self, token: &[u8; 32], v: Visitor, from: u64, time: Time, out: &mut [u8]) -> Result<usize, No> {
-        self.admin(token, v, time, NAMES)?;
+        self.looks(token, v, time, NAMES)?;
         Request::Names { tenant: self.tenant, from }.encode(out).ok_or(No::Refused(Why::Space.into()))
     }
 

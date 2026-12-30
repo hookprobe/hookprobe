@@ -277,6 +277,28 @@ fn hardware_keys_only() {
     assert_eq!(d.no(11, CMD_ASK_CHANGE, |w| { w.raw(&ana).u8(OP_HARDWARE_ONLY); }).why, 24); // once is enough
 }
 
+/// The lists of the account page, byte by byte. Not a part of the day.
+#[test]
+fn lists_of_passkeys_and_people() {
+    let mut d = Dev::new();
+    d.begin(START_FIRST);
+    d.run();
+    d.invite(4, 101);
+    d.enrol(1, 101, &pk(11));
+    d.invite(1, 103);
+    d.enrol(3, 103, &Pk { flags: 13, ..pk(13) }); // a passkey that may be copied
+    let ((.., ana), (.., bob)) = (d.sign_in(11, &pk(11), None), d.sign_in(13, &Pk { flags: 13, ..pk(13) }, None));
+    let t = (T0 + 10).to_le_bytes();
+    let line = |flags: u8, id: u8| [&t[..], &[flags, 20, 0], &[id; 20]].concat();
+    assert_eq!(d.ok(11, CMD_KEYS, |w| { w.raw(&ana).u64(0); }), line(KEY_HERE, 11));
+    assert_eq!(d.ok(11, CMD_KEYS, |w| { w.raw(&ana).u64(3); }), line(KEY_COPIES, 13));
+    assert_eq!(d.ok(13, CMD_KEYS, |w| { w.raw(&bob).u64(0); }), line(KEY_HERE | KEY_COPIES, 13));
+    assert_eq!(d.no(13, CMD_KEYS, |w| { w.raw(&bob).u64(1); }).why, 5);
+    assert_eq!(d.ok(11, CMD_PEOPLE, |w| { w.raw(&ana); }), [&person(1, 4)[..], &t[..], &person(3, 1)[..], &t[..]].concat());
+    assert_eq!(d.no(13, CMD_PEOPLE, |w| { w.raw(&bob); }).why, 5);
+    assert_eq!(d.call(11, CMD_KEYS, |w| { w.raw(&ana); }).0, ST_BAD_INPUT);
+}
+
 /// Not a part of the day either: in with the touch that enrolled, and another owner key.
 #[test]
 fn one_touch_less_and_a_new_owner_key() {

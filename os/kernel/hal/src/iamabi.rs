@@ -113,6 +113,15 @@ pub const CMD_NOT_PERMITTED: u32 = 23;
 pub const CMD_ENTER: u32 = 24;
 /// -> the owner key that counts now, `key[32]` (nothing: not known yet). `CMD_START` always takes the first one.
 pub const CMD_OWNER: u32 = 25;
+/// `token[32] user:u64` (0: oneself; somebody else's only for who may ask `CMD_PEOPLE`) -> for each passkey `added:u64 flags:u8
+/// len:u16 id`
+pub const CMD_KEYS: u32 = 26;
+/// This session came with it.
+pub const KEY_HERE: u8 = 1;
+/// It may be copied between devices.
+pub const KEY_COPIES: u8 = 2;
+/// `token[32]` -> for each person `user:u64 role:u8 confirmed:u64`, for an admin, also for one who has to confirm the list
+pub const CMD_PEOPLE: u32 = 27;
 /// Self-test only: a crash on purpose, after the state was touched.
 pub const CMD_SELFTEST_FAULT: u32 = 99;
 

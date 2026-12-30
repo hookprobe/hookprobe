@@ -268,6 +268,17 @@ struct Stored {
     public_key: [u8; 64],
     device_bound: bool,
     counter: u32,
+    added: u64,
+}
+
+/// A passkey as its owner sees it in a list.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Passkey<'a> {
+    pub id: &'a [u8],
+    /// When the person added it, in seconds since 1970.
+    pub added: u64,
+    /// It says that it cannot be copied to another device.
+    pub device_bound: bool,
 }
 
 impl Stored {
@@ -415,6 +426,11 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
     /// The ids of a person's passkeys, as far as the chain has been read.
     pub fn keys(&self, user: u64) -> impl Iterator<Item = &[u8]> {
         self.keys_of(user).map(Stored::id)
+    }
+
+    /// The same with what a page shows about each of them.
+    pub fn passkeys(&self, user: u64) -> impl Iterator<Item = Passkey<'_>> {
+        self.keys_of(user).map(|k| Passkey { id: k.id(), added: k.added, device_bound: k.device_bound })
     }
 
     /// Would this be a permitted next change, once somebody proves it? Ask before asking a person to touch their key.
@@ -750,12 +766,12 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
                 *slot = Some(User { number: c.number, role, lent: None, invite: Some((key, until)), confirmed: c.time, opened: (c.author, c.time), was_admin: None, own: (0, 0) });
             }
             Op::Enrol { key } => {
-                self.store(c.author, &key)?;
+                self.store(c.author, &key, c.time)?;
                 self.edit(c.author, |u| u.invite = None);
             }
             Op::AddKey { key } => {
                 let own = self.own_change(c)?;
-                self.store(c.author, &key)?;
+                self.store(c.author, &key, c.time)?;
                 self.edit(c.author, |u| u.own = own);
             }
             Op::RemoveKey { user, id } => {
@@ -799,13 +815,14 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
             u.own.0 = u.own.0.min(now);
             u.invite = u.invite.filter(|(_, until)| until.saturating_sub(now) <= MAX_INVITE_SECS);
         }
+        self.keys.iter_mut().flatten().for_each(|k| k.added = k.added.min(now));
     }
 
-    fn store(&mut self, user: u64, key: &Key) -> Result<(), Refused> {
+    fn store(&mut self, user: u64, key: &Key, added: u64) -> Result<(), Refused> {
         let slot = self.keys.iter_mut().find(|k| k.is_none()).ok_or(Refused::Full)?;
         let mut id = [0; MAX_CREDENTIAL_ID];
         id.get_mut(..key.id.len()).ok_or(Refused::Malformed)?.copy_from_slice(key.id);
-        *slot = Some(Stored { user, len: key.id.len(), id, public_key: key.public_key, device_bound: key.device_bound, counter: 0 });
+        *slot = Some(Stored { user, len: key.id.len(), id, public_key: key.public_key, device_bound: key.device_bound, counter: 0, added });
         Ok(())
     }
 

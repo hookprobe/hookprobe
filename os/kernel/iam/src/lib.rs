@@ -180,6 +180,11 @@ impl Session {
         Some(Session { tenant: change.tenant, user: change.author, key: hash(key.id), began: time.up, used: time.up })
     }
 
+    /// Did this passkey sign in?
+    pub fn by(&self, id: &[u8]) -> bool {
+        hash(id) == self.key
+    }
+
     /// Seconds since the sign-in. A clock that went back: for ever.
     pub fn age(&self, time: Time) -> u64 {
         time.up.checked_sub(self.began).unwrap_or(u64::MAX)
@@ -192,7 +197,7 @@ impl Session {
             return Err(Ended::Person);
         }
         let role = log.role(self.user, clock).ok_or(Ended::Person)?;
-        if !log.keys(self.user).any(|id| hash(id) == self.key) {
+        if !log.keys(self.user).any(|id| self.by(id)) {
             return Err(Ended::Key);
         }
         let (most, unused) = limits(role);

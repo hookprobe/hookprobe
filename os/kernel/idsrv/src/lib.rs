@@ -267,6 +267,21 @@ impl Srv {
                 has(r.end())?;
                 w.u8(h.resume(&signature) as u8);
             }
+            CMD_KEYS => {
+                let (token, user) = (has(r.arr())?, has(r.u64())?);
+                has(r.end())?;
+                for (k, here) in h.keys(&token, v, (user != 0).then_some(user), time)? {
+                    let copies = if k.device_bound { 0 } else { KEY_COPIES };
+                    w.u64(k.added).u8(copies | if here { KEY_HERE } else { 0 }).var(k.id);
+                }
+            }
+            CMD_PEOPLE => {
+                let token = has(r.arr())?;
+                has(r.end())?;
+                for (user, role, confirmed) in h.people(&token, v, time)? {
+                    w.u64(user).u8(role as u8).u64(confirmed);
+                }
+            }
             CMD_NOT_PERMITTED => {
                 let (user, area) = (has(r.u64())?, has(r.u8())?);
                 has(r.end())?;
