@@ -75,8 +75,8 @@ fn end(tenant: u16, at: u64, starts: u32) -> Place {
     });
     p
 }
-fn chapter(tenant: u16, from: u64, to: u64) -> Chapter<'static> {
-    Chapter { tenant, sources: tenant as u8, from, to, first: (tenant != 3).then_some(to * 10), segments: &[], notes: &[], end: if tenant == 3 { Place::default() } else { end(tenant, to, (to % 3) as u32) } }
+fn chapter(tenant: u16, from: u64, to: u64) -> Chapter {
+    Chapter { tenant, sources: tenant as u8, from, to, first: (tenant != 3).then_some(to * 10), end: if tenant == 3 { Place::default() } else { end(tenant, to, (to % 3) as u32) } }
 }
 /// Bytes that say whose they are.
 fn bytes(tenant: u16, to: u64, len: usize) -> Vec<u8> {
@@ -145,6 +145,14 @@ fn what_does_not_follow_is_refused_and_changes_nothing() {
     let thing = c.rows()[0].thing;
     assert_eq!(c.replace(&mut d, thing, None, &[0; 9 * PAGE + 1]), Err(CatalogueError::Room));
     assert_eq!((&d.things, c.rows()), (&before, &rows[..]));
+    // bytes that are no chapter are never passed by; ones that are, by their times; and a new one has times of its own
+    assert_eq!(c.rows()[0].times.undated, 1);
+    let mut small = [0; 200];
+    let used = write_body(&[], &[Note::Restarts(1, (3, 4))], &mut small).unwrap();
+    c.replace(&mut d, thing, None, &small[..used]).unwrap();
+    let t = C::open(&mut d, 10, None).unwrap().rows()[0].times;
+    assert_eq!((t.first, t.last, t.undated, c.rows()[0].times), (3, 4, 0, t));
+    let thing = c.rows()[0].thing;
     // and all of it may be used
     c.replace(&mut d, thing, Some(77), &[0; 9 * PAGE]).unwrap();
     assert_eq!((c.rows()[0].first, c.rows()[1].first), (Some(77), Some(50)));
@@ -340,7 +348,7 @@ fn a_damaged_catalogue() {
             for by in [1, 0x80] {
                 of += 1;
                 let no = damaged(&|t| t.get_mut(&key).unwrap()[at] ^= by).is_some();
-                let used = match key { (0, _) => 48, (_, 0) => 51 * 80, _ => 9 * 80 };
+                let used = match key { (0, _) => 48, (_, 0) => 42 * 96, _ => 18 * 96 };
                 assert!(no || at < used, "{key:?} {at}: a byte that means nothing");
                 refused += usize::from(no);
             }
@@ -349,9 +357,9 @@ fn a_damaged_catalogue() {
     }
     println!("{refused} of {of} refused");
     // by hand: the end of the head and of the list; two chapters in one place; the wrong order; a place not yet given out
-    let row = |t: &Things, i: usize| -> [u8; 80] { t[&(list, 0)][i * 80..][..80].try_into().unwrap() };
-    let set = |t: &mut Things, i: usize, at: usize, v: u64| t.get_mut(&(list, i as u64 / 51)).unwrap()[i % 51 * 80 + at..][..8].copy_from_slice(&v.to_le_bytes());
-    let cases: [(&str, &dyn Fn(&mut Things)); 10] = [
+    let row = |t: &Things, i: usize| -> [u8; 96] { t[&(list, 0)][i * 96..][..96].try_into().unwrap() };
+    let set = |t: &mut Things, i: usize, at: usize, v: u64| t.get_mut(&(list, i as u64 / 42)).unwrap()[i % 42 * 96 + at..][..8].copy_from_slice(&v.to_le_bytes());
+    let cases: [(&str, &dyn Fn(&mut Things)); 12] = [
         ("head", &|t| t.get_mut(&(0, 0)).unwrap()[4_095] = 1),
         ("name", &|t| t.get_mut(&(0, 0)).unwrap()[0] = 1),
         ("same place", &|t| { let v = u64::from_le_bytes(row(t, 0)[..8].try_into().unwrap()); set(t, 1, 0, v) }),
@@ -360,13 +368,15 @@ fn a_damaged_catalogue() {
         ("too high a place", &|t| set(t, 1, 0, 1 << 40)),
         ("begins too early", &|t| set(t, 2, 8, 0)),
         ("no pages", &|t| set(t, 58, 8, 30)),
+        ("no pages in the first one", &|t| set(t, 0, 8, 1)),
+        ("not in the order they were sealed", &|t| { let (a, b) = (row(t, 1), row(t, 2)); let p = t.get_mut(&(list, 0)).unwrap(); p[96..192].copy_from_slice(&b); p[192..288].copy_from_slice(&a) }),
         ("ends after the end", &|t| set(t, 59, 16, 31)),
         ("ends before an earlier one", &|t| set(t, 0, 16, 20)),
     ];
     for (name, f) in cases {
         assert_eq!(damaged(f), Some(CatalogueError::Damaged), "{name}");
     }
-    assert_eq!(damaged(&|t| set(t, 1, 72, 1 << 62)), Some(CatalogueError::Damaged), "a time difference that cannot be");
+    assert_eq!(damaged(&|t| set(t, 1, 88, 1 << 62)), Some(CatalogueError::Damaged), "a time difference that cannot be");
     assert_eq!(damaged(&|t| t.get_mut(&(0, 0)).unwrap()[8..16].fill(0)), Some(CatalogueError::Damaged), "no list");
     assert_eq!(damaged(&|t| { let h = t.get_mut(&(0, 0)).unwrap(); h[8..16].fill(0); h[32] = 0 }), Some(CatalogueError::Damaged), "no list and no chapters, but sealed pages");
     // chapters of two tenants that do not end together
@@ -376,7 +386,7 @@ fn a_damaged_catalogue() {
     add(&mut two, &mut e, 10, None, &[(1, 1), (2, 1)]).unwrap();
     f.things = e.things.clone();
     let at = *f.names().iter().find(|n| **n != 0 && two.rows().iter().all(|r| r.thing != **n)).unwrap();
-    f.things.get_mut(&(at, 0)).unwrap()[3 * 80 + 16] = 9;
+    f.things.get_mut(&(at, 0)).unwrap()[3 * 96 + 16] = 9;
     assert_eq!(C::open(&mut f, 9, None).err(), Some(CatalogueError::Damaged), "ends before an earlier one of somebody else");
     let next = |t: &mut Things, v: u64| t.get_mut(&(0, 0)).unwrap()[16..24].copy_from_slice(&v.to_le_bytes());
     assert_eq!(damaged(&|t| next(t, u64::MAX)), Some(CatalogueError::Damaged), "no place would be left");
@@ -468,6 +478,20 @@ fn a_chapter_as_bytes() {
             out[at] ^= by;
         }
     }
+    // what a question may pass it by for
+    let mut times = |segments: &[&[u8]], notes: &[Note]| {
+        let used = write_body(segments, notes, &mut out).unwrap();
+        let t = Body::open(&out[..used]).unwrap().times();
+        (t.first, t.last, t.undated)
+    };
+    assert_eq!(times(&[], &[]), (u64::MAX, 0, 0), "nothing: never needed");
+    assert_eq!(times(&[&one], &[]), (1, 1, 0));
+    assert_eq!(times(&[&one], &[Note::Restarts(3, (4, 5))]), (1, 5, 0));
+    assert_eq!(times(&[], &[Note::Loss(loss, Some((9, 7))), Note::Many(many, Some((6, 8)))]), (6, 9, 0));
+    for n in [Note::Loss(loss, None), Note::Many(many, None), Note::Damaged] {
+        assert_eq!(times(&[&one], &[n]), (1, 1, 1));
+    }
+    assert_eq!(times(&[&one, &one[1..]], &[]), (1, 1, 1), "a segment that cannot be read");
     let empty = write_body(&[], &[], &mut out).unwrap();
     assert_eq!((empty, Body::open(&out[..16]).unwrap().notes().count()), (16, 0));
 }

@@ -55,7 +55,7 @@ There is no recording of a device that relays strangers' traffic, ours or anyone
 
 - **Shown:** frames and DNS answers reach two of the three counters through the router's packet path, over IPv4 and IPv6; the limits fire on an attack and stay quiet on the look-alikes we thought of.
 - **Not shown:** anything on a board; how many real devices get the class; whether real thefts look like the made-up ones; the third counter.
-- **One figure not understood:** at the first report the counter line read "device-days on guard 15", where the made-up device had been on guard for two days. The replay runs a recording more than once, which may explain it; it was not followed up. It is a figure for the bench's reading, not part of any limit.
+- **One figure, explained afterwards:** at the first report the counter line read "device-days on guard 15", where the made-up device had been on guard for two days. The figure is the total over all devices, and the replay runs the eight recordings side by side, each from its own start: eight devices on their first day on guard and seven on their second make 15. The hourly lines show it growing 8, 9, 12, 14, then 16 after the reports, and 24 at the end (eight devices, three days). So the cases' dates, set a week apart in the tool, play no part. It is a figure for the bench's reading, not part of any limit.
 - The cases can be run again for any kernel: build the replay with `--features netsvc,securechannel,detbench,devcounts`, give the addresses 10.99.0.x the class, replay the image that `newplace_cases.py make` prints, and `newplace_cases.py check` the console.
 
 ## 7. For the kernel session, as information

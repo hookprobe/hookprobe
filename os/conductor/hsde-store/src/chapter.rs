@@ -10,7 +10,7 @@
 
 use crate::intake::{Clock, Loss, Many, SOURCES};
 use crate::log::{get, put, u32_at, u64_at, Entry, Log, LogError, Page, Store, ENTRY};
-use crate::segment::{Numbered, Segment, SegmentError};
+use crate::segment::{Numbered, Segment, SegmentError, Times};
 
 /// Something that an answer has to tell, with the first and last time it may lie at, in milliseconds since 1970. `None`: nobody
 /// can say when.
@@ -42,6 +42,8 @@ const NO_TIME: i128 = i128::MIN + 1;
 pub(crate) const PLACE: usize = 28;
 
 impl Place {
+    pub(crate) const NONE: Place = Place { last: None, offset: None, open: 0 };
+
     /// | 0..4 | 4..12 | 12..28 |
     /// |---|---|---|
     /// | restarts | last | offset, or why there is none |
@@ -104,9 +106,9 @@ impl Place {
     }
 }
 
-/// A sealed stretch of the log, of one tenant.
+/// A sealed stretch of the log, of one tenant. Its segments and notes are what the caller made of what the [`Sealer`] gave.
 #[derive(Clone, Copy, Debug)]
-pub struct Chapter<'a> {
+pub struct Chapter {
     pub tenant: u16,
     /// The sources whose losses are in the notes, a bit for each.
     pub sources: u8,
@@ -115,8 +117,6 @@ pub struct Chapter<'a> {
     pub to: u64,
     /// The time of its first event that has one.
     pub first: Option<u64>,
-    pub segments: &'a [Segment<'a>],
-    pub notes: &'a [Note],
     /// How the log goes on after it.
     pub end: Place,
 }
@@ -179,9 +179,8 @@ impl Sealer {
         Ok(())
     }
 
-    /// The chapter, with the segments and notes that the caller made of what it was given.
-    pub fn end<'a>(self, segments: &'a [Segment<'a>], notes: &'a [Note]) -> Chapter<'a> {
-        Chapter { tenant: self.tenant, sources: self.sources, from: self.from, to: self.page, first: self.first, segments, notes, end: self.place }
+    pub fn end(self) -> Chapter {
+        Chapter { tenant: self.tenant, sources: self.sources, from: self.from, to: self.page, first: self.first, end: self.place }
     }
 }
 
@@ -262,12 +261,29 @@ impl<'a> Body<'a> {
         open().ok_or(SegmentError::Damaged)
     }
     pub fn segments(&self) -> impl Iterator<Item = Result<Segment<'a>, SegmentError>> + use<'a> {
-        let mut rest = self.segments;
-        self.lengths.iter().map(move |l| {
-            let (this, after) = rest.split_at_checked(u32::from_le_bytes(*l) as usize).ok_or(SegmentError::Damaged)?;
-            rest = after;
-            Segment::open(this)
+        let (body, mut at) = (*self, (0, 0));
+        core::iter::from_fn(move || {
+            let (segment, next) = body.segment(at)?;
+            at = next;
+            Some(segment)
         })
+    }
+    /// The segment at a place, and the next place. The first one is at `(0, 0)`.
+    #[allow(clippy::type_complexity)]
+    pub fn segment(&self, (i, from): (usize, usize)) -> Option<(Result<Segment<'a>, SegmentError>, (usize, usize))> {
+        // `open` has added the lengths up
+        let to = from.checked_add(u32::from_le_bytes(*self.lengths.get(i)?) as usize)?;
+        Some((self.segments.get(from..to).ok_or(SegmentError::Damaged).and_then(Segment::open), (i + 1, to)))
+    }
+    /// The times of everything in it, also of what its notes tell. What cannot be read counts as something without a time.
+    pub fn times(&self) -> Times {
+        let unknown = Times { undated: 1, ..Times::NONE };
+        let segments = self.segments().map(|s| s.map_or(unknown, |s| s.times));
+        let notes = self.notes().map(|n| match n {
+            Ok(Note::Loss(_, Some(t)) | Note::Many(_, Some(t)) | Note::Restarts(_, t)) => Times { first: t.0.min(t.1), last: t.1.max(t.0), undated: 0 },
+            _ => unknown,
+        });
+        segments.chain(notes).fold(Times::NONE, Times::join)
     }
     pub fn notes(&self) -> impl Iterator<Item = Result<Note, SegmentError>> + use<'a> {
         self.notes.iter().map(|n| Note::read(n).ok_or(SegmentError::Damaged))
