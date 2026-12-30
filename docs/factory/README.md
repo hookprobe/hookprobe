@@ -1142,15 +1142,18 @@ What connects them is a chain (ADR 0084 Amendment A7):
 code  ->  claim  ->  film, picture, page  ->  people
   ^         |                 |
   +---------+-----------------+   what is changed, loose, missing or new comes back
+  |
+  +--->  guide: the steps that people follow
 ```
 
 | When | What happens | Where |
 |---|---|---|
-| Code changes | The pull request is told which claims, films and techniques it touches. It fails only if named code is gone | gate g0, step "connections" |
+| Code changes | The pull request is told which claims, films, techniques and guides it touches. It fails only if named code is gone | gate g0, step "connections" |
 | A claim changes | The same, for everything that uses it. Its proof must be there (rule K3) | gate g0 |
 | A new claim | It needs the code that makes it true, or the reason why no single place does | [`connections.json`](connections.json) |
+| A guide is written | Name the code that its steps stand on, under `guides`, with the day of the comparison. No gate asks for it | [`connections.json`](connections.json) |
 | A film, picture or page is made | It takes approved claims, and a scene names its proof (ADR 0096 D5): code that it names must be there | gate g0 |
-| Every week | Approved films whose proof changed; claims whose code changed since somebody last compared, and techniques of the motion library that show something which changed (one issue a month for both) | `factory-watch.yml` |
+| Every week | Approved films whose proof changed; claims whose code changed since somebody last compared, and techniques of the motion library that show something which changed, and guides whose code changed (one issue a month for all) | `factory-watch.yml` |
 | Every month | What hangs together and what hangs loose, in both directions | the report, section 10 |
 
 ```
@@ -1161,6 +1164,7 @@ python3 -I tools/factory/links.py check --base origin/main   # what my change to
 
 **When g0 says that code is gone:** correct the line it names in `connections.json`. If the product no longer does this, the claim is
 not true either: say so in the pull request, and the brand side withdraws it.
+**When it names a guide:** do the steps, or read them against the code. Then set its `checked` in `connections.json` to today.
 **When the monthly issue names a claim:** compare the sentence with the code. Still true: set `checked` in its record to today. Not true: propose a new
 record, and look at each film, picture and page beside it.
 

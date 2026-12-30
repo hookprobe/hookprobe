@@ -1,22 +1,24 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
-"""What holds the software, the brand and the films together: code -> claim -> film, picture, page. No model in here.
+"""What holds the software, the brand and the films together: code -> claim -> film, picture, page, and code -> guide. No model in here.
 
     links.py check   --root DIR [--base REF]   gate g0. A claim about us names the code that makes it true, and that code is
                                                there. With REF it also tells what the change touches further down the line;
                                                that part never fails
-    links.py claims  --root DIR --month M      claims whose code changed since somebody last compared them, and techniques of the
-                                               motion library that show something which changed (a finding for watch.py file)
+    links.py claims  --root DIR --month M      claims and guides whose code changed since somebody last compared them, and techniques
+                                               of the motion library that show something which changed (a finding for watch.py file)
     links.py figures --root DIR                the same connections as numbers, for section 10 of the monthly report
     links.py show    --root DIR [ID]           the chain of one claim, or of all
     links.py news    --root DIR [--days N]     new tests and new runs on the device that no claim names: what we could say or show next
+    links.py since   --root DIR --list FILE    for a list of guides kept elsewhere ({page: {"compared": COMMIT, "code": [FILE:NAME]}}):
+                                               which of the named code is not what it was at COMMIT, as JSON
 
 It reads what is there already: the claims, assets, pages and productions in brand/records/ (ADR 0091), the films in
-brand/films/ (ADR 0096), the tests of os/kernel/validate.sh. Its own file is docs/factory/connections.json: for each claim
-the code, as `file:name`. The name is looked for anywhere in the file, so moving a function inside it changes nothing.
+brand/films/ (ADR 0096), the tests of os/kernel/validate.sh. Its own file is docs/factory/connections.json: for each claim,
+and for each guide whose steps stand on it, the code as `file:name`. The name is looked for anywhere in the file, so moving a function inside it changes nothing.
 A comparison ignores lines that hold only a comment.
 
-That code has changed does not say that a claim or a film is wrong. A person looks.
+That code has changed does not say that a claim, a guide or a film is wrong. A person looks.
 
 Exit: 0 nothing wrong; 1 findings of `check`, or an error, said on stderr.
 """
@@ -39,6 +41,7 @@ CLAIMS, FILMS, MOVES, GATE, RUNS = "brand/records/claims/", "brand/films/", "bra
 NO_CODE = ("Planned", "Read at the source", "Retired")      # nothing of ours is there yet, somebody else's product, or gone
 LIVE = ("draft", "review", "approved", "published", "restricted")
 REF_RX = re.compile(r"(?:os|tools|onboarding)/[A-Za-z0-9_./-]+:[A-Za-z_][A-Za-z0-9_]*")
+DAY_RX = re.compile(r"20\d\d-\d\d-\d\d")
 ROW_RX = re.compile(r'^\s*"[^"|]+\|(\[[^\]|]+\] PASS)\|impl\|[^|]*\|(.*?)"?$', re.M)
 DECLARED = r"^\s*(?:export |default |pub(?:\([a-z]+\))? |async |unsafe )*(?:fn|struct|enum|union|trait|mod|const|static|type|function|class)\s+(?:mut\s+)?{}\b"
 CODE = ("os/kernel/", "os/mission-control/src/")          # where a name that has moved is looked for
@@ -96,12 +99,22 @@ def films(root):
     return out
 
 
-def table(root):
+def table(root, part="claims"):
+    """`claims`: {claim: [FILE:NAME] or {"none": why}}. `guides`: {file: {"checked": day, "code": [FILE:NAME]}}."""
     with open(os.path.join(root, MAP), encoding="utf-8") as fh:
         doc = json.load(fh)
-    if doc.get("schema") != 1 or not isinstance(doc.get("claims"), dict):
+    if doc.get("schema") != 1 or not isinstance(doc.get("claims"), dict) or not isinstance(doc.get("guides", {}), dict):
         raise ValueError(f"{MAP} is not in the expected form")
-    return doc["claims"]
+    return doc.get(part, {})
+
+
+def guides(root):
+    """{guide: [FILE:NAME]}, of the entries that are in form; `problems` names the others."""
+    return {g: e["code"] for g, e in table(root, "guides").items() if isinstance(e, dict) and named(e.get("code"))}
+
+
+def named(code):
+    return isinstance(code, list) and bool(code) and all(isinstance(r, str) and REF_RX.fullmatch(r) and ".." not in r for r in code)
 
 
 # ---------------------------------------------------------------- the chain
@@ -213,15 +226,27 @@ def problems(root):
             out.append(f"{MAP}: there is no claim {name}")
         if isinstance(entry, dict) and set(entry) == {"none"} and str(entry["none"]).strip():
             continue
-        if not isinstance(entry, list) or not entry or not all(isinstance(r, str) and REF_RX.fullmatch(r) and ".." not in r for r in entry):
+        if not named(entry):
             out.append(f"{MAP}: {name} is a list of FILE:NAME, or {{\"none\": \"why\"}}")
             continue
-        for ref in entry:
-            if code(read, ref) is None:
-                there = [f for f in moved(root, ref.split(":")[1]) if f != ref.split(":")[0]]
-                hint = f" Probably now {there[0]}:{ref.split(':')[1]}" if len(there) == 1 else f" The name is in {', '.join(there[:3])}" if there else ""
-                out.append(f"{MAP}: {name} names {ref}, which is not there any more.{hint or ' Name what does its work now'}"
-                           f". If the product no longer does this, {CLAIMS}{name}.json is not true either")
+        out += [f"{g}. If the product no longer does this, {CLAIMS}{name}.json is not true either" for g in gone(root, read, name, entry)]
+    for name, entry in table(root, "guides").items():
+        if not name.endswith(".md") or ".." in name or read(name) is None:
+            out.append(f"{MAP}: there is no guide {name}")
+        if not isinstance(entry, dict) or set(entry) != {"checked", "code"} or not DAY_RX.fullmatch(str(entry["checked"])) or not named(entry["code"]):
+            out.append(f"{MAP}: the guide {name} has \"checked\", the day when somebody last compared it, and \"code\", a list of FILE:NAME")
+            continue
+        out += [f"{g}. Then read the guide again: does the step still work?" for g in gone(root, read, name, entry["code"])]
+    return out
+
+
+def gone(root, read, name, entry):
+    out = []
+    for ref in entry:
+        if code(read, ref) is None:
+            there = [f for f in moved(root, ref.split(":")[1]) if f != ref.split(":")[0]]
+            hint = f" Probably now {there[0]}:{ref.split(':')[1]}" if len(there) == 1 else f" The name is in {', '.join(there[:3])}" if there else ""
+            out.append(f"{MAP}: {name} names {ref}, which is not there any more.{hint or ' Name what does its work now'}")
     return out
 
 
@@ -255,6 +280,10 @@ def touched(root, base):
                     if f in changed and (code(old, f"{f}:{n}") != code(new, f"{f}:{n}") if n else old(f) != new(f))]
             if rows:
                 out.append(f"film {name}: {'; '.join(rows)}")
+    for name, entry in guides(root).items():
+        why = [r.split(":")[1] for r in entry if r.split(":")[0] in changed and code(old, r) not in (None, code(new, r))]
+        if why and name not in changed:
+            out.append(f"guide {name} ({', '.join(why)}): do its steps still work?")
     show = collections.defaultdict(list)                 # one line for each thing: ten techniques can show the same device
     for name, things in moves(root).items():
         for what, value in things.items():
@@ -319,13 +348,38 @@ def changed_claims(root):
     return out
 
 
+def changed_guides(root):
+    """[(guide, [names whose code is not what it was when somebody last compared])]. Whoever compares sets `checked` in the map."""
+    new, out = disk(root), []
+    for name, entry in guides(root).items():
+        looked, noted = history(root, MAP, field("guides", name, ("checked",))), history(root, MAP, field("guides", (name,)))
+        rows = [r for r in entry if (then := code(at(root, looked), r) or code(at(root, noted), r)) is not None and then != code(new, r)] if looked else []
+        if rows:
+            out.append((name, rows))
+    return out
+
+
+def since(root, path):
+    """The same for guides that are kept elsewhere: {guide: {"changed": [...]}}, or {"error": why}. The list names the commit that each was compared with."""
+    with open(path, encoding="utf-8") as fh:
+        doc, new, out = json.load(fh), disk(root), {}
+    for name, entry in doc["guides"].items():
+        if not re.fullmatch(r"[0-9a-f]{40}", str(entry.get("compared"))) or not named(entry.get("code")):
+            out[name] = {"error": "needs \"compared\", a full commit id, and \"code\", a list of FILE:NAME"}
+            continue
+        then = at(root, entry["compared"])
+        lost = [r for r in entry["code"] if code(then, r) is None]
+        out[name] = {"error": f"not at {entry['compared'][:9]}: {', '.join(lost)}"} if lost else {"changed": [r for r in entry["code"] if code(then, r) != code(new, r)]}
+    return out
+
+
 def where(ref):
     file, name = ref.split(":")
     return f"`{find.safe(name)}` in `{find.safe(file, 120)}`"
 
 
 def claims_finding(root, month):
-    rows, claims, on, drawn = changed_claims(root), records(root, "claims"), users(root), changed_moves(root)
+    rows, claims, on, drawn, read = changed_claims(root), records(root, "claims"), users(root), changed_moves(root), changed_guides(root)
     clean = lambda t: find.docs_fix.plain(t, 200).replace("|", "/").replace("`", "'")  # noqa: E731
     body = []
     if rows:
@@ -338,12 +392,16 @@ def claims_finding(root, month):
         body += ["**The motion library shows something that has changed since it was drawn.**", "", "| Technique | What changed |", "|---|---|",
                  *(f"| `{find.safe(n)}` | {clean(', '.join(what))} |" for n, what in drawn[:SHOWN]),
                  "", "Draw the example again and look. If it is still right, `tested` in its record says so.", ""]
+    if read:
+        body += ["**A guide tells people to do something, and the code behind its steps has changed.**", "", "| Guide | The code that changed |", "|---|---|",
+                 *(f"| `{find.safe(n, 120)}` | {', '.join(where(r) for r in refs)} |" for n, refs in read[:SHOWN]),
+                 "", f"Do the steps still work? Correct the guide if not. Then set its `checked` in `{MAP}` to today.", ""]
     if not body:
         return []
-    left = max(len(rows) - SHOWN, 0) + max(len(drawn) - SHOWN, 0)
+    left = sum(max(len(part) - SHOWN, 0) for part in (rows, drawn, read))
     body += [(f"{left} more are not in the tables. " if left else "") + "`python3 -I tools/factory/links.py claims` compares them, without a model, and files at most one issue a month."]
     return [{"id": find.finding_id("claims", MAP, month), "body": body,
-             "title": f"brand and films: the product behind {len(rows)} sentence(s) and {len(drawn)} technique(s) has changed ({month})"}]
+             "title": f"brand and films: the product behind {', '.join(f'{len(part)} {word}(s)' for part, word in ((rows, 'sentence'), (drawn, 'technique'), (read, 'guide')) if part)} has changed ({month})"}]
 
 
 def new_proof(root, days, today=None):
@@ -364,6 +422,7 @@ def figures(root, days=31):
     ours = [n for n in claims if needs_code(claims[n])]
     scenes = [(f, s) for f, film in shows.items() for s in film.get("scenes") or []]
     return {"claims": len(ours), "with_code": sum(bool(refs(given.get(n))) for n in ours), "changed": [n for n, _ in changed_claims(root)], "redraw": [n for n, _ in changed_moves(root)],
+            "guides": len(guides(root)), "reread": [n for n, _ in changed_guides(root)],
             "unused": sorted(n for n in ours if n not in on),
             "films": dict(collections.Counter(f.get("state", "?") for f in shows.values())),
             "scenes": len(scenes), "loose": [f"{f}/{s.get('id', '?')}" for f, s in scenes if not s.get("proof")],
@@ -397,7 +456,7 @@ def check(root, base):
             rows = []
             print(f"what this change touches further down the line: not checked ({find.docs_fix.plain(e, 200)})")
         if rows:
-            print(f"\nThis change touches {len(rows)} thing(s) that the brand or a film stands on. Nothing fails for that. Is each still true?")
+            print(f"\nThis change touches {len(rows)} thing(s) that the brand, a film or a guide stands on. Nothing fails for that. Is each still true?")
             print("\n".join(f"  {r}" for r in rows))
             if os.environ.get("GITHUB_ACTIONS") == "true":
                 text = "\n".join(rows[:SHOWN]).replace("%", "%25").replace("\n", "%0A")
@@ -408,12 +467,13 @@ def check(root, base):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("check", "claims", "figures", "show", "news"):
+    for name in ("check", "claims", "figures", "show", "news", "since"):
         sub.add_parser(name).add_argument("--root", default=os.path.join(HERE, "..", ".."))
     sub.choices["check"].add_argument("--base", default="")
     sub.choices["claims"].add_argument("--month", required=True)
     sub.choices["show"].add_argument("id", nargs="?")
     sub.choices["news"].add_argument("--days", type=int, default=31)
+    sub.choices["since"].add_argument("--list", required=True)
     a = ap.parse_args(argv)
     try:
         if a.cmd == "check":
@@ -423,6 +483,8 @@ def main(argv=None):
         elif a.cmd == "news":
             new = new_proof(a.root, a.days)
             print("\n".join([f"{k}  {find.docs_fix.plain(v, 160)}" for k, v in new["tests"].items()] + new["runs"]))
+        elif a.cmd == "since":
+            print(json.dumps(since(a.root, a.list)))
         elif a.cmd == "figures":
             print(json.dumps(figures(a.root)))
         else:
