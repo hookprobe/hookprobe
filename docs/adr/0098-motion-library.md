@@ -122,14 +122,18 @@ they looked like the first draft, and then that they did not like the look. The 
    its light, and `library.py render` draws it that way. `film_kit.py`, `film_examples.py` and the fingerprint of every approved entry are as they were.
 5. **A cut is asked for its speed.** `library.py review` measures a film on its own stage, does not take a cut for a movement, and says when a shot is cut while its camera has nearly stopped.
 6. **The operator saw the test film and said that it fits.** `one-light-at-night` is tested, from sixteen of its pictures and from numbers.
-7. **Nothing is approved by this.** `light` is proposed, and the approval of the entry is a decision of its own.
+7. **The device has a light of its own.** The operator saw one still of the device beside the picture of today's film, said that it fits, and asked for it to be built in. `light.bench` has the same
+   rules and other numbers: the camera, the device and the lamp are on one line, the lamp stands higher than the angle at which the lid would mirror it into the lens, and there is one lamp, because a
+   second one changed nothing. The example is [`device-at-night`](../../brand/records/techniques/device-at-night.json), tested from eight of its pictures and from numbers. Its amber dot is our sign and no lamp of the device, so it says
+   "Illustration". The operator saw the film and said that it fits.
+8. **Nothing is approved by this.** `light` is proposed, and the approval of an entry is a decision of its own.
 
 ## Open for the operator
 
 1. **The other techniques:** ten are tested and wait for a yes, one by one. We propose to drop `cause-to-effect`: the device does not know what led to what.
 2. **Light in the air** (`light-in-air`) meets our rule against glow. It stays an idea until the operator says if such light is allowed for hardware.
-3. **The approved films keep the light they have.** One of them in the light of 2026-12-30 is another picture, so each needs a new yes. The hardware films need a light of their own first: `night`
-   is built for the dot field.
+3. **The approved films keep the light they have.** One of them in the light of 2026-12-30 is another picture, so each needs a new yes. The device has a light of its own now, `bench`; the approved
+   hardware films are not drawn in it.
 4. **A film drawn by a page alone,** for words, numbers and data. It would be a third way beside the two of 2026-12-29. A trial exists outside the repository; nothing of it is in the engine.
 5. **Three approved films do not keep the new free edge,** and one of them shows two words too briefly: `detection-layers`, `evidence-graph`, `mission-control-reveal`. They stay as they are. A repair
    changes the picture, so it needs a new yes.
