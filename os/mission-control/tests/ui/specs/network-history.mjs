@@ -35,7 +35,7 @@ export default async function (t) {
   const full = { det: 8, device: 3, address: '203.0.113.9', total: 4, others: 2, served: 4, complete: true,
     connections: [rec({ kind: 'tcp', port: 443, count: 12 })], asked: [rec({ kind: 'asked', name: 'cdn.example.net' })],
     names: [rec({ hop: 'named_asked', kind: 'answered', class: 'inferred', name: 'cdn.example.net', asked: true }), rec({ hop: 'named', kind: 'answered', class: 'observed', name: 'example.net', asked: false })] };
-  const none = { det: 6, device: null, address: '198.51.100.1', total: 0, others: 0, connections: [], asked: [], names: [], served: 0, complete: true, note: 'no network history kept for this period' };
+  const none = { det: 6, device: 3, address: '198.51.100.1', total: 0, others: 0, connections: [], asked: [], names: [], served: 0, complete: true, note: 'no network history kept for this period' };
 
   await go('/investigate/incident/', 1800);
   ok(!(await vis(card)), 'preview: no card');
@@ -54,12 +54,15 @@ export default async function (t) {
   ok(fits, 'no row is cut off: the text wraps inside the card');
   ok(await vis(a.locator('text=2 other devices on this network also talk to this address.')), 'how common the address is here');
   ok(await vis(card.locator('[data-address="198.51.100.1"]').locator('text=no network history kept for this period')), 'nothing held: the device’s own sentence');
+  ok(/only since it last started/.test(await card.innerText()), 'the card says how far back it can look');
   ok(!(await vis(card.locator('button, input, a'))), 'it reads only: nothing to press');
 
   await device(true, {});
   ok(await seen(card.locator('text=no longer holds this'), 5000) && (await card.locator('[data-address]').count()) === 0, 'detections the device no longer has: said so');
   await device(true, { 8: { det: 8, device: 3, address: '203.0.113.9', total: null, others: null, connections: [], asked: [], names: [], served: 0, complete: false } });
   ok(await seen(card.locator('text=The device did not answer.'), 5000) && !/Nothing is held|No other device/.test(await card.innerText()), 'the graph server does not answer: not called "nothing is held"');
+  await device(true, { 8: { ...none, det: 8, device: null } });
+  ok(await seen(card.locator('text=cannot tell which device on this network this was'), 5000) && !/no network history kept|No other device/.test(await card.innerText()), 'a source the device cannot name: nothing was looked up, and that is what it says');
   busy = true;
   await device(true, { 8: full });
   ok(await seen(card.locator('text=The device did not answer.'), 5000) && (await card.locator('[data-address]').count()) === 0, 'no answer: said so, nothing invented');

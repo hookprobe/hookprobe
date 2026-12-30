@@ -2,7 +2,7 @@
 
 - **To:** the owner of `os/kernel` (HomePods).
 - **From:** the Mission Control session, for [follow-the-packet.md](follow-the-packet.md).
-- **Date:** 2026-12-29, K8 added 2026-12-30. Line numbers checked against `main` at `97f02fba4`, those of K8 at `2ccad9ce9`.
+- **Date:** 2026-12-29, K8 added and K6 withdrawn 2026-12-30, after the graph server went into the shipping image (#3343). Line numbers checked against `main` at `97f02fba4`, those of K8 at `a7150a205`.
 - **Status:** Request. Not agreed, not started. No kernel file is changed by this.
 - **Aligned with** K-NIR's review (#3312, ADR 0089 A6.3b and A6.3c in #3314) and the Conductor's KR-15.
 
@@ -12,10 +12,10 @@ The page works without any of this and says "not reported" where a field is miss
 |---|---|---|
 | 1 | **K2**, protocol, source port and connection of a detection | K-NIR: it helps the graph most. A guessed join becomes a seen one. It also touches the record that HSDE takes in (KR-15, question 3), so both are better decided once |
 | 2 | **K1**, facts already held on `/api/flows` | The most for the least: every value is already in the NAT table |
-| 3 | **K7**, who else used this address or name | Needs the graph server in the image; goes with that work |
+| 3 | **K7**, who else used this address or name | The graph server is in the image now (#3343), so only the route is missing |
 | 4 | **K8**, sources and numbers that mean the same tomorrow | The page has a way round each part, but no page can bring the address back |
 | 5 | K3, K4, K5 | Each closes one gap in the picture |
-| Last | K6 | Only for the time before the graph routes ship, see there |
+| Last | K6, what is left of it | One flag, see there |
 
 ## K1. Four facts already held, on `/api/flows`
 
@@ -60,13 +60,12 @@ would let the page end a journey at "not sent" instead of "handed out".
 the NAT row, the policy names and the interface names. No new storage. Stated as `"flow_path": true` at the top of
 `/api/capabilities`, so the page asks only a build that has it.
 
-## K6. Class and time on `/api/evidence/graph` edges
+## K6. When `/api/evidence/graph` cut a list
 
-This is KN-5 for the shipping route. `path_json` (`mcstate.rs:1088`) writes `src`, `type`, `dst`. The bench routes already serve class and
-confidence (`graphhost.rs:413`), with the fixed value per kind of edge that the operator decided on 2026-12-22. **If those routes ship soon,
-leave this out.** If not, `class`, `confidence_permille` and `ts` by the same rule would do.
+**The larger part is withdrawn.** We asked for class, confidence and time on this route's edges only for as long as the graph routes did not ship.
+They do since #3343, and they carry class, confidence and the last time.
 
-One small part is worth having either way: the answer cuts its lists without a word, 8 rules and 8 targets for an address (`path_parts`),
+One small part is worth having still: the answer cuts its lists without a word, 8 rules and 8 targets for an address (`path_parts`),
 16 addresses for a rule (`render_graph`). A `"truncated":true` when a list was cut lets the page say "this is all" or "there is more".
 Today it can only say that there may be more. The page asks this route once for each item the operator opens.
 
@@ -83,7 +82,7 @@ Today it can only say that there may be more. The page asks this route once for 
 
 ## K8. Sources and numbers that mean the same tomorrow
 
-Four small parts, each useful alone. The page works around all of them today.
+Five small parts, each useful alone. The page works around all of them today.
 
 1. **The address of an IPv6 source.** `src_ip` carries a number of the kernel's own that looks like an address: 240.0.0.0/5 for an internet
    source, 248.0.0.0/5 for a device that uses IPv6 only (`v6_peer`, `v6_only` in `srckey.rs`). Nobody can look such an address up. The page now
@@ -97,6 +96,11 @@ Four small parts, each useful alone. The page works around all of them today.
 4. **Detection numbers.** `next_seq` starts at 0 again with each start, and restored rows are numbered afresh, so `det:heqk:5` in a saved link
    is another detection tomorrow. The page finds the record by its time and its facts. A number that goes on counting, or a boot number
    inside the id, would make the id enough. `/api/graph/explain?det=` takes the same number and has the same trouble.
+
+5. **When `/api/graph/explain` looked nothing up.** For a source that the device cannot name (on the internet, or a record older than every
+   lease) the graph is not asked, and the answer is `total` 0, `others` 0 and "no network history kept for this period" (`render_explain`). That
+   reads as if somebody had looked. The page tells it by `device` being null. Wanted: `others` null in that case, and a note of its own, for example
+   "this detection names no device of this network".
 
 ## Conditions we ask for on all of them
 
