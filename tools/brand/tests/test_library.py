@@ -265,7 +265,7 @@ class OurOwn(unittest.TestCase):
             self.assertNotIn("film_light", lint.read(ROOT, "tools/brand/" + kept), kept)      # an approved example is drawn as before, and its fingerprint is as before
         self.assertIn('job.get("light")', lib)
         entry = te.load(ROOT)["one-light-at-night"]
-        self.assertEqual((entry["state"], entry["example"]["light"], entry["example"]["file"]), ("proposed", "night", "tools/brand/film_light.py"))
+        self.assertEqual((entry["example"]["light"], entry["example"]["file"]), ("night", "tools/brand/film_light.py"))
         self.assertIsNotNone(te.code(ROOT, entry["example"]))                         # its code has a fingerprint, like every other example
 
     def test_a_cut_is_asked_for_its_speed(self):

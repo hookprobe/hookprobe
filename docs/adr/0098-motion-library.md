@@ -121,7 +121,8 @@ they looked like the first draft, and then that they did not like the look. The 
 4. **It is a part of its own.** `tools/brand/film_light.py` has the stage `Night` and the first example, [`one-light-at-night`](../../brand/records/techniques/one-light-at-night.json). An example names
    its light, and `library.py render` draws it that way. `film_kit.py`, `film_examples.py` and the fingerprint of every approved entry are as they were.
 5. **A cut is asked for its speed.** `library.py review` measures a film on its own stage, does not take a cut for a movement, and says when a shot is cut while its camera has nearly stopped.
-6. **Nothing is approved by this.** `light` and `one-light-at-night` are proposed.
+6. **The operator saw the test film and said that it fits.** `one-light-at-night` is tested, from sixteen of its pictures and from numbers.
+7. **Nothing is approved by this.** `light` is proposed, and the approval of the entry is a decision of its own.
 
 ## Open for the operator
 

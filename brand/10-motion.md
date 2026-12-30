@@ -173,8 +173,8 @@ The first light that is built this way is `night`: our dot field at night, with 
 
 The numbers are `light` in [`motion.json`](motion.json), and [`film_light.py`](../tools/brand/film_light.py) builds the scene from them. An example of the
 [library](11-motion-library.md) names its light, and `library.py render` draws it that way: [`one-light-at-night`](records/techniques/one-light-at-night.json) is the first one.
-A picture costs about 7 seconds at 1920 by 1080, on the graphics chip, so ten seconds of film take 37 minutes. The operator saw one still of `night` on 2026-12-30 and asked for it to be built in. No film that is drawn with it is
-approved, and an example that the operator approved before is drawn as before.
+A picture costs about 7 seconds at 1920 by 1080, on the graphics chip, so ten seconds of film take 37 minutes. The operator saw one still of `night` on 2026-12-30 and asked for it to be built in, then saw the test film and said that it fits.
+No film that is drawn with it is approved, and an example that the operator approved before is drawn as before.
 
 **What the numbers do not say**
 
@@ -320,7 +320,7 @@ These points still wait:
 | Weight, and a sound for each thing one sees | The operator asked on 2026-12-29 for motion that feels natural, and for sound that is better aligned with it. These rules are our way to do it | — |
 | Raspberry for a hostile event | The operator asked for red. It is the colour that means critical already | Only a status in the product |
 | The sound | Until now there was none | "Until then: none" ([audit](06-audit-and-benchmark.md)) |
-| [Light](#light) for a film that has to look real: lamps above and behind, a dark picture, one warm light, a ground that mirrors | The operator said on 2026-12-30 that our films look like drafts, saw one still in this light, and asked for it to be built in. No film with it is approved | — |
+| [Light](#light) for a film that has to look real: lamps above and behind, a dark picture, one warm light, a ground that mirrors | The operator said on 2026-12-30 that our films look like drafts, saw one still and then a test film in this light, and said that they fit. No film with it is approved | — |
 
 The motion standard that the operator sent on 2026-12-29 proposes six durations. Five of them lie on tokens that are approved already, so the approved ones are used. It also names
 "dark navy" as a colour: that is Jet Black, `#1B2B36`.

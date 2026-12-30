@@ -238,8 +238,8 @@ Measured on the operator's computer, on its graphics chip alone, because other p
 
 ### What this does not show
 
-- **Nobody has watched the film.** We looked at sixteen of its pictures and at numbers: from one picture to the next it changes by less than 1.5 of 255 on average, except at the cut. A program
-  cannot say whether a picture is beautiful, and it cannot listen.
+- **We have not watched the film.** We looked at sixteen of its pictures and at numbers: from one picture to the next it changes by less than 1.5 of 255 on average, except at the cut. A program
+  cannot say whether a picture is beautiful, and it cannot listen. The operator watched it on 2026-12-30 and said that it fits.
 - **The second shot is weaker than the first.** Its pool of light has a harder edge than in the films we learned from, and from further away less of the picture is soft.
 - **It is one scene.** The dot field has plain round shapes, which light alone can carry. A film of the device needs a light of its own, and its model has no markings, pins or tracks.
 - **Rooms that look like photographs are out of reach this way.** In the sources they come from a model that makes pictures.
