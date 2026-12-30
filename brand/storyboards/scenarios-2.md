@@ -48,7 +48,8 @@ card (`oui.rs`).
 **Words:** "Your network, as numbers." · "Most devices say who they are." · "HookProbe listens. It asks nothing." · "One says nothing. Now you know which."
 **Techniques:** `grid.reveal`, [`words-in-space`](../records/techniques/words-in-space.json) (tested), [`mission-control-reveal`](../records/techniques/mission-control-reveal.json) for the real list. **Ending:** A.
 **Never:** "identifies every device".
-**Take care:** the names in the picture are made up, so "Sample data" stands beside them. Use addresses reserved for examples.
+**Take care:** the names in the picture are made up, so "Sample data" stands beside them. Use addresses reserved for examples. A name is also read from what a device says when it
+asks for its address (`devid.rs:classify`). [Worked out](worked-every-dot-gets-a-name.md).
 
 ## 17 · Names no person would type
 
@@ -151,21 +152,21 @@ version again (`abboot.rs`, `ota.rs:confirm`). No person has to confirm anything
 ## 22 · The setting that undid itself
 
 **Stands on:** `signed-settings`.
-**In the code:** a change to the internet settings starts as a trial. If the device is not healthy within 300 seconds and nobody confirms, it goes back to the last settings that worked
-(`cfgd.rs:WINDOW_S`). Once the owner has enrolled a key, such a change must carry its signature (`policysig.rs`).
-**Before:** one wrong number in the internet settings, and I am locked out of my own network. **After:** a change that cuts the connection undoes itself in five minutes.
+**In the code:** a change to the internet settings is applied without a restart, as a trial. If the internet does not work within 120 seconds, the device goes back to the last settings
+that worked (`cfgd.rs:TRIAL_AUTO_S`, `cfgd.rs:tick`). A change that touches how the owner reaches the device waits 300 seconds for the owner to keep it (`cfgd.rs:WINDOW_S`). Once the owner has enrolled a key, such a change must carry its signature (`policysig.rs`).
+**Before:** one wrong number in the internet settings, and I am locked out of my own network. **After:** a change that cuts the connection undoes itself in two minutes.
 **The idea:** the row that leads out of the house. It goes dark, a clock runs, and it lights up again without a hand.
 
 | Slot | We see | Camera and sound |
 |---|---|---|
 | A `arrival` | The field, and the row that leads from the lit dot to the edge. On the real page a person changes one setting and saves | Square in front of the page, then back to the field. `step` |
-| B `method` | The row to the edge goes dark, dot by dot. The house inside stays lit. A number beside the lit dot counts down from 300, and the film lets it run fast. Nobody presses anything | At rest. A slow tick, and `bed` thin |
+| B `method` | The row to the edge goes dark, dot by dot. The house inside stays lit. A time beside the lit dot counts down from two minutes, and the film lets it run fast. Nobody presses anything | At rest. A slow tick, and `bed` thin |
 | C `decision` | **The device decides, as it was told.** At zero the row lights up again from the lit dot outwards. The page says what happened | `node` |
 
-**Words:** "You change a setting." · "The internet is gone." · "Five minutes. Nobody confirms." · "The old setting is back."
+**Words:** "You change a setting." · "The internet is gone." · "Two minutes. Nobody has to act." · "The old setting is back."
 **Techniques:** [`mission-control-reveal`](../records/techniques/mission-control-reveal.json). **Ending:** A.
 **Never:** "nobody can ever change your settings".
-**Take care:** read on the real page what it says after a setting went back, and use those words.
+**Take care:** read on the real page what it says after a setting went back, and use those words. Do not mix the two minutes with the five. [Worked out](worked-the-setting-that-undid-itself.md).
 
 ## 23 · Four kinds of welcome
 

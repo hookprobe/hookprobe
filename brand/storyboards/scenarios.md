@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # The scenario pool
 
-Thirty-eight stories for the three slots of [the five acts](template.md). Each stands on an approved claim, names the place in the code, and has one picture that is the method itself. Scenarios 1 to 14 are on this page, 15 to 28 in [part two](scenarios-2.md), and 29 to 38 in [part three](scenarios-3.md). Twelve are worked out shot by shot: [1](worked-the-door-gets-narrow.md), [2](worked-what-a-look-costs.md), [3](worked-one-number-for-tonight.md), [4](worked-the-clock-in-the-dark.md), [5](worked-an-answer-nobody-asked-for.md), [11](worked-the-light-goes-out.md), [13](worked-you-decide.md), [15](worked-the-busy-guest.md), [17](worked-names-no-person-would-type.md), [21](worked-the-update-that-went-back.md), [30](worked-one-line-changed.md) and [37](worked-the-only-way-in-and-out.md).
+Thirty-eight stories for the three slots of [the five acts](template.md). Each stands on an approved claim, names the place in the code, and has one picture that is the method itself. Scenarios 1 to 14 are on this page, 15 to 28 in [part two](scenarios-2.md), and 29 to 38 in [part three](scenarios-3.md). Fifteen are worked out shot by shot: [1](worked-the-door-gets-narrow.md), [2](worked-what-a-look-costs.md), [3](worked-one-number-for-tonight.md), [4](worked-the-clock-in-the-dark.md), [5](worked-an-answer-nobody-asked-for.md), [6](worked-one-door-twenty-keys.md), [11](worked-the-light-goes-out.md), [13](worked-you-decide.md), [15](worked-the-busy-guest.md), [16](worked-every-dot-gets-a-name.md), [17](worked-names-no-person-would-type.md), [21](worked-the-update-that-went-back.md), [22](worked-the-setting-that-undid-itself.md), [30](worked-one-line-changed.md) and [37](worked-the-only-way-in-and-out.md).
 
 **State: all are ideas, proposed on 2026-12-30.** None has a rough film, and none is approved. The claims and the numbers were read on that day: read them again before you start
 ([how](README.md#use-it)).
@@ -32,7 +32,7 @@ Thirty-eight stories for the three slots of [the five acts](template.md). Each s
 | 19 | [Two routers in one house](scenarios-2.md#19--two-routers-in-one-house) | Somebody answers a newcomer in place of the router | observes | `fake-network-services-detection`, tested in QEMU | New |
 | 20 | [Knocks that nobody makes](scenarios-2.md#20--knocks-that-nobody-makes) | A connection that does not begin like the others | observes | `port-scan-detection`, proven on hardware | New |
 | 21 | [The update that went back](scenarios-2.md#21--the-update-that-went-back) | A new version gets one try, and the old one returns by itself | — | `update-goes-back`, proven on hardware | New |
-| 22 | [The setting that undid itself](scenarios-2.md#22--the-setting-that-undid-itself) | A change that cuts the connection goes back in five minutes | — | `signed-settings`, proven on hardware | New |
+| 22 | [The setting that undid itself](scenarios-2.md#22--the-setting-that-undid-itself) | A change that cuts the connection goes back in two minutes | — | `signed-settings`, proven on hardware | New |
 | 23 | [Four kinds of welcome](scenarios-2.md#23--four-kinds-of-welcome) | Each device gets as much of the house as it needs | a person | `device-access-rules`, tested in QEMU | New |
 | 24 | [The reading room](scenarios-2.md#24--the-reading-room) | The part that reads strangers' messages sits alone | — | `network-messages-isolated`, proven on hardware | The kernel layers of section 1 |
 | 25 | [Agreed twice](scenarios-2.md#25--agreed-twice) | The page is sealed in two different ways | — | `post-quantum-https`, proven on hardware | New |
@@ -157,20 +157,23 @@ either. Show neither as a lie. [Worked out](worked-an-answer-nobody-asked-for.md
 ## 6 · One door, twenty keys
 
 **Stands on:** `brute-force-detection`.
-**In the code:** 20 attempts on one service within 60 seconds, on ports where people sign in. One burst is one alert (`behavioral.rs:BRUTE_THRESHOLD`, `BRUTE_PORTS`). It only observes.
+**In the code:** 20 new connections from one device to one service within 60 seconds, on ports where people sign in, and only if that service answered at least once
+(`behavioral.rs:BRUTE_THRESHOLD`, `BRUTE_PORTS`, `behavioral.rs:brute_attempt_at`). The device cannot see whether a password was wrong: it counts the tries. One burst is one alert. It only
+observes.
 **Before:** a wrong password is a slip. **After:** twenty in a minute at the same door is somebody with a list.
 **The idea:** the opposite of Follow the Dot. There: a hundred doors, one try each. Here: one door, and the row of tries grows in front of it.
 
 | Slot | We see | Camera and sound |
 |---|---|---|
-| A `arrival` | A point comes to one dot of the field and touches it. It goes a step back and touches it again | Close. `run`, dry, at an even pace |
+| A `arrival` | A point leaves one device of the house, touches one dot at the edge of the field and comes back. It goes again, to the same dot | Close. `run`, dry, at an even pace |
 | B `method` | One door, seen from the front. Each try leaves a small dot in a row before it. A number counts, and a thin line shows the minute running out. The row reaches twenty before the minute ends | Square, at rest. A tick for each try |
 | C `decision` | **Observes.** An amber ring closes around the row of twenty. The door is not shut by the device | `latch`, `node` |
 
-**Words:** "Once is a slip." · "Twenty in a minute is a list." · "Seen. The door is still yours."
+**Words:** "One of your devices tries a door." · "It cannot see the password. It can count the tries." · "Twenty in under a minute." · "It stopped nothing. You decide."
 **Techniques:** [`particle`](../records/techniques/particle.json), notes over the scene. **Ending:** A, or lead into scenario 13.
 **Never:** "stops every brute-force attack", "protects weak passwords".
-**Take care:** it resembles the hundred doors of Follow the Dot. Make it only as its counterpart, and run `library.py repeats`.
+**Take care:** it resembles the hundred doors of Follow the Dot. Make it only as its counterpart, and run `library.py repeats`. On hardware it was proven with a device of the house
+that tried a door outside it, so the film shows that direction. [Worked out](worked-one-door-twenty-keys.md).
 
 ## 7 · The printer goes visiting
 
