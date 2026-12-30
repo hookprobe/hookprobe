@@ -68,8 +68,8 @@ RULES = (("docs/research/neuro/data/*", {"conductor"}), ("docs/factory/*", {"too
          ("tools/intel-data/*", set()), ("tools/shield-lists/*", set()), ("tools/pi4-wsensor/*", set()),
          ("tools/flash/*", {"kernel"}), ("tools/owner-sign/*", {"kernel"}),
          ("tools/ci/heal/*", {"tools"}), ("tools/ci/tests/*", {"tools"}), ("tools/ci/*.md", {"tools"}),
-         # g0 always runs the first six; the last three are about the supply chain
-         *((f"tools/ci/{f}", {"tools"}) for f in ("component_watch.py", "g0_wiring.py", "spdx_check.py", "provenance_check.py",
+         # g0 always runs the first seven; the last three are about the supply chain
+         *((f"tools/ci/{f}", {"tools"}) for f in ("component_watch.py", "g0_wiring.py", "graph_observe_check.py", "spdx_check.py", "provenance_check.py",
                                                   "release_check.py", "pr_scope.py")),
          *((f"tools/ci/{f}", {"deps", "tools"}) for f in ("lockfiles.txt", "npm_audit_gate.py", "npm-audit-exceptions.txt")),
          ("tools/ci/gates.sh", GATES), (".github/dependabot.yml", {"tools"}),
