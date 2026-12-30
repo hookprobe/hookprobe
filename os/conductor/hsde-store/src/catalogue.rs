@@ -33,7 +33,8 @@
 //! The list has 96 bytes for each chapter: place, from, to, length, first time, since, earliest, latest, tenant, sources, flags (1 a first time, 2 a moment,
 //! 4 something without a time, 8 a companion), end. A companion stands directly behind its chapter.
 
-use crate::chapter::{Body, Chapter, Place, PLACE};
+use crate::chapter::{places_at, Body, Chapter, Place, PLACE};
+use crate::named::{self, Named};
 use crate::log::{get, named, put, u32_at, u64_at, Got, Page, PAGE};
 use crate::seal::DATA;
 use crate::segment::Times;
@@ -137,6 +138,79 @@ impl Row {
             end: Place::read(&get(b, 68))?,
             loud: flags & 8 != 0,
         })
+    }
+}
+
+/// Goes through the places of all chapters of a tenant, the newest chapter first. Only their pages are read. For two uses: to name the numbers in
+/// an answer, and to give them back to the giver of numbers after a start (take the first of each number, and before that
+/// what the log has).
+pub struct Names {
+    tenant: u16,
+    /// Chapters before this one (its last page, is it a companion) are still to come.
+    before: (u64, bool),
+    /// The one that is being read, the next page of its beginning, and the next one of its places.
+    now: Option<(Row, u64, Option<u64>)>,
+    /// Chapters whose places could not be read, or not all.
+    pub damaged: u64,
+}
+
+impl Names {
+    pub fn new(tenant: u16) -> Names {
+        Names { tenant, before: (u64::MAX, true), now: None, damaged: 0 }
+    }
+    /// Read one page. `true` when there are no more. `memory`: as long as the longest chapter ([`Row::len`]) and left alone between two steps, or this is
+    /// [`Room`](CatalogueError::Room). A chapter that was written anew meanwhile is read again; one that went is passed by.
+    pub fn step<S: Shelf, const N: usize>(&mut self, c: &Catalogue<N>, shelf: &mut S, memory: &mut [u8], mut each: impl FnMut(&Row, Named)) -> Result<bool, CatalogueError<S::Error>> {
+        let (row, start, places) = match self.now.filter(|(r, ..)| c.rows().contains(r)) {
+            Some(now) => now,
+            None => match c.rows().iter().rev().find(|r| r.tenant == self.tenant && (r.to, r.loud) < self.before) {
+                Some(r) => (*r, 0, None),
+                None => return Ok(true),
+            },
+        };
+        let page = places.unwrap_or(start);
+        self.now = {
+            match c.page(shelf, &row, page, memory) {
+                Ok(()) => {
+                    let there = |pages: u64| memory.get(..usize::try_from((pages * DATA as u64).min(row.len)).unwrap_or(0)).unwrap_or(&[]);
+                    let read = if places.is_some() { page } else { start } + 1;
+                    let start = if places.is_some() { start } else { read };
+                    match places_at(there(start), row.len) {
+                        Some(Ok(r)) if r.is_empty() => None,
+                        // the first page of the places that is not there with the beginning
+                        Some(Ok(r)) => {
+                            let next = places.map_or((r.start / DATA as u64).max(start), |_| read);
+                            if next < row.pages() {
+                                Some((row, start, Some(next)))
+                            } else {
+                                let bytes = usize::try_from(r.start).ok().and_then(|from| memory.get(from..usize::try_from(r.end).ok()?)).unwrap_or(&[]);
+                                for p in named::read(bytes) {
+                                    match p {
+                                        Ok(p) => each(&row, p),
+                                        Err(()) => self.damaged += 1,
+                                    }
+                                }
+                                None
+                            }
+                        }
+                        Some(Err(_)) => Some((row, start, None)),
+                        _ => {
+                            self.damaged += 1;
+                            None
+                        }
+                    }
+                }
+                Err(Damaged) => {
+                    self.damaged += 1;
+                    None
+                }
+                Err(e) => return Err(e),
+            }
+        };
+        if self.now.is_none() {
+            self.before = (row.to, row.loud);
+        }
+        Ok(false)
     }
 }
 
@@ -307,6 +381,10 @@ impl<const N: usize> Catalogue<N> {
     }
     /// One page of them, to its place in `out`.
     pub fn page<S: Shelf>(&self, shelf: &mut S, row: &Row, page: u64, out: &mut [u8]) -> Result<(), CatalogueError<S::Error>> {
+        // no memory would be enough for one without bytes, and it must not stop whoever goes through all of them
+        if row.len == 0 {
+            return Err(Damaged);
+        }
         let out = usize::try_from(row.len).ok().and_then(|n| out.get_mut(..n)).ok_or(Room)?;
         let to = usize::try_from(page).ok().and_then(|p| out.chunks_mut(DATA).nth(p)).ok_or(Room)?;
         let mut b = [0; PAGE];

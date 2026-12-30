@@ -133,7 +133,7 @@ Every event has: `id` (device, start number, counter), `kind`, `schema`, `tenant
 - Tenant and class come from the queue, not from the event. A writer that only infers brings no detection.
 - An event leaves memory only after the save is confirmed.
 - **"At once" has one limit (decided by the operator 2026-12-29):** the first alert, action or sign-in is saved at once. While more follow, all of them are saved together once a second. Without this a flood of alerts could wear out the disk. A power cut then costs at most the last second of them, and only during such a series.
-- Memory: 440 bytes for each place in the lanes, five kinds together. 1,024 places are 0.45 MB.
+- Memory: 528 bytes for each slot in the lanes, five kinds and the names that wait together. 1,024 slots are 0.54 MB.
 
 **Saving the newest events is built too** (`hsde-store::log`, 2026-12-29, on the build host):
 
@@ -249,9 +249,21 @@ full segment in one step. A journal would only shorten the time that a power cut
 
 - **Every later HSDE reads them.** Bytes of that day are kept beside the tests, and a test fails when they are written or read differently. A new layout gets a new name and keeps the old reader.
 - **What another version wrote is told apart from damage.** After a step back to an older system the log and the catalogue refuse to open with a reason of their own, and nothing is removed. A chapter with a part, kind or schema that is not known is left out, and the answer says that something is missing.
-- **A chapter is a list of parts.** Today segments and notes. The names of K-NIR's numbered places and prepared answers can be added without a new layout; an older version then leaves out the chapters that have them.
+- **A chapter is a list of parts.** Today segments, notes and the names of numbered places (below). Prepared answers can be added without a new layout; an older version then leaves out the chapters that have them.
 - **Condition for keeping anything on a device:** the encryption with its check value around each page. HSDE's side is built (below), the kernel's is not.
 - **The catalogue's layout changed once more the same day,** `HSDECAT1` to `HSDECAT2`, to leave room for the seal. Nothing outside of tests had ever written the first one, so no reader for it was kept.
+
+**What the numbers in events stand for** (`hsde-store::named`, 2026-12-30, on the build host):
+
+- An event has room for a number, not for a name or an IPv6 address. K-NIR's table (`placenum`, ADR 0089 A6.3) gives the numbers; HSDE keeps the text beside the events, so an answer can still be read when that table has started anew.
+- **There is no table of its own on the disk.** The text goes through the intake into the log, in the same save as its event or an earlier one. Each chapter has the names that its own events use.
+- **So names go when their events go:** by age, for want of room, and when a person is erased, for their chapters are then written anew with the names that are still used. There is no second place that has to be erased.
+- A name that came in the pages of a chapter stays in it, also when its event stands in the next page. Whoever erases a person leaves out of these the ones that nobody else uses.
+- After a start the numbers come back from the chapters and the log. Only the pages with names are read, one page a step. The text comes back; when a place was used last is found from the events.
+- **What it costs:** 14 bytes a name in a chapter with the shape of the recorded home (made-up data: 16,000 events, 1,500 places, a quarter of them names); that chapter grows by a fifth. A name needs up to four entries of 80 bytes in the log.
+- When there is no room for a name, the event is kept with number 0, "unknown".
+- Tested: 40 made-up lives with 262 restarts, 235 erased devices and 674 chapters that went for want of room; every number in every event could be named, and nobody who was erased stood in a chapter. 85 deliberate faults: 81 fail a test, 3 run without end, 1 changes nothing.
+- **Not done:** nobody calls it on a device; the highest number ever given has to be kept by the table's own mark, not by HSDE; the last page of the log is cleared only after the next one has begun.
 
 **Sealing** (`hsde-store::seal`, 2026-12-30, on the build host, with XChaCha20-Poly1305 in place of the kernel):
 
