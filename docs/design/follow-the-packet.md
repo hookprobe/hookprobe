@@ -1,6 +1,6 @@
 # Follow the packet: audit, gaps and proposal
 
-- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: twelve passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375, #3378), the thirteenth (section 5) follows them. Nothing in `os/kernel` or `os/neuro` is changed.
+- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: thirteen passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375, #3378, #3388). Nothing in `os/kernel` or `os/neuro` is changed.
 - **Date:** 2026-12-29. Written against `main` at `e76ad0221`.
 - **Governs:** the "Follow the packet" page (`/investigate/trace`). It extends [ADR 0089](../adr/0089-evidence-graph-and-service-contracts.md) and does not replace any part of it.
 - **Kernel work:** asked for separately in [follow-the-packet-kernel-request.md](follow-the-packet-kernel-request.md).
@@ -394,6 +394,12 @@ first time with this pass: the live spec counts, against heqk in QEMU, that in 6
 new detection, with two more allowed for the page's own reading and for one still on its way. On a stand-in that speaks once a second as
 the kernel source does, that check failed with the old store (6 reads) and passes with the new one (0). Not on a CM5.
 
+In that first run (#3388) heqk, which held detections, spoke 6 times in 6 s, as read in the source; none of the six named a new
+detection, and the list was read 0 times. The run does not print what each event named, and the old store was not run against heqk.
+
+Read after the pass: no other reader asks the device more often than every 5 s. The incident list, and the engines when nothing is new,
+are read at most every 5 s while the stream speaks; the lists every 10 s or more slowly; the score comes with the stream itself.
+
 **Changed outside the new files:** `obsLive.refetch` takes an optional row limit (default as before) and
 `detectLive` exports its read. Since the thirteenth pass `detectLive` reads the list for the stream only when the stream names something
 new, for every page that uses it, and `timing.ts` has the function that tells. No API, ontology, kernel or `os/neuro` change.
@@ -419,7 +425,7 @@ Eleventh pass (#3375): 777 browser checks and 23 live checks passed in CI, on th
 Twelfth pass (#3378): 786 browser checks and 23 live checks passed in CI, on the first run. Before that, on the build host, the new spec
 alone passed 16 times of 16, eight of them at once.
 
-Thirteenth pass: 133 unit tests and 778 browser checks passed, 0 failed, 10 skipped (a Python package is missing on that computer; CI has it).
+Thirteenth pass (#3388): 790 browser checks and 24 live checks passed in CI, on the first run.
 The live spec passes, 10 of 10, on a stand-in that answers and speaks like the kernel source; CI runs it against heqk on a pull request. No check here or in
 CI has a graph that holds a connection or a question: QEMU feeds it none. So the rows of the sixth, seventh and eighth pass, and the reading of
 `feed.since_s`, are tested with mocked answers only. That `/api/graph` carries `feed.since_s` on heqk is checked by the kernel's own test
