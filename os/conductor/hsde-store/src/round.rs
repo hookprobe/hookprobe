@@ -15,6 +15,8 @@
 //! 2. **First forget them in the table of numbers** (`Places::keep` for the places of all who stay, then `Places::erase`), so that [`Gone`] knows their places. After every start, too.
 //! 3. Only then seal the log as far as it goes, and save what waits in the intake. The other way round is wrong after a power cut: the newer key is there already, so a
 //!    chapter that is sealed before the table forgets could name one of them as the one who brought a place, and the round passes it by.
+//!    **Not later than the first [`Round::step`]:** a round takes the name of a place out of a chapter where only somebody who goes used it. An event of somebody
+//!    who stays, in the log alone, could not be explained after a power cut. [`crate::keeper`] keeps to all of this.
 //! 4. [`Round::step`] until it is done. At [`Step::Log`] the log still has them: seal its pages, [`crate::log::Log::clear`], save, and ask again.
 //!    The last page can be sealed after one more save, so on a machine where nothing happens a round waits for that.
 //! 5. Stop questions that are under way ([`crate::catalogue`]).
@@ -160,8 +162,8 @@ pub enum RoundError<S, K> {
 }
 
 /// Where chapters stand in a round: the catalogue only adds at the end.
-type Key = (u64, u16, bool);
-fn key(r: &Row) -> Key {
+pub(crate) type Key = (u64, u16, bool);
+pub(crate) fn key(r: &Row) -> Key {
     (r.to, r.tenant, r.loud)
 }
 
@@ -180,6 +182,7 @@ enum At {
 pub struct Round<'t> {
     of: &'t [u16],
     at: At,
+    wrote: bool,
 }
 
 type Failed<P, K> = RoundError<<P as Store>::Error, <K as Seal>::Error>;
@@ -195,7 +198,11 @@ impl<'t> Round<'t> {
             return Err(RoundError::Log(LogError::Unfinished));
         }
         Round::keys(&mut place.keys, of).map_err(RoundError::Keys)?;
-        Ok(Round { of, at: At::Chapters(None) })
+        Ok(Round { of, at: At::Chapters(None), wrote: false })
+    }
+    /// Did the last step write a chapter anew?
+    pub fn wrote(&self) -> bool {
+        self.wrote
     }
     fn keys<K: Keys>(keys: &mut K, of: &[u16]) -> Result<(), K::Error> {
         if !keys.two(Of::Machine)? {
@@ -215,6 +222,7 @@ impl<'t> Round<'t> {
         P: Store + Shelf<Error = <P as Store>::Error>,
     {
         let mut b = [0; PAGE];
+        self.wrote = false;
         match self.at {
             At::Chapters(after) => {
                 let Some(row) = c.rows().iter().filter(|r| self.of.contains(&r.tenant) && after.is_none_or(|a| key(r) > a)).min_by_key(|r| key(r)).copied() else {
@@ -236,6 +244,7 @@ impl<'t> Round<'t> {
                         Err(_) => return Err(RoundError::Room),
                     };
                     c.replace(place, row.thing, first, m.new.get(..len).unwrap_or(&[])).map_err(RoundError::Catalogue)?;
+                    self.wrote = true;
                 }
                 self.at = At::Chapters(Some(key(&row)));
             }
