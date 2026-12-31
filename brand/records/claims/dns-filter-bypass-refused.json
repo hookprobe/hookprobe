@@ -1,6 +1,7 @@
 {
   "id": "dns-filter-bypass-refused",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3395", "seal": "c51797c758e5ecdc"},
   "claim": "HookProbe OS refuses an HTTPS connection to a name that the device's DNS filter blocks, unless it uses HTTP/3 or hides the name.",
   "status": "Proven on hardware",
   "evidence": [
