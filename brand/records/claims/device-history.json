@@ -1,0 +1,13 @@
+{
+  "id": "device-history",
+  "state": "review",
+  "claim": "For a device behind an alert, Mission Control shows the addresses it tried to reach and domains it asked for, up to seven days back.",
+  "status": "Tested in QEMU",
+  "evidence": [
+    {"file": "os/kernel/tools/mc-e2e.sh", "ref": "\\[P-graphfeed\\] PASS", "shows": "qemu"},
+    {"file": "os/kernel/tools/mc-e2e.sh", "ref": "GET /api/graph/walk?dev=1 (ADR 0089 KN-5)", "shows": "qemu"}
+  ],
+  "checked": "2026-12-31",
+  "never": ["shows every connection a device ever made", "shows what was sent", "the history survives a restart"],
+  "about": "Mission Control"
+}

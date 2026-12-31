@@ -133,7 +133,9 @@ Labels in the picture, four words at most each:
   opens without a hand.
 - **What is held back is not kept.** A frame that is not passed on is gone, and its sender sends again. The points that stay at the ring are the lexicon's picture for a limit,
   and the project says so.
-- **A full table of connections is another thing.** It is written down and slows nobody. Do not show it as the reason.
+- **The rule has a second reason,** a table of connections that is nearly full (the kernel side, 2026-12-31). The film shows the load only, and does not show the table as the reason.
+- **Read rightly.** The kernel side confirmed on 2026-12-31 that every frame of a source counts for ten seconds, that only the one source with the most frames can be slowed, and
+  that the load is the number of tasks that wait.
 - **What was proven.** In QEMU, with a load that the test sets itself. How the measure behaves under real load on hardware is not measured yet. The mark in the corner says so,
   and the film never says "on your network".
 - **It is a pair with** [The door gets narrow](worked-the-door-gets-narrow.md). Run `library.py repeats` before the rough film.

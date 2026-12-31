@@ -1,6 +1,6 @@
 {
   "id": "new-devices-wait",
-  "state": "review",
+  "state": "draft",
   "claim": "HookProbe OS can keep a new device to the internet only, or hold it back, until you approve it.",
   "status": "Tested in QEMU",
   "evidence": [

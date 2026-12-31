@@ -1,6 +1,7 @@
 {
   "id": "slow-scan-detection",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3398", "seal": "999cc571ff1f5f9b"},
   "claim": "HookProbe OS notices a device that slowly tries many internet addresses that never answer.",
   "status": "Tested in QEMU",
   "evidence": [

@@ -138,6 +138,20 @@ pub enum Order {
     Key,
 }
 
+impl Order {
+    /// The empty places last.
+    fn rank(self, a: &Group, b: &Group) -> core::cmp::Ordering {
+        let first = match self {
+            Order::Count => b.count.cmp(&a.count),
+            Order::Sum => b.sum.cmp(&a.sum),
+            Order::Distinct => b.distinct.cmp(&a.distinct),
+            Order::Last => b.last.cmp(&a.last),
+            Order::Key => core::cmp::Ordering::Equal,
+        };
+        (a.count == 0).cmp(&(b.count == 0)).then(first).then(a.key.cmp(&b.key))
+    }
+}
+
 /// How to count.
 #[derive(Clone, Copy, Debug)]
 pub struct Count {
@@ -187,6 +201,14 @@ pub struct Pair {
     pub then: Option<Point>,
 }
 
+/// What is split when a count takes several passes: [`Run::passes`].
+pub enum Split<'a> {
+    /// The different values. All groups fit into the table.
+    Values,
+    /// The groups, with all that each has. The best of all passes stand in this list, in order; the table is empty at the end.
+    Groups(&'a mut [Group]),
+}
+
 /// Where a question reads: the log alone (`&log.into()`), or first the chapters of a catalogue and then the log from where they end.
 pub struct Source<'l, 'a> {
     log: &'l Log,
@@ -222,9 +244,10 @@ pub enum Stop<E> {
     Memory(u64),
     /// The chapters come first: [`Run::older`].
     Older,
-    /// More groups, different values, or events for pairs than the memory holds. Ask for a shorter time or larger steps.
+    /// More groups, different values, or events for pairs than the memory holds. Ask for a shorter time or larger steps, or count in more
+    /// passes ([`Run::passes`]).
     Groups,
-    /// A page or a chapter that was still to be read has gone or was replaced. Ask again.
+    /// A page or a chapter that was still to be read has gone or was replaced, or a later pass did not find what the first one did. Ask again.
     Overtaken,
     /// The run had ended before.
     Ended,
@@ -236,6 +259,8 @@ pub enum Stop<E> {
 pub struct Answer {
     /// Rows at the front of the memory, in order.
     pub rows: usize,
+    /// For counts: how many groups there are, also those that a list of [`Split::Groups`] had no room for.
+    pub groups: u64,
     /// Events that fit, also those that are not in a row because the list was too short for them. For pairs: those that fit
     /// the second half, with or without a first.
     pub events: u64,
@@ -369,6 +394,36 @@ pub struct Run<'a> {
     /// The tenant's first time.
     first: Option<u64>,
     place: Place,
+    passes: Passes<'a>,
+}
+
+/// Which pass this is, and what the next one begins with.
+struct Passes<'a> {
+    now: u32,
+    of: u32,
+    split: Split<'a>,
+    /// Groups of the passes before.
+    groups: u64,
+    /// The pages of one pass.
+    need: u64,
+    begin: Begin,
+    /// What the pass before found.
+    found: Answer,
+}
+#[derive(Clone, Copy)]
+struct Begin {
+    page: u64,
+    left: usize,
+    place: Place,
+    answer: Answer,
+}
+
+impl Passes<'_> {
+    /// Is this the pass for it?
+    fn mine(&self, key: [u64; 2], words: &[u64]) -> bool {
+        // the upper half: the place in a table comes from the rest of a division, and would depend on it
+        self.of == 1 || (hash(key, words) >> 32) % u64::from(self.of) == u64::from(self.now)
+    }
 }
 
 impl<'a> Run<'a> {
@@ -454,7 +509,35 @@ impl<'a> Run<'a> {
         if need > budget {
             return Err(Stop::Pages(need));
         }
-        Ok(Run { right, from, to, fit, rows, older, page, pages: pages.end, answer, ended: false, first, place })
+        let begin = Begin { page, left: older.as_ref().map_or(0, |o| o.left), place, answer };
+        let passes = Passes { now: 0, of: 1, split: Split::Values, groups: 0, need, begin, found: answer };
+        Ok(Run { right, from, to, fit, rows, older, page, pages: pages.end, answer, ended: false, first, place, passes })
+    }
+
+    /// Count in `n` passes over the same events, when there are more groups or different values than the memory holds. Every number stays exact. Each pass
+    /// has about one part in `n` of them; when that is still too many, the question ends with [`Stop::Groups`] and needs more passes.
+    ///
+    /// - **The cost is known before the start:** `n` times the pages, compared with `pages`.
+    /// - **Call [`Run::older`] before every [`Run::step`],** as after the last page the chapters come again. It does nothing when it has nothing to do.
+    /// - The answer stands for the moment of the first start. When something that was read has gone since, the question ends with [`Stop::Overtaken`].
+    pub fn passes<E>(mut self, n: u32, split: Split<'a>, pages: u64) -> Result<Run<'a>, Stop<E>> {
+        let sound = match (&self.rows, &split) {
+            (Rows::Groups { how, .. }, Split::Values) => how.distinct.is_some(),
+            (Rows::Groups { .. }, Split::Groups(list)) => !list.is_empty(),
+            _ => false,
+        };
+        if n == 0 || !sound || self.passes.of != 1 {
+            return Err(Stop::Question);
+        }
+        let need = self.passes.need.saturating_mul(n.into());
+        if need > pages {
+            return Err(Stop::Pages(need));
+        }
+        (self.passes.of, self.passes.split) = (n, split);
+        if let Split::Groups(list) = &mut self.passes.split {
+            list.fill(Group::default());
+        }
+        Ok(self)
     }
 
     /// Read the next page of a chapter, or its next block. `true` when all chapters are read and [`Run::step`] may go on with the log.
@@ -464,14 +547,14 @@ impl<'a> Run<'a> {
         if self.ended {
             return Err(Stop::Ended);
         }
-        let Some(mut older) = self.older.take() else { return Ok(true) };
+        let Some(mut older) = self.older.take_if(|o| o.left > 0) else { return Ok(true) };
         let done = self.chapter(&mut older, catalogue, shelf);
         if done.is_err() {
             self.fail();
-        } else if older.left > 0 {
-            self.older = Some(older);
         }
-        done.map(|()| self.older.is_none())
+        let left = older.left;
+        self.older = Some(older);
+        done.map(|()| left == 0)
     }
 
     fn chapter<S: Shelf, const N: usize>(&mut self, o: &mut Older, catalogue: &Catalogue<N>, shelf: &mut S) -> Result<(), Stop<S::Error>> {
@@ -580,6 +663,9 @@ impl<'a> Run<'a> {
     /// Nothing of a part is given out.
     fn fail(&mut self) {
         self.ended = true;
+        if let Split::Groups(list) = &mut self.passes.split {
+            list.fill(Group::default());
+        }
         match &mut self.rows {
             Rows::Groups { table, values, .. } => {
                 table.fill(Group::default());
@@ -620,7 +706,41 @@ impl<'a> Run<'a> {
             }
             self.page += 1;
         }
-        Ok((self.page >= self.pages).then(|| self.finish()))
+        if self.page < self.pages { Ok(None) } else { self.end() }
+    }
+
+    /// The end of a pass: the next one, or the answer.
+    fn end<E>(&mut self) -> Result<Option<Answer>, Stop<E>> {
+        self.place.end().iter().for_each(|n| self.note(n));
+        self.answer.older_gone &= self.first.is_none_or(|f| self.from < f);
+        // every pass sees all events that fit. One that finds other numbers did not read the same
+        if self.passes.now > 0 && self.answer != self.passes.found {
+            return Err(Stop::Overtaken);
+        }
+        self.passes.found = self.answer;
+        self.passes.now += 1;
+        let last = self.passes.now >= self.passes.of;
+        if let Rows::Groups { table, used, values, held, how, .. } = &mut self.rows {
+            if let Split::Groups(list) = &mut self.passes.split {
+                self.passes.groups += *used as u64;
+                table.iter().filter(|g| g.count > 0).for_each(|g| best(list, g, how.order));
+                table.fill(Group::default());
+                *used = 0;
+            }
+            if !last {
+                values.fill(Value::default());
+                *held = 0;
+            }
+        }
+        if last {
+            return Ok(Some(self.finish()));
+        }
+        let b = self.passes.begin;
+        (self.page, self.place, self.answer) = (b.page, b.place, b.answer);
+        if let Some(o) = &mut self.older {
+            (o.after, o.left, o.now) = ((0, false), b.left, None);
+        }
+        Ok(None)
     }
 
     fn event<E>(&mut self, n: &Numbered) -> Result<(), Stop<E>> {
@@ -647,17 +767,27 @@ impl<'a> Run<'a> {
             Rows::Events { list, used } => newest(list, used, n),
             Rows::Groups { table, used, values, held, how, key } => {
                 let k = how.by.map(|f| f.map_or(0, |f| f.of(s)));
+                self.answer.events += 1;
+                self.answer.own_clock += own;
+                let split = matches!(self.passes.split, Split::Groups(_));
+                if split && !self.passes.mine(*key, &k) {
+                    return Ok(());
+                }
+                // the values alone are split: the first pass has counted everything else
+                let counted = !split && self.passes.now > 0;
                 let i = slot(table.len(), *key, &k, |i| table.get(i).is_some_and(|g| g.count == 0 || g.key == k)).ok_or(Stop::Groups)?;
                 let size = table.len();
                 let g = table.get_mut(i).ok_or(Stop::Groups)?;
                 if g.count == 0 {
                     take(used, size).ok_or(Stop::Groups)?;
                 }
-                (g.first, g.last) = if g.count == 0 { (at, at) } else { (g.first.min(at), g.last.max(at)) };
-                g.key = k;
-                g.count += 1;
-                g.sum += how.sum.map_or(0, |i| Field::Body(i).of(s));
-                if let Some(f) = how.distinct {
+                if !counted {
+                    (g.first, g.last) = if g.count == 0 { (at, at) } else { (g.first.min(at), g.last.max(at)) };
+                    g.key = k;
+                    g.count += 1;
+                    g.sum += how.sum.map_or(0, |i| Field::Body(i).of(s));
+                }
+                if let Some(f) = how.distinct.filter(|f| split || self.passes.mine(*key, &[i as u64, f.of(s)])) {
                     let new = Value { group: u32::try_from(i + 1).map_err(|_| Stop::Groups)?, value: f.of(s) };
                     let size = values.len();
                     let j = slot(size, *key, &[i as u64, new.value], |j| values.get(j).is_some_and(|v| v.group == 0 || *v == new)).ok_or(Stop::Groups)?;
@@ -668,6 +798,7 @@ impl<'a> Run<'a> {
                         g.distinct += 1;
                     }
                 }
+                return Ok(());
             }
             Rows::Pairs { list, used, begin, .. } => {
                 let second = second && at >= *begin;
@@ -719,23 +850,19 @@ impl<'a> Run<'a> {
     }
 
     fn finish(&mut self) -> Answer {
-        self.place.end().iter().for_each(|n| self.note(n));
-        self.answer.older_gone &= self.first.is_none_or(|f| self.from < f);
+        let list = match &self.passes.split {
+            Split::Groups(list) => Some(list.iter().filter(|g| g.count > 0).count()),
+            Split::Values => None,
+        };
+        self.answer.groups = match &self.rows {
+            Rows::Groups { used, .. } => self.passes.groups + *used as u64,
+            _ => 0,
+        };
         self.answer.rows = match &mut self.rows {
             Rows::Groups { table, used, how, .. } => {
                 let order = how.order;
-                // the empty places last
-                table.sort_unstable_by(|a, b| {
-                    let first = match order {
-                        Order::Count => b.count.cmp(&a.count),
-                        Order::Sum => b.sum.cmp(&a.sum),
-                        Order::Distinct => b.distinct.cmp(&a.distinct),
-                        Order::Last => b.last.cmp(&a.last),
-                        Order::Key => core::cmp::Ordering::Equal,
-                    };
-                    (a.count == 0).cmp(&(b.count == 0)).then(first).then(a.key.cmp(&b.key))
-                });
-                *used
+                table.sort_unstable_by(|a, b| order.rank(a, b));
+                list.unwrap_or(*used)
             }
             Rows::Events { list, used } => {
                 list.sort_unstable_by_key(|n| core::cmp::Reverse(n.map(|n| n.number)));
@@ -792,13 +919,26 @@ fn join(list: &mut [Pair], within: u64) -> usize {
     list.iter().filter(|p| p.then.is_some()).count()
 }
 
-/// The place in a table of `size` for these words: the one that has them, or the first empty one.
-fn slot(size: usize, key: [u64; 2], words: &[u64], fits: impl Fn(usize) -> bool) -> Option<usize> {
+/// Put a group into its place in a list that is in order, when it is better than the last one there.
+fn best(list: &mut [Group], g: &Group, order: Order) {
+    let at = list.partition_point(|l| order.rank(l, g).is_lt());
+    if let Some(rest) = list.get_mut(at..).filter(|r| !r.is_empty()) {
+        rest.rotate_right(1);
+        rest.first_mut().into_iter().for_each(|to| *to = *g);
+    }
+}
+
+fn hash(key: [u64; 2], words: &[u64]) -> u64 {
     // SipHash 2-4 from the core library: deprecated there for hash maps of the standard library, not for being unsafe
     #[allow(deprecated)]
     let mut h = core::hash::SipHasher::new_with_keys(key[0], key[1]);
     words.iter().for_each(|w| h.write_u64(*w));
-    let start = usize::try_from(h.finish().checked_rem(size as u64)?).ok()?;
+    h.finish()
+}
+
+/// The place in a table of `size` for these words: the one that has them, or the first empty one.
+fn slot(size: usize, key: [u64; 2], words: &[u64], fits: impl Fn(usize) -> bool) -> Option<usize> {
+    let start = usize::try_from(hash(key, words).checked_rem(size as u64)?).ok()?;
     (start..size).chain(0..start).find(|i| fits(*i))
 }
 
