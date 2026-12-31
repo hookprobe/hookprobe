@@ -112,40 +112,43 @@ device can have its own setting (`devpolicy.rs:ShieldProfile`).
 ## 34 · Fifty megabytes in a minute
 
 **Stands on:** `bulk-uploads-and-dns-tunnels`. Status to show: "Works in QEMU. Not yet run on hardware."
-**In the code:** 50 MB from one device to the outside within 60 seconds is an event (`behavioral.rs:EXFIL_BYTES_THRESH`). It counts what goes out, and it only observes.
+**In the code:** more than 50 MB from one device to the outside within 60 seconds is an event (`behavioral.rs:EXFIL_BYTES_THRESH`). It counts what goes out, to all places together, and it only
+observes.
 **Before:** an upload is the internet being used. **After:** when one device pours that much out of the house in a minute, it is written down, and I can say whether it was my backup.
 **The idea:** a measure beside a dot. Every point that leaves the house adds to it, and a minute is a hand that goes round once.
 
 | Slot | We see | Camera and sound |
 |---|---|---|
 | A `arrival` | The edge of the field. Now and then a point leaves the house. Then one device begins to send, and its points go out one close behind the other | From above, at the edge. `stream`, thin, then dense on one side |
-| B `method` | Beside that device stands a column, with a mark near its top and the label "50 MB". Each point that crosses the edge adds a dot to the column. A thin ring beside it fills once in a minute. The column passes the mark before the ring is full | Square, at rest. A tick for each ten dots, higher and higher |
+| B `method` | Beside that device stands a column, with a mark near its top and the label "50 MB". Each point that crosses the edge adds a dot to the column. A thin line under it gets shorter and is gone after a minute. The column passes the mark before the line is gone | Square, at rest. A tick for each ten dots, higher and higher |
 | C `decision` | **Observes.** An amber ring closes around the column. The points keep leaving: nothing is stopped | `latch`, `node` |
 
-**Words:** "Most of the time, little leaves." · "Tonight one device pours." · "50 MB out, in under a minute." · "Seen. Was that your backup?"
+**Words:** "Most of the time, little leaves." · "Tonight one device pours." · "More than 50 MB in a minute." · "Seen. Was that your backup?"
 **Techniques:** notes over the scene. **Ending:** A, or lead into [scenario 13](scenarios.md#13--you-decide).
 **Never:** "prevents data theft", "stops data leaks".
-**Take care:** the thin ring that fills is a clock, not a decision: keep it grey and thin, so nobody takes it for the amber one. The film ends with a question on purpose. It may have been a backup.
+**Take care:** the minute is a thin line that gets shorter, as in [scenario 6](scenarios.md#6--one-door-twenty-keys), and not a ring: a second kind of ring beside the amber one would be taken for a
+decision. The film ends with a question on purpose. It may have been a backup. [Worked out](worked-fifty-megabytes-in-a-minute.md).
 
 ## 35 · Short of breath
 
 **Stands on:** `connection-limits`. Status to show: "Works in QEMU. Not yet run on hardware."
-**In the code:** when the device itself is under load, it holds back only the one source that takes most, and only if that one holds 100 connections or more. It stops as soon as the load falls
+**In the code:** when the device itself is under load, it holds back only the one source that sends most, and only if that one has sent 100 frames or more in the last ten seconds. It stops as soon as the load falls
 (`rules.rs:resource_shed_verdict`, `ratelimit.rs:PSI_SHED_PCT`, `ratelimit.rs:SHED_TOPTALKER_MIN_FLOWS`).
 **Before:** a small box that is overloaded drops whatever comes next. **After:** it slows the one who takes most, whoever that is, and lets go when it can breathe again.
 **The idea:** the sources stand as columns of dots. One towers over the rest. The door gets narrow for that one only.
 
 | Slot | We see | Camera and sound |
 |---|---|---|
-| A `arrival` | A busy evening: many white points from many places. A note beside the lit dot shows how hard the device works, and the number climbs | Slow drift. `stream`, full |
-| B `method` | Each source is a column of dots, one for each of its connections. Many are short. One is far higher than a mark at 100. The number of the device passes 40 %, and the high column is marked | Square, at rest. A low step when the number passes the mark |
-| C `decision` | **Limits.** A ring grows in front of the high column only, and its points stay at the ring. The short ones pass as before. The number falls, and the ring opens by itself | `knock`, low. Later `latch`, backwards and soft |
+| A `arrival` | A busy evening: many white points from many places. A short measure beside the lit dot shows how much work waits in the device, and it climbs | Slow drift. `stream`, full |
+| B `method` | Each source is a column of dots for what it has sent in ten seconds. Many are short. One is far higher than a mark. A measure beside the lit dot passes its own mark | Square, at rest. A low step when the number passes the mark |
+| C `decision` | **Limits.** A ring grows in front of the high column only, and its points stay at the ring. The short ones pass as before. The measure falls, and the ring opens by itself | `knock`, low. Later `latch`, backwards and soft |
 
-**Words:** "Tonight the device itself is busy." · "It does not shut the door for all." · "It slows the one who takes most." · "And stops when it can breathe."
+**Words:** "Tonight the device itself is busy." · "It does not shut the door for all." · "It slows the one who sends most." · "And stops when it can breathe."
 **Techniques:** notes over the scene. **Ending:** A.
 **Never:** "DDoS protection", "stops every flood".
 **Take care:** the reason is the load on the processor. A full table of connections is recorded and limits nobody: do not show it as the reason. It is the sister of
-[scenario 1](scenarios.md#1--the-door-gets-narrow): there the limit follows what one source does, here it follows how the device is.
+[scenario 1](scenarios.md#1--the-door-gets-narrow): there the limit follows what one source does, here it follows how the device is. The load is how much work waits for the processor, not a share
+of it in use: never write "40 % CPU". The one that is slowed is the busiest, not the guilty. [Worked out](worked-short-of-breath.md).
 
 ## 36 · Every ring has a clock
 
