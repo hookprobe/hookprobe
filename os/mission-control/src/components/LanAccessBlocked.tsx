@@ -3,18 +3,16 @@
  * upstream (A-01, `/api/lan-access`). Read only. The parent's tick refreshes the list.
  */
 import { type Component, For, Show, onMount } from 'solid-js';
+import { named } from '../store/deviceNames';
 import { devices, refetch as refetchDevices } from '../store/obsLive';
 import { lanBlocked, ownerRules, type LanBlock } from '../store/ownerRules';
+import { refusalId, traceHref } from '../store/routes';
 
 function nameFor(mac: string): string {
   const same = (m?: string | null) => m?.toLowerCase() === mac.toLowerCase();
   const rule = ownerRules()?.rules.find((r) => r.kind === 'device_label' && r.effective && same(r.target));
   if (rule) return rule.value;
-  for (const d of devices()) {
-    const name = same(d.mac) && (d.label || d.mdns_name || d.hostname || d.mdns_model || d.model);
-    if (name) return name;
-  }
-  return mac;
+  return named(devices().find((d) => same(d.mac) && named(d)))?.name ?? mac;
 }
 
 function where(b: LanBlock): string {
@@ -48,7 +46,7 @@ const LanAccessBlocked: Component = () => {
           <For each={rows()}>{(b) => (
             <span class="prow" style={{ 'flex-wrap': 'wrap', 'overflow-wrap': 'anywhere' }}>
               <span>{nameFor(b.device)} → {where(b)}</span>
-              <span>{b.count} {b.count === 1 ? 'time' : 'times'} · last tried {ago(b.last_seen_s_ago)}</span>
+              <span>{packets(b.count)} · last tried {ago(b.last_seen_s_ago)} · <a class="prow-link" href={traceHref({ id: refusalId(b) })}>Follow the packet</a></span>
             </span>
           )}</For>
         </Show>

@@ -24,6 +24,7 @@ import OwnerChangePlan from './OwnerChangePlan';
 import NewDevicesCard from './NewDevicesCard';
 import ForgetDevice from './ForgetDevice';
 import { ownerRules, refreshOwnerRules, checkLabel } from '../store/ownerRules';
+import { named } from '../store/deviceNames';
 import { traceHref } from '../store/routes';
 
 const ZONES: { key: string; label: string; blurb: string }[] = [
@@ -58,7 +59,7 @@ const BASIS = new Map<string, string>([
 function zoneOf(d: DeviceRow): string {
   return d.policy && ZONES.some((z) => z.key === d.policy) ? d.policy : 'full';
 }
-const nameOf = (d: DeviceRow) => d.label || d.mdns_name || d.hostname || d.mdns_model || d.model || d.ip;
+const nameOf = (d: DeviceRow) => named(d)?.name ?? d.ip;
 const kindOf = (d: DeviceRow) => [d.mdns_model || d.model, d.vendor, d.category].filter(Boolean).join(' · ') || 'Device';
 
 type View = 'zones' | 'map' | 'list';

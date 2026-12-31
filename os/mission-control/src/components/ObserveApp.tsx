@@ -18,6 +18,7 @@ import { dnsLive, startDnsLive, QTYPE, VERDICT_LABEL } from '../store/dnsLive';
 import { detections, startDetectLive } from '../store/detectLive';
 import { tlsClients, refetchTls } from '../store/tlsLive';
 import { incidents, startInvestigateLive } from '../store/investigateLive';
+import { named } from '../store/deviceNames';
 import { incidentHref, traceHref } from '../store/routes';
 import { sourceText } from '../store/sourceName';
 import { byKey } from '../store/rowKeys';
@@ -83,7 +84,7 @@ const ObserveApp: Component = () => {
       href: storyFor(d.src_ip), trace: d.src_ip ? traceHref({ id: d.id }) : undefined,
     });
     for (const v of devices()) out.push({
-      id: `v-${v.id}`, ts: v.first_seen, src: 'Devices', entity: v.label || v.hostname || v.ip, sev: 'info',
+      id: `v-${v.id}`, ts: v.first_seen, src: 'Devices', entity: named(v)?.name ?? v.ip, sev: 'info',
       sum: `Joined the network${v.active === false ? ' · lease expired' : ''}`,
       facts: [['Address', v.ip], ['Hardware address', v.mac ?? '—'], ['Last seen', formatTime(v.last_seen)]],
     });

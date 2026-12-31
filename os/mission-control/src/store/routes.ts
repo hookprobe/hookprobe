@@ -15,6 +15,10 @@ export function traceHref(o: { id?: string; at?: string; demo?: string; device?:
   return `/investigate/trace${q ? `?${q}` : ''}`;
 }
 
+/** What names a refused connection (a row of `blocked` in `GET /api/lan-access`) on the trace page: the device keeps one row for
+ *  each device, destination, port and protocol. */
+export const refusalId = (b: { device: string; dst: string; dport: number; proto: string }): string => `refused:${b.device}|${b.dst}|${b.dport}|${b.proto}`;
+
 /** The incident id from `?id=` or a `/investigate/<id>` path (not `queue` / `incident`). */
 export function incidentIdFromLocation(loc: { pathname: string; search: string }): string | null {
   const q = new URLSearchParams(loc.search).get('id');

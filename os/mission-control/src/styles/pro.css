@@ -36,6 +36,9 @@ button.pcard:hover { border-color: var(--hp-color-border-accent); }
 .prow:last-child { border-bottom: 0; }
 .prow > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prow > span:last-child { color: var(--hp-text-secondary); white-space: nowrap; font-family: var(--hp-font-mono); font-size: 12px; }
+/* A link inside a row. The underline is what marks a link, never colour alone (brand/03-visual-identity.md). */
+.prow-link { color: var(--hp-color-text-link); text-decoration: underline; }
+.prow-link:hover { color: var(--hp-color-text-link-hover); text-decoration-thickness: var(--hp-border-width-strong); }
 @media (max-width: 767px) { .prow { flex-wrap: wrap; gap: 2px 12px; } .prow > span:first-child { white-space: normal; } .prow > span:last-child { white-space: normal; text-align: left; overflow-wrap: anywhere; } }
 .pbar { display: flex; align-items: center; gap: 8px; font-size: 12px; width: 100%; }
 .pbar-name { width: 92px; flex: 0 0 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--hp-text-secondary); }
