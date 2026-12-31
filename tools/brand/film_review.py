@@ -5,7 +5,8 @@
 
 The job is the one of the example's own file (`script`; film_examples.py where none is named), with `result` (where the facts go)
 and `strip` (the four pictures on file, or nothing). A file that has a stage of its own names it as `STAGE`.
-film_craft.judge says what is right about the facts. Nothing is drawn, nothing is changed.
+A film that is drawn in a light is asked about its look too (film_look.py), and where the job names the folder of its drawn
+`pictures`, these are measured. film_craft.judge says what is right about the facts. Nothing is drawn, nothing is changed.
 """
 import importlib
 import json
@@ -120,8 +121,13 @@ if __name__ == "__main__":
     job = json.load(open(sys.argv[sys.argv.index("--") + 1], encoding="utf-8"))
     made = importlib.import_module(os.path.splitext(job.get("script") or "film_examples.py")[0])
     stage = getattr(made, "STAGE", Stage)(job)
-    made.EXAMPLES[job["example"]](stage)
+    cues = made.EXAMPLES[job["example"]](stage)
     said, over = words(stage)
+    facts = {"example": job["example"], "seconds": stage.seconds, "words": said, "overlaps": over, "camera": camera(stage), "air": air(job.get("strip"))}
+    if job.get("light"):
+        import film_look
+        rules = film_craft.look()
+        facts["look"] = film_look.look(stage, job, cues, facts["camera"], {**{r["id"]: r["value"] for r in rules["rules"]}, "every": rules["every"]})
     with open(job["result"], "w", encoding="utf-8") as fh:
-        json.dump({"example": job["example"], "seconds": stage.seconds, "words": said, "overlaps": over, "camera": camera(stage), "air": air(job.get("strip"))}, fh, indent=1)
+        json.dump(facts, fh, indent=1)
     print("MEASURED", job["example"])

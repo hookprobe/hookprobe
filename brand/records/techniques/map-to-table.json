@@ -1,7 +1,7 @@
 {
   "id": "map-to-table",
-  "state": "tested",
-  "version": "0.3.0",
+  "state": "proposed",
+  "version": "0.4.0",
   "name": "From the map to the table",
   "category": "transitions",
   "also": [
@@ -19,30 +19,31 @@
   ],
   "purpose": "The dot on the map is a real thing on a table",
   "feels": "Arrival: the eye goes into the map and comes out in a room, and it never loses the dot",
-  "looks": "The dot field at night from a little above, and one dot that lights up. The same dot from low and near. A cut, and the dot stands where it stood, on a soft lid. The lens closes, and the lid is the lid of the processor on its board. Then the whole small computer on a dark table, with the dot on it",
+  "looks": "The dot field at night from a little above, and one dot that lights up. The same dot from low and near. A cut, and the dot stands where it stood, on a soft lid. The lens closes, and the lid is the lid of the processor on its real board, with the row of pins in front and the metal housings of the ports behind. Then the whole small computer on a navy table, with the dot on it",
   "use": "when a story goes from the picture of a network to the thing itself: the opening of a product film, or the step from an explanation to the device",
   "avoid": "to explain what the device does, as a loop, or with a board that nobody can buy",
   "assets": [
-    "The device in film_journey.py"
+    "The module of the device in film_journey.py",
+    "The carrier board in film_board.py, built from the measured drawing of its maker"
   ],
   "inputs": [
     "Which dot of the field lights up",
     "The part of the device that the dot sits on",
     "The seconds of the three cuts"
   ],
-  "behaves": "Far, near, cut, near, far. The dot keeps its place in the picture through all three cuts. At the match cut it also keeps its width, and the camera keeps its height above it. At that cut the field and its lamps are taken away, and the device, its table and its lamp are there. Then the lens closes, from 14 to 64 in 1.4 seconds, and the lamp behind gives half as much again: the lid, its near corner and the small parts of the board come out sharp",
-  "camera": "Four shots, and in each the camera comes 4 % nearer. Every cut happens while it moves. The near view of the device is the tested one of `device-at-night`. The three other views are turned until the dot stands where the cut needs it, and the near view of the field is also moved until the dot is as wide. In the near view of the device the lens is as open as the tested view has it when the cut comes, and closes after it. The last view is far, 16 degrees above the lid with a long lens, on one line with the lamp",
-  "light": "`light.night` of brand/motion.json up to the match cut and `light.bench` after it. Both draw a picture in the same way. No lamp stands beside the camera",
+  "behaves": "Far, near, cut, near, far. The dot keeps its place in the picture through all three cuts, and at the match cut it also keeps its width. At that cut the field and its lamps are taken away, and the device, its table and its lamp are there. Then the lens closes, from 14 to 64 in 1.4 seconds, and the lamp behind gives half as much again: the lid, its near corner and the small parts of the board come out sharp. The film ends while the camera still moves",
+  "camera": "Four shots, and in each the camera comes nearer. Every cut happens while it moves, and it never stands. The near view of the device looks down from above the near corner of the lid, a little higher than the view of the field before the cut. The three other views are turned until the dot stands where the cut needs it, and the near view of the field is also moved until the dot is as wide. In the near view of the device the lens is open when the cut comes, and closes after it. The last view is far, 16 degrees above the lid with a long lens, on one line with the lamp",
+  "light": "`light.night` of brand/motion.json up to the match cut and `light.bench` after it, with its tall far wall and its navy card behind the camera. Both draw a picture in the same way. No lamp stands beside the camera",
   "sound": "The note `node` when the dot lights up",
-  "build": "`map_to_table` in film_light.py, on the stage `Night`. The example names its second light as `then`. Both stages are built at the start, and each thing is shown on its own side of the match cut only. The far wall of the device stands twice, low for the near view and tall for the far one, each in its own shot only. The film closes the lens of its near shot of the device itself, after `watch`: the stage sets the lens of a shot once. Cycles follows the light, on the graphics chip",
+  "build": "`map_to_table` in film_light.py, on the stage `Night`, with the real board of film_board.py. The example names its second light as `then`. Both stages are built at the start, and each thing is shown on its own side of the match cut only. Both views of the device look down at its table, so the far wall of the device is the tall one of the data. The film closes the lens of its near shot of the device itself, after `watch`: the stage sets the lens of a shot once. It says what it watches and where its peak is, for the review. Cycles follows the light, on the graphics chip",
   "engines": [
     "Blender",
     "film_sound.py"
   ],
   "needs": [],
   "reuse": "Another part of the device can carry the dot. Another thing on a table needs its own light in brand/motion.json, and that light must draw a picture in the same way as the first",
-  "cost": "About 36 minutes for 10 seconds at 1920 by 1080, on the graphics chip: 7.1 seconds for each picture",
-  "brand": "The device is the CM5 of the maker's datasheet, drawn by us. The amber dot is our sign and no lamp of the device: say \"Illustration\" on the screen. The film says where a dot is, and nothing about what the device does. Ground, greys and amber only; the gold rings of the device are near our amber, and are true to the device",
+  "cost": "About 34 minutes for 10 seconds at 1920 by 1080, on the graphics chip: 6.8 seconds for each picture",
+  "brand": "The device is the CM5 on the carrier board of our bench device, drawn by us from the measured drawings of their makers: our colours, no lettering and no maker's mark. The back of the housing of the network ports is plain metal, since no photo of the maker shows it. The amber dot is our sign and no lamp of the device: say \"Illustration\" on the screen. The film says where a dot is, and nothing about what the device does. Ground, greys and amber only; the gold of the device is near our amber, and is true to the device",
   "movements": [
     "node.activate",
     "scene.transition"
@@ -59,10 +60,12 @@
     "At the match cut the dot keeps its width",
     "The amber is our amber exactly on both sides of the match cut",
     "No picture holds a thing of the field and a thing of the device",
-    "The first picture after the match cut is as soft as the tested one, and at the end of that shot the lid and the small parts of the board are sharp",
+    "The first picture after the match cut is as soft as the last one before it, and at the end of that shot the lid and the small parts of the board are sharp",
     "Every cut happens while the camera moves",
     "The whole device is in the last shot",
-    "In the last shot the table is navy and not black"
+    "In both views of the device the table is navy and not black",
+    "The carrier board has the sizes of its maker's drawing, within one part in a hundred",
+    "It is proposed and not tested: a film in a light is tested when it breaks no rule of `look` in brand/motion.json, and `library.py review` names the ones that this film breaks"
   ],
   "example": {
     "file": "tools/brand/film_light.py",
@@ -76,15 +79,5 @@
       0.49,
       0.9
     ]
-  },
-  "preview": {
-    "file": "brand/motion-library/map-to-table.jpg",
-    "sha256": "a33445193e90f2851994a2471d26db2801659e3261e2cf32b65610dea86d3f88"
-  },
-  "tested": {
-    "day": "2026-12-31",
-    "with": "Blender 5.3.0",
-    "code": "4159f0b1c0b34fe0",
-    "seen": "In seventeen pictures of the film at full size: the dot field lies dark, with one pool of light on the ground. One dot warms to amber and grows, and its neighbours take its light. After the first cut the same dot is near and low, with soft domes in front and behind. After the match cut the dot stands where it stood and is as wide, on a soft lid, and nothing of the field is left. Then the lens closes: at 6.3 seconds the lid of the processor, the line of light on its near corner and the small parts of the board are sharp. After the last cut the whole device stands small on a navy table and is seen from higher up. By measure the dot is at 39.9 % and 60.9 % of the picture before the match cut and at 39.9 % and 60.5 % after it, 10.0 % wide on both sides, and our amber exactly in every shot. Before the last cut it is at 39.5 % and 60.8 %, and after it at 39.5 % and 60.3 %. In all 300 pictures nothing flickers: apart from the three cuts, no picture differs from the one before by more than 0.9 of 255. The first picture after the match cut, and the pictures of the three other shots, are those that were tested before: in blocks of 16 by 16 points they differ from that film by 0.07 of 255 at most in the mean. Weak: with the lens closed 36 % of the near shot of the device is under 16 of 255, against 28 % at the cut, because the back of the network port of our model is black and now has a hard edge. The last shot is still the darkest, with a mean light of 25 of 255. We have not watched it as a film or heard its sound"
   }
 }

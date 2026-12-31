@@ -816,7 +816,7 @@ def r_motion_timing(t, ctx):
 
 
 NIGHT = (("horizon", "The far wall"), ("ground", "The ground"), ("things", "A dot"), ("lit", "The lit dot"))
-BENCH = (("horizon", "The far wall"), ("ground", "The table"), ("things", "The dot before it is lit"), ("lit", "The lit dot"))
+BENCH = (("horizon", "The far wall"), ("card", "The card behind the camera"), ("ground", "The table"), ("things", "The dot before it is lit"), ("lit", "The lit dot"))
 
 
 def r_motion_craft(t, ctx):
@@ -829,6 +829,12 @@ def r_motion_craft(t, ctx):
 def r_motion_light(t, ctx):
     """How a film is lit when it has to look real, from `light` in motion.json."""
     return table(["Rule", "What it means"], [[f"`{r['id']}`", r["says"]] for r in ctx["motion"]["light"]["rules"]])
+
+
+def r_motion_look(t, ctx):
+    """What makes a film look real, as numbers that a program checks: `look` in motion.json."""
+    rules = ctx["motion"]["look"]["rules"]
+    return table(["Rule", "What is asked", "How it is checked"], [[f"**{r['name']}** `{r['id']}`", r["says"].format(*r["value"]).replace("%", " %"), r["check"]] for r in rules])
 
 
 def r_motion_lamps(light, parts):
@@ -876,7 +882,7 @@ def r_references(t, ctx):
 
 REGIONS = {
     "techniques": r_techniques, "references": r_references,
-    "motion-primitives": r_motion_primitives, "motion-cards": r_motion_cards, "motion-timing": r_motion_timing, "motion-sound": r_motion_sound, "motion-platforms": r_motion_platforms, "motion-craft": r_motion_craft, "motion-light": r_motion_light, "motion-night": r_motion_night, "motion-bench": r_motion_bench,
+    "motion-primitives": r_motion_primitives, "motion-cards": r_motion_cards, "motion-timing": r_motion_timing, "motion-sound": r_motion_sound, "motion-platforms": r_motion_platforms, "motion-craft": r_motion_craft, "motion-light": r_motion_light, "motion-night": r_motion_night, "motion-bench": r_motion_bench, "motion-look": r_motion_look,
     "pieces": r_pieces, "dots": r_dots, "layout": r_layout, "places": r_places, "profiles": r_profiles, "broadcast": r_broadcast,
     "core": r_core, "print": r_print, "brand-palette": r_brand_palette, "palette": r_palette, "signal": r_signal, "semantic": r_semantic, "contrast-dark": r_contrast_dark, "contrast-light": r_contrast_light,
     "fill-dark": r_fill_dark, "fill-light": r_fill_light, "on-fill": r_on_fill, "type-product": r_type_product, "type-expressive": r_type_expressive,

@@ -1,6 +1,6 @@
 {
   "id": "one-light-at-night",
-  "state": "tested",
+  "state": "proposed",
   "version": "0.1.0",
   "name": "One light at night",
   "category": "effects",
@@ -55,7 +55,8 @@
     "The mirror image is not brighter than the dot",
     "Less than half a percent of a picture is plain white",
     "At least half of the picture is dark",
-    "The amber on the screen is our amber"
+    "The amber on the screen is our amber",
+    "It is proposed and not tested: a film in a light is tested when it breaks no rule of `look` in brand/motion.json, and `library.py review` names the ones that this film breaks"
   ],
   "example": {
     "file": "tools/brand/film_light.py",
@@ -68,15 +69,5 @@
       0.62,
       0.96
     ]
-  },
-  "preview": {
-    "file": "brand/motion-library/one-light-at-night.jpg",
-    "sha256": "d1dfb298e41367ef251caf09ecbc4dcaf3cd22f2c41e23e78eb8520a9c567e17"
-  },
-  "tested": {
-    "day": "2026-12-30",
-    "with": "Blender 5.3.0",
-    "code": "da7123782fe28098",
-    "seen": "In sixteen pictures of the film: the field is dark and every dot has an edge of cool light. One dot warms to amber and grows, the dots beside it show it on the side that faces it, and the ground mirrors it. On the first movement of the ring the film is cut, the dot stands on the same spot of the picture, and the ring closes in a pool of light that gets brighter. From one picture to the next nothing flickers. Nobody has watched it as a film"
   }
 }

@@ -4,6 +4,9 @@
 The numbers are in brand/motion.json, `craft`. The operator gave them on 2026-12-30. film_moves.py stays as it is, so no film that
 exists changes: a new film takes its curves from here. `judge` turns what film_review.py measured in a scene into rows of right
 and wrong. Needs nothing but Python, so the tests run without Blender.
+
+A film that is drawn in a light of brand/motion.json is asked more: the rules of the look, `look` in the same file. The operator
+saw them as a proposal on 2026-12-31 and asked for them as checks. film_look.py measures, `looks` says what is right.
 """
 import functools
 import json
@@ -18,6 +21,18 @@ def craft(root=None):
     """The numbers, by their id."""
     with open(os.path.join(root or os.path.join(HERE, "..", ".."), "brand", "motion.json"), encoding="utf-8") as fh:
         return {r["id"]: r["value"] for r in json.load(fh)["craft"]["rules"]}
+
+
+@functools.lru_cache(maxsize=None)
+def look(root=None):
+    """The rules of the look as they stand in brand/motion.json: `every`, and `rules` with id, name, value, says and check."""
+    with open(os.path.join(root or os.path.join(HERE, "..", ".."), "brand", "motion.json"), encoding="utf-8") as fh:
+        return json.load(fh)["look"]
+
+
+def asked(rule):
+    """What a rule of the look asks, with its numbers in it."""
+    return rule["says"].format(*rule["value"])
 
 
 def bezier(x1, y1, x2, y2):
@@ -64,8 +79,9 @@ def stagger(i, fps=None, gap=None):
     return i * gap
 
 
-def judge(facts, numbers=None):
-    """What film_review.py measured, as rows of (what, the rule, what was found, right). `right` is None where only a person can say."""
+def judge(facts, numbers=None, look=None):
+    """What film_review.py measured, as rows of (what, the rule, what was found, right). `right` is None where only a person can say.
+    With `look`, the rules of the look of brand/motion.json, a film that is drawn in a light is asked about them too."""
     n = numbers or craft()
     words, rows = facts.get("words") or [], []
     said = lambda found: "; ".join(found)
@@ -92,4 +108,71 @@ def judge(facts, numbers=None):
         rows.append(("Hold", f"While the camera stands, something else lives, or it comes up to {n['push'] - 1:.0%} nearer", ("it stands from " + said(long) + ": look whether the picture lives") if long else "it never stands for long", None if long else True))
     if facts.get("air"):
         rows.append(("Room", f"At least {n['air']:.0%} of the picture is calm ground", ", ".join(f"{a:.0%}" for a in facts["air"]), min(facts["air"]) >= n["air"] - 1e-9))
-    return rows
+    return rows + (looks(facts["look"], look) if facts.get("look") and look else [])
+
+
+def looks(f, block):
+    """What film_look.py measured, as rows like those of `judge`: one for each rule of the look, in their order."""
+    n, rows = {r["id"]: r["value"] for r in block["rules"]}, {}
+    said = lambda found: "; ".join(found)
+    span = lambda k: f"shot {k + 1} ({f['shots'][k]['from']:.1f} to {f['shots'][k]['to']:.1f} s)"
+    where = lambda bad: ", ".join(span(k) for k in sorted({p["shot"] for p in bad}))
+    pics = f.get("pictures")
+    if pics is None:
+        for k in ("subject", "dark", "warm", "top", "depth"):
+            rows[k] = ("not drawn yet: the pictures are measured when the film is drawn", None)
+    else:
+        bad = [p for p in pics if p["away"] > n["subject"][0] + 1e-9]
+        rows["subject"] = (f"{min(p['away'] for p in pics):.1%} to {max(p['away'] for p in pics):.1%}" + (", too far in " + where(bad) if bad else ""), not bad)
+        bad = [p for p in pics if p["dark"] > n["dark"][1] + 1e-9]
+        rows["dark"] = (f"{min(p['dark'] for p in pics):.0%} to {max(p['dark'] for p in pics):.0%}" + (", too much in " + where(bad) if bad else ""), not bad)
+        hot, odd = [p for p in pics if p["warm"] > n["warm"][0] + 1e-9], [p for p in pics if p["third"] >= n["warm"][1]]
+        rows["warm"] = (f"warm up to {max(p['warm'] for p in pics):.1%}, a third family up to {max(p['third'] for p in pics):.2%}" + (", too warm in " + where(hot) if hot else "")
+                        + (", a third colour in " + where(odd) if odd else ""), not hot and not odd)
+        tops = {k: max(p["top"] for p in pics if p["shot"] == k) for k in sorted({p["shot"] for p in pics})}
+        dull, burnt = [k for k, v in tops.items() if v < n["top"][0]], [p for p in pics if p["burnt"] > n["top"][2] + 1e-9]
+        rows["top"] = (f"the brightest point is {min(tops.values())} to {max(tops.values())} of 255, and up to {max(p['burnt'] for p in pics):.2%} burns out" + (", too dull in " + ", ".join(span(k) for k in dull) if dull else "")
+                       + (", too much in " + where(burnt) if burnt else ""), not dull and not burnt)
+        front = [p for p in pics if p["front"] >= n["depth"][2]]
+        pale = [p for p in front if None not in p["lights"] and p["lights"][0] >= p["lights"][1]]
+        weak = [p for p in pics if p["back"] >= n["depth"][3] and None not in p["edges"] and p["edges"][0] <= p["edges"][1]]
+        found = ([f"something soft stands in front in {where(front)}"] if front else ["nothing soft stands in front, in no shot"]) + ([f"it is not darker than the sharp part in {where(pale)}"] if pale else []) \
+            + ([f"what is behind has the stronger edges in {where(weak)}"] if weak else [])
+        rows["depth"] = (said(found), bool(front) and not pale and not weak)
+    sides = [s for s in f["shots"] if s["side"] is not None]
+    bad = [k for k, s in enumerate(f["shots"]) if s["side"] is not None and s["side"] <= n["side"][0]]
+    rows["side"] = ((f"{min(s['side'] for s in sides):.0f} degrees at the least" if sides else "no lamp stands above") + (", on the camera's side in " + ", ".join(span(k) for k in bad) if bad else ""), not bad)
+    lost, sky = f["lamps"]["without a job"], f["lamps"]["sky"]
+    rows["jobs"] = (said(([f"without a job: {', '.join(lost)}"] if lost else ["every one has a job"]) + [f"the sky gives {sky:g}"]), not lost and sky <= n["jobs"][0] + 1e-9)
+    off = [f"{k}: {' by '.join(f'{v:g}' for v in s['built'])}, drawn {' by '.join(f'{v:g}' for v in s['drawn'][:len(s['built'])])}" for k, s in f["sizes"].items()
+           if any(abs(b / d - 1) > n["size"][0] for b, d in zip(s["built"], s["drawn"]))]
+    short = [f"{s['lens']:g} mm in {span(k)}, where the subject fills {s['fills']:.0%}" for k, s in enumerate(f["shots"]) if s["fills"] > n["size"][2] and s["lens"] < n["size"][1]]
+    rows["size"] = (said(off + short) or ("the board matches its drawing" if f["sizes"] else "no real board in it") + ", lenses of " + ", ".join(f"{s['lens']:g}" for s in f["shots"]) + " mm", not off and not short)
+    even = [f"{s['surface']} ({s['fills']:.0%}" + ("" if s["changes"] else ", one even shine") + (f", an edge of {s['edge']:.0f} degrees" if s["edge"] > n["surface"][1] else "") + ")"
+            for s in f["surfaces"] if s["fills"] > n["surface"][0] and (not s["changes"] or s["edge"] > n["surface"][1])]
+    rows["surface"] = (said(even) or "every large surface changes, and no edge is a knife", not even)
+    dead = [f"{r['from']:.1f} to {r['to']:.1f} s" for r in f["rests"] if r["to"] - r["from"] > n["rest"][0] + 1e-9 and not r["lives"]]
+    rows["rest"] = (("it stands from " + said(dead) + ", and nothing else changes") if dead else "it never stands for long while nothing else changes", not dead)
+    done, at = f["finish"], -1
+    for step in n["finish"]:
+        at = done.index(step, at + 1) if step in done[at + 1:] else None
+        if at is None:
+            break
+    rows["finish"] = (", then ".join(done) if done else "the picture goes out as it is drawn: none of the steps is there", at is not None)
+    lengths = [s["to"] - s["from"] for s in f["shots"]]
+    if len(lengths) < 2:
+        rows["pace"] = ("one shot", True)
+    else:
+        least = min(lengths)
+        shortest = [s for s, long in zip(f["shots"], lengths) if long <= least + 1 / f["fps"]]
+        spread, peak = 1 - least / max(lengths), f.get("peak")
+        there = peak is not None and any(s["from"] - 1e-6 <= peak <= s["to"] + 1e-6 for s in shortest)
+        rows["pace"] = ("shots of " + ", ".join(f"{v:.1f}" for v in lengths) + " s" + ("; the film does not say where its peak is: look" if peak is None else f"; the peak at {peak:.1f} s is " + ("" if there else "not ") + "at a shortest shot"),
+                        False if spread < n["pace"][0] - 1e-9 or (peak is not None and not there) else None if peak is None else True)
+    sound = f["sound"]
+    mute = [e for e in sound["events"] if e not in {c["on"] for c in sound["cues"]}]
+    twice = sorted({f"{c['play']} on {c['on']}" for i, c in enumerate(sound["cues"]) if c in sound["cues"][:i]})
+    loud = sound.get("peak")
+    found = ([f"no sound for: {', '.join(mute)}"] if mute else []) + ([f"played twice: {', '.join(twice)}"] if twice else []) + ([f"the loudest moment is at {loud:.1f} dB"] if loud is not None else ["the sound is not made yet"])
+    rows["sound"] = (said(found) + ("" if mute or twice else ". A person has to hear it"), False if mute or twice or (loud is not None and loud > n["sound"][0] + 1e-9) else None)
+    return [(r["name"], asked(r), *rows[r["id"]]) for r in block["rules"]]

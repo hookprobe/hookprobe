@@ -286,21 +286,25 @@ def one_light(s):
 def device_at_night(s):
     """The device on a table at night, and the one place on it that is watched. No word in it.
     The amber dot is our sign for that place. The device has no such lamp: on a screen this film says "Illustration".
+    The device is the real board of film_board.py, and metal that faces the camera mirrors the navy card of the light.
 
     0.0  very near and low, most of the picture dark. The near corner of the processor is sharp, with a line of light on its edge;
          the rest of the lid is soft. The camera already comes nearer, and is in the middle of its way at the cut
     1.0  the sharp place travels along the lid, from its corner to its middle. The camera does not turn
     2.4  it is there. A picture later the dot arrives on the lid and warms to amber: fast at first, then calm. The lid mirrors it
     2.9  its light reaches the parts beside it, and the light answers: the lamp behind gives half as much again
-    4.4  cut, while the camera moves. From further away: the whole device, and the dot on the same spot of the picture
-    7.0  the camera is still coming nearer, slowly. Nothing pulses"""
+    4.4  cut, while the camera moves. From further away: the lid among its neighbours, the pins of the board soft in front, the housing of
+         the network ports soft behind, and the dot on the same spot of the picture
+    7.0  the camera is still coming nearer, slowly, and the film ends on that movement. Nothing pulses"""
+    import film_board as board                           # here and not above: a film without a device keeps the code that was tested
     L, travels, arrives, cut = s.L, 1.0, 2.4, 4.4
     bpy.data.objects["ground"].location.z = -L["ground"]["under"]       # the table lies under the board
-    s.device()
+    board.real(s)
     bpy.context.view_layer.update()
     for o in bpy.data.objects:                           # the lamp behind lights the device and never the table: that one mirrors
         if o.type in ("MESH", "CURVE") and o.name not in ("ground", "horizon"):
             s.thing(o)
+    board.mirror(s, L["card"])
 
     def box(name):                                       # the corners of a part, from the device itself: no measure is written twice
         return [bpy.data.objects[name].matrix_world @ Vector(c) for c in bpy.data.objects[name].bound_box]
@@ -315,8 +319,10 @@ def device_at_night(s):
     sharp, eye = (lid[0], lid[1], lid[2] + 0.5), (-1.8, -22.5, 8.0)
     first = min((v for v in box("processor") if v.z >= lid[2] - 1e-6), key=lambda v: (v - Vector(eye)).length)      # the corner of the lid that is nearest
     s.watch([{"from": 0, "eye": eye, "aim": (36.0, 18.0, 3.6), "lens": 85, "f": 14, "sharp": sharp, "glide": (-cut, 2 * cut)},
-             {"from": cut, "eye": (-24.2, -48.5, 12.4), "aim": (37.5, 17.5, 4.2), "lens": 95, "f": 24, "sharp": sharp, "glide": (cut - 2.0, s.seconds + 0.6)}])
-    s.keys(s.eye.data.dof, "focus_distance", lambda t: (first + (Vector(sharp) - first) * craft.glide(t, travels, arrives) - s.at(t)[0]).length)
+             {"from": cut, "eye": (-24.2, -48.5, 12.4), "aim": (37.5, 17.5, 4.2), "lens": 95, "f": 24, "sharp": sharp, "glide": (cut - 2.0, s.seconds + 2.6)}])
+    watched = lambda t: first + (Vector(sharp) - first) * craft.glide(t, travels, arrives)
+    s.keys(s.eye.data.dof, "focus_distance", lambda t: (watched(t) - s.at(t)[0]).length)
+    s.subject = lambda t: (watched(t), max(v.x for v in box("processor")) - min(v.x for v in box("processor")))      # what the film watches, and how wide it is: the review asks
     s.moment("lit", wake, sharp)
     return [{"play": "node", "on": "lit", "level": 0.2}]
 
@@ -326,16 +332,19 @@ def map_to_table(s):
     Two lights in one film. The field stands in the light of the job, the device in the light that the job names as `then`, and at the
     match cut one stage is taken away and the other is there. No word in it.
     The amber dot on the device is our sign and no lamp of the device: on a screen this film says "Illustration".
+    The device is the real board of film_board.py. Both views of it look down at its table, so the far wall is the tall one of the
+    light and the table is navy and not black, and metal that faces the camera mirrors the navy card of the light.
 
     0.0  the dot field at night from a little above, most of the picture dark. The camera already comes nearer
     0.5  one dot warms to amber and grows to a node: fast at first, then calm. A picture later its light lies on the ground and on its neighbours
     2.6  cut while the camera moves: the same dot, low and near. A soft dome in front, soft lanes of dots behind
-    4.8  the match cut. The dot has not moved and has not changed its size: around it is the lid of the processor, soft as the field was
+    4.8  the match cut. The dot has not moved and has not changed its size: around it is the lid of the processor, seen from above its
+         near corner, soft as the field was
     5.1  the lens closes, slowly at first: the lid, its near corner and the small parts of the board come out sharp. It is closed at 6.5
     5.3  the light answers: the lamp behind gives more, and the edges of the parts come out of the dark
-    7.0  cut while the camera moves: the whole device on its table from higher up, small, with the dot at the same place of the picture.
-         The far wall is the tall one of the light, so the table is navy and not black
-    10.0 the camera is at rest"""
+    7.0  cut while the camera moves: the whole device on its table from higher up, small, with the dot at the same place of the picture
+    10.0 the camera is still coming nearer, slowly, and the film ends on that movement"""
+    import film_board as board                           # here and not above: a film without a device keeps the code that was tested
     wake, near, match, far = 0.5, 2.6, 4.8, 7.0
     field, bench, push = s.L, s.job["then"], craft.craft()["push"] - 1
 
@@ -346,21 +355,18 @@ def map_to_table(s):
     first = list(bpy.data.objects)
 
     # the device, in the second light: its own table, far wall and lamp, built by the same stage
-    lamps, s.L, s.lamps = s.lamps, bench, {}
+    lamps, s.lamps = s.lamps, {}
+    s.L = {**bench, "horizon": {**bench["horizon"], "height": bench["horizon"]["tall"]}}       # both views look down at the table: it mirrors the tall wall, or it is black
     s.ground()
     s.horizon()
     for lamp in bench["lamps"]:
         s.above(lamp)
     table = next(o for o in bpy.data.objects if o not in first and o.name.startswith("ground"))
     table.location.z = -bench["ground"]["under"]
-    low = set(bpy.data.objects)                          # from far away the table mirrors nothing of the low wall: the far view has the tall one
-    s.L = {**bench, "horizon": {**bench["horizon"], "height": bench["horizon"]["tall"]}}
-    s.horizon()
-    walls = {o.name: lambda t: t >= far for o in bpy.data.objects if o not in low}
-    walls.update({o.name: lambda t: match <= t < far for o in low if o not in first and o.name.startswith("horizon")})
     s.L = bench
+    board.mirror(s, bench["card"])
     stage = list(bpy.data.objects)
-    s.device()
+    board.real(s)
     bpy.context.view_layer.update()
     for o in bpy.data.objects:
         if o not in stage and o.type in ("MESH", "CURVE"):
@@ -377,7 +383,7 @@ def map_to_table(s):
     s.L, s.lamps = field, {**lamps, **{"device, " + k: d for k, d in s.lamps.items()}}
     for o in bpy.data.objects:                           # one stage at a time: what is taken away mirrors nothing and lights nothing
         if not o.hide_render:
-            s.shown(o, (lambda t: t < match) if o in first else walls.get(o.name, lambda t: t >= match))
+            s.shown(o, (lambda t: t < match) if o in first else (lambda t: t >= match))
 
     def stands(shot, last, point):
         """The camera of a shot at its first moment, or at its last one: where it is, how it is turned, where a place then stands in the
@@ -405,9 +411,9 @@ def map_to_table(s):
     behind = Vector((behind.x, behind.y, 0)).normalized()               # from the lamp over the dot and on: there the camera stands when it is far away
     shots = [{"from": 0, "eye": (-4.4, -12.8, 4.4), "aim": (3.6, 3.2, 0.0), "lens": 40, "f": 2.0, "sharp": sharp[0], "glide": (-near, 2 * near)},
              {"from": near, "eye": (-4.0, -9.6, 1.18), "aim": (0.9, 0.4, 0.4), "lens": 85, "f": 3.4, "sharp": sharp[0], "glide": (2 * near - match, 2 * match - near)},
-             {"from": match, "eye": (-1.8, -22.5, 8.0), "aim": (36.0, 18.0, 3.6), "lens": 85, "f": 14 * stop, "sharp": sharp[1], "glide": (2 * match - far, 2 * far - match)},
+             {"from": match, "eye": (-6.0, -27.0, 16.0), "aim": (36.0, 18.0, 3.7), "lens": 85, "f": 14 * stop, "sharp": sharp[1], "glide": (2 * match - far, 2 * far - match)},
              {"from": far, "eye": tuple(Vector(sharp[1]) + behind * 380 * math.cos(math.radians(16)) + Vector((0, 0, 380 * math.sin(math.radians(16))))), "aim": sharp[1],
-              "lens": 105, "f": 24 * stop, "sharp": sharp[1], "glide": (far - 2.0, s.seconds)}]
+              "lens": 105, "f": 24 * stop, "sharp": sharp[1], "glide": (far - 2.0, s.seconds + 3.0)}]
     given = stands(shots[2], 0, middle[1])               # the near view of the device is the tested one. The field comes to it, and not the other way round
     shots[1] = meet(shots[1], 1, middle[0], given[2], given[3] * r2 / r1)
     shots[0] = meet(shots[0], 1, middle[0], stands(shots[1], 0, middle[0])[2])
@@ -415,6 +421,8 @@ def map_to_table(s):
     s.watch(shots)
     wide, closed, closes = shots[2]["f"], 64 * stop, (match + 0.3, match + 1.7)       # at the cut the lid is as soft as the field was. Then the lens closes, and it is a device
     s.keys(s.eye.data.dof, "aperture_fstop", lambda t: (wide * (closed / wide) ** craft.glide(t, *closes) if match <= t < far else s.at(t)[3]["f"]) * s.L["step"])
+    across = max(v.x for v in box("processor")) - min(v.x for v in box("processor"))
+    s.subject, s.peak = (lambda t: (middle[0], 2 * r1) if t < match else (middle[1], across)), match       # what the film watches and how wide it is, and its peak: the review asks
     s.moment("lit", wake, middle[0])
     return [{"play": "node", "on": "lit", "level": 0.2}]
 
