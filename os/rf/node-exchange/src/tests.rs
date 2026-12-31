@@ -360,3 +360,53 @@ fn the_sender_says_when_to_ask_again_and_counts_the_waits_that_ran_out() {
     // everything answered: nothing to wait for
     assert_eq!((o.on_ack(&ack(3), 14 * S), o.due_us(), o.waiting()), (Heard::Advanced(2), None, 0));
 }
+
+#[test]
+fn everything_a_peer_sends_is_counted_as_what_it_was_each_time() {
+    let mut b = Peers::<1>::new(Limits { rate_per_s: 1, burst: 12, ..LIMITS }).unwrap();
+    assert!(b.enroll(0, NODE, None, 0));
+    let uncertain = Summary { uncertainty_us: LIMITS.max_uncertainty_us + 1, ..floor(0) };
+    for _ in 0..2 {
+        assert_eq!(why(b.on_record(0, &[0; 10], 0, None)), Refusal::Unreadable);
+    }
+    // before anything is known of the peer, then a first record, then two ahead of their turn
+    for _ in 0..2 {
+        assert_eq!(why(b.on_record(0, &frame(7, 1, 0, &floor(0)), 0, None)), Refusal::Early { expected: 0 });
+    }
+    taken(b.on_record(0, &frame(7, 0, 0, &floor(0)), 0, None));
+    for _ in 0..2 {
+        assert_eq!(why(b.on_record(0, &frame(7, 2, 0, &floor(0)), 0, None)), Refusal::Early { expected: 1 });
+        assert_eq!(why(b.on_record(0, &frame(7, 0, 0, &floor(0)), 0, None)), Refusal::Repeated);
+    }
+    for number in 1..3 {
+        assert_eq!(why(b.on_record(0, &frame(7, number, 0, &uncertain), 0, None)), Refusal::SetAside(Aside::Uncertain));
+    }
+    taken(b.on_record(0, &frame(7, 3, 3, &floor(0)), 0, None));
+    for _ in 0..2 {
+        assert_eq!(why(b.on_record(0, &frame(7, 4, 0, &floor(0)), 0, None)), Refusal::OverRate);
+    }
+    let want = Received { taken: 2, set_aside: 2, missing: 0, repeated: 2, early: 4, over_rate: 2, unreadable: 2, wrong_origin: 0, old_epoch: 0, restarts: 0 };
+    assert_eq!(b.stats(0), Some(want));
+}
+
+#[test]
+fn a_record_that_claims_no_common_time_is_not_held_against_this_nodes() {
+    // it ends at 1059.995 s at the earliest
+    let ends = 1_060 * S - 5_000;
+    for (source, now_us, verdict) in [
+        (TimeSource::Sntp, ends - 10, None),
+        (TimeSource::Sntp, ends - 11, Some(Refusal::SetAside(Aside::Future))),
+        (TimeSource::None, 0, None),
+    ] {
+        let mut record = Summary { source, ..floor(0) };
+        if source == TimeSource::None {
+            // without a source it states no time, and its minute would end in one to come
+            (record.start_us, record.uncertainty_us) = (0, 0);
+        }
+        let a = peers().on_record(0, &frame(7, 0, 0, &record), 0, Some(Common { now_us, uncertainty_us: 10 }));
+        match verdict {
+            None => assert_eq!(taken(a).time_checked, source != TimeSource::None),
+            Some(refusal) => assert_eq!(why(a), refusal),
+        }
+    }
+}
