@@ -7,6 +7,7 @@
 //!
 //! 1. **Save** what waits in the intake ([`Intake::due`]). It is always first: when sealing or a round fails, alerts are still saved.
 //! 2. **Seal** the log into the next chapters: after [`SEAL`], or when two thirds of the ring are not sealed. More than the memory takes becomes several chapters.
+//!    Their pages are written a few at a time ([`PIECE`]), and what is urgent is saved in between.
 //! 3. **Let go** of what is a year old, in the chapters and in the log.
 //! 4. **A round** for those who asked ([`crate::round`]): at once when the last one began [`ROUND`] ago or longer, otherwise then. So nobody waits longer than
 //!    that for its beginning, and [`LATE`] is reached only by a machine that is off, fails, or has nothing to save.
@@ -25,7 +26,7 @@ use crate::chapter::{write_named, Body, Chapter, Loud, Note, Sealer};
 use crate::intake::{Intake, Many};
 use crate::log::{Entry, Log, LogError, Page, Saved, Store, PAGE, PER_PAGE};
 use crate::named::{self, Named};
-use crate::round::{key, Gone, Key, Keys, Memory, Of, Round, RoundError, Step, SEGMENTS};
+use crate::round::{key, Gone, Key, Keys, Memory, Of, Round, RoundError, Step, PIECE, SEGMENTS};
 use crate::seal::{Seal, Sealed, SealedError};
 use crate::segment::{self, Column, Numbered, SegmentError, Want};
 
@@ -250,7 +251,9 @@ impl<'t> Keeper<'t> {
         }
         // the table has not forgotten yet, and a newer key is there already: the round would pass by a chapter that is made now
         let blind = matches!(self.going, Going::Keep { blind: true, .. });
-        if !blind && self.seal_due(up, wall, p.intake, p.log, p.chapters, w) {
+        // it needs the memory that the round is writing from
+        let writing = matches!(&self.going, Going::Round(r) if r.writing());
+        if !blind && !writing && self.seal_due(up, wall, p.intake, p.log, p.chapters, w) {
             return self.seal(p, w);
         }
         if let Some(now) = wall.filter(|_| self.aged.is_none_or(|a| up.saturating_sub(a) >= HOUR)) {
@@ -277,7 +280,8 @@ impl<'t> Keeper<'t> {
     /// Is there a page to seal now?
     fn seal_due<const I: usize, const N: usize>(&mut self, up: u64, wall: Option<u64>, intake: &Intake<I>, log: &mut Log, chapters: &Catalogue<N>, w: &Work) -> bool {
         let (from, end) = (chapters.sealed(), log.pages().end);
-        let room = w.round.events.len().min(SEGMENTS / 2 * SEGMENT) / PER_PAGE;
+        // as many as fit when all tenants have as much; when one has more, it does not fit and is tried with fewer
+        let room = w.round.events.len().min(SEGMENTS / 2 * SEGMENT) / PER_PAGE * self.tenants.len();
         self.most = self.most.min(room as u64).max(1);
         if self.sealing.is_some() {
             return true;
@@ -337,6 +341,9 @@ impl<'t> Keeper<'t> {
             let read = s.sealer.page(p.log, p.place, &mut b, |e| events.push(e), |n| notes.push(n), |n| came.push(n));
             (s.events, s.notes, s.came, s.page) = (events.1, notes.1, came.1, s.page + 1);
             read.map_err(Trouble::Log)?;
+            if s.events > w.round.events.len() {
+                return self.smaller(&s);
+            }
             self.sealing = Some(s);
             return Ok(Did::Worked);
         }
@@ -358,11 +365,18 @@ impl<'t> Keeper<'t> {
             *to = (*chapter, w.round.new.get(from..*end).unwrap_or(&[]));
             (from, n) = (*end, n + 1);
         }
+        // an alert that comes now is saved in between
+        let mut bytes: [(u16, &[u8]); 2 * TENANTS] = [(0, &[]); 2 * TENANTS];
+        bytes.iter_mut().zip(new.get(..n).unwrap_or(&[])).for_each(|(to, (c, b))| *to = (c.tenant, b));
+        if !p.chapters.ahead(p.place, bytes.get(..n).unwrap_or(&[]), PIECE).map_err(Trouble::Chapters)? {
+            self.sealing = Some(s);
+            return Ok(Did::Worked);
+        }
         // of what is left, some may be older when this is not all
         let now = self.goal.filter(|g| g.page == s.to).and_then(|g| g.wall);
         let went = p.chapters.add(p.place, now, new.get(..n).unwrap_or(&[])).map_err(Trouble::Chapters)?;
         p.log.hold(p.chapters.sealed());
-        (self.full, self.most) = (false, self.most.saturating_mul(2));
+        (self.full, self.most) = (false, self.most.saturating_add(self.most / 8 + 1));
         Ok(Did::Sealed { pages: s.to - s.from, went })
     }
 
@@ -462,7 +476,7 @@ impl<'t> Keeper<'t> {
                 if p.chapters.sealed() < *page {
                     return Ok(Did::Waits);
                 }
-                let r = Round::begin(p.log, p.place, self.tenants).map_err(Trouble::Round)?;
+                let r = Round::begin_for(p.log, p.place, self.tenants, |t| p.people.any(t)).map_err(Trouble::Round)?;
                 self.going = Going::Round(r);
             }
             Going::Round(r) => {

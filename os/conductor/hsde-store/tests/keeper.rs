@@ -45,6 +45,9 @@ impl Gone for Folk {
     fn place(&self, tenant: u16, number: u32) -> bool {
         !self.rows.contains_key(&(tenant, number))
     }
+    fn any(&self, tenant: u16) -> bool {
+        self.goes.keys().any(|k| k.0 == tenant)
+    }
 }
 impl People for Folk {
     type Error = ();

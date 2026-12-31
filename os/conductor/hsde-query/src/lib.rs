@@ -16,7 +16,8 @@
 //! - **The right comes from the caller, never from the question.** [`Right`] names the tenant, the kinds and the sources. A
 //!   question for more is refused; it is not answered with less. Nothing of another tenant changes a number in the answer, except
 //!   through the shared ring: how far back it reaches, and which of its pages are damaged.
-//! - **The cost is known before the start.** The pages to read are compared with the budget first. The memory is the caller's.
+//! - **The cost is known before the start.** The most pages it may read are compared with the budget first; those that have only names of places
+//!   are counted there and not read. The memory is the caller's.
 //! - **One page or one block a step.** The caller may do something else in between, or drop the run. Saves may go on meanwhile: the
 //!   answer stands for the moment of the start.
 //! - **A part is never given out as the whole.** Too many groups, or a page that a save has taken over meanwhile, end the run with
@@ -29,9 +30,10 @@
 
 use core::hash::Hasher;
 use hsde_store::catalogue::{Catalogue, CatalogueError, Row, Shelf};
-use hsde_store::chapter::{Body, Note, Place};
+use hsde_store::chapter::{events_end, Body, Note, Place};
 use hsde_store::intake::{BODY, Clock, Kind, Many, SOURCES};
 use hsde_store::log::{Entry, Log, LogError, Page, Saved, Store};
+use hsde_store::seal::DATA;
 use hsde_store::segment::{Among, Column, Columns, Numbered, Segment, Want};
 
 /// Tests in one question; all of them must hold.
@@ -654,7 +656,10 @@ impl<'a> Run<'a> {
             return Err(Stop::Overtaken);
         }
         let mut there = true;
-        if now.page < now.row.pages() {
+        // the names of places are never looked at here, so their pages stay where they are
+        let got = usize::try_from(now.page.saturating_mul(DATA as u64)).unwrap_or(usize::MAX).min(now.row.len as usize);
+        let need = events_end(o.room.bytes.get(..got).unwrap_or(&[]), now.row.len).div_ceil(DATA as u64);
+        if now.page < need {
             match catalogue.page(shelf, &now.row, now.page, o.room.bytes) {
                 Ok(()) => {
                     now.page += 1;

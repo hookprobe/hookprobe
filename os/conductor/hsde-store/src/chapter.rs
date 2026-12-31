@@ -374,6 +374,14 @@ pub fn write_named(segments: &[&[u8]], notes: &[Note], places: &[u8], out: &mut 
     Some(used)
 }
 
+/// How many of a chapter's first bytes a reader needs who does not ask for its places, from as many as are there already. All `len`, while that cannot be told.
+/// [`Body::open`] still wants a slice of the whole length; what stands behind them does not matter then.
+pub fn events_end(start: &[u8], len: u64) -> u64 {
+    match places_at(start, len) {
+        Some(Ok(r)) if !r.is_empty() => r.start,
+        _ => len,
+    }
+}
 /// Where the places lie in a chapter, from its first bytes: `Ok(from..to)`, or how many of the first bytes are needed to tell.
 /// `None`: these are no first bytes of a chapter.
 pub(crate) fn places_at(start: &[u8], len: u64) -> Option<Result<core::ops::Range<u64>, u64>> {

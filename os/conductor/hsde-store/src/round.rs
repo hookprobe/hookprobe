@@ -53,19 +53,26 @@ pub trait Gone {
     fn device(&self, tenant: u16, device: u32) -> bool;
     /// A place that nobody else used either, so its name goes as well.
     fn place(&self, tenant: u16, number: u32) -> bool;
+    /// May anybody of this tenant go? Where nobody does, its chapters and its key stay as they are, and the round is as much shorter. The answer has to be the
+    /// same until the round is done, after a start too.
+    fn any(&self, _tenant: u16) -> bool {
+        true
+    }
 }
 
 /// The device that brought a place and is gone (as in `neuro-core::placenum`).
 pub const NOBODY: u32 = u32::MAX;
 /// Segments that a chapter may have here.
 pub const SEGMENTS: usize = 32;
+/// Pages of a chapter that one step writes, so that an alert does not wait long for its save.
+pub const PIECE: u64 = 16;
 
 /// For the largest chapter; what is too small is [`SegmentError::Room`].
 pub struct Memory<'m> {
-    /// Its bytes, before and after.
+    /// Its bytes, before and after. [`crate::keeper`] makes the chapters of all tenants in `new`: with room for one only, many of them become short.
     pub old: &'m mut [u8],
     pub new: &'m mut [u8],
-    /// Its segments and places while they are made: as long as `new`, and [`segment::room`] for the last segment.
+    /// Its segments and places while they are made: as long as one chapter, and [`segment::room`] for the last segment.
     pub parts: &'m mut [u8],
     /// For each event of its largest segment.
     pub events: &'m mut [Numbered],
@@ -171,6 +178,8 @@ pub(crate) fn key(r: &Row) -> Key {
 enum At {
     /// Chapters up to this one are done.
     Chapters(Option<Key>),
+    /// This one is made anew, so long, with its first time, and is being written.
+    Write(Row, usize, Option<u64>),
     List,
     /// Pages of the log before this one are done.
     Log(u64),
@@ -190,23 +199,31 @@ type Failed<P, K> = RoundError<<P as Store>::Error, <K as Seal>::Error>;
 impl<'t> Round<'t> {
     /// Begin a round, or go on with the one that was cut off, with the same tenants.
     ///
-    /// The machine's key begins last and ends last. So when it has two, all tenants had begun, and one that has a single key is done.
+    /// The machine's key begins last and ends last. So when it has two, all tenants had begun that have to, and one that has a single key is done.
     ///
     /// The log begins a new page: to go on with the last one would write what is in it once more, under the newer key.
     pub fn begin<P: Store, K: Keys>(log: &mut Log, place: &mut Sealed<P, K>, of: &'t [u16]) -> Result<Round<'t>, Failed<P, K>> {
+        Round::begin_for(log, place, of, |_| true)
+    }
+    /// The same, where only some tenants have somebody who goes ([`Gone::any`]).
+    pub fn begin_for<P: Store, K: Keys>(log: &mut Log, place: &mut Sealed<P, K>, of: &'t [u16], any: impl Fn(u16) -> bool) -> Result<Round<'t>, Failed<P, K>> {
         if !log.turn() {
             return Err(RoundError::Log(LogError::Unfinished));
         }
-        Round::keys(&mut place.keys, of).map_err(RoundError::Keys)?;
+        Round::keys(&mut place.keys, of, any).map_err(RoundError::Keys)?;
         Ok(Round { of, at: At::Chapters(None), wrote: false })
     }
-    /// Did the last step write a chapter anew?
+    /// Did the last step finish a chapter that was written anew?
     pub fn wrote(&self) -> bool {
         self.wrote
     }
-    fn keys<K: Keys>(keys: &mut K, of: &[u16]) -> Result<(), K::Error> {
+    /// Is a chapter in [`Memory::new`] that the next steps write? Leave that alone meanwhile.
+    pub fn writing(&self) -> bool {
+        matches!(self.at, At::Write(..))
+    }
+    fn keys<K: Keys>(keys: &mut K, of: &[u16], any: impl Fn(u16) -> bool) -> Result<(), K::Error> {
         if !keys.two(Of::Machine)? {
-            for t in of {
+            for t in of.iter().filter(|t| any(**t)) {
                 if !keys.two(Of::Tenant(*t))? {
                     keys.begin(Of::Tenant(*t))?;
                 }
@@ -216,7 +233,7 @@ impl<'t> Round<'t> {
         Ok(())
     }
 
-    /// Look at one page, or write one chapter anew.
+    /// Look at one page, make one chapter anew, or write [`PIECE`] pages of it.
     pub fn step<P, K: Keys, const N: usize>(&mut self, c: &mut Catalogue<N>, log: &Log, place: &mut Sealed<P, K>, gone: &impl Gone, m: &mut Memory) -> Result<Step, Failed<P, K>>
     where
         P: Store + Shelf<Error = <P as Store>::Error>,
@@ -243,7 +260,19 @@ impl<'t> Round<'t> {
                         Err(SegmentError::Damaged) => (write_named(&[], &[Note::Damaged], &[], m.new).ok_or(RoundError::Room)?, None),
                         Err(_) => return Err(RoundError::Room),
                     };
-                    c.replace(place, row.thing, first, m.new.get(..len).unwrap_or(&[])).map_err(RoundError::Catalogue)?;
+                    self.at = At::Write(row, len, first);
+                    return Ok(Step::More);
+                }
+                self.at = At::Chapters(Some(key(&row)));
+            }
+            At::Write(row, len, first) => {
+                let new = m.new.get(..len).ok_or(RoundError::Room)?;
+                // it may have become too old meanwhile
+                if c.rows().contains(&row) {
+                    if !c.ahead(place, &[(row.tenant, new)], PIECE).map_err(RoundError::Catalogue)? {
+                        return Ok(Step::More);
+                    }
+                    c.replace(place, row.thing, first, new).map_err(RoundError::Catalogue)?;
                     self.wrote = true;
                 }
                 self.at = At::Chapters(Some(key(&row)));

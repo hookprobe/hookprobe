@@ -230,6 +230,9 @@ impl Gone for Goes {
     fn place(&self, tenant: u16, number: u32) -> bool {
         self.0.contains(&(tenant, number / 100))
     }
+    fn any(&self, tenant: u16) -> bool {
+        self.0.iter().any(|g| g.0 == tenant)
+    }
 }
 pub fn text(number: u32) -> String {
     format!("place-{number}.example")
