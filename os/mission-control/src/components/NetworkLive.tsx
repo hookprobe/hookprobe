@@ -14,7 +14,7 @@ import { type Component, For, Show, createMemo, createSignal, onMount } from 'so
 import { devices, refetch as refetchDevices } from '../store/obsLive';
 import { formatTime, type DeviceRow } from '../store/api';
 import { promptAndRun } from '../store/actions';
-import { tlsFor, sniNames } from '../store/tlsLive';
+import { tlsFor as tlsOf, tlsClients, sniNames, type TlsClient } from '../store/tlsLive';
 import { substrate } from '../store/mock';
 import { healthChecked } from '../store/health';
 import AppShell, { normPath } from './AppShell';
@@ -48,6 +48,9 @@ const SAMPLE: DeviceRow[] = [
   S('7', 'Network printer', '10.66.0.51', 'lan_only', 'Printer'),
   S('8', 'Kitchen camera', '10.66.0.42', 'quarantine', 'Camera'),
 ];
+/** Sample: one name is on the block list, and the address came from somewhere else (rule 126). */
+const T = (client: string, ja4: string, sni: string, shield_bypass = false): TlsClient => ({ client, ja4, sni, count: 1, last_ms: 0, ioc: false, shield_bypass });
+const SAMPLE_TLS: TlsClient[] = [T('10.66.0.23', 't13d1516h2_8daaf6152771_02713d6af862', 'video.example'), T('10.66.0.23', 't13d1516h2_8daaf6152771_02713d6af862', 'ads.example', true)];
 /** Why the device is in its zone, by `policy_basis`; a missing or unknown value gets no sentence. */
 const BASIS = new Map<string, string>([
   ['default', 'No rule applies to this device, so it has full access.'],
@@ -87,6 +90,7 @@ const NetworkLive: Component<{ path?: string }> = (props) => {
 
   const sample = () => healthChecked() && !substrate();
   const rows = (): DeviceRow[] => (sample() ? SAMPLE : devices());
+  const tlsFor = (ip: string) => tlsOf(ip, sample() ? SAMPLE_TLS : tlsClients());
   const view = () => viewFor(path());
   const grouped = createMemo(() => {
     const m = new Map<string, DeviceRow[]>();

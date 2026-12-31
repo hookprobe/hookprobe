@@ -116,6 +116,19 @@ export function wanFormNow(n: { wan?: { mode: string; ip: string; gateway: strin
     ...(w ? { mode: (['dhcp', 'static', 'pppoe'] as const).find((x) => x === w.mode) ?? 'dhcp', vlanOn: w.vlan > 0, vlan: w.vlan ? String(w.vlan) : '', ip: fixed ? `${w.ip}/24` : '', gw: fixed ? w.gateway : '' } : {}),
     ...(m ? { mgmtOn: true, mgmtVlan: String(m.vlan), mgmtIp: `${m.ip}/24` } : {}) };
 }
+/** The internet file as it is on the device now, for the review of a single file. It is never filled from the edited form: a
+ *  changed gateway stood on both sides as unchanged. The bundle in force has every key but the password; else the device
+ *  reports a mode and addresses, and `unsaid` names what of the new file it does not report. */
+export function wanNow(keys: Keys, n: Parameters<typeof wanFormNow>[0], form: WanForm): { text: string; unsaid: string[] } {
+  if (keys) { const f = wanFormFrom(keys); return { text: buildWan({ ...f, pppoePass: f.mode === 'pppoe' ? '(current)' : '' }), unsaid: f.mode === 'pppoe' ? ['pppoe_pass'] : [] }; }
+  const f = wanFormNow(n, { mode: 'dhcp', ip: '', gw: '', dns: '', pppoeUser: '', pppoePass: '', vlanOn: false, vlan: '', vlanOuter: '', pcp: '', mgmtOn: false, mgmtVlan: '', mgmtIp: '', mgmtGw: '', mgmtFloor: '' });
+  // reported without the length of its prefix: the one in the form, when the address is the same
+  const net = (now: string, typed: string) => (!now ? '' : typed.split('/')[0].trim() === now.split('/')[0] ? typed.trim() : `${now.split('/')[0]}/?`);
+  const text = buildWan({ ...f, ip: net(f.ip, form.ip), mgmtIp: net(f.mgmtIp, form.mgmtIp), pppoeUser: f.mode === 'pppoe' ? '(current)' : '', pppoePass: f.mode === 'pppoe' ? '(current)' : '' });
+  const never = ['dns', 'pppoe_user', 'pppoe_pass', 'vlan_outer', 'pcp', 'mgmt', 'mgmt_gw', 'mgmt_floor'];
+  const news = new Set(buildWan(form).split('\n').map((l) => l.split('=')[0]));
+  return { text, unsaid: never.filter((k) => news.has(k)) };
+}
 /** The Wi-Fi form from the keys in force; `psk` starts empty (never served). */
 export function wifiFormFrom(f: Keys): WifiForm {
   return { ssid: kv(f, 'ssid'), psk: '', security: (kv(f, 'security') || 'wpa2') as WifiForm['security'], channel: kv(f, 'channel') || 'auto', maxClients: kv(f, 'max_clients'), country: kv(f, 'country'), utcOffset: kv(f, 'utc_offset') };

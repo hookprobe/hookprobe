@@ -23,7 +23,7 @@ import { uploadView, refreshUploads, uploadPack } from '../store/packUpload';
 import { ownerKey, loadOwnerKey, signPack, signPolicy, signBundle, ownerKeyId, PACKS, download } from '../store/signing';
 import {
   buildWan, checkWan, buildWifi, checkWifi, buildPolicyText, parsePolicyText, checkPolicy, wanFormFrom, wifiFormFrom, unknownKeys, WAN_KEYS, WIFI_KEYS, stagePolicy, lineDiff,
-  type WanForm, type WifiForm, type PolicyForm, type AclRow, wanFormNow,
+  type WanForm, type WifiForm, type PolicyForm, type AclRow, wanFormNow, wanNow,
 } from '../store/configBuild';
 import AppShell, { normPath } from './AppShell';
 import Drawer from './Drawer';
@@ -136,11 +136,16 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
     const e = sec() === 'internet' ? checkWan(wan()) : sec() === 'wifi' ? checkWifi(wifi()) : checkPolicy(pol());
     return built().err && !e.length ? [...e, built().err] : e;
   });
+  const nowWan = createMemo(() => {
+    const n = networkView(), keys = configView()?.wan_keys;
+    if (!n?.available || (!keys && !n.wan)) return null;
+    try { return wanNow(keys, n, wan()); } catch { return null; }
+  });
   /** What the device reports today, as the same file (for the review diff). */
   const current = createMemo(() => {
     const n = networkView();
     if (!n?.available) return '';
-    if (sec() === 'internet' && n.wan) try { return buildWan({ ...wan(), mode: n.wan.mode as WanForm['mode'], vlanOn: n.wan.vlan > 0, vlan: String(n.wan.vlan), mgmtOn: !!n.management, mgmtVlan: n.management ? String(n.management.vlan) : '', pppoeUser: n.wan.mode === 'pppoe' ? '(current)' : '', pppoePass: n.wan.mode === 'pppoe' ? '(current)' : '' }); } catch { return ''; }
+    if (sec() === 'internet') return nowWan()?.text ?? '';
     if (sec() === 'wifi' && n.wifi) return `ssid=${n.wifi.ssid}\npsk=(current)\n${n.wifi.channel ? `channel=${n.wifi.channel}\n` : ''}`;
     return '';
   });
@@ -501,7 +506,7 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
               <div class={`plan-diff-line plan-diff-line--${l.kind}`}><span class="plan-diff-mark">{l.kind === 'added' ? '+' : l.kind === 'removed' ? '−' : ' '}</span>{l.text.replace(/(pppoe_pass|psk)=.*/, '$1=••••••••')}</div>
             )}</For>
           </div>
-          <p class="pcard-note">{current() ? 'Compared with what the device reports today.' : 'The device does not report this file’s current contents, so the whole new file is shown.'}</p>
+          <p class="pcard-note">{current() ? `Compared with what the device reports today.${sec() === 'internet' && nowWan()?.unsaid.length ? ` It does not report ${nowWan()!.unsaid.join(', ')}, so look at ${nowWan()!.unsaid.length > 1 ? 'those lines' : 'that line'} yourself.` : ''}` : 'The device does not report this file’s current contents, so the whole new file is shown.'}</p>
           <p class="l0-card-sub"><b>What happens:</b> {sec() === 'firewall' ? 'the new rules take effect after the next reboot.' : 'the connection drops for about a minute during the reboot; Wi-Fi and protection come back on their own.'} If the new settings don't work, the previous generation stays available for rollback.</p>
           <button class="hp-btn hp-btn--primary" onClick={() => setStep('sign')}>Looks right · sign it</button>
         </Show>

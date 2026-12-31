@@ -32,7 +32,7 @@ export const PACK_LABEL: Record<string, string> = {
   shield_block: 'Shield block list (BLOCK.TXT)', shield_allow: 'Shield allow list (ALLOW.TXT)', ioc: 'Threat-intel pack (IOC.TXT)',
   rules: 'Signed rule pack (RULES.BIN)', oui: 'Vendor list (OUI.TXT)', devices: 'Device policy (DEVICES.TXT)',
   wan: 'Internet settings (WAN.TXT)', wifi: 'Wi-Fi settings (WIFI.TXT)', policy: 'Firewall policy (POLICY.TXT)',
-  os_image: 'OS image (signed boot image; starts on the next restart)',
+  os_image: 'OS image (signed boot image; the device restarts by itself)',
 };
 /** Types whose rollback changes how the device connects. */
 export const CONNECTIVITY = new Set(['wan', 'wifi', 'policy']);
@@ -115,12 +115,14 @@ async function send(type: string, bytes: Uint8Array, sha: string, key: string, p
   open = null;
   progress('done', bytes.length);
   await refreshUploads();
-  // `staged` comes from the device: next-boot types (wan / wifi / policy / os_image) only take effect at the next restart.
+  // `staged` comes from the device: next-boot types (wan / wifi / policy) only take effect at the next restart.
   const staged = a.staged ?? uploadView()?.types.find((t) => t.type === type)?.applies === 'next_boot';
   // `live` (ADR 0059 step 3): a configuration bundle the device applied at once and is now trying.
   // the device says "applies":"live" (http.rs activate; there is no boolean `live` field — the UI read one and treated every
   // live apply on metal as staged, so the Wi-Fi sheet hid Keep and an unconfirmed change rolled back: metal MB28b)
   if (a.live || a.applies === 'live') return { staged: false, live: true, needsConfirm: !!a.needs_confirm, generation: a.generation ?? 0, text: `Generation ${a.generation} verified and applied live. It is on trial now: ${a.needs_confirm ? 'press Keep within the window, or it switches back by itself.' : 'the device keeps it once the internet works, or switches back by itself.'}` };
+  // an OS image needs no restart by hand, and must not get one while it is written: the device restarts two seconds after that (`upload.rs`, TRIAL_REBOOT)
+  if (type === 'os_image') return { staged: false, generation: a.generation ?? 0, text: `Generation ${a.generation} verified. The device writes it now and then restarts by itself to try it. Do not switch it off. If the new one does not start well, the old one comes back.` };
   return { staged, generation: a.generation ?? 0, text: staged ? `Generation ${a.generation} verified and staged: it takes effect at the next restart.` : `Generation ${a.generation} verified and applied now.` };
 }
 

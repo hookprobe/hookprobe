@@ -67,7 +67,8 @@ export default async function (t) {
   const rotate = async () => {
     await card.locator('label:has-text("Backup passphrase") input').last().fill('a rotation passphrase');
     await card.locator('label:has-text("Repeat it") input').fill('a rotation passphrase');
-    const [d] = await Promise.all([page.waitForEvent('download'), card.locator('button:has-text("Rotate the signing key")').click()]);
+    await card.locator('button:has-text("Rotate the signing key")').click();
+    const [d] = await Promise.all([page.waitForEvent('download'), t.approve()]);
     return d;
   };
   st.rotate = 'refused';

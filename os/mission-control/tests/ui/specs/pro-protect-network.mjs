@@ -23,6 +23,10 @@ export default async function (t) {
   await t.shot('protect', true);
 
   await go('/network/zones');
+  ok(await page.locator('.dev-btn', { hasText: 'check' }).allTextContents().then((x) => x.length === 1 && x[0].includes('Living room Apple TV')), 'network: the sample device that went around Shield is marked');
+  await page.click('.dev-btn >> text=Living room Apple TV'); await page.waitForTimeout(300);
+  ok(await vis(page.locator('.drawer >> text=Went around Shield: tried to reach ads.example, a name Shield blocks')), 'network: and its page says what it tried to reach');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(200);
   await page.click('.dev-btn >> text=Kitchen camera'); await page.waitForTimeout(300);
   ok(await page.locator('.drawer .l0-chips[aria-label="Move to zone"] .l0-chip').count() === 3, 'network: Move to zone offers the other zones');
   ok(await vis(page.locator('.drawer >> text=Preview: on a device this becomes a permanent owner rule')), 'network: preview explains the owner rule');
