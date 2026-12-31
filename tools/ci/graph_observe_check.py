@@ -58,7 +58,7 @@ FORBIDDEN = (re.compile(r"\bmut\s[^,;(){}]*\bMcState\b"), re.compile(r"\btype\s[
 SELFTEST = re.compile(r"\b\w*selftest\w*\s*(?:\(|::<|[,;)])")
 # Other crates, each path named to its second part: what the graph's files may use of them.
 CRATES = {
-    "graphaccess": ("arch_aarch64::dhcpd", "hal::access"),               # the address a sign-in came from, the access record
+    "graphaccess": ("arch_aarch64::dhcpd", "hal::access", "hal::coldsort"),   # the address a sign-in came from, the access record; a sort
     "graphhost": ("arch_aarch64::Mmu", "arch_aarch64::_print", "arch_aarch64::mmu", "arch_aarch64::mmu_cm5", "hal::Mmu"),   # the server's own memory
 }
 # Libraries that calculate and touch no hardware and no kernel state.
