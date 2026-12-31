@@ -154,8 +154,8 @@ of it in use: never write "40 % CPU". The one that is slowed is the busiest, not
 
 ## 36 · Every ring has a clock
 
-**Stands on:** `enforcement-in-view`. Status to show: "Works in QEMU. Not yet run on hardware." With `hold-a-device`.
-**In the code:** Mission Control lists every action in force against a device, with the time that is left. An action lasts from one minute to one day, and the device itself counts
+**Stands on:** `holds-with-time-left`. Status to show: "Works in QEMU. Not yet run on hardware." With `hold-a-device`.
+**In the code:** Mission Control lists every device you isolate and every address you hold, with the time that is left. An action lasts from one minute to one day, and the device itself counts
 (`actions.rs`, `os/mission-control/src/components/App.tsx`).
 **Before:** what a security box blocks stays blocked, and months later nobody knows why something does not work. **After:** everything that is held is on one list, each with a clock, and each runs out.
 **The idea:** three closed rings in the field, and beside each the time it has left. All three run down together.

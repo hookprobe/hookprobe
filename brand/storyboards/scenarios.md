@@ -46,7 +46,7 @@ Forty stories for the three slots of [the five acts](template.md). Each stands o
 | 33 | [The same name, two answers](scenarios-3.md#33--the-same-name-two-answers) | The filter has a level for each device | a person | `dns-filter-levels`, proven on hardware | New |
 | 34 | [Fifty megabytes in a minute](scenarios-3.md#34--fifty-megabytes-in-a-minute) | A device that pours data out of the house is written down | observes | `bulk-uploads-and-dns-tunnels`, tested in QEMU | New |
 | 35 | [Short of breath](scenarios-3.md#35--short-of-breath) | Under load it slows the one who takes most, and lets go again | limits | `connection-limits`, tested in QEMU | Plug-in A, second half |
-| 36 | [Every ring has a clock](scenarios-3.md#36--every-ring-has-a-clock) | Everything that is held is on one list, and runs out | a person | `enforcement-in-view`, tested in QEMU | New |
+| 36 | [Every ring has a clock](scenarios-3.md#36--every-ring-has-a-clock) | Everything that is held is on one list, and runs out | a person | `holds-with-time-left`, tested in QEMU | New |
 | 37 | [The only way in and out](scenarios-3.md#37--the-only-way-in-and-out) | It is the router, so everything passes it | observes | `router-and-access-point`, proven on hardware | The perimeter of act 1 |
 | 38 | [Only your hand](scenarios-3.md#38--only-your-hand) | Once a key is enrolled, a setting needs its signature | — | `signed-settings`, proven on hardware | New |
 | 39 | [The patient one](scenarios-3.md#39--the-patient-one) | Going slowly does not hide a device: unanswered knocks are counted for ten minutes | observes | `slow-scan-detection`, tested in QEMU | New |
@@ -297,7 +297,7 @@ Only questions asked in the open are read. [Worked out](worked-names-that-are-no
 
 ## 13 · You decide
 
-**Stands on:** `hold-a-device`, with `enforcement-in-view` (tested in QEMU) for the time that is left.
+**Stands on:** `hold-a-device`, with `holds-with-time-left` (tested in QEMU) for the time that is left.
 **In the code:** the hold is an action with an end, listed in Mission Control with its time left (`actions.rs`, `devpolicy.rs`).
 **Before:** either the machine decides for me, or I have to be an expert. **After:** the device shows me what it saw, and one press holds that device for a time I choose.
 **The idea:** the same amber ring, closed by a hand this time. A number beside it counts down, and the ring opens when it reaches zero, or sooner.
