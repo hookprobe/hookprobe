@@ -258,7 +258,7 @@ The example is [`map-to-table`](../../brand/records/techniques/map-to-table.json
 start, and every thing is shown on its own side of the match cut only. It is tested from twelve of its pictures at full size and from numbers over all 300.
 At the match cut the dot stands at 39.9 % and 60.9 % of the picture before and at 40.0 % and 60.6 % after, 10.0 % and 10.05 % wide, and it is our amber to the last digit on both sides.
 From one picture to the next the film changes by 0.21 of 255 in the middle and by 0.9 at most, except at the three cuts. All three cuts come at 43 % of the camera's top speed.
-Nobody has watched it as a film or heard its sound.
+We have not watched it as a film or heard its sound. The operator saw the test film on 2026-12-31 and said that it fits. Nothing is approved by that.
 
 It is weak in four places. The picture gets darker at every cut, and the last shot is the darkest. The third shot shows a soft slab and does not say "device"; only the last shot does.
 The gold rings of the device are near our amber. And the ground mirrors the dot, while the lid hardly does.

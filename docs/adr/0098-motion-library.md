@@ -130,7 +130,7 @@ they looked like the first draft, and then that they did not like the look. The 
    said that they fit, and asked for it to be built in. An example names its second light as `then`. Both lights draw a picture in the same way, and `library.py` refuses the film if they do not.
    The example is [`map-to-table`](../../brand/records/techniques/map-to-table.json): far, near, a match cut on the lit dot, near, far. The tested near view of the device is the given one, and the
    cameras of the other shots are turned until the dot stands where the cut needs it. `Night`, `film_kit.py` and the fingerprints of the two tested films are as they were. It is tested
-   from twelve of its pictures and from numbers over all 300: the dot keeps its place and its width at the match cut, the amber is ours on both sides, and nothing flickers. Nobody has watched it as a film yet.
+   from twelve of its pictures and from numbers over all 300: the dot keeps its place and its width at the match cut, the amber is ours on both sides, and nothing flickers. The operator then saw the test film and said that it fits.
 9. **Nothing is approved by this.** `light` is proposed, and the approval of an entry is a decision of its own.
 
 ## Open for the operator
