@@ -483,6 +483,22 @@ fn a_new_owner_key() {
     assert_eq!((d.h.owner().copied(), d.h.health()), (new, Health::Ready));
 }
 
+/// Whether an admin needs hardware keys: only when it is written, and after a restart not before the list is read again.
+#[test]
+fn hardware_keys_only() {
+    let mut d = Dev::two_people();
+    assert_eq!((H::empty().hardware_only(), d.h.hardware_only()), (None, Some(false)));
+    let ana = d.sign_in(&pk(11)).unwrap();
+    d.change(&ana, &pk(11), Op::HardwareOnly).unwrap();
+    assert_eq!(d.h.hardware_only(), Some(false));
+    d.run().unwrap();
+    assert_eq!(d.h.hardware_only(), Some(true));
+    d.restart();
+    assert_eq!(d.h.hardware_only(), None);
+    d.run().unwrap();
+    assert_eq!(d.h.hardware_only(), Some(true));
+}
+
 /// The owner key is lost: everybody sees that a new one is on its way, and it is an alert.
 #[test]
 fn a_lost_owner_key() {
