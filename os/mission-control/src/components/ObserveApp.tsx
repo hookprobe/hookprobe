@@ -29,6 +29,8 @@ type Sev = 'critical' | 'high' | 'medium' | 'low' | 'info';
 interface Ev { id: string; ts: number; src: Src; entity: string; sev: Sev; sum: string; facts: [string, string][]; href?: string; trace?: string }
 
 const BLOCKED = new Set(['blocked', 'blocked-cname', 'tcp53-refused']);
+/** An address with its port. A ping has no port, and the device sends 0 in its place (`mcstate.rs`, `flow_row`). */
+const at = (ip: string, port: number) => (port ? `${ip}:${port}` : ip);
 const now = SAMPLE_NOW;
 const SAMPLE: Ev[] = [
   { id: 's1', ts: CAMERA.isolated, src: 'Detections', entity: 'Kitchen camera', sev: 'high', sum: 'Device isolated by policy', facts: [['Action', 'Isolate 1 h'], ['Reason', 'Contacted a known C2 domain']] },
@@ -64,8 +66,8 @@ const ObserveApp: Component = () => {
     const out: Ev[] = [];
     for (const f of flows()) out.push({
       id: `f-${f.id}`, ts: f.ts, src: 'Connections', entity: f.src_ip, sev: 'info',
-      sum: `${f.proto} ${f.src_ip}:${f.src_port} → ${f.dst_ip}:${f.dst_port} · ${f.conn_state}`,
-      facts: [['From', `${f.src_ip}:${f.src_port}`], ['To', `${f.dst_ip}:${f.dst_port}`], ['Protocol', f.proto], ['State', f.conn_state], ['Sent / received', `${formatBytes(f.orig_bytes)} / ${formatBytes(f.resp_bytes)}`]],
+      sum: `${f.proto} ${at(f.src_ip, f.src_port)} → ${at(f.dst_ip, f.dst_port)} · ${f.conn_state}`,
+      facts: [['From', at(f.src_ip, f.src_port)], ['To', at(f.dst_ip, f.dst_port)], ['Protocol', f.proto], ['State', f.conn_state], ['Sent / received', `${formatBytes(f.orig_bytes)} / ${formatBytes(f.resp_bytes)}`]],
       href: storyFor(f.src_ip), trace: traceHref({ id: f.id }),
     });
     for (const r of dnsLive()?.recent ?? []) out.push({
@@ -76,7 +78,7 @@ const ObserveApp: Component = () => {
     for (const d of detections()) out.push({
       id: `x-${d.id}`, ts: d.ts, src: 'Detections', entity: sourceText(d.src_ip, d.src_device), sev: severityLabel(d.severity),
       sum: d.rule_msg,
-      facts: [['Rule', `${d.rule_id} · ${d.rule_msg}`], ['Category', d.category], ['ATT&CK', d.mitre || '—'], ['Target', d.dst_ip ? `${d.dst_ip}${d.dst_port ? `:${d.dst_port}` : ''}` : '—']],
+      facts: [['Rule', `${d.rule_id} · ${d.rule_msg}`], ['Category', d.category], ['ATT&CK', d.mitre || '—'], ['Target', d.dst_ip ? at(d.dst_ip, d.dst_port) : '—']],
       href: storyFor(d.src_ip), trace: d.src_ip ? traceHref({ id: d.id }) : undefined,
     });
     for (const v of devices()) out.push({
@@ -104,6 +106,12 @@ const ObserveApp: Component = () => {
     const needle = q().trim().toLowerCase();
     return all().filter((e) => (src() === 'All' || e.src === src()) && (!needle || `${e.entity} ${e.sum} ${e.src}`.toLowerCase().includes(needle)));
   });
+  /** The rows drawn, each under a key of its own: two lookups of one name in one second share an id. */
+  const rowByKey = createMemo(() => {
+    const seen = new Map<string, number>();
+    return new Map(shown().slice(0, 200).map((e): [string, Ev] => { const n = seen.get(e.id) ?? 0; seen.set(e.id, n + 1); return [n ? `${e.id}#${n}` : e.id, e]; }));
+  });
+  const rowKeys = createMemo(() => [...rowByKey().keys()]);
 
   const toggleLive = () => {
     if (live()) { setFrozen(all()); setLive(false); } else { setFrozen(null); setLive(true); }
@@ -151,14 +159,17 @@ const ObserveApp: Component = () => {
                 <thead><tr><th scope="col">Time</th><th scope="col">Source</th><th scope="col">Entity</th><th scope="col">Severity</th><th scope="col">Summary</th></tr></thead>
                 <tbody>
                   <Show when={shown().length > 0} fallback={<tr><td colSpan={5} class="l0-muted">{substrate() || sample() ? 'Nothing matches.' : 'Loading…'}</td></tr>}>
-                    <For each={shown().slice(0, 200)}>{(e) => (
-                      <tr>
-                        <td class="l0-num" style={{ 'font-weight': 400, 'white-space': 'nowrap', 'font-size': '12px' }}>{formatTime(e.ts)}</td>
-                        <td>{e.src}</td>
-                        <td style={{ 'overflow-wrap': 'anywhere' }}>{e.entity}</td>
-                        <td><span class={`sev sev--${e.sev}`}>{e.sev.toUpperCase()}</span></td>
-                        <td><button class="dev-btn" style={{ border: 0, padding: 0, background: 'none', 'min-height': '28px', 'white-space': 'normal' }} onClick={() => setSel(e)}>{e.sum}</button></td>
-                      </tr>
+                    {/* Keyed, so an update changes text and never takes a focused button away. */}
+                    <For each={rowKeys()}>{(key) => (
+                      <Show when={rowByKey().get(key)}>{(e) => (
+                        <tr>
+                          <td class="l0-num" style={{ 'font-weight': 400, 'white-space': 'nowrap', 'font-size': '12px' }}>{formatTime(e().ts)}</td>
+                          <td>{e().src}</td>
+                          <td style={{ 'overflow-wrap': 'anywhere' }}>{e().entity}</td>
+                          <td><span class={`sev sev--${e().sev}`}>{e().sev.toUpperCase()}</span></td>
+                          <td><button class="dev-btn" style={{ border: 0, padding: 0, background: 'none', 'min-height': '28px', 'white-space': 'normal' }} onClick={() => setSel(e())}>{e().sum}</button></td>
+                        </tr>
+                      )}</Show>
                     )}</For>
                   </Show>
                 </tbody>
