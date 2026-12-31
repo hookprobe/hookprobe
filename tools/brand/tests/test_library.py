@@ -279,7 +279,8 @@ class OurOwn(unittest.TestCase):
 
     def test_a_film_can_be_cut_from_one_light_into_another(self):
         """An example may name a second light as `then`. Both lights draw a picture in the same way, the film writes no number of either,
-        every thing is shown on its own side of the cut only, and the tested view of the device is the one that the others come to."""
+        every thing is shown on its own side of the cut only, the tested view of the device is the one that the others come to, and a
+        far view of the device has the tall far wall of the data."""
         light = json.loads(lint.read(ROOT, "brand/motion.json"))["light"]
         entry = te.load(ROOT)["map-to-table"]
         ex = entry["example"]
@@ -304,7 +305,14 @@ class OurOwn(unittest.TestCase):
         self.assertEqual(re.findall(r"(?:energy|watts|size|spread)\W{1,4}= ?\d", film), [])      # no number of a light is written into the film
         self.assertIn("Illustration", film)
         self.assertIn('s.job["then"]', film)
-        self.assertIn("s.shown(o, (lambda t: t < match) if o in first else (lambda t: t >= match))", film)      # one stage at a time
+        self.assertIn("s.shown(o, (lambda t: t < match) if o in first else walls.get(o.name, lambda t: t >= match))", film)      # one stage at a time
+        wall = light["bench"]["horizon"]
+        self.assertGreater(wall["tall"], wall["height"])                              # from far away the table mirrors nothing of the low wall
+        self.assertNotIn("tall", light["night"]["horizon"])                           # the field needs no second wall
+        self.assertIn('"height": bench["horizon"]["tall"]', film)                     # the height comes from the data, and the film writes none
+        self.assertIn("lambda t: match <= t < far for o in low", film)                # the low wall stands in the tested near view, and only there
+        self.assertIn("lambda t: t >= far for o in bpy.data.objects if o not in low", film)      # the tall one in the far view, and only there
+        self.assertNotIn('"tall"', lint.read(ROOT, "tools/brand/film_light.py").split("\ndef map_to_table")[0])      # the stage and the two older films are drawn as before
         self.assertIn("given = stands(shots[2], 0, middle[1])", film)                 # the field comes to the tested view of the device
         self.assertEqual(film.count("meet(shots["), 3)                                # and the three other views are turned to it
         self.assertIn("s.L, s.lamps = field,", film)                                  # the stage has its own light again before the camera is set

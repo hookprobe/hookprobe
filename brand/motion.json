@@ -1,6 +1,6 @@
 {
  "$description": "SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0. How HookProbe moves and sounds, as data. tools/brand/film.py makes and checks films with it; tools/brand/build.py writes the tables of brand/10-motion.md from it. Durations and curves are names of tokens in tokens.json; `cinematic` is the one new value.",
- "version": "1.5",
+ "version": "1.6",
  "state": "proposed",
  "owner": "The operator",
  "history": [
@@ -33,6 +33,11 @@
    "version": "1.5",
    "day": "2026-12-31",
    "what": "A film may be cut from one light into another: its example names the second as `then`, and both draw a picture in the same way. The operator saw six stills of such a film, `map-to-table`, and asked for it to be built in. No number of `night` or `bench` is changed; the movements and `craft` are as they were"
+  },
+  {
+   "version": "1.6",
+   "day": "2026-12-31",
+   "what": "`light.bench` has one more number: `horizon.tall`, the height of the far wall for a far view. The operator saw the last picture of `map-to-table` three ways and chose the one with the taller wall and the camera higher. No other number of a light is changed, and a near view is drawn as before; the movements and `craft` are as they were"
   }
  ],
  "read": "2026-12-29",
@@ -336,7 +341,7 @@
  "light": {
   "about": "How a film is lit when it has to look real. Learned from films that look real: none of them lights its subject from the front, and none of them is evenly bright. Every lamp has one job, and the job stands beside its numbers. `tools/brand/film_light.py` reads every number from here. Lengths are steps of the dot grid in `night`, and millimetres of the device in `bench`. A film may be cut from one light into another: then both have the same size, view, samples, noise, bounces, clamp, white and air",
   "state": "proposed",
-  "seen": "The operator saw one still of `night` on 2026-12-30, said that it fits the brief, and asked for it to be built in. The operator then saw the test film `one-light-at-night` and said that it fits. No film that is drawn with it is approved: that is a decision of its own. The operator saw one still of `bench` on 2026-12-30, said that it fits, and asked for it to be built in, then saw the test film `device-at-night` and said that it fits. Nothing is approved by that either. On 2026-12-31 the operator saw six stills of the three cuts of `map-to-table`, a film that goes from `night` into `bench`, said that they fit, and asked for it to be built in, then saw the test film and said that it fits. Nothing is approved by that either",
+  "seen": "The operator saw one still of `night` on 2026-12-30, said that it fits the brief, and asked for it to be built in. The operator then saw the test film `one-light-at-night` and said that it fits. No film that is drawn with it is approved: that is a decision of its own. The operator saw one still of `bench` on 2026-12-30, said that it fits, and asked for it to be built in, then saw the test film `device-at-night` and said that it fits. Nothing is approved by that either. On 2026-12-31 the operator saw six stills of the three cuts of `map-to-table`, a film that goes from `night` into `bench`, said that they fit, and asked for it to be built in, then saw the test film and said that it fits. Nothing is approved by that either. The same day the operator saw the last picture of that film three ways, as it was, with a taller far wall, and with a taller far wall and the camera higher, and chose the third",
   "rules": [
    {
     "id": "behind",
@@ -495,11 +500,12 @@
     }
    ],
    "horizon": {
-    "job": "The dark is navy and not black, and the table has something to mirror",
+    "job": "The dark is navy and not black, and the table has something to mirror. A far view takes the height `tall`: from far away the table mirrors nothing of a low wall, and is black",
     "away": 900,
     "width": 6000,
     "height": 120,
-    "level": 1.52
+    "level": 1.52,
+    "tall": 700
    },
    "ground": {
     "job": "The table under the device. It mirrors the far wall, so the device does not hang in black",
