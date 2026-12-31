@@ -113,7 +113,8 @@
     ],
     "new-devices-wait": [
       "os/kernel/kernel/src/devpolicy.rs:new_default",
-      "os/kernel/kernel/src/ownerapi.rs:new_devices"
+      "os/kernel/kernel/src/ownerapi.rs:new_devices",
+      "os/mission-control/src/store/newDevices.ts:applyNewDevices"
     ],
     "no-account-no-cloud": {
       "none": "Nothing in the code asks for an account. Only something new could break this, and a new question at sign-in is a change that a person reviews"
