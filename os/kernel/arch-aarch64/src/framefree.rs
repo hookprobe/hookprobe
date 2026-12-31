@@ -316,6 +316,11 @@ pub fn root_busy(root: usize) -> bool {
     f(root)
 }
 
+/// Is this the table root of a living address space?
+pub fn is_root(l1: usize) -> bool {
+    l1 != 0 && ROOT_TAB.iter().any(|r| r.load(Ordering::Relaxed) == l1)
+}
+
 /// The number of registered roots.
 pub fn roots() -> usize {
     ROOT_TAB.iter().filter(|r| r.load(Ordering::Relaxed) != 0).count()

@@ -1218,7 +1218,7 @@ pub fn selftest() -> bool {
     use crate::mcauth::{session_hex, verifier_for, Auth, Owner};
     let token: &[u8] = b"owner-key-for-the-upload-test";
     let salt = [9u8; 16];
-    let mut auth = Auth::new(Some(Owner { salt, verifier: verifier_for(&salt, token) }));
+    let mut auth = Auth::new(Some(Owner::plain(salt, verifier_for(&salt, token))));
     let sid = match auth.login(token, 5_000, || Some([0x31; 16])) {
         Ok(i) => i,
         Err(e) => {

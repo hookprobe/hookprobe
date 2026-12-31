@@ -1493,7 +1493,7 @@ pub fn wan_budget_selftest() -> bool {
 #[cfg_attr(not(feature = "securechannel-selftest"), allow(dead_code))]
 pub fn dedup_selftest() -> bool {
     refire_reset();
-    let mut evs = [crate::events::Event { ts: 0, src: 0, rule_id: 0, severity: 0, verdict: 0, class: 0, dport: 0, dst: 0 }; 64];
+    let mut evs = [crate::events::Event { ts: 0, src: 0, rule_id: 0, severity: 0, verdict: 0, class: 0, dport: 0, dst: 0, proto: 0, sport: 0 }; 64];
     let _ = crate::events::drain(&mut evs);
     let first = alert_ok(113, 0x0a63_0042, 1000);
     let repeats = (0..50).all(|i| !alert_ok(113, 0x0a63_0042, 1000 + i));

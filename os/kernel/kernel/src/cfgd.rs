@@ -40,6 +40,7 @@ pub fn set_path(ifc: hal::policy::If, dev_ip: [u8; 4], prefix: u8) {
 /// the device's own address on an interface, from a client in that interface's subnet (a subnet host, or the
 /// management floor where it lies inside that subnet). Probing the running addressing, never sample constants.
 /// Checked at STAGE (a bundle that could only fail never becomes a trial).
+#[optimize(size)]
 pub fn keeps_mgmt_path(policy_section: Option<&[u8]>) -> bool {
     let Some(sec) = policy_section else { return true }; // no policy section: the policy in force is unchanged
     let mut file = [0u8; 4096];
@@ -1361,6 +1362,7 @@ fn device() -> Option<&'static mut arch_aarch64::emmc::Emmc> {
 }
 
 /// Boot: run the lifecycle on the device store (after the anchor is pinned, before the configuration loaders).
+#[optimize(size)]
 pub fn boot_device(now_s: u64) -> Boot {
     #[cfg(all(feature = "cm5", feature = "p15-write"))]
     if let Some(d) = device() {

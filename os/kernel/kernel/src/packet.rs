@@ -377,6 +377,9 @@ fn classify(frame: &[u8]) -> (u16, u16) {
 fn classify_tiers_n(frame: &[u8], nframe: &[u8], meta: Option<crate::net::PacketMeta>, dst: u32) -> (u16, u16) {
     // DET-11: the IPv4 source (0 if not IPv4), attributed on any detection below.
     let src = crate::net::eth_ipv4_src(nframe);
+    if let Some(m) = meta.filter(|_| src != 0) {
+        crate::events::set_flow(src, if m.has_l4_ports() { m.src_port } else { 0 }, m.ip_proto);
+    }
     // M2.1 — structural + stateful L2 tier (F6/F7/F8 structural anomalies + mac-flood
     // + broadcast-storm), on the ORIGINAL frame (MAC offsets, length, and VLAN-tag
     // depth are pre-normalization facts). Port 0 = the single datapath ingress today

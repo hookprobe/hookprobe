@@ -144,6 +144,8 @@ fn expired(dl: u64) -> bool {
     cntpct().wrapping_sub(dl) < (1u64 << 63) // now >= dl (wrap-safe)
 }
 fn delay_us(us: u64) {
+    #[cfg(feature = "cm5")]
+    crate::bringup::point();
     let dl = deadline(us);
     while !expired(dl) {
         core::hint::spin_loop();

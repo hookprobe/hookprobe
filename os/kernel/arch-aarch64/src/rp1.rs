@@ -100,6 +100,8 @@ fn cntpct() -> u64 {
 
 /// Accurate busy-delay via the physical counter — ALWAYS terminates.
 pub fn delay_us(us: u64) {
+    #[cfg(feature = "cm5")]
+    crate::bringup::point();
     let freq = cntfrq();
     let start = cntpct();
     let ticks = freq.saturating_mul(us) / 1_000_000;

@@ -25,3 +25,4 @@ pub mod alerthook;
 pub mod devpolicy;
 // A-01 (#1263): the journal replays owner exceptions into lanaccess::table(); a host stand-in over the real hal table
 pub mod lanaccess;
+pub mod wifikeys;

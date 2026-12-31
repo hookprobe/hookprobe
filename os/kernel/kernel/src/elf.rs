@@ -383,7 +383,7 @@ pub fn load_into(parsed: &ParsedElf, img: &[u8], l1_root: usize) -> Result<Loade
             // ENFORCED-CAP MAPPING: wrap the freshly-allocated frame in a Frame cap
             // naming its PA with segment-derived rights, then map it through the
             // has_rights-gated + W^X-enforced `map_frame_cap_in`. A per-page throwaway
-            // CSpace keeps the invocation isolated (its `mapped_va` bookkeeping is
+            // CSpace keeps the invocation isolated (its mapping record is
             // vestigial once dropped; the PTE lives in the task's L1). This is the
             // confused-deputy fix: EL0 memory authority flows through a rights-checked
             // capability invocation, not an ad-hoc kernel map call.

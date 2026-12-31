@@ -19,7 +19,7 @@
 
 use core::fmt::Write as _;
 use neuro_core::graphsrv::{self as gs, Info, Stats};
-use neuro_core::graphtab::{Hop, Kind};
+use neuro_core::graphtab::{Hop, Kind, User};
 
 crate::packed::packed_elf!(fn graph_elf = "el0_graph.elf");
 
@@ -356,6 +356,11 @@ pub fn device(dev: u8) -> Option<(u16, u16, u16, u32)> {
     }
 }
 
+/// Forget one device (`GraphTab::forget`).
+pub fn forget_device(dev: u8) -> Option<u32> {
+    server()?.call(gs::CMD_FORGET, &[dev], Some(0), BUDGET_US).map(|(st, _)| st)
+}
+
 /// Forget everything (the server's own command; the kernel's reset is `Server::reset`).
 pub fn forget() -> Option<u32> {
     let s = server()?;
@@ -408,6 +413,15 @@ pub const fn class_name(class: u8) -> &'static str {
     }
 }
 
+/// `,"name":"…"` when the feed holds the text of this name (KN-6). Returns whether it does.
+fn name_json(w: &mut crate::mcstate::JsonBuf, nid: u64) -> bool {
+    let Some((nm, cut)) = crate::graphfeed::name_of(nid) else { return false };
+    if nm.iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'-' | b'_')) {
+        let _ = write!(w, ",\"name\":\"{}\"{}", core::str::from_utf8(nm).unwrap_or(""), if cut { ",\"name_cut\":true" } else { "" });
+    }
+    true
+}
+
 /// One walk record as `/api/graph/walk` and `/api/graph/explain` serve it, without its closing brace: the caller
 /// writes that, after any field of its own.
 fn edge_json(w: &mut crate::mcstate::JsonBuf, first: bool, r: &gs::WalkRec) {
@@ -431,10 +445,8 @@ fn edge_json(w: &mut crate::mcstate::JsonBuf, first: bool, r: &gs::WalkRec) {
         if first { "" } else { "," }, hop, kind, class_name(e.class), confidence(e.kind, e.class), e.from, e.to, e.port, e.count, e.last);
     // the name of an `asked` or `answered` edge, from the feed's id-to-name record (KN-6), when it is held
     if matches!(e.kind, Kind::Asked | Kind::Answered) {
-        if let Some((nm, cut)) = [e.to, e.from].into_iter().find_map(crate::graphfeed::name_of) {
-            if nm.iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'-' | b'_')) {
-                let _ = write!(w, ",\"name\":\"{}\"{}", core::str::from_utf8(nm).unwrap_or(""), if cut { ",\"name_cut\":true" } else { "" });
-            }
+        if !name_json(w, e.to) {
+            name_json(w, e.from);
         }
     }
 }
@@ -447,7 +459,7 @@ fn edge_json(w: &mut crate::mcstate::JsonBuf, first: bool, r: &gs::WalkRec) {
 /// the `answered` edges come last. The table may change between two parts: a part is the walk as it then was.
 pub fn render_walk(w: &mut crate::mcstate::JsonBuf, dev: u8, from: u32) {
     const ROOM: usize = 256; // one edge and the tail
-    let _ = write!(w, "{{\"device\":{},\"from\":{},\"edges\":[", dev, from);
+    let _ = write!(w, "{{\"device\":{},\"now_s\":{},\"from\":{},\"edges\":[", dev, crate::graphfeed::now_s(), from);
     let (mut n, mut served) = (0u32, 0u32);
     let total = walk(dev, |r| {
         if n >= from && served == n - from && w.len + ROOM <= w.capacity() {
@@ -740,6 +752,105 @@ pub fn explain(dev: u8, addr: u64, mut f: impl FnMut(gs::WalkRec)) -> Option<(u3
     Some((total, others, false))
 }
 
+/// `CMD_USERS`: each device that connected to the address, or asked for the name, once, to `f`. None as for `walk`.
+pub fn users(is_name: bool, id: u64, mut f: impl FnMut(User)) -> Option<u32> {
+    let s = server()?;
+    let mut inp = [0u8; gs::USERS_IN];
+    inp[0] = is_name as u8;
+    inp[8..].copy_from_slice(&id.to_le_bytes());
+    let (st, len) = s.call(gs::CMD_USERS, &inp, None, BUDGET_US)?;
+    if st != gs::ST_OK {
+        return None;
+    }
+    let n = len / gs::USER_REC;
+    let mut last = None;
+    for i in 0..n {
+        let mut r = [0u8; gs::USER_REC];
+        s.read(gs::OUT_OFF + i * gs::USER_REC, &mut r);
+        match gs::decode_user(&r, is_name).filter(|u| len.is_multiple_of(gs::USER_REC) && last.is_none_or(|l| u.dev > l)) {
+            Some(u) => {
+                last = Some(u.dev);
+                f(u);
+            }
+            None => {
+                counts().complaints += 1;
+                s.reset();
+                return None;
+            }
+        }
+    }
+    Some(n as u32)
+}
+
+/// One list of `render_users`, from its bracket on: `[{…},…],"users_total":N`. Returns whether every device is in it.
+fn users_json(w: &mut crate::mcstate::JsonBuf, is_name: bool, id: u64) -> bool {
+    const ROOM: usize = 1024; // one device, and four names without a device
+    let (mut n, mut served) = (0u32, 0u32);
+    w.raw("[");
+    let total = users(is_name, id, |u| {
+        n += 1;
+        if w.len + ROOM > w.capacity() {
+            return;
+        }
+        let _ = write!(w, "{}{{\"device\":{},\"mac\":", if served == 0 { "" } else { "," }, u.dev);
+        let _ = match crate::graphfeed::mac_of(u.dev) {
+            Some(m) => write!(w, "\"{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}\"", m[0], m[1], m[2], m[3], m[4], m[5]),
+            None => write!(w, "null"),
+        };
+        let how = match u.how {
+            User::ASKED => "\"asked\"",
+            User::TCP => "\"tcp\"",
+            User::UDP => "\"udp\"",
+            _ => "\"tcp\",\"udp\"",
+        };
+        let _ = write!(w, ",\"how\":[{}],\"first_h\":{},\"last_s\":{},\"count\":{}}}", how, u.first_h, u.last, u.count);
+        served += 1;
+    });
+    let _ = match total {
+        Some(t) => write!(w, "],\"users_total\":{}", t),
+        None => write!(w, "],\"users_total\":null"),
+    };
+    total == Some(served)
+}
+
+/// `GET /api/graph/users?address=<IPv4 or IPv6>` (owner session): who else at home used this address, or a name it was
+/// reached under. `users`: the devices that connected to it. `names`: the last `NAMES` names that a device said for the
+/// address (`observed`) or that were joined to it (`inferred`), each with the devices that asked for the name. Two devices
+/// of one service often have two addresses, so the first list alone would say "only this device" too often.
+///
+/// A device is the feed's number and its MAC, no address: a lease may be younger than the record. `last_s` counts on
+/// `now_s`, `first_h` is its hours. `complete` is false when a list was cut, when there are more names, or when the server
+/// did not answer (`users_total` is then null).
+pub fn render_users(w: &mut crate::mcstate::JsonBuf, ip: &neuro_core::peerkey::Ip) {
+    const NAMES: usize = 4;
+    const NO_DEVICE: u8 = 255; // `CMD_EXPLAIN` lists the address's names whatever the device; its own edges are left out here
+    let id = crate::graphfeed::addr_id(ip);
+    let _ = write!(w, "{{\"now_s\":{},\"users\":", crate::graphfeed::now_s());
+    let mut whole = users_json(w, false, id);
+    let mut names = [(0u64, 0u32, 0u8); NAMES]; // id, last, class; newest first
+    let mut n = 0u32;
+    let got = explain(NO_DEVICE, id, |r| {
+        if !matches!(r.hop, Hop::Named { .. }) {
+            return;
+        }
+        n += 1;
+        if let Some(i) = names.iter().position(|e| e.0 == 0 || r.edge.last > e.1) {
+            names[i..].rotate_right(1);
+            names[i] = (r.edge.from, r.edge.last, r.edge.class);
+        }
+    });
+    whole &= got.is_some_and(|(_, _, all)| all) && n as usize <= NAMES;
+    w.raw(",\"names\":[");
+    for (i, (nid, last, class)) in names.iter().filter(|e| e.0 != 0).enumerate() {
+        let _ = write!(w, "{}{{\"id\":\"{:x}\",\"class\":\"{}\",\"last_s\":{}", if i == 0 { "" } else { "," }, nid, class_name(*class), last);
+        name_json(w, *nid);
+        w.raw(",\"users\":");
+        whole &= users_json(w, true, *nid);
+        w.raw("}");
+    }
+    let _ = write!(w, "],\"names_total\":{},\"complete\":{}}}", n, whole);
+}
+
 /// `GET /api/graph/fullcost` (owner session; only in an image with both `graphsrv` and `graphtab`, never shipped):
 /// K-NIR's row 2, what `CMD_EXPLAIN` costs on a FULL table. **It empties the live graph, labels included, before and
 /// after.** It runs in the request, so it holds the AP loop while it fills the table.
@@ -834,8 +945,9 @@ pub fn render_fullcost(w: &mut crate::mcstate::JsonBuf) {
 }
 
 /// `GET /api/graph/explain?det=<sequence>` (owner session): the incident view's join. For one
-/// detection: what the graph holds about its device (`slot`, the feed's slot, None when the feed has none for the
-/// detection's source) and its destination (`dst`, as `Det::dst`; 0 = the detection has none).
+/// detection: what the graph holds about its device (`mac`, None when the source is no device of this network, or its
+/// lease is newer than the detection) and its destination (`dst`, as `Det::dst`; 0 = the detection has none). `device` is
+/// the graph's number of it, null when the graph has none; `mac` is said in that case too.
 ///
 /// `connections`: the device's own edges to the address. `asked`: its questions for the names the address was
 /// reached under. `names`: the `answered` edges to the address, each with `"asked"`: the device asked for that
@@ -843,16 +955,23 @@ pub fn render_fullcost(w: &mut crate::mcstate::JsonBuf) {
 /// server's; `served` counts the records written here; `complete` is true when that is all of them. At most `KEEP`
 /// records are held, and they are written while the answer has room.
 ///
-/// No slot, no destination, or nothing held for the pair: `total` 0, empty lists and a `note`; the server is asked
-/// only in the last case. The server not answering: `total` and `others` null, `complete` false, as the walk.
+/// No slot, no destination, or nothing held for the pair: `total` 0, empty lists and a `note`. The server is asked only
+/// in the last case; in the other two nobody looked, so `others` is null.
+/// The server not answering: `total` and `others` null, `complete` false, as the walk.
 /// The slot is the device's as the feed and the lease table stand now, not as they stood at the detection.
-pub fn render_explain(w: &mut crate::mcstate::JsonBuf, seq: u64, slot: Option<u8>, dst: u32) {
+pub fn render_explain(w: &mut crate::mcstate::JsonBuf, seq: u64, mac: Option<&[u8; 6]>, dst: u32) {
+    let slot = mac.and_then(crate::graphfeed::slot_of);
     const KEEP: usize = 48;
     const ROOM: usize = 512; // one record, the two list heads and the tail
-    let _ = write!(w, "{{\"det\":{},\"device\":", seq);
+    // the clock of the edges' `last_s`
+    let _ = write!(w, "{{\"det\":{},\"now_s\":{},\"device\":", seq, crate::graphfeed::now_s());
     let _ = match slot {
         Some(d) => write!(w, "{}", d),
         None => write!(w, "null"),
+    };
+    let _ = match mac {
+        Some(m) => write!(w, ",\"mac\":\"{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}\"", m[0], m[1], m[2], m[3], m[4], m[5]),
+        None => write!(w, ",\"mac\":null"),
     };
     let ip = det_addr(dst);
     let _ = match ip {
@@ -871,6 +990,7 @@ pub fn render_explain(w: &mut crate::mcstate::JsonBuf, seq: u64, slot: Option<u8
         _ => Some((0, 0, true)),
     };
     let _ = match got {
+        Some(_) if slot.is_none() || dst == 0 => write!(w, ",\"total\":0,\"others\":null"),
         Some((t, o, _)) => write!(w, ",\"total\":{},\"others\":{}", t, o),
         None => write!(w, ",\"total\":null,\"others\":null"),
     };
@@ -899,7 +1019,7 @@ pub fn render_explain(w: &mut crate::mcstate::JsonBuf, seq: u64, slot: Option<u8
     let whole = got.is_some_and(|(t, _, whole)| whole && served == t);
     let _ = write!(w, "],\"served\":{},\"complete\":{}", served, whole);
     if matches!(got, Some((0, _, _))) {
-        let _ = write!(w, ",\"note\":\"{}\"", if dst == 0 { "this detection has no IPv4 destination" } else { "no network history kept for this period" });
+        let _ = write!(w, ",\"note\":\"{}\"", if dst == 0 { "this detection has no IPv4 destination" } else if mac.is_none() { "this detection names no device of this network" } else { "no network history kept for this period" });
     }
     w.raw("}");
 }

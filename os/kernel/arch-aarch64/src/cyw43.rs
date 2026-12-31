@@ -128,6 +128,7 @@ pub fn set_event_stream_armed() {
 }
 
 fn delay(us: u64) {
+    crate::bringup::point();
     let (freq, start): (u64, u64);
     unsafe {
         core::arch::asm!("mrs {}, cntfrq_el0", out(reg) freq, options(nomem, nostack));
@@ -3298,6 +3299,9 @@ fn preinit_up() -> (bool, bool, bool, bool) {
     (sv_ok, ev_ok, up_ok, infra_ok)
 }
 
+/// The longest a scan at start may take. A cut in software, not a watchdog: too short a value costs a shorter list.
+const SCAN_LIMIT_S: u64 = 60;
+
 fn scan_after_up(aps: &mut [ApInfo], sv_ok: bool, ev_ok: bool, up_ok: bool, infra_ok: bool) -> usize {
     // 4. escan. scan_ver=-23(UNSUPPORTED) => firmware is v1. The v1 escan initially returns
     //    BCME_NOTUP(-4) because the STA finishes coming up asynchronously after WLC_UP's ACK,
@@ -3330,8 +3334,15 @@ fn scan_after_up(aps: &mut [ApInfo], sv_ok: bool, ev_ok: bool, up_ok: bool, infr
     // A passive all-channel scan takes several seconds with ~100-500ms per-channel dwell,
     // so the inter-channel gaps are long. Terminate on the ESCAN SUCCESS event (below); the
     // dry-read tolerance is generous so gaps between channels don't cut the scan short.
+    // The dry-read tolerance counts reads and not time: a radio that took the scan and then says nothing would hold the
+    // start for about ten minutes. So the whole scan also has a time limit; what was heard until then is used.
     let mut dry = 0u32;
+    let (t0, limit) = (now_secs(), SCAN_LIMIT_S);
     for _ in 0..12000 {
+        if now_secs().saturating_sub(t0) >= limit {
+            crate::_print(format_args!(" [WIFI] the scan did not end within {} s: {} networks heard, going on\n", limit, naps));
+            break;
+        }
         let (channel, hw_len, doffset) = match read_sdpcm_frame(&mut rx) {
             Some(v) => {
                 dry = 0;
@@ -4999,22 +5010,36 @@ fn igtk_kde(out: &mut [u8]) -> usize {
 /// bus server installs them from the key-transfer page, the page is zeroed — the kernel never holds them (its own
 /// AP_GTK / IGTK are zeroed). Every M3 carries el0-wpa's keys. False when el0-wpa is absent or an install failed.
 pub fn ap_group_keys_el0() -> bool {
-    let Some(h) = el0() else { return false };
+    ap_group_keys(false, || true).is_some_and(|r| r.0)
+}
+
+/// (the group key is in the radio, and the management group key too where there is one). `again`: the keys made last once
+/// more. `ready` runs between making and installing. None: no keys were made, or it was not ready; nothing is installed.
+fn ap_group_keys(again: bool, ready: impl FnOnce() -> bool) -> Option<(bool, bool)> {
+    let h = el0()?;
     #[cfg(feature = "wpa3")]
     let want_igtk = w3().mode != SEC_WPA2;
     #[cfg(not(feature = "wpa3"))]
     let want_igtk = false;
-    let made = (h.group_new)(want_igtk);
+    let made = (h.group_new)(want_igtk, again);
     if !made {
-        return false;
+        return None;
     }
+    if !ready() {
+        (h.keyx_done)();
+        return None;
+    }
+    let made_ms = join_now_ms();
     use hal::wpasrvabi::keyx;
     let gtk_ok = (0..3).any(|_| set_key_keyx(keyx::SLOT_GTK, &[0; 6], 1));
+    #[allow(unused_mut)]
+    let mut both = gtk_ok;
     #[cfg(feature = "wpa3")]
     if want_igtk {
         let s = w3();
         s.igtk_set = false;
-        for (slot, algo) in [(keyx::SLOT_IGTK, CRYPTO_ALGO_BIP), (keyx::SLOT_IGTK_CCM, CRYPTO_ALGO_AES_CCM)] {
+        let kinds = [(keyx::SLOT_IGTK, CRYPTO_ALGO_BIP), (keyx::SLOT_IGTK_CCM, CRYPTO_ALGO_AES_CCM)];
+        for (slot, algo) in kinds.into_iter().cycle().take(4) {
             if set_key_keyx(slot, &[0; 6], 4) {
                 s.igtk_set = true;
                 s.igtk_algo = algo;
@@ -5022,10 +5047,55 @@ pub fn ap_group_keys_el0() -> bool {
             }
         }
         hal::wpaauth::wipe(&mut s.igtk); // the KDE comes from el0-wpa now
+        // Without the second key, broadcast management frames would still go out with the old. (A radio that never took one
+        // serves without it, as before.)
+        unsafe { IGTK_TAKEN |= s.igtk_set };
+        both &= s.igtk_set || !unsafe { IGTK_TAKEN };
     }
     (h.keyx_done)();
     unsafe { AP_GTK = ([0; 16], 1) };
-    gtk_ok
+    unsafe {
+        if both {
+            (GROUP_MADE_MS, GROUP_OWED) = (Some(if again { GROUP_OWED.unwrap_or(made_ms) } else { made_ms }), None);
+        } else if !again {
+            GROUP_OWED = Some(made_ms);
+        }
+    }
+    Some((gtk_ok, both))
+}
+
+/// The radio took a management group key at least once since the start.
+#[cfg(feature = "wpa3")]
+static mut IGTK_TAKEN: bool = false;
+/// When the group keys in use were made (ms on the loop's clock); None: none by el0-wpa yet.
+static mut GROUP_MADE_MS: Option<u64> = None;
+pub fn group_made_ms() -> Option<u64> {
+    unsafe { GROUP_MADE_MS }
+}
+/// Keys that were made then, and that stations may have been given since, are not (all) in the radio.
+static mut GROUP_OWED: Option<u64> = None;
+
+/// New group keys for everybody: made, then every station is disconnected (a broadcast), because none of them knows the
+/// new keys, and then installed. In this order the disconnect still goes out with the management key the stations have: with
+/// the new one, a station with protected management frames would drop it and stay, deaf to broadcasts. True only when all of
+/// it worked. A failure to make them changes nothing for the stations. When only the install failed, the next call installs
+/// the SAME keys and disconnects nobody: whoever joined in between was given them. `newer_than`: when a device was removed
+/// last; keys from before that are not used again.
+pub fn ap_group_renew(newer_than: u64) -> bool {
+    if unsafe { WIPE_RESYNC.is_some() } {
+        return false; // the server is being set up again: that makes new keys itself
+    }
+    if unsafe { GROUP_OWED }.is_some_and(|t| t > newer_than) {
+        let r = ap_group_keys(true, || true);
+        if r.is_none() {
+            unsafe { GROUP_OWED = None }; // the server has them no more: from the beginning, at the next call
+        }
+        return r.is_some_and(|r| r.1);
+    }
+    ap_group_keys(false, || {
+        let d = ap_deauth(&[0xff; 6], hal::rsnassoc::REASON_PREV_AUTH_NOT_VALID);
+        d.via != 0 || d.gone
+    }).is_some_and(|r| r.1)
 }
 
 pub fn ap_install_gtk(gtk: &[u8; 16], keyid: u8) -> bool {
@@ -5329,7 +5399,7 @@ pub struct El0Keyer {
     pub key_install: fn(u8, u8, u16, u8, &[u8; 6], u32) -> Option<u32>,
     pub keyx_done: fn(),
     // step 4g S3b: new group keys in el0-wpa, from its DRBG (D-c; records in the key-transfer page)
-    pub group_new: fn(bool) -> bool,
+    pub group_new: fn(bool, bool) -> bool,
     // step 4e: one slice of the firmware / NVRAM download written by el0-wifi (None = no server: write in-kernel)
     pub bp_write: fn(u32, &[u8]) -> Option<bool>,
     // step 4e-2: one register operation of a firmware reload run by el0-wifi (None = do it in-kernel)

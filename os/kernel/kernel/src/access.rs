@@ -160,7 +160,7 @@ pub fn selftest() -> bool {
     let saved = core::mem::replace(log(), Log::new());
     let token = b"hq-owner-selftest-token";
     let salt = [9u8; 16];
-    let owner = || Some(mcauth::Owner { salt, verifier: mcauth::verifier_for(&salt, token) });
+    let owner = || Some(mcauth::Owner::plain(salt, mcauth::verifier_for(&salt, token)));
     let mut auth = Auth::new(owner());
     let score = (crate::telemetry::score(), crate::telemetry::rule_hits());
     let raised = || crate::events::peek_last().filter(|e| e.rule_id == RULE_OWNER_KEY).map_or(0, |e| e.src);

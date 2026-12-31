@@ -31,6 +31,7 @@ talc = { version = "4", default-features = false, features = ["lock_api"] }
 spin = { version = "0.9", default-features = false, features = ["lock_api", "spin_mutex"] }
 
 [profile.release]
+overflow-checks = true  # a wrong length or index stops this server, which starts again; it is never used
 panic = "abort"
 opt-level = "z"
 lto = true

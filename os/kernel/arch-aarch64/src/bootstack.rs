@@ -8,6 +8,8 @@
 //! - `paint()` first thing in `kmain`: everything below the live frames holds a paint word;
 //! - `used()`: the high-water mark (the lowest word no longer painted);
 //! - `canary_ok()`: the lowest `CANARY` bytes still painted. Once it is false the stack has reached `.bss`.
+//! - `guard()`: 2 MiB under the stack that no table maps (linker scripts, `mmu`, `mmu_cm5`). A frame that grows into it
+//!   faults at once; the fatal vectors then run on their own stack (`vectors.s`), so the crash record is written.
 //! Core 0 only (workers have their own stacks, `smp::stack_paint`).
 
 const PAINT: u64 = 0x5AFE_57AC_C0DE_A5A5;
@@ -19,6 +21,36 @@ const KEEP: usize = 512;
 extern "C" {
     static __stack_bottom: u8;
     static __stack_top: u8;
+    static __guard_bottom: u8;
+}
+
+/// The unmapped range under the stack: [start, end). Its size is one 2 MiB block, larger than any frame seen.
+pub fn guard() -> (usize, usize) {
+    (core::ptr::addr_of!(__guard_bottom) as usize, core::ptr::addr_of!(__stack_bottom) as usize)
+}
+
+/// True if `addr` lies in the guard: the fault it caused was a stack that grew too far.
+pub fn in_guard(addr: u64) -> bool {
+    let (lo, hi) = guard();
+    (lo as u64..hi as u64).contains(&addr)
+}
+
+/// True if this core's stack pointer is inside the boot stack.
+pub fn on_it() -> bool {
+    let sp: usize;
+    unsafe { core::arch::asm!("mov {}, sp", out(reg) sp, options(nomem, nostack)) };
+    let (b, t) = bounds();
+    sp > b && sp <= t
+}
+
+/// QEMU gate only: use up the boot stack on purpose. Never returns: the guard ends it.
+#[cfg(not(feature = "cm5"))]
+#[allow(unconditional_recursion)]
+#[inline(never)]
+pub fn overflow(n: u64) -> u64 {
+    let mut frame = [n; 512];
+    core::hint::black_box(&mut frame);
+    overflow(n + 1) + core::hint::black_box(frame[(n % 512) as usize])
 }
 
 fn bounds() -> (usize, usize) {

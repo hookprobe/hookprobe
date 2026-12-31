@@ -417,6 +417,7 @@ fn nic_tx(nic: Nic, f: &[u8]) -> bool {
     }
 }
 fn nic_rx(nic: Nic, out: &mut [u8]) -> Option<usize> {
+    crate::bringup::point();
     long_step_pet(); // every bring-up wait polls through here (DHCP / ARP / probe stages can sum past 16 s)
     match nic {
         Nic::End0 => end0_rx(out),

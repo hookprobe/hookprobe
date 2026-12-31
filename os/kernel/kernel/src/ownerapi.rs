@@ -66,6 +66,7 @@ static mut LAST_REPLAY: oj::Replay = oj::Replay { records: 0, unknown: 0, damage
 /// Install the persistent store (AP image boot): `dev` armed for `[lo, hi)`, keyed by the device SRK.
 #[cfg_attr(not(feature = "appersist"), allow(dead_code))]
 pub fn install(dev: &'static mut dyn BlockDev, lo: u64, hi: u64, srk: &[u8; 32]) -> oj::Replay {
+    crate::mcauth::set_device_secret(srk);
     let mut j = oj::Journal::new(lo, hi, srk);
     let r = j.replay(&*dev); #[cfg(feature = "kr3")] crate::condsign::boot_check(); // kr3: pairings the anchor no longer verifies are dropped, loudly
     unsafe {
@@ -141,6 +142,12 @@ fn pol_name(p: Pol) -> &'static str {
     p.name()
 }
 
+/// Does this owner-rule form remove the device `m` from the Wi-Fi?
+pub fn removes(body: &[u8], m: &[u8; 6]) -> bool {
+    let (mut a, mut b, mut t) = ([0u8; 192], [0u8; 192], [0u8; 192]);
+    form_get(body, "kind", &mut a) == Some("wifi_removed") && form_get(body, "op", &mut b) == Some("set") && form_get(body, "target", &mut t).and_then(mac) == Some(*m)
+}
+
 /// Run every guard, then preview or append. Ok(outcome) or Err(why refused).
 pub fn submit(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<Outcome, &'static str> {
     let mut b = [[0u8; 192]; 10];
@@ -214,8 +221,10 @@ pub fn submit(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<Ou
         "remove" => OP_REMOVE,
         _ => return refuse(c, "op"),
     };
+    // "Remove from the Wi-Fi" (`wifikeys`): refused when it joins, and in quarantine for an older image
+    let removed = kind_s == "wifi_removed";
     let kind = match kind_s {
-        "device_policy" => Kind::DevicePolicy,
+        "device_policy" | "wifi_removed" => Kind::DevicePolicy,
         "shield_allow" => Kind::ShieldAllow,
         "shield_block" => Kind::ShieldBlock,
         "shield_profile" => Kind::ShieldProfile,
@@ -232,7 +241,7 @@ pub fn submit(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<Ou
     // target + value (and the before/after preview)
     let mut tbuf = [0u8; oj::TARGET_MAX];
     let (tlen, value, before, after, shadow): (usize, u8, &'static str, &'static str, &'static str) = match kind {
-        Kind::Artifact | Kind::OwnerKey | Kind::AlertHook | Kind::FactoryReset | Kind::LanAccess | Kind::NewDevices => return refuse(c, "kind"), #[cfg(feature = "kr3")] Kind::Conductor => return refuse(c, "kind"), #[cfg(feature = "htprt")] Kind::HtpDevice => return refuse(c, "kind"), #[cfg(feature = "htprt")] Kind::NodeKeys => return refuse(c, "kind"), #[cfg(feature = "graphsrv")] Kind::GraphLabel => return refuse(c, "kind"), // pairing goes through the node, never the rules API
+        Kind::Artifact | Kind::OwnerKey | Kind::OwnerKey2 | Kind::AlertHook | Kind::FactoryReset | Kind::LanAccess | Kind::NewDevices => return refuse(c, "kind"), #[cfg(feature = "kr3")] Kind::Conductor => return refuse(c, "kind"), #[cfg(feature = "htprt")] Kind::HtpDevice => return refuse(c, "kind"), #[cfg(feature = "htprt")] Kind::NodeKeys => return refuse(c, "kind"), #[cfg(feature = "graphsrv")] Kind::GraphLabel => return refuse(c, "kind"), // pairing goes through the node, never the rules API
         Kind::DeviceLabel => {
             // G47: target = the device's MAC, value = the new label (owner_label grammar); remove = back to DEVICES.TXT
             let Some(m) = mac(target_s) else { return refuse(c, "target") };
@@ -254,7 +263,14 @@ pub fn submit(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<Ou
         Kind::DevicePolicy | Kind::ShieldProfile => {
             let Some(m) = mac(target_s) else { return refuse(c, "target") };
             tbuf[..6].copy_from_slice(&m);
-            if kind == Kind::DevicePolicy {
+            if removed {
+                if opc == OP_SET && value_s != "true" {
+                    return refuse(c, "value");
+                }
+                tbuf[6] = crate::wifikeys::MARK;
+                let name = |r: bool| if r { "removed from the Wi-Fi" } else { "allowed on the Wi-Fi" };
+                (7, Pol::Quarantine as u8, name(oj::wifi_removed(&m)), name(opc == OP_SET), "")
+            } else if kind == Kind::DevicePolicy {
                 let v = match (opc, value_s) {
                     (OP_REMOVE, _) => Pol::Full,
                     (_, "full") => Pol::Full,
@@ -315,10 +331,21 @@ pub fn submit(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<Ou
     r.ms = c.now_ms;
     let res = unsafe {
         match ((*core::ptr::addr_of_mut!(J)).as_mut(), (*core::ptr::addr_of_mut!(DEV)).as_mut()) {
+            (Some(j), Some(d)) if removed => {
+                // two records, the quarantine rule outside: a power cut between them leaves the device restricted
+                let q = oj::Record { tlen: 6, ..r };
+                let (one, two) = if opc == OP_SET { (q, r) } else { (r, q) };
+                j.append(&mut **d, one).and_then(|_| j.append(&mut **d, two))
+            }
             (Some(j), Some(d)) => j.append(&mut **d, r),
             _ => return refuse(c, "no journal"),
         }
     };
+    if removed && opc == OP_SET && res.is_ok() {
+        if let Some(m) = mac(target_s) {
+            crate::wifikeys::state().removed(m);
+        }
+    }
     match res {
         Ok(seq) => Ok(Outcome { seq, ..preview }),
         Err(oj::JErr::Full) => refuse(c, "journal full"),
@@ -769,15 +796,17 @@ pub fn render(w: &mut crate::mcstate::JsonBuf) {
             w.raw(",");
         }
         first = false;
-        let _ = write!(w, "{{\"seq\":{},\"kind\":\"{}\",\"target\":", r.seq, kind_name(r.kind));
         let t = &r.target[..r.tlen as usize];
+        let gone = r.kind == Kind::DevicePolicy as u8 && t.len() == 7;
+        let _ = write!(w, "{{\"seq\":{},\"kind\":\"{}\",\"target\":", r.seq, if gone { "wifi_removed" } else { kind_name(r.kind) });
         match Kind::from_u8(r.kind) {
-            Some(Kind::DevicePolicy) | Some(Kind::ShieldProfile) if t.len() == 6 => {
+            Some(Kind::DevicePolicy) | Some(Kind::ShieldProfile) if t.len() == 6 || gone => {
                 let _ = write!(w, "\"{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}\"", t[0], t[1], t[2], t[3], t[4], t[5]);
             }
             _ => w.string(core::str::from_utf8(t).unwrap_or("")),
         }
         let (value, effective, shadow): (&str, bool, &str) = match Kind::from_u8(r.kind) {
+            Some(Kind::DevicePolicy) if gone => ("true", true, ""),
             Some(Kind::DevicePolicy) => {
                 let v = Pol::from_u8(r.value).unwrap_or(Pol::Full);
                 let mut m = [0u8; 6];
@@ -859,6 +888,9 @@ pub fn rotate_owner_key(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth, sa
     if nk.len() < 16 || nk.len() > 128 || nk == key.trim().as_bytes() {
         return Err("new_owner_key: 16-128 characters, different from the current key");
     }
+    if auth.stretched() {
+        return Err("this owner key was stored by a newer version: change it there"); // the old form would take its protection away
+    }
     if !auth.reauth(key.trim().as_bytes(), c.now_ms) {
         return Err("re-authentication failed");
     }
@@ -880,7 +912,7 @@ pub fn rotate_owner_key(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth, sa
     match res {
         Ok(seq) => {
             // every session ends (the browser that rotated signs in again with the new key)
-            *auth = crate::mcauth::Auth::new(Some(crate::mcauth::Owner { salt, verifier }));
+            *auth = crate::mcauth::Auth::new(Some(crate::mcauth::Owner::plain(salt, verifier)));
             Ok(seq)
         }
         Err(oj::JErr::Full) => Err("journal full"),
@@ -1363,12 +1395,21 @@ pub fn alert_hook(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Resul
 /// file's owner (an OWNER.TXT re-flashed since the rotation is the physical-access recovery and wins).
 pub fn effective_owner(file_owner: Option<crate::mcauth::Owner>) -> (Option<crate::mcauth::Owner>, &'static str) {
     match oj::owner_rotation() {
-        Some(t) if t[48..64] == crate::mcauth::owner_file_hash()[..16] => {
+        Some(r) if r.target[48..64] == crate::mcauth::owner_file_hash()[..16] => {
+            let t = r.target;
             // Journal record layout: salt[0..16] ‖ verifier[16..48] ‖ OWNER.TXT hash prefix[48..64].
             let (Ok(salt), Ok(verifier)) = (<[u8; 16]>::try_from(&t[..16]), <[u8; 32]>::try_from(&t[16..48])) else {
                 return (file_owner, "OWNER.TXT");
             };
-            (Some(crate::mcauth::Owner { salt, verifier }), "rotated by the owner (journal) — OWNER.TXT superseded")
+            if r.kind == Kind::OwnerKey2 as u8 {
+                let iterations = u32::from_le_bytes([r.reason[0], r.reason[1], r.reason[2], r.reason[3]]);
+                if r.value != 2 || r.rlen < 4 || !(hal::stretch::ITER_MIN..=hal::stretch::ITER_MAX).contains(&iterations) {
+                    // never the file's owner here: that would bring a replaced key back
+                    return (None, "UNREADABLE owner key record: flash a new OWNER.TXT");
+                }
+                return (Some(crate::mcauth::Owner { salt, verifier, iterations, bound: true }), "owner key from the journal (stretched) — OWNER.TXT superseded");
+            }
+            (Some(crate::mcauth::Owner::plain(salt, verifier)), "rotated by the owner (journal) — OWNER.TXT superseded")
         }
         Some(_) => (file_owner, "OWNER.TXT changed since the owner's rotation (re-flash recovery) — the rotation is ignored"),
         None => (file_owner, "OWNER.TXT"),
@@ -1382,7 +1423,7 @@ pub fn rotate_selftest() -> bool {
     let Ok(salt) = <[u8; 16]>::try_from(&boot_abi::sha256::digest(old)[..16]) else { return false };
     // The new owner's salt: in production rand16() (TRNG, fail-closed); here a derived test value.
     let Ok(test_salt) = <[u8; 16]>::try_from(&boot_abi::sha256::digest(b"P-owner-rotate test salt")[..16]) else { return false };
-    let file_owner = Owner { salt, verifier: verifier_for(&salt, old) };
+    let file_owner = Owner::plain(salt, verifier_for(&salt, old));
     crate::mcauth::set_owner_file_hash([0x11; 32]);
     let mut auth = Auth::new(Some(file_owner));
     let id = match auth.login(old, 7_000, || Some([0x31; 16])) { Ok(i) => i, Err(_) => return false };
@@ -1479,7 +1520,7 @@ pub fn selftest() -> bool {
     use crate::mcauth::{session_hex, verifier_for, Auth, Owner};
     let token: &[u8] = b"owner-key-for-the-journal-test";
     let salt = [7u8; 16];
-    let mut auth = Auth::new(Some(Owner { salt, verifier: verifier_for(&salt, token) }));
+    let mut auth = Auth::new(Some(Owner::plain(salt, verifier_for(&salt, token))));
     let id = match auth.login(token, 5_000, || Some([0x24; 16])) { Ok(i) => i, Err(_) => return false };
     let mut hex = [0u8; 32];
     session_hex(&id, &mut hex);
@@ -1562,7 +1603,7 @@ pub fn newdev_selftest() -> bool {
     use arch_aarch64::dhcpd::{Lease, LEASE0};
     let token: &[u8] = b"owner-key-for-the-newdev-test";
     let salt = [9u8; 16];
-    let mut auth = Auth::new(Some(Owner { salt, verifier: verifier_for(&salt, token) }));
+    let mut auth = Auth::new(Some(Owner::plain(salt, verifier_for(&salt, token))));
     let id = match auth.login(token, 5_000, || Some([0x2d; 16])) { Ok(i) => i, Err(_) => return false };
     let mut hex = [0u8; 32];
     session_hex(&id, &mut hex);

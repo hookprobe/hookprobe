@@ -358,7 +358,7 @@ pub fn selftest() -> bool {
     }
     let Ok(mut l) = EvLog::open(&mut store, lo, hi, &srk, pol) else { arch_aarch64::_print(format_args!(" [P-evlog] FAIL — step 2\n")); return false };
     let fresh = l.log.count() == 0;
-    let ev = |i: u32| Event { ts: 1_000 + i as u64, src: 0x0a63_0000 + i, rule_id: 100 + (i % 7) as u16, severity: 3, verdict: 1, class: 0, dport: 443, dst: 0 };
+    let ev = |i: u32| Event { ts: 1_000 + i as u64, src: 0x0a63_0000 + i, rule_id: 100 + (i % 7) as u16, severity: 3, verdict: 1, class: 0, dport: 443, dst: 0, proto: 0, sport: 0 };
     let img = |e: &Event, ms: u64| {
         let mut b = crate::export::ev_to_image(e);
         b[0..8].copy_from_slice(&ms.to_le_bytes());

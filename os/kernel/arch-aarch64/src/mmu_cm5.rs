@@ -387,6 +387,8 @@ fn build_wx_gb0() {
                 (addr_of_mut!(L3_KERN[bi - first_blk]) as u64) | TABLE
             } else if bi == JITPOOL_BLK {
                 (l3j as u64) | TABLE
+            } else if b * M2 == crate::bootstack::guard().0 as u64 {
+                0 // the guard under the boot stack: not mapped, on purpose
             } else {
                 normal_rw_block(b * M2)
             };

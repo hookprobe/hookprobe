@@ -100,6 +100,15 @@ fn ipv4(src: u32, tmp: &mut [u8; 16]) -> &str {
     core::str::from_utf8(&tmp[..n]).unwrap_or("")
 }
 
+fn proto_name(p: u8) -> &'static str {
+    match p {
+        6 => "tcp",
+        17 => "udp",
+        1 => "icmp",
+        _ => "ip",
+    }
+}
+
 pub const DET_CAP: usize = 256;
 const QS_CAP: usize = 64;
 /// Raw-score samples kept for the windowed risk (one per heartbeat, ~1 s apart).
@@ -108,6 +117,27 @@ const RAW_CAP: usize = 64;
 pub const RISK_HALF_LIFE_MS: u64 = 300_000;
 /// Points-in-window at which risk reaches 0.5 (risk = p / (p + K)).
 const RISK_HALF_POINTS: u64 = 20;
+/// The danger is kept in 1/`RISK_UNIT` points, fine enough that what is left of it always fades to nothing.
+const RISK_UNIT: u64 = 1 << 24;
+/// What is left after one second, times 2^32: 2^(-1/300).
+const RISK_SECOND: u64 = 4_285_055_270;
+const _: () = assert!(RISK_HALF_LIFE_MS == 300_000);
+
+/// `acc` after `secs` whole seconds. The same for one long step and for many short ones.
+fn fade(mut acc: u64, mut secs: u64) -> u64 {
+    if secs >= 64 * (RISK_HALF_LIFE_MS / 1000) {
+        return 0;
+    }
+    let mut by = RISK_SECOND;
+    while secs > 0 {
+        if secs & 1 == 1 {
+            acc = ((u128::from(acc) * u128::from(by)) >> 32) as u64;
+        }
+        by = (by * by) >> 32;
+        secs >>= 1;
+    }
+    acc
+}
 const MAX_INCIDENTS: usize = 32;
 
 #[derive(Clone, Copy, Default)]
@@ -123,6 +153,9 @@ pub struct Det {
     pub abs: bool,
     pub dst: u32,
     pub dport: u16,
+    /// Protocol and source port of the frame that fired; 0 = not said, and always so for a row restored after a start.
+    pub proto: u8,
+    pub sport: u16,
     /// The build that detected it: an index into `McState::builds` (1-based; 0 = unknown, e.g. a record written
     /// before builds were tagged).
     pub build: u8, #[cfg(feature = "graphsrv")] first: [u8; 6], #[cfg(feature = "graphsrv")] stored_ms: u64, // bench: see `McState::label_first_for`, `stored_time`
@@ -275,7 +308,7 @@ pub const MAX_RESYNC_STEP_MS: i64 = 3_600_000;
 impl McState {
     pub const fn new() -> Self {
         McState {
-            dets: [Det { seq: 0, ts_ms: 0, src: 0, rule_id: 0, sev_points: 0, verdict: 0, class: 0, abs: false, dst: 0, dport: 0, build: 0, #[cfg(feature = "graphsrv")] stored_ms: 0, #[cfg(feature = "graphsrv")] first: [0; 6] }; DET_CAP],
+            dets: [Det { seq: 0, ts_ms: 0, src: 0, rule_id: 0, sev_points: 0, verdict: 0, class: 0, abs: false, dst: 0, dport: 0, proto: 0, sport: 0, build: 0, #[cfg(feature = "graphsrv")] stored_ms: 0, #[cfg(feature = "graphsrv")] first: [0; 6] }; DET_CAP],
             builds: [[0; 16]; BUILDS_CAP],
             nbuilds: 0,
             cur_build: 0,
@@ -402,7 +435,7 @@ impl McState {
 
     /// Record one drained SOAR event (the oldest is overwritten at capacity).
     pub fn push_event(&mut self, ev: &events::Event) {
-        let ms = self.epoch_ms(ev.ts);
+        let ms = self.epoch_ms(ev.ts); #[cfg(feature = "evqueue")] crate::evqueue::detection(self, ev, ms);
         self.push_at(ev, ms, false, self.cur_build);
     }
 
@@ -452,6 +485,8 @@ impl McState {
             abs,
             dst: ev.dst,
             dport: ev.dport,
+            proto: ev.proto,
+            sport: ev.sport,
             build, #[cfg(feature = "graphsrv")] stored_ms: stored_time(ts_ms), #[cfg(feature = "graphsrv")] first: self.label_first_for(ev.src, ev.rule_id),
         };
         self.next_seq += 1;
@@ -665,17 +700,15 @@ impl McState {
             self.q_last_raw = raw_score; // first sample: the baseline, not an attack
             self.q_last_ms = now; // a lifetime score that predates the first sample is not current risk
         }
-        let dt = now.saturating_sub(self.q_last_ms);
-        let mut acc = self.q_acc;
-        let halvings = dt / RISK_HALF_LIFE_MS;
-        acc = if halvings >= 64 { 0 } else { acc >> halvings };
-        let rem = dt % RISK_HALF_LIFE_MS;
-        acc -= acc.saturating_mul(rem) / (2 * RISK_HALF_LIFE_MS); // linear within one half-life (≤ 2 % off)
-        acc = acc.saturating_add(raw_score.saturating_sub(self.q_last_raw).saturating_mul(1000));
+        self.q_last_ms = self.q_last_ms.min(now); // the clock was set back: go on from here
+        let secs = (now - self.q_last_ms) / 1000;
+        let acc = fade(self.q_acc, secs)
+            .saturating_add(raw_score.saturating_sub(self.q_last_raw).saturating_mul(RISK_UNIT))
+            .min(u64::MAX / 2);
         self.q_acc = acc;
         self.q_last_raw = raw_score;
-        self.q_last_ms = now;
-        let risk = (acc * 1000 / (acc + RISK_HALF_POINTS * 1000)) as u32;
+        self.q_last_ms += secs * 1000; // the rest of a second counts next time
+        let risk = (u128::from(acc) * 1000 / u128::from(acc + RISK_HALF_POINTS * RISK_UNIT)) as u32;
         self.qs[(self.qhead + self.qlen) % QS_CAP] = (now, risk);
         if self.qlen < QS_CAP {
             self.qlen += 1;
@@ -787,7 +820,15 @@ impl McState {
         let dst = if d.dst == 0 { "" } else { ipv4(d.dst, &mut tmp2) };
         out.raw(",\"dst_ip\":");
         out.string(dst);
-        let _ = write!(out, ",\"dst_port\":{},\"confidence\":{},\"build\":", d.dport, Self::class_confidence(d.class));
+        let _ = write!(out, ",\"dst_port\":{}", d.dport);
+        // The connection it was seen in, as `/api/flows` names its parts; a missing key = not said
+        if d.proto != 0 {
+            let _ = write!(out, ",\"proto\":\"{}\"", proto_name(d.proto));
+        }
+        if d.sport != 0 {
+            let _ = write!(out, ",\"src_port\":{}", d.sport);
+        }
+        let _ = write!(out, ",\"confidence\":{},\"build\":", Self::class_confidence(d.class));
         // Which build detected it (evidence history survives OTA updates, EVID-01): null when unknown.
         match self.builds.get((d.build as usize).wrapping_sub(1)).filter(|_| d.build != 0) {
             Some(b) => out.string(core::str::from_utf8(&b[..b.iter().position(|&c| c == 0).unwrap_or(16)]).unwrap_or("")),
@@ -927,7 +968,7 @@ impl McState {
         let idle = now_ticks.saturating_sub(f.last) > 30 * self.frq();
         let _ = write!(out, ",\"src_ip\":\"{}.{}.{}.{}\",\"src_port\":{},\"dst_ip\":\"{}.{}.{}.{}\",\"dst_port\":{},\"proto\":\"{}\",\"conn_state\":\"{}\",\"orig_bytes\":{},\"resp_bytes\":{}}}",
             a[0], a[1], a[2], a[3], if f.proto == 1 { 0 } else { f.sport }, b[0], b[1], b[2], b[3], f.dport,
-            match f.proto { 6 => "tcp", 17 => "udp", 1 => "icmp", _ => "ip" },
+            proto_name(f.proto),
             if idle { "idle" } else { "active" }, f.bytes_out, f.bytes_in);
     }
 
@@ -1061,7 +1102,9 @@ impl McState {
     }
 
     /// Distinct rules and (target, port) pairs a source triggered, newest first (bounded).
-    fn path_parts(&self, src: u32) -> ([u16; 8], usize, [(u32, u16); 8], usize) {
+    /// The rules and targets of a source, and whether there are more than fit.
+    fn path_parts(&self, src: u32) -> ([u16; 8], usize, [(u32, u16); 8], usize, bool) {
+        let mut cut = false;
         let mut rules: [u16; 8] = [0; 8];
         let mut nr = 0usize;
         let mut tgts: [(u32, u16); 8] = [(0, 0); 8];
@@ -1071,27 +1114,35 @@ impl McState {
             if d.src != src || rulecat::src_is_mac_hash(d.rule_id) {
                 continue;
             }
-            if nr < rules.len() && !rules[..nr].contains(&d.rule_id) {
-                rules[nr] = d.rule_id;
-                nr += 1;
+            if !rules[..nr].contains(&d.rule_id) {
+                if nr < rules.len() {
+                    rules[nr] = d.rule_id;
+                    nr += 1;
+                } else {
+                    cut = true;
+                }
             }
-            if d.dst != 0 && nt < tgts.len() && !tgts[..nt].contains(&(d.dst, d.dport)) {
-                tgts[nt] = (d.dst, d.dport);
-                nt += 1;
+            if d.dst != 0 && !tgts[..nt].contains(&(d.dst, d.dport)) {
+                if nt < tgts.len() {
+                    tgts[nt] = (d.dst, d.dport);
+                    nt += 1;
+                } else {
+                    cut = true;
+                }
             }
         }
-        (rules, nr, tgts, nt)
+        (rules, nr, tgts, nt, cut)
     }
 
     /// `"node_count":N,"edge_count":E,"nodes":[…],"edges":[…]` for a source's subgraph: the source
     /// device, every target it touched, every rule that fired on it (+ the device's DHCP identity).
     fn path_json(&self, src: u32, out: &mut JsonBuf) {
-        let (rules, nr, tgts, nt) = self.path_parts(src);
+        let (rules, nr, tgts, nt, cut) = self.path_parts(src);
         let mut tmp = [0u8; 16];
         let ip = ipv4(src, &mut tmp);
         let lease = self.leases[..self.nleases].iter().find(|l| l.used && u32::from_be_bytes(l.ip) == src);
         let nl = lease.is_some() as usize;
-        let _ = write!(out, "\"node_count\":{},\"edge_count\":{},\"nodes\":[", 1 + nt + nr + nl, nt + nr + nl);
+        let _ = write!(out, "\"node_count\":{},\"edge_count\":{},\"truncated\":{},\"nodes\":[", 1 + nt + nr + nl, nt + nr + nl, cut);
         let _ = write!(out, "{{\"id\":\"ip:{}\",\"type\":\"Device\",\"label\":\"{}\"}}", ip, ip);
         if let Some(l) = lease {
             let m = l.mac;
@@ -1242,26 +1293,34 @@ impl McState {
                 l.used && r.as_bytes() == &hb[..]
             }).map(|l| u32::from_be_bytes(l.ip))
         } else if let Some(r) = node.strip_prefix("rule:") {
-            // a rule: the rule + every source it fired on
+            // a rule: the rule + every source it fired on (none for a rule whose source is no address)
             let Some(id) = r.parse::<u32>().ok().and_then(|v| v.checked_sub(rulecat::HEQK_RULE_BAND)).filter(|&v| v <= u16::MAX as u32) else { return false };
             let id = id as u16;
             let mut srcs = [0u32; 16];
-            let mut n = 0;
+            let (mut n, mut fired, mut cut) = (0, false, false);
             for i in 0..self.dlen {
                 let Some(d) = self.newest(i) else { break };
-                if d.rule_id == id && d.src != 0 && !srcs[..n].contains(&d.src) && n < 16 {
-                    srcs[n] = d.src;
-                    n += 1;
+                if d.rule_id != id || d.src == 0 {
+                    continue;
+                }
+                fired = true;
+                if !rulecat::src_is_mac_hash(id) && !srcs[..n].contains(&d.src) {
+                    if n < 16 {
+                        srcs[n] = d.src;
+                        n += 1;
+                    } else {
+                        cut = true;
+                    }
                 }
             }
-            if n == 0 {
+            if !fired {
                 return false;
             }
             out.raw("{\"node\":");
             out.string(node);
             out.raw(",\"incident\":");
             out.string(node);
-            let _ = write!(out, ",\"node_count\":{},\"edge_count\":{},\"nodes\":[{{\"id\":\"rule:{}\",\"type\":\"Threat\",\"label\":", 1 + n, n, rulecat::HEQK_RULE_BAND + id as u32);
+            let _ = write!(out, ",\"node_count\":{},\"edge_count\":{},\"truncated\":{},\"nodes\":[{{\"id\":\"rule:{}\",\"type\":\"Threat\",\"label\":", 1 + n, n, cut, rulecat::HEQK_RULE_BAND + id as u32);
             out.string(rulecat::lookup_or_generic(id).msg);
             out.raw("}");
             for &sv in &srcs[..n] {
@@ -1351,7 +1410,7 @@ impl McState {
         let conf = (0..self.dlen).filter_map(|i| self.newest(i)).filter(|d| d.src == src).any(|d| Self::class_confidence(d.class) == "0.9");
         let _ = write!(out, ",\"device_ip\":\"{}\",\"priority\":\"{}\",\"status\":\"open\",\"confidence\":{},\"mitre_techniques\":[", ip,
             if worst <= rulecat::SEV_HIGH { "High" } else { "Medium" }, if conf { "0.9" } else { "0.5" });
-        let (rules, nr, _, _) = self.path_parts(src);
+        let (rules, nr, ..) = self.path_parts(src);
         let mut seen: [&str; 8] = [""; 8];
         let mut ns = 0;
         for &r in &rules[..nr] {
@@ -1614,10 +1673,8 @@ impl Det {
     }
 }
 
-/// `Det::first` took padding, `Det::stored_ms` did not: 8 bytes more for each entry of the ring than in a build without
-/// `graphsrv`, where a `Det` is 33 bytes of fields in 40.
-#[cfg(feature = "graphsrv")]
-const _: () = assert!(core::mem::size_of::<Det>() == 48);
+/// 36 bytes of fields without `graphsrv`, 50 with it (`first` and `stored_ms`): what one entry of the ring costs.
+const _: () = assert!(core::mem::size_of::<Det>() == if cfg!(feature = "graphsrv") { 56 } else { 40 });
 
 /// Bench `graphsrv`: `,"label":{"verdict":..,"reason":..,"at":..,"clock":..}` for the target id `target`, when the
 /// labels read for this request (`graphlabel::show_begin`) hold one; nothing otherwise. `at` is the time the label
@@ -1646,10 +1703,11 @@ fn label_show(out: &mut JsonBuf, tkind: u8, target: Option<u64>, reopen: bool) {
 }
 
 /// Bench `graphsrv`, `GET /api/graph/explain`: what the route needs of the alert ring and the lease table.
-#[cfg(feature = "graphsrv")]
+#[cfg(any(feature = "graphsrv", feature = "evqueue"))]
 impl McState {
     /// (`src`, rule id, `dst`, time) of the detection with sequence number `seq`, if the ring holds it. The time is
     /// `Det::ts_ms`, on the scale of `epoch_at_ms`.
+    #[cfg(feature = "graphsrv")]
     pub fn explain_det(&self, seq: u64) -> Option<(u32, u16, u32, u64)> {
         (0..self.dlen).filter_map(|i| self.newest(i)).find(|d| d.seq == seq).map(|d| (d.src, d.rule_id, d.dst, d.ts_ms))
     }
@@ -1676,7 +1734,7 @@ impl McState {
 
 /// Did a lease that is `lease_age_s` old exist when a detection `det_age_ms` old was made? The lease's times are
 /// whole seconds, so one second is allowed for.
-#[cfg(feature = "graphsrv")]
+#[cfg(any(feature = "graphsrv", feature = "evqueue"))]
 pub fn explain_lease_covers(lease_age_s: u64, det_age_ms: u64) -> bool {
     lease_age_s.saturating_add(1).saturating_mul(1000) >= det_age_ms
 }

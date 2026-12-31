@@ -21,7 +21,7 @@ pub fn make_thread(stack_top: usize, entry: usize, arg: usize) -> usize {
         }
         core::ptr::write(sp.add(0), arg as u64); // x0 = first argument
         core::ptr::write(sp.add(31), entry as u64); // ELR_EL1 = entry point
-        core::ptr::write(sp.add(32), 0x5); // SPSR = EL1h, DAIF clear (IRQs on)
+        core::ptr::write(sp.add(32), 0x5 | crate::pan::spsr()); // SPSR = EL1h, DAIF clear (IRQs on), PAN where the core has it
         // slot 33 SP_EL0 = 0 (unused at EL1)
     }
     sp as usize

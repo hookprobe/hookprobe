@@ -38,6 +38,18 @@ pub fn exit(code: u32) -> ! {
     }
 }
 
+/// QEMU only: true if the host started this boot with exactly `want` as its semihosting argument
+/// (`-semihosting-config enable=on,arg=...`). Used by a gate for a boot that must end in a crash.
+#[cfg(not(any(feature = "smccc", feature = "cm5")))]
+pub fn asked(want: &[u8]) -> bool {
+    let mut b = [0u8; 64];
+    let block = [b.as_mut_ptr() as u64, b.len() as u64];
+    let r: i64;
+    unsafe { core::arch::asm!("hlt #0xf000", inout("x0") 0x15i64 => r, in("x1") block.as_ptr(), options(nostack)) }; // SYS_GET_CMDLINE
+    let n = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+    r == 0 && b[..n] == *want
+}
+
 /// Host file reads for QEMU bench replays (feature `httplens-replay`; never on hardware, where `hlt #0xf000` is
 /// undefined). Paths are relative to QEMU's working directory.
 #[cfg(not(feature = "smccc"))]

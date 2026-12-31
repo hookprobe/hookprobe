@@ -33,9 +33,9 @@ const OWNER: u64 = 0;
 const _: () = assert!(What::SignedIn as u8 == 0 && What::SignedOut as u8 == 1 && What::KeyRefused as u8 == 3 && What::Slowed as u8 == 4 && What::Denied as u8 == 5 && What::Changed as u8 == 6);
 
 /// What was done, by number. 1 to 15 are the evidence graph's (`neuro_core::accesstab::D_*`). Only add.
-const ACTIONS: [(u16, &str); 19] = [
+const ACTIONS: [(u16, &str); 20] = [
     (0, "none"), (1, "acknowledge"), (2, "block"), (3, "isolate"), (4, "allow"), (5, "pause"), (6, "revoke"), (7, "rule"), (8, "setting"), (9, "update"),
-    (12, "key"), (13, "end_session"), (14, "restart"), (15, "factory_reset"), (64, "shell"), (65, "planner"), (66, "upload"), (67, "label"), (OTHER, "other"),
+    (12, "key"), (13, "end_session"), (14, "restart"), (15, "factory_reset"), (64, "shell"), (65, "planner"), (66, "upload"), (67, "label"), (68, "erase_device"), (OTHER, "other"),
 ];
 /// A change this table does not know: recorded all the same.
 const OTHER: u16 = 255;
@@ -64,6 +64,7 @@ fn action(req: &Req) -> Option<(u16, u32)> {
         "/api/reboot" => (14, 0),
         "/api/factory-reset" => (15, 0),
         "/api/graph/label" => (67, 0),
+        "/api/graph/forget" => (68, 0),
         #[cfg(feature = "hsh")]
         "/api/hsh" => (shell(req.body)?, 0),
         p if p.starts_with("/api/upload/") => (66, 0),
@@ -366,7 +367,7 @@ pub fn selftest() -> bool {
     let fresh = start() == Some((Opened::Empty, Opened::Empty));
 
     let (token, salt) = (b"hq-owner-selftest-token", [9u8; 16]);
-    let mut auth = Auth::new(Some(mcauth::Owner { salt, verifier: mcauth::verifier_for(&salt, token) }));
+    let mut auth = Auth::new(Some(mcauth::Owner::plain(salt, mcauth::verifier_for(&salt, token))));
     const ME: [u8; 4] = [10, 99, 0, 7];
     let mut ask = |raw: &[u8], peer: [u8; 4], now: u64| -> u16 {
         let Ok(mut r) = crate::http::parse(raw) else { return 0 };

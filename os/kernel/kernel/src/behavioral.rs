@@ -369,18 +369,49 @@ pub fn exfil_reset() {
 }
 
 fn exfil_count(src: u32, dst: u32, bytes: u64) -> bool {
-    let s = crate::ratelimit::slot(src as u64, EXFIL_SRCS);
-    let now = cntpct();
-    let win = cntfrq().max(1).saturating_mul(EXFIL_WINDOW_SECS);
-    let start = EX_WIN[s].load(Ordering::Relaxed);
-    if EX_SRC[s].load(Ordering::Relaxed) != src as u64 || now.wrapping_sub(start) >= win {
+    exfil_count_at(src, dst, bytes, cntpct(), cntfrq().max(1))
+}
+
+/// Eight places side by side for each key (one cache line of keys).
+const SEATS: usize = 8;
+
+/// The place of `key`: (index, its window is open). A key without one takes, among its eight, a place whose window is
+/// over, or else the one with the smallest count. So two busy devices do not reset each other's count, which happened
+/// to about 95 % of homes with 20 busy devices when each key had one place.
+fn seat(keys: &[AtomicU64], starts: &[AtomicU64], counts: &[AtomicU64], key: u64, now: u64, window: u64) -> (usize, bool) {
+    seat_by(keys, starts, key, now, window, |i| counts[i].load(Ordering::Relaxed))
+}
+
+/// `seat` with the caller's measure of what a place holds.
+pub(crate) fn seat_by(keys: &[AtomicU64], starts: &[AtomicU64], key: u64, now: u64, window: u64, holds: impl Fn(usize) -> u64) -> (usize, bool) {
+    let base = crate::ratelimit::slot(key, keys.len() / SEATS) * SEATS;
+    let (mut at, mut least) = (base, u64::MAX);
+    for i in base..base + SEATS {
+        let k = keys[i].load(Ordering::Relaxed);
+        let open = k != 0 && now.wrapping_sub(starts[i].load(Ordering::Relaxed)) < window;
+        if k == key {
+            return (i, open);
+        }
+        let n = if open { holds(i).saturating_add(1) } else { 0 };
+        if n < least {
+            (at, least) = (i, n);
+        }
+    }
+    (at, false)
+}
+
+fn exfil_count_at(src: u32, dst: u32, bytes: u64, now: u64, freq: u64) -> bool {
+    let (s, open) = seat(&EX_SRC, &EX_WIN, &EX_BYTES, src as u64, now, freq.saturating_mul(EXFIL_WINDOW_SECS));
+    let total = if open {
+        EX_BYTES[s].fetch_add(bytes, Ordering::Relaxed).saturating_add(bytes)
+    } else {
         EX_SRC[s].store(src as u64, Ordering::Relaxed);
         EX_WIN[s].store(now, Ordering::Relaxed);
         EX_BYTES[s].store(bytes, Ordering::Relaxed);
-        return bytes > EXFIL_BYTES_THRESH;
-    }
-    let total = EX_BYTES[s].fetch_add(bytes, Ordering::Relaxed) + bytes;
-    total > EXFIL_BYTES_THRESH || exfil_slow(src, dst, bytes, now)
+        bytes
+    };
+    // the packet that opens a window counts in the slow tier too
+    total > EXFIL_BYTES_THRESH || exfil_slow(src, dst, bytes, now, freq)
 }
 
 /// Low-and-slow tier (detection benchmark 2026-11-09: 8 MB/min for 15 min passed under the 50 MB/min bar):
@@ -392,17 +423,58 @@ const EXS_N: usize = 64;
 static EXS_KEY: [AtomicU64; EXS_N] = [const { AtomicU64::new(0) }; EXS_N];
 static EXS_WIN: [AtomicU64; EXS_N] = [const { AtomicU64::new(0) }; EXS_N];
 static EXS_BYTES: [AtomicU64; EXS_N] = [const { AtomicU64::new(0) }; EXS_N];
-fn exfil_slow(src: u32, dst: u32, bytes: u64, now: u64) -> bool {
-    let key = ((src as u64) << 32) | dst as u64 | 1;
-    let i = crate::ratelimit::slot(key, EXS_N);
-    let win = cntfrq().max(1).saturating_mul(EXFIL_SLOW_SECS);
-    if EXS_KEY[i].load(Ordering::Relaxed) != key || now.wrapping_sub(EXS_WIN[i].load(Ordering::Relaxed)) >= win {
+fn exfil_slow(src: u32, dst: u32, bytes: u64, now: u64, freq: u64) -> bool {
+    let key = ((src as u64) << 32) | dst as u64;
+    let (i, open) = seat(&EXS_KEY, &EXS_WIN, &EXS_BYTES, key, now, freq.saturating_mul(EXFIL_SLOW_SECS));
+    if !open {
         EXS_KEY[i].store(key, Ordering::Relaxed);
         EXS_WIN[i].store(now, Ordering::Relaxed);
         EXS_BYTES[i].store(bytes, Ordering::Relaxed);
         return false;
     }
     EXS_BYTES[i].fetch_add(bytes, Ordering::Relaxed) + bytes > EXFIL_SLOW_BYTES
+}
+
+/// `[P-exfil-seats]`: rule 118 with a whole home sending at once, and a slow upload whose every packet opens a window.
+#[cfg(not(feature = "cm5"))]
+pub fn exfil_seats_selftest() -> bool {
+    exfil_reset();
+    let out = |i: u32| u32::from_be_bytes([203, 0, 113, i as u8]);
+    let dev = |i: u32| u32::from_be_bytes([10, 99, 0, 10 + i as u8]);
+    // 20 devices send in turn, 60 MB each within one minute: every one of them is noticed
+    let mut seen = 0u32;
+    for round in 0..12u64 {
+        for i in 0..20 {
+            if exfil_count_at(dev(i), out(1), 5_000_000, 1_000 + round * 4, 1) {
+                seen |= 1 << i;
+            }
+        }
+    }
+    let busy = seen == (1 << 20) - 1;
+    exfil_reset();
+    // the same devices with 2 MB each: none
+    let mut quiet = true;
+    for round in 0..4u64 {
+        for i in 0..20 {
+            quiet &= !exfil_count_at(dev(i), out(2), 500_000, 1_000 + round * 10, 1);
+        }
+    }
+    exfil_reset();
+    // 26 MB every 61 s to one address: over 100 MB with the fourth
+    let hits: [bool; 4] = core::array::from_fn(|n| exfil_count_at(dev(1), out(3), 26_000_000, 5_000 + n as u64 * 61, 1));
+    exfil_reset();
+    // more keys than places: the largest count keeps its place
+    let _ = exfil_count_at(dev(1), out(4), 40_000_000, 9_000, 1);
+    for i in 0..2_000u32 {
+        let _ = exfil_count_at(0x0A64_0000 + i, out(5), 1_500, 9_001, 1);
+    }
+    let kept = exfil_count_at(dev(1), out(4), 11_000_000, 9_002, 1);
+    exfil_reset();
+    let pass = busy && quiet && hits == [false, false, false, true] && kept;
+    arch_aarch64::_print(format_args!(
+        " [P-exfil-seats] {} — rule 118: 20 devices with 60 MB each in one minute are all noticed={} with 2 MB none={} 26 MB every 61 s counts from the first packet={} 2,000 small senders do not push out a large one={}\n",
+        if pass { "PASS" } else { "FAIL" }, busy, quiet, hits == [false, false, false, true], kept));
+    pass
 }
 
 // =====================================================================================
@@ -553,10 +625,15 @@ fn brute_key(src: u32, dst: u32, port: u16) -> u64 {
     h | 1
 }
 
+/// The place of a key. Not `k % BRUTE_SLOTS`: every key is odd, so half of the places stayed empty.
+fn brute_slot(k: u64) -> usize {
+    crate::ratelimit::slot(k, BRUTE_SLOTS)
+}
+
 /// Test hook: is an attempt from `src` to `dst:port` in the (slow-tier) brute-force window?
 pub fn brute_tracked(src: u32, dst: u32, port: u16) -> bool {
     let k = brute_key(src, dst, port);
-    BFS_KEY[(k as usize) % BRUTE_SLOTS].load(Ordering::Relaxed) == k
+    BFS_KEY[brute_slot(k)].load(Ordering::Relaxed) == k
 }
 
 /// The admin SERVER answered `client` on `port` (a SYN-ACK from server -> client).
@@ -565,7 +642,7 @@ pub fn brute_answer_at(server: u32, client: u32, port: u16, now: u64) {
         return;
     }
     let k = brute_key(client, server, port);
-    let s = (k as usize) % BRUTE_SLOTS;
+    let s = brute_slot(k);
     if BF_KEY[s].load(Ordering::Relaxed) == k && now.saturating_sub(BF_WIN[s].load(Ordering::Relaxed)) < BRUTE_WINDOW_SECS {
         BF_ANSWERED[s].store(1, Ordering::Relaxed);
     }
@@ -580,7 +657,7 @@ pub fn brute_attempt_at(src: u32, dst: u32, port: u16, now: u64) -> bool {
         return false;
     }
     let k = brute_key(src, dst, port);
-    let s = (k as usize) % BRUTE_SLOTS;
+    let s = brute_slot(k);
     // slow tier first (its own window; the fast path below may return early)
     let slow = if BFS_KEY[s].load(Ordering::Relaxed) != k || now.saturating_sub(BFS_WIN[s].load(Ordering::Relaxed)) >= BRUTE_SLOW_SECS {
         BFS_KEY[s].store(k, Ordering::Relaxed);
@@ -671,10 +748,16 @@ pub fn brute_selftest() -> bool {
     let collider_clean = brute_fired(5, 0x2222) == 0;
     brute_reset();
     let per_key = own_cooldown && collider_clean;
-    let pass = burst && !closed && !few && !spread && !mgmt && per_key;
+    // all places are used: 1,000 different attempts reach at least 120 of the 128
+    let mut used = [false; BRUTE_SLOTS];
+    for i in 0..1_000u32 {
+        used[brute_slot(brute_key(0xC633_0000 + i, srv, 22))] = true;
+    }
+    let places = used.iter().filter(|u| **u).count();
+    let pass = burst && !closed && !few && !spread && !mgmt && per_key && places >= 120;
     arch_aarch64::_print(format_args!(
-        " [P-brute] {} — rule 124 brute force (T1110, observe-only): answered 40-attempt burst on :22 fires once={} | closed service (never answered) silent={} | 5 legit logins silent={} | one-per-port spread silent={} | management floor exempt={} | cooldown per tuple, not per slot (D9)={}\n",
-        if pass { "PASS" } else { "FAIL" }, burst, !closed, !few, !spread, !mgmt, per_key
+        " [P-brute] {} — rule 124 brute force (T1110, observe-only): answered 40-attempt burst on :22 fires once={} | closed service (never answered) silent={} | 5 legit logins silent={} | one-per-port spread silent={} | management floor exempt={} | cooldown per tuple, not per slot (D9)={} | places used {} of {}\n",
+        if pass { "PASS" } else { "FAIL" }, burst, !closed, !few, !spread, !mgmt, per_key, places, BRUTE_SLOTS
     ));
     pass
 }

@@ -95,7 +95,7 @@ pub fn selftest() -> bool {
         INTERVAL_START.store(0, Ordering::Relaxed);
     };
     let drain_shed = || {
-        let mut evs = [Event { ts: 0, src: 0, rule_id: 0, severity: 0, verdict: 0, class: 0, dport: 0, dst: 0 }; 64];
+        let mut evs = [Event { ts: 0, src: 0, rule_id: 0, severity: 0, verdict: 0, class: 0, dport: 0, dst: 0, proto: 0, sport: 0 }; 64];
         let mut got: [u32; 8] = [0; 8];
         let mut k = 0;
         loop {

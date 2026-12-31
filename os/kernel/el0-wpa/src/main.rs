@@ -226,14 +226,21 @@ fn group_new() -> ! {
         exit(ST_BAD_CMD, 0)
     }
     let s = w();
-    // D-c: the GTK / IGTK come from the DRBG (the kernel's input bytes are reserved and ignored); unseeded -> refuse
-    let mut k = [0u8; 32];
-    if s.drbg.generate(&mut k, b"HQ el0-wpa group keys").is_err() {
-        exit(ST_NEED_SEED, 0)
+    if b[32] & 2 != 0 {
+        // the install in the radio failed: the same keys again
+        if !s.group_set {
+            exit(ST_NEED_SEED, 0)
+        }
+    } else {
+        // D-c: the GTK / IGTK come from the DRBG (the kernel's input bytes are reserved and ignored); unseeded -> refuse
+        let mut k = [0u8; 32];
+        if s.drbg.generate(&mut k, b"HQ el0-wpa group keys").is_err() {
+            exit(ST_NEED_SEED, 0)
+        }
+        s.gtk.copy_from_slice(&k[..16]);
+        s.igtk.copy_from_slice(&k[16..32]);
+        hal::wpaauth::wipe(&mut k);
     }
-    s.gtk.copy_from_slice(&k[..16]);
-    s.igtk.copy_from_slice(&k[16..32]);
-    hal::wpaauth::wipe(&mut k);
     s.gtk_keyid = 1;
     s.group_set = true;
     s.igtk_set = b[32] & 1 != 0;

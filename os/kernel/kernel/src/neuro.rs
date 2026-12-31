@@ -435,11 +435,49 @@ mod el0 {
         }
     }
 
+    /// Which device gives its slot to a new one when all are taken: the one known for the shortest time, the longest silent
+    /// of equals. Never one with an open hour (`fed`), and never one whose first day is over and that was here within a
+    /// week: hardware addresses that change at each join would push out what was learned of every device that is quiet at
+    /// that moment, 64 of them all of it. None = the new device has no slot for now.
+    fn gives_way(first: &[u32; DEVICES], last: &[u32; DEVICES], fed: u64, now_s: u32) -> Option<usize> {
+        let known = |i: &usize| if now_s.saturating_sub(last[*i]) >= 7 * 86_400 { 0 } else { last[*i].saturating_sub(first[*i]) };
+        (0..DEVICES).filter(|i| fed >> i & 1 == 0 && known(i) < LEARNING_H * 3600).min_by_key(|i| (known(i), last[*i]))
+    }
+
+    /// `[P-neuro-seats]`: a table with 20 learned devices, then a stream of made-up addresses.
+    #[cfg(not(feature = "cm5"))]
+    fn seats_selftest() -> bool {
+        const T: u32 = 1_800_000_000;
+        const DAY: u32 = 86_400;
+        let (mut first, mut last) = ([0u32; DEVICES], [0u32; DEVICES]);
+        for i in 0..DEVICES {
+            // 0..20 learned in ten days, silent for three hours; the others came once, two hours ago
+            (first[i], last[i]) = if i < 20 { (T - 10 * DAY, T - 3 * 3600) } else { (T - 7200 + i as u32, T - 7200 + i as u32) };
+        }
+        let once = gives_way(&first, &last, 0, T) == Some(20); // not one of the 20, though they were silent for longer
+        // each new address takes such a place and has an open hour in it; when all of those are taken, nobody learned goes
+        let (mut fed, mut taken) = (0u64, 0);
+        while let Some(o) = gives_way(&first, &last, fed, T) {
+            (first[o], last[o]) = (T, T);
+            fed |= 1 << o;
+            taken += 1;
+        }
+        let learned = taken == DEVICES - 20 && fed & 0xF_FFFF == 0;
+        // the hour is over: the made-up ones give way again; a learned one only after a week away
+        let again = gives_way(&first, &last, 0, T + 3600).is_some_and(|o| o >= 20);
+        let week = T - 3 * 3600 + 7 * DAY;
+        let away = gives_way(&first, &last, !0xF_FFFF, week - 1).is_none() && gives_way(&first, &last, !0xF_FFFF, week) == Some(0);
+        let pass = once && learned && again && away;
+        kprint!(" [P-neuro-seats] {} — made-up addresses take the places of devices that came once={} and never one of a device learned over days={} the next hour the same again={} a learned one gives way after a week away={}\n",
+            if pass { "PASS" } else { "FAIL" }, once, learned, again, away);
+        pass
+    }
+
     /// BENCH ONLY (`wifi-inject` + `neuro`, `POST /api/bench/wifi-inject kind=neuro-slots-N`, owner re-auth): feed
     /// three flow events for each of N synthetic devices (MACs 02:4e:00:00:<base+i>, locally administered) through
     /// the real host path at the current UTC time — slot pressure on metal (status register: "64-device slot
     /// pressure"). With every slot fed in the open hour, devices past 64 are DROPPED and counted (a device with an
-    /// open hour is never evicted); after the hour closes, new devices evict the least recently seen (RESET_DEV).
+    /// open hour is never evicted); after the hour closes, new devices evict those known for less than a day (`gives_way`, RESET_DEV).
     /// `base` picks the MAC range so a second call can use fresh devices.
     #[cfg(feature = "wifi-inject")]
     pub fn bench_slots(n: u16, base: u16) -> Result<&'static str, &'static str> {
@@ -566,7 +604,7 @@ mod el0 {
             (0..DEVICES).find(|&i| self.used & (1u64 << i) != 0 && self.slots[i] == *mac).map(|i| i as u16)
         }
 
-        /// The slot of `mac`, assigning one (the least recently seen is evicted: RESET_DEV makes the server forget it).
+        /// The slot of `mac`, assigning one (`gives_way` says whose; RESET_DEV makes the server forget it).
         fn slot(&mut self, mac: &[u8; 6], now_s: u32) -> Option<u16> {
             for i in 0..DEVICES {
                 if self.used & (1u64 << i) != 0 && self.slots[i] == *mac {
@@ -579,17 +617,8 @@ mod el0 {
             let i = if self.used != u64::MAX {
                 (!self.used).trailing_zeros() as usize
             } else {
-                let mut o = 0;
-                for i in 1..DEVICES {
-                    if self.last_seen[i] < self.last_seen[o] {
-                        o = i;
-                    }
-                }
                 self.flush();
-                let bit = 1u64 << o;
-                if self.fed & bit != 0 {
-                    return None; // never evict a device with an open hour; the event is dropped
-                }
+                let o = gives_way(&self.first_seen, &self.last_seen, self.fed, now_s)?; // none: the event is dropped
                 if !matches!(self.call(CMD_RESET_DEV, &(o as u16).to_le_bytes(), Some(0)), Reply::Ok(_)) {
                     return None;
                 }
@@ -1286,7 +1315,8 @@ mod el0 {
         let _ = crate::superv::swap(saved2);
 
         let dpok = dp_selftest(h);
-        let pass = abi && gold && fault && validate && path && api && bp && dpok;
+        let seats = seats_selftest();
+        let pass = abi && gold && fault && validate && path && api && bp && dpok && seats;
         kprint!(" [P-neuro] {} — el0-neuro hosted by heqk (QEMU): abi={} golden={} fault={} validate={} host={} api={} backpressure={} data-plane={} (CM5 metal: not run)\n",
             if pass { "PASS" } else { "FAIL" }, abi, gold, fault, validate, path, api, bp, dpok);
         pass

@@ -33,6 +33,7 @@
 
 use core::fmt::Write as _;
 use neuro_core::graphsrv as gs;
+use neuro_core::graphtab::Kind;
 use neuro_core::peerkey::Ip;
 
 const DEVS: usize = neuro_core::graphtab::DEVS;
@@ -49,6 +50,11 @@ const SWEEP_S: u32 = 3600;
 /// The graph's window (7 days) and one sweep more.
 const SLOT_IDLE_S: u32 = 7 * 86_400 + SWEEP_S;
 const HOLD_S: u32 = 60;
+/// With every slot taken, a device that did this little and has been silent this long gives its slot to a new one. An
+/// address that changes at each join (a phone's private address, or somebody who makes them up) leaves such slots, and
+/// 256 of them would keep new devices out for the whole window. Not measured in a home.
+const FEW: u16 = 8;
+const FEW_IDLE_S: u32 = 600;
 /// Joins for TCP 443 that wait for the connection's own name, and for how long.
 const PEND_N: usize = 64;
 const PEND_S: u32 = 3;
@@ -57,6 +63,10 @@ const NAME: usize = 3 * 255;
 /// The id-to-name record (ADR 0089 A2.1, KN-6): 2,048 registered domains of 64 bytes, 128 KiB. The graph server
 /// holds ids; this is where Mission Control gets a name for one.
 const NAMES_N: usize = 2048;
+/// DNS questions whose answer may still come, and for how long.
+const OPEN_N: usize = 256;
+const OPEN_WAYS: usize = 4;
+const OPEN_S: u32 = 10;
 const NAMES_WAYS: usize = 8;
 const NAME_KEEP: usize = 51;
 /// One name: its id, when the feed last made it, and the registered domain (`cut`: it was longer than `NAME_KEEP`).
@@ -76,6 +86,7 @@ struct Ans {
     key: u64, // 0 = free
     name: u64,
     ts: u32,
+    slot: u8,
 }
 /// A join that waits for the hello of its connection.
 #[derive(Clone, Copy)]
@@ -94,6 +105,7 @@ struct Pend {
 struct Flow {
     key: u64, // 0 = free
     ts: u32,
+    slot: u8,
 }
 
 /// Counted, for `/api/graph`.
@@ -128,10 +140,14 @@ pub struct Counts {
     pub remembered: u64,
     /// An answer pushed out of the memory before its 24 h were over.
     pub answers_lost: u64,
+    /// A reply nobody had asked for (`asked_for`): its addresses get no name.
+    pub not_asked: u64,
     pub udp_evicted: u64,
     pub fragments: u64,
     /// Events of a device that got no slot (256 in use).
     pub no_slot: u64,
+    /// Devices that gave their slot to a new one (`make_room`).
+    pub gave_way: u64,
     pub delivered: u64,
     /// Events lost to a failed delivery or to the hold-off after one.
     pub dropped: u64,
@@ -141,10 +157,15 @@ struct Feed {
     macs: [[u8; 6]; DEVS],
     seen: [u32; DEVS],
     used: [bool; DEVS],
+    /// Events of the device since it took its slot; `u16::MAX` = keeps it for the window: the sign-in list names it.
+    did: [u16; DEVS],
+    /// A new device found no slot since the last beat.
+    full: bool,
     /// The slot found last: most frames in a row belong to one device.
     hint: usize,
     ans: [Ans; ANS_N],
     udp: [Flow; UDP_N],
+    open: [(u64, u32); OPEN_N],
     pend: [Pend; PEND_N],
     batch: [u8; BATCH * gs::EV_SIZE],
     n: usize,
@@ -157,23 +178,30 @@ struct Feed {
     names: [NameRec; NAMES_N],
 }
 
-const C0: Counts = Counts { asked: 0, answered: 0, said: 0, joined: 0, said_same: 0, said_other: 0, hello_unread: 0, pend_full: 0, names_full: 0, names_clash: 0, said_quic: 0, said_http: 0, said_again: 0, tcp: 0, udp: 0, remembered: 0, answers_lost: 0, udp_evicted: 0, fragments: 0, no_slot: 0, delivered: 0, dropped: 0 };
+const C0: Counts = Counts { asked: 0, answered: 0, said: 0, joined: 0, said_same: 0, said_other: 0, hello_unread: 0, pend_full: 0, names_full: 0, names_clash: 0, said_quic: 0, said_http: 0, said_again: 0, tcp: 0, udp: 0, remembered: 0, answers_lost: 0, not_asked: 0, udp_evicted: 0, fragments: 0, no_slot: 0, gave_way: 0, delivered: 0, dropped: 0 };
+const NO_ANS: Ans = Ans { key: 0, name: 0, ts: 0, slot: 0 };
+const NO_FLOW: Flow = Flow { key: 0, ts: 0, slot: 0 };
+const NO_PEND: Pend = Pend { key: 0, slot: 0, addr: 0, name: 0, ts: 0, said: false, port: 0 };
+const NO_NAME: NameRec = NameRec { id: 0, ts: 0, len: 0, name: [0; NAME_KEEP] };
 // All zero: .bss, not in the image.
 static mut FEED: Feed = Feed {
     macs: [[0; 6]; DEVS],
     seen: [0; DEVS],
     used: [false; DEVS],
+    did: [0; DEVS],
+    full: false,
     hint: 0,
-    ans: [Ans { key: 0, name: 0, ts: 0 }; ANS_N],
-    udp: [Flow { key: 0, ts: 0 }; UDP_N],
-    pend: [Pend { key: 0, slot: 0, addr: 0, name: 0, ts: 0, said: false, port: 0 }; PEND_N],
+    ans: [NO_ANS; ANS_N],
+    udp: [NO_FLOW; UDP_N],
+    open: [(0, 0); OPEN_N],
+    pend: [NO_PEND; PEND_N],
     batch: [0; BATCH * gs::EV_SIZE],
     n: 0,
     swept: 0,
     hold_until: 0,
     c: C0,
     per: [(0, 0); DEVS],
-    names: [NameRec { id: 0, ts: 0, len: 0, name: [0; NAME_KEEP] }; NAMES_N],
+    names: [NO_NAME; NAMES_N],
 };
 
 fn feed() -> &'static mut Feed {
@@ -267,9 +295,11 @@ impl Feed {
             None => {
                 let Some(i) = self.used.iter().position(|u| !u) else {
                     self.c.no_slot += 1;
+                    self.full = true;
                     return None;
                 };
                 self.used[i] = true;
+                self.did[i] = 0;
                 self.per[i] = (0, 0);
                 self.macs[i] = *mac;
                 i
@@ -286,6 +316,7 @@ impl Feed {
         if let Some(e) = gs::encode_event(kind, slot as u8, port, now, a, b) {
             self.batch[self.n * gs::EV_SIZE..(self.n + 1) * gs::EV_SIZE].copy_from_slice(&e);
             self.n += 1;
+            self.did[slot] = self.did[slot].saturating_add(1);
         }
     }
 
@@ -323,8 +354,28 @@ impl Feed {
                 j
             }
         };
-        set[j] = Ans { key, name, ts: now };
+        set[j] = Ans { key, name, ts: now, slot: slot as u8 };
         self.c.remembered += 1;
+    }
+
+    /// A device's question: from which port, to which server, with which number, for which name. Its reply has the same.
+    fn open_key(slot: usize, port: u16, server: &Ip, txid: u16, name: u64) -> u64 {
+        id(b'q', &[&[slot as u8], &port.to_le_bytes(), ip_bytes(server), &txid.to_le_bytes(), &name.to_le_bytes()])
+    }
+
+    /// The device asked. The place of its set that is free, or the oldest.
+    fn ask(&mut self, key: u64, now: u32) {
+        let base = key as usize % (OPEN_N / OPEN_WAYS) * OPEN_WAYS;
+        let set = &mut self.open[base..base + OPEN_WAYS];
+        let j = set.iter().position(|e| e.0 == key).unwrap_or_else(|| (0..OPEN_WAYS).min_by_key(|&i| if set[i].0 == 0 { 0 } else { set[i].1.saturating_add(1) }).unwrap_or(0));
+        set[j] = (key, now);
+    }
+
+    /// Did it ask this within `OPEN_S`? A frame that only looks like a reply (anybody on the network can send one) would
+    /// give an address the name of somebody else.
+    fn asked_for(&self, key: u64, now: u32) -> bool {
+        let base = key as usize % (OPEN_N / OPEN_WAYS) * OPEN_WAYS;
+        self.open[base..base + OPEN_WAYS].iter().any(|e| e.0 == key && now.saturating_sub(e.1) <= OPEN_S)
     }
 
     fn recall(&self, slot: usize, addr: u64, now: u32) -> Option<u64> {
@@ -350,7 +401,7 @@ impl Feed {
             }
             j
         });
-        set[j] = Flow { key, ts: now };
+        set[j] = Flow { key, ts: now, slot: slot as u8 };
         true
     }
 
@@ -378,7 +429,7 @@ impl Feed {
         let mut name = [0u8; NAME];
         let mut rd = [0u8; NAME];
         if dns {
-            let Some((_, _, reply, n)) = neuro_dp::dns_question(p.payload, &mut name) else { return };
+            let Some((txid, _, reply, n)) = neuro_dp::dns_question(p.payload, &mut name) else { return };
             if reply == from_station {
                 return;
             }
@@ -386,11 +437,17 @@ impl Feed {
             let Some(slot) = (if from_station { self.slot(&mac, now) } else { self.find(&mac) }) else { return };
             let rn = neuro_dp::registered_domain(&name[..n], &mut rd);
             let nid = id(b'n', &[&rd[..rn]]);
-            self.note_name(nid, &rd[..rn], now);
+            // the whole name, not only its domain: the reply has to be to this question
+            let whole = id(b'n', &[&name[..n]]);
             if from_station {
+                self.note_name(nid, &rd[..rn], now);
+                self.ask(Self::open_key(slot, p.sport, &p.dst, txid, whole), now);
                 self.c.asked += 1;
                 self.push(gs::EV_ASKED, slot, 0, now, nid, 0);
+            } else if !self.asked_for(Self::open_key(slot, p.dport, &p.src, txid, whole), now) {
+                self.c.not_asked += 1;
             } else {
+                self.note_name(nid, &rd[..rn], now);
                 neuro_dp::dns_answers(p.payload, |a| self.remember(slot, addr_id(&a), nid, now));
             }
             return;
@@ -560,6 +617,7 @@ impl Feed {
     fn beat(&mut self, now: u32) {
         self.joins_due(now);
         self.flush(now);
+        self.make_room(now);
         if now.saturating_sub(self.swept) < SWEEP_S || now < self.hold_until {
             return;
         }
@@ -572,6 +630,84 @@ impl Feed {
             if self.used[i] && now.saturating_sub(self.seen[i]) > SLOT_IDLE_S {
                 self.used[i] = false;
             }
+        }
+        // an answer is joined for a day after it, and the edge lives for the window: by then no edge shows the name
+        for e in self.names.iter_mut().filter(|e| now.saturating_sub(e.ts) > SLOT_IDLE_S + ANS_TTL_S) {
+            *e = NO_NAME;
+        }
+    }
+
+    /// One slot a beat, and only when a new device found none: the longest silent of the devices that did next to nothing.
+    /// What it did goes from the graph with it, so the next device never carries it.
+    fn make_room(&mut self, now: u32) {
+        if !core::mem::take(&mut self.full) || now < self.hold_until {
+            return;
+        }
+        let few = |i: &usize| self.used[*i] && self.did[*i] <= FEW && now.saturating_sub(self.seen[*i]) >= FEW_IDLE_S;
+        let Some(i) = (0..DEVS).filter(few).min_by_key(|&i| self.seen[i]) else { return };
+        if self.forget(i, now) {
+            self.used[i] = false;
+            self.c.gave_way += 1;
+        } else {
+            self.hold_until = now.saturating_add(HOLD_S);
+        }
+    }
+
+    /// The owner erases one device: its history in the graph server, and what is held here for it. False: the server did
+    /// not do it, and nothing may be said to be gone.
+    ///
+    /// The device keeps its slot, with its MAC and without anything it did: the sign-in list names its device by it.
+    fn erase(&mut self, slot: usize, now: u32) -> bool {
+        let done = self.forget(slot, now);
+        if done {
+            self.drop_names(slot);
+        }
+        done
+    }
+
+    /// All that is known of a slot's device but the names' texts, which age out.
+    fn forget(&mut self, slot: usize, now: u32) -> bool {
+        // what waits goes first, so nothing old arrives after the erase
+        for e in self.pend.iter_mut().filter(|e| e.slot as usize == slot) {
+            *e = NO_PEND;
+        }
+        self.flush(now);
+        if crate::graphhost::forget_device(slot as u8) != Some(gs::ST_OK) {
+            return false;
+        }
+        for e in self.ans.iter_mut().filter(|e| e.slot as usize == slot) {
+            *e = NO_ANS;
+        }
+        for e in self.udp.iter_mut().filter(|e| e.slot as usize == slot) {
+            *e = NO_FLOW;
+        }
+        self.per[slot] = (0, 0);
+        true
+    }
+
+    /// Only this side holds a name's text. The names that another device's edges, waiting joins or answers use stay; every
+    /// other goes. When the server fails in between, its table is empty and so more names go: they come back with the next
+    /// question.
+    fn drop_names(&mut self, but: usize) {
+        let mut keep = [0u64; NAMES_N / 64];
+        let names = &self.names;
+        let mut mark = |id: u64| {
+            let base = (id as usize % (NAMES_N / NAMES_WAYS)) * NAMES_WAYS;
+            if let Some(j) = (base..base + NAMES_WAYS).find(|&j| id != 0 && names[j].id == id) {
+                keep[j / 64] |= 1 << (j % 64);
+            }
+        };
+        for dev in (0..DEVS).filter(|&i| self.used[i] && i != but) {
+            let _ = crate::graphhost::walk(dev as u8, |r| match r.edge.kind {
+                Kind::Asked => mark(r.edge.to),
+                Kind::Answered => mark(r.edge.from),
+                _ => {}
+            });
+        }
+        self.pend.iter().for_each(|e| mark(e.name));
+        self.ans.iter().for_each(|e| mark(e.name));
+        for j in (0..NAMES_N).filter(|j| keep[j / 64] >> (j % 64) & 1 == 0) {
+            self.names[j] = NO_NAME;
         }
     }
 }
@@ -633,8 +769,8 @@ pub fn render(w: &mut crate::mcstate::JsonBuf) {
     let tt = unsafe { *core::ptr::addr_of!(TAP_TIME) };
     let freq = crate::clock::freq().max(1);
     let ns = |t: u64| t.saturating_mul(1_000_000_000) / freq;
-    let _ = write!(w, "{{\"devices\":{},\"pending\":{},\"asked\":{},\"answered\":{},\"said\":{},\"joined\":{},\"said_same\":{},\"said_other\":{},\"hello_unread\":{},\"waiting\":{},\"said_quic\":{},\"said_http\":{},\"said_again\":{},\"pend_full\":{},\"tcp\":{},\"udp\":{},\"remembered\":{},\"answers_lost\":{},\"udp_evicted\":{},\"fragments\":{},\"no_slot\":{},\"delivered\":{},\"dropped\":{},\"tap\":{{\"from_station\":{{\"calls\":{},\"avg_ns\":{},\"worst_ns\":{}}},\"to_station\":{{\"calls\":{},\"avg_ns\":{},\"worst_ns\":{}}}}},\"since_s\":{},\"names_held\":{},\"names_full\":{},\"names_clash\":{},\"per_device\":[",
-        f.used.iter().filter(|u| **u).count(), f.n, c.asked, c.answered, c.said, c.joined, c.said_same, c.said_other, c.hello_unread, f.pend.iter().filter(|e| e.key != 0 && !e.said).count(), c.said_quic, c.said_http, c.said_again, c.pend_full, c.tcp, c.udp, c.remembered, c.answers_lost, c.udp_evicted, c.fragments, c.no_slot, c.delivered, c.dropped, tt[1].0, ns(tt[1].1 / tt[1].0.max(1)), ns(tt[1].2), tt[0].0, ns(tt[0].1 / tt[0].0.max(1)), ns(tt[0].2), crate::clock::ticks() / freq, f.names.iter().filter(|e| e.id != 0).count(), c.names_full, c.names_clash);
+    let _ = write!(w, "{{\"devices\":{},\"pending\":{},\"asked\":{},\"answered\":{},\"said\":{},\"joined\":{},\"said_same\":{},\"said_other\":{},\"hello_unread\":{},\"waiting\":{},\"said_quic\":{},\"said_http\":{},\"said_again\":{},\"pend_full\":{},\"tcp\":{},\"udp\":{},\"remembered\":{},\"answers_lost\":{},\"not_asked\":{},\"udp_evicted\":{},\"fragments\":{},\"no_slot\":{},\"gave_way\":{},\"delivered\":{},\"dropped\":{},\"tap\":{{\"from_station\":{{\"calls\":{},\"avg_ns\":{},\"worst_ns\":{}}},\"to_station\":{{\"calls\":{},\"avg_ns\":{},\"worst_ns\":{}}}}},\"since_s\":{},\"names_held\":{},\"names_full\":{},\"names_clash\":{},\"per_device\":[",
+        f.used.iter().filter(|u| **u).count(), f.n, c.asked, c.answered, c.said, c.joined, c.said_same, c.said_other, c.hello_unread, f.pend.iter().filter(|e| e.key != 0 && !e.said).count(), c.said_quic, c.said_http, c.said_again, c.pend_full, c.tcp, c.udp, c.remembered, c.answers_lost, c.not_asked, c.udp_evicted, c.fragments, c.no_slot, c.gave_way, c.delivered, c.dropped, tt[1].0, ns(tt[1].1 / tt[1].0.max(1)), ns(tt[1].2), tt[0].0, ns(tt[0].1 / tt[0].0.max(1)), ns(tt[0].2), crate::clock::ticks() / freq, f.names.iter().filter(|e| e.id != 0).count(), c.names_full, c.names_clash);
     // the counts are since the boot (`since_s` seconds ago); a device's since its slot was taken. While there is room.
     let mut first = true;
     for i in (0..DEVS).filter(|&i| f.used[i] && f.per[i] != (0, 0)) {
@@ -716,6 +852,18 @@ pub fn selftest() -> bool {
     let n = pkt(&mut b, AP, D1, [192, 0, 2, 1], LAN, 53, 40000, None, &r);
     f.frame(&b[..n], false, 100);
     let asked = f.n == 1 && f.c.asked == 1 && f.c.remembered == 2;
+    // 1b. what only looks like its reply: another number, another server, another port, too late. Nothing is remembered
+    let (mut r2, server) = (r, [192, 0, 2, 1]);
+    r2[1] ^= 1;
+    let mut forged = |s: [u8; 4], port: u16, body: &[u8], now: u32| {
+        let n = pkt(&mut b, AP, D1, s, LAN, 53, port, None, body);
+        f.frame(&b[..n], false, now);
+    };
+    forged(server, 40000, &r2, 100);
+    forged([192, 0, 2, 9], 40000, &r, 100);
+    forged(server, 40009, &r, 100);
+    forged(server, 40000, &r, 101 + OPEN_S);
+    let asked = asked && f.c.remembered == 2 && f.c.not_asked == 4 && f.n == 1;
     // 2. it connects to the first answer: the connection, then the answer. The rest of the connection adds nothing
     let n = pkt(&mut b, D1, AP, LAN, A1, 40001, 443, Some(0x02), &[]);
     f.frame(&b[..n], true, 101);
@@ -849,7 +997,26 @@ pub fn selftest() -> bool {
         let _ = f.slot(&[2, 1, 0, 0, (i >> 8) as u8, i as u8], 90_000);
     }
     let late = [2, 2, 0, 0, 0, 0];
+    f.did.fill(FEW + 1); // all of them did something
     let full = f.c.no_slot == 2 && f.slot(&late, 90_001).is_none();
+    // two that did next to nothing, one of them named by the sign-in list: only the other gives way, after ten silent
+    // minutes, only when somebody needs the slot, and with what it did
+    let (gone, named) = ([2, 1, 0, 0, 0, 9], [2, 1, 0, 0, 0, 8]);
+    let (g, m) = (f.find(&gone).unwrap_or(0), f.find(&named).unwrap_or(0));
+    f.did[g] = 0;
+    f.push(gs::EV_ASKED, g, 0, 90_002, eid, 0);
+    f.seen[g] = 90_002;
+    let named_ok = slot_named(&named) == Some(m as u8);
+    let held_g = |want: u32| crate::graphhost::walk(g as u8, |_| {}) == Some(want);
+    f.beat(90_002 + FEW_IDLE_S - 1);
+    let had = held_g(1);
+    let early = f.slot(&late, 90_002 + FEW_IDLE_S).is_none() && f.c.gave_way == 0; // nobody had asked before the beat
+    f.beat(90_002 + FEW_IDLE_S);
+    let room = early && had && named_ok && f.c.gave_way == 1 && f.find(&gone).is_none() && f.find(&named) == Some(m) && held_g(0)
+        && f.slot(&late, 90_003 + FEW_IDLE_S) == Some(g);
+    f.did.fill(FEW + 1);
+    let late = [2, 2, 0, 0, 0, 1];
+    let full = full && room && f.slot(&late, 90_004 + FEW_IDLE_S).is_none();
     f.beat(558 + SLOT_IDLE_S); // device 2, the longest silent, was last seen at 558: not past the window yet
     let kept = f.slot(&late, 558 + SLOT_IDLE_S).is_none();
     f.beat(90_001 + SLOT_IDLE_S + SWEEP_S);
@@ -860,7 +1027,7 @@ pub fn selftest() -> bool {
     let _ = crate::graphhost::forget();
     let pass = asked && used && udp && aged && stored && slots;
     arch_aarch64::_print(format_args!(
-        " [P-graphfeed] {} — ADR 0089 KN-6 frames to graph events (ids only, observe-only): a query is asked, its reply only remembered={} | the connection first; to TCP 443 its name waits 3 s, then is joined (Inferred); a ClientHello says the name (Observed) and drops the waiting join, one id for one name; a hello without a name says nothing={} | a UDP flow once and again after 120 s, no multicast, no later fragment, no other device's name={} | an answer ages out at 24 h={} | the server stored the graph and used every answer; a hello before its join leaves a mark and the join is not sent; an HTTP Host says the name, an address or no Host says nothing, the same connection saying it again is not sent, the names are held by id (a long one cut, a full set gives up its least recent, an id two names made shows none)={} | 256 device slots, reused only past the window and a sweep={}\n",
+        " [P-graphfeed] {} — ADR 0089 KN-6 frames to graph events (ids only, observe-only): a query is asked, its reply only remembered, and one to no question of the device not at all={} | the connection first; to TCP 443 its name waits 3 s, then is joined (Inferred); a ClientHello says the name (Observed) and drops the waiting join, one id for one name; a hello without a name says nothing={} | a UDP flow once and again after 120 s, no multicast, no later fragment, no other device's name={} | an answer ages out at 24 h={} | the server stored the graph and used every answer; a hello before its join leaves a mark and the join is not sent; an HTTP Host says the name, an address or no Host says nothing, the same connection saying it again is not sent, the names are held by id (a long one cut, a full set gives up its least recent, an id two names made shows none)={} | 256 device slots, reused past the window and a sweep, or when a new device finds none: the longest silent that did next to nothing gives way with its history, never one the sign-in list names={}\n",
         if pass { "PASS" } else { "FAIL" }, asked, used, udp, aged, stored, slots
     ));
     pass
@@ -873,6 +1040,164 @@ pub fn slot_of(mac: &[u8; 6]) -> Option<u8> {
     feed().find(mac).map(|i| i as u8)
 }
 
+/// `slot_of` for a record that names the device by its slot (the sign-in list): it does not give way to a new device.
+pub fn slot_named(mac: &[u8; 6]) -> Option<u8> {
+    let s = slot_of(mac)?;
+    feed().did[s as usize] = u16::MAX;
+    Some(s)
+}
+
+/// `POST /api/graph/forget`, body `mac=aa:bb:cc:dd:ee:ff` (ADR 0089 A6.3c): the owner erases what the evidence graph holds
+/// of one device. Not erased: detections, the owner's answers to them, the sign-in list, the DNS log. A device that is
+/// still there appears again with its next connection.
+pub fn forget(c: &crate::actionapi::Ctx, body: &[u8]) -> Result<[u8; 6], &'static str> {
+    crate::graphlabel::owner_writes(c)?;
+    let mut b = [0u8; 192];
+    let mac = crate::httpreq::form_get(body, "mac", &mut b).and_then(crate::actionapi::mac).ok_or("bad mac")?;
+    let slot = slot_of(&mac).ok_or("unknown device")?;
+    if feed().erase(slot as usize, now_s()) { Ok(mac) } else { Err("the graph server is not available") }
+}
+
+/// `[P-graphforget]` (QEMU): two devices share an address and a name, and each has one of its own. The first is erased.
+#[cfg(not(feature = "cm5"))]
+pub fn forget_selftest() -> bool {
+    const D: [[u8; 6]; 2] = [[2, 0, 0, 0, 0, 0x21], [2, 0, 0, 0, 0, 0x22]];
+    const NAMES: [&[u8]; 3] = [b"shared.example", b"first.example", b"second.example"];
+    const ADDRS: [[u8; 4]; 3] = [[198, 51, 100, 20], [198, 51, 100, 21], [198, 51, 100, 22]];
+    let start = || {
+        // SAFETY: as `selftest`: at boot, one core
+        unsafe { core::ptr::write_bytes(core::ptr::addr_of_mut!(FEED), 0, 1) };
+        let _ = crate::graphhost::forget();
+    };
+    /// Everything a walk from the slot gives: how many records, and their sum in an order of its own.
+    fn all(slot: u8) -> (Option<u32>, u64) {
+        let mut h = 0u64;
+        let t = crate::graphhost::walk(slot, |r| {
+            let e = r.edge;
+            h = h.rotate_left(7) ^ e.from ^ e.to.rotate_left(13) ^ (e.port as u64) << 40 ^ (e.count as u64) << 20 ^ e.last as u64;
+        });
+        (t, h)
+    }
+    start();
+    let now = 100;
+    let nid = NAMES.map(|n| id(b'n', &[n]));
+    let aid = ADDRS.map(|a| addr_id(&Ip::V4(a)));
+    let f = feed();
+    let mut slots = [0usize; 2];
+    for (d, own) in D.iter().zip([1usize, 2]) {
+        let s = f.slot(d, now).unwrap_or(0);
+        slots[own - 1] = s;
+        for k in [0, own] {
+            f.note_name(nid[k], NAMES[k], now);
+            f.push(gs::EV_ASKED, s, 0, now, nid[k], 0);
+            f.push(gs::EV_TCP, s, 443, now, aid[k], 0);
+            f.push(gs::EV_NAME_SAID, s, 0, now, nid[k], aid[k]);
+            f.remember(s, aid[k], nid[k], now);
+        }
+        f.per[s] = (3, 1);
+    }
+    let [first, second] = slots;
+    f.flush(now);
+    let before = (all(first as u8), all(second as u8));
+    let there = before.0 .0 == Some(6) && before.1 .0 == Some(6) && NAMES.iter().zip(nid).all(|(n, i)| name_of(i).is_some_and(|(t, _)| t == *n));
+    // of the first: an event not sent yet, a join that waits, a UDP flow. Of the second: a join that waits
+    f.push(gs::EV_UDP, first, 9_999, now, aid[1], 0);
+    f.wait(first, aid[1], nid[1], now);
+    f.wait(second, aid[2], nid[2], now);
+    f.udp[0] = Flow { key: 1, ts: now, slot: first as u8 };
+    let done = f.erase(first, now);
+    let mut jb = [0u8; 1024];
+    // the shared address: its name is the other device's by now, and this one did not ask for it. Its own address: nothing
+    let mut explained = |a: [u8; 4], want: &str, names: usize| {
+        let mut jw = crate::mcstate::JsonBuf::new(&mut jb);
+        crate::graphhost::render_explain(&mut jw, 7, mac_of(first as u8).as_ref(), u32::from_be_bytes(a));
+        let t = core::str::from_utf8(jw.bytes()).unwrap_or("");
+        t.contains(want) && t.contains("\"connections\":[],\"asked\":[],") && t.matches("\"name\":").count() == names && !t.contains("\"asked\":true")
+    };
+    let explain_empty = explained(ADDRS[0], "\"total\":1,\"others\":1,", 1) && explained(ADDRS[1], "\"total\":0,\"others\":0,", 0);
+    let gone = done && all(first as u8).0 == Some(0) && explain_empty && f.recall(first, aid[0], now).is_none() && f.udp[0].key == 0 && f.per[first] == (0, 0);
+    let text = name_of(nid[1]).is_none() && name_of(nid[0]).is_some() && name_of(nid[2]).is_some() && f.names.iter().filter(|e| e.id != 0).count() == 2;
+    let other = all(second as u8) == before.1 && f.recall(second, aid[2], now) == Some(nid[2]) && f.per[second] == (3, 1);
+    // three seconds later: the join of the second is sent, none of the first
+    f.joins_due(now + PEND_S);
+    f.flush(now + PEND_S);
+    let quiet = all(first as u8).0 == Some(0) && f.c.joined == 1;
+    // it keeps its number, and a new connection starts a new history
+    f.push(gs::EV_TCP, first, 443, now + 4, aid[0], 0);
+    f.flush(now + 4);
+    let again = slot_of(&D[0]) == Some(first as u8) && all(first as u8).0.is_some_and(|n| n >= 1);
+    // a name that no edge can show any more goes with the hourly sweep; one of today stays
+    let late = now + SLOT_IDLE_S + ANS_TTL_S + 1;
+    f.note_name(nid[2], NAMES[2], late);
+    f.beat(late);
+    let old = name_of(nid[0]).is_none() && name_of(nid[2]).is_some();
+    let c = crate::actionapi::Ctx { session: None, origin: "", host: "", csrf: "", now_ms: 0 };
+    let guard = forget(&c, b"mac=02:00:00:00:00:22").is_err();
+    start();
+    let pass = there && gone && text && other && quiet && again && old && guard;
+    arch_aarch64::_print(format_args!(
+        " [P-graphforget] {} — the owner erases one device from the evidence graph: both devices known before={} | walk and explain give nothing for the erased one, nor do its answers, flows and counters={} | its own name is gone and the shared one stays={} | the other device's history is the same to the byte={} | nothing that waited arrives later={} | its next connection starts a new history={} | a name no edge can show goes with the sweep={} | refused without a session={}\n",
+        if pass { "PASS" } else { "FAIL" }, there, gone, text, other, quiet, again, old, guard
+    ));
+    pass
+}
+
+/// `[P-graphusers]` (QEMU): one address, two names of it, three devices of which one never connected.
+#[cfg(not(feature = "cm5"))]
+pub fn users_selftest() -> bool {
+    const D: [[u8; 6]; 3] = [[2, 0, 0, 0, 0, 0x31], [2, 0, 0, 0, 0, 0x32], [2, 0, 0, 0, 0, 0x33]];
+    const SAID: &[u8] = b"said.example";
+    const JOINED: &[u8] = b"joined.example";
+    let start = || {
+        // SAFETY: as `selftest`: at boot, one core
+        unsafe { core::ptr::write_bytes(core::ptr::addr_of_mut!(FEED), 0, 1) };
+        let _ = crate::graphhost::forget();
+    };
+    start();
+    let (f, a) = (feed(), Ip::V4([198, 51, 100, 30]));
+    let (aid, said, joined) = (addr_id(&a), id(b'n', &[SAID]), id(b'n', &[JOINED]));
+    let s = D.map(|d| f.slot(&d, 50).unwrap_or(0));
+    f.note_name(said, SAID, 50);
+    f.note_name(joined, JOINED, 50);
+    // the first two connect, the second over UDP too; the first says the name; the third only asks for it
+    f.push(gs::EV_TCP, s[0], 443, 50, aid, 0);
+    f.push(gs::EV_TCP, s[1], 443, 51, aid, 0);
+    f.push(gs::EV_UDP, s[1], 443, 52, aid, 0);
+    f.push(gs::EV_NAME_SAID, s[0], 0, 53, said, aid);
+    f.push(gs::EV_NAME_JOINED, s[1], 0, 54, joined, aid);
+    f.push(gs::EV_ASKED, s[2], 0, 55, said, 0);
+    f.flush(56);
+    let mut jb = [0u8; 4096];
+    let mut asked = |ip: &Ip, room: usize, want: &[&str]| {
+        let mut w = crate::mcstate::JsonBuf::new(&mut jb[..room]);
+        crate::graphhost::render_users(&mut w, ip);
+        let t = core::str::from_utf8(w.bytes()).unwrap_or("");
+        t.starts_with("{\"now_s\":") && t.ends_with('}') && want.iter().all(|p| t.contains(p))
+    };
+    let both = asked(&a, 4096, &[
+        ",\"users\":[{\"device\":0,\"mac\":\"02:00:00:00:00:31\",\"how\":[\"tcp\"],\"first_h\":0,\"last_s\":50,\"count\":1},{\"device\":1,\"mac\":\"02:00:00:00:00:32\",\"how\":[\"tcp\",\"udp\"],\"first_h\":0,\"last_s\":52,\"count\":2}],\"users_total\":2,",
+        "\"class\":\"inferred\",\"last_s\":54,\"name\":\"joined.example\",\"users\":[],\"users_total\":0},{",
+        "\"class\":\"observed\",\"last_s\":53,\"name\":\"said.example\",\"users\":[{\"device\":2,\"mac\":\"02:00:00:00:00:33\",\"how\":[\"asked\"],",
+        "],\"names_total\":2,\"complete\":true}",
+    ]);
+    let none = asked(&Ip::V4([198, 51, 100, 31]), 4096, &[",\"users\":[],\"users_total\":0,\"names\":[],\"names_total\":0,\"complete\":true}"]);
+    // an answer without room for a device says so and is still whole JSON
+    let small = asked(&a, 1024, &["\"users\":[],\"users_total\":2,", "\"complete\":false}"]);
+    // a fifth name: the four newest are listed, and the answer is not complete
+    for (k, n) in [b"n1.example", b"n2.example", b"n3.example"].into_iter().enumerate() {
+        f.push(gs::EV_NAME_SAID, s[0], 0, 60 + k as u32, id(b'n', &[&n[..]]), aid);
+    }
+    f.flush(64);
+    let many = asked(&a, 4096, &["\"last_s\":54,", "\"names_total\":5,\"complete\":false}"]) && !asked(&a, 4096, &["\"last_s\":53,"]);
+    start();
+    let pass = both && none && small && many;
+    arch_aarch64::_print(format_args!(
+        " [P-graphusers] {} — GET /api/graph/users: the devices that connected to an address and, for each name it was reached under, those that asked for the name, also one that never connected; said and joined told apart={} | an address nobody used is empty and complete={} | cut lists say so and stay whole JSON={} | of five names the four newest={}\n",
+        if pass { "PASS" } else { "FAIL" }, both, none, small, many
+    ));
+    pass
+}
+
 /// `[P-graphexplain]` (QEMU): `GET /api/graph/explain`'s join, from a detection's destination to the feed's address id.
 /// One built frame goes both ways: through the feed (`Feed::frame`, which hashes the destination `neuro_dp::parse`
 /// gives) into the real server, and through `net::eth_ipv4_dst`, which is what `packet::classify` stamps on a
@@ -881,6 +1206,7 @@ pub fn slot_of(mac: &[u8; 6]) -> Option<u8> {
 #[cfg(not(feature = "cm5"))]
 pub fn explain_selftest() -> bool {
     const D1: [u8; 6] = [2, 0, 0, 0, 0, 0x11];
+    const NEW: [u8; 6] = [2, 0, 0, 0, 0, 0x13]; // on the network, and unknown to the graph
     const D2: [u8; 6] = [2, 0, 0, 0, 0, 0x12];
     const A1: [u8; 4] = [198, 51, 100, 7];
     /// Ethernet + IPv4 + TCP SYN to port 8443, no payload (the layout of `selftest`'s `pkt`).
@@ -916,31 +1242,34 @@ pub fn explain_selftest() -> bool {
     feed().push(gs::EV_NAME_SAID, slot.unwrap_or(0) as usize, 0, 100, nid, want);
     feed().frame(&syn(D2, A1), true, 100);
     feed().flush(100);
-    let fed = slot.is_some() && slot_of(&D2).is_some() && slot_of(&[2, 0, 0, 0, 0, 0x13]).is_none() && feed().c.delivered == 4 && feed().c.dropped == 0;
+    let fed = slot.is_some() && slot_of(&D2).is_some() && slot_of(&NEW).is_none() && feed().c.delivered == 4 && feed().c.dropped == 0;
     // 3. the route's answer for a detection of device 1 with that destination
     let mut jb = [0u8; 2048];
     let found = {
         let mut jw = crate::mcstate::JsonBuf::new(&mut jb);
-        crate::graphhost::render_explain(&mut jw, 7, slot, dst);
+        crate::graphhost::render_explain(&mut jw, 7, Some(&D1), dst);
         let t = core::str::from_utf8(jw.bytes()).unwrap_or("");
-        !jw.overflow && t.starts_with("{\"det\":7,\"device\":") && t.contains("\"address\":\"198.51.100.7\",\"total\":3,\"others\":1,\"connections\":[{\"hop\":\"own\",\"kind\":\"tcp\",\"class\":\"observed\"")
+        !jw.overflow && t.starts_with("{\"det\":7,\"now_s\":") && t.contains("\"device\":0,\"mac\":\"02:00:00:00:00:11\",\"address\":\"198.51.100.7\",\"total\":3,\"others\":1,\"connections\":[{\"hop\":\"own\",\"kind\":\"tcp\",\"class\":\"observed\"")
             && t.contains("\"port\":8443") && t.contains("\"asked\":[{\"hop\":\"own\",\"kind\":\"asked\"") && t.contains("\"names\":[{\"hop\":\"named_asked\",\"kind\":\"answered\",\"class\":\"observed\"")
             && t.contains("\"name\":\"example.com\",\"asked\":true}") && t.ends_with("],\"served\":3,\"complete\":true}") && !t.contains("\"note\"")
     };
     // 4. nothing held: an address no device connected to, a device without a slot, a detection without a destination
-    const NOTE: &str = "\"total\":0,\"others\":0,\"connections\":[],\"asked\":[],\"names\":[],\"served\":0,\"complete\":true,\"note\":\"no network history kept for this period\"}";
+    // nobody looked in the last two: `others` is null, not 0
+    const LISTS: &str = "\"connections\":[],\"asked\":[],\"names\":[],\"served\":0,\"complete\":true,\"note\":\"";
+    const KEPT: [&str; 2] = ["\"total\":0,\"others\":0,", "no network history kept for this period\"}"];
+    const NAMED: [&str; 2] = ["\"total\":0,\"others\":null,", "this detection names no device of this network\"}"];
     let mut nothing = true;
-    for (s, d, head) in [(slot, 0xC633_6408u32, "\"address\":\"198.51.100.8\","), (None, dst, "\"device\":null,\"address\":\"198.51.100.7\",")] {
+    for (s, d, [counts, note], head) in [(Some(&D1), 0xC633_6408u32, KEPT, "\"address\":\"198.51.100.8\","), (None, dst, NAMED, "\"device\":null,\"mac\":null,\"address\":\"198.51.100.7\","), (Some(&NEW), dst, [NAMED[0], KEPT[1]], "\"device\":null,\"mac\":\"02:00:00:00:00:13\",\"address\":\"198.51.100.7\",")] {
         let mut jw = crate::mcstate::JsonBuf::new(&mut jb);
         crate::graphhost::render_explain(&mut jw, 7, s, d);
         let t = core::str::from_utf8(jw.bytes()).unwrap_or("");
-        nothing &= t.contains(head) && t.ends_with(NOTE);
+        nothing &= t.contains(head) && t.contains(counts) && t.contains(LISTS) && t.ends_with(note);
     }
     let nothing = nothing && {
         let mut jw = crate::mcstate::JsonBuf::new(&mut jb);
-        crate::graphhost::render_explain(&mut jw, 7, slot, 0);
+        crate::graphhost::render_explain(&mut jw, 7, Some(&D1), 0);
         let t = core::str::from_utf8(jw.bytes()).unwrap_or("");
-        t.contains("\"address\":null,\"total\":0,") && t.ends_with("\"note\":\"this detection has no IPv4 destination\"}")
+        t.contains("\"address\":null,\"total\":0,\"others\":null,") && t.ends_with("\"note\":\"this detection has no IPv4 destination\"}")
     };
     // leave nothing behind
     unsafe { core::ptr::write_bytes(core::ptr::addr_of_mut!(FEED), 0, 1) };

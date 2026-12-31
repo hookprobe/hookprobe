@@ -243,11 +243,15 @@ mod el0 {
                 (unsafe { &mut *core::ptr::addr_of_mut!(DNS_SHARE) }, hal::superv::LANSVC_DNS_SHARE)
             };
             if cfg!(all(feature = "cm5", not(feature = "swifi"))) && !share.admit(crate::superv::now_ms(), key, lim) {
+                super::COST[usize::from(cmd == CMD_DHCP_PARSE)][1].fetch_add(1, core::sync::atomic::Ordering::Relaxed);
                 return (ST_PANIC, 0);
             }
             let t0 = crate::clock::ticks();
             let r = self.call(cmd, input);
-            share.charge(key, crate::clock::ticks().wrapping_sub(t0).saturating_mul(1_000_000) / crate::clock::freq().max(1));
+            // rounded up: on a CM5 a message takes one or two µs, and a part of one must not be free
+            let us = crate::clock::ticks().wrapping_sub(t0).saturating_mul(1_000_000).div_ceil(crate::clock::freq().max(1));
+            share.charge(key, us);
+            super::COST[usize::from(cmd == CMD_DHCP_PARSE)][0].fetch_max(us as u32, core::sync::atomic::Ordering::Relaxed);
             r
         }
         /// One command; `(status, out_len)`. A fault / timeout resets the server and reports ST_PANIC.
@@ -491,6 +495,10 @@ pub fn runtime_counts() -> (u64, u64) {
     let (bf, br) = unsafe { SELFTEST_BASE };
     (f.saturating_sub(bf), r.saturating_sub(br))
 }
+
+/// For the messages of LAN devices, DNS then DHCP: the longest one took this many µs, and so many were not looked at
+/// because their device had used up its share.
+pub static COST: [[core::sync::atomic::AtomicU32; 2]; 2] = [const { [const { core::sync::atomic::AtomicU32::new(0) }; 2] }; 2];
 
 pub fn stats() -> (&'static str, u64, u64, u64, u64) {
     #[cfg(feature = "mctls")]

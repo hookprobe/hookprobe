@@ -139,6 +139,8 @@ fn abs_w(addr: usize, v: u32) {
 
 /// Accurate busy-delay via the physical counter (bounded — always terminates).
 fn delay_us(us: u64) {
+    #[cfg(feature = "cm5")]
+    crate::bringup::point();
     let freq: u64;
     let start: u64;
     unsafe {

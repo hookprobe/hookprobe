@@ -15,6 +15,12 @@ const VEC_NAMES: [&str; 16] = [
 /// FAILURE code (never 0), so a crash can never masquerade as a clean run.
 #[no_mangle]
 pub extern "C" fn rust_exception(idx: u64, esr: u64, elr: u64, far: u64) -> ! {
+    // A second fault while the first one is being reported (the fatal stack starts over each time): report nothing more.
+    static AGAIN: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    if AGAIN.load(core::sync::atomic::Ordering::Relaxed) {
+        finish();
+    }
+    AGAIN.store(true, core::sync::atomic::Ordering::Relaxed);
     crate::console_defer::end(); // the report must reach the wire before the reset
     crate::console_defer::flush();
     let mut u = Pl011;
@@ -23,7 +29,13 @@ pub extern "C" fn rust_exception(idx: u64, esr: u64, elr: u64, far: u64) -> ! {
     let _ = writeln!(u, "\n[EXCEPTION] {} (idx={}) — UNEXPECTED KERNEL FAULT", name, idx);
     let _ = writeln!(u, "  ESR_EL1={:#018x}  EC={:#04x}", esr, ec);
     let _ = writeln!(u, "  ELR_EL1={:#018x}  FAR_EL1={:#018x}", elr, far);
-    crate::crashrec::write(2, esr, elr, far, format_args!("{} (idx={}) EC={:#04x}", name, idx, ec));
+    let stack = if crate::bootstack::in_guard(far) { " STACK OVERFLOW: the address is in the guard under the boot stack" } else { "" };
+    let _ = writeln!(u, " {}", stack);
+    crate::crashrec::write(2, esr, elr, far, format_args!("{} (idx={}) EC={:#04x}{}", name, idx, ec, stack));
+    finish()
+}
+
+fn finish() -> ! {
     // QEMU: exit with FAILURE so a crash never masquerades as a clean run.
     #[cfg(not(feature = "cm5"))]
     semihosting::exit(1);

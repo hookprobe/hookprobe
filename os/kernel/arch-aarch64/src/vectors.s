@@ -166,8 +166,9 @@ lower_sync_entry:
 // ELR == that PC, EC = data abort from the current EL (0x25), DFSC = permission fault (0x0c..0x0f), FAR == the address
 // the gate armed in `MODEL_RO_PROBE_FAR` (non-zero). Anything else, including any other write to the window, takes
 // the normal fatal path. On a match: skip the store, x0 = 1 ("faulted"), eret.
+// No push here: this path also runs when the stack itself is what failed. x16 / x17 are free to use: at the probe they
+// are call-clobbered, and the fatal path does not report them.
 sync_cur_c2b:
-    stp     x16, x17, [sp, #-16]!
     mrs     x16, elr_el1
     adrp    x17, __model_ro_probe_pc
     add     x17, x17, :lo12:__model_ro_probe_pc
@@ -191,11 +192,9 @@ sync_cur_c2b:
     mrs     x16, elr_el1
     add     x16, x16, #4
     msr     elr_el1, x16
-    ldp     x16, x17, [sp], #16
     mov     x0, #1
     eret
-1:  ldp     x16, x17, [sp], #16
-    mov     x0, #4
+1:  mov     x0, #4
     b       __exception_common
 
 // u64 __model_ro_probe(u64 addr, u64 val): one store of `val` to `addr`. Returns 0 if the store happened, 1 if it
@@ -211,10 +210,25 @@ __model_ro_probe_pc:
 .endif
 
 __exception_common:
-    // x0 already holds the vector index. Pass syndrome/fault registers.
+    // x0 already holds the vector index. The stack may be the very thing that failed (its guard page is not mapped):
+    // move to the fatal stack before anything is pushed. Core 0 only; the workers have their own vectors.
+    adrp    x4, __fatal_stack_top
+    add     x4, x4, :lo12:__fatal_stack_top
+    msr     spsel, #1
+    mov     sp, x4
+    // Pass syndrome/fault registers.
     mrs     x1, esr_el1
     mrs     x2, elr_el1
     mrs     x3, far_el1
     bl      rust_exception
 0:  wfe
     b       0b
+
+// The stack of the fatal path (core 0): never used in normal operation, so its depth is known.
+.section .bss.fatal_stack, "aw", %nobits
+    .balign 16
+__fatal_stack:
+    .skip   32768
+.global __fatal_stack_top
+__fatal_stack_top:
+.section .text

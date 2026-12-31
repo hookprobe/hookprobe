@@ -88,7 +88,7 @@ fn pass(dev: &VirtioBlk, h: &[u8; 512], mut ap: Option<&mut ApReplay>) {
     let freq = crate::clock::freq().max(1);
     let mut rd = Reader { dev, lba: 1, sec: [0; 512], off: 512, end: dev.block_count() };
     let mut f = [0u8; 2048];
-    let mut evs = [crate::events::Event { ts: 0, src: 0, rule_id: 0, severity: 0, verdict: 0, class: 0, dport: 0, dst: 0 }; 32];
+    let mut evs = [crate::events::Event { ts: 0, src: 0, rule_id: 0, severity: 0, verdict: 0, class: 0, dport: 0, dst: 0, proto: 0, sport: 0 }; 32];
     let mut done = 0u64;
     let mut t0 = 0u64;
     crate::rules::refire_reset();

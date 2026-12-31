@@ -1098,6 +1098,10 @@ pub mod policy;
 pub mod lz4;
 pub mod x509lite;
 pub mod mdns;
+/// When the Wi-Fi group keys are made new (in the night, and when a device is removed).
+pub mod groupkey;
+/// The slow check of the owner key (PBKDF2 in slices) and its stored form.
+pub mod stretch;
 pub mod lanaccess;
 /// Addresses that very many services share: a hold on one is refused (ADR 0053 S9).
 pub mod sharedaddr;

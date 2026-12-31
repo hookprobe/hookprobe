@@ -107,7 +107,7 @@ print(ps.mgmt_envelope(ps.load(sys.argv[5]), bytes.fromhex(e['device_id']), byte
 JAR=$(mktemp)
 
 echo "[2] boot heqk in QEMU (host :$HTTP→80, :$P4444→4444, :$P23→23)"
-qemu-system-aarch64 -M virt -cpu cortex-a72 -smp 2 -m 512M -nographic -serial mon:stdio -semihosting \
+qemu-system-aarch64 -M virt -cpu cortex-a76 -smp 2 -m 512M -nographic -serial mon:stdio -semihosting \
   -global virtio-mmio.force-legacy=false \
   -netdev user,id=n0,hostfwd=tcp:$HOST:$HTTP-:80,hostfwd=tcp:$HOST:$P4444-:4444,hostfwd=tcp:$HOST:$P23-:23 \
   -device virtio-net-device,netdev=n0 \
@@ -445,11 +445,25 @@ case ",$FEATX," in *,graphsrv,*)
     grep -qa "\[P-graphexplain\] PASS" "$LOG" && ok "GET /api/graph/explain: a detection's destination gives the feed's address id (not in the other byte order), a slot is found by MAC, the answer lists the connection, the asked name and the said name ([P-graphexplain], bench)" || bad "graph explain: $(grep -a 'P-graphexplain' "$LOG" | head -1)"
     DSEQ=${DID##*:}
     EX=$(curl -s -m 30 $C "$B/api/graph/explain?det=$DSEQ")
-    echo "$EX" | jget "d['det']==$DSEQ and set(d)>={'det','device','address','total','others','connections','asked','names','served','complete'} and isinstance(d['total'],int) and isinstance(d['others'],int) and d['served']==len(d['connections'])+len(d['asked'])+len(d['names']) and d['served']<=d['total'] and (d['total']>0 or (d['served']==0 and d.get('note') in ('no network history kept for this period','this detection has no IPv4 destination'))) and all(isinstance(x['asked'],bool) and x['class'] in ('declared','observed','verified','inferred','unset') for x in d['names'])" | grep -q True \
+    echo "$EX" | jget "d['det']==$DSEQ and set(d)>={'det','now_s','device','mac','address','total','others','connections','asked','names','served','complete'} and isinstance(d['total'],int) and isinstance(d['now_s'],int) and (d['mac'] is None or len(d['mac'])==17) and (d['device'] is None or d['mac'] is not None) and (isinstance(d['others'],int) or (d['others'] is None and d['total']==0 and (d['device'] is None or d['address'] is None))) and d['served']==len(d['connections'])+len(d['asked'])+len(d['names']) and d['served']<=d['total'] and (d['total']>0 or (d['served']==0 and d.get('note') in ('no network history kept for this period','this detection has no IPv4 destination','this detection names no device of this network'))) and all(isinstance(x['asked'],bool) and x['class'] in ('declared','observed','verified','inferred','unset') for x in d['names'])" | grep -q True \
       && ok "GET /api/graph/explain?det=$DSEQ: the detection's sequence number is echoed, device, address, total, others and the three lists are there (total=$(echo "$EX" | jget "d['total']"))" || bad "explain ($DID): $(echo "$EX" | cut -c1-400)"
     [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 $C "$B/api/graph/explain?det=99999999")" = 404 ] && [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 $C "$B/api/graph/explain")" = 400 ] && [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 $C "$B/api/graph/explain?det=$DID")" = 400 ] \
       && ok "/api/graph/explain: a sequence number the ring does not hold is 404; no det, or one that is not a number, is 400" || bad "explain refusals"
-    [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 "$B/api/graph/explain?det=$DSEQ")" = 401 ] && ok "/api/graph/explain needs the owner session" || bad "/api/graph/explain reachable without a session" ;;
+    [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 "$B/api/graph/explain?det=$DSEQ")" = 401 ] && ok "/api/graph/explain needs the owner session" || bad "/api/graph/explain reachable without a session"
+    # ADR 0089 A6.3c: the owner erases one device from the graph. QEMU has no AP loop, so the feed knows none: 404 is the good answer
+    grep -qa "\[P-graphforget\] PASS" "$LOG" && ok "erase one device from the evidence graph: nothing of it is left, the other device's history is the same ([P-graphforget])" || bad "[P-graphforget] row"
+    echo "$CAP" | jget "d.get('graph_forget') is True" | grep -q True && ok "/api/capabilities: graph_forget is true" || bad "capabilities graph_forget: $CAP"
+    FGT() { curl -s -m 10 -o /dev/null -w '%{http_code}' "$@" --data "mac=02:00:00:00:00:77" "$B/api/graph/forget"; }
+    [ "$(FGT -H "Origin: $B")" = 401 ] && [ "$(FGT $C -H 'Origin: https://evil.example' -H "X-HQ-CSRF: $CS")" = 403 ] && [ "$(FGT $C -H "Origin: $B" -H 'X-HQ-CSRF: 00')" = 403 ] && [ "$(FGT $C -H "Origin: $B" -H "X-HQ-CSRF: $CS")" = 404 ] \
+      && [ "$(curl -s -m 10 -o /dev/null -w '%{http_code}' $C -H "Origin: $B" -H "X-HQ-CSRF: $CS" --data 'mac=no' "$B/api/graph/forget")" = 400 ] \
+      && ok "/api/graph/forget: 401 without a session, 403 from elsewhere or without the token, 404 for a device the graph does not know, 400 for no MAC" || bad "graph/forget refusals"
+    grep -qa "\[P-graphusers\] PASS" "$LOG" && ok "who else used an address or its name: devices that connected and devices that only asked, cut lists say so ([P-graphusers])" || bad "[P-graphusers] row"
+    echo "$CAP" | jget "d.get('graph_users') is True" | grep -q True && ok "/api/capabilities: graph_users is true" || bad "capabilities graph_users: $CAP"
+    USR() { curl -s -m 30 "$@"; }; UC=(-o /dev/null -w '%{http_code}')
+    GU=$(USR $C "$B/api/graph/users?address=198.51.100.200")
+    echo "$GU" | jget "d['users']==[] and d['users_total']==0 and d['names']==[] and d['complete'] is True and isinstance(d['now_s'],int)" | grep -q True && [ "$(USR $C "${UC[@]}" "$B/api/graph/users?address=2001:db8::1")" = 200 ] \
+      && [ "$(USR $C "${UC[@]}" "$B/api/graph/users?address=example.org")" = 400 ] && [ "$(USR $C "${UC[@]}" "$B/api/graph/users")" = 400 ] && [ "$(USR "${UC[@]}" "$B/api/graph/users?address=198.51.100.200")" = 401 ] \
+      && ok "/api/graph/users: an address nobody used is an empty, complete answer (IPv4 and IPv6); 400 without an address, 401 without a session" || bad "graph/users: $(echo "$GU" | cut -c1-300)" ;;
   *) echo "$CAP" | jget "'graph_labels' not in d" | grep -q True && ok "/api/capabilities: no graph_labels in a build without the label route" || bad "capabilities graph_labels without graphsrv: $CAP" ;;
 esac
 case ",$FEATX," in *,graphsrv,*) case ",$FEATX," in *,graphtab,*)
@@ -476,7 +490,10 @@ echo "$Q" | jget "d['latest'] is not None and d['latest']['score']>0" | grep -q 
 CAL=$(curl -s -m 10 $C "$B/api/wifi/calibration")
 echo "$CAL" | jget "d['enabled'] is False and 'not running' in d['reason']" | grep -q True && ok "ADR 0073: /api/wifi/calibration says the adaptive radio is not running" || bad "calibration: $CAL"
 ACS=$(curl -s -m 10 $C "$B/api/session" | jget "d['csrf']"); ASQ=$(curl -s -m 10 $C "$B/api/session" | jget "d['next_seq']")
-CR=$(curl -s -m 10 $C -H "Origin: $B" -H "X-HQ-CSRF: $ACS" --data "reason=e2e+check&seq=$ASQ" "$B/api/wifi/calibrate")
+CALIB() { curl -s -m 10 $C -H "Origin: $B" -H "X-HQ-CSRF: $ACS" --data "reason=e2e+check&seq=$ASQ" "$B/api/wifi/calibrate"; }
+CR=$(CALIB)
+# the rows above used up this session's 20 writes of the minute: wait for the next one
+grep -q "rate limited" <<<"$CR" && { sleep 61; CR=$(CALIB); }
 grep -q '"refused":"adaptive radio is not running on this device"' <<<"$CR" && ok "ADR 0073: POST /api/wifi/calibrate refused honestly (no driver)" || bad "calibrate: $CR"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 $C -H 'Origin: https://evil.example' -H "X-HQ-CSRF: $ACS" --data "reason=e2e+check&seq=$((ASQ+1))" "$B/api/wifi/calibrate")" = 403 ] && ok "ADR 0073: /api/wifi/calibrate refuses a foreign Origin" || bad "calibrate origin guard"
 echo "$CAP" | jget "not any(k.startswith('wifi_') and k!='wifi_ap' for k in list(d['granted'])+list(d['denied']))" | grep -q True && ok "ADR 0073: no radio facts in the manifest while the AP is down" || bad "radio facts with no AP: $CAP"
@@ -514,7 +531,7 @@ kill "$QPID" 2>/dev/null; wait "$QPID" 2>/dev/null
 PART=$(mktemp); dd if="$DISK" of="$PART" bs=512 skip=2048 count=129024 status=none
 mcopy -i "$PART" "$TLSD/MCTLS.CRT" ::MCTLS.CRT && dd if="$PART" of="$DISK" bs=512 seek=2048 conv=notrunc status=none; rm -f "$PART"
 LOG2=$(mktemp /tmp/mc-e2e-qemu-tls.XXXX.log); HTTPS=$HTTPS_PORT; BS="https://heqk.local:$HTTPS"
-qemu-system-aarch64 -M virt -cpu cortex-a72 -smp 2 -m 512M -nographic -serial mon:stdio -semihosting \
+qemu-system-aarch64 -M virt -cpu cortex-a76 -smp 2 -m 512M -nographic -serial mon:stdio -semihosting \
   -global virtio-mmio.force-legacy=false \
   -netdev user,id=n0,hostfwd=tcp:$HOST:$HTTP-:80,hostfwd=tcp:$HOST:$HTTPS-:443,hostfwd=tcp:$HOST:$P4444-:4444 \
   -device virtio-net-device,netdev=n0 \

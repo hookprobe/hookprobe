@@ -365,8 +365,8 @@ pub fn shown_id(tkind: u8, id: u64) -> Option<(&'static str, &'static str, u32, 
     Some((verdict_name(r.verdict)?, reason_name(r.reason)?, r.ts, time_is_clock(r.ts)))
 }
 
-/// Every guard, the lookup and the send. Ok or why refused.
-pub fn submit(c: &crate::actionapi::Ctx, body: &[u8], st: &crate::mcstate::McState) -> Result<Stored, &'static str> {
+/// What the owner may change about the graph passes these checks first.
+pub fn owner_writes(c: &crate::actionapi::Ctx) -> Result<(), &'static str> {
     if c.session.is_none() {
         return Err("no owner session");
     }
@@ -379,6 +379,12 @@ pub fn submit(c: &crate::actionapi::Ctx, body: &[u8], st: &crate::mcstate::McSta
     if !crate::actions::rate_ok(crate::mcauth::session_tag(c.session), c.now_ms) {
         return Err("rate limited: at most 20 writes a minute per session");
     }
+    Ok(())
+}
+
+/// Every guard, the lookup and the send. Ok or why refused.
+pub fn submit(c: &crate::actionapi::Ctx, body: &[u8], st: &crate::mcstate::McState) -> Result<Stored, &'static str> {
+    owner_writes(c)?;
     let (mut tb, mut vb, mut rb) = ([0u8; 192], [0u8; 192], [0u8; 192]);
     let (t, verdict, reason) = parse(
         crate::httpreq::form_get(body, "target", &mut tb).unwrap_or(""),
@@ -502,7 +508,7 @@ pub fn keep_selftest() -> bool {
 fn found_selftest() -> [bool; 7] {
     const MS: u64 = 1_800_000_000_000;
     const A: u32 = 0x0a63_0014;
-    let ev = |src: u32, rule_id: u16| crate::events::Event { ts: 0, src, rule_id, severity: 5, verdict: 1, class: 0, dst: 0x0a63_0001, dport: 22 };
+    let ev = |src: u32, rule_id: u16| crate::events::Event { ts: 0, src, rule_id, severity: 5, verdict: 1, class: 0, dst: 0x0a63_0001, dport: 22, proto: 0, sport: 0 };
     let e0 = epoch();
     journal_reset();
     let _ = crate::graphhost::forget();
@@ -594,7 +600,7 @@ fn stable_selftest() -> bool {
     let (a, b) = (0x0a63_0014u32, 0x0a63_0015u32);
     let push = |t: &mut crate::mcstate::McState, src: u32, rule_id: u16, n: usize| {
         for _ in 0..n.min(DET_CAP) {
-            t.push_event(&crate::events::Event { ts: 0, src, rule_id, severity: 5, verdict: 1, class: 0, dst: 0x0a63_0001, dport: 22 });
+            t.push_event(&crate::events::Event { ts: 0, src, rule_id, severity: 5, verdict: 1, class: 0, dst: 0x0a63_0001, dport: 22, proto: 0, sport: 0 });
         }
     };
     // 1. A is detected (0), then B 200 times (1..=200), A again (201), B 100 times (202..=301): the ring holds

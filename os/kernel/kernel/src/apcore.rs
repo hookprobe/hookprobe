@@ -583,10 +583,17 @@ pub fn wan_in_new<N: ApNic>(f: &[u8], v6: &V6Us, pol: &mut Policy, rej: &mut Rej
     }
 }
 
+/// Is the home address an un-NATed frame goes to on hold? A hold ends no connection that was open before it: the device's
+/// own frames stop in `forward4`, and without this a stream from outside kept arriving until its mapping ran out.
+#[inline]
+fn home_held(f: &[u8]) -> bool {
+    f.get(30..34).is_some_and(|a| crate::actions::ip_held(u32::from_be_bytes([a[0], a[1], a[2], a[3]])))
+}
+
 /// The fate of one inbound IPv4 WAN frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wan4 {
-    /// From a held address (ADR 0053) — dropped.
+    /// From a held address, or for a home address that is held (ADR 0053) — dropped.
     Held,
     /// The IDS dropped it before un-NAT.
     IdsDrop,
@@ -621,6 +628,9 @@ pub fn wan4<N: ApNic>(f: &[u8], inside_macs: [&[u8; 6]; 2], v6: &V6Us, pol: &mut
         wan_in_new(f, v6, pol, rej, c, nic);
         return Wan4::New;
     };
+    if home_held(&nbuf[..m]) {
+        return Wan4::Held;
+    }
     let oif = if in_if == nat::IF_ETH1 { If::Eth1 } else { If::Lan };
     let a = hal::policy::facts(&nbuf[..m]).map(|p| pol.check(oif, Dir::Out, &p).0).unwrap_or(Act::Allow);
     if a != Act::Allow {
@@ -1018,7 +1028,7 @@ pub fn siem_selftest() -> bool {
     let mut st = crate::mcstate::McState::new();
     st.set_clock(1_800_000_000_000, 0, 1000);
     for i in 0..40u32 {
-        st.push_event(&crate::events::Event { ts: i as u64, src: 0x0a63_000a, rule_id: 4, severity: 5, verdict: if i % 2 == 0 { 2 } else { 1 }, class: 0, dst: 0x5db8_d822, dport: 4444 });
+        st.push_event(&crate::events::Event { ts: i as u64, src: 0x0a63_000a, rule_id: 4, severity: 5, verdict: if i % 2 == 0 { 2 } else { 1 }, class: 0, dst: 0x5db8_d822, dport: 4444, proto: 0, sport: 0 });
     }
     let ex = hal::policy::Export { ip: [192, 168, 200, 10], port: 514, via: If::Wan, json: false };
     let mut cur = None;
@@ -1039,7 +1049,7 @@ pub fn siem_selftest() -> bool {
     let unrouted = !siem_export(&mut nic, &exm, &st, &mut cur_m, &mut ss) && ss.unrouted == 1 && cur_m.is_none();
     // a failed send is counted as lost and not retried
     nic.wan_ok = false;
-    st.push_event(&crate::events::Event { ts: 50, src: 0x0a63_000a, rule_id: 4, severity: 5, verdict: 2, class: 0, dst: 0, dport: 0 });
+    st.push_event(&crate::events::Event { ts: 50, src: 0x0a63_000a, rule_id: 4, severity: 5, verdict: 2, class: 0, dst: 0, dport: 0, proto: 0, sport: 0 });
     let lost = siem_export(&mut nic, &ex, &st, &mut cur, &mut ss) && ss.lost == 1 && siem_export(&mut nic, &ex, &st, &mut cur, &mut ss) && ss.lost == 1;
     let pass = b1 && b2 && b3 && json && unrouted && lost;
     arch_aarch64::_print(format_args!(
@@ -1167,6 +1177,10 @@ pub fn on_mgmt_frame(frame: &[u8], mgmt_ip: &[u8; 4], mgmt_mac: &[u8; 6], inside
         }
         return MgmtOut::Dropped;
     };
+    if home_held(&nbuf[..mm]) {
+        *ids_drop_in += 1;
+        return MgmtOut::Dropped;
+    }
     let oif = if in_if == nat::IF_ETH1 { If::Eth1 } else { If::Lan };
     let a = hal::policy::facts(&nbuf[..mm]).map(|p| pol.check(oif, Dir::Out, &p).0).unwrap_or(Act::Allow);
     if a != Act::Allow {
@@ -1251,13 +1265,43 @@ pub fn mgmt_selftest() -> bool {
         }
         None => false,
     };
+    // the client itself is held while its connection is open: here and on `wan4` the reply arrives before the hold and
+    // after it, and not during it
+    let wan = WanView { ip: [100, 64, 7, 9], mac: [0x02, 0x77, 0, 0, 0, 0x09], gw_mac: [0x02, 0x77, 0, 0, 0, 0x01], dns: [1, 1, 1, 1] };
+    let mut nic = FakeNic { t: 6, wan_up: true, wan, nexthop: None, mgmt: None, wan_ok: true, wan_n: 0, mgmt_n: 0, last: [0; 1600], last_len: 0 };
+    let n = frame4(6, [93, 184, 216, 34], 443, &[], &mut f);
+    let kw = nat::outbound_redirect(&f[..n], nat::IF_WIFI, &[10, 99, 0], None, &wan.ip, &wan.mac, &wan.gw_mac, &mut o, 6, &mut nst).unwrap_or(0);
+    let mut rw = [0u8; 400];
+    rw[..kw].copy_from_slice(&o[..kw]);
+    rw[0..6].copy_from_slice(&wan.mac);
+    rw[6..12].copy_from_slice(&wan.gw_mac);
+    rw[26..30].copy_from_slice(&o[30..34]);
+    rw[30..34].copy_from_slice(&o[26..30]);
+    rw[34..36].copy_from_slice(&o[36..38]);
+    rw[36..38].copy_from_slice(&o[34..36]);
+    rw[47] = 0x12; // SYN-ACK
+    let v6 = V6Us { wan_na: None, lan_up: false, lan_prefix: [0; 8], gua: [0; 16] };
+    let mut rej = RejWin::default();
+    let mut both = |want: bool| {
+        let m = on_mgmt_frame(&r[..k], &mgmt_ip, &mgmt_mac, [&ap, &lan], &node, true, &mut pol, &mut nst, &mut c, &mut ids, &mut nbuf, &mut mcbuf, 6);
+        let w = wan4(&rw[..kw], [&ap, &lan], &v6, &mut pol, &mut rej, &mut nst, &mut c, &mut nbuf, &mut nic);
+        if want { matches!(m, MgmtOut::ToWifi(_)) && matches!(w, Wan4::Deliver { eth1: false, .. }) } else { m == MgmtOut::Dropped && w == Wan4::Held }
+    };
+    let home = kw > 0 && both(true) && match crate::actions::add(crate::actions::Kind::HoldIp, crate::actions::Target::Ip(0x0a63_000a), 60) {
+        Some(id) => {
+            let d = both(false);
+            crate::actions::revoke(id) && d && both(true)
+        }
+        None => false,
+    };
+    let held = held && home;
     // `lan out` blocking that reply: dropped and counted on the lan column
     hal::policy::parse_policy(b"HQPOL1\nacl LAN-OUT seq 10 drop any any any\ninterface lan acl out LAN-OUT\n", &mut pol).ok();
     let lan_out = on_mgmt_frame(&r[..k], &mgmt_ip, &mgmt_mac, [&ap, &lan], &node, true, &mut pol, &mut nst, &mut c, &mut ids, &mut nbuf, &mut mcbuf, 7) == MgmtOut::Dropped
         && c.pol_drop[If::Lan as usize] == 1;
     let pass = to_mc && not_served && other_port && refused && replied && held && lan_out;
     arch_aarch64::_print(format_args!(
-        " [P-apcore-mgmt] {} — G0 step 4: the management inbound path (was inline in the AP loop): an admin's SYN to :443 -> the Mission Control node={} not served when MC is not on management={} another port not Mission Control={} `mgmt in` drop counted, MC never reached={} a reply to a flow routed out management -> un-NATed to its Wi-Fi client={} the same reply from a held address dropped (F3)={} `lan out` drop on that reply counted={}\n",
+        " [P-apcore-mgmt] {} — G0 step 4: the management inbound path (was inline in the AP loop): an admin's SYN to :443 -> the Mission Control node={} not served when MC is not on management={} another port not Mission Control={} `mgmt in` drop counted, MC never reached={} a reply to a flow routed out management -> un-NATed to its Wi-Fi client={} the same reply from a held address (F3), and for a held home address here and on the WAN, dropped={} `lan out` drop on that reply counted={}\n",
         if pass { "PASS" } else { "FAIL" }, to_mc, not_served, other_port, refused, replied, held, lan_out
     ));
     pass

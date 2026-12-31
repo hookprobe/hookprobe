@@ -68,6 +68,8 @@ pub struct BootBlock {
     /// M3.5e (`wifi-lend`): the worker's stack pointer inside `__smp_worker_el0_run` while its EL0 task runs, else 0.
     /// Worker only (assembly).
     pub lend_sp: u64, // 144
+    /// Written by the worker at its start: 1 = PAN is on there (`pan::state`), read back.
+    pub pan: AtomicU64, // 152
 }
 
 const ZERO_BLOCK: BootBlock = BootBlock {
@@ -90,7 +92,14 @@ const ZERO_BLOCK: BootBlock = BootBlock {
     s2_hcr: AtomicU64::new(0),
     restart: AtomicU64::new(0),
     lend_sp: 0,
+    pan: AtomicU64::new(0),
 };
+
+/// Under each worker stack: pages of its area that its own tables leave out. A stack that grows too far faults there (the
+/// worker's fault stub pushes nothing), instead of running into the job rings and the saved context.
+const STACK_GUARD: usize = 16 * 1024;
+#[repr(C, align(4096))]
+struct Guard([u8; STACK_GUARD]);
 
 /// Everything one worker core may write, in one page-aligned, page-multiple area (S1b): its boot
 /// block (first, so TPIDR_EL1 points at both), its two rings, its executive context and its stack.
@@ -103,7 +112,7 @@ struct CoreShared {
     ctx: core::mem::MaybeUninit<Ctx>,
     /// P1(a): the litmus lines core 0 and this worker share (inside the worker's own read-write area).
     litmus: heqk_worker::job::litmus::Area,
-    stack: [u8; STACK_SIZE], #[cfg(feature = "pcsample")] pcs: pcs::Pcs,
+    guard: Guard, stack: [u8; STACK_SIZE], #[cfg(feature = "pcsample")] pcs: pcs::Pcs,
 }
 
 static mut CORES: [CoreShared; MAX_CORES] = [const {
@@ -113,7 +122,7 @@ static mut CORES: [CoreShared; MAX_CORES] = [const {
         done: Ring::new(),
         ctx: core::mem::MaybeUninit::uninit(),
         litmus: heqk_worker::job::litmus::Area::new(),
-        stack: [0; STACK_SIZE], #[cfg(feature = "pcsample")] pcs: pcs::Pcs::new(),
+        guard: Guard([0; STACK_GUARD]), stack: [0; STACK_SIZE], #[cfg(feature = "pcsample")] pcs: pcs::Pcs::new(),
     }
 }; MAX_CORES];
 
@@ -203,6 +212,9 @@ extern "C" {
 #[no_mangle]
 extern "C" fn __smp_secondary_rust(block: *mut BootBlock, s2_vttbr: u64, s2_hcr: u64) -> ! {
     let b = unsafe { &*block };
+    #[cfg(not(any(feature = "lend", feature = "wifi-lend")))]
+    crate::pan::on(); // a lent core reads its task's pages at EL1 by design; every other worker never does
+    b.pan.store((crate::pan::state() == Some(true)) as u64, Ordering::Relaxed);
     b.s2_vttbr.store(s2_vttbr, Ordering::Relaxed);
     b.s2_hcr.store(s2_hcr, Ordering::Relaxed);
     let mpidr: u64;
@@ -424,7 +436,7 @@ pub unsafe fn start_core(idx: usize, mpidr: u64, challenge: u64, fault_test: boo
     b.ttbr0 = ttbr0;
     // KR-4: alignment checking OFF on every worker, explicitly (core 0's value is copied, and nothing else sets A):
     // the engine is built without strict-align and makes unaligned NEON loads, legal on Normal memory with A clear
-    b.sctlr = sctlr & !SCTLR_A;
+    b.sctlr = sctlr & !SCTLR_A | if cfg!(any(feature = "lend", feature = "wifi-lend")) { 1 << 23 } else { 0 }; // SPAN: no PAN there, also not after an exception
     b.vbar = core::ptr::addr_of!(__smp_worker_vectors) as u64; #[cfg(feature = "pcsample")] { b.vbar = pcs::vectors(); } #[cfg(feature = "lend")] { b.vbar = lend::vectors(); }
     b.challenge = challenge;
     b.fault_test = fault_test as u64;
@@ -437,6 +449,7 @@ pub unsafe fn start_core(idx: usize, mpidr: u64, challenge: u64, fault_test: boo
     b.far.store(0, Ordering::Relaxed);
     b.s2_vttbr.store(0, Ordering::Relaxed);
     b.s2_hcr.store(0, Ordering::Relaxed);
+    b.pan.store(0, Ordering::Relaxed);
     clean_to_poc(b as *const BootBlock as usize, core::mem::size_of::<BootBlock>());
 
     let entry = __smp_secondary_entry as *const () as usize as u64;
@@ -1345,7 +1358,8 @@ fn build_worker_tables(idx: usize) -> Option<u64> {
         }
         let ok = map_range(l1, text.0, text.1, TEXT)
             && map_range(l1, text.1, rodata_end, RODATA)
-            && map_range(l1, area, area + core::mem::size_of::<CoreShared>(), RW_DATA)
+            && map_range(l1, area, area + core::mem::offset_of!(CoreShared, guard), RW_DATA) // all but the guard under the stack
+            && map_range(l1, area + core::mem::offset_of!(CoreShared, stack), area + core::mem::size_of::<CoreShared>(), RW_DATA)
             && map_range(l1, window, window + core::mem::size_of::<Window>(), RODATA)
             && map_range(l1, GICD, GICD + PAGE, DEVICE)
             && map_range(l1, GICC, GICC + PAGE, DEVICE);
@@ -1355,6 +1369,33 @@ fn build_worker_tables(idx: usize) -> Option<u64> {
         core::arch::asm!("dsb ish", options(nostack)); // tables visible to the walker before CPU_ON
     }
     Some(l1 as u64)
+}
+
+/// True if worker `idx`'s own tables leave out every page of the guard under its stack and hold the stack above it.
+/// Read from the tables the core runs on (its TTBR0 as handed over), page by page.
+pub fn worker_guard_ok(idx: usize) -> bool {
+    if idx == 0 || idx >= MAX_CORES || block(idx).ttbr0 == 0 {
+        return false;
+    }
+    let leaf = |va: usize| {
+        let mut t = (block(idx).ttbr0 & ADDR) as *const u64;
+        for shift in [30, 21] {
+            let e = unsafe { core::ptr::read_volatile(t.add((va >> shift) & 511)) };
+            if e & DESC != DESC {
+                return e & 1 != 0;
+            }
+            t = (e & ADDR) as *const u64;
+        }
+        unsafe { core::ptr::read_volatile(t.add((va >> 12) & 511)) & 1 != 0 }
+    };
+    let area = unsafe { core::ptr::addr_of!(CORES[idx]) } as usize;
+    let (g, s) = (area + core::mem::offset_of!(CoreShared, guard), area + core::mem::offset_of!(CoreShared, stack));
+    s == g + STACK_GUARD && (g..s).step_by(PAGE).all(|va| !leaf(va)) && (s..s + STACK_SIZE).step_by(PAGE).all(leaf)
+}
+
+/// Worker `idx` reported PAN on when it started.
+pub fn worker_pan(idx: usize) -> bool {
+    idx > 0 && idx < MAX_CORES && block(idx).pan.load(Ordering::Relaxed) == 1
 }
 
 /// Tables used so far (diagnostics for the gate).
