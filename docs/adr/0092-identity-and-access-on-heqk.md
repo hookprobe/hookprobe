@@ -55,6 +55,11 @@ The code of step 3 does checking, sessions, roles and the order of writes in one
 Browsers do not accept a passkey for a bare address, so passkeys cannot replace the owner key at home. A synced passkey is enough for
 normal work; it is not enough for the highest NIST level, which needs a key that cannot leave its hardware.
 
+**All passkeys of our own service belong to one name: `hookprobe.com` (operator, 2026-12-31).** A passkey belongs to its name for good, so
+this is fixed before the first account. With the name of the whole domain a passkey works at every address under it, and a page can
+move. heqk still compares the exact address of the page: a touch from another address under that name is refused, and a foreign site
+gets nothing from the browser. Both were tried in a browser. A service of somebody else uses its own name.
+
 **The simplest way is the default (operator, 2026-12-30): any passkey does, also for an admin.** The page offers what the person's own
 phone or computer has: face, finger, or the PIN of the computer. A phone is not needed. The price: whoever takes over the account that
 copies an admin's passkeys between devices (Apple, Google, a password manager) can sign in as that admin.
