@@ -1,0 +1,13 @@
+{
+  "id": "dns-filter-bypass-refused",
+  "state": "review",
+  "claim": "HookProbe OS refuses an HTTPS connection to a name that the device's DNS filter blocks, unless it uses HTTP/3 or hides the name.",
+  "status": "Proven on hardware",
+  "evidence": [
+    {"file": "docs/design/metal-evidence/20261110-batch34-35.md", "ref": "DNS bypass to doubleclick.net refused", "shows": "hardware"},
+    {"file": "docs/design/metal-evidence/20261124-presoak-e2e-cand-e478bca62.md", "ref": "SNI block (rule 126)", "shows": "hardware"}
+  ],
+  "checked": "2026-12-31",
+  "never": ["cannot be bypassed", "blocks every way around"],
+  "about": "NAPSE"
+}
