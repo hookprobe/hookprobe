@@ -7,6 +7,9 @@ export default async function (t) {
   const text = async (sel) => (await page.locator(sel).first().innerText().catch(() => '')).replace(/\s+/g, ' ');
   const changed = [], listReads = [];
   page.on('request', (r) => { const p = new URL(r.url()).pathname; if (r.method() !== 'GET') changed.push(`${r.method()} ${p}`); if (p === '/api/detections') listReads.push(Date.now()); });
+  // The list of refused connections, as the device answered the page's own request for it.
+  let refusedList;
+  page.on('response', (r) => { if (new URL(r.url()).pathname === '/api/lan-access') refusedList = r.json().catch(() => null); });
   // What the device's stream says to the page, kept for the last check.
   await page.addInitScript(() => { window.__said = []; const Real = window.EventSource; window.EventSource = class extends Real { constructor(...a) { super(...a); this.addEventListener('update', (e) => window.__said.push(e.data)); } }; });
 
@@ -57,5 +60,8 @@ export default async function (t) {
   for (const e of during) { const n = ids([e]); if (n.some((x) => !known.has(x))) fresh++; for (const x of n) known.add(x); }
   const read = listReads.length - reads;
   ok(read <= fresh + 2, `follow the packet: the stream spoke ${during.length} times in 6 s, ${fresh} of them with a new detection, and the list was read ${read} time(s)`);
+  // Only an access point refuses and records, so QEMU holds no row. What is proved here is the route and the shape of its answer.
+  const blocked = (await refusedList)?.blocked;
+  ok(Array.isArray(blocked), `follow the packet: the device answers with its list of refused connections (${Array.isArray(blocked) ? `${blocked.length} rows` : 'no list'})`);
   ok(changed.length === 0, `follow the packet: nothing but reads${changed.length ? `: ${changed.join(', ')}` : ''}`);
 }

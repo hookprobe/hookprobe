@@ -349,6 +349,44 @@ export interface LiveFacts {
   wanIp?: string;
   /** e.g. "10.99.0.0/24": tells an inside address from an outside one. */
   lanCidr?: string;
+  /** Connections refused to private networks upstream, and when (epoch seconds, this page's clock) that list was read. */
+  refused?: { list: Refusal[]; at: number };
+}
+
+/** A row of `blocked` in `GET /api/lan-access`: what one device was refused, to one destination, port and protocol. */
+export interface Refusal {
+  /** Hardware address of the device that tried. */
+  device: string;
+  /** Its address at the last try. */
+  src?: string;
+  dst: string;
+  dport: number;
+  /** "tcp", "udp", "icmp" or "other". */
+  proto: string;
+  /** Packets, not connections. */
+  count: number;
+  first_seen_s_ago?: number;
+  last_seen_s_ago: number;
+}
+/** What names a refusal: the device keeps one row for each device, destination, port and protocol. */
+export const refusalId = (b: Pick<Refusal, 'device' | 'dst' | 'dport' | 'proto'>): string => `refused:${b.device}|${b.dst}|${b.dport}|${b.proto}`;
+const portOf = (b: Pick<Refusal, 'dport' | 'proto'>) => (b.proto === 'tcp' || b.proto === 'udp' ? b.dport : 0);
+const packets = (n: number) => `${n} ${n === 1 ? 'packet' : 'packets'}`;
+
+/** The refused connections in an answer of `/api/lan-access`; null when the device does not report them. A row that lacks a field is left out. */
+export function parseRefusals(raw: unknown): Refusal[] | null {
+  const list = raw && typeof raw === 'object' ? (raw as { blocked?: unknown }).blocked : null;
+  if (!Array.isArray(list)) return null;
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : null);
+  const out: Refusal[] = [];
+  for (const x of list as (Record<string, unknown> | null)[]) {
+    if (!x || typeof x !== 'object') continue;
+    const last = num(x.last_seen_s_ago), count = num(x.count), dport = num(x.dport);
+    if (typeof x.device !== 'string' || !x.device || typeof x.dst !== 'string' || !x.dst || typeof x.proto !== 'string' || last === null || count === null || dport === null) continue;
+    out.push({ device: x.device, src: typeof x.src === 'string' && x.src ? x.src : undefined, dst: x.dst, dport, proto: x.proto, count,
+      first_seen_s_ago: num(x.first_seen_s_ago) ?? undefined, last_seen_s_ago: last });
+  }
+  return out;
 }
 
 /** As `severityLabel` in api.ts, which cannot be loaded without Solid. */
@@ -533,6 +571,52 @@ export function docFromDetection(d: DetectionRow, f: LiveFacts): PathDoc {
   return doc;
 }
 
+/**
+ * A connection refused to a private network upstream (A-01; a row of `blocked` in `GET /api/lan-access`). `at`: when the list was read.
+ *
+ * Read in `apcore.rs`, `lanaccess.rs` and `hal/src/lanaccess.rs` on 2026-12-31: unless an exception covers it, the device drops a
+ * packet of one of its devices to a private network upstream and answers the sender at once. It keeps one row for each device,
+ * destination, port and protocol, with the number of packets and the first and the last time: at most 32 rows, in memory. A full
+ * list gives up the row tried longest ago, an exception takes away the rows it covers, and a restart empties the list. No record
+ * says that the answer to the sender was sent, so no way back is drawn.
+ */
+export function docFromRefusal(b: Refusal, f: LiveFacts, at: number): PathDoc {
+  const ip = b.src ?? '';
+  const id = refusalId(b);
+  const target = place(b.dst, portOf(b));
+  const who = ip ? deviceName(ip, f) : `Device ${b.device}`;
+  const last = at - b.last_seen_s_ago;
+  const first = b.first_seen_s_ago === undefined ? null : at - b.first_seen_s_ago;
+  const base = sourceNode(ip, f);
+  // The evidence graph knows a device by an IPv4 address; anything else is not looked up there.
+  const src: PathNode = { ...base, id: 'src', kind: 'device', title: who, sub: ip || 'Address not reported', graphId: /^\d+(\.\d+){3}$/.test(ip) ? base.graphId : undefined,
+    facts: [['Address at the last try', ip || NOT_REPORTED], ['Hardware address', b.device]] };
+  const nodes: PathNode[] = [src, gatewayNode(f), {
+    id: 'refusal', kind: 'check', title: 'Private network upstream', sub: 'Refused', group: 'gateway', stop: 'blocked',
+    facts: [['Decision', 'Refused. Private networks upstream are closed, and only the owner or a signed policy opens them.'], ['Heading for', target],
+      ['Protocol', b.proto === 'other' ? 'Another protocol than TCP, UDP or ping' : b.proto], ['Refused', `${packets(b.count)}. The device counts packets, not connections.`],
+      ['First tried', first === null ? NOT_REPORTED : stamp(first)], ['Last tried', stamp(last)],
+      ['What the sender gets', 'A refusal at once, by design. No record says that it was sent.'],
+      ['This list', 'At most 32 rows, kept in memory. A full list gives up the row tried longest ago, an exception takes away the rows it covers, and a restart empties it.']],
+  }];
+  // The row has two times of its own: the first packet and the last. The way in carries the first, the decision the last.
+  const seen = { id, evidence: 'observed' as const, confidence: null, source: 'Refused connections' };
+  return {
+    format: 'hookprobe.path/1', id, mode: 'live', title: `${who} to ${target}: refused`, proto: b.proto === 'other' ? 'Not TCP, UDP or ping' : b.proto,
+    source: ip || b.device, destination: target, nodes,
+    events: [
+      { ...seen, ts: first ?? last, from: 'src', to: 'gw', verb: 'sent to', why: `The device recorded packets of this device that it refused. The time is that of the ${first === null ? 'last' : 'first'} one.` },
+      { ...seen, ts: last, from: 'gw', to: 'refusal', verb: 'refused by', why: `The device recorded that it refused ${packets(b.count)} of this device to ${target} and did not pass ${b.count === 1 ? 'it' : 'them'} on. The time is that of the last one.` },
+    ],
+    related: ip ? f.detections.filter((d) => d.src_ip === ip && d.dst_ip === b.dst).slice(0, 8).map((d) => ({
+      id: d.id, label: parseRuleMsg(d.rule_msg).text, ts: d.ts, evidence: 'inferred' as const, why: 'Same device and destination. The device does not link the two.',
+    })) : [],
+    incidentId: ip ? incidentOf(ip, f) : null,
+    lastSeenText: `Last tried ${stamp(last)}`,
+    note: `The traffic was heading for ${target}. It was not passed on, so nothing is drawn after the decision.`,
+  };
+}
+
 /** What names a detection. Its number alone does not: the device gives the numbers out again after a restart. */
 export type Known = Pick<DetectionRow, 'ts'> & Partial<Pick<DetectionRow, 'rule_id' | 'src_ip' | 'dst_ip' | 'dst_port'>>;
 /** Before this (2020) the device had not set its clock yet and counts from 1970. */
@@ -580,7 +664,7 @@ export function keepFlows(prev: ReadonlyMap<string, KeptFlow>, rows: FlowRow[], 
   return out;
 }
 
-export interface PickRow { id: string; kind: 'Connection' | 'Detection'; ts: number; from: string; fromIp: string; to: string; proto: string; result: string; gone: boolean }
+export interface PickRow { id: string; kind: 'Connection' | 'Detection' | 'Refusal'; ts: number; from: string; fromIp: string; to: string; proto: string; result: string; gone: boolean }
 export interface PickFilter { device?: string; destination?: string; proto?: string; windowS?: number; text?: string; only?: ReadonlySet<string> }
 
 /** What can be followed right now, newest first. */
@@ -590,6 +674,9 @@ export function pickRows(f: LiveFacts, kept: ReadonlyMap<string, KeptFlow>, q: P
       to: place(row.dst_ip, row.dst_port), proto: row.proto, result: row.resp_bytes > 0 ? 'Answered' : 'No answer seen', gone })),
     ...f.detections.filter(namesSource).map((d): PickRow => { const r = parseRuleMsg(d.rule_msg); return { id: d.id, kind: 'Detection', ts: d.ts, from: whoOf(d, f), fromIp: d.src_ip,
       to: place(d.dst_ip, d.dst_port), proto: '', result: `${r.verdict === 'DROP' ? (isLimit(d, r.cls) ? 'Dropped' : 'Blocked') : r.verdict ? 'Let through' : 'Decision not reported'}: ${r.text}`, gone: false }; }),
+    // Its time is that of the last refused packet, counted back from the reading of the list.
+    ...(f.refused?.list ?? []).map((b): PickRow => ({ id: refusalId(b), kind: 'Refusal', ts: f.refused!.at - b.last_seen_s_ago, from: b.src ? deviceName(b.src, f) : `Device ${b.device}`, fromIp: b.src ?? '',
+      to: place(b.dst, portOf(b)), proto: b.proto === 'other' ? '' : b.proto, result: `Blocked: private network upstream, ${packets(b.count)}`, gone: false })),
   ];
   const text = (q.text ?? '').trim().toLowerCase();
   return rows.filter((r) => (!q.device || r.fromIp === q.device)
