@@ -415,7 +415,12 @@ impl<'a> Places<'a> {
     /// stays known (a later day, another user, that its device was erased). Of two numbers of one place the higher one is the newer one and stays.
     /// `false`, and nothing changes: it is damaged, contradicts what is there, is not below the mark, or has no room; so begin with the newest
     /// chapter. The limits do not apply, but the row counts for its device. The new places of the day begin at 0 again.
-    pub fn restore(&mut self, row: Row) -> bool {
+    ///
+    /// `goes`: the devices that are being erased, when the power went before that was done; otherwise `|_| false`. What they brought was brought by
+    /// nobody, from the first row on. Else a place that somebody needs again before [`Places::erase`] is saved with the erased device beside it, under
+    /// the key that stays.
+    pub fn restore(&mut self, row: Row, goes: impl Fn(u32) -> bool) -> bool {
+        let row = if row.by != 0 && row.by != NOBODY && goes(row.by) { Row { by: NOBODY, shared: true, ..row } } else { row };
         if row.number == 0 || row.number >= self.next {
             return false;
         }

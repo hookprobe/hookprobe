@@ -10,6 +10,7 @@
 import { type Component, For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
 import { cap } from '../store/capabilities';
 import { fetchJson } from '../store/api';
+import AddressUsers from './AddressUsers';
 import DeviceReach from './DeviceReach';
 import { EXPLAIN_CAP, STARTED_NOTE, ageS, connectionText, minuteText, parseGraphClock, nameText, othersText, parseExplain, sequencesToAsk, type NetworkHistory as History } from '../store/graphExplain';
 
@@ -90,6 +91,7 @@ const NetworkHistory: Component<{ related: string[] }> = (p) => {
               )}</For>
               <p class="pcard-note">{othersText(h.others)}{h.complete ? '' : ' The device could not give everything it holds.'}</p>
             </Show>
+            <AddressUsers address={h.address} device={h.device} />
           </div>
         )}</For>
         {/* one device: the detections of an incident have one source */}

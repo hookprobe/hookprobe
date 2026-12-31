@@ -826,10 +826,24 @@ that is being filled cannot be cleared, and old blocks stay on a disk until thei
    chapter still names a device that goes. The round writes the chapters anew under new keys, waits for the log, and overwrites the old keys.
 3. Delete the note. After a power cut before that, begin again at 2.
 
+**After a start with a note that is still open, the table is filled without those who go** (found by the Conductor, 2026-12-31). `Places::restore` asks who goes; what they brought was brought by nobody. K-NIR's refill did not do this: when somebody
+who stays needed such a place before the table had forgotten, its name was saved with the erased device's number beside it, under the key that stays. After the round an old block still said so. No name and no address that only
+the erased device used was readable. The test now does this after every second cut and looks for it in every block of the log that was ever written.
+
 Tried with two devices of the home together, with places that only these two used, and with one that scans; the power cut after 19 different numbers of steps each. With the keys that are left, nothing that only
 they used can be read in any page that was ever written, they are in no graph after the next start, and the others keep every place and every edge.
-*Limits:* the cipher of this test is not a real one (the Conductor's own test has one, and cuts at every write). The kernel's half of the keys is built since 2026-12-31 for the bench only (#3399, `os/kernel/kernel/src/hsdekeys.rs`); nothing calls it outside of its test. The note is not built. A round takes up to 14 days and a request
+*Limits:* the cipher of this test is not a real one (the Conductor's own test has one, and cuts at every write). The kernel's half of the keys is built since 2026-12-31 for the bench only (#3399, `os/kernel/kernel/src/hsdekeys.rs`); nothing calls it outside of its test. A round takes up to 14 days and a request
 waits for the next one, so a device is out of view at once and **no longer readable by the device within 28 days.**
+
+**The note, and all parts together** (2026-12-31, on a host). `neuro_core::leave` is the note: who asked and when, who goes in the round under way, 2,048 bytes, room for 120 devices. It lies on the disk twice. Two rules came out of its tests:
+- **The place to write first is the one that nobody needs.** With a fixed order, two power cuts one after the other can tear both.
+- **After a start, two places that differ are written once more.** Otherwise a device that is done stays in the second one.
+
+A note that cannot be read is never "nobody asked": the store then shows nothing until the owner has said it again.
+
+`os/neuro/graph-refill-check/tests/leave.rs` runs the Conductor's keeper with the table of place numbers and this note, on the Conductor's disk for tests, with a real cipher. Two devices are erased, the second one a day after the first, so in a round of its own. The power goes at each
+of the 333 writes of three weeks, in two ways, and up to twice more soon after: 1,909 cuts. After each, no key that is left opens anything about the two in any page of the log or a chapter that was ever written, the note's two places have forgotten them, and no event of the others is missing or without its name.
+*Not in it:* the kernel's feed and a real disk; old blocks of the note itself, which the kernel has to seal under a key that the round changes; the table "number, hardware address", whose row has to go as well.
 
 ### A6.3b · K-NIR's answer to "Follow the packet" (2026-12-29; A7 is withdrawn)
 
@@ -876,8 +890,8 @@ It is the graph as described here, observe only; no new kinds of edges, and not 
 |---|---|---|
 | The test of D10 that a walk with `Inferred` edges raises no alert and changes no verdict | **The sources are checked in CI since 2026-12-30** (below). A row in QEMU, with a real walk, the alert ring and the verdicts before and after, is still missing | HomePods |
 | The sweep of a full table, `explain` on a full table, reuse of a device's slot, many clients at once: on the CM5 | On a host and in QEMU only. The sweep needs a bench image with `graphtab` | HomePods |
-| Erasing one device: a route for the owner, over `CMD_FORGET` | Only the factory reset erases, and that erases everything. The route is written (HomePods, #1815) and not on main; the control in Mission Control is ready on a branch and comes after the route | HomePods |
-| `GET /api/graph/users` over `CMD_USERS`; protocol and source port of a detection (K2) | The page cannot say which other devices used an address, only how many | HomePods |
+| Erasing one device: a route for the owner, over `CMD_FORGET` | The route is in the kernel's pull request #3441 and not on `main` yet. Mission Control's button is on `main`, was compared with the route's code on 2026-12-31, and stays hidden until a device states `graph_forget` | HomePods |
+| `GET /api/graph/users` over `CMD_USERS`; protocol and source port of a detection (K2) | Both are in #3441. The page for the first is built ("Which devices used this address?", hidden until a device states `graph_users`), tested in a browser against a simulated device that answers as the route's code does; **not seen on a device** | HomePods |
 | The QUIC tap is not in the shipping image | A name over HTTP/3 is `Inferred` from the DNS answer, never said by the connection | HomePods, with check 3 |
 | Wired devices are not in the feed; `explain` takes IPv4 destinations only | For them "Network history" says that nothing is kept | HomePods |
 | `CMD_OUTCOME` has no sender (A3) | The learning record holds the owner's answers and not what happened after an action | HomePods |

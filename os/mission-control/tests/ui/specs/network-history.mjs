@@ -125,4 +125,39 @@ export default async function (t) {
   ok(await seen(reach.locator('text=The device did not answer. Press the button'), 5000) && (await reach.locator('li').count()) === 0 && await vis(reach.locator('button')), 'no walk: said so, with a way to try again');
   await device(true, { 6: { ...none, device: null } });
   ok(await seen(card.locator('text=cannot tell which device'), 5000) && !(await vis(reach)), 'a device that the graph does not know has no button');
+
+  // which devices used the address: only where the device states graph_users, and only when asked
+  const usersOf = card.locator('[data-address-users]');
+  await device(true, { 8: full });
+  ok(await seen(card.locator('[data-address="203.0.113.9"]'), 5000) && !(await vis(usersOf)), 'a device without the route: no button');
+  let who = [], lists = null;
+  const user = (d, how, last_s, count, mac = `02:00:00:00:00:0${d}`) => ({ device: d, mac, how, first_h: 0, last_s, count });
+  const withUsers = async () => {
+    who = [];
+    await device(true, { 8: full });
+    await page.route('**/api/capabilities', (r) => r.fulfill(json({ source: 'manifest', schema: 2, granted: ['ids'], graph_explain: true, graph_users: true, denied: {} })));
+    await page.route('**/api/devices*', (r) => r.fulfill(json({ count: 2, devices: [{ id: 1, ip: '10.0.0.7', mac: '02:00:00:00:00:03', hostname: 'laptop' }, { id: 2, ip: '10.0.0.8', mac: '02:00:00:00:00:04', hostname: 'host-4', label: '<img src=x>' }] })));
+    await page.route('**/api/graph/users*', (r) => { who.push(new URL(r.request().url()).search); return lists ? r.fulfill(json(lists)) : r.fulfill(json({}, 503)); });
+    await go(`/investigate/incident/?id=${encodeURIComponent(ID)}`, 1800);
+    await seen(usersOf, 5000);
+  };
+  const items = (title) => usersOf.locator(`[data-users="${title}"] li`).allInnerTexts();
+  lists = { now_s: 5000, users: [user(3, ['tcp'], 4600, 12), user(4, ['tcp', 'udp'], 4700, 2), user(5, ['udp'], 4500, 1)], users_total: 3,
+    names: [{ id: 'd1', class: 'inferred', last_s: 4700, name: 'example.net', users: [user(6, ['asked'], 4700, 3, null)], users_total: 1 }], names_total: 1, complete: true };
+  await withUsers();
+  ok(await vis(usersOf.locator('button', { hasText: 'Which devices used this address?' })) && who.length === 0, 'one button for the address, and nothing is asked before it is pressed');
+  await usersOf.locator('button').click();
+  await seen(usersOf.locator('li').first(), 5000);
+  const got = await items('Started a connection to it');
+  ok(who.join() === '?address=203.0.113.9' && got.length === 3, `the address is asked for, once (${who})`);
+  ok(/^<img src=x>: TCP and UDP, 2 times, last at \d\d:\d\d$/.test(got[0]) && (await usersOf.locator('img').count()) === 0, `the owner's name for the device, the newest first, never markup (“${got[0]}”)`);
+  ok(/^laptop \(the device of this detection\): TCP, 12 times, last at/.test(got[1]) && /^02:00:00:00:00:05: UDP, once, at/.test(got[2]), `the detection's own device is marked, one without a name has its hardware address (“${got[1]}”, “${got[2]}”)`);
+  ok(/^A device that is no longer known: 3 times/.test((await items('Asked for example.net'))[0]) && await vis(usersOf.locator('text=may have reached it at another address')), 'who only asked for the name stands apart');
+  ok(!/connected/.test(await usersOf.innerText()) && !(await vis(usersOf.locator('text=devices can be missing'))), 'a first packet is not called a connection made');
+  lists = { now_s: 5000, users: [], users_total: 4, names: [], names_total: 0, complete: false };
+  await withUsers(); await usersOf.locator('button').click();
+  ok(await seen(usersOf.locator('text=None in the part that came.'), 5000) && await vis(usersOf.locator('text=devices can be missing here')) && !(await vis(usersOf.locator('text=No device on this network'))), 'a cut list is not called "no device"');
+  lists = null;
+  await withUsers(); await usersOf.locator('button').click();
+  ok(await seen(usersOf.locator('text=The device did not answer. Press the button'), 5000) && await vis(usersOf.locator('button')), 'no answer: said so, with a way to try again');
 }

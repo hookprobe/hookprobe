@@ -220,3 +220,55 @@ export function addressesText(r: Reached): string {
   if (!r.complete) return what;   // a name may be in the part that did not come
   return `${what} ${r.addresses === 1 ? 'No name is known for it.' : r.unnamed === r.addresses ? 'No name is known for any of them.' : `For ${r.unnamed} of them no name is known.`}`;
 }
+
+/** `/api/capabilities` states it where `GET /api/graph/users` is there. */
+export const USERS_CAP = 'graph_users';
+
+/** One device that used an address or asked for a name. `mac`: null when the device cannot say any more which one it was. */
+export interface AddressUser { device: number; mac: string | null; how: string; count: number | null; last: number | null }
+/** The name's own lookups: a device that asked for it did not have to connect. */
+export interface NameUsers { name: string; inferred: boolean; users: AddressUser[] }
+export interface AddressUsers {
+  connected: AddressUser[];
+  names: NameUsers[];
+  /** False when a list was cut, a name cannot be shown, or a part of the graph did not answer. */
+  complete: boolean;
+  now: number | null;
+}
+
+const MAC = /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/;
+/** null: this list was not answered. The newest first. */
+function usersOf(raw: Record<string, unknown>, asked: boolean): { users: AddressUser[]; all: boolean } | null {
+  const total = num(raw.users_total);
+  if (total === null || !Array.isArray(raw.users)) return null;
+  const users: AddressUser[] = [];
+  for (const u of arr(raw.users)) {
+    const device = slotOf(u.device), how = Array.isArray(u.how) ? u.how : [];
+    const ways = asked ? how.filter((x) => x === 'asked') : how.filter((x) => x === 'tcp' || x === 'udp').map((x) => String(x).toUpperCase());
+    if (device === null || ways.length === 0 || users.some((x) => x.device === device)) continue;
+    users.push({ device, mac: typeof u.mac === 'string' && MAC.test(u.mac) ? u.mac : null, how: asked ? '' : ways.join(' and '), count: num(u.count), last: num(u.last_s) });
+  }
+  return { users: users.sort((a, b) => (b.last ?? -1) - (a.last ?? -1)), all: users.length === total };
+}
+
+/** `GET /api/graph/users?address=`: which devices of this network used the address, and which asked for a name it was reached under.
+ *  null when the graph did not say who connected: then nothing here may say "no device". */
+export function parseUsers(raw: unknown): AddressUsers | null {
+  const r = obj(raw), own = usersOf(r, false);
+  if (!own) return null;
+  let complete = r.complete === true && own.all;
+  const names: NameUsers[] = [];
+  for (const n of arr(r.names)) {
+    const list = usersOf(n, true);
+    if (!list || typeof n.name !== 'string' || !NAME.test(n.name) || n.name_cut === true || (n.class !== 'observed' && n.class !== 'inferred')) { complete = false; continue; }
+    complete &&= list.all;
+    names.push({ name: n.name, inferred: n.class === 'inferred', users: list.users });
+  }
+  return { connected: own.users, names, complete, now: num(r.now_s) };
+}
+
+/** "TCP, 12 times, last at 19:02" · for a question for a name: "3 times, last at 19:02". '' when nothing can be said. */
+export function userText(u: AddressUser, at = ''): string {
+  const parts = [u.how, often(u.count)].filter(Boolean).join(', ') + lastAt(u.count, at);
+  return parts.replace(/^, /, '');
+}

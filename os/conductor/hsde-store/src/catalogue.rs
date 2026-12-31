@@ -18,6 +18,9 @@
 //! then is anything removed. Whatever the head does not lead to is removed at the next start. This holds even on a disk that keeps
 //! only some first part of the writes; HPSF keeps all or none.
 //!
+//! **A long write can be split** ([`Catalogue::ahead`]): the pages of new chapters, a few in each step, so that an alert can be saved in between.
+//! They may last before anything leads to them. A start removes them, and never uses their names again.
+//!
 //! **Encryption** is around this ([`crate::seal`]): each page is sealed under its name, so that one cannot stand in for another. A name
 //! is used again only if what had it never lasted; so it must not serve as a nonce.
 //!
@@ -35,6 +38,7 @@
 
 use crate::chapter::{places_at, Body, Chapter, Place, PLACE};
 use crate::named::{self, Named};
+use crate::keeper::TENANTS;
 use crate::log::{get, named, put, u32_at, u64_at, Got, Page, PAGE};
 use crate::seal::DATA;
 use crate::segment::Times;
@@ -242,6 +246,28 @@ pub struct Catalogue<const N: usize> {
     /// When the last chapters were sealed, or the catalogue was begun.
     at: Option<u64>,
     stale: bool,
+    /// Pages of new chapters that are written, under the next names, and a sum of what is in them. How many names they have.
+    ahead: Ahead,
+}
+#[derive(Clone, Copy, Default)]
+struct Ahead {
+    pages: u64,
+    sum: u64,
+    names: u64,
+}
+
+/// Of the first `pages` of these chapters. It only has to notice when somebody gives other bytes than before.
+fn sum(new: &[(u16, &[u8])], pages: u64) -> u64 {
+    let mix = |h: u64, v: u64| (h ^ v).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(29);
+    parts(new).take(usize::try_from(pages).unwrap_or(usize::MAX)).fold(0, |h, (i, tenant, page, part)| {
+        let (words, rest) = part.as_chunks::<8>();
+        let h = [i, tenant.into(), page, part.len() as u64].into_iter().fold(h, mix);
+        words.iter().map(|w| u64::from_le_bytes(*w)).chain(rest.iter().map(|b| u64::from(*b))).fold(h, mix)
+    })
+}
+/// All pages of these chapters: which chapter, its tenant, which page, its bytes.
+fn parts<'b>(new: &'b [(u16, &'b [u8])]) -> impl Iterator<Item = (u64, u16, u64, &'b [u8])> {
+    (0..).zip(new).flat_map(|(i, (tenant, bytes))| (0..).zip(bytes.chunks(DATA)).map(move |(page, part)| (i, *tenant, page, part)))
 }
 
 impl<const N: usize> Catalogue<N> {
@@ -256,11 +282,12 @@ impl<const N: usize> Catalogue<N> {
     }
     /// One that was not opened yet. It refuses every change until [`Catalogue::load`] went well.
     pub const fn empty() -> Self {
-        Catalogue { room: 0, rows: [Row::NONE; N], len: 0, list: 0, next: 1, sealed: 0, at: None, stale: true }
+        Catalogue { room: 0, rows: [Row::NONE; N], len: 0, list: 0, next: 1, sealed: 0, at: None, stale: true, ahead: Ahead { pages: 0, sum: 0, names: 0 } }
     }
     /// As [`Catalogue::open`], in the memory that this one has, and as often as needed. After an error it has no chapters and refuses every change.
     pub fn load<S: Shelf>(&mut self, shelf: &mut S, room: u64, now: Option<u64>) -> Result<(), CatalogueError<S::Error>> {
         (self.room, self.len, self.list, self.next, self.sealed, self.at, self.stale) = (room, 0, 0, 1, 0, now, true);
+        self.ahead = Ahead::default();
         let done = self.fill(shelf);
         match done {
             Ok(()) => self.stale = false,
@@ -305,6 +332,16 @@ impl<const N: usize> Catalogue<N> {
         if !self.sound() {
             return Err(Damaged);
         }
+        // what was written ahead has lasted, so its names are not used again: the head has to say so before it is removed. The list goes with the head,
+        // as always, so that both have the same key
+        let (mut last, mut at) = (0, self.next - 1);
+        while let Some(thing) = shelf.after(at)? {
+            (last, at) = (if thing < u64::MAX / 4 { thing } else { last }, thing);
+        }
+        if last > 0 {
+            self.next = last + 1;
+            return self.write(shelf);
+        }
         if self.sweep(shelf)? {
             shelf.commit()?;
         }
@@ -326,6 +363,51 @@ impl<const N: usize> Catalogue<N> {
     /// Pages that the chapters use.
     pub fn pages(&self) -> u64 {
         self.rows().iter().map(Row::pages).sum()
+    }
+
+    /// Write some pages of the chapters that [`Catalogue::add`] or [`Catalogue::replace`] gets next, each with its tenant and in the same order.
+    /// Call it until it says `true`: it had nothing left to write. The change itself then writes only the list and the head.
+    ///
+    /// Other changes may come in between, and other bytes: then it begins again, or the change writes everything itself.
+    pub fn ahead<S: Shelf>(&mut self, shelf: &mut S, new: &[(u16, &[u8])], pages: u64) -> Result<bool, CatalogueError<S::Error>> {
+        self.fresh()?;
+        self.same(new);
+        let all = parts(new).count() as u64;
+        let (from, to) = (self.ahead.pages, all.min(self.ahead.pages.saturating_add(pages)));
+        if from < to {
+            self.stale = true;
+            self.pages_to(shelf, new, to)?;
+            shelf.commit()?;
+            self.stale = false;
+            self.ahead = Ahead { pages: to, sum: sum(new, to), names: new.len() as u64 };
+        }
+        Ok(from >= all)
+    }
+    /// What is written ahead stays when it is the beginning of these. Otherwise its names are not used again, and the next change removes it.
+    fn same(&mut self, new: &[(u16, &[u8])]) {
+        let a = self.ahead;
+        if a.pages > 0 && (a.names != new.len() as u64 || a.sum != sum(new, a.pages)) {
+            self.next += a.names;
+            self.ahead = Ahead::default();
+        }
+    }
+    /// Those that are not written ahead, up to this one.
+    fn pages_to<S: Shelf>(&mut self, shelf: &mut S, new: &[(u16, &[u8])], to: u64) -> Result<(), S::Error> {
+        for (_, (i, tenant, page, part)) in (0..to).zip(parts(new)).skip(usize::try_from(self.ahead.pages).unwrap_or(usize::MAX)) {
+            let mut b = [0; PAGE];
+            b.iter_mut().zip(part).for_each(|(to, x)| *to = *x);
+            shelf.put(self.next + i, page, Some(tenant), &b)?;
+        }
+        Ok(())
+    }
+    /// All pages of the new chapters. The first one's name; the others follow.
+    fn put<S: Shelf>(&mut self, shelf: &mut S, new: &[(u16, &[u8])]) -> Result<u64, S::Error> {
+        self.same(new);
+        self.pages_to(shelf, new, u64::MAX)?;
+        let first = self.next;
+        self.next += new.len() as u64;
+        self.ahead = Ahead::default();
+        Ok(first)
     }
 
     /// Keep the next chapter of each tenant, all of the same pages of the log, with their bytes. A tenant that has chapters must be
@@ -354,8 +436,12 @@ impl<const N: usize> Catalogue<N> {
             self.keep(|r| r.tenant != most || r.to != goes.to || (goes.loud && !r.loud));
             gone += before - self.len;
         }
-        for (c, bytes) in new {
-            let row = Row { thing: self.put(shelf, c.tenant, bytes)?, tenant: c.tenant, sources: c.sources, from: c.from, to, len: bytes.len() as u64, first: c.first, end: c.end, since: self.at, times: times(bytes), loud: c.loud };
+        let mut bytes: [(u16, &[u8]); 2 * TENANTS] = [(0, &[]); 2 * TENANTS];
+        let bytes = bytes.get_mut(..new.len()).ok_or(Room)?;
+        bytes.iter_mut().zip(new).for_each(|(to, (c, b))| *to = (c.tenant, b));
+        let first = self.put(shelf, bytes)?;
+        for (thing, (c, bytes)) in (first..).zip(new) {
+            let row = Row { thing, tenant: c.tenant, sources: c.sources, from: c.from, to, len: bytes.len() as u64, first: c.first, end: c.end, since: self.at, times: times(bytes), loud: c.loud };
             *self.rows.get_mut(self.len).ok_or(Room)? = row;
             self.len += 1;
         }
@@ -389,7 +475,7 @@ impl<const N: usize> Catalogue<N> {
             return Err(Room);
         }
         self.stale = true;
-        let thing = self.put(shelf, tenant, bytes)?;
+        let thing = self.put(shelf, &[(tenant, bytes)])?;
         if let Some(r) = self.rows.get_mut(i) {
             *r = Row { thing, first, len: bytes.len() as u64, times: times(bytes), ..*r };
         }
@@ -399,15 +485,7 @@ impl<const N: usize> Catalogue<N> {
     /// The same chapters, with the list and the head written once more: under the newer key ([`crate::round`]).
     pub fn renew<S: Shelf>(&mut self, shelf: &mut S) -> Result<(), CatalogueError<S::Error>> {
         self.fresh()?;
-        self.stale = true;
-        if self.sealed == 0 {
-            // no chapter yet, so no list either
-            shelf.put(0, 0, None, &self.head())?;
-            shelf.commit()?;
-            self.stale = false;
-            return Ok(());
-        }
-        self.finish(shelf)
+        self.write(shelf)
     }
 
     /// The bytes of a chapter into `out`. [`Damaged`](CatalogueError::Damaged) when they are not all there: leave that chapter out of
@@ -485,19 +563,22 @@ impl<const N: usize> Catalogue<N> {
         })
     }
 
-    fn put<S: Shelf>(&mut self, shelf: &mut S, tenant: u16, bytes: &[u8]) -> Result<u64, S::Error> {
-        let thing = self.next;
-        self.next += 1;
-        for (page, part) in (0..).zip(bytes.chunks(DATA)) {
-            let mut b = [0; PAGE];
-            b.iter_mut().zip(part).for_each(|(to, x)| *to = *x);
-            shelf.put(thing, page, Some(tenant), &b)?;
+    fn write<S: Shelf>(&mut self, shelf: &mut S) -> Result<(), CatalogueError<S::Error>> {
+        self.stale = true;
+        if self.sealed > 0 {
+            return self.finish(shelf);
         }
-        Ok(thing)
+        // no chapter yet, so no list either
+        self.same(&[]);
+        shelf.put(0, 0, None, &self.head())?;
+        self.sweep(shelf)?;
+        shelf.commit()?;
+        self.stale = false;
+        Ok(())
     }
-
     /// The list, the head, and only then the removals.
     fn finish<S: Shelf>(&mut self, shelf: &mut S) -> Result<(), CatalogueError<S::Error>> {
+        self.same(&[]);
         self.list = self.next;
         self.next += 1;
         for (page, rows) in (0..).zip(self.rows().chunks(PER_PAGE)) {

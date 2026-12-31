@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseExplain, detSequence, sequencesToAsk, connectionText, nameText, othersText, STARTED_NOTE, ageS, minuteText, parseGraphClock, reachedFrom, nextPart, addressesText } from '../../src/store/graphExplain.ts';
+import { parseUsers, userText, parseExplain, detSequence, sequencesToAsk, connectionText, nameText, othersText, STARTED_NOTE, ageS, minuteText, parseGraphClock, reachedFrom, nextPart, addressesText } from '../../src/store/graphExplain.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const rec = (o: object) => ({ hop: 'own', class: 'observed', confidence_permille: 950, from: 'a1', to: 'b2', port: 0, count: 1, last_s: 10, ...o });
@@ -185,4 +185,26 @@ test('nobody looked: today’s answer and the announced one read the same', () =
   }
   assert.equal(parseExplain(announced)!.others, null, 'then no number of other devices is told');
   assert.equal(parseExplain({ ...bare, device: 3 })!.answered, false, 'a device that is named and no numbers: the graph server did not answer');
+});
+
+test('which devices used an address', () => {
+  const u = (device: number, how: string[], last_s: number, count = 1, mac: string | null = `02:00:00:00:00:0${device}`) => ({ device, mac, how, first_h: 0, last_s, count });
+  const answer = { now_s: 100, users: [u(1, ['tcp'], 50, 12), u(2, ['tcp', 'udp'], 60)], users_total: 2,
+    names: [{ id: 'a', class: 'inferred', last_s: 60, name: 'cdn.example.net', users: [u(3, ['asked'], 55, 2, null)], users_total: 1 }], names_total: 1, complete: true };
+  const a = parseUsers(answer)!;
+  assert.deepEqual(a.connected.map((x) => [x.device, x.how, x.count]), [[2, 'TCP and UDP', 1], [1, 'TCP', 12]], 'the newest first');
+  assert.deepEqual([a.names[0].name, a.names[0].inferred, a.names[0].users[0].mac, a.complete, a.now], ['cdn.example.net', true, null, true, 100]);
+  assert.equal(userText(a.connected[1], '19:02'), 'TCP, 12 times, last at 19:02');
+  assert.equal(userText(a.names[0].users[0], '19:02'), '2 times, last at 19:02');
+  assert.equal(userText({ ...a.names[0].users[0], count: null }, '19:02'), 'last at 19:02');
+
+  const complete = (x: object) => parseUsers({ ...answer, ...x })!.complete;
+  assert.equal(parseUsers({ ...answer, users: [], users_total: null }), null, 'the graph did not say who connected: that is not “nobody”');
+  assert.equal(parseUsers({ error: 'x' }), null);
+  assert.equal(complete({ complete: false }), false);
+  assert.equal(complete({ users_total: 3 }), false, 'a list shorter than its own total');
+  assert.equal(complete({ users: [u(1, ['tcp'], 1), u(2, ['new'], 1)] }), false, 'a way this page does not know');
+  assert.equal(complete({ names: [{ ...answer.names[0], name: '<b>' }] }), false, 'a name that cannot be shown');
+  assert.equal(complete({ names: [{ ...answer.names[0], users_total: null }] }), false);
+  assert.equal(parseUsers({ ...answer, users: [u(1, ['tcp'], 1, 1, '<img src=x>')], users_total: 1 })!.connected[0].mac, null);
 });

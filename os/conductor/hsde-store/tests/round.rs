@@ -157,7 +157,7 @@ impl Life {
     /// One round to its end or until the power goes. How many steps, and how often the log had to be cleared.
     fn round(&mut self, tenants: &[u16], gone: &Goes) -> Result<(usize, usize), ()> {
         let mut m = Room::new();
-        let mut round = Round::begin(&mut self.log, &mut self.d, tenants).map_err(|_| ())?;
+        let mut round = Round::begin_for(&mut self.log, &mut self.d, tenants, |t| gone.any(t)).map_err(|_| ())?;
         let (mut steps, mut cleared) = (0, 0);
         loop {
             steps += 1;
@@ -250,13 +250,13 @@ fn nothing_about_them_can_be_opened() {
         let (chapters, logs) = (on_the_disk(&mut l.d, &gone).0, in_old_logs(&mut l.d, &gone, RING));
         assert!(chapters > 300 && logs > 300, "they were there: {chapters} {logs}");
         l.kept.retain(|k, d| !gone.device(k.0, *d));
-        // one tenant alone: the other's chapters are not touched
-        let tenants: &[u16] = if seed % 3 == 0 { &[1] } else { &[1, 2] };
+        // one tenant alone, or nobody of the other goes: its chapters and its key are not touched
+        let tenants: &[u16] = if seed % 6 == 0 { &[1] } else { &[1, 2] };
         let things = |l: &Life| l.c.rows().iter().filter(|r| r.tenant == 2).map(|r| r.thing).collect::<Vec<_>>();
         let other = things(&l);
         let (s, w) = l.round(tenants, &gone).unwrap();
         (steps, waits) = (steps + s, waits + w);
-        assert_eq!(things(&l)[..other.len()] == other, tenants.len() == 1);
+        assert_eq!(things(&l)[..other.len()] == other, seed % 3 == 0);
         check(&mut l, &gone, &before);
         // the next round, for others
         let more = Goes(&gone.0 | &[(2, 4)].into());
@@ -271,7 +271,9 @@ fn nothing_about_them_can_be_opened() {
 /// The power goes at every single write and every change of a key, and once more in the round that goes on.
 #[test]
 fn cut_off_anywhere() {
-    let gone = Goes([(1, 3), (2, 2)].into());
+    std::thread::scope(|s| [[(1, 3), (2, 2)].into(), [(1, 3)].into()].map(|g| s.spawn(|| cuts(Goes(g)))).map(|t| t.join().unwrap()));
+}
+fn cuts(gone: Goes) {
     let whole = {
         let mut l = weeks(77);
         l.kept.retain(|k, d| !gone.device(k.0, *d));
@@ -279,7 +281,7 @@ fn cut_off_anywhere() {
         l.round(&[1, 2], &gone).unwrap();
         l.power().done.get() - from
     };
-    assert!(whole > 60, "{whole}");
+    assert!(whole > 50, "{whole}");
     let part = whole.div_ceil(8);
     let again = std::thread::scope(|s| {
         let all: Vec<_> = (0..8).map(|t| {
@@ -497,6 +499,25 @@ fn go(l: &mut Life, tenants: &[u16], gone: &Goes) -> Step {
             end => return end,
         }
     }
+}
+
+/// A chapter becomes too old while it is written anew.
+#[test]
+fn it_goes_while_it_is_written() {
+    let mut l = weeks(5);
+    let gone = Goes([(1, 3)].into());
+    let mut m = Room::new();
+    let mut round = Round::begin(&mut l.log, &mut l.d, &[1, 2]).unwrap();
+    while !round.writing() {
+        assert_eq!(round.step(&mut l.c, &l.log, &mut l.d, &gone, &mut m.memory()).unwrap(), Step::More);
+    }
+    let first = l.c.rows()[0].to;
+    let next = l.c.rows().iter().find(|r| r.to > first).and_then(|r| r.since).unwrap();
+    assert!(l.c.age(&mut l.d, next, 1).unwrap() > 0 && l.c.rows().iter().all(|r| r.to > first));
+    assert_eq!(round.step(&mut l.c, &l.log, &mut l.d, &gone, &mut m.memory()).unwrap(), Step::More);
+    assert!(!round.wrote() && !round.writing());
+    while round.step(&mut l.c, &l.log, &mut l.d, &gone, &mut m.memory()).unwrap() == Step::More {}
+    assert!(!l.c.rows().is_empty());
 }
 
 #[test]
