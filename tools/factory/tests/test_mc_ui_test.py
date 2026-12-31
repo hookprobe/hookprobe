@@ -182,6 +182,10 @@ class Fixture(unittest.TestCase):
         for line in ("test.skip('later', () => { assert.ok(health); });", "test.only('x', () => {});", "test.todo('y');",
                      "test('z', { skip: true }, () => {});", "test('z', { todo: true }, () => {});"):
             self.assertEqual(self.failing(self.judge(GOOD + line + "\n")), ["asserts"], line)
+        for line in ("test('z', { only: true }, () => {});", "test('z', { only }, () => {}); const o = { only : 1 };",
+                     "test('z', { skip: new Set() }, () => {});", "test('z', { only: newer }, () => {});"):
+            self.assertEqual(self.failing(self.judge(GOOD + line + "\n")), ["asserts"], line)
+        self.assertEqual(self.failing(self.judge(GOOD + "const f = { only: new Set(['a']) };\n")), [])   # a filter of the tested code
 
     def test_inert(self):
         for line in ("process.exit(0);", "const e = process.env.HOME;", "globalThis.fetch = null;", "await fetch('/api');",
