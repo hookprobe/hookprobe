@@ -1,13 +1,14 @@
 {
   "id": "new-devices-wait",
-  "state": "draft",
-  "claim": "HookProbe OS can keep a new device to the internet only, or hold it back, until you approve it.",
+  "state": "review",
+  "claim": "When HookProbe OS is your router, you can keep new devices on internet-only access, or in quarantine, until you approve them.",
   "status": "Tested in QEMU",
   "evidence": [
     {"file": "os/kernel/validate.sh", "ref": "[P-newdev] PASS", "shows": "qemu"},
-    {"file": "os/kernel/validate.sh", "ref": "[P-newdev-fwd] PASS", "shows": "qemu"}
+    {"file": "os/kernel/validate.sh", "ref": "[P-newdev-fwd] PASS", "shows": "qemu"},
+    {"file": "os/mission-control/src/components/NewDevicesChange.tsx", "ref": "Quarantine, until you approve it", "shows": "code"}
   ],
   "checked": "2026-12-31",
-  "never": ["on by default", "you switch it on in Mission Control", "no unknown device gets in"],
+  "never": ["on by default", "no unknown device gets in", "no device gets in without your approval", "a device in quarantine is completely cut off", "every new device gets full access to your network"],
   "about": "HookProbe OS"
 }
