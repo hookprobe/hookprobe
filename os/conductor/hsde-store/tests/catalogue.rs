@@ -395,6 +395,44 @@ fn a_damaged_catalogue() {
 }
 
 /// The log does not write over what no chapter has.
+/// The same memory is used again after an error, and until then it has nothing and takes nothing.
+#[test]
+fn loaded_again_in_place() {
+    let mut d = Disk::default();
+    let mut c = C::empty();
+    assert_eq!((add(&mut c, &mut d, 5, None, &[(1, 100)]), c.rows().len(), c.sealed()), (Err(CatalogueError::Reopen), 0, 0));
+    assert!(d.things.is_empty());
+    c.load(&mut d, 20, Some(7)).unwrap();
+    for to in [5, 9, 12] {
+        add(&mut c, &mut d, to, Some(to), &[(1, 5_000), (2, 100)]).unwrap();
+    }
+    let good = d.things.clone();
+    let (rows, sealed, at) = (c.rows().to_vec(), c.sealed(), c.at());
+    assert!(rows.len() == 6 && sealed == 12);
+    for page in good.keys().copied().collect::<Vec<_>>() {
+        d.things = good.clone();
+        d.things.get_mut(&page).unwrap()[3] ^= 1;
+        let (here, other) = (c.load(&mut d, 20, None), C::open(&mut d, 20, None).map(|c| c.rows().to_vec()));
+        match other {
+            Ok(r) => assert!(here.is_ok() && c.rows() == r),
+            Err(e) => {
+                assert_eq!((here, c.rows().len(), c.sealed()), (Err(e), 0, 0));
+                assert_eq!((add(&mut c, &mut d, 15, None, &[(1, 100), (2, 100)]), c.age(&mut d, u64::MAX, 1), c.renew(&mut d)), (Err(CatalogueError::Reopen), Err(CatalogueError::Reopen), Err(CatalogueError::Reopen)));
+            }
+        }
+    }
+    d.things = good;
+    c.load(&mut d, 20, None).unwrap();
+    assert_eq!((c.rows(), c.sealed(), c.at()), (&rows[..], sealed, at));
+    add(&mut c, &mut d, 15, None, &[(1, 100), (2, 100)]).unwrap();
+    // and for a new disk
+    let (mut new, mut other) = (Disk::default(), Disk::default());
+    c.load(&mut new, 20, Some(3)).unwrap();
+    C::open(&mut other, 20, Some(3)).unwrap();
+    assert!(new.things == other.things && c.rows().is_empty());
+    add(&mut c, &mut new, 5, None, &[(1, 100)]).unwrap();
+}
+
 #[test]
 fn the_log_keeps_what_is_held() {
     #[derive(Default)]
