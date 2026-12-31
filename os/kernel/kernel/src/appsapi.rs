@@ -49,11 +49,24 @@ struct Host {
 }
 static mut HOST: Option<Host> = None;
 
+/// A program that runs, with what it keeps.
+pub struct Running {
+    pub program: &'static mut crate::apps::Program,
+    kept: &'static mut crate::appsdata::Kept,
+    dev: &'static mut dyn BlockDev,
+}
+impl Running {
+    pub fn call(&mut self, cmd: u32, input: &[u8]) -> crate::apps::Answer {
+        crate::appsdata::call(self.program, self.kept, &mut *self.dev, cmd, input)
+    }
+}
+
 /// The running program of this name, and how many KiB of web answer the owner agreed to.
-pub fn web_program(name: &[u8; 16]) -> Option<(&'static mut crate::apps::Program, u32)> {
+pub fn web_program(name: &[u8; 16]) -> Option<(Running, u32)> {
     let h = host()?;
     let kib = h.live.seen().iter().find(|s| s.name == name && s.state == State::Runs)?.runs?.rights.web_kib;
-    h.live.program(name).filter(|_| kib > 0).map(|p| (p, kib))
+    let (program, kept) = h.live.running(name).filter(|_| kib > 0)?;
+    Some((Running { program, kept, dev: &mut *h.dev }, kib))
 }
 
 fn host() -> Option<&'static mut Host> {
@@ -62,8 +75,8 @@ fn host() -> Option<&'static mut Host> {
 }
 
 /// Start the installed programs from this disk on. The error is only told: the routes are there, and show nothing that runs.
-pub fn install(dev: &'static mut dyn BlockDev, start: u64, rooms: [&'static mut [u8]; PLACES], desk: &'static mut [u8], fronts: Fronts) -> Result<(), st::Refusal> {
-    let (live, r) = Live::boot(&*dev, start, rooms, fronts);
+pub fn install(dev: &'static mut dyn BlockDev, start: u64, rooms: [&'static mut [u8]; PLACES], desk: &'static mut [u8], fronts: Fronts, vault: Option<crate::appsdata::Vault>) -> Result<(), st::Refusal> {
+    let (live, r) = Live::boot(&mut *dev, start, rooms, fronts, vault);
     // SAFETY: as in `host`
     unsafe { *core::ptr::addr_of_mut!(HOST) = Some(Host { dev, start, live, desk, coming: None, begun: 0 }) };
     r
@@ -84,23 +97,50 @@ pub fn bring_up() {
         dev.read_block(0, &mut mbr).ok()?;
         let dv = crate::datavol::DataVol::from_mbr(&mbr)?;
         let ((lo, hi), (from, to)) = (dv.programs()?, dv.bounds());
+        // what they keep lies right before them; without room or a device secret, programs that keep something do not start
+        let vault = dv.program_data().zip(crate::seal_srk()).map(|((at, _), srk)| crate::appsdata::Vault {
+            start: at,
+            root: boot_abi::kdf::hkdf_expand32(&boot_abi::kdf::hkdf_extract(b"HQ-app-data-v1", &srk), b"root"),
+            random: crate::mcserve::rand16,
+        });
+        let from_here = vault.map_or(lo, |v| v.start);
         dev.set_data_volume(from, to);
-        (dev.arm_write_window(lo, hi) == (lo, hi)).then_some((dev, lo))
+        (dev.arm_write_window(from_here, hi) == (from_here, hi)).then_some((dev, lo, vault))
     };
-    let Some((dev, start)) = ready() else {
+    let Some((dev, start, vault)) = ready() else {
         arch_aarch64::_print(format_args!(" [APPS] no DataVolume, or no room behind the evidence log: no installed programs\n"));
         return;
     };
     // SAFETY: once, at boot, core 0; nothing else names these four
     let (dev, rooms, desk) = unsafe { ((*core::ptr::addr_of_mut!(DEV)).insert(dev), &mut *core::ptr::addr_of_mut!(ROOMS), &mut *core::ptr::addr_of_mut!(DESK)) };
-    let r = install(dev, start, rooms.each_mut().map(|r| &mut r[..]), desk, |_| &[]);
+    let r = install(dev, start, rooms.each_mut().map(|r| &mut r[..]), desk, |_| &[], vault);
     let of = |s: fn(&State) -> bool| host().map_or(0, |h| h.live.seen().iter().filter(|p| s(&p.state)).count());
     arch_aarch64::_print(format_args!(" [APPS] programs from LBA {}: {} installed, {} running{}, {} ms\n", start, of(|s| *s != State::Empty), of(|s| *s == State::Runs),
         if r.is_err() { " (their table does not read)" } else { "" }, crate::clock::ticks().wrapping_sub(t) / (crate::clock::freq() / 1000).max(1)));
 }
 
+/// The emulator has no disk for programs: they live in memory until it ends. For tests with a real browser.
+#[cfg(all(feature = "mcserve", not(any(feature = "appersist", feature = "cm5"))))]
+pub fn bring_up() {
+    use crate::apps::testdisk::{Disk, KEPT, ROOM, SECTORS_KEPT, START};
+    static mut SECTORS: [[u8; 512]; SECTORS_KEPT] = [[0; 512]; SECTORS_KEPT];
+    static mut DEV: Option<Disk> = None;
+    static mut ROOMS: [[u8; ROOM]; PLACES] = [[0; ROOM]; PLACES];
+    static mut DESK: [u8; ROOM] = [0; ROOM];
+    let vault = crate::appsdata::Vault { start: KEPT, root: [0x5a; 32], random: crate::mcserve::rand16 };
+    // on a device the time server sets this one; here the machine's own clock does
+    crate::ioc::set_now_unix((crate::mcserve::state().epoch_ms(crate::clock::ticks()) / 1000) as u32);
+    // SAFETY: once, at boot, core 0; nothing else names these four
+    let (dev, rooms, desk) = unsafe {
+        let disk = Disk::new(&mut *core::ptr::addr_of_mut!(SECTORS));
+        ((*core::ptr::addr_of_mut!(DEV)).insert(disk), &mut *core::ptr::addr_of_mut!(ROOMS), &mut *core::ptr::addr_of_mut!(DESK))
+    };
+    let r = install(dev, START, rooms.each_mut().map(|r| &mut r[..]), desk, |_| &[], Some(vault));
+    arch_aarch64::_print(format_args!(" [APPS] programs in memory, for tests: {}\n", if r.is_ok() { "ready" } else { "FAIL" }));
+}
+
 /// Look after one program.
-#[cfg(feature = "appersist")]
+#[cfg(any(feature = "appersist", all(feature = "mcserve", not(feature = "cm5"))))]
 pub fn beat(now_ms: u64) {
     if let Some(h) = host() {
         h.live.beat(&mut *h.dev, now_ms);
@@ -117,6 +157,7 @@ fn why(n: NotIn) -> &'static str {
         NotIn::Program(Why::Package(Refusal::NotYet(_) | Refusal::TooMuch(_))) => "it asks for a right that this device cannot give",
         NotIn::Program(Why::Signature) => "its package is not signed by HookProbe",
         NotIn::Program(Why::Target | Why::Abi | Why::Window) => "it was made for another device or version",
+        NotIn::Program(Why::NoStore) => "this device has no place for what it keeps",
         NotIn::Program(Why::NoFront) => "its data package is missing",
         NotIn::Program(Why::Memory | Why::AllTaken) => "not enough memory",
         NotIn::Program(_) => "its package is not a program for this device",
@@ -281,7 +322,7 @@ pub fn finish(c: &Ctx, body: &[u8]) -> Result<([u8; 16], Done), &'static str> {
     }
     let put = crate::apps::install(&mut *h.dev, h.start, p).map_err(why)?;
     let name = hal::apps::read(p, &crate::apps::MOST).map_err(|r| why(NotIn::Program(Why::Package(r))))?.package.manifest.name;
-    let state = h.live.came(&*h.dev, &name, put).map_err(refused)?;
+    let state = h.live.came(&mut *h.dev, &name, put).map_err(refused)?;
     Ok((name, Done { state, kept: journal(&name, if put == st::Put::Runs { "an update came in" } else { "came in, waits for a yes" }, session, c.now_ms) }))
 }
 
@@ -320,7 +361,7 @@ pub fn submit(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<Do
         _ => st::switch(&mut *h.dev, h.start, &name, op == "off"),
     }
     .map_err(refused)?;
-    let state = h.live.again(&*h.dev, &name).map_err(refused)?;
+    let state = h.live.again(&mut *h.dev, &name).map_err(refused)?;
     crate::appsweb::stopped(&name); // its page belongs to what ran before
     Ok(Done { state, kept: journal(&name, said, tag, c.now_ms) })
 }
@@ -402,7 +443,7 @@ pub fn selftest() -> bool {
     let disk = unsafe { (*core::ptr::addr_of_mut!(DISK_IN_USE)).insert(Disk::new(&mut *core::ptr::addr_of_mut!(SECTORS))) };
     let rooms = unsafe { &mut *core::ptr::addr_of_mut!(ROOMS) }.each_mut().map(|r| &mut r[..]);
     let desk = unsafe { &mut *core::ptr::addr_of_mut!(DESK) };
-    ok &= install(disk, START, rooms, desk, |_| &[]).is_ok() && shows(NONE);
+    ok &= install(disk, START, rooms, desk, |_| &[], None).is_ok() && shows(NONE);
     row("without a place for programs the page says so; an empty one is an empty list", ok);
 
     let hash = |p: &[u8]| hex(&boot_abi::sha256::digest(p));

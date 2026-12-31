@@ -52,6 +52,11 @@
       "os/kernel/kernel/src/devpolicy.rs:allows",
       "os/kernel/kernel/src/devpolicy.rs:Pol"
     ],
+    "device-history": [
+      "os/kernel/kernel/src/graphfeed.rs:tap",
+      "os/kernel/kernel/src/graphhost.rs:render_walk",
+      "os/neuro/neuro-core/src/graphtab.rs:A2"
+    ],
     "device-names": [
       "os/kernel/kernel/src/discovery.rs:observe",
       "os/kernel/kernel/src/oui.rs:vendor"
@@ -161,6 +166,10 @@
     "update-goes-back": [
       "os/kernel/kernel/src/otaimg.rs:CommitGate",
       "os/kernel/kernel/src/abboot.rs:commit"
+    ],
+    "who-signed-in": [
+      "os/kernel/kernel/src/graphaccess.rs:saw",
+      "os/kernel/kernel/src/graphaccess.rs:render"
     ],
     "wifi-to-wifi-traffic": [
       "os/kernel/kernel/src/lanrelay.rs:relay_target",

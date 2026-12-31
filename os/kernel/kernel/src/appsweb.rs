@@ -17,8 +17,6 @@ use hal::appweb::{self as web, Answer, Tickets};
 
 /// The largest answer of a program: it has to fit into the 64 KiB of a connection.
 pub const MOST_KIB: u32 = 60;
-/// So long one answer may take, all its pieces together. Nothing else runs meanwhile.
-const MOST_US: u64 = 40_000;
 pub const NO_PAGE: &str = "this program does not run, or has no page";
 
 /// One sign-in of the owner may have a page of each of the four programs open, and a second one too.
@@ -86,9 +84,9 @@ fn answer(r: &Req, dest: &str, auth: &crate::mcauth::Auth, now_ms: u64, head: &m
     if !r.get && !r.post {
         return Err(METHOD);
     }
-    let (p, kib) = crate::appsapi::web_program(&name).ok_or(CLOSED)?;
+    let (mut p, kib) = crate::appsapi::web_program(&name).ok_or(CLOSED)?;
     let most = kib.min(MOST_KIB) as usize * 1024;
-    let n = web::ask(r.post, path, r.query, r.body, body).filter(|n| *n <= p.in_max()).ok_or(LARGE)?;
+    let n = web::ask(r.post, path, r.query, r.body, body).filter(|n| *n <= p.program.in_max()).ok_or(LARGE)?;
     let t = crate::clock::ticks();
     let mut said = p.call(abi::CMD_WEB, &body[..n]);
     let (mut got, mut a) = (0, None::<Answer>);
@@ -98,7 +96,7 @@ fn answer(r: &Req, dest: &str, auth: &crate::mcauth::Auth, now_ms: u64, head: &m
             Said::NotNow => return Err(BUSY),
             _ => return Err(BROKEN),
         };
-        let fits = p.output(0, &mut body[got..]) == bytes;
+        let fits = p.program.output(0, &mut body[got..]) == bytes;
         // the first piece begins with what the program says about the whole
         let good = match &mut a {
             Some(a) => fits && a.piece(&body[got..got + bytes], more),
@@ -109,14 +107,14 @@ fn answer(r: &Req, dest: &str, auth: &crate::mcauth::Auth, now_ms: u64, head: &m
             }
         };
         let Some(whole) = a.filter(|_| good) else {
-            p.too_long();
+            p.program.too_long();
             return Err(BROKEN);
         };
         got += bytes;
         if !more {
             break whole;
         }
-        if crate::clock::ticks().wrapping_sub(t) * 1_000_000 / crate::clock::freq().max(1) > MOST_US * if cfg!(feature = "cm5") { 1 } else { 100 } {
+        if crate::clock::ticks().wrapping_sub(t) * 1_000_000 / crate::clock::freq().max(1) > crate::appsdata::MOST_US {
             return Err(BUSY); // the next request ends this answer
         }
         said = p.call(abi::CMD_MORE, &[]);
@@ -166,7 +164,7 @@ pub fn selftest() -> bool {
     for (p, n) in [(WEB, &w), (B, &b)] {
         ok &= crate::apps::install(disk, START, p).is_ok() && st::accept(disk, START, n, &boot_abi::sha256::digest(p)).is_ok();
     }
-    ok &= appsapi::install(disk, START, rooms.each_mut().map(|r| &mut r[..]), desk, |_| &[]).is_ok();
+    ok &= appsapi::install(disk, START, rooms.each_mut().map(|r| &mut r[..]), desk, |_| &[], None).is_ok();
 
     crate::actions::reset();
     let token: &[u8] = b"owner-key-for-the-page-test";
@@ -248,7 +246,7 @@ pub fn selftest() -> bool {
         let g = wire(&auth, out, &["GET ", A1, path, FRAME]);
         ok &= g.0 == 502 && g.2 == BROKEN.1.as_bytes();
         if let Some((p, _)) = appsapi::web_program(&w) {
-            p.no_wait(); // not the wait between two starts, which `[P-app-host]` shows
+            p.program.no_wait(); // not the wait between two starts, which `[P-app-host]` shows
         }
     }
     let g = wire(&auth, out, &["GET ", A1, "/", FRAME]);
