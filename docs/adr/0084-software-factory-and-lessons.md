@@ -508,6 +508,7 @@ variable `FACTORY_FEATURES`, and the merge of the draft.
   acceptance points. A unit test can follow as an `mc-ui-test`.
 - **It does not retry.** A run that ends without a pull request holds the queue until a person looks at its issue. An
   issue closed without a merge is never filed again.
+- **It closes the issue of a merged feature** (since 2026-12-31): the proposal says `Refs #N`, so GitHub leaves it open.
 
 ### To use it
 1. `gh label create factory:mc-ui-feature`.
