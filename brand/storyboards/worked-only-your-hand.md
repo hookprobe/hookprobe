@@ -129,8 +129,9 @@ Labels in the picture, four words at most each:
 
 ## Before the rough film
 
-- **Before a key is enrolled, the film does not apply.** A device that stands alone and has no key takes settings without a signature. That is meant so. The film begins with the
-  enrolment, and no word says that every device refuses unsigned settings from the first day.
+- **Before a key is enrolled, the film does not apply.** The film begins with the enrolment. Before it, as I read `anchor.rs`, settings are checked against the key that was built
+  into the device's software when it was made, and a released device always has that key (the kernel side, 2026-12-31). Only a debug image has no key at all and takes settings
+  without a signature. No word of the film is about the time before the enrolment.
 - **Enrolling is done once** (`anchor.rs:check_enroll`). The owner must be signed in, and must show that they hold the key by signing with it. After that the key is replaced only
   by a new one that the old one has signed.
 - **Only the public half goes to the device.** The half that signs never reaches it. So the headline says "The key stays with you", and the small dot at the head of the row is
@@ -146,8 +147,8 @@ Labels in the picture, four words at most each:
 - **An older change with a good signature cannot come back.** Each signed change carries a number that only rises. The film does not show that.
 - **Nothing here is for ever.** Setting the device back to its factory settings keeps the key. Writing the whole device anew removes it,
   and that needs the device in one's hands. So no word says "nobody can ever change your settings", and none says "the key cannot be lost".
-- **Lists and rule packs are another matter.** As I read `anchor.rs`, they are checked against a second key, the one the device took from its first image, and not against the
-  key of this film. The kernel side is asked to confirm. This film says nothing about them.
+- **Lists and rule packs are another matter.** They are checked against a second key, the one that was built into the device's software when it was made, and not against the
+  key of this film (`anchor.rs`). A released device always has that key (the kernel side, 2026-12-31). This film says nothing about them.
 - **A signed change can still be a wrong one.** Then it goes back by itself, and that is [The setting that undid itself](worked-the-setting-that-undid-itself.md). The two films
   make a pair.
 - **What was proven on hardware.** A key was enrolled, and after that only signed settings were taken. Setting the device back to its factory settings kept the key.

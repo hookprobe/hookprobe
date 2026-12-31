@@ -33,6 +33,7 @@ class Scope(unittest.TestCase):
                            ("docs/research/neuro/data/attack-ids.json", "conductor"),
                            ("os/rf/band-plan/src/tests.rs", "rf fuzz"),
                            ("os/mission-control/src/store/capabilities.ts", "ui device"),
+                           ("os/mission-control/tests/unit/journey.test.ts", "tools ui"),
                            ("os/mission-control/src/styles/shell.css", "ui brand"),
                            ("brand/dist/tokens.css", "ui brand"),
                            ("brand/02-voice.md", "brand"),

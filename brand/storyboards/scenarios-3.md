@@ -208,8 +208,7 @@ device keeps only the public half of the key.
 **Words:** "You enrol your key, once." · "After that, settings need your signature." · "Without it: not taken." · "With it: done."
 **Techniques:** [`mission-control-reveal`](../records/techniques/mission-control-reveal.json). **Ending:** A.
 **Never:** "nobody can ever change your settings", "the key cannot be lost".
-**Take care:** do not show how the key is made. That part is built and not yet tested end to end (`signing-key-in-your-browser`). Before a key is enrolled, a device that stands alone takes unsigned
-settings: the film begins with the enrolment. This film is the first half of [scenario 22](scenarios-2.md#22--the-setting-that-undid-itself): a signed change can still be a wrong one, and then it
+**Take care:** do not show how the key is made. That part is built and not yet tested end to end (`signing-key-in-your-browser`). The film begins with the enrolment, and says nothing about the time before it: only a debug image has no key at all and takes unsigned settings (the kernel side, 2026-12-31). This film is the first half of [scenario 22](scenarios-2.md#22--the-setting-that-undid-itself): a signed change can still be a wrong one, and then it
 goes back. [Worked out](worked-only-your-hand.md).
 
 ---

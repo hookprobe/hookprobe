@@ -152,8 +152,8 @@ Labels in the picture, four words at most each:
   becomes one floor. So no film shows more than four floors, and the scenario's note about a fifth is no longer needed.
 - **The owner sends it.** A pack is made and signed away from the device (`os/kernel/tools/rulepack.py`) and loaded by the owner. It starts at a dot of the house, never at the
   edge of the field.
-- **The signature comes first** (`rulepack.rs:load`), and it is checked against the key that the device trusts for packs. Whose key that is on a device as sold is asked of the kernel side. What a device without such a key does is told in
-  [One line changed](worked-one-line-changed.md), and this film does not show such a device.
+- **The signature comes first** (`rulepack.rs:load`), and it is checked against the key that was built into the device's software when it was made (`anchor.rs`). A released device
+  always has that key: the build of a release stops without it (the kernel side, 2026-12-31). Only a debug image has none, and no film shows one.
 - **Under the others.** The rules of a pack are asked after the device's own rules of the same kind. A pack takes the place of the pack before it.
 - **"No restart", and never "no packet waited".** On hardware twenty-one packs were loaded one after the other, twice, and the device answered all the time. How long traffic waits
   while a pack is checked was not measured. A pack with a refused rule was run in the device's own test in QEMU. The packs of the hardware run had none.

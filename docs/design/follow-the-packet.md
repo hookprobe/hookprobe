@@ -1,6 +1,6 @@
 # Follow the packet: audit, gaps and proposal
 
-- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: fifteen passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375, #3378, #3388, #3401, #3404), and the sixteenth is the pass of 2026-12-31 on connections that the device refused. Nothing in `os/kernel` or `os/neuro` is changed.
+- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: sixteen passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375, #3378, #3388, #3401, #3404, #3418), and the seventeenth is the pass of 2026-12-31 on the name of a device. Nothing in `os/kernel` or `os/neuro` is changed.
 - **Date:** 2026-12-29. Written against `main` at `e76ad0221`.
 - **Governs:** the "Follow the packet" page (`/investigate/trace`). It extends [ADR 0089](../adr/0089-evidence-graph-and-service-contracts.md) and does not replace any part of it.
 - **Kernel work:** asked for separately in [follow-the-packet-kernel-request.md](follow-the-packet-kernel-request.md).
@@ -460,16 +460,40 @@ detection with a drop. Read in the kernel source (`apcore.rs`, `lanaccess.rs`, `
 | A row the device no longer holds | None | Kept as it was shown, and marked as history |
 
 What it says and does not say: the count is packets, not connections. A row has two times, of the first packet and of the last: the
-way in carries the first and the decision the last. Both count back from this page's clock at the reading, because the device sends ages. The device is named by its address at the last try, and its hardware address is given. The trace page
+way in carries the first and the decision the last. Both count back from this page's clock at the reading, because the device sends ages. The device was named by its address at the last try (the seventeenth pass changes that). The trace page
 reads the list with every poll, once in 10 s and not while hidden: one more request. A list that cannot be read is said, and what was
 shown stays. A device that does not report the list shows no refusal. The page changes no exception and offers none: that stays on
 Protect. Not tried on a device: only an access point refuses and records, and QEMU is none.
+
+**Seventeenth pass, 2026-12-31:** one name for a device, and the way from Protect to the journey. Found by reading the pages side by
+side: My Network and Protect called a device by the first of label, announced name, host name, announced model and guessed model;
+the trace page and Observe knew only label and host name. So a television that announces itself was "Living-room TV" on My Network
+and an address on the trace page that My Network links to. Read in the kernel source (`mcstate.rs`, `devpolicy.rs`, `devid.rs`):
+the label is the owner's name for the device, else the one in the signed device list; the other four are what the device sent or
+what the gateway takes it for.
+
+| Where | Before | Now |
+|---|---|---|
+| The name of a device on the trace page and on Observe | Label or host name, else the address | The same name as on My Network and Protect: `store/deviceNames.ts` holds the one order, and five places use it |
+| A device's box on the trace page | The address | The address, and "Its name": what the name rests on. Only the owner's name is a decision; the others are said to be the device's own word, not checked, or a guess |
+| The device of a refused connection | Looked up by its address at the last try, which another device can have by now | Looked up by its hardware address, which the row carries. If its address has changed, both are given: "Address at the last try" and "Address now" |
+| The list narrowed to a device | A refusal stood under whoever has the old address now | It stands under the device that tried |
+| Protect, a refused row | "3 times", and no way to the journey | "3 packets", as the device counts, and a link "Follow the packet" to the journey of that row |
+
+What it says and does not say: any device can announce any name, so a name is no proof of what a device is; the trace page says
+where each name comes from and checks none. A device that the list no longer knows is shown under the address it had, never under
+the name of the device that has that address now. The evidence graph knows a device by its address only, so "Show linked
+evidence" for a refusal still asks under the address at the last try, and what another device did under that address since
+is not told apart there. The link on Protect is underlined, as the brand draws a link; other links inside text on these pages
+are not, and this pass does not change them. Not tried on a device.
 
 **Changed outside the new files:** `obsLive.refetch` takes an optional row limit (default as before) and
 `detectLive` exports its read. Since the thirteenth pass `detectLive` reads the list for the stream only when the stream names something
 new, for every page that uses it, and `timing.ts` has the function that tells. Since the fourteenth pass the Observe page writes no port
 for a ping and keeps its rows through a reading. Since the fifteenth the Detect page keeps its cards through a reading, with
-`store/rowKeys.ts`, which is new. Since the sixteenth the trace page reads `/api/lan-access`, which Protect read before it. No API,
+`store/rowKeys.ts`, which is new. Since the sixteenth the trace page reads `/api/lan-access`, which Protect read before it. Since the
+seventeenth My Network, Observe, the story and Protect's card of refused connections take the name of a device from
+`store/deviceNames.ts`, that card counts packets and links to the journey, and `store/routes.ts` holds the id of a refusal. No API,
 ontology, kernel or `os/neuro` change.
 
 **Checks run on 2026-12-29 and 2026-12-30**
@@ -502,18 +526,21 @@ Fifteenth pass (#3404): 817 browser checks and 24 live checks passed in CI, on t
 Its new spec has 15 checks. Against the code before, 3 of them fail and the spec then stops, because the reasons it wants to press are
 gone. Alone it passed 16 times of 16, four at once.
 
-Sixteenth pass, on the build host before its pull request: 146 unit tests and 863 browser checks passed, on `main` of that evening;
-10 more need a Python package that is missing there and run in CI.
-The new spec has 21 checks, and alone it passed 8 times of 8, four at once. Against the code before, which lists no refusal, its
-first 3 checks fail and it then stops. The live spec has one more check, that the device answers with its list of refused connections; it passes on a
-stand-in, and CI asks heqk itself.
+Sixteenth pass (#3418): 875 browser checks and 25 live checks passed in CI, on the first run. One of the live checks is new: heqk
+itself answered with its list of refused connections, which in QEMU has no rows.
+Its new spec has 21 checks. Against the code before, which lists no refusal, its first 3 checks fail and it then stops.
+
+Seventeenth pass, on the build host before its pull request: 148 unit tests and 872 browser checks passed; 10 more need a Python
+package that is missing there and run in CI. The spec of the sixteenth pass has 9 more checks, 30 in all. Against the code before,
+7 of the 9 fail, among them that a refusal stood under the device that has the old address now, and the spec then stops at the
+link that is not there. Alone the spec passed 8 times of 8, four at once.
 
 The live spec passes, 10 of 10, on a stand-in that answers and speaks like the kernel source; CI runs it against heqk on a pull request. No check here or in
 CI has a graph that holds a connection or a question: QEMU feeds it none. So the rows of the sixth, seventh and eighth pass, and the reading of
 `feed.since_s`, are tested with mocked answers only. That `/api/graph` carries `feed.since_s` on heqk is checked by the kernel's own test
 (`mc-e2e.sh`). The two readers of the ninth pass are tested against answers written from the kernel side's description, not against its code.
 
-The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162, the ninth 73 and the tenth 187. The eleventh and the twelfth change no page code; the thirteenth adds 103, the fourteenth 221, the fifteenth 241 and the sixteenth 1,137. The size of the shipping image with them has not been
+The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162, the ninth 73 and the tenth 187. The eleventh and the twelfth change no page code; the thirteenth adds 103, the fourteenth 221, the fifteenth 241, the sixteenth 1,137 and the seventeenth 451. The size of the shipping image with them has not been
 measured here; the kernel build in CI checks it against its limit. **The trace page has not been tried on a CM5.** The network
 history card has, on the incident page, by HomePods: it answered on five of five incidents (#3343).
 

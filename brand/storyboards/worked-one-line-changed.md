@@ -117,8 +117,8 @@ Labels in the picture, four words at most each:
   (`ioc.rs:load`). The film shows an empty floor for that reason, and it must not show the first block coming back.
 - **Two starts.** The two arrivals are two different starts of the device. The short dark between shot 1 and shot 2 says so. If that is not clear enough, a label "another day"
   may stand there.
-- **Whose signature.** The signature is checked against the key of the owner of the device (`policysig.rs`). A device that has no such key has nothing to check against: read in
-  `ioc.rs:load` what it does then, and do not show that case as protected.
+- **Whose signature.** The signature is checked against the key that was built into the device's software when it was made (`policysig.rs`, `anchor.rs`). A released device always has
+  that key: the build of a release stops without it (the kernel side, 2026-12-31). Only a debug image has none, and no film shows one.
 - **A match stops nothing.** The list is used to notice, and a match is an alert (`ioc.rs`). The point that falls through the floor in shot 1 is not on the list. The film shows no
   match at all.
 - **The other floors still work.** Only the comparison with this list is missing. The film says "none of it is used", not "the device is blind".

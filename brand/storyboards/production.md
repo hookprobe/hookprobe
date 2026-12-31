@@ -12,7 +12,7 @@ learned while Follow the Dot was made.
 |---|---|---|---|
 | 1 | An eighth | Slow, one long drift | The audience needs the quiet to feel what is lost later |
 | 2 | A fifth | Faster and faster | The only act that hurries |
-| 3 | A third | Slow again, and at rest in `method` | Here somebody must read and count. This act gets the most time |
+| 3 | A quarter | Slow again, and at rest in `method` | Here somebody must read and count. No act gets more time |
 | 4 | A quarter | Calm, with one pause | A decision needs half a second of nothing after it |
 | 5 | The rest | At rest | The last picture is one that we could print |
 
@@ -70,7 +70,7 @@ Everything is drawn in Blender, on [`film_kit.py`](../../tools/brand/film_kit.py
 | The board | `Stage.device`: the board of Follow the Dot, built once from the maker's datasheet | Light from the side, and something bright that the metal can show. "Illustration" beside it |
 | The sound | `Stage.moment` for everything that is heard | The sound takes its times from the picture, never the other way round |
 
-- **Draw the rough film first:** `film.py make NAME --draft`. It has few samples and no blur, and shows the timing alone. The operator sees it before anything is drawn in full.
+- **Draw the rough film first:** `film.py make brand/films/NAME --draft`. It has few samples and no blur, and shows the timing alone. The operator sees it before anything is drawn in full.
 - **A finished film takes ten to twenty minutes for each format.** Look at the load of the machine before you start a long drawing. Other work shares it.
 - **Each format has its own camera.** Upright, wide and square are composed anew.
 - **The last seconds are flat:** the exact colours of the palette, without light and shade.
