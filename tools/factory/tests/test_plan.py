@@ -129,7 +129,7 @@ class Gh:
 
     def __init__(self, issues=(), merged=None, heads=(), broken=None, label_fails=False):
         self.issues, self.merged, self.heads = list(issues), merged or {}, list(heads)
-        self.broken, self.label_fails, self.writes = broken, label_fails, []
+        self.broken, self.label_fails, self.writes, self.closed = broken, label_fails, [], []
 
     def __call__(self, *a):
         q = " ".join(a)
@@ -143,6 +143,9 @@ class Gh:
             if self.label_fails:
                 raise RuntimeError("HTTP 403")
             self.writes.append(("label", a[2], a[a.index("--add-label") + 1]))
+            return ""
+        if a[:2] == ("issue", "close"):
+            self.closed.append((a[2], a[a.index("--reason") + 1], a[a.index("--comment") + 1]))
             return ""
         assert a[0] == "api" and "-X" not in a and "--method" not in a, a
         if "/issues?state=all" in q:
@@ -235,6 +238,22 @@ class Planner(unittest.TestCase):
         gh = Gh([issue("one", 5, "closed", "completed")], merged(6, 5, ref="ui/by-hand"))
         self.go(gh)
         self.assertEqual(self.filed(gh), ["two"])
+
+    def test_the_issue_of_a_merged_feature_is_closed(self):
+        gh = Gh([issue("one", 5)], merged(6, 5))
+        rc, said = self.go(gh)
+        self.assertEqual((rc, gh.closed, self.filed(gh)), (0, [("5", "completed", "Built in #6, merged.")], ["two"]))
+        # nothing is closed: a dry run, one that is closed already, one in flight, one that somebody else's branch names
+        for gh, file in ((Gh([issue("one", 5)], merged(6, 5)), False), (Gh([issue("one", 5, "closed", "completed")], merged(6, 5)), True),
+                         (Gh([issue("one", 5)]), True), (Gh([issue("one", 5)], merged(6, 5, own="fork/r")), True),
+                         (Gh([issue("one", 5)], merged(6, 5, ref="docs/x")), True), (Gh([issue("one", 5, login="mallory")], merged(6, 5)), True)):
+            self.go(gh, file=file)
+            self.assertEqual(gh.closed, [])
+        # a failure is said, and the next feature is filed all the same
+        gh = Gh([issue("one", 5)], merged(6, 5), broken="issue close")
+        rc, said = self.go(gh)
+        self.assertEqual((rc, self.filed(gh)), (0, ["two"]))
+        self.assertIn("#5 could not be closed", said)
 
     def test_what_does_not_make_it_done(self):
         for i, m in ((issue("one", 5, "closed", "completed"), {}),                               # closed, nothing merged
