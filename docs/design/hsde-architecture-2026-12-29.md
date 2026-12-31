@@ -304,7 +304,32 @@ The kernel session asked what HSDE reads and what it erases at once. It reads **
 - **Out of view at once (2026-12-31):** whoever may ask gets a list of the devices that were erased (`Right::without`), and no answer has them from then on, although their events are still there until the round ends. The answer is the same as to the question with "not this device", in 13,230 random questions, from the log and from chapters.
 - **The table of numbers forgets before anything is sealed (2026-12-31).** K-NIR found that the other order leaves the number of an erased device in a chapter after a power cut. Its own test takes two devices out together, with the table, the graph and this round, and the power cut after 19 different numbers of steps.
 - **Speed of the cipher on a CM5** (kernel session, 2026-12-31, one core, 64 pages): 44.5 µs to seal a page, 19.4 µs to open it. From that, not measured: about 10 ms to open 500 pages for a question, and about 14 s of one core for a round over a full year of 0.9 GB.
-- **Not done:** the kernel's half is built there and not merged yet; a caller on a device; the time of a whole round on a CM5.
+- The kernel's half is on `main` since 2026-12-31 (#3399), for the bench only.
+- **Not done:** a caller on a device; the time of a whole round on a CM5.
+
+**One part decides when** (`hsde-store::keeper`, 2026-12-31, on the build host). Whoever runs the store calls it once a second, and again at once while it did something. Each call is one bounded piece of work, the first of these that is due:
+
+| Order | What | When |
+|---|---|---|
+| 1 | Save | As the intake says: alerts, actions and sign-ins at once, others after 60 seconds or 4,096 events |
+| 2 | Seal the log into chapters | After 7 days, or when two thirds of the ring are not sealed. More than the memory takes becomes several chapters |
+| 3 | Let go of old chapters, and clear the log of them | When their oldest event may be 364 days old |
+| 4 | A round for those who asked | At once if the last one began 14 days ago or longer, otherwise then |
+
+- **Saving comes first,** so alerts are saved also when sealing or a round fails.
+- **The order inside a round is kept in one place:** note who goes, let the table of numbers forget, save and seal everything, change the keys, write the chapters anew.
+- **After a start in the middle of a round** the table is filled without those who go: a name that is saved before the table forgets lies under the newer key already, and would say until the next round which device brought it. This is a rule for the caller.
+- **Two faults were found by the tests.** The first: looking for the places that others still use, it read the wrong columns of a chapter, so the table could have forgotten them. The second is one of order. A round takes the name of a place out of a chapter where only the erased device used it. If somebody else's event with the same place is in the log alone, a power cut then leaves an event that nobody can explain. So the log is sealed before the first chapter is written anew. `round` now says so.
+- **The age of a chapter is never too small.** The log begins a new page when the time is taken, so everything after it came later, except what already waited in the intake, and the time is set back by that. Without that, an event could have stayed for 371 days.
+- **Two clocks.** Without a trusted time nothing goes for its age, sealing goes by the time since the start, and a round begins as soon as somebody asks.
+- **It says** which chapters went for want of room before their year was over, when a request is late (28 days), and when the log has something of a tenant or a source that it was not told of. That is not sealed and not left out unseen.
+- **Tested:** four made-up homes for 420 days each, with 199 starts, days switched off and 51 requests. The longest wait was 14.9 days, and no event was older than 365 days. The power was cut, or a single write failed, at each of 301 places, in four ways. After every one no key that was left opened anything about those who went, and nothing of the others was missing. Of 70 deliberate faults 60 fail a test, 3 make it run without end, and 7 change no answer.
+- *Limits:*
+  - On a machine where nothing happens, sealing and a round wait for the next save.
+  - After days switched off an event can be in the log for longer than 8 days (up to 9.6 while it was being built, 7.0 in the last run).
+  - A chapter that went for its age or for want of room is no longer reachable, but its old blocks can be opened until the next round changes the keys.
+  - A round covers all tenants of the machine.
+  - Chapters made without a trusted time count from the last known one. When the clock comes back and that was more than a year ago, all of them go at once.
 
 **A question unpacks only the columns it needs** (2026-12-30). It tests packed numbers first and puts together only events that pass. On the Mac, one core, the same 200,000 made-up events, chapters on a disk in memory:
 

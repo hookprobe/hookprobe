@@ -299,6 +299,10 @@ impl<const N: usize> Catalogue<N> {
     pub fn sealed(&self) -> u64 {
         self.sealed
     }
+    /// Events that are in no chapter came in after this moment. `None`: nobody knew the time.
+    pub fn at(&self) -> Option<u64> {
+        self.at
+    }
     /// Pages that the chapters use.
     pub fn pages(&self) -> u64 {
         self.rows().iter().map(Row::pages).sum()
@@ -306,6 +310,8 @@ impl<const N: usize> Catalogue<N> {
 
     /// Keep the next chapter of each tenant, all of the same pages of the log, with their bytes. A tenant that has chapters must be
     /// among them, also when nothing of it came. A companion follows its chapter and is the same but for its bytes. How many old chapters went to make room.
+    ///
+    /// `now`: a time before all that is in the log from the end of these chapters on, by a clock that can be trusted; `None` when nobody knows one.
     pub fn add<S: Shelf>(&mut self, shelf: &mut S, now: Option<u64>, new: &[(Chapter, &[u8])]) -> Result<usize, CatalogueError<S::Error>> {
         self.fresh()?;
         let to = new.first().ok_or(Chapters)?.0.to;

@@ -296,6 +296,10 @@ impl Log {
     pub fn next(&self) -> u64 {
         self.at.next
     }
+    /// How many pages it can have.
+    pub fn ring(&self) -> u64 {
+        self.ring
+    }
     /// Which start this is.
     pub fn opened(&self) -> u32 {
         self.at.opened
