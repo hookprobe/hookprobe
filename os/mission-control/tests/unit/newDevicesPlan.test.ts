@@ -3,7 +3,7 @@
 // that os/kernel/kernel/src/ownerapi.rs `render_new_dev` writes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { APPROVE_MAX, approveField, firstTicks, planLines, planWarnings, refusedBecause, type KnownDevice, type NewDevicesAnswer } from '../../src/store/newDevicesPlan.ts';
+import { APPROVE_MAX, approveField, firstTicks, planLines, planWarnings, refusedBecause, restartText, type KnownDevice, type NewDevicesAnswer } from '../../src/store/newDevicesPlan.ts';
 
 const dev = (k: number, more: Partial<KnownDevice> = {}): KnownDevice => ({ mac: `02:00:00:00:00:0${k}`, ip: `10.66.0.${k}`, active: true, private_mac: false, policy: 'full', policy_basis: 'default', isolated: false, state: 'new', approve: false, asker: false, ...more });
 const answer = (before: NewDevicesAnswer['before'], after: NewDevicesAnswer['after'], devices: KnownDevice[]): NewDevicesAnswer => ({ ok: true, dry_run: true, before, after, approvals: 0, would_refuse: null, devices });
@@ -43,6 +43,12 @@ test('the warnings', () => {
   assert.equal(planWarnings(answer('full', 'quarantine', [dev(1, { approve: true }), dev(2, { private_mac: true })])).length, 2, 'only an approved private address is named');
   assert.match(planWarnings(answer('full', 'quarantine', [dev(1, { approve: true, private_mac: true })]))[1], /^One device that you approve uses a private address/);
   assert.match(planWarnings(answer('full', 'quarantine', [dev(1, { approve: true, private_mac: true }), dev(2, { approve: true, private_mac: true })]))[1], /^2 devices that you approve/);
+});
+
+test('a restart: kept, lost, or not known', () => {
+  assert.match(restartText(true), /across restarts/);
+  assert.match(restartText(false), /every new device gets full access again/);
+  assert.equal(restartText(null), '');
 });
 
 test('the request fits the device, and its refusals are said in words', () => {

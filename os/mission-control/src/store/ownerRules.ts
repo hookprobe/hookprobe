@@ -47,8 +47,12 @@ function fields(c: OwnerChange, reason: string): Record<string, string> {
 }
 
 export const KIND_LABEL: Record<string, string> = {
-  device_policy: 'Device zone', shield_profile: 'Shield profile', shield_allow: 'Always allow', shield_block: 'Always block', device_label: 'Name',
+  device_policy: 'Device zone', shield_profile: 'Shield profile', shield_allow: 'Always allow', shield_block: 'Always block', device_label: 'Name', new_devices: 'New devices',
 };
+
+/** The setting for new devices is kept as one owner rule. It has no target, and `/api/owner-rules` does not change it
+ *  (`ownerapi.rs`): that is done on My Network. */
+export const NEW_DEVICES_KIND = 'new_devices';
 
 /** Dry run: what the device WOULD do. Throws with the device's refusal. */
 export async function previewOwnerChange(c: OwnerChange): Promise<{ lines: DiffLine[]; warnings: string[] }> {
@@ -146,14 +150,15 @@ export async function previewRevokeAll(): Promise<{ lines: DiffLine[]; warnings:
   const lan = await refreshLanExceptions();
   const lines: DiffLine[] = (v?.rules ?? []).map((r) => ({
     kind: 'removed' as const,
-    text: `${KIND_LABEL[r.kind] ?? r.kind} · ${r.target}${r.kind === 'device_policy' || r.kind === 'shield_profile' ? ` (${r.value})` : ''}`,
+    text: `${r.kind === NEW_DEVICES_KIND ? `${KIND_LABEL[r.kind]} (${r.value.replace('_', ' ')})` : `${KIND_LABEL[r.kind] ?? r.kind} · ${r.target}`}${r.kind === 'device_policy' || r.kind === 'shield_profile' ? ` (${r.value})` : ''}`,
   }));
   if (lan === null) lines.push({ kind: 'removed', text: 'Any LAN-access exceptions in force (this device did not list them)' });
   else if (lan > 0) lines.push({ kind: 'removed', text: `LAN-access exceptions · ${lan} in force` });
   lines.push({ kind: 'unchanged', text: 'Signed baseline (DEVICES.TXT, policy, Shield) and management access' });
   const warnings: string[] = [];
   if (!v) warnings.push('The device did not list its owner rules, so the list above may be incomplete.');
-  else if (v.rules.length === 0 && !lan) warnings.push('There are no owner rules to remove. Approving still writes a "start over" record to the journal.');
+  if (v?.rules.some((r) => r.kind === NEW_DEVICES_KIND && r.value !== 'full')) warnings.push('New devices get full access again, also the ones that wait for your approval now.');
+  if (v && v.rules.length === 0 && !lan) warnings.push('There are no owner rules to remove. Approving still writes a "start over" record to the journal.');
   return { lines, warnings };
 }
 

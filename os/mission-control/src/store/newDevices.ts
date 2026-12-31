@@ -8,7 +8,7 @@ import { fetchJson } from './api';
 import { post } from './actions';
 import { approve } from './approve';
 import { ownerRules, refreshOwnerRules } from './ownerRules';
-import { approveField, ZONE_NAME, type NewDevicesAnswer, type NewSetting } from './newDevicesPlan';
+import { approveField, restartText, ZONE_NAME, type NewDevicesAnswer, type NewSetting } from './newDevicesPlan';
 import type { ApplyUpdate } from '../components/PlanDiff';
 
 export interface WaitingDevice { mac: string; policy: string; private_mac: boolean; seen_s_ago: number }
@@ -42,6 +42,7 @@ const send = (value: NewSetting, macs: string[], more: Record<string, string>) =
 /** What the device would do; nothing is written. It carries every device it knows, and `would_refuse`. */
 export async function previewNewDevices(value: NewSetting, macs: string[]): Promise<NewDevicesAnswer> {
   const a = await send(value, macs, { reason: 'preview from Mission Control', dry_run: '1' });
+  if (!ownerRules()) await refreshOwnerRules();   // the plan says whether the change outlasts a restart
   if (!a.ok) throw new Error(`The device refused the preview: ${a.refused}`);
   return a;
 }
@@ -50,7 +51,7 @@ export async function previewNewDevices(value: NewSetting, macs: string[]): Prom
 export async function applyNewDevices(value: NewSetting, macs: string[]): Promise<{ id: string; note: string }> {
   const a = await approve({
     title: value === 'full' ? 'Give every new device full access?' : `Put every new device on ${ZONE_NAME[value]}?`,
-    body: value === 'full' ? 'The devices that wait now get full access too.' : 'Until you approve it. The device keeps this setting and your approvals across restarts.',
+    body: `${value === 'full' ? 'The devices that wait now get full access too.' : 'Until you approve it.'} ${restartText(ownerRules()?.persistent ?? null)}`.trim(),
     confirm: 'Approve', reason: {}, key: {},
   });
   if (!a) throw new Error('Cancelled.');

@@ -63,6 +63,12 @@ export function planWarnings(a: NewDevicesAnswer): string[] {
   return out;
 }
 
+/** What becomes of the change at a restart; null = the device did not say whether it keeps its owner rules. */
+export function restartText(persistent: boolean | null): string {
+  return persistent === null ? '' : persistent ? 'The device keeps this setting and your approvals across restarts.'
+    : 'This device has no persistent journal: this setting and your approvals last until the next restart. After it, every new device gets full access again.';
+}
+
 /** Why the device would refuse this, in words for the page. An unknown reason is shown as the device says it. */
 export function refusedBecause(why: string): string {
   if (/^lockout:/.test(why)) return 'The device would refuse this, because it would lock you out: approve the device that you are using now, or open Mission Control over the management network.';
