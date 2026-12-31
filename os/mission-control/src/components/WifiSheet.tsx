@@ -100,7 +100,7 @@ const WifiSheet: Component<{ onClose: () => void; preview?: boolean }> = (props)
               </div>
             </>
           }>
-            <p class="approve-body">If this phone or computer uses this Wi-Fi, it disconnects for a moment: join again with the new password.</p>
+            <p class="approve-body">If this phone or computer uses this Wi-Fi, it disconnects for a moment: join again with the new password. You do not need the old password here.</p>
             <form class="approve-form" onSubmit={(e) => { e.preventDefault(); void send(); }}>
               <label class="approve-field">Wi-Fi name
                 <input class="approve-input" value={ssid()} onInput={(e) => setSsid(e.currentTarget.value)} autocomplete="off" spellcheck={false} />
