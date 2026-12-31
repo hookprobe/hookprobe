@@ -211,7 +211,8 @@ def boot(exe, limit_s, settle_s, log):
     base = page_up(elf.symbol(r"^__stack_top$"))
     with tempfile.TemporaryDirectory(prefix="hq", dir="/tmp") as tmp, open(log, "wb") as out:
         qmp = os.path.join(tmp, "q")
-        q = subprocess.Popen(["qemu-system-aarch64", "-M", "virt", "-cpu", "cortex-a72", "-smp", "4", "-m", "512M", "-display", "none", "-serial", "stdio",
+        # -semihosting as in validate.sh: the QEMU kernel asks for its boot argument that way, and faults without it
+        q = subprocess.Popen(["qemu-system-aarch64", "-M", "virt", "-cpu", "cortex-a72", "-smp", "4", "-m", "512M", "-display", "none", "-serial", "stdio", "-semihosting",
                               "-qmp", f"unix:{qmp},server=on,wait=off", "-global", "virtio-mmio.force-legacy=false", "-netdev", "user,id=n0",
                               "-device", "virtio-net-device,netdev=n0", "-kernel", exe], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
         try:
