@@ -826,6 +826,10 @@ that is being filled cannot be cleared, and old blocks stay on a disk until thei
    chapter still names a device that goes. The round writes the chapters anew under new keys, waits for the log, and overwrites the old keys.
 3. Delete the note. After a power cut before that, begin again at 2.
 
+**After a start with a note that is still open, the table is filled without those who go** (found by the Conductor, 2026-12-31). `Places::restore` asks who goes; what they brought was brought by nobody. K-NIR's refill did not do this: when somebody
+who stays needed such a place before the table had forgotten, its name was saved with the erased device's number beside it, under the key that stays. After the round an old block still said so. No name and no address that only
+the erased device used was readable. The test now does this after every second cut and looks for it in every block of the log that was ever written.
+
 Tried with two devices of the home together, with places that only these two used, and with one that scans; the power cut after 19 different numbers of steps each. With the keys that are left, nothing that only
 they used can be read in any page that was ever written, they are in no graph after the next start, and the others keep every place and every edge.
 *Limits:* the cipher of this test is not a real one (the Conductor's own test has one, and cuts at every write). The kernel's half of the keys is built since 2026-12-31 for the bench only (#3399, `os/kernel/kernel/src/hsdekeys.rs`); nothing calls it outside of its test. The note is not built. A round takes up to 14 days and a request

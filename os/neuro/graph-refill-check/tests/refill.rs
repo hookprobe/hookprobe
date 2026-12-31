@@ -282,12 +282,12 @@ impl Table {
         assert!(self.places.highest() >= was.last().map_or(0, |w| w.0), "no number comes twice");
     }
     /// From the store.
-    fn restore(&mut self, n: &Named, day: u32) {
+    fn restore(&mut self, n: &Named, day: u32, goes: &BTreeSet<u32>) {
         if self.places.len() == self.size && self.places.place(n.number).is_none() {
             return;
         }
         let (kind, key) = self.key(n.what, n.bytes);
-        assert!(self.places.restore(placenum::Row { key, number: n.number, by: n.by, last: day, kind, shared: n.shared, ..placenum::Row::FREE }), "{n:?}");
+        assert!(self.places.restore(placenum::Row { key, number: n.number, by: n.by, last: day, kind, shared: n.shared, ..placenum::Row::FREE }, |d| goes.contains(&d)), "{n:?}");
         // a place that has got a new number since then keeps that
         if self.places.place(n.number).is_some() {
             self.texts.insert(n.number, (n.what, n.bytes.to_vec()));
@@ -308,7 +308,7 @@ fn restart(h: &mut Hsde) {
             match e {
                 Entry::Named(p) => {
                     if let Some((TENANT, n)) = join.add(&p) {
-                        t.restore(&n, 0);
+                        t.restore(&n, 0, &h.erasing);
                     }
                 }
                 Entry::Event(s) => events.push(s),
@@ -318,7 +318,7 @@ fn restart(h: &mut Hsde) {
     }
     let mut memory = vec![0; h.chapters.rows().iter().map(|r| r.len as usize).max().unwrap_or(0)];
     let mut names = Names::new(TENANT);
-    while !names.step(&h.chapters, &mut h.disk, &mut memory, |row, n| t.restore(&n, (row.times.last / 1000 / DAY) as u32)).unwrap() {}
+    while !names.step(&h.chapters, &mut h.disk, &mut memory, |row, n| t.restore(&n, (row.times.last / 1000 / DAY) as u32, &h.erasing)).unwrap() {}
     assert_eq!(names.damaged, 0);
     // of a device that is being erased nobody has to explain anything
     for s in events.iter().filter(|s| !h.erasing.contains(&s.event.device)) {
@@ -724,6 +724,8 @@ fn after_a_restart_the_graph_says_the_same() {
         let own: BTreeSet<(bool, u32)> = everything.difference(&rest).copied().collect();
         let alone: usize = go.iter().map(|d| everything.difference(&used(&BTreeSet::from([*d]))).count()).sum();
         assert!(own.len() > 20 && (own.len() > alone) == (go.len() > 1), "some places only the two of them used");
+        let brought: BTreeSet<u32> = h.table.rows().iter().filter(|r| go.contains(&r.1) && rest.contains(&(r.4 .0 == Is::Name, place(r.4 .0, &r.4 .1)))).map(|r| r.0).collect();
+        assert!(!go.contains(&3) || brought.len() > 5, "{} places that they brought and others use", brought.len());
         let raw: Vec<Vec<u8>> = own.iter().map(|(name, p)| text(if *name { Is::Name } else { Is::V6 }, *p)).collect();
         // how many of them somebody finds who has the disk with all its old blocks, and the keys that are left
         let found = |h: &mut Hsde| {
@@ -737,7 +739,20 @@ fn after_a_restart_the_graph_says_the_same() {
             }
             raw.iter().filter(|t| there.contains(&t[..])).count()
         };
+        // and how many pages of the log, old blocks too, still say that one of them brought a place which others use: number, device and text lie side by side
+        let told = |h: &mut Hsde| {
+            let Sealed { under, keys } = &mut h.disk;
+            let mut pages = 0;
+            for (name, page) in under.now.values().chain(under.old.iter().flatten()).filter(|(n, _)| matches!(n, Name::Log(_))) {
+                let mut p = *page;
+                let u = |b: &[u8]| u32::from_le_bytes(b.try_into().unwrap());
+                let says = |w: &[u8]| brought.contains(&u(&w[..4])) && go.contains(&u(&w[4..8])) && (w[8] == b'w' || w[8..20] == [0x20; 12]);
+                pages += usize::from(keys.open(name, &mut p).unwrap() && p.windows(20).any(says));
+            }
+            pages
+        };
         assert!(found(&mut h) > own.len() * 9 / 10, "the search finds what is there");
+        assert!(brought.is_empty() || told(&mut h) > 0, "this search too");
         let open = h.log.pages().end - 1;
         let in_open = h.log.read(&mut h.disk, open, &mut [0; PAGE]).unwrap().filter(|(_, e)| matches!(e, Entry::Event(s) if go.contains(&s.event.device))).count();
         assert!(!go.contains(&3) || in_open > 0, "the page that is being filled has something of them, and cannot be cleared yet");
@@ -752,8 +767,19 @@ fn after_a_restart_the_graph_says_the_same() {
             }
             let whole = round(&mut h, cut) < cut;
             restart(&mut h); // it knows them again from what was not written anew yet
+            // every second time somebody who stays needs places at once that they brought, before the table forgets them again: the names lie under the newer key then
+            let (mut intake, w) = (Box::new(Intake::<256>::new()), Writer::new(0, TENANT, true, &[Of::Flow, Of::Name]));
+            let theirs: Vec<_> = h.table.rows().into_iter().filter(|r| !own.contains(&(r.4 .0 == Is::Name, place(r.4 .0, &r.4 .1)))).filter(|r| cut % 2 == 1 && brought.contains(&r.0)).take(100).collect();
+            let late = Seen { at: NOW + 5 * DAY, what: What::Connected, device: 1, place: 0, second: 443 };
+            let saves = h.table.saves;
+            for (_, _, _, _, (is, text)) in &theirs {
+                h.table.number(&mut intake, &w, *is, place(*is, text), &late, h.now_ms);
+            }
+            assert!(theirs.is_empty() == (cut % 2 == 0 || brought.is_empty()) && h.table.saves == saves + theirs.len());
+            h.log.save(&mut h.disk, &mut intake, h.now_ms).unwrap();
             round(&mut h, usize::MAX);
-            assert_eq!(h.erasing, go, "the page that is being filled waits for more events");
+            // the page that is being filled has something of them and waits for more, or it was that save
+            assert_eq!(h.erasing, if theirs.is_empty() { go.clone() } else { BTreeSet::new() }, "cut after {cut}");
             assert!(known(&h).is_disjoint(&own));
             restart(&mut h);
             // others go on, with what they did last, until that page is full
@@ -764,10 +790,12 @@ fn after_a_restart_the_graph_says_the_same() {
                 intake.take(&w, &event(&numbered, i).write(), h.now_ms);
                 h.log.save(&mut h.disk, &mut intake, h.now_ms).unwrap();
             }
-            assert!(found(&mut h) > 0, "until the round is done the old blocks can be read");
+            assert!(h.erasing.is_empty() || found(&mut h) > 0, "until the round is done the old blocks can be read");
             round(&mut h, usize::MAX);
             assert_eq!((h.erasing.len(), h.disk.keys.machine.len(), h.disk.keys.tenant.len()), (0, 1, 1), "cut after {cut}");
             assert_eq!(found(&mut h), 0, "cut after {cut}: nothing of them can be read, in no block that was ever written");
+            assert_eq!(told(&mut h), 0, "cut after {cut}: so many pages still say that one of them brought a place");
+            each_name(&mut h, |n| assert!(!go.contains(&n.by), "cut after {cut}: {n:?}"));
             // nothing remembers them now, and they do not come back
             restart(&mut h);
             assert_eq!(known(&h), everything.intersection(&rest).copied().collect(), "and nobody else lost a place");
@@ -888,21 +916,24 @@ fn a_log_that_is_sealed_too_late_has_lost_names() {
     assert!(late > f64::from(placenum::FRESH) && some > 500);
 }
 
-/// Every number that each place has had (`true`: a name), as the store has them: from the names in the chapters, and those in the log.
-fn numbers(h: &mut Hsde) -> BTreeMap<(bool, u32), Vec<u32>> {
-    let mut of: BTreeMap<(bool, u32), Vec<u32>> = BTreeMap::new();
-    let mut add = |n: &Named| of.entry((n.what == Is::Name, place(n.what, n.bytes))).or_default().push(n.number);
+/// Every name that the store has, from the chapters and from the log.
+fn each_name(h: &mut Hsde, mut each: impl FnMut(&Named)) {
     let mut memory = vec![0; h.chapters.rows().iter().map(|r| r.len as usize).max().unwrap_or(0)];
     let mut names = Names::new(TENANT);
-    while !names.step(&h.chapters, &mut h.disk, &mut memory, |_, n| add(&n)).unwrap() {}
+    while !names.step(&h.chapters, &mut h.disk, &mut memory, |_, n| each(&n)).unwrap() {}
     let (mut join, mut b) = (Join::default(), [0; PAGE]);
     for page in h.log.pages() {
         for (_, e) in h.log.read(&mut h.disk, page, &mut b).unwrap() {
             if let Entry::Named(p) = e {
-                join.add(&p).iter().for_each(|(_, n)| add(n));
+                join.add(&p).iter().for_each(|(_, n)| each(n));
             }
         }
     }
+}
+/// Every number that each place has had (`true`: a name), as the store has them: from the names in the chapters, and those in the log.
+fn numbers(h: &mut Hsde) -> BTreeMap<(bool, u32), Vec<u32>> {
+    let mut of: BTreeMap<(bool, u32), Vec<u32>> = BTreeMap::new();
+    each_name(h, |n| of.entry((n.what == Is::Name, place(n.what, n.bytes))).or_default().push(n.number));
     of
 }
 

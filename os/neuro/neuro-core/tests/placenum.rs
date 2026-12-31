@@ -123,7 +123,7 @@ fn the_same_as_a_plain_list() {
                         }
                     }
                     saved.sort_by_key(|s| s.0);
-                    for (_, w) in &saved { assert!(t.restore(*w)) }
+                    for (_, w) in &saved { assert!(t.restore(*w, |_| false)) }
                     for w in &rows {
                         if w.by != 0 && w.by != u32::MAX {
                             assert!(t.used(w.number, if w.shared { w.by + 1 } else { w.by }, w.last) && t.used(w.number, w.by, 0));
@@ -245,18 +245,18 @@ fn what_makes_no_sense_is_refused() {
     let mut t = m.table(WIDE, 10);
     assert_eq!(t.number(A, &key(1), 1, 1), Given::Unknown(Why::Reserve));
     let row = Row { key: key(1), number: 9, by: 1, last: 3, kind: A, ..Row::FREE };
-    for r in [Row { number: 0, ..row }, Row { number: 10, ..row }] { assert!(!t.restore(r)) }
-    assert!(t.restore(row));
-    assert!(!t.restore(Row { key: key(2), ..row }), "one number, two places");
-    assert!(t.restore(Row { number: 8, last: 5, ..row }) && t.place(8).is_none() && t.place(9).unwrap().last == 3, "an older number of the same place");
-    assert!(!t.restore(Row { key: key(2), number: 7, by: 2, ..row }), "no room for the device");
-    assert!(t.restore(Row { key: key(2), number: 7, by: u32::MAX, ..row }));
-    assert!(!t.restore(Row { key: key(3), number: 6, ..row }), "full");
+    for r in [Row { number: 0, ..row }, Row { number: 10, ..row }] { assert!(!t.restore(r, |_| false)) }
+    assert!(t.restore(row, |_| false));
+    assert!(!t.restore(Row { key: key(2), ..row }, |_| false), "one number, two places");
+    assert!(t.restore(Row { number: 8, last: 5, ..row }, |_| false) && t.place(8).is_none() && t.place(9).unwrap().last == 3, "an older number of the same place");
+    assert!(!t.restore(Row { key: key(2), number: 7, by: 2, ..row }, |_| false), "no room for the device");
+    assert!(t.restore(Row { key: key(2), number: 7, by: u32::MAX, ..row }, |_| false));
+    assert!(!t.restore(Row { key: key(3), number: 6, ..row }, |_| false), "full");
     // a saved row that nobody holds, or that an unknown device brought, may be used by others whatever it says
     for by in [0, u32::MAX] {
         let mut m = Mem::new(2, 4, 1);
         let mut t = m.table(WIDE, 10);
-        assert!(t.restore(Row { by, ..row }));
+        assert!(t.restore(Row { by, ..row }, |_| false));
         t.keep(9);
         t.erase(|_| true, |_| panic!());
         assert_eq!(t.place(9).map(|w| (w.by, w.shared)), Some((by, true)));
@@ -323,9 +323,9 @@ fn the_newest_replaces_the_oldest() {
     for order in [[3, 5, 4], [5, 4, 3], [3, 4, 5]] {
         let mut m = Mem::new(4, 8, 2);
         let mut t = m.table(WIDE, 10);
-        assert!(order.iter().all(|n| t.restore(row(*n, 100 + n))));
+        assert!(order.iter().all(|n| t.restore(row(*n, 100 + n), |_| false)));
         assert_eq!((t.len(), t.place(5).unwrap().last, t.place(3), t.place(4)), (1, 105, None, None));
-        assert!(!t.restore(Row { key: key(8), ..row(5, 1) }));
+        assert!(!t.restore(Row { key: key(8), ..row(5, 1) }, |_| false));
     }
 }
 
@@ -370,4 +370,21 @@ fn all_the_numbers_of_one_place() {
             assert_eq!(n.rows(), (want.len() <= room).then_some(&want[..]));
         }
     }
+}
+
+#[test]
+fn a_restart_while_a_device_is_erased() {
+    let row = |n: u32, by| Row { key: key(n.into()), number: n, by, ..Row::FREE };
+    let (mut rows, mut a, mut b, mut devices) = (vec![Row::FREE; 8], vec![0; 16], vec![0; 16], vec![Device::default(); 2]);
+    let mut t = Places::new(&mut rows, &mut a, &mut b, &mut devices, Limits { day: [8, 8], share: 8 }, 1, 9).unwrap();
+    let goes = |d| d == 3;
+    assert!(t.restore(row(1, 3), goes) && t.restore(row(2, 4), goes) && t.restore(row(2, 3), goes) && t.restore(row(3, 0), |_| true));
+    assert!((1..4).all(|n| t.place(n).is_some_and(|r| r.by == if n == 3 { 0 } else { u32::MAX } && r.shared)));
+    // somebody else needs it at once: nothing that is saved now names the device
+    assert!(matches!(t.number(Kind::Address, &key(1), 5, 9), Given::Number { number: 1, save: true, .. }) && t.place(1).unwrap().by == u32::MAX);
+    // and it still goes when nobody who stays has an event with it
+    t.keep(1);
+    let mut gone = vec![];
+    t.erase(goes, |n| gone.push(n));
+    assert!(gone.contains(&2) && !gone.contains(&1));
 }
