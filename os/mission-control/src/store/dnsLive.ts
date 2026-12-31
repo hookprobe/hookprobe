@@ -69,4 +69,4 @@ export const VERDICT_LABEL: Record<string, string> = {
   'doh-blocked': 'DoH resolver blocked', 'dot-refused': 'DNS-over-TLS refused', 'tcp53-refused': 'blocked (DNS over TCP)', paused: 'allowed (Shield paused for this device)',
 };
 
-export const QTYPE: Record<number, string> = { 1: 'A', 28: 'AAAA', 5: 'CNAME', 12: 'PTR', 15: 'MX', 16: 'TXT', 33: 'SRV', 64: 'SVCB', 65: 'HTTPS', 0: '—' };
+export const QTYPE: Record<number, string> = { 1: 'A', 28: 'AAAA', 5: 'CNAME', 12: 'PTR', 15: 'MX', 16: 'TXT', 33: 'SRV', 64: 'SVCB', 65: 'HTTPS', 0: '—', 443: 'TLS' };

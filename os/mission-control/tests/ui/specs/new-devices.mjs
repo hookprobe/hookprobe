@@ -2,11 +2,17 @@
 // D-01: My Network changes what happens to a device that has never been here (heqk `/api/new-devices`). The device's dry
 // run makes the plan; Approve sends the ticked devices, a reason, permanent=true and the device password in one request;
 // "verified" appears only once the device reports the setting and a rule for each approved device.
+import { readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', '..');
+
 export default async function (t) {
   const { page, ok, go, vis } = t;
   const json = (b, s = 200) => ({ status: s, contentType: 'application/json', body: JSON.stringify(b) });
   const MAC = (k) => `02:00:00:00:00:0${k}`;
-  const st = { setting: 'full', rules: [], posts: [], fail: false, asker: true };
+  const st = { setting: 'full', rules: [], posts: [], fail: false, asker: true, waiting: [], persistent: true, caps: null };
   const known = (f) => {
     const approve = (f.approve ?? '').split(' ');
     return [1, 2, 3].map((k) => {
@@ -17,11 +23,13 @@ export default async function (t) {
   };
   await page.route('**/api/**', (r) => {
     const p = new URL(r.request().url()).pathname, m = r.request().method();
-    if (p === '/api/health') return r.fulfill(json({ substrate: 'heqk', mode: 'standalone' }));
+    if (p === '/api/health') return r.fulfill(json({ substrate: 'heqk', mode: 'standalone', ...(st.caps ? { capabilities: st.caps } : {}) }));
+    if (p === '/api/capabilities' && st.caps) return r.fulfill(json({ source: 'manifest', schema: 2, granted: st.caps, denied: { wifi_ap: 'No Wi-Fi access point on this device or build' } }));
     if (p === '/api/session') return r.fulfill(json({ csrf: 'x', next_seq: 1 }));
     if (p === '/api/devices') return r.fulfill(json({ count: 3, devices: [1, 2, 3].map((k) => ({ id: `d${k}`, ip: `10.66.0.${k}`, mac: MAC(k), first_seen: 1, last_seen: 2, policy: 'full', label: ['Laptop', 'Phone', 'Camera'][k - 1] })) }));
-    if (p === '/api/owner-rules') return r.fulfill(json({ persistent: true, journal: { records: 1, damaged: false, full: false }, rules: st.rules.map((target, i) => ({ seq: i + 1, kind: 'device_policy', target, value: 'full', effective: true, shadowed_by: null })), refused: [] }));
-    if (p === '/api/new-devices' && m === 'GET') return st.fail ? r.fulfill(json({}, 500)) : r.fulfill(json({ setting: st.setting, journal_damaged: false, journal_rollback: false, devices_file_refused: false, warning: null, waiting: [], more: false }));
+    if (p === '/api/owner-rules') return r.fulfill(json({ persistent: st.persistent, journal: { records: 1, damaged: false, full: false }, rules: [...st.rules.map((target, i) => ({ seq: i + 1, kind: 'device_policy', target, value: 'full', effective: true, shadowed_by: null })),
+      ...(st.setting === 'full' ? [] : [{ seq: 9, kind: 'new_devices', target: '*', value: st.setting, effective: true, shadowed_by: null }])], refused: [] }));
+    if (p === '/api/new-devices' && m === 'GET') return st.fail ? r.fulfill(json({}, 500)) : r.fulfill(json({ setting: st.setting, journal_damaged: false, journal_rollback: false, devices_file_refused: false, warning: null, waiting: st.waiting, more: false }));
     if (p === '/api/new-devices') {
       const f = Object.fromEntries(new URLSearchParams(r.request().postData() ?? ''));
       st.posts.push(f);
@@ -32,8 +40,13 @@ export default async function (t) {
       st.rules.push(...macs.map((x) => x.match(/../g).join(':'))); st.setting = f.value;
       return r.fulfill(json({ ...a, seq: 7 }));
     }
+    if (p === '/api/owner-rules/revoke-all') return r.fulfill(json({ ok: true, dry_run: true }));
+    if (p === '/api/lan-access') return r.fulfill(json({ exceptions: [], blocked: [], counts: {} }));
     return r.fulfill(json({}, 404));
   });
+  const kernel = readFileSync(join(ROOT, 'os/kernel/kernel/src/ownerapi.rs'), 'utf8');
+  const missing = ['dry_run', 'before', 'after', 'approvals', 'asker', 'would_refuse', 'devices', 'private_mac', 'policy_basis', 'isolated', 'state', 'approve', 'setting', 'waiting', 'seen_s_ago'].filter((k) => !kernel.includes(`\\"${k}\\":`));
+  ok(missing.length === 0 && ['new', 'listed', 'held'].every((s) => kernel.includes(`"${s}"`)), `the kernel writes every key that this test answers with${missing.length ? ` (not: ${missing.join(', ')})` : ''}`);
 
   await go('/network/zones', 1500);
   const card = page.locator('section[aria-label="New devices"]');
@@ -82,10 +95,40 @@ export default async function (t) {
   await card.locator('button:has-text("Show what would change")').click(); await page.waitForTimeout(500);
   ok(await vis(card.locator('text=it would lock you out')) && await card.locator('.plan-diff-actions[aria-hidden="true"]').count() === 1, 'a change that the device would refuse cannot be approved, with the reason');
 
+  // the devices that wait: one in the list is opened there; one without an address from this device says what to do
+  st.asker = true; st.setting = 'quarantine';
+  st.waiting = [{ mac: MAC(2), policy: 'quarantine', private_mac: true, seen_s_ago: 40, alert_offered: true }, { mac: '02:00:00:00:00:77', policy: 'quarantine', private_mac: false, seen_s_ago: 90, alert_offered: false }];
+  await go('/network/zones', 1500);
+  ok(await vis(card.locator('button.dev-btn:has-text("Phone")')) && await vis(card.locator('text=/02:00:00:00:00:77.*cannot approve it yet.*let it get one automatically/')), 'waiting devices: one opens, and one without an address from this device says what to do');
+
+  // Protect: the setting is one of the owner's rules. It is changed on My Network, and removing all rules lets the waiting ones in.
+  await go('/protect/firewall', 1500);
+  const row = page.locator('tr:has-text("New devices → quarantine")');
+  ok(await vis(row) && await row.locator('a[href="/network/zones"]').count() === 1 && await row.locator('button').count() === 0, 'Protect lists the setting, and leads to where it is changed');
+  await page.click('button:has-text("Remove all owner rules")'); await page.waitForTimeout(600);
+  ok(await vis(page.locator('text=New devices (quarantine)')) && await vis(page.locator('text=New devices get full access again, also the ones that wait')), 'removing all rules says that the waiting devices get in');
+
+  // a device that does not keep its rules says so before Approve
+  st.setting = 'full'; st.waiting = []; st.persistent = false;
+  await go('/network/zones', 1500);
+  await card.locator('button:has-text("Change this")').click();
+  await card.locator('input[type=radio][value=internet_only]').check(); await page.waitForTimeout(500);
+  await card.locator('button:has-text("Show what would change")').click(); await page.waitForTimeout(500);
+  ok(await vis(card.locator('text=last until the next restart')), 'without a persistent journal the plan says that the change is lost at a restart');
+  st.persistent = true;
+
   // on a phone: targets of 44 px and no sideways scrolling
   await page.setViewportSize({ width: 390, height: 844 });
   const small = await card.locator('button, label').evaluateAll((l) => l.filter((e) => e.getBoundingClientRect().height > 0 && e.getBoundingClientRect().height < 43.5).map((e) => e.textContent.trim().slice(0, 20)));
   ok(small.length === 0 && await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `on a phone: 44 px targets, nothing to scroll sideways${small.length ? ` (small: ${small.join(', ')})` : ''}`);
   await page.setViewportSize({ width: 1440, height: 900 });
+
+  // not the access point: nothing is held back, so a restriction is not offered; one that is set can still be taken back
+  st.caps = ['ids'];
+  await go('/network/zones', 1500);
+  ok(await vis(card.locator('text=only while the device is the access point')) && await card.locator('.gate-body[aria-hidden="true"] button').count() === 1 && await vis(card.locator('text=No Wi-Fi access point')), 'without an access point the change is greyed, with the reason');
+  st.setting = 'quarantine';
+  await go('/network/zones', 1500);
+  ok(await card.locator('.gate').count() === 0 && await vis(card.locator('button:has-text("Change this")')), 'a restriction that is set can be changed back');
   await page.unroute('**/api/**');
 }

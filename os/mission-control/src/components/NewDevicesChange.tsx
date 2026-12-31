@@ -6,11 +6,12 @@
  */
 import { type Component, For, Show, createSignal } from 'solid-js';
 import { applyNewDevices, newDevices, previewNewDevices, verifyNewDevices } from '../store/newDevices';
-import { APPROVE_MAX, firstTicks, planLines, planWarnings, refusedBecause, type KnownDevice, type NewDevicesAnswer, type NewSetting } from '../store/newDevicesPlan';
+import { ownerRules } from '../store/ownerRules';
+import { APPROVE_MAX, firstTicks, planLines, planWarnings, refusedBecause, restartText, type KnownDevice, type NewDevicesAnswer, type NewSetting } from '../store/newDevicesPlan';
 import PlanDiff from './PlanDiff';
 
 const CHOICES: { value: NewSetting; label: string; means: string }[] = [
-  { value: 'full', label: 'Full access', means: 'Internet and the local network, at once.' },
+  { value: 'full', label: 'Full access', means: 'At once, and without asking you: the internet, and from the Wi-Fi also your other devices and Mission Control.' },
   { value: 'internet_only', label: 'Internet only, until you approve it', means: 'No other local devices and no Mission Control. Good for guests.' },
   { value: 'quarantine', label: 'Quarantine, until you approve it', means: 'It gets an address and DNS answers, and nothing else. The strictest choice.' },
 ];
@@ -90,7 +91,7 @@ const NewDevicesChange: Component<{ nameOf: (mac: string) => string | undefined;
             <PlanDiff
               title="What happens to new devices"
               lines={planLines(p, name)}
-              warnings={planWarnings(p)}
+              warnings={ownerRules()?.persistent === false && p.after !== 'full' ? [...planWarnings(p), restartText(false)] : planWarnings(p)}
               approveLabel="Approve"
               disabledReason={p.would_refuse ? refusedBecause(p.would_refuse) : undefined}
               onApprove={() => applyNewDevices(p.after, macs)}
