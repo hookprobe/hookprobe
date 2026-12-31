@@ -940,3 +940,55 @@ fn samples_of_two_aircraft_go_all_the_way_to_the_count_of_those_that_jumped() {
     }
     assert_eq!((most_together, reader.stats().frames), (2, 24));
 }
+
+#[test]
+fn a_frame_that_starts_inside_the_last_half_microsecond_of_another_is_not_read() {
+    let mut noise = Lcg(77);
+    // the last bit of the first is 0: its pulse is in the last half microsecond, where
+    // the second one's first pulse is
+    let first = std::iter::repeat_with(|| made_up(&mut noise)).find(|f| f[13] & 1 == 0).unwrap();
+    let second = made_up(&mut noise);
+    let frames_at = |apart: usize| {
+        let air = Air::new(4_000_000, 1_100).send(&first, 20.0, 1_000.0, 0.0).send(&second, (20 + 2 * apart) as f64, 1_000.0, 0.0);
+        read_all(4_000_000, &air.heard(&mut Lcg(1), 0.0, 0.0)).0.iter().map(|r| r.first_sample).collect::<Vec<_>>()
+    };
+    assert_eq!(frames_at(HALVES), [20, 20 + 2 * HALVES as u64]);
+    assert_eq!(frames_at(HALVES - 1), [20]);
+}
+
+#[test]
+fn a_table_and_a_reader_print_counts_and_nothing_of_a_sender() {
+    let mut keeper = Keeper::<4>::new(KEEP).unwrap();
+    keeper.frame(&heard(DF17, 0x000101, 52.0, 4.0, false), 5);
+    assert_eq!(format!("{keeper:?}"), format!("Keeper {{ senders: 1, now_ms: 5, stats: {:?} }}", keeper.stats()));
+    let reader = Reader::<240>::new(2_000_000).unwrap();
+    assert_eq!(format!("{reader:?}"), format!("Reader {{ rate_hz: 2000000, stats: {:?}, .. }}", reader.stats()));
+}
+
+#[test]
+fn a_sender_is_told_apart_by_its_address_and_by_what_it_is() {
+    assert_eq!(key(&heard(DF17, 0x000101, 52.0, 4.0, false)), 0x000101);
+    assert_eq!(key(&heard(DF18, 0x000101, 52.0, 4.0, false)), 0x0100_0101);
+}
+
+#[test]
+fn of_senders_heard_in_one_millisecond_the_first_to_come_goes_first() {
+    let mut keeper = Keeper::<2>::new(KEEP).unwrap();
+    for address in 1..=4 {
+        keeper.frame(&heard(DF17, address, 52.0, 4.0, false), 0);
+    }
+    assert_eq!(keeper.stats().evicted, 2);
+    // the third and the fourth are held, and each still has its even report
+    for address in [3, 4] {
+        assert!(is_at(keeper.frame(&heard(DF17, address, 52.0, 4.0, true), 0), 52.0, 4.0), "{address}");
+    }
+}
+
+#[test]
+fn one_report_from_the_pole_gives_the_pole() {
+    // 90 degrees is fifteen even zones of 6: the report holds 0
+    for lat in [90, -90] {
+        let pole = cpr::local(Coded { odd: false, lat: 0, lon: 0 }, Place { lat: lat * 10_000_000, lon: 0 });
+        assert_eq!(pole, Some(Place { lat: lat * 10_000_000, lon: 0 }));
+    }
+}

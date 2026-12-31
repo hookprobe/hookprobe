@@ -445,5 +445,10 @@
     --hp-motion-duration-slow: 0ms;
     --hp-motion-duration-slower: 0ms;
     --hp-motion-duration-pulse: 0ms;
+    --hp-motion-transition-state-change: 0ms;
+    --hp-motion-transition-surface-enter: 0ms;
+    --hp-motion-transition-surface-exit: 0ms;
+    --hp-motion-transition-layout-shift: 0ms;
+    --hp-motion-transition-data-update: 0ms;
   }
 }

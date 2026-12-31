@@ -89,6 +89,11 @@
       "os/kernel/kernel/src/actions.rs:clamp_ttl",
       "os/kernel/kernel/src/actions.rs:revoke"
     ],
+    "holds-with-time-left": [
+      "os/kernel/kernel/src/actions.rs:for_each",
+      "os/kernel/kernel/src/http.rs:render_actions",
+      "os/mission-control/src/store/actions.ts:protectiveActions"
+    ],
     "inspection-cost": [
       "os/kernel/kernel/src/packet.rs:classify_tiers_n"
     ],
@@ -113,7 +118,8 @@
     ],
     "new-devices-wait": [
       "os/kernel/kernel/src/devpolicy.rs:new_default",
-      "os/kernel/kernel/src/ownerapi.rs:new_devices"
+      "os/kernel/kernel/src/ownerapi.rs:new_devices",
+      "os/mission-control/src/store/newDevices.ts:applyNewDevices"
     ],
     "no-account-no-cloud": {
       "none": "Nothing in the code asks for an account. Only something new could break this, and a new question at sign-in is a change that a person reviews"
@@ -137,6 +143,10 @@
     "router-and-access-point": [
       "os/kernel/kernel/src/apcore.rs:forward4",
       "os/kernel/kernel/src/apcore.rs:wan6"
+    ],
+    "rule-shown-as-plan": [
+      "os/kernel/kernel/src/ownerapi.rs:submit",
+      "os/mission-control/src/store/ownerRules.ts:previewOwnerChange"
     ],
     "rules-in-standard-bpf": [
       "os/kernel/kernel/src/bpf.rs:verify_prevail",

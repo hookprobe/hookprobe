@@ -63,6 +63,15 @@ class Fixture(unittest.TestCase):
                             ("unsafe { x() }", "inert"), ("let s = include_str!(\"/etc/passwd\");", "inert"), ("let s = env ! (\"HOME\");", "inert"),
                             ("#[ignore] fn a() {}", "asserts"), ("#[cfg(any())]", "asserts"), ("#![cfg(any())]", "asserts"), ("# [should_panic]", "asserts"), ("#[path = \"x\"]", "asserts")):
             self.assertIn(check, self.failed(GOOD + line + "\n"), line)
+        # a comment may stand between any two tokens of Rust, and a macro needs no `!` where it is given another name
+        for line, check in (("std/**/::process::exit(0);", "imports"), ("std//\n::process::exit(0);", "imports"), ("std/* a **/ /* b */\n::fs::read(p);", "imports"),
+                            ("use/**/::/**/other_crate::x;", "imports"), ("use::other_crate::x;", "imports"), ("mod/**/support/**/;", "imports"),
+                            ("let s = include_str/**/!(\"/etc/passwd\");", "inert"), ("use core::include_str as f;", "inert"), ("use core::{env as e};", "inert"),
+                            ("macro_rules! m { ($a:ident) => { $a::process::exit(0) } }", "inert"), ("std/* /* */ */::process::exit(0);", "inert"),
+                            ("#/**/[ignore] fn a() {}", "asserts"), ("#[/**/ignore] fn a() {}", "asserts"), ("#/* x */!/* y */[cfg(any())]", "asserts")):
+            self.assertIn(check, self.failed(GOOD + line + "\n"), line)
+        for line in ("/* one */ /* two */", "// used by the envelope, included", "/**/", "let used = 1; /* a / b * c */"):
+            self.assertEqual(self.failed(GOOD + line + "\n"), [], line)
         self.assertEqual(self.failed(GOOD.replace("#[test]", "")), ["asserts"])
         self.assertEqual(self.failed("#[test]\nfn a() { assert!(1 + 1 == 2); }\n"), ["imports"])
         self.assertEqual(self.failed("#[test]\nfn a() { demo_part::x(); }\n"), ["asserts"])

@@ -18,19 +18,20 @@ Most of these are about trust: who may change what, what the device refuses, and
 **In the code:** every rule of a pack is checked by a verifier before it may run. A rule that fails is left out and counted, and the others are loaded (`rulepack.rs:load_body`,
 `bpf.rs:verify_prevail`).
 **Before:** a signed rule is a safe rule. **After:** a signature says who wrote it. Whether it is safe to run is a second question, and the device answers it itself, for every rule.
-**The idea:** a rule is a floor. Before a floor goes in, a test point walks every way across it. One floor has a way that leads over its edge.
+**The idea:** a rule is a row of dots. Before it goes in, a small point follows every way through it. One row has a way that leads out over its end.
 
 | Slot | We see | Camera and sound |
 |---|---|---|
-| A `arrival` | A flat pack arrives at the lit dot. It is asked "Signed?" and answers "Yes". It opens into five floors, which wait beside the stream | Follows the pack. `knock`, then a low step for the answer |
-| B `method` | One floor after the other is tried. A grey point walks across it, by every way there is, and comes back. On the fourth floor one way ends beyond the edge: the point would leave the floor. That floor gets dark. A number beside the pack says "Refused: 1" | From the side, at rest. A soft tick for each way. `dull` for the fourth floor |
-| C `decision` | **No decision about traffic.** Four floors slide in between the others, and the stream never stops. The fifth stays outside | Four low steps. `stream` all the time |
+| A `arrival` | A flat pack arrives at the lit dot. It is asked "Signed?" and answers "Yes". It opens into five rows, which wait beside the stream | Follows the pack. `knock`, then a low step for the answer |
+| B `method` | One row after the other is followed. A small white point takes every way there is and comes to the end. In the fourth row one way leads out over the end: the point stops there. That row gets dark. A number beside it says "left out: 1" | From the side, at rest. A low step for each row that passes. `dull` for the fourth |
+| C `decision` | **No decision about traffic.** The four rows become one floor, which slides in under the others, and the stream never stops. The dark row stays outside | A low step for each floor. `stream` all the time |
 
-**Words:** "Five new rules, all signed." · "Each one is tried before it runs." · "One would read past the end of a packet." · "Four go in. One stays out."
+**Words:** "Five new rules, all signed." · "Each rule is checked before it runs." · "One has a step that leads outside." · "Four go in. One stays out."
 **Techniques:** [`detection-layers`](../records/techniques/detection-layers.json). The question "Signed?" is a new picture of the [lexicon](lexicon.md#the-questions-the-score-and-the-record) and needs a yes. **Ending:** A.
 **Never:** "uses Linux eBPF", "runs any eBPF program", "updates its rules automatically".
-**Take care:** a film shows at most four floors that ask questions of traffic. Here the floors are the subject and no traffic is judged, so five are shown once. Say so in the project.
-It is the sister of [scenario 14](scenarios.md#14--a-new-question-arrives): make one of them, or a pair.
+**Take care:** a rule is a row here and the pack becomes one floor, as in its sister film, so no more than four floors are shown. The rule is not run to check it: the point is not a packet. The
+point is white, because grey stands for what is planned. It is the sister of [scenario 14](scenarios.md#14--a-new-question-arrives): make one of them, or a pair.
+[Worked out](worked-the-rule-that-was-refused.md).
 
 ## 30 · One line changed
 
@@ -54,21 +55,22 @@ list is an alert and stops nothing.
 ## 31 · The card in another computer
 
 **Stands on:** `settings-encrypted`.
-**In the code:** the settings are sealed with a key that the device derives for itself (`seal.rs`).
-**Before:** whoever takes the memory card has my Wi-Fi password and my settings. **After:** the settings on the card are sealed. Away from their device they are noise.
+**In the code:** the settings are sealed with a key that the device derives for itself, from a secret in its processor (`seal.rs`). The key is not stored with them.
+**Before:** whoever reads the storage of a router has the Wi-Fi password and the settings. **After:** the settings are stored sealed. A copy of them, away from their device, is noise.
 **The idea:** the same dots, in order and out of order. Nothing is lost when they scatter, and nothing can be read.
 
 | Slot | We see | Camera and sound |
 |---|---|---|
-| A `arrival` | The board on its table, and beside the processor a short tidy row of white dots: the settings. A small flat card slides out of the board, and the row goes with it | Close on the board. `knock`, soft, when the card is out |
-| B `method` | The card lies somewhere else, on plain ground. The dots of the row are all there, but scattered without any order, and they do not hold still. Then the card slides back into the board, and the dots fall into their row | At rest on the card. Quiet noise while they are scattered; `node` when they are a row again |
-| C `decision` | **No decision about traffic.** The lit dot lights up, as before | `bed` |
+| A `arrival` | The board on its table, and beside the processor a short tidy row of white dots: the settings. A second row rises from the board and leaves it: a copy | Close on the board. `air` as the camera follows the copy |
+| B `method` | The copy lies somewhere else, on plain ground. Its dots are all there, but scattered without any order, and they do not hold still. Beside a second device of the same kind they stay scattered. On the first board the row never changed | At rest on each place. Quiet noise while they are scattered; `dull` at the second device |
+| C `decision` | **No decision about traffic.** The device restarts: the lit dot goes dark and lights again, and the row is in order as before | `node` |
 
-**Words:** "Your settings live on a small card." · "Somebody takes the card." · "Elsewhere it is noise." · "In its own device, it reads again."
+**Words:** "Your settings live inside the device." · "Somebody copies what is stored." · "The copy is noise." · "In its own device, they read again."
 **Techniques:** [`quiet-noise`](../records/techniques/quiet-noise.json) (tested), [`macro-dive`](../records/techniques/macro-dive.json). **Ending:** A.
 **Never:** "all data is encrypted", "cannot be read by anyone".
-**Take care:** the claim is about the settings, not about everything on the card. Read in `seal.rs` what the key is bound to before slot B is final. No hand and no thief in the picture: the card
-moves, and that is enough. "Illustration" stands beside the board.
+**Take care:** the claim is about the settings, not about everything that is stored. On the Compute Module 5 the storage is a chip beside the processor, and no card slides out: the film shows a copy.
+The key is bound to the device, and not to which software was started: never "only our software can read it". No hand and no thief in the picture. "Illustration" stands beside the board.
+[Worked out](worked-the-card-in-another-computer.md).
 
 ## 32 · Who asked for that?
 
@@ -100,14 +102,14 @@ device can have its own setting (`devpolicy.rs:ShieldProfile`).
 | Slot | We see | Camera and sound |
 |---|---|---|
 | A `arrival` | Two devices of the house ask for the same name at the same moment: two short rows of dots rise to the lit dot. One answer comes back lit. The other comes back dark | Close, both devices in the picture. `step` twice up; `step` and `dull` back |
-| B `method` | A table: three columns for the three levels, four rows for four kinds of names, with a label of one word each. A dot is lit where a name of that kind is answered. Two rows are dark in every column. Two more are lit in the first column only | Square, at rest. A soft tick as each row appears |
+| B `method` | A table: three columns for the three levels, four rows for four kinds of names, with a label of one word each. A dot is lit where a name of that kind is answered. Two rows are dark in every column. Two more are lit in the first column only | Square, at rest. `step`, soft, as each row appears |
 | C `decision` | **A person decides.** On the real page the two devices stand with their levels | Cut to the page |
 
 **Words:** "Two devices ask for the same name." · "One gets an answer. One does not." · "You chose that, device by device." · "Some names nobody gets."
 **Techniques:** [`mission-control-reveal`](../records/techniques/mission-control-reveal.json), notes over the scene. **Ending:** A.
 **Never:** "blocks all ads", "keeps children safe", "cannot be bypassed".
-**Take care:** kinds of names, never the name of a company. No child and no family in the picture: the film is about devices. Read the names of the levels on the real page.
-[Scenario 18](scenarios-2.md#18--the-side-door) follows this one well.
+**Take care:** kinds of names, never the name of a company. No child and no family in the picture: the film is about devices. The levels are "Relaxed", "Balanced" and "Strict". "Known" means on a
+signed list: never "all malware". [Scenario 18](scenarios-2.md#18--the-side-door) follows this one well. [Worked out](worked-the-same-name-two-answers.md).
 
 ## 34 · Fifty megabytes in a minute
 
@@ -153,20 +155,22 @@ of it in use: never write "40 % CPU". The one that is slowed is the busiest, not
 ## 36 · Every ring has a clock
 
 **Stands on:** `enforcement-in-view`. Status to show: "Works in QEMU. Not yet run on hardware." With `hold-a-device`.
-**In the code:** Mission Control lists every action in force against a device, with the time that is left (`actions.rs`, `os/mission-control/src/components/App.tsx`).
+**In the code:** Mission Control lists every action in force against a device, with the time that is left. An action lasts from one minute to one day, and the device itself counts
+(`actions.rs`, `os/mission-control/src/components/App.tsx`).
 **Before:** what a security box blocks stays blocked, and months later nobody knows why something does not work. **After:** everything that is held is on one list, each with a clock, and each runs out.
-**The idea:** three closed rings in the field, and a number beside each that counts down at its own pace.
+**The idea:** three closed rings in the field, and beside each the time it has left. All three run down together.
 
 | Slot | We see | Camera and sound |
 |---|---|---|
 | A `arrival` | The field from above. Around three dots of the house a ring is closed. Nothing else happens | Slow drift. `bed` |
 | B `method` | Beside each ring stands the time that is left, in the code face. The three numbers run. The real page shows the same three, in one list, with the same times | Square over the field, then square in front of the page |
-| C `decision` | **A person decided, and the clock ends it.** The first number reaches zero, and its ring opens. The entry leaves the list | `latch`, backwards. `node` |
+| C `decision` | **A person decided, and the clock ends it.** The first number reaches zero, and its ring opens. The entry leaves the list | `latch`, `node` |
 
-**Words:** "Three things are held back tonight." · "Each has a clock." · "One runs out, and opens." · "Nothing is held and forgotten."
+**Words:** "Three devices are held tonight." · "Each has a clock." · "No hold lasts longer than a day." · "One runs out, and opens."
 **Techniques:** [`mission-control-reveal`](../records/techniques/mission-control-reveal.json). **Ending:** A.
 **Never:** "blocks forever", "isolates infected devices automatically".
 **Take care:** a ring for a person's decision is still proposed in [Motion](../10-motion.md#what-is-proposed). The film lets time run fast: say so with a note, so nobody thinks a hold lasts seconds.
+A rule that the owner made to last has no clock and is not on this list: never say that nothing is refused for good. A restart ends every hold. [Worked out](worked-every-ring-has-a-clock.md).
 
 ## 37 · The only way in and out
 
@@ -190,7 +194,8 @@ the others can see what they see. [Scenario 28](scenarios-2.md#28--between-two-o
 ## 38 · Only your hand
 
 **Stands on:** `signed-settings`.
-**In the code:** once the owner's key is known to the device, the settings must carry a signature of that key, and the signature is checked before the settings are read (`policysig.rs`).
+**In the code:** once the owner's key is enrolled (`anchor.rs`), the settings must carry a signature of that key, and the signature is checked before the settings are read (`policysig.rs`). The
+device keeps only the public half of the key.
 **Before:** whoever gets to the settings can change them. **After:** once I have enrolled my key, a change without my signature is not taken.
 **The idea:** the question "Signed?" once more. This time it is asked of a change, and it is my signature that counts.
 
@@ -198,13 +203,13 @@ the others can see what they see. [Scenario 28](scenarios-2.md#28--between-two-o
 |---|---|---|
 | A `arrival` | The row of settings beside the lit dot, tidy and at rest. A change comes along the row: one new dot that wants a place in it | Close. `step` |
 | B `method` | The change stops before the row and is asked "Signed?" It has no answer, and stays outside: the row is as it was. A second change comes, is asked the same, and answers "Yes". It takes its place, and the row is one dot different | Square, at rest. `dull` for the first, a low step and `node` for the second |
-| C `decision` | **The device decides, as it was told.** The real page shows the setting, and that it was signed | Cut to the page |
+| C `decision` | **The device decides, as it was told.** The row lies at rest with its one new dot, and the connection runs with the new setting | `stream`, soft |
 
 **Words:** "You enrol your key, once." · "After that, settings need your signature." · "Without it: not taken." · "With it: done."
 **Techniques:** [`mission-control-reveal`](../records/techniques/mission-control-reveal.json). **Ending:** A.
 **Never:** "nobody can ever change your settings", "the key cannot be lost".
-**Take care:** do not show how the key is made. That part is built and not yet tested end to end (`signing-key-in-your-browser`). This film is the first half of
-[scenario 22](scenarios-2.md#22--the-setting-that-undid-itself): a signed change can still be a wrong one, and then it goes back.
+**Take care:** do not show how the key is made. That part is built and not yet tested end to end (`signing-key-in-your-browser`). The film begins with the enrolment, and says nothing about the time before it: only a debug image has no key at all and takes unsigned settings (the kernel side, 2026-12-31). This film is the first half of [scenario 22](scenarios-2.md#22--the-setting-that-undid-itself): a signed change can still be a wrong one, and then it
+goes back. [Worked out](worked-only-your-hand.md).
 
 ---
 

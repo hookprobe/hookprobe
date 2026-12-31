@@ -63,7 +63,8 @@ RULES = (("docs/research/neuro/data/*", {"conductor"}), ("docs/factory/*", {"too
          ("brand/dist/made/*", {"brand"}), ("brand/dist/*", {"ui", "brand"}), ("tokens.json", {"ui", "brand"}),
          ("brand/*", {"brand"}), ("DESIGN.md", {"brand"}), ("tools/brand/*", {"brand", "tools"}),
          ("os/mission-control/src/styles/*", {"ui", "brand"}), ("os/mission-control/public/*", {"ui", "brand"}),
-         ("os/mission-control/tests/unit/*", {"ui"}), ("os/mission-control/*", {"ui", "device"}),
+         # a self-test of the factory reads every unit test of the UI (test_mc_ui_test.py)
+         ("os/mission-control/tests/unit/*", {"ui", "tools"}), ("os/mission-control/*", {"ui", "device"}),
          ("tools/factory/*", {"factory", "tools"}), ("tools/neuro-research/*", {"conductor"}),
          ("tools/fuzz/*", {"fuzz"}), ("tools/detbench/*", {"qemu"}), ("tools/release-gate/*", {"tools"}),
          ("tools/intel-data/*", set()), ("tools/shield-lists/*", set()), ("tools/pi4-wsensor/*", set()),

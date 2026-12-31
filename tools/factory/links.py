@@ -36,6 +36,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import find  # noqa: E402
+import lessons  # noqa: E402
 import watch  # noqa: E402
 
 MAP = "docs/factory/connections.json"
@@ -45,7 +46,7 @@ LIVE = ("draft", "review", "approved", "published", "restricted")
 REF_RX = re.compile(r"(?:os|tools|onboarding)/[A-Za-z0-9_./-]+:[A-Za-z_][A-Za-z0-9_]*")
 DAY_RX = re.compile(r"20\d\d-\d\d-\d\d")
 ROW_RX = re.compile(r'^\s*"[^"|]+\|(\[[^\]|]+\] PASS)\|impl\|[^|]*\|(.*?)"?$', re.M)
-DECLARED = r"^\s*(?:export |default |pub(?:\([a-z]+\))? |async |unsafe )*(?:fn|struct|enum|union|trait|mod|const|static|type|function|class)\s+(?:mut\s+)?{}\b"
+DECLARED = r"^\s*" + watch.BEFORE + r"(?:fn|struct|enum|union|trait|mod|const|static|type|function|class)\s+(?:mut\s+)?{}\b"
 CODE = ("os/kernel/", "os/mission-control/src/")          # where a name that has moved is looked for
 SHOWN = 20
 
@@ -534,7 +535,8 @@ def waiting(root):
     """What only a person can decide: {what: [ids]}."""
     held = lambda folder, *states: sorted(n for n, r in records(root, folder).items() if r.get("state") in states)  # noqa: E731
     return {"claims to approve": held("claims", "review"), "pictures to approve": held("assets", "review"), "techniques to approve, tested and watched": held("techniques", "tested"),
-            "films to look at": sorted(n for n, f in films(root).items() if f.get("state") in ("proposed", "review"))}
+            "films to look at": sorted(n for n, f in films(root).items() if f.get("state") in ("proposed", "review")),
+            "lessons to approve": [name[:-3] for name, fm, _ in lessons.load(os.path.join(root, "docs", "factory", "lessons")) if fm["status"] == "candidate"]}
 
 
 def new_proof(root, days, today=None):

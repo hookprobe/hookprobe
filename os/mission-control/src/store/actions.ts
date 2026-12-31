@@ -58,8 +58,12 @@ export function runAction(kind: Kind, target: string, ttlS: number, reason: stri
   return said(post('/api/actions', f));
 }
 
-/** End one action now. Returns a message for the page. */
+/** End one action now. Returns a message for the page. What lets traffic flow again is asked about first; the end of an
+ *  exception in Shield only protects more. The device takes the end without the password (`actionapi.rs`, `revoke`). */
 export async function revokeAction(a: ActiveAction): Promise<string> {
+  const opens = a.kind === 'isolate' ? { title: 'Let this device back in?', body: `${a.target} gets the access of its zone again, at once.` }
+    : a.kind === 'hold_ip' ? { title: 'Let this address through again?', body: `Traffic between your network and ${a.target} flows again, at once.` } : null;
+  if (opens && !(await approve({ ...opens, confirm: 'End now', destructive: true }))) return 'Cancelled.';
   const r = await said(post('/api/actions/revoke', { id: String(a.id) }));
   return r.ok ? `Ended ${a.kind.replace('_', ' ')} on ${a.target}.` : refusal(r);
 }

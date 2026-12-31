@@ -304,7 +304,50 @@ The kernel session asked what HSDE reads and what it erases at once. It reads **
 - **Out of view at once (2026-12-31):** whoever may ask gets a list of the devices that were erased (`Right::without`), and no answer has them from then on, although their events are still there until the round ends. The answer is the same as to the question with "not this device", in 13,230 random questions, from the log and from chapters.
 - **The table of numbers forgets before anything is sealed (2026-12-31).** K-NIR found that the other order leaves the number of an erased device in a chapter after a power cut. Its own test takes two devices out together, with the table, the graph and this round, and the power cut after 19 different numbers of steps.
 - **Speed of the cipher on a CM5** (kernel session, 2026-12-31, one core, 64 pages): 44.5 µs to seal a page, 19.4 µs to open it. From that, not measured: about 10 ms to open 500 pages for a question, and about 14 s of one core for a round over a full year of 0.9 GB.
-- **Not done:** the kernel's half is built there and not merged yet; a caller on a device; the time of a whole round on a CM5.
+- The kernel's half is on `main` since 2026-12-31 (#3399), for the bench only.
+- **Not done:** a caller on a device; the time of a whole round on a CM5.
+
+**One part decides when** (`hsde-store::keeper`, 2026-12-31, on the build host). Whoever runs the store calls it once a second, and again at once while it did something. Each call is one bounded piece of work, the first of these that is due:
+
+| Order | What | When |
+|---|---|---|
+| 1 | Save | As the intake says: alerts, actions and sign-ins at once, others after 60 seconds or 4,096 events |
+| 2 | Seal the log into chapters | After 7 days, or when two thirds of the ring are not sealed. More than the memory takes becomes several chapters |
+| 3 | Let go of old chapters, and clear the log of them | When their oldest event may be 364 days old |
+| 4 | A round for those who asked | At once if the last one began 14 days ago or longer, otherwise then |
+
+- **Saving comes first,** so alerts are saved also when sealing or a round fails.
+- **The order inside a round is kept in one place:** note who goes, let the table of numbers forget, save and seal everything, change the keys, write the chapters anew.
+- **After a start in the middle of a round** the table is filled without those who go: a name that is saved before the table forgets lies under the newer key already, and would say until the next round which device brought it. This is a rule for the caller.
+- **Two faults were found by the tests.** The first: looking for the places that others still use, it read the wrong columns of a chapter, so the table could have forgotten them. The second is one of order. A round takes the name of a place out of a chapter where only the erased device used it. If somebody else's event with the same place is in the log alone, a power cut then leaves an event that nobody can explain. So the log is sealed before the first chapter is written anew. `round` now says so.
+- **The age of a chapter is never too small.** The log begins a new page when the time is taken, so everything after it came later, except what already waited in the intake, and the time is set back by that. Without that, an event could have stayed for 371 days.
+- **Two clocks.** Without a trusted time nothing goes for its age, sealing goes by the time since the start, and a round begins as soon as somebody asks.
+- **It says** which chapters went for want of room before their year was over, when a request is late (28 days), and when the log has something of a tenant or a source that it was not told of. That is not sealed and not left out unseen.
+- **Tested:** four made-up homes for 420 days each, with 199 starts, days switched off and 51 requests. The longest wait was 14.9 days, and no event was older than 365 days. The power was cut, or a single write failed, at each of 301 places, in four ways. After every one no key that was left opened anything about those who went, and nothing of the others was missing. Of 70 deliberate faults 60 fail a test, 3 make it run without end, and 7 change no answer.
+- *Limits:*
+  - On a machine where nothing happens, sealing and a round wait for the next save.
+  - After days switched off an event can be in the log for longer than 8 days (up to 9.6 while it was being built, 7.0 in the last run).
+  - A chapter that went for its age or for want of room is no longer reachable, but its old blocks can be opened until the next round changes the keys.
+  - A round covers all tenants of the machine.
+  - Chapters made without a trusted time count from the last known one. When the clock comes back and that was more than a year ago, all of them go at once.
+
+**What a year costs** (2026-12-31, `hsde-store/tests/year.rs`, on the build host). One home of the recorded size: 30 devices, 33,900 events a day, about 330 new places a day, 12.4 million events in 365 days. The events are made up, the disk is in memory, and pages are counted, not timed. The cipher's time is reckoned from the kernel's figures for a CM5.
+
+| Events in a chapter, at most | Memory | Disk for the year | Bytes an event | Largest single step writes | A round for one device: pages written | Done after |
+|---|---|---|---|---|---|---|
+| 4,096 | 2.5 MB | 211 MB | 17.1 | 92 pages | 285,750 | 51 hours |
+| 8,192 | 3.6 MB | 168 MB | 13.6 | 66 | 104,741 | 26 hours |
+| **16,384** | **4.9 MB** | **151 MB** | **12.2** | **69** | **57,534** | **13 hours** |
+| 65,536 | 14.4 MB | 126 MB | 10.2 | 171 | 37,600 | 3.5 hours |
+
+- **For a home, 16,384 is the best of these.** The memory is for the chapters, the intake (1,024 slots) and the list of chapters. The log's ring (8,192 pages, 32 MB) comes on top on the disk. A ring of 1,024 pages needs 5% more disk for the chapters and works as well. Questions need their own memory, which is not in it.
+- **Smaller chapters are not cheaper:** the list of all chapters is written with each change, and with 4,096 events it is most of what a round writes.
+- **Saving is most of the writing:** 1.04 million pages of the log a year, 1,080 saves a day, against 50,000 pages for sealing. What the file system adds to each save is not in it (section 6).
+- **The largest step decides how long an alert can wait for its save.** With 69 pages and 4 ms for a block on the eMMC that is about 0.3 s (reckoned, not measured).
+- **The cipher is no problem:** 46 s for all saves of a year on one core of a CM5, 12 s for sealing, 4 s for a round.
+- **All names of a year** (K-NIR's question about one address) are 10,651 of the 36,803 pages: 0.2 s for the cipher, without the disk.
+- **Stack:** saving, sealing, ageing and a round run on 40 KB, and not on 32 (Mac, release). The list of chapters used to be made on the stack, 0.7 MB for 4,096 chapters; `Catalogue::load` now fills one that lies elsewhere.
+- *Not measured:* a CM5, a real disk, several tenants, a real home's events.
 
 **A question unpacks only the columns it needs** (2026-12-30). It tests packed numbers first and puts together only events that pass. On the Mac, one core, the same 200,000 made-up events, chapters on a disk in memory:
 
@@ -357,7 +400,13 @@ The kernel session asked what HSDE reads and what it erases at once. It reads **
   - Not covered: one single group with more different values than the memory holds, when the groups are split. Split the values then.
   - *Not measured on a CM5.*
 - **Seal before the oldest event of the log is 8 days old** (K-NIR's rule, ADR 0089). Later, the table of numbers may have given the row of a place away, and its name is lost. Shown on a host with a table that is just large enough.
-- **Not built:** small tables to join.
+- **Small tables beside the events (2026-12-31, on the build host).** The caller gives a table that says what a number stands for: the kind of each device, or that a place is on a list. A question can test, group and count by that label, from the log and from chapters.
+  - *A place that had several numbers is one again.* The table of numbers gives a place a new number when it comes back after its row went (ADR 0089). A table with the same label for all its numbers answers for the whole year.
+  - A segment that has none of the numbers asked for is not read. Up to 64 numbers are looked for one by one, above that only their span.
+  - The tables are the caller's memory, 8 bytes a row. They are checked once before the start; one that is not in order is refused.
+  - 1,000 places looked for in 200,000 made-up events: 4 ms from chapters, on the Mac. *Not measured on a CM5.*
+  - Where a list of bad places comes from, and which one ships, is not part of this.
+- **Not built:** joins of two large kinds. They are left out on purpose (above).
 
 ## 6. Resources (deliverable 8)
 
@@ -394,7 +443,7 @@ the save interval matters more than the packing. Estimate with 26 blocks: every 
 **eMMC.** A block write took about 4 ms on the CM5 (HomePods, 2026-12-21), about 1 MB a second. With each event written twice (newest part,
 then segment) that is a ceiling near 17,000 events a second with nothing else on the disk (estimate). **NVMe is needed for more, and is not measured.**
 
-For a home the first draft's 64 MB is too much. **Target: 16 MB,** with smaller segments (8,192 events); to be measured in Phase 1b.
+For a home the first draft's 64 MB is too much. **Target: 16 MB,** with smaller segments (8,192 events). Counted on the build host: 4.9 MB without the questions (section 4, "What a year costs").
 
 **Memory, first budget (estimate):**
 

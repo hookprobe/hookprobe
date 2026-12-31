@@ -887,6 +887,13 @@ mod tests {
         all.extend(train(2_401_000_000, 8_000, 30, 0));
         assert_eq!(groups(all), [(30, true), (30, false)]);
 
+        // One on another frequency at the same moments is, above the train's or below it.
+        for step in [1_000_000i64, -1_000_000] {
+            let mut all = stay();
+            all.extend((0..20).map(|n| Burst { t_us: n as u64 * 8_000 + 30, freq_hz: (FIXED as i64 + step * (n + 1)) as u64 }));
+            assert_eq!(groups(all), [(20, true), (30, false)], "{step}");
+        }
+
         // And a burst beside may come a little before the train's or a little after it:
         // here two in three of the link's packets come 30 µs before the train's burst
         // and one in three 30 µs after it.
@@ -1045,6 +1052,50 @@ mod tests {
             with_groups += !s.groups().is_empty() as u32;
         }
         assert!(with_groups > 2_000 && trains > 2_000, "the lists were worth sorting: {with_groups} with groups, {trains} trains");
+    }
+
+    #[test]
+    fn the_least_of_a_group_is_enough_and_one_less_is_not() {
+        let groups = |all: &[Burst]| sort(all, &Config::default()).groups().iter().map(|g| (g.bursts, g.interval_us, g.fill_pct)).collect::<Vec<_>>();
+        // the number of bursts, and the shortest and the longest interval
+        assert_eq!((groups(&train(FIXED, 2_500, 12, 0)), groups(&train(FIXED, 2_500, 11, 0))), (vec![(12, 2_500, 100)], vec![]));
+        assert_eq!(groups(&train(FIXED, 250, 12, 0)), [(12, 250, 100)]);
+        assert_eq!(groups(&train(FIXED, 100_000, 12, 0)), [(12, 100_000, 100)]);
+        assert_eq!(groups(&train(FIXED, 100_001, 12, 0)), []);
+        // three slots in five: twelve bursts in twenty slots, and in twenty-one. The gaps
+        // of one, two and four slots leave no wider lattice with twelve on it.
+        let in_slots = |slots: [u64; 12]| slots.map(|s| Burst { t_us: s * 4_000, freq_hz: FIXED });
+        assert_eq!(groups(&in_slots([0, 1, 2, 3, 5, 7, 8, 10, 12, 13, 15, 19])), [(12, 4_000, 60)]);
+        assert_eq!(groups(&in_slots([0, 1, 2, 3, 5, 7, 8, 10, 12, 13, 15, 20])), []);
+    }
+
+    #[test]
+    fn a_lattice_goes_on_over_a_gap_and_allows_a_little_more_after_it() {
+        let sizes = |all: &[Burst]| sort(all, &Config::default()).groups().iter().map(|g| g.bursts).collect::<Vec<_>>();
+        // two halves of fifty, the second beginning so many slots after the first ends
+        let halves = |slots: u64| [train(FIXED, 1_000, 50, 0), train(FIXED, 1_000, 50, (49 + slots) * 1_000)].concat();
+        assert_eq!((sizes(&halves(64)), sizes(&halves(65))), (vec![100], vec![50, 50]));
+        // 100 us, and a quarter of that again for each slot since the last burst
+        let late = |slots: u64, by: u64| [train(FIXED, 4_000, 13, 0), train(FIXED, 4_000, 1, (12 + slots) * 4_000 + by)].concat();
+        assert_eq!((sizes(&late(1, 125)), sizes(&late(1, 126))), (vec![14], vec![13]));
+        assert_eq!((sizes(&late(3, 175)), sizes(&late(3, 176))), (vec![14], vec![13]));
+        assert_eq!((sizes(&late(9, 300)), sizes(&late(9, 301))), (vec![14], vec![13]));
+        // but never more than a quarter of the interval
+        let short = |by: u64| [train(FIXED, 300, 13, 0), train(FIXED, 300, 1, 13 * 300 + by)].concat();
+        assert_eq!((sizes(&short(75)), sizes(&short(76))), (vec![14], vec![13]));
+    }
+
+    #[test]
+    fn a_group_is_copied_as_far_as_there_is_room() {
+        let all = train(FIXED, 2_500, 40, 0);
+        let s = sort(&all, &Config::default());
+        assert_eq!(s.groups().len(), 1);
+        let nothing = Burst { t_us: 0, freq_hz: 0 };
+        for room in [0, 1, 39, 40, 41] {
+            let mut out = vec![nothing; room];
+            let n = s.copy_group(&all, 0, &mut out);
+            assert_eq!((n, &out[..n]), (room.min(40), &all[..room.min(40)]));
+        }
     }
 
     #[test]

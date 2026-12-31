@@ -353,3 +353,21 @@ fn what_a_full_table_costs() {
         }
     }
 }
+
+#[test]
+fn all_the_numbers_of_one_place() {
+    let mut r = Rng(9);
+    for room in [0, 1, 5, 64] {
+        let (mut rows, mut plain) = (vec![(7, 7); room], BTreeSet::new());
+        let mut n = Numbers::new(&mut rows);
+        for _ in 0..200 {
+            let number = r.below(70) as u32;
+            n.add(number);
+            if number != 0 {
+                plain.insert(number);
+            }
+            let want: Vec<_> = plain.iter().map(|n| (*n, 1)).collect();
+            assert_eq!(n.rows(), (want.len() <= room).then_some(&want[..]));
+        }
+    }
+}

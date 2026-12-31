@@ -69,7 +69,7 @@ The diagonal of the piece sets everything, so a new format needs no new decision
 | Headline | Letters of 5 % or more | Top left. One size, one colour, 4 lines at most |
 <!-- END GENERATED:layout -->
 
-- **Pieces that differ** stand under `free` in `channels.json`, each with its reason. A platform that shows words only in the middle has its own free edge.
+- **Pieces that differ** stand under `free` in `channels.json`, each with its reason. The 5 % edge is for a new format: a piece in the tables keeps the edge that its row gives.
 - **A picture and words stand side by side.** The words and the logo stand on Jet Black or white, never on the picture. If there is no room, crop the picture and keep
   what matters in it. Over film, the words stand in a plain Jet Black box, like the [name line](templates/video.html#lower-third). No gradient and no shadow helps them.
 
@@ -156,9 +156,9 @@ https://www.linkedin.com/company/hookprobe
 
 > HookProbe OS turns one device into a local SOC, with the evidence behind its alerts. In pre-release.
 
-**About** (897 of 2000 characters)
+**About** (914 of 2000 characters)
 
-> Most organizations cannot staff a SOC, and the tools assume they can: separate products, a cloud tenant, a query language. HookProbe OS takes the opposite route. It is one operating system. Put it on a supported device and that device observes your network, detects intrusions and keeps the evidence, and you run it from one console that the device serves itself, with no account and no cloud. When it raises an alert, it shows the connections and devices behind it. Every change is shown as a plan first, and applied only when you approve it. The source is there to read, every boot image is signature-checked, and it observes by default: blocking is a decision that policy makes. It is in pre-release, and what works today is published.
+> Most organizations cannot staff a SOC, and the tools assume they can: separate products, a cloud tenant, a query language. HookProbe OS takes the opposite route. It is one operating system. Put it on a supported device and that device observes your network, detects intrusions and keeps the evidence, and you run it from one console that the device serves itself, with no account and no cloud. When it raises an alert, it shows the connections and devices behind it. Every permanent rule you make is shown as a plan first, and applied only when you approve it. The source is there to read, every boot image is signature-checked, and it observes by default: blocking is a decision that policy makes. It is in pre-release, and what works today is published.
 >
 > It is free for home users protecting their own household and for non-commercial university research. Everyone else needs a commercial licence.
 >
@@ -176,9 +176,9 @@ https://www.youtube.com/channel/UCViOErWil6iougf4hXZLVCQ
 
 > HookProbe
 
-**Description** (587 of 1000 characters)
+**Description** (604 of 1000 characters)
 
-> HookProbe OS is a security operating system. Install it on a supported device and that device becomes a security operations centre: it observes the network, detects intrusions, keeps the evidence and helps you respond, from one console served by the device itself. It runs with no account and no cloud, even air-gapped. Every change is shown as a plan first, and applied only when you approve it.
+> HookProbe OS is a security operating system. Install it on a supported device and that device becomes a security operations centre: it observes the network, detects intrusions, keeps the evidence and helps you respond, from one console served by the device itself. It runs with no account and no cloud, even air-gapped. Every permanent rule you make is shown as a plan first, and applied only when you approve it.
 >
 > HookProbe OS is in pre-release. It is free for home users protecting their own household and for non-commercial university research. Everyone else needs a commercial licence.
 >
@@ -204,9 +204,9 @@ https://www.f6s.com/company/hookprobe
 
 > The AI-native security operating system.
 
-**About** (587 of 1000 characters)
+**About** (604 of 1000 characters)
 
-> HookProbe OS is a security operating system. Install it on a supported device and that device becomes a security operations centre: it observes the network, detects intrusions, keeps the evidence and helps you respond, from one console served by the device itself. It runs with no account and no cloud, even air-gapped. Every change is shown as a plan first, and applied only when you approve it.
+> HookProbe OS is a security operating system. Install it on a supported device and that device becomes a security operations centre: it observes the network, detects intrusions, keeps the evidence and helps you respond, from one console served by the device itself. It runs with no account and no cloud, even air-gapped. Every permanent rule you make is shown as a plan first, and applied only when you approve it.
 >
 > HookProbe OS is in pre-release. It is free for home users protecting their own household and for non-commercial university research. Everyone else needs a commercial licence.
 >
@@ -225,7 +225,7 @@ https://github.com/hookprobe/hookprobe
 
 ### A post
 
-- One true thing, one link, one picture. Two to five short sentences, and three hashtags at most.
+- One true thing, one link, one picture. Two to five short sentences, and two hashtags at most.
 - The first sentence stands alone: it is all that shows before "more".
 - An alert from our own network is not a post. A finding is: what happened, how we know, what to do.
 - Nothing is posted by a timer unless a person read it.
@@ -255,16 +255,16 @@ How a film is made, from the idea to the check, and what each platform takes: [M
 | Online | Website | Follow the rule | The rules for a web page are in [Applications](04-applications.md); the pages are in the website's own repository |
 | Online | Card a shared link shows | Ready | From a brief in `brand/briefs/` |
 | Online | Browser tab, bookmark, app icon | Ready | `brand/logo/hookprobe-app-tile.svg` |
-| Online | Repository on GitHub | Ready | `github-preview`. The description is below |
+| Online | Repository on GitHub | Ready | `github-preview`. The description is above |
 | Online | E-mail signature | Ready | `brand/dist/email-signature.html`. Put in your own name |
 | Online | Newsletter and service mail | Follow the rule | 600 px wide, light, one button, and a plain text version |
 | Social | LinkedIn | Ready | `profile-picture`, `linkedin-cover`, `post`, `post-number`.  |
 | Social | YouTube | Ready | `profile-picture`, `youtube-banner`, `video-thumbnail`, `video-title`, `video-end`.  |
 | Social | Instagram | Ready | `profile-picture`, `post`, `post-number`, `story`.  |
-| Social | F6S | Ready | `profile-picture`. The texts are below |
+| Social | F6S | Ready | `profile-picture`. The texts are above |
 | Social | Other pages under our name | Operator decides | An open question: which of them are ours, and which to close |
 | Video and television | Title, name line, last picture | Ready | `video-title`, `lower-third`, `video-end`.  |
-| Video and television | Television spot | Ready | `video-title`, `lower-third`, `video-end`. The same three pictures: they respect the television margins. The colour values are below |
+| Video and television | Television spot | Ready | `video-title`, `lower-third`, `video-end`. The same three pictures: they respect the television margins. The colour values are above |
 | Video and television | Sound, jingle, voice | Operator decides | No sound belongs to the brand yet. Use none |
 | Video and television | Subtitles | Follow the rule | Always there, in the interface font, two lines at most |
 | Paper | Business card, letter, envelope | Parked | `business-card`, `letterhead`, `envelope`.  |

@@ -1,6 +1,7 @@
 {
   "id": "who-signed-in",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3406", "seal": "9b61dc63ef68c5a4"},
   "claim": "Mission Control shows who signed in, from which address and which actions they took, up to seven days back.",
   "status": "Tested in QEMU",
   "evidence": [

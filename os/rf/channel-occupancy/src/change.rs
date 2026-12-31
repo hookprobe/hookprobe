@@ -492,4 +492,20 @@ mod tests {
     }
 
     use sensor_ingest::Detail;
+
+    #[test]
+    fn the_changes_are_counted_and_the_last_share_is_known() {
+        let mut follow = Follow::new(TIMES).unwrap();
+        assert_eq!(follow.status().map(|s| s.last_share).collect::<Vec<_>>(), [None; CHANNELS]);
+        let mut from = 0;
+        for shares in [[0u16; 10], [500; 10], [0; 10], [500; 10], [0; 10]] {
+            run(&mut follow, 15, from, &shares);
+            from += 10;
+        }
+        let stats = follow.stats();
+        assert_eq!((stats.first_quiet, stats.first_occupied, stats.occupied, stats.quiet), (1, 0, 2, 2));
+        for status in follow.status() {
+            assert_eq!(status.last_share, (status.channel == 15).then_some((1, 50_000 * MS)));
+        }
+    }
 }

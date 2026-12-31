@@ -168,7 +168,7 @@ The system is deep; a screen, a page or a diagram is not. In this order:
 - Write names exactly as the terminology table in `@brand/rules.json` gives them: HookProbe OS, Mission Control, heqk (the kernel),
   AEGIS, NAPSE, HYDRA, QSecBit, Senzorium.
 - An error says what happened, why, what still works and what to do next. A button names its action and its object.
-- Sentence case. No exclamation marks. A headline has at most 8 words, and says what the reader gets.
+- Sentence case. No exclamation marks. A headline has at most 8 words, 12 at the top of a web page, and says what the reader gets.
 - The brand line is a long-term aim: never put it beside a claim that devices share detections today.
 - A claim carries a number and a source. The licence is source-available. The product is in pre-release until the
   release notes say otherwise.
@@ -207,7 +207,7 @@ Five base brand colours, fixed by the operator. Use each one exactly, never a li
 
 **Signature and signal never share a view.** The signature is the brand block: `surface.brand`, Jet Black in both
 themes, with the white logo, `text.on-brand` for words, and one Sunlit Clay mark (`brand.accent`): one node, lit. It
-belongs to covers, social cards, slides and print. Inside Mission Control the same colours are signals:
+belongs to covers, the top and the foot of a web page, social cards, slides and print. Inside Mission Control the same colours are signals:
 
 | State | Word on screen | Tokens |
 |---|---|---|
@@ -256,7 +256,7 @@ so the device ships no font files. JetBrains Mono, or the system mono in the pro
 
 | Where | Set and rule |
 |---|---|
-| Executive headings: covers, slides, site | `expressive`, fluid. A hero's `h1` element takes `expressive.display` |
+| Executive headings: covers, slides, site | `expressive`, fluid. The `h1` of the home page takes `expressive.display`; product, use-case and price pages take `expressive.h1` |
 | Interfaces and dense documents | `product`, fixed pixels, 14 px body. Page title `product.h1` |
 | Telemetry tables | `product.data`: mono, tabular digits, right-aligned; unit in the header, time in UTC, addresses never cut |
 | A key number | `product.kpi`: left-aligned under its label, its trend below |
@@ -274,7 +274,7 @@ on marketing pages. Targets are at least 44 px; controls are 28, 36 or 44 px hig
 ## Elevation & Depth
 
 On dark, depth is a tonal step (sunken, canvas, raised, overlay) and a hairline border. On light, the raised, overlay and
-modal shadows carry it. Glow is one token and means live state. Stacking order comes from the layer tokens.
+modal shadows carry it. Glow is one token: it says alert, on one element per view at most. Stacking order comes from the layer tokens.
 
 ## Shapes
 
@@ -288,16 +288,16 @@ on a 24 px grid with a 1.7 px stroke and no fill, take the text colour, and are 
 - White on dark, Jet Black on light. The file follows the background, not the reader's setting: use `<picture>`
   where a page has both themes. Browser tabs and home screens use the app tile, which brings its own background.
 - Clear space is the height of the H on every side: 8% of the lockup's width, so 10 px at 120 px and 20 px at 240 px.
-- One colour: no gradient, outline, shadow, rotation or stretch. Top left, or centred on a cover; once per view.
+- One colour: no gradient, outline, shadow, rotation or stretch. Top left on a page, bottom left on a social card or a post, or centred on a cover; once per view.
 - Use only the files in [`brand/assets.json`](brand/assets.json).
 
 ## Motion & Micro-interaction
 
 Motion explains a change of state and then stops: 120 ms for a state, 200 ms in and 120 ms out for a surface, 320 ms for a layout.
 `var(--hp-motion-transition-surface-enter)` holds the time and the curve. The 2400 ms pulse is for live
-status only. When the reader prefers reduced motion the generated CSS sets every duration to 0 ms.
+status only. When the reader prefers reduced motion the generated CSS sets every duration and transition to 0 ms.
 Before anything moves: the idea, what each thing stands for, and what the viewer understands and feels (ADR 0096).
-Films and moving pictures: [`brand/10-motion.md`](brand/10-motion.md). Its nine movements are approved, the rest is proposed.
+Films and moving pictures: [`brand/10-motion.md`](brand/10-motion.md). It says what is approved and what is proposed.
 
 ## Print and high contrast
 

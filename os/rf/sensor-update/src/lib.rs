@@ -253,3 +253,20 @@ pub fn abandon(stored: Stored, running: Start) -> (Stored, Option<UpdateStatus>)
         _ => (stored, None),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// There are two slots. The first number past them would be read out of bounds.
+    #[test]
+    fn a_trial_in_a_slot_that_does_not_exist_starts_the_recovery_image() {
+        for active in 0..2 {
+            for slot in 2..=u8::MAX {
+                let stored = Stored { active, floor: 0, trial: Some(Trial { slot, starts_left: 1, offered: 1 }), unproven: true };
+                assert!(!stored.readable(), "{slot}");
+                assert_eq!(at_start(stored, [Found::Verified { version_counter: 1 }; 2]).start, Start::Recovery);
+            }
+        }
+    }
+}

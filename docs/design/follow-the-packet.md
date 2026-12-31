@@ -1,6 +1,6 @@
 # Follow the packet: audit, gaps and proposal
 
-- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: thirteen passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375, #3378, #3388), and the fourteenth is the pass of 2026-12-31 on a ping and the Observe page. Nothing in `os/kernel` or `os/neuro` is changed.
+- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: seventeen passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375, #3378, #3388, #3401, #3404, #3418, #3422), and the eighteenth is the pass of 2026-12-31 on who had an address. Nothing in `os/kernel` or `os/neuro` is changed.
 - **Date:** 2026-12-29. Written against `main` at `e76ad0221`.
 - **Governs:** the "Follow the packet" page (`/investigate/trace`). It extends [ADR 0089](../adr/0089-evidence-graph-and-service-contracts.md) and does not replace any part of it.
 - **Kernel work:** asked for separately in [follow-the-packet-kernel-request.md](follow-the-packet-kernel-request.md).
@@ -420,10 +420,109 @@ lookups of one name in one second share an id there; they stay two rows.
 What this does not say: a detection without a port is still joined to a ping to the same address, as Inferred and with "probably".
 The protocol of a detection (K2) would decide it. Not tried on a device: only an access point lists connections, and QEMU is none.
 
+**Fifteenth pass, 2026-12-31:** the Detect page, where the trace of a detection starts. Read in the page's own code, after the Observe
+page had shown the fault:
+
+- Detect reads its list again whenever the stream names a new detection, at most once a second (thirteenth pass). With each reading it
+  drew all its cards anew, up to 60 of them.
+- So on a device that keeps detecting, which is when an operator works on this page, a link that had the keyboard focus lost it with
+  every new detection. "Follow the packet" is one of those links.
+- The answer to "Was this right?" (ADR 0089 D6) takes two taps on a card. A new detection between the two threw the first away.
+
+| Where | Before | Now |
+|---|---|---|
+| Detect, a new detection | Every card drawn again; a link that had the keyboard focus lost it | The new card is added on top; the others stay, and a reading changes only their text |
+| Detect, "Was this right?" answered half | Thrown away by the next detection | Kept, and stored for its own detection |
+| Detect, a label that is being changed | Closed by the next reading | Kept, unless the label itself has changed on the device |
+
+A card is kept under the id of its detection (`store/rowKeys.ts`, which the Observe page uses too). heqk writes a label anew with every
+answer, so the card passes a label on only when it has changed. `OwnerLabel.tsx` is not changed.
+
+What this does not say: a card still moves down when a new one arrives, so a pointer that rests on a link can find another card under it;
+the page does not hold the list still. The note "Stored on this device" still goes with the reading that brings the stored label; the
+card then says what was marked, and when. Not tried on a device.
+
+**Sixteenth pass, 2026-12-31:** a connection that the device refused. Until now the only blocked journey of a live device was a
+detection with a drop. Read in the kernel source (`apcore.rs`, `lanaccess.rs`, `hal/src/lanaccess.rs`, `http.rs`):
+
+- A device on the network is refused private networks upstream (RFC 1918, 169.254/16, IPv6 ULA) unless the owner or a signed policy
+  opens them. The packet is dropped, and its sender is answered at once.
+- Every refusal is recorded: one row for each device, destination, port and protocol, with the number of packets and the first and
+  the last time. `GET /api/lan-access` lists the rows in `blocked`. Protect shows them; the trace page did not know them.
+- The list is at most 32 rows, in memory. A full list gives up the row tried longest ago, an exception takes away the rows it
+  covers, and a restart empties it.
+
+| Where | Before | Now |
+|---|---|---|
+| The list of what can be followed | Connections and detections | Refusals too, as "Refusal", with where it was heading and how many packets |
+| The journey of a refusal | None | Device, this gateway, the decision. Both steps are Observed: the device recorded them. It ends "Blocked here" |
+| After the decision | None | Nothing is drawn: no destination, and no way back, because no record says that the answer to the sender was sent |
+| A row the device no longer holds | None | Kept as it was shown, and marked as history |
+
+What it says and does not say: the count is packets, not connections. A row has two times, of the first packet and of the last: the
+way in carries the first and the decision the last. Both count back from this page's clock at the reading, because the device sends ages. The device was named by its address at the last try (the seventeenth pass changes that). The trace page
+reads the list with every poll, once in 10 s and not while hidden: one more request. A list that cannot be read is said, and what was
+shown stays. A device that does not report the list shows no refusal. The page changes no exception and offers none: that stays on
+Protect. Not tried on a device: only an access point refuses and records, and QEMU is none.
+
+**Seventeenth pass, 2026-12-31:** one name for a device, and the way from Protect to the journey. Found by reading the pages side by
+side: My Network and Protect called a device by the first of label, announced name, host name, announced model and guessed model;
+the trace page and Observe knew only label and host name. So a television that announces itself was "Living-room TV" on My Network
+and an address on the trace page that My Network links to. Read in the kernel source (`mcstate.rs`, `devpolicy.rs`, `devid.rs`):
+the label is the owner's name for the device, else the one in the signed device list; the other four are what the device sent or
+what the gateway takes it for.
+
+| Where | Before | Now |
+|---|---|---|
+| The name of a device on the trace page and on Observe | Label or host name, else the address | The same name as on My Network and Protect: `store/deviceNames.ts` holds the one order, and five places use it |
+| A device's box on the trace page | The address | The address, and "Its name": what the name rests on. Only the owner's name is a decision; the others are said to be the device's own word, not checked, or a guess |
+| The device of a refused connection | Looked up by its address at the last try, which another device can have by now | Looked up by its hardware address, which the row carries. If its address has changed, both are given: "Address at the last try" and "Address now" |
+| The list narrowed to a device | A refusal stood under whoever has the old address now | It stands under the device that tried |
+| Protect, a refused row | "3 times", and no way to the journey | "3 packets", as the device counts, and a link "Follow the packet" to the journey of that row |
+
+What it says and does not say: any device can announce any name, so a name is no proof of what a device is; the trace page says
+where each name comes from and checks none. A device that the list no longer knows is shown under the address it had, never under
+the name of the device that has that address now. The evidence graph knows a device by its address only, so "Show linked
+evidence" for a refusal still asks under the address at the last try, and what another device did under that address since
+is not told apart there. The link on Protect is underlined, as the brand draws a link; other links inside text on these pages
+are not, and this pass does not change them. Not tried on a device.
+
+**Eighteenth pass, 2026-12-31:** a record is named after a device only when that device had the address then. Found while checking
+whether Detect and the incident page name a device as the other pages do. They show the address and no name, so nothing is wrong
+there. The trace page did more: it looked up who has the address now and put that name on the record. Read in the kernel source
+(`dhcpd.rs`, `mcstate.rs`):
+
+- An address belongs to one slot of the lease table, and a hardware address keeps its slot. A slot goes to another device only
+  when a new lease is written, and that lease starts then. A lease row of the device list carries this start as `first_seen`.
+- The lease table is not kept through a restart. Afterwards the addresses are given out anew, in the order in which the devices
+  ask, without regard to the address a device had.
+- The detections of before a restart are listed again, at their own times.
+
+So after every restart of the gateway the list held detections whose address has gone to another device since, and the trace page
+named each after that device. The same happens on a busy network when the lease of a device that left is given to a new one.
+
+| Where | Before | Now |
+|---|---|---|
+| A detection or connection older than the lease of the device at its address | The name of that device | The address, and "Who had it then: Not known. The device that has this address now got it after this was recorded." |
+| A detection or connection since the lease started | The name | The name, with what it rests on |
+| The devices to choose from in the list | The name of the device that has the address now | The same: that is what the list offers |
+| Rows of the device list that are no leases | Read by the address | The same: when the gateway first saw an address tells nothing |
+
+What it says and does not say: "not known" is the whole answer. A detection carries an address and no hardware address, so no
+record says which device it was; the same device can have had the address before the restart too, and the page cannot tell. A
+refused connection carries the hardware address and is not touched by this. The rule is in `store/deviceNames.ts` (`holderAt`),
+so another page that names the source of a record can use it; Detect, the incident page, the queue, Home and Intelligence show
+the address only, and this pass does not change them. A hardware address on a detection would let every page name it rightly:
+that is one more wish for the kernel request, not asked yet. Not tried on a device.
+
 **Changed outside the new files:** `obsLive.refetch` takes an optional row limit (default as before) and
 `detectLive` exports its read. Since the thirteenth pass `detectLive` reads the list for the stream only when the stream names something
 new, for every page that uses it, and `timing.ts` has the function that tells. Since the fourteenth pass the Observe page writes no port
-for a ping and keeps its rows through a reading. No API, ontology, kernel or `os/neuro` change.
+for a ping and keeps its rows through a reading. Since the fifteenth the Detect page keeps its cards through a reading, with
+`store/rowKeys.ts`, which is new. Since the sixteenth the trace page reads `/api/lan-access`, which Protect read before it. Since the
+seventeenth My Network, Observe, the story and Protect's card of refused connections take the name of a device from
+`store/deviceNames.ts`, that card counts packets and links to the journey, and `store/routes.ts` holds the id of a refusal. No API,
+ontology, kernel or `os/neuro` change.
 
 **Checks run on 2026-12-29 and 2026-12-30**
 
@@ -448,14 +547,38 @@ alone passed 16 times of 16, eight of them at once.
 
 Thirteenth pass (#3388): 790 browser checks and 24 live checks passed in CI, on the first run.
 
-Fourteenth pass, on the build host before its pull request: 135 unit tests and 790 browser checks passed; 10 more browser checks need a
-Python package that is missing there and run in CI. The new spec has 11 checks, and 5 of them fail against the code before.
+Fourteenth pass (#3401): 802 browser checks and 24 live checks passed in CI, on the first run. Its new spec has 11 checks, and 5 of
+them fail against the code before.
+
+Fifteenth pass (#3404): 817 browser checks and 24 live checks passed in CI, on the first run.
+Its new spec has 15 checks. Against the code before, 3 of them fail and the spec then stops, because the reasons it wants to press are
+gone. Alone it passed 16 times of 16, four at once.
+
+Sixteenth pass (#3418): 875 browser checks and 25 live checks passed in CI, on the first run. One of the live checks is new: heqk
+itself answered with its list of refused connections, which in QEMU has no rows.
+Its new spec has 21 checks. Against the code before, which lists no refusal, its first 3 checks fail and it then stops.
+
+Seventeenth pass (#3422): 884 browser checks and 25 live checks passed in CI, on the first run.
+The spec of the sixteenth pass has 9 more checks, 30 in all. Against the code before, 7 of the 9 fail, among them that a refusal
+stood under the device that has the old address now, and the spec then stops at the link that is not there.
+
+**Not caught by these checks:** a unit test of the sixteenth pass passes a filter called `only`, and the factory's rule against
+skipped tests read that as a test that is not run. The rule's own self-test failed from then on, in every pull request that touches
+`tools/`; the pull requests of this page touch none, so theirs stayed green. Another session found it. The factory corrected the
+rule in #3424, and since then a pull request that changes a unit test of Mission Control runs that self-test itself.
+
+Eighteenth pass, on the build host before its pull request: 154 unit tests and 899 browser checks passed; 10 more need a Python
+package that is missing there and run in CI. The new spec `follow-the-packet-earlier` has 8 checks on a made-up device. Against
+the code before, 3 of the 8 fail: the older detection stood under the name of the device that has the address now, in the list
+and in the device's box, and the page did not say that it is not known who had the address. Alone the spec passed 8 times of 8,
+four at once. The factory's self-test for the unit tests of Mission Control passes, 17 of 17.
+
 The live spec passes, 10 of 10, on a stand-in that answers and speaks like the kernel source; CI runs it against heqk on a pull request. No check here or in
 CI has a graph that holds a connection or a question: QEMU feeds it none. So the rows of the sixth, seventh and eighth pass, and the reading of
 `feed.since_s`, are tested with mocked answers only. That `/api/graph` carries `feed.since_s` on heqk is checked by the kernel's own test
 (`mc-e2e.sh`). The two readers of the ninth pass are tested against answers written from the kernel side's description, not against its code.
 
-The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162, the ninth 73 and the tenth 187. The eleventh and the twelfth change no page code; the thirteenth adds 103 and the fourteenth 221. The size of the shipping image with them has not been
+The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162, the ninth 73 and the tenth 187. The eleventh and the twelfth change no page code; the thirteenth adds 103, the fourteenth 221, the fifteenth 241, the sixteenth 1,137, the seventeenth 451 and the eighteenth 162. The size of the shipping image with them has not been
 measured here; the kernel build in CI checks it against its limit. **The trace page has not been tried on a CM5.** The network
 history card has, on the incident page, by HomePods: it answered on five of five incidents (#3343).
 

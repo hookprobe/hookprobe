@@ -242,7 +242,7 @@ fn passes(q: &Ask, log: &Log, m: &mut Mem, kept: &mut Kept, n: u32, groups: bool
     let (mut table, mut values) = (vec![Group::default(); 400], vec![Value::default(); if q.how.distinct.is_some() { 4_000 } else { 0 }]);
     let mut list = vec![Group { count: 5, ..Group::default() }; 400];
     let split = if groups { Split::Groups(&mut list) } else { Split::Values };
-    let source = Source::new(log, &kept.0, &mut bytes, &mut c);
+    let source = Source::new(log, &kept.0, &mut bytes, &mut c).with(q.tables);
     let run = Run::count(source, q.right, &q.which, q.how, &mut table, &mut values, KEY, q.budget).and_then(|r| r.passes(n, split, 1_000_000));
     let a = go(run, log, m, Some(kept), &mut 0)?;
     Ok((a, Rows::Groups(if groups { list } else { table })))
@@ -257,6 +257,7 @@ struct Ask<'a> {
     within: u64,
     places: usize,
     budget: u64,
+    tables: &'a [Table<'a>],
 }
 /// The three questions, from the log or from chapters and the log. How many steps they took.
 fn ask(q: &Ask, log: &Log, m: &mut Mem, mut kept: Option<&mut Kept>) -> ([Said; 3], u64) {
@@ -267,6 +268,7 @@ fn ask(q: &Ask, log: &Log, m: &mut Mem, mut kept: Option<&mut Kept>) -> ([Said; 
                 Some(k) => Source::new(log, &k.0, &mut bytes, &mut c),
                 None => log.into(),
             }
+            .with(q.tables)
         };
     }
     let (mut table, mut values) = (vec![Group { count: 5, ..Group::default() }; 400], vec![Value::default(); if q.how.distinct.is_some() { 4_000 } else { 0 }]);
@@ -283,16 +285,25 @@ fn ask(q: &Ask, log: &Log, m: &mut Mem, mut kept: Option<&mut Kept>) -> ([Said; 
 
 fn random<'a>(r: &mut Rng, tests: &'a mut Vec<Test>, kinds: &'a [Kind], tenant: u16) -> Ask<'a> {
     let one = kinds.len() == 1;
-    let field = |r: &mut Rng| match r.below(4) {
+    // some of the numbers that events have, some that none has, and now and then more than are looked for one by one
+    let mut table = |field| {
+        let more = if r.below(4) == 0 { 90 } else { 0 };
+        let rows = (0..17).chain([9_999]).chain(20_000..20_000 + more).filter(|n| *n > 999 || r.below(3) == 0).map(|n| (n, 1 + n % 3)).collect::<Vec<(u32, u32)>>();
+        Table { field, rows: rows.leak() }
+    };
+    let tables = vec![table(Field::Device), table(if one { Field::Body(tenant as u8 % 6) } else { Field::Device })].leak();
+    let field = |r: &mut Rng| match r.below(5) {
+        4 => Field::Joined(r.below(2) as u8),
         0 | 1 => Field::Device,
         2 if one => Field::Body(r.below(8) as u8),
         3 => Field::Observed,
         _ => Field::Kind,
     };
     for _ in 0..r.below(3) {
-        let low = r.below(18);
+        let field = field(r);
+        let low = r.below(if matches!(field, Field::Joined(_)) { 4 } else { 18 });
         let high = [low, low + r.below(9), u64::MAX, 1 << 40][r.below(4) as usize];
-        tests.push(Test { field: field(r), low: if r.below(20) == 0 { 1 << 33 } else { low }, high: high.max(1 << 34).min(if r.below(20) == 0 { u64::MAX } else { high.max(low) }), not: r.below(3) == 0 });
+        tests.push(Test { field, low: if r.below(20) == 0 { 1 << 33 } else { low }, high: high.max(1 << 34).min(if r.below(20) == 0 { u64::MAX } else { high.max(low) }), not: r.below(3) == 0 });
     }
     tests.retain(|t| t.low <= t.high);
     let how = Count { by: [Some(field(r)), Some(Field::Step(500)), None], sum: one.then_some(7), distinct: (r.below(2) == 0).then(|| field(r)), order: Order::Count };
@@ -301,7 +312,7 @@ fn random<'a>(r: &mut Rng, tests: &'a mut Vec<Test>, kinds: &'a [Kind], tenant: 
     let long = r.below(most);
     let which = Which { from, to: from + 1 + long, kinds, tests };
     let sources: &[u8] = [&[0, 1][..], &[1], &[]][r.below(3) as usize];
-    Ask { right: Right::new(tenant, &Kind::ALL, sources), which, how, side: Side { kinds: &Kind::ALL[1..3], tests: &[] }, within: 1 + r.below(500), places: 1 + r.below(90) as usize, budget: 100_000 }
+    Ask { right: Right::new(tenant, &Kind::ALL, sources), which, how, side: Side { kinds: &Kind::ALL[1..3], tests: &[] }, within: 1 + r.below(500), places: 1 + r.below(90) as usize, budget: 100_000, tables }
 }
 
 /// A device that the owner has erased is out of every answer at once, although its events are still there: the answer is the one to the same
@@ -398,7 +409,7 @@ fn chapters_answer_like_the_log_they_came_from() {
             let tests = [Test { field: Field::Device, low: device, high: device, not: false }];
             let how = Count { by: [None; 3], sum: None, distinct: None, order: Order::Count };
             let which = Which { from: 0, to: u64::MAX, kinds: &Kind::ALL[r.below(5) as usize..], tests: &tests };
-            let q = Ask { right: Right::new(tenant, &Kind::ALL, &[0, 1]), which, how, side: Side { kinds: &Kind::ALL, tests: &[] }, within: 9, places: 9, budget: 100_000 };
+            let q = Ask { right: Right::new(tenant, &Kind::ALL, &[0, 1]), which, how, side: Side { kinds: &Kind::ALL, tests: &[] }, within: 9, places: 9, budget: 100_000, tables: &[] };
             let (a, b) = (ask(&q, &whole, &mut all, None).0[0].as_ref().unwrap().0, ask(&q, &log, &mut m, Some(&mut less)).0[0].as_ref().unwrap().0);
             assert_eq!(a.events + a.undated + a.above, b.events + b.undated + b.above, "round {round}");
             assert_eq!((a.lost, a.lost_undated, a.restarts, a.damaged, a.older_gone), (b.lost, b.lost_undated, b.restarts, b.damaged, b.older_gone));
@@ -442,17 +453,19 @@ fn a_question_reads_only_what_it_needs() {
     let right = Right::new(7, &Kind::ALL, &[0]);
     let how = Count { by: [Some(Field::Device), None, None], sum: None, distinct: None, order: Order::Key };
     let side = Side { kinds: &[Kind::Flow], tests: &[] };
-    let base = Ask { right, which: ALL, how, side, within: 1, places: 9, budget: 100_000 };
+    let base = Ask { right, which: ALL, how, side, within: 1, places: 9, budget: 100_000, tables: &[] };
     let (all, pages) = size(&mut kept);
     let rows = kept.0.rows().to_vec();
     // the blocks and the pages that `Run::count` reads; the pages are what it said before
+    let many: Vec<(u32, u32)> = (0..90).map(|n| (6_000 + n, 1)).collect();
+    let tables = [Table { field: Field::Device, rows: &[(999, 1), (1_000, 2), (5_001, 1)] }, Table { field: Field::Device, rows: &many }];
     let mut need = |which: Which| {
         let (mut c, mut bytes, mut table, mut steps) = (memory(), longest(&kept), [Group::default(); 9], 0);
-        let said = match Run::count::<()>(Source::new(&log, &kept.0, &mut bytes, &mut c), right, &which, how, &mut table, &mut [], KEY, 0) {
+        let said = match Run::count::<()>(Source::new(&log, &kept.0, &mut bytes, &mut c).with(&tables), right, &which, how, &mut table, &mut [], KEY, 0) {
             Err(Stop::Pages(n)) => n,
             other => panic!("{:?}", other.err()),
         };
-        let mut run = Run::count::<()>(Source::new(&log, &kept.0, &mut bytes, &mut c), right, &which, how, &mut table, &mut [], KEY, said).unwrap();
+        let mut run = Run::count::<()>(Source::new(&log, &kept.0, &mut bytes, &mut c).with(&tables), right, &which, how, &mut table, &mut [], KEY, said).unwrap();
         kept.1.reads = 0;
         while !run.older(&kept.0, &mut kept.1).unwrap() {
             steps += 1;
@@ -485,12 +498,21 @@ fn a_question_reads_only_what_it_needs() {
         // one small number needs no list: only reading tells
         (t(Field::Body(0), 9, 9, false), false),
         (t(Field::Observed, 0, 0, false), false),
+        // the numbers of label 1 are around the devices, and none is one
+        (t(Field::Joined(0), 1, 1, false), true),
+        (t(Field::Joined(0), 2, 2, false), false),
+        (t(Field::Joined(0), 9, 9, false), true),
+        (t(Field::Joined(0), 0, 0, true), false),
+        (t(Field::Joined(0), 0, 1, true), false),
+        (t(Field::Joined(0), 0, 2, true), true),
+        (t(Field::Joined(0), 2, 2, true), false),
+        (t(Field::Joined(1), 1, 1, false), true),
     ] {
         assert_eq!(need(Which { tests: &tests, ..flow }), (if skipped { 0 } else { of_flow }, pages), "{tests:?}");
         cases.push(tests);
     }
     for tests in &cases {
-        let q = Ask { which: Which { tests, ..flow }, ..base };
+        let q = Ask { which: Which { tests, ..flow }, tables: &tables, ..base };
         assert_eq!(ask(&q, &log, &mut m, Some(&mut kept)).0, ask(&q, &log, &mut m, None).0);
     }
     // for pairs a segment stays when either half may be in it
@@ -507,7 +529,7 @@ fn what_does_not_fit_is_refused_or_told() {
     let (log, mut m, mut kept) = plain();
     let how = Count { by: [Some(Field::Device), None, None], sum: None, distinct: None, order: Order::Key };
     let side = Side { kinds: &[Kind::Flow], tests: &[] };
-    let base = Ask { right: Right::new(7, &Kind::ALL, &[0]), which: ALL, how, side, within: 1, places: 9, budget: 100_000 };
+    let base = Ask { right: Right::new(7, &Kind::ALL, &[0]), which: ALL, how, side, within: 1, places: 9, budget: 100_000, tables: &[] };
     let mut say = |q: &Ask, kept: &mut Kept| ask(q, &log, &mut m, Some(kept)).0.map(|s| s.map(|(a, _)| (a.events, a.damaged, a.older_gone)));
     let events = 300 * 5;
     let of = |b: &[u8]| Body::open(b).unwrap().segments().map(|s| s.unwrap().events as u64).sum::<u64>();
@@ -720,7 +742,10 @@ fn how_fast_here() {
     let device = |d: u64| [Test { field: Field::Device, low: d, high: d, not: false }];
     let (one, none) = (device(0x4000_0000), device(5));
     let mut bytes = longest(&kept);
-    for (name, which) in [("everything", all), ("one device", Which { tests: &one, ..all }), ("a device that is not there", Which { tests: &none, ..all }), ("the last tenth", Which { from: 1_000_000 + EVENTS * 90, ..all })] {
+    let bad: Vec<(u32, u32)> = (0..1_000).map(|n| (0x4000_0000 + n * 104_729 / 25, 1)).collect();
+    let tables = [Table { field: Field::Body(0), rows: &bad }];
+    let listed = [Test { field: Field::Joined(0), low: 1, high: 1, not: false }];
+    for (name, which) in [("places on a list of 1,000", Which { tests: &listed, ..all }), ("everything", all), ("one device", Which { tests: &one, ..all }), ("a device that is not there", Which { tests: &none, ..all }), ("the last tenth", Which { from: 1_000_000 + EVENTS * 90, ..all })] {
         let mut said = vec![];
         for sealed in [false, true] {
             let (mut c, mut table, mut steps, mut best) = (memory(), [Group::default(); 16], 0, f64::MAX);
@@ -728,7 +753,7 @@ fn how_fast_here() {
                 let at = std::time::Instant::now();
                 let source = if sealed { Source::new(&log, &kept.0, &mut bytes, &mut c) } else { (&log).into() };
                 steps = 0;
-                let run = Run::count(source, Right::new(7, &Kind::ALL, &[0]), &which, how, &mut table, &mut [], KEY, LONG);
+                let run = Run::count(source.with(&tables), Right::new(7, &Kind::ALL, &[0]), &which, how, &mut table, &mut [], KEY, LONG);
                 let a = go(run, &log, &mut m, sealed.then_some(&mut kept), &mut steps).unwrap();
                 best = best.min(at.elapsed().as_secs_f64() * 1e3);
                 said.push((a, table));
@@ -926,7 +951,7 @@ fn one_device_is_nowhere() {
     more(&mut log, &mut m, 0);
     let log = Log::open(&mut m, 50).unwrap();
     let how = Count { by: [Some(Field::Device), None, None], sum: None, distinct: None, order: Order::Key };
-    let q = Ask { right: Right::new(7, &Kind::ALL, &[0]), which: ALL, how, side: Side { kinds: &[Kind::Flow], tests: &[] }, within: 1, places: 9, budget: 999 };
+    let q = Ask { right: Right::new(7, &Kind::ALL, &[0]), which: ALL, how, side: Side { kinds: &[Kind::Flow], tests: &[] }, within: 1, places: 9, budget: 999, tables: &[] };
     let Answer { events, damaged, rows, .. } = ask(&q, &log, &mut m, Some(&mut kept)).0[0].as_ref().unwrap().0;
     assert_eq!((events, damaged, rows), (600 - 200 / 7, 0, 5));
 }

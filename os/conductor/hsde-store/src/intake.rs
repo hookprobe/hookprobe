@@ -462,7 +462,14 @@ impl<const N: usize> Intake<N> {
 
     /// The events of the open cut, in the order they came.
     pub fn events(&self) -> impl Iterator<Item = &Kept> {
-        let (upto, mut at) = (self.cut.map_or(0, |c| c.upto), [0usize; KINDS]);
+        self.first(self.cut.map_or(0, |c| c.upto))
+    }
+    /// All events that wait, whether they are in the open cut or not.
+    pub fn all(&self) -> impl Iterator<Item = &Kept> {
+        self.first(u64::MAX)
+    }
+    fn first(&self, upto: u64) -> impl Iterator<Item = &Kept> {
+        let mut at = [0usize; KINDS];
         core::iter::from_fn(move || {
             let next = self.lanes.iter().zip(at.iter_mut()).filter_map(|(l, i)| Some((l.get(*i)?, i))).min_by_key(|(k, _)| k.ticket);
             let (k, i) = next.filter(|(k, _)| k.ticket <= upto)?;

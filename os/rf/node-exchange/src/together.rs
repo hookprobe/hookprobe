@@ -526,4 +526,64 @@ mod tests {
         assert!(Together::<0, 1>::new(CFG).is_none() && Together::<1, 0>::new(CFG).is_none());
         assert!(Together::<1, 1>::new(Config { min_together_us: 0, ..CFG }).is_none() && Together::<1, 1>::new(Config { min_pairs: 0, ..CFG }).is_none());
     }
+
+    #[test]
+    fn the_wider_of_two_spans_may_be_either() {
+        let of = |centre_khz, width_khz| Extent::of(&Summary { centre_khz, width_khz, ..span(0, 0, 1, None) });
+        for (narrow, matches) in [(50, false), (51, true)] {
+            assert_eq!((of(1_000, 100).matches(&of(1_000, narrow)), of(1_000, narrow).matches(&of(1_000, 100))), (matches, matches));
+        }
+    }
+
+    #[test]
+    fn every_place_for_a_span_is_used_and_what_is_no_span_takes_none() {
+        let mut both = Together::<3, 2>::new(CFG).unwrap();
+        let at = |n: u64| span(1_000 * S + 3 * S * n, 0, 3_000_000, Some(1_000));
+        let floor = Summary { detail: Detail::Floor { covered_pm: 1_000 }, ..at(0) };
+        let cannot_be = Summary { window_us: 0, ..at(0) };
+        assert!(floor.check().is_ok() && cannot_be.check().is_err());
+        for n in 0..3 {
+            own(&mut both, n, &at(n), |_| ());
+            own(&mut both, 9, &floor, |_| ());
+            both.own(9, &cannot_be, &Window::common(&at(0)).unwrap(), |_| ());
+        }
+        for n in 0..3 {
+            told(&mut both, &declared(n, at(n)), |_| ());
+        }
+        assert_eq!((both.stats().own, both.stats().pairs, both.stats().late), (3, 3, 0));
+        // a fourth from the peer lets go of its first, and each of ours from then comes late
+        told(&mut both, &declared(3, at(3)), |_| ());
+        for lates in 1..3 {
+            own(&mut both, 9, &at(0), |_| ());
+            assert_eq!(both.stats().late, lates);
+        }
+    }
+
+    #[test]
+    fn the_series_not_added_to_for_longest_makes_room() {
+        let mut both = Together::<1, 2>::new(CFG).unwrap();
+        let now = span(1_000 * S, 0, 3_000_000, Some(1_000));
+        told(&mut both, &declared(0, now), |_| ());
+        // receivers 1, 2 and 1 again; then 3 takes the place of 2, and 1 is still there
+        for (receiver, crowded_out) in [(1, 0), (2, 0), (1, 0), (3, 1), (1, 1), (2, 2)] {
+            own(&mut both, 0, &Summary { receiver, ..now }, |_| ());
+            assert_eq!(both.stats().crowded_out, crowded_out, "receiver {receiver}");
+        }
+    }
+
+    #[test]
+    fn a_series_ends_after_the_gap_and_is_proposed_at_exactly_the_time_asked_for() {
+        // two pairs of 3 s, each surely 2.994 s on air at once
+        let run = |min_together_us: u64, apart_us: u64| {
+            let (mut both, mut out) = (Together::<4, 4>::new(Config { min_together_us, ..CFG }).unwrap(), 0);
+            for start_us in [1_000 * S, 1_003 * S + apart_us] {
+                let s = span(start_us, 0, 3_000_000, Some(1_000));
+                own(&mut both, 0, &s, |_| ());
+                told(&mut both, &declared(0, s), |_| out += 1);
+            }
+            out
+        };
+        assert_eq!((run(5_988_000, 0), run(5_988_001, 0)), (1, 0));
+        assert_eq!((run(5 * S, 10 * S), run(5 * S, 10 * S + 1)), (1, 0));
+    }
 }

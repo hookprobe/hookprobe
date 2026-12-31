@@ -399,6 +399,16 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn what_is_held_and_what_is_listed_is_counted() {
+        // a list of 255 satellites, twelve bytes each, behind eight
+        assert_eq!(MAX_PAYLOAD, 3_068);
+        let mut r = Reader::new();
+        assert_eq!(all(&mut r, &framed(1, 3, &[0; 16])[..9], 9), []);
+        assert_eq!(r.held(), 9);
+        assert_eq!([0, 12, 36].map(|bytes| Satellites(&[0; 36][..bytes]).count()), [0, 1, 3]);
+    }
+
+    #[test]
     fn each_field_is_read_from_its_own_place() {
         // every byte that is not read is set, so that reading one would show
         let mut p = [0xFF; 60];

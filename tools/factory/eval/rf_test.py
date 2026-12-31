@@ -13,7 +13,8 @@ judges the code, so the patch is judged by what would let it weaken or abuse tha
     asserts   it has a `#[test]` and an assertion, and no attribute but `#[test]` and `#[derive(..)]`
     inert     no `unsafe`, no assembler, no foreign function, no macro that reads files or the environment
 
-The text is searched as it is, comments too: a word in a comment can fail a good file, and nothing can hide in one.
+The text is searched as it is, comments too: a word in a comment can fail a good file, and nothing can hide in one. Rust
+allows a comment between any two tokens, so the patterns do too (_S); a comment within a comment is refused.
 Whether the assertions matter is judged by rf_test_faults.py, the reviewer and the person who merges.
 
 Existence and content are read with git from the two commits. Nothing the patch contains is executed. Exit 0: every check
@@ -36,17 +37,21 @@ CHECKS = ("scope", "new", "imports", "asserts", "inert")
 FAIL_EXIT, ERROR_EXIT = docs_fix.FAIL_EXIT, docs_fix.ERROR_EXIT
 PATH_RX = re.compile(r"^os/rf/(?P<part>[a-z][a-z0-9-]{0,40})/tests/[A-Za-z0-9][A-Za-z0-9_-]{0,80}\.rs$")
 NOT_A_PART = {"rf-fuzz"}
-USE_RX = re.compile(r"\buse\s+(?:::\s*)?(?:r#)?(\{|[A-Za-z_]\w*)")
+_S = r"(?:\s|//[^\n]*(?:\n|\Z)|/\*(?:[^*]|\*(?!/))*\*/)*"           # what may stand between two tokens
+USE_RX = re.compile(r"\buse\b" + _S + r"(?:::" + _S + r")?(?:r#)?(\{|[A-Za-z_]\w*)")
 TEST_RX = re.compile(r"#\[test\]")
 ASSERT_RX = re.compile(r"\bassert(?:_eq|_ne)?!\s*[(\[{]")
-ATTRIBUTE_RX = re.compile(r"#\s*(?P<inner>!?)\s*\[\s*(?P<name>[^\s\](=]*)")
+ATTRIBUTE_RX = re.compile(r"#" + _S + r"(?P<inner>!?)" + _S + r"\[" + _S + r"(?P<name>[^\s\](=]*)")
 INERT = (
-    (re.compile(r"\bstd\b\s*(?:::|as\b)"), "imports", "a `std` path"),
+    (re.compile(r"\bstd\b" + _S + r"(?:::|as\b)"), "imports", "a `std` path"),
     (re.compile(r"\bextern\b"), "imports", "`extern`"),
-    (re.compile(r"\bmod\s+(?:r#)?\w+\s*;"), "imports", "another file as a module"),
+    (re.compile(r"\bmod\b" + _S + r"(?:r#)?\w+" + _S + r";"), "imports", "another file as a module"),
     (re.compile(r"\bunsafe\b"), "inert", "`unsafe`"),
-    (re.compile(r"\b(?:global_|naked_)?asm\s*!"), "inert", "assembler"),
-    (re.compile(r"\b(?:include|include_str|include_bytes|env|option_env)\s*!"), "inert", "a macro that reads a file or the environment"),
+    (re.compile(r"\b(?:global_|naked_)?asm\b"), "inert", "assembler"),
+    # the bare word: `use core::include_str as f` needs no `!`, and a macro of the test can put `std` and `::` together
+    (re.compile(r"\b(?:include|include_str|include_bytes|env|option_env)\b"), "inert", "a macro that reads a file or the environment"),
+    (re.compile(r"\bmacro_rules\b"), "inert", "a macro of its own"),
+    (re.compile(r"/\*(?:[^*/]|\*(?!/)|/(?!\*))*/\*"), "inert", "a comment within a comment"),
 )
 
 

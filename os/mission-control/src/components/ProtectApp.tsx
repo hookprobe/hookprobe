@@ -19,7 +19,7 @@ import { substrate } from '../store/mock';
 import { CAMERA } from '../store/sampleClock';
 import { healthChecked } from '../store/health';
 import { protectiveActions, refreshActions, revokeAction } from '../store/actions';
-import { ownerRules, refreshOwnerRules, lanExceptions, refreshLanExceptions, KIND_LABEL, type OwnerChange, type OwnerKind } from '../store/ownerRules';
+import { ownerRules, refreshOwnerRules, lanExceptions, refreshLanExceptions, KIND_LABEL, NEW_DEVICES_KIND, type OwnerChange, type OwnerKind } from '../store/ownerRules';
 import { enforcement, intel, refreshProtect } from '../store/protectLive';
 import AppShell from './AppShell';
 import Drawer from './Drawer';
@@ -27,6 +27,7 @@ import Gate from './Gate';
 import LanAccessBlocked from './LanAccessBlocked';
 import LanBetweenDevices from './LanBetweenDevices';
 import OwnerChangePlan from './OwnerChangePlan';
+import RefusedFrames from './RefusedFrames';
 import RevokeAllPlan from './RevokeAllPlan';
 import PlanDiff from './PlanDiff';
 
@@ -107,10 +108,12 @@ const ProtectApp: Component = () => {
                   <For each={rules()}>{(r) => (
                     <tr>
                       <td class="l0-num" style={{ 'font-weight': 400 }}>{r.seq}</td>
-                      <td>{KIND_LABEL[r.kind] ?? r.kind}{r.kind === 'device_policy' || r.kind === 'shield_profile' ? ` → ${r.value}` : ''}</td>
-                      <td style={{ 'overflow-wrap': 'anywhere' }}>{r.target}</td>
+                      <td>{KIND_LABEL[r.kind] ?? r.kind}{r.kind === 'device_policy' || r.kind === 'shield_profile' ? ` → ${r.value}` : r.kind === NEW_DEVICES_KIND ? ` → ${r.value.replace('_', ' ')}` : ''}</td>
+                      <td style={{ 'overflow-wrap': 'anywhere' }}>{r.kind === NEW_DEVICES_KIND ? 'Every device without a rule' : r.target}</td>
                       <td>{r.effective ? <span class="go-state--up">Effective</span> : <span class="go-state--down">Shadowed by {r.shadowed_by}</span>}</td>
-                      <td><button class="hp-btn" disabled={sample()} title={sample() ? 'Preview: no device is answering' : undefined} onClick={() => setChange({ op: 'remove', kind: r.kind as OwnerKind, target: r.target })}>Remove</button></td>
+                      <td><Show when={r.kind !== NEW_DEVICES_KIND} fallback={<a class="hp-btn" style={{ display: 'inline-flex', 'align-items': 'center' }} href="/network/zones">Change</a>}>
+                        <button class="hp-btn" disabled={sample()} title={sample() ? 'Preview: no device is answering' : undefined} onClick={() => setChange({ op: 'remove', kind: r.kind as OwnerKind, target: r.target })}>Remove</button>
+                      </Show></td>
                     </tr>
                   )}</For>
                 </Show>
@@ -157,6 +160,7 @@ const ProtectApp: Component = () => {
             </section>
             <LanAccessBlocked />
             <LanBetweenDevices />
+            <RefusedFrames />
           </div>
         </Show>
 

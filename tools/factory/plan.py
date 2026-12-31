@@ -29,6 +29,9 @@ done. At most ONE feature is in flight: an item in state `open`, or an open pull
 feature type, stops the planner. A run that ended without a pull request therefore holds the queue until a person
 looks at its issue.
 
+With `--file` it also closes the open issue of a feature whose proposal was merged: the proposal says `Refs #N`, so
+GitHub leaves the issue open. That changes no item's state (`done` before and after), and a failure holds nothing up.
+
 Before it files, the planner asks run.py's `claim` the question the label event will ask (kill switch, readiness,
 monthly and daily caps, concurrency, overlap, a gate that is red on the default branch): an issue whose run would be
 refused at once is not filed, and tomorrow's run asks again.
@@ -278,10 +281,13 @@ def merged_for(repo: str, issue: dict, gh_fn) -> int:
     return done
 
 
-def states(repo: str, items: list, gh_fn) -> dict:
-    """{item id: (state, issue number, pull request number)}, for the items of the backlog."""
+def states(repo: str, items: list, gh_fn, open_now: dict = None) -> dict:
+    """{item id: (state, issue number, pull request number)}, for the items of the backlog. `open_now`, if given,
+    is filled with {item id: [numbers of its open issues]}."""
     issues, out = item_issues(repo, gh_fn), {}
     for it in items:
+        if open_now is not None:
+            open_now[it["id"]] = [i["number"] for i in issues.get(it["id"], []) if i["state"] == "open"]
         best = ("none", 0, 0)
         for i in issues.get(it["id"], []):
             pr = merged_for(repo, i, gh_fn)
@@ -320,6 +326,18 @@ def would_refuse(repo: str, it: dict, body: str, label: str, login: str, env: di
 
 
 # ---------------------------------------------------------------- the planner
+def close_built(repo: str, st: dict, open_now: dict, gh_fn, say) -> None:
+    """Close the open issue of each item that is done. The issue is the workflow token's own, so is the token."""
+    for id_, (state, number, pr) in st.items():
+        if state != "done" or number not in open_now.get(id_, ()):
+            continue
+        try:
+            gh_fn("issue", "close", str(number), "--repo", repo, "--reason", "completed", "--comment", f"Built in #{pr}, merged.")
+            say(f"closed #{number}: {id_} was built in #{pr}")
+        except Exception as e:  # noqa: BLE001  (the next run tries again)
+            say(f"#{number} could not be closed: {run.public(str(e), 200)}")
+
+
 def gh_with(token: str):
     """run.gh, with another token (the label's)."""
     return lambda *args: run.gh(*args, token=token)
@@ -358,11 +376,14 @@ def plan(repo: str, doc: dict, env: dict, file: bool, gh_fn=None, label_gh=None,
         say("nothing filed: AUTOFIX_TOKEN is not set, so the label could not start a run")
         return EXIT_ERROR
     items = doc["items"]
-    st = states(repo, items, gh_fn)
+    open_now = {}
+    st = states(repo, items, gh_fn, open_now)
     for it in items:
         s, n, pr = st[it["id"]]
         extra = {"done": f" (pull request #{pr})", "open": f" (issue #{n})", "declined": f" (issue #{n})"}.get(s, "")
         say(f"  {it['state']:5} {'on hold: ' + it['owner'] if it['state'] == 'hold' else s + extra:30} {it['id']}")
+    if file:
+        close_built(repo, st, open_now, gh_fn, say)
     it, why = choose(items, st, run.open_heads(repo, gh_fn))
     if it is None:
         say(f"nothing to file: {why}")

@@ -74,25 +74,28 @@ event (`dga.rs:score`, `dga.rs:DGA_THRESHOLD`). It never blocks. A second check 
 
 ## 18 · The side door
 
-**Stands on:** `dns-filter-bypass-detection`, with `dns-filter-levels` for the filter.
-**In the code:** Shield answers a blocked name with "no such name". When a device then opens a TLS connection to that very name, it found the address without Shield. That is rule 126
-(`rules.rs:tls_bypass_verdict`). The name is read from the opening of the connection, and nothing is decrypted.
-**Before:** a DNS filter is a wall. **After:** a device can walk around it, and HookProbe OS sees which one does.
-**The idea:** two moments that belong together: a question that was refused, and a visit to the same name a moment later.
+**Stands on:** `dns-filter-bypass-refused`, with `dns-filter-bypass-detection` for the alert and `dns-filter-levels` for the filter.
+**In the code:** Shield answers a blocked name with "no such name". When a device then opens a TLS connection to that very name, it found the address without Shield. The name is
+read from the opening of the connection, and nothing is decrypted (`tlshello.rs:client_hello`). Two things follow in the same moment (`ja4.rs:record`). An alert names the device:
+rule 126 (`rules.rs:tls_bypass_verdict`), which only observes. And if the filter of that very device blocks the name, the opening is not passed on, so the connection never comes
+about. That stands in the log of the filter (`shield.rs:record_tls_block`). A connection over HTTP/3 is not refused, and neither is one that hides its name.
+**Before:** a DNS filter is a wall, and a device can walk around it. **After:** HookProbe OS reads the name on the connection too, and refuses the one that the filter blocks.
+**The idea:** the same name twice: once in a question, and once on the outside of a closed connection.
 
 | Slot | We see | Camera and sound |
 |---|---|---|
-| A `arrival` | A device asks for a name: a short row of dots rises to the lit dot. The answer comes back dark: no such name. The device waits a moment | Close on the device. `step` up, `dull` back |
-| B `method` | A graph of three things. The device on the left. The name in the middle, in the code face. A first line grows from the device to the name, with the words "asked for". Then a closed point leaves the device and goes out by another row, and a second line grows to the same name: "went to" | Square, at rest. `step` for each line |
-| C `decision` | **Observes.** An amber ring closes around the three. The device is named | `latch`, `node` |
+| A `arrival` | A device asks for a name: a short row of dots rises to the lit dot. The answer comes back dark: no such name. The name stays beside the lit dot. The device waits a moment | Close on the device. `step` up, `dull` back |
+| B `method` | A point with a dark middle leaves the device all the same, towards the lit dot. A note opens over it, with what can be read: one line, the name. Under it a dark bar, which stays dark. The name in the note and the name beside the lit dot are the same | Close, moving with the point, then at rest. `stream` |
+| C `decision` | **Observes, and blocks.** An amber ring closes in front of the point. The point stops, gets small and dark, and is gone. Nothing goes back to the device. The device is named. Then, on the row beside the ring, two more points pass: one with the note "HTTP/3", one whose note has no name | `latch`, `knock`, `node` |
 
-**Words:** "It asked for a blocked name." · "The answer was no." · "It went there anyway." · "Seen: it knew another way."
-**Techniques:** [`evidence-graph`](../records/techniques/evidence-graph.json), `network.connect`. **Ending:** A.
-**Never:** "cannot be bypassed", "blocks all ads", "keeps children safe".
-**Take care:** the lines are in a graph, never between dots of the grid. Use the words on the lines that Mission Control uses on its trace page, and read them there before the storyboard is final.
-The claim says "notices": show nothing that is stopped.
-**Check first, before this is worked out:** since 2026-11-10 the code also refuses a connection from a device of the house to a name that its own filter blocks (`ja4.rs:observe`), and
-no claim says so. So "It went there anyway." may be untrue on a device today. The claim and the code must agree before a film is made of this.
+**Words:** "A device asks for a blocked name." · "The answer is no." · "It has the address from somewhere else." · "The name can be read. Nothing inside is." ·
+"The connection is refused." · "Seen: this device tried another way." · "HTTP/3, or a hidden name, still gets through."
+**Techniques:** [`signal-journey`](../records/techniques/signal-journey.json), notes over the scene, [`mission-control-reveal`](../records/techniques/mission-control-reveal.json).
+**Ending:** A.
+**Never:** "cannot be bypassed", "blocks every way around", "blocks all ads", "keeps children safe".
+**Take care:** "tried to reach", never "went to": the connection did not come about. Show no answer that goes back to the device, because none is sent. The film has no graph and so
+no line. The limit is part of the claim, and the film shows it. Use the sentence of the page as it stands in My Network, and read it there before the storyboard is final.
+[Worked out](worked-the-side-door.md).
 
 ## 19 · Two routers in one house
 
@@ -183,21 +186,22 @@ sets it. It is not a suspicion.
 
 | Slot | We see | Camera and sound |
 |---|---|---|
-| A `arrival` | Four dots of the house in a row, each with a name: a laptop, a guest's phone, a printer, and one without a name. Points leave all four in every direction | From above. `stream` |
-| B `method` | One after the other. The laptop's points go to the edge and to its neighbours. The phone's points go to the edge only: those towards a neighbour turn back. The printer's points go to neighbours only. The nameless one's points reach the lit dot, and no further | Square, at rest on each. `step` for a point that arrives, a soft `knock` for one that turns back |
+| A `arrival` | Four dots of the house in a row, each with a name: a laptop, a guest's phone, a printer, and a new device. Points leave all four in every direction | From above. `stream` |
+| B `method` | One after the other. The laptop's points go to the edge and to its neighbours. The phone's points go to the edge only: one towards a neighbour reaches the lit dot and is not passed on. The printer's points go to neighbours only. The new device gets an address, and its points reach the lit dot and no further | Square, at rest on each. `step` for a point that arrives, a soft `knock` for one that is not passed on |
 | C `decision` | **A person decides.** On the real page the four devices stand with their four kinds of access | Cut to the page |
 
-**Words:** "The laptop: everything." · "The guest's phone: the internet only." · "The printer: the house only." · "The unknown one: nothing, for now."
+**Words:** "The laptop: full access." · "The guest's phone: the internet only." · "The printer: the house only." · "A new device: an address, no more."
 **Techniques:** [`mission-control-reveal`](../records/techniques/mission-control-reveal.json). **Ending:** A.
 **Never:** "protects devices that cannot protect themselves", "isolates infected devices automatically".
-**Take care:** no ring closes in the drawing: a rule is not an event. The words for the four kinds are those of the real page.
+**Take care:** no ring closes in the drawing: a rule is not an event. The words for the four kinds are those of the real page. A new device gets full access unless the owner chose
+otherwise: the film shows a house where the owner chose Quarantine for new devices. [Worked out](worked-four-kinds-of-welcome.md).
 
 ## 24 · The reading room
 
 **Stands on:** `network-messages-isolated`.
 **In the code:** DNS, DHCP and Wi-Fi sign-in messages are read in a process of its own, without kernel rights. If it faults, its memory is reset, the restart is counted, and the next call waits
 a little longer each time (`el0srv.rs`).
-**Before:** the part of a security device that reads what strangers send is its strongest part. **After:** it is the part most likely to be fooled, so it sits alone in a room with nothing to steal.
+**Before:** the part of a security device that reads what strangers send is its strongest part. **After:** it is the part most likely to be fooled, so it sits alone in a room, without the rights of the kernel.
 **The idea:** beside the floors there is a small room with one door. A crooked message knocks the room over. Only the room falls.
 
 | Slot | We see | Camera and sound |
@@ -209,7 +213,8 @@ a little longer each time (`el0srv.rs`).
 **Words:** "Somebody has to read what strangers send." · "That reader sits alone." · "A bad message can knock it over." · "Only the room falls. It stands up again."
 **Techniques:** [`detection-layers`](../records/techniques/detection-layers.json), notes over the scene. The side room is a new picture of the [lexicon](lexicon.md#the-device-and-its-layers) and needs a yes first. **Ending:** A.
 **Never:** "all drivers are isolated", "cannot be exploited".
-**Take care:** the film shows what happens when the reader faults. It does not say that a certain attack fails.
+**Take care:** the film shows what happens when the reader faults. It does not say that a certain attack fails. The reader of a Wi-Fi sign-in handles keys, so no word says that the room
+has nothing in it. [Worked out](worked-the-reading-room.md).
 
 ## 25 · Agreed twice
 
@@ -221,50 +226,54 @@ a little longer each time (`el0srv.rs`).
 | Slot | We see | Camera and sound |
 |---|---|---|
 | A `arrival` | Two things in a graph: a browser on the left, the device on the right. A person opens Mission Control | Square, at rest. `step` |
-| B `method` | A first line grows from one to the other, plain, with the words "agreed". Under it a second one grows, made of a narrow band of grid dots, with the words "agreed again". The two meet in one point between them, and only then does the page open | At rest. Two notes, a fifth apart, then `node` when they meet |
+| B `method` | A first line grows from one to the other, plain, with the words "agreed". Under it a second one grows, made of a narrow band of grid dots, with the words "agreed again". The two meet in one point between them, and only then does the page open | At rest. `step` for each line, the second lower, then `node` when they meet |
 | C `decision` | **No decision about traffic.** The real page stands open | Cut to the page |
 
 **Words:** "Your browser and your device agree on a secret." · "Once, in the way everyone uses." · "Once more, in a newer way." · "Both must fail before anyone reads along."
 **Techniques:** [`evidence-graph`](../records/techniques/evidence-graph.json) for the two lines, `network.connect`. **Ending:** A.
 **Never:** "quantum-proof", "quantum-safe".
-**Take care:** no padlock and no key. A line made of dots is a new use of `network.connect`: ask before it is drawn. A short film, 30 seconds.
+**Take care:** no padlock and no key. A line made of dots is a new use of `network.connect`: ask before it is drawn. A short film, 30 seconds. The second way is used when the browser
+offers it: the label "if the browser can" stands under the band. [Worked out](worked-agreed-twice.md).
 
 ## 26 · Only where you send it
 
 **Stands on:** `alert-export`, and `alerts-as-ocsf` for the format (tested in QEMU).
-**In the code:** nothing is sent until the owner names a place. Each new detection then goes there once (`siem.rs`). A webhook is signed with a key made from the owner's secret, and one rule sends at
-most one alert an hour for one device (`alerthook.rs`).
+**In the code:** nothing is sent until the owner names a place. To a syslog server each new detection goes once, without a signature (`siem.rs`). A webhook is signed with a key made from the owner's
+secret, and one rule sends at most one alert an hour for one device (`alerthook.rs`). A webhook reaches a server in the house or on the management network, by plain HTTP.
 **Before:** a security product reports to its maker. **After:** an alert leaves the house only to the place I name, and it carries my signature.
-**The idea:** the field has an edge, and no row leads over it. The owner lights one.
+**The idea:** the records lie in a row, and no line leads away from them. The owner lights one, to one dot of the house.
 
 | Slot | We see | Camera and sound |
 |---|---|---|
-| A `arrival` | The row of records of an evening, inside the house. The camera pulls back to the edge of the field: no light crosses it | Pulls back. `bed` |
-| B `method` | On the real page the owner names one place. In the field one row lights up from the lit dot to a single dot beyond the edge. The newest record sends a copy of itself along that row. On arrival it is asked "Signed?", and the answer is "Yes" | Square, then following the copy. `step`, then a low step for the answer |
+| A `arrival` | The rows of records of an evening, beside the lit dot. The camera pulls back to the edge of the field: no line leads from the rows to any dot, and none crosses the edge | Pulls back. `bed` |
+| B `method` | On the real page the owner names one place. In the field one line lights up from the lit dot to a single dot of the house. The newest record sends a copy of itself along that line, with the word "signed" beside it. A second record about the same thing sends none: it is counted, and the next copy says so | Square above the field, at rest. `step` for each copy that arrives |
 | C `decision` | **A person decides where.** The record stays in its row at home. Only the copy travelled | `node` |
 
-**Words:** "By default, nothing leaves." · "You name one place." · "Each alert goes there once, signed." · "The record stays with you."
+**Words:** "By default, none is sent anywhere." · "You name one place." · "Each alert carries your signature." · "The record stays on the device."
 **Techniques:** [`mission-control-reveal`](../records/techniques/mission-control-reveal.json), [`signal-journey`](../records/techniques/signal-journey.json). **Ending:** A.
 **Never:** "integrates with every SIEM".
-**Take care:** the place beyond the edge is the owner's own server. Do not draw a cloud, and do not draw our logo there.
+**Take care:** the place is the owner's own server. Do not draw a cloud, and do not draw our logo there. Signed is not encrypted: never "secure delivery". Whether the server checks the signature is its
+owner's work, so no question is asked there. A syslog server may stand outside the house, if the owner says so. [Worked out](worked-only-where-you-send-it.md).
 
 ## 27 · The device with no old address
 
 **Stands on:** `ipv6-alerts-name-the-device`.
-**In the code:** an alert about IPv6 traffic is tied to the network card of the device that sent it (`docs/design/metal-evidence/20261110-batch52-53.md`).
+**In the code:** an alert about the IPv6 traffic of a device without an IPv4 address carries the hardware address of its network card (`srckey.rs`,
+`docs/design/metal-evidence/20261110-batch52-53.md`).
 **Before:** every device in my house has a short address, and an alert names that address. **After:** some newer devices only have the long kind, which changes. The alert still says which device it was.
 **The idea:** an address is a label that can fall off. The dot stays the dot.
 
 | Slot | We see | Camera and sound |
 |---|---|---|
-| A `arrival` | Dots of the house with short addresses beside them. One has only a long one, from the range reserved for examples, and it changes while we look | Close on that dot. A soft tick when the label changes |
+| A `arrival` | Dots of the house with short addresses beside them. One has only a long one, from the range reserved for examples, and it changes while we look | Close on that dot. `step`, soft, when the label changes |
 | B `method` | Something leaves that dot that the device takes note of. The long address changes once more. The note that appears does not point at the label: it points at the dot | Low, beside the dot, at rest |
-| C `decision` | **Observes, and names.** An amber ring closes around the dot itself, and the name of the device stands beside it | `latch`, `node` |
+| C `decision` | **Observes, and names.** An amber ring closes around the dot itself. Under it stand the word "Device" and the hardware address, as the page writes them | `latch`, `node` |
 
 **Words:** "Some devices only speak the new way." · "Their addresses are long, and they change." · "The alert names the device, not the number."
 **Techniques:** [`words-in-space`](../records/techniques/words-in-space.json) (tested). **Ending:** A.
 **Never:** "identifies the person".
-**Take care:** a small job: 15 to 30 seconds, as a moving picture for a page. Use the address range reserved for documentation.
+**Take care:** a small job: 15 to 30 seconds, as a moving picture for a page. Use the address ranges reserved for documentation. The alert names a network card, not a name the owner gave. A phone that
+changes its hardware address is a new device to it. [Worked out](worked-the-device-with-no-old-address.md).
 
 ## 28 · Between two of your own
 

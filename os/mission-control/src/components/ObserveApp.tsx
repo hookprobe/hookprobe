@@ -16,17 +16,19 @@ import { formatTime, formatBytes, severityLabel } from '../store/api';
 import { flows, devices, refetch as refetchObs } from '../store/obsLive';
 import { dnsLive, startDnsLive, QTYPE, VERDICT_LABEL } from '../store/dnsLive';
 import { detections, startDetectLive } from '../store/detectLive';
-import { tlsClients, refetchTls } from '../store/tlsLive';
+import { tlsClients, refetchTls, sniText } from '../store/tlsLive';
 import { incidents, startInvestigateLive } from '../store/investigateLive';
+import { named } from '../store/deviceNames';
 import { incidentHref, traceHref } from '../store/routes';
 import { sourceText } from '../store/sourceName';
+import { byKey } from '../store/rowKeys';
 import AppShell from './AppShell';
 import Drawer from './Drawer';
 
 type Src = 'Connections' | 'DNS' | 'Detections' | 'Devices' | 'TLS';
 const SOURCES: Src[] = ['Connections', 'DNS', 'Detections', 'Devices', 'TLS'];
 type Sev = 'critical' | 'high' | 'medium' | 'low' | 'info';
-interface Ev { id: string; ts: number; src: Src; entity: string; sev: Sev; sum: string; facts: [string, string][]; href?: string; trace?: string }
+interface Ev { id: string; ts: number; src: Src; entity: string; sev: Sev; sum: string; facts: [string, string][]; note?: string; href?: string; trace?: string }
 
 const BLOCKED = new Set(['blocked', 'blocked-cname', 'tcp53-refused']);
 /** An address with its port. A ping has no port, and the device sends 0 in its place (`mcstate.rs`, `flow_row`). */
@@ -82,15 +84,16 @@ const ObserveApp: Component = () => {
       href: storyFor(d.src_ip), trace: d.src_ip ? traceHref({ id: d.id }) : undefined,
     });
     for (const v of devices()) out.push({
-      id: `v-${v.id}`, ts: v.first_seen, src: 'Devices', entity: v.label || v.hostname || v.ip, sev: 'info',
+      id: `v-${v.id}`, ts: v.first_seen, src: 'Devices', entity: named(v)?.name ?? v.ip, sev: 'info',
       sum: `Joined the network${v.active === false ? ' · lease expired' : ''}`,
       facts: [['Address', v.ip], ['Hardware address', v.mac ?? '—'], ['Last seen', formatTime(v.last_seen)]],
     });
     for (const t of tlsClients()) out.push({
       id: `t-${t.client}-${t.ja4}-${t.sni}`, ts: Math.floor(t.last_ms / 1000), src: 'TLS', entity: t.lease || t.client,
       sev: t.ioc ? 'high' : t.shield_bypass ? 'medium' : 'info',
-      sum: `TLS to ${t.sni || 'unnamed server'} · ${t.count} hello${t.count === 1 ? '' : 's'}${t.ioc ? ' · known-bad client' : ''}${t.shield_bypass ? ' · bypassed Shield' : ''}`,
-      facts: [['JA4', t.ja4], ['Server name', t.sni || '—'], ['Hellos', String(t.count)]],
+      sum: `TLS to ${sniText(t.sni, t.sni_cut) || 'unnamed server'} · ${t.count} hello${t.count === 1 ? '' : 's'}${t.ioc ? ' · known-bad client' : ''}${t.shield_bypass ? ' · bypassed Shield' : ''}`,
+      facts: [['JA4', t.ja4], ['Server name', sniText(t.sni, t.sni_cut) || '—'], ['Hellos', String(t.count)]],
+      note: t.sni_cut ? 'The beginning of the name is missing. The device keeps at most its last 64 characters.' : undefined,
       href: storyFor(t.client),
     });
     return out.sort((a, b) => b.ts - a.ts);
@@ -107,10 +110,7 @@ const ObserveApp: Component = () => {
     return all().filter((e) => (src() === 'All' || e.src === src()) && (!needle || `${e.entity} ${e.sum} ${e.src}`.toLowerCase().includes(needle)));
   });
   /** The rows drawn, each under a key of its own: two lookups of one name in one second share an id. */
-  const rowByKey = createMemo(() => {
-    const seen = new Map<string, number>();
-    return new Map(shown().slice(0, 200).map((e): [string, Ev] => { const n = seen.get(e.id) ?? 0; seen.set(e.id, n + 1); return [n ? `${e.id}#${n}` : e.id, e]; }));
-  });
+  const rowByKey = createMemo(() => byKey(shown().slice(0, 200), (e) => e.id));
   const rowKeys = createMemo(() => [...rowByKey().keys()]);
 
   const toggleLive = () => {
@@ -189,6 +189,7 @@ const ObserveApp: Component = () => {
         <div class="dev-facts">
           <For each={sel()?.facts ?? []}>{([k, v]) => <p class="l0-card-sub">{k}<b>{v}</b></p>}</For>
         </div>
+        <Show when={sel()?.note}><p class="pcard-note">{sel()!.note}</p></Show>
         <p class="l0-label">Packets</p>
         <span class="gate gate--off">
           <span class="gate-body" ref={(el) => el.setAttribute('inert', '')} aria-hidden="true"><button class="hp-btn">Download pcap</button></span>

@@ -237,12 +237,173 @@
       "api": [{"path": "/api/lan-access", "file": "os/kernel/kernel/src/http.rs", "keys": ["counts", "allowed_by_owner", "allowed_by_policy", "exception_refused_by_guardrail"]}]
     },
     {
-      "id": "new-devices-setting",
-      "state": "hold",
-      "title": "My Network: change what happens to new devices, with a preview",
-      "source": {"file": "docs/adr/0055-owner-policy-journal.md", "ref": "Decision"},
-      "owner": "operator",
-      "reason": "The API exists (POST /api/new-devices with a dry run), but this setting can cut a home's devices off. A person designs the approve step first, and the read view (new-devices-waiting) comes before it."
+      "id": "protect-refused-frames",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "Protect: what the device refused before any rule of yours",
+      "source": {"file": "docs/architecture/MissionControl.md", "ref": "6. Protect"},
+      "after": [],
+      "build": "The device counts the frames that it refuses at the door, and no screen shows it. /api/health has them in `inspection` (the meaning of each key stands beside its name in os/kernel/kernel/src/inspstats.rs). Add one read-only card to Protect, Enforcement & isolation, below \"Traffic between your own devices\" and built in the same way: a store file that reads the object from the shared health read, and a component with a table of rows.",
+      "accept": [
+        "First three rows: refused on the way out (`ids_drop_out`), refused on the way in (`ids_drop_in`), and sender used an address it was not given (`bind_drop`).",
+        "Then: address request with somebody else's hardware address (`chaddr_spoof`), unasked announcements of the internet gateway's address (`gw_claims`), and broken-up packets refused (`frag_drop` and `out_frag_drop` added).",
+        "The sentence for `gw_claims` says that the device learned nothing from them, and that the gateway itself can send one, too.",
+        "Each row has one plain sentence that says what it means. For `ids_drop_in` it says that traffic from an address on hold counts here too. No row says \"attack\": a count above zero can have a harmless cause.",
+        "The card says that the counts are for IPv4, begin again when the device starts, and are kept only while the device is the access point.",
+        "A count that the device does not report reads \"not reported\", never zero. A sum is shown only when both of its counts are reported. On a device without `inspection` the card says that it is not reported.",
+        "No second request to /api/health and no timer is added. The card changes nothing on the device."
+      ],
+      "paths": ["os/mission-control/src/components/RefusedFrames.tsx", "os/mission-control/src/components/ProtectApp.tsx", "os/mission-control/src/store/inspection.ts", "os/mission-control/src/store/health.ts"],
+      "api": [{"path": "/api/health", "file": "os/kernel/kernel/src/http.rs", "keys": ["inspection", "ids_drop_out", "ids_drop_in", "chaddr_spoof", "gw_claims", "out_frag_drop"]}]
+    },
+    {
+      "id": "tls-name-beginning",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "Observe and My Network: say when a server name is not complete",
+      "source": {"file": "docs/architecture/MissionControl.md", "ref": "3. Observe"},
+      "after": [],
+      "build": "The device keeps at most the last 64 characters of the server name that a TLS connection asks for, from the start of a label (`sni_keep` in os/kernel/kernel/src/tlshello.rs): the beginning of a longer name is missing, and what is left is a parent domain of it. /api/tls says so with `sni_cut` (true or false). Today such a name looks like a complete one. Mark it, with one small function in the store that every place uses.",
+      "accept": [
+        "With `sni_cut` true, three dots (an ellipsis) stand before the name: in the sentence on Observe and in its details, in the device's list of names and in the sentence about Shield on My Network, and in the row about Shield on Intelligence.",
+        "In the details on Observe a second line says: \"The beginning of the name is missing. The device keeps at most its last 64 characters.\"",
+        "A name stays one entry in the device's list, as today, and has the dots when one of its rows has `sni_cut` true.",
+        "With `sni_cut` false, or on a device that does not send it, everything reads as today.",
+        "No request and no timer is added."
+      ],
+      "paths": ["os/mission-control/src/store/tlsLive.ts", "os/mission-control/src/components/ObserveApp.tsx", "os/mission-control/src/components/NetworkLive.tsx", "os/mission-control/src/components/IntelligenceApp.tsx"],
+      "api": [{"path": "/api/tls", "file": "os/kernel/kernel/src/http.rs", "keys": ["sni_cut"]}]
+    },
+    {
+      "id": "lan-ports-refused",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "Protect: a cable and the Wi-Fi with the same hardware address",
+      "source": {"file": "docs/architecture/MissionControl.md", "ref": "6. Protect"},
+      "after": ["protect-refused-frames"],
+      "build": "When a frame on the network cable carries the hardware address of a device that is on the Wi-Fi at this moment, the device refuses it: somebody could draw that device's traffic to the cable. /api/health counts it in `lan_ports` as `refused_station_mac`, and `moved_to_wifi` counts how often a device moved from the cable to the Wi-Fi (the same device can count more than once). No screen shows either. Add them to the card \"Traffic between your own devices\".",
+      "accept": [
+        "Two more rows under the three of today: refused on the cable because the address is in use on the Wi-Fi (`refused_station_mac`), and moved from the cable to the Wi-Fi (`moved_to_wifi`).",
+        "The first row's sentence says both: this can be a copied hardware address, and it can also be a computer that is connected with a cable and with Wi-Fi under one address.",
+        "`wired_now` is not shown: a device that was unplugged stays in that count.",
+        "A count that the device does not report reads \"not reported\", never zero.",
+        "No request and no timer is added."
+      ],
+      "paths": ["os/mission-control/src/components/LanBetweenDevices.tsx", "os/mission-control/src/store/lanRelay.ts", "os/mission-control/src/store/health.ts"],
+      "api": [{"path": "/api/health", "file": "os/kernel/kernel/src/http.rs", "keys": ["lan_ports", "refused_station_mac", "moved_to_wifi"]}]
+    },
+    {
+      "id": "shield-device-names",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "Shield: say which device it is, not only its address",
+      "source": {"file": "docs/architecture/MissionControl.md", "ref": "6b. Network / Gateway"},
+      "after": [],
+      "build": "Shield lists the devices that ask for names, and the latest lookups, by address only. The device list has a name for most of them. Show it, with the two functions that every other page uses (`named` and `holderAt` in store/deviceNames.ts).",
+      "accept": [
+        "In the panel \"Devices\" the name stands first and the address after it. A device without a name keeps its address alone.",
+        "In \"Recent lookups\" the name belongs to the device that had the address at the time of the lookup: `holderAt` with the time of the row. When it answers `earlier`, only the address is shown.",
+        "The sentence about devices that go around Shield names them in the same way.",
+        "The buttons \"Hold 1 h\" and \"Pause 1 h\" act on the address, as today, and their question still shows the address.",
+        "The list of devices is read once when the page opens, with the function that My Network uses. No timer is added."
+      ],
+      "paths": ["os/mission-control/src/components/ShieldApp.tsx", "os/mission-control/src/store/deviceNames.ts"],
+      "api": [{"path": "/api/dns", "file": "os/kernel/kernel/src/shield.rs", "keys": ["clients", "recent", "client"]}, {"path": "/api/devices", "file": "os/kernel/kernel/src/mcstate.rs", "keys": ["ip", "label", "first_seen"]}]
+    },
+    {
+      "id": "shield-lookups-filter",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "Shield: find a name or a device in the latest lookups",
+      "source": {"file": "docs/architecture/MissionControl.md", "ref": "6b. Network / Gateway"},
+      "after": ["shield-device-names"],
+      "build": "\"Recent lookups\" shows the latest 100 lookups in one long list. An owner who asks \"what did the TV just try to open?\" has to read all of it. Add one field and one switch above the list.",
+      "accept": [
+        "One field with a visible label: it keeps the rows whose looked-up name, device name or address contains the text. Capital letters make no difference.",
+        "One switch \"Blocked only\", with `aria-pressed`: it keeps the rows that the page marks as blocked today.",
+        "When nothing is left, the list says \"No lookup matches.\" That is not the sentence for an empty log.",
+        "Under the list one line says that these are the latest lookups the device sent and not everything it ever saw, with the number shown.",
+        "New answers from the device keep the text, the switch and the focus."
+      ],
+      "paths": ["os/mission-control/src/components/ShieldApp.tsx"],
+      "api": [{"path": "/api/dns", "file": "os/kernel/kernel/src/shield.rs", "keys": ["recent", "name", "client", "verdict"]}]
+    },
+    {
+      "id": "timeline-search",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "Timeline: find an event by a word",
+      "source": {"file": "docs/architecture/MissionControl.md", "ref": "Cross-cutting patterns"},
+      "after": [],
+      "build": "Timeline & Export filters by kind only. Add one search field above the days. The export writes exactly the rows on the page, so a search also makes a small export of one device or one event.",
+      "accept": [
+        "One field with a visible label: it keeps the events whose title or second line contains the text. Capital letters make no difference. It works together with the kind and the period.",
+        "The number on the export button, and the CSV, JSON and printed exports, hold exactly the events that are shown.",
+        "When the search leaves nothing, the page says \"No event matches.\" The sentence \"Nothing to show yet\" stays for a device without events.",
+        "A button clears the field.",
+        "No request and no timer is added."
+      ],
+      "paths": ["os/mission-control/src/components/TimelineApp.tsx"],
+      "api": [{"path": "/api/incidents", "file": "os/kernel/kernel/src/mcstate.rs", "keys": ["title"]}, {"path": "/api/detections", "file": "os/kernel/kernel/src/mcstate.rs", "keys": ["rule_msg"]}, {"path": "/api/devices", "file": "os/kernel/kernel/src/mcstate.rs", "keys": ["first_seen"]}]
+    },
+    {
+      "id": "devices-list-find-sort",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "My Network: find a device in the list and sort it",
+      "source": {"file": "docs/architecture/MissionControl.md", "ref": "6b. Network / Gateway"},
+      "after": [],
+      "build": "The list of devices comes in the order in which they were last seen and cannot be searched. In a household with forty devices one is hard to find. Add a field, and make the column headings sort.",
+      "accept": [
+        "One field with a visible label, on the list only: it keeps the devices whose name, address, hardware address, maker or kind contains the text. Capital letters make no difference.",
+        "The headings Device, Zone, Address, Last seen and Status are buttons that sort; a second press turns the order around. `aria-sort` stands on the heading that sorts.",
+        "Addresses sort as numbers: .9 comes before .10.",
+        "Until somebody presses a heading, the order is the device's own, as today.",
+        "When the field leaves nothing, the table says \"No device matches.\"",
+        "No request and no timer is added."
+      ],
+      "paths": ["os/mission-control/src/components/NetworkLive.tsx"],
+      "api": [{"path": "/api/devices", "file": "os/kernel/kernel/src/mcstate.rs", "keys": ["ip", "mac", "last_seen", "active", "policy"]}]
+    },
+    {
+      "id": "devices-list-export",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "My Network: save the list of devices as a file",
+      "source": {"file": "docs/architecture/MissionControl.md", "ref": "3. Observe"},
+      "after": ["devices-list-find-sort"],
+      "build": "Someone who needs a list of their devices, for an insurer, an audit or a move, has to copy it by hand. Add a button under the list that saves the rows shown as a CSV file in the browser. Use `csvCell` (store/csv.ts) for every cell: devices choose their own names, and a spreadsheet runs some texts as a formula.",
+      "accept": [
+        "The columns: name, what the name rests on, address, hardware address, maker, kind, zone, first seen, last seen, status. Times are in UTC, in ISO form.",
+        "The file holds the rows that are shown, in their order. The button says how many.",
+        "What a name rests on is the sentence of `NAME_BASIS`. A name that a device chose itself is not presented as checked.",
+        "A value that the device does not know is an empty cell.",
+        "A time from before the clock was set is an empty cell, not a date in 1970.",
+        "Under the button one line says that the file stays on this computer and holds hardware addresses.",
+        "With sample data the button is not there.",
+        "No request and no timer is added."
+      ],
+      "paths": ["os/mission-control/src/components/NetworkLive.tsx", "os/mission-control/src/store/csv.ts"],
+      "api": [{"path": "/api/devices", "file": "os/kernel/kernel/src/mcstate.rs", "keys": ["ip", "mac", "first_seen", "last_seen", "active", "policy", "label"]}]
+    },
+    {
+      "id": "incident-queue-filter",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "Investigate: narrow the incident queue",
+      "source": {"file": "docs/architecture/MissionControl.md", "ref": "5. Investigate"},
+      "after": [],
+      "build": "The incident queue is one list of up to 100 incidents. Detect has buttons for the severity; the queue has nothing. Add buttons for the priority and one search field.",
+      "accept": [
+        "One button for each priority that is in the queue, with its number, and \"All\". `aria-pressed` says which one is on.",
+        "One field with a visible label: it keeps the incidents whose title or address contains the text. Capital letters make no difference.",
+        "When the filter leaves nothing, the queue says \"No incident matches.\" The sentence for a device without incidents stays as it is.",
+        "The incident that is open stays open when the filter hides its row.",
+        "New incidents that arrive keep the filter, the text and the focus.",
+        "No request and no timer is added."
+      ],
+      "paths": ["os/mission-control/src/components/InvestigateApp.tsx"],
+      "api": [{"path": "/api/incidents", "file": "os/kernel/kernel/src/mcstate.rs", "keys": ["title", "device_ip", "priority"]}]
     },
     {
       "id": "behaviour-evidence-view",
@@ -282,7 +443,7 @@
       "title": "Draw the evidence graph of the device",
       "source": {"file": "docs/adr/0089-evidence-graph-and-service-contracts.md", "ref": "D1. One graph"},
       "owner": "homepods (kernel)",
-      "reason": "/api/graph and /api/svcdeps exist only in bench builds, not in the shipping image, so a screen would have nothing to read."
+      "reason": "The graph is in the shipping image since 2026-12-30, and Mission Control says in sentences what it holds (NetworkHistory, SignIns). A drawing of it needs a design first, and /api/svcdeps is still in bench builds only."
     },
     {
       "id": "rule-builder",
@@ -331,6 +492,14 @@
       "source": {"file": "docs/adr/0091-brand-brain.md", "ref": "D7. Three modules, one brain"},
       "owner": "homepods",
       "reason": "Plan BF-11 and BF-13. pages.py --competing lists the pairs. The figures need access to the search data, which never enters this repository."
+    },
+    {
+      "id": "audit-log-times",
+      "state": "hold",
+      "title": "Administration: the times of the owner's actions, and the log as a file",
+      "source": {"file": "docs/architecture/MissionControl.md", "ref": "12. Administration"},
+      "owner": "homepods (kernel)",
+      "reason": "Needs the kernel: it keeps the time of each action of the owner (`Audit.ms` in actions.rs), but /api/actions does not send it. A log that is saved as a file needs the times."
     }
   ]
 }

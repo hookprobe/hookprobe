@@ -7,7 +7,7 @@ description: Turn a technical fact about HookProbe into a story that an audience
 
 Nothing is drawn before this is done, and `film.py` refuses to. The questions are in `brand/10-motion.md`, "Start with the idea".
 
-0. **Take what is known.** `python3 -I tools/factory/lessons.py match brand/films/NAME/film.json` prints the lessons that hold for films (nothing means there is none yet). Is the idea in `brand/storyboards/scenarios.md`? `python3 -I tools/factory/links.py show CLAIM` prints what a claim stands on and who uses it.
+0. **Take what is known.** `python3 -I tools/factory/lessons.py match brand/films/NAME/film.json` prints the lessons that hold for films (nothing means there is none yet). Is the idea in `brand/storyboards/scenarios.md`? With a page `worked-NAME.md`, `python3 tools/brand/storyboard.py start NAME` makes the project from it and says what is still open. `python3 -I tools/factory/links.py show CLAIM` prints what a claim stands on and who uses it.
 1. **Find the fact in the code, not in the marketing.** Which file does it, at which number, and what happens then? For the port scan: `os/kernel/kernel/src/ratelimit.rs`, fifty different ports. A true detail is often the best picture.
 2. **Is there a claim for it?** Look in `brand/records/claims/`. A scene stands on a claim or on a file (`proof`). If it is planned, the film says "planned", or it leaves it out.
 3. **Say what the audience believes at the beginning, and what it knows at the end.** The film is the way between the two. If both are the same, there is no film yet.

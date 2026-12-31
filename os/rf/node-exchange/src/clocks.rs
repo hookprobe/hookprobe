@@ -384,4 +384,80 @@ mod tests {
         }
         assert_eq!((by_common, by_steady), (0, 1));
     }
+
+    #[test]
+    fn each_side_of_a_span_is_rounded_away_from_the_other() {
+        // with both clocks off their own way: 98 % over 101 %, and 102 % over 99 %
+        let d = Drifts { own_ppm: 10_000, peer_ppm: 20_000 };
+        assert_eq!(d.peer_over(1_000_000), (970_297, 1_030_304));
+        assert_eq!(d.own_over(1_000_000), (970_588, 1_030_613));
+        // back in time the larger share is the lesser
+        assert_eq!(d.peer_over(-1_000_000), (-1_030_304, -970_297));
+        assert_eq!(d.peer_over(0), (0, 1));
+    }
+
+    #[test]
+    fn only_a_question_is_answered() {
+        let q = clock().ask(5 * S);
+        assert!(answer(PEER, 1, &q, 7, 7).is_some());
+        assert_eq!(answer(PEER, 1, &q, 7, 6), None);
+        assert_eq!(answer(PEER, 1, &q[..15], 7, 7), None);
+        for at in 0..8 {
+            let mut other = q;
+            other[at] ^= 1;
+            assert_eq!(answer(PEER, 1, &other, 7, 7), None, "byte {at}");
+        }
+    }
+
+    #[test]
+    fn the_last_answer_used_is_what_it_was_when_it_came() {
+        let mut c = clock();
+        assert!(c.last().is_none());
+        for (at, waited) in [(1_000 * S, 1_000), (1_010 * S, 1_001), (1_020 * S, 90)] {
+            let a = answer(PEER, 1, &c.ask(at), at, at).unwrap();
+            let m = c.on_answer(&a, at + waited).unwrap();
+            let last = c.last().unwrap();
+            assert_eq!((last.epoch, last.at_us, last.within_us), (1, at + waited, m.within_us));
+        }
+    }
+
+    #[test]
+    fn a_peer_cannot_have_had_a_question_longer_than_this_node_waited() {
+        // 1000 us waited, up to 1001 with the reading's own, are at most 1002 of the peer's
+        for (held, can_be) in [(1_002, true), (1_003, false)] {
+            let mut c = clock();
+            let a = answer(PEER, 1, &c.ask(5 * S), 50 * S, 50 * S + held).unwrap();
+            assert_eq!(c.on_answer(&a, 5 * S + 1_000).is_ok(), can_be, "{held}");
+        }
+    }
+
+    #[test]
+    fn two_answers_disagree_only_when_no_reading_of_the_clock_fits_both() {
+        // Both come the moment they are asked for, at one time of this node's clock. Each
+        // puts the peer's between 2 before its reading and 4 after, and the first may have
+        // gained one more since.
+        for (second, disagreed) in [(-7i64, true), (-6, false), (0, false), (7, false), (8, true)] {
+            let mut c = clock();
+            for (left, disagreed) in [(50 * S, false), ((50 * S).saturating_add_signed(second), disagreed)] {
+                let a = answer(PEER, 1, &c.ask(5 * S), left, left).unwrap();
+                assert_eq!(c.on_answer(&a, 5 * S).unwrap().disagreed, disagreed, "{second}");
+            }
+        }
+    }
+
+    #[test]
+    fn half_of_an_odd_width_is_rounded_up() {
+        // asked and answered at once: from 2 before the reading to 4 after, half of which is 3;
+        // a microsecond later to 5 after, half of which is 4
+        for (waited, within_us) in [(0, 3), (1, 4)] {
+            let mut c = clock();
+            let a = answer(PEER, 1, &c.ask(5 * S), 50 * S, 50 * S).unwrap();
+            assert_eq!(c.on_answer(&a, 5 * S + waited).unwrap().within_us, within_us);
+        }
+        // a window timed at that reading: from 5 before to 4 after, with this clock's drift
+        let mut c = clock();
+        let a = answer(PEER, 1, &c.ask(5 * S), 50 * S, 50 * S).unwrap();
+        c.on_answer(&a, 5 * S).unwrap();
+        assert_eq!(c.window(&declared(1, &span(50 * S))), Some(Window { start_us: 5 * S, within_us: 5, length_us: 3_000_000 }));
+    }
 }

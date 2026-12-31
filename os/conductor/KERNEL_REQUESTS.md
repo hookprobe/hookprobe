@@ -1159,4 +1159,15 @@ The operator accepted ADR 0095 on 2026-12-29. Asked now: a review of `docs/adr/0
 
 Until `end`, pages under both keys open. The store counts on these four answers alone to go on after a power cut, so `begin` and `end` must each happen whole or not at all.
 
-**The kernel session's answer (2026-12-30, 22:55Z, and 2026-12-31, 06:26Z):** the four calls suit it as they are. Built for the machine and 8 tenants, with two sealed copies written in turn; `end` returns only when both copies are without the old key. It passed its emulator test and comes as a bench-only pull request. The kernel also keeps the note of who goes, from before the round until after `Step::Done`; that part is not built yet.
+**The kernel session's answer (2026-12-30, 22:55Z, and 2026-12-31, 06:26Z):** the four calls suit it as they are. Built for the machine and 8 tenants, with two sealed copies written in turn; `end` returns only when both copies are without the old key. It passed its emulator test and is on `main` since 2026-12-31 (#3399, bench feature `hsdekeys`): nothing but its self-test calls it, and no image has it. The kernel also keeps the note of who goes, from before the round until after `Step::Done`; that part is not built yet.
+
+**What decides the order** (`hsde_store::keeper`, 2026-12-31, on the build host; not a request, for when the store may go into an image). The kernel would call `Keeper::step` once a second, and again at once while it did something, instead of calling the intake, the log, the chapters and the round itself. It needs one thing from the kernel beside `Seal` and `Keys`, the trait `People`:
+
+| Call | What it does |
+|---|---|
+| `asked` | From the note: since when the longest waits, when the last round began, and whether one is open |
+| `begin(now)` | Everybody who asked by now goes in this round. The note lasts when it returns |
+| `named`, `keep`, `forget` | The table of numbers: `Places::keep` and `Places::erase` |
+| `done` | Delete the note, for good when it returns |
+
+**After a start with an open note, the table is filled without those who go:** a place that one of them brought was brought by nobody. The Conductor's test found why: a name that is saved before the table forgets lies under the newer key already, and its old copy would say until the next round which device brought it.

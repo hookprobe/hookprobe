@@ -6,7 +6,7 @@
 //! **What is not here:** the kernel's feed, a disk, and a real cipher. The body of an event
 //! as written in `event` below is K-NIR's proposal: `body[0]` the number of the place
 //! (`placenum`), `body[1]` the port (plus 65,536 for UDP) or the number of the address of a name.
-use hsde_query::{Count, Field, Group, Order, Right, Run, Source, Stop, Test, Which, BY};
+use hsde_query::{Count, Field, Group, Order, Right, Run, Source, Stop, Table as Labels, Test, Which, BY};
 use hsde_store::catalogue::{Catalogue, Names, Shelf};
 use hsde_store::chapter::{write_named, Body, Chapter, Loud, Note, Sealer};
 use hsde_store::intake::{Clock, Event, Intake, Kind as Of, Writer, BODY};
@@ -19,7 +19,7 @@ use hsde_store::segment::{room, write, Columns, Numbered, Want, COLUMNS};
 use neuro_core::graphfill::*;
 use neuro_core::graphsrv::*;
 use neuro_core::graphtab::{Kind, A2, CLASS_INFERRED};
-use neuro_core::placenum::{self, Given, Key, Places, Why};
+use neuro_core::placenum::{self, Given, Key, Numbers, Places, Why};
 use neuro_core::splitmix64;
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
@@ -865,8 +865,6 @@ fn a_table_that_is_full_loses_nothing_of_the_last_days() {
     assert!(few.keys().all(|k| k.0 == Kind::Answered as u8 || k.1 != 3));
 }
 
-/// How many pages a start, the refill, and an erase read and write, in a home as large as the recorded one (30 devices, 33,900 events a day, about 330 new places a day). Run by hand:
-/// `cargo test --release -- --ignored --nocapture`.
 /// The rule for whoever seals: before the oldest event of the log is [`placenum::FRESH`] days old. A row that is not used for so long can go, and the
 /// chapter that is made later has no name for it. The table here is about as small as it can be without a place that gets no number.
 #[test]
@@ -890,6 +888,106 @@ fn a_log_that_is_sealed_too_late_has_lost_names() {
     assert!(late > f64::from(placenum::FRESH) && some > 500);
 }
 
+/// Every number that each place has had (`true`: a name), as the store has them: from the names in the chapters, and those in the log.
+fn numbers(h: &mut Hsde) -> BTreeMap<(bool, u32), Vec<u32>> {
+    let mut of: BTreeMap<(bool, u32), Vec<u32>> = BTreeMap::new();
+    let mut add = |n: &Named| of.entry((n.what == Is::Name, place(n.what, n.bytes))).or_default().push(n.number);
+    let mut memory = vec![0; h.chapters.rows().iter().map(|r| r.len as usize).max().unwrap_or(0)];
+    let mut names = Names::new(TENANT);
+    while !names.step(&h.chapters, &mut h.disk, &mut memory, |_, n| add(&n)).unwrap() {}
+    let (mut join, mut b) = (Join::default(), [0; PAGE]);
+    for page in h.log.pages() {
+        for (_, e) in h.log.read(&mut h.disk, page, &mut b).unwrap() {
+            if let Entry::Named(p) = e {
+                join.add(&p).iter().for_each(|(_, n)| add(n));
+            }
+        }
+    }
+    of
+}
+
+/// Per device: how often it tried to reach the address, or asked for the name, and when first and last. Over all that is kept.
+type Who = BTreeMap<u32, (u64, u64, u64)>;
+fn who(h: &mut Hsde, kind: Of, table: &[(u32, u32)]) -> Who {
+    let gone: Vec<u32> = h.erasing.iter().copied().collect();
+    let test = |field, is| Test { field, low: is, high: is, not: false };
+    let tests = [test(Field::Joined(0), 1), test(Field::Observed, 1)];
+    let which = Which { from: 0, to: u64::MAX, kinds: &[kind], tests: &tests };
+    let how = Count { by: [Some(Field::Device), None, None], sum: None, distinct: None, order: Order::Key };
+    let mut block: Box<Columns> = vec![[0; BLOCK]; COLUMNS].into_boxed_slice().try_into().unwrap();
+    let mut bytes = vec![0; h.chapters.rows().iter().map(|r| r.len as usize).max().unwrap_or(0)];
+    let labels = [Labels { field: Field::Body(0), rows: table }];
+    let source = Source::new(&h.log, &h.chapters, &mut bytes, &mut block).with(&labels);
+    let (mut groups, mut b) = (vec![Group::default(); 64], [0; PAGE]);
+    let right = Right::new(TENANT, &[Of::Flow, Of::Name], &[0, 1]).without(&gone);
+    let mut run = Run::count::<Infallible>(source, right, &which, how, &mut groups, &mut [], [3, 4], 100_000).unwrap();
+    while !run.older(&h.chapters, &mut h.disk).unwrap() {}
+    let a = loop {
+        if let Some(a) = run.step(&h.log, &mut h.disk, &mut b).unwrap() {
+            break a;
+        }
+    };
+    assert_eq!((a.lost, a.lost_undated, a.damaged, a.undated), (0, 0, 0, 0));
+    groups[..a.rows].iter().map(|g| (g.key[0] as u32, (g.count, g.first / 1000, g.last / 1000))).collect()
+}
+
+/// "Who ever tried to reach this address, or asked for this name?" The reason to keep a year of events is to look back like this after an incident.
+/// The table of numbers holds the last weeks only, so a place that comes back has several numbers, and the newest one alone gives a part of the answer.
+#[test]
+fn who_ever_tried_to_reach_this() {
+    let mut all = home(40, 12, 6_000);
+    // each of these is used by several devices, and comes back after ten days and more of silence
+    for i in 0..30u32 {
+        for (visit, day) in [39u64, 27, 14, 0].into_iter().enumerate() {
+            let at = NOW - day * DAY - 600 - u64::from(i);
+            for device in [1 + (i + visit as u32) % 12, 3] {
+                all.push(Seen { at, what: What::Connected, device, place: 200_000 + i, second: 443 });
+                all.push(Seen { at, what: What::Asked, device, place: 200_000 + i, second: 0 });
+            }
+        }
+    }
+    all.sort_by_key(|s| s.at);
+    let truth = |what: What, place: u32, but: &[u32]| {
+        let mut w = Who::new();
+        for s in all.iter().filter(|s| s.what == what && s.place == place && !but.contains(&s.device)) {
+            let e = w.entry(s.device).or_insert((0, s.at, s.at));
+            *e = (e.0 + 1, e.1.min(s.at), e.2.max(s.at));
+        }
+        w
+    };
+    let mut h = store_with(&all, PLENTY, 200, 3_600, false);
+    let check = |h: &mut Hsde, but: &[u32]| {
+        let (mut several, mut part) = (0, 0);
+        for ((name, p), had) in numbers(h).into_iter().filter(|((_, p), _)| *p >= 200_000 || p % 97 == 0) {
+            let (kind, what) = if name { (Of::Name, What::Asked) } else { (Of::Flow, What::Connected) };
+            let mut room = [(0, 0); Numbers::ROOM];
+            let mut n = Numbers::new(&mut room);
+            had.iter().for_each(|x| n.add(*x));
+            let rows = n.rows().unwrap();
+            let want = truth(what, p, but);
+            assert_eq!(who(h, kind, rows), want, "place {p}");
+            if rows.len() > 1 {
+                several += 1;
+                part += usize::from(who(h, kind, &rows[rows.len() - 1..]) != want);
+            }
+        }
+        (several, part)
+    };
+    let (several, part) = check(&mut h, &[]);
+    println!("{several} places with several numbers; for {part} of them the newest number alone gives a part of the answer");
+    assert!(several >= 60 && part == several);
+    // from the moment the owner asks, and when the round is done, the device is in no answer, and the others are whole
+    h.erasing = BTreeSet::from([3]);
+    check(&mut h, &[3]);
+    round(&mut h, 10);
+    restart(&mut h);
+    check(&mut h, &[3]);
+    round(&mut h, usize::MAX);
+    check(&mut h, &[3]);
+}
+
+/// How many pages a start, the refill, and an erase read and write, in a home as large as the recorded one (30 devices, 33,900 events a day, about 330 new places a day). Run by hand:
+/// `cargo test --release -- --ignored --nocapture`.
 #[test]
 #[ignore = "a measurement, not a check"]
 fn what_a_start_and_an_erase_cost() {

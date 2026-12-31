@@ -1032,4 +1032,27 @@ mod tests {
         // nothing in no group, and no group, is no trouble
         assert_eq!(classified(&[], &[], 4), (Classified { groups: 0, unassigned: 0, detections: 0, set_aside: 0 }, vec![]));
     }
+
+    #[test]
+    fn each_window_reports_what_was_passed_over_in_it_and_not_before() {
+        let mut ing = Ingest::<BINS, 256>::new(cfg()).unwrap();
+        // two frames are too few for a burst, and 80 ms are too many
+        let short = [200u64, 4_200, 4_300];
+        let long = [300u64, 4_400, 6_100];
+        let level = |f: u64, i: usize| {
+            let on = short.iter().any(|s| (*s..s + 2).contains(&f)) && (10..=13).contains(&i) || long.iter().any(|s| (*s..s + 1_600).contains(&f)) && (40..=43).contains(&i);
+            if on { FLOOR + 200 } else { FLOOR }
+        };
+        let events = feed(&mut ing, 0, 12_001, level);
+        assert_eq!(reports(&events).iter().map(|w| (w.too_short, w.carriers, w.lost)).collect::<Vec<_>>(), [(1, 1, 0), (2, 2, 0), (0, 0, 0)]);
+    }
+
+    #[test]
+    fn a_floor_at_either_end_of_its_range_is_inside_it() {
+        let degraded = |range| {
+            let mut ing = Ingest::<BINS, 256>::new(Config { floor_range_db10: Some(range), degraded_after_us: 0, ..cfg() }).unwrap();
+            feed(&mut ing, 0, 8_000, |_, _| FLOOR).iter().any(|e| matches!(e, Event::ReceptionDegraded(_)))
+        };
+        assert_eq!([(300, 300), (301, 400), (200, 299)].map(degraded), [false, true, true]);
+    }
 }

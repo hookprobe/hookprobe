@@ -1,0 +1,15 @@
+{
+  "id": "rule-shown-as-plan",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3411", "seal": "edf161d85717ee6a"},
+  "claim": "Every permanent rule you make is shown as a plan first, and applied only when you approve it.",
+  "status": "Tested in QEMU",
+  "evidence": [
+    {"file": "os/kernel/validate.sh", "ref": "[P-ownerapi] PASS", "shows": "qemu"},
+    {"file": "os/mission-control/src/store/ownerRules.ts", "ref": "export async function previewOwnerChange", "shows": "code"},
+    {"file": "os/mission-control/src/components/OwnerChangePlan.tsx", "ref": "Asking the device what this would change", "shows": "code"}
+  ],
+  "checked": "2026-12-31",
+  "never": ["every change is shown as a plan", "nothing changes without your approval", "a plan before an update, a restart or a hold", "a plan for a signed file"],
+  "about": "Mission Control"
+}

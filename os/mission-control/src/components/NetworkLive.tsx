@@ -14,7 +14,7 @@ import { type Component, For, Show, createMemo, createSignal, onMount } from 'so
 import { devices, refetch as refetchDevices } from '../store/obsLive';
 import { formatTime, type DeviceRow } from '../store/api';
 import { promptAndRun } from '../store/actions';
-import { tlsFor } from '../store/tlsLive';
+import { tlsFor as tlsOf, tlsClients, sniNames, type TlsClient } from '../store/tlsLive';
 import { substrate } from '../store/mock';
 import { healthChecked } from '../store/health';
 import AppShell, { normPath } from './AppShell';
@@ -22,7 +22,9 @@ import PageHeader from './PageHeader';
 import Drawer from './Drawer';
 import OwnerChangePlan from './OwnerChangePlan';
 import NewDevicesCard from './NewDevicesCard';
+import ForgetDevice from './ForgetDevice';
 import { ownerRules, refreshOwnerRules, checkLabel } from '../store/ownerRules';
+import { named } from '../store/deviceNames';
 import { traceHref } from '../store/routes';
 
 const ZONES: { key: string; label: string; blurb: string }[] = [
@@ -46,6 +48,9 @@ const SAMPLE: DeviceRow[] = [
   S('7', 'Network printer', '10.66.0.51', 'lan_only', 'Printer'),
   S('8', 'Kitchen camera', '10.66.0.42', 'quarantine', 'Camera'),
 ];
+/** Sample: one name is on the block list, and the address came from somewhere else (rule 126). */
+const T = (client: string, ja4: string, sni: string, shield_bypass = false): TlsClient => ({ client, ja4, sni, count: 1, last_ms: 0, ioc: false, shield_bypass });
+const SAMPLE_TLS: TlsClient[] = [T('10.66.0.23', 't13d1516h2_8daaf6152771_02713d6af862', 'video.example'), T('10.66.0.23', 't13d1516h2_8daaf6152771_02713d6af862', 'ads.example', true)];
 /** Why the device is in its zone, by `policy_basis`; a missing or unknown value gets no sentence. */
 const BASIS = new Map<string, string>([
   ['default', 'No rule applies to this device, so it has full access.'],
@@ -57,7 +62,7 @@ const BASIS = new Map<string, string>([
 function zoneOf(d: DeviceRow): string {
   return d.policy && ZONES.some((z) => z.key === d.policy) ? d.policy : 'full';
 }
-const nameOf = (d: DeviceRow) => d.label || d.mdns_name || d.hostname || d.mdns_model || d.model || d.ip;
+const nameOf = (d: DeviceRow) => named(d)?.name ?? d.ip;
 const kindOf = (d: DeviceRow) => [d.mdns_model || d.model, d.vendor, d.category].filter(Boolean).join(' · ') || 'Device';
 
 type View = 'zones' | 'map' | 'list';
@@ -85,6 +90,7 @@ const NetworkLive: Component<{ path?: string }> = (props) => {
 
   const sample = () => healthChecked() && !substrate();
   const rows = (): DeviceRow[] => (sample() ? SAMPLE : devices());
+  const tlsFor = (ip: string) => tlsOf(ip, sample() ? SAMPLE_TLS : tlsClients());
   const view = () => viewFor(path());
   const grouped = createMemo(() => {
     const m = new Map<string, DeviceRow[]>();
@@ -129,7 +135,7 @@ const NetworkLive: Component<{ path?: string }> = (props) => {
             { label: 'List', href: '/network/devices', active: view() === 'list' },
           ]}
         />
-        <Show when={!sample()}><NewDevicesCard rows={rows()} nameOf={nameOf} onOpen={setSel} /></Show>
+        <Show when={!sample()}><NewDevicesCard rows={rows()} nameOf={nameOf} onOpen={setSel} onChanged={() => void refetchDevices()} /></Show>
         <Show when={msg()}><div class="hp-banner" style={{ margin: 0, border: '1px solid var(--hp-border)' }} role="status">{msg()}</div></Show>
         <p class="l0-card-sub" style={{ margin: 0 }}>Select a device to see it, isolate it for an hour, or check why it is flagged.</p>
 
@@ -255,10 +261,11 @@ const NetworkLive: Component<{ path?: string }> = (props) => {
                     <p class="net-flag" style={{ margin: 0 }}>Known-bad TLS client: JA4 {t().ioc.map((x) => x.ja4).join(', ')} is on your signed threat-intel list (rule 125).</p>
                   </Show>
                   <Show when={t().bypass.length > 0}>
-                    <p class="net-flag" style={{ margin: 0 }}>Bypassed Shield: connected to {[...new Set(t().bypass.map((x) => x.sni))].join(', ')}, a name Shield blocks (rule 126).</p>
+                    <p class="net-flag" style={{ margin: 0 }}>Went around Shield: tried to reach {sniNames(t().bypass).join(', ')}, a name Shield blocks (rule 126).</p>
                   </Show>
                 </div>
               </Show>
+              <Show when={!sample() && d().mac}><ForgetDevice mac={d().mac!} name={nameOf(d())} /></Show>
               <a class="l0-link-row" href={traceHref({ device: d().ip })}>Follow this device's traffic →</a>
               <a class="l0-link-row" href="/investigate/queue">See incidents for {d().ip} →</a>
             </>

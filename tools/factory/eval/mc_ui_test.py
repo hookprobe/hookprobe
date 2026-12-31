@@ -60,7 +60,9 @@ DYNAMIC_RX = re.compile(r"\bimport" + _S + r"\(")
 REQUIRE_RX = re.compile(r"\brequire" + _S + r"\(")
 TEST_RX = re.compile(r"\b(?:test|it)\s*\(")
 ASSERT_RX = re.compile(r"\bassert\s*[.(]")
-NOT_RUN_RX = re.compile(r"\.\s*(?:skip|only|todo)\b|\b(?:skip|only|todo)\s*:")
+# `only: new Set(...)` is a field of the tested code: as an option of a test it would leave nothing out, because
+# `only` counts for nothing without --test-only. `skip` and `todo` have no such case: any value that is true skips.
+NOT_RUN_RX = re.compile(r"\.\s*(?:skip|only|todo)\b|\b(?:skip|todo)\s*:|\bonly\s*:(?!\s*new\b)")
 INERT = (
     (re.compile(r"\bprocess\b"), "`process`"),
     (re.compile(r"\bglobalThis\b|\bglobal\s*[.\[]"), "the global object"),

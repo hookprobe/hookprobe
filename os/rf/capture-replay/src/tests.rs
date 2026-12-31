@@ -459,3 +459,69 @@ fn what_is_the_same_in_both_branches_on_air_gives_a_correction_that_is_wrong() {
     assert!((c.gain_q16 as i64 - 75_674).abs() < 1_500, "{c:?}");
 }
 
+/// A steady and a periodic emitter found at `centre_hz`, `width_hz` wide.
+fn found_at(centre_hz: u64, width_hz: u32) -> [Event; 2] {
+    use spectrum_ingest::{PeriodicDetection, SteadyDetection};
+    use steady_detector::{Confidence, Periodic, Steady};
+    let from = rf_evidence::Provenance { sensor_id: 1, rx_time_us: 0, time_uncertainty_us: 0 };
+    let steady = Steady { window_start_us: 0, first_seen_us: 0, centre_hz, width_hz, level_db10: 200, duty_pct: 100, steady_windows: 3, confidence: Confidence::Low, plan: None };
+    let periodic = Periodic { window_start_us: 0, first_seen_us: 0, centre_hz, width_hz, level_db10: 200, duty_pct: 50, period_us: 10_000, starts: 9, periodic_windows: 3, confidence: Confidence::Low, plan: None };
+    [
+        Event::Steady(SteadyDetection { found: steady, evidence: rf_evidence::from_steady(&steady, from) }),
+        Event::Periodic(PeriodicDetection { found: periodic, evidence: rf_evidence::from_periodic(&periodic, from) }),
+    ]
+}
+
+#[test]
+fn what_the_pipeline_found_is_counted_by_kind_and_by_whether_it_lies_over_the_centre() {
+    let mut report = Report::default();
+    // 100 kHz wide: over the tuned frequency up to 50 kHz from it
+    for centre in [866_400_000, 866_450_000, 866_450_001] {
+        for event in found_at(centre, 100_000) {
+            report.event(&event, 866_400_000, 400_000);
+        }
+    }
+    assert_eq!((report.fired(Source::SteadyEmitter), report.fired(Source::PeriodicEmitter), report.firings_at_centre), (3, 3, 4));
+    let floor = spectrum_ingest::Reception { low_hz: 0, high_hz: 0, floor_db10: 0, since_us: 0, at_us: 0 };
+    for event in [Event::ReceptionDegraded(floor), Event::ReceptionRestored(floor), Event::ReceptionDegraded(floor)] {
+        report.event(&event, 866_400_000, 400_000);
+    }
+    assert_eq!((report.reception_degraded, report.reception_restored), (2, 1));
+}
+
+#[test]
+fn an_emitter_meets_a_stated_band_with_half_its_width_on_either_side() {
+    for (at, source) in [Source::SteadyEmitter, Source::PeriodicEmitter].into_iter().enumerate() {
+        for (centre, fired) in [(949, 0), (950, 1), (2_050, 1), (2_051, 0)] {
+            let mut score = Score::<1>::new(&[Expected { source, from_us: 0, until_us: 1_000, band_hz: Some((1_000, 2_000)) }]).unwrap();
+            score.on_event(&found_at(centre, 100)[at]);
+            score.window(0, 1_000);
+            assert_eq!(found(&score)[0].fired, fired, "{source:?} at {centre}");
+        }
+    }
+}
+
+#[test]
+fn a_recording_of_zeros_or_with_a_dead_branch_has_no_level_and_no_ratio() {
+    let mut zeros = Report { full_scale: 127, ..Report::default() };
+    zeros.sample(0, 0);
+    assert_eq!((zeros.level_dbfs10(), zeros.at_full_scale_ppm()), (None, Some(0)));
+    let mut no_scale = Report::default();
+    no_scale.sample(5, 5);
+    assert_eq!(no_scale.level_dbfs10(), None);
+    let mut dead = Report { full_scale: 127, ..Report::default() };
+    for k in 0..10 {
+        dead.sample(7, k);
+    }
+    assert_eq!(dead.i_over_q_db10(), None);
+}
+
+#[test]
+fn a_reader_of_drone_broadcasts_counts_what_was_no_number_and_what_was_left_over() {
+    let mut ids = Box::new(broadcasts::DroneIds::new(Capture { sample_rate_hz: dji_droneid_signal::burst::RATE_HZ, ..capture(Format::F32Le) }, None).unwrap());
+    let bytes: Vec<u8> = [f32::NAN, 0.0, 0.0, f32::NAN, f32::NAN, f32::NAN].iter().flat_map(|f| f.to_le_bytes()).collect();
+    ids.push_bytes(&bytes, |_| panic!("no burst"));
+    assert_eq!((ids.counts().samples, ids.counts().not_numbers, ids.trailing_bytes()), (3, 4, 0));
+    ids.push_bytes(&bytes[..5], |_| panic!("no burst"));
+    assert_eq!((ids.counts().samples, ids.trailing_bytes()), (3, 5));
+}

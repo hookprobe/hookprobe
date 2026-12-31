@@ -189,13 +189,12 @@ grow", or a reason in ADR 0091.
 | A production has a brief, sets, scenes, shots, stages, results | BF-9 |
 | All pages are listed; findings have evidence | The website audit of 2026-12-28; BF-7 |
 | No publishing without approval | BF-0, BF-8 |
-| Brand checks run in the existing CI and say what to do | Today for look, words and claims, and by hand for pages; BF-7 for pages in CI |
+| Brand checks run in the existing CI and say what to do | Here for look, words and claims; BF-7 for pages, in the website's repository |
 | Protected paths stay protected | BF-6: its drill |
 | No second orchestrator | ADR 0091 D1, D6 |
 | Approval can be traced | BF-0, BF-1 |
 
 ## For the operator
 
-1. Answer points 2 to 6 at the end of ADR 0091. None of them blocks the next order.
-
-Done: ADR 0091 and this plan are accepted, and the first 39 claims are approved (2026-12-28).
+Done: ADR 0091 with its six points and this plan are accepted, and the first 39 claims are approved (2026-12-28).
+What is still open is in [the audit](../../brand/06-audit-and-benchmark.md#6-decisions-for-the-operator).

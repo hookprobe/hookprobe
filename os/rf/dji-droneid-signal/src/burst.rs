@@ -542,4 +542,36 @@ mod tests {
         assert!((350_000..370_000).contains(&size_of::<Reader>()), "{}", size_of::<Reader>());
         assert!((33_000..35_000).contains(&size_of::<Decoder>()), "{}", size_of::<Decoder>());
     }
+
+    /// A reader that holds a clean burst begun at sample 5000, tuned `off` hertz away.
+    fn holding(data: &[u8; 173], off: f64) -> Box<Reader> {
+        let mut reader = new_reader();
+        reader.push(&heard(&sent(&coded(data), false), 14_000, 5_000, off, None, 8_000.0, 0.0, 1), |_| ());
+        reader
+    }
+
+    #[test]
+    fn a_clean_burst_gives_every_bit_the_same_level_with_its_start_and_tuning_a_little_off() {
+        let data = frame(11);
+        let bits = coded(&data);
+        for (start, off, spread) in [(5_000, 0.0, 1), (4_996, 0.0, 1), (5_004, 0.0, 1), (5_000, 300.0, 4), (4_997, -300.0, 4)] {
+            let levels = holding(&data, off).levels(start, 0);
+            for (n, (level, bit)) in levels.iter().zip(&bits).enumerate() {
+                let level = if *bit == 0 { *level as i32 } else { -(*level as i32) };
+                // the path is a sum over nine carriers, and over fewer at the band's two ends
+                let k = n / 2 % CARRIERS;
+                let near = (k + ALIKE + 1).min(CARRIERS) - k.saturating_sub(ALIKE);
+                let want = 24 * near as i32 / 9;
+                assert!((level - want).abs() <= spread, "{start} {off}: bit {n} is {level}, not {want}");
+            }
+        }
+    }
+
+    #[test]
+    fn both_known_symbols_of_a_clean_burst_agree_wholly_and_name_the_carrier() {
+        for off in [-12, -1, 0, 5, 12] {
+            // 256 is wholly, less what is rounded down
+            assert_eq!(holding(&frame(12), off as f64 * 15_000.0).known_symbols(5_000, 0), Some((255, off)));
+        }
+    }
 }

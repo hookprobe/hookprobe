@@ -38,6 +38,42 @@ pub const FRESH: u32 = 8;
 /// after a restart, the newest first, would leave it out although a new event has its number.
 pub const AGAIN: u32 = FRESH / 2;
 
+/// The numbers that one place has had, for a question over the whole year ("who ever tried to reach this address?"): a place that comes back after
+/// its row went has a new one. Give it every number that the store keeps with this place's text, from the chapters and the log, in any order.
+/// [`Numbers::rows`] is then a small table for the question, all with the label 1.
+///
+/// A new number needs more than [`FRESH`] days of silence, so a year has about 40 at most. Take room for [`Numbers::ROOM`].
+#[derive(Debug)]
+pub struct Numbers<'a> {
+    rows: &'a mut [(u32, u32)],
+    len: usize,
+    whole: bool,
+}
+impl<'a> Numbers<'a> {
+    pub const ROOM: usize = 64;
+    pub fn new(rows: &'a mut [(u32, u32)]) -> Self {
+        Numbers { rows, len: 0, whole: true }
+    }
+    /// 0 stands for no place and is passed by.
+    pub fn add(&mut self, number: u32) {
+        let Err(i) = self.rows[..self.len].binary_search_by_key(&number, |r| r.0) else { return };
+        if number == 0 {
+            return;
+        }
+        if self.len == self.rows.len() {
+            self.whole = false;
+            return;
+        }
+        self.rows.copy_within(i..self.len, i + 1);
+        self.rows[i] = (number, 1);
+        self.len += 1;
+    }
+    /// In ascending order, each once. `None` when there was no room for all: a part would look like the whole answer.
+    pub fn rows(&self) -> Option<&[(u32, u32)]> {
+        self.whole.then_some(&self.rows[..self.len])
+    }
+}
+
 /// Not a device: the one that brought the place was erased, and others still use it.
 const NOBODY: u32 = u32::MAX;
 

@@ -167,7 +167,7 @@ def gen_tokens_css(t: tk.Tokens) -> str:
            "@media (prefers-contrast: more) {\n", more(first, ":root,\n  "), more(other), "}\n\n",
            "@media print {\n", block(":root,\n  [data-theme]", light + [("color-scheme", "light")], "  "), "}\n\n",
            "@media (prefers-reduced-motion: reduce) {\n",
-           block(":root", [(t.css_var(p), "0ms") for p in t.index if p.startswith("motion.duration.") and p != "motion.duration.instant"], "  "),
+           block(":root", [(t.css_var(p), "0ms") for p in t.index if p.startswith(("motion.duration.", "motion.transition.")) and p != "motion.duration.instant"], "  "),
            "}\n"]
     return "".join(out)
 
@@ -666,7 +666,7 @@ def r_bridge(t, ctx):
         else:
             newval = css_value(t, new)
         rows.append([f"`{old}`", f"`{row['today']}`", f"`{t.css_var(new)}`", f"`{newval}`", row["change"]])
-    return table(["Today", "Value today", "Becomes", "New value (dark)", "Change"], rows)
+    return table(["Old name", "Value before", "Becomes", "New value (dark)", "Change"], rows)
 
 
 def r_components(t, ctx):

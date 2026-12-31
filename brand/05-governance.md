@@ -144,4 +144,4 @@ For contractors: send this folder, ask for the source files, and run the check o
 - Filing drift without a person. `--next` writes the issue; a person files and labels it.
 - An icon for the home screen of a phone. The browser icon exists, and rule L1 holds its shape and its colour.
 
-What is wrong today, and the decisions that are waiting, are in [`06-audit-and-benchmark.md`](06-audit-and-benchmark.md).
+What was wrong on 2026-12-27, and the decisions that are waiting, are in [`06-audit-and-benchmark.md`](06-audit-and-benchmark.md).
