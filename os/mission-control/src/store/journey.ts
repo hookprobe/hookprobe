@@ -395,18 +395,24 @@ const incidentOf = (ip: string, f: LiveFacts) => f.incidents.find((i) => i.devic
  * written after every check, so its first packet was let through. It is also written before the sending, so a failed send has a row
  * with bytes. A connection refused while it runs (a site by its name in HTTPS, a hold, a quarantine) keeps its row. And the row is one
  * for each port of the device, not for each connection. So no word here says "allowed" or "sent" of the connection.
+ *
+ * A ping has no port. Its row is one for each ping identifier of the device (`in_port`: "TCP/UDP src port, or ICMP echo id"), and
+ * the device sends 0 where a port would be (`mcstate.rs`, `flow_row`; `nat.rs` leaves `dport` at 0). Read on 2026-12-31.
  */
 function outside(row: FlowRow, f: LiveFacts, from: string, firstTs: number | null): { nodes: PathNode[]; events: PathEvent[] } {
   const src = 'Connection table';
   const dst = 'dest';   // not the address: the device can list another one for the same connection later
   const back = row.resp_bytes > 0;
+  const ping = row.proto === 'icmp';
+  /** What the device keeps one row for. */
+  const key = ping ? 'ping identifier' : 'port';
   const nodes: PathNode[] = [
     { id: 'nat', kind: 'translate', title: 'Address translated', group: 'gateway',
-      facts: [['Inside', place(row.src_ip, row.src_port)], ['Outside address and port', NOT_REPORTED], ['Way out (internet, tunnel or management)', NOT_REPORTED], ["This gateway's internet address now", f.wanIp || NOT_REPORTED]] },
+      facts: [['Inside', place(row.src_ip, row.src_port)], [`Outside address and ${key}`, NOT_REPORTED], ['Way out (internet, tunnel or management)', NOT_REPORTED], ["This gateway's internet address now", f.wanIp || NOT_REPORTED]] },
     { id: 'beyond', kind: 'gap', title: 'Beyond this gateway', facts: [['Why it is empty', 'This device cannot see past its own ports.']] },
     { id: dst, kind: 'destination', title: row.dst_ip, sub: row.dst_port ? `port ${row.dst_port}` : undefined,
-      facts: [['Address', row.dst_ip], ['Port', row.dst_port ? String(row.dst_port) : '—'], ['Counted on this connection', `${bytes(row.orig_bytes)} out, ${bytes(row.resp_bytes)} back`],
-        ['Other addresses', 'The device keeps one row for each port of the sending device, not for each connection. If that port talks to several places, this is one of them, and the others are not reported.']] },
+      facts: [['Address', row.dst_ip], ['Port', row.dst_port ? String(row.dst_port) : ping ? 'None: a ping has no port' : '—'], ['Counted on this connection', `${bytes(row.orig_bytes)} out, ${bytes(row.resp_bytes)} back`],
+        ['Other addresses', `The device keeps one row for each ${key} of the sending device, not for each ${ping ? 'address' : 'connection'}. If that ${key} ${ping ? 'is used for' : 'talks to'} several places, this is one of them, and the others are not reported.`]] },
   ];
   const events: PathEvent[] = [
     { id: row.id, ts: firstTs, from, to: 'nat', verb: 'translated', evidence: 'observed', confidence: null, source: src,
@@ -415,7 +421,7 @@ function outside(row: FlowRow, f: LiveFacts, from: string, firstTs: number | nul
       why: `The device counted ${bytes(row.orig_bytes)} from this connection before sending it. A send that failed is counted the same, so this does not say that it left. It does not report which way out was used.` },
     back
       ? { id: row.id, ts: null, from: 'beyond', to: dst, verb: 'reached', evidence: 'inferred', confidence: null, source: 'This page',
-          why: 'Something came back on this connection, so the traffic probably reached this address. If the same port of the device talks to several places, the answer can be from another of them. The way there was not seen.' }
+          why: `Something came back on this connection, so the traffic probably reached this address. If the same ${key} of the device ${ping ? 'is used for' : 'talks to'} several places, the answer can be from another of them. The way there was not seen.` }
       : { id: row.id, ts: null, from: 'beyond', to: dst, verb: 'not seen', evidence: 'unknown', confidence: null, source: 'No record',
           why: 'Nothing has come back on this connection and nothing past this gateway is visible.' },
   ];
@@ -428,6 +434,8 @@ function outside(row: FlowRow, f: LiveFacts, from: string, firstTs: number | nul
 const isLimit = (d: DetectionRow, cls?: string) => cls === 'ratelimit_enforced' || d.category === 'resource_shed';
 /** Same addresses and port, and the connection was there when the detection was made (2 s for rounding). Detections outlive a restart. */
 const sameTraffic = (d: DetectionRow, r: FlowRow) => !!d.src_ip && d.src_ip === r.src_ip && d.dst_ip === r.dst_ip && d.dst_port === r.dst_port && r.ts <= d.ts + 2;
+/** How two records are alike, in words. A ping, and a rule that names no port, have 0 there: no port is then claimed. */
+const sameWords = (who: 'device' | 'source', port: number) => (port ? `Same ${who}, destination and port.` : `Same ${who} and destination.`);
 /** Two detections of the same source, destination and port. */
 const sameTarget = (a: DetectionRow, b: DetectionRow) => !!a.src_ip && !!a.dst_ip && a.src_ip === b.src_ip && a.dst_ip === b.dst_ip && a.dst_port === b.dst_port;
 /** Who a detection is about. An IPv6-only device has a hardware address and no address to show. */
@@ -453,7 +461,7 @@ export function docFromFlow(row: FlowRow, f: LiveFacts, goneAt?: number): PathDo
       ...out.events,
     ],
     related: f.detections.filter((d) => sameTraffic(d, row)).slice(0, 8).map((d) => ({
-      id: d.id, label: parseRuleMsg(d.rule_msg).text, ts: d.ts, evidence: 'inferred', why: 'Same device, destination and port. The device does not link the two.',
+      id: d.id, label: parseRuleMsg(d.rule_msg).text, ts: d.ts, evidence: 'inferred', why: `${sameWords('device', row.dst_port)} The device does not link the two.`,
     })),
     incidentId: incidentOf(row.src_ip, f),
     lastSeenText: goneAt !== undefined ? listed(goneAt) : row.conn_state === 'active' ? 'Active in the last 30 s' : 'Quiet for more than 30 s',
@@ -492,7 +500,7 @@ export function docFromDetection(d: DetectionRow, f: LiveFacts): PathDoc {
     format: 'hookprobe.path/1', id: d.id, mode: 'live', title: r.text || `Rule ${d.rule_id}`, proto: 'Not reported', source: mac || sourceText(d.src_ip) || NOT_REPORTED,
     destination: target, nodes, events, incidentId: incidentOf(d.src_ip, f),
     related: f.detections.filter((x) => x.id !== d.id && sameTarget(d, x)).slice(0, 8).map((x) => ({
-      id: x.id, label: parseRuleMsg(x.rule_msg).text, ts: x.ts, evidence: 'inferred', why: 'Same source, destination and port. The device does not link the two.',
+      id: x.id, label: parseRuleMsg(x.rule_msg).text, ts: x.ts, evidence: 'inferred', why: `${sameWords('source', d.dst_port)} The device does not link the two.`,
     })),
   };
   if (drop) {
@@ -510,13 +518,13 @@ export function docFromDetection(d: DetectionRow, f: LiveFacts): PathDoc {
     const row = hits.reduce((a, b) => (Math.abs(b.ts - d.ts) < Math.abs(a.ts - d.ts) ? b : a));
     const out = outside(row, f, rule, null);
     out.events[0] = { ...out.events[0], verb: 'probably', evidence: 'inferred', source: 'This page',
-      why: `A connection from the same device to the same address and port ${listedNow.length ? 'is in the connection table' : 'was in the connection table while this page was open, and has ended'}${hits.length > 1 ? ` (${hits.length} match; the closest in time is shown)` : ''}. The device does not say that it is the same traffic.` };
+      why: `A connection from the same device to the same address${d.dst_port ? ' and port' : ''} ${listedNow.length ? 'is in the connection table' : 'was in the connection table while this page was open, and has ended'}${hits.length > 1 ? ` (${hits.length} match; the closest in time is shown)` : ''}. The device does not say that it is the same traffic.` };
     // Rule 1: all that follows hangs on the join, so nothing after it is called observed.
     out.events = out.events.map((e, i) => (i && seenClass(e.evidence) ? { ...e, evidence: 'inferred', source: 'This page', why: `If it is the same connection: ${e.why}` } : e));
     nodes.push(...out.nodes);
     events.push(...out.events);
     doc.proto = `${row.proto}, if it is the same connection`;
-    doc.related!.unshift({ id: row.id, label: `Connection to ${place(row.dst_ip, row.dst_port)}`, ts: row.ts, evidence: 'inferred', why: 'Same device, destination and port. The device does not link the two.' });
+    doc.related!.unshift({ id: row.id, label: `Connection to ${place(row.dst_ip, row.dst_port)}`, ts: row.ts, evidence: 'inferred', why: `${sameWords('device', row.dst_port)} The device does not link the two.` });
   } else {
     nodes.push({ id: 'after', kind: 'gap', title: 'What happened next', facts: [['Heading for', target]] });
     events.push({ id: d.id, ts: null, from: rule, to: 'after', verb: 'not seen', evidence: 'unknown', confidence: null, source: 'No record',

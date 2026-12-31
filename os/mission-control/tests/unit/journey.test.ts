@@ -66,6 +66,44 @@ test('the way out is not claimed: tunnelled and management connections are in th
   assert.match(docFromFlow(flow({ dst_port: 53, proto: 'udp' }), facts()).note!, /own resolver/);
 });
 
+test('a ping has no port: none is named, and its row is one for each ping identifier', () => {
+  const ping = flow({ id: 'flow:heqk:6:88', proto: 'icmp', src_port: 0, dst_ip: '192.0.2.53', dst_port: 0 });
+  const d = docFromFlow(ping, facts());
+  assert.deepEqual([d.source, d.destination, d.proto], ['10.99.0.7', '192.0.2.53', 'icmp']);
+  const said = JSON.stringify(d);
+  assert.doesNotMatch(said, /:0"|port 0|each port|[Tt]hat port|same port|and port/, 'no port is named for a ping');
+  assert.match(said, /one row for each ping identifier of the sending device, not for each address\./);
+  assert.match(said, /Outside address and ping identifier/);
+  assert.equal(Object.fromEntries(d.nodes.find((n) => n.id === 'dest')!.facts!).Port, 'None: a ping has no port');
+  assert.match(buildJourney(d).steps.find((s) => s.verb === 'reached')!.why, /the same ping identifier of the device is used for several places/);
+  // A connection with ports keeps its words, and a port that is only missing is not called a ping.
+  assert.match(JSON.stringify(docFromFlow(flow(), facts())), /one row for each port of the sending device, not for each connection\./);
+  assert.equal(Object.fromEntries(docFromFlow(flow({ dst_port: 0 }), facts()).nodes.find((n) => n.id === 'dest')!.facts!).Port, '—');
+  // The same three facts in the kernel source, so that a change there is noticed here.
+  const nat = readFileSync(new URL('../../../kernel/arch-aarch64/src/nat.rs', import.meta.url), 'utf8');
+  const mc = readFileSync(new URL('../../../kernel/kernel/src/mcstate.rs', import.meta.url), 'utf8');
+  assert.ok(nat.includes('in_port: u16, // TCP/UDP src port, or ICMP echo id'), 'the row of a ping is kept under its identifier');
+  assert.ok(nat.includes('if e.dport == 0 && proto != 1 {'), 'the row of a ping gets no destination port');
+  assert.ok(mc.includes('if f.proto == 1 { 0 } else { f.sport }'), 'the device sends 0 as the source port of a ping');
+});
+
+test('a join names a port only where the records have one', () => {
+  const ping = flow({ id: 'flow:heqk:6:88', proto: 'icmp', src_port: 0, dst_port: 0 });
+  const bare = det({ rule_msg: 'Ping sweep (PASS, observe)', dst_port: 0 });
+  const d = docFromDetection(bare, facts({ flows: [ping], detections: [bare, det({ id: 'det:heqk:6', dst_port: 0 })] }));
+  const join = d.events.find((e) => e.to === 'nat')!;
+  assert.equal(join.evidence, 'inferred');
+  assert.match(join.why, /to the same address is in the connection table/);
+  assert.doesNotMatch(JSON.stringify(d), /and port/);
+  assert.deepEqual(d.related!.map((r) => r.why.split('.')[0]), ['Same device and destination', 'Same source and destination']);
+  assert.match(docFromFlow(ping, facts({ detections: [bare] })).related![0].why, /^Same device and destination\. /);
+  // With a port, as before.
+  assert.match(docFromFlow(flow(), facts({ detections: [det()] })).related![0].why, /^Same device, destination and port\. /);
+  assert.match(docFromDetection(det({ rule_msg: 'Beacon (PASS, observe)' }), facts({ flows: [flow()] })).events.find((e) => e.to === 'nat')!.why, /to the same address and port is in the connection table/);
+  // And never across: a record without a port is not joined to a connection that has one.
+  assert.equal(docFromDetection(bare, facts({ flows: [flow()] })).events.some((e) => e.to === 'nat'), false);
+});
+
 test('blocked: the journey ends at the decision and names the destination only in words', () => {
   const j = buildJourney(docFromDetection(det(), facts({ flows: [flow()] })));
   assert.equal(j.end, 'blocked');
