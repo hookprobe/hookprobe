@@ -508,6 +508,9 @@ variable `FACTORY_FEATURES`, and the merge of the draft.
   acceptance points. A unit test can follow as an `mc-ui-test`.
 - **It does not retry.** A run that ends without a pull request holds the queue until a person looks at its issue. An
   issue closed without a merge is never filed again.
+- **`check` proves that a route and its keys exist, not what they mean.** Whoever writes an item takes each fact from the
+  function that does it, and names the function in `build`. Item `tls-name-cut` said that the device keeps the first 64
+  characters of a name; it keeps the last. The run read `sni_keep`, changed nothing and ended `manual` (#3413, 2026-12-31).
 - **It closes the issue of a merged feature** (since 2026-12-31): the proposal says `Refs #N`, so GitHub leaves it open.
 
 ### To use it
