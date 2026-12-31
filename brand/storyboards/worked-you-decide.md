@@ -128,9 +128,12 @@ Labels in the picture, four words at most each:
 - **A restart ends every hold.** Holds are kept in memory only, so the device can never lock somebody out for good. The film does not show a restart, and must not say that a
   hold survives one.
 - **The owner cannot lock themselves out.** The address from which Mission Control is used is never held (`actions.rs:on_mgmt_path`). The film holds another device.
-- **Inside the house, nothing is held.** A hold stops what goes between that address and the outside, in both directions. What goes between two devices of the house goes on. The
-  kernel side read this in the code on 2026-12-30 and did not try it on a device. So the storyboard is right to show only points that go to the outside, and a film never says
-  that a held device is cut off from the others. The page's own words say more than that for an address in the house; the kernel side has asked for them to be changed.
+- **Inside the house, nothing is held.** A hold stops what goes between that address and the outside. What goes between two devices of the house goes on. The kernel side read
+  this in the code on 2026-12-30 and did not try it on a device. So the storyboard is right to show only points that go to the outside, and a film never says that a held device
+  is cut off from the others.
+- **A connection that was open before the hold.** What the held device sends is stopped at once. What comes to it from outside on that connection still arrives, until the
+  connection ends. The kernel side found this on 2026-12-31 and has written the repair, which is not on `main` yet. Until it is, the film shows only points that leave the held
+  device, and no word says "in both directions".
 - **The amber ring stays** after the hold has ended. A hold does not clear an alert, and the film must not look as if the problem were solved.
 - **No reason is given for letting go.** The owner may have found out what the device does. The film leaves it open on purpose.
 - **What is new here:** a ring for a person's decision, drawn outside the amber one. It is proposed, and this film waits for it.

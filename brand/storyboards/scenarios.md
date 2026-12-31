@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # The scenario pool
 
-Thirty-eight stories for the three slots of [the five acts](template.md). Each stands on an approved claim, names the place in the code, and has one picture that is the method itself. Scenarios 1 to 14 are on this page, 15 to 28 in [part two](scenarios-2.md), and 29 to 38 in [part three](scenarios-3.md). Twenty-four are worked out shot by shot: [1](worked-the-door-gets-narrow.md), [2](worked-what-a-look-costs.md), [3](worked-one-number-for-tonight.md), [4](worked-the-clock-in-the-dark.md), [5](worked-an-answer-nobody-asked-for.md), [6](worked-one-door-twenty-keys.md), [7](worked-the-printer-goes-visiting.md), [8](worked-the-camera-learns-a-new-word.md), [10](worked-names-that-are-not-names.md), [11](worked-the-light-goes-out.md), [12](worked-the-cable-is-pulled.md), [13](worked-you-decide.md), [15](worked-the-busy-guest.md), [16](worked-every-dot-gets-a-name.md), [17](worked-names-no-person-would-type.md), [19](worked-two-routers-in-one-house.md), [21](worked-the-update-that-went-back.md), [22](worked-the-setting-that-undid-itself.md), [28](worked-between-two-of-your-own.md), [30](worked-one-line-changed.md), [32](worked-who-asked-for-that.md), [34](worked-fifty-megabytes-in-a-minute.md), [35](worked-short-of-breath.md) and [37](worked-the-only-way-in-and-out.md).
+Thirty-eight stories for the three slots of [the five acts](template.md). Each stands on an approved claim, names the place in the code, and has one picture that is the method itself. Scenarios 1 to 14 are on this page, 15 to 28 in [part two](scenarios-2.md), and 29 to 38 in [part three](scenarios-3.md). Twenty-seven are worked out shot by shot: [1](worked-the-door-gets-narrow.md), [2](worked-what-a-look-costs.md), [3](worked-one-number-for-tonight.md), [4](worked-the-clock-in-the-dark.md), [5](worked-an-answer-nobody-asked-for.md), [6](worked-one-door-twenty-keys.md), [7](worked-the-printer-goes-visiting.md), [8](worked-the-camera-learns-a-new-word.md), [9](worked-closed-letters.md), [10](worked-names-that-are-not-names.md), [11](worked-the-light-goes-out.md), [12](worked-the-cable-is-pulled.md), [13](worked-you-decide.md), [14](worked-a-new-question-arrives.md), [15](worked-the-busy-guest.md), [16](worked-every-dot-gets-a-name.md), [17](worked-names-no-person-would-type.md), [19](worked-two-routers-in-one-house.md), [20](worked-knocks-that-nobody-makes.md), [21](worked-the-update-that-went-back.md), [22](worked-the-setting-that-undid-itself.md), [28](worked-between-two-of-your-own.md), [30](worked-one-line-changed.md), [32](worked-who-asked-for-that.md), [34](worked-fifty-megabytes-in-a-minute.md), [35](worked-short-of-breath.md) and [37](worked-the-only-way-in-and-out.md).
 
 **State: all are ideas, proposed on 2026-12-30.** None has a rough film, and none is approved. The claims and the numbers were read on that day: read them again before you start
 ([how](README.md#use-it)).
@@ -218,7 +218,8 @@ raises nothing. [Worked out](worked-the-camera-learns-a-new-word.md).
 ## 9 · Closed letters
 
 **Stands on:** `signed-threat-lists`, with `names-by-device`.
-**In the code:** the device reads how a TLS connection opens, makes a fingerprint of it (JA4), and compares it and the address with signed lists (`ja4.rs`, `ioc.rs`). It decrypts nothing.
+**In the code:** the device reads the first message of a TLS connection, which is sent in the open, makes a fingerprint of it (JA4), and compares it and the address with a signed list
+(`ja4.rs:observe`, `ioc.rs:ja4_listed`). A match is rule 125 and is written down (`rules.rs:tls_ioc_verdict`). It decrypts nothing and stops nothing.
 **Before:** to find anything in encrypted traffic, somebody must open it. **After:** the device never opens it. It knows the handwriting on the envelope.
 **The idea:** every closed point has a dark middle. What can be read is on its rim: who, to whom, which name, and the way it knocks.
 
@@ -226,12 +227,13 @@ raises nothing. [Worked out](worked-the-camera-learns-a-new-word.md).
 |---|---|---|
 | A `arrival` | The stream of the evening. Almost every point has a dark middle. One of them is the one of this story, and it looks like all the others | Drifts with the stream. `stream` |
 | B `method` | A floor as a plan. Each closed point that passes shows a short pattern on its rim: the way it opens a connection. On the floor lies a list of patterns, which was asked "Signed?" and answered "Yes". One pattern on the list is the pattern of our point. Its middle stays dark | Square, at rest. A soft tick for each point that passes; a lower one for the match |
-| C `decision` | **Observes.** An amber ring closes around the point. A note names what was read: the name it asked for, and "fingerprint on the list". Nothing was opened | `latch`, `node` |
+| C `decision` | **Observes.** An amber ring closes around the point. A note names what was read: the name it asked for, and "fingerprint on the list". Nothing was opened, and the point goes on with its ring | `latch`, `node` |
 
-**Words:** "Most traffic is sealed. Good." · "HookProbe opens nothing." · "It knows the knock." · "Seen, without reading a word."
+**Words:** "Most traffic is sealed. Good." · "The device opens nothing." · "It reads how each one knocks." · "Seen, without reading a word."
 **Techniques:** notes over the scene. The point with a dark middle and the question "Signed?" are new pictures of the [lexicon](lexicon.md#traffic) and need a yes first. **Ending:** A.
 **Never:** "knows every threat", "live threat feed", "inspects encrypted content".
-**Take care:** the lists are signed and loaded. They are not a feed from outside that runs all the time: `planned-outside-sources` is planned.
+**Take care:** the lists are signed and loaded. They are not a feed from outside that runs all the time: `planned-outside-sources` is planned. A fingerprint names a kind of program, not a
+person and not one device: never "malware found". [Worked out](worked-closed-letters.md).
 
 ## 10 · Names that are not names
 
@@ -308,26 +310,29 @@ Only questions asked in the open are read. [Worked out](worked-names-that-are-no
 **Techniques:** [`mission-control-reveal`](../records/techniques/mission-control-reveal.json). **Ending:** A.
 **Never:** "isolates infected devices automatically", "blocks forever".
 **Take care:** a ring for a person's decision is still proposed in [Motion](../10-motion.md#what-is-proposed). This film waits for that yes. Read the page for the real words of the button before
-the storyboard is final. The page says that all traffic from and to the address is held: ask the kernel side about traffic inside the house before a film shows any.
+the storyboard is final. A hold stops what goes between that address and the outside; what goes between two devices of the house goes on. Show only points that leave the held device:
+on a connection that was open before the hold, what comes from outside still arrives until a repair is on `main` (the kernel side, 2026-12-31).
 [Worked out](worked-you-decide.md).
 
 ## 14 · A new question arrives
 
 **Stands on:** `signed-rule-packs`, with `rules-in-standard-bpf`.
-**In the code:** a pack of rules is checked and loaded while the device runs (`rulepack.rs:load_body`). The rules are in the standard BPF instruction set, and a verifier proves each one safe before it runs.
+**In the code:** a pack of rules is checked and loaded while the device runs (`rulepack.rs:load_body`). The signature is checked before one byte is read. The rules are in the standard BPF
+instruction set, and a verifier checks each one before it runs (`bpf.rs:verify_prevail`). The rules of a pack are asked after the device's own.
 **Before:** to teach a security device something new, it must be stopped and started. **After:** a new question comes with a signature, is checked, and takes its place while the traffic keeps falling.
 **The idea:** a rule is a floor. A new floor arrives closed, answers a question about itself, and slides in between the others.
 
 | Slot | We see | Camera and sound |
 |---|---|---|
 | A `arrival` | No enemy. Something larger than a point comes along the row to the lit dot: a flat pack, closed | Follows it. `air`, `knock` when it arrives |
-| B `method` | Inside: three floors, and the white stream falling through them. The pack stands beside them. It is asked "Signed?" and answers "Yes". It is asked "Safe to run?" and answers "Yes". It opens into a floor of dots and slides in between the second and the third. The stream never stops, and no point waits | From the side, at rest. One low step for each answer; `stream` all the time |
-| C `decision` | **No decision about traffic.** The next point that falls is asked four questions | A fourth step in the rhythm of the floors |
+| B `method` | Inside: three floors, and the white stream falling through them. The pack stands beside them. It is asked "Signed?" and answers "Yes". It is asked "Safe to run?" and answers "Yes". It opens into a floor of dots and slides in under the third. The stream keeps falling | From the side, at rest. One low step for each answer; `stream` all the time |
+| C `decision` | **No decision about traffic.** The next point that falls is asked one question more | A fourth step in the rhythm of the floors |
 
-**Words:** "A new question for every packet." · "First: who signed it?" · "Then: is it safe to run?" · "Nothing stopped. Nothing restarted."
+**Words:** "A new question for every packet." · "Nothing unsigned gets in." · "Each rule must show it is safe." · "No restart. The device stays on."
 **Techniques:** [`detection-layers`](../records/techniques/detection-layers.json). **Ending:** A, with the approved line "Read every line. Verify every boot."
 **Never:** "updates its rules automatically", "uses Linux eBPF", "runs any eBPF program".
-**Take care:** a pack is loaded by the owner. The film must not show it arriving on its own from a service outside.
+**Take care:** a pack is loaded by the owner. The film must not show it arriving on its own from a service outside. How long traffic waits while a pack is checked was not measured: say
+"No restart", never "no packet waited". [Worked out](worked-a-new-question-arrives.md).
 
 ---
 
