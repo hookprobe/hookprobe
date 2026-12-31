@@ -1,6 +1,6 @@
 # Follow the packet: audit, gaps and proposal
 
-- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: fourteen passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375, #3378, #3388, #3401), and the fifteenth is the pass of 2026-12-31 on the Detect page. Nothing in `os/kernel` or `os/neuro` is changed.
+- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: fifteen passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375, #3378, #3388, #3401, #3404), and the sixteenth is the pass of 2026-12-31 on connections that the device refused. Nothing in `os/kernel` or `os/neuro` is changed.
 - **Date:** 2026-12-29. Written against `main` at `e76ad0221`.
 - **Governs:** the "Follow the packet" page (`/investigate/trace`). It extends [ADR 0089](../adr/0089-evidence-graph-and-service-contracts.md) and does not replace any part of it.
 - **Kernel work:** asked for separately in [follow-the-packet-kernel-request.md](follow-the-packet-kernel-request.md).
@@ -442,11 +442,35 @@ What this does not say: a card still moves down when a new one arrives, so a poi
 the page does not hold the list still. The note "Stored on this device" still goes with the reading that brings the stored label; the
 card then says what was marked, and when. Not tried on a device.
 
+**Sixteenth pass, 2026-12-31:** a connection that the device refused. Until now the only blocked journey of a live device was a
+detection with a drop. Read in the kernel source (`apcore.rs`, `lanaccess.rs`, `hal/src/lanaccess.rs`, `http.rs`):
+
+- A device on the network is refused private networks upstream (RFC 1918, 169.254/16, IPv6 ULA) unless the owner or a signed policy
+  opens them. The packet is dropped, and its sender is answered at once.
+- Every refusal is recorded: one row for each device, destination, port and protocol, with the number of packets and the first and
+  the last time. `GET /api/lan-access` lists the rows in `blocked`. Protect shows them; the trace page did not know them.
+- The list is at most 32 rows, in memory. A full list gives up the row tried longest ago, an exception takes away the rows it
+  covers, and a restart empties it.
+
+| Where | Before | Now |
+|---|---|---|
+| The list of what can be followed | Connections and detections | Refusals too, as "Refusal", with where it was heading and how many packets |
+| The journey of a refusal | None | Device, this gateway, the decision. Both steps are Observed: the device recorded them. It ends "Blocked here" |
+| After the decision | None | Nothing is drawn: no destination, and no way back, because no record says that the answer to the sender was sent |
+| A row the device no longer holds | None | Kept as it was shown, and marked as history |
+
+What it says and does not say: the count is packets, not connections. A row has two times, of the first packet and of the last: the
+way in carries the first and the decision the last. Both count back from this page's clock at the reading, because the device sends ages. The device is named by its address at the last try, and its hardware address is given. The trace page
+reads the list with every poll, once in 10 s and not while hidden: one more request. A list that cannot be read is said, and what was
+shown stays. A device that does not report the list shows no refusal. The page changes no exception and offers none: that stays on
+Protect. Not tried on a device: only an access point refuses and records, and QEMU is none.
+
 **Changed outside the new files:** `obsLive.refetch` takes an optional row limit (default as before) and
 `detectLive` exports its read. Since the thirteenth pass `detectLive` reads the list for the stream only when the stream names something
 new, for every page that uses it, and `timing.ts` has the function that tells. Since the fourteenth pass the Observe page writes no port
 for a ping and keeps its rows through a reading. Since the fifteenth the Detect page keeps its cards through a reading, with
-`store/rowKeys.ts`, which is new. No API, ontology, kernel or `os/neuro` change.
+`store/rowKeys.ts`, which is new. Since the sixteenth the trace page reads `/api/lan-access`, which Protect read before it. No API,
+ontology, kernel or `os/neuro` change.
 
 **Checks run on 2026-12-29 and 2026-12-30**
 
@@ -474,17 +498,22 @@ Thirteenth pass (#3388): 790 browser checks and 24 live checks passed in CI, on 
 Fourteenth pass (#3401): 802 browser checks and 24 live checks passed in CI, on the first run. Its new spec has 11 checks, and 5 of
 them fail against the code before.
 
-Fifteenth pass, on the build host before its pull request: 140 unit tests and 805 browser checks passed; 10 more need a
-Python package that is missing there and run in CI.
-The new spec has 15 checks. Against the code before, 3 of them fail and the spec then stops, because the reasons it wants to press are
+Fifteenth pass (#3404): 817 browser checks and 24 live checks passed in CI, on the first run.
+Its new spec has 15 checks. Against the code before, 3 of them fail and the spec then stops, because the reasons it wants to press are
 gone. Alone it passed 16 times of 16, four at once.
+
+Sixteenth pass, on the build host before its pull request: 146 unit tests and 863 browser checks passed, on `main` of that evening;
+10 more need a Python package that is missing there and run in CI.
+The new spec has 21 checks, and alone it passed 8 times of 8, four at once. Against the code before, which lists no refusal, its
+first 3 checks fail and it then stops. The live spec has one more check, that the device answers with its list of refused connections; it passes on a
+stand-in, and CI asks heqk itself.
 
 The live spec passes, 10 of 10, on a stand-in that answers and speaks like the kernel source; CI runs it against heqk on a pull request. No check here or in
 CI has a graph that holds a connection or a question: QEMU feeds it none. So the rows of the sixth, seventh and eighth pass, and the reading of
 `feed.since_s`, are tested with mocked answers only. That `/api/graph` carries `feed.since_s` on heqk is checked by the kernel's own test
 (`mc-e2e.sh`). The two readers of the ninth pass are tested against answers written from the kernel side's description, not against its code.
 
-The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162, the ninth 73 and the tenth 187. The eleventh and the twelfth change no page code; the thirteenth adds 103, the fourteenth 221 and the fifteenth 241. The size of the shipping image with them has not been
+The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162, the ninth 73 and the tenth 187. The eleventh and the twelfth change no page code; the thirteenth adds 103, the fourteenth 221, the fifteenth 241 and the sixteenth 1,137. The size of the shipping image with them has not been
 measured here; the kernel build in CI checks it against its limit. **The trace page has not been tried on a CM5.** The network
 history card has, on the incident page, by HomePods: it answered on five of five incidents (#3343).
 

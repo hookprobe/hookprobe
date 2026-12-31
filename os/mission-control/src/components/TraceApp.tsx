@@ -24,8 +24,8 @@ import { networkView, startNetworkLive } from '../store/networkLive';
 import { SAMPLE_NOW } from '../store/sampleClock';
 import { incidentHref, traceHref } from '../store/routes';
 import {
-  END_TEXT, EVIDENCE, EVIDENCE_ORDER, STEP_MS, advance, buildJourney, carry, deviceName, docFromDetection, docFromFlow, findDetection, fold, follow, groupsOf, keepFlows, membersOf, moved, namesSource, passes, pickRows, stamp, start,
-  type Evidence, type Journey, type KeptFlow, type Known, type LiveFacts, type PathDoc, type Play,
+  END_TEXT, EVIDENCE, EVIDENCE_ORDER, STEP_MS, advance, buildJourney, carry, deviceName, docFromDetection, docFromFlow, docFromRefusal, findDetection, fold, follow, groupsOf, keepFlows, membersOf, moved, namesSource, parseRefusals, passes, pickRows, refusalId, stamp, start,
+  type Evidence, type Journey, type KeptFlow, type Known, type LiveFacts, type PathDoc, type Play, type Refusal,
 } from '../store/journey';
 import { demos } from '../store/journeyDemo';
 import { layout } from '../store/journeyLayout';
@@ -73,10 +73,18 @@ const TraceApp: Component = () => {
   const [updated, setUpdated] = createSignal(0);
   const [detectedAt, setDetectedAt] = createSignal(0);
   const [clock, setClock] = createSignal(nowS());
+  /** What the device refused to private networks upstream (`/api/lan-access`), as last read. A reading that fails keeps it. */
+  const [refused, setRefused] = createSignal<{ list: Refusal[]; at: number }>();
+  const [refusedStatus, setRefusedStatus] = createSignal<'loading' | 'live' | 'error'>('loading');
+  const readRefused = () => void fetchJson<unknown>('/api/lan-access').then(parseRefusals, () => null).then((list) => {
+    if (list) setRefused({ list, at: nowS() });
+    setRefusedStatus(list ? 'live' : 'error');
+  });
   onMount(() => {
     startDetectLive(); startInvestigateLive(); startNetworkLive();
-    const tick = () => { setClock(nowS()); setRound((r) => r + 1); if (!document.hidden && !demo()) { void refetchObs(FLOWS_MAX); void refetchDetections(); } };
+    const tick = () => { setClock(nowS()); setRound((r) => r + 1); if (!document.hidden && !demo()) { void refetchObs(FLOWS_MAX); void refetchDetections(); readRefused(); } };
     void refetchObs(FLOWS_MAX);
+    readRefused();
     const t = setInterval(tick, POLL_MS);
     document.addEventListener('visibilitychange', tick);
     onCleanup(() => { clearInterval(t); document.removeEventListener('visibilitychange', tick); });
@@ -103,7 +111,7 @@ const TraceApp: Component = () => {
 
   const facts = createMemo<LiveFacts>(() => ({
     devices: devices(), detections: detections(), flows: [...kept().values()].filter((k) => !k.gone).map((k) => k.row), past: [...kept().values()].filter((k) => k.gone), incidents: incidents(),
-    gatewayIp: networkView()?.lan?.ip, wanIp: networkView()?.wan?.ip || undefined, lanCidr: networkView()?.lan?.cidr,
+    gatewayIp: networkView()?.lan?.ip, wanIp: networkView()?.wan?.ip || undefined, lanCidr: networkView()?.lan?.cidr, refused: refused(),
   }));
   /** The list of an incident is empty until the device says what belongs to it: never everybody's traffic instead. */
   const rows = createMemo(() => (incident() && !only() ? [] : pickRows(facts(), kept(), { device: device(), destination: dst(), proto: proto(), windowS: windowS(), text: text(), only: only() }, clock())));
@@ -139,8 +147,9 @@ const TraceApp: Component = () => {
     if (!i) return { doc: null, gone: false };
     const k = kept().get(i);
     const d = findDetection(detections(), i, last?.id === i ? last.known : linked.id === i && linked.ts > 0 ? { ts: linked.ts } : undefined);
-    const now = k ? docFromFlow(k.row, facts(), k.gone ? k.listedAt : undefined) : d ? docFromDetection(d, facts()) : null;
-    if (now) { last = { id: now.id, doc: now, at: k?.listedAt ?? nowS(), known: k ? undefined : d }; return { doc: now, gone: !!k?.gone }; }
+    const r = i.startsWith('refused:') ? refused() : undefined, b = r?.list.find((x) => refusalId(x) === i);
+    const now = b ? docFromRefusal(b, facts(), r!.at) : k ? docFromFlow(k.row, facts(), k.gone ? k.listedAt : undefined) : d ? docFromDetection(d, facts()) : null;
+    if (now) { last = { id: now.id, doc: now, at: b ? r!.at : k?.listedAt ?? nowS(), known: b || k ? undefined : d }; return { doc: now, gone: !!k?.gone }; }
     return { doc: last?.id === i ? { ...last.doc, lastSeenText: `Last listed ${stamp(last.at)}` } : null, gone: true };   // rolled out of the device's list: keep what was shown
   });
   const doc = () => found().doc;
@@ -230,15 +239,16 @@ const TraceApp: Component = () => {
   const toggleClass = (c: Evidence) => setClasses((s) => { const n = new Set(s); if (n.has(c)) n.delete(c); else n.add(c); return n; });
 
   /** The state of the list this trace comes from. */
-  const source = () => (id()?.startsWith('det:') ? detectStatus() : flowsStatus());
+  const source = () => (id()?.startsWith('det:') ? detectStatus() : isRefusal() ? refusedStatus() : flowsStatus());
   const isDetection = () => !!id()?.startsWith('det:');
-  /** When the lists this trace needs and cannot read were last read; empty = both answer. */
-  const failing = () => [...(flowsStatus() === 'error' ? [updated()] : []), ...(isDetection() && detectStatus() === 'error' ? [detectedAt()] : [])];
+  const isRefusal = () => !!id()?.startsWith('refused:');
+  /** When the lists this trace needs and cannot read were last read; empty = all answer. */
+  const failing = () => [...(flowsStatus() === 'error' ? [updated()] : []), ...(isDetection() && detectStatus() === 'error' ? [detectedAt()] : []), ...(isRefusal() && refusedStatus() === 'error' ? [refused()?.at ?? 0] : [])];
   const freshness = () => {
     if (demo()) return 'DEMO DATA · simulated data';
     if (failing().length) { const since = Math.min(...failing()); return since ? `Not updated since ${stamp(since)}. Trying again.` : 'The device is not answering. Trying again.'; }
     if (found().gone) return 'History: the device no longer lists this';
-    return `Live · updated ${stamp(isDetection() ? detectedAt() : updated())}`;
+    return `Live · updated ${stamp(isDetection() ? detectedAt() : isRefusal() ? refused()!.at : updated())}`;
   };
   /** Detections about the network or the device itself: there is no traffic to follow, but they are there. */
   const unnamed = createMemo(() => detections().filter((d) => !namesSource(d)).length);
