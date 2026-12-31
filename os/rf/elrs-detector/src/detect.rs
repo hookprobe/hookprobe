@@ -285,3 +285,165 @@ fn cadence(slot: &[u16], ch: &[u8], h: u8, p: u8) -> (u32, u32) {
     }
     (agree, pairs)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn domain(name: &str) -> &'static Domain {
+        DOMAINS.iter().find(|d| d.name == name).unwrap()
+    }
+
+    /// `n` bursts, one every `interval` microseconds, burst `i` on channel `at(i)`.
+    fn every(interval: u64, n: usize, domain: &Domain, at: impl Fn(usize) -> u8) -> Vec<Burst> {
+        (0..n).map(|i| Burst { t_us: 1_000 + i as u64 * interval, freq_hz: domain.channel_hz(at(i)) }).collect()
+    }
+
+    fn found(bursts: &[Burst]) -> Option<Detection> {
+        detect(bursts, &Config::default())
+    }
+
+    /// Arrival times with these gaps between them.
+    fn times(gaps: &[u64]) -> Vec<u64> {
+        let mut t = vec![1_000];
+        for gap in gaps {
+            t.push(t[t.len() - 1] + gap);
+        }
+        t
+    }
+
+    // ---- the packet interval ----
+
+    #[test]
+    fn four_gaps_in_five_must_fit_and_three_in_ten_be_the_interval_itself() {
+        let fit = |gaps: &[u64]| interval_fit(&times(gaps), 1_000, 100);
+        assert_eq!(fit(&[1_000; 3]), None, "three gaps are too few");
+        assert_eq!(fit(&[1_000; 4]), Some(100));
+        assert_eq!(fit(&[1_000, 1_000, 1_000, 1_000, 1_500]), Some(80));
+        assert_eq!(fit(&[1_000, 1_000, 1_000, 1_500]), None);
+        let mut gaps = vec![2_000; 7];
+        gaps.extend([1_000; 3]);
+        assert_eq!(fit(&gaps), Some(30));
+        gaps.push(2_000);
+        assert_eq!(fit(&gaps), None);
+    }
+
+    #[test]
+    fn a_gap_fits_up_to_the_tolerance_which_is_never_over_a_quarter_of_the_interval() {
+        // three gaps of 1,000 and one other: all fit, or three in four do, which is too few
+        let fits = |gap: u64, tol: u32| interval_fit(&times(&[1_000, 1_000, 1_000, gap]), 1_000, tol).is_some();
+        assert_eq!((fits(1_100, 100), fits(1_101, 100)), (true, false));
+        assert_eq!((fits(900, 100), fits(899, 100)), (true, false));
+        assert_eq!((fits(3_250, 5_000), fits(3_251, 5_000)), (true, false));
+        // a gap within the tolerance of nothing is a second burst in one slot: not counted
+        assert_eq!(interval_fit(&times(&[1_000, 100, 1_000, 1_000, 1_000]), 1_000, 100), Some(100));
+        assert_eq!(interval_fit(&times(&[1_000, 101, 1_000, 1_000]), 1_000, 100), None);
+    }
+
+    #[test]
+    fn the_interval_that_most_gaps_are_is_taken_and_the_first_in_the_table_of_two_alike() {
+        let plan = domain("ISM2G4");
+        let cfg = Config { time_tol_us: 1_000, ..Config::default() };
+        let interval = |gaps: [u64; 2]| {
+            let gaps: Vec<u64> = (0..24).map(|i| gaps[i % 2]).collect();
+            let bursts: Vec<Burst> = times(&gaps).iter().enumerate().map(|(i, &t_us)| Burst { t_us, freq_hz: plan.channel_hz(i as u8 % 5) }).collect();
+            detect(&bursts, &cfg).map(|d| (d.interval_us, d.interval_unit_pct))
+        };
+        // 2,400 is within a quarter of 2,000 and of 3,003; 3,600 is one gap of 3,003 and two of 2,000
+        assert_eq!(interval([2_400, 2_400]), Some((2_000, 100)));
+        assert_eq!(interval([2_400, 3_600]), Some((3_003, 100)));
+    }
+
+    // ---- the channel plan ----
+
+    #[test]
+    fn the_least_number_of_bursts_and_of_channels_is_enough() {
+        let plan = domain("ISM2G4");
+        assert_eq!(found(&every(4_000, 12, plan, |i| (i / 4) as u8)).map(|d| (d.bursts_used, d.distinct_channels)), Some((12, 3)));
+        assert!(found(&every(4_000, 11, plan, |i| (i / 4) as u8)).is_none());
+        assert!(found(&every(4_000, 24, plan, |i| (i / 4 % 2) as u8)).is_none(), "two channels");
+    }
+
+    #[test]
+    fn nine_bursts_in_ten_must_be_on_the_plan() {
+        let plan = domain("ISM2G4");
+        let with_off = |off: &[usize]| {
+            let mut bursts = every(4_000, 20, plan, |i| (i / 4) as u8);
+            for &i in off {
+                bursts[i].freq_hz += 400_000; // between two channels
+            }
+            found(&bursts).map(|d| d.bursts_used)
+        };
+        assert_eq!(with_off(&[6, 13]), Some(18));
+        assert_eq!(with_off(&[6, 9, 13]), None);
+    }
+
+    #[test]
+    fn of_two_plans_that_fit_the_smaller_is_named_and_the_other_is_not_hidden() {
+        // every channel of IN866 is one of EU868 too
+        let small = domain("IN866");
+        let d = found(&every(20_000, 48, small, |i| (i / 4 % 4) as u8)).unwrap();
+        assert_eq!((d.domain.name, d.domain_ambiguous), ("IN866", true));
+        // a channel outside the smaller plan leaves one
+        let large = domain("EU868");
+        let d = found(&every(20_000, 48, large, |i| (i / 4 % 12) as u8)).unwrap();
+        assert_eq!((d.domain.name, d.domain_ambiguous), ("EU868", false));
+        // of two plans of one size, the first in the table
+        let wide = Config { freq_tol_hz: 330_000, ..Config::default() };
+        let d = detect(&every(20_000, 48, domain("AU433"), |i| (i / 4 % 3) as u8), &wide).unwrap();
+        assert_eq!((d.domain.name, d.domain_ambiguous), ("AU433", true));
+    }
+
+    #[test]
+    fn a_burst_above_the_last_channel_is_on_the_last_channel_or_on_none() {
+        let plan = domain("ISM2G4");
+        assert_eq!(plan.channel_of(plan.stop_hz + 1_600_000, 2_000_000), Some(plan.channels - 1));
+        assert_eq!(plan.channel_of(plan.stop_hz + 2_000_001, 2_000_000), None);
+    }
+
+    // ---- the hop cadence ----
+
+    #[test]
+    fn a_hop_is_counted_from_its_phase_and_its_first_burst_names_the_channel() {
+        let (slot, ch) = ([0, 1, 2, 3, 4, 5], [1, 1, 1, 2, 5, 5]);
+        assert_eq!(cadence(&slot, &ch, 4, 0), (3, 4)); // 1 1 1 2 | 5 5
+        assert_eq!(cadence(&slot, &ch, 4, 1), (2, 4)); // 1 1 1 | 2 5 5
+        assert_eq!(cadence(&slot, &ch, 2, 0), (2, 3)); // 1 1 | 1 2 | 5 5
+    }
+
+    #[test]
+    fn seventeen_bursts_in_twenty_must_stay_with_their_hop() {
+        // six hops of four slots and three slots of a seventh: twenty bursts follow another
+        // of their hop. The last burst of some hops is on another channel.
+        let plan = domain("ISM2G4");
+        let with_strays = |strays: usize| {
+            let d = found(&every(4_000, 27, plan, |i| if i % 4 == 3 && i / 4 < strays { 60 } else { (i / 4 * 5) as u8 })).unwrap();
+            (d.hop_interval, d.cadence_pct, d.confidence)
+        };
+        assert_eq!(with_strays(0), (4, 100, Confidence::Medium));
+        assert_eq!(with_strays(3), (4, 85, Confidence::Medium));
+        assert_eq!(with_strays(4), (0, 0, Confidence::Low));
+    }
+
+    #[test]
+    fn only_a_cadence_of_a_rate_with_this_interval_counts() {
+        let plan = domain("ISM2G4");
+        let hop_of = |slots: usize| {
+            let d = found(&every(4_000, 96, plan, |i| (i / slots * 7 % 80) as u8)).unwrap();
+            (d.hop_interval, d.rate_candidates.count_ones())
+        };
+        // the one rate at 4,000 us hops every four slots
+        assert_eq!(hop_of(4), (4, 1));
+        assert_eq!(hop_of(8), (4, 1), "one that stays longer obeys it, and eight is no rate's");
+        assert_eq!(hop_of(2), (0, 1), "two is the cadence of other intervals");
+    }
+
+    #[test]
+    fn of_the_phases_that_pass_the_best_gives_the_figure() {
+        // The channel stays for 32 slots and changes at slot 3, 35, 67, ...: a hop counted
+        // from slot 0 loses 1 burst in 24 at a change, one from the right place none.
+        let plan = domain("ISM2G4");
+        let d = found(&every(4_000, 160, plan, |i| ((i + 29) / 32 * 9) as u8)).unwrap();
+        assert_eq!((d.hop_interval, d.cadence_pct), (4, 100));
+    }
+}
