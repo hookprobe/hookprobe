@@ -78,6 +78,7 @@ const SigningKeyPanel: Component<{ compact?: boolean }> = (props) => {
   const doRotate = () => run(async () => {
     const a = anchorView()!;
     const gen = a.owner_generation + 1;
+    if (!(await approve({ title: 'Replace the signing key?', body: 'A new key takes the place of this one, here and on the device. Afterwards the device accepts only the new key, and backups of this one are of no use. The backup of the new key downloads first: keep it.', confirm: 'Replace the key', destructive: true }))) throw new Error('Cancelled. Your current key is unchanged.');
     // Signed with the current key (R6 = D) before the new one replaces it here; no owner token.
     const r0 = await prepareRotation(gen, pass());
     // The backup first: once the device says yes, the new key is the only one it accepts.

@@ -140,7 +140,7 @@ const GetOnlineApp: Component = () => {
               <Show when={n()?.trust_anchor}><div><b>Signing key</b>{n()!.trust_anchor!.state} · {n()!.trust_anchor!.key}</div></Show>
               <Show when={n()?.wifi}><div><b>Wi-Fi channel width</b>{n()!.wifi!.width_mhz} MHz</div></Show>
             </div>
-            <p class="l0-card-sub">{n()?.changes ? `Changes are made through ${n()!.changes}.` : 'Any change here becomes a plan you approve before it applies.'}</p>
+            <p class="l0-card-sub">{n()?.changes ? `Changes are made through ${n()!.changes}.` : 'A change of these settings is shown as a plan first, and applied only when you approve it.'}</p>
           </section>
         </Show>
       </main>

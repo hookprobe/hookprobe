@@ -180,7 +180,7 @@ const SetupApp: Component = () => {
           <div class="setup-grow" />
           <div class="setup-orb" role="img" aria-label="HookProbe" />
           <h1 class="setup-h1">Hi. Let's get you online.</h1>
-          <p class="setup-p">Your internet, your Wi-Fi name and password, and a signing key that keeps your settings yours. Nothing changes until you tap Launch.</p>
+          <p class="setup-p">Your internet, your Wi-Fi name and password, and a signing key that keeps your settings yours. Your internet and Wi-Fi do not change until you tap Launch.</p>
           <div class="setup-grow" />
           <button class="hp-btn hp-btn--primary setup-cta" onClick={() => go('internet')}>Start</button>
         </Show>
@@ -245,7 +245,7 @@ const SetupApp: Component = () => {
 
         <Show when={step() === 'review'}>
           <p class="l0-label">Step 4 of 4 · Review</p>
-          <div class="setup-bubble">Here's what I'll set up. Nothing changes until you tap Launch.</div>
+          <div class="setup-bubble">Here's what I'll set up. Your internet and Wi-Fi do not change until you tap Launch.</div>
           <Show when={busy()}><p class="plan-diff-warn" role="alert" style={{ margin: 0 }}>{busy()}</p></Show>
           <div class="plan-diff-lines">
             <div class="plan-diff-line plan-diff-line--added"><span class="plan-diff-mark">+</span>internet: {mode() === 'pppoe' ? `PPPoE as ${user()}` : 'automatic (DHCP)'}{vlan() ? ` · VLAN ${vlan()}` : ''}</div>
@@ -256,7 +256,7 @@ const SetupApp: Component = () => {
           <Show when={bundleMode()} fallback={
             <p class="setup-p" style={{ 'font-size': '14px' }}>The new settings apply when the device restarts. Afterwards, join "{ssid()}" with your new password.</p>
           }>
-            <p class="setup-p" style={{ 'font-size': '14px' }}>After the restart the device tries these settings for up to 5 minutes. If the internet doesn't come up (for example a wrong PPPoE password), it goes back to the previous settings by itself. The Wi-Fi isn't checked that way, so double-check its name and password.</p>
+            <p class="setup-p" style={{ 'font-size': '14px' }}>The device tries these settings for a few minutes, at once or after a restart: the next page says which. If the internet doesn't come up (for example a wrong PPPoE password), it goes back to the previous settings by itself. The Wi-Fi isn't checked that way, so double-check its name and password.</p>
           </Show>
           <div class="setup-grow" />
           <Show when={bundleMode() && overBundle()}>

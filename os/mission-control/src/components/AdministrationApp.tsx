@@ -81,7 +81,9 @@ const AdministrationApp: Component = () => {
     const f = file(); if (!f) return;
     setMsg(''); setSent(0);
     try {
-      const r = await uploadPack(packType(), f, () => askOwnerKey('Send this pack to the device?', 'It changes what the device enforces. The device checks the signature and that it is newer first.', 'Send'), (s, n) => { setStep(s); setSent(n); });
+      const r = await uploadPack(packType(), f, () => (packType() === 'os_image'
+        ? askOwnerKey('Update this device now?', 'The device checks the signature and that the image is newer, writes it, and restarts by itself. If it is your router, internet and Wi-Fi are gone until it is back.', 'Update and restart')
+        : askOwnerKey('Send this pack to the device?', 'It changes what the device enforces. The device checks the signature and that it is newer first.', 'Send')), (s, n) => { setStep(s); setSent(n); });
       setRolledStaged(r.staged); setMsg(r.text);
     } catch (e) {
       setStep(null);
@@ -319,7 +321,7 @@ const AdministrationApp: Component = () => {
                         <span class="prow"><span>Boot slot</span><span>{sample() ? 'A' : sys()!.slot ? `${sys()!.slot}${sys()!.trial ? ' · on trial (confirms itself once healthy)' : ''}` : 'not reported'}</span></span>
                         <span class="prow"><span>Storage</span><span>{sample() ? '1.2 GB of 7.3 GB' : (() => { const st = sys()!.storage; return st && st.used != null && st.total != null ? `${bytesOf(st.used, st.total)}${st.retention_days != null ? ` · ${st.retention_days} days kept` : ''}` : 'not reported'; })()}</span></span>
                       </Show>
-                      <p class="l0-card-sub" style={{ margin: 0 }}>Updates are signed OS images: the device checks the signature and that the image is newer, keeps the previous one, and starts the new one on the next restart.</p>
+                      <p class="l0-card-sub" style={{ margin: 0 }}>Updates are signed OS images: the device checks the signature and that the image is newer, keeps the previous one, and restarts by itself to start the new one.</p>
                       <div class="l0-card-foot">
                         <button class="hp-btn" onClick={() => { setSec('packs'); setPackType('os_image'); setMsg(''); }}>Update</button>
                         {/* The signed pack rollback (msg 24) covers data packs only; an OS image falls back through the boot
