@@ -159,20 +159,25 @@ impl Served {
 
     /// The same, with commands that give up after `command_ms`.
     pub fn run_for<T>(&self, command_ms: i64, f: impl FnOnce(&mut Shell<'_, '_>) -> T) -> T {
-        self.run_as(1, command_ms, f).expect("the node answers its first device")
+        // it always answers this one, so on a busy machine only the wait was too short
+        self.within(60_000, 1, command_ms, f).expect("the node answers its first device")
     }
 
     /// The same as the device the owner paired with this number (1 to 4). `None`: the node answers none of
     /// its handshakes (it was removed).
     pub fn run_as<T>(&self, paired: u8, command_ms: i64, f: impl FnOnce(&mut Shell<'_, '_>) -> T) -> Option<T> {
+        // The handshake is sent again after 1, 3 and 7 s: a busy machine needs more than one of these.
+        self.within(10_000, paired, command_ms, f)
+    }
+
+    fn within<T>(&self, connect_ms: i64, paired: u8, command_ms: i64, f: impl FnOnce(&mut Shell<'_, '_>) -> T) -> Option<T> {
         let id = KeyPair::from_seed(Seed::new([paired; 32]));
         let keys = common::node().keys.public();
         let mut device = Device::new(&id, &keys);
         let mut link = Udp::open(self.addr).unwrap();
         let mut entropy = OsEntropy::open().unwrap();
         let mut shell = Shell::new(&mut device, &mut link, &mut entropy, command_ms);
-        // The handshake is sent again after 1, 3 and 7 s: a busy machine needs more than one of these.
-        shell.connect(10_000).ok()?;
+        shell.connect(connect_ms).ok()?;
         Some(f(&mut shell))
     }
 }

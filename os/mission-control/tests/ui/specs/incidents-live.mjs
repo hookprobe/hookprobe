@@ -70,7 +70,9 @@ export default async function (t) {
 
   // The sign-in has ended.
   st.session = 401;
-  await page.click('button:has-text("Hold source 1 h")'); await t.approve({ reason: 'scan' });
+  await page.click('button:has-text("Hold source 1 h")');
+  ok(await seen(page.locator('.approve-sheet', { hasText: 'Traffic between two devices in your network goes on.' }), 5000), 'Hold source: the question says what a hold does not stop');
+  await t.approve({ reason: 'scan' });
   ok(await seen(page.locator('text=Your sign-in has ended, so nothing was done'), 3000), 'Hold source: an ended sign-in is said, not swallowed');
   st.session = 200; st.slow = {};
 

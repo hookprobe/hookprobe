@@ -155,7 +155,7 @@ const IncidentApp: Component = () => {
             <div class="l0-head-actions">
               <Show when={!sample() && d()?.id.startsWith('inc:heqk:')}>
                 <button class="hp-btn" disabled={!needsReview(d()!)} onClick={async () => setMsg(await acknowledge(d()!))}>Acknowledge</button>
-                <button class="hp-btn" title="Hold all traffic from/to this address for 1 hour (expires on its own)" onClick={async () => setMsg(await promptAndRun('hold_ip', d()!.device_ip, 3600))}>Hold source 1 h</button>
+                <button class="hp-btn" title="Hold internet traffic from and to this address for 1 hour (ends by itself). Traffic between two devices in your network goes on." onClick={async () => setMsg(await promptAndRun('hold_ip', d()!.device_ip, 3600))}>Hold source 1 h</button>
               </Show>
               <button class="hp-btn" onClick={askCopilot}>Ask Copilot</button>
             </div>

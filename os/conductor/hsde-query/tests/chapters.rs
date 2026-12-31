@@ -234,7 +234,7 @@ fn go(run: Result<Run, Stop<()>>, log: &Log, m: &mut Mem, kept: Option<&mut Kept
 
 #[derive(Clone, Copy)]
 struct Ask<'a> {
-    right: Right,
+    right: Right<'a>,
     which: Which<'a>,
     how: Count,
     side: Side<'a>,
@@ -286,6 +286,46 @@ fn random<'a>(r: &mut Rng, tests: &'a mut Vec<Test>, kinds: &'a [Kind], tenant: 
     let which = Which { from, to: from + 1 + long, kinds, tests };
     let sources: &[u8] = [&[0, 1][..], &[1], &[]][r.below(3) as usize];
     Ask { right: Right::new(tenant, &Kind::ALL, sources), which, how, side: Side { kinds: &Kind::ALL[1..3], tests: &[] }, within: 1 + r.below(500), places: 1 + r.below(90) as usize, budget: 100_000 }
+}
+
+/// A device that the owner has erased is out of every answer at once, although its events are still there: the answer is the one to the same
+/// question with "not this device" in both halves, from the log and from chapters.
+#[test]
+fn an_erased_device_is_in_no_answer() {
+    let mut r = Rng(77);
+    let (mut asked, mut less, mut above, mut apart) = (0, 0, 0, 0);
+    for round in 0..150 {
+        let [(whole, mut all), (log, mut m)] = both(&mut r, RING);
+        let (start, end) = (log.pages().start, log.pages().end);
+        if start == 0 {
+            continue;
+        }
+        let mut kept = seal(&whole, &mut all, 7, &[start + r.below(end - start)], [10, 200, MOST][r.below(3) as usize]);
+        let (mut let_go, went) = alone(&mut kept, true);
+        for _ in 0..30 {
+            let gone: Vec<u32> = (0..1 + r.below(2)).map(|_| 1 + r.below(5) as u32).collect();
+            let not: Vec<Test> = gone.iter().map(|d| Test { field: Field::Device, low: u64::from(*d), high: u64::from(*d), not: true }).collect();
+            let kinds: Vec<Kind> = if r.below(2) == 0 { vec![Kind::ALL[r.below(5) as usize]] } else { Kind::ALL.into_iter().filter(|_| r.below(3) > 0).chain([Kind::Flow]).collect() };
+            let mut tests = vec![];
+            let q = random(&mut r, &mut tests, &kinds, 7);
+            let more: Vec<Test> = q.which.tests.iter().chain(&not).copied().collect();
+            let with = Ask { which: Which { tests: &more, ..q.which }, side: Side { tests: &not, ..q.side }, ..q };
+            let hidden = Ask { right: q.right.without(&gone), ..q };
+            let want = ask(&with, &whole, &mut all, None).0;
+            assert_eq!(ask(&hidden, &whole, &mut all, None).0, want, "round {round} {:?} {:?}", q.which, q.how);
+            assert_eq!(ask(&hidden, &log, &mut m, Some(&mut kept)).0, want, "round {round}, chapters {:?} {:?}", q.which, q.how);
+            let (a, b) = (ask(&q, &whole, &mut all, None).0[0].as_ref().unwrap().0, want[0].as_ref().unwrap().0);
+            (asked, less, above) = (asked + 3, less + u32::from(b.events < a.events), above + u32::from(b.above < a.above));
+            // a loud device whose events went for want of room: the note that counts them does not tell of it either
+            let want = ask(&with, &log, &mut m, Some(&mut let_go)).0;
+            assert_eq!(ask(&hidden, &log, &mut m, Some(&mut let_go)).0, want, "round {round}, without companions {:?} {:?}", q.which, q.how);
+            let all = ask(&q, &log, &mut m, Some(&mut let_go)).0[0].as_ref().unwrap().0;
+            apart += u32::from(want[0].as_ref().unwrap().0.above < all.above && went > 0 && b.above == a.above);
+        }
+    }
+    println!("{asked} questions; {less} times events were left out, {above} times a count of what was above a share");
+    println!("{apart} times only the note of a companion that went");
+    assert!(asked > 5_000 && less > 500 && above > 20 && apart > 20);
 }
 
 #[test]

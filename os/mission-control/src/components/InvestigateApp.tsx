@@ -353,7 +353,7 @@ const InvestigateApp: Component = () => {
                           <button class="inv-status" disabled={!needsReview(d)}
                             onClick={async () => { setActMsg(await acknowledge(d)); }}>Acknowledge</button>
                           {' '}
-                          <button class="inv-status" title="Hold all traffic from/to this address for 1 hour (expires on its own)"
+                          <button class="inv-status" title="Hold internet traffic from and to this address for 1 hour (ends by itself). Traffic between two devices in your network goes on."
                             onClick={async () => { setActMsg(await promptAndRun('hold_ip', d.device_ip, 3600)); }}>Hold source 1 h</button>
                         </Show>
                       </div>

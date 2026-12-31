@@ -254,7 +254,7 @@ const ShieldLive: Component<{ d: DnsLive }> = (props) => {
                   <li class="shield-list-row">
                     <span class="shield-domain">{x.ip}</span>
                     <span>{x.queries.toLocaleString()} queries · {x.blocked.toLocaleString()} blocked{x.bypass > 0 ? ` · ${x.bypass} bypass signals` : ''}</span>
-                    <button class="shield-remove" title="Hold all traffic of this address for 1 hour (expires on its own)"
+                    <button class="shield-remove" title="Hold internet traffic from and to this address for 1 hour (ends by itself). Traffic between two devices in your network goes on."
                       onClick={async () => setMsg(await promptAndRun('hold_ip', x.ip, 3600))}>Hold 1 h</button>
                     <button class="shield-remove" title="Pause Shield's blocklists for this device for 1 hour (device password; bypass controls stay on)"
                       onClick={async () => setMsg(await promptAndRun('shield_pause', x.ip, 3600))}>Pause 1 h</button>
