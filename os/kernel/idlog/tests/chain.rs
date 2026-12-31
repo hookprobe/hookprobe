@@ -991,7 +991,11 @@ fn hardware_keys_only() {
         assert_eq!(w.go(by, Op::HardwareOnly), Err(Refused::NeedsHardwareKey));
     }
     w.go(By::Key(1, &key), Op::RemoveKey { user: 1, id: &phone.id }).unwrap();
+    assert_eq!(w.log.hardware_only(), Some(false));
+    let before = w.records.len();
     w.go(By::Key(1, &key), Op::HardwareOnly).unwrap();
+    // a list that may be an old one does not say no
+    assert_eq!((w.log.hardware_only(), load(&w.records[..before], w.log.memory()).unwrap().hardware_only()), (Some(true), None));
     // once is enough, and there is no change that takes it back
     for by in [By::Key(1, &key), By::Owner] {
         assert_eq!(w.go(by, Op::HardwareOnly), Err(Refused::NotAllowed));
@@ -1006,6 +1010,7 @@ fn hardware_keys_only() {
     w.now -= 60;
     w.go(By::Owner, Op::Recover { user: 1, key: *invite(24).pk, until }).unwrap();
     w.log = load(&w.records, w.log.memory()).unwrap();
+    assert_eq!(w.log.hardware_only(), Some(true));
     assert_eq!(w.go(By::Enrol(1, 24, &phone), Op::Enrol { key: phone.key() }), Err(Refused::NeedsHardwareKey));
     // the way in stays open for the right kind
     w.go(By::Enrol(1, 24, &key), Op::Enrol { key: key.key() }).unwrap();

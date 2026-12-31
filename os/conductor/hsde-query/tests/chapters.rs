@@ -217,9 +217,9 @@ enum Rows {
 }
 type Said = Result<(Answer, Rows), Stop<()>>;
 
-fn go(run: Result<Run, Stop<()>>, log: &Log, m: &mut Mem, kept: Option<&mut Kept>, steps: &mut u64) -> Result<Answer, Stop<()>> {
+fn go(run: Result<Run, Stop<()>>, log: &Log, m: &mut Mem, mut kept: Option<&mut Kept>, steps: &mut u64) -> Result<Answer, Stop<()>> {
     let (mut run, mut b) = (run?, [0; PAGE]);
-    if let Some((c, d)) = kept {
+    if let Some((c, d)) = kept.as_deref_mut() {
         while !run.older(c, d)? {
             *steps += 1;
         }
@@ -229,7 +229,23 @@ fn go(run: Result<Run, Stop<()>>, log: &Log, m: &mut Mem, kept: Option<&mut Kept
         if let Some(a) = run.step(log, m, &mut b)? {
             return Ok(a);
         }
+        // the next pass begins with the chapters
+        if let Some((c, d)) = kept.as_deref_mut() {
+            while !run.older(c, d)? {}
+        }
     }
+}
+
+/// [`Ask::how`] in several passes: the values split, or the groups, all of which fit into the list.
+fn passes(q: &Ask, log: &Log, m: &mut Mem, kept: &mut Kept, n: u32, groups: bool) -> Said {
+    let (mut c, mut bytes) = (memory(), longest(kept));
+    let (mut table, mut values) = (vec![Group::default(); 400], vec![Value::default(); if q.how.distinct.is_some() { 4_000 } else { 0 }]);
+    let mut list = vec![Group { count: 5, ..Group::default() }; 400];
+    let split = if groups { Split::Groups(&mut list) } else { Split::Values };
+    let source = Source::new(log, &kept.0, &mut bytes, &mut c);
+    let run = Run::count(source, q.right, &q.which, q.how, &mut table, &mut values, KEY, q.budget).and_then(|r| r.passes(n, split, 1_000_000));
+    let a = go(run, log, m, Some(kept), &mut 0)?;
+    Ok((a, Rows::Groups(if groups { list } else { table })))
 }
 
 #[derive(Clone, Copy)]
@@ -362,6 +378,11 @@ fn chapters_answer_like_the_log_they_came_from() {
             let (want, a) = ask(&q, &whole, &mut all, None);
             let (got, b) = ask(&q, &log, &mut m, Some(&mut kept));
             assert_eq!(got, want, "round {round} {:?} {:?}", q.which, q.how);
+            for groups in [false, true] {
+                if groups || q.how.distinct.is_some() {
+                    assert_eq!(passes(&q, &log, &mut m, &mut kept, 2 + r.below(3) as u32, groups), want[0], "round {round}, groups {groups} {:?} {:?}", q.which, q.how);
+                }
+            }
             asked += 3;
             (steps[0], steps[1]) = (steps[0] + a, steps[1] + b);
             let a = want[0].as_ref().unwrap().0;

@@ -234,7 +234,7 @@ mod mcstate;
 #[cfg(feature = "netsvc")]
 mod wanntp; #[cfg(feature = "svcdeps")] mod wandns; #[cfg(feature = "svcdeps")] mod svcprobe; #[cfg(feature = "quictap")] mod quictap; #[cfg(feature = "graphtab")] mod graphcost; #[cfg(feature = "graphsrv")] mod graphhost; #[cfg(feature = "graphsrv")] mod graphfeed; #[cfg(feature = "graphsrv")] mod graphlabel; #[cfg(feature = "graphsrv")] mod graphaccess; // ADR 0089 D3 probes, D7 QUIC Initials, A2.5 graph cost (bench)
 #[cfg(feature = "netsvc")]
-mod access; #[cfg(feature = "iamsrv")] mod iamhost; #[cfg(feature = "actlog")] mod lastrec; #[cfg(feature = "devnum")] mod devnums; // ADR 0092 step 1: who did what in Mission Control
+mod access; #[cfg(feature = "iamsrv")] mod iamhost; #[cfg(feature = "actlog")] mod lastrec; #[cfg(feature = "hsdekeys")] #[cfg_attr(feature = "cm5", allow(dead_code))] mod hsdekeys; #[cfg(feature = "devnum")] mod devnums; // ADR 0092 step 1: who did what in Mission Control
 #[cfg(feature = "netsvc")]
 mod mcauth;
 #[cfg(feature = "netsvc")]
@@ -331,7 +331,7 @@ mod dnslog;
 mod jobissue;
 // #161: the Conductor harness as an EL0 excursion server (fed by the job issuer)
 #[cfg(all(any(feature = "smpboot", feature = "apjoin"), feature = "netsvc"))]
-mod harness; #[cfg(feature = "kr2")] mod wlboot; #[cfg(any(feature = "kr2", feature = "modelup", feature = "apps"))] mod trustkeys; #[cfg(feature = "apps")] mod apps; #[cfg(feature = "apps")] mod applive; #[cfg(all(feature = "apps", feature = "netsvc"))] mod appsapi; #[cfg(all(feature = "apps", feature = "netsvc"))] mod appsweb; // ADR 0074 D3 (KR-2 PR-3): boot admission of HQW1 workloads
+mod harness; #[cfg(feature = "kr2")] mod wlboot; #[cfg(any(feature = "kr2", feature = "modelup", feature = "apps"))] mod trustkeys; #[cfg(feature = "apps")] mod apps; #[cfg(feature = "apps")] mod applive; #[cfg(feature = "apps")] mod appsdata; #[cfg(all(feature = "apps", feature = "netsvc"))] mod appsapi; #[cfg(all(feature = "apps", feature = "netsvc"))] mod appsweb; // ADR 0074 D3 (KR-2 PR-3): boot admission of HQW1 workloads
 // Bench `apjoin`: one Conductor job joined from the access point loop (KR-11 on the device, first step).
 #[cfg(feature = "apjoin")]
 mod apjoin;
@@ -8742,7 +8742,7 @@ pub extern "C" fn kmain() -> ! {
         #[cfg(not(feature = "cm5"))]
         let _ = http::cfgview_selftest(); // UI 2026-11-12: /api/config shows the bundle in force, never a secret
         let _ = mcauth::mcauth_selftest();
-        let _ = access::selftest(); #[cfg(all(feature = "iamsrv", not(feature = "cm5")))] let _ = iamhost::selftest(); #[cfg(all(feature = "actlog", not(feature = "cm5")))] let _ = lastrec::selftest(); #[cfg(all(feature = "devnum", not(feature = "cm5")))] let _ = devnums::selftest(); // [P-access], [P-actlog], [P-devnum]
+        let _ = access::selftest(); #[cfg(all(feature = "iamsrv", not(feature = "cm5")))] let _ = iamhost::selftest(); #[cfg(all(feature = "actlog", not(feature = "cm5")))] let _ = lastrec::selftest(); #[cfg(all(feature = "devnum", not(feature = "cm5")))] let _ = devnums::selftest(); #[cfg(all(feature = "hsdekeys", not(feature = "cm5")))] let _ = hsdekeys::selftest(); // [P-access], [P-actlog], [P-devnum]
         acs_selftest();
         {
             // ADR 0073 ARI: the pure decision core (no radio). Rows = the plan's QEMU matrix Q1-Q23 (Q18 = the evidence log, Q19-Q23 = Phase 1 verdicts).
@@ -8778,7 +8778,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = lanaccess::selftest();
         let _ = datavol::selftest();
         #[cfg(not(feature = "cm5"))]
-        let _ = mempressure::selftest(); #[cfg(feature = "framefree")] let _ = p_frame_free(); #[cfg(feature = "framefree")] let _ = p_asid_reclaim(); #[cfg(all(feature = "apps", not(feature = "cm5")))] { let _ = apps::selftest() && apps::site_selftest(); let _ = apps::memory_selftest() & apps::store_selftest() & applive::selftest(); } // ADR 0061 M3/D3: [P-frame-free] + G60. The programs (ADR 0095) after it: it wants the same 1,000 pages twice, and they give thousands back
+        let _ = mempressure::selftest(); #[cfg(feature = "framefree")] let _ = p_frame_free(); #[cfg(feature = "framefree")] let _ = p_asid_reclaim(); #[cfg(all(feature = "apps", not(feature = "cm5")))] { let _ = apps::selftest() && apps::site_selftest(); let _ = apps::memory_selftest() & apps::store_selftest() & applive::selftest() & appsdata::selftest(); } // ADR 0061 M3/D3: [P-frame-free] + G60. The programs (ADR 0095) after it: it wants the same 1,000 pages twice, and they give thousands back
         #[cfg(all(feature = "smpboot", feature = "netsvc"))]
         let _ = jobissue::selftest();
         #[cfg(all(feature = "smpboot", feature = "netsvc"))]

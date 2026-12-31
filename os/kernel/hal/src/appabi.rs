@@ -76,14 +76,37 @@ pub const CMD_MORE: u32 = 2;
 pub const CMD_PAGE: u32 = 3;
 /// A signed-in visitor's request for the program's own web page ([`crate::appweb`]). Only with the right `Web`.
 pub const CMD_WEB: u32 = 4;
+/// What came of the [`ST_READ`] or [`ST_WRITE`] before: one of the `BLOCK_` words, and after [`BLOCK_DATA`] the block. The
+/// program goes on with the request it was at. It may ask for the next block then; if another command comes instead, the
+/// kernel has given that request up.
+pub const CMD_BLOCK: u32 = 5;
+/// The clock, only with the right `Timer`: seconds since 1970 as u64, 0 while the device does not know the time. The answer
+/// has no pieces, and nobody reads it.
+pub const CMD_TIMER: u32 = 6;
 
 pub const ST_OK: u32 = 0;
 /// The input makes no sense. No output.
 pub const ST_BAD_INPUT: u32 = 1;
 /// This piece is good and there is another.
 pub const ST_MORE: u32 = 2;
+/// Give me this block of what I keep (`crate::appdata`): its number as u32. Only with the right `Store`.
+pub const ST_READ: u32 = 3;
+/// Keep this block: its number as u32 and all its bytes. It is on the disk when [`CMD_BLOCK`] says so.
+pub const ST_WRITE: u32 = 4;
 /// What stands there before a call. A program that ends without a word has failed.
 pub const ST_NONE: u32 = 0xdead;
+
+pub const BLOCK_DATA: u32 = 0;
+/// Never written.
+pub const BLOCK_EMPTY: u32 = 1;
+/// It was written once and is damaged now. Writing it again repairs it.
+pub const BLOCK_DAMAGED: u32 = 2;
+/// Written, and read back.
+pub const BLOCK_KEPT: u32 = 3;
+/// Not now: the disk did not do it, or the program has written too much today. What was there before is still there.
+pub const BLOCK_NOT: u32 = 4;
+/// The largest input and output about a block: its number or word, and its bytes.
+pub const BLOCK_MAX: usize = 4 + crate::appdata::DATA;
 
 /// What an answer of a program is, after the check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +114,8 @@ pub enum Said {
     /// So many bytes of output, and whether there are more.
     Out { bytes: usize, more: bool },
     BadInput,
+    /// It asks for a block, or wants one written. Which one is not checked yet.
+    Block { write: bool },
     /// It broke the rules above. The program starts again.
     Wrong,
 }
@@ -122,14 +147,21 @@ impl Io {
         self.len - self.out_at()
     }
 
-    /// Read a program's word about its answer to `cmd`. Both numbers come from the program.
-    pub fn said(self, cmd: u32, status: u32, out: u32) -> Said {
+    /// Is there room for a block in each half? The right `Store` needs that.
+    pub const fn holds_a_block(self) -> bool {
+        self.in_max() >= BLOCK_MAX && self.out_max() >= BLOCK_MAX
+    }
+
+    /// Read a program's word about its answer to `cmd`. Both numbers come from the program. `keeps`: it has the right `Store`.
+    pub fn said(self, cmd: u32, status: u32, out: u32, keeps: bool) -> Said {
         let bytes = out as usize;
         match status {
             ST_OK if bytes <= self.out_max() && (cmd != CMD_START || bytes == 0) => Said::Out { bytes, more: false },
             // a piece of nothing would let a program keep the kernel coming back for ever
             ST_MORE if bytes > 0 && bytes <= self.out_max() && cmd != CMD_START => Said::Out { bytes, more: true },
             ST_BAD_INPUT if bytes == 0 && cmd != CMD_START => Said::BadInput,
+            ST_READ if keeps && bytes == 4 && cmd != CMD_START => Said::Block { write: false },
+            ST_WRITE if keeps && bytes == BLOCK_MAX && bytes <= self.out_max() && cmd != CMD_START => Said::Block { write: true },
             _ => Said::Wrong,
         }
     }
@@ -151,23 +183,32 @@ mod tests {
         // the page server: a request's head of 8 KiB and an answer's head of 4 KiB
         let io = Io::new(5).unwrap();
         assert!(io.in_max() >= 8192 && io.out_max() >= 4096);
+        // two pages are enough for a block
+        assert!(!Io::new(1).unwrap().holds_a_block() && (2..=IO_PAGES_MAX).all(|n| Io::new(n).unwrap().holds_a_block()));
     }
 
     #[test]
     fn a_program_is_never_believed() {
         let io = Io::new(2).unwrap();
         let max = io.out_max() as u32;
-        assert_eq!(io.said(CMD_PAGE, ST_OK, max), Said::Out { bytes: max as usize, more: false });
-        assert_eq!(io.said(CMD_PAGE, ST_OK, 0), Said::Out { bytes: 0, more: false });
-        assert_eq!(io.said(CMD_MORE, ST_MORE, 1), Said::Out { bytes: 1, more: true });
-        assert_eq!(io.said(CMD_PAGE, ST_BAD_INPUT, 0), Said::BadInput);
-        assert_eq!(io.said(CMD_START, ST_OK, 0), Said::Out { bytes: 0, more: false });
+        assert_eq!(io.said(CMD_PAGE, ST_OK, max, false), Said::Out { bytes: max as usize, more: false });
+        assert_eq!(io.said(CMD_PAGE, ST_OK, 0, false), Said::Out { bytes: 0, more: false });
+        assert_eq!(io.said(CMD_MORE, ST_MORE, 1, false), Said::Out { bytes: 1, more: true });
+        assert_eq!(io.said(CMD_PAGE, ST_BAD_INPUT, 0, false), Said::BadInput);
+        assert_eq!(io.said(CMD_START, ST_OK, 0, false), Said::Out { bytes: 0, more: false });
         for (cmd, status, out) in [
             (CMD_PAGE, ST_OK, max + 1), (CMD_PAGE, ST_OK, u32::MAX), (CMD_PAGE, ST_MORE, 0), (CMD_PAGE, ST_MORE, max + 1), (CMD_PAGE, ST_BAD_INPUT, 1),
-            (CMD_PAGE, ST_NONE, 0), (CMD_PAGE, 3, 0), (CMD_START, ST_OK, 1), (CMD_START, ST_MORE, 1), (CMD_START, ST_BAD_INPUT, 0),
+            (CMD_PAGE, ST_NONE, 0), (CMD_PAGE, 9, 0), (CMD_PAGE, ST_READ, 4), (CMD_PAGE, ST_WRITE, BLOCK_MAX as u32), (CMD_START, ST_OK, 1), (CMD_START, ST_MORE, 1), (CMD_START, ST_BAD_INPUT, 0),
         ] {
-            assert_eq!(io.said(cmd, status, out), Said::Wrong, "{cmd} {status:#x} {out}");
+            assert_eq!(io.said(cmd, status, out, false), Said::Wrong, "{cmd} {status:#x} {out}");
         }
+        // with the right to keep something: one number, or one number and one whole block
+        assert_eq!(io.said(CMD_WEB, ST_READ, 4, true), Said::Block { write: false });
+        assert_eq!(io.said(CMD_BLOCK, ST_WRITE, BLOCK_MAX as u32, true), Said::Block { write: true });
+        for (cmd, status, out) in [(CMD_WEB, ST_READ, 0), (CMD_WEB, ST_READ, 5), (CMD_WEB, ST_WRITE, 4), (CMD_WEB, ST_WRITE, max), (CMD_START, ST_READ, 4), (CMD_START, ST_WRITE, BLOCK_MAX as u32)] {
+            assert_eq!(io.said(cmd, status, out, true), Said::Wrong, "{cmd} {status:#x} {out}");
+        }
+        assert_eq!(Io::new(1).unwrap().said(CMD_WEB, ST_WRITE, BLOCK_MAX as u32, true), Said::Wrong);
     }
 
     #[test]

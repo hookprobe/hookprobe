@@ -362,6 +362,10 @@ impl Hsde {
     }
     /// Every event in a chapter has the names of its places in that chapter or its companion, whatever has happened to their rows in the table since.
     fn all_named(&mut self) {
+        assert_eq!(self.unnamed(), 0, "an event without its name");
+    }
+    /// Numbers in the events of a chapter whose name is neither there nor in its companion.
+    fn unnamed(&mut self) -> usize {
         let mut has: BTreeMap<u64, (BTreeSet<u32>, BTreeSet<u32>)> = BTreeMap::new();
         for row in self.chapters.rows().to_vec() {
             let of = has.entry(row.to).or_default();
@@ -370,7 +374,7 @@ impl Hsde {
             let b = Body::open(self.chapters.read(&mut self.disk, &row, &mut bytes).unwrap()).unwrap();
             of.1.extend(b.places().map(|p| p.unwrap().number));
         }
-        assert!(has.values().all(|(used, named)| used.is_subset(named)), "an event without its name");
+        has.values().map(|(used, named)| used.difference(named).count()).sum()
     }
     /// The events of a chapter.
     fn chapter(&mut self, row: &hsde_store::catalogue::Row) -> Vec<Numbered> {
@@ -471,7 +475,7 @@ fn body(t: &Table, events: &[Numbered], notes: &[Note], came: &[u32], but: &[Num
     let used = named::write(mine.iter().filter_map(|n| t.named(*n)), &mut places).unwrap();
     places.truncate(used);
     let whole: Vec<&[u8]> = parts.iter().map(|b| &b[..]).collect();
-    let mut out = vec![0; 200 + 200 * notes.len() + places.len() + parts.iter().map(|b| b.len() + 4).sum::<usize>()];
+    let mut out = vec![0; 200 + 200 * notes.len() + places.len() + parts.iter().map(|b| b.len() + 8).sum::<usize>()];
     let used = write_named(&whole, notes, &places, &mut out).unwrap();
     out.truncate(used);
     out
@@ -516,10 +520,12 @@ fn store_with(all: &[Seen], room: u64, ring: u64, size: usize, fails: bool) -> H
     // what a writer concluded cannot be told apart later unless it is another writer
     let (saw, concluded) = (Writer::new(0, TENANT, true, &[Of::Flow, Of::Name]), Writer::new(1, TENANT, false, &[Of::Name]));
     let (mut seq, mut restarts) = ([0u64; 2], 0);
+    // a longer history than the household's begins before it
+    let begin = all[0].at.min(BEGIN);
     for (i, s) in all.iter().enumerate() {
         let w = if s.what == What::Joined { &concluded } else { &saw };
         seq[usize::from(w.source)] += 1;
-        let now = (s.at - BEGIN) * 1000;
+        let now = (s.at - begin) * 1000;
         if let Some(mark) = h.table.places.reserve(8, 1000) {
             h.mark = mark; // on the disk, and only then
             h.table.places.reserved(mark);
@@ -857,6 +863,29 @@ fn a_table_that_is_full_loses_nothing_of_the_last_days() {
     let of_others = |e: &Edges| e.iter().filter(|(k, _)| k.0 != Kind::Answered as u8 && k.1 != 3).map(|(k, v)| (*k, *v)).collect::<Edges>();
     assert!(of_others(&few) == of_others(&whole) && few == many);
     assert!(few.keys().all(|k| k.0 == Kind::Answered as u8 || k.1 != 3));
+}
+
+/// The rule for whoever seals: before the oldest event of the log is [`placenum::FRESH`] days old. A row that is not used for so long can go, and the
+/// chapter that is made later has no name for it. The table here is about as small as it can be without a place that gets no number.
+#[test]
+fn a_log_that_is_sealed_too_late_has_lost_names() {
+    let all = home(80, 12, 6_000);
+    let mut of = |ring: u64| {
+        let mut h = store_with(&all, PLENTY, ring, 3_600, false);
+        assert_eq!(h.table.places.len(), 3_600, "a full table");
+        let rows = h.chapters.rows().to_vec();
+        // a chapter is made at once after its last event, so this is how old its first one was then
+        let days = |e: Vec<Numbered>| {
+            let at = || e.iter().map(|e| e.saved.event.occurred);
+            (at().max().unwrap() - at().min().unwrap()) as f64 / (DAY * 1000) as f64
+        };
+        let oldest = rows.iter().map(|r| days(h.chapter(r))).fold(0.0, f64::max);
+        println!("a log of {ring} pages, sealed when its oldest event was {oldest:.1} days old at most: {} without a name", h.unnamed());
+        (oldest, h.unnamed())
+    };
+    let [(early, none), (late, some)] = [1_200, 2_400].map(&mut of);
+    assert!(early < f64::from(placenum::FRESH) && none == 0);
+    assert!(late > f64::from(placenum::FRESH) && some > 500);
 }
 
 /// How many pages a start, the refill, and an erase read and write, in a home as large as the recorded one (30 devices, 33,900 events a day, about 330 new places a day). Run by hand:

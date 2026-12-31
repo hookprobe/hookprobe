@@ -1,0 +1,13 @@
+{
+  "id": "slow-scan-detection",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3398", "seal": "999cc571ff1f5f9b"},
+  "claim": "HookProbe OS notices a device that slowly tries many internet addresses that never answer.",
+  "status": "Tested in QEMU",
+  "evidence": [
+    {"file": "os/kernel/validate.sh", "ref": "[P-slowsweep] PASS", "shows": "qemu"}
+  ],
+  "checked": "2026-12-31",
+  "never": ["no scan goes unseen", "stops slow scans"],
+  "about": "NAPSE"
+}

@@ -260,6 +260,23 @@ At the match cut the dot stands at 39.9 % and 60.9 % of the picture before and a
 From one picture to the next the film changes by 0.21 of 255 in the middle and by 0.9 at most, except at the three cuts. All three cuts come at 43 % of the camera's top speed.
 We have not watched it as a film or heard its sound. The operator saw the test film on 2026-12-31 and said that it fits. Nothing is approved by that.
 
+**The last picture.** The last shot was half as light as every other shot: a mean light of 22 of 255 against 36 to 65, and 47 % of it under 16 of 255, which is nearly black.
+The rule `dark` says that the dark is never black. The cause is the far wall of `bench`: it is 120 mm high, and from 380 mm away the table mirrors what is above it.
+
+| What we tried | What the picture showed | What we keep |
+|---|---|---|
+| A far wall of 300, 500 and 700 mm, the same view | The table is navy. Nearly black: 14 %, 12 % and 12 % of the picture. At 300 a dark corner is left | 700 |
+| That wall, and the camera 12, 16 and 20 degrees above the lid in place of 8 | From higher the lid, the gold rings and the parts of the board show. The table mirrors less from higher up: a mean light of 29, 25 and 23 | 16 degrees |
+| The tall wall in the last shot only, and the low one in the near shot | The near view is the picture that was tested, with other grain: in blocks of 16 by 16 points it differs by 0.16 of 255 in the mean and by 1.0 at most. Pictures of the field, which no wall of the device reaches, differ as much | Built in |
+
+The operator saw the last picture three ways on one sheet, as it was, with the tall wall, and with the tall wall and the camera at 16 degrees, and chose the third.
+`light.bench` has a second height for its far wall since then, `tall`. The film shows the low wall in its near shot and the tall one in its last shot.
+The film was drawn again, and it is tested again from twelve of its pictures at full size and from numbers over all 300.
+In the last shot 14 % of the picture is nearly black, and its mean light is 25 of 255: it is still the darkest shot, and no longer a black one.
+The dot stands at 39.5 % and 60.9 % of the picture before the last cut and at 39.5 % and 60.3 % after it. The pictures before that cut are those of the first test, with other grain.
+From one picture to the next the film changes by 0.23 of 255 in the middle and by 0.9 at most, except at the three cuts.
+We have not watched it as a film or heard its sound, and nothing is approved by it.
+
 It is weak in four places. The picture gets darker at every cut, and the last shot is the darkest. The third shot shows a soft slab and does not say "device"; only the last shot does.
 The gold rings of the device are near our amber. And the ground mirrors the dot, while the lid hardly does.
 
@@ -284,7 +301,7 @@ Measured on the operator's computer, on its graphics chip alone, because other p
 | As the library draws its approved examples, 960 × 540 | about a quarter of a second | about a minute |
 | In the light `night`, 1920 × 1080, up to 220 samples | 7.4 s on average over 300 pictures | 37 minutes |
 | In the light `bench`, the same size and samples | 5.4 s on average over 210 pictures | 27 minutes; the film of seven seconds took 19 |
-| In both lights, `map-to-table`: 144 pictures in `night`, 156 in `bench` | 6.6 s on average over 300 pictures | 33 minutes |
+| In both lights, `map-to-table`: 144 pictures in `night`, 156 in `bench` | 7.0 s on average over 300 pictures; 6.6 s before its last shot had the tall wall | 35 minutes |
 | A page alone, 1920 × 1080: words, numbers and data, no light and no depth | 0.04 s | about 20 seconds with the cut |
 
 ### What this does not show

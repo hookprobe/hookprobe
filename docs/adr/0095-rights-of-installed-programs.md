@@ -21,7 +21,7 @@ that the kernel does not know, somebody has to say what it may do. Three rules f
 ### D1. Nothing by default, and only from the signed manifest
 
 Rights stand in the manifest, under the package's signature. The kernel gives those and no others. A program has no way to ask for more while it runs.
-An unknown right refuses the whole package. A right that this kernel knows and cannot give yet does the same *(kernel's review)*: `Store` is one, since the data volume has no region for it today. A kernel from before this record refuses any package with rights, because it finds a reserved byte that is not zero.
+An unknown right refuses the whole package. A right that this kernel knows and cannot give yet does the same *(kernel's review)*: `Web` above 60 KiB is one today. A kernel from before this record refuses any package with rights, because it finds a reserved byte that is not zero.
 
 ### D2. Six rights in format 1
 
@@ -47,6 +47,19 @@ The numbers are first values. The kernel session may lower them when it has meas
 | What the kernel does | Maps the pages into this program only, never executable. All programs together get 16 MiB at most. When that is used up, the start is refused with this reason |
 | What the owner sees | The number, in the list of rights, before the owner agrees |
 | What it costs a program that fails | It gives the memory back like all its other pages |
+
+**What `Store` and `Timer` do** *(built in the bench feature `apps`, tried in the emulator; not yet on a CM5)*:
+
+| | |
+|---|---|
+| Unit | A block of 4,032 bytes, by number. The program has no path to the disk: it ends its call with a wish, the kernel does it and calls the program again |
+| Sealed | With a key from the device's secret, the program's name and random bytes. Another program, another block number or another device cannot open it |
+| Power cut | Each block has two places. After a cut the old content is there or the new one |
+| Damage | The program is told "damaged", never given an older content in silence. **Not covered:** someone who writes back a whole older copy of the disk |
+| Stays | Over a restart and an update |
+| Goes | With the removal of the program and with a factory reset: the random bytes are erased, without which nothing opens the rest |
+| Limit | One request has 40 ms on a CM5 with all its blocks (first value, to be measured). A program may write 8,192 blocks a day |
+| Clock | The first call comes one period after the start. The program is given the time, or 0 while the device does not know it |
 
 **Never a right in any format:** another program's data, keys, raw network frames, the rules, a change of settings, the update of the system.
 **Later, each with its own decision:** connections to the outside, reading events, a place in the home or car hub.
