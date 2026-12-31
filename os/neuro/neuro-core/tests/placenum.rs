@@ -70,30 +70,31 @@ fn the_same_as_a_plain_list() {
                     assert_eq!(gone, want);
                 }
                 4 => {
-                    let d = r.below(6) as u32;
-                    let (mut gone, mut want, mut changed, mut want2, mut asked) = (vec![], vec![], vec![], vec![], vec![]);
+                    // one device, or two that go together
+                    let go: BTreeSet<u32> = (0..1 + r.below(2)).map(|_| r.below(6) as u32).filter(|d| *d != 0).collect();
+                    let (mut gone, mut want) = (vec![], vec![]);
                     // the events of a place may have gone for some of its users
-                    let left: BTreeMap<u32, bool> = plain.values().map(|p| (p.number, p.users.iter().any(|u| *u != d || *u == 0) && r.below(4) != 0)).collect();
-                    t.erase(d, |n| { asked.push(n); left[&n] }, |n| gone.push(n), |r| changed.push(r.number));
-                    if d != 0 {
-                        plain.retain(|_, p| {
-                            let mine = p.by == Some(d) && p.users.len() == 1;
-                            let shared = p.by.is_none() || p.users.len() > 1 || p.users.contains(&0);
-                            assert_eq!(asked.contains(&p.number), shared);
-                            if mine || shared && !left[&p.number] {
-                                want.push(p.number);
-                                return false;
-                            }
-                            if p.by == Some(d) {
-                                p.by = None;
-                                want2.push(p.number);
-                            }
-                            true
-                        });
-                        new.retain(|k, _| k.0 != d);
-                    }
-                    for v in [&mut gone, &mut want, &mut changed, &mut want2] { v.sort() }
-                    assert_eq!((gone, changed), (want, want2));
+                    let left: BTreeSet<u32> = plain.values().filter(|p| p.users.iter().any(|u| !go.contains(u)) && r.below(4) != 0).map(|p| p.number).collect();
+                    left.iter().for_each(|n| t.keep(*n));
+                    t.keep(next);
+                    t.erase(|d| go.contains(&d), |n| gone.push(n));
+                    plain.retain(|_, p| {
+                        let shared = p.by.is_none() || p.users.len() > 1 || p.users.contains(&0);
+                        let theirs = p.by.is_some_and(|b| go.contains(&b));
+                        if (theirs || shared) && !left.contains(&p.number) {
+                            want.push(p.number);
+                            return false;
+                        }
+                        if theirs {
+                            p.by = None;
+                        }
+                        let w = t.place(p.number).unwrap();
+                        assert_eq!((w.by, w.kept), (p.by.unwrap_or(u32::MAX), false));
+                        true
+                    });
+                    new.retain(|k, _| !go.contains(&k.0));
+                    for v in [&mut gone, &mut want] { v.sort() }
+                    assert_eq!(gone, want);
                 }
                 5..=9 => {
                     if let Some(to) = t.reserve(8, 20) {
@@ -205,7 +206,7 @@ fn no_way_around_the_share() {
     // the next day an entry that holds nothing is free again; none is here
     assert_eq!(t.number(A, &key(5000), 60, 6), Given::Unknown(Why::Full));
     assert_eq!(t.number(A, &key(5001), u32::MAX, 6), Given::Unknown(Why::Full));
-    t.erase(1, |_| false, |_| (), |_| ());
+    t.erase(|d| d == 1, |_| ());
     assert!(num(t.number(A, &key(5000), 60, 6)) > 0);
 }
 
@@ -229,7 +230,7 @@ fn what_makes_no_sense_is_refused() {
     let mut m = Mem::new(2, 4, 1);
     let mut t = m.table(WIDE, 10);
     assert_eq!(t.number(A, &key(1), 1, 1), Given::Unknown(Why::Reserve));
-    let row = Row { key: key(1), number: 9, by: 1, last: 3, kind: A, shared: false, save: false };
+    let row = Row { key: key(1), number: 9, by: 1, last: 3, kind: A, ..Row::FREE };
     for r in [Row { number: 0, ..row }, Row { number: 10, ..row }] { assert!(!t.restore(r)) }
     assert!(t.restore(row));
     assert!(!t.restore(Row { number: 8, ..row }) && !t.restore(Row { key: key(2), ..row }), "the same place, the same number");
@@ -241,9 +242,11 @@ fn what_makes_no_sense_is_refused() {
         let mut m = Mem::new(2, 4, 1);
         let mut t = m.table(WIDE, 10);
         assert!(t.restore(Row { by, ..row }));
-        let mut asked = 0;
-        t.erase(1, |_| { asked += 1; true }, |_| (), |_| ());
-        assert_eq!((asked, t.len()), (1, 1));
+        t.keep(9);
+        t.erase(|_| true, |_| panic!());
+        assert_eq!(t.place(9).map(|w| (w.by, w.shared)), Some((by, true)));
+        t.erase(|_| true, |n| assert_eq!(n, 9));
+        assert!(t.is_empty(), "the mark holds for one time");
     }
     // a lower mark takes nothing back, and a number that is no device brings nothing
     let mut m = Mem::new(4, 8, 1);

@@ -794,6 +794,19 @@ is given twice, and every event that is kept can be explained. What that needed:
 - **The hash key of names may change with each start,** as the text is in the store.
 - **A restart begins the daily limit of a device again.** Its share of the table still holds.
 
+**Erasing devices from the store, to the end** (2026-12-31, on a host, the same test, with the Conductor's round, `hsde_store::round`). An erase is not done at once: the page of the log
+that is being filled cannot be cleared, and old blocks stay on a disk until their key goes. So **the devices that were asked for stand in a note on the disk** until the round says that it is done. The order:
+1. Save the note. From then on no answer, no refill and no new chapter shows them, and the graph server forgets them (`CMD_FORGET`).
+2. The round, for all that were asked for since the last one: `Places::keep` for the places of every event of the others, in one pass, and `Places::erase`. A number that has no row then is one of theirs; that is
+   what the round asks. **The table comes before any sealing:** after a power cut the new key is there already, and the round passes by a chapter that has it, also when that
+   chapter still names a device that goes. The round writes the chapters anew under new keys, waits for the log, and overwrites the old keys.
+3. Delete the note. After a power cut before that, begin again at 2.
+
+Tried with two devices of the home together, with places that only these two used, and with one that scans; the power cut after 19 different numbers of steps each. With the keys that are left, nothing that only
+they used can be read in any page that was ever written, they are in no graph after the next start, and the others keep every place and every edge.
+*Limits:* the cipher of this test is not a real one (the Conductor's own test has one, and cuts at every write). The kernel's half of the keys and the note are not built. A round takes up to 14 days and a request
+waits for the next one, so a device is out of view at once and **no longer readable by the device within 28 days.**
+
 ### A6.3b · K-NIR's answer to "Follow the packet" (2026-12-29; A7 is withdrawn)
 
 [The design](../design/follow-the-packet.md) of Mission Control's trace page proposes new edges (its A7) and a longer walk (its P1). Stage P0 keeps the classes of D2.
@@ -862,7 +875,7 @@ It is the graph as described here, observe only; no new kinds of edges, and not 
   reaches thousands of addresses is cut and not left out, and an erased device does not come back although its events are still in the store
   (`os/neuro/graph-refill-check`, runs in CI with the store's tests). **On a disk that is too small,** the store lets go of the scanner's old events first (#3368): the
   others' edges are still all there, and the answers say that something has gone. **The table of place numbers is in it:** every event has
-  numbers only, a scanner gets 1,024 new ones a day, and when the owner erases a device the table forgets exactly the places that only it used. Not in it: the kernel's feed, a disk, encryption.
+  numbers only, a scanner gets 1,024 new ones a day, and erasing a device to the end is in it too (A6.3). Not in it: the kernel's feed, a disk, encryption.
 
 **A server on the internet is another case (K-NIR's view, 2026-12-30, not decided).** The yes is about the device at the customer's site. There the graph starts at a device of
 the home, and the source of an event has to hold a lease. On a server the sources are strangers without limit: one scanner would fill the tables, and `explain` has no device

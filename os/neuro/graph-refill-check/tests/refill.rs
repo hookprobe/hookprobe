@@ -3,24 +3,26 @@
 //! filled from what HSDE kept, in sealed chapters and in its log. The table that says which place a number stands for is
 //! filled from there too. The two graphs must then say the same.
 //!
-//! **What is not here:** the kernel's feed, a disk and encryption. The body of an event
+//! **What is not here:** the kernel's feed, a disk, and a real cipher. The body of an event
 //! as written in `event` below is K-NIR's proposal: `body[0]` the number of the place
 //! (`placenum`), `body[1]` the port (plus 65,536 for UDP) or the number of the address of a name.
 use hsde_query::{Count, Field, Group, Order, Right, Run, Source, Stop, Test, Which, BY};
 use hsde_store::catalogue::{Catalogue, Names, Shelf};
-use hsde_store::chapter::{write_named, Chapter, Loud, Note, Sealer};
+use hsde_store::chapter::{write_named, Body, Chapter, Loud, Note, Sealer};
 use hsde_store::intake::{Clock, Event, Intake, Kind as Of, Writer, BODY};
 use hsde_store::log::{Entry, Got, Log, Page, Store, PAGE};
 use hsde_store::named::{self, Join, Named, What as Is};
 use hsde_store::pack::BLOCK;
-use hsde_store::seal::DATA;
-use hsde_store::segment::{room, write, Columns, Numbered, COLUMNS};
+use hsde_store::round::{Gone, Keys, Memory, Of as Whose, Round, Step};
+use hsde_store::seal::{Name, Seal, Sealed, DATA};
+use hsde_store::segment::{room, write, Columns, Numbered, Want, COLUMNS};
 use neuro_core::graphfill::*;
 use neuro_core::graphsrv::*;
 use neuro_core::graphtab::{Kind, A2, CLASS_INFERRED};
 use neuro_core::placenum::{self, Given, Key, Places, Why};
 use neuro_core::splitmix64;
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
 use std::sync::Mutex;
 
 const TENANT: u16 = 7;
@@ -43,40 +45,113 @@ impl Rng {
     }
 }
 
-#[derive(Default)]
-struct Disk(BTreeMap<(u64, u64), Page>);
+/// The log and the chapters, and from `old` on every page that was ever written: old blocks stay on a disk.
+#[derive(Default, Clone)]
+struct Disk {
+    now: BTreeMap<(bool, u64, u64), (Name, Page)>,
+    old: Option<Vec<(Name, Page)>>,
+}
+impl Disk {
+    fn take(&mut self, slot: (bool, u64, u64), out: &mut Page) -> Got {
+        self.now.get(&slot).map(|p| *out = p.1).is_some().into()
+    }
+    fn give(&mut self, slot: (bool, u64, u64), name: Name, page: &Page) {
+        if let (Some(was), Some(old)) = (self.now.insert(slot, (name, *page)), &mut self.old) {
+            old.push(was);
+        }
+    }
+}
 impl Store for Disk {
-    type Error = ();
-    fn get(&mut self, key: u64, out: &mut Page) -> Result<Got, ()> {
-        Shelf::get(self, 0, key, None, out)
+    type Error = Infallible;
+    fn get(&mut self, key: u64, out: &mut Page) -> Result<Got, Infallible> {
+        Ok(self.take((false, key, 0), out))
     }
-    fn put(&mut self, key: u64, page: &Page) -> Result<(), ()> {
-        Shelf::put(self, 0, key, None, page)
+    fn put(&mut self, key: u64, page: &Page) -> Result<(), Infallible> {
+        self.give((false, key, 0), Name::Log(key), page);
+        Ok(())
     }
-    fn commit(&mut self) -> Result<(), ()> {
+    fn commit(&mut self) -> Result<(), Infallible> {
         Ok(())
     }
 }
 impl Shelf for Disk {
-    type Error = ();
-    fn get(&mut self, thing: u64, page: u64, _: Option<u16>, out: &mut Page) -> Result<Got, ()> {
-        Ok(self.0.get(&(thing, page)).map(|p| *out = *p).is_some().into())
+    type Error = Infallible;
+    fn get(&mut self, thing: u64, page: u64, _: Option<u16>, out: &mut Page) -> Result<Got, Infallible> {
+        Ok(self.take((true, thing, page), out))
     }
-    fn put(&mut self, thing: u64, page: u64, _: Option<u16>, from: &Page) -> Result<(), ()> {
-        self.0.insert((thing, page), *from);
+    fn put(&mut self, thing: u64, page: u64, tenant: Option<u16>, from: &Page) -> Result<(), Infallible> {
+        self.give((true, thing, page), tenant.map_or(Name::List { thing, page }, |tenant| Name::Chapter { tenant, thing, page }), from);
         Ok(())
     }
-    fn remove(&mut self, thing: u64) -> Result<(), ()> {
-        self.0.retain(|k, _| k.0 != thing);
+    fn remove(&mut self, thing: u64) -> Result<(), Infallible> {
+        let went: Vec<_> = self.now.range((true, thing, 0)..=(true, thing, u64::MAX)).map(|(k, _)| *k).collect();
+        for k in went {
+            let was = self.now.remove(&k).unwrap();
+            self.old.iter_mut().for_each(|o| o.push(was));
+        }
         Ok(())
     }
-    fn after(&mut self, thing: u64) -> Result<Option<u64>, ()> {
-        Ok(self.0.range((thing + 1, 0)..).next().map(|(k, _)| k.0))
+    fn after(&mut self, thing: u64) -> Result<Option<u64>, Infallible> {
+        Ok(self.now.range((true, thing + 1, 0)..).next().map(|(k, _)| k.1))
     }
-    fn commit(&mut self) -> Result<(), ()> {
+    fn commit(&mut self) -> Result<(), Infallible> {
         Ok(())
     }
 }
+
+/// Whoever holds the keys. **No real cipher:** the Conductor tests the round with one. Here only a page whose key is gone must not be readable.
+#[derive(Clone)]
+struct Ring {
+    machine: Vec<u8>,
+    tenant: Vec<u8>,
+    next: u8,
+}
+impl Ring {
+    fn of(&mut self, of: Whose) -> &mut Vec<u8> {
+        if of == Whose::Machine { &mut self.machine } else { &mut self.tenant }
+    }
+    fn has(&self, name: &Name) -> &[u8] {
+        if matches!(name, Name::Chapter { .. }) { &self.tenant } else { &self.machine }
+    }
+    fn mix(key: u8, page: &mut Page) {
+        page[..DATA].as_chunks_mut::<8>().0.iter_mut().zip(1..).for_each(|(b, i)| *b = (u64::from_le_bytes(*b) ^ splitmix64(u64::from(key) << 32 | i)).to_le_bytes());
+    }
+}
+impl Seal for Ring {
+    type Error = Infallible;
+    fn seal(&mut self, name: &Name, page: &mut Page) -> Result<(), Infallible> {
+        let key = *self.has(name).last().unwrap();
+        page[DATA] = key;
+        Ring::mix(key, page);
+        Ok(())
+    }
+    fn open(&mut self, name: &Name, page: &mut Page) -> Result<bool, Infallible> {
+        let key = page[DATA];
+        Ring::mix(key, page);
+        Ok(self.has(name).contains(&key))
+    }
+}
+impl Keys for Ring {
+    fn two(&mut self, of: Whose) -> Result<bool, Infallible> {
+        Ok(self.of(of).len() == 2)
+    }
+    fn begin(&mut self, of: Whose) -> Result<(), Infallible> {
+        self.next += 1;
+        let next = self.next;
+        self.of(of).push(next);
+        assert!(self.of(of).len() == 2);
+        Ok(())
+    }
+    fn end(&mut self, of: Whose) -> Result<(), Infallible> {
+        assert!(self.of(of).len() == 2);
+        self.of(of).remove(0);
+        Ok(())
+    }
+    fn old(&self, name: &Name, page: &Page) -> bool {
+        self.has(name).len() == 2 && self.has(name)[0] == page[DATA]
+    }
+}
+type On = Sealed<Disk, Ring>;
 
 /// What happened: at a second since 1970, by a device's number, at a place's number.
 #[derive(Clone, Copy, Debug)]
@@ -111,6 +186,10 @@ fn household() -> Vec<Seen> {
     }
     v.extend((0..500).map(|p| Seen { at: BEGIN + 9 * DAY + u64::from(p), what: What::Connected, device: PORTS, place: TARGET, second: 1 + p }));
     v.extend((0..SCAN).map(|p| Seen { at: BEGIN + 10 * DAY + u64::from(p / 20), what: What::Connected, device: SCANNER, place: SCANNED + p, second: 23 }));
+    // places that only these two use
+    v.extend((0..40).map(|p| Seen { at: BEGIN + (2 + 4 * u64::from(p % 2)) * DAY + u64::from(p), what: What::Connected, device: 3 + p % 2 * 2, place: 350 + p / 2, second: 443 }));
+    // and in the last seconds one that a device brings and another one uses too
+    v.extend([(3, 2), (4, 1)].map(|(device, ago)| Seen { at: NOW - ago, what: What::Connected, device, place: 380, second: 443 }));
     v.sort_by_key(|s| s.at);
     v
 }
@@ -200,21 +279,24 @@ impl Table {
     /// From the store.
     fn restore(&mut self, n: &Named, day: u32) {
         let (kind, key) = self.key(n.what, n.bytes);
-        assert!(self.places.restore(placenum::Row { key, number: n.number, by: n.by, last: day, kind, shared: n.shared, save: false }), "{n:?}");
+        assert!(self.places.restore(placenum::Row { key, number: n.number, by: n.by, last: day, kind, shared: n.shared, ..placenum::Row::FREE }), "{n:?}");
         self.texts.insert(n.number, (n.what, n.bytes.to_vec()));
     }
 }
 
 /// The power goes: only what is on the disk is left, and the mark. The table is filled again.
 fn restart(h: &mut Hsde) {
+    h.log = Log::open(&mut h.disk, RING).unwrap();
+    *h.chapters = Shelved::open(&mut h.disk, h.room, None).unwrap();
+    h.log.hold(h.chapters.sealed());
     let mut t = Table::new(h.table.hash + 1, h.mark);
     let mut memory = vec![0; h.chapters.rows().iter().map(|r| r.len as usize).max().unwrap_or(0)];
     let mut names = Names::new(TENANT);
-    while !names.step(&h.chapters, &mut h.shelf, &mut memory, |row, n| t.restore(&n, (row.times.last / 1000 / DAY) as u32)).unwrap() {}
+    while !names.step(&h.chapters, &mut h.disk, &mut memory, |row, n| t.restore(&n, (row.times.last / 1000 / DAY) as u32)).unwrap() {}
     assert_eq!(names.damaged, 0);
     let (mut join, mut b, mut events) = (Join::default(), [0; PAGE], vec![]);
     for page in h.log.pages() {
-        for (_, e) in h.log.read(&mut h.pages, page, &mut b).unwrap() {
+        for (_, e) in h.log.read(&mut h.disk, page, &mut b).unwrap() {
             match e {
                 Entry::Named(p) => {
                     if let Some((TENANT, n)) = join.add(&p) {
@@ -226,7 +308,8 @@ fn restart(h: &mut Hsde) {
             }
         }
     }
-    for s in &events {
+    // of a device that is being erased nobody has to explain anything
+    for s in events.iter().filter(|s| !h.erasing.contains(&s.event.device)) {
         for n in named::places(s).into_iter().filter(|n| *n != 0) {
             assert!(t.places.used(n, s.event.device, (s.event.occurred / 1000 / DAY) as u32), "an event that nobody can explain");
         }
@@ -244,13 +327,104 @@ fn event(s: &Seen, seq: u64) -> Event {
 type Shelved = Catalogue<200>;
 struct Hsde {
     log: Log,
-    pages: Disk,
+    disk: On,
     chapters: Box<Shelved>,
-    shelf: Disk,
     now_ms: u64,
     table: Table,
     /// Saved: no number from here on was given.
     mark: u32,
+    /// Saved: the devices that the owner erases, until the round is done.
+    erasing: BTreeSet<u32>,
+    room: u64,
+}
+impl Hsde {
+    /// What is on the disk, for a device that starts from it.
+    fn copy(&self) -> Hsde {
+        let mut disk = On { under: self.disk.under.clone(), keys: self.disk.keys.clone() };
+        disk.under.old = Some(vec![]);
+        let (log, chapters) = (Log::open(&mut disk, RING).unwrap(), Box::new(Shelved::open(&mut disk, self.room, None).unwrap()));
+        let mut h = Hsde { log, disk, chapters, now_ms: self.now_ms, table: Table::new(self.table.hash, 1), mark: self.mark, erasing: self.erasing.clone(), room: self.room };
+        restart(&mut h);
+        h
+    }
+    /// The events of a chapter.
+    fn chapter(&mut self, row: &hsde_store::catalogue::Row) -> Vec<Numbered> {
+        let mut bytes = vec![0; row.len as usize];
+        let b = Body::open(self.chapters.read(&mut self.disk, row, &mut bytes).unwrap()).unwrap();
+        let mut block: Box<Columns> = vec![[0; BLOCK]; COLUMNS].into_boxed_slice().try_into().unwrap();
+        let mut events = vec![];
+        for s in b.segments().map(|s| s.unwrap()) {
+            (0..s.blocks()).for_each(|i| events.extend(s.pick(i, Want::ALL, &mut std::iter::empty(), &mut block).unwrap()));
+        }
+        events
+    }
+}
+
+/// Who goes, as the table of numbers knows it after its own erasing: a number without a row is one of theirs.
+struct Goes<'a>(&'a BTreeSet<u32>, &'a Table);
+impl Gone for Goes<'_> {
+    fn device(&self, _: u16, device: u32) -> bool {
+        self.0.contains(&device)
+    }
+    fn place(&self, _: u16, number: u32) -> bool {
+        self.1.places.place(number).is_none()
+    }
+}
+
+/// The round for the devices in `erasing`, from its beginning or from wherever the power failed: at most `most` steps. Done when `erasing` is empty. When it
+/// is not and there are steps left, the page of the log that is being filled still has them.
+fn round(h: &mut Hsde, most: usize) -> usize {
+    if h.erasing.is_empty() {
+        return 0;
+    }
+    // the table first, in one pass over the events. Never seal before that: after a power cut the new key is there already, so the round
+    // would pass by a chapter that names a device which goes as the one that brought a place
+    let go = h.erasing.clone();
+    for row in h.chapters.rows().to_vec() {
+        for e in h.chapter(&row).iter().filter(|e| !go.contains(&e.saved.event.device)) {
+            named::places(&e.saved).into_iter().for_each(|n| h.table.places.keep(n));
+        }
+    }
+    let mut b = [0; PAGE];
+    for page in h.log.pages() {
+        for (_, e) in h.log.read(&mut h.disk, page, &mut b).unwrap() {
+            if let Entry::Event(s) = e {
+                named::places(&s).into_iter().filter(|_| !go.contains(&s.event.device)).for_each(|n| h.table.places.keep(n));
+            }
+        }
+    }
+    let Table { places, texts, .. } = &mut h.table;
+    places.erase(|d| go.contains(&d), |n| drop(texts.remove(&n)));
+    if h.log.pages().end - 1 > h.chapters.sealed() {
+        seal(h);
+    }
+
+    let (mut old, mut new, mut parts) = (vec![0; 1 << 20], vec![0; 1 << 20], vec![0; 1 << 21]);
+    let (mut events, mut sort, mut used, mut notes) = (vec![e_none(); 30_000], vec![0; 30_000], vec![0; 60_000], vec![Note::Damaged; 200]);
+    let mut columns: Box<Columns> = vec![[0; BLOCK]; COLUMNS].into_boxed_slice().try_into().unwrap();
+    let mut m = Memory { old: &mut old, new: &mut new, parts: &mut parts, events: &mut events, sort: &mut sort, used: &mut used, notes: &mut notes, columns: &mut columns };
+    let mut r = Round::begin(&mut h.log, &mut h.disk, &[TENANT]).unwrap();
+    for n in 0..most {
+        match r.step(&mut h.chapters, &h.log, &mut h.disk, &Goes(&go, &h.table), &mut m).unwrap() {
+            Step::More => {}
+            Step::Log => {
+                if h.log.pages().end > h.chapters.sealed() + 1 {
+                    seal(h);
+                } else if h.log.clear(&mut h.disk, 5).unwrap() == 0 {
+                    return n;
+                }
+            }
+            Step::Done => {
+                h.erasing.clear();
+                return n;
+            }
+        }
+    }
+    most
+}
+fn e_none() -> Numbered {
+    let event = event(&Seen { at: 0, what: What::Connected, device: 0, place: 0, second: 0 }, 1);
+    Numbered { number: 0, saved: hsde_store::log::Saved { event, source: 0, tenant: 0, observed: true, received: 0 } }
 }
 
 /// The bytes of one chapter. `came`: places that came with it. `but`: what its companion has.
@@ -285,27 +459,31 @@ fn seal(h: &mut Hsde) {
     let mut s = Sealer::new(TENANT, &[0, 1], h.chapters.sealed(), before);
     let (mut events, mut notes, mut came): (Vec<Numbered>, _, _) = (vec![], vec![], vec![]);
     for _ in h.chapters.sealed()..to {
-        s.page(&h.log, &mut h.pages, &mut b, |e| events.push(e), |n| notes.push(n), |n| came.push(n)).unwrap();
+        s.page(&h.log, &mut h.disk, &mut b, |e| events.push(e), |n| notes.push(n), |n| came.push(n)).unwrap();
     }
+    events.retain(|e| !h.erasing.contains(&e.saved.event.device));
+    notes.retain(|n| !matches!(n, Note::Apart(m, _) | Note::Many(m, _) if h.erasing.contains(&m.device)));
     let loud = Loud::find(events.iter());
     notes.extend(loud.notes());
     let (apart, main): (Vec<_>, Vec<_>) = events.iter().partition(|e| loud.has(e));
     let (main, companion) = (body(&h.table, &main, &notes, &came, &apart), body(&h.table, &apart, &[], &[], &[]));
     let end = s.end();
     let new: [(Chapter, &[u8]); 2] = [(end, &main), (Chapter { loud: true, ..end }, &companion)];
-    h.chapters.add(&mut h.shelf, Some(h.now_ms), &new[..1 + usize::from(!apart.is_empty())]).unwrap();
+    h.chapters.add(&mut h.disk, Some(h.now_ms), &new[..1 + usize::from(!apart.is_empty())]).unwrap();
     h.log.hold(h.chapters.sealed());
 }
 
+/// Pages of the log.
+const RING: u64 = 60;
 /// Pages for the chapters, more than they need.
 const PLENTY: u64 = 100_000;
 /// `room`: pages for the chapters.
 fn store(all: &[Seen], room: u64) -> Hsde {
-    let (mut pages, mut shelf) = (Disk::default(), Disk::default());
-    let mut log = Log::open(&mut pages, 60).unwrap();
-    let chapters = Box::new(Shelved::open(&mut shelf, room, Some(0)).unwrap());
+    let mut disk = Sealed { under: Disk::default(), keys: Ring { machine: vec![1], tenant: vec![2], next: 2 } };
+    let mut log = Log::open(&mut disk, RING).unwrap();
+    let chapters = Box::new(Shelved::open(&mut disk, room, Some(0)).unwrap());
     log.hold(0);
-    let mut h = Hsde { log, pages, chapters, shelf, now_ms: 0, table: Table::new(77, 1), mark: 1 };
+    let mut h = Hsde { log, disk, chapters, now_ms: 0, table: Table::new(77, 1), mark: 1, erasing: BTreeSet::new(), room };
     let mut intake = Box::new(Intake::<256>::new());
     // what a writer concluded cannot be told apart later unless it is another writer
     let (saw, concluded) = (Writer::new(0, TENANT, true, &[Of::Flow, Of::Name]), Writer::new(1, TENANT, false, &[Of::Name]));
@@ -326,7 +504,7 @@ fn store(all: &[Seen], room: u64) -> Hsde {
         };
         intake.take(w, &event(&numbered, seq[usize::from(w.source)]).write(), now);
         if i % 16 == 15 || i + 1 == all.len() {
-            h.log.save(&mut h.pages, &mut intake, now).unwrap();
+            h.log.save(&mut h.disk, &mut intake, now).unwrap();
             h.now_ms = now;
             if h.log.pages().end - h.chapters.sealed() > 40 {
                 seal(&mut h);
@@ -364,11 +542,11 @@ fn ask(h: &mut Hsde, q: &Question, table: &mut [Group], above: &mut u64) -> Resu
     let mut bytes = vec![0; h.chapters.rows().iter().map(|r| r.len as usize).max().unwrap_or(0)];
     let source = Source::new(&h.log, &h.chapters, &mut bytes, &mut block);
     let mut b = [0; PAGE];
-    let go = || -> Result<_, Stop<()>> {
+    let go = || -> Result<_, Stop<_>> {
         let mut run = Run::count(source, Right::new(TENANT, &[Of::Flow, Of::Name], &[0, 1]), &which, how, table, &mut [], [3, 4], 100_000)?;
-        while !run.older(&h.chapters, &mut h.shelf)? {}
+        while !run.older(&h.chapters, &mut h.disk)? {}
         loop {
-            if let Some(a) = run.step(&h.log, &mut h.pages, &mut b)? {
+            if let Some(a) = run.step(&h.log, &mut h.disk, &mut b)? {
                 return Ok(a);
             }
         }
@@ -418,16 +596,17 @@ fn edges(s: &Graph, of: Start, now: u32) -> Edges {
     s.tab.edges().map(|e| ((e.kind as u8, from(e.kind, e.from), places[&e.to], e.port, e.class), now - e.last)).collect()
 }
 
-/// Runs the refill into `s`. `gone`: a device that the owner has erased.
-fn refill(h: &mut Hsde, s: &mut Graph, start: Start, gone: Option<u32>, rows: usize) -> (Report, u64) {
+/// Runs the refill into `s`, without the devices that the owner erases.
+fn refill(h: &mut Hsde, s: &mut Graph, start: Start, rows: usize) -> (Report, u64) {
     s.run(A2, CMD_RESET, &[], &mut []);
+    let gone = h.erasing.clone();
     let limits = Limits { devices: SCANNER, places: h.table.places.highest(), device_rows: 800, questions: 1000 };
     let mut r = Refill::new(limits, NOW * 1000, START_S + 60).unwrap();
     let (mut table, mut batch, mut above) = (vec![Group::default(); rows], vec![], 0);
     while let Some(q) = r.question() {
         let mut got = ask(h, &q, &mut table, &mut above);
         let rows = got.as_mut().map(|v| &mut v[..]).map_err(|_| TooMany);
-        r.answer(rows, |d| (Some(d) != gone).then(|| start.slot(d)), |n| h.table.place(n).map(|p| start.id(p)), |e| batch.extend_from_slice(&e));
+        r.answer(rows, |d| (!gone.contains(&d)).then(|| start.slot(d)), |n| h.table.place(n).map(|p| start.id(p)), |e| batch.extend_from_slice(&e));
         // as the kernel sends them: at most 512 at once
         for part in batch.chunks(512 * EV_SIZE) {
             assert_eq!(s.run(A2, CMD_EVENTS, part, &mut []), (ST_OK, 0));
@@ -475,7 +654,7 @@ fn after_a_restart_the_graph_says_the_same() {
     // a table of 300 places: many of the planner's questions do not fit and are halved
     let mut g = BACK.lock().unwrap();
     let back = &mut *g;
-    let (report, above) = refill(&mut h, back, two, None, 300);
+    let (report, above) = refill(&mut h, back, two, 300);
     assert_eq!(above, 0, "nothing has gone yet");
     assert_eq!((report.wrong, report.unknown, report.given_up), (0, 0, 0), "{report:?}");
     assert!(report.questions > 8 && report.devices_cut == 1, "{report:?}");
@@ -491,31 +670,91 @@ fn after_a_restart_the_graph_says_the_same() {
     let reached = after.keys().filter(|k| k.1 == SCANNER && scan(k)).count();
     assert!((800..=1024).contains(&reached), "a scanner is cut and not left out: {reached}");
     // the same, whatever the memory for an answer is
-    let (other, _) = refill(&mut h, back, two, None, 2048);
+    let (other, _) = refill(&mut h, back, two, 2048);
     assert_eq!((calm(&edges(back, two, START_S + 60)) == calm(&before), other.given_up), (true, 0));
 
-    // the owner erases device 3. Its events are still in the store: it does not come back, nor what only it used
-    let gone = 3;
-    let used = |but: Option<u32>| -> BTreeSet<u32> {
-        let of = |s: &&Seen| Some(s.device) != but;
-        all.iter().filter(of).flat_map(|s| if matches!(s.what, What::Said | What::Joined) { vec![s.place, s.second] } else { vec![s.place] }).collect()
+    // the owner erases devices, and the power fails after more and more steps of the round
+    let used = |but: &BTreeSet<u32>| -> BTreeSet<(bool, u32)> {
+        let address = |p| (false, p);
+        all.iter().filter(|s| !but.contains(&s.device)).flat_map(|s| match s.what {
+            What::Said | What::Joined => vec![(true, s.place), address(s.second)],
+            What::Asked => vec![(true, s.place)],
+            What::Connected => vec![address(s.place)],
+        }).collect()
     };
-    let (every, rest) = (used(None), used(Some(gone)));
-    let own: BTreeSet<u32> = every.difference(&rest).copied().collect();
-    let which: BTreeMap<u32, u32> = (1..=h.table.places.highest()).filter_map(|n| h.table.place(n).map(|p| (n, p))).collect();
-    let mut erased = BTreeSet::new();
-    let mut stay = 0;
-    h.table.places.erase(gone, |n| rest.contains(&which[&n]), |n| assert!(erased.insert(which[&n])), |_| stay += 1);
-    assert_eq!(erased, own, "the table forgets exactly the places that only this device used");
-    assert!(own.len() > 20 && stay > 0);
-    let (report, _) = refill(&mut h, back, two, Some(gone), 1024);
-    assert!(report.unknown > 0 && report.given_up == 0);
-    let without = edges(back, two, START_S + 60);
-    assert!(without.keys().all(|k| (k.0 == Kind::Answered as u8 || k.1 != gone) && !own.contains(&k.2) && (k.0 != Kind::Answered as u8 || !own.contains(&k.1))), "a trace of the erased device");
-    let of_others = |e: &Edges| calm(e).into_iter().filter(|(k, _)| k.0 != Kind::Answered as u8 && k.1 != gone).collect::<Edges>();
-    assert_eq!(of_others(&without), of_others(&before));
-    // and an event that was written before, asked for with its numbers, names no place any more
-    assert!(which.iter().filter(|(_, p)| own.contains(p)).all(|(n, _)| h.table.place(*n).is_none()));
+    let known = |h: &Hsde| -> BTreeSet<(bool, u32)> { h.table.texts.values().map(|(is, t)| (*is == Is::Name, place(*is, t))).collect() };
+    let of_others = |e: &Edges, go: &BTreeSet<u32>| calm(e).into_iter().filter(|(k, _)| k.0 != Kind::Answered as u8 && !go.contains(&k.1)).collect::<Edges>();
+    let everything = known(&h);
+    for go in [BTreeSet::from([3, 5]), BTreeSet::from([SCANNER])] {
+        let rest = used(&go);
+        let own: BTreeSet<(bool, u32)> = everything.difference(&rest).copied().collect();
+        let alone: usize = go.iter().map(|d| everything.difference(&used(&BTreeSet::from([*d]))).count()).sum();
+        assert!(own.len() > 20 && (own.len() > alone) == (go.len() > 1), "some places only the two of them used");
+        let raw: Vec<Vec<u8>> = own.iter().map(|(name, p)| text(if *name { Is::Name } else { Is::V6 }, *p)).collect();
+        // how many of them somebody finds who has the disk with all its old blocks, and the keys that are left
+        let found = |h: &mut Hsde| {
+            let Sealed { under, keys } = &mut h.disk;
+            let mut there: BTreeSet<Vec<u8>> = BTreeSet::new();
+            for (name, page) in under.now.values().chain(under.old.iter().flatten()) {
+                let mut p = *page;
+                if keys.open(name, &mut p).unwrap() {
+                    there.extend((12..=16).flat_map(|n| p.windows(n)).filter(|w| w[0] == b'w' || w[..12] == [0x20; 12]).map(<[u8]>::to_vec));
+                }
+            }
+            raw.iter().filter(|t| there.contains(&t[..])).count()
+        };
+        assert!(found(&mut h) > own.len() * 9 / 10, "the search finds what is there");
+        let open = h.log.pages().end - 1;
+        let in_open = h.log.read(&mut h.disk, open, &mut [0; PAGE]).unwrap().filter(|(_, e)| matches!(e, Entry::Event(s) if go.contains(&s.event.device))).count();
+        assert!(!go.contains(&3) || in_open > 0, "the page that is being filled has something of them, and cannot be cleared yet");
+        let (mut cut, mut cuts) = (0, 0);
+        loop {
+            let mut h = h.copy();
+            h.erasing = go.clone();
+            if cut == 0 {
+                // no answer shows them from the moment the owner asked
+                refill(&mut h, back, two, 1024);
+                assert!(edges(back, two, START_S + 60).keys().all(|k| k.0 == Kind::Answered as u8 || !go.contains(&k.1)));
+            }
+            let whole = round(&mut h, cut) < cut;
+            restart(&mut h); // it knows them again from what was not written anew yet
+            round(&mut h, usize::MAX);
+            assert_eq!(h.erasing, go, "the page that is being filled waits for more events");
+            assert!(known(&h).is_disjoint(&own));
+            restart(&mut h);
+            // others go on, with what they did last, until that page is full
+            let last = *all.iter().rfind(|s| s.device == 1 && s.what == What::Connected).unwrap();
+            let (mut intake, w) = (Box::new(Intake::<256>::new()), Writer::new(0, TENANT, true, &[Of::Flow]));
+            for i in 1..=120 {
+                let numbered = Seen { place: h.table.number(&mut intake, &w, Is::V6, last.place, &last, h.now_ms), ..last };
+                intake.take(&w, &event(&numbered, i).write(), h.now_ms);
+                h.log.save(&mut h.disk, &mut intake, h.now_ms).unwrap();
+            }
+            assert!(found(&mut h) > 0, "until the round is done the old blocks can be read");
+            round(&mut h, usize::MAX);
+            assert_eq!((h.erasing.len(), h.disk.keys.machine.len(), h.disk.keys.tenant.len()), (0, 1, 1), "cut after {cut}");
+            assert_eq!(found(&mut h), 0, "cut after {cut}: nothing of them can be read, in no block that was ever written");
+            // nothing remembers them now, and they do not come back
+            restart(&mut h);
+            assert_eq!(known(&h), everything.intersection(&rest).copied().collect(), "and nobody else lost a place");
+            assert!(h.table.rows().iter().all(|r| !go.contains(&r.1)));
+            if cut == 0 || whole {
+                let (report, _) = refill(&mut h, back, two, 1024);
+                assert_eq!((report.wrong, report.unknown, report.given_up), (0, 0, 0), "{report:?}");
+                let without = edges(back, two, START_S + 60);
+                assert!(without.keys().all(|k| k.0 == Kind::Answered as u8 || !go.contains(&k.1)), "a trace of an erased device");
+                assert_eq!(of_others(&without, &go), of_others(&before, &go));
+            }
+            cuts += 1;
+            if whole {
+                break;
+            }
+            // each of the first steps, then every seventh: the Conductor's own test cuts at every write
+            cut += if cut < 12 { 1 } else { 7 };
+        }
+        assert!(cuts > 12);
+        println!("devices {go:?}: {cuts} cuts in {cut} steps, {} places of their own", own.len());
+    }
 
     // a disk that is too small for the scanner: what lay apart went first, the store says so, and nobody else lost anything
     let mut small = store(&all, pages(&h, false) + pages(&h, true) - 3);
@@ -523,7 +762,7 @@ fn after_a_restart_the_graph_says_the_same() {
     assert!(pages(&small, true) < pages(&h, true));
     let of_scanner = |rows: &[Known]| rows.iter().filter(|r| r.1 == SCANNER).count();
     assert!(of_scanner(&small.table.rows()) < of_scanner(&was) - 100, "the places that only the scanner used went with its events");
-    let (report, above) = refill(&mut small, back, two, None, 1024);
+    let (report, above) = refill(&mut small, back, two, 1024);
     assert_eq!((report.wrong, report.unknown, report.given_up), (0, 0, 0));
     assert!(above > 0, "the store says that something has gone");
     let quiet = |e: &Edges| calm(e).into_iter().filter(|(k, _)| k.0 != Kind::Answered as u8 && k.1 != PORTS).collect::<Edges>();
