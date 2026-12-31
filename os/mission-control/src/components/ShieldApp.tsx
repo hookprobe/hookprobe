@@ -205,6 +205,17 @@ const ShieldLive: Component<{ d: DnsLive }> = (props) => {
   const blocked = () => (c()['blocked'] ?? 0) + (c()['blocked-cname'] ?? 0) + (c()['tcp53-refused'] ?? 0);
   const bypassers = () => props.d.clients.filter((x) => x.bypass > 0);
   const l = () => props.d.lists;
+  const [find, setFind] = createSignal('');
+  const [blockedOnly, setBlockedOnly] = createSignal(false);
+  const shown = createMemo(() => {
+    const q = find().trim().toLowerCase();
+    return props.d.recent.filter((r) => {
+      if (blockedOnly() && !isBlock(r.verdict)) return false;
+      if (!q) return true;
+      const device = named(holderAt(devices(), r.client, r.ts).device)?.name ?? '';
+      return [r.name, device, r.client].some((v) => v.toLowerCase().includes(q));
+    });
+  });
   return (
     <div class="shield-grid">
       <div class="l0-grid-3" aria-label="Shield at a glance">
@@ -275,9 +286,35 @@ const ShieldLive: Component<{ d: DnsLive }> = (props) => {
       </div>
 
       <Panel title="Recent lookups">
+        <label class="l0-label" for="shield-find">Find a name, device or address</label>
+        <div class="shield-add-row">
+          <input
+            id="shield-find"
+            class="shield-add-input"
+            type="search"
+            value={find()}
+            onInput={(e) => setFind(e.currentTarget.value)}
+            autocomplete="off"
+            spellcheck={false}
+          />
+          <button
+            class={`hp-btn${blockedOnly() ? ' hp-btn--primary' : ''}`}
+            onClick={() => setBlockedOnly(v => !v)}
+            aria-pressed={blockedOnly()}
+          >
+            <Show when={blockedOnly()}>
+              <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M20 6 9 17l-5-5" />
+              </svg>
+            </Show>
+            Blocked only
+          </button>
+        </div>
         <Show when={props.d.recent.length > 0} fallback={<div class="shield-empty">The query log is empty.</div>}>
+          <Show when={shown().length > 0} fallback={<div class="shield-empty" role="status">No lookup matches.</div>}>
           <ul class="shield-list" aria-label="Recent DNS queries, newest first">
-            <For each={props.d.recent}>
+            <For each={shown()}>
               {(r) => (
                 <li class={`shield-list-row${isBlock(r.verdict) ? ' shield-cat-row--threat' : ''}`}>
                   <span class="shield-domain">{r.name}</span>
@@ -291,6 +328,10 @@ const ShieldLive: Component<{ d: DnsLive }> = (props) => {
               )}
             </For>
           </ul>
+          </Show>
+          <div class="shield-scope-note">
+            Shown: {shown().length.toLocaleString()} of {props.d.recent.length.toLocaleString()}. These are the latest lookups the device sent, not everything it ever saw.
+          </div>
         </Show>
       </Panel>
 
