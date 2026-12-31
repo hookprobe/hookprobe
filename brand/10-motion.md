@@ -180,7 +180,7 @@ less open than a small thing invites, so that the small parts read as parts. A s
 | In the light `bench` | Its one job |
 |---|---|
 | The lamp `behind` | An edge of light on every part, and a soft sheen on the lid of the processor. It stands exactly behind the device as the camera sees it, and higher than the angle at which the lid would mirror it into the lens: lower, and the lid is white |
-| The far wall | The dark is navy and not black, and the table has something to mirror |
+| The far wall | The dark is navy and not black, and the table has something to mirror. A far view takes the height `tall`: from far away the table mirrors nothing of a low wall, and is black |
 | The table | The table under the device. It mirrors the far wall, so the device does not hang in black |
 | The dot before it is lit | Too small to be seen. The device has no such part, so the dot is not there before it is lit |
 | The lit dot | The one warm light, on the lid of the processor. It is our sign, and no lamp of the device. A small lamp above it lights the parts beside it; no camera and no mirror sees that lamp, they see the dot. Heights are above the lid |
@@ -194,12 +194,13 @@ taken away mirrors nothing and lights nothing. [`map-to-table`](records/techniqu
 is cut on the lit dot, and comes out at the device in `bench`. The dot keeps its place in the picture through all three cuts, and at the match cut also its width.
 The near view of the device is the tested one, and the field comes to it: the cameras of the other shots are turned until the dot stands where the cut needs it.
 
-`bench` was made for near views, and its far wall is low. From far away the camera stays low, 8 degrees above the lid with a long lens, so that the table still
-mirrors the wall. From higher the table is black. A higher wall would change the tested near view, so it is the operator's decision.
+`bench` was made for near views, and its far wall is low: from far away the table mirrors nothing of it and is black. So the light has a second height for
+that wall, `tall`, for a far view. `map-to-table` shows the low wall in its near shot and the tall one in its last shot, where the camera stands 16 degrees
+above the lid with a long lens. A near view is drawn as before: the low wall is the only one there.
 
 The numbers are `light` in [`motion.json`](motion.json), and [`film_light.py`](../tools/brand/film_light.py) builds the scene from them. An example of the
 [library](11-motion-library.md) names its light, and `library.py render` draws it that way: [`one-light-at-night`](records/techniques/one-light-at-night.json) is the first one, [`device-at-night`](records/techniques/device-at-night.json) the second, and [`map-to-table`](records/techniques/map-to-table.json) has both lights.
-A picture costs about 7 seconds at 1920 by 1080 in `night` and about 5 in `bench`, on the graphics chip, so ten seconds of film take 37 or 27 minutes, and 33 in both lights. The operator saw one still of `night` on 2026-12-30 and asked for it to be built in, then saw the test film and said that it fits. The same day the operator saw one still of `bench`, asked for it to be built in, and said of its test film that it fits. On 2026-12-31 the operator saw six stills of the three cuts of `map-to-table`, asked for it to be built in, and said of its test film that it fits.
+A picture costs about 7 seconds at 1920 by 1080 in `night` and about 5 in `bench`, on the graphics chip, so ten seconds of film take 37 or 27 minutes, and 35 in both lights. The operator saw one still of `night` on 2026-12-30 and asked for it to be built in, then saw the test film and said that it fits. The same day the operator saw one still of `bench`, asked for it to be built in, and said of its test film that it fits. On 2026-12-31 the operator saw six stills of the three cuts of `map-to-table`, asked for it to be built in, and said of its test film that it fits. The same day the operator saw the last picture of that film three ways and chose the one with the taller far wall and the camera higher.
 No film that is drawn with it is approved, and an example that the operator approved before is drawn as before.
 
 **What the numbers do not say**
