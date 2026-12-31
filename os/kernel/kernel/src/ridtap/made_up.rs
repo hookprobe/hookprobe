@@ -92,7 +92,7 @@ impl Line {
         l.frame(0x0A, 0x09, &hardware);
         let mut list = [0u8; 8 + 4 * 12];
         (list[4], list[5]) = (1, 4);
-        for s in list[8..].chunks_exact_mut(12) {
+        for s in list[8..].as_chunks_mut::<12>().0 {
             (s[2], s[8]) = (carrier, 7);
         }
         l.frame(0x01, 0x35, &list);
