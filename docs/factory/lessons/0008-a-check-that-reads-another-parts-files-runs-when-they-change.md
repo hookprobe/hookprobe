@@ -1,7 +1,7 @@
 ---
 id: 0008
 title: A check that reads files of another part must run in the pull requests that change those files
-status: candidate
+status: active
 date: 2026-12-31
 paths:
   - tools/ci/pr_scope.py

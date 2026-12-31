@@ -1,7 +1,7 @@
 ---
 id: 0006
 title: Show one still in the final light and wait for a yes before a film or a look is built
-status: candidate
+status: active
 date: 2026-12-31
 paths:
   - brand/films/**

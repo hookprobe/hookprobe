@@ -1,7 +1,7 @@
 ---
 id: 0007
 title: A fact in a work item is read in the function that does it, and the item names that function
-status: candidate
+status: active
 date: 2026-12-31
 paths:
   - docs/factory/backlog.json
