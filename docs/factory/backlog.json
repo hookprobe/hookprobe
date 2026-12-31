@@ -237,6 +237,62 @@
       "api": [{"path": "/api/lan-access", "file": "os/kernel/kernel/src/http.rs", "keys": ["counts", "allowed_by_owner", "allowed_by_policy", "exception_refused_by_guardrail"]}]
     },
     {
+      "id": "protect-refused-frames",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "Protect: what the device refused before any rule of yours",
+      "source": {"file": "docs/architecture/MissionControl.md", "ref": "6. Protect"},
+      "after": [],
+      "build": "The device counts the frames that it refuses at the door, and no screen shows it. /api/health has them in `inspection` (the meaning of each key stands beside its name in os/kernel/kernel/src/inspstats.rs). Add one read-only card to Protect, Enforcement & isolation, below \"Traffic between your own devices\" and built in the same way: a store file that reads the object from the shared health read, and a component with a table of rows.",
+      "accept": [
+        "First three rows: refused on the way out (`ids_drop_out`), refused on the way in (`ids_drop_in`), and sender used an address it was not given (`bind_drop`).",
+        "Then: address request with somebody else's hardware address (`chaddr_spoof`), unasked announcements of the internet gateway's address (`gw_claims`), and broken-up packets refused (`frag_drop` and `out_frag_drop` added).",
+        "The sentence for `gw_claims` says that the device learned nothing from them, and that the gateway itself can send one, too.",
+        "Each row has one plain sentence that says what it means. For `ids_drop_in` it says that traffic from an address on hold counts here too. No row says \"attack\": a count above zero can have a harmless cause.",
+        "The card says that the counts are for IPv4, begin again when the device starts, and are kept only while the device is the access point.",
+        "A count that the device does not report reads \"not reported\", never zero. A sum is shown only when both of its counts are reported. On a device without `inspection` the card says that it is not reported.",
+        "No second request to /api/health and no timer is added. The card changes nothing on the device."
+      ],
+      "paths": ["os/mission-control/src/components/RefusedFrames.tsx", "os/mission-control/src/components/ProtectApp.tsx", "os/mission-control/src/store/inspection.ts", "os/mission-control/src/store/health.ts"],
+      "api": [{"path": "/api/health", "file": "os/kernel/kernel/src/http.rs", "keys": ["inspection", "ids_drop_out", "ids_drop_in", "chaddr_spoof", "gw_claims", "out_frag_drop"]}]
+    },
+    {
+      "id": "tls-name-cut",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "Observe and My Network: say when a server name is not complete",
+      "source": {"file": "docs/architecture/MissionControl.md", "ref": "3. Observe"},
+      "after": [],
+      "build": "The device keeps the first 64 characters of the server name that a TLS connection asks for. /api/tls says with `sni_cut` (true or false) that the name was longer. Today a cut name looks like a complete one, and somebody may look up or block the wrong name. Mark it.",
+      "accept": [
+        "With `sni_cut` true, the name is followed by three dots (an ellipsis) in the sentence on Observe, in its details, and in the device's list of names on My Network.",
+        "In the details on Observe a second line says: \"The name is longer. The device keeps its first 64 characters.\"",
+        "Two names that are the same up to the cut stay one entry in the device's list, as today.",
+        "With `sni_cut` false, or on a device that does not send it, everything reads as today.",
+        "No request and no timer is added."
+      ],
+      "paths": ["os/mission-control/src/store/tlsLive.ts", "os/mission-control/src/components/ObserveApp.tsx", "os/mission-control/src/components/NetworkLive.tsx"],
+      "api": [{"path": "/api/tls", "file": "os/kernel/kernel/src/http.rs", "keys": ["sni_cut"]}]
+    },
+    {
+      "id": "lan-ports-refused",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "Protect: a cable and the Wi-Fi with the same hardware address",
+      "source": {"file": "docs/architecture/MissionControl.md", "ref": "6. Protect"},
+      "after": ["protect-refused-frames"],
+      "build": "When a frame on the network cable carries the hardware address of a device that is on the Wi-Fi at this moment, the device refuses it: somebody could draw that device's traffic to the cable. /api/health counts it in `lan_ports` as `refused_station_mac`, and `moved_to_wifi` counts the devices that really moved from the cable to the Wi-Fi. No screen shows either. Add them to the card \"Traffic between your own devices\".",
+      "accept": [
+        "Two more rows under the three of today: refused on the cable because the address is in use on the Wi-Fi (`refused_station_mac`), and moved from the cable to the Wi-Fi (`moved_to_wifi`).",
+        "The first row's sentence says both: this can be a copied hardware address, and it can also be a computer that is connected with a cable and with Wi-Fi under one address.",
+        "`wired_now` is not shown: a device that was unplugged stays in that count.",
+        "A count that the device does not report reads \"not reported\", never zero.",
+        "No request and no timer is added."
+      ],
+      "paths": ["os/mission-control/src/components/LanBetweenDevices.tsx", "os/mission-control/src/store/lanRelay.ts", "os/mission-control/src/store/health.ts"],
+      "api": [{"path": "/api/health", "file": "os/kernel/kernel/src/http.rs", "keys": ["lan_ports", "refused_station_mac", "moved_to_wifi"]}]
+    },
+    {
       "id": "new-devices-setting",
       "state": "hold",
       "title": "My Network: change what happens to new devices, with a preview",
@@ -282,7 +338,7 @@
       "title": "Draw the evidence graph of the device",
       "source": {"file": "docs/adr/0089-evidence-graph-and-service-contracts.md", "ref": "D1. One graph"},
       "owner": "homepods (kernel)",
-      "reason": "/api/graph and /api/svcdeps exist only in bench builds, not in the shipping image, so a screen would have nothing to read."
+      "reason": "The graph is in the shipping image since 2026-12-30, and Mission Control says in sentences what it holds (NetworkHistory, SignIns). A drawing of it needs a design first, and /api/svcdeps is still in bench builds only."
     },
     {
       "id": "rule-builder",
