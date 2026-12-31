@@ -641,7 +641,7 @@ mod tests {
     /// has to pick its addresses.
     fn apart(key: Key, class: Class, from: u32, n: usize) -> Vec<u32> {
         let (mut taken, mut out) = ([false; POSITIONS], Vec::new());
-        for number in from.. {
+        for number in from..from + 1_000_000 {
             let place = place_of(&key, class, &address(class, number).1);
             if !taken[place] {
                 taken[place] = true;
@@ -651,6 +651,7 @@ mod tests {
                 }
             }
         }
+        assert_eq!(out.len(), n, "the addresses do not spread over the places");
         out
     }
 

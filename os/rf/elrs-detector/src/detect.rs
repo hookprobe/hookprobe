@@ -409,6 +409,18 @@ mod tests {
         assert_eq!(plan.channel_of(plan.stop_hz + 2_000_001, 2_000_000), None);
     }
 
+    #[test]
+    fn the_first_and_the_last_channel_reach_as_far_out_as_the_tolerance() {
+        for plan in DOMAINS.iter() {
+            let last = plan.channels - 1;
+            for tol in [0, 1, 50_000] {
+                let (low, high) = (plan.start_hz - tol as u64, plan.stop_hz + tol as u64);
+                assert_eq!((plan.channel_of(low, tol), plan.channel_of(high, tol)), (Some(0), Some(last)), "{} {tol}", plan.name);
+                assert_eq!((plan.channel_of(low - 1, tol), plan.channel_of(high + 1, tol)), (None, None), "{} {tol}", plan.name);
+            }
+        }
+    }
+
     // ---- the hop cadence ----
 
     #[test]
