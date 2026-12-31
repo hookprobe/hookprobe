@@ -33,7 +33,7 @@ export default async function (t) {
     await go(path, 1500);
   };
   const full = { sessions: [
-    sess('1a2b3c4d', { did: [{ action: 'isolate', target: '192.168.1.31', result: 'done', count: 1, last: T0 + 500 }] }),
+    sess('1a2b3c4d', { did: [{ action: 'isolate', target: '192.168.1.31', result: 'done', count: 1, last: T0 + 500 }, { action: 'rule', target: null, result: 'refused', count: 2, last: T0 + 400 }] }),
     sess('00000002', { ended: true, from: [place('192.168.1.21', null), place('198.51.100.7', null, false)] }),
   ], refused: [{ address: '192.168.1.44', device: null, count: 12, first: T0, last: T0 + 9, clock: true }], complete: true };
 
@@ -46,6 +46,7 @@ export default async function (t) {
   const a = card.locator('[data-session="1a2b3c4d"]'), b = card.locator('[data-session="00000002"]');
   ok(await seen(a, 5000) && asked.join() === '', 'the latest sessions are asked for once');
   ok(await vis(a.locator('[data-row]', { hasText: 'From Kitchen tablet (192.168.1.20)' })) && await vis(a.locator('[data-row]', { hasText: 'Isolated 192.168.1.31' })), 'from where, and what was done');
+  ok(await vis(a.locator('[data-row]', { hasText: 'Refused: changed a rule, 2 times' })), 'an action that the device refused is listed as refused');
   ok(await vis(b.locator('[data-moved]', { hasText: 'Used from 2 places.' })) && (await a.locator('[data-moved]').count()) === 0, 'a session used from two places says so, the other does not');
   ok(await vis(b.locator('[data-row]', { hasText: '198.51.100.7, outside this network' })), 'an outside address is said to be outside');
   ok(await vis(card.locator('[data-refused]', { hasText: '12 refused sign-ins from 192.168.1.44' })), 'refused sign-ins, with their number');

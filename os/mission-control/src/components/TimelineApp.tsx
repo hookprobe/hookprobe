@@ -127,7 +127,7 @@ const TimelineApp: Component = () => {
             <div class="l0-card">
               <h2 style={{ margin: 0, 'font-size': '16px' }}>Send it somewhere</h2>
               <p class="l0-card-sub">Get alerts on your phone or in your own system through a webhook (ntfy, Gotify or JSON).</p>
-              <div class="l0-card-foot"><a class="hp-btn" href="/admin/identity">Set up alerts</a></div>
+              <div class="l0-card-foot"><a class="hp-btn" href="/automate/playbooks">Set up alerts</a></div>
             </div>
           </aside>
         </div>

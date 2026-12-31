@@ -5,7 +5,7 @@
  */
 import { createSignal } from 'solid-js';
 import { fetchJson, type DetectionsResponse, type DevicesResponse } from './api';
-import { actionsView, refreshActions, refusal, runAction } from './actions';
+import { ISOLATE_MEANS, actionsView, refreshActions, refusal, runAction } from './actions';
 import { approve } from './approve';
 import { proposalsFromDevice, approval, actionFor, type Proposal } from './proposal.ts';
 
@@ -54,7 +54,7 @@ export async function approveProposal(p: Proposal, ttlS: number): Promise<string
   const mins = Math.round(ttlS / 60);
   const a = await approve({
     title: `${what} for ${mins} min?`,
-    body: `Proposed by the device's rule table (rules ${p.rules_ver}, ${p.reason_code}). It ends by itself after ${mins} min and can be ended sooner. Recorded in the audit log as "${body.reason}".`,
+    body: `Proposed by the device's rule table (rules ${p.rules_ver}, ${p.reason_code}). It ends by itself after ${mins} min and can be ended sooner. ${isolate ? ISOLATE_MEANS : ''}Recorded in the audit log as "${body.reason}".`,
     confirm: isolate ? 'Isolate' : 'Hold',
     ...(isolate ? { key: {} } : {}),
   });

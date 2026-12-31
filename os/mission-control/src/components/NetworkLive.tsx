@@ -127,7 +127,7 @@ const NetworkLive: Component<{ path?: string }> = (props) => {
       <main class="l0-main l0-main--wide" aria-label="My Network">
         <PageHeader
           title="My Network"
-          status={<>{rows().length} device{rows().length === 1 ? '' : 's'} known to this device · {active()} with a live lease · grouped by the policy in your signed DEVICES.TXT</>}
+          status={<>{rows().length} device{rows().length === 1 ? '' : 's'} known to this device · {active()} with a live lease · grouped by zone</>}
           segmentsLabel="View"
           segments={[
             { label: 'Zones', href: '/network/zones', active: view() === 'zones' },

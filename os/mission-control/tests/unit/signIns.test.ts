@@ -31,9 +31,9 @@ test('what is missing is not guessed', () => {
 });
 
 test('the other sentences', () => {
-  const s = one({ from: [...S.from, { address: '198.51.100.7', device: null, local: false, last: 5 }], did: [{ action: 'acknowledge', target: 'inc:heqk:10.0.0.7', result: 'done', count: 2 }, { action: 'rule', target: null, result: 'no_right', count: 1 }] });
+  const s = one({ from: [...S.from, { address: '198.51.100.7', device: null, local: false, last: 5 }], did: [{ action: 'acknowledge', target: 'inc:heqk:10.0.0.7', result: 'done', count: 2 }, { action: 'rule', target: null, result: 'refused', count: 1 }, { action: 'isolate', target: '10.0.0.9', result: 'no_right', count: 1 }] });
   assert.equal(placeText(s.from[1]), '198.51.100.7, outside this network');
-  assert.deepEqual(s.did.map(actText), ['Acknowledged the incident of 10.0.0.7, 2 times', 'Refused, no right to do it: changed a rule']);
+  assert.deepEqual(s.did.map(actText), ['Acknowledged the incident of 10.0.0.7, 2 times', 'Refused: changed a rule', 'Refused: isolated 10.0.0.9']);
   assert.match(movedText(s), /^Used from 2 places\./);
   assert.equal(movedText(one({})), '');
   assert.equal(refusalText({ address: '', device: '', count: 1, last: 0 }), 'One refused sign-in from a place this device no longer knows');
