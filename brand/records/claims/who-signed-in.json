@@ -1,0 +1,13 @@
+{
+  "id": "who-signed-in",
+  "state": "review",
+  "claim": "Mission Control shows who signed in, from which address and which actions they took, up to seven days back.",
+  "status": "Tested in QEMU",
+  "evidence": [
+    {"file": "os/kernel/tools/mc-e2e.sh", "ref": "\\[P-graphaccess\\] PASS", "shows": "qemu"},
+    {"file": "os/kernel/tools/mc-e2e.sh", "ref": "GET /api/graph/access?target=: the session that blocked an address", "shows": "qemu"}
+  ],
+  "checked": "2026-12-31",
+  "never": ["a complete audit log", "the record survives a restart"],
+  "about": "Mission Control"
+}
