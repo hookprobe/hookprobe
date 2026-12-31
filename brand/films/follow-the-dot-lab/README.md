@@ -127,7 +127,7 @@
 | **Voice** | As in scene 1 |
 | **Assets** | The dot grid |
 | **Tool** | Blender |
-| **Truth** | A picture for an idea. [`port-scan-detection`](../../records/claims/port-scan-detection.json), [`enforcement-in-view`](../../records/claims/enforcement-in-view.json) |
+| **Truth** | A picture for an idea. [`port-scan-detection`](../../records/claims/port-scan-detection.json), [`holds-with-time-left`](../../records/claims/holds-with-time-left.json) |
 
 ## The passages
 

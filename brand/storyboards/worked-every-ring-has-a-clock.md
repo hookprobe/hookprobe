@@ -6,7 +6,7 @@
 
 **State: a storyboard, proposed on 2026-12-31.** There is no film project, no rough film and no approval. The operator sees the idea first.
 
-**Status to show in the film:** "Works in QEMU. Not yet run on hardware." for the list with its times (`enforcement-in-view`). That a device can be held and let go again is proven
+**Status to show in the film:** "Works in QEMU. Not yet run on hardware." for the list with its times (`holds-with-time-left`). That a device can be held and let go again is proven
 on hardware (`hold-a-device`).
 
 This film has no attack. Three devices are held when it begins, and a person decided each of the three. It is about what happens to a hold afterwards.
@@ -42,8 +42,8 @@ Forty-five seconds, thirty pictures a second. There is no `door`, no `floors` an
 |---|---|---|---|---|
 | 1 | `night` | 0 to 4 | illustration | `brand/09-channels.md` |
 | 2 | `arrival` | 4 to 11 | illustration | `hold-a-device` |
-| 3 | `method` | 11 to 24 | architecture | `enforcement-in-view`, `os/kernel/kernel/src/actions.rs:Kind`, `os/kernel/kernel/src/actions.rs:MAX_TTL_S` |
-| 4 | `screen` | 24 to 31 | footage | `enforcement-in-view`, `console-on-the-device`, `os/mission-control/src/components/App.tsx` |
+| 3 | `method` | 11 to 24 | architecture | `holds-with-time-left`, `os/kernel/kernel/src/actions.rs:Kind`, `os/kernel/kernel/src/actions.rs:MAX_TTL_S` |
+| 4 | `screen` | 24 to 31 | footage | `holds-with-time-left`, `console-on-the-device`, `os/mission-control/src/components/App.tsx` |
 | 5 | `decision` | 31 to 38 | architecture | `hold-a-device`, `os/kernel/kernel/src/actions.rs:MIN_TTL_S` |
 | 6 | `ending` | 38 to 45 | illustration | `no-account-no-cloud` |
 

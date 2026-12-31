@@ -178,7 +178,7 @@
    "kind": "illustration",
    "proof": [
     "port-scan-detection",
-    "enforcement-in-view"
+    "holds-with-time-left"
    ],
    "shows": "The dot is amber again. The red point stands beside it, and an amber ring closes around it",
    "place": "The field from the beginning",

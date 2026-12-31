@@ -1,6 +1,7 @@
 {
   "id": "holds-with-time-left",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3438", "seal": "944c5184bbd50167"},
   "claim": "Mission Control lists every device you isolate and every address you hold, with the time left.",
   "status": "Tested in QEMU",
   "evidence": [
