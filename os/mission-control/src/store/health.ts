@@ -11,7 +11,7 @@ import { setWifiDriver, parseWifiDriver, setWifiSelfHeal, parseWifiSelfHeal } fr
 import { setDeviceCert, parseDeviceCert } from './deviceCert';
 import { setLanRelay, parseLanRelay } from './lanRelay';
 import { setInspection, parseInspection } from './inspection';
-import { setDeviceHealth,parseDeviceHealth, setDeviceHardware, parseDeviceHardware } from './deviceHealth';
+import { setDeviceHealth, parseDeviceHealth, setDeviceHardware, parseDeviceHardware } from './deviceHealth';
 
 const MODES: readonly DeployMode[] = ['standalone', 'cloud-linked', 'self-hosted'];
 let once: Promise<void> | null = null;

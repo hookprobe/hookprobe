@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 /**
  * RefusedFrames — Protect, Enforcement & isolation: what the device refused before any owner rule
  * (`/api/health` `inspection`). Read only; the shared health read keeps it current.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 /**
  * inspection — the refusal counters of `/api/health` `inspection` (os/kernel/kernel/src/inspstats.rs, written by
  * http.rs), fed by store/health.ts. A field that is undefined was not reported.
