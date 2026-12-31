@@ -1,6 +1,6 @@
 # Follow the packet: audit, gaps and proposal
 
-- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: eighteen passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375, #3378, #3388, #3401, #3404, #3418, #3422, #3433), and the nineteenth is the pass of 2026-12-31 on two records of one address. Nothing in `os/kernel` or `os/neuro` is changed.
+- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: nineteen passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375, #3378, #3388, #3401, #3404, #3418, #3422, #3433, #3443), and the twentieth is the pass of 2026-12-31 on the connection of a detection's frame. Nothing in `os/kernel` or `os/neuro` is changed.
 - **Date:** 2026-12-29. Written against `main` at `e76ad0221`.
 - **Governs:** the "Follow the packet" page (`/investigate/trace`). It extends [ADR 0089](../adr/0089-evidence-graph-and-service-contracts.md) and does not replace any part of it.
 - **Kernel work:** asked for separately in [follow-the-packet-kernel-request.md](follow-the-packet-kernel-request.md).
@@ -42,7 +42,7 @@ total `nat_tx_fail`), traffic between two inside devices as a connection, and an
 | Detection joined to its connection | Address and port match, a guess | Protocol, source port, flow id on a detection | Kernel (K2) |
 | "Allowed" as a recorded decision | A NAT row exists only after the checks pass | The device saying so | Kernel (K3) |
 | Send failed | `nat_tx_fail` total | A bit per connection | Kernel (K4) |
-| From one device to others that share something with it | `/api/evidence/graph`, asked for each chosen address or rule | Done on the page (section 3.4). Still missing: class and time on the links; who else used an address **or its name** | Mission Control (done); Kernel (K6, K7) |
+| From one device to others that share something with it | `/api/evidence/graph`, asked for each chosen address or rule | Done on the page (section 3.4). Still missing: class and time on the links (K6). Who else used an address **or its name** is answered by the network history card since #3449 | Mission Control (done); Kernel (K6) |
 | An IPv6 source by its address | A number of the device's own in its place, and the hardware address of an IPv6-only device until a restart | The address, or its /64 | Kernel (K8) |
 | A detection that keeps its number | The time of the record, exact to the millisecond | A number that a restart does not give out again | Mission Control finds the record by what it says (done); Kernel (K8) |
 | The same traffic seen at two points | Nothing | Second observation point, a match rule | Conductor (P2) |
@@ -133,7 +133,7 @@ sure the device is, and that the same rule on two devices does not mean they tal
 | Question | Command | On the page |
 |---|---|---|
 | What did this device have to do with this address before? | `CMD_EXPLAIN`, `GET /api/graph/explain` (A4) | On the page: the "Network history" card, for a detection, where the device states `graph_explain`. The device can name its own devices only, so for a source on the internet, and for a record from before the last restart, the card says that nothing was looked up |
-| Who else used this address or name? | `CMD_USERS` (format 0.11), no route yet | Waits for the route (K7). **It has to ask for the name too:** in 34 % of the cases nobody else used the address, but another device had asked for the name. Until then "Other traffic to this address" says that a service can have several addresses |
+| Who else used this address or name? | `GET /api/graph/users` (#3441, K7), over `CMD_USERS` (format 0.11) | Done by the kernel side (#3449): a button under each address of the network history card, which the trace page shows. **It asks for the name too:** in 34 % of the cases nobody else used the address, but another device had asked for the name. "Other traffic to this address" still says that a service can have several addresses |
 | When exactly, and more than 7 days back? | The event store HSDE (A6) | Later. Nothing of it is in heqk |
 
 ### 3.5 What the page can say today, honestly
@@ -220,7 +220,7 @@ embedded page.
 | Stage | Content | Needs |
 |---|---|---|
 | P0 | Page, contract, demo journeys, entry points, linked evidence from the shipping route | Nothing. Done |
-| P1 | Who else used this address or name, with first and last time | `CMD_USERS` is built on the host (K-NIR), and the graph server is in the image. Only the route is missing (K7): agreed by the kernel side on 2026-12-30, next in line for the graph |
+| P1 | Who else used this address or name, with first and last time | `CMD_USERS` is built on the host (K-NIR), and the graph server is in the image. The route is built (K7, #3441), and the kernel side put a button for it under each address of the network history card (#3449). It shows how often and the last time, not the first |
 | P2 | Interface, translation, decision and failed send per connection | Kernel request K1 to K5. K2 is built on the kernel side and not in `main` yet; K1 and K4 are agreed. K3 and K5 are answered: a row does not mean "allowed", and a row is not one connection, so both need marks on the row. All four come with one speed test on the CM5, with no date |
 | P3 | The same traffic at two points | A second observation point and a match rule |
 
@@ -543,6 +543,51 @@ there when the detection was made. An incident is the device's own grouping, one
 detection from it (`incident_of`), so after a restart one incident can hold the detections of two devices; the page does not
 change what the device groups. Not tried on a device.
 
+**Twentieth pass, 2026-12-31:** a detection is joined to the connection of the frame that raised it. The kernel side built K2
+(#3441): a detection carries `proto`, and `src_port` "when it is about the sender". The ninth pass waited with both until
+the source could be read. Read now, in `events.rs`, `packet.rs`, `mcstate.rs` and `nat.rs`:
+
+- **Protocol and port are those of one frame,** the one being classified when the rule fired (`set_flow`, in
+  `classify_tiers_n`). A rule that names another destination than the frame's says no connection (`set_ctx` clears it), and a
+  record listed again after a restart has neither. A missing key is not said.
+- **The source port is written only for the sender of that frame,** and only for TCP and UDP whose ports could be read
+  (`push_hit`, `has_l4_ports`). So TCP or UDP with no port means that the record is about another address than the sender's,
+  or that the ports could not be read.
+- **A row of the connection table is one for each port of a device,** and shows the first place that port sent to
+  (`lookup_or_alloc`; `for_each_flow`, `remotes[0]`). So address, protocol and source port find one row, and its destination
+  has to be compared.
+
+| The detection says | Before | Now |
+|---|---|---|
+| Protocol and source port | Joined to the connection closest in time among those to the same address and port: with three, often another one | The row of that port and protocol, when it shows the same destination and began before the detection: "A connection with the same protocol, addresses and ports is in the connection table." |
+| The same, and the port's row shows another destination | Joined to another connection to the same place, or to none | No join: "The connection table has a row for the same port of the device, with another destination: a row is one for each port of a device and shows the first place that port sent to." |
+| TCP or UDP, and no source port | Joined as in the first row | No join: "It names the protocol and no source port, so the page cannot tell which connection it was." |
+| A ping, or another protocol without ports | Joined to any row to that address without a port, a ping or not | A ping to a ping: "A ping from the same device to the same address is in the connection table." |
+| Nothing | By address and port, the closest in time | The same |
+
+The join stays the page's own: Inferred, drawn dashed, with "probably", and nothing after it is called observed. The device
+gives a detection no number of its connection, so the sentence still ends "The device does not say that it is the same
+traffic." What the record says itself is shown as its own: the header has the protocol without "if it is the same connection"
+and the source with its port, and the detection's box has "Protocol" and "Source port". The list of what to follow can be
+narrowed by protocol for a detection that names one.
+
+Two more answers of the same change on the kernel side:
+
+- `/api/graph/explain` says `mac` beside `device`. A device that is named and has no number in the graph was read as "The
+  device cannot tell which device on this network this was". The card now shows the device's own sentence for it ("no network
+  history kept for this period"), and the first sentence only when `mac` is null.
+- A rule whose source is no address now answers with the rule alone, and no longer with an address that does not exist (K8
+  part 3). By the source such a rule never links an address, so the page goes on offering no linked evidence from a detection
+  that names no address: there is none to show. The request said the page would ask again; reading the source showed that it
+  need not.
+
+`truncated` and `now_s`, which the page reads since the ninth pass, are now pinned to the lines that write them.
+
+What it does not do. It does not read `GET /api/graph/users` (who else at home used an address or its name): the kernel side
+built that into the network history card in a pull request of its own (#3449), and the trace page shows that card. The detection's
+number of its connection (a flow id) is not in the answer, so no join here can be more than Inferred. Not tried on a device:
+only an access point lists connections, and QEMU is none, so the join is tested with mocked answers.
+
 **Changed outside the new files:** `obsLive.refetch` takes an optional row limit (default as before) and
 `detectLive` exports its read. Since the thirteenth pass `detectLive` reads the list for the stream only when the stream names something
 new, for every page that uses it, and `timing.ts` has the function that tells. Since the fourteenth pass the Observe page writes no port
@@ -600,10 +645,16 @@ Eighteenth pass (#3433): 916 browser checks and 25 live checks passed in CI, on 
 stood under the name of the device that has the address now, in the list and in the device's box, and the page did not say that
 it is not known who had the address.
 
-Nineteenth pass, on the build host before its pull request: 155 unit tests and 912 browser checks passed; 10 more need a Python
-package that is missing there and run in CI. The spec of the eighteenth pass has 6 more checks, 14 in all. Against the code
-before, 4 of the 6 fail: a detection from before the lease was called the same source, and the linked evidence put the name of
-the device that has the address now on links from before its lease, without a word about it. Alone the spec passed 8 times of
+Nineteenth pass (#3443): 924 browser checks and 25 live checks passed in CI, on the first run. The spec of the eighteenth pass
+has 6 more checks, 14 in all. Against the code before, 4 of the 6 fail: a detection from before the lease was called the same
+source, and the linked evidence put the name of the device that has the address now on links from before its lease, without a
+word about it. Alone the spec passed 8 times of 8, four at once.
+
+Twentieth pass, on the build host before its pull request, on `main` with the kernel side's change (#3441): 952 browser checks
+passed; 10 more need a Python package that is missing there and run in CI. 158 unit tests passed; the two new ones read lines
+of that change. The new spec `follow-the-packet-frame.mjs` has 9 checks. Against the code before,
+6 of the 9 fail: the detection was joined to the connection that began last and not to the one of its port, a detection with
+TCP and no port was joined all the same, and the record's protocol and port were not shown. Alone the spec passed 8 times of
 8, four at once.
 
 The live spec passes, 10 of 10, on a stand-in that answers and speaks like the kernel source; CI runs it against heqk on a pull request. No check here or in
@@ -611,15 +662,15 @@ CI has a graph that holds a connection or a question: QEMU feeds it none. So the
 `feed.since_s`, are tested with mocked answers only. That `/api/graph` carries `feed.since_s` on heqk is checked by the kernel's own test
 (`mc-e2e.sh`). The two readers of the ninth pass are tested against answers written from the kernel side's description, not against its code.
 
-The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162, the ninth 73 and the tenth 187. The eleventh and the twelfth change no page code; the thirteenth adds 103, the fourteenth 221, the fifteenth 241, the sixteenth 1,137, the seventeenth 451, the eighteenth 162 and the nineteenth 381. The size of the shipping image with them has not been
+The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162, the ninth 73 and the tenth 187. The eleventh and the twelfth change no page code; the thirteenth adds 103, the fourteenth 221, the fifteenth 241, the sixteenth 1,137, the seventeenth 451, the eighteenth 162, the nineteenth 381 and the twentieth 392. The size of the shipping image with them has not been
 measured here; the kernel build in CI checks it against its limit. **The trace page has not been tried on a CM5.** The network
 history card has, on the incident page, by HomePods: it answered on five of five incidents (#3343).
 
 **Open**
 
 1. The kernel request: K1, K3, K4 and K5 wait for one speed test on a CM5, with no date, and parts 1, 2 and 4 of K8 need a design on the
-   kernel side. What is built there has to reach `main`; then the page reads K2 (a join by device, protocol and port, with the destination
-   compared) and asks again for the rules it leaves out today (K8 part 3).
+   kernel side. K2, `truncated`, `now_s` and part 3 of K8 are built there (#3441) and read by the twentieth pass. K7,
+   `GET /api/graph/users`, is built there too, and the network history card reads it (#3449).
 2. The trace page on a CM5, with the operator.
 
 Decided by the brand rules, and open to change by the operator: a block is grey (the request asked for red), and demo data

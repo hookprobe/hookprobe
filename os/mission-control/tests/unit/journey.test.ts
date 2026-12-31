@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { advance, buildJourney, carry, deviceName, docFromDetection, docFromFlow, docFromRefusal, findDetection, fold, follow, isInside, keepFlows, linkedEarlier, linkedName, membersOf, moved, parseRefusals, passes, pickRows, refusalId, seenAt, stamp, start, wayOf, type LiveFacts, type PathDoc, type PathEvent, type Play } from '../../src/store/journey.ts';
+import { advance, buildJourney, carry, deviceName, docFromDetection, docFromFlow, docFromRefusal, findDetection, fold, follow, frameOf, isInside, keepFlows, linkedEarlier, linkedName, membersOf, moved, parseRefusals, passes, pickRows, refusalId, seenAt, stamp, start, wayOf, type LiveFacts, type PathDoc, type PathEvent, type Play } from '../../src/store/journey.ts';
 import { layout } from '../../src/store/journeyLayout.ts';
 import { EARLIER_HOLDER, NAME_BASIS, NEW_LEASE_BETWEEN, holderAt, named, oneHolder } from '../../src/store/deviceNames.ts';
 import { sourceText, standIn } from '../../src/store/sourceName.ts';
@@ -694,4 +694,87 @@ test('follow: a folded gateway loses nothing that came before or after it', () =
   assert.equal(follow(j, membersOf(j, 'dst'), 'up').size, 5, 'the steps inside the gateway are on the way');
   assert.equal(follow(j, membersOf(j, 'group:gateway'), 'up').size, 1);
   assert.equal(follow(j, membersOf(j, 'group:gateway'), 'down').size, 2);
+});
+
+test('a detection is joined to the connection of its frame when the device names protocol and source port', () => {
+  const pass = (o = {}) => det({ rule_id: 1200002, rule_msg: 'Telnet (PASS, signature)', ts: T, ...o });
+  // Three connections of one device to one place. The closest in time is not the one the frame belonged to.
+  const rows = [flow({ id: 'flow:heqk:1:10', ts: T - 30, src_port: 51000 }), flow({ id: 'flow:heqk:2:20', ts: T - 1, src_port: 51001 }), flow({ id: 'flow:heqk:3:30', ts: T - 9, src_port: 51002, proto: 'udp' })];
+  const f = facts({ flows: rows });
+  const joined = (d: ReturnType<typeof det>, ff = f) => { const doc = docFromDetection(d, ff); return { doc, row: doc.related?.find((r) => r.id.startsWith('flow:'))?.id, step: doc.events.find((e) => e.verb === 'probably'), gap: doc.events.find((e) => e.to === 'after') }; };
+
+  assert.deepEqual(frameOf(pass()), { proto: '', port: 0, join: 'unsaid' });
+  assert.deepEqual(frameOf(pass({ proto: 'tcp', src_port: 51000 })), { proto: 'tcp', port: 51000, join: 'ports' });
+  assert.equal(frameOf(pass({ proto: 'tcp' })).join, 'none');
+  assert.equal(frameOf(pass({ proto: 'udp', src_port: 0 })).join, 'none');
+  assert.deepEqual(frameOf(pass({ proto: 'icmp', src_port: 7 })), { proto: 'icmp', port: 0, join: 'protocol' }, 'a ping has no port, whatever the answer carries');
+  assert.equal(frameOf(pass({ proto: 'ip' })).join, 'protocol');
+  assert.equal(frameOf(pass({ src_port: 51000 })).join, 'unsaid', 'a port without a protocol tells nothing');
+
+  // Not said: as before, by address and port, and the closest in time.
+  const loose = joined(pass());
+  assert.equal(loose.row, 'flow:heqk:2:20');
+  assert.match(loose.step!.why, /^A connection from the same device to the same address and port is in the connection table \(3 match; the closest in time is shown\)\. The device does not say that it is the same traffic\.$/);
+  assert.equal(loose.doc.proto, 'tcp, if it is the same connection');
+  assert.equal(loose.doc.source, '10.99.0.7');
+
+  // Said: the row of that port, and it stays a join of this page.
+  const exact = joined(pass({ proto: 'tcp', src_port: 51000 }));
+  assert.equal(exact.row, 'flow:heqk:1:10');
+  assert.equal(exact.step!.evidence, 'inferred');
+  assert.equal(exact.step!.why, 'A connection with the same protocol, addresses and ports is in the connection table. The device does not say that it is the same traffic.');
+  assert.equal(exact.doc.related![0].why, 'Same device, protocol, ports and destination. The device does not link the two.');
+  assert.equal(exact.doc.proto, 'tcp', 'the protocol is the record\'s own word, with no "if"');
+  assert.equal(exact.doc.source, '10.99.0.7:51000');
+  const rule = exact.doc.nodes.find((n) => n.id.startsWith('rule:'))!;
+  assert.deepEqual(rule.facts!.filter(([k]) => k === 'Protocol' || k === 'Source port'), [['Protocol', 'tcp'], ['Source port', '51000']]);
+  assert.equal(buildJourney(exact.doc).steps.some((s, i) => i > 2 && s.evidence === 'observed'), false, 'nothing after the join is called observed');
+  assert.equal(joined(pass({ proto: 'udp', src_port: 51002 })).row, 'flow:heqk:3:30', 'the protocol is compared too');
+
+  // The same port and another protocol, or a port that no row has: no join.
+  for (const o of [{ proto: 'udp', src_port: 51000 }, { proto: 'tcp', src_port: 40000 }]) {
+    const none = joined(pass(o));
+    assert.equal(none.row, undefined);
+    assert.equal(none.gap!.why, 'The detection says the traffic was let through. No connection in the table matches it now.');
+  }
+  // TCP or UDP and no port: the record is about another address than the frame's sender, or the ports could not be read.
+  const blind = joined(pass({ proto: 'tcp' }));
+  assert.equal(blind.row, undefined);
+  assert.equal(blind.gap!.evidence, 'unknown');
+  assert.match(blind.gap!.why, /It names the protocol and no source port, so the page cannot tell which connection it was\.$/);
+  assert.equal(blind.doc.source, '10.99.0.7');
+  // The port's row shows another place: a row is one for each port of a device, and shows the first place it sent to.
+  const moved_ = joined(pass({ proto: 'tcp', src_port: 51000 }), facts({ flows: [flow({ src_port: 51000, ts: T - 30, dst_ip: '198.51.100.4' })] }));
+  assert.equal(moved_.row, undefined);
+  assert.match(moved_.gap!.why, /a row for the same port of the device, with another destination: a row is one for each port of a device and shows the first place that port sent to\.$/);
+  // A row that began after the detection is a later connection on the same port.
+  assert.equal(joined(pass({ proto: 'tcp', src_port: 51000 }), facts({ flows: [flow({ src_port: 51000, ts: T + 60 })] })).row, undefined);
+
+  // A ping is joined to a ping, not to another protocol to the same address.
+  const pings = facts({ flows: [flow({ id: 'flow:heqk:4:40', ts: T - 5, proto: 'ip', src_port: 0, dst_port: 0 }), flow({ id: 'flow:heqk:5:50', ts: T - 50, proto: 'icmp', src_port: 0, dst_port: 0 })] });
+  const ping = joined(pass({ dst_port: 0, proto: 'icmp' }), pings);
+  assert.equal(ping.row, 'flow:heqk:5:50');
+  assert.match(ping.step!.why, /^A ping from the same device to the same address is in the connection table\./);
+  assert.match(joined(pass({ dst_port: 0, proto: 'ip' }), pings).step!.why, /^A connection of the same protocol from the same device to the same address /);
+  assert.equal(joined(pass({ dst_port: 0 }), pings).row, 'flow:heqk:4:40', 'not said: the closest in time, as before');
+
+  // The list to choose from can be narrowed by protocol for a detection that names one.
+  const list = facts({ detections: [pass({ id: 'det:heqk:8', proto: 'tcp', src_port: 51000 }), pass({ id: 'det:heqk:9' })] });
+  assert.deepEqual(pickRows(list, new Map(), { proto: 'tcp' }, T).map((r) => r.id), ['det:heqk:8']);
+  assert.deepEqual(pickRows(list, new Map(), {}, T).map((r) => r.proto), ['tcp', '']);
+
+  // The same in the kernel source, so that a change there is noticed here.
+  const k = (p: string) => readFileSync(new URL(`../../../kernel/${p}`, import.meta.url), 'utf8');
+  const ev = k('kernel/src/events.rs'), pk = k('kernel/src/packet.rs'), mc = k('kernel/src/mcstate.rs'), nat = k('arch-aarch64/src/nat.rs');
+  assert.ok(ev.includes('let sport = if (f >> 24) as u32 == src { (f >> 8) as u16 } else { 0 };'), 'the source port is written only for the sender of the frame');
+  assert.match(ev, /pub fn set_ctx\(dst: u32, dport: u16\) \{[^}]*CTX_FLOW\.store\(0, Ordering::Relaxed\);/, 'a rule that names another destination says no connection');
+  assert.ok(pk.includes('crate::events::set_flow(src, if m.has_l4_ports() { m.src_port } else { 0 }, m.ip_proto);'), 'protocol and port are those of the frame being classified');
+  assert.match(mc, /if d\.proto != 0 \{\s*let _ = write!\(out, ",\\"proto\\":\\"\{\}\\"", proto_name\(d\.proto\)\);\s*\}\s*if d\.sport != 0 \{\s*let _ = write!\(out, ",\\"src_port\\":\{\}", d\.sport\);/, 'a missing key is not said');
+  assert.ok(mc.includes('proto_name(f.proto),'), 'a detection and a connection row name the protocol with the same words');
+  assert.ok(nat.includes('let dst = if e.dnat_to != [0; 4] { e.dnat_to } else { e.remotes[0] };') && nat.includes('if e.dport == 0 && proto != 1 {'), 'a row shows the first place its port sent to');
+  // Two answers of the same change that the page read before their source could be: a cut list says so, and a rule whose
+  // source is no address links none, so a detection that names no address still offers no linked evidence.
+  assert.ok(mc.includes('\\"truncated\\":{},\\"nodes\\":[", 1 + nt + nr + nl, nt + nr + nl, cut);'), 'the answer for an address says whether a list was cut');
+  assert.ok(mc.includes('if !rulecat::src_is_mac_hash(id) && !srcs[..n].contains(&d.src) {') && mc.includes('if d.rule_id != id || d.src == 0 {'), 'a rule whose source is no address names no address');
+  assert.equal(docFromDetection(det({ src_ip: '', dst_ip: '', dst_port: 0 }), facts()).nodes.find((n) => n.id.startsWith('rule:'))!.graphId, undefined);
 });

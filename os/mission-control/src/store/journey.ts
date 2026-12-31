@@ -499,7 +499,31 @@ function outside(row: FlowRow, f: LiveFacts, from: string, firstTs: number | nul
 /** A drop at a limit (ADR 0023): a rate or the device's own resources. A SYN flood ends here too, so it is not called "no attack". */
 const isLimit = (d: DetectionRow, cls?: string) => cls === 'ratelimit_enforced' || d.category === 'resource_shed';
 /** Same addresses and port, and the connection was there when the detection was made (2 s for rounding). Detections outlive a restart. */
-const sameTraffic = (d: DetectionRow, r: FlowRow) => !!d.src_ip && d.src_ip === r.src_ip && d.dst_ip === r.dst_ip && d.dst_port === r.dst_port && r.ts <= d.ts + 2;
+/**
+ * What a detection says of the frame that raised it (K2 of the kernel request). Read in events.rs (`push_hit`), packet.rs
+ * (`classify_tiers_n`) and nat.rs on 2026-12-31: the protocol is that of the frame, and the source port is written only when the
+ * record's source is the frame's sender and the ports could be read. A missing key is not said, and a record listed again after a
+ * restart has neither. A row of the connection table is one for each port of a device, and shows the first place that port sent to.
+ * `ports`: the row of that port can be found. `protocol`: a protocol without ports. `none`: TCP or UDP and no port, so the page
+ * cannot tell which connection it was. `unsaid`: the record names no protocol, and the join is by address and port as before.
+ */
+export type FrameJoin = 'ports' | 'protocol' | 'none' | 'unsaid';
+export const frameOf = (d: Pick<DetectionRow, 'proto' | 'src_port'>): { proto: string; port: number; join: FrameJoin } => {
+  const proto = typeof d.proto === 'string' ? d.proto : '', l4 = proto === 'tcp' || proto === 'udp';
+  const port = l4 && typeof d.src_port === 'number' && d.src_port > 0 ? d.src_port : 0;
+  return { proto, port, join: !proto ? 'unsaid' : !l4 ? 'protocol' : port ? 'ports' : 'none' };
+};
+/** The row of the port that the detection's frame came from, whatever destination the row shows. */
+const samePort = (d: DetectionRow, r: FlowRow) => { const k = frameOf(d); return k.join === 'ports' && d.src_ip === r.src_ip && r.proto === k.proto && r.src_port === k.port && r.ts <= d.ts + 2; };
+const sameTraffic = (d: DetectionRow, r: FlowRow) => {
+  const k = frameOf(d);
+  return !!d.src_ip && d.src_ip === r.src_ip && d.dst_ip === r.dst_ip && d.dst_port === r.dst_port && r.ts <= d.ts + 2
+    && k.join !== 'none' && (k.join === 'unsaid' || (r.proto === k.proto && (k.join !== 'ports' || r.src_port === k.port)));
+};
+const JOIN_WHAT: Record<Exclude<FrameJoin, 'none' | 'unsaid'>, (proto: string) => string> = {
+  ports: () => 'A connection with the same protocol, addresses and ports',
+  protocol: (proto) => (proto === 'icmp' ? 'A ping from the same device to the same address' : 'A connection of the same protocol from the same device to the same address'),
+};
 /** How two records are alike, in words. A ping, and a rule that names no port, have 0 there: no port is then claimed. */
 const sameWords = (who: 'device' | 'source' | 'address', port: number) => (port ? `Same ${who}, destination and port.` : `Same ${who} and destination.`);
 /** Two detections of the same source, destination and port. */
@@ -543,6 +567,7 @@ export function docFromDetection(d: DetectionRow, f: LiveFacts): PathDoc {
   const rule = `rule:${d.rule_id}`;
   const mac = macOf(d);
   const about = namesSource(d);
+  const frame = frameOf(d);
   const src: PathNode = mac ? { id: 'src', kind: 'device', title: whoOf(d, f), sub: 'IPv6 only', facts: [['Hardware address', mac], ['Address', NOT_REPORTED]], graphId: d.src_ip ? `ip:${d.src_ip}` : undefined }
     : about ? sourceNode(d.src_ip, f, d.ts)
       : { id: 'src', kind: 'gap', title: 'No address given', facts: [['Why it is empty', 'This detection names no address. It can be about the device itself and not about traffic.']] };
@@ -552,7 +577,7 @@ export function docFromDetection(d: DetectionRow, f: LiveFacts): PathDoc {
     stop: drop ? (limited ? 'dropped' : 'blocked') : undefined, severity: severityOf(d.severity),
     graphId: about ? rule : undefined,
     facts: [['Decision', r.verdict ? CLASS_TEXT[r.cls ?? 'unknown'] ?? CLASS_TEXT.unknown : NOT_REPORTED], ['Rule', String(d.rule_id)], ['Severity', SEVERITY_TEXT[severityOf(d.severity)]],
-      ['Heading for', target], ['Rule confidence', `${Math.round(d.confidence <= 1 ? d.confidence * 100 : d.confidence)}%`]],
+      ['Heading for', target], ...(frame.proto ? [['Protocol', frame.proto] as [string, string]] : []), ...(frame.port ? [['Source port', String(frame.port)] as [string, string]] : []), ['Rule confidence', `${Math.round(d.confidence <= 1 ? d.confidence * 100 : d.confidence)}%`]],
   }];
   const seen = { id: d.id, ts: d.ts, evidence: 'observed' as const, confidence: null, source: 'Detection record' };
   const events: PathEvent[] = [
@@ -563,7 +588,8 @@ export function docFromDetection(d: DetectionRow, f: LiveFacts): PathDoc {
         : passed ? 'The device recorded that this rule matched and that the traffic was let through.' : 'The device recorded that this rule matched. The record does not say whether the traffic was let through.' },
   ];
   const doc: PathDoc = {
-    format: 'hookprobe.path/1', id: d.id, mode: 'live', title: r.text || `Rule ${d.rule_id}`, proto: 'Not reported', source: mac || sourceText(d.src_ip) || NOT_REPORTED,
+    format: 'hookprobe.path/1', id: d.id, mode: 'live', title: r.text || `Rule ${d.rule_id}`, proto: frame.proto || 'Not reported',
+    source: mac || (frame.port ? place(d.src_ip, frame.port) : sourceText(d.src_ip)) || NOT_REPORTED,
     destination: target, nodes, events, incidentId: incidentOf(d.src_ip, f),
     // Two detections of one address are one source's only when the lease that the address has now covers both.
     related: f.detections.filter((x) => x.id !== d.id && sameTarget(d, x)).slice(0, 8).map((x) => {
@@ -587,17 +613,21 @@ export function docFromDetection(d: DetectionRow, f: LiveFacts): PathDoc {
     const row = hits.reduce((a, b) => (Math.abs(b.ts - d.ts) < Math.abs(a.ts - d.ts) ? b : a));
     const out = outside(row, f, rule, null);
     out.events[0] = { ...out.events[0], verb: 'probably', evidence: 'inferred', source: 'This page',
-      why: `A connection from the same device to the same address${d.dst_port ? ' and port' : ''} ${listedNow.length ? 'is in the connection table' : 'was in the connection table while this page was open, and has ended'}${hits.length > 1 ? ` (${hits.length} match; the closest in time is shown)` : ''}. The device does not say that it is the same traffic.` };
+      why: `${frame.join === 'ports' || frame.join === 'protocol' ? JOIN_WHAT[frame.join](frame.proto) : `A connection from the same device to the same address${d.dst_port ? ' and port' : ''}`} ${listedNow.length ? 'is in the connection table' : 'was in the connection table while this page was open, and has ended'}${hits.length > 1 ? ` (${hits.length} match; the closest in time is shown)` : ''}. The device does not say that it is the same traffic.` };
     // Rule 1: all that follows hangs on the join, so nothing after it is called observed.
     out.events = out.events.map((e, i) => (i && seenClass(e.evidence) ? { ...e, evidence: 'inferred', source: 'This page', why: `If it is the same connection: ${e.why}` } : e));
     nodes.push(...out.nodes);
     events.push(...out.events);
-    doc.proto = `${row.proto}, if it is the same connection`;
-    doc.related!.unshift({ id: row.id, label: `Connection to ${place(row.dst_ip, row.dst_port)}`, ts: row.ts, evidence: 'inferred', why: `${sameWords('device', row.dst_port)} The device does not link the two.` });
+    if (!frame.proto) doc.proto = `${row.proto}, if it is the same connection`;
+    doc.related!.unshift({ id: row.id, label: `Connection to ${place(row.dst_ip, row.dst_port)}`, ts: row.ts, evidence: 'inferred',
+      why: `${frame.join === 'ports' ? 'Same device, protocol, ports and destination.' : sameWords('device', row.dst_port)} The device does not link the two.` });
   } else {
     nodes.push({ id: 'after', kind: 'gap', title: 'What happened next', facts: [['Heading for', target]] });
     events.push({ id: d.id, ts: null, from: rule, to: 'after', verb: 'not seen', evidence: 'unknown', confidence: null, source: 'No record',
-      why: passed ? 'The detection says the traffic was let through. No connection in the table matches it now.' : 'The detection does not say whether the traffic was let through.' });
+      why: !passed ? 'The detection does not say whether the traffic was let through.'
+        : `The detection says the traffic was let through. ${frame.join === 'none' ? 'It names the protocol and no source port, so the page cannot tell which connection it was.'
+          : f.flows.some((x) => samePort(d, x)) ? 'The connection table has a row for the same port of the device, with another destination: a row is one for each port of a device and shows the first place that port sent to.'
+            : 'No connection in the table matches it now.'}` });
   }
   return doc;
 }
@@ -713,7 +743,7 @@ export function pickRows(f: LiveFacts, kept: ReadonlyMap<string, KeptFlow>, q: P
     ...[...kept.values()].map(({ row, gone }): PickRow => ({ id: row.id, kind: 'Connection', ts: row.ts, from: deviceName(row.src_ip, f, row.ts), fromIp: row.src_ip,
       to: place(row.dst_ip, row.dst_port), proto: row.proto, result: row.resp_bytes > 0 ? 'Answered' : 'No answer seen', gone })),
     ...f.detections.filter(namesSource).map((d): PickRow => { const r = parseRuleMsg(d.rule_msg); return { id: d.id, kind: 'Detection', ts: d.ts, from: whoOf(d, f), fromIp: d.src_ip,
-      to: place(d.dst_ip, d.dst_port), proto: '', result: `${r.verdict === 'DROP' ? (isLimit(d, r.cls) ? 'Dropped' : 'Blocked') : r.verdict ? 'Let through' : 'Decision not reported'}: ${r.text}`, gone: false }; }),
+      to: place(d.dst_ip, d.dst_port), proto: frameOf(d).proto, result: `${r.verdict === 'DROP' ? (isLimit(d, r.cls) ? 'Dropped' : 'Blocked') : r.verdict ? 'Let through' : 'Decision not reported'}: ${r.text}`, gone: false }; }),
     // Its time is that of the last refused packet, counted back from the reading of the list.
     ...(f.refused?.list ?? []).map((b): PickRow => { const dev = deviceOf(b.device, b.src ?? '', f); return { id: refusalId(b), kind: 'Refusal', ts: f.refused!.at - b.last_seen_s_ago, from: refusedWho(b, dev), fromIp: b.src ?? '', fromNow: dev?.ip,
       to: place(b.dst, portOf(b)), proto: b.proto === 'other' ? '' : b.proto, result: `Blocked: private network upstream, ${packets(b.count)}`, gone: false }; }),

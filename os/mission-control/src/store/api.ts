@@ -61,6 +61,10 @@ export interface DetectionRow {
   confidence: number;
   /** The hardware address of a device that uses IPv6 only. Its `src_ip` is then a number of the device's own (store/sourceName.ts). */
   src_device?: string;
+  /** The protocol of the frame that raised it, as `/api/flows` names it ("tcp", "udp", "icmp", "ip"). Missing: not said. */
+  proto?: string;
+  /** That frame's source port, only when the record's source is the frame's sender. Missing: not said (store/journey.ts, `frameOf`). */
+  src_port?: number;
 }
 export interface DetectionsResponse {
   count: number;

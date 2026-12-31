@@ -208,3 +208,30 @@ test('which devices used an address', () => {
   assert.equal(complete({ names: [{ ...answer.names[0], users_total: null }] }), false);
   assert.equal(parseUsers({ ...answer, users: [u(1, ['tcp'], 1, 1, '<img src=x>')], users_total: 1 })!.connected[0].mac, null);
 });
+
+test('a device that is named and has no number in the graph is named all the same', () => {
+  const base = { det: 7, now_s: 900, address: '203.0.113.9', connections: [], asked: [], names: [], served: 0, complete: true };
+  // Named, and the graph holds nothing about it: the device's own sentence is shown, not "cannot tell which device".
+  const held = parseExplain({ ...base, device: null, mac: '02:00:00:00:00:51', total: 0, others: null, note: 'no network history kept for this period' })!;
+  assert.equal(held.named, true);
+  assert.equal(held.answered, true);
+  assert.equal(held.others, null);
+  assert.equal(held.note, 'no network history kept for this period');
+  // Not named: nobody looked.
+  const unknown = parseExplain({ ...base, device: null, mac: null, total: 0, others: null, note: 'this detection names no device of this network' })!;
+  assert.equal(unknown.named, false);
+  assert.equal(unknown.answered, true);
+  // An answer without the key is read by the number, as before.
+  assert.equal(parseExplain({ ...base, device: null, total: 0, others: 0 })!.named, false);
+  assert.equal(parseExplain({ ...base, device: 3, total: 0, others: 0 })!.named, true);
+  // Named, and the graph server did not answer.
+  assert.equal(parseExplain({ ...base, device: 3, mac: '02:00:00:00:00:51', total: null, others: null, complete: false })!.answered, false);
+  // The same in the kernel source.
+  const host = readFileSync(new URL('../../../kernel/kernel/src/graphhost.rs', import.meta.url), 'utf8');
+  assert.ok(host.includes('let slot = mac.and_then(crate::graphfeed::slot_of);'), 'the number is looked up from the hardware address');
+  assert.ok(host.includes('None => write!(w, ",\\"mac\\":null"),'), 'no hardware address is written as null');
+  assert.ok(host.includes('Some(_) if slot.is_none() || dst == 0 => write!(w, ",\\"total\\":0,\\"others\\":null"),'), 'nobody looked: no count of others');
+  assert.ok(host.includes('"this detection names no device of this network"'));
+  // The clock of `last_s`, which the card takes from this answer since the ninth pass.
+  assert.ok(host.includes('let _ = write!(w, "{{\\"det\\":{},\\"now_s\\":{},\\"device\\":", seq, crate::graphfeed::now_s());'));
+});
