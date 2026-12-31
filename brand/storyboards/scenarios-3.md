@@ -1,11 +1,11 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # The scenario pool, part three
 
-Scenarios 29 to 38, for the three slots of [the five acts](template.md). The table of all scenarios and how to read one are in [`scenarios.md`](scenarios.md); scenarios 15 to 28 are in
+Scenarios 29 to 40, for the three slots of [the five acts](template.md). The table of all scenarios and how to read one are in [`scenarios.md`](scenarios.md); scenarios 15 to 28 are in
 [part two](scenarios-2.md).
 
 **State: all are ideas, proposed on 2026-12-30.** None has a rough film, and none is approved. The claims and the numbers were read on that day: read them again before you start
-([how](README.md#use-it)).
+([how](README.md#use-it)). Scenarios 39 and 40 were added on 2026-12-31, when their claims were approved.
 
 Most of these are about trust: who may change what, what the device refuses, and what stays readable only where it belongs. Three questions return in them, each as a label on a floor: "Signed?",
 "Safe to run?" and "Who asked?".
@@ -211,6 +211,56 @@ device keeps only the public half of the key.
 **Take care:** do not show how the key is made. That part is built and not yet tested end to end (`signing-key-in-your-browser`). The film begins with the enrolment, and says nothing about the time before it: only a debug image has no key at all and takes unsigned settings (the kernel side, 2026-12-31). This film is the first half of [scenario 22](scenarios-2.md#22--the-setting-that-undid-itself): a signed change can still be a wrong one, and then it
 goes back. [Worked out](worked-only-your-hand.md).
 
+## 39 · The patient one
+
+**Stands on:** `slow-scan-detection`. Status to show: "Works in QEMU. Not yet run on hardware."
+**In the code:** a device of the house begins a connection to one internet address after another, always on the same port, and nobody answers. Each address is counted, and an address that
+answers is taken out again (`ratelimit.rs:slow_syn_at`, `ratelimit.rs:sweep_answer`). Thirty-two unanswered addresses within ten minutes raise one event (`ratelimit.rs:SLOW_DISTINCT`,
+`ratelimit.rs:SLOW_WINDOW_SECS`). The quick count beside it needs sixty-four within one minute (`ratelimit.rs:SWEEP_DISTINCT`).
+**Before:** an alarm hears what is loud and fast. Whoever takes their time stays under it. **After:** the device also counts slowly. Thirty-two addresses that never answered, within ten
+minutes, are written down.
+**The idea:** a number beside one dot of the house, and a clock that runs to ten minutes. The number goes up by one with every point that leaves, and down by one with every answer.
+
+| Slot | We see | Camera and sound |
+|---|---|---|
+| A `arrival` | The house from above, calm. One white dot sends a single point out to a grey dot far away. Nothing comes back. Twelve seconds later it sends one more, to another grey dot. It looks like nothing | High above the field, a slow drift. `bed`. `step`, soft and far apart |
+| B `method` | Close on that dot. Beside it stand a clock and a number, "no answer". A point leaves every twelve seconds, each to a different far dot, and the number goes up. One far dot answers: it turns white, a point comes back, and the number goes down by one. The others stay grey | Square, at rest. `step` for each point. A mark says that time runs faster here |
+| C `decision` | **Observes.** The number reaches 32 inside the ten minutes, and an amber ring closes around the dot of the house. The next point leaves as before: nothing is stopped | `latch`, `node` |
+
+**Words:** "A quiet evening. One device knocks somewhere." · "Twelve seconds later, somewhere else." · "An answer takes one off again." · "Five a minute. Far too slow to stand out." · "Thirty-two
+without an answer. Seen."
+**Techniques:** [`signal-journey`](../records/techniques/signal-journey.json), [`particle`](../records/techniques/particle.json), notes over the scene. **Ending:** A.
+**Never:** "no scan goes unseen", "stops slow scans".
+**Take care:** it is an event and nothing else. No limit and no hold can follow from it (`rules.rs:slow_sweep_observe`), so no point stops at a ring. Only a device of the house that tries
+addresses on the internet is counted, and only on one port: somebody outside who tries the house slowly is another rule and another film. The count has 256 places for all devices and ports
+together, and a place can be taken: that is why the claim never says that nothing goes unseen. The code does not say why a device does this, so the film names no purpose. It is the slow
+sister of [Follow the Dot](../films/follow-the-dot/README.md) and the other half of [scenario 15](scenarios-2.md#15--the-busy-guest): there every door answers and the number stays at zero.
+[Worked out](worked-the-patient-one.md).
+
+## 40 · The answer that points home
+
+**Stands on:** `private-answers-in-dns`. Status to show: "Works in QEMU. Not yet run on hardware."
+**In the code:** an answer to a question for a name passes the device on its way back to the one who asked (`dnswatch.rs:reply`). If the name is a public one and the answer holds a private
+address, such as those in a home network, one low event names the device that asked and carries the address (`dnswatch.rs:private_answer`, `rules.rs:dns_private_verdict`). The answer is
+passed on as it came.
+**Before:** an answer to a name is an address, and nobody looks at it. **After:** a name from the internet whose answer points into my own house is odd, and the device writes it down.
+**The idea:** every answer lights the place it names. All of them light a dot far away. One lights a dot of the house.
+
+| Slot | We see | Camera and sound |
+|---|---|---|
+| A `arrival` | A laptop asks for a name, and the answer comes back. As it passes the lit dot, a grey dot far away lights for a moment: there the name lives. A second and a third answer light other far dots | Low above the field, a slow drift. `bed`. `step`, soft |
+| B `method` | The fourth answer comes back like the others. The dot that lights is not far away: it is the printer, two dots from the laptop. Then two notes side by side, each with a name and an address. In the second, the first numbers of the address are lit: they are the numbers of a home network | Stops. Then square, at rest. `dull` |
+| C `decision` | **Observes.** An amber ring closes around the answer, and the answer goes on to the laptop as it came. A note says who asked and which address was given | `latch`, `node` |
+
+**Words:** "Every answer says where a name lives." · "This answer points into your house." · "A public name. A private address." · "Seen: who asked, and which address." · "It goes on unchanged.
+Nothing is stopped." · "Some software does this on purpose."
+**Techniques:** [`signal-journey`](../records/techniques/signal-journey.json), notes over the scene. **Ending:** A.
+**Never:** "stops DNS rebinding", "proves an attack".
+**Take care:** media servers and routers give such names on purpose, which is why the event is low and nothing is blocked. The film makes no dot a victim and no name an attacker, and it has
+no Raspberry. The device knows a private address by its first numbers. It does not look up which device of the house has that address: the printer lights to show what the address means, not
+what the device knows. A name that is local by its form (`.local`, `.lan`, `home.arpa`, a name of one word) raises nothing. An answer of `0.0.0.0`, which a filtering DNS service gives for a
+blocked name, is reported once per device and day at most. It belongs to the series about names, after [scenario 32](#32--who-asked-for-that). [Worked out](worked-the-answer-that-points-home.md).
+
 ---
 
 ## More films that belong together
@@ -219,7 +269,8 @@ goes back. [Worked out](worked-only-your-hand.md).
 |---|---|---|
 | **Signed?** | 30, 38, 29, 14, 11 | One question, asked of a list, a setting, a rule and the software itself |
 | **When it limits, and whom** | 1, 35, 15 | A source that floods, a device that is busy, and a guest who is only busy |
-| **Names** | 32, 33, 18, 17, 10 | Who asked, who gets an answer, who goes around, and names that are not names |
+| **Names** | 32, 33, 18, 17, 10, 40 | Who asked, who gets an answer, who goes around, names that are not names, and an answer that points home |
+| **Counted, fast and slow** | 0, 15, 39 | A hundred doors in a moment, sixty doors that all answer, and thirty-two that never do, one every twelve seconds |
 | **Why it can see** | 37, 28, 16 | It is the router, it passes on what two devices say, and it listens to what they announce |
 | **Held, and let go** | 13, 36, 23 | A person holds a device, every hold has a clock, and each device has its kind of access |
 
