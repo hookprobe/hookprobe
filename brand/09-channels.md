@@ -69,7 +69,7 @@ The diagonal of the piece sets everything, so a new format needs no new decision
 | Headline | Letters of 5 % or more | Top left. One size, one colour, 4 lines at most |
 <!-- END GENERATED:layout -->
 
-- **Pieces that differ** stand under `free` in `channels.json`, each with its reason. A platform that shows words only in the middle has its own free edge.
+- **Pieces that differ** stand under `free` in `channels.json`, each with its reason. The 5 % edge is for a new format: a piece in the tables keeps its own, which its platform or its paper sets.
 - **A picture and words stand side by side.** The words and the logo stand on Jet Black or white, never on the picture. If there is no room, crop the picture and keep
   what matters in it. Over film, the words stand in a plain Jet Black box, like the [name line](templates/video.html#lower-third). No gradient and no shadow helps them.
 
@@ -225,7 +225,7 @@ https://github.com/hookprobe/hookprobe
 
 ### A post
 
-- One true thing, one link, one picture. Two to five short sentences, and three hashtags at most.
+- One true thing, one link, one picture. Two to five short sentences, and two hashtags at most.
 - The first sentence stands alone: it is all that shows before "more".
 - An alert from our own network is not a post. A finding is: what happened, how we know, what to do.
 - Nothing is posted by a timer unless a person read it.
@@ -255,16 +255,16 @@ How a film is made, from the idea to the check, and what each platform takes: [M
 | Online | Website | Follow the rule | The rules for a web page are in [Applications](04-applications.md); the pages are in the website's own repository |
 | Online | Card a shared link shows | Ready | From a brief in `brand/briefs/` |
 | Online | Browser tab, bookmark, app icon | Ready | `brand/logo/hookprobe-app-tile.svg` |
-| Online | Repository on GitHub | Ready | `github-preview`. The description is below |
+| Online | Repository on GitHub | Ready | `github-preview`. The description is above |
 | Online | E-mail signature | Ready | `brand/dist/email-signature.html`. Put in your own name |
 | Online | Newsletter and service mail | Follow the rule | 600 px wide, light, one button, and a plain text version |
 | Social | LinkedIn | Ready | `profile-picture`, `linkedin-cover`, `post`, `post-number`.  |
 | Social | YouTube | Ready | `profile-picture`, `youtube-banner`, `video-thumbnail`, `video-title`, `video-end`.  |
 | Social | Instagram | Ready | `profile-picture`, `post`, `post-number`, `story`.  |
-| Social | F6S | Ready | `profile-picture`. The texts are below |
+| Social | F6S | Ready | `profile-picture`. The texts are above |
 | Social | Other pages under our name | Operator decides | An open question: which of them are ours, and which to close |
 | Video and television | Title, name line, last picture | Ready | `video-title`, `lower-third`, `video-end`.  |
-| Video and television | Television spot | Ready | `video-title`, `lower-third`, `video-end`. The same three pictures: they respect the television margins. The colour values are below |
+| Video and television | Television spot | Ready | `video-title`, `lower-third`, `video-end`. The same three pictures: they respect the television margins. The colour values are above |
 | Video and television | Sound, jingle, voice | Operator decides | No sound belongs to the brand yet. Use none |
 | Video and television | Subtitles | Follow the rule | Always there, in the interface font, two lines at most |
 | Paper | Business card, letter, envelope | Parked | `business-card`, `letterhead`, `envelope`.  |

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Visual identity
 
-Every table here is generated from `tokens.json`. To change a value, change it there.
+The tables here are generated: the values from `tokens.json`, and right and wrong from `rules.json`. To change one, change it there.
 
 ## Logo
 
@@ -19,7 +19,7 @@ Every table here is generated from `tokens.json`. To change a value, change it t
 
 - **Clear space:** the height of the "H" on every side. For the emblem alone, a quarter of its width.
 - **Print minimum:** 30 mm for the logo, 6 mm for the emblem.
-- **Place it** top left, or centred on a cover. Once per view.
+- **Place it** top left on a page, bottom left on a card or a post, or centred on a cover. Once per view.
 - **Never** recolour it, stretch it, rotate it, outline it, add a glow or gradient, set it on a busy picture, retype the
   letters in a font, or use the emblem as a bullet or pattern.
 - **The metal pin** is the one exception: gold lines on Jet Black enamel, because gold is its metal. On its card the pin
@@ -57,7 +57,7 @@ These five are the brand base, fixed by the operator. Use each one exactly, neve
 | `--hp-color-surface-canvas` | neutral 92 `#202020` | neutral 3 `#F3F3F3` | The page. |
 | `--hp-color-surface-raised` | neutral 87 `#2C2C2C` | white `#FFFFFF` | Cards, panels, table bodies. |
 | `--hp-color-surface-overlay` | neutral 87 `#2C2C2C` | white `#FFFFFF` | Menus, popovers, dialogs, toasts. |
-| `--hp-color-surface-brand` | signal jet-black `#1B2B36` | signal jet-black `#1B2B36` | The brand block: covers, heroes, dividers, the product rail. Jet Black in both themes; on the dark page it is held by its border. Never a status background. |
+| `--hp-color-surface-brand` | signal jet-black `#1B2B36` | signal jet-black `#1B2B36` | The brand block: covers, heroes, dividers. Jet Black in both themes; on the dark page it is held by its border. Never a status background. |
 | `--hp-color-surface-inverse` | neutral 3 `#F3F3F3` | signal jet-black `#1B2B36` | Tooltips and inverted chips. |
 | `--hp-color-surface-scrim` | neutral 94 at 72% `rgb(26 26 26 / 0.72)` | signal jet-black at 48% `rgb(27 43 54 / 0.48)` | Backdrop behind a dialog. |
 | `--hp-color-surface-glass` | neutral 92 at 70% `rgb(32 32 32 / 0.7)` | white at 80% `rgb(255 255 255 / 0.8)` | Translucent sticky bars. Pair with a 12px backdrop blur. |
@@ -130,11 +130,11 @@ These five are the brand base, fixed by the operator. Use each one exactly, neve
 | `--hp-color-data-series-1` | white `#FFFFFF` | signal jet-black `#1B2B36` | Categorical series 1 (white): the main series, in the text colour. |
 | `--hp-color-data-series-2` | grey 50 `#6F767C` | grey 46 `#787F85` | Categorical series 2 (grey 50): the second series, and the midpoint of a diverging chart. |
 | `--hp-color-data-series-3` | signal sunlit-clay `#EEB868` | signal emerald-depths `#04624E` | Categorical series 3 (Sunlit Clay): the accent series: the one to notice. |
-| `--hp-color-data-sequential-1` | grey 72 `#444A4F` | grey 14 `#CAD2D8` | Sequential step 1 of 5, low to high. The greys; more is lighter. |
-| `--hp-color-data-sequential-2` | grey 60 `#5B6267` | grey 30 `#9EA6AB` | Sequential step 2 of 5, low to high. The greys; more is lighter. |
-| `--hp-color-data-sequential-3` | grey 46 `#787F85` | grey 46 `#787F85` | Sequential step 3 of 5, low to high. The greys; more is lighter. |
-| `--hp-color-data-sequential-4` | grey 30 `#9EA6AB` | grey 60 `#5B6267` | Sequential step 4 of 5, low to high. The greys; more is lighter. |
-| `--hp-color-data-sequential-5` | grey 14 `#CAD2D8` | signal jet-black `#1B2B36` | Sequential step 5 of 5, low to high. The greys; more is lighter. |
+| `--hp-color-data-sequential-1` | grey 72 `#444A4F` | grey 14 `#CAD2D8` | Sequential step 1 of 5, low to high. The greys; more is lighter on dark, darker on light. |
+| `--hp-color-data-sequential-2` | grey 60 `#5B6267` | grey 30 `#9EA6AB` | Sequential step 2 of 5, low to high. The greys; more is lighter on dark, darker on light. |
+| `--hp-color-data-sequential-3` | grey 46 `#787F85` | grey 46 `#787F85` | Sequential step 3 of 5, low to high. The greys; more is lighter on dark, darker on light. |
+| `--hp-color-data-sequential-4` | grey 30 `#9EA6AB` | grey 60 `#5B6267` | Sequential step 4 of 5, low to high. The greys; more is lighter on dark, darker on light. |
+| `--hp-color-data-sequential-5` | grey 14 `#CAD2D8` | signal jet-black `#1B2B36` | Sequential step 5 of 5, low to high. The greys; more is lighter on dark, darker on light. |
 | `--hp-color-data-grid` | white at 8% `rgb(255 255 255 / 0.08)` | signal jet-black at 8% `rgb(27 43 54 / 0.08)` | Grid lines. Recessive by design. |
 | `--hp-color-data-axis` | grey 46 `#787F85` | grey 60 `#5B6267` | Axis lines and ticks. |
 <!-- END GENERATED:semantic -->
@@ -396,7 +396,7 @@ below). No font files are in this repository: adding them is a licensing decisio
 | Token | Value | Use |
 |---|---|---|
 | `--hp-radius-none` | `0` | Tables, full-bleed bands. |
-| `--hp-radius-sm` | `4px` | Buttons, inputs, chips, badges. |
+| `--hp-radius-sm` | `4px` | Buttons, inputs, badges. |
 | `--hp-radius-md` | `8px` | Cards, panels, menus. |
 | `--hp-radius-lg` | `12px` | Dialogs, large panels, media. |
 | `--hp-radius-xl` | `16px` | Marketing feature cards only. |
@@ -469,8 +469,8 @@ below). No font files are in this repository: adding them is a licensing decisio
 
 ## Charts
 
-Use series colours in order, and stop at eight. Keep charts on canvas or raised surfaces: series 7 is too faint on overlay. Label lines directly where you can. Severity colours are for severity only,
-never for a series. Bars start at zero. No pie chart with more than two slices.
+Use series colours in order, and stop at three. Keep charts on canvas or raised surfaces. Label lines directly where you can. Raspberry and Emerald are never chart colours.
+Bars start at zero. No pie chart with more than two slices.
 
 <!-- BEGIN GENERATED:charts -->
 | Slot | Hue | Dark | Light |
@@ -481,11 +481,11 @@ never for a series. Bars start at zero. No pie chart with more than two slices.
 
 | Step | Dark | Light | Meaning |
 |---|---|---|---|
-| sequential 1 | `#444A4F` | `#CAD2D8` | Sequential step 1 of 5, low to high. The greys; more is lighter. |
-| sequential 2 | `#5B6267` | `#9EA6AB` | Sequential step 2 of 5, low to high. The greys; more is lighter. |
-| sequential 3 | `#787F85` | `#787F85` | Sequential step 3 of 5, low to high. The greys; more is lighter. |
-| sequential 4 | `#9EA6AB` | `#5B6267` | Sequential step 4 of 5, low to high. The greys; more is lighter. |
-| sequential 5 | `#CAD2D8` | `#1B2B36` | Sequential step 5 of 5, low to high. The greys; more is lighter. |
+| sequential 1 | `#444A4F` | `#CAD2D8` | Sequential step 1 of 5, low to high. The greys; more is lighter on dark, darker on light. |
+| sequential 2 | `#5B6267` | `#9EA6AB` | Sequential step 2 of 5, low to high. The greys; more is lighter on dark, darker on light. |
+| sequential 3 | `#787F85` | `#787F85` | Sequential step 3 of 5, low to high. The greys; more is lighter on dark, darker on light. |
+| sequential 4 | `#9EA6AB` | `#5B6267` | Sequential step 4 of 5, low to high. The greys; more is lighter on dark, darker on light. |
+| sequential 5 | `#CAD2D8` | `#1B2B36` | Sequential step 5 of 5, low to high. The greys; more is lighter on dark, darker on light. |
 <!-- END GENERATED:charts -->
 
 ## Right and wrong
@@ -513,10 +513,10 @@ never for a series. Bars start at zero. No pie chart with more than two slices.
 
 ## Moving Mission Control to these tokens
 
-Load `dist/legacy-bridge.css` after `dist/tokens.css`: today's names keep working with the new values. Then rename.
+Mission Control loads `dist/tokens.css` and then `dist/legacy-bridge.css` since 2026-12-28, so its old names carry the new values. What is left is to rename them.
 
 <!-- BEGIN GENERATED:bridge -->
-| Today | Value today | Becomes | New value (dark) | Change |
+| Old name | Value before | Becomes | New value (dark) | Change |
 |---|---|---|---|---|
 | `--hp-void` | `#050508` | `--hp-color-surface-sunken` | `#1A1A1A` | changed: a neutral dark grey, one step under the page |
 | `--hp-canvas` | `#0a0a0f` | `--hp-color-surface-canvas` | `#202020` | changed: near-black becomes the neutral dark grey page |

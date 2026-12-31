@@ -180,6 +180,33 @@ class Words(unittest.TestCase):
         self.assertEqual(self.check("HookProbe OS is open source"), {"V2"})
 
 
+class SaidTwice(unittest.TestCase):
+    """A chapter may repeat a number that the data or a program holds, and it must be the same one. Each of these had drifted by 2026-12-31."""
+    NUMBER = {w: n for n, w in enumerate(("zero", "one", "two", "three", "four", "five", "six", "seven", "eight"))}
+
+    def test_a_number_that_a_chapter_repeats_is_the_one_we_use(self):
+        rule = {c["name"]: c for c in RULES["contexts"]}
+        site, social = rule["Marketing site and campaigns"]["length"], rule["Social and community"]["rules"]
+        hero = next(x["right"] for x in RULES["scenarios"] if x["situation"] == "A hero section")
+        series = sum(k.startswith("series-") for k in TREE["color"]["light"]["data"])
+        top = int(re.search(r"headline of up to (\d+) words", hero)[1])
+        tags = self.NUMBER[re.search(r"(\w+) hashtags at most", social)[1]]
+        self.assertEqual([int(n) for n in re.search(r"Headline (\d+) words, (\d+) at the top", site).groups()], [make.HEADLINE_WORDS, top])
+        for path, says, held in (("brand/09-channels.md", r"(\w+) hashtags at most", [tags]),
+                                 ("brand/03-visual-identity.md", r"series colours in order, and stop at (\w+)", [series]),
+                                 ("DESIGN.md", r"\*\*Charts\*\* use series 1 to (\d+)", [series]),
+                                 ("DESIGN.md", r"headline has at most (\d+) words, (\d+) at the top of a web page", [make.HEADLINE_WORDS, top]),
+                                 ("brand/04-applications.md", r"\*\*Top of a page:\*\*.*headline of up to (\d+) words", [top]),
+                                 ("brand/golden-tests.md", r"one headline of up to (\d+) words", [top]),
+                                 ("brand/04-applications.md", r"\*\*Social card:\*\* (\d+) x (\d+)px, with text inside an (\d+)px margin. Headline up to (\d+) words",
+                                  [make.CARD_W, make.CARD_H, make.CARD_MARGIN, make.HEADLINE_WORDS])):
+            with open(os.path.join(ROOT, path), encoding="utf-8") as fh:
+                found = re.search(says, fh.read())
+            with self.subTest(path=path, says=says):
+                self.assertIsNotNone(found, "the sentence is gone: take it out of this test, or put it back")
+                self.assertEqual([self.NUMBER.get(n) if n.isalpha() else int(n) for n in found.groups()], held)
+
+
 class Logo(unittest.TestCase):
     def test_curve_bounds_use_the_true_extreme(self):
         x0, y0, x1, y1 = build.path_bbox("M 0 0 C 0 10 10 10 10 0 Z")

@@ -666,7 +666,7 @@ def r_bridge(t, ctx):
         else:
             newval = css_value(t, new)
         rows.append([f"`{old}`", f"`{row['today']}`", f"`{t.css_var(new)}`", f"`{newval}`", row["change"]])
-    return table(["Today", "Value today", "Becomes", "New value (dark)", "Change"], rows)
+    return table(["Old name", "Value before", "Becomes", "New value (dark)", "Change"], rows)
 
 
 def r_components(t, ctx):
