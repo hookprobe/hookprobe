@@ -134,7 +134,9 @@ Labels in the picture, four words at most each:
   dangerous, and no ring closes.
 - **Which page.** On 2026-12-30 two places list names by device: the page of the DNS filter, and under an alert the button "Where else did this device try to go?", which lists
   domains. Choose one before the film is made and read its headings there. The sample data must hold the names of the drawing, or shot 4 does not answer shot 3.
-- **How long the names are kept** is not in this film. Ask the kernel side before any text gives a time or a number.
+- **How long the names are kept.** The newest 256 questions of the whole house, as they were asked. Beside that, which device asked for something in which domain, for up to seven
+  days, and for less when that table is full. Both are in memory only, so a restart clears them; saved detections stay. The kernel side read this in the code on 2026-12-30 and
+  did not try it on a device. The film gives no time. A text that gives one says "until the next restart, at most".
 - **Everything in the picture is made up.** All names lie under a domain reserved for examples, and "Sample data" stands in the corner.
 - **What is new here:** a heap of names, and names that travel to a heading. They use white only. The operator has not seen them yet.
 - **Never:** "reads what you send", "identifies the person".

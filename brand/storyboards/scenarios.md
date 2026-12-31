@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # The scenario pool
 
-Thirty-eight stories for the three slots of [the five acts](template.md). Each stands on an approved claim, names the place in the code, and has one picture that is the method itself. Scenarios 1 to 14 are on this page, 15 to 28 in [part two](scenarios-2.md), and 29 to 38 in [part three](scenarios-3.md). Eighteen are worked out shot by shot: [1](worked-the-door-gets-narrow.md), [2](worked-what-a-look-costs.md), [3](worked-one-number-for-tonight.md), [4](worked-the-clock-in-the-dark.md), [5](worked-an-answer-nobody-asked-for.md), [6](worked-one-door-twenty-keys.md), [11](worked-the-light-goes-out.md), [12](worked-the-cable-is-pulled.md), [13](worked-you-decide.md), [15](worked-the-busy-guest.md), [16](worked-every-dot-gets-a-name.md), [17](worked-names-no-person-would-type.md), [21](worked-the-update-that-went-back.md), [22](worked-the-setting-that-undid-itself.md), [28](worked-between-two-of-your-own.md), [30](worked-one-line-changed.md), [32](worked-who-asked-for-that.md) and [37](worked-the-only-way-in-and-out.md).
+Thirty-eight stories for the three slots of [the five acts](template.md). Each stands on an approved claim, names the place in the code, and has one picture that is the method itself. Scenarios 1 to 14 are on this page, 15 to 28 in [part two](scenarios-2.md), and 29 to 38 in [part three](scenarios-3.md). Twenty-four are worked out shot by shot: [1](worked-the-door-gets-narrow.md), [2](worked-what-a-look-costs.md), [3](worked-one-number-for-tonight.md), [4](worked-the-clock-in-the-dark.md), [5](worked-an-answer-nobody-asked-for.md), [6](worked-one-door-twenty-keys.md), [7](worked-the-printer-goes-visiting.md), [8](worked-the-camera-learns-a-new-word.md), [10](worked-names-that-are-not-names.md), [11](worked-the-light-goes-out.md), [12](worked-the-cable-is-pulled.md), [13](worked-you-decide.md), [15](worked-the-busy-guest.md), [16](worked-every-dot-gets-a-name.md), [17](worked-names-no-person-would-type.md), [19](worked-two-routers-in-one-house.md), [21](worked-the-update-that-went-back.md), [22](worked-the-setting-that-undid-itself.md), [28](worked-between-two-of-your-own.md), [30](worked-one-line-changed.md), [32](worked-who-asked-for-that.md), [34](worked-fifty-megabytes-in-a-minute.md), [35](worked-short-of-breath.md) and [37](worked-the-only-way-in-and-out.md).
 
 **State: all are ideas, proposed on 2026-12-30.** None has a rough film, and none is approved. The claims and the numbers were read on that day: read them again before you start
 ([how](README.md#use-it)).
@@ -178,38 +178,42 @@ that tried a door outside it, so the film shows that direction. [Worked out](wor
 ## 7 · The printer goes visiting
 
 **Stands on:** `lateral-movement-detection`. Status to show: "Works in QEMU. Not yet run on hardware." With `wifi-to-wifi-traffic` for why the device can see it.
-**In the code:** one device of the house that tries five or more others within five minutes, on ports for remote access (`behavioral.rs:LATERAL_THRESHOLD`, `LATERAL_PORTS`). It only observes.
+**In the code:** one device of the house that tries more than five others within five minutes, on ports for remote access and shared files (`behavioral.rs:LATERAL_THRESHOLD`,
+`LATERAL_PORTS`). Each other device is counted once, however often it is tried, so the sixth raises it. It only observes.
 **Before:** danger comes from outside. **After:** it can start at a device I own, which begins to call on all my other ones.
 **The idea:** the dots are the things in a house. One of them reaches for its neighbours, and where it reaches, they get dark for a moment.
 
 | Slot | We see | Camera and sound |
 |---|---|---|
 | A `arrival` | No point comes in. One white dot of the field gets a little darker than the others, and nobody notices | From above, then sinking. `shadow`, very low |
-| B `method` | That dot reaches for a neighbour: the neighbour goes dark and small for a moment and comes back. Then the next one. A number counts the neighbours it has tried: one is normal, and the count goes on to five | Low, beside the dot. A dry knock at each neighbour |
-| C `decision` | **Observes.** At five an amber ring closes around the dot that went visiting. Its neighbours are white again | `latch`, `node` |
+| B `method` | A point goes from that dot to a neighbour and comes back. A row beside the dot counts the neighbours it has tried: going to the same one again adds nothing. Then the next one, and the next, and the count goes on to six | Square, from above. A tick for each new neighbour |
+| C `decision` | **Observes.** At six an amber ring closes around the dot that went visiting, and the dark patch lifts | `latch`, `node` |
 
-**Words:** "A printer talks to one computer." · "This one tries five." · "Seen, from the inside."
+**Words:** "A printer talks to one computer." · "Tonight it looks for others." · "Six others in five minutes." · "Seen, from the inside."
 **Techniques:** `shadow.pass`. **Ending:** A, or lead into scenario 13.
 **Never:** "stops attackers from moving through your network".
-**Take care:** this must not look like `signal.propagate`, which means "this one tells the next" and turns dots white. Here the reached dots go dark and come back, one by one, and never as a wave.
+**Take care:** this must not look like a wave through the field, which means "this one tells the next". Here one point goes out and comes back, to one neighbour after the other. Only the
+dot that went visiting is dark: a neighbour that is reached keeps its light. [Worked out](worked-the-printer-goes-visiting.md).
 
 ## 8 · The camera learns a new word
 
 **Stands on:** `behaviour-change-detection`. Status to show: "Works in QEMU. Not yet run on hardware."
-**In the code:** a device with one purpose is watched for 24 hours. After that, a new kind of service is an event (`devbase.rs:LEARN_SECS`, `devbase.rs:observe`). It only observes.
+**In the code:** a device with one purpose is watched for 24 hours. After that, a new kind of service is an event (`devbase.rs:LEARN_SECS`, `devbase.rs:observe`). It notes the kind of
+service, not the place it goes to. It only observes.
 **Before:** a camera is a camera. **After:** a camera is a small computer, and one day it can start to do something that no camera does.
 **The idea:** a habit is a worn path. A day of traffic wears it into the picture, and then one point leaves the path.
 
 | Slot | We see | Camera and sound |
 |---|---|---|
-| A `arrival` | One dot of the field, and the camera goes into it: it is a device with a life of its own. Its points all go the same way | Pushes into the dot. `stream`, thin and regular |
-| B `method` | A day passes in a few seconds. Every point takes the same path, and the path stays in the picture as a faint track. A label says what the device is and what it does. Then one point leaves the track and goes somewhere else | Square, at rest. The stream, and one tick that is out of place |
+| A `arrival` | One dot of the field with its name: a camera. Its points leave at an even pace | Slow drift. `stream`, thin and regular |
+| B `method` | A day passes in a few seconds. The points go three ways, and each way stays in the picture as a faint track: three kinds of service. Then one point leaves the tracks | Square, at rest. The stream, and one tick that is out of place |
 | C `decision` | **Observes.** An amber ring closes around the point that left the path | `latch`, `node` |
 
-**Words:** "This camera does one thing." · "It did it all day." · "Now it does a second thing." · "Seen."
-**Techniques:** [`one-dot-is-many`](../records/techniques/one-dot-is-many.json) (proposed), [`remembered-state`](../records/techniques/remembered-state.json) (tested). **Ending:** A.
+**Words:** "This camera does one thing." · "For one day its habits are noted." · "Now it does a fourth thing." · "Seen. Nothing was stopped."
+**Techniques:** [`remembered-state`](../records/techniques/remembered-state.json) (tested). **Ending:** A.
 **Never:** "detects every compromised camera".
-**Take care:** the track is a memory of light, and not a line between dots of the grid.
+**Take care:** the track is a memory of light, and not a line between dots of the grid. A track is a way of talking, never a place: a camera that sends to a new place in the old way
+raises nothing. [Worked out](worked-the-camera-learns-a-new-word.md).
 
 ## 9 · Closed letters
 
@@ -232,7 +236,7 @@ that tried a door outside it, so the film shows that direction. [Worked out](wor
 ## 10 · Names that are not names
 
 **Stands on:** `bulk-uploads-and-dns-tunnels`. Status to show: "Works in QEMU. Not yet run on hardware."
-**In the code:** a name of more than 100 characters, or one part of it of more than 50, has the shape of a tunnel (`behavioral.rs:DNS_TUNNEL_QNAME_LEN`, `DNS_TUNNEL_LABEL_LEN`). Apart from that, 50 MB
+**In the code:** a name of 100 characters or more, or one part of it of more than 50, has the shape of a tunnel (`behavioral.rs:DNS_TUNNEL_QNAME_LEN`, `DNS_TUNNEL_LABEL_LEN`). Apart from that, 50 MB
 from one device to the outside within a minute is an event (`behavioral.rs:EXFIL_BYTES_THRESH`). Both only observe.
 **Before:** asking for a name is harmless: it is how every visit begins. **After:** a question can carry something out of the house, if the name is long enough.
 **The idea:** a name is a short row of dots, one for each letter. One device asks for names that do not end.
@@ -247,6 +251,7 @@ from one device to the outside within a minute is an event (`behavioral.rs:EXFIL
 **Techniques:** notes over the scene, [`words-in-space`](../records/techniques/words-in-space.json) (tested). **Ending:** A.
 **Never:** "prevents data theft", "stops data leaks".
 **Take care:** use only names reserved for examples. The device reads these messages in a separate process without kernel rights (`network-messages-isolated`): a film of 90 seconds can show that room.
+Only questions asked in the open are read. [Worked out](worked-names-that-are-not-names.md).
 
 ## 11 · The light goes out
 
