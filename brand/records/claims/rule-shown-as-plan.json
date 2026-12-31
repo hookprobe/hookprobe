@@ -1,6 +1,7 @@
 {
   "id": "rule-shown-as-plan",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3411", "seal": "edf161d85717ee6a"},
   "claim": "Every permanent rule you make is shown as a plan first, and applied only when you approve it.",
   "status": "Tested in QEMU",
   "evidence": [
