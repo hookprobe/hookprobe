@@ -43,7 +43,9 @@ LABEL = "factory:rf-test"
 WRITES = "os/rf/"         # the only parts for which that type may write a test
 # A crate with a lockfile of its own, measured by hand only (`--part`): the run tells the result and files nothing.
 ALONE_RX = re.compile(r"^os/kernel/[a-z][a-z0-9-]{0,40}$")
-DECLARES = r"^(?P<indent>\s*)(?:export |pub(?:\([a-z]+\))? |async |unsafe |default )*(?:fn|struct|enum|union|trait|mod|const|static|type|def|class|function|interface|let)\s+(?:mut\s+)?{}\b"
+# What may stand before the word that declares: `pub const unsafe extern "C" fn` is a function, `const LIMIT` is a constant.
+BEFORE = r"(?:export |default |pub(?:\([a-z]+\))? |async |unsafe |extern (?:\"[^\"\n]*\" )?(?=fn )|const (?=(?:async |unsafe |extern |fn )))*"
+DECLARES = r"^(?P<indent>\s*)" + BEFORE + r"(?:fn|struct|enum|union|trait|mod|const|static|type|def|class|function|interface|let)\s+(?:mut\s+)?{}\b"
 
 
 # ---------------------------------------------------------------- films
@@ -54,13 +56,19 @@ def symbol(text, name):
         m = rx.match(line)
         if not m:
             continue
-        if line.rstrip().endswith(";"):
+        if line.rstrip().endswith(";") or line.rstrip().endswith("}") and line.count("{") == line.count("}"):
             return line
+        python = line.rstrip().endswith(":")
         for j in range(i + 1, len(lines)):
-            rest = lines[j][len(m["indent"]):]
+            rest = lines[j][len(m["indent"]):].rstrip()
             if lines[j].startswith(m["indent"]) and rest[:1] in ("}", "]", ")"):
+                # `) -> bool {` ends the parameters, not the function; so does `)` with `where` or `{` on the next line
+                after = next((ln.strip() for ln in lines[j + 1:] if ln.strip()), "")
+                python = python or rest[0] == ")" and rest[-1] == ":"
+                if rest[-1] in "{([<:" or rest[0] == ")" and rest[-1] != ";" and re.match(r"where\b|\{", after):
+                    continue
                 return "\n".join(lines[i:j + 1])
-            if line.rstrip().endswith(":") and lines[j].strip() and len(lines[j]) - len(lines[j].lstrip()) <= len(m["indent"]):
+            if python and lines[j].strip() and len(lines[j]) - len(lines[j].lstrip()) <= len(m["indent"]):
                 return "\n".join(lines[i:j]).rstrip()        # Python: the block ends where the indent does
         return "\n".join(lines[i:])
     return None

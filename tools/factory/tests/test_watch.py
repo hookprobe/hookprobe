@@ -10,6 +10,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import find  # noqa: E402
+import links  # noqa: E402
 import watch  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
@@ -36,6 +37,21 @@ class Symbols(unittest.TestCase):
         self.assertIsNone(watch.symbol(RUST, "n"))
         self.assertEqual(watch.symbol("def a():\n    b\n\n    c\n\ndef d(): pass\n", "a"), "def a():\n    b\n\n    c")
         self.assertEqual(watch.symbol("export function Page() {\n  x\n}\nrest\n", "Page"), "export function Page() {\n  x\n}")
+
+    def test_parameters_on_several_lines_are_not_the_end(self):
+        for head in ("pub fn fwd(\n    a: u8,\n) -> bool {", "fn fwd(\n    a: u8,\n)\nwhere\n    T: A,\n{", "fn fwd(\n    a: u8,\n) -> Result<\n    A,\n> {",
+                     "export function fwd({\n  a,\n}: Props) {", "export const fwd = ({\n  a,\n}: Props) => {"):
+            text = head + "\n    body(a)\n}"
+            self.assertEqual(watch.symbol(text + "\n\nfn next() {\n}\n", "fwd"), text)
+        self.assertEqual(watch.symbol("def fwd(\n    a,\n) -> int:\n    return a\n\ndef b():\n    c\n", "fwd"), "def fwd(\n    a,\n) -> int:\n    return a")
+        self.assertEqual(watch.symbol("fn fwd(\n    a: u8,\n) -> u8;\nfn b() {\n}\n", "fwd"), "fn fwd(\n    a: u8,\n) -> u8;")
+        self.assertEqual(watch.symbol("pub fn len(&self) -> usize { self.n }\npub fn b() {\n}\n", "len"), "pub fn len(&self) -> usize { self.n }")
+
+    def test_what_may_stand_before_fn(self):
+        for line in ("pub const fn limit() -> u8 {", "const unsafe fn limit() {", 'pub unsafe extern "C" fn limit() {', "extern fn limit() {", "pub const limit: [u8; 1] = ["):
+            text = line + "\n    1\n" + ("];" if line.endswith("[") else "}")
+            self.assertEqual(watch.symbol(text, "limit"), text)
+            self.assertRegex(text, links.DECLARED.format("limit"))
 
 
 class Films(unittest.TestCase):

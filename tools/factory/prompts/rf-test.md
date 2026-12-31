@@ -49,7 +49,7 @@ title: {{ISSUE_TITLE}}
    source is wrong, do not write a test that pins it: declare `manual` and say why.
 5. One crate only. Use nothing but the part itself (its name with `_` for `-`), `core::` and what Rust has in its
    prelude. The word `std` with a path, `extern`, other crates, files, the network, threads, the environment and the clock are
-   refused, also inside a comment. So are `unsafe`, `include!`, `mod x;` and macros that read files.
+   refused, also inside a comment. So are `unsafe`, `include!`, `env!`, `mod x;`, a macro of your own (`macro_rules!`) and a comment within a comment.
 6. Real assertions. Every test is `#[test]`, asserts something with `assert!`, `assert_eq!` or `assert_ne!`, and would
    fail if the behaviour changed. No other attribute than `#[test]`, `#[derive(..)]`: no ignored tests, no `cfg`, no
    `should_panic`. No assertion that cannot fail.

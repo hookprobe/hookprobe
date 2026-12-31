@@ -196,6 +196,14 @@ class Reviewer(unittest.TestCase):
         self.assertIn("closed without a merge: 1 (#4)", text)
         self.assertIn("not decided yet or unknown: 1", text)
 
+    def test_a_correction_is_shown_until_a_lesson_names_it(self):
+        pr = {**merged_pr(), "state": "MERGED", "commits": [{"messageHeadline": h} for h in ("docs: x", "Merge branch 'main' into x", "fix `the`  table")]}
+        facts = {n: metrics.pr_facts(n, REPO, FakeGh(prs={n: pr})) for n in (33, 34)}
+        told = [("0001-x.md", {"evidence": "pull request #33"}, "body"), ("0002-x.md", {}, "issue #345")]
+        text = metrics.reviewer_section([run_of(33), run_of(34)], facts, True, told)
+        self.assertIn("  - #33: `fix the table`", text)
+        self.assertIn("  - #34: `fix the table` (no lesson names it)", text)
+
     def test_what_github_did_not_say_is_not_agreement(self):
         text = self.lines([run_of(7)], {7: merged_pr()})             # no commit list
         self.assertIn("merged as they were: 0 of 1", text)

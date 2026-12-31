@@ -278,7 +278,8 @@ def pr_facts(number: int, repo: str, gh=run_cmd):
     return {"number": number, "state": d.get("state"), "merged_at": d.get("mergedAt"),
             "merge_commit": (d.get("mergeCommit") or {}).get("oid"), "files": [f["path"] for f in d.get("files") or []],
             "commits": sum(not str(c.get("messageHeadline", "")).startswith("Merge ") for c in d["commits"])
-            if isinstance(d.get("commits"), list) else None}          # without the merges that only bring main in
+            if isinstance(d.get("commits"), list) else None,          # without the merges that only bring main in
+            "corrections": [h for c in (d.get("commits") or [])[1:] if (h := str(c.get("messageHeadline", ""))) and not h.startswith("Merge ")]}
 
 
 def after_merge(pr: dict, git=run_cmd, ref: str = "origin/main") -> tuple:
@@ -413,7 +414,13 @@ def readiness_section(compute=None) -> list:
     return out
 
 
-def reviewer_section(in_month: list, facts: dict, checked: bool) -> list:
+def learned(numbers, lessons=None) -> set:
+    """The pull requests that a lesson names, in any state. What was corrected and stands in no lesson is lost at the next run."""
+    text = "\n".join(f"{fm} {body}" for _, fm, body in (lessons_mod().load() if lessons is None else lessons))
+    return {n for n in numbers if re.search(rf"#{n}\b", text)}
+
+
+def reviewer_section(in_month: list, facts: dict, checked: bool, lessons=None) -> list:
     """Does the independent review agree with people? A run proposes one commit, so another one on the pull request
     is a correction. What the review stopped was never proposed, so no person judged it: counted, not rated."""
     out = ["## 9. The reviewer and people"]
@@ -433,6 +440,11 @@ def reviewer_section(in_month: list, facts: dict, checked: bool) -> list:
         out.append(f"- {what}: {len(prs)}" + (f" ({', '.join(f'#{n}' for n in prs)})" if prs else ""))
     if changed or closed:
         out.append("- read why in each: only some of them are something the review should have seen")
+        told = learned(changed + closed, lessons)
+        for n in changed:
+            what = "; ".join("`" + re.sub(r"[`\s]+", " ", h)[:120].strip() + "`" for h in merged[n].get("corrections", [])[:5])
+            out.append(f"  - #{n}: {what or 'the commit has no title'}" + ("" if n in told else " (no lesson names it)"))
+        out += [f"  - #{n}: closed (no lesson names it)" for n in closed if n not in told]
     waiting = len({s["pr"] for s in through}) - len(merged) - len(closed)
     if waiting or unread:
         out.append(f"- not decided yet or unknown: {waiting + unread}")
