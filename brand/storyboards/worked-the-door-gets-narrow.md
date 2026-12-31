@@ -146,7 +146,7 @@ Sixty seconds, thirty pictures a second. The shot `record` is joined with `scree
 
 From 57.2: the logo, `hookprobe.com`, and the line "HookProbe OS is in pre-release."
 
-Marks in the corner: "Illustration" from 12 to 48. "Works in QEMU. Not yet run on hardware." from 26 to 48. "Real screen, sample data" from 48 to 53.
+Marks in the corner: "Illustration" from 12 to 48. "Works in QEMU. Not yet run on hardware." from 26 to 53. "Real screen, sample data" from 48 to 53.
 
 Labels in the picture, four words at most each:
 

@@ -331,6 +331,24 @@ The kernel session asked what HSDE reads and what it erases at once. It reads **
   - A round covers all tenants of the machine.
   - Chapters made without a trusted time count from the last known one. When the clock comes back and that was more than a year ago, all of them go at once.
 
+**What a year costs** (2026-12-31, `hsde-store/tests/year.rs`, on the build host). One home of the recorded size: 30 devices, 33,900 events a day, about 330 new places a day, 12.4 million events in 365 days. The events are made up, the disk is in memory, and pages are counted, not timed. The cipher's time is reckoned from the kernel's figures for a CM5.
+
+| Events in a chapter, at most | Memory | Disk for the year | Bytes an event | Largest single step writes | A round for one device: pages written | Done after |
+|---|---|---|---|---|---|---|
+| 4,096 | 2.5 MB | 211 MB | 17.1 | 92 pages | 285,750 | 51 hours |
+| 8,192 | 3.6 MB | 168 MB | 13.6 | 66 | 104,741 | 26 hours |
+| **16,384** | **4.9 MB** | **151 MB** | **12.2** | **69** | **57,534** | **13 hours** |
+| 65,536 | 14.4 MB | 126 MB | 10.2 | 171 | 37,600 | 3.5 hours |
+
+- **For a home, 16,384 is the best of these.** The memory is for the chapters, the intake (1,024 slots) and the list of chapters. The log's ring (8,192 pages, 32 MB) comes on top on the disk. A ring of 1,024 pages needs 5% more disk for the chapters and works as well. Questions need their own memory, which is not in it.
+- **Smaller chapters are not cheaper:** the list of all chapters is written with each change, and with 4,096 events it is most of what a round writes.
+- **Saving is most of the writing:** 1.04 million pages of the log a year, 1,080 saves a day, against 50,000 pages for sealing. What the file system adds to each save is not in it (section 6).
+- **The largest step decides how long an alert can wait for its save.** With 69 pages and 4 ms for a block on the eMMC that is about 0.3 s (reckoned, not measured).
+- **The cipher is no problem:** 46 s for all saves of a year on one core of a CM5, 12 s for sealing, 4 s for a round.
+- **All names of a year** (K-NIR's question about one address) are 10,651 of the 36,803 pages: 0.2 s for the cipher, without the disk.
+- **Stack:** saving, sealing, ageing and a round run on 40 KB, and not on 32 (Mac, release). The list of chapters used to be made on the stack, 0.7 MB for 4,096 chapters; `Catalogue::load` now fills one that lies elsewhere.
+- *Not measured:* a CM5, a real disk, several tenants, a real home's events.
+
 **A question unpacks only the columns it needs** (2026-12-30). It tests packed numbers first and puts together only events that pass. On the Mac, one core, the same 200,000 made-up events, chapters on a disk in memory:
 
 | Question | Before | Now |
@@ -425,7 +443,7 @@ the save interval matters more than the packing. Estimate with 26 blocks: every 
 **eMMC.** A block write took about 4 ms on the CM5 (HomePods, 2026-12-21), about 1 MB a second. With each event written twice (newest part,
 then segment) that is a ceiling near 17,000 events a second with nothing else on the disk (estimate). **NVMe is needed for more, and is not measured.**
 
-For a home the first draft's 64 MB is too much. **Target: 16 MB,** with smaller segments (8,192 events); to be measured in Phase 1b.
+For a home the first draft's 64 MB is too much. **Target: 16 MB,** with smaller segments (8,192 events). Counted on the build host: 4.9 MB without the questions (section 4, "What a year costs").
 
 **Memory, first budget (estimate):**
 

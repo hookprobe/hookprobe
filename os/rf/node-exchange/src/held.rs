@@ -620,4 +620,28 @@ mod tests {
         let past = stands(0, 3, 6);
         assert_eq!((ring.release(write.place, [&past, &past]), ring.to_erase()), (Ok(()), Some(write.place)));
     }
+
+    #[test]
+    fn what_was_checked_is_kept_and_another_layout_is_not_read() {
+        for (first, restarted, time_checked) in [(false, false, true), (true, true, true), (true, false, false)] {
+            let entry = Entry { seq: 9, slot: 3, what: What::Record(Declared { first, restarted, time_checked, ..taken(4, 7) }) };
+            let bytes = encode(&entry).unwrap();
+            assert_eq!((bytes[3], decode(&bytes)), (first as u8 + 2 * restarted as u8 + 4 * time_checked as u8, Some(entry)));
+            let mut other = bytes;
+            other[0] = LAYOUT + 1;
+            let sum = crc32(&other[..BODY]);
+            other[BODY..].copy_from_slice(&sum.to_le_bytes());
+            assert_eq!((decode(&other), decode(&bytes[..PLACE_LEN - 1]), decode(&[])), (None, None, None));
+        }
+    }
+
+    #[test]
+    fn the_last_number_there_is_is_not_written() {
+        let mut store = [[0u8; PLACE_LEN]; 3];
+        store[0] = encode(&Entry { seq: u64::MAX - 2, slot: 0, what: What::Record(taken(4, 0)) }).unwrap();
+        let mut ring = read(&store);
+        let write = ring.put(0, &taken(4, 1)).unwrap();
+        done(&mut ring, &mut store, write);
+        assert_eq!(ring.put(0, &taken(4, 2)), Err(NotPut::CannotBe));
+    }
 }

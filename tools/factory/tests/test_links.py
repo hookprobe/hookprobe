@@ -235,9 +235,11 @@ class Ideas(Repo):
         self.write("brand/records/claims/weak.json", {**CLAIM, "id": "weak", "status": "Tested in QEMU"})
         self.write("brand/records/claims/ask.json", {**CLAIM, "id": "ask", "state": "review"})
         self.write("brand/records/techniques/dive.json", {"id": "dive", "state": "tested"})
+        for n, state in (("0001-a", "active"), ("0002-b", "candidate")):
+            self.write(f"docs/factory/lessons/{n}.md", f"---\nid: {n[:4]}\ntitle: T\nstatus: {state}\ndate: 2026-12-31\npaths:\n  - brand/**\nevidence:\n  - PR #1\n---\nText.\n")
         self.write(self.PAGE, self.TEXT.replace("`later`", "`weak`"))
         self.assertEqual(links.wanted(self.root), {"Built, not proven": {}, "Tested in QEMU": {"weak": ["scenario 2"]}})
-        self.assertEqual(list(links.waiting(self.root).values()), [["ask"], [], ["dive"], ["one"]])
+        self.assertEqual(list(links.waiting(self.root).values()), [["ask"], [], ["dive"], ["one"], ["0002-b"]])
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(links.main(["waiting", "--root", self.root]), 0)
         self.assertIn("  weak: scenario 2", out.getvalue())

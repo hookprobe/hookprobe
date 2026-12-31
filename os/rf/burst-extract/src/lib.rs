@@ -810,4 +810,62 @@ mod tests {
         w.push_wide(Burst { t_us: 1, freq_hz: 0 }, 7);
         assert_eq!(held(&w), [(1, 7)]);
     }
+
+    #[test]
+    fn a_burst_may_begin_with_the_first_frame_after_the_floor_is_learned_and_at_the_threshold() {
+        let first = WARMUP_FRAMES as u64;
+        let begins = |level: i16| {
+            let mut ex = Extractor::<BINS>::new(cfg()).unwrap();
+            run(&mut ex, first + 50, |f, i| if (first..first + 10).contains(&f) && (20..=27).contains(&i) { FLOOR + level } else { FLOOR })
+                .iter()
+                .map(|e| (e.t_us, e.frames))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(begins(cfg().threshold_db10), [(first * 50, 10)]);
+        assert_eq!(begins(cfg().threshold_db10 - 1), []);
+    }
+
+    #[test]
+    fn a_burst_widens_until_it_has_settled_and_not_after() {
+        // four bins, and eight from some frame on; it settles in 1 ms, twenty frames
+        for (wide_from, bins) in [(119, 8), (120, 4)] {
+            let mut ex = Extractor::<BINS>::new(cfg()).unwrap();
+            let got = run(&mut ex, 200, |f, i| {
+                let last = if f >= wide_from { 27 } else { 23 };
+                if (100..140).contains(&f) && (20..=last).contains(&i) { FLOOR + 200 } else { FLOOR }
+            });
+            assert_eq!(got.iter().map(|e| e.bandwidth_hz).collect::<Vec<_>>(), [bins * 100_000], "{wide_from}");
+        }
+    }
+
+    #[test]
+    fn a_burst_exactly_as_long_as_the_longest_is_no_carrier() {
+        for (frames, bursts, carriers) in [(20, 1, 0), (21, 0, 1), (22, 0, 1)] {
+            let mut ex = Extractor::<BINS>::new(Config { max_duration_us: 1_000, ..cfg() }).unwrap();
+            run(&mut ex, 200, |f, i| if (100..100 + frames).contains(&f) && (20..=23).contains(&i) { FLOOR + 200 } else { FLOOR });
+            assert_eq!((ex.stats().bursts, ex.stats().carriers), (bursts, carriers), "{frames} frames");
+        }
+    }
+
+    #[test]
+    fn a_burst_with_no_energy_over_the_floor_is_at_the_middle_of_its_span() {
+        let open = Open { start_us: 0, last_us: 100, lo: 3, hi: 6, frames: 3, gap: 0, seen: true, carrier: false, peak: 0, weight: 0, weighted_bin: 0 };
+        let mut got = Vec::new();
+        Extractor::<BINS>::close(&cfg(), &mut Stats::default(), &open, &mut |e| got.push(e));
+        assert_eq!(got[0].freq_hz, 2_400_450_000);
+    }
+
+    #[test]
+    fn of_two_bursts_at_one_time_the_first_to_come_is_first_and_no_room_keeps_none() {
+        let mut w = Window::<4>::default();
+        for width_hz in [1, 2, 3] {
+            w.push_wide(Burst { t_us: 10, freq_hz: 0 }, width_hz);
+        }
+        assert_eq!((w.widths(), w.is_empty()), (&[1, 2, 3][..], false));
+        let mut none = Window::<0>::default();
+        for dropped in 1..3 {
+            none.push(Burst { t_us: 10, freq_hz: 0 });
+            assert_eq!((none.dropped(), none.len()), (dropped, 0));
+        }
+    }
 }

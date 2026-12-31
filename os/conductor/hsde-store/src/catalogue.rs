@@ -247,8 +247,28 @@ pub struct Catalogue<const N: usize> {
 impl<const N: usize> Catalogue<N> {
     /// Open the catalogue, or begin one where there is nothing: before the first event is saved, for the age of the first
     /// chapters. `now`: milliseconds since 1970 by a clock that can be trusted, or `None`. Removes what an interrupted change left.
+    ///
+    /// **The list is made on the stack here,** 160 bytes a chapter. Where that is too much: [`Catalogue::empty`] in a place of its own, and [`Catalogue::load`].
     pub fn open<S: Shelf>(shelf: &mut S, room: u64, now: Option<u64>) -> Result<Self, CatalogueError<S::Error>> {
-        let mut c = Catalogue { room, rows: [Row::NONE; N], len: 0, list: 0, next: 1, sealed: 0, at: now, stale: false };
+        let mut c = Catalogue::empty();
+        c.load(shelf, room, now)?;
+        Ok(c)
+    }
+    /// One that was not opened yet. It refuses every change until [`Catalogue::load`] went well.
+    pub const fn empty() -> Self {
+        Catalogue { room: 0, rows: [Row::NONE; N], len: 0, list: 0, next: 1, sealed: 0, at: None, stale: true }
+    }
+    /// As [`Catalogue::open`], in the memory that this one has, and as often as needed. After an error it has no chapters and refuses every change.
+    pub fn load<S: Shelf>(&mut self, shelf: &mut S, room: u64, now: Option<u64>) -> Result<(), CatalogueError<S::Error>> {
+        (self.room, self.len, self.list, self.next, self.sealed, self.at, self.stale) = (room, 0, 0, 1, 0, now, true);
+        let done = self.fill(shelf);
+        match done {
+            Ok(()) => self.stale = false,
+            Err(_) => (self.len, self.sealed) = (0, 0),
+        }
+        done
+    }
+    fn fill<S: Shelf>(&mut self, shelf: &mut S) -> Result<(), CatalogueError<S::Error>> {
         let mut b = [0; PAGE];
         let got = shelf.get(0, 0, None, &mut b)?;
         if got == Got::Broken {
@@ -258,21 +278,21 @@ impl<const N: usize> Catalogue<N> {
             if shelf.after(0)?.is_some() {
                 return Err(Damaged);
             }
-            shelf.put(0, 0, None, &c.head())?;
+            shelf.put(0, 0, None, &self.head())?;
             shelf.commit()?;
-            return Ok(c);
+            return Ok(());
         }
         if named(&b, MAGIC) == Some(false) {
             return Err(Layout);
         }
-        (c.list, c.next, c.sealed, c.len) = (u64_at(&b, 8), u64_at(&b, 16), u64_at(&b, 24), u32_at(&b, 32) as usize);
-        c.at = (u32_at(&b, 36) != 0).then_some(u64_at(&b, 40));
+        (self.list, self.next, self.sealed, self.len) = (u64_at(&b, 8), u64_at(&b, 16), u64_at(&b, 24), u32_at(&b, 32) as usize);
+        self.at = (u32_at(&b, 36) != 0).then_some(u64_at(&b, 40));
         // the head is what this writes, byte for byte
-        if c.head() != b || c.next > u64::MAX / 2 || c.list >= c.next || (c.list == 0) != (c.sealed == 0) {
+        if self.head() != b || self.next > u64::MAX / 2 || self.list >= self.next || (self.list == 0) != (self.sealed == 0) {
             return Err(Damaged);
         }
-        for (page, rows) in (0..).zip(c.rows.get_mut(..c.len).ok_or(Room)?.chunks_mut(PER_PAGE)) {
-            if shelf.get(c.list, page, None, &mut b)? != Got::Page {
+        for (page, rows) in (0..).zip(self.rows.get_mut(..self.len).ok_or(Room)?.chunks_mut(PER_PAGE)) {
+            if shelf.get(self.list, page, None, &mut b)? != Got::Page {
                 return Err(Damaged);
             }
             for (to, from) in rows.iter_mut().zip(b.as_chunks().0) {
@@ -282,13 +302,13 @@ impl<const N: usize> Catalogue<N> {
                 return Err(Damaged);
             }
         }
-        if !c.sound() {
+        if !self.sound() {
             return Err(Damaged);
         }
-        if c.sweep(shelf)? {
+        if self.sweep(shelf)? {
             shelf.commit()?;
         }
-        Ok(c)
+        Ok(())
     }
 
     /// The chapters, in the order they were sealed.

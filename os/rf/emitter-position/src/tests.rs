@@ -444,3 +444,27 @@ fn the_largest_scene_and_the_largest_times_overflow_nothing() {
     let apart = [corner(-MAX_COORD_MM, -MAX_COORD_MM, 0, 0), corner(MAX_COORD_MM, -MAX_COORD_MM, u64::MAX, u64::MAX), corner(0, MAX_COORD_MM, 0, 0)];
     assert_eq!(locate::<64>(&apart, &scene, &limits), Ok(Outcome::Inconsistent));
 }
+
+#[test]
+fn an_area_exactly_as_wide_as_the_limit_is_given() {
+    let receivers = heard(&MASTS, (130 * M, -220 * M, 60 * M), 5_000_000, 300, 0, |_| 0);
+    let area = within(locate::<256>(&receivers, &scene(), &limits()).unwrap());
+    let widest = area.x_extent_mm().max(area.y_extent_mm());
+    let up_to = |max_extent_mm: u64| locate::<256>(&receivers, &scene(), &Limits { max_extent_mm, ..limits() }).unwrap();
+    assert_eq!(up_to(widest), Outcome::Within(area));
+    assert!(matches!(up_to(widest - 1), Outcome::NoBound(Why::TooWide { .. })));
+    // and with the axes changed over, so that each of the two is once the wider one
+    let turned: Vec<Receiver> = receivers.iter().map(|r| Receiver { x_mm: r.y_mm, y_mm: r.x_mm, ..*r }).collect();
+    let up_to = |max_extent_mm: u64| locate::<256>(&turned, &scene(), &Limits { max_extent_mm, ..limits() }).unwrap();
+    assert!(matches!((up_to(widest), up_to(widest - 1)), (Outcome::Within(_), Outcome::NoBound(Why::TooWide { .. }))));
+}
+
+#[test]
+fn cells_are_cut_until_both_sides_are_small_enough() {
+    let receivers = heard(&MASTS, (130 * M, -220 * M, 60 * M), 5_000_000, 0, 0, |_| 0);
+    // 4 km by 2 km, cells of 62.5 m: six cuts for the long side, five for the short one
+    for scene in [Scene { x_min_mm: -KM, x_max_mm: KM, ..scene() }, Scene { y_min_mm: -KM, y_max_mm: KM, ..scene() }] {
+        let area = within(locate::<256>(&receivers, &scene, &Limits { min_cell_mm: 62_500, ..limits() }).unwrap());
+        assert_eq!(area.depth, 6);
+    }
+}

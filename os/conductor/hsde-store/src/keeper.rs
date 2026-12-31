@@ -91,7 +91,7 @@ pub trait People: Gone {
     fn done(&mut self) -> Result<(), Self::Error>;
 }
 
-/// For the largest chapter. The more events it has room for, the longer a chapter can be.
+/// For the largest chapter. The more events it has room for, the longer a chapter can be; 16,384 suit a home (`tests/year.rs`).
 pub struct Work<'m> {
     pub round: Memory<'m>,
     /// One for each event.

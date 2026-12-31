@@ -598,4 +598,27 @@ mod tests {
         // one sample at 8 MS/s is an eighth of a microsecond
         assert_eq!(Spectrum::<256>::new(Config { hop: 1, ..ok }).err(), Some(ConfigError::FramePeriod));
     }
+
+    #[test]
+    fn the_sine_table_is_the_nearest_whole_number_and_not_the_one_below() {
+        for k in 0..1_024 {
+            let a = 2.0 * PI * k as f64 / 1_024.0;
+            let want = [a.cos(), a.sin()].map(|v| (v * (1u64 << 30) as f64).round() as i32);
+            assert_eq!(<[i32; 2]>::from(cos_sin_q30(k, 1_024)), want, "{k}");
+        }
+    }
+
+    #[test]
+    fn a_power_past_32_bits_gains_three_decibels_a_bit() {
+        for (bits, db10) in [(1, 30), (2, 60), (3, 90), (10, 301), (31, 933)] {
+            assert_eq!(power_db10(1 << (31 + bits)), power_to_db10(1 << 31) + db10, "{bits}");
+        }
+    }
+
+    #[test]
+    fn the_frame_period_is_the_nearest_microsecond() {
+        // 64, 65 and 67 samples at two million a second: 32, 32.5 and 33.5
+        let us = |hop| Spectrum::<128>::new(cfg(2_000_000, hop, Window::Hann)).unwrap().frame_us();
+        assert_eq!([64, 65, 67].map(us), [32, 33, 34]);
+    }
 }

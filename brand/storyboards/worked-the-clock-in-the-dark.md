@@ -72,7 +72,7 @@ Sixty seconds, thirty pictures a second. The shot `door` is left out: the device
 
 ### 3 · `device`, 14 to 19
 
-- **shows:** The ring around the lit dot is the gold ring in the corner of a circuit board. "Illustration" stands in the corner from here to second 46.
+- **shows:** The ring around the lit dot is the gold ring in the corner of a circuit board. "Illustration" stands in the corner from here to second 49.
 - **place:** A table. The small computer with two network ports.
 - **position, camera:** Straight above the ring, then rising and tilting until the board is seen from the side. It rests at 18.
 - **light:** From the side, with something bright that the metal can show.
@@ -155,7 +155,7 @@ Headlines. A line has nine words at most, and stays one second and a third of a 
 
 Under `yours`, from 57.2: the logo, `hookprobe.com`, and the line "HookProbe OS is in pre-release."
 
-Marks in the corner: "Illustration" from 14 to 46, and "Real screen, sample data" from 49 to 54.
+Marks in the corner: "Illustration" from 14 to 49, and "Real screen, sample data" from 49 to 54. "Works in QEMU. Not yet run on hardware." from 49 to 54.
 
 Labels in the picture, four words at most each:
 

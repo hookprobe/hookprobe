@@ -34,7 +34,7 @@ This folder adds no movement, no colour and no technique. It only arranges what 
 2. **Check its claim again.** Run `python3 -I tools/factory/links.py show CLAIM` and read the record. A claim can change after this page was written.
 3. **Find the fact in the code**, at the place the scenario names. If the number there is not the number here, the code is right.
 4. **Answer the seven questions** of [Motion](../10-motion.md#start-with-the-idea) in your own words. The scenario gives a start for `conflict`, `takeaway` and `idea`.
-5. **Copy the shots** of [`template.md`](template.md) into `scenes` of a new `brand/films/NAME/film.json`, and fill slots A, B and C from the scenario. The entries have the names that `film.json` uses. [A worked storyboard](worked-the-clock-in-the-dark.md) shows how far to take it.
+5. **Start the project.** `python3 tools/brand/storyboard.py start NAME` makes `brand/films/NAME/film.json` from `worked-NAME.md`, and says what is still to be written by hand. For a scenario without a storyboard, write that page first: [`template.md`](template.md) has the shots, and [this one](worked-the-clock-in-the-dark.md) shows how far to take it.
 6. **Run** `python3 tools/brand/library.py repeats NAME`. Two of our films should not look alike.
 7. Rough film, then the operator. Then the real one.
 
@@ -63,3 +63,5 @@ What has no claim at all is listed under [Parked](scenarios.md#parked) with what
 
 Copy the nearest one in [`scenarios.md`](scenarios.md). It needs an approved claim, the place in the code, what the audience believes before and after, and a picture that is the method itself.
 If you take the words away and the picture says nothing, it is not ready. Then `python3 tools/brand/lint.py`, and a pull request.
+
+A storyboard is asked what a film is asked: `python3 tools/brand/storyboard.py check NAME`. Gate g0 asks all of them, so a claim that changes its status shows here before anybody draws.
