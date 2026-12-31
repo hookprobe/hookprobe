@@ -249,6 +249,9 @@ pub struct Sealer {
 }
 
 impl Sealer {
+    /// **Seal before the oldest event of the log is 8 days old.** The table of numbers may give the row of a place away that nobody used for so long
+    /// (ADR 0089), and a chapter made later has no name for it.
+    ///
     /// Begin at `page`. `before`: the end of the chapter before, and the page it ended at. `sources`: those that write for this
     /// tenant only; losses of others are left out.
     pub fn new(tenant: u16, sources: &[u8], page: u64, before: Option<(u64, Place)>) -> Sealer {

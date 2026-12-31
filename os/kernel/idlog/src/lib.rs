@@ -408,6 +408,12 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
         admins.min_by_key(|u| (!u.came, u.number)).map(|u| u.number).filter(|_| self.is_current())
     }
 
+    /// Does an admin need keys that cannot be synced ([`Op::HardwareOnly`])? Nothing takes that back. `None`: the chain is not
+    /// current, so that change may still come.
+    pub fn hardware_only(&self) -> Option<bool> {
+        self.is_current().then_some(self.hardware_only)
+    }
+
     /// Somebody whom the owner key has just recovered and who is not in yet. Nobody else's change goes first, or an admin who is to
     /// be stopped could make each of their attempts void.
     pub fn let_in(&self, now: u64) -> Option<u64> {

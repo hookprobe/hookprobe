@@ -15,8 +15,7 @@
 //! - **The owner sees it.** A failure and the first good answer after it are in the recovery journal
 //!   (`/api/recoveries`), for now as `other`.
 //!
-//! `Io`, `Front` and `Memory` are given so far; a package that asks for more is refused. Not here yet: the web, storage and
-//! the clock.
+//! The web page is in `appsweb`, what a program keeps and the clock in `appsdata`.
 
 use crate::el0as::Map;
 use hal::appabi::{self as abi, Io, Said};
@@ -48,7 +47,7 @@ const BUDGET_US: u32 = 2_000_000;
 const CPU_MS: u32 = if cfg!(feature = "cm5") { 100 } else { 0 };
 
 /// What this kernel gives one program at most.
-pub const MOST: Rights = Rights { io_pages: abi::IO_PAGES_MAX as u32, front_kib: (abi::FRONT_MAX / 1024) as u32, web_kib: crate::appsweb::MOST_KIB, store_kib: 0, timer_s: 0, memory_kib: (abi::MEMORY_MAX / 1024) as u32 };
+pub const MOST: Rights = Rights { io_pages: abi::IO_PAGES_MAX as u32, front_kib: (abi::FRONT_MAX / 1024) as u32, web_kib: crate::appsweb::MOST_KIB, store_kib: hal::appdata::BLOCKS * 4, timer_s: 10, memory_kib: (abi::MEMORY_MAX / 1024) as u32 };
 
 static POLICY: Entry = Entry { name: "app", critical: false, exhausted: Exhausted::Degrade, grace: 1, backoff_ms: 50, backoff_max_ms: 5_000, stable_ms: 10_000, cpu_ms_per_window: CPU_MS, state: StateClass::Volatile };
 
@@ -68,6 +67,8 @@ pub enum Why {
     /// Not a program: broken, outside its part, larger than it says, writable code, or a start that is no code.
     Program,
     Memory,
+    /// It has the right to keep something, and this device has no room or no key for that.
+    NoStore,
     /// All programs together have as much data memory as this kernel gives them.
     AllTaken,
 }
@@ -148,6 +149,8 @@ pub enum Answer {
     Out { bytes: usize, more: bool },
     /// The program refused the input.
     BadInput,
+    /// It wants this block of what it keeps, or wants it written (`appsdata`). The number is within its right.
+    Block { write: bool, number: u32 },
     /// It broke, ran too long or broke the rules, and starts again.
     Failed,
     /// Not run: it waits after a failure, its time for this second is used, or this call makes no sense now.
@@ -174,10 +177,16 @@ pub struct Program {
     /// The bytes of its last answer, and whether it has more.
     have: usize,
     more: bool,
+    /// So many blocks it may keep, and whether it waits for one.
+    blocks: u32,
+    asked: bool,
+    /// Its right `Timer`, 0 without it.
+    pub timer_s: u32,
     sup: Sup,
     /// Its last failure stands open in the journal. Only its own good answer closes that, not another program's.
     open: bool,
     since_ms: u64,
+    ran_ms: u64,
     /// It has answered a command, not only started.
     answered: bool,
     /// The store knows that this version works.
@@ -202,7 +211,7 @@ pub fn check(package: &[u8]) -> Result<hal::apps::App<'_>, Why> {
     if (m.window_lo, m.window_hi) != (BASE as u64, (BASE + abi::WINDOW) as u64) {
         return Err(Why::Window);
     }
-    if app.rights.io_pages == 0 {
+    if app.rights.io_pages == 0 || app.rights.store_kib != 0 && !Io::new(app.rights.io_pages as usize).is_some_and(Io::holds_a_block) {
         return Err(Why::NoExchange);
     }
     // ADR 0095 D7: HookProbe only, with the key for workloads.
@@ -247,9 +256,13 @@ pub fn load(package: &'static [u8], front: &[u8]) -> Result<Program, Why> {
         ready: false,
         have: 0,
         more: false,
+        blocks: hal::appdata::blocks(app.rights.store_kib),
+        asked: false,
+        timer_s: app.rights.timer_s,
         sup: Sup::new(&POLICY),
         open: false,
         since_ms: crate::superv::now_ms(),
+        ran_ms: 0,
         answered: false,
         settled: false,
         cpu: CpuWindow::new(),
@@ -315,7 +328,7 @@ impl Program {
             return false;
         }
         self.space = crate::el0as::El0As { root: 0, asid: 0 };
-        (self.ready, self.more, self.have) = (false, false, 0);
+        (self.ready, self.more, self.have, self.asked) = (false, false, 0, false);
         // the pages of each part to its front, then away with them
         for part in [&mut self.image[..], &mut self.stack, &mut self.memory, &mut self.front_pages, &mut self.data] {
             let mut n = 0;
@@ -366,7 +379,7 @@ impl Program {
 
     /// The memory of the program as it was at its first start: its own pages from the signed package, the rest empty.
     fn restart(&mut self) {
-        (self.ready, self.more, self.have) = (false, false, 0);
+        (self.ready, self.more, self.have, self.asked) = (false, false, 0, false);
         if let Ok(parsed) = crate::elf::parse(self.elf) {
             for g in parsed.segs[..parsed.nsegs].iter().filter(|g| g.writable()) {
                 let file = &self.elf[g.offset..g.offset + g.filesz];
@@ -416,8 +429,9 @@ impl Program {
             self.write(k * 4, &w.to_le_bytes());
         }
         self.write(abi::HEAD, input);
-        (self.more, self.have) = (false, 0);
+        (self.more, self.have, self.asked) = (false, 0, false);
         self.calls += 1;
+        self.ran_ms = crate::superv::now_ms();
         let t0 = crate::clock::ticks();
         unsafe { core::ptr::write_volatile(&raw mut RUNNING, true) };
         let how = crate::el0as::excursion(&self.space, self.entry, BASE + abi::STACK_AT + abi::STACK, self.budget_us as u64);
@@ -427,7 +441,7 @@ impl Program {
             self.faults += 1;
             return self.failed(Some(how));
         }
-        match self.io.said(cmd, self.word(abi::H_STATUS), self.word(abi::H_OUT)) {
+        match self.io.said(cmd, self.word(abi::H_STATUS), self.word(abi::H_OUT), self.blocks > 0) {
             Said::Out { bytes, more } => {
                 self.good(cmd);
                 (self.have, self.more) = (bytes, more);
@@ -437,7 +451,13 @@ impl Program {
                 self.good(cmd);
                 Answer::BadInput
             }
-            Said::Wrong => {
+            Said::Block { write } if self.word(self.io.out_at()) < self.blocks => {
+                let number = self.word(self.io.out_at());
+                self.good(cmd);
+                (self.have, self.asked) = (if write { abi::BLOCK_MAX } else { 0 }, true);
+                Answer::Block { write, number }
+            }
+            Said::Wrong | Said::Block { .. } => {
                 self.wrong += 1;
                 self.failed(None)
             }
@@ -451,7 +471,7 @@ impl Program {
         if self.ended() {
             return Answer::NotNow;
         }
-        if input.len() > self.io.in_max() || cmd == abi::CMD_START || cmd == abi::CMD_MORE && !(self.more && input.is_empty()) {
+        if input.len() > self.io.in_max() || cmd == abi::CMD_START || cmd == abi::CMD_MORE && !(self.more && input.is_empty()) || cmd == abi::CMD_BLOCK && !self.asked {
             return Answer::NotNow;
         }
         if !self.sup.ready(now) || !self.cpu.admit(now, CPU_MS).0 {
@@ -471,6 +491,16 @@ impl Program {
         let n = self.have.saturating_sub(at).min(to.len());
         self.read(self.io.out_at() + at, &mut to[..n]);
         n
+    }
+
+    /// When its last call began, in ms since the start.
+    pub fn ran_ms(&self) -> u64 {
+        self.ran_ms
+    }
+
+    /// The right `Store`, in blocks.
+    pub fn blocks(&self) -> u32 {
+        self.blocks
     }
 
     /// The most it takes at once.
@@ -525,7 +555,7 @@ pub fn selftest() -> bool {
     };
     // what does not run
     let why = |p: &'static [u8]| load(p, &FRONT).err();
-    row("a package that asks for storage is refused: this kernel cannot give that yet", why(STORE) == Some(Why::Package(Refusal::NotYet(hal::apps::Kind::Store))));
+    row("a package that wants to keep something and has no room to exchange a block is refused", why(STORE) == Some(Why::NoExchange));
     row("no exchange memory, another place in memory: refused", why(NONE) == Some(Why::NoExchange) && why(WIN) == Some(Why::Window));
     row("signed by another key: refused", why(KEY) == Some(Why::Signature));
     row("writable code: refused", why(WX) == Some(Why::Program));
@@ -886,14 +916,19 @@ pub fn tend<D: hal::BlockDev + ?Sized>(dev: &mut D, start: u64, name: &[u8; 16],
     Ok(Tended::GoesOn)
 }
 
-/// A disk in memory for the tests: the store's table and the beginning of each half of the first two places.
+/// A disk in memory for the tests: the store's table, the beginning of each half of the first two places, and behind the
+/// store the first blocks of what the first two programs keep.
 #[cfg(not(feature = "cm5"))]
 pub mod testdisk {
     use hal::appstore as st;
     use hal::{BlockDev, BlockErr};
     const PART: usize = 256;
     const HALVES: usize = 4;
-    pub const SECTORS_KEPT: usize = st::HEAD as usize + HALVES * PART;
+    const PACKAGES: usize = st::HEAD as usize + HALVES * PART;
+    const DATA: usize = hal::appdata::HEAD as usize + 16 * 16;
+    pub const SECTORS_KEPT: usize = PACKAGES + 2 * DATA;
+    /// Where what they keep begins.
+    pub const KEPT: u64 = START + st::SECTORS;
     pub const START: u64 = 4096;
     pub const ROOM: usize = PART * 512;
     pub struct Disk {
@@ -911,15 +946,24 @@ pub mod testdisk {
             if l < st::HEAD {
                 return Ok(l as usize);
             }
+            if let Some(l) = l.checked_sub(st::SECTORS) {
+                let (place, k) = ((l / hal::appdata::AREA) as usize, (l % hal::appdata::AREA) as usize);
+                // the other two places: only whose data it is, and that is nobody's
+                return (place < 2 && k < DATA).then_some(PACKAGES + place * DATA + k).ok_or(BlockErr::OutOfRange);
+            }
             let (half, k) = (((l - st::HEAD) / st::SLOT) as usize, ((l - st::HEAD) % st::SLOT) as usize);
             (half < HALVES && k < PART).then_some(st::HEAD as usize + half * PART + k).ok_or(BlockErr::OutOfRange)
         }
     }
     impl BlockDev for Disk {
         fn block_count(&self) -> u64 {
-            START + st::SECTORS
+            KEPT + hal::appdata::SECTORS
         }
         fn read_block(&self, lba: u64, to: &mut [u8; 512]) -> Result<(), BlockErr> {
+            if !self.dead && lba >= KEPT + 2 * hal::appdata::AREA && (lba - KEPT) % hal::appdata::AREA < 2 {
+                *to = [0; 512];
+                return Ok(());
+            }
             *to = self.s[self.at(lba)?];
             Ok(())
         }

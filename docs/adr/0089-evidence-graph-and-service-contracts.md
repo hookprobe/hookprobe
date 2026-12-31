@@ -794,6 +794,24 @@ is given twice, and every event that is kept can be explained. What that needed:
 - **The hash key of names may change with each start,** as the text is in the store.
 - **A restart begins the daily limit of a device again.** Its share of the table still holds.
 
+**When the table is full, the newest replaces the oldest** (2026-12-31, on a host, the same test). Before, a full table gave every new place 0, "unknown", until old events went: up to a year. Now a new place takes the row of the
+one that was not used for the longest time, if that is more than 8 days; a device that has its share gives up its own rows only. A place that was used in the last 8 days is never replaced, as the graph is filled again from 7.
+- **No event loses its name.** The name lies in the chapter with the event. A place that comes back after its row went gets a new number, so one place can have two numbers in old and new events; a question over the whole year has to ask by name or address, not by number.
+- **A place that comes back after more than 4 days is saved again.** Otherwise only an old chapter has its name, and the event of today could not be explained after a restart.
+- **After a restart the newest is read first:** the log, then the chapters backwards. Of two numbers of one place the higher one stays.
+- **For whoever seals the log:** before its oldest event is 8 days old. A row that goes earlier would take a name with it that no chapter has yet. Tried with a table that is just large enough: sealed when the oldest event was 6.5 days old, no name was lost; at 13 days, 1,704 were.
+
+Tried with a home that brings a third more places than its table holds: the same graph as with a table 29 times as large, after a restart and after an erase, and every event has its name in its chapter.
+
+**What a start and an erase cost** (made-up home of the recorded size: 30 devices, 33,900 events a day, 56 days, 25,096 places). Pages of 4 KiB, with the cipher's times that the kernel measured on a CM5 (44.5 µs to seal, 19.4 µs to open).
+**Reckoned, and the cipher alone:** reading and writing the disk, and the work on the events, are not in it.
+
+| | Opened | Sealed | Cipher on a CM5 |
+|---|---|---|---|
+| The table after a start | 3,080 | 0 | 0.06 s |
+| The graph filled again from 7 days | 13,730 | 0 | 0.27 s |
+| A round that erases one device | 17,893 | 9,614 | 0.8 s |
+
 **Erasing devices from the store, to the end** (2026-12-31, on a host, the same test, with the Conductor's round, `hsde_store::round`). An erase is not done at once: the page of the log
 that is being filled cannot be cleared, and old blocks stay on a disk until their key goes. So **the devices that were asked for stand in a note on the disk** until the round says that it is done. The order:
 1. Save the note. From then on no answer, no refill and no new chapter shows them, and the graph server forgets them (`CMD_FORGET`).

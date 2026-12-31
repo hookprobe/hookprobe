@@ -9,6 +9,8 @@
 //!   mark that the caller has on its disk ([`Places::reserve`]). After a restart it goes on at that mark, and some numbers are left out.
 //! - **One device cannot fill the table.** It brings so many new places a day, and holds at most its share of the table. A place counts
 //!   for the device that brought it, also when others use it: otherwise two devices together would have no limit.
+//! - **The newest replaces the oldest.** When the table is full, or a device has its share, a new place takes the row of the one that was not used for the longest time,
+//!   if that is more than [`FRESH`] days. Its events stay and still have their name in their chapter. When it is used again it gets a new number.
 //! - **A row goes when its last event has gone** ([`Places::expire`]) and when the owner erases the device that alone used it ([`Places::erase`]).
 //! - **The table is personal data** as the events are: who went where. Same time limits, same erasing, not in a storage snapshot.
 //!
@@ -16,7 +18,7 @@
 //! say so ([`Places::refused`]) and write 0. Give a number at the first connection, not at the DNS answer. For a name, `key` is a keyed hash of
 //! 128 bits of its text; the hash key may be another one after each start, when the text is saved.
 //!
-//! **After a restart:** [`Places::restore`] for all that was saved, in any order, and then [`Places::used`] for each event that is not in a
+//! **After a restart:** [`Places::restore`] for all that was saved, the newest first (the log, then the chapters backwards), and then [`Places::used`] for each event that is not in a
 //! chapter yet. The day of the last use is not saved: the latest day of the chapter that has the place is never too early.
 
 /// An address or a name in 16 bytes. IPv4 as `::ffff:a.b.c.d`.
@@ -28,6 +30,13 @@ pub enum Kind {
     Address = 0,
     Name = 1,
 }
+
+/// A place that was used in the last so many days keeps its row: the graph is filled again from 7 days (ADR 0089 A6.2).
+pub const FRESH: u32 = 8;
+
+/// A place that comes back after more than so many days is saved again. Otherwise only an old chapter has its name, and a full table that is filled
+/// after a restart, the newest first, would leave it out although a new event has its number.
+pub const AGAIN: u32 = FRESH / 2;
 
 /// Not a device: the one that brought the place was erased, and others still use it.
 const NOBODY: u32 = u32::MAX;
@@ -62,6 +71,8 @@ pub struct Device {
     held: u32,
     day: u32,
     new: [u32; 2],
+    /// None of its places was used last before this day.
+    oldest: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -78,9 +89,9 @@ pub struct Limits {
 pub enum Why {
     /// The device brought its new places of this day.
     Day = 0,
-    /// The device has its share of the table.
+    /// The device has its share of the table, all used in the last days.
     Share = 1,
-    /// The table is full, or has no room for one more device.
+    /// The table is full with places that were used in the last days, or has no room for one more device.
     Full = 2,
     /// No number is reserved: the caller has to save a higher mark first.
     Reserve = 3,
@@ -88,8 +99,9 @@ pub enum Why {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Given {
-    /// `save`: the row is new, or another device uses it for the first time. It has to be on the disk with the event.
-    Number { number: u32, save: bool },
+    /// `save`: the row is new, another device uses it for the first time, or it comes back after [`AGAIN`] days. It has to be on the disk with the event.
+    /// `instead`: the number whose row it took, to delete the text of a name; or 0.
+    Number { number: u32, save: bool, instead: u32 },
     /// Write 0 into the event.
     Unknown(Why),
 }
@@ -110,6 +122,10 @@ pub struct Places<'a> {
     len: u32,
     next: u32,
     mark: u32,
+    /// No place was used last before this day.
+    oldest: u32,
+    /// Where the last search for an old row ended.
+    hand: u32,
     unknown: [u64; 4],
 }
 
@@ -169,7 +185,7 @@ impl<'a> Places<'a> {
         by_key.fill(0);
         by_number.fill(0);
         devices.fill(Device::default());
-        Ok(Places { rows, by_key, by_number, devices, limits, seed, free: 0, len: 0, next: mark, mark, unknown: [0; 4] })
+        Ok(Places { rows, by_key, by_number, devices, limits, seed, free: 0, len: 0, next: mark, mark, oldest: 0, hand: 0, unknown: [0; 4] })
     }
 
     pub fn len(&self) -> usize {
@@ -241,9 +257,9 @@ impl<'a> Places<'a> {
         if let Some(i) = self.find(kind, key) {
             let r = &mut self.rows[i as usize];
             let shared = r.shared || r.by != device; // a row that device 0 brought is shared from the start
-            let save = r.save || r.shared != shared;
+            let save = r.save || r.shared != shared || r.last.saturating_add(AGAIN) < day;
             (r.last, r.shared, r.save) = (r.last.max(day), shared, false);
-            return Given::Number { number: r.number, save };
+            return Given::Number { number: r.number, save, instead: 0 };
         }
         let given = self.add(kind, key, device, day);
         if let Given::Unknown(why) = given {
@@ -261,20 +277,23 @@ impl<'a> Places<'a> {
         if dev.day != day {
             (dev.day, dev.new) = (day, [0; 2]);
         }
+        let (share, full) = (dev.held >= self.limits.share, self.free as usize == self.rows.len());
         let why = if dev.new[kind as usize] >= self.limits.day[kind as usize] {
             Why::Day
-        } else if dev.held >= self.limits.share {
-            Why::Share
-        } else if self.free as usize == self.rows.len() {
-            Why::Full
         } else if self.next >= self.mark {
             Why::Reserve
         } else {
-            dev.new[kind as usize] += 1;
+            let mut instead = 0;
+            if share || full {
+                let Some(i) = self.stale(share.then_some(d), day) else { return Given::Unknown(if share { Why::Share } else { Why::Full }) };
+                instead = self.rows[i as usize].number;
+                self.remove(i);
+            }
+            self.devices[d].new[kind as usize] += 1;
             let number = self.next;
             self.next += 1;
             self.insert(d, Row { key: *key, number, by: device, last: day, kind, shared: device == 0, ..Row::FREE });
-            return Given::Number { number, save: true };
+            return Given::Number { number, save: true, instead };
         };
         Given::Unknown(why)
     }
@@ -294,12 +313,37 @@ impl<'a> Places<'a> {
         true
     }
 
+    /// The row that was not used for the longest time, of this device or of all, if that is long enough. It goes on where the last search ended, and
+    /// stops at the first one from the oldest day that is known, so it goes through the whole table about once for each day that goes.
+    fn stale(&mut self, d: Option<usize>, day: u32) -> Option<u32> {
+        let old = |last: u32| last.saturating_add(FRESH) < day;
+        let by = d.map(|d| self.devices[d].device);
+        let floor = d.map_or(self.oldest, |d| self.devices[d].oldest);
+        if !old(floor) {
+            return None;
+        }
+        let mut best: Option<(u32, u32)> = None;
+        for i in (self.hand..self.rows.len() as u32).chain(0..self.hand) {
+            let r = &self.rows[i as usize];
+            if r.number != 0 && by.is_none_or(|b| r.by == b) && best.is_none_or(|b| r.last < b.0) {
+                best = Some((r.last, i));
+                if r.last <= floor {
+                    break;
+                }
+            }
+        }
+        let (last, i) = best?;
+        self.hand = i;
+        *d.map_or(&mut self.oldest, |d| &mut self.devices[d].oldest) = last;
+        old(last).then_some(i)
+    }
+
     /// The entry of a device; a new one takes a free entry, or one that holds nothing and brought nothing today.
     fn device(&mut self, device: u32, day: u32) -> Option<usize> {
         let i = self.devices.iter().position(|d| d.used && d.device == device);
         i.or_else(|| {
             let i = self.devices.iter().position(|d| !d.used || d.held == 0 && d.day != day)?;
-            self.devices[i] = Device { device, used: true, held: 0, day, new: [0; 2] };
+            self.devices[i] = Device { device, used: true, day, ..Device::default() };
             Some(i)
         })
     }
@@ -311,8 +355,9 @@ impl<'a> Places<'a> {
         self.rows[i as usize] = row;
         put(self.by_key, Self::key_home(self.seed, row.kind, &row.key), i);
         put(self.by_number, Self::number_home(row.number), i);
+        self.oldest = self.oldest.min(row.last);
         if let Some(d) = self.devices.get_mut(d) {
-            d.held += 1;
+            (d.held, d.oldest) = (d.held + 1, d.oldest.min(row.last));
         }
         self.len += 1;
     }
@@ -331,16 +376,26 @@ impl<'a> Places<'a> {
     }
 
     /// A saved row, after a restart. The same place may come many times and in any order, from each chapter that has it: what one of them knows
-    /// stays known (a later day, another user, that its device was erased). `false`, and nothing changes: it is damaged, contradicts what
-    /// is there, is not below the mark, or has no room. The limits do not apply, but the row counts for its device. The new
-    /// places of the day begin at 0 again.
+    /// stays known (a later day, another user, that its device was erased). Of two numbers of one place the higher one is the newer one and stays.
+    /// `false`, and nothing changes: it is damaged, contradicts what is there, is not below the mark, or has no room; so begin with the newest
+    /// chapter. The limits do not apply, but the row counts for its device. The new places of the day begin at 0 again.
     pub fn restore(&mut self, row: Row) -> bool {
         if row.number == 0 || row.number >= self.next {
             return false;
         }
         let (same, at) = (self.find(row.kind, &row.key).map(|i| i as usize), self.at(row.number));
         if same.is_some() || at.is_some() {
-            let Some(i) = same.filter(|_| same == at) else { return false };
+            let Some(i) = same.filter(|_| at.is_none() || same == at) else { return false };
+            let had = self.rows[i].number;
+            if row.number < had {
+                return true;
+            }
+            if row.number > had {
+                let rows = &*self.rows;
+                unput(self.by_number, Self::number_home(had), i as u32, |j| Self::number_home(rows[j as usize].number));
+                put(self.by_number, Self::number_home(row.number), i as u32);
+                self.rows[i].number = row.number;
+            }
             let r = &mut self.rows[i];
             (r.last, r.shared) = (r.last.max(row.last), r.shared || row.shared || r.by != row.by);
             if row.by == NOBODY && r.by != NOBODY {
@@ -382,7 +437,7 @@ impl<'a> Places<'a> {
 
     /// The owner erases devices, all that go together. The places that nobody else used go, and `gone` gets each number, to delete the text of
     /// a name. A place that another device ever used stays only if it was marked with [`Places::keep`], and forgets the device. From then on a number in
-    /// the store that has no row here is one of theirs. After a restart that comes before the store is done, do it again.
+    /// the store that has no row here is one of theirs, or its row was taken because nobody used it for long; then it needs no name beside a new event. After a restart that comes before the store is done, do it again.
     pub fn erase(&mut self, goes: impl Fn(u32) -> bool, mut gone: impl FnMut(u32)) {
         let goes = |d: u32| d != 0 && d != NOBODY && goes(d);
         for i in 0..self.rows.len() as u32 {

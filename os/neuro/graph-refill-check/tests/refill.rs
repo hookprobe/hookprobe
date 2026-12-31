@@ -105,6 +105,8 @@ struct Ring {
     machine: Vec<u8>,
     tenant: Vec<u8>,
     next: u8,
+    /// Pages opened and sealed.
+    pages: [u64; 2],
 }
 impl Ring {
     fn of(&mut self, of: Whose) -> &mut Vec<u8> {
@@ -122,11 +124,13 @@ impl Seal for Ring {
     fn seal(&mut self, name: &Name, page: &mut Page) -> Result<(), Infallible> {
         let key = *self.has(name).last().unwrap();
         page[DATA] = key;
+        self.pages[1] += 1;
         Ring::mix(key, page);
         Ok(())
     }
     fn open(&mut self, name: &Name, page: &mut Page) -> Result<bool, Infallible> {
         let key = page[DATA];
+        self.pages[0] += 1;
         Ring::mix(key, page);
         Ok(self.has(name).contains(&key))
     }
@@ -219,15 +223,15 @@ struct Table {
     /// The key for the hash of a name. Another one after each start.
     hash: u64,
     saves: usize,
+    size: usize,
 }
 impl Table {
     /// `mark`: what the kernel saved before it gave a number.
-    fn new(hash: u64, mark: u32) -> Table {
-        let rows = 8192;
-        let index = || vec![0; 2 * rows].leak();
+    fn new(hash: u64, mark: u32, rows: usize) -> Table {
+        let index = || vec![0; (2 * rows).next_power_of_two()].leak();
         let limits = placenum::Limits { day: [1024, 512], share: 4096 };
         let places = Places::new(vec![placenum::Row::FREE; rows].leak(), index(), index(), vec![placenum::Device::default(); 32].leak(), limits, hash, mark).unwrap();
-        Table { places, texts: BTreeMap::new(), hash, saves: 0 }
+        Table { places, texts: BTreeMap::new(), hash, saves: 0, size: rows }
     }
     fn key(&self, is: Is, text: &[u8]) -> (placenum::Kind, Key) {
         if is != Is::Name {
@@ -249,7 +253,8 @@ impl Table {
         let text = text(is, place);
         let (kind, key) = self.key(is, &text);
         match self.places.number(kind, &key, s.device, (s.at / DAY) as u32) {
-            Given::Number { number, save } => {
+            Given::Number { number, save, instead } => {
+                self.texts.remove(&instead);
                 self.texts.insert(number, (is, text));
                 if save && !intake.name(w, &self.named(number).unwrap(), now) {
                     self.places.refused(number);
@@ -278,22 +283,25 @@ impl Table {
     }
     /// From the store.
     fn restore(&mut self, n: &Named, day: u32) {
+        if self.places.len() == self.size && self.places.place(n.number).is_none() {
+            return;
+        }
         let (kind, key) = self.key(n.what, n.bytes);
         assert!(self.places.restore(placenum::Row { key, number: n.number, by: n.by, last: day, kind, shared: n.shared, ..placenum::Row::FREE }), "{n:?}");
-        self.texts.insert(n.number, (n.what, n.bytes.to_vec()));
+        // a place that has got a new number since then keeps that
+        if self.places.place(n.number).is_some() {
+            self.texts.insert(n.number, (n.what, n.bytes.to_vec()));
+        }
     }
 }
 
 /// The power goes: only what is on the disk is left, and the mark. The table is filled again.
 fn restart(h: &mut Hsde) {
-    h.log = Log::open(&mut h.disk, RING).unwrap();
+    h.log = Log::open(&mut h.disk, h.ring).unwrap();
     *h.chapters = Shelved::open(&mut h.disk, h.room, None).unwrap();
     h.log.hold(h.chapters.sealed());
-    let mut t = Table::new(h.table.hash + 1, h.mark);
-    let mut memory = vec![0; h.chapters.rows().iter().map(|r| r.len as usize).max().unwrap_or(0)];
-    let mut names = Names::new(TENANT);
-    while !names.step(&h.chapters, &mut h.disk, &mut memory, |row, n| t.restore(&n, (row.times.last / 1000 / DAY) as u32)).unwrap() {}
-    assert_eq!(names.damaged, 0);
+    let mut t = Table::new(h.table.hash + 1, h.mark, h.table.size);
+    // the newest first: the log, then the chapters, the newest one first. When the table is full, the oldest are left out
     let (mut join, mut b, mut events) = (Join::default(), [0; PAGE], vec![]);
     for page in h.log.pages() {
         for (_, e) in h.log.read(&mut h.disk, page, &mut b).unwrap() {
@@ -308,6 +316,10 @@ fn restart(h: &mut Hsde) {
             }
         }
     }
+    let mut memory = vec![0; h.chapters.rows().iter().map(|r| r.len as usize).max().unwrap_or(0)];
+    let mut names = Names::new(TENANT);
+    while !names.step(&h.chapters, &mut h.disk, &mut memory, |row, n| t.restore(&n, (row.times.last / 1000 / DAY) as u32)).unwrap() {}
+    assert_eq!(names.damaged, 0);
     // of a device that is being erased nobody has to explain anything
     for s in events.iter().filter(|s| !h.erasing.contains(&s.event.device)) {
         for n in named::places(s).into_iter().filter(|n| *n != 0) {
@@ -336,16 +348,33 @@ struct Hsde {
     /// Saved: the devices that the owner erases, until the round is done.
     erasing: BTreeSet<u32>,
     room: u64,
+    ring: u64,
 }
 impl Hsde {
     /// What is on the disk, for a device that starts from it.
     fn copy(&self) -> Hsde {
         let mut disk = On { under: self.disk.under.clone(), keys: self.disk.keys.clone() };
         disk.under.old = Some(vec![]);
-        let (log, chapters) = (Log::open(&mut disk, RING).unwrap(), Box::new(Shelved::open(&mut disk, self.room, None).unwrap()));
-        let mut h = Hsde { log, disk, chapters, now_ms: self.now_ms, table: Table::new(self.table.hash, 1), mark: self.mark, erasing: self.erasing.clone(), room: self.room };
+        let (log, chapters) = (Log::open(&mut disk, self.ring).unwrap(), Box::new(Shelved::open(&mut disk, self.room, None).unwrap()));
+        let mut h = Hsde { log, disk, chapters, now_ms: self.now_ms, table: Table::new(self.table.hash, 1, self.table.size), mark: self.mark, erasing: self.erasing.clone(), room: self.room, ring: self.ring };
         restart(&mut h);
         h
+    }
+    /// Every event in a chapter has the names of its places in that chapter or its companion, whatever has happened to their rows in the table since.
+    fn all_named(&mut self) {
+        assert_eq!(self.unnamed(), 0, "an event without its name");
+    }
+    /// Numbers in the events of a chapter whose name is neither there nor in its companion.
+    fn unnamed(&mut self) -> usize {
+        let mut has: BTreeMap<u64, (BTreeSet<u32>, BTreeSet<u32>)> = BTreeMap::new();
+        for row in self.chapters.rows().to_vec() {
+            let of = has.entry(row.to).or_default();
+            of.0.extend(self.chapter(&row).iter().flat_map(|e| named::places(&e.saved)).filter(|n| *n != 0));
+            let mut bytes = vec![0; row.len as usize];
+            let b = Body::open(self.chapters.read(&mut self.disk, &row, &mut bytes).unwrap()).unwrap();
+            of.1.extend(b.places().map(|p| p.unwrap().number));
+        }
+        has.values().map(|(used, named)| used.difference(named).count()).sum()
     }
     /// The events of a chapter.
     fn chapter(&mut self, row: &hsde_store::catalogue::Row) -> Vec<Numbered> {
@@ -446,7 +475,7 @@ fn body(t: &Table, events: &[Numbered], notes: &[Note], came: &[u32], but: &[Num
     let used = named::write(mine.iter().filter_map(|n| t.named(*n)), &mut places).unwrap();
     places.truncate(used);
     let whole: Vec<&[u8]> = parts.iter().map(|b| &b[..]).collect();
-    let mut out = vec![0; 200 + 200 * notes.len() + places.len() + parts.iter().map(|b| b.len() + 4).sum::<usize>()];
+    let mut out = vec![0; 200 + 200 * notes.len() + places.len() + parts.iter().map(|b| b.len() + 8).sum::<usize>()];
     let used = write_named(&whole, notes, &places, &mut out).unwrap();
     out.truncate(used);
     out
@@ -479,19 +508,24 @@ const RING: u64 = 60;
 const PLENTY: u64 = 100_000;
 /// `room`: pages for the chapters.
 fn store(all: &[Seen], room: u64) -> Hsde {
-    let mut disk = Sealed { under: Disk::default(), keys: Ring { machine: vec![1], tenant: vec![2], next: 2 } };
-    let mut log = Log::open(&mut disk, RING).unwrap();
+    store_with(all, room, RING, 8192, true)
+}
+fn store_with(all: &[Seen], room: u64, ring: u64, size: usize, fails: bool) -> Hsde {
+    let mut disk = Sealed { under: Disk::default(), keys: Ring { machine: vec![1], tenant: vec![2], next: 2, pages: [0; 2] } };
+    let mut log = Log::open(&mut disk, ring).unwrap();
     let chapters = Box::new(Shelved::open(&mut disk, room, Some(0)).unwrap());
     log.hold(0);
-    let mut h = Hsde { log, disk, chapters, now_ms: 0, table: Table::new(77, 1), mark: 1, erasing: BTreeSet::new(), room };
+    let mut h = Hsde { log, disk, chapters, now_ms: 0, table: Table::new(77, 1, size), mark: 1, erasing: BTreeSet::new(), room, ring };
     let mut intake = Box::new(Intake::<256>::new());
     // what a writer concluded cannot be told apart later unless it is another writer
     let (saw, concluded) = (Writer::new(0, TENANT, true, &[Of::Flow, Of::Name]), Writer::new(1, TENANT, false, &[Of::Name]));
     let (mut seq, mut restarts) = ([0u64; 2], 0);
+    // a longer history than the household's begins before it
+    let begin = all[0].at.min(BEGIN);
     for (i, s) in all.iter().enumerate() {
         let w = if s.what == What::Joined { &concluded } else { &saw };
         seq[usize::from(w.source)] += 1;
-        let now = (s.at - BEGIN) * 1000;
+        let now = (s.at - begin) * 1000;
         if let Some(mark) = h.table.places.reserve(8, 1000) {
             h.mark = mark; // on the disk, and only then
             h.table.places.reserved(mark);
@@ -506,11 +540,11 @@ fn store(all: &[Seen], room: u64) -> Hsde {
         if i % 16 == 15 || i + 1 == all.len() {
             h.log.save(&mut h.disk, &mut intake, now).unwrap();
             h.now_ms = now;
-            if h.log.pages().end - h.chapters.sealed() > 40 {
+            if h.log.pages().end - h.chapters.sealed() > ring * 2 / 3 {
                 seal(&mut h);
             }
             // the power fails now and then, with places and events in the log alone. Not while the scanner runs: its limit of the day begins again then
-            if i % 48 == 47 && s.at / DAY != (BEGIN + 10 * DAY) / DAY {
+            if fails && i % 48 == 47 && s.at / DAY != (BEGIN + 10 * DAY) / DAY {
                 let knew = h.table.rows();
                 restart(&mut h);
                 restarts += 1;
@@ -521,7 +555,7 @@ fn store(all: &[Seen], room: u64) -> Hsde {
             }
         }
     }
-    assert!(restarts > 200);
+    assert!(!fails || restarts > 200);
     assert!(h.chapters.rows().len() > 3 && h.log.pages().start > 0, "old events must be in chapters only");
     h
 }
@@ -590,8 +624,8 @@ impl Start {
 /// The graph's edges in numbers that outlast a start, with their age: (kind, from, to, port, class) to seconds before now.
 type Edges = BTreeMap<(u8, u32, u32, u16, u8), u32>;
 fn edges(s: &Graph, of: Start, now: u32) -> Edges {
-    let places: BTreeMap<u64, u32> = (1..SCANNED + SCAN).map(|p| (of.id(p), p)).collect();
-    let device = |slot: u64| (1..=SCANNER).find(|d| u64::from(of.slot(*d)) == slot).unwrap();
+    let places: BTreeMap<u64, u32> = (1..SCANNED + SCAN).chain(100_000..160_000).map(|p| (of.id(p), p)).collect();
+    let device = |slot: u64| (1..=30).find(|d| u64::from(of.slot(*d)) == slot).unwrap();
     let from = |k: Kind, v: u64| if k == Kind::Answered { places[&v] } else { device(v) };
     s.tab.edges().map(|e| ((e.kind as u8, from(e.kind, e.from), places[&e.to], e.port, e.class), now - e.last)).collect()
 }
@@ -600,7 +634,7 @@ fn edges(s: &Graph, of: Start, now: u32) -> Edges {
 fn refill(h: &mut Hsde, s: &mut Graph, start: Start, rows: usize) -> (Report, u64) {
     s.run(A2, CMD_RESET, &[], &mut []);
     let gone = h.erasing.clone();
-    let limits = Limits { devices: SCANNER, places: h.table.places.highest(), device_rows: 800, questions: 1000 };
+    let limits = Limits { devices: 30, places: h.table.places.highest(), device_rows: 800, questions: 1000 };
     let mut r = Refill::new(limits, NOW * 1000, START_S + 60).unwrap();
     let (mut table, mut batch, mut above) = (vec![Group::default(); rows], vec![], 0);
     while let Some(q) = r.question() {
@@ -625,7 +659,7 @@ fn after_a_restart_the_graph_says_the_same() {
     // the start before: 13 days of running
     let (one, two) = (Start(1), Start(2));
     let clock = |at: u64| (at - BEGIN + DAY) as u32;
-    let mut g = LIVE.lock().unwrap();
+    let mut g = LIVE.lock().unwrap_or_else(|e| e.into_inner());
     let live = &mut *g;
     let mut batch = vec![];
     for s in &all {
@@ -652,7 +686,7 @@ fn after_a_restart_the_graph_says_the_same() {
     assert!(was.len() > 1500 && saves < was.len() * 5 / 4, "{} places, {saves} saved: a new place, and one that a second device uses", was.len());
 
     // a table of 300 places: many of the planner's questions do not fit and are halved
-    let mut g = BACK.lock().unwrap();
+    let mut g = BACK.lock().unwrap_or_else(|e| e.into_inner());
     let back = &mut *g;
     let (report, above) = refill(&mut h, back, two, 300);
     assert_eq!(above, 0, "nothing has gone yet");
@@ -767,4 +801,119 @@ fn after_a_restart_the_graph_says_the_same() {
     assert!(above > 0, "the store says that something has gone");
     let quiet = |e: &Edges| calm(e).into_iter().filter(|(k, _)| k.0 != Kind::Answered as u8 && k.1 != PORTS).collect::<Edges>();
     assert_eq!(quiet(&edges(back, two, START_S + 60)), quiet(&before));
+}
+
+/// Devices with places of their own, and new ones each day that nobody needs again. `events` a day.
+fn home(days: u64, devices: u64, events: u64) -> Vec<Seen> {
+    let mut r = Rng(5);
+    let mut all = vec![];
+    for day in 0..days {
+        let at = NOW - (days - day) * DAY;
+        for _ in 0..events / 2 {
+            let device = 1 + r.below(devices) as u32;
+            // most go where the device always goes; one in fifty to a place of this day
+            let place = if r.below(50) == 0 { 100_000 + day as u32 * 1_000 + r.below(400) as u32 } else { device * 300 + (0..5).map(|_| r.below(300)).min().unwrap() as u32 };
+            let at = at + r.below(DAY - 1) + 1;
+            all.push(Seen { at, what: What::Connected, device, place, second: 443 });
+            // a quarter of the places are names, as in the recorded home
+            all.push(match (place % 4, r.below(2)) {
+                (0, 0) => Seen { at, what: What::Asked, device, place, second: 0 },
+                (0, _) => Seen { at, what: What::Joined, device, place, second: place },
+                _ => Seen { at, what: What::Connected, device, place, second: 80 },
+            });
+        }
+    }
+    all.sort_by_key(|s| s.at);
+    all
+}
+
+/// A home that brings more places than its table can hold: the newest replace the oldest, and the last 7 days are whole after a start and after an erase.
+#[test]
+fn a_table_that_is_full_loses_nothing_of_the_last_days() {
+    const SMALL: usize = 4_500;
+    let mut all = home(40, 12, 6_000);
+    // in the last seconds old places come back: some still have a row, but only an old chapter has their name
+    let back: BTreeMap<u32, u32> = all.iter().filter(|s| s.place >= 100_000 && s.place % 3 == 0 && s.at + 9 * DAY < NOW).map(|s| (s.place, s.device)).collect();
+    assert!(back.len() > 300);
+    all.extend(back.iter().map(|(place, device)| Seen { at: NOW - 5, what: What::Connected, device: *device, place: *place, second: 443 }));
+    let (mut small, mut large) = (store_with(&all, PLENTY, 200, SMALL, false), store_with(&all, PLENTY, 200, 131_072, false));
+    assert!(small.table.places.len() == SMALL && large.table.places.len() > SMALL * 5 / 4, "{} places", large.table.places.len());
+    let mut g = BACK.lock().unwrap_or_else(|e| e.into_inner());
+    let two = Start(2);
+    let mut refilled = |h: &mut Hsde| {
+        restart(h);
+        h.all_named();
+        let (report, _) = refill(h, &mut g, two, 4096);
+        // while the round waits for the last page, that still has the device which goes
+        assert!((report.wrong, report.given_up) == (0, 0) && (report.unknown == 0 || !h.erasing.is_empty()), "{report:?}");
+        // with the graph's own limits reached, an erase would make room and the others would gain edges
+        assert_eq!(g.tab.c.cap_drop + g.tab.c.node_quota_drop + g.tab.c.edge_quota_drop + g.tab.c.evictions, 0);
+        edges(&g, two, START_S + 60)
+    };
+    let whole = refilled(&mut large);
+    assert!(whole.len() > 3_000);
+    assert_eq!(refilled(&mut small), whole);
+    for h in [&mut small, &mut large] {
+        h.erasing = BTreeSet::from([3]);
+        round(h, 10);
+        restart(h);
+        round(h, usize::MAX);
+    }
+    let (few, many) = (refilled(&mut small), refilled(&mut large));
+    let of_others = |e: &Edges| e.iter().filter(|(k, _)| k.0 != Kind::Answered as u8 && k.1 != 3).map(|(k, v)| (*k, *v)).collect::<Edges>();
+    assert!(of_others(&few) == of_others(&whole) && few == many);
+    assert!(few.keys().all(|k| k.0 == Kind::Answered as u8 || k.1 != 3));
+}
+
+/// How many pages a start, the refill, and an erase read and write, in a home as large as the recorded one (30 devices, 33,900 events a day, about 330 new places a day). Run by hand:
+/// `cargo test --release -- --ignored --nocapture`.
+/// The rule for whoever seals: before the oldest event of the log is [`placenum::FRESH`] days old. A row that is not used for so long can go, and the
+/// chapter that is made later has no name for it. The table here is about as small as it can be without a place that gets no number.
+#[test]
+fn a_log_that_is_sealed_too_late_has_lost_names() {
+    let all = home(80, 12, 6_000);
+    let mut of = |ring: u64| {
+        let mut h = store_with(&all, PLENTY, ring, 3_600, false);
+        assert_eq!(h.table.places.len(), 3_600, "a full table");
+        let rows = h.chapters.rows().to_vec();
+        // a chapter is made at once after its last event, so this is how old its first one was then
+        let days = |e: Vec<Numbered>| {
+            let at = || e.iter().map(|e| e.saved.event.occurred);
+            (at().max().unwrap() - at().min().unwrap()) as f64 / (DAY * 1000) as f64
+        };
+        let oldest = rows.iter().map(|r| days(h.chapter(r))).fold(0.0, f64::max);
+        println!("a log of {ring} pages, sealed when its oldest event was {oldest:.1} days old at most: {} without a name", h.unnamed());
+        (oldest, h.unnamed())
+    };
+    let [(early, none), (late, some)] = [1_200, 2_400].map(&mut of);
+    assert!(early < f64::from(placenum::FRESH) && none == 0);
+    assert!(late > f64::from(placenum::FRESH) && some > 500);
+}
+
+#[test]
+#[ignore = "a measurement, not a check"]
+fn what_a_start_and_an_erase_cost() {
+    let all = home(56, 30, 33_900);
+    let t = std::time::Instant::now();
+    let mut h = store_with(&all, PLENTY, 500, 131_072, false);
+    let named: usize = h.chapters.rows().to_vec().iter().map(|r| h.chapter(r).iter().flat_map(|e| named::places(&e.saved)).collect::<BTreeSet<_>>().len()).sum();
+    println!("{} places in a chapter", named / h.chapters.rows().len());
+    println!("{} events, {} chapters, {} pages, {} places; made in {:?}", all.len(), h.chapters.rows().len(), h.chapters.pages(), h.table.places.len(), t.elapsed());
+    let say = |what: &str, h: &mut Hsde, go: &mut dyn FnMut(&mut Hsde)| {
+        h.disk.keys.pages = [0; 2];
+        let t = std::time::Instant::now();
+        go(h);
+        let [o, s] = h.disk.keys.pages;
+        println!("{what}: {o} pages opened, {s} sealed; the cipher alone on a CM5 {:.2} s; here {:?}", (o as f64 * 19.4 + s as f64 * 44.5) / 1e6, t.elapsed());
+    };
+    say("the table after a start", &mut h, &mut restart);
+    let mut g = BACK.lock().unwrap_or_else(|e| e.into_inner());
+    say("the refill", &mut h, &mut |h| {
+        let (report, _) = refill(h, &mut g, Start(2), 4096);
+        println!("{report:?}");
+    });
+    h.erasing = BTreeSet::from([3]);
+    say("a round for one device", &mut h, &mut |h| {
+        round(h, usize::MAX);
+    });
 }

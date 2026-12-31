@@ -332,7 +332,7 @@ The kernel session asked what HSDE reads and what it erases at once. It reads **
 | "A, then B from the same device within N minutes" | |
 
 - **Every question has a budget:** time, blocks read, groups kept. Over the budget it stops and says so. It never returns a part as if it were the whole.
-- **Exact counts over very many keys** do not fit a fixed memory. The question then runs in several passes, or is refused with the reason.
+- **Exact counts over very many keys** do not fit a fixed memory. The question then runs in several passes (built 2026-12-31, section 5), or is refused with the reason.
 - **Totals per hour and day** are added up when a segment closes, beside the events and never instead of them.
 - An answer says how fresh it is, and how many events were lost in the time it covers.
 
@@ -346,11 +346,18 @@ The kernel session asked what HSDE reads and what it erases at once. It reads **
 - **Speed on the Mac:** 50,000 events in 1,000 groups in 14 ms, about 280 ns an event, on one core. Each entry is read twice and checked byte for byte; the lasting layout is to be quicker. *Not measured on a CM5.*
 - **Added the same day:**
   - *Seen or concluded* is a field of a question (`Field::Observed`), so names that a connection said and names that were joined can be asked for apart.
-  - *Exact number of different values* in each group. It needs 16 bytes for each of them; too many end the question with the reason, never with an estimate.
+  - *Exact number of different values* in each group. It needs 16 bytes for each of them; too many end the question with the reason, or it is counted in several passes. Never an estimate.
   - *"A, then B from the same device within N milliseconds"*, each B with the last A before it. All A and B of the time must fit into the memory, 72 bytes each. Two events of the same millisecond are no pair, because nobody knows their order. Events of the unknown device are counted, not paired.
   - Tested with 1,800 random questions for pairs against a plain search, and the 9,000 above now with these fields.
 - **A question still reads the whole log, but not the whole of what is sealed** (section 4). A time in the head of each page would not help: the page has to be fetched to read it. The time of a chapter is in the catalogue since 2026-12-30.
-- **Not built:** small tables to join, several passes.
+- **Several passes (2026-12-31, on the build host).** A count with more groups or different values than its memory holds reads the same events again, and each pass counts one part of them. Every number stays exact.
+  - Either the different values are split, or the groups. Groups that are split come out as a list of the best, as many as the caller has room for, with the number of all groups.
+  - The pages of all passes together are known before the start and compared with the budget. One page or block a step, as before.
+  - All passes must see the same. When something was erased, aged or became unreadable between two of them, the question ends with that reason and gives no numbers.
+  - Not covered: one single group with more different values than the memory holds, when the groups are split. Split the values then.
+  - *Not measured on a CM5.*
+- **Seal before the oldest event of the log is 8 days old** (K-NIR's rule, ADR 0089). Later, the table of numbers may have given the row of a place away, and its name is lost. Shown on a host with a table that is just large enough.
+- **Not built:** small tables to join.
 
 ## 6. Resources (deliverable 8)
 

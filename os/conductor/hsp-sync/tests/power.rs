@@ -9,10 +9,10 @@ mod served;
 use served::{big, cfg, entropy, Dir, Served};
 
 /// The work: `a` replaced, `d` (three chunks) and `e` new, `b` removed. What each command said.
-fn work(node: &Served, wait: i64, state: &Dir, folder: &Dir) -> [Result<(), String>; 2] {
+fn work(node: &Served, wait: i64, state: &Dir, folder: &Dir) -> [Result<String, String>; 2] {
     let stored = node.run_for(wait, |s| push(s, &cfg(&state.0), &folder.0, &mut entropy()));
     let gone = node.run_for(wait, |s| remove(s, &cfg(&state.0), "b"));
-    [stored.map(drop), gone.map(drop)]
+    [stored.map(|p| format!("stored {:?}, skipped {:?}", p.stored, p.skipped)), gone.map(|_| "removed".to_string())]
 }
 
 /// One node, one cut (`set` says where), and everything that must hold afterwards. Whether the power went.
@@ -48,14 +48,15 @@ fn one(what: &str, wait: i64, set: &dyn Fn(&Served)) -> bool {
         assert!(all(&to), "{what}: the shell said it stored them");
     }
     // The same commands again finish it.
-    for r in work(&node, 20_000, &state, &folder) {
+    let again = work(&node, 20_000, &state, &folder);
+    for r in &again {
         if let Err(e) = r {
             assert!(e.contains("b") && first[1].is_ok() || e.contains("not stored") || e.contains("no file"), "{what}: again: {e} (first {first:?})");
         }
     }
     let to = Dir::new("pow-to");
-    node.run(|s| pull(s, &cfg(&state.0), &to.0)).unwrap_or_else(|e| panic!("{what}: {e}"));
-    assert!(all(&to) && !to.0.join("b").exists(), "{what}: (first {first:?})");
+    let got = node.run(|s| pull(s, &cfg(&state.0), &to.0)).unwrap_or_else(|e| panic!("{what}: {e}"));
+    assert!(all(&to) && !to.0.join("b").exists(), "{what}: (first {first:?}, again {again:?}, then {got:?})");
     // Each file is there once, and this device knows every version as its own: it can store the next.
     let c = node.run(|s| check(s, &cfg(&state.0), false)).unwrap();
     assert_eq!(c.objects, 4, "{what}: a file was stored twice (first {first:?})");

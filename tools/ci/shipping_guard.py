@@ -68,6 +68,7 @@ FORBIDDEN = {
     "conn6": "new IPv6 connections counted against the IPv4 limit, report only, until traffic is measured (rule 154)",
     "devcounts": "missing names and answered places per device, bench counters (Neuro docs 123 to 125)",
     "devnum": "lasting device numbers for the event store, not yet proven on the CM5 (KR-15)",
+    "hsdekeys": "the keys that seal the event store's pages; the store in an image is a decision of the operator's (KR-16)",
     "actlog": "the lasting record of who did what, not yet proven on the CM5 (ADR 0092 D8)",
     "newplace": "uploads to a place a device never used, bench counters (Neuro doc 122)",
     "wifiheal-bench": "Wi-Fi self-heal metal trigger (injects a synthetic TX freeze / FWHALT)",

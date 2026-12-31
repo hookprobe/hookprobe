@@ -16,6 +16,7 @@
 //! is not measured yet, so nothing on a device calls this today.
 
 use crate::apps::{self, NotIn, Program, Tended};
+use crate::appsdata::{self, Kept, Vault};
 use hal::appstore::{self as st, Entry, Shown, Table, PLACES};
 use hal::BlockDev;
 
@@ -41,6 +42,7 @@ struct Place {
     program: Option<Program>,
     room: *mut [u8],
     state: State,
+    kept: Kept,
     /// The package that is meant to run, and the one that waits for the owner.
     shown: [Option<Shown>; 2],
 }
@@ -57,31 +59,41 @@ pub struct Live {
     /// The first sector of the store.
     start: u64,
     fronts: Fronts,
+    vault: Option<Vault>,
     places: [Place; PLACES],
     next: usize,
 }
 
 impl Live {
     /// Start everything that should run. An error means that the table did not read: then nothing runs.
-    pub fn boot<D: BlockDev + ?Sized>(dev: &D, start: u64, rooms: [&'static mut [u8]; PLACES], fronts: Fronts) -> (Live, Result<(), st::Refusal>) {
+    pub fn boot<D: BlockDev + ?Sized>(dev: &mut D, start: u64, rooms: [&'static mut [u8]; PLACES], fronts: Fronts, vault: Option<Vault>) -> (Live, Result<(), st::Refusal>) {
         let mut l = Live {
             start,
             fronts,
-            places: rooms.map(|r| Place { name: [0; 16], program: None, room: r as *mut [u8], state: State::Empty, shown: [None; 2] }),
+            vault,
+            places: rooms.map(|r| Place { name: [0; 16], program: None, room: r as *mut [u8], state: State::Empty, kept: Kept::NONE, shown: [None; 2] }),
             next: 0,
         };
-        let t = st::table(dev, start).map(|t| (0..PLACES).for_each(|i| l.place(dev, i, &t)));
+        let t = st::table(&*dev, start).map(|t| (0..PLACES).for_each(|i| l.place(dev, i, &t)));
         (l, t)
     }
 
     /// Bring place `i` to what the table says. The program that ran there ends first, whatever comes next.
-    fn place<D: BlockDev + ?Sized>(&mut self, dev: &D, i: usize, t: &Table) {
+    fn place<D: BlockDev + ?Sized>(&mut self, dev: &mut D, i: usize, t: &Table) {
         let e: &Entry = &t.programs[i];
         if !self.stop(i) {
             return; // its address space is in use: not from inside its own call
         }
         let p = &mut self.places[i];
-        (p.name, p.shown) = (e.name, st::shown(dev, self.start, t, i));
+        (p.name, p.shown) = (e.name, st::shown(&*dev, self.start, t, i));
+        p.kept = Kept::NONE;
+        // What a program kept goes with it (D4). Here and not at the removal, so that a power cut between the two only
+        // moves it to the next start.
+        if let (false, Some(v)) = (e.installed(), &self.vault) {
+            if hal::appdata::erase(dev, v.start, i).is_err() {
+                arch_aarch64::_print(format_args!(" [APPS] the data of a program that is gone could not be erased: tried again at the next start\n"));
+            }
+        }
         p.state = match (e.installed(), e.runs) {
             (false, _) => State::Empty,
             (true, 0) => State::Waits,
@@ -90,8 +102,13 @@ impl Live {
                 // SAFETY: the room came as `&'static mut` and nobody else has it; the program that read from it is gone
                 // (`stop` above dropped it), so this is the only reference
                 let room = unsafe { &mut *p.room };
-                match apps::start(dev, self.start, &e.name, room, (self.fronts)(&e.name)) {
+                match apps::start(&*dev, self.start, &e.name, room, (self.fronts)(&e.name)) {
+                    Ok(mut program) if program.blocks() > 0 && self.vault.is_none() => {
+                        program.end();
+                        State::Not(NotIn::Program(apps::Why::NoStore))
+                    }
                     Ok(program) => {
+                        p.kept = Kept::new(self.vault, i, &e.name, program.blocks());
                         p.program = Some(program);
                         State::Runs
                     }
@@ -113,8 +130,8 @@ impl Live {
 
     /// The table was changed for `name`: end what runs of it, and start what should run now. Another program goes on
     /// undisturbed. An error means that the table does not read; the program that runs then stays as it is.
-    pub fn again<D: BlockDev + ?Sized>(&mut self, dev: &D, name: &[u8; 16]) -> Result<State, st::Refusal> {
-        let t = st::table(dev, self.start)?;
+    pub fn again<D: BlockDev + ?Sized>(&mut self, dev: &mut D, name: &[u8; 16]) -> Result<State, st::Refusal> {
+        let t = st::table(&*dev, self.start)?;
         // a new program may have taken the place of one that is gone
         let i = t.programs.iter().position(|e| e.name == *name && *name != [0; 16]).ok_or(st::Refusal::Unknown)?;
         self.place(dev, i, &t);
@@ -123,13 +140,13 @@ impl Live {
 
     /// A package came in for `name` ([`apps::install`]). One that runs starts now; one that waits is only shown, and what ran
     /// goes on.
-    pub fn came<D: BlockDev + ?Sized>(&mut self, dev: &D, name: &[u8; 16], put: st::Put) -> Result<State, st::Refusal> {
+    pub fn came<D: BlockDev + ?Sized>(&mut self, dev: &mut D, name: &[u8; 16], put: st::Put) -> Result<State, st::Refusal> {
         let i = match self.places.iter().position(|p| p.name == *name) {
             Some(i) if put == st::Put::Waits && self.places[i].program.is_some() => i,
             _ => return self.again(dev, name),
         };
-        let t = st::table(dev, self.start)?;
-        self.places[i].shown = st::shown(dev, self.start, &t, i);
+        let t = st::table(&*dev, self.start)?;
+        self.places[i].shown = st::shown(&*dev, self.start, &t, i);
         Ok(self.places[i].state)
     }
 
@@ -140,10 +157,10 @@ impl Live {
         let p = &mut self.places[i];
         let Some(q) = p.program.as_mut() else { return };
         match apps::tend(dev, self.start, &p.name, q, now_ms) {
-            Ok(Tended::GoesOn) => {}
+            Ok(Tended::GoesOn) => appsdata::clock(q, &mut p.kept, dev, now_ms),
             Ok(Tended::Older) => {
                 let name = p.name;
-                if let Err(e) = self.again(&*dev, &name) {
+                if let Err(e) = self.again(dev, &name) {
                     self.over(i, State::Not(NotIn::Store(e)));
                 }
             }
@@ -163,6 +180,12 @@ impl Live {
     #[cfg_attr(feature = "cm5", allow(dead_code))] // for the web host
     pub fn program(&mut self, name: &[u8; 16]) -> Option<&mut Program> {
         self.places.iter_mut().find(|p| p.name == *name && *name != [0; 16])?.program.as_mut()
+    }
+
+    /// The same, with what it keeps.
+    pub fn running(&mut self, name: &[u8; 16]) -> Option<(&mut Program, &mut Kept)> {
+        let p = self.places.iter_mut().find(|p| p.name == *name && *name != [0; 16])?;
+        Some((p.program.as_mut()?, &mut p.kept))
     }
 
     /// Every place, for the owner.
@@ -230,19 +253,19 @@ pub fn selftest() -> bool {
     let shown = |l: &Live| l.seen().map(|s| s.state);
     let hash = |p: &[u8]| boot_abi::sha256::digest(p);
 
-    let (l, r) = Live::boot(&d, START, rooms(), front);
+    let (l, r) = Live::boot(&mut d, START, rooms(), front, None);
     row("an empty disk starts nothing and costs nothing", r.is_ok() && shown(&l) == [State::Empty; PLACES] && used() == before && d.writes == 0);
 
     let mut ok = apps::install(&mut d, START, A) == Ok(Put::Waits) && apps::install(&mut d, START, B) == Ok(Put::Waits) && st::accept(&mut d, START, &a, &hash(A)).is_ok();
-    let (mut l, r) = Live::boot(&d, START, rooms(), front);
+    let (mut l, r) = Live::boot(&mut d, START, rooms(), front, None);
     ok &= r.is_ok() && shown(&l) == [State::Runs, State::Waits, State::Empty, State::Empty] && set(&mut l, &a, 11) && l.program(&b).is_none();
     row("after a start the program with the owner's yes runs, the other one waits", ok);
-    ok = st::accept(&mut d, START, &b, &hash(B)).is_ok() && l.again(&d, &b) == Ok(State::Runs) && set(&mut l, &b, 22) && get(&mut l, &a) == Some(11);
+    ok = st::accept(&mut d, START, &b, &hash(B)).is_ok() && l.again(&mut d, &b) == Ok(State::Runs) && set(&mut l, &b, 22) && get(&mut l, &a) == Some(11);
     row("a yes starts it without a restart, and the first one does not notice", ok);
 
     // an update that fails: the version before it comes back by itself
     ok = apps::install(&mut d, START, B2) == Ok(Put::Runs) && get(&mut l, &b) == Some(22);
-    ok &= l.again(&d, &b) == Ok(State::Runs) && get(&mut l, &b) == Some(0) && set(&mut l, &b, 33);
+    ok &= l.again(&mut d, &b) == Ok(State::Runs) && get(&mut l, &b) == Some(0) && set(&mut l, &b, 33);
     row("an update waits for its start, and begins with empty memory", ok);
     let journal = crate::superv::swap(hal::superv::Journal::new()); // the faults to come are the test's own
     let now = crate::superv::now_ms();
@@ -262,22 +285,22 @@ pub fn selftest() -> bool {
     row("when that one fails too it stays off, and the first program still has its memory", ok);
 
     // the owner: off, on, away
-    ok = st::switch(&mut d, START, &a, true).is_ok() && l.again(&d, &a) == Ok(State::Off) && used() == before;
-    ok &= st::switch(&mut d, START, &a, false).is_ok() && l.again(&d, &a) == Ok(State::Runs) && get(&mut l, &a) == Some(0);
-    ok &= st::remove(&mut d, START, &a).is_ok() && l.again(&d, &a) == Ok(State::Empty) && l.program(&a).is_none() && used() == before;
+    ok = st::switch(&mut d, START, &a, true).is_ok() && l.again(&mut d, &a) == Ok(State::Off) && used() == before;
+    ok &= st::switch(&mut d, START, &a, false).is_ok() && l.again(&mut d, &a) == Ok(State::Runs) && get(&mut l, &a) == Some(0);
+    ok &= st::remove(&mut d, START, &a).is_ok() && l.again(&mut d, &a) == Ok(State::Empty) && l.program(&a).is_none() && used() == before;
     row("switched off, on again and taken away: every page comes back", ok);
 
     // a bad half and a dead disk: the device starts, and says why
     ok = st::switch(&mut d, START, &b, false).is_ok() && apps::install(&mut d, START, A) == Ok(Put::Waits) && st::accept(&mut d, START, &a, &hash(A)).is_ok();
     d.s[st::HEAD as usize + 8][3] ^= 1; // one bit of the first program
-    let (mut l, r) = Live::boot(&d, START, rooms(), front);
+    let (mut l, r) = Live::boot(&mut d, START, rooms(), front, None);
     ok &= r.is_ok() && shown(&l)[..2] == [State::Not(NotIn::Store(st::Refusal::Damaged)), State::Runs] && set(&mut l, &b, 55);
     row("a damaged program does not start, its reason is kept, and the next one runs", ok);
     d.dead = true;
-    ok = l.again(&d, &b).is_err() && get(&mut l, &b) == Some(55);
+    ok = l.again(&mut d, &b).is_err() && get(&mut l, &b) == Some(55);
     (0..PLACES).for_each(|_| l.beat(&mut d, now));
     ok &= get(&mut l, &b) == Some(55) && l.end() && used() == before;
-    let (l, r) = Live::boot(&d, START, rooms(), front);
+    let (l, r) = Live::boot(&mut d, START, rooms(), front, None);
     row("a disk that stops answering leaves a running program alone; a start with it starts nothing", ok && r.is_err() && shown(&l) == [State::Empty; PLACES] && used() == before);
     kprint!(" [P-app-live] {} — ADR 0095 D4/D5: installed programs start with the device, one after the other, and one that fails gives way to the version before it or stays off; {} writes in all\n",
         if good { "PASS" } else { "FAIL" }, d.writes);

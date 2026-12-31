@@ -400,8 +400,11 @@ fn build_el0_wasmhost(kernel_manifest_dir: &str, out_dir: &str) {
 // ADR 0050 D2 / ADR 0051 — the EL0 TLS server (el0-tlshost) for Mission Control HTTPS, built the same way.
 fn build_el0_tlshost(kernel_manifest_dir: &str, out_dir: &str) {
     let on = |f: &str| std::env::var(f).is_ok();
-    let feat = if on("CARGO_FEATURE_CM5") { Some("cm5") } else { on("CARGO_FEATURE_CLOUD").then_some("vmcert") };
-    build_el0_crate(kernel_manifest_dir, out_dir, "el0-tlshost", "el0tls-target", feat, "el0_tlshost.elf");
+    let mut feat = Vec::new();
+    feat.extend(if on("CARGO_FEATURE_CM5") { Some("cm5") } else { on("CARGO_FEATURE_CLOUD").then_some("vmcert") });
+    feat.extend(on("CARGO_FEATURE_APPS").then_some("apps")); // over HTTPS this server reads the request, not the kernel
+    let feat = feat.join(",");
+    build_el0_crate(kernel_manifest_dir, out_dir, "el0-tlshost", "el0tls-target", (!feat.is_empty()).then_some(feat.as_str()), "el0_tlshost.elf");
     // its provider + shared ABI are sources of the image too
     let dir = std::path::Path::new(kernel_manifest_dir);
     println!("cargo:rerun-if-changed={}", dir.join("../tlsprov/src/lib.rs").display());
@@ -1144,6 +1147,9 @@ fn gen_app_packages(kdir: &str, out_dir: &str) {
         ("key", &real, "io=1", WINDOW, false),
         ("web", &real, "io=1,web=8", WINDOW, true),
         ("store", &real, "io=1,store=64", WINDOW, true),
+        ("keep", &real, "io=2,web=8,store=64,timer=10", WINDOW, true),
+        ("keep2", &real, "io=2,web=8,store=64,timer=10", WINDOW, true), // the next version of `keep`
+        ("other", &real, "io=2,web=8,store=64", WINDOW, true),
         ("none", &real, "", WINDOW, true),
         ("win", &real, "io=1", 2 * WINDOW, true),
         ("wx", &wx, "io=1", WINDOW, true),
@@ -1160,7 +1166,7 @@ fn gen_app_packages(kdir: &str, out_dir: &str) {
         };
         let mut cmd = std::process::Command::new(signer);
         cmd.arg("workload").arg(if trusted { keydir } else { wrong }).arg(elf).arg(&out).stdout(std::process::Stdio::null());
-        let (program, version) = if name == "b2" { ("b", 2) } else { (name, 1) };
+        let (program, version) = name.strip_suffix('2').map_or((name, 1), |n| (n, 2));
         cmd.args(format!("--kind 1 --name app-{program} --version {version} --svn {version} --target qemu-virt --abi 1 --window-lo {BASE:#x} --window-hi {:#x} --mem-max 0x100000 --budget-us 200000", BASE + window).split(' '));
         if !rights.is_empty() {
             cmd.args(["--rights", rights]);

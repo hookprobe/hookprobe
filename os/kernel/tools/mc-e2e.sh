@@ -592,6 +592,13 @@ if [ "$BROWSER" = ran ]; then
   grep -a "rep \|requests failed" <<<"$TSO" | sed 's/^/  /'
   grep -aq '^TLS-STALL .* stalls=0 ' <<<"$TSO" && ok "after the TLS stress a signed-in browser's Home -> Detect API calls answer within 5 s, every time: $(grep -a '^TLS-STALL' <<<"$TSO")" || bad "https keep-alive stall: $(grep -a '^TLS-STALL' <<<"$TSO" || tail -3 <<<"$TSO")"
   (cd tools/mc-e2e && MC_E2E_SHOTS="$RUN" MC_E2E_SPKI="$SPKI" node ui-check.mjs "https://heqk.local:$HTTPS" "$TOKEN") && ok "browser: the UI over https (pinned to the device key) rendered live heqk data" || bad "browser over https failed"
+  # ADR 0095 (bench `apps`): a program that the owner installs, and its page in a real browser
+  case ",$FEATX," in *,apps,*)
+    APK=$(ls -t target/mc/aarch64-unknown-none-softfloat/debug/build/kernel-*/out/app/keep.hqw 2>/dev/null | head -1)
+    if [ -s "${APK:-/nonexistent}" ]; then
+      (cd tools/mc-e2e && MC_E2E_SHOTS="$RUN" MC_E2E_SPKI="$SPKI" node apps-check.mjs "https://heqk.local:$HTTPS" "$TOKEN" "$OLDPWD/$APK") && ok "browser: an installed program shows its page inside Mission Control and is a stranger there (ADR 0095)" || bad "installed program in the browser"
+    else bad "installed programs: no signed test package in this build (HEQK_KEYDIR)"; fi ;;
+  esac
 fi
 # ADR 0092 step 1, last because the guesser shares this test's address (its own sign-ins are slowed for a minute).
 R152="sum(1 for x in d['detections'] if x['rule_id']==1200152)"

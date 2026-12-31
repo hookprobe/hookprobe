@@ -105,32 +105,35 @@ in `ndwatch.rs`). These rules only write an event.
 | Slot | We see | Camera and sound |
 |---|---|---|
 | A `arrival` | A new dot wakes at the edge of the field. It has no address yet. Its question lights the whole row for a moment | From above. `node`, small, for the new dot |
-| B `method` | An answer comes back from the lit dot, as it should. A second answer comes from a white dot that has never answered such a question. A note counts: "Answers: 2. Expected: 1" | Low, between the two. The same `step` twice, the second a half step off |
+| B `method` | An answer comes back from the lit dot, as it should. A second answer leaves a white dot that has never answered such a question. A note counts "Answers: 2", and a line under it names the card of the second one | Square, from above. The same `step` twice, the second a half step off |
 | C `decision` | **Observes, and names.** An amber ring closes around the second one, at its first answer | `latch`, `node` |
 
 **Words:** "A new device asks for an address." · "Only one may answer." · "Tonight two do." · "Seen, at the first answer."
 **Techniques:** [`words-in-space`](../records/techniques/words-in-space.json) (tested). **Ending:** A.
 **Never:** "blocks every on-path attack".
 **Take care:** this is the sister of [scenario 5](scenarios.md#5--an-answer-nobody-asked-for). There nobody asked. Here somebody asked, and the wrong one answered. Make them a pair that shows the difference.
+The code does not count answers: one reply of that kind from any other device is the event, and the number is a picture of the film. The device that sends it is often a second router that
+was plugged in the wrong way round, so never call it an attacker. [Worked out](worked-two-routers-in-one-house.md).
 
 ## 20 · Knocks that nobody makes
 
 **Stands on:** `port-scan-detection`.
-**In the code:** four rules look at the six flags of a TCP packet. None set, only "end", three that never go together, or "begin" and "end" at once (rules 201 to 204, `rules.rs:verdict_tcp`,
-`bpf.rs:TCP_NULL_SCAN`, `bpf.rs:TCP_XMAS_SCAN`). One such packet alone is observed.
+**In the code:** four rules look at the flags of a TCP packet. None set, only "end", three that never go together, or "begin" and "end" at once (rules 201 to 204, `rules.rs:verdict_tcp`,
+`bpf.rs:TCP_NULL_SCAN`, `bpf.rs:TCP_XMAS_SCAN`). One such packet alone is written down and passed on.
 **Before:** a knock is a knock. **After:** every connection begins in the same way, and somebody who knocks in another way wants to see how the door reacts.
 **The idea:** a point carries six small lights. A normal beginning lights one. The picture of the wrong ones needs no words.
 
 | Slot | We see | Camera and sound |
 |---|---|---|
 | A `arrival` | White points arrive at a door. As each comes close, six small lights can be seen on it, and exactly one is lit. Then one arrives with all six dark | Very close on the door. A soft tick for each, and none for the dark one |
-| B `method` | Four points side by side, each with its six lights and a label of two words. The normal one: one light. Then none. Then three at once. Then the first and the last together: hello and goodbye in one breath | Square, at rest. Each is heard as a small chord: one note, none, three that do not fit, two that do not fit |
-| C `decision` | **Observes.** An amber ring closes around the three wrong ones together. The normal one goes in | `latch`, `node` |
+| B `method` | Five points side by side, each with its six lights and a short label. The normal one: one light. Then none. Then "end" alone. Then three at once. Then the last two together: hello and goodbye in one breath | Square, at rest. A soft `step` for the normal one, nothing for the one without a light, `dull` for the others |
+| C `decision` | **Observes.** An amber ring closes around the four wrong ones together, in the drawing. At the door, the normal ones go in as before | `latch`, `node` |
 
 **Words:** "Every connection begins the same way." · "One light: may I come in?" · "This one says hello and goodbye at once." · "Nobody knocks like that. Seen."
 **Techniques:** notes over the scene. Six lights on a point are a new picture and need a yes, as the point with a dark middle does. **Ending:** A.
 **Never:** "stops every scan", "no scan goes unseen".
-**Take care:** six lights, in the order of the header. Do not light a combination that the four rules do not name.
+**Take care:** six lights, in the order of the header: "begin" and "end" are the last two. Do not light a combination that the four rules do not name. Show no point that is stopped at the
+door: one such packet is noticed, not stopped. [Worked out](worked-knocks-that-nobody-makes.md).
 
 ## 21 · The update that went back
 
