@@ -13,7 +13,7 @@ repository into line. A run follows the brand. It never changes it.
 
 | Step | Who | What happens |
 |---|---|---|
-| 1. Find | The lint | `python3 tools/brand/lint.py --drift` counts what is off-brand. `--next` writes the next two pieces as issues |
+| 1. Find | The lint | `python3 tools/brand/lint.py --drift` counts what is off-brand. `--next` writes the next piece as an issue |
 | 2. Ask | A person | Files the issue and adds the label. For a picture: writes a brief. Only a person adds a factory label |
 | 3. Make | An agent, or a person | Changes the lines that the issue names, by the instructions below. The build makes every generated file |
 | 4. Check | Gate g0 | Runs the rules in [Governance](05-governance.md) and their tests. No run can edit them: the brand files are protected paths |

@@ -66,7 +66,7 @@ one of these two tables, and only as its last column says. `review` waits for th
 | `tooltip` | Short hint on hover or focus. Never essential content. | backgroundColor `color.surface.inverse`; textColor `color.text.inverse`; typography `type.product.caption`; rounded `radius.sm`; padding `space.8` |
 | `dialog` | Blocking decision. One primary action. | backgroundColor `color.surface.overlay`; textColor `color.text.primary`; borderColor `color.border.default`; rounded `radius.lg`; padding `space.24` |
 | `code-block` | Commands, logs, configuration. | backgroundColor `color.surface.sunken`; textColor `color.text.primary`; borderColor `color.border.subtle`; typography `type.product.code`; rounded `radius.md`; padding `space.16` |
-| `hero` | Top of a web page: the brand block with the dot grid, a small line, headline, lead, one primary action. | backgroundColor `color.surface.brand`; textColor `color.text.on-brand`; typography `type.expressive.display`; padding `space.96` |
+| `hero` | Top of a web page: the brand block with the dot grid, a small line, headline, lead, one primary action. Product, use-case and price pages set the headline in expressive.h1. | backgroundColor `color.surface.brand`; textColor `color.text.on-brand`; typography `type.expressive.display`; padding `space.96` |
 | `diagram-node` | A part of the system in an architecture diagram. Rectangle, 1px line, label inside. | backgroundColor `color.surface.raised`; textColor `color.text.primary`; borderColor `color.border.control`; typography `type.product.label`; rounded `radius.sm`; padding `space.12` |
 | `diagram-node-focus` | The one node the diagram is about. At most one per diagram. | backgroundColor `color.surface.raised`; textColor `color.text.strong`; borderColor `color.brand.primary`; typography `type.product.label`; rounded `radius.sm`; padding `space.12` |
 | `section` | Section of a web page: h2, body, no small line above. Alternate canvas and raised. | backgroundColor `color.surface.canvas`; textColor `color.text.primary`; typography `type.expressive.body`; padding `space.80` |
@@ -93,7 +93,7 @@ The operator approved this look on 2026-12-29. [`landing.html`](templates/landin
 | Article, guide, comparison | The way back, the title, author and day | Long text at reading width; the contents beside it, on a phone above it |
 | Error | Title, one sentence, one way on | Nothing |
 
-- **Social card:** 1200 x 630px, with text inside a 60px margin. Headline up to 8 words, and the logo.
+- **Social card:** 1200 x 630px, with text inside an 80px margin. Headline up to 8 words, and the logo.
 - **Card of an article:** Jet Black, the title in up to four lines, the logo at the lower left, the dot grid with one lit dot at the right. No photo.
 
 ## Mission Control
@@ -148,7 +148,7 @@ Lower case, one fact a line, no emoji. Colour is an extra, never the only sign. 
 
 ## Social
 
-One true thing, one link, one picture. Say "we". No threat news used as bait.
+One true thing, one link, one picture. No threat news used as bait.
 
 ## Email
 
@@ -180,9 +180,9 @@ One true thing, one link, one picture. Say "we". No threat news used as bait.
 | A hero section | Jet Black with the dot grid and one lit dot. A small line, a headline of up to 12 words, a lead of 30 words, one primary button and at most one quiet one. The real screenshot stands in the section below. | Three calls to action, a hooded figure, a spinning globe, a padlock. | One message and one action. Security clichés say generic vendor. |
 | Proving a claim | A number with its source: a 33-row separation matrix blocks every release. | Trusted by thousands. Logos of customers we do not have. | Invented proof is a liability. Show the gate. |
 | A product picture | A real build with lab data and the version visible. | A concept mock-up with features that do not exist. | An evaluator compares the picture with the product in the first minute. |
-| A social card | 1200 by 630 px, one line of 8 words, the lockup bottom left, the canvas colour, one base colour at most. | A paragraph, four colours, a huge centred logo. | It must read at 400 px wide in a feed. |
+| A social card | 1200 by 630 px, one line of 8 words, the lockup bottom left, on Jet Black with one Sunlit Clay mark or on the light canvas. | A paragraph, four colours, a huge centred logo. | It must read at 400 px wide in a feed. |
 | A case study | The situation, what was deployed, the measured result with its period, and a named quote approved in writing. | A large bank, unnamed, with superlatives. | Specifics or nothing. |
-| Explaining the risk | A consumer router shows nothing about what crosses it. HookProbe OS shows every flow. | Hackers are already inside your network! | Inform; do not frighten. Fear attracts once and repels the practitioners we need. |
+| Explaining the risk | A consumer router shows nothing about what crosses it. HookProbe OS shows which device asked for which name, from its DNS filter and the opening of TLS connections. | Hackers are already inside your network! | Inform; do not frighten. Fear attracts once and repels the practitioners we need. |
 | Stating the price of the licence | The three rows: household free, research free, everyone else a commercial licence. | Free forever. Community edition. | It must match the licensing policy word for word. |
 | A claim nobody has tested | Leave it out, or label it with its claim status | Write it now and check later | An untrue security claim is the most expensive kind |
 <!-- END GENERATED:scenarios-marketing -->

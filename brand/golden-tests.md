@@ -3,7 +3,7 @@
 
 Briefs, questions and drafts for checking a new agent, contractor or tool. Give them together with `DESIGN.md` and nothing else.
 
-**Pass** means every fixed check is met, and a person scores the look at 4 out of 5 or better. One failed fixed check fails the
+**Pass** means every fixed check is met, and a person says yes to the look. One failed fixed check fails the
 test. People judge the look; no script can.
 
 Fixed checks for all three:
