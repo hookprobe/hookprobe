@@ -816,6 +816,7 @@ def r_motion_timing(t, ctx):
 
 
 NIGHT = (("horizon", "The far wall"), ("ground", "The ground"), ("things", "A dot"), ("lit", "The lit dot"))
+BENCH = (("horizon", "The far wall"), ("ground", "The table"), ("things", "The dot before it is lit"), ("lit", "The lit dot"))
 
 
 def r_motion_craft(t, ctx):
@@ -830,10 +831,15 @@ def r_motion_light(t, ctx):
     return table(["Rule", "What it means"], [[f"`{r['id']}`", r["says"]] for r in ctx["motion"]["light"]["rules"]])
 
 
-def r_motion_night(t, ctx):
-    """What stands in the light `night`, and the one job of each."""
-    night = ctx["motion"]["light"]["night"]
-    return table(["In the light `night`", "Its one job"], [[f"The lamp `{lamp['id']}`", lamp["job"]] for lamp in night["lamps"]] + [[name, night[k]["job"]] for k, name in NIGHT])
+def r_motion_lamps(light, parts):
+    """What stands in one light of motion.json, and the one job of each."""
+    def rows(t, ctx):
+        look = ctx["motion"]["light"][light]
+        return table([f"In the light `{light}`", "Its one job"], [[f"The lamp `{lamp['id']}`", lamp["job"]] for lamp in look["lamps"]] + [[name, look[k]["job"]] for k, name in parts])
+    return rows
+
+
+r_motion_night, r_motion_bench = r_motion_lamps("night", NIGHT), r_motion_lamps("bench", BENCH)
 
 
 def r_motion_sound(t, ctx):
@@ -870,7 +876,7 @@ def r_references(t, ctx):
 
 REGIONS = {
     "techniques": r_techniques, "references": r_references,
-    "motion-primitives": r_motion_primitives, "motion-cards": r_motion_cards, "motion-timing": r_motion_timing, "motion-sound": r_motion_sound, "motion-platforms": r_motion_platforms, "motion-craft": r_motion_craft, "motion-light": r_motion_light, "motion-night": r_motion_night,
+    "motion-primitives": r_motion_primitives, "motion-cards": r_motion_cards, "motion-timing": r_motion_timing, "motion-sound": r_motion_sound, "motion-platforms": r_motion_platforms, "motion-craft": r_motion_craft, "motion-light": r_motion_light, "motion-night": r_motion_night, "motion-bench": r_motion_bench,
     "pieces": r_pieces, "dots": r_dots, "layout": r_layout, "places": r_places, "profiles": r_profiles, "broadcast": r_broadcast,
     "core": r_core, "print": r_print, "brand-palette": r_brand_palette, "palette": r_palette, "signal": r_signal, "semantic": r_semantic, "contrast-dark": r_contrast_dark, "contrast-light": r_contrast_light,
     "fill-dark": r_fill_dark, "fill-light": r_fill_light, "on-fill": r_on_fill, "type-product": r_type_product, "type-expressive": r_type_expressive,

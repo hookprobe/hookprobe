@@ -23,7 +23,7 @@ that the kernel does not know, somebody has to say what it may do. Three rules f
 Rights stand in the manifest, under the package's signature. The kernel gives those and no others. A program has no way to ask for more while it runs.
 An unknown right refuses the whole package. A right that this kernel knows and cannot give yet does the same *(kernel's review)*: `Store` is one, since the data volume has no region for it today. A kernel from before this record refuses any package with rights, because it finds a reserved byte that is not zero.
 
-### D2. Five rights in format 1
+### D2. Six rights in format 1
 
 | Right | Amount | What the kernel checks |
 |---|---|---|
@@ -32,10 +32,21 @@ An unknown right refuses the whole package. A right that this kernel knows and c
 | `Web` | 1 to 1,024 KiB an answer | Passes on requests under D3 |
 | `Store` | 1 KiB to 16 MiB | Reads and writes by number inside the program's own area; the kernel adds the program's identity itself |
 | `Timer` | every 10 s to 24 h | Calls it no earlier |
+| `Memory` | 64 to 2,048 KiB | Maps so many empty pages beside the program, never executable |
 
 **A large answer goes over in pieces** *(kernel's review)*: `Io` is 64 KiB at most and `Web` up to 1 MiB, so an answer may take several calls, each with its own budget. A program must be able to go on where it stopped.
 
 The numbers are first values. The kernel session may lower them when it has measured the memory.
+
+**The sixth, `Memory`** *(operator, 2026-12-30)*: data memory beside the 1 MiB of the program itself, zero at each start.
+
+| | |
+|---|---|
+| Why | The program that publishes articles keeps 446 KB and needs about 1,000 KB at most (website of 30 December, 268 articles). With its code and stack that is more than 1 MiB |
+| What the device has | A CM5 in use takes 3.4 MB of the 134 MB for programs and page tables (`/api/health`, 30 December, one hour of load before it) |
+| What the kernel does | Maps the pages into this program only, never executable. All programs together get 16 MiB at most. When that is used up, the start is refused with this reason |
+| What the owner sees | The number, in the list of rights, before the owner agrees |
+| What it costs a program that fails | It gives the memory back like all its other pages |
 
 **Never a right in any format:** another program's data, keys, raw network frames, the rules, a change of settings, the update of the system.
 **Later, each with its own decision:** connections to the outside, reading events, a place in the home or car hub.

@@ -331,7 +331,7 @@ mod dnslog;
 mod jobissue;
 // #161: the Conductor harness as an EL0 excursion server (fed by the job issuer)
 #[cfg(all(any(feature = "smpboot", feature = "apjoin"), feature = "netsvc"))]
-mod harness; #[cfg(feature = "kr2")] mod wlboot; #[cfg(any(feature = "kr2", feature = "modelup", feature = "apps"))] mod trustkeys; #[cfg(feature = "apps")] mod apps; // ADR 0074 D3 (KR-2 PR-3): boot admission of HQW1 workloads
+mod harness; #[cfg(feature = "kr2")] mod wlboot; #[cfg(any(feature = "kr2", feature = "modelup", feature = "apps"))] mod trustkeys; #[cfg(feature = "apps")] mod apps; #[cfg(feature = "apps")] mod applive; #[cfg(all(feature = "apps", feature = "netsvc"))] mod appsapi; #[cfg(all(feature = "apps", feature = "netsvc"))] mod appsweb; // ADR 0074 D3 (KR-2 PR-3): boot admission of HQW1 workloads
 // Bench `apjoin`: one Conductor job joined from the access point loop (KR-11 on the device, first step).
 #[cfg(feature = "apjoin")]
 mod apjoin;
@@ -4591,7 +4591,7 @@ fn cm5_p10_probe() {
                         // Phase 7: a replayed factory-reset request wipes the owner data HERE — before the artifact
                         // store, the evidence log or Mission Control are brought up — and reboots (never returns then).
                         #[cfg(feature = "appersist")]
-                        factoryreset::run(&mut pf); #[cfg(all(feature = "actlog", feature = "appersist"))] lastrec::install(); #[cfg(all(feature = "devnum", feature = "appersist"))] devnums::install();
+                        factoryreset::run(&mut pf); #[cfg(all(feature = "actlog", feature = "appersist"))] lastrec::install(); #[cfg(all(feature = "devnum", feature = "appersist"))] devnums::install(); #[cfg(all(feature = "apps", feature = "appersist"))] appsapi::bring_up();
                         // ADR 0056: the artifact store + upload staging — a THIRD eMMC handle whose Gate 2 covers
                         // ONLY Store ∪ Staging (contiguous in the registry), so an upload bug can never write the
                         // journal, the keystore or the boot partition. Without an operator key uploads are refused.
@@ -4892,7 +4892,7 @@ fn cm5_p10_probe() {
                                     reset_why = hal::superv::PLANNED_FACTORY_RESET;
                                 }
                                 // F7: an asynchronous OS-image verify / install advances one bounded step per pass
-                                upload::step(now() / (freq / 1000).max(1));
+                                upload::step(now() / (freq / 1000).max(1)); #[cfg(all(feature = "apps", feature = "appersist"))] appsapi::beat(superv::now_ms());
                                 #[cfg(feature = "apjoin")]
                                 apjoin::tick(now() / (freq / 1000).max(1));
                                 if upload::take_trial_reboot() {
@@ -8776,9 +8776,9 @@ pub extern "C" fn kmain() -> ! {
         let _ = lanrelay::selftest();
         let _ = lanport::selftest();
         let _ = lanaccess::selftest();
-        let _ = datavol::selftest(); #[cfg(all(feature = "apps", not(feature = "cm5")))] let _ = apps::selftest() && apps::site_selftest(); // ADR 0095: [P-app-host], [P-app-site]
+        let _ = datavol::selftest();
         #[cfg(not(feature = "cm5"))]
-        let _ = mempressure::selftest(); #[cfg(feature = "framefree")] let _ = p_frame_free(); #[cfg(feature = "framefree")] let _ = p_asid_reclaim(); // ADR 0061 M3/D3: [P-frame-free] + G60
+        let _ = mempressure::selftest(); #[cfg(feature = "framefree")] let _ = p_frame_free(); #[cfg(feature = "framefree")] let _ = p_asid_reclaim(); #[cfg(all(feature = "apps", not(feature = "cm5")))] { let _ = apps::selftest() && apps::site_selftest(); let _ = apps::memory_selftest() & apps::store_selftest() & applive::selftest(); } // ADR 0061 M3/D3: [P-frame-free] + G60. The programs (ADR 0095) after it: it wants the same 1,000 pages twice, and they give thousands back
         #[cfg(all(feature = "smpboot", feature = "netsvc"))]
         let _ = jobissue::selftest();
         #[cfg(all(feature = "smpboot", feature = "netsvc"))]
@@ -8882,7 +8882,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = fwfiles::selftest();
         let _ = inspshed::selftest();
         #[cfg(feature = "netsvc")]
-        let _ = actionapi::selftest();
+        let _ = actionapi::selftest(); #[cfg(all(feature = "apps", not(feature = "cm5")))] let _ = appsapi::selftest(); #[cfg(all(feature = "apps", feature = "netsvc", not(feature = "cm5")))] let _ = appsweb::selftest();
         let _ = apcred::selftest();
         let _ = mcmgmt::selftest();
         let _ = arch_aarch64::wan6eth::selftest();

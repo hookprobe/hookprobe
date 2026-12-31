@@ -45,7 +45,7 @@ fn hexval(c: u8) -> Option<u8> {
     }
 }
 
-fn unhex<const N: usize>(s: &[u8]) -> Option<[u8; N]> {
+pub fn unhex<const N: usize>(s: &[u8]) -> Option<[u8; N]> {
     if s.len() != 2 * N {
         return None;
     }

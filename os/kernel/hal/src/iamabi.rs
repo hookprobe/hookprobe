@@ -345,6 +345,16 @@ impl Line {
     pub fn fits(&self, user: u64, role: u8) -> bool {
         user == self.user && user != 0 && role >= 1 && role <= self.role
     }
+    /// May this event have given the person more than the line says? Then the session needs a new sign-in. A review confirms
+    /// everybody at once, and an admin who was late with it had signed in as a viewer: the event names only who reviewed.
+    pub fn outgrown(&self, e: &Ev) -> bool {
+        e.kind == EV_CHANGED
+            && match e.what {
+                WHAT_ROLE | WHAT_LENT => self.user == e.whom && e.role > self.role,
+                WHAT_REVIEWED => self.role == 1,
+                _ => false,
+            }
+    }
 }
 
 /// `N` lines, in fixed memory.
@@ -430,6 +440,11 @@ mod tests {
         assert!(l.fits(7, 3) && l.fits(7, 1));
         // another person, a higher role, no role, the owner's number
         assert!(!l.fits(8, 3) && !l.fits(7, 4) && !l.fits(7, 0) && !Line { user: 0, ..l }.fits(0, 1));
+        // a role that went up, for this person; a review, for everybody who came in as a viewer
+        let ev = |what, whom, role| Ev { kind: EV_CHANGED, what, whom, role, ..Ev::default() };
+        assert!(l.outgrown(&ev(WHAT_ROLE, 7, 4)) && l.outgrown(&ev(WHAT_LENT, 7, 4)) && Line { role: 1, ..l }.outgrown(&ev(WHAT_REVIEWED, 9, 0)));
+        assert!(!l.outgrown(&ev(WHAT_ROLE, 7, 3)) && !l.outgrown(&ev(WHAT_ROLE, 8, 4)) && !l.outgrown(&ev(WHAT_REVIEWED, 7, 0)) && !l.outgrown(&ev(WHAT_KEY_ADDED, 7, 4)));
+        assert!(!l.outgrown(&Ev { kind: EV_RESUMED, ..ev(WHAT_ROLE, 7, 4) }));
         let mut s = Lines::<2>::new();
         assert!(s.add(l) && s.add(Line { token: [2; 32], user: 8, ..l }) && !s.add(Line { token: [3; 32], ..l }));
         assert_eq!((s.find(&[2; 32]).map(|l| l.user), s.find(&[3; 32]), s.count()), (Some(8), None, 2));

@@ -1154,6 +1154,11 @@ pub mod apps;
 /// ADR 0095: the memory of an installed program and what it exchanges with the kernel (bench `apps`).
 #[cfg(any(test, feature = "apps"))]
 pub mod appabi;
+/// ADR 0095 D4: which programs are installed, and which version of each runs (bench `apps`).
+#[cfg(any(test, feature = "apps"))]
+pub mod appstore;
+#[cfg(any(test, feature = "apps"))]
+pub mod appweb;
 /// ADR 0061 M3/D3 (gap PS-27): the runtime frame pool's free bitmap. Behind the `framemap` feature (the kernel's bench
 /// `framefree`); the host tests always build it.
 #[cfg(any(test, feature = "framemap"))]

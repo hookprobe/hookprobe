@@ -1128,7 +1128,7 @@ The operator accepted ADR 0095 on 2026-12-29. Asked now: a review of `docs/adr/0
 
 ## KR-16 — Keys and sealing for HSDE (2026-12-30)
 
-**A proposal to look at.** The keys need the operator's yes before anything is built. Design: "Sealing" and "Keys" in section 4 of `docs/design/hsde-architecture-2026-12-29.md`.
+**Approved by the operator, 2026-12-30.** Design: "Sealing" and "Keys" in section 4 of `docs/design/hsde-architecture-2026-12-29.md`.
 
 | # | Question | Note |
 |---|---|---|
@@ -1145,3 +1145,14 @@ The operator accepted ADR 0095 on 2026-12-29. Asked now: a review of `docs/adr/0
 3. No figure yet. A measurement comes with a CM5 run.
 4. Yes, in the same step, the keys first.
 5. Not today. The chip's own counter needs a key that can be written once, which is the operator's decision.
+
+**What the store calls** (built 2026-12-30, `hsde_store::round::Keys`, beside `Seal`). `of` is the machine or a tenant. What a call changed must last when it returns:
+
+| Call | What it does |
+|---|---|
+| `two(of)` | Is the older key still there? |
+| `begin(of)` | A new key, for all pages from now on. Called only when there is one |
+| `end(of)` | Overwrite the older one. Called only when there are two |
+| `old(name, page)` | Does this page, as it lies on the disk, say that it has the older key? Only a look at its tail, no opening |
+
+Until `end`, pages under both keys open. The store counts on these four answers alone to go on after a power cut, so `begin` and `end` must each happen whole or not at all.

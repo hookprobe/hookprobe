@@ -275,7 +275,7 @@ full segment in one step. A journal would only shorten the time that a power cut
 - Tested: every byte of every page changed; every page in every other place; a tenant's key gone; no event readable on the disk. 38 deliberate faults: 36 fail a test, 2 change nothing.
 - **Not noticed:** somebody who puts the whole disk back as it was before. That needs a number outside of the disk.
 
-**Keys: a proposal of 2026-12-30, not decided** (kernel session: can it be built? Then the operator)
+**Keys** (approved by the operator, 2026-12-30)
 
 The kernel session asked what HSDE reads and what it erases at once. It reads **a page**. It erases **a tenant**, or **one person out of many chapters**. A key for each chapter would mean a table of thousands of keys that are really overwritten; HPSF cannot hold it, because it writes to a new place each time.
 
@@ -287,7 +287,21 @@ The kernel session asked what HSDE reads and what it erases at once. It reads **
 
 *Limits:* flash can keep an old copy of the key's own block for a while; that copy is sealed under the device's root. So a page for people says **"no longer readable by the device"**, never "destroyed". The chip has commands that clear such leftovers (Sanitize); nothing in heqk uses them yet. On a rented machine the provider's copies of the disk are out of reach. The time of one page on a CM5 is not measured.
 
-*The kernel session's answer, 2026-12-30:* it can be built: sealing in place, two generations for the machine and for each tenant, and the factory reset in one step with the numbers of the devices. There is no counter outside of the disk today. **The operator has not decided yet.**
+*The kernel session's answer, 2026-12-30:* it can be built: sealing in place, two generations for the machine and for each tenant, and the factory reset in one step with the numbers of the devices. There is no counter outside of the disk today.
+
+**The operator approved this on 2026-12-30.** Not part of it: the store in a shipped image, the Sanitize command, and a key that can be written into the chip only once.
+
+**The round is built in the store** (`hsde-store::round`, 2026-12-30, on the build host; the kernel's half is not there yet):
+
+- **It can be cut off anywhere and goes on after a start.** Nothing about it is saved: two keys for the machine say that a round is under way, and each page says which key it has. The tenants' keys begin before the machine's and end before it.
+- **One step** looks at one page or writes one chapter anew, so other work goes in between.
+- **A chapter is written anew** without the events, the counts and the names of those who go. A name stays when an event that is left uses it. Where an erased device was the first to use a place, "nobody" stands instead.
+- **A chapter that nobody can read** becomes one that says "damaged", so a round always comes to its end. One from a newer version stops the round, and the old key stays.
+- **The old key goes only when the log is clean too:** no page under the old key, and nobody who goes on any page. The last page can be sealed only after one more save, so on a machine where nothing happens a round waits for that.
+- **Whoever asks while a round is under way waits for the next one.**
+- The memory comes from the caller: twice the largest chapter, its segments once more, its largest segment as events, and 16 bytes for each event of the chapter.
+- Tested with a cipher on a disk that keeps every page ever written: power cut at each of the 72 writes and key changes, with up to two more cuts after it (261 starts). After each round no key that was left opened anything about those who went, and nothing of the others was missing. 41 deliberate faults: 35 fail a test, 1 runs without end, 5 change no result. About 250,000 fuzz runs of the rewriting.
+- **Not done:** the kernel's half, a caller on a device, the time of a round on a CM5.
 
 **A question unpacks only the columns it needs** (2026-12-30). It tests packed numbers first and puts together only events that pass. On the Mac, one core, the same 200,000 made-up events, chapters on a disk in memory:
 

@@ -1,6 +1,6 @@
 {
  "$description": "SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0. How HookProbe moves and sounds, as data. tools/brand/film.py makes and checks films with it; tools/brand/build.py writes the tables of brand/10-motion.md from it. Durations and curves are names of tokens in tokens.json; `cinematic` is the one new value.",
- "version": "1.3",
+ "version": "1.4",
  "state": "proposed",
  "owner": "The operator",
  "history": [
@@ -23,6 +23,11 @@
    "version": "1.3",
    "day": "2026-12-30",
    "what": "`finish` is taken out: the operator did not like that look. `light`: how a film is lit, learned from films that look real. The operator saw one still of it and asked for it to be built in. The movements and `craft` are as they were"
+  },
+  {
+   "version": "1.4",
+   "day": "2026-12-30",
+   "what": "`light.bench`: the device on a table, lit by the same rules as `night`. The operator saw one still of it and asked for it to be built in. It has one lamp: a second one changed nothing in the picture, so it has no job and is not there. `night`, the movements and `craft` are as they were"
   }
  ],
  "read": "2026-12-29",
@@ -324,9 +329,9 @@
   ]
  },
  "light": {
-  "about": "How a film is lit when it has to look real. Learned from films that look real: none of them lights its subject from the front, and none of them is evenly bright. Every lamp has one job, and the job stands beside its numbers. `tools/brand/film_light.py` reads every number from here. Lengths are steps of the dot grid",
+  "about": "How a film is lit when it has to look real. Learned from films that look real: none of them lights its subject from the front, and none of them is evenly bright. Every lamp has one job, and the job stands beside its numbers. `tools/brand/film_light.py` reads every number from here. Lengths are steps of the dot grid in `night`, and millimetres of the device in `bench`",
   "state": "proposed",
-  "seen": "The operator saw one still of `night` on 2026-12-30, said that it fits the brief, and asked for it to be built in. The operator then saw the test film `one-light-at-night` and said that it fits. No film that is drawn with it is approved: that is a decision of its own",
+  "seen": "The operator saw one still of `night` on 2026-12-30, said that it fits the brief, and asked for it to be built in. The operator then saw the test film `one-light-at-night` and said that it fits. No film that is drawn with it is approved: that is a decision of its own. The operator saw one still of `bench` on 2026-12-30, said that it fits, and asked for it to be built in, then saw the test film `device-at-night` and said that it fits. Nothing is approved by that either",
   "rules": [
    {
     "id": "behind",
@@ -444,6 +449,78 @@
     "watts": 44,
     "soft": 0.22,
     "lamp": 0.32
+   },
+   "answer": 1.5
+  },
+  "bench": {
+   "size": [
+    1920,
+    1080
+   ],
+   "view": "Standard",
+   "samples": 220,
+   "noise": 0.02,
+   "bounces": [
+    6,
+    4
+   ],
+   "clamp": 6.0,
+   "white": 0.005,
+   "step": 0.001,
+   "air": 0.012,
+   "lamps": [
+    {
+     "id": "behind",
+     "job": "An edge of light on every part, and a soft sheen on the lid of the processor. It stands exactly behind the device as the camera sees it, and higher than the angle at which the lid would mirror it into the lens: lower, and the lid is white",
+     "on": "things",
+     "at": [
+      150,
+      155,
+      200
+     ],
+     "to": [
+      32,
+      20,
+      0
+     ],
+     "size": 90,
+     "watts": 17300,
+     "cone": 60,
+     "cool": 0.7
+    }
+   ],
+   "horizon": {
+    "job": "The dark is navy and not black, and the table has something to mirror",
+    "away": 900,
+    "width": 6000,
+    "height": 120,
+    "level": 1.52
+   },
+   "ground": {
+    "job": "The table under the device. It mirrors the far wall, so the device does not hang in black",
+    "half": 6000,
+    "rough": [
+     0.08,
+     0.22
+    ],
+    "under": 4.4
+   },
+   "things": {
+    "job": "Too small to be seen. The device has no such part, so the dot is not there before it is lit",
+    "dot": 0.02,
+    "up": 0.0,
+    "flat": 0.78,
+    "shade": 0.55,
+    "rough": 0.34
+   },
+   "lit": {
+    "job": "The one warm light, on the lid of the processor. It is our sign, and no lamp of the device. A small lamp above it lights the parts beside it; no camera and no mirror sees that lamp, they see the dot. Heights are above the lid",
+    "size": 1.15,
+    "up": 0.02,
+    "edge": 0.62,
+    "watts": 9000,
+    "soft": 0.9,
+    "lamp": 3.2
    },
    "answer": 1.5
   }

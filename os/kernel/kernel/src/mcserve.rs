@@ -1079,7 +1079,7 @@ fn serve_conn<P: Pipe>(i: usize, s: &mut P, c: &mut Conn, st: &McState, now_ms: 
                         return;
                     }
                     let mut r = r;
-                    r.peer = s.peer();
+                    r.peer = s.peer(); #[cfg(feature = "apps")] if r.path.starts_with("/app/") { let (hlen, n) = crate::appsweb::page(&r, hal::appweb::dest(&req[..got]), auth(), now_ms, &mut head[..], &mut scratch[..]); *c = Conn::Sending { hlen, hoff: 0, body: Src::Scratch(n), boff: 0, keep: false, carry: 0, served }; return; }
                     let resp = crate::access::serve(&r, st, auth(), now_ms, rand16, &mut scratch[..]);
                     let keep = r.keep_alive && served + 1 < http::KEEPALIVE_MAX && !matches!(resp.body, Body::Sse);
                     let consumed = r.consumed.min(got);

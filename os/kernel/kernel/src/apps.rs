@@ -9,10 +9,16 @@
 //! - **Time.** Each call has a budget, and all calls together have one per second. Over the first, a fault, or a broken
 //!   answer: the program starts again from its signed package, with empty memory, and waits longer each time.
 //! - **Nothing is taken before everything is checked.** A refused package costs no memory.
+//! - **Everything is given back.** [`Program::end`] returns every page, emptied, and the address space (`framefree`, ADR
+//!   0061 D3). A load that stops halfway does the same. A page that the pool refuses stays taken and is counted ([`lost`]).
 //!
-//! Only `Io` and `Front` are given so far; a package that asks for more is refused. Not here yet: giving memory back,
-//! installing, the web and the clock, a line in the recovery journal.
+//! - **The owner sees it.** A failure and the first good answer after it are in the recovery journal
+//!   (`/api/recoveries`), for now as `other`.
+//!
+//! `Io`, `Front` and `Memory` are given so far; a package that asks for more is refused. Not here yet: the web, storage and
+//! the clock.
 
+use crate::el0as::Map;
 use hal::appabi::{self as abi, Io, Said};
 use hal::apps::{Refusal, Rights};
 use hal::superv::{CpuWindow, Entry, Exhausted, StateClass, Sup};
@@ -21,6 +27,9 @@ use hal::workload as wl;
 macro_rules! kprint { ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) }; }
 
 const PAGE: usize = 4096;
+/// All programs together, for the recovery journal. It has no place of its own there yet, so the journal says `other`; it
+/// gets one with its answers in `docs/security/component-watch.toml` when programs ship.
+const NAME: &str = "app";
 #[cfg(feature = "cm5")]
 pub const BASE: usize = abi::BASE_CM5;
 #[cfg(not(feature = "cm5"))]
@@ -39,7 +48,7 @@ const BUDGET_US: u32 = 2_000_000;
 const CPU_MS: u32 = if cfg!(feature = "cm5") { 100 } else { 0 };
 
 /// What this kernel gives one program at most.
-pub const MOST: Rights = Rights { io_pages: abi::IO_PAGES_MAX as u32, front_kib: (abi::FRONT_MAX / 1024) as u32, web_kib: 0, store_kib: 0, timer_s: 0 };
+pub const MOST: Rights = Rights { io_pages: abi::IO_PAGES_MAX as u32, front_kib: (abi::FRONT_MAX / 1024) as u32, web_kib: crate::appsweb::MOST_KIB, store_kib: 0, timer_s: 0, memory_kib: (abi::MEMORY_MAX / 1024) as u32 };
 
 static POLICY: Entry = Entry { name: "app", critical: false, exhausted: Exhausted::Degrade, grace: 1, backoff_ms: 50, backoff_max_ms: 5_000, stable_ms: 10_000, cpu_ms_per_window: CPU_MS, state: StateClass::Volatile };
 
@@ -59,6 +68,8 @@ pub enum Why {
     /// Not a program: broken, outside its part, larger than it says, writable code, or a start that is no code.
     Program,
     Memory,
+    /// All programs together have as much data memory as this kernel gives them.
+    AllTaken,
 }
 
 /// Is a program people installed running right now? Core 0 only, for `handle_lower_sync`.
@@ -67,7 +78,15 @@ pub fn running() -> bool {
     unsafe { core::ptr::read_volatile(&raw const RUNNING) }
 }
 
+/// The gate lets the pages run out after so many.
+#[cfg(not(feature = "cm5"))]
+static mut LEFT: usize = usize::MAX;
+
 fn alloc() -> Option<usize> {
+    #[cfg(not(feature = "cm5"))]
+    unsafe {
+        LEFT = LEFT.checked_sub(1)?;
+    }
     #[cfg(feature = "cm5")]
     let f = arch_aarch64::mmu_cm5::alloc_frame();
     #[cfg(not(feature = "cm5"))]
@@ -80,6 +99,31 @@ fn alloc() -> Option<usize> {
     }
     unsafe { core::ptr::write_bytes(f as *mut u8, 0, PAGE) };
     Some(f)
+}
+
+/// Pages that could not be given back since the start. Not 0 is a fault of this kernel. Core 0 only.
+static mut LOST: usize = 0;
+pub fn lost() -> usize {
+    unsafe { core::ptr::read_volatile(&raw const LOST) }
+}
+
+/// Data memory (`Memory`) of all programs together: so many pages at most, whatever each one's right says.
+pub const MEMORY_ALL: usize = 16 << 20 >> 12;
+/// So many of them are taken. Core 0 only.
+static mut MEMORY_USED: usize = 0;
+pub fn memory_used() -> usize {
+    unsafe { core::ptr::read_volatile(&raw const MEMORY_USED) }
+}
+fn memory_add(more: usize, less: usize) {
+    unsafe { core::ptr::write_volatile(&raw mut MEMORY_USED, memory_used() + more - less) };
+}
+
+fn free(pages: &[usize]) {
+    #[cfg(feature = "cm5")]
+    let done = arch_aarch64::mmu_cm5::free_frames(pages);
+    #[cfg(not(feature = "cm5"))]
+    let done = arch_aarch64::Mmu.free_frames(pages);
+    unsafe { core::ptr::write_volatile(&raw mut LOST, lost() + pages.len() - done) };
 }
 
 /// The program inside a package, checked: what is mapped where.
@@ -119,6 +163,10 @@ pub struct Program {
     image: [usize; abi::IMAGE_MAX / PAGE],
     stack: [usize; abi::STACK / PAGE],
     memory: [usize; abi::IO_PAGES_MAX],
+    front_pages: [usize; abi::FRONT_MAX / PAGE],
+    data: [usize; abi::MEMORY_MAX / PAGE],
+    /// So many pages of `data` are its right, and count in [`memory_used`] until it ends.
+    data_n: usize,
     io: Io,
     front: u32,
     /// It answered `CMD_START` since its last start.
@@ -127,6 +175,13 @@ pub struct Program {
     have: usize,
     more: bool,
     sup: Sup,
+    /// Its last failure stands open in the journal. Only its own good answer closes that, not another program's.
+    open: bool,
+    since_ms: u64,
+    /// It has answered a command, not only started.
+    answered: bool,
+    /// The store knows that this version works.
+    settled: bool,
     cpu: CpuWindow,
     pub calls: u64,
     /// Faults, calls that took too long, and system calls it does not have.
@@ -161,6 +216,7 @@ pub fn check(package: &[u8]) -> Result<hal::apps::App<'_>, Why> {
 /// as its right says. The package must stay where it is: each new start copies from it.
 pub fn load(package: &'static [u8], front: &[u8]) -> Result<Program, Why> {
     let app = check(package)?;
+    let data_n = (app.rights.memory_kib as usize * 1024).div_ceil(PAGE);
     let m = app.package.manifest;
     let elf = app.package.elf;
     let parsed = program(elf, m.mem_max).ok_or(Why::Program)?;
@@ -169,17 +225,12 @@ pub fn load(package: &'static [u8], front: &[u8]) -> Result<Program, Why> {
     if app.rights.front_kib != 0 && front.is_empty() {
         return Err(Why::NoFront);
     }
+    if memory_used() + data_n > MEMORY_ALL {
+        return Err(Why::AllTaken);
+    }
     // from here on memory is taken
+    arch_aarch64::framefree::set_root_busy(crate::framefree_root_busy);
     let space = crate::el0as::El0As::new().ok_or(Why::Memory)?;
-    use crate::el0as::Map;
-    let page = |va: usize, kind: Map, bytes: &[u8]| -> Result<usize, Why> {
-        let f = alloc().ok_or(Why::Memory)?;
-        unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), f as *mut u8, bytes.len().min(PAGE)) };
-        if kind == Map::Code {
-            arch_aarch64::mmu::sync_instruction_cache(f, PAGE);
-        }
-        if space.map(BASE + va, f, kind) { Ok(f) } else { Err(Why::Memory) }
-    };
     let mut p = Program {
         elf,
         entry: parsed.entry,
@@ -188,38 +239,103 @@ pub fn load(package: &'static [u8], front: &[u8]) -> Result<Program, Why> {
         image: [0; abi::IMAGE_MAX / PAGE],
         stack: [0; abi::STACK / PAGE],
         memory: [0; abi::IO_PAGES_MAX],
+        front_pages: [0; abi::FRONT_MAX / PAGE],
+        data: [0; abi::MEMORY_MAX / PAGE],
+        data_n,
         io,
         front: front.len() as u32,
         ready: false,
         have: 0,
         more: false,
         sup: Sup::new(&POLICY),
+        open: false,
+        since_ms: crate::superv::now_ms(),
+        answered: false,
+        settled: false,
         cpu: CpuWindow::new(),
         calls: 0,
         faults: 0,
         wrong: 0,
     };
-    for g in &parsed.segs[..parsed.nsegs] {
-        let kind = if g.executable() { Map::Code } else if g.writable() { Map::Data } else { Map::DataRo };
-        let file = &elf[g.offset..g.offset + g.filesz];
-        for k in 0..g.memsz.div_ceil(PAGE) {
-            let at = g.vaddr - BASE + k * PAGE;
-            p.image[at / PAGE] = page(at, kind, file.get(k * PAGE..).unwrap_or(&[]))?;
-        }
-    }
-    for k in 0..p.stack.len() {
-        p.stack[k] = page(abi::STACK_AT + k * PAGE, Map::Data, &[])?;
-    }
-    for k in 0..io.pages() {
-        p.memory[k] = page(abi::IO_AT + k * PAGE, Map::Data, &[])?;
-    }
-    for (k, part) in front.chunks(PAGE).enumerate() {
-        page(abi::FRONT_AT + k * PAGE, Map::DataRo, part)?;
+    memory_add(data_n, 0);
+    if p.fill(&parsed, front).is_none() {
+        p.end();
+        return Err(Why::Memory);
     }
     Ok(p)
 }
 
 impl Program {
+    /// One page for the program at `va` of its part, with `bytes` in front and the rest empty.
+    fn page(&self, va: usize, kind: Map, bytes: &[u8]) -> Option<usize> {
+        let f = alloc()?;
+        unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), f as *mut u8, bytes.len().min(PAGE)) };
+        if kind == Map::Code {
+            arch_aarch64::mmu::sync_instruction_cache(f, PAGE);
+        }
+        if !self.space.map(BASE + va, f, kind) {
+            free(&[f]);
+            return None;
+        }
+        Some(f)
+    }
+
+    /// All its memory. `None`: there was not enough, and [`Program::end`] gives back what was taken.
+    fn fill(&mut self, parsed: &crate::elf::ParsedElf, front: &[u8]) -> Option<()> {
+        for g in &parsed.segs[..parsed.nsegs] {
+            let kind = if g.executable() { Map::Code } else if g.writable() { Map::Data } else { Map::DataRo };
+            let file = &self.elf[g.offset..g.offset + g.filesz];
+            for k in 0..g.memsz.div_ceil(PAGE) {
+                let at = g.vaddr - BASE + k * PAGE;
+                self.image[at / PAGE] = self.page(at, kind, file.get(k * PAGE..).unwrap_or(&[]))?;
+            }
+        }
+        for k in 0..self.stack.len() {
+            self.stack[k] = self.page(abi::STACK_AT + k * PAGE, Map::Data, &[])?;
+        }
+        for k in 0..self.io.pages() {
+            self.memory[k] = self.page(abi::IO_AT + k * PAGE, Map::Data, &[])?;
+        }
+        for (k, part) in front.chunks(PAGE).enumerate() {
+            self.front_pages[k] = self.page(abi::FRONT_AT + k * PAGE, Map::DataRo, part)?;
+        }
+        for k in 0..self.data_n {
+            self.data[k] = self.page(abi::MEMORY_AT + k * PAGE, Map::Data, &[])?;
+        }
+        Some(())
+    }
+
+    /// The program ends for good and all its memory goes back, emptied. False: its address space is in use, nothing has
+    /// changed, ask again. After `true` it answers no call, and ending it once more does nothing.
+    pub fn end(&mut self) -> bool {
+        if self.ended() {
+            return true;
+        }
+        if !self.space.end() {
+            return false;
+        }
+        self.space = crate::el0as::El0As { root: 0, asid: 0 };
+        (self.ready, self.more, self.have) = (false, false, 0);
+        // the pages of each part to its front, then away with them
+        for part in [&mut self.image[..], &mut self.stack, &mut self.memory, &mut self.front_pages, &mut self.data] {
+            let mut n = 0;
+            for k in 0..part.len() {
+                let f = core::mem::take(&mut part[k]);
+                if f != 0 {
+                    part[n] = f;
+                    n += 1;
+                }
+            }
+            free(&part[..n]);
+            part[..n].fill(0);
+        }
+        memory_add(0, core::mem::take(&mut self.data_n));
+        true
+    }
+    pub fn ended(&self) -> bool {
+        self.space.root == 0
+    }
+
     /// Where byte `at` of the exchange memory lies, and how many follow it in the same page.
     fn place(&self, at: usize) -> (usize, usize) {
         (self.memory[at / PAGE] + at % PAGE, PAGE - at % PAGE)
@@ -264,12 +380,18 @@ impl Program {
                 }
             }
         }
-        for f in self.stack.iter().chain(&self.memory[..self.io.pages()]) {
+        for f in self.stack.iter().chain(&self.memory[..self.io.pages()]).chain(&self.data[..self.data_n]) {
             unsafe { core::ptr::write_bytes(*f as *mut u8, 0, PAGE) };
         }
     }
 
-    fn failed(&mut self) -> Answer {
+    /// `how` the call ended, or `None` for an answer that broke the rules.
+    fn failed(&mut self, how: Option<crate::Excursion>) -> Answer {
+        match how {
+            Some(h) => crate::superv::server_fault(NAME, h == crate::Excursion::Timeout),
+            None => crate::superv::server_complaint(NAME, crate::superv::WHY_BAD_LENGTH),
+        };
+        self.open = true;
         if crate::superv::fault_counts() {
             let _ = self.sup.fault(crate::superv::now_ms());
         } else {
@@ -279,8 +401,17 @@ impl Program {
         Answer::Failed
     }
 
+    /// A start that works closes nothing: a program that breaks at every request starts well each time.
+    fn good(&mut self, cmd: u32) {
+        let _ = self.sup.ok();
+        self.answered |= cmd != abi::CMD_START;
+        if cmd != abi::CMD_START && core::mem::take(&mut self.open) {
+            crate::superv::server_ok(NAME);
+        }
+    }
+
     fn run(&mut self, cmd: u32, input: &[u8]) -> Answer {
-        let head = [abi::MAGIC, cmd, input.len() as u32, abi::ST_NONE, 0, self.front, self.io.size() as u32, 0];
+        let head = [abi::MAGIC, cmd, input.len() as u32, abi::ST_NONE, 0, self.front, self.io.size() as u32, (self.data_n * PAGE) as u32];
         for (k, w) in head.iter().enumerate() {
             self.write(k * 4, &w.to_le_bytes());
         }
@@ -294,21 +425,21 @@ impl Program {
         self.cpu.charge(crate::clock::ticks().saturating_sub(t0) / (crate::clock::freq() / 1_000_000).max(1));
         if how != crate::Excursion::Exited {
             self.faults += 1;
-            return self.failed();
+            return self.failed(Some(how));
         }
         match self.io.said(cmd, self.word(abi::H_STATUS), self.word(abi::H_OUT)) {
             Said::Out { bytes, more } => {
-                let _ = self.sup.ok();
+                self.good(cmd);
                 (self.have, self.more) = (bytes, more);
                 Answer::Out { bytes, more }
             }
             Said::BadInput => {
-                let _ = self.sup.ok();
+                self.good(cmd);
                 Answer::BadInput
             }
             Said::Wrong => {
                 self.wrong += 1;
-                self.failed()
+                self.failed(None)
             }
         }
     }
@@ -317,6 +448,9 @@ impl Program {
     /// first. `CMD_MORE` is possible only after an answer that said there is more; any other command ends that answer.
     pub fn call(&mut self, cmd: u32, input: &[u8]) -> Answer {
         let now = crate::superv::now_ms();
+        if self.ended() {
+            return Answer::NotNow;
+        }
         if input.len() > self.io.in_max() || cmd == abi::CMD_START || cmd == abi::CMD_MORE && !(self.more && input.is_empty()) {
             return Answer::NotNow;
         }
@@ -339,10 +473,24 @@ impl Program {
         n
     }
 
+    /// The most it takes at once.
+    pub fn in_max(&self) -> usize {
+        self.io.in_max()
+    }
+
+    /// Tests only: the wait after a failure is over.
+    #[cfg(not(feature = "cm5"))]
+    pub fn no_wait(&mut self) {
+        self.sup.next_ok_ms = 0;
+    }
+
     /// Stop an answer that is longer than the asker takes. The program starts again: it broke its right.
     pub fn too_long(&mut self) -> Answer {
+        if self.ended() {
+            return Answer::NotNow;
+        }
         self.wrong += 1;
-        self.failed()
+        self.failed(None)
     }
 }
 
@@ -353,7 +501,7 @@ pub fn selftest() -> bool {
     static A: &[u8] = pkg!("a");
     static B: &[u8] = pkg!("b");
     static KEY: &[u8] = pkg!("key");
-    static WEB: &[u8] = pkg!("web");
+    static STORE: &[u8] = pkg!("store");
     static NONE: &[u8] = pkg!("none");
     static WIN: &[u8] = pkg!("win");
     static WX: &[u8] = pkg!("wx");
@@ -377,7 +525,7 @@ pub fn selftest() -> bool {
     };
     // what does not run
     let why = |p: &'static [u8]| load(p, &FRONT).err();
-    row("a package that asks for the web is refused: this kernel cannot give that yet", why(WEB) == Some(Why::Package(Refusal::NotYet(hal::apps::Kind::Web))));
+    row("a package that asks for storage is refused: this kernel cannot give that yet", why(STORE) == Some(Why::Package(Refusal::NotYet(hal::apps::Kind::Store))));
     row("no exchange memory, another place in memory: refused", why(NONE) == Some(Why::NoExchange) && why(WIN) == Some(Why::Window));
     row("signed by another key: refused", why(KEY) == Some(Why::Signature));
     row("writable code: refused", why(WX) == Some(Why::Program));
@@ -468,6 +616,7 @@ pub fn selftest() -> bool {
     row("an answer without an end is cut by the asker, and the program starts again", ok);
     ok = ask(&mut a, b'G', 0, &mut o).1 == [0; 8] && a.faults > 0;
     // failures that count: the second in a row makes it wait. The wait is made longer here, as this machine may be slow.
+    let saved = crate::superv::swap(hal::superv::Journal::new());
     ok &= ask(&mut a, b'p', 0, &mut o).0 == Answer::Failed && a.sup.next_ok_ms <= a.sup.last_fault_ms;
     ok &= ask(&mut a, b'p', 0, &mut o).0 == Answer::Failed && a.sup.next_ok_ms > a.sup.last_fault_ms;
     a.sup.next_ok_ms += 60_000;
@@ -475,8 +624,148 @@ pub fn selftest() -> bool {
     ok &= ask(&mut a, b'C', 0, &mut o).0 == Answer::NotNow && a.calls == calls;
     ok &= ask(&mut b, b'C', 0, &mut o).1 == two(2, 0x5157_0003);
     row("after two failures in a row it waits, and the other program does not", ok);
+    use hal::superv::{Kind, Outcome};
+    let entry = || crate::superv::journal().newest_first().next().map(|e| (hal::superv::component_name(e.component), e.kind, e.outcome, e.repeats));
+    let is = |want: (Kind, Outcome, u16)| {
+        let one = entry() == Some(("other", want.0, want.1, want.2));
+        if !one {
+            kprint!("   [P-app-host]      {:?}, not {:?}\n", entry(), want);
+        }
+        one
+    };
+    ok = is((Kind::Complaint, Outcome::Pending, 1)); // `b` answered in between, and closed nothing
+    a.sup.next_ok_ms = 0;
+    ok &= ask(&mut a, b'C', 0, &mut o).0 == Answer::Out { bytes: 8, more: false };
+    ok &= is((Kind::Complaint, Outcome::Recovered, 1));
+    ok &= ask(&mut b, b'r', 0, &mut o).0 == Answer::Failed;
+    ok &= is((Kind::Exception, Outcome::Pending, 0));
+    ok &= ask(&mut b, b'C', 0, &mut o).0 == Answer::Out { bytes: 8, more: false };
+    ok &= is((Kind::Exception, Outcome::Recovered, 0));
+    let _ = crate::superv::swap(saved);
+    row("the recovery journal has its failures, open until this program answers again", ok);
     kprint!(" [P-app-host] {} — ADR 0095: a program that people install runs with exactly its rights, in its own memory; {} calls, {} faults and {} broken answers contained\n",
         if good { "PASS" } else { "FAIL" }, a.calls + b.calls, a.faults + b.faults, a.wrong + b.wrong);
+    good
+}
+
+/// `[P-app-memory]`: what a program took is free again after its end, wherever its load stopped.
+#[cfg(not(feature = "cm5"))]
+pub fn memory_selftest() -> bool {
+    use arch_aarch64::framefree as ff;
+    static A: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app/a.hqw"));
+    static B: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app/b.hqw"));
+    static LARGE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app/large.hqw"));
+    static SMALL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app/small.hqw"));
+    static FRONT: [u8; 6000] = [7; 6000];
+    if A.is_empty() {
+        kprint!(" [P-app-memory] SKIP — no signed test packages in this build (HEQK_KEYDIR)\n");
+        return true;
+    }
+    let mut good = true;
+    let mut row = |what: &str, ok: bool| {
+        good &= ok;
+        kprint!("   [P-app-memory] {} {}\n", if ok { "ok  " } else { "BAD " }, what);
+    };
+    let used = || (ff::stats().in_use, ff::roots(), lost());
+    let ask = |p: &mut Program, what: u8, n: u64| {
+        let mut q = [what; 9];
+        q[1..].copy_from_slice(&n.to_le_bytes());
+        let r = p.call(abi::CMD_PAGE, &q);
+        let mut o = [0u8; 8];
+        let n = p.output(0, &mut o);
+        (r, n, u64::from_le_bytes(o))
+    };
+    let Ok(mut stays) = load(B, &[]) else {
+        kprint!(" [P-app-memory] FAIL — the test program did not load\n");
+        return false;
+    };
+    let before = used();
+    let mut ok = ask(&mut stays, b'S', 0x2222).0 == Answer::Out { bytes: 0, more: false };
+
+    // one life
+    let Ok(mut p) = load(A, &FRONT) else {
+        kprint!(" [P-app-memory] FAIL — the test program did not load\n");
+        return false;
+    };
+    let taken = used().0 - before.0;
+    ok &= ask(&mut p, b'S', 0x5ec7_e75e_c7e7).0 == Answer::Out { bytes: 0, more: false };
+    let mut own = [0usize; 64];
+    let mut n = 0;
+    for f in p.image.iter().chain(&p.stack).chain(&p.memory).chain(&p.front_pages).filter(|f| **f != 0) {
+        own[n] = *f;
+        n += 1;
+    }
+    let inside = crate::el0as::inside(&p.space, || p.space.end());
+    ok &= !inside && !p.ended() && used().0 == before.0 + taken && ask(&mut p, b'G', 0).2 == 0x5ec7_e75e_c7e7;
+    row("while its address space is in use it cannot be ended, and goes on", ok);
+    let t = ff::cntpct();
+    ok = p.end();
+    let us = (ff::cntpct() - t) * 1_000_000 / ff::cntfrq().max(1);
+    ok &= p.ended() && used() == before && n > 20 && taken as usize > n;
+    row("after its end every page and its address space are free", ok);
+    ok = own[..n].iter().all(|f| (0..PAGE / 8).all(|k| unsafe { core::ptr::read_volatile((*f as *const u64).add(k)) } == 0));
+    row("and nothing of it is left in them", ok);
+    ok = p.end() && ask(&mut p, b'G', 0).0 == Answer::NotNow && p.too_long() == Answer::NotNow && used() == before;
+    row("it answers no call, and a second end does nothing", ok);
+
+    // the pool's own check still holds when it looks at many pages at once: a page that another program has is kept
+    let (kept, spare) = (stays.stack[0], alloc().unwrap_or(0));
+    ok = spare != 0 && arch_aarch64::Mmu.free_frames(&[spare, kept, spare]) == 1 && ff::is_allocated(kept) && !ff::is_allocated(spare);
+    row("of three pages, one in use and one given twice, exactly one goes back", ok && used() == before);
+
+    // the memory runs out at every page of a load
+    let mut stops = 0;
+    ok = loop {
+        unsafe { LEFT = stops };
+        let r = load(A, &FRONT);
+        unsafe { LEFT = usize::MAX };
+        match r {
+            Err(Why::Memory) if used() == before => stops += 1,
+            Ok(mut p) => break stops == n && p.end() && used() == before,
+            _ => break false,
+        }
+    };
+    row("too little memory, at each page of a load: refused, and all of it is given back", ok);
+
+    // many lives
+    let top = ff::watermark_pa();
+    ok = (0..40u64).all(|k| load(A, &FRONT).is_ok_and(|mut p| ask(&mut p, b'G', 0).2 == 0 && ask(&mut p, b'S', k).1 == 0 && p.end()));
+    ok &= used() == before && ff::watermark_pa() == top;
+    row("40 lives in a row, each with empty memory: no page more than for one", ok);
+
+    // the right to more data memory
+    let two = |a: u32, b: u32| (b as u64) << 32 | a as u64;
+    let at = |x: usize| (BASE + x) as u64;
+    let (Ok(mut large), Ok(mut small)) = (load(LARGE, &[]), load(SMALL, &[])) else {
+        kprint!(" [P-app-memory] FAIL — a program with more memory did not load\n");
+        return false;
+    };
+    let whole = abi::MEMORY_MAX as u32;
+    ok = ask(&mut large, b'M', u64::MAX).2 == two(whole, 0) && ask(&mut large, b'M', 7).2 == two(whole, 0) && ask(&mut small, b'M', 9).2 == two(68 << 10, 0) && ask(&mut large, b'M', 8).2 == two(whole, 0);
+    ok &= ask(&mut stays, b'M', 0).2 == 0 && ask(&mut stays, b'S', 0x2222).1 == 0;
+    row("more memory: 2 MiB and 68 KiB, empty at the start, kept from call to call, each its own; without the right none", ok);
+    let ends = |p: &mut Program, what: u8, n: u64| crate::superv::deliberate(|| ask(p, what, n).0) == Answer::Failed && ask(p, b'M', 5).2 >> 32 == 0;
+    ok = ends(&mut large, b'r', at(abi::MEMORY_AT + abi::MEMORY_MAX)) && ends(&mut large, b'r', at(abi::MEMORY_AT - 1)) && ends(&mut large, b'x', at(abi::MEMORY_AT));
+    ok &= ends(&mut small, b'r', at(abi::MEMORY_AT + (68 << 10))) && ends(&mut small, b'w', at(abi::MEMORY_AT + (68 << 10))) && ends(&mut small, b'r', large.data[0] as u64);
+    row("one byte outside it or running from it ends the program, and the memory is empty again", ok);
+    let mut more = alloc::vec::Vec::new();
+    ok = small.end() && memory_used() == abi::MEMORY_MAX / PAGE;
+    more.extend((1..MEMORY_ALL * PAGE / abi::MEMORY_MAX).map_while(|_| load(LARGE, &[]).ok()));
+    ok &= memory_used() == MEMORY_ALL;
+    let full = used();
+    ok &= load(SMALL, &[]).err() == Some(Why::AllTaken) && used() == full && load(B, &[]).is_ok_and(|mut p| p.end());
+    ok &= large.end() && load(LARGE, &[]).is_ok_and(|mut p| p.end());
+    let n_more = more.len() + 1;
+    ok &= more.iter_mut().all(|p| p.end()) && memory_used() == 0 && used() == before;
+    row("16 MiB for all together: one more is refused, a program without the right still starts, and all of it comes back", ok);
+    unsafe { LEFT = 300 };
+    ok = load(LARGE, &[]).err() == Some(Why::Memory) && memory_used() == 0;
+    unsafe { LEFT = usize::MAX };
+    row("too little memory halfway: nothing stays taken or counted", ok && used() == before);
+    ok = ask(&mut stays, b'G', 0).2 == 0x2222 && stays.faults == 0 && stays.end() && used().1 == before.1 - 1;
+    row("the program beside them kept its memory", ok);
+    kprint!(" [P-app-memory] {} — ADR 0095: a program that ends gives its memory back; {} pages of its own and {} for its tables, {} us; {} loads stopped halfway; {} programs with 2 MiB more each\n",
+        if good { "PASS" } else { "FAIL" }, n, taken as usize - n, us, stops, n_more);
     good
 }
 
@@ -545,5 +834,197 @@ pub fn site_selftest() -> bool {
     row("a data package that is no website: no answer", ok);
     kprint!(" [P-app-site] {} — ADR 0095: the page server runs as a program that people install; it sees the front of {} bytes, the kernel sends the pages; {} us a request in emulation\n",
         if good { "PASS" } else { "FAIL" }, front, each);
+    good
+}
+
+/// Why a package did not go in, or an installed program did not start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotIn {
+    Program(Why),
+    Store(hal::appstore::Refusal),
+}
+
+/// Install a package or an update (ADR 0095 D4): everything is checked, with both signatures, before the first write.
+pub fn install<D: hal::BlockDev + ?Sized>(dev: &mut D, start: u64, package: &[u8]) -> Result<hal::appstore::Put, NotIn> {
+    check(package).map_err(NotIn::Program)?;
+    hal::appstore::put(dev, start, package, &MOST).map_err(NotIn::Store)
+}
+
+/// Start an installed program. What the disk gave is checked like a package that just came in: the signature decides, not
+/// the table. `room` holds the package for as long as the program runs.
+pub fn start<D: hal::BlockDev + ?Sized>(dev: &D, start: u64, name: &[u8; 16], room: &'static mut [u8], front: &[u8]) -> Result<Program, NotIn> {
+    let package: &'static [u8] = hal::appstore::load(dev, start, name, room).map_err(NotIn::Store)?;
+    load(package, front).map_err(NotIn::Program)
+}
+
+/// Faults in a row, each less than ten seconds after the one before, after which a version does not go on.
+const GIVE_UP: u32 = 8;
+/// So long a version has to answer without a fault before the one before it is no longer needed.
+const SETTLED_MS: u64 = 10 * 60 * 1000;
+
+/// What became of a program that the kernel looked after.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tended {
+    GoesOn,
+    /// It has ended, and the version before it is the one to start.
+    Older,
+    /// It has ended and stays off, until the owner or an update brings it back.
+    Off,
+}
+
+/// ADR 0095 D5: look after a running program now and then. One that fails again and again ends here, also when the store
+/// cannot be written; the error then says so. A version that has worked for a while closes the way back to older ones.
+pub fn tend<D: hal::BlockDev + ?Sized>(dev: &mut D, start: u64, name: &[u8; 16], p: &mut Program, now_ms: u64) -> Result<Tended, hal::appstore::Refusal> {
+    if p.sup.streak >= GIVE_UP {
+        p.end();
+        return Ok(if hal::appstore::failed(dev, start, name)? { Tended::Older } else { Tended::Off });
+    }
+    if p.answered && !p.settled && now_ms.saturating_sub(p.since_ms.max(p.sup.last_fault_ms)) >= SETTLED_MS {
+        hal::appstore::worked(dev, start, name)?;
+        p.settled = true;
+    }
+    Ok(Tended::GoesOn)
+}
+
+/// A disk in memory for the tests: the store's table and the beginning of each half of the first two places.
+#[cfg(not(feature = "cm5"))]
+pub mod testdisk {
+    use hal::appstore as st;
+    use hal::{BlockDev, BlockErr};
+    const PART: usize = 256;
+    const HALVES: usize = 4;
+    pub const SECTORS_KEPT: usize = st::HEAD as usize + HALVES * PART;
+    pub const START: u64 = 4096;
+    pub const ROOM: usize = PART * 512;
+    pub struct Disk {
+        pub s: &'static mut [[u8; 512]; SECTORS_KEPT],
+        pub writes: usize,
+        /// It answers nothing any more.
+        pub dead: bool,
+    }
+    impl Disk {
+        pub fn new(s: &'static mut [[u8; 512]; SECTORS_KEPT]) -> Disk {
+            Disk { s, writes: 0, dead: false }
+        }
+        fn at(&self, lba: u64) -> Result<usize, BlockErr> {
+            let l = lba.checked_sub(START).filter(|_| !self.dead).ok_or(BlockErr::OutOfRange)?;
+            if l < st::HEAD {
+                return Ok(l as usize);
+            }
+            let (half, k) = (((l - st::HEAD) / st::SLOT) as usize, ((l - st::HEAD) % st::SLOT) as usize);
+            (half < HALVES && k < PART).then_some(st::HEAD as usize + half * PART + k).ok_or(BlockErr::OutOfRange)
+        }
+    }
+    impl BlockDev for Disk {
+        fn block_count(&self) -> u64 {
+            START + st::SECTORS
+        }
+        fn read_block(&self, lba: u64, to: &mut [u8; 512]) -> Result<(), BlockErr> {
+            *to = self.s[self.at(lba)?];
+            Ok(())
+        }
+        fn write_block(&mut self, lba: u64, from: &[u8; 512]) -> Result<(), BlockErr> {
+            let at = self.at(lba)?;
+            self.s[at] = *from;
+            self.writes += 1;
+            Ok(())
+        }
+    }
+}
+
+/// `[P-app-store]`: from a package to a running program and back, over a disk in memory.
+#[cfg(not(feature = "cm5"))]
+pub fn store_selftest() -> bool {
+    use hal::appstore::{self as st, Put};
+    static A: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app/a.hqw"));
+    static KEY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app/key.hqw"));
+    static FRONT: [u8; 6000] = [7; 6000];
+    if A.is_empty() {
+        kprint!(" [P-app-store] SKIP — no signed test packages in this build (HEQK_KEYDIR)\n");
+        return true;
+    }
+    use testdisk::{Disk, ROOM, SECTORS_KEPT, START};
+    static mut SECTORS: [[u8; 512]; SECTORS_KEPT] = [[0; 512]; SECTORS_KEPT];
+    static mut ROOMS: [[u8; ROOM]; 2] = [[0; ROOM]; 2];
+    // SAFETY: boot, core 0, this function only, each once
+    let (mut d, [first, second]) = unsafe { (Disk::new(&mut *core::ptr::addr_of_mut!(SECTORS)), &mut *core::ptr::addr_of_mut!(ROOMS)) };
+    let mut good = true;
+    let mut row = |what: &str, ok: bool| {
+        good &= ok;
+        kprint!("   [P-app-store] {} {}\n", if ok { "ok  " } else { "BAD " }, what);
+    };
+    let Ok(app) = check(A) else {
+        kprint!(" [P-app-store] FAIL — the test package is not good\n");
+        return false;
+    };
+    let name = app.package.manifest.name;
+    let hash = boot_abi::sha256::digest(A);
+    let used = || (arch_aarch64::framefree::stats().in_use, lost());
+    let before = used();
+
+    let refused = install(&mut d, START, KEY).err() == Some(NotIn::Program(Why::Signature));
+    row("a package signed by another key writes nothing", refused && d.writes == 0);
+    let t0 = crate::clock::ticks();
+    let put = install(&mut d, START, A);
+    let us = (crate::clock::ticks() - t0) / (crate::clock::freq() / 1_000_000).max(1);
+    let none = hal::appstore::load(&d, START, &name, &mut first[..]).err();
+    row("a new program is on the disk and does not run before the owner agrees", put == Ok(Put::Waits) && none == Some(st::Refusal::Unknown));
+    let other = st::accept(&mut d, START, &name, &[1; 32]).err() == Some(st::Refusal::Unknown);
+    row("the owner agrees to the package that was shown, and to no other", other && st::accept(&mut d, START, &name, &hash).is_ok());
+    let mut out = [0u8; 8];
+    let mut ask = |p: &mut Program, what: u8| {
+        let mut q = [0; 9];
+        q[0] = what;
+        p.no_wait(); // not the wait between two starts, which `[P-app-host]` shows
+        p.call(abi::CMD_PAGE, &q) == Answer::Out { bytes: 8, more: false } && p.output(0, &mut out) == 8
+    };
+    let mut p = match start(&d, START, &name, first, &FRONT) {
+        Ok(p) => p,
+        Err(e) => {
+            kprint!(" [P-app-store] FAIL — the installed program did not start: {:?}\n", e);
+            return false;
+        }
+    };
+    row("it starts from the disk and answers", ask(&mut p, b'C'));
+    let floor = |d: &Disk| st::table(d, START).map(|t| (t.programs[0].floor, t.programs[0].runs, t.programs[0].off));
+    let (svn, w, t) = (app.package.manifest.svn, d.writes, p.since_ms + SETTLED_MS);
+    let mut ok = tend(&mut d, START, &name, &mut p, t - 1) == Ok(Tended::GoesOn) && d.writes == w;
+    ok &= tend(&mut d, START, &name, &mut p, t) == Ok(Tended::GoesOn) && d.writes == w + 1 && floor(&d) == Ok((svn, 1, false));
+    ok &= tend(&mut d, START, &name, &mut p, t + 1) == Ok(Tended::GoesOn) && d.writes == w + 1;
+    row("after ten good minutes nothing older goes in, written once", ok && svn != 0);
+    ok = install(&mut d, START, A) == Ok(Put::Runs) && d.writes == w + 1;
+    row("the same package again changes nothing", ok);
+    // faults that count, in a journal of their own; the real one comes back
+    let journal = crate::superv::swap(hal::superv::Journal::new());
+    ok = true;
+    for n in 0..GIVE_UP {
+        ok &= tend(&mut d, START, &name, &mut p, t + 2) == Ok(Tended::GoesOn) && !ask(&mut p, b'r') && p.sup.streak == n + 1;
+    }
+    let _ = crate::superv::swap(journal);
+    ok &= tend(&mut d, START, &name, &mut p, t + 2) == Ok(Tended::Off) && floor(&d) == Ok((svn, 1, true)) && p.ended();
+    ok &= st::load(&d, START, &name, &mut second[..]).err() == Some(st::Refusal::Unknown);
+    row("a program that fails eight times in a row ends, stays off and leaves no memory behind", ok && used() == before);
+    // someone who can write to the disk puts another package in, with a table that fits
+    d.s[..2].fill([0; 512]);
+    let bad = hal::apps::read(KEY, &MOST).is_ok_and(|k| {
+        let name = k.package.manifest.name;
+        st::put(&mut d, START, KEY, &MOST) == Ok(Put::Waits)
+            && st::accept(&mut d, START, &name, &boot_abi::sha256::digest(KEY)).is_ok()
+            && start(&d, START, &name, second, &FRONT).err() == Some(NotIn::Program(Why::Signature))
+    });
+    row("a package changed on the disk does not start, whatever the table says", bad && used() == before);
+    let part = |sect: u32| {
+        let mut m = [0u8; 512];
+        (m[510], m[511], m[446 + 4]) = (0x55, 0xAA, 0xDA);
+        m[446 + 8..446 + 12].copy_from_slice(&8192u32.to_le_bytes());
+        m[446 + 12..446 + 16].copy_from_slice(&sect.to_le_bytes());
+        let v = crate::datavol::DataVol::from_mbr(&m)?;
+        let (p, e) = (v.programs()?, v.region(crate::datavol::Region::Evidence));
+        Some(p.0 >= e.0 + crate::datavol::EVIDENCE_USED && p.1 <= v.bounds().1 && p.0 % 8 == 0)
+    };
+    let least = crate::datavol::MIN_SECT as u32;
+    row("its place is behind the evidence log, on the smallest data partition too", part(15_000_001) == Some(true) && part(least) == Some(true) && part(least - 1).is_none());
+    kprint!(" [P-app-store] {} — ADR 0095 D4: a package is checked, installed and started from the disk; {} bytes, {} us to check and install in emulation, {} writes in all\n",
+        if good { "PASS" } else { "FAIL" }, A.len(), us, d.writes);
     good
 }
