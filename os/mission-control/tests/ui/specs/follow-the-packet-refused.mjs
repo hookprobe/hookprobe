@@ -5,6 +5,8 @@
 //  - both steps are what the device recorded; packets are counted, and the times count back from the reading;
 //  - a reading changes the numbers in place; a list that cannot be read is said, and what was shown stays;
 //  - a row the device no longer holds becomes history; a device without the list shows none and says nothing wrong;
+//  - the device of a refusal is found by its hardware address, never by an address that another device has by now;
+//  - Protect's card of refused connections leads to the journey of each row, and counts packets as the device does;
 //  - text from the device never becomes markup; every request is a GET.
 export default async function (t) {
   const { page, ok, go, vis } = t;
@@ -17,7 +19,8 @@ export default async function (t) {
   // As heqk writes a row: the hardware address, the address at the last try, and ages in seconds.
   const B = (o = {}) => ({ device: '02:00:00:00:00:51', src: '10.99.0.7', dst: '192.168.1.50', dport: 631, proto: 'tcp', count: 3, first_seen_s_ago: 600, last_seen_s_ago: 20, ...o });
   const PING = B({ device: '02:00:00:00:00:52', src: '10.99.0.9', dst: '192.168.1.1', dport: 0, proto: 'icmp', count: 1, first_seen_s_ago: 90, last_seen_s_ago: 90 });
-  let blocked = [B(), PING], lan = 'ok';
+  const DEVICES = [{ id: 'd1', ip: '10.99.0.7', mac: '02:00:00:00:00:51', first_seen: now - 900, last_seen: now, hostname: '<img src=x onerror=window.pwned=1>' }];
+  let blocked = [B(), PING], lan = 'ok', devices = DEVICES;
   const asked = [];
   await page.route('**/api/**', (r) => {
     const p = new URL(r.request().url()).pathname;
@@ -25,7 +28,7 @@ export default async function (t) {
     if (p === '/api/health') return r.fulfill(json({ substrate: 'heqk', mode: 'standalone', capabilities: ['ids'] }));
     if (p === '/api/flows') return r.fulfill(json({ flows: [{ id: 'flow:heqk:3:77', ts: now - 300, src_ip: '10.99.0.7', src_port: 51000, dst_ip: '203.0.113.9', dst_port: 443, proto: 'tcp', conn_state: 'active', orig_bytes: 900, resp_bytes: 5000 }], count: 1 }));
     if (p === '/api/detections') return r.fulfill(json({ detections: [], count: 0 }));
-    if (p === '/api/devices') return r.fulfill(json({ count: 1, devices: [{ id: 'd1', ip: '10.99.0.7', mac: '02:00:00:00:00:51', first_seen: now - 900, last_seen: now, hostname: '<img src=x onerror=window.pwned=1>' }] }));
+    if (p === '/api/devices') return r.fulfill(json({ count: devices.length, devices }));
     if (p === '/api/incidents') return r.fulfill(json({ count: 0, incidents: [] }));
     if (p === '/api/lan-access') {
       if (lan === 'down') return r.fulfill(json({}, 503));
@@ -84,6 +87,42 @@ export default async function (t) {
   ok(await rows.count() === 1 && await row('Refusal').count() === 0 && !/Not updated|Cannot read/.test(await text('main')), 'a device that does not report refusals: none is listed, and nothing is called a fault');
   await go(`/investigate/trace?id=${encodeURIComponent('refused:02:00:00:00:00:51|192.168.1.50|631|tcp')}`, 1800);
   ok(await vis(page.locator('text=Cannot read this traffic from the device right now')) && !(await page.locator('.jn').count()), 'a link to a refusal the device cannot give: said, and nothing is drawn');
+
+  t.at = 'refused: the address has moved';
+  // The ping's device has another address now, and the address it had belongs to another device.
+  lan = 'ok';
+  devices = [{ id: 'd2', ip: '10.99.0.9', mac: '02:00:00:00:00:99', first_seen: now - 60, last_seen: now, hostname: 'phone' },
+    { id: 'd3', ip: '10.99.0.23', mac: '02:00:00:00:00:52', first_seen: now - 900, last_seen: now, mdns_name: 'Living-room TV' }];
+  await go(`/investigate/trace?id=${encodeURIComponent('refused:02:00:00:00:00:52|192.168.1.1|0|icmp')}`, 1800);
+  const moved = await text('main');
+  ok(/Living-room TV to 192\.168\.1\.1: refused/.test(moved) && !/phone to 192/.test(moved), 'the address has moved: the device is the one with that hardware address, not the one at its old address');
+  await page.locator('.jn').first().click(); await page.waitForTimeout(300);
+  const who = await details();
+  ok(/Address at the last try 10\.99\.0\.9/.test(who) && /Address now 10\.99\.0\.23/.test(who), 'the address has moved: both addresses are given, each as what it is');
+  ok(/Its name Announced by the device itself\. Not checked\./.test(who), 'a name that the device announced: said to be its own word');
+  await go('/investigate/trace?device=10.99.0.23', 1800);
+  const under = (await page.locator('.tr-rows tbody').textContent().catch(() => '')) ?? '';
+  ok(await row('Refusal').count() === 1 && /Living-room TV/.test(under) && /Living-room TV to 192\.168\.1\.1: refused/.test(await text('main')),
+    `the address has moved: the refusal is listed under the address the device has now, and opened (${await row('Refusal').count()} row)`);
+  await go('/investigate/trace?device=10.99.0.9', 1800);
+  ok(await row('Refusal').count() === 0, 'the address has moved: and not under the device that has the old address');
+
+  t.at = 'refused: from Protect';
+  devices = DEVICES;
+  await go('/protect/firewall', 1200);
+  await page.click('.tab:has-text("Enforcement")'); await page.waitForTimeout(400);
+  const card = page.locator('section[aria-label="Refused to private networks upstream"]');
+  const cardText = (await card.innerText()).replace(/\s+/g, ' ');
+  ok(/3 packets · last tried/.test(cardText) && /1 packet · last tried/.test(cardText) && !/\btimes?\b/.test(cardText), 'Protect: the card counts packets, as the device does');
+  const link = card.locator('a', { hasText: 'Follow the packet' });
+  ok(await link.count() === 2 && /underline/.test(await link.first().evaluate((el) => getComputedStyle(el).textDecorationLine)), 'Protect: each refused row leads to its journey, and the link is underlined');
+  await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(200);
+  ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Protect, on a phone: the longer row does not make the page scroll sideways');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await card.locator('a', { hasText: 'Follow the packet' }).first().click();
+  await page.waitForURL(/\/investigate\/trace/); await page.waitForTimeout(1800);
+  ok(new URL(page.url()).searchParams.get('id') === 'refused:02:00:00:00:00:51|192.168.1.50|631|tcp' && /Blocked here/.test(await facts()) && /To 192\.168\.1\.50:631/.test(await facts()),
+    'Protect: the link opens the journey of that row, which ends at the decision');
 
   const wrote = asked.filter((a) => !a.startsWith('GET '));
   ok(wrote.length === 0 && asked.includes('GET /api/lan-access'), `read-only: every request is a GET (${wrote.join(', ') || 'none written'})`);

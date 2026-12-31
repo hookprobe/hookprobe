@@ -7,6 +7,7 @@
 import { createMemo } from 'solid-js';
 import { incidents, startInvestigateLive } from './investigateLive';
 import { detections, startDetectLive } from './detectLive';
+import { named, type Nameable } from './deviceNames';
 import { devices, refetch as refetchDevices } from './obsLive';
 import { substrate } from './mock';
 import { CAMERA, SAMPLE_AT } from './sampleClock';
@@ -30,9 +31,7 @@ export function startStory(): void {
 export const storySource = (): 'live' | 'sample' | 'loading' =>
   substrate() ? 'live' : healthChecked() ? 'sample' : 'loading';
 
-function devName(d: { label?: string | null; mdns_name?: string | null; hostname?: string | null; model?: string | null; ip: string }): string {
-  return d.label || d.mdns_name || d.hostname || d.model || d.ip;
-}
+const devName = (d: Nameable & { ip: string }): string => named(d)?.name ?? d.ip;
 
 const live = createMemo<StoryEvent[]>(() => {
   const out: StoryEvent[] = [];

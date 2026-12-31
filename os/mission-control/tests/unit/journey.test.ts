@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { advance, buildJourney, carry, deviceName, docFromDetection, docFromFlow, docFromRefusal, findDetection, fold, follow, isInside, keepFlows, membersOf, moved, parseRefusals, passes, pickRows, refusalId, seenAt, stamp, start, wayOf, type LiveFacts, type PathDoc, type PathEvent, type Play } from '../../src/store/journey.ts';
 import { layout } from '../../src/store/journeyLayout.ts';
+import { NAME_BASIS, named } from '../../src/store/deviceNames.ts';
 import { sourceText, standIn } from '../../src/store/sourceName.ts';
 import { demos } from '../../src/store/journeyDemo.ts';
 import { ANSWER_MAX, WALK, beginWalk, openable, takeAnswer, tooFar, type Answer, type Walk } from '../../src/store/graphWalk.ts';
@@ -107,7 +108,8 @@ test('a refused connection: the journey ends at the decision, with what the devi
   assert.match(f['What the sender gets'], /No record says that it was sent/);
   assert.match(j.steps[1].why, /refused 3 packets of this device to 192\.168\.1\.50:631 and did not pass them on\. The time is that of the last one\./);
   assert.match(j.steps[0].why, /The time is that of the first one\./);
-  assert.deepEqual(Object.fromEntries(d.nodes[0].facts!), { 'Address at the last try': '10.99.0.7', 'Hardware address': '02:00:00:00:00:51' });
+  assert.deepEqual(Object.fromEntries(d.nodes[0].facts!), { 'Address at the last try': '10.99.0.7', 'Hardware address': '02:00:00:00:00:51', 'Its name': NAME_BASIS.hostname },
+    'a list that gives a device no hardware address is read by the address');
   assert.equal(d.nodes[0].graphId, 'ip:10.99.0.7');
   // One packet, a ping, and a row without an address or a first time.
   const one = docFromRefusal(refusal({ proto: 'icmp', dport: 0, count: 1, src: undefined, first_seen_s_ago: undefined }), facts(), T);
@@ -151,6 +153,65 @@ test('refused connections: listed with the rest, read with care, and pinned to t
   assert.ok(hal.includes('e.mac == mac && e.dst == dst && e.dport == dport && e.proto == proto'), 'one row for each device, destination, port and protocol');
   assert.ok(hal.includes('(0..BLOCKS_MAX).min_by_key(|&i| self.b[i].last_ms)'), 'a full list gives up the row tried longest ago');
   assert.ok(/lanaccess::Verdict::Refused \{[\s\S]{0,400}?act = Act::Drop;/.test(ap), 'a refused packet is dropped');
+});
+
+test('a device has one name on every page, and the trace page says what the name rests on', () => {
+  // The first of five that the row has, always in the same order.
+  assert.deepEqual(named({ label: 'Office printer', mdns_name: 'HP LaserJet', hostname: 'NPI1234', mdns_model: 'M404', model: 'Printer' }), { name: 'Office printer', basis: 'label' });
+  assert.deepEqual(named({ label: null, mdns_name: 'Living-room TV', hostname: 'tv', model: 'TV' }), { name: 'Living-room TV', basis: 'announced' });
+  assert.deepEqual(named({ label: '', hostname: 'tv', mdns_model: 'X1', model: 'TV' }), { name: 'tv', basis: 'hostname' });
+  assert.deepEqual(named({ mdns_model: 'MacBookPro18,3', model: 'Apple laptop' }), { name: 'MacBookPro18,3', basis: 'announced_model' });
+  assert.deepEqual(named({ model: 'Apple laptop' }), { name: 'Apple laptop', basis: 'model' });
+  assert.equal(named({ label: '', hostname: null }), null);
+  assert.equal(named(undefined), null);
+  // Only the owner's name is somebody's decision; every other basis says that it is not checked, or a guess.
+  for (const [basis, words] of Object.entries(NAME_BASIS)) assert.equal(/Not checked\.|A guess\./.test(words), basis !== 'label', basis);
+
+  // The trace page: the name that My Network shows, and what it rests on among the facts of the device.
+  const tv = facts({ devices: [{ ip: '10.99.0.7', mac: '02:00:00:00:00:51', mdns_name: 'Living-room TV' }] });
+  assert.equal(deviceName('10.99.0.7', tv), 'Living-room TV');
+  const src = docFromFlow(flow(), tv).nodes.find((n) => n.kind === 'device')!;
+  assert.equal(src.title, 'Living-room TV');
+  assert.deepEqual(Object.fromEntries(src.facts!), { Address: '10.99.0.7', 'Its name': NAME_BASIS.announced });
+  assert.equal(Object.fromEntries(docFromDetection(det(), tv).nodes[0].facts!)['Its name'], NAME_BASIS.announced);
+  // A device with none of the five keeps its address and gets no such row.
+  const bare = docFromFlow(flow(), facts({ devices: [{ ip: '10.99.0.7' }] })).nodes.find((n) => n.kind === 'device')!;
+  assert.deepEqual([bare.title, Object.fromEntries(bare.facts!)], ['10.99.0.7', { Address: '10.99.0.7' }]);
+
+  // No page keeps an order of its own.
+  const src_ = (p: string) => readFileSync(new URL(`../../src/${p}`, import.meta.url), 'utf8');
+  for (const p of ['components/NetworkLive.tsx', 'components/ObserveApp.tsx', 'components/LanAccessBlocked.tsx', 'store/story.ts', 'store/journey.ts']) {
+    assert.ok(src_(p).includes('named('), `${p} takes the name from store/deviceNames.ts`);
+    assert.doesNotMatch(src_(p), /\.label \|\| |\.mdns_name \|\| |\.hostname \|\| /, `${p} has no order of its own`);
+  }
+  // The five fields in the kernel source, and that the owner's name comes before the signed list.
+  const mc = readFileSync(new URL('../../../kernel/kernel/src/mcstate.rs', import.meta.url), 'utf8');
+  const pol = readFileSync(new URL('../../../kernel/kernel/src/devpolicy.rs', import.meta.url), 'utf8');
+  for (const field of ['\\"hostname\\":', 'opt(out, "model", id.model)', 'opt(out, "mdns_name"', 'opt(out, "mdns_model"', '\\"label\\":']) assert.ok(mc.includes(field), `the device list writes ${field}`);
+  assert.ok(mc.includes('crate::devpolicy::label_of(&l.mac, &mut lb)'), 'the label of a device row is the one of its hardware address');
+  const owner = pol.indexOf('crate::ownerjournal::owner_label(mac, out)'), signed = pol.indexOf('t.binary_search_by(|e| e.mac.cmp(mac))', owner);
+  assert.ok(owner > 0 && signed > owner, 'the owner\'s name first, then the signed device list');
+});
+
+test('a refused connection names the device by its hardware address, not by an address that has moved', () => {
+  // The address of the last try belongs to another device by now; the device that tried has a new one.
+  const f = facts({ devices: [{ ip: '10.99.0.7', mac: '02:00:00:00:00:99', hostname: 'phone' }, { ip: '10.99.0.23', mac: '02:00:00:00:00:51', label: 'Office laptop' }] });
+  const d = docFromRefusal(refusal(), f, T);
+  assert.equal(d.title, 'Office laptop to 192.168.1.50:631: refused');
+  assert.deepEqual(d.nodes[0].facts, [['Address at the last try', '10.99.0.7'], ['Address now', '10.99.0.23'], ['Hardware address', '02:00:00:00:00:51'], ['Its name', NAME_BASIS.label]]);
+  assert.equal(docFromRefusal(refusal({ device: 'aa:bb:cc:00:00:51' }), facts({ devices: [{ ip: '10.99.0.23', mac: 'AA:BB:CC:00:00:51', label: 'Office laptop' }] }), T).title, d.title,
+    'a hardware address is compared without regard to case');
+  // The device that tried is no longer in the list: the one that has its address now is not named in its place.
+  const gone = facts({ devices: [{ ip: '10.99.0.7', mac: '02:00:00:00:00:99', hostname: 'phone' }] });
+  const g = docFromRefusal(refusal(), gone, T);
+  assert.equal(g.title, `${deviceName('10.99.0.7', { devices: [] })} to 192.168.1.50:631: refused`);
+  assert.doesNotMatch(JSON.stringify(g), /phone/);
+  assert.deepEqual(g.nodes[0].facts, [['Address at the last try', '10.99.0.7'], ['Hardware address', '02:00:00:00:00:51']]);
+  // The list: the row goes with its device, under the address that the device has now.
+  const rows = (device: string) => pickRows({ ...f, refused: { list: [refusal()], at: T } }, new Map(), { device }, T);
+  assert.deepEqual(rows('10.99.0.23').map((r) => [r.from, r.fromIp, r.fromNow]), [['Office laptop', '10.99.0.7', '10.99.0.23']]);
+  assert.deepEqual(rows('10.99.0.7'), [], 'not under the device that has the old address now');
+  assert.equal(pickRows({ ...gone, refused: { list: [refusal()], at: T } }, new Map(), { device: '10.99.0.7' }, T).length, 1, 'a device that the list no longer knows: by the address it had');
 });
 
 test('a join names a port only where the records have one', () => {

@@ -13,7 +13,9 @@
  *   5. Nothing is drawn after a decision that stopped the traffic.
  */
 import type { DetectionRow, DeviceRow, FlowRow, IncidentRow, Severity } from './api';
+import { NAME_BASIS, named } from './deviceNames.ts';
 import { CLASS_TEXT, parseRuleMsg } from './explain.ts';
+import { refusalId } from './routes.ts';
 import { sourceText, standIn } from './sourceName.ts';
 
 /** The four classes of ADR 0089, and `unknown`: no record at all. `unknown` is drawn as a gap and is never a graph edge. */
@@ -337,7 +339,7 @@ export function seenAt(steps: Step[], node: string): { first: number | null; las
 // ── The device's own rows → a path ───────────────────────────────────────────────────────────────
 
 export interface LiveFacts {
-  devices: Pick<DeviceRow, 'ip' | 'hostname' | 'label'>[];
+  devices: (Pick<DeviceRow, 'ip'> & Partial<Pick<DeviceRow, 'mac' | 'label' | 'mdns_name' | 'hostname' | 'mdns_model' | 'model'>>)[];
   detections: DetectionRow[];
   flows: FlowRow[];
   /** Connections the device has stopped listing since the page opened. */
@@ -368,10 +370,12 @@ export interface Refusal {
   first_seen_s_ago?: number;
   last_seen_s_ago: number;
 }
-/** What names a refusal: the device keeps one row for each device, destination, port and protocol. */
-export const refusalId = (b: Pick<Refusal, 'device' | 'dst' | 'dport' | 'proto'>): string => `refused:${b.device}|${b.dst}|${b.dport}|${b.proto}`;
+export { refusalId };
 const portOf = (b: Pick<Refusal, 'dport' | 'proto'>) => (b.proto === 'tcp' || b.proto === 'udp' ? b.dport : 0);
 const packets = (n: number) => `${n} ${n === 1 ? 'packet' : 'packets'}`;
+
+/** Who was refused: the name of the device with that hardware address, else the address it had, else the hardware address. */
+const refusedWho = (b: Refusal, dev: Parameters<typeof named>[0]): string => named(dev)?.name ?? (b.src ? deviceName(b.src, { devices: [] }) : `Device ${b.device}`);
 
 /** The refused connections in an answer of `/api/lan-access`; null when the device does not report them. A row that lacks a field is left out. */
 export function parseRefusals(raw: unknown): Refusal[] | null {
@@ -398,8 +402,17 @@ const bytes = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).
 export const place = (ip: string, port: number) => (ip ? `${ip}${port ? `:${port}` : ''}` : NOT_REPORTED);
 
 export function deviceName(ip: string, f: Pick<LiveFacts, 'devices'> & Partial<Pick<LiveFacts, 'detections'>>): string {
-  const d = f.devices.find((x) => x.ip === ip);
-  return d?.label || d?.hostname || sourceText(ip, standIn(ip) ? f.detections?.find((x) => x.src_ip === ip)?.src_device : undefined) || 'Unknown device';
+  return named(f.devices.find((x) => x.ip === ip))?.name || sourceText(ip, standIn(ip) ? f.detections?.find((x) => x.src_ip === ip)?.src_device : undefined) || 'Unknown device';
+}
+/** What the name of a device rests on, as a row of facts; none when the device is shown under its address. */
+const nameFact = (d: Parameters<typeof named>[0]): [string, string][] => { const n = named(d); return n ? [['Its name', NAME_BASIS[n.basis]]] : []; };
+/**
+ * The device of a record that carries its hardware address: found by that address. The address it had then can belong to
+ * another device by now, so a device at that address counts only when the list gives it no hardware address.
+ */
+function deviceOf(mac: string, ip: string, f: Pick<LiveFacts, 'devices'>): LiveFacts['devices'][number] | undefined {
+  const m = mac.toLowerCase();
+  return f.devices.find((x) => x.mac?.toLowerCase() === m) ?? (ip ? f.devices.find((x) => x.ip === ip && !x.mac) : undefined);
 }
 
 /** True / false when the device reported its inside network; null when it did not. */
@@ -418,7 +431,7 @@ function sourceNode(ip: string, f: LiveFacts): PathNode {
   const inside = isInside(ip, f.lanCidr);
   const known = f.devices.some((d) => d.ip === ip);
   const kind: NodeKind = known || inside !== false ? 'device' : 'outside';
-  return { id: `ip:${ip}`, kind, title: deviceName(ip, f), sub: ip, facts: [['Address', ip || NOT_REPORTED]], graphId: ip ? `ip:${ip}` : undefined };
+  return { id: `ip:${ip}`, kind, title: deviceName(ip, f), sub: ip, facts: [['Address', ip || NOT_REPORTED], ...nameFact(f.devices.find((d) => d.ip === ip))], graphId: ip ? `ip:${ip}` : undefined };
 }
 function gatewayNode(f: LiveFacts): PathNode {
   return { id: 'gw', kind: 'gateway', title: 'This gateway', sub: f.gatewayIp, group: 'gateway',
@@ -584,13 +597,14 @@ export function docFromRefusal(b: Refusal, f: LiveFacts, at: number): PathDoc {
   const ip = b.src ?? '';
   const id = refusalId(b);
   const target = place(b.dst, portOf(b));
-  const who = ip ? deviceName(ip, f) : `Device ${b.device}`;
+  const dev = deviceOf(b.device, ip, f);
+  const who = refusedWho(b, dev);
   const last = at - b.last_seen_s_ago;
   const first = b.first_seen_s_ago === undefined ? null : at - b.first_seen_s_ago;
   const base = sourceNode(ip, f);
   // The evidence graph knows a device by an IPv4 address; anything else is not looked up there.
   const src: PathNode = { ...base, id: 'src', kind: 'device', title: who, sub: ip || 'Address not reported', graphId: /^\d+(\.\d+){3}$/.test(ip) ? base.graphId : undefined,
-    facts: [['Address at the last try', ip || NOT_REPORTED], ['Hardware address', b.device]] };
+    facts: [['Address at the last try', ip || NOT_REPORTED], ...(dev?.ip && dev.ip !== ip ? [['Address now', dev.ip] as [string, string]] : []), ['Hardware address', b.device], ...nameFact(dev)] };
   const nodes: PathNode[] = [src, gatewayNode(f), {
     id: 'refusal', kind: 'check', title: 'Private network upstream', sub: 'Refused', group: 'gateway', stop: 'blocked',
     facts: [['Decision', 'Refused. Private networks upstream are closed, and only the owner or a signed policy opens them.'], ['Heading for', target],
@@ -664,7 +678,9 @@ export function keepFlows(prev: ReadonlyMap<string, KeptFlow>, rows: FlowRow[], 
   return out;
 }
 
-export interface PickRow { id: string; kind: 'Connection' | 'Detection' | 'Refusal'; ts: number; from: string; fromIp: string; to: string; proto: string; result: string; gone: boolean }
+export interface PickRow { id: string; kind: 'Connection' | 'Detection' | 'Refusal'; ts: number; from: string; fromIp: string; to: string; proto: string; result: string; gone: boolean;
+  /** The address the device has now, when the record names the device by its hardware address and the list knows it. */
+  fromNow?: string }
 export interface PickFilter { device?: string; destination?: string; proto?: string; windowS?: number; text?: string; only?: ReadonlySet<string> }
 
 /** What can be followed right now, newest first. */
@@ -675,11 +691,11 @@ export function pickRows(f: LiveFacts, kept: ReadonlyMap<string, KeptFlow>, q: P
     ...f.detections.filter(namesSource).map((d): PickRow => { const r = parseRuleMsg(d.rule_msg); return { id: d.id, kind: 'Detection', ts: d.ts, from: whoOf(d, f), fromIp: d.src_ip,
       to: place(d.dst_ip, d.dst_port), proto: '', result: `${r.verdict === 'DROP' ? (isLimit(d, r.cls) ? 'Dropped' : 'Blocked') : r.verdict ? 'Let through' : 'Decision not reported'}: ${r.text}`, gone: false }; }),
     // Its time is that of the last refused packet, counted back from the reading of the list.
-    ...(f.refused?.list ?? []).map((b): PickRow => ({ id: refusalId(b), kind: 'Refusal', ts: f.refused!.at - b.last_seen_s_ago, from: b.src ? deviceName(b.src, f) : `Device ${b.device}`, fromIp: b.src ?? '',
-      to: place(b.dst, portOf(b)), proto: b.proto === 'other' ? '' : b.proto, result: `Blocked: private network upstream, ${packets(b.count)}`, gone: false })),
+    ...(f.refused?.list ?? []).map((b): PickRow => { const dev = deviceOf(b.device, b.src ?? '', f); return { id: refusalId(b), kind: 'Refusal', ts: f.refused!.at - b.last_seen_s_ago, from: refusedWho(b, dev), fromIp: b.src ?? '', fromNow: dev?.ip,
+      to: place(b.dst, portOf(b)), proto: b.proto === 'other' ? '' : b.proto, result: `Blocked: private network upstream, ${packets(b.count)}`, gone: false }; }),
   ];
   const text = (q.text ?? '').trim().toLowerCase();
-  return rows.filter((r) => (!q.device || r.fromIp === q.device)
+  return rows.filter((r) => (!q.device || (r.fromNow ?? r.fromIp) === q.device)
     && (!q.destination || r.to === q.destination || r.to.startsWith(`${q.destination}:`))
     && (!q.proto || r.proto === q.proto)
     && (!q.windowS || r.ts >= now - q.windowS)
