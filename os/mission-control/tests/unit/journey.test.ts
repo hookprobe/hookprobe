@@ -3,9 +3,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { advance, buildJourney, carry, deviceName, docFromDetection, docFromFlow, docFromRefusal, findDetection, fold, follow, isInside, keepFlows, membersOf, moved, parseRefusals, passes, pickRows, refusalId, seenAt, stamp, start, wayOf, type LiveFacts, type PathDoc, type PathEvent, type Play } from '../../src/store/journey.ts';
+import { advance, buildJourney, carry, deviceName, docFromDetection, docFromFlow, docFromRefusal, findDetection, fold, follow, isInside, keepFlows, linkedEarlier, linkedName, membersOf, moved, parseRefusals, passes, pickRows, refusalId, seenAt, stamp, start, wayOf, type LiveFacts, type PathDoc, type PathEvent, type Play } from '../../src/store/journey.ts';
 import { layout } from '../../src/store/journeyLayout.ts';
-import { EARLIER_HOLDER, NAME_BASIS, holderAt, named } from '../../src/store/deviceNames.ts';
+import { EARLIER_HOLDER, NAME_BASIS, NEW_LEASE_BETWEEN, holderAt, named, oneHolder } from '../../src/store/deviceNames.ts';
 import { sourceText, standIn } from '../../src/store/sourceName.ts';
 import { demos } from '../../src/store/journeyDemo.ts';
 import { ANSWER_MAX, WALK, beginWalk, openable, takeAnswer, tooFar, type Answer, type Walk } from '../../src/store/graphWalk.ts';
@@ -248,6 +248,57 @@ test('a record is named after a device only when that device had the address the
   assert.ok(mc.includes('\\"source\\":\\"dhcp\\"'), 'a lease row says that it is one');
   assert.ok(mc.includes('\\"mac\\":null,\\"first_seen\\":{},\\"last_seen\\":{}}}'), 'a row that is no lease has no source');
   assert.ok(mc.includes('pub fn push_restored(&mut self, ev: &events::Event, epoch_ms: u64)'), 'detections of before a restart are listed again');
+});
+
+test('two records of one address are called one device\'s only when its lease covers both', () => {
+  const lease = { ip: '10.99.0.7', mac: '02:00:00:00:00:51', hostname: 'new-phone', source: 'dhcp', first_seen: T - 600 };
+  // The device's own rule allows one second, because a lease's times are whole seconds.
+  assert.equal(holderAt([lease], '10.99.0.7', T - 601).earlier, false, 'one second before the lease starts: still the device\'s');
+  assert.equal(holderAt([lease], '10.99.0.7', T - 601.5).earlier, true);
+  assert.equal(oneHolder([lease], '10.99.0.7', T - 60, T - 300), true, 'both since the lease');
+  assert.equal(oneHolder([lease], '10.99.0.7', T - 60, T - 7200), false, 'the lease started between them');
+  assert.equal(oneHolder([lease], '10.99.0.7', T - 7200, T - 9000), false, 'both before it: nothing says who had the address');
+  assert.equal(oneHolder([{ ...lease, source: undefined }], '10.99.0.7', T - 60, T - 7200), true, 'a row that is no lease tells nothing, as before');
+
+  // Related detections: the same address is the same source only when the lease covers both.
+  const old = det({ id: 'det:heqk:1', ts: T - 7200 }), mid = det({ id: 'det:heqk:2', ts: T - 300 }), fresh = det({ id: 'det:heqk:3', ts: T - 60 });
+  const f = facts({ devices: [lease], detections: [fresh, mid, old] });
+  const why = (d: ReturnType<typeof det>) => Object.fromEntries(docFromDetection(d, f).related!.map((r) => [r.id, r.why]));
+  assert.deepEqual(why(fresh), {
+    'det:heqk:2': 'Same source, destination and port. The device does not link the two.',
+    'det:heqk:1': `Same address, destination and port. ${NEW_LEASE_BETWEEN} The device does not link the two.`,
+  });
+  assert.equal(why(old)['det:heqk:3'], `Same address, destination and port. ${NEW_LEASE_BETWEEN} The device does not link the two.`, 'from the older one, too');
+  assert.match(NEW_LEASE_BETWEEN, /is not known/);
+
+  // A refused connection carries the hardware address; a detection carries the address only.
+  const toPrinter = (o = {}) => det({ dst_ip: '192.168.1.50', dst_port: 631, ...o });
+  const refusedWhy = (devices: LiveFacts['devices']) => docFromRefusal(refusal(), facts({ devices, detections: [toPrinter({ id: 'det:heqk:8', ts: T - 60 }), toPrinter({ id: 'det:heqk:7', ts: T - 7200 })] }), T).related!.map((r) => r.why);
+  assert.deepEqual(refusedWhy([lease]), [
+    'Same device and destination. The device does not link the two.',
+    `Same address and destination. ${NEW_LEASE_BETWEEN} The device does not link the two.`,
+  ]);
+  const gone = 'Same address and destination. Whether it was the same device is not known: the device that was refused does not have this address now. The device does not link the two.';
+  assert.deepEqual(refusedWhy([{ ...lease, ip: '10.99.0.9' }]), [gone, gone], 'the refused device has another address now');
+  assert.deepEqual(refusedWhy([{ ...lease, mac: '02:00:00:00:00:99' }]), [gone, gone], 'another device has the address now');
+  assert.equal(refusedWhy([])[0], 'Same device and destination. The device does not link the two.', 'no device list: nothing tells otherwise, as before');
+
+  // Linked evidence: the device builds an address's links from every detection it keeps from it, of any age.
+  assert.equal(linkedName('10.99.0.7', f), '10.99.0.7', 'a detection from the address is older than the lease: no name');
+  assert.equal(linkedEarlier('10.99.0.7', f), true);
+  const since = facts({ devices: [lease], detections: [fresh, mid] });
+  assert.deepEqual([linkedName('10.99.0.7', since), linkedEarlier('10.99.0.7', since)], ['new-phone', false], 'all since the lease: the name');
+  assert.deepEqual([linkedName('10.99.0.7', facts({ devices: [lease] })), linkedEarlier('10.99.0.8', f)], ['new-phone', false], 'no detection from it: the device that has it now');
+  assert.equal(linkedName('10.99.0.7', facts({ devices: [lease], detections: [det({ src_ip: '10.99.0.8', ts: T - 7200 })] })), 'new-phone', 'another address\'s old detection does not count');
+
+  // The facts this rests on, in the kernel source.
+  const mc = readFileSync(new URL('../../../kernel/kernel/src/mcstate.rs', import.meta.url), 'utf8');
+  assert.ok(mc.includes('lease_age_s.saturating_add(1).saturating_mul(1000) >= det_age_ms'), 'the device allows one second for a lease\'s whole seconds');
+  assert.ok(mc.includes('explain_lease_covers(self.lease_now.saturating_sub(l.first), det_age_ms)'), 'and has this rule for the network history of a detection');
+  const parts = mc.slice(mc.indexOf('fn path_parts(&self, src: u32)'), mc.indexOf('fn path_json(&self, src: u32'));
+  assert.ok(parts.includes('for i in 0..self.dlen {') && parts.includes('if d.src != src || rulecat::src_is_mac_hash(d.rule_id) {'), 'linked evidence: every kept detection from the address, of any age');
+  assert.doesNotMatch(parts, /ts_ms|lease/, 'and no time or lease is looked at there');
+  assert.ok(mc.includes('\\"type\\":\\"has_address\\",\\"dst\\":\\"ip:{}\\"'), 'beside them stands the device that has the address now');
 });
 
 test('a join names a port only where the records have one', () => {

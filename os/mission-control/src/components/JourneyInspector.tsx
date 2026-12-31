@@ -16,6 +16,8 @@ interface Props {
   onWay: (w: 'up' | 'down' | null) => void;
   onSameDestination?: () => void;
   nameOf: (ip: string) => string;
+  /** An address whose links can be those of an earlier holder of it (store/journey.ts, `linkedEarlier`). */
+  unsure: (ip: string) => boolean;
   onDevice: (ip: string) => void;
   live: boolean;
   /** Playback runs: do not read every step out. */
@@ -56,7 +58,7 @@ const JourneyInspector: Component<Props> = (p) => {
           </Show>
           <Show when={(n().kind === 'destination' || n().stop || n().id === 'after') && p.onSameDestination}><button class="hp-btn" onClick={() => p.onSameDestination!()}>Other traffic to this address</button></Show>
           {/* Keyed: another address starts afresh, a live update of the same one does not. */}
-          <Show when={p.live && n().graphId} keyed>{(start) => <JourneyLinked start={start} nameOf={p.nameOf} onDevice={p.onDevice} />}</Show>
+          <Show when={p.live && n().graphId} keyed>{(start) => <JourneyLinked start={start} nameOf={p.nameOf} unsure={p.unsure} onDevice={p.onDevice} />}</Show>
         </>
       )}</Show>
 

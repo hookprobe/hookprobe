@@ -24,7 +24,7 @@ import { networkView, startNetworkLive } from '../store/networkLive';
 import { SAMPLE_NOW } from '../store/sampleClock';
 import { incidentHref, traceHref } from '../store/routes';
 import {
-  END_TEXT, EVIDENCE, EVIDENCE_ORDER, STEP_MS, advance, buildJourney, carry, deviceName, docFromDetection, docFromFlow, docFromRefusal, findDetection, fold, follow, groupsOf, keepFlows, membersOf, moved, namesSource, parseRefusals, passes, pickRows, refusalId, stamp, start,
+  END_TEXT, EVIDENCE, EVIDENCE_ORDER, STEP_MS, advance, buildJourney, carry, deviceName, docFromDetection, docFromFlow, docFromRefusal, findDetection, fold, follow, groupsOf, keepFlows, linkedEarlier, linkedName, membersOf, moved, namesSource, parseRefusals, passes, pickRows, refusalId, stamp, start,
   type Evidence, type Journey, type KeptFlow, type Known, type LiveFacts, type PathDoc, type Play, type Refusal,
 } from '../store/journey';
 import { demos } from '../store/journeyDemo';
@@ -395,7 +395,7 @@ const TraceApp: Component = () => {
               <JourneyTimeline j={x()} play={play()} lit={lit()} onAt={goTo}
                 onPlay={(d) => setPlay((p) => start(p, steps().length, d))} onPause={() => setPlay((p) => ({ ...p, playing: false }))} onSpeed={(speed) => setPlay((p) => ({ ...p, speed }))} />
               <div class="tr-side">
-                <JourneyInspector j={x()} nodes={shown().nodes} steps={shown().steps} selected={drawn()} way={way()} onWay={setWay} nameOf={(ip) => deviceName(ip, facts())} onDevice={(ip) => showList({ device: ip })} live={!demo()} quiet={play().playing}
+                <JourneyInspector j={x()} nodes={shown().nodes} steps={shown().steps} selected={drawn()} way={way()} onWay={setWay} nameOf={(ip) => linkedName(ip, facts())} unsure={(ip) => linkedEarlier(ip, facts())} onDevice={(ip) => showList({ device: ip })} live={!demo()} quiet={play().playing}
                   onSameDestination={!demo() && addressOf(x().destination) ? () => showList({ dst: addressOf(x().destination) }) : undefined} />
                 {/* What the graph server holds about this detection's device and address; only where the device has the route (ADR 0089 A4). */}
                 <Show when={!demo()}><NetworkHistory related={[x().id]} /></Show>

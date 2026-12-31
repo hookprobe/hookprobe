@@ -1,6 +1,6 @@
 # Follow the packet: audit, gaps and proposal
 
-- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: seventeen passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375, #3378, #3388, #3401, #3404, #3418, #3422), and the eighteenth is the pass of 2026-12-31 on who had an address. Nothing in `os/kernel` or `os/neuro` is changed.
+- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: eighteen passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375, #3378, #3388, #3401, #3404, #3418, #3422, #3433), and the nineteenth is the pass of 2026-12-31 on two records of one address. Nothing in `os/kernel` or `os/neuro` is changed.
 - **Date:** 2026-12-29. Written against `main` at `e76ad0221`.
 - **Governs:** the "Follow the packet" page (`/investigate/trace`). It extends [ADR 0089](../adr/0089-evidence-graph-and-service-contracts.md) and does not replace any part of it.
 - **Kernel work:** asked for separately in [follow-the-packet-kernel-request.md](follow-the-packet-kernel-request.md).
@@ -515,6 +515,34 @@ so another page that names the source of a record can use it; Detect, the incide
 the address only, and this pass does not change them. A hardware address on a detection would let every page name it rightly:
 that is one more wish for the kernel request, not asked yet. Not tried on a device.
 
+**Nineteenth pass, 2026-12-31:** two more places on the trace page took an address for one device over time, and the page's rule
+is now the device's own. Found by looking, after the eighteenth pass, for every place that names a device by its address.
+
+- **The device has this rule itself.** For the network history of a detection it names a device only when the lease began
+  before the detection, "or the address has since gone to another device and the answer would show that device's history under
+  this detection" (`mcstate.rs`, `explain_mac`, from K-NIR's review of #2941). So that card was right already. The device allows
+  one second, because a lease's times are whole seconds (`explain_lease_covers`); the page's rule (`holderAt`) now allows the same.
+- **Linked evidence.** For an address the device answers with the places and rules of every detection it keeps from that
+  address, of any age and with no time on any (`path_parts`), and beside them the device that has the address now
+  (`has_address`). The page wrote that device's name on the address, so "Telnet fired on new-phone" could be about another device.
+- **Related records.** Two detections of one address were called "Same source", and a detection from the address of a refused
+  connection "Same device", whatever their age.
+
+| Where | Before | Now |
+|---|---|---|
+| Linked evidence: an address from which the page holds a detection older than the lease | The name of the device that has it now | The address, and under the list "10.99.0.7: the device that has this address now got it after the oldest detection from it, so these links can be another device's." |
+| Linked evidence: every detection from the address is since the lease | The name | The same |
+| Related: two detections of one address, the older one from before the lease | "Same source, destination and port." | "Same address, destination and port. Whether it was the same device is not known: the address got a new lease after the older record." |
+| Related to a refused connection: a detection from before the lease | "Same device and destination." | "Same address and destination.", with the same sentence |
+| Related to a refused connection: the refused device does not have that address now | "Same device and destination." | "Same address and destination. Whether it was the same device is not known: the device that was refused does not have this address now." |
+
+What it does not do. The page judges by the detections it holds: the device keeps up to 256 and one answer can hold fewer, so
+an older one that was not sent is not seen, and the linked evidence can then keep a name. The device's own link "has address"
+stays in the list, because it is true of now. A connection and a detection are joined, as before, only when the connection was
+there when the detection was made. An incident is the device's own grouping, one for each source address and of every kept
+detection from it (`incident_of`), so after a restart one incident can hold the detections of two devices; the page does not
+change what the device groups. Not tried on a device.
+
 **Changed outside the new files:** `obsLive.refetch` takes an optional row limit (default as before) and
 `detectLive` exports its read. Since the thirteenth pass `detectLive` reads the list for the stream only when the stream names something
 new, for every page that uses it, and `timing.ts` has the function that tells. Since the fourteenth pass the Observe page writes no port
@@ -567,18 +595,23 @@ skipped tests read that as a test that is not run. The rule's own self-test fail
 `tools/`; the pull requests of this page touch none, so theirs stayed green. Another session found it. The factory corrected the
 rule in #3424, and since then a pull request that changes a unit test of Mission Control runs that self-test itself.
 
-Eighteenth pass, on the build host before its pull request: 154 unit tests and 899 browser checks passed; 10 more need a Python
-package that is missing there and run in CI. The new spec `follow-the-packet-earlier` has 8 checks on a made-up device. Against
-the code before, 3 of the 8 fail: the older detection stood under the name of the device that has the address now, in the list
-and in the device's box, and the page did not say that it is not known who had the address. Alone the spec passed 8 times of 8,
-four at once. The factory's self-test for the unit tests of Mission Control passes, 17 of 17.
+Eighteenth pass (#3433): 916 browser checks and 25 live checks passed in CI, on the first run. The new spec
+`follow-the-packet-earlier` has 8 checks on a made-up device. Against the code before, 3 of the 8 fail: the older detection
+stood under the name of the device that has the address now, in the list and in the device's box, and the page did not say that
+it is not known who had the address.
+
+Nineteenth pass, on the build host before its pull request: 155 unit tests and 912 browser checks passed; 10 more need a Python
+package that is missing there and run in CI. The spec of the eighteenth pass has 6 more checks, 14 in all. Against the code
+before, 4 of the 6 fail: a detection from before the lease was called the same source, and the linked evidence put the name of
+the device that has the address now on links from before its lease, without a word about it. Alone the spec passed 8 times of
+8, four at once.
 
 The live spec passes, 10 of 10, on a stand-in that answers and speaks like the kernel source; CI runs it against heqk on a pull request. No check here or in
 CI has a graph that holds a connection or a question: QEMU feeds it none. So the rows of the sixth, seventh and eighth pass, and the reading of
 `feed.since_s`, are tested with mocked answers only. That `/api/graph` carries `feed.since_s` on heqk is checked by the kernel's own test
 (`mc-e2e.sh`). The two readers of the ninth pass are tested against answers written from the kernel side's description, not against its code.
 
-The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162, the ninth 73 and the tenth 187. The eleventh and the twelfth change no page code; the thirteenth adds 103, the fourteenth 221, the fifteenth 241, the sixteenth 1,137, the seventeenth 451 and the eighteenth 162. The size of the shipping image with them has not been
+The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162, the ninth 73 and the tenth 187. The eleventh and the twelfth change no page code; the thirteenth adds 103, the fourteenth 221, the fifteenth 241, the sixteenth 1,137, the seventeenth 451, the eighteenth 162 and the nineteenth 381. The size of the shipping image with them has not been
 measured here; the kernel build in CI checks it against its limit. **The trace page has not been tried on a CM5.** The network
 history card has, on the incident page, by HomePods: it answered on five of five incidents (#3343).
 

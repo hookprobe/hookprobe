@@ -11,6 +11,8 @@ interface Props {
   /** `ip:<address>` or `rule:<number>` */
   start: string;
   nameOf: (ip: string) => string;
+  /** The links of this address can be those of a device that had it before (store/journey.ts, `linkedEarlier`). */
+  unsure: (ip: string) => boolean;
   onDevice: (ip: string) => void;
 }
 
@@ -37,6 +39,8 @@ const JourneyLinked: Component<Props> = (p) => {
   const label = (id: string) => (id.startsWith('ip:') ? p.nameOf(id.slice(3)) : walk()?.labels.get(id) || id);
   const next = createMemo(() => (walk() ? openable(walk()!).filter((id) => id !== walk()!.failed) : []));
   const others = createMemo(() => [...(walk()?.hops.keys() ?? [])].filter((id) => id.startsWith('ip:') && id !== p.start));
+  /** Addresses shown without a name because a detection from them is older than the lease they have now. */
+  const earlier = createMemo(() => [...(walk()?.hops.keys() ?? [])].filter((id) => id.startsWith('ip:') && p.unsure(id.slice(3))).map((id) => id.slice(3)));
   const limits = () => {
     const w = walk()!;
     return [
@@ -44,6 +48,7 @@ const JourneyLinked: Component<Props> = (p) => {
       w.cut && `Only the first ${WALK.nodes} items are shown.`,
       w.opened.some((o) => o.full && o.told) && 'The device says that it cut a long list, so there is more than is shown.',
       w.opened.some((o) => o.full && !o.told) && 'The device cuts a long list without saying so, so there can be more.',
+      ...earlier().map((ip) => `${ip}: the device that has this address now got it after the oldest detection from it, so these links can be another device's.`),
     ].filter(Boolean).join(' ');
   };
 

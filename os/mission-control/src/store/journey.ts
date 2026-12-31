@@ -13,7 +13,7 @@
  *   5. Nothing is drawn after a decision that stopped the traffic.
  */
 import type { DetectionRow, DeviceRow, FlowRow, IncidentRow, Severity } from './api';
-import { EARLIER_HOLDER, NAME_BASIS, holderAt, named } from './deviceNames.ts';
+import { EARLIER_HOLDER, NAME_BASIS, NEW_LEASE_BETWEEN, holderAt, named, oneHolder } from './deviceNames.ts';
 import { CLASS_TEXT, parseRuleMsg } from './explain.ts';
 import { refusalId } from './routes.ts';
 import { sourceText, standIn } from './sourceName.ts';
@@ -404,6 +404,19 @@ export const place = (ip: string, port: number) => (ip ? `${ip}${port ? `:${port
 export function deviceName(ip: string, f: Pick<LiveFacts, 'devices'> & Partial<Pick<LiveFacts, 'detections'>>, at?: number): string {
   return named(holderAt(f.devices, ip, at).device)?.name || sourceText(ip, standIn(ip) ? f.detections?.find((x) => x.src_ip === ip)?.src_device : undefined) || 'Unknown device';
 }
+/** When the oldest detection that this page holds from an address was made; undefined when it holds none. */
+const oldestFrom = (ip: string, f: Pick<LiveFacts, 'detections'>): number | undefined =>
+  f.detections.reduce<number | undefined>((m, d) => (d.src_ip === ip && (m === undefined || d.ts < m) ? d.ts : m), undefined);
+/**
+ * An address in the linked evidence. The device builds those links from every detection it keeps from that address, of any
+ * age, and says of none when it was made (`mcstate.rs`, `path_parts`; read on 2026-12-31). So the address gets a device's
+ * name only when the oldest of them that this page holds is not older than that device's lease. A detection that the device
+ * keeps and did not send is not seen here.
+ */
+export const linkedEarlier = (ip: string, f: Pick<LiveFacts, 'devices' | 'detections'>): boolean => holderAt(f.devices, ip, oldestFrom(ip, f)).earlier;
+export const linkedName = (ip: string, f: Pick<LiveFacts, 'devices' | 'detections'>): string => deviceName(ip, f, oldestFrom(ip, f));
+/** Said of a detection from the address of a refused connection, when that address is not the refused device's now. */
+const ADDRESS_MOVED = 'Whether it was the same device is not known: the device that was refused does not have this address now.';
 /** What the name of a device rests on, as a row of facts; none when the device is shown under its address. */
 const nameFact = (d: Parameters<typeof named>[0]): [string, string][] => { const n = named(d); return n ? [['Its name', NAME_BASIS[n.basis]]] : []; };
 /**
@@ -488,7 +501,7 @@ const isLimit = (d: DetectionRow, cls?: string) => cls === 'ratelimit_enforced' 
 /** Same addresses and port, and the connection was there when the detection was made (2 s for rounding). Detections outlive a restart. */
 const sameTraffic = (d: DetectionRow, r: FlowRow) => !!d.src_ip && d.src_ip === r.src_ip && d.dst_ip === r.dst_ip && d.dst_port === r.dst_port && r.ts <= d.ts + 2;
 /** How two records are alike, in words. A ping, and a rule that names no port, have 0 there: no port is then claimed. */
-const sameWords = (who: 'device' | 'source', port: number) => (port ? `Same ${who}, destination and port.` : `Same ${who} and destination.`);
+const sameWords = (who: 'device' | 'source' | 'address', port: number) => (port ? `Same ${who}, destination and port.` : `Same ${who} and destination.`);
 /** Two detections of the same source, destination and port. */
 const sameTarget = (a: DetectionRow, b: DetectionRow) => !!a.src_ip && !!a.dst_ip && a.src_ip === b.src_ip && a.dst_ip === b.dst_ip && a.dst_port === b.dst_port;
 /** Who a detection is about. An IPv6-only device has a hardware address and no address to show. */
@@ -552,9 +565,12 @@ export function docFromDetection(d: DetectionRow, f: LiveFacts): PathDoc {
   const doc: PathDoc = {
     format: 'hookprobe.path/1', id: d.id, mode: 'live', title: r.text || `Rule ${d.rule_id}`, proto: 'Not reported', source: mac || sourceText(d.src_ip) || NOT_REPORTED,
     destination: target, nodes, events, incidentId: incidentOf(d.src_ip, f),
-    related: f.detections.filter((x) => x.id !== d.id && sameTarget(d, x)).slice(0, 8).map((x) => ({
-      id: x.id, label: parseRuleMsg(x.rule_msg).text, ts: x.ts, evidence: 'inferred', why: `${sameWords('source', d.dst_port)} The device does not link the two.`,
-    })),
+    // Two detections of one address are one source's only when the lease that the address has now covers both.
+    related: f.detections.filter((x) => x.id !== d.id && sameTarget(d, x)).slice(0, 8).map((x) => {
+      const one = oneHolder(f.devices, d.src_ip, d.ts, x.ts);
+      return { id: x.id, label: parseRuleMsg(x.rule_msg).text, ts: x.ts, evidence: 'inferred',
+        why: `${sameWords(one ? 'source' : 'address', d.dst_port)}${one ? '' : ` ${NEW_LEASE_BETWEEN}`} The device does not link the two.` };
+    }),
   };
   if (drop) {
     doc.note = `The traffic was heading for ${target}. It was not passed on, so nothing is drawn after the decision.`;
@@ -604,6 +620,9 @@ export function docFromRefusal(b: Refusal, f: LiveFacts, at: number): PathDoc {
   const last = at - b.last_seen_s_ago;
   const first = b.first_seen_s_ago === undefined ? null : at - b.first_seen_s_ago;
   const base = sourceNode(ip, f);
+  /** The address of the last refused packet is not this device's any more: it has another one, or another device has this one. */
+  const there = f.devices.find((x) => x.ip === ip);
+  const moved = !!(dev?.ip && dev.ip !== ip) || !!(there?.mac && there.mac.toLowerCase() !== b.device.toLowerCase());
   // The evidence graph knows a device by an IPv4 address; anything else is not looked up there.
   const src: PathNode = { ...base, id: 'src', kind: 'device', title: who, sub: ip || 'Address not reported', graphId: /^\d+(\.\d+){3}$/.test(ip) ? base.graphId : undefined,
     facts: [['Address at the last try', ip || NOT_REPORTED], ...(dev?.ip && dev.ip !== ip ? [['Address now', dev.ip] as [string, string]] : []), ['Hardware address', b.device], ...nameFact(dev)] };
@@ -624,8 +643,11 @@ export function docFromRefusal(b: Refusal, f: LiveFacts, at: number): PathDoc {
       { ...seen, ts: first ?? last, from: 'src', to: 'gw', verb: 'sent to', why: `The device recorded packets of this device that it refused. The time is that of the ${first === null ? 'last' : 'first'} one.` },
       { ...seen, ts: last, from: 'gw', to: 'refusal', verb: 'refused by', why: `The device recorded that it refused ${packets(b.count)} of this device to ${target} and did not pass ${b.count === 1 ? 'it' : 'them'} on. The time is that of the last one.` },
     ],
+    // A detection carries the address only. It is this device's when the device still has that address, under a lease that
+    // is not newer than the detection.
     related: ip ? f.detections.filter((d) => d.src_ip === ip && d.dst_ip === b.dst).slice(0, 8).map((d) => ({
-      id: d.id, label: parseRuleMsg(d.rule_msg).text, ts: d.ts, evidence: 'inferred' as const, why: 'Same device and destination. The device does not link the two.',
+      id: d.id, label: parseRuleMsg(d.rule_msg).text, ts: d.ts, evidence: 'inferred' as const,
+      why: `${moved ? `Same address and destination. ${ADDRESS_MOVED}` : holderAt(f.devices, ip, d.ts).earlier ? `Same address and destination. ${NEW_LEASE_BETWEEN}` : 'Same device and destination.'} The device does not link the two.`,
     })) : [],
     incidentId: ip ? incidentOf(ip, f) : null,
     lastSeenText: `Last tried ${stamp(last)}`,

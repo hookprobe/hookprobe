@@ -39,17 +39,31 @@ export const NAME_BASIS: Record<NameBasis, string> = {
  * Read in `dhcpd.rs` (`alloc_for`) and `mcstate.rs` on 2026-12-31. An address belongs to one slot of the lease table, and a
  * hardware address keeps its slot. A slot goes to another device only when a new lease is written, and that lease starts then
  * (`first`, sent as `first_seen`). The lease table is not kept through a restart: afterwards the addresses are given out anew,
- * in the order in which the devices ask. The detections of before a restart are listed again. So a record that is older than
- * the lease of the device at its address is not that device's. Only a row that is a lease (`source` "dhcp") can tell; for any
- * other row `first_seen` is the first time the gateway saw the address, and nothing follows from it.
+ * in the order in which the devices ask. The detections of before a restart are listed again. So of a record that is older
+ * than the lease of the device at its address, nothing says whose it is: the same device can have had the address before a
+ * restart too. Only a row that is a lease (`source` "dhcp") can tell; for any other row `first_seen` is the first time the
+ * gateway saw the address, and nothing follows from it.
+ *
+ * The device has the same rule for the network history of a detection (`mcstate.rs`, `explain_mac`): "the lease must have
+ * begun before the detection, or the address has since gone to another device". It allows one second, because a lease's times
+ * are whole seconds (`explain_lease_covers`), and so does this.
  */
+const LEASE_ROUNDING_S = 1;
 export function holderAt<T extends Pick<DeviceRow, 'ip'> & Partial<Pick<DeviceRow, 'first_seen' | 'source'>>>(devices: readonly T[], ip: string, at?: number | null): { device?: T; earlier: boolean } {
   const device = devices.find((d) => d.ip === ip);
-  const earlier = !!device && device.source === 'dhcp' && typeof at === 'number' && typeof device.first_seen === 'number' && at < device.first_seen;
+  const earlier = !!device && device.source === 'dhcp' && typeof at === 'number' && typeof device.first_seen === 'number' && at + LEASE_ROUNDING_S < device.first_seen;
   return earlier ? { earlier } : { device, earlier };
 }
 /** Said in place of a name when the record is older than the lease of the device at its address. */
 export const EARLIER_HOLDER = 'Not known. The device that has this address now got it after this was recorded.';
+
+/**
+ * Two records of one address, made at `a` and `b`: were they one device's, as far as the leases tell? Only when the older one
+ * is not older than the lease that the address has now. Before that lease no row says who had the address.
+ */
+export const oneHolder = (devices: Parameters<typeof holderAt>[0], ip: string, a: number, b: number): boolean => !holderAt(devices, ip, Math.min(a, b)).earlier;
+/** Said of two records of one address when `oneHolder` is false. */
+export const NEW_LEASE_BETWEEN = 'Whether it was the same device is not known: the address got a new lease after the older record.';
 
 /** The name of a device row and what it rests on; null when the row has none of the five. */
 export function named(d: Nameable | null | undefined): { name: string; basis: NameBasis } | null {
