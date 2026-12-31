@@ -26,6 +26,8 @@ import {
 import { dnsLive, startDnsLive, VERDICT_LABEL, QTYPE, type DnsLive, dnsState, dnsFailures } from '../store/dnsLive';
 import { actionsView, protectiveActions, refreshActions, promptAndRun, revokeAction } from '../store/actions';
 import { setCopilotOpen, substrate } from '../store/mock';
+import { devices, refetch as refetchDevices } from '../store/obsLive';
+import { holderAt, named } from '../store/deviceNames';
 import AppShell from './AppShell';
 import { dnsAudit, blockSource, type DnsLiveX } from '../store/explain';
 import PageHeader from './PageHeader';
@@ -158,6 +160,12 @@ const time = (ts: number) => new Date(ts * 1000).toLocaleTimeString([], { hour: 
 const isBlock = (v: string) => v === 'blocked' || v === 'blocked-cname' || v === 'tcp53-refused';
 const isBypass = (v: string) => ['ddr', 'canary', 'relay-seen', 'relay-blocked', 'doh-seen', 'doh-blocked', 'dot-refused'].includes(v);
 
+/** Name and address of the device that had `ip` at `at` (now, without `at`); the address alone when no name is known. */
+const who = (ip: string, at?: number) => {
+  const name = named(holderAt(devices(), ip, at).device)?.name;
+  return name ? `${name} · ${ip}` : ip;
+};
+
 /** The audit view: what Shield answered itself, why, and where (all from GET /api/dns). */
 const ShieldAudit: Component<{ d: DnsLiveX }> = (props) => {
   const a = () => dnsAudit(props.d);
@@ -220,7 +228,7 @@ const ShieldLive: Component<{ d: DnsLive }> = (props) => {
         <Show when={bypassers().length > 0}>
           <div class="plan-diff-warn" role="status">
             {bypassers().length} device{bypassers().length > 1 ? 's' : ''} tried to resolve outside Shield:{' '}
-            {bypassers().map((x) => `${x.ip} (${VERDICT_LABEL[x.last_bypass ?? ''] ?? x.last_bypass})`).join(', ')}.
+            {bypassers().map((x) => `${who(x.ip)} (${VERDICT_LABEL[x.last_bypass ?? ''] ?? x.last_bypass})`).join(', ')}.
             Shield answers these so the device falls back to filtered DNS; a device that insists on encrypted DNS is not filtered.
           </div>
         </Show>
@@ -252,7 +260,7 @@ const ShieldLive: Component<{ d: DnsLive }> = (props) => {
               <For each={[...props.d.clients].sort((a, b) => b.queries - a.queries)}>
                 {(x) => (
                   <li class="shield-list-row">
-                    <span class="shield-domain">{x.ip}</span>
+                    <span class="shield-domain">{who(x.ip)}</span>
                     <span>{x.queries.toLocaleString()} queries · {x.blocked.toLocaleString()} blocked{x.bypass > 0 ? ` · ${x.bypass} bypass signals` : ''}</span>
                     <button class="shield-remove" title="Hold internet traffic from and to this address for 1 hour (ends by itself). Traffic between two devices in your network goes on."
                       onClick={async () => setMsg(await promptAndRun('hold_ip', x.ip, 3600))}>Hold 1 h</button>
@@ -273,7 +281,7 @@ const ShieldLive: Component<{ d: DnsLive }> = (props) => {
               {(r) => (
                 <li class={`shield-list-row${isBlock(r.verdict) ? ' shield-cat-row--threat' : ''}`}>
                   <span class="shield-domain">{r.name}</span>
-                  <span>{QTYPE[r.qtype] ?? r.qtype} · {r.client} · {time(r.ts)} · {isBlock(r.verdict) || isBypass(r.verdict) ? <strong>{VERDICT_LABEL[r.verdict] ?? r.verdict}</strong> : (VERDICT_LABEL[r.verdict] ?? r.verdict)}
+                  <span>{QTYPE[r.qtype] ?? r.qtype} · {who(r.client, r.ts)} · {time(r.ts)} · {isBlock(r.verdict) || isBypass(r.verdict) ? <strong>{VERDICT_LABEL[r.verdict] ?? r.verdict}</strong> : (VERDICT_LABEL[r.verdict] ?? r.verdict)}
                     <Show when={(isBlock(r.verdict) || isBypass(r.verdict)) && blockSource(r, props.d.lists)}><span class="shield-source"> · rule: {blockSource(r, props.d.lists)}</span></Show></span>
                   <Show when={r.verdict === 'blocked' || r.verdict === 'blocked-cname'}>
                     <button class="shield-remove" title="Let this name through for 1 hour (device password required)"
@@ -326,7 +334,7 @@ const ShieldApp: Component = () => {
   const [blockList, setBlockList] = createSignal<ListEntry[]>(INITIAL_BLOCK);
   const [pending,   setPending]   = createSignal<ShieldChange | null>(null);
   const [tab,       setTab]       = createSignal<'allow' | 'block'>('block');
-  onMount(() => startDnsLive());
+  onMount(() => { startDnsLive(); void refetchDevices(); });
 
   const categories = INITIAL_CATEGORIES;
   const maxCat = Math.max(...categories.map(c => c.blocked), 1);
