@@ -80,7 +80,7 @@ export async function previewOwnerChange(c: OwnerChange): Promise<{ lines: DiffL
   const o = await post<Outcome>('/api/owner-rules', { ...fields(c, 'preview from Mission Control'), dry_run: '1' });
   if (!o.ok) throw new Error(`The device refused the preview: ${o.refused}`);
   const label = KIND_LABEL[c.kind] ?? c.kind;
-  const idle = c.op === 'set' ? shieldRuleIdle(c.kind, o.before) : '';
+  const idle = c.op === 'set' ? shieldRuleIdle(c.kind, o.before ?? '') : '';
   const lines: DiffLine[] = [
     { kind: c.op === 'remove' ? 'removed' : 'changed', text: c.kind === 'device_label'
       ? `${label} · ${c.target}: ${c.op === 'set' ? `"${c.value}"` : 'back to the signed name (DEVICES.TXT), if any'}`
@@ -88,7 +88,7 @@ export async function previewOwnerChange(c: OwnerChange): Promise<{ lines: DiffL
   ];
   const warnings: string[] = [];
   if (idle) warnings.push(idle);
-  if (c.kind === 'device_policy' && !o.shadowed_by && NO_MISSION_CONTROL.includes(o.after) && !NO_MISSION_CONTROL.includes(o.before)) {
+  if (c.kind === 'device_policy' && !o.shadowed_by && NO_MISSION_CONTROL.includes(o.after ?? '') && !NO_MISSION_CONTROL.includes(o.before ?? '')) {
     warnings.push('Is this the device that you are using now? Then you lose Mission Control on it, and you need another device to change this back.');
   }
   if (o.shadowed_by) warnings.push(`This would be recorded but not take effect: ${o.shadowed_by} wins.`);
