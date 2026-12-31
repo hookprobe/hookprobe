@@ -279,8 +279,8 @@ class OurOwn(unittest.TestCase):
 
     def test_a_film_can_be_cut_from_one_light_into_another(self):
         """An example may name a second light as `then`. Both lights draw a picture in the same way, the film writes no number of either,
-        every thing is shown on its own side of the cut only, the tested view of the device is the one that the others come to, and a
-        far view of the device has the tall far wall of the data."""
+        every thing is shown on its own side of the cut only, the tested view of the device is the one that the others come to, a
+        far view of the device has the tall far wall of the data, and the lens of the near view closes after the cut and never at it."""
         light = json.loads(lint.read(ROOT, "brand/motion.json"))["light"]
         entry = te.load(ROOT)["map-to-table"]
         ex = entry["example"]
@@ -316,6 +316,9 @@ class OurOwn(unittest.TestCase):
         self.assertIn("given = stands(shots[2], 0, middle[1])", film)                 # the field comes to the tested view of the device
         self.assertEqual(film.count("meet(shots["), 3)                                # and the three other views are turned to it
         self.assertIn("s.L, s.lamps = field,", film)                                  # the stage has its own light again before the camera is set
+        self.assertIn('wide, closed, closes = shots[2]["f"], 64 * stop, (match + 0.3, match + 1.7)', film)      # the match cut finds the lens as open as the tested view has it
+        self.assertIn('if match <= t < far else s.at(t)[3]["f"]', film)               # and it closes in the near shot of the device only
+        self.assertEqual(lint.read(ROOT, "tools/brand/film_light.py").split("\ndef map_to_table")[0].count("aperture_fstop"), 1)      # the stage sets the lens of a shot once, as before
 
     def test_a_cut_is_asked_for_its_speed(self):
         """A film may be cut. The review does not take the cut for a movement, and asks whether the camera moved when it came."""

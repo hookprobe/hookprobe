@@ -277,6 +277,28 @@ The dot stands at 39.5 % and 60.9 % of the picture before the last cut and at 39
 From one picture to the next the film changes by 0.23 of 255 in the middle and by 0.9 at most, except at the three cuts.
 We have not watched it as a film or heard its sound, and nothing is approved by it.
 
+**The near shot of the device.** After the match cut the film showed a soft slab with a dot on it for 2.2 seconds, and nothing in the shot changed: it did not say "device".
+The lens was as open as the match cut needs it, 14, and at 45 mm only the dot is sharp then.
+
+| What we tried | What the picture showed | What we keep |
+|---|---|---|
+| The lens closes during the shot, to 32 | The lid of the processor has an edge. The board stays a blur | No |
+| To 64 | The lid, the line of light on its near corner and the small parts of the board are sharp | Built in |
+| To 128 | No more than at 64, and the far wall shows as a line | No |
+
+The lens closes on the camera curve between 5.1 and 6.5 seconds, while the lamp behind answers. The stage sets the lens of a shot once, as before; the film
+closes it for this shot only, so the two older films are drawn as they were. The operator saw the end of the shot three ways on one sheet, as it was, at 32 and at 64, and chose 64.
+The film was drawn again, and it is tested again from seventeen of its pictures at full size and from numbers over all 300.
+The first picture after the match cut and the pictures of the three other shots are those that were tested before: taken out of the two film files,
+they differ in blocks of 16 by 16 points by 0.07 of 255 at most in the mean. The dot keeps its place and its width at the match cut, and it is our amber exactly in every shot.
+From one picture to the next the film changes by 0.25 of 255 in the middle and by 0.9 at most, except at the three cuts.
+
+What the sharp picture shows as well: the black block on its left is the back of a network port, and in our model that is the dark material of the inside of the port,
+0 to 1 of 255. With the lens closed 36 % of the shot is under 16 of 255, against 28 % at the cut. No lamp changes a black material. The maker's photos show both
+ports in one housing of bright metal over the top and the sides; none of them shows its back. So the next step is the board itself, true to the real one, and not another lamp.
+The warm strip at the right edge of the shot is the light of the dot on the chip beside the processor, at 15 of 255, as the rule `warm` wants it.
+We have not watched the film as a film or heard its sound, and nothing is approved by it.
+
 It is weak in four places. The picture gets darker at every cut, and the last shot is the darkest. The third shot shows a soft slab and does not say "device"; only the last shot does.
 The gold rings of the device are near our amber. And the ground mirrors the dot, while the lid hardly does.
 
@@ -301,7 +323,7 @@ Measured on the operator's computer, on its graphics chip alone, because other p
 | As the library draws its approved examples, 960 × 540 | about a quarter of a second | about a minute |
 | In the light `night`, 1920 × 1080, up to 220 samples | 7.4 s on average over 300 pictures | 37 minutes |
 | In the light `bench`, the same size and samples | 5.4 s on average over 210 pictures | 27 minutes; the film of seven seconds took 19 |
-| In both lights, `map-to-table`: 144 pictures in `night`, 156 in `bench` | 7.0 s on average over 300 pictures; 6.6 s before its last shot had the tall wall | 35 minutes |
+| In both lights, `map-to-table`: 144 pictures in `night`, 156 in `bench` | 7.0 to 7.1 s on average over 300 pictures; 6.6 s before its last shot had the tall wall | 35 to 36 minutes |
 | A page alone, 1920 × 1080: words, numbers and data, no light and no depth | 0.04 s | about 20 seconds with the cut |
 
 ### What this does not show

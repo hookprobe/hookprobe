@@ -133,6 +133,8 @@ they looked like the first draft, and then that they did not like the look. The 
    from twelve of its pictures and from numbers over all 300: the dot keeps its place and its width at the match cut, the amber is ours on both sides, and nothing flickers. The operator then saw the test film and said that it fits.
    The same day the operator saw its last picture three ways and chose the one with a taller far wall and the camera higher. `light.bench` has a second height for its
    far wall since then, `tall`, and a far view takes it: from far away the table mirrors nothing of the low wall and is black. A near view is drawn as before.
+   The operator also saw the end of the near shot of the device three ways and chose the one where the lens closes during the shot, until the lid of the processor and the small
+   parts of the board are sharp: before, the shot showed a soft slab with a dot on it. The first picture after the match cut is the tested one, point for point.
 9. **Nothing is approved by this.** `light` is proposed, and the approval of an entry is a decision of its own.
 
 ## Open for the operator
@@ -149,3 +151,6 @@ they looked like the first draft, and then that they did not like the look. The 
 7. **Two entries say that one thing is another, with a cut that keeps a dot in its place:** `match-on-shape` in the look of the first films, and `map-to-table` in the light of 2026-12-30.
    One of them may be enough.
 8. **A course about light that costs money,** and a guide that asks for an e-mail address. The operator named both as sources. Nothing was bought and no address was given: both are the operator's to decide.
+9. **From behind, the two network ports of our device are black.** The board was built to be looked at from the side of the plugs, and the back of a port shows the dark material of its inside:
+   0 to 1 of 255 in the near shot of `map-to-table`, a fifth of the picture, and `device-at-night` has the same view. The rule `dark` says that the dark is never black. No lamp changes it. Another place
+   for the camera changes the match cut, and how the back of the real port looks belongs to point 6.

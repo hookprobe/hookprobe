@@ -198,9 +198,14 @@ The near view of the device is the tested one, and the field comes to it: the ca
 that wall, `tall`, for a far view. `map-to-table` shows the low wall in its near shot and the tall one in its last shot, where the camera stands 16 degrees
 above the lid with a long lens. A near view is drawn as before: the low wall is the only one there.
 
+**A lens may close within a shot.** At a match cut the picture after the cut is as soft as the one before it, or the cut is seen. A lens that open shows a
+slab with a dot on it, and not a device. So in the near shot of `map-to-table` the lens closes after the cut, from 14 to 64 in 1.4 seconds on the camera curve,
+while the light answers: the lid of the processor, its near corner and the small parts of the board come out sharp. The first picture after the cut is the
+tested one, point for point. The stage sets the lens of a shot once, as before, and the film closes it for this shot only.
+
 The numbers are `light` in [`motion.json`](motion.json), and [`film_light.py`](../tools/brand/film_light.py) builds the scene from them. An example of the
 [library](11-motion-library.md) names its light, and `library.py render` draws it that way: [`one-light-at-night`](records/techniques/one-light-at-night.json) is the first one, [`device-at-night`](records/techniques/device-at-night.json) the second, and [`map-to-table`](records/techniques/map-to-table.json) has both lights.
-A picture costs about 7 seconds at 1920 by 1080 in `night` and about 5 in `bench`, on the graphics chip, so ten seconds of film take 37 or 27 minutes, and 35 in both lights. The operator saw one still of `night` on 2026-12-30 and asked for it to be built in, then saw the test film and said that it fits. The same day the operator saw one still of `bench`, asked for it to be built in, and said of its test film that it fits. On 2026-12-31 the operator saw six stills of the three cuts of `map-to-table`, asked for it to be built in, and said of its test film that it fits. The same day the operator saw the last picture of that film three ways and chose the one with the taller far wall and the camera higher.
+A picture costs about 7 seconds at 1920 by 1080 in `night` and about 5 in `bench`, on the graphics chip, so ten seconds of film take 37 or 27 minutes, and 35 in both lights. The operator saw one still of `night` on 2026-12-30 and asked for it to be built in, then saw the test film and said that it fits. The same day the operator saw one still of `bench`, asked for it to be built in, and said of its test film that it fits. On 2026-12-31 the operator saw six stills of the three cuts of `map-to-table`, asked for it to be built in, and said of its test film that it fits. The same day the operator saw the last picture of that film three ways and chose the one with the taller far wall and the camera higher, and saw the end of its near shot of the device three ways and chose the one where the lens closes until the chip and the board are sharp.
 No film that is drawn with it is approved, and an example that the operator approved before is drawn as before.
 
 **What the numbers do not say**

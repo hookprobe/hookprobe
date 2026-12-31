@@ -330,7 +330,8 @@ def map_to_table(s):
     0.0  the dot field at night from a little above, most of the picture dark. The camera already comes nearer
     0.5  one dot warms to amber and grows to a node: fast at first, then calm. A picture later its light lies on the ground and on its neighbours
     2.6  cut while the camera moves: the same dot, low and near. A soft dome in front, soft lanes of dots behind
-    4.8  the match cut. The dot has not moved and has not changed its size: around it is the lid of the processor
+    4.8  the match cut. The dot has not moved and has not changed its size: around it is the lid of the processor, soft as the field was
+    5.1  the lens closes, slowly at first: the lid, its near corner and the small parts of the board come out sharp. It is closed at 6.5
     5.3  the light answers: the lamp behind gives more, and the edges of the parts come out of the dark
     7.0  cut while the camera moves: the whole device on its table from higher up, small, with the dot at the same place of the picture.
          The far wall is the tall one of the light, so the table is navy and not black
@@ -412,6 +413,8 @@ def map_to_table(s):
     shots[0] = meet(shots[0], 1, middle[0], stands(shots[1], 0, middle[0])[2])
     shots[3] = meet(shots[3], 0, middle[1], stands(shots[2], 1, middle[1])[2])
     s.watch(shots)
+    wide, closed, closes = shots[2]["f"], 64 * stop, (match + 0.3, match + 1.7)       # at the cut the lid is as soft as the field was. Then the lens closes, and it is a device
+    s.keys(s.eye.data.dof, "aperture_fstop", lambda t: (wide * (closed / wide) ** craft.glide(t, *closes) if match <= t < far else s.at(t)[3]["f"]) * s.L["step"])
     s.moment("lit", wake, middle[0])
     return [{"play": "node", "on": "lit", "level": 0.2}]
 
