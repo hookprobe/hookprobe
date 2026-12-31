@@ -8,10 +8,15 @@
 //!   boot scan the ring is emptied between two packets instead (`during_bt_scan`).
 //! - A fault or timeout resets the server (its tracks are lost), counts the event as unread and pauses the hand-over
 //!   for `PAUSE_US`. Forwarding never waits for the server.
+//! - Counting by kind of address (R0-4) and the watch for our own network names (U-6) run in the server once `count_on` has
+//!   given it a key and our own names and addresses. A pass that lost an event or met a fault is given up. **Only the
+//!   self-test turns this on:** live scans do not repeat over the same channels, so their passes cannot be compared.
 //! - The kernel reads nothing in an event, and gets counts back. Nothing about a transmitter is printed or stored here.
 
 use arch_aarch64::ridtap as tap;
 use hal::ridtap::*;
+
+mod made_up;
 
 /// After a fault: a sender that can crash the server must not be able to keep core 0 busy with it.
 const PAUSE_US: u64 = 1_000_000;
@@ -36,19 +41,26 @@ struct Health {
     restarts: u32,
     /// The longest hand-over in microseconds.
     us_max: u32,
+    /// What the server counted since `count_on`.
+    radio: Radio,
 }
 
-const H0: Health = Health { bt: 0, wifi: 0, bt_frames: 0, wifi_frames: 0, carried: [0; 6], tracked: 0, ext: [0; 6], unread: 0, restarts: 0, us_max: 0 };
+const R0: Radio = Radio { passes: [0; 2], given_up: [0; 2], baselines: [0; 2], changes: [0; 2], last: [0; 5], ours: 0, outside: 0, said_outside: 0, said_no_longer: 0, seen: [0; CLASSES] };
+const H0: Health = Health { bt: 0, wifi: 0, bt_frames: 0, wifi_frames: 0, carried: [0; 6], tracked: 0, ext: [0; 6], unread: 0, restarts: 0, us_max: 0, radio: R0 };
 
 struct St {
     h: Health,
+    /// Given to the server again after each reset. In memory only: it holds the key.
+    setup: Option<Setup>,
+    /// The pass in progress lost an event to a fault: Bluetooth, Wi-Fi.
+    broken: [bool; 2],
     paused_until: u64,
     reported_at: u64,
     reported: u32,
     buf: [u8; EVENT_MAX],
 }
 // SAFETY: core 0 only — the boot path and the AP loop.
-static mut ST: St = St { h: H0, paused_until: 0, reported_at: 0, reported: 0, buf: [0; EVENT_MAX] };
+static mut ST: St = St { h: H0, setup: None, broken: [false; 2], paused_until: 0, reported_at: 0, reported: 0, buf: [0; EVENT_MAX] };
 
 fn st() -> &'static mut St {
     unsafe { &mut *core::ptr::addr_of_mut!(ST) }
@@ -62,13 +74,19 @@ fn now_us() -> u64 {
 fn step(cmd: u32, replay_step: u32) -> Option<Option<Rec>> {
     let s = st();
     let (source, n, t_us) = tap::tap().pop(&mut s.buf)?;
+    let wifi = source == Source::Escan;
+    let end = pass_end(&s.buf[..n]);
+    if end.is_some() && core::mem::take(&mut s.broken[wifi as usize]) {
+        s.buf[0] = 0; // not whole
+    }
     let t0 = now_us();
-    let r = el0::read(cmd, source, &s.buf[..n], t_us, replay_step);
+    let r = el0::read(if end.is_some() { CMD_PASS_END } else { cmd }, source, &s.buf[..n], t_us, replay_step);
     let us = now_us().saturating_sub(t0);
     s.buf[..n].fill(0);
     let h = &mut s.h;
     h.us_max = h.us_max.max(us.min(u32::MAX as u64) as u32);
     match r {
+        Some(rec) if end.is_some() => h.radio = rec.radio,
         Some(rec) => {
             let (events, frames) = if source == Source::Hci { (&mut h.bt, &mut h.bt_frames) } else { (&mut h.wifi, &mut h.wifi_frames) };
             *events += 1;
@@ -78,10 +96,27 @@ fn step(cmd: u32, replay_step: u32) -> Option<Option<Rec>> {
             }
             h.tracked = rec.tracked;
             h.ext = rec.ext;
+            h.radio = rec.radio;
         }
-        None => h.unread += 1,
+        None => {
+            h.unread += 1;
+            // the server starts over: neither source's pass in progress can be compared, and it needs its setup again
+            s.broken = [true; 2];
+            count_again();
+        }
     }
     Some(r)
+}
+
+/// Start the server's counting with this key and these networks of ours.
+fn count_on(setup: Setup) -> bool {
+    st().setup = Some(setup);
+    st().broken = [false; 2]; // no pass is in progress
+    count_again()
+}
+
+fn count_again() -> bool {
+    st().setup.as_ref().is_some_and(|s| el0::read(CMD_SETUP, Source::Hci, &s.encode(), 0, 0).is_some())
 }
 
 /// One event, unless a fault was less than `PAUSE_US` ago.
@@ -375,6 +410,118 @@ fn replay(skip: Option<usize>) -> (usize, usize, Rec) {
     (good, handed, last)
 }
 
+/// A made-up Bluetooth advertisement without data, from the static random address number `n`.
+fn advertise(n: u8) {
+    let mut p = [0u8; 14];
+    p[..6].copy_from_slice(&[0x3E, 12, 0x02, 1, 0x03, 0x01]);
+    p[6..12].copy_from_slice(&[n, 0x51, 0x07, 0x33, 0x9A, 0xC6]);
+    p[13] = 0xC4;
+    tap::hci(&p);
+}
+
+/// A made-up scan result: a network of this name, on the made-up address number `n`, 2.4 GHz.
+fn network(name: &[u8], n: u8) {
+    const EV: usize = 24;
+    const BI: usize = EV + 72 + 12;
+    let mut rx = [0u8; BI + 124];
+    rx[BI - 2] = 1; // one network follows
+    rx[BI..BI + 4].copy_from_slice(&109u32.to_le_bytes());
+    rx[BI + 4..BI + 8].copy_from_slice(&124u32.to_le_bytes());
+    rx[BI + 8..BI + 14].copy_from_slice(&own_address(n));
+    rx[BI + 18] = name.len() as u8;
+    rx[BI + 19..BI + 19 + name.len()].copy_from_slice(name);
+    rx[BI + 72..BI + 74].copy_from_slice(&0x1006u16.to_le_bytes());
+    rx[BI + 116] = 124;
+    tap::escan(&rx, EV, 8, rx.len());
+}
+
+fn own_address(n: u8) -> [u8; 6] {
+    [0x02, 0x48, 0x50, 0x00, 0x00, n]
+}
+
+/// Hand over everything queued; the counts after it.
+fn hand_over() -> Radio {
+    while step(CMD_EVENT, 0).is_some() {}
+    st().h.radio
+}
+
+/// R0-4 and U-6 with made-up scan passes: `[P-ridtap-env]`.
+fn environment() -> bool {
+    const OURS: &[u8] = b"HP-TEST-NET";
+    // a made-up key under which the 18 senders below mark 18 places: two that share one count as one
+    let Some(setup) = Setup::new((3, 2), &[OURS], &[own_address(1)]) else { return false };
+    el0::restart();
+    // before the setup nothing is counted
+    advertise(1);
+    tap::pass_end(true, true);
+    let silent = hand_over() == R0;
+    let on = count_on(setup);
+
+    // --- R0-4, Bluetooth: senders `0..n`, `extra` others once; the counts after the pass
+    let bt = |n: u8, extra: u8, whole: bool| {
+        (0..n).chain(200..200 + extra).for_each(advertise);
+        tap::pass_end(true, whole);
+        hand_over()
+    };
+    let level = [bt(10, 0, true), bt(10, 0, true), bt(10, 0, true)];
+    let first = level[1].baselines[0] == 0 && level[2].baselines[0] == 4 && level[2].changes[0] == 0 && level[2].seen[1] == 10;
+    // one pass without anybody, passers-by, and a pass that did not finish: no change
+    let quiet = [bt(0, 0, true), bt(10, 20, true), bt(10, 0, true), bt(0, 0, false), bt(10, 0, true)];
+    let steady = quiet.iter().all(|r| r.changes[0] == 0) && quiet[4].given_up[0] == 1 && quiet[4].passes[0] == 7;
+    // eight more that stay: said in the third pass, once
+    let more = [bt(18, 0, true), bt(18, 0, true), bt(18, 0, true), bt(18, 0, true)];
+    let came = more[1].changes[0] == 0 && more[2].changes[0] == 1 && more[2].last == [1, 10, 18, 8, 0] && more[3].changes[0] == 1;
+    let less = [bt(10, 0, true), bt(10, 0, true), bt(10, 0, true)];
+    let went = less[1].changes[0] == 1 && less[2].changes[0] == 2 && less[2].last == [1, 18, 10, 0, 8];
+    // three passes that lost events in the ring: given up, although most senders are missing from them
+    let l0 = tap::tap().bt.lost;
+    let mut lossy = less[2];
+    for _ in 0..3 {
+        (0..=255u8).chain(0..=255).for_each(|_| advertise(0));
+        lossy = {
+            // room for the end itself, as when the ring is emptied while the scan goes on
+            step(CMD_EVENT, 0);
+            tap::pass_end(true, true);
+            hand_over()
+        };
+    }
+    let lost = tap::tap().bt.lost > l0 && lossy.changes[0] == 2 && lossy.given_up[0] == 4 && lossy.passes[0] == less[2].passes[0];
+
+    // --- U-6, Wi-Fi: our network, a neighbour, and `outside` = our name on an address outside our own set
+    let wifi = |outside: bool, whole: bool| {
+        network(OURS, 1);
+        network(b"HP-TEST-OTHER", 2);
+        if outside {
+            network(OURS, 3);
+        }
+        tap::pass_end(false, whole);
+        hand_over()
+    };
+    let own = [wifi(false, true), wifi(false, true), wifi(false, true), wifi(false, true)];
+    let own_only = own[3].said_outside == 0 && own[3].ours == 4 && own[3].outside == 0;
+    let out = [wifi(true, true), wifi(true, true), wifi(false, false), wifi(true, true), wifi(true, true)];
+    let held = out[2].said_outside == 0 && out[3].said_outside == 1 && out[4].said_outside == 1 && out[4].outside == 4 && out[4].given_up[1] == 1;
+    let back = [wifi(false, true), wifi(false, true), wifi(false, true), wifi(false, true), wifi(false, true)];
+    let stopped = back[2].said_no_longer == 0 && back[3].said_no_longer == 1 && back[4].said_no_longer == 1 && back[4].said_outside == 1;
+
+    // --- a fault in the middle of a pass: the server is set up again, and the pass is given up
+    advertise(1);
+    advertise(2);
+    let fault = step(CMD_FAULT, 0) == Some(None);
+    tap::pass_end(true, true);
+    let r = hand_over();
+    let again = fault && r.given_up[0] == 1 && r.passes[0] == 0 && bt(10, 0, true).passes[0] == 1;
+
+    st().setup = None;
+    st().broken = [false; 2];
+    let pass = silent && on && first && steady && came && went && lost && own_only && held && stopped && again;
+    arch_aarch64::_print(format_args!(
+        " [P-ridtap-env] {} — bench: made-up scan passes, counts only: nothing before the setup={} | R0-4: first level after three passes={}, an empty pass, passers-by and an unfinished pass change nothing={}, eight more said once in the third pass={}, their going too={}, passes that lost events are given up={} | U-6: our own network alone says nothing={}, our network name on an address outside our own set said once after three passes={}, and that it stopped after four={} | a fault inside a pass gives it up and the counting starts again={}\n",
+        if pass { "PASS" } else { "FAIL" }, silent && on, first, steady, came, went, lost, own_only, held, stopped, again
+    ));
+    pass
+}
+
 /// `[P-ridtap]` (bench `ridtap`): made-up events through the drivers' calls, the rings and EL0. The driver code in front
 /// of those calls does not run on QEMU, and no byte here came from a radio.
 pub fn selftest() -> bool {
@@ -434,9 +581,16 @@ pub fn selftest() -> bool {
     let limit = !early && scan.over();
     tap::test_time(None);
 
-    // 7. no event byte stays in the kernel
-    let clear = tap::tap().bt.is_clear() && tap::tap().wifi.is_clear() && st().buf.iter().all(|&b| b == 0);
+    // 7. counting by kind (R0-4) and our own network name (U-6)
     let us = st().h.us_max;
+    let env = environment();
+
+    // 8. ships, aircraft and the navigation module (U-3, U-4, U-5)
+    let recv = made_up::receivers();
+
+    // 9. no event byte stays in the kernel
+    let clear = tap::tap().bt.is_clear() && tap::tap().wifi.is_clear() && st().buf.iter().all(|&b| b == 0);
+    let us = us.max(st().h.us_max);
 
     el0::restart();
     st().h = live.0;
@@ -444,10 +598,10 @@ pub fn selftest() -> bool {
     (t.bt.queued, t.bt.lost, t.bt.peak) = live.1[0];
     (t.wifi.queued, t.wifi.lost, t.wifi.peak) = live.1[1];
 
-    let pass = replayed && absent && missing && overflow && timeout && fault && after && hook && limit && clear;
+    let pass = replayed && absent && missing && overflow && timeout && fault && after && hook && limit && env && recv && clear;
     arch_aarch64::_print(format_args!(
-        " [P-ridtap] {} — bench: made-up scan events through the drivers' calls, the rings and el0-ridtap (rid-ingest): {}/{} replay steps gave exactly their tracks, {} transmitters followed={} | Wi-Fi results told apart: Remote ID / none / refused={} | a missing event is noticed ({}/{} steps right)={} | overflow: {} queued + {} lost of {}, Wi-Fi not pushed out={} | contained: timeout={} fault={}, the next event is read={} | the blocking scan's hook empties the ring={}, and it ends by time={} | no event bytes left in the kernel={} | longest hand-over {} us (QEMU says nothing about the CM5)\n",
-        if pass { "PASS" } else { "FAIL" }, good, handed, last.tracked, replayed, absent, g2, h2, missing, queued, lost, FLOOD, overflow, timeout, fault, after, hook, limit, clear, us
+        " [P-ridtap] {} — bench: made-up scan events through the drivers' calls, the rings and el0-ridtap (rid-ingest): {}/{} replay steps gave exactly their tracks, {} transmitters followed={} | Wi-Fi results told apart: Remote ID / none / refused={} | a missing event is noticed ({}/{} steps right)={} | overflow: {} queued + {} lost of {}, Wi-Fi not pushed out={} | contained: timeout={} fault={}, the next event is read={} | the blocking scan's hook empties the ring={}, and it ends by time={} | R0-4 and U-6 ([P-ridtap-env])={} | U-3, U-4 and U-5 ([P-ridtap-recv])={} | no event bytes left in the kernel={} | longest hand-over {} us (QEMU says nothing about the CM5)\n",
+        if pass { "PASS" } else { "FAIL" }, good, handed, last.tracked, replayed, absent, g2, h2, missing, queued, lost, FLOOD, overflow, timeout, fault, after, hook, limit, env, recv, clear, us
     ));
     pass
 }

@@ -60,6 +60,27 @@ counts only.
 - **Cost with the feature on:** 32,752 bytes of image payload, 55,472 bytes of `.bss`, and about 22 frames (88 KiB) for
   the service. Off: the image has the same size as before, and only source line numbers in panic messages differ.
 
+**R0-4, U-6, U-3, U-4 and U-5, 2026-12-31: V2 (QEMU) with made-up input, inside the same bench feature; not validated on
+hardware, and nothing live feeds any of them.** `el0-ridtap` runs the `os/rf` libraries and answers with counts.
+`[P-ridtap]` passes only if both parts below pass.
+
+- **R0-4 and U-6 (`[P-ridtap-env]`):** made-up scan events go through the drivers' calls, the rings and the service, and the
+  end of a scan pass travels in the ring behind its events. A change in the counts is said once, in the third pass it has
+  held; an empty pass, passers-by and an unfinished pass change nothing. Our network name on an address outside our own set
+  is said once, after three of the last four passes, and taken back after four without it. A pass that lost an event or met
+  a fault of the service is given up, not read as senders having vanished.
+  - **Open before it can run live:** no driver reports the end of a pass yet, and today's scans cannot be compared: Bluetooth
+    scans once at boot, and the Wi-Fi scans of ARI look at up to 8 channels chosen anew each time. It needs a scan that repeats
+    over the same channels, which costs the access point air time: the owner's decision. The key then comes from the hardware
+    generator; the self-test's is made up.
+  - No change *record* is written: its format is the owner's (ADR 0089 D4).
+- **U-3, U-4 and U-5 (`[P-ridtap-recv]`):** made-up ship reports, aircraft frames and navigation-module bytes go **straight to
+  the service: there is no driver, port or ring in front.** Implausible tracks are counted; cut and changed input is refused
+  without a fault; both figures of the module fallen is told apart from the gain fallen with the carrier risen. The limits
+  are made up. U-5 raises neither OP-11 nor the OP-12 wording, and the serial driver is open.
+- **Cost of the whole feature now, when on:** 86,016 bytes of image payload (32,752 before these rows). Off: the shipping
+  image is byte for byte the one of `main`.
+
 ### 2.1 Use cases beyond drones (added 2026-12-27, proposal)
 
 From [`PERIMETER_USE_CASE_MATRIX.md`](PERIMETER_USE_CASE_MATRIX.md), whose row numbers (V, H, B, A) are given
