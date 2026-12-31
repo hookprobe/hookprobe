@@ -257,21 +257,21 @@
       "api": [{"path": "/api/health", "file": "os/kernel/kernel/src/http.rs", "keys": ["inspection", "ids_drop_out", "ids_drop_in", "chaddr_spoof", "gw_claims", "out_frag_drop"]}]
     },
     {
-      "id": "tls-name-cut",
+      "id": "tls-name-beginning",
       "state": "ready",
       "type": "mc-ui-feature",
       "title": "Observe and My Network: say when a server name is not complete",
       "source": {"file": "docs/architecture/MissionControl.md", "ref": "3. Observe"},
       "after": [],
-      "build": "The device keeps the first 64 characters of the server name that a TLS connection asks for. /api/tls says with `sni_cut` (true or false) that the name was longer. Today a cut name looks like a complete one, and somebody may look up or block the wrong name. Mark it.",
+      "build": "The device keeps at most the last 64 characters of the server name that a TLS connection asks for, from the start of a label (`sni_keep` in os/kernel/kernel/src/tlshello.rs): the beginning of a longer name is missing, and what is left is a parent domain of it. /api/tls says so with `sni_cut` (true or false). Today such a name looks like a complete one. Mark it, with one small function in the store that every place uses.",
       "accept": [
-        "With `sni_cut` true, the name is followed by three dots (an ellipsis) in the sentence on Observe, in its details, and in the device's list of names on My Network.",
-        "In the details on Observe a second line says: \"The name is longer. The device keeps its first 64 characters.\"",
-        "Two names that are the same up to the cut stay one entry in the device's list, as today.",
+        "With `sni_cut` true, three dots (an ellipsis) stand before the name: in the sentence on Observe and in its details, in the device's list of names and in the sentence about Shield on My Network, and in the row about Shield on Intelligence.",
+        "In the details on Observe a second line says: \"The beginning of the name is missing. The device keeps at most its last 64 characters.\"",
+        "A name stays one entry in the device's list, as today, and has the dots when one of its rows has `sni_cut` true.",
         "With `sni_cut` false, or on a device that does not send it, everything reads as today.",
         "No request and no timer is added."
       ],
-      "paths": ["os/mission-control/src/store/tlsLive.ts", "os/mission-control/src/components/ObserveApp.tsx", "os/mission-control/src/components/NetworkLive.tsx"],
+      "paths": ["os/mission-control/src/store/tlsLive.ts", "os/mission-control/src/components/ObserveApp.tsx", "os/mission-control/src/components/NetworkLive.tsx", "os/mission-control/src/components/IntelligenceApp.tsx"],
       "api": [{"path": "/api/tls", "file": "os/kernel/kernel/src/http.rs", "keys": ["sni_cut"]}]
     },
     {
@@ -281,7 +281,7 @@
       "title": "Protect: a cable and the Wi-Fi with the same hardware address",
       "source": {"file": "docs/architecture/MissionControl.md", "ref": "6. Protect"},
       "after": ["protect-refused-frames"],
-      "build": "When a frame on the network cable carries the hardware address of a device that is on the Wi-Fi at this moment, the device refuses it: somebody could draw that device's traffic to the cable. /api/health counts it in `lan_ports` as `refused_station_mac`, and `moved_to_wifi` counts the devices that really moved from the cable to the Wi-Fi. No screen shows either. Add them to the card \"Traffic between your own devices\".",
+      "build": "When a frame on the network cable carries the hardware address of a device that is on the Wi-Fi at this moment, the device refuses it: somebody could draw that device's traffic to the cable. /api/health counts it in `lan_ports` as `refused_station_mac`, and `moved_to_wifi` counts how often a device moved from the cable to the Wi-Fi (the same device can count more than once). No screen shows either. Add them to the card \"Traffic between your own devices\".",
       "accept": [
         "Two more rows under the three of today: refused on the cable because the address is in use on the Wi-Fi (`refused_station_mac`), and moved from the cable to the Wi-Fi (`moved_to_wifi`).",
         "The first row's sentence says both: this can be a copied hardware address, and it can also be a computer that is connected with a cable and with Wi-Fi under one address.",
