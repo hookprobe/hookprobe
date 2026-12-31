@@ -40,6 +40,7 @@ import tokens as tk  # noqa: E402
 
 OUT, SIZE, FPS, STRIP = os.path.join("out", "motion-library"), (960, 540), 30, (480, 270)
 SAME = 2.0                                               # of 255: a picture that differs less than this from the one on file is the same picture
+DRAWN = ("size", "view", "samples", "noise", "bounces", "clamp", "white", "air")      # how a picture is drawn. Two lights of one film agree on these
 
 
 def entries(root):
@@ -148,8 +149,14 @@ def task(root, name, ex, browser, fonts, work):
     if ex.get("screens"):
         job["screens"]["page"] = studio.photograph(browser, root, ex, work)[0]
     if ex.get("light"):                                  # drawn in a light of motion.json, at the size that the light says
-        look = studio.read(os.path.join(root, "brand", "motion.json"))["light"][ex["light"]]
+        lights = studio.read(os.path.join(root, "brand", "motion.json"))["light"]
+        look = lights[ex["light"]]
         job.update(light=look, size=look["size"])
+        if ex.get("then"):                               # a film that is cut from this light into another one: a picture is drawn in one way all through
+            differ = [k for k in DRAWN if lights[ex["then"]][k] != look[k]]
+            if differ:
+                raise SystemExit(f"{name}: the lights {ex['light']} and {ex['then']} of brand/motion.json do not draw a picture in the same way: {', '.join(differ)}")
+            job["then"] = lights[ex["then"]]
     job["script"] = os.path.basename(ex["file"])
     return job
 

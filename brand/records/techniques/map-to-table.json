@@ -1,0 +1,78 @@
+{
+  "id": "map-to-table",
+  "state": "proposed",
+  "version": "0.1.0",
+  "name": "From the map to the table",
+  "category": "transitions",
+  "also": [
+    "match cut",
+    "cinematic lighting",
+    "photoreal",
+    "far and near",
+    "scale",
+    "product shot",
+    "night",
+    "dot field",
+    "device",
+    "cm5",
+    "two lights"
+  ],
+  "purpose": "The dot on the map is a real thing on a table",
+  "feels": "Arrival: the eye goes into the map and comes out in a room, and it never loses the dot",
+  "looks": "The dot field at night from a little above, and one dot that lights up. The same dot from low and near. A cut, and the dot stands where it stood, on the lid of the processor. Then the whole small computer on a dark table, with the dot on it",
+  "use": "when a story goes from the picture of a network to the thing itself: the opening of a product film, or the step from an explanation to the device",
+  "avoid": "to explain what the device does, as a loop, or with a board that nobody can buy",
+  "assets": [
+    "The device in film_journey.py"
+  ],
+  "inputs": [
+    "Which dot of the field lights up",
+    "The part of the device that the dot sits on",
+    "The seconds of the three cuts"
+  ],
+  "behaves": "Far, near, cut, near, far. The dot keeps its place in the picture through all three cuts. At the match cut it also keeps its width, and the camera keeps its height above it. At that cut the field and its lamps are taken away, and the device, its table and its lamp are there. Half a second later the lamp behind gives half as much again",
+  "camera": "Four shots, and in each the camera comes 4 % nearer. Every cut happens while it moves. The near view of the device is the tested one of `device-at-night`. The three other views are turned until the dot stands where the cut needs it, and the near view of the field is also moved until the dot is as wide. The last view is far and low with a long lens, on one line with the lamp",
+  "light": "`light.night` of brand/motion.json up to the match cut and `light.bench` after it. Both draw a picture in the same way. No lamp stands beside the camera",
+  "sound": "The note `node` when the dot lights up",
+  "build": "`map_to_table` in film_light.py, on the stage `Night`. The example names its second light as `then`. Both stages are built at the start, and each thing is shown on its own side of the match cut only. Cycles follows the light, on the graphics chip",
+  "engines": [
+    "Blender",
+    "film_sound.py"
+  ],
+  "needs": [],
+  "reuse": "Another part of the device can carry the dot. Another thing on a table needs its own light in brand/motion.json, and that light must draw a picture in the same way as the first",
+  "cost": "Not drawn yet",
+  "brand": "The device is the CM5 of the maker's datasheet, drawn by us. The amber dot is our sign and no lamp of the device: say \"Illustration\" on the screen. The film says where a dot is, and nothing about what the device does. Ground, greys and amber only; the gold rings of the device are near our amber, and are true to the device",
+  "movements": [
+    "node.activate",
+    "scene.transition"
+  ],
+  "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
+  "origin": "The light was learned in December 2026 from how films that look real are lit, and a cut that keeps a shape in its place is old in film. No picture, model or setting of another maker is in it",
+  "references": [
+    "stefan-night-castle",
+    "onlyrj-light-behind",
+    "som-match-cuts"
+  ],
+  "checks": [
+    "The dot stands at the same place of the picture before and after each of the three cuts",
+    "At the match cut the dot keeps its width",
+    "The amber is our amber exactly on both sides of the match cut",
+    "No picture holds a thing of the field and a thing of the device",
+    "Every cut happens while the camera moves",
+    "The whole device is in the last shot"
+  ],
+  "example": {
+    "file": "tools/brand/film_light.py",
+    "name": "map-to-table",
+    "seconds": 10,
+    "light": "night",
+    "then": "bench",
+    "at": [
+      0.2,
+      0.47,
+      0.49,
+      0.9
+    ]
+  }
+}

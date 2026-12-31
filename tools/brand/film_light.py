@@ -321,7 +321,95 @@ def device_at_night(s):
     return [{"play": "node", "on": "lit", "level": 0.2}]
 
 
-EXAMPLES = {"one-light-at-night": one_light, "device-at-night": device_at_night}
+def map_to_table(s):
+    """One dot of the field lights up, the camera goes to it, and after a cut the dot stands where it stood: on the lid of the device.
+    Two lights in one film. The field stands in the light of the job, the device in the light that the job names as `then`, and at the
+    match cut one stage is taken away and the other is there. No word in it.
+    The amber dot on the device is our sign and no lamp of the device: on a screen this film says "Illustration".
+
+    0.0  the dot field at night from a little above, most of the picture dark. The camera already comes nearer
+    0.5  one dot warms to amber and grows to a node: fast at first, then calm. A picture later its light lies on the ground and on its neighbours
+    2.6  cut while the camera moves: the same dot, low and near. A soft dome in front, soft lanes of dots behind
+    4.8  the match cut. The dot has not moved and has not changed its size: around it is the lid of the processor
+    5.3  the light answers: the lamp behind gives more, and the edges of the parts come out of the dark
+    7.0  cut while the camera moves: the whole device on its table, small, with the dot at the same place of the picture
+    10.0 the camera is at rest"""
+    wake, near, match, far = 0.5, 2.6, 4.8, 7.0
+    field, bench, push = s.L, s.job["then"], craft.craft()["push"] - 1
+
+    # the field, in the light that the stage was built with
+    here, r1 = (0.0, 0.0), field["lit"]["size"]
+    s.field((-60, 60), (-34, 160))
+    s.glowing(here, lambda t: craft.settle(t, wake, 1.5), lambda t: craft.settle(t, wake + craft.stagger(1, s.fps), 1.5))
+    first = list(bpy.data.objects)
+
+    # the device, in the second light: its own table, far wall and lamp, built by the same stage
+    lamps, s.L, s.lamps = s.lamps, bench, {}
+    s.ground()
+    s.horizon()
+    for lamp in bench["lamps"]:
+        s.above(lamp)
+    table = next(o for o in bpy.data.objects if o not in first and o.name.startswith("ground"))
+    table.location.z = -bench["ground"]["under"]
+    stage = list(bpy.data.objects)
+    s.device()
+    bpy.context.view_layer.update()
+    for o in bpy.data.objects:
+        if o not in stage and o.type in ("MESH", "CURVE"):
+            s.thing(o)
+
+    def box(name):                                       # the corners of a part, from the device itself: no measure is written twice
+        return [bpy.data.objects[name].matrix_world @ Vector(c) for c in bpy.data.objects[name].bound_box]
+
+    lid, r2 = (sum(v.x for v in box("processor")) / 8, sum(v.y for v in box("processor")) / 8, max(v.z for v in box("processor"))), bench["lit"]["size"]
+    s.L = {**bench, "lit": {**bench["lit"], "up": lid[2] + bench["lit"]["up"], "lamp": lid[2] + bench["lit"]["lamp"]}}      # heights of the dot are above the lid
+    s.glowing(lid[:2], lambda t: 1.0)                    # on the device the dot is lit from its first picture
+    s.answer(lambda t: craft.settle(t, match + 0.5, 1.0))
+    middle = ((*here, field["lit"]["up"] + r1 * field["things"]["flat"] / 2), (lid[0], lid[1], s.L["lit"]["up"] + r2 * bench["things"]["flat"] / 2))
+    s.L, s.lamps = field, {**lamps, **{"device, " + k: d for k, d in s.lamps.items()}}
+    for o in bpy.data.objects:                           # one stage at a time: what is taken away mirrors nothing and lights nothing
+        if not o.hide_render:
+            s.shown(o, (lambda t: t < match) if o in first else (lambda t: t >= match))
+
+    def stands(shot, last, point):
+        """The camera of a shot at its first moment, or at its last one: where it is, how it is turned, where a place then stands in the
+        picture, and how wide one length is there. The last two are shares of the picture."""
+        sharp = Vector(shot["sharp"])
+        place = sharp + (Vector(shot["eye"]) - sharp) / (1 + push * last)
+        turn = (Vector(shot["aim"]) - place).to_track_quat("-Z", "Y").to_matrix()
+        q, k = turn.transposed() @ (Vector(point) - place), max(s.w, s.h) * shot["lens"] / SENSOR
+        return place, turn, ((s.w / 2 + q.x / -q.z * k) / s.w, (s.h / 2 - q.y / -q.z * k) / s.h), k / -q.z / s.w
+
+    def meet(shot, last, point, want, wide=None):
+        """Turn the camera of a shot, and move it along its own line, until a place stands at `want` and one length is `wide` there."""
+        shot = dict(shot)
+        for _ in range(40):
+            if wide:
+                sharp = Vector(shot["sharp"])
+                shot["eye"] = tuple(sharp + (Vector(shot["eye"]) - sharp) * (stands(shot, last, point)[3] / wide))
+            place, turn, at, _ = stands(shot, last, point)
+            reach = (Vector(shot["aim"]) - place).length * SENSOR / shot["lens"] / max(s.w, s.h)
+            shot["aim"] = tuple(Vector(shot["aim"]) + turn @ Vector(((at[0] - want[0]) * s.w * reach, (want[1] - at[1]) * s.h * reach, 0)))
+        return shot
+
+    sharp, stop = ((*here, 0.16), (lid[0], lid[1], lid[2] + 0.5)), bench["step"] / field["step"]      # the lens is measured in the steps of the stage
+    behind = Vector(sharp[1]) - Vector(bench["lamps"][0]["at"])
+    behind = Vector((behind.x, behind.y, 0)).normalized()               # from the lamp over the dot and on: there the camera stands when it is far away
+    shots = [{"from": 0, "eye": (-4.4, -12.8, 4.4), "aim": (3.6, 3.2, 0.0), "lens": 40, "f": 2.0, "sharp": sharp[0], "glide": (-near, 2 * near)},
+             {"from": near, "eye": (-4.0, -9.6, 1.18), "aim": (0.9, 0.4, 0.4), "lens": 85, "f": 3.4, "sharp": sharp[0], "glide": (2 * near - match, 2 * match - near)},
+             {"from": match, "eye": (-1.8, -22.5, 8.0), "aim": (36.0, 18.0, 3.6), "lens": 85, "f": 14 * stop, "sharp": sharp[1], "glide": (2 * match - far, 2 * far - match)},
+             {"from": far, "eye": tuple(Vector(sharp[1]) + behind * 380 * math.cos(math.radians(8)) + Vector((0, 0, 380 * math.sin(math.radians(8))))), "aim": sharp[1],
+              "lens": 105, "f": 24 * stop, "sharp": sharp[1], "glide": (far - 2.0, s.seconds)}]
+    given = stands(shots[2], 0, middle[1])               # the near view of the device is the tested one. The field comes to it, and not the other way round
+    shots[1] = meet(shots[1], 1, middle[0], given[2], given[3] * r2 / r1)
+    shots[0] = meet(shots[0], 1, middle[0], stands(shots[1], 0, middle[0])[2])
+    shots[3] = meet(shots[3], 0, middle[1], stands(shots[2], 1, middle[1])[2])
+    s.watch(shots)
+    s.moment("lit", wake, middle[0])
+    return [{"play": "node", "on": "lit", "level": 0.2}]
+
+
+EXAMPLES = {"one-light-at-night": one_light, "device-at-night": device_at_night, "map-to-table": map_to_table}
 STAGE = Night                                            # film_review.py builds the scene on this stage
 
 if __name__ == "__main__":
