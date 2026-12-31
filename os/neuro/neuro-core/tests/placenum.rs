@@ -45,6 +45,7 @@ struct P {
 /// Random use, ageing, erasing, reserving and restarts, step by step beside a plain map.
 #[test]
 fn the_same_as_a_plain_list() {
+    let mut took_row = 0;
     for seed in 0..120 {
         let mut r = Rng(seed);
         let limits = Limits { day: [6, 4], share: 12 };
@@ -138,21 +139,32 @@ fn the_same_as_a_plain_list() {
                     let got = t.number(if name { Kind::Name } else { A }, &key(k), d, day);
                     if let Some(p) = plain.get_mut(&(name, k)) {
                         let shared = |p: &P| p.by.is_none() || p.users.len() > 1 || p.users.contains(&0);
-                        let before = shared(p);
+                        let before = (shared(p), p.last + AGAIN);
                         p.users.insert(d);
                         p.last = day;
-                        assert_eq!(got, Given::Number { number: p.number, save: before != shared(p) });
+                        assert_eq!(got, Given::Number { number: p.number, save: before.0 != shared(p) || before.1 < day, instead: 0 });
                     } else {
                         let held = plain.values().filter(|p| p.by == Some(d)).count();
                         let n = new.entry((d, name)).or_default();
-                        let why = if *n >= [6, 4][name as usize] { Some(Why::Day) } else if held >= 12 { Some(Why::Share) } else if plain.len() == 40 { Some(Why::Full) } else if next == mark { Some(Why::Reserve) } else { None };
+                        // the last days of all that could make room: the oldest one goes, if it is old enough
+                        let oldest = plain.values().filter(|p| held < 12 || p.by == Some(d)).map(|p| p.last).min().unwrap_or(day);
+                        let instead = held >= 12 || plain.len() == 40;
+                        let why = if *n >= [6, 4][name as usize] { Some(Why::Day) } else if next == mark { Some(Why::Reserve) } else if !instead || oldest + FRESH < day { None } else if held >= 12 { Some(Why::Share) } else { Some(Why::Full) };
                         match why {
                             Some(w) => {
                                 none[w as usize] += 1;
                                 assert_eq!(got, Given::Unknown(w));
                             }
                             None => {
-                                assert_eq!(got, Given::Number { number: next, save: true });
+                                let Given::Number { number, save: true, instead: took } = got else { panic!("{got:?}") };
+                                assert_eq!((number, took != 0), (next, instead));
+                                if instead {
+                                    took_row += 1;
+                                    let (k, p) = plain.iter().find(|(_, p)| p.number == took).unwrap();
+                                    assert!(p.last == oldest && (held < 12 || p.by == Some(d)));
+                                    let k = *k;
+                                    plain.remove(&k);
+                                }
                                 assert!(ever.insert(next), "a number given twice");
                                 plain.insert((name, k), P { number: next, by: Some(d), users: [d].into(), last: day });
                                 (*n, next) = (*n + 1, next + 1);
@@ -170,6 +182,7 @@ fn the_same_as_a_plain_list() {
         }
         for n in &ever { assert_eq!(t.place(*n).is_some(), plain.values().any(|p| p.number == *n)) }
     }
+    assert!(took_row > 1000, "{took_row}");
 }
 
 /// A device that scans every day of a year stays inside its share, and the others go on.
@@ -186,7 +199,8 @@ fn a_scanner_does_not_fill_it() {
         }
         for d in 2..6 { assert!(num(t.number(A, &key((day as u64) << 8 | d as u64), d, day)) > 0) }
     }
-    assert_eq!(t.unknown(), [365 * 500 - 1000 - 355 * 500, 355 * 500, 0, 0]);
+    // its own oldest rows make room for its new ones, and nobody else's do
+    assert_eq!(t.unknown(), [365 * 400, 0, 0, 0]);
     assert_eq!(t.len(), 1000 + 4 * 365);
 }
 
@@ -233,7 +247,8 @@ fn what_makes_no_sense_is_refused() {
     let row = Row { key: key(1), number: 9, by: 1, last: 3, kind: A, ..Row::FREE };
     for r in [Row { number: 0, ..row }, Row { number: 10, ..row }] { assert!(!t.restore(r)) }
     assert!(t.restore(row));
-    assert!(!t.restore(Row { number: 8, ..row }) && !t.restore(Row { key: key(2), ..row }), "the same place, the same number");
+    assert!(!t.restore(Row { key: key(2), ..row }), "one number, two places");
+    assert!(t.restore(Row { number: 8, last: 5, ..row }) && t.place(8).is_none() && t.place(9).unwrap().last == 3, "an older number of the same place");
     assert!(!t.restore(Row { key: key(2), number: 7, by: 2, ..row }), "no room for the device");
     assert!(t.restore(Row { key: key(2), number: 7, by: u32::MAX, ..row }));
     assert!(!t.restore(Row { key: key(3), number: 6, ..row }), "full");
@@ -269,7 +284,7 @@ fn a_refused_row_comes_again() {
     let mut m = Mem::new(4, 8, 2);
     let mut t = m.table(WIDE, 1);
     t.reserved(10);
-    let given = |number, save| Given::Number { number, save };
+    let given = |number, save| Given::Number { number, save, instead: 0 };
     for (device, times) in [(1, 3), (2, 2)] {
         for _ in 0..times {
             assert_eq!(t.number(A, &key(1), device, 5), given(1, true));
@@ -280,4 +295,61 @@ fn a_refused_row_comes_again() {
     t.refused(7);
     assert_eq!((t.len(), t.highest(), t.place(1).unwrap().shared), (1, 1, true));
     assert_eq!(core::mem::size_of::<Row>(), 32);
+}
+
+/// A home goes on for years with a table that holds some weeks: every new place gets a number, the rows that go are old, and two numbers of
+/// one place become the newer one after a restart, in any order.
+#[test]
+fn the_newest_replaces_the_oldest() {
+    let mut m = Mem::new(1000, 2048, 8);
+    let mut t = m.table(Limits { day: [100, 50], share: 400 }, 1);
+    t.reserved(u32::MAX);
+    let mut last: BTreeMap<u32, u32> = BTreeMap::new();
+    for day in 100..900 {
+        for d in 1..5 {
+            for k in 0..20 {
+                // half of them come again after 100 days
+                let place = u64::from(d) << 32 | u64::from(if k < 10 { day % 100 * 20 + k } else { day * 20 + k });
+                let Given::Number { number, instead, .. } = t.number(A, &key(place), d, day) else { panic!("day {day}: {:?}", t.unknown()) };
+                if instead != 0 {
+                    assert!(last.remove(&instead).unwrap() + FRESH < day);
+                }
+                last.insert(number, day);
+            }
+        }
+    }
+    assert_eq!((t.len(), last.len(), t.unknown()), (1000, 1000, [0; 4]));
+    let row = |number, last| Row { key: key(7), number, by: 1, last, ..Row::FREE };
+    for order in [[3, 5, 4], [5, 4, 3], [3, 4, 5]] {
+        let mut m = Mem::new(4, 8, 2);
+        let mut t = m.table(WIDE, 10);
+        assert!(order.iter().all(|n| t.restore(row(*n, 100 + n))));
+        assert_eq!((t.len(), t.place(5).unwrap().last, t.place(3), t.place(4)), (1, 105, None, None));
+        assert!(!t.restore(Row { key: key(8), ..row(5, 1) }));
+    }
+}
+
+/// What a new place costs when the table is full: `cargo test --release --features graphtab -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn what_a_full_table_costs() {
+    let mut m = Mem::new(131_072, 262_144, 64);
+    let mut t = m.table(Limits { day: [1024, 512], share: 32_768 }, 1);
+    t.reserved(u32::MAX);
+    let (mut n, mut longest) = (0, std::time::Duration::ZERO);
+    for day in 0..400 {
+        let begin = std::time::Instant::now();
+        for d in 1..31 {
+            // device 1 scans, 30 home devices bring 400 places
+            for _ in 0..if d == 1 { 1024 } else { 14 } {
+                n += 1;
+                let one = std::time::Instant::now();
+                num(t.number(A, &key(n), d, day));
+                longest = longest.max(one.elapsed());
+            }
+        }
+        if day % 80 == 79 {
+            println!("day {day}: {} rows, the whole day {:?}, the longest so far {longest:?}", t.len(), begin.elapsed());
+        }
+    }
 }

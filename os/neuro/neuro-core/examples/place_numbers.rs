@@ -26,7 +26,7 @@ fn main() {
                 t.reserved(mark); // here the caller would save it first
             }
             match t.number(kind, &key, device as u32 + 1, ((ts - ev[0][0]) / 86_400) as u32) {
-                Given::Number { number, save } => {
+                Given::Number { number, save, .. } => {
                     saves += u32::from(save);
                     assert_eq!(*given.entry((kind as u8, id)).or_insert(number), number, "a place keeps its number");
                 }
