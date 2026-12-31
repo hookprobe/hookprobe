@@ -138,6 +138,10 @@
       "os/kernel/kernel/src/apcore.rs:forward4",
       "os/kernel/kernel/src/apcore.rs:wan6"
     ],
+    "rule-shown-as-plan": [
+      "os/kernel/kernel/src/ownerapi.rs:submit",
+      "os/mission-control/src/store/ownerRules.ts:previewOwnerChange"
+    ],
     "rules-in-standard-bpf": [
       "os/kernel/kernel/src/bpf.rs:verify_prevail",
       "os/kernel/arch-aarch64/src/bpf_jit.rs:compile"

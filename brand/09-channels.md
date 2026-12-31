@@ -156,9 +156,9 @@ https://www.linkedin.com/company/hookprobe
 
 > HookProbe OS turns one device into a local SOC, with the evidence behind its alerts. In pre-release.
 
-**About** (897 of 2000 characters)
+**About** (914 of 2000 characters)
 
-> Most organizations cannot staff a SOC, and the tools assume they can: separate products, a cloud tenant, a query language. HookProbe OS takes the opposite route. It is one operating system. Put it on a supported device and that device observes your network, detects intrusions and keeps the evidence, and you run it from one console that the device serves itself, with no account and no cloud. When it raises an alert, it shows the connections and devices behind it. Every change is shown as a plan first, and applied only when you approve it. The source is there to read, every boot image is signature-checked, and it observes by default: blocking is a decision that policy makes. It is in pre-release, and what works today is published.
+> Most organizations cannot staff a SOC, and the tools assume they can: separate products, a cloud tenant, a query language. HookProbe OS takes the opposite route. It is one operating system. Put it on a supported device and that device observes your network, detects intrusions and keeps the evidence, and you run it from one console that the device serves itself, with no account and no cloud. When it raises an alert, it shows the connections and devices behind it. Every permanent rule you make is shown as a plan first, and applied only when you approve it. The source is there to read, every boot image is signature-checked, and it observes by default: blocking is a decision that policy makes. It is in pre-release, and what works today is published.
 >
 > It is free for home users protecting their own household and for non-commercial university research. Everyone else needs a commercial licence.
 >
@@ -176,9 +176,9 @@ https://www.youtube.com/channel/UCViOErWil6iougf4hXZLVCQ
 
 > HookProbe
 
-**Description** (587 of 1000 characters)
+**Description** (604 of 1000 characters)
 
-> HookProbe OS is a security operating system. Install it on a supported device and that device becomes a security operations centre: it observes the network, detects intrusions, keeps the evidence and helps you respond, from one console served by the device itself. It runs with no account and no cloud, even air-gapped. Every change is shown as a plan first, and applied only when you approve it.
+> HookProbe OS is a security operating system. Install it on a supported device and that device becomes a security operations centre: it observes the network, detects intrusions, keeps the evidence and helps you respond, from one console served by the device itself. It runs with no account and no cloud, even air-gapped. Every permanent rule you make is shown as a plan first, and applied only when you approve it.
 >
 > HookProbe OS is in pre-release. It is free for home users protecting their own household and for non-commercial university research. Everyone else needs a commercial licence.
 >
@@ -204,9 +204,9 @@ https://www.f6s.com/company/hookprobe
 
 > The AI-native security operating system.
 
-**About** (587 of 1000 characters)
+**About** (604 of 1000 characters)
 
-> HookProbe OS is a security operating system. Install it on a supported device and that device becomes a security operations centre: it observes the network, detects intrusions, keeps the evidence and helps you respond, from one console served by the device itself. It runs with no account and no cloud, even air-gapped. Every change is shown as a plan first, and applied only when you approve it.
+> HookProbe OS is a security operating system. Install it on a supported device and that device becomes a security operations centre: it observes the network, detects intrusions, keeps the evidence and helps you respond, from one console served by the device itself. It runs with no account and no cloud, even air-gapped. Every permanent rule you make is shown as a plan first, and applied only when you approve it.
 >
 > HookProbe OS is in pre-release. It is free for home users protecting their own household and for non-commercial university research. Everyone else needs a commercial licence.
 >
