@@ -132,8 +132,8 @@ Labels in the picture, four words at most each:
 - **One event, then the new kind is known.** The fourth track stays, and the same camera is reported at most once an hour.
 - **It only observes.** The ring is amber, and the point crosses the edge.
 - **It is often honest.** A camera that gets new software may begin to use a new kind of service on that day. The last headline says so.
-- **After a restart.** Nothing in `devbase.rs` saves what was learned. Ask the kernel side whether the day begins again after a restart, before a film or a text says anything
-  about it.
+- **After a restart the day begins again.** What the device has noted is kept in memory only, and nothing saves it (the kernel side, 2026-12-31). The day is 24 hours from the
+  first time the device is seen after the start. The film shows no restart, and no word says that habits are remembered for good.
 - **The name** is what the device knows (`device-names`): a plain one, such as "camera". The addresses are from a range reserved for examples.
 - **The tracks are a memory of light,** and not lines between dots of the grid. They lie between the lit dot and the edge, where no dot is, and they are fainter than any dot.
 - **What is new here:** a faint track for something the device has noted. It comes from [`remembered-state`](../records/techniques/remembered-state.json), which is tested and
