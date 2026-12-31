@@ -198,8 +198,8 @@ otherwise: the film shows a house where the owner chose Quarantine for new devic
 
 ## 24 · The reading room
 
-**Stands on:** `network-messages-isolated`.
-**In the code:** DNS, DHCP and Wi-Fi sign-in messages are read in a process of its own, without kernel rights. If it faults, its memory is reset, the restart is counted, and the next call waits
+**Stands on:** `message-readers-without-kernel-rights`.
+**In the code:** DNS queries for Shield and DHCP requests are read in a process of its own, without kernel rights (`lansvc.rs`). If it faults, its memory is reset, the restart is counted, and the next call waits
 a little longer each time (`el0srv.rs`).
 **Before:** the part of a security device that reads what strangers send is its strongest part. **After:** it is the part most likely to be fooled, so it sits alone in a room, without the rights of the kernel.
 **The idea:** beside the floors there is a small room with one door. A crooked message knocks the room over. Only the room falls.
@@ -213,8 +213,8 @@ a little longer each time (`el0srv.rs`).
 **Words:** "Somebody has to read what strangers send." · "That reader sits alone." · "A bad message can knock it over." · "Only the room falls. It stands up again."
 **Techniques:** [`detection-layers`](../records/techniques/detection-layers.json), notes over the scene. The side room is a new picture of the [lexicon](lexicon.md#the-device-and-its-layers) and needs a yes first. **Ending:** A.
 **Never:** "all drivers are isolated", "cannot be exploited".
-**Take care:** the film shows what happens when the reader faults. It does not say that a certain attack fails. The reader of a Wi-Fi sign-in handles keys, so no word says that the room
-has nothing in it. [Worked out](worked-the-reading-room.md).
+**Take care:** the film shows what happens when the reader faults. It does not say that a certain attack fails, and no word says that the room
+has nothing in it. The Wi-Fi password is checked in a second process, which this film does not show. No word says that all DNS goes in at this door. [Worked out](worked-the-reading-room.md).
 
 ## 25 · Agreed twice
 

@@ -34,7 +34,7 @@ Forty stories for the three slots of [the five acts](template.md). Each stands o
 | 21 | [The update that went back](scenarios-2.md#21--the-update-that-went-back) | A new version gets one try, and the old one returns by itself | — | `update-goes-back`, proven on hardware | New |
 | 22 | [The setting that undid itself](scenarios-2.md#22--the-setting-that-undid-itself) | A change that cuts the connection goes back in two minutes | — | `signed-settings`, proven on hardware | New |
 | 23 | [Four kinds of welcome](scenarios-2.md#23--four-kinds-of-welcome) | Each device gets as much of the house as it needs | a person | `device-access-rules`, tested in QEMU | New |
-| 24 | [The reading room](scenarios-2.md#24--the-reading-room) | The part that reads strangers' messages sits alone | — | `network-messages-isolated`, proven on hardware | The kernel layers of section 1 |
+| 24 | [The reading room](scenarios-2.md#24--the-reading-room) | The part that reads strangers' messages sits alone | — | `message-readers-without-kernel-rights`, proven on hardware | The kernel layers of section 1 |
 | 25 | [Agreed twice](scenarios-2.md#25--agreed-twice) | The page is sealed in two different ways | — | `post-quantum-https`, proven on hardware | New |
 | 26 | [Only where you send it](scenarios-2.md#26--only-where-you-send-it) | An alert goes only to the place you name | a person | `alert-export`, proven on hardware | New |
 | 27 | [The device with no old address](scenarios-2.md#27--the-device-with-no-old-address) | The alert names the device, not a number that changes | observes | `ipv6-alerts-name-the-device`, proven on hardware | New |
@@ -254,7 +254,7 @@ from one device to the outside within a minute is an event (`behavioral.rs:EXFIL
 **Words:** "Every visit begins with a name." · "A name is short." · "This one has 140 letters." · "Something is in it. Seen."
 **Techniques:** notes over the scene, [`words-in-space`](../records/techniques/words-in-space.json) (tested). **Ending:** A.
 **Never:** "prevents data theft", "stops data leaks".
-**Take care:** use only names reserved for examples. The device reads these messages in a separate process without kernel rights (`network-messages-isolated`): a film of 90 seconds can show that room.
+**Take care:** use only names reserved for examples. The room of scenario 24 stands for the questions that Shield decides on, so it is not in this film.
 Only questions asked in the open are read. [Worked out](worked-names-that-are-not-names.md).
 
 ## 11 · The light goes out

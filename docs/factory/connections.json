@@ -109,12 +109,15 @@
       "os/kernel/kernel/src/behavioral.rs:lateral_observe",
       "os/kernel/kernel/src/behavioral.rs:LATERAL_THRESHOLD"
     ],
+    "message-readers-without-kernel-rights": [
+      "os/kernel/kernel/src/lansvc.rs:dns_query_for",
+      "os/kernel/kernel/src/lansvc.rs:install_dhcp",
+      "os/kernel/arch-aarch64/src/cyw43.rs:ap_sae_rx",
+      "os/kernel/kernel/src/el0srv.rs:load_wpa"
+    ],
     "names-by-device": [
       "os/kernel/kernel/src/dnslog.rs:note_query",
       "os/kernel/kernel/src/dnslog.rs:for_client"
-    ],
-    "network-messages-isolated": [
-      "os/kernel/hal/src/superv.rs:COMPONENTS"
     ],
     "new-devices-wait": [
       "os/kernel/kernel/src/devpolicy.rs:new_default",

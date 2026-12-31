@@ -1,0 +1,17 @@
+{
+  "id": "message-readers-without-kernel-rights",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3451", "seal": "fa9e70fa97281e69"},
+  "claim": "HookProbe OS reads DNS queries for Shield, reads DHCP requests, and checks the Wi-Fi password at sign-in, all in processes without kernel rights.",
+  "status": "Proven on hardware",
+  "evidence": [
+    {"file": "docs/design/metal-evidence/20261110-batch58.md", "ref": "D4 step 2b: the DHCP server's request parse runs in EL0", "shows": "hardware"},
+    {"file": "docs/design/metal-evidence/20261111-batch59-63.md", "ref": "The DNS parser runs in EL0 (665 messages", "shows": "hardware"},
+    {"file": "docs/design/metal-evidence/20261120-l01-fwfiles-b1.md", "ref": "WPA3: PASS (7/7)", "shows": "hardware"},
+    {"file": "docs/design/metal-evidence/20261208-tlshost-lz4-metal.md", "ref": "`[EL0-WPA] ... loaded`, PT + PMK derived", "shows": "hardware"},
+    {"file": "os/kernel/arch-aarch64/build.rs", "ref": "`el0_keys` = the `el0-keys` AND `wpa3` features", "shows": "code"}
+  ],
+  "checked": "2027-01-01",
+  "never": ["all drivers are isolated", "cannot be exploited", "all DNS", "gives out addresses", "in a separate process"],
+  "about": "heqk"
+}
