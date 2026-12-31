@@ -1,6 +1,6 @@
 /**
  * LanBetweenDevices — Protect, Enforcement & isolation: traffic between the owner's own devices, and what
- * was refused (`/api/health` `lan_relay`). Read only; the shared health read keeps it current.
+ * was refused (`/api/health` `lan_relay` and `lan_ports`). Read only; the shared health read keeps it current.
  */
 import { type Component, For, Show } from 'solid-js';
 import { healthChecked } from '../store/health';
@@ -10,6 +10,8 @@ const ROWS: { key: keyof LanRelay; label: string; means: string }[] = [
   { key: 'relayed', label: 'Passed between your devices', means: 'Traffic this device carried from one of your devices to another.' },
   { key: 'refusedPolicy', label: 'Refused by policy', means: 'A policy keeps one of the two devices away from the others, so a number above zero is the separation working.' },
   { key: 'refusedNotLeased', label: 'Refused: address not given to the sender', means: 'Traffic from an address this device did not give to that sender, or with addresses that do not match the ones it gave out.' },
+  { key: 'refusedStationMac', label: 'Refused on the cable: address in use on the Wi-Fi', means: 'A frame on the network cable carried the hardware address of a device that was on the Wi-Fi at that moment. This can be a copied hardware address, and it can also be a computer that is connected with a cable and with Wi-Fi under one address.' },
+  { key: 'movedToWifi', label: 'Moved from the cable to the Wi-Fi', means: 'How often a device moved from the network cable to the Wi-Fi. The same device can count more than once.' },
 ];
 
 const LanBetweenDevices: Component = () => (
