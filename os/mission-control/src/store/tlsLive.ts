@@ -38,8 +38,8 @@ export async function refetchTls(): Promise<void> {
 }
 
 /** One device's TLS summary: rows whose client (or, for IPv6, lease) is this device's IPv4 address. */
-export function tlsFor(ip: string): { fingerprints: number; names: string[]; ioc: TlsClient[]; bypass: TlsClient[] } {
-  const rows = tlsClients().filter((t) => t.client === ip || t.lease === ip);
+export function tlsFor(ip: string, from: TlsClient[] = tlsClients()): { fingerprints: number; names: string[]; ioc: TlsClient[]; bypass: TlsClient[] } {
+  const rows = from.filter((t) => t.client === ip || t.lease === ip);
   return {
     fingerprints: new Set(rows.map((t) => t.ja4)).size,
     names: sniNames(rows),
