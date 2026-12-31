@@ -803,6 +803,12 @@ one that was not used for the longest time, if that is more than 8 days; a devic
 
 Tried with a home that brings a third more places than its table holds: the same graph as with a table 29 times as large, after a restart and after an erase, and every event has its name in its chapter.
 
+**"Who ever tried to reach this address?"** (2026-12-31, on a host, the same test.) Looking back like this after an incident is the reason for the year (A6.4). A place that came back after its row went has several numbers, so
+the question goes in two steps: collect every number that the store has with this address or name (`placenum::Numbers`), and give them to HSDE as one small table (`hsde-query`, `Field::Joined`). A new number needs more than 8 days
+of silence, so one place has about 40 a year at most. In a home of 40 days, 66 addresses and names had several numbers: which devices, how often, first and last were the same as counted from the plain list of events, in all 66, and also in
+the places with one number. **The newest number alone gave a part of the answer in all 66.** An erased device is in no answer from the moment the owner asks, during the round, and after it, and the others stay whole.
+*Not built:* a route or a page for it, and collecting the numbers without reading the names of every chapter. It needs the store on the device.
+
 **What a start and an erase cost** (made-up home of the recorded size: 30 devices, 33,900 events a day, 56 days, 25,096 places). Pages of 4 KiB, with the cipher's times that the kernel measured on a CM5 (44.5 µs to seal, 19.4 µs to open).
 **Reckoned, and the cipher alone:** reading and writing the disk, and the work on the events, are not in it.
 
