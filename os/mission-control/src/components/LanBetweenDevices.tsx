@@ -11,7 +11,7 @@ const ROWS: { key: keyof LanRelay; label: string; means: string }[] = [
   { key: 'refusedPolicy', label: 'Refused by policy', means: 'A policy keeps one of the two devices away from the others, so a number above zero is the separation working.' },
   { key: 'refusedNotLeased', label: 'Refused: address not given to the sender', means: 'Traffic from an address this device did not give to that sender, or with addresses that do not match the ones it gave out.' },
   { key: 'refusedStationMac', label: 'Refused on the cable: address in use on the Wi-Fi', means: 'A frame on the network cable carried the hardware address of a device that was on the Wi-Fi at that moment. This can be a copied hardware address, and it can also be a computer that is connected with a cable and with Wi-Fi under one address.' },
-  { key: 'movedToWifi', label: 'Moved from the cable to the Wi-Fi', means: 'How often a device moved from the network cable to the Wi-Fi. The same device can count more than once.' },
+  { key: 'movedToWifi', label: 'Moved from the cable to the Wi-Fi', means: 'How often a device that was known on the network cable was heard on the Wi-Fi. The same device can count more than once. If the cable is a network of its own, no device is remembered there and this stays at 0.' },
 ];
 
 const LanBetweenDevices: Component = () => (
