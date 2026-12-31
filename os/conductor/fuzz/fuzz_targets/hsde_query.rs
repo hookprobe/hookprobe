@@ -85,7 +85,7 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
     let mut values = vec![Value::default(); if how.distinct.is_some() { usize::from(head[7] >> 1) } else { 0 }];
     let mut table = vec![Group::default(); usize::from(head[7]) % 90];
     let mut b = [0; PAGE];
-    let right = Right::new(1, &Kind::ALL, &[0]);
+    let right = Right::new(1, &Kind::ALL, &[0]).without(if head[2] & 8 != 0 { &[3, 1] } else { &[] });
     if head[3] % 3 == 0 {
         let mut list = vec![Pair::default(); usize::from(head[7])];
         let first = Side { kinds: &Kind::ALL[usize::from(head[4] % 5)..], tests: &[] };

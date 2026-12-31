@@ -1112,7 +1112,7 @@ The operator accepted ADR 0095 on 2026-12-29. Asked now: a review of `docs/adr/0
 |---|---|---|
 | 1 | Can the kernel give each source of events a number without gaps, 1, 2, 3, that starts anew with each start of the device? | Without it nobody can say how many events are missing. A number whose event was dropped is left out and never given again |
 | 2 | Is there a number for each start of the device that only goes up? | It orders the events of two starts |
-| 3 | Do detections fit the record: device, time, how far the clock is trusted, eight numbers of 32 bits? | Today's record of 24 bytes would go into the eight numbers. **Added 2026-12-30, open:** the first of the eight says what it is, as a number below 255: the rule of an alert, what an action did, how a sign-in ended. The store keeps rare ones when a device floods it |
+| 3 | Do detections fit the record: device, time, how far the clock is trusted, eight numbers of 32 bits? | Today's record of 24 bytes would go into the eight numbers. **Added 2026-12-30, answered with yes the same day:** the first of the eight says what it is, as a number below 255: the rule of an alert, what an action did, how a sign-in ended. The store keeps rare ones when a device floods it |
 | 4 | The kernel fills in who writes, for which tenant, and whether the writer saw it or concluded it | One queue for each source is enough for that |
 
 **Answered by the kernel session, 2026-12-29 11:41Z:**
@@ -1123,6 +1123,8 @@ The operator accepted ADR 0095 on 2026-12-29. Asked now: a review of `docs/adr/0
 4. Agreed, one queue for each source.
 
 **Settled 2026-12-30:** the record keeps 32 bits for the start. The kernel sends the low 32 of its count, or 0 when it has none or the count is past 32 bits. 0 means "unknown", for the start and for the device. Two starts that both say 0 are not taken for one: the log marks each start itself (tested). The kernel can build the queue.
+
+**The first number, answered 2026-12-30, 22:55Z:** for a detection it becomes the rule alone, always below 255. Protocol, class, severity and what was done go into the fifth number. The other six stay, and so does schema 1, as nobody has stored it yet. Actions and sign-ins get the same rule when they come.
 
 **Added by K-NIR, open:** which number of a device outlives a restart (without it neither the refill of the graph nor erasing one person works); a way in for names of websites, which do not fit the 32 bytes; and whether a flood rule stops a scan before it reaches such a queue, and at what rate.
 
@@ -1142,7 +1144,7 @@ The operator accepted ADR 0095 on 2026-12-29. Asked now: a review of `docs/adr/0
 
 1. Yes, in the form of `idstore`; the nonce is a keyed hash over the name and the page.
 2. Yes. It asked how many tenants at most; the Conductor answered with 8, its working figure. Overwriting alone does not prove that an old key is gone from the chip, so nobody writes "destroyed" yet.
-3. No figure yet. A measurement comes with a CM5 run.
+3. **Measured on a CM5, 2026-12-31** (one core, 64 pages): sealing 44.5 µs a page, 47.8 at most; opening 19.4 µs, 20.0 at most. The cipher alone, not the key table.
 4. Yes, in the same step, the keys first.
 5. Not today. The chip's own counter needs a key that can be written once, which is the operator's decision.
 
@@ -1156,3 +1158,5 @@ The operator accepted ADR 0095 on 2026-12-29. Asked now: a review of `docs/adr/0
 | `old(name, page)` | Does this page, as it lies on the disk, say that it has the older key? Only a look at its tail, no opening |
 
 Until `end`, pages under both keys open. The store counts on these four answers alone to go on after a power cut, so `begin` and `end` must each happen whole or not at all.
+
+**The kernel session's answer (2026-12-30, 22:55Z, and 2026-12-31, 06:26Z):** the four calls suit it as they are. Built for the machine and 8 tenants, with two sealed copies written in turn; `end` returns only when both copies are without the old key. It passed its emulator test and comes as a bench-only pull request. The kernel also keeps the note of who goes, from before the round until after `Step::Done`; that part is not built yet.

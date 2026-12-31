@@ -285,7 +285,7 @@ The kernel session asked what HSDE reads and what it erases at once. It reads **
 4. **To erase a tenant, or for a factory reset:** overwrite its keys. No event has to be written anew.
 5. **The form of `idstore`** (XChaCha20-Poly1305, 40 bytes): it fits the tail. `HQKSEAL1` with 128 bytes does not. Its nonce comes from the name and the content, so it does not hang on good random numbers.
 
-*Limits:* flash can keep an old copy of the key's own block for a while; that copy is sealed under the device's root. So a page for people says **"no longer readable by the device"**, never "destroyed". The chip has commands that clear such leftovers (Sanitize); nothing in heqk uses them yet. On a rented machine the provider's copies of the disk are out of reach. The time of one page on a CM5 is not measured.
+*Limits:* flash can keep an old copy of the key's own block for a while; that copy is sealed under the device's root. So a page for people says **"no longer readable by the device"**, never "destroyed". The chip has commands that clear such leftovers (Sanitize); nothing in heqk uses them yet. On a rented machine the provider's copies of the disk are out of reach. The time of one page on a CM5 is given below.
 
 *The kernel session's answer, 2026-12-30:* it can be built: sealing in place, two generations for the machine and for each tenant, and the factory reset in one step with the numbers of the devices. There is no counter outside of the disk today.
 
@@ -301,7 +301,10 @@ The kernel session asked what HSDE reads and what it erases at once. It reads **
 - **Whoever asks while a round is under way waits for the next one.**
 - The memory comes from the caller: twice the largest chapter, its segments once more, its largest segment as events, and 16 bytes for each event of the chapter.
 - Tested with a cipher on a disk that keeps every page ever written: power cut at each of the 72 writes and key changes, with up to two more cuts after it (261 starts). After each round no key that was left opened anything about those who went, and nothing of the others was missing. 41 deliberate faults: 35 fail a test, 1 runs without end, 5 change no result. About 250,000 fuzz runs of the rewriting.
-- **Not done:** the kernel's half, a caller on a device, the time of a round on a CM5.
+- **Out of view at once (2026-12-31):** whoever may ask gets a list of the devices that were erased (`Right::without`), and no answer has them from then on, although their events are still there until the round ends. The answer is the same as to the question with "not this device", in 13,230 random questions, from the log and from chapters.
+- **The table of numbers forgets before anything is sealed (2026-12-31).** K-NIR found that the other order leaves the number of an erased device in a chapter after a power cut. Its own test takes two devices out together, with the table, the graph and this round, and the power cut after 19 different numbers of steps.
+- **Speed of the cipher on a CM5** (kernel session, 2026-12-31, one core, 64 pages): 44.5 µs to seal a page, 19.4 µs to open it. From that, not measured: about 10 ms to open 500 pages for a question, and about 14 s of one core for a round over a full year of 0.9 GB.
+- **Not done:** the kernel's half is built there and not merged yet; a caller on a device; the time of a whole round on a CM5.
 
 **A question unpacks only the columns it needs** (2026-12-30). It tests packed numbers first and puts together only events that pass. On the Mac, one core, the same 200,000 made-up events, chapters on a disk in memory:
 
