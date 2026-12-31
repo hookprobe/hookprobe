@@ -46,10 +46,12 @@ pub struct Row {
     pub shared: bool,
     /// Not saved yet as it is now.
     pub save: bool,
+    /// Somebody who stays uses it: see [`Places::keep`].
+    pub kept: bool,
 }
 
 impl Row {
-    pub const FREE: Row = Row { key: [0; 16], number: 0, by: 0, last: 0, kind: Kind::Address, shared: false, save: false };
+    pub const FREE: Row = Row { key: [0; 16], number: 0, by: 0, last: 0, kind: Kind::Address, shared: false, save: false, kept: false };
 }
 
 /// What one device has.
@@ -271,7 +273,7 @@ impl<'a> Places<'a> {
             dev.new[kind as usize] += 1;
             let number = self.next;
             self.next += 1;
-            self.insert(d, Row { key: *key, number, by: device, last: day, kind, shared: device == 0, save: false });
+            self.insert(d, Row { key: *key, number, by: device, last: day, kind, shared: device == 0, ..Row::FREE });
             return Given::Number { number, save: true };
         };
         Given::Unknown(why)
@@ -354,7 +356,7 @@ impl<'a> Places<'a> {
         }
         let d = if row.by == NOBODY { Some(usize::MAX) } else { self.device(row.by, 0) };
         let Some(d) = d else { return false };
-        self.insert(d, Row { shared: row.shared || row.by == 0 || row.by == NOBODY, save: false, ..row });
+        self.insert(d, Row { shared: row.shared || row.by == 0 || row.by == NOBODY, save: false, kept: false, ..row });
         true
     }
 
@@ -370,28 +372,34 @@ impl<'a> Places<'a> {
         }
     }
 
-    /// The owner erases a device. The places that only it used go. `others`: is there an event of another device with this number? It is
-    /// asked only where another device ever used the place. `changed` gets each row that stays but forgets the device, to be saved.
-    pub fn erase(&mut self, device: u32, mut others: impl FnMut(u32) -> bool, mut gone: impl FnMut(u32), mut changed: impl FnMut(&Row)) {
-        if device == 0 || device == NOBODY {
-            return;
+    /// Before [`Places::erase`], for the places of every event that is kept and is not of a device that goes. In one pass over the events, so nobody
+    /// has to search them for each place.
+    pub fn keep(&mut self, number: u32) {
+        if let Some(i) = self.at(number) {
+            self.rows[i].kept = true;
         }
+    }
+
+    /// The owner erases devices, all that go together. The places that nobody else used go, and `gone` gets each number, to delete the text of
+    /// a name. A place that another device ever used stays only if it was marked with [`Places::keep`], and forgets the device. From then on a number in
+    /// the store that has no row here is one of theirs. After a restart that comes before the store is done, do it again.
+    pub fn erase(&mut self, goes: impl Fn(u32) -> bool, mut gone: impl FnMut(u32)) {
+        let goes = |d: u32| d != 0 && d != NOBODY && goes(d);
         for i in 0..self.rows.len() as u32 {
-            let r = self.rows[i as usize];
-            if r.number == 0 || r.by != device && !r.shared {
+            let r = &mut self.rows[i as usize];
+            let kept = core::mem::take(&mut r.kept);
+            if r.number == 0 || !goes(r.by) && !r.shared {
                 continue;
             }
-            if !r.shared || !others(r.number) {
+            if !kept {
+                let number = r.number;
                 self.remove(i);
-                gone(r.number);
-            } else if r.by == device {
-                self.rows[i as usize].by = NOBODY;
-                changed(&self.rows[i as usize]);
+                gone(number);
+            } else if goes(r.by) {
+                (r.by, r.shared) = (NOBODY, true);
             }
         }
-        if let Some(d) = self.devices.iter_mut().find(|d| d.used && d.device == device) {
-            *d = Device::default();
-        }
+        self.devices.iter_mut().filter(|d| d.used && goes(d.device)).for_each(|d| *d = Device::default());
     }
 }
 
