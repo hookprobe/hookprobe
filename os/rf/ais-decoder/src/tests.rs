@@ -754,3 +754,9 @@ fn samples_of_three_ships_go_all_the_way_to_the_count_of_those_that_jumped() {
     }
     assert_eq!((most_together, reader.stats().messages), (2, 18));
 }
+
+#[test]
+fn a_reader_prints_counts_and_nothing_of_a_ship() {
+    let reader = Reader::new(48_000).unwrap();
+    assert_eq!(format!("{reader:?}"), format!("Reader {{ per_bit: 5, stats: {:?}, .. }}", reader.stats()));
+}
