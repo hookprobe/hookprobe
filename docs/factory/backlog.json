@@ -293,14 +293,6 @@
       "api": [{"path": "/api/health", "file": "os/kernel/kernel/src/http.rs", "keys": ["lan_ports", "refused_station_mac", "moved_to_wifi"]}]
     },
     {
-      "id": "new-devices-setting",
-      "state": "hold",
-      "title": "My Network: change what happens to new devices, with a preview",
-      "source": {"file": "docs/adr/0055-owner-policy-journal.md", "ref": "Decision"},
-      "owner": "operator",
-      "reason": "The API exists (POST /api/new-devices with a dry run), but this setting can cut a home's devices off. A person designs the approve step first, and the read view (new-devices-waiting) comes before it."
-    },
-    {
       "id": "behaviour-evidence-view",
       "state": "hold",
       "title": "Show the behaviour evidence the device collects",

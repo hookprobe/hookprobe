@@ -1,11 +1,12 @@
 /**
  * NewDevicesCard — My Network: what happens to a new device and which ones wait for approval (D-01).
- * Read only: approving is the move to a zone in the device's drawer.
+ * Approving one is the move to a zone in the device's drawer. Changing the setting: NewDevicesChange.
  */
-import { type Component, For, Show, onCleanup, onMount } from 'solid-js';
+import { type Component, For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 import type { DeviceRow } from '../store/api';
 import { newDevices, refreshNewDevices } from '../store/newDevices';
 import { ago } from './LanAccessBlocked';
+import NewDevicesChange from './NewDevicesChange';
 
 const WHAT = {
   full: 'A new device gets full access.',
@@ -13,16 +14,15 @@ const WHAT = {
   quarantine: 'A new device goes to Quarantine: DHCP and DNS only.',
 };
 
-const NewDevicesCard: Component<{ rows: DeviceRow[]; nameOf: (d: DeviceRow) => string; onOpen: (id: string) => void }> = (props) => {
+const NewDevicesCard: Component<{ rows: DeviceRow[]; nameOf: (d: DeviceRow) => string; onOpen: (id: string) => void; onChanged?: () => void }> = (props) => {
+  const [changing, setChanging] = createSignal(false);
   onMount(() => {
     void refreshNewDevices();
     const t = setInterval(() => void refreshNewDevices(), 10_000);
     onCleanup(() => clearInterval(t));
   });
-  const shown = () => {
-    const v = newDevices();
-    return v && (v.setting !== 'full' || v.warning) ? v : null;
-  };
+  // One read that fails does not throw away a change that is half made: the last answer stays until it is closed.
+  const shown = createMemo<ReturnType<typeof newDevices>>((last) => newDevices() ?? (changing() ? last : null), null);
   const restricted = () => shown()?.setting !== 'full';
   const waiting = () => [...(shown()?.waiting ?? [])].sort((a, b) => a.seen_s_ago - b.seen_s_ago);
   const listed = (mac: string) => props.rows.find((d) => d.mac?.toLowerCase() === mac.toLowerCase());
@@ -47,6 +47,10 @@ const NewDevicesCard: Component<{ rows: DeviceRow[]; nameOf: (d: DeviceRow) => s
               )}</Show>
             )}</For>
           </Show>
+        </Show>
+        <Show when={changing()} fallback={<div class="l0-card-foot"><button class="hp-btn" onClick={() => setChanging(true)}>Change this</button></div>}>
+          <NewDevicesChange onClose={() => setChanging(false)} onChanged={props.onChanged}
+            nameOf={(mac) => { const d = listed(mac); return d && props.nameOf(d); }} />
         </Show>
         <Show when={v().more}><p class="l0-card-sub">This list is not complete: there were more new devices than it keeps.</p></Show>
       </section>

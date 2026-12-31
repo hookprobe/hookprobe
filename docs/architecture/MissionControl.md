@@ -244,6 +244,7 @@ Network / Gateway
 ├─ Device Map        all clients, online/idle/offline (ARP), drill to device
 ├─ Zones (Bubbles)   segmentation groups, types, drag-move, pin, AI suggestions, Quarantine
 ├─ Device Trust      NAC: identify (Fingerbank: DHCP+OUI+hostname+mDNS), tag, trust, block
+│                    What a new device gets: full access · internet only · Quarantine, until it is approved (D-01, `/api/new-devices`)
 ├─ Apple/IoT Ecosystem  mDNS reflection scope per zone (AirPlay/HomeKit/cast), device-to-device matrix
 ├─ DNS / Shield      dnsXai resolver, ad/tracker/malware blocking, per-zone DNS profiles
 └─ Segmentation Flows (Pro)  the generated OVS/OpenFlow + VLAN + nftables artifacts (read/edit)
