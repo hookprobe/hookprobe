@@ -402,9 +402,33 @@ still be drawn twice with the same result. What the grain does, measured on the 
 1.3 where it was 0.6, and on the lit dot by 2.8 where it was 1.9. Where the dot faces us, nine by nine points are our amber within 0.3 of 255 on average; a single point
 is up to 4 away from it. An edge is rounded in the light only: the shapes keep the measures of the drawing.
 
-Asked again, `map-to-table` breaks no rule. The two other films both break one in their first seconds: before the dot is lit, what is soft in front is brighter than
-what is sharp. Tin pins took the third colour out of `device-at-night`. Its second shot still has nothing brighter than the dot, 239 of 255, so it breaks the rule about the top of
-the scale as before. Grain would have hidden that: a single point of the dot reads 242 with it. So the brightest point is now read as the mean of five by five points. It is our view, and nobody else's yet, that the larger gap to a photograph is now the model: its housings and chips are plain boxes without markings.
+What the three films score in the look, on the same pictures as before:
+
+| Rule | `one-light-at-night` | `device-at-night` | `map-to-table` |
+|---|---|---|---|
+| The brightest part lies on the subject | Holds: 2.4 % to 7.4 % | Holds: 2.9 % to 6.0 % | Holds: 1.5 % to 7.1 % |
+| The dark is navy, not black | Holds: 2 % to 9 % | Holds: 1 % to 7 % | Holds: 2 % to 14 % |
+| One warm thing, everything else cool | Holds: warm up to 3.4 %, a third family up to 0.00 % | Holds: warm up to 1.2 %, a third family up to 0.00 % | Holds: warm up to 4.0 %, a third family up to 0.00 % |
+| The top of the scale is used, and nothing large burns out | Holds: the brightest point is 255 to 255 of 255, and up to 0.06 % burns out | **Broken**: the brightest point is 239 to 255 of 255, and up to 0.00 % burns out, too dull in shot 2 (4.4 to 7.0 s) | Holds: the brightest point is 246 to 255 of 255, and up to 0.04 % burns out |
+| The lamp is never on the camera's side | Holds: 167 degrees at the least | Holds: 178 degrees at the least | Holds: 167 degrees at the least |
+| Every light has one job, and the sky gives no light | Holds: every one has a job; the sky gives 0.012 | Holds: every one has a job; the sky gives 0.012 | Holds: every one has a job; the sky gives 0.012 |
+| Depth in three | **Broken**: something soft stands in front in shot 1 (0.0 to 6.0 s), shot 2 (6.0 to 10.0 s); it is not darker than the sharp part in shot 1 (0.0 to 6.0 s) | **Broken**: something soft stands in front in shot 1 (0.0 to 4.4 s), shot 2 (4.4 to 7.0 s); it is not darker than the sharp part in shot 1 (0.0 to 4.4 s) | Holds: something soft stands in front in shot 1 (0.0 to 2.6 s), shot 2 (2.6 to 4.8 s), shot 3 (4.8 to 7.0 s) |
+| Real things at their real size, and a long lens for a near view | Holds: no real board in it, lenses of 85, 40 mm | Holds: the board matches its drawing, lenses of 85, 95 mm | Holds: the board matches its drawing, lenses of 40, 85, 85, 105 mm |
+| No perfect surface | Holds: every large surface changes, and no edge is a knife | Holds: every large surface changes, and no edge is a knife | Holds: every large surface changes, and no edge is a knife |
+| The camera never stands dead still | Holds: it never stands for long while nothing else changes | Holds: it never stands for long while nothing else changes | Holds: it never stands for long while nothing else changes |
+| Finishing in one order | Holds: corners, then grain, then grain of the dark | Holds: corners, then grain, then grain of the dark | Holds: corners, then grain, then grain of the dark |
+| The pace is planned and changes | Open: shots of 6.0, 4.0 s; the film does not say where its peak is: look | Open: shots of 4.4, 2.6 s; the film does not say where its peak is: look | Holds: shots of 2.6, 2.2, 2.2, 3.0 s; the peak at 4.8 s is at a shortest shot |
+| Every event has a sound | Open: the loudest moment is at -3.1 dB. A person has to hear it | Open: the loudest moment is at -3.6 dB. A person has to hear it | Open: the loudest moment is at -3.6 dB. A person has to hear it |
+
+`map-to-table` breaks no rule and is tested. The two other films open in the dark: before their dot is lit, what is soft in front is brighter than what is sharp.
+Tin pins took the third colour out of `device-at-night`. Its second shot still has nothing brighter than the dot, 239 of 255, so it breaks the rule about the top of
+the scale as before. Grain would have hidden that: a single point of the dot reads 242 with it. So the brightest point is now read as the mean of five by five points.
+
+In the film file two thirds to nine tenths of the grain are left, and in the dark part of it is the texture of the encoder and not ours. At full size the file shows no blocks and
+no bands, and where the dot faces us it is our amber within 0.6 of 255. Drawing takes longer: 9 to 13 seconds for a picture on a machine that others used at the same
+time, where the film without surfaces took 6.8 seconds alone. A picture of the film is the same as the still that was judged before it: at most 1 of 255 apart.
+
+It is our view, and nobody else's yet, that the larger gap to a photograph is now the model: its housings and chips are plain boxes without markings.
 
 ### One view
 
@@ -437,7 +461,8 @@ Measured on the operator's computer, on its graphics chip alone, because other p
 - **The second shot is weaker than the first.** Its pool of light has a harder edge than in the films we learned from, and from further away less of the picture is soft.
 - **They are two scenes.** The dot field has plain round shapes, which light alone can carry. The device has a light of its own and, in the films in a light, the board of its
   maker's drawing. It still has no markings and no tracks. Its surfaces change now, but the check only asks whether a shine changes and an edge is rounded, not how good that looks.
-- **Two of the three films in a light still break a rule of the look,** in their first seconds. Nobody has watched any of the three as a film in the new look: we looked at stills.
+- **Two of the three films in a light still break a rule of the look:** both in their first seconds, and one also after its cut. Nobody has watched any of the three as a film
+  in the new look: we looked at stills taken out of the film files.
 - **Rooms that look like photographs are out of reach this way.** In the sources they come from a model that makes pictures.
 - **The approved films are as they were.** Each of them in this light is another picture, and needs a new yes.
 - **Most of the sources were read in part.** Of the two galleries we took seven films apart. The course for money and the guide behind an e-mail address were not read.

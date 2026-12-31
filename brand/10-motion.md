@@ -274,7 +274,8 @@ grain, a point of the lit dot is our amber on average and no longer point for po
 
 **Where the three films stand.** In the look that the operator chose, [`map-to-table`](11-motion-library.md) breaks no rule that a program can ask, and is tested.
 Tested is not approved, and nobody has watched it as a film or heard its sound. The two other films are proposed: both open in the dark, and before their dot is lit,
-what is soft in front is brighter than what is sharp. The rules about pictures say the rest, film by film, in the [decision](../docs/adr/0098-motion-library.md).
+what is soft in front is brighter than what is sharp, and after its cut `device-at-night` has nothing brighter than the dot. The rules about pictures say the rest,
+film by film, in the [decision](../docs/adr/0098-motion-library.md).
 
 **What the numbers do not say**
 

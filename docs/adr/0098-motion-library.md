@@ -182,6 +182,12 @@ they looked like the first draft, and then that they did not like the look. The 
    This is not the look that the operator stopped on 2026-12-30. That one changed the way of drawing and left the lamps as they were; this one lies on the light that the operator
    accepted, and was chosen from stills.
 
+   Asked again in this look, on every tenth picture and on the first and the last one of each shot:
+
+   - `one-light-at-night` breaks 1: what is soft in front is brighter than what is sharp. Read from 32 of its pictures
+   - `device-at-night` breaks 2: a shot without a bright point, what is soft in front is brighter than what is sharp. Read from 24 of its pictures
+   - `map-to-table` breaks none. Read from 36 of its pictures
+
 ## Open for the operator
 
 1. **The other techniques:** ten are tested and wait for a yes, one by one. We propose to drop `cause-to-effect`: the device does not know what led to what.

@@ -43,7 +43,7 @@
   ],
   "needs": [],
   "reuse": "Any part of the device can be the place: the camera and the lamp must stay on one line. Another thing on a table needs its own numbers in `light` of brand/motion.json",
-  "cost": "About 18 minutes for 7 seconds at 1920 by 1080, on the graphics chip: 5 seconds for each picture, measured on the 23 pictures that the rules of the look read",
+  "cost": "About 45 minutes for 7 seconds at 1920 by 1080 on the graphics chip, on a machine that others used at the same time: 12.7 seconds for each picture",
   "brand": "The device is the CM5 on the carrier board of our bench device, drawn by us from the measured drawings of their makers: our colours, no lettering and no maker's mark. The back of the housing of the network ports is plain metal, since no photo of the maker shows it. The amber dot is our sign and no lamp of the device: say \"Illustration\" on the screen. Ground, greys and amber only. The pins are drawn in tin: in gold they are olive under a navy light. No glow around the dot",
   "movements": [
     "node.activate"

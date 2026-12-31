@@ -39,7 +39,7 @@
   ],
   "needs": [],
   "reuse": "`Night` lights any scene of the kit: `field`, `glowing`, `answer` and `watch` are its parts. Another light is another entry of `light` in brand/motion.json",
-  "cost": "About 37 minutes for 10 seconds at 1920 by 1080, on the graphics chip: 7.4 seconds for each picture",
+  "cost": "About 44 minutes for 10 seconds at 1920 by 1080 on the graphics chip, on a machine that others used at the same time: 8.7 seconds for each picture. Alone it was 7.4 seconds before the surfaces",
   "brand": "Ground, dot grey and amber only. Where the dot faces us it is our amber on average; grain moves a single point by up to 4 of 255. No glow around the dot: what one sees beside it is its light on real things",
   "movements": [
     "detection.confirm"
