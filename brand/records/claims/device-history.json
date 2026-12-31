@@ -1,6 +1,7 @@
 {
   "id": "device-history",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3406", "seal": "ef0064087efa14a6"},
   "claim": "For a device behind an alert, Mission Control shows the addresses it tried to reach and domains it asked for, up to seven days back.",
   "status": "Tested in QEMU",
   "evidence": [

@@ -41,7 +41,7 @@ HYDRA, QSecBit and Senzorium are parts of one system and never separate products
 | Pillar | Claim | Proof | Never claim |
 |---|---|---|---|
 | **One system** | One operating system, one data model, one console. | Every component is a module on the same base. Workspaces are views over one evidence graph. | A suite, a platform of products, or a separate product per component or hardware name. |
-| **Evidence first** | Every alert comes with its evidence. | The evidence graph from device to report. The explanation panel: why, confidence, evidence, model, related events. | A detection rate or accuracy figure without a published test behind it. |
+| **Evidence first** | Every alert comes with its evidence. | The evidence graph: threats, devices and connections. The explanation panel: why, confidence, evidence, model, related events. | A detection rate or accuracy figure without a published test behind it. |
 | **Standalone and yours** | Runs with no account and no cloud. | Device identity exists before any account. Air-gapped operation. Retention measured and shown. | That the cloud is required, or that data leaves the device by default. |
 | **Verifiable trust** | Read the source. Verify the boot. | Source-available code. Boot images verified against Ed25519 and SLH-DSA signatures, failing closed. A published crypto inventory. | Open source; certified or compliant before a certificate is issued; hardware secure boot, because the fuses are not set. |
 | **Operated by intent** | See the plan before anything changes; approve it. | The deterministic reconciler works with no model. An AI planner that turns plain language into a plan is planned; it will never enforce. Enforcement observes by default. | Autonomous security, or an AI that blocks by itself. |
