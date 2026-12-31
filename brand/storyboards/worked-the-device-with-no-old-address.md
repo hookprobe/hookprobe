@@ -130,9 +130,9 @@ Labels in the picture, four words at most each:
   ones are shortened so that they can be read. A real one is much longer.
 - **Seen, not stopped.** The alert in the hardware run was rule 124: many connections from one device to one login service. The device counts connections, and it does not see
   whether a password was wrong. The rule only observes (`os/kernel/kernel/src/rules.rs:RULE_BRUTE`). So the ring closes, the points go on, and no point gets small and dark.
-- **For as long as the device runs, as I read the code.** The device keeps the network cards of such devices in memory, sixty-four of them (`srckey.rs:v6_only_mac`). After a
-  restart an alert from before it shows "IPv6-only device" and a number in place of the hardware address. The kernel side is asked to confirm this. Until then no word of the film
-  says "always" or "for good".
+- **For as long as the device runs.** The device keeps the network cards of such devices in memory, sixty-four of them (`srckey.rs:v6_only_mac`). After a restart an alert from
+  before it shows "IPv6-only device" and a number in place of the hardware address. With more than sixty-four such devices the oldest is forgotten earlier. The kernel side
+  confirmed this on 2026-12-31. No word of the film says "always" or "for good".
 - **A phone can change its hardware address too.** Then it is a new device to the alert. The film shows a device that keeps its network card, and it never says that a device is
   known whatever it does.
 - **What was proven on hardware.** One run: a device with a global IPv6 address and no IPv4 address, on the Wi-Fi of the device, and an alert of rule 124 that carried its hardware

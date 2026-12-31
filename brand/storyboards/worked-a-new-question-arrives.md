@@ -131,8 +131,8 @@ Labels in the picture, four words at most each:
   that only notices into one that stops traffic.
 - **Then each rule by itself.** Every rule goes through the verifier (`bpf.rs:verify_prevail`). A rule that fails is left out and counted, and the others are used
   (`rulepack.rs:load_body`). In this film all five pass. A rule that fails is the film of [scenario 29](scenarios-3.md#29--the-rule-that-was-refused).
-- **Whose signature.** The signature is checked against the key of the owner of the device. What a device without such a key does is told in
-  [One line changed](worked-one-line-changed.md), and this film does not show such a device.
+- **Whose signature.** The signature is checked against the key that was built into the device's software when it was made (`anchor.rs`). A released device always has that key: the build of
+  a release stops without it (the kernel side, 2026-12-31). Only a debug image has none, and no film shows one.
 - **Under the others, not between them.** The rules of a pack are asked after the device's own rules of the same kind (`rules.rs:verdict_tcp`). The scenario let the floor slide in
   between the second and the third, and it is corrected. One floor under three is still a simplification: the code keeps the new rules in four groups.
 - **A pack takes the place of the pack before it.** The film shows the first one. A film that shows a second pack must let the old floor leave as the new one comes.

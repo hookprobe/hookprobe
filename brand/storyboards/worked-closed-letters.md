@@ -133,8 +133,8 @@ Labels in the picture, four words at most each:
   [You decide](worked-you-decide.md).
 - **The list is loaded, not streamed.** It is a file that the owner signs and loads (`ioc.rs:load`). It is not a feed from outside that runs all the time: `planned-outside-sources`
   is planned. An entry may carry a last day, after which it no longer counts.
-- **Whose signature.** The signature is checked against the key of the owner of the device. What a device without such a key does is told in
-  [One line changed](worked-one-line-changed.md), and this film does not show such a device.
+- **Whose signature.** The signature is checked against the key that was built into the device's software when it was made (`anchor.rs`). A released device always has that key: the build of
+  a release stops without it (the kernel side, 2026-12-31). Only a debug image has none, and no film shows one.
 - **A list that is refused.** Then the floor is empty and the device runs without it. That is the film [One line changed](worked-one-line-changed.md). Here the answer is "Yes".
 - **Addresses are on the list as well.** The claim names both. The film shows the fingerprint only, because the address is what every older product looks at.
 - **The name can be missing.** A connection may hide its name or send none. The fingerprint is still made. Then the note has one line, and the film does not show that case.

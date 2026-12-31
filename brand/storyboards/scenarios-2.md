@@ -74,25 +74,28 @@ event (`dga.rs:score`, `dga.rs:DGA_THRESHOLD`). It never blocks. A second check 
 
 ## 18 · The side door
 
-**Stands on:** `dns-filter-bypass-detection`, with `dns-filter-levels` for the filter.
-**In the code:** Shield answers a blocked name with "no such name". When a device then opens a TLS connection to that very name, it found the address without Shield. That is rule 126
-(`rules.rs:tls_bypass_verdict`). The name is read from the opening of the connection, and nothing is decrypted.
-**Before:** a DNS filter is a wall. **After:** a device can walk around it, and HookProbe OS sees which one does.
-**The idea:** two moments that belong together: a question that was refused, and a visit to the same name a moment later.
+**Stands on:** `dns-filter-bypass-refused`, with `dns-filter-bypass-detection` for the alert and `dns-filter-levels` for the filter.
+**In the code:** Shield answers a blocked name with "no such name". When a device then opens a TLS connection to that very name, it found the address without Shield. The name is
+read from the opening of the connection, and nothing is decrypted (`tlshello.rs:client_hello`). Two things follow in the same moment (`ja4.rs:record`). An alert names the device:
+rule 126 (`rules.rs:tls_bypass_verdict`), which only observes. And if the filter of that very device blocks the name, the opening is not passed on, so the connection never comes
+about. That stands in the log of the filter (`shield.rs:record_tls_block`). A connection over HTTP/3 is not refused, and neither is one that hides its name.
+**Before:** a DNS filter is a wall, and a device can walk around it. **After:** HookProbe OS reads the name on the connection too, and refuses the one that the filter blocks.
+**The idea:** the same name twice: once in a question, and once on the outside of a closed connection.
 
 | Slot | We see | Camera and sound |
 |---|---|---|
-| A `arrival` | A device asks for a name: a short row of dots rises to the lit dot. The answer comes back dark: no such name. The device waits a moment | Close on the device. `step` up, `dull` back |
-| B `method` | A graph of three things. The device on the left. The name in the middle, in the code face. A first line grows from the device to the name, with the words "asked for". Then a closed point leaves the device and goes out by another row, and a second line grows to the same name: "went to" | Square, at rest. `step` for each line |
-| C `decision` | **Observes.** An amber ring closes around the three. The device is named | `latch`, `node` |
+| A `arrival` | A device asks for a name: a short row of dots rises to the lit dot. The answer comes back dark: no such name. The name stays beside the lit dot. The device waits a moment | Close on the device. `step` up, `dull` back |
+| B `method` | A point with a dark middle leaves the device all the same, towards the lit dot. A note opens over it, with what can be read: one line, the name. Under it a dark bar, which stays dark. The name in the note and the name beside the lit dot are the same | Close, moving with the point, then at rest. `stream` |
+| C `decision` | **Observes, and blocks.** An amber ring closes in front of the point. The point stops, gets small and dark, and is gone. Nothing goes back to the device. The device is named. Then, on the row beside the ring, two more points pass: one with the note "HTTP/3", one whose note has no name | `latch`, `knock`, `node` |
 
-**Words:** "It asked for a blocked name." · "The answer was no." · "It went there anyway." · "Seen: it knew another way."
-**Techniques:** [`evidence-graph`](../records/techniques/evidence-graph.json), `network.connect`. **Ending:** A.
-**Never:** "cannot be bypassed", "blocks all ads", "keeps children safe".
-**Take care:** the lines are in a graph, never between dots of the grid. Use the words on the lines that Mission Control uses on its trace page, and read them there before the storyboard is final.
-The claim says "notices": show nothing that is stopped.
-**Check first, before this is worked out:** since 2026-11-10 the code also refuses a connection from a device of the house to a name that its own filter blocks (`ja4.rs:observe`), and
-no claim says so. So "It went there anyway." may be untrue on a device today. The claim and the code must agree before a film is made of this.
+**Words:** "A device asks for a blocked name." · "The answer is no." · "It has the address from somewhere else." · "The name can be read. Nothing inside is." ·
+"The connection is refused." · "Seen: this device tried another way." · "HTTP/3, or a hidden name, still gets through."
+**Techniques:** [`signal-journey`](../records/techniques/signal-journey.json), notes over the scene, [`mission-control-reveal`](../records/techniques/mission-control-reveal.json).
+**Ending:** A.
+**Never:** "cannot be bypassed", "blocks every way around", "blocks all ads", "keeps children safe".
+**Take care:** "tried to reach", never "went to": the connection did not come about. Show no answer that goes back to the device, because none is sent. The film has no graph and so
+no line. The limit is part of the claim, and the film shows it. Use the sentence of the page as it stands in My Network, and read it there before the storyboard is final.
+[Worked out](worked-the-side-door.md).
 
 ## 19 · Two routers in one house
 

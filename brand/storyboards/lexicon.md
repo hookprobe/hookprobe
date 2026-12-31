@@ -74,7 +74,7 @@ The brief asks for a shield that acts before the processor. That is not what hap
 |---|---|---|---|
 | The AI engine that inspects a payload | There is none. The detection is the floors: counting, comparing with signed lists, and measuring a rhythm | The floors and their questions. A film that must name the planner shows a thin grey ring and the word "Planned" | `planned-ai-planner` |
 | NAPSE | The name of the detection | The floors. A film does not need the name | — |
-| AEGIS | The reconciler. No claim describes it yet | Nothing, until a claim exists | — |
+| AEGIS | The reconciler. It applies a change of the internet settings as a trial, and takes it back if the connection breaks | The row that leads out of the house: it goes dark, a clock runs, and it lights up again without a hand, as in [scenario 22](scenarios-2.md#22--the-setting-that-undid-itself). A film does not need the name | `signed-settings` |
 | QSecBit | One score from recent alerts and their severity. It rises during an event and falls back afterwards | The number on the real page of Mission Control, with "Sample data". In the drawn field no dot takes the colour of a score | `health-score`, `os/kernel/kernel/src/mcstate.rs:band` |
 | A signature | The image, the rule packs, the settings and the threat lists are signed, and checked before use | One more question on a floor: "Signed?" Then "Yes", or the thing stays outside. No padlock, no wax seal, no chain. **New, needs a yes** | `signed-start`, `signed-rule-packs`, `signed-threat-lists` |
 | The record of an event | One entry in the sealed alert log | 24 white dots that lie down in a row with the earlier ones | `alerts-survive-power-cut`, `os/kernel/kernel/src/events.rs:Event` |
