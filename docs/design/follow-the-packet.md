@@ -1,6 +1,6 @@
 # Follow the packet: audit, gaps and proposal
 
-- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: thirteen passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375, #3378, #3388), and the fourteenth is the pass of 2026-12-31 on a ping and the Observe page. Nothing in `os/kernel` or `os/neuro` is changed.
+- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: fourteen passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375, #3378, #3388, #3401), and the fifteenth is the pass of 2026-12-31 on the Detect page. Nothing in `os/kernel` or `os/neuro` is changed.
 - **Date:** 2026-12-29. Written against `main` at `e76ad0221`.
 - **Governs:** the "Follow the packet" page (`/investigate/trace`). It extends [ADR 0089](../adr/0089-evidence-graph-and-service-contracts.md) and does not replace any part of it.
 - **Kernel work:** asked for separately in [follow-the-packet-kernel-request.md](follow-the-packet-kernel-request.md).
@@ -420,10 +420,33 @@ lookups of one name in one second share an id there; they stay two rows.
 What this does not say: a detection without a port is still joined to a ping to the same address, as Inferred and with "probably".
 The protocol of a detection (K2) would decide it. Not tried on a device: only an access point lists connections, and QEMU is none.
 
+**Fifteenth pass, 2026-12-31:** the Detect page, where the trace of a detection starts. Read in the page's own code, after the Observe
+page had shown the fault:
+
+- Detect reads its list again whenever the stream names a new detection, at most once a second (thirteenth pass). With each reading it
+  drew all its cards anew, up to 60 of them.
+- So on a device that keeps detecting, which is when an operator works on this page, a link that had the keyboard focus lost it with
+  every new detection. "Follow the packet" is one of those links.
+- The answer to "Was this right?" (ADR 0089 D6) takes two taps on a card. A new detection between the two threw the first away.
+
+| Where | Before | Now |
+|---|---|---|
+| Detect, a new detection | Every card drawn again; a link that had the keyboard focus lost it | The new card is added on top; the others stay, and a reading changes only their text |
+| Detect, "Was this right?" answered half | Thrown away by the next detection | Kept, and stored for its own detection |
+| Detect, a label that is being changed | Closed by the next reading | Kept, unless the label itself has changed on the device |
+
+A card is kept under the id of its detection (`store/rowKeys.ts`, which the Observe page uses too). heqk writes a label anew with every
+answer, so the card passes a label on only when it has changed. `OwnerLabel.tsx` is not changed.
+
+What this does not say: a card still moves down when a new one arrives, so a pointer that rests on a link can find another card under it;
+the page does not hold the list still. The note "Stored on this device" still goes with the reading that brings the stored label; the
+card then says what was marked, and when. Not tried on a device.
+
 **Changed outside the new files:** `obsLive.refetch` takes an optional row limit (default as before) and
 `detectLive` exports its read. Since the thirteenth pass `detectLive` reads the list for the stream only when the stream names something
 new, for every page that uses it, and `timing.ts` has the function that tells. Since the fourteenth pass the Observe page writes no port
-for a ping and keeps its rows through a reading. No API, ontology, kernel or `os/neuro` change.
+for a ping and keeps its rows through a reading. Since the fifteenth the Detect page keeps its cards through a reading, with
+`store/rowKeys.ts`, which is new. No API, ontology, kernel or `os/neuro` change.
 
 **Checks run on 2026-12-29 and 2026-12-30**
 
@@ -448,14 +471,20 @@ alone passed 16 times of 16, eight of them at once.
 
 Thirteenth pass (#3388): 790 browser checks and 24 live checks passed in CI, on the first run.
 
-Fourteenth pass, on the build host before its pull request: 135 unit tests and 790 browser checks passed; 10 more browser checks need a
-Python package that is missing there and run in CI. The new spec has 11 checks, and 5 of them fail against the code before.
+Fourteenth pass (#3401): 802 browser checks and 24 live checks passed in CI, on the first run. Its new spec has 11 checks, and 5 of
+them fail against the code before.
+
+Fifteenth pass, on the build host before its pull request: 140 unit tests and 805 browser checks passed; 10 more need a
+Python package that is missing there and run in CI.
+The new spec has 15 checks. Against the code before, 3 of them fail and the spec then stops, because the reasons it wants to press are
+gone. Alone it passed 16 times of 16, four at once.
+
 The live spec passes, 10 of 10, on a stand-in that answers and speaks like the kernel source; CI runs it against heqk on a pull request. No check here or in
 CI has a graph that holds a connection or a question: QEMU feeds it none. So the rows of the sixth, seventh and eighth pass, and the reading of
 `feed.since_s`, are tested with mocked answers only. That `/api/graph` carries `feed.since_s` on heqk is checked by the kernel's own test
 (`mc-e2e.sh`). The two readers of the ninth pass are tested against answers written from the kernel side's description, not against its code.
 
-The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162, the ninth 73 and the tenth 187. The eleventh and the twelfth change no page code; the thirteenth adds 103 and the fourteenth 221. The size of the shipping image with them has not been
+The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162, the ninth 73 and the tenth 187. The eleventh and the twelfth change no page code; the thirteenth adds 103, the fourteenth 221 and the fifteenth 241. The size of the shipping image with them has not been
 measured here; the kernel build in CI checks it against its limit. **The trace page has not been tried on a CM5.** The network
 history card has, on the incident page, by HomePods: it answered on five of five incidents (#3343).
 

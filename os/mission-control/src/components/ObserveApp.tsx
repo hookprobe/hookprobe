@@ -20,6 +20,7 @@ import { tlsClients, refetchTls } from '../store/tlsLive';
 import { incidents, startInvestigateLive } from '../store/investigateLive';
 import { incidentHref, traceHref } from '../store/routes';
 import { sourceText } from '../store/sourceName';
+import { byKey } from '../store/rowKeys';
 import AppShell from './AppShell';
 import Drawer from './Drawer';
 
@@ -107,10 +108,7 @@ const ObserveApp: Component = () => {
     return all().filter((e) => (src() === 'All' || e.src === src()) && (!needle || `${e.entity} ${e.sum} ${e.src}`.toLowerCase().includes(needle)));
   });
   /** The rows drawn, each under a key of its own: two lookups of one name in one second share an id. */
-  const rowByKey = createMemo(() => {
-    const seen = new Map<string, number>();
-    return new Map(shown().slice(0, 200).map((e): [string, Ev] => { const n = seen.get(e.id) ?? 0; seen.set(e.id, n + 1); return [n ? `${e.id}#${n}` : e.id, e]; }));
-  });
+  const rowByKey = createMemo(() => byKey(shown().slice(0, 200), (e) => e.id));
   const rowKeys = createMemo(() => [...rowByKey().keys()]);
 
   const toggleLive = () => {
