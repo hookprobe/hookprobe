@@ -230,14 +230,14 @@ study is in [the research note](../docs/research/motion-design-library-2026-12.m
 | **The brightest part lies on the subject** `subject` | The middle of the brightest fiftieth of a picture lies within 8 % of the picture's width from what the film watches | Read from every tenth picture, and from the first and the last one of each shot. The film says what it watches; where it does not, that is the lit dot |
 | **The dark is navy, not black** `dark` | At most 15 % of a picture is under 16 of 255 | Read from the same pictures |
 | **One warm thing, everything else cool** `warm` | Warm colours fill at most 5 % of a picture, and a third family of colours fills none of it: under 0.1 %. Warm is within 40 degrees of our amber on the colour wheel, cool within 45 degrees of our ground | The colour of every point that has one is counted, in the same pictures |
-| **The top of the scale is used, and nothing large burns out** `top` | In every shot the brightest point reaches 240 of 255, and at most 0.7 % of a picture is over 235 | Read from the same pictures |
+| **The top of the scale is used, and nothing large burns out** `top` | In every shot the brightest point reaches 240 of 255, and at most 0.7 % of a picture is over 235. A point is the mean of 5 by 5 points, so that grain does not count as light | Read from the same pictures. The brightest block of points is looked for, not the brightest single one |
 | **The lamp is never on the camera's side** `side` | Seen from above, the angle from the camera over the subject to a lamp is over 90 degrees, at the first and at the last picture of every shot | Computed from the scene, without drawing |
 | **Every light has one job, and the sky gives no light** `jobs` | Every lamp, wall and card has a job in its data, no lamp stands in the scene without one, and the sky is no brighter than 0.02 | Read from the scene and from `light` |
 | **Depth in three** `depth` | Somewhere in the film something soft stands in front and fills 2 % of a picture or more, and it is darker than what is sharp. Where 10 % of a picture or more is soft behind the subject, the sharp part has the stronger edges. Soft: the lens draws a point 1.0 % of the picture wide or more. Sharp: 0.25 % or less | A ray through each of 2300 places of a picture says how far away the thing there is, and the lens says how soft it draws it. The edges and the light are read from the drawn picture |
 | **Real things at their real size, and a long lens for a near view** `size` | A real board in the film matches the drawing of its maker within 1 %, and the lens is 50 mm or longer where the subject fills more than 33 % of the picture's width | The parts of the board are measured in the scene and compared with the numbers of the drawing in `tools/brand/film_board.py` |
 | **No perfect surface** `surface` | Every surface that fills more than 5 % of a picture has a shine that changes across it, and no edge sharper than 50 degrees | Read from the materials and the shapes of the scene |
 | **The camera never stands dead still** `rest` | While the camera stands for more than 0.3 s, something else changes | Read from the keys of the scene. The curve of the camera is asked by `step` of `craft` |
-| **Finishing in one order** `finish` | After the noise is taken out of a picture: a glow only around points that burn out, then soft dark corners, then grain last | The steps between the drawn picture and the file are read in their order |
+| **Finishing in one order** `finish` | After the noise is taken out of a picture: soft dark corners, then grain last. No glow: nothing of ours has a halo | The steps between the drawn picture and the file are read in their order, by the names of their nodes |
 | **The pace is planned and changes** `pace` | The shortest shot is at least 10 % shorter than the longest, and the peak of the film lies in or beside a shortest shot. A film says where its peak is; where it does not, a person looks | Read from the shots of the film |
 | **Every event has a sound** `sound` | Every moment that the film names has a sound of its own, no sound is played twice in the same way, and the loudest moment stays at -1.0 dB or under. Whether it sounds right, only a person can say | Read from the sounds that the film asks for, and from the finished sound |
 <!-- END GENERATED:motion-look -->
@@ -252,11 +252,29 @@ Four things are read more exactly than the proposal said them. "No third family 
 all. The brightest point has to reach 240 once in every shot and not in every picture: a soft picture has no point that bright. The lessons ask a camera to
 start faster than it stops; our camera curve is the operator's and is even on both sides, so that is not asked. And a film whose camera would stand at its
 end is allowed to end on the movement, as `craft` allows a cut: the rule against a camera that stands dead still and the rule for a last picture at rest
-cannot both be met by a slow glide.
+cannot both be met by a slow glide. A fifth came with the grain: the brightest point of a picture is the mean of five by five points, because grain lifts a single
+point of the lit dot to 242 and the rule would be met by grain alone.
 
-**Where the three films stand.** None of them meets all thirteen yet, so none of them is tested: they are proposed, and their pictures are not in the library.
-No surface of the device has a shine that changes across it, and no picture is finished after it is drawn: both wait for a look that the operator has to see
-as one still first. The rules about pictures say the rest, film by film, in the [decision](../docs/adr/0098-motion-library.md).
+**The look that the operator chose.** The operator saw a sheet of stills on 2026-12-31, today's picture, one with surfaces, and one with surfaces and a finishing,
+and chose the third: "Picture 3, build it". The operator then asked that it looks natural, "1:1"; we read that as: at full size, like the real thing and not
+like an effect. It is built into the stage of every film in a light, and its numbers are `surfaces` and `finishing` of `look` in
+[`motion.json`](motion.json):
+
+- **No surface is even.** The shine of a surface swings softly across it, as a hand or a cloth leaves it. Sheet metal has the fine lines of its rolling; moulded
+  parts and the satin lid of the processor have a fine grain; and an edge is rounded in the light, while the shape keeps its measure. Every dot of the field has
+  a smudge of its own.
+- **The pins of the board are tin.** In gold they turn olive under a navy light, and a film has one warm thing.
+- **A picture is finished as a lens and a sensor would.** The corners are up to 16 % darker, softly. Grain comes last: new in every picture, and the same
+  whenever a picture is drawn again.
+- **No glow.** The operator chose the picture without it, the brand has no halo, and the rule `finish` now refuses one.
+
+It is a small step, and the numbers say so: at full size the surfaces change a picture by under 1 of 255 on average, the corners and the grain by about 3. A
+person sees it in a cut-out at full size, not in a small picture. The pictures of the built look are within 0.3 of 255 of the one that the operator chose. With
+grain, a point of the lit dot is our amber on average and no longer point for point.
+
+**Where the three films stand.** In the look that the operator chose, [`map-to-table`](11-motion-library.md) breaks no rule that a program can ask, and is tested.
+Tested is not approved, and nobody has watched it as a film or heard its sound. The two other films are proposed: both open in the dark, and before their dot is lit,
+what is soft in front is brighter than what is sharp. The rules about pictures say the rest, film by film, in the [decision](../docs/adr/0098-motion-library.md).
 
 **What the numbers do not say**
 
@@ -399,7 +417,6 @@ These points still wait:
 | An amber ring that closes when a person decides | A film has to show that somebody decided. Around an event it is approved | — |
 | A film may see the grid from the side | A network has depth. It ends square | "It does not tilt" |
 | Light of the lit dot on the ground, in films | It shows that the dot matters to its neighbours | "No glow". It still has no halo, and none at rest |
-| A glow around a point that burns out, in a film that has to look real | The rule `finish` of `look` asks for it: a real lens spreads light that is too bright for it. It is not built. The operator sees one still with it and one without first | "No glow", and no halo |
 | Weight, and a sound for each thing one sees | The operator asked on 2026-12-29 for motion that feels natural, and for sound that is better aligned with it. These rules are our way to do it | — |
 | Raspberry for a hostile event | The operator asked for red. It is the colour that means critical already | Only a status in the product |
 | The sound | Until now there was none | "Until then: none" ([audit](06-audit-and-benchmark.md)) |

@@ -378,6 +378,34 @@ What the three films score, on every tenth picture and on the first and the last
 What a program still cannot say: whether a picture is beautiful, whether the pace feels right, and what the sound is like. And a rule that passes is not a look: a film can
 meet all thirteen and still be dull.
 
+### Surfaces and a finishing
+
+Two rules failed in every film with the device: no surface had a shine that changes across it, and no picture was finished after it was drawn. Both are a look, so they
+were tried outside the repository first, on three pictures of `map-to-table` at full size: the field, the near view of the board, and the last shot. One picture was
+compared with another point by point, and looked at in cut-outs at full size.
+
+| What was tried | How much it changes a picture, of 255 on average | What a person sees at full size |
+|---|---|---|
+| Surfaces: a satin lid, the lines of rolled sheet, the grain of moulded parts, rounded edges, pins in tin | 0.4 in the field and in the last shot, 0.9 in the near view | Soft clouds in the sheen of the lid; the pins are grey and no longer olive |
+| Soft dark corners and grain, on top of the surfaces | 2.9; with corners that were darker at first, 4.1 | A fine texture everywhere. The picture is less clean |
+| A glow around points that burn out | 0.01 near the device, 0.14 in the field | Nothing: under a tenth of a percent of a picture burns out |
+| A card behind the camera that is brighter in a band | 0.3 | Nothing. Not built |
+| Hairlines on the lid | | Scratches that read as dirt. Not built |
+
+A small picture of such a sheet fooled the eye once: a difference that we thought we saw was 0.3 of 255. So a look is compared with a number and in a cut-out at full
+size. The operator saw the sheet on 2026-12-31 and chose the third picture, with surfaces, corners and grain and without a glow, and then asked that it looks natural,
+"1:1". We read that as natural at full size, like the real thing and not like an effect.
+
+It is built into the stage, so every film in a light has it, and the numbers are `surfaces` and `finishing` of `look`. A picture of the built look is within 0.04 to 0.25
+of 255 of the picture that the operator chose. Grain is a number for every point of every picture, and the same number whenever that picture is drawn again: a film can
+still be drawn twice with the same result. What the grain does, measured on the near view: in the far dark a point is spread by 1.7 of 255 where it was 0.5, on the lid by
+1.3 where it was 0.6, and on the lit dot by 2.8 where it was 1.9. Where the dot faces us, nine by nine points are our amber within 0.3 of 255 on average; a single point
+is up to 4 away from it. An edge is rounded in the light only: the shapes keep the measures of the drawing.
+
+Asked again, `map-to-table` breaks no rule. The two other films both break one in their first seconds: before the dot is lit, what is soft in front is brighter than
+what is sharp. Tin pins took the third colour out of `device-at-night`. Its second shot still has nothing brighter than the dot, 239 of 255, so it breaks the rule about the top of
+the scale as before. Grain would have hidden that: a single point of the dot reads 242 with it. So the brightest point is now read as the mean of five by five points. It is our view, and nobody else's yet, that the larger gap to a photograph is now the model: its housings and chips are plain boxes without markings.
+
 ### One view
 
 A view decides how the light of a scene becomes the colours of a picture. We drew the same moments in three views, with the look that is gone. The finding holds for any light.
@@ -408,8 +436,8 @@ Measured on the operator's computer, on its graphics chip alone, because other p
   cannot say whether a picture is beautiful, and it cannot listen. The operator watched it on 2026-12-30 and said that it fits.
 - **The second shot is weaker than the first.** Its pool of light has a harder edge than in the films we learned from, and from further away less of the picture is soft.
 - **They are two scenes.** The dot field has plain round shapes, which light alone can carry. The device has a light of its own and, in the films in a light, the board of its
-  maker's drawing. It still has no markings and no tracks, and every surface of it has one even shine: the rule about surfaces says so in numbers.
-- **None of the three films in a light meets all thirteen rules of the look.** They are proposed again, and the two with the real board were not looked at as films by anybody.
+  maker's drawing. It still has no markings and no tracks. Its surfaces change now, but the check only asks whether a shine changes and an edge is rounded, not how good that looks.
+- **Two of the three films in a light still break a rule of the look,** in their first seconds. Nobody has watched any of the three as a film in the new look: we looked at stills.
 - **Rooms that look like photographs are out of reach this way.** In the sources they come from a model that makes pictures.
 - **The approved films are as they were.** Each of them in this light is another picture, and needs a new yes.
 - **Most of the sources were read in part.** Of the two galleries we took seven films apart. The course for money and the guide behind an e-mail address were not read.

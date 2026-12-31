@@ -349,6 +349,30 @@ class OurOwn(unittest.TestCase):
             self.assertTrue(r["name"].strip() and r["check"].strip(), r["id"])
             self.assertNotIn("{", film_craft.asked(r), r["id"])                       # every number of a rule is said in its sentence
         self.assertEqual(film_craft.look(ROOT), block)
+        self.assertEqual(next(r for r in block["rules"] if r["id"] == "finish")["value"], ["corners", "grain", "glow"])      # two steps in their order, and what is never there
+        self.assertEqual(next(r for r in block["rules"] if r["id"] == "top")["value"][3], 5)        # the brightest point is a block of points: grain is no light
+        self.assertIn('n["top"][3]', lint.read(ROOT, "tools/brand/film_look.py"))
+        skins, finishing = block["surfaces"]["skins"], block["finishing"]             # the picture that the operator chose, as numbers: every one has a job
+        self.assertTrue(block["surfaces"]["job"].strip() and finishing["job"].strip())
+        self.assertEqual(set(finishing) - {"job"}, {"corners", "grain"})              # nothing here adds light
+        for name, skin in {**skins, **{k: v for k, v in finishing.items() if k != "job"}}.items():
+            self.assertTrue(skin.get("is", skin.get("job", "")).strip(), name)
+        for name, skin in skins.items():
+            self.assertGreater(skin["smudge"], 0, name)                               # no surface has one even shine
+            self.assertFalse(skin.get("lines") and skin.get("grain"), name)           # a sheet has lines, a moulded part a grain
+        self.assertLessEqual(finishing["corners"]["less"], 0.2)
+        self.assertLessEqual(finishing["grain"]["swing"], 0.1)
+        light, board = lint.read(ROOT, "tools/brand/film_light.py"), lint.read(ROOT, "tools/brand/film_board.py")
+        stage = light.split("\nclass Night")[1].split("\ndef one_light")[0]
+        self.assertIn("self.finish()", stage.split("def cool")[0])                    # every film in a light is finished, and the review can read it
+        self.assertIn('craft.look()["finishing"]', stage)
+        self.assertIn('craft.look()["surfaces"]', stage)
+        self.assertNotIn("Glare", light)                                              # nothing of ours has a halo
+        self.assertEqual(sorted(set(re.findall(r'step\("([a-z ]+)"', stage))), ["corners", "grain", "grain of the dark"])
+        self.assertIn("m.materials.append(tin)", board.split('bpy.data.meshes.new("pins")')[1])      # the pins in tin: gold turns olive under a navy light
+        self.assertIn("s.worn(m, m.name)", board)
+        for name in ("lid", "metal", "tin", "gold", "chip", "solder mask", "part", "inside of the port", "copper under the mask", "a dot"):
+            self.assertIn(name, skins)                                                # every surface of the board and of the field has its numbers
         judge = lint.read(ROOT, "tools/brand/film_craft.py").split("\ndef looks")[1]
         self.assertEqual(re.findall(r"[<>]=? ?\d*\.\d+|[<>]=? ?\d{2,}\b", judge), [])      # no number of a rule is written into the judging
         shot = lambda a, b, lens=85.0: {"from": a, "to": b, "lens": lens, "fills": 0.5, "side": 170.0}
@@ -357,7 +381,7 @@ class OurOwn(unittest.TestCase):
         good = {"fps": 30, "lamps": {"without a job": [], "sky": 0.012}, "shots": [shot(0.0, 4.0), shot(4.0, 6.0)], "peak": 4.0,
                 "sizes": {"board": {"drawn": [68.0, 55.0], "built": [68.1, 55.1]}},
                 "surfaces": [{"surface": "metal", "fills": 0.4, "changes": True, "edge": 30.0}, {"surface": "lit", "fills": 0.01, "changes": False, "edge": 90.0}],
-                "finish": ["denoise", "glow", "corners", "grain"], "rests": [{"from": 5.0, "to": 6.0, "lives": True}, {"from": 1.0, "to": 1.2, "lives": False}],
+                "finish": ["denoise", "corners", "grain", "grain of the dark"], "rests": [{"from": 5.0, "to": 6.0, "lives": True}, {"from": 1.0, "to": 1.2, "lives": False}],
                 "sound": {"events": ["lit"], "cues": [{"play": "node", "on": "lit"}], "peak": -3.0}, "pictures": [pic(0, 1), pic(0, 120), pic(1, 121), pic(1, 180)]}
         rows = film_craft.looks(good, block)
         self.assertEqual([r[0] for r in rows], [r["name"] for r in block["rules"]])
@@ -380,7 +404,7 @@ class OurOwn(unittest.TestCase):
                             ({"shots": [shot(0.0, 4.0), {**shot(4.0, 6.0), "side": 80.0}]}, "side"), ({"lamps": {"sky": 0.5}}, "jobs"), ({"lamps": {"without a job": ["key"]}}, "jobs"),
                             ({"sizes": {"board": {"drawn": [68.0, 55.0], "built": [70.0, 55.0]}}}, "size"), ({"shots": [shot(0.0, 4.0), shot(4.0, 6.0, 35.0)]}, "size"),
                             ({"surfaces": [{"surface": "metal", "fills": 0.4, "changes": False, "edge": 30.0}]}, "surface"), ({"surfaces": [{"surface": "metal", "fills": 0.4, "changes": True, "edge": 90.0}]}, "surface"),
-                            ({"rests": [{"from": 5.0, "to": 6.0, "lives": False}]}, "rest"), ({"finish": []}, "finish"), ({"finish": ["grain", "glow", "corners"]}, "finish"),
+                            ({"rests": [{"from": 5.0, "to": 6.0, "lives": False}]}, "rest"), ({"finish": []}, "finish"), ({"finish": ["grain", "corners"]}, "finish"), ({"finish": ["glow", "corners", "grain"]}, "finish"),
                             ({"shots": [shot(0.0, 3.0), shot(3.0, 6.0)]}, "pace"), ({"peak": 1.0}, "pace"), ({"sound": {"cues": []}}, "sound"), ({"sound": {"peak": -0.2}}, "sound"),
                             ({"sound": {"cues": [{"play": "node", "on": "lit"}, {"play": "node", "on": "lit"}]}}, "sound")):
             self.assertEqual(broken(**fault), [rule], fault)
@@ -414,8 +438,32 @@ class OurOwn(unittest.TestCase):
                 w.setnchannels(2), w.setsampwidth(2), w.setframerate(48000)
                 w.writeframes(b"".join(int(v).to_bytes(2, "little", signed=True) for v in (0, 0, 16384, -100, -8192, 50)))
             self.assertEqual(library.loud(os.path.join(tmp, "s.wav")), -6.02)
-        for name in ("one-light-at-night", "device-at-night", "map-to-table"):        # none of the three meets all thirteen yet, and says so
-            self.assertEqual((te.load(ROOT)[name]["state"], "tested" in te.load(ROOT)[name]), ("proposed", False), name)
+        films = te.load(ROOT)                                                         # one film meets every rule that a program can ask. Two open in the dark, and say so
+        self.assertEqual({n: (films[n]["state"], "tested" in films[n]) for n in ("one-light-at-night", "device-at-night", "map-to-table")},
+                         {"one-light-at-night": ("proposed", False), "device-at-night": ("proposed", False), "map-to-table": ("tested", True)})
+        for name in ("one-light-at-night", "device-at-night"):
+            self.assertIn("It is proposed and not tested", films[name]["checks"][-1], name)
+        self.assertIn("Nobody has watched it as a film", films["map-to-table"]["tested"]["seen"])
+        for name in ("one-light-at-night", "device-at-night", "map-to-table"):        # what a checksum does not hold is said where a reader looks
+            self.assertTrue(any("checksum" in c and "brand/motion.json" in c for c in films[name]["checks"]), name)
+
+    def test_going_on_keeps_only_pictures_of_the_same_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work, mark = os.path.join(tmp, "work", "one"), os.path.join(tmp, "work", "one", "code.txt")
+            picture = os.path.join(work, "0001.png")
+            self.assertTrue(library.begin(work, "a", True))             # nothing is there yet: going on begins
+            pathlib.Path(picture).write_text("drawn by a")
+            self.assertTrue(library.begin(work, "a", True))             # the same code: its pictures stay
+            self.assertTrue(os.path.isfile(picture))
+            self.assertFalse(library.begin(work, "b", True))            # other code: refused, and nothing is touched
+            self.assertTrue(os.path.isfile(picture))
+            self.assertEqual(pathlib.Path(mark).read_text(), "a")
+            os.remove(mark)
+            self.assertFalse(library.begin(work, "a", True))            # nobody knows which code drew them
+            self.assertTrue(library.begin(work, "b", False))            # from the start: the old pictures go
+            self.assertFalse(os.path.isfile(picture))
+            self.assertEqual(pathlib.Path(mark).read_text(), "b")
+        self.assertIn("if not begin(work, te.code(root, ex), go_on):", lint.read(ROOT, "tools/brand/library.py"))
 
     def test_a_cut_is_asked_for_its_speed(self):
         """A film may be cut. The review does not take the cut for a movement, and asks whether the camera moved when it came."""

@@ -212,12 +212,15 @@ def picture(s, f, path, n):
     light = a @ LUMA
     ys, xs = np.nonzero(light >= np.quantile(light, 0.98))
     top, low = a.max(2), a.min(2)
+    k = int(n["top"][3])                                 # the brightest point is a block of points: grain lifts a single one, and that is no light
+    held = np.cumsum(np.cumsum(np.pad(top, ((1, 0), (1, 0))), 0), 1)
+    most = float(((held[k:, k:] - held[:-k, k:] - held[k:, :-k] + held[:-k, :-k]) / (k * k)).max())
     coloured = (np.where(top > 0, (top - low) / np.maximum(top, 1e-6), 0) > 0.25) & (top > n["dark"][0] / 255)
     turn = (np.degrees(np.arctan2(math.sqrt(3) * (a[..., 1] - a[..., 2]), 2 * a[..., 0] - a[..., 1] - a[..., 2])) + 360) % 360
     near = lambda to, by: np.abs((turn - to + 180) % 360 - 180) <= by
     warm, cool = coloured & near(hue(s.LIT), n["warm"][2]), coloured & near(hue(s.GROUND), n["warm"][3])
     out = {"picture": f, "away": round(float(math.hypot(xs.mean() - x * w / s.w, ys.mean() - y * h / s.h)) / w, 4), "dark": round(float((top < n["dark"][0] / 255).mean()), 4),
-           "warm": round(float(warm.mean()), 4), "third": round(float((coloured & ~warm & ~cool).mean()), 4), "top": int(round(float(top.max()) * 255)), "burnt": round(float((low > n["top"][1] / 255).mean()), 4)}
+           "warm": round(float(warm.mean()), 4), "third": round(float((coloured & ~warm & ~cool).mean()), 4), "top": math.floor(most * 255 + 1e-4), "burnt": round(float((low > n["top"][1] / 255).mean()), 4)}
     far, soft, _, sharp, _ = cast(s, f)
     down = far.shape[0]
     cell = lambda v: v[:h // down * down, :w // GRID * GRID].reshape(down, h // down, GRID, w // GRID)

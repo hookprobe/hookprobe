@@ -153,12 +153,12 @@ def looks(f, block):
     rows["surface"] = (said(even) or "every large surface changes, and no edge is a knife", not even)
     dead = [f"{r['from']:.1f} to {r['to']:.1f} s" for r in f["rests"] if r["to"] - r["from"] > n["rest"][0] + 1e-9 and not r["lives"]]
     rows["rest"] = (("it stands from " + said(dead) + ", and nothing else changes") if dead else "it never stands for long while nothing else changes", not dead)
-    done, at = f["finish"], -1
-    for step in n["finish"]:
+    done, at, (*steps, never) = f["finish"], -1, n["finish"]
+    for step in steps:
         at = done.index(step, at + 1) if step in done[at + 1:] else None
         if at is None:
             break
-    rows["finish"] = (", then ".join(done) if done else "the picture goes out as it is drawn: none of the steps is there", at is not None)
+    rows["finish"] = ((", then ".join(done) if done else "the picture goes out as it is drawn: none of the steps is there") + (f"; a {never} is in it" if never in done else ""), at is not None and never not in done)
     lengths = [s["to"] - s["from"] for s in f["shots"]]
     if len(lengths) < 2:
         rows["pace"] = ("one shot", True)

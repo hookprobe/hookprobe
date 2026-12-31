@@ -161,6 +161,26 @@ they looked like the first draft, and then that they did not like the look. The 
    Two rules fail in every film with the device and say what comes next: no surface has a shine that changes across it, and no picture is finished after it is drawn. Both are a look,
    and the operator sees one still of a look before it is built.
 12. **Nothing is approved by this.** `light` and `look` are proposed, and the approval of an entry is a decision of its own.
+13. **The look is picture 3 of a sheet of stills: surfaces that are not even, soft dark corners and grain, and no glow.** Two rules failed in every film with the device and said
+   what came next, and the operator saw one sheet before anything was built: today's picture, one with surfaces, and one with surfaces and a finishing. The operator chose the third
+   on 2026-12-31 ("Picture 3, build it") and then asked that it looks natural, "1:1". We read that as: natural at full size, like the real thing and not like an effect. It is built
+   into the stage of every film in a light (`worn` and `finish` in [`film_light.py`](../../tools/brand/film_light.py)), and its numbers are `surfaces` and `finishing` of `look`:
+
+   - The shine of a surface swings softly across it. Sheet metal has the fine lines of its rolling, moulded parts and the satin lid of the processor have a fine grain, and an edge
+     is rounded in the light while every shape keeps its measure. Every dot of the field has a smudge of its own.
+   - The pins of the board are tin. In gold they are olive under a navy light: a third family of colours, where a film has one warm thing.
+   - The corners of a picture are up to 16 % darker, softly. Grain comes last: a point goes up to 3.5 % of its own light up or down, new in every picture and the same whenever a
+     picture is drawn again, so a film can still be drawn twice with the same result.
+   - **No glow.** The operator chose the picture without it, and the brand has no halo. The rule `finish` asks for the corners and then the grain, and now refuses a glow. Measured,
+     a glow changed a picture by 0.01 to 0.14 of 255, because almost nothing in our pictures burns out.
+
+   It is a small step, and the numbers say so. At full size the surfaces change a picture by under 1 of 255 on average, the corners and the grain by about 3. A graded card behind the
+   camera changed 0.3 and is not built; hairlines on the lid read as dirt at full size and are not built. The built pictures are within 0.3 of 255 of the ones that the operator chose.
+   With grain, a point of the lit dot is our amber on average and no longer point for point: its spread grows from about 2 of 255 to about 3.
+   One rule is read differently because of the grain. A single point of the dot now reads up to 242, and the rule that asks for 240 once in every shot would be met by grain alone. So
+   the brightest point of a picture is the mean of five by five points. That is the stricter reading, and `device-at-night` breaks that rule in its second shot as it did before.
+   This is not the look that the operator stopped on 2026-12-30. That one changed the way of drawing and left the lamps as they were; this one lies on the light that the operator
+   accepted, and was chosen from stills.
 
 ## Open for the operator
 
@@ -178,8 +198,17 @@ they looked like the first draft, and then that they did not like the look. The 
 8. **A course about light that costs money,** and a guide that asks for an e-mail address. The operator named both as sources. Nothing was bought and no address was given: both are the operator's to decide.
 9. **How the back of the housing of the network ports looks, nobody here has seen.** The real board repaired the black block: the housing is metal, and it mirrors the navy card. No photo of
    the maker shows its back, so it is drawn as plain metal. A photo of our own bench device would say.
-10. **A glow around a point that burns out.** The rule `finish` of `look` asks for it, and the brand says "no glow". It is not built. The operator sees one still with it and one without.
-11. **The brightest point of a picture, and our amber.** The rule `top` asks for 240 of 255 once in every shot. Our amber is 238 at its brightest, a drawn dot measures 239, and the light asks
-   that the dot is the brightest thing. A shot of the device in which nothing but the dot shines misses the rule by one step. Either the number becomes 239, or a line of light on metal
-   may be brighter than the dot.
-12. **The pins of the board are gold, and in navy light gold is olive:** a third family of colours, on a quarter of a percent of a picture. Pins in tin are as true to such a board, and are grey.
+10. **The brightest point of a picture, and our amber.** The rule `top` asks for 240 of 255 once in every shot. Our amber is 238 at its brightest, a drawn dot measures 239, and the light asks
+   that the dot is the brightest thing. A shot of the device in which nothing but the dot shines misses the rule by one step: the second shot of `device-at-night`. Either the number becomes
+   239, or a line of light on metal may be brighter than the dot. Grain does not settle it: with grain a single point of the dot reads 242, so the rule reads a block of points now.
+11. **Two films open in the dark, and the rule about depth fails there.** Before their dot is lit, the sharp place of `device-at-night` and of `one-light-at-night` has less light than
+   what is soft in front of it. The dark opening is meant: the light answers when the dot arrives. Either the rule is read from the moment at which the watched thing is lit, or the
+   openings get a darker foreground, which is a change of the picture and starts with a still of each. Until then both films are proposed.
+12. **What a checksum holds.** A review by the software factory on 2026-12-31 found that a technique stays tested when its light has changed: the checksum holds the file of the
+   example and the kit, and not the numbers of `brand/motion.json` that a film is drawn with, nor the files that its file imports. For a film in a light these are most of the
+   picture. The proposal: the checksum also holds those files and those blocks, every technique is drawn again, and an approved one keeps its state only when its strip is the same as
+   the one on file. That touches every approved record, so it waits for the operator. Until then the record of a film in a light says in its checks what its checksum does not hold.
+13. **How much of the real board is drawn.** The board has the measures of its maker's drawing, and its housings and chips are plain shapes without tracks or markings. In our view
+   that is now the larger distance to a photograph. More can be drawn from the same drawing, by us. The maker's own model in three dimensions would be exact. Its page for the board
+   offers one as a file of 3.1 MB (`CM5-DUAL-ETH-MINI-3D.zip`, read on 2026-12-31) and names no licence for it. We have not fetched it: whether we may draw films from it is a
+   question for its maker first.

@@ -199,15 +199,28 @@ def unmet(root, facts):
     return [f"{what}: {rule}. Found: {found}" for what, rule, found, good in film_craft.looks(facts["look"], film_craft.look(root)) if good is False]
 
 
+def begin(work, code, go_on):
+    """Make the work folder of a drawing ready. Going on keeps the pictures of a run that broke off, and only when the code that drew them is
+    today's: the checksum of a run lies in its folder. -> False: the pictures there are of other code, or nobody knows of which. Nothing is touched then."""
+    mark = os.path.join(work, "code.txt")
+    if go_on and os.path.isdir(work):
+        if not os.path.isfile(mark) or pathlib.Path(mark).read_text(encoding="utf-8") != str(code):
+            return False
+    else:
+        shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(work, exist_ok=True)
+    pathlib.Path(mark).write_text(str(code), encoding="utf-8")
+    return True
+
+
 def draw(root, name, ex, browser, blend, fonts, go_on=False, at=None):
     """-> the film, seconds of drawing, how far its strip is from the one on file, and what was measured of its look. With `at`, only the pictures
     at these seconds, side by side. An example that names a `light` of motion.json is drawn in that light, at the size that the light says. It may
     be cut into a second one, `then`. Such a film is measured against the rules of `look` while its pictures are there."""
     out = os.path.join(root, OUT)
     work = os.path.join(out, "work", name)
-    if not go_on:
-        shutil.rmtree(work, ignore_errors=True)
-    os.makedirs(work, exist_ok=True)
+    if not begin(work, te.code(root, ex), go_on):
+        raise SystemExit(f"{name}: the pictures in {os.path.relpath(work, root)} were drawn by other code than today's, or nobody knows by which. Draw the film from its start, without --go-on")
     job = task(root, name, ex, browser, fonts, work)
     job.update(save=os.path.join(out, name + ".blend"))
     mix = studio.read(os.path.join(root, "brand", "motion.json"))

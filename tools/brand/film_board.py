@@ -8,6 +8,10 @@ photos (CM5-DUAL-ETH-MINI, read on 2026-12-31): one metal housing for both netwo
 buttons, two small plugs and the row of 40 pins. Our colours, no lettering and no maker's mark. The back of the network housing is
 plain metal: the maker's photos do not show it. A film that the operator approved keeps the device of film_journey.py as it is.
 
+Its surfaces are those of things that were made and handled (`surfaces` of `look` in brand/motion.json, through the stage): the lid
+of the processor is satin and a surface of its own, sheet metal has the lines of its rolling, moulded parts a fine grain. The pins
+are drawn in tin: in gold they turn olive under a navy light, and a film has one warm thing.
+
     real(s)             after it the stage holds the real board. Returns the names of the device, as s.device() does
     mirror(s, card)     a navy card behind the camera: what metal that faces the camera mirrors
     built()             what the drawing says and what stands in the scene, for the review
@@ -150,8 +154,14 @@ def real(s):
             faces += [(i + j, i + (j + 1) % 4, i + 4 + (j + 1) % 4, i + 4 + j) for j in range(4)] + [(i + 4 + j, i + 4 + (j + 1) % 4, i + 8 + (j + 1) % 4, i + 8 + j) for j in range(4)] + [(i + 8, i + 9, i + 10, i + 11)]
     m = bpy.data.meshes.new("pins")
     m.from_pydata(points, [], faces)
-    m.materials.append(gold)
+    m.materials.append(tin)
     s.add("pins", m)
+
+    satin = steel.copy()                                 # the lid of the processor is satin, not rolled sheet: a surface of its own
+    satin.name = "lid"
+    bpy.data.objects["processor"].data.materials[0] = satin
+    for m in (satin, steel, tin, gold, chip, mask, dark, grey, space["copper"]):
+        s.worn(m, m.name)
     return space
 
 
