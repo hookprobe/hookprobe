@@ -1,0 +1,14 @@
+{
+  "id": "holds-with-time-left",
+  "state": "review",
+  "claim": "Mission Control lists every device you isolate and every address you hold, with the time left.",
+  "status": "Tested in QEMU",
+  "evidence": [
+    {"file": "os/kernel/tools/mc-e2e.sh", "ref": "active actions show time left; the audit log records accepted AND refused attempts", "shows": "qemu"},
+    {"file": "os/mission-control/src/components/App.tsx", "ref": "Protective actions in force", "shows": "code"},
+    {"file": "os/kernel/kernel/src/actions.rs", "ref": "pub fn for_each", "shows": "code"}
+  ],
+  "checked": "2026-12-31",
+  "never": ["every action in force", "every limited device", "blocks forever"],
+  "about": "Mission Control"
+}
