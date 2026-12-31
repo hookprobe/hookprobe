@@ -143,3 +143,36 @@ fn what_was_asked_is_kept_to_compare_with_what_the_health_states() {
     node.command(2, Order::SelfTest).unwrap();
     assert_eq!(node.wanted(), Wanted { band_plan: Some(2), gain_mode: Some(1) });
 }
+
+#[test]
+fn every_time_source_reads_back_as_itself_under_its_own_number() {
+    for (n, source) in [TimeSource::Rtc, TimeSource::Sntp, TimeSource::Ptp, TimeSource::Gnss].into_iter().enumerate() {
+        let order = Order::Time { echo_seq: u64::MAX, wall_us: NOON, uncertainty_us: 1, source };
+        let (bytes, len) = written(order, 1);
+        assert_eq!((bytes[HEADER_LEN + 20], decode(&bytes[..len]).map(|c| c.order)), (n as u8 + 1, Ok(order)));
+    }
+}
+
+/// The two-byte fields lie next to the high bytes of others.
+#[test]
+fn a_two_byte_field_is_read_from_both_its_bytes_and_no_other() {
+    let (bytes, len) = written(Order::Restart, 0xF0E0_D0C0_B0A0_9080);
+    assert_eq!(decode(&bytes[..len]).map(|c| c.header.seq), Ok(0xF0E0_D0C0_B0A0_9080), "the byte before the length is not zero");
+    for (at, field) in [(20, Field::Length), (21, Field::Length), (22, Field::Reserved), (23, Field::Reserved)] {
+        let mut wrong = bytes;
+        wrong[at] = 1;
+        assert_eq!(decode(&wrong[..len]), Err(Refusal::Malformed(field)), "byte {at}");
+    }
+}
+
+#[test]
+fn a_datagram_of_the_greatest_length_is_read_and_one_byte_more_is_not() {
+    assert_eq!((MAX_COMMAND, MAX_DATAGRAM), (64, 128));
+    let (bytes, _) = written(Order::GainMode { mode: 2 }, 1);
+    let mut later = [0u8; MAX_DATAGRAM + 1];
+    later[..bytes.len()].copy_from_slice(&bytes);
+    later[1] = MINOR + 1;
+    later[20] = (MAX_DATAGRAM - HEADER_LEN) as u8;
+    assert_eq!(decode(&later[..MAX_DATAGRAM]).map(|c| c.order), Ok(Order::GainMode { mode: 2 }));
+    assert_eq!(decode(&later), Err(Refusal::TooLarge { len: MAX_DATAGRAM + 1 }));
+}
