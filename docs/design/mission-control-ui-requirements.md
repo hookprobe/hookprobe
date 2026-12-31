@@ -297,8 +297,8 @@ Color is never the only signal. Every status pairs a color with a word and an ic
 
 **Shape and motion**
 
-- **Radii:** 4 px (chips), 8 px (cards, the default), 12 px (large panels and sheets). Spacing steps are 4 and 8 px, with a 16 px default gap.
-- **Glow:** one token, `--hp-shadow-glow`, and it means live. The score and healthy states do not glow.
+- **Radii:** 4 px (controls and badges), round (chips), 8 px (cards, the default), 12 px (large panels and sheets). Spacing steps are 4 and 8 px, with a 16 px default gap.
+- **Glow:** one token, `--hp-shadow-glow`: it says alert, on one element per view at most. The score and healthy states do not glow.
 - **Motion:** counters, threat pulse and heartbeat are "living, not refreshing." Everything degrades to static under `prefers-reduced-motion`.
 
 **Core component inventory**

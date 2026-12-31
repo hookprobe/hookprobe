@@ -69,7 +69,7 @@ The diagonal of the piece sets everything, so a new format needs no new decision
 | Headline | Letters of 5 % or more | Top left. One size, one colour, 4 lines at most |
 <!-- END GENERATED:layout -->
 
-- **Pieces that differ** stand under `free` in `channels.json`, each with its reason. The 5 % edge is for a new format: a piece in the tables keeps its own, which its platform or its paper sets.
+- **Pieces that differ** stand under `free` in `channels.json`, each with its reason. The 5 % edge is for a new format: a piece in the tables keeps the edge that its row gives.
 - **A picture and words stand side by side.** The words and the logo stand on Jet Black or white, never on the picture. If there is no room, crop the picture and keep
   what matters in it. Over film, the words stand in a plain Jet Black box, like the [name line](templates/video.html#lower-third). No gradient and no shadow helps them.
 

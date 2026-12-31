@@ -233,7 +233,7 @@ Build the right-hand column only when its trigger has happened.
 | Many people | GitHub roles | More than five people edit at the same time | Owners per folder |
 | Languages | English only | The first approved page in a second language | `language` in a record; one record per language, linked by `translates` |
 | Brand variants | None | A partner contract asks for one | A token layer on top of ours, never a copy |
-| Large files | Git | The first master over 5 MB | A file store; the record keeps the checksum |
+| Large files | Git | The first master over 5 MB | The storage that ADR 0091 names in point 4; the record keeps the checksum |
 | An editor for people who do not use git | None | Two such people work here each week | A form in the website's admin console that opens a pull request |
 | Proof for an auditor | Git history and factory traces | A customer asks | An export of records with their pull requests |
 | Backup | Every clone; the website's own backups | - | - |

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Visual identity
 
-The tables here are generated: the values from `tokens.json`, and right and wrong from `rules.json`. To change one, change it there.
+The tables here are generated from `tokens.json`, `rules.json` and `tools/brand/build.py`. To change a value, change it there.
 
 ## Logo
 
@@ -19,7 +19,7 @@ The tables here are generated: the values from `tokens.json`, and right and wron
 
 - **Clear space:** the height of the "H" on every side. For the emblem alone, a quarter of its width.
 - **Print minimum:** 30 mm for the logo, 6 mm for the emblem.
-- **Place it** top left on a page, bottom left on a card or a post, or centred on a cover. Once per view.
+- **Place it** top left on a page, bottom left on a social card or a post, or centred on a cover. Once per view.
 - **Never** recolour it, stretch it, rotate it, outline it, add a glow or gradient, set it on a busy picture, retype the
   letters in a font, or use the emblem as a bullet or pattern.
 - **The metal pin** is the one exception: gold lines on Jet Black enamel, because gold is its metal. On its card the pin
@@ -513,7 +513,7 @@ Bars start at zero. No pie chart with more than two slices.
 
 ## Moving Mission Control to these tokens
 
-Mission Control loads `dist/tokens.css` and then `dist/legacy-bridge.css` since 2026-12-28, so its old names carry the new values. What is left is to rename them.
+Mission Control has loaded `dist/tokens.css` and then `dist/legacy-bridge.css` since 2026-12-28, so its old names carry the new values. What is left is to rename them.
 
 <!-- BEGIN GENERATED:bridge -->
 | Old name | Value before | Becomes | New value (dark) | Change |

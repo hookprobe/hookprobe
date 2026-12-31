@@ -167,7 +167,7 @@ def gen_tokens_css(t: tk.Tokens) -> str:
            "@media (prefers-contrast: more) {\n", more(first, ":root,\n  "), more(other), "}\n\n",
            "@media print {\n", block(":root,\n  [data-theme]", light + [("color-scheme", "light")], "  "), "}\n\n",
            "@media (prefers-reduced-motion: reduce) {\n",
-           block(":root", [(t.css_var(p), "0ms") for p in t.index if p.startswith("motion.duration.") and p != "motion.duration.instant"], "  "),
+           block(":root", [(t.css_var(p), "0ms") for p in t.index if p.startswith(("motion.duration.", "motion.transition.")) and p != "motion.duration.instant"], "  "),
            "}\n"]
     return "".join(out)
 

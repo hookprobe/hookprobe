@@ -184,27 +184,36 @@ class SaidTwice(unittest.TestCase):
     """A chapter may repeat a number that the data or a program holds, and it must be the same one. Each of these had drifted by 2026-12-31."""
     NUMBER = {w: n for n, w in enumerate(("zero", "one", "two", "three", "four", "five", "six", "seven", "eight"))}
 
+    def numbers(self, where, text, says):
+        """The numbers in the one sentence that the pattern finds. A line may break anywhere in it."""
+        found = re.search(says, " ".join(text.split()))
+        self.assertIsNotNone(found, f"{where} has no sentence like \"{says}\". If it was reworded, change the pattern in this test")
+        return [int(n) if n.isdigit() else self.NUMBER.get(n.lower(), n) for n in found.groups()]
+
     def test_a_number_that_a_chapter_repeats_is_the_one_we_use(self):
         rule = {c["name"]: c for c in RULES["contexts"]}
-        site, social = rule["Marketing site and campaigns"]["length"], rule["Social and community"]["rules"]
-        hero = next(x["right"] for x in RULES["scenarios"] if x["situation"] == "A hero section")
-        series = sum(k.startswith("series-") for k in TREE["color"]["light"]["data"])
-        top = int(re.search(r"headline of up to (\d+) words", hero)[1])
-        tags = self.NUMBER[re.search(r"(\w+) hashtags at most", social)[1]]
-        self.assertEqual([int(n) for n in re.search(r"Headline (\d+) words, (\d+) at the top", site).groups()], [make.HEADLINE_WORDS, top])
-        for path, says, held in (("brand/09-channels.md", r"(\w+) hashtags at most", [tags]),
-                                 ("brand/03-visual-identity.md", r"series colours in order, and stop at (\w+)", [series]),
-                                 ("DESIGN.md", r"\*\*Charts\*\* use series 1 to (\d+)", [series]),
-                                 ("DESIGN.md", r"headline has at most (\d+) words, (\d+) at the top of a web page", [make.HEADLINE_WORDS, top]),
-                                 ("brand/04-applications.md", r"\*\*Top of a page:\*\*.*headline of up to (\d+) words", [top]),
-                                 ("brand/golden-tests.md", r"one headline of up to (\d+) words", [top]),
-                                 ("brand/04-applications.md", r"\*\*Social card:\*\* (\d+) x (\d+)px, with text inside an (\d+)px margin. Headline up to (\d+) words",
+        hero = next((x["right"] for x in RULES["scenarios"] if x["situation"] == "A hero section"), "")
+        top = self.numbers("rules.json", hero, r"headline of up to (\w+) words")
+        tags = self.numbers("rules.json", rule["Social and community"]["rules"], r"(\w+) hashtags at most")
+        self.assertEqual(self.numbers("rules.json", rule["Marketing site and campaigns"]["length"], r"Headline (\w+) words, (\w+) at the top"), [make.HEADLINE_WORDS] + top)
+        series = [sum(k.startswith("series-") for k in TREE["color"]["light"]["data"])]
+        for path, says, held in (("brand/09-channels.md", r"(\w+) hashtags at most", tags),
+                                 ("brand/03-visual-identity.md", r"series colours in order, and stop at (\w+)", series),
+                                 ("DESIGN.md", r"\*\*Charts\*\* use series 1 to (\w+)", series),
+                                 ("DESIGN.md", r"headline has at most (\w+) words, (\w+) at the top of a web page", [make.HEADLINE_WORDS] + top),
+                                 ("brand/04-applications.md", r"\*\*Top of a page:\*\*[^*]*headline of up to (\w+) words", top),
+                                 ("brand/golden-tests.md", r"one headline of up to (\w+) words", top),
+                                 ("brand/04-applications.md", r"\*\*Social card:\*\* (\d+) x (\d+)px, with text inside an? (\d+)px margin\. Headline up to (\w+) words",
                                   [make.CARD_W, make.CARD_H, make.CARD_MARGIN, make.HEADLINE_WORDS])):
-            with open(os.path.join(ROOT, path), encoding="utf-8") as fh:
-                found = re.search(says, fh.read())
-            with self.subTest(path=path, says=says):
-                self.assertIsNotNone(found, "the sentence is gone: take it out of this test, or put it back")
-                self.assertEqual([self.NUMBER.get(n) if n.isalpha() else int(n) for n in found.groups()], held)
+            with self.subTest(path=path, says=says), open(os.path.join(ROOT, path), encoding="utf-8") as fh:
+                self.assertEqual(self.numbers(path, fh.read(), says), held)
+
+    def test_a_reader_who_asks_for_less_motion_gets_none(self):
+        css = build.gen_tokens_css(tk.Tokens(TREE))
+        always, less = css.split("@media (prefers-reduced-motion: reduce)")
+        names = set(re.findall(r"(--hp-motion-(?:duration|transition)-[\w-]+):", always)) - {"--hp-motion-duration-instant"}
+        self.assertGreater(len(names), 8)
+        self.assertEqual({n: "0ms" for n in names}, dict(re.findall(r"(--hp-motion-[\w-]+): ([^;]+);", less)))
 
 
 class Logo(unittest.TestCase):
