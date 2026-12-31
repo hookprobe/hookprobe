@@ -139,8 +139,9 @@ Labels in the picture, four words at most each:
   on gets small and dark and is gone, as the lexicon has it for a frame that is not passed on, without a ring.
 - **Mission Control counts as the house.** A device with "Internet only" cannot open Mission Control, and one with "Local only" can. The film does not show it. A film that does
   must show it this way round.
-- **What does not pass the device is not ruled by it.** Two devices on the same cable behind a switch reach each other directly. Ask the kernel side how far "Local only" and
-  "Internet only" hold for such a pair, before a film shows two wired devices. The four in this film are on Wi-Fi.
+- **What does not pass the device is not ruled by it.** Two devices on one cable behind a switch of their own reach each other directly. What they send each other never reaches
+  the device, so none of the four kinds holds between them. The kinds hold for everything that passes the device: the internet, the Wi-Fi side, the management side, and the device
+  itself (the kernel side, 2026-12-31). The four in this film are on Wi-Fi. A film with two wired devices must not show a kind between them.
 - **An isolation that the owner sets for a time** puts a device into Quarantine, whatever its kind (`devpolicy.rs:check`). It is not mixed in here.
 - **What was proven.** In QEMU. On hardware the rules have not been run yet, and the mark in the corner says so.
 - **The page** is photographed with made-up devices, and "Sample data" stands in the corner. Read the page for its route and its real rows before the rough film.

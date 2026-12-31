@@ -131,8 +131,10 @@ Labels in the picture, four words at most each:
   (`el0srv.rs:BACKOFF_MS`). The row that waits at the door in the film stands for that. A message that takes too long is treated as a fault as well.
 - **The room is not empty of secrets.** The part that reads a Wi-Fi sign-in handles keys. The scenario said the room has "nothing to steal", and it is corrected: the film says
   that the reader has none of the kernel's rights, and it says nothing about what is in the room.
-- **What happens to the crooked message.** It gets no note. What that means differs by kind: a question for a name that cannot be read is passed on without being checked, as a
-  broken one always was. The film does not show where the crooked row goes. Ask the kernel side before a film does.
+- **What happens to the crooked message.** The reader starts again, and the message counts as one that could not be read. What follows depends on what it was (the kernel
+  side, 2026-12-31). A question for a name is passed on without having been looked at, so a fault never cuts the internet. A request for an address gets no answer, and the device
+  at home asks again. A step of a Wi-Fi sign-in is refused, and the device at home begins its sign-in again. So "passes on unread" is true of names only. The film does not show
+  where the crooked row goes, and a film that does must say which of the three it is.
 - **It shows a fault. It does not show an attack that fails.** Nothing here says that a certain attack is stopped, and the crooked row is white, not Raspberry.
 - **"Everything else kept running"** is what the design is for, and the device proves it at every start: its own test makes the reader fault once, on purpose, and goes on
   (`lansvc.rs:selftest`). A fault caused by a message from outside was not made on hardware for a film to quote.
