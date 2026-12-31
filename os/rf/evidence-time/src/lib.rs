@@ -681,6 +681,12 @@ mod tests {
         assert_eq!(Condition::Unsynchronised.name(), "sensor clock unsynchronised");
         c.offer(late, sntp(NOON + 2_300 * SECOND, 20_000)).unwrap();
         assert_eq!(c.condition(late), None);
+        // a bound of exactly the limit is within it
+        for (limit_us, within) in [(250_024, true), (250_023, false)] {
+            let mut c = Clock::new(Config { limit_us, ..CFG }).unwrap();
+            c.offer(10 * SECOND, sntp(NOON, 20_000)).unwrap();
+            assert_eq!(c.condition(late).is_none(), within, "{limit_us}");
+        }
     }
 
     #[test]

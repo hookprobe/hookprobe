@@ -337,3 +337,26 @@ fn an_acknowledgement_has_one_form() {
     assert!(Outbox::<0>::new(1, 1, WAITS).is_none());
     assert!(Outbox::<1>::new(1, 1, Waits { first_us: 0, most_us: 1 }).is_none() && Outbox::<1>::new(1, 1, Waits { first_us: 2, most_us: 1 }).is_none());
 }
+
+#[test]
+fn the_sender_says_when_to_ask_again_and_counts_the_waits_that_ran_out() {
+    let ack = |next| Ack { origin: NODE, epoch: 7, next };
+    let mut o = outbox::<8>();
+    assert_eq!(o.due_us(), None);
+    for _ in 0..3 {
+        o.push(floor(-9_000)).unwrap();
+    }
+    assert_eq!(o.due_us(), None);
+    while o.poll(10 * S).is_some() {}
+    assert_eq!((o.due_us(), o.stats()), (Some(11 * S), Sent { frames: 3, waits_out: 0, overwritten: 0 }));
+    // one answered, two still out: the wait begins again
+    assert_eq!((o.on_ack(&ack(1), 10 * S + 5), o.due_us()), (Heard::Advanced(1), Some(11 * S + 5)));
+    // it runs out twice, one frame each time, and is twice as long after each
+    assert!(o.poll(11 * S + 4).is_none());
+    assert!(o.poll(11 * S + 5).is_some() && o.poll(11 * S + 5).is_none());
+    assert_eq!((o.due_us(), o.stats().waits_out), (Some(13 * S + 5), 1));
+    assert!(o.poll(13 * S + 5).is_some() && o.poll(13 * S + 5).is_none());
+    assert_eq!((o.due_us(), o.stats()), (Some(17 * S + 5), Sent { frames: 5, waits_out: 2, overwritten: 0 }));
+    // everything answered: nothing to wait for
+    assert_eq!((o.on_ack(&ack(3), 14 * S), o.due_us(), o.waiting()), (Heard::Advanced(2), None, 0));
+}
