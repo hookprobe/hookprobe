@@ -288,4 +288,27 @@ mod tests {
             assert!(!fits(bad), "{bad:?}");
         }
     }
+
+    #[test]
+    fn a_constant_comes_out_as_it_went_in_and_each_held_sample_is_counted_once() {
+        // an average of 27 samples, whose share of 2^32 is not a whole number
+        let setup = Setup { sample_rate_hz: 81_000, offset_hz: 0, spacing_hz: 3_000, output_hz: 81_000, gain_bits: 0 };
+        for level in [1_000, 999, 1, -1, -1_000] {
+            let out = cut(setup, &[[level, -level]; 200]);
+            assert!(out[110..].iter().all(|s| *s == [level, -level]), "{level}: {:?}", out[110]);
+        }
+        let mut channel = Box::new(Channel::<32>::new(Setup { gain_bits: 1, ..setup }).unwrap());
+        channel.push(&[[0, 16_383]; 200], |_| {});
+        assert_eq!(channel.stats().held, 0);
+        channel.push(&[[0, 16_384]; 200], |_| {});
+        let before = channel.stats().held;
+        channel.push(&[[0, 16_384]; 10], |_| {});
+        assert_eq!(channel.stats().held, before + 10);
+    }
+
+    #[test]
+    fn a_channel_prints_its_setup_and_its_counts_and_no_sample() {
+        let channel = Channel::<96>::new(SHIPS).unwrap();
+        assert_eq!(format!("{channel:?}"), format!("Channel {{ setup: {SHIPS:?}, stats: {:?}, .. }}", Stats::default()));
+    }
 }

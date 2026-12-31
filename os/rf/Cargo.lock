@@ -51,6 +51,7 @@ dependencies = [
  "iq-spectrum",
  "rf-evidence",
  "spectrum-ingest",
+ "steady-detector",
 ]
 
 [[package]]

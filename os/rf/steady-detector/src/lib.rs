@@ -1573,4 +1573,111 @@ mod tests {
         // the geometry of the spectra is the measuring side's
         assert!(Follower::<2>::new(Config { bin_hz: 0, window_frames: 0, ..config() }).is_ok());
     }
+
+    /// Levels with no noise in them, a window at a time: the floor, and a span of 21 bins
+    /// at `level` in the frames `on` says. Gives the spans of every window.
+    fn exact(windows: &[(i16, i16)], on: impl Fn(u32) -> bool) -> Vec<Vec<Span>> {
+        let cfg = Config::new(FIRST_HZ, BIN_HZ, 800);
+        let mut detector = Detector::<BINS, 4>::new(cfg).unwrap();
+        let mut n = 0;
+        let mut out = Vec::new();
+        for (floor, level) in windows {
+            let mut spans = Vec::new();
+            for k in 0..cfg.window_frames {
+                assert_eq!(detector.pending_frames(), k);
+                let mut bins = [*floor; BINS];
+                if on(n) {
+                    bins[100..=120].fill(*level);
+                }
+                detector.push_frame(n as u64 * 800, &bins, |e| if let Event::Span(s) = e { spans.push(s) }).unwrap();
+                n += 1;
+            }
+            assert_eq!(detector.pending_frames(), 0);
+            out.push(spans);
+        }
+        out
+    }
+
+    #[test]
+    fn a_bin_is_occupied_from_the_threshold_on() {
+        assert_eq!(exact(&[(500, 540)], |_| true)[0].len(), 1);
+        assert_eq!(exact(&[(500, 539)], |_| true)[0].len(), 0);
+    }
+
+    #[test]
+    fn a_floor_that_moves_by_more_than_the_step_leaves_the_time_on_air_unknown() {
+        for (moved, duty) in [(30, Some(100)), (31, None), (-30, Some(100)), (-31, None)] {
+            let spans = exact(&[(500, 900), (500 + moved, 900 + moved)], |_| true);
+            assert_eq!(spans[1][0].duty_pct, duty, "{moved}");
+        }
+    }
+
+    #[test]
+    fn one_silent_frame_is_bridged_and_two_end_a_stay_on_air() {
+        let starts = |off: u32| exact(&[(500, 900), (500, 900)], |n| n % 10 >= off)[1][0].starts;
+        assert_eq!((starts(1), starts(2)), (1, 50));
+    }
+
+    #[test]
+    fn the_thresholds_go_to_their_last_value_and_no_further() {
+        let c = Config::new(FIRST_HZ, BIN_HZ, 800);
+        let whole = Config { min_duty_pct: 100, ..c };
+        for (good, bad) in [
+            (Config { mean_threshold_db10: 0, ..c }, Config { mean_threshold_db10: -1, ..c }),
+            (Config { peak_threshold_db10: 0, ..c }, Config { peak_threshold_db10: -1, ..c }),
+            (Config { floor_step_db10: 0, ..c }, Config { floor_step_db10: -1, ..c }),
+            (whole, Config { min_duty_pct: 101, ..c }),
+            (Config { periodic_min_duty_pct: 90, ..c }, Config { periodic_min_duty_pct: 91, ..c }),
+            (Config { period_tolerance_pct: 100, ..c }, Config { period_tolerance_pct: 101, ..c }),
+            (Config { regular_pct: 100, ..c }, Config { regular_pct: 101, ..c }),
+            (Config { min_starts: 3, ..c }, Config { min_starts: 2, ..c }),
+            (Config { min_width_hz: c.max_width_hz, ..c }, Config { min_width_hz: c.max_width_hz + 1, ..c }),
+            (Config { min_windows: 1, ..c }, Config { min_windows: 0, ..c }),
+            (Config { medium_windows: 3, ..c }, Config { medium_windows: 2, ..c }),
+        ] {
+            assert!(thresholds_ok(&good), "{good:?}");
+            assert!(!thresholds_ok(&bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_period_is_the_median_where_four_intervals_in_five_agree() {
+        let cfg = Config::new(FIRST_HZ, BIN_HZ, 800);
+        let period = |intervals: &[u16]| {
+            let mut t = Track::EMPTY;
+            t.intervals[..intervals.len()].copy_from_slice(intervals);
+            t.kept = intervals.len() as _;
+            t.period(&cfg)
+        };
+        assert_eq!((period(&[]), period(&[50]), period(&[50, 50])), (None, None, Some(50)));
+        assert_eq!((period(&[MIN_PERIOD_FRAMES; 3]), period(&[MIN_PERIOD_FRAMES - 1; 3])), (Some(MIN_PERIOD_FRAMES), None));
+        // a tenth of 50 is 5
+        assert_eq!((period(&[50, 50, 50, 55, 90]), period(&[50, 50, 50, 56, 90])), (Some(50), None));
+        assert_eq!([250, 50, 19, 9].map(|p| tolerance(p, &cfg)), [25, 5, 1, 1]);
+    }
+
+    #[test]
+    fn a_plan_names_what_is_as_wide_as_its_channels_and_near_enough_to_one() {
+        const PLANS: &[Plan] = &[Plan { name: "made up", channels_hz: &[5_800_000_000, 5_820_000_000], min_width_hz: 2_000_000, max_width_hz: 9_000_000 }];
+        let cfg = Config { plans: PLANS, ..Config::new(FIRST_HZ, BIN_HZ, 800) };
+        let channel = |centre, width| plan_of(&cfg, centre, width).map(|m| m.channel);
+        for (width, named) in [(1_999_999, None), (2_000_000, Some(1)), (9_000_000, Some(1)), (9_000_001, None)] {
+            assert_eq!(channel(5_820_000_000, width), named, "{width}");
+        }
+        assert_eq!((channel(5_821_000_000, 5_000_000), channel(5_821_000_001, 5_000_000)), (Some(1), None));
+        assert_eq!((channel(5_799_000_000, 5_000_000), channel(5_798_999_999, 5_000_000)), (Some(0), None));
+    }
+
+    #[test]
+    fn the_second_rule_counts_between_the_two_limits_of_time_on_air_only() {
+        let cfg = Config { min_windows: 1, ..Config::new(FIRST_HZ, BIN_HZ, 800) };
+        let judged = |duty: u8, width_hz: u32| {
+            let mut span = Span { window_start_us: 0, centre_hz: 5_800_000_000, width_hz, level_db10: 200, duty_pct: Some(duty), clipped: false, windows: 1, starts: 20, period_us: Some(16_000) };
+            let mut row = Row::new(0);
+            let fired = row.take(&cfg, &mut span, None);
+            (row.steady_windows, row.periodic_windows, fired.is_some())
+        };
+        assert_eq!([9, 10, 89, 90, 100].map(|d| judged(d, 5_000_000)), [(0, 0, false), (0, 1, true), (0, 1, true), (1, 0, true), (1, 0, true)]);
+        assert_eq!((judged(100, cfg.max_width_hz).2, judged(100, cfg.max_width_hz + 1).2), (true, false));
+    }
 }

@@ -810,4 +810,18 @@ mod tests {
         w.push_wide(Burst { t_us: 1, freq_hz: 0 }, 7);
         assert_eq!(held(&w), [(1, 7)]);
     }
+
+    #[test]
+    fn a_burst_may_begin_with_the_first_frame_after_the_floor_is_learned_and_at_the_threshold() {
+        let first = WARMUP_FRAMES as u64;
+        let begins = |level: i16| {
+            let mut ex = Extractor::<BINS>::new(cfg()).unwrap();
+            run(&mut ex, first + 50, |f, i| if (first..first + 10).contains(&f) && (20..=27).contains(&i) { FLOOR + level } else { FLOOR })
+                .iter()
+                .map(|e| (e.t_us, e.frames))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(begins(cfg().threshold_db10), [(first * 50, 10)]);
+        assert_eq!(begins(cfg().threshold_db10 - 1), []);
+    }
 }
