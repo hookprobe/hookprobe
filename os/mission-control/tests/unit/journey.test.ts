@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { advance, buildJourney, carry, deviceName, docFromDetection, docFromFlow, findDetection, fold, follow, isInside, keepFlows, membersOf, moved, passes, pickRows, seenAt, stamp, start, wayOf, type LiveFacts, type PathDoc, type PathEvent, type Play } from '../../src/store/journey.ts';
+import { advance, buildJourney, carry, deviceName, docFromDetection, docFromFlow, docFromRefusal, findDetection, fold, follow, isInside, keepFlows, membersOf, moved, parseRefusals, passes, pickRows, refusalId, seenAt, stamp, start, wayOf, type LiveFacts, type PathDoc, type PathEvent, type Play } from '../../src/store/journey.ts';
 import { layout } from '../../src/store/journeyLayout.ts';
 import { sourceText, standIn } from '../../src/store/sourceName.ts';
 import { demos } from '../../src/store/journeyDemo.ts';
@@ -85,6 +85,72 @@ test('a ping has no port: none is named, and its row is one for each ping identi
   assert.ok(nat.includes('in_port: u16, // TCP/UDP src port, or ICMP echo id'), 'the row of a ping is kept under its identifier');
   assert.ok(nat.includes('if e.dport == 0 && proto != 1 {'), 'the row of a ping gets no destination port');
   assert.ok(mc.includes('if f.proto == 1 { 0 } else { f.sport }'), 'the device sends 0 as the source port of a ping');
+});
+
+// A row of `blocked` as heqk writes it (`render_lan_access`, http.rs).
+const refusal = (o = {}) => ({ device: '02:00:00:00:00:51', src: '10.99.0.7', dst: '192.168.1.50', dport: 631, proto: 'tcp', count: 3, first_seen_s_ago: 600, last_seen_s_ago: 20, ...o });
+
+test('a refused connection: the journey ends at the decision, with what the device recorded and no more', () => {
+  const d = docFromRefusal(refusal(), facts(), T);
+  const j = buildJourney(d);
+  assert.equal(j.end, 'blocked');
+  assert.deepEqual(j.steps.map((s) => [s.from, s.verb, s.to, s.evidence, s.ts]), [['src', 'sent to', 'gw', 'observed', T - 600], ['gw', 'refused by', 'refusal', 'observed', T - 20]],
+    'the row has two times of its own: the way in carries the first packet, the decision the last');
+  assert.deepEqual([d.nodes[2].title, d.nodes[2].sub], ['Private network upstream', 'Refused']);
+  assert.deepEqual(d.nodes.map((n) => n.id), ['src', 'gw', 'refusal'], 'nothing is drawn after the decision: no destination, no way back');
+  assert.equal(d.nodes[2].stop, 'blocked');
+  assert.deepEqual([d.id, d.source, d.destination, d.proto, d.lastSeenText], ['refused:02:00:00:00:00:51|192.168.1.50|631|tcp', '10.99.0.7', '192.168.1.50:631', 'tcp', `Last tried ${stamp(T - 20)}`]);
+  assert.equal(d.title, 'laptop to 192.168.1.50:631: refused');
+  const f = Object.fromEntries(d.nodes[2].facts!);
+  assert.equal(f.Refused, '3 packets. The device counts packets, not connections.');
+  assert.deepEqual([f['First tried'], f['Last tried']], [stamp(T - 600), stamp(T - 20)], 'the times count back from the reading of the list');
+  assert.match(f['What the sender gets'], /No record says that it was sent/);
+  assert.match(j.steps[1].why, /refused 3 packets of this device to 192\.168\.1\.50:631 and did not pass them on\. The time is that of the last one\./);
+  assert.match(j.steps[0].why, /The time is that of the first one\./);
+  assert.deepEqual(Object.fromEntries(d.nodes[0].facts!), { 'Address at the last try': '10.99.0.7', 'Hardware address': '02:00:00:00:00:51' });
+  assert.equal(d.nodes[0].graphId, 'ip:10.99.0.7');
+  // One packet, a ping, and a row without an address or a first time.
+  const one = docFromRefusal(refusal({ proto: 'icmp', dport: 0, count: 1, src: undefined, first_seen_s_ago: undefined }), facts(), T);
+  assert.deepEqual([one.destination, one.source, one.title], ['192.168.1.50', '02:00:00:00:00:51', 'Device 02:00:00:00:00:51 to 192.168.1.50: refused']);
+  assert.match(one.events[1].why, /refused 1 packet of this device to 192\.168\.1\.50 and did not pass it on/);
+  assert.equal(Object.fromEntries(one.nodes[2].facts!)['First tried'], 'Not reported by this device');
+  assert.deepEqual(one.events.map((e) => e.ts), [T - 20, T - 20], 'without a first time both steps carry the last, and the way in says so');
+  assert.match(one.events[0].why, /The time is that of the last one\./);
+  assert.equal(one.nodes[0].graphId, undefined);
+  assert.doesNotMatch(JSON.stringify(one), /:0"|port 0/, 'no port is named for a ping');
+  // An IPv6 device is not looked up in the evidence graph, which knows devices by an IPv4 address.
+  assert.equal(docFromRefusal(refusal({ src: 'fd00::7', dst: 'fd12::50' }), facts(), T).nodes[0].graphId, undefined);
+  // A detection of the same device and destination is related, as this page's own join.
+  const rel = docFromRefusal(refusal(), facts({ detections: [det({ dst_ip: '192.168.1.50' }), det({ id: 'det:heqk:6' })] }), T).related!;
+  assert.deepEqual(rel.map((r) => [r.id, r.evidence]), [['det:heqk:5', 'inferred']]);
+});
+
+test('refused connections: listed with the rest, read with care, and pinned to the kernel source', () => {
+  const rows = pickRows(facts({ detections: [det()], refused: { list: [refusal(), refusal({ device: '02:00:00:00:00:52', src: '10.99.0.9', proto: 'other', dport: 0, count: 1 })], at: T + 30 } }), keepFlows(new Map(), [flow()], T), {}, T + 30);
+  assert.deepEqual(rows.map((r) => r.kind), ['Refusal', 'Refusal', 'Detection', 'Connection'], 'newest first, by the last refused packet');
+  const r = rows.find((x) => x.fromIp === '10.99.0.7' && x.kind === 'Refusal')!;
+  assert.deepEqual([r.id, r.ts, r.from, r.to, r.proto, r.result], [refusalId(refusal()), T + 10, 'laptop', '192.168.1.50:631', 'tcp', 'Blocked: private network upstream, 3 packets']);
+  assert.equal(rows[1].result.endsWith('1 packet'), true);
+  assert.deepEqual(pickRows(facts({ refused: { list: [refusal()], at: T } }), new Map(), { device: '10.99.0.9' }, T), [], 'the device filter goes by the address of the device that tried');
+  assert.equal(pickRows(facts({ refused: { list: [refusal()], at: T } }), new Map(), { only: new Set(['det:heqk:5']) }, T).length, 0, 'an incident lists only what the device says belongs to it');
+  // What the device does not report is null, never an empty list; a row that lacks a field is left out, and text stays text.
+  assert.equal(parseRefusals({ exceptions: [] }), null);
+  assert.equal(parseRefusals(null), null);
+  assert.deepEqual(parseRefusals({ blocked: [] }), []);
+  const got = parseRefusals({ blocked: [refusal(), null, { device: 'x' }, refusal({ count: -1 }), refusal({ dst: '' }), refusal({ last_seen_s_ago: '5' }), refusal({ src: '<img src=x>', first_seen_s_ago: null })] })!;
+  assert.equal(got.length, 2);
+  assert.deepEqual(got[0], refusal());
+  assert.deepEqual([got[1].src, got[1].first_seen_s_ago], ['<img src=x>', undefined]);
+  // The facts the words above rest on, in the kernel source, so that a change there is noticed here.
+  const http = readFileSync(new URL('../../../kernel/kernel/src/http.rs', import.meta.url), 'utf8');
+  const hal = readFileSync(new URL('../../../kernel/hal/src/lanaccess.rs', import.meta.url), 'utf8');
+  const ap = readFileSync(new URL('../../../kernel/kernel/src/apcore.rs', import.meta.url), 'utf8');
+  for (const field of ['\\"device\\":', '\\"src\\":', '\\"dst\\":', '\\"dport\\":{}', '\\"proto\\":', '\\"count\\":{}', '\\"first_seen_s_ago\\":{}', '\\"last_seen_s_ago\\":{}']) assert.ok(http.includes(field), `the route writes ${field}`);
+  assert.ok(http.includes('match e.proto { 6 => "tcp", 17 => "udp", 1 | 58 => "icmp", _ => "other" }'), 'the four words for a protocol');
+  assert.ok(hal.includes('pub const BLOCKS_MAX: usize = 32;'), 'at most 32 rows');
+  assert.ok(hal.includes('e.mac == mac && e.dst == dst && e.dport == dport && e.proto == proto'), 'one row for each device, destination, port and protocol');
+  assert.ok(hal.includes('(0..BLOCKS_MAX).min_by_key(|&i| self.b[i].last_ms)'), 'a full list gives up the row tried longest ago');
+  assert.ok(/lanaccess::Verdict::Refused \{[\s\S]{0,400}?act = Act::Drop;/.test(ap), 'a refused packet is dropped');
 });
 
 test('a join names a port only where the records have one', () => {
