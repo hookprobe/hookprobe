@@ -52,7 +52,8 @@ export function parseSignIns(raw: unknown): SignInView | null {
       user: s.user === 'owner' ? 'Owner' : typeof s.user === 'string' && /^user-\d{1,10}$/.test(s.user) ? `User ${s.user.slice(5)}` : 'Unknown user',
       at: t(s.at), ended: s.ended === true,
       from: arr(s.from).map((p) => ({ address: address(p.address), device: device(p.device), local: p.local === true, last: t(p.last) })),
-      did: arr(s.did).filter((d) => d.result === 'done' || d.result === 'no_right').map((d) => ({
+      // `graphaccess.rs` writes "done" or "refused"; "no_right" is the word that was agreed first
+      did: arr(s.did).filter((d) => d.result === 'done' || d.result === 'refused' || d.result === 'no_right').map((d) => ({
         action: typeof d.action === 'string' && Object.hasOwn(ACTIONS, d.action) ? d.action : 'other',
         target: target(d.target), allowed: d.result === 'done', count: Math.max(1, num(d.count)), last: t(d.last),
       })),
@@ -73,7 +74,7 @@ export function placeText(p: { address: string; device: string; local?: boolean 
 
 export function actText(a: Act): string {
   const what = ON.has(a.action) ? `${ACTIONS[a.action]} ${a.target || 'something no longer known'}` : ACTIONS[a.action];
-  const said = a.allowed ? what : `Refused, no right to do it: ${what.charAt(0).toLowerCase()}${what.slice(1)}`;
+  const said = a.allowed ? what : `Refused: ${what.charAt(0).toLowerCase()}${what.slice(1)}`;
   return a.count > 1 ? `${said}, ${a.count} times` : said;
 }
 

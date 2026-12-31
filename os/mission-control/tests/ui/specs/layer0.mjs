@@ -18,7 +18,7 @@ export default async function (t) {
 
   await go('/network/zones');
   ok(await vis(page.locator('.l0-seg-item.is-active', { hasText: 'Zones' })), 'network: Zones segment active');
-  ok(await vis(page.getByText(/grouped by the policy in your signed DEVICES\.TXT/)), 'network: subtitle (read by mc-e2e)');
+  ok(await vis(page.getByText(/grouped by zone/)), 'network: subtitle (read by mc-e2e)');
   await page.click('.dev-btn >> text=Kitchen camera'); await page.waitForTimeout(300);
   ok(await vis(page.locator('.drawer-title', { hasText: 'Kitchen camera' })), 'network: device drawer');
   ok(await page.locator('.drawer button:has-text("Rename")').isEnabled(), 'network: Rename offered (device_label owner rule)');

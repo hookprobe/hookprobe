@@ -134,14 +134,14 @@ const ProtectApp: Component = () => {
 
         <Show when={tab() === 'enforcement'}>
           <div class="bento">
-            <section class="pcard span-6" aria-label="Acting against now">
-              <p class="l0-label">Acting against now · {sources().length}</p>
-              <Show when={sources().length > 0} fallback={<p class="pcard-note">Nobody. The device is observing.</p>}>
+            <section class="pcard span-6" aria-label="Sources of a port scan">
+              <p class="l0-label">Sources of a port scan · {sources().length}</p>
+              <Show when={sources().length > 0} fallback={<p class="pcard-note">None now.</p>}>
                 <For each={sources()}>{(s) => (
                   <span class="prow"><span>{s.ip} · {s.reason} ({s.distinct_ports} ports)</span><span>{STATE[s.state] ?? s.state} · {Math.ceil(s.expires_in_s / 60)} min</span></span>
                 )}</For>
               </Show>
-              <p class="pcard-note">Every entry reverts on its own; nothing here needs to be undone by hand.</p>
+              <p class="pcard-note">Every entry reverts on its own; nothing here needs to be undone by hand. The device also limits a source that opens too many connections at once, and holds back the busiest source when it runs short of computing power. This list does not show those.</p>
             </section>
             <section class="pcard span-6" aria-label="Actions in force">
               <p class="l0-label">Isolation and other actions in force · {active().length}</p>

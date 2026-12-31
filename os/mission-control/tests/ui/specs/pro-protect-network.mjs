@@ -15,7 +15,7 @@ export default async function (t) {
   await page.keyboard.press('Escape'); await page.waitForTimeout(200);
 
   await page.click('.tab:has-text("Enforcement")'); await page.waitForTimeout(150);
-  ok(await vis(page.locator('.pcard', { hasText: 'Acting against now' })), 'protect: acting-against list');
+  ok(await vis(page.locator('.pcard', { hasText: 'Sources of a port scan' })), 'protect: list of the sources of a port scan');
   ok(await vis(page.locator('.pcard', { hasText: 'Isolation and other actions' })), 'protect: actions in force with End now');
   await page.click('.tab:has-text("Policies")'); await page.waitForTimeout(150);
   ok(await vis(page.locator('.pcard', { hasText: 'Threat-intel pack' })), 'protect: IOC pack');
