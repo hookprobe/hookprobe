@@ -131,6 +131,8 @@ they looked like the first draft, and then that they did not like the look. The 
    The example is [`map-to-table`](../../brand/records/techniques/map-to-table.json): far, near, a match cut on the lit dot, near, far. The tested near view of the device is the given one, and the
    cameras of the other shots are turned until the dot stands where the cut needs it. `Night`, `film_kit.py` and the fingerprints of the two tested films are as they were. It is tested
    from twelve of its pictures and from numbers over all 300: the dot keeps its place and its width at the match cut, the amber is ours on both sides, and nothing flickers. The operator then saw the test film and said that it fits.
+   The same day the operator saw its last picture three ways and chose the one with a taller far wall and the camera higher. `light.bench` has a second height for its
+   far wall since then, `tall`, and a far view takes it: from far away the table mirrors nothing of the low wall and is black. A near view is drawn as before.
 9. **Nothing is approved by this.** `light` is proposed, and the approval of an entry is a decision of its own.
 
 ## Open for the operator
@@ -146,6 +148,4 @@ they looked like the first draft, and then that they did not like the look. The 
    would give them. That is a file to download, with a licence to read first.
 7. **Two entries say that one thing is another, with a cut that keeps a dot in its place:** `match-on-shape` in the look of the first films, and `map-to-table` in the light of 2026-12-30.
    One of them may be enough.
-8. **The far wall of `light.bench` is low,** because that light was made for near views. From far away the table is black unless the camera stays low. A higher wall makes the table lighter, and it
-   changes the tested near view by up to 32 of 255.
-9. **A course about light that costs money,** and a guide that asks for an e-mail address. The operator named both as sources. Nothing was bought and no address was given: both are the operator's to decide.
+8. **A course about light that costs money,** and a guide that asks for an e-mail address. The operator named both as sources. Nothing was bought and no address was given: both are the operator's to decide.
