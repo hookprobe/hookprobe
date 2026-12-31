@@ -22,6 +22,7 @@ cm5 = []
 [dependencies]
 hal = { path = "../hal", features = ["ridtap"] }
 rid-ingest = { path = "../../rf/rid-ingest", features = ["replay"] }
+radio-environment = { path = "../../rf/radio-environment" }
 
 [profile.release]
 panic = "abort"

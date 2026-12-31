@@ -15,6 +15,7 @@ name = "el0-ridtap"
 version = "0.0.26"
 dependencies = [
  "hal",
+ "radio-environment",
  "rid-ingest",
 ]
 
@@ -34,6 +35,14 @@ name = "hop-detector"
 version = "0.0.26"
 dependencies = [
  "elrs-detector",
+]
+
+[[package]]
+name = "radio-environment"
+version = "0.0.26"
+dependencies = [
+ "rf-evidence",
+ "rid-ingest",
 ]
 
 [[package]]
