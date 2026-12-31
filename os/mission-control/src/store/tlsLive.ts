@@ -11,6 +11,17 @@ import { fetchJson } from './api';
 export interface TlsClient {
   client: string; lease?: string; ja4: string; sni: string;
   count: number; last_ms: number; ioc: boolean; shield_bypass: boolean;
+  /** The beginning of `sni` is missing. An older device does not send it. */
+  sni_cut?: boolean;
+}
+
+/** A server name as shown: an ellipsis stands for a missing beginning. */
+export const sniText = (sni: string, cut?: boolean): string => (cut && sni ? `…${sni}` : sni);
+
+/** The names in these rows, each once, marked when one of its rows is cut. */
+export function sniNames(rows: TlsClient[]): string[] {
+  return [...new Set(rows.map((t) => t.sni).filter(Boolean))]
+    .map((n) => sniText(n, rows.some((t) => t.sni === n && t.sni_cut)));
 }
 export const [tlsClients, setTlsClients] = createSignal<TlsClient[]>([]);
 
@@ -29,10 +40,9 @@ export async function refetchTls(): Promise<void> {
 /** One device's TLS summary: rows whose client (or, for IPv6, lease) is this device's IPv4 address. */
 export function tlsFor(ip: string): { fingerprints: number; names: string[]; ioc: TlsClient[]; bypass: TlsClient[] } {
   const rows = tlsClients().filter((t) => t.client === ip || t.lease === ip);
-  const names = [...new Set(rows.map((t) => t.sni).filter(Boolean))];
   return {
     fingerprints: new Set(rows.map((t) => t.ja4)).size,
-    names,
+    names: sniNames(rows),
     ioc: rows.filter((t) => t.ioc),
     bypass: rows.filter((t) => t.shield_bypass),
   };

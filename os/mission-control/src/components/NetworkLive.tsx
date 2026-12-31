@@ -14,7 +14,7 @@ import { type Component, For, Show, createMemo, createSignal, onMount } from 'so
 import { devices, refetch as refetchDevices } from '../store/obsLive';
 import { formatTime, type DeviceRow } from '../store/api';
 import { promptAndRun } from '../store/actions';
-import { tlsFor } from '../store/tlsLive';
+import { tlsFor, sniNames } from '../store/tlsLive';
 import { substrate } from '../store/mock';
 import { healthChecked } from '../store/health';
 import AppShell, { normPath } from './AppShell';
@@ -256,7 +256,7 @@ const NetworkLive: Component<{ path?: string }> = (props) => {
                     <p class="net-flag" style={{ margin: 0 }}>Known-bad TLS client: JA4 {t().ioc.map((x) => x.ja4).join(', ')} is on your signed threat-intel list (rule 125).</p>
                   </Show>
                   <Show when={t().bypass.length > 0}>
-                    <p class="net-flag" style={{ margin: 0 }}>Went around Shield: tried to reach {[...new Set(t().bypass.map((x) => x.sni))].join(', ')}, a name Shield blocks (rule 126).</p>
+                    <p class="net-flag" style={{ margin: 0 }}>Went around Shield: tried to reach {sniNames(t().bypass).join(', ')}, a name Shield blocks (rule 126).</p>
                   </Show>
                 </div>
               </Show>
