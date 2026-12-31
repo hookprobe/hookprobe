@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 #![no_main]
 //! Any question to a log on a disk that may be damaged: an answer whose rows add up, or a reason. Never a panic.
-use hsde_query::{Answer, Count, Field, Group, Order, Pair, Right, Run, Side, Source, Split, Stop, Test, Value, Which};
+use hsde_query::{Answer, Count, Field, Group, Order, Pair, Right, Run, Side, Source, Split, Stop, Table, Test, Value, Which};
 use hsde_store::intake::{Clock, Event, Intake, Kind, Many, Writer, BODY};
 use hsde_store::catalogue::{Catalogue, Shelf};
 use hsde_store::chapter::{write_body, Chapter, Note, Sealer};
@@ -49,11 +49,13 @@ impl Store for Disk {
 }
 
 fn field(a: u8, v: u64) -> Field {
-    match a % 5 {
+    match a % 6 {
         0 => Field::Kind,
         1 => Field::Device,
-        2 => Field::Body(a / 5 % 9),
+        2 => Field::Body(a / 6 % 9),
         3 => Field::Observed,
+        // the third is not there
+        4 => Field::Joined(a / 6 % 3),
         _ => Field::Step(v),
     }
 }
@@ -76,6 +78,9 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
         *b = b.wrapping_add(c[3]);
     }
     let Ok(log) = Log::open(&mut d, 3) else { return };
+    let labels = [(u32::from(head[40] % 8), 1 + u32::from(head[41] & 1)), (7, u32::from(head[42] % 20 != 0)), (9 + u32::from(head[43]), 2)];
+    let tables = [Table { field: Field::Device, rows: &labels }, Table { field: field(head[44] % 24, 0), rows: &labels[..usize::from(head[45] % 4)] }];
+    let whole = || Source::from(&log).with(&tables);
     let kinds: Vec<Kind> = Kind::ALL.into_iter().filter(|k| head[0] >> *k as u8 & 1 == 1).collect();
     let tests = [Test { field: field(head[1], 1), low: n(8), high: n(16), not: head[2] & 1 == 1 }];
     let which = Which { from: n(24), to: n(32), kinds: &kinds, tests: &tests[..usize::from(head[2] >> 1 & 1)] };
@@ -89,7 +94,7 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
     if head[3] % 3 == 0 {
         let mut list = vec![Pair::default(); usize::from(head[7])];
         let first = Side { kinds: &Kind::ALL[usize::from(head[4] % 5)..], tests: &[] };
-        let Ok(mut run) = Run::pairs::<()>(&log, right, &first, &which, n(40), &mut list, 3) else { return };
+        let Ok(mut run) = Run::pairs::<()>(whole(), right, &first, &which, n(40), &mut list, 3) else { return };
         let end = loop {
             match run.step(&log, &mut d, &mut b) {
                 Ok(None) => {}
@@ -150,7 +155,7 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
     let mut chapter = vec![0; 99_999];
     let mut columns: Box<[[u32; BLOCK]; COLUMNS]> = vec![[0; BLOCK]; COLUMNS].into_boxed_slice().try_into().unwrap();
     let (mut other, mut more) = (table.clone(), values.clone());
-    let sealed: Option<Answer> = Run::count::<()>(Source::new(&log, &catalogue, &mut chapter, &mut columns), right, &which, how, &mut other, &mut more, [1, 2], 99).ok().and_then(|mut run| {
+    let sealed: Option<Answer> = Run::count::<()>(Source::new(&log, &catalogue, &mut chapter, &mut columns).with(&tables), right, &which, how, &mut other, &mut more, [1, 2], 99).ok().and_then(|mut run| {
         while !run.older(&catalogue, &mut things).ok()? {}
         loop {
             match run.step(&log, &mut d, &mut b) {
@@ -160,7 +165,7 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
             }
         }
     });
-    let Ok(mut run) = Run::count::<()>(&log, right, &which, how, &mut table, &mut values, [1, 2], 3) else { return };
+    let Ok(mut run) = Run::count::<()>(whole(), right, &which, how, &mut table, &mut values, [1, 2], 3) else { return };
     let end = loop {
         match run.step(&log, &mut d, &mut b) {
             Ok(None) => {}
@@ -174,7 +179,7 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
         let (mut again, mut more) = (table.clone(), values.clone());
         let mut list = vec![Group::default(); table.len()];
         let split = if groups { Split::Groups(&mut list) } else { Split::Values };
-        let Ok(mut run) = Run::count::<()>(&log, right, &which, how, &mut again, &mut more, [1, 2], 3).and_then(|r| r.passes(n, split, 12)) else { continue };
+        let Ok(mut run) = Run::count::<()>(whole(), right, &which, how, &mut again, &mut more, [1, 2], 3).and_then(|r| r.passes(n, split, 12)) else { continue };
         let got = loop {
             match run.step(&log, &mut d, &mut b) {
                 Ok(None) => {}

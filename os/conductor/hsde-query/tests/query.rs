@@ -43,13 +43,14 @@ fn run(mut r: Run, log: &Log, m: &mut Mem) -> Result<Answer, Stop<()>> {
     }
 }
 fn count(log: &Log, m: &mut Mem, right: Right, w: &Which, how: Count, places: usize) -> Said {
-    count_in(log, m, right, w, how, places, 2_000)
+    count_in(log, m, right, w, how, places, 2_000, &[])
 }
-fn count_in(log: &Log, m: &mut Mem, right: Right, w: &Which, how: Count, places: usize, held: usize) -> Said {
+#[allow(clippy::too_many_arguments)]
+fn count_in(log: &Log, m: &mut Mem, right: Right, w: &Which, how: Count, places: usize, held: usize, tables: &[Table]) -> Said {
     let mut v = vec![Value::default(); held];
     // rubbish from the question before
     let mut t = vec![Group { key: [1; BY], count: 9, ..Group::default() }; places];
-    let a = Run::count(log, right, w, how, &mut t, &mut v[..if how.distinct.is_some() { held } else { 0 }], KEY, 10_000).and_then(|r| run(r, log, m));
+    let a = Run::count(Source::from(log).with(tables), right, w, how, &mut t, &mut v[..if how.distinct.is_some() { held } else { 0 }], KEY, 10_000).and_then(|r| run(r, log, m));
     match a {
         Ok(a) => {
             assert!(t[a.rows..].iter().all(|g| *g == Group::default()));
@@ -61,12 +62,12 @@ fn count_in(log: &Log, m: &mut Mem, right: Right, w: &Which, how: Count, places:
 }
 /// `best`: the groups are split, and so many of them asked for. Without: the values.
 #[allow(clippy::too_many_arguments)]
-fn in_passes(log: &Log, m: &mut Mem, right: Right, w: &Which, how: Count, places: usize, held: usize, n: u32, best: Option<usize>) -> Said {
+fn in_passes(log: &Log, m: &mut Mem, right: Right, w: &Which, how: Count, places: usize, held: usize, n: u32, best: Option<usize>, tables: &[Table]) -> Said {
     let mut v = vec![Value::default(); if how.distinct.is_some() { held } else { 0 }];
     let mut t = vec![Group { key: [1; BY], count: 9, ..Group::default() }; places];
     let mut l = vec![Group { key: [2; BY], count: u64::MAX, ..Group::default() }; best.unwrap_or(0)];
     let split = if best.is_some() { Split::Groups(&mut l) } else { Split::Values };
-    let got = Run::count(log, right, w, how, &mut t, &mut v, KEY, 10_000).and_then(|r| r.passes(n, split, 1_000_000)).and_then(|r| run(r, log, m));
+    let got = Run::count(Source::from(log).with(tables), right, w, how, &mut t, &mut v, KEY, 10_000).and_then(|r| r.passes(n, split, 1_000_000)).and_then(|r| run(r, log, m));
     let (mut rows, empty) = if best.is_some() { (l, t) } else { (t, vec![]) };
     assert!(rows[got.map_or(0, |a| a.rows)..].iter().chain(&empty).all(|g| *g == Group::default()), "nothing stays behind");
     let a = got?;
@@ -74,9 +75,12 @@ fn in_passes(log: &Log, m: &mut Mem, right: Right, w: &Which, how: Count, places
     Ok((a, rows))
 }
 fn events(log: &Log, m: &mut Mem, right: Right, w: &Which, places: usize) -> Result<(Answer, Vec<Saved>), Stop<()>> {
+    events_in(log, m, right, w, places, &[])
+}
+fn events_in(log: &Log, m: &mut Mem, right: Right, w: &Which, places: usize, tables: &[Table]) -> Result<(Answer, Vec<Saved>), Stop<()>> {
     let rubbish = Numbered { number: u64::MAX, saved: Saved { event: event(Kind::Flow, 1, 1, 1, 1), source: 0, tenant: 1, observed: true, received: 1 } };
     let mut l = vec![Some(rubbish); places];
-    let a = run(Run::events(log, right, w, &mut l, 10_000)?, log, m)?;
+    let a = run(Run::events(Source::from(log).with(tables), right, w, &mut l, 10_000)?, log, m)?;
     assert!(l[a.rows..].iter().all(|e| e.is_none()));
     Ok((a, l.into_iter().flatten().map(|n| n.saved).collect()))
 }
@@ -91,10 +95,20 @@ fn writer(source: u8, tenant: u16) -> Writer {
     Writer::new(source, tenant, true, &Kind::ALL)
 }
 
+/// A table for one field: some of its numbers, and some that no event has, each with one of three labels.
+fn table(r: &mut Rng, field: Field) -> Table<'static> {
+    let mut rows: Vec<(u32, u32)> = (0..7).chain([100, u32::MAX]).filter(|_| r.below(3) > 0).map(|n| (n, 0)).collect();
+    // now and then more than are looked for one by one
+    rows.extend((1_000..1_000 + if r.below(4) == 0 { 90 } else { 0 }).map(|n| (n, 0)));
+    rows.sort();
+    rows.iter_mut().for_each(|x| x.1 = 1 + r.below(3) as u32);
+    Table { field, rows: rows.leak() }
+}
+
 /// The plain counter: every event in a list, every question a loop over all of it.
-struct Plain(Vec<Saved>);
+struct Plain(Vec<Saved>, Vec<Table<'static>>);
 impl Plain {
-    fn part(f: Field, s: &Saved) -> u64 {
+    fn part(&self, f: Field, s: &Saved) -> u64 {
         let e = &s.event;
         match f {
             Field::Observed => if s.observed { 1 } else { 0 },
@@ -108,6 +122,11 @@ impl Plain {
             Field::Device => e.device as u64,
             Field::Body(i) => e.body[i as usize] as u64,
             Field::Step(ms) => e.occurred / ms,
+            Field::Joined(i) => {
+                let x = self.1[i as usize];
+                let of = self.part(x.field, s);
+                x.rows.iter().find(|r| r.0 as u64 == of).map(|r| r.1 as u64).unwrap_or(0)
+            }
         }
     }
     fn fits(&self, tenant: u16, w: &Which) -> (Vec<Saved>, u64) {
@@ -117,7 +136,7 @@ impl Plain {
             let e = &s.event;
             let mut ok = s.tenant == tenant && w.kinds.contains(&e.kind);
             for x in w.tests {
-                let v = Self::part(x.field, s);
+                let v = self.part(x.field, s);
                 let inside = v >= x.low && v <= x.high;
                 ok = ok && if x.not { !inside } else { inside };
             }
@@ -129,10 +148,10 @@ impl Plain {
         }
         (found, undated)
     }
-    fn groups(of: &[Saved], how: Count) -> Vec<Group> {
+    fn groups(&self, of: &[Saved], how: Count) -> Vec<Group> {
         let mut all: BTreeMap<[u64; BY], Vec<&Saved>> = BTreeMap::new();
         for e in of {
-            let part = |i: usize| how.by[i].map(|f| Self::part(f, e)).unwrap_or(0);
+            let part = |i: usize| how.by[i].map(|f| self.part(f, e)).unwrap_or(0);
             all.entry([part(0), part(1), part(2)]).or_default().push(e);
         }
         let mut rows: Vec<Group> = all
@@ -141,7 +160,7 @@ impl Plain {
                 key,
                 count: e.len() as u64,
                 sum: how.sum.map(|i| e.iter().map(|e| e.event.body[i as usize] as u64).sum()).unwrap_or(0),
-                distinct: how.distinct.map(|f| e.iter().map(|e| Self::part(f, e)).collect::<std::collections::BTreeSet<_>>().len() as u64).unwrap_or(0),
+                distinct: how.distinct.map(|f| e.iter().map(|e| self.part(f, e)).collect::<std::collections::BTreeSet<_>>().len() as u64).unwrap_or(0),
                 first: e.iter().map(|e| e.event.occurred).min().unwrap(),
                 last: e.iter().map(|e| e.event.occurred).max().unwrap(),
             })
@@ -198,7 +217,7 @@ fn filled(r: &mut Rng, ring: u64) -> (Log, Mem, Plain) {
     if log.pages().start == 0 {
         assert_eq!(plain.len() as u64, seq.iter().sum::<u64>());
     }
-    (log, m, Plain(plain))
+    (log, m, Plain(plain, vec![]))
 }
 
 #[test]
@@ -207,17 +226,21 @@ fn every_answer_equals_the_plain_counter() {
     let (mut asked, mut some, mut full, mut several) = (0, 0, 0, [0; 2]);
     for _ in 0..150 {
         let ring = [5u64, 8, 60][r.below(3) as usize];
-        let (log, mut m, plain) = filled(&mut r, ring);
+        let (log, mut m, mut plain) = filled(&mut r, ring);
         for _ in 0..60 {
             let tenant = [7, 7, 7, 8, 8, 9][r.below(6) as usize];
             let one = r.below(2) == 0;
             let k: Vec<Kind> = if one { vec![Kind::ALL[r.below(5) as usize]] } else { Kind::ALL.into_iter().filter(|_| r.below(3) > 0).chain([Kind::Flow]).collect() };
             let single = k.iter().all(|x| *x == k[0]);
-            let field = |r: &mut Rng, step: bool| match r.below(if step { 5 } else { 4 }) {
+            let i = r.below(8) as u8;
+            let tables = [table(&mut r, Field::Device), table(&mut r, if single { Field::Body(i) } else { Field::Device })];
+            plain.1 = tables.to_vec();
+            let field = |r: &mut Rng, step: bool| match r.below(if step { 6 } else { 5 }) {
+                2 => Field::Joined(r.below(2) as u8),
                 0 => Field::Device,
                 1 if single => Field::Body(r.below(8) as u8),
                 3 => Field::Observed,
-                4 => Field::Step(1 + r.below(900)),
+                5 => Field::Step(1 + r.below(900)),
                 _ => Field::Kind,
             };
             let tests: Vec<Test> = (0..r.below(5).saturating_sub(2))
@@ -239,10 +262,10 @@ fn every_answer_equals_the_plain_counter() {
             let right = Right::new(tenant, &Kind::ALL, &[0, 1]);
 
             let (want, undated) = plain.fits(tenant, &w);
-            let rows = Plain::groups(&want, how);
+            let rows = plain.groups(&want, how);
             let places = 1 + r.below(80) as usize;
             let held = 1 + r.below(400) as usize;
-            let got = count_in(&log, &mut m, right, &w, how, places, held);
+            let got = count_in(&log, &mut m, right, &w, how, places, held, &tables);
             asked += 1;
             if rows.len() > places - places / 8 || rows.iter().map(|g| g.distinct).sum::<u64>() as usize > held - held / 8 {
                 assert_eq!(got, Err(Stop::Groups));
@@ -256,7 +279,7 @@ fn every_answer_equals_the_plain_counter() {
             }
             // the same in as many passes as it takes
             let (places, held) = (places.max(8), 8 + held / 4);
-            let (whole, _) = count_in(&log, &mut m, right, &w, how, 4_000, 4_000).unwrap();
+            let (whole, _) = count_in(&log, &mut m, right, &w, how, 4_000, 4_000, &tables).unwrap();
             for split in [false, true] {
                 let best = split.then(|| 1 + r.below(30) as usize);
                 let room = |n: usize, of: usize| n > of - of / 8;
@@ -267,7 +290,7 @@ fn every_answer_equals_the_plain_counter() {
                 }
                 let mut n = 1;
                 let (a, got) = loop {
-                    match in_passes(&log, &mut m, right, &w, how, places, held, n, best) {
+                    match in_passes(&log, &mut m, right, &w, how, places, held, n, best, &tables) {
                         Err(Stop::Groups) => n *= 2,
                         got => break got.unwrap(),
                     }
@@ -278,7 +301,7 @@ fn every_answer_equals_the_plain_counter() {
                 assert_eq!(a.groups, rows.len() as u64);
                 several[usize::from(split)] += usize::from(n > 1);
             }
-            let (a, list) = events(&log, &mut m, right, &w, places).unwrap();
+            let (a, list) = events_in(&log, &mut m, right, &w, places, &tables).unwrap();
             let newest: Vec<Saved> = want.iter().rev().take(places).copied().collect();
             assert_eq!(list, newest);
             assert_eq!((a.events, a.rows), (want.len() as u64, newest.len()));
@@ -383,9 +406,13 @@ fn what_is_not_a_question_or_not_allowed() {
 }
 
 fn pairs(log: &Log, m: &mut Mem, right: Right, a: &Side, b: &Which, within: u64, places: usize) -> Result<(Answer, Vec<Pair>), Stop<()>> {
+    pairs_in(log, m, right, a, b, within, places, &[])
+}
+#[allow(clippy::too_many_arguments)]
+fn pairs_in(log: &Log, m: &mut Mem, right: Right, a: &Side, b: &Which, within: u64, places: usize, tables: &[Table]) -> Result<(Answer, Vec<Pair>), Stop<()>> {
     let p = Some(Point { at: 1, source: 1, start: 1, seq: 1 });
     let mut l = vec![Pair { device: 9, first: p, then: p }; places];
-    let got = Run::pairs(log, right, a, b, within, &mut l, 10_000).and_then(|r| run(r, log, m));
+    let got = Run::pairs(Source::from(log).with(tables), right, a, b, within, &mut l, 10_000).and_then(|r| run(r, log, m));
     let rows = got.map_or(0, |a| a.rows);
     assert!(l[rows..].iter().all(|p| *p == Pair::default()), "nothing stays behind");
     l.truncate(rows);
@@ -448,14 +475,17 @@ fn every_pair_equals_the_plain_search() {
     let mut r = Rng(5);
     let (mut found, mut full) = (0, 0);
     for _ in 0..150 {
-        let (log, mut m, plain) = filled(&mut r, 60);
+        let (log, mut m, mut plain) = filled(&mut r, 60);
         for _ in 0..12 {
             let tenant = 7 + r.below(2) as u16;
             let mut kind = || [Kind::ALL[r.below(5) as usize]];
             let (ka, kb) = (kind(), kind());
+            let i = r.below(8) as u8;
+            let tables = [table(&mut r, Field::Device), table(&mut r, Field::Body(i))];
+            plain.1 = tables.to_vec();
             let mut test = || {
                 let low = r.below(4);
-                [Test { field: [Field::Body(r.below(8) as u8), Field::Device, Field::Observed][r.below(3) as usize], low, high: low + r.below(3), not: r.below(3) == 0 }]
+                [Test { field: [Field::Body(r.below(8) as u8), Field::Device, Field::Observed, Field::Joined(0), Field::Joined(1)][r.below(5) as usize], low, high: low + r.below(3), not: r.below(3) == 0 }]
             };
             let (ta, tb) = (test(), test());
             let (na, nb) = (r.below(2) as usize, r.below(2) as usize);
@@ -479,7 +509,7 @@ fn every_pair_equals_the_plain_search() {
             }
             want.sort_by_key(|w| std::cmp::Reverse((w.2, w.0)));
             let places = 1 + r.below(250) as usize;
-            let got = pairs(&log, &mut m, Right::new(tenant, &Kind::ALL, &[0, 1, 2]), &a, &b, within, places);
+            let got = pairs_in(&log, &mut m, Right::new(tenant, &Kind::ALL, &[0, 1, 2]), &a, &b, within, places, &tables);
             if named(&firsts) + named(&thens) > places {
                 assert_eq!(got, Err(Stop::Groups));
                 full += 1;
@@ -701,6 +731,14 @@ fn an_answer_says_what_a_device_brought_above_its_share() {
     assert_eq!(ask(7, &Which { tests: &test(Field::Device, 5, false), ..ALL }), 6);
     assert_eq!(ask(7, &Which { tests: &test(Field::Device, 5, true), ..ALL }), 2);
     assert_eq!(ask(7, &Which { kinds: &[Kind::Flow], tests: &test(Field::Body(0), 99, false), ..ALL }), 6, "nobody knows their other fields");
+    let tables = [Table { field: Field::Device, rows: &[(5, 2), (6, 3)] }, Table { field: Field::Body(0), rows: &[] }];
+    let mut joined = |field, v, not| {
+        let w = Which { kinds: &[Kind::Flow], tests: &test(field, v, not), ..ALL };
+        count_in(&log, &mut m, right(7), &w, BY_DEVICE, 9, 9, &tables).unwrap().0.above
+    };
+    assert_eq!([(2, false), (3, false), (2, true), (0, false)].map(|(v, not)| joined(Field::Joined(0), v, not)), [6, 0, 0, 0]);
+    assert_eq!(joined(Field::Joined(1), 1, false), 6, "a table of another field: nobody knows");
+    let mut ask = |t, w: &Which| count(&log, &mut m, right(t), w, BY_DEVICE, 9).unwrap().0.above;
     assert_eq!((ask(7, &Which { from: 1_020, to: 1_021, ..ALL }), ask(7, &Which { from: 1_021, to: 1_030, ..ALL })), (6, 0));
     assert_eq!(ask(8, &Which { from: 1, to: 2, ..ALL }), 100, "its time is not known: told, not left out");
 }
@@ -771,11 +809,11 @@ fn more_values_than_the_memory_holds() {
     // how many places each of the two devices went to, how many devices went to a place
     let places = Count { distinct: Some(Field::Body(0)), order: Order::Distinct, ..BY_DEVICE };
     let devices = Count { by: [Some(Field::Body(0)), None, None], distinct: Some(Field::Device), order: Order::Distinct, sum: None };
-    assert_eq!(in_passes(&log, &mut m, right, &flow, places, 8, 1_024, 8, None), Err(Stop::Groups));
-    let (a, rows) = in_passes(&log, &mut m, right, &flow, places, 8, 1_024, 64, None).unwrap();
+    assert_eq!(in_passes(&log, &mut m, right, &flow, places, 8, 1_024, 8, None, &[]), Err(Stop::Groups));
+    let (a, rows) = in_passes(&log, &mut m, right, &flow, places, 8, 1_024, 64, None, &[]).unwrap();
     assert_eq!((a.events, a.groups, rows.iter().map(|g| (g.count, g.distinct)).collect::<Vec<_>>()), (40_000, 2, vec![(20_000, 20_000); 2]));
-    assert_eq!(in_passes(&log, &mut m, right, &flow, devices, 1_024, 2_048, 8, Some(3)), Err(Stop::Groups));
-    let (a, rows) = in_passes(&log, &mut m, right, &flow, devices, 1_024, 2_048, 32, Some(3)).unwrap();
+    assert_eq!(in_passes(&log, &mut m, right, &flow, devices, 1_024, 2_048, 8, Some(3), &[]), Err(Stop::Groups));
+    let (a, rows) = in_passes(&log, &mut m, right, &flow, devices, 1_024, 2_048, 32, Some(3), &[]).unwrap();
     // 0 and 20,000 have one device each
     assert_eq!((a.events, a.groups, a.rows), (40_000, 20_001, 3));
     assert_eq!(rows.iter().map(|g| (g.key[0], g.distinct)).collect::<Vec<_>>(), [(1, 2), (2, 2), (3, 2)]);
@@ -853,4 +891,33 @@ fn passes_that_are_refused_or_overtaken() {
         log.save(&mut m, &mut i, 3).unwrap();
     }
     assert_eq!((said, r.step(&log, &mut m, &mut b)), (Err(Stop::Overtaken), Err(Stop::Ended)));
+}
+
+#[test]
+fn tables_that_are_refused_and_one_that_puts_a_place_together_again() {
+    let mut m = Mem::default();
+    let mut log = Log::open(&mut m, 9).unwrap();
+    let mut i = Intake::<64>::new();
+    for n in 1..=40u64 {
+        let mut e = event(Kind::Flow, 1, n, 1_000 + n, 1 + n as u32 % 3);
+        // one place had the numbers 5, 17 and 30
+        e.body[0] = [5, 6, 17, 30][n as usize % 4];
+        i.take(&writer(0, 7), &e.write(), n);
+    }
+    log.save(&mut m, &mut i, 1).unwrap();
+    let right = Right::new(7, &Kind::ALL, &[0]);
+    let flow = Which { kinds: &[Kind::Flow], ..ALL };
+    let by = Count { by: [Some(Field::Joined(0)), None, None], distinct: Some(Field::Device), ..BY_DEVICE };
+    let mut ask = |w: &Which, how: Count, tables: &[Table]| count_in(&log, &mut m, right, w, how, 9, 9, tables).map(|x| x.1.iter().map(|g| (g.key[0], g.count, g.distinct)).collect::<Vec<_>>());
+    let of = |rows| Table { field: Field::Body(0), rows };
+    assert_eq!(ask(&flow, by, &[of(&[(5, 1), (17, 1), (30, 1)])]).unwrap(), [(0, 10, 3), (1, 30, 3)]);
+    assert_eq!(ask(&flow, by, &[of(&[])]).unwrap(), [(0, 40, 3)]);
+    let q = Err(Stop::Question);
+    for bad in [of(&[(5, 1), (5, 2)]), of(&[(6, 1), (5, 1)]), of(&[(5, 1), (6, 0)]), Table { field: Field::Kind, rows: &[] }, Table { field: Field::Step(9), rows: &[] }, Table { field: Field::Joined(0), rows: &[] }, Table { field: Field::Body(8), rows: &[] }] {
+        assert_eq!(ask(&flow, by, &[bad]), q, "{bad:?}");
+    }
+    assert_eq!(ask(&flow, by, &[]), q, "there is no such table");
+    assert_eq!(ask(&flow, BY_DEVICE, &[of(&[(6, 1), (5, 1)])]), q, "also when nothing asks for it");
+    assert_eq!(ask(&Which { kinds: &[Kind::Flow, Kind::Name], ..ALL }, by, &[of(&[])]), q, "it means another thing in each kind");
+    assert_eq!(ask(&Which { kinds: &[Kind::Flow, Kind::Name], ..ALL }, by, &[Table { field: Field::Device, rows: &[(2, 7)] }]).unwrap(), [(0, 26, 2), (7, 14, 1)]);
 }

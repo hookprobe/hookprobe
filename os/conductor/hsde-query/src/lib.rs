@@ -6,6 +6,8 @@
 //! **Older events** come from the chapters of a catalogue ([`Source::new`], [`Run::older`]), one after another through the same memory.
 //! A chapter is passed by where its times allow it, a segment by time, device and body, and the answer is the same as if the log still
 //! had everything.
+//! **Small tables of the caller** say what a number stands for ([`Table`]): the kind of a device, or that a place is on a list. A question can test, group and
+//! count by that ([`Field::Joined`]).
 //!
 //! What the evidence graph needs (ADR 0089, A6.3) are three of these: "the last of each device, place and port" is a count by
 //! these three in the order [`Order::Last`], one kind at a time; "the events of this device with this address" is a list with two tests; "has any
@@ -75,19 +77,54 @@ pub enum Field {
     Body(u8),
     /// The time, in steps of so many milliseconds since 1970. For groups only.
     Step(u64),
+    /// What the caller's table with this number says ([`Source::with`]), and 0 where it says nothing.
+    Joined(u8),
+}
+
+/// A small table that the caller has beside the events: what a number in them stands for. The kind of each device, or the places on a list of bad ones.
+///
+/// **A place can have had several numbers** (ADR 0089). A table that gives them all the same label makes one of them again, so a question over the whole
+/// year asks by the place and not by a number.
+#[derive(Clone, Copy, Debug)]
+pub struct Table<'a> {
+    /// [`Field::Device`] or [`Field::Body`].
+    pub field: Field,
+    /// The number and its label, in ascending order of the numbers, each once. A label is never 0.
+    pub rows: &'a [(u32, u32)],
+}
+impl Table<'_> {
+    fn sound(&self) -> bool {
+        matches!(self.field, Field::Device | Field::Body(_)) && self.rows.is_sorted_by(|a, b| a.0 < b.0) && self.rows.iter().all(|r| r.1 != 0)
+    }
+    fn label(&self, number: u32) -> u64 {
+        let i = self.rows.binary_search_by_key(&number, |r| r.0).ok();
+        i.and_then(|i| self.rows.get(i)).map_or(0, |r| r.1.into())
+    }
 }
 
 impl Field {
-    /// Its column in a segment, if it has one of its own.
-    fn column(self) -> Option<Column> {
-        match self {
+    /// Its column in a segment, if it has one of its own or its table stands for one.
+    fn column(self, tables: &[Table]) -> Option<Column> {
+        match self.under(tables) {
             Field::Device => Some(Column::Device),
             Field::Body(i) => Some(Column::Body(i)),
-            Field::Kind | Field::Observed | Field::Step(_) => None,
+            Field::Kind | Field::Observed | Field::Step(_) | Field::Joined(_) => None,
         }
     }
-    fn of(self, s: &Saved) -> u64 {
+    /// The field that a table explains; any other is itself.
+    fn under(self, tables: &[Table]) -> Field {
         match self {
+            Field::Joined(i) => tables.get(usize::from(i)).map_or(self, |t| t.field),
+            f => f,
+        }
+    }
+    fn of(self, s: &Saved, tables: &[Table]) -> u64 {
+        match self {
+            Field::Joined(i) => tables.get(usize::from(i)).map_or(0, |t| match t.field {
+                Field::Device => t.label(s.event.device),
+                Field::Body(f) => t.label(s.event.body.get(usize::from(f)).copied().unwrap_or(0)),
+                _ => 0,
+            }),
             Field::Kind => s.event.kind as u64,
             Field::Device => s.event.device.into(),
             Field::Observed => s.observed.into(),
@@ -104,6 +141,11 @@ pub struct Test {
     pub low: u64,
     pub high: u64,
     pub not: bool,
+}
+impl Test {
+    fn holds(&self, value: u64) -> bool {
+        (self.low..=self.high).contains(&value) != self.not
+    }
 }
 
 /// One half of "A, then B".
@@ -213,6 +255,7 @@ pub enum Split<'a> {
 pub struct Source<'l, 'a> {
     log: &'l Log,
     sealed: Option<(&'l [Row], u64, Room<'a>)>,
+    tables: &'a [Table<'a>],
 }
 /// Memory for the bytes of one chapter and for one block of it.
 struct Room<'a> {
@@ -221,20 +264,25 @@ struct Room<'a> {
 }
 impl<'l> From<&'l Log> for Source<'l, '_> {
     fn from(log: &'l Log) -> Self {
-        Source { log, sealed: None }
+        Source { log, sealed: None, tables: &[] }
     }
 }
 impl<'l, 'a> Source<'l, 'a> {
     /// `bytes`: at least as long as the longest chapter that has to be read, or the question is refused with [`Stop::Memory`].
     pub fn new<const N: usize>(log: &'l Log, catalogue: &'l Catalogue<N>, bytes: &'a mut [u8], block: &'a mut Columns) -> Source<'l, 'a> {
-        Source { log, sealed: Some((catalogue.rows(), catalogue.sealed(), Room { bytes, block })) }
+        Source { log, sealed: Some((catalogue.rows(), catalogue.sealed(), Room { bytes, block })), tables: &[] }
+    }
+    /// With small tables, for [`Field::Joined`]. **They are read once in full before the start,** and one that is not in order is refused with
+    /// [`Stop::Question`].
+    pub fn with(self, tables: &'a [Table<'a>]) -> Source<'l, 'a> {
+        Source { tables, ..self }
     }
 }
 
 /// Why there is no answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stop<E> {
-    /// The question makes no sense: an empty time, no kind, a field that is none, too many tests, no memory.
+    /// The question makes no sense: an empty time, no kind, a field that is none, too many tests, a table that is not in order, no memory.
     Question,
     /// It asks for a kind that the caller may not see, or a chapter lacks the losses of a source.
     Right,
@@ -295,26 +343,31 @@ enum Rows<'a> {
     /// The newest that fit, by their number in the log. The oldest of them stands first, each before the two behind it (a heap).
     Events { list: &'a mut [Option<Numbered>], used: usize },
     /// Every event of either half until the end. `begin`: the second half counts from here, the first from `within` before it.
-    Pairs { list: &'a mut [Pair], used: usize, then: Fit, begin: u64, within: u64 },
+    Pairs { list: &'a mut [Pair], used: usize, then: Fit<'a>, begin: u64, within: u64 },
 }
 
 /// The kinds and the tests of a question, checked.
 #[derive(Clone, Copy)]
-struct Fit {
+struct Fit<'a> {
     kinds: u8,
     tests: [Option<Test>; TESTS],
+    tables: &'a [Table<'a>],
 }
 
-impl Fit {
-    fn new<E>(right: Right, of: &[Kind], tests: &[Test], fields: impl Iterator<Item = Field>) -> Result<Fit, Stop<E>> {
+/// Up to so many numbers of a table are looked for one by one before a segment is read, and only their span above that.
+const FEW: usize = 64;
+
+impl<'a> Fit<'a> {
+    fn new<E>(right: Right, of: &[Kind], tests: &[Test], fields: impl Iterator<Item = Field>, tables: &'a [Table<'a>]) -> Result<Fit<'a>, Stop<E>> {
         let asked = kinds(of);
-        let sound = |f: Field| match f {
+        let sound = |f: Field| match f.under(tables) {
+            Field::Joined(_) => false,
             Field::Body(i) => usize::from(i) < BODY && asked.count_ones() == 1,
             Field::Step(ms) => ms > 0,
             _ => true,
         };
         let odd = tests.iter().any(|t| matches!(t.field, Field::Step(_)) || t.low > t.high);
-        if asked == 0 || tests.len() > TESTS || odd || !fields.chain(tests.iter().map(|t| t.field)).all(sound) {
+        if asked == 0 || tests.len() > TESTS || odd || !tables.iter().all(Table::sound) || !fields.chain(tests.iter().map(|t| t.field)).all(sound) {
             return Err(Stop::Question);
         }
         if asked & !right.kinds != 0 {
@@ -324,24 +377,43 @@ impl Fit {
         for (to, t) in all.iter_mut().zip(tests) {
             *to = Some(*t);
         }
-        Ok(Fit { kinds: asked, tests: all })
+        Ok(Fit { kinds: asked, tests: all, tables })
     }
     fn event(&self, s: &Saved) -> bool {
-        self.of(s.event.kind) && self.tests.iter().flatten().all(|t| (t.low..=t.high).contains(&t.field.of(s)) != t.not)
+        self.of(s.event.kind) && self.tests.iter().flatten().all(|t| t.holds(t.field.of(s, self.tables)))
     }
     /// Only kind and device are known of what was above a share.
     fn many(&self, m: &Many) -> bool {
-        self.of(m.kind) && self.tests.iter().flatten().all(|t| t.field != Field::Device || (t.low..=t.high).contains(&m.device.into()) != t.not)
+        self.of(m.kind)
+            && self.tests.iter().flatten().all(|t| match t.field {
+                Field::Device => t.holds(m.device.into()),
+                Field::Joined(i) => self.tables.get(usize::from(i)).is_none_or(|x| x.field != Field::Device || t.holds(x.label(m.device))),
+                _ => true,
+            })
     }
     /// May an event that fits be in this segment? Its lists know, without reading a block.
     fn segment(&self, s: &Segment) -> bool {
         let there = |t: &Test| {
-            let Some(column) = t.field.column() else { return true };
+            let Some(column) = t.field.column(self.tables) else { return true };
+            let has = |low, high| s.has(column, low, high).ok().flatten().unwrap_or(true);
+            if matches!(t.field, Field::Joined(_)) {
+                return match self.listed(t) {
+                    None => true,
+                    Some(rows) if rows.clone().count() <= FEW => rows.into_iter().any(|n| has(n, n)),
+                    Some(rows) => rows.clone().min().zip(rows.max()).is_some_and(|(low, high)| has(low, high)),
+                };
+            }
             let (Ok(low), high) = (u32::try_from(t.low), u32::try_from(t.high).unwrap_or(u32::MAX)) else { return t.not };
             // a list that cannot be read: reading the blocks will tell
-            t.not || s.has(column, low, high).ok().flatten().unwrap_or(true)
+            t.not || has(low, high)
         };
         self.of(s.kind) && self.tests.iter().flatten().all(there)
+    }
+    /// The numbers whose label passes the test. `None`: one that is not in the table passes too.
+    fn listed(&self, t: &Test) -> Option<impl Iterator<Item = u32> + Clone + 'a> {
+        let Field::Joined(i) = t.field else { return None };
+        let (t, table) = (*t, self.tables.get(usize::from(i))?);
+        (!t.holds(0)).then(|| table.rows.iter().filter(move |r| t.holds(r.1.into())).map(|r| r.0))
     }
     fn fields(&self) -> impl Iterator<Item = Field> + '_ {
         self.tests.iter().flatten().map(|t| t.field)
@@ -349,8 +421,14 @@ impl Fit {
     /// The tests that can be made on a column. [`Fit::event`] makes all of them again.
     fn among(&self) -> impl Iterator<Item = Among> + '_ {
         self.tests.iter().flatten().filter_map(|t| {
+            let column = t.field.column(self.tables)?;
+            if matches!(t.field, Field::Joined(_)) {
+                let rows = self.listed(t)?;
+                let (low, high) = rows.clone().min().zip(rows.max())?;
+                return Some(Among { column, low, high, not: false });
+            }
             let (low, high) = (u32::try_from(t.low).ok()?, u32::try_from(t.high).unwrap_or(u32::MAX));
-            Some(Among { column: t.field.column()?, low, high, not: t.not })
+            Some(Among { column, low, high, not: t.not })
         })
     }
     fn of(&self, k: Kind) -> bool {
@@ -383,7 +461,7 @@ pub struct Run<'a> {
     right: Right<'a>,
     from: u64,
     to: u64,
-    fit: Fit,
+    fit: Fit<'a>,
     rows: Rows<'a>,
     older: Option<Older<'a>>,
     /// The next page of the log.
@@ -437,10 +515,11 @@ impl<'a> Run<'a> {
             return Err(Stop::Question);
         }
         let fields = how.by.into_iter().flatten().chain(how.sum.map(Field::Body)).chain(how.distinct);
-        let fit = Fit::new(right, which.kinds, which.tests, fields)?;
+        let source = source.into();
+        let fit = Fit::new(right, which.kinds, which.tests, fields, source.tables)?;
         table.fill(Group::default());
         values.fill(Value::default());
-        Run::new(source.into(), right, which.from, which.to, fit, Rows::Groups { table, used: 0, values, held: 0, how, key }, pages)
+        Run::new(source, right, which.from, which.to, fit, Rows::Groups { table, used: 0, values, held: 0, how, key }, pages)
     }
 
     /// List the newest events, the newest first.
@@ -448,9 +527,10 @@ impl<'a> Run<'a> {
         if list.is_empty() {
             return Err(Stop::Question);
         }
-        let fit = Fit::new(right, which.kinds, which.tests, core::iter::empty())?;
+        let source = source.into();
+        let fit = Fit::new(right, which.kinds, which.tests, core::iter::empty(), source.tables)?;
         list.fill(None);
-        Run::new(source.into(), right, which.from, which.to, fit, Rows::Events { list, used: 0 }, pages)
+        Run::new(source, right, which.from, which.to, fit, Rows::Events { list, used: 0 }, pages)
     }
 
     /// "A, then B from the same device within so many milliseconds": every B in the time of `then` that has an A before it, with
@@ -464,18 +544,19 @@ impl<'a> Run<'a> {
         if list.is_empty() || within == 0 || then.from >= then.to {
             return Err(Stop::Question);
         }
-        let fit = Fit::new(right, first.kinds, first.tests, core::iter::empty())?;
-        let second = Fit::new(right, then.kinds, then.tests, core::iter::empty())?;
+        let source = source.into();
+        let fit = Fit::new(right, first.kinds, first.tests, core::iter::empty(), source.tables)?;
+        let second = Fit::new(right, then.kinds, then.tests, core::iter::empty(), source.tables)?;
         list.fill(Pair::default());
         let rows = Rows::Pairs { list, used: 0, then: second, begin: then.from, within };
-        Run::new(source.into(), right, then.from.saturating_sub(within), then.to, fit, rows, pages)
+        Run::new(source, right, then.from.saturating_sub(within), then.to, fit, rows, pages)
     }
 
-    fn new<E>(source: Source<'_, 'a>, right: Right<'a>, from: u64, to: u64, fit: Fit, rows: Rows<'a>, budget: u64) -> Result<Run<'a>, Stop<E>> {
+    fn new<E>(source: Source<'_, 'a>, right: Right<'a>, from: u64, to: u64, fit: Fit<'a>, rows: Rows<'a>, budget: u64) -> Result<Run<'a>, Stop<E>> {
         if from >= to {
             return Err(Stop::Question);
         }
-        let Source { log, sealed } = source;
+        let Source { log, sealed, .. } = source;
         let pages = log.pages();
         let mut answer = Answer { upto: log.next(), older_gone: pages.start > 0, ..Answer::default() };
         let (mut place, mut first, mut older, mut page, mut need) = (Place::default(), None, None, pages.start, 0);
@@ -611,7 +692,7 @@ impl<'a> Run<'a> {
 
     /// The columns that [`Run::event`] looks at.
     fn want(&self) -> Want {
-        let and = |w: Want, f: Field| f.column().map_or(w, |c| w.with(c));
+        let and = |w: Want, f: Field| f.column(self.fit.tables).map_or(w, |c| w.with(c));
         // a column that is not read has no device in it, so nobody could be left out by it
         let named = self.fit.fields().chain((!self.right.gone.is_empty()).then_some(Field::Device));
         let tested = named.fold(Want::TIME, and);
@@ -766,7 +847,7 @@ impl<'a> Run<'a> {
         match &mut self.rows {
             Rows::Events { list, used } => newest(list, used, n),
             Rows::Groups { table, used, values, held, how, key } => {
-                let k = how.by.map(|f| f.map_or(0, |f| f.of(s)));
+                let k = how.by.map(|f| f.map_or(0, |f| f.of(s, self.fit.tables)));
                 self.answer.events += 1;
                 self.answer.own_clock += own;
                 let split = matches!(self.passes.split, Split::Groups(_));
@@ -785,10 +866,10 @@ impl<'a> Run<'a> {
                     (g.first, g.last) = if g.count == 0 { (at, at) } else { (g.first.min(at), g.last.max(at)) };
                     g.key = k;
                     g.count += 1;
-                    g.sum += how.sum.map_or(0, |i| Field::Body(i).of(s));
+                    g.sum += how.sum.map_or(0, |i| Field::Body(i).of(s, &[]));
                 }
-                if let Some(f) = how.distinct.filter(|f| split || self.passes.mine(*key, &[i as u64, f.of(s)])) {
-                    let new = Value { group: u32::try_from(i + 1).map_err(|_| Stop::Groups)?, value: f.of(s) };
+                if let Some(f) = how.distinct.filter(|f| split || self.passes.mine(*key, &[i as u64, f.of(s, self.fit.tables)])) {
+                    let new = Value { group: u32::try_from(i + 1).map_err(|_| Stop::Groups)?, value: f.of(s, self.fit.tables) };
                     let size = values.len();
                     let j = slot(size, *key, &[i as u64, new.value], |j| values.get(j).is_some_and(|v| v.group == 0 || *v == new)).ok_or(Stop::Groups)?;
                     let v = values.get_mut(j).ok_or(Stop::Groups)?;

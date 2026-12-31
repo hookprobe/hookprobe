@@ -357,7 +357,13 @@ The kernel session asked what HSDE reads and what it erases at once. It reads **
   - Not covered: one single group with more different values than the memory holds, when the groups are split. Split the values then.
   - *Not measured on a CM5.*
 - **Seal before the oldest event of the log is 8 days old** (K-NIR's rule, ADR 0089). Later, the table of numbers may have given the row of a place away, and its name is lost. Shown on a host with a table that is just large enough.
-- **Not built:** small tables to join.
+- **Small tables beside the events (2026-12-31, on the build host).** The caller gives a table that says what a number stands for: the kind of each device, or that a place is on a list. A question can test, group and count by that label, from the log and from chapters.
+  - *A place that had several numbers is one again.* The table of numbers gives a place a new number when it comes back after its row went (ADR 0089). A table with the same label for all its numbers answers for the whole year.
+  - A segment that has none of the numbers asked for is not read. Up to 64 numbers are looked for one by one, above that only their span.
+  - The tables are the caller's memory, 8 bytes a row. They are checked once before the start; one that is not in order is refused.
+  - 1,000 places looked for in 200,000 made-up events: 4 ms from chapters, on the Mac. *Not measured on a CM5.*
+  - Where a list of bad places comes from, and which one ships, is not part of this.
+- **Not built:** joins of two large kinds. They are left out on purpose (above).
 
 ## 6. Resources (deliverable 8)
 
