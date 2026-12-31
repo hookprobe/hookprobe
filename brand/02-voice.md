@@ -63,7 +63,7 @@ sentence, 25 words at most. If a technical term is needed, explain it the first 
 | **QSecBit** | The composite cyber-resilience score. | QSECBIT, Qsecbit, QSecbit, QsecBit |
 | **Platform Manifest** | The signed record of what a device can do. Capitalized when it names that record. | none |
 | **Supervisor** | The module that resolves what each module requires and grants. | none |
-| **evidence graph** | The one graph that links device, packet, connection, threat, incident and report. A common noun: lower case. | Evidence Graph |
+| **evidence graph** | The one graph that links threats, devices and connections. Packets and reports are planned. A common noun: lower case. | Evidence Graph |
 | **Telemetry Fabric** | The shared stream of events and logs. | telemetry fabric |
 | **AI Copilot** | The assistant available in every workspace. | AI Co-pilot, Ai Copilot |
 | **Workspace names** | Mission Control, Workspace, Observe, Detect, Investigate, Protect, Network/Gateway, Automate, Intelligence, Customers, Business, Knowledge, Administration, AI Copilot. Capitalized when they name the workspace. | none |

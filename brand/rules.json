@@ -74,7 +74,7 @@
     {"canonical": "QSecBit", "is": "The composite cyber-resilience score.", "never": ["QSECBIT", "Qsecbit", "QSecbit", "QsecBit"]},
     {"canonical": "Platform Manifest", "is": "The signed record of what a device can do. Capitalized when it names that record.", "never": []},
     {"canonical": "Supervisor", "is": "The module that resolves what each module requires and grants.", "never": []},
-    {"canonical": "evidence graph", "is": "The one graph that links device, packet, connection, threat, incident and report. A common noun: lower case.", "never": ["Evidence Graph"]},
+    {"canonical": "evidence graph", "is": "The one graph that links threats, devices and connections. Packets and reports are planned. A common noun: lower case.", "never": ["Evidence Graph"]},
     {"canonical": "Telemetry Fabric", "is": "The shared stream of events and logs.", "never": ["telemetry fabric"]},
     {"canonical": "AI Copilot", "is": "The assistant available in every workspace.", "never": ["AI Co-pilot", "Ai Copilot"]},
     {"canonical": "Workspace names", "is": "Mission Control, Workspace, Observe, Detect, Investigate, Protect, Network/Gateway, Automate, Intelligence, Customers, Business, Knowledge, Administration, AI Copilot. Capitalized when they name the workspace.", "never": []},
