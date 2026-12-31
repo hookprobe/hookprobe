@@ -36,6 +36,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import find  # noqa: E402
+import lessons  # noqa: E402
 import watch  # noqa: E402
 
 MAP = "docs/factory/connections.json"
@@ -534,7 +535,8 @@ def waiting(root):
     """What only a person can decide: {what: [ids]}."""
     held = lambda folder, *states: sorted(n for n, r in records(root, folder).items() if r.get("state") in states)  # noqa: E731
     return {"claims to approve": held("claims", "review"), "pictures to approve": held("assets", "review"), "techniques to approve, tested and watched": held("techniques", "tested"),
-            "films to look at": sorted(n for n, f in films(root).items() if f.get("state") in ("proposed", "review"))}
+            "films to look at": sorted(n for n, f in films(root).items() if f.get("state") in ("proposed", "review")),
+            "lessons to approve": [name[:-3] for name, fm, _ in lessons.load(os.path.join(root, "docs", "factory", "lessons")) if fm["status"] == "candidate"]}
 
 
 def new_proof(root, days, today=None):
