@@ -550,6 +550,12 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
         self.complete.then(|| self.log.way_back()).flatten()
     }
 
+    /// Does an admin of this customer need hardware keys ([`Log::hardware_only`])? A partner looks after others only then. `None`:
+    /// not known yet, and that is no "no".
+    pub fn hardware_only(&self) -> Option<bool> {
+        self.complete.then(|| self.log.hardware_only()).flatten()
+    }
+
     // ------------------------------------------------------------ what the caller does for it
 
     /// What to do now.
