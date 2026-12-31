@@ -105,13 +105,15 @@ in `ndwatch.rs`). These rules only write an event.
 | Slot | We see | Camera and sound |
 |---|---|---|
 | A `arrival` | A new dot wakes at the edge of the field. It has no address yet. Its question lights the whole row for a moment | From above. `node`, small, for the new dot |
-| B `method` | An answer comes back from the lit dot, as it should. A second answer comes from a white dot that has never answered such a question. A note counts: "Answers: 2. Expected: 1" | Low, between the two. The same `step` twice, the second a half step off |
+| B `method` | An answer comes back from the lit dot, as it should. A second answer leaves a white dot that has never answered such a question. A note counts "Answers: 2", and a line under it names the card of the second one | Square, from above. The same `step` twice, the second a half step off |
 | C `decision` | **Observes, and names.** An amber ring closes around the second one, at its first answer | `latch`, `node` |
 
 **Words:** "A new device asks for an address." · "Only one may answer." · "Tonight two do." · "Seen, at the first answer."
 **Techniques:** [`words-in-space`](../records/techniques/words-in-space.json) (tested). **Ending:** A.
 **Never:** "blocks every on-path attack".
 **Take care:** this is the sister of [scenario 5](scenarios.md#5--an-answer-nobody-asked-for). There nobody asked. Here somebody asked, and the wrong one answered. Make them a pair that shows the difference.
+The code does not count answers: one reply of that kind from any other device is the event, and the number is a picture of the film. The device that sends it is often a second router that
+was plugged in the wrong way round, so never call it an attacker. [Worked out](worked-two-routers-in-one-house.md).
 
 ## 20 · Knocks that nobody makes
 
