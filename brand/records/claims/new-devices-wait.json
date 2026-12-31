@@ -1,8 +1,9 @@
 {
   "id": "new-devices-wait",
-  "state": "review",
+  "state": "approved",
   "claim": "When HookProbe OS is your router, you can keep new devices on internet-only access, or in quarantine, until you approve them.",
   "status": "Tested in QEMU",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3419", "seal": "1f2e071ae5626a36"},
   "evidence": [
     {"file": "os/kernel/validate.sh", "ref": "[P-newdev] PASS", "shows": "qemu"},
     {"file": "os/kernel/validate.sh", "ref": "[P-newdev-fwd] PASS", "shows": "qemu"},
