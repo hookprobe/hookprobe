@@ -89,6 +89,7 @@ const BOOT: Record<string, string> = {
   'no-control': 'the Wi-Fi firmware started but does not answer control requests',
   'ap-start-failed': 'the access point could not be started',
   'vendor-files': "the Wi-Fi chip's vendor files are missing or were refused",
+  'no-credential': 'no Wi-Fi password is set and this device has no key of its own to make one',
 };
 const CLASS: Record<string, string> = { congestion: 'congestion', 'station-sleep': 'a sleeping device', 'firmware-crash': 'a firmware crash', 'tx-freeze': 'a transmit freeze', 'bus-faults': 'bus faults' };
 const FILE_KIND: Record<string, string> = { missing: 'is missing', size: 'has the wrong size', digest: 'is not the expected file' };
