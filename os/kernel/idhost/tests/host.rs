@@ -295,6 +295,39 @@ fn a_day() {
     assert_eq!(d.events.last(), Some(&Event::SessionEnded(1, Ended::Idle)));
 }
 
+/// A page that asks every minute by itself keeps nobody in. A person does.
+#[test]
+fn a_page_left_open() {
+    let mut d = Dev::two_people();
+    let (ana, bob) = (d.sign_in(&pk(11)).unwrap(), d.sign_in(&pk(13)).unwrap());
+    let by_itself = |d: &mut Dev, token: &[u8; 32]| {
+        let t = at(d.up);
+        d.h.by_itself(token, |h| (h.who(token, here(), t), h.confirmed(token, here(), t).is_ok(), h.owner_asked(token, here(), t).is_ok()))
+    };
+    let ana_in = (Ok((1, Role::Admin)), true, true);
+    for _ in 0..14 {
+        d.up += 60;
+        assert_eq!(by_itself(&mut d, &ana), ana_in);
+    }
+    // Ana does something in the last second: another 15 minutes from here on
+    d.up += 59;
+    assert_eq!(d.me(&ana), Ok((1, Role::Admin)));
+    for _ in 0..14 {
+        d.up += 60;
+        assert_eq!(by_itself(&mut d, &ana), ana_in);
+    }
+    d.up += 60;
+    assert_eq!(by_itself(&mut d, &ana), (Err(No::Ended(Ended::Idle)), false, false));
+    assert_eq!(d.me(&ana), Err(No::NotSignedIn));
+    // Bob's page has asked nothing: his hour is not over, and nothing of Ana's was put into his session
+    assert_eq!(d.me(&bob), Ok((3, Role::Viewer)));
+    // nobody is let in by it
+    assert_eq!(by_itself(&mut d, &[9; 32]), (Err(No::NotSignedIn), false, false));
+    // a session that ends in between stays ended
+    d.h.by_itself(&bob, |h| h.sign_out(&bob));
+    assert_eq!(d.me(&bob), Err(No::NotSignedIn));
+}
+
 /// One's own passkeys, those of others for an admin, and what an admin needs to confirm the list after it has run out.
 #[test]
 fn lists_of_passkeys_and_people() {

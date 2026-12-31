@@ -103,6 +103,9 @@ many customers.** D9 says where their data is kept.
 These are the values of NIST SP 800-63B-4 for its levels 2 and 3. Recovery codes work once, have at least 64 random bits, are stored as a
 hash, and their use always notifies the user and the owner.
 
+What a page asks by itself, such as news every minute, is no sign that somebody is there. The page says so of itself, and the server asks
+heqk through `Host::by_itself`; otherwise a page left open keeps an admin in for the whole 12 hours.
+
 ### D7. Every component is watched, or it does not ship
 
 Each component answers five questions in one table that the build reads. **An empty answer fails the build.**

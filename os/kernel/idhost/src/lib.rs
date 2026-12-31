@@ -806,6 +806,20 @@ impl<const U: usize, const K: usize, const Q: usize, const S: usize> Host<U, K, 
         })
     }
 
+    /// `ask` for a page that asks by itself, such as one that looks for news every minute: the answer is the same, but it is no
+    /// sign that somebody is there, so the idle time of this session goes on. Without it, a page left open would keep an admin in for
+    /// 12 hours instead of 15 minutes. The page says of itself that nobody has done anything; for a request that does not say so,
+    /// somebody is there. So a wrong word here can only end a session sooner.
+    pub fn by_itself<R>(&mut self, token: &[u8; 32], ask: impl FnOnce(&mut Self) -> R) -> R {
+        let token = hash(token);
+        let before = self.sessions.iter().flatten().find(|s| s.token == token).map(|s| (s.used, s.session));
+        let answer = ask(self);
+        if let (Some(before), Some(open)) = (before, self.sessions.iter_mut().flatten().find(|s| s.token == token)) {
+            (open.used, open.session) = before;
+        }
+        answer
+    }
+
     /// Whose session this is, and the role that person has now. Ask at every request, and never keep the answer.
     pub fn who(&mut self, token: &[u8; 32], v: Visitor, time: Time) -> Result<(u64, Role), No> {
         self.session(token, v, time).map(|(s, role)| (s.user, role))
