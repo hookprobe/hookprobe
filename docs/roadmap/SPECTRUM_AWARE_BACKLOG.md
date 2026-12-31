@@ -42,6 +42,13 @@ An item with V1 and V2 only is reported as "not validated on hardware".
 | B-4 | Trial: heqk itself on the unit's own processor (owner's decision 2026-12-27; ADR draft `rf-sensing` D4a) | The board chosen; the architecture work in `os/kernel` (a third architecture if the board's cores are 32-bit Arm), which is the kernel owner's | heqk starts on the board's processor without another operating system, completes the `htp-noise` handshake with a node over the board's Ethernet, and sends one record `sensor-ingest` takes; image size, memory and handshake time recorded. A stated result that ends the trial either way | `os/rf` unit-side crates build for `armv7a-none-eabi` (done, build only) | Emulated board, if one models it | The board | kernel owner |
 | H-1 | Rev A schematic edits U1 to U5 | Operator; hardware lead | `validate.py` and `allocation_check.py` still pass | Design checks | — | Gate H4 | after approval |
 
+**P-1 and P-2, 2026-12-31: the part that needs no decision, QEMU only.** `os/kernel/profiles/heqk-only.txt` and
+`os/kernel/tools/profile-check.py` build the list, refuse an image with an RF, graph or conductor crate in the kernel or in an
+embedded EL0 server, and boot it to the core markers. There is no crate named mesh; a source folder the check does not know
+is refused as well. Figures and method: [`PROFILE_CAPABILITY_MATRIX.md`](../architecture/PROFILE_CAPABILITY_MATRIX.md)
+section 8.1. **Open:** the check is not wired into CI (protected files), the signed manifest (draft ADR `two-profiles`, not
+ratified), and the CM5.
+
 **R0-1 and R0-3, 2026-12-29: built as the bench feature `ridtap`; not validated on hardware.** `bt.rs` and `cyw43.rs`
 copy each scan event into a bounded ring (8 KiB Bluetooth, 16 KiB Wi-Fi; an event that does not fit is dropped whole and
 counted). `os/kernel/el0-ridtap` runs `os/rf/rid-ingest` on one event per call in its own address space and answers with

@@ -198,6 +198,42 @@ What this shows, and what it does not:
 To repeat with the repository's toolchain: `cd os/kernel && cargo build -p kernel --features <list>` with
 `HEQK_UI_DIST` pointing at a built bundle, then the `qemu-system-aarch64` line from `validate.sh`.
 
+### 8.1 Second check, 2026-12-31, with the pinned toolchain (backlog P-1 and P-2, QEMU only)
+
+The feature list is now in the tree: `os/kernel/profiles/heqk-only.txt` = `mcserve,securechannel`. The seeded test entropy of
+list B (`securechannel-selftest`) is not needed to boot and is left out. `os/kernel/tools/profile-check.py` builds the list
+and fails when the active kernel features, the source files or the embedded EL0 servers are not the ones it names, or when
+the kernel has a symbol of a crate of `os/rf`, `os/neuro` or `os/conductor`. The table of symbols above did not see the EL0
+servers: they are embedded without symbols, so `el0-neuro` would have passed a symbol check.
+
+- **Rule I1 holds for this list** (release and debug build). Five lists with one or more planes fail it: `neuro`,
+  `ridtap`, `kr3` and `httplens` each alone, and list C. That `kr3` fails follows today's table in section 4; it is not
+  an answer to open decision 5.
+- **It boots to 11 core markers** and serves on a DHCP lease, five boots of five. "Serves" means that the port answers: without
+  an HTTPS certificate on the device it refuses every request, and this is also why list B reported `ready=false`.
+
+| Release build, QEMU `virt`, 512 MiB | `heqk-only` | List C (`neuro,graphsrv,svcdeps,httplens` added) | Difference |
+|---|---|---|---|
+| Image payload | 972,312 B | 2,126,792 B | 1,154,480 B |
+| Loaded image with `.bss` and boot stack | 14,941,600 B | 16,710,928 B | 1,769,328 B |
+| Page frames in use | 2,871,296 B | 4,063,232 B | 1,191,936 B |
+| **Memory in use** (the last two rows) | **17,812,896 B** | **20,774,160 B** | **2,961,264 B** |
+
+Method: payload = the loadable bytes of the ELF (the same number as `objcopy -O binary`). Memory = the kernel's own counters
+(`FRAME_NEXT`, `FRAMES_FREED`, the heap offset), read out of the guest through QEMU 20 s after it serves; the same after
+60 s and in every boot measured. 2 MiB of it is the boot stack of the QEMU build (512 KiB on the CM5). The kernel heap is
+inside `.bss`.
+
+What the figures do not show:
+
+- **Not the CM5 and not the shipping image.** Neither list has a CM5 driver, Wi-Fi firmware or HBoot, so neither number may be
+  set beside the shipping image or HBoot's window (gap G4).
+- **Not the Mission Control bundle:** a one-file placeholder was embedded in both.
+- **Not under load:** idle, no client, no forwarding, no update. Rules I2 (forwarding, healing, updating) and I3 are not tested.
+- **Not free of HookProbe functions:** gaps G1 and G2 are unchanged. The detection rules and the score are in the kernel.
+- One of eight release boots of list C failed `[P-graph]` while the development machine was heavily overloaded (its timeout and sweep steps); the seven
+  others passed. The cause was not established. The marker is not part of `heqk-only`.
+
 ## 9. Open decisions
 
 1. Who `hookprobe-full` is addressed to (section 2). The addressing of `heqk-only` is settled.
