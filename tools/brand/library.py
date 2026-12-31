@@ -6,7 +6,8 @@
     tools/brand/library.py show ID               one entry in full
     tools/brand/library.py render ID ...         draw the example of an entry: a short film and a strip of four pictures, in out/motion-library/
     tools/brand/library.py record ID --seen "what you saw"     after you looked at that film: write its picture and the day into the entry, as tested
-    tools/brand/library.py review ID ...         ask an example the questions of brand/motion.json, `craft`: its words, its camera, its room. Nothing is drawn
+    tools/brand/library.py review ID ...         ask an example the questions of brand/motion.json, `craft`: its words, its camera, its room. Nothing is drawn.
+                                                 A film in a light is asked the rules of `look` too. --draw draws the pictures that they read: minutes, not the film
     tools/brand/library.py board                 a page with all entries and their films, for this computer: out/motion-library/index.html
     tools/brand/library.py repeats FILM          which techniques a film shares with our other films, and in the same order
     tools/brand/library.py study FILE.mp4        measure a reference film that is on this computer: its cuts, its pauses, its light, a sheet of pictures
@@ -25,6 +26,7 @@ import pathlib
 import re
 import shutil
 import sys
+import wave
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -166,14 +168,59 @@ def task(root, name, ex, browser, fonts, work):
     return job
 
 
-def draw(root, name, ex, browser, blend, fonts, go_on=False, at=None):
-    """-> the film, seconds of drawing, and how far its strip is from the one on file. With `at`, only the pictures at these seconds, side by side.
-    An example that names a `light` of motion.json is drawn in that light, at the size that the light says. It may be cut into a second one, `then`."""
-    out = os.path.join(root, OUT)
-    work = os.path.join(out, "work", name)
-    if not go_on:
+def measure(blend, job, work, **more):
+    """What film_review.py finds in the scene of a job. With `pictures`, the folder of its drawn pictures, these are measured too."""
+    job = {**job, **more, "result": os.path.join(work, "facts.json")}
+    studio.blender(blend, "film_review.py", job, work, "review")
+    return studio.read(job["result"])
+
+
+def loud(path):
+    """The loudest moment of a finished sound, in dB under full. Only whole numbers of 16 bits are read: that is what film_sound.py writes."""
+    with wave.open(path, "rb") as fh:
+        if fh.getsampwidth() != 2:
+            return None
+        data = memoryview(fh.readframes(fh.getnframes())).cast("h")
+    top = max(max(data, default=0), -min(data, default=0))
+    return round(20 * math.log10(top / 32768), 2) if top else -120.0
+
+
+def read(root, ex, shots):
+    """The pictures that the rules of the look read, from what a scene says about its shots: every `every`-th, and the first and the last of each shot."""
+    every, last = film_craft.look(root)["every"], round(ex["seconds"] * FPS)
+    cuts = [round(s["from"] * FPS) + 1 for s in shots[1:]]
+    return sorted({*range(1, last + 1, every), 1, last, *cuts, *(c - 1 for c in cuts)})
+
+
+def unmet(root, facts):
+    """The rules of the look that a film breaks, as lines to print. None of a film that is not drawn in a light."""
+    if not facts or not facts.get("look"):
+        return []
+    return [f"{what}: {rule}. Found: {found}" for what, rule, found, good in film_craft.looks(facts["look"], film_craft.look(root)) if good is False]
+
+
+def begin(work, code, go_on):
+    """Make the work folder of a drawing ready. Going on keeps the pictures of a run that broke off, and only when the code that drew them is
+    today's: the checksum of a run lies in its folder. -> False: the pictures there are of other code, or nobody knows of which. Nothing is touched then."""
+    mark = os.path.join(work, "code.txt")
+    if go_on and os.path.isdir(work):
+        if not os.path.isfile(mark) or pathlib.Path(mark).read_text(encoding="utf-8") != str(code):
+            return False
+    else:
         shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work, exist_ok=True)
+    pathlib.Path(mark).write_text(str(code), encoding="utf-8")
+    return True
+
+
+def draw(root, name, ex, browser, blend, fonts, go_on=False, at=None):
+    """-> the film, seconds of drawing, how far its strip is from the one on file, and what was measured of its look. With `at`, only the pictures
+    at these seconds, side by side. An example that names a `light` of motion.json is drawn in that light, at the size that the light says. It may
+    be cut into a second one, `then`. Such a film is measured against the rules of `look` while its pictures are there."""
+    out = os.path.join(root, OUT)
+    work = os.path.join(out, "work", name)
+    if not begin(work, te.code(root, ex), go_on):
+        raise SystemExit(f"{name}: the pictures in {os.path.relpath(work, root)} were drawn by other code than today's, or nobody knows by which. Draw the film from its start, without --go-on")
     job = task(root, name, ex, browser, fonts, work)
     job.update(save=os.path.join(out, name + ".blend"))
     mix = studio.read(os.path.join(root, "brand", "motion.json"))
@@ -193,7 +240,7 @@ def draw(root, name, ex, browser, blend, fonts, go_on=False, at=None):
         picture = os.path.join(out, name + "-try.jpg")
         strip(browser, sorted(pathlib.Path(job["out"]).glob("*.png"))[:4], picture)
         shutil.rmtree(work)
-        return picture, (datetime.datetime.now() - began).total_seconds(), None
+        return picture, (datetime.datetime.now() - began).total_seconds(), None, None
     took = (datetime.datetime.now() - began).total_seconds()
     cues = studio.read(job["cues"])
     film = {"id": name, "seconds": ex["seconds"], "fps": FPS, "seed": 7, "cues": [c for c in cues if c["play"] != "hush"], "hush": next((c["points"] for c in cues if c["play"] == "hush"), None)}      # where a film holds its breath
@@ -205,8 +252,12 @@ def draw(root, name, ex, browser, blend, fonts, go_on=False, at=None):
     at = ex.get("at") or [0.16, 0.42, 0.68, 0.96]
     picture = os.path.join(out, name + ".jpg")
     far = strip(browser, [drawn[min(len(drawn) - 1, int(k * len(drawn)))] for k in at], picture, os.path.join(root, te.PICTURES, name + ".jpg"))
+    facts = None
+    if look:                                             # a film in a light: its look is measured now, while the pictures are there
+        facts = measure(blend, {**job, "save": None}, work, pictures=job["out"])
+        facts["look"]["sound"]["peak"] = loud(sound)
     shutil.rmtree(work)
-    return dest, took, far
+    return dest, took, far, facts
 
 
 def record(a, root):
@@ -218,6 +269,12 @@ def record(a, root):
     made, name = studio.read(made), ex["name"]
     if made["code"] != te.code(root, ex):
         raise SystemExit(f"the code has changed since it was drawn. Draw it again, and look: tools/brand/library.py render {a.id}")
+    if ex.get("light"):                                  # a film that has to look real is tested when it breaks no rule of the look
+        if not made.get("facts"):
+            raise SystemExit(f"its look was not measured when it was drawn. Draw it again: tools/brand/library.py render {a.id}")
+        broken = unmet(root, made["facts"])
+        if broken:
+            raise SystemExit(f"{a.id} breaks {len(broken)} of the rules of the look, and is not tested until it meets them:\n  " + "\n  ".join(broken))
     kept, far = os.path.join(te.PICTURES, name + ".jpg"), made["far"]
     shows = [r for r in entries(root).values() if (r.get("example") or {}).get("name") == name and r["state"] != "deprecated"]
     for r in shows:
@@ -257,14 +314,17 @@ def render(a, root):
             continue
         code = te.code(root, ex)
         if a.at:
-            dest, took, _ = draw(root, ex["name"], ex, browser, blend, fonts, at=[float(t) for t in a.at.split(",")][:4])
+            dest, took, *_ = draw(root, ex["name"], ex, browser, blend, fonts, at=[float(t) for t in a.at.split(",")][:4])
             print(f"{n}: {os.path.relpath(dest, root)}, drawn in {took:.0f} s. Only a try: it cannot be recorded", flush=True)
             continue
-        dest, took, far = draw(root, ex["name"], ex, browser, blend, fonts, a.go_on)
+        dest, took, far, facts = draw(root, ex["name"], ex, browser, blend, fonts, a.go_on)
         with open(dest[:-4] + ".json", "w", encoding="utf-8") as fh:
-            json.dump({"example": ex["name"], "day": datetime.date.today().isoformat(), "with": version, "code": code, "far": far, "seconds": round(took, 1), "film": studio.digest(dest)}, fh, indent=1)
+            json.dump({"example": ex["name"], "day": datetime.date.today().isoformat(), "with": version, "code": code, "far": far, "seconds": round(took, 1), "film": studio.digest(dest),
+                       **({"facts": facts} if facts else {})}, fh, indent=1)
         said = "no picture on file yet" if far is None else f"the same picture as on file ({far:.2f})" if far <= SAME else f"NOT the picture on file: it differs by {far:.1f} of 255"
         print(f"{n}: {os.path.relpath(dest, root)}, drawn in {took:.0f} s. {said}", flush=True)
+        for line in unmet(root, facts):
+            print(f"  WRONG  {line}", flush=True)
     return 0
 
 
@@ -284,10 +344,19 @@ def review(a, root):
         shutil.rmtree(work, ignore_errors=True)
         os.makedirs(work)
         job = task(root, ex["name"], ex, browser, fonts, work)
-        job.update(result=os.path.join(work, "facts.json"), strip=os.path.join(root, te.PICTURES, ex["name"] + ".jpg"))
-        studio.blender(blend, "film_review.py", job, work, "review")
-        facts = studio.read(job["result"])
-        rows = film_craft.judge(facts, film_craft.craft(root))
+        kept = [p for p in (os.path.join(root, folder, ex["name"] + ".jpg") for folder in (te.PICTURES, OUT)) if os.path.isfile(p)]      # the strip on file, or the one of the last drawing
+        kept = kept[0] if kept else None
+        facts = measure(blend, job, work, strip=kept)
+        if facts.get("look"):                            # what only a drawn picture shows: from the film as it was drawn, or from pictures drawn now
+            made = os.path.join(root, OUT, ex["name"] + ".json")
+            made = studio.read(made) if os.path.isfile(made) else {}
+            if a.draw:
+                job.update(frames=read(root, ex, facts["look"]["shots"]), save=None, moments=None)
+                studio.blender(blend, job["script"], job, work, "scene")
+                facts = measure(blend, job, work, strip=kept, pictures=job["out"])
+            elif made.get("code") == te.code(root, ex) and made.get("facts"):
+                facts["look"].update(pictures=made["facts"]["look"]["pictures"], sound=made["facts"]["look"]["sound"])
+        rows = film_craft.judge(facts, film_craft.craft(root), film_craft.look(root))
         shutil.rmtree(work)
         bad = [r for r in rows if r[3] is False]
         wrong += len(bad)
@@ -300,6 +369,9 @@ def review(a, root):
             for w in facts["words"]:
                 print(f"  words {w['text']!r}: {w['from']:.2f} to {w['to']:.2f} s, {w['phone']:.1f} px on a phone, left {w['box'][0]:.1%}, top {w['box'][1]:.1%}, right {w['box'][2]:.1%}, bottom {w['box'][3]:.1%}")
             print(f"  camera {facts['camera']}, calm ground {facts['air']}")
+            for k, v in (facts.get("look") or {}).items():
+                for row in v if k == "pictures" else [v]:
+                    print(f"  {k} {row}")
     return 1 if wrong else 0
 
 
@@ -460,6 +532,7 @@ def main(argv=None) -> int:
     p.add_argument("--fonts", default="", help="the folder with Inter, Space Grotesk and JetBrains Mono")
     p.add_argument("--browser")
     p.add_argument("--numbers", action="store_true", help="say what was measured, too")
+    p.add_argument("--draw", action="store_true", help="for a film in a light: draw the pictures that the rules of the look read, and measure them")
     sub.add_parser("board")
     sub.add_parser("repeats").add_argument("film")
     p = sub.add_parser("study")

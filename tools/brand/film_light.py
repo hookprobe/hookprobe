@@ -13,6 +13,8 @@ its subject from the front, and none of them is evenly bright. So:
     the ground mirrors, and a mirror image is never brighter than the thing
     the camera is low and its lens is open: something soft in front, the subject sharp, soft lights behind
     when something happens, the light answers
+    no surface is even and no edge is a knife: `surfaces` of `look` in the same file says how much each kind changes
+    a picture is finished as a lens and a sensor would: the corners a little darker, then grain. Nothing gets a glow
 
 `Night` is the stage of film_kit.py with this light. It changes nothing in that file and nothing in film_examples.py: an example
 that the operator approved is drawn as before. Light is followed where it goes (Cycles), on the graphics chip only.
@@ -59,6 +61,7 @@ class Night(Stage):
         self.horizon()
         for lamp in self.L["lamps"]:
             self.above(lamp)
+        self.finish()
 
     def cool(self, share):
         """White light that goes towards the colour of our ground: at 1 the shadows and the edges are navy."""
@@ -118,6 +121,59 @@ class Night(Stage):
     def satin(self, name="a dot"):
         m, n, _ = self.nodes_of(name)
         n["Principled BSDF"].inputs["Base Color"].default_value, n["Principled BSDF"].inputs["Roughness"].default_value = self.shade(), self.L["things"]["rough"]
+        return self.worn(m, "a dot", 1 / (self.L["things"]["dot"] * self.L["step"] * 1000))
+
+    def worn(self, m, kind, mm=1.0):
+        """No surface of a real thing is even. `surfaces` of `look` in brand/motion.json says how much a kind of surface changes: its shine
+        swings softly, as a hand or a cloth leaves it; rolled sheet has fine lines along one direction; a moulded part and a satin lid
+        have a fine grain; and an edge is round, never a knife. `mm` is how long a millimetre is in the thing's own measure."""
+        S = craft.look()["surfaces"]
+        skin, (n, link) = S["skins"].get(kind), (m.node_tree.nodes, m.node_tree.links.new)
+        b = next((x for x in n if x.type == "BSDF_PRINCIPLED"), None)
+        if not skin or b is None or b.inputs["Roughness"].links:
+            return m
+        base, where, (less, more), (low, high) = b.inputs["Roughness"].default_value, n.new("ShaderNodeTexCoord"), S["share"], S["within"]
+        big, to = n.new("ShaderNodeTexNoise"), n.new("ShaderNodeMapRange")                # smudges: large and soft
+        big.inputs["Scale"].default_value, big.inputs["Detail"].default_value, big.inputs["Roughness"].default_value = 1 / (S["across"] * mm), 3.0, 0.55
+        to.inputs["To Min"].default_value, to.inputs["To Max"].default_value = max(low, base - skin["smudge"] * less), min(high, base + skin["smudge"] * more)
+        link(where.outputs["Object"], big.inputs["Vector"])
+        link(big.outputs[0], to.inputs["Value"])
+        if skin.get("each"):                             # copies of one thing: each has a smudge of its own
+            own, far = n.new("ShaderNodeObjectInfo"), n.new("ShaderNodeMath")
+            big.noise_dimensions, far.operation, far.inputs[1].default_value = "4D", "MULTIPLY", 100.0
+            link(own.outputs["Random"], far.inputs[0])
+            link(far.outputs[0], big.inputs["W"])
+        rough, height = to.outputs["Result"], None
+        if skin.get("lines"):                            # fine lines along one direction, as a rolled sheet has them
+            stretch, fine, swing, add = n.new("ShaderNodeMapping"), n.new("ShaderNodeTexNoise"), n.new("ShaderNodeMapRange"), n.new("ShaderNodeMath")
+            stretch.inputs["Scale"].default_value = (1 / (S["line"][0] * mm), 1 / (S["line"][1] * mm), 1 / (S["line"][1] * mm))
+            fine.inputs["Scale"].default_value, fine.inputs["Detail"].default_value = 1.0, 2.0
+            swing.inputs["To Min"].default_value, swing.inputs["To Max"].default_value = -skin["lines"] / 2, skin["lines"] / 2
+            add.operation, add.use_clamp = "ADD", True
+            for a, z in ((where.outputs["Object"], stretch.inputs["Vector"]), (stretch.outputs[0], fine.inputs["Vector"]), (fine.outputs[0], swing.inputs["Value"]),
+                         (rough, add.inputs[0]), (swing.outputs["Result"], add.inputs[1])):
+                link(a, z)
+            rough, height = add.outputs[0], (fine.outputs[0], skin["relief"])
+        elif skin.get("grain"):                          # a fine grain, as a moulded part has it
+            small = n.new("ShaderNodeTexNoise")
+            small.inputs["Scale"].default_value, small.inputs["Detail"].default_value = 1 / (skin.get("fine", S["fine"]) * mm), 2.0
+            link(where.outputs["Object"], small.inputs["Vector"])
+            height = (small.outputs[0], skin["grain"])
+        link(rough, b.inputs["Roughness"])
+        normal = None
+        if skin.get("edge"):                             # the edge is rounded in the light, not in the shape: the shape keeps its measure
+            round_ = n.new("ShaderNodeBevel")
+            round_.samples, round_.inputs["Radius"].default_value = 6, skin["edge"] * mm
+            normal = round_.outputs[0]
+        if height:
+            bump = n.new("ShaderNodeBump")
+            bump.inputs["Strength"].default_value, bump.inputs["Distance"].default_value = height[1], S["deep"] * mm
+            link(height[0], bump.inputs["Height"])
+            if normal is not None:
+                link(normal, bump.inputs["Normal"])
+            normal = bump.outputs[0]
+        if normal is not None:
+            link(normal, b.inputs["Normal"])
         return m
 
     def dome(self, name, material, segments=48, rings=24):
@@ -149,6 +205,7 @@ class Night(Stage):
         m, n, link = self.nodes_of("lit")
         was, lit, both, k, face, fall, strong = n["Principled BSDF"], n.new("ShaderNodeBsdfPrincipled"), n.new("ShaderNodeMixShader"), n.new("ShaderNodeValue"), n.new("ShaderNodeLayerWeight"), n.new("ShaderNodeMapRange"), n.new("ShaderNodeMath")
         was.inputs["Base Color"].default_value, was.inputs["Roughness"].default_value = self.shade(), t["rough"]
+        self.worn(m, "a dot", 1 / (t["dot"] * self.L["step"] * 1000))                    # before it is lit it is a dot like the others
         lit.inputs["Base Color"].default_value, lit.inputs["Emission Color"].default_value = (0, 0, 0, 1), self.paint(self.LIT)
         lit.inputs["Roughness"].default_value, lit.inputs["Specular IOR Level"].default_value = 0.5, 0.0
         face.inputs["Blend"].default_value, strong.operation = 0.5, "MULTIPLY"
@@ -214,6 +271,45 @@ class Night(Stage):
         return min(1.0, (side + abs(math.log(max(1e-6, -p.z) / away)) * 0.5) / (high - low))
 
     # drawing
+    def finish(self):
+        """What a lens and a sensor do to a drawn picture, from `finishing` of `look` in brand/motion.json: the corners a little darker,
+        then grain, last and new in every picture. Nothing adds light and nothing gets a glow. A step is named by its node: the review
+        reads the names, in their order."""
+        F = craft.look()["finishing"]
+        g = bpy.data.node_groups.new("finishing", "CompositorNodeTree")
+        g.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+        new, link = g.nodes.new, g.links.new
+        drawn, out, place = new("CompositorNodeRLayers"), new("NodeGroupOutput"), new("CompositorNodeImageCoordinates")
+        link(drawn.outputs["Image"], place.inputs["Image"])
+
+        def step(name, how, image, value):               # the picture and a value for each of its points
+            mix = new("ShaderNodeMix")
+            mix.data_type, mix.blend_type, mix.name, mix.label = "RGBA", how, name, name
+            mix.inputs["Factor"].default_value = 1.0
+            link(image, mix.inputs["A"])
+            link(value, mix.inputs["B"])
+            return mix.outputs["Result"]
+
+        def between(value, low, high, a=0.0, b=1.0, soft=False):
+            to = new("ShaderNodeMapRange")
+            to.interpolation_type = "SMOOTHSTEP" if soft else "LINEAR"
+            for k, v in (("From Min", a), ("From Max", b), ("To Min", low), ("To Max", high)):
+                to.inputs[k].default_value = v
+            link(value, to.inputs["Value"])
+            return to.outputs["Result"]
+        c, far = F["corners"], new("ShaderNodeVectorMath")
+        far.operation = "LENGTH"
+        link(place.outputs["Uniform"], far.inputs[0])
+        image = step("corners", "MULTIPLY", drawn.outputs["Image"], between(far.outputs["Value"], 1.0, 1.0 - c["less"], c["from"], c["to"], soft=True))
+        k, when, noise = F["grain"], new("CompositorNodeSceneTime"), new("ShaderNodeTexWhiteNoise")
+        noise.noise_dimensions = "4D"                    # a number for every point of every picture, and the same one whenever it is drawn again
+        link(place.outputs["Pixel"], noise.inputs["Vector"])
+        link(when.outputs["Frame"], noise.inputs["W"])
+        image = step("grain", "MULTIPLY", image, between(noise.outputs["Value"], 1 - k["swing"] / 2, 1 + k["swing"] / 2))
+        image = step("grain of the dark", "ADD", image, between(noise.outputs["Value"], -k["floor"] / 2, k["floor"] / 2))
+        link(image, out.inputs[0])
+        self.scene.compositing_node_group, self.scene.render.use_compositing = g, True
+
     def draw(self):
         job, look, r, c = self.job, self.L, self.scene.render, self.scene.cycles
         r.engine = "CYCLES"
@@ -266,7 +362,7 @@ def one_light(s):
     5.85 the ring begins to close (the movement "Seen"), and on that first movement the film cuts
     6.0  from further away and higher: the field, the pool of light, the ring that closes
     6.55 the ring is closed. The light answers: the lamp behind gives more, and the field around the event stands in it
-    10.0 the camera is at rest"""
+    10.0 the camera is still coming nearer, slowly, and the film ends on that movement: a camera that stands while nothing else changes is a still"""
     wake, closes, cut, takes = 1.5, 5.85, 6.0, 0.7
     here, closed = (0.0, 0.0), closes + takes
     level = lambda t: craft.settle(t, wake, 1.5)
@@ -277,7 +373,7 @@ def one_light(s):
     s.answer(lambda t: craft.settle(t, closed, 0.8))
     sharp = (*here, 0.16)
     s.watch([{"from": 0, "eye": (-4.0, -9.6, 0.9), "aim": (0.9, 0.4, 0.4), "lens": 85, "f": 3.4, "sharp": sharp, "glide": (-6.0, cut + 6.0)},
-             {"from": cut, "eye": (-4.4, -12.8, 4.4), "aim": (3.6, 3.2, 0.0), "lens": 40, "f": 2.0, "sharp": sharp, "glide": (cut - 2.8, s.seconds)}])
+             {"from": cut, "eye": (-4.4, -12.8, 4.4), "aim": (3.6, 3.2, 0.0), "lens": 40, "f": 2.0, "sharp": sharp, "glide": (cut - 2.8, s.seconds + 3.6)}])
     s.moment("lit", wake, sharp)
     s.moment("seen", closed, sharp)
     return [{"play": "node", "on": "lit", "level": 0.2}, {"play": "latch", "on": "seen", "takes": takes, "level": 0.12}]
@@ -286,21 +382,25 @@ def one_light(s):
 def device_at_night(s):
     """The device on a table at night, and the one place on it that is watched. No word in it.
     The amber dot is our sign for that place. The device has no such lamp: on a screen this film says "Illustration".
+    The device is the real board of film_board.py, and metal that faces the camera mirrors the navy card of the light.
 
     0.0  very near and low, most of the picture dark. The near corner of the processor is sharp, with a line of light on its edge;
          the rest of the lid is soft. The camera already comes nearer, and is in the middle of its way at the cut
     1.0  the sharp place travels along the lid, from its corner to its middle. The camera does not turn
     2.4  it is there. A picture later the dot arrives on the lid and warms to amber: fast at first, then calm. The lid mirrors it
     2.9  its light reaches the parts beside it, and the light answers: the lamp behind gives half as much again
-    4.4  cut, while the camera moves. From further away: the whole device, and the dot on the same spot of the picture
-    7.0  the camera is still coming nearer, slowly. Nothing pulses"""
+    4.4  cut, while the camera moves. From further away: the lid among its neighbours, the pins of the board soft in front, the housing of
+         the network ports soft behind, and the dot on the same spot of the picture
+    7.0  the camera is still coming nearer, slowly, and the film ends on that movement. Nothing pulses"""
+    import film_board as board                           # here and not above: a film without a device keeps the code that was tested
     L, travels, arrives, cut = s.L, 1.0, 2.4, 4.4
     bpy.data.objects["ground"].location.z = -L["ground"]["under"]       # the table lies under the board
-    s.device()
+    board.real(s)
     bpy.context.view_layer.update()
     for o in bpy.data.objects:                           # the lamp behind lights the device and never the table: that one mirrors
         if o.type in ("MESH", "CURVE") and o.name not in ("ground", "horizon"):
             s.thing(o)
+    board.mirror(s, L["card"])
 
     def box(name):                                       # the corners of a part, from the device itself: no measure is written twice
         return [bpy.data.objects[name].matrix_world @ Vector(c) for c in bpy.data.objects[name].bound_box]
@@ -315,8 +415,10 @@ def device_at_night(s):
     sharp, eye = (lid[0], lid[1], lid[2] + 0.5), (-1.8, -22.5, 8.0)
     first = min((v for v in box("processor") if v.z >= lid[2] - 1e-6), key=lambda v: (v - Vector(eye)).length)      # the corner of the lid that is nearest
     s.watch([{"from": 0, "eye": eye, "aim": (36.0, 18.0, 3.6), "lens": 85, "f": 14, "sharp": sharp, "glide": (-cut, 2 * cut)},
-             {"from": cut, "eye": (-24.2, -48.5, 12.4), "aim": (37.5, 17.5, 4.2), "lens": 95, "f": 24, "sharp": sharp, "glide": (cut - 2.0, s.seconds + 0.6)}])
-    s.keys(s.eye.data.dof, "focus_distance", lambda t: (first + (Vector(sharp) - first) * craft.glide(t, travels, arrives) - s.at(t)[0]).length)
+             {"from": cut, "eye": (-24.2, -48.5, 12.4), "aim": (37.5, 17.5, 4.2), "lens": 95, "f": 24, "sharp": sharp, "glide": (cut - 2.0, s.seconds + 2.6)}])
+    watched = lambda t: first + (Vector(sharp) - first) * craft.glide(t, travels, arrives)
+    s.keys(s.eye.data.dof, "focus_distance", lambda t: (watched(t) - s.at(t)[0]).length)
+    s.subject = lambda t: (watched(t), max(v.x for v in box("processor")) - min(v.x for v in box("processor")))      # what the film watches, and how wide it is: the review asks
     s.moment("lit", wake, sharp)
     return [{"play": "node", "on": "lit", "level": 0.2}]
 
@@ -326,15 +428,19 @@ def map_to_table(s):
     Two lights in one film. The field stands in the light of the job, the device in the light that the job names as `then`, and at the
     match cut one stage is taken away and the other is there. No word in it.
     The amber dot on the device is our sign and no lamp of the device: on a screen this film says "Illustration".
+    The device is the real board of film_board.py. Both views of it look down at its table, so the far wall is the tall one of the
+    light and the table is navy and not black, and metal that faces the camera mirrors the navy card of the light.
 
     0.0  the dot field at night from a little above, most of the picture dark. The camera already comes nearer
     0.5  one dot warms to amber and grows to a node: fast at first, then calm. A picture later its light lies on the ground and on its neighbours
     2.6  cut while the camera moves: the same dot, low and near. A soft dome in front, soft lanes of dots behind
-    4.8  the match cut. The dot has not moved and has not changed its size: around it is the lid of the processor
+    4.8  the match cut. The dot has not moved and has not changed its size: around it is the lid of the processor, seen from above its
+         near corner, soft as the field was
+    5.1  the lens closes, slowly at first: the lid, its near corner and the small parts of the board come out sharp. It is closed at 6.5
     5.3  the light answers: the lamp behind gives more, and the edges of the parts come out of the dark
-    7.0  cut while the camera moves: the whole device on its table from higher up, small, with the dot at the same place of the picture.
-         The far wall is the tall one of the light, so the table is navy and not black
-    10.0 the camera is at rest"""
+    7.0  cut while the camera moves: the whole device on its table from higher up, small, with the dot at the same place of the picture
+    10.0 the camera is still coming nearer, slowly, and the film ends on that movement"""
+    import film_board as board                           # here and not above: a film without a device keeps the code that was tested
     wake, near, match, far = 0.5, 2.6, 4.8, 7.0
     field, bench, push = s.L, s.job["then"], craft.craft()["push"] - 1
 
@@ -345,21 +451,18 @@ def map_to_table(s):
     first = list(bpy.data.objects)
 
     # the device, in the second light: its own table, far wall and lamp, built by the same stage
-    lamps, s.L, s.lamps = s.lamps, bench, {}
+    lamps, s.lamps = s.lamps, {}
+    s.L = {**bench, "horizon": {**bench["horizon"], "height": bench["horizon"]["tall"]}}       # both views look down at the table: it mirrors the tall wall, or it is black
     s.ground()
     s.horizon()
     for lamp in bench["lamps"]:
         s.above(lamp)
     table = next(o for o in bpy.data.objects if o not in first and o.name.startswith("ground"))
     table.location.z = -bench["ground"]["under"]
-    low = set(bpy.data.objects)                          # from far away the table mirrors nothing of the low wall: the far view has the tall one
-    s.L = {**bench, "horizon": {**bench["horizon"], "height": bench["horizon"]["tall"]}}
-    s.horizon()
-    walls = {o.name: lambda t: t >= far for o in bpy.data.objects if o not in low}
-    walls.update({o.name: lambda t: match <= t < far for o in low if o not in first and o.name.startswith("horizon")})
     s.L = bench
+    board.mirror(s, bench["card"])
     stage = list(bpy.data.objects)
-    s.device()
+    board.real(s)
     bpy.context.view_layer.update()
     for o in bpy.data.objects:
         if o not in stage and o.type in ("MESH", "CURVE"):
@@ -376,7 +479,7 @@ def map_to_table(s):
     s.L, s.lamps = field, {**lamps, **{"device, " + k: d for k, d in s.lamps.items()}}
     for o in bpy.data.objects:                           # one stage at a time: what is taken away mirrors nothing and lights nothing
         if not o.hide_render:
-            s.shown(o, (lambda t: t < match) if o in first else walls.get(o.name, lambda t: t >= match))
+            s.shown(o, (lambda t: t < match) if o in first else (lambda t: t >= match))
 
     def stands(shot, last, point):
         """The camera of a shot at its first moment, or at its last one: where it is, how it is turned, where a place then stands in the
@@ -404,14 +507,18 @@ def map_to_table(s):
     behind = Vector((behind.x, behind.y, 0)).normalized()               # from the lamp over the dot and on: there the camera stands when it is far away
     shots = [{"from": 0, "eye": (-4.4, -12.8, 4.4), "aim": (3.6, 3.2, 0.0), "lens": 40, "f": 2.0, "sharp": sharp[0], "glide": (-near, 2 * near)},
              {"from": near, "eye": (-4.0, -9.6, 1.18), "aim": (0.9, 0.4, 0.4), "lens": 85, "f": 3.4, "sharp": sharp[0], "glide": (2 * near - match, 2 * match - near)},
-             {"from": match, "eye": (-1.8, -22.5, 8.0), "aim": (36.0, 18.0, 3.6), "lens": 85, "f": 14 * stop, "sharp": sharp[1], "glide": (2 * match - far, 2 * far - match)},
+             {"from": match, "eye": (-6.0, -27.0, 16.0), "aim": (36.0, 18.0, 3.7), "lens": 85, "f": 14 * stop, "sharp": sharp[1], "glide": (2 * match - far, 2 * far - match)},
              {"from": far, "eye": tuple(Vector(sharp[1]) + behind * 380 * math.cos(math.radians(16)) + Vector((0, 0, 380 * math.sin(math.radians(16))))), "aim": sharp[1],
-              "lens": 105, "f": 24 * stop, "sharp": sharp[1], "glide": (far - 2.0, s.seconds)}]
+              "lens": 105, "f": 24 * stop, "sharp": sharp[1], "glide": (far - 2.0, s.seconds + 3.0)}]
     given = stands(shots[2], 0, middle[1])               # the near view of the device is the tested one. The field comes to it, and not the other way round
     shots[1] = meet(shots[1], 1, middle[0], given[2], given[3] * r2 / r1)
     shots[0] = meet(shots[0], 1, middle[0], stands(shots[1], 0, middle[0])[2])
     shots[3] = meet(shots[3], 0, middle[1], stands(shots[2], 1, middle[1])[2])
     s.watch(shots)
+    wide, closed, closes = shots[2]["f"], 64 * stop, (match + 0.3, match + 1.7)       # at the cut the lid is as soft as the field was. Then the lens closes, and it is a device
+    s.keys(s.eye.data.dof, "aperture_fstop", lambda t: (wide * (closed / wide) ** craft.glide(t, *closes) if match <= t < far else s.at(t)[3]["f"]) * s.L["step"])
+    across = max(v.x for v in box("processor")) - min(v.x for v in box("processor"))
+    s.subject, s.peak = (lambda t: (middle[0], 2 * r1) if t < match else (middle[1], across)), match       # what the film watches and how wide it is, and its peak: the review asks
     s.moment("lit", wake, middle[0])
     return [{"play": "node", "on": "lit", "level": 0.2}]
 

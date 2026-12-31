@@ -1,7 +1,7 @@
 {
   "id": "device-at-night",
-  "state": "tested",
-  "version": "0.1.0",
+  "state": "proposed",
+  "version": "0.3.0",
   "name": "The device at night",
   "category": "effects",
   "also": [
@@ -20,30 +20,31 @@
   ],
   "purpose": "This is a real thing on a table, and one place on it is watched",
   "feels": "Closeness, and then attention: the eye is led to the lid, and the light comes on there",
-  "looks": "The small computer at night, seen from low and very near. A line of cool light lies on the edge of every part, and the lid of the processor has a soft sheen. One amber dot sits on the lid, and the lid mirrors it",
+  "looks": "The small computer on its real carrier board at night, seen from low and very near. A line of cool light lies on the edge of every part, and the lid of the processor has a soft sheen. One amber dot sits on the lid, and the lid mirrors it. After the cut the lid stands among its neighbours, with the row of pins soft in front and the metal housing of the network ports soft behind. No surface is even: the lid of the processor is satin, sheet metal has the fine lines of its rolling, and every edge is round. The corners of the picture are a little darker, and it has a fine grain",
   "use": "when the device itself has to look real: a hero picture, or the moment in which a story arrives at the thing in the house",
   "avoid": "to explain what the device does, for a list of parts, or when the board in the picture is not the one that somebody can buy",
   "assets": [
-    "The device in film_journey.py"
+    "The module of the device in film_journey.py",
+    "The carrier board in film_board.py, built from the measured drawing of its maker"
   ],
   "inputs": [
     "The part in front that is sharp first",
     "When the dot arrives",
     "Where the camera stands after the cut"
   ],
-  "behaves": "The camera only comes nearer. The sharp place travels from a small part in front to the lid, and one picture after it is there the dot arrives and warms. Half a second later the lamp behind gives half as much again",
-  "camera": "Low, 85 mm, on one line with the lamp. Very near at first, with an open lens; it comes 4 % nearer and is cut while it moves. Then further away and a little higher, with a smaller opening, so that the small parts read as parts",
-  "light": "`light.bench` of brand/motion.json. One large soft lamp exactly behind the device as the camera sees it and high above it, a far wall in the colour of the ground, a table that mirrors, and the lit dot. No lamp stands beside the camera",
+  "behaves": "The camera only comes nearer. The sharp place travels from a small part in front to the lid, and one picture after it is there the dot arrives and warms. Half a second later the lamp behind gives half as much again. The film ends while the camera still moves",
+  "camera": "Low, 85 mm, on one line with the lamp. Very near at first, with an open lens; it comes 4 % nearer and is cut while it moves. Then further away and a little higher, with a smaller opening, so that the small parts read as parts. It never stands",
+  "light": "`light.bench` of brand/motion.json. One large soft lamp exactly behind the device as the camera sees it and high above it, a far wall in the colour of the ground, a table that mirrors, a navy card behind the camera that lights nothing and that only metal mirrors, and the lit dot. No lamp stands beside the camera",
   "sound": "The note `node` when the dot arrives",
-  "build": "`device_at_night` in film_light.py, on the stage `Night`. The places come from the device itself. Cycles follows the light, on the graphics chip",
+  "build": "`device_at_night` in film_light.py, on the stage `Night`, with the real board of film_board.py. The places come from the device itself, and the film says what it watches, for the review. Surfaces, darker corners and grain come from the stage, with the numbers of `look` in brand/motion.json. Cycles follows the light, on the graphics chip",
   "engines": [
     "Blender",
     "film_sound.py"
   ],
   "needs": [],
   "reuse": "Any part of the device can be the place: the camera and the lamp must stay on one line. Another thing on a table needs its own numbers in `light` of brand/motion.json",
-  "cost": "About 19 minutes for 7 seconds at 1920 by 1080, on the graphics chip: 5.4 seconds for each picture",
-  "brand": "The device is the CM5 of the maker's datasheet, drawn by us. The amber dot is our sign and no lamp of the device: say \"Illustration\" on the screen. Ground, greys and amber only",
+  "cost": "About 45 minutes for 7 seconds at 1920 by 1080 on the graphics chip, on a machine that others used at the same time: 12.7 seconds for each picture",
+  "brand": "The device is the CM5 on the carrier board of our bench device, drawn by us from the measured drawings of their makers: our colours, no lettering and no maker's mark. The back of the housing of the network ports is plain metal, since no photo of the maker shows it. The amber dot is our sign and no lamp of the device: say \"Illustration\" on the screen. Ground, greys and amber only. The pins are drawn in tin: in gold they are olive under a navy light. No glow around the dot",
   "movements": [
     "node.activate"
   ],
@@ -57,10 +58,13 @@
   "checks": [
     "The lamp, the device and the camera stand on one line",
     "The lid of the processor is never plain white",
-    "The amber dot is the brightest thing in the picture",
+    "The amber dot is the one warm thing in the picture, and after the cut the brightest: 239 of 255. Before the cut a line of cool light on the edge of the lid is brighter",
     "The dot is on the same spot of the picture before and after the cut",
     "The small parts read as parts",
-    "At least half of the picture is dark"
+    "The carrier board has the sizes of its maker's drawing, within one part in a hundred",
+    "No face of metal that looks at the camera is black",
+    "Its checksum holds the code that draws it. It does not hold the numbers of its light and its look in brand/motion.json, nor the board in film_board.py: when one of those changes, the film is drawn and asked again",
+    "It is proposed and not tested: a film in a light is tested when it breaks no rule of `look` in brand/motion.json, and `library.py review` names the ones that this film breaks"
   ],
   "example": {
     "file": "tools/brand/film_light.py",
@@ -73,15 +77,5 @@
       0.56,
       0.95
     ]
-  },
-  "preview": {
-    "file": "brand/motion-library/device-at-night.jpg",
-    "sha256": "9562c8b6a9a33f8c6c008defba87cce60a13476ed5937d5787bac18561e70b63"
-  },
-  "tested": {
-    "day": "2026-12-30",
-    "with": "Blender 5.3.0",
-    "code": "d6643ba58b1f5716",
-    "seen": "In eight pictures of the film at full size: the near corner of the processor is sharp at first, with a line of light on its edge, and the rest is soft. The sharp place travels to the middle of the lid. The dot arrives there small and dark amber, grows, and is our amber; the lid mirrors it, and then the lid is brighter. After the cut the whole device is seen, with the dot on the same spot of the picture, and the small parts read as parts. In all 210 pictures nothing flickers. We have not watched it as a film or heard its sound. The operator watched it and said that it fits"
   }
 }

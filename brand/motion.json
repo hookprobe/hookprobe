@@ -1,6 +1,6 @@
 {
  "$description": "SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0. How HookProbe moves and sounds, as data. tools/brand/film.py makes and checks films with it; tools/brand/build.py writes the tables of brand/10-motion.md from it. Durations and curves are names of tokens in tokens.json; `cinematic` is the one new value.",
- "version": "1.6",
+ "version": "1.8",
  "state": "proposed",
  "owner": "The operator",
  "history": [
@@ -38,6 +38,16 @@
    "version": "1.6",
    "day": "2026-12-31",
    "what": "`light.bench` has one more number: `horizon.tall`, the height of the far wall for a far view. The operator saw the last picture of `map-to-table` three ways and chose the one with the taller wall and the camera higher. No other number of a light is changed, and a near view is drawn as before; the movements and `craft` are as they were"
+  },
+  {
+   "version": "1.7",
+   "day": "2026-12-31",
+   "what": "`look` is new: thirteen rules for a film that has to look real, each with its numbers and the way a program checks it. The operator saw them as a proposal and asked for them as checks. `light.bench` has one more part: `card`, a navy card behind the camera for metal to mirror. The operator saw stills of the real board with it and asked for it to be built in. No other number of a light is changed; the movements and `craft` are as they were"
+  },
+  {
+   "version": "1.8",
+   "day": "2026-12-31",
+   "what": "`look` has two more parts, `surfaces` and `finishing`: the numbers of the picture that the operator chose from a sheet of stills (\"Picture 3, build it\"). Surfaces whose shine changes, rounded edges, soft dark corners and grain; the pins of the board in tin. The rule `finish` no longer asks for a glow and now refuses one: the operator chose the picture without it, and the brand has no halo. No number of a light is changed; the movements and `craft` are as they were. The rule `top` reads the brightest point as the mean of 5 by 5 points: with grain a single point of the lit dot reads 242, and the rule would be met by grain alone"
   }
  ],
  "read": "2026-12-29",
@@ -507,6 +517,13 @@
     "level": 1.52,
     "tall": 700
    },
+   "card": {
+    "job": "A navy card behind the camera. It is no lamp and lights nothing: only what mirrors shows it. Without it, metal that faces the camera mirrors the black behind us, and no lamp changes that",
+    "away": 900,
+    "width": 6000,
+    "height": 700,
+    "level": 1.52
+   },
    "ground": {
     "job": "The table under the device. It mirrors the far wall, so the device does not hang in black",
     "half": 6000,
@@ -535,6 +552,239 @@
    },
    "answer": 1.5
   }
+ },
+ "look": {
+  "about": "What makes a film look real, as numbers that a program checks. Learned from fifteen lessons on cinematic pictures, which were read as text and not watched, and from our own light: docs/research/motion-design-library-2026-12.md. The operator saw the thirteen rules as a proposal on 2026-12-31 and asked for them as checks. `tools/brand/film_look.py` measures, `tools/brand/film_craft.py` says what is right, and `library.py review` asks every film that is drawn in a light of `light`. Such a film is recorded as tested only when no rule is broken. Where a lesson and the brand disagree, the brand wins: the lessons want a background of pure black, and our dark has the colour of our ground. A film that the operator approved stays as it is until the operator decides again. The operator saw a sheet of stills on 2026-12-31 and chose picture 3 of it: surfaces that are not even, soft dark corners and grain, and no glow. `surfaces` and `finishing` hold the numbers of that picture, and `tools/brand/film_light.py` reads them",
+  "every": 10,
+  "surfaces": {
+   "job": "No surface of a real thing is even. Its shine changes softly across it, as a hand or a cloth leaves it. Rolled sheet has fine lines along one direction, a moulded part and a satin lid have a fine grain, and an edge is round and never a knife. Lengths are millimetres of the real thing. `smudge` and `lines` say how far the roughness swings, `relief` and `grain` how strongly the lines or the grain stand out, `edge` is the radius of an edge",
+   "across": 7.7,
+   "share": [
+    0.55,
+    0.45
+   ],
+   "within": [
+    0.04,
+    0.95
+   ],
+   "line": [
+    8.3,
+    0.11
+   ],
+   "fine": 0.07,
+   "deep": 0.06,
+   "skins": {
+    "lid": {
+     "is": "The lid of the processor: satin, with no direction",
+     "smudge": 0.1,
+     "grain": 0.07,
+     "fine": 0.045,
+     "edge": 0.1
+    },
+    "metal": {
+     "is": "Pressed sheet: the housing of the USB ports, the plates of the buttons",
+     "smudge": 0.12,
+     "lines": 0.07,
+     "relief": 0.02,
+     "edge": 0.1
+    },
+    "tin": {
+     "is": "Tinned sheet: the housing of the network ports, and the pins",
+     "smudge": 0.12,
+     "lines": 0.06,
+     "relief": 0.015,
+     "edge": 0.05
+    },
+    "gold": {
+     "is": "The rings around the holes of the module",
+     "smudge": 0.1,
+     "lines": 0.04,
+     "relief": 0.01,
+     "edge": 0.04
+    },
+    "chip": {
+     "is": "Moulded black: the chips, the foot of the pins",
+     "smudge": 0.12,
+     "grain": 0.03,
+     "edge": 0.08
+    },
+    "solder mask": {
+     "is": "The lacquer of the boards",
+     "smudge": 0.16,
+     "grain": 0.01,
+     "edge": 0.05
+    },
+    "part": {
+     "is": "Moulded grey: the plugs, the keys of the buttons",
+     "smudge": 0.12,
+     "grain": 0.03,
+     "edge": 0.06
+    },
+    "inside of the port": {
+     "is": "The dark inside a port",
+     "smudge": 0.1,
+     "grain": 0.02,
+     "edge": 0.05
+    },
+    "copper under the mask": {
+     "is": "The lines of copper under the lacquer",
+     "smudge": 0.1
+    },
+    "a dot": {
+     "is": "A dot of the field. Every dot has its own smudge: no two are the same",
+     "smudge": 0.1,
+     "each": true
+    }
+   }
+  },
+  "finishing": {
+   "job": "What a lens and a sensor do to a picture, after the noise of the drawing is taken out. Nothing here adds light, and nothing gets a glow",
+   "corners": {
+    "job": "The corners are a little darker, softly: the eye stays in the middle. `from` and `to` are distances from the middle of the picture as parts of its width; at `to` the picture has `less` of its light less",
+    "from": 0.32,
+    "to": 0.6,
+    "less": 0.16
+   },
+   "grain": {
+    "job": "Last, and new in every picture: a picture without it is too clean to be a photograph. `swing` is how far a point goes up and down, as a part of its own light; `floor` is what the dark gets on top",
+    "swing": 0.07,
+    "floor": 0.0016
+   }
+  },
+  "rules": [
+   {
+    "id": "subject",
+    "name": "The brightest part lies on the subject",
+    "value": [
+     0.08
+    ],
+    "says": "The middle of the brightest fiftieth of a picture lies within {0:.0%} of the picture's width from what the film watches",
+    "check": "Read from every tenth picture, and from the first and the last one of each shot. The film says what it watches; where it does not, that is the lit dot"
+   },
+   {
+    "id": "dark",
+    "name": "The dark is navy, not black",
+    "value": [
+     16,
+     0.15
+    ],
+    "says": "At most {1:.0%} of a picture is under {0} of 255",
+    "check": "Read from the same pictures"
+   },
+   {
+    "id": "warm",
+    "name": "One warm thing, everything else cool",
+    "value": [
+     0.05,
+     0.001,
+     40,
+     45
+    ],
+    "says": "Warm colours fill at most {0:.0%} of a picture, and a third family of colours fills none of it: under {1:.1%}. Warm is within {2} degrees of our amber on the colour wheel, cool within {3} degrees of our ground",
+    "check": "The colour of every point that has one is counted, in the same pictures"
+   },
+   {
+    "id": "top",
+    "name": "The top of the scale is used, and nothing large burns out",
+    "value": [
+     240,
+     235,
+     0.007,
+     5
+    ],
+    "says": "In every shot the brightest point reaches {0} of 255, and at most {2:.1%} of a picture is over {1}. A point is the mean of {3} by {3} points, so that grain does not count as light",
+    "check": "Read from the same pictures. The brightest block of points is looked for, not the brightest single one"
+   },
+   {
+    "id": "side",
+    "name": "The lamp is never on the camera's side",
+    "value": [
+     90
+    ],
+    "says": "Seen from above, the angle from the camera over the subject to a lamp is over {0} degrees, at the first and at the last picture of every shot",
+    "check": "Computed from the scene, without drawing"
+   },
+   {
+    "id": "jobs",
+    "name": "Every light has one job, and the sky gives no light",
+    "value": [
+     0.02
+    ],
+    "says": "Every lamp, wall and card has a job in its data, no lamp stands in the scene without one, and the sky is no brighter than {0}",
+    "check": "Read from the scene and from `light`"
+   },
+   {
+    "id": "depth",
+    "name": "Depth in three",
+    "value": [
+     0.01,
+     0.0025,
+     0.02,
+     0.1
+    ],
+    "says": "Somewhere in the film something soft stands in front and fills {2:.0%} of a picture or more, and it is darker than what is sharp. Where {3:.0%} of a picture or more is soft behind the subject, the sharp part has the stronger edges. Soft: the lens draws a point {0:.1%} of the picture wide or more. Sharp: {1:.2%} or less",
+    "check": "A ray through each of 2300 places of a picture says how far away the thing there is, and the lens says how soft it draws it. The edges and the light are read from the drawn picture"
+   },
+   {
+    "id": "size",
+    "name": "Real things at their real size, and a long lens for a near view",
+    "value": [
+     0.01,
+     50,
+     0.333
+    ],
+    "says": "A real board in the film matches the drawing of its maker within {0:.0%}, and the lens is {1} mm or longer where the subject fills more than {2:.0%} of the picture's width",
+    "check": "The parts of the board are measured in the scene and compared with the numbers of the drawing in `tools/brand/film_board.py`"
+   },
+   {
+    "id": "surface",
+    "name": "No perfect surface",
+    "value": [
+     0.05,
+     50
+    ],
+    "says": "Every surface that fills more than {0:.0%} of a picture has a shine that changes across it, and no edge sharper than {1} degrees",
+    "check": "Read from the materials and the shapes of the scene"
+   },
+   {
+    "id": "rest",
+    "name": "The camera never stands dead still",
+    "value": [
+     0.3
+    ],
+    "says": "While the camera stands for more than {0} s, something else changes",
+    "check": "Read from the keys of the scene. The curve of the camera is asked by `step` of `craft`"
+   },
+   {
+    "id": "finish",
+    "name": "Finishing in one order",
+    "value": [
+     "corners",
+     "grain",
+     "glow"
+    ],
+    "says": "After the noise is taken out of a picture: soft dark {0}, then {1} last. No {2}: nothing of ours has a halo",
+    "check": "The steps between the drawn picture and the file are read in their order, by the names of their nodes"
+   },
+   {
+    "id": "pace",
+    "name": "The pace is planned and changes",
+    "value": [
+     0.1
+    ],
+    "says": "The shortest shot is at least {0:.0%} shorter than the longest, and the peak of the film lies in or beside a shortest shot. A film says where its peak is; where it does not, a person looks",
+    "check": "Read from the shots of the film"
+   },
+   {
+    "id": "sound",
+    "name": "Every event has a sound",
+    "value": [
+     -1.0
+    ],
+    "says": "Every moment that the film names has a sound of its own, no sound is played twice in the same way, and the loudest moment stays at {0} dB or under. Whether it sounds right, only a person can say",
+    "check": "Read from the sounds that the film asks for, and from the finished sound"
+   }
+  ]
  },
  "sound": {
   "mix": {

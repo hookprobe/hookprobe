@@ -181,6 +181,7 @@ less open than a small thing invites, so that the small parts read as parts. A s
 |---|---|
 | The lamp `behind` | An edge of light on every part, and a soft sheen on the lid of the processor. It stands exactly behind the device as the camera sees it, and higher than the angle at which the lid would mirror it into the lens: lower, and the lid is white |
 | The far wall | The dark is navy and not black, and the table has something to mirror. A far view takes the height `tall`: from far away the table mirrors nothing of a low wall, and is black |
+| The card behind the camera | A navy card behind the camera. It is no lamp and lights nothing: only what mirrors shows it. Without it, metal that faces the camera mirrors the black behind us, and no lamp changes that |
 | The table | The table under the device. It mirrors the far wall, so the device does not hang in black |
 | The dot before it is lit | Too small to be seen. The device has no such part, so the dot is not there before it is lit |
 | The lit dot | The one warm light, on the lid of the processor. It is our sign, and no lamp of the device. A small lamp above it lights the parts beside it; no camera and no mirror sees that lamp, they see the dot. Heights are above the lid |
@@ -194,14 +195,87 @@ taken away mirrors nothing and lights nothing. [`map-to-table`](records/techniqu
 is cut on the lit dot, and comes out at the device in `bench`. The dot keeps its place in the picture through all three cuts, and at the match cut also its width.
 The near view of the device is the tested one, and the field comes to it: the cameras of the other shots are turned until the dot stands where the cut needs it.
 
-`bench` was made for near views, and its far wall is low: from far away the table mirrors nothing of it and is black. So the light has a second height for
-that wall, `tall`, for a far view. `map-to-table` shows the low wall in its near shot and the tall one in its last shot, where the camera stands 16 degrees
-above the lid with a long lens. A near view is drawn as before: the low wall is the only one there.
+`bench` was made for near views from low down, and its far wall is low: a camera that looks down at the table sees it mirror nothing of that wall, and the
+table is black. So the light has a second height for that wall, `tall`. `map-to-table` looks down at the table in both of its views of the device, the near
+one from above the near corner of the lid and the last one from 16 degrees above the lid with a long lens, so it builds the tall wall and no other.
+`device-at-night` looks along the table, and keeps the low wall.
+
+**The device is the real board.** The films that have to look real show the carrier board of our bench device as its maker drew it: 68 by 55 mm, one metal
+housing for both network ports, the two USB ports in one housing, two buttons, two small plugs and the row of 40 pins. [`film_board.py`](../tools/brand/film_board.py)
+builds it from the numbers of the maker's drawing, in our colours, without lettering and without the maker's mark, and the module on it is the one of the
+first films, turned as it sits on the real board. The back of the network housing is plain metal: the maker's photos do not show it. Real metal that faces
+the camera mirrors what is behind the camera, and there was nothing: such a face was black. So `bench` has a `card`, a navy card behind the camera. It is no
+lamp and lights nothing; only a mirror shows it. The films that the operator approved keep the device as it was.
+
+**A lens may close within a shot.** At a match cut the picture after the cut is as soft as the one before it, or the cut is seen. A lens that open shows a
+slab with a dot on it, and not a device. So in the near shot of `map-to-table` the lens closes after the cut, from 14 to 64 in 1.4 seconds on the camera curve,
+while the light answers: the lid of the processor, its near corner and the small parts of the board come out sharp. The stage sets the lens of a shot once,
+as before, and the film closes it for this shot only.
 
 The numbers are `light` in [`motion.json`](motion.json), and [`film_light.py`](../tools/brand/film_light.py) builds the scene from them. An example of the
 [library](11-motion-library.md) names its light, and `library.py render` draws it that way: [`one-light-at-night`](records/techniques/one-light-at-night.json) is the first one, [`device-at-night`](records/techniques/device-at-night.json) the second, and [`map-to-table`](records/techniques/map-to-table.json) has both lights.
-A picture costs about 7 seconds at 1920 by 1080 in `night` and about 5 in `bench`, on the graphics chip, so ten seconds of film take 37 or 27 minutes, and 35 in both lights. The operator saw one still of `night` on 2026-12-30 and asked for it to be built in, then saw the test film and said that it fits. The same day the operator saw one still of `bench`, asked for it to be built in, and said of its test film that it fits. On 2026-12-31 the operator saw six stills of the three cuts of `map-to-table`, asked for it to be built in, and said of its test film that it fits. The same day the operator saw the last picture of that film three ways and chose the one with the taller far wall and the camera higher.
+A picture costs about 7 seconds at 1920 by 1080 in `night` and about 5 in `bench`, on the graphics chip, so ten seconds of film take 37 or 27 minutes, and 35 in both lights. The operator saw one still of `night` on 2026-12-30 and asked for it to be built in, then saw the test film and said that it fits. The same day the operator saw one still of `bench`, asked for it to be built in, and said of its test film that it fits. On 2026-12-31 the operator saw six stills of the three cuts of `map-to-table`, asked for it to be built in, and said of its test film that it fits. The same day the operator saw the last picture of that film three ways and chose the one with the taller far wall and the camera higher, and saw the end of its near shot of the device three ways and chose the one where the lens closes until the chip and the board are sharp.
+The same day the operator saw four stills of the real board, and asked for it in the films that have to look real.
 No film that is drawn with it is approved, and an example that the operator approved before is drawn as before.
+
+### A look that is real, as numbers
+
+"It looks real" is a judgement, and a judgement cannot be repeated. So what makes a picture look real is written as thirteen rules, each with a number and
+with the way a program checks it. They come from fifteen lessons on cinematic pictures, which were read as text and not watched, and from our own light; the
+study is in [the research note](../docs/research/motion-design-library-2026-12.md). The operator saw them as a proposal on 2026-12-31 and asked for them as checks.
+
+<!-- BEGIN GENERATED:motion-look -->
+| Rule | What is asked | How it is checked |
+|---|---|---|
+| **The brightest part lies on the subject** `subject` | The middle of the brightest fiftieth of a picture lies within 8 % of the picture's width from what the film watches | Read from every tenth picture, and from the first and the last one of each shot. The film says what it watches; where it does not, that is the lit dot |
+| **The dark is navy, not black** `dark` | At most 15 % of a picture is under 16 of 255 | Read from the same pictures |
+| **One warm thing, everything else cool** `warm` | Warm colours fill at most 5 % of a picture, and a third family of colours fills none of it: under 0.1 %. Warm is within 40 degrees of our amber on the colour wheel, cool within 45 degrees of our ground | The colour of every point that has one is counted, in the same pictures |
+| **The top of the scale is used, and nothing large burns out** `top` | In every shot the brightest point reaches 240 of 255, and at most 0.7 % of a picture is over 235. A point is the mean of 5 by 5 points, so that grain does not count as light | Read from the same pictures. The brightest block of points is looked for, not the brightest single one |
+| **The lamp is never on the camera's side** `side` | Seen from above, the angle from the camera over the subject to a lamp is over 90 degrees, at the first and at the last picture of every shot | Computed from the scene, without drawing |
+| **Every light has one job, and the sky gives no light** `jobs` | Every lamp, wall and card has a job in its data, no lamp stands in the scene without one, and the sky is no brighter than 0.02 | Read from the scene and from `light` |
+| **Depth in three** `depth` | Somewhere in the film something soft stands in front and fills 2 % of a picture or more, and it is darker than what is sharp. Where 10 % of a picture or more is soft behind the subject, the sharp part has the stronger edges. Soft: the lens draws a point 1.0 % of the picture wide or more. Sharp: 0.25 % or less | A ray through each of 2300 places of a picture says how far away the thing there is, and the lens says how soft it draws it. The edges and the light are read from the drawn picture |
+| **Real things at their real size, and a long lens for a near view** `size` | A real board in the film matches the drawing of its maker within 1 %, and the lens is 50 mm or longer where the subject fills more than 33 % of the picture's width | The parts of the board are measured in the scene and compared with the numbers of the drawing in `tools/brand/film_board.py` |
+| **No perfect surface** `surface` | Every surface that fills more than 5 % of a picture has a shine that changes across it, and no edge sharper than 50 degrees | Read from the materials and the shapes of the scene |
+| **The camera never stands dead still** `rest` | While the camera stands for more than 0.3 s, something else changes | Read from the keys of the scene. The curve of the camera is asked by `step` of `craft` |
+| **Finishing in one order** `finish` | After the noise is taken out of a picture: soft dark corners, then grain last. No glow: nothing of ours has a halo | The steps between the drawn picture and the file are read in their order, by the names of their nodes |
+| **The pace is planned and changes** `pace` | The shortest shot is at least 10 % shorter than the longest, and the peak of the film lies in or beside a shortest shot. A film says where its peak is; where it does not, a person looks | Read from the shots of the film |
+| **Every event has a sound** `sound` | Every moment that the film names has a sound of its own, no sound is played twice in the same way, and the loudest moment stays at -1.0 dB or under. Whether it sounds right, only a person can say | Read from the sounds that the film asks for, and from the finished sound |
+<!-- END GENERATED:motion-look -->
+
+`python3 tools/brand/library.py review ID` asks every film that is drawn in a light. What a scene says is answered in seconds: the lamps, the lenses, the
+sizes, the surfaces, the rests, the finishing, the pace. What only a picture says is measured when the film is drawn, on every tenth picture and on the first
+and the last one of each shot, and kept with the film; `review ID --draw` draws only those pictures, in minutes. [`film_look.py`](../tools/brand/film_look.py)
+measures, and `looks` in [`film_craft.py`](../tools/brand/film_craft.py) says what is right. **A film in a light is recorded as tested only when it breaks no
+rule:** `library.py record` refuses it otherwise, and names the rules.
+
+Four things are read more exactly than the proposal said them. "No third family of colours" is under 0.1 % of a picture, since no drawn picture has none at
+all. The brightest point has to reach 240 once in every shot and not in every picture: a soft picture has no point that bright. The lessons ask a camera to
+start faster than it stops; our camera curve is the operator's and is even on both sides, so that is not asked. And a film whose camera would stand at its
+end is allowed to end on the movement, as `craft` allows a cut: the rule against a camera that stands dead still and the rule for a last picture at rest
+cannot both be met by a slow glide. A fifth came with the grain: the brightest point of a picture is the mean of five by five points, because grain lifts a single
+point of the lit dot to 242 and the rule would be met by grain alone.
+
+**The look that the operator chose.** The operator saw a sheet of stills on 2026-12-31, today's picture, one with surfaces, and one with surfaces and a finishing,
+and chose the third: "Picture 3, build it". The operator then asked that it looks natural, "1:1"; we read that as: at full size, like the real thing and not
+like an effect. It is built into the stage of every film in a light, and its numbers are `surfaces` and `finishing` of `look` in
+[`motion.json`](motion.json):
+
+- **No surface is even.** The shine of a surface swings softly across it, as a hand or a cloth leaves it. Sheet metal has the fine lines of its rolling; moulded
+  parts and the satin lid of the processor have a fine grain; and an edge is rounded in the light, while the shape keeps its measure. Every dot of the field has
+  a smudge of its own.
+- **The pins of the board are tin.** In gold they turn olive under a navy light, and a film has one warm thing.
+- **A picture is finished as a lens and a sensor would.** The corners are up to 16 % darker, softly. Grain comes last: new in every picture, and the same
+  whenever a picture is drawn again.
+- **No glow.** The operator chose the picture without it, the brand has no halo, and the rule `finish` now refuses one.
+
+It is a small step, and the numbers say so: at full size the surfaces change a picture by under 1 of 255 on average, the corners and the grain by about 3. A
+person sees it in a cut-out at full size, not in a small picture. The pictures of the built look are within 0.3 of 255 of the one that the operator chose. With
+grain, a point of the lit dot is our amber on average and no longer point for point.
+
+**Where the three films stand.** In the look that the operator chose, [`map-to-table`](11-motion-library.md) breaks no rule that a program can ask, and is tested.
+Tested is not approved, and nobody has watched it as a film or heard its sound. The two other films are proposed: both open in the dark, and before their dot is lit,
+what is soft in front is brighter than what is sharp, and after its cut `device-at-night` has nothing brighter than the dot. The rules about pictures say the rest,
+film by film, in the [decision](../docs/adr/0098-motion-library.md).
 
 **What the numbers do not say**
 

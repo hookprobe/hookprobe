@@ -256,6 +256,8 @@ class OurOwn(unittest.TestCase):
                 self.assertGreater(lamp["at"][2], 0, (name, lamp["id"]))              # and above it
             for part in ("horizon", "ground", "things", "lit"):
                 self.assertTrue(look[part]["job"].strip(), (name, part))
+        self.assertIn("lights nothing", looks["bench"]["card"]["job"])                # the card behind the camera is no lamp: only a mirror shows it
+        self.assertNotIn("card", looks["night"])                                      # the field has no metal that faces the camera
         self.assertEqual([lamp["id"] for lamp in looks["bench"]["lamps"]], ["behind"])      # a second lamp changed nothing in that picture, so it is not there
         self.assertEqual({r["id"] for r in light["rules"]}, {"behind", "dark", "warm", "mirror", "depth", "answer", "job"})
         code, lib = lint.read(ROOT, "tools/brand/film_light.py"), lint.read(ROOT, "tools/brand/library.py")
@@ -265,8 +267,9 @@ class OurOwn(unittest.TestCase):
         self.assertIn("light_linking.receiver_collection", made)                      # the ground mirrors: the lamp behind lights the things only
         self.assertIn('d.use = d.type != "CPU"', made)                                # others share the computer
         self.assertIn('print("SCENE done"', code)                                     # film.py takes any other last word for a break, and draws the last picture for ever
-        for kept in ("film_kit.py", "film_examples.py", "techniques.py"):
-            self.assertNotIn("film_light", lint.read(ROOT, "tools/brand/" + kept), kept)      # an approved example is drawn as before, and its fingerprint is as before
+        for kept in ("film_kit.py", "film_examples.py", "film_journey.py", "techniques.py"):
+            for new in ("film_light", "film_board", "film_look"):
+                self.assertNotIn(new, lint.read(ROOT, "tools/brand/" + kept), (kept, new))      # an approved example is drawn as before, and its fingerprint is as before
         self.assertIn('job.get("light")', lib)
         for name, look in (("one-light-at-night", "night"), ("device-at-night", "bench")):
             entry = te.load(ROOT)[name]
@@ -279,8 +282,8 @@ class OurOwn(unittest.TestCase):
 
     def test_a_film_can_be_cut_from_one_light_into_another(self):
         """An example may name a second light as `then`. Both lights draw a picture in the same way, the film writes no number of either,
-        every thing is shown on its own side of the cut only, the tested view of the device is the one that the others come to, and a
-        far view of the device has the tall far wall of the data."""
+        every thing is shown on its own side of the cut only, the near view of the device is the one that the others come to, the
+        device stands before the tall far wall of the data, and the lens of the near view closes after the cut and never at it."""
         light = json.loads(lint.read(ROOT, "brand/motion.json"))["light"]
         entry = te.load(ROOT)["map-to-table"]
         ex = entry["example"]
@@ -305,17 +308,162 @@ class OurOwn(unittest.TestCase):
         self.assertEqual(re.findall(r"(?:energy|watts|size|spread)\W{1,4}= ?\d", film), [])      # no number of a light is written into the film
         self.assertIn("Illustration", film)
         self.assertIn('s.job["then"]', film)
-        self.assertIn("s.shown(o, (lambda t: t < match) if o in first else walls.get(o.name, lambda t: t >= match))", film)      # one stage at a time
+        self.assertIn("s.shown(o, (lambda t: t < match) if o in first else (lambda t: t >= match))", film)      # one stage at a time
         wall = light["bench"]["horizon"]
         self.assertGreater(wall["tall"], wall["height"])                              # from far away the table mirrors nothing of the low wall
         self.assertNotIn("tall", light["night"]["horizon"])                           # the field needs no second wall
-        self.assertIn('"height": bench["horizon"]["tall"]', film)                     # the height comes from the data, and the film writes none
-        self.assertIn("lambda t: match <= t < far for o in low", film)                # the low wall stands in the tested near view, and only there
-        self.assertIn("lambda t: t >= far for o in bpy.data.objects if o not in low", film)      # the tall one in the far view, and only there
+        self.assertIn('s.L = {**bench, "horizon": {**bench["horizon"], "height": bench["horizon"]["tall"]}}', film)      # the height comes from the data, and the film writes none
+        self.assertEqual(film.count("s.horizon()"), 1)                                # both views of the device look down at the table: one wall, the tall one
         self.assertNotIn('"tall"', lint.read(ROOT, "tools/brand/film_light.py").split("\ndef map_to_table")[0])      # the stage and the two older films are drawn as before
         self.assertIn("given = stands(shots[2], 0, middle[1])", film)                 # the field comes to the tested view of the device
         self.assertEqual(film.count("meet(shots["), 3)                                # and the three other views are turned to it
         self.assertIn("s.L, s.lamps = field,", film)                                  # the stage has its own light again before the camera is set
+        self.assertIn('wide, closed, closes = shots[2]["f"], 64 * stop, (match + 0.3, match + 1.7)', film)      # the match cut finds the lens as open as the tested view has it
+        self.assertIn('if match <= t < far else s.at(t)[3]["f"]', film)               # and it closes in the near shot of the device only
+        self.assertEqual(lint.read(ROOT, "tools/brand/film_light.py").split("\ndef map_to_table")[0].count("aperture_fstop"), 1)      # the stage sets the lens of a shot once, as before
+
+    def test_the_device_of_a_film_in_a_light_is_the_real_board(self):
+        """The films that have to look real show the carrier board as its maker drew it. Its numbers stand once, the films name the board
+        inside themselves, so a film without a device keeps its tested code, and the board brings no colour, letter or mark of its own."""
+        code, made = lint.read(ROOT, "tools/brand/film_light.py"), lint.read(ROOT, "tools/brand/film_board.py")
+        head, field = code.split("\ndef one_light(")[0], code.split("\ndef one_light(")[1].split("\ndef device_at_night")[0]
+        self.assertNotIn("film_board", head + field)                                  # the stage and the film of the field do not know the board
+        for film in (code.split("\ndef device_at_night")[1].split("\ndef map_to_table")[0], code.split("\ndef map_to_table")[1].split("\nEXAMPLES")[0]):
+            self.assertIn("    import film_board as board", film)
+            self.assertEqual((film.count("board.real(s)"), film.count("board.mirror(s, "), film.count("s.device()")), (1, 1, 0))
+            self.assertRegex(film, r"\n    s\.subject(, s\.peak)? = ")                 # it says what it watches: the rules of the look ask
+        self.assertIn('DRAWING = {"board": (68.0, 55.0), "network ports": (21.55, 32.3, 13.5), "USB ports": (17.6, 15.1, 15.6), "pins": (5.2, 51.5)', made)
+        self.assertIn("space = s.device()", made)                                     # one module, the one of the first films, and not a second
+        self.assertEqual(re.findall(r"#[0-9a-fA-F]{6}\b|diffuse_color|Base Color|text_add|FONT", made), [])      # our colours from the device, no letter, no mark
+        self.assertIn("o.visible_shadow = o.visible_diffuse = False", made.split("\ndef mirror")[1].split("\ndef built")[0])      # the card lights nothing
+        self.assertNotIn("film_board", lint.read(ROOT, "tools/brand/techniques.py"))  # like the device before it, the board is not in a film's fingerprint
+
+    def test_a_film_in_a_light_is_asked_for_its_look(self):
+        """Thirteen rules say what makes a picture look real, each with its numbers in the data. The review asks a film in a light, a film
+        that meets them passes, each rule finds its own fault, what only a person can say stays open, and such a film is not recorded while
+        a rule is broken."""
+        block = json.loads(lint.read(ROOT, "brand/motion.json"))["look"]
+        ids = [r["id"] for r in block["rules"]]
+        self.assertEqual(ids, ["subject", "dark", "warm", "top", "side", "jobs", "depth", "size", "surface", "rest", "finish", "pace", "sound"])
+        for r in block["rules"]:
+            self.assertTrue(r["name"].strip() and r["check"].strip(), r["id"])
+            self.assertNotIn("{", film_craft.asked(r), r["id"])                       # every number of a rule is said in its sentence
+        self.assertEqual(film_craft.look(ROOT), block)
+        self.assertEqual(next(r for r in block["rules"] if r["id"] == "finish")["value"], ["corners", "grain", "glow"])      # two steps in their order, and what is never there
+        self.assertEqual(next(r for r in block["rules"] if r["id"] == "top")["value"][3], 5)        # the brightest point is a block of points: grain is no light
+        self.assertIn('n["top"][3]', lint.read(ROOT, "tools/brand/film_look.py"))
+        skins, finishing = block["surfaces"]["skins"], block["finishing"]             # the picture that the operator chose, as numbers: every one has a job
+        self.assertTrue(block["surfaces"]["job"].strip() and finishing["job"].strip())
+        self.assertEqual(set(finishing) - {"job"}, {"corners", "grain"})              # nothing here adds light
+        for name, skin in {**skins, **{k: v for k, v in finishing.items() if k != "job"}}.items():
+            self.assertTrue(skin.get("is", skin.get("job", "")).strip(), name)
+        for name, skin in skins.items():
+            self.assertGreater(skin["smudge"], 0, name)                               # no surface has one even shine
+            self.assertFalse(skin.get("lines") and skin.get("grain"), name)           # a sheet has lines, a moulded part a grain
+        self.assertLessEqual(finishing["corners"]["less"], 0.2)
+        self.assertLessEqual(finishing["grain"]["swing"], 0.1)
+        light, board = lint.read(ROOT, "tools/brand/film_light.py"), lint.read(ROOT, "tools/brand/film_board.py")
+        stage = light.split("\nclass Night")[1].split("\ndef one_light")[0]
+        self.assertIn("self.finish()", stage.split("def cool")[0])                    # every film in a light is finished, and the review can read it
+        self.assertIn('craft.look()["finishing"]', stage)
+        self.assertIn('craft.look()["surfaces"]', stage)
+        self.assertNotIn("Glare", light)                                              # nothing of ours has a halo
+        self.assertEqual(sorted(set(re.findall(r'step\("([a-z ]+)"', stage))), ["corners", "grain", "grain of the dark"])
+        self.assertIn("m.materials.append(tin)", board.split('bpy.data.meshes.new("pins")')[1])      # the pins in tin: gold turns olive under a navy light
+        self.assertIn("s.worn(m, m.name)", board)
+        for name in ("lid", "metal", "tin", "gold", "chip", "solder mask", "part", "inside of the port", "copper under the mask", "a dot"):
+            self.assertIn(name, skins)                                                # every surface of the board and of the field has its numbers
+        judge = lint.read(ROOT, "tools/brand/film_craft.py").split("\ndef looks")[1]
+        self.assertEqual(re.findall(r"[<>]=? ?\d*\.\d+|[<>]=? ?\d{2,}\b", judge), [])      # no number of a rule is written into the judging
+        shot = lambda a, b, lens=85.0: {"from": a, "to": b, "lens": lens, "fills": 0.5, "side": 170.0}
+        pic = lambda k, n: {"picture": n, "shot": k, "away": 0.03, "dark": 0.08, "warm": 0.03, "third": 0.0, "top": 250, "burnt": 0.001, "front": 0.05, "back": 0.3, "sharp": 0.2,
+                            "edges": [3.0, 1.0], "lights": [20.0, 60.0]}
+        good = {"fps": 30, "lamps": {"without a job": [], "sky": 0.012}, "shots": [shot(0.0, 4.0), shot(4.0, 6.0)], "peak": 4.0,
+                "sizes": {"board": {"drawn": [68.0, 55.0], "built": [68.1, 55.1]}},
+                "surfaces": [{"surface": "metal", "fills": 0.4, "changes": True, "edge": 30.0}, {"surface": "lit", "fills": 0.01, "changes": False, "edge": 90.0}],
+                "finish": ["denoise", "corners", "grain", "grain of the dark"], "rests": [{"from": 5.0, "to": 6.0, "lives": True}, {"from": 1.0, "to": 1.2, "lives": False}],
+                "sound": {"events": ["lit"], "cues": [{"play": "node", "on": "lit"}], "peak": -3.0}, "pictures": [pic(0, 1), pic(0, 120), pic(1, 121), pic(1, 180)]}
+        rows = film_craft.looks(good, block)
+        self.assertEqual([r[0] for r in rows], [r["name"] for r in block["rules"]])
+        self.assertEqual([r[3] for r in rows], [True] * 12 + [None])                  # whether it sounds right, only a person can say
+        self.assertEqual(library.unmet(ROOT, {"look": good}), [])
+        self.assertEqual(library.unmet(ROOT, {"words": []}), [])                      # a film that is not drawn in a light is not asked
+
+        def broken(**change):
+            f = copy.deepcopy(good)
+            for k, v in change.items():
+                if k == "pictures":
+                    f[k][-1].update(v)
+                elif isinstance(v, dict):
+                    f[k].update(v)
+                else:
+                    f[k] = v
+            return [i for i, r in zip(ids, film_craft.looks(f, block)) if r[3] is False]
+        for fault, rule in (({"pictures": {"away": 0.09}}, "subject"), ({"pictures": {"dark": 0.2}}, "dark"), ({"pictures": {"warm": 0.06}}, "warm"), ({"pictures": {"third": 0.002}}, "warm"),
+                            ({"pictures": {"burnt": 0.01}}, "top"), ({"pictures": {"lights": [70.0, 60.0]}}, "depth"), ({"pictures": {"edges": [1.0, 2.0]}}, "depth"),
+                            ({"shots": [shot(0.0, 4.0), {**shot(4.0, 6.0), "side": 80.0}]}, "side"), ({"lamps": {"sky": 0.5}}, "jobs"), ({"lamps": {"without a job": ["key"]}}, "jobs"),
+                            ({"sizes": {"board": {"drawn": [68.0, 55.0], "built": [70.0, 55.0]}}}, "size"), ({"shots": [shot(0.0, 4.0), shot(4.0, 6.0, 35.0)]}, "size"),
+                            ({"surfaces": [{"surface": "metal", "fills": 0.4, "changes": False, "edge": 30.0}]}, "surface"), ({"surfaces": [{"surface": "metal", "fills": 0.4, "changes": True, "edge": 90.0}]}, "surface"),
+                            ({"rests": [{"from": 5.0, "to": 6.0, "lives": False}]}, "rest"), ({"finish": []}, "finish"), ({"finish": ["grain", "corners"]}, "finish"), ({"finish": ["glow", "corners", "grain"]}, "finish"),
+                            ({"shots": [shot(0.0, 3.0), shot(3.0, 6.0)]}, "pace"), ({"peak": 1.0}, "pace"), ({"sound": {"cues": []}}, "sound"), ({"sound": {"peak": -0.2}}, "sound"),
+                            ({"sound": {"cues": [{"play": "node", "on": "lit"}, {"play": "node", "on": "lit"}]}}, "sound")):
+            self.assertEqual(broken(**fault), [rule], fault)
+        dull = copy.deepcopy(good)
+        for p in dull["pictures"][2:]:
+            p["top"] = 230                                                            # a whole shot without a bright point. One soft picture in a shot is no fault
+        self.assertEqual([i for i, r in zip(ids, film_craft.looks(dull, block)) if r[3] is False], ["top"])
+        self.assertEqual(broken(pictures={"top": 230}), [])
+        flat = copy.deepcopy(good)
+        for p in flat["pictures"]:
+            p["front"] = 0.0
+        self.assertEqual([i for i, r in zip(ids, film_craft.looks(flat, block)) if r[3] is False], ["depth"])      # nothing soft in front, in no shot
+        later = {k: v for k, v in good.items() if k != "pictures"}
+        self.assertEqual([r[3] for r in film_craft.looks(later, block)][:4], [None] * 4)      # what only a picture says waits until the film is drawn
+        self.assertEqual(len(library.unmet(ROOT, {"look": {**good, "finish": []}})), 1)
+        lib, review = lint.read(ROOT, "tools/brand/library.py"), lint.read(ROOT, "tools/brand/film_review.py")
+        record = lib.split("\ndef record")[1].split("\ndef write")[0]
+        self.assertIn('if ex.get("light"):', record)
+        self.assertIn("broken = unmet(root, made[\"facts\"])", record)               # a film that breaks a rule of the look is not recorded as tested
+        self.assertLess(record.index("unmet(root"), record.index('r["state"] = "tested"'))
+        self.assertIn('if job.get("light"):', review)                                 # only a film in a light is asked: the approved examples are asked as before
+        self.assertIn("measure(blend, {**job, \"save\": None}, work, pictures=job[\"out\"])", lib)      # the pictures are measured while they are there
+        ex = te.load(ROOT)["map-to-table"]["example"]
+        read = library.read(ROOT, ex, [{"from": 0}, {"from": 2.6}, {"from": 4.8}, {"from": 7.0}])
+        self.assertEqual((read[0], read[-1], len(read)), (1, 300, 36))                # every tenth picture, and the first and the last one of each shot
+        for cut in (78, 79, 144, 145, 210, 211):
+            self.assertIn(cut, read)
+        with tempfile.TemporaryDirectory() as tmp:       # the loudest moment of a finished sound, as film_tape.py writes it
+            import wave
+            with wave.open(os.path.join(tmp, "s.wav"), "wb") as w:
+                w.setnchannels(2), w.setsampwidth(2), w.setframerate(48000)
+                w.writeframes(b"".join(int(v).to_bytes(2, "little", signed=True) for v in (0, 0, 16384, -100, -8192, 50)))
+            self.assertEqual(library.loud(os.path.join(tmp, "s.wav")), -6.02)
+        films = te.load(ROOT)                                                         # one film meets every rule that a program can ask. Two open in the dark, and say so
+        self.assertEqual({n: (films[n]["state"], "tested" in films[n]) for n in ("one-light-at-night", "device-at-night", "map-to-table")},
+                         {"one-light-at-night": ("proposed", False), "device-at-night": ("proposed", False), "map-to-table": ("tested", True)})
+        for name in ("one-light-at-night", "device-at-night"):
+            self.assertIn("It is proposed and not tested", films[name]["checks"][-1], name)
+        self.assertIn("Nobody has watched it as a film", films["map-to-table"]["tested"]["seen"])
+        for name in ("one-light-at-night", "device-at-night", "map-to-table"):        # what a checksum does not hold is said where a reader looks
+            self.assertTrue(any("checksum" in c and "brand/motion.json" in c for c in films[name]["checks"]), name)
+
+    def test_going_on_keeps_only_pictures_of_the_same_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work, mark = os.path.join(tmp, "work", "one"), os.path.join(tmp, "work", "one", "code.txt")
+            picture = os.path.join(work, "0001.png")
+            self.assertTrue(library.begin(work, "a", True))             # nothing is there yet: going on begins
+            pathlib.Path(picture).write_text("drawn by a")
+            self.assertTrue(library.begin(work, "a", True))             # the same code: its pictures stay
+            self.assertTrue(os.path.isfile(picture))
+            self.assertFalse(library.begin(work, "b", True))            # other code: refused, and nothing is touched
+            self.assertTrue(os.path.isfile(picture))
+            self.assertEqual(pathlib.Path(mark).read_text(), "a")
+            os.remove(mark)
+            self.assertFalse(library.begin(work, "a", True))            # nobody knows which code drew them
+            self.assertTrue(library.begin(work, "b", False))            # from the start: the old pictures go
+            self.assertFalse(os.path.isfile(picture))
+            self.assertEqual(pathlib.Path(mark).read_text(), "b")
+        self.assertIn("if not begin(work, te.code(root, ex), go_on):", lint.read(ROOT, "tools/brand/library.py"))
 
     def test_a_cut_is_asked_for_its_speed(self):
         """A film may be cut. The review does not take the cut for a movement, and asks whether the camera moved when it came."""

@@ -277,8 +277,158 @@ The dot stands at 39.5 % and 60.9 % of the picture before the last cut and at 39
 From one picture to the next the film changes by 0.23 of 255 in the middle and by 0.9 at most, except at the three cuts.
 We have not watched it as a film or heard its sound, and nothing is approved by it.
 
+**The near shot of the device.** After the match cut the film showed a soft slab with a dot on it for 2.2 seconds, and nothing in the shot changed: it did not say "device".
+The lens was as open as the match cut needs it, 14, and at 45 mm only the dot is sharp then.
+
+| What we tried | What the picture showed | What we keep |
+|---|---|---|
+| The lens closes during the shot, to 32 | The lid of the processor has an edge. The board stays a blur | No |
+| To 64 | The lid, the line of light on its near corner and the small parts of the board are sharp | Built in |
+| To 128 | No more than at 64, and the far wall shows as a line | No |
+
+The lens closes on the camera curve between 5.1 and 6.5 seconds, while the lamp behind answers. The stage sets the lens of a shot once, as before; the film
+closes it for this shot only, so the two older films are drawn as they were. The operator saw the end of the shot three ways on one sheet, as it was, at 32 and at 64, and chose 64.
+The film was drawn again, and it is tested again from seventeen of its pictures at full size and from numbers over all 300.
+The first picture after the match cut and the pictures of the three other shots are those that were tested before: taken out of the two film files,
+they differ in blocks of 16 by 16 points by 0.07 of 255 at most in the mean. The dot keeps its place and its width at the match cut, and it is our amber exactly in every shot.
+From one picture to the next the film changes by 0.25 of 255 in the middle and by 0.9 at most, except at the three cuts.
+
+What the sharp picture shows as well: the black block on its left is the back of a network port, and in our model that is the dark material of the inside of the port,
+0 to 1 of 255. With the lens closed 36 % of the shot is under 16 of 255, against 28 % at the cut. No lamp changes a black material. The maker's photos show both
+ports in one housing of bright metal over the top and the sides; none of them shows its back. So the next step is the board itself, true to the real one, and not another lamp.
+The warm strip at the right edge of the shot is the light of the dot on the chip beside the processor, at 15 of 255, as the rule `warm` wants it.
+We have not watched the film as a film or heard its sound, and nothing is approved by it.
+
 It is weak in four places. The picture gets darker at every cut, and the last shot is the darkest. The third shot shows a soft slab and does not say "device"; only the last shot does.
 The gold rings of the device are near our amber. And the ground mirrors the dot, while the lid hardly does.
+
+### The real board
+
+The operator asked whether the device could be the real board, for the look of a photograph. We read the measured drawing and the photos of the maker of our bench carrier
+board in a browser, on 2026-12-31, and downloaded nothing.
+
+| What the drawing says | In millimetres |
+|---|---|
+| The carrier board | 68.00 by 55.00 |
+| One metal housing for both network ports | 21.55 deep, 32.3 wide, 13.5 high. It stands 2.75 out over the edge |
+| The two USB ports in one housing | 17.6 deep, 15.1 wide, 15.6 high. It stands 3 out over the edge |
+| The row of 40 pins | a foot of 5.2 by 51.5 |
+| Four holes | 3.5 and 51.5 from one edge, 24.3 and 57.3 from the other, 1.35 in radius |
+
+[`film_board.py`](../../tools/brand/film_board.py) builds the board from these, with two buttons on its side and two small plugs. The module on it is the one of the first
+films, turned half round its processor: on the real board the side with the processor faces the network ports. The drawing does not say how thick the board is; it is as thick
+as our model before had it. The colours are ours, and there is no lettering and no mark of the maker. No photo of the maker shows the back of the housing of the network ports,
+so it is plain metal. The review measures the built scene against the numbers above: the board comes out 68.12 by 55.12, because its edge is rounded, and every housing exact.
+
+Real metal brought a new fault at once. A face of metal that looks at the camera mirrors what is behind the camera, and behind our camera was nothing: the face was black, and
+no lamp changes a mirror image of nothing. A navy card behind the camera repaired it. It lights nothing; only a mirror shows it. A camera that looks down at the table had the
+same fault with the low far wall, so both views of the device in `map-to-table` stand before the tall one. In the near shot 7 to 10 % of the picture is under 16 of 255; with
+the old device and the low wall it was 24 to 34 %.
+
+The match cut holds with the new board: the dot stands at 41.1 % and 63.3 % of the picture before the cut and at 41.1 % and 63.2 % after it, and has the same width. After
+the cut the camera stands a little higher than before it, so one sees a little more of the top of the dot.
+
+### Thirteen rules, and what a program can check
+
+The operator asked for rules that give the look each time. A helper read fifteen lessons on cinematic pictures as text: the makers' words, not their pictures. We did not
+watch them, and when we tried to read the texts again ourselves the pages did not load, so a number may be a caption heard wrong. We kept what at least two lessons say and
+what a program can measure, set it beside our own light, and wrote thirteen rules, each with a number. The operator saw them as a proposal and asked for them as checks.
+
+| What a rule needs | Rules | When it is known |
+|---|---|---|
+| The scene alone | lamps and their jobs, the side of the lamp, sizes and lenses, surfaces, a camera that never stands dead still, the finishing, the pace | In seconds, without drawing |
+| Drawn pictures | the brightest part on the subject, navy and not black, one warm thing, the top of the scale, depth in three | When the film is drawn, or from about 35 pictures in three to five minutes |
+| A person | whether the sound is right | Never by a program |
+
+How the harder ones are measured. For **depth**, a ray through each of 2300 places of a picture says how far away the thing there is, and the lens says how wide it draws a
+point of it: 1 % of the picture's width or more is soft, a quarter of a percent or less is sharp. For **surfaces**, the same rays say which material fills how much of a
+picture, and the material says whether anything changes its shine across it. For **warm**, the colour of every point that has one is counted by its place on the colour wheel.
+For the **camera**, the keys of the scene say whether anything else changes while it stands.
+
+Where we read a rule more exactly than we proposed it, and why:
+
+- **"No third family of colours"** is under 0.1 % of a picture. A drawn picture has a few stray points of every colour.
+- **The brightest point** has to reach 240 once in every shot. A soft picture, such as the first one after a match cut, has no point that bright, and should not.
+- **"The camera starts faster than it stops"** is not asked. The lessons say so; our camera curve is the operator's, and it is even on both sides.
+- **A film may end on its movement.** With the camera curve, a glide that ends under a tenth of its top speed stands for a third of a second before it, and nothing else
+  moves. `craft` allows an end on a cut at speed, and the two films with the device take it. Whether that reads well, a person has to see.
+
+One number of the proposal was wrong. It said that in the last shot of the third film the brightest part lay 9.5 to 9.7 % from the subject, and that the rule was broken.
+The tool of that day counted the height of the picture in percent of the height, and the rule says "of the picture's width". Measured as the rule is written, the same
+kind of shot is at 6 %, and the rule holds.
+
+What the three films score, on every tenth picture and on the first and the last one of each shot:
+
+| Rule | `one-light-at-night` | `device-at-night` | `map-to-table` |
+|---|---|---|---|
+| The brightest part lies on the subject | Holds: 1.7 % to 5.8 % | **Broken**: 2.9 % to 8.5 %, too far in shot 1 (0.0 to 4.4 s) | Holds: 0.8 % to 7.0 % |
+| The dark is navy, not black | Holds: 2 % to 8 % | Holds: 1 % to 7 % | Holds: 2 % to 14 % |
+| One warm thing, everything else cool | Holds: warm up to 3.4 %, a third family up to 0.00 % | **Broken**: warm up to 3.6 %, a third family up to 0.26 %, a third colour in shot 2 (4.4 to 7.0 s) | Holds: warm up to 4.1 %, a third family up to 0.03 % |
+| The top of the scale is used, and nothing large burns out | Holds: the brightest point is 255 to 255 of 255, and up to 0.06 % burns out | **Broken**: the brightest point is 239 to 255 of 255, and up to 0.00 % burns out, too dull in shot 2 (4.4 to 7.0 s) | Holds: the brightest point is 255 to 255 of 255, and up to 0.04 % burns out |
+| The lamp is never on the camera's side | Holds: 167 degrees at the least | Holds: 178 degrees at the least | Holds: 167 degrees at the least |
+| Every light has one job, and the sky gives no light | Holds: every one has a job; the sky gives 0.012 | Holds: every one has a job; the sky gives 0.012 | Holds: every one has a job; the sky gives 0.012 |
+| Depth in three | **Broken**: something soft stands in front in shot 1 (0.0 to 6.0 s), shot 2 (6.0 to 10.0 s); it is not darker than the sharp part in shot 1 (0.0 to 6.0 s) | **Broken**: something soft stands in front in shot 1 (0.0 to 4.4 s), shot 2 (4.4 to 7.0 s); it is not darker than the sharp part in shot 1 (0.0 to 4.4 s) | Holds: something soft stands in front in shot 1 (0.0 to 2.6 s), shot 2 (2.6 to 4.8 s), shot 3 (4.8 to 7.0 s) |
+| Real things at their real size, and a long lens for a near view | Holds: no real board in it, lenses of 85, 40 mm | Holds: the board matches its drawing, lenses of 85, 95 mm | Holds: the board matches its drawing, lenses of 40, 85, 85, 105 mm |
+| No perfect surface | **Broken**: a dot (27 %, one even shine) | **Broken**: metal (37 %, one even shine); tin (16 %, one even shine); gold (15 %, one even shine, an edge of 90 degrees); chip (11 %, one even shine) | **Broken**: metal (44 %, one even shine); a dot (27 %, one even shine); tin (18 %, one even shine); chip (12 %, one even shine); part (5 %, one even shine) |
+| The camera never stands dead still | **Broken**: it stands from 8.7 to 10.0 s, and nothing else changes | Holds: it never stands for long while nothing else changes | Holds: it never stands for long while nothing else changes |
+| Finishing in one order | **Broken**: the picture goes out as it is drawn: none of the steps is there | **Broken**: the picture goes out as it is drawn: none of the steps is there | **Broken**: the picture goes out as it is drawn: none of the steps is there |
+| The pace is planned and changes | Open: shots of 6.0, 4.0 s; the film does not say where its peak is: look | Open: shots of 4.4, 2.6 s; the film does not say where its peak is: look | Holds: shots of 2.6, 2.2, 2.2, 3.0 s; the peak at 4.8 s is at a shortest shot |
+| Every event has a sound | Open: the sound is not made yet. A person has to hear it | Open: the sound is not made yet. A person has to hear it | Open: the loudest moment is at -3.6 dB. A person has to hear it |
+
+What a program still cannot say: whether a picture is beautiful, whether the pace feels right, and what the sound is like. And a rule that passes is not a look: a film can
+meet all thirteen and still be dull.
+
+### Surfaces and a finishing
+
+Two rules failed in every film with the device: no surface had a shine that changes across it, and no picture was finished after it was drawn. Both are a look, so they
+were tried outside the repository first, on three pictures of `map-to-table` at full size: the field, the near view of the board, and the last shot. One picture was
+compared with another point by point, and looked at in cut-outs at full size.
+
+| What was tried | How much it changes a picture, of 255 on average | What a person sees at full size |
+|---|---|---|
+| Surfaces: a satin lid, the lines of rolled sheet, the grain of moulded parts, rounded edges, pins in tin | 0.4 in the field and in the last shot, 0.9 in the near view | Soft clouds in the sheen of the lid; the pins are grey and no longer olive |
+| Soft dark corners and grain, on top of the surfaces | 2.9; with corners that were darker at first, 4.1 | A fine texture everywhere. The picture is less clean |
+| A glow around points that burn out | 0.01 near the device, 0.14 in the field | Nothing: under a tenth of a percent of a picture burns out |
+| A card behind the camera that is brighter in a band | 0.3 | Nothing. Not built |
+| Hairlines on the lid | | Scratches that read as dirt. Not built |
+
+A small picture of such a sheet fooled the eye once: a difference that we thought we saw was 0.3 of 255. So a look is compared with a number and in a cut-out at full
+size. The operator saw the sheet on 2026-12-31 and chose the third picture, with surfaces, corners and grain and without a glow, and then asked that it looks natural,
+"1:1". We read that as natural at full size, like the real thing and not like an effect.
+
+It is built into the stage, so every film in a light has it, and the numbers are `surfaces` and `finishing` of `look`. A picture of the built look is within 0.04 to 0.25
+of 255 of the picture that the operator chose. Grain is a number for every point of every picture, and the same number whenever that picture is drawn again: a film can
+still be drawn twice with the same result. What the grain does, measured on the near view: in the far dark a point is spread by 1.7 of 255 where it was 0.5, on the lid by
+1.3 where it was 0.6, and on the lit dot by 2.8 where it was 1.9. Where the dot faces us, nine by nine points are our amber within 0.3 of 255 on average; a single point
+is up to 4 away from it. An edge is rounded in the light only: the shapes keep the measures of the drawing.
+
+What the three films score in the look, on the same pictures as before:
+
+| Rule | `one-light-at-night` | `device-at-night` | `map-to-table` |
+|---|---|---|---|
+| The brightest part lies on the subject | Holds: 2.4 % to 7.4 % | Holds: 2.9 % to 6.0 % | Holds: 1.5 % to 7.1 % |
+| The dark is navy, not black | Holds: 2 % to 9 % | Holds: 1 % to 7 % | Holds: 2 % to 14 % |
+| One warm thing, everything else cool | Holds: warm up to 3.4 %, a third family up to 0.00 % | Holds: warm up to 1.2 %, a third family up to 0.00 % | Holds: warm up to 4.0 %, a third family up to 0.00 % |
+| The top of the scale is used, and nothing large burns out | Holds: the brightest point is 255 to 255 of 255, and up to 0.06 % burns out | **Broken**: the brightest point is 239 to 255 of 255, and up to 0.00 % burns out, too dull in shot 2 (4.4 to 7.0 s) | Holds: the brightest point is 246 to 255 of 255, and up to 0.04 % burns out |
+| The lamp is never on the camera's side | Holds: 167 degrees at the least | Holds: 178 degrees at the least | Holds: 167 degrees at the least |
+| Every light has one job, and the sky gives no light | Holds: every one has a job; the sky gives 0.012 | Holds: every one has a job; the sky gives 0.012 | Holds: every one has a job; the sky gives 0.012 |
+| Depth in three | **Broken**: something soft stands in front in shot 1 (0.0 to 6.0 s), shot 2 (6.0 to 10.0 s); it is not darker than the sharp part in shot 1 (0.0 to 6.0 s) | **Broken**: something soft stands in front in shot 1 (0.0 to 4.4 s), shot 2 (4.4 to 7.0 s); it is not darker than the sharp part in shot 1 (0.0 to 4.4 s) | Holds: something soft stands in front in shot 1 (0.0 to 2.6 s), shot 2 (2.6 to 4.8 s), shot 3 (4.8 to 7.0 s) |
+| Real things at their real size, and a long lens for a near view | Holds: no real board in it, lenses of 85, 40 mm | Holds: the board matches its drawing, lenses of 85, 95 mm | Holds: the board matches its drawing, lenses of 40, 85, 85, 105 mm |
+| No perfect surface | Holds: every large surface changes, and no edge is a knife | Holds: every large surface changes, and no edge is a knife | Holds: every large surface changes, and no edge is a knife |
+| The camera never stands dead still | Holds: it never stands for long while nothing else changes | Holds: it never stands for long while nothing else changes | Holds: it never stands for long while nothing else changes |
+| Finishing in one order | Holds: corners, then grain, then grain of the dark | Holds: corners, then grain, then grain of the dark | Holds: corners, then grain, then grain of the dark |
+| The pace is planned and changes | Open: shots of 6.0, 4.0 s; the film does not say where its peak is: look | Open: shots of 4.4, 2.6 s; the film does not say where its peak is: look | Holds: shots of 2.6, 2.2, 2.2, 3.0 s; the peak at 4.8 s is at a shortest shot |
+| Every event has a sound | Open: the loudest moment is at -3.1 dB. A person has to hear it | Open: the loudest moment is at -3.6 dB. A person has to hear it | Open: the loudest moment is at -3.6 dB. A person has to hear it |
+
+`map-to-table` breaks no rule and is tested. The two other films open in the dark: before their dot is lit, what is soft in front is brighter than what is sharp.
+Tin pins took the third colour out of `device-at-night`. Its second shot still has nothing brighter than the dot, 239 of 255, so it breaks the rule about the top of
+the scale as before. Grain would have hidden that: a single point of the dot reads 242 with it. So the brightest point is now read as the mean of five by five points.
+
+In the film file two thirds to nine tenths of the grain are left, and in the dark part of it is the texture of the encoder and not ours. At full size the file shows no blocks and
+no bands, and where the dot faces us it is our amber within 0.6 of 255. Drawing takes longer: 9 to 13 seconds for a picture on a machine that others used at the same
+time, where the film without surfaces took 6.8 seconds alone. A picture of the film is the same as the still that was judged before it: at most 1 of 255 apart.
+
+It is our view, and nobody else's yet, that the larger gap to a photograph is now the model: its housings and chips are plain boxes without markings.
 
 ### One view
 
@@ -301,7 +451,7 @@ Measured on the operator's computer, on its graphics chip alone, because other p
 | As the library draws its approved examples, 960 × 540 | about a quarter of a second | about a minute |
 | In the light `night`, 1920 × 1080, up to 220 samples | 7.4 s on average over 300 pictures | 37 minutes |
 | In the light `bench`, the same size and samples | 5.4 s on average over 210 pictures | 27 minutes; the film of seven seconds took 19 |
-| In both lights, `map-to-table`: 144 pictures in `night`, 156 in `bench` | 7.0 s on average over 300 pictures; 6.6 s before its last shot had the tall wall | 35 minutes |
+| In both lights, `map-to-table`: 144 pictures in `night`, 156 in `bench` | 7.0 to 7.1 s on average over 300 pictures; 6.6 s before its last shot had the tall wall; 6.8 s with the real board in it, while a few trial pictures were drawn on the same chip | 34 to 36 minutes |
 | A page alone, 1920 × 1080: words, numbers and data, no light and no depth | 0.04 s | about 20 seconds with the cut |
 
 ### What this does not show
@@ -309,8 +459,10 @@ Measured on the operator's computer, on its graphics chip alone, because other p
 - **We have not watched the film.** We looked at sixteen of its pictures and at numbers: from one picture to the next it changes by less than 1.5 of 255 on average, except at the cut. A program
   cannot say whether a picture is beautiful, and it cannot listen. The operator watched it on 2026-12-30 and said that it fits.
 - **The second shot is weaker than the first.** Its pool of light has a harder edge than in the films we learned from, and from further away less of the picture is soft.
-- **They are two scenes.** The dot field has plain round shapes, which light alone can carry. The device has a light of its own now, and its model still has no markings, pins or tracks: its
-  lid is an even plate, and its port is a black block.
+- **They are two scenes.** The dot field has plain round shapes, which light alone can carry. The device has a light of its own and, in the films in a light, the board of its
+  maker's drawing. It still has no markings and no tracks. Its surfaces change now, but the check only asks whether a shine changes and an edge is rounded, not how good that looks.
+- **Two of the three films in a light still break a rule of the look:** both in their first seconds, and one also after its cut. Nobody has watched any of the three as a film
+  in the new look: we looked at stills taken out of the film files.
 - **Rooms that look like photographs are out of reach this way.** In the sources they come from a model that makes pictures.
 - **The approved films are as they were.** Each of them in this light is another picture, and needs a new yes.
 - **Most of the sources were read in part.** Of the two galleries we took seven films apart. The course for money and the guide behind an e-mail address were not read.

@@ -1,7 +1,7 @@
 {
   "id": "one-light-at-night",
-  "state": "tested",
-  "version": "0.1.0",
+  "state": "proposed",
+  "version": "0.2.0",
   "name": "One light at night",
   "category": "effects",
   "also": [
@@ -17,7 +17,7 @@
   ],
   "purpose": "This is a real place, and one thing in it matters",
   "feels": "Quiet, and then attention: the eye goes to the one warm light",
-  "looks": "The dot field at night, seen from low above the ground. Every dot has an edge of cool light. One dot is amber: the ground mirrors it, and the dots beside it show it on the side that faces it",
+  "looks": "The dot field at night, seen from low above the ground. Every dot has an edge of cool light. One dot is amber: the ground mirrors it, and the dots beside it show it on the side that faces it. Every dot has a soft smudge of its own in its sheen. The corners of the picture are a little darker, and it has a fine grain",
   "use": "for the picture that has to look real: an opening, a hero picture, the moment in which one device matters",
   "avoid": "for a diagram, for words, or for a film that has to be drawn in a minute",
   "assets": [
@@ -29,18 +29,18 @@
     "When the event is on record"
   ],
   "behaves": "Nothing moves but the camera. The dot warms and grows, fast at first and then calmly, and one picture later its light is on the ground. When the ring has closed, the lamp behind gives half as much again",
-  "camera": "Low, with a long lens that is wide open: a soft dome in front, the lit dot sharp, soft lanes behind. It comes 4 % nearer and is cut while it moves. Then it stands higher and further away, and comes to rest",
+  "camera": "Low, with a long lens that is wide open: a soft dome in front, the lit dot sharp, soft lanes behind. It comes 4 % nearer and is cut while it moves. Then it stands higher and further away and still comes nearer, and the film ends on that movement",
   "light": "`light.night` of brand/motion.json. A large soft lamp above and behind, a pool on the floor, a far wall in the colour of the ground, and the lit dot. No lamp stands beside the camera",
   "sound": "The note `node` when the dot lights up, and `latch` when the ring closes",
-  "build": "`one_light` in film_light.py, on the stage `Night`. Cycles follows the light, on the graphics chip",
+  "build": "`one_light` in film_light.py, on the stage `Night`. Surfaces, darker corners and grain come from the stage, with the numbers of `look` in brand/motion.json. Cycles follows the light, on the graphics chip",
   "engines": [
     "Blender",
     "film_sound.py"
   ],
   "needs": [],
   "reuse": "`Night` lights any scene of the kit: `field`, `glowing`, `answer` and `watch` are its parts. Another light is another entry of `light` in brand/motion.json",
-  "cost": "About 37 minutes for 10 seconds at 1920 by 1080, on the graphics chip: 7.4 seconds for each picture",
-  "brand": "Ground, dot grey and amber only, and the amber is exact. No glow around the dot: what one sees beside it is its light on real things",
+  "cost": "About 44 minutes for 10 seconds at 1920 by 1080 on the graphics chip, on a machine that others used at the same time: 8.7 seconds for each picture. Alone it was 7.4 seconds before the surfaces",
+  "brand": "Ground, dot grey and amber only. Where the dot faces us it is our amber on average; grain moves a single point by up to 4 of 255. No glow around the dot: what one sees beside it is its light on real things",
   "movements": [
     "detection.confirm"
   ],
@@ -55,7 +55,10 @@
     "The mirror image is not brighter than the dot",
     "Less than half a percent of a picture is plain white",
     "At least half of the picture is dark",
-    "The amber on the screen is our amber"
+    "Where the dot faces us, the amber on the screen is our amber on average",
+    "The camera never stands while nothing else changes",
+    "Its checksum holds the code that draws it. It does not hold the numbers of its light and its look in brand/motion.json: when one of those changes, the film is drawn and asked again",
+    "It is proposed and not tested: a film in a light is tested when it breaks no rule of `look` in brand/motion.json, and `library.py review` names the ones that this film breaks"
   ],
   "example": {
     "file": "tools/brand/film_light.py",
@@ -68,15 +71,5 @@
       0.62,
       0.96
     ]
-  },
-  "preview": {
-    "file": "brand/motion-library/one-light-at-night.jpg",
-    "sha256": "d1dfb298e41367ef251caf09ecbc4dcaf3cd22f2c41e23e78eb8520a9c567e17"
-  },
-  "tested": {
-    "day": "2026-12-30",
-    "with": "Blender 5.3.0",
-    "code": "da7123782fe28098",
-    "seen": "In sixteen pictures of the film: the field is dark and every dot has an edge of cool light. One dot warms to amber and grows, the dots beside it show it on the side that faces it, and the ground mirrors it. On the first movement of the ring the film is cut, the dot stands on the same spot of the picture, and the ring closes in a pool of light that gets brighter. From one picture to the next nothing flickers. Nobody has watched it as a film"
   }
 }
