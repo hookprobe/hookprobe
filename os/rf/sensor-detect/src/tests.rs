@@ -967,3 +967,31 @@ fn what_is_known_of_a_unit_is_whole_only_since_the_last_thing_that_went_missing(
         assert_eq!((stamp.wall_us, stamp.uncertainty_us, stamp.source), (None, UNBOUNDED, Source::None));
     }
 }
+
+#[test]
+fn a_late_record_that_was_the_last_one_missing_leaves_nothing_missing() {
+    let missing = |late: bool| {
+        let mut p = path::<256>();
+        let mut out = Vec::new();
+        for (i, &(t, khz)) in hopper(4, 40, 8_000).iter().enumerate() {
+            p.on_accepted(&number(i as u64, burst(1, set(t), khz)), |e| out.push(e));
+        }
+        // number 40 is passed over after the last burst, and comes after 41
+        p.on_accepted(&beat(1, 41, 200_000, 0, 5), |e| out.push(e));
+        if late {
+            p.on_accepted(&beat(1, 40, 190_000, 0, 5), |e| out.push(e));
+        }
+        p.finish(|e| out.push(e));
+        summaries(&out)[0].gaps.records_missing
+    };
+    assert_eq!((missing(false), missing(true)), (1, 0));
+}
+
+#[test]
+fn a_stretch_and_a_window_share_a_moment_only_where_both_have_one() {
+    // the stretch has its last microsecond, the window does not have its end
+    assert!(overlaps(10, 20, 20, 30) && !overlaps(10, 20, 21, 30));
+    assert!(overlaps(29, 40, 20, 30) && !overlaps(30, 40, 20, 30));
+    // a window of no length is its first microsecond
+    assert!(overlaps(10, 20, 20, 20) && overlaps(20, 30, 20, 20) && !overlaps(21, 30, 20, 20));
+}
