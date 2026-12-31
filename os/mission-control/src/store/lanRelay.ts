@@ -9,6 +9,8 @@ export interface LanRelay {
   relayed?: number;
   refusedPolicy?: number;
   refusedNotLeased?: number;
+  discoveryCopies?: number;
+  discoveryLimited?: number;
   refusedStationMac?: number;
   movedToWifi?: number;
 }
@@ -24,6 +26,7 @@ export function parseLanRelay(v: unknown, ports: unknown): LanRelay | null {
   const p = (ports && typeof ports === 'object' ? ports : {}) as Record<string, unknown>;
   return {
     relayed: num(o.relayed), refusedPolicy: num(o.refused_policy), refusedNotLeased: num(o.refused_not_leased),
+    discoveryCopies: num(o.discovery_copies), discoveryLimited: num(o.discovery_rate_limited),
     refusedStationMac: num(p.refused_station_mac), movedToWifi: num(p.moved_to_wifi),
   };
 }
