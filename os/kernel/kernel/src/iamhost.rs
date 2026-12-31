@@ -294,6 +294,7 @@ fn call(cmd: u32, n: usize) -> Result<usize, Fail> {
     h.c.calls += 1;
     let t0 = crate::clock::ticks();
     let r = s.once(cmd, &h.input[..n.min(IN_MAX)]);
+    let cmd = cmd & !BY_ITSELF; // from here on it is the same question
     if let Some(w) = h.worst.get_mut(cmd as usize) {
         *w = (*w).max(crate::clock::ticks().wrapping_sub(t0));
     }
@@ -366,11 +367,11 @@ pub fn signed_in(a: &Ask, token: &[u8; 32], answer: &[u8], record: impl FnOnce(u
     None
 }
 
-/// Who is this? None: nobody, for whatever reason.
-pub fn who(a: &Ask, token: &[u8; 32]) -> Option<(u64, u8)> {
+/// Who is this? None: nobody, for whatever reason. `by_itself`: a page asks, and nobody has done anything (`BY_ITSELF`).
+pub fn who(a: &Ask, token: &[u8; 32], by_itself: bool) -> Option<(u64, u8)> {
     let d = digest(token);
     let line = host().lines.find(&d)?;
-    let r = ask(CMD_WHO, a, |w| {
+    let r = ask(if by_itself { CMD_WHO | BY_ITSELF } else { CMD_WHO }, a, |w| {
         w.raw(token);
     })
     .map(person);
@@ -498,20 +499,24 @@ pub fn selftest() -> bool {
     let same = n == steps && wrong.is_none() && bytes == DAY.len() && n > 50;
     let stack = host().srv.as_ref().map_or(0, |s| s.stack_used());
     // the admin's line is there; the viewer's went when the role went up, and nobody was made of it
-    let lines = recorded == 2 && who(&ana, &ana_token) == Some((1, 4)) && host().lines.count() == 1 && who(&bob, &bob_token).is_none() && counts().misfits == 0;
+    let lines = recorded == 2 && who(&ana, &ana_token, false) == Some((1, 4)) && host().lines.count() == 1 && who(&bob, &bob_token, false).is_none() && counts().misfits == 0;
     // a token that no line knows is not even asked about
     let calls = counts().calls;
-    let unknown = who(&ana, &[0x5A; 32]).is_none() && counts().calls == calls;
+    let unknown = who(&ana, &[0x5A; 32], false).is_none() && counts().calls == calls;
+    // a page that asks by itself hears the same, and can do nothing else that way
+    let page = who(&ana, &ana_token, true) == Some((1, 4))
+        && ask(CMD_SIGN_OUT | BY_ITSELF, &ana, |w| { w.raw(&ana_token); }) == Err(Fail::Input)
+        && who(&ana, &ana_token, false) == Some((1, 4)) && counts().malformed == 0;
     // one request crashes the server, again and again: the state is what it was, and everybody stays in
     let mut crash = true;
     for _ in 0..3 {
-        crash &= ask(CMD_SELFTEST_FAULT, &ana, |_| {}) == Err(Fail::Crash) && who(&ana, &ana_token) == Some((1, 4));
+        crash &= ask(CMD_SELFTEST_FAULT, &ana, |_| {}) == Err(Fail::Crash) && who(&ana, &ana_token, false) == Some((1, 4));
     }
     crash &= counts().crashes == 3 && counts().emptied == 0;
     // an answer about somebody else than the line says, as a server that was taken over could give
     host().lines.drop(|_| true);
     let _ = host().lines.add(Line { token: digest(&ana_token), user: 3, role: 4, began: 0 });
-    let other = who(&ana, &ana_token).is_none() && counts().misfits == 1 && host().lines.count() == 0;
+    let other = who(&ana, &ana_token, false).is_none() && counts().misfits == 1 && host().lines.count() == 0;
     let out = ask(CMD_WHO, &ana, |w| {
         w.raw(&ana_token);
     });
@@ -533,10 +538,10 @@ pub fn selftest() -> bool {
     }
     host().lines.drop(|_| true);
     let us = |cmd: u32| host().worst[cmd as usize] * 1_000_000 / crate::clock::freq().max(1);
-    let pass = same && lines && unknown && crash && other && empty && unrecorded && counts().malformed == 0;
+    let pass = same && lines && unknown && page && crash && other && empty && unrecorded && counts().malformed == 0;
     arch_aarch64::_print(format_args!(
-        " [P-iamsrv] {} — signing in, in a process of its own (bench, ADR 0092 D1): a day of {} calls ({} B) has the answers of the host tests, byte for byte={} (first other: {:?}) | the kernel has a line for whom it has on record, and a higher role needs a new sign-in={} | a token without a line is not asked about={} | a request that crashes it, three times, signs nobody out={} | an answer about another person ends the session={} | a state that crashes it is thrown away, and nobody is in={} | without a record nobody is signed in={} | longest calls: sign-in {} us, change approved {} us, change read {} us, who {} us | stack {} B of {}\n",
-        if pass { "PASS" } else { "FAIL" }, n, bytes, same, wrong, lines, unknown, crash, other, empty, unrecorded, us(CMD_SIGN_IN), us(CMD_APPROVE), us(CMD_REPLIED), us(CMD_WHO), stack, STACK_SIZE
+        " [P-iamsrv] {} — signing in, in a process of its own (bench, ADR 0092 D1): a day of {} calls ({} B) has the answers of the host tests, byte for byte={} (first other: {:?}) | the kernel has a line for whom it has on record, and a higher role needs a new sign-in={} | a token without a line is not asked about={} | a page that asks by itself hears the same and can do nothing else={} | a request that crashes it, three times, signs nobody out={} | an answer about another person ends the session={} | a state that crashes it is thrown away, and nobody is in={} | without a record nobody is signed in={} | longest calls: sign-in {} us, change approved {} us, change read {} us, who {} us | stack {} B of {}\n",
+        if pass { "PASS" } else { "FAIL" }, n, bytes, same, wrong, lines, unknown, page, crash, other, empty, unrecorded, us(CMD_SIGN_IN), us(CMD_APPROVE), us(CMD_REPLIED), us(CMD_WHO), stack, STACK_SIZE
     ));
     pass
 }

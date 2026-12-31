@@ -231,6 +231,7 @@ fn a_day() -> Dev {
     let (one, since) = (1u64.to_le_bytes(), (T0 + 10).to_le_bytes());
     assert_eq!(d.ok(0, CMD_OWNER, |_| {}), *ed(1).pk);
     assert_eq!(d.ok(0, CMD_WAY_BACK, |_| {}), one);
+    assert_eq!(d.ok(11, CMD_WHO | BY_ITSELF, |w| { w.raw(&ana); }), person(1, 4));
     assert_eq!(d.ok(11, CMD_PEOPLE, |w| { w.raw(&ana); }), [&person(1, 4)[..], &since[..]].concat());
     assert_eq!(d.ok(11, CMD_KEYS, |w| { w.raw(&ana).u64(0); }), [&since[..], &[KEY_HERE, 20, 0], &[11; 20]].concat());
     assert_eq!(d.ok(11, CMD_CONFIRMED, |w| { w.raw(&ana); }), since);
@@ -301,6 +302,74 @@ fn hardware_keys_only() {
     assert_eq!((last.what, last.by, last.whom), (WHAT_HARDWARE_ONLY, 1, 1));
     d.up += 5;
     assert_eq!(d.no(11, CMD_ASK_CHANGE, |w| { w.raw(&ana).u8(OP_HARDWARE_ONLY); }).why, 24); // once is enough
+}
+
+/// A page that asks every minute by itself keeps nobody in, whatever it asks. Not a part of the day.
+#[test]
+fn a_page_left_open() {
+    let mut d = Dev::new();
+    d.begin(START_FIRST);
+    d.run();
+    d.invite(4, 101);
+    d.enrol(1, 101, &pk(11));
+    let (.., ana) = d.sign_in(11, &pk(11), None);
+    let reading: [(u32, usize); 5] = [(CMD_WHO, 9), (CMD_KEYS, 31), (CMD_PEOPLE, 17), (CMD_CONFIRMED, 8), (CMD_OWNER_ASKED, 0)];
+    let look = |d: &mut Dev, flag: u32| {
+        reading.map(|(cmd, len)| {
+            let (st, o) = d.call(11, cmd | flag, |w| {
+                w.raw(&ana);
+                if cmd == CMD_KEYS {
+                    w.u64(0);
+                }
+            });
+            (st, st == ST_OK && o.len() == len)
+        })
+    };
+    let all = [(ST_OK, true); 5];
+    for person in [0, 1] {
+        for _ in 0..14 {
+            d.up += 60;
+            assert_eq!(look(&mut d, BY_ITSELF), all);
+        }
+        // a person does something in the last second: another 15 minutes
+        if person == 0 {
+            d.up += 59;
+            assert_eq!(look(&mut d, 0), all);
+        }
+    }
+    d.up += 60;
+    let n = No::read(&d.call(11, CMD_WHO | BY_ITSELF, |w| { w.raw(&ana); }).1).unwrap();
+    assert_eq!((n.why, n.detail), (7, 4)); // over, for want of use
+    assert_eq!(look(&mut d, 0), [(ST_NO, false); 5]);
+}
+
+/// The flag with a command that does something: refused, and nothing happens. Not a part of the day.
+#[test]
+fn nothing_is_done_by_itself() {
+    let mut d = Dev::new();
+    assert_eq!(d.call(0, CMD_START | BY_ITSELF, |_| {}).0, ST_BAD_CMD);
+    d.begin(START_FIRST);
+    d.run();
+    d.invite(4, 101);
+    d.enrol(1, 101, &pk(11));
+    // the same touch signs in afterwards: the question it answers is still open
+    let (r, token) = (d.random(), d.random());
+    let c = d.ok(11, CMD_ASK_SIGN_IN, |w| { w.raw(&r); });
+    let a = pk(11).get(&c);
+    assert_eq!(d.call(11, CMD_SIGN_IN | BY_ITSELF, |w| { w.raw(&token); put(w, &a); }), (ST_BAD_CMD, vec![]));
+    assert_eq!(d.ok(11, CMD_SIGN_IN, |w| { w.raw(&token); put(w, &a); }), person(1, 4));
+    let c = d.ok(11, CMD_ASK_CHANGE, |w| { w.raw(&token).u8(OP_ASK_OWNER).raw(&*ed(2).pk); });
+    let a = pk(11).get(&c);
+    assert_eq!(d.call(11, CMD_APPROVE | BY_ITSELF, |w| { w.u8(PROOF_TOUCH); put(w, &a); }), (ST_BAD_CMD, vec![]));
+    d.run();
+    assert!(d.ok(11, CMD_OWNER_ASKED, |w| { w.raw(&token); }).is_empty());
+    d.ok(11, CMD_APPROVE, |w| { w.u8(PROOF_TOUCH); put(w, &a); });
+    d.run();
+    assert_eq!(d.ok(11, CMD_OWNER_ASKED, |w| { w.raw(&token); }).len(), 64);
+    for cmd in (0..=100).filter(|c| !reads(*c)) {
+        assert_eq!(d.call(11, cmd | BY_ITSELF, |w| { w.raw(&token); }), (ST_BAD_CMD, vec![]), "{cmd}");
+    }
+    assert_eq!(d.ok(11, CMD_WHO, |w| { w.raw(&token); }), person(1, 4));
 }
 
 /// The lists of the account page, byte by byte. Not a part of the day.

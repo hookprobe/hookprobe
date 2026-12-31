@@ -73,7 +73,7 @@ pub fn run(pf: &mut crate::prodfull::ProdFull) {
     kprint!(" [FACTORY-RESET] 2b/4 configuration generation floors reset (owner key + POLICY floor kept): {:?}\n", own);
     let ari = region(crate::datavol::Region::AriLog).ok_or("no DataVolume").and_then(|(lo, hi)| zero_dv(lo, hi));
     kprint!(" [FACTORY-RESET] 2c/4 ARI calibration history: {:?}\n", ari); #[cfg(feature = "apps")] programs();
-    #[cfg(feature = "actlog")] let ari = ari.and_then(|n| who_did_what().map(|m| n + m)); #[cfg(feature = "devnum")] let ari = ari.and_then(|n| device_numbers().map(|m| n + m)); let snap = pf.erase_snapshot();
+    #[cfg(feature = "actlog")] let ari = ari.and_then(|n| who_did_what().map(|m| n + m)); #[cfg(feature = "devnum")] let ari = ari.and_then(|n| device_numbers().map(|m| n + m)); #[cfg(feature = "hsdekeys")] let ari = ari.and_then(|n| page_keys().map(|m| n + m)); let snap = pf.erase_snapshot();
     kprint!(" [FACTORY-RESET] 3/4 sealed snapshot (both A/B slots rewritten empty): {}\n", snap);
     if ev.is_err() || man.is_err() || own.is_err() || ari.is_err() || !snap {
         // never a reboot loop on a failing eMMC: boot normally, keep the request, retry on the next boot
@@ -118,15 +118,32 @@ fn device_numbers() -> Result<u64, &'static str> {
 }
 
 /// 2d. ADR 0095 (bench `apps`): the table of installed programs, both copies. Without it no package on the disk is anybody's:
-/// nothing starts, and what the owner agreed to is gone. The packages themselves are signed code without owner data.
+/// nothing starts, and what the owner agreed to is gone. The packages themselves are signed code without owner data. What
+/// the programs kept is erased first: the random bytes in front of each place, without which nothing opens it.
 #[cfg(feature = "apps")]
 fn programs() {
     let done = (|| {
         let dev = arch_aarch64::emmc::Emmc::probe().map_err(|_| "eMMC probe")?;
         let mut mbr = [0u8; 512];
         dev.read_block(0, &mut mbr).map_err(|_| "MBR read")?;
-        let (lo, _) = crate::datavol::DataVol::from_mbr(&mbr).and_then(|v| v.programs()).ok_or("no DataVolume")?;
+        let dv = crate::datavol::DataVol::from_mbr(&mbr).ok_or("no DataVolume")?;
+        if let Some((at, _)) = dv.program_data() {
+            for k in 0..hal::appstore::PLACES as u64 {
+                zero_dv(at + k * hal::appdata::AREA, at + k * hal::appdata::AREA + hal::appdata::HEAD)?;
+            }
+        }
+        let (lo, _) = dv.programs().ok_or("no room for programs")?;
         zero_dv(lo, lo + hal::appstore::HEAD)
     })();
     kprint!(" [FACTORY-RESET] 2d/4 installed programs: {:?}\n", done);
+}
+
+/// 2f. BENCH ONLY (`hsdekeys`): the keys of the event store, before the events they open. All of it or an error.
+#[cfg(feature = "hsdekeys")]
+fn page_keys() -> Result<u64, &'static str> {
+    let mut mbr = [0u8; 512];
+    let at = arch_aarch64::emmc::Emmc::probe().ok().and_then(|d| d.read_block(0, &mut mbr).ok()).and_then(|_| crate::datavol::DataVol::from_mbr(&mbr));
+    let done = at.ok_or("no DataVolume").and_then(|dv| zero_dv(dv.page_keys().0, dv.page_keys().1));
+    kprint!(" [FACTORY-RESET] 2f/4 the keys of the event store: {:?}\n", done);
+    done
 }
