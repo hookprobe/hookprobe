@@ -45,7 +45,7 @@ LIVE = ("draft", "review", "approved", "published", "restricted")
 REF_RX = re.compile(r"(?:os|tools|onboarding)/[A-Za-z0-9_./-]+:[A-Za-z_][A-Za-z0-9_]*")
 DAY_RX = re.compile(r"20\d\d-\d\d-\d\d")
 ROW_RX = re.compile(r'^\s*"[^"|]+\|(\[[^\]|]+\] PASS)\|impl\|[^|]*\|(.*?)"?$', re.M)
-DECLARED = r"^\s*(?:export |default |pub(?:\([a-z]+\))? |async |unsafe )*(?:fn|struct|enum|union|trait|mod|const|static|type|function|class)\s+(?:mut\s+)?{}\b"
+DECLARED = r"^\s*" + watch.BEFORE + r"(?:fn|struct|enum|union|trait|mod|const|static|type|function|class)\s+(?:mut\s+)?{}\b"
 CODE = ("os/kernel/", "os/mission-control/src/")          # where a name that has moved is looked for
 SHOWN = 20
 
