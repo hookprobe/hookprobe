@@ -59,6 +59,20 @@ fn count_in(log: &Log, m: &mut Mem, right: Right, w: &Which, how: Count, places:
         Err(e) => Err(e),
     }
 }
+/// `best`: the groups are split, and so many of them asked for. Without: the values.
+#[allow(clippy::too_many_arguments)]
+fn in_passes(log: &Log, m: &mut Mem, right: Right, w: &Which, how: Count, places: usize, held: usize, n: u32, best: Option<usize>) -> Said {
+    let mut v = vec![Value::default(); if how.distinct.is_some() { held } else { 0 }];
+    let mut t = vec![Group { key: [1; BY], count: 9, ..Group::default() }; places];
+    let mut l = vec![Group { key: [2; BY], count: u64::MAX, ..Group::default() }; best.unwrap_or(0)];
+    let split = if best.is_some() { Split::Groups(&mut l) } else { Split::Values };
+    let got = Run::count(log, right, w, how, &mut t, &mut v, KEY, 10_000).and_then(|r| r.passes(n, split, 1_000_000)).and_then(|r| run(r, log, m));
+    let (mut rows, empty) = if best.is_some() { (l, t) } else { (t, vec![]) };
+    assert!(rows[got.map_or(0, |a| a.rows)..].iter().chain(&empty).all(|g| *g == Group::default()), "nothing stays behind");
+    let a = got?;
+    rows.truncate(a.rows);
+    Ok((a, rows))
+}
 fn events(log: &Log, m: &mut Mem, right: Right, w: &Which, places: usize) -> Result<(Answer, Vec<Saved>), Stop<()>> {
     let rubbish = Numbered { number: u64::MAX, saved: Saved { event: event(Kind::Flow, 1, 1, 1, 1), source: 0, tenant: 1, observed: true, received: 1 } };
     let mut l = vec![Some(rubbish); places];
@@ -190,7 +204,7 @@ fn filled(r: &mut Rng, ring: u64) -> (Log, Mem, Plain) {
 #[test]
 fn every_answer_equals_the_plain_counter() {
     let mut r = Rng(11);
-    let (mut asked, mut some, mut full) = (0, 0, 0);
+    let (mut asked, mut some, mut full, mut several) = (0, 0, 0, [0; 2]);
     for _ in 0..150 {
         let ring = [5u64, 8, 60][r.below(3) as usize];
         let (log, mut m, plain) = filled(&mut r, ring);
@@ -240,14 +254,38 @@ fn every_answer_equals_the_plain_counter() {
                 assert_eq!(a.own_clock, want.iter().filter(|e| e.event.clock == Clock::Own).count() as u64);
                 some += usize::from(!rows.is_empty());
             }
+            // the same in as many passes as it takes
+            let (places, held) = (places.max(8), 8 + held / 4);
+            let (whole, _) = count_in(&log, &mut m, right, &w, how, 4_000, 4_000).unwrap();
+            for split in [false, true] {
+                let best = split.then(|| 1 + r.below(30) as usize);
+                let room = |n: usize, of: usize| n > of - of / 8;
+                // what no number of passes makes smaller
+                let never = if split { rows.iter().any(|g| room(g.distinct as usize, held)) } else { how.distinct.is_none() || room(rows.len(), places) };
+                if never {
+                    continue;
+                }
+                let mut n = 1;
+                let (a, got) = loop {
+                    match in_passes(&log, &mut m, right, &w, how, places, held, n, best) {
+                        Err(Stop::Groups) => n *= 2,
+                        got => break got.unwrap(),
+                    }
+                    assert!(n < 4_096, "{} groups, {places} places, {held} values", rows.len());
+                };
+                assert_eq!(got, rows[..rows.len().min(best.unwrap_or(usize::MAX))], "{n} passes, {split}, {w:?} {how:?}");
+                assert_eq!(a, Answer { rows: got.len(), ..whole });
+                assert_eq!(a.groups, rows.len() as u64);
+                several[usize::from(split)] += usize::from(n > 1);
+            }
             let (a, list) = events(&log, &mut m, right, &w, places).unwrap();
             let newest: Vec<Saved> = want.iter().rev().take(places).copied().collect();
             assert_eq!(list, newest);
             assert_eq!((a.events, a.rows), (want.len() as u64, newest.len()));
         }
     }
-    println!("{asked} questions, {some} with an answer that is not empty, {full} with too many groups");
-    assert!(some > asked / 3 && full > 100);
+    println!("{asked} questions, {some} with an answer that is not empty, {full} with too many groups; {several:?} in more than one pass");
+    assert!(some > asked / 3 && full > 100 && several.iter().all(|n| *n > 50));
 }
 
 /// The answer to one tenant is the same whatever the other one does, as long as it fits the ring.
@@ -712,4 +750,107 @@ fn how_long_it_takes_here() {
         assert_eq!((a.events, rows.len()), (50_000, 1_000));
     }
     println!("50,000 events in 1,000 groups: {best:?}, table {} bytes a group", size_of::<Group>());
+}
+
+/// 20,000 different values with memory for 1,024: refused in one pass, exact in more.
+#[test]
+fn more_values_than_the_memory_holds() {
+    let mut m = Mem::default();
+    let mut log = Log::open(&mut m, 2_000).unwrap();
+    let mut i = Box::new(Intake::<256>::new());
+    for n in 1..=40_000u64 {
+        let mut e = event(Kind::Flow, 1, n, n, 1 + (n % 2) as u32);
+        e.body[0] = (n / 2) as u32;
+        assert_eq!(i.take(&writer(0, 7), &e.write(), n), Taken::Kept);
+        if n % 50 == 0 {
+            log.save(&mut m, &mut i, n).unwrap();
+        }
+    }
+    let right = Right::new(7, &Kind::ALL, &[0]);
+    let flow = Which { kinds: &[Kind::Flow], ..ALL };
+    // how many places each of the two devices went to, how many devices went to a place
+    let places = Count { distinct: Some(Field::Body(0)), order: Order::Distinct, ..BY_DEVICE };
+    let devices = Count { by: [Some(Field::Body(0)), None, None], distinct: Some(Field::Device), order: Order::Distinct, sum: None };
+    assert_eq!(in_passes(&log, &mut m, right, &flow, places, 8, 1_024, 8, None), Err(Stop::Groups));
+    let (a, rows) = in_passes(&log, &mut m, right, &flow, places, 8, 1_024, 64, None).unwrap();
+    assert_eq!((a.events, a.groups, rows.iter().map(|g| (g.count, g.distinct)).collect::<Vec<_>>()), (40_000, 2, vec![(20_000, 20_000); 2]));
+    assert_eq!(in_passes(&log, &mut m, right, &flow, devices, 1_024, 2_048, 8, Some(3)), Err(Stop::Groups));
+    let (a, rows) = in_passes(&log, &mut m, right, &flow, devices, 1_024, 2_048, 32, Some(3)).unwrap();
+    // 0 and 20,000 have one device each
+    assert_eq!((a.events, a.groups, a.rows), (40_000, 20_001, 3));
+    assert_eq!(rows.iter().map(|g| (g.key[0], g.distinct)).collect::<Vec<_>>(), [(1, 2), (2, 2), (3, 2)]);
+}
+
+#[test]
+fn passes_that_are_refused_or_overtaken() {
+    let build = |ring| {
+        let mut m = Mem::default();
+        let mut log = Log::open(&mut m, ring).unwrap();
+        let mut i = Box::new(Intake::<256>::new());
+        for n in 1..=120 {
+            i.take(&writer(0, 7), &event(Kind::Flow, 1, n, 50, n as u32).write(), n);
+        }
+        log.save(&mut m, &mut i, 1).unwrap();
+        (log, m, i)
+    };
+    let (mut log, mut m, mut i) = build(4);
+    let right = Right::new(7, &Kind::ALL, &[0]);
+    let flow = Which { kinds: &[Kind::Flow], ..ALL };
+    let how = Count { distinct: Some(Field::Device), ..BY_DEVICE };
+    let (mut t, mut v) = (vec![Group::default(); 200], vec![Value::default(); 200]);
+    let mut list = [Group::default(); 5];
+    macro_rules! count {
+        ($how:expr) => {
+            Run::count::<()>(&log, right, &flow, $how, &mut t, &mut v[..if $how.distinct.is_some() { 200 } else { 0 }], KEY, 9).unwrap()
+        };
+    }
+    assert_eq!(count!(how).passes::<()>(0, Split::Values, 99).err(), Some(Stop::Question));
+    assert_eq!(count!(BY_DEVICE).passes::<()>(2, Split::Values, 99).err(), Some(Stop::Question), "no values to split");
+    assert_eq!(count!(how).passes::<()>(2, Split::Groups(&mut []), 99).err(), Some(Stop::Question));
+    assert_eq!(count!(how).passes::<()>(2, Split::Values, 99).unwrap().passes::<()>(2, Split::Values, 99).err(), Some(Stop::Question));
+    let mut events = [None; 5];
+    assert_eq!(Run::events::<()>(&log, right, &flow, &mut events, 9).unwrap().passes::<()>(2, Split::Values, 99).err(), Some(Stop::Question));
+    // three pages, known before the start
+    assert_eq!(count!(how).passes::<()>(5, Split::Values, 14).err(), Some(Stop::Pages(15)));
+    assert_eq!(count!(how).passes::<()>(u32::MAX, Split::Values, 14).err(), Some(Stop::Pages(3 * u64::from(u32::MAX))));
+    assert!(count!(how).passes::<()>(5, Split::Values, 15).is_ok());
+
+    // a page that cannot be read any more in the second pass: the numbers would be of two different things
+    let mut b = [0; PAGE];
+    for groups in [false, true] {
+        let mut worse = m.clone();
+        list.fill(Group { count: 9, ..Group::default() });
+        let mut r = count!(how).passes::<()>(2, if groups { Split::Groups(&mut list) } else { Split::Values }, 99).unwrap();
+        for _ in 0..4 {
+            assert_eq!(r.step(&log, &mut worse, &mut b), Ok(None));
+        }
+        worse.0.get_mut(&2).unwrap()[20] ^= 1;
+        assert_eq!([r.step(&log, &mut worse, &mut b), r.step(&log, &mut worse, &mut b)], [Ok(None), Err(Stop::Overtaken)]);
+        assert_eq!(r.step(&log, &mut worse, &mut b), Err(Stop::Ended));
+        drop(r);
+        assert!(t.iter().chain(&list[..if groups { 5 } else { 0 }]).all(|g| *g == Group::default()));
+    }
+
+    // what is saved meanwhile is in no pass
+    let mut r = count!(how).passes::<()>(3, Split::Values, 99).unwrap();
+    let mut end = None;
+    for n in 121..=129 {
+        i.take(&writer(0, 7), &event(Kind::Flow, 1, n, 50, n as u32).write(), n);
+        if n == 121 {
+            log.save(&mut m, &mut i, 2).unwrap();
+        }
+        end = r.step(&log, &mut m, &mut b).unwrap();
+    }
+    assert_eq!(end.map(|a| (a.events, a.groups)), Some((120, 120)));
+    // and when the first page goes before the second pass
+    let mut r = count!(how).passes::<()>(2, Split::Values, 99).unwrap();
+    let mut said = Ok(None);
+    while said == Ok(None) {
+        said = r.step(&log, &mut m, &mut b);
+        for n in 0..60 {
+            i.take(&writer(0, 7), &event(Kind::Flow, 1, 1_000 * log.next() + n, 50, 1).write(), n);
+        }
+        log.save(&mut m, &mut i, 3).unwrap();
+    }
+    assert_eq!((said, r.step(&log, &mut m, &mut b)), (Err(Stop::Overtaken), Err(Stop::Ended)));
 }

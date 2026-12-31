@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 #![no_main]
 //! Any question to a log on a disk that may be damaged: an answer whose rows add up, or a reason. Never a panic.
-use hsde_query::{Answer, Count, Field, Group, Order, Pair, Right, Run, Side, Source, Test, Value, Which};
+use hsde_query::{Answer, Count, Field, Group, Order, Pair, Right, Run, Side, Source, Split, Stop, Test, Value, Which};
 use hsde_store::intake::{Clock, Event, Intake, Kind, Many, Writer, BODY};
 use hsde_store::catalogue::{Catalogue, Shelf};
 use hsde_store::chapter::{write_body, Chapter, Note, Sealer};
@@ -168,6 +168,28 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
             Err(_) => break None,
         }
     };
+    // in several passes: the same, or a reason
+    let n = 1 + u32::from(head[7] % 4);
+    for groups in [false, true] {
+        let (mut again, mut more) = (table.clone(), values.clone());
+        let mut list = vec![Group::default(); table.len()];
+        let split = if groups { Split::Groups(&mut list) } else { Split::Values };
+        let Ok(mut run) = Run::count::<()>(&log, right, &which, how, &mut again, &mut more, [1, 2], 3).and_then(|r| r.passes(n, split, 12)) else { continue };
+        let got = loop {
+            match run.step(&log, &mut d, &mut b) {
+                Ok(None) => {}
+                got => break got.map(|a| a.unwrap()),
+            }
+        };
+        let rows = if groups { &list } else { &again };
+        match (got, end) {
+            (Ok(a), Some(e)) => assert_eq!((a, rows), (e, &table)),
+            // it fits in parts only
+            (Ok(a), None) => assert_eq!(a.rows, rows.iter().filter(|g| g.count > 0).count()),
+            (Err(Stop::Groups), None) => assert!(rows.iter().all(|g| *g == Group::default())),
+            other => panic!("{other:?}"),
+        }
+    }
     // a log that let go of pages which no chapter has: with chapters, the answer counts the gap as damage
     let gap = |a: Answer| if pages.start > 0 { Answer { damaged: a.damaged + 1, older_gone: false, ..a } } else { a };
     assert_eq!((sealed, other), (end.map(gap), table.clone()));
