@@ -369,6 +369,17 @@ mod tests {
     }
 
     #[test]
+    fn a_zero_in_one_field_does_not_excuse_the_other() {
+        assert!(on_globe_or_absent(0, 0) && !usable(0, 0));
+        for (lat, lon) in [(LAT_LIMIT_RAW, 0), (0, LON_LIMIT_RAW), (-LAT_LIMIT_RAW, 0), (0, -LON_LIMIT_RAW)] {
+            assert!(on_globe_or_absent(lat, lon) && usable(lat, lon));
+        }
+        for (lat, lon) in [(LAT_LIMIT_RAW + 1, 0), (0, LON_LIMIT_RAW + 1), (-LAT_LIMIT_RAW - 1, 0), (0, -LON_LIMIT_RAW - 1)] {
+            assert!(!on_globe_or_absent(lat, lon) && !usable(lat, lon));
+        }
+    }
+
+    #[test]
     fn the_last_position_on_the_globe_is_given_and_the_next_one_is_not() {
         // 90 degrees is 15 707 963.27 of the frame's units and 180 degrees 31 415 926.54.
         let mut b = sample();

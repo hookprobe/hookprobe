@@ -1081,4 +1081,86 @@ mod tests {
         l.sweep(1_000);
         assert_eq!((l.nodes_held(), l.edges_held()), (0, 0));
     }
+
+    #[test]
+    fn every_kind_is_stored_and_read_back_as_itself() {
+        use {EdgeKind as E, NodeKind as N};
+        for kind in [N::Sensor, N::Band, N::Observation, N::RemoteId, N::Detection, N::Explanation, N::OperationalAlert, N::Other] {
+            assert_eq!(NodeKind::from_u8(kind as u8), Some(kind));
+        }
+        for kind in [E::ObservedBy, E::FiredOn, E::RestsOn, E::About, E::Other] {
+            assert_eq!(EdgeKind::from_u8(kind as u8), Some(kind));
+        }
+        assert_eq!((NodeKind::from_u8(0), NodeKind::from_u8(9), EdgeKind::from_u8(0), EdgeKind::from_u8(6)), (None, None, None, None));
+    }
+
+    #[test]
+    fn a_table_says_when_a_node_and_an_edge_first_came() {
+        let (mut n, mut e) = storage(64, 16);
+        let mut l = Ledger::new(&mut n, &mut e, 10_000).unwrap();
+        l.set_quota(S, Quota { nodes: 64, edges: 64 });
+        l.write(S, other(1, 2), 7_199);
+        l.write(S, other(1, 3), 7_200);
+        assert_eq!([1, 2, 3, 4].map(|id| l.first_seen(NodeRef::other(id))), [Some(7_199), Some(7_199), Some(7_200), None]);
+        let mut hours: Vec<_> = l.edges().map(|e| (e.to.id, e.first_h)).collect();
+        hours.sort_unstable();
+        assert_eq!(hours, [(2, 1), (3, 2)]);
+    }
+
+    #[test]
+    fn an_edge_given_up_a_whole_window_after_it_was_seen_was_not_given_up_early() {
+        for (at, premature) in [(99, 1), (100, 0)] {
+            let (mut n, mut e) = storage(64, 16);
+            let mut l = Ledger::new(&mut n, &mut e, 100).unwrap();
+            l.set_quota(S, Quota { nodes: 64, edges: 64 });
+            for i in 0..16 {
+                l.write(S, other(i, 100), 0);
+            }
+            assert_eq!(l.write(S, other(50, 100), at), Outcome::Stored);
+            assert_eq!((l.counters().evictions, l.counters().premature), (1, premature));
+        }
+    }
+
+    #[test]
+    fn a_write_refused_for_want_of_an_edge_is_counted() {
+        let (mut n, mut e) = storage(64, 16);
+        let mut l = Ledger::new(&mut n, &mut e, 100).unwrap();
+        l.set_quota(S, Quota { nodes: 64, edges: 0 });
+        for tries in 1..=3 {
+            assert_eq!(l.write(S, other(1, 2), 0), Outcome::Refused(Reason::EdgeQuota));
+            assert_eq!((l.counters().edge_quota_drop, l.refused(S)), (tries, tries as u32));
+        }
+    }
+
+    #[test]
+    fn a_crowded_table_agrees_with_a_second_account_after_every_write() {
+        use std::collections::BTreeMap;
+        let (mut n, mut e) = storage(1_024, 64);
+        let mut l = Ledger::new(&mut n, &mut e, 200).unwrap();
+        l.set_quota(S, Quota { nodes: 1_000, edges: 1_000 });
+        // what each pair was last written with: when, and how often in a row
+        let mut account: BTreeMap<(u64, u64), (u32, u16)> = BTreeMap::new();
+        let (mut x, mut seen) = (7u64, 0);
+        for ts in 0..4_000u32 {
+            x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            let pair = ((x >> 33) % 12, 100 + (x >> 40) % 12);
+            let held = l.edges().any(|e| (e.from.id, e.to.id) == pair && ts - e.last_s < 200);
+            let outcome = l.write(S, other(pair.0, pair.1), ts);
+            assert_eq!(outcome, if held { Outcome::Seen } else { Outcome::Stored }, "write {ts}");
+            let entry = account.entry(pair).or_default();
+            *entry = (ts, if held { entry.1 + 1 } else { 1 });
+            seen += held as u32;
+            if ts % 512 == 511 {
+                l.sweep(ts);
+                assert!(l.edges().all(|e| ts - e.last_s < 200));
+            }
+            let mut edges: Vec<_> = l.edges().map(|e| ((e.from.id, e.to.id), (e.last_s, e.count))).collect();
+            assert!(edges.iter().all(|(pair, what)| account[pair] == *what), "write {ts}");
+            let held = edges.len();
+            edges.sort_unstable();
+            edges.dedup_by_key(|e| e.0);
+            assert_eq!((edges.len(), l.edges_held() as usize, l.held(S).edges as usize), (held, held, held), "write {ts}");
+        }
+        assert!(seen > 500 && l.counters().evictions > 500, "{seen} {:?}", l.counters());
+    }
 }

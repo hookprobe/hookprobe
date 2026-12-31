@@ -26,3 +26,5 @@ dji-droneid-signal = { path = "../dji-droneid-signal" }
 [dev-dependencies]
 # the channel plan and hop sequence of the made-up link in the test captures
 elrs-detector = { path = "../elrs-detector" }
+# the findings of the steady detector, made up for the tests of the report
+steady-detector = { path = "../steady-detector" }

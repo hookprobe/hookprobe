@@ -469,4 +469,44 @@ mod tests {
         assert!(Small::new(Setup { ask_every_us: S / 10 - 1, ..SETUP }).is_none() && Small::new(Setup { drifts: Drifts { own_ppm: 0, peer_ppm: 1 }, ..SETUP }).is_none());
         assert!(Small::new(Setup { limits: Limits { burst: 0, ..SETUP.limits }, ..SETUP }).is_none());
     }
+
+    #[test]
+    fn a_node_numbers_what_it_measured() {
+        let (mut a, _) = two();
+        for number in 0..3 {
+            assert_eq!(a.measured(&span(1_000 * S), |_| ()), Ok(number));
+        }
+    }
+
+    #[test]
+    fn a_span_from_before_this_nodes_clock_is_given_up_once_the_peers_is_known_well() {
+        let mut a = Small::new(SETUP).unwrap();
+        assert!(a.enroll(0, 2, 1, None, S) && a.clock(0).is_none() && a.clock(1).is_none());
+        // the answer to the question asked at `now`, `waited` later; the peer's clock is 299 s ahead
+        let answered = |a: &mut Small, now: u64, waited: u64, epoch: u32| {
+            let question = loop {
+                let (_, f) = a.poll(now).unwrap();
+                if let Some(back) = answer(2, epoch, f.as_bytes(), now + 299 * S, now + 299 * S) {
+                    break back;
+                }
+            };
+            a.on_datagram(0, &question, now + waited, None, |_| ()).unwrap();
+        };
+        answered(&mut a, S, 20_000, 1);
+        assert_eq!(a.clock(0).map(|k| (k.epoch, k.at_us, k.within_us > SETUP.place_within_us)), Some((1, S + 20_000, true)));
+        // measured nine seconds before this node's clock began: it waits, for a better answer
+        // may place it
+        let old = crate::encode(&crate::Head { origin: 2, epoch: 1, number: 0, oldest: 0 }, &span(293 * S));
+        a.on_datagram(0, &old, 2 * S, None, |_| ()).unwrap();
+        assert_eq!((a.unplaced(0), a.stats(0).unwrap().spans), (Some(1), Stats::default()));
+        answered(&mut a, 20 * S, 100, 1);
+        assert_eq!((a.unplaced(0), a.stats(0).unwrap().spans), (Some(0), Stats { nowhere: 1, ..Stats::default() }));
+        // one from a life of the peer that its clock is not known in waits
+        let newer = crate::encode(&crate::Head { origin: 2, epoch: 2, number: 0, oldest: 0 }, &span(400 * S));
+        a.on_datagram(0, &newer, 21 * S, None, |_| ()).unwrap();
+        assert_eq!((a.unplaced(0), a.stats(0).unwrap().spans.nowhere), (Some(1), 1));
+        // and is given up when the answer comes from the life after it
+        answered(&mut a, 40 * S, 100, 3);
+        assert_eq!((a.unplaced(0), a.stats(0).unwrap().spans.nowhere), (Some(0), 2));
+    }
 }

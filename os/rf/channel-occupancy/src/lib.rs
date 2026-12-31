@@ -606,4 +606,21 @@ mod tests {
             assert_eq!(decode(&bytes[..n]), Ok(record));
         }
     }
+
+    #[test]
+    fn many_samples_in_too_short_a_time_are_not_enough() {
+        // a hundredth of the window where two hundredths are asked for
+        let mut meter = Meter::new(SETUP).unwrap();
+        meter.reading(&Reading { samples: 5_000, ..dwell(11, 0, 0) }).unwrap();
+        assert_eq!(meter.close(1_000_000).unwrap().heard(11).unwrap().figures, None);
+    }
+
+    #[test]
+    fn a_floor_is_only_what_lies_below_the_level() {
+        for (lowest_cdb, above, floor) in [(-8_500, 200, None), (-8_501, 199, Some(-8_501))] {
+            let mut meter = Meter::new(SETUP).unwrap();
+            meter.reading(&Reading { channel: 11, start_us: 0, dwell_us: 20_000, samples: 200, above, lowest_cdb, mean_cdb: -8_000, highest_cdb: -6_000 }).unwrap();
+            assert_eq!(meter.close(1_000_000).unwrap().heard(11).unwrap().figures.unwrap().floor_cdb, floor);
+        }
+    }
 }
