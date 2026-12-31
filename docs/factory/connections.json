@@ -59,6 +59,10 @@
     "dns-filter-bypass-detection": [
       "os/kernel/kernel/src/shield.rs:bypass"
     ],
+    "dns-filter-bypass-refused": [
+      "os/kernel/kernel/src/ja4.rs:record",
+      "os/kernel/kernel/src/shield.rs:decide_for_dev"
+    ],
     "dns-filter-levels": [
       "os/kernel/kernel/src/shield.rs:decide_for_dev",
       "os/kernel/kernel/src/shield.rs:Level"
