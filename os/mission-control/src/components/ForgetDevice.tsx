@@ -11,6 +11,8 @@ import { NoAnswer, post, whyFailed } from '../store/actions';
 import { cap } from '../store/capabilities';
 
 export const FORGET_CAP = 'graph_forget';
+/** The device's word when the evidence graph has never seen this hardware address, or let go of it (`graphfeed.rs`, `forget`). */
+const NOT_THERE = 'unknown device';
 
 const ForgetDevice: Component<{ mac: string; name: string }> = (p) => {
   const [state, setState] = createSignal<'closed' | 'open' | 'busy'>('closed');
@@ -26,7 +28,7 @@ const ForgetDevice: Component<{ mac: string; name: string }> = (p) => {
       const a = await post<{ ok?: boolean; refused?: string }>('/api/graph/forget', { mac: p.mac });
       // only the device's own yes counts
       text = a.ok === true ? 'Erased. If the device is still on the network, its next connection starts a new history.'
-        : `Not erased: ${a.refused || 'the device gave no reason'}.`;
+        : a.refused === NOT_THERE ? 'Nothing to erase: no network history is held for this device.' : `Not erased: ${a.refused || 'the device gave no reason'}.`;
     } catch (e) {
       text = e instanceof NoAnswer ? 'The device did not answer, so it may or may not have erased the history. You can press the button again: erasing twice does no harm.' : whyFailed(e);
     }

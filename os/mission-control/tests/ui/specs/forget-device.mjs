@@ -55,8 +55,8 @@ export default async function (t) {
   ok(posts.length === 1 && posts[0].method === 'POST' && posts[0].body.mac === '02:00:00:00:00:07' && posts[0].csrf === 'tok-7', `one request with the hardware address and the token (${JSON.stringify(posts)})`);
 
   for (const [reply, want, why] of [
-    [json({ ok: false, refused: 'no such device' }, 404), 'Not erased: no such device.', 'a device the graph does not know'],
-    [json({ ok: false, refused: 'the graph server did not answer' }, 503), 'Not erased: the graph server did not answer.', 'the graph is down'],
+    [json({ ok: false, refused: 'unknown device' }, 404), 'Nothing to erase: no network history is held for this device.', 'a device the graph does not know'],
+    [json({ ok: false, refused: 'the graph server is not available' }, 503), 'Not erased: the graph server is not available.', 'the graph is down'],
     [json({}), 'Not erased: the device gave no reason.', 'an answer without a yes is no yes'],
     ['none', 'may or may not have erased', 'no answer'],
   ]) {
