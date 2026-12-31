@@ -13,7 +13,7 @@
  *   5. Nothing is drawn after a decision that stopped the traffic.
  */
 import type { DetectionRow, DeviceRow, FlowRow, IncidentRow, Severity } from './api';
-import { NAME_BASIS, named } from './deviceNames.ts';
+import { EARLIER_HOLDER, NAME_BASIS, holderAt, named } from './deviceNames.ts';
 import { CLASS_TEXT, parseRuleMsg } from './explain.ts';
 import { refusalId } from './routes.ts';
 import { sourceText, standIn } from './sourceName.ts';
@@ -339,7 +339,7 @@ export function seenAt(steps: Step[], node: string): { first: number | null; las
 // ── The device's own rows → a path ───────────────────────────────────────────────────────────────
 
 export interface LiveFacts {
-  devices: (Pick<DeviceRow, 'ip'> & Partial<Pick<DeviceRow, 'mac' | 'label' | 'mdns_name' | 'hostname' | 'mdns_model' | 'model'>>)[];
+  devices: (Pick<DeviceRow, 'ip'> & Partial<Pick<DeviceRow, 'mac' | 'first_seen' | 'source' | 'label' | 'mdns_name' | 'hostname' | 'mdns_model' | 'model'>>)[];
   detections: DetectionRow[];
   flows: FlowRow[];
   /** Connections the device has stopped listing since the page opened. */
@@ -401,8 +401,8 @@ const listed = (at: number) => `Last listed ${stamp(at)}`;
 const bytes = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 export const place = (ip: string, port: number) => (ip ? `${ip}${port ? `:${port}` : ''}` : NOT_REPORTED);
 
-export function deviceName(ip: string, f: Pick<LiveFacts, 'devices'> & Partial<Pick<LiveFacts, 'detections'>>): string {
-  return named(f.devices.find((x) => x.ip === ip))?.name || sourceText(ip, standIn(ip) ? f.detections?.find((x) => x.src_ip === ip)?.src_device : undefined) || 'Unknown device';
+export function deviceName(ip: string, f: Pick<LiveFacts, 'devices'> & Partial<Pick<LiveFacts, 'detections'>>, at?: number): string {
+  return named(holderAt(f.devices, ip, at).device)?.name || sourceText(ip, standIn(ip) ? f.detections?.find((x) => x.src_ip === ip)?.src_device : undefined) || 'Unknown device';
 }
 /** What the name of a device rests on, as a row of facts; none when the device is shown under its address. */
 const nameFact = (d: Parameters<typeof named>[0]): [string, string][] => { const n = named(d); return n ? [['Its name', NAME_BASIS[n.basis]]] : []; };
@@ -424,14 +424,16 @@ export function isInside(ip: string, cidr?: string): boolean | null {
   return Math.floor(n(ip) / size) === Math.floor(n(m[1]) / size);
 }
 
-function sourceNode(ip: string, f: LiveFacts): PathNode {
+function sourceNode(ip: string, f: LiveFacts, at?: number): PathNode {
   const v6 = standIn(ip);
   if (v6) return { id: `ip:${ip}`, kind: v6.kind === 'device' ? 'device' : 'outside', title: sourceText(ip), sub: 'IPv6', graphId: `ip:${ip}`,
     facts: [['Address', NOT_REPORTED], ['Number', `${v6.no}. The device gives an IPv6 source a number of its own; it can change with a restart.`]] };
   const inside = isInside(ip, f.lanCidr);
   const known = f.devices.some((d) => d.ip === ip);
   const kind: NodeKind = known || inside !== false ? 'device' : 'outside';
-  return { id: `ip:${ip}`, kind, title: deviceName(ip, f), sub: ip, facts: [['Address', ip || NOT_REPORTED], ...nameFact(f.devices.find((d) => d.ip === ip))], graphId: ip ? `ip:${ip}` : undefined };
+  const held = holderAt(f.devices, ip, at);
+  return { id: `ip:${ip}`, kind, title: deviceName(ip, f, at), sub: ip, graphId: ip ? `ip:${ip}` : undefined,
+    facts: [['Address', ip || NOT_REPORTED], ...(held.earlier ? [['Who had it then', EARLIER_HOLDER] as [string, string]] : nameFact(held.device))] };
 }
 function gatewayNode(f: LiveFacts): PathNode {
   return { id: 'gw', kind: 'gateway', title: 'This gateway', sub: f.gatewayIp, group: 'gateway',
@@ -493,7 +495,7 @@ const sameTarget = (a: DetectionRow, b: DetectionRow) => !!a.src_ip && !!a.dst_i
 const macOf = (d: DetectionRow) => d.src_device;
 /** Some detections are about the network or the device itself and name no source: there is no traffic to follow. */
 export const namesSource = (d: DetectionRow): boolean => !!(d.src_ip || macOf(d));
-const whoOf = (d: DetectionRow, f: Pick<LiveFacts, 'devices'>) => (macOf(d) ? `Device ${macOf(d)}` : deviceName(d.src_ip, f));
+const whoOf = (d: DetectionRow, f: Pick<LiveFacts, 'devices'>) => (macOf(d) ? `Device ${macOf(d)}` : deviceName(d.src_ip, f, d.ts));
 
 /** A live connection (`GET /api/flows` row). `goneAt`: when the device last listed it, once it no longer does. */
 export function docFromFlow(row: FlowRow, f: LiveFacts, goneAt?: number): PathDoc {
@@ -501,9 +503,9 @@ export function docFromFlow(row: FlowRow, f: LiveFacts, goneAt?: number): PathDo
   const out = outside(row, f, 'checks', null);
   const checks: PathNode = { id: 'checks', kind: 'check', title: 'Checks at the start', group: 'gateway', facts: [['Decision record', NOT_REPORTED], ['Refused later', 'A connection row does not show it']] };
   return {
-    format: 'hookprobe.path/1', id: row.id, mode: 'live', title: `${deviceName(row.src_ip, f)} to ${place(row.dst_ip, row.dst_port)}`,
+    format: 'hookprobe.path/1', id: row.id, mode: 'live', title: `${deviceName(row.src_ip, f, row.ts)} to ${place(row.dst_ip, row.dst_port)}`,
     proto: row.proto, source: place(row.src_ip, row.src_port), destination: place(row.dst_ip, row.dst_port),
-    nodes: [sourceNode(row.src_ip, f), gatewayNode(f), checks, ...out.nodes],
+    nodes: [sourceNode(row.src_ip, f, row.ts), gatewayNode(f), checks, ...out.nodes],
     events: [
       { id: row.id, ts: row.ts, from, to: 'gw', verb: 'sent to', evidence: 'observed', confidence: null, source: 'Connection table',
         why: 'The device holds a connection row that starts at this address.' },
@@ -529,7 +531,7 @@ export function docFromDetection(d: DetectionRow, f: LiveFacts): PathDoc {
   const mac = macOf(d);
   const about = namesSource(d);
   const src: PathNode = mac ? { id: 'src', kind: 'device', title: whoOf(d, f), sub: 'IPv6 only', facts: [['Hardware address', mac], ['Address', NOT_REPORTED]], graphId: d.src_ip ? `ip:${d.src_ip}` : undefined }
-    : about ? sourceNode(d.src_ip, f)
+    : about ? sourceNode(d.src_ip, f, d.ts)
       : { id: 'src', kind: 'gap', title: 'No address given', facts: [['Why it is empty', 'This detection names no address. It can be about the device itself and not about traffic.']] };
   const target = place(d.dst_ip, d.dst_port);
   const nodes: PathNode[] = [src, gatewayNode(f), {
@@ -686,7 +688,7 @@ export interface PickFilter { device?: string; destination?: string; proto?: str
 /** What can be followed right now, newest first. */
 export function pickRows(f: LiveFacts, kept: ReadonlyMap<string, KeptFlow>, q: PickFilter, now: number): PickRow[] {
   const rows: PickRow[] = [
-    ...[...kept.values()].map(({ row, gone }): PickRow => ({ id: row.id, kind: 'Connection', ts: row.ts, from: deviceName(row.src_ip, f), fromIp: row.src_ip,
+    ...[...kept.values()].map(({ row, gone }): PickRow => ({ id: row.id, kind: 'Connection', ts: row.ts, from: deviceName(row.src_ip, f, row.ts), fromIp: row.src_ip,
       to: place(row.dst_ip, row.dst_port), proto: row.proto, result: row.resp_bytes > 0 ? 'Answered' : 'No answer seen', gone })),
     ...f.detections.filter(namesSource).map((d): PickRow => { const r = parseRuleMsg(d.rule_msg); return { id: d.id, kind: 'Detection', ts: d.ts, from: whoOf(d, f), fromIp: d.src_ip,
       to: place(d.dst_ip, d.dst_port), proto: '', result: `${r.verdict === 'DROP' ? (isLimit(d, r.cls) ? 'Dropped' : 'Blocked') : r.verdict ? 'Let through' : 'Decision not reported'}: ${r.text}`, gone: false }; }),
