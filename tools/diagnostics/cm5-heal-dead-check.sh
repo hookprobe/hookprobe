@@ -26,12 +26,13 @@ grep -qE "bounces=0 reloads=[01]( |$)" "$T/st" || { echo "this boot has no reloa
 IF="${IFACE:-}"; [ -n "$IF" ] || IF=$(ssh -o BatchMode=yes -o ConnectTimeout=8 "$PI" "ip -4 -o addr | awk '\$4 ~ /^10\\.99\\.0\\./ {print \$2; exit}'"); [ -n "$IF" ] || { echo "the Pi is not on the access point"; exit 2; }
 echo "measured over the Pi's interface $IF (another one: IFACE=...)"
 mark=$(stat -c %s "$LOG")
-# About four probes a second from the station for 80 s, each its own ping: one long ping does not send again after its
-# interface lost and regained its address, and then reads as an outage that never ends. S = the start, A = an answer,
-# E = the end of the probing, all on the station's clock.
+# Five probes a second from the station for 80 s, each its own ping, started without waiting for the one before: a probe
+# that waits for its answer first measures an outage in steps of its own patience (until 2026-12-31: 1.2 s, so the same
+# outage read as 2.7 or as 3.9 s). One long ping does not send again after its interface lost and regained its address.
+# S = the start, A = an answer, E = the end of the probing, all on the station's clock.
 ssh -o BatchMode=yes "$PI" "IF=$IF bash -s" > "$T/ping" 2>&1 <<'STA' &
 echo "S $EPOCHREALTIME"; e=$((SECONDS + 80))
-while [ $SECONDS -lt $e ]; do ping -n -c 1 -W 1 -I "$IF" 10.99.0.1 > /dev/null 2>&1 && echo "A $EPOCHREALTIME"; sleep 0.2; done
+while [ $SECONDS -lt $e ]; do { ping -n -c 1 -W 1 -I "$IF" 10.99.0.1 > /dev/null 2>&1 && echo "A $EPOCHREALTIME"; } & sleep 0.2; done; wait
 echo "E $EPOCHREALTIME"
 STA
 sleep 10; $UP --hsh "wifi heal-test freeze-dead" 2>&1 | grep -q accepted; chk $? "0 'wifi heal-test freeze-dead' accepted"
@@ -51,7 +52,7 @@ m = re.search(r"firmware reload: bring-up step (\d+) \(0 = ready\), PMKID correc
 chk(m is not None and m.groups() == ("0", "Some(true)", "true"), f"4 the radio came back serve-ready ({m.groups() if m else None})")
 chk("cleared by the firmware reload" in S and "[SELF-HEAL]" not in S and "[CRASH]" not in S, "5 nothing after it: no second step, no reset")
 P = P.replace(",", ".")
-a = [float(x) for x in re.findall(r"^A (\d+\.\d+)", P, re.M)]
+a = sorted(float(x) for x in re.findall(r"^A (\d+\.\d+)", P, re.M))
 e = re.search(r"^E (\d+\.\d+)", P, re.M)
 # the freeze comes 10 s after the start: in the first 8 s the station has to answer all the time
 b = re.search(r"^S (\d+\.\d+)", P, re.M); b = float(b[1]) if b else None

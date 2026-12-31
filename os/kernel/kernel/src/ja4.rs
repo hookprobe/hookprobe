@@ -107,7 +107,11 @@ pub fn selftest() -> bool {
     let blocks0 = sni_blocks();
     let enforced = observe_dev(&rec[..n], 0x0a63_0050, &std_mac);
     let logged = sni_blocks() == blocks0 + 1;
+    // the event says what was done: refused here, only observed for the device whose Shield is off
+    let says = |src: u32, wire: u16| crate::events::peek_last().is_some_and(|e| (e.rule_id, e.src, e.verdict as u16) == (crate::rules::RULE_TLS_BYPASS, src, wire));
+    let said = says(0x0a63_0050, crate::packet::DROP);
     let off_passes = !observe_dev(&rec[..n], 0x0a63_0051, &off_mac); // Shield off for that device
+    let said = said && says(0x0a63_0051, crate::packet::PASS);
     let wan_passes = !observe_dev(&rec[..n], 0x0808_0808, &std_mac); // not a LAN source (unscoped path: by address)
     // PS-14: the ingress port decides, not the address — an RFC 1918 source on the WAN port (double NAT) passes, a
     // public source on a LAN port is judged, and a v6-only LAN device (248/5 identity, not private IPv4) is judged
@@ -125,10 +129,10 @@ pub fn selftest() -> bool {
         }
     }
     unsafe { SNI_BLOCKS = blocks0 };
-    let sni = enforced && logged && off_passes && wan_passes && ingress && allowed_passes;
+    let sni = enforced && logged && off_passes && wan_passes && ingress && allowed_passes && said;
     arch_aarch64::_print(format_args!(
-        " [P-sni-block] {} — rule 126 enforcement (operator 2026-11-10): DNS bypass to a Shield-blocked name refused + logged={} a device whose Shield is off passes={} a non-LAN source passes={} a bypass to an allowed name passes={} | PS-14 scoped by ingress port: RFC 1918 source on the WAN port passes={} public source on a LAN port judged={} v6-only LAN device judged={}\n",
-        if sni { "PASS" } else { "FAIL" }, enforced && logged, off_passes, wan_passes, allowed_passes, wan_port_passes, lan_port_judged, v6only_judged));
+        " [P-sni-block] {} — rule 126 enforcement (operator 2026-11-10): DNS bypass to a Shield-blocked name refused + logged={} a device whose Shield is off passes={} a non-LAN source passes={} a bypass to an allowed name passes={} | PS-14 scoped by ingress port: RFC 1918 source on the WAN port passes={} public source on a LAN port judged={} v6-only LAN device judged={} | the event says refused or observed as it was={}\n",
+        if sni { "PASS" } else { "FAIL" }, enforced && logged, off_passes, wan_passes, allowed_passes, wan_port_passes, lan_port_judged, v6only_judged, said));
     unsafe { HELLOS = before };
     // F-09: a name longer than the 64 bytes kept. Padding labels in front must not hide the domain at the end: the
     // stored part is the END from a label boundary; a short name is stored whole; a 64-byte name is not "cut".
@@ -541,9 +545,6 @@ fn record(h: &Hello, src: u32, src6: [u8; 16], mac: Option<[u8; 6]>, lan: bool, 
     if ioc {
         crate::rules::tls_ioc_verdict(src);
     }
-    if bypass {
-        crate::rules::tls_bypass_verdict(src);
-    }
     // Enforcement: only a name the DEVICE's Shield decision blocks (category / owner block), only a LAN source.
     let v = if enforce && h.sni_len > 0 && src != 0 && lan {
         let sni = &h.sni[..h.sni_len as usize];
@@ -555,6 +556,9 @@ fn record(h: &Hello, src: u32, src6: [u8; 16], mac: Option<[u8; 6]>, lan: bool, 
         crate::shield::Verdict::Allowed
     };
     let block = v == crate::shield::Verdict::Blocked;
+    if bypass {
+        crate::rules::tls_bypass_verdict(src, block);
+    }
     if block {
         unsafe { SNI_BLOCKS += 1 };
         if e.count == 1 {
@@ -900,7 +904,7 @@ pub fn observe_quic(record: &[u8], src: u32, src6: [u8; 16], mac: &[u8; 6], lan:
         crate::rules::tls_ioc_verdict(src);
     }
     if bypass {
-        crate::rules::tls_bypass_verdict(src);
+        crate::rules::tls_bypass_verdict(src, false);
     }
     let would = h.sni_len > 0 && src != 0 && lan
         && crate::shield::decide_for_dev(&h.sni[..h.sni_len as usize], src, mac) == crate::shield::Verdict::Blocked;

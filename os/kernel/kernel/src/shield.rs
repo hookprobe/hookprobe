@@ -783,6 +783,12 @@ pub fn decide(name: &[u8]) -> Verdict {
     at_level(v, c, p.level, p.strict_adult)
 }
 
+/// Names Shield decides before any rule of the owner (the floor, the discovery names, relays, encrypted DNS): an owner's
+/// allow or block changes nothing there (`decide_for_dev`).
+pub fn before_rules(v: Verdict) -> bool {
+    matches!(v, Verdict::Floor | Verdict::Ddr | Verdict::Canary | Verdict::RelayBlocked | Verdict::RelaySeen | Verdict::DohBlocked | Verdict::DohSeen)
+}
+
 /// ADR 0057: a blocklist hit the level does not block becomes `LevelAllowed` (answered normally, explained).
 fn at_level(v: Verdict, cat: u8, lvl: Level, strict_adult: bool) -> Verdict {
     if v == Verdict::Blocked && !lvl.blocks(cat, strict_adult) { Verdict::LevelAllowed } else { v }
