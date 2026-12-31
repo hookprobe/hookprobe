@@ -1170,4 +1170,12 @@ Until `end`, pages under both keys open. The store counts on these four answers 
 | `named`, `keep`, `forget` | The table of numbers: `Places::keep` and `Places::erase` |
 | `done` | Delete the note, for good when it returns |
 
+**Several homes on one device (2026-12-31).** Three things for the kernel, none of them needed by its self-test:
+
+- `Gone::any(tenant)` says whether anybody of a home goes. Where nobody does, the home's chapters and key stay as they are. Left out, it says yes, as before.
+- `Memory::new` holds the new chapters of all homes at once, so it needs room for one of each.
+- `Keeper::step` writes a chapter 16 pages at a time. Call it again at once while it did something; an alert is saved in between.
+
+The note itself is `neuro_core::leave` (K-NIR, 2026-12-31): rules and bytes, tested on the build host together with the keeper.
+
 **After a start with an open note, the table is filled without those who go:** a place that one of them brought was brought by nobody. The Conductor's test found why: a name that is saved before the table forgets lies under the newer key already, and its old copy would say until the next round which device brought it.
