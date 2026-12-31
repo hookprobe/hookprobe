@@ -321,6 +321,9 @@ def captions(film):
             here = "\n".join(now)
             cues.append([early[0], b, now + [t for t in early[1] if not all(name in here for name in t.strip("()").split(", "))]] if early else [a, b, now])
             early = None
+        elif early:                                      # nothing follows it: it stands by itself, and a second if there is room
+            cues.append([early[0], min(b, max(a, early[0] + 1)), early[1]])
+            early = None
     return "".join(f"{i}\n{stamp(a)} --> {stamp(b)}\n" + "\n".join(t) + "\n\n" for i, (a, b, t) in enumerate(cues, 1))
 
 
@@ -365,6 +368,28 @@ def letters(folder):
     return fonts
 
 
+def drawn_from(root, film, job, version):
+    """Everything that the pictures of the grid depend on, by its content."""
+    code = sorted(f for f in os.listdir(HERE) if re.fullmatch(r"film_\w+\.py", f) and f not in ("film_check.py", "film_measure.py", "film_flash.py", "film_sound.py", "film_tape.py", "film_cut.py"))
+    files = {**{f: os.path.join(HERE, f) for f in code}, **{f: os.path.join(root, f) for f in ("brand/motion.json", "tokens.json")},
+             **{f"the letters {k}": f for k, f in job.get("fonts", {}).items()}, **{f"screen {i + 1}": s["file"] for i, s in enumerate(job.get("screens", []))}}
+    rest = {"film.json": story.drawn(film), "Blender": version, "how it is drawn": hashlib.sha256(json.dumps({k: job[k] for k in ("format", "boxes", "colours", "dots", "samples", "percent", "blur")}, sort_keys=True).encode()).hexdigest()}
+    return {**{k: digest(f) for k, f in files.items()}, **rest}
+
+
+def begin(pictures, note, now, go_on):
+    """The pictures of a broken-off run may stay only when nothing changed that they were drawn from: one film, one version."""
+    if go_on and os.path.isdir(pictures) and os.listdir(pictures):
+        was = read(note) if os.path.exists(note) else {}
+        other = sorted(k for k in {*was, *now} if was.get(k) != now.get(k))
+        if other:
+            raise SystemExit("--go-on would mix two versions in one film. Changed since the pictures were begun: " + (", ".join(other) if was else "unknown, that run left no note") + ". Start again without --go-on")
+    else:
+        shutil.rmtree(pictures, ignore_errors=True)
+    with open(note, "w", encoding="utf-8") as fh:
+        json.dump(now, fh, indent=1)
+
+
 def make(a):
     root, film = tk.repo_root(), read(os.path.join(a.project, "film.json"))
     t, motion, dots = tk.Tokens(tk.load(root)), read(os.path.join(root, "brand", "motion.json")), channels.load(root)["dots"]
@@ -387,8 +412,6 @@ def make(a):
         os.makedirs(work, exist_ok=True)
         boxes, strips = words(browser, work, film, name, motion, t, fonts, fps)
         pictures = os.path.join(work, "grid")
-        if not a.go_on:
-            shutil.rmtree(pictures, ignore_errors=True)
         job = {"film": film, "format": name, "colours": colour, "dots": dots, "boxes": boxes, "out": pictures, "samples": 8 if a.draft else 24, "percent": 50 if a.draft else 100, "blur": not a.draft}
         if film.get("screens"):
             job["screens"] = photograph(browser, root, film, work)
@@ -399,6 +422,7 @@ def make(a):
             job["frames"] = list(range(1, int(film["seconds"] * fps) + 1, 2))
         else:
             job["save"] = os.path.join(out, f"{film['id']}-{name}-grid.blend")
+        begin(pictures, os.path.join(work, "grid.json"), drawn_from(root, film, job, version), a.go_on)
         print(name, blender(blend, film.get("scene", "film_scene.py"), job, work, "scene"), flush=True)
         if a.draft:                                      # every second picture stands for two
             for f in job["frames"]:
@@ -556,7 +580,7 @@ def main(argv=None) -> int:
     ap.add_argument("--only", nargs="*")
     ap.add_argument("--draft", action="store_true")
     ap.add_argument("--keep", action="store_true", help="keep the single pictures of the grid: the timeline in the .blend shows them")
-    ap.add_argument("--go-on", action="store_true", help="keep the grid pictures that are there already")
+    ap.add_argument("--go-on", action="store_true", help="keep the grid pictures of a broken-off run, when nothing they were drawn from has changed")
     ap.add_argument("--browser")
     ap.add_argument("--site", help="screen: another folder with the built pages, for a site that is not in this repository")
     a = ap.parse_args(argv)

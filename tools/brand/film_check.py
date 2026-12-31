@@ -14,17 +14,21 @@ def contrast(value):
     return f"{value:.1f}:1"
 
 
-def longest(flags):
-    """The longest run of true values, and where it begins."""
-    best, at, run = 0, 0, 0
+def runs(flags):
+    """Every run of true values: (how long, where it begins)."""
+    out, run = [], 0
     for i, f in enumerate([*flags, False]):
         if f:
             run += 1
-        else:
-            if run > best:
-                best, at = run, i - run
+        elif run:
+            out.append((run, i - run))
             run = 0
-    return best, at
+    return out
+
+
+def longest(found):
+    """The longest of them, and the first of two that are equal."""
+    return max(found, key=lambda r: r[0], default=(0, 0))
 
 
 def judge(film, name, form, motion, facts, seen, sidecar, colours):
@@ -37,11 +41,13 @@ def judge(film, name, form, motion, facts, seen, sidecar, colours):
     say("File", "Codec", f"H.264 profile {facts['profile']}, {facts['audio']} {facts['rate']} Hz × {facts['channels']}", facts["video"] == "avc1" and facts["profile"] in (77, 100) and facts["audio"] == "mp4a" and (facts["rate"], facts["channels"]) == (48000, 2))
     say("File", "Index in front, no edit list", f"{'yes' if facts['index first'] else 'no'}, {'one is there' if facts['edit list'] else 'none'}", facts["index first"] and not facts["edit list"])
 
-    dark, at = longest([v < 0.0008 for v in seen["light"]])
+    dark, at = longest(runs([v < 0.0008 for v in seen["light"]]))
     say("Pictures", "Longest black stretch", f"{dark / fps:.1f} s", dark / fps <= 0.5)
-    still, at = longest([v < 0.00004 for v in seen["change"][1:]])
     last_words = max(g["in"] + max(p["after"] for p in g["parts"]) for g in film["words"])
-    say("Pictures", "Longest stretch without movement", f"{still / fps:.1f} s from {at / fps:.1f} s", still / fps <= 2.0 or at / fps >= last_words - 0.1)
+    quiet = runs([v < 0.00004 for v in seen["change"][1:]])                # a picture may stand still after the last words. One before them is judged by itself, not hidden by a longer one at the end
+    frozen = [r for r in quiet if r[0] / fps > 2.0 and r[1] / fps < last_words - 0.1]
+    still, at = longest(frozen or quiet)
+    say("Pictures", "Longest stretch without movement", f"{still / fps:.1f} s from {at / fps:.1f} s", not frozen)
     say("Pictures", "Flashes in one place within a second", f"{seen['flashes']:.0f}" + (f", at {seen['flash_at']:.1f} s" if seen["flashes"] else ""), seen["flashes"] <= 3)
 
     for w in seen["words"]:

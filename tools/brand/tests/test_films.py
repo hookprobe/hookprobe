@@ -31,6 +31,7 @@ import tokens as tk  # noqa: E402
 
 try:
     import numpy as np
+    import film_flash
     import film_moves
 except ImportError:
     np = None
@@ -408,6 +409,16 @@ class File(unittest.TestCase):
         text = film.captions({"words": [{"in": 1, "out": 3, "parts": [{"text": "One dot."}, {"style": "logo"}]}], "sounds": [{"in": 0, "out": 1, "sound": "a low tone"}]})
         self.assertEqual(text, "1\n00:00:00,000 --> 00:00:01,000\n[a low tone]\n\n2\n00:00:01,000 --> 00:00:03,000\nOne dot.\n\n")
 
+    def test_a_short_caption_does_not_wait_for_the_next_one(self):
+        """A sound of half a second, then nothing for three: the words after it are not told early."""
+        words = [{"in": 0, "out": 5, "parts": [{"text": "One."}]}, {"in": 11, "out": 14, "parts": [{"text": "Two."}]}]
+        text = film.captions({"words": words, "sounds": [{"in": 7.2, "out": 7.7, "sound": "a low tone"}]})
+        self.assertIn("00:00:07,200 --> 00:00:08,200\n[a low tone]\n\n", text)
+        self.assertIn("00:00:11,000 --> 00:00:14,000\nTwo.\n\n", text)
+        # and when the words come at once, it begins them, as before
+        words[1]["in"] = 7.7
+        self.assertIn("00:00:07,200 --> 00:00:14,000\nTwo.\n[a low tone]\n\n", film.captions({"words": words, "sounds": [{"in": 7.2, "out": 7.7, "sound": "a low tone"}]}))
+
     def test_captions_never_overlap_and_leave_nothing_out(self):
         for name, f in FILMS.items():
             text = film.captions(f)
@@ -452,6 +463,18 @@ class Check(unittest.TestCase):
                 self.assertEqual(self.wrong(), [name])
                 setattr(self, part, was)
 
+    def test_a_longer_still_stretch_at_the_end_hides_none_before_it(self):
+        self.film["seconds"] = 12
+        self.facts.update(seconds=12.0, audio_seconds=12.0)
+        self.seen["light"] = [0.1] * 360
+        self.seen["change"] = [0.01] * 240 + [0.0] * 120
+        self.film["words"][0]["parts"] = [{"after": 7.9}]
+        self.assertEqual(self.wrong(), [])                               # four seconds after the last words: allowed
+        self.seen["change"][60:135] = [0.0] * 75
+        self.assertEqual(self.wrong(), ["Longest stretch without movement"])
+        row = next(r for r in film_check.judge(self.film, "9x16", self.form, MOTION, self.facts, self.seen, self.side, self.COLOURS) if not r[3])
+        self.assertEqual(row[2], "2.5 s from 2.0 s")                     # and it names the one that is wrong
+
     def test_where_a_file_may_be_posted(self):
         rows = lambda f, small=None: {p: ok for p, _, ok in film_check.places(MOTION, "9x16", f, small)}
         self.assertTrue(all(rows({**self.facts, "seconds": 25.0, "bytes": 12e6}).values()))
@@ -480,6 +503,73 @@ class Check(unittest.TestCase):
         text, good = film_check.report(f, {"9x16": {**one, "rows": [("File", "Size", "1 × 1", False)]}}, ROOT)
         self.assertFalse(good)
         self.assertIn("Something is wrong", text)
+
+
+@unittest.skipIf(np is None, "numpy is not here. Blender brings it, and the films are measured there")
+class Flashing(unittest.TestCase):
+    """More than three flashes in a second can hurt people (WCAG 2.2)."""
+
+    def most(self, light, part=slice(None)):
+        f = film_flash.Flashes()
+        for v in light:
+            here = np.full((12, 12), 0.05)
+            here[part, part] = v
+            f.see(here)
+        return f.most(30)
+
+    def test_each_flash_counts_the_first_one_too(self):
+        for n in range(6):
+            for dark, bright in ((0.05, 0.6), (0.6, 0.05)):              # a dark film that flashes bright, and a bright one that flashes dark
+                with self.subTest(n, dark=dark):
+                    self.assertEqual(self.most([dark] * 40 + ([bright] * 3 + [dark] * 3) * n + [dark] * 40)[0], n)
+        self.assertAlmostEqual(self.most([0.05] * 40 + ([0.6] * 3 + [0.05] * 3) * 4 + [0.05] * 40)[1], 32 / 30)      # the first second that holds all of them
+
+    def test_what_is_no_flash(self):
+        rise = [0.05 + 0.8 * i / 60 for i in range(61)]
+        self.assertEqual(self.most(rise)[0], 0)                          # one slow way up
+        self.assertEqual(self.most([0.05] * 30 + [0.9] * 60)[0], 0)      # one cut to a bright scene
+        self.assertEqual(self.most([0.30, 0.38] * 40)[0], 0)             # less than a tenth of white
+        self.assertEqual(self.most([0.05, 0.05, 0.6, 0.6] * 20, slice(0, 1))[0], 0)      # a place smaller than a quarter of a field
+
+    def test_flashes_far_apart_do_not_add_up(self):
+        self.assertEqual(self.most(([0.6] * 3 + [0.05] * 57) * 4)[0], 1)
+
+
+class GoOn(unittest.TestCase):
+    """The pictures of a broken-off run stay only when nothing changed that they were drawn from."""
+
+    def test_two_versions_are_never_mixed(self):
+        with tempfile.TemporaryDirectory() as d:
+            pictures, note, one = os.path.join(d, "grid"), os.path.join(d, "grid.json"), {"film_kit.py": "1", "film.json": "2"}
+            there = os.path.join(pictures, "0001.png")
+
+            def draw():
+                os.makedirs(pictures, exist_ok=True)
+                open(there, "w").close()
+
+            film.begin(pictures, note, one, True)                         # nothing is there yet: it begins
+            draw()
+            film.begin(pictures, note, one, True)
+            self.assertTrue(os.path.exists(there))
+            with self.assertRaisesRegex(SystemExit, "begun: film_kit.py. Start again"):
+                film.begin(pictures, note, {**one, "film_kit.py": "3"}, True)
+            self.assertTrue(os.path.exists(there))                        # it refuses, it deletes nothing
+            self.assertEqual(film.read(note), one)
+            os.remove(note)
+            with self.assertRaisesRegex(SystemExit, "left no note"):
+                film.begin(pictures, note, one, True)
+            film.begin(pictures, note, one, False)
+            self.assertFalse(os.path.exists(there))
+
+    def test_it_knows_what_a_picture_is_drawn_from(self):
+        job = {"format": "9x16", "boxes": [], "colours": {}, "dots": [], "samples": 24, "percent": 100, "blur": True}
+        f = copy.deepcopy(FILMS["follow-the-dot"])
+        was = film.drawn_from(ROOT, f, job, "Blender 5")
+        self.assertTrue({f["scene"], "film_moves.py", "brand/motion.json", "tokens.json", "Blender"} <= set(was))
+        self.assertNotIn("film_check.py", was)
+        self.assertNotEqual(was, film.drawn_from(ROOT, f, {**job, "percent": 50}, "Blender 5"))
+        f["seconds"] += 1
+        self.assertNotEqual(was, film.drawn_from(ROOT, f, job, "Blender 5"))
 
 
 BLENDER = next((b for b in map(shutil.which, film.BLENDERS) if b), None)
