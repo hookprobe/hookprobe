@@ -871,4 +871,51 @@ mod tests {
             assert!(!ev.integrity_verified);
         }
     }
+
+    #[test]
+    fn each_piece_of_personal_data_alone_counts_and_none_is_left_when_minimised() {
+        let empty = RfEvidence::empty(Source::DjiDroneId, Stage::Observation, Confidence::Low, PROV);
+        let (place, id) = (Some(GeoE7 { lat_e7: 1, lon_e7: 2 }), ClaimedId::new(b"X"));
+        for held in [
+            RfEvidence { operator_position: place, ..empty },
+            RfEvidence { home_position: place, ..empty },
+            RfEvidence { aircraft_id: id, ..empty },
+            RfEvidence { operator_id: id, ..empty },
+        ] {
+            assert!(held.contains_personal_data() && held.privacy_class() == PrivacyClass::DeviceIdentifier, "{held:?}");
+            assert_eq!(held.minimised(), empty);
+        }
+        let aircraft = RfEvidence { drone_position: place, ..empty };
+        assert!(!aircraft.contains_personal_data());
+        assert_eq!(aircraft.minimised(), aircraft);
+    }
+
+    #[test]
+    fn one_field_of_a_dji_frame_is_enough_for_a_record_and_none_gives_none() {
+        // where the serial number and the three positions lie in the frame
+        let fields = [7..23, 23..31, 51..59, 59..67];
+        let only = |kept: Option<usize>| {
+            let mut b = dji_payload();
+            for (_, field) in fields.iter().enumerate().filter(|(n, _)| Some(*n) != kept) {
+                b[field.clone()].fill(0);
+            }
+            let sum = dji_droneid_decoder::checksum(&b[..89]);
+            b[89..91].copy_from_slice(&sum.to_le_bytes());
+            from_dji_droneid(&dji_droneid_decoder::decode(&b).unwrap(), PROV)
+                .map(|e| [e.aircraft_id.is_some(), e.drone_position.is_some(), e.operator_position.is_some(), e.home_position.is_some()])
+        };
+        assert_eq!(only(None), None);
+        for kept in 0..4 {
+            assert_eq!(only(Some(kept)), Some([0, 1, 2, 3].map(|n| n == kept)));
+        }
+    }
+
+    #[test]
+    fn a_single_message_gives_a_record_and_the_count_is_over_all_kinds() {
+        let pack = remote_id_pack();
+        let message = remoteid_decoder::messages(&pack).flatten().next().unwrap();
+        let ev = from_remote_id_message(&message, PROV).unwrap();
+        assert_eq!((ev.source, ev.provenance, ev.aircraft_id.unwrap().as_bytes()), (Source::RemoteId, PROV, &b"SN1234"[..]));
+        assert_eq!(Unreported { aircraft_ids: 1, drone_positions: 20, operator_positions: 50, operator_ids: 200 }.total(), 271);
+    }
 }
