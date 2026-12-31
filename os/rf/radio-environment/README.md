@@ -137,9 +137,10 @@ test goes from made-up scan-result bytes to the two changes.
   that changes band is seen as one gone and one new.
 - The thresholds are starting values. No real scan was used to choose them, and nothing
   here knows how often heqk scans or how many senders one pass misses.
-- **Not called by the kernel.** After a scan, `bt.rs` holds each advertiser's address type
-  and address and `cyw43.rs` each network's BSSID and chanspec, which is all this needs.
-  Handing them over, and drawing the key, are kernel changes that have not been made.
+- **Called only by the self-test of the kernel's bench feature `ridtap`**, under QEMU, with
+  made-up scan passes and a made-up key. The shipping image does not have it. For a live
+  count no driver reports the end of a pass yet, today's scans do not repeat over the same
+  channels, and the key has to come from the hardware generator.
 - Tested on the host with made-up addresses and names only (42 tests, and a fuzz check in
   [`rf-fuzz`](../rf-fuzz/)). Never run on a device or against a real scan.
 

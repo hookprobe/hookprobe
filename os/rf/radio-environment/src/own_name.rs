@@ -38,9 +38,8 @@
 //! - **A scan misses senders.** That is why "held" asks for some of the last passes and
 //!   not all; how many a pass on the CM5 misses is not measured, and the two numbers
 //!   are starting values.
-//! - **Not called by the kernel.** After a scan `cyw43.rs` holds each network's name,
-//!   address and chanspec, which is all this needs. Handing them over, the node's own
-//!   lists and the key are kernel changes that have not been made.
+//! - **Called only by the self-test of the kernel's bench feature `ridtap`**, with made-up
+//!   networks, lists and key. No live scan is watched.
 //!
 //! `no_std`, no heap, no floating point.
 

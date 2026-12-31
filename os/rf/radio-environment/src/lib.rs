@@ -61,8 +61,8 @@
 //!   every place marked is reported as `at_least`.
 //! - A Wi-Fi network that changes channel inside its band is not seen as a change.
 //! - The thresholds are starting values. No real scan has been used to choose them.
-//! - **Not called by the kernel.** `bt.rs` and `cyw43.rs` hold what this needs after a
-//!   scan; handing it over is a kernel change that has not been made.
+//! - **Called only by the self-test of the kernel's bench feature `ridtap`**, with made-up
+//!   passes. No live scan is counted: no driver reports the end of a pass yet.
 //!
 //! Sources: the address type values and the two bits that tell the kinds of random
 //! address apart are as in Zephyr's `include/zephyr/bluetooth/addr.h` (Apache-2.0, read

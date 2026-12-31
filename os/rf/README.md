@@ -129,7 +129,8 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
 - `radio-environment`: counts addresses, not devices, and anyone in range can inflate a
   count; counts are estimates (512 places per class); the sets of places it holds in memory
   let someone with the key test one known address; thresholds are starting values, chosen
-  with no real scan; not called by the kernel. Its `own_name` watch says "outside our
+  with no real scan; called only by the self-test of the kernel's bench feature `ridtap`,
+  with made-up passes. Its `own_name` watch says "outside our
   set" and no more: an extender the owner did not enter is outside, and a network that
   copies our address as well as our name is taken for ours.
 - `evidence-time`: a model of an ADR draft that is not ratified; its bounds rest on a drift
