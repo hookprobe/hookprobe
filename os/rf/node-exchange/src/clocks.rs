@@ -444,4 +444,20 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn half_of_an_odd_width_is_rounded_up() {
+        // asked and answered at once: from 2 before the reading to 4 after, half of which is 3;
+        // a microsecond later to 5 after, half of which is 4
+        for (waited, within_us) in [(0, 3), (1, 4)] {
+            let mut c = clock();
+            let a = answer(PEER, 1, &c.ask(5 * S), 50 * S, 50 * S).unwrap();
+            assert_eq!(c.on_answer(&a, 5 * S + waited).unwrap().within_us, within_us);
+        }
+        // a window timed at that reading: from 5 before to 4 after, with this clock's drift
+        let mut c = clock();
+        let a = answer(PEER, 1, &c.ask(5 * S), 50 * S, 50 * S).unwrap();
+        c.on_answer(&a, 5 * S).unwrap();
+        assert_eq!(c.window(&declared(1, &span(50 * S))), Some(Window { start_us: 5 * S, within_us: 5, length_us: 3_000_000 }));
+    }
 }

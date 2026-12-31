@@ -647,4 +647,14 @@ mod tests {
             assert_eq!((k.release(), k.kept().peers[0].and_then(|p| p.at)), (None, None), "anew: {anew}");
         }
     }
+
+    #[test]
+    fn the_checksum_and_the_form_of_a_copy_are_the_ones_stated() {
+        // zlib's, over the digits its check value is stated for
+        assert_eq!((crc32(b"123456789"), crc32(b"")), (0xCBF4_3926, 0));
+        // twelve bytes, eight places of 28, four more, and the checksum
+        assert_eq!((BODY, COPY_LEN), (240, 244));
+        let copy = encode(5, &some()).unwrap();
+        assert_eq!(copy[240..], crc32(&copy[..240]).to_le_bytes());
+    }
 }

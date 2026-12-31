@@ -713,4 +713,22 @@ mod tests {
         assert_eq!(station.enroll(2, PEER, 0), Err(Refused::Enrol(NotEnrolled::NoPlace)));
         assert_eq!((station.todo().map(|t| t.is_some()), station.ring().entries()), (Ok(true), 0));
     }
+
+    #[test]
+    fn a_station_numbers_what_was_measured_and_says_when_to_ask_again() {
+        let mut disk = Disk::<4>::new();
+        let mut station = disk.started();
+        assert_eq!(station.due_us(), None);
+        let floor = crate::body(&frame(1, 0)).unwrap();
+        for number in 0..3 {
+            assert_eq!(station.measured(&floor, |_| ()), Ok(number));
+        }
+        station.enroll(0, PEER, 5_000_000).unwrap();
+        disk.all(&mut station);
+        while station.poll(5_000_000).is_some() {}
+        // the first question again, or the first record, after the first wait
+        station.measured(&floor, |_| ()).unwrap();
+        assert!(station.poll(5_000_000).is_some());
+        assert_eq!(station.due_us(), Some(5_100_000));
+    }
 }

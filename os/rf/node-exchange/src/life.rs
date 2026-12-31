@@ -423,4 +423,26 @@ mod tests {
             assert_eq!(Start::read([&after[0], &after[1]]).unwrap().kept().epoch, 4);
         }
     }
+
+    #[test]
+    fn a_node_that_only_answered_has_spoken_too() {
+        let mut store = [[0u8; COPY_LEN]; 2];
+        let mut life = begun(&mut store);
+        life.enroll(0, PEER, 0).unwrap();
+        store_all(&mut life, &mut store);
+        let mut asks = crate::clocks::PeerClock::new(setup().drifts, OWN, 1).unwrap();
+        let (came, back) = life.on_datagram(0, &asks.ask(0), 0, None, |_| ()).unwrap();
+        assert!(matches!(came, Came::Question) && back.is_some());
+        // the answer named the epoch, so the next peer gets another
+        life.enroll(1, 0xC3, 0).unwrap();
+        assert_eq!(life.epoch(), 2);
+    }
+
+    #[test]
+    fn what_was_measured_is_numbered_from_zero() {
+        let mut life = begun(&mut [[0u8; COPY_LEN]; 2]);
+        for number in 0..3 {
+            assert_eq!(life.measured(&floor(), |_| ()), Ok(number));
+        }
+    }
 }
