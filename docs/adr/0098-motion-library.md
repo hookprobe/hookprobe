@@ -142,6 +142,13 @@ they looked like the first draft, and then that they did not like the look. The 
    them. The module is still the one of `film_journey.py`, turned as it sits on the real board. Our colours, no lettering, no maker's mark. `light.bench` has one more part, `card`: a navy
    card behind the camera that lights nothing, for metal to mirror. `device-at-night` and `map-to-table` are drawn with the board; the films that the operator approved keep the device
    they have. The two films name the board inside themselves, so `one-light-at-night` keeps the code that was tested. Like the device before it, the board is not in a film's fingerprint.
+   **The parts have the shapes of the maker's photos.** On 2027-01-01 the operator saw one still of the board with those shapes beside the board as it was, and asked for it to be
+   built in ("Picture 2, build it"). The lid of the processor is stepped, the radio stands under a can, the housing of the network ports is one folded sheet whose four springs bow
+   up out of cut-outs, the housing of the USB ports has two tongues cut into its top and a window in each side, every pin stands in a collar of its own, and the small parts are of
+   several sizes, some of them black with tin ends. The drawing has no measure for any of this. These numbers are read off the photos by eye, and they stand once, in `SEEN`, apart
+   from `DRAWING`: nobody takes an estimate for a measure. The outer measures of every part are still those of the drawing, and the review still compares them. Two faults of the
+   model went with it. The wall between the two network ports stood in the faces of the housing and drew a line down its back, and the floor of the housing stood in its side walls,
+   so that no one could say which of two faces a picture shows. Both stand inside the sheet now.
 10. **"It looks real" is thirteen rules with numbers, and a program checks them.** The operator asked on 2026-12-31 for rules that give the effect each time, saw thirteen as a proposal,
    and asked for them as checks. They are `look` in [`motion.json`](../../brand/motion.json), and [the motion chapter](../../brand/10-motion.md#a-look-that-is-real-as-numbers) shows them.
    [`film_look.py`](../../tools/brand/film_look.py) measures a scene and its drawn pictures, `looks` in `film_craft.py` says what is right, `library.py review` asks, and
@@ -197,8 +204,9 @@ they looked like the first draft, and then that they did not like the look. The 
 4. **A film drawn by a page alone,** for words, numbers and data. It would be a third way beside the two of 2026-12-29. A trial exists outside the repository; nothing of it is in the engine.
 5. **Three approved films do not keep the new free edge,** and one of them shows two words too briefly: `detection-layers`, `evidence-graph`, `mission-control-reveal`. They stay as they are. A repair
    changes the picture, so it needs a new yes.
-6. **True detail of the device.** In the films in a light the carrier board has the sizes and the parts of its maker's drawing since 2026-12-31, and it has its pins. It has no markings
-   and no tracks, and its colours are ours and not the real ones. The maker's file of the board in three dimensions would give more. That is a file to download, with a licence to read first.
+6. **True detail of the device.** In the films in a light the carrier board has the sizes and the parts of its maker's drawing since 2026-12-31, and it has its pins. Since 2027-01-01
+   its parts have the shapes that the maker's photos show. It has no markings and no tracks, and its colours are ours and not the real ones. The maker's file of the board in three
+   dimensions would give more. That is a file to download, with a licence to read first.
 7. **Two entries say that one thing is another, with a cut that keeps a dot in its place:** `match-on-shape` in the look of the first films, and `map-to-table` in the light of 2026-12-30.
    One of them may be enough.
 8. **A course about light that costs money,** and a guide that asks for an e-mail address. The operator named both as sources. Nothing was bought and no address was given: both are the operator's to decide.
@@ -207,14 +215,21 @@ they looked like the first draft, and then that they did not like the look. The 
 10. **The brightest point of a picture, and our amber.** The rule `top` asks for 240 of 255 once in every shot. Our amber is 238 at its brightest, a drawn dot measures 239, and the light asks
    that the dot is the brightest thing. A shot of the device in which nothing but the dot shines misses the rule by one step: the second shot of `device-at-night`. Either the number becomes
    239, or a line of light on metal may be brighter than the dot. Grain does not settle it: with grain a single point of the dot reads 242, so the rule reads a block of points now.
+   Since 2027-01-01 the lid of the processor is stepped, and the lamp behind mirrors itself in the round step as a line of cool light that reads 255. In the second shot of
+   `device-at-night` and in the near shot of `map-to-table` that line lies in front of the dot and is brighter than the dot, which still measures 239. `device-at-night` meets the
+   rule by it, and its dot is no longer the brightest thing after the cut. So the shape took the second way, and nobody has chosen that way yet.
 11. **Two films open in the dark, and the rule about depth fails there.** Before their dot is lit, the sharp place of `device-at-night` and of `one-light-at-night` has less light than
    what is soft in front of it. The dark opening is meant: the light answers when the dot arrives. Either the rule is read from the moment at which the watched thing is lit, or the
    openings get a darker foreground, which is a change of the picture and starts with a still of each. Until then both films are proposed.
+   Since 2027-01-01 `device-at-night` misses the rule `subject` in the same opening as well. Just before its dot arrives, the brightest part of the picture is the lamp's mirror
+   image in the step of the lid, 8.4 % of the picture's width from the watched place, and the rule allows 8 %. Once the dot is lit the film is within the rule: 7.0 % at first, then 5.7 %. Reading the rules from the
+   moment at which the watched thing is lit would settle both.
 12. **What a checksum holds.** A review by the software factory on 2026-12-31 found that a technique stays tested when its light has changed: the checksum holds the file of the
    example and the kit, and not the numbers of `brand/motion.json` that a film is drawn with, nor the files that its file imports. For a film in a light these are most of the
    picture. The proposal: the checksum also holds those files and those blocks, every technique is drawn again, and an approved one keeps its state only when its strip is the same as
    the one on file. That touches every approved record, so it waits for the operator. Until then the record of a film in a light says in its checks what its checksum does not hold.
-13. **How much of the real board is drawn.** The board has the measures of its maker's drawing, and its housings and chips are plain shapes without tracks or markings. In our view
-   that is now the larger distance to a photograph. More can be drawn from the same drawing, by us. The maker's own model in three dimensions would be exact. Its page for the board
-   offers one as a file of 3.1 MB (`CM5-DUAL-ETH-MINI-3D.zip`, read on 2026-12-31) and names no licence for it. We have not fetched it: whether we may draw films from it is a
-   question for its maker first.
+13. **How much of the real board is drawn.** The board has the measures of its maker's drawing and, since 2027-01-01, the shapes of its photos, read by eye. It has no tracks and
+   no markings, the back of the housing of the network ports is plain, and the small socket for an aerial beside the radio is left out, because its place is not sure. The maker's
+   own model in three dimensions would be exact, and it would show the back of that housing. Its page for the board offers one as a file of 3.1 MB (`CM5-DUAL-ETH-MINI-3D.zip`,
+   read on 2026-12-31) and names no licence for it. We have not fetched it: whether we may draw films from it is a question for its maker first. The operator was offered the
+   download on 2027-01-01, for its measures only, and chose to build from the photos.

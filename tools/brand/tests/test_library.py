@@ -338,6 +338,39 @@ class OurOwn(unittest.TestCase):
         self.assertIn("o.visible_shadow = o.visible_diffuse = False", made.split("\ndef mirror")[1].split("\ndef built")[0])      # the card lights nothing
         self.assertNotIn("film_board", lint.read(ROOT, "tools/brand/techniques.py"))  # like the device before it, the board is not in a film's fingerprint
 
+    def test_the_real_board_has_the_shapes_that_its_photos_show(self):
+        """The drawing gives the measures, the maker's photos the shapes. What is read off a photo by eye stands once and says so, the
+        outer measures stay those of the drawing, no two faces lie in one place, the same board is built every time, and what no photo
+        shows is not made up. The device of the approved films is not touched."""
+        made = lint.read(ROOT, "tools/brand/film_board.py")
+        words, build, measured = made.split('"""')[1], made.split("\ndef real(s):")[1].split("\ndef mirror")[0], made.split("\ndef built")[1]
+        self.assertIn("No number of `SEEN` is the maker's", words)                    # nobody takes an estimate for a measure
+        self.assertIn("the back of the\nnetwork housing is plain metal", words)       # no photo shows it
+        self.assertIn("is left out, because its place is not sure", words)
+        seen = made.split("\nSEEN = {")[1].split("\nSIDES")[0]
+        self.assertEqual(re.findall(r'"([a-z]+)":', seen), ["lid", "can", "fold", "spring", "tongue", "window", "collar", "parts"])
+        self.assertIn('for name, shape in (("processor", "lid"), ("radio", "can")):\n        stepped(bpy.data.objects[name], *SEEN[shape])', build)
+        self.assertIn("Its outer measures and its\n    height stay", made.split("\ndef stepped")[1].split("\ndef mixed")[0])      # every camera, lamp and dot finds the lid where it was
+        self.assertIn('sheet = block("network ports, sheet", xa, xb, ya, yb, under, high, tin, 0, without=(0, 4))', build)       # one folded sheet, open below and to the outside
+        self.assertIn("metal.thickness, metal.offset = t, -1.0", build)               # the sheet grows inwards: the drawing gives the outside
+        for inside in ('block("network ports, wall", (xa + xb) / 2 - t / 2, (xa + xb) / 2 + t / 2, ya + 0.4, yb, under, high - 0.4,',
+                       'block("network ports, floor", xa + t, xb - t, ya + t, yb, under,', 'block("network ports, inside", xa + t, xb - t, ya + t,'):
+            self.assertIn(inside, build)                                              # what stands in the housing stands inside the sheet, and not in its faces
+        for gone in ('"network ports, rear"', '"network ports, top"', '"network ports, slot"', '"pins, foot"', "latch"):
+            self.assertNotIn(gone, made)
+        self.assertEqual((build.count('"network ports, cut-out"'), build.count('bpy.data.meshes.new("network ports, spring")'), build.count("rise * math.sin(")), (1, 1, 1))      # a spring bows up out of its cut-out
+        self.assertEqual((build.count('"USB ports, slit"'), build.count('"USB ports, tongue above"'), build.count('"USB ports, window"')), (1, 1, 1))
+        self.assertIn("gap / 2 * (k > 0)", build)                                     # the gap lies between two collars: the row is as long as the drawing says
+        self.assertIn("gap / 2 * (k < 19)", build)
+        self.assertIn('size(("network ports, sheet",))', measured)                    # the review measures what is built now
+        self.assertIn('size(("pins, collars",))[:2]', measured)
+        mix = made.split("\ndef mixed")[1].split("\ndef real")[0]
+        self.assertIn("np.random.default_rng(seed)", mix)                             # the same small parts in every drawing
+        self.assertEqual(re.findall(r"random\.(?!default_rng)\w+\(|time\.|urandom", made), [])
+        self.assertIn("            b.free()\n            mixed(o, chip)", build)      # after the feet of the old ports are gone: every part is a body and two ends
+        for kept in ("film_journey.py", "film_kit.py"):
+            self.assertEqual(re.findall(r"stepped|SEEN|collar", lint.read(ROOT, "tools/brand/" + kept)), [], kept)      # the device of the approved films is as it was
+
     def test_a_film_in_a_light_is_asked_for_its_look(self):
         """Thirteen rules say what makes a picture look real, each with its numbers in the data. The review asks a film in a light, a film
         that meets them passes, each rule finds its own fault, what only a person can say stays open, and such a film is not recorded while
