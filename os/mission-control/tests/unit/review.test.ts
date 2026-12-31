@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AGAIN_AFTER_S, needsReview, noteAcks, rememberAck, statusText } from '../../src/store/review.ts';
-import { atMostEvery, newestOnly } from '../../src/store/timing.ts';
+import { atMostEvery, namesNew, newestOnly } from '../../src/store/timing.ts';
 import { csvCell } from '../../src/store/csv.ts';
 
 const row = (status: string, ts = 1000, threat_score = 0.5, device_ip = '198.51.100.7') => ({ device_ip, ts, status, threat_score });
@@ -46,6 +46,17 @@ test('atMostEvery runs at once, and turns a burst into one more run', async () =
   assert.equal(n, 1);
   await new Promise((r) => setTimeout(r, 70));
   assert.equal(n, 2);
+});
+
+test('namesNew: a stream that repeats what the list holds names nothing new', () => {
+  const d = (n: number, ts = 1000 + n) => ({ id: `det:heqk:${n}`, ts });
+  const held = [d(9), d(8), d(7), d(6), d(5), d(4)];
+  assert.equal(namesNew(held, [d(9), d(8), d(7), d(6), d(5)]), false, 'its newest five, all of them held');
+  assert.equal(namesNew(held, []), false, 'nothing named');
+  assert.equal(namesNew(held, [d(10), d(9), d(8), d(7), d(6)]), true, 'one more');
+  assert.equal(namesNew([], [d(1)]), true, 'a list that holds nothing yet');
+  assert.equal(namesNew(held, [d(9, 5000)]), true, 'the same number at another time: the device restarted and numbers afresh');
+  assert.equal(namesNew(held, [d(9, 1009)]), false, 'the same number at the same time is the same record');
 });
 
 test('newestOnly: only the last request may write its answer', () => {

@@ -1,6 +1,6 @@
 # Follow the packet: audit, gaps and proposal
 
-- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: eleven passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375), the twelfth (section 5) follows them. Nothing in `os/kernel` or `os/neuro` is changed.
+- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: twelve passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375, #3378), the thirteenth (section 5) follows them. Nothing in `os/kernel` or `os/neuro` is changed.
 - **Date:** 2026-12-29. Written against `main` at `e76ad0221`.
 - **Governs:** the "Follow the packet" page (`/investigate/trace`). It extends [ADR 0089](../adr/0089-evidence-graph-and-service-contracts.md) and does not replace any part of it.
 - **Kernel work:** asked for separately in [follow-the-packet-kernel-request.md](follow-the-packet-kernel-request.md).
@@ -195,6 +195,7 @@ the gateway on the network map, and "other traffic to this destination" inside a
 - **Device:** no new kernel memory, no new request type. The page polls `/api/flows` and `/api/devices` every
   10 s, the same as Observe, and only while it is open and visible. An incident is read again with each of those polls. Linked evidence costs
   one request for each choice. A page holds one live stream; before the fourth pass it held up to three, and the device has eight connections for everybody.
+  The stream makes the page read the detections again only for one it does not hold, and at most once a second (section 5, thirteenth pass).
 - **Browser:** at most 256 connections and 256 detections are kept, in memory only, and the list draws 50 rows. With both lists full,
   one answer of the device costs the page 6 to 8 ms, and the page does not grow (measured in section 5, twelfth pass).
 - **Image:** the added bytes are in section 5. No new dependency.
@@ -356,8 +357,7 @@ What this does not say:
 - **Nothing about the device.** The device is made up. What three answers every 10 s for each open page cost heqk belongs to the speed test
   on the CM5.
 - **Not a slow tablet.** It is Chromium without a window on the build host. "Slowed six times" is the browser's own brake.
-- **Not the live stream.** The made-up device has none. On a device, a detection on the stream makes the page read `/api/detections`
-  again: one more answer of the kind measured, as often as the stream says so.
+- **Not the live stream.** The made-up device has none. What the stream made the page do is in the thirteenth pass.
 
 `os/mission-control/tests/ui/measure-trace.mjs` repeats the measurement. It is a record and not a gate, because a time limit fails on a
 busy machine. What makes the cost small is held by 9 browser checks that do not depend on the clock
@@ -365,8 +365,38 @@ busy machine. What makes the cost small is held by 9 browser checks that do not 
 trace keeps its boxes and the chosen step while its numbers change; and after 10 more answers the page has as many elements as before.
 With two deliberate faults in the page (60 rows, and rows kept by their place), three of those checks failed.
 
+**Thirteenth pass, 2026-12-30:** the twelfth pass left the live stream out, so it was read in the kernel source, and the page asked the
+device far more often than it had to.
+
+- heqk sends an `update` on the stream whenever its change counter has moved (`mcserve.rs`). The counter moves with every detection, and
+  also with every score sample: once a second in `mcserve::run`, the loop that QEMU runs in CI, and on the 5 s heartbeat of the
+  access-point loop in `main.rs`.
+- Every `update` carries the device's newest five detections, new or not (`render_update`, `mcstate.rs`).
+- The page's store took every `update` with detections as "something is new", and read `/api/detections` (up to 256 rows) and
+  `/api/engines` again. Nine pages use that store, the home page among them. So each of them, while open, asked for both with every
+  score sample, for as long as the device held one detection; and under attack with every detection, with nothing between two reads.
+
+Now (`store/detectLive.ts`, `store/timing.ts`):
+
+| The stream | Before | Now |
+|---|---|---|
+| Repeats what the list holds, 6 times in 6 s | The list and the engines read 6 times | The list not read; the engines at most every 5 s |
+| Names a detection that the list does not hold | Read at once | Read at once, at most once a second |
+| Speaks 12 times at once of new detections | 12 reads | 1 or 2 reads, and the newest is shown |
+| Speaks while the list could not be read | Read again | Read again, at most once a second |
+
+A detection is known by its number and its time, because a device that restarts numbers its records afresh. The engines are still read
+when nothing is new, as often as the incident list, because they hold one count that no detection moves (Shield DNS). The trace page's
+own reading every 10 s is unchanged.
+
+What this does not say: what one such read costs heqk is not measured. That the page keeps to it on heqk itself is checked by CI for the
+first time with this pass: the live spec counts, against heqk in QEMU, that in 6 s the list is read no more often than the stream names a
+new detection, with two more allowed for the page's own reading and for one still on its way. On a stand-in that speaks once a second as
+the kernel source does, that check failed with the old store (6 reads) and passes with the new one (0). Not on a CM5.
+
 **Changed outside the new files:** `obsLive.refetch` takes an optional row limit (default as before) and
-`detectLive` exports its read. No API, ontology, kernel or `os/neuro` change.
+`detectLive` exports its read. Since the thirteenth pass `detectLive` reads the list for the stream only when the stream names something
+new, for every page that uses it, and `timing.ts` has the function that tells. No API, ontology, kernel or `os/neuro` change.
 
 **Checks run on 2026-12-29 and 2026-12-30**
 
@@ -386,14 +416,16 @@ Seventh pass (#3354): 758 browser checks and 23 live checks passed in CI. Eighth
 
 Eleventh pass (#3375): 777 browser checks and 23 live checks passed in CI, on the first run.
 
-Twelfth pass: 132 unit tests and 774 browser checks passed, 0 failed, 10 skipped (a Python package is missing on that computer; CI has it).
-The new spec alone passed 16 times of 16, eight of them at once.
-The live spec passes, 9 of 9, on a stand-in that answers like the kernel source; CI runs it against heqk on a pull request. No check here or in
+Twelfth pass (#3378): 786 browser checks and 23 live checks passed in CI, on the first run. Before that, on the build host, the new spec
+alone passed 16 times of 16, eight of them at once.
+
+Thirteenth pass: 133 unit tests and 778 browser checks passed, 0 failed, 10 skipped (a Python package is missing on that computer; CI has it).
+The live spec passes, 10 of 10, on a stand-in that answers and speaks like the kernel source; CI runs it against heqk on a pull request. No check here or in
 CI has a graph that holds a connection or a question: QEMU feeds it none. So the rows of the sixth, seventh and eighth pass, and the reading of
 `feed.since_s`, are tested with mocked answers only. That `/api/graph` carries `feed.since_s` on heqk is checked by the kernel's own test
 (`mc-e2e.sh`). The two readers of the ninth pass are tested against answers written from the kernel side's description, not against its code.
 
-The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162, the ninth 73 and the tenth 187. The eleventh and the twelfth change no page code. The size of the shipping image with them has not been
+The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162, the ninth 73 and the tenth 187. The eleventh and the twelfth change no page code; the thirteenth adds 103. The size of the shipping image with them has not been
 measured here; the kernel build in CI checks it against its limit. **The trace page has not been tried on a CM5.** The network
 history card has, on the incident page, by HomePods: it answered on five of five incidents (#3343).
 

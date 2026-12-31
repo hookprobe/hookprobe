@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
-/** timing — two small helpers for answers that come too often, or too late. */
+/** timing — three small helpers for answers that come too often, too late, or with nothing new. */
 
 /** Runs `f` at once, and then at most once every `ms`: calls in between become one more run at the end of the wait. */
 export function atMostEvery(ms: number, f: () => void): () => void {
@@ -12,6 +12,14 @@ export function atMostEvery(ms: number, f: () => void): () => void {
     waiting = true;
     setTimeout(() => { waiting = false; last = Date.now(); f(); }, wait);
   };
+}
+
+/** Whether `named` holds an item that `held` does not. For a stream that names its newest items with every event,
+ *  new or not: only an unknown one is a reason to read the list again. The time belongs to the name, because a device
+ *  that restarts numbers its records afresh. */
+export function namesNew(held: readonly { id: string; ts: number }[], named: readonly { id: string; ts: number }[]): boolean {
+  const have = new Set(held.map((d) => `${d.id}@${d.ts}`));
+  return named.some((d) => !have.has(`${d.id}@${d.ts}`));
 }
 
 /** For a loader that can be asked again before it has answered: `const mine = newest()` before the request, and

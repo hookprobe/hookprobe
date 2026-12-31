@@ -5,8 +5,10 @@
 export default async function (t) {
   const { page, ok, go, vis, seen } = t;
   const text = async (sel) => (await page.locator(sel).first().innerText().catch(() => '')).replace(/\s+/g, ' ');
-  const changed = [];
-  page.on('request', (r) => { if (r.method() !== 'GET') changed.push(`${r.method()} ${new URL(r.url()).pathname}`); });
+  const changed = [], listReads = [];
+  page.on('request', (r) => { const p = new URL(r.url()).pathname; if (r.method() !== 'GET') changed.push(`${r.method()} ${p}`); if (p === '/api/detections') listReads.push(Date.now()); });
+  // What the device's stream says to the page, kept for the last check.
+  await page.addInitScript(() => { window.__said = []; const Real = window.EventSource; window.EventSource = class extends Real { constructor(...a) { super(...a); this.addEventListener('update', (e) => window.__said.push(e.data)); } }; });
 
   t.at = 'follow the packet: the attack is in the list';
   await go('/investigate/trace', 2500);
@@ -42,5 +44,18 @@ export default async function (t) {
   const ms = Date.now() - from;
   const links = await text('.jk-list');
   ok(listed && /Linked directly/.test(links) && / fired on /.test(links) && /sent traffic to \d+\.\d+\.\d+\.\d+:\d+/.test(links), `follow the packet: the device's evidence graph links rules and targets (${ms} ms, not a CM5 number)`);
+
+  // heqk's stream speaks with every score sample and names its newest detections each time, new or not. The page
+  // reads the list again only for one that no earlier event named; its own poll comes once in 10 s, and one read
+  // may still be on its way. Before this was held, it read the list with every event.
+  t.at = 'follow the packet: the live stream';
+  const ids = (events) => events.flatMap((e) => { try { return (JSON.parse(e).detections ?? []).map((d) => `${d.id}@${d.ts}`); } catch { return []; } });
+  const before = await page.evaluate(() => window.__said.slice()), reads = listReads.length;
+  await page.waitForTimeout(6000);
+  const during = (await page.evaluate(() => window.__said.slice())).slice(before.length), known = new Set(ids(before));
+  let fresh = 0;
+  for (const e of during) { const n = ids([e]); if (n.some((x) => !known.has(x))) fresh++; for (const x of n) known.add(x); }
+  const read = listReads.length - reads;
+  ok(read <= fresh + 2, `follow the packet: the stream spoke ${during.length} times in 6 s, ${fresh} of them with a new detection, and the list was read ${read} time(s)`);
   ok(changed.length === 0, `follow the packet: nothing but reads${changed.length ? `: ${changed.join(', ')}` : ''}`);
 }
