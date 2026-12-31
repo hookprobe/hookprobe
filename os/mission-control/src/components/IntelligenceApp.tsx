@@ -15,7 +15,7 @@ import { sourceText } from '../store/sourceName';
 import { healthChecked } from '../store/health';
 import { formatTime, type DetectionRow } from '../store/api';
 import { intel, refreshProtect } from '../store/protectLive';
-import { tlsClients, tlsKnown, refetchTls } from '../store/tlsLive';
+import { tlsClients, tlsKnown, refetchTls, sniText } from '../store/tlsLive';
 import { detections, detectStatus, refetchDetections, startDetectLive } from '../store/detectLive';
 import { exploitFindings, exploitStatus, startItlLive, type ExploitFinding } from '../store/itlLive';
 import AppShell from './AppShell';
@@ -56,7 +56,7 @@ const IntelligenceApp: Component = () => {
     const out: { ts: number; what: string; who: string; detail: string }[] = [];
     for (const t of tlsClients()) {
       if (t.ioc) out.push({ ts: Math.floor(t.last_ms / 1000), what: 'Known-bad TLS client (JA4 on your pack, rule 125)', who: t.lease || t.client, detail: t.ja4 });
-      if (t.shield_bypass) out.push({ ts: Math.floor(t.last_ms / 1000), what: 'Bypassed Shield (rule 126)', who: t.lease || t.client, detail: t.sni });
+      if (t.shield_bypass) out.push({ ts: Math.floor(t.last_ms / 1000), what: 'Bypassed Shield (rule 126)', who: t.lease || t.client, detail: sniText(t.sni, t.sni_cut) });
     }
     // Rule 125 is the TLS client above (heqk counts its rules from 1200000): one row is enough.
     const shown = (d: DetectionRow) => d.rule_id % 100_000 === 125 && tlsClients().some((t) => t.ioc && (t.client === d.src_ip || t.lease === d.src_ip));
