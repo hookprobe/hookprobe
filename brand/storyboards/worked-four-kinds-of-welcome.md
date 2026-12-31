@@ -133,6 +133,8 @@ Labels in the picture, four words at most each:
   changes its words, the labels change with it.
 - **A new device gets full access, unless the owner chose otherwise.** The owner can set that new devices get the internet only, or Quarantine. The film shows a house where the
   owner chose Quarantine. The scenario said "nothing, for now" as if that were always so, and it is corrected. A film never says that an unknown device is kept out by itself.
+- **That setting has a claim of its own, and it is a draft.** `new-devices-wait` is not approved yet. Until it is, the fourth device of the film is one that the owner put into
+  Quarantine by name, which `device-access-rules` covers, and its label is "camera" and not "new device". No word says "on by default", and none says "no unknown device gets in".
 - **A rule is not a suspicion.** The owner sets it, and nothing was noticed. So no ring closes, no point is Raspberry, and no dark patch lies anywhere. A point that is not passed
   on gets small and dark and is gone, as the lexicon has it for a frame that is not passed on, without a ring.
 - **Mission Control counts as the house.** A device with "Internet only" cannot open Mission Control, and one with "Local only" can. The film does not show it. A film that does
