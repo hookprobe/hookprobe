@@ -515,6 +515,44 @@ mod tests {
         assert!(!m.is_plausible());
     }
 
+    /// A sample with one of its three positions replaced, and its CRC.
+    fn with_position(lat_at: usize, lon_at: usize, lat_raw: i32, lon_raw: i32) -> DroneId {
+        let mut b = sample();
+        b[lat_at..lat_at + 4].copy_from_slice(&lat_raw.to_le_bytes());
+        b[lon_at..lon_at + 4].copy_from_slice(&lon_raw.to_le_bytes());
+        decode(&summed(b)).unwrap()
+    }
+
+    #[test]
+    fn each_position_is_read_from_its_own_place_and_checked_on_its_own() {
+        // where the latitude and the longitude lie: the drone's, the operator's, the home point's
+        for (which, (lat_at, lon_at)) in [(27, 23), (51, 55), (63, 59)].into_iter().enumerate() {
+            let given = |m: &DroneId| [m.drone_position_e7(), m.operator_position_e7(), m.home_position_e7()][which];
+            let given_deg = |m: &DroneId| [m.drone_position_deg(), m.operator_position_deg(), m.home_position_deg()][which];
+            // 10 000 000 raw is one radian, 57.2957795 degrees
+            let m = with_position(lat_at, lon_at, 10_000_000, -20_000_000);
+            assert_eq!(given(&m), Some((572_957_795, -1_145_915_590)));
+            let (lat, lon) = given_deg(&m).unwrap();
+            assert!((lat - 57.2957795).abs() < 1e-6 && (lon + 114.591559).abs() < 1e-6, "{lat} {lon}");
+            // on the equator or on the first meridian is a place; both at once is no fix
+            for (lat_raw, lon_raw) in [(0, 5_000_000), (5_000_000, 0)] {
+                let m = with_position(lat_at, lon_at, lat_raw, lon_raw);
+                assert!(given(&m).is_some() && given_deg(&m).is_some() && m.is_plausible());
+            }
+            let none = with_position(lat_at, lon_at, 0, 0);
+            assert_eq!((given(&none), given_deg(&none), none.is_plausible()), (None, None, true), "a position may be absent");
+            // off the globe in this one alone is enough
+            let off = with_position(lat_at, lon_at, 15_707_964, 0);
+            assert_eq!((given(&off), given_deg(&off), off.is_plausible()), (None, None, false));
+        }
+    }
+
+    #[test]
+    fn the_drone_s_latitude_and_longitude_are_given_in_degrees_one_by_one() {
+        let m = with_position(27, 23, 10_000_000, -20_000_000);
+        assert!((m.latitude_deg() - 57.2957795).abs() < 1e-6 && (m.longitude_deg() + 114.591559).abs() < 1e-6);
+    }
+
     #[test]
     fn integer_yaw_agrees_with_float_yaw() {
         let m = decode(&sample()).unwrap();

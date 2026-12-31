@@ -474,4 +474,116 @@ mod tests {
         assert_eq!(h.interval_us, 625);
         assert_eq!(h.spacing_hz, Some(1_000_000));
     }
+
+    // ---- the limits, each at its last value and one past it ----
+
+    /// Bursts on one frequency with these gaps between them, microseconds.
+    fn with_gaps(gaps: &[u64]) -> Vec<Burst> {
+        let mut t_us = 1_000;
+        let mut bursts = vec![Burst { t_us, freq_hz: 0 }];
+        for gap in gaps {
+            t_us += gap;
+            bursts.push(Burst { t_us, freq_hz: 0 });
+        }
+        bursts
+    }
+
+    /// Bursts 1 ms apart that go round these frequencies.
+    fn round(freqs: &[u64], n: usize) -> Vec<Burst> {
+        (0..n).map(|i| Burst { t_us: i as u64 * 1_000, freq_hz: freqs[i % freqs.len()] }).collect()
+    }
+
+    #[test]
+    fn the_confidence_of_each_step() {
+        assert_eq!((Confidence::Low.pct(), Confidence::Medium.pct()), (20, MAX_CONFIDENCE));
+    }
+
+    #[test]
+    fn the_least_number_of_bursts_and_of_channels_is_enough() {
+        let cfg = |min_bursts, min_channels| Config { min_bursts, min_channels, ..Config::default() };
+        let four = [868_000_000, 868_500_000, 869_000_000, 869_500_000];
+        let found = |freqs: &[u64], n, cfg: &Config| detect_hopper(&round(freqs, n), cfg).map(|h| (h.distinct_channels, h.bursts_used));
+        assert_eq!(found(&four, 12, &Config::default()), Some((4, 12)));
+        assert_eq!(found(&four, 11, &Config::default()), None);
+        assert_eq!(found(&four[..3], 12, &Config::default()), None);
+        // whatever is asked for, five bursts and two channels are the least there can be
+        assert_eq!(found(&four[..2], 5, &cfg(5, 2)), Some((2, 5)));
+        assert_eq!(found(&four[..2], 4, &cfg(1, 1)), None);
+        assert_eq!(found(&four[..1], 12, &cfg(1, 1)), None);
+        // more bursts than are looked at: the first of them are, up to the last place
+        assert_eq!(found(&four, MAX_BURSTS + 5, &Config::default()), Some((4, MAX_BURSTS as u16)));
+    }
+
+    #[test]
+    fn two_bursts_are_on_one_channel_up_to_twice_the_tolerance_apart() {
+        let cfg = Config { freq_tol_hz: 100, min_channels: 2, ..Config::default() };
+        let channels = |apart: u64| {
+            let (a, b) = (868_000_000, 869_000_000);
+            detect_hopper(&round(&[a, b, a + apart, b + apart], 12), &cfg).map(|h| h.distinct_channels)
+        };
+        assert_eq!((channels(200), channels(201)), (Some(2), Some(4)));
+        // a burst half way between two channels is counted to the lower
+        assert_eq!((nearest(&[100, 200], 150), nearest(&[100, 200], 151)), (0, 1));
+    }
+
+    #[test]
+    fn gaps_of_fifty_microseconds_or_less_carry_no_timing() {
+        assert_eq!(interval(&with_gaps(&[1_000, 10, 1_000, 50, 1_000, 1_000]), 150), Some((1_000, 100)));
+        assert_eq!(interval(&with_gaps(&[60, 50, 60, 60, 60]), 150), Some((60, 100)));
+        assert_eq!(interval(&with_gaps(&[51; 4]), 150), Some((51, 100)));
+        assert_eq!(interval(&with_gaps(&[50; 4]), 150), None);
+        // and an interval the result cannot hold is none
+        let longest = u32::MAX as u64;
+        assert_eq!(interval(&with_gaps(&[longest; 4]), 150), Some((u32::MAX, 100)));
+        assert_eq!(interval(&with_gaps(&[longest + 1; 4]), 150), None);
+    }
+
+    #[test]
+    fn the_interval_is_the_mean_of_the_gaps_up_to_a_quarter_above_the_shortest() {
+        assert_eq!(interval(&with_gaps(&[1_000, 1_250, 1_000, 1_250]), 150), Some((1_125, 100)));
+        // 1,251 is not one of them, and is no multiple of 1,000 either
+        assert_eq!(interval(&with_gaps(&[1_000, 1_251, 1_000, 1_251]), 150), None);
+    }
+
+    #[test]
+    fn a_gap_fits_a_multiple_up_to_the_allowance_and_not_beyond() {
+        // three gaps of 1,000 and one other: all fit, or three in four do, which is too few
+        let fits = |gap: u64, tol: u32| interval(&with_gaps(&[1_000, 1_000, 1_000, gap]), tol);
+        let whole = Some((1_000, 100));
+        assert_eq!(fits(1_900, 150), whole, "the nearest multiple is the one above");
+        // 100 of tolerance and a 64th of 2,000
+        assert_eq!((fits(2_131, 100), fits(2_132, 100)), (whole, None));
+        assert_eq!((fits(1_869, 100), fits(1_868, 100)), (whole, None));
+        // never more than a quarter of the interval, however many are missing
+        assert_eq!((fits(40_250, 100), fits(40_251, 100)), (whole, None));
+        assert_eq!((fits(2_250, 5_000), fits(2_251, 5_000)), (whole, None));
+    }
+
+    #[test]
+    fn four_gaps_in_five_must_fit_and_one_in_four_be_the_interval_itself() {
+        let at = |gaps: &[u64]| interval(&with_gaps(gaps), 100);
+        assert_eq!(at(&[1_000; 3]), None, "three gaps are too few");
+        assert_eq!(at(&[1_000; 4]), Some((1_000, 100)));
+        assert_eq!(at(&[1_000, 1_000, 1_000, 1_000, 1_500]), Some((1_000, 80)));
+        assert_eq!(at(&[1_000, 1_000, 1_000, 1_500]), None);
+        assert_eq!(at(&[1_000, 2_000, 2_000, 2_000]), Some((1_000, 100)));
+        assert_eq!(at(&[1_000, 2_000, 2_000, 2_000, 1_000, 2_000, 2_000, 2_000]), Some((1_000, 100)));
+        assert_eq!(at(&[1_000, 2_000, 2_000, 2_000, 2_000]), None, "a lone short gap is not the interval");
+    }
+
+    #[test]
+    fn the_channels_lie_on_a_grid_up_to_the_allowance_and_not_beyond() {
+        let half = 500_000;
+        assert_eq!(grid_spacing(&[0, half, 1_490_000], 100_000), Some(500_000), "the nearest multiple is the one above");
+        // 1,000 of tolerance and a 64th of two spacings
+        assert_eq!(grid_spacing(&[0, half, half + 1_016_625], 1_000), Some(500_000));
+        assert_eq!(grid_spacing(&[0, half, half + 1_016_626], 1_000), None);
+        // it is the distances that count, not where the band lies
+        assert_eq!(grid_spacing(&[1_000_000, 1_500_000, 2_007_812], 0), Some(500_000));
+        assert_eq!(grid_spacing(&[1_000_000, 1_500_000, 2_007_813], 0), None);
+        // no spacing, and one the result cannot hold
+        assert_eq!((grid_spacing(&[5], 0), grid_spacing(&[5, 5], 0)), (None, None));
+        assert_eq!(grid_spacing(&[0, u32::MAX as u64], 0), Some(u32::MAX));
+        assert_eq!(grid_spacing(&[0, u32::MAX as u64 + 1], 0), None);
+    }
 }

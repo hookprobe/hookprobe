@@ -741,4 +741,43 @@ mod tests {
         let grows_by = core::mem::size_of::<Unit<65>>() - core::mem::size_of::<Unit<64>>();
         assert_eq!(grows_by, slot);
     }
+
+    /// A record with a list of bursts spends as much of the rate as any other.
+    #[test]
+    fn a_list_of_bursts_is_held_to_the_rate_and_takes_a_number() {
+        let cfg = Config { key_ref: 7, max_record: 320, rate_per_s: 1, burst: 3, heartbeat_period_us: 60_000_000, health_period_us: 60_000_000, bursts_per_record: 2 };
+        let firmware = Firmware { version: 1, version_counter: 1, measurement: [0; MEASUREMENT_LEN] };
+        let time = |mono_us| UnitTime { mono_us, wall_us: Some(1), uncertainty_us: Some(1), source: TimeSource::Sntp };
+        let mut unit = Unit::<8>::new(cfg, firmware, 1, Reason::PowerOn, 0).unwrap();
+        assert!(!unit.linked());
+        unit.link_up();
+        assert!(unit.linked());
+        let mut out = [0u8; MAX_RECORD];
+        for (seq, kind) in [(0, Kind::Boot), (1, Kind::Heartbeat)] {
+            assert_eq!(unit.next_seq(), seq);
+            assert!(matches!(unit.poll(time(1_000), &mut out), Poll::Record { kind: k, seq: s, .. } if (k, s) == (kind, seq)));
+        }
+        for n in 0..6 {
+            let burst = Observation {
+                gain: 1,
+                uncertainty_cdb: 0,
+                centre_khz: 868_250,
+                width_khz: 200,
+                window_us: 2_000,
+                value_cdb: -6_000,
+                unit: sensor_ingest::Unit::CentiDbm,
+                detail: Detail::Burst { offset_us: 300, duration_us: 1_000 },
+            };
+            assert_eq!(unit.observe(time(1_000 + n * 4_000), &burst), Observed::Held);
+        }
+        // three records at once were allowed and two have gone: one list, and no more
+        assert!(matches!(unit.poll(time(30_000), &mut out), Poll::Record { kind: Kind::Observation, seq: 2, .. }));
+        assert_eq!((unit.stats().lists_sent, unit.buffered(), unit.next_seq()), (1, 4, 3));
+        assert_eq!(unit.poll(time(30_000), &mut out), Poll::Idle);
+        // one more for each second after that
+        assert!(matches!(unit.poll(time(1_100_000), &mut out), Poll::Record { seq: 3, .. }));
+        assert_eq!(unit.poll(time(1_100_000), &mut out), Poll::Idle);
+        unit.link_down();
+        assert!(!unit.linked());
+    }
 }

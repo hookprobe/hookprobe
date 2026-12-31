@@ -339,3 +339,24 @@ fn what_is_said_is_a_low_candidate_that_names_no_one_and_alerts_nothing() {
     let before = core::mem::size_of::<Watch<2, 4>>();
     assert!(before < 400, "{before}");
 }
+
+/// The passes are kept in a ring. Every length of it has to fill and to let go again.
+#[test]
+fn a_memory_of_any_length_fills_and_empties() {
+    for passes in 1..=8 {
+        let cfg = Config { passes, needed: passes };
+        let mut w = watch(cfg);
+        assert_eq!(w.config(), cfg);
+        for n in 1..passes {
+            assert_eq!(pass(&mut w, &[other(1)]), [], "pass {n} of {passes}");
+        }
+        assert_eq!(pass(&mut w, &[other(1)]), [said(0, passes, passes, 1, 1)], "{passes}");
+        assert!(w.stands(0));
+        // it is over when the last pass that saw it is out of the memory
+        for n in 1..passes {
+            assert_eq!(pass(&mut w, &[]), [], "quiet pass {n} of {passes}");
+        }
+        assert_eq!(pass(&mut w, &[]).len(), 1, "{passes}");
+        assert!(!w.stands(0));
+    }
+}
