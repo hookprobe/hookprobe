@@ -429,7 +429,12 @@ fn begin_inner(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<B
     let size: u64 = form_get(body, "size", b1).and_then(|v| v.parse().ok()).ok_or("size")?;
     let sha = form_get(body, "sha256", b2).and_then(hex32).ok_or("sha256")?;
     let key = form_get(body, "owner_key", b3).unwrap_or("");
-    if artstore::key_for(ty).is_none() {
+    // An OS image carries its own boot signature (`otaimg::check`), and only the enrolled owner's envelope starts its
+    // installation: it needs a key of the owner (or the vendor's), not the key of the data packs.
+    if os && crate::policysig::config_key().is_none() {
+        return Err("no owner key on this device: enrol one before an update over the network");
+    }
+    if !os && artstore::key_for(ty).is_none() {
         return Err("no operator key in this image: unsigned packs are never accepted over the network");
     }
     // ADR 0059: while an HQCFG1 bundle is in force its sections win over the per-file WAN / Wi-Fi / POLICY — a
@@ -1371,6 +1376,21 @@ pub fn selftest() -> bool {
     let rbt = rb_none && act4 && rb_wrong && rb_ok && rb_json && labels;
     // design heqk-sealed-config-live-apply step 3: a configuration upload is staged in RAM only and sealed at rest
     let cfg = cfg_selftest(&c, &mut auth, &kp, &mut seq);
+    // a device without a vendor key: the owner's key is enough for an OS image, not for a data pack; no key: neither
+    end();
+    crate::policysig::selftest_key(None);
+    let no_vendor = crate::policysig::key().is_none();
+    let mut os_key = [true; 3];
+    if cfg!(feature = "p15-write") && no_vendor {
+        let mut ask = |ty: &str| {
+            seq += 1;
+            begin(&c, f!("type={}&size=600&sha256={}&owner_key={}&seq={}", ty, shex, k, seq), &mut auth).err().unwrap_or("accepted")
+        };
+        os_key[0] = ask("os_image") == "size";
+        os_key[1] = ask("devices").starts_with("no operator key");
+        crate::anchor::install_owner(None, 0);
+        os_key[2] = ask("os_image").starts_with("no owner key") && ask("devices").starts_with("no operator key");
+    }
     // clean up: nothing of the test survives into the running image
     artstore::clear_cfg_seal();
     end();
@@ -1384,12 +1404,12 @@ pub fn selftest() -> bool {
     crate::ownerjournal::clear();
     crate::anchor::install_owner(saved_owner.0, saved_owner.1);
     crate::mgmtenv::test_reset();
-    let pass = bad_type && too_big && reauth && out_of_order && chunks_ok && early && fin && staged_only && act && audited && rollback && cross && tampered && foreign && rbt && cfg.iter().all(|&x| x);
+    let pass = bad_type && too_big && reauth && out_of_order && chunks_ok && early && fin && staged_only && act && audited && rollback && cross && tampered && foreign && rbt && cfg.iter().all(|&x| x) && os_key == [true; 3];
     arch_aarch64::_print(format_args!(
-        " [P-upload] {} — ADR 0056 signed data-pack upload (begin/chunk/finish/activate over the owner session): unknown type / oversize / wrong owner key refused={} out-of-order chunk refused={} chunks staged={} activate before finish refused={} finish = sha256 + the module's own verifier (gen 3)={} nothing applied until activate={} activate (R6 = D: owner token alone refused, envelope for another generation refused, the owner's envelope activates): store A/B + live reload (device quarantined)={} durable journal audit record={} older generation refused (anti-rollback)={} cross-type pack refused={} tampered byte refused={} foreign Origin refused={} rollback_to = what rollback accepts, refused labelled refused={:?} config upload: staging sectors unchanged + no secret on disk={} sealed at rest, audit = ciphertext digest={} no device key: secret refused for persistence={} no device key: non-secret stored signed={} a config bundle is handed to the live engine (policy-only: applies live, no reboot, auto-commit; management binding: live + owner confirm)={} no device key: a secret-bearing bundle applies live RAM-only (at_rest volatile_ram_only, nothing on disk, manifest untouched)={}\n",
+        " [P-upload] {} — ADR 0056 signed data-pack upload (begin/chunk/finish/activate over the owner session): unknown type / oversize / wrong owner key refused={} out-of-order chunk refused={} chunks staged={} activate before finish refused={} finish = sha256 + the module's own verifier (gen 3)={} nothing applied until activate={} activate (R6 = D: owner token alone refused, envelope for another generation refused, the owner's envelope activates): store A/B + live reload (device quarantined)={} durable journal audit record={} older generation refused (anti-rollback)={} cross-type pack refused={} tampered byte refused={} foreign Origin refused={} rollback_to = what rollback accepts, refused labelled refused={:?} config upload: staging sectors unchanged + no secret on disk={} sealed at rest, audit = ciphertext digest={} no device key: secret refused for persistence={} no device key: non-secret stored signed={} a config bundle is handed to the live engine (policy-only: applies live, no reboot, auto-commit; management binding: live + owner confirm)={} no device key: a secret-bearing bundle applies live RAM-only (at_rest volatile_ram_only, nothing on disk, manifest untouched)={} without a vendor key (none here={}): OS image taken with the owner key, data pack refused, neither without a key={:?}\n",
         if pass { "PASS" } else { "FAIL" }, bad_type && too_big && reauth, out_of_order, chunks_ok, early, fin, staged_only, act, audited, rollback, cross, tampered, foreign,
         [rb_none, act4, rb_wrong, rb_ok, rb_json, labels],
-        cfg[0], cfg[1], cfg[2], cfg[3], cfg[4], cfg[5]
+        cfg[0], cfg[1], cfg[2], cfg[3], cfg[4], cfg[5], no_vendor, os_key
     ));
     pass
 }

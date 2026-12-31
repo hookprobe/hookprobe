@@ -4635,7 +4635,7 @@ fn cm5_p10_probe() {
                                             kprint!(" [AP-STORE] artifact store + upload staging: LBA {}..{} (DataVolume), eMMC data clock {} kHz, multi-block reads {}{}\n", lo, hi,
                                                 unsafe { (*core::ptr::addr_of!(ART_DEV)).as_ref().map_or(0, |e| e.sdclk_hz() / 1000) },
                                                 if unsafe { (*core::ptr::addr_of!(ART_DEV)).as_ref().map_or(false, |e| e.multi_read()) } { "on" } else { "off (single-block)" },
-                                                if policysig::key().is_some() { "" } else { " — no operator key in this image: uploads refused" });
+                                                if policysig::key().is_some() { "" } else { " — no operator key in this image: data packs refused" });
                                         }
                                     }
                                 }
