@@ -12,7 +12,7 @@ const WHY: Record<string, string> = {
   'scan.confirmed.ip': 'This address probed many ports without ever completing a connection: the device\'s own confirmed-scan rule. It is a source address, not a known device, and a scan\'s source can be forged, so the hold is short and ends by itself.',
   'scan.confirmed': 'This device on your network probed many ports without completing a connection, which is typical of an infected device. Isolating it keeps DHCP and DNS working and ends by itself.',
 };
-const ACTION: Record<string, string> = { hold_ip: 'Hold all traffic from', isolate_device: 'Isolate the device' };
+const ACTION: Record<string, string> = { hold_ip: 'Hold internet traffic of', isolate_device: 'Isolate the device' };
 const mins = (s: number) => (s >= 3600 && s % 3600 === 0 ? `${s / 3600} h` : `${Math.round(s / 60)} min`);
 
 const ProposalPanel: Component<{ ip: string; incidentId: string }> = (props) => {

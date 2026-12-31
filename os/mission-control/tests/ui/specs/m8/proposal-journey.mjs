@@ -21,7 +21,7 @@ export default async function (t) {
   await go('/investigate/queue', 3000);
   await page.locator('.inv-q-item', { hasText: `${SCAN} · ` }).first().click();
   await page.waitForTimeout(1500);
-  ok(await seen(page.locator('.proposal-what', { hasText: `Hold all traffic from ${SCAN}` }), 15000), 'Mission Control computes the proposal from the device\'s detections');
+  ok(await seen(page.locator('.proposal-what', { hasText: `Hold internet traffic of ${SCAN}` }), 15000), 'Mission Control computes the proposal from the device\'s detections');
   await t.shot('proposal');
 
   t.at = 'approve for 1 min';
