@@ -832,8 +832,18 @@ the erased device used was readable. The test now does this after every second c
 
 Tried with two devices of the home together, with places that only these two used, and with one that scans; the power cut after 19 different numbers of steps each. With the keys that are left, nothing that only
 they used can be read in any page that was ever written, they are in no graph after the next start, and the others keep every place and every edge.
-*Limits:* the cipher of this test is not a real one (the Conductor's own test has one, and cuts at every write). The kernel's half of the keys is built since 2026-12-31 for the bench only (#3399, `os/kernel/kernel/src/hsdekeys.rs`); nothing calls it outside of its test. The note is not built. A round takes up to 14 days and a request
+*Limits:* the cipher of this test is not a real one (the Conductor's own test has one, and cuts at every write). The kernel's half of the keys is built since 2026-12-31 for the bench only (#3399, `os/kernel/kernel/src/hsdekeys.rs`); nothing calls it outside of its test. A round takes up to 14 days and a request
 waits for the next one, so a device is out of view at once and **no longer readable by the device within 28 days.**
+
+**The note, and all parts together** (2026-12-31, on a host). `neuro_core::leave` is the note: who asked and when, who goes in the round under way, 2,048 bytes, room for 120 devices. It lies on the disk twice. Two rules came out of its tests:
+- **The place to write first is the one that nobody needs.** With a fixed order, two power cuts one after the other can tear both.
+- **After a start, two places that differ are written once more.** Otherwise a device that is done stays in the second one.
+
+A note that cannot be read is never "nobody asked": the store then shows nothing until the owner has said it again.
+
+`os/neuro/graph-refill-check/tests/leave.rs` runs the Conductor's keeper with the table of place numbers and this note, on the Conductor's disk for tests, with a real cipher. Two devices are erased, the second one a day after the first, so in a round of its own. The power goes at each
+of the 333 writes of three weeks, in two ways, and up to twice more soon after: 1,909 cuts. After each, no key that is left opens anything about the two in any page of the log or a chapter that was ever written, the note's two places have forgotten them, and no event of the others is missing or without its name.
+*Not in it:* the kernel's feed and a real disk; old blocks of the note itself, which the kernel has to seal under a key that the round changes; the table "number, hardware address", whose row has to go as well.
 
 ### A6.3b · K-NIR's answer to "Follow the packet" (2026-12-29; A7 is withdrawn)
 

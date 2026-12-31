@@ -13,3 +13,5 @@ publish = false
 hsde-query = { path = "../../conductor/hsde-query" }
 hsde-store = { path = "../../conductor/hsde-store" }
 neuro-core = { path = "../neuro-core", features = ["graphtab"] }
+# The Conductor's tools for tests (hsde-store/tests/world) seal with it.
+chacha20poly1305 = { version = "0.10.1", default-features = false }
