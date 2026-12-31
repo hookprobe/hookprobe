@@ -3,7 +3,8 @@
 // docs/design/follow-the-packet.md, section 3.7): 256 connections, 256 detections, 200 devices.
 //  - the list draws its newest 50 and says how many there are; a row that stays is moved, not drawn again;
 //  - an open trace keeps its boxes and the operator's choice while its numbers change;
-//  - the page does not grow, answer after answer, and every request is a GET.
+//  - the page does not grow, answer after answer, and every request is a GET;
+//  - the live stream makes the page read the list only for a detection it does not hold, and at most once a second.
 // What an answer costs in time is measured by tests/ui/measure-trace.mjs and is not held here: a time limit
 // fails on a busy machine. These checks hold why the cost is small, and they do not depend on the clock.
 export default async function (t) {
@@ -20,20 +21,23 @@ export default async function (t) {
   // their rows, and 8 detections are new. Connection 0 never ends: it is the trace that is opened below.
   const now = Math.floor(Date.now() / 1000), DEVICES = 200, FLOWS = 256, DETS = 256;
   const ip = (i) => `10.99.${Math.floor(i / 250)}.${2 + (i % 250)}`;
-  const gen = new Array(FLOWS).fill(0), asked = [], answers = { flows: 0, dets: 0 };
+  const gen = new Array(FLOWS).fill(0), asked = [], answers = { flows: 0, dets: 0, engines: 0 };
+  let detsDown = false;
   let tick = 0, newest = 1000;
   const move = () => { tick++; newest += 8; for (let k = 0; k < 16; k++) gen[1 + ((tick * 16 + k) % (FLOWS - 1))]++; };
   const flows = () => Array.from({ length: FLOWS }, (_, i) => ({ id: `flow:heqk:${i}:${gen[i]}`, ts: now - 900 + i, src_ip: ip(i % DEVICES), src_port: 40000 + i,
     dst_ip: `203.0.113.${1 + (i % 200)}`, dst_port: i % 3 ? 443 : 53, proto: i % 3 ? 'tcp' : 'udp', conn_state: 'active', orig_bytes: 1024 * (1 + tick), resp_bytes: i % 5 ? 2048 * (1 + tick) : 0 }));
   const dets = () => Array.from({ length: DETS }, (_, k) => { const n = newest - k; return { id: `det:heqk:${n}`, ts: now - 300 + (n - 1000), rule_id: 1200113, rule_msg: 'Port scan (DROP, framedrop)',
     category: 'port_scan', severity: 2, mitre: 'T1046', src_ip: ip(n % DEVICES), dst_ip: '10.99.0.1', dst_port: n, confidence: 0.9 }; });
-  await page.addInitScript(() => { window.EventSource = class extends EventTarget { static CLOSED = 2; readyState = 1; close() {} }; });
+  // The page's one live stream, which the spec speaks through (below).
+  await page.addInitScript(() => { window.EventSource = class extends EventTarget { static CLOSED = 2; readyState = 1; constructor() { super(); window.__stream = this; } close() {} }; });
   await page.route('**/api/**', (r) => {
     const p = new URL(r.request().url()).pathname;
     asked.push(`${r.request().method()} ${p}`);
     if (p === '/api/health') return r.fulfill(json({ substrate: 'heqk', mode: 'standalone', capabilities: ['ids'], hosts_active: DEVICES, detections: DETS, detections_cap: DETS }));
     if (p === '/api/flows') { answers.flows++; return r.fulfill(json({ flows: flows(), count: FLOWS })); }
-    if (p === '/api/detections') { answers.dets++; return r.fulfill(json({ detections: dets(), count: DETS })); }
+    if (p === '/api/detections') { answers.dets++; return detsDown ? r.fulfill(json({}, 503)) : r.fulfill(json({ detections: dets(), count: DETS })); }
+    if (p === '/api/engines') { answers.engines++; return r.fulfill(json({ engines: [] })); }
     if (p === '/api/devices') return r.fulfill(json({ count: DEVICES, devices: Array.from({ length: DEVICES }, (_, i) => ({ id: `d${i}`, ip: ip(i), mac: null, first_seen: now - 9000, last_seen: now, hostname: `device-${i}` })) }));
     if (p === '/api/incidents') return r.fulfill(json({ count: 0, incidents: [] }));
     if (p === '/api/network') return r.fulfill(json({ available: true, wan: { up: true, mode: 'dhcp', ip: '192.0.2.44', gateway: '192.0.2.1', vlan: 0, clients: DEVICES }, lan: { ip: '10.99.0.1', prefix: 16, cidr: '10.99.0.0/16' } }));
@@ -63,6 +67,30 @@ export default async function (t) {
   ok(await until(() => document.querySelectorAll('.tr-rows tbody tr')[8]?.dataset.kept === '1') && await listed() && await rows.count() === 50, 'full lists: 8 new detections move a row that stays down by 8, and do not draw it again');
   for (let i = 0; i < 10; i++) await poll();
   ok(await listed() && await rows.count() === 50 && await size() === start && !(await page.locator('.tr-rows [data-kept]').count()), `full lists: after 10 more answers the list is as long and the page as large as before (${start}, ${await size()})`);
+
+  // heqk's stream speaks with every score sample, and each time it names its newest five detections, new or not
+  // (`sample_qsecbit` and `render_update`, mcstate.rs). A poll asks for connections and detections together, so a
+  // read of the detections that no poll asked for came from the stream.
+  t.at = 'full lists: the live stream';
+  const counts = () => [answers.flows, answers.dets, answers.engines].join();
+  const reads = async () => { for (let c = ''; c !== counts();) { c = counts(); await page.waitForTimeout(150); } return answers.dets - answers.flows; };
+  const say = (times = 1) => page.evaluate(([data, n]) => { for (let i = 0; i < n; i++) window.__stream.dispatchEvent(new MessageEvent('update', { data })); },
+    [JSON.stringify({ detections: dets().slice(0, 5), incidents: [], qsecbit: [] }), times]);
+  const more = async (from, by) => { for (let w = 0; w < 40 && await reads() < from + by; w++) await page.waitForTimeout(100); return await reads() - from; };
+  let had = await reads(), engines = answers.engines;
+  for (let i = 0; i < 5; i++) { await say(); await page.waitForTimeout(250); }
+  ok(await reads() === had && answers.engines === engines + 1, `live stream: it repeats what the list holds, five times; the list is not read again, and the engines once (${await reads() - had}, ${answers.engines - engines})`);
+  move(); await say();
+  ok(await more(had, 1) === 1 && await listed(), 'live stream: it names a new detection; the list is read once, and shows it');
+  for (let i = 0; i < 12; i++) move();
+  had = await reads(); await say(12);
+  const shown = await listed();
+  await page.waitForTimeout(1300);   // a read for each of the 12 would have come by now
+  const burst = await reads() - had;
+  ok(shown && burst >= 1 && burst <= 2, `live stream: it speaks 12 times at once of new detections; the list is read ${burst} time(s) and shows the newest`);
+  detsDown = true; await poll(); detsDown = false;
+  had = await reads(); await say();
+  ok(await more(had, 1) === 1, 'live stream: a list that could not be read is read again when the stream speaks, new or not');
 
   t.at = 'full lists: a trace';
   await go('/investigate/trace/?id=flow:heqk:0:0', 300);

@@ -22,6 +22,7 @@ import {
   fetchJson, openStream, parseStreamPayload, severityLabel, formatTime, mitreName, mitreTactic,
   type DetectionRow, type DetectionsResponse,
 } from './api';
+import { atMostEvery, namesNew } from './timing';
 
 export type LiveStatus = 'loading' | 'live' | 'error';
 
@@ -77,6 +78,12 @@ async function refetchEngines(): Promise<void> {
   }
 }
 
+/** The list is read at most this often, however fast the stream speaks. */
+const READ_MS = 1_000;
+/** The engines hold one count that no detection moves (Shield DNS). When the stream names nothing new they are read
+ *  at most this often: as often as the incident list (`investigateLive.ts`). */
+const ENGINES_MS = 5_000;
+
 let started = false;
 
 /** Call once from `DetectApp`'s `onMount`. Idempotent — a second call is a no-op. */
@@ -89,16 +96,22 @@ export function startDetectLive(): void {
 
   try {
     const es = openStream();
+    // heqk's `update` comes with every score sample and always carries its newest five detections, new or not
+    // (`sample_qsecbit` and `render_update`, mcstate.rs). Read as "something is new" it made every open page read
+    // the whole list and the engines again with each sample, and under attack with each detection.
+    const read = atMostEvery(READ_MS, () => {
+      void refetchDetections();
+      void refetchEngines(); // a new detection likely bumped an engine's own hit count too
+    });
+    const enginesOnly = atMostEvery(ENGINES_MS, () => void refetchEngines());
     es.addEventListener('update', (ev) => {
       const message = ev as MessageEvent<string>;
-      const payload = parseStreamPayload(message.data);
-      // The streamed detection row is narrower than `DetectionRow` (no rule_id/mitre/dst_port) —
-      // re-fetch the authoritative list rather than trust the partial row (same pattern
-      // `store/live.ts`'s `applyIncidents` uses).
-      if (payload?.detections && payload.detections.length > 0) {
-        void refetchDetections();
-        void refetchEngines(); // a new detection likely bumped an engine's own hit count too
-      }
+      const named = parseStreamPayload(message.data)?.detections;
+      if (!named?.length) return;
+      // The streamed row is narrower than `DetectionRow`, so the list is read again and the row is not trusted.
+      // A list that could not be read is read again in any case: the stream is how it recovers.
+      if (detectStatus() !== 'live' || namesNew(detections(), named)) read();
+      else enginesOnly();
     });
     es.onerror = () => {
       /* EventSource auto-reconnects; nothing to do here except not throw on every retry */
