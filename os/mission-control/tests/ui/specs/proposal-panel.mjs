@@ -49,7 +49,7 @@ export default async function (t) {
   t.at = 'scanner incident';
   await go('/investigate/queue', 2500);
   const panel = page.locator('section.inv-plan[data-proposal]');
-  ok(await seen(page.locator('.proposal-what', { hasText: `Hold all traffic from ${SCAN}` }), 8000), 'a confirmed scan proposes holding the source address');
+  ok(await seen(page.locator('.proposal-what', { hasText: `Hold internet traffic of ${SCAN}` }), 8000), 'a confirmed scan proposes holding the source address');
   ok(await vis(page.locator('.inv-plan-step', { hasText: 'scan.confirmed.ip (rules 2)' })), 'the rule and rule-table version are shown');
   ok(/^[0-9a-f]{32}$/.test(await panel.first().getAttribute('data-proposal')), 'the panel carries the proposal id');
   const ttls = await page.locator('.proposal-approve label').allInnerTexts();

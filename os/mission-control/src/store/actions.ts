@@ -68,7 +68,7 @@ export async function revokeAction(a: ActiveAction): Promise<string> {
 export async function askAndRun(kind: Kind, target: string, ttlS: number): Promise<{ ok: boolean; text: string }> {
   const needsKey = kind === 'isolate' || kind === 'shield_allow' || kind === 'shield_pause';
   const what = { ack: 'Acknowledge', hold_ip: 'Hold the address', isolate: 'Isolate the device', shield_allow: 'Allow through Shield', shield_pause: 'Pause Shield' }[kind];
-  const a = await approve({ title: `${what}?`, body: `${target}${ttlS ? ` · for ${Math.round(ttlS / 60)} min, then it ends by itself` : ''}. Recorded in the audit log.`, confirm: what, reason: {}, ...(needsKey ? { key: {} } : {}) });
+  const a = await approve({ title: `${what}?`, body: `${target}${ttlS ? ` · for ${Math.round(ttlS / 60)} min, then it ends by itself` : ''}. ${kind === 'hold_ip' ? 'It stops this address\'s traffic between your network and the internet. Traffic between two devices in your network goes on. ' : ''}Recorded in the audit log.`, confirm: what, reason: {}, ...(needsKey ? { key: {} } : {}) });
   if (!a) return { ok: false, text: 'Cancelled.' };
   const r = await runAction(kind, target, ttlS, a.reason, needsKey ? a.key : undefined);
   return { ok: r.ok, text: r.ok ? (ttlS ? `Done: it ends by itself in ${Math.round(ttlS / 60)} min.` : 'Done.') : refusal(r) };
