@@ -10,6 +10,7 @@ import { setDeviceCapabilities, setBuildGrants, buildGrantsOf } from './capabili
 import { setWifiDriver, parseWifiDriver, setWifiSelfHeal, parseWifiSelfHeal } from './wifiDriver';
 import { setDeviceCert, parseDeviceCert } from './deviceCert';
 import { setLanRelay, parseLanRelay } from './lanRelay';
+import { setInspection, parseInspection } from './inspection';
 import { setDeviceHealth, parseDeviceHealth, setDeviceHardware, parseDeviceHardware } from './deviceHealth';
 
 const MODES: readonly DeployMode[] = ['standalone', 'cloud-linked', 'self-hosted'];
@@ -44,6 +45,8 @@ interface Health {
   tls?: unknown;
   /** Traffic between the device's own clients (store/lanRelay.ts). */
   lan_relay?: unknown;
+  /** The inspection counters (store/inspection.ts). */
+  inspection?: unknown;
   wan?: { up: boolean; ip: string; mode: string; ipv6: boolean; clients: number; pkts_out: number; pkts_in: number; dns_inspected: number; dns_blocked?: number; blocklist?: number };
 }
 
@@ -61,6 +64,7 @@ async function readHealth(): Promise<'ok' | 'absent' | 'error'> {
     setDeviceCert(parseDeviceCert(h.tls));
     setDeviceHealth(parseDeviceHealth(h));
     setLanRelay(parseLanRelay(h.lan_relay));
+    setInspection(parseInspection(h.inspection));
     if (h.mode && (MODES as readonly string[]).includes(h.mode)) setDeployMode(h.mode as DeployMode);
     if (typeof h.hosts_active === 'number' && typeof h.detections_cap === 'number') {
       setDeviceStats({
