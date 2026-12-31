@@ -255,7 +255,7 @@ const NetworkLive: Component<{ path?: string }> = (props) => {
                     <p class="net-flag" style={{ margin: 0 }}>Known-bad TLS client: JA4 {t().ioc.map((x) => x.ja4).join(', ')} is on your signed threat-intel list (rule 125).</p>
                   </Show>
                   <Show when={t().bypass.length > 0}>
-                    <p class="net-flag" style={{ margin: 0 }}>Bypassed Shield: connected to {[...new Set(t().bypass.map((x) => x.sni))].join(', ')}, a name Shield blocks (rule 126).</p>
+                    <p class="net-flag" style={{ margin: 0 }}>Went around Shield: tried to reach {[...new Set(t().bypass.map((x) => x.sni))].join(', ')}, a name Shield blocks (rule 126).</p>
                   </Show>
                 </div>
               </Show>
