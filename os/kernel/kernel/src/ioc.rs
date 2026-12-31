@@ -438,7 +438,7 @@ fn seal() {
         }
         V4N = w;
         let v6 = &mut (&mut *core::ptr::addr_of_mut!(V6))[..V6N];
-        v6.sort_unstable_by_key(|a| (a.net, a.len));
+        hal::coldsort::sort_by(v6, |a, b| (a.net, a.len) < (b.net, b.len));
         let mut w = 0;
         for r in 0..v6.len() {
             if w == 0 || (v6[r].net, v6[r].len) != (v6[w - 1].net, v6[w - 1].len) {

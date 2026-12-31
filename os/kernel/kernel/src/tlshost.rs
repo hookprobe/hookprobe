@@ -868,6 +868,7 @@ pub fn provisioned() -> bool {
 }
 static mut PROVISIONED: bool = false;
 
+#[optimize(size)]
 pub fn bring_up<D: hal::BlockDev>(dev: Option<&D>) {
     let mut file = [0u8; CERT_FILE_LEN];
     let have = dev.map_or(CertFile::None, |d| load_cert_file(d, &mut file)) != CertFile::None;

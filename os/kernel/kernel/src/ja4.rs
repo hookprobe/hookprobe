@@ -862,7 +862,7 @@ pub fn hellos() -> u64 {
 pub fn for_each(f: &mut dyn FnMut(&Seen)) {
     let t = unsafe { &*core::ptr::addr_of!(SEEN) };
     let mut idx: [usize; RING] = core::array::from_fn(|i| i);
-    idx.sort_unstable_by_key(|&i| core::cmp::Reverse(t[i].last_ms));
+    hal::coldsort::sort_by(&mut idx, |&a, &b| t[a].last_ms > t[b].last_ms);
     for &i in idx.iter() {
         if t[i].count > 0 {
             f(&t[i]);

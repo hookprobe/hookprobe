@@ -2203,7 +2203,7 @@ pub fn render(out: &mut JsonBuf, epoch: &dyn Fn(u64) -> u64, recent: usize) {
     for (k, x) in idx.iter_mut().enumerate().take(s.ntop) {
         *x = k;
     }
-    idx[..s.ntop].sort_unstable_by(|&a, &b| s.top[b].count.cmp(&s.top[a].count));
+    hal::coldsort::sort_by(&mut idx[..s.ntop], |&a, &b| s.top[a].count > s.top[b].count);
     for (n, &k) in idx[..s.ntop].iter().enumerate() {
         let t = &s.top[k];
         out.raw(if n > 0 { ",{\"name\":" } else { "{\"name\":" });

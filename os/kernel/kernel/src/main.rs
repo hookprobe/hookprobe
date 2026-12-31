@@ -691,6 +691,7 @@ static mut WASMI_ISO_SKS: KStack = KStack([0; KSTACK_SIZE]);
 /// bring-up steps once serial is confirmed.
 #[cfg(feature = "cm5")]
 #[no_mangle]
+#[optimize(size)] // boot, once
 pub extern "C" fn kmain(bootinfo_pa: u64) -> ! {
     arch_aarch64::bootstack::paint(); // before any deep frame: the high-water mark and the canary start here
     let console = arch_aarch64::console();

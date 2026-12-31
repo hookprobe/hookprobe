@@ -552,7 +552,7 @@ impl McState {
                 n += 1;
             }
         }
-        idx[..n].sort_unstable_by(|&a, &b| self.leases[b as usize].last.cmp(&self.leases[a as usize].last));
+        hal::coldsort::sort_by(&mut idx[..n], |&a, &b| self.leases[a as usize].last > self.leases[b as usize].last);
         out.raw("{\"devices\":[");
         let mut k = 0usize;
         for &i in idx[..n].iter().take(limit) {
@@ -943,7 +943,7 @@ impl McState {
             }
         });
         let flows = &mut v[..n];
-        flows.sort_unstable_by(|a, b| b.map(|x| x.last).cmp(&a.map(|x| x.last)));
+        hal::coldsort::sort_by(flows, |a, b| a.map(|x| x.last) > b.map(|x| x.last));
         out.raw("{\"flows\":[");
         let mut k = 0usize;
         for f in flows.iter().take(limit).flatten() {
@@ -1502,7 +1502,7 @@ impl McState {
                     n += 1;
                 }
             }
-            ev[..n].sort_unstable_by_key(|e| e.0);
+            hal::coldsort::sort_by(&mut ev[..n], |a, b| a.0 < b.0);
             for (k, &(t, is_flow, idx)) in ev[..n].iter().enumerate() {
                 let m = out.mark();
                 if k > 0 {

@@ -1096,6 +1096,7 @@ pub mod rct;
 pub mod abslot;
 pub mod policy;
 pub mod lz4;
+pub mod coldsort;
 pub mod x509lite;
 pub mod mdns;
 /// When the Wi-Fi group keys are made new (in the night, and when a device is removed).
