@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { advance, buildJourney, carry, deviceName, docFromDetection, docFromFlow, docFromRefusal, findDetection, fold, follow, isInside, keepFlows, membersOf, moved, parseRefusals, passes, pickRows, refusalId, seenAt, stamp, start, wayOf, type LiveFacts, type PathDoc, type PathEvent, type Play } from '../../src/store/journey.ts';
 import { layout } from '../../src/store/journeyLayout.ts';
-import { NAME_BASIS, named } from '../../src/store/deviceNames.ts';
+import { EARLIER_HOLDER, NAME_BASIS, holderAt, named } from '../../src/store/deviceNames.ts';
 import { sourceText, standIn } from '../../src/store/sourceName.ts';
 import { demos } from '../../src/store/journeyDemo.ts';
 import { ANSWER_MAX, WALK, beginWalk, openable, takeAnswer, tooFar, type Answer, type Walk } from '../../src/store/graphWalk.ts';
@@ -212,6 +212,42 @@ test('a refused connection names the device by its hardware address, not by an a
   assert.deepEqual(rows('10.99.0.23').map((r) => [r.from, r.fromIp, r.fromNow]), [['Office laptop', '10.99.0.7', '10.99.0.23']]);
   assert.deepEqual(rows('10.99.0.7'), [], 'not under the device that has the old address now');
   assert.equal(pickRows({ ...gone, refused: { list: [refusal()], at: T } }, new Map(), { device: '10.99.0.7' }, T).length, 1, 'a device that the list no longer knows: by the address it had');
+});
+
+test('a record is named after a device only when that device had the address then', () => {
+  const lease = { ip: '10.99.0.7', mac: '02:00:00:00:00:51', hostname: 'new-phone', source: 'dhcp', first_seen: T - 600 };
+  assert.deepEqual(holderAt([lease], '10.99.0.7', T - 7200), { earlier: true }, 'older than the lease: whoever had the address before, and no row says who');
+  assert.deepEqual(holderAt([lease], '10.99.0.7', T - 600), { device: lease, earlier: false }, 'the second in which the lease starts is the device\'s');
+  assert.deepEqual(holderAt([lease], '10.99.0.7'), { device: lease, earlier: false }, 'without a time: the device that has the address now');
+  assert.deepEqual(holderAt([lease], '10.99.0.8', T), { device: undefined, earlier: false });
+  // Only a lease can tell. For any other row `first_seen` is the first time the gateway saw the address.
+  const host = { ...lease, source: undefined };
+  assert.equal(holderAt([host], '10.99.0.7', T - 7200).device, host);
+  assert.equal(holderAt([{ ...lease, first_seen: undefined }], '10.99.0.7', T - 7200).earlier, false);
+
+  // The trace page: a detection from before the lease keeps its address and says why; one since then has the name.
+  const f = facts({ devices: [lease] });
+  const old = docFromDetection(det({ ts: T - 7200 }), f).nodes[0], fresh = docFromDetection(det({ ts: T - 60 }), f).nodes[0];
+  assert.deepEqual([old.title, old.kind, Object.fromEntries(old.facts!)], ['10.99.0.7', 'device', { Address: '10.99.0.7', 'Who had it then': EARLIER_HOLDER }]);
+  assert.deepEqual([fresh.title, Object.fromEntries(fresh.facts!)], ['new-phone', { Address: '10.99.0.7', 'Its name': NAME_BASIS.hostname }]);
+  assert.match(EARLIER_HOLDER, /^Not known\./);
+  const rows = pickRows({ ...f, detections: [det({ id: 'det:heqk:1', ts: T - 7200 }), det({ id: 'det:heqk:2', ts: T - 60 })] }, new Map(), {}, T);
+  assert.deepEqual(rows.map((r) => [r.id, r.from]), [['det:heqk:2', 'new-phone'], ['det:heqk:1', '10.99.0.7']], 'the list, too');
+  assert.equal(docFromFlow(flow({ ts: T - 7200 }), f).title, '10.99.0.7 to 203.0.113.9:443', 'a connection that started before the lease');
+  assert.equal(docFromFlow(flow({ ts: T - 60 }), f).title, 'new-phone to 203.0.113.9:443');
+  assert.equal(deviceName('10.99.0.7', f), 'new-phone', 'asked without a time, as the list of devices to choose from asks: the device that has it now');
+
+  // The facts this rests on, in the kernel source, so that a change there is noticed here.
+  const dh = readFileSync(new URL('../../../kernel/arch-aarch64/src/dhcpd.rs', import.meta.url), 'utf8');
+  const mc = readFileSync(new URL('../../../kernel/kernel/src/mcstate.rs', import.meta.url), 'utf8');
+  assert.equal(dh.split('self.leases[i] = Lease {').length - 1, 1, 'a lease is written in one place');
+  assert.ok(dh.includes('self.leases[i] = Lease { used: true, mac: *mac, ip, expires: 0, first: self.now, last: self.now, ..LEASE0 };'), 'and it starts when it is written');
+  assert.ok(dh.includes('ip[3] = pool_base[3].wrapping_add(i as u8);'), 'an address belongs to one slot of the table');
+  assert.doesNotMatch(dh, /fn (restore|load)/, 'the lease table is not kept through a restart');
+  assert.ok(mc.includes('ep(l.first), ep(l.last));'), 'first_seen of a lease row is the start of the lease');
+  assert.ok(mc.includes('\\"source\\":\\"dhcp\\"'), 'a lease row says that it is one');
+  assert.ok(mc.includes('\\"mac\\":null,\\"first_seen\\":{},\\"last_seen\\":{}}}'), 'a row that is no lease has no source');
+  assert.ok(mc.includes('pub fn push_restored(&mut self, ev: &events::Event, epoch_ms: u64)'), 'detections of before a restart are listed again');
 });
 
 test('a join names a port only where the records have one', () => {

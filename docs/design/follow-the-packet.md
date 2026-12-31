@@ -1,6 +1,6 @@
 # Follow the packet: audit, gaps and proposal
 
-- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: sixteen passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375, #3378, #3388, #3401, #3404, #3418), and the seventeenth is the pass of 2026-12-31 on the name of a device. Nothing in `os/kernel` or `os/neuro` is changed.
+- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: seventeen passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375, #3378, #3388, #3401, #3404, #3418, #3422), and the eighteenth is the pass of 2026-12-31 on who had an address. Nothing in `os/kernel` or `os/neuro` is changed.
 - **Date:** 2026-12-29. Written against `main` at `e76ad0221`.
 - **Governs:** the "Follow the packet" page (`/investigate/trace`). It extends [ADR 0089](../adr/0089-evidence-graph-and-service-contracts.md) and does not replace any part of it.
 - **Kernel work:** asked for separately in [follow-the-packet-kernel-request.md](follow-the-packet-kernel-request.md).
@@ -487,6 +487,34 @@ evidence" for a refusal still asks under the address at the last try, and what a
 is not told apart there. The link on Protect is underlined, as the brand draws a link; other links inside text on these pages
 are not, and this pass does not change them. Not tried on a device.
 
+**Eighteenth pass, 2026-12-31:** a record is named after a device only when that device had the address then. Found while checking
+whether Detect and the incident page name a device as the other pages do. They show the address and no name, so nothing is wrong
+there. The trace page did more: it looked up who has the address now and put that name on the record. Read in the kernel source
+(`dhcpd.rs`, `mcstate.rs`):
+
+- An address belongs to one slot of the lease table, and a hardware address keeps its slot. A slot goes to another device only
+  when a new lease is written, and that lease starts then. A lease row of the device list carries this start as `first_seen`.
+- The lease table is not kept through a restart. Afterwards the addresses are given out anew, in the order in which the devices
+  ask, without regard to the address a device had.
+- The detections of before a restart are listed again, at their own times.
+
+So after every restart of the gateway the list held detections whose address has gone to another device since, and the trace page
+named each after that device. The same happens on a busy network when the lease of a device that left is given to a new one.
+
+| Where | Before | Now |
+|---|---|---|
+| A detection or connection older than the lease of the device at its address | The name of that device | The address, and "Who had it then: Not known. The device that has this address now got it after this was recorded." |
+| A detection or connection since the lease started | The name | The name, with what it rests on |
+| The devices to choose from in the list | The name of the device that has the address now | The same: that is what the list offers |
+| Rows of the device list that are no leases | Read by the address | The same: when the gateway first saw an address tells nothing |
+
+What it says and does not say: "not known" is the whole answer. A detection carries an address and no hardware address, so no
+record says which device it was; the same device can have had the address before the restart too, and the page cannot tell. A
+refused connection carries the hardware address and is not touched by this. The rule is in `store/deviceNames.ts` (`holderAt`),
+so another page that names the source of a record can use it; Detect, the incident page, the queue, Home and Intelligence show
+the address only, and this pass does not change them. A hardware address on a detection would let every page name it rightly:
+that is one more wish for the kernel request, not asked yet. Not tried on a device.
+
 **Changed outside the new files:** `obsLive.refetch` takes an optional row limit (default as before) and
 `detectLive` exports its read. Since the thirteenth pass `detectLive` reads the list for the stream only when the stream names something
 new, for every page that uses it, and `timing.ts` has the function that tells. Since the fourteenth pass the Observe page writes no port
@@ -530,17 +558,27 @@ Sixteenth pass (#3418): 875 browser checks and 25 live checks passed in CI, on t
 itself answered with its list of refused connections, which in QEMU has no rows.
 Its new spec has 21 checks. Against the code before, which lists no refusal, its first 3 checks fail and it then stops.
 
-Seventeenth pass, on the build host before its pull request: 148 unit tests and 872 browser checks passed; 10 more need a Python
-package that is missing there and run in CI. The spec of the sixteenth pass has 9 more checks, 30 in all. Against the code before,
-7 of the 9 fail, among them that a refusal stood under the device that has the old address now, and the spec then stops at the
-link that is not there. Alone the spec passed 8 times of 8, four at once.
+Seventeenth pass (#3422): 884 browser checks and 25 live checks passed in CI, on the first run.
+The spec of the sixteenth pass has 9 more checks, 30 in all. Against the code before, 7 of the 9 fail, among them that a refusal
+stood under the device that has the old address now, and the spec then stops at the link that is not there.
+
+**Not caught by these checks:** a unit test of the sixteenth pass passes a filter called `only`, and the factory's rule against
+skipped tests read that as a test that is not run. The rule's own self-test failed from then on, in every pull request that touches
+`tools/`; the pull requests of this page touch none, so theirs stayed green. Another session found it. The factory corrected the
+rule in #3424, and since then a pull request that changes a unit test of Mission Control runs that self-test itself.
+
+Eighteenth pass, on the build host before its pull request: 154 unit tests and 899 browser checks passed; 10 more need a Python
+package that is missing there and run in CI. The new spec `follow-the-packet-earlier` has 8 checks on a made-up device. Against
+the code before, 3 of the 8 fail: the older detection stood under the name of the device that has the address now, in the list
+and in the device's box, and the page did not say that it is not known who had the address. Alone the spec passed 8 times of 8,
+four at once. The factory's self-test for the unit tests of Mission Control passes, 17 of 17.
 
 The live spec passes, 10 of 10, on a stand-in that answers and speaks like the kernel source; CI runs it against heqk on a pull request. No check here or in
 CI has a graph that holds a connection or a question: QEMU feeds it none. So the rows of the sixth, seventh and eighth pass, and the reading of
 `feed.since_s`, are tested with mocked answers only. That `/api/graph` carries `feed.since_s` on heqk is checked by the kernel's own test
 (`mc-e2e.sh`). The two readers of the ninth pass are tested against answers written from the kernel side's description, not against its code.
 
-The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162, the ninth 73 and the tenth 187. The eleventh and the twelfth change no page code; the thirteenth adds 103, the fourteenth 221, the fifteenth 241, the sixteenth 1,137 and the seventeenth 451. The size of the shipping image with them has not been
+The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162, the ninth 73 and the tenth 187. The eleventh and the twelfth change no page code; the thirteenth adds 103, the fourteenth 221, the fifteenth 241, the sixteenth 1,137, the seventeenth 451 and the eighteenth 162. The size of the shipping image with them has not been
 measured here; the kernel build in CI checks it against its limit. **The trace page has not been tried on a CM5.** The network
 history card has, on the incident page, by HomePods: it answered on five of five incidents (#3343).
 
