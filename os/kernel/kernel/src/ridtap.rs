@@ -16,6 +16,8 @@
 use arch_aarch64::ridtap as tap;
 use hal::ridtap::*;
 
+mod made_up;
+
 /// After a fault: a sender that can crash the server must not be able to keep core 0 busy with it.
 const PAUSE_US: u64 = 1_000_000;
 /// The console line, at most this often and only when something was received.
@@ -583,7 +585,10 @@ pub fn selftest() -> bool {
     let us = st().h.us_max;
     let env = environment();
 
-    // 8. no event byte stays in the kernel
+    // 8. ships, aircraft and the navigation module (U-3, U-4, U-5)
+    let recv = made_up::receivers();
+
+    // 9. no event byte stays in the kernel
     let clear = tap::tap().bt.is_clear() && tap::tap().wifi.is_clear() && st().buf.iter().all(|&b| b == 0);
     let us = us.max(st().h.us_max);
 
@@ -593,10 +598,10 @@ pub fn selftest() -> bool {
     (t.bt.queued, t.bt.lost, t.bt.peak) = live.1[0];
     (t.wifi.queued, t.wifi.lost, t.wifi.peak) = live.1[1];
 
-    let pass = replayed && absent && missing && overflow && timeout && fault && after && hook && limit && env && clear;
+    let pass = replayed && absent && missing && overflow && timeout && fault && after && hook && limit && env && recv && clear;
     arch_aarch64::_print(format_args!(
-        " [P-ridtap] {} — bench: made-up scan events through the drivers' calls, the rings and el0-ridtap (rid-ingest): {}/{} replay steps gave exactly their tracks, {} transmitters followed={} | Wi-Fi results told apart: Remote ID / none / refused={} | a missing event is noticed ({}/{} steps right)={} | overflow: {} queued + {} lost of {}, Wi-Fi not pushed out={} | contained: timeout={} fault={}, the next event is read={} | the blocking scan's hook empties the ring={}, and it ends by time={} | R0-4 and U-6 ([P-ridtap-env])={} | no event bytes left in the kernel={} | longest hand-over {} us (QEMU says nothing about the CM5)\n",
-        if pass { "PASS" } else { "FAIL" }, good, handed, last.tracked, replayed, absent, g2, h2, missing, queued, lost, FLOOD, overflow, timeout, fault, after, hook, limit, env, clear, us
+        " [P-ridtap] {} — bench: made-up scan events through the drivers' calls, the rings and el0-ridtap (rid-ingest): {}/{} replay steps gave exactly their tracks, {} transmitters followed={} | Wi-Fi results told apart: Remote ID / none / refused={} | a missing event is noticed ({}/{} steps right)={} | overflow: {} queued + {} lost of {}, Wi-Fi not pushed out={} | contained: timeout={} fault={}, the next event is read={} | the blocking scan's hook empties the ring={}, and it ends by time={} | R0-4 and U-6 ([P-ridtap-env])={} | U-3, U-4 and U-5 ([P-ridtap-recv])={} | no event bytes left in the kernel={} | longest hand-over {} us (QEMU says nothing about the CM5)\n",
+        if pass { "PASS" } else { "FAIL" }, good, handed, last.tracked, replayed, absent, g2, h2, missing, queued, lost, FLOOD, overflow, timeout, fault, after, hook, limit, env, recv, clear, us
     ));
     pass
 }

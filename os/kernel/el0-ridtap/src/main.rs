@@ -8,6 +8,9 @@
 //! watches for our own network names on an address outside our own set (`own_name::Watch`, U-6). Both keep marked places
 //! under the key of the setup, and no address and no foreign name; those too are gone at a reset.
 //!
+//! `receivers` reads ship positions, aircraft positions and a navigation module (U-3, U-4, U-5). Nothing but the kernel's
+//! self-test hands it anything.
+//!
 //! The merged tracks (addresses, serial numbers, positions) stay in this server's .bss, expire there, and are gone at
 //! a reset. What goes back is `hal::ridtap::Rec`: counts. Allocation-free.
 #![no_std]
@@ -43,6 +46,8 @@ fn exit(status: u32, out_len: usize) -> ! {
     wr32(H_OUT_LEN, out_len as u32);
     unsafe { core::arch::asm!("svc #0", in("x8") SYS_EXIT_USER, options(noreturn)) }
 }
+
+mod receivers;
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
@@ -169,6 +174,7 @@ fn read(ing: &mut Ingest<TRACKS>, source: Source, event: &[u8], t_us: u64, sink:
         Source::Hci => ing.on_hci_event(event, t_us, sink),
         Source::Escan => ing.on_escan_result(event, t_us, sink),
         Source::NanFrame => ing.on_nan_action_frame(event, t_us, sink),
+        Source::ShipLine | Source::AirFrame | Source::NavBytes => 0,
     }
 }
 
@@ -218,6 +224,9 @@ pub extern "C" fn _start() -> ! {
         });
         rec.as_expected = same && i == step.expect.len() && found == i;
         found
+    } else if cmd == CMD_EVENT && matches!(source, Source::ShipLine | Source::AirFrame | Source::NavBytes) {
+        receivers::on(source, event, t_us);
+        0
     } else if cmd == CMD_EVENT {
         if let Some(c) = counting() {
             c.note(source, event, t_us);
@@ -234,6 +243,7 @@ pub extern "C" fn _start() -> ! {
     let e = ing.ext_stats();
     rec.ext = [e.joined, e.truncated, e.too_long, e.evicted, e.timed_out, e.forgotten];
     rec.radio = counting().map(|c| c.counts()).unwrap_or_default();
+    rec.decoded = receivers::counts();
     let b = rec.encode();
     for (i, v) in b.iter().enumerate() {
         unsafe { write_volatile((IO + OUT_OFF + i) as *mut u8, *v) };

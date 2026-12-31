@@ -3,6 +3,20 @@
 version = 4
 
 [[package]]
+name = "adsb-decoder"
+version = "0.0.26"
+dependencies = [
+ "track-check",
+]
+
+[[package]]
+name = "ais-decoder"
+version = "0.0.26"
+dependencies = [
+ "track-check",
+]
+
+[[package]]
 name = "boot-abi"
 version = "0.1.0"
 
@@ -14,7 +28,10 @@ version = "0.0.26"
 name = "el0-ridtap"
 version = "0.0.26"
 dependencies = [
+ "adsb-decoder",
+ "ais-decoder",
  "hal",
+ "navigation-health",
  "radio-environment",
  "rid-ingest",
 ]
@@ -35,6 +52,13 @@ name = "hop-detector"
 version = "0.0.26"
 dependencies = [
  "elrs-detector",
+]
+
+[[package]]
+name = "navigation-health"
+version = "0.0.26"
+dependencies = [
+ "sensor-ingest",
 ]
 
 [[package]]
@@ -69,5 +93,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sensor-ingest"
+version = "0.0.26"
+
+[[package]]
 name = "steady-detector"
+version = "0.0.26"
+
+[[package]]
+name = "track-check"
 version = "0.0.26"

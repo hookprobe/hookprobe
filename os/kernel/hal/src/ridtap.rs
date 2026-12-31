@@ -21,6 +21,12 @@ pub enum Source {
     Escan = 2,
     /// One Wi-Fi management frame. No driver delivers these: only the self-test's replay uses it.
     NanFrame = 3,
+    /// One line of text of a receiver for ship positions (backlog U-3). No driver: self-test only.
+    ShipLine = 4,
+    /// One 14-byte frame of a receiver at 1090 MHz (U-4). No driver: self-test only.
+    AirFrame = 5,
+    /// Bytes of a navigation module's serial line, cut anywhere (U-5). No driver: self-test only.
+    NavBytes = 6,
 }
 
 impl Source {
@@ -29,6 +35,9 @@ impl Source {
             1 => Some(Source::Hci),
             2 => Some(Source::Escan),
             3 => Some(Source::NanFrame),
+            4 => Some(Source::ShipLine),
+            5 => Some(Source::AirFrame),
+            6 => Some(Source::NavBytes),
             _ => None,
         }
     }
@@ -415,6 +424,38 @@ impl Radio {
     }
 }
 
+const DECODED_WORDS: usize = 4 + 4 + 6;
+
+/// What the server read from the three sources no driver has yet. Counts and states: no sender, no place.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Decoded {
+    /// Ships: position reports read, lines refused, senders followed, implausible tracks.
+    pub ship: [u16; 4],
+    /// Aircraft: frames read, frames refused, places made from a pair, implausible tracks.
+    pub air: [u16; 4],
+    /// Navigation module: messages read, frames refused, changes said; then what is said now, 0 = nothing yet:
+    /// reception (1 usual, 2 gain and carrier fell, 3 gain fell and carrier rose, 4 other), fix and antenna (1 no, 2 yes).
+    pub nav: [u16; 6],
+}
+
+impl Decoded {
+    fn words(&self) -> [u16; DECODED_WORDS] {
+        let mut w = [0u16; DECODED_WORDS];
+        w[..4].copy_from_slice(&self.ship);
+        w[4..8].copy_from_slice(&self.air);
+        w[8..].copy_from_slice(&self.nav);
+        w
+    }
+
+    fn from_words(w: &[u16; DECODED_WORDS]) -> Decoded {
+        let mut d = Decoded::default();
+        d.ship.copy_from_slice(&w[..4]);
+        d.air.copy_from_slice(&w[4..8]);
+        d.nav.copy_from_slice(&w[8..]);
+        d
+    }
+}
+
 /// The server's answer to one event. Counts only.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rec {
@@ -429,10 +470,12 @@ pub struct Rec {
     pub ext: [u32; 6],
     /// All zero before `CMD_SETUP`.
     pub radio: Radio,
+    pub decoded: Decoded,
 }
 
 const REC_RADIO: usize = 4 + 6 * 4;
-pub const REC_LEN: usize = REC_RADIO + 2 * RADIO_WORDS;
+const REC_DECODED: usize = REC_RADIO + 2 * RADIO_WORDS;
+pub const REC_LEN: usize = REC_DECODED + 2 * DECODED_WORDS;
 
 impl Rec {
     pub fn encode(&self) -> [u8; REC_LEN] {
@@ -446,6 +489,9 @@ impl Rec {
         }
         for (i, v) in self.radio.words().iter().enumerate() {
             b[REC_RADIO + 2 * i..REC_RADIO + 2 + 2 * i].copy_from_slice(&v.to_le_bytes());
+        }
+        for (i, v) in self.decoded.words().iter().enumerate() {
+            b[REC_DECODED + 2 * i..REC_DECODED + 2 + 2 * i].copy_from_slice(&v.to_le_bytes());
         }
         b
     }
@@ -476,7 +522,11 @@ impl Rec {
         if radio.last[0] as usize >= CLASSES {
             return None;
         }
-        Some(Rec { frames: b[0], carried, as_expected: b[2] == 1, tracked: b[3], ext, radio })
+        let mut w = [0u16; DECODED_WORDS];
+        for (i, v) in w.iter_mut().enumerate() {
+            *v = u16::from_le_bytes([b[REC_DECODED + 2 * i], b[REC_DECODED + 1 + 2 * i]]);
+        }
+        Some(Rec { frames: b[0], carried, as_expected: b[2] == 1, tracked: b[3], ext, radio, decoded: Decoded::from_words(&w) })
     }
 }
 
@@ -600,7 +650,7 @@ mod tests {
 
     #[test]
     fn a_record_survives_the_trip_and_a_wrong_one_is_refused() {
-        let r = Rec { frames: 2, carried: Carried::RemoteId, as_expected: true, tracked: 16, ext: [1, 2, 3, 4, 5, u32::MAX], radio: Radio::default() };
+        let r = Rec { frames: 2, carried: Carried::RemoteId, as_expected: true, tracked: 16, ext: [1, 2, 3, 4, 5, u32::MAX], radio: Radio::default(), decoded: Decoded::default() };
         let b = r.encode();
         assert_eq!(Rec::decode(&b), Some(r));
         for (at, bad) in [(1, 6), (2, 2), (3, 17)] {
@@ -677,8 +727,10 @@ mod tests {
         let mut w = [0u16; RADIO_WORDS];
         w.iter_mut().enumerate().for_each(|(i, v)| *v = 0x100 * i as u16 + 3);
         w[8] = 6;
-        let rec = Rec { radio: Radio::from_words(&w), ..Rec::default() };
-        assert_eq!(rec.radio.words(), w);
+        let mut d = [0u16; DECODED_WORDS];
+        d.iter_mut().enumerate().for_each(|(i, v)| *v = 0xFFFF - 0x101 * i as u16);
+        let rec = Rec { radio: Radio::from_words(&w), decoded: Decoded::from_words(&d), ..Rec::default() };
+        assert_eq!((rec.radio.words(), rec.decoded.words()), (w, d));
         assert_eq!(Rec::decode(&rec.encode()), Some(rec));
         w[8] = CLASSES as u16;
         assert_eq!(Rec::decode(&Rec { radio: Radio::from_words(&w), ..Rec::default() }.encode()), None);
