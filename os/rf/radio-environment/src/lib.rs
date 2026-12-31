@@ -614,6 +614,13 @@ mod tests {
         Environment::new(cfg, KEY, 7, 250).unwrap()
     }
 
+    #[test]
+    fn every_class_has_a_name_of_its_own() {
+        let names: std::collections::BTreeSet<&str> = Class::ALL.iter().map(|c| c.name()).collect();
+        assert_eq!(names.len(), CLASSES);
+        assert!(Class::ALL.iter().all(|c| c.name().starts_with(if c.index() < 4 { "bluetooth, " } else { "wi-fi network, " })));
+    }
+
     /// The `n`th made-up address of a class. The two top bits of the last byte are what
     /// tells the kinds of random address apart.
     fn address(class: Class, n: u32) -> (u8, [u8; 6]) {
