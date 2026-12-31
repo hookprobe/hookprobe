@@ -10,11 +10,11 @@
 //! it can be cut off anywhere; after a start [`Round::begin`] goes on with it.
 //!
 //! **What the caller does:**
-//! 1. Seal the log as far as it goes, so that a name which only those who go had in a chapter is also with the others' events that use it.
-//!    Save what waits in the intake, and take nothing of those who go any more. Whatever is saved after [`Round::begin`] has the newer key.
-//! 2. Forget the devices and places in the tables of numbers (`Places::erase`; events of others who go in this round do not count there), so that [`Gone`] knows them. It has to know them until [`Step::Done`], also after a start.
-//!    **Whoever is asked for while a round is under way waits for the next one.**
-//! 3. Leave them out of every chapter that is sealed from then on.
+//! 1. Note on the disk who goes, and delete that only after [`Step::Done`]. **From then on they are in no answer** (`hsde_query::Right::without`) and in no chapter that is
+//!    sealed, and nothing of them is taken any more. Whoever is asked for while a round is under way is out of view too, and waits for the next one.
+//! 2. **First forget them in the table of numbers** (`Places::keep` for the places of all who stay, then `Places::erase`), so that [`Gone`] knows their places. After every start, too.
+//! 3. Only then seal the log as far as it goes, and save what waits in the intake. The other way round is wrong after a power cut: the newer key is there already, so a
+//!    chapter that is sealed before the table forgets could name one of them as the one who brought a place, and the round passes it by.
 //! 4. [`Round::step`] until it is done. At [`Step::Log`] the log still has them: seal its pages, [`crate::log::Log::clear`], save, and ask again.
 //!    The last page can be sealed after one more save, so on a machine where nothing happens a round waits for that.
 //! 5. Stop questions that are under way ([`crate::catalogue`]).

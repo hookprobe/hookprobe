@@ -39,21 +39,28 @@ pub const BY: usize = 3;
 
 /// What the one who asks may see. Filled in by the service for each caller.
 #[derive(Clone, Copy, Debug)]
-pub struct Right {
+pub struct Right<'g> {
     tenant: u16,
     kinds: u8,
     sources: u8,
+    gone: &'g [u32],
 }
 
 fn kinds(of: &[Kind]) -> u8 {
     of.iter().fold(0, |all, k| all | 1 << (*k as u8 - 1))
 }
 
-impl Right {
+impl<'g> Right<'g> {
     /// `sources`: those that write for this tenant only. Their losses are told; a loss does not say whose it was.
-    pub fn new(tenant: u16, of: &[Kind], sources: &[u8]) -> Right {
+    pub fn new(tenant: u16, of: &[Kind], sources: &[u8]) -> Right<'g> {
         let sources = sources.iter().filter(|s| usize::from(**s) < SOURCES).fold(0, |all, s| all | 1u8 << s);
-        Right { tenant, kinds: kinds(of), sources }
+        Right { tenant, kinds: kinds(of), sources, gone: &[] }
+    }
+    /// The same without these devices of the tenant: **those that the owner has erased, from the moment they ask until the round is done**
+    /// ([`hsde_store::round`]). The answer is as if they had never been there; only [`Answer::older_gone`] may still rest on the time of one of
+    /// their events. A device that nobody could name has the number 0 and cannot be erased.
+    pub fn without(self, gone: &'g [u32]) -> Right<'g> {
+        Right { gone, ..self }
     }
 }
 
@@ -348,7 +355,7 @@ struct Now {
 
 /// A question under way.
 pub struct Run<'a> {
-    right: Right,
+    right: Right<'a>,
     from: u64,
     to: u64,
     fit: Fit,
@@ -369,7 +376,7 @@ impl<'a> Run<'a> {
     /// place for each different value of each group; empty without it. `key`: secret, new at each start, so that nobody can
     /// choose addresses that fall on one place.
     #[allow(clippy::too_many_arguments)]
-    pub fn count<'l, E>(source: impl Into<Source<'l, 'a>>, right: Right, which: &Which, how: Count, table: &'a mut [Group], values: &'a mut [Value], key: [u64; 2], pages: u64) -> Result<Run<'a>, Stop<E>> {
+    pub fn count<'l, E>(source: impl Into<Source<'l, 'a>>, right: Right<'a>, which: &Which, how: Count, table: &'a mut [Group], values: &'a mut [Value], key: [u64; 2], pages: u64) -> Result<Run<'a>, Stop<E>> {
         let without = (how.order == Order::Sum && how.sum.is_none()) || (how.order == Order::Distinct && how.distinct.is_none());
         if table.is_empty() || without || how.distinct.is_some() == values.is_empty() {
             return Err(Stop::Question);
@@ -382,7 +389,7 @@ impl<'a> Run<'a> {
     }
 
     /// List the newest events, the newest first.
-    pub fn events<'l, E>(source: impl Into<Source<'l, 'a>>, right: Right, which: &Which, list: &'a mut [Option<Numbered>], pages: u64) -> Result<Run<'a>, Stop<E>> {
+    pub fn events<'l, E>(source: impl Into<Source<'l, 'a>>, right: Right<'a>, which: &Which, list: &'a mut [Option<Numbered>], pages: u64) -> Result<Run<'a>, Stop<E>> {
         if list.is_empty() {
             return Err(Stop::Question);
         }
@@ -398,7 +405,7 @@ impl<'a> Run<'a> {
     /// - The order in which events were stored does not matter, so all A and B of the time must fit into `list`.
     /// - The times are those that the events carry. [`Answer::own_clock`] says how many come from a clock that nothing had set
     ///   right; their distance to others may be wrong.
-    pub fn pairs<'l, E>(source: impl Into<Source<'l, 'a>>, right: Right, first: &Side, then: &Which, within: u64, list: &'a mut [Pair], pages: u64) -> Result<Run<'a>, Stop<E>> {
+    pub fn pairs<'l, E>(source: impl Into<Source<'l, 'a>>, right: Right<'a>, first: &Side, then: &Which, within: u64, list: &'a mut [Pair], pages: u64) -> Result<Run<'a>, Stop<E>> {
         if list.is_empty() || within == 0 || then.from >= then.to {
             return Err(Stop::Question);
         }
@@ -409,7 +416,7 @@ impl<'a> Run<'a> {
         Run::new(source.into(), right, then.from.saturating_sub(within), then.to, fit, rows, pages)
     }
 
-    fn new<E>(source: Source<'_, 'a>, right: Right, from: u64, to: u64, fit: Fit, rows: Rows<'a>, budget: u64) -> Result<Run<'a>, Stop<E>> {
+    fn new<E>(source: Source<'_, 'a>, right: Right<'a>, from: u64, to: u64, fit: Fit, rows: Rows<'a>, budget: u64) -> Result<Run<'a>, Stop<E>> {
         if from >= to {
             return Err(Stop::Question);
         }
@@ -522,7 +529,9 @@ impl<'a> Run<'a> {
     /// The columns that [`Run::event`] looks at.
     fn want(&self) -> Want {
         let and = |w: Want, f: Field| f.column().map_or(w, |c| w.with(c));
-        let tested = self.fit.fields().fold(Want::TIME, and);
+        // a column that is not read has no device in it, so nobody could be left out by it
+        let named = self.fit.fields().chain((!self.right.gone.is_empty()).then_some(Field::Device));
+        let tested = named.fold(Want::TIME, and);
         match &self.rows {
             Rows::Events { .. } => Want::ALL,
             Rows::Groups { how, .. } => how.by.into_iter().flatten().chain(how.sum.map(Field::Body)).chain(how.distinct).fold(tested, and),
@@ -623,7 +632,7 @@ impl<'a> Run<'a> {
         let dated = s.event.clock != Clock::Unknown;
         let first = self.fit.event(s);
         let second = matches!(&self.rows, Rows::Pairs { then, .. } if then.event(s));
-        if !first && !second {
+        if (!first && !second) || self.right.gone.contains(&s.event.device) {
             return Ok(());
         }
         if !dated {
@@ -696,6 +705,7 @@ impl<'a> Run<'a> {
                 Some(true) => self.answer.lost += l.count,
                 Some(false) => {}
             },
+            Note::Many(m, _) | Note::Apart(m, _) if self.right.gone.contains(&m.device) => {}
             Note::Many(m, span) | Note::Apart(m, span) => {
                 let fits = self.fit.many(m) || matches!(&self.rows, Rows::Pairs { then, .. } if then.many(m));
                 if fits && within(span) != Some(false) {

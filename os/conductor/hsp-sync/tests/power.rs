@@ -10,9 +10,9 @@ use served::{big, cfg, entropy, Dir, Served};
 
 /// The work: `a` replaced, `d` (three chunks) and `e` new, `b` removed. What each command said.
 fn work(node: &Served, wait: i64, state: &Dir, folder: &Dir) -> [Result<(), String>; 2] {
-    let stored = node.run_as(1, wait, |s| push(s, &cfg(&state.0), &folder.0, &mut entropy()));
-    let gone = node.run_as(1, wait, |s| remove(s, &cfg(&state.0), "b"));
-    [stored.ok_or("no session".to_string()).and_then(|r| r).map(drop), gone.ok_or("no session".to_string()).and_then(|r| r).map(drop)]
+    let stored = node.run_for(wait, |s| push(s, &cfg(&state.0), &folder.0, &mut entropy()));
+    let gone = node.run_for(wait, |s| remove(s, &cfg(&state.0), "b"));
+    [stored.map(drop), gone.map(drop)]
 }
 
 /// One node, one cut (`set` says where), and everything that must hold afterwards. Whether the power went.
