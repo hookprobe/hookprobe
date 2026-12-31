@@ -141,6 +141,17 @@ def strip(browser, files, dest, old=None):
         page.unlink()
 
 
+def lights(root, ex):
+    """The light of an example, and the light that the film is cut into, where the example names one as `then`.
+    A picture is drawn in one way all through a film, so the two agree on DRAWN."""
+    every = studio.read(os.path.join(root, "brand", "motion.json"))["light"]
+    look, then = every[ex["light"]], every[ex["then"]] if ex.get("then") else None
+    differ = [k for k in DRAWN if then and then[k] != look[k]]
+    if differ:
+        raise SystemExit(f"{ex['name']}: the lights {ex['light']} and {ex['then']} of brand/motion.json do not draw a picture in the same way: {', '.join(differ)}")
+    return look, then
+
+
 def task(root, name, ex, browser, fonts, work):
     """What Blender is told about an example: its length, the colours, the dots, the letters, and the pictures of our logo and of a page."""
     job = {"example": name, "seconds": ex["seconds"], "fps": FPS, "size": SIZE, "colours": paint(root), "dots": channels.load(root)["dots"], "samples": 16, "blur": True, "out": os.path.join(work, "pictures"),
@@ -149,21 +160,15 @@ def task(root, name, ex, browser, fonts, work):
     if ex.get("screens"):
         job["screens"]["page"] = studio.photograph(browser, root, ex, work)[0]
     if ex.get("light"):                                  # drawn in a light of motion.json, at the size that the light says
-        lights = studio.read(os.path.join(root, "brand", "motion.json"))["light"]
-        look = lights[ex["light"]]
-        job.update(light=look, size=look["size"])
-        if ex.get("then"):                               # a film that is cut from this light into another one: a picture is drawn in one way all through
-            differ = [k for k in DRAWN if lights[ex["then"]][k] != look[k]]
-            if differ:
-                raise SystemExit(f"{name}: the lights {ex['light']} and {ex['then']} of brand/motion.json do not draw a picture in the same way: {', '.join(differ)}")
-            job["then"] = lights[ex["then"]]
+        look, then = lights(root, ex)
+        job.update(light=look, size=look["size"], **({"then": then} if then else {}))
     job["script"] = os.path.basename(ex["file"])
     return job
 
 
 def draw(root, name, ex, browser, blend, fonts, go_on=False, at=None):
     """-> the film, seconds of drawing, and how far its strip is from the one on file. With `at`, only the pictures at these seconds, side by side.
-    An example that names a `light` of motion.json is drawn in that light, at the size that the light says."""
+    An example that names a `light` of motion.json is drawn in that light, at the size that the light says. It may be cut into a second one, `then`."""
     out = os.path.join(root, OUT)
     work = os.path.join(out, "work", name)
     if not go_on:

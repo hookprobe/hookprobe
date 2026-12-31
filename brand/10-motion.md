@@ -188,9 +188,18 @@ less open than a small thing invites, so that the small parts read as parts. A s
 
 The amber dot on the device is our sign for "this is watched". The device has no such lamp, so a film with it says "Illustration" on the screen.
 
+**A film may be cut from one light into another.** Its example names the second light as `then`, and both must draw a picture in the same way: the same size, view,
+samples and air. `library.py` says so before anything is drawn. Both stages are built at the start, and every thing is shown on its own side of the cut only: what is
+taken away mirrors nothing and lights nothing. [`map-to-table`](records/techniques/map-to-table.json) is the first such film. It goes into the dot field in `night`,
+is cut on the lit dot, and comes out at the device in `bench`. The dot keeps its place in the picture through all three cuts, and at the match cut also its width.
+The near view of the device is the tested one, and the field comes to it: the cameras of the other shots are turned until the dot stands where the cut needs it.
+
+`bench` was made for near views, and its far wall is low. From far away the camera stays low, 8 degrees above the lid with a long lens, so that the table still
+mirrors the wall. From higher the table is black. A higher wall would change the tested near view, so it is the operator's decision.
+
 The numbers are `light` in [`motion.json`](motion.json), and [`film_light.py`](../tools/brand/film_light.py) builds the scene from them. An example of the
-[library](11-motion-library.md) names its light, and `library.py render` draws it that way: [`one-light-at-night`](records/techniques/one-light-at-night.json) is the first one, and [`device-at-night`](records/techniques/device-at-night.json) the second.
-A picture costs about 7 seconds at 1920 by 1080 in `night` and about 5 in `bench`, on the graphics chip, so ten seconds of film take 37 or 27 minutes. The operator saw one still of `night` on 2026-12-30 and asked for it to be built in, then saw the test film and said that it fits. The same day the operator saw one still of `bench`, asked for it to be built in, and said of its test film that it fits.
+[library](11-motion-library.md) names its light, and `library.py render` draws it that way: [`one-light-at-night`](records/techniques/one-light-at-night.json) is the first one, [`device-at-night`](records/techniques/device-at-night.json) the second, and [`map-to-table`](records/techniques/map-to-table.json) has both lights.
+A picture costs about 7 seconds at 1920 by 1080 in `night` and about 5 in `bench`, on the graphics chip, so ten seconds of film take 37 or 27 minutes, and 33 in both lights. The operator saw one still of `night` on 2026-12-30 and asked for it to be built in, then saw the test film and said that it fits. The same day the operator saw one still of `bench`, asked for it to be built in, and said of its test film that it fits. On 2026-12-31 the operator saw six stills of the three cuts of `map-to-table` and asked for it to be built in.
 No film that is drawn with it is approved, and an example that the operator approved before is drawn as before.
 
 **What the numbers do not say**

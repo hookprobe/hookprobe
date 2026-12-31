@@ -235,6 +235,34 @@ Two things in it are thin: for a second before the cut, and for all of the secon
 
 The amber dot on the device is our sign for "this is watched". The device has no such lamp. The entry says so, and a film with it says "Illustration" on the screen.
 
+### From the map to the table
+
+The operator said that the film of the device fits, and the next step was ours to choose. We tried two things.
+
+**A real page of Mission Control in the same light.** We photographed the page with the sample data and stood it as a panel on the ground of `night`. It gains little, and it is not built in.
+A page is its own light, so no lamp shapes it, and the approved film of the page already shows it near and slanted, with one line sharp. The panel would also be a thing that does not exist.
+
+**One film in both lights.** The operator chose it: a dot of the field lights up, the camera goes to it, the picture is cut, the dot stands where it stood, and around it is the device.
+The beat sheet came first, then stills of the cuts.
+
+| What we tried | What the picture showed | What we keep |
+|---|---|---|
+| The camera of the field worked out from the tested near view of the device | At the cut the dot stood at the same place within 0.4 % of the picture, and was as wide within 1 % | The tested view is the given one, and the others come to it |
+| The tested far view of the device as the last shot | The lid and the parts around it, and not the whole device | A new view from further away |
+| That view from above, 14 to 21 degrees with a short lens | A black table: it mirrors what is above the far wall, and the wall of `bench` is low | The camera stays low |
+| A far wall of 700 mm in place of 120 | The table mirrors the wall everywhere. The tested near view changes by up to 32 of 255 | Not changed. It is the operator's decision |
+| Far and low with a long lens, 8 degrees and 105 mm | The table mirrors the wall in the upper part of the picture, and the whole device is seen | The last shot |
+
+Six stills at full size, the last picture before and the first after each cut. The operator saw them on 2026-12-31, said that they fit, and asked for the film to be built in.
+The example is [`map-to-table`](../../brand/records/techniques/map-to-table.json): ten seconds, four shots, three cuts. It names its second light as `then`. Both stages are built at the
+start, and every thing is shown on its own side of the match cut only. It is tested from twelve of its pictures at full size and from numbers over all 300.
+At the match cut the dot stands at 39.9 % and 60.9 % of the picture before and at 40.0 % and 60.6 % after, 10.0 % and 10.05 % wide, and it is our amber to the last digit on both sides.
+From one picture to the next the film changes by 0.21 of 255 in the middle and by 0.9 at most, except at the three cuts. All three cuts come at 43 % of the camera's top speed.
+Nobody has watched it as a film or heard its sound.
+
+It is weak in four places. The picture gets darker at every cut, and the last shot is the darkest. The third shot shows a soft slab and does not say "device"; only the last shot does.
+The gold rings of the device are near our amber. And the ground mirrors the dot, while the lid hardly does.
+
 ### One view
 
 A view decides how the light of a scene becomes the colours of a picture. We drew the same moments in three views, with the look that is gone. The finding holds for any light.
@@ -256,6 +284,7 @@ Measured on the operator's computer, on its graphics chip alone, because other p
 | As the library draws its approved examples, 960 × 540 | about a quarter of a second | about a minute |
 | In the light `night`, 1920 × 1080, up to 220 samples | 7.4 s on average over 300 pictures | 37 minutes |
 | In the light `bench`, the same size and samples | 5.4 s on average over 210 pictures | 27 minutes; the film of seven seconds took 19 |
+| In both lights, `map-to-table`: 144 pictures in `night`, 156 in `bench` | 6.6 s on average over 300 pictures | 33 minutes |
 | A page alone, 1920 × 1080: words, numbers and data, no light and no depth | 0.04 s | about 20 seconds with the cut |
 
 ### What this does not show

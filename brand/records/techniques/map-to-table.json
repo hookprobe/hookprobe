@@ -1,6 +1,6 @@
 {
   "id": "map-to-table",
-  "state": "proposed",
+  "state": "tested",
   "version": "0.1.0",
   "name": "From the map to the table",
   "category": "transitions",
@@ -41,7 +41,7 @@
   ],
   "needs": [],
   "reuse": "Another part of the device can carry the dot. Another thing on a table needs its own light in brand/motion.json, and that light must draw a picture in the same way as the first",
-  "cost": "Not drawn yet",
+  "cost": "About 33 minutes for 10 seconds at 1920 by 1080, on the graphics chip: 6.6 seconds for each picture",
   "brand": "The device is the CM5 of the maker's datasheet, drawn by us. The amber dot is our sign and no lamp of the device: say \"Illustration\" on the screen. The film says where a dot is, and nothing about what the device does. Ground, greys and amber only; the gold rings of the device are near our amber, and are true to the device",
   "movements": [
     "node.activate",
@@ -74,5 +74,15 @@
       0.49,
       0.9
     ]
+  },
+  "preview": {
+    "file": "brand/motion-library/map-to-table.jpg",
+    "sha256": "9973c9711f42059fed03ac2ae77179170b0780735d1dee926de3203bd69b37d8"
+  },
+  "tested": {
+    "day": "2026-12-31",
+    "with": "Blender 5.3.0",
+    "code": "84eadbc2b2c41652",
+    "seen": "In twelve pictures of the film at full size: the dot field lies dark, with one pool of light on the ground. One dot warms to amber and grows, and its neighbours take its light. After the first cut the same dot is near and low, with soft domes in front and behind. After the match cut the dot stands where it stood and is as wide, on the lid of the processor, and nothing of the field is left. Half a second later the lid is lighter. After the last cut the whole device stands small on a dark table, with the dot on it. By measure the dot is at 39.9 % and 60.9 % of the picture before the match cut and at 40.0 % and 60.6 % after it, 10.0 % and 10.05 % wide, and our amber exactly on both sides. In all 300 pictures nothing flickers: apart from the three cuts, no picture differs from the one before by more than 0.9 of 255. The film gets darker at every cut, and the last shot is 98 % dark. We have not watched it as a film or heard its sound"
   }
 }

@@ -277,6 +277,38 @@ class OurOwn(unittest.TestCase):
         self.assertIn("Illustration", device)                                         # the amber dot is our sign, and no lamp of the device
         self.assertIn("Illustration", te.load(ROOT)["device-at-night"]["brand"])
 
+    def test_a_film_can_be_cut_from_one_light_into_another(self):
+        """An example may name a second light as `then`. Both lights draw a picture in the same way, the film writes no number of either,
+        every thing is shown on its own side of the cut only, and the tested view of the device is the one that the others come to."""
+        light = json.loads(lint.read(ROOT, "brand/motion.json"))["light"]
+        entry = te.load(ROOT)["map-to-table"]
+        ex = entry["example"]
+        self.assertEqual((ex["light"], ex["then"], ex["file"]), ("night", "bench", "tools/brand/film_light.py"))
+        self.assertIsNotNone(te.code(ROOT, ex))
+        self.assertEqual(library.lights(ROOT, ex), (light["night"], light["bench"]))
+        self.assertEqual(library.lights(ROOT, te.load(ROOT)["device-at-night"]["example"]), (light["bench"], None))
+        for k in library.DRAWN:
+            self.assertEqual(light["night"][k], light["bench"][k], k)
+        with tempfile.TemporaryDirectory() as tmp:       # a second light that draws with other numbers is refused before anything is drawn
+            os.makedirs(os.path.join(tmp, "brand"))
+            other = copy.deepcopy(light)
+            other["bench"]["samples"] += 1
+            with open(os.path.join(tmp, "brand", "motion.json"), "w", encoding="utf-8") as fh:
+                json.dump({"light": other}, fh)
+            with self.assertRaises(SystemExit) as stop:
+                library.lights(tmp, ex)
+            self.assertIn("samples", str(stop.exception))
+        self.assertEqual(set(entry["movements"]), {"node.activate", "scene.transition"})      # two approved movements, and no new meaning
+        self.assertIn("Illustration", entry["brand"])
+        film = lint.read(ROOT, "tools/brand/film_light.py").split("\ndef map_to_table")[1].split("\nEXAMPLES")[0]
+        self.assertEqual(re.findall(r"(?:energy|watts|size|spread)\W{1,4}= ?\d", film), [])      # no number of a light is written into the film
+        self.assertIn("Illustration", film)
+        self.assertIn('s.job["then"]', film)
+        self.assertIn("s.shown(o, (lambda t: t < match) if o in first else (lambda t: t >= match))", film)      # one stage at a time
+        self.assertIn("given = stands(shots[2], 0, middle[1])", film)                 # the field comes to the tested view of the device
+        self.assertEqual(film.count("meet(shots["), 3)                                # and the three other views are turned to it
+        self.assertIn("s.L, s.lamps = field,", film)                                  # the stage has its own light again before the camera is set
+
     def test_a_cut_is_asked_for_its_speed(self):
         """A film may be cut. The review does not take the cut for a movement, and asks whether the camera moved when it came."""
         rows = {r[0]: r for r in film_craft.judge({"words": [], "camera": {"peak": 0.1, "step": 0.0, "at": 1.0, "end": 0.0, "rests": [], "cuts": [{"at": 6.0, "speed": 0.17}]}})}
