@@ -1,6 +1,6 @@
 # Follow the packet: audit, gaps and proposal
 
-- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: thirteen passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375, #3378, #3388). Nothing in `os/kernel` or `os/neuro` is changed.
+- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: thirteen passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375, #3378, #3388), and the fourteenth is the pass of 2026-12-31 on a ping and the Observe page. Nothing in `os/kernel` or `os/neuro` is changed.
 - **Date:** 2026-12-29. Written against `main` at `e76ad0221`.
 - **Governs:** the "Follow the packet" page (`/investigate/trace`). It extends [ADR 0089](../adr/0089-evidence-graph-and-service-contracts.md) and does not replace any part of it.
 - **Kernel work:** asked for separately in [follow-the-packet-kernel-request.md](follow-the-packet-kernel-request.md).
@@ -400,9 +400,30 @@ detection, and the list was read 0 times. The run does not print what each event
 Read after the pass: no other reader asks the device more often than every 5 s. The incident list, and the engines when nothing is new,
 are read at most every 5 s while the stream speaks; the lists every 10 s or more slowly; the score comes with the stream itself.
 
+**Fourteenth pass, 2026-12-31:** a ping, and the Observe page, where the trace of a connection starts. Read in the kernel source,
+because QEMU lists no connection and no test here had a ping:
+
+- The connection table keeps a ping under its identifier, where a TCP or UDP connection has the port of the sending device
+  (`nat.rs`: `in_port`, "TCP/UDP src port, or ICMP echo id"). Only an echo request makes a row, and the row ends 30 s after the last one.
+- A ping has no port, and the device sends 0 for both (`mcstate.rs`, `flow_row`; `nat.rs` leaves `dport` at 0).
+
+| Where | Before | Now |
+|---|---|---|
+| Observe, a ping in the table and in its details | `icmp 10.99.0.7:0 → 192.0.2.53:0` | `icmp 10.99.0.7 → 192.0.2.53` |
+| Observe, while it is live | Every reading, once in 10 s, drew all rows again, and a button that had the keyboard focus lost it | A reading changes the text of a row; the row and the focus stay |
+| Trace of a ping, the destination | "one row for each port of the sending device", and "Port: —" | "one row for each ping identifier of the sending device, not for each address", and "None: a ping has no port" |
+| Two records joined that have no port (a ping, or a rule that names none) | "Same device, destination and port" | "Same device and destination" |
+
+The trace page already wrote no port for a ping in its list and its header. A row of Observe has a key of its own now, because two
+lookups of one name in one second share an id there; they stay two rows.
+
+What this does not say: a detection without a port is still joined to a ping to the same address, as Inferred and with "probably".
+The protocol of a detection (K2) would decide it. Not tried on a device: only an access point lists connections, and QEMU is none.
+
 **Changed outside the new files:** `obsLive.refetch` takes an optional row limit (default as before) and
 `detectLive` exports its read. Since the thirteenth pass `detectLive` reads the list for the stream only when the stream names something
-new, for every page that uses it, and `timing.ts` has the function that tells. No API, ontology, kernel or `os/neuro` change.
+new, for every page that uses it, and `timing.ts` has the function that tells. Since the fourteenth pass the Observe page writes no port
+for a ping and keeps its rows through a reading. No API, ontology, kernel or `os/neuro` change.
 
 **Checks run on 2026-12-29 and 2026-12-30**
 
@@ -426,12 +447,15 @@ Twelfth pass (#3378): 786 browser checks and 23 live checks passed in CI, on the
 alone passed 16 times of 16, eight of them at once.
 
 Thirteenth pass (#3388): 790 browser checks and 24 live checks passed in CI, on the first run.
+
+Fourteenth pass, on the build host before its pull request: 135 unit tests and 790 browser checks passed; 10 more browser checks need a
+Python package that is missing there and run in CI. The new spec has 11 checks, and 5 of them fail against the code before.
 The live spec passes, 10 of 10, on a stand-in that answers and speaks like the kernel source; CI runs it against heqk on a pull request. No check here or in
 CI has a graph that holds a connection or a question: QEMU feeds it none. So the rows of the sixth, seventh and eighth pass, and the reading of
 `feed.since_s`, are tested with mocked answers only. That `/api/graph` carries `feed.since_s` on heqk is checked by the kernel's own test
 (`mc-e2e.sh`). The two readers of the ninth pass are tested against answers written from the kernel side's description, not against its code.
 
-The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162, the ninth 73 and the tenth 187. The eleventh and the twelfth change no page code; the thirteenth adds 103. The size of the shipping image with them has not been
+The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162, the ninth 73 and the tenth 187. The eleventh and the twelfth change no page code; the thirteenth adds 103 and the fourteenth 221. The size of the shipping image with them has not been
 measured here; the kernel build in CI checks it against its limit. **The trace page has not been tried on a CM5.** The network
 history card has, on the incident page, by HomePods: it answered on five of five incidents (#3343).
 

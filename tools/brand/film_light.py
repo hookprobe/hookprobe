@@ -332,7 +332,8 @@ def map_to_table(s):
     2.6  cut while the camera moves: the same dot, low and near. A soft dome in front, soft lanes of dots behind
     4.8  the match cut. The dot has not moved and has not changed its size: around it is the lid of the processor
     5.3  the light answers: the lamp behind gives more, and the edges of the parts come out of the dark
-    7.0  cut while the camera moves: the whole device on its table, small, with the dot at the same place of the picture
+    7.0  cut while the camera moves: the whole device on its table from higher up, small, with the dot at the same place of the picture.
+         The far wall is the tall one of the light, so the table is navy and not black
     10.0 the camera is at rest"""
     wake, near, match, far = 0.5, 2.6, 4.8, 7.0
     field, bench, push = s.L, s.job["then"], craft.craft()["push"] - 1
@@ -351,6 +352,12 @@ def map_to_table(s):
         s.above(lamp)
     table = next(o for o in bpy.data.objects if o not in first and o.name.startswith("ground"))
     table.location.z = -bench["ground"]["under"]
+    low = set(bpy.data.objects)                          # from far away the table mirrors nothing of the low wall: the far view has the tall one
+    s.L = {**bench, "horizon": {**bench["horizon"], "height": bench["horizon"]["tall"]}}
+    s.horizon()
+    walls = {o.name: lambda t: t >= far for o in bpy.data.objects if o not in low}
+    walls.update({o.name: lambda t: match <= t < far for o in low if o not in first and o.name.startswith("horizon")})
+    s.L = bench
     stage = list(bpy.data.objects)
     s.device()
     bpy.context.view_layer.update()
@@ -369,7 +376,7 @@ def map_to_table(s):
     s.L, s.lamps = field, {**lamps, **{"device, " + k: d for k, d in s.lamps.items()}}
     for o in bpy.data.objects:                           # one stage at a time: what is taken away mirrors nothing and lights nothing
         if not o.hide_render:
-            s.shown(o, (lambda t: t < match) if o in first else (lambda t: t >= match))
+            s.shown(o, (lambda t: t < match) if o in first else walls.get(o.name, lambda t: t >= match))
 
     def stands(shot, last, point):
         """The camera of a shot at its first moment, or at its last one: where it is, how it is turned, where a place then stands in the
@@ -398,7 +405,7 @@ def map_to_table(s):
     shots = [{"from": 0, "eye": (-4.4, -12.8, 4.4), "aim": (3.6, 3.2, 0.0), "lens": 40, "f": 2.0, "sharp": sharp[0], "glide": (-near, 2 * near)},
              {"from": near, "eye": (-4.0, -9.6, 1.18), "aim": (0.9, 0.4, 0.4), "lens": 85, "f": 3.4, "sharp": sharp[0], "glide": (2 * near - match, 2 * match - near)},
              {"from": match, "eye": (-1.8, -22.5, 8.0), "aim": (36.0, 18.0, 3.6), "lens": 85, "f": 14 * stop, "sharp": sharp[1], "glide": (2 * match - far, 2 * far - match)},
-             {"from": far, "eye": tuple(Vector(sharp[1]) + behind * 380 * math.cos(math.radians(8)) + Vector((0, 0, 380 * math.sin(math.radians(8))))), "aim": sharp[1],
+             {"from": far, "eye": tuple(Vector(sharp[1]) + behind * 380 * math.cos(math.radians(16)) + Vector((0, 0, 380 * math.sin(math.radians(16))))), "aim": sharp[1],
               "lens": 105, "f": 24 * stop, "sharp": sharp[1], "glide": (far - 2.0, s.seconds)}]
     given = stands(shots[2], 0, middle[1])               # the near view of the device is the tested one. The field comes to it, and not the other way round
     shots[1] = meet(shots[1], 1, middle[0], given[2], given[3] * r2 / r1)

@@ -63,8 +63,8 @@ A claim is one sentence that we may say in public.
 | Field | Rule |
 |---|---|
 | `claim` | One sentence of at most 25 words, in our words, true today. It may not hold a banned word |
-| `status` | One of the five in the [claim table](02-voice.md) |
-| `evidence` | At least one file in this repository. `ref` is text that stands on one line of it. `shows` is `code`, `qemu`, `hardware` or `plan` |
+| `status` | One of those in the [claim table](02-voice.md) |
+| `evidence` | At least one file in this repository. `ref` is text that stands on one line of it. `shows` is one of the kinds in the table below |
 | `checked` | The day somebody last compared the claim with its evidence. After 90 days it is listed as due. It is no approval |
 | `never` | Stronger wordings that people reach for and that are not true. At least one |
 | `about` | A name from `terms` in `rules.json`; for a fact about somebody else, their name |
@@ -109,9 +109,9 @@ An asset is a file that we use again: a picture, a diagram, an animation, a temp
 | Field | Rule |
 |---|---|
 | `kind` | `logo`, `icon`, `font`, `picture`, `photo`, `screenshot`, `diagram`, `video`, `sound`, `animation`, `slides`, `document`, `print`, `component`, `template` |
-| `file` | A path in the repository. A master over 5 MB waits for a file store ([ADR 0091](../docs/adr/0091-brand-brain.md), point 4) |
+| `file` | A path in the repository. A master over 5 MB goes to the storage that [ADR 0091](../docs/adr/0091-brand-brain.md) names in point 4; a record cannot point there yet |
 | `for` | Where it is used, in a few words |
-| `rights` | `owner`, `licence` and `source`. `HookProbe` is the copyright holder that [`LICENSING.md`](../LICENSING.md) names. What belongs to others has their licence, and `source` gives its https address. A picture made with a model says so in `source`. A photo of a person needs `consent`, and lives in the private repository |
+| `rights` | `owner`, `licence` and `source`. `HookProbe` means that it is ours; [`LICENSING.md`](../LICENSING.md) names the copyright holder. What belongs to others has their licence, and `source` gives its https address. A picture made with a model says so in `source`. A photo of a person needs `consent`, and lives in the private repository |
 | `claims` | The ids of the claims it states |
 | `review` | The day somebody looks at it again, or the day a licence ends |
 | `sha256` | Only for a bitmap, which the check cannot read: the checksum of what a person looked at |
@@ -128,7 +128,7 @@ An asset is a file that we use again: a picture, a diagram, an animation, a temp
 ## Techniques and references
 
 A technique is a way of moving that says something; a reference is somebody else's work that we learned from. Their fields and states are in [The motion library](11-motion-library.md#states). They
-follow the rules above, with two differences: their states are `proposed`, `tested`, `approved` and `deprecated`, and an entry carries a fingerprint of the code that drew its example (rule A2).
+follow the rules above, with two differences: they have states of their own, and a technique carries a fingerprint of the code that drew its example (rule A2).
 
 ## Productions
 
@@ -233,7 +233,7 @@ Build the right-hand column only when its trigger has happened.
 | Many people | GitHub roles | More than five people edit at the same time | Owners per folder |
 | Languages | English only | The first approved page in a second language | `language` in a record; one record per language, linked by `translates` |
 | Brand variants | None | A partner contract asks for one | A token layer on top of ours, never a copy |
-| Large files | Git | The first master over 5 MB | A file store; the record keeps the checksum |
+| Large files | Git | The first master over 5 MB | The storage that ADR 0091 names in point 4; the record keeps the checksum |
 | An editor for people who do not use git | None | Two such people work here each week | A form in the website's admin console that opens a pull request |
 | Proof for an auditor | Git history and factory traces | A customer asks | An export of records with their pull requests |
 | Backup | Every clone; the website's own backups | - | - |

@@ -1,0 +1,13 @@
+{
+  "id": "private-answers-in-dns",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3398", "seal": "a319381943ba18b7"},
+  "claim": "HookProbe OS notices when a public name is answered with a private address, such as those in your own network.",
+  "status": "Tested in QEMU",
+  "evidence": [
+    {"file": "os/kernel/validate.sh", "ref": "[P-dns-private] PASS", "shows": "qemu"}
+  ],
+  "checked": "2026-12-31",
+  "never": ["stops DNS rebinding", "proves an attack"],
+  "about": "NAPSE"
+}
