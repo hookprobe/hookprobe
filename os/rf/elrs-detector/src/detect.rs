@@ -354,6 +354,14 @@ mod tests {
         assert_eq!(interval([2_400, 3_600]), Some((3_003, 100)));
     }
 
+    #[test]
+    fn an_interval_that_both_bands_have_is_found_in_both() {
+        for (plan, interval, hop) in [("ISM2G4", 10_000, 4), ("ISM2G4", 20_000, 2), ("EU868", 10_000, 4), ("EU868", 20_000, 4)] {
+            let d = found(&every(interval, 96, domain(plan), |i| (i / hop % 12) as u8)).unwrap();
+            assert_eq!((d.domain.name, d.interval_us as u64, d.hop_interval as usize), (plan, interval, hop));
+        }
+    }
+
     // ---- the channel plan ----
 
     #[test]

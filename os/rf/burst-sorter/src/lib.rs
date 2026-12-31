@@ -1048,6 +1048,19 @@ mod tests {
     }
 
     #[test]
+    fn a_group_is_copied_as_far_as_there_is_room() {
+        let all = train(FIXED, 2_500, 40, 0);
+        let s = sort(&all, &Config::default());
+        assert_eq!(s.groups().len(), 1);
+        let nothing = Burst { t_us: 0, freq_hz: 0 };
+        for room in [0, 1, 39, 40, 41] {
+            let mut out = vec![nothing; room];
+            let n = s.copy_group(&all, 0, &mut out);
+            assert_eq!((n, &out[..n]), (room.min(40), &all[..room.min(40)]));
+        }
+    }
+
+    #[test]
     fn one_frequency_is_as_wide_as_the_set_up_says() {
         // the train's bursts are by turns on two frequencies `apart` hertz from each other
         let run = |apart: u64| {
