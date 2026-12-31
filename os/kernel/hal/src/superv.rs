@@ -9,7 +9,9 @@
 //!
 //! An entry opens when the failure is detected and closes when the component is observed working again
 //! (`Recovered`), when a higher rung takes over (`Escalated`), or when recovery gave up (`Failed`). A repeat of the
-//! same rung on an entry that is still open is folded into it (`repeats`) instead of flooding the ring.
+//! same rung on an entry that is still open is folded into it (`repeats`) instead of flooding the ring. So is a kick
+//! within [`KICK_FOLD_MS`] of the last one: under load a radio gets about three a minute, all of them its normal
+//! self-heal, and in one hour on the CM5 they pushed 120 other entries out of the ring (2026-12-31).
 
 /// How the failure was detected (QNX HAM / MINIX 3 RS trigger channels).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -208,6 +210,14 @@ impl Journal {
         self.by_outcome[outcome as usize] += 1;
     }
 
+    /// The component's newest entry, when it is a recovered kick that a new kick at `t_ms` belongs to.
+    fn kick_before(&self, component: u8, t_ms: u64) -> Option<usize> {
+        let n = self.len() as u32;
+        let s = (0..n).map(|i| Self::slot(self.total - i)).find(|&s| self.ring[s].component == component)?;
+        let r = &self.ring[s];
+        (r.rung == Rung::Kick && r.outcome == Outcome::Recovered && t_ms.saturating_sub(r.t_done_ms) <= KICK_FOLD_MS).then_some(s)
+    }
+
     /// A failure was detected and `rung` is acting on it. A still-open entry of the same component at the same rung
     /// absorbs it (repeats += 1); at a different rung the open entry is closed `Escalated` and a new one opens.
     /// Returns the seq of the entry that now carries it.
@@ -219,6 +229,15 @@ impl Journal {
                 return self.ring[s].seq;
             }
             self.finish(s, Outcome::Escalated, t_ms);
+        } else if rung == Rung::Kick {
+            // the entry opens again and carries the times of the newest kick; `repeats` says how many came before
+            if let Some(s) = self.kick_before(component, t_ms) {
+                self.by_outcome[Outcome::Recovered as usize] -= 1;
+                let r = &mut self.ring[s];
+                r.repeats = r.repeats.saturating_add(1);
+                (r.kind, r.outcome, r.t_detect_ms, r.t_acted_ms, r.t_done_ms) = (kind, Outcome::Pending, t_ms, 0, 0);
+                return r.seq;
+            }
         }
         self.total += 1;
         let s = Self::slot(self.total);
@@ -278,6 +297,9 @@ impl Journal {
         Some(&self.ring[Self::slot(seq)])
     }
 }
+
+/// A kick this soon after the last one ended goes into the same entry.
+pub const KICK_FOLD_MS: u64 = 600_000;
 
 // --- a component that keeps failing is a finding (ADR 0092 D7: every component has a rule that reads its events) ---
 
@@ -942,6 +964,35 @@ mod tests {
         assert_eq!(j.close(W, Outcome::Recovered, 2_000), None);
         assert_eq!(j.by_kind[Kind::Exception as usize], 1);
         assert_eq!(j.by_outcome[Outcome::Recovered as usize], 1);
+    }
+
+    #[test]
+    fn kicks_under_load_take_one_entry_and_other_repairs_stay() {
+        let (wifi, bus) = (component_id("wifi"), component_id("el0-wifi"));
+        let mut j = Journal::new();
+        j.open(bus, Kind::Budget, Rung::Restart, 1_000);
+        j.close(bus, Outcome::Recovered, 1_100);
+        for i in 0..200u64 {
+            let t = 10_000 + i * 20_000;
+            assert_eq!(j.open(wifi, Kind::Probe, Rung::Kick, t), 2);
+            j.close(wifi, Outcome::Recovered, t + 500);
+        }
+        assert_eq!((j.total(), j.dropped, j.by_kind[Kind::Probe as usize], j.by_outcome[Outcome::Recovered as usize]), (2, 0, 1, 2));
+        let k = *j.get(2).unwrap();
+        assert_eq!((k.repeats, k.t_detect_ms, k.duration_ms()), (199, 10_000 + 199 * 20_000, Some(500)));
+        assert_eq!(j.get(1).unwrap().rung, Rung::Restart);
+        // the kick that does not help is escalated, and the next kick after a reload begins an entry of its own
+        let t = k.t_done_ms + 1_000;
+        assert_eq!(j.open(wifi, Kind::Probe, Rung::Kick, t), 2);
+        assert_eq!(j.open(wifi, Kind::Probe, Rung::Reload, t + 500), 3);
+        assert_eq!(j.get(2).unwrap().outcome, Outcome::Escalated);
+        j.close(wifi, Outcome::Recovered, t + 2_000);
+        assert_eq!(j.open(wifi, Kind::Probe, Rung::Kick, t + 9_000), 4);
+        j.close(wifi, Outcome::Recovered, t + 9_500);
+        // a longer pause begins a new one too
+        assert_eq!(j.open(wifi, Kind::Probe, Rung::Kick, t + 9_500 + KICK_FOLD_MS), 4);
+        j.close(wifi, Outcome::Recovered, t + 9_600 + KICK_FOLD_MS);
+        assert_eq!(j.open(wifi, Kind::Probe, Rung::Kick, t + 9_601 + 2 * KICK_FOLD_MS), 5);
     }
 
     #[test]

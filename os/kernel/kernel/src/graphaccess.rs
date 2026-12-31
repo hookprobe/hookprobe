@@ -152,7 +152,7 @@ const OWNER: u64 = 0;
 fn find(st: &McState, ip: u32) -> (u8, u64) {
     let (leases, now) = st.lease_table();
     match leases.iter().find(|l| l.used && u32::from_be_bytes(l.ip) == ip && l.expires > now) {
-        Some(l) => crate::graphfeed::slot_of(&l.mac).map_or((at::O_NONE, 0), |s| (at::O_DEVICE, s as u64)),
+        Some(l) => crate::graphfeed::slot_named(&l.mac).map_or((at::O_NONE, 0), |s| (at::O_DEVICE, s as u64)),
         None => (at::O_OUTSIDE, crate::graphfeed::addr_id(&neuro_core::peerkey::Ip::V4(ip.to_be_bytes()))),
     }
 }
@@ -182,7 +182,7 @@ fn action(f: &mut Feed, st: &McState, req: &Req, op: &str) -> Option<(u8, (u8, u
                 }),
                 b"hold_ip" => (at::D_BLOCK, f.place(st, ip)),
                 b"shield_pause" => (at::D_PAUSE, f.place(st, ip)),
-                b"isolate" => (at::D_ISOLATE, crate::actionapi::mac(t).and_then(|m| crate::graphfeed::slot_of(&m)).map_or(SELF, |s| (at::O_DEVICE, s as u64))),
+                b"isolate" => (at::D_ISOLATE, crate::actionapi::mac(t).and_then(|m| crate::graphfeed::slot_named(&m)).map_or(SELF, |s| (at::O_DEVICE, s as u64))),
                 b"shield_allow" => (at::D_ALLOW, SELF),
                 _ => return None,
             }
@@ -491,11 +491,11 @@ pub fn selftest() -> bool {
     st.set_clock(0, 0, 1000);
     st.set_leases(&dh);
     crate::graphfeed::know(&mac);
-    st.push_event(&crate::events::Event { ts: 0, src: u32::from_be_bytes(dev), rule_id: 113, severity: 5, verdict: 1, class: 0, dst: 0x0a63_0001, dport: 22 });
+    st.push_event(&crate::events::Event { ts: 0, src: u32::from_be_bytes(dev), rule_id: 113, severity: 5, verdict: 1, class: 0, dst: 0x0a63_0001, dport: 22, proto: 0, sport: 0 });
 
     let token = b"hq-owner-selftest-token";
     let salt = [9u8; 16];
-    let mut auth = mcauth::Auth::new(Some(mcauth::Owner { salt, verifier: mcauth::verifier_for(&salt, token) }));
+    let mut auth = mcauth::Auth::new(Some(mcauth::Owner::plain(salt, mcauth::verifier_for(&salt, token))));
     const ID: &str = "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b";
     let mut csrf = [0u8; 32];
     let _ = mcauth::csrf_token(Some(ID), &mut csrf);

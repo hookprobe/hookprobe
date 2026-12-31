@@ -23,8 +23,9 @@ GRAPH = ("graphhost", "graphfeed", "graphaccess", "graphlabel")
 OUT = {
     # who signed in and did what: a request that was already served, read again
     "graphaccess": ("actionapi::ipv4", "actionapi::mac", "http::Req", "httpreq::form_get", "mcstate::JsonBuf", "mcstate::McState"),
-    # frames in, events out
-    "graphfeed": ("clock::freq", "clock::ticks", "mcstate::JsonBuf", "srckey::fnv", "tlshello::client_hello"),
+    # frames in, events out. The owner may erase one device from the graph: `graphfeed::forget` reads that request and its address, no more
+    "graphfeed": ("actionapi::Ctx", "actionapi::mac", "clock::freq", "clock::ticks", "httpreq::form_get", "mcstate::JsonBuf", "srckey::fnv",
+                  "tlshello::client_hello"),
     # the server in its own address space, and the answers as JSON
     "graphhost": ("clock::freq", "clock::ticks", "el0as::El0As", "el0as::Map", "el0as::excursion", "el0as::register", "elf::parse",
                   "mcstate::JsonBuf", "packed::packed_elf"),
@@ -36,12 +37,12 @@ OUT = {
 }
 IN = {
     "access": ("graphaccess::saw",),                                     # a copy of the access record; nothing comes back
-    "http": ("graphaccess::render", "graphfeed::slot_of", "graphhost::render", "graphhost::render_explain", "graphhost::render_fullcost",
-             "graphhost::render_walk", "graphlabel::EPOCH_NOT_KEPT", "graphlabel::epoch", "graphlabel::kept_text", "graphlabel::show_begin",
-             "graphlabel::show_end", "graphlabel::submit"),              # the owner's pages
+    "http": ("graphaccess::render", "graphfeed::forget", "graphhost::render", "graphhost::render_explain",
+             "graphhost::render_fullcost", "graphhost::render_users", "graphhost::render_walk", "graphlabel::EPOCH_NOT_KEPT", "graphlabel::epoch",
+             "graphlabel::kept_text", "graphlabel::show_begin", "graphlabel::show_end", "graphlabel::submit"),   # the owner's pages
     "main": ("graphfeed::beat", "graphfeed::tap", "graphlabel::set_boots"),   # frames go in; the functions return nothing
-    "mcserve": ("graphaccess::selftest", "graphfeed::explain_selftest", "graphfeed::selftest", "graphhost::selftest",
-                "graphlabel::keep_selftest", "graphlabel::selftest"),
+    "mcserve": ("graphaccess::selftest", "graphfeed::explain_selftest", "graphfeed::forget_selftest", "graphfeed::selftest",
+                "graphfeed::users_selftest", "graphhost::selftest", "graphlabel::keep_selftest", "graphlabel::selftest"),
     # the owner's answer is shown beside its detection
     "mcstate": ("graphlabel::Key", "graphlabel::NEAR_MS", "graphlabel::NO_KEY", "graphlabel::showing", "graphlabel::shown_id", "graphlabel::target_of"),
     "ownerjournal": ("graphlabel::journal_apply", "graphlabel::journal_count", "graphlabel::journal_records", "graphlabel::journal_reset"),

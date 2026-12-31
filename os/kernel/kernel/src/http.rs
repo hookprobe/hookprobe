@@ -647,7 +647,10 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
     if req.post && (req.path == "/api/owner-rules" || req.path == "/api/owner-rules/revoke-all") {
         // ADR 0055: durable owner rules (journal). Same guards as the actions + re-auth on every write.
         let c = crate::actionapi::Ctx { session: req.session, origin: req.origin, host: req.host, csrf: req.csrf, now_ms };
-        return match crate::ownerapi::submit(&c, req.body, auth) {
+        // an owner who removed the device in their own hand from the Wi-Fi could not take it back from there
+        let (leases, lease_now) = st.lease_table();
+        let own = leases.iter().find(|l| l.used && l.ip == req.peer && l.expires > lease_now).is_some_and(|l| crate::ownerapi::removes(req.body, &l.mac));
+        return match if own { Err("this is the device you are using") } else { crate::ownerapi::submit(&c, req.body, auth) } {
             Ok(o) => json(scratch, |w| {
                 use core::fmt::Write;
                 let _ = write!(w, "{{\"ok\":true,\"seq\":{},\"dry_run\":{},\"before\":\"{}\",\"after\":\"{}\",\"shadowed_by\":", o.seq, o.seq == 0, o.before, o.after);
@@ -752,7 +755,7 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
             .with_status(if matches!(why, "origin" | "csrf" | "re-authentication failed") { 403 } else if why == "replay" { 409 } else { 400 }),
         };
     }
-    if !req.get { #[cfg(feature = "graphsrv")] if req.post && req.path == "/api/graph/label" { return graph_label(req, st, now_ms, scratch); } #[cfg(feature = "apps")] if req.post && req.path.starts_with("/api/apps") { return apps_change(req, auth, now_ms, scratch, rand16); }
+    if !req.get { #[cfg(feature = "graphsrv")] if req.post && req.path == "/api/graph/label" { return graph_label(req, st, now_ms, scratch); } #[cfg(feature = "graphsrv")] if req.post && req.path == "/api/graph/forget" { return graph_forget(req, now_ms, scratch); } #[cfg(feature = "apps")] if req.post && req.path.starts_with("/api/apps") { return apps_change(req, auth, now_ms, scratch, rand16); }
         return json(scratch, |w| w.raw("{\"error\":\"method not allowed\"}")).with_status(405);
     }
     let limit = |dflt: u32, max: u32| query_u32(req.query, "limit").unwrap_or(dflt).clamp(1, max) as usize;
@@ -797,7 +800,7 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
         // HookProbe Neuro N0 (`neuro`): behaviour evidence, read-only, evidence only (operator 2026-11-23: in the MVP)
         #[cfg(feature = "neuro")]
         "/api/neuro" => json(scratch, |w| crate::neuro::render(w, limit(32, 64))),
-        "/api/recoveries" => json(scratch, |w| crate::superv::render(w, limit(64, 64))), #[cfg(feature = "svcdeps")] "/api/svcdeps" => json(scratch, crate::svcprobe::render), #[cfg(feature = "quictap")] "/api/quictap" => json(scratch, crate::quictap::render), #[cfg(feature = "graphtab")] "/api/graphcost" => json(scratch, crate::graphcost::render), #[cfg(feature = "graphsrv")] "/api/graph" => json(scratch, crate::graphhost::render), #[cfg(feature = "graphsrv")] "/api/graph/walk" => json(scratch, |w| crate::graphhost::render_walk(w, query_u32(req.query, "dev").unwrap_or(0).min(255) as u8, query_u32(req.query, "from").unwrap_or(0))), #[cfg(all(feature = "graphsrv", feature = "graphtab"))] "/api/graph/fullcost" => json(scratch, crate::graphhost::render_fullcost), #[cfg(feature = "graphsrv")] "/api/graph/explain" => graph_explain(req, st, now_ms, scratch), #[cfg(feature = "graphsrv")] "/api/graph/access" => graph_access(req, st, now_ms, scratch), // autoheal harness H1; ADR 0089 D3 / D7 (bench)
+        "/api/recoveries" => json(scratch, |w| crate::superv::render(w, limit(64, 64))), #[cfg(feature = "svcdeps")] "/api/svcdeps" => json(scratch, crate::svcprobe::render), #[cfg(feature = "quictap")] "/api/quictap" => json(scratch, crate::quictap::render), #[cfg(feature = "graphtab")] "/api/graphcost" => json(scratch, crate::graphcost::render), #[cfg(feature = "graphsrv")] "/api/graph" => json(scratch, crate::graphhost::render), #[cfg(feature = "graphsrv")] "/api/graph/walk" => json(scratch, |w| crate::graphhost::render_walk(w, query_u32(req.query, "dev").unwrap_or(0).min(255) as u8, query_u32(req.query, "from").unwrap_or(0))), #[cfg(all(feature = "graphsrv", feature = "graphtab"))] "/api/graph/fullcost" => json(scratch, crate::graphhost::render_fullcost), #[cfg(feature = "graphsrv")] "/api/graph/explain" => graph_explain(req, st, now_ms, scratch), #[cfg(feature = "graphsrv")] "/api/graph/users" => graph_users(req, scratch), #[cfg(feature = "graphsrv")] "/api/graph/access" => graph_access(req, st, now_ms, scratch), // autoheal harness H1; ADR 0089 D3 / D7 (bench)
         "/api/capabilities" => json(scratch, crate::capabilities::render),
         #[cfg(feature = "planner")]
         "/api/planner/status" => json(scratch, |w| match crate::planner::status() {
@@ -979,6 +982,14 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
                 let _ = write!(w, ",\"wifi_heal\":{{\"state\":\"{}\",\"last_class\":\"{}\",\"kicks\":{},\"bounces\":{},\"reloads\":{},\"after_wifi_reboot\":{}}}", hs, hc, hk, hb, hr, hpr);
                 // Boot degraded: "ok", or why Wi-Fi has been off since power-on (the unit serves wired + management only)
                 let _ = write!(w, ",\"wifi_boot\":\"{}\"", crate::wifiheal::boot_fault_name());
+                let wk = crate::wifikeys::state();
+                let (open, last) = wk.key.status();
+                let _ = write!(w, ",\"wifi_group_key\":{{\"waiting\":\"{}\",\"stuck\":{},\"last\":\"{}\",\"last_ago_s\":", open.map_or("", |o| o.0.name()), wk.key.stuck(), last.map_or("", |l| l.0.name()));
+                let _ = match last {
+                    Some(l) => write!(w, "{}", crate::superv::now_ms().saturating_sub(l.1) / 1000),
+                    None => write!(w, "null"),
+                };
+                let _ = write!(w, ",\"refused_joins\":{}}}", wk.refused);
                 // ADR 0067 L0.1: what the boot found on the boot partition — "ok" or kind:file ("missing:firmware", ...)
                 #[cfg(feature = "fwfiles")]
                 let _ = write!(w, ",\"wifi_files\":\"{}\"", crate::fwfiles::status());
@@ -1032,7 +1043,9 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
             }
             {
                 let (wh, c, f, r, k) = crate::lansvc::stats();
-                let _ = write!(w, ",\"dns_parser\":{{\"where\":\"{}\",\"el0_messages\":{},\"el0_faults\":{},\"el0_restarts\":{},\"in_kernel_messages\":{},\"sae_frames_el0\":{},\"el0_faults_runtime\":{},\"el0_restarts_runtime\":{}}}", wh, c, f, r, k, crate::lansvc::sae_el0(), crate::lansvc::runtime_counts().0, crate::lansvc::runtime_counts().1);
+                let _ = write!(w, ",\"dns_parser\":{{\"where\":\"{}\",\"el0_messages\":{},\"el0_faults\":{},\"el0_restarts\":{},\"in_kernel_messages\":{},\"sae_frames_el0\":{},\"el0_faults_runtime\":{},\"el0_restarts_runtime\":{}", wh, c, f, r, k, crate::lansvc::sae_el0(), crate::lansvc::runtime_counts().0, crate::lansvc::runtime_counts().1);
+                let n = |i: usize, j: usize| crate::lansvc::COST[i][j].load(core::sync::atomic::Ordering::Relaxed);
+                let _ = write!(w, ",\"dns_longest_us\":{},\"dns_over_share\":{},\"dhcp_longest_us\":{},\"dhcp_over_share\":{}}}", n(0, 0), n(0, 1), n(1, 0), n(1, 1));
             }
             // bench HTTP lens: counts only (no alert or incident counts until the pre-registration and the operator's go)
             #[cfg(feature = "httplens")]
@@ -1289,10 +1302,14 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
     }
 }
 
+/// The key in a sign-in form.
+pub fn login_key(body: &[u8]) -> &str {
+    core::str::from_utf8(body).unwrap_or("").split('&').find_map(|kv| kv.strip_prefix("token=")).unwrap_or("").trim()
+}
+
 /// `POST /api/login` with a form body `token=<owner key>` (the key alphabet needs no URL decoding).
 fn login(req: &Req, auth: &mut Auth, now_ms: u64, rand16: impl FnOnce() -> Option<[u8; 16]>, scratch: &mut [u8]) -> Response {
-    let body = core::str::from_utf8(req.body).unwrap_or("");
-    let token = body.split('&').find_map(|kv| kv.strip_prefix("token=")).unwrap_or("").trim();
+    let token = login_key(req.body);
     match auth.login_from(req.peer, token.as_bytes(), now_ms, rand16) {
         Ok(id) => {
             let mut hex = [0u8; 32];
@@ -1301,6 +1318,7 @@ fn login(req: &Req, auth: &mut Auth, now_ms: u64, rand16: impl FnOnce() -> Optio
         }
         Err(LoginErr::Unclaimed) => Response::page(403, UNCLAIMED_HTML),
         Err(LoginErr::NoEntropy) => json(scratch, |w| w.raw("{\"error\":\"entropy source unavailable, try again\"}")).with_status(503),
+        Err(LoginErr::Busy) => json(scratch, |w| w.raw("{\"error\":\"another sign-in is being checked, try again\"}")).with_status(503),
         Err(LoginErr::Throttled) => json(scratch, |w| w.raw("{\"error\":\"too many attempts, wait a minute\"}")).with_status(429),
         Err(LoginErr::BadToken) => Response { status: 303, ctype: "text/plain", body: Body::Scratch(0), location: Some("/login"), set_cookie: None },
     }
@@ -1511,7 +1529,7 @@ pub fn cfgview_selftest() -> bool {
     let has = |hay: &[u8], needle: &str| hay.windows(needle.len()).any(|w| w == needle.as_bytes());
     let st = McState::new();
     let salt = [7u8; 16];
-    let mut auth = Auth::new(Some(mcauth::Owner { salt, verifier: mcauth::verifier_for(&salt, b"hq-owner-selftest-token") }));
+    let mut auth = Auth::new(Some(mcauth::Owner::plain(salt, mcauth::verifier_for(&salt, b"hq-owner-selftest-token"))));
     let mut sc = [0u8; 8192];
     let login = handle(&parse(b"POST /api/login HTTP/1.1\r\nContent-Length: 29\r\n\r\ntoken=hq-owner-selftest-token").unwrap(), &st, &mut auth, 0, || Some([0x5A; 16]), &mut sc).status == 303;
     let mut get = |authed: bool, sc: &mut [u8]| -> (u16, usize) {
@@ -1577,9 +1595,9 @@ pub fn mc_selftest() -> bool {
     let has = |hay: &[u8], needle: &str| hay.windows(needle.len()).any(|w| w == needle.as_bytes());
     let mut st = McState::new();
     st.set_clock(1_700_000_000_000, 0, 1000); // 1 kHz: tick == ms
-    st.push_event(&crate::events::Event { ts: 5_000, src: 0x0A00_0202, rule_id: 1, severity: 5, verdict: 2, class: crate::verdict::CLASS_FRAMEDROP, dst: 0x0A00_020F, dport: 4444 });
-    st.push_event(&crate::events::Event { ts: 6_000, src: 0x0A00_0202, rule_id: 113, severity: 3, verdict: 2, class: crate::verdict::CLASS_QUARANTINE, dst: 0, dport: 0 });
-    st.push_event(&crate::events::Event { ts: 7_000, src: 0x1122_3344, rule_id: 122, severity: 3, verdict: 2, class: crate::verdict::CLASS_RATELIMIT_OVER, dst: 0, dport: 0 });
+    st.push_event(&crate::events::Event { ts: 5_000, src: 0x0A00_0202, rule_id: 1, severity: 5, verdict: 2, class: crate::verdict::CLASS_FRAMEDROP, dst: 0x0A00_020F, dport: 4444, proto: 17, sport: 40_001 });
+    st.push_event(&crate::events::Event { ts: 6_000, src: 0x0A00_0202, rule_id: 113, severity: 3, verdict: 2, class: crate::verdict::CLASS_QUARANTINE, dst: 0, dport: 0, proto: 0, sport: 0 });
+    st.push_event(&crate::events::Event { ts: 7_000, src: 0x1122_3344, rule_id: 122, severity: 3, verdict: 2, class: crate::verdict::CLASS_RATELIMIT_OVER, dst: 0, dport: 0, proto: 0, sport: 0 });
     st.sample_qsecbit(1_000, 0);
     st.sample_qsecbit(8_000, 40); // 40 points inside the window → risk 40/60
     let mut scratch = [0u8; 8192];
@@ -1587,7 +1605,7 @@ pub fn mc_selftest() -> bool {
     // Owner auth: a claimed device with a known owner token.
     let salt = [9u8; 16];
     let token: &[u8] = b"hq-owner-selftest-token";
-    let mut auth = Auth::new(Some(mcauth::Owner { salt, verifier: mcauth::verifier_for(&salt, token) }));
+    let mut auth = Auth::new(Some(mcauth::Owner::plain(salt, mcauth::verifier_for(&salt, token))));
     let req = |raw: &'static [u8]| parse(raw);
     // Unauthenticated: API 401, page → 302 /login, health stays public but minimal.
     let unauth_api = handle(&parse(b"GET /api/detections HTTP/1.1\r\n\r\n").unwrap(), &st, &mut auth, 0, || Some([0; 16]), &mut scratch).status == 401;
@@ -1630,7 +1648,7 @@ pub fn mc_selftest() -> bool {
     let d = &scratch[..n1];
     let det_ok = s1 == 200 && has(d, "\"count\":3") && has(d, "\"rule_id\":1200001") && has(d, "Known C2 port 4444 (DROP, framedrop)")
         && has(d, "\"src_ip\":\"10.0.2.2\"") && has(d, "\"severity\":2") && has(d, "\"mitre\":\"T1571\"")
-        && has(d, "\"ts\":1700000005.000") && has(d, "\"dst_ip\":\"10.0.2.15\",\"dst_port\":4444") && !has(d, "17.34.51.68") /* MAC-hash src never rendered as an IP */;
+        && has(d, "\"ts\":1700000005.000") && has(d, "\"dst_ip\":\"10.0.2.15\",\"dst_port\":4444,\"proto\":\"udp\",\"src_port\":40001,\"confidence\"") && has(d, "\"dst_port\":0,\"confidence\"") && !has(d, "17.34.51.68") /* MAC-hash src never rendered as an IP */;
     let (s2, n2) = get(b"GET /api/incidents HTTP/1.1\r\n\r\n", &st, &mut auth, &mut scratch, &mut authed);
     let i = &scratch[..n2];
     let inc_ok = s2 == 200 && has(i, "\"count\":1") && has(i, "\"device_ip\":\"10.0.2.2\"") && has(i, "\"priority\":\"High\"")
@@ -1690,7 +1708,7 @@ pub fn mc_selftest() -> bool {
         // 1.8e12 at tick 10_000 moves it to 1.8e12 - 5_000. A later 2-h step is refused.
         let mut t = McState::new();
         t.set_clock(0, 0, 1000);
-        t.push_event(&crate::events::Event { ts: 5_000, src: 1, rule_id: 1, severity: 5, verdict: 2, class: crate::verdict::CLASS_FRAMEDROP, dst: 0, dport: 0 });
+        t.push_event(&crate::events::Event { ts: 5_000, src: 1, rule_id: 1, severity: 5, verdict: 2, class: crate::verdict::CLASS_FRAMEDROP, dst: 0, dport: 0, proto: 0, sport: 0 });
         let before = t.health_ts(0);
         let step = t.sync_clock(1_800_000_000_000, 10_000);
         let after = t.health_ts(0);
@@ -1705,7 +1723,7 @@ pub fn mc_selftest() -> bool {
             && rt.sync_clock(1_800_000_000_000, 2_000).is_some() && rt.clock_synced;
         // A restored (prior-boot, wall-clock) row is never moved by this boot's clock step.
         let mut r2 = McState::new();
-        r2.push_restored(&crate::events::Event { ts: 0, src: 1, rule_id: 1, severity: 5, verdict: 2, class: 0, dst: 0, dport: 0 }, 1_799_000_000_000);
+        r2.push_restored(&crate::events::Event { ts: 0, src: 1, rule_id: 1, severity: 5, verdict: 2, class: 0, dst: 0, dport: 0, proto: 0, sport: 0 }, 1_799_000_000_000);
         let _ = r2.sync_clock(1_800_000_000_000, 10_000);
         let pinned = r2.health_ts(0) == Some(1_799_000_000_000);
         // My Network: distinct LAN hosts active in the window; a host silent > 10 min ages out.
@@ -1732,8 +1750,8 @@ pub fn mc_selftest() -> bool {
             && McState::parse_incident_id("inc:other:10.100.0.77").is_none()
             && McState::parse_incident_id("inc:heqk:1..2.3").is_none();
         let mut di = McState::new();
-        di.push_restored(&crate::events::Event { ts: 0, src: 0x0A64_004D, rule_id: 113, severity: 5, verdict: 2, class: 0, dst: 0x0A64_0087, dport: 22 }, 1_800_000_000_000);
-        di.push_restored(&crate::events::Event { ts: 0, src: 0x0A64_004D, rule_id: 113, severity: 5, verdict: 2, class: 0, dst: 0x0A64_0087, dport: 80 }, 1_800_000_001_000);
+        di.push_restored(&crate::events::Event { ts: 0, src: 0x0A64_004D, rule_id: 113, severity: 5, verdict: 2, class: 0, dst: 0x0A64_0087, dport: 22, proto: 0, sport: 0 }, 1_800_000_000_000);
+        di.push_restored(&crate::events::Event { ts: 0, src: 0x0A64_004D, rule_id: 113, severity: 5, verdict: 2, class: 0, dst: 0x0A64_0087, dport: 80, proto: 0, sport: 0 }, 1_800_000_001_000);
         let mut ib = [0u8; 4096];
         let mut iw = JsonBuf::new(&mut ib);
         let found = di.render_incident(0x0A64_004D, &mut iw);
@@ -1741,6 +1759,33 @@ pub fn mc_selftest() -> bool {
         let detail_ok = found && ij.starts_with("{\"id\":\"inc:heqk:10.100.0.77\"") && ij.contains("\"model\":null")
             && ij.contains("\"evidence\":2") && ij.contains("\"label\":\"10.100.0.135:22\"") && ij.contains("\"node_count\":4,\"edge_count\":3")
             && ij.ends_with("]}}");
+        // a list that was cut says so; a rule whose source is no address names none
+        let detail_ok = detail_ok && {
+            let ask = |st: &McState, node: &str, buf: &mut [u8; 4096]| {
+                let mut w = JsonBuf::new(buf);
+                let ok = st.render_graph(node, &mut w) && !w.overflow;
+                let n = w.len;
+                if ok { n } else { 0 }
+            };
+            let mut g = McState::new();
+            let one = crate::events::Event { ts: 0, src: 0x0A64_004D, rule_id: 113, severity: 5, verdict: 2, class: 0, dst: 0x0A64_0087, dport: 0, proto: 0, sport: 0 };
+            for k in 0..16u16 {
+                g.push_restored(&crate::events::Event { src: one.src + k as u32, dport: k.min(7), ..one }, 1_800_000_000_000);
+            }
+            g.push_restored(&crate::events::Event { src: 0x1122_3344, rule_id: 122, ..one }, 1_800_000_000_000);
+            let has = |b: &[u8], t: &str| core::str::from_utf8(b).unwrap_or("").contains(t);
+            let n = ask(&g, "rule:1200113", &mut ib);
+            let whole = has(&ib[..n], "\"node_count\":17,\"edge_count\":16,\"truncated\":false");
+            let n = ask(&g, "rule:1200122", &mut ib);
+            let no_address = has(&ib[..n], "\"node_count\":1,\"edge_count\":0,\"truncated\":false") && !has(&ib[..n], "ip:") && ib[..n].ends_with(b"}],\"edges\":[]}");
+            for k in 0..9u16 {
+                g.push_restored(&crate::events::Event { src: 0x0A64_00F0, dport: k, ..one }, 1_800_000_000_000);
+            }
+            let n = ask(&g, "rule:1200113", &mut ib);
+            let cut = has(&ib[..n], "\"node_count\":17,\"edge_count\":16,\"truncated\":true");
+            let n = ask(&g, "ip:10.100.0.240", &mut ib);
+            whole && no_address && cut && has(&ib[..n], "\"node_count\":10,\"edge_count\":9,\"truncated\":true")
+        };
         let mut nb = [0u8; 256];
         let mut nw = JsonBuf::new(&mut nb);
         let unknown_ok = !di.render_incident(0x0A00_0001, &mut nw);
@@ -1813,17 +1858,29 @@ pub fn mc_selftest() -> bool {
         let mut qn = McState::new();
         qn.set_clock(0, 0, 1000);
         qn.sample_qsecbit(1_000, 500); // a lifetime score from before the first sample is not current risk
-        let decay_ok = r1 >= 600 && (450..=550).contains(&r2) && r3 < 50 && qn.latest_risk() == 0;
+        // sampled about once a second, as the device does: the same fading, and nothing of it stays
+        let mut qs = McState::new();
+        qs.set_clock(0, 0, 1000);
+        qs.sample_qsecbit(1_000, 0);
+        qs.sample_qsecbit(2_000, 40);
+        let mut r4 = 0;
+        for i in 1..=7_200u64 {
+            qs.sample_qsecbit(2_000 + i * 1_007, 40);
+            if i == 298 {
+                r4 = qs.latest_risk();
+            }
+        }
+        let decay_ok = r1 >= 600 && (450..=550).contains(&r2) && r3 < 50 && qn.latest_risk() == 0 && r4.abs_diff(r2) <= 5 && qs.latest_risk() == 0;
         // evidence build tags: a live detection names the running build, a restored one the build its record names,
         // an untagged (pre-tag) record "null" — never a guess
         let builds_ok = {
             let mut bt = McState::new();
             bt.set_clock(1_800_000_000_000, 0, 1000);
             let tag = |s: &[u8]| { let mut t = [0u8; 16]; t[..s.len()].copy_from_slice(s); t };
-            bt.push_restored_from(&crate::events::Event { ts: 0, src: 1, rule_id: 1, severity: 5, verdict: 2, class: 0, dst: 0, dport: 0 }, 1_799_000_000_000, &[0u8; 16]);
-            bt.push_restored_from(&crate::events::Event { ts: 0, src: 2, rule_id: 1, severity: 5, verdict: 2, class: 0, dst: 0, dport: 0 }, 1_799_000_001_000, &tag(b"m30-1d82b59f"));
+            bt.push_restored_from(&crate::events::Event { ts: 0, src: 1, rule_id: 1, severity: 5, verdict: 2, class: 0, dst: 0, dport: 0, proto: 0, sport: 0 }, 1_799_000_000_000, &[0u8; 16]);
+            bt.push_restored_from(&crate::events::Event { ts: 0, src: 2, rule_id: 1, severity: 5, verdict: 2, class: 0, dst: 0, dport: 0, proto: 0, sport: 0 }, 1_799_000_001_000, &tag(b"m30-1d82b59f"));
             bt.set_current_build(&tag(b"m31-0a28245b"));
-            bt.push_event(&crate::events::Event { ts: 5, src: 3, rule_id: 1, severity: 5, verdict: 2, class: 0, dst: 0, dport: 0 });
+            bt.push_event(&crate::events::Event { ts: 5, src: 3, rule_id: 1, severity: 5, verdict: 2, class: 0, dst: 0, dport: 0, proto: 0, sport: 0 });
             let mut o = [0u8; 4096];
             let len = {
                 let mut w = JsonBuf::new(&mut o);
@@ -1971,6 +2028,28 @@ fn graph_label(req: &Req, st: &McState, now_ms: u64, scratch: &mut [u8]) -> Resp
     }
 }
 
+/// `POST /api/graph/forget`: see `graphfeed::forget`. 403 for a failed owner guard, 404 for a device the feed does not know,
+/// 503 when the graph server did not do it, 400 otherwise.
+#[cfg(feature = "graphsrv")]
+fn graph_forget(req: &Req, now_ms: u64, scratch: &mut [u8]) -> Response {
+    let c = crate::actionapi::Ctx { session: req.session, origin: req.origin, host: req.host, csrf: req.csrf, now_ms };
+    let done = crate::graphfeed::forget(&c, req.body);
+    json(scratch, |w| {
+        w.raw(if done.is_ok() { "{\"ok\":true" } else { "{\"ok\":false,\"refused\":" });
+        if let Err(why) = done {
+            w.string(why);
+        }
+        w.raw("}");
+    })
+    .with_status(match done {
+        Ok(_) => 200,
+        Err("origin" | "csrf" | "no owner session") => 403,
+        Err("unknown device") => 404,
+        Err("the graph server is not available") => 503,
+        Err(_) => 400,
+    })
+}
+
 /// The GET routes whose rows show a stored label (feature `graphsrv`): the detection list, the incident list and
 /// one incident. Not an incident's `/timeline` or `/processes`.
 #[cfg(feature = "graphsrv")]
@@ -2014,8 +2093,20 @@ fn graph_explain(req: &Req, st: &McState, now_ms: u64, scratch: &mut [u8]) -> Re
         return json(scratch, |w| w.raw("{\"error\":\"no such detection\"}")).with_status(404);
     };
     // the device is named only if its lease is older than the detection (see `McState::explain_mac`)
-    let slot = st.explain_mac(src, rule_id, st.epoch_at_ms(now_ms).saturating_sub(ts_ms)).and_then(|m| crate::graphfeed::slot_of(&m));
-    json(scratch, |w| crate::graphhost::render_explain(w, seq, slot, dst))
+    let mac = st.explain_mac(src, rule_id, st.epoch_at_ms(now_ms).saturating_sub(ts_ms));
+    json(scratch, |w| crate::graphhost::render_explain(w, seq, mac.as_ref(), dst))
+}
+
+/// `GET /api/graph/users?address=<IPv4 or IPv6>` (feature `graphsrv`; the owner session is checked above): `graphhost::render_users`.
+#[cfg(feature = "graphsrv")]
+fn graph_users(req: &Req, scratch: &mut [u8]) -> Response {
+    let mut b = [0u8; 96];
+    let ip = match query_str(req.query, "address", &mut b).and_then(|v| v.parse::<core::net::IpAddr>().ok()) {
+        Some(core::net::IpAddr::V4(a)) => neuro_core::peerkey::Ip::V4(a.octets()),
+        Some(core::net::IpAddr::V6(a)) => neuro_core::peerkey::Ip::V6(a.octets()),
+        None => return json(scratch, |w| w.raw("{\"error\":\"address=<IPv4 or IPv6> required\"}")).with_status(400),
+    };
+    json(scratch, |w| crate::graphhost::render_users(w, &ip))
 }
 
 /// `GET /api/graph/access` (feature `graphsrv`; the owner session is checked above, as for every read): `graphaccess`.

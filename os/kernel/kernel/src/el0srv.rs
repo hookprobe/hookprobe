@@ -2489,9 +2489,10 @@ pub mod keyer {
     }
     /// S3b: new group keys in el0-wpa — from its DRBG (D-c: the 32-byte entropy region of IN is reserved, zeros);
     /// their install records land in the key-transfer page. `igtk` = an IGTK too (PMF).
-    pub(crate) fn group_new(igtk: bool) -> bool {
+    /// `again`: the ones made last, only their install records once more.
+    pub(crate) fn group_new(igtk: bool, again: bool) -> bool {
         let mut inp = [0u8; 33];
-        inp[32] = igtk as u8;
+        inp[32] = igtk as u8 | (again as u8) << 1;
         let r = matches!(wpa_call(hal::wpasrvabi::CMD_GROUP_NEW, &inp, &mut [], None), Some((Call::Done(ST_OK, 1, _), _)));
         hal::wpaauth::wipe(&mut inp);
         r
@@ -2916,7 +2917,7 @@ pub fn sae_selftest() -> bool {
     // asked directly, bypassing the kernel's seed-and-retry; then seeding it makes the same call succeed
     let unseeded_refuses = matches!(s.call_io(hal::wpasrvabi::CMD_GROUP_NEW, &[0u8; 33], &mut []).0, Call::Done(st, ..) if st == hal::wpasrvabi::ST_NEED_SEED);
     unsafe { (*core::ptr::addr_of_mut!(WPA)).put(s) };
-    let seeded_works = keyer::group_new(false);
+    let seeded_works = keyer::group_new(false, false);
     imp::keyx_zero();
     if !(unseeded_refuses && seeded_works) {
         arch_aarch64::_print(format_args!(" [P-el0srv-sae] D-c detail: unseeded refuses={} after the kernel seeds it works={}\n", unseeded_refuses, seeded_works));
@@ -3045,7 +3046,7 @@ pub fn sae_selftest() -> bool {
     // station unwraps from M3 is el0-wpa's (the kernel's start record carried a different, dummy GTK)
     let group_own = {
         use hal::wpasrvabi::keyx;
-        let made = keyer::group_new(true);
+        let made = keyer::group_new(true, false);
         // S3d: the keys are pool outputs — never the kernel's entropy bytes themselves
         let key16 = |r: &hal::wpasrvabi::keyx::Rec| {
             let mut k = [0u8; 16];
@@ -3101,7 +3102,8 @@ pub fn sae_selftest() -> bool {
             _ => false,
         };
         // the pool ratchets: the SAME entropy again gives different group keys
-        let again = keyer::group_new(true) && imp::keyx_test_read(keyx::SLOT_GTK).is_some_and(|r| key16(&r) != gkey && key16(&r) != [0; 16]);
+        let same = keyer::group_new(true, true) && imp::keyx_test_read(keyx::SLOT_GTK).is_some_and(|r| key16(&r) == gkey);
+        let again = same && keyer::group_new(true, false) && imp::keyx_test_read(keyx::SLOT_GTK).is_some_and(|r| key16(&r) != gkey && key16(&r) != [0; 16]);
         imp::keyx_zero();
         let ok = made && g && i && m1 && gtk_in_m3 && again;
         if !ok {

@@ -88,9 +88,12 @@ pub enum Class {
     BusFaults = 5,
 }
 
-/// Bus-server faults within this window that escalate to a firmware reload (design §5: "3 bus faults / 60 s").
+/// Bus-server faults within this window that escalate to a firmware reload (design §5). It was 60 s until 2026-12-31:
+/// on the CM5 the chip then reported errors on its own internal bus, faults came 15 to 300 s apart, uploads fell from
+/// 109 to 3 Mbit/s, and the reload that repaired it came only after 15 minutes. Runs without that error had no fault at
+/// all in more than 100 hours, so the longer window costs a healthy radio nothing.
 pub const BUS_FAULTS_N: usize = 3;
-pub const BUS_FAULT_WINDOW_MS: u64 = 60_000;
+pub const BUS_FAULT_WINDOW_MS: u64 = 300_000;
 /// Faults this close to the previous one are the SAME episode (a restart that faulted again while recovering) — metal
 /// C1: one stuck CMD53 cascaded into 4 faults within seconds and, counted singly, escalated straight to a reload.
 pub const BUS_EPISODE_MS: u64 = 2_000;
@@ -566,6 +569,9 @@ pub enum BootFault {
     /// The chip's vendor files (firmware / NVRAM / CLM) are missing from the boot partition or were refused
     /// (ADR 0067 L0.1, `fwfiles` builds; which one and why is `/api/health` "wifi_files").
     VendorFiles = 5,
+    /// There is no Wi-Fi password: no signed WIFI.TXT and no device key to derive the setup password from. The access
+    /// point never runs open and never with a shared password, so it stays off.
+    NoCredential = 6,
 }
 
 impl BootFault {
@@ -576,6 +582,7 @@ impl BootFault {
             BootFault::NoControl => "no-control",
             BootFault::ApStartFailed => "ap-start-failed",
             BootFault::VendorFiles => "vendor-files",
+            BootFault::NoCredential => "no-credential",
         }
     }
     pub fn text(self) -> &'static str {
@@ -585,6 +592,7 @@ impl BootFault {
             BootFault::NoControl => "the Wi-Fi firmware started but does not answer control requests",
             BootFault::ApStartFailed => "the access point could not be started",
             BootFault::VendorFiles => "the Wi-Fi chip's vendor files are missing or were refused",
+            BootFault::NoCredential => "no Wi-Fi password is set and this device has no key of its own to make one",
         }
     }
 }
@@ -603,6 +611,7 @@ pub fn boot_fault_name() -> &'static str {
         3 => BootFault::NoControl.name(),
         4 => BootFault::ApStartFailed.name(),
         5 => BootFault::VendorFiles.name(),
+        6 => BootFault::NoCredential.name(),
         _ => "ok",
     }
 }
@@ -637,6 +646,8 @@ pub fn status() -> (&'static str, &'static str, u32, u32, u32, bool) {
 ///   freeze-once  the same, cleared automatically by the first firmware reload (proves reload -> BSS serve-ready ->
 ///                stations re-join without walking on to the reboot).
 ///   fwhalt       one FWHALT event added to the mailbox counter the classifier reads: the firmware-crash branch.
+///   busfaults    three faults of the bus server at the distances seen on the CM5 on 2026-12-31 (now, +85 s, +100 s): the
+///                third one is the firmware reload.
 ///   clear        stop the synthetic freeze (an injected FWHALT count stays: the counter only grows).
 /// Driven over the web console (`POST /api/hsh`, `wifi heal-test …`, an owner-signed HQMGMT1 envelope per change).
 #[cfg(feature = "wifiheal-bench")]
@@ -647,7 +658,7 @@ pub mod bench {
     pub const OP_FREEZE: u64 = 1;
     pub const OP_FREEZE_ONCE: u64 = 2;
     pub const OP_FWHALT: u64 = 3;
-    pub const OP_CLEAR: u64 = 4; pub const OP_PANIC: u64 = 5; pub const OP_FREEZE_DEAD: u64 = 6; // freeze-dead: freeze-once with every station probe failing (a dead control path, #2970); then // panic: one deliberate kernel panic a second later (F-07's restart ladder)
+    pub const OP_CLEAR: u64 = 4; pub const OP_PANIC: u64 = 5; pub const OP_FREEZE_DEAD: u64 = 6; pub const OP_BUSFAULTS: u64 = 7; // freeze-dead: freeze-once with every station probe failing (a dead control path, #2970); then // panic: one deliberate kernel panic a second later (F-07's restart ladder)
 
     /// 0 off, 1 freeze (until clear), 2 freeze-once (cleared by the first firmware reload)
     static MODE: AtomicU32 = AtomicU32::new(0);
@@ -660,13 +671,37 @@ pub mod bench {
     static SHOWN: AtomicU32 = AtomicU32::new(0);
     static QUIET: AtomicBool = AtomicBool::new(false); pub static PANIC: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0); // 0 off, 1 asked, else the time (ms)
 
+    /// When each bus-server fault of `busfaults` comes, after its first tick.
+    pub const BUS_AT_MS: [u64; 3] = [0, 85_000, 100_000];
+    /// 0 off, 1 asked, else the time of the first fault; and the faults of the runs before (the counter only grows)
+    static BUS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+    static BUS_DONE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+    /// The injected bus-server faults up to `now`.
+    pub fn bus_faults(now: u64) -> u64 {
+        let t = match BUS.load(Relaxed) {
+            0 => return BUS_DONE.load(Relaxed),
+            1 => {
+                BUS.store(now.max(2), Relaxed);
+                now
+            }
+            t => t,
+        };
+        let n = BUS_AT_MS.iter().filter(|&&d| now.saturating_sub(t) >= d).count();
+        if n == BUS_AT_MS.len() {
+            BUS.store(0, Relaxed);
+            return BUS_DONE.fetch_add(n as u64, Relaxed) + n as u64;
+        }
+        BUS_DONE.load(Relaxed) + n as u64
+    }
+
     /// The command word for an op (the hsh command and hq-upload.py use the same codes as the envelope `arg`).
     pub fn op_code(w: &[u8]) -> Option<u64> {
         Some(match w {
             b"freeze" => OP_FREEZE,
             b"freeze-once" => OP_FREEZE_ONCE,
             b"fwhalt" => OP_FWHALT,
-            b"clear" => OP_CLEAR, b"panic" => OP_PANIC, b"freeze-dead" => OP_FREEZE_DEAD,
+            b"clear" => OP_CLEAR, b"panic" => OP_PANIC, b"freeze-dead" => OP_FREEZE_DEAD, b"busfaults" => OP_BUSFAULTS,
             _ => return None,
         })
     }
@@ -678,7 +713,7 @@ pub mod bench {
             OP_FWHALT => {
                 HALTS.fetch_add(1, Relaxed);
             }
-            OP_CLEAR => MODE.store(0, Relaxed), OP_PANIC => PANIC.store(1, Relaxed),
+            OP_CLEAR => MODE.store(0, Relaxed), OP_PANIC => PANIC.store(1, Relaxed), OP_BUSFAULTS => BUS.store(1, Relaxed),
             _ => return false,
         }
         GEN.fetch_add(1, Relaxed);
@@ -700,7 +735,7 @@ pub mod bench {
 
     /// The classifier input with the injection applied.
     pub fn shape(mut s: Sample) -> Sample {
-        s.fw_halts = s.fw_halts.wrapping_add(HALTS.load(Relaxed)); if panic_due(s.now_ms) { panic!("wifi heal-test panic: deliberate panic asked for by the owner (bench build)") }
+        s.bus_faults += bus_faults(s.now_ms); s.fw_halts = s.fw_halts.wrapping_add(HALTS.load(Relaxed)); if panic_due(s.now_ms) { panic!("wifi heal-test panic: deliberate panic asked for by the owner (bench build)") }
         if MODE.load(Relaxed) == 0 {
             LATCH.store(0, Relaxed);
         } else {
@@ -751,6 +786,8 @@ pub mod bench {
         GEN.store(saved.3, Relaxed);
         SHOWN.store(saved.3, Relaxed);
         QUIET.store(false, Relaxed);
+        BUS.store(0, Relaxed);
+        BUS_DONE.store(0, Relaxed);
     }
 }
 
@@ -1002,8 +1039,8 @@ pub fn selftest() -> bool {
         });
     }
     let refill = m6.count(b'L') == 3 && m6.count(b'R') == 0;
-    // 7b. ADR 0065 S4 escalation: 3 bus-server faults within 60 s -> one firmware reload (class bus-faults); the same 3
-    //     faults 40 s apart -> nothing (each restart of the bus server recovered on its own)
+    // 7b. ADR 0065 S4 escalation: 3 bus-server faults within 5 min -> one firmware reload (class bus-faults); the same 3
+    //     faults 200 s apart -> nothing (each restart of the bus server recovered on its own)
     let mut h7 = Heal::from_boot(None, false);
     let mut m7 = Mock::new(Probe::Awake);
     run(&mut h7, &mut m7, 1_000, 30_000, &mut |t, s| {
@@ -1013,11 +1050,24 @@ pub fn selftest() -> bool {
     let bus_burst = m7.count(b'L') == 1 && m7.recorded_class == Class::BusFaults as u32;
     let mut h8 = Heal::from_boot(None, false);
     let mut m8 = Mock::new(Probe::Awake);
-    run(&mut h8, &mut m8, 1_000, 130_000, &mut |t, s| {
+    run(&mut h8, &mut m8, 1_000, 460_000, &mut |t, s| {
         s.queued = 0;
-        s.bus_faults = if t >= 82_000 { 3 } else if t >= 42_000 { 2 } else if t >= 2_000 { 1 } else { 0 };
+        s.bus_faults = if t >= 402_000 { 3 } else if t >= 202_000 { 2 } else if t >= 2_000 { 1 } else { 0 };
     });
-    let bus_spread = m8.count(b'L') == 0 && m8.count(b'R') == 0;
+    // the first three faults of the CM5 on 2026-12-31, at their distances (85 s and 15 s): the third one reloads
+    let mut h8m = Heal::from_boot(None, false);
+    let mut m8m = Mock::new(Probe::Awake);
+    run(&mut h8m, &mut m8m, 1_000, 101_000, &mut |t, s| {
+        s.queued = 0;
+        s.bus_faults = if t >= 87_000 { 2 } else if t >= 2_000 { 1 } else { 0 };
+    });
+    let bus_wait = m8m.count(b'L') == 0;
+    run(&mut h8m, &mut m8m, 101_100, 110_000, &mut |t, s| {
+        s.queued = 0;
+        s.bus_faults = if t >= 102_000 { 3 } else { 2 };
+    });
+    let bus_seen_on_metal = bus_wait && m8m.count(b'L') == 1 && m8m.recorded_class == Class::BusFaults as u32;
+    let bus_spread = m8.count(b'L') == 0 && m8.count(b'R') == 0 && bus_seen_on_metal;
     // a cascade (4 faults within 1.5 s, one stuck CMD53) is ONE episode: no reload
     let mut h9 = Heal::from_boot(None, false);
     let mut m9 = Mock::new(Probe::Awake);
@@ -1154,16 +1204,26 @@ fn bench_selftest() -> bool {
     let mut l6 = [0u64; 2];
     let dead_ok = dead_set && m6.times(b'L', &mut l6) == 1 && near(l6[0], 1_000 + DEAD_CTL_MS) && m6.count(b'b') + m6.count(b'R') + m6.count(b'D') == 0
         && m6.count(b'k') >= 5 && m6.diag_first() && !frozen() && !dead() && h6.class == Class::Healthy;
+    // busfaults: the third injected fault reloads, 100 s after the first; nothing before it and nothing after it
+    let mut h7 = Heal::from_boot(None, false);
+    h7.baseline(0);
+    let mut m7 = Mock::new(Probe::Awake);
+    run(&mut h7, &mut m7, 1_000, 5_000, &mut healthy);
+    let bus_set = set(OP_BUSFAULTS);
+    run(&mut h7, &mut m7, 5_050, 300_000, &mut healthy);
+    let mut l7 = [0u64; 2];
+    let bus_ok = bus_set && m7.times(b'L', &mut l7) == 1 && near(l7[0], 5_050 + BUS_AT_MS[2]) && m7.recorded_class == Class::BusFaults as u32
+        && m7.count(b'k') + m7.count(b'b') + m7.count(b'R') + m7.count(b'D') == 0 && m7.diag_first() && bus_faults(300_000) == 3;
     // f. the op words; anything else refused
     let ops = op_code(b"freeze") == Some(OP_FREEZE) && op_code(b"freeze-once") == Some(OP_FREEZE_ONCE) && op_code(b"fwhalt") == Some(OP_FWHALT)
-        && op_code(b"clear") == Some(OP_CLEAR) && op_code(b"reboot").is_none() && !set(0) && !set(9) && op_code(b"panic") == Some(OP_PANIC) && op_code(b"freeze-dead") == Some(OP_FREEZE_DEAD) && !panic_due(5) && set(OP_PANIC) && !panic_due(5_000) && !panic_due(5_999) && panic_due(6_000) && { PANIC.store(0, core::sync::atomic::Ordering::Relaxed); !panic_due(9_000) };
+        && op_code(b"clear") == Some(OP_CLEAR) && op_code(b"reboot").is_none() && !set(0) && !set(9) && op_code(b"panic") == Some(OP_PANIC) && op_code(b"freeze-dead") == Some(OP_FREEZE_DEAD) && op_code(b"busfaults") == Some(OP_BUSFAULTS) && !panic_due(5) && set(OP_PANIC) && !panic_due(5_000) && !panic_due(5_999) && panic_due(6_000) && { PANIC.store(0, core::sync::atomic::Ordering::Relaxed); !panic_due(9_000) };
     let heap = crate::heap::used() == heap0;
     selftest_leave(saved);
     publish(&Heal::from_boot(None, false));
-    let pass = idle && ladder && fwhalt && fwhalt_once && cleared && reboot && degrade && dead_ok && ops && heap;
+    let pass = idle && ladder && fwhalt && fwhalt_once && cleared && reboot && degrade && dead_ok && bus_ok && ops && heap;
     arch_aarch64::_print(format_args!(
-        " [P-wifiheal-bench] {} — BENCH ONLY metal trigger (feature wifiheal-bench, never shipped) shapes the classifier input, the real ladder acts: no injection = nothing={} freeze-once -> kick 100 ms -> bounce 10 s -> reload 25 s -> cleared by the reload, no probe of the synthetic head={} fwhalt -> diagnostics + reload at once={} once only={} freeze cleared before 10 s = kicks only={} persistent freeze -> reload #2 after the backoff -> ONE reboot={} the boot after it -> Degrade={} freeze-dead (the station probe fails too) -> reload at 5 s, no bounce={} op words / unknown refused={} heap growth 0={}\n",
-        if pass { "PASS" } else { "FAIL" }, idle, ladder, fwhalt, fwhalt_once, cleared, reboot, degrade, dead_ok, ops, heap
+        " [P-wifiheal-bench] {} — BENCH ONLY metal trigger (feature wifiheal-bench, never shipped) shapes the classifier input, the real ladder acts: no injection = nothing={} freeze-once -> kick 100 ms -> bounce 10 s -> reload 25 s -> cleared by the reload, no probe of the synthetic head={} fwhalt -> diagnostics + reload at once={} once only={} freeze cleared before 10 s = kicks only={} persistent freeze -> reload #2 after the backoff -> ONE reboot={} the boot after it -> Degrade={} freeze-dead (the station probe fails too) -> reload at 5 s, no bounce={} busfaults (now, +85 s, +100 s) -> one reload at the third={} op words / unknown refused={} heap growth 0={}\n",
+        if pass { "PASS" } else { "FAIL" }, idle, ladder, fwhalt, fwhalt_once, cleared, reboot, degrade, dead_ok, bus_ok, ops, heap
     ));
     pass
 }

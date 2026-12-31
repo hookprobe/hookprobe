@@ -47,7 +47,8 @@ pub const CMD_SELFTEST_ARM_FAULT: u32 = 45;
 /// S3b: new group keys. IN = 32 B of TRNG entropy (the kernel's; design D-c) ‖ flags (bit0 = an IGTK too, PMF). The
 /// server mixes the entropy into its pool and derives its GTK / IGTK from the pool (S3d: never the entropy bytes
 /// themselves), keeps them, and writes the install records to key-transfer slots 1 (GTK), 2 (IGTK, BIP) and 3 (IGTK,
-/// AES-CCM: the firmware's fallback). R0 = 1.
+/// AES-CCM: the firmware's fallback). R0 = 1. Flags bit1 = the keys made last once more: only their install records are
+/// written again (`ST_NEED_SEED` when there are none).
 pub const CMD_GROUP_NEW: u32 = 46;
 /// The persistent state failed its check after a restart: the kernel must full-wipe (every station re-authenticates).
 pub const ST_STATE_BAD: u32 = 3;

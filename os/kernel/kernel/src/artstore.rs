@@ -651,6 +651,7 @@ pub fn wan_has_secret(b: &[u8]) -> bool {
 static mut POLICY_REFUSED: Option<hal::policy::PolicyErr> = None;
 // In .bss (an initialised 17 KB Policy static was stored in the image's .data): written fresh on every use.
 static mut PSCRATCH: core::mem::MaybeUninit<hal::policy::Policy> = core::mem::MaybeUninit::uninit();
+#[optimize(size)]
 fn check_policy_parses(file: &[u8]) {
     let p = unsafe { (*core::ptr::addr_of_mut!(PSCRATCH)).write(hal::policy::Policy::new()) };
     let r = hal::policy::parse_policy(file, p).err().filter(|e| *e != hal::policy::PolicyErr::Unsigned);
@@ -1226,6 +1227,7 @@ pub fn migrate<D: BlockDev + ?Sized>(dev: &mut D, log: bool) -> AtRest {
 
 /// CM5 boot glue: an eMMC handle write-armed over Store ∪ Staging only, used once (before `cfgd::boot_device`).
 #[cfg_attr(not(feature = "cm5"), allow(dead_code))]
+#[optimize(size)]
 pub fn migrate_device() -> AtRest {
     #[cfg(all(feature = "cm5", feature = "p15-write"))]
     if let Ok(mut dev) = arch_aarch64::emmc::Emmc::probe() {

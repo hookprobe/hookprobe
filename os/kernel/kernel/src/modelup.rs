@@ -971,7 +971,7 @@ pub fn selftest() -> bool {
     const P3: (u64, u64) = (2_097_152, 2_097_152 + 8_388_672);
     let k = "owner-key-for-the-model-test";
     let salt = [7u8; 16];
-    let mut auth = Auth::new(Some(Owner { salt, verifier: verifier_for(&salt, k.as_bytes()) }));
+    let mut auth = Auth::new(Some(Owner::plain(salt, verifier_for(&salt, k.as_bytes()))));
     let Ok(sid) = auth.login(k.as_bytes(), 5_000, || Some([0x52; 16])) else {
         arch_aarch64::_print(format_args!(" [P-model-up] FAIL self-test login refused\n"));
         return false;

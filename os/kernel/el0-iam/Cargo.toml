@@ -22,6 +22,7 @@ hal = { path = "../hal", features = ["iamsrv"] }
 heqk-idsrv = { path = "../idsrv" }
 
 [profile.release]
+overflow-checks = true  # a wrong length or index stops this server, which starts again; it is never used
 panic = "abort"
 opt-level = "s"
 lto = true

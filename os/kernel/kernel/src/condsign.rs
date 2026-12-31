@@ -1238,7 +1238,7 @@ pub fn selftest() -> bool {
     let _ = jr.replay(&*disk);
     let token: &[u8] = b"conductor-owner-token-for-the-gate";
     let salt = [0x3cu8; 16];
-    let mut auth = crate::mcauth::Auth::new(Some(crate::mcauth::Owner { salt, verifier: crate::mcauth::verifier_for(&salt, token) }));
+    let mut auth = crate::mcauth::Auth::new(Some(crate::mcauth::Owner::plain(salt, crate::mcauth::verifier_for(&salt, token))));
     // an envelope for THIS device and boot at the next sequence, signed by the test K_own
     let env = |arg: u64, generation: u64, body: &[u8]| {
         let mut h = [0u8; 2 * m::ENV_LEN];

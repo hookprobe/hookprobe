@@ -14,7 +14,7 @@
 use core::ptr::{addr_of, addr_of_mut};
 use core::sync::atomic::{AtomicU32, Ordering};
 
-/// One telemetry event — a compact header (24 bytes in RAM). No payload bytes ever leave
+/// One telemetry event — a compact header (32 bytes in RAM). No payload bytes ever leave
 /// the TCB through here (privacy + bounded size).
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -35,15 +35,18 @@ pub struct Event {
     /// Tri-state class behind `verdict` (`verdict::CLASS_*`, 0 = unknown): Observe vs an
     /// under/over-limit RateLimit vs FrameDrop vs Quarantine vs the Allowlisted floor.
     pub class: u8,
+    /// IP protocol of the frame that fired (IPv4 only; 0 = not said: not a packet rule, or a record read back).
+    pub proto: u8, // offset 17
     /// IPv4 destination (host order) and L4 destination port of the frame that fired (0 = not
-    /// IPv4 / no ports). Fits the struct's former padding: still 24 bytes. Not in the 16-byte
-    /// persist/export image (those stay unchanged).
+    /// IPv4 / no ports). Not in the 16-byte persist/export image, and neither are `proto` and `sport`.
     pub dport: u16, // offset 18 (existing offsets 0..17 unchanged)
     pub dst: u32,   // offset 20
+    /// L4 source port of the frame that fired, only when `src` is that frame's sender (0 = not said).
+    pub sport: u16, // offset 24
 }
 
 impl Event {
-    pub const EMPTY: Event = Event { ts: 0, src: 0, rule_id: 0, severity: 0, verdict: 0, class: 0, dst: 0, dport: 0 };
+    pub const EMPTY: Event = Event { ts: 0, src: 0, rule_id: 0, severity: 0, verdict: 0, class: 0, dst: 0, dport: 0, proto: 0, sport: 0 };
 }
 const EMPTY: Event = Event::EMPTY;
 
@@ -64,11 +67,19 @@ fn cntpct() -> u64 {
 // off in the datapath): every hit recorded meanwhile carries its destination.
 static CTX_DST: AtomicU32 = AtomicU32::new(0);
 static CTX_DPORT: core::sync::atomic::AtomicU16 = core::sync::atomic::AtomicU16::new(0);
+/// Its sender, source port and protocol: `src << 24 | sport << 8 | proto`.
+static CTX_FLOW: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
-/// Set (or clear with 0, 0) the destination context stamped onto hits.
+/// Set (or clear with 0, 0) the destination context stamped onto hits. The connection is not said until `set_flow`.
 pub fn set_ctx(dst: u32, dport: u16) {
+    CTX_FLOW.store(0, Ordering::Relaxed);
     CTX_DST.store(dst, Ordering::Relaxed);
     CTX_DPORT.store(dport, Ordering::Relaxed);
+}
+
+/// The rest of the connection of the frame being classified, after `set_ctx`.
+pub fn set_flow(src: u32, sport: u16, proto: u8) {
+    CTX_FLOW.store((src as u64) << 24 | (sport as u64) << 8 | proto as u64, Ordering::Relaxed);
 }
 
 /// While set, hits are counted in `MUTED` and have no effect at all: no event, no alert de-duplication entry, no
@@ -99,6 +110,54 @@ pub fn mute_selftest() -> bool {
     pass
 }
 
+/// `[P-ev-conn]`: a hit names the connection of the frame that raised it: protocol and source port, for its sender only,
+/// and nothing after that frame. The hits raised here leave the ring again.
+#[cfg(not(feature = "cm5"))]
+pub fn conn_selftest() -> bool {
+    let h0 = HEAD.load(Ordering::Relaxed);
+    if pending() + 4 > RING {
+        return false;
+    }
+    let src = 0xC633_6407u32;
+    let udp = |sport: u16, tagged: bool| {
+        let mut f = [0u8; 64];
+        let at = if tagged { 18 } else { 14 };
+        if tagged {
+            f[12..18].copy_from_slice(&[0x81, 0, 0, 7, 8, 0]);
+        } else {
+            f[12] = 8;
+        }
+        f[at] = 0x45;
+        f[at + 3] = 28;
+        f[at + 9] = 17;
+        f[at + 12..at + 16].copy_from_slice(&src.to_be_bytes());
+        f[at + 16..at + 20].copy_from_slice(&[198, 51, 100, 9]);
+        f[at + 20..at + 22].copy_from_slice(&sport.to_be_bytes());
+        f[at + 22..at + 24].copy_from_slice(&4444u16.to_be_bytes());
+        f[at + 25] = 8;
+        crate::packet::verdict(&f);
+        peek_last().filter(|_| HEAD.load(Ordering::Relaxed) != h0).map_or((0, 0, 0, 0), |e| (e.src, e.proto, e.sport, e.dport))
+    };
+    let plain = udp(40_001, false) == (src, 17, 40_001, 4444);
+    HEAD.store(h0, Ordering::Release);
+    let tagged = udp(40_002, true) == (src, 17, 40_002, 4444);
+    set_ctx(1, 2);
+    set_flow(src, 40_003, 6);
+    let last = |s: u32| {
+        push_hit(1, 0, 1, 0, s);
+        peek_last().map_or((9, 9), |e| (e.proto, e.sport))
+    };
+    let own = last(src) == (6, 40_003);
+    let other = last(src + 1) == (6, 0);
+    set_ctx(0, 0);
+    let after = last(src) == (0, 0);
+    HEAD.store(h0, Ordering::Release);
+    let pass = plain && tagged && own && other && after;
+    arch_aarch64::_print(format_args!(" [P-ev-conn] {} — a detection names the connection it was seen in: protocol and ports of the frame={} with a VLAN tag={} no source port when it is about somebody else than the sender={} nothing after the frame={}\n",
+        if pass { "PASS" } else { "FAIL" }, plain, tagged, own && other, after));
+    pass
+}
+
 /// True (and counted) while muted: `rules::fire` checks this before any side effect of a hit, and `push_hit` for the
 /// hits raised outside `fire`.
 pub fn muted_hit() -> bool {
@@ -121,7 +180,9 @@ pub fn push_hit(rule_id: u16, severity: u8, verdict: u8, class: u8, src: u32) {
         OVERRUN.fetch_add(1, Ordering::Relaxed);
         return;
     }
-    let ev = Event { ts: cntpct(), src, rule_id, severity, verdict, class, dst: CTX_DST.load(Ordering::Relaxed), dport: CTX_DPORT.load(Ordering::Relaxed) };
+    let f = CTX_FLOW.load(Ordering::Relaxed);
+    let sport = if (f >> 24) as u32 == src { (f >> 8) as u16 } else { 0 }; // a hit about somebody else than the sender
+    let ev = Event { ts: cntpct(), src, rule_id, severity, verdict, class, dst: CTX_DST.load(Ordering::Relaxed), dport: CTX_DPORT.load(Ordering::Relaxed), proto: f as u8, sport };
     unsafe { core::ptr::write_volatile(addr_of_mut!(BUF).cast::<Event>().add((h as usize) % RING), ev) };
     HEAD.store(h.wrapping_add(1), Ordering::Release); // publish (release)
 }
@@ -169,4 +230,4 @@ pub fn overruns() -> u32 {
     OVERRUN.load(Ordering::Relaxed)
 }
 
-const _: () = assert!(core::mem::size_of::<Event>() == 24);
+const _: () = assert!(core::mem::size_of::<Event>() == 32);

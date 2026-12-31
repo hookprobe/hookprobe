@@ -168,7 +168,7 @@ impl Mmu {
         let mut off = 0;
         while off < len {
             let (v, p) = (va + off, pa + off);
-            let Some(l2) = self.table_for_write(l1_ptr(), (v >> 30) & 0x1FF, None) else { return false };
+            let Some(l2) = self.table_for_write(l1_ptr(), (v >> 30) & 0x1FF, None, false) else { return false };
             let i2 = (v >> 21) & 0x1FF;
             unsafe {
                 if read_volatile(l2.add(i2)) & 1 != 0 {
@@ -196,8 +196,9 @@ impl Mmu {
     }
 
     /// `get_or_create_table`, except that with `kernel` = the kernel's table at the same level, an entry still
-    /// pointing at the kernel's (shared) next-level table is first replaced by a private copy of it.
-    fn table_for_write(&self, table: *mut u64, idx: usize, kernel: Option<*mut u64>) -> Option<*mut u64> {
+    /// pointing at the kernel's (shared) next-level table is first replaced by a private copy of it. `leaves`: that table
+    /// is of the last level.
+    fn table_for_write(&self, table: *mut u64, idx: usize, kernel: Option<*mut u64>, leaves: bool) -> Option<*mut u64> {
         if let Some(k) = kernel {
             if let (Some(mine), Some(shared)) = (Self::table_at(table, idx), Self::table_at(k, idx)) {
                 if mine == shared {
@@ -206,7 +207,11 @@ impl Mmu {
                         return None;
                     }
                     for i in 0..512 {
-                        unsafe { write_volatile((f as *mut u64).add(i), read_volatile(shared.add(i))) };
+                        // a page of another program (EL0 may reach it) is not copied: taking it back clears the one
+                        // entry it was mapped with, and would not find the copy
+                        let e = unsafe { read_volatile(shared.add(i)) };
+                        let e = if leaves && e & (1 << 6) != 0 { 0 } else { e };
+                        unsafe { write_volatile((f as *mut u64).add(i), e) };
                     }
                     unsafe {
                         write_volatile(table.add(idx), f as u64 | VALID | TABLE);
@@ -413,7 +418,10 @@ impl Mmu {
                 unsafe { write_volatile((l2 as *mut u64).add(b), l3 as u64 | VALID | TABLE) };
             } else {
                 // Plain RAM: 2 MiB Normal RW + non-executable block.
-                let desc = block_desc(base, ATTR_NORMAL, SH_IS, AP_RW_EL1) | PXN | UXN;
+                let mut desc = block_desc(base, ATTR_NORMAL, SH_IS, AP_RW_EL1) | PXN | UXN;
+                if l1_idx == 1 && base == crate::bootstack::guard().0 {
+                    desc = 0; // the guard under the boot stack: not mapped, on purpose
+                }
                 unsafe { write_volatile((l2 as *mut u64).add(b), desc) };
             }
         }
@@ -491,10 +499,15 @@ impl Mmu {
     /// Read back the L3 page descriptor for a VA (for W^X proof). Returns the raw
     /// descriptor, or 0 if not L3-mapped. AP bits [7:6], PXN bit 53, UXN bit 54.
     pub fn page_desc(&self, va: usize) -> u64 {
+        self.page_desc_in(0, va)
+    }
+
+    /// The same in the address space `l1_root` (0 = the global one).
+    pub fn page_desc_in(&self, l1_root: usize, va: usize) -> u64 {
         let i1 = (va >> 30) & 0x1FF;
         let i2 = (va >> 21) & 0x1FF;
         let i3 = (va >> 12) & 0x1FF;
-        let l1 = l1_ptr();
+        let l1 = if l1_root == 0 { l1_ptr() } else { l1_root as *mut u64 };
         let e1 = unsafe { read_volatile(l1.add(i1)) };
         if e1 & VALID == 0 || e1 & TABLE == 0 {
             return 0;
@@ -527,12 +540,12 @@ impl Mmu {
         // such a table is cloned into this space before it is written (the QEMU server windows share one GB).
         let per_as = l1 != l1_ptr();
         let k1 = if per_as { Some(l1_ptr()) } else { None };
-        let l2 = match self.table_for_write(l1, i1, k1) {
+        let l2 = match self.table_for_write(l1, i1, k1, false) {
             Some(t) => t,
             None => return false,
         };
         let k2 = k1.and_then(|k| Self::table_at(k, i1));
-        let l3 = match self.table_for_write(l2, i2, if per_as { Some(k2.unwrap_or(core::ptr::null_mut())) } else { None }) {
+        let l3 = match self.table_for_write(l2, i2, if per_as { Some(k2.unwrap_or(core::ptr::null_mut())) } else { None }, true) {
             Some(t) => t,
             None => return false,
         };
@@ -654,15 +667,16 @@ impl Mmu {
         self.map(va, pa, ATTR_NORMAL, AP_RO_EL0, true, true)
     }
 
-    /// CORE-1 — invalidate the L3 leaf for `va` in the GLOBAL kernel root (write an
-    /// invalid descriptor + tlbi), the primitive `caps::revoke` uses to sever a Frame
+    /// CORE-1 — invalidate the L3 leaf for `va` in the address space `l1_root` (0 = the GLOBAL
+    /// kernel root; another one's user tables are its own, see `map_in_root`): write an
+    /// invalid descriptor + tlbi, the primitive `caps::revoke` uses to sever a Frame
     /// cap's EL0 authority. Returns false if `va` has no L3 leaf to clear (nothing to
     /// do). The L1/L2 table pointers are left intact — only the leaf mapping is removed.
-    pub fn unmap_user_page(&self, va: usize) -> bool {
+    pub fn unmap_user_page_in(&self, l1_root: usize, va: usize) -> bool {
         let i1 = (va >> 30) & 0x1FF;
         let i2 = (va >> 21) & 0x1FF;
         let i3 = (va >> 12) & 0x1FF;
-        let l1 = l1_ptr();
+        let l1 = if l1_root == 0 { l1_ptr() } else { l1_root as *mut u64 };
         let e1 = unsafe { read_volatile(l1.add(i1)) };
         if e1 & VALID == 0 || e1 & TABLE == 0 {
             return false;

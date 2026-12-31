@@ -35,7 +35,9 @@ SECTIONS
         __bss_end = .;
     }
 
-    . = ALIGN(16);
+    . = ALIGN(0x200000);
+    __guard_bottom = .;          /* 2 MiB that no page table maps: a stack that grows too far faults here */
+    . = . + 0x200000;
     __stack_bottom = .;          /* bootstack.rs: painted at boot, canary + high-water mark */
     . = . + 0x80000;             /* 512 KiB boot stack */
     __stack_top = .;

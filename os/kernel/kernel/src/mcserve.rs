@@ -188,6 +188,14 @@ static mut HEAD: [[u8; http::HEAD_MAX]; ALL] = [[0; http::HEAD_MAX]; ALL];
 static mut SCRATCH_BUF: [[u8; SCRATCH]; ALL] = [[0; SCRATCH]; ALL];
 /// `REQ[i]` holds carried-over (pipelined) bytes the parser has not seen: parse even though nothing new arrived.
 static mut CARRIED: [bool; ALL] = [false; ALL];
+/// `REQ[i]` holds a whole sign-in request whose key is being stretched (`Auth::before_login`).
+static mut SIGNING_IN: [bool; ALL] = [false; ALL];
+/// Connection `i` ended: a sign-in it waited for ends with it.
+fn end_sign_in(i: usize) {
+    if core::mem::replace(unsafe { &mut SIGNING_IN[i] }, false) {
+        auth().leave(i);
+    }
+}
 // Owner alert webhook client (operator 2026-11-10): one outbound TCP socket, its buffers and state.
 static mut ALERT_RX_BUF: [u8; 512] = [0; 512];
 static mut ALERT_TX_BUF: [u8; 1536] = [0; 1536];
@@ -201,7 +209,12 @@ enum AlertSt {
 }
 static mut DEV: McDev = McDev::new();
 static mut STATE: McState = McState::new();
-static mut AUTH: Auth = Auth::new(None);
+static mut AUTH: crate::slot::Late<Auth> = crate::slot::Late::new();
+impl crate::slot::LateInit for Auth {
+    fn late() -> Auth {
+        Auth::new(None)
+    }
+}
 static RAND_CTR: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 fn is_for_us(frame: &[u8], mac: [u8; 6]) -> bool {
@@ -223,7 +236,7 @@ pub fn claimed() -> bool {
 }
 
 pub fn set_owner(owner: Option<Owner>) {
-    unsafe { AUTH = Auth::new(owner) };
+    *auth() = Auth::new(owner);
 }
 
 #[allow(static_mut_refs)]
@@ -505,6 +518,7 @@ impl McNode {
                 None => {}
             }
         }
+        auth().stretch_step(now_ms.max(0) as u64);
         for i in 0..CONNS {
             let Some(h) = self.handles[i] else { continue };
             let s = self.sockets.get_mut::<tcp::Socket>(h);
@@ -515,6 +529,7 @@ impl McNode {
             }
             if !s.is_open() {
                 let _ = s.listen(HTTP_PORT);
+                end_sign_in(i);
                 self.conns[i] = Conn::Reading { got: 0, since: 0, served: 0 };
                 continue;
             }
@@ -893,7 +908,7 @@ pub fn run() -> ! {
     #[cfg(feature = "mctls")]
     let _ = crate::superv::complain_selftest(); // autoheal harness H4c: the complaint channel (every EL0 server loaded by now)
     #[cfg(all(feature = "hsh", feature = "mctls"))]
-    let _ = crate::hsh::probe_selftest(); /* D1: the functional probe of el0-hsh */ #[cfg(all(feature = "svcdeps", not(feature = "cm5")))] let _ = crate::svcprobe::selftest(); #[cfg(all(feature = "svcdeps", not(feature = "cm5")))] let _ = crate::svcprobe::live_selftest(); #[cfg(all(feature = "quictap", not(feature = "cm5")))] let _ = crate::quictap::selftest(); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = (crate::graphhost::selftest(), crate::graphfeed::selftest()); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = crate::graphlabel::selftest(); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = crate::graphlabel::keep_selftest(); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = (crate::graphfeed::explain_selftest(), crate::graphaccess::selftest()); // + ADR 0089 D3 [P-svcdeps] [P-svcdeps-live], D7 [P-quictap] (bench)
+    let _ = crate::hsh::probe_selftest(); /* D1: the functional probe of el0-hsh */ #[cfg(all(feature = "svcdeps", not(feature = "cm5")))] let _ = crate::svcprobe::selftest(); #[cfg(all(feature = "svcdeps", not(feature = "cm5")))] let _ = crate::svcprobe::live_selftest(); #[cfg(all(feature = "quictap", not(feature = "cm5")))] let _ = crate::quictap::selftest(); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = (crate::graphhost::selftest(), crate::graphfeed::selftest()); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = crate::graphlabel::selftest(); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = crate::graphlabel::keep_selftest(); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = (crate::graphfeed::explain_selftest() & crate::graphfeed::forget_selftest() & crate::graphfeed::users_selftest(), crate::graphaccess::selftest()); // + ADR 0089 D3 [P-svcdeps] [P-svcdeps-live], D7 [P-quictap] (bench)
     #[cfg(feature = "neuro")]
     let _ = crate::neuro::selftest(); // HookProbe Neuro N0: el0-neuro hosted (ABI, golden, fault, validation, backpressure)
     #[cfg(feature = "qemu-itest")]
@@ -1020,7 +1035,24 @@ fn serve_conn<P: Pipe>(i: usize, s: &mut P, c: &mut Conn, st: &McState, now_ms: 
         Conn::Reading { got, since, served } => {
             #[cfg(feature = "modelup")] if model_conn(i, s, c, req, head, got, since, served, now_ms, false) { return; } // Keep-alive idle clock: a connection waiting too long for its next request is closed (HTTPS
             // has only TLS_N slots — idle browsers must not pin them).
-            let since = if since == 0 { now_ms.max(1) } else { since };
+            let mut since = if since == 0 { now_ms.max(1) } else { since };
+            if unsafe { SIGNING_IN[i] } {
+                if got == 0 || s.peer_closed() {
+                    // (got == 0: the connection that asked was ended elsewhere, this one is new)
+                    end_sign_in(i);
+                    if got != 0 {
+                        s.close();
+                        *c = Conn::Reading { got: 0, since: 0, served: 0 };
+                        return;
+                    }
+                } else {
+                    if auth().busy_for(i, now_ms) {
+                        return;
+                    }
+                    unsafe { SIGNING_IN[i] = false; CARRIED[i] = true };
+                    since = now_ms.max(1); // it waited for us
+                }
+            }
             if now_ms.saturating_sub(since) > http::KEEPALIVE_SECS * 1000 {
                 s.close();
                 *c = Conn::Reading { got: 0, since: 0, served: 0 };
@@ -1080,6 +1112,12 @@ fn serve_conn<P: Pipe>(i: usize, s: &mut P, c: &mut Conn, st: &McState, now_ms: 
                     }
                     let mut r = r;
                     r.peer = s.peer(); #[cfg(feature = "apps")] if r.path.starts_with("/app/") { let (hlen, n) = crate::appsweb::page(&r, hal::appweb::dest(&req[..got]), auth(), now_ms, &mut head[..], &mut scratch[..]); *c = Conn::Sending { hlen, hoff: 0, body: Src::Scratch(n), boff: 0, keep: false, carry: 0, served }; return; }
+                    // (a page of another site is refused below, and must not use up the owner's tries)
+                    if r.post && r.path == "/api/login" && (r.origin.is_empty() || crate::actionapi::origin_ok(r.origin, r.host))
+                        && !auth().before_login(i, r.peer, http::login_key(r.body).as_bytes(), now_ms, rand16) {
+                        unsafe { SIGNING_IN[i] = true };
+                        return;
+                    }
                     let resp = crate::access::serve(&r, st, auth(), now_ms, rand16, &mut scratch[..]);
                     let keep = r.keep_alive && served + 1 < http::KEEPALIVE_MAX && !matches!(resp.body, Body::Sse);
                     let consumed = r.consumed.min(got);
@@ -1492,10 +1530,12 @@ impl McNode {
             }
             unsafe { RXN[k] = 0 };
             let _ = s.listen(HTTPS_PORT);
+            end_sign_in(i);
             self.conns[i] = Conn::Reading { got: 0, since: 0, served: 0 };
             return;
         }
         if !self.tls_open[k] {
+            end_sign_in(i);
             if s.state() != tcp::State::Established {
                 return;
             }

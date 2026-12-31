@@ -63,6 +63,10 @@ pub enum Kind {
     /// quarantine; absent = full, as before). An ordinary rule: it counts in `MAX_RULES`, compaction carries it and
     /// `OP_CLEAR` (revoke-all) removes it in the same record as the approvals.
     NewDevices = 14,
+    /// The owner key as a stretched verifier mixed with this device's secret (`hal::stretch`, `mcauth`): target as
+    /// `OwnerKey`, value = 2 (the function), the first four bytes of the reason = iterations (LE). READ by this image and
+    /// not written yet: the next one writes it, so that a rollback always lands on an image that can read it.
+    OwnerKey2 = 16,
 }
 
 impl Kind {
@@ -79,6 +83,7 @@ impl Kind {
             9 => Some(Kind::DeviceLabel),
             10 => Some(Kind::LanAccess), #[cfg(feature = "kr3")] 11 => Some(Kind::Conductor), #[cfg(feature = "htprt")] 12 => Some(Kind::HtpDevice), #[cfg(feature = "htprt")] 13 => Some(Kind::NodeKeys), #[cfg(feature = "graphsrv")] 15 => Some(Kind::GraphLabel),
             14 => Some(Kind::NewDevices),
+            16 => Some(Kind::OwnerKey2),
             _ => None,
         }
     }
@@ -95,6 +100,7 @@ impl Kind {
             Kind::DeviceLabel => "device_label",
             Kind::LanAccess => "lan_access", #[cfg(feature = "kr3")] Kind::Conductor => "conductor", #[cfg(feature = "htprt")] Kind::HtpDevice => "htp_device", #[cfg(feature = "htprt")] Kind::NodeKeys => "node_keys", #[cfg(feature = "graphsrv")] Kind::GraphLabel => "graph_label",
             Kind::NewDevices => "new_devices",
+            Kind::OwnerKey2 => "owner_key",
         }
     }
 }
@@ -271,11 +277,11 @@ pub fn for_each_artifact(f: &mut dyn FnMut(&Record)) {
     }
 }
 
-/// G28: the latest owner-key rotation replayed from the journal (target bytes), if any.
-static mut OWNER_ROT: Option<[u8; TARGET_MAX]> = None;
+/// G28: the latest owner-key record replayed from the journal, of either kind, if any.
+static mut OWNER_ROT: Option<Record> = None;
 
 /// The owner-key rotation in force (salt ‖ verifier ‖ OWNER.TXT hash prefix), if the owner ever rotated.
-pub fn owner_rotation() -> Option<[u8; TARGET_MAX]> {
+pub fn owner_rotation() -> Option<Record> {
     unsafe { *core::ptr::addr_of!(OWNER_ROT) }
 }
 
@@ -406,9 +412,9 @@ fn apply(r: &Record) -> Result<(), JErr> { if Kind::from_u8(r.kind).is_none() { 
         unsafe { *core::ptr::addr_of_mut!(HOOK_REC) = h.map(|_| *r) };
         return Ok(());
     }
-    if r.kind == Kind::OwnerKey as u8 {
+    if r.kind == Kind::OwnerKey as u8 || r.kind == Kind::OwnerKey2 as u8 {
         if r.op == OP_SET && r.tlen as usize == TARGET_MAX {
-            unsafe { *core::ptr::addr_of_mut!(OWNER_ROT) = Some(r.target) };
+            unsafe { *core::ptr::addr_of_mut!(OWNER_ROT) = Some(*r) };
         }
         return Ok(());
     }
@@ -741,7 +747,7 @@ impl Journal {
         }
         if let Some(t) = rot {
             // the owner-key rotation must survive compaction (else the next boot falls back to OWNER.TXT)
-            let mut r = rec(Kind::OwnerKey, OP_SET, &t, 0, b"checkpoint");
+            let mut r = if t.kind == Kind::OwnerKey2 as u8 { t } else { rec(Kind::OwnerKey, OP_SET, &t.target, 0, b"checkpoint") };
             r.seq = seq;
             let (b, m) = self.seal(&prev, &r, e2);
             recs[n] = b;
@@ -934,6 +940,11 @@ fn lookup(kind: Kind, target: &[u8]) -> Option<u8> {
 /// The owner's device policy for `mac`, if any (raw `devpolicy::Pol` value).
 pub fn device_policy(mac: &[u8; 6]) -> Option<u8> {
     lookup(Kind::DevicePolicy, mac)
+}
+
+/// Did the owner remove this device from the Wi-Fi (`wifikeys`)?
+pub fn wifi_removed(mac: &[u8; 6]) -> bool {
+    lookup(Kind::DevicePolicy, &crate::wifikeys::target(mac)).is_some()
 }
 
 /// D-01: the target of the one `NewDevices` rule.
@@ -1857,9 +1868,21 @@ pub fn keep_selftest() -> bool {
     ok &= !r.damaged && r.unknown == KEEP_N as u32 + 2 && (j.epoch(), j.next_seq) == (e, seq) && !shield_blocked(b"x.example");
     let over = ok && j.append(&mut b, rec(Kind::FactoryReset, OP_SET, b"erase", 0, b"selling it")).is_ok() && factory_reset_requested();
     clear();
-    let pass = apart && carried && replayed && over;
+    // the stretched owner key: carried whole (its count is in the reason), and the newest of both kinds is the one in force
+    let (mut d, mut j) = (MemDisk::new(), Journal::new(0, 8, &srk));
+    let mut two = rec(Kind::OwnerKey2, OP_SET, &[0x61; TARGET_MAX], 2, &600_000u32.to_le_bytes());
+    two.ms = 9;
+    let mut owner = j.append(&mut d, rec(Kind::OwnerKey, OP_SET, &[0x60; TARGET_MAX], 0, b"old")).is_ok() && j.append(&mut d, two).is_ok();
+    for i in 0..20u8 {
+        owner &= j.append(&mut d, rec(Kind::ShieldBlock, OP_SET, b"new.example", 1 + i % 2, b"toggle")).is_ok();
+    }
+    clear();
+    owner &= !Journal::new(0, 8, &srk).replay(&d).damaged && j.epoch() > 2
+        && owner_rotation().is_some_and(|r| r.kind == Kind::OwnerKey2 as u8 && r.value == 2 && r.target == [0x61; TARGET_MAX] && r.rlen == 4 && r.reason[..4] == 600_000u32.to_le_bytes());
+    clear();
+    let pass = apart && carried && replayed && over && owner;
     arch_aarch64::_print(format_args!(
-        " [P-journal-keep] {} — owner journal: records of kinds this image does not know are no rules={} compactions carry them unchanged and in order={} a replay agrees={} more of them than fit ({}): the replay goes on, a compaction is refused and changes nothing, a factory reset is accepted={}\n",
-        if pass { "PASS" } else { "FAIL" }, apart, carried, replayed, KEEP_N, over));
+        " [P-journal-keep] {} — owner journal: records of kinds this image does not know are no rules={} compactions carry them unchanged and in order={} a replay agrees={} more of them than fit ({}): the replay goes on, a compaction is refused and changes nothing, a factory reset is accepted={} the stretched owner key is carried whole={}\n",
+        if pass { "PASS" } else { "FAIL" }, apart, carried, replayed, KEEP_N, over, owner));
     pass
 }

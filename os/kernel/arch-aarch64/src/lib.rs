@@ -11,6 +11,9 @@ use core::fmt::{self, Write};
 mod uart; pub mod mmio;
 mod exception;
 pub mod crashrec;
+#[cfg(feature = "cm5")]
+pub mod bringup;
+pub mod pan;
 pub mod bpf_jit;
 pub mod spec;
 #[cfg(feature = "fpgrant")]
@@ -227,16 +230,38 @@ pub fn map_user_frame_in(l1_root: usize, va: usize, pa: usize, writable: bool, e
     }
 }
 
-/// Invalidate (unmap) the EL0 mapping at `va` + tlbi — the primitive `revoke`
-/// uses to sever a Frame cap's authority. Returns true if an entry was cleared.
-pub fn unmap_user_frame(va: usize) -> bool {
+/// Take the page `pa` out of the address space `l1_root` (0 = the global one) at `va`: the primitive `revoke` and
+/// `delete` use to sever a Frame cap's authority. An entry that names other memory by now is left alone. True: `va`
+/// does not lead to `pa` any more, on any core (the clear ends in `tlbi vaae1is; dsb ish`), read back.
+pub fn unmap_user_frame_in(l1_root: usize, va: usize, pa: usize) -> bool {
+    const ADDR: u64 = 0xFFFF_FFFF_F000;
+    #[cfg(feature = "framefree")] // (without it no address space is ever freed)
+    if l1_root != 0 && !framefree::is_root(l1_root) {
+        return true; // that address space is gone, and its table's memory may hold anything now
+    }
+    let ours = |d: u64| d & 1 != 0 && d & ADDR == pa as u64 & ADDR;
+    if ours(user_frame_desc_in(l1_root, va)) {
+        #[cfg(not(feature = "cm5"))]
+        mmu::Mmu.unmap_user_page_in(l1_root, va);
+        #[cfg(feature = "cm5")]
+        if l1_root == 0 {
+            mmu_cm5::unmap_user(va);
+        } else {
+            mmu_cm5::unmap_user_in(l1_root, va);
+        }
+    }
+    !ours(user_frame_desc_in(l1_root, va))
+}
+
+/// The leaf for `va` in the address space `l1_root` (0 = the global one); 0 = not mapped.
+pub fn user_frame_desc_in(l1_root: usize, va: usize) -> u64 {
     #[cfg(not(feature = "cm5"))]
     {
-        mmu::Mmu.unmap_user_page(va)
+        mmu::Mmu.page_desc_in(l1_root, va)
     }
     #[cfg(feature = "cm5")]
     {
-        mmu_cm5::unmap_user(va)
+        if l1_root == 0 { mmu_cm5::page_desc(va) } else { mmu_cm5::page_desc_in(l1_root, va) }
     }
 }
 

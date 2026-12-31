@@ -146,6 +146,29 @@ fn compress(state: &mut [u32; 8], data: &[u8]) {
     }
 }
 
+/// Runs `f` with the registers open and gives it the function for one block: for work of many single blocks, where opening
+/// them for each would cost more than the block. Same contract as `compress`; `f` must not wait or enter an EL0 server.
+pub fn window<R>(f: impl FnOnce(fn(&mut [u32; 8], &[u8; 64])) -> R) -> R {
+    fn one(state: &mut [u32; 8], b: &[u8; 64]) {
+        unsafe { hq_sha256_blocks(state.as_mut_ptr(), b.as_ptr(), 1, K.as_ptr()) };
+    }
+    let before: u64;
+    unsafe {
+        asm!("mrs {}, cpacr_el1", out(reg) before, options(nostack, preserves_flags));
+        asm!("msr cpacr_el1, {}", "isb", in(reg) before | FPEN_MASK, options(nostack, preserves_flags));
+    }
+    let r = f(one);
+    unsafe { asm!("msr cpacr_el1, {}", "isb", in(reg) before, options(nostack, preserves_flags)) };
+    r
+}
+
+/// The counter and its frequency, to keep a slice of work short.
+pub fn ticks() -> (u64, u64) {
+    let (t, f): (u64, u64);
+    unsafe { asm!("mrs {}, cntpct_el0", "mrs {}, cntfrq_el0", out(reg) t, out(reg) f, options(nomem, nostack, preserves_flags)) };
+    (t, f)
+}
+
 /// Streaming SHA-256 on the SHA2 instructions. Check `available()` first.
 pub struct Sha256 {
     h: [u32; 8],

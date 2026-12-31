@@ -78,7 +78,7 @@ one never touches the other's pages.
 - **Backoff:** 50 ms, doubling to 5 s, as today.
 - **While el0-wifi is down:** data frames use the in-kernel bus path (it carries no keys). Key installs wait for
   the server; the handshake retransmit timer keeps the station's 4-way alive.
-- **Escalation:** 3 bus faults within 60 s hand over to wifiheal (firmware reload, then the operator's "1 reboot,
+- **Escalation:** 3 bus faults within 5 min (60 s until 2026-12-31) hand over to wifiheal (firmware reload, then the operator's "1 reboot,
   then degrade" rule).
 
 **Security server (`el0-wpa`): stateful, transactional.**
@@ -105,7 +105,7 @@ one never touches the other's pages.
 | Security server call | 50 ms (SAE commit/confirm measured at ~4.6 ms total on CM5; 4-way messages are sub-ms) | Timeout = security fault, per-station containment. |
 | Handshake protocol timers | Owned by el0-wpa (`CMD_KEY_TICK`): 1 s resend, 3 sends | Station gets `Failed` and retries. |
 | Key install | 1 bus call per key; retried 3× like today | Install failed: that station's handshake fails. |
-| Escalation | 3 bus faults / 60 s → wifiheal; 3 security faults in a row → full wipe | |
+| Escalation | 3 bus faults / 5 min → wifiheal; 3 security faults in a row → full wipe | |
 
 ## 6. Key-isolation analysis
 

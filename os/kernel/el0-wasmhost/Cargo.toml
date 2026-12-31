@@ -38,6 +38,7 @@ syncabi = []
 wasmi = { version = "0.32", default-features = false }
 
 [profile.release]
+overflow-checks = true  # a wrong length or index stops this server, which starts again; it is never used
 panic = "abort"      # bare-metal EL0: no unwinder
 opt-level = "z"      # size — keeps .text ~326 KiB so the loader's raised cap stays modest
 lto = true

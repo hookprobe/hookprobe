@@ -67,7 +67,7 @@ MGMT_MSG = {"confirm": 20, "rollback": 21, "stage": 22, "activate": 23, "pack-ro
             "pack-revert": 25, "wifi-heal-test": 40, "artstore-tamper-test": 41, "wifi-diag": 42,
             "cond-pair": 43}
 # BENCH ONLY (kernel feature wifiheal-bench): the `arg` of a wifi-heal-test envelope = the hsh word's op code
-HEAL_TEST_OP = {"freeze": 1, "freeze-once": 2, "fwhalt": 3, "clear": 4, "panic": 5, "freeze-dead": 6}
+HEAL_TEST_OP = {"freeze": 1, "freeze-once": 2, "fwhalt": 3, "clear": 4, "panic": 5, "freeze-dead": 6, "busfaults": 7}
 # BENCH ONLY (kernel feature wifi-diag): the `arg` of a wifi-diag envelope = op << 28 | operands (kernel wifidiag::arg_for)
 WIFI_DIAG_COUNTRIES = ["DE", "GB", "US"]
 
@@ -124,7 +124,7 @@ def mgmt_args(rest):
        pack-revert          --type wifi --generation N                       (G58: the ACTIVE generation it drops)
        factory-reset        (nothing else)
        rotate               --current-key HEX --new-key HEX --generation N   (public keys; N = rotation generation)
-       wifi-heal-test       --arg freeze|freeze-once|freeze-dead|fwhalt|clear|panic            (BENCH builds only: wifi heal-test …)
+       wifi-heal-test       --arg freeze|freeze-once|freeze-dead|busfaults|fwhalt|clear|panic            (BENCH builds only: wifi heal-test …)
        artstore-tamper-test --type NAME                                      (BENCH builds only: artstore tamper-test …)"""
     kv = {}
     it = iter(rest)

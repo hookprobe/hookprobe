@@ -31,6 +31,7 @@ hsp-link = { path = "../../conductor/hsp-link", default-features = false }
 sha2 = { version = "0.10.9", default-features = false }
 
 [profile.release]
+overflow-checks = true  # a wrong length or index stops this server, which starts again; it is never used
 panic = "abort"
 opt-level = "z"
 lto = true

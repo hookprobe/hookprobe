@@ -2,6 +2,7 @@
 #![no_std]
 // `#[optimize(size)]` on single cold functions (the AP image has a hard size limit; see http::handle).
 #![feature(optimize_attribute)]
+#![cfg_attr(any(feature = "smp", feature = "smp-gates"), feature(cfg_overflow_checks))]
 #![no_main]
 //! HEQK Core — Hardened Edge Quantum-safe Kernel (the HookProbe microkernel).
 //!
@@ -113,6 +114,8 @@ mod wifilive;
 // audit A7: Wi-Fi self-heal (the metal port is cm5-only, the mock self-test runs in QEMU)
 #[allow(dead_code)]
 mod wifiheal; #[cfg(feature = "wlstat")] mod wlstat;
+#[allow(dead_code)]
+mod wifikeys;
 // ADR 0073 ARI driver: pure orchestration (QEMU self-test always; the AP-loop arm is cm5 + feature `ari`)
 #[allow(dead_code)]
 mod aridrv;
@@ -234,7 +237,7 @@ mod mcstate;
 #[cfg(feature = "netsvc")]
 mod wanntp; #[cfg(feature = "svcdeps")] mod wandns; #[cfg(feature = "svcdeps")] mod svcprobe; #[cfg(feature = "quictap")] mod quictap; #[cfg(feature = "graphtab")] mod graphcost; #[cfg(feature = "graphsrv")] mod graphhost; #[cfg(feature = "graphsrv")] mod graphfeed; #[cfg(feature = "graphsrv")] mod graphlabel; #[cfg(feature = "graphsrv")] mod graphaccess; // ADR 0089 D3 probes, D7 QUIC Initials, A2.5 graph cost (bench)
 #[cfg(feature = "netsvc")]
-mod access; #[cfg(feature = "iamsrv")] mod iamhost; #[cfg(feature = "actlog")] mod lastrec; #[cfg(feature = "hsdekeys")] #[cfg_attr(feature = "cm5", allow(dead_code))] mod hsdekeys; #[cfg(feature = "devnum")] mod devnums; // ADR 0092 step 1: who did what in Mission Control
+mod access; #[cfg(feature = "iamsrv")] mod iamhost; #[cfg(feature = "actlog")] mod lastrec; #[cfg(feature = "hsdekeys")] #[cfg_attr(feature = "cm5", allow(dead_code))] mod hsdekeys; #[cfg(feature = "devnum")] mod devnums; #[cfg(feature = "evqueue")] mod evqueue; // ADR 0092 step 1: who did what in Mission Control
 #[cfg(feature = "netsvc")]
 mod mcauth;
 #[cfg(feature = "netsvc")]
@@ -296,6 +299,7 @@ mod packet;
 mod ratelimit;
 #[allow(dead_code)] // finding F-07: the boot hook is CM5 AP only, the policy self-test runs in QEMU
 mod rstbackoff;
+mod harden;
 mod rtwdog;
 #[cfg(feature = "ctdudect")]
 mod ctdudect; // PS-31 bench: the SAE P-256 dudect run on the CM5
@@ -765,6 +769,7 @@ pub extern "C" fn kmain(bootinfo_pa: u64) -> ! {
     let sample_pa = 0x0100_0000usize; // kernel image start (known live RAM)
     let before = unsafe { read_volatile(sample_pa as *const u64) };
     arch_aarch64::mmu_cm5::enable_identity();
+    arch_aarch64::pan::on();
     // If this line prints, the console (RP1 UART @0x1C.., Device-mapped)
     // survived MMU-on — the peripheral mapping is correct.
     kprint!(" mmu : enabled={} (39-bit VA, 1GiB blocks; RAM=Normal, periph=Device)\n",
@@ -870,6 +875,8 @@ pub extern "C" fn kmain(bootinfo_pa: u64) -> ! {
     // pump never reaches the prod loop).
     #[cfg(not(all(feature = "late-confirm", not(feature = "apmode"))))]
     boot_confirm();
+    use arch_aarch64::bringup::{enter, Stage};
+    enter(Stage::Storage);
     // Finding F-07: restart backoff. After the confirm (the boot watchdog is off, so the wait can pet and then disarm
     // it), before the Ethernet ports, the IOMMU, Wi-Fi and every service start: count the previous boot's crash for
     // this slot and, from the fourth crash in a row of a committed boot, wait here (60 / 300 / 900 s).
@@ -886,6 +893,7 @@ pub extern "C" fn kmain(bootinfo_pa: u64) -> ! {
         smp_worker_faults_deferred();
     }
 
+    enter(Stage::Wired);
     // --- P8: RP1 GEM Ethernet — polled RX first light ----------------------
     cm5_gem_rx_demo();
 
@@ -904,6 +912,7 @@ pub extern "C" fn kmain(bootinfo_pa: u64) -> ! {
     arch_aarch64::timer::enable_event_stream();
     arch_aarch64::cyw43::set_event_stream_armed();
 
+    enter(Stage::Radio);
     // --- P10 Stage A: CYW43455 WiFi SDIO bring-up + chip-ID (0x4345) --
     cm5_p10_probe();
 
@@ -3298,11 +3307,12 @@ fn cm5_p9_rx() {
     let pool = core::ptr::addr_of_mut!(RXPOOL) as usize;
     let mut buf = [0u8; 1600];
     let mut frames = 0u32;
-    let mut spins = 0u64;
+    // By the clock: 60 million rounds took 64 s of every start with no cable in this port (CM5, 2026-12-30)
+    let until = superv::now_ms() + 5_000;
     // One shared ring cursor (`rx_next`): a local index that advances only on Some parks
     // on an errored slot, and leaves the driver's head behind the NIC's fill point for
     // every later consumer (the eth1 LAN role).
-    while frames < 4 && spins < 60_000_000 {
+    while frames < 4 && superv::now_ms() < until {
         if let Some(len) = rtl8111::rx_next(&mut buf) {
             let n = len.min(buf.len());
             if n >= 14 {
@@ -3319,7 +3329,7 @@ fn cm5_p9_rx() {
                 frames += 1;
             }
         }
-        spins += 1;
+        arch_aarch64::bringup::point();
         core::hint::spin_loop();
     }
     if frames > 0 {
@@ -3595,6 +3605,7 @@ fn cm5_p10_probe() {
                     }
                     // P10-D: WiFi scan — enumerate nearby APs (event_msgs -> UP -> escan).
                     kprint!(" [P10-D] WiFi scan — MAC + preinit + WLC_UP + escan (all channels)...\n");
+                    arch_aarch64::bringup::enter(arch_aarch64::bringup::Stage::Scan);
                     naps = cyw43::wifi_scan(&mut aps);
                     let sd = cyw43::scan_diag();
                     let (svok, sver) = cyw43::scan_ver_diag();
@@ -3649,6 +3660,7 @@ fn cm5_p10_probe() {
                         // WiFi-AP and eth1-LAN clients through. eth1 is reported as the LAN port
                         // (link + station MAC only — heqk will be its DHCP SERVER, never a client).
                         use arch_aarch64::uplink::{self, Nic};
+                        arch_aarch64::bringup::enter(arch_aarch64::bringup::Stage::ConfigWan);
                         unsafe { uplink::LONG_STEP_PET = Some(rtwdog::long_step_pet) };
                         let mut up = uplink::UplinkResult::new(Nic::End0);
                         // ADR 0049 D1: the device-pinned trust anchor decides which operator key verifies
@@ -3756,8 +3768,14 @@ fn cm5_p10_probe() {
                         let wifi_chan: u32 = wifi.map_or(0, |c| c.channel as u32);
                         if ap_psk.len() < 8 {
                             kprint!(" [WIFI] no WIFI.TXT, no build-time PSK and no device-unique key — the AP will NOT start (it never runs open, never a shared password)\n");
-                            loop {
-                                unsafe { core::arch::asm!("wfe", options(nomem, nostack)) };
+                            // No credential is a missing setting, not a reason to keep the wired network and Mission
+                            // Control down: the same start without Wi-Fi as for a dead radio.
+                            if !wifi_boot_off {
+                                cyw43::radio_off();
+                                wifiheal::set_boot_fault(wifiheal::BootFault::NoCredential);
+                                superv::wifi_heal(5, false, superv::now_ms()); // journal: Wi-Fi degraded, closed Failed
+                                wifi_boot_off = true;
+                                kprint!(" [WIFI] BOOT DEGRADED — {}: Wi-Fi is OFF for this boot (reason in /api/health wifi_boot); wired LAN, WAN and management keep running\n", wifiheal::BootFault::NoCredential.text());
                             }
                         }
                         let (wan_sig, wan_txt) = match arch_aarch64::emmc::Emmc::probe() {
@@ -4119,6 +4137,7 @@ fn cm5_p10_probe() {
                                 (6, cyw43::ap_chanspec(6))
                             };
                             kprint!("   [P11-AP2] try {}: channel {} chanspec {:#06x}\n", ap_tries, ap_chan, ap_cs);
+                            arch_aarch64::bringup::enter(arch_aarch64::bringup::Stage::AccessPoint);
                             #[cfg(feature = "wpa3probe")]
                             cyw43::probe_set_psk(ap_psk);
                             // Phase 6: WPA3. WIFI.TXT `security=` wins; otherwise WPA3 TRANSITION mode — the operator's default
@@ -4231,6 +4250,7 @@ fn cm5_p10_probe() {
                         let mut wbuf = [0u8; 2048];
                         let mut nbuf = [0u8; 2048];
                         let mut dh = cyw43::ApDhcp::new();
+                        arch_aarch64::bringup::enter(arch_aarch64::bringup::Stage::Services);
                         // M-NAT1: masquerade the AP subnet out the end0 lease.
                         use arch_aarch64::nat;
                         let mut nst = nat::NatStats::default();
@@ -4712,7 +4732,9 @@ fn cm5_p10_probe() {
                                         }
                                     }
                                 }
-                                #[cfg(feature = "graphsrv")] graphlabel::set_boots(pf.snap.boots); kprint!(" [AP-PERSIST] {} detections restored from before the last power cycle (boot #{}, {})\n", n, pf.snap.boots,
+                                // what Mission Control says comes back after a restart: the list's length with the evidence log, else the snapshot's
+                                mcserve::state().sealed_cap = if evlog::with(&mut |_, _| ()) { mcserve::state().retention().1 } else { crate::snapshot::SNAP_EVENTS } as u16;
+                                #[cfg(feature = "graphsrv")] graphlabel::set_boots(pf.snap.boots); #[cfg(feature = "evqueue")] evqueue::set_start(pf.snap.boots); kprint!(" [AP-PERSIST] {} detections restored from before the last power cycle (boot #{}, {})\n", n, pf.snap.boots,
                                     if from_log > 0 { "sealed evidence log" } else { "sealed snapshot" });
                             }
                             // The network stack's random seed (TCP ISNs, ephemeral ports) comes from the TRNG only — as on the
@@ -4808,6 +4830,7 @@ fn cm5_p10_probe() {
                             kprint!(" [SRCKEY] TRNG unavailable — IPv6 source keys use the fixed key this boot\n");
                         }
                         #[cfg(feature = "apsepdiag")] let _ = sepdiag_boot_selftests(); // PS-13 bench: [SEPDIAG-*] before the watchdog. Production phase 3a: from here on a loop that stops returning resets the SoC.
+                        arch_aarch64::bringup::enter(arch_aarch64::bringup::Stage::Off);
                         let wd = rtwdog::start(now());
                         kprint!(" [WDOG] runtime watchdog {} ({} s, petted from the AP loop)\n", if wd { "ARMED" } else { "not available (no HBoot hvc #3)" }, rtwdog::PET_SECS);
                         // Readiness 3.7: wall clock from the board RTC (PMIC, kept across warm resets — and power cuts with
@@ -5623,8 +5646,30 @@ fn cm5_p10_probe() {
                                 }};
                             }
                             if !wifi_off {
-                                if let Some(d) = cyw43::ap_key_tick(now() / (freq / 1000).max(1)) {
+                                let ms = now() / (freq / 1000).max(1);
+                                if let Some(d) = cyw43::ap_key_tick(ms) {
                                     key_done!(d);
+                                }
+                                // A device the owner removed is put out at once, its saved login too; then new group keys
+                                let wk = wifikeys::state();
+                                if let Some(sta) = wk.next_out() {
+                                    cyw43::ap_key_abort(&sta);
+                                    #[cfg(feature = "wpa3")]
+                                    cyw43::ap_pmksa_drop(&sta);
+                                    let dd = cyw43::ap_deauth(&sta, hal::rsnassoc::REASON_PREV_AUTH_NOT_VALID);
+                                    stas.remove(&sta);
+                                    kprint!(" [WIFI] {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} removed by the owner: disconnected (via {} gone={}), refused from now on\n",
+                                        sta[0], sta[1], sta[2], sta[3], sta[4], sta[5], dd.via, dd.gone);
+                                }
+                                if let Some(why) = wk.key.tick(ms, cyw43::group_made_ms(), wifikeys::local_min(aridrv::regulatory().utc_offset_min), wk.quiet.look(ms, wifi_frames)) {
+                                    let was_stuck = wk.key.stuck();
+                                    let t = cyw43::ap_group_renew(wk.key.removed_at());
+                                    wk.key.result(ms, t);
+                                    if t {
+                                        kprint!(" [WIFI] new group keys ({}): everybody disconnected, they join again\n", why.name());
+                                    } else if wk.key.stuck() && !was_stuck {
+                                        kprint!(" [WIFI] group keys NOT changed ({}): still trying once a minute, a device that left can read broadcast traffic until then\n", why.name());
+                                    }
                                 }
                             }
                             let tpoll = cyw43::ticks();
@@ -5632,6 +5677,14 @@ fn cm5_p10_probe() {
                             cyw43::prof_add(4, tpoll);
                             rx_busy = !matches!(ev, cyw43::ApEvent::Idle);
                             match ev {
+                                cyw43::ApEvent::Assoc(sta) if let Some(say) = wifikeys::state().refuse(&sta, now() / (freq / 1000).max(1)) => {
+                                    // before message 1: it gets no key at all
+                                    let dd = cyw43::ap_deauth(&sta, hal::rsnassoc::REASON_PREV_AUTH_NOT_VALID);
+                                    if say {
+                                        kprint!(" [WIFI] {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} refused: the owner removed it from the Wi-Fi (via {} gone={})\n",
+                                            sta[0], sta[1], sta[2], sta[3], sta[4], sta[5], dd.via, dd.gone);
+                                    }
+                                }
                                 cyw43::ApEvent::Assoc(sta) => {
                                     assocs += 1;
                                     _last_sta = sta;
@@ -5695,7 +5748,11 @@ fn cm5_p10_probe() {
                                     // WPA3: a station's SAE commit / confirm (firmware event 188) — answered on the host
                                     #[cfg(feature = "wpa3")]
                                     {
-                                        let _ = cyw43::ap_sae_rx(&rx, _ev, &ap.bssid, now() / (freq / 1000).max(1));
+                                        // a removed device gets no answer: it can make the server work for nothing otherwise
+                                        let out = arch_aarch64::apparse::sae_auth_body(&rx, _ev, &ap.bssid).is_ok_and(|(sta, _, _)| ownerjournal::wifi_removed(&sta));
+                                        if !out {
+                                            let _ = cyw43::ap_sae_rx(&rx, _ev, &ap.bssid, now() / (freq / 1000).max(1));
+                                        }
                                     }
                                 }
                                 cyw43::ApEvent::Leave(sta) => {
@@ -8385,7 +8442,10 @@ pub extern "C" fn kmain() -> ! {
     let mmu = arch_aarch64::Mmu;
     mmu.init();
     mmu.enable();
+    arch_aarch64::pan::on();
     kprint!(" mmu: translation enabled = {}\n", mmu.enabled());
+    #[cfg(not(feature = "cloud"))]
+    harden::overflow_if_asked();
     // Prove the heap works. After the MMU: its lock is an exclusive access, which some cores refuse on memory that
     // is not cacheable yet (Apple's do, under a hypervisor).
     let mut v: Vec<u32> = Vec::new();
@@ -8823,6 +8883,7 @@ pub extern "C" fn kmain() -> ! {
         #[cfg(not(feature = "cm5"))]
         let _ = superv::persist_selftest(); // the recovery journal across a warm reset
         let _ = superv::watch_selftest(); // rule 153
+        let _ = wifikeys::selftest();
         let _ = wifiheal::selftest(); // audit A7: Wi-Fi self-heal (classify, kick -> bounce -> reload -> one reboot -> degrade)
         let _ = aridrv::selftest(); // [P-aridrv] ADR 0073: the ARI driver end to end against a mock radio
         #[cfg(not(feature = "cm5"))]
@@ -8841,6 +8902,9 @@ pub extern "C" fn kmain() -> ! {
         let _ = apcore::wifiq_selftest(); // G0 step 3: the Wi-Fi queue
         let _ = apcore::ladder_selftest();
         let _ = apcore::lan_l2_selftest(); // [P-ap-lan-l2] PS-13 finding
+        let _ = events::conn_selftest();
+        #[cfg(feature = "evqueue")]
+        let _ = evqueue::selftest();
         let _ = events::mute_selftest(); // [P-ev-mute] the boot IDS bench mutes its synthetic hits
         let _ = apcore::icmp_selftest(); // [P-ap-icmp] F1: Time Exceeded, Frag Needed, fragmentation, rate limit
         #[cfg(not(feature = "cm5"))] let _ = apcore::src_addr_selftest(); // [P-lan-src]
@@ -8888,6 +8952,8 @@ pub extern "C" fn kmain() -> ! {
         let _ = arch_aarch64::wan6eth::selftest();
         let _ = srckey::selftest();
         let _ = behavioral::brute_selftest();
+        let _ = behavioral::exfil_seats_selftest();
+        let _ = corroboration::seats_selftest();
         let _ = ja4::selftest();
         let _ = devid::selftest();
         let _ = discovery::selftest();
@@ -9208,17 +9274,18 @@ fn asid_isolation_test() {
     mmu.map_user_data_in(l1a, VA, fa); // AS-A: VA -> frame A
     mmu.map_user_data_in(l1b, VA, fb); // AS-B: VA -> frame B
     mmu.switch_ttbr0(l1a, asa);
-    let ra = unsafe { core::ptr::read_volatile(VA as *const u64) };
+    let ra = unsafe { arch_aarch64::pan::read_as_user(VA) };
+    let shut = arch_aarch64::pan::kernel_may_read(VA) != Some(true) || arch_aarch64::pan::state().is_none(); // PAN, asked of the MMU
     mmu.switch_ttbr0(l1b, asb); // switch AS — NO flush; ASID tag must isolate
-    let rb = unsafe { core::ptr::read_volatile(VA as *const u64) };
+    let rb = unsafe { arch_aarch64::pan::read_as_user(VA) };
     mmu.switch_ttbr0(l1a, asa); // back to A — still no flush
-    let ra2 = unsafe { core::ptr::read_volatile(VA as *const u64) };
+    let ra2 = unsafe { arch_aarch64::pan::read_as_user(VA) };
     mmu.switch_ttbr0(mmu.kernel_l1(), 0); // restore the kernel address space
-    let ok = ra == val_a && rb == val_b && ra2 == val_a;
+    let ok = ra == val_a && rb == val_b && ra2 == val_a && shut;
     kprint!(" [P7c-ASID] VA {:#x}: AS-A(asid={})={:#x} AS-B(asid={})={:#x} A-again={:#x}\n",
         VA, asa, ra, asb, rb, ra2);
-    kprint!(" [P7c-ASID] {} — per-AS isolation + ASID-tagged TLB (switch with no flush)\n",
-        if ok { "PASS" } else { "FAIL" });
+    kprint!(" [P7c-ASID] {} — per-AS isolation + ASID-tagged TLB (switch with no flush), and the kernel itself may not read the page: {}\n",
+        if ok { "PASS" } else { "FAIL" }, if arch_aarch64::pan::state().is_none() { "not asked, this processor has no PAN" } else if arch_aarch64::pan::kernel_may_read(0).is_none() { "not asked, this processor cannot be asked" } else if shut { "refused" } else { "ALLOWED" });
 }
 
 /// P7d B-2 — runtime attestation service: prove the kernel signs a
@@ -12035,6 +12102,8 @@ fn p15_fs_selftest() {
                     class: verdict::CLASS_UNKNOWN,
                     dst: 0,
                     dport: 0,
+                    proto: 0,
+                    sport: 0,
                 };
                 let mut evb = [0u8; 16];
                 evb[0..8].copy_from_slice(&ev.ts.to_le_bytes());
@@ -13332,14 +13401,14 @@ fn p2_caps_test() -> bool {
     );
 
     // Revoke the sub-Untyped: its subtree (Tcb, Endpoint) must vanish synchronously.
-    cs.revoke(sub);
+    let _ = cs.revoke(sub);
     telemetry::emit(telemetry::Event::CapRevoke);
     let live1 = cs.count();
     let subtree_gone = cs.get(sub).is_some() && cs.count() == live0 - 2;
     kprint!("   revoke(sub): live caps {} -> {} (subtree deleted, sub kept)\n", live0, live1);
 
     // Revoke the root: everything derived vanishes, only the root remains.
-    cs.revoke(0);
+    let _ = cs.revoke(0);
     telemetry::emit(telemetry::Event::CapRevoke);
     let live2 = cs.count();
     let root_reclaimed = cs.get(0).is_some_and(|c| c.watermark == 0);
@@ -13495,7 +13564,9 @@ fn clear_cspace(tid: usize) {
     if tid >= scheduler::MAX_THREADS {
         return;
     }
-    cspace_tab()[tid] = None;
+    if let Some(mut gone) = cspace_tab()[tid].take() {
+        caps::hand_up(&mut gone, &mut cspace_tab().iter_mut().flatten());
+    }
 }
 
 /// Build the root task's CSpace: retype real-frame-backed caps from an Untyped
@@ -13663,16 +13734,18 @@ fn p_cm5_cap() {
     let d_ro = arch_aarch64::user_frame_desc(va_ro);
     let live_rw = present(d_rw) && ap(d_rw) == AP_RW_EL0;
     let live_ro = present(d_ro) && ap(d_ro) == AP_RO_EL0;
+    let shut = arch_aarch64::pan::kernel_may_read(va_rw) == Some(false); // PAN, asked of the MMU (a CM5 has it)
     // Revoke the PARENT Untyped: deletes both derived Frame caps AND unmaps them (mmu_cm5).
-    cs.revoke(0);
+    let _ = cs.revoke(0);
     let sev_rw = !present(arch_aarch64::user_frame_desc(va_rw));
     let sev_ro = !present(arch_aarch64::user_frame_desc(va_ro));
     let caps_gone = cs.get(frame).is_none() && cs.get(ro).is_none();
-    let ok = map_rw_ok && map_ro_ok && w_denied && live_rw && live_ro && sev_rw && sev_ro && caps_gone;
+    let _ = caps::takeback_selftest(0x0098_0000, 0, [va_rw, va_ro]);
+    let ok = map_rw_ok && map_ro_ok && w_denied && live_rw && live_ro && sev_rw && sev_ro && caps_gone && shut;
     kprint!(
-        " [P-cm5-cap] {} — CORE-1 cap-gated map ENFORCED on CM5 silicon (mmu_cm5 backend): RW-cap->AP=RW={} RO-cap->AP=RO={} W-on-RO-cap-DENIED={}; revoke SEVERED: RW-unmapped={} RO-unmapped={} caps-deleted={}\n",
+        " [P-cm5-cap] {} — CORE-1 cap-gated map ENFORCED on CM5 silicon (mmu_cm5 backend): RW-cap->AP=RW={} RO-cap->AP=RO={} W-on-RO-cap-DENIED={}; revoke SEVERED: RW-unmapped={} RO-unmapped={} caps-deleted={}; the kernel itself may not read it={}\n",
         if ok { "PASS" } else { "FAIL" },
-        live_rw, live_ro, w_denied, sev_rw, sev_ro, caps_gone
+        live_rw, live_ro, w_denied, sev_rw, sev_ro, caps_gone, shut
     );
 }
 
@@ -13789,12 +13862,13 @@ fn p2_revoke_unmap_demo() {
     let live_ro = present(d_ro) && ap(d_ro) == AP_RO_EL0; // present + read-only
 
     // (3) revoke the PARENT Untyped: deletes both derived Frame caps AND unmaps them.
-    cs.revoke(0);
+    let _ = cs.revoke(0);
     let sev_rw = !present(arch_aarch64::user_frame_desc(VA_RW)); // now INVALID
     let sev_ro = !present(arch_aarch64::user_frame_desc(VA_RO)); // now INVALID
     // The caps themselves are gone from the CSpace (only the root Untyped survives).
     let caps_gone = cs.get(frame).is_none() && cs.get(ro).is_none();
 
+    let _ = caps::takeback_selftest(base, arch_aarch64::mmu::Mmu.new_addr_space().0, [VA_RW, VA_RO]);
     let ok = map_rw_ok && map_ro_ok && w_denied && live_rw && live_ro && sev_rw && sev_ro && caps_gone;
     kprint!(
         " [P2-unmap] {} — cap-gated map: RW-mapped(AP=RW)={} RO-mapped(AP=RO)={} W-on-RO-cap-denied={}; revoke severed: RW-unmapped={} RO-unmapped={} caps-deleted={}\n",
@@ -14063,7 +14137,7 @@ fn r1_ipc_cap_selftest() -> (bool, bool) {
     let setup_ok = cs2.get(child).is_some() && ipc::ep_exists(ch.index, ch.generation);
 
     // Revoke the PARENT: deletes the CHILD subtree and FIRES the IPC-sever hook.
-    cs2.revoke(parent);
+    let _ = cs2.revoke(parent);
 
     let child_deleted = cs2.get(child).is_none();
     let parent_kept = cs2.get(parent).is_some();
@@ -18707,7 +18781,7 @@ fn pppoe_selftest() {
 #[cfg(feature = "smp-gates")]
 fn p_smp_boot(inv: Option<&boot_abi::fdt::Inventory>) {
     use arch_aarch64::smp::{self, Port, StartResult, ST_ALIVE, ST_FAULT};
-    let mut alive = 0u32;
+    let (mut alive, mut serving) = (0u32, 0u32); // serving: bit i = worker i
     let mut contained = false;
     let mut ok = true;
     let mut s2_seen: Option<u64> = None;
@@ -18807,6 +18881,7 @@ fn p_smp_boot(inv: Option<&boot_abi::fdt::Inventory>) {
                                 Ok(p) => {
                                     kprint!(" smp: core {} restarted from its contained fault into the worker executive (M1.1)\n", idx);
                                     alive += 1;
+                                    serving |= 1 << idx;
                                     if let Some(slot) = ports.get_mut(idx) {
                                         *slot = Some(p);
                                     }
@@ -18823,6 +18898,7 @@ fn p_smp_boot(inv: Option<&boot_abi::fdt::Inventory>) {
                     }
                 } else if st == ST_ALIVE {
                     alive += 1;
+                    serving |= 1 << idx;
                     if let Some(slot) = ports.get_mut(idx) {
                         *slot = back;
                     }
@@ -18836,6 +18912,7 @@ fn p_smp_boot(inv: Option<&boot_abi::fdt::Inventory>) {
     // ADR 0061 M8: cores now executing heqk code (core 0 + every started worker, the fault probe included).
     #[cfg(feature = "netsvc")]
     capabilities::set_cores_running(cores);
+    harden::report(serving);
     if ok && contained && alive >= 1 {
         kprint!(" [P-smp-boot] PASS cores={} (core 0 kernel + {} serving workers at EL1 on private stage-1 tables, challenge answered; core 1's deliberate brk was contained, then it was restarted into the pool; stage-2 {})\n",
             cores, alive, if smp::hboot_gate() { "via HBoot hvc #4: VM+TSC and one VTTBR reported on every worker (regression check)" } else { "n/a (no HBoot)" });
@@ -20464,6 +20541,7 @@ mod smpship {
         const MAPPED_END: u64 = 4 << 30; // GB0..3: the kernel's Normal identity map (mmu_cm5)
         if !smp::hboot_gate() || dtb_pa == 0 || !dtb_pa.is_multiple_of(8) || dtb_pa.saturating_add(40) > MAPPED_END {
             kprint!(" [SMP] DEGRADED no HBoot gate or no device tree (dtb {:#x}): core 0 only, as without the feature\n", dtb_pa);
+            crate::harden::report(0);
             return;
         }
         let hdr = unsafe { core::slice::from_raw_parts(dtb_pa as *const u8, 8) };
@@ -20473,6 +20551,7 @@ mod smpship {
             Ok(i) => i,
             Err(e) => {
                 kprint!(" [SMP] DEGRADED the device tree was refused ({:?}): core 0 only\n", e);
+                crate::harden::report(0);
                 return;
             }
         };
@@ -20490,7 +20569,7 @@ mod smpship {
             let t = now().0;
             (engine(), now().0.wrapping_sub(t) * 1000 / hz)
         };
-        let (mut up, mut found, mut idx) = (0u32, 0u32, 0usize);
+        let (mut up, mut found, mut idx, mut serving) = (0u32, 0u32, 0usize, 0u32); // serving: bit i = worker i
         let is_worker = |c: &&boot_abi::fdt::Cpu| c.enabled && c.method == boot_abi::fdt::EnableMethod::Psci && c.mpidr & 0xff_00ff_ffff != me;
         // M3.5d: the last worker core is left off here; it starts later, with the bus server's pages in its tables
         #[cfg(feature = "wifi-core")]
@@ -20515,6 +20594,7 @@ mod smpship {
                     // SAFETY: core 0 only (see POOL).
                     unsafe { (*core::ptr::addr_of_mut!(POOL))[idx] = Some(p) };
                     up += 1;
+                    serving |= 1 << idx;
                     continue;
                 }
                 Err(why) => kprint!(" smp: core {} (mpidr {:#x}) left out: {}\n", idx, mpidr, why),
@@ -20537,6 +20617,7 @@ mod smpship {
             " [SMP] {} cores={} (core 0 kernel + {} of {} worker cores serving: EL1 on private stage-1 tables, stage-2 on and smc trapped under one VTTBR, one job answered each) in {} ms\n",
             if up == found && up > 0 { "PASS" } else { "DEGRADED" }, 1 + up, up, found, now().0.wrapping_sub(t0) * 1000 / hz
         );
+        crate::harden::report(serving);
     }
 
     /// The AP status block's line: per worker, one job answered now and the idle ticks since the last beat.

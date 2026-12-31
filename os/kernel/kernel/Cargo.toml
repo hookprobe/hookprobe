@@ -230,7 +230,7 @@ wifi-pmkid-fix = ["arch-aarch64/wifi-pmkid-fix"]
 guestprobe = ["arch-aarch64/guestprobe"]
 # Mission Control served BY the AP to its Wi-Fi clients at the AP address (HTTP + the EL0 TLS server).
 apmc = ["apmode", "mcserve", "hsh", "arch-aarch64/el0-keys"]
-# BENCH ONLY (audit A7 metal proof): the Wi-Fi self-heal trigger — `wifi heal-test freeze|freeze-once|freeze-dead|fwhalt|clear|panic`
+# BENCH ONLY (audit A7 metal proof): the Wi-Fi self-heal trigger — `wifi heal-test freeze|freeze-once|freeze-dead|busfaults|fwhalt|clear|panic`
 # on the web console (POST /api/hsh, owner session + an owner-signed HQMGMT1 envelope per change) injects a synthetic
 # persistent TX freeze or a FWHALT event into wifiheal's classifier INPUT; the real kick / bounce / firmware reload /
 # reboot / degrade code acts on it. Never in a product image (tools/ci/shipping_guard.py forbids it).
@@ -381,6 +381,9 @@ devnum = ["netsvc", "hal/devnum"]
 # KR-16 (bench): the kernel's half of sealing the event store's pages (hal::pagekeys, kernel/src/hsdekeys.rs). Only its test
 # calls it; no image has the store. Gate [P-hsdekeys]. Not in shipping-features.txt.
 hsdekeys = ["netsvc", "hal/pagekeys", "dep:hsde-store", "dep:chacha20poly1305"]
+# KR-15 (bench): each detection as a 64-byte record of the event store HSDE (kernel/src/evqueue.rs), in a queue that nobody
+# empties yet. Gate [P-evqueue]. Not in shipping-features.txt.
+evqueue = ["devnum", "dep:hsde-store"]
 # BENCH ONLY, QEMU: doc 100 §3.2 replay of exported capture frames through the real lens path (semihosting reads).
 httplens-replay = ["httplens"]
 # Storage K6 / K7 / K8, step 1 (operator go 2026-12-11; BENCH, QEMU only, never shipped): the EL0 storage service's

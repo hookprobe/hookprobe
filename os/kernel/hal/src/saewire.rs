@@ -11,13 +11,20 @@
 //!
 //! No secret enters here: the password, PWE / PT, our rand, the KCK and the PMK stay in the kernel's `sae` state
 //! machine, which re-validates the scalar and element with the curve library before any use and verifies the
-//! confirm under its own KCK. No anti-clogging token is ever requested by this AP, so a commit carrying one
-//! fails the length rules exactly as before.
+//! confirm under its own KCK. A commit may carry the anti-clogging token the AP asked for (status 76): only its
+//! place and length are checked here, the AP knows whether it is one of its own.
 
 pub const ALG_SAE: u16 = 3;
 pub const GROUP_P256: u16 = 19;
 pub const ST_SUCCESS: u16 = 0;
 pub const ST_UNSUPPORTED_GROUP: u16 = 77;
+/// The AP's answer to a commit while many are open: "repeat it with this token".
+pub const ST_TOKEN: u16 = 76;
+/// Our tokens are this long; a commit with one of another length carries none of ours.
+pub const TOKEN_LEN: usize = 32;
+/// Extended element ids of the two containers an H2E commit may end with.
+pub const EXT_REJECTED: u8 = 92;
+pub const EXT_TOKEN: u8 = 93;
 /// SAE-H2E commit status (hash-to-element).
 pub const ST_H2E: u16 = 126;
 /// Largest Authentication frame body examined. A legitimate SAE body is under 300 B (commit 104 B + Rejected Groups
@@ -80,8 +87,10 @@ pub struct Msg {
     /// Commit (H2E): the Rejected Groups list as sent (the keyseed salt).
     pub rej: [u8; 32],
     pub confirm: [u8; 32],
+    /// Commit: the anti-clogging token sent with it.
+    pub token: Option<[u8; TOKEN_LEN]>,
 }
-pub const MSG0: Msg = Msg { kind: K_DROP, reason: 0, h2e: false, rej_len: 0, send_confirm: 0, scalar: [0; 32], element: [0; 64], rej: [0; 32], confirm: [0; 32] };
+pub const MSG0: Msg = Msg { kind: K_DROP, reason: 0, h2e: false, rej_len: 0, send_confirm: 0, scalar: [0; 32], element: [0; 64], rej: [0; 32], confirm: [0; 32], token: None };
 
 pub fn dropped(r: u8) -> Msg {
     Msg { reason: r, ..MSG0 }
@@ -107,18 +116,26 @@ pub fn parse(body: &[u8], h2e_ok: bool) -> Msg {
             if status != ST_SUCCESS && !h2e {
                 return dropped(R_COMMIT_STATUS);
             }
-            // group ‖ scalar ‖ element [‖ H2E: Rejected Groups / token container elements]
+            // group ‖ [without H2E: token ‖] scalar ‖ element [‖ H2E: Rejected Groups / token container elements]
+            let mut m = Msg { kind: K_COMMIT, h2e, ..MSG0 };
+            let mut joined = [0u8; 2 + 32 + 64];
+            let rest = if !h2e && rest.len() == 2 + TOKEN_LEN + 32 + 64 {
+                m.token = rest[2..2 + TOKEN_LEN].try_into().ok();
+                joined[2..].copy_from_slice(&rest[2 + TOKEN_LEN..]);
+                &joined[..]
+            } else {
+                rest
+            };
             if rest.len() < 2 + 32 + 64 || (!h2e && rest.len() != 2 + 32 + 64) {
                 return dropped(R_COMMIT_LEN);
             }
-            let mut m = Msg { kind: K_COMMIT, h2e, ..MSG0 };
             let mut ei = 98;
             while ei + 2 <= rest.len() {
                 let (id, l) = (rest[ei], rest[ei + 1] as usize);
                 if ei + 2 + l > rest.len() {
                     return dropped(R_ELEM_LEN);
                 }
-                if id == 255 && l >= 1 && rest[ei + 2] == 92 {
+                if id == 255 && l >= 1 && rest[ei + 2] == EXT_REJECTED {
                     let g = &rest[ei + 3..ei + 2 + l];
                     // downgrade protection: a "rejected" group we actually support means a forged rejection
                     if g.len() % 2 != 0 || g.len() > 32 || g.chunks(2).any(|c| u16::from_le_bytes([c[0], c[1]]) == GROUP_P256) {
@@ -127,6 +144,8 @@ pub fn parse(body: &[u8], h2e_ok: bool) -> Msg {
                     m.rej = [0; 32];
                     m.rej[..g.len()].copy_from_slice(g);
                     m.rej_len = g.len() as u8;
+                } else if id == 255 && l == 1 + TOKEN_LEN && rest[ei + 2] == EXT_TOKEN {
+                    m.token = rest[ei + 3..ei + 3 + TOKEN_LEN].try_into().ok();
                 }
                 ei += 2 + l;
             }
@@ -153,8 +172,8 @@ pub fn parse(body: &[u8], h2e_ok: bool) -> Msg {
 }
 
 // ---- the fixed record (EL0 → kernel) ----
-/// kind ‖ reason ‖ h2e ‖ rej_len ‖ send_confirm u16 LE ‖ 2 pad ‖ scalar 32 ‖ element 64 ‖ rej 32 ‖ confirm 32.
-pub const REC_LEN: usize = 8 + 32 + 64 + 32 + 32;
+/// kind ‖ reason ‖ h2e ‖ rej_len ‖ send_confirm u16 LE ‖ token? ‖ pad ‖ scalar 32 ‖ element 64 ‖ rej 32 ‖ confirm 32 ‖ token 32.
+pub const REC_LEN: usize = 8 + 32 + 64 + 32 + 32 + TOKEN_LEN;
 
 pub fn encode(m: &Msg) -> [u8; REC_LEN] {
     let mut o = [0u8; REC_LEN];
@@ -167,6 +186,10 @@ pub fn encode(m: &Msg) -> [u8; REC_LEN] {
     o[40..104].copy_from_slice(&m.element);
     o[104..136].copy_from_slice(&m.rej);
     o[136..168].copy_from_slice(&m.confirm);
+    if let Some(t) = &m.token {
+        o[6] = 1;
+        o[168..200].copy_from_slice(t);
+    }
     o
 }
 
@@ -183,6 +206,7 @@ pub fn decode(o: &[u8; REC_LEN]) -> Msg {
     m.element.copy_from_slice(&o[40..104]);
     m.rej.copy_from_slice(&o[104..136]);
     m.confirm.copy_from_slice(&o[136..168]);
+    m.token = if o[6] != 0 { o[168..200].try_into().ok() } else { None };
     let rl = m.rej_len as usize;
     let rej_bad = rl > 32 || rl % 2 != 0 || m.rej[..rl.min(32)].chunks(2).any(|c| u16::from_le_bytes([c[0], c[1]]) == GROUP_P256);
     if m.kind > K_REFUSE_GROUP || (m.kind == K_COMMIT && rej_bad) {
@@ -380,5 +404,28 @@ mod tests {
         assert_eq!(decode(&r).reason, R_BAD_RECORD);
         r[0] = 9;
         assert_eq!(decode(&r).reason, R_BAD_RECORD);
+    }
+    #[test]
+    fn a_token_is_found_where_each_form_puts_it() {
+        let c = commit();
+        let plain = parse(&c, true);
+        assert_eq!((plain.kind, plain.token), (K_COMMIT, None));
+        let mut t = c[..8].to_vec();
+        t.extend([7u8; TOKEN_LEN]);
+        t.extend(&c[8..]);
+        let m = parse(&t, true);
+        assert_eq!(m, Msg { token: Some([7; TOKEN_LEN]), ..plain });
+        assert_eq!(decode(&encode(&m)), m);
+        assert_eq!(parse(&t[..t.len() - 1], true).kind, K_DROP);
+        let mut h = c.to_vec();
+        h[4] = ST_H2E as u8;
+        h.extend([255, 3, EXT_REJECTED, 20, 0, 255, 33, EXT_TOKEN]);
+        h.extend([9u8; TOKEN_LEN]);
+        let m = parse(&h, true);
+        assert_eq!((m.kind, m.h2e, m.rej_len, m.token), (K_COMMIT, true, 2, Some([9; TOKEN_LEN])));
+        // another length: not one of ours, the commit counts as one without
+        h.truncate(h.len() - 1);
+        h[110] = 32;
+        assert_eq!(parse(&h, true).token, None);
     }
 }

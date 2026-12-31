@@ -467,6 +467,17 @@ pub const PER_MAC: usize = 3;
 /// loop, before anything about the sender is known; a flood of commits therefore takes at most 5 % of the core.
 pub const COMMIT_BURST: u32 = 16;
 pub const COMMITS_PER_S: u64 = 10;
+/// Anti-clogging (802.11-2020 §12.4.6): with this many or fewer new exchanges left, a commit is answered only when it
+/// brings the token the AP sent to that address (status 76). A sender that forges addresses without listening for the
+/// answers gets no further than the burst, and the rest stays for stations that do. The token costs one HMAC and no
+/// memory. It does not stop a sender that hears the answers to its forged addresses, and a flood without tokens still uses
+/// up every exchange above this number, so an honest station may need another try.
+pub const TOKEN_BELOW: u32 = 6;
+/// Token answers a second (and at once). Each is a management frame the AP loop hands to the radio and waits for; the rest
+/// of a flood gets no answer.
+pub const TOKENS_PER_S: u32 = 50;
+/// A token is good for one to two of these.
+pub const TOKEN_MS: u64 = 60_000;
 /// A peer whose exchange stalls is forgotten after this long (also the Accepted PMK lifetime for the 4-way).
 pub const PEER_TTL_MS: u64 = 30_000;
 /// Longer than a 4-way handshake with its retransmissions: an accepted peer keeps its place this long whatever comes.
@@ -527,6 +538,24 @@ pub struct SaeAp {
     hist: [Hist; PEERS],
     /// New exchanges still allowed, and when that was last topped up (ms).
     commits: (u32, u64),
+    /// The keys of the tokens: the one in use, the one before, and since when. None until the first is needed.
+    token_keys: Option<([u8; 32], [u8; 32], u64)>,
+    /// Token answers left, and when that was last topped up.
+    answers: (u32, u64),
+}
+
+/// `left` of (left, since when), topped up with what `per_s` gives since then, at most `most`.
+fn refill((left, at): &mut (u32, u64), now: u64, per_s: u64, most: u32) {
+    let add = now.saturating_sub(*at) * per_s / 1000;
+    if add > 0 {
+        *left = (*left as u64 + add).min(most as u64) as u32;
+        *at = now;
+    }
+}
+
+/// Equal? In the same time whatever differs.
+fn same(a: &[u8; 32], b: &[u8; 32]) -> bool {
+    core::hint::black_box(a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y))) == 0
 }
 
 /// `SaeAp::diag` codes: what SAE state the AP holds / last held for a station (the association-refusal log).
@@ -566,7 +595,7 @@ struct Hist {
 impl SaeAp {
     pub const fn new() -> SaeAp {
         const P: Peer = Peer { mac: [0; 6], st: St::Free, t_ms: 0, sae: None, failed_ms: None };
-        SaeAp { peers: [P; PEERS], hist: [Hist { mac: [0; 6], why: SD_NONE, t_ms: 0 }; PEERS], commits: (COMMIT_BURST, 0) }
+        SaeAp { peers: [P; PEERS], hist: [Hist { mac: [0; 6], why: SD_NONE, t_ms: 0 }; PEERS], commits: (COMMIT_BURST, 0), token_keys: None, answers: (TOKENS_PER_S, 0) }
     }
 
     /// Free peer `i`, remembering why (`why` for Committed, `why - 1` for Accepted where the codes pair up).
@@ -622,16 +651,35 @@ impl SaeAp {
         }
     }
 
+    /// The token for `peer`: (with the key in use, with the one before). None = no random bytes for a key.
+    fn tokens(&mut self, now: u64, own: &[u8; 6], peer: &[u8; 6], rnd: &mut dyn FnMut() -> Option<[u8; 32]>) -> Option<([u8; 32], [u8; 32])> {
+        let k = match self.token_keys {
+            Some(k) if now.saturating_sub(k.2) < TOKEN_MS => k,
+            // too old for even the one before: both are new, so that nothing older than two periods is good
+            Some(k) if now.saturating_sub(k.2) < 2 * TOKEN_MS => (rnd()?, k.0, now),
+            _ => (rnd()?, rnd()?, now),
+        };
+        self.token_keys = Some(k);
+        Some((hmac_sha256(&k.0, &[b"heqk SAE token", own, peer]), hmac_sha256(&k.1, &[b"heqk SAE token", own, peer])))
+    }
+
     /// May a new exchange be answered now (`COMMIT_BURST`, `COMMITS_PER_S`)?
     fn commit_allowed(&mut self, now: u64) -> bool {
-        let (left, at) = &mut self.commits;
-        let add = now.saturating_sub(*at) * COMMITS_PER_S / 1000;
-        if add > 0 {
-            *left = (*left as u64 + add).min(COMMIT_BURST as u64) as u32;
-            *at = now;
-        }
+        self.top_up(now);
+        let left = &mut self.commits.0;
         let ok = *left > 0;
         *left -= ok as u32;
+        ok
+    }
+
+    fn top_up(&mut self, now: u64) {
+        refill(&mut self.commits, now, COMMITS_PER_S, COMMIT_BURST);
+    }
+
+    fn answer_allowed(&mut self, now: u64) -> bool {
+        refill(&mut self.answers, now, TOKENS_PER_S as u64, TOKENS_PER_S);
+        let ok = self.answers.0 > 0;
+        self.answers.0 -= ok as u32;
         ok
     }
 
@@ -777,6 +825,23 @@ impl SaeAp {
                 }
                 if self.place(peer, now).is_none() {
                     return Event::Dropped("peer table full");
+                }
+                self.top_up(now);
+                if self.commits.0 <= TOKEN_BELOW {
+                    let Some((t, before)) = self.tokens(now, own, peer, rnd) else { return Event::Dropped("no entropy") };
+                    if !m.token.is_some_and(|x| same(&x, &t) | same(&x, &before)) {
+                        if !self.answer_allowed(now) {
+                            return Event::Dropped("too many without a token");
+                        }
+                        let mut o = Out::new(1, w::ST_TOKEN);
+                        o.put(&GROUP_P256.to_le_bytes());
+                        if h2e {
+                            o.put(&[255, 1 + w::TOKEN_LEN as u8, w::EXT_TOKEN]);
+                        }
+                        o.put(&t);
+                        out[0] = Some(o);
+                        return Event::Refused(w::ST_TOKEN);
+                    }
                 }
                 if !self.commit_allowed(now) {
                     return Event::Dropped("too many new exchanges");
@@ -1297,11 +1362,55 @@ mod tests {
     fn a_commit_flood_costs_a_bounded_number_of_exchanges() {
         let (mut tab, mut n) = (SaeAp::new(), 0u8);
         let body = commit_of(&station(&[2, 0, 0, 0, 4, 0], 33));
-        let answered = (0..200u64).filter(|&k| send(&mut tab, k * 5, &[2, 0, 0, 1, 4, k as u8], &body, &mut n).1.is_some()).count();
+        let answered = (0..200u64).filter(|&k| send(&mut tab, k * 5, &[2, 0, 0, 1, 4, k as u8], &body, &mut n).0 == Event::Committed).count();
         assert!(answered <= COMMIT_BURST as usize + COMMITS_PER_S as usize, "{answered}");
         // ... and a second later a new station is served
         let sta = [2, 0, 0, 0, 2, 9];
         assert_eq!(send(&mut tab, 2_000, &sta, &commit_of(&station(&sta, 90)), &mut n).0, Event::Committed);
+    }
+
+    #[test]
+    fn a_station_that_answers_the_token_gets_in_during_a_flood() {
+        let (mut tab, mut n) = (SaeAp::new(), 0u8);
+        let body = commit_of(&station(&[2, 0, 0, 0, 4, 0], 33));
+        let flood = |tab: &mut SaeAp, from: u64, n: &mut u8| {
+            (0..40u64).filter(|&k| send(tab, from + 3 * k, &[2, 0, from as u8, 1, 4, k as u8], &body, n).0 == Event::Committed).count()
+        };
+        assert_eq!(flood(&mut tab, 0, &mut n), (COMMIT_BURST - TOKEN_BELOW) as usize + 1); // one more came in after 100 ms
+        let sta = [2, 0, 0, 0, 2, 9];
+        let mut s = station(&sta, 90);
+        let c = commit_of(&s);
+        let (e, o) = send(&mut tab, 150, &sta, &c, &mut n);
+        let o = o.unwrap();
+        assert_eq!((e, o.len, &o.body[..8]), (Event::Refused(76), 40, &[3u8, 0, 1, 0, 76, 0, 19, 0][..]));
+        flood(&mut tab, 151, &mut n); // the flood goes on and takes nothing that is kept for the station
+        let with = |t: &[u8]| {
+            let mut b = c[..8].to_vec();
+            b.extend(t);
+            b.extend(&c[8..]);
+            b
+        };
+        let (e, a) = send(&mut tab, 301, &sta, &with(&o.body[8..40]), &mut n);
+        assert_eq!(e, Event::Committed);
+        let k = confirm_of(&mut s, &a.unwrap());
+        assert_eq!(send(&mut tab, 302, &sta, &k, &mut n).0, Event::Accepted);
+        // the token is for one address, and for two periods at most
+        let other = [2, 0, 0, 0, 2, 10];
+        assert_eq!(send(&mut tab, 303, &other, &with(&o.body[8..40]), &mut n).0, Event::Refused(76));
+        let late = 150 + 2 * TOKEN_MS;
+        flood(&mut tab, late, &mut n);
+        assert_eq!(send(&mut tab, late + 150, &sta, &with(&o.body[8..40]), &mut n).0, Event::Refused(76));
+    }
+
+    #[test]
+    fn a_flood_without_tokens_gets_a_bounded_number_of_answers() {
+        let (mut tab, mut n) = (SaeAp::new(), 0u8);
+        let body = commit_of(&station(&[2, 0, 0, 0, 4, 0], 33));
+        let answers = (0..1000u64).filter(|&k| send(&mut tab, k, &[2, 0, 1, 4, (k >> 8) as u8, k as u8], &body, &mut n).1.is_some()).count();
+        assert!((50..=2 * TOKENS_PER_S as usize + COMMIT_BURST as usize + COMMITS_PER_S as usize).contains(&answers), "{answers}");
+        // a second later a station is answered again
+        let sta = [2, 0, 0, 0, 2, 9];
+        assert!(send(&mut tab, 2_100, &sta, &commit_of(&station(&sta, 90)), &mut n).1.is_some());
     }
 
     #[test]

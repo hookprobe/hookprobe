@@ -175,7 +175,7 @@ pub fn selftest() -> bool {
     actions::tick(1_000);
     let token: &[u8] = b"owner-key-for-the-actions-test";
     let salt = [9u8; 16];
-    let mut auth = Auth::new(Some(Owner { salt, verifier: verifier_for(&salt, token) }));
+    let mut auth = Auth::new(Some(Owner::plain(salt, verifier_for(&salt, token))));
     let id = match auth.login(token, 1_000, || Some([0x42; 16])) { Ok(i) => i, Err(_) => return false };
     let mut hex = [0u8; 32];
     session_hex(&id, &mut hex);
