@@ -865,8 +865,6 @@ fn a_table_that_is_full_loses_nothing_of_the_last_days() {
     assert!(few.keys().all(|k| k.0 == Kind::Answered as u8 || k.1 != 3));
 }
 
-/// How many pages a start, the refill, and an erase read and write, in a home as large as the recorded one (30 devices, 33,900 events a day, about 330 new places a day). Run by hand:
-/// `cargo test --release -- --ignored --nocapture`.
 /// The rule for whoever seals: before the oldest event of the log is [`placenum::FRESH`] days old. A row that is not used for so long can go, and the
 /// chapter that is made later has no name for it. The table here is about as small as it can be without a place that gets no number.
 #[test]
@@ -890,6 +888,8 @@ fn a_log_that_is_sealed_too_late_has_lost_names() {
     assert!(late > f64::from(placenum::FRESH) && some > 500);
 }
 
+/// How many pages a start, the refill, and an erase read and write, in a home as large as the recorded one (30 devices, 33,900 events a day, about 330 new places a day). Run by hand:
+/// `cargo test --release -- --ignored --nocapture`.
 #[test]
 #[ignore = "a measurement, not a check"]
 fn what_a_start_and_an_erase_cost() {

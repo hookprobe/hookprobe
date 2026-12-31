@@ -822,7 +822,7 @@ that is being filled cannot be cleared, and old blocks stay on a disk until thei
 
 Tried with two devices of the home together, with places that only these two used, and with one that scans; the power cut after 19 different numbers of steps each. With the keys that are left, nothing that only
 they used can be read in any page that was ever written, they are in no graph after the next start, and the others keep every place and every edge.
-*Limits:* the cipher of this test is not a real one (the Conductor's own test has one, and cuts at every write). The kernel's half of the keys and the note are not built. A round takes up to 14 days and a request
+*Limits:* the cipher of this test is not a real one (the Conductor's own test has one, and cuts at every write). The kernel's half of the keys is built since 2026-12-31 for the bench only (#3399, `os/kernel/kernel/src/hsdekeys.rs`); nothing calls it outside of its test. The note is not built. A round takes up to 14 days and a request
 waits for the next one, so a device is out of view at once and **no longer readable by the device within 28 days.**
 
 ### A6.3b · K-NIR's answer to "Follow the packet" (2026-12-29; A7 is withdrawn)
