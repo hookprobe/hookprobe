@@ -19,6 +19,7 @@ import { startDetectLive, detections, detectStatus, detectError, engines } from 
 import { incidents, startInvestigateLive } from '../store/investigateLive';
 import { incidentHref, traceHref } from '../store/routes';
 import { sourceText } from '../store/sourceName';
+import { byKey, sameJson } from '../store/rowKeys';
 import OwnerLabel from './OwnerLabel';
 import AppShell from './AppShell';
 import Icon from './Icon';
@@ -58,6 +59,11 @@ const DetectApp: Component = () => {
     .filter((d) => sev() === 'all' || severityLabel(d.severity) === sev())
     .filter((d) => !tactic() || mitreTactic(d.mitre) === tactic())
     .sort((a, b) => b.ts - a.ts));
+  /** The cards drawn, each under its detection's id. The list is read again with every new detection (`detectLive.ts`);
+   *  keyed, a card stays and only its text changes, so a focused link keeps the keyboard and a half-given answer to
+   *  "Was this right?" is not thrown away. */
+  const cardByKey = createMemo(() => byKey(shown().slice(0, 60), (d) => d.id));
+  const cardKeys = createMemo(() => [...cardByKey().keys()]);
   const counts = createMemo(() => {
     const c: Record<string, number> = { all: rows().length };
     for (const d of rows()) c[severityLabel(d.severity)] = (c[severityLabel(d.severity)] ?? 0) + 1;
@@ -110,25 +116,31 @@ const DetectApp: Component = () => {
               <p class="l0-muted">{!sample() && detectStatus() === 'loading' ? 'Loading detections…' : 'No detections match. That is good news.'}</p>
             }>
               <div class="bento" role="list" aria-label="Detections">
-                <For each={shown().slice(0, 60)}>{(d) => (
-                  <article class="pcard span-6" role="listitem" style={{ 'text-align': 'left' }}>
-                    <span class="prow" style={{ border: 0, padding: 0 }}>
-                      <span><span class={`sev sev--${severityLabel(d.severity)}`}>{severityLabel(d.severity).toUpperCase()}</span>{d.mitre ? mitreLabel(d.mitre) : 'No ATT&CK mapping'}</span>
-                      <span>{d.category} · {formatTime(d.ts)}</span>
-                    </span>
-                    <span class="det-title story-title" style={{ 'white-space': 'normal', 'font-size': '14px' }}>{d.rule_msg}</span>
-                    <span class="pcard-note">
-                      {sample() ? `Asset: ${d.src_ip}` : `${sourceText(d.src_ip, d.src_device) || '—'} → ${d.dst_ip ? `${d.dst_ip}${d.dst_port ? `:${d.dst_port}` : ''}` : '—'}`}
-                      {` · confidence ${pct(d.confidence)}%`}
-                    </span>
-                    <span class="l0-card-foot">
-                      <Show when={!sample() || d.src_ip === 'Kitchen camera'} fallback={<span class="pcard-note">Not part of an incident in the sample data (only the kitchen camera's is).</span>}>
-                        <a class="hp-btn" href={sample() ? '/investigate/incident/?id=INC-0142' : storyFor(d)}>Open story</a>
-                        <Show when={sample() || d.src_ip}><a class="hp-btn" href={traceHref(sample() ? { incident: 'INC-0142' } : { id: d.id })}>Follow the packet</a></Show>
-                      </Show>
-                    </span>
-                    <Show when={!sample() && d.id.startsWith('det:heqk:')}><OwnerLabel compact target={d.id} label={(d as unknown as { label?: unknown }).label} /></Show>
-                  </article>
+                <For each={cardKeys()}>{(key) => (
+                  <Show when={cardByKey().get(key)}>{(d) => {
+                    // heqk writes a label anew with each answer. The control starts over only when the label itself has changed.
+                    const label = createMemo(() => (d() as unknown as { label?: unknown }).label, undefined, { equals: sameJson });
+                    return (
+                      <article class="pcard span-6" role="listitem" style={{ 'text-align': 'left' }}>
+                        <span class="prow" style={{ border: 0, padding: 0 }}>
+                          <span><span class={`sev sev--${severityLabel(d().severity)}`}>{severityLabel(d().severity).toUpperCase()}</span>{d().mitre ? mitreLabel(d().mitre) : 'No ATT&CK mapping'}</span>
+                          <span>{d().category} · {formatTime(d().ts)}</span>
+                        </span>
+                        <span class="det-title story-title" style={{ 'white-space': 'normal', 'font-size': '14px' }}>{d().rule_msg}</span>
+                        <span class="pcard-note">
+                          {sample() ? `Asset: ${d().src_ip}` : `${sourceText(d().src_ip, d().src_device) || '—'} → ${d().dst_ip ? `${d().dst_ip}${d().dst_port ? `:${d().dst_port}` : ''}` : '—'}`}
+                          {` · confidence ${pct(d().confidence)}%`}
+                        </span>
+                        <span class="l0-card-foot">
+                          <Show when={!sample() || d().src_ip === 'Kitchen camera'} fallback={<span class="pcard-note">Not part of an incident in the sample data (only the kitchen camera's is).</span>}>
+                            <a class="hp-btn" href={sample() ? '/investigate/incident/?id=INC-0142' : storyFor(d())}>Open story</a>
+                            <Show when={sample() || d().src_ip}><a class="hp-btn" href={traceHref(sample() ? { incident: 'INC-0142' } : { id: d().id })}>Follow the packet</a></Show>
+                          </Show>
+                        </span>
+                        <Show when={!sample() && d().id.startsWith('det:heqk:')}><OwnerLabel compact target={d().id} label={label()} /></Show>
+                      </article>
+                    );
+                  }}</Show>
                 )}</For>
               </div>
               <Show when={shown().length > 60}><p class="pcard-note">Showing the newest 60 of {shown().length}.</p></Show>
