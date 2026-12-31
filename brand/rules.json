@@ -74,7 +74,7 @@
     {"canonical": "QSecBit", "is": "The composite cyber-resilience score.", "never": ["QSECBIT", "Qsecbit", "QSecbit", "QsecBit"]},
     {"canonical": "Platform Manifest", "is": "The signed record of what a device can do. Capitalized when it names that record.", "never": []},
     {"canonical": "Supervisor", "is": "The module that resolves what each module requires and grants.", "never": []},
-    {"canonical": "evidence graph", "is": "The one graph that links device, packet, connection, threat, incident and report. A common noun: lower case.", "never": ["Evidence Graph"]},
+    {"canonical": "evidence graph", "is": "The one graph that links threats, devices and connections. Packets and reports are planned. A common noun: lower case.", "never": ["Evidence Graph"]},
     {"canonical": "Telemetry Fabric", "is": "The shared stream of events and logs.", "never": ["telemetry fabric"]},
     {"canonical": "AI Copilot", "is": "The assistant available in every workspace.", "never": ["AI Co-pilot", "Ai Copilot"]},
     {"canonical": "Workspace names", "is": "Mission Control, Workspace, Observe, Detect, Investigate, Protect, Network/Gateway, Automate, Intelligence, Customers, Business, Knowledge, Administration, AI Copilot. Capitalized when they name the workspace.", "never": []},
@@ -121,7 +121,7 @@
   ],
   "pillars": [
     {"name": "One system", "claim": "One operating system, one data model, one console.", "proof": "Every component is a module on the same base. Workspaces are views over one evidence graph.", "never": "A suite, a platform of products, or a separate product per component or hardware name."},
-    {"name": "Evidence first", "claim": "Every alert comes with its evidence.", "proof": "The evidence graph from device to report. The explanation panel: why, confidence, evidence, model, related events.", "never": "A detection rate or accuracy figure without a published test behind it."},
+    {"name": "Evidence first", "claim": "Every alert comes with its evidence.", "proof": "The evidence graph: threats, devices and connections. The explanation panel: why, confidence, evidence, model, related events.", "never": "A detection rate or accuracy figure without a published test behind it."},
     {"name": "Standalone and yours", "claim": "Runs with no account and no cloud.", "proof": "Device identity exists before any account. Air-gapped operation. Retention measured and shown.", "never": "That the cloud is required, or that data leaves the device by default."},
     {"name": "Verifiable trust", "claim": "Read the source. Verify the boot.", "proof": "Source-available code. Boot images verified against Ed25519 and SLH-DSA signatures, failing closed. A published crypto inventory.", "never": "Open source; certified or compliant before a certificate is issued; hardware secure boot, because the fuses are not set."},
     {"name": "Operated by intent", "claim": "See the plan before anything changes; approve it.", "proof": "The deterministic reconciler works with no model. An AI planner that turns plain language into a plan is planned; it will never enforce. Enforcement observes by default.", "never": "Autonomous security, or an AI that blocks by itself."}
