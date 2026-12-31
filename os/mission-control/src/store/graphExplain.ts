@@ -28,7 +28,8 @@ export interface NetworkHistory {
   connections: Connection[];
   names: ReachedName[];
   /** False when the device could not say which of its network's devices the detection was about (a source on the internet, or a
-   *  record older than every lease). Then the graph was not asked, and nothing here says what it holds. */
+   *  record older than every lease). Then the graph was not asked, and nothing here says what it holds. A device that is named
+   *  (`mac`) and has no number in the graph is named all the same: the graph holds nothing about it, and the device says so. */
   named: boolean;
   /** False when the device answered and its graph server did not: then nothing here says what is held. Always true when
    *  `named` is false: the graph server is not asked then, so it cannot have failed to answer, whatever the numbers say. */
@@ -82,7 +83,8 @@ export function parseExplain(raw: unknown): NetworkHistory | null {
     if (had) { had.inferred &&= inferred; had.asked ||= e.asked === true; } else names.push({ name: e.name, inferred, asked: e.asked === true, askedCount: q?.count ?? null, askedLast: q?.last ?? null });
   }
   return {
-    device: slotOf(r.device), address: r.address, connections, names, named: r.device !== null, answered: num(r.total) !== null || r.device === null, others: num(r.others),
+    // `mac` says whether the device could name it; without that key the graph's number is all there is to go by.
+    device: slotOf(r.device), address: r.address, connections, names, named: 'mac' in r ? typeof r.mac === 'string' : r.device !== null, answered: num(r.total) !== null || r.device === null, others: num(r.others),
     complete: r.complete === true,
     note: typeof r.note === 'string' ? r.note.slice(0, 160) : '',
     now: num(r.now_s),
