@@ -27,6 +27,7 @@ import Gate from './Gate';
 import LanAccessBlocked from './LanAccessBlocked';
 import LanBetweenDevices from './LanBetweenDevices';
 import OwnerChangePlan from './OwnerChangePlan';
+import RefusedFrames from './RefusedFrames';
 import RevokeAllPlan from './RevokeAllPlan';
 import PlanDiff from './PlanDiff';
 
@@ -157,6 +158,7 @@ const ProtectApp: Component = () => {
             </section>
             <LanAccessBlocked />
             <LanBetweenDevices />
+            <RefusedFrames />
           </div>
         </Show>
 
