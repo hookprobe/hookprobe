@@ -10,6 +10,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "adsl-decoder"
+version = "0.0.26"
+dependencies = [
+ "adsb-decoder",
+ "track-check",
+]
+
+[[package]]
 name = "ais-decoder"
 version = "0.0.26"
 dependencies = [
