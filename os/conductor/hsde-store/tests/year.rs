@@ -6,6 +6,7 @@ use hsde_store::catalogue::*;
 use hsde_store::intake::*;
 use hsde_store::keeper::Did;
 use hsde_store::log::*;
+use hsde_store::round::{Round, Step};
 use made::*;
 use std::collections::BTreeSet;
 use std::time::Instant;
@@ -109,6 +110,42 @@ fn on_a_small_stack() {
 }
 fn big_now<T: Send>(f: impl FnOnce() -> T + Send) -> T {
     std::thread::scope(|s| big(s, f).join().unwrap())
+}
+
+/// Many short chapters, so that their list is long: it is written in pieces when one is added, in a round, and when old ones go.
+#[test]
+fn a_long_list_is_no_long_step() {
+    let mut y = big_now(|| Year::<4_096>::new(1, 1_024, 128));
+    big_now(|| {
+        y.days(0, 40, 6_000);
+        assert!(y.c.rows().len() > 30 * 42, "{}", y.c.rows().len());
+        // a round that writes no chapter, only the list
+        let mut round = Round::begin_for(&mut y.log, &mut y.d, &[1], |_| false).unwrap();
+        let (mut most, mut day) = (0, 40);
+        loop {
+            y.d.under.n = Count::default();
+            let step = round.step(&mut y.c, &y.log, &mut y.d, &y.folk, &mut y.m.work().round).unwrap();
+            most = most.max(y.d.under.n.put);
+            match step {
+                Step::More => {}
+                Step::Done => break,
+                Step::Log => {
+                    assert!(day < 60);
+                    y.days(day, day + 1, 6_000);
+                    day += 1;
+                }
+            }
+        }
+        assert_eq!(most, 16);
+        y.folk.asked = Some(y.now);
+        y.days(day, day + 4, 6_000);
+        let rows = y.c.rows().len();
+        assert!(y.folk.done.is_some());
+        y.days(DAYS + 9, DAYS + 10, 6_000);
+        assert!((20 * 42..rows).contains(&y.c.rows().len()), "{} of {rows}", y.c.rows().len());
+        let most = y.cost.map(|c| c.most.put);
+        assert!(most.iter().all(|m| *m <= 17) && most[1] == 17 && most[3] == 17, "{most:?}");
+    });
 }
 
 /// An alert that comes while a long chapter is being sealed or written anew is saved by the next step, and no step writes much.

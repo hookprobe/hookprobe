@@ -435,12 +435,12 @@
       "title": "Identity and access: save the record as a file",
       "source": {"file": "docs/architecture/MissionControl.md", "ref": "12. Administration"},
       "after": ["access-record-list"],
-      "build": "The record is gone after a restart. Add a button that saves the rows as a CSV file in the browser. Use `csvCell` (store/csv.ts) for every cell.",
+      "build": "The record is gone after a restart. Add a button that saves the rows as a CSV file in the browser. Make the text of the file with `csvFile` (store/csv.ts) and save it with `download` (store/signing.ts).",
       "accept": [
         "The columns: what, request, reason, signed in as, session, address, hardware address, first time, last time, count. Times are in UTC, in ISO form.",
         "All rows that the page has read are in the file, also those that are not shown yet. The button says how many.",
         "A value that the device does not know, and a time from before the clock was set, is an empty cell.",
-        "The file begins with the UTF-8 mark, as the list of devices does (NetworkLive.tsx, `saveList`).",
+        "The file is what `csvFile` gives, as for the list of devices (NetworkLive.tsx, `saveList`). It writes the UTF-8 mark and quotes each cell; do not do either again.",
         "Under the button one line says that the file stays on this computer, and that it holds only what happened since the last start.",
         "Without a row the button is not there. No request and no timer is added."
       ],
@@ -456,12 +456,12 @@
       "title": "Protect: save your own rules as a file",
       "source": {"file": "docs/architecture/MissionControl.md", "ref": "6. Protect"},
       "after": [],
-      "build": "A reset removes all the rules that the owner made: names, zones, allowed and blocked domains. There is no way to write them down first. Add a button that saves the list as a CSV file in the browser. It is for reading, and the page does not promise that it can be loaded again. Use `csvCell` (store/csv.ts) for every cell.",
+      "build": "A reset removes all the rules that the owner made: names, zones, allowed and blocked domains. There is no way to write them down first. Add a button that saves the list as a CSV file in the browser. It is for reading, and the page does not promise that it can be loaded again. Make the text of the file with `csvFile` (store/csv.ts) and save it with `download` (store/signing.ts).",
       "accept": [
         "The columns: kind, target, value, in effect, what decides instead. The kind is the word of `KIND_LABEL`; an unknown kind is written as the device sent it.",
         "Every rule of the device is in the file. The button says how many.",
         "What decides instead is an empty cell when nothing does.",
-        "The file begins with the UTF-8 mark, as the list of devices does (NetworkLive.tsx, `saveList`).",
+        "The file is what `csvFile` gives, as for the list of devices (NetworkLive.tsx, `saveList`). It writes the UTF-8 mark and quotes each cell; do not do either again.",
         "Under the button one line says: \"For your records. The device cannot load this file.\"",
         "With sample data, and without a rule, the button is not there.",
         "No request and no timer is added."

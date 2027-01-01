@@ -3,6 +3,7 @@
 
 **Status:** 🟡 **Proposed 2026-12-29.** The operator decided the place of the secret (D1) and the way of the first certificate (D5) the same day. The rest is the
 kernel session's proposal. Built the same night and tested in QEMU (below); not yet run on a real A1.
+**Amended 2027-01-01** (A1, operator): what a machine has to keep lies on a second disk. Built the same day and tested in QEMU; not yet run on a real A1.
 **Extends:** [0051](0051-mission-control-https.md) D3 (the TLS key comes from the device's root secret and is never stored) and
 [0068](0068-heqk-x86-64-port-boot-trust-entropy-isolation.md) D3 (a cloud machine without a vTPM). **Keeps:** no account and no cloud service is needed.
 
@@ -38,7 +39,8 @@ hypervisor gives none, there is no secret and no HTTPS. **The secret is never pa
 - **One exception: the first copy is damaged and the second is still all zero.** Then the power went during the very first write. The secret was never used, because both
   copies are written before the first use, so a new one is drawn (software factory, #3299).
 - **The disk is laid out once, for everything that is planned:** boot, secret, programs with their data (the website), and records. heqk never writes partition tables, and an
-  image with a new layout replaces the disk and the secret with it. Partitions that nothing uses yet cost little: an empty 8 GiB disk with four of them is a 512 KiB file
+  image with a new layout replaces the disk and the secret with it. **Changed by A1:** all but boot stand on the data disk, and heqk writes one partition table, once, on an
+  empty data disk, on the owner's word. It never writes one on the system disk. Partitions that nothing uses yet cost little: an empty 8 GiB disk with four of them is a 512 KiB file
   (measured by the software factory). The sizes are fixed together with the Conductor, who stores the records.
 
 ### D3. What it is used for
@@ -75,9 +77,10 @@ device serial input stays out of the image.
 
 ## Consequences
 
-- One machine has one disk with its own secret. Two machines never share a disk.
+- One machine has one disk with its own secret (from A1 on: one data disk). Two machines never share a disk.
 - Replacing the boot disk with a new image loses the secret. An update that keeps it needs two boot slots on a cloud machine, as on a CM5; that is not in this record.
-- The disk (`tools/oci-a1/mkdisk.sh`): boot 256 MiB, secret 1 MiB, programs 2 GiB, records 8 GiB (Conductor, #1815). An empty disk is an image file of 5.5 MB with the loader in it.
+  **Changed by A1:** the secret is no longer on that disk.
+- The system disk (`tools/oci-a1/mkdisk.sh`): boot 256 MiB. The data disk (`hal::gpt::Layout`): secret 1 MiB, programs 2 GiB, records the rest, at least 8 GiB (Conductor, #1815). An empty disk is an image file of 5.5 MB with the loader in it.
 - `efiboot` names the partition it started from, so that a second disk with the same layout is not taken for the first. A copy of the same disk attached as a second volume has the
   same numbers and cannot be told apart: do not attach one.
 - The certificate has two copies too, 64 KiB behind the secret. A new one is written over the older copy first, so a power cut leaves the last one. At most 4,060 bytes, one certificate, no chain.
@@ -100,3 +103,49 @@ client that trusts only that authority, before and after a restart. 4 is open.
    machine that was restored from a backup, until its owner empties the partition. As proposed, this is not built now; D4 says what to do after a copy.
 3. **What goes into an image, and how a running machine is changed** (operator, 2026-12-30): an image never holds a secret. Daily changes go through `hsh` or Mission
    Control. Typing on the serial console exists on the cloud machine only, for its set-up and for recovery.
+
+## A1. What a machine has to keep lies on a second disk (operator, 2027-01-01)
+
+**Why.** With one disk, a new image replaces the secret, the certificate and all data. Then a machine cannot be updated or made again without losing what only it has.
+
+**Decided:**
+
+1. **The system disk holds only what is in an image.** It can be replaced at any time.
+2. **The data disk holds the rest:** secret and certificate, programs with their data, records. An update never touches it, and it can move to a new machine. D1 and D3 to D5
+   stay as they are; in D4, "the disk" is now the data disk.
+3. **It is known by partition types that an image never contains.** `mkdisk.sh` refuses to build an image that has one. heqk stops, and says why, when it finds two sets, or one
+   on the system disk and one beside it.
+4. **Without a data disk there is no HTTPS,** and the console and port 80 say "no data disk". The secret is never put on the system disk instead: the next image would throw it
+   away without a word. No machine in use has the old layout, so nothing has to be carried over.
+5. **heqk is updated by replacing the system disk, for the start.** That takes a stop, and a person with rights in the cloud account. Two system slots with a trial start, and a
+   loader that checks the signature of what it starts, come later. `efiboot` checks none today, so the rights in the cloud account are what protects the system disk.
+6. **The order:** data disk, a store with two places for each package, public pages, system slots.
+
+**Who lays out a new data disk** (software factory and kernel session, 2027-01-01). A cloud gives an empty one. heqk lays it out, never by itself: an empty disk that was attached
+by mistake would otherwise get a new secret, and the machine a new identity.
+
+- **Offered** only when no disk holds data and exactly one disk is there beside the system disk. The console shows its size, and says that the machine gets a new identity and that
+  this is the wrong disk if it had one before.
+- **The word** is `new identity <size in MiB>`, typed in the same visit as the first certificate. The size is in it, so that nobody confirms by habit. Then the machine starts again.
+- **Empty** means: the first MiB, the place of the secret behind it, and the last MiB are all zero. A sector that does not read is not empty. A disk whose tables were wiped and
+  whose secret is still there is refused.
+- **A power cut:** the second table is written first and flushed, then the first one, its header last. All numbers of the table come from one random seed, which stands in both sectors of
+  the second table. So a layout that was begun is known exactly: every sector is zero or what this seed and this size give. It is finished with the seed on the disk. A sector torn inside
+  itself is neither, and the disk is refused: attach a new one.
+- **A data disk with a damaged table is never called empty or foreign.** heqk says that it may be the data disk of this machine and must not be replaced, and offers nothing. It is known
+  by a table that does not check out, by our types in the second table, or by the secret in its place. Repairing it is not built.
+- **The seed is public.** Nothing secret may come from it; the root secret draws its own random numbers at the next start.
+- **When heqk looks for disks:** at the start, where it waits up to 10 s if there is no second disk at all, and on the owner's word. Never on a timer: a disk that does not answer costs 20 s
+  and ends the controller, for both disks.
+
+**Open, for the kernel session:**
+
+1. **A disk that is attached while heqk reads or writes: not tested.** In the one try in QEMU a request was not answered for 20 s, and then the controller is given up, for the system disk too. Whether
+   QEMU or the driver is the cause is not known. Until it is, attach disks while the machine is off.
+2. **What ends a trial start that hangs?** The loader stops the firmware's timer. Whether the A1 names a watchdog in its tables is not known. Needed for system slots only.
+
+**How it is proven,** on the model, every night (`cloud-image.yml`). `disk-gate.sh`: a new system disk with the same data disk has the same secret; no data disk, two of them, and places for data on
+the system disk give no secret and write nothing; a data disk that comes 1.5 s later is found, if no request is on its way while it is plugged in. `cert-gate.sh`: an empty disk is laid out on the right word only, `sgdisk` finds no fault with the table,
+one that was begun is finished, and after a new system disk HTTPS answers with the same key and certificate. Host tests in `hal`: a cut after every write and in every order that the
+disk may choose. **The data disk of another machine is not noticed:** it brings that machine's identity with it, which is what makes moving possible (D4).
+Open: once on a real A1, with the operator's yes.

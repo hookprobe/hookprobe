@@ -1022,6 +1022,33 @@ pub fn siem_export<N: ApNic>(nic: &mut N, ex: &hal::policy::Export, st: &crate::
     true
 }
 
+/// The collector of an export line as one number (address, port).
+#[cfg(all(feature = "netsvc", feature = "securechannel"))]
+fn siem_to(ex: &hal::policy::Export) -> u64 {
+    (u32::from_be_bytes(ex.ip) as u64) << 16 | ex.port as u64
+}
+
+/// [`siem_export`] that goes on where the last start stopped (`sent`, kept in the sealed snapshot): alerts stored before
+/// a restart are not sent again to a collector that has them. True = `sent` changed. It is saved with the snapshot, every
+/// five minutes at most, so a power cut can still repeat the last minutes; a repeat keeps its id.
+#[cfg(all(feature = "netsvc", feature = "securechannel"))]
+pub fn siem_export_kept<N: ApNic>(nic: &mut N, ex: &hal::policy::Export, st: &crate::mcstate::McState, cursor: &mut Option<u64>, stats: &mut SiemStats, sent: &mut crate::snapshot::Sent) -> bool {
+    let to = siem_to(ex);
+    if cursor.is_none() && sent.to == to {
+        *cursor = st.sent_up_to(sent.ms);
+        if cursor.is_none() {
+            // nothing of it is stored any more: forget the time, or a clock set back could hold a new alert back
+            sent.ms = 0;
+        }
+    }
+    siem_export(nic, ex, st, cursor, stats);
+    let now = match cursor.and_then(|c| st.kept_ms_of_newest(c)) {
+        Some(ms) => crate::snapshot::Sent { ms, to },
+        None => return false,
+    };
+    core::mem::replace(sent, now) != now
+}
+
 /// `[P-apcore-siem]` — step 5b on the fake NIC.
 #[cfg(feature = "netsvc")]
 pub fn siem_selftest() -> bool {
@@ -1053,10 +1080,42 @@ pub fn siem_selftest() -> bool {
     nic.wan_ok = false;
     st.push_event(&crate::events::Event { ts: 50, src: 0x0a63_000a, rule_id: 4, severity: 5, verdict: 2, class: 0, dst: 0, dport: 0, proto: 0, sport: 0 });
     let lost = siem_export(&mut nic, &ex, &st, &mut cur, &mut ss) && ss.lost == 1 && siem_export(&mut nic, &ex, &st, &mut cur, &mut ss) && ss.lost == 1;
-    let pass = b1 && b2 && b3 && json && unrouted && lost;
+    // A restart: 5 stored alerts, all sent; after it none is sent again, one made while nothing was sent is, another
+    // collector gets all of them, and so does one that never had any.
+    #[cfg(feature = "securechannel")]
+    let restart = {
+        nic.wan_ok = true;
+        let t0 = 1_790_000_000_000u64;
+        let stored = |n: u64| {
+            let mut m = crate::mcstate::McState::new();
+            for i in 0..n {
+                m.push_restored(&crate::events::Event { ts: 0, src: 0x0a63_000a, rule_id: 4, severity: 5, verdict: 1, class: 0, dst: 0, dport: 0, proto: 0, sport: 0 }, t0 + i * 1000);
+            }
+            m
+        };
+        let mut run = |n: u64, ex: &hal::policy::Export, sent: &mut crate::snapshot::Sent| {
+            let (m, mut c, mut s) = (stored(n), None, SiemStats::default());
+            let moved = siem_export_kept(&mut nic, ex, &m, &mut c, &mut s, sent);
+            let again = siem_export_kept(&mut nic, ex, &m, &mut c, &mut s, sent);
+            (s.sent, moved, again)
+        };
+        let mut sent = crate::snapshot::Sent::default();
+        let first = run(5, &ex, &mut sent) == (5, true, false) && sent.ms == t0 + 4000;
+        let other = hal::policy::Export { port: 1514, ..ex };
+        let mut sent2 = sent;
+        first
+            && run(5, &ex, &mut sent) == (0, false, false)
+            && run(6, &ex, &mut sent) == (1, true, false)
+            && run(3, &ex, &mut sent) == (0, true, false)
+            && run(5, &other, &mut sent2) == (5, true, false)
+            && { let mut old = crate::snapshot::Sent { ms: t0 - 1, to: sent.to }; run(0, &ex, &mut old) == (0, false, false) && old.ms == 0 }
+    };
+    #[cfg(not(feature = "securechannel"))]
+    let restart = true; // a build without the sealed snapshot keeps nothing over a restart: nothing to test
+    let pass = b1 && b2 && b3 && json && unrouted && lost && restart;
     arch_aarch64::_print(format_args!(
-        " [P-apcore-siem] {} — G0 step 5b: the SIEM export (parity G15) on the fake NIC: 40 detections -> 32 this beat to the collector over the WAN (UDP, from the lease, via the gateway)={} the other 8 next beat={} then nothing re-sent={} OCSF JSON when asked={} via mgmt without a management interface: unrouted, cursor kept={} a failed send counted lost, not retried={}\n",
-        if pass { "PASS" } else { "FAIL" }, b1, b2, b3, json, unrouted, lost
+        " [P-apcore-siem] {} — G0 step 5b: the SIEM export (parity G15) on the fake NIC: 40 detections -> 32 this beat to the collector over the WAN (UDP, from the lease, via the gateway)={} the other 8 next beat={} then nothing re-sent={} OCSF JSON when asked={} via mgmt without a management interface: unrouted, cursor kept={} a failed send counted lost, not retried={} after a restart only new alerts go out, another collector gets all={}\n",
+        if pass { "PASS" } else { "FAIL" }, b1, b2, b3, json, unrouted, lost, restart
     ));
     pass
 }

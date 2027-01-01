@@ -109,6 +109,8 @@ fn the_last_record_cut_short() {
     // And its end there without its start, as a disk that wrote the later sector first leaves it.
     let mut half = whole[1].clone();
     half[from..from + 40].fill(0);
+    let upload = std::fs::read_to_string(state.0.join("pending")).unwrap();
+    let upload: Vec<&str> = upload.split('\t').collect();
     let cuts = (from..whole[1].len()).step_by(9).map(|end| whole[1][..end].to_vec());
     for left in cuts.chain([half]) {
         let end = left.len();
@@ -119,7 +121,13 @@ fn the_last_record_cut_short() {
         let got = fetched(node, &copy, &to).unwrap();
         assert!(got.refused.is_empty() && journals(&copy).is_empty(), "{end}: {got:?}");
         let table = std::fs::read_to_string(copy.0.join("table")).unwrap();
-        assert_eq!(table.lines().count(), whole[1][..from].iter().filter(|c| **c == b'\n').count(), "{end}");
+        // The records before the cut. The last one is of the upload that the run was cut off in: the node says that it has
+        // it, so its row comes back as it was.
+        let before = String::from_utf8_lossy(&whole[1][..from]);
+        let had = |row: &&str| before.contains(&format!("+\t{row}\n"));
+        assert_eq!(table.lines().filter(had).count(), before.lines().count(), "{end}");
+        let back: Vec<_> = table.lines().filter(|l| !had(l)).collect();
+        assert!(back.len() == 1 && back[0].starts_with(&format!("{}\t1\t{}\t", upload[0], upload[4])) && upload[10].trim_end() == back[0].rsplit('\t').next().unwrap(), "{end}: {back:?}");
     }
     let end = stored(node, state, folder).unwrap();
     assert!(end.skipped.is_empty(), "{end:?}");

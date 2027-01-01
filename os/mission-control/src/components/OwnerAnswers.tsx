@@ -29,7 +29,7 @@ const OwnerAnswers: Component = () => {
   };
   const save = () => {
     const name = `hookprobe-answers-${new Date().toISOString().slice(0, 10)}.csv`;
-    download(name, '\ufeff' + answersCsv(answers()), 'text/csv');
+    download(name, answersCsv(answers()), 'text/csv');
     setSaved(`Saved as ${name}. Nothing was sent anywhere.`);
   };
   const incidents = () => answers().filter((a) => a.about === 'incident').length;

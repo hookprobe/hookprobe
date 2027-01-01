@@ -931,6 +931,21 @@ impl McState {
         }
     }
 
+    /// Where the export goes on after a restart: the number of the newest stored alert the collector already has (`ms` =
+    /// the time it is kept under, 0 = none). By place in the log, not by time alone: a clock that was wrong for a while
+    /// must not hold later alerts back. If that alert is no longer stored, the newest one before its time.
+    #[cfg_attr(not(all(feature = "netsvc", feature = "securechannel")), allow(dead_code))]
+    pub fn sent_up_to(&self, ms: u64) -> Option<u64> {
+        let all = || (0..self.dlen).filter_map(|i| self.newest(i)).filter(|d| d.stored_ms() != 0);
+        (ms != 0).then(|| all().find(|d| d.stored_ms() == ms).or_else(|| all().find(|d| d.stored_ms() < ms)).map(|d| d.seq))?
+    }
+
+    /// The time the newest alert is kept under, if it is the one numbered `seq`: everything up to it has been handled.
+    #[cfg_attr(not(all(feature = "netsvc", feature = "securechannel")), allow(dead_code))]
+    pub fn kept_ms_of_newest(&self, seq: u64) -> Option<u64> {
+        self.newest(0).filter(|d| d.seq == seq).map(|d| d.stored_ms()).filter(|&ms| ms != 0)
+    }
+
     /// `GET /api/flows` → the AP's live translated flows (NAT table), most recent first. Empty on
     /// images without the AP data path (the passive sensor keeps no per-flow table).
     pub fn render_flows(&self, now_ticks: u64, limit: usize, out: &mut JsonBuf) {
@@ -1762,13 +1777,13 @@ impl McState {
 }
 
 impl Det {
-    /// The time the evidence log keeps this detection under (see `stored_time`); 0 = not known (no clock yet, or a build
-    /// that does not keep it).
+    /// The time the evidence log keeps this detection under (see `stored_time`); 0 = not known (no clock yet; in a build
+    /// that does not keep it: every alert made since the start).
     #[cfg_attr(not(feature = "netsvc"), allow(dead_code))]
     pub fn stored_ms(&self) -> u64 {
         #[cfg(feature = "graphsrv")]
         return self.stored_ms;
         #[cfg(not(feature = "graphsrv"))]
-        0
+        if self.abs { self.ts_ms } else { 0 }
     }
 }

@@ -4,16 +4,15 @@
  * (/api/detections) and devices that joined (/api/devices first_seen). Every item links to the
  * evidence it came from (FR-06). With no device answering, a labelled sample story is used.
  */
-import { createMemo } from 'solid-js';
+import { createMemo, createRoot } from 'solid-js';
 import { incidents, startInvestigateLive } from './investigateLive';
-import { detections, startDetectLive } from './detectLive';
-import { named, type Nameable } from './deviceNames';
-import { devices, refetch as refetchDevices } from './obsLive';
+import { detections, detectStatus, startDetectLive } from './detectLive';
+import { detectionSource, incidentRowSource, named, type Nameable } from './deviceNames';
+import { devices, devicesFollow, refetch as refetchDevices } from './obsLive';
 import { substrate } from './mock';
 import { CAMERA, SAMPLE_AT } from './sampleClock';
 import { healthChecked } from './health';
 import { incidentHref } from './routes';
-import { sourceText } from './sourceName';
 import { isUnsynced } from './timing';
 
 export type StoryCat = 'Security' | 'Devices' | 'Shield' | 'Network';
@@ -26,6 +25,8 @@ export function startStory(): void {
   startInvestigateLive();
   startDetectLive();
   void refetchDevices();
+  // The lines name a device by this list, so it follows the detections (`devicesFollow`).
+  createRoot(() => devicesFollow(() => detections()[0]?.id, () => detectStatus() === 'live'));
 }
 
 /** 'sample' only when no device answered at all (preview build). */
@@ -37,7 +38,7 @@ const devName = (d: Nameable & { ip: string }): string => named(d)?.name ?? d.ip
 const live = createMemo<StoryEvent[]>(() => {
   const out: StoryEvent[] = [];
   for (const i of incidents()) {
-    out.push({ id: `inc-${i.id}`, ts: i.ts, cat: 'Security', title: i.title, sub: `${sourceText(i.device_ip)} · ${i.priority} priority · ${i.status}`, href: incidentHref(i.id) });
+    out.push({ id: `inc-${i.id}`, ts: i.ts, cat: 'Security', title: i.title, sub: `${incidentRowSource(devices(), detections(), i).text} · ${i.priority} priority · ${i.status}`, href: incidentHref(i.id) });
   }
   // One line per rule and source (the device already collapses repeats; keep the newest).
   const seen = new Set<string>();
@@ -45,7 +46,7 @@ const live = createMemo<StoryEvent[]>(() => {
     const k = `${d.rule_id}|${d.src_ip}`;
     if (seen.has(k)) continue;
     seen.add(k);
-    out.push({ id: `det-${d.id}`, ts: d.ts, cat: 'Security', title: d.rule_msg, sub: `${sourceText(d.src_ip, d.src_device)} → ${d.dst_ip}${d.dst_port ? `:${d.dst_port}` : ''}`, href: '/detect/feed' });
+    out.push({ id: `det-${d.id}`, ts: d.ts, cat: 'Security', title: d.rule_msg, sub: `${detectionSource(devices(), d)} → ${d.dst_ip}${d.dst_port ? `:${d.dst_port}` : ''}`, href: '/detect/feed' });
   }
   for (const d of devices()) {
     if (!d.first_seen) continue;

@@ -1,0 +1,15 @@
+{
+  "id": "flux-colour-in-steps",
+  "state": "found",
+  "title": "Colour in eighteen steps",
+  "creator": "Flux Academy",
+  "link": "https://www.youtube.com/watch?v=TwaWKfEkMRk",
+  "shows": "Colour for design, from black and white with one colour up to whole schemes",
+  "works": "Black, white and one colour are enough. How strong and how light a colour is matters more than which colour it is. Most of a picture has one quiet colour, less of it a second, and a small part the accent",
+  "adapt": "Our ground is the large quiet colour, our greys the second, and our amber the small accent. So metal is grey and not navy: a picture in which every place has the hue of the ground has no second colour",
+  "ours": "Yes: the white light and the grey card of `light.bench` in brand/motion.json",
+  "needs": [],
+  "licence": "YouTube's standard licence: watch it and learn from it. No picture, sound, file or layout of it may be used",
+  "read": "Its spoken text, on 2027-01-01. Nobody watched or heard it, and nobody has measured it with `library.py study`",
+  "checked": "2027-01-01"
+}

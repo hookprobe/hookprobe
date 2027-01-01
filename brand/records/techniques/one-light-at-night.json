@@ -1,7 +1,7 @@
 {
   "id": "one-light-at-night",
   "state": "proposed",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "name": "One light at night",
   "category": "effects",
   "also": [
@@ -17,7 +17,7 @@
   ],
   "purpose": "This is a real place, and one thing in it matters",
   "feels": "Quiet, and then attention: the eye goes to the one warm light",
-  "looks": "The dot field at night, seen from low above the ground. Every dot has an edge of cool light. One dot is amber: the ground mirrors it, and the dots beside it show it on the side that faces it. Every dot has a soft smudge of its own in its sheen. The corners of the picture are a little darker, and it has a fine grain",
+  "looks": "The dot field at night, seen from low above the ground. Every dot has an edge of nearly white light, so a dot is grey and only the ground and the dark are navy. One dot is amber: the ground mirrors it, and the dots beside it show it on the side that faces it. Every dot has a soft smudge of its own in its sheen. The corners of the picture are a little darker, and it has a fine grain",
   "use": "for the picture that has to look real: an opening, a hero picture, the moment in which one device matters",
   "avoid": "for a diagram, for words, or for a film that has to be drawn in a minute",
   "assets": [
@@ -30,7 +30,7 @@
   ],
   "behaves": "Nothing moves but the camera. The dot warms and grows, fast at first and then calmly, and one picture later its light is on the ground. When the ring has closed, the lamp behind gives half as much again",
   "camera": "Low, with a long lens that is wide open: a soft dome in front, the lit dot sharp, soft lanes behind. It comes 4 % nearer and is cut while it moves. Then it stands higher and further away and still comes nearer, and the film ends on that movement",
-  "light": "`light.night` of brand/motion.json. A large soft lamp above and behind, a pool on the floor, a far wall in the colour of the ground, and the lit dot. No lamp stands beside the camera",
+  "light": "`light.night` of brand/motion.json. A large soft lamp above and behind with nearly white light, a pool on the floor in the colour of the ground, a far wall in the colour of the ground, and the lit dot. No lamp stands beside the camera",
   "sound": "The note `node` when the dot lights up, and `latch` when the ring closes",
   "build": "`one_light` in film_light.py, on the stage `Night`. Surfaces, darker corners and grain come from the stage, with the numbers of `look` in brand/motion.json. Cycles follows the light, on the graphics chip",
   "engines": [
@@ -39,7 +39,7 @@
   ],
   "needs": [],
   "reuse": "`Night` lights any scene of the kit: `field`, `glowing`, `answer` and `watch` are its parts. Another light is another entry of `light` in brand/motion.json",
-  "cost": "About 44 minutes for 10 seconds at 1920 by 1080 on the graphics chip, on a machine that others used at the same time: 8.7 seconds for each picture. Alone it was 7.4 seconds before the surfaces",
+  "cost": "About 57 minutes for 10 seconds at 1920 by 1080 on the graphics chip, drawn on 2027-01-01 on a machine on which others built software at the same time: 11.4 seconds for each picture. Alone it was 7.4 seconds before the surfaces",
   "brand": "Ground, dot grey and amber only. Where the dot faces us it is our amber on average; grain moves a single point by up to 4 of 255. No glow around the dot: what one sees beside it is its light on real things",
   "movements": [
     "detection.confirm"
@@ -48,7 +48,8 @@
   "origin": "Learned in December 2026 from how films that look real are lit. No picture, model or setting of another maker is in it",
   "references": [
     "stefan-night-castle",
-    "onlyrj-light-behind"
+    "onlyrj-light-behind",
+    "flux-colour-in-steps"
   ],
   "checks": [
     "No lamp stands beside the camera",
@@ -57,8 +58,9 @@
     "At least half of the picture is dark",
     "Where the dot faces us, the amber on the screen is our amber on average",
     "The camera never stands while nothing else changes",
+    "No tint lies over the dots: outside the amber a bright place of the near view has 8 % colour, where it had 24 % with the light of 2026-12-30. The ground and the pool of light on it keep the colour of our ground",
     "Its checksum holds the code that draws it. It does not hold the numbers of its light and its look in brand/motion.json: when one of those changes, the film is drawn and asked again",
-    "It is proposed and not tested: a film in a light is tested when it breaks no rule of `look` in brand/motion.json, and `library.py review` names the ones that this film breaks"
+    "It is proposed and not tested: a film in a light is tested when it breaks no rule of `look` in brand/motion.json. Drawn on 2027-01-01 with the white light it breaks one, as before: in its dark opening what is soft in front is brighter than what is sharp"
   ],
   "example": {
     "file": "tools/brand/film_light.py",

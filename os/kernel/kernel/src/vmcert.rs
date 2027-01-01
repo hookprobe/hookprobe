@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The certificate of a cloud machine (ADR 0097 D5; `cloud` builds only): asked for and given at the serial console, kept
-//! beside the root secret. The console takes a certificate for this machine's key and nothing else; it is no shell. The
+//! beside the root secret. The console takes a certificate for this machine's key, and the owner's word for a new data disk
+//! (A1), and nothing else; it is no shell. The
 //! request is made, and the pasted text is read, in the EL0 TLS server.
 
 use super::*;
@@ -152,12 +153,16 @@ fn act(got: Got) {
     if got == Got::Nothing {
         return;
     }
+    if let Got::Identity(size) = got {
+        crate::clouddisk::new_identity(size);
+        return;
+    }
     let Some(h) = host() else {
         kprint!("\n [CERT] not possible: there is no key (see [ROOT] and [MC-TLS] above)\n");
         return;
     };
     match got {
-        Got::Nothing => {}
+        Got::Nothing | Got::Identity(_) => {}
         Got::TooLong => kprint!("\n [CERT] too long for a certificate: dropped\n"),
         Got::Names(names) => {
             let mut text = [0u8; certreq::PEM_OUT];

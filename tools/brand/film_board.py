@@ -15,11 +15,12 @@ own, and the small parts are of several sizes. No number of `SEEN` is the maker'
 network housing is plain metal, and the small socket for an aerial beside the radio is left out, because its place is not sure.
 
 Its surfaces are those of things that were made and handled (`surfaces` of `look` in brand/motion.json, through the stage): the lid
-of the processor is satin and a surface of its own, sheet metal has the lines of its rolling, moulded parts a fine grain. The pins
-are drawn in tin: in gold they turn olive under a navy light, and a film has one warm thing.
+of the processor is satin and a surface of its own, sheet metal has the lines of its rolling and is never quite flat, moulded parts
+have a fine grain. The pins are drawn in tin: in gold they turned olive under the navy light that the device first had, a row of gold
+is warm in any light, and a film has one warm thing.
 
     real(s)             after it the stage holds the real board. Returns the names of the device, as s.device() does
-    mirror(s, card)     a navy card behind the camera: what metal that faces the camera mirrors
+    mirror(s, card)     a card behind the camera, in the colour that the light names: what metal that faces the camera mirrors
     built()             what the drawing says and what stands in the scene, for the review
 
 Millimetres. A place on the board is r from the edge of the network ports and q from the edge of the buttons.
@@ -277,12 +278,13 @@ def real(s):
 
 
 def mirror(s, card):
-    """A navy card behind the camera. A lamp it is not: it lights nothing, and only what mirrors shows it. Without it, metal that faces
-    the camera mirrors the black behind us, and no lamp changes a mirror image of nothing."""
+    """A card behind the camera. A lamp it is not: it lights nothing, and only what mirrors shows it. Without it, metal that faces
+    the camera mirrors the black behind us, and no lamp changes a mirror image of nothing. The light says its colour: our ground,
+    or our grey where metal has to look like metal and not like the room."""
     m, n, link = s.nodes_of("the near dark")
     n.clear()
     out, glow = n.new("ShaderNodeOutputMaterial"), n.new("ShaderNodeEmission")
-    glow.inputs["Color"].default_value, glow.inputs["Strength"].default_value = s.paint(s.GROUND), card["level"]
+    glow.inputs["Color"].default_value, glow.inputs["Strength"].default_value = s.paint({"ground": s.GROUND, "grey": s.GREY}[card.get("colour", "ground")]), card["level"]
     link(glow.outputs[0], out.inputs[0])
     d, w, away, up = bpy.data.meshes.new("card"), card["width"] / 2, -card["away"], card["height"]
     d.from_pydata([(-w, away, 0), (w, away, 0), (w, away, up), (-w, away, up)], [], [(3, 2, 1, 0)])

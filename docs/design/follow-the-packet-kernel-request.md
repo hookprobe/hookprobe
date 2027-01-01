@@ -148,7 +148,7 @@ The page said "connected" until 2026-12-30 and says "started a connection" now. 
 1. Host tests: a row with and without each new key; a reset connection; a full table of 256 rows still fits.
 2. The ADR 0023 separation matrix is unchanged.
 3. `os/kernel/validate.sh` in QEMU, then `os/kernel/tools/mc-e2e.sh`.
-4. On a CM5, with the operator: the packet loop's worst time before and after K1 and K4. No result from QEMU stands in for this.
+4. On a CM5, by the kernel side, which has the device: the packet loop's worst time before and after K1 and K4. No result from QEMU stands in for this.
 
 ## Questions for you
 

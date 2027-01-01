@@ -24,12 +24,12 @@ import {
   createSignal, createMemo, For, Show, batch, onMount,
 } from 'solid-js';
 import { dnsLive, startDnsLive, VERDICT_LABEL, QTYPE, type DnsLive, dnsState, dnsFailures } from '../store/dnsLive';
-import { actionsView, protectiveActions, refreshActions, promptAndRun, revokeAction } from '../store/actions';
+import { actionsView, protectiveActions, refreshActions, promptAndRun, revokeAction, type ActiveAction } from '../store/actions';
 import { setCopilotOpen, substrate } from '../store/mock';
 import { devices, refetch as refetchDevices } from '../store/obsLive';
-import { holderAt, named } from '../store/deviceNames';
+import { holderAt, named, targetText } from '../store/deviceNames';
 import AppShell from './AppShell';
-import { dnsAudit, blockSource, type DnsLiveX } from '../store/explain';
+import { dnsAudit, blockSource, domainText, staysBlocked, type DnsLiveX } from '../store/explain';
 import PageHeader from './PageHeader';
 import {
   type BlockCategory, type ProtectionLevel, type ListEntry, type ShieldChange,
@@ -218,6 +218,14 @@ const ShieldLive: Component<{ d: DnsLive }> = (props) => {
       return [r.name, device, r.client].some((v) => v.toLowerCase().includes(q));
     });
   });
+  /** What an action is about: a device with its name, and a name that was let through as it stands in the lookups below. */
+  const nameOfTarget = (target: string, past = false) => domainText(targetText(devices(), target, past), props.d.recent.map((r) => r.name));
+  /** The same for an action in force. A name that no lookup shows any more is told apart by the reason that was given for it. */
+  const about = (a: ActiveAction) => {
+    const text = nameOfTarget(a.target);
+    const reason = text.startsWith('domain#') ? actionsView()?.audit.find((x) => x.ok && x.kind === a.kind && x.target === a.target)?.reason : '';
+    return reason ? `${text} · "${reason}"` : text;
+  };
   return (
     <div class="shield-grid">
       <div class="l0-grid-3" aria-label="Shield at a glance">
@@ -327,14 +335,16 @@ const ShieldLive: Component<{ d: DnsLive }> = (props) => {
           <Show when={shown().length > 0} fallback={<div class="shield-empty" role="status">No lookup matches.</div>}>
           <ul class="shield-list" aria-label="Recent DNS queries, newest first">
             <For each={shown()}>
-              {(r) => (
+              {(r: DnsLiveX['recent'][number]) => (
                 <li class={`shield-list-row${isBlock(r.verdict) ? ' shield-cat-row--threat' : ''}`}>
                   <span class="shield-domain">{r.name}</span>
                   <span>{QTYPE[r.qtype] ?? r.qtype} · {who(r.client, r.ts)} · {time(r.ts)} · {isBlock(r.verdict) || isBypass(r.verdict) ? <strong>{VERDICT_LABEL[r.verdict] ?? r.verdict}</strong> : (VERDICT_LABEL[r.verdict] ?? r.verdict)}
                     <Show when={(isBlock(r.verdict) || isBypass(r.verdict)) && blockSource(r, props.d.lists)}><span class="shield-source"> · rule: {blockSource(r, props.d.lists)}</span></Show></span>
                   <Show when={r.verdict === 'blocked' || r.verdict === 'blocked-cname'}>
-                    <button class="shield-remove" title="Let this name through for 1 hour (device password required)"
-                      onClick={async () => setMsg(await promptAndRun('shield_allow', r.name, 3600))}>Allow 1 h</button>
+                    <Show when={!staysBlocked(r)} fallback={<span class="shield-source">Stays blocked: your list marks it as {r.category}.</span>}>
+                      <button class="shield-remove" title="Let this name through for 1 hour (device password required)"
+                        onClick={async () => setMsg(await promptAndRun('shield_allow', r.name, 3600))}>Allow 1 h</button>
+                    </Show>
                   </Show>
                 </li>
               )}
@@ -354,9 +364,9 @@ const ShieldLive: Component<{ d: DnsLive }> = (props) => {
             <For each={protectiveActions()}>
               {(a) => (
                 <li class="shield-list-row">
-                  <span class="shield-domain">{a.kind.replace('_', ' ')} · {a.target}</span>
+                  <span class="shield-domain">{a.kind.replace('_', ' ')} · {about(a)}</span>
                   <span>{a.expires_in_s ? `${Math.ceil(a.expires_in_s / 60)} min left` : 'in force'}</span>
-                  <button class="shield-remove" onClick={async () => setMsg(await revokeAction(a))}>End now</button>
+                  <button class="shield-remove" onClick={async () => setMsg(await revokeAction(a, about(a)))}>End now</button>
                 </li>
               )}
             </For>
@@ -365,7 +375,7 @@ const ShieldLive: Component<{ d: DnsLive }> = (props) => {
         <Show when={(actionsView()?.audit.length ?? 0) > 0}>
           <ul class="shield-list" aria-label="Audit log, newest first">
             <For each={actionsView()!.audit.slice(0, 15)}>
-              {(x) => <li class="shield-list-row"><span>{x.kind.replace('_', ' ')} · {x.target}</span><span>{x.ok ? 'accepted' : `refused: ${x.result}`} · "{x.reason}" · session {x.session}</span></li>}
+              {(x) => <li class="shield-list-row"><span>{x.kind.replace('_', ' ')} · {nameOfTarget(x.target, true)}</span><span>{x.ok ? 'accepted' : `refused: ${x.result}`} · "{x.reason}" · session {x.session}</span></li>}
             </For>
           </ul>
         </Show>

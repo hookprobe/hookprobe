@@ -435,6 +435,25 @@ export function dnsAudit(d: DnsLiveX): DnsAudit {
   return { total, answeredLocally, blocked, reasons, interfaces };
 }
 
+/** A name that the list marks as malware or phishing stays blocked whatever the owner allows (`cat_malicious` in `shield.rs`, ADR 0057 D4). */
+export const staysBlocked = (r: DnsRecentExt): boolean => r.category === 'malware' || r.category === 'phishing';
+
+/**
+ * Of a name that is let through for an hour the device keeps only the hash, and sends `domain#<16 hex digits>`. This is the name again
+ * when it is among `names`, the latest lookups; otherwise the target as it came. The hash is `domain_hash` in `actionapi.rs`: FNV-1a,
+ * 64 bits, over the name in lower case without a dot at the end.
+ */
+export function domainText(target: string, names: readonly string[]): string {
+  const hash = /^domain#([0-9a-f]{16})$/.exec(target)?.[1];
+  if (!hash) return target;
+  const wanted = BigInt(`0x${hash}`);
+  return names.find((name) => {
+    let h = 0xcbf29ce484222325n;
+    for (const byte of new TextEncoder().encode(name.replace(/\.$/, '').toLowerCase())) h = BigInt.asUintN(64, (h ^ BigInt(byte)) * 0x100000001b3n);
+    return h === wanted;
+  }) ?? target;
+}
+
 /** Which rule a recent lookup's verdict came from, in plain words. */
 export function blockSource(r: DnsLiveX['recent'][number], lists: DnsLive['lists']): string {
   if (r.category && r.category !== 'none') return `${r.category} category, blocked at the ${r.level ?? 'current'} protection level`;

@@ -1,0 +1,10 @@
+# The feature list of the deployment profile `heqk-only` (backlog P-1; docs/architecture/PROFILE_CAPABILITY_MATRIX.md):
+# the kernel, its EL0 platform servers and the management interface, with no HookProbe service plane.
+#
+# QEMU ONLY, a candidate: it is no shipping flavour (that is tools/ci/shipping-features.txt), it has no CM5 driver, and
+# no signed manifest selects it (draft ADR `two-profiles`, not ratified). `tools/profile-check.py` builds it and fails
+# when anything outside the profile is in the image. Two things are in it that the matrix lists as open: the detection
+# rules and the score are in the kernel without a feature gate (gap G2), and `mcserve` embeds the whole Mission Control
+# bundle (gap G1).
+# ONE line of features.
+mcserve,securechannel

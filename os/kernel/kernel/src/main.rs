@@ -6710,6 +6710,11 @@ fn cm5_p10_probe() {
                                                 // G0 step 5b: apcore::siem_export (RFC 5424 / OCSF over UDP, 32 per beat, via WAN or mgmt)
                                                 let mut hw = ApHw { up: &up, wh: &whealth };
                                                 let mut ss = apcore::SiemStats { sent: siem_sent, lost: siem_lost, unrouted: siem_unrouted };
+                                                #[cfg(feature = "appersist")]
+                                                if apcore::siem_export_kept(&mut hw, &ex, st, &mut siem_cursor, &mut ss, &mut pf.snap.sent) {
+                                                    pf.touch();
+                                                }
+                                                #[cfg(not(feature = "appersist"))]
                                                 let _ = apcore::siem_export(&mut hw, &ex, st, &mut siem_cursor, &mut ss);
                                                 (siem_sent, siem_lost, siem_unrouted) = (ss.sent, ss.lost, ss.unrouted);
                                                 kprint!("   [SIEM] export {}.{}.{}.{}:{} via {} ({}): sent={} lost={} unrouted beats={}\n", ex.ip[0], ex.ip[1], ex.ip[2], ex.ip[3], ex.port,

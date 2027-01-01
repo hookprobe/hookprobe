@@ -19,7 +19,11 @@ import { substrate } from '../store/mock';
 import { CAMERA } from '../store/sampleClock';
 import { healthChecked } from '../store/health';
 import { protectiveActions, refreshActions, revokeAction } from '../store/actions';
-import { ownerRules, refreshOwnerRules, noEffect, lanExceptions, refreshLanExceptions, KIND_LABEL, NEW_DEVICES_KIND, type OwnerChange, type OwnerKind } from '../store/ownerRules';
+import { devices, readDevices } from '../store/obsLive';
+import { targetText } from '../store/deviceNames';
+import { ownerRules, refreshOwnerRules, noEffect, lanExceptions, refreshLanExceptions, KIND_LABEL, NEW_DEVICES_KIND, type OwnerChange, type OwnerKind, type OwnerRule } from '../store/ownerRules';
+import { csvFile } from '../store/csv';
+import { download } from '../store/signing';
 import { enforcement, intel, refreshProtect } from '../store/protectLive';
 import AppShell from './AppShell';
 import Drawer from './Drawer';
@@ -41,6 +45,12 @@ const SAMPLE_RULES = [
   { seq: 3, kind: 'shield_allow', target: 'bank.example', value: 'allow', effective: true, shadowed_by: null },
 ];
 
+function saveRules(list: OwnerRule[]): void {
+  const head = ['kind', 'target', 'value', 'in effect', 'what decides instead'];
+  const rows = list.map((r) => [KIND_LABEL[r.kind] ?? r.kind, r.target, r.value, r.effective ? 'yes' : 'no', r.shadowed_by ? noEffect(r.shadowed_by) : '']);
+  download(`hookprobe-rules-${new Date().toISOString().slice(0, 10)}.csv`, csvFile(head, rows), 'text/csv');
+}
+
 const ProtectApp: Component = () => {
   const [tab, setTab] = createSignal<Tab>('rules');
   const [change, setChange] = createSignal<OwnerChange | null>(null);
@@ -53,6 +63,7 @@ const ProtectApp: Component = () => {
   onMount(() => {
     const tick = () => { void refreshProtect(); void refreshActions(); void refreshOwnerRules(); void refreshLanExceptions(); };
     tick();
+    void readDevices();
     const t = setInterval(tick, 10_000);
     onCleanup(() => clearInterval(t));
   });
@@ -128,6 +139,12 @@ const ProtectApp: Component = () => {
             {sample() ? '.' : ownerRules() ? (ownerRules()!.persistent ? ` (${ownerRules()!.journal.records} records).` : ' — this device has no persistent journal, so they last until restart.') : '.'}
             {' '}A rule pinned by a signed DEVICES.TXT line is recorded but does not take effect.
           </p>
+          <Show when={!sample() && rules().length > 0}>
+            <div>
+              <button class="hp-btn" onClick={() => saveRules(rules())}>Save {rules().length} rule{rules().length === 1 ? '' : 's'} as CSV</button>
+              <p class="pcard-note">For your records. The device cannot load this file.</p>
+            </div>
+          </Show>
           <div>
             <button class="hp-btn" disabled={sample() || !anythingToRevoke()}
               title={sample() ? 'Preview: no device is answering' : !anythingToRevoke() ? 'No owner rules or LAN-access exceptions to remove' : undefined}
@@ -152,11 +169,11 @@ const ProtectApp: Component = () => {
               <Show when={active().length > 0} fallback={<p class="pcard-note">No temporary actions in force.</p>}>
                 <For each={active()}>{(a) => (
                   <span class="prow" style={{ 'align-items': 'center' }}>
-                    <span>{a.kind.replace('_', ' ')} · {a.target}</span>
+                    <span style={{ 'overflow-wrap': 'anywhere' }}>{a.kind.replace('_', ' ')} · {targetText(devices(), a.target)}</span>
                     <span style={{ display: 'flex', gap: '8px', 'align-items': 'center' }}>
                       {a.expires_in_s ? `${Math.ceil(a.expires_in_s / 60)} min left` : 'in force'}
                       <button class="hp-btn" style={{ 'min-height': '32px' }} disabled={sample()} title={sample() ? 'Preview: no device is answering' : undefined}
-                        onClick={async () => setMsg(await revokeAction(a))}>End now</button>
+                        onClick={async () => setMsg(await revokeAction(a, targetText(devices(), a.target)))}>End now</button>
                     </span>
                   </span>
                 )}</For>

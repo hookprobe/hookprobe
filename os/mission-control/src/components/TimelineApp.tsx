@@ -8,7 +8,7 @@
 import { type Component, For, Show, createMemo, createSignal, onMount } from 'solid-js';
 import { deviceStats, substrate } from '../store/mock';
 import { startStory, storyEvents, storySource, dayKey, dayLabel, hhmm, isUnsynced, type StoryCat, type StoryEvent } from '../store/story';
-import { csvCell } from '../store/csv';
+import { csvFile } from '../store/csv';
 import AppShell from './AppShell';
 import PageHeader from './PageHeader';
 
@@ -65,8 +65,8 @@ const TimelineApp: Component = () => {
     const stamp = new Date().toISOString().slice(0, 10);
     const when = (e: StoryEvent) => (isUnsynced(e.ts) ? `since-boot ${hhmm(e.ts)}` : new Date(e.ts * 1000).toISOString());
     if (format() === 'CSV') {
-      const lines = ['time,category,title,detail,evidence', ...rows.map((e) => [when(e), e.cat, e.title, e.sub, location.origin + e.href].map(csvCell).join(','))];
-      download(`hookprobe-timeline-${stamp}.csv`, 'text/csv', lines.join('\n') + '\n');
+      download(`hookprobe-timeline-${stamp}.csv`, 'text/csv',
+        csvFile(['time', 'category', 'title', 'detail', 'evidence'], rows.map((e) => [when(e), e.cat, e.title, e.sub, location.origin + e.href])));
     } else if (format() === 'JSON') {
       download(`hookprobe-timeline-${stamp}.json`, 'application/json', JSON.stringify({
         exported_at: new Date().toISOString(), source: storySource() === 'sample' ? 'sample' : 'device',

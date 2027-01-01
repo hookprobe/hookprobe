@@ -660,6 +660,94 @@ class Pages(unittest.TestCase):
             finally:
                 site.close()
 
+    def test_a_change_is_answered_by_the_first_rule_that_fits_and_stays(self):
+        told = {"/api/zone": {"zone": "full"}, "POST /api/zone": [
+            {"if": {"dry_run": "1"}, "say": {"plan": "full to internet"}},
+            {"if": {"zone": "internet"}, "say": {"ok": True}, "then": {"/api/zone": {"zone": "internet"}}}]}
+        with tempfile.TemporaryDirectory() as folder:
+            site = film_page.Site(folder, told)
+
+            def ask(body=None):
+                with urllib.request.urlopen(site.url + "/api/zone", data=body, timeout=5) as r:
+                    return json.loads(r.read())
+            try:
+                self.assertEqual(ask(b"zone=internet&dry_run=1"), {"plan": "full to internet"})
+                self.assertEqual(ask(), {"zone": "full"})                    # a preview changes nothing
+                self.assertEqual(ask(b"zone=internet"), {"ok": True})
+                self.assertEqual(ask(), {"zone": "internet"})
+                with self.assertRaises(urllib.error.HTTPError) as e:
+                    ask(b"zone=elsewhere")
+                e.exception.close()
+                self.assertEqual(told["/api/zone"], {"zone": "full"})        # the next film starts from the beginning
+            finally:
+                site.close()
+
+    def test_sample_data_can_lie_over_other_sample_data(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name, data in (("home", {"/api/a": 1, "/api/b": 1}), ("camera", {"$from": "home.json", "/api/b": 2})):
+                with open(os.path.join(folder, f"{name}.json"), "w", encoding="utf-8") as fh:
+                    json.dump(data, fh)
+            self.assertEqual(film_page.answers(folder, {"answers": "camera.json"}), {"/api/a": 1, "/api/b": 2})
+
+    def test_something_can_happen_between_two_steps(self):
+        class Page:                                                          # a browser that only remembers what the device said
+            def open(self, _):
+                seen.append(site.answers["/api/waiting"])
+
+            def js(self, _):
+                pass
+
+            def picture(self, _):
+                pass
+        told, seen = {"/api/waiting": []}, []
+        with tempfile.TemporaryDirectory() as folder:
+            site = film_page.Site(folder, told)
+            try:
+                film_screen.act(Page(), {}, {"steps": [{"at": 0, "open": "/"}, {"at": 1, "open": "/", "then": {"/api/waiting": ["a phone"]}}]}, folder, site)
+            finally:
+                site.close()
+        self.assertEqual(seen, [[], ["a phone"]])
+        self.assertEqual(told, {"/api/waiting": []})                         # the next film starts from the beginning
+
+    def test_the_steps_of_a_guide_have_time_words_and_a_picture(self):
+        for change, said in (({"see": 9}, "is not its own"), ({"see": None}, "is not its own"), ({"text": "word " * 20}, "reading takes"), ({"alt": "A page"}, "what its picture shows")):
+            f = copy.deepcopy(FILMS["camera-access"])
+            f["guide"][1].update(change)
+            if change.get("see", 0) is None:
+                del f["guide"][1]["see"]
+            self.assertIn(said, " ".join(story.findings(ROOT, f)), change)
+
+    @unittest.skipUnless(os.path.isdir(os.path.join(ROOT, "os", "mission-control", "node_modules", "sharp")) and shutil.which("node"), "the packages of Mission Control are not installed")
+    def test_a_guide_is_small_pictures_with_their_times(self):
+        f = FILMS["camera-access"]
+        states = [{"at": 0, "file": "state-000.png"}, {"at": 1.82, "file": "state-001.png", "hand": {"at": 1.7, "to": [195, 300], "press": True}}]
+        with tempfile.TemporaryDirectory() as folder:
+            for shade, s in enumerate(states):
+                with open(os.path.join(folder, s["file"]), "wb") as fh:
+                    row = b"\0" + bytes([0x20 + shade] * 3) * 8
+                    piece = lambda kind, body: struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+                    fh.write(b"\x89PNG\r\n\x1a\n" + piece(b"IHDR", struct.pack(">2I5B", 8, 8, 8, 2, 0, 0, 0)) + piece(b"IDAT", zlib.compress(row * 8)) + piece(b"IEND", b""))
+            dest = os.path.join(folder, "guide")
+            with mock.patch("builtins.print"):
+                film.guide(ROOT, f, states, folder, dest)
+            with open(os.path.join(dest, "guide.json"), encoding="utf-8") as fh:
+                made = json.load(fh)
+            self.assertEqual(made["states"], [{"at": 0, "file": "0.webp"}, {"at": 1.82, "file": "1.webp", "press": [1.7, 50.0, 50.0]}])
+            self.assertEqual(made["steps"], f["guide"])
+            self.assertEqual(sorted(os.listdir(dest)), ["0.webp", "1.webp", "guide.json"])
+            with open(os.path.join(dest, "1.webp"), "rb") as fh:
+                self.assertEqual(fh.read(12)[8:], b"WEBP")
+
+    def test_a_step_does_not_show_an_earlier_screen_again(self):
+        f = {**copy.deepcopy(FILMS["camera-access"]), "guide": [{"see": 1}, {"see": 2}, {"see": 4}]}
+        states = [{"at": 0, "file": "list"}, {"at": 1.5, "file": "window"}, {"at": 3, "file": "list-again"}]
+        with tempfile.TemporaryDirectory() as folder:
+            for name, look in (("list", b"list"), ("window", b"window"), ("list-again", b"list")):
+                with open(os.path.join(folder, name), "wb") as fh:
+                    fh.write(look)
+            with self.assertRaisesRegex(SystemExit, "step 3 of the guide shows the same screen as step 1"):
+                film.guide(ROOT, f, states, folder, os.path.join(folder, "guide"))
+
     def test_the_stage_shows_the_mark_below_the_page_and_never_over_it(self):
         value = {"answer": 1, "press": 1, "look": 1, "easeIn": "linear", "standard": "linear"}
         f, states = FILMS["open-an-alert"], [{"at": 0, "file": "state-000.png"}]

@@ -4,7 +4,7 @@
 //! crate brings a [`Bus`] that carries one command, and the tests bring one that lies.
 //!
 //! **Writing is refused everywhere** until [`Disk::open_writes`] opens one partition, and that is never the boot
-//! partition. **[`Disk::flush`] says yes only for writes the disk still has:** a disk that was reset after a write may
+//! partition. The one exception is [`Disk::lay_out`], which writes the five sectors of a table on a disk it has found empty. **[`Disk::flush`] says yes only for writes the disk still has:** a disk that was reset after a write may
 //! have forgotten it, so the next flush fails instead of confirming a loss. A disk that says it has no write cache is not
 //! told to empty one: Oracle's disk refuses that command (2026-12-29).
 
@@ -63,6 +63,20 @@ pub trait Bus {
     fn run(&self, request: &[u8; REQ], data: Data<'_>) -> Option<[u8; RESP]>;
     fn pause(&self, ms: u32);
 }
+
+/// Two disks at one controller, one after the other.
+impl<B: Bus + ?Sized> Bus for &B {
+    fn run(&self, request: &[u8; REQ], data: Data<'_>) -> Option<[u8; RESP]> {
+        (**self).run(request, data)
+    }
+    fn pause(&self, ms: u32) {
+        (**self).pause(ms);
+    }
+}
+
+/// What [`Disk::find`] says when every disk answered and none was taken. Every other word of it means that not all were seen.
+pub const NO_DISK: &str = "no disk with 512-byte sectors";
+pub const NOT_THE_ONE: &str = "disks, but none is the one";
 
 /// The head of a request. `id` tells requests apart; the queue holds one at a time.
 fn request(unit: Unit, id: u64, cdb: &[u8]) -> [u8; REQ] {
@@ -182,7 +196,7 @@ impl<B: Bus> Disk<B> {
                 }
             }
         }
-        Err(if seen == 0 { "no disk with 512-byte sectors" } else { "disks, but none is the one" })
+        Err(if seen == 0 { NO_DISK } else { NOT_THE_ONE })
     }
 
     pub fn unit(&self) -> Unit {
@@ -356,6 +370,31 @@ impl<B: Bus> Disk<B> {
         true
     }
 
+    /// Give an empty disk the table of a data disk (ADR 0097 A1). It looks for itself whether the disk is empty; one where the
+    /// power went in the middle is finished with the seed that stands there, not with this one. No partition is open afterwards.
+    pub fn lay_out(&mut self, seed: [u8; 16]) -> Result<(), &'static str> {
+        self.window = None;
+        let seed = gpt::unused(self)?.unwrap_or(seed);
+        let l = gpt::Layout::new(self.sectors, seed).ok_or("it is too small")?;
+        // the second table stands on the disk for good before the first one is begun
+        for table in [&l.backup()[..], &l.primary()] {
+            let written = table.iter().all(|&at| {
+                self.window = Some((at, at));
+                self.write(at, &l.sector(at)).is_ok()
+            });
+            self.window = None;
+            if self.flush().is_err() || !written {
+                return Err("it does not take the table");
+            }
+        }
+        let mut s = [0; 512];
+        let good = [&l.backup()[..], &l.primary()].into_iter().flatten().all(|&at| self.read_block(at, &mut s).is_ok() && s == l.sector(at));
+        match gpt::find(self, &gpt::SECRET) {
+            Ok(Some(_)) if good => Ok(()),
+            _ => Err("the table reads back different"),
+        }
+    }
+
     /// Write whole sectors inside the open partition. They are safe only after a [`Disk::flush`].
     pub fn write(&mut self, lba: u64, data: &[u8]) -> Result<(), BlockErr> {
         let last = self.inside(lba, data.len())?;
@@ -413,3 +452,7 @@ impl<B: Bus> BlockDev for Disk<B> {
 #[cfg(test)]
 #[path = "scsi_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "scsi_layout_tests.rs"]
+mod layout_tests;

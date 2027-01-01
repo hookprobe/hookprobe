@@ -8,7 +8,7 @@
  * **The file holds no address and no device's name:** an incident's title names its source, and that part is cut off.
  */
 import type { DetectionRow, IncidentRow } from './api';
-import { csvCell } from './csv.ts';
+import { csvFile } from './csv.ts';
 import { parseRuleMsg } from './explain.ts';
 import { parseLabel, reasonText, verdictText, type OwnerLabel } from './ownerLabel.ts';
 import { isUnsynced } from './timing.ts';
@@ -64,9 +64,8 @@ export function byRule(answers: Answer[]): RuleCount[] {
 /** The file. A time from before the clock was set stays empty. */
 export function answersCsv(answers: Answer[]): string {
   const utc = (s: number) => (isUnsynced(s) ? '' : new Date(s * 1000).toISOString());
-  const lines = answers.map((a) => [
+  return csvFile(['about', 'rule', 'what', 'severity (1 is the highest)', 'confidence', 'your answer', 'your reason', 'seen (UTC)', 'answered (UTC)'], answers.map((a) => [
     a.about, a.rule === null ? '' : String(a.rule), a.what, a.severity === null ? '' : String(a.severity), a.confidence === null ? '' : String(a.confidence),
     verdictText(a.label.verdict), reasonText(a.label.reason), utc(a.seen), utc(a.label.at),
-  ].map(csvCell).join(','));
-  return ['about,rule,what,severity (1 is the highest),confidence,your answer,your reason,seen (UTC),answered (UTC)', ...lines].join('\n') + '\n';
+  ]));
 }

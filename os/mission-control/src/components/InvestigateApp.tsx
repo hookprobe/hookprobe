@@ -22,7 +22,7 @@
  * mock's fabricated content.
  */
 
-import { type Component, For, Show, createSignal, createEffect, onMount } from 'solid-js';
+import { type Component, For, Show, createSignal, createEffect, createMemo, onMount } from 'solid-js';
 import LiveState from './LiveState';
 import ProposalPanel from './ProposalPanel';
 import { HOLD_MEANS, NO_HOLD_IPV6, promptAndRun } from '../store/actions';
@@ -40,6 +40,9 @@ import { formatTime, formatBytes, mitreName, mitreLabel, mitreTactic, type Proce
 import AppShell from './AppShell';
 import { incidentHref, traceHref } from '../store/routes';
 import { sourceText, standIn } from '../store/sourceName';
+import { incidentRowSource, incidentSource } from '../store/deviceNames';
+import { devices, devicesFollow, readDevices } from '../store/obsLive';
+import { detections, refetchDetections } from '../store/detectLive';
 import {
   startInvestigateLive, incidents, queueStatus, queueError, queueKnown, acknowledge,
   detail, detailStatus, detailError, fetchIncidentDetail, mitreForRelatedEvents,
@@ -115,12 +118,24 @@ const InvestigateApp: Component = () => {
   const shown = () => {
     const text = find().trim().toLowerCase();
     return incidents().filter((i) => (priority() === '' || i.priority === priority())
-      && [i.title, i.device_ip, sourceText(i.device_ip)].some((v) => v.toLowerCase().includes(text)));
+      && [i.title, i.device_ip, who(i)].some((v) => v.toLowerCase().includes(text)));
   };
 
   onMount(() => {
     startInvestigateLive();
+    void readDevices();
   });
+
+  // The queue says which device an incident is about, by the rule of the incident page (`incidentSource`). That takes the
+  // times of its detections and the device list. The detections are read when the queue has incidents and again when it has
+  // changed: every new detection changes a title, which holds their number. The device list follows in the same way.
+  const queueKey = createMemo(() => incidents().map((i) => `${i.id} ${i.title}`).join('\n'));
+  createEffect(() => { if (queueKey()) void refetchDetections(); });
+  devicesFollow(queueKey, () => queueStatus() === 'live');
+  const who = (i: { device_ip: string; title: string }) => incidentRowSource(devices(), detections(), i).text;
+  /** The opened incident has its number of detections as a field of its own (`evidence`), as on the incident page. */
+  const whoOpen = (d: { device_ip: string; explanation: { evidence: number } }) =>
+    incidentSource(devices(), d.device_ip, detections().filter((x) => x.src_ip === d.device_ip).map((x) => x.ts), d.explanation.evidence).text;
 
   // Auto-select the first (newest) incident once the queue loads, if nothing is selected yet.
   createEffect(() => {
@@ -328,7 +343,7 @@ const InvestigateApp: Component = () => {
                             <span class="inv-q-time">{formatTime(i.ts)}</span>
                           </div>
                           <div class="inv-q-title">{i.title}</div>
-                          <div class="inv-q-meta">{sourceText(i.device_ip)} · {statusText(i)}</div>
+                          <div class="inv-q-meta">{who(i)} · {statusText(i)}</div>
                         </button>
                       )}
                     </For>
@@ -375,7 +390,7 @@ const InvestigateApp: Component = () => {
                         <span class="inv-status">{statusText(d)}</span>
                         <a class="inv-status" href={incidentHref(d.id)} style={{ 'text-decoration': 'none' }}>Open the full story →</a>
                       </div>
-                      <div class="inv-id">{sourceText(d.device_ip)} · {d.id}
+                      <div class="inv-id">{whoOpen(d)} · {d.id}
                         {/* ADR 0053: reversible, time-bounded actions (heqk device only; refused elsewhere) */}
                         <Show when={d.id.startsWith('inc:heqk:')}>
                           {' · '}

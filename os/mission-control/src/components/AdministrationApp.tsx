@@ -17,6 +17,8 @@ import { substrate, deviceStats } from '../store/mock';
 import { healthChecked, degraded } from '../store/health';
 import { capList } from '../store/capabilities';
 import { actionsView, refreshActions, NoAnswer, post, whyFailed } from '../store/actions';
+import { devices, readDevices } from '../store/obsLive';
+import { targetText } from '../store/deviceNames';
 import { ownerRules, refreshOwnerRules } from '../store/ownerRules';
 import { uploadView, refreshUploads, uploadPack, rollbackPack, PACK_LABEL, CONNECTIVITY, type UploadStep } from '../store/packUpload';
 import { fetchPlannerStatus, type PlannerStatus } from '../store/plannerApi';
@@ -28,6 +30,7 @@ import { approve, askOwnerKey } from '../store/approve';
 import SigningKeyPanel from './SigningKeyPanel';
 import RestartButton from './RestartButton';
 import SignIns from './SignIns';
+import AccessRecord from './AccessRecord';
 import { startNetworkLive } from '../store/networkLive';
 import Icon from './Icon';
 import PlanStep from './PlanStep';
@@ -69,7 +72,7 @@ const AdministrationApp: Component = () => {
   const [erase, setErase] = createSignal('');
 
   onMount(() => {
-    void refreshActions(); void refreshOwnerRules(); void refreshUploads(); void refreshSystem(); startNetworkLive();
+    void refreshActions(); void readDevices(); void refreshOwnerRules(); void refreshUploads(); void refreshSystem(); startNetworkLive();
     void fetchPlannerStatus().then(setPlanner).catch(() => setPlanner('unreachable'));
   });
 
@@ -241,7 +244,7 @@ const AdministrationApp: Component = () => {
             </Show>
 
             <Show when={sec() === 'identity'}>
-              <Show when={!sample()}><SignIns /></Show>
+              <Show when={!sample()}><SignIns /><AccessRecord /></Show>
               <div class="pcard">
                 <p class="l0-label">Device password</p>
                 <p class="l0-card-sub">The device password (printed on its label) signs you in and confirms everyday changes. Changing it ends every session; the device keeps only a salted verifier, never the password. Settings that change how the device connects are signed with your signing key instead.</p>
@@ -281,7 +284,7 @@ const AdministrationApp: Component = () => {
               <div class="pcard">
                 <p class="l0-label">Actions (accepted and refused)</p>
                 <Show when={(actionsView()?.audit.length ?? 0) > 0} fallback={<p class="pcard-note">{sample() ? 'isolate · Kitchen camera · accepted · "malware contact"' : 'No actions recorded since start-up.'}</p>}>
-                  <For each={actionsView()!.audit.slice(0, 30)}>{(a) => <span class="prow"><span>{a.kind.replace('_', ' ')} · {a.target} · "{a.reason}"</span><span>{a.ok ? 'accepted' : `refused: ${a.result}`} · {a.session}</span></span>}</For>
+                  <For each={actionsView()!.audit.slice(0, 30)}>{(a) => <span class="prow"><span>{a.kind.replace('_', ' ')} · {targetText(devices(), a.target, true)} · "{a.reason}"</span><span>{a.ok ? 'accepted' : `refused: ${a.result}`} · {a.session}</span></span>}</For>
                 </Show>
               </div>
               <div class="pcard">

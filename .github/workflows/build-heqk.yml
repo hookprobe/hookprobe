@@ -205,6 +205,8 @@ jobs:
           # W4: no development-only feature (bench transport, debug shell extra, seeded test path, ...) is active
           # anywhere in the shipping flavour's resolved feature graph.
           python3 -I ../../tools/ci/shipping_guard.py
+          python3 -I tools/profile-check.py --selftest
+          python3 -I tools/profile-check.py --boot   # deployment profile heqk-only (P-1)
           cargo build -p kernel --features "$SHIP" --release
           ../../tools/ci/ap-size-gate.sh target/aarch64-unknown-none-softfloat/release/kernel   # audit A3
           # Adaptive Radio Intelligence (ADR 0073) is off in shipping and lives only in CM5 flavours, which

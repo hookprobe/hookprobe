@@ -150,7 +150,7 @@ operator did not like it: it is gone. What helped was where the lamps stand. Fil
 | Rule | What it means |
 |---|---|
 | `behind` | The lamp that shows a shape stands above and behind it: its edge is lit, and its side to the camera stays dark. No lamp stands beside the camera |
-| `dark` | Most of the picture is dark, and the dark has the colour of our ground. Never grey, never black |
+| `dark` | Most of the picture is dark, and the dark of the room has the colour of our ground: never grey, never black. The light on a thing is white or nearly white, so metal is grey as metal is and a dot is grey, and no picture has one tint all over |
 | `warm` | One warm light, our amber, exact on the screen. Everything else is cool |
 | `mirror` | The ground mirrors. A mirror image is never brighter than the thing |
 | `depth` | Something soft in front, the subject sharp, soft lights behind |
@@ -163,7 +163,7 @@ The first light that is built this way is `night`: our dot field at night, with 
 <!-- BEGIN GENERATED:motion-night -->
 | In the light `night` | Its one job |
 |---|---|
-| The lamp `behind` | An edge of light on every dot, while its side to the camera stays dark. The cone is narrow, so the far field stays dark |
+| The lamp `behind` | An edge of light on every dot, while its side to the camera stays dark. The cone is narrow, so the far field stays dark. Its light is nearly white, as on the device: the edge of a dot is grey, and only the ground and the dark are navy |
 | The lamp `floor` | One soft pool on the ground, which fades into the dark |
 | The far wall | The dark is navy and not black, and the ground has something to mirror |
 | The ground | It mirrors what is lit, and not quite evenly |
@@ -171,17 +171,38 @@ The first light that is built this way is `night`: our dot field at night, with 
 | The lit dot | The one warm light. A small lamp above it lights the ground and the neighbours; no camera and no mirror sees that lamp, they see the dot |
 <!-- END GENERATED:motion-night -->
 
-The second is `bench`: the device on a table, seen very near. The rules are the same, and three things are different. The lamp stands exactly behind the device
+The second is `bench`: the device on a table, seen very near. The rules are the same, and four things are different. The large lamp stands exactly behind the device
 **as the camera sees it**, so the camera, the device and the lamp are on one line; a lamp that is only somewhere behind leaves the flat parts black. It stands higher than
-the angle at which the lid of the processor would mirror it into the lens: lower, and the lid is plain white and the amber is no longer the brightest thing. And the lens is
-less open than a small thing invites, so that the small parts read as parts. A second lamp changed nothing in the picture, so by the rule `job` it is not there.
+the angle at which the lid of the processor would mirror it into the lens: lower, and the lid is plain white and the amber is no longer the brightest thing. The lens is
+less open than a small thing invites, so that the small parts read as parts. And the light is white or nearly white. At first it went towards the colour of our ground,
+as the light of `night` did; metal in such a light is blue, and the whole picture has one tint.
+
+**Three lamps, since 2027-01-01.** With one lamp behind it, the device was an outline: every face that the camera sees was dark. Since the lid of the processor has its
+step, that lamp also mirrored itself there as two points of white in front of the dot. The operator said that the pictures still look like a draft and have a teal-blue
+tint, saw four stills of `device-at-night`, and chose the third. Three things came of it:
+
+- **The lamp behind is larger at the same strength,** so its mirror image on the step is a soft patch and no point of white.
+- **The lamp `side` gives the lid its shape.** It is a spot from the right and behind, near and narrow: strongest on the lid, and it falls off around it.
+- **The lamp `left` shows the setting.** The small parts of the board get a lit side, so they read as parts and not as one dark field.
+
+A lamp may have a flag, as on a set: `off` names the parts that it does not light. Both spots are kept off the housings behind the lid. Those stay dark, so the lid
+stands out; their metal still mirrors the lit lid, as real metal does. The first repair had no flag and was washed: the lid was 1.4 times as bright as the housing
+behind it. Measured on the last picture of `device-at-night`, outside the amber: a bright place had 28 % colour and has 9 %, which is what our greys have, and the
+lid is 3.8 times as bright as the housing behind it, where it was 4.2 with the one lamp.
+
+**The field has the same white.** With white light on the device alone, `map-to-table` was cut from a field with a tint into a device without one. The operator saw
+a trial of the field beside the field as it was and asked for it. The lamp behind the dots gives nearly white light now, so the edge of a dot is grey: outside the
+amber, a bright place of the near field had 29 % colour and has 15 %. The ground, the far wall and the pool of light on the ground keep the colour of our ground: that
+is the dark of the brand, and it is no tint.
 
 <!-- BEGIN GENERATED:motion-bench -->
 | In the light `bench` | Its one job |
 |---|---|
-| The lamp `behind` | An edge of light on every part, and a soft sheen on the lid of the processor. It stands exactly behind the device as the camera sees it, and higher than the angle at which the lid would mirror it into the lens: lower, and the lid is white |
+| The lamp `behind` | An edge of light on every part, and a soft sheen on the lid of the processor. It stands exactly behind the device as the camera sees it, and higher than the angle at which the lid would mirror it into the lens: lower, and the lid is white. It is large, so its mirror image on the step of the lid is a soft patch and no point of white |
+| The lamp `side` | The shapes of the lid. Almost white light from the right and behind, near and narrow: it is strongest on the lid and falls off around it. Its flag keeps it off the housings behind the lid, so they stay dark and the lid stands out |
+| The lamp `left` | The setting. The small parts of the board get a lit side, so they read as parts and not as one dark field. From the left and behind, weaker than the lamp `side`, and its flag keeps it off the lid and the housings |
 | The far wall | The dark is navy and not black, and the table has something to mirror. A far view takes the height `tall`: from far away the table mirrors nothing of a low wall, and is black |
-| The card behind the camera | A navy card behind the camera. It is no lamp and lights nothing: only what mirrors shows it. Without it, metal that faces the camera mirrors the black behind us, and no lamp changes that |
+| The card behind the camera | A grey card behind the camera. It is no lamp and lights nothing: only what mirrors shows it. Without it, metal that faces the camera mirrors the black behind us, and no lamp changes that. It is our grey and not our ground: metal that mirrors a navy card is blue, and the picture has one tint all over |
 | The table | The table under the device. It mirrors the far wall, so the device does not hang in black |
 | The dot before it is lit | Too small to be seen. The device has no such part, so the dot is not there before it is lit |
 | The lit dot | The one warm light, on the lid of the processor. It is our sign, and no lamp of the device. A small lamp above it lights the parts beside it; no camera and no mirror sees that lamp, they see the dot. Heights are above the lid |
@@ -207,8 +228,8 @@ first films, turned as it sits on the real board. The drawing gives the measures
 the radio stands under a can, the housing of the network ports is one folded sheet whose springs bow up out of cut-outs, the housing of the USB ports has tongues
 cut into its top and a window in each side, every pin stands in a collar of its own, and the small parts are of several sizes. Those shapes are read off the
 photos by eye, and their numbers stand apart from the numbers of the drawing. The back of the network housing is plain metal: the maker's photos do not show it. Real metal that faces
-the camera mirrors what is behind the camera, and there was nothing: such a face was black. So `bench` has a `card`, a navy card behind the camera. It is no
-lamp and lights nothing; only a mirror shows it. The films that the operator approved keep the device as it was.
+the camera mirrors what is behind the camera, and there was nothing: such a face was black. So `bench` has a `card` behind the camera. It is no
+lamp and lights nothing; only a mirror shows it. It was navy at first, and is our grey since 2027-01-01: metal that mirrors a navy card is blue. The films that the operator approved keep the device as it was.
 
 **A lens may close within a shot.** At a match cut the picture after the cut is as soft as the one before it, or the cut is seen. A lens that open shows a
 slab with a dot on it, and not a device. So in the near shot of `map-to-table` the lens closes after the cut, from 14 to 64 in 1.4 seconds on the camera curve,
@@ -267,7 +288,8 @@ like an effect. It is built into the stage of every film in a light, and its num
 - **No surface is even.** The shine of a surface swings softly across it, as a hand or a cloth leaves it. Sheet metal has the fine lines of its rolling; moulded
   parts and the satin lid of the processor have a fine grain; and an edge is rounded in the light, while the shape keeps its measure. Every dot of the field has
   a smudge of its own.
-- **The pins of the board are tin.** In gold they turn olive under a navy light, and a film has one warm thing.
+- **Sheet metal is never flat.** It bends what it mirrors a little, a thin housing more than the thick lid of the processor. Only a mirror image shows it.
+- **The pins of the board are tin.** In gold they turned olive under the navy light that the device first had, a row of gold is warm in any light, and a film has one warm thing.
 - **A picture is finished as a lens and a sensor would.** The corners are up to 16 % darker, softly. Grain comes last: new in every picture, and the same
   whenever a picture is drawn again.
 - **No glow.** The operator chose the picture without it, the brand has no halo, and the rule `finish` now refuses one.
@@ -276,10 +298,12 @@ It is a small step, and the numbers say so: at full size the surfaces change a p
 person sees it in a cut-out at full size, not in a small picture. The pictures of the built look are within 0.3 of 255 of the one that the operator chose. With
 grain, a point of the lit dot is our amber on average and no longer point for point.
 
-**Where the three films stand.** In the look that the operator chose, [`map-to-table`](11-motion-library.md) breaks no rule that a program can ask, and is tested.
-Tested is not approved, and nobody has watched it as a film or heard its sound. The two other films are proposed: both open in the dark, and before their dot is lit,
-what is soft in front is brighter than what is sharp, and after its cut `device-at-night` has nothing brighter than the dot. The rules about pictures say the rest,
-film by film, in the [decision](../docs/adr/0098-motion-library.md).
+**Where the three films stand.** All three are proposed, and all three were drawn again on 2027-01-01 in the white light that the operator chose.
+`one-light-at-night` opens in the dark: before its dot is lit, what is soft in front is brighter than what is sharp. The two films of the device each break two rules. In their near views the
+side lamp mirrors itself on the rim of the lid as a line of white light. It is brighter than the dot and lies away from it, so the brightest part is not on the
+subject. `device-at-night` also opens in the dark, and the far view of [`map-to-table`](11-motion-library.md) has nothing brighter than its dot, which is under what
+the rule `top` asks. Whether a line of light on the rim may be brighter than the dot is a question for the operator. Nobody has watched any of the three as a film
+or heard its sound. The rules about pictures say the rest, film by film, in the [decision](../docs/adr/0098-motion-library.md).
 
 **What the numbers do not say**
 
@@ -406,6 +430,13 @@ picture, captions, and the timeline as a file that opens in Blender.
 camera are ours, the page is not touched. The example is [From an alert to its proof](films/open-an-alert/README.md).
 A step can also `do` what a visitor did before, such as answering the question about visits. `--site DIR` takes another built site, for example the documentation. If the
 GIF is over 2 MB, the tool says so: make it narrower with `gif` (960 pixels if nothing is said), or shorter.
+
+**A guide that the reader steps through.** A project with `guide` also gets the folder `guide/`: one small picture for each answer, and `guide.json` with the steps, the times and
+the place of each press. A web page can then show one picture beside numbered steps, play them, stop, and show one step alone. Each step has `at` (it begins), `see` (the moment it
+rests on), `text` and `alt` (what the picture shows). The tool refuses a step that is too short to read. The page scrolls by itself to what is pressed; `show` scrolls without a
+press, and `"whole": true` types a text in one go. For a change that the page sends, the sample data has `"POST /api/…"`: a list of rules with `if`, `say` and `then`, where `then` is
+what the device answers from now on. A step can carry such a `then` too, for what happens between two steps, such as a new device that joins. `"$from"` in the sample data
+names the file in the same folder that it lies over, so a home is described once. The example is [Give a camera only what it needs](films/camera-access/README.md).
 
 `film.py` refuses to draw when the story is not complete, and to draw the final film before the operator's yes to the rough one is written in the project (`looks`). The finished project stays in
 `out/films/NAME/project/`: `NAME-FORMAT.blend` is the timeline, and `NAME-FORMAT-grid.blend` draws its pictures again. `film.py check` measures the finished file: size, ratio, pictures a second, codec, index, length and file size for

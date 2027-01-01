@@ -94,6 +94,9 @@ fn add(c: &mut C, d: &mut Disk, to: u64, now: Option<u64>, of: &[(u16, usize)]) 
     let new: Vec<(Chapter, &[u8])> = of.iter().zip(&b).map(|((t, _), b)| (chapter(*t, c.sealed(), to), &b[..])).collect();
     c.add(d, now, &new)
 }
+fn new<'a>(c: &C, to: u64, of: &[(u16, &'a [u8])]) -> Vec<(Chapter, &'a [u8])> {
+    of.iter().map(|(t, b)| (chapter(*t, c.sealed(), to), *b)).collect()
+}
 /// Tenant, end, since, and the bytes from the disk.
 fn all(c: &C, d: &mut Disk) -> Vec<(u16, u64, Option<u64>, Vec<u8>)> {
     let mut out = vec![0; 99_999];
@@ -221,17 +224,22 @@ fn a_cut_after_every_write() {
         add(&mut c, &mut d, to, Some(to * 100), &[(1, 9_000), (2, 5_000)]).unwrap();
     }
     let thing = c.rows()[3].thing;
-    type Change<'a> = &'a dyn Fn(&mut C, &mut Disk) -> Result<usize, CatalogueError<()>>;
-    let (one, two, new) = (bytes(1, 5, 30_000), bytes(2, 5, 5_000), bytes(8, 8, 9_000));
-    let changes: [Change; 6] = [
+    type Make<'a> = &'a dyn Fn(&mut C, &mut Disk) -> Result<usize, CatalogueError<()>>;
+    let (one, two, eight) = (bytes(1, 5, 30_000), bytes(2, 5, 5_000), bytes(8, 8, 9_000));
+    let changes: [Make; 7] = [
         // the pages first, some at a time
         &|c, d| {
-            while !c.ahead(d, &[(1, &one), (2, &two)], 3)? {}
-            add(c, d, 5, Some(900), &[(1, 30_000), (2, 5_000)])
+            let new = new(c, 5, &[(1, &one), (2, &two)]);
+            while !c.ahead(d, &Change::Add { now: Some(900), new: &new }, 3)? {}
+            c.add(d, Some(900), &new)
         },
         &|c, d| {
-            while !c.ahead(d, &[(1, &new)], 1)? {}
-            c.replace(d, thing, Some(7), &new).map(|_| 0)
+            while !c.ahead(d, &Change::Replace { thing, first: Some(7), bytes: &eight }, 1)? {}
+            c.replace(d, thing, Some(7), &eight).map(|_| 0)
+        },
+        &|c, d| {
+            while !c.ahead(d, &Change::Age { now: 500, most: 250 }, 1)? {}
+            c.age(d, 500, 250)
         },
         &|c, d| add(c, d, 5, Some(900), &[(1, 9_000), (2, 5_000)]),
         &|c, d| add(c, d, 5, Some(900), &[(1, 30_000), (2, 5_000), (3, 9_000)]),
@@ -301,9 +309,13 @@ fn pages_written_ahead() {
     }
     let thing = c.rows()[0].thing;
     let (one, two) = (bytes(1, 5, 30_000), bytes(2, 5, 5_000));
-    let new: [(u16, &[u8]); 2] = [(1, &one), (2, &two)];
-    // 8 pages and 2; three at a time, and the last call writes nothing
-    let ahead = |c: &mut C, d: &mut Disk, calls: usize| (0..calls).map(|_| { let w = d.writes; (c.ahead(d, &new, 3).unwrap(), d.writes - w) }).collect::<Vec<_>>();
+    let (first_two, other_two): ([(u16, &[u8]); 2], [(u16, &[u8]); 2]) = ([(1, &one), (2, &two)], [(1, &two), (2, &one)]);
+    // 8 pages and 2 and the list; three at a time, and the last call writes nothing
+    let some = |c: &mut C, d: &mut Disk, to: u64, of: &[(u16, &[u8])], pages: u64| {
+        let new = new(c, to, of);
+        c.ahead(d, &Change::Add { now: Some(to), new: &new }, pages)
+    };
+    let ahead = |c: &mut C, d: &mut Disk, calls: usize| (0..calls).map(|_| { let w = d.writes; (some(c, d, 5, &first_two, 3).unwrap(), d.writes - w) }).collect::<Vec<_>>();
     let change = |c: &mut C, d: &mut Disk| add(c, d, 5, Some(900), &[(1, 30_000), (2, 5_000)]).unwrap();
     let plain = {
         let (mut d, mut c) = (first.clone(), C::open(&mut first, 60, None).unwrap());
@@ -316,28 +328,28 @@ fn pages_written_ahead() {
             &|_, _| {},
             &|c, d| assert_eq!(c.age(d, 1, 9_999), Ok(0)),
             &|c, d| c.renew(d).unwrap(),
-            &|c, d| assert!(!c.ahead(d, &[(1, &two), (2, &one)], 1).unwrap()),
-            &|c, d| assert!(!c.ahead(d, &[(1, &one)], 1).unwrap()),
+            &|c, d| assert!(!some(c, d, 5, &other_two, 1).unwrap()),
+            &|c, d| assert!(!c.ahead(d, &Change::Replace { thing, first: None, bytes: &one }, 1).unwrap()),
             &|c, d| *c = C::open(d, 60, None).unwrap(),
         ];
         for (i, other) in between.into_iter().enumerate() {
             let (mut d, mut c) = (first.clone(), C::open(&mut first, 60, None).unwrap());
             let did = ahead(&mut c, &mut d, calls);
             // each with its commit
-            assert_eq!(did, [(false, 4), (false, 4), (false, 4), (false, 2), (true, 0), (true, 0)][..calls]);
+            assert_eq!(did, [(false, 4), (false, 4), (false, 4), (false, 3), (true, 0), (true, 0)][..calls]);
             let there = all(&c, &mut d);
             assert_eq!(there.len(), 6, "nobody sees them yet");
             other(&mut c, &mut d);
             let before = d.writes;
             change(&mut c, &mut d);
-            let kept = if i < 2 { (3 * calls).min(10) } else { 0 };
-            // the list, the head, and what is removed: the old list and names that were given up
-            let gone = 1 + if (3..5).contains(&i) { 1 + if calls > 2 { 2 } else { calls.min(1) } } else { 0 };
-            assert_eq!(d.writes - before, 10 - kept + 2 + gone + 1, "{calls} {i}");
+            let kept = if i < 2 { (3 * calls).min(11) } else { 0 };
+            // the head, and what is removed: the old list and names that were given up
+            let gone = 1 + if (3..5).contains(&i) { 1 + [0, 1, 1, 2, 3, 3][calls] } else { 0 };
+            assert_eq!(d.writes - before, 11 - kept + 1 + gone + 1, "{calls} {i}");
             assert_eq!(all(&c, &mut d), plain);
             assert_eq!(d.names().len(), 2 + c.rows().len(), "nothing is left lying about");
             // a chapter written anew after pages for others
-            c.ahead(&mut d, &new, 3).unwrap();
+            some(&mut c, &mut d, 6, &first_two, 3).unwrap();
             c.replace(&mut d, thing, None, &two).unwrap();
             assert_eq!((c.read(&mut d, &c.rows()[0], &mut [0; 9_999]).unwrap(), d.names().len()), (&two[..], 2 + c.rows().len()));
             assert_eq!(C::open(&mut d, 60, None).unwrap().rows(), c.rows());
@@ -346,13 +358,13 @@ fn pages_written_ahead() {
     // before the first chapter, and with the power gone
     let mut d = Disk::default();
     let mut c = C::open(&mut d, 60, Some(1)).unwrap();
-    assert!(!c.ahead(&mut d, &new, 1).unwrap());
+    assert!(!some(&mut c, &mut d, 5, &first_two, 1).unwrap());
     c.renew(&mut d).unwrap();
     assert_eq!(d.names(), [0]);
     let mut e = d.clone();
     // the pages from before are gone, and nobody counts on them; also when the same memory is loaded once more
     for again in [false, true] {
-        assert!(!c.ahead(&mut e, &new, 1).unwrap());
+        assert!(!some(&mut c, &mut e, 5, &first_two, 1).unwrap());
         if again { c.load(&mut e, 60, None).unwrap() } else { c.renew(&mut e).unwrap() }
         change(&mut c, &mut e);
         assert_eq!(all(&c, &mut e).iter().map(|r| &r.3[..]).collect::<Vec<_>>(), [&one[..], &two[..]]);
@@ -362,10 +374,59 @@ fn pages_written_ahead() {
     // a name that nobody gave here is only removed
     e.things.insert((u64::MAX - 1, 0), [1; PAGE]);
     assert!(C::open(&mut e, 60, None).is_ok() && C::open(&mut e, 60, None).is_ok() && e.names() == [0]);
-    assert!(!c.ahead(&mut d, &new, 1).unwrap());
+    assert!(!some(&mut c, &mut d, 5, &first_two, 1).unwrap());
     assert!(C::open(&mut d, 60, None).unwrap().rows().is_empty() && d.names() == [0]);
     d.left = Some(1);
-    assert_eq!((c.ahead(&mut d, &new, 3), c.ahead(&mut d, &new, 3)), (Err(CatalogueError::Shelf(())), Err(CatalogueError::Reopen)));
+    assert_eq!((some(&mut c, &mut d, 5, &first_two, 3), some(&mut c, &mut d, 5, &first_two, 3)), (Err(CatalogueError::Shelf(())), Err(CatalogueError::Reopen)));
+}
+
+/// However many chapters there are: no step writes more than it is told to, and nobody sees a change before its head.
+#[test]
+fn a_long_list_in_pieces() {
+    let mut d = Disk::default();
+    let mut c = Box::new(Catalogue::<1_500>::open(&mut d, 9_999, Some(0)).unwrap());
+    let b = bytes(1, 1, 9);
+    for to in 1..=700 {
+        let new = [(chapter(1, c.sealed(), to), &b[..]), (chapter(2, c.sealed(), to), &b[..])];
+        c.add(&mut d, Some(to * 10), &new).unwrap();
+    }
+    let thing = c.rows()[9].thing;
+    let new = [(chapter(1, 700, 701), &b[..]), (chapter(2, 700, 701), &b[..])];
+    // pages of the list after it, chapters' pages
+    for (change, pages) in [(Change::Renew, 34usize), (Change::Age { now: 7_000, most: 2_000 }, 10), (Change::Replace { thing: 0, first: None, bytes: &b }, 11), (Change::Add { now: None, new: &new }, 12)] {
+        // the one to replace went with the old ones
+        let change = if let Change::Replace { first, bytes, .. } = change { Change::Replace { thing: c.rows()[9].thing, first, bytes } } else { change };
+        let (before, mut steps, mut wrote) = (c.rows().to_vec(), 0, 0);
+        loop {
+            let w = d.writes;
+            let done = c.ahead(&mut d, &change, 4).unwrap();
+            assert!(d.writes - w <= 5 && c.rows() == before && Catalogue::<1_500>::open(&mut d.clone(), 9_999, None).unwrap().rows() == before);
+            if done {
+                break;
+            }
+            (steps, wrote) = (steps + 1, wrote + d.writes - w - 1);
+        }
+        assert_eq!((wrote, steps), (pages, pages.div_ceil(4)));
+        let things = d.names().len();
+        let w = d.writes;
+        c.change(&mut d, &change).unwrap();
+        assert_eq!(d.writes - w, 2 + things - d.names().len(), "the head, what goes, and the commit");
+        assert!(Catalogue::<1_500>::open(&mut d, 9_999, None).unwrap().rows() == c.rows());
+    }
+    assert!(c.rows().iter().all(|r| r.thing != thing));
+    // another change than the one that was begun: it still comes to its end
+    c.ahead(&mut d, &Change::Age { now: 7_000, most: 1_000 }, 4).unwrap();
+    let steps = (0..99).take_while(|_| !c.ahead(&mut d, &Change::Renew, 4).unwrap()).count();
+    assert!(steps < 9, "{steps}");
+    // more chapters at once than there can be
+    let many: Vec<_> = (1..=17).map(|t| (chapter(t, c.sealed(), 900), &b[..])).collect();
+    assert_eq!(c.add(&mut d, None, &many), Err(CatalogueError::Room));
+    // the same change twice: what the first one wrote ahead is not taken for the second one's
+    while !c.ahead(&mut d, &Change::Renew, 9).unwrap() {}
+    for _ in 0..2 {
+        c.renew(&mut d).unwrap();
+        assert!(Catalogue::<1_500>::open(&mut d, 9_999, None).unwrap().rows() == c.rows());
+    }
 }
 
 /// Random changes against a plain list with the same rules.
@@ -380,19 +441,25 @@ fn random_changes_equal_a_plain_list() {
         let mut last = now;
         for _ in 0..40 {
             now += r.below(100);
-            match r.below(8) {
+            // some pages of a change, which then comes or not
+            let mut some = |c: &mut C, d: &mut Disk, change: &Change| (0..r.below(5)).for_each(|_| { let pages = 1 + r.below(6); c.ahead(d, change, pages).unwrap(); });
+            some(&mut c, &mut d, &[Change::Renew, Change::Age { now, most: 700 }][now as usize % 2]);
+            let kind = (now / 2) % 8;
+            match kind {
                 0 => {
-                    let most = 200 + r.below(900);
+                    let most = 200 + now % 900;
+                    some(&mut c, &mut d, &Change::Age { now, most });
                     let before = plain.len();
                     plain.retain(|p| now - p.2.unwrap() < most);
                     assert_eq!(c.age(&mut d, now, most), Ok(before - plain.len()));
                     went[0] += before - plain.len();
                 }
                 1 if !plain.is_empty() => {
-                    let i = r.below(plain.len() as u64) as usize;
+                    let i = now as usize / 16 % plain.len();
                     let less = plain[i].3.len() / 2;
                     plain[i].3 = bytes(9, i as u64, less);
                     let thing = c.rows()[i].thing;
+                    some(&mut c, &mut d, &Change::Replace { thing, first: None, bytes: &plain[i].3 });
                     c.replace(&mut d, thing, None, &plain[i].3).unwrap();
                 }
                 2 => c = C::open(&mut d, 40, Some(now)).unwrap(),
@@ -413,13 +480,19 @@ fn random_changes_equal_a_plain_list() {
                         plain.remove(plain.iter().position(|p| p.0 == t).unwrap());
                         gone += 1;
                     }
-                    assert_eq!(add(&mut c, &mut d, to, Some(now), &of), Ok(gone));
+                    let b: Vec<_> = of.iter().map(|(t, len)| bytes(*t, to, *len)).collect();
+                    let new = new(&c, to, &of.iter().zip(&b).map(|(o, b)| (o.0, &b[..])).collect::<Vec<_>>());
+                    (0..r.below(6)).for_each(|_| { c.ahead(&mut d, &Change::Add { now: Some(now), new: &new }, 1 + r.below(9)).unwrap(); });
+                    assert_eq!(c.add(&mut d, Some(now), &new), Ok(gone));
                     went[1] += gone;
                     plain.extend(of.iter().map(|(t, len)| (*t, to, Some(last), bytes(*t, to, *len))));
                     last = now;
                 }
             }
             assert_eq!(all(&c, &mut d), plain);
+            // what was written ahead for a change that did not come goes at a start
+            let mut d = d.clone();
+            C::open(&mut d, 40, None).unwrap();
             assert_eq!(d.names().len(), 1 + usize::from(c.sealed() > 0) * usize::from(!plain.is_empty()) + plain.iter().filter(|p| !p.3.is_empty()).count());
         }
     }

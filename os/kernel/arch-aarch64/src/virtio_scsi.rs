@@ -141,13 +141,34 @@ impl Bus for Ring {
     }
 }
 
-/// The machine's disk. There is one: opening it again would reset the device under the first.
-pub struct VirtioScsi(Disk<Ring>);
+/// The controller, once it is up: its ring, the highest target, the most bytes of one command.
+struct Controller(core::cell::OnceCell<(Ring, u16, usize)>);
+// SAFETY: the ring has `Cell`s. Only core 0 uses the disks of a cloud machine, in the order of its own calls, and one request is
+// answered or given up before the next one begins; no interrupt and no other core comes here.
+unsafe impl Sync for Controller {}
+static CONTROLLER: Controller = Controller(core::cell::OnceCell::new());
+
+/// One of the machine's disks. The controller is brought up once: doing it again would reset the device under the first disk.
+pub struct VirtioScsi {
+    disk: Disk<&'static Ring>,
+    /// From [`VirtioScsi::another`], so not the disk that the machine was started from.
+    other: bool,
+}
 static OPENED: AtomicBool = AtomicBool::new(false);
+/// A second disk is held. Each handle has a window of its own and its own word on lost writes, so there is one for each disk.
+static OTHER: AtomicBool = AtomicBool::new(false);
+
+impl Drop for VirtioScsi {
+    fn drop(&mut self) {
+        if self.other {
+            OTHER.store(false, Ordering::Release);
+        }
+    }
+}
 
 impl VirtioScsi {
     /// Bring the controller up and take the first disk that `pick` accepts. Once for each start.
-    pub fn open(pick: impl FnMut(&Disk<Ring>) -> bool) -> Result<VirtioScsi, &'static str> {
+    pub fn open(pick: impl FnMut(&Disk<&'static Ring>) -> bool) -> Result<VirtioScsi, &'static str> {
         if OPENED.swap(true, Ordering::AcqRel) {
             return Err("opened before");
         }
@@ -181,47 +202,70 @@ impl VirtioScsi {
         }
         t.set_status(S_ACK | S_DRIVER | S_FEAT_OK | S_DRIVER_OK);
         let ring = Ring { t, desc, avail, used, head, data, sent: Cell::new(0), dead: Cell::new(false) };
-        Disk::find(ring, targets as u16, step, pick).map(VirtioScsi)
+        let (ring, targets, step) = CONTROLLER.0.get_or_init(|| (ring, targets as u16, step));
+        Disk::find(ring, *targets, *step, pick).map(|disk| VirtioScsi { disk, other: false })
+    }
+
+    /// Another disk at the same controller, never this one, and one at a time. It may be asked again: a disk can come late.
+    /// Not for a loop: a disk that does not answer costs [`TIMEOUT_S`] and ends the controller, for this disk too.
+    pub fn another(&self, mut pick: impl FnMut(&Disk<&'static Ring>) -> bool) -> Result<VirtioScsi, &'static str> {
+        let (ring, targets, step) = CONTROLLER.0.get().ok_or("no controller")?;
+        if OTHER.swap(true, Ordering::AcqRel) {
+            return Err("the second disk is in use");
+        }
+        let found = Disk::find(ring, *targets, *step, |d| d.unit() != self.unit() && pick(d));
+        if found.is_err() {
+            OTHER.store(false, Ordering::Release);
+        }
+        found.map(|disk| VirtioScsi { disk, other: true })
     }
 
     pub fn unit(&self) -> Unit {
-        self.0.unit()
+        self.disk.unit()
     }
     pub fn write_cache(&self) -> Option<bool> {
-        self.0.write_cache()
+        self.disk.write_cache()
     }
     pub fn refused(&self) -> Option<hal::scsi::Refused> {
-        self.0.refused()
+        self.disk.refused()
     }
 
     /// Open one partition for writing (`hal::scsi`: never the boot partition). Without `p15-write` or `vscsi-write` nothing can be written.
     #[cfg(any(feature = "p15-write", feature = "vscsi-write"))]
     pub fn open_writes(&mut self, part: &hal::gpt::Part) -> bool {
-        self.0.open_writes(part)
+        self.disk.open_writes(part)
     }
     #[cfg(any(feature = "p15-write", feature = "vscsi-write"))]
     pub fn write(&mut self, lba: u64, data: &[u8]) -> Result<(), BlockErr> {
-        self.0.write(lba, data)
+        self.disk.write(lba, data)
+    }
+    /// The table of a data disk on an empty one (`hal::scsi`). Never on the disk that the machine was started from.
+    #[cfg(any(feature = "p15-write", feature = "vscsi-write"))]
+    pub fn lay_out(&mut self, seed: [u8; 16]) -> Result<(), &'static str> {
+        if !self.other {
+            return Err("it is the system disk");
+        }
+        self.disk.lay_out(seed)
     }
     /// Everything written is on the disk for good (`hal::scsi`).
     #[cfg(any(feature = "p15-write", feature = "vscsi-write"))]
     pub fn flush(&mut self) -> Result<(), BlockErr> {
-        self.0.flush()
+        self.disk.flush()
     }
 }
 
 impl BlockDev for VirtioScsi {
     fn block_count(&self) -> u64 {
-        self.0.block_count()
+        self.disk.block_count()
     }
     fn read_block(&self, lba: u64, buf: &mut [u8; 512]) -> Result<(), BlockErr> {
-        self.0.read_block(lba, buf)
+        self.disk.read_block(lba, buf)
     }
     fn read_blocks(&self, lba: u64, out: &mut [u8]) -> Result<(), BlockErr> {
-        self.0.read_blocks(lba, out)
+        self.disk.read_blocks(lba, out)
     }
     #[cfg(feature = "p15-write")]
     fn write_block(&mut self, lba: u64, buf: &[u8; 512]) -> Result<(), BlockErr> {
-        self.0.write(lba, buf)
+        self.disk.write(lba, buf)
     }
 }
