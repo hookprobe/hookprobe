@@ -234,7 +234,10 @@ class Owner:
     def __init__(self, name):
         self.name, self.key, self.more = name, open("owner.key").read(), ""
         self.t = reach(name)
-        self.more = "Cookie: " + re.search(r"hq_session=\w+", self.post("/api/login", f"token={self.key}", raw=True)).group(0) + "\r\n"
+        said = self.post("/api/login", f"token={self.key}", raw=True)
+        session = re.search(r"hq_session=\w+", said)
+        assert session, f"the owner does not get in: {said!r}"
+        self.more = "Cookie: " + session.group(0) + "\r\n"
         self.more += f"Origin: https://{name}\r\nX-HQ-CSRF: {self.get('/api/session')['csrf']}\r\n"
 
     def get(self, path):
