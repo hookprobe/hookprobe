@@ -8,7 +8,8 @@
  * What only a device with clients can show, chosen by the kernel side on 2027-01-01: a detection joined to the connection of
  * its frame, a device's name beside an address, and the steps of a listed and of a refused connection. Every line is checked
  * against the answers that the device gave to the page's own requests. QEMU gives out no leases, lists no connections and
- * refuses none, so there each part says "not on this device" and checks that the page shows none either.
+ * refuses none, so there each part is reported with `t.notHere`: counted apart, never as passed, and a failure in a run with
+ * UI_NEEDS_ALL=1 (hardware with clients). What the page shows without the part is still looked at, as a check of its own.
  * READ-ONLY. It is exported so that it can be run against made-up answers too; the runner calls only the default export.
  */
 export async function withClients(t) {
@@ -40,21 +41,35 @@ export async function withClients(t) {
   const framedIn = (x) => x.dets.find((d) => l4(d) && d.src_ip && x.flows.some((f) => same(d, f)));
   const shaped = w.dets.every((d) => (d.proto === undefined || typeof d.proto === 'string') && (d.src_port === undefined || (Number.isInteger(d.src_port) && d.src_port >= 0 && d.src_port <= 65535)));
   ok(shaped, `the frame of a detection: a protocol is a word and a source port a number wherever the device names them (${w.dets.filter(l4).length} of ${w.dets.length} detections name both)`);
-  let framed = framedIn(w);
-  if (framed) {
+  // A connection can end between two readings, so a join is looked for up to three times. Only what the page itself was told counts.
+  let joined = false, tried = 0;
+  for (let framed = framedIn(w); framed && !joined && tried < 3; tried++) {
     await go(`/investigate/trace?${link(framed.id)}`, 2500);
     const step = page.locator('.jt-row', { hasText: 'probably' }).first();
     const drawn = await seen(step, 8000);
     if (drawn) { await step.click(); await page.waitForTimeout(300); }
     const all = await text('main');
     w = await lists();
-    // A connection can end between two readings. Only what the page itself was told counts.
-    framed = w.dets.some((d) => d.id === framed.id && framedIn({ dets: [d], flows: w.flows })) ? framed : null;
-    if (framed) ok(drawn && /A connection with the same protocol, addresses and ports is in the connection table\. The device does not say that it is the same traffic\./.test(all) && all.includes(`${framed.src_ip}:${framed.src_port}`) && /Inferred/i.test(all),
-      `the frame of a detection: ${framed.id} is joined to the connection of its protocol and source port (${framed.proto} ${framed.src_ip}:${framed.src_port}), and the join is marked as the page's own conclusion`);
-    else ok(true, 'the frame of a detection: not on this device at this moment: the connection of the frame ended between two readings');
-  } else {
-    ok(!/same protocol, addresses and ports/.test(await text('main')), `the frame of a detection: not on this device: no listed connection has the protocol and the source port of a detection (${w.flows.length} connections listed), and the page joins none`);
+    const id = framed.id;
+    if (w.dets.some((d) => d.id === id && framedIn({ dets: [d], flows: w.flows }))) {
+      joined = true;
+      ok(drawn && /A connection with the same protocol, addresses and ports is in the connection table\. The device does not say that it is the same traffic\./.test(all) && all.includes(`${framed.src_ip}:${framed.src_port}`) && /Inferred/i.test(all),
+        `the frame of a detection: ${framed.id} is joined to the connection of its protocol and source port (${framed.proto} ${framed.src_ip}:${framed.src_port}), and the join is marked as the page's own conclusion`);
+    } else framed = framedIn(w);
+  }
+  if (!joined) {
+    t.notHere(tried
+      ? `the frame of a detection: the connection of the frame ended between two readings, ${tried} time(s)`
+      : `the frame of a detection: no listed connection has the protocol and the source port of a detection (${w.flows.length} connections listed)`);
+    // Without such a connection the page must join none: the newest detection that names both is opened and read.
+    const lone = [...w.dets].sort((a, b) => b.ts - a.ts).find((d) => l4(d) && d.src_ip);
+    if (lone && !tried) {
+      await go(`/investigate/trace?${link(lone.id)}`, 2500);
+      const drawn = await seen(page.locator('.jn'), 8000), all = await text('main');
+      w = await lists();
+      if (!framedIn({ dets: w.dets.filter((d) => d.id === lone.id), flows: w.flows }))
+        ok(drawn && !/same protocol, addresses and ports/.test(all), `the frame of a detection: ${lone.id} names a protocol and a source port, no listed connection has them, and the page joins none`);
+    }
   }
 
   t.at = 'with clients: the name of a device';
@@ -98,9 +113,11 @@ export async function withClients(t) {
   } else {
     // Then no card may carry a name: the newest detection from a plain address shows that address and nothing before it.
     const plain = [...w.dets].sort((a, b) => b.ts - a.ts).slice(0, 40).find((d) => d.src_ip && !d.src_device && !/^2[45]\d\./.test(d.src_ip));
-    const line = plain ? await text(page.locator('[aria-label="Detections"] article', { has: page.locator(`a[href$="${link(plain.id)}"]`) }).locator('.pcard-note')) : '';
-    ok(!plain || line.startsWith(`${plain.src_ip} → `),
-      `the name of a device: not on this device: no detection comes from an address whose device has a name (${w.devices.length} devices, ${w.devices.filter((r) => r.source === 'dhcp').length} with a lease, ${w.dets.length} detections), and the page names none${plain ? ` (“${line.slice(0, 40)}”)` : ''}`);
+    t.notHere(`the name of a device: no detection comes from an address whose device has a name (${w.devices.length} devices, ${w.devices.filter((r) => r.source === 'dhcp').length} with a lease, ${w.dets.length} detections)`);
+    if (plain) {
+      const line = await text(page.locator('[aria-label="Detections"] article', { has: page.locator(`a[href$="${link(plain.id)}"]`) }).locator('.pcard-note'));
+      ok(line.startsWith(`${plain.src_ip} → `), `the name of a device: with no name to give, the card of ${plain.id} starts with its address (“${line.slice(0, 40)}”)`);
+    }
   }
 
   t.at = 'with clients: a listed and a refused connection';
@@ -117,14 +134,18 @@ export async function withClients(t) {
       `a listed connection: ${j.id} opens with its steps and how it ended (${j.boxes} boxes; “${j.facts.slice(0, 80)}”)`);
     await go('/investigate/trace', 2500);
   } else {
-    ok(await kind('Connection').count() === 0, 'a listed connection: not on this device: it lists no connection, and the page shows none');
+    t.notHere('a listed connection: the device lists none');
+    await seen(rows, 8000);
+    ok(await kind('Connection').count() === 0, `a listed connection: with none listed by the device, the page shows none (${await rows.count()} rows in its list)`);
   }
   if (w.refused.length) {
     const j = await open(kind('Refusal').first());
     ok(j.listed && j.id.startsWith('refused:') && /Blocked here/.test(j.facts) && /2 of 2 steps seen/.test(j.facts) && j.boxes === 3,
       `a refused connection: ${j.id} ends at the decision, and both steps are what the device recorded (“${j.facts.slice(0, 80)}”)`);
   } else {
-    ok(await kind('Refusal').count() === 0, 'a refused connection: not on this device: it has refused none, and the page lists none');
+    t.notHere('a refused connection: the device has refused none');
+    await seen(rows, 8000);
+    ok(await kind('Refusal').count() === 0, `a refused connection: with none refused by the device, the page lists none (${await rows.count()} rows in its list)`);
   }
   page.off('response', keep);
 }

@@ -1,6 +1,6 @@
 # Follow the packet: audit, gaps and proposal
 
-- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: twenty-one passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375, #3378, #3388, #3401, #3404, #3418, #3422, #3433, #3443, #3452, #3463), and the twenty-second is the second pass of 2027-01-01: the device's name in the lists that lead to Detect and to an incident, and a part of the live spec for a device that has clients. Nothing in `os/kernel` or `os/neuro` is changed.
+- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: twenty-two passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375, #3378, #3388, #3401, #3404, #3418, #3422, #3433, #3443, #3452, #3463, #3485), and the twenty-third is a small one of 2027-01-01: a part of the live spec that a device lacks is counted as not on this device, never as passed. Nothing in `os/kernel` or `os/neuro` is changed.
 - **Date:** 2026-12-29. Written against `main` at `e76ad0221`.
 - **Governs:** the "Follow the packet" page (`/investigate/trace`). It extends [ADR 0089](../adr/0089-evidence-graph-and-service-contracts.md) and does not replace any part of it.
 - **Kernel work:** asked for separately in [follow-the-packet-kernel-request.md](follow-the-packet-kernel-request.md).
@@ -652,12 +652,26 @@ requests, and it only reads:
 - the newest listed connection opens with its steps and how it ended, and the newest refused one ends at the decision with
   two recorded steps.
 
-Where the device has nothing of a kind, the line says "not on this device" and checks that the page shows none either. That
-is every part in QEMU, which gives out no leases, lists no connections and refuses none.
+Where the device has nothing of a kind, the part is reported as not on this device (since the twenty-third pass counted
+apart, never as passed), and what the page shows without it is checked. That is every part in QEMU, which gives out no
+leases, lists no connections and refuses none.
 
 What it does not do. Mission Control's landing page (`/mission`) shows an incident by the title that the device wrote, with
 the address alone. Observe's rows of connections and of name lookups show the address alone. The live part has run here
 against made-up answers only: five made-up devices, among them one like QEMU. Not tried on a device.
+
+**Twenty-third pass, 2027-01-01:** a part of the live spec that a device lacks is no longer a passed line. The software
+factory asked for that on the day the part was written, and gave the runner `t.notHere` for it (#3484). Such a part is
+counted apart ("4 not on this device" in QEMU) and never as passed. In a run with `UI_NEEDS_ALL=1`, which the kernel side
+uses on the CM5, it fails, so a run on hardware without clients cannot be taken for a proof.
+
+One line of the twenty-second pass passed without having looked: a connection that ended between two readings. It is gone.
+The join is now looked for up to three times, and when it is not found the part is not on this device.
+
+What the page shows without a part is still checked, in lines of their own. With no matching connection listed, the newest
+detection that names a protocol and a source port is opened, and the page must join none. With no name to give, the card
+of a detection starts with its address. With no connection or no refusal listed by the device, the page's list shows none.
+Only the live spec changed; no page code.
 
 **Changed outside the new files:** `obsLive.refetch` takes an optional row limit (default as before) and
 `detectLive` exports its read. Since the thirteenth pass `detectLive` reads the list for the stream only when the stream names something
@@ -742,6 +756,18 @@ live spec's new part cannot run here, because the build host has no heqk to sign
 five devices: an access point with clients (7 lines checked against the answers), one like QEMU (5 lines, four of them "not on
 this device"), a lease newer than the detection, a lease between two detections of one incident, and an incident with more
 detections than the page holds. All passed. In CI the whole live spec runs against heqk in QEMU.
+
+Twenty-second pass (#3485): 1,143 browser checks and 30 live checks passed in CI, on the first run. It was the first run of
+the new part against heqk. Of its 5 lines one had something to look at: all 4 detections named a protocol and a source
+port. The other four said "not on this device": 0 connections listed, 2 devices and none with a lease, no refusal. So the
+three parts have still met no real client.
+
+Twenty-third pass, on the build host before its pull request: 1,150 browser checks passed; 10 more need a Python
+package that is missing there and run in CI. 169 unit tests passed. Only the live spec changed, so the embedded page has the
+same size. The part ran against made-up answers of six devices, each with and without `UI_NEEDS_ALL=1`. The access point
+and the three lease cases pass 8 of 8 both ways. The one like QEMU has 6 passed and 4 not on this device, and with the
+switch those 4 fail. One whose connection ends between two readings has 7 passed and 2 not on this device, and with the
+switch those 2 fail. Against heqk in QEMU the whole live spec is expected to print 30 passed and 4 not on this device.
 
 The live spec passes, 10 of 10, on a stand-in that answers and speaks like the kernel source; CI runs it against heqk on a pull request. No check here or in
 CI has a graph that holds a connection or a question: QEMU feeds it none. So the rows of the sixth, seventh and eighth pass, and the reading of
