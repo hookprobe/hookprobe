@@ -497,6 +497,7 @@ pub fn check_with(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, accept_gone: bool
     }
     findings.retain(|f| !taken(f));
     save_index(cfg, &index)?;
+    own_after_all(shell, cfg, &mut client, &index, &mut findings)?;
     let (behind, withheld, records) = members::behind(shell, cfg, &mut client, &mut index)?;
     save_index(cfg, &index)?;
     // A node that does not answer its schedule is not a reason to fail a check.
@@ -888,6 +889,9 @@ pub fn remove(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, name: &str) -> Result
     if let Some(done) = done.filter(|d| table.get(name).or_else(|| fetched.get(name)).is_some_and(|r| (r.object, r.generation) == *d)) {
         return Ok(done);
     }
+    own_after_all(shell, cfg, &mut client, &index, &mut findings)?;
+    table = open_table(cfg.state, "table")?;
+    fetched = only_fetched(cfg.state, &table)?;
     let row = table.get(name).or_else(|| fetched.get(name)).cloned().ok_or_else(|| format!("{name}: this state has stored or fetched no file of that name"))?;
     let held = index.floor(row.object);
     if findings.iter().any(|f| matches!(f, Finding::Stale { object, .. } | Finding::Gone { object, .. } if *object == row.object)) {
@@ -1161,6 +1165,17 @@ fn stored_after_all(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Cl
     Ok(Some(generation))
 }
 
+/// An upload whose answer this device did not hear, looked for in what a [`refresh`] found: if the node stored it,
+/// the table takes it, and it is no finding, because no other device did it. Every command that tells the owner
+/// what it found, or goes by the table, asks this first. The index is saved before.
+fn own_after_all(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: &Index<'_>, findings: &mut Vec<Finding>) -> Result<(), String> {
+    let Some(p) = pending(cfg.state) else { return Ok(()) };
+    if stored_after_all(shell, cfg, client, index, &p, &mut open_table(cfg.state, "table")?)?.is_some() {
+        findings.retain(|f| !matches!(f, Finding::New { object, .. } | Finding::Newer { object, .. } if *object == p.object));
+    }
+    Ok(())
+}
+
 /// Why a file is neither stored nor taken as it was.
 const DAMAGED: &str = "its bytes changed, and its size, date and change time did not: the disk may have damaged it, or the system did not record a change. Not stored: the node has it as it was. Move the file away and run `pull` for that one, or save it again to store it as it is now";
 
@@ -1180,12 +1195,9 @@ const EMPTY: [u8; 32] = [0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14, 0x9a, 0
 pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy: &mut dyn EntropySource) -> Result<Pushed, String> {
     let mut room = vec![(0u32, 0u64); ROOM];
     let mut index = open_index(cfg, &mut room)?;
-    let mut table = open_table(cfg.state, "table")?;
     let mut client = Client::new(cfg.namespace);
     let mut findings = refresh(shell, &mut client, &mut index)?;
-    if removal_done(cfg, &mut index, &mut findings)?.is_some() {
-        table = open_table(cfg.state, "table")?;
-    }
+    removal_done(cfg, &mut index, &mut findings)?;
     save_index(cfg, &index)?;
     // A newer epoch's key, if a member made one; a device that was revoked stops here.
     members::keep_up(shell, cfg, &mut client, &mut index)?;
@@ -1194,9 +1206,8 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
     if let Some((epoch, who)) = members::doubt(cfg.state) {
         return Err(format!("two different keys were handed out for epoch {epoch}, and nothing is stored under either. The envelope that differs from the key this device took is signed by the member {who}. A member finds which device handed out the wrong one (`hsp-sync members` on another device) and revokes it: the epoch that begins settles which key is kept"));
     }
-    if let Some(p) = pending(cfg.state) {
-        stored_after_all(shell, cfg, &mut client, &index, &p, &mut table)?;
-    }
+    own_after_all(shell, cfg, &mut client, &index, &mut findings)?;
+    let mut table = open_table(cfg.state, "table")?;
     // A name that is not text is not kept: then a file in the folder counts as this state's by its bytes alone.
     let home = same_name(folder).is_some_and(|p| stored_from(cfg.state) == Some(p));
     if let Some(path) = same_name(folder).filter(|_| !home) {
@@ -1819,6 +1830,7 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
     removal_done(cfg, &mut index, &mut findings)?;
     save_index(cfg, &index)?;
     members::keep_up(shell, cfg, &mut client, &mut index)?;
+    own_after_all(shell, cfg, &mut client, &index, &mut findings)?;
     let epochs = keys(cfg.state)?;
     files::folders(to).map_err(|e| format!("{}: {e}", to.display()))?;
     let partial = to.join(PARTIAL);
@@ -2445,7 +2457,8 @@ pub struct Verified {
 /// - It says what the node holds **now**. It is the owner's check that a backup can still be read, and it
 ///   costs a download of everything checked.
 /// - An object under a key this device does not hold is refused, not passed.
-/// - It changes the index (the listing is taken first, as every command does) and nothing else.
+/// - It changes the index (the listing is taken first, as every command does), and the table if the node stored an
+///   upload whose answer never came; nothing else.
 pub fn verify(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, only: Option<&str>, sample: Option<(usize, &mut dyn EntropySource)>) -> Result<Verified, String> {
     let mut room = vec![(0u32, 0u64); ROOM];
     let mut index = open_index(cfg, &mut room)?;
@@ -2454,6 +2467,7 @@ pub fn verify(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, only: Option<&str>, s
     removal_done(cfg, &mut index, &mut findings)?;
     save_index(cfg, &index)?;
     members::keep_up(shell, cfg, &mut client, &mut index)?;
+    own_after_all(shell, cfg, &mut client, &index, &mut findings)?;
     let epochs = keys(cfg.state)?;
     let (stored, fetched) = (open_table(cfg.state, "table")?, open_table(cfg.state, "fetched")?);
     let mut done = Verified::default();
