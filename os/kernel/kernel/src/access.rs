@@ -23,6 +23,7 @@ fn log() -> &'static mut Log {
 const WRONG_KEY: &str = "re-authentication failed";
 
 /// Answer one request and record it.
+#[optimize(size)]
 pub fn serve(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: impl FnOnce() -> Option<[u8; 16]>, scratch: &mut [u8]) -> Response {
     // before the answer: a logout ends the session it came with
     let session = if auth.check(req.session, now_ms) { mcauth::session_tag(req.session) } else { [0; 4] };

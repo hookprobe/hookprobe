@@ -305,9 +305,12 @@ pub fn submit(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<Ou
                 tbuf[i] = ch.to_ascii_lowercase();
             }
             let n = lower.len();
-            let now = crate::shield::decide(&tbuf[..n]).name();
+            let v = crate::shield::decide(&tbuf[..n]);
+            let now = v.name();
             let malicious = crate::ioc::domain_listed(&tbuf[..n]) || crate::shield::cat_malicious(crate::shield::category_of(&tbuf[..n]));
             let (after, sh) = match (kind, opc) {
+                (_, OP_SET) if crate::shield::before_rules(v) => (now, "Shield decides this name before the owner's rules"),
+                (Kind::ShieldBlock, OP_SET) if v == crate::shield::Verdict::AllowRule => (now, "signed allow list, or a temporary exception"),
                 (Kind::ShieldAllow, OP_SET) if malicious => (now, "confirmed malicious (threat-intel IOC or malware / phishing list)"),
                 (Kind::ShieldAllow, OP_SET) => ("allow-rule", ""),
                 (Kind::ShieldBlock, OP_SET) => ("blocked", ""),
@@ -496,6 +499,31 @@ fn asker_kind(a: &Asker) -> AskerKind {
         return AskerKind::Device(l.mac);
     }
     if crate::actions::on_mgmt_path(u32::from_be_bytes(a.peer)) { AskerKind::Management } else { AskerKind::Unknown }
+}
+
+fn asker_json(k: AskerKind, w: &mut crate::mcstate::JsonBuf) {
+    match k {
+        AskerKind::Device(m) => {
+            w.raw("{\"path\":\"device\",\"mac\":");
+            mac_json(w, &m);
+            w.raw("}");
+        }
+        AskerKind::Management => w.raw("{\"path\":\"management\",\"mac\":null}"),
+        AskerKind::Unknown => w.raw("{\"path\":\"unknown\",\"mac\":null}"),
+    }
+}
+
+/// The answer to a write of an owner rule. A dry run also says who is asking (as `/api/new-devices` does), so that the
+/// page can warn an owner who is about to restrict the device in their own hand.
+pub fn render_outcome(o: &Outcome, a: &Asker, w: &mut crate::mcstate::JsonBuf) {
+    use core::fmt::Write;
+    let _ = write!(w, "{{\"ok\":true,\"seq\":{},\"dry_run\":{},\"before\":\"{}\",\"after\":\"{}\",\"shadowed_by\":", o.seq, o.seq == 0, o.before, o.after);
+    if o.shadowed_by.is_empty() { w.raw("null") } else { w.string(o.shadowed_by) }
+    if o.seq == 0 {
+        w.raw(",\"asker\":");
+        asker_json(asker_kind(a), w);
+    }
+    w.raw("}");
 }
 
 const APPROVE_MAX: usize = arch_aarch64::dhcpd::LEASES;
@@ -717,15 +745,7 @@ fn mac_json(w: &mut crate::mcstate::JsonBuf, m: &[u8; 6]) {
 pub fn render_new_dev(o: &NewDev, body: &[u8], a: &Asker, w: &mut crate::mcstate::JsonBuf) {
     use core::fmt::Write;
     let _ = write!(w, "{{\"ok\":true,\"dry_run\":{},\"seq\":{},\"before\":\"{}\",\"after\":\"{}\",\"approvals\":{},\"asker\":", o.dry, o.seq, o.before.name(), o.after.name(), o.approvals);
-    match o.asker {
-        AskerKind::Device(m) => {
-            w.raw("{\"path\":\"device\",\"mac\":");
-            mac_json(w, &m);
-            w.raw("}");
-        }
-        AskerKind::Management => w.raw("{\"path\":\"management\",\"mac\":null}"),
-        AskerKind::Unknown => w.raw("{\"path\":\"unknown\",\"mac\":null}"),
-    }
+    asker_json(o.asker, w);
     if !o.dry {
         w.raw("}");
         return;
@@ -1583,14 +1603,35 @@ pub fn selftest() -> bool {
     let la_unconfirmed = submit(&good, &buf[..n], &mut auth).is_err();
     let n = fill(&mut buf, &["op=remove&kind=lan_access&target=02:00:00:00:00:51&value=192.168.1.50:631&reason=done", k, "&seq=19"]);
     let la_remove = submit(&good, &buf[..n], &mut auth).is_ok() && !crate::lanaccess::table().allows(&m51, &printer, 631, crate::lanaccess::now_ms());
+    // a name Shield decides before the rules: the preview says that nothing changes
+    let mut same = true;
+    let good = Ctx { now_ms: good.now_ms + 61_000, ..good }; // a session may write 20 times a minute, and the rows above did
+    for (kind, name, seq) in [("shield_allow", "dns.google", "20"), ("shield_block", "dns.google", "21"), ("shield_allow", "use-application-dns.net", "22"), ("shield_block", "mask.icloud.com", "23")] {
+        let n = fill(&mut buf, &["op=set&kind=", kind, "&target=", name, "&reason=preview&dry_run=1&seq=", seq]);
+        same &= submit(&good, &buf[..n], &mut auth).is_ok_and(|o| o.seq == 0 && o.after == o.before && o.shadowed_by.starts_with("Shield decides"));
+    }
+    let n = fill(&mut buf, &["op=set&kind=shield_block&target=games.example&reason=preview&dry_run=1&seq=24"]);
+    let o = submit(&good, &buf[..n], &mut auth);
+    same &= o.is_ok_and(|o| o.after == "blocked" && o.shadowed_by.is_empty());
+    // a dry run says who asks: the device with a lease, or an address nobody has
+    let me = arch_aarch64::dhcpd::Lease { used: true, mac: m51, ip: [10, 99, 0, 51], expires: 100, ..arch_aarch64::dhcpd::LEASE0 };
+    let says = |peer: [u8; 4], o: Outcome, want: &str| {
+        let mut jb = [0u8; 400];
+        let mut w = crate::mcstate::JsonBuf::new(&mut jb);
+        render_outcome(&o, &Asker { peer, leases: core::slice::from_ref(&me), lease_now: 1 }, &mut w);
+        let n = w.len;
+        core::str::from_utf8(&jb[..n]).is_ok_and(|s| s.contains("\"asker\":") == !want.is_empty() && s.contains(want) && s.ends_with('}'))
+    };
+    let asks = o.is_ok_and(|o| says([10, 99, 0, 51], o, "\"asker\":{\"path\":\"device\",\"mac\":\"02:00:00:00:00:51\"}")
+        && says([10, 99, 0, 52], o, "\"path\":\"unknown\"") && says([10, 99, 0, 51], Outcome { seq: 7, ..o }, ""));
     let lan_access = la_dry && la_tmp && la_always && la_public && la_broad && la_unconfirmed && la_remove;
     *crate::lanaccess::table() = la0;
     oj::clear();
-    let pass = set && unconfirmed && reauth && dry && bad_mac && replay && bad_origin && revoke_all && lan_access;
+    let pass = set && unconfirmed && reauth && dry && bad_mac && replay && bad_origin && revoke_all && lan_access && same && asks;
     arch_aarch64::_print(format_args!(
-        " [P-ownerapi] {} — ADR 0055 owner-rules API: permanent set (re-auth + permanent=true) lands in the journal={} unconfirmed set refused={} wrong owner key refused={} dry run previews without writing={} broadcast MAC refused={} replayed seq refused={} foreign Origin refused={} revoke-all (re-auth, then no owner rule left)={} A-01 lan_access (preview / temporary in force / always / public refused / too broad refused / needs expires or permanent / remove)={}/{}/{}/{}/{}/{}/{}\n",
+        " [P-ownerapi] {} — ADR 0055 owner-rules API: permanent set (re-auth + permanent=true) lands in the journal={} unconfirmed set refused={} wrong owner key refused={} dry run previews without writing={} broadcast MAC refused={} replayed seq refused={} foreign Origin refused={} revoke-all (re-auth, then no owner rule left)={} A-01 lan_access (preview / temporary in force / always / public refused / too broad refused / needs expires or permanent / remove)={}/{}/{}/{}/{}/{}/{} a name Shield decides first is previewed unchanged={} a dry run says who asks={}\n",
         if pass { "PASS" } else { "FAIL" }, set, unconfirmed, reauth, dry, bad_mac, replay, bad_origin, revoke_all,
-        la_dry, la_tmp, la_always, la_public, la_broad, la_unconfirmed, la_remove
+        la_dry, la_tmp, la_always, la_public, la_broad, la_unconfirmed, la_remove, same, asks
     ));
     pass
 }

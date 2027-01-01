@@ -19,18 +19,23 @@
  *   P0 / P1  -> board power off / on               -> "OK power=<0|1>"
  *   B0 / B1  -> release / assert nRPIBOOT          -> "OK rpiboot=<0|1>"
  *   C<n>     -> power-cycle, n x 100 ms off (1..100) -> "OK cycled"
+ *   V        -> the Nano's own supply, read against its 1.1 V reference (+-10 %) -> "OK supply=<mV>"
  *   anything else -> "ERR <reason>"
  * On boot it prints "HQRELAY1 ready".
  *
  * Most relay modules sold for Arduino are ACTIVE-LOW (IN pulled LOW = coil energised).
  * Build with -DACTIVE_LOW=0 for an active-high module.
  *
+ * With an ACTIVE-LOW module no pin is ever driven high: energise = output LOW, release = input without a pull-up, and
+ * the module's own pull-up holds its input. The Nano is a 5 V part; the module's inputs switch at a lower level and
+ * its coils have their own 5 V supply. (An active-high module needs a high level, so there the pins are still driven.)
+ *
  * -DBOOT_DIRECT=1 (bench 2026-12-01: the IN2 relay coil would not pull in reliably): D3 drives nRPIBOOT DIRECTLY
  * through a 330 ohm series resistor, as an OPEN-DRAIN output. Assert = output LOW (nRPIBOOT pulled to GND, ~9 mA);
  * release = input with NO pull-up (high-Z; the CM5's own pull-up holds the line at ~3.1 V). D3 is NEVER driven high:
  * the Nano is a 5 V part and a high D3 would push current into the CM5's 3.3 V I/O, and back-power an unpowered
  * CM5 through its protection diodes. At reset the pin is high-Z, so a resetting/unplugged Nano = normal boot.
- * ACTIVE_LOW still applies to D2 (the POWER relay) only.
+ * ACTIVE_LOW still applies to D2 (the POWER relay) only. With an ACTIVE-LOW module both builds do the same on D3.
  */
 #include <avr/interrupt.h>
 #include <avr/io.h>
@@ -66,11 +71,19 @@ static uint32_t now(void) {
 }
 
 static void drive(uint8_t pin, uint8_t energise) {
-    uint8_t high = ACTIVE_LOW ? !energise : energise;
-    if (high)
+#if ACTIVE_LOW
+    PORTD &= ~(1 << pin); /* never a high level, and no pull-up as an input */
+    if (energise)
+        DDRD |= (1 << pin); /* output LOW */
+    else
+        DDRD &= ~(1 << pin); /* input, high-Z: released */
+#else
+    if (energise)
         PORTD |= (1 << pin);
     else
         PORTD &= ~(1 << pin);
+    DDRD |= (1 << pin);
+#endif
 }
 
 static void set_power(uint8_t on) {
@@ -138,6 +151,24 @@ static void putu(uint32_t v) {
 
 static void line_end(void) { puts_("\r\n"); }
 
+/* A pin that is driven high carries this voltage. No pin changes: the ADC reads the chip's own reference. */
+static uint16_t supply_mv(void) {
+    uint32_t sum = 0;
+    ADMUX = (1 << REFS0) | 0x0E; /* reference = supply, input = 1.1 V bandgap */
+    ADCSRA = (1 << ADEN) | 7;    /* /128 */
+    wait_ms(5);
+    for (uint8_t i = 0; i < 17; i++) {
+        ADCSRA |= (1 << ADSC);
+        while (ADCSRA & (1 << ADSC)) {
+        }
+        uint16_t v = ADC;
+        if (i)
+            sum += v; /* the first one after a change of input is not used */
+    }
+    ADCSRA = 0;
+    return sum ? (uint16_t)(1100UL * 1023UL * 16UL / sum) : 0;
+}
+
 static void handle(const char *c, uint8_t n) {
     if (n == 1 && c[0] == '?') {
         puts_("HQRELAY1 power=");
@@ -146,6 +177,9 @@ static void handle(const char *c, uint8_t n) {
         put(rpiboot ? '1' : '0');
         puts_(" up=");
         putu(now() / 1000);
+    } else if (n == 1 && c[0] == 'V') {
+        puts_("OK supply=");
+        putu(supply_mv());
     } else if (n == 2 && c[0] == 'P' && (c[1] == '0' || c[1] == '1')) {
         set_power(c[1] == '1');
         puts_("OK power=");
@@ -180,13 +214,6 @@ static void handle(const char *c, uint8_t n) {
 
 int main(void) {
     /* Safe state before anything else: both coils de-energised. */
-#if BOOT_DIRECT
-    PORTD &= ~(1 << PIN_BOOT);
-    DDRD &= ~(1 << PIN_BOOT); /* D3 stays high-Z (released) */
-    DDRD |= (1 << PIN_POWER);
-#else
-    DDRD |= (1 << PIN_POWER) | (1 << PIN_BOOT);
-#endif
     DDRB |= (1 << PB5);
     drive(PIN_POWER, 0);
     boot_line(0);

@@ -1537,7 +1537,11 @@ fn behavioral_verdict(rule_id: u16, src: u32, axis: u32) -> Verdict {
 }
 
 fn behavioral_verdict_at(rule_id: u16, src: u32, axis: u32, now: u64) -> Verdict {
-    let v = verdict::decide(FindingClass::Behavioral, DecideCtx::for_src(src));
+    behavioral_said(rule_id, src, axis, now, verdict::decide(FindingClass::Behavioral, DecideCtx::for_src(src)))
+}
+
+/// The event of a behavioral rule, which says `v`: what was decided about the frame.
+fn behavioral_said(rule_id: u16, src: u32, axis: u32, now: u64, v: Verdict) -> Verdict {
     // A11 corroboration (SEVERITY only): record this behavioral axis; a source corroborated
     // across >= K axes is stamped CRITICAL for the SOC. `v` stays `Observe` — behavioral is
     // observe-only by construction, and corroboration NEVER changes the wire verdict.
@@ -1573,9 +1577,15 @@ pub fn tls_ioc_verdict(src: u32) {
 }
 
 /// Rule 126 — TLS to a Shield-blocked name: DNS protection was bypassed (DoH / hard-coded IP / stale
-/// answer). Observe-only; enforcing on SNI would be a separate policy decision.
-pub fn tls_bypass_verdict(src: u32) {
-    let _ = behavioral_verdict(RULE_TLS_BYPASS, src, crate::corroboration::AXIS_DNS); // audit D9: a DNS bypass is the DNS axis
+/// answer). The rule itself decides nothing. `refused`: the device's Shield refused this hello (`ja4::record`), and the
+/// event says so instead of "observed".
+pub fn tls_bypass_verdict(src: u32, refused: bool) {
+    let axis = crate::corroboration::AXIS_DNS; // audit D9: a DNS bypass is the DNS axis
+    if refused {
+        behavioral_said(RULE_TLS_BYPASS, src, axis, crate::behavioral::now_secs(), Verdict::FrameDrop);
+    } else {
+        let _ = behavioral_verdict(RULE_TLS_BYPASS, src, axis);
+    }
 }
 
 /// Rule 124 brute force — a connection ATTEMPT (SYN-only) to an admin service; fires (observe-only) once per

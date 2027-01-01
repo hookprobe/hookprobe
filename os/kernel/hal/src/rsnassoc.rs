@@ -317,9 +317,27 @@ pub fn leave_predates_reload(reloaded_ms: u64, now_ms: u64) -> bool {
 /// sends the "not authenticated" (reason 6) that makes one of the two Pi radios log in again: that one stayed away in 6 of 6
 /// runs (metal 2026-12-29). So each station is told once, at the first sign that it is coming back.
 pub struct Returning {
-    e: [([u8; 6], [u8; 16], u8); FwPmksa::MAX],
+    e: [Back; FwPmksa::MAX],
     n: usize,
     since_ms: u64,
+}
+#[derive(Clone, Copy)]
+struct Back {
+    sta: [u8; 6],
+    pmkid: [u8; 16],
+    /// "not associated" (reason 7) sent to it since `from_ms`: the first of them, or the last thing done for it
+    n7: u8,
+    from_ms: u64,
+    told: bool,
+}
+const BACK0: Back = Back { sta: [0; 6], pmkid: [0; 16], n7: 0, from_ms: 0, told: false };
+/// What to do for a station that is on its way back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Do {
+    /// Tell the firmware that it is authenticated; its saved login is this one.
+    Tell([u8; 16]),
+    /// Tell the station to log in again (reason 6). It was told about, and is still not back.
+    SendAway,
 }
 /// The first sign of a station after a reload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -332,6 +350,9 @@ pub enum Sign {
 /// So many "not associated" (reason 7) stand for a station that ignores them: the other Pi radio got 57 to 214 in each of 5
 /// reloads and never a reason 6. The one that heeds reason 6 got it after 5 to 8 of them.
 pub const IGNORED: u8 = 16;
+/// ... and only when they went on for this long. A busy station gets 16 of them before the reason 6 it heeds; told about by
+/// then, the firmware never sent it one, and the station believed itself connected for over a minute (metal 2026-12-31).
+pub const IGNORED_MS: u64 = 1_200;
 
 impl Default for Returning {
     fn default() -> Self {
@@ -340,20 +361,21 @@ impl Default for Returning {
 }
 impl Returning {
     pub const fn none() -> Self {
-        Returning { e: [([0; 6], [0; 16], 0); FwPmksa::MAX], n: 0, since_ms: 0 }
+        Returning { e: [BACK0; FwPmksa::MAX], n: 0, since_ms: 0 }
     }
     /// The firmware was reloaded at `now_ms`; `known` holds the logins that are still good.
     pub fn after_reload(known: &FwPmksa, now_ms: u64) -> Self {
         let mut r = Self::none();
         for ((m, p), o) in known.entries().zip(r.e.iter_mut()) {
-            *o = (*m, *p, 0);
+            *o = Back { sta: *m, pmkid: *p, ..BACK0 };
             r.n += 1;
         }
         r.since_ms = now_ms;
         r
     }
-    /// `Some(PMKID)`: tell the firmware now. At most once for each station, and only within [`RELOAD_LEAVE_MS`].
-    pub fn sign(&mut self, sta: &[u8; 6], sign: Sign, now_ms: u64) -> Option<[u8; 16]> {
+    /// What to do now, if anything. Only within [`RELOAD_LEAVE_MS`]. A station is told about once, and again only after it
+    /// was sent away by us: then the firmware has forgotten what it was told.
+    pub fn sign(&mut self, sta: &[u8; 6], sign: Sign, now_ms: u64) -> Option<Do> {
         if self.n == 0 {
             return None;
         }
@@ -361,26 +383,28 @@ impl Returning {
             self.n = 0;
             return None;
         }
-        let i = self.e[..self.n].iter().position(|e| e.0 == *sta)?;
+        let e = self.e[..self.n].iter_mut().find(|e| e.sta == *sta)?;
         let now = match sign {
-            Sign::Login | Sign::SentAway(6) => true,
+            Sign::Login | Sign::SentAway(6) => !e.told,
             Sign::SentAway(7) => {
-                self.e[i].2 += 1;
-                self.e[i].2 >= IGNORED
+                if e.n7 == 0 {
+                    e.from_ms = now_ms;
+                }
+                e.n7 = e.n7.saturating_add(1);
+                e.n7 >= IGNORED && now_ms.saturating_sub(e.from_ms) >= IGNORED_MS
             }
             Sign::SentAway(_) => false,
         };
         if !now {
             return None;
         }
-        let id = self.e[i].1;
-        self.n -= 1;
-        self.e[i] = self.e[self.n];
-        Some(id)
+        e.n7 = 0;
+        e.told = !e.told;
+        Some(if e.told { Do::Tell(e.pmkid) } else { Do::SendAway })
     }
-    /// This station is handled another way: it logs in anew, or its login was revoked.
+    /// This station is back, or handled another way: it logs in anew, or its login was revoked.
     pub fn drop(&mut self, sta: &[u8; 6]) {
-        if let Some(i) = self.e[..self.n].iter().position(|e| e.0 == *sta) {
+        if let Some(i) = self.e[..self.n].iter().position(|e| e.sta == *sta) {
             self.n -= 1;
             self.e[i] = self.e[self.n];
         }
@@ -745,12 +769,20 @@ fn pmksa_list_selftest() -> bool {
     let mut k = FwPmksa::new();
     k.put(&x, &[0x1a; 16]);
     k.put(&y, &[0x2a; 16]);
+    let (tx, ty) = (Some(Do::Tell([0x1a; 16])), Some(Do::Tell([0x2a; 16])));
     let mut r = Returning::after_reload(&k, 1000);
     ok &= (0..8).all(|_| r.sign(&x, Sign::SentAway(7), 1100).is_none());
-    ok &= r.sign(&x, Sign::SentAway(6), 1101) == Some([0x1a; 16]) && r.sign(&x, Sign::SentAway(6), 1102).is_none() && r.sign(&x, Sign::Login, 1103).is_none();
-    ok &= (1..IGNORED).all(|_| r.sign(&y, Sign::SentAway(7), 1200).is_none()) && r.sign(&y, Sign::SentAway(7), 1200) == Some([0x2a; 16]) && r.sign(&y, Sign::Login, 1201).is_none();
+    ok &= r.sign(&x, Sign::SentAway(6), 1101) == tx && r.sign(&x, Sign::SentAway(6), 1102).is_none() && r.sign(&x, Sign::Login, 1103).is_none();
+    // a busy station: many "not associated" in a short time are not yet a station that ignores them; its reason 6 comes
+    ok &= (0..200u64).all(|i| r.sign(&y, Sign::SentAway(7), 1200 + i * 5).is_none()) && r.sign(&y, Sign::SentAway(6), 2250) == ty;
+    // few of them over a long time are not enough either; both together are
     let mut r = Returning::after_reload(&k, 1000);
-    ok &= r.sign(&y, Sign::SentAway(3), 1001).is_none() && r.sign(&y, Sign::Login, 1002) == Some([0x2a; 16]) && r.sign(&z, Sign::Login, 1003).is_none();
+    ok &= (1..IGNORED as u64).all(|i| r.sign(&y, Sign::SentAway(7), 1000 + i * 200).is_none()) && r.sign(&y, Sign::SentAway(7), 4200) == ty;
+    // told about and still not back: it is sent away once, then told about again at its login
+    ok &= (0..IGNORED_MS / 10).all(|i| r.sign(&y, Sign::SentAway(7), 4210 + i * 10).is_none());
+    ok &= r.sign(&y, Sign::SentAway(7), 4210 + IGNORED_MS) == Some(Do::SendAway) && r.sign(&y, Sign::Login, 5600) == ty && r.sign(&y, Sign::Login, 5601).is_none();
+    let mut r = Returning::after_reload(&k, 1000);
+    ok &= r.sign(&y, Sign::SentAway(3), 1001).is_none() && r.sign(&y, Sign::Login, 1002) == ty && r.sign(&z, Sign::Login, 1003).is_none();
     r.drop(&x);
     ok &= r.sign(&x, Sign::Login, 1004).is_none();
     let mut r = Returning::after_reload(&k, 1000);

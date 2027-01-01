@@ -651,12 +651,7 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
         let (leases, lease_now) = st.lease_table();
         let own = leases.iter().find(|l| l.used && l.ip == req.peer && l.expires > lease_now).is_some_and(|l| crate::ownerapi::removes(req.body, &l.mac));
         return match if own { Err("this is the device you are using") } else { crate::ownerapi::submit(&c, req.body, auth) } {
-            Ok(o) => json(scratch, |w| {
-                use core::fmt::Write;
-                let _ = write!(w, "{{\"ok\":true,\"seq\":{},\"dry_run\":{},\"before\":\"{}\",\"after\":\"{}\",\"shadowed_by\":", o.seq, o.seq == 0, o.before, o.after);
-                if o.shadowed_by.is_empty() { w.raw("null") } else { w.string(o.shadowed_by) }
-                w.raw("}");
-            }),
+            Ok(o) => json(scratch, |w| crate::ownerapi::render_outcome(&o, &crate::ownerapi::Asker { peer: req.peer, leases, lease_now }, w)),
             Err(why) => json(scratch, |w| {
                 use core::fmt::Write;
                 let _ = write!(w, "{{\"ok\":false,\"refused\":\"{}\"}}", why);

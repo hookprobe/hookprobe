@@ -946,6 +946,7 @@ pub fn install_dhcp() {
 /// parser (a query; an answer with a CNAME chain), and a server fault is contained: the server resets, the message
 /// reads as unparseable, and the next message parses again.
 #[cfg(feature = "mctls")]
+#[optimize(size)]
 pub fn selftest() -> bool {
     use crate::dnswire::{parse_query, walk_answers, WALK0};
     // query: id 0x1234, RD, 1 question "ads.example.com" A, EDNS OPT

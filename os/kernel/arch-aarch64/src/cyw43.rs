@@ -4846,21 +4846,34 @@ pub fn ap_pmksa_restore() -> (usize, i32) {
     }
     (known.len(), fw_pmksa_set())
 }
-/// An event of `sta` after a reload: its first sign of coming back tells the firmware that it is authenticated.
+/// An event of `sta` after a reload: its first sign of coming back tells the firmware that it is authenticated. A station
+/// that is not back after that is told to log in again, by us: the firmware no longer does it.
 #[cfg(feature = "wpa3")]
-fn ap_returning(sta: &[u8; 6], et: u32, reason: u32) {
-    use hal::rsnassoc::Sign;
+fn ap_returning(sta: &[u8; 6], et: u32, status: u32, reason: u32) {
+    use hal::rsnassoc::{Do, Sign};
     let sign = match et {
         WLC_E_AUTH_IND => Sign::Login,
         WLC_E_DEAUTH => Sign::SentAway(reason),
+        WLC_E_ASSOC_IND | WLC_E_REASSOC_IND if status == 0 => return unsafe { (*core::ptr::addr_of_mut!(RETURNING)).drop(sta) },
         _ => return,
     };
-    let Some(id) = (unsafe { (*core::ptr::addr_of_mut!(RETURNING)).sign(sta, sign, ms_now()) }) else { return };
+    let now = ms_now();
+    let Some(what) = (unsafe { (*core::ptr::addr_of_mut!(RETURNING)).sign(sta, sign, now) }) else { return };
+    let after = now.saturating_sub(unsafe { PMKID_RESTORED_MS });
     let t0 = ticks();
-    let a = auth_status_say(sta, 0, &id, 0);
-    let ms = ticks_to_ms(ticks().wrapping_sub(t0));
-    crate::_print(format_args!(" [WIFI-HEAL] {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} told to the new firmware as authenticated at its first sign {:?}: taken={} in {} ms\n",
-        sta[0], sta[1], sta[2], sta[3], sta[4], sta[5], sign, a.took.is_some(), ms));
+    let ms = |t0| ticks_to_ms(ticks().wrapping_sub(t0));
+    match what {
+        Do::Tell(id) => {
+            let a = auth_status_say(sta, 0, &id, 0);
+            crate::_print(format_args!(" [WIFI-HEAL] {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} told to the new firmware as authenticated at its first sign {:?}, {} ms after the reload: taken={} in {} ms\n",
+                sta[0], sta[1], sta[2], sta[3], sta[4], sta[5], sign, after, a.took.is_some(), ms(t0)));
+        }
+        Do::SendAway => {
+            let d = ap_deauth(sta, 6);
+            crate::_print(format_args!(" [WIFI-HEAL] {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} still not back {} ms after the reload: told to log in again, via={} bcme={} gone={} in {} ms\n",
+                sta[0], sta[1], sta[2], sta[3], sta[4], sta[5], after, d.via, d.bcme, d.gone, ms(t0)));
+        }
+    }
 }
 /// Drop `sta`'s PMKSA from the firmware (the others stay). Done when its SAE 4-way keyed (hypothesis from metal
 /// batches 45/46: a station that did SAE and returns with plain WPA2-PSK is refused at association, status 38, while
@@ -6166,7 +6179,7 @@ pub fn ap_poll(rx: &mut [u8], force: bool) -> ApEvent {
                     return ApEvent::Other;
                 }
                 let rs = rx.get(ev + 36..ev + 40).map_or(0, |b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
-                ap_returning(&sta, et, rs);
+                ap_returning(&sta, et, st, rs);
                 sae_watch_event(et, st, rs, &sta);
             }
             if (et == WLC_E_ASSOC_IND || et == WLC_E_REASSOC_IND) && st == 0 {
@@ -6273,7 +6286,7 @@ pub fn ap_handle_data_into(eth: &[u8], our_mac: &[u8; 6], our_ip: &[u8; 4], pool
         }
         1 => {
             out.discovers += 1;
-            let ip = match out.alloc_for(&cmac, pool_base) {
+            let ip = match out.alloc_asked(&cmac, pool_base, &req_ip) {
                 Some(ip) => ip,
                 None => return (b'F', 0), // pool exhausted: stay silent (client retries)
             };
@@ -6282,7 +6295,7 @@ pub fn ap_handle_data_into(eth: &[u8], our_mac: &[u8; 6], our_ip: &[u8; 4], pool
         }
         3 => {
             out.requests += 1;
-            let ip = match out.alloc_for(&cmac, pool_base) {
+            let ip = match out.alloc_asked(&cmac, pool_base, &req_ip) {
                 Some(ip) => ip,
                 None => return (b'F', 0),
             };
