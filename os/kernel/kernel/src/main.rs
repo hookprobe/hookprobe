@@ -4868,6 +4868,10 @@ fn cm5_p10_probe() {
                         let crash_at = now() + 120 * freq;
                         #[cfg(feature = "wdtest")]
                         let hang_at = now() + 300 * freq;
+                        // From here on no message waits for the serial line: one that came just after the 5 s report stood still until the
+                        // report was out, and the radio and all traffic with it (metal 2027-01-01: 539 ms at the first network time).
+                        #[cfg(feature = "conring")]
+                        arch_aarch64::console_defer::begin();
                         loop {
                             rtwdog::pet(now(), freq);
                             #[cfg(feature = "ctdudect")]
@@ -5844,17 +5848,10 @@ fn cm5_p10_probe() {
                                         }
                                     }
                                     if act == b'K' {
-                                        // Metal 2026-12-06 (1 h): a lease line printed directly while the status block was
-                                        // still in the console ring wrote the ring out first and held the loop 300-480 ms
-                                        // (3 of the hour's 5 long gaps). A lease is routine: it goes through the ring too.
-                                        #[cfg(feature = "conring")]
-                                        arch_aarch64::console_defer::begin();
                                         kprint!(" [P11-AP3] PASS — client {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} leased {}.{}.{}.{} (DORA {}/{}/{}/{}, leases={}, arp_replies={}) — WPA2 AP live\n",
                                             dh.client_mac[0], dh.client_mac[1], dh.client_mac[2], dh.client_mac[3], dh.client_mac[4], dh.client_mac[5],
                                             dh.leased_ip[0], dh.leased_ip[1], dh.leased_ip[2], dh.leased_ip[3],
                                             dh.discovers, dh.offers_tx, dh.requests, dh.acks_tx, dh.active(), dh.arp_replies);
-                                        #[cfg(feature = "conring")]
-                                        arch_aarch64::console_defer::end();
                                     } else if act == 0 && apcore::station_relay(frame, &dh, cyw43::now_secs(), &mut |f: &[u8]| lan_send!(f)) {
                                         // G10 station-to-station (discovery relay / IPv6 relay / proxy-ARP): G0 step 3c
                                         // L-02: an mDNS question for the device's own names is answered here (the relay above
@@ -6515,7 +6512,6 @@ fn cm5_p10_probe() {
                                         #[cfg(feature = "conring")]
                                         {
                                             let (bytes, full) = arch_aarch64::console_defer::stats();
-                                            arch_aarch64::console_defer::begin();
                                             kprint!("   [CONSOLE] deferred: {} B through the ring since boot, ring full {}x (each a wait, should stay 0)\n", bytes, full);
                                         }
                                         {
@@ -6865,8 +6861,6 @@ fn cm5_p10_probe() {
                                                 nst.frag_fwd as u64, nst.out_frag_drop as u64,
                                             ]);
                                         }
-                                        #[cfg(feature = "conring")]
-                                        arch_aarch64::console_defer::end();
                                         last_beat = t;
                                     }
                                     #[cfg(not(feature = "idle-deep"))]
