@@ -316,10 +316,11 @@ impl Doors {
             if !why.is_the_package() {
                 return;
             }
-            match clouddisk::website_writing() {
-                Some((store, mut disk)) if store.failed(&mut disk) == Ok(true) => kprint!(" [SITE] back to the one before it\n"),
-                _ => return,
+            let Some((store, mut disk)) = clouddisk::website_writing() else { return };
+            if store.failed(&mut disk) != Ok(true) {
+                return;
             }
+            kprint!(" [SITE] back to the one before it\n");
         }
     }
 }
