@@ -111,15 +111,15 @@ pub fn excursion_fp(a: &El0As, entry: usize, sp: usize, budget_us: u64) -> crate
 }
 
 // ---- [P-el0-as]: the isolation, checked with the MMU ----
-const REG_MAX: usize = 12;
+const REG_MAX: usize = if cfg!(feature = "visitors") { 24 } else { 12 };
 static mut REG: [Option<(&'static str, usize, El0As)>; REG_MAX] = [None; REG_MAX];
 
 /// Record a loaded server (its name, a VA it has mapped, its address space) for the isolation check.
 pub fn register(name: &'static str, probe_va: usize, a: El0As) {
     let reg = unsafe { &mut *core::ptr::addr_of_mut!(REG) }; #[cfg(feature = "kr3")] reg_seen();
     if let Some(slot) = reg.iter_mut().find(|s| s.is_none()) {
-        *slot = Some((name, probe_va, a));
-    }
+        *slot = Some((name, probe_va, a)); #[cfg(feature = "visitors")] return;
+    } #[cfg(feature = "visitors")] arch_aarch64::_print(format_args!(" [P-el0-as] FAIL: no row for {}, so its isolation is not checked ({} is the most)\n", name, REG_MAX));
 }
 
 /// The physical page `va` translates to for an EL0 read under `ttbr0` (`AT S1E0R` → PAR_EL1), None when it does

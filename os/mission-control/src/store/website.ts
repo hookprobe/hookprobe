@@ -19,6 +19,8 @@ export interface WebsiteView {
   shown: null | { generation: number; names: string[] };
   coming: null | { generation: number; checking: boolean; size?: number; received?: number };
   last: null | { generation: number; shown: boolean; why: string | null };
+  /** TLS servers that answer visitors now, and how many visitors there is room for when all of them run. */
+  servers?: { running: number; places: number };
 }
 
 export const [websiteView, setWebsiteView] = createSignal<WebsiteView | null>(null);

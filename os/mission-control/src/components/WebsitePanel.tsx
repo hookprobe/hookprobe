@@ -42,6 +42,7 @@ const WebsitePanel: Component = () => {
           <p class="pcard-kpi" style={{ 'font-size': '20px' }}>Generation {s().generation}</p>
           <For each={s().names}>{(n) => <span class="prow"><span>{n}</span></span>}</For>
         </>)}</Show>
+        <Show when={v()!.shown && v()!.servers}>{(s) => <p class="l0-card-sub" style={{ margin: 0 }}>{s().running === 0 ? 'No visitor is answered now. The usual reason: the website has no certificate yet. The console of the machine says which one it is.' : `Room for ${s().places} visitors at a time. TLS servers running for them: ${s().running}.`}</p>}</Show>
       </div>
       <div class="pcard" aria-label="Next website">
         <p class="l0-label">Bring the next one</p>

@@ -154,10 +154,10 @@ behind them lie a table and two halves of 32 MiB.
 
 **Visitors and the owner** (software factory and kernel session, 2027-01-01; features `visitors`, `mcserve/doors.rs`). Both come to port 443 of the same address.
 
-- **A connection comes in at one of 20 doors.** Its first message says in clear which website it wants. A name from the signed package: a visitor. Any other name or none: Mission Control, which takes
+- **A connection comes in at one of 80 doors.** Its first message says in clear which website it wants. A name from the signed package: a visitor. Any other name or none: Mission Control, which takes
   the connection over unread. After that a request for the other side's name gets 421, in both directions.
-- **They share no limit but the doors.** Visitors have a TLS server of their own, a second process from the same image with its own memory, and 8 places. A fault or a flood there ends no session of the
-  owner. One address has at most 8 doors that wait, and all visitors together have 8, so 4 are left for somebody else. When all are taken, the connection that has said nothing for
+- **They share no limit but the doors.** Visitors have TLS servers of their own, processes from the same image, each with its own memory and 8 places. There are up to 8 of them, so 64 visitors at a time; one starts when
+  the places before it are taken, and is not given back. A fault in one ends the sessions of its 8 visitors and none of the owner's. One address has at most 8 doors that wait, so 8 are left for somebody else. When all are taken, the connection that has said nothing for
   longest is closed, after one second at the earliest, and before all others one that has not even answered heqk's first packet: such a sender's address can be invented, so one sender is enough to take
   many doors. That can still make the owner wait for some seconds. **The network rules of the machine are part of the protection:** in front of a proxy, only the proxy's addresses may reach port 443.
 - **Slow visitors give way.** Who takes less than 8 KiB a second of an answer falls behind; 30 s behind is the end, and 5 s if somebody waits for the place.
@@ -169,7 +169,6 @@ behind them lie a table and two halves of 32 MiB.
 - **The request is read in a process without network, disk and system calls** (`el0-pages`), and no byte that goes to a visitor comes from it. It says six numbers: a status, which page, how far the
   request went. The kernel writes the answer from the front that it has proven. Whoever takes the process over can show other visitors a wrong page of this website, and no word of their own.
 - **Behind a proxy all visitors have the same few addresses.** So there is one limit for new visitors together (64 at once, 32 a second), and none for each.
-- Not built with it: more than 8 visitors at the same time.
 
 **The owner brings a new website** (software factory and kernel session, 2027-01-01; `kernel/src/siteapi.rs`, `/api/site`). Over Mission Control, without a restart.
 
@@ -192,7 +191,7 @@ behind them lie a table and two halves of 32 MiB.
 **How it is proven,** on the model, every night (`cloud-image.yml`). `disk-gate.sh`: a new system disk with the same data disk has the same secret; no data disk, two of them, and places for data on
 the system disk give no secret and write nothing; a data disk that comes 1.5 s later is found (QEMU stands still while it is plugged in). `cert-gate.sh`: an empty disk is laid out on the right word only, `sgdisk` finds no fault with the table,
 one that was begun is finished, and after a new system disk HTTPS answers with the same key and certificate. With `SITE=1`: the website and Mission Control
-each answer under their own name only, and ten websites one after the other leave no page and no address space behind, the website has its own certificate before anybody sees it, neither 8 visitors who ask nothing nor 40 silent connections keep the owner out, and 8 visitors who take a page of 1 MiB slowly do not keep the ninth out. The owner brings the next website over HTTPS and it is shown without a restart; one signed with another key, one with another number
+each answer under their own name only, and ten websites one after the other leave no page and no address space behind, the website has its own certificate before anybody sees it, neither 64 visitors who ask nothing nor 40 silent connections keep the owner out, and 8 visitors who take a page of 1 MiB slowly do not make the next one wait, and 64 of them not for long. The owner brings the next website over HTTPS and it is shown without a restart; one signed with another key, one with another number
 and one with a changed letter are refused and the old one stays; after a restart the new one is there. Not shown there: doors for a second address, because the emulator gives every connection the same one. Host tests in `hal`: a cut after every write and in every order that the
 disk may choose. **The data disk of another machine is not noticed:** it brings that machine's identity with it, which is what makes moving possible (D4).
 

@@ -61,10 +61,6 @@ impl TlsHost {
         self.init_blob[36..36 + certificate.len()].copy_from_slice(certificate);
         self.init_len = 36 + certificate.len();
         self.init();
-        #[cfg(feature = "visitors")]
-        if self.key == WEBSITE {
-            unsafe { ANEW = true }; // also if it is refused: its sessions are gone
-        }
         if !self.ready {
             (self.init_blob, self.init_len) = (was, was_len);
             self.init();
@@ -75,6 +71,24 @@ impl TlsHost {
         }
         true
     }
+}
+
+/// The same for the side that `h` belongs to. The website has several servers, and they all answer with one certificate.
+fn serve_everywhere(h: &mut TlsHost, certificate: &[u8]) -> bool {
+    let took = h.serve(certificate);
+    #[cfg(feature = "visitors")]
+    if h.key == WEBSITE {
+        unsafe { ANEW |= 1 }; // also if it is refused: its sessions are gone
+        if took {
+            for n in 1..HOUSES {
+                if let Some(other) = place(n).and_then(|s| s.as_mut()) {
+                    other.ready = other.serve(certificate); // never again with the one before
+                    unsafe { ANEW |= 1 << n };
+                }
+            }
+        }
+    }
+    took
 }
 
 /// The SHA-256 of the certificate as OpenSSL and browsers show it, its names and its last day.
@@ -126,6 +140,16 @@ pub(super) fn website_at_start(h: &mut TlsHost) {
         Some(_) => kprint!(" [CERT] WARNING the website's certificate on the disk is not for its key, or it is damaged: not used, and nobody sees the website\n"),
         None => kprint!(" [CERT] the website has no certificate yet, so nobody sees it. To get one, {}\n", HOW_WEBSITE),
     }
+}
+
+/// Another server for visitors, with what the first one has.
+#[cfg(feature = "visitors")]
+pub(super) fn as_the_first(h: &mut TlsHost, n: usize) {
+    if let Some(first) = place(0).and_then(|s| s.as_ref()).filter(|f| f.ready) {
+        (h.init_blob, h.init_len) = (first.init_blob, first.init_len);
+        h.init();
+    }
+    kprint!(" [SITE] {} visitors at a time from now on{}\n", (n + 1) * SLOTS, if h.ready { "" } else { ": NO, this TLS server did not take the certificate" });
 }
 
 /// The one whose key a pasted certificate is for, and the certificate.
@@ -225,7 +249,7 @@ fn act(got: Got) {
                 kprint!("\n [CERT] refused: this is not a whole certificate for this machine's key. Nothing was changed\n");
                 return;
             };
-            if !h.serve(certificate) {
+            if !serve_everywhere(h, certificate) {
                 kprint!("\n [CERT] refused by the HTTPS server ({} bytes; {} is the most). Nothing was changed\n", certificate.len(), MOST);
             } else if crate::clouddisk::keep_certificate(h.places(), certificate) {
                 tell(if side!(h) == 0 { "taken and kept" } else { "taken and kept for the website" }, certificate);

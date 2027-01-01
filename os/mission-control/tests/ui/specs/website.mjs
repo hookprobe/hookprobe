@@ -42,11 +42,12 @@ export default async function (t) {
   await go('/admin/identity', 1200);
   ok(!(await vis(nav)), 'a device without a public website shows nothing of it');
 
-  site = { available: true, most: 33554432, shown: { generation: 3, names: ['www.example.org', 'example.org'] }, coming: null, last: null };
+  site = { available: true, most: 33554432, shown: { generation: 3, names: ['www.example.org', 'example.org'] }, coming: null, last: null, servers: { running: 2, places: 64 } };
   key = 'the device password';
   await go('/admin/identity', 1200);
   await nav.click();
   ok(await vis(page.locator('text=Generation 3').first()) && await vis(page.locator('text=www.example.org')), 'what visitors see now: its generation and its names');
+  ok(await vis(page.locator('text=Room for 64 visitors at a time. TLS servers running for them: 2.')), 'how many visitors there is room for, and how many servers run');
   const input = page.locator('input[type=file]'), button = page.locator('button:has-text("Upload and show")').first();
   await input.setInputFiles({ name: 'a.zip', mimeType: 'application/zip', buffer: Buffer.alloc(9000) });
   ok(await seen(page.locator('text=This file is not a signed website.'), 5000) && await button.isDisabled(), 'another file is not sent');
