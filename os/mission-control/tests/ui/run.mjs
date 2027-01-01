@@ -46,11 +46,22 @@ async function run(name) {
   page.setDefaultTimeout(6000);
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  const open = new Set();   // requests without an answer yet; the event stream never ends, so it does not count
+  page.on('request', (r) => { if (r.resourceType() !== 'eventsource') open.add(r); });
+  for (const e of ['requestfinished', 'requestfailed']) page.on(e, (r) => open.delete(r));
+  page.on('framenavigated', (f) => { if (f === page.mainFrame()) open.clear(); });
   const t = {
     page, base, at: '', device,
     ok(cond, msg) { if (cond) { passes++; say(`  PASS  ${name}: ${msg}`); } else { fails++; say(`  FAIL  ${name}: ${msg}`); } },
     deviceOk(cond, msg) { if (device || strict) t.ok(cond, msg); else { skips++; say(`  SKIP  ${name}: ${msg} (python3 has no cryptography)`); } },
-    async go(path, settle = 900) { await page.goto(base + path, { waitUntil: 'load' }); await page.waitForTimeout(settle); },
+    // `settle` counts from the moment the page runs, and answers that are still on their way are waited for. Counted from
+    // `load` alone, a busy CI runner needed longer than the fixed time, and a good page failed (main, 2027-01-01).
+    async go(path, settle = 900) {
+      await page.goto(base + path, { waitUntil: 'load' });
+      await page.waitForFunction(() => !document.querySelector('astro-island[ssr]'), null, { timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(settle);
+      for (let i = 0; i < 50 && open.size; i++) await page.waitForTimeout(100);
+    },
     async shot(file, full = false) { if (shots) await page.screenshot({ path: join(shots, `${name}-${file}.png`), fullPage: full }); },
     async vis(loc) { return loc.first().isVisible().catch(() => false); },
     // vis() that WAITS (up to `timeout` ms) — for results that arrive after slow work, e.g. a 600 000-iteration
