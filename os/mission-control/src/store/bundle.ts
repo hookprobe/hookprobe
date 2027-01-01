@@ -43,12 +43,16 @@ export function wifiBlock(): string {
   return '';
 }
 
-/** The Wi-Fi in force, password blank (the device never serves it). */
+/**
+ * The Wi-Fi in force, password blank (the device never serves it). The channel is the one in the signed settings, or Auto:
+ * `/api/network` reports the channel the radio is on, and a signed `channel` holds the access point there for good
+ * (`fixed` in the kernel's ari.rs), so the number of the moment must not become the owner's choice.
+ */
 export function wifiNow(): WifiForm {
   const c = configView();
   if (c?.sections?.wifi?.present && c.wifi_keys) return wifiFormFrom(c.wifi_keys);
   const w = networkView()?.wifi;
-  return { ssid: w?.ssid ?? '', psk: '', security: w && /wpa3/i.test(w.security) ? 'wpa3-transition' : 'wpa2', channel: w?.channel ? String(w.channel) : 'auto', maxClients: '' };
+  return { ssid: w?.ssid ?? '', psk: '', security: w && /wpa3/i.test(w.security) ? 'wpa3-transition' : 'wpa2', channel: 'auto', maxClients: '' };
 }
 
 /** The internet section in force carries a PPPoE password, which must be typed again to re-send it. */
