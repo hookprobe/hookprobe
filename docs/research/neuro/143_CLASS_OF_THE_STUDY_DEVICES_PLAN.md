@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # 143: Which class do the 27 study devices get? (plan, 2027-01-01)
 
-**Status:** read and counted once on 2027-01-01 (section 8). Of the 27 devices none starts as single-purpose at the moment the kernel asks, and one does after everything it said. Sections 1 to 7 are the plan as it stood before the read. The read runs once, after this plan and the program are on main and the data register has the look.
+**Status:** read and counted once on 2027-01-01 (section 8). Of the 27 devices none starts as single-purpose at the moment the kernel asks, and one does after everything it said. Sections 1 to 7 are the plan as it stood before the read.
 
 ## 1. Why
 
@@ -47,7 +47,7 @@ This is a new question to recordings that many studies have used. It tests no ru
 
 - Few judged: the three counters and rule 128 would, as the lists stand, be silent for most of the very devices their studies passed on. The list of categories per device then shows which words a widening would have to take in.
 - Many judged: the mismatch of doc 142 matters less for devices of this kind than the code suggests.
-- Either way it is **27 devices from 2016 to 2019**. Newer devices announce themselves differently, and the tables were written from newer fingerprints. It says nothing about computers, phones or televisions, and nothing about how many devices a real home has of each kind.
+- Either way it is **27 devices recorded from September 2016 to April 2017**. Newer devices announce themselves differently, and the tables were written from newer fingerprints. It says nothing about computers, phones or televisions, and nothing about how many devices a real home has of each kind.
 - The recordings may start after a device's first DHCP request; a device without one gets its answer from its address prefix and its announcements only, and is named.
 
 ## 6. Program
@@ -100,7 +100,7 @@ No device was "nothing seen", none reached the limit of kept frames (the most ke
 
 **What it says**
 
-- **As the lists stand, rule 128 and the three bench counters would judge none of the 27 devices their studies passed on**, at the moment the kernel decides. The one device that becomes single-purpose later, the printer, does so by announcements that come after that moment; the kernel asks once and keeps the answer.
+- **As the lists stand, rule 128 and the three bench counters would judge none of these 27 devices** at the moment the kernel decides; the counters' studies (docs 122 to 124) passed on them. The one device that becomes single-purpose later, the printer, does so by announcements that come after that moment; the kernel asks once and keeps the answer.
 - Two causes add up. The first is doc 142's: the words do not fit (`health`, `bridge`, `network`, `smart_home`, `voice_assistant` are not on the list). The second is new here: **thirteen devices get no category at all, and six get a wrong one** (four cameras and a photo frame as `voice_assistant`, a speaker as `gaming`).
 - **Where the wrong ones come from** (the data session looked this up in the saved table at its recount; the two entries are checked in the source): nine devices send the same DHCP option 55 list, `1,3,6,12,15,28,42`, and all nine name a common small DHCP program in their vendor class. It is that program's list, not a product's. The table calls it a "Google Nest Mini", `voice_assistant`, confidence 96 (`fpdb.rs`). Six of the nine get that answer; it is right for one, and there only in the category. The other three are kept from it by their address prefix. The speaker sends `1,28,2,3,15,6,12`, which the table calls a "Steam Deck", `gaming`, 92.
 
@@ -108,7 +108,7 @@ No device was "nothing seen", none reached the limit of kept frames (the most ke
 
 - For 14 of the 27 the recording holds no DHCP request before the kernel's moment: the recording began after the device had joined. For them the first row is the recording's beginning, not the device's first day. The second row (their first request in the recording) and the third do not depend on that, and give 0 and 1.
 - **The recount is equal, and only half independent.** The data session read the recordings with its own program (they are pcapng) and got the same four answers, the same "request before the moment", and the same frame and announcement counts for all 27 devices. The class came from the kernel's own code in both counts, so that part was not checked a second way; the kernel's files were the same at both commits.
-- 27 devices of one laboratory, 2016 to 2019. The fingerprint tables were written from newer devices. Nothing here speaks for computers, phones or televisions, and no rule was tested.
+- 27 devices of one laboratory, recorded from 2016-09-22 to 2017-04-13 (203 days). The fingerprint tables were written from newer devices. Nothing here speaks for computers, phones or televisions, and no rule was tested.
 - Not modelled: the 16 services that turn a device general; a REQUEST the kernel would refuse. A late renewal sent as a broadcast counts as "the kernel asks" here and not in the kernel; the data session's count leaves such frames out and the answers are equal, so no device turns on it.
 
 **Prediction:** at most 5 and at most 9 (for the second and third answer). Both held, from far below.
@@ -118,6 +118,6 @@ No device was "nothing seen", none reached the limit of kept frames (the most ke
 Nothing is changed in the kernel by this document. Two proposals, each needing its own decision:
 
 1. **A DHCP option list that a generic DHCP program sends should not name a product.** The two entries above would have to go, or yield when the vendor class names such a program. Which other entries are of that kind can be looked up in the saved table after an entry in the register; that is a question of the table's upkeep, and the kernel session's to decide.
-2. **What an unknown device counts as.** Today it is general, so nothing opens the single-purpose rules for it. Judging unknown devices would open them for most of these 27, and for every computer and phone the identification does not recognise, where the rules were never tested. That is a rule question and needs its own plan, and a rule drawn from these 27 devices needs a test on other devices.
+2. **What an unknown device counts as.** Today it is general, so nothing opens the single-purpose rules for it. Judging devices without a category would open them for 19 of these 27 at the moment the kernel asks, for 15 with the DHCP requests alone and for 13 after everything they said, and for every computer and phone the identification does not recognise, where the rules were never tested. That is a rule question and needs its own plan, and a rule drawn from these 27 devices needs a test on other devices.
 
 Together with docs 140 and 142: the counters work in the kernel's packet path, and they are silent in a home because no class opens them.
