@@ -1,6 +1,6 @@
 # Follow the packet: audit, gaps and proposal
 
-- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: nineteen passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375, #3378, #3388, #3401, #3404, #3418, #3422, #3433, #3443), and the twentieth is the pass of 2026-12-31 on the connection of a detection's frame. Nothing in `os/kernel` or `os/neuro` is changed.
+- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: twenty passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375, #3378, #3388, #3401, #3404, #3418, #3422, #3433, #3443, #3452), and the twenty-first is the pass of 2027-01-01 on the device's name beside an address on Detect and on the incident page. Nothing in `os/kernel` or `os/neuro` is changed.
 - **Date:** 2026-12-29. Written against `main` at `e76ad0221`.
 - **Governs:** the "Follow the packet" page (`/investigate/trace`). It extends [ADR 0089](../adr/0089-evidence-graph-and-service-contracts.md) and does not replace any part of it.
 - **Kernel work:** asked for separately in [follow-the-packet-kernel-request.md](follow-the-packet-kernel-request.md).
@@ -588,14 +588,41 @@ built that into the network history card in a pull request of its own (#3449), a
 number of its connection (a flow id) is not in the answer, so no join here can be more than Inferred. Not tried on a device:
 only an access point lists connections, and QEMU is none, so the join is tested with mocked answers.
 
+**Twenty-first pass, 2027-01-01:** the two pages that lead to the trace page name a device by the trace page's rule. Detect and
+the incident page showed an address and nothing else, while the trace page, My Network and Shield had the device's name. Read in `mcstate.rs` first:
+
+- An incident is every detection that the device keeps from one address, whatever its age (`incident_of`). After a restart the
+  addresses are given out anew and the older detections are listed again, so one incident can hold records of two devices.
+- Its time is that of the newest detection (`render_incident`), so it moves with each new one.
+- `evidence` counts its detections, and `related_events` names the newest ten. The list of detections says how many rows it
+  wrote and no total, and it can come cut (`render_detections`).
+
+| Where | Before | Now |
+|---|---|---|
+| Detect, a card | `10.99.0.7 → 203.0.113.9:23` | `laptop · 10.99.0.7 → 203.0.113.9:23` when the device had the address at the time of the detection. The address alone for a detection older than the lease, for a source on the internet and where no row has a name |
+| The incident page, header and Case card | `10.99.0.7` | `laptop · 10.99.0.7`, only when the lease of the address covers the oldest detection of the incident |
+| An incident with a detection from before the lease | Nothing said | The address alone, and "Whether all of these were one device is not known: the address got a new lease after the oldest of them." |
+| The page holds fewer detections than the device counts for the incident | Nothing said | The address alone, and nothing about a new lease: the oldest is not known to the page |
+| The incident's time | "opened 19:02", and it moved with every new detection | "newest detection at 19:02" for a heqk incident |
+
+The address always stays beside the name: any device can send any name, and the address is what the gateway itself saw. The
+name is the one of `store/deviceNames.ts`, written as text. Both pages read `/api/devices` once when they open, the list alone.
+Detect reads it again when a newer detection has come, at most every 30 s, so a device that joined later gets its name, also
+when its detection is the first one the page shows. A list that could not be read takes no name away.
+
+What it does not do. The incident queue, Home, the timeline and Observe's list of detections still show the address alone.
+Shield has a function of its own with the same words, left as it is. A device that uses IPv6 only is still "Device" and its
+hardware address. Not tried on a device.
+
 **Changed outside the new files:** `obsLive.refetch` takes an optional row limit (default as before) and
 `detectLive` exports its read. Since the thirteenth pass `detectLive` reads the list for the stream only when the stream names something
 new, for every page that uses it, and `timing.ts` has the function that tells. Since the fourteenth pass the Observe page writes no port
 for a ping and keeps its rows through a reading. Since the fifteenth the Detect page keeps its cards through a reading, with
 `store/rowKeys.ts`, which is new. Since the sixteenth the trace page reads `/api/lan-access`, which Protect read before it. Since the
 seventeenth My Network, Observe, the story and Protect's card of refused connections take the name of a device from
-`store/deviceNames.ts`, that card counts packets and links to the journey, and `store/routes.ts` holds the id of a refusal. No API,
-ontology, kernel or `os/neuro` change.
+`store/deviceNames.ts`, that card counts packets and links to the journey, and `store/routes.ts` holds the id of a refusal. Since the
+twenty-first Detect and the incident page read `/api/devices` (`obsLive.readDevices`, the list alone) and take a device's name from
+`store/deviceNames.ts`, and the Case card takes its asset from the page. No API, ontology, kernel or `os/neuro` change.
 
 **Checks run on 2026-12-29 and 2026-12-30**
 
@@ -650,19 +677,23 @@ has 6 more checks, 14 in all. Against the code before, 4 of the 6 fail: a detect
 source, and the linked evidence put the name of the device that has the address now on links from before its lease, without a
 word about it. Alone the spec passed 8 times of 8, four at once.
 
-Twentieth pass, on the build host before its pull request, on `main` with the kernel side's change (#3441): 952 browser checks
-passed; 10 more need a Python package that is missing there and run in CI. 158 unit tests passed; the two new ones read lines
-of that change. The new spec `follow-the-packet-frame.mjs` has 9 checks. Against the code before,
+Twentieth pass (#3452): 964 browser checks and 25 live checks passed in CI, on the first run. 158 unit tests passed; the two
+new ones read lines of the kernel side's change (#3441). The new spec `follow-the-packet-frame.mjs` has 9 checks. Against the code before,
 6 of the 9 fail: the detection was joined to the connection that began last and not to the one of its port, a detection with
 TCP and no port was joined all the same, and the record's protocol and port were not shown. Alone the spec passed 8 times of
 8, four at once.
+
+Twenty-first pass, on the build host before its pull request: 1,010 browser checks passed; 10 more need a Python package that is
+missing there and run in CI. 162 unit tests passed. The new spec `device-names-on-records.mjs` has 18 checks. Against the code
+before, 10 of the 18 fail: no card and no incident had a name, the device list was not read, the incident's time was called
+"opened", and nothing was said about a new lease. Alone the spec passed 8 times of 8, four at once.
 
 The live spec passes, 10 of 10, on a stand-in that answers and speaks like the kernel source; CI runs it against heqk on a pull request. No check here or in
 CI has a graph that holds a connection or a question: QEMU feeds it none. So the rows of the sixth, seventh and eighth pass, and the reading of
 `feed.since_s`, are tested with mocked answers only. That `/api/graph` carries `feed.since_s` on heqk is checked by the kernel's own test
 (`mc-e2e.sh`). The two readers of the ninth pass are tested against answers written from the kernel side's description, not against its code.
 
-The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162, the ninth 73 and the tenth 187. The eleventh and the twelfth change no page code; the thirteenth adds 103, the fourteenth 221, the fifteenth 241, the sixteenth 1,137, the seventeenth 451, the eighteenth 162, the nineteenth 381 and the twentieth 392. The size of the shipping image with them has not been
+The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162, the ninth 73 and the tenth 187. The eleventh and the twelfth change no page code; the thirteenth adds 103, the fourteenth 221, the fifteenth 241, the sixteenth 1,137, the seventeenth 451, the eighteenth 162, the nineteenth 381, the twentieth 392 and the twenty-first 395. The size of the shipping image with them has not been
 measured here; the kernel build in CI checks it against its limit. **The trace page has not been tried on a CM5.** The network
 history card has, on the incident page, by HomePods: it answered on five of five incidents (#3343).
 
@@ -672,6 +703,7 @@ history card has, on the incident page, by HomePods: it answered on five of five
    kernel side. K2, `truncated`, `now_s` and part 3 of K8 are built there (#3441) and read by the twentieth pass. K7,
    `GET /api/graph/users`, is built there too, and the network history card reads it (#3449).
 2. The trace page on a CM5, with the operator.
+3. The incident queue, Home, the timeline and Observe's list of detections show an address without the device's name.
 
 Decided by the brand rules, and open to change by the operator: a block is grey (the request asked for red), and demo data
 carries both "DEMO DATA" and "simulated data".

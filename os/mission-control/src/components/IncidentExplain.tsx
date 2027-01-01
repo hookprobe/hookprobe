@@ -37,6 +37,8 @@ interface Props {
   dets: DetectionRowX[];
   timeline: IncidentTimelineEvent[];
   sample: boolean;
+  /** The Case card's asset, when the page knows more than the address (the device's name: store/deviceNames.ts). */
+  asset?: string;
 }
 
 /** The always-visible case summary. */
@@ -46,7 +48,7 @@ export const CaseCard: Component<Props> = (p) => {
   const rows = (): [string, string][] => [
     ['Priority', p.d.priority || '—'],
     ['Action', t()?.action ?? 'Recorded'],
-    ['Asset', sourceText(p.d.device_ip) || '—'],
+    ['Asset', p.asset || sourceText(p.d.device_ip) || '—'],
     ['Confidence', `${confidencePct(p.d.explanation.confidence)}%`],
     ['Evidence', `${p.d.explanation.evidence} item${p.d.explanation.evidence === 1 ? '' : 's'} · ${ev().recordId ? (ev().verified === true ? 'seal verified' : ev().verified === false ? 'seal FAILED' : 'sealed') : 'sealed on device'}`],
     ['Status', p.d.status || '—'],

@@ -13,7 +13,7 @@
  * whole plan card, which covered the story on phones) jumps to it. Story steps and graph nodes open
  * the Evidence tab at their item.
  */
-import { type Component, For, Show, createEffect, createSignal, onMount } from 'solid-js';
+import { type Component, For, Show, createEffect, createMemo, createSignal, onMount } from 'solid-js';
 import { substrate, setCopilotOpen, setCopilotQuery } from '../store/mock';
 import { healthChecked } from '../store/health';
 import { promptAndRun } from '../store/actions';
@@ -37,6 +37,8 @@ import DigDeeper from './DigDeeper';
 import { CaseCard, IncidentDeep, SAMPLE_INCIDENT, SAMPLE_DETECTIONS } from './IncidentExplain';
 import { DeviceExplanation } from './DeviceExplanation';
 import { detections, startDetectLive } from '../store/detectLive';
+import { INCIDENT_NEW_LEASE, incidentSource } from '../store/deviceNames';
+import { devices, readDevices } from '../store/obsLive';
 import { confidencePct, parseIncident } from '../store/explain';
 import OwnerLabel from './OwnerLabel';
 import NetworkHistory from './NetworkHistory';
@@ -89,6 +91,7 @@ const IncidentApp: Component = () => {
 
   onMount(() => {
     startDetectLive(); // the related detections: trigger source and attack path
+    void readDevices(); // the name beside the address
     setId(incidentIdFromLocation(location));
     setResolved(true);
   });
@@ -117,6 +120,13 @@ const IncidentApp: Component = () => {
   /** The record with its optional extensions (explain.ts), or the labelled sample in preview. */
   const xd = () => (sample() ? SAMPLE_INCIDENT : parseIncident(d()));
   const xdets = () => (sample() ? SAMPLE_DETECTIONS : detections());
+  /** heqk gives an incident the time of its newest detection (`render_incident`, mcstate.rs), so that time moves: it is not when the incident was opened. */
+  const timeWord = () => (d()?.id.startsWith('inc:heqk:') ? 'newest detection at' : 'opened');
+  /** Whose incident it is: the device's name with the address, only when its lease covers every detection of the incident. */
+  const source = createMemo(() => {
+    const i = d();
+    return i ? incidentSource(devices(), i.device_ip, detections().filter((x) => x.src_ip === i.device_ip).map((x) => x.ts), i.explanation.evidence) : null;
+  });
 
   const title = () => (sample() ? SAMPLE.title : d()?.title ?? (id() ?? 'Incident'));
   const priority = () => (sample() ? SAMPLE.priority : d()?.priority ?? '');
@@ -149,8 +159,9 @@ const IncidentApp: Component = () => {
               </div>
               <p class="pro-sub">
                 {sample() ? `Sample data · ${SAMPLE.device_ip} · ATT&CK T1071 Application Layer Protocol · opened ${formatTime(CAMERA.isolated)}`
-                  : d() ? `${sourceText(d()!.device_ip)} · ${d()!.explanation.related_events.length} related detection${d()!.explanation.related_events.length === 1 ? '' : 's'} · opened ${formatTime(d()!.ts)}` : ''}
+                  : d() ? `${source()!.text} · ${d()!.explanation.related_events.length} related detection${d()!.explanation.related_events.length === 1 ? '' : 's'} · ${timeWord()} ${formatTime(d()!.ts)}` : ''}
               </p>
+              <Show when={!sample() && source()?.newLease}><p class="pro-sub" data-new-lease>{INCIDENT_NEW_LEASE}</p></Show>
             </div>
             <div class="l0-head-actions">
               <Show when={!sample() && d()?.id.startsWith('inc:heqk:')}>
@@ -262,7 +273,7 @@ const IncidentApp: Component = () => {
               </section>
 
               <aside class="inc-side" aria-label="Decision">
-                <Show when={xd()}><CaseCard d={xd()!} dets={xdets()} timeline={sample() ? [] : timelineEvents()} sample={sample()} /></Show>
+                <Show when={xd()}><CaseCard d={xd()!} dets={xdets()} timeline={sample() ? [] : timelineEvents()} sample={sample()} asset={sample() ? undefined : source()?.text} /></Show>
                 {/* Mounted anew when preview turns into a device (or back), so its state never mixes the two. */}
                 <Show when={xd()}>
                   <Show when={sample()} fallback={<DeviceExplanation incidentId={xd()!.id} sample={false} />}>
