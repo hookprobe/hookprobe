@@ -219,21 +219,28 @@ fn lengths_admission_and_the_matrix_form() {
     }
 }
 
-/// NEON where this host has it.
-fn neon() -> Option<Simd> {
+/// The NEON sets this host has.
+fn neon() -> Vec<Simd> {
+    #[allow(unused_mut)]
+    let mut sets = vec![];
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    {
+        // SAFETY: every AArch64 host has NEON, and FP/SIMD is on in a hosted process.
+        sets.push(unsafe { Simd::neon() });
+    }
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     if std::arch::is_aarch64_feature_detected!("dotprod") {
         // SAFETY: the host has NEON and DotProd, and FP/SIMD is on in a hosted process.
-        return Some(unsafe { Simd::neon_dot() });
+        sets.push(unsafe { Simd::neon_dot() });
     }
-    None
+    sets
 }
 
 #[test]
 fn the_selected_kernels_give_the_reference_bit_for_bit() {
     // With Simd::SCALAR this checks the dispatching forms against the reference; on a host with NEON + DotProd
     // it also checks the NEON kernels. Random bytes: every nibble, bit pair, 6-bit scale and minimum occurs.
-    let sets: Vec<Simd> = [Some(Simd::SCALAR), neon()].into_iter().flatten().collect();
+    let sets: Vec<Simd> = [vec![Simd::SCALAR], neon()].concat();
     println!("kernels: {:?}", sets.iter().map(|s| s.name()).collect::<Vec<_>>());
     let mut r = Rng(0x6e656f6e);
     let mut checked = 0usize;

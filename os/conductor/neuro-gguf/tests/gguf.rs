@@ -1115,9 +1115,9 @@ mod container {
         assert!(want.iter().any(|t| *t != want[0]), "the weights decide the answer");
         assert_eq!(answer(&packed_bundle, Simd::SCALAR, None), want, "the packed layout computes the same numbers");
         #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-        if std::arch::is_aarch64_feature_detected!("dotprod") {
-            // SAFETY: the host has NEON and DotProd, and FP/SIMD is on in a hosted process.
-            let neon = unsafe { Simd::neon_dot() };
+        // SAFETY: every AArch64 host has NEON, the second set is asked for only where the host has DotProd, and FP/SIMD
+        // is on in a hosted process.
+        for neon in [Some(unsafe { Simd::neon() }), std::arch::is_aarch64_feature_detected!("dotprod").then(|| unsafe { Simd::neon_dot() })].into_iter().flatten() {
             assert_eq!(answer(&unpacked, neon, None), want, "NEON on the file's own layout");
             assert_eq!(answer(&packed_bundle, neon, None), want, "NEON on the packed layout");
         }

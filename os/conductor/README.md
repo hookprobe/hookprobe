@@ -59,6 +59,31 @@ instructions, so the scalar kernels ran: one static aarch64 Linux binary built f
 So the same signed model gives the same bytes on the build host (Apple M-series, NEON and scalar), on the CM5
 (Cortex-A76 under heqk, NEON) and on a Cortex-A72 under Linux (scalar). The times say nothing about the CM5.
 
+## Cores without the dot-product instructions (2027-01-01)
+
+That run was slow because the engine had two kernel sets: scalar, and NEON with the dot-product extension (SDOT). Cortex-A72 and
+A53 have NEON without SDOT: the Pi 4, and both NanoPi boards in `appliance/`. They now have a set of their own, `Simd::neon()`,
+path 1 of a job. The vector code is written once and built twice; only the multiply-and-add differs (`neuro-kernels/src/dot.rs`):
+SMULL, SMLAL and SADALP in place of SDOT. `conductor_engine_entry::path::for_core` picks the set from the core's own two ID
+registers, never from the name of a board.
+
+The explainer's file with the cheaper product (packed on the spot with a throwaway key), one window of 515 tokens, 178 answer
+tokens, one core of the build Mac, which has SDOT and can run all three sets:
+
+| Set | Prompt | An answer token, median | Whole job |
+|---|---|---|---|
+| Scalar, what those cores ran until now | 94.6 s | 178.2 ms | 130.9 s |
+| **NEON without SDOT** | 17.3 s | 60.8 ms | 27.8 s |
+| NEON with SDOT | 13.4 s | 47.1 ms | 22.1 s |
+
+- The three answers are the same bytes.
+- **No time has been measured on an A72 or an A53.** The Mac says that the new set is several times faster than scalar there, not
+  how long a job takes on a NanoPi. That needs a run on a board.
+- `neon-proof` passes with no operating system on an emulated Cortex-A76, A72 and A53; the last two stop at the first SDOT they meet.
+- The path with SDOT is unchanged in what it computes, and no slower on the Mac within the noise of four alternating runs.
+- The engine program grows by 20,480 bytes, 353,464 to 373,944, because it carries both sets.
+- **On heqk this waits for the kernel's side** (KR-17 in `KERNEL_REQUESTS.md`): its engine worker accepts scalar and SDOT only.
+
 ## On the device (CM5, as of 2026-12-04)
 
 Measured by HomePods on a 4 GiB CM5 (A76 at 2.4 GHz), bench images; evidence in `docs/design/metal-evidence/`.
@@ -739,7 +764,7 @@ the kernel `GEMV_Q4_I8`.
 | Host: 200 random Q4 layers (with padding rows and columns) × 10 inputs match a reference on the unpacked matrix; unpadded shapes and negative multipliers refused | pass |
 | **Bare metal, emulated Cortex-A76** (`neon-proof`, no OS): NEON + DotProd kernel identical to the scalar reference on 20,000 groups (42,251,520 MACs), edge values included | pass |
 | Bare metal, through the engine: a packaged 64×256 Q4 layer, 2,000 runs, scalar output == NEON output | pass |
-| The same binary on a CPU without DotProd (emulated Cortex-A57) reads the ID register and refuses | pass |
+| The same binary on a CPU without DotProd (emulated Cortex-A57) reads the ID register and refuses (since 2027-01-01 it runs the set without SDOT instead: Cortex-A72 and A53) | pass |
 | Softfloat device build (`el0-engine`): NEON module not compiled, 0 FP/SIMD instructions, `.text` 10,084 B | pass |
 
 The NEON path exists only in hard-float builds (`aarch64-unknown-none`) and is reached only through a token

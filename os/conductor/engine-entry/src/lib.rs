@@ -70,8 +70,25 @@ pub mod code {
 /// Kernel sets, numbered as `heqk_worker::job::path`.
 pub mod path {
     pub const SCALAR: u32 = 0;
+    /// NEON without the dot-product extension, for cores that do not have it (Cortex-A72, A53). The same answers.
+    pub const NEON: u32 = 1;
     /// NEON with the dot-product extension. The caller has checked that the core has it.
     pub const SDOT: u32 = 2;
+
+    /// The fastest kernel set a core can run, from its own `ID_AA64PFR0_EL1` and `ID_AA64ISAR0_EL1`. The choice follows
+    /// what the core says it has, never which board it is on. The answers do not depend on it. [`SCALAR`] for a build
+    /// of this crate that has no NEON kernels, whatever the core says.
+    pub const fn for_core(pfr0: u64, isar0: u64) -> u32 {
+        let (simd, dot) = ((pfr0 >> 20) & 0xF, (isar0 >> 44) & 0xF);
+        if !cfg!(all(target_arch = "aarch64", target_feature = "neon")) || simd == 0xF {
+            SCALAR
+        } else if dot == 0 {
+            NEON
+        } else {
+            SDOT
+        }
+    }
+
     /// A flag, added to a kernel set: the cheaper matrix product (`neuro_kernels::kqf`), whose answers are
     /// not the exact product's. **Which product a model runs under is the model's, not the caller's:** the
     /// executive sets this flag exactly when the model's signed header carries
@@ -568,7 +585,8 @@ pub struct InferArgs {
 /// - `model` and `window` are readable for their lengths; `arena` and `result` are writable for theirs; no two of
 ///   the four regions overlap, and nothing else reads or writes `arena` or `result` during the call.
 /// - `progress`, `cancel` and `value` point to live words; `cancel` holds 0 or 1.
-/// - With `path::SDOT`, the calling core has FP/SIMD enabled and the dot-product extension.
+/// - With `path::NEON` or `path::SDOT`, the calling core has FP/SIMD enabled; with `path::SDOT` also the dot-product
+///   extension.
 pub unsafe extern "C" fn engine_infer(args: *const InferArgs) -> u32 {
     if args.is_null() {
         return refused(code::NULL);
@@ -664,6 +682,24 @@ pub unsafe extern "C" fn engine_helper_lost(mate: *const Mate) -> u32 {
     status::OK
 }
 
+/// The kernels a path without its flags names; `None` for one this build does not have (a softfloat AArch64 build, which
+/// is what heqk's servers are, has the scalar ones only).
+///
+/// # Safety
+/// The calling core has FP/SIMD enabled for every path but `SCALAR`, and the dot-product extension for `SDOT`.
+unsafe fn kernel_set(path: u32) -> Option<Simd> {
+    match path {
+        path::SCALAR => Some(Simd::SCALAR),
+        // SAFETY: the caller's promise.
+        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+        path::NEON => Some(unsafe { Simd::neon() }),
+        // SAFETY: the caller's promise.
+        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+        path::SDOT => Some(unsafe { Simd::neon_dot() }),
+        _ => None,
+    }
+}
+
 /// # Safety
 /// As [`engine_infer`], with no null pointer in `g`.
 unsafe fn over_pointers(g: &InferArgs, kept: Option<&mut Kept>, mate: Option<&Mate>) -> (u32, u64) {
@@ -674,20 +710,12 @@ unsafe fn over_pointers(g: &InferArgs, kept: Option<&mut Kept>, mate: Option<&Ma
     // The flags are taken off; what is left must be a kernel set.
     let flags = g.path & (path::COARSE | path::LONE2 | path::AHEAD_MASK | path::BATCH1);
     let (coarse, lone_parts) = (flags & path::COARSE != 0, if flags & path::LONE2 != 0 { 2 } else { 0 });
-    let simd = match g.path & !flags {
-        path::SCALAR => Simd::SCALAR,
-        // SAFETY: the caller's last promise.
-        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))] // as neuro_kernels gates Simd::neon_dot: a softfloat aarch64 build has no SIMD path
-        path::SDOT => {
-            let s = unsafe { Simd::neon_dot() }.ahead(path::ahead_bytes(g.path));
-            if g.path & path::BATCH1 != 0 {
-                s.batch_only()
-            } else {
-                s
-            }
-        }
-        _ => return (refused(code::KERNELS), 0),
-    };
+    // SAFETY: the caller's last promise.
+    let Some(simd) = (unsafe { kernel_set(g.path & !flags) }) else { return (refused(code::KERNELS), 0) };
+    let mut simd = simd.ahead(path::ahead_bytes(g.path));
+    if g.path & path::BATCH1 != 0 {
+        simd = simd.batch_only();
+    }
     // SAFETY: the caller's promises about the regions and the words.
     unsafe {
         run_on(
@@ -713,6 +741,22 @@ unsafe fn over_pointers(g: &InferArgs, kept: Option<&mut Kept>, mate: Option<&Ma
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The ID registers of the cores on the boards we know, as their manuals give them (CM5: read on the device, ADR 0072).
+    #[test]
+    fn a_core_gets_the_set_its_registers_name() {
+        let on = |set: u32| if cfg!(all(target_arch = "aarch64", target_feature = "neon")) { set } else { path::SCALAR };
+        assert_eq!(path::for_core(0x1100_0000_1011_1112, 0x0000_1000_1021_1120), on(path::SDOT), "Cortex-A76");
+        assert_eq!(path::for_core(0x2222, 0x0001_1120), on(path::NEON), "Cortex-A72 and A53");
+        // And the number brings the set it names: a mix-up gives the right answers here and an undefined instruction there.
+        // SAFETY: the sets are named, not run.
+        let name = |p: u32| unsafe { kernel_set(p) }.map(|s| s.name());
+        let has = cfg!(all(target_arch = "aarch64", target_feature = "neon"));
+        assert_eq!([0, 1, 2, 3].map(name), [Some("scalar"), has.then_some("neon"), has.then_some("neon+dotprod"), None]);
+        assert_eq!(path::for_core(0x00FF_2222, 0x0000_1000_0001_1120), path::SCALAR, "a core without FP/SIMD");
+        // Advanced SIMD and floating point are two fields, side by side: it is the first that counts.
+        assert_eq!([path::for_core(0x00F0_2222, 0), path::for_core(0x000F_2222, 0)], [path::SCALAR, on(path::NEON)]);
+    }
 
     /// A cache kept under one product is not taken up under the other, and is under its own.
     #[test]

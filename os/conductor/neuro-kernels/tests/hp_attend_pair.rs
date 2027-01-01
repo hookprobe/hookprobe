@@ -8,6 +8,11 @@ fn kernels() -> Vec<Simd> {
     #[allow(unused_mut)]
     let mut sets = vec![Simd::SCALAR];
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    {
+        // SAFETY: every AArch64 host has NEON, and FP/SIMD is on in a hosted process.
+        sets.push(unsafe { Simd::neon() });
+    }
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     if std::arch::is_aarch64_feature_detected!("dotprod") {
         // SAFETY: the host has NEON and DotProd, and FP/SIMD is on in a hosted process.
         sets.push(unsafe { Simd::neon_dot() });

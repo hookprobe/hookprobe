@@ -33,6 +33,8 @@
 //! integer either way, so every value is the reference's bit for bit. Rows go four at a time so that one read
 //! of the activations serves four rows. No packed layout.
 
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+use crate::dot::of_set;
 use crate::q8::{act_ok, eb, finish, half_parts, rshift_round_128, Act, MAX_BATCH, MAX_COLS, QK};
 use crate::Simd;
 
@@ -296,8 +298,8 @@ fn rows_k(simd: Simd, kind: Kq, w: &[u8], rb: usize, x: &Act, k: i32, out: &mut 
             if w.len() == out.len() * rb {
                 unsafe {
                     match kind {
-                        Kq::Q4K => neon::rows_q4k(w.as_ptr(), rb, x, k, out),
-                        Kq::Q6K => neon::rows_q6k(w.as_ptr(), rb, x, k, out),
+                        Kq::Q4K => of_set!(simd, rows_q4k(w.as_ptr(), rb, x, k, out)),
+                        Kq::Q6K => of_set!(simd, rows_q6k(w.as_ptr(), rb, x, k, out)),
                     }
                 };
                 return;
@@ -414,23 +416,27 @@ pub fn dequant_row(kind: Kq, w: &[u8], frac: u32, out: &mut [i64]) -> bool {
     true
 }
 
+/// The kernels, written once and built for each of the two instruction sets of [`crate::dot`].
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-mod neon {
+macro_rules! kernels {
+($set:ident, $features:tt) => {
+mod $set {
     use super::*;
     use core::arch::aarch64::*;
+    use crate::dot::$set::{small, small2};
 
     /// Sum of the four lanes of `sdot(a, x) + sdot(b, y)`.
     #[inline(always)]
     unsafe fn dot2(a: int8x16_t, x: int8x16_t, b: int8x16_t, y: int8x16_t) -> i32 {
-        vaddvq_s32(vdotq_s32(vdotq_s32(vdupq_n_s32(0), a, x), b, y))
+        vaddvq_s32(small2(vdupq_n_s32(0), a, x, b, y))
     }
 
     /// `out.len()` (1..=4) `Q4_K` rows at `w`, `w + rb`, ...
     ///
     /// # Safety
     /// `w` points at `out.len() * rb` readable bytes, `rb == Q4K.row_bytes(x.q.len())`, `act_ok(x)` holds with
-    /// `x.q.len()` a multiple of 256, and the CPU has NEON + DotProd with FP/SIMD enabled.
-    #[target_feature(enable = "neon,dotprod")]
+    /// `x.q.len()` a multiple of 256, and the CPU has the features of this set with FP/SIMD enabled.
+    #[target_feature(enable = $features)]
     pub unsafe fn rows_q4k(w: *const u8, rb: usize, x: &Act, k: i32, out: &mut [i64]) {
         let n = out.len().min(4);
         let m4 = vdupq_n_u8(0x0f);
@@ -469,7 +475,7 @@ mod neon {
     ///
     /// # Safety
     /// As [`rows_q4k`], with `rb == Q6K.row_bytes(x.q.len())`.
-    #[target_feature(enable = "neon,dotprod")]
+    #[target_feature(enable = $features)]
     pub unsafe fn rows_q6k(w: *const u8, rb: usize, x: &Act, k: i32, out: &mut [i64]) {
         let n = out.len().min(4);
         let m4 = vdupq_n_u8(0x0f);
@@ -508,8 +514,8 @@ mod neon {
                         let g = 4 * half + part;
                         let (cm, e) = *x.scale.get_unchecked(SUBS * s + g);
                         let zero = vdupq_n_s32(0);
-                        let d0 = vaddvq_s32(vdotq_s32(zero, g0, *xv.get_unchecked(2 * part)));
-                        let d1 = vaddvq_s32(vdotq_s32(zero, g1, *xv.get_unchecked(2 * part + 1)));
+                        let d0 = vaddvq_s32(small(zero, g0, *xv.get_unchecked(2 * part)));
+                        let d1 = vaddvq_s32(small(zero, g1, *xv.get_unchecked(2 * part + 1)));
                         *a = a.wrapping_add(q6_term(q, g, d0, d1, cm, eb(e, k)));
                     }
                 }
@@ -521,3 +527,9 @@ mod neon {
         }
     }
 }
+};
+}
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+kernels!(neon, "neon,dotprod");
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+kernels!(plain, "neon");

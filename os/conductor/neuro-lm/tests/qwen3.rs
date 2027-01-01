@@ -311,6 +311,11 @@ fn kernel_sets() -> Vec<Simd> {
     #[allow(unused_mut)]
     let mut sets = vec![Simd::SCALAR];
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    {
+        // SAFETY: every AArch64 host has NEON, and FP/SIMD is on in a hosted process.
+        sets.push(unsafe { Simd::neon() });
+    }
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     if std::arch::is_aarch64_feature_detected!("dotprod") {
         // SAFETY: the host has NEON and DotProd, and FP/SIMD is on in a hosted process.
         sets.push(unsafe { Simd::neon_dot() });
@@ -618,7 +623,7 @@ fn qwen3_rejects_bad_models_and_inputs() {
     {
         let (kvn, kvs) = D.kv_len();
         let (a, i8n, scn, i32n) = Work::lens(&D, 1);
-        let mut run = |m: &Model| -> Vec<i64> {
+        let run = |m: &Model| -> Vec<i64> {
             let (mut vals, mut shifts) = (vec![0i16; kvn], vec![0u8; kvs]);
             let (mut ba, mut bb, mut bc, mut bd) = (vec![0i64; a], vec![0i8; i8n], vec![(0, 0); scn], vec![0i32; i32n]);
             let mut w = Work::new(&D, 1, &mut ba, &mut bb, &mut bc, &mut bd).unwrap();

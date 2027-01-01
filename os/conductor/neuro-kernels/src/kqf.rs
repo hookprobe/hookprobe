@@ -37,6 +37,8 @@
 //! sub-blocks: below 2^30; `|m · sum| ≤ 63 · 32 · 127 < 2^18`: below 2^26. `Q6_K`: a pair of 16s gives
 //! `|sc · dot| ≤ 128 · 32 · 32 · 127 < 2^24`, times 2^5, four pairs per half: 2,130,706,432, below 2^31.
 
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+use crate::dot::of_set;
 use crate::kq::{Kq, KB, SUBS};
 use crate::kqp::{group_bytes, packed_bytes, G4, G6};
 use crate::q8::{eb, finish, Act, MAX_BATCH, MAX_COLS, QK};
@@ -235,10 +237,10 @@ fn groups(simd: Simd, kind: Kq, grp: &[u8], xs: &[Act], ks: &[i32; MAX_BATCH], o
         unsafe {
             match (kind, xs, out.first_mut()) {
                 // One column, which is every answer token: the same terms without the batch's arrays.
-                (Kq::Q4K, [x], Some(o)) if simd.lone() => neon::group_q4k_lone(grp.as_ptr(), x, ks[0], simd.lookahead(), o),
-                (Kq::Q6K, [x], Some(o)) if simd.lone() => neon::group_q6k_lone(grp.as_ptr(), x, ks[0], simd.lookahead(), o),
-                (Kq::Q4K, _, _) => neon::group_q4k(grp.as_ptr(), xs, ks, simd.lookahead(), out),
-                (Kq::Q6K, _, _) => neon::group_q6k(grp.as_ptr(), xs, ks, simd.lookahead(), out),
+                (Kq::Q4K, [x], Some(o)) if simd.lone() => of_set!(simd, group_q4k_lone(grp.as_ptr(), x, ks[0], simd.lookahead(), o)),
+                (Kq::Q6K, [x], Some(o)) if simd.lone() => of_set!(simd, group_q6k_lone(grp.as_ptr(), x, ks[0], simd.lookahead(), o)),
+                (Kq::Q4K, _, _) => of_set!(simd, group_q4k(grp.as_ptr(), xs, ks, simd.lookahead(), out)),
+                (Kq::Q6K, _, _) => of_set!(simd, group_q6k(grp.as_ptr(), xs, ks, simd.lookahead(), out)),
             }
         };
         return;
@@ -317,10 +319,14 @@ pub fn matvec_rows(simd: Simd, kind: Kq, w: &[u8], rows: usize, x: &Act, wexp: i
 /// Record sizes this module's NEON code steps by; a change of [`kqp`](crate::kqp)'s layout must come here too.
 const _: () = assert!(G4 == 608 && G6 == 848 && SUBS == 8);
 
+/// The kernels, written once and built for each of the two instruction sets of [`crate::dot`].
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-mod neon {
+macro_rules! kernels {
+($set:ident, $features:tt) => {
+mod $set {
     use super::{eb, finish, Act, G4, G6, JMAX, KB, MAX_BATCH, SUBS};
     use core::arch::aarch64::*;
+    use crate::dot::$set::{small, small2};
 
     /// Two 64-bit accumulators (rows 0-1 and 2-3) plus `sign · round(a · b · 2^sh)` per row; `|a · b| < 2^62`.
     #[inline(always)]
@@ -378,7 +384,7 @@ mod neon {
     ///
     /// # Safety
     /// As [`group_q4k`] for the one column `x` with its grid `k`.
-    #[target_feature(enable = "neon,dotprod")]
+    #[target_feature(enable = $features)]
     pub unsafe fn group_q4k_lone(g: *const u8, x: &Act, k: i32, ahead: usize, out: &mut [i64; 4]) {
         let m4 = vdupq_n_u8(0x0f);
         let zero = vdupq_n_s32(0);
@@ -400,8 +406,8 @@ mod neon {
                 let (mut lo, mut hi) = ([zero; 4], [zero; 4]);
                 for r in 0..4 {
                     let (v0, v1) = (vld1q_u8(q.add(16 + 32 * r)), vld1q_u8(q.add(32 + 32 * r)));
-                    *lo.get_unchecked_mut(r) = vdotq_s32(vdotq_s32(zero, vreinterpretq_s8_u8(vandq_u8(v0, m4)), xv[0]), vreinterpretq_s8_u8(vandq_u8(v1, m4)), xv[1]);
-                    *hi.get_unchecked_mut(r) = vdotq_s32(vdotq_s32(zero, vreinterpretq_s8_u8(vshrq_n_u8::<4>(v0)), xv[2]), vreinterpretq_s8_u8(vshrq_n_u8::<4>(v1)), xv[3]);
+                    *lo.get_unchecked_mut(r) = small2(zero, vreinterpretq_s8_u8(vandq_u8(v0, m4)), xv[0], vreinterpretq_s8_u8(vandq_u8(v1, m4)), xv[1]);
+                    *hi.get_unchecked_mut(r) = small2(zero, vreinterpretq_s8_u8(vshrq_n_u8::<4>(v0)), xv[2], vreinterpretq_s8_u8(vshrq_n_u8::<4>(v1)), xv[3]);
                 }
                 // sc[0], sc[1], m[0], m[1], each per row.
                 let scm = u8x16(q);
@@ -427,7 +433,7 @@ mod neon {
     ///
     /// # Safety
     /// As [`group_q6k`] for the one column `x` with its grid `k`.
-    #[target_feature(enable = "neon,dotprod")]
+    #[target_feature(enable = $features)]
     pub unsafe fn group_q6k_lone(g: *const u8, x: &Act, k: i32, ahead: usize, out: &mut [i64; 4]) {
         let m6 = vdupq_n_u8(0x3f);
         let off = vdupq_n_u8(32);
@@ -465,7 +471,7 @@ mod neon {
                     ];
                     for (part, v) in vals.into_iter().enumerate() {
                         for (sub, val) in v.into_iter().enumerate() {
-                            *d.get_unchecked_mut(part).get_unchecked_mut(sub).get_unchecked_mut(r) = vdotq_s32(zero, val, *xv.get_unchecked(2 * part + sub));
+                            *d.get_unchecked_mut(part).get_unchecked_mut(sub).get_unchecked_mut(r) = small(zero, val, *xv.get_unchecked(2 * part + sub));
                         }
                     }
                 }
@@ -491,9 +497,9 @@ mod neon {
     ///
     /// # Safety
     /// `1 <= xs.len() <= MAX_BATCH`; every `xs[j]` has the same `q.len()`, a multiple of 256, and
-    /// `scale.len() == q.len() / 32`; `g` points at `q.len() / 256 * 608` readable bytes; the CPU has NEON +
-    /// DotProd with FP/SIMD enabled.
-    #[target_feature(enable = "neon,dotprod")]
+    /// `scale.len() == q.len() / 32`; `g` points at `q.len() / 256 * 608` readable bytes; the CPU has the
+    /// features of this set with FP/SIMD enabled.
+    #[target_feature(enable = $features)]
     pub unsafe fn group_q4k(g: *const u8, xs: &[Act], ks: &[i32; MAX_BATCH], ahead: usize, out: &mut [[i64; 4]; MAX_BATCH]) {
         let m4 = vdupq_n_u8(0x0f);
         let zero = vdupq_n_s32(0);
@@ -528,8 +534,8 @@ mod neon {
                     let (mut lo, mut hi) = ([zero; 4], [zero; 4]);
                     for r in 0..4 {
                         let (l, h) = (wl.get_unchecked(r), wh.get_unchecked(r));
-                        *lo.get_unchecked_mut(r) = vdotq_s32(vdotq_s32(zero, l[0], xv[0]), l[1], xv[1]);
-                        *hi.get_unchecked_mut(r) = vdotq_s32(vdotq_s32(zero, h[0], xv[2]), h[1], xv[3]);
+                        *lo.get_unchecked_mut(r) = small2(zero, l[0], xv[0], l[1], xv[1]);
+                        *hi.get_unchecked_mut(r) = small2(zero, h[0], xv[2], h[1], xv[3]);
                     }
                     let sums = x.scale.as_ptr().add(SUBS * s + 2 * pair);
                     let steps = (*x.scale.as_ptr().add(SUBS * s + 2)).1 >> (8 * pair);
@@ -559,7 +565,7 @@ mod neon {
     ///
     /// # Safety
     /// As [`group_q4k`], with records of 848 bytes.
-    #[target_feature(enable = "neon,dotprod")]
+    #[target_feature(enable = $features)]
     pub unsafe fn group_q6k(g: *const u8, xs: &[Act], ks: &[i32; MAX_BATCH], ahead: usize, out: &mut [[i64; 4]; MAX_BATCH]) {
         let m4 = vdupq_n_u8(0x0f);
         let m2 = vdupq_n_u8(3);
@@ -603,7 +609,7 @@ mod neon {
                             let xv = vld1q_s8(xp.add(32 * part + 16 * sub));
                             let mut d = [zero; 4];
                             for r in 0..4 {
-                                *d.get_unchecked_mut(r) = vdotq_s32(zero, *vals.get_unchecked(r).get_unchecked(part).get_unchecked(sub), xv);
+                                *d.get_unchecked_mut(r) = small(zero, *vals.get_unchecked(r).get_unchecked(part).get_unchecked(sub), xv);
                             }
                             pair = vmlaq_s32(pair, per_row(d), i8x4(q.add(8 * part + 4 * sub)));
                         }
@@ -621,3 +627,9 @@ mod neon {
         }
     }
 }
+};
+}
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+kernels!(neon, "neon,dotprod");
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+kernels!(plain, "neon");

@@ -1179,3 +1179,17 @@ Until `end`, pages under both keys open. The store counts on these four answers 
 The note itself is `neuro_core::leave` (K-NIR, 2026-12-31): rules and bytes, tested on the build host together with the keeper.
 
 **After a start with an open note, the table is filled without those who go:** a place that one of them brought was brought by nobody. The Conductor's test found why: a name that is saved before the table forgets lies under the newer key already, and its old copy would say until the next round which device brought it.
+
+## KR-17 — The engine on cores without SDOT (2027-01-01)
+
+**A request, not an approval.** For a board whose cores have NEON but no dot-product instructions (Cortex-A72 and A53: both
+NanoPi profiles). Nothing changes on a CM5, and nothing is urgent: no such board runs the engine under heqk today.
+
+1. `worker-engine` refuses a load with `p.simd > 1`, and with `p.simd == 1` on a core without SDOT. The engine now takes path 1
+   (`heqk_worker::job::path::NEON`, the number that was kept free for it).
+2. `conductor_engine_entry::path::for_core(pfr0, isar0)` gives the path from `ID_AA64PFR0_EL1` and `ID_AA64ISAR0_EL1`. One call on
+   the worker core could replace both the check and the choice.
+3. On a chip with two kinds of cores (RK3576) each engine core asks for itself: a path chosen on one core may not run on another.
+   A72 and A53 both give path 1, and the answers are the same on every path.
+4. The worker's trust policy names its target by build, CM5 or QEMU. A third board needs its own value or
+   `target::AARCH64_NEON`, which exists. A file packed as `generic` loads everywhere.

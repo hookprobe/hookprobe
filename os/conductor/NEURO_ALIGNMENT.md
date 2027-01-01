@@ -544,7 +544,7 @@ it needs is in `os/conductor/engine-entry` (`conductor-engine-entry`), built for
 - `engine_infer(args: *const InferArgs) -> u32`, C ABI, integers and pointers only. `InferArgs` (`repr(C)`):
   model, arena, window and result as pointer and length; `progress` (`AtomicU32`), `cancel` (one byte, 0 or 1) and
   `value` (`u64`, the job's value) as pointers; `a`, `b`; `limits { max_ctx, max_answer }`; `op`; `path` (0 scalar,
-  2 SDOT, your numbering; 1 is refused because the engine has no NEON-without-DotProd set).
+  2 SDOT, your numbering; 1, NEON without SDOT, since 2027-01-01).
 - **One arena**, not typed pieces: the entry carves it. `arena_need(model, limits) -> u64` is integer-only, so core 0
   can size the grant before the worker starts. For ftFg at context 2,048 it is 247.7 MiB. The arena need not be
   zeroed or aligned.

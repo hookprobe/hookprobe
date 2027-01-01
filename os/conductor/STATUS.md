@@ -229,6 +229,10 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 - The slower rows of 2026-12-16 are not heat: 46 to 53 °C at 2,400 MHz, and the first prompt pass still took
   936 ms. HomePods looks at where the weights sit (loaded from eMMC into RAM) next.
 - Model files are packed and accepted under the HRL label only (#2449, #2455, #2461).
+- **Cores without SDOT (Cortex-A72, A53: the Pi 4 and both NanoPi profiles) have a kernel set of their own since 2027-01-01.**
+  The same answer bytes; on the build Mac the whole job takes 27.8 s against 130.9 s with the scalar set those cores ran before,
+  and 22.1 s with SDOT. Proven on emulated A72 and A53 with no operating system. Open: a time on a real board, and the kernel's side
+  (KR-17). An x86 set for the N100 does not exist: that processor runs the scalar one.
 
 ### 7.5 Decisions that wait for the operator, added since section 5
 

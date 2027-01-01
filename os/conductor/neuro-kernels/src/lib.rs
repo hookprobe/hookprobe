@@ -19,6 +19,7 @@
 #![deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(clippy::chunks_exact_to_as_chunks, clippy::manual_is_multiple_of)]
 
+mod dot;
 pub mod hp;
 pub mod kq;
 pub mod kqf;
@@ -26,6 +27,9 @@ pub mod kqp;
 pub mod lm;
 pub mod pair;
 pub mod q8;
+
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+use dot::of_set;
 
 /// View int8 activations as the bytes the GEMV kernels read (same size and alignment; sound).
 pub fn i8_bytes(x: &[i8]) -> &[u8] {
@@ -51,6 +55,8 @@ pub struct Simd(Kind, u16, bool);
 enum Kind {
     Scalar,
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    Neon,
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     NeonDot,
 }
 
@@ -67,6 +73,23 @@ impl Simd {
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     pub const unsafe fn neon_dot() -> Simd {
         Simd(Kind::NeonDot, 0, false)
+    }
+
+    /// NEON without DotProd: for the cores that do not have it (Cortex-A72, A53). Slower than [`Simd::neon_dot`]
+    /// on a core that has it, and the same values.
+    ///
+    /// # Safety
+    /// The caller promises that this CPU implements AdvSIMD and that FP/SIMD is enabled for the current context for
+    /// as long as the token is used.
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    pub const unsafe fn neon() -> Simd {
+        Simd(Kind::Neon, 0, false)
+    }
+
+    /// Whether the token stands for the set with DotProd.
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    pub(crate) fn has_dot(self) -> bool {
+        self.0 == Kind::NeonDot
     }
 
     /// The same kernels, asking the cache for the weights `bytes` ahead of where a packed matrix is being
@@ -97,7 +120,7 @@ impl Simd {
         self.1 as usize
     }
 
-    /// True for the NEON path (always false in builds without NEON).
+    /// True for either NEON path (always false in builds without NEON).
     pub fn is_neon(self) -> bool {
         self.0 != Kind::Scalar
     }
@@ -105,6 +128,8 @@ impl Simd {
     pub fn name(self) -> &'static str {
         match self.0 {
             Kind::Scalar => "scalar",
+            #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+            Kind::Neon => "neon",
             #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
             Kind::NeonDot => "neon+dotprod",
         }
@@ -145,25 +170,29 @@ pub fn gemv_q4_group(simd: Simd, w: &[u8], x: &[u8], acc: &mut [i32; 4]) -> bool
     match simd.0 {
         Kind::Scalar => gemv_q4_group_scalar(w, x, acc),
         #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-        Kind::NeonDot => {
+        Kind::Neon | Kind::NeonDot => {
             if x.len() % CHUNK_COLS != 0 || w.len() != group_bytes(x.len()) {
                 return false;
             }
             // SAFETY: lengths checked just above; the `Simd` token carries the CPU-feature promise.
-            unsafe { neon::gemv_q4_group(w, x, acc) };
+            unsafe { of_set!(simd, gemv_q4_group(w, x, acc)) };
             true
         }
     }
 }
 
+/// The kernels, written once and built for each of the two instruction sets of [`crate::dot`].
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-mod neon {
+macro_rules! kernels {
+($set:ident, $features:tt) => {
+mod $set {
     use core::arch::aarch64::*;
+    use crate::dot::$set::small;
 
     /// # Safety
-    /// `x.len()` is a multiple of 32, `w.len() == x.len() / 32 * 64`, and the CPU has NEON + DotProd with
+    /// `x.len()` is a multiple of 32, `w.len() == x.len() / 32 * 64`, and the CPU has the features of this set with
     /// FP/SIMD enabled.
-    #[target_feature(enable = "neon,dotprod")]
+    #[target_feature(enable = $features)]
     pub unsafe fn gemv_q4_group(w: &[u8], x: &[u8], acc: &mut [i32; 4]) {
         let chunks = x.len() / 32;
         let (mut wp, mut xp) = (w.as_ptr(), x.as_ptr());
@@ -181,8 +210,8 @@ mod neon {
                 // nibble → signed: (n ^ 8) − 8
                 let lo = vreinterpretq_s8_u8(vsubq_u8(veorq_u8(vandq_u8(v, m4), eight), eight));
                 let hi = vreinterpretq_s8_u8(vsubq_u8(veorq_u8(vshrq_n_u8::<4>(v), eight), eight));
-                *ar = vdotq_s32(*ar, lo, xe);
-                *ar = vdotq_s32(*ar, hi, xo);
+                *ar = small(*ar, lo, xe);
+                *ar = small(*ar, hi, xo);
             }
             wp = wp.add(64);
             xp = xp.add(32);
@@ -192,6 +221,12 @@ mod neon {
         }
     }
 }
+};
+}
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+kernels!(neon, "neon,dotprod");
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+kernels!(plain, "neon");
 
 /// Pack one group: `rows[r][c]` are weights in −8..=7 for four rows over `cols` columns (multiple of 32).
 /// Build-side helper; returns false if a length or a value is out of range.
