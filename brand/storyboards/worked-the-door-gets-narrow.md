@@ -5,7 +5,7 @@
 
 **State: a storyboard, proposed on 2026-12-30.** There is no film project, no rough film and no approval. The operator sees the idea first.
 
-**Status to show in the film:** "Works in QEMU. Not yet run on hardware." The claim is `connection-limits`.
+**Status to show in the film:** "Works in QEMU. Not yet run on hardware." The claim is `new-connections-limited-in-a-flood`.
 
 ## The idea
 
@@ -37,12 +37,12 @@ Sixty seconds, thirty pictures a second. The shot `record` is joined with `scree
 | # | `id` | Seconds | `kind` | `proof` |
 |---|---|---|---|---|
 | 1 | `night` | 0 to 5 | illustration | `brand/09-channels.md` |
-| 2 | `arrival` | 5 to 12 | illustration | `connection-limits` |
+| 2 | `arrival` | 5 to 12 | illustration | `new-connections-limited-in-a-flood` |
 | 3 | `device` | 12 to 17 | illustration | `runs-without-linux`, `appliance/waveshare-dual-eth/README.md` |
 | 4 | `door` | 17 to 21 | illustration | `router-and-access-point` |
 | 5 | `floors` | 21 to 26 | architecture | `os/kernel/kernel/src/packet.rs:classify_tiers_n` |
-| 6 | `method` | 26 to 38 | architecture | `connection-limits`, `os/kernel/kernel/src/rules.rs:verdict_flow`, `os/kernel/kernel/src/bpf.rs:SYN_LIMIT`, `os/kernel/kernel/src/ratelimit.rs:DEFAULT_NEW_CONN_PPS` |
-| 7 | `decision` | 38 to 48 | architecture | `connection-limits`, `os/kernel/kernel/src/ratelimit.rs:syn_rate_over` |
+| 6 | `method` | 26 to 38 | architecture | `new-connections-limited-in-a-flood`, `os/kernel/kernel/src/rules.rs:verdict_flow`, `os/kernel/kernel/src/bpf.rs:SYN_LIMIT`, `os/kernel/kernel/src/ratelimit.rs:DEFAULT_NEW_CONN_PPS` |
+| 7 | `decision` | 38 to 48 | architecture | `new-connections-limited-in-a-flood`, `os/kernel/kernel/src/ratelimit.rs:syn_rate_over` |
 | 8 | `screen` | 48 to 53 | footage | `alert-with-evidence`, `console-on-the-device` |
 | 9 | `ending` | 53 to 60 | illustration | `no-account-no-cloud` |
 

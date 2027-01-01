@@ -236,7 +236,7 @@ Three to start with:
 
 > Read every line. Verify every boot. The source of HookProbe OS is there to read, and every boot image is checked for our signature. It is free for home users and for university research; everyone else needs a commercial licence. hookprobe.com
 
-> What crosses your network at night? HookProbe OS lists the connections it sees, and says how far back the list goes. In pre-release: hookprobe.com
+> What does your network talk to right now? HookProbe OS lists your devices, the names they look up and their current IPv4 connections to the internet. In pre-release: hookprobe.com
 
 ## Video and television
 

@@ -37,16 +37,11 @@
       "os/kernel/kernel/src/behavioral.rs:EXFIL_BYTES_THRESH",
       "os/kernel/kernel/src/behavioral.rs:dns_qname_anomaly"
     ],
-    "connection-limits": [
-      "os/kernel/kernel/src/ratelimit.rs:conn_rate_over_at",
-      "os/kernel/kernel/src/ratelimit.rs:pressure_shed",
-      "os/kernel/kernel/src/rules.rs:conn_table_watch"
-    ],
-    "connection-list": [
-      "os/kernel/kernel/src/mcstate.rs:render_flows"
-    ],
-    "console-on-the-device": [
+            "console-on-the-device": [
       "os/kernel/kernel/src/mcserve.rs:serve_conn"
+    ],
+    "connections-to-the-internet": [
+      "os/kernel/kernel/src/mcstate.rs:render_flows"
     ],
     "device-access-rules": [
       "os/kernel/kernel/src/devpolicy.rs:allows",
@@ -118,6 +113,9 @@
     "names-by-device": [
       "os/kernel/kernel/src/dnslog.rs:note_query",
       "os/kernel/kernel/src/dnslog.rs:for_client"
+    ],
+    "new-connections-limited-in-a-flood": [
+      "os/kernel/kernel/src/ratelimit.rs:conn_rate_over_at"
     ],
     "new-devices-wait": [
       "os/kernel/kernel/src/devpolicy.rs:new_default",

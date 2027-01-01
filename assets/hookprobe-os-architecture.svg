@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="650" viewBox="0 0 1200 650" role="img" aria-labelledby="title description">
   <title id="title">HookProbe OS architecture</title>
-  <desc id="description">Network and device signals feed a local HookProbe OS running on the heqk microkernel. A shared evidence graph powers Mission Control workspaces. A signed platform manifest gates capabilities, and fleet enrollment is optional.</desc>
+  <desc id="description">Network and device signals feed a local HookProbe OS running on the heqk microkernel. A shared evidence graph powers Mission Control workspaces. A capability list says what the device can do, and fleet enrollment is optional.</desc>
   <defs>
     <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
       <path d="M0 0L10 5L0 10Z" fill="#F3F3F3"/>
@@ -28,8 +28,8 @@
   <text x="54" y="88" class="title">Signals become evidence. Evidence powers every workspace.</text>
 
   <rect x="440" y="116" width="320" height="68" rx="14" class="card"/>
-  <text x="600" y="144" text-anchor="middle" class="label">Signed Platform Manifest</text>
-  <text x="600" y="166" text-anchor="middle" class="copy">The capability source of truth</text>
+  <text x="600" y="144" text-anchor="middle" class="label">Capability list</text>
+  <text x="600" y="166" text-anchor="middle" class="copy">What this device can do</text>
   <path d="M600 184V213" class="line"/>
 
   <rect x="42" y="245" width="210" height="166" rx="18" class="card"/>

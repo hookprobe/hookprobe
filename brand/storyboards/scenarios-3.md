@@ -134,7 +134,7 @@ decision. The film ends with a question on purpose. It may have been a backup. [
 
 ## 35 · Short of breath
 
-**Stands on:** `connection-limits`. Status to show: "Works in QEMU. Not yet run on hardware."
+**Stands on:** no claim yet, so it is on hold since 2027-01-01. `new-connections-limited-in-a-flood` speaks of a flood only.
 **In the code:** when the device itself is under load, it holds back only the one source that sends most, and only if that one has sent 100 frames or more in the last ten seconds. It stops as soon as the load falls
 (`rules.rs:resource_shed_verdict`, `ratelimit.rs:PSI_SHED_PCT`, `ratelimit.rs:SHED_TOPTALKER_MIN_FLOWS`).
 **Before:** a small box that is overloaded drops whatever comes next. **After:** it slows the one who takes most, whoever that is, and lets go when it can breathe again.
@@ -350,7 +350,7 @@ These claims are approved, and no scenario is built on them, because their statu
 
 | Claim | Status | A scenario comes when |
 |---|---|---|
-| `connection-list` | Built, not proven | it is tested end to end |
+| `connections-to-the-internet` | Built, not proven | it is tested end to end |
 | `kept-detections-in-view` | Built, not proven | it is tested end to end |
 | `signing-key-in-your-browser` | Built, not proven | it is tested end to end. Until then scenario 38 does not show how the key is made |
 | `planned-ai-planner`, `planned-other-hardware`, `planned-outside-sources`, `planned-several-devices`, `planned-traffic-copy` | Planned | the thing is built. Until then: ending B, or the word "Planned" in the scene |

@@ -11,7 +11,7 @@ Forty-three stories for the three slots of [the five acts](template.md). Each st
 | # | Scenario | The audience discovers | The device | Claim, and its status | From the brief |
 |---|---|---|---|---|---|
 | 0 | [Follow the Dot](../films/follow-the-dot/README.md) | A hundred tries are one event | limits, then blocks | `port-scan-detection`, proven on hardware | **Made.** The reference. Do not make it again |
-| 1 | [The door gets narrow](#1--the-door-gets-narrow) | A flood is slowed for one source only, and the limit ends by itself | limits | `connection-limits`, tested in QEMU | Plug-in A |
+| 1 | [The door gets narrow](#1--the-door-gets-narrow) | A flood is slowed for one source only, and the limit ends by itself | limits | `new-connections-limited-in-a-flood`, tested in QEMU | Plug-in A |
 | 2 | [What a look costs](#2--what-a-look-costs) | Looking at every packet has a price, and it was measured | observes | `inspection-cost`, proven on hardware | Plug-in B |
 | 3 | [One number for tonight](#3--one-number-for-tonight) | The score rises with what happens, and falls back afterwards | observes | `health-score`, tested in QEMU | Plug-in C |
 | 4 | [The clock in the dark](#4--the-clock-in-the-dark) | A rhythm that is too even gives a device away | observes | `beaconing-and-generated-names`, proven on hardware | New |
@@ -45,7 +45,7 @@ Forty-three stories for the three slots of [the five acts](template.md). Each st
 | 32 | [Who asked for that?](scenarios-3.md#32--who-asked-for-that) | Each question for a name keeps its sender | observes | `names-by-device`, proven on hardware | New |
 | 33 | [The same name, two answers](scenarios-3.md#33--the-same-name-two-answers) | The filter has a level for each device | a person | `dns-filter-levels`, proven on hardware | New |
 | 34 | [Fifty megabytes in a minute](scenarios-3.md#34--fifty-megabytes-in-a-minute) | A device that pours data out of the house is written down | observes | `bulk-uploads-and-dns-tunnels`, tested in QEMU | New |
-| 35 | [Short of breath](scenarios-3.md#35--short-of-breath) | Under load it slows the one who takes most, and lets go again | limits | `connection-limits`, tested in QEMU | Plug-in A, second half |
+| 35 | [Short of breath](scenarios-3.md#35--short-of-breath) | Under load it slows the one who takes most, and lets go again | limits | On hold: no claim covers it | Plug-in A, second half |
 | 36 | [Every ring has a clock](scenarios-3.md#36--every-ring-has-a-clock) | Everything that is held is on one list, and runs out | a person | `holds-with-time-left`, tested in QEMU | New |
 | 37 | [The only way in and out](scenarios-3.md#37--the-only-way-in-and-out) | It is the router, so everything passes it | observes | `router-and-access-point`, proven on hardware | The perimeter of act 1 |
 | 38 | [Only your hand](scenarios-3.md#38--only-your-hand) | Once a key is enrolled, a setting needs its signature | — | `signed-settings`, proven on hardware | New |
@@ -62,7 +62,7 @@ first draft: every line has nine words at most. *Never* comes from the claim's o
 
 ## 1 · The door gets narrow
 
-**Stands on:** `connection-limits`. Status to show: "Works in QEMU. Not yet run on hardware."
+**Stands on:** `new-connections-limited-in-a-flood`. Status to show: "Works in QEMU. Not yet run on hardware."
 **In the code:** more than 400 new connections a second from one source are limited, and the limit ends with the next window (`ratelimit.rs:DEFAULT_NEW_CONN_PPS`, `rules.rs:verdict_flow`, `rules.rs:conn_rate_shed_verdict`).
 **Before:** a flood can only be stopped by shutting the door for everybody. **After:** the door gets narrow for the one who floods, and wide again when it is over.
 **The idea:** a ring is a door that can be narrow. Nobody is locked out, and nobody has to come and open it.
