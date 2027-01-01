@@ -10,7 +10,7 @@
 #      secret stays; with both damaged there is none and nothing is written; an emptied partition gives a new one
 #   5. another system disk with the same layout, on the lower unit: not used and not written (the loader names its partition)
 #   6. ADR 0097 A1: a NEW SYSTEM DISK with the same data disk has the same secret. No data disk, two of them, or places for data on
-#      the system disk: no secret, and nothing is written. A data disk that comes later than the system disk is found
+#      the system disk, or a data disk whose tables are gone: no secret, and nothing is written. A data disk that comes later than the system disk is found
 # Laying out an empty disk needs the serial console: cert-gate.sh.
 # Usage: disk-gate.sh [out-dir]     env: OCI_ACCEL=hvf|kvm as in run-oci-a1.sh; HEQK_EFI=<BOOTAA64.EFI> already built
 #        with --features scsigate; WAIT (seconds for one start, 240)
@@ -173,6 +173,12 @@ root() {
   same || { echo "[root] FAIL: a damaged place was written"; exit 1; }
   dd if=/dev/zero of="$OUT/root-data.img" bs=512 seek="$ROOT" count=2048 conv=notrunc status=none
   start root 0 '[P-root]' "${MORE[@]}"; want root '\[ROOT\] a new secret was drawn'; [ "$(name_of root)" != "$first" ] || { echo "[root] FAIL: the old secret again"; exit 1; }
+  # both tables gone, the secret still there (one table alone is repaired by the firmware): nobody is told to take a new disk
+  dd if=/dev/zero of="$OUT/root-data.img" bs=512 count=34 conv=notrunc status=none
+  dd if=/dev/zero of="$OUT/root-data.img" bs=512 seek=$(( 16 * 2048 - 33 )) count=33 conv=notrunc status=none
+  cp "$OUT/root-data.img" "$OUT/root-data.was"
+  start root 0 '[P-root]' "${MORE[@]}"; no_secret root 'a disk is there that may be the data disk of this machine, and its table is damaged. DO NOT REPLACE IT'
+  cmp -s "$OUT/root-data.img" "$OUT/root-data.was" || { echo "[root] FAIL: a damaged data disk was written"; exit 1; }
 }
 rc=0
 together() { local p pids=(); for p in "$@"; do $p & pids+=($!); done; for p in "${pids[@]}"; do wait "$p" || rc=1; done; }   # three machines at a time

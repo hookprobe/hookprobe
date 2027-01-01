@@ -19,6 +19,11 @@ pub const SECRET: [u8; 16] = *b"HEQK-ROOT-SECRET";
 pub const PROGRAMS: [u8; 16] = *b"HEQK-PROGRAMS--1";
 pub const RECORDS: [u8; 16] = *b"HEQK-RECORDS---1";
 
+/// What [`find`] says when nothing stands where a table begins.
+pub const NO_TABLE: &str = "no GPT";
+/// The first bytes of the root secret's place once it is in use (crate `heqk-rootsecret`).
+const IN_USE: &[u8; 8] = b"HEQKROOT";
+
 /// The most entries read; 128 is what every tool writes.
 const ENTRIES: u32 = 128;
 const ENTRY: usize = 128;
@@ -73,7 +78,7 @@ pub fn find<D: BlockDev>(dev: &D, kind: &[u8; 16]) -> Result<Option<Part>, &'sta
     let mut s = [0u8; 512];
     dev.read_block(1, &mut s).map_err(|_| "the table cannot be read")?;
     if &s[..8] != b"EFI PART" || u32_at(&s, 8) != 0x0001_0000 {
-        return Err("no GPT");
+        return Err(NO_TABLE);
     }
     let (size, sum) = (u32_at(&s, 12) as usize, u32_at(&s, 16));
     if !(92..=512).contains(&size) {
@@ -254,6 +259,25 @@ pub fn unused<D: BlockDev>(dev: &D) -> Result<Option<[u8; 16]>, &'static str> {
         }
     }
     Ok(seed)
+}
+
+/// Whether this may be a data disk whose first table is damaged. Nobody may take it for an empty or a foreign disk: the secret can
+/// still be there, and with it the identity of the machine. It is one if
+/// - a table stands there and does not check out, or does not read, or
+/// - there is none, but the second table has one of our types, or the secret stands in its place.
+///
+/// Not if it is empty, or was begun and never used ([`unused`]).
+pub fn damaged<D: BlockDev>(dev: &D) -> bool {
+    let Err(why) = find(dev, &SECRET) else { return false };
+    if unused(dev).is_ok() {
+        return false;
+    }
+    let mut s = [0u8; 512];
+    let n = dev.block_count();
+    let ours = |s: &[u8; 512]| s.chunks_exact(ENTRY).any(|e| [SECRET, PROGRAMS, RECORDS].iter().any(|k| e[..16] == k[..]));
+    why != NO_TABLE
+        || (n > 33 && dev.read_block(n - 33, &mut s).map_or(true, |()| ours(&s)))
+        || (n > MIB && dev.read_block(MIB, &mut s).map_or(true, |()| s.starts_with(IN_USE)))
 }
 
 #[cfg(test)]

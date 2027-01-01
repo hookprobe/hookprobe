@@ -132,6 +132,8 @@ by mistake would otherwise get a new secret, and the machine a new identity.
 - **A power cut:** the second table is written first and flushed, then the first one, its header last. All numbers of the table come from one random seed, which stands in both sectors of
   the second table. So a layout that was begun is known exactly: every sector is zero or what this seed and this size give. It is finished with the seed on the disk. A sector torn inside
   itself is neither, and the disk is refused: attach a new one.
+- **A data disk with a damaged table is never called empty or foreign.** heqk says that it may be the data disk of this machine and must not be replaced, and offers nothing. It is known
+  by a table that does not check out, by our types in the second table, or by the secret in its place. Repairing it is not built.
 - **The seed is public.** Nothing secret may come from it; the root secret draws its own random numbers at the next start.
 - **When heqk looks for disks:** at the start, where it waits up to 10 s if there is no second disk at all, and on the owner's word. Never on a timer: a disk that does not answer costs 20 s
   and ends the controller, for both disks.

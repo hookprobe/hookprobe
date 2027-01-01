@@ -150,9 +150,9 @@ said = plain()
 assert said.startswith("HTTP/1.1 503") and "no data disk" in said, said
 m.send("certificate www.example.org\n")
 m.until(r"\[CERT\] not possible: there is no key")
-for wrong in ("51200", "10243 MiB", "1", "yes"):
+for wrong in ("51200", "10243 GiB", "1", "yes"):
     m.send(f"new identity {wrong}\n")
-    m.until(r"\[DISK\] no: the empty disk has 10243 MiB. Nothing was changed")
+    m.until(r"\[DISK\] no: this is not the size of the empty disk. Nothing was changed. The line for it is:  new identity 10243")
 assert not any(ends_of("data.img")[0]) and not any(ends_of("data.img")[1]), "written without the word"
 m.send("new identity 10243\r")
 m.until(r"\[DISK\] the data disk is ready. The machine starts again now")
@@ -171,7 +171,7 @@ with open("data.img", "r+b") as f:
 m = Machine("0b")
 m.until(r"type here:  new identity 10243")
 m.until(r"Mission Control serving on")
-m.send("new identity 10243\n")
+m.send("new identity 10243 MiB\n")
 m.until(r"\[DISK\] the data disk is ready")
 m.ends()
 assert ends_of("data.img") == table, "another table than the one that was begun"

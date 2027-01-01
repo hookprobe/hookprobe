@@ -68,6 +68,7 @@ pub fn boot_start<D: BlockDev>(dev: &D, mbr: u64) -> u64 {
 static mut DATA: Slot = Slot::New;
 /// Why there is no data disk, when an empty one may become it.
 const NO_DATA_DISK: &str = "no data disk";
+const DAMAGED: &str = "a disk is there that may be the data disk of this machine, and its table is damaged. DO NOT REPLACE IT: the key of this machine can still be on it. Nothing is used and nothing was changed";
 /// How long a data disk may come later than the system disk. Waited for only when there is no second disk at all.
 const LATE_MS: u64 = 10_000;
 
@@ -75,15 +76,17 @@ fn holds_data<D: BlockDev>(d: &D) -> bool {
     [gpt::SECRET, gpt::PROGRAMS, gpt::RECORDS].iter().any(|k| matches!(gpt::find(d, k), Ok(Some(_))))
 }
 
-/// How many disks there are beside the system disk, and how many of them hold data. One that does not answer is an error: it
-/// could be the one.
+/// How many disks there are beside the system disk, and how many of them hold data. One that does not answer is an error, and so is
+/// one with a damaged table: it could be the one.
 fn beside_system(system: &VirtioScsi) -> Result<(u32, u32), &'static str> {
-    let (mut others, mut data) = (0, 0);
+    let (mut others, mut data, mut damaged) = (0, 0, false);
     match system.another(|d| {
         others += 1;
         data += u32::from(holds_data(d));
+        damaged |= gpt::damaged(d);
         false
     }) {
+        Err(scsi::NO_DISK | scsi::NOT_THE_ONE) if damaged => Err(DAMAGED),
         Err(scsi::NO_DISK | scsi::NOT_THE_ONE) => Ok((others, data)),
         Err(why) => Err(why),
         Ok(_) => Err("not possible"),
@@ -147,7 +150,7 @@ fn empty_one() -> Result<VirtioScsi, &'static str> {
     let Slot::Open(system) = slot() else { return Err("this machine has no usable system disk") };
     match beside_system(system)? {
         (1, 0) => {}
-        (0, _) => return Err("attach one empty disk and start the machine again"),
+        (0, _) => return Err("attach one empty disk with sectors of 512 bytes and start the machine again"),
         (_, 0) => return Err("there is more than one other disk: leave only the one that is to be the data disk"),
         _ => return Err("there is a data disk now: start the machine again"),
     }
@@ -185,8 +188,8 @@ pub fn new_identity(size: &str) {
         }
     };
     let mib = d.block_count() / gpt::MIB;
-    if size.parse() != Ok(mib) {
-        kprint!("\n [DISK] no: the empty disk has {} MiB. Nothing was changed\n", mib);
+    if size.strip_suffix("MiB").unwrap_or(size).trim().parse() != Ok(mib) {
+        kprint!("\n [DISK] no: this is not the size of the empty disk. Nothing was changed. The line for it is:  new identity {}\n", mib);
         return;
     }
     // the numbers of the table are public. The root secret draws its own at the next start

@@ -120,3 +120,51 @@ fn nothing_else_counts_as_empty() {
     far.1.insert(4096, [1; 512]);
     assert_eq!(unused(&far), Ok(None));
 }
+
+/// A disk in use whose table is gone in some way is never called empty, and never called a stranger.
+#[test]
+fn a_damaged_data_disk_is_known() {
+    let mut used = laid(SMALL);
+    assert!(!damaged(&used), "a sound one");
+    used.1.insert(MIB, {
+        let mut s = [0; 512];
+        s[..8].copy_from_slice(b"HEQKROOT");
+        s[20] = 7;
+        s
+    });
+    assert!(!damaged(&used), "a sound one in use");
+    let without = |gone: &[u64]| {
+        let mut d = used.clone();
+        d.1.retain(|at, _| !gone.contains(at));
+        d
+    };
+    // the header of the first table: zero, or one bit
+    let mut bit = used.clone();
+    bit.1.get_mut(&1).unwrap()[60] ^= 1;
+    for d in [without(&[1]), bit, without(&[2]), without(&[0, 1, 2]), without(&[1, SMALL - 1]), without(&[0, 1, 2, SMALL - 33, SMALL - 1])] {
+        assert!(damaged(&d) && unused(&d).is_err());
+    }
+    // the second table alone speaks for it, also when the secret's place is another
+    let mut moved = without(&[1]);
+    moved.1.insert(MIB, [1; 512]);
+    assert!(damaged(&moved));
+    // and a disk that does not read there
+    for at in [1, SMALL - 33, MIB] {
+        let mut d = without(&[1]);
+        d.2 = Some(at);
+        assert!(damaged(&d), "sector {at} does not read");
+    }
+    // empty, begun and not used, and somebody else's: none of ours
+    assert!(!damaged(&empty(SMALL)) && !damaged(&empty(34)) && !damaged(&empty(MIB)));
+    let l = Layout::new(SMALL, SEED).unwrap();
+    let only = |which: &[u64]| Sparse(SMALL, which.iter().map(|at| (*at, l.sector(*at))).collect(), None);
+    for n in 1..5 {
+        assert!(!damaged(&only(&all(&l)[..n])), "{n}");
+    }
+    // the disk may write the sectors of one table in any order: the header without what it speaks of
+    let early = only(&[SMALL - 33, SMALL - 1, 1]);
+    assert!(!damaged(&early) && unused(&early).is_ok());
+    let mut foreign = empty(SMALL);
+    foreign.1.insert(2, [0x53; 512]);
+    assert!(!damaged(&foreign) && unused(&foreign).is_err());
+}
