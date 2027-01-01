@@ -28,7 +28,10 @@ const TimelineApp: Component = () => {
   const [format, setFormat] = createSignal<Format>('CSV');
   const [period, setPeriod] = createSignal<Period>('all');
   const [done, setDone] = createSignal('');
+  const [find, setFind] = createSignal('');
+  let findInput: HTMLInputElement | undefined;
   onMount(() => startStory());
+  const search = (text: string) => { setFind(text); setDone(''); };
 
   const cats = createMemo(() => {
     const present = new Set(storyEvents().map((e) => e.cat));
@@ -40,7 +43,11 @@ const TimelineApp: Component = () => {
     const since = dayKey(Date.now() / 1000) - (period() === '7d' ? 6 * 86400 : 0);
     return e.ts >= since;
   };
-  const shown = createMemo(() => storyEvents().filter((e) => (filter() === 'All' || e.cat === filter()) && inPeriod(e)));
+  const matches = (e: StoryEvent) => {
+    const q = find().toLowerCase();
+    return e.title.toLowerCase().includes(q) || e.sub.toLowerCase().includes(q);
+  };
+  const shown = createMemo(() => storyEvents().filter((e) => (filter() === 'All' || e.cat === filter()) && inPeriod(e) && matches(e)));
   const days = createMemo(() => {
     const m = new Map<number, StoryEvent[]>();
     for (const e of shown()) m.set(dayKey(e.ts), [...(m.get(dayKey(e.ts)) ?? []), e]);
@@ -82,8 +89,24 @@ const TimelineApp: Component = () => {
                 <button class={`l0-chip${filter() === c ? ' is-on' : ''}`} aria-pressed={filter() === c} onClick={() => setFilter(c)}>{c}</button>
               )}</For>
             </div>
+            <div>
+              <label class="l0-label" for="timeline-find">Find an event</label>
+              <div class="shield-add-row">
+                <input
+                  id="timeline-find"
+                  ref={findInput}
+                  class="shield-add-input"
+                  type="search"
+                  value={find()}
+                  onInput={(e) => search(e.currentTarget.value)}
+                  autocomplete="off"
+                  spellcheck={false}
+                />
+                <button class="hp-btn" disabled={find() === ''} onClick={() => { search(''); findInput?.focus(); }}>Clear</button>
+              </div>
+            </div>
             <Show when={days().length > 0} fallback={
-              <p class="l0-muted">{storySource() === 'loading' ? 'Loading…' : 'Nothing to show yet. Events appear here as they happen.'}</p>
+              <p class="l0-muted">{storySource() === 'loading' ? 'Loading…' : find() && storyEvents().length > 0 ? 'No event matches.' : 'Nothing to show yet. Events appear here as they happen.'}</p>
             }>
               <For each={days()}>{([key, items]) => (
                 <div class="tl-day">
