@@ -1152,9 +1152,16 @@ fn gen_signed_pages(kdir: &str, out_dir: &str) {
         let _ = std::fs::remove_dir_all(key); // from a build that was stopped halfway: keygen writes over nothing
         assert!(signer().arg("keygen").arg(key).status().is_ok_and(|s| s.success()), "heqk-sign keygen FAILED");
     }
-    for (name, generation, key) in [("one", "1", "key"), ("two", "2", "key"), ("other", "3", "otherkey")] {
+    // and one with a page of 1 MiB, for a visitor who takes it slowly. Only where the owner brings it: nothing holds it in memory
+    let (www, large) = (out.join("app/www"), dir.join("www"));
+    std::fs::create_dir_all(&large).expect("create OUT_DIR/pages/www");
+    for page in ["index.html", "404.html", "picture.png"] {
+        std::fs::copy(www.join(page), large.join(page)).expect("copy a page");
+    }
+    std::fs::write(large.join("large.png"), std::fs::read(www.join("picture.png")).expect("read a page").repeat(53)).expect("write a page");
+    for (name, generation, key, from) in [("one", "1", "key", &www), ("two", "2", "key", &www), ("other", "3", "otherkey", &www), ("large", "3", "key", &large)] {
         let package = dir.join(format!("{name}.pkg"));
-        let packed = tool("../../../tools/build/sitepack", "sitepack-target").arg("pack").arg(out.join("app/www")).arg(&package).args(["--generation", generation, "--names", "www.example,site.example.org"]).status();
+        let packed = tool("../../../tools/build/sitepack", "sitepack-target").arg("pack").arg(from).arg(&package).args(["--generation", generation, "--names", "www.example,site.example.org"]).status();
         assert!(packed.is_ok_and(|s| s.success()), "sitepack FAILED");
         assert!(signer().arg("pages").arg(dir.join(key)).arg(&package).arg(dir.join(name)).status().is_ok_and(|s| s.success()), "heqk-sign pages FAILED");
     }

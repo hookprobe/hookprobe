@@ -10,6 +10,7 @@ self-rebooting or manufacturing-only build, a bench diagnostic.
     tools/ci/shipping_guard.py                    resolve with cargo (run from anywhere in the repo)
     tools/ci/shipping_guard.py --tree FILE        check a saved `cargo tree --format '{p} |{f}|'` output (tests)
     tools/ci/shipping_guard.py --features a,b     check another set (e.g. a factory override)
+    tools/ci/shipping_guard.py --cloud a,b        check the image of a cloud machine: the same rules, and `cloud` instead of `cm5`
 
 Exit 0 = clean, 1 = a forbidden feature is active (each one named, with the path that enables it), 2 = usage /
 resolution error (fail-closed: an unresolvable set is never "clean").
@@ -217,17 +218,19 @@ def test_key_gating(main_rs):
     return bad
 
 
-def violations(pairs):
-    return sorted((c, f) for c, f in pairs if f in FORBIDDEN or (c == "kernel" and f not in ALLOWED_KERNEL))
+def violations(pairs, cloud=False):
+    allowed = ALLOWED_KERNEL - {"cm5"} | {"cloud"} if cloud else ALLOWED_KERNEL
+    return sorted((c, f) for c, f in pairs if f in FORBIDDEN or (c == "kernel" and f not in allowed))
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--tree", help="a saved `cargo tree -e features` output instead of running cargo")
     ap.add_argument("--features", help="check this comma-separated set instead of shipping-features.txt")
+    ap.add_argument("--cloud", metavar="FEATURES", help="check this set as the image of a cloud machine")
     a = ap.parse_args(argv)
     try:
-        feats = a.features or shipping_features()
+        feats = a.cloud or a.features or shipping_features()
         text = open(a.tree).read() if a.tree else resolve(feats)
     except (OSError, ValueError, RuntimeError) as e:
         print(f"shipping-guard: ERROR {e}")
@@ -236,7 +239,7 @@ def main(argv=None):
     if not any(c == "kernel" for c, _ in pairs):
         print("shipping-guard: ERROR the resolved graph shows no kernel features — refusing to call it clean")
         return 2
-    bad = violations(pairs)
+    bad = violations(pairs, cloud=bool(a.cloud))
     for c, f in bad:
         print(f"shipping-guard: FAIL {c} feature \"{f}\" is active in the shipping flavour — {FORBIDDEN.get(f, 'not on the release allow-list')}")
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

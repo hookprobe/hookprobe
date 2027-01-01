@@ -9,7 +9,7 @@
 //! new beginning gives the last one up and says so (`replaced`). While one is being checked none can begin, so there is never more than
 //! one proof at a time.
 //!
-//! **The owner's word is not enough to show it.** Both signatures have to be right (`sitepages::proven`), by a key that no machine has.
+//! **The owner's word is not enough to show it.** Both signatures have to be right (`sitepages::Proving`), by a key that no machine has.
 //! Until then, and if anything is wrong with the new one, visitors get the website that was there.
 use crate::actionapi::Ctx;
 use crate::appsapi::{change, own_page};
@@ -43,6 +43,8 @@ enum Now {
     Nothing,
     Coming(Coming),
     Checking { check: Check, generation: u64, session: [u8; 4] },
+    /// It is on the disk as it was sent; the caller of [`step`] proves it. Until [`over`] its half of the disk is not for another one.
+    Proving { generation: u64 },
 }
 
 /// A name of the website, and how long it is. 0: none.
@@ -98,7 +100,7 @@ pub fn begin(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<(u6
     if !crate::sitepages::has_key() {
         return Err(NO_KEY);
     }
-    if let Now::Checking { .. } = s.now {
+    if let Now::Checking { .. } | Now::Proving { .. } = s.now {
         return Err(CHECKING);
     }
     let mut b = [[0u8; 192]; 3];
@@ -176,11 +178,10 @@ pub fn step(room: &mut [u8], now_ms: u64) -> Option<(Checked, [u8; 4])> {
     match went {
         Ok(None) => None,
         Ok(Some(c)) => {
-            s.now = Now::Nothing;
+            s.now = Now::Proving { generation };
             Some((c, session))
         }
         Err(r) => {
-            s.now = Now::Nothing;
             over(generation, Err(Not::Store(r)), session, now_ms);
             None
         }
@@ -190,7 +191,8 @@ pub fn step(room: &mut [u8], now_ms: u64) -> Option<(Checked, [u8; 4])> {
 pub fn over(generation: u64, r: Result<(), Not>, session: [u8; 4], now_ms: u64) {
     let said = r.err().map(why);
     // SAFETY: as in `state`; `step` uses nothing of it after this
-    unsafe { (*core::ptr::addr_of_mut!(STATE)).last = Some((generation, said)) };
+    let s = unsafe { &mut *core::ptr::addr_of_mut!(STATE) };
+    (s.now, s.last) = (Now::Nothing, Some((generation, said)));
     kprint!(" [SITE] owner: generation {}: {}\n", generation, said.unwrap_or("it is shown now"));
     if said.is_none() {
         let _ = crate::ownerapi::audit_artifact("site", 1, b"a new website is shown", session, now_ms);
@@ -227,7 +229,7 @@ pub fn render(w: &mut JsonBuf) {
     let _ = match &s.now {
         Now::Nothing => write!(w, "null"),
         Now::Coming(u) => write!(w, "{{\"generation\":{},\"size\":{},\"received\":{},\"checking\":false}}", u.generation, u.size, u.got),
-        Now::Checking { generation, .. } => write!(w, "{{\"generation\":{},\"checking\":true}}", generation),
+        Now::Checking { generation, .. } | Now::Proving { generation } => write!(w, "{{\"generation\":{},\"checking\":true}}", generation),
     };
     w.raw(",\"last\":");
     match s.last {

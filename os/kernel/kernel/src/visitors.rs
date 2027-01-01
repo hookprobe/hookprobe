@@ -5,12 +5,12 @@
 //!   call. It comes from the kernel's own image, so nobody installs it. It says in six numbers which page the answer is.
 //! - **The kernel writes the answer**, from the front that it has proven, and sends the page from the disk. No byte that goes to a visitor comes
 //!   from the process (`heqk_site::exchange`), and the last piece of a page goes only if its sum is right (`heqk_site::sending`).
-//! - **Only a package that went through [`crate::sitepages::proven`]** gets here, at each start and after each upload.
+//! - **Only a package that went through [`crate::sitepages::Proving`]** gets here, at each start and after each upload.
 //! - **The package says which website it is**: its names are signed with its pages. A request for another name gets 421.
 //!
 //! Not here: connections, TLS, and how many of them there may be.
 use crate::apps::{self, Answer as Ran, Program};
-use crate::sitepages::{proven, Why};
+use crate::sitepages::{Proving, Why};
 use hal::appabi as abi;
 use hal::pagestore::{Checked, Held, Medium, Refusal, Store};
 use heqk_site::exchange::{self, SAID};
@@ -85,15 +85,45 @@ pub struct Page {
     sending: Sending,
 }
 
-impl Website {
-    /// Proves the package, starts the page server with its front, and serves it. One that has just come in is named now, for this start and the
-    /// next ones. After an error everything is as it was, and what was served goes on. `front` has [`FRONT`] bytes, and
-    /// comes back with [`Over`].
-    pub fn open<M: Medium + ?Sized>(m: &mut M, store: &mut Store, c: Checked, front: &'static mut [u8], room: &mut [u8]) -> Result<Self, (Not, Over)> {
+/// A website that is being proven. Nobody sees it yet.
+pub struct Coming {
+    proving: Proving<'static>,
+    c: Checked,
+    front: *mut [u8],
+}
+
+impl Coming {
+    /// Its signatures. `front` has [`FRONT`] bytes, and comes back with [`Over`].
+    pub fn begin<M: Medium + ?Sized>(m: &M, c: Checked, front: &'static mut [u8], room: &mut [u8]) -> Result<Self, (Not, Over)> {
         let front: *mut [u8] = front;
+        // SAFETY: the only reference; it goes into `proving`, and whoever gives `front` back has nothing any more that reads from it
+        match Proving::begin(m, &c, unsafe { &mut *front }, room) {
+            Ok(proving) => Ok(Self { proving, c, front }),
+            Err(why) => Err((Not::Package(why), Over { program: None, front })),
+        }
+    }
+
+    /// A piece of its pages. `true`: that was all of it, and [`Website::open`] may have it.
+    pub fn step<M: Medium + ?Sized>(&mut self, m: &M, room: &mut [u8]) -> Result<bool, Not> {
+        self.proving.step(m, &self.c, room).map_err(Not::Package)
+    }
+
+    pub fn version(&self) -> u64 {
+        self.c.package().version
+    }
+
+    pub fn over(self) -> Over {
+        Over { program: None, front: self.front }
+    }
+}
+
+impl Website {
+    /// Starts the page server with the front of a package that is proven to its end, and serves it. One that has just come in is named now, for
+    /// this start and the next ones. After an error everything is as it was, and what was served goes on.
+    pub fn open<M: Medium + ?Sized>(m: &mut M, store: &mut Store, new: Coming) -> Result<Self, (Not, Over)> {
+        let Coming { proving, c, front } = new;
         let over = move |why, program| Err((why, Over { program, front }));
-        // SAFETY: the only reference; it goes into `site`, and whoever gives `front` back has no `site` any more
-        let site = match proven(m, &c, unsafe { &mut *front }, room) {
+        let site = match proving.done() {
             Ok(site) => site,
             Err(why) => return over(Not::Package(why), None),
         };
@@ -203,7 +233,14 @@ pub fn gate<M: Medium>(m: &mut M, s: &mut Store, c: Checked, file: &[u8], room: 
         kprint!("   [P-visitors] {} {}\n", if ok { "ok  " } else { "BAD " }, what);
     };
     let version = c.package().version;
-    let mut w = match Website::open(m, s, c, front, room) {
+    let opened = Coming::begin(m, c, front, room).and_then(|mut new| loop {
+        match new.step(m, room) {
+            Ok(false) => {}
+            Ok(true) => break Website::open(m, s, new),
+            Err(why) => break Err((why, new.over())),
+        }
+    });
+    let mut w = match opened {
         Ok(w) => w,
         Err((why, _)) => {
             kprint!(" [P-visitors] FAIL the website did not open: {:?}\n", why);

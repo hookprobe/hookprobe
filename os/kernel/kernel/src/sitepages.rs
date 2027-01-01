@@ -77,25 +77,44 @@ fn first<M: Medium + ?Sized>(m: &M, c: &Checked, out: &mut [u8], room: &mut [u8]
     Ok(())
 }
 
-/// Reads the whole package once more: its front into `front`, both signatures, then every page against its sum in that front.
-/// Only a package that comes through here may be named and served. `room`: 512 bytes at least, more is faster.
-pub fn proven<'f, M: Medium + ?Sized>(m: &M, c: &Checked, front: &'f mut [u8], room: &mut [u8]) -> Result<Site<'f>, Why> {
-    let p = *c.package();
-    let head = front.get_mut(..signed::FIRST).ok_or(Why::Room)?;
-    first(m, c, head, room)?;
-    let n = signed::begins(head).ok_or(Why::Package(Bad::Shape))?;
-    let front = front.get_mut(..n).ok_or(Why::Room)?;
-    first(m, c, front, room)?;
-    let mut proof = Proof::begin(front, p.len, p.version, signed_by_us).map_err(Why::Package)?;
-    let mut at = n as u64;
-    loop {
-        let piece = c.read(m, at, room).map_err(Why::Store)?;
-        if piece.is_empty() {
-            return proof.done().map_err(Why::Package);
-        }
-        proof.feed(piece).map_err(Why::Package)?;
-        at += piece.len() as u64;
+/// Reads the whole package once more: its front and both signatures at once, then every page against its sum in that front, a piece for each
+/// [`Proving::step`], so that the machine goes on answering. Only a package that comes through here may be named and served. `room`: 512 bytes
+/// at least, more is faster. Each call gets the package that it began with.
+pub struct Proving<'f> {
+    proof: Proof<'f>,
+    at: u64,
+}
+
+impl<'f> Proving<'f> {
+    pub fn begin<M: Medium + ?Sized>(m: &M, c: &Checked, front: &'f mut [u8], room: &mut [u8]) -> Result<Self, Why> {
+        let p = *c.package();
+        let head = front.get_mut(..signed::FIRST).ok_or(Why::Room)?;
+        first(m, c, head, room)?;
+        let n = signed::begins(head).ok_or(Why::Package(Bad::Shape))?;
+        let front = front.get_mut(..n).ok_or(Why::Room)?;
+        first(m, c, front, room)?;
+        Ok(Self { proof: Proof::begin(front, p.len, p.version, signed_by_us).map_err(Why::Package)?, at: n as u64 })
     }
+
+    /// The next piece. `true`: that was all of it.
+    pub fn step<M: Medium + ?Sized>(&mut self, m: &M, c: &Checked, room: &mut [u8]) -> Result<bool, Why> {
+        let piece = c.read(m, self.at, room).map_err(Why::Store)?;
+        self.proof.feed(piece).map_err(Why::Package)?;
+        self.at += piece.len() as u64;
+        Ok(piece.is_empty())
+    }
+
+    pub fn done(self) -> Result<Site<'f>, Why> {
+        self.proof.done().map_err(Why::Package)
+    }
+}
+
+/// All of it in one go.
+#[cfg(feature = "scsigate")]
+fn proven<'f, M: Medium + ?Sized>(m: &M, c: &Checked, front: &'f mut [u8], room: &mut [u8]) -> Result<Site<'f>, Why> {
+    let mut p = Proving::begin(m, c, front, room)?;
+    while !p.step(m, c, room)? {}
+    p.done()
 }
 
 /// The public halves of the key that `build.rs` makes for the gate.

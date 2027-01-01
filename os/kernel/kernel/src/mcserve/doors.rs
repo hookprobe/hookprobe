@@ -12,7 +12,7 @@
 //!
 //! **Behind a proxy all visitors have the same few addresses,** so there is one limit for new visitors together, and none for each.
 use super::*;
-use crate::visitors::{Not, Over, Page, Say, Website, FRONT};
+use crate::visitors::{Coming, Not, Over, Page, Say, Website, FRONT};
 use crate::{clouddisk, tlshost};
 use hal::tlsabi::*;
 use heqk_site::{exchange::REQUEST_MAX, OUT as HEAD_OUT};
@@ -32,6 +32,11 @@ const HEAD_MS: i64 = 10_000;
 const IDLE_MS: i64 = 15_000;
 /// A visitor who takes nothing of a page for so long.
 const STALL_MS: i64 = 20_000;
+/// What everybody can take of an answer, in bytes a second. Who takes less falls behind, and has to give way.
+const PACE: i64 = 8 * 1024;
+/// So far behind it is over, and so far if somebody waits for the place.
+const BEHIND_MS: i64 = 30_000;
+const BEHIND_WANTED_MS: i64 = 5_000;
 /// A door that waits, or a visitor who asks nothing, gives way after this time if somebody needs the place.
 const GIVE_WAY_MS: i64 = 1_000;
 /// New visitors, all together: so many at once, and so many a second.
@@ -57,6 +62,16 @@ struct Out {
     sent: usize,
     page: Option<Page>,
     keep: bool,
+    /// When it began, and how much of it has gone out, head and page.
+    began: i64,
+    gone: u64,
+}
+
+impl Out {
+    /// How far its visitor is behind somebody who takes [`PACE`].
+    fn behind(&self, now: i64) -> i64 {
+        now - self.began - (self.gone as i64 * 1000) / PACE
+    }
 }
 
 struct Guest {
@@ -80,6 +95,10 @@ struct Doors {
     site: Option<Website>,
     /// The one before it, or one that could not be shown, until its page server has ended.
     old: Option<Over>,
+    /// The next one, while it is proven, and the session that brought it.
+    coming: Option<(Coming, [u8; 4])>,
+    /// How long that took until now, and its longest turn, in microseconds.
+    took: (u64, u64),
     /// The fronts that no website has. There are two: `site` has one while the next one is proven.
     fronts: [Option<&'static mut [u8]>; 2],
     /// A page of `site` went out whole: nothing older may come back.
@@ -96,6 +115,8 @@ static mut ALL_DOORS: Doors = Doors {
     guest: [const { Guest { door: None, done: false, news: false, got: 0, since: 0, moved: 0, out: None } }; GUESTS],
     site: None,
     old: None,
+    coming: None,
+    took: (0, 0),
     fronts: [None, None],
     works: false,
     version: 0,
@@ -233,7 +254,7 @@ impl Doors {
                 Say::More => guest.news = false,
                 Say::Broken => return self.lost(d, g, s),
                 Say::Send { head, page, keep, used } => {
-                    guest.out = Some(Out { head, sent: 0, page, keep });
+                    guest.out = Some(Out { head, sent: 0, page, keep, began: now, gone: 0 });
                     input.copy_within(used..guest.got, 0);
                     guest.got -= used;
                     (guest.news, guest.moved) = (guest.got > 0, now);
@@ -247,14 +268,17 @@ impl Doors {
                 if n == 0 {
                     break;
                 }
-                out.sent += n;
+                (out.sent, out.gone) = (out.sent + n, out.gone + n as u64);
                 send(th, s, g, &head[out.sent - n..out.sent], secs)
             } else if let Some(page) = out.page.as_mut() {
                 if room < 1024 {
                     break;
                 }
                 match page.next(&disk, room.min(SEND_CHUNK), desk()) {
-                    Ok(Some(piece)) => send(th, s, g, piece, secs),
+                    Ok(Some(piece)) => {
+                        out.gone += piece.len() as u64;
+                        send(th, s, g, piece, secs)
+                    }
                     Ok(None) => {
                         if let Some(page) = out.page.take() {
                             self.works |= page.version() == self.version;
@@ -283,8 +307,8 @@ impl Doors {
         }
         // they have gone, or they take too long
         let gone = s.state() == tcp::State::CloseWait && !s.can_recv();
-        match guest.out {
-            Some(_) if now - guest.moved > STALL_MS => self.lost(d, g, s),
+        match &guest.out {
+            Some(out) if now - guest.moved > STALL_MS || out.behind(now) > BEHIND_MS => self.lost(d, g, s),
             Some(_) => {}
             None if guest.done && guest.got == 0 => if gone || now - guest.since > IDLE_MS { self.bye(d, g, s, now, secs) },
             None if gone && !guest.news || now - guest.since > HEAD_MS => self.lost(d, g, s),
@@ -292,12 +316,31 @@ impl Doors {
         }
     }
 
-    /// Proves this one and shows it from now on. After an error the one before it is still shown.
-    fn show<M: hal::pagestore::Medium>(&mut self, disk: &mut M, store: &mut hal::pagestore::Store, c: hal::pagestore::Checked) -> Result<(), Not> {
-        let version = c.package().version;
+    /// The next website, its signatures first. After an error the one before it is still shown.
+    fn begin<M: hal::pagestore::Medium>(&mut self, disk: &M, c: hal::pagestore::Checked) -> Result<Coming, Not> {
         // none is free only as long as the last one has not ended
         let front = self.fronts.iter_mut().find_map(Option::take).ok_or(Not::Busy)?;
-        let w = Website::open(disk, store, c, front, desk()).map_err(|(why, over)| {
+        Coming::begin(disk, c, front, desk()).map_err(|(why, over)| {
+            self.old = Some(over);
+            why
+        })
+    }
+
+    /// A piece of its pages. `true`: that was all of it.
+    fn piece<M: hal::pagestore::Medium>(&mut self, disk: &M, mut new: Coming) -> Result<(Coming, bool), Not> {
+        match new.step(disk, desk()) {
+            Ok(all) => Ok((new, all)),
+            Err(why) => {
+                self.old = Some(new.over());
+                Err(why)
+            }
+        }
+    }
+
+    /// Shows it from now on.
+    fn show<M: hal::pagestore::Medium>(&mut self, disk: &mut M, store: &mut hal::pagestore::Store, new: Coming) -> Result<(), Not> {
+        let version = new.version();
+        let w = Website::open(disk, store, new).map_err(|(why, over)| {
             self.old = Some(over);
             why
         })?;
@@ -337,13 +380,40 @@ impl Doors {
         if !self.tidy() {
             return;
         }
-        if let Some((c, session)) = crate::siteapi::step(desk(), now as u64) {
-            let version = c.package().version;
-            let r = match clouddisk::website_writing() {
-                Some((store, mut disk)) => self.show(&mut disk, store, c),
-                None => Err(Not::Store(hal::pagestore::Refusal::Disk)),
+        const DISK: Not = Not::Store(hal::pagestore::Refusal::Disk);
+        let from = crate::clock::ticks();
+        let (version, session, r) = if let Some((new, session)) = self.coming.take() {
+            let version = new.version();
+            let Some((_, disk)) = clouddisk::website() else {
+                self.old = Some(new.over());
+                return crate::siteapi::over(version, Err(DISK), session, now as u64);
             };
-            crate::siteapi::over(version, r, session, now as u64);
+            let r = match self.piece(&disk, new) {
+                Ok((new, false)) => Ok(Some(new)),
+                Ok((new, true)) => match clouddisk::website_writing() {
+                    Some((store, mut disk)) => self.show(&mut disk, store, new).map(|()| None),
+                    None => {
+                        self.old = Some(new.over());
+                        Err(DISK)
+                    }
+                },
+                Err(why) => Err(why),
+            };
+            (version, session, r)
+        } else {
+            let Some((c, session)) = crate::siteapi::step(desk(), now as u64) else { return };
+            self.took = (0, 0);
+            let version = c.package().version;
+            (version, session, clouddisk::website().map_or(Err(DISK), |(_, disk)| self.begin(&disk, c)).map(Some))
+        };
+        let us = crate::clock::ticks().wrapping_sub(from) * 1_000_000 / crate::clock::freq().max(1);
+        self.took = (self.took.0 + us, self.took.1.max(us));
+        match r {
+            Ok(Some(new)) => self.coming = Some((new, session)),
+            r => {
+                kprint!(" [SITE] generation {}: proven in {} ms, at most {} us at a time\n", version, self.took.0 / 1000, self.took.1);
+                crate::siteapi::over(version, r.map(|_| ()), session, now as u64);
+            }
         }
     }
 
@@ -369,7 +439,14 @@ impl Doors {
                             Err(why) => break Err(Not::Store(why)),
                         }
                     };
-                    match whole.and_then(|c| self.show(&mut disk, store, c)) {
+                    let shown = whole.and_then(|c| self.begin(&disk, c)).and_then(|mut new| loop {
+                        let all;
+                        (new, all) = self.piece(&disk, new)?;
+                        if all {
+                            break self.show(&mut disk, store, new);
+                        }
+                    });
+                    match shown {
                         Ok(()) => return,
                         Err(why) => why,
                     }
@@ -550,8 +627,9 @@ impl McNode {
         unsafe { tls_side::STATS[5] += 1 };
     }
 
-    /// No door is open: the one that has waited longest closes, else the visitor who has asked nothing for longest. And a visitor who
-    /// waits for a place gets that of one who asks nothing.
+    /// No door is open: the one that has waited longest closes, and before all others one who has not even answered our first packet, because such an
+    /// address can be invented. Else the visitor who has asked nothing for longest. And a visitor who waits for a place gets that of one who asks
+    /// nothing, or of the one who is furthest behind with taking a page.
     fn give_way(&mut self, t: &mut Doors, now: i64, secs: u64) {
         let open = self.listens(t);
         let wanted = t.guest.iter().all(|g| g.door.is_some()) && t.door.iter().any(|d| matches!(d, Door::Waiting(_)));
@@ -559,7 +637,8 @@ impl McNode {
             return;
         }
         let waits = |d: &usize| match t.door[*d] { Door::Waiting(since) if now - since >= GIVE_WAY_MS => Some(since), _ => None };
-        if let Some(d) = (0..DOORS).filter(|d| !open && waits(d).is_some()).min_by_key(|d| waits(d)) {
+        let answered = |d: &usize| t.socket[*d].is_some_and(|h| self.sockets.get::<tcp::Socket>(h).state() != tcp::State::SynReceived);
+        if let Some(d) = (0..DOORS).filter(|d| !open && waits(d).is_some()).min_by_key(|d| (answered(d), waits(d))) {
             if let Some(h) = t.socket[d] {
                 self.sockets.get_mut::<tcp::Socket>(h).abort();
             }
@@ -569,7 +648,15 @@ impl McNode {
             return; // one is on its way
         }
         let idle = |g: &usize| { let g = &t.guest[*g]; g.door.is_some() && g.done && g.out.is_none() && g.got == 0 && now - g.since >= GIVE_WAY_MS };
-        let Some(g) = (0..GUESTS).filter(idle).min_by_key(|g| t.guest[*g].since) else { return };
+        let Some(g) = (0..GUESTS).filter(idle).min_by_key(|g| t.guest[*g].since) else {
+            let behind = |g: &usize| t.guest[*g].out.as_ref().map_or(0, |o| o.behind(now));
+            if let Some(g) = (0..GUESTS).filter(|g| behind(g) > BEHIND_WANTED_MS).max_by_key(behind) {
+                if let Some((d, h)) = t.guest[g].door.and_then(|d| Some((d, t.socket[d]?))) {
+                    t.lost(d, g, self.sockets.get_mut::<tcp::Socket>(h));
+                }
+            }
+            return;
+        };
         if let Some((d, h)) = t.guest[g].door.and_then(|d| Some((d, t.socket[d]?))) {
             t.bye(d, g, self.sockets.get_mut::<tcp::Socket>(h), now, secs);
         }

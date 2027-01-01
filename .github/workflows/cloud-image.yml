@@ -62,7 +62,9 @@ jobs:
       - name: Build the image
         run: |
           mkdir -p out/cloud
-          HEQK_BUILD_ID="${GITHUB_SHA:0:9}" HEQK_FEATURES=cloud,mcserve,wpa3 MKDISK_QCOW2=1 BOOT=0 \
+          FEATURES=cloud,mcserve,wpa3
+          python3 -I tools/ci/shipping_guard.py --cloud "$FEATURES"   # nothing that is for tests: such an image trusts a key that its build made
+          HEQK_BUILD_ID="${GITHUB_SHA:0:9}" HEQK_FEATURES="$FEATURES" MKDISK_QCOW2=1 BOOT=0 \
             os/kernel/tools/oci-a1/boot-heqk.sh "$PWD/target/cloud"
           cp target/cloud/disk.qcow2 out/cloud/heqk-cloud-arm64.qcow2
           qemu-img info out/cloud/heqk-cloud-arm64.qcow2

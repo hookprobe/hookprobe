@@ -147,14 +147,19 @@ def shown(der):
 SITE = os.environ.get("SITE") == "1"
 
 
-def reach(name, authority="authority.crt", halves=False):
-    """A connection to :443 that asks for `name`, or for none."""
+def reach(name, authority="authority.crt", halves=False, slow=False):
+    """A connection to :443 that asks for `name`, or for none. `slow`: with as little room for an answer as it can have."""
     c = ssl.create_default_context(cafile=authority)
     if name is None:
         c.check_hostname = False
     for _ in range(30):
         try:
-            s = socket.create_connection(("127.0.0.1", port), 20)
+            s = socket.socket()
+            s.settimeout(20)
+            if slow:
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+                s.setsockopt(socket.IPPROTO_TCP, socket.TCP_MAXSEG, 536)
+            s.connect(("127.0.0.1", port))
             if not halves:
                 return c.wrap_socket(s, server_hostname=name)
             into, back = ssl.MemoryBIO(), ssl.MemoryBIO()
@@ -330,6 +335,40 @@ def crowd():
     step(f"PASS 8 visitors who ask nothing and 40 connections that say nothing: the owner was in after {owner:.1f} s, and the next visitor too")
 
 
+def slow():
+    """Eight visitors who take 2 KiB a second of a page of 1 MiB, and somebody who waits for a place."""
+    www = "site.example.org"
+    made = os.path.dirname(glob.glob("build/kernel/**/out/pages/large", recursive=True)[0])
+    page = open(os.path.join(made, "www", "large.png"), "rb").read()
+    said = Owner("a.example.org").bring(open(os.path.join(made, "large"), "rb").read(), 3)
+    assert said is None, said
+    with reach(www) as t:
+        assert ask(t, "/large.png", www) == (200, page), "a large page"
+    readers, over = [], threading.Event()
+
+    def take():
+        while not over.wait(1):
+            for t in list(readers):
+                try:
+                    t.recv(2048)
+                except OSError:
+                    pass
+    threading.Thread(target=take, daemon=True).start()
+    for _ in range(8):
+        t = reach(www, slow=True)
+        t.settimeout(0.05)
+        t.sendall(f"GET /large.png HTTP/1.1\r\nHost: {www}\r\n\r\n".encode())
+        readers.append(t)
+    began = time.time()
+    with reach(www) as t:   # it gives up after three minutes; the eight would need eight
+        assert ask(t, "/", www)[0] == 200
+    took = time.time() - began
+    over.set()
+    for t in readers:
+        t.close()
+    step(f"PASS 8 visitors who take a large page slowly: the ninth got a page after {took:.0f} s")
+
+
 def step(what):
     print(f"[cert-gate] {what}", flush=True)
 
@@ -399,6 +438,7 @@ if SITE:
     website("with the first certificate")
     crowd()
     update()
+    slow()
 m.stop()
 
 m = Machine(2)
@@ -410,7 +450,7 @@ assert served("www.example.org", "authority.crt") == one, "another certificate a
 step("PASS after a restart: the same key, the same certificate, HTTPS from the start")
 if SITE:
     website("after a restart")
-    assert "generation 2" in m.text and "generation 1" not in m.text, "the old website after a restart"
+    assert "generation 3" in m.text and "generation 2" not in m.text, "the old website after a restart"
 m.stop()
 
 m = Machine(3)
