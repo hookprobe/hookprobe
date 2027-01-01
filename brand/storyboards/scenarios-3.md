@@ -1,11 +1,12 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # The scenario pool, part three
 
-Scenarios 29 to 40, for the three slots of [the five acts](template.md). The table of all scenarios and how to read one are in [`scenarios.md`](scenarios.md); scenarios 15 to 28 are in
+Scenarios 29 to 43, for the three slots of [the five acts](template.md). The table of all scenarios and how to read one are in [`scenarios.md`](scenarios.md); scenarios 15 to 28 are in
 [part two](scenarios-2.md).
 
 **State: all are ideas, proposed on 2026-12-30.** None has a rough film, and none is approved. The claims and the numbers were read on that day: read them again before you start
-([how](README.md#use-it)). Scenarios 39 and 40 were added on 2026-12-31, when their claims were approved.
+([how](README.md#use-it)). Scenarios 39 and 40 were added on 2026-12-31, when their claims were approved. Scenarios 41 to 43 were added on 2027-01-01, on the three approved claims
+that no scenario stood on yet.
 
 Most of these are about trust: who may change what, what the device refuses, and what stays readable only where it belongs. Three questions return in them, each as a label on a floor: "Signed?",
 "Safe to run?" and "Who asked?".
@@ -261,6 +262,74 @@ no Raspberry. The device knows a private address by its first numbers. It does n
 what the device knows. A name that is local by its form (`.local`, `.lan`, `home.arpa`, a name of one word) raises nothing. An answer of `0.0.0.0`, which a filtering DNS service gives for a
 blocked name, is reported once per device and day at most. It belongs to the series about names, after [scenario 32](#32--who-asked-for-that). [Worked out](worked-the-answer-that-points-home.md).
 
+## 41 · The plan comes first
+
+**Stands on:** `rule-shown-as-plan`. Status to show: "Works in QEMU. Not yet run on hardware." With `device-access-rules` for what the rule of the film does.
+**In the code:** a permanent rule that the owner makes in Mission Control is sent to the device first with the word that nothing is to be written. The device answers what
+is so now, what would be so then, and whether something else would win (`ownerapi.rs:submit`). The page shows that as a plan (`OwnerChangePlan.tsx`). Only "Approve plan", with a reason and the
+device password, writes the rule.
+**Before:** I change a setting and find out afterwards what it did. **After:** the device tells me first what would change, and it is a rule only when I say so.
+**The idea:** a note at the lit dot, with "now" and "then". While the note is open, the points of the phone go where they always went.
+
+| Slot | We see | Camera and sound |
+|---|---|---|
+| A `arrival` | A guest's phone and a printer. The phone's points pass the lit dot and go on to the edge, and to the printer | From above. `stream` |
+| B `method` | A note opens at the lit dot: "now · Full access", "then · Internet only". Under it the phone's points still reach the printer, three times | Square, at rest. `step` for each point that arrives |
+| C `decision` | **A person decides.** The real page, with the plan and its two buttons. Then the note has one line, and the next point for the printer is not passed on | Cut to the page, and back. A soft `knock` |
+
+**Words:** "First the device says what would change." · "Nothing is written. Nothing has changed." · "You read it before it is a rule." · "Only your approval makes it a rule." · "Approved. Now
+the printer is out of reach."
+**Techniques:** [`mission-control-reveal`](../records/techniques/mission-control-reveal.json), notes over the scene. **Ending:** A.
+**Never:** "every change is shown as a plan", "nothing changes without your approval", "a plan before an update, a restart or a hold", "a plan for a signed file".
+**Take care:** the claim is about permanent rules that a person makes in Mission Control. An action for a time, an update, a restart and a signed file have no plan, so the film says "a rule"
+and never "every change". A plan can also say that a rule would change nothing; the film does not show that. It follows [scenario 23](scenarios-2.md#23--four-kinds-of-welcome), which shows the
+four kinds of access. [Worked out](worked-the-plan-comes-first.md).
+
+## 42 · Where else did it go
+
+**Stands on:** `device-history`. Status to show: "Works in QEMU. Not yet run on hardware."
+**In the code:** for seven days the device keeps, for a device of the house, the names it asked for and the addresses it started a connection to (`graphfeed.rs:tap`). A connection counts
+when its first packet is sent. Nothing of the content is kept. Under the network history of an incident, Mission Control asks for it when a person presses "Where else did this device try to go?"
+(`DeviceReach.tsx`).
+**Before:** an alert is one line about one moment, and I cannot tell what it belongs to. **After:** I see where else that device went this week, and I can judge.
+**The idea:** the one connection of the alert is a line in a graph. Three more lines grow beside it.
+
+| Slot | We see | Camera and sound |
+|---|---|---|
+| A `arrival` | A point of the camera passes the lit dot. An amber ring closes around it, and it goes on | Low above the field. `latch`, `node` |
+| B `method` | The graph: the camera, the address of the alert, and between them a line "connected". Three names become white, and a line grows to each: "asked" and "connected", "connected", "asked" | From the side to square above. `step` for each |
+| C `decision` | **No decision.** The real page with its three lists. Then, in the graph, the line that nobody used for seven days goes out | Cut to the page, and back |
+
+**Words:** "An alert names one device." · "What else did it do?" · "The device holds the others too." · "Names it asked for. Places it tried." · "Where it went. Not what it sent." · "Seven days
+unseen, and the line is gone."
+**Techniques:** [`evidence-graph`](../records/techniques/evidence-graph.json), [`mission-control-reveal`](../records/techniques/mission-control-reveal.json). **Ending:** A.
+**Never:** "shows every connection a device ever made", "shows what was sent", "the history survives a restart".
+**Take care:** lines stand in the graph only, never on the field. The history is kept in memory: a restart empties it, and its tables have a fixed size. It says where a device went, and not
+whether it was answered or blocked there. As I read the code, only devices on the device's own Wi-Fi are in it; that is asked of the kernel side. A line that goes out is a new picture and needs a yes. It follows the films that end in an alert, such as
+[scenario 4](scenarios.md#4--the-clock-in-the-dark). [Worked out](worked-where-else-did-it-go.md).
+
+## 43 · Who was here
+
+**Stands on:** `who-signed-in`. Status to show: "Works in QEMU. Not yet run on hardware."
+**In the code:** what the device notes about a sign-in to Mission Control goes into its graph as relations: this session signed in, was used from this device, did this (`graphaccess.rs:saw`).
+They are kept for seven days, in memory. It only observes: nothing is allowed or refused because of it. The page lists them under "Who signed in" (`SignIns.tsx`).
+**Before:** something on the box is different, and nobody remembers having changed it. **After:** I can look up who signed in, from which device, and what they did.
+**The idea:** a sign-in is a record in a graph. Lines lead from it to the one who signed in, to the device it came from, and to what was done.
+
+| Slot | We see | Camera and sound |
+|---|---|---|
+| A `arrival` | A point goes from the laptop to the lit dot and stays there: somebody signs in | Low above the field. `step` |
+| B `method` | The graph: the record of the sign-in, and three lines that grow from it: "signed in" to "Owner", "used from" to "laptop", "blocked" to an address | From the side to square above. `step` for each |
+| C `decision` | **A person decides.** The real page with the same sign-in. Then a second line "used from" grows, to a phone. Nothing closes | Cut to the page, and back |
+
+**Words:** "Somebody signs in to Mission Control." · "Later you ask: who was that?" · "Each sign-in is a record." · "It knows where it was used from." · "And what was done with it." · "Seven days
+back. A view, not an archive." · "One sign-in, two places. You decide."
+**Techniques:** [`evidence-graph`](../records/techniques/evidence-graph.json), [`mission-control-reveal`](../records/techniques/mission-control-reveal.json). **Ending:** A.
+**Never:** "a complete audit log", "the record survives a restart".
+**Take care:** the list is a view of seven days, kept in memory, and can be incomplete. It reads only. "Owner" is whoever has the device password, so the film shows no face and no name. Two
+places can be one person whose device changed its address, so the film gives no verdict. The page is not drawn in sample mode, so it is photographed against a simulated device.
+[Worked out](worked-who-was-here.md).
+
 ---
 
 ## More films that belong together
@@ -273,6 +342,7 @@ blocked name, is reported once per device and day at most. It belongs to the ser
 | **Counted, fast and slow** | 0, 15, 39 | A hundred doors in a moment, sixty doors that all answer, and thirty-two that never do, one every twelve seconds |
 | **Why it can see** | 37, 28, 16 | It is the router, it passes on what two devices say, and it listens to what they announce |
 | **Held, and let go** | 13, 36, 23 | A person holds a device, every hold has a clock, and each device has its kind of access |
+| **Read before, and read afterwards** | 41, 42, 43 | A rule is read before it is made, a device's week after an alert, and the sign-ins when somebody asks who it was |
 
 ## Not yet: claims that wait
 
