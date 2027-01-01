@@ -218,8 +218,9 @@ impl HourAgg {
         }
     }
     pub fn add_dns(&mut self, mem: &Dna, fp: u32, nx: bool) {
-        self.q_total += 1;
-        self.q_nx += nx as u32;
+        // the only counts that nothing bounds: without a clock no hour closes, and they go on
+        self.q_total = self.q_total.saturating_add(1);
+        self.q_nx = self.q_nx.saturating_add(nx as u32);
         if self.dns.set(fp) {
             self.n_dns += 1;
             if !mem.dns.test(fp) {
