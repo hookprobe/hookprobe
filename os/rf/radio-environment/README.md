@@ -18,6 +18,13 @@ Wi-Fi scan results ────────────┘    512 places       �
      (address read once, then dropped)                   once it has held for several passes
 ```
 
+Two more watches share the crate's keyed hash. `own_name` says when our network name is seen
+on an address outside our own set (backlog U-6). `own_clients` says when our own Wi-Fi
+clients keep leaving and coming back far more often than they usually do (row H-2 of
+[`PERIMETER_USE_CASE_MATRIX.md`](../../../docs/roadmap/PERIMETER_USE_CASE_MATRIX.md)). It
+names no cause, counts nothing the node did itself, and is silent until it has learned what
+is usual. Nothing in the kernel hands it a join or a leave yet.
+
 ## Classes
 
 | Class | Told apart by | Addresses |
@@ -137,10 +144,11 @@ test goes from made-up scan-result bytes to the two changes.
   that changes band is seen as one gone and one new.
 - The thresholds are starting values. No real scan was used to choose them, and nothing
   here knows how often heqk scans or how many senders one pass misses.
-- **Not called by the kernel.** After a scan, `bt.rs` holds each advertiser's address type
-  and address and `cyw43.rs` each network's BSSID and chanspec, which is all this needs.
-  Handing them over, and drawing the key, are kernel changes that have not been made.
-- Tested on the host with made-up addresses and names only (42 tests, and a fuzz check in
+- **Called only by the self-test of the kernel's bench feature `ridtap`**, under QEMU, with
+  made-up scan passes and a made-up key. The shipping image does not have it. For a live
+  count no driver reports the end of a pass yet, today's scans do not repeat over the same
+  channels, and the key has to come from the hardware generator.
+- Tested on the host with made-up addresses and names only (56 tests, and a fuzz check in
   [`rf-fuzz`](../rf-fuzz/)). Never run on a device or against a real scan.
 
 ## Sources

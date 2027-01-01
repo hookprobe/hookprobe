@@ -22,6 +22,9 @@ on:
       - "os/kernel/kernel/src/vmcert.rs"
       - "os/kernel/kernel/src/sitepages.rs"
       - "os/kernel/kernel/src/visitors.rs"
+      - "os/kernel/kernel/src/mcserve.rs"
+      - "os/kernel/kernel/src/mcserve/**"
+      - "os/kernel/kernel/src/tlshost.rs"
       - "os/kernel/el0-pages/**"
       - "os/kernel/site/**"
 
@@ -41,7 +44,7 @@ jobs:
   image:
     name: "heqk image for an Arm cloud machine (built, then started on the model)"
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with: { persist-credentials: false }
@@ -59,7 +62,9 @@ jobs:
       - name: Build the image
         run: |
           mkdir -p out/cloud
-          HEQK_BUILD_ID="${GITHUB_SHA:0:9}" HEQK_FEATURES=cloud,mcserve,wpa3 MKDISK_QCOW2=1 BOOT=0 \
+          FEATURES=cloud,mcserve,wpa3
+          python3 -I tools/ci/shipping_guard.py --cloud "$FEATURES"   # nothing that is for tests: such an image trusts a key that its build made
+          HEQK_BUILD_ID="${GITHUB_SHA:0:9}" HEQK_FEATURES="$FEATURES" MKDISK_QCOW2=1 BOOT=0 \
             os/kernel/tools/oci-a1/boot-heqk.sh "$PWD/target/cloud"
           cp target/cloud/disk.qcow2 out/cloud/heqk-cloud-arm64.qcow2
           qemu-img info out/cloud/heqk-cloud-arm64.qcow2
@@ -102,9 +107,13 @@ jobs:
       - name: Setting that machine up over its console, an empty disk and the first certificate (a test build too)
         shell: bash
         run: os/kernel/tools/oci-a1/cert-gate.sh "$PWD/target/cloud-cert" | tee out/cloud/cert-gate.log
+      - name: The same with a public website on it, each under its own name (a test build too)
+        shell: bash
+        run: SITE=1 os/kernel/tools/oci-a1/cert-gate.sh "$PWD/target/cloud-site" | tee out/cloud/site-gate.log
       - if: always()
         run: |   # and the test build's disk, never started: for the same test on a real machine
           cp target/cloud-disk/*.log out/cloud/ 2>/dev/null || true
+          for l in target/cloud-site/cert-*.log; do [ ! -f "$l" ] || cp "$l" "out/cloud/site-${l##*/}"; done
           [ ! -f target/cloud-disk/base.img ] || qemu-img convert -c -O qcow2 target/cloud-disk/base.img out/cloud/disk-test-arm64.qcow2
       - name: What it is
         run: cd out/cloud && sha256sum heqk-cloud-arm64.qcow2 | tee SHA256 && git rev-parse HEAD | tee COMMIT

@@ -35,11 +35,11 @@ const TXQ: usize = 32;
 // no listen backlog (a SYN with no free listener is RST), so the pool must cover a real browser
 // session. 4 slots reset 5 of 8 parallel requests in the first e2e run.
 const CONNS: usize = 16;
-const TCP_RX: usize = 2048;
+const TCP_RX: usize = if cfg!(feature = "visitors") { 8192 } else { 2048 };
 const TCP_TX: usize = 16 * 1024;
 const SCRATCH: usize = 64 * 1024;
 const HTTP_PORT: u16 = 80;
-const HTTPS_PORT: u16 = 443;
+const HTTPS_PORT: u16 = 443; #[cfg(all(feature = "visitors", feature = "mctls", not(feature = "cm5")))] mod doors; /* :443 is open at the doors there, never at Mission Control's own places */ const OWN_DOOR: bool = cfg!(not(feature = "visitors"));
 /// A plain-HTTP slot that makes no progress for this long is aborted (never an SSE stream).
 const STALL_ABORT_MS: i64 = 30_000;
 /// A plain-HTTP slot the device closed: aborted when nothing of the response has moved for this long (a client that
@@ -65,7 +65,7 @@ const TLS_N: usize = hal::tlsabi::SLOTS;
 #[cfg(not(feature = "mctls"))]
 const TLS_N: usize = 0;
 /// Every TCP connection slot: plain HTTP `0..CONNS`, HTTPS `CONNS..ALL`.
-pub const ALL: usize = CONNS + TLS_N;
+pub const ALL: usize = CONNS + TLS_N; #[cfg(all(feature = "visitors", feature = "mctls", not(feature = "cm5")))] const MORE: usize = 2 + doors::DOORS; #[cfg(not(all(feature = "visitors", feature = "mctls", not(feature = "cm5"))))] const MORE: usize = 2;
 
 #[cfg(not(feature = "cm5"))]
 #[inline]
@@ -175,7 +175,7 @@ enum Conn {
     Sse { last_change: u64, last_ping_ms: u64 },
 }
 
-static mut STORAGE: core::mem::MaybeUninit<[SocketStorage<'static>; ALL + 2]> = core::mem::MaybeUninit::zeroed(); // written empty in `new` (an initialiser here would be stored in the image); // + SNTP + the alert webhook client
+static mut STORAGE: core::mem::MaybeUninit<[SocketStorage<'static>; ALL + MORE]> = core::mem::MaybeUninit::zeroed(); // written empty in `new` (an initialiser here would be stored in the image); // + SNTP + the alert webhook client
 // The SNTP client's one UDP socket (the +1 storage slot): two packets of 48 B each way.
 static mut NTP_RX_META: [udp::PacketMetadata; 2] = [udp::PacketMetadata::EMPTY; 2];
 static mut NTP_RX_BUF: [u8; 128] = [0; 128];
@@ -263,7 +263,7 @@ pub(crate) fn rand16() -> Option<[u8; 16]> {
         }
     }
     // QEMU integration-test profile: virtio-rng, fail closed (no login without entropy, as on the CM5)
-    #[cfg(all(any(feature = "cloud", feature = "qemu-itest"), not(feature = "cm5")))]
+    #[cfg(all(any(feature = "cloud", feature = "qemu-itest"), not(any(feature = "cm5", feature = "vmgate"))))]
     {
         let a = arch_aarch64::vm_word_strict()?;
         let b = arch_aarch64::vm_word_strict()?;
@@ -272,7 +272,7 @@ pub(crate) fn rand16() -> Option<[u8; 16]> {
         o[8..].copy_from_slice(&b.to_le_bytes());
         Some(o)
     }
-    #[cfg(not(any(feature = "cm5", feature = "cloud", feature = "qemu-itest")))]
+    #[cfg(any(feature = "vmgate", not(any(feature = "cm5", feature = "cloud", feature = "qemu-itest"))))]
     {
         let n = RAND_CTR.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         let mut h = boot_abi::sha256::Hasher::new();
@@ -378,9 +378,9 @@ impl McNode {
             let _ = iface.routes_mut().add_default_ipv4_route(Ipv4Address::new(g[0], g[1], g[2], g[3]));
         }
         // SAFETY: core 0, once per node; every element is written before the array is used.
-        let storage: &'static mut [SocketStorage<'static>; ALL + 2] = unsafe {
+        let storage: &'static mut [SocketStorage<'static>; ALL + MORE] = unsafe {
             let p = core::ptr::addr_of_mut!(STORAGE).cast::<SocketStorage<'static>>();
-            for i in 0..ALL + 2 {
+            for i in 0..ALL + MORE {
                 p.add(i).write(SocketStorage::EMPTY);
             }
             &mut *p.cast()
@@ -405,7 +405,7 @@ impl McNode {
                 let tx = tcp::SocketBuffer::new(unsafe { &mut TCP_TX_BUF[i][..] });
                 let mut s = tcp::Socket::new(rx, tx);
                 reap_dead_peers(&mut s);
-                let _ = s.listen(HTTPS_PORT);
+                if OWN_DOOR { let _ = s.listen(HTTPS_PORT); }
                 handles[i] = Some(sockets.add(s));
             }
         }
@@ -542,7 +542,7 @@ impl McNode {
             for i in CONNS..ALL {
                 self.tls_service(i, st, now_ms);
             }
-            self.syn_step(now_ms);
+            self.syn_step(now_ms); #[cfg(all(feature = "visitors", feature = "mctls", not(feature = "cm5")))] self.doors_service(st, now_ms);
         }
         if self.leased {
             self.sntp_step(now_ms);
@@ -915,7 +915,7 @@ pub fn run() -> ! {
     let _ = crate::itest::selftest(); // QEMU integration-test profile: virtio-rng entropy (or FAIL-CLOSED without it)
     #[cfg(feature = "qemu-itest")]
     let _ = crate::itest::volume_selftest(); // the per-VM sealed volume: VEK under the fw_cfg KEK, identity, at-rest / integrity / wrong-key / rotation
-    let _ = crate::el0as::report(); #[cfg(all(feature = "apps", not(any(feature = "appersist", feature = "cm5"))))] crate::appsapi::bring_up(); // ADR 0065 S0: every resident EL0 server loaded by now is in its own address space
+    let _ = crate::el0as::report(); #[cfg(all(feature = "apps", not(any(feature = "appersist", feature = "cm5", feature = "cloud"))))] crate::appsapi::bring_up(); // ADR 0065 S0: every resident EL0 server loaded by now is in its own address space
     #[cfg(feature = "hsh")]
     let _ = crate::hsh::selftest_web(0); // R6 = D: owner-signed HQMGMT1 envelopes on the web carrier
     let now_ms = || (cntpct().wrapping_sub(t0) / (frq / 1000).max(1)) as i64;
@@ -934,7 +934,7 @@ pub fn run() -> ! {
     #[cfg(feature = "qemu-itest")]
     let mut g19p = crate::itest::G19Probe::start(now_ms());
     loop {
-        let now = now_ms(); #[cfg(all(feature = "apps", not(any(feature = "appersist", feature = "cm5"))))] crate::appsapi::beat(crate::superv::now_ms());
+        let now = now_ms(); #[cfg(all(feature = "apps", not(any(feature = "appersist", feature = "cm5", feature = "cloud"))))] crate::appsapi::beat(crate::superv::now_ms());
         let mut budget = 64;
         while budget > 0 {
             budget -= 1;
@@ -1111,7 +1111,7 @@ fn serve_conn<P: Pipe>(i: usize, s: &mut P, c: &mut Conn, st: &McState, now_ms: 
                         return;
                     }
                     let mut r = r;
-                    r.peer = s.peer(); #[cfg(feature = "apps")] if r.path.starts_with("/app/") { let (hlen, n) = crate::appsweb::page(&r, hal::appweb::dest(&req[..got]), auth(), now_ms, &mut head[..], &mut scratch[..]); *c = Conn::Sending { hlen, hoff: 0, body: Src::Scratch(n), boff: 0, keep: false, carry: 0, served }; return; }
+                    r.peer = s.peer(); #[cfg(all(feature = "visitors", feature = "mctls", not(feature = "cm5")))] if doors::is_website(r.host) { let _ = s.send(heqk_site::MISDIRECTED); s.close(); return; } #[cfg(feature = "apps")] if r.path.starts_with("/app/") { let (hlen, n) = crate::appsweb::page(&r, hal::appweb::dest(&req[..got]), auth(), now_ms, &mut head[..], &mut scratch[..]); *c = Conn::Sending { hlen, hoff: 0, body: Src::Scratch(n), boff: 0, keep: false, carry: 0, served }; return; }
                     // (a page of another site is refused below, and must not use up the owner's tries)
                     if r.post && r.path == "/api/login" && (r.origin.is_empty() || crate::actionapi::origin_ok(r.origin, r.host))
                         && !auth().before_login(i, r.peer, http::login_key(r.body, &mut [0u8; 192]).as_bytes(), now_ms, rand16) {
@@ -1529,7 +1529,7 @@ impl McNode {
                 self.tls_open[k] = false;
             }
             unsafe { RXN[k] = 0 };
-            let _ = s.listen(HTTPS_PORT);
+            if OWN_DOOR { let _ = s.listen(HTTPS_PORT); }
             end_sign_in(i);
             self.conns[i] = Conn::Reading { got: 0, since: 0, served: 0 };
             return;
@@ -1602,7 +1602,7 @@ impl McNode {
     }
 
     /// Is any HTTPS slot listening (free for a new connection)?
-    fn tls_listening(&self) -> bool {
+    fn tls_listening(&self) -> bool { #[cfg(all(feature = "visitors", feature = "mctls", not(feature = "cm5")))] return self.door_open(); #[cfg(not(all(feature = "visitors", feature = "mctls", not(feature = "cm5"))))]
         self.handles[CONNS..].iter().flatten().any(|h| self.sockets.get::<tcp::Socket>(*h).state() == tcp::State::Listen)
     }
 
@@ -1660,7 +1660,7 @@ impl McNode {
             self.syn_q[q].1 = 0;
             self.feed(&f[..n], now_ms);
         }
-        let mut pick: Option<usize> = None;
+        let mut pick: Option<usize> = None; #[cfg(all(feature = "visitors", feature = "mctls", not(feature = "cm5")))] if !OWN_DOOR { return; } // who waits for a place there waits at a door
         for k in 0..TLS_N {
             let Some(h) = self.handles[CONNS + k] else { continue };
             let s = self.sockets.get::<tcp::Socket>(h);
@@ -1845,7 +1845,7 @@ impl McNode {
             let tx = tcp::SocketBuffer::new(unsafe { &mut TCP_TX_BUF[i][..] });
             let mut s = tcp::Socket::new(rx, tx);
             reap_dead_peers(&mut s);
-            let _ = s.listen(HTTPS_PORT);
+            if OWN_DOOR { let _ = s.listen(HTTPS_PORT); }
             self.handles[i] = Some(self.sockets.add(s));
         }
         kprint!(" [MC-TLS] HTTPS ready on :443\n");

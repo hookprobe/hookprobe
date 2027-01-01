@@ -182,6 +182,8 @@ pub struct Driver {
     pub jitter_s: u32,
     /// Explicit operator DFS setting (None = follow the firmware, operator 2026-11-29).
     pub operator_dfs: Option<bool>,
+    /// The channel the owner chose in the settings, 0 = Auto. While the access point is on it, it stays there.
+    pub fixed_chan: u8,
     pub log: CalLog,
     pub scan_chans: [u16; SCAN_BUDGET],
     phase: Phase,
@@ -242,6 +244,7 @@ impl Driver {
             tz_offset_s: 0,
             jitter_s,
             operator_dfs: None,
+            fixed_chan: 0,
             log: CalLog::new(),
             scan_chans: [0; SCAN_BUDGET],
             phase: Phase::Idle,
@@ -425,6 +428,7 @@ impl Driver {
             allow_dfs: dfs_default(o.radar_on, self.operator_dfs),
             radar_on: o.radar_on,
             allow_weather: false,
+            fixed: self.fixed_chan != 0 && hal::ari::chanspec_channel(o.current.unwrap_or(o.chosen)) == self.fixed_chan,
         }
     }
 
@@ -1292,6 +1296,21 @@ pub fn selftest() -> bool {
                 && !matches!(r.verdict.decision, Decision::Change { to, .. } if hal::chanspec_is_dfs(to)))
     };
 
+    // (15) the owner chose channel 44: the request that moves with Auto is refused; on another channel than the chosen one
+    // (the radio refused it at the start) it works as with Auto
+    let fixed15 = {
+        let asked = |chosen: u8| {
+            let d = fresh(cs44);
+            d.seed(&boot);
+            d.fixed_chan = chosen;
+            d.request_to(cs36);
+            let moved = matches!(d.tick(&base(1001, None, Some(cs44), cs44, ScanObs::Idle)), Act::Move { .. });
+            let held = d.log.newest().next().is_some_and(|r| r.verdict.decision == Decision::Keep(KeepWhy::OwnerChannel));
+            (moved, held)
+        };
+        asked(0) == (true, false) && asked(44) == (false, true) && asked(48) == (true, false)
+    };
+
     // (11) bench ari-reset (metal rows on a G59 image), incl. a radar seen in RAM but never persisted to AriLog: a
     // change 11 s ago spends the day and a radar bars 52/80 -> an
     // operator move is refused rate_limited; the reset reports (1 change, 0 rollback cooldowns, fail-safe off, 1 bar
@@ -1344,15 +1363,15 @@ pub fn selftest() -> bool {
         refused && after
     };
 
-    let ok = ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9 && ok10 && reset11 && nodfs12 && halt13 && reset14;
+    let ok = ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9 && ok10 && reset11 && nodfs12 && halt13 && reset14 && fixed15;
     uninstall(); // the AP loop installs the real one
     macro_rules! kprint { ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) }; }
     // the failing sub-cases FIRST (a CI log truncates the long line, heqk session 2026-11-29)
     if !ok {
         let names = ["window/scan/DFS move/commit", "rollback", "active clients skip", "operator + self-heal yield",
             "radar during CAC", "scan guard/external move/caps", "AriLog persistence", "bench request_to + readback fault",
-            "bench window-now", "G59 state across a reboot", "bench ari-reset", "G63 interim: no DFS", "G63 halt without an operating readback", "ari-reset refused before the wall clock with a dated radar"];
-        let flags = [ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8, ok9, ok10, reset11, nodfs12, halt13, reset14];
+            "bench window-now", "G59 state across a reboot", "bench ari-reset", "G63 interim: no DFS", "G63 halt without an operating readback", "ari-reset refused before the wall clock with a dated radar", "a channel the owner chose stays"];
+        let flags = [ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8, ok9, ok10, reset11, nodfs12, halt13, reset14, fixed15];
         kprint!(" [P-aridrv] FAILING:");
         for (n, f) in names.iter().zip(flags) {
             if !f {

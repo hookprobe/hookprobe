@@ -753,8 +753,16 @@ pub fn levels_selftest() -> bool {
     let strict_no_adult = d(b"ads.example", &s) == Blocked && d(b"xxx.example", &s) == LevelAllowed;
     load_text(concat!(lst!(), "#! strict_adult=block\n").as_bytes(), b"");
     let strict_adult = d(b"xxx.example", &s) == Blocked && d(b"xxx.example", &b) == LevelAllowed;
+    // "Allow 1 h" opens an ad name and neither malware nor phishing (D4)
+    let hour_floor = {
+        let names: [&[u8]; 3] = [b"ads.example", b"c2.example", b"phish.example"];
+        let ids = names.map(|n| crate::actions::add(crate::actions::Kind::ShieldAllow, crate::actions::Target::Domain(fnv(n)), 3600));
+        let got = names.map(|n| d(n, &b));
+        ids.into_iter().flatten().for_each(|i| { crate::actions::revoke(i); });
+        ids.iter().all(|i| i.is_some()) && got == [AllowRule, Blocked, Blocked] && d(b"ads.example", &b) == Blocked
+    };
     // off: nothing ordinary blocks, malware / phishing still do (D4)
-    let off = d(b"ads.example", &o) == Paused && d(b"xxx.example", &o) == Paused && d(b"c2.example", &o) == Blocked && d(b"phish.example", &o) == Blocked;
+    let off = hour_floor && d(b"ads.example", &o) == Paused && d(b"xxx.example", &o) == Paused && d(b"c2.example", &o) == Blocked && d(b"phish.example", &o) == Blocked;
     // the network default follows `#! level=` (a device on `standard` inherits it; explicit levels do not)
     load_text(concat!("#! level=relaxed\n", lst!()).as_bytes(), b"");
     let netdef = policy().level == Level::Relaxed && d(b"ads.example", &u) == LevelAllowed && d(b"ads.example", &b) == Blocked && decide(b"ads.example") == LevelAllowed && d(b"c2.example", &u) == Blocked;
@@ -2623,6 +2631,22 @@ pub fn selftest() -> bool {
     let frag_other = matches!(on_client_frame(&fo[..n], &me, &mut out, 12), Act::Pass) && frag_query() == fq0 + 1;
     // the unfragmented query is answered as before
     let frag_whole = matches!(on_client_frame(&q[..n], &me, &mut out, 12), Act::Answer(k) if frame_ok(&out[..k]) && out[45] & 0x0f == 3) && frag_query() == fq0 + 1;
+    // "Allow 1 h": the query for a blocked name goes on its way until the hour is over, and is answered as blocked after it.
+    // A name under it is not meant, and malware and phishing stay blocked (`[P-shield-levels]`)
+    let hour = {
+        let ask = |out: &mut [u8; 600]| (matches!(on_client_frame(&q[..n], &me, out, 12), Act::Pass), matches!(on_client_frame(&q[..n], &me, out, 12), Act::Answer(k) if out[45] & 0x0f == 3 && frame_ok(&out[..k])));
+        let before = ask(&mut out) == (false, true);
+        let id = crate::actions::add(crate::actions::Kind::ShieldAllow, crate::actions::Target::Domain(fnv(b"ads.tracker.example")), 3600);
+        let mut start = 0;
+        crate::actions::for_each(&mut |e, now| if Some(e.id) == id { start = now });
+        let open = ask(&mut out) == (true, false) && decide(b"x.ads.tracker.example") == Blocked;
+        crate::actions::tick(start + 3_599_000);
+        let last = ask(&mut out) == (true, false);
+        crate::actions::tick(start + 3_600_000);
+        let after = ask(&mut out) == (false, true);
+        crate::actions::tick(start);
+        id.is_some() && before && open && last && after
+    };
     // ---- every DNS transport, both families (operator 2026-12-26) ----
     // DNS over QUIC (UDP 853) follows `encrypted_dns` as DoT does: refused (the caller's reject builder answers a
     // UDP packet with an ICMP error), every packet counted, one log entry per device in 10 s
@@ -2935,10 +2959,10 @@ pub fn selftest() -> bool {
     reset_tables();
     reset_stats();
     let empty = decide(b"ads.tracker.example") == Allowed && decide(b"_dns.resolver.arpa") == Ddr;
-    let pass_all = parse_ok && prec && nx_ede && nx_https && ddr && canary && pass && floor && trunc && dot && tcp53 && cname && cname_clean && top && cli && ring && json && sig_ok && sig_t && sig_x && short_tcp && empty && frag_drop && frag_off && frag_other && frag_whole && transports;
+    let pass_all = parse_ok && prec && nx_ede && nx_https && ddr && canary && pass && floor && trunc && dot && tcp53 && cname && cname_clean && top && cli && ring && json && sig_ok && sig_t && sig_x && short_tcp && empty && frag_drop && frag_off && frag_other && frag_whole && transports && hour;
     arch_aarch64::_print(format_args!(
-        " [P-shield] {} — Shield v2 (ADR 0052): lists (hosts/adblock/@@/bare/wildcard, junk+TLD+IP+$option refused, directives) ok={} | precedence floor>bypass>longest-match ok={} | NXDOMAIN+EDE15={} HTTPS-type NXDOMAIN={} DDR NODATA={} Firefox canary={} benign pass={} floor pass={} every truncation safe={} | DoT refused={} TCP/53 blocked name refused={} | CNAME cloak rewritten={} clean CNAME untouched={} | top-K={} per-client={} ring={} /api/dns json={} | BLOCK.SIG ok={} tampered refused={} cross-file signature refused={} | short TCP header to 53/853 passes without a panic={} | empty lists still answer DDR={} | F-10 fragmented UDP/53 query: first fragment dropped+counted={} Shield-off device passes={} other UDP port passes={} unfragmented answered as before={} | DoQ udp/853: refused + counted, one log entry per 10 s, ICMP error={} passed + reported under encrypted_dns=allow={} other UDP port untouched={} IPv6 twin refused (ICMPv6)={} | F-14 IPv6: blocked name NXDOMAIN+EDE15 with UDP checksum={} every truncation safe={} Shield-off device passes={} DDR NODATA={} allowed name passes={} other UDP port untouched={} TCP/53 blocked name + DoT refused={} CNAME cloak rewritten={} clean CNAME untouched={} | F-10 TCP/53: blocked name pipelined behind an allowed one refused={} two allowed pipelined pass={} cut after the length joined + refused={} retransmission refused by the mark, bare ACK and other flow pass={} allowed name cut in two passes={} cut then pipelined, cut inside the length refused={} not the next byte: given up + counted, passes={} at most 4 kept parts per source={} IPv6 twin joined + refused={} late second segment: given up + counted={} | review 2026-12-26: DoQ to another destination inside 10 s not logged again={} IPv6 UDP query + SYN not counted twice for rules 146-148={} a segment sent again keeps the reader in step={} overlapping segment: only new bytes read={} 16 questions judged per segment, the 17th passes + counted={} whole blocked query behind a kept part read alone + refused={} SYN gives the old part up, new connection's query refused={} the same in two segments={} | TCP/53 replies (2026-12-26): blocked CNAME: client reset (RST with the segment's sequence number, checksums right), flow marked={} clean reply passes={} reply cut over two segments joined + reset={} second message in one segment judged={} a segment sent again keeps the reader in step, marked retransmission reset, bare ACK passes={} long cut reply passes + counted not checked={} IPv6 twin reset={} other source port untouched={} overlapping completing segment: RST at the reader's next byte, resolver SYN-ACK clears the mark={}\n",
-        if pass_all { "PASS" } else { "FAIL" }, parse_ok, prec, nx_ede, nx_https, ddr, canary, pass, floor, trunc, dot, tcp53, cname, cname_clean, top, cli, ring, json, sig_ok, sig_t, sig_x, short_tcp, empty, frag_drop, frag_off, frag_other, frag_whole,
+        " [P-shield] {} — Shield v2 (ADR 0052): \"Allow 1 h\" opens a blocked name and ends with the hour={} | lists (hosts/adblock/@@/bare/wildcard, junk+TLD+IP+$option refused, directives) ok={} | precedence floor>bypass>longest-match ok={} | NXDOMAIN+EDE15={} HTTPS-type NXDOMAIN={} DDR NODATA={} Firefox canary={} benign pass={} floor pass={} every truncation safe={} | DoT refused={} TCP/53 blocked name refused={} | CNAME cloak rewritten={} clean CNAME untouched={} | top-K={} per-client={} ring={} /api/dns json={} | BLOCK.SIG ok={} tampered refused={} cross-file signature refused={} | short TCP header to 53/853 passes without a panic={} | empty lists still answer DDR={} | F-10 fragmented UDP/53 query: first fragment dropped+counted={} Shield-off device passes={} other UDP port passes={} unfragmented answered as before={} | DoQ udp/853: refused + counted, one log entry per 10 s, ICMP error={} passed + reported under encrypted_dns=allow={} other UDP port untouched={} IPv6 twin refused (ICMPv6)={} | F-14 IPv6: blocked name NXDOMAIN+EDE15 with UDP checksum={} every truncation safe={} Shield-off device passes={} DDR NODATA={} allowed name passes={} other UDP port untouched={} TCP/53 blocked name + DoT refused={} CNAME cloak rewritten={} clean CNAME untouched={} | F-10 TCP/53: blocked name pipelined behind an allowed one refused={} two allowed pipelined pass={} cut after the length joined + refused={} retransmission refused by the mark, bare ACK and other flow pass={} allowed name cut in two passes={} cut then pipelined, cut inside the length refused={} not the next byte: given up + counted, passes={} at most 4 kept parts per source={} IPv6 twin joined + refused={} late second segment: given up + counted={} | review 2026-12-26: DoQ to another destination inside 10 s not logged again={} IPv6 UDP query + SYN not counted twice for rules 146-148={} a segment sent again keeps the reader in step={} overlapping segment: only new bytes read={} 16 questions judged per segment, the 17th passes + counted={} whole blocked query behind a kept part read alone + refused={} SYN gives the old part up, new connection's query refused={} the same in two segments={} | TCP/53 replies (2026-12-26): blocked CNAME: client reset (RST with the segment's sequence number, checksums right), flow marked={} clean reply passes={} reply cut over two segments joined + reset={} second message in one segment judged={} a segment sent again keeps the reader in step, marked retransmission reset, bare ACK passes={} long cut reply passes + counted not checked={} IPv6 twin reset={} other source port untouched={} overlapping completing segment: RST at the reader's next byte, resolver SYN-ACK clears the mark={}\n",
+        if pass_all { "PASS" } else { "FAIL" }, hour, parse_ok, prec, nx_ede, nx_https, ddr, canary, pass, floor, trunc, dot, tcp53, cname, cname_clean, top, cli, ring, json, sig_ok, sig_t, sig_x, short_tcp, empty, frag_drop, frag_off, frag_other, frag_whole,
         doq_refused, doq_allowed, doq_other, doq6, v6_nx, v6_trunc, off6, v6_ddr, v6_pass, v6_other, v6_tcp, v6_cname, v6_cname_clean,
         tcp_pipe, tcp_pipe_ok, tcp_split, tcp_mark, tcp_split_ok, tcp_split_pipe, tcp_ooo, tcp_cap, tcp_split6, tcp_late,
         doq_rotate, dw_once, tcp_again, tcp_straddle, tcp_msgs, tcp_old, tcp_syn_whole, tcp_syn_split,

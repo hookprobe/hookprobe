@@ -65,6 +65,7 @@ const KEEP: Record<string, string> = {
   clients_active: 'skipped: clients were active',
   rate_limited: 'held: already changed today',
   needs_csa: 'would disconnect clients; waits for the calibration window',
+  owner_channel: 'you chose this channel',
 };
 const HALT: Record<string, string> = {
   no_regdomain_list: 'no channel list for the country',

@@ -17,6 +17,31 @@ struct Disk {
     left: Option<usize>,
     writes: usize,
     deaf: bool,
+    /// Every write, and `None` for a flush.
+    log: Vec<Option<(u64, [u8; 512])>>,
+}
+impl Disk {
+    /// What a disk with a write cache can have kept when the power goes at any moment after `first`: everything before the last
+    /// flush, and any part of what came after it.
+    fn after_a_cut(&self, first: &Disk) -> Vec<Disk> {
+        let mut all = Vec::new();
+        for end in 0..=self.log.len() {
+            let safe = self.log[..end].iter().rposition(|e| e.is_none()).map_or(0, |k| k + 1);
+            let open = end - safe;
+            for pick in 0..5 {
+                let mut d = Disk { s: first.s.clone(), ..Disk::default() };
+                for (k, e) in self.log[..end].iter().enumerate() {
+                    let n = k.wrapping_sub(safe);
+                    let kept = k < safe || [false, n + 1 == open, n + 1 != open, n % 2 == 0, n % 2 == 1][pick];
+                    if let (Some((l, b)), true) = (e, kept) {
+                        d.s.insert(*l, *b);
+                    }
+                }
+                all.push(d);
+            }
+        }
+        all
+    }
 }
 impl BlockDev for Disk {
     fn block_count(&self) -> u64 {
@@ -44,6 +69,11 @@ impl BlockDev for Disk {
         }
         self.s.insert(lba, b);
         self.writes += 1;
+        self.log.push(Some((lba, b)));
+        Ok(())
+    }
+    fn flush(&mut self) -> Result<(), BlockErr> {
+        self.log.push(None);
         Ok(())
     }
 }
@@ -251,6 +281,29 @@ fn a_table_reads_back_and_no_changed_bit_does() {
         x[480..].copy_from_slice(&h);
         assert_eq!(Table::read(&x), None, "byte {at} = {v}");
     }
+}
+
+#[test]
+fn a_disk_that_loses_what_it_kept_for_itself_changes_nothing() {
+    let first = with("pages", 4, &SMALL);
+    let mut whole = Disk { log: Vec::new(), ..first.clone() };
+    bring(&mut whole, "pages", 5, &SMALL).unwrap();
+    bring(&mut whole, "pages", 6, &SMALL).unwrap(); // over the half that was whole before
+    bring(&mut whole, "clock", 1, &SMALL).unwrap();
+    let all = whole.after_a_cut(&first);
+    let mut seen = [0; 7];
+    for (k, d) in all.iter().enumerate() {
+        let t = table(d, AT).unwrap();
+        for (i, e) in t.programs.iter().enumerate() {
+            for half in [1, 2] {
+                assert!(*e.hash(half) == NONE || look(d, AT, &t, i, half).is_ok(), "state {k}: place {i} half {half}");
+            }
+        }
+        seen[runs(d, "pages").unwrap() as usize] += 1;
+    }
+    assert!(seen[4] > 0 && seen[5] > 0 && seen[6] > 0);
+    // what was called done is there even if the cache is lost at once
+    assert_eq!(table(&all[all.len() - 5], AT), table(&whole, AT));
 }
 
 type Step = fn(&mut Disk) -> bool;

@@ -120,7 +120,7 @@ pub fn bring_up() {
 }
 
 /// The emulator has no disk for programs: they live in memory until it ends. For tests with a real browser.
-#[cfg(all(feature = "mcserve", not(any(feature = "appersist", feature = "cm5"))))]
+#[cfg(all(feature = "mcserve", not(any(feature = "appersist", feature = "cm5", feature = "cloud"))))]
 pub fn bring_up() {
     use crate::apps::testdisk::{Disk, KEPT, ROOM, SECTORS_KEPT, START};
     static mut SECTORS: [[u8; 512]; SECTORS_KEPT] = [[0; 512]; SECTORS_KEPT];
@@ -140,7 +140,7 @@ pub fn bring_up() {
 }
 
 /// Look after one program.
-#[cfg(any(feature = "appersist", all(feature = "mcserve", not(feature = "cm5"))))]
+#[cfg(any(feature = "appersist", all(feature = "mcserve", not(any(feature = "cm5", feature = "cloud")))))]
 pub fn beat(now_ms: u64) {
     if let Some(h) = host() {
         h.live.beat(&mut *h.dev, now_ms);
@@ -239,7 +239,7 @@ fn refused(r: st::Refusal) -> &'static str {
 }
 
 /// What every change asks for: the session was checked before, and this is the owner's own page.
-fn own_page(c: &Ctx) -> Result<[u8; 4], &'static str> {
+pub fn own_page(c: &Ctx) -> Result<[u8; 4], &'static str> {
     if !crate::actionapi::origin_ok(c.origin, c.host) {
         return Err("origin");
     }

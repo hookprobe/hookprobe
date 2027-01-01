@@ -129,9 +129,16 @@ fn one_page_has_one_path() {
 }
 
 #[test]
+fn a_host_that_is_no_text_is_no_host() {
+    let bad = b"GET / HTTP/1.1\r\nHost: \xff.example\r\n\r\n";
+    assert_eq!(heqk_site::host(bad), None);
+    assert_eq!(ask_in(&package(LINES, &pages()), bad).map(|g| (g.status, g.keep)), Some((400, false)));
+}
+
+#[test]
 fn redirects() {
     for (path, status, to) in [("/old", 301, "/blog/"), ("/old?a=1", 301, "/blog/"), ("/new", 302, "https://example.org/new"), ("/blog", 301, "/blog/"),
-        ("/blog?utm=1", 301, "/blog/?utm=1"), ("/%62log", 301, "/%62log/"),
+        ("/blog?utm=1", 301, "/blog/?utm=1"), ("/%62log", 301, "/blog/"),
         // Google knows old addresses without the slash: one step to the new one, not "not found"
         ("/gone/", 301, "/blog/"), ("/gone", 301, "/blog/"), ("/gone?a=1", 301, "/blog/"), ("/lent", 302, "/")] {
         let g = get(path);
@@ -227,7 +234,13 @@ fn the_longest_head_of_an_answer_fits() {
     assert!(g.status == 301 && g.head.contains(&to));
     // every letter of the path written as three, which a visitor may do
     let g = ask_in(&p, format!("GET /{}?{} HTTP/1.1\r\nHost: x\r\n\r\n", "%64".repeat(510), "q".repeat(512)).as_bytes()).unwrap();
-    assert!(matches!(g.status, 301 | 500), "{}", g.status);
+    assert!(g.status == 301 && g.head.contains(&format!("\r\nLocation: {from}?q")), "{}", g.status);
+    // and a path of letters that an address writes as three
+    let long = format!("/{}/", "\u{e9}".repeat(255));
+    let p2 = package(&lines, &[E(&long, 0, 1, 7, 1, b"x")]);
+    let coded = format!("/{}", "%C3%A9".repeat(255));
+    let g = ask_in(&p2, format!("GET {coded}?{} HTTP/1.1\r\nHost: x\r\n\r\n", "q".repeat(512)).as_bytes()).unwrap();
+    assert!(g.status == 301 && g.head.contains(&format!("\r\nLocation: {coded}/?q")), "{}", g.status);
     assert_eq!(ask_in(&p, format!("GET {from} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()).unwrap().status, 200);
 }
 
@@ -349,7 +362,8 @@ fn no_input_stops_it() {
 
 mod exchange {
     use super::*;
-    use heqk_site::exchange::{take, Server, ANSWER_MAX, PLACE};
+    use heqk_site::exchange::{take, Server, SAID};
+    use heqk_site::{Answer, Served};
 
     /// The same request answered directly, and through the exchange.
     #[test]
@@ -357,69 +371,104 @@ mod exchange {
         let p = package(LINES, &pages());
         let n = front(&p).unwrap();
         let mut server = Server::new();
-        assert_eq!(server.page(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n", &mut [0; ANSWER_MAX]), None, "before the start");
+        assert_eq!(server.page(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n", &mut [0; SAID]), None, "before the start");
         assert!(server.start(&p[..n]));
         let site = open(&p).unwrap();
         for request in [
             "GET / HTTP/1.1\r\nHost: a\r\n\r\n", "HEAD / HTTP/1.1\r\nHost: a\r\n\r\n", "GET /blog/ HTTP/1.1\r\nHost: a\r\n\r\nGET /",
             "GET /none HTTP/1.1\r\nHost: a\r\n\r\n", "GET /old HTTP/1.1\r\nHost: a\r\n\r\n", "GET /empty.txt HTTP/1.0\r\n\r\n",
+            "GET /blog?a=1&b HTTP/1.1\r\nHost: a\r\n\r\n", "HEAD /blog?a=1&b HTTP/1.1\r\nHost: a\r\n\r\n", "GET / HTTP/1.1\r\nHost: a\r\nIf-None-Match: *\r\n\r\n",
             "POST / HTTP/1.1\r\nHost: a\r\n\r\n", "GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", "nonsense\r\n\r\n",
         ] {
-            let (mut head, mut out) = ([0; OUT], [0xaa; ANSWER_MAX]);
+            let (mut head, mut mine, mut out) = ([0; OUT], [0xaa; OUT], [0xaa; SAID]);
             let a = answer(&site, request.as_bytes(), &mut head).unwrap();
-            let said = server.page(request.as_bytes(), &mut out).unwrap();
-            let t = take(&out[..said], request.len(), n, p.len()).expect(request);
-            assert_eq!((t.status, t.head, t.from, t.bytes, t.keep, t.used), (a.status, &head[..a.head], a.from, a.bytes, a.keep, a.used), "{request}");
+            assert_eq!(server.page(request.as_bytes(), &mut out), Some(SAID), "{request}");
+            let t = take(&out, &Served::from(site), request.as_bytes(), &mut mine).expect(request);
+            assert_eq!((t.status, &mine[..t.head], t.from, t.bytes, t.keep, t.used), (a.status, &head[..a.head], a.from, a.bytes, a.keep, a.used), "{request}");
         }
-        assert_eq!(server.page(b"GET / HTTP/1.1\r\n", &mut [0; ANSWER_MAX]), Some(0), "not complete");
-        assert_eq!(server.page(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n", &mut [0; ANSWER_MAX - 1]), None, "no room");
+        assert_eq!(server.page(b"GET / HTTP/1.1\r\n", &mut [0; SAID]), Some(0), "not complete");
+        assert_eq!(server.page(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n", &mut [0; SAID - 1]), None, "no room");
         // a front that is none ends the service, also after a good one
         assert!(!server.start(&p[..n - 1]));
-        assert_eq!(server.page(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n", &mut [0; ANSWER_MAX]), None);
+        assert_eq!(server.page(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n", &mut [0; SAID]), None);
     }
 
-    fn said(status: u16, keep: u16, used: u32, from: u64, bytes: u64, zero: u64, head: &str) -> Vec<u8> {
-        let mut o = [status.to_le_bytes(), keep.to_le_bytes()].concat();
-        o.extend(used.to_le_bytes());
-        for n in [from, bytes, zero] {
-            o.extend(n.to_le_bytes());
-        }
-        o.extend(head.as_bytes());
-        o
+    fn said(numbers: [u32; 6]) -> Vec<u8> {
+        numbers.iter().flat_map(|n| n.to_le_bytes()).collect()
     }
+
+    fn taken(p: &[u8], request: &[u8], out: &[u8]) -> Option<(Answer, String)> {
+        let mut to = [0; OUT];
+        let a = take(out, &Served::from(open(p).unwrap()), request, &mut to)?;
+        let head = String::from_utf8(to[..a.head].to_vec()).unwrap();
+        Some((a, head))
+    }
+
+    const NONE: u32 = u32::MAX;
+    /// With a question that a stranger would like to see in another visitor's answer.
+    const REQUEST: &[u8] = b"GET /?<b>\r\nX: y HTTP/1.1\r\nHost: a#b\r\n\r\n";
 
     #[test]
-    fn the_kernel_believes_nothing() {
-        const H: &str = "HTTP/1.1 200 OK\r\n\r\n";
-        let ok = |o: Vec<u8>| take(&o, 40, 100, 1000).is_some(); // 40 bytes of request, front 0..100, pages 100..1000
+    fn what_is_no_answer_is_refused() {
+        let p = package(LINES, &pages());
+        let ok = |n: [u32; 6]| taken(&p, REQUEST, &said(n)).is_some();
+        let all = REQUEST.len() as u32;
+        // the numbers are those of `pages`: 0 the first page, 1 the one for what is missing, 3 /blog/, 6 moved, 7 lent
         for good in [
-            said(200, 1, 40, 100, 900, 0, H), said(200, 0, 0, 999, 1, 0, H), said(599, 1, 1, 1000, 0, 0, H),
-            said(304, 0, 40, 0, 0, 0, H), said(200, 0, 0, u64::MAX, 0, 0, H), // without bytes the place means nothing
+            [200, all, 0, 0, 0, 0], [200, 0, 0, 0, 0, 0], [200, 1, 5, 2, 0, 0], [304, all, 0, 0, 0, 0], [404, all, 1, 0, 0, 0], [404, all, NONE, 0, 0, 0],
+            [301, all, 6, 0, 0, 0], [302, all, 7, 0, 0, 0], [301, all, 3, 0, 0, 0], [301, all, 3, 0, 6, 3], [405, 0, NONE, 0, 0, 0], [500, 0, NONE, 0, 0, 0],
         ] {
-            assert!(ok(good));
+            assert!(ok(good), "{good:?}");
         }
-        let long = |n: usize| format!("HTTP/1.1 {}\r\n\r\n", "a".repeat(n - 13));
-        assert!(ok(said(200, 0, 0, 0, 0, 0, &long(OUT))));
         for (why, bad) in [
-            ("in the front", said(200, 0, 0, 99, 1, 0, H)), ("behind the package", said(200, 0, 0, 100, 901, 0, H)),
-            ("behind it by one", said(200, 0, 0, 1000, 1, 0, H)), ("round the end of the numbers", said(200, 0, 0, u64::MAX, 2, 0, H)),
-            ("too many bytes", said(200, 0, 0, 100, u64::MAX, 0, H)), ("more than the request", said(200, 1, 41, 100, 1, 0, H)),
-            ("more than the request, closed", said(200, 0, 41, 100, 1, 0, H)), ("open and no step further", said(200, 1, 0, 100, 1, 0, H)),
-            ("neither open nor closed", said(200, 2, 1, 100, 1, 0, H)), ("no zero", said(200, 0, 0, 100, 1, 1, H)),
-            ("status 199", said(199, 0, 0, 100, 1, 0, H)), ("status 600", said(600, 0, 0, 100, 1, 0, H)),
-            ("no head", said(200, 0, 0, 100, 1, 0, "")), ("another head", said(200, 0, 0, 100, 1, 0, "HTTP/1.0 200 OK\r\n\r\n")),
-            ("a head without an end", said(200, 0, 0, 100, 1, 0, "HTTP/1.1 200 OK\r\n")), ("too long a head", said(200, 0, 0, 0, 0, 0, &long(OUT + 1))),
+            ("no such page", [200, all, 10, 0, 0, 0]), ("a page without a number", [200, all, NONE, 0, 0, 0]), ("more than the request", [200, all + 1, 0, 0, 0, 0]),
+            ("the second package, and there is none", [200, all, 0, 1, 0, 0]), ("the second package without a page", [405, 0, NONE, 1, 0, 0]), ("a flag nobody knows", [200, all, 0, 4, 0, 0]),
+            ("the first page lacks no slash", [301, all, 0, 0, 0, 0]), ("a page that has none", [301, all, 2, 0, 0, 0]), ("a redirect that is a page", [200, all, 6, 0, 0, 0]),
+            ("moved and lent are two things", [302, all, 6, 0, 0, 0]), ("the same the other way", [301, all, 7, 0, 0, 0]),
+            ("another page as the one for what is missing", [404, all, 0, 0, 0, 0]), ("a redirect to nothing", [301, all, NONE, 0, 0, 0]),
+            ("a question with a line end", [301, all, 3, 0, 6, 5]), ("a question with a space", [301, all, 3, 0, 11, 4]), ("one with a #", [301, all, 3, 0, 32, 3]),
+            ("a question behind the request", [301, all, 3, 0, all, 1]), ("round the end of the numbers", [301, all, 3, 0, NONE, NONE]),
+            ("a refusal that keeps the connection", [405, all, NONE, 0, 0, 0]), ("a status nobody uses", [204, 0, NONE, 0, 0, 0]), ("none at all", [0, 0, NONE, 0, 0, 0]),
+            ("a status that only looks like one", [200 + (1 << 16), all, 0, 0, 0, 0]), ("421 is the kernel's own", [421, 0, NONE, 0, 0, 0]),
         ] {
             assert!(!ok(bad), "{why}");
         }
-        assert_eq!(take(&[0; PLACE - 1], 40, 100, 1000), None);
-        assert_eq!(take(&[], 40, 100, 1000), None);
+        for n in [0, SAID - 1] {
+            assert!(taken(&p, REQUEST, &said([200, all, 0, 0, 0, 0])[..n]).is_none());
+        }
+        assert!(taken(&p, REQUEST, &[said([200, all, 0, 0, 0, 0]), b"<b>".to_vec()].concat()).is_none(), "and something behind it");
+    }
+
+    /// Whatever the server says: what a visitor gets is an answer of this website, and no word of it is the server's.
+    #[test]
+    fn a_server_that_lies_has_no_word_of_its_own() {
+        let p = package(LINES, &pages());
+        let (site, all) = (open(&p).unwrap(), REQUEST.len() as u32);
+        let mut good = 0;
+        for status in 0..1100 {
+            for entry in (0..12).chain([NONE]) {
+                for (used, flags, at, len) in [(all, 0, 0, 0), (0, 2, 6, 3), (all, 1, 0, 0), (1, 3, 0, 4), (all, 0, 4, 1)] {
+                    let Some((a, head)) = taken(&p, REQUEST, &said([status, used, entry, flags, at, len])) else { continue };
+                    good += 1;
+                    assert!(head.starts_with(&format!("HTTP/1.1 {status} ")) && head.find("\r\n\r\n") == Some(head.len() - 4), "{head}");
+                    assert_eq!(a.keep, used > 0, "{head}");
+                    let page = (0..site.len()).filter_map(|i| site.page(i)).find(|p| p.kind == Kind::Page && (p.at, p.len) == (a.from, a.bytes));
+                    assert!(a.bytes == 0 || page.is_some_and(|p| head.contains(&format!("Content-Type: {}\r\n", p.content_type))), "{head}");
+                    let length = head.split("\r\nContent-Length: ").nth(1).map(|l| l.split("\r\n").next().unwrap().parse::<usize>().unwrap());
+                    assert!(length == Some(a.bytes) || (length.is_none() && status == 304) || (a.bytes == 0 && flags & 2 != 0), "{head}");
+                    assert_eq!(head.matches("Content-Length").count(), usize::from(status != 304), "{head}");
+                    let to = head.split("\r\nLocation: ").nth(1).map(|l| l.split("\r\n").next().unwrap());
+                    assert!(to.is_none_or(|t| ["/blog/", "/", "https://example.org/new", "/blog/?<b>", "/blog/?/"].contains(&t)), "{head}");
+                }
+            }
+        }
+        assert!(good > 30, "{good}");
     }
 }
 
 mod second {
     use super::*;
-    use heqk_site::exchange::{take, take_from, Server, ANSWER_MAX};
+    use heqk_site::exchange::{take, Server, SAID};
     use heqk_site::{answer_from, is_list, Served, ADDED_FRONT_MAX, ADDED_MAX, LIST_LINES, LIST_MAX};
 
     const LIST: &str = "text/html /blog/*\napplication/xml /rss.xml\n";
@@ -546,22 +595,13 @@ mod second {
         let mut server = Server::new();
         assert!(server.start(&fronts));
         for (path, body, added) in [("/blog/new/", b"<zipped>".as_slice(), true), ("/", b"<front, zipped>", false)] {
-            let (request, mut out) = (format!("GET {path} HTTP/1.1\r\nHost: a\r\n\r\n"), [0xaa; ANSWER_MAX]);
-            let said = server.page(request.as_bytes(), &mut out).unwrap();
-            let t = take_from(&out[..said], request.len(), (n, p.len()), Some((m, second.len()))).unwrap();
+            let (request, mut out, mut head) = (format!("GET {path} HTTP/1.1\r\nHost: a\r\n\r\n"), [0xaa; SAID], [0; OUT]);
+            assert_eq!(server.page(request.as_bytes(), &mut out), Some(SAID));
+            let t = take(&out, &both(&p, &second).unwrap(), request.as_bytes(), &mut head).unwrap();
             let from = if t.added { &second } else { &p };
             assert_eq!((t.added, &from[t.from..t.from + t.bytes]), (added, body), "{path}");
             // a kernel that knows of no second package sends nothing from it
-            assert_eq!(take(&out[..said], request.len(), n, p.len()).is_some(), !added, "{path}");
-        }
-        // the place is held against the package it is in, not against the other
-        let mut out = [0; ANSWER_MAX];
-        let request = b"GET /blog/new/ HTTP/1.1\r\nHost: a\r\n\r\n";
-        let said = server.page(request, &mut out).unwrap();
-        assert!(take_from(&out[..said], request.len(), (n, p.len()), Some((m, m))).is_none());
-        for which in [2u64, u64::MAX] {
-            out[24..32].copy_from_slice(&which.to_le_bytes());
-            assert!(take_from(&out[..said], request.len(), (n, p.len()), Some((m, second.len()))).is_none());
+            assert_eq!(take(&out, &Served::from(open(&p).unwrap()), request.as_bytes(), &mut head).is_some(), !added, "{path}");
         }
         // a second front that is cut, longer, or not allowed: no start
         let starts = |fronts: &[u8]| Server::new().start(fronts);

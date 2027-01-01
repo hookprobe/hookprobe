@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """policy-sign — the OPERATOR's signature over POLICY.TXT (ADR 0049 D1).
 
-  policy-sign.py keygen KEYFILE              # new Ed25519 operator key (mode 600); prints the public key hex
+  policy-sign.py keygen KEYFILE              # new Ed25519 operator key (mode 600, never over a file that is there); prints the public key hex
   policy-sign.py pubkey KEYFILE              # public key hex (-> HEQK_POLICY_PUBKEY for the image factory)
   policy-sign.py sign KEYFILE POLICY.TXT GEN OUT.SIG   # POLICY.TXT = the exact 4096-byte staged file
   policy-sign.py sign-blocklist KEYFILE BLOCK.TXT GEN OUT.SIG   # Shield blocklist (<= 16 MiB; ADR 0052)
@@ -226,11 +226,12 @@ def main():
     a = sys.argv[1:]
     if a[:1] == ["keygen"] and len(a) == 2:
         k = Ed25519PrivateKey.generate()
-        old = os.umask(0o077)
         try:
-            open(a[1], "wb").write(k.private_bytes(ser.Encoding.PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption()))
-        finally:
-            os.umask(old)
+            fd = os.open(a[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            sys.exit(f"{a[1]} is there already: a key is never replaced in place")
+        with os.fdopen(fd, "wb") as f:
+            f.write(k.private_bytes(ser.Encoding.PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption()))
         print(pubhex(k))
     elif a[:1] == ["pubkey"] and len(a) == 2:
         print(pubhex(load(a[1])))

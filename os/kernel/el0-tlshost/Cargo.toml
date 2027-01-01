@@ -21,6 +21,8 @@ cm5 = []
 vmcert = ["heqk-tlsprov/vmcert", "dep:heqk-certreq"]
 # ADR 0095: a piece of a program's package is larger than other requests (`httpreq.rs`).
 apps = []
+# ADR 0097 A1: a piece of a new website is too.
+visitors = []
 
 [dependencies]
 heqk-tlsprov = { path = "../tlsprov" }

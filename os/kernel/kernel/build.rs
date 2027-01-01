@@ -124,7 +124,7 @@ fn main() {
         gen_test_site(&dir, &std::env::var("OUT_DIR").unwrap());
         gen_app_packages(&dir, &std::env::var("OUT_DIR").unwrap());
     }
-    if std::env::var("CARGO_FEATURE_SCSIGATE").is_ok() {
+    if std::env::var("CARGO_FEATURE_SCSIGATE").is_ok() || std::env::var("CARGO_FEATURE_SITEGATE").is_ok() {
         gen_signed_pages(&dir, &std::env::var("OUT_DIR").unwrap());
     }
     // ADR 0092 D1 (bench): el0-iam, everything that checks who somebody is, in a process of its own
@@ -406,6 +406,7 @@ fn build_el0_tlshost(kernel_manifest_dir: &str, out_dir: &str) {
     let mut feat = Vec::new();
     feat.extend(if on("CARGO_FEATURE_CM5") { Some("cm5") } else { on("CARGO_FEATURE_CLOUD").then_some("vmcert") });
     feat.extend(on("CARGO_FEATURE_APPS").then_some("apps")); // over HTTPS this server reads the request, not the kernel
+    feat.extend(on("CARGO_FEATURE_VISITORS").then_some("visitors"));
     let feat = feat.join(",");
     build_el0_crate(kernel_manifest_dir, out_dir, "el0-tlshost", "el0tls-target", (!feat.is_empty()).then_some(feat.as_str()), "el0_tlshost.elf");
     // its provider + shared ABI are sources of the image too
@@ -1152,9 +1153,16 @@ fn gen_signed_pages(kdir: &str, out_dir: &str) {
         let _ = std::fs::remove_dir_all(key); // from a build that was stopped halfway: keygen writes over nothing
         assert!(signer().arg("keygen").arg(key).status().is_ok_and(|s| s.success()), "heqk-sign keygen FAILED");
     }
-    for (name, generation, key) in [("one", "1", "key"), ("two", "2", "key"), ("other", "3", "otherkey")] {
+    // and one with a page of 1 MiB, for a visitor who takes it slowly. Only where the owner brings it: nothing holds it in memory
+    let (www, large) = (out.join("app/www"), dir.join("www"));
+    std::fs::create_dir_all(&large).expect("create OUT_DIR/pages/www");
+    for page in ["index.html", "404.html", "picture.png"] {
+        std::fs::copy(www.join(page), large.join(page)).expect("copy a page");
+    }
+    std::fs::write(large.join("large.png"), std::fs::read(www.join("picture.png")).expect("read a page").repeat(53)).expect("write a page");
+    for (name, generation, key, from) in [("one", "1", "key", &www), ("two", "2", "key", &www), ("other", "3", "otherkey", &www), ("large", "3", "key", &large)] {
         let package = dir.join(format!("{name}.pkg"));
-        let packed = tool("../../../tools/build/sitepack", "sitepack-target").arg("pack").arg(out.join("app/www")).arg(&package).args(["--generation", generation, "--names", "www.example,example.org"]).status();
+        let packed = tool("../../../tools/build/sitepack", "sitepack-target").arg("pack").arg(from).arg(&package).args(["--generation", generation, "--names", "www.example,site.example.org"]).status();
         assert!(packed.is_ok_and(|s| s.success()), "sitepack FAILED");
         assert!(signer().arg("pages").arg(dir.join(key)).arg(&package).arg(dir.join(name)).status().is_ok_and(|s| s.success()), "heqk-sign pages FAILED");
     }

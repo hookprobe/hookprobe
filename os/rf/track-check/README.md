@@ -10,8 +10,9 @@ cargo test -p track-check                 # 18 tests
 ```
 
 `no_std`, no heap, no floating point. The decoders of position broadcasts hand their
-places to it: [`ais-decoder`](../ais-decoder/) for ships and
-[`adsb-decoder`](../adsb-decoder/) for aircraft. Nothing else calls it.
+places to it: [`ais-decoder`](../ais-decoder/) for ships,
+[`adsb-decoder`](../adsb-decoder/) for aircraft and [`adsl-decoder`](../adsl-decoder/) for
+light aircraft. Nothing else calls it.
 
 ## What it gives
 

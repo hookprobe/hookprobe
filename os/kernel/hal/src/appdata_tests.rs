@@ -16,6 +16,31 @@ struct Disk {
     s: BTreeMap<u64, [u8; 512]>,
     left: Option<usize>,
     writes: usize,
+    /// Every write, and `None` for a flush.
+    log: Vec<Option<(u64, [u8; 512])>>,
+}
+impl Disk {
+    /// What a disk with a write cache can have kept when the power goes at any moment after `first`: everything before the last
+    /// flush, and any part of what came after it.
+    fn after_a_cut(&self, first: &Disk) -> Vec<Disk> {
+        let mut all = Vec::new();
+        for end in 0..=self.log.len() {
+            let safe = self.log[..end].iter().rposition(|e| e.is_none()).map_or(0, |k| k + 1);
+            let open = end - safe;
+            for pick in 0..5 {
+                let mut d = Disk { s: first.s.clone(), ..Disk::default() };
+                for (k, e) in self.log[..end].iter().enumerate() {
+                    let n = k.wrapping_sub(safe);
+                    let kept = k < safe || [false, n + 1 == open, n + 1 != open, n % 2 == 0, n % 2 == 1][pick];
+                    if let (Some((l, b)), true) = (e, kept) {
+                        d.s.insert(*l, *b);
+                    }
+                }
+                all.push(d);
+            }
+        }
+        all
+    }
 }
 impl BlockDev for Disk {
     fn block_count(&self) -> u64 {
@@ -41,6 +66,11 @@ impl BlockDev for Disk {
         }
         self.s.insert(lba, b);
         self.writes += 1;
+        self.log.push(Some((lba, b)));
+        Ok(())
+    }
+    fn flush(&mut self) -> Result<(), BlockErr> {
+        self.log.push(None);
         Ok(())
     }
 }
@@ -146,6 +176,24 @@ fn a_power_cut_leaves_the_old_block_or_the_new_one() {
         }
         // the write after the last one needed: all of them were tried
         assert_eq!(last, 9 + (before == 2) as usize, "{before}");
+    }
+}
+
+#[test]
+fn a_disk_that_loses_what_it_kept_for_itself_has_the_old_block_or_the_new_one() {
+    let key = Toy([1; 32]);
+    let p = Place::new(AT, 0, &[9; 32], 64);
+    for before in 0..3u8 {
+        let mut first = Disk::default();
+        (1..=before).for_each(|x| put(&p, &mut first, &key, 5, x).unwrap());
+        let mut whole = Disk { log: Vec::new(), ..first.clone() };
+        put(&p, &mut whole, &key, 5, 77).unwrap();
+        let all = whole.after_a_cut(&first);
+        for (k, d) in all.iter().enumerate() {
+            let old = if before == 0 { get(&p, d, &key, 5).0 == Got::Empty } else { is(&p, d, &key, 5, before) };
+            assert!(old || is(&p, d, &key, 5, 77), "{before} blocks before, state {k}");
+        }
+        assert!(is(&p, &all[all.len() - 5], &key, 5, 77), "{before}: what was called written is there");
     }
 }
 

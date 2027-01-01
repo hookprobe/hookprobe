@@ -220,7 +220,7 @@ enum Root {
 static mut ROOT: Root = Root::New;
 
 /// One partition of the data disk, open for writing for as long as this lives.
-struct Writing<'a> {
+pub struct Writing<'a> {
     d: &'a mut VirtioScsi,
     first: u64,
 }
@@ -474,8 +474,8 @@ fn write_gate(system: &mut VirtioScsi, data: &mut Slot) -> bool {
 }
 
 /// The pages, in the partition for programs (`hal::pagestore`). Reading needs no open partition.
-#[cfg(feature = "scsigate")]
-mod pages {
+#[cfg(feature = "visitors")]
+pub mod pages {
     use super::{VirtioScsi, Writing};
     use hal::{pagestore::Medium, BlockDev, BlockErr};
 
@@ -502,6 +502,35 @@ mod pages {
             self.d.flush()
         }
     }
+}
+
+/// Where the packages of the website lie on the data disk, and its store. Looked for once.
+#[cfg(feature = "visitors")]
+fn website_place() -> Option<(&'static mut VirtioScsi, &'static gpt::Part, &'static mut hal::pagestore::Store)> {
+    use hal::pagestore::{place, Store};
+    static mut PLACE: Option<Option<(gpt::Part, Store)>> = None;
+    let Slot::Open(d) = data() else { return None };
+    // SAFETY: core 0 only, as `data`
+    let at = unsafe { &mut *core::ptr::addr_of_mut!(PLACE) }.get_or_insert_with(|| {
+        let part = gpt::find(d, &gpt::PROGRAMS).ok().flatten().filter(|p| p.last() - p.first() + 1 >= place::END)?;
+        let first = part.first();
+        Some((part, Store::new(first + place::PAGES)))
+    });
+    let (part, store) = at.as_mut()?;
+    Some((d, part, store))
+}
+
+#[cfg(feature = "visitors")]
+#[cfg_attr(not(feature = "mcserve"), allow(dead_code))]
+pub fn website() -> Option<(&'static mut hal::pagestore::Store, pages::Reading<'static>)> {
+    website_place().map(|(d, _, store)| (store, pages::Reading(d)))
+}
+
+/// The same, with the partition open for writing until this is dropped. Nothing may read through [`website`] in the meantime.
+#[cfg(feature = "visitors")]
+#[cfg_attr(not(feature = "mcserve"), allow(dead_code))]
+pub fn website_writing() -> Option<(&'static mut hal::pagestore::Store, Writing<'static>)> {
+    website_place().and_then(|(d, part, store)| Some((store, Writing::open(d, part)?)))
 }
 
 /// `[P-pages]` (feature `scsigate`, QEMU gate only): each start finds the package of the one before, and brings in the next while

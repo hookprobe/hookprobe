@@ -2927,6 +2927,15 @@ pub fn sae_selftest() -> bool {
     if !(unseeded_refuses && seeded_works) {
         arch_aarch64::_print(format_args!(" [P-el0srv-sae] D-c detail: unseeded refuses={} after the kernel seeds it works={}\n", unseeded_refuses, seeded_works));
     }
+    // a cloud build on a hypervisor without random numbers (QEMU): refusing is right, and nothing below can be tried
+    #[cfg(all(feature = "cloud", not(feature = "cm5")))]
+    if unseeded_refuses && !seeded_works && arch_aarch64::vm_word_strict().is_none() {
+        arch_aarch64::_print(format_args!(" [P-el0srv-sae] SKIP no random source on this machine: el0-wpa makes no keys, as it must ([P-el0wpa-contain], [P-el0wpa-k1] and [P-relogin] need keys too)\n"));
+        let _ = keyer::state_selftest();
+        let _ = keyer::probe_selftest();
+        unsafe { (*core::ptr::addr_of_mut!(WPA)).clear() };
+        return true;
+    }
     let ap = [2, 0xaa, 0, 0, 0, 1];
     let sta = [2, 0x5a, 0, 0, 0, 9];
     let pw = b"correct horse battery";

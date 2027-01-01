@@ -277,6 +277,8 @@ scsigate = ["visitors", "vmgate", "arch-aarch64/p15-write"]
 sitepages = ["cloud", "hal/pagestore", "dep:fips205", "dep:heqk-site"]
 # ... and the website itself: requests are read by `el0-pages`, which comes with the image (ADR 0097 A1, ADR 0095).
 visitors = ["sitepages", "apps"]
+# Tests only, NEVER an image for anybody: a website signed for this build is put on an empty data disk, and its key is trusted.
+sitegate = ["visitors", "vmgate"]
 # QEMU gates, never shipped: QEMU's machine has no random numbers for its guest, so the root secret is made from the clock.
 vmgate = ["cloud"]
 # ADR 0060 amendment S0a + its [P-smp-boot] QEMU gate: core 0 starts cores 1..n over PSCI HVC; each comes up at

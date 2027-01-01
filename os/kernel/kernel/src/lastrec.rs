@@ -45,7 +45,7 @@ fn action_name(n: u16) -> &'static str {
 
 /// What this request is about to do; `None`: nothing worth an entry (it reads, or it is one of an upload's many pieces).
 fn action(req: &Req) -> Option<(u16, u32)> {
-    if !req.post || !req.path.starts_with("/api/") || matches!(req.path, "/api/login" | "/api/upload/chunk") || cfg!(feature = "apps") && req.path == "/api/apps/chunk" {
+    if !req.post || !req.path.starts_with("/api/") || matches!(req.path, "/api/login" | "/api/upload/chunk") || cfg!(feature = "apps") && req.path == "/api/apps/chunk" || cfg!(feature = "visitors") && req.path == "/api/site/chunk" {
         return None;
     }
     let (mut kb, mut tb) = ([0u8; 192], [0u8; 192]);
@@ -244,7 +244,7 @@ pub fn after(k: Option<Ticket>, req: &Req, act: Option<&Act>, st: &McState, now_
     let e = entry(a.what, action(req).unwrap_or((if req.path == "/api/hsh" { 64 } else { 0 }, 0)), a.session, a.peer);
     if a.session == [0; 4] {
         let _ = r.refused.note(e, t);
-    } else if done && req.path != "/api/upload/chunk" && !(cfg!(feature = "apps") && req.path == "/api/apps/chunk") {
+    } else if done && req.path != "/api/upload/chunk" && !(cfg!(feature = "apps") && req.path == "/api/apps/chunk") && !(cfg!(feature = "visitors") && req.path == "/api/site/chunk") {
         // a sign-in, or a privileged shell line `shell` does not list: known only now
         let k = r.begin(e, t);
         r.end(k, true, t);

@@ -145,12 +145,40 @@ behind them lie a table and two halves of 32 MiB.
   does the table name it. One sector decides, so a power cut leaves the old pages or the new ones.
 - Visitors on their way keep the package they began with. The next update waits until nobody reads from the half that it needs.
 - The package before stays as the way back until the new one has proved itself (`worked`). From then on nothing older goes in or comes back: to return to older pages, sign them again with a higher number.
-- At each start the whole package is checked. After that pages are read from the disk without another check, so damage that comes later is served as it is.
+- At each start the whole package is checked, and each page once more while it goes out: its last piece is sent only if its sum is right, so a visitor never takes a damaged page for a whole one.
 - One partition at most is open for writing, and only while something is written there. Before, the one with the secret stayed open.
 - **Who signs** (operator, 2027-01-01): the operator, with a key that signs pages and nothing else. It is not a slot of `trustkeys`, where an empty slot means the boot key: without this key no
   package is shown. The file is 8 KiB with both signatures, Ed25519 and SLH-DSA-SHA2-128s, then the package (`heqk_site::signed`, `heqk-sign pages`). The signatures are over its front, which holds the
   sum of every page, its length and its generation; the generation is the version in the table. No key is in the source yet.
-- Not built with it: the way a package reaches the machine, and the server that gives the pages to visitors.
+- **The package says which website it is:** its names are signed with its pages, at most eight. A package without a name is not shown.
+
+**Visitors and the owner** (software factory and kernel session, 2027-01-01; features `visitors`, `mcserve/doors.rs`). Both come to port 443 of the same address.
+
+- **A connection comes in at one of 20 doors.** Its first message says in clear which website it wants. A name from the signed package: a visitor. Any other name or none: Mission Control, which takes
+  the connection over unread. After that a request for the other side's name gets 421, in both directions.
+- **They share no limit but the doors.** Visitors have a TLS server of their own, a second process from the same image with its own memory, and 8 places. A fault or a flood there ends no session of the
+  owner. One address has at most 8 doors that wait, and all visitors together have 8, so 4 are left for somebody else. When all are taken, the connection that has said nothing for
+  longest is closed, after one second at the earliest, and before all others one that has not even answered heqk's first packet: such a sender's address can be invented, so one sender is enough to take
+  many doors. That can still make the owner wait for some seconds. **The network rules of the machine are part of the protection:** in front of a proxy, only the proxy's addresses may reach port 443.
+- **Slow visitors give way.** Who takes less than 8 KiB a second of an answer falls behind; 30 s behind is the end, and 5 s if somebody waits for the place.
+- **Both TLS servers have the same key and the same certificate,** so the certificate has to name the website and Mission Control. The visitors' server is the process
+  that strangers reach first, and the separation in memory does not help against this: **whoever breaks into it has the key of Mission Control's name too.** So a key and a certificate for each side is a
+  condition for the first public machine. It needs a second request, and is not built.
+- **The request is read in a process without network, disk and system calls** (`el0-pages`), and no byte that goes to a visitor comes from it. It says six numbers: a status, which page, how far the
+  request went. The kernel writes the answer from the front that it has proven. Whoever takes the process over can show other visitors a wrong page of this website, and no word of their own.
+- **Behind a proxy all visitors have the same few addresses.** So there is one limit for new visitors together (64 at once, 32 a second), and none for each.
+- Not built with it: more than 8 visitors at the same time.
+
+**The owner brings a new website** (software factory and kernel session, 2027-01-01; `kernel/src/siteapi.rs`, `/api/site`). Over Mission Control, without a restart.
+
+- **Who may:** a signed-in owner, from Mission Control's own page, who gives the owner key once more at the beginning. That is not enough to show anything: both signatures have to be right, and no machine
+  has the key for them. So somebody who takes over Mission Control cannot change the website, only fill the half of the disk that nobody sees.
+- **Nothing of it is kept in memory.** Each piece (2 KiB at most, in order) goes to that half. One upload at a time; a new beginning gives the last one up and says so. While one is being checked, none can begin.
+- **The old website stays until the new one is proven,** and for good if anything is wrong with the new one. `GET /api/site` says how the last one ended, in words for people.
+- **A page on its way arrives,** also when the website changes meanwhile. The new website has proved itself when one of its pages has gone out whole.
+- **heqk goes on answering while it checks:** the front and both signatures in one turn, then 16 KiB of the pages in each. The console says how long all of it took and the longest turn. Not measured on a
+  real A1. At a start the whole package is checked before anybody is answered.
+- Not built: a page for it in Mission Control, and a right for a program to bring articles (ADR 0095).
 
 **Open, for the kernel session:**
 
@@ -161,7 +189,9 @@ behind them lie a table and two halves of 32 MiB.
 
 **How it is proven,** on the model, every night (`cloud-image.yml`). `disk-gate.sh`: a new system disk with the same data disk has the same secret; no data disk, two of them, and places for data on
 the system disk give no secret and write nothing; a data disk that comes 1.5 s later is found (QEMU stands still while it is plugged in). `cert-gate.sh`: an empty disk is laid out on the right word only, `sgdisk` finds no fault with the table,
-one that was begun is finished, and after a new system disk HTTPS answers with the same key and certificate. Host tests in `hal`: a cut after every write and in every order that the
+one that was begun is finished, and after a new system disk HTTPS answers with the same key and certificate. With `SITE=1`: the website and Mission Control
+each answer under their own name only, and neither 8 visitors who ask nothing nor 40 silent connections keep the owner out, and 8 visitors who take a page of 1 MiB slowly do not keep the ninth out. The owner brings the next website over HTTPS and it is shown without a restart; one signed with another key, one with another number
+and one with a changed letter are refused and the old one stays; after a restart the new one is there. Not shown there: doors for a second address, because the emulator gives every connection the same one. Host tests in `hal`: a cut after every write and in every order that the
 disk may choose. **The data disk of another machine is not noticed:** it brings that machine's identity with it, which is what makes moving possible (D4).
 
 **On a real A1** (2027-01-01, with the operator's yes; image of commit `e7f91e1f3`, then of `611e4e5ac`). An empty disk of 50 GB was refused on a wrong size and laid out on the right one. The machine

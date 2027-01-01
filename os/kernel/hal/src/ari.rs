@@ -159,6 +159,8 @@ pub struct Constraints<'a> {
     pub radar_on: bool,
     /// Operator intent: weather channels (10-minute CAC) permitted.
     pub allow_weather: bool,
+    /// The owner chose the current channel in the settings: only the law moves the access point away from it.
+    pub fixed: bool,
 }
 
 /// Why a chanspec is not permitted.
@@ -329,6 +331,8 @@ pub enum KeepWhy {
     ClientsActive,
     RateLimited,
     NeedsCsa,
+    /// The owner chose this channel.
+    OwnerChannel,
 }
 
 /// The decision.
@@ -408,6 +412,15 @@ pub fn margin_pct(q: Quality, samples: u16) -> u64 {
 /// G62 tie-break order between candidates of equal rank: (weak neighbours, weather, DFS), smaller first.
 fn tie_key(c: &Cand) -> (u8, bool, bool) {
     (c.weak, chanspec_is_weather(c.cs), chanspec_is_dfs(c.cs))
+}
+
+/// The number of the channel the beacons are on: the 20 MHz primary of any width.
+pub fn chanspec_channel(cs: u16) -> u8 {
+    let mut c = cs;
+    while let Some(n) = chanspec_narrower(c) {
+        c = n;
+    }
+    c as u8
 }
 
 /// G61: the next narrower chanspec on the same 20 MHz primary (5 GHz only): 80 -> the 40 MHz half holding the
@@ -617,6 +630,11 @@ impl Ari {
                 Some((c, _, _, _)) => v(Decision::Change { to: c.cs, method: Method::Restart, forced: true }),
                 None => v(Decision::Halt(why)),
             };
+        }
+        // The owner chose this channel. The record still names the best one, so the page can show it.
+        if e.k.fixed {
+            self.streak_n = 0;
+            return v(Decision::Keep(KeepWhy::OwnerChannel));
         }
         // A window with an active client does nothing — and says so, whatever the candidates looked like (with DFS
         // excluded for an active client, the record would otherwise read "below_min_improvement").
@@ -1232,9 +1250,10 @@ pub struct CalRecord {
 /// Bytes of one packed [`CalRecord`] (the `AriLog` persistence format; 10 fit in a 480-byte append).
 pub const CAL_REC_BYTES: usize = 44;
 
-const KEEP_CODES: [KeepWhy; 9] = [
+const KEEP_CODES: [KeepWhy; 10] = [
     KeepWhy::Observing, KeepWhy::NoCandidate, KeepWhy::BelowMinImprovement, KeepWhy::NotDegraded, KeepWhy::NotPersistent,
     KeepWhy::MinDwell, KeepWhy::ClientsActive, KeepWhy::RateLimited, KeepWhy::NeedsCsa,
+    KeepWhy::OwnerChannel, // appended: earlier codes keep their numbers in AriLog
 ];
 const REJECT_CODES: [Reject; 7] = [
     Reject::NoRegdomainList, Reject::NotInRegdomain, Reject::WidthNotVerified, Reject::DfsNotAllowed, Reject::RadarNotConfirmed,
@@ -1516,6 +1535,7 @@ pub fn keep_name(k: KeepWhy) -> &'static str {
         KeepWhy::ClientsActive => "clients_active",
         KeepWhy::RateLimited => "rate_limited",
         KeepWhy::NeedsCsa => "needs_csa",
+        KeepWhy::OwnerChannel => "owner_channel",
     }
 }
 
@@ -1662,7 +1682,7 @@ pub fn selftest() -> u32 {
         }
     };
     let allowed = [CS_36_80, CS_40_80, CS_52_80, CS_44_20, CS_48_20, CS_6_20, CS_120_20];
-    let k = Constraints { allowed: &allowed, max_mhz: 80, allow_dfs: false, radar_on: false, allow_weather: false };
+    let k = Constraints { allowed: &allowed, max_mhz: 80, allow_dfs: false, radar_on: false, allow_weather: false, fixed: false };
     let cand = |cs, free, q, n| Cand { cs, phy_mbps: if chanspec_mhz(cs) == 80 { 433 } else { 87 }, free_pct: free, quality: q, samples: n, weak: 0 };
     let m = Quality::Measured;
     let p = Profile::RESIDENTIAL;
@@ -1874,6 +1894,14 @@ pub fn selftest() -> u32 {
         row(17, guard(CS_52_80, &k).is_err()
             && forced == Decision::Change { to: CS_44_20, method: Method::Restart, forced: true }
             && halt == Decision::Halt(Reject::NotInRegdomain));
+        // A channel that the owner chose stays, with every trigger and a far better one beside it. The law still moves it.
+        let held = [Trigger::Scheduled, Trigger::Operator, Trigger::Opportunistic].iter().all(|&t| {
+            let free = Ari::new(p, CS_36_80, 0).evaluate(&ev(t, crushed, &BETTER, t0, 0, true)).best_cs;
+            let r = Ari::new(p, CS_36_80, 0).evaluate(&Eval { k: Constraints { fixed: true, ..k }, ..ev(t, crushed, &BETTER, t0, 0, true) });
+            r.decision == Decision::Keep(KeepWhy::OwnerChannel) && free != 0 && r.best_cs == free
+        });
+        let moved = Ari::new(p, CS_36_80, 0).evaluate(&Eval { k: Constraints { fixed: true, ..kk }, ..ev(Trigger::Regulatory, cand(CS_36_80, 100, m, 10), &C1, t0, 5, false) }).decision;
+        row(17, held && moved == forced && chanspec_channel(CS_36_80) == 36 && chanspec_channel(CS_40_80) == 40 && chanspec_channel(CS_6_20) == 6);
     }
     // Q18 (D9 / G56): the evidence log is bounded, counts observations without recording them, attaches an outcome
     // only to the latest open change, keeps 12 months, and serialises to the /api/wifi/calibration JSON.
@@ -1971,7 +1999,7 @@ pub fn selftest() -> u32 {
         for i in 0..nf {
             cands[i] = modelled_cand(full[i], &[], 3);
         }
-        let kro = Constraints { allowed: &ro, max_mhz: 80, allow_dfs: true, radar_on: true, allow_weather: false };
+        let kro = Constraints { allowed: &ro, max_mhz: 80, allow_dfs: true, radar_on: true, allow_weather: false, fixed: false };
         let mut a = Ari::from_boot(p, CS_44_20, t0);
         let m8 = a.evaluate(&Eval { now_s: t0, trigger: Trigger::Operator, current: modelled_cand(CS_44_20, &[], 3), cands: &cands[..nf],
             k: kro, active_clients: 0, degraded: false, csa: CsaScope::SameBlock });
