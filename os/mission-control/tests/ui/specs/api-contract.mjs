@@ -53,4 +53,12 @@ export default async function (t) {
   const names = [...heal.matchAll(/BootFault::\w+ => "([a-z-]+)",/g)].map((m) => m[1]);
   const unmapped = names.filter((x) => !wd.includes(`'${x}':`));
   ok(names.length >= 5 && unmapped.length === 0, `the UI has text for every kernel Wi-Fi boot fault (${names.join(', ')})${unmapped.length ? `; missing: ${unmapped.join(', ')}` : ''}`);
+
+  // /api/site (kernel siteapi.rs): the keys the kernel writes are the keys the UI declares
+  const site = readFileSync(join(ROOT, 'os/kernel/kernel/src/siteapi.rs'), 'utf8');
+  const fn = site.slice(site.indexOf('pub fn render('));
+  const skeys = [...new Set([...fn.slice(0, fn.indexOf('\n}\n')).matchAll(/\\"([a-z_]+)\\":/g)].map((m) => m[1]))].sort();
+  const view = readFileSync(join(ROOT, 'os/mission-control/src/store/website.ts'), 'utf8');
+  const vkeys = [...new Set([...view.slice(view.indexOf('interface WebsiteView'), view.indexOf('\n}\n')).matchAll(/\b([a-z]+)\??:/g)].map((m) => m[1]))].sort();
+  ok(skeys.length > 8 && skeys.join() === vkeys.join(), `kernel /api/site writes exactly the keys the UI reads (${skeys.join(', ')} / ${vkeys.join(', ')})`);
 }
