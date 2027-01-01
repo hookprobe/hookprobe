@@ -27,6 +27,12 @@ lsblk -o NAME,SIZE,MODEL,TRAN "$(echo "$DEV" | sed 's/[0-9]*$//')"
 MNT="$(mktemp -d)"
 mount "$DEV" "$MNT"
 echo "== mounted; existing files:"; ls "$MNT" | head
+# A disk from make-cm5-heqk-disk.sh has the slots heqk8-a.img and heqk8-b.img, and the device's own updater works with these.
+# This script would take it back to the old names (heqk8.img), and the next update over the network would not fit them.
+if [ -f "$MNT/heqk8-a.img" ]; then
+  echo "ABORT: this device has the slots heqk8-a.img / heqk8-b.img; this script uses the old names, which the device's own updater does not. See tools/flash/README.md." >&2
+  umount "$MNT"; rmdir "$MNT"; exit 1
+fi
 [ -f "$MNT/config.txt" ] && cp -f "$MNT/config.txt" "$MNT/config.txt.heqk-backup" && echo "== backed up config.txt -> config.txt.heqk-backup"
 cp -f "$HERE/config.txt" "$MNT/config.txt"
 cp -f "$HERE/heqk8.img" "$MNT/heqk8.img"

@@ -1736,7 +1736,7 @@ static mut WL_SIGS: [u8; hal::workload::SIGS_LEN] = [0; hal::workload::SIGS_LEN]
 /// descriptor (`HQLSIG1`: generation at 8..16, length at 16..24, sha256 of the whole package at 24..56); the
 /// package carries its own hybrid signatures. Streaming, no 1 MiB buffer: the header from the first sector, then one
 /// pass that hashes the whole package (must equal the descriptor), hashes the signed body, and captures the
-/// signature block. Both signatures are checked against the boot trust root over the `HQ-workload-v1` digest; the
+/// signature block. Both signatures are checked against the key of the package's kind over the `HQ-workload-v1` digest; the
 /// generation returned is the MANIFEST's svn (and must equal the descriptor's). Ok((svn, length)).
 #[cfg(feature = "kr2")]
 fn verify_workload<D: BlockDev + ?Sized>(dev: &D, t: Ty, sig: &[u8; 512], data_lba: u64) -> Result<(u64, u64), crate::shield::LoadErr> {

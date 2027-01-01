@@ -22,8 +22,8 @@ Release procedure for a fix that must not be rolled back past:
 1. Build and ship release **N+1 with `SVN=N+1`** (`SVN` env of `os/build/make-cm5-heqk-image.sh` /
    `mkimage-hboot.sh`), **floor unchanged**. It boots everywhere; older images still boot (A/B fallback
    keeps working during the roll-out).
-2. When the fleet runs N+1, raise **`COMPILE_FLOOR` to N+1** in `rollback.rs` and ship that HBoot (with
-   the same or a newer SVN). From then on SVN ≤ N images are refused by HBoot.
+2. When the fleet runs N+1, raise **`COMPILE_FLOOR` to N+1** in `rollback.rs` and give out that HBoot (with
+   the same or a newer SVN). A network update refuses an image with another HBoot, so this step is a USB write on each device. From then on SVN ≤ N images are refused by HBoot.
 3. (Hardware floor — deferred, separate approved ceremony) `advance_floor(N+1)` burns the OTP thermometer
    and `EXPECTED_MIN_HW_FLOOR` is raised in the same release, so a forced OTP-read failure cannot drop the
    floor back.
@@ -67,6 +67,10 @@ the card can replace HBoot. Raspberry Pi "secure boot" closes this: the bootload
 4. **Key custody.** The customer signing key is a release key (HSM), separate from the heqk boot keys.
 
 ### Rehearsal without fuses (development-safe)
+
+> **Do not run this on a CM5 as written (note of 2027-01-01).** The steps were written from the Raspberry Pi 4's tool. The
+> CM5's chip has its own directory, `secure-boot-recovery5`, and nobody has shown that it can check signatures without the
+> key's fuses. It needs a new plan and a board that may be lost.
 
 `usbboot`'s `secure-boot-recovery` can write an EEPROM with `SIGNED_BOOT=1` and the customer public key
 **with `program_pubkey=0`** — the bootloader then verifies `boot.img` exactly as in production, but nothing

@@ -32,6 +32,12 @@ case "$(readlink -f "$DEV")" in
 esac
 
 MNT="$(mktemp -d)"; mount "$BOOTP" "$MNT"; trap 'umount "$MNT" 2>/dev/null; rmdir "$MNT"' EXIT
+# A disk from make-cm5-heqk-disk.sh has the slots heqk8-a.img and heqk8-b.img, and the device's own updater works with these.
+# This script would take it back to the old names (heqk8.img), and the next update over the network would not fit them.
+if [ "$CMD" != status ] && [ -f "$MNT/heqk8-a.img" ]; then
+  echo "ABORT: this device has the slots heqk8-a.img / heqk8-b.img; this script uses the old names, which the device's own updater does not. See tools/flash/README.md." >&2
+  exit 1
+fi
 A="$MNT/heqk8.img"; B="$MNT/heqk8-b.img"
 hash_of() { [ -f "$1" ] && sha256sum "$1" | cut -d' ' -f1 || echo "(absent)"; }
 

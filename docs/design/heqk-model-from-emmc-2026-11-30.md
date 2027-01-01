@@ -241,8 +241,8 @@ HQMODEL1 container unchanged:
 | 7,984..8,192 | zero |
 
 Both signatures are over `sha256("HQ-model-v1" ‖ LE64(gen) ‖ sha256(HNX prefix))`, the prefix being the
-container's `[p_off, p_off + p_len)`. Key: the boot trust root pair, interim (release gate **TC-09**, like TC-08 for
-HQW1). `heqk-sign model <keydir> <model.container> <out.hqm> --gen N` writes it (self-verified first);
+container's `[p_off, p_off + p_len)`. Key: the models' own pair on the CM5 since 2026-12-24 (release gate **TC-09**, like TC-08 for
+HQW1; `trustkeys.rs`), the development boot pair in QEMU. `heqk-sign model <keydir> <model.container> <out.hqm> --gen N` writes it (self-verified first);
 `heqk-sign model-verify <keydir> <in.hqm>` checks one. The HQMVOL1 manifest's `len` stays the container's length;
 with `modelup` the container starts 16 sectors into the half.
 
