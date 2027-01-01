@@ -5,6 +5,8 @@
 //  - a stored label in the incident's answer is shown, and can be changed;
 //  - a refusal is shown in the device's words and nothing is claimed as stored;
 //  - a label off the device's lists is not shown.
+import yourAnswersLive from './live/your-answers.mjs';
+
 const ID = 'inc:heqk:198.51.100.1';
 
 export default async function (t) {
@@ -170,6 +172,13 @@ async function yourAnswers(t) {
   await show.click();
   ok(await seen(card.locator('tbody tr').first(), 5000) && await table() === 'Slow address sweep · 1200150|0|3|1#Port scan · 1200113|1|0|0#Rule · 1200160|1|0|0', `Your answers: older ones count too, and the listed ones only once (${await table()})`);
   ok(await vis(card.locator('text=your newest 64 answers')) && await vis(card.locator('text=One more answer is about an incident.')), 'Your answers: says what is counted');
+
+  // the same with the detection's number in each row (kernel, #3521), and read by the check that runs against a real device
+  const ids = ['det:heqk:9', 'det:heqk:8', null, null, null];
+  await device(true, dets, incs, 200, { ...kept, answers: [...kept.answers.map((a, n) => ({ ...a, id: ids[n] })), { ...row(150, 1795000008, 'wrong', 'own_device'), id: null }] });
+  await show.click();
+  ok(await seen(card.locator('tbody tr').first(), 5000) && await table() === 'Slow address sweep · 1200150|0|4|1#Port scan · 1200113|1|0|0#Rule · 1200160|1|0|0', `Your answers: by its number, an answer that only looks like a listed one counts too (${await table()})`);
+  await yourAnswersLive(t);
 
   await device(true, dets, incs, 200, null, 503);
   await show.click();
