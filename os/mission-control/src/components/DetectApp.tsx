@@ -63,7 +63,7 @@ const DetectApp: Component = () => {
   const needle = () => q().trim().toLowerCase();
   /** Title, addresses, who it is about as the card says it, and the rule number (a sample row has none). */
   const holds = (d: DetectionRow, text: string) =>
-    [d.rule_msg, sample() ? d.src_ip : detectionSource(devices(), d), d.dst_ip, d.rule_id ? String(d.rule_id) : '']
+    [d.rule_msg, d.src_ip, sample() ? '' : detectionSource(devices(), d), d.dst_ip, d.rule_id ? String(d.rule_id) : '']
       .some((v) => v.toLowerCase().includes(text));
   const shown = createMemo(() => rows()
     .filter((d) => sev() === 'all' || severityLabel(d.severity) === sev())
