@@ -13,10 +13,10 @@
  * whole plan card, which covered the story on phones) jumps to it. Story steps and graph nodes open
  * the Evidence tab at their item.
  */
-import { type Component, For, Show, createEffect, createSignal, onMount } from 'solid-js';
+import { type Component, For, Show, createEffect, createMemo, createSignal, onMount } from 'solid-js';
 import { substrate, setCopilotOpen, setCopilotQuery } from '../store/mock';
 import { healthChecked } from '../store/health';
-import { promptAndRun } from '../store/actions';
+import { HOLD_MEANS, NO_HOLD_IPV6, promptAndRun } from '../store/actions';
 import { formatTime, mitreName, mitreLabel, mitreTactic, type IncidentTimelineEvent, type ProcessTreeNode } from '../store/api';
 import {
   detail, detailStatus, detailError, fetchIncidentDetail, mitreForRelatedEvents,
@@ -27,7 +27,7 @@ import {
 } from '../store/investigateLive';
 import { needsReview, statusText } from '../store/review';
 import { incidentIdFromLocation, incidentHref, traceHref } from '../store/routes';
-import { sourceText } from '../store/sourceName';
+import { sourceText, standIn } from '../store/sourceName';
 import { RELATION } from '../store/graphWalk';
 import { CAMERA } from '../store/sampleClock';
 import { remember } from '../store/recents';
@@ -37,6 +37,8 @@ import DigDeeper from './DigDeeper';
 import { CaseCard, IncidentDeep, SAMPLE_INCIDENT, SAMPLE_DETECTIONS } from './IncidentExplain';
 import { DeviceExplanation } from './DeviceExplanation';
 import { detections, startDetectLive } from '../store/detectLive';
+import { INCIDENT_NEW_LEASE, incidentSource } from '../store/deviceNames';
+import { devices, readDevices } from '../store/obsLive';
 import { confidencePct, parseIncident } from '../store/explain';
 import OwnerLabel from './OwnerLabel';
 import NetworkHistory from './NetworkHistory';
@@ -51,13 +53,12 @@ const NODE: Record<string, string> = { inc: 'Incident', det: 'Detection', dev: '
 /** Shown only when no device answers (preview build), under the Sample-data banner. */
 const SAMPLE = {
   id: 'INC-0142', title: 'Kitchen camera contacted a malware host', device_ip: '10.66.0.42', priority: 'HIGH', status: 'open', ts: 0,
-  why: "The camera's TLS client matched a known-malicious fingerprint (JA4) on your threat-intel pack, then it tried to connect to 6 other devices. A confirmed scan lets the device isolate it on its own; the isolation ends by itself.",
-  confidence: 94, evidence: 4,
+  why: "The camera's TLS client matched a known-malicious fingerprint (JA4) on your threat-intel pack, then it tried to connect to 6 other devices. Nothing was blocked: both signs are only reported. You isolated the camera for 1 hour.",
+  confidence: 94, evidence: 2,
   steps: [
     { t: formatTime(CAMERA.dns), engine: 'Senzorium', title: 'Unusual connection', body: 'Kitchen camera opened a TLS connection to a host it has never used before.', kind: 'flow' },
     { t: formatTime(CAMERA.flagged), engine: 'HYDRA', title: 'Client flagged', body: 'Its TLS fingerprint (JA4) is on your threat-intel pack as a known-malicious client (rule 1200125).', kind: 'detection' },
-    { t: formatTime(CAMERA.scan), engine: 'NAPSE', title: 'Local scanning detected', body: 'The camera tried to connect to 6 other devices on the network (rule 1200113).', kind: 'detection' },
-    { t: formatTime(CAMERA.isolated), engine: 'AEGIS', title: 'Isolated automatically', body: 'Internet and LAN access cut for 1 hour (it ends by itself). DHCP and DNS keep working.', kind: 'response' },
+    { t: formatTime(CAMERA.scan), engine: 'NAPSE', title: 'Local scanning detected', body: 'The camera tried to connect to 6 other devices on ports for remote sign-in (rule 1200117, lateral movement).', kind: 'detection' },
   ],
   plan: [
     { kind: 'changed' as const, text: 'camera: isolated for 1 h → isolated until you release it' },
@@ -89,6 +90,7 @@ const IncidentApp: Component = () => {
 
   onMount(() => {
     startDetectLive(); // the related detections: trigger source and attack path
+    void readDevices(); // the name beside the address
     setId(incidentIdFromLocation(location));
     setResolved(true);
   });
@@ -117,6 +119,13 @@ const IncidentApp: Component = () => {
   /** The record with its optional extensions (explain.ts), or the labelled sample in preview. */
   const xd = () => (sample() ? SAMPLE_INCIDENT : parseIncident(d()));
   const xdets = () => (sample() ? SAMPLE_DETECTIONS : detections());
+  /** heqk gives an incident the time of its newest detection (`render_incident`, mcstate.rs), so that time moves: it is not when the incident was opened. */
+  const timeWord = () => (d()?.id.startsWith('inc:heqk:') ? 'newest detection at' : 'opened');
+  /** Whose incident it is: the device's name with the address, only when its lease covers every detection of the incident. */
+  const source = createMemo(() => {
+    const i = d();
+    return i ? incidentSource(devices(), i.device_ip, detections().filter((x) => x.src_ip === i.device_ip).map((x) => x.ts), i.explanation.evidence) : null;
+  });
 
   const title = () => (sample() ? SAMPLE.title : d()?.title ?? (id() ?? 'Incident'));
   const priority = () => (sample() ? SAMPLE.priority : d()?.priority ?? '');
@@ -148,18 +157,20 @@ const IncidentApp: Component = () => {
                 <Show when={status()}><span class="inc-status">{status()}</span></Show>
               </div>
               <p class="pro-sub">
-                {sample() ? `Sample data · ${SAMPLE.device_ip} · ATT&CK T1071 Application Layer Protocol · opened ${formatTime(CAMERA.isolated)}`
-                  : d() ? `${sourceText(d()!.device_ip)} · ${d()!.explanation.related_events.length} related detection${d()!.explanation.related_events.length === 1 ? '' : 's'} · opened ${formatTime(d()!.ts)}` : ''}
+                {sample() ? `Sample data · ${SAMPLE.device_ip} · ATT&CK T1071 Application Layer Protocol · opened ${formatTime(CAMERA.scan)}`
+                  : d() ? `${source()!.text} · ${d()!.explanation.related_events.length} related detection${d()!.explanation.related_events.length === 1 ? '' : 's'} · ${timeWord()} ${formatTime(d()!.ts)}` : ''}
               </p>
+              <Show when={!sample() && source()?.newLease}><p class="pro-sub" data-new-lease>{INCIDENT_NEW_LEASE}</p></Show>
             </div>
             <div class="l0-head-actions">
               <Show when={!sample() && d()?.id.startsWith('inc:heqk:')}>
                 <button class="hp-btn" disabled={!needsReview(d()!)} onClick={async () => setMsg(await acknowledge(d()!))}>Acknowledge</button>
-                <button class="hp-btn" title="Hold internet traffic from and to this address for 1 hour (ends by itself). Traffic between two devices in your network goes on." onClick={async () => setMsg(await promptAndRun('hold_ip', d()!.device_ip, 3600))}>Hold source 1 h</button>
+                <button class="hp-btn" disabled={!!standIn(d()!.device_ip)} title={standIn(d()!.device_ip) ? NO_HOLD_IPV6 : HOLD_MEANS} onClick={async () => setMsg(await promptAndRun('hold_ip', d()!.device_ip, 3600))}>Hold source 1 h</button>
               </Show>
               <button class="hp-btn" onClick={askCopilot}>Ask Copilot</button>
             </div>
           </div>
+          <Show when={!sample() && d()?.id.startsWith('inc:heqk:') && standIn(d()!.device_ip)}><p class="pcard-note" role="note">{NO_HOLD_IPV6}</p></Show>
           <Show when={msg()}><p class="pro-sub" role="status">{msg()}</p></Show>
 
           <Show when={sample() || detailStatus() !== 'error'} fallback={
@@ -200,7 +211,6 @@ const IncidentApp: Component = () => {
                         <tr class={rowClass('s0')}><td>{formatTime(CAMERA.dns)}</td><td>DNS query</td><td>Kitchen camera</td><td>Raw · 7 days</td></tr>
                         <tr class={rowClass('s1')}><td>{formatTime(CAMERA.flagged)}</td><td>Intel match</td><td>Domain</td><td>Kept</td></tr>
                         <tr class={rowClass('s2')}><td>{formatTime(CAMERA.scan)}</td><td>Flows ×6</td><td>LAN devices</td><td>Raw · 7 days</td></tr>
-                        <tr class={rowClass('s3')}><td>{formatTime(CAMERA.isolated)}</td><td>Action</td><td>Isolation</td><td>Audit log</td></tr>
                       </tbody></table></div>
                     }>
                       <p class="l0-label">Linked evidence · {d()?.attack_path.node_count ?? 0} items</p>
@@ -218,7 +228,7 @@ const IncidentApp: Component = () => {
                   <Show when={tab() === 'graph'}>
                     <div class="chain" role="list" aria-label={sample() ? 'Attack path' : 'Linked items'}>
                       <Show when={!sample()} fallback={
-                        <For each={[['Kitchen camera', 's0'], ['DNS lookup', 's0'], ['Malware host', 's1'], ['Isolated', 's3']]}>{([x, k], i) => (
+                        <For each={[['Kitchen camera', 's0'], ['DNS lookup', 's0'], ['Malware host', 's1'], ['6 local devices', 's2']]}>{([x, k], i) => (
                           <><span role="listitem"><button class="chain-node chain-link" onClick={() => showEvidence(k)}>{x}</button></span><Show when={i() < 3}><span aria-hidden="true">→</span></Show></>
                         )}</For>
                       }>
@@ -239,7 +249,7 @@ const IncidentApp: Component = () => {
                   <Show when={tab() === 'summary'}>
                     <h2 style={{ margin: 0, 'font-size': '16px' }}>Executive summary</h2>
                     <Show when={!sample()} fallback={
-                      <p>A camera in the kitchen tried to reach a known malware server and probe other devices. HookProbe isolated it within seconds. No data left the network. Recommended next step: update or replace the camera.</p>
+                      <p>A camera in the kitchen tried to reach a known malware server and probe other devices. HookProbe reported both and blocked nothing. You isolated the camera for 1 hour. Recommended next step: update or replace it.</p>
                     }>
                       <Show when={reportDetail() && reportDetail()!.incident_id === id()} fallback={
                         <p class="l0-muted">{reportDetailStatus() === 'loading' ? 'Loading the report…' : `No report generated yet. What the device knows: ${d()?.explanation.why ?? ''}`}</p>
@@ -262,7 +272,7 @@ const IncidentApp: Component = () => {
               </section>
 
               <aside class="inc-side" aria-label="Decision">
-                <Show when={xd()}><CaseCard d={xd()!} dets={xdets()} timeline={sample() ? [] : timelineEvents()} sample={sample()} /></Show>
+                <Show when={xd()}><CaseCard d={xd()!} dets={xdets()} timeline={sample() ? [] : timelineEvents()} sample={sample()} asset={sample() ? undefined : source()?.text} /></Show>
                 {/* Mounted anew when preview turns into a device (or back), so its state never mixes the two. */}
                 <Show when={xd()}>
                   <Show when={sample()} fallback={<DeviceExplanation incidentId={xd()!.id} sample={false} />}>

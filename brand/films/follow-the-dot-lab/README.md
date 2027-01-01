@@ -88,7 +88,7 @@
 | **Voice** | As in scene 1 |
 | **Assets** | Made-up connections, from film_lab.py |
 | **Tool** | Blender |
-| **Truth** | A picture for an idea. [`connection-list`](../../records/claims/connection-list.json) |
+| **Truth** | A picture for an idea. [`connections-to-the-internet`](../../records/claims/connections-to-the-internet.json) |
 
 ### 4. Order
 

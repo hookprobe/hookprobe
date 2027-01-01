@@ -16,7 +16,7 @@ export default async function (t) {
   await go('/investigate/incident/?id=INC-0142');
   ok(await vis(page.locator('.pro-title', { hasText: 'Kitchen camera' })), 'incident: title');
   ok(await vis(page.locator('.pro-crumb a', { hasText: 'Investigate' })), 'incident: breadcrumb');
-  ok(await page.locator('.story-step').count() === 4, 'incident: story steps');
+  ok(await page.locator('.story-step').count() === 3 && !/isolated automatically|on its own/i.test(await page.locator('main').innerText()), 'incident: three story steps, and no isolation that the device did by itself');
   for (const tab of ['Evidence', 'Graph', 'Executive summary']) {
     await page.click(`.tab:has-text("${tab}")`); await page.waitForTimeout(150);
     ok(await vis(page.locator('.tab[aria-selected="true"]', { hasText: tab })), `incident: ${tab} tab`);

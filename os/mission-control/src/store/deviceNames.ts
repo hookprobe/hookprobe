@@ -14,7 +14,8 @@
  * Only the first is somebody's decision. The others are the device's own word or the gateway's guess, and any device can send
  * any name. Every page takes the first of the five that the row has, in this order, so a device has one name everywhere.
  */
-import type { DeviceRow } from './api';
+import type { DetectionRow, DeviceRow } from './api';
+import { sourceText, standIn } from './sourceName.ts';
 
 export type NameBasis = 'label' | 'announced' | 'hostname' | 'announced_model' | 'model';
 export type Nameable = Partial<Pick<DeviceRow, 'label' | 'mdns_name' | 'hostname' | 'mdns_model' | 'model'>>;
@@ -73,3 +74,39 @@ export function named(d: Nameable | null | undefined): { name: string; basis: Na
   }
   return null;
 }
+
+type Rows = readonly (Nameable & Pick<DeviceRow, 'ip'> & Partial<Pick<DeviceRow, 'first_seen' | 'source'>>)[];
+
+/**
+ * A record of `ip` made at `at`, for a list: "laptop · 10.99.0.7" when the device that had the address then has a name, else
+ * the address alone. The address always stays: any device can send any name, and the address is what the gateway itself saw.
+ */
+export function whoAt(devices: Rows, ip: string, at?: number | null): string {
+  const name = named(holderAt(devices, ip, at).device)?.name;
+  return name ? `${name} · ${ip}` : ip;
+}
+
+/** Who a detection is about, for a list. A source that is no IPv4 address of this network is said as before (`sourceText`). */
+export const detectionSource = (devices: Rows, d: Pick<DetectionRow, 'src_ip' | 'ts' | 'src_device'>): string =>
+  (d.src_device || !d.src_ip || standIn(d.src_ip) ? sourceText(d.src_ip, d.src_device) : whoAt(devices, d.src_ip, d.ts));
+
+/**
+ * Who an incident is about. heqk makes one incident of all the detections it keeps from one address, and gives it the time of
+ * the newest (`incident_of`, `render_incident` in `mcstate.rs`, read on 2027-01-01). So an incident is one device's only as far
+ * as the lease of its address covers its oldest detection.
+ *
+ * `times`: when its detections were made, as far as this page holds them. `count`: how many the device counts for it
+ * (`evidence`). The list of detections says no total and can come cut (`render_detections`), so with fewer held than counted
+ * the oldest is not known here: then a lease names nobody, and nothing is said about a new lease either.
+ * `newLease`: the address got a new lease after the oldest detection.
+ */
+export function incidentSource(devices: Rows, ip: string, times: readonly number[], count: number): { text: string; newLease: boolean } {
+  if (!ip || standIn(ip)) return { text: sourceText(ip), newLease: false };
+  const all = times.length > 0 && times.length >= count;
+  const row = devices.find((d) => d.ip === ip);
+  if (!all) return { text: row && row.source !== 'dhcp' ? whoAt(devices, ip) : ip, newLease: false };
+  const oldest = Math.min(...times);
+  return { text: whoAt(devices, ip, oldest), newLease: holderAt(devices, ip, oldest).earlier };
+}
+/** Said of an incident when `incidentSource` finds a new lease. */
+export const INCIDENT_NEW_LEASE = 'Whether all of these were one device is not known: the address got a new lease after the oldest of them.';

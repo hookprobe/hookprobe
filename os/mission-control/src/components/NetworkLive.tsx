@@ -24,8 +24,11 @@ import OwnerChangePlan from './OwnerChangePlan';
 import NewDevicesCard from './NewDevicesCard';
 import ForgetDevice from './ForgetDevice';
 import { ownerRules, refreshOwnerRules, checkLabel } from '../store/ownerRules';
-import { named } from '../store/deviceNames';
+import { named, NAME_BASIS } from '../store/deviceNames';
 import { traceHref } from '../store/routes';
+import { csvCell } from '../store/csv';
+import { download } from '../store/signing';
+import { isUnsynced } from '../store/story';
 
 const ZONES: { key: string; label: string; blurb: string }[] = [
   { key: 'full', label: 'Full access', blurb: 'Internet and the local network.' },
@@ -65,6 +68,37 @@ function zoneOf(d: DeviceRow): string {
 const nameOf = (d: DeviceRow) => named(d)?.name ?? d.ip;
 const kindOf = (d: DeviceRow) => [d.mdns_model || d.model, d.vendor, d.category].filter(Boolean).join(' · ') || 'Device';
 
+const zoneLabel = (d: DeviceRow) => ZONES.find((z) => z.key === zoneOf(d))?.label ?? '';
+const statusOf = (d: DeviceRow) => (d.active === false ? 'Lease expired' : 'Online');
+const addressNumber = (ip: string) => ip.split('.').reduce((n, part) => n * 256 + Number(part), 0);
+const byText = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+
+type SortKey = 'device' | 'zone' | 'address' | 'seen' | 'status';
+const COLUMNS: { key: SortKey; label: string; compare: (a: DeviceRow, b: DeviceRow) => number }[] = [
+  { key: 'device', label: 'Device', compare: (a, b) => byText(nameOf(a), nameOf(b)) },
+  { key: 'zone', label: 'Zone', compare: (a, b) => byText(zoneLabel(a), zoneLabel(b)) },
+  { key: 'address', label: 'Address', compare: (a, b) => addressNumber(a.ip) - addressNumber(b.ip) },
+  { key: 'seen', label: 'Last seen', compare: (a, b) => a.last_seen - b.last_seen },
+  { key: 'status', label: 'Status', compare: (a, b) => byText(statusOf(a), statusOf(b)) },
+];
+const matches = (d: DeviceRow, text: string) =>
+  [nameOf(d), d.ip, d.mac, d.vendor, d.category, d.mdns_model, d.model].some((v) => v?.toLowerCase().includes(text));
+
+/** The list as a file. What the device did not report stays an empty cell, so no fallback of the screen is used here. The mark
+ *  in front says UTF-8: without it Excel garbles a name such as "Frigider Ștefan". */
+function saveList(list: DeviceRow[]): void {
+  const utc = (ts: number) => (isUnsynced(ts) ? '' : new Date(ts * 1000).toISOString());
+  const lines = ['name,what the name rests on,address,hardware address,maker,kind,zone,first seen (UTC),last seen (UTC),status', ...list.map((d) => {
+    const n = named(d);
+    return [
+      n?.name ?? '', n ? NAME_BASIS[n.basis] : '', d.ip, d.mac ?? '', d.vendor ?? '', d.category ?? '',
+      ZONES.find((z) => z.key === d.policy)?.label ?? '', utc(d.first_seen), utc(d.last_seen),
+      d.active === undefined ? '' : statusOf(d),
+    ].map(csvCell).join(',');
+  })];
+  download(`hookprobe-devices-${new Date().toISOString().slice(0, 10)}.csv`, '\ufeff' + lines.join('\n') + '\n', 'text/csv');
+}
+
 type View = 'zones' | 'map' | 'list';
 function viewFor(path: string): View {
   return path.startsWith('/network/devices') ? 'list' : path.startsWith('/network/map') ? 'map' : 'zones';
@@ -92,6 +126,19 @@ const NetworkLive: Component<{ path?: string }> = (props) => {
   const rows = (): DeviceRow[] => (sample() ? SAMPLE : devices());
   const tlsFor = (ip: string) => tlsOf(ip, sample() ? SAMPLE_TLS : tlsClients());
   const view = () => viewFor(path());
+  const [find, setFind] = createSignal('');
+  /** null until a heading is pressed: the device's own order. */
+  const [sort, setSort] = createSignal<{ key: SortKey; dir: 'ascending' | 'descending' } | null>(null);
+  const sortBy = (key: SortKey) => setSort((s) => ({ key, dir: s?.key === key && s.dir === 'ascending' ? 'descending' : 'ascending' }));
+  const listed = createMemo(() => {
+    const text = find().trim().toLowerCase();
+    const kept = text ? rows().filter((d) => matches(d, text)) : rows();
+    const s = sort();
+    const column = s && COLUMNS.find((c) => c.key === s.key);
+    if (!column) return kept;
+    const sign = s.dir === 'ascending' ? 1 : -1;
+    return [...kept].sort((a, b) => sign * column.compare(a, b));
+  });
   const grouped = createMemo(() => {
     const m = new Map<string, DeviceRow[]>();
     for (const d of rows()) m.set(zoneOf(d), [...(m.get(zoneOf(d)) ?? []), d]);
@@ -141,22 +188,52 @@ const NetworkLive: Component<{ path?: string }> = (props) => {
 
         <Show when={rows().length > 0} fallback={<p class="l0-muted">No devices have joined yet.</p>}>
           <Show when={view() !== 'list'} fallback={
-            <div class="l0-table-wrap">
-              <table class="l0-table">
-                <thead><tr><th scope="col">Device</th><th scope="col">Zone</th><th scope="col">Address</th><th scope="col">Last seen</th><th scope="col">Status</th></tr></thead>
-                <tbody>
-                  <For each={rows()}>{(d) => (
-                    <tr>
-                      <td><button class="dev-btn" style={{ border: 0, padding: 0, background: 'none', 'min-height': '32px' }} onClick={() => setSel(d.id)}>{nameOf(d)}</button></td>
-                      <td>{ZONES.find((z) => z.key === zoneOf(d))?.label}</td>
-                      <td class="l0-num" style={{ 'font-weight': 400 }}>{d.ip}</td>
-                      <td>{when(d.last_seen)}</td>
-                      <td>{d.active === false ? 'Lease expired' : 'Online'}</td>
-                    </tr>
-                  )}</For>
-                </tbody>
-              </table>
-            </div>
+            <>
+              <div>
+                <label class="l0-label" for="device-find">Find a device</label>
+                <div class="shield-add-row">
+                  <input id="device-find" class="shield-add-input" type="search" value={find()} autocomplete="off" spellcheck={false}
+                    onInput={(e) => setFind(e.currentTarget.value)} />
+                </div>
+              </div>
+              <div class="l0-table-wrap">
+                <table class="l0-table">
+                  <thead><tr>
+                    <For each={COLUMNS}>{(c) => (
+                      <th scope="col" aria-sort={sort()?.key === c.key ? sort()!.dir : undefined}>
+                        <button class="hp-btn" onClick={() => sortBy(c.key)}
+                          style={{ display: 'inline-flex', 'align-items': 'center', 'justify-content': 'flex-start', gap: 'var(--hp-space-8)', 'min-width': '44px', border: 0, padding: 0, background: 'none', color: 'inherit', font: 'inherit', 'letter-spacing': 'inherit', 'text-transform': 'inherit' }}>
+                          {c.label}
+                          <Show when={sort()?.key === c.key}>
+                            <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none"
+                              stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                              <path d={sort()!.dir === 'ascending' ? 'm6 15 6-6 6 6' : 'm6 9 6 6 6-6'} />
+                            </svg>
+                          </Show>
+                        </button>
+                      </th>
+                    )}</For>
+                  </tr></thead>
+                  <tbody>
+                    <For each={listed()} fallback={<tr><td colSpan={COLUMNS.length}><span role="status">No device matches.</span></td></tr>}>{(d) => (
+                      <tr>
+                        <td><button class="dev-btn" style={{ border: 0, padding: 0, background: 'none', 'min-height': '32px' }} onClick={() => setSel(d.id)}>{nameOf(d)}</button></td>
+                        <td>{zoneLabel(d)}</td>
+                        <td class="l0-num" style={{ 'font-weight': 400 }}>{d.ip}</td>
+                        <td>{when(d.last_seen)}</td>
+                        <td>{statusOf(d)}</td>
+                      </tr>
+                    )}</For>
+                  </tbody>
+                </table>
+              </div>
+              <Show when={!sample() && listed().length > 0}>
+                <div>
+                  <button class="hp-btn" onClick={() => saveList(listed())}>Save {listed().length} device{listed().length === 1 ? '' : 's'} as CSV</button>
+                  <p class="l0-card-sub">The file stays on this computer and holds hardware addresses.</p>
+                </div>
+              </Show>
+            </>
           }>
             <div class="zones">
               <For each={ZONES.filter((z) => view() === 'zones' || (grouped().get(z.key) ?? []).length > 0)}>{(z) => (

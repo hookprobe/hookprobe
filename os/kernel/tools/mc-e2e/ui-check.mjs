@@ -43,9 +43,9 @@ await page.goto(`${base}/`, { waitUntil: 'load' });
 const needs = page.locator('.needs-msg');
 await needs.waitFor({ timeout: ROWS_MS });
 // the live fetch replaces the mock text once /api/incidents answers
-await page.waitForFunction(() => /need your review/.test(document.querySelector('.needs-msg')?.textContent ?? ''), null, { timeout: ROWS_MS }).catch(() => {});
+await page.waitForFunction(() => /needs? your review/.test(document.querySelector('.needs-msg')?.textContent ?? ''), null, { timeout: ROWS_MS }).catch(() => {});
 const txt = (await needs.textContent())?.trim() ?? '';
-check(/^\d+ incidents? need your review\.$/.test(txt), `Home "Needs you" is live: "${txt}"`);
+check(/^(1 incident needs|\d+ incidents need) your review\.$/.test(txt), `Home "Needs you" is live: "${txt}"`);
 await page.screenshot({ path: `${process.env.MC_E2E_SHOTS || '/tmp'}/mc-e2e-home.png`, fullPage: true });
 
 // Shield v2 (ADR 0052): the DNS page renders the device's live data, not the sample layout.

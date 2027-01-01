@@ -5,6 +5,7 @@ export default async function (t) {
   await go('/');
   ok(await vis(page.locator('.shell-topbar .organism-pill')), 'status pill in the top bar');
   ok((await page.locator('.shell-topbar .organism-pill').getAttribute('href')) === '/mission', 'status pill links to /mission');
+  ok(/blur/.test(await page.locator('.shell-topbar').evaluate((e) => getComputedStyle(e).backdropFilter)), 'the page behind the top bar is blurred, so its text does not show through');
   ok(await vis(page.locator('.shell-rail:not(.shell-rail--pro)')), 'standalone default: the Layer 0 rail');
   ok(await page.locator('.shell-rail-item').filter({ hasText: /^(Home|Shield|My Network|Get Online|Timeline & Export)$/ }).count() === 5, 'five pillars');
   ok(await vis(page.getByText('Sample data')), 'Sample-data banner when no device answers');

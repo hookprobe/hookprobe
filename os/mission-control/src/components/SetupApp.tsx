@@ -229,14 +229,14 @@ const SetupApp: Component = () => {
         <Show when={step() === 'key'}>
           <p class="l0-label">Step 3 of 4 · Your key</p>
           <div class="setup-bubble">Create your signing key. Big changes — like your internet login or Wi-Fi — only apply when you sign them with this key.</div>
-          <SigningKeyPanel compact />
+          <SigningKeyPanel compact replace={bundleMode() && otherOwner()} />
           <Show when={bundleMode() && ownerKey() && !enrolledMine() && !otherOwner()}>
             <div class="setup-bubble" aria-label="Enroll">Now make the device trust this signing key. It's one-shot: from then on only settings signed with it are accepted. A factory reset keeps it; only re-flashing removes it.</div>
             <button class="hp-btn setup-cta" disabled={!backupOk()} onClick={() => void doEnroll()}>Make the device trust this key</button>
             <Show when={!backupOk()}><p class="gate-reason" style={{ margin: 0 }}>Check your backup above first.</p></Show>
           </Show>
           <Show when={bundleMode() && otherOwner()}>
-            <p class="plan-diff-warn" role="alert" style={{ margin: 0 }}>This device already trusts a different signing key ({anchorView()!.owner_key!.slice(0, 8)}…). Import that key's backup above to continue.</p>
+            <p class="plan-diff-warn" role="alert" style={{ margin: 0 }}>This device already trusts a different signing key ({anchorView()!.owner_key!.slice(0, 8)}…). Choose "Import a backup" above and give it that key's file.</p>
           </Show>
           <Show when={enrollMsg()}><p class="pro-sub" role="status" style={{ margin: 0 }}>{enrollMsg()}</p></Show>
           <div class="setup-grow" />
@@ -256,7 +256,8 @@ const SetupApp: Component = () => {
           <Show when={bundleMode()} fallback={
             <p class="setup-p" style={{ 'font-size': '14px' }}>The new settings apply when the device restarts. Afterwards, join "{ssid()}" with your new password.</p>
           }>
-            <p class="setup-p" style={{ 'font-size': '14px' }}>The device tries these settings for a few minutes, at once or after a restart: the next page says which. If the internet doesn't come up (for example a wrong PPPoE password), it goes back to the previous settings by itself. The Wi-Fi isn't checked that way, so double-check its name and password.</p>
+            <p class="setup-p" style={{ 'font-size': '14px' }}>The device tries these settings first. If the internet doesn't come up (for example a wrong PPPoE password), it goes back to the previous settings by itself.</p>
+            <p class="setup-p" style={{ 'font-size': '14px' }}><b>If it tries them at once, you have 5 minutes:</b> join "{ssid()}" with your new password, open this page again and press <b>Keep it</b>. Without that everything goes back, even when the internet works. If it waits for a restart, it does not check the Wi-Fi, so read its name and password once more now. The next page says which of the two it is.</p>
           </Show>
           <div class="setup-grow" />
           <Show when={bundleMode() && overBundle()}>

@@ -2547,6 +2547,11 @@ pub mod keyer {
                 unsafe { arch_aarch64::cyw43::INJECT_DROP_AUTHORIZE = true };
                 "armed: the next station authorize ioctl is reported never sent"
             }
+            // the next "is it an access point?" has a read that ends early before its reply: the wait has to go on
+            "early-read" => {
+                unsafe { arch_aarch64::cyw43::INJECT_EARLY = true };
+                "armed: the next access-point question has a read that ends early"
+            }
             "auth-stats" => {
                 let (t, a, st) = unsafe { arch_aarch64::cyw43::AUTH_IOVAR };
                 let (rt, ra) = unsafe { arch_aarch64::cyw43::AUTH_RESEND };

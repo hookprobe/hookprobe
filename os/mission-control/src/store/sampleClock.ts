@@ -15,15 +15,15 @@ function anchor(): number {
 }
 export const SAMPLE_NOW = anchor();
 
-/** The kitchen-camera story (INC-0142), in order: DNS lookup → flagged by intel → TLS match → LAN scan → isolated 1 h. */
+/** The kitchen-camera story (INC-0142), in order: DNS lookup → flagged by intel → TLS match → attempts to six devices. The device only reports; the owner then isolated it for 1 h. */
 export const CAMERA = {
   dns: SAMPLE_NOW - 69,
   flagged: SAMPLE_NOW - 68,
   tls: SAMPLE_NOW - 67,
   scan: SAMPLE_NOW - 62,
-  isolated: SAMPLE_NOW - 60,
-  /** Seconds left of the 1-hour automatic isolation. */
-  isolationLeft: 3600 - 60,
+  isolated: SAMPLE_NOW - 20,
+  /** Seconds left of the hour for which the owner isolated it. */
+  isolationLeft: 3600 - 20,
 };
 
 /** The other sample events, oldest last. */

@@ -80,9 +80,9 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
   height: 52px;
   background: var(--hp-glass);
   border-bottom: 1px solid var(--hp-border);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);   /* the standard form alone: of two forms the build keeps the last, and then no current browser blurs */
 }
+@supports not (backdrop-filter: blur(1px)) { .topbar { background: var(--hp-canvas); } }
 
 .topbar-spacer { flex: 1; }
 
@@ -225,7 +225,6 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
   inset: 0;
   background: var(--hp-color-surface-scrim);
   backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
   z-index: var(--hp-layer-modal);
   display: flex;
   align-items: flex-start;

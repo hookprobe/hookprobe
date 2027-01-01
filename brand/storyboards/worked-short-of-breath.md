@@ -6,7 +6,7 @@
 
 **State: a storyboard, proposed on 2026-12-31.** There is no film project, no rough film and no approval. The operator sees the idea first.
 
-**Status to show in the film:** "Works in QEMU. Not yet run on hardware." The claim is `connection-limits`.
+**On hold since 2027-01-01:** no claim covers a device under load. `new-connections-limited-in-a-flood` speaks of a flood only. No film is made of this before a claim covers it.
 
 It is the sister of [The door gets narrow](worked-the-door-gets-narrow.md). There the limit follows what one source does. Here it follows how the device itself is.
 
@@ -42,8 +42,8 @@ Forty-five seconds, thirty pictures a second. There is no `device`, no `door` of
 |---|---|---|---|---|
 | 1 | `night` | 0 to 4 | illustration | `brand/09-channels.md` |
 | 2 | `arrival` | 4 to 12 | illustration | `router-and-access-point` |
-| 3 | `method` | 12 to 26 | architecture | `connection-limits`, `os/kernel/kernel/src/ratelimit.rs:PSI_SHED_PCT`, `os/kernel/kernel/src/ratelimit.rs:SHED_TOPTALKER_MIN_FLOWS` |
-| 4 | `decision` | 26 to 38 | architecture | `connection-limits`, `os/kernel/kernel/src/rules.rs:resource_shed_verdict` |
+| 3 | `method` | 12 to 26 | architecture | `os/kernel/kernel/src/ratelimit.rs:PSI_SHED_PCT`, `os/kernel/kernel/src/ratelimit.rs:SHED_TOPTALKER_MIN_FLOWS` |
+| 4 | `decision` | 26 to 38 | architecture | `os/kernel/kernel/src/rules.rs:resource_shed_verdict` |
 | 5 | `ending` | 38 to 45 | illustration | `no-account-no-cloud` |
 
 ### 1 · `night`, 0 to 4
@@ -111,7 +111,7 @@ Forty-five seconds, thirty pictures a second. There is no `device`, no `door` of
 
 From 42.0: the logo, `hookprobe.com`, and the line "HookProbe OS is in pre-release."
 
-Marks in the corner: "Illustration" from 4 to 38. "Works in QEMU. Not yet run on hardware." from 12 to 38.
+Marks in the corner: "Illustration" from 4 to 38. The status mark follows from the claim, when there is one.
 
 Labels in the picture, four words at most each:
 

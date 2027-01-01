@@ -56,7 +56,7 @@ const live = createMemo<StoryEvent[]>(() => {
 
 function sample(): StoryEvent[] {
   return [
-    { id: 's2', ts: CAMERA.isolated, cat: 'Security', title: 'Kitchen camera isolated', sub: 'Contacted a malware host · handled automatically', href: '/investigate/queue' },
+    { id: 's2', ts: CAMERA.scan, cat: 'Security', title: 'Kitchen camera contacted a malware host', sub: 'Reported, not blocked · you isolated it for 1 hour', href: '/investigate/queue' },
     { id: 's1', ts: SAMPLE_AT.wifiChannel, cat: 'Network', title: 'Wi-Fi channel changed', sub: 'Less interference on 5 GHz', href: '/network/wan' },
     { id: 's3', ts: SAMPLE_AT.unknownDevice, cat: 'Devices', title: 'New device joined', sub: 'Unnamed phone · waiting for a zone', href: '/network/zones' },
     { id: 's4', ts: SAMPLE_AT.trackers, cat: 'Shield', title: 'Blocked 1,204 trackers', sub: 'Mostly from the smart TV', href: '/network/dns' },
