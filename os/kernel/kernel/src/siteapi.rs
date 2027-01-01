@@ -45,11 +45,14 @@ enum Now {
     Checking { check: Check, generation: u64, session: [u8; 4] },
 }
 
+/// A name of the website, and how long it is. 0: none.
+type Name = ([u8; heqk_site::NAME_MAX], usize);
+
 struct State {
     now: Now,
     /// How many have begun: no two have the same number.
     begun: u64,
-    shown: Option<(u64, [Option<&'static str>; heqk_site::NAMES])>,
+    shown: Option<(u64, [Name; heqk_site::NAMES])>,
     /// The last one that was finished, and why it is not shown.
     last: Option<(u64, Option<&'static str>)>,
 }
@@ -84,6 +87,7 @@ pub fn why(n: Not) -> &'static str {
         Not::Package(Why::Package(_)) => "this is not a signed website",
         Not::NoName => "it does not say for which name it is",
         Not::Program(_) => "the page server did not start",
+        Not::Busy => "the website before this one has not ended yet: try again in a minute",
     }
 }
 
@@ -194,10 +198,11 @@ pub fn over(generation: u64, r: Result<(), Not>, session: [u8; 4], now_ms: u64) 
 }
 
 /// From now on visitors get this one.
-pub fn shows(generation: u64, names: impl Iterator<Item = &'static str>) {
-    let mut all = [None; heqk_site::NAMES];
-    for (to, name) in all.iter_mut().zip(names) {
-        *to = Some(name);
+pub fn shows<'a>(generation: u64, names: impl Iterator<Item = &'a str>) {
+    let mut all: [Name; heqk_site::NAMES] = [([0; heqk_site::NAME_MAX], 0); heqk_site::NAMES];
+    for ((to, n), name) in all.iter_mut().zip(names) {
+        *n = name.len().min(to.len());
+        to[..*n].copy_from_slice(&name.as_bytes()[..*n]);
     }
     state().shown = Some((generation, all));
 }
@@ -211,9 +216,9 @@ pub fn render(w: &mut JsonBuf) {
         None => w.raw("null"),
         Some((generation, names)) => {
             let _ = write!(w, "{{\"generation\":{},\"names\":[", generation);
-            for (i, name) in names.iter().flatten().enumerate() {
+            for (i, (name, n)) in names.iter().filter(|(_, n)| *n > 0).enumerate() {
                 w.raw(if i == 0 { "" } else { "," });
-                w.string(name);
+                w.string(core::str::from_utf8(&name[..*n]).unwrap_or(""));
             }
             w.raw("]}");
         }

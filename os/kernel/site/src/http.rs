@@ -5,8 +5,8 @@ use core::fmt::Write;
 
 /// The longest head of a request, up to and with its empty line.
 pub const HEAD_MAX: usize = 8192;
-/// Room for the head of any answer.
-pub const OUT: usize = 4096;
+/// Room for the head of any answer: header lines, a path with every letter written as three, and a question.
+pub const OUT: usize = 4608;
 
 #[derive(Debug)]
 pub struct Answer {
@@ -27,7 +27,8 @@ pub struct Answer {
 struct Request<'r> {
     head_only: bool,
     path: &'r str,
-    query: Option<&'r str>,
+    /// What follows the `?`: where it stands in the request, and how long it is.
+    question: (usize, usize),
     host: Option<&'r str>,
     keep: bool,
     known: Option<&'r str>,
@@ -60,6 +61,30 @@ impl core::fmt::Display for Tag<'_> {
     }
 }
 
+/// What a request is answered with, in numbers alone. Who reads the request says this much and no more: [`head`] writes the answer from
+/// the package, so no word of it comes from there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Said {
+    pub status: u16,
+    /// Bytes of the input that were this request, if the connection may stay open. 0: close it.
+    pub used: usize,
+    /// The entry that it is about, by its number in its package.
+    pub entry: Option<usize>,
+    /// It is an entry of the second package.
+    pub added: bool,
+    /// Only the head was asked for.
+    pub head_only: bool,
+    /// Where the question stands in the input, and how long it is, for a page that only lacked its slash.
+    pub question: (usize, usize),
+}
+
+impl Said {
+    /// No page, and the end of the connection.
+    const fn no(status: u16) -> Self {
+        Self { status, used: 0, entry: None, added: false, head_only: false, question: (0, 0) }
+    }
+}
+
 /// Answers the first request in `input`. `None`: its head is not complete yet, read more.
 ///
 /// `input` may be cut anywhere and may hold the start of the next request.
@@ -69,21 +94,51 @@ pub fn answer(site: &Site<'_>, input: &[u8], out: &mut [u8; OUT]) -> Option<Answ
 
 /// The same for a website with a second package.
 pub fn answer_from(site: &Served<'_>, input: &[u8], out: &mut [u8; OUT]) -> Option<Answer> {
+    let said = say(site, input)?;
+    head(site, &said, input, out).or_else(|| refuse(out, 500))
+}
+
+/// The first half of [`answer`]: reads the request. `None`: its head is not complete yet.
+pub fn say(site: &Served<'_>, input: &[u8]) -> Option<Said> {
     let window = input.get(..HEAD_MAX).unwrap_or(input);
     let Some(end) = window.windows(4).position(|w| w == b"\r\n\r\n") else {
         // a head that is wrong in its first line is not worth waiting for
-        return (window.len() >= HEAD_MAX || !could_become_one(window)).then(|| refuse(out, if window.len() >= HEAD_MAX { 431 } else { 400 }));
+        return (window.len() >= HEAD_MAX || !could_become_one(window)).then(|| Said::no(if window.len() >= HEAD_MAX { 431 } else { 400 }));
     };
-    let used = end.saturating_add(4);
-    let request = match window.get(..end).ok_or(400).and_then(parse) {
-        Ok(r) => r,
-        Err(status) => return Some(refuse(out, status)),
+    Some(match window.get(..end).ok_or(400).and_then(parse) {
+        Ok(r) => find(site, &r, if r.keep { end.saturating_add(4) } else { 0 }),
+        Err(status) => Said::no(status),
+    })
+}
+
+/// The second half: writes the head of the answer. Nothing of `said` is believed. Every word comes from the package or from here, but for
+/// the question, which the visitor asked and gets back. So whoever says something untrue can show a visitor another page of this
+/// website, or none, and never a word of their own. `None`: it is no answer to this request; treat it like a fault.
+pub fn head(site: &Served<'_>, said: &Said, input: &[u8], out: &mut [u8; OUT]) -> Option<Answer> {
+    let page = match said.entry {
+        Some(n) => Some(site.page(n, said.added)?),
+        None if said.added => return None,
+        None => None,
     };
-    let mut answer = find(site, &request, out).unwrap_or_else(|_| refuse(out, 500));
-    if answer.keep {
-        answer.used = used;
+    if said.used > input.len() {
+        return None;
     }
-    Some(answer)
+    let written = match (said.status, page) {
+        (200 | 304, Some(p)) if p.kind == Kind::Page => send(site, said, &p, out),
+        (404, Some(p)) if p.kind == Kind::Page && p.path == MISSING => send(site, said, &p, out),
+        (404, None) => nothing(site, said, out),
+        (301, Some(p)) if p.kind == Kind::Moved => lead(site, said, p.to, "", out),
+        (302, Some(p)) if p.kind == Kind::Found => lead(site, said, p.to, "", out),
+        (301, Some(p)) if p.kind == Kind::Page && p.path.len() > 1 && p.path.ends_with('/') => {
+            let (at, len) = said.question;
+            let question = input.get(at..at.checked_add(len)?)?;
+            let good = len <= PATH_MAX && question.iter().all(|b| b.is_ascii_graphic() && *b != b'#');
+            lead(site, said, Encoded(p.path), core::str::from_utf8(question).ok().filter(|_| good)?, out)
+        }
+        (status, None) if said.used == 0 => return refuse(out, status),
+        _ => return None,
+    };
+    written.ok().or_else(|| refuse(out, 500))
 }
 
 /// For a connection that was made for one website and asks for another.
@@ -104,8 +159,8 @@ fn could_become_one(start: &[u8]) -> bool {
     letters < 16 && start.get(letters).is_none_or(|next| letters > 0 && *next == b' ')
 }
 
-/// An answer without a page. It always ends the connection.
-fn refuse(out: &mut [u8; OUT], status: u16) -> Answer {
+/// An answer without a page. It always ends the connection. `None` for a status that no such answer has.
+fn refuse(out: &mut [u8; OUT], status: u16) -> Option<Answer> {
     let why = match status {
         400 => "Bad Request",
         405 => "Method Not Allowed\r\nAllow: GET, HEAD",
@@ -113,12 +168,13 @@ fn refuse(out: &mut [u8; OUT], status: u16) -> Answer {
         413 => "Content Too Large",
         414 => "URI Too Long",
         431 => "Request Header Fields Too Large",
+        500 => "Internal Server Error",
         505 => "HTTP Version Not Supported",
-        _ => "Internal Server Error",
+        _ => return None,
     };
     let mut o = Out { to: out, len: 0 };
-    let _ = write!(o, "HTTP/1.1 {status} {why}\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
-    Answer { status, head: o.len, from: 0, bytes: 0, added: false, keep: false, used: 0 }
+    write!(o, "HTTP/1.1 {status} {why}\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").ok()?;
+    Some(Answer { status, head: o.len, from: 0, bytes: 0, added: false, keep: false, used: 0 })
 }
 
 fn parse(head: &[u8]) -> Result<Request<'_>, u16> {
@@ -140,11 +196,11 @@ fn parse(head: &[u8]) -> Result<Request<'_>, u16> {
         "HEAD" => true,
         _ => return Err(405),
     };
-    let (path, query) = target.split_once('?').map_or((target, None), |(p, q)| (p, Some(q)));
+    let (path, question) = target.split_once('?').map_or((target, (0, 0)), |(p, q)| (p, (method.len().saturating_add(p.len()).saturating_add(2), q.len())));
     if !path.starts_with('/') || target.contains('#') {
         return Err(400);
     }
-    let mut r = Request { head_only, path, query, host: None, keep: new, known: None, gzip: true };
+    let mut r = Request { head_only, path, question, host: None, keep: new, known: None, gzip: true };
     let mut hosts = 0u8;
     for line in lines {
         let colon = line.iter().position(|b| *b == b':').ok_or(400u16)?;
@@ -157,7 +213,7 @@ fn parse(head: &[u8]) -> Result<Request<'_>, u16> {
         let is = |n: &str| name.eq_ignore_ascii_case(n);
         if is("host") {
             hosts = hosts.saturating_add(1);
-            r.host = core::str::from_utf8(value).ok();
+            r.host = Some(core::str::from_utf8(value).map_err(|_| 400u16)?);
         } else if is("transfer-encoding") {
             return Err(400);
         } else if is("content-length") {
@@ -237,17 +293,18 @@ fn decode<'b>(path: &str, room: &'b mut [u8; PATH_MAX]) -> Result<&'b str, u16> 
     room.get(..len).and_then(|p| core::str::from_utf8(p).ok()).ok_or(400)
 }
 
-fn find(site: &Served<'_>, r: &Request<'_>, out: &mut [u8; OUT]) -> Result<Answer, core::fmt::Error> {
+fn find(site: &Served<'_>, r: &Request<'_>, used: usize) -> Said {
+    let of = |status, (entry, page): (usize, Page<'_>)| Said { status, used, entry: Some(entry), added: page.added, head_only: r.head_only, question: (0, 0) };
     let mut room = [0u8; PATH_MAX];
     let path = match decode(r.path, &mut room) {
         Ok(p) => p,
-        Err(status) => return Ok(refuse(out, status)),
+        Err(status) => return Said::no(status),
     };
-    if let Some(page) = site.find(path) {
-        return match page.kind {
-            Kind::Page => send(site, r, &page, 200, out),
-            Kind::Moved => lead(site, r, 301, page.to, "", out),
-            Kind::Found => lead(site, r, 302, page.to, "", out),
+    if let Some(found) = site.place(path) {
+        return match found.1.kind {
+            Kind::Page => have(r, &found.1, of(200, found)),
+            Kind::Moved => of(301, found),
+            Kind::Found => of(302, found),
         };
     }
     // `/blog` is `/blog/`, and what `/old/` leads to, `/old` leads to at once
@@ -255,66 +312,87 @@ fn find(site: &Served<'_>, r: &Request<'_>, out: &mut [u8; OUT]) -> Result<Answe
     if let Some(slash) = room.get_mut(len) {
         *slash = b'/';
         let longer = len.checked_add(1).and_then(|n| room.get(..n)).and_then(|p| core::str::from_utf8(p).ok());
-        match longer.and_then(|p| site.find(p)) {
-            Some(Page { kind: Kind::Page, .. }) => return lead(site, r, 301, r.path, "/", out),
-            Some(page) => return lead(site, r, if page.kind == Kind::Moved { 301 } else { 302 }, page.to, "", out),
+        match longer.and_then(|p| site.place(p)) {
+            // a question can be as long as the whole head; one that does not fit is left out, the page is the same without it
+            Some(found) if found.1.kind == Kind::Page => return Said { question: if r.question.1 <= PATH_MAX { r.question } else { (0, 0) }, ..of(301, found) },
+            Some(found) => return of(if found.1.kind == Kind::Moved { 301 } else { 302 }, found),
             None => {}
         }
     }
-    match site.find(MISSING) {
-        Some(page) if page.kind == Kind::Page => send(site, r, &page, 404, out),
-        _ => {
-            let mut o = Out { to: out, len: 0 };
-            write!(o, "HTTP/1.1 404 Not Found\r\n{}Content-Length: 0\r\n", site.lines())?;
-            finish(o, r, 404, None)
-        }
+    match site.place(MISSING) {
+        Some(found) if found.1.kind == Kind::Page => have(r, &found.1, of(404, found)),
+        _ => Said { used, head_only: r.head_only, ..Said::no(404) },
     }
 }
 
-fn finish(mut o: Out<'_>, r: &Request<'_>, status: u16, page: Option<&Page<'_>>) -> Result<Answer, core::fmt::Error> {
-    o.write_str(if r.keep { "Connection: keep-alive\r\n\r\n" } else { "Connection: close\r\n\r\n" })?;
-    let (from, bytes, added) = page.filter(|_| !r.head_only).map_or((0, 0, false), |p| (p.at, p.len, p.added));
-    Ok(Answer { status, head: o.len, from, bytes, added, keep: r.keep, used: 0 })
+/// Whether the visitor can read this page, or has it already.
+fn have(r: &Request<'_>, page: &Page<'_>, said: Said) -> Said {
+    if page.gzip && !r.gzip {
+        return Said::no(406);
+    }
+    let mut wanted = [0u8; 34];
+    let tag = write!(Out { to: &mut wanted, len: 0 }, "{}", Tag(&page.sum));
+    let known = tag.is_ok() && said.status == 200 && r.known.is_some_and(|k| k == "*" || listed(k.as_bytes(), |item| item.strip_prefix(b"W/").unwrap_or(item) == wanted));
+    Said { status: if known { 304 } else { said.status }, ..said }
+}
+
+fn finish(mut o: Out<'_>, said: &Said, page: Option<&Page<'_>>) -> Result<Answer, core::fmt::Error> {
+    let keep = said.used > 0;
+    o.write_str(if keep { "Connection: keep-alive\r\n\r\n" } else { "Connection: close\r\n\r\n" })?;
+    let (from, bytes, added) = page.filter(|_| !said.head_only).map_or((0, 0, false), |p| (p.at, p.len, p.added));
+    Ok(Answer { status: said.status, head: o.len, from, bytes, added, keep, used: said.used })
+}
+
+fn nothing(site: &Served<'_>, said: &Said, out: &mut [u8; OUT]) -> Result<Answer, core::fmt::Error> {
+    let mut o = Out { to: out, len: 0 };
+    write!(o, "HTTP/1.1 404 Not Found\r\n{}Content-Length: 0\r\n", site.lines())?;
+    finish(o, said, None)
+}
+
+/// A path of the package as it is written in an address.
+struct Encoded<'p>(&'p str);
+
+impl core::fmt::Display for Encoded<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        for b in self.0.bytes() {
+            if b.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@/".contains(&b) {
+                f.write_char(char::from(b))?;
+            } else {
+                write!(f, "%{b:02X}")?;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// To another address. The question of a page that only lacks its slash goes along.
-fn lead(site: &Served<'_>, r: &Request<'_>, status: u16, to: &str, slash: &str, out: &mut [u8; OUT]) -> Result<Answer, core::fmt::Error> {
+fn lead(site: &Served<'_>, said: &Said, to: impl core::fmt::Display, question: &str, out: &mut [u8; OUT]) -> Result<Answer, core::fmt::Error> {
     let mut o = Out { to: out, len: 0 };
-    write!(o, "HTTP/1.1 {status} {}\r\n{}Location: {to}{slash}", if status == 301 { "Moved Permanently" } else { "Found" }, site.lines())?;
-    // a question can be as long as the whole head; one that does not fit is left out, the page is the same without it
-    if let Some(q) = r.query.filter(|q| !slash.is_empty() && q.len() <= PATH_MAX) {
-        write!(o, "?{q}")?;
+    write!(o, "HTTP/1.1 {}\r\n{}Location: {to}", if said.status == 301 { "301 Moved Permanently" } else { "302 Found" }, site.lines())?;
+    if !question.is_empty() {
+        write!(o, "?{question}")?;
     }
     write!(o, "\r\nCache-Control: {SHORT}\r\nContent-Length: 0\r\n")?;
-    finish(o, r, status, None)
+    finish(o, said, None)
 }
 
 /// Asked again each time; a store in front may keep it a minute, and show it while it fetches the new one.
 const SHORT: &str = "public, max-age=0, s-maxage=60, stale-while-revalidate=300";
 const LASTING: &str = "public, max-age=31536000, immutable";
 
-fn send(site: &Served<'_>, r: &Request<'_>, page: &Page<'_>, status: u16, out: &mut [u8; OUT]) -> Result<Answer, core::fmt::Error> {
-    if page.gzip && !r.gzip {
-        return Ok(refuse(out, 406));
-    }
-    let tag = Tag(&page.sum);
-    let mut wanted = [0u8; 34];
-    let mut w = Out { to: &mut wanted, len: 0 };
-    write!(w, "{tag}")?;
-    let known = status == 200 && r.known.is_some_and(|k| k == "*" || listed(k.as_bytes(), |item| item.strip_prefix(b"W/").unwrap_or(item) == wanted));
-    let status = if known { 304 } else { status };
+fn send(site: &Served<'_>, said: &Said, page: &Page<'_>, out: &mut [u8; OUT]) -> Result<Answer, core::fmt::Error> {
     let mut o = Out { to: out, len: 0 };
-    write!(o, "HTTP/1.1 {}\r\n{}", match status { 200 => "200 OK", 304 => "304 Not Modified", _ => "404 Not Found" }, site.lines())?;
-    write!(o, "ETag: {tag}\r\nCache-Control: {}\r\n", if page.lasting { LASTING } else { SHORT })?;
+    write!(o, "HTTP/1.1 {}\r\n{}", match said.status { 200 => "200 OK", 304 => "304 Not Modified", _ => "404 Not Found" }, site.lines())?;
+    write!(o, "ETag: {}\r\nCache-Control: {}\r\n", Tag(&page.sum), if page.lasting { LASTING } else { SHORT })?;
     if page.gzip {
         o.write_str("Vary: Accept-Encoding\r\n")?;
     }
-    if known {
-        return finish(o, r, status, None);
+    if said.status == 304 {
+        return finish(o, said, None);
     }
     write!(o, "Content-Type: {}\r\nContent-Length: {}\r\n", page.content_type, page.len)?;
     if page.gzip {
         o.write_str("Content-Encoding: gzip\r\n")?;
     }
-    finish(o, r, status, Some(page))
+    finish(o, said, Some(page))
 }

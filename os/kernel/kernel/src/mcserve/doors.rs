@@ -7,18 +7,23 @@
 //!
 //! **The two sides share no limit.** Visitors have a TLS server of their own ([`crate::tlshost::guests`]), places of their own, and a
 //! page server with no memory but the front of the signed package. Mission Control's places are never open to them. What both need is
-//! a door, for a moment: when all doors are taken, the one that has waited longest without saying a name is closed.
+//! a door, for a moment. So nobody has more than [`WAITING`] doors that wait, all visitors together have [`GUESTS`], and the rest is there for
+//! somebody else. When all are taken, the one that has waited longest without saying a name is closed.
 //!
 //! **Behind a proxy all visitors have the same few addresses,** so there is one limit for new visitors together, and none for each.
 use super::*;
-use crate::visitors::{Page, Say, Website, FRONT};
+use crate::visitors::{Not, Over, Page, Say, Website, FRONT};
 use crate::{clouddisk, tlshost};
 use hal::tlsabi::*;
-use heqk_site::exchange::{ANSWER_MAX, REQUEST_MAX};
+use heqk_site::{exchange::REQUEST_MAX, OUT as HEAD_OUT};
 
-pub(super) const DOORS: usize = 16;
+pub(super) const DOORS: usize = 20;
 /// Visitors at the same time: as many as their TLS server has places.
 const GUESTS: usize = SLOTS;
+/// Doors that wait for one address: for its first message, or for a place.
+const WAITING: usize = 8;
+/// For the owner, when visitors have all their places and one address waits at as many doors as it may.
+const _: () = assert!(DOORS >= GUESTS + WAITING + 4);
 /// From the first packet until it is known who it is and there is a place.
 const PATIENCE_MS: i64 = 5_000;
 /// For the encryption to begin, and for the head of one request.
@@ -73,10 +78,10 @@ struct Doors {
     door: [Door; DOORS],
     guest: [Guest; GUESTS],
     site: Option<Website>,
-    /// The one before it, until its page server has ended.
-    old: Option<Website>,
-    /// Which of the two fronts `site` has.
-    front: usize,
+    /// The one before it, or one that could not be shown, until its page server has ended.
+    old: Option<Over>,
+    /// The fronts that no website has. There are two: `site` has one while the next one is proven.
+    fronts: [Option<&'static mut [u8]>; 2],
     /// A page of `site` went out whole: nothing older may come back.
     works: bool,
     /// The generation of `site`.
@@ -91,7 +96,7 @@ static mut ALL_DOORS: Doors = Doors {
     guest: [const { Guest { door: None, done: false, news: false, got: 0, since: 0, moved: 0, out: None } }; GUESTS],
     site: None,
     old: None,
-    front: 0,
+    fronts: [None, None],
     works: false,
     version: 0,
     tokens: BURST,
@@ -100,7 +105,7 @@ static mut ALL_DOORS: Doors = Doors {
 static mut RX: [[u8; TCP_RX]; DOORS] = [[0; TCP_RX]; DOORS];
 static mut TX: [[u8; TCP_TX]; DOORS] = [[0; TCP_TX]; DOORS];
 static mut INPUT: [[u8; IN]; GUESTS] = [[0; IN]; GUESTS];
-static mut HEADS: [[u8; ANSWER_MAX]; GUESTS] = [[0; ANSWER_MAX]; GUESTS];
+static mut HEADS: [[u8; HEAD_OUT]; GUESTS] = [[0; HEAD_OUT]; GUESTS];
 static mut FRONTS: [[u8; FRONT]; 2] = [[0; FRONT]; 2];
 static mut DESK: [u8; ROOM] = [0; ROOM];
 
@@ -116,6 +121,14 @@ fn desk() -> &'static mut [u8; ROOM] {
 pub(super) fn is_website(host: &str) -> bool {
     let name = host.rsplit_once(':').filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit())).map_or(host, |(name, _)| name);
     all().site.as_ref().is_some_and(|w| w.is_for(name))
+}
+
+/// What one subscriber has for sure: an IPv4 address, or the front half of an IPv6 address.
+fn one_side(a: IpAddress) -> IpAddress {
+    match a {
+        IpAddress::Ipv6(a) => IpAddress::Ipv6((u128::from(a) >> 64 << 64).into()),
+        a => a,
+    }
 }
 
 enum Who {
@@ -288,18 +301,38 @@ impl Doors {
     }
 
     /// Proves this one and shows it from now on. After an error the one before it is still shown.
-    fn show<M: hal::pagestore::Medium>(&mut self, disk: &mut M, store: &mut hal::pagestore::Store, c: hal::pagestore::Checked) -> Result<(), crate::visitors::Not> {
-        let (version, other) = (c.package().version, 1 - self.front);
-        // SAFETY: core 0. `site` reads from the other one, and `old` has ended before anybody comes here
-        let front = unsafe { &mut *core::ptr::addr_of_mut!(FRONTS[other]) };
-        let w = Website::open(disk, store, c, front, desk())?;
+    fn show<M: hal::pagestore::Medium>(&mut self, disk: &mut M, store: &mut hal::pagestore::Store, c: hal::pagestore::Checked) -> Result<(), Not> {
+        let version = c.package().version;
+        // none is free only as long as the last one has not ended
+        let front = self.fronts.iter_mut().find_map(Option::take).ok_or(Not::Busy)?;
+        let w = Website::open(disk, store, c, front, desk()).map_err(|(why, over)| {
+            self.old = Some(over);
+            why
+        })?;
         for name in w.names() {
             kprint!(" [SITE] {}: generation {}\n", name, version);
         }
         crate::siteapi::shows(version, w.names());
-        self.old = self.site.replace(w);
-        (self.front, self.works, self.version) = (other, false, version);
+        self.old = self.site.replace(w).map(Website::over);
+        (self.works, self.version) = (false, version);
         Ok(())
+    }
+
+    /// What is not shown any more ends, and its front is free. `false`: not yet, and until then no other website can come.
+    fn tidy(&mut self) -> bool {
+        match self.old.take().map(Over::end) {
+            None => true,
+            Some(Ok(front)) => {
+                if let Some(place) = self.fronts.iter_mut().find(|f| f.is_none()) {
+                    *place = Some(front);
+                }
+                true
+            }
+            Some(Err(over)) => {
+                self.old = Some(over);
+                false
+            }
+        }
     }
 
     /// What the owner brings, a step at a time.
@@ -309,15 +342,14 @@ impl Doors {
                 let _ = store.worked(&mut disk); // writes once for each website
             }
         }
-        if self.old.as_mut().is_some_and(|w| !w.end()) {
+        if !self.tidy() {
             return;
         }
-        self.old = None;
         if let Some((c, session)) = crate::siteapi::step(desk(), now as u64) {
             let version = c.package().version;
             let r = match clouddisk::website_writing() {
                 Some((store, mut disk)) => self.show(&mut disk, store, c),
-                None => Err(crate::visitors::Not::Store(hal::pagestore::Refusal::Disk)),
+                None => Err(Not::Store(hal::pagestore::Refusal::Disk)),
             };
             crate::siteapi::over(version, r, session, now as u64);
         }
@@ -336,13 +368,13 @@ impl Doors {
             let found = store.table(&disk).map(|t| store.check(&t));
             let why = match found {
                 Ok(None) => return kprint!(" [SITE] no website on the data disk yet\n"),
-                Err(why) => crate::visitors::Not::Store(why),
+                Err(why) => Not::Store(why),
                 Ok(Some(mut check)) => {
                     let whole = loop {
                         match check.step(&disk, desk()) {
                             Ok(Some(c)) => break Ok(c),
                             Ok(None) => {}
-                            Err(why) => break Err(crate::visitors::Not::Store(why)),
+                            Err(why) => break Err(Not::Store(why)),
                         }
                     };
                     match whole.and_then(|c| self.show(&mut disk, store, c)) {
@@ -352,7 +384,7 @@ impl Doors {
                 }
             };
             kprint!(" [SITE] the website on the data disk is not shown: {:?}\n", why);
-            if !why.is_the_package() {
+            if !why.is_the_package() || !self.tidy() {
                 return;
             }
             let Some((store, mut disk)) = clouddisk::website_writing() else { return };
@@ -404,6 +436,9 @@ impl McNode {
                 let _ = s.listen(HTTPS_PORT);
                 t.socket[d] = Some(self.sockets.add(s));
             }
+            // SAFETY: once, core 0; nothing else knows these two
+            let [a, b] = unsafe { &mut *core::ptr::addr_of_mut!(FRONTS) };
+            t.fronts = [Some(a), Some(b)];
             t.open_site();
         }
         if t.site.is_some() {
@@ -440,7 +475,10 @@ impl McNode {
         }
         match t.door[d] {
             Door::Free if s.state() == tcp::State::Listen => {}
-            Door::Free => t.door[d] = Door::Waiting(now),
+            Door::Free => {
+                t.door[d] = Door::Waiting(now);
+                self.in_turn(t, d, now);
+            }
             Door::Guest(g) => t.serve(d, g, s, now, secs),
             Door::Closing(since) => if now - since > CLOSE_DRAIN_MS { s.abort() },
             Door::Waiting(since) if now - since > PATIENCE_MS => s.abort(),
@@ -469,16 +507,55 @@ impl McNode {
         }
     }
 
+    /// Whoever comes to `d` has not too many doors that wait. Of more than that the one that has waited longest closes, if it had its time, else this one.
+    fn in_turn(&mut self, t: &Doors, d: usize, now: i64) {
+        let from = |d: usize| self.sockets.get::<tcp::Socket>(t.socket[d]?).remote_endpoint().map(|e| one_side(e.addr));
+        let waits = |k: usize| match t.door[k] { Door::Waiting(since) if from(k) == from(d) => Some((since, k)), _ => None };
+        if (0..DOORS).filter_map(waits).count() <= WAITING {
+            return;
+        }
+        let first = (0..DOORS).filter_map(waits).min().filter(|(since, _)| now - since >= GIVE_WAY_MS).map_or(d, |(_, k)| k);
+        if let Some(h) = t.socket[first] {
+            self.sockets.get_mut::<tcp::Socket>(h).abort();
+        }
+    }
+
     /// Mission Control takes the connection over: the socket changes places with one that is closed.
     fn to_owner(&mut self, t: &mut Doors, d: usize, now: i64) {
         let free = (0..TLS_N).find(|&k| !self.tls_open[k] && self.handles[CONNS + k].is_some_and(|h| self.sockets.get::<tcp::Socket>(h).state() == tcp::State::Closed));
-        let Some(k) = free else { return self.tls_make_room(now) };
+        let Some(k) = free else { return self.owner_gives_way(now) };
         core::mem::swap(&mut self.handles[CONNS + k], &mut t.socket[d]);
         end_sign_in(CONNS + k);
         self.conns[CONNS + k] = Conn::Reading { got: 0, since: 0, served: 0 };
         self.tls_at[k] = [now; 2];
         unsafe { tls_side::RXN[k] = 0 };
         t.door[d] = Door::Free;
+    }
+
+    /// Mission Control has no place left: a connection of its own that has asked nothing for a second closes, as in `syn_step`.
+    fn owner_gives_way(&mut self, now: i64) {
+        let mut pick: Option<(i64, usize, SocketHandle)> = None;
+        for k in 0..TLS_N {
+            let Some(h) = self.handles[CONNS + k] else { continue };
+            let s = self.sockets.get::<tcp::Socket>(h);
+            if s.state() != tcp::State::Established {
+                return; // one is on its way
+            }
+            let idle = self.tls_open[k] && self.tls_hs[k] && matches!(self.conns[CONNS + k], Conn::Reading { got: 0, .. })
+                && unsafe { tls_side::RXN[k] } == 0 && s.send_queue() == 0 && s.recv_queue() == 0;
+            let since = self.tls_at[k][1];
+            if idle && now - since >= GIVE_WAY_MS && pick.is_none_or(|(first, ..)| since < first) {
+                pick = Some((since, k, h));
+            }
+        }
+        let (Some((_, k, h)), Some(th)) = (pick, tlshost::host()) else { return };
+        let s = self.sockets.get_mut::<tcp::Socket>(h);
+        let r = th.call(CMD_CLOSE, k, &[], 0);
+        let _ = tls_side::flush_tls(th, s, r.tls_len);
+        s.close();
+        self.tls_open[k] = false;
+        self.tls_at[k][1] = now;
+        unsafe { tls_side::STATS[5] += 1 };
     }
 
     /// No door is open: the one that has waited longest closes, else the visitor who has asked nothing for longest. And a visitor who

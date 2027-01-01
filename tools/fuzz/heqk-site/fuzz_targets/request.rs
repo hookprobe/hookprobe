@@ -2,7 +2,9 @@
 #![no_main]
 // What anybody on the internet can send to the page server. Whatever it is: an answer inside its buffer, only bytes of
 // a page of the package, one answer for one request, and no address in the answer that leads to another website.
-use heqk_site::{answer, front, Kind, Site, OUT};
+// The same holds when the page server itself lies: then the first bytes are what it says.
+use heqk_site::exchange::{take, SAID};
+use heqk_site::{answer, front, Answer, Kind, Served, Site, OUT};
 use libfuzzer_sys::fuzz_target;
 use sitepack::{pack, Item};
 use std::sync::LazyLock;
@@ -20,7 +22,17 @@ fuzz_target!(|data: &[u8]| {
     let pages = front(&PACKAGE).unwrap();
     let site = Site::open(&PACKAGE[..pages]).unwrap();
     let mut out = [0; OUT];
-    let Some(a) = answer(&site, data, &mut out) else { return };
+    if let Some(a) = answer(&site, data, &mut out) {
+        good(&a, &out, data);
+    }
+    let Some((said, data)) = data.split_at_checked(SAID) else { return };
+    if let Some(a) = take(said, &Served::from(site), data, &mut out) {
+        good(&a, &out, data);
+    }
+});
+
+fn good(a: &Answer, out: &[u8; OUT], data: &[u8]) {
+    let pages = front(&PACKAGE).unwrap();
     let head = std::str::from_utf8(&out[..a.head]).unwrap();
     assert!(head.starts_with("HTTP/1.1 ") && head.find("\r\n\r\n") == Some(head.len() - 4));
     assert!(a.bytes == 0 || (a.from >= pages && a.from + a.bytes <= PACKAGE.len()));
@@ -28,4 +40,4 @@ fuzz_target!(|data: &[u8]| {
     if let Some(to) = head.split("\r\nLocation: ").nth(1) {
         assert!(to.starts_with('/') && !to.starts_with("//") && !to.starts_with("/\\"));
     }
-});
+}

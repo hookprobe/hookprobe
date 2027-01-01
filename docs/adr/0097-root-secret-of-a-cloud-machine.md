@@ -154,12 +154,14 @@ behind them lie a table and two halves of 32 MiB.
 
 **Visitors and the owner** (software factory and kernel session, 2027-01-01; features `visitors`, `mcserve/doors.rs`). Both come to port 443 of the same address.
 
-- **A connection comes in at one of 16 doors.** Its first message says in clear which website it wants. A name from the signed package: a visitor. Any other name or none: Mission Control, which takes
+- **A connection comes in at one of 20 doors.** Its first message says in clear which website it wants. A name from the signed package: a visitor. Any other name or none: Mission Control, which takes
   the connection over unread. After that a request for the other side's name gets 421, in both directions.
 - **They share no limit but the doors.** Visitors have a TLS server of their own, a second process from the same image with its own memory, and 8 places. A fault or a flood there ends no session of the
-  owner. When all doors are taken, the connection that has said nothing for longest is closed, after one second at the earliest.
+  owner. One address (IPv6: one /64) has at most 8 doors that wait, and all visitors together have 8, so 4 are left for somebody else. When all are taken, the connection that has said nothing for
+  longest is closed, after one second at the earliest. Whoever holds doors from several addresses at once can still make the owner wait for some seconds.
 - **Both TLS servers have the same key and the same certificate,** so the certificate has to name the website and Mission Control. One key for each needs a second request, and is not built.
-- **The request is read in a process without network, disk and system calls** (`el0-pages`). The kernel sends the page that it names, if the package has it.
+- **The request is read in a process without network, disk and system calls** (`el0-pages`), and no byte that goes to a visitor comes from it. It says six numbers: a status, which page, how far the
+  request went. The kernel writes the answer from the front that it has proven. Whoever takes the process over can show other visitors a wrong page of this website, and no word of their own.
 - **Behind a proxy all visitors have the same few addresses.** So there is one limit for new visitors together (64 at once, 32 a second), and none for each.
 - Not built with it: the way a package reaches the machine, and more than 8 visitors at the same time.
 

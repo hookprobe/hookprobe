@@ -1660,7 +1660,7 @@ impl McNode {
             self.syn_q[q].1 = 0;
             self.feed(&f[..n], now_ms);
         }
-        if OWN_DOOR { self.tls_make_room(now_ms); } } /* one idle keep-alive place is closed for who waits */ #[inline(always)] fn tls_make_room(&mut self, now_ms: i64) { let mut pick: Option<usize> = None;
+        let mut pick: Option<usize> = None; #[cfg(all(feature = "visitors", feature = "mctls", not(feature = "cm5")))] if !OWN_DOOR { return; } // who waits for a place there waits at a door
         for k in 0..TLS_N {
             let Some(h) = self.handles[CONNS + k] else { continue };
             let s = self.sockets.get::<tcp::Socket>(h);

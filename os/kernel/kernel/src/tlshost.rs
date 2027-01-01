@@ -159,7 +159,7 @@ impl TlsHost {
     /// Load the image, map heap/stack/IO, and initialise it with the device key `scalar` and an optional
     /// DER certificate chain. Returns the host even without a certificate (it publishes the public key);
     /// `None` only when loading fails (TLS then simply stays off).
-    pub fn load(scalar: &[u8; 32], chain: &[&[u8]]) -> Option<&'static mut TlsHost> { Self::load_to(core::ptr::addr_of_mut!(HOST), scalar, chain) } #[inline(always)] fn load_to(slot: *mut crate::slot::Slot<TlsHost>, scalar: &[u8; 32], chain: &[&[u8]]) -> Option<&'static mut TlsHost> {
+    pub fn load(scalar: &[u8; 32], chain: &[&[u8]]) -> Option<&'static mut TlsHost> {
         let img = tlshost_elf();
         let parsed = crate::elf::parse(img).ok()?;
         let aspace = crate::el0as::El0As::new()?;
@@ -257,8 +257,8 @@ impl TlsHost {
         h.init_blob = b;
         h.init_len = p;
         crate::el0as::register("el0-tlshost", h.entry, h.aspace);
-        unsafe { (*slot).put(h) };
-        let h = unsafe { (*slot).as_mut() }?;
+        unsafe { (*core::ptr::addr_of_mut!(HOST)).put(h) };
+        let h = host()?;
         h.init();
         Some(h)
     }
@@ -916,16 +916,21 @@ pub fn bring_up<D: hal::BlockDev>(dev: Option<&D>) {
 pub fn guests() -> Option<(&'static mut TlsHost, bool)> {
     static mut GUESTS: crate::slot::Slot<TlsHost> = crate::slot::Slot::empty();
     static mut FAILED: bool = false;
-    let owner = host().filter(|h| h.ready)?;
+    host().filter(|h| h.ready)?;
     // SAFETY: core 0, as `host`
     let (slot, failed) = unsafe { (&mut *core::ptr::addr_of_mut!(GUESTS), &mut *core::ptr::addr_of_mut!(FAILED)) };
     if slot.as_ref().is_none() {
-        if *failed || TlsHost::load_to(slot, &[0; 32], &[]).is_none() {
-            *failed = true; // not enough memory: trying again each time would take the rest of it
+        if *failed {
             return None;
         }
+        // `load` puts what it starts where the owner's server is, so the two change places for as long as it runs.
+        // SAFETY: core 0, and nobody holds a reference to either
+        unsafe { core::ptr::swap(core::ptr::addr_of_mut!(HOST), slot) };
+        *failed = TlsHost::load(&[0; 32], &[]).is_none(); // not enough memory: trying again each time would take the rest of it
+        // SAFETY: the same
+        unsafe { core::ptr::swap(core::ptr::addr_of_mut!(HOST), slot) };
     }
-    let g = slot.as_mut()?;
+    let (g, owner) = (slot.as_mut()?, host()?);
     let certificate = |h: &TlsHost| (h.init_len, h.init_blob);
     let fresh = certificate(g) != certificate(owner);
     if fresh {

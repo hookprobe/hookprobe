@@ -2,9 +2,9 @@
 //! The public website of a cloud machine (ADR 0097 A1): from a visitor's request to the bytes that go out.
 //!
 //! - **The request is read in a process of its own** (`el0-pages`), with no memory but the front of the package, no network and no system
-//!   call. It comes from the kernel's own image, so nobody installs it. It says which head to send and which page follows.
-//! - **The kernel sends the page**, from the disk, and believes nothing: the page has to be one of this package, whole
-//!   (`heqk_site::sending`), and its last piece goes only if its sum is right.
+//!   call. It comes from the kernel's own image, so nobody installs it. It says in six numbers which page the answer is.
+//! - **The kernel writes the answer**, from the front that it has proven, and sends the page from the disk. No byte that goes to a visitor comes
+//!   from the process (`heqk_site::exchange`), and the last piece of a page goes only if its sum is right (`heqk_site::sending`).
 //! - **Only a package that went through [`crate::sitepages::proven`]** gets here, at each start and after each upload.
 //! - **The package says which website it is**: its names are signed with its pages. A request for another name gets 421.
 //!
@@ -13,12 +13,9 @@ use crate::apps::{self, Answer as Ran, Program};
 use crate::sitepages::{proven, Why};
 use hal::appabi as abi;
 use hal::pagestore::{Checked, Held, Medium, Refusal, Store};
-use heqk_site::exchange::{self, ANSWER_MAX};
-use heqk_site::{sending::Sending, signed, Site, MISDIRECTED};
+use heqk_site::exchange::{self, SAID};
+use heqk_site::{sending::Sending, signed, Served, Site, MISDIRECTED, OUT};
 
-static PROGRAM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/el0_pages.elf"));
-/// What the page server needs for the longest request and the longest head.
-const IO_PAGES: u32 = 5;
 /// Room for the front of a package, with its signatures before it. Two of them: one is served while the next one is proven.
 pub const FRONT: usize = signed::PLACE + abi::FRONT_MAX;
 
@@ -29,6 +26,8 @@ pub enum Not {
     Store(Refusal),
     /// The package names no website.
     NoName,
+    /// The one before it has not ended yet.
+    Busy,
 }
 
 impl Not {
@@ -38,7 +37,7 @@ impl Not {
             Not::Package(why) => why.is_the_package(),
             Not::Store(why) => why == Refusal::Damaged,
             Not::NoName => true,
-            Not::Program(_) => false,
+            Not::Program(_) | Not::Busy => false,
         }
     }
 }
@@ -47,6 +46,25 @@ impl Not {
 pub struct Website {
     site: Site<'static>,
     program: Program,
+    /// What `site` reads from. It goes back with [`Over::end`], when neither of the two is there any more.
+    front: *mut [u8],
+}
+
+/// A website that is not served, or not any more: its page server has to end before its memory is free.
+pub struct Over {
+    program: Option<Program>,
+    front: *mut [u8],
+}
+
+impl Over {
+    /// Its page server ends, and the front is free for the next one. An error: not now, ask again.
+    pub fn end(mut self) -> Result<&'static mut [u8], Self> {
+        if self.program.as_mut().is_some_and(|p| !p.end()) {
+            return Err(self);
+        }
+        // SAFETY: it came to `Website::open` as the only reference, the site that read from it went when this was made, and this is used up here
+        Ok(unsafe { &mut *self.front })
+    }
 }
 
 /// What to do with a visitor's connection.
@@ -69,22 +87,30 @@ pub struct Page {
 
 impl Website {
     /// Proves the package, starts the page server with its front, and serves it. One that has just come in is named now, for this start and the
-    /// next ones. After an error everything is as it was, and what was served goes on. `front` has [`FRONT`] bytes.
-    pub fn open<M: Medium + ?Sized>(m: &mut M, store: &mut Store, c: Checked, front: &'static mut [u8], room: &mut [u8]) -> Result<Self, Not> {
-        let site = proven(m, &c, front, room).map_err(Not::Package)?;
+    /// next ones. After an error everything is as it was, and what was served goes on. `front` has [`FRONT`] bytes, and
+    /// comes back with [`Over`].
+    pub fn open<M: Medium + ?Sized>(m: &mut M, store: &mut Store, c: Checked, front: &'static mut [u8], room: &mut [u8]) -> Result<Self, (Not, Over)> {
+        let front: *mut [u8] = front;
+        let over = |why, program| Err((why, Over { program, front }));
+        // SAFETY: the only reference; it goes into `site`, and whoever gives `front` back has no `site` any more
+        let site = match proven(m, &c, unsafe { &mut *front }, room) {
+            Ok(site) => site,
+            Err(why) => return over(Not::Package(why), None),
+        };
         if site.names().next().is_none() {
-            return Err(Not::NoName);
+            return over(Not::NoName, None);
         }
-        let program = apps::built_in(PROGRAM, site.front(), IO_PAGES).map_err(Not::Program)?;
-        let mut w = Self { site, program };
-        if let Err(why) = store.name(m, c).and_then(|c| store.serve(m, c)) {
-            w.end();
-            return Err(Not::Store(why));
+        let program = match apps::page_server(site.front()) {
+            Ok(program) => program,
+            Err(why) => return over(Not::Program(why), None),
+        };
+        match store.name(m, c).and_then(|c| store.serve(m, c)) {
+            Ok(()) => Ok(Self { site, program, front }),
+            Err(why) => over(Not::Store(why), Some(program)),
         }
-        Ok(w)
     }
 
-    pub fn names(&self) -> impl Iterator<Item = &'static str> {
+    pub fn names(&self) -> impl Iterator<Item = &str> + '_ {
         self.site.names()
     }
 
@@ -93,9 +119,9 @@ impl Website {
         self.site.is_for(host)
     }
 
-    /// The page server ends and gives its memory back. `false`: not now, ask again.
-    pub fn end(&mut self) -> bool {
-        self.program.end()
+    /// It is not served any more. Pages of it that are on their way still arrive.
+    pub fn over(self) -> Over {
+        Over { program: Some(self.program), front: self.front }
     }
 
     /// How often the page server broke, ran too long or said something that is not so.
@@ -104,29 +130,30 @@ impl Website {
     }
 
     /// One request of a connection that was made for this website. The head of the answer goes to `out`.
-    pub fn ask(&mut self, store: &mut Store, request: &[u8], out: &mut [u8; ANSWER_MAX]) -> Say {
+    pub fn ask(&mut self, store: &mut Store, request: &[u8], out: &mut [u8; OUT]) -> Say {
         let request = &request[..request.len().min(exchange::REQUEST_MAX)];
         if heqk_site::host(request).is_some_and(|host| !self.is_for(host)) {
             out[..MISDIRECTED.len()].copy_from_slice(MISDIRECTED);
             return Say::Send { head: MISDIRECTED.len(), page: None, keep: false, used: 0 };
         }
-        let n = match self.program.call(abi::CMD_PAGE, request) {
+        match self.program.call(abi::CMD_PAGE, request) {
             Ran::Out { bytes: 0, more: false } => return Say::More,
-            Ran::Out { more: false, .. } => self.program.output(0, out),
+            Ran::Out { bytes: SAID, more: false } => {}
+            Ran::Out { .. } => return self.lied(),
             Ran::NotNow => return Say::NotNow,
             _ => return Say::Broken,
-        };
-        let Some(t) = exchange::take(&out[..n], request.len(), self.site.front().len(), self.site.whole()) else { return self.lied() };
-        let (head, keep, used) = (t.head.len(), t.keep, t.used);
-        let page = if t.bytes == 0 {
+        }
+        let mut said = [0; SAID];
+        self.program.output(0, &mut said);
+        let Some(a) = exchange::take(&said, &Served::from(self.site), request, out) else { return self.lied() };
+        let page = if a.bytes == 0 {
             None
         } else {
-            let Some(sending) = Sending::new(&self.site, t.from, t.bytes) else { return self.lied() };
+            let Some(sending) = Sending::new(&self.site, a.from, a.bytes) else { return self.lied() };
             let Some(held) = store.hold() else { return Say::Broken };
             Some(Page { held, sending })
         };
-        out.copy_within(exchange::PLACE..exchange::PLACE + head, 0);
-        Say::Send { head, page, keep, used }
+        Say::Send { head: a.head, page, keep: a.keep, used: a.used }
     }
 
     fn lied(&mut self) -> Say {
@@ -167,7 +194,7 @@ pub fn gate<M: Medium>(m: &mut M, s: &mut Store, c: Checked, file: &[u8], room: 
     static HOME: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app/www/index.html"));
     static PICTURE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app/www/picture.png"));
     static mut FRONTS: [u8; FRONT] = [0; FRONT];
-    static mut HEADS: [u8; ANSWER_MAX] = [0; ANSWER_MAX];
+    static mut HEADS: [u8; OUT] = [0; OUT];
     // SAFETY: core 0, once at the start; nothing else knows these two.
     let (front, out) = unsafe { (&mut *core::ptr::addr_of_mut!(FRONTS), &mut *core::ptr::addr_of_mut!(HEADS)) };
     let mut good = true;
@@ -178,13 +205,13 @@ pub fn gate<M: Medium>(m: &mut M, s: &mut Store, c: Checked, file: &[u8], room: 
     let version = c.package().version;
     let mut w = match Website::open(m, s, c, front, room) {
         Ok(w) => w,
-        Err(why) => {
+        Err((why, _)) => {
             kprint!(" [P-visitors] FAIL the website did not open: {:?}\n", why);
             return false;
         }
     };
     /// Asks, and compares what goes out with `page`: the status, whether all of it came, and whether the connection stays open.
-    fn get<M: Medium>(w: &mut Website, m: &M, s: &mut Store, request: &[u8], page: &[u8], out: &mut [u8; ANSWER_MAX], room: &mut [u8]) -> Option<(u16, bool, bool)> {
+    fn get<M: Medium>(w: &mut Website, m: &M, s: &mut Store, request: &[u8], page: &[u8], out: &mut [u8; OUT], room: &mut [u8]) -> Option<(u16, bool, bool)> {
         let Say::Send { head, page: p, keep, .. } = w.ask(s, request, out) else { return None };
         let status = core::str::from_utf8(out.get(9..12)?).ok()?.parse().ok()?;
         let mut whole = out[..head].ends_with(b"\r\n\r\n");
@@ -229,7 +256,7 @@ pub fn gate<M: Medium>(m: &mut M, s: &mut Store, c: Checked, file: &[u8], room: 
     let all = (0..50).all(|_| get(&mut w, m, s, home, HOME, out, room) == Some((200, true, true)));
     let us = crate::clock::ticks().wrapping_sub(from) * 1_000_000 / crate::clock::freq().max(1) / 50;
     row("fifty requests in a row, and the page server never broke", all && w.faults() == 0);
-    row("it ends, and its memory comes back", w.end() && apps::lost() == 0);
+    row("it ends, and its memory comes back", w.over().end().is_ok_and(|front| front.len() == FRONT) && apps::lost() == 0);
     kprint!(" [P-visitors] {} a signed website, version {}, read in a process of its own and sent from the disk; {} us a request in emulation\n", if good { "PASS" } else { "FAIL" }, version, us);
     good
 }
