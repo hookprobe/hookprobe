@@ -138,7 +138,7 @@ Labels in the picture, four words at most each:
   longer than a name allows, and no word can be read in it.
 - **The same rule** also notices names whose letters look made by a program. That is another film: [Names no person would type](worked-names-no-person-would-type.md). Show
   the two one after the other, and never the two reasons in one film.
-- **A room of its own.** HookProbe OS reads these messages for its own answers in a separate process without kernel rights (`network-messages-isolated`). A film of 90 seconds
-  can show that room. This one does not.
+- **No room at the side.** The room of [The reading room](worked-the-reading-room.md) stands for the questions that Shield decides on. It does not belong in this film, whatever
+  its length.
 - **What is new here:** nothing. A row of dots for a name is from the sister film, and the mark is a line of the drawing.
 - **Never:** "prevents data theft", "stops data leaks".

@@ -178,28 +178,32 @@ that worked (`cfgd.rs:TRIAL_AUTO_S`, `cfgd.rs:tick`). A change that touches how 
 
 ## 23 · Four kinds of welcome
 
-**Stands on:** `device-access-rules`. Status to show: "Works in QEMU. Not yet run on hardware."
+**Stands on:** `device-access-rules`, with `new-devices-wait` for the device that is new. Status to show: "Works in QEMU. Not yet run on hardware."
 **In the code:** each device has one of four kinds of access: everything, the internet only, the house only, or nothing but getting an address and asking for names (`devpolicy.rs:Pol`). The owner
-sets it. It is not a suspicion.
+sets it. It is not a suspicion. A device without a rule of its own gets everything, unless the owner set that such devices get the internet only, or wait in Quarantine, until they are
+approved (`devpolicy.rs:policy_basis`).
 **Before:** on my Wi-Fi everything may talk to everything. **After:** each device gets as much of the house as it needs, and I choose.
 **The idea:** four dots, and the points that leave each of them. Where a point may go shows the rule, without a word.
 
 | Slot | We see | Camera and sound |
 |---|---|---|
 | A `arrival` | Four dots of the house in a row, each with a name: a laptop, a guest's phone, a printer, and a new device. Points leave all four in every direction | From above. `stream` |
-| B `method` | One after the other. The laptop's points go to the edge and to its neighbours. The phone's points go to the edge only: one towards a neighbour reaches the lit dot and is not passed on. The printer's points go to neighbours only. The new device gets an address, and its points reach the lit dot and no further | Square, at rest on each. `step` for a point that arrives, a soft `knock` for one that is not passed on |
-| C `decision` | **A person decides.** On the real page the four devices stand with their four kinds of access | Cut to the page |
+| B `method` | One after the other. The laptop's points go to the edge and to its neighbours. The phone's points go to the edge only: one towards a neighbour reaches the lit dot and is not passed on. The printer's points go to neighbours only. The new device gets an address, and its points reach the lit dot and no further: it waits | Square, at rest on each. `step` for a point that arrives, a soft `knock` for one that is not passed on |
+| C `decision` | **A person decides.** On the real page the four devices stand with their four kinds of access, and the card "New devices" says what the owner chose and who waits | Cut to the page |
 
-**Words:** "The laptop: full access." · "The guest's phone: the internet only." · "The printer: the house only." · "A new device: an address, no more."
+**Words:** "The laptop: full access." · "The guest's phone: the internet only." · "The printer: the house only." · "A new device: waiting, until you approve it." · "New devices wait
+only if you say so."
 **Techniques:** [`mission-control-reveal`](../records/techniques/mission-control-reveal.json). **Ending:** A.
-**Never:** "protects devices that cannot protect themselves", "isolates infected devices automatically".
-**Take care:** no ring closes in the drawing: a rule is not an event. The words for the four kinds are those of the real page. A new device gets full access unless the owner chose
-otherwise: the film shows a house where the owner chose Quarantine for new devices. [Worked out](worked-four-kinds-of-welcome.md).
+**Never:** "protects devices that cannot protect themselves", "isolates infected devices automatically", "on by default", "no unknown device gets in", "no device gets in without your
+approval", "a device in quarantine is completely cut off", "every new device gets full access to your network".
+**Take care:** no ring closes in the drawing: a rule is not an event. The words for the four kinds are those of the real page. That new devices wait is a choice of the owner, and
+the film says so in a headline: it shows a house where the owner chose Quarantine for them, with HookProbe OS as the router. Waiting is not being cut off: the device gets an address
+and answers for names. [Worked out](worked-four-kinds-of-welcome.md).
 
 ## 24 · The reading room
 
-**Stands on:** `network-messages-isolated`.
-**In the code:** DNS, DHCP and Wi-Fi sign-in messages are read in a process of its own, without kernel rights. If it faults, its memory is reset, the restart is counted, and the next call waits
+**Stands on:** `message-readers-without-kernel-rights`.
+**In the code:** DNS queries for Shield and DHCP requests are read in a process of its own, without kernel rights (`lansvc.rs`). If it faults, its memory is reset, the restart is counted, and the next call waits
 a little longer each time (`el0srv.rs`).
 **Before:** the part of a security device that reads what strangers send is its strongest part. **After:** it is the part most likely to be fooled, so it sits alone in a room, without the rights of the kernel.
 **The idea:** beside the floors there is a small room with one door. A crooked message knocks the room over. Only the room falls.
@@ -213,8 +217,8 @@ a little longer each time (`el0srv.rs`).
 **Words:** "Somebody has to read what strangers send." · "That reader sits alone." · "A bad message can knock it over." · "Only the room falls. It stands up again."
 **Techniques:** [`detection-layers`](../records/techniques/detection-layers.json), notes over the scene. The side room is a new picture of the [lexicon](lexicon.md#the-device-and-its-layers) and needs a yes first. **Ending:** A.
 **Never:** "all drivers are isolated", "cannot be exploited".
-**Take care:** the film shows what happens when the reader faults. It does not say that a certain attack fails. The reader of a Wi-Fi sign-in handles keys, so no word says that the room
-has nothing in it. [Worked out](worked-the-reading-room.md).
+**Take care:** the film shows what happens when the reader faults. It does not say that a certain attack fails, and no word says that the room
+has nothing in it. The Wi-Fi password is checked in a second process, which this film does not show. No word says that all DNS goes in at this door. [Worked out](worked-the-reading-room.md).
 
 ## 25 · Agreed twice
 

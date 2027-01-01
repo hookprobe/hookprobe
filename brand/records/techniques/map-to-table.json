@@ -1,7 +1,7 @@
 {
   "id": "map-to-table",
   "state": "tested",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "name": "From the map to the table",
   "category": "transitions",
   "also": [
@@ -19,12 +19,12 @@
   ],
   "purpose": "The dot on the map is a real thing on a table",
   "feels": "Arrival: the eye goes into the map and comes out in a room, and it never loses the dot",
-  "looks": "The dot field at night from a little above, and one dot that lights up. The same dot from low and near. A cut, and the dot stands where it stood, on a soft lid. The lens closes, and the lid is the lid of the processor on its real board, with the row of pins in front and the metal housings of the ports behind. Then the whole small computer on a navy table, with the dot on it. No surface is even: the lid of the processor is satin, sheet metal has the fine lines of its rolling, and every edge is round. The corners of the picture are a little darker, and it has a fine grain",
+  "looks": "The dot field at night from a little above, and one dot that lights up. The same dot from low and near. A cut, and the dot stands where it stood, on a soft lid. The lens closes, and the lid is the stepped lid of the processor on its real board, with the row of pins in front, each pin in its collar, and the metal housings of the ports behind. Then the whole small computer on a navy table, with the dot on it: the folded housing of the network ports with its bowed springs, and small parts of several sizes. No surface is even: the lid of the processor is satin, sheet metal has the fine lines of its rolling, and every edge is round. The corners of the picture are a little darker, and it has a fine grain",
   "use": "when a story goes from the picture of a network to the thing itself: the opening of a product film, or the step from an explanation to the device",
   "avoid": "to explain what the device does, as a loop, or with a board that nobody can buy",
   "assets": [
     "The module of the device in film_journey.py",
-    "The carrier board in film_board.py, built from the measured drawing of its maker"
+    "The carrier board in film_board.py, built from the measured drawing of its maker, with the shapes that its photos show"
   ],
   "inputs": [
     "Which dot of the field lights up",
@@ -42,14 +42,14 @@
   ],
   "needs": [],
   "reuse": "Another part of the device can carry the dot. Another thing on a table needs its own light in brand/motion.json, and that light must draw a picture in the same way as the first",
-  "cost": "About 50 minutes for 10 seconds at 1920 by 1080 on the graphics chip, on a machine that others used at the same time: 10 seconds for each picture. Alone it was 6.8 seconds for each picture before the surfaces",
+  "cost": "About 36 minutes for 10 seconds at 1920 by 1080 on the graphics chip: 7.1 seconds for each picture, drawn on 2027-01-01 with the shapes of the photos. On a machine that others used at the same time it was 50 minutes, 10 seconds for each picture",
   "brand": "The device is the CM5 on the carrier board of our bench device, drawn by us from the measured drawings of their makers: our colours, no lettering and no maker's mark. The back of the housing of the network ports is plain metal, since no photo of the maker shows it. The amber dot is our sign and no lamp of the device: say \"Illustration\" on the screen. The film says where a dot is, and nothing about what the device does. Ground, greys and amber only. The pins are drawn in tin: in gold they are olive under a navy light. The gold rings around the holes of the module are near our amber, and true to the device. No glow around the dot",
   "movements": [
     "node.activate",
     "scene.transition"
   ],
   "licence": "LicenseRef-HookProbe-HRL-1.0, drawn by our own code",
-  "origin": "The light was learned in December 2026 from how films that look real are lit, and a cut that keeps a shape in its place is old in film. No picture, model or setting of another maker is in it",
+  "origin": "The light was learned in December 2026 from how films that look real are lit, and a cut that keeps a shape in its place is old in film. No picture, model or setting of another maker is in it. The board is a product of its maker, drawn by us from their measured drawing and their photos, in our colours and without their mark",
   "references": [
     "stefan-night-castle",
     "onlyrj-light-behind",
@@ -65,6 +65,8 @@
     "The whole device is in the last shot",
     "In both views of the device the table is navy and not black",
     "The carrier board has the sizes of its maker's drawing, within one part in a hundred",
+    "The shapes of its parts are read off the maker's photos by eye, and their numbers stand apart from the numbers of the drawing",
+    "What no photo of the maker shows is plain and not made up: the back of the housing of the network ports",
     "It breaks no rule of `look` in brand/motion.json. Whether its sound is right, only a person can say",
     "Its checksum holds the code that draws it. It does not hold the numbers of its light and its look in brand/motion.json, nor the board in film_board.py: when one of those changes, the film is drawn and asked again"
   ],
@@ -86,9 +88,9 @@
     "sha256": "75dcaa0ce3d938e2f32118498d6509bc01d39adaa3539258a257b05c3284ac91"
   },
   "tested": {
-    "day": "2026-12-31",
+    "day": "2027-01-01",
     "with": "Blender 5.3.0",
     "code": "1076dc6d658fe0ef",
-    "seen": "Eleven pictures out of the film file, four cut-outs of them at full size, and every number of the look on 36 pictures. The dot stays in its place through all three cuts, the lens closes after the match cut until the board is sharp, and the whole device is in the last shot. No surface is even, and the grain does not read as an effect at full size. Nobody has watched it as a film, and nobody has heard its sound"
+    "seen": "Twelve pictures out of the film file, two cut-outs of them at full size, and every number of the look on 36 pictures. The dot stays in its place through all three cuts, as before. After the match cut the stepped lid of the processor is around it, the lens closes until the board is sharp, and the whole device with its folded housing and its bowed springs is in the last shot. The near view is the picture that the operator chose on 2027-01-01, within 1 of 255. The step of the lid mirrors the lamp as a line in front of the dot that is brighter than the dot. Nobody has watched it as a film, and nobody has heard its sound"
   }
 }

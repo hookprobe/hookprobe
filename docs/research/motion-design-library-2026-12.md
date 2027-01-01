@@ -328,6 +328,47 @@ the old device and the low wall it was 24 to 34 %.
 The match cut holds with the new board: the dot stands at 41.1 % and 63.3 % of the picture before the cut and at 41.1 % and 63.2 % after it, and has the same width. After
 the cut the camera stands a little higher than before it, so one sees a little more of the top of the dot.
 
+**The shapes of the photos (2027-01-01).** The board had the right measures and still read as a model: its parts were plain blocks. The maker's product photos show how the parts
+are shaped, and the drawing has no measure for that. So we read the shapes off the photos by eye, in a browser, and again downloaded nothing.
+
+| What the photos show | How it is built | Read by eye |
+|---|---|---|
+| The lid of the processor is stepped | a low flange, and a raised middle with round corners; the outer measures and the height stay | the middle stands 0.5 over the flange and begins 1.9 in |
+| The radio stands under a can | a frame, and on it a lid that is a little smaller | the lid stands 0.14 over the frame |
+| The housing of the network ports is folded | one sheet of 0.3 over the top, the sides and the back, with round folds, open to the outside | a fold of 0.55 |
+| Its springs bow up | per port two springs that rise out of cut-outs in the top, rooted behind | 1.6 wide, 1.15 high |
+| The housing of the USB ports is stamped | two tongues in its top, each with a slit on three sides, and a window in each side | a slit of 0.2, a window of 4.4 by 2.0 |
+| Every pin has a collar | 40 collars with a gap between them; the row is as long and as wide as the drawing says | a gap of 0.16 |
+| The small parts are mixed | a part that grows takes the room of its neighbours. Of the 241 parts that stand on the module then, 25 are large, 49 of middle size and 167 as small as before, and 70 of the small ones are black with tin ends | by one seed, so every drawing has the same parts |
+
+These numbers stand in `SEEN` of `film_board.py`, apart from `DRAWING`. The review measures the built scene as before: the board comes out 68.12 by 55.12, and both housings and the
+row of pins exact. What no photo shows is not made up: the back of the housing of the network ports stays plain, and the small
+socket for an aerial beside the radio is left out, because its place is not sure. The real collars are coloured; ours are black, because a film has one warm thing.
+
+The operator chose it from one still: a trial outside the repository that laid these shapes over the scene of `map-to-table`, beside the board as it was. Built into the generator,
+the near view of the device is the trial's picture point for point (no point differs by more than 1 of 255), and the last picture differs from it in two places that were meant:
+the collars reach the edge that the drawing gives, and the foot of the network housing is metal. The dot stands where it stood (it differs by 0.2 of 255 on average in the near
+view and by 0.9 in the last picture), and the pictures are as bright as before: 45.1 against 44.6 of 255 in the near view, 24.0 against 23.8 in the last picture.
+
+Two faults of the model came out on the way, and both were in the board of 2026-12-31. The wall between the two ports was as tall and as deep as the housing, so it lay in the
+faces of the housing and drew a line down its back. And the floor of the housing was as wide as the housing, so it lay in the side walls: two faces in one place, and the two
+drawings of the same picture disagreed there. Both stand inside the sheet now.
+
+Both films with the device were drawn again on 2027-01-01, and the rules of the look were asked while their pictures were there.
+
+| Film | Drawn | The rules of the look | The dot at the cuts |
+|---|---|---|---|
+| `map-to-table` | 300 pictures, 7.1 s each, 36 minutes | breaks none. Its strip is the one on file, within 1.5 of 255 | as before: its middle moves by 0.04 % of the picture's width at the match cut, its top by 0.2 % of the height |
+| `device-at-night` | 210 pictures, 7.4 s each, 26 minutes | breaks two: `depth` in its dark opening, as before, and now `subject` | on the same spot before and after the cut |
+
+One thing changed that no trial picture of `device-at-night` had shown. A round step mirrors the lamp behind as a line of cool light, and from the low camera of that film the
+line lies right in front of the dot. Just before the dot arrives it is the brightest part of the picture, 8.4 % of the picture's width from the watched place where the rule
+`subject` allows 8 %. After the cut it reads 255, and the dot, which was the brightest thing there with 239, is not any more. The same line is in the near shot of
+`map-to-table`, where it was in the still that the operator chose. `device-at-night` was proposed before and is proposed still.
+
+Looking at those pictures showed one more thing, which is older than the shapes: for a few pictures before the dot of `device-at-night` arrives, a dark point of about a dozen
+picture points stands where it will come. It is the dot before it is lit, and it is in the film of 2026-12-30 as well. It is not repaired here: that is a change of the film's own code.
+
 ### Thirteen rules, and what a program can check
 
 The operator asked for rules that give the look each time. A helper read fifteen lessons on cinematic pictures as text: the makers' words, not their pictures. We did not
