@@ -142,7 +142,8 @@ Labels in the picture, four words at most each:
 - **An event, and nothing else.** No limit and no hold can follow from this rule, however often it is raised (`rules.rs:slow_sweep_observe`). So the ring closes around the dot and
   no point stops. After the event the same device is not reported again for at least five minutes.
 - **A device of the house, and addresses on the internet.** A point that goes to another device at home is not counted here, and neither is somebody outside who tries the house.
-  As I read `rules.rs`, the count is of addresses of the old kind (IPv4) only: draw no long address, and say "internet addresses", as the claim does.
+  The count is of connections that a device tries to open (TCP) to addresses of the old kind (IPv4) only, and there is no count for IPv6 (the kernel side, 2026-12-31): draw no
+  long address, and say "internet addresses", as the claim does.
 - **Why a device does this** is not in the code. The film names no purpose and no kind of device, and the dot has no label.
 - **It can miss one, and it can be late.** The count has 256 places for all devices and ports together, and a place that is in use can make a newcomer wait. Two addresses can
   also fall on the same mark, so the event may come a few addresses after the thirty-second: the test allows up to four. The film never says that nothing goes unseen.
