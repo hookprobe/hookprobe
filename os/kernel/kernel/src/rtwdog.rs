@@ -124,6 +124,9 @@ fn hvc_pet() {
 /// calls; issues the hypercall at most once per second.
 #[inline]
 pub fn pet(now: u64, freq: u64) {
+    // long steps pet too, and nobody else writes out the console ring while they hold the loop
+    #[cfg(feature = "conring")]
+    arch_aarch64::console_defer::drain(32);
     let last = LAST_CALL.swap(now, Relaxed);
     let gap = now.wrapping_sub(last);
     if last != 0 && gap > MAX_GAP.load(Relaxed) {

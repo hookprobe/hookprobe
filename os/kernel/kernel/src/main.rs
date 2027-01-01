@@ -4868,6 +4868,10 @@ fn cm5_p10_probe() {
                         let crash_at = now() + 120 * freq;
                         #[cfg(feature = "wdtest")]
                         let hang_at = now() + 300 * freq;
+                        // From here on no message waits for the serial line: one that came just after the 5 s report stood still until the
+                        // report was out, and the radio and all traffic with it (metal 2027-01-01: 539 ms at the first network time).
+                        #[cfg(feature = "conring")]
+                        arch_aarch64::console_defer::begin();
                         loop {
                             rtwdog::pet(now(), freq);
                             #[cfg(feature = "ctdudect")]
@@ -5646,6 +5650,13 @@ fn cm5_p10_probe() {
                                         }
                                         if auth.ptk_set && auth.authorized {
                                             keyed += 1;
+                                            // A returning device asks for our address at once, often before its port is open: that
+                                            // question is lost and it asks again a full second later. So it is told the answer.
+                                            if let Some(ip) = dh.lease_for(&sta) {
+                                                let mut a = [0u8; 64];
+                                                let n = arch_aarch64::mgmtproto::arp_frame(&mut a, 2, &ap.bssid, &our_ip, &sta, &ip, &sta);
+                                                let _ = wifi_send!(&a[..n]);
+                                            }
                                             match cyw43::take_join_ms(&sta) {
                                                 Some((ms, sae)) => kprint!(" [P11-AP3] keyed + authorized — join took {} ms at the AP ({} first auth frame -> keyed); awaiting the client's DHCP\n", ms, if sae { "SAE" } else { "open-auth" }),
                                                 None => kprint!(" [P11-AP3] keyed + authorized — awaiting the client's DHCP\n"),
@@ -5837,17 +5848,10 @@ fn cm5_p10_probe() {
                                         }
                                     }
                                     if act == b'K' {
-                                        // Metal 2026-12-06 (1 h): a lease line printed directly while the status block was
-                                        // still in the console ring wrote the ring out first and held the loop 300-480 ms
-                                        // (3 of the hour's 5 long gaps). A lease is routine: it goes through the ring too.
-                                        #[cfg(feature = "conring")]
-                                        arch_aarch64::console_defer::begin();
                                         kprint!(" [P11-AP3] PASS — client {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} leased {}.{}.{}.{} (DORA {}/{}/{}/{}, leases={}, arp_replies={}) — WPA2 AP live\n",
                                             dh.client_mac[0], dh.client_mac[1], dh.client_mac[2], dh.client_mac[3], dh.client_mac[4], dh.client_mac[5],
                                             dh.leased_ip[0], dh.leased_ip[1], dh.leased_ip[2], dh.leased_ip[3],
                                             dh.discovers, dh.offers_tx, dh.requests, dh.acks_tx, dh.active(), dh.arp_replies);
-                                        #[cfg(feature = "conring")]
-                                        arch_aarch64::console_defer::end();
                                     } else if act == 0 && apcore::station_relay(frame, &dh, cyw43::now_secs(), &mut |f: &[u8]| lan_send!(f)) {
                                         // G10 station-to-station (discovery relay / IPv6 relay / proxy-ARP): G0 step 3c
                                         // L-02: an mDNS question for the device's own names is answered here (the relay above
@@ -6297,8 +6301,8 @@ fn cm5_p10_probe() {
                                                             kprint!(" [AP-NTP] wall clock set from {}.{}.{}.{} (step {} ms) — timestamps are now real time\n",
                                                                 wntp.server[0], wntp.server[1], wntp.server[2], wntp.server[3], step);
                                                             // keep the board RTC right for the next boot (register 0 only — HBoot enforces it)
-                                                            let rtc_ok = arch_aarch64::mailbox::set_rtc_time((ms / 1000) as u32);
-                                                            kprint!(" [RTC] board RTC {} from NTP\n", if rtc_ok { "set" } else { "NOT set (refused)" });
+                                                            let rtc_t = now(); let rtc_ok = arch_aarch64::mailbox::set_rtc_time((ms / 1000) as u32);
+                                                            kprint!(" [RTC] board RTC {} from NTP ({} ms)\n", if rtc_ok { "set" } else { "NOT set (refused)" }, (now() - rtc_t) * 1000 / freq);
                                                         }
                                                         None => kprint!(" [AP-NTP] reply refused: step larger than the re-sync bound\n"),
                                                     }
@@ -6508,11 +6512,10 @@ fn cm5_p10_probe() {
                                         #[cfg(feature = "conring")]
                                         {
                                             let (bytes, full) = arch_aarch64::console_defer::stats();
-                                            arch_aarch64::console_defer::begin();
                                             kprint!("   [CONSOLE] deferred: {} B through the ring since boot, ring full {}x (each a wait, should stay 0)\n", bytes, full);
                                         }
                                         {
-                                            beat_n += 1; #[cfg(feature = "wlstat")] wlstat::tick(now() / freq);
+                                            beat_n += 1; #[cfg(feature = "wpa3")] cyw43::ap_returning_parked(); #[cfg(feature = "wlstat")] wlstat::tick(now() / freq);
                                             // HookProbe Neuro: release timed-out DNS queries, close the UTC hour when it is over
                                             #[cfg(feature = "neuro")]
                                             {
@@ -6858,8 +6861,6 @@ fn cm5_p10_probe() {
                                                 nst.frag_fwd as u64, nst.out_frag_drop as u64,
                                             ]);
                                         }
-                                        #[cfg(feature = "conring")]
-                                        arch_aarch64::console_defer::end();
                                         last_beat = t;
                                     }
                                     #[cfg(not(feature = "idle-deep"))]
@@ -17106,6 +17107,7 @@ impl wifilive::WifiPort for MetalWifi {
 }
 
 fn load_policy_to<D: hal::BlockDev>(dev: &D, out: &mut hal::policy::Policy) -> Option<Result<(), hal::policy::PolicyErr>> {
+    unsafe { POLICY_STATE = (0, 0) }; // "none" until a source is found (also after a live revert to no policy)
     // ADR 0059 step 3: the HQCFG1 bundle in force (verified once by cfgd) carries the policy section
     if let Some(p) = crate::cfgd::section(crate::cfgbundle::KIND_POLICY) {
         let mut f = [0u8; hal::policy::POLICY_FILE_LEN];
