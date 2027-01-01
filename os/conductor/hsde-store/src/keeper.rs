@@ -21,7 +21,7 @@
 //! **When a chapter is sealed, the log begins a new page first,** and the time is taken then. So all that is left in the log came later, and the age of the next chapter
 //! is never too small. It is sealed after the next save.
 
-use crate::catalogue::{Catalogue, CatalogueError, Row, Shelf};
+use crate::catalogue::{Catalogue, CatalogueError, Change, Row, Shelf};
 use crate::chapter::{write_named, Body, Chapter, Loud, Note, Sealer};
 use crate::intake::{Intake, Many};
 use crate::log::{Entry, Log, LogError, Page, Saved, Store, PAGE, PER_PAGE};
@@ -257,7 +257,11 @@ impl<'t> Keeper<'t> {
             return self.seal(p, w);
         }
         if let Some(now) = wall.filter(|_| self.aged.is_none_or(|a| up.saturating_sub(a) >= HOUR)) {
-            let n = p.chapters.age(p.place, now, YEAR).map_err(Trouble::Chapters)?;
+            let change = Change::Age { now, most: YEAR };
+            if !p.chapters.ahead(p.place, &change, PIECE).map_err(Trouble::Chapters)? {
+                return Ok(Did::Worked);
+            }
+            let n = p.chapters.change(p.place, &change).map_err(Trouble::Chapters)?;
             self.aged = Some(up);
             if n > 0 {
                 // the log may still have them
@@ -365,16 +369,15 @@ impl<'t> Keeper<'t> {
             *to = (*chapter, w.round.new.get(from..*end).unwrap_or(&[]));
             (from, n) = (*end, n + 1);
         }
+        // of what is left, some may be older when this is not all
+        let now = self.goal.filter(|g| g.page == s.to).and_then(|g| g.wall);
+        let change = Change::Add { now, new: new.get(..n).unwrap_or(&[]) };
         // an alert that comes now is saved in between
-        let mut bytes: [(u16, &[u8]); 2 * TENANTS] = [(0, &[]); 2 * TENANTS];
-        bytes.iter_mut().zip(new.get(..n).unwrap_or(&[])).for_each(|(to, (c, b))| *to = (c.tenant, b));
-        if !p.chapters.ahead(p.place, bytes.get(..n).unwrap_or(&[]), PIECE).map_err(Trouble::Chapters)? {
+        if !p.chapters.ahead(p.place, &change, PIECE).map_err(Trouble::Chapters)? {
             self.sealing = Some(s);
             return Ok(Did::Worked);
         }
-        // of what is left, some may be older when this is not all
-        let now = self.goal.filter(|g| g.page == s.to).and_then(|g| g.wall);
-        let went = p.chapters.add(p.place, now, new.get(..n).unwrap_or(&[])).map_err(Trouble::Chapters)?;
+        let went = p.chapters.change(p.place, &change).map_err(Trouble::Chapters)?;
         p.log.hold(p.chapters.sealed());
         (self.full, self.most) = (false, self.most.saturating_add(self.most / 8 + 1));
         Ok(Did::Sealed { pages: s.to - s.from, went })

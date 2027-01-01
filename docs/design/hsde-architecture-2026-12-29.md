@@ -335,31 +335,31 @@ The kernel session asked what HSDE reads and what it erases at once. It reads **
 
 | Events in a chapter, at most | Memory | Disk for the year | Bytes an event | Largest single step writes | A round for one device: pages written | Done after |
 |---|---|---|---|---|---|---|
-| 4,096 | 2.5 MB | 211 MB | 17.1 | 75 pages | 286,169 | 51 hours |
-| 8,192 | 3.6 MB | 168 MB | 13.5 | 38 | 104,988 | 26 hours |
-| **16,384** | **4.9 MB** | **151 MB** | **12.2** | **20** | **57,680** | **13 hours** |
-| 65,536 | 14.4 MB | 126 MB | 10.2 | 17 | 37,696 | 3.5 hours |
+| 4,096 | 2.5 MB | 211 MB | 17.1 | 17 pages | 288,087 | 51 hours |
+| 8,192 | 3.6 MB | 168 MB | 13.5 | 17 | 105,358 | 26 hours |
+| **16,384** | **4.9 MB** | **151 MB** | **12.2** | **17** | **57,756** | **13 hours** |
+| 65,536 | 14.4 MB | 126 MB | 10.2 | 17 | 37,706 | 3.5 hours |
 
 - **For a home, 16,384 is the best of these.** The memory is for the chapters, the intake (1,024 slots) and the list of chapters. The log's ring (8,192 pages, 32 MB) comes on top on the disk. A ring of 1,024 pages needs 5% more disk for the chapters and works as well. Questions need their own memory, which is not in it.
 - **Smaller chapters are not cheaper:** the list of all chapters is written with each change, and with 4,096 events it is most of what a round writes.
 - **Saving is most of the writing:** 1.04 million pages of the log a year, 1,080 saves a day, against 50,000 pages for sealing. What the file system adds to each save is not in it (section 6).
-- **The largest step decides how long an alert can wait for its save.** A chapter is written 16 pages at a time, before anything leads to it, and an alert is saved in between (`Catalogue::ahead`). The largest step is then the list of chapters: 20 pages, about 0.1 s with 4 ms for a block on the eMMC (reckoned, not measured). Before, it was 69 pages. After a cut, names of pages that were written ahead are never used again.
+- **The largest step decides how long an alert can wait for its save.** Chapters, and since 2027-01-01 the list of all chapters too, are written 16 pages at a time, before anything leads to them, and an alert is saved in between (`Catalogue::ahead`). No step writes more than 17 pages, the last one being the head of the list: about 0.07 s with 4 ms for a block on the eMMC (reckoned, not measured). Before, it was up to 75 pages for one home and 97 for four. After a cut, names of pages that were written ahead are never used again.
 - **The cipher is no problem:** 46 s for all saves of a year on one core of a CM5, 12 s for sealing, 4 s for a round.
 - **All names of a year** (K-NIR's question about one address) are 10,655 of the 36,809 pages: 0.2 s for the cipher, without the disk.
-- **Stack:** saving, sealing, ageing and a round run on 40 KB, and not on 32 (Mac, release). The list of chapters used to be made on the stack, 0.7 MB for 4,096 chapters; `Catalogue::load` now fills one that lies elsewhere.
+- **Stack:** saving, sealing, ageing and a round run on 36 KB, and not on 32 (Mac, release). The list of chapters used to be made on the stack, 0.7 MB for 4,096 chapters; `Catalogue::load` now fills one that lies elsewhere.
 - *Not measured:* a CM5, a real disk, a real home's events.
 
 **Several homes on one device** (tenants; the same day, chapters of 16,384 events, a list with room for 8,192 chapters):
 
 | Homes | Events | Memory | Disk | Chapters | Largest single step writes | A round for one device: pages written | Done after |
 |---|---|---|---|---|---|---|---|
-| 2, each as large as the one above | 24.7 million in a year | 6.3 MB | 315 MB | 1,686 | 42 pages | 79,395 | 14 hours |
-| 4, each as large | 49.5 million in a year | 7.2 MB | 666 MB | 4,020 | 97 | 143,972 | 17 hours |
-| 8, each as large | 32.8 million in 121 days | 8.9 MB | 466 MB in that time | 3,296 | 80 | 55,242 | 7 hours |
-| 8, together as large as the one above | 12.4 million in a year | 8.9 MB | 169 MB | 816 | 21 | 8,298 | 2 hours |
+| 2, each as large as the one above | 24.7 million in a year | 6.3 MB | 315 MB | 1,686 | 17 pages | 79,477 | 14 hours |
+| 4, each as large | 49.5 million in a year | 7.2 MB | 666 MB | 4,020 | 17 | 144,260 | 17 hours |
+| 8, each as large | 32.8 million in 121 days | 8.9 MB | 466 MB in that time | 3,296 | 17 | 55,400 | 7 hours |
+| 8, together as large as the one above | 12.4 million in a year | 8.9 MB | 169 MB | 816 | 17 | 8,338 | 2 hours |
 
 - **A round only touches homes where somebody goes** (`Gone::any`): the chapters and the key of the others stay as they are.
-- **Eight full homes do not fit a year into 8,192 chapters** (reckoned from the 121 days: about 9,900). They need a longer list, and its pages are then the largest step: it is still written whole with each change. Splitting that too is not built.
+- **Eight full homes do not fit a year into 8,192 chapters** (reckoned from the 121 days: about 9,900). They need a longer list. It is still written whole with each change, but in pieces, so it costs pages and no longer a long step.
 - **Each home reads the whole log once more when it is sealed.** For eight full homes that is 134 s of the cipher for 121 days: little, but it grows with the square of the homes.
 - The chapters of all homes are made in one memory before they are written, so that has to have room for one of each.
 

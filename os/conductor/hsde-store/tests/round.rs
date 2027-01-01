@@ -501,6 +501,70 @@ fn go(l: &mut Life, tenants: &[u16], gone: &Goes) -> Step {
     }
 }
 
+/// A list that was written ahead before the keys changed has the older one: a round does not use it.
+#[test]
+fn nothing_from_before_it_is_used() {
+    for pages in [0, 1, 9] {
+        let mut l = weeks(5);
+        let gone = Goes::default();
+        let before = l.c.rows().to_vec();
+        l.c.ahead(&mut l.d, &Change::Renew, pages).unwrap();
+        l.round(&[1, 2], &gone).unwrap();
+        assert!(before.iter().all(|r| l.c.rows().contains(r)));
+        assert!(C::open(&mut l.d, 9_999, None).unwrap().rows() == l.c.rows(), "{pages}");
+    }
+}
+
+/// The same when somebody else uses it after the keys changed and before the round looks: the head is new then, and the list is not.
+#[test]
+fn an_old_list_under_a_new_head() {
+    let mut l = weeks(5);
+    l.seal(&Goes::default()).unwrap();
+    l.c.ahead(&mut l.d, &Change::Renew, 9).unwrap();
+    // no chapter is written anew, which would bring a new list
+    let mut round = Round::begin_for(&mut l.log, &mut l.d, &[1, 2], |_| false).unwrap();
+    l.c.renew(&mut l.d).unwrap();
+    to_its_end(&mut l, &mut round);
+    assert!(C::open(&mut l.d, 9_999, None).unwrap().rows() == l.c.rows());
+}
+
+/// A chapter that was written ahead before the keys changed, and is added after the round looked at all chapters: it has the newer key.
+#[test]
+fn a_chapter_from_before_it_is_added_late() {
+    let mut l = Life::new(3);
+    for _ in 0..3 {
+        l.events(60, &Goes::default());
+        l.save().unwrap();
+    }
+    let bytes = [7; 9_000];
+    let change = Change::Add { now: None, new: &[(Chapter { tenant: 1, sources: 2, from: 0, to: 1, first: None, end: Place::default(), loud: false }, &bytes)] };
+    while !l.c.ahead(&mut l.d, &change, 1).unwrap() {}
+    let mut round = Round::begin(&mut l.log, &mut l.d, &[1, 2]).unwrap();
+    assert_eq!(round.step(&mut l.c, &l.log, &mut l.d, &Goes::default(), &mut Room::new().memory()).unwrap(), Step::More);
+    l.c.change(&mut l.d, &change).unwrap();
+    l.log.hold(1);
+    to_its_end(&mut l, &mut round);
+    let row = l.c.rows()[0];
+    assert_eq!(l.c.read(&mut l.d, &row, &mut [0; 9_999]).unwrap(), bytes);
+}
+fn to_its_end(l: &mut Life, round: &mut Round) {
+    let (gone, mut m) = (Goes::default(), Room::new());
+    for n in 0.. {
+        match round.step(&mut l.c, &l.log, &mut l.d, &gone, &mut m.memory()).unwrap() {
+            Step::More => assert!(n < 9_999),
+            Step::Log => {
+                l.events(3, &gone);
+                l.save().unwrap();
+                // a new chapter only when that is needed: it brings a new list
+                if l.log.clear(&mut l.d, 99).unwrap() == 0 {
+                    l.seal(&gone).unwrap();
+                }
+            }
+            Step::Done => break,
+        }
+    }
+}
+
 /// A chapter becomes too old while it is written anew.
 #[test]
 fn it_goes_while_it_is_written() {

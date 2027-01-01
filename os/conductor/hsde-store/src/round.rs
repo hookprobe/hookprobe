@@ -21,7 +21,7 @@
 //!    The last page can be sealed after one more save, so on a machine where nothing happens a round waits for that.
 //! 5. Stop questions that are under way ([`crate::catalogue`]).
 
-use crate::catalogue::{Catalogue, CatalogueError, Row, Shelf};
+use crate::catalogue::{Catalogue, CatalogueError, Change, Row, Shelf};
 use crate::chapter::{write_named, Body, Note};
 use crate::log::{Entry, Got, Log, LogError, Page, Store, PAGE};
 use crate::named::{self, Named};
@@ -233,7 +233,7 @@ impl<'t> Round<'t> {
         Ok(())
     }
 
-    /// Look at one page, make one chapter anew, or write [`PIECE`] pages of it.
+    /// Look at one page, make one chapter anew, or write [`PIECE`] pages of it or of the list.
     pub fn step<P, K: Keys, const N: usize>(&mut self, c: &mut Catalogue<N>, log: &Log, place: &mut Sealed<P, K>, gone: &impl Gone, m: &mut Memory) -> Result<Step, Failed<P, K>>
     where
         P: Store + Shelf<Error = <P as Store>::Error>,
@@ -242,6 +242,10 @@ impl<'t> Round<'t> {
         self.wrote = false;
         match self.at {
             At::Chapters(after) => {
+                if after.is_none() {
+                    // it may have the older key, and would come to those that were looked at already
+                    c.begin_again();
+                }
                 let Some(row) = c.rows().iter().filter(|r| self.of.contains(&r.tenant) && after.is_none_or(|a| key(r) > a)).min_by_key(|r| key(r)).copied() else {
                     self.at = At::List;
                     return Ok(Step::More);
@@ -269,7 +273,7 @@ impl<'t> Round<'t> {
                 let new = m.new.get(..len).ok_or(RoundError::Room)?;
                 // it may have become too old meanwhile
                 if c.rows().contains(&row) {
-                    if !c.ahead(place, &[(row.tenant, new)], PIECE).map_err(RoundError::Catalogue)? {
+                    if !c.ahead(place, &Change::Replace { thing: row.thing, first, bytes: new }, PIECE).map_err(RoundError::Catalogue)? {
                         return Ok(Step::More);
                     }
                     c.replace(place, row.thing, first, new).map_err(RoundError::Catalogue)?;
@@ -278,8 +282,11 @@ impl<'t> Round<'t> {
                 self.at = At::Chapters(Some(key(&row)));
             }
             At::List => {
-                // its pages are always written together, the head last
-                if lies_old(place, 0, 0, None, &mut b)? {
+                // its first page is written first and the head last, so with the newer key on that page all of them have it
+                if lies_old(place, c.list(), 0, None, &mut b)? || lies_old(place, 0, 0, None, &mut b)? {
+                    if !c.ahead(place, &Change::Renew, PIECE).map_err(RoundError::Catalogue)? {
+                        return Ok(Step::More);
+                    }
                     c.renew(place).map_err(RoundError::Catalogue)?;
                 }
                 self.at = At::Log(0);
