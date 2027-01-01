@@ -53,15 +53,22 @@ const DetectApp: Component = () => {
   const [tab, setTab] = createSignal<Tab>('feed');
   const [sev, setSev] = createSignal<Sev>('all');
   const [tactic, setTactic] = createSignal<string | null>(null);
+  const [q, setQ] = createSignal('');
   onMount(() => { startDetectLive(); startInvestigateLive(); void readDevices(); });
   // A device that joined after the page was opened has no row yet, so the device list follows the detections.
   devicesFollow(() => detections()[0]?.id, () => detectStatus() === 'live');
 
   const sample = () => healthChecked() && !substrate();
   const rows = (): DetectionRow[] => (sample() ? SAMPLE : detections());
+  const needle = () => q().trim().toLowerCase();
+  /** Title, addresses, who it is about as the card says it, and the rule number (a sample row has none). */
+  const holds = (d: DetectionRow, text: string) =>
+    [d.rule_msg, sample() ? d.src_ip : detectionSource(devices(), d), d.dst_ip, d.rule_id ? String(d.rule_id) : '']
+      .some((v) => v.toLowerCase().includes(text));
   const shown = createMemo(() => rows()
     .filter((d) => sev() === 'all' || severityLabel(d.severity) === sev())
     .filter((d) => !tactic() || mitreTactic(d.mitre) === tactic())
+    .filter((d) => !needle() || holds(d, needle()))
     .sort((a, b) => b.ts - a.ts));
   /** The cards drawn, each under its detection's id. The list is read again with every new detection (`detectLive.ts`);
    *  keyed, a card stays and only its text changes, so a focused link keeps the keyboard and a half-given answer to
@@ -113,11 +120,17 @@ const DetectApp: Component = () => {
             </Show>
           </div>
 
+          <label class="l0-card-sub" style={{ display: 'flex', 'flex-direction': 'column', gap: 'var(--hp-space-4)' }}>
+            Filter
+            <input value={q()} onInput={(e) => setQ(e.currentTarget.value)} placeholder="title, address, device name or rule number"
+              style={{ font: 'inherit', 'min-height': 'var(--hp-size-target-min)', padding: '0 var(--hp-space-12)', background: 'var(--hp-color-surface-raised)', color: 'var(--hp-color-text-primary)', border: '1px solid var(--hp-color-border-default)', 'border-radius': 'var(--hp-radius-md)' }} />
+          </label>
+
           <Show when={sample() || detectStatus() !== 'error'} fallback={
             <div class="pcard"><p>Detections are not available right now.</p><p class="pcard-note">{detectError()}</p></div>
           }>
             <Show when={shown().length > 0} fallback={
-              <p class="l0-muted">{!sample() && detectStatus() === 'loading' ? 'Loading detections…' : 'No detections match. That is good news.'}</p>
+              <p class="l0-muted">{!sample() && detectStatus() === 'loading' ? 'Loading detections…' : needle() && rows().length > 0 ? 'No detection matches.' : 'No detections match. That is good news.'}</p>
             }>
               <div class="bento" role="list" aria-label="Detections">
                 <For each={cardKeys()}>{(key) => (

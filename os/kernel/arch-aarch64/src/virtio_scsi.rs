@@ -236,6 +236,10 @@ impl VirtioScsi {
         self.disk.open_writes(part)
     }
     #[cfg(any(feature = "p15-write", feature = "vscsi-write"))]
+    pub fn close_writes(&mut self) {
+        self.disk.close_writes()
+    }
+    #[cfg(any(feature = "p15-write", feature = "vscsi-write"))]
     pub fn write(&mut self, lba: u64, data: &[u8]) -> Result<(), BlockErr> {
         self.disk.write(lba, data)
     }

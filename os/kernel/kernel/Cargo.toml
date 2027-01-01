@@ -272,7 +272,7 @@ fwfiles = ["arch-aarch64/fwfiles"]
 cloud = ["arch-aarch64/gicv3", "arch-aarch64/pci", "arch-aarch64/smccc", "arch-aarch64/vscsi-write", "arch-aarch64/uart-rx", "dep:heqk-rootsecret", "dep:heqk-certreq"]
 # QEMU gate (tools/oci-a1/disk-gate.sh), never shipped: the cloud disk is written, flushed and read again after a restart,
 # in a partition of a type that only the gate's own disk has.
-scsigate = ["cloud", "vmgate", "arch-aarch64/p15-write"]
+scsigate = ["cloud", "vmgate", "arch-aarch64/p15-write", "hal/pagestore"]
 # QEMU gates, never shipped: QEMU's machine has no random numbers for its guest, so the root secret is made from the clock.
 vmgate = ["cloud"]
 # ADR 0060 amendment S0a + its [P-smp-boot] QEMU gate: core 0 starts cores 1..n over PSCI HVC; each comes up at

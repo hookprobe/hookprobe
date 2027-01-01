@@ -138,6 +138,17 @@ by mistake would otherwise get a new secret, and the machine a new identity.
 - **When heqk looks for disks:** at the start, where it waits up to 10 s if there is no second disk at all, and on the owner's word. Never on a timer: a disk that does not answer costs 20 s
   and ends the controller, for both disks.
 
+**Two places for the pages of a website** (software factory and kernel session, 2027-01-01; `hal::pagestore`). In the partition for programs, its first 64 MiB stay for installed programs (ADR 0095);
+behind them lie a table and two halves of 32 MiB.
+
+- A new package goes into the half that is not served, in pieces and hashed on the way. Then the disk is told to keep it, it is read back and hashed again, its signature is checked, and only then
+  does the table name it. One sector decides, so a power cut leaves the old pages or the new ones.
+- Visitors on their way keep the package they began with. The next update waits until nobody reads from the half that it needs.
+- The package before stays as the way back until the new one has proved itself (`worked`). From then on nothing older goes in or comes back: to return to older pages, sign them again with a higher number.
+- At each start the whole package is checked. After that pages are read from the disk without another check, so damage that comes later is served as it is.
+- One partition at most is open for writing, and only while something is written there. Before, the one with the secret stayed open.
+- Not built with it: who may sign pages, the way a package reaches the machine, and the server that gives the pages to visitors.
+
 **Open, for the kernel session:**
 
 1. **A disk that is attached while heqk reads or writes: not tested.** QEMU 8.2.2 cannot show it: it hangs in its own `device_add` while the machine runs and hands on no request. heqk waits
