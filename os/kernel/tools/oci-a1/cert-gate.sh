@@ -514,7 +514,7 @@ m.stop()
 
 m = Machine(3)
 m.until(r"Mission Control serving on")
-m.send("certificate next.example.org site.example.org\n")
+m.send("certificate next.example.org *.example.org\n")
 text, two = sign(m.until(REQUEST).group(1), "two.crt")
 m.send(text)
 m.until(r"\[CERT\] taken and kept")
