@@ -370,6 +370,11 @@ impl<B: Bus> Disk<B> {
         true
     }
 
+    /// No partition is open any more. What was written still needs a [`Disk::flush`].
+    pub fn close_writes(&mut self) {
+        self.window = None;
+    }
+
     /// Give an empty disk the table of a data disk (ADR 0097 A1). It looks for itself whether the disk is empty; one where the
     /// power went in the middle is finished with the seed that stands there, not with this one. No partition is open afterwards.
     pub fn lay_out(&mut self, seed: [u8; 16]) -> Result<(), &'static str> {
