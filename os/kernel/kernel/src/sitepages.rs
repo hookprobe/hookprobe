@@ -90,13 +90,20 @@ pub fn proven<'f, M: Medium + ?Sized>(m: &M, c: &Checked, front: &'f mut [u8], r
     }
 }
 
+/// The public halves of the key that `build.rs` makes for the gate.
+#[cfg(feature = "scsigate")]
+mod test_key {
+    use super::Pair;
+    include!(concat!(env!("OUT_DIR"), "/pages/key.rs"));
+}
+
 /// `[P-pages-signed]` (feature `scsigate`, QEMU gate only), on a disk in memory: a signed website is taken and read back, the next
 /// one takes its place, and nothing else gets in. The key is made for this build (`build.rs`); no machine knows it.
 #[cfg(feature = "scsigate")]
 pub fn gate() -> bool {
     use hal::pagestore::{Store, HALF, HEAD};
     use hal::BlockErr;
-    include!(concat!(env!("OUT_DIR"), "/pages/key.rs"));
+    use test_key::TEST_KEY;
     static ONE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pages/one"));
     static TWO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pages/two"));
     /// Signed with another key.

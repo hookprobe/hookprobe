@@ -1158,7 +1158,7 @@ fn gen_signed_pages(kdir: &str, out_dir: &str) {
         assert!(signer().arg("pages").arg(dir.join(key)).arg(&package).arg(dir.join(name)).status().is_ok_and(|s| s.success()), "heqk-sign pages FAILED");
     }
     let half = |name: &str| std::fs::read(dir.join("key").join(name)).expect("read a public key");
-    std::fs::write(dir.join("key.rs"), format!("const TEST_KEY: Pair = Pair {{ ed: {:?}, slh: {:?} }};\n", half("ed25519.pk"), half("slhdsa.pk"))).expect("write key.rs");
+    std::fs::write(dir.join("key.rs"), format!("pub const TEST_KEY: Pair = Pair {{ ed: {:?}, slh: {:?} }};\n", half("ed25519.pk"), half("slhdsa.pk"))).expect("write key.rs");
 }
 
 /// ADR 0095 (bench `apps`): the test program in the packages of [P-app-host], signed with the boot key pair.
