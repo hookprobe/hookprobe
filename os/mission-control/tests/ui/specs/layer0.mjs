@@ -7,7 +7,7 @@ export default async function (t) {
   await go('/');
   // the first look after the first page load: on a busy runner 900 ms were not enough once (#3382)
   ok(await seen(page.locator('.home-verdict h1')), 'home: verdict');
-  ok(/Nothing to approve|need your review/.test(await page.locator('.needs-msg').textContent()), 'home: needs-msg wording (read by mc-e2e)');
+  ok(/Nothing to approve|needs? your review/.test(await page.locator('.needs-msg').textContent()), 'home: needs-msg wording (read by mc-e2e)');
   await page.click('text=What happened today'); await page.waitForTimeout(300);
   ok(await vis(page.locator('.drawer >> .l0-ev')), 'home: today drawer lists events');
   await page.keyboard.press('Escape'); await page.waitForTimeout(200);

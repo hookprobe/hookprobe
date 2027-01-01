@@ -8,13 +8,13 @@ export default async function (t) {
 
   await go('/investigate/incident/?id=INC-0142', 1500);
   const opened = hm((await page.locator('.pro-sub').innerText()).split('opened')[1] ?? '');
-  const isolatedStep = hm(await page.locator('.story-step', { hasText: 'Isolated automatically' }).locator('.story-meta').innerText());
+  const lastStep = hm(await page.locator('.story-step', { hasText: 'Local scanning detected' }).locator('.story-meta').innerText());
 
   await go('/mission', 1500);
   const missionRow = page.locator('.prow', { hasText: 'Kitchen camera contacted malware host' });
   const missionRaw = await missionRow.innerText();
   const mission = hm(missionRaw);
-  const tl = hm(await page.locator('.aitl-item', { hasText: 'Kitchen camera isolated' }).locator('.aitl-when').innerText());
+  const tl = hm(await page.locator('.aitl-item', { hasText: 'Kitchen camera contacted a malware host' }).locator('.aitl-when').innerText());
 
   await go('/investigate/queue', 1500);
   const queueRaw = await page.locator('.inv-q-item', { hasText: 'Kitchen camera' }).locator('.inv-q-time').innerText();
@@ -25,8 +25,8 @@ export default async function (t) {
   const nowMin = await page.evaluate(() => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); });
   const yesterday = !!opened && mins(opened) > nowMin + 1;
   const same = (x, raw) => x === opened || (yesterday && x === '' && /yesterday/i.test(raw));
-  ok(opened && [isolatedStep, tl].every((x) => x === opened) && same(mission, missionRaw) && same(queue, queueRaw),
-    `the camera incident has one time everywhere (incident ${opened}, step ${isolatedStep}, Mission ${mission || missionRaw.trim().split('\n').pop()}, timeline ${tl}, queue ${queue || queueRaw.trim()}${yesterday ? '; it was yesterday' : ''})`);
+  ok(opened && [lastStep, tl].every((x) => x === opened) && same(mission, missionRaw) && same(queue, queueRaw),
+    `the camera incident has one time everywhere (incident ${opened}, step ${lastStep}, Mission ${mission || missionRaw.trim().split('\n').pop()}, timeline ${tl}, queue ${queue || queueRaw.trim()}${yesterday ? '; it was yesterday' : ''})`);
 
   // nothing in the sample timeline is later than now
   await go('/mission', 1200);

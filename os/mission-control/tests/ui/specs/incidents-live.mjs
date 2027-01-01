@@ -39,14 +39,14 @@ export default async function (t) {
 
   // The device answers, but its incident list does not come.
   await go('/', 1500);
-  ok(!(await vis(page.locator('text=Nothing needs you right now'))) && !(await vis(page.locator('text=Everything detected today was handled'))), 'Home: no good news while the incidents could not be read');
+  ok(!(await vis(page.locator('text=Nothing needs you right now'))) && !(await vis(page.locator('text=Everything detected is in the timeline'))), 'Home: no good news while the incidents could not be read');
   ok(await vis(page.locator('text=The device did not send its incidents')), 'Home: says that the device did not send them');
   st.incidents = [];
   ok(await seen(page.locator('text=Nothing needs you right now'), 9000), 'Home: reads them again by itself, and then says that nothing needs you');
 
   // A new incident, with the page left open.
   st.incidents = [inc(A)];
-  ok(await seen(page.locator('text=1 incident need your review'), 9000), 'Home: a new incident appears while the page is open');
+  ok(await seen(page.locator('text=1 incident needs your review'), 9000), 'Home: a new incident appears while the page is open');
   ok(/1 open/.test(await bell()), 'the bell counts it');
 
   // Acknowledge it.
@@ -58,7 +58,7 @@ export default async function (t) {
   await go('/', 1500);
   ok(await vis(page.locator('text=Nothing needs you right now')) && !(await vis(page.locator('text=protective action'))), 'Home: nothing to look at, and an acknowledgement is no protective action');
   st.incidents = [inc(A, { status: 'acknowledged', ts: T0 + 7200 })];
-  ok(await seen(page.locator('text=1 incident need your review'), 9000), 'Home: the same source still active two hours later asks again');
+  ok(await seen(page.locator('text=1 incident needs your review'), 9000), 'Home: the same source still active two hours later asks again');
 
   // Two incidents, the first one slow to answer.
   st.incidents = [inc(A), inc(B, { ts: T0 - 60 })]; st.slow = { [A]: 1500 };

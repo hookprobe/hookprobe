@@ -45,12 +45,12 @@ export function demos(now: number): Demo[] {
       doc: {
         format: 'hookprobe.path/1', id: 'demo:trace:2', mode: 'demo', title: 'Isolated camera tries again', proto: 'tcp', source: '10.66.0.42:49210', destination: '198.51.100.23:443',
         nodes: [device('10.66.0.42', 'Kitchen camera'), gw,
-          { id: 'rule', kind: 'check', title: 'Isolated for 1 hour', sub: 'Rule 1200113', group: 'gateway', stop: 'blocked', severity: 'high', facts: [['Decision', 'Quarantined: the device was cut off'], ['Severity', 'High'], ['Rule', '1200113 · local scanning'], ['Heading for', '198.51.100.23:443']] }],
+          { id: 'rule', kind: 'check', title: 'Isolated for 1 hour', sub: 'By you', group: 'gateway', stop: 'blocked', severity: 'high', facts: [['Decision', 'Isolated by you: the device was cut off'], ['Severity', 'High'], ['Reason', 'It tried to connect to 6 other devices'], ['Heading for', '198.51.100.23:443']] }],
         events: [
           ev('201', b, 'ip:10.66.0.42', 'gw', 'sent to', 'observed', 'Detection record', 'The gateway received the packet from the camera.'),
-          ev('202', b + 0.001, 'gw', 'rule', 'stopped by', 'observed', 'Detection record', 'The camera is isolated after it scanned the network, so the packet was not passed on.'),
+          ev('202', b + 0.001, 'gw', 'rule', 'stopped by', 'observed', 'Detection record', 'You isolated the camera after it tried other devices, so the packet was not passed on.'),
         ],
-        related: [{ id: 'demo:det:7', label: 'Local scanning detected', ts: now - 62, evidence: 'observed', why: 'The detection that started the isolation.' }],
+        related: [{ id: 'demo:det:7', label: 'Local scanning detected', ts: now - 62, evidence: 'observed', why: 'The detection that made you isolate it.' }],
         incidentId: 'INC-0142',
         note: 'The packet was heading for 198.51.100.23:443. It was not passed on, so nothing is drawn after the decision.',
       },

@@ -32,7 +32,8 @@ import RevokeAllPlan from './RevokeAllPlan';
 import PlanDiff from './PlanDiff';
 
 type Tab = 'rules' | 'enforcement' | 'policies';
-const STATE: Record<string, string> = { watching: 'Watching', rate_limited: 'Rate-limited', quarantined: 'Quarantined' };
+/** 50 and 100 ports (`ratelimit.rs`): the device drops the attempts of a source in either state, so both say the same. */
+const STATE: Record<string, string> = { rate_limited: 'Held back', quarantined: 'Held back' };
 
 const SAMPLE_RULES = [
   { seq: 1, kind: 'shield_block', target: 'bad-site.example', value: 'block', effective: true, shadowed_by: null },
@@ -59,8 +60,10 @@ const ProtectApp: Component = () => {
   const sample = () => healthChecked() && !substrate();
   const rules = () => (sample() ? SAMPLE_RULES : ownerRules()?.rules ?? []);
   const sources = () => (sample()
-    ? [{ ip: '203.0.113.9', state: 'rate_limited' as const, reason: 'port scan', distinct_ports: 41, established: 0, expires_in_s: 540 }]
-    : enforcement()?.sources ?? []);
+    ? [{ ip: '203.0.113.9', state: 'rate_limited' as const, reason: 'port scan', distinct_ports: 64, established: 0, expires_in_s: 8 }]
+    : (enforcement()?.sources ?? []).filter((s) => s.state !== 'watching'));
+  /** Every source with an answered connection in the last seconds stands in the device's list: counted for the scan rule, and nothing more. */
+  const counted = () => (sample() ? 0 : enforcement()?.sources.filter((s) => s.state === 'watching').length ?? 0);
   const active = () => (sample()
     ? [{ id: 1, kind: 'isolate', target: 'Kitchen camera', expires_in_s: CAMERA.isolationLeft }]
     : protectiveActions());
@@ -138,9 +141,10 @@ const ProtectApp: Component = () => {
               <p class="l0-label">Sources of a port scan · {sources().length}</p>
               <Show when={sources().length > 0} fallback={<p class="pcard-note">None now.</p>}>
                 <For each={sources()}>{(s) => (
-                  <span class="prow"><span>{s.ip} · {s.reason} ({s.distinct_ports} ports)</span><span>{STATE[s.state] ?? s.state} · {Math.ceil(s.expires_in_s / 60)} min</span></span>
+                  <span class="prow"><span>{s.ip} · {s.reason} ({s.distinct_ports} ports)</span><span>{STATE[s.state] ?? s.state} · {s.expires_in_s < 60 ? `${s.expires_in_s} s` : `${Math.ceil(s.expires_in_s / 60)} min`}</span></span>
                 )}</For>
               </Show>
+              <Show when={counted() > 0}><p class="pcard-note">{counted() === 1 ? '1 other address is' : `${counted()} other addresses are`} only counted for this rule. Nothing is done to {counted() === 1 ? 'it' : 'them'}.</p></Show>
               <p class="pcard-note">Every entry reverts on its own; nothing here needs to be undone by hand. The device also limits a source that opens too many connections at once, and holds back the busiest source when it runs short of computing power. This list does not show those.</p>
             </section>
             <section class="pcard span-6" aria-label="Actions in force">

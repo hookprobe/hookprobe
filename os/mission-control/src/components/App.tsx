@@ -118,8 +118,8 @@ const App: Component = () => {
         {/* Same wording as before: the browser gate reads it. */}
         <p class="needs-msg">
           {!known() ? notKnown() : open() === 0
-            ? 'Nothing to approve. Everything detected today was handled automatically.'
-            : `${open()} incident${open() !== 1 ? 's' : ''} need your review.`}
+            ? 'Nothing to approve. Everything detected is in the timeline.'
+            : `${open()} incident${open() !== 1 ? 's need' : ' needs'} your review.`}
         </p>
         <p class="l0-card-sub">
           {handled().length > 0
@@ -209,15 +209,15 @@ const App: Component = () => {
         footer={<a class="hp-btn hp-btn--primary" href="/investigate/queue">Open the full story</a>}>
         <Show when={!sampleMode()} fallback={
           <>
-            <p class="l0-label">Kitchen camera isolated</p>
-            <p>It started contacting a known malware host and scanning other devices on your network.</p>
+            <p class="l0-label">Kitchen camera: you isolated it for 1 hour</p>
+            <p>It contacted a known malware host and tried to connect to other devices on your network. HookProbe reported both and blocked nothing.</p>
             <div>
               <p class="l0-label">Confidence</p>
               <div class="l0-meter"><span class="l0-meter-track"><span class="l0-meter-fill" style={{ width: '94%' }} /></span><span class="l0-num">94%</span></div>
             </div>
             <a class="l0-link-row" href="/investigate/queue">DNS lookups to a blocklisted domain →</a>
             <a class="l0-link-row" href="/investigate/queue">Connection attempts to 6 local devices →</a>
-            <p class="l0-muted" style={{ 'font-size': '12px' }}>Decided by AEGIS · local rules · sample data</p>
+            <p class="l0-muted" style={{ 'font-size': '12px' }}>Found by local rules · sample data</p>
           </>
         }>
           <div>

@@ -68,6 +68,9 @@ export async function revokeAction(a: ActiveAction): Promise<string> {
   return r.ok ? `Ended ${a.kind.replace('_', ' ')} on ${a.target}.` : refusal(r);
 }
 
+/** What a hold does, and why it is not offered for a source without an IPv4 address (`actionapi.rs` refuses it: "target"). */
+export const HOLD_MEANS = 'Hold internet traffic from and to this address for 1 hour (ends by itself). Traffic between two devices in your network goes on.';
+export const NO_HOLD_IPV6 = 'This source uses IPv6. The device can hold IPv4 addresses only.';
 /** What an isolation does (`devpolicy.rs`: quarantine until it ends), said before it is approved: a tooltip is not there on a phone. */
 export const ISOLATE_MEANS = 'It stops the internet for this device, and its traffic to your other devices as far as that passes HookProbe. If it is the device that you are using now, you lose Mission Control on it until then. ';
 

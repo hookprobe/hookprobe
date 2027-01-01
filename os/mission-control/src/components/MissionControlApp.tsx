@@ -73,7 +73,7 @@ const MissionControlApp: Component = () => {
   const openInc = toReview;
   const incKnown = () => sample() || queueKnown();
   const SAMPLE_INC = [
-    { id: 's1', priority: 'HIGH', title: 'Kitchen camera contacted malware host', when: sampleWhen(CAMERA.isolated) },
+    { id: 's1', priority: 'HIGH', title: 'Kitchen camera contacted malware host', when: sampleWhen(CAMERA.scan) },
     { id: 's2', priority: 'MEDIUM', title: 'Brute force on admin page', when: sampleWhen(SAMPLE_AT.bruteForce) },
     { id: 's3', priority: 'LOW', title: 'New unknown device', when: sampleWhen(SAMPLE_AT.unknownDevice) },
   ];
@@ -156,7 +156,7 @@ const MissionControlApp: Component = () => {
               )}</For>
             </Show>
             <span class="pcard-note">
-              {sample() ? '3 escalated · 20 fixed on its own · avg confidence 91%'
+              {sample() ? '3 need your review · 20 recorded · avg confidence 91%'
                 : !incKnown() ? 'Checking for incidents…' : `${openInc().length} open incident${openInc().length === 1 ? '' : 's'} · ${actions().length} protective action${actions().length === 1 ? '' : 's'} in force`}
             </span>
           </button>
@@ -202,7 +202,7 @@ const MissionControlApp: Component = () => {
                 <For each={audit()}>{(a) => <span class="prow"><span>{a.kind.replace('_', ' ')} · {a.target}</span><span>why: {a.reason}</span></span>}</For>
               </Show>
             }>
-              <span class="prow"><span>Isolated Kitchen camera</span><span>why →</span></span>
+              <span class="prow"><span>Isolated Kitchen camera (you approved)</span><span>why →</span></span>
               <span class="prow"><span>Blocked 38 login attempts</span><span>why →</span></span>
               <span class="prow"><span>Moved guest phone to Guests (you approved)</span><span>why →</span></span>
             </Show>

@@ -238,6 +238,11 @@ const ShieldLive: Component<{ d: DnsLive }> = (props) => {
               {' · '}lists {l().block_file === 'loaded' ? (l().signed ? `signed by your operator key (generation ${l().generation})` : 'unsigned (standalone)') : l().block_file === 'refused' ? `REFUSED (${l().refused}) — not loaded` : 'none loaded'}
               {' · '}encrypted DNS {props.d.policy.encrypted_dns === 'block' ? 'refused' : 'allowed'} · Private Relay {props.d.policy.private_relay === 'block' ? 'blocked' : 'reported'}
             </div>
+            <Show when={l().truncated > 0}>
+              <div class="shield-statline">
+                Your lists are longer than this device can hold: {l().truncated === 1 ? '1 name was' : `${l().truncated.toLocaleString()} names were`} left out.
+              </div>
+            </Show>
             <div class="shield-statline">
               Protection settings (block / allow lists, encrypted-DNS and Private Relay policy) come from the files signed with your
               operator key — change them by re-signing. For a temporary exception use "Allow 1 h" on a blocked query below; it expires by itself.
@@ -367,8 +372,8 @@ const ShieldLive: Component<{ d: DnsLive }> = (props) => {
       </Panel>
 
       <div class="shield-scope-note">
-        Lists are set when the device is flashed (BLOCK.TXT / ALLOW.TXT, signed with your operator key). The query log stays on
-        this device, in memory only, and holds the last 256 lookups.
+        The lists (BLOCK.TXT / ALLOW.TXT) are signed. They come with the image or by upload. The query log stays on this device,
+        in memory only. It holds the last 256 lookups, and this page shows the newest 100.
       </div>
     </div>
   );
