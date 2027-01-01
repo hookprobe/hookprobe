@@ -2,7 +2,7 @@
  "id": "camera-access",
  "name": "Give a camera only what it needs",
  "small": true,
- "state": "approved",
+ "state": "proposed",
  "seconds": 15,
  "fps": 30,
  "poster": 6.0,
