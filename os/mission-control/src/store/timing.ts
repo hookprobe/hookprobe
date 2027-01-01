@@ -28,3 +28,7 @@ export function newestOnly(): () => () => boolean {
   let n = 0;
   return () => { const my = ++n; return () => my === n; };
 }
+
+/** Before 2020 = the device clock is not set yet (heqk counts from boot until NTP syncs). */
+const UNSYNCED_BEFORE = 1577836800;
+export const isUnsynced = (ts: number) => ts < UNSYNCED_BEFORE;

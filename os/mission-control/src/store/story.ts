@@ -13,6 +13,7 @@ import { substrate } from './mock';
 import { CAMERA, SAMPLE_AT } from './sampleClock';
 import { healthChecked } from './health';
 import { incidentHref } from './routes';
+import { isUnsynced } from './timing';
 
 export type StoryCat = 'Security' | 'Devices' | 'Shield' | 'Network';
 export interface StoryEvent { ts: number; cat: StoryCat; title: string; sub: string; href: string; id: string }
@@ -68,9 +69,7 @@ function sample(): StoryEvent[] {
 
 export const storyEvents = (): StoryEvent[] => (storySource() === 'sample' ? sample() : live());
 
-/** Before 2020 = the device clock is not set yet (heqk counts from boot until NTP syncs). */
-const UNSYNCED_BEFORE = 1577836800;
-export const isUnsynced = (ts: number) => ts < UNSYNCED_BEFORE;
+export { isUnsynced };
 
 /** Local-midnight epoch seconds for `ts`'s day (0 for every unsynced timestamp: one group). */
 export function dayKey(ts: number): number {

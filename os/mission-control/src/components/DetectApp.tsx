@@ -21,6 +21,7 @@ import { incidentHref, traceHref } from '../store/routes';
 import { detectionSource } from '../store/deviceNames';
 import { devices, devicesFollow, readDevices } from '../store/obsLive';
 import { byKey, sameJson } from '../store/rowKeys';
+import OwnerAnswers from './OwnerAnswers';
 import OwnerLabel from './OwnerLabel';
 import AppShell from './AppShell';
 import Icon from './Icon';
@@ -194,6 +195,7 @@ const DetectApp: Component = () => {
               <a class="hp-btn" href="/admin/identity">Upload a signed rule pack</a>
             </aside>
           </div>
+          <OwnerAnswers />
         </Show>
 
         <Show when={tab() === 'mitre'}>

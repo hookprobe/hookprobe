@@ -531,7 +531,7 @@ the kernel's side.
   loading is accepted only before the first label or outcome of a run, so it cannot put an old label over
   what the owner has said since. **Not built, HomePods':** storing the 8 KiB where nothing else can write
   and loading it at start. Until then a restart of the server forgets the labels.
-- **Not built, open:** the export the owner starts.
+- **The export the owner starts** is built since 2027-01-01 (A6.3c).
 - **Mission Control's control is built (#2923, #2934):** "Was this right?" on the incident view, two taps,
   three verdicts and five reasons, no text box, shown only where the device states `graph_labels`.
   Seen on a CM5 on 2026-12-30, on an incident and on a detection (#3343).
@@ -892,7 +892,7 @@ It is the graph as described here, observe only; no new kinds of edges, and not 
 | The QUIC tap is not in the shipping image | A name over HTTP/3 is `Inferred` from the DNS answer, never said by the connection | HomePods, with check 3 |
 | Wired devices are not in the feed; `explain` takes IPv4 destinations only | For them "Network history" says that nothing is kept | HomePods |
 | `CMD_OUTCOME` has no sender (A3) | The learning record holds the owner's answers and not what happened after an action | HomePods |
-| The owner's export of the learning record (A3) | Not built, and it has no route | K-NIR and HomePods, when the operator wants it |
+| Answers about detections that the device no longer lists | The record keeps 512 answers and the device lists at most 256 detections. An older answer is kept, and nothing says any more which rule it was about, so the owner's file (below) leaves it out. It would need the rule's number beside the answer | K-NIR and HomePods, when it matters |
 | After a restart the graph is empty | Up to 7 days of history are gone. The refill works on the host against the real store (A6.5) and waits for the store on the device | Conductor, HomePods |
 
 **Closed on 2027-01-01, seen on a device** (HomePods, #1815: CM5, Chromium, signed in with the owner key, an image of `main` 641ebbee4 with two small kernel changes). The evidence file comes with the final image:
@@ -914,6 +914,8 @@ It is the graph as described here, observe only; no new kinds of edges, and not 
 A call may take 5,000 µs; the worst one takes 8 % of that. No fault and no timeout. *Not in it:* a real week. The clock was moved, the code is the one that a week would run. The image was `main` with open kernel changes and the bench feature `graphtab`, not the shipping image.
 
 **An `Inferred` edge raises no alert** (D10; HomePods, 2027-01-01, on `main` with #3477). `[P-graph]` in QEMU walks, explains and looks up such an edge, and the ring that every detection passes through has neither gained nor lost an entry. That no verdict changes is covered by the check of the sources (below) and not by this row.
+
+**The owner's export of the learning record** (D6, A3; K-NIR, 2027-01-01). Under Detect, Rules, the card "Your answers" counts right, false alarm and not sure for each rule, the rule with the most false alarms first, and saves the answers as a file. It reads the two lists that carry the answers already, so the kernel needed no change. Nothing is read before the button is pressed and nothing is sent anywhere. **The file holds no address and no device's name:** the rule, its severity and confidence, the answer, the reason and two times. An incident's title names its source, and that part is cut off. No rule changes by it. Tested in a browser against a simulated device, **not seen on a device.**
 
 **Closed by K-NIR on 2026-12-30:**
 - **"Only observes" is checked on every pull request** (`tools/ci/graph_observe_check.py`, gate g0, under a second). It holds two lists against the kernel's sources: what the graph's
