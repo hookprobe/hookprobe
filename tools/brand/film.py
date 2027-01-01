@@ -488,7 +488,7 @@ def screen(a):
     site, b = film_page.Site(a.site or os.path.join(root, page["site"]), film_page.answers(root, page)), Browser(browser, page["size"], page["scale"])
     try:
         film_page.ready(b, page)
-        states = film_screen.act(b, page, film, work, site.url)
+        states = film_screen.act(b, page, film, work, site)
     finally:
         b.close()
         site.close()

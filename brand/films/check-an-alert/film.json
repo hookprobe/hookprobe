@@ -1,0 +1,59 @@
+{
+ "id": "check-an-alert",
+ "name": "Check an alert",
+ "small": true,
+ "state": "proposed",
+ "seconds": 17,
+ "fps": 30,
+ "poster": 8.6,
+ "gif": 585,
+ "story": {
+  "subject": "Looking at one alert and its evidence",
+  "meaning": "An alert is only useful when it says what happened",
+  "conflict": "Somebody gets an alert and does not know whether it matters",
+  "takeaway": "The reason and the evidence stand on one page, and the decision is theirs",
+  "feeling": "Calm: it is explained, and it can be put away",
+  "idea": "One line on the first page opens into the whole story",
+  "arc": "From the line that asks, over the reason, to a page that asks nothing"
+ },
+ "page": {
+  "site": "os/mission-control/dist",
+  "answers": "brand/films/data/home-alert.json",
+  "clock": 1798794000,
+  "theme": "dark",
+  "size": [390, 600],
+  "scale": 2,
+  "out": 2
+ },
+ "guide": [
+  {"at": 0, "see": 1.5, "text": "Open Home. It tells you when something needs you.", "alt": "Home on a phone. A line says that 1 incident needs your review."},
+  {"at": 3.0, "see": 4.2, "text": "Open the incident and its full story.", "alt": "The panel What we did and why, with one open incident and the button Open the full story."},
+  {"at": 5.8, "see": 8.6, "text": "Read what happened. Evidence shows which devices.", "alt": "The evidence of the incident: the kitchen camera, and the three devices that it tried to reach."},
+  {"at": 9.0, "see": 10.6, "text": "Read why it was decided, and how sure that is.", "alt": "The card Why this was decided, with the rule, the confidence and the number of evidence items."},
+  {"at": 12.4, "see": 16.9, "text": "Choose Acknowledge. It comes back if this goes on.", "alt": "Home again. It says: Nothing needs you right now."}
+ ],
+ "scenes": [
+  {"id": "check", "from": 0, "to": 17, "shows": "Home says that one incident needs a review. Somebody opens it, reads what happened and why it was decided, and acknowledges it. In the size of a phone, so that it can be read beside the steps", "kind": "footage", "sample": true, "proof": ["alert-with-evidence", "os/mission-control/src/components/App.tsx", "os/mission-control/src/components/IncidentApp.tsx"]}
+ ],
+ "words": [
+  {"id": "sample", "place": "mark", "in": 0, "out": 17, "parts": [{"after": 0, "style": "label", "text": "Mission Control with sample data"}]}
+ ],
+ "steps": [
+  {"at": 0, "open": "/", "until": "document.body.innerText.includes('needs your review') && document.body.innerText.includes('400')", "settle": 900},
+  {"at": 2.3, "click": {"css": ".home-needs button", "text": "See what we did"}, "until": "document.querySelector('.drawer')", "settle": 500},
+  {"at": 4.5, "click": {"css": ".drawer a", "text": "Open the full story"}, "until": "location.pathname.startsWith('/investigate') && document.body.innerText.includes('Open the full story')", "settle": 1200},
+  {"at": 5.5, "click": {"css": "a.inv-status", "text": "Open the full story"}, "until": "document.querySelector('.story-step')", "settle": 1200},
+  {"at": 6.2, "show": {"css": ".story"}},
+  {"at": 7.7, "click": {"css": "[role=tab]", "text": "Evidence"}, "until": "document.querySelector('.l0-table')", "settle": 400},
+  {"at": 8.1, "show": {"css": ".l0-table tbody tr", "nth": 4}},
+  {"at": 9.1, "show": {"css": ".l0-meter"}},
+  {"at": 13.2, "click": {"css": "button", "text": "Acknowledge"}, "until": "document.querySelector('.approve-sheet')", "settle": 400},
+  {"at": 13.5, "type": "Checked, the camera gets less access", "whole": true, "settle": 300},
+  {"at": 14.7, "click": {"css": ".approve-sheet button[type=submit]"}, "until": "!document.querySelector('.approve-sheet') && document.body.innerText.includes('acknowledged')", "settle": 700},
+  {"at": 15.6, "click": {"css": ".shell-tabs a", "text": "Home"}, "until": "document.body.innerText.includes('Nothing needs you') && document.body.innerText.includes('400')", "settle": 900}
+ ],
+ "sources": [
+  {"part": "Screens", "source": "Mission Control, built from os/mission-control. Our own"},
+  {"part": "Data", "source": "Made up, in the format of the device: brand/films/data/home-alert.json, which lies over brand/films/data/home-devices.json"}
+ ]
+}

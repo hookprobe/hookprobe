@@ -22,7 +22,8 @@ class Site:
 
     def __init__(self, folder, answers=None):
         self.asked = []
-        answers, site = dict(answers or {}), self
+        self.answers = answers = dict(answers or {})     # a step of a film can change them: `then`
+        site = self
 
         class Handler(http.server.SimpleHTTPRequestHandler):
             def log_message(self, *_):
@@ -64,8 +65,11 @@ class Site:
 def answers(root, page):
     if not page.get("answers"):
         return {}
-    with open(os.path.join(root, page["answers"]), encoding="utf-8") as fh:
-        return json.load(fh)
+    path = os.path.join(root, page["answers"])
+    with open(path, encoding="utf-8") as fh:
+        own = json.load(fh)
+    below = own.pop("$from", None)                       # a file can lie over another one in its folder, so a home is described once
+    return {**answers(root, {"answers": os.path.join(os.path.dirname(path), below)}), **own} if below else own
 
 
 def ready(browser, page):
