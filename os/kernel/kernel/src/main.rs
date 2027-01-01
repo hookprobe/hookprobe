@@ -6297,8 +6297,8 @@ fn cm5_p10_probe() {
                                                             kprint!(" [AP-NTP] wall clock set from {}.{}.{}.{} (step {} ms) — timestamps are now real time\n",
                                                                 wntp.server[0], wntp.server[1], wntp.server[2], wntp.server[3], step);
                                                             // keep the board RTC right for the next boot (register 0 only — HBoot enforces it)
-                                                            let rtc_ok = arch_aarch64::mailbox::set_rtc_time((ms / 1000) as u32);
-                                                            kprint!(" [RTC] board RTC {} from NTP\n", if rtc_ok { "set" } else { "NOT set (refused)" });
+                                                            let rtc_t = now(); let rtc_ok = arch_aarch64::mailbox::set_rtc_time((ms / 1000) as u32);
+                                                            kprint!(" [RTC] board RTC {} from NTP ({} ms)\n", if rtc_ok { "set" } else { "NOT set (refused)" }, (now() - rtc_t) * 1000 / freq);
                                                         }
                                                         None => kprint!(" [AP-NTP] reply refused: step larger than the re-sync bound\n"),
                                                     }
@@ -17106,6 +17106,7 @@ impl wifilive::WifiPort for MetalWifi {
 }
 
 fn load_policy_to<D: hal::BlockDev>(dev: &D, out: &mut hal::policy::Policy) -> Option<Result<(), hal::policy::PolicyErr>> {
+    unsafe { POLICY_STATE = (0, 0) }; // "none" until a source is found (also after a live revert to no policy)
     // ADR 0059 step 3: the HQCFG1 bundle in force (verified once by cfgd) carries the policy section
     if let Some(p) = crate::cfgd::section(crate::cfgbundle::KIND_POLICY) {
         let mut f = [0u8; hal::policy::POLICY_FILE_LEN];

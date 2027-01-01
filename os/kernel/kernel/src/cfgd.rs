@@ -185,6 +185,13 @@ fn mgmt_fp() -> [u8; 32] {
     h.finish()
 }
 
+/// The policy in force (from a bundle or from the boot card's POLICY.TXT, or the lockdown after a refused file) has a
+/// rule or a route on the management network. A bundle's policy section replaces it as a whole.
+fn policy_on_mgmt() -> bool {
+    let p = unsafe { &*core::ptr::addr_of!(crate::POLICY) };
+    p.bind[..p.nbind].iter().any(|b| b.ifc == hal::policy::If::Mgmt) || p.routes[..p.nroutes].iter().any(|r| r.via == hal::policy::If::Mgmt)
+}
+
 /// Step 11: the running device has a management sub-interface (from a bundle or the per-file WAN.TXT).
 fn mgmt_running() -> bool {
     #[cfg(feature = "cm5")]
@@ -598,6 +605,7 @@ fn queued(old: [[u8; 32]; 3], mgmt_before: [u8; 32], g: u64) -> u64 {
         NEEDS_CONFIRM = touches_mgmt()
             || ch & CH_WIFI != 0
             || mgmt_fp() != mgmt_before
+            || (ch & CH_POLICY != 0 && policy_on_mgmt())
             || (ch & CH_WAN != 0 && mgmt_running() && !section(cfgbundle::KIND_WAN).unwrap_or(b"").split(|&b| b == b'\n').any(|l| l.starts_with(b"mgmt")));
         PHASE = Phase::Queued;
         STATE = Boot::Trial(g);
@@ -1043,6 +1051,21 @@ pub fn live_selftest() -> bool {
     let mgmt11 = add && removed && perfile && plain;
     let (mg, q5) = live_mgmt_checks(d, key, &stage);
     let vol = live_volatile_checks(d, key, &mk);
+    // a policy from the boot card with a rule on the management network: a bundle whose policy replaces it has no
+    // management line before or after, and still needs the owner's confirm; the next policy change does not
+    let fl7 = crate::anchor::cfg_gens().cfg_floor;
+    let replaced = unsafe {
+        let live = &mut *core::ptr::addr_of_mut!(crate::POLICY);
+        let was = **live;
+        let parsed = hal::policy::parse_policy(b"HQPOL1\nacl ADMINS default drop\ninterface mgmt acl in ADMINS\n", live).is_ok();
+        let r = stage(d, 40, w1, f2, p1) && queue_live(d, Some(key), fl7) == Ok(40) && needs_confirm();
+        **live = hal::policy::Policy::new();
+        let r = parsed && r && take_apply().is_some() && applied(d, true, 3000) == Tick::Idle && commit(d) == Ok(40);
+        let fl8 = crate::anchor::cfg_gens().cfg_floor;
+        let next = stage(d, 41, w1, f2, p2) && queue_live(d, Some(key), fl8) == Ok(41) && !needs_confirm();
+        **live = was;
+        r && next
+    };
     crate::policysig::selftest_key(None);
     clear();
     unsafe {
@@ -1051,7 +1074,7 @@ pub fn live_selftest() -> bool {
         LAST_RESULT = (0, 0);
     }
     crate::anchor::test_set_cfg(saved_cfg);
-    let pass = base && s1 && p_1 && c1 && s2 && p_2 && t2 && r2 && s3 && c3 && s4 && busy && f5 && s5 && rb && s6 && crash && mgmt11;
+    let pass = base && s1 && p_1 && c1 && s2 && p_2 && t2 && r2 && s3 && c3 && s4 && busy && f5 && s5 && rb && s6 && crash && mgmt11 && replaced;
     let pm = mg.iter().all(|&x| x) && q5;
     arch_aarch64::_print(format_args!(
         " [P-cfgd-mgmt] {} — live-apply follow-up, rule 7 after a WAN change (WAN reachability is not management reachability): the re-probe sees a management sub-interface without an address / without a resolved gateway / the owner's on-link client unresolved / a routed owner without a management gateway as LOST, the owner on the AP, resolved, or routed over a resolved gateway as kept={} a live WAN trial whose management is lost is NOT auto-committed although the WAN is usable, the API reports it, the window reverts it live={} the same change with management kept auto-commits={} Q5 in the loop: a PPPoE authentication reject reported after the executor returned reverts the live trial at once (no window)={}\n",
@@ -1064,8 +1087,8 @@ pub fn live_selftest() -> bool {
     ));
     let pass = pass && pm && pv;
     arch_aarch64::_print(format_args!(
-        " [P-cfgd-live] {} — sealed-config / live-apply step 6, the cfgd live engine (mock executors): only the changed subsystem is applied={} healthy -> committed live, no reboot={} an unusable WAN reverts LIVE after the window to the last-known-good sections={} a Wi-Fi change waits for the owner's confirm={} one change at a time={} a failed apply reverts live={} a failed revert asks for the reboot (manifest already at the LKG)={} a crash during the live trial boots the last-known-good={} step 11: adding OR removing the management VLAN (or dropping a per-file one) needs the owner's confirm, a plain WAN change does not={}\n",
-        if pass { "PASS" } else { "FAIL" }, base && s1 && p_1, c1, s2 && p_2 && t2 && r2, s3 && c3, s4 && busy, f5, s5 && rb, s6 && crash, mgmt11
+        " [P-cfgd-live] {} — sealed-config / live-apply step 6, the cfgd live engine (mock executors): only the changed subsystem is applied={} healthy -> committed live, no reboot={} an unusable WAN reverts LIVE after the window to the last-known-good sections={} a Wi-Fi change waits for the owner's confirm={} one change at a time={} a failed apply reverts live={} a failed revert asks for the reboot (manifest already at the LKG)={} a crash during the live trial boots the last-known-good={} step 11: adding OR removing the management VLAN (or dropping a per-file one) needs the owner's confirm, a plain WAN change does not={} a policy that replaces one with a rule on the management network needs the owner's confirm, the next one does not={}\n",
+        if pass { "PASS" } else { "FAIL" }, base && s1 && p_1, c1, s2 && p_2 && t2 && r2, s3 && c3, s4 && busy, f5, s5 && rb, s6 && crash, mgmt11, replaced
     ));
     pass
 }
