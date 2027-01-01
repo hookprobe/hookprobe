@@ -8,6 +8,8 @@ use crate::{crc32, Disk, BLOCK};
 
 /// Where the two copies begin, in bytes from the start of the partition; well behind the secret.
 pub const PLACES: [u64; 2] = [0x1_0000, 0x1_1000];
+/// The same for the website's certificate, which has a key of its own (ADR 0097 A1).
+pub const WEBSITE: [u64; 2] = [0x1_2000, 0x1_3000];
 /// The largest certificate that is kept (DER).
 pub const MAX: usize = BLOCK - DATA_AT - 4;
 
@@ -45,10 +47,10 @@ fn look(disk: &mut impl Disk, at: u64, block: &mut [u8; BLOCK]) -> Copy_ {
     if disk.read(at, block) { judge(block) } else { Copy_::No }
 }
 
-/// The certificate that was kept last, or `None`: there is none.
-pub fn load<'b>(disk: &mut impl Disk, block: &'b mut [u8; BLOCK]) -> Option<&'b [u8]> {
+/// The certificate that was kept last in `places`, or `None`: there is none.
+pub fn load<'b>(disk: &mut impl Disk, places: [u64; 2], block: &'b mut [u8; BLOCK]) -> Option<&'b [u8]> {
     let mut best: Option<(u32, u64)> = None;
-    for at in PLACES {
+    for at in places {
         if let Copy_::Good { number, .. } = look(disk, at, block) {
             if best.is_none_or(|(n, _)| number > n) {
                 best = Some((number, at));
@@ -62,20 +64,20 @@ pub fn load<'b>(disk: &mut impl Disk, block: &'b mut [u8; BLOCK]) -> Option<&'b 
     }
 }
 
-/// Keeps `certificate` in the place of the last one. `false`: the last one is still there, and this one is not kept (it is
+/// Keeps `certificate` in the place of the last one in `places`. `false`: the last one is still there, and this one is not kept (it is
 /// too long, the disk does not take it, or a newer version wrote there).
-pub fn store(disk: &mut impl Disk, certificate: &[u8], block: &mut [u8; BLOCK]) -> bool {
+pub fn store(disk: &mut impl Disk, places: [u64; 2], certificate: &[u8], block: &mut [u8; BLOCK]) -> bool {
     if certificate.is_empty() || certificate.len() > MAX {
         return false;
     }
-    let copies = PLACES.map(|at| look(disk, at, block));
+    let copies = places.map(|at| look(disk, at, block));
     if copies.contains(&Copy_::Newer) {
         return false;
     }
     let number = copies.map(|c| if let Copy_::Good { number, .. } = c { number } else { 0 });
     let Some(next) = number[0].max(number[1]).checked_add(1) else { return false };
     // the older copy goes first; the last good one is touched only when the new one stands on the disk
-    let order = if number[0] <= number[1] { PLACES } else { [PLACES[1], PLACES[0]] };
+    let order = if number[0] <= number[1] { places } else { [places[1], places[0]] };
     write(disk, order[0], next, certificate, block) && {
         let _ = write(disk, order[1], next, certificate, block); // one good copy is enough to start with
         true
@@ -126,10 +128,10 @@ mod tests {
             self.power = usize::MAX;
         }
         fn loaded(&mut self) -> Option<Vec<u8>> {
-            load(self, &mut [0; BLOCK]).map(<[u8]>::to_vec)
+            load(self, PLACES, &mut [0; BLOCK]).map(<[u8]>::to_vec)
         }
         fn stored(&mut self, c: &[u8]) -> bool {
-            store(self, c, &mut [0; BLOCK])
+            store(self, PLACES, c, &mut [0; BLOCK])
         }
     }
     fn place(at: u64) -> usize {
@@ -229,7 +231,37 @@ mod tests {
     }
 
     #[test]
-    fn apart_from_the_secret() {
-        assert!(PLACES[0] > crate::PLACES[1] + BLOCK as u64 && PLACES[1] == PLACES[0] + BLOCK as u64);
+    fn apart_from_the_secret_and_from_each_other() {
+        let all = [crate::PLACES, PLACES, WEBSITE].concat();
+        assert!(all.windows(2).all(|w| w[1] >= w[0] + BLOCK as u64), "{all:?}");
+        assert!(WEBSITE[1] + BLOCK as u64 <= 1 << 20, "outside the partition");
+    }
+
+    /// Each has its own two places, and nothing of one reaches the other.
+    #[test]
+    fn the_website_has_its_own() {
+        struct Both([[u8; BLOCK]; 4]);
+        fn place(at: u64) -> usize {
+            [PLACES, WEBSITE].concat().iter().position(|p| *p == at).expect("one of the four places")
+        }
+        impl Disk for Both {
+            fn read(&mut self, at: u64, block: &mut [u8; BLOCK]) -> bool {
+                *block = self.0[place(at)];
+                true
+            }
+            fn write(&mut self, at: u64, block: &[u8; BLOCK]) -> bool {
+                self.0[place(at)] = *block;
+                true
+            }
+            fn flush(&mut self) -> bool {
+                true
+            }
+        }
+        let (mut d, mut b) = (Both([[0; BLOCK]; 4]), [0; BLOCK]);
+        assert!(store(&mut d, PLACES, OLD, &mut b));
+        assert_eq!(load(&mut d, WEBSITE, &mut b), None, "Mission Control's certificate for the website");
+        assert!(store(&mut d, WEBSITE, NEW, &mut b));
+        assert_eq!(load(&mut d, PLACES, &mut b), Some(OLD));
+        assert_eq!(load(&mut d, WEBSITE, &mut b), Some(NEW));
     }
 }

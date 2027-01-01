@@ -15,12 +15,16 @@
 //! - **The owner sees it.** A failure and the first good answer after it are in the recovery journal
 //!   (`/api/recoveries`), for now as `other`.
 //!
+//! With `programs` alone there is only [`page_server`], which is part of the image: nothing here then reads a package of a program, checks one or
+//! starts one, and no key for programs is in that image. All that comes with `apps`.
+//!
 //! The web page is in `appsweb`, what a program keeps and the clock in `appsdata`.
 
 use crate::el0as::Map;
 use hal::appabi::{self as abi, Io, Said};
 use hal::apps::{Refusal, Rights};
 use hal::superv::{CpuWindow, Entry, Exhausted, StateClass, Sup};
+#[cfg(feature = "apps")]
 use hal::workload as wl;
 
 macro_rules! kprint { ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) }; }
@@ -33,9 +37,9 @@ const NAME: &str = "app";
 pub const BASE: usize = abi::BASE_CM5;
 #[cfg(not(feature = "cm5"))]
 pub const BASE: usize = abi::BASE_QEMU;
-#[cfg(feature = "cm5")]
+#[cfg(all(feature = "apps", feature = "cm5"))]
 const TARGET: u8 = wl::TARGET_CM5_A76;
-#[cfg(not(feature = "cm5"))]
+#[cfg(all(feature = "apps", not(feature = "cm5")))]
 const TARGET: u8 = wl::TARGET_QEMU_VIRT;
 
 /// The longest one call may take, whatever its manifest says.
@@ -200,6 +204,7 @@ pub struct Program {
     pub wrong: u64,
 }
 
+#[cfg(feature = "apps")]
 /// Check a package and start nothing: what it is and may do. Ok also means that both signatures are good.
 pub fn check(package: &[u8]) -> Result<hal::apps::App<'_>, Why> {
     let app = hal::apps::read(package, &MOST).map_err(Why::Package)?;
@@ -223,6 +228,7 @@ pub fn check(package: &[u8]) -> Result<hal::apps::App<'_>, Why> {
     Ok(app)
 }
 
+#[cfg(feature = "apps")]
 /// Check `package` and put the program in its own memory. `front` is its data package; it sees as much of the beginning
 /// as its right says. The package must stay where it is: each new start copies from it.
 pub fn load(package: &'static [u8], front: &[u8]) -> Result<Program, Why> {
@@ -362,6 +368,12 @@ impl Program {
         }
         memory_add(0, core::mem::take(&mut self.data_n));
         true
+    }
+    /// [`Program::end`] said no, and nobody will ask again: its pages are lost until the next start, and counted so.
+    #[cfg(feature = "visitors")]
+    pub fn give_up(self) {
+        let n = [&self.image[..], &self.stack, &self.memory, &self.front_pages, &self.data].iter().flat_map(|part| part.iter()).filter(|f| **f != 0).count();
+        unsafe { core::ptr::write_volatile(&raw mut LOST, lost() + n) };
     }
     pub fn ended(&self) -> bool {
         self.space.root == 0
@@ -542,6 +554,7 @@ impl Program {
     }
 }
 
+#[cfg(feature = "apps")]
 /// `[P-app-host]`: the test program (`el0-apptest`), twice, in the same place of two address spaces.
 #[cfg(not(feature = "cm5"))]
 pub fn selftest() -> bool {
@@ -696,6 +709,7 @@ pub fn selftest() -> bool {
     good
 }
 
+#[cfg(feature = "apps")]
 /// `[P-app-memory]`: what a program took is free again after its end, wherever its load stopped.
 #[cfg(not(feature = "cm5"))]
 pub fn memory_selftest() -> bool {
@@ -817,6 +831,7 @@ pub fn memory_selftest() -> bool {
     good
 }
 
+#[cfg(feature = "apps")]
 /// `[P-app-site]`: the page server (`el0-pages`), the first real program, with a small website as its data package. The
 /// kernel sends the page itself, from the place the program names.
 #[cfg(not(feature = "cm5"))]
@@ -887,6 +902,7 @@ pub fn site_selftest() -> bool {
     good
 }
 
+#[cfg(feature = "apps")]
 /// Why a package did not go in, or an installed program did not start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotIn {
@@ -894,12 +910,14 @@ pub enum NotIn {
     Store(hal::appstore::Refusal),
 }
 
+#[cfg(feature = "apps")]
 /// Install a package or an update (ADR 0095 D4): everything is checked, with both signatures, before the first write.
 pub fn install<D: hal::BlockDev + ?Sized>(dev: &mut D, start: u64, package: &[u8]) -> Result<hal::appstore::Put, NotIn> {
     check(package).map_err(NotIn::Program)?;
     hal::appstore::put(dev, start, package, &MOST).map_err(NotIn::Store)
 }
 
+#[cfg(feature = "apps")]
 /// Start an installed program. What the disk gave is checked like a package that just came in: the signature decides, not
 /// the table. `room` holds the package for as long as the program runs.
 pub fn start<D: hal::BlockDev + ?Sized>(dev: &D, start: u64, name: &[u8; 16], room: &'static mut [u8], front: &[u8]) -> Result<Program, NotIn> {
@@ -907,11 +925,14 @@ pub fn start<D: hal::BlockDev + ?Sized>(dev: &D, start: u64, name: &[u8; 16], ro
     load(package, front).map_err(NotIn::Program)
 }
 
+#[cfg(feature = "apps")]
 /// Faults in a row, each less than ten seconds after the one before, after which a version does not go on.
 const GIVE_UP: u32 = 8;
+#[cfg(feature = "apps")]
 /// So long a version has to answer without a fault before the one before it is no longer needed.
 const SETTLED_MS: u64 = 10 * 60 * 1000;
 
+#[cfg(feature = "apps")]
 /// What became of a program that the kernel looked after.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tended {
@@ -922,6 +943,7 @@ pub enum Tended {
     Off,
 }
 
+#[cfg(feature = "apps")]
 /// ADR 0095 D5: look after a running program now and then. One that fails again and again ends here, also when the store
 /// cannot be written; the error then says so. A version that has worked for a while closes the way back to older ones.
 pub fn tend<D: hal::BlockDev + ?Sized>(dev: &mut D, start: u64, name: &[u8; 16], p: &mut Program, now_ms: u64) -> Result<Tended, hal::appstore::Refusal> {
@@ -936,6 +958,7 @@ pub fn tend<D: hal::BlockDev + ?Sized>(dev: &mut D, start: u64, name: &[u8; 16],
     Ok(Tended::GoesOn)
 }
 
+#[cfg(feature = "apps")]
 /// A disk in memory for the tests: the store's table, the beginning of each half of the first two places, and behind the
 /// store the first blocks of what the first two programs keep.
 #[cfg(not(feature = "cm5"))]
@@ -996,6 +1019,7 @@ pub mod testdisk {
     }
 }
 
+#[cfg(feature = "apps")]
 /// `[P-app-store]`: from a package to a running program and back, over a disk in memory.
 #[cfg(not(feature = "cm5"))]
 pub fn store_selftest() -> bool {

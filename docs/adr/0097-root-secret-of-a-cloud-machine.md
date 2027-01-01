@@ -161,9 +161,11 @@ behind them lie a table and two halves of 32 MiB.
   longest is closed, after one second at the earliest, and before all others one that has not even answered heqk's first packet: such a sender's address can be invented, so one sender is enough to take
   many doors. That can still make the owner wait for some seconds. **The network rules of the machine are part of the protection:** in front of a proxy, only the proxy's addresses may reach port 443.
 - **Slow visitors give way.** Who takes less than 8 KiB a second of an answer falls behind; 30 s behind is the end, and 5 s if somebody waits for the place.
-- **Both TLS servers have the same key and the same certificate,** so the certificate has to name the website and Mission Control. The visitors' server is the process
-  that strangers reach first, and the separation in memory does not help against this: **whoever breaks into it has the key of Mission Control's name too.** So a key and a certificate for each side is a
-  condition for the first public machine. It needs a second request, and is not built.
+- **Each side has a key and a certificate of its own.** Strangers reach the visitors' TLS server first, and whoever breaks into it then has the website's name and not
+  Mission Control's. Its key is made from the same root secret under another label and is never written down. The request comes with `website certificate <name> [<name> ...]` at the serial console; a
+  pasted certificate goes to the side whose key it is for, and is kept in two places of its own. **Without it nobody sees the website,** and it is never shown with Mission Control's certificate.
+- **A new website gives the memory of the old one back.** A page server that cannot be ended is said once on the console and not tried again: its memory is lost until the next start, and the website
+  goes on. The console says after each change how many pages and address spaces are in use.
 - **The request is read in a process without network, disk and system calls** (`el0-pages`), and no byte that goes to a visitor comes from it. It says six numbers: a status, which page, how far the
   request went. The kernel writes the answer from the front that it has proven. Whoever takes the process over can show other visitors a wrong page of this website, and no word of their own.
 - **Behind a proxy all visitors have the same few addresses.** So there is one limit for new visitors together (64 at once, 32 a second), and none for each.
@@ -190,7 +192,7 @@ behind them lie a table and two halves of 32 MiB.
 **How it is proven,** on the model, every night (`cloud-image.yml`). `disk-gate.sh`: a new system disk with the same data disk has the same secret; no data disk, two of them, and places for data on
 the system disk give no secret and write nothing; a data disk that comes 1.5 s later is found (QEMU stands still while it is plugged in). `cert-gate.sh`: an empty disk is laid out on the right word only, `sgdisk` finds no fault with the table,
 one that was begun is finished, and after a new system disk HTTPS answers with the same key and certificate. With `SITE=1`: the website and Mission Control
-each answer under their own name only, and neither 8 visitors who ask nothing nor 40 silent connections keep the owner out, and 8 visitors who take a page of 1 MiB slowly do not keep the ninth out. The owner brings the next website over HTTPS and it is shown without a restart; one signed with another key, one with another number
+each answer under their own name only, and ten websites one after the other leave no page and no address space behind, the website has its own certificate before anybody sees it, neither 8 visitors who ask nothing nor 40 silent connections keep the owner out, and 8 visitors who take a page of 1 MiB slowly do not keep the ninth out. The owner brings the next website over HTTPS and it is shown without a restart; one signed with another key, one with another number
 and one with a changed letter are refused and the old one stays; after a restart the new one is there. Not shown there: doors for a second address, because the emulator gives every connection the same one. Host tests in `hal`: a cut after every write and in every order that the
 disk may choose. **The data disk of another machine is not noticed:** it brings that machine's identity with it, which is what makes moving possible (D4).
 

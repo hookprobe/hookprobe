@@ -11,8 +11,7 @@
 //!
 //! **The owner's word is not enough to show it.** Both signatures have to be right (`sitepages::Proving`), by a key that no machine has.
 //! Until then, and if anything is wrong with the new one, visitors get the website that was there.
-use crate::actionapi::Ctx;
-use crate::appsapi::{change, own_page};
+use crate::actionapi::{change, own_page, Ctx};
 use crate::clouddisk::website_writing;
 use crate::httpreq::form_get;
 use crate::mcstate::JsonBuf;

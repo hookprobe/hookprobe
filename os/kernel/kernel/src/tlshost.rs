@@ -9,7 +9,7 @@ use hal::tlsabi::*;
 
 macro_rules! kprint {
     ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) };
-} #[cfg(all(feature = "cloud", not(feature = "cm5")))] #[path = "vmcert.rs"] pub mod vmcert;
+} #[cfg(not(feature = "visitors"))] macro_rules! side { ($h:expr) => { 0 } } #[cfg(feature = "visitors")] macro_rules! side { ($h:expr) => { $h.key } } #[cfg(all(feature = "cloud", not(feature = "cm5")))] #[path = "vmcert.rs"] pub mod vmcert;
 
 // The server's ELF is stored in the image as one LZ4 block (image budget under HBoot's 5 MiB limit) and unpacked
 // at every load, reset and restore (kernel/src/packed.rs): a reset restores from what the boot signature covers.
@@ -126,7 +126,7 @@ pub struct TlsHost {
     need_init: bool,
     /// H6c: the known-answer digests the functional probe recorded this boot (None = not recorded yet).
     probe_gold: [Option<u64>; KNOWN.len()],
-    pub tls_errors: u32,
+    pub tls_errors: u32, #[cfg(feature = "visitors")] key: u8, // 0 = Mission Control's, else `WEBSITE`
 }
 
 static mut HOST: crate::slot::Slot<TlsHost> = crate::slot::Slot::empty();
@@ -183,7 +183,7 @@ impl TlsHost {
             sup: hal::superv::Sup::new(hal::superv::entry("el0-tlshost").unwrap_or(&hal::superv::TABLE[0])),
             need_init: false,
             probe_gold: [None; KNOWN.len()],
-            tls_errors: 0,
+            tls_errors: 0, #[cfg(feature = "visitors")] key: unsafe { LOADS },
         };
         for s in parsed.segs[..parsed.nsegs].iter() {
             if s.vaddr < BASE || s.vaddr + s.memsz > BASE + IMAGE_MAX {
@@ -266,7 +266,7 @@ impl TlsHost {
     fn init(&mut self) {
         self.need_init = false; // a fault inside this INIT sets it again (reset) — never a nested INIT
         let mut blob = self.init_blob;
-        let Some(mut k) = device_tls_scalar(0) else {
+        let Some(mut k) = device_tls_scalar(side!(self)) else {
             self.ready = false;
             return;
         };
@@ -908,15 +908,23 @@ pub fn bring_up<D: hal::BlockDev>(dev: Option<&D>) {
     }
 }
 
-/// The visitors' TLS server (ADR 0097 A1, feature `visitors`): a second process from the same image, with a heap and places of its own, so that
-/// nothing visitors do takes a place, a handshake or a restart from Mission Control. It has the owner's key and certificate, and a new
-/// certificate reaches it here. True: it has just begun anew, and every session of it is gone.
+/// Which key the visitors' side has: the last letter of the label it is made with (`device_tls_scalar`).
 #[cfg(feature = "visitors")]
-#[cfg_attr(not(feature = "mcserve"), allow(dead_code))]
-pub fn guests() -> Option<(&'static mut TlsHost, bool)> {
+const WEBSITE: u8 = b'w' - b'0';
+/// Whose server [`TlsHost::load`] starts: Mission Control's, but for the moment in which [`website`] calls it.
+#[cfg(feature = "visitors")]
+static mut LOADS: u8 = 0;
+/// The visitors' server has begun anew, and every session of it is gone.
+#[cfg(feature = "visitors")]
+static mut ANEW: bool = false;
+
+/// The visitors' TLS server (ADR 0097 A1, feature `visitors`): a second process from the same image, with a heap and places of its own, so that
+/// nothing visitors do takes a place, a handshake or a restart from Mission Control. **It has a key and a certificate of its own:** whoever
+/// breaks into it has the website's name and not Mission Control's. Also without a certificate; then it only makes the request for one.
+#[cfg(feature = "visitors")]
+pub fn website() -> Option<&'static mut TlsHost> {
     static mut GUESTS: crate::slot::Slot<TlsHost> = crate::slot::Slot::empty();
     static mut FAILED: bool = false;
-    host().filter(|h| h.ready)?;
     // SAFETY: core 0, as `host`
     let (slot, failed) = unsafe { (&mut *core::ptr::addr_of_mut!(GUESTS), &mut *core::ptr::addr_of_mut!(FAILED)) };
     if slot.as_ref().is_none() {
@@ -925,17 +933,33 @@ pub fn guests() -> Option<(&'static mut TlsHost, bool)> {
         }
         // `load` puts what it starts where the owner's server is, so the two change places for as long as it runs.
         // SAFETY: core 0, and nobody holds a reference to either
-        unsafe { core::ptr::swap(core::ptr::addr_of_mut!(HOST), slot) };
-        *failed = TlsHost::load(&[0; 32], &[]).is_none(); // not enough memory: trying again each time would take the rest of it
+        unsafe {
+            LOADS = WEBSITE;
+            core::ptr::swap(core::ptr::addr_of_mut!(HOST), slot);
+        }
+        // it makes its key itself (`init`). Not enough memory: trying again each time would take the rest of it
+        *failed = TlsHost::load(&[0; 32], &[]).is_none();
         // SAFETY: the same
-        unsafe { core::ptr::swap(core::ptr::addr_of_mut!(HOST), slot) };
+        unsafe {
+            core::ptr::swap(core::ptr::addr_of_mut!(HOST), slot);
+            LOADS = 0;
+        }
+        vmcert::website_at_start(slot.as_mut()?);
     }
-    let (g, owner) = (slot.as_mut()?, host()?);
-    let certificate = |h: &TlsHost| (h.init_len, h.init_blob);
-    let fresh = certificate(g) != certificate(owner);
-    if fresh {
-        (g.init_len, g.init_blob) = certificate(owner);
-        g.init();
-    }
-    g.ready.then_some((g, fresh))
+    slot.as_mut()
+}
+
+/// The same once it has its certificate. Without one the website is not shown, and never with Mission Control's.
+#[cfg(feature = "visitors")]
+#[cfg_attr(not(feature = "mcserve"), allow(dead_code))]
+pub fn guests() -> Option<&'static mut TlsHost> {
+    website().filter(|g| g.ready)
+}
+
+/// True once after it has begun anew with another certificate.
+#[cfg(feature = "visitors")]
+#[cfg_attr(not(feature = "mcserve"), allow(dead_code))]
+pub fn guests_anew() -> bool {
+    // SAFETY: core 0
+    unsafe { core::ptr::replace(core::ptr::addr_of_mut!(ANEW), false) }
 }

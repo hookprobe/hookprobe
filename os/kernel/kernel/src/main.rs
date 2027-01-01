@@ -335,7 +335,7 @@ mod dnslog;
 mod jobissue;
 // #161: the Conductor harness as an EL0 excursion server (fed by the job issuer)
 #[cfg(all(any(feature = "smpboot", feature = "apjoin"), feature = "netsvc"))]
-mod harness; #[cfg(feature = "kr2")] mod wlboot; #[cfg(any(feature = "kr2", feature = "modelup", feature = "apps"))] mod trustkeys; #[cfg(feature = "apps")] mod apps; #[cfg(feature = "apps")] mod applive; #[cfg(feature = "apps")] mod appsdata; #[cfg(all(feature = "apps", feature = "netsvc"))] mod appsapi; #[cfg(all(feature = "apps", feature = "netsvc"))] mod appsweb; // ADR 0074 D3 (KR-2 PR-3): boot admission of HQW1 workloads
+mod harness; #[cfg(feature = "kr2")] mod wlboot; #[cfg(any(feature = "kr2", feature = "modelup", feature = "apps"))] mod trustkeys; #[cfg(feature = "programs")] mod apps; #[cfg(feature = "apps")] mod applive; #[cfg(feature = "apps")] mod appsdata; #[cfg(all(feature = "apps", feature = "netsvc"))] mod appsapi; #[cfg(all(feature = "apps", feature = "netsvc"))] mod appsweb; // ADR 0074 D3 (KR-2 PR-3): boot admission of HQW1 workloads
 // Bench `apjoin`: one Conductor job joined from the access point loop (KR-11 on the device, first step).
 #[cfg(feature = "apjoin")]
 mod apjoin;
@@ -8865,7 +8865,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = lanaccess::selftest();
         let _ = datavol::selftest();
         #[cfg(not(feature = "cm5"))]
-        let _ = mempressure::selftest(); #[cfg(feature = "framefree")] let _ = p_frame_free(); #[cfg(feature = "framefree")] let _ = p_asid_reclaim(); #[cfg(all(feature = "apps", not(feature = "cm5")))] { let _ = apps::selftest() && apps::site_selftest(); let _ = apps::memory_selftest() & apps::store_selftest() & applive::selftest() & appsdata::selftest(); } // ADR 0061 M3/D3: [P-frame-free] + G60. The programs (ADR 0095) after it: it wants the same 1,000 pages twice, and they give thousands back
+        let _ = mempressure::selftest(); #[cfg(all(feature = "framefree", any(not(feature = "cloud"), feature = "vmgate")))] let _ = p_frame_free(); #[cfg(all(feature = "framefree", any(not(feature = "cloud"), feature = "vmgate")))] let _ = p_asid_reclaim(); #[cfg(all(feature = "apps", not(feature = "cm5")))] { let _ = apps::selftest() && apps::site_selftest(); let _ = apps::memory_selftest() & apps::store_selftest() & applive::selftest() & appsdata::selftest(); } // ADR 0061 M3/D3: [P-frame-free] + G60. The programs (ADR 0095) after it: it wants the same 1,000 pages twice, and they give thousands back
         #[cfg(all(feature = "smpboot", feature = "netsvc"))]
         let _ = jobissue::selftest();
         #[cfg(all(feature = "smpboot", feature = "netsvc"))]
@@ -15761,7 +15761,7 @@ pub extern "C" fn handle_lower_sync(frame: *mut u64) -> usize {
                 return p12_task_exit(cur, frame);
             }
             unsafe { arch_aarch64::syscall::resume_kernel() }; // cooperative EL0 done -> kernel
-        } #[cfg(feature = "apps")] if apps::running() { EXC_FAULTED.store(true, Ordering::SeqCst); unsafe { arch_aarch64::syscall::resume_kernel() }; } // ADR 0095: an installed program has no other call
+        } #[cfg(feature = "programs")] if apps::running() { EXC_FAULTED.store(true, Ordering::SeqCst); unsafe { arch_aarch64::syscall::resume_kernel() }; } // ADR 0095: an installed program has no other call
         // A bounded excursion is run-to-exit code borrowed into the kernel's own flow: it is not a scheduled TCB, and
         // `cur` is whoever the scheduler last ran (on the cooperative CM5 loop, the boot thread). The calls that end
         // or block a scheduled TCB would act on THAT thread, and the calls that name a capability would be checked

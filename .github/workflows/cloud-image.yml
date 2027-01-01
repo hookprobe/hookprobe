@@ -42,9 +42,16 @@ env:
 
 jobs:
   image:
-    name: "heqk image for an Arm cloud machine (built, then started on the model)"
+    name: "heqk image for an Arm cloud machine (${{ matrix.what }})"
     runs-on: ubuntu-24.04
     timeout-minutes: 75
+    strategy:
+      fail-fast: false   # none of them needs another: what each one says counts
+      matrix:
+        include:
+          - { part: image, what: "built, then started on the model" }
+          - { part: setup, what: "set up over its console" }
+          - { part: site, what: "with a public website" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with: { persist-credentials: false }
@@ -60,15 +67,17 @@ jobs:
       - name: Mission Control's pages, which heqk carries
         run: cd os/mission-control && npm ci --no-audit --no-fund && npm run build
       - name: Build the image
+        if: matrix.part == 'image'
         run: |
           mkdir -p out/cloud
-          FEATURES=cloud,mcserve,wpa3
+          FEATURES=cloud,mcserve,wpa3,visitors
           python3 -I tools/ci/shipping_guard.py --cloud "$FEATURES"   # nothing that is for tests: such an image trusts a key that its build made
           HEQK_BUILD_ID="${GITHUB_SHA:0:9}" HEQK_FEATURES="$FEATURES" MKDISK_QCOW2=1 BOOT=0 \
             os/kernel/tools/oci-a1/boot-heqk.sh "$PWD/target/cloud"
           cp target/cloud/disk.qcow2 out/cloud/heqk-cloud-arm64.qcow2
           qemu-img info out/cloud/heqk-cloud-arm64.qcow2
       - name: Start that image on the model of the machine, and ask it for pages
+        if: matrix.part == 'image'
         run: |
           set -euo pipefail
           L=out/cloud/boot.log
@@ -102,21 +111,25 @@ jobs:
           pkill -P "$Q" qemu-system || true
           grep -a '\[P-scsi\]' "$L" && grep -qaF '[P-scsi] PASS' "$L" || { echo "::error::heqk did not find its disk"; exit 1; }
       - name: The two disks of that machine, its key after a restart and with a new system disk (a test build, not the image above)
+        if: matrix.part == 'image'
         shell: bash   # with pipefail, so that a failure is not lost in the pipe
         run: os/kernel/tools/oci-a1/disk-gate.sh "$PWD/target/cloud-disk" | tee out/cloud/disk-gate.log
       - name: Setting that machine up over its console, an empty disk and the first certificate (a test build too)
+        if: matrix.part == 'setup'
         shell: bash
-        run: os/kernel/tools/oci-a1/cert-gate.sh "$PWD/target/cloud-cert" | tee out/cloud/cert-gate.log
+        run: mkdir -p out/cloud && os/kernel/tools/oci-a1/cert-gate.sh "$PWD/target/cloud-cert" | tee out/cloud/cert-gate.log
       - name: The same with a public website on it, each under its own name (a test build too)
+        if: matrix.part == 'site'
         shell: bash
-        run: SITE=1 os/kernel/tools/oci-a1/cert-gate.sh "$PWD/target/cloud-site" | tee out/cloud/site-gate.log
+        run: mkdir -p out/cloud && SITE=1 os/kernel/tools/oci-a1/cert-gate.sh "$PWD/target/cloud-site" | tee out/cloud/site-gate.log
       - if: always()
         run: |   # and the test build's disk, never started: for the same test on a real machine
           cp target/cloud-disk/*.log out/cloud/ 2>/dev/null || true
-          for l in target/cloud-site/cert-*.log; do [ ! -f "$l" ] || cp "$l" "out/cloud/site-${l##*/}"; done
+          cp target/cloud-cert/*.log target/cloud-site/*.log out/cloud/ 2>/dev/null || true
           [ ! -f target/cloud-disk/base.img ] || qemu-img convert -c -O qcow2 target/cloud-disk/base.img out/cloud/disk-test-arm64.qcow2
       - name: What it is
+        if: matrix.part == 'image'
         run: cd out/cloud && sha256sum heqk-cloud-arm64.qcow2 | tee SHA256 && git rev-parse HEAD | tee COMMIT
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
-        with: { name: heqk-cloud-image, path: out/cloud, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "${{ matrix.part == 'image' && 'heqk-cloud-image' || format('heqk-cloud-logs-{0}', matrix.part) }}", path: out/cloud, if-no-files-found: ignore, retention-days: 7 }

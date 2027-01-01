@@ -10,7 +10,9 @@ publish = false  # first-party: never published to crates.io (ADR 0063 G4)
 # shipping image, frozen before the soak) is byte-identical; heqk-sign, the fuzz target and the kernel's `kr2` enable it.
 workload = []
 # ADR 0095: a program that people install, with its rights (hal::apps). Off = the shipping hal is unchanged.
-apps = ["workload", "dep:app-rights"]
+apps = ["programs"]
+# What a program is and how the kernel talks to one, without anything for installing it: the page server of a cloud machine is part of the image.
+programs = ["workload", "dep:app-rights"]
 # ADR 0061 M3/D3 (PS-27): the frame pool's free bitmap (hal::framemap). Enabled only by the kernel's BENCH feature
 # `framefree` (via arch-aarch64); the host tests always build it.
 framemap = []

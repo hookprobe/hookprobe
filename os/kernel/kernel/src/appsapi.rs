@@ -14,6 +14,7 @@
 //!
 //! Every change that was made is put into the owner journal, without which `recorded` is false.
 
+pub use crate::actionapi::{change, own_page};
 use crate::actionapi::Ctx;
 use crate::applive::{Fronts, Live, State};
 use crate::apps::{NotIn, Why};
@@ -236,21 +237,6 @@ fn refused(r: st::Refusal) -> &'static str {
         st::Refusal::Damaged => "its package on the disk is damaged",
         _ => DISK,
     }
-}
-
-/// What every change asks for: the session was checked before, and this is the owner's own page.
-pub fn own_page(c: &Ctx) -> Result<[u8; 4], &'static str> {
-    if !crate::actionapi::origin_ok(c.origin, c.host) {
-        return Err("origin");
-    }
-    if !crate::mcauth::csrf_ok(c.session, c.csrf) {
-        return Err("csrf");
-    }
-    Ok(crate::mcauth::session_tag(c.session))
-}
-pub fn change(c: &Ctx) -> Result<[u8; 4], &'static str> {
-    let tag = own_page(c)?;
-    if crate::actions::rate_ok(tag, c.now_ms) { Ok(tag) } else { Err("rate limited: at most 20 writes a minute per session") }
 }
 
 /// `<name>: <what>` in the owner journal. True: a restart does not lose it.

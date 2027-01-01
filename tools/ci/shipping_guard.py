@@ -153,6 +153,12 @@ ALLOWED_KERNEL = {
     "wifi-bigtx", "wifi-pmkid-fix", "wpa3",
 }
 
+# The image of a cloud machine has these instead of `cm5`. `programs` runs the website's page server, which is part of the image; installing
+# programs (`apps`) stays refused. `framefree` is allowed there and nowhere else: when a new website takes over, the page server's memory comes
+# back; the mmu.rs side is proven in QEMU only, an A1 run is owed.
+CLOUD_KERNEL = ALLOWED_KERNEL - {"cm5"} | {"cloud", "sitepages", "visitors", "programs", "framefree"}
+CLOUD_TOO = {"framefree"}
+
 LINE = re.compile(r"^([A-Za-z0-9_\-]+) v\S+.*?\|([A-Za-z0-9_,\-]*)\|")
 
 
@@ -219,8 +225,8 @@ def test_key_gating(main_rs):
 
 
 def violations(pairs, cloud=False):
-    allowed = ALLOWED_KERNEL - {"cm5"} | {"cloud"} if cloud else ALLOWED_KERNEL
-    return sorted((c, f) for c, f in pairs if f in FORBIDDEN or (c == "kernel" and f not in allowed))
+    allowed, too = (CLOUD_KERNEL, CLOUD_TOO) if cloud else (ALLOWED_KERNEL, set())
+    return sorted((c, f) for c, f in pairs if f in FORBIDDEN and f not in too or (c == "kernel" and f not in allowed))
 
 
 def main(argv=None):
