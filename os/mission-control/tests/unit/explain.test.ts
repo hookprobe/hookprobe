@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {
   parseIncident, triggers, attackPath, evidenceRef, evidenceExport, exportFileName, parseRuleMsg, confidencePct,
   bandOf, rowBand, resilience, windowStats, bandShifts, shiftSignals, explainShift, BAND_TEXT,
-  dnsAudit, blockSource, type DetectionRowX, type DnsLiveX,
+  dnsAudit, blockSource, domainText, staysBlocked, type DetectionRowX, type DnsLiveX,
 } from '../../src/store/explain.ts';
 
 // A record exactly as heqk's mcstate.rs::render_incident writes it.
@@ -189,4 +189,16 @@ test('Shield: each block names its source rule', () => {
   assert.equal(blockSource(DNS.recent[1], DNS.lists), 'your block list BLOCK.TXT, signed, generation 7');
   assert.equal(blockSource(DNS.recent[2], DNS.lists), 'policy: encrypted DNS (DoH) blocked');
   assert.equal(blockSource({ ...DNS.recent[1] }, { ...DNS.lists, block_file: 'none' }), 'block list');
+});
+
+test('Shield: a name that was let through is found again by its hash', () => {
+  // FNV-1a, 64 bits, of "foobar": a published test vector (85944171f73967e8).
+  assert.equal(domainText('domain#85944171f73967e8', ['a.example', 'foobar']), 'foobar');
+  assert.equal(domainText('domain#85944171f73967e8', ['FooBar.']), 'FooBar.', 'capitals and a dot at the end count for nothing, as on the device');
+  assert.equal(domainText('domain#85944171f73967e8', ['a.example']), 'domain#85944171f73967e8', 'no lookup shows it any more');
+  assert.equal(domainText('10.99.0.7', ['foobar']), '10.99.0.7', 'a target that is no name');
+});
+
+test('Shield: an hour of allowing opens no name that is marked as malware or phishing', () => {
+  assert.deepEqual(['malware', 'phishing', 'ads', 'none', undefined].map((category) => staysBlocked({ category })), [true, true, false, false, false]);
 });
