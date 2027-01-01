@@ -1,7 +1,7 @@
 {
   "id": "let-a-name-through",
   "state": "approved",
-  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3497", "seal": "e061e935e40abc40"},
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3499", "seal": "e061e935e40abc40"},
   "claim": "If Shield, the DNS filter of HookProbe OS, blocks a name that you need, you can let it through for an hour.",
   "status": "Built, not proven",
   "evidence": [
