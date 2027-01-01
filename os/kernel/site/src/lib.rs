@@ -13,12 +13,12 @@
 //! **For the caller:** once, after loading: [`Site::open`], the signature over [`Site::message`], and the pages with [`Site::pages`], in
 //! pieces as they come from the store. `open` and `pages` read everything, so keep the [`Site`] and never do it for each request.
 //! Refuse a `generation` lower than the last one. If [`answer`] runs in an isolated server, read what it says with
-//! [`exchange::take_from`]. Limit connections and time; nothing here knows about either. After an answer with `keep` = false, close.
+//! [`exchange::take_from`], and send the page with [`sending::Sending`]. Limit connections and time; nothing here knows about either. After an answer with `keep` = false, close.
 //!
 //! **New pages without a new signature:** a program on the device may make a second, small package in the same format. The signed one
 //! says in a list what the second may bring, as a type and a path: `text/html /blog/*`. [`Served::add`] refuses the whole second package
 //! if anything in it is not in the list, leads to another address, or is to be kept by visitors for a year. Header lines always come from the
-//! signed package, and its redirects stay. Nobody has signed the second one, so the caller proves in another way that it is its own.
+//! signed package, as do the names of the website, and its redirects stay. Nobody has signed the second one, so the caller proves in another way that it is its own.
 //!
 //! `no_std`, no allocation, no panic.
 //!
@@ -26,9 +26,9 @@
 //!
 //! | Bytes | What |
 //! |---|---|
-//! | 0..64 | magic `HQSITE1\0`, generation u64, length of the whole u64, entries u32, text u32, headers u32, list u32, 24 zero bytes |
+//! | 0..64 | magic `HQSITE1\0`, generation u64, length of the whole u64, entries u32, text u32, headers u32, list u32, names u32, 20 zero bytes |
 //! | 64 for each entry | path (offset u32, length u16), [`Kind`] u8, gzip u8, type u8, lasting u8, 2 zero bytes, page (offset u32, length u32), 12 zero bytes, sha256 of the page |
-//! | text | first the header lines that every answer gets, then the list of what a second package may bring, then paths and the addresses that redirects lead to |
+//! | text | first the header lines that every answer gets, then the list of what a second package may bring, then the names of the website, then paths and the addresses that redirects lead to |
 //! | the rest | the pages, one after the other |
 //!
 //! Little-endian. Entries are in the order of their paths, each path once. A page's offset counts from the first page; that of
@@ -39,8 +39,9 @@
 
 pub mod exchange;
 mod http;
+pub mod sending;
 pub mod signed;
-pub use http::{answer, answer_from, Answer, HEAD_MAX, OUT};
+pub use http::{answer, answer_from, host, Answer, HEAD_MAX, MISDIRECTED, OUT};
 
 use sha2::{Digest, Sha256};
 
@@ -62,6 +63,9 @@ pub const LIST_LINES: usize = 16;
 /// The longest second package, and its longest front.
 pub const ADDED_MAX: usize = 2 << 20;
 pub const ADDED_FRONT_MAX: usize = 256 << 10;
+/// The most names of one website, and the longest: what the first packet of a connection is looked at with holds no longer one.
+pub const NAMES: usize = 8;
+pub const NAME_MAX: usize = 63;
 /// The page for everything that is not there.
 pub const MISSING: &str = "/404.html";
 
@@ -103,6 +107,8 @@ pub enum Refusal {
     Address,
     /// The list of what a second package may bring is not one.
     List,
+    /// What should be names of a website are none.
+    Name,
     /// A second package that brings what the signed one does not allow, or that is too large.
     Closed,
 }
@@ -133,8 +139,9 @@ pub struct Site<'a> {
     whole: usize,
     lines: &'a str,
     list: &'a str,
+    names: &'a str,
     generation: u64,
-    front: usize,
+    front: &'a [u8],
     digest: [u8; 32],
 }
 
@@ -201,6 +208,13 @@ pub fn is_list(list: &str) -> bool {
     list.is_empty() || (list.len() <= LIST_MAX && list.strip_suffix('\n').is_some_and(good))
 }
 
+/// The names of a website: whole lines, each a host name in small letters, no `*` in it.
+pub fn are_names(names: &str) -> bool {
+    let part = |p: &str| !p.is_empty() && !p.starts_with('-') && !p.ends_with('-') && p.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-'));
+    let good = |all: &str| all.split('\n').count() <= NAMES && all.split('\n').all(|n| n.len() <= NAME_MAX && n.contains('.') && n.split('.').all(part));
+    names.is_empty() || names.strip_suffix('\n').is_some_and(good)
+}
+
 /// How long the front is, from the first [`HEADER`] bytes of a package. It is not checked further than that.
 pub fn front(package: &[u8]) -> Option<usize> {
     let head = package.get(..HEADER)?;
@@ -216,18 +230,19 @@ impl<'a> Site<'a> {
         if self::front(front) != Some(front.len()) {
             return Err(Refusal::Shape);
         }
-        if !zero(front, 40, HEADER) {
+        if !zero(front, 44, HEADER) {
             return Err(Refusal::Unknown);
         }
         let number = |at| u32_at(front, at).ok_or(Refusal::Shape);
-        let (count, lines_len, list_len) = (number(24)?, number(32)?, number(36)?);
+        let (count, lines_len, list_len, names_len) = (number(24)?, number(32)?, number(36)?, number(40)?);
         let entries = count.checked_mul(ENTRY).and_then(|n| part(front, HEADER, n)).ok_or(Refusal::Shape)?;
         let text = HEADER.checked_add(entries.len()).and_then(|at| front.get(at..)).ok_or(Refusal::Shape)?;
         let lines = text.get(..lines_len).and_then(|l| core::str::from_utf8(l).ok()).filter(|l| are_lines(l)).ok_or(Refusal::Line)?;
         let list = part(text, lines_len, list_len).and_then(|l| core::str::from_utf8(l).ok()).filter(|l| is_list(l)).ok_or(Refusal::List)?;
+        let names = lines_len.checked_add(list_len).and_then(|at| part(text, at, names_len)).and_then(|n| core::str::from_utf8(n).ok()).filter(|n| are_names(n)).ok_or(Refusal::Name)?;
         let whole = u64_at(front, 16).and_then(|n| usize::try_from(n).ok()).ok_or(Refusal::Shape)?;
         let generation = u64_at(front, 8).ok_or(Refusal::Shape)?;
-        let site = Self { entries, text, whole, lines, list, generation, front: front.len(), digest: Sha256::digest(front).into() };
+        let site = Self { entries, text, whole, lines, list, names, generation, front, digest: Sha256::digest(front).into() };
         let (mut last, mut next) = ("", front.len());
         for i in 0..count {
             let page = site.read(i)?;
@@ -254,7 +269,7 @@ impl<'a> Site<'a> {
     /// Whether the pages in `package` are the ones that were packed. Takes as long as reading it once.
     pub fn holds(&self, package: &[u8]) -> bool {
         let mut pages = self.pages();
-        package.get(self.front..).is_some_and(|p| {
+        package.get(self.front.len()..).is_some_and(|p| {
             pages.feed(p);
             pages.done()
         })
@@ -280,6 +295,27 @@ impl<'a> Site<'a> {
     /// Rises with every package, so that an old one cannot be put back.
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// The names that this website has, signed with its pages: a package for one website is not shown under the name of another. Without a
+    /// name it is shown to nobody on a public machine.
+    pub fn names(&self) -> impl Iterator<Item = &'a str> {
+        self.names.split_terminator('\n')
+    }
+
+    /// Whether `host` is one of them, in capital letters or small ones.
+    pub fn is_for(&self, host: &str) -> bool {
+        self.names().any(|n| n.eq_ignore_ascii_case(host))
+    }
+
+    /// The front it was opened with.
+    pub fn front(&self) -> &'a [u8] {
+        self.front
+    }
+
+    /// How long the whole package is, as its front says.
+    pub fn whole(&self) -> usize {
+        self.whole
     }
 
     pub fn len(&self) -> usize {
@@ -380,7 +416,7 @@ impl<'a> Served<'a> {
             return Err(Refusal::Closed);
         }
         let added = Site::open(front)?;
-        let mut good = added.whole <= ADDED_MAX && added.lines.is_empty() && added.list.is_empty();
+        let mut good = added.whole <= ADDED_MAX && added.lines.is_empty() && added.list.is_empty() && added.names.is_empty();
         for i in 0..added.len() {
             let page = added.read(i)?;
             // an old address goes on leading where the signed package says

@@ -15,8 +15,7 @@ use crate::http::Req;
 use hal::appabi as abi;
 use hal::appweb::{self as web, Answer, Tickets};
 
-/// The largest answer of a program: it has to fit into the 64 KiB of a connection.
-pub const MOST_KIB: u32 = 60;
+pub const MOST_KIB: u32 = crate::apps::WEB_KIB;
 pub const NO_PAGE: &str = "this program does not run, or has no page";
 
 /// One sign-in of the owner may have a page of each of the four programs open, and a second one too.

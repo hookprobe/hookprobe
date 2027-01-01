@@ -195,7 +195,8 @@ pub fn gate() -> bool {
             Err(_) => break None,
         }
     });
-    row("after a start the second one is found, proven again and served", found.is_some_and(|c| c.package().version == 2 && proven(&m, &c, front, room).is_ok() && again.serve(&m, c).is_ok()));
+    row("after a start the second one is found", found.as_ref().is_some_and(|c| c.package().version == 2));
+    good &= found.is_some_and(|c| crate::visitors::gate(&mut m, &mut again, c, TWO, room));
     // SAFETY: as above
     unsafe { *core::ptr::addr_of_mut!(TEST) = None };
     kprint!(" [P-pages-signed] {} the key for pages in this image: {}; a package of {} bytes, in and proven, {} ms\n", if good { "PASS" } else { "FAIL" }, if KEY.is_some() { "there" } else { "none, so none is shown" }, ONE.len(), ms);

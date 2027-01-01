@@ -46,8 +46,10 @@ const BUDGET_US: u32 = 2_000_000;
 /// All calls of one program per second, in ms. 0 = measured only: emulated time says nothing about the device.
 const CPU_MS: u32 = if cfg!(feature = "cm5") { 100 } else { 0 };
 
+/// The largest answer of a program: it has to fit into the 64 KiB of a connection.
+pub const WEB_KIB: u32 = 60;
 /// What this kernel gives one program at most.
-pub const MOST: Rights = Rights { io_pages: abi::IO_PAGES_MAX as u32, front_kib: (abi::FRONT_MAX / 1024) as u32, web_kib: crate::appsweb::MOST_KIB, store_kib: hal::appdata::BLOCKS * 4, timer_s: 10, memory_kib: (abi::MEMORY_MAX / 1024) as u32 };
+pub const MOST: Rights = Rights { io_pages: abi::IO_PAGES_MAX as u32, front_kib: (abi::FRONT_MAX / 1024) as u32, web_kib: WEB_KIB, store_kib: hal::appdata::BLOCKS * 4, timer_s: 10, memory_kib: (abi::MEMORY_MAX / 1024) as u32 };
 
 static POLICY: Entry = Entry { name: "app", critical: false, exhausted: Exhausted::Degrade, grace: 1, backoff_ms: 50, backoff_max_ms: 5_000, stable_ms: 10_000, cpu_ms_per_window: CPU_MS, state: StateClass::Volatile };
 
@@ -225,13 +227,26 @@ pub fn check(package: &[u8]) -> Result<hal::apps::App<'_>, Why> {
 /// as its right says. The package must stay where it is: each new start copies from it.
 pub fn load(package: &'static [u8], front: &[u8]) -> Result<Program, Why> {
     let app = check(package)?;
-    let data_n = (app.rights.memory_kib as usize * 1024).div_ceil(PAGE);
     let m = app.package.manifest;
-    let elf = app.package.elf;
-    let parsed = program(elf, m.mem_max).ok_or(Why::Program)?;
-    let io = Io::new(app.rights.io_pages as usize).ok_or(Why::NoExchange)?;
-    let front = &front[..front.len().min(app.rights.front_kib as usize * 1024)];
-    if app.rights.front_kib != 0 && front.is_empty() {
+    begin(app.package.elf, m.mem_max, m.budget_us, &app.rights, front)
+}
+
+/// Start a program that is part of this kernel's own image (`visitors`): nobody installed it, so its package is the image, which the boot
+/// has checked. It gets exchange memory and a data package, no other right, and is watched like any other.
+#[cfg(feature = "visitors")]
+pub fn built_in(elf: &'static [u8], front: &[u8], io_pages: u32) -> Result<Program, Why> {
+    if front.len() > abi::FRONT_MAX {
+        return Err(Why::Memory);
+    }
+    begin(elf, abi::IMAGE_MAX as u64, BUDGET_US, &Rights { io_pages, front_kib: MOST.front_kib, web_kib: 0, store_kib: 0, timer_s: 0, memory_kib: 0 }, front)
+}
+
+fn begin(elf: &'static [u8], mem_max: u64, budget_us: u32, rights: &Rights, front: &[u8]) -> Result<Program, Why> {
+    let data_n = (rights.memory_kib as usize * 1024).div_ceil(PAGE);
+    let parsed = program(elf, mem_max).ok_or(Why::Program)?;
+    let io = Io::new(rights.io_pages as usize).ok_or(Why::NoExchange)?;
+    let front = &front[..front.len().min(rights.front_kib as usize * 1024)];
+    if rights.front_kib != 0 && front.is_empty() {
         return Err(Why::NoFront);
     }
     if memory_used() + data_n > MEMORY_ALL {
@@ -243,7 +258,7 @@ pub fn load(package: &'static [u8], front: &[u8]) -> Result<Program, Why> {
     let mut p = Program {
         elf,
         entry: parsed.entry,
-        budget_us: m.budget_us.min(BUDGET_US),
+        budget_us: budget_us.min(BUDGET_US),
         space,
         image: [0; abi::IMAGE_MAX / PAGE],
         stack: [0; abi::STACK / PAGE],
@@ -256,9 +271,9 @@ pub fn load(package: &'static [u8], front: &[u8]) -> Result<Program, Why> {
         ready: false,
         have: 0,
         more: false,
-        blocks: hal::appdata::blocks(app.rights.store_kib),
+        blocks: hal::appdata::blocks(rights.store_kib),
         asked: false,
-        timer_s: app.rights.timer_s,
+        timer_s: rights.timer_s,
         sup: Sup::new(&POLICY),
         open: false,
         since_ms: crate::superv::now_ms(),

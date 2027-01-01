@@ -899,7 +899,8 @@ fn pages_read(keydir: &str, file: &[u8]) -> Result<String, String> {
     let mut proof = signed::Proof::begin(first, file.len() as u64, generation, good).map_err(|why| format!("REFUSED: {why:?}"))?;
     proof.feed(&file[first.len()..]).map_err(|why| format!("REFUSED: {why:?}"))?;
     let site = proof.done().map_err(|why| format!("REFUSED: {why:?}"))?;
-    Ok(format!("generation {generation}, {} addresses, {} bytes, digest {}", site.len(), file.len(), hex(&site.digest())))
+    let names = site.names().collect::<Vec<_>>().join(" ");
+    Ok(format!("for {}, generation {generation}, {} addresses, {} bytes, digest {}", if names.is_empty() { "no website by name" } else { &names }, site.len(), file.len(), hex(&site.digest())))
 }
 
 fn said(what: &str, r: Result<String, String>) {
@@ -973,7 +974,7 @@ mod pages_tests {
         fs::write(at("site.pkg"), pkg).unwrap();
         pages(&at("one"), &at("site.pkg"), &at("out")).unwrap();
         let mut file = fs::read(at("out")).unwrap();
-        assert!(pages_read(&at("one"), &file).unwrap().starts_with("generation 3, 0 addresses"));
+        assert!(pages_read(&at("one"), &file).unwrap().starts_with("for no website by name, generation 3, 0 addresses"));
         assert_eq!(pages_read(&at("two"), &file).unwrap_err(), "REFUSED: Signature");
         // one right half is not enough
         for (half, other) in [("ed25519.pk", "slhdsa.pk"), ("slhdsa.pk", "ed25519.pk")] {

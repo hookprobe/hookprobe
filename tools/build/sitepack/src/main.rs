@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
-//! sitepack pack FOLDER OUT --generation N [--redirects FILE] [--lines FILE] [--open FILE]   one package, and the 58 bytes to sign
+//! sitepack pack FOLDER OUT --generation N [--names A,B] [--redirects FILE] [--lines FILE] [--open FILE]   one package, and the 58 bytes to sign
 //! sitepack check PACKAGE FOLDER                                              every file of the folder is answered with its own bytes
 //! sitepack both PACKAGE SECOND                                              whether SECOND may stand beside PACKAGE
 //! sitepack serve PACKAGE [PORT]                                              the package in a browser, on this computer only
 use heqk_site::{answer, HEAD_MAX, OUT};
-use sitepack::{open, open_both, pack_open, read_folder, read_redirects, unzip};
+use sitepack::{open, open_both, pack_for, read_folder, read_redirects, unzip};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::time::Duration;
@@ -87,7 +87,8 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             let lines: String = value(args, "--lines").map(words).transpose()?.unwrap_or_default().lines().filter(|l| !l.is_empty()).map(|l| format!("{l}\r\n")).collect();
             let list: String = value(args, "--open").map(words).transpose()?.unwrap_or_default().lines().filter(|l| !l.is_empty()).map(|l| format!("{l}\n")).collect();
-            let package = pack_open(&items, &lines, &list, generation)?;
+            let names: String = value(args, "--names").unwrap_or_default().split(',').filter(|n| !n.is_empty()).map(|n| format!("{n}\n")).collect();
+            let package = pack_for(&names, &items, &lines, &list, generation)?;
             std::fs::write(to, &package).map_err(|e| format!("{to}: {e}"))?;
             println!("{} pages and redirects, {} bytes, generation {generation}\nto sign: {}", items.len(), package.len(), hex(&open(&package)?.message()));
         }
@@ -98,7 +99,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         ["serve", package] => serve(read(package)?, 8080)?,
         ["serve", package, port] => serve(read(package)?, port.parse().map_err(|_| "which port?")?)?,
-        _ => return Err("sitepack pack FOLDER OUT --generation N [--redirects FILE] [--lines FILE] [--open FILE] | check PACKAGE FOLDER | both PACKAGE SECOND | serve PACKAGE [PORT]".into()),
+        _ => return Err("sitepack pack FOLDER OUT --generation N [--names A,B] [--redirects FILE] [--lines FILE] [--open FILE] | check PACKAGE FOLDER | both PACKAGE SECOND | serve PACKAGE [PORT]".into()),
     }
     Ok(())
 }
