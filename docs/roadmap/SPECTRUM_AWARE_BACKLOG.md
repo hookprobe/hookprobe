@@ -46,8 +46,8 @@ An item with V1 and V2 only is reported as "not validated on hardware".
 `os/kernel/tools/profile-check.py` build the list, refuse an image with an RF, graph or conductor crate in the kernel or in an
 embedded EL0 server, and boot it to the core markers. There is no crate named mesh; a source folder the check does not know
 is refused as well. Figures and method: [`PROFILE_CAPABILITY_MATRIX.md`](../architecture/PROFILE_CAPABILITY_MATRIX.md)
-section 8.1. **Open:** the check is not wired into CI (protected files), the signed manifest (draft ADR `two-profiles`, not
-ratified), and the CM5.
+section 8.1. The shipped-flavour step of `build-heqk.yml` runs it. **Open:** the signed manifest (draft ADR
+`two-profiles`, not ratified), and the CM5.
 
 **R0-1 and R0-3, 2026-12-29: built as the bench feature `ridtap`; not validated on hardware.** `bt.rs` and `cyw43.rs`
 copy each scan event into a bounded ring (8 KiB Bluetooth, 16 KiB Wi-Fi; an event that does not fit is dropped whole and
