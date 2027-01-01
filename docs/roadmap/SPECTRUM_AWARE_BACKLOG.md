@@ -97,7 +97,9 @@ is not ratified; the operator allowed this bench before that, and nothing here d
   records, one too long, one that names another sensor, forged and stray datagrams and a key that is not enrolled are each
   refused and counted as what they are. Of 400 good records sent at once, those above the rate are refused.
 - **I-2:** while the service faults, hangs or is flooded (3,000 forged datagrams a second), every datagram of other traffic
-  passes the gate, none is dropped, web requests are answered, and the machine boots once. A recorded exchange that is sent
+  passes the gate, none is dropped, no web request waits half a second, and the machine boots once. The waiting time has a
+  row of its own because the counters cannot show a loop that stands still: with the call's bound raised to 4 s on purpose
+  no frame was lost either, and only the waiting time gave it away. A recorded exchange that is sent
   to the restarted service is refused: each start draws a new secret.
 - **Limits of that:** the counters are those of the Mission Control loop's gate. The access point's forwarding path is CM5
   code and does not run in QEMU. A hang holds the loop for the length of one call's bound (0.1 s here), then the service

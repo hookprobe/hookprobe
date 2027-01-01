@@ -9,7 +9,7 @@ through QEMU's user-mode network, the kernel's virtio NIC driver and its IPS gat
 
 I-1: authentic records are taken; replayed, out-of-quota and malformed ones are refused, each counted as what it is.
 I-2: the service is stopped by a fault and by a hang, and flooded, while other traffic runs. The kernel counts that traffic
-at its gate: as many datagrams have to pass as were sent, none dropped, web requests keep being answered, and the
+at its gate: as many datagrams have to pass as were sent, none dropped, web requests keep being answered within half a second, and the
 machine boots once. The same traffic with the service left alone is the comparison.
 
 This is an emulator and a simulated unit. It says nothing about a CM5, a radio or a real unit.
@@ -79,6 +79,8 @@ def sim(*args, wait=True):
     return p.communicate(timeout=120)[0].strip() if wait else p
 
 
+# A call of the service is stopped after 0.1 s (kernel/src/sensorsvc.rs).
+HELD_S = 0.5
 NOT_COUNTS = {"conditions", "happened"}
 
 
@@ -136,6 +138,8 @@ def scene(name, seconds, during):
           f"(median {slow[len(slow) // 2] * 1e3:.0f} ms, longest {slow[-1] * 1e3:.0f} ms) | handed {d['handed']} lost {d['lost']} stopped {d['stopped']} "
           f"started {d['started']}, service busy {100 * d['busy_us'] / d['up_us']:.1f} % of the time", flush=True)
     row(d["background"] == n and d["dropped"] == 0 and d["seen"] == d["passed"] and answered == len(results) > 0, f"{name}: every datagram passed the gate, none was dropped, every web request was answered")
+    # The NIC's queue hides a loop that stands still for seconds: no frame is lost by it, so the counters do not show it.
+    row(slow[-1] < HELD_S, f"{name}: no web request waited {HELD_S} s (longest {slow[-1]:.3f} s)")
     return d
 
 
