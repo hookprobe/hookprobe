@@ -890,13 +890,16 @@ It is the graph as described here, observe only; no new kinds of edges, and not 
 |---|---|---|
 | The test of D10 that a walk with `Inferred` edges raises no alert and changes no verdict | **The sources are checked in CI since 2026-12-30** (below). A row in QEMU, with a real walk, the alert ring and the verdicts before and after, is still missing | HomePods |
 | The sweep of a full table, `explain` on a full table, reuse of a device's slot, many clients at once: on the CM5 | On a host and in QEMU only. The sweep needs a bench image with `graphtab` | HomePods |
-| Erasing one device, seen in a browser on a real device | The route (`POST /api/graph/forget`) is on `main` since 2026-12-31 (#3441) and erased one device on the CM5 in HomePods' run. Mission Control's button was compared with the merged code and shows from the next image on. Nobody has pressed it on a device yet | Operator or HomePods, with the next image |
-| "Which devices used this address?", seen in a browser on a real device | The route (`GET /api/graph/users`) is on `main` since #3441 and was asked on the CM5; the page is on `main` since #3449. Tested in a browser against a simulated device. The same pull request gave a detection its protocol and source port (K2), which the trace page uses (#3452) | Operator or HomePods, with the next image |
 | The QUIC tap is not in the shipping image | A name over HTTP/3 is `Inferred` from the DNS answer, never said by the connection | HomePods, with check 3 |
 | Wired devices are not in the feed; `explain` takes IPv4 destinations only | For them "Network history" says that nothing is kept | HomePods |
 | `CMD_OUTCOME` has no sender (A3) | The learning record holds the owner's answers and not what happened after an action | HomePods |
 | The owner's export of the learning record (A3) | Not built, and it has no route | K-NIR and HomePods, when the operator wants it |
 | After a restart the graph is empty | Up to 7 days of history are gone. The refill works on the host against the real store (A6.5) and waits for the store on the device | Conductor, HomePods |
+
+**Closed on 2027-01-01, seen on a device** (HomePods, #1815: CM5, Chromium, signed in with the owner key, an image of `main` 641ebbee4 with two small kernel changes). The evidence file comes with the final image:
+- **"Which devices used this address?"** (`GET /api/graph/users`): the page named the device that had started the connection.
+- **"Erase its network history"** (`POST /api/graph/forget`): the page said "Erased", the other device kept its history, and the next connection of the erased one began a new history.
+- Protocol and source port of a detection (K2) are on `main` with the same pull request (#3441); the trace page uses them (#3452).
 
 **Closed by K-NIR on 2026-12-30:**
 - **"Only observes" is checked on every pull request** (`tools/ci/graph_observe_check.py`, gate g0, under a second). It holds two lists against the kernel's sources: what the graph's
