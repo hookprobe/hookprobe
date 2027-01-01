@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # 143: Which class do the 27 study devices get? (plan, 2027-01-01)
 
-**Status:** plan and program written, amended once before any read after the data session's review (section 7). **No recording read.** The read runs once, after this plan and the program are on main and the data register has the look.
+**Status:** read and counted once on 2027-01-01 (section 8). Of the 27 devices none starts as single-purpose at the moment the kernel asks, and one does after everything it said. Sections 1 to 7 are the plan as it stood before the read. The read runs once, after this plan and the program are on main and the data register has the look.
 
 ## 1. Why
 
@@ -69,3 +69,55 @@ The data session read the plan and the program, built it, and tried made-up fram
 Named: what "judged" leaves out (the 16 services, televisions), in section 4. The read from a copy and not from the drive, in section 3, is the data session's proposal too.
 
 **Second amendment, the same day, still before any read.** The data session accepted the above with one addition, because it is a field of the saved table: the moment at which the kernel asks is earlier than the first connection to a public address. The table now keeps both times, and the answer at the kernel's own moment leads the result line. The data session also corrected its own note: the access point keeps the identity only at a REQUEST, which is what the program does. It replayed 150 made-up devices frame by frame against the saved table: no answer differed.
+
+## 8. The read and the count (2027-01-01)
+
+One read and one count, after plan, program and the register's entry were on main (hookprobe/hookprobe#3519) and compared equal on a fresh fetch. The archive was copied once from the drive; the copy's SHA-256 was equal to the recorded one (`feb647d4…0e68`). Program sha256 `5ffe2f68e4b0…`, unchanged. Kernel source: commit `adaf4b83f`. All 27 recordings were read, in 2 minutes 23 seconds.
+
+**Result line, as printed:**
+
+> of 27 devices, start as single-purpose at the moment the kernel asks: 0 (without a request before that moment: 14); with the DHCP requests alone: 0; after everything they said: 1 (televisions among them: 0); at any moment: 1; announcement limit reached: 0
+
+| Answer | Single-purpose, of 27 |
+|---|---|
+| At the moment the kernel asks | 0 |
+| DHCP requests alone | 0 |
+| After everything the device said | 1 (the printer, by its announced services) |
+| At any moment | 1 |
+
+Categories after everything: none 13, `voice_assistant` 6, `health` 3, `bridge` 1, `network` 1, `gaming` 1, `smart_home` 1, `printer` 1.
+
+| Category | Devices |
+|---|---|
+| none | door bells (2), air quality sensor, motion sensor, switch, blood pressure meter, one camera, toy, light bulb, smoke alarm, weather station, indoor camera, smart-home hub |
+| `voice_assistant` | smart speaker with an assistant, four cameras, photo frame |
+| `health` | baby monitor, sleep sensor, scale |
+| `bridge`, `network`, `smart_home` | light bridge, smart plug, smart-home plug (by its announcements) |
+| `gaming` | a speaker |
+| `printer` | the printer |
+
+No device was "nothing seen", none reached the limit of kept frames (the most kept: 332), and at most 8 frames of a device carried a VLAN tag.
+
+**What it says**
+
+- **As the lists stand, rule 128 and the three bench counters would judge none of the 27 devices their studies passed on**, at the moment the kernel decides. The one device that becomes single-purpose later, the printer, does so by announcements that come after that moment; the kernel asks once and keeps the answer.
+- Two causes add up. The first is doc 142's: the words do not fit (`health`, `bridge`, `network`, `smart_home`, `voice_assistant` are not on the list). The second is new here: **thirteen devices get no category at all, and six get a wrong one** (four cameras and a photo frame as `voice_assistant`, a speaker as `gaming`).
+- **Where the wrong ones come from** (the data session looked this up in the saved table at its recount; the two entries are checked in the source): nine devices send the same DHCP option 55 list, `1,3,6,12,15,28,42`, and all nine name a common small DHCP program in their vendor class. It is that program's list, not a product's. The table calls it a "Google Nest Mini", `voice_assistant`, confidence 96 (`fpdb.rs`). Six of the nine get that answer; it is right for one, and there only in the category. The other three are kept from it by their address prefix. The speaker sends `1,28,2,3,15,6,12`, which the table calls a "Steam Deck", `gaming`, 92.
+
+**Limits**
+
+- For 14 of the 27 the recording holds no DHCP request before the kernel's moment: the recording began after the device had joined. For them the first row is the recording's beginning, not the device's first day. The second row (their first request in the recording) and the third do not depend on that, and give 0 and 1.
+- **The recount is equal, and only half independent.** The data session read the recordings with its own program (they are pcapng) and got the same four answers, the same "request before the moment", and the same frame and announcement counts for all 27 devices. The class came from the kernel's own code in both counts, so that part was not checked a second way; the kernel's files were the same at both commits.
+- 27 devices of one laboratory, 2016 to 2019. The fingerprint tables were written from newer devices. Nothing here speaks for computers, phones or televisions, and no rule was tested.
+- Not modelled: the 16 services that turn a device general; a REQUEST the kernel would refuse. A late renewal sent as a broadcast counts as "the kernel asks" here and not in the kernel; the data session's count leaves such frames out and the answers are equal, so no device turns on it.
+
+**Prediction:** at most 5 and at most 9 (for the second and third answer). Both held, from far below.
+
+## 9. What follows, as proposals
+
+Nothing is changed in the kernel by this document. Two proposals, each needing its own decision:
+
+1. **A DHCP option list that a generic DHCP program sends should not name a product.** The two entries above would have to go, or yield when the vendor class names such a program. Which other entries are of that kind can be looked up in the saved table after an entry in the register; that is a question of the table's upkeep, and the kernel session's to decide.
+2. **What an unknown device counts as.** Today it is general, so nothing opens the single-purpose rules for it. Judging unknown devices would open them for most of these 27, and for every computer and phone the identification does not recognise, where the rules were never tested. That is a rule question and needs its own plan, and a rule drawn from these 27 devices needs a test on other devices.
+
+Together with docs 140 and 142: the counters work in the kernel's packet path, and they are silent in a home because no class opens them.
