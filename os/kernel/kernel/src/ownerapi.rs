@@ -307,14 +307,12 @@ pub fn submit(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<Ou
             let n = lower.len();
             let v = crate::shield::decide(&tbuf[..n]);
             let now = v.name();
-            let malicious = crate::ioc::domain_listed(&tbuf[..n]) || crate::shield::cat_malicious(crate::shield::category_of(&tbuf[..n]));
-            let (after, sh) = match (kind, opc) {
-                (_, OP_SET) if crate::shield::before_rules(v) => (now, "Shield decides this name before the owner's rules"),
-                (Kind::ShieldBlock, OP_SET) if v == crate::shield::Verdict::AllowRule => (now, "signed allow list, or a temporary exception"),
-                (Kind::ShieldAllow, OP_SET) if malicious => (now, "confirmed malicious (threat-intel IOC or malware / phishing list)"),
-                (Kind::ShieldAllow, OP_SET) => ("allow-rule", ""),
-                (Kind::ShieldBlock, OP_SET) => ("blocked", ""),
-                _ => ("baseline", ""),
+            let sh = if opc == OP_SET { shield_shadow(kind, v, &tbuf[..n]) } else { "" };
+            let after = match (kind, opc) {
+                (_, OP_SET) if !sh.is_empty() => now,
+                (Kind::ShieldAllow, OP_SET) => "allow-rule",
+                (_, OP_SET) => "blocked",
+                _ => "baseline",
             };
             (n, 1, now, after, sh)
         }
@@ -802,6 +800,21 @@ pub fn render_new_devices(w: &mut crate::mcstate::JsonBuf) {
     let _ = write!(w, "],\"more\":{}}}", crate::devpolicy::new_more());
 }
 
+/// Why an owner's allow or block of `name` changes nothing ("" = it takes effect). `v` = Shield's decision without the
+/// owner's rules. The preview and the list of rules both ask here, so they say the same.
+fn shield_shadow(kind: Kind, v: crate::shield::Verdict, name: &[u8]) -> &'static str {
+    use crate::shield as sh;
+    if sh::before_rules(v) {
+        "Shield decides this name before the owner's rules"
+    } else if kind == Kind::ShieldBlock && v == sh::Verdict::AllowRule {
+        "signed allow list, or a temporary exception"
+    } else if kind == Kind::ShieldAllow && (crate::ioc::domain_listed(name) || sh::cat_malicious(sh::category_of(name))) {
+        "confirmed malicious (threat-intel IOC or malware / phishing list)"
+    } else {
+        ""
+    }
+}
+
 /// `GET /api/owner-rules`
 pub fn render(w: &mut crate::mcstate::JsonBuf) {
     use core::fmt::Write;
@@ -842,11 +855,11 @@ pub fn render(w: &mut crate::mcstate::JsonBuf) {
                 (v.name(), eff, if eff { "" } else { "signed DEVICES.TXT line (pinned)" })
             }
             Some(Kind::NewDevices) => (Pol::from_u8(r.value).unwrap_or(Pol::Full).name(), true, ""),
-            Some(Kind::ShieldAllow) => {
-                let mal = crate::ioc::domain_listed(t) || crate::shield::cat_malicious(crate::shield::category_of(t));
-                ("allow", !mal, if mal { "confirmed malicious (threat-intel IOC or malware / phishing list)" } else { "" })
+            k => {
+                let k = k.unwrap_or(Kind::ShieldBlock);
+                let sh = shield_shadow(k, crate::shield::decide(t), t);
+                (if k == Kind::ShieldAllow { "allow" } else { "block" }, sh.is_empty(), sh)
             }
-            _ => ("block", true, ""),
         };
         let _ = write!(w, ",\"value\":\"{}\",\"effective\":{},\"shadowed_by\":", value, effective);
         if shadow.is_empty() { w.raw("null") } else { w.string(shadow) }
@@ -1613,6 +1626,20 @@ pub fn selftest() -> bool {
     let n = fill(&mut buf, &["op=set&kind=shield_block&target=games.example&reason=preview&dry_run=1&seq=24"]);
     let o = submit(&good, &buf[..n], &mut auth);
     same &= o.is_ok_and(|o| o.after == "blocked" && o.shadowed_by.is_empty());
+    // the list of rules says the same as the preview: of these two only the second one takes effect
+    for (name, seq) in [("dns.google", "25"), ("games.example", "26")] {
+        let n = fill(&mut buf, &["op=set&kind=shield_block&target=", name, "&reason=list&permanent=true", k, "&seq=", seq]);
+        same &= submit(&good, &buf[..n], &mut auth).is_ok();
+    }
+    {
+        let mut jb = alloc::vec![0u8; 4096];
+        let mut w = crate::mcstate::JsonBuf::new(&mut jb);
+        render(&mut w);
+        let n = w.len;
+        let t = core::str::from_utf8(&jb[..n]).unwrap_or("");
+        same &= t.contains("\"target\":\"dns.google\",\"value\":\"block\",\"effective\":false,\"shadowed_by\":\"Shield decides")
+            && t.contains("\"target\":\"games.example\",\"value\":\"block\",\"effective\":true,\"shadowed_by\":null}");
+    }
     // a dry run says who asks: the device with a lease, or an address nobody has
     let me = arch_aarch64::dhcpd::Lease { used: true, mac: m51, ip: [10, 99, 0, 51], expires: 100, ..arch_aarch64::dhcpd::LEASE0 };
     let says = |peer: [u8; 4], o: Outcome, want: &str| {
