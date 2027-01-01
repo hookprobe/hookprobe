@@ -5,6 +5,16 @@
 // Its last part, `withClients`, is for a device that has clients (an access point): see there.
 
 /**
+ * The two notices that say "this is not the device's own data": the trace page's DEMO DATA notice and the shell's
+ * "Sample data" notice. Three other notices have the same look and say something true about the device: its address is not
+ * on its certificate, its signed device list was refused, its settings were switched back. They are no sample data. A CM5
+ * that is reached by its management address shows the first of them, and a check that took every notice of this look for
+ * demo data failed there on a correct page (the kernel side's run on a CM5, 2027-01-01). Exported for the device spec and
+ * for a spec with made-up answers (specs/own-data-notices.mjs).
+ */
+export const notOwnData = (page) => page.locator('.tr-demo, .hp-banner--sample:has(strong:text-is("Sample data"))');
+
+/**
  * What only a device with clients can show, chosen by the kernel side on 2027-01-01: a detection joined to the connection of
  * its frame, a device's name beside an address, and the steps of a listed and of a refused connection. Every line is checked
  * against the answers that the device gave to the page's own requests. QEMU gives out no leases, lists no connections and
@@ -163,7 +173,7 @@ export default async function (t) {
 
   t.at = 'follow the packet: the attack is in the list';
   await go('/investigate/trace', 2500);
-  ok(!(await vis(page.locator('.hp-banner--sample'))) && !/DEMO DATA/.test(await text('main')), 'follow the packet: the device\'s own traffic, no demo data');
+  ok(!(await vis(notOwnData(page))) && !/DEMO DATA/.test(await text('main')), 'follow the packet: the device\'s own traffic, no demo data');
   await page.fill('.tr-filters input', 'C2 port 4444');
   const found = await seen(page.locator('.tr-open'), 12000);
   ok(found, 'follow the packet: the blocked attack is offered');
