@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { INCIDENT_NEW_LEASE, detectionSource, incidentSource, targetText, whoAt } from '../../src/store/deviceNames.ts';
+import { INCIDENT_NEW_LEASE, countInTitle, detectionSource, incidentRowSource, incidentSource, targetText, whoAt } from '../../src/store/deviceNames.ts';
 
 const T = 1_800_000_000;
 // As heqk writes a lease row: the lease of this laptop started ten minutes before T.
@@ -61,6 +61,31 @@ test('an incident is one device\'s only as far as the lease covers its oldest de
   assert.deepEqual(inc([T - 60], 1, rows, ''), { text: '', newLease: false });
 });
 
+test('an incident of the list: the number of its detections is read from the end of its title', () => {
+  assert.equal(countInTitle('C2 port 4444 from 10.99.0.7 (3 detections)'), 3);
+  assert.equal(countInTitle('C2 port 4444 from 10.99.0.7 (1 detections)'), 1, 'heqk writes the same word for one');
+  assert.equal(countInTitle('C2 port 4444 from 10.99.0.7 (12 detections) and more'), Infinity, 'only at the end');
+  assert.equal(countInTitle('A rule with a long text from 10.99.0.7 (12 detec'), Infinity, 'a title that came cut says no number');
+  assert.equal(countInTitle('Kitchen camera contacted a malware host'), Infinity);
+
+  const rows = [lease, seen];
+  const det = (src_ip: string, ts: number) => ({ src_ip, ts });
+  const row = (device_ip: string, n: number | null) => ({ device_ip, title: `Port scan from ${device_ip}${n === null ? '' : ` (${n} detections)`}` });
+  // All its detections are held, and the lease covers the oldest: the device is named.
+  assert.deepEqual(incidentRowSource(rows, [det('10.99.0.7', T - 60), det('10.99.0.7', T - 300), det('10.99.0.8', T - 9000)], row('10.99.0.7', 2)),
+    { text: 'laptop · 10.99.0.7', newLease: false });
+  // The oldest is older than the lease: nobody is named.
+  assert.deepEqual(incidentRowSource(rows, [det('10.99.0.7', T - 60), det('10.99.0.7', T - 900)], row('10.99.0.7', 2)), { text: '10.99.0.7', newLease: true });
+  // Fewer held than counted, no number in the title, or no list of detections yet: a lease names nobody.
+  assert.equal(incidentRowSource(rows, [det('10.99.0.7', T - 60)], row('10.99.0.7', 2)).text, '10.99.0.7');
+  assert.equal(incidentRowSource(rows, [det('10.99.0.7', T - 60)], row('10.99.0.7', null)).text, '10.99.0.7');
+  assert.equal(incidentRowSource(rows, [], row('10.99.0.7', 1)).text, '10.99.0.7');
+  // A row that is no lease names its device in each of these cases, as on the incident page.
+  assert.equal(incidentRowSource(rows, [], row('10.99.0.8', null)).text, 'printer · 10.99.0.8');
+  assert.equal(incidentRowSource(rows, [det('10.99.0.8', T - 9000)], row('10.99.0.8', 1)).text, 'printer · 10.99.0.8');
+  assert.equal(incidentRowSource([], [det('10.99.0.7', T - 60)], row('10.99.0.7', 1)).text, '10.99.0.7', 'no device list');
+});
+
 test('the same in the kernel source', () => {
   const src = readFileSync(new URL('../../../kernel/kernel/src/mcstate.rs', import.meta.url), 'utf8');
   const has = (line: string, why: string) => assert.ok(src.includes(line), why);
@@ -76,4 +101,8 @@ test('the same in the kernel source', () => {
   // The list of detections says how many rows it wrote and no total, and it stops where its buffer ends.
   has('        let _ = write!(out, "],\\"count\\":{}}}", n);', 'the list counts its own rows');
   has('            if out.overflow || out.len + 32 > out.buf.len() {', 'the list can come cut');
+  // A row of the incident list has no number of its own: it stands at the end of the title, and counts the same detections.
+  has('            let _ = write!(tw, "{} from {} ({} detections)", rulecat::lookup_or_generic(e.4).msg, ip, e.3);', 'the title ends with the number of detections');
+  has('            if d.src == 0 || rulecat::src_is_mac_hash(d.rule_id) {', 'the list counts every kept detection of an address');
+  has('            let mut tb = [0u8; 96];', 'a title has 96 bytes, so a long rule text can cut the number off');
 });

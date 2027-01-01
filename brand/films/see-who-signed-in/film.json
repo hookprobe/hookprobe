@@ -1,0 +1,54 @@
+{
+ "id": "see-who-signed-in",
+ "name": "See who signed in",
+ "small": true,
+ "state": "proposed",
+ "seconds": 16,
+ "fps": 30,
+ "poster": 7.6,
+ "gif": 585,
+ "story": {
+  "subject": "Looking at the sign-ins of the last days",
+  "meaning": "A sign-in that you do not know is worth a look",
+  "conflict": "Somebody wonders who else can change the network",
+  "takeaway": "Each sign-in names the device, and a new password ends them all",
+  "feeling": "Calm: it is written down, and it can be stopped",
+  "idea": "Each line says from where, when and what was done",
+  "arc": "From the last sign-in, over the refused ones, to the password"
+ },
+ "page": {
+  "site": "os/mission-control/dist",
+  "answers": "brand/films/data/home-sign-ins.json",
+  "clock": 1798794000,
+  "theme": "dark",
+  "size": [390, 600],
+  "scale": 2,
+  "out": 2
+ },
+ "guide": [
+  {"at": 0, "see": 1.5, "text": "Open Settings and choose Identity and access.", "alt": "The settings on a phone, in sections. One of them is Identity and access."},
+  {"at": 3.0, "see": 4.8, "text": "See each sign-in: when, and from which device.", "alt": "Two sign-ins, one from a laptop and one from a phone, each with its time."},
+  {"at": 5.7, "see": 7.6, "text": "Below it stands what was done from there.", "alt": "Below the phone: it isolated the television, and one try was refused. Then three refused sign-ins from a visitor's phone."},
+  {"at": 9.0, "see": 11.6, "text": "Choose All from here to see one device alone.", "alt": "The sign-ins from the phone alone, with what was done from it."},
+  {"at": 12.0, "see": 15.9, "text": "Something you do not know? A new device password ends every session.", "alt": "The card Device password with two fields and the button Change device password."}
+ ],
+ "scenes": [
+  {"id": "see", "from": 0, "to": 16, "shows": "Administration with two sign-ins, what was done in them, three refused sign-ins and the way to a new device password. In the size of a phone, so that it can be read beside the steps", "kind": "footage", "sample": true, "proof": ["who-signed-in", "os/mission-control/src/components/SignIns.tsx", "os/mission-control/src/components/AdministrationApp.tsx"]}
+ ],
+ "words": [
+  {"id": "sample", "place": "mark", "in": 0, "out": 16, "parts": [{"after": 0, "style": "label", "text": "Mission Control with sample data"}]}
+ ],
+ "steps": [
+  {"at": 0, "open": "/admin/identity/", "until": "document.body.innerText.includes('Identity and access')", "settle": 900},
+  {"at": 2.4, "click": {"css": "button", "text": "Identity and access"}, "until": "document.body.innerText.includes('laptop-home')", "settle": 900},
+  {"at": 3.2, "show": {"css": "[data-session]"}},
+  {"at": 5.9, "show": {"css": "[data-refused]"}},
+  {"at": 10.3, "then": {"/api/graph/access": {"sessions": [{"session": "91b7e040", "user": "owner", "at": 1798748400, "clock": true, "ended": false, "from": [{"address": "10.99.0.22", "device": "phone-home", "local": true, "first": 1798748400, "last": 1798748940}], "did": [{"action": "isolate", "target": "10.99.0.23", "result": "done", "count": 1, "last": 1798748820}, {"action": "isolate", "target": "10.99.0.23", "result": "refused", "count": 1, "last": 1798748760}]}], "refused": [], "detections": [], "complete": true}}, "click": {"css": "[data-session] a", "text": "All from here", "nth": 1}, "until": "location.search.includes('10.99.0.22') && document.querySelectorAll('[data-session]').length === 1", "settle": 900},
+  {"at": 11.0, "show": {"css": "[data-session]"}},
+  {"at": 12.1, "show": {"css": "button", "text": "Change device password"}}
+ ],
+ "sources": [
+  {"part": "Screens", "source": "Mission Control, built from os/mission-control. Our own"},
+  {"part": "Data", "source": "Made up, in the format of the device: brand/films/data/home-sign-ins.json, which lies over brand/films/data/home-devices.json"}
+ ]
+}

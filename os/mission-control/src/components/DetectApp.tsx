@@ -10,7 +10,7 @@
  * Live: /api/detections (+ /api/stream), /api/engines, /api/incidents, /api/devices (for the name beside an address). With no device answering,
  * the labelled sample feed renders. `.det-title` carries the rule message (the browser gate reads it).
  */
-import { type Component, For, Show, createEffect, createMemo, createSignal, onMount } from 'solid-js';
+import { type Component, For, Show, createMemo, createSignal, onMount } from 'solid-js';
 import { substrate } from '../store/mock';
 import { CAMERA, SAMPLE_AT, SAMPLE_NOW } from '../store/sampleClock';
 import { healthChecked } from '../store/health';
@@ -19,8 +19,7 @@ import { startDetectLive, detections, detectStatus, detectError, engines } from 
 import { incidents, startInvestigateLive } from '../store/investigateLive';
 import { incidentHref, traceHref } from '../store/routes';
 import { detectionSource } from '../store/deviceNames';
-import { devices, readDevices } from '../store/obsLive';
-import { atMostEvery } from '../store/timing';
+import { devices, devicesFollow, readDevices } from '../store/obsLive';
 import { byKey, sameJson } from '../store/rowKeys';
 import OwnerLabel from './OwnerLabel';
 import AppShell from './AppShell';
@@ -49,23 +48,14 @@ const SAMPLE_ENGINES = [
 
 const pct = (c: number) => Math.round(c <= 1 ? c * 100 : c);
 /** The device list is read again at most this often. */
-const DEVICES_MS = 30_000;
 
 const DetectApp: Component = () => {
   const [tab, setTab] = createSignal<Tab>('feed');
   const [sev, setSev] = createSignal<Sev>('all');
   const [tactic, setTactic] = createSignal<string | null>(null);
   onMount(() => { startDetectLive(); startInvestigateLive(); void readDevices(); });
-  // A device that joined after the page was opened has no row yet. The list is read again when a newer detection has
-  // come, and at most every half minute, however many come. The first list the page gets is no reason: it was read with it.
-  const devicesAgain = atMostEvery(DEVICES_MS, () => void readDevices());
-  let listed = false, newest: string | undefined;
-  createEffect(() => {
-    const id = detections()[0]?.id;
-    if (detectStatus() !== 'live') return;
-    if (listed && id !== newest) devicesAgain();
-    listed = true; newest = id;
-  });
+  // A device that joined after the page was opened has no row yet, so the device list follows the detections.
+  devicesFollow(() => detections()[0]?.id, () => detectStatus() === 'live');
 
   const sample = () => healthChecked() && !substrate();
   const rows = (): DetectionRow[] => (sample() ? SAMPLE : detections());

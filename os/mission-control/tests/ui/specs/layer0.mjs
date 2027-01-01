@@ -42,7 +42,7 @@ export default async function (t) {
   ok(n >= 1 && n < 6, `timeline: Security filter (${n})`);
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('button:has-text("Export")')]);
   const csv = readFileSync(await dl.path(), 'utf8');
-  ok(/^time,category,title,detail,evidence/.test(csv) && csv.trim().split('\n').length === n + 1, 'timeline: CSV has the header + exactly the rows shown');
+  ok(/^\ufefftime,category,title,detail,evidence/.test(csv) && csv.trim().split('\n').length === n + 1, 'timeline: CSV has the UTF-8 mark, the header + exactly the rows shown');
   await page.click('.l0-chip:has-text("JSON")');
   const [dj] = await Promise.all([page.waitForEvent('download'), page.click('button:has-text("Export")')]);
   const js = JSON.parse(readFileSync(await dj.path(), 'utf8'));

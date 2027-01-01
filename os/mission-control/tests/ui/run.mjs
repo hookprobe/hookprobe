@@ -29,7 +29,7 @@ let device = true;
 try { execFileSync('python3', ['-I', '-c', 'import cryptography'], { stdio: 'ignore' }); } catch { device = false; }
 
 const browser = await chromium.launch();
-let fails = 0, passes = 0, skips = 0;
+let fails = 0, passes = 0, skips = 0, absent = 0;
 const jobs = token ? 1 : Math.max(1, Number(process.env.UI_JOBS) || 1);
 const queue = [...specs];
 await Promise.all(Array.from({ length: jobs }, async () => { while (queue.length) await run(queue.shift()); }));
@@ -54,6 +54,9 @@ async function run(name) {
     page, base, at: '', device,
     ok(cond, msg) { if (cond) { passes++; say(`  PASS  ${name}: ${msg}`); } else { fails++; say(`  FAIL  ${name}: ${msg}`); } },
     deviceOk(cond, msg) { if (device || strict) t.ok(cond, msg); else { skips++; say(`  SKIP  ${name}: ${msg} (python3 has no cryptography)`); } },
+    // A check on a live device that needs something this device does not have now (a lease, a connection). It is counted and never a PASS.
+    // UI_NEEDS_ALL=1, for a run on hardware with clients: then it is a FAIL, so nobody takes such a run for a proof.
+    notHere(msg) { if (process.env.UI_NEEDS_ALL === '1') t.ok(false, `${msg} (not on this device)`); else { absent++; say(`  ABSENT  ${name}: ${msg} (not on this device)`); } },
     // `settle` counts from the moment the page runs, and answers that are still on their way are waited for. Counted from
     // `load` alone, a busy CI runner needed longer than the fixed time, and a good page failed (main, 2027-01-01).
     async go(path, settle = 900) {
@@ -97,5 +100,5 @@ async function run(name) {
 }
 
 await browser.close();
-console.log(`UI-SUITE${token ? ' (live device)' : ''}: ${fails === 0 ? 'PASS' : 'FAIL'} — ${passes} passed, ${fails} failed${skips ? `, ${skips} skipped: python3 -m pip install cryptography, in a virtual environment` : ''} (${specs.join(', ')})`);
+console.log(`UI-SUITE${token ? ' (live device)' : ''}: ${fails === 0 ? 'PASS' : 'FAIL'} — ${passes} passed, ${fails} failed${skips ? `, ${skips} skipped: python3 -m pip install cryptography, in a virtual environment` : ''}${absent ? `, ${absent} not on this device` : ''} (${specs.join(', ')})`);
 process.exit(Math.min(fails, 100));
