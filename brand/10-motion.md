@@ -407,6 +407,12 @@ camera are ours, the page is not touched. The example is [From an alert to its p
 A step can also `do` what a visitor did before, such as answering the question about visits. `--site DIR` takes another built site, for example the documentation. If the
 GIF is over 2 MB, the tool says so: make it narrower with `gif` (960 pixels if nothing is said), or shorter.
 
+**A guide that the reader steps through.** A project with `guide` also gets the folder `guide/`: one small picture for each answer, and `guide.json` with the steps, the times and
+the place of each press. A web page can then show one picture beside numbered steps, play them, stop, and show one step alone. Each step has `at` (it begins), `see` (the moment it
+rests on), `text` and `alt` (what the picture shows). The tool refuses a step that is too short to read. The page scrolls by itself to what is pressed; `show` scrolls without a
+press, and `"whole": true` types a text in one go. For a change that the page sends, the sample data has `"POST /api/…"`: a list of rules with `if`, `say` and `then`, where `then` is
+what the device answers from now on. The example is [Give a camera only what it needs](films/camera-access/README.md).
+
 `film.py` refuses to draw when the story is not complete, and to draw the final film before the operator's yes to the rough one is written in the project (`looks`). The finished project stays in
 `out/films/NAME/project/`: `NAME-FORMAT.blend` is the timeline, and `NAME-FORMAT-grid.blend` draws its pictures again. `film.py check` measures the finished file: size, ratio, pictures a second, codec, index, length and file size for
 each platform, loudness, black or frozen pictures, flashes, whether words stand in the free area, whether they are long enough on screen, and whether the last picture has

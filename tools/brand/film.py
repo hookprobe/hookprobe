@@ -451,6 +451,23 @@ def make(a):
     return 0
 
 
+def guide(root, film, states, work, dest):
+    """The same steps as single small pictures with their times, for a page where the reader plays, stops or chooses a step."""
+    page, files = film["page"], [f"{i}.webp" for i in range(len(states))]
+    shutil.rmtree(dest, ignore_errors=True)
+    os.makedirs(dest)
+    job = os.path.join(work, "guide.json")
+    with open(job, "w", encoding="utf-8") as fh:
+        json.dump({"packages": os.path.join(root, "os", "mission-control", "package.json"), "out": dest,
+                   "stills": [{"from": os.path.join(work, s["file"]), "to": name} for s, name in zip(states, files)]}, fh)
+    print("guide:", subprocess.run(["node", os.path.join(HERE, "film_gif.mjs"), job], capture_output=True, text=True, check=True).stdout.strip())
+    w, h = page["size"]
+    rows = [{"at": s["at"], "file": name, **({"press": [s["hand"]["at"], *(round(100 * v / full, 1) for v, full in zip(s["hand"]["to"], (w, h)))]} if s.get("hand") else {})}
+            for s, name in zip(states, files)]
+    with open(os.path.join(dest, "guide.json"), "w", encoding="utf-8") as fh:
+        fh.write(json.dumps({"id": film["id"], "size": page["size"], "seconds": film["seconds"], "steps": film["guide"], "states": rows}, indent=1, ensure_ascii=False) + "\n")
+
+
 def screen(a):
     """A moving picture of a real page: MP4, GIF, and the picture for people who want no movement."""
     root, film = tk.repo_root(), read(os.path.join(a.project, "film.json"))
@@ -475,6 +492,8 @@ def screen(a):
     finally:
         b.close()
         site.close()
+    if film.get("guide"):
+        guide(root, film, states, work, os.path.join(out, "guide"))
     value = {"answer": ms(t, "fast"), "press": ms(t, "slow"), "look": ms(t, "slower") * 1.5, "easeIn": bezier(t, "enter"), "standard": bezier(t, "standard")}
     html_, size = film_screen.stage(film, states, value, " ".join(p["text"] for g in film.get("words", []) for p in g["parts"]))
     pathlib.Path(work, "stage.html").write_text(html_, encoding="utf-8")

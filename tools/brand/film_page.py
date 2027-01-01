@@ -22,7 +22,7 @@ class Site:
 
     def __init__(self, folder, answers=None):
         self.asked = []
-        answers, site = answers or {}, self
+        answers, site = dict(answers or {}), self
 
         class Handler(http.server.SimpleHTTPRequestHandler):
             def log_message(self, *_):
@@ -35,9 +35,19 @@ class Site:
                     if head == "/investigate" and not os.path.exists(os.path.join(folder, "investigate", last)):
                         self.path = "/investigate/incident/index.html"
                     return super().do_GET()
-                site.asked.append(path)
-                body = json.dumps(answers.get(path, {"error": "unknown"})).encode()
-                self.send_response(200 if path in answers else 404)
+                self.say(path, answers.get(path))
+
+            def do_POST(self):                           # a change: the first rule that fits answers, and its `then` is true from now on
+                path = urllib.parse.urlsplit(self.path).path
+                sent = dict(urllib.parse.parse_qsl(self.rfile.read(int(self.headers.get("content-length") or 0)).decode()))
+                rule = next((r for r in answers.get(f"POST {path}", []) if r.get("if", {}).items() <= sent.items()), {})
+                answers.update(rule.get("then", {}))
+                self.say(f"POST {path}", rule.get("say"))
+
+            def say(self, asked, answer):
+                site.asked.append(asked)
+                body = json.dumps(answer or {"error": "unknown"}).encode()
+                self.send_response(200 if answer is not None else 404)
                 self.send_header("content-type", "application/json")
                 self.send_header("content-length", str(len(body)))
                 self.end_headers()
@@ -83,3 +93,15 @@ def find(browser, what):
     """The place of a thing on the page, or of `words` in it: x, y, width, height."""
     wait(browser, FIND % json.dumps(what))
     return browser.js(FIND % json.dumps(what))
+
+
+REACH = """(([x, y, w, h]) => { const own = (at) => { const r = document.elementFromPoint(x + w / 2, at)?.getBoundingClientRect(); return r && r.top >= y - 1 && r.bottom <= y + h + 1 && r.left >= x - 1 && r.right <= x + w + 1; };
+ if ([y + 2, y + h / 2, y + h - 2].every(own)) return false;
+ let e = document.elementFromPoint(x + w / 2, Math.min(innerHeight - 1, Math.max(0, y)));
+ while (e && !(e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY))) e = e.parentElement;
+ e = e || document.scrollingElement; const was = e.scrollTop; e.scrollBy(0, y + h / 2 - innerHeight / 2); return e.scrollTop !== was; })(%s)"""
+
+
+def reach(browser, what):
+    """Scroll until a thing is in view and nothing lies over it, as a person does. True when the page moved."""
+    return browser.js(REACH % json.dumps(find(browser, what)))
