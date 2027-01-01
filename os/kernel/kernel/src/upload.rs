@@ -35,6 +35,9 @@ impl BlockDev for DevRef {
     fn read_blocks(&self, lba: u64, out: &mut [u8]) -> Result<(), BlockErr> {
         unsafe { (*self.0).read_blocks(lba, out) }
     }
+    fn flush(&mut self) -> Result<(), BlockErr> {
+        unsafe { (*self.0).flush() }
+    }
     fn admit_inactive_slot(&mut self) -> Option<(u64, u64, u32)> {
         unsafe { (*self.0).admit_inactive_slot() }
     }

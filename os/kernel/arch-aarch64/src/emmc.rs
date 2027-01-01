@@ -960,6 +960,10 @@ impl Emmc {
 }
 
 impl BlockDev for Emmc {
+    /// This driver never switches the cache on, and cannot empty one.
+    fn flush(&mut self) -> Result<(), BlockErr> {
+        if self.cache_on { Err(BlockErr::Io) } else { Ok(()) }
+    }
     fn block_count(&self) -> u64 {
         self.sec_count
     }

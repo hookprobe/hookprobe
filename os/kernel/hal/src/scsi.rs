@@ -452,6 +452,9 @@ impl<B: Bus> BlockDev for Disk<B> {
     fn write_block(&mut self, lba: u64, buf: &[u8; 512]) -> Result<(), BlockErr> {
         self.write(lba, buf)
     }
+    fn flush(&mut self) -> Result<(), BlockErr> {
+        Disk::flush(self)
+    }
 }
 
 #[cfg(test)]

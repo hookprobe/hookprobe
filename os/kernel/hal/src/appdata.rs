@@ -106,6 +106,7 @@ pub fn begin<D: BlockDev + ?Sized>(dev: &mut D, start: u64, place: usize, name: 
     for copy in 0..2 {
         dev.write_block(area(start, place) + copy, &s)?;
     }
+    dev.flush()?;
     if self::random(dev, start, place, name)? == Some(*random) { Ok(()) } else { Err(BlockErr::Io) }
 }
 
@@ -120,6 +121,7 @@ pub fn erase<D: BlockDev + ?Sized>(dev: &mut D, start: u64, place: usize) -> Res
             any = true;
         }
     }
+    dev.flush()?;
     Ok(any)
 }
 
@@ -210,15 +212,20 @@ impl Place {
         // An old tail of ours must not stand behind new data: it goes first, and the new one comes last.
         if copies[to as usize].0.ours {
             dev.write_block(at + 7, &[0; 512])?;
+            dev.flush()?;
         }
         let (sectors, _) = page.as_chunks::<512>();
         for (k, s) in sectors.iter().enumerate() {
+            if k == 7 {
+                dev.flush()?;
+            }
             dev.write_block(at + k as u64, s)?;
         }
         // Two damaged copies: the other one would go on saying that something is lost.
         if newest.is_none() && copies[1].0.ours {
             dev.write_block(self.sector(block, 1).ok_or(BlockErr::OutOfRange)? + 7, &[0; 512])?;
         }
+        dev.flush()?;
         if self.copy(dev, key, block, to, room)?.1 { Ok(()) } else { Err(BlockErr::Io) }
     }
 }

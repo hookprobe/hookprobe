@@ -8,7 +8,8 @@
 //! | [`HEAD`] + (2 × place + half) × [`SLOT`] | one package as it was signed, 1 MiB at most |
 //!
 //! **One sector decides.** A package goes into the half that does not run, is read back, and only then does the table name
-//! it. After a power cut the device has the old state or the new one, never a half of each.
+//! it. After a power cut the device has the old state or the new one, never a half of each. A disk may keep writes for itself
+//! and lose them in any order: so it is emptied before the table names a package, and after.
 //!
 //! **More rights wait for the owner.** [`put`] never lets a program run with rights the owner did not agree to; [`accept`]
 //! does, and names the package the owner saw. Until then the old version goes on.
@@ -174,7 +175,9 @@ pub fn table<D: BlockDev + ?Sized>(dev: &D, start: u64) -> Result<Table, Refusal
 fn commit<D: BlockDev + ?Sized>(dev: &mut D, start: u64, t: &mut Table) -> Result<(), Refusal> {
     t.number += 1;
     let (s, at) = (t.write(), start + (t.number & 1));
+    dev.flush()?;
     dev.write_block(at, &s)?;
+    dev.flush()?;
     let mut back = [0; 512];
     dev.read_block(at, &mut back)?;
     if back == s { Ok(()) } else { Err(Refusal::Readback) }

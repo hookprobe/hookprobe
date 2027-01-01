@@ -272,4 +272,7 @@ impl BlockDev for VirtioScsi {
     fn write_block(&mut self, lba: u64, buf: &[u8; 512]) -> Result<(), BlockErr> {
         self.disk.write(lba, buf)
     }
+    fn flush(&mut self) -> Result<(), BlockErr> {
+        self.disk.flush()
+    }
 }

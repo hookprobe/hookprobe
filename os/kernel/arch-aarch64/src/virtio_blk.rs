@@ -386,6 +386,11 @@ impl VirtioBlk {
 }
 
 impl BlockDev for VirtioBlk {
+    /// A device that was not asked for flushes writes through (virtio 1.2, 5.2.6.2).
+    #[cfg(feature = "storvol")]
+    fn flush(&mut self) -> Result<(), BlockErr> {
+        if self.flush { VirtioBlk::flush(self) } else { Ok(()) }
+    }
     /// QEMU parity for the OTA flow: the same on-disk derivation as the eMMC driver. (virtio-blk
     /// itself only refuses LBA 0 — the brick-safety enforcement is the eMMC driver's Gate 1.)
     fn admit_inactive_slot(&mut self) -> Option<(u64, u64, u32)> {
