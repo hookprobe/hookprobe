@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 /** accessRecord — `GET /api/access` (heqk `access.rs`): sign-ins, wrong keys, refusals and changes since the last start. */
 import { fetchJson } from './api';
+import { isUnsynced } from './story';
 
 export interface AccessRow {
   what: string;
@@ -24,10 +25,11 @@ const WHAT: Record<string, string> = {
   signed_in: 'Signed in',
   signed_out: 'Signed out',
   session_moved: 'A session was used from another address',
-  key_refused: 'Wrong key',
-  slowed_down: 'Slowed down after too many tries',
+  key_refused: 'Wrong device password',
+  slowed_down: 'Told to wait after too many tries',
   denied: 'Refused',
-  changed: 'Changed',
+  // Every request that may change something and was not refused: also a plan that was only looked at (`outcome` in access.rs).
+  changed: 'Accepted',
 };
 export const whatText = (what: string) => (Object.hasOwn(WHAT, what) ? WHAT[what] : 'Another event');
 
@@ -39,12 +41,11 @@ const OPS: [RegExp, string][] = [
   [/^\/api\/login$/, 'a sign-in'],
   [/^\/api\/logout$/, 'a sign-out'],
 ];
-export const opText = (op: string) => OPS.find(([re]) => re.test(op))?.[1] ?? op;
+/** What a request was about; nothing where `what` has said it. */
+export const opText = (what: string, op: string) => what === 'signed_in' || what === 'signed_out' ? '' : OPS.find(([re]) => re.test(op))?.[1] ?? op;
 
-/** Earlier than September 2020: the device counted from an unset clock. */
-const CLOCK_SET = 1_600_000_000;
 const when = (s: number) =>
-  s < CLOCK_SET ? 'before the clock was set' : new Date(s * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'medium' });
+  isUnsynced(s) ? 'before the clock was set' : new Date(s * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'medium' });
 
 export function whenText(first: number, last: number): string {
   const a = when(first);

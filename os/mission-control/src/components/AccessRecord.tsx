@@ -30,7 +30,7 @@ const AccessRecord: Component = () => {
         <For each={all() ? list() : list().slice(0, SHOWN)}>{(r) => (
           <p style={line} data-row>
             <strong>{whatText(r.what)}</strong>
-            <Show when={r.op}>: {opText(r.op)}</Show>
+            <Show when={opText(r.what, r.op)}>{(op) => <>: {op()}</>}</Show>
             {r.src_ip ? `, from ${r.src_ip}` : ', address not known'}
             {r.count > 1 ? `, ${r.count} times` : ''}
             <Show when={r.why}>. Reason: {r.why}</Show>
@@ -42,6 +42,7 @@ const AccessRecord: Component = () => {
           <button class="hp-btn" disabled={busy()} onClick={() => void load()}>Read again</button>
         </div>
         <p class="pcard-note">Kept in memory. It begins again after each restart.</p>
+        <p class="pcard-note">A plan that you only looked at is listed as accepted too.</p>
       </div>
     )}</Show>
   );
