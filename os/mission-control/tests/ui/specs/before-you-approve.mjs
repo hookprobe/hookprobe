@@ -106,6 +106,7 @@ export default async function (t) {
   ok(why.every((w) => source.includes(`"${w}"`)), 'kernel: gives these four reasons');
   kept = [...why, 'something new'].map((w, i) => ({ seq: i + 1, kind: 'shield_block', target: `n${i}.example`, value: 'block', effective: false, shadowed_by: w }));
   await go('/protect/firewall', 1000);
+  await seen(page.locator('.obs-table .go-state--down').nth(4), 5000);
   const said = (await page.locator('.obs-table .go-state--down').allTextContents()).map((w) => w.trim());
   ok(said.length === 5 && said.every((w) => w.startsWith('No effect: ')) && !said.some((w) => why.some((k) => w.includes(k))) && said[4] === 'No effect: something new', 'the list of rules says in plain words why a rule has no effect');
 
