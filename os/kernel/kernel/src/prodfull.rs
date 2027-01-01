@@ -291,6 +291,12 @@ impl ProdFull {
         self.dirty = true;
     }
 
+    /// Something in the snapshot changed: the next throttled write takes it along.
+    #[cfg(feature = "appersist")]
+    pub fn touch(&mut self) {
+        self.dirty = true;
+    }
+
     /// Heartbeat hook: throttled persist. Returns true if a persist actually happened (so the
     /// caller can report it). Export is driven by the sensor loop (it owns the control-plane
     /// transport) and consults `should_export(&pf.enroll)` before touching the channel —

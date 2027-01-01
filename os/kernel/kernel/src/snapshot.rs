@@ -24,8 +24,21 @@ pub const SNAP_EVENTS: usize = 64;
 const SNAP_HDR_V1: usize = 64;
 const SNAP_HDR: usize = 80;
 const SNAP_LEN_V1: usize = SNAP_HDR_V1 + SNAP_EVENTS * export::EV_IMAGE_LEN; // 1088
-/// Fixed v2 snapshot size. Must stay under `seal::SEAL_MAX_PT` (3968).
-pub const SNAP_LEN: usize = SNAP_HDR + SNAP_EVENTS * export::EV_IMAGE_LEN; // 1104
+const SNAP_LEN_V2: usize = SNAP_HDR + SNAP_EVENTS * export::EV_IMAGE_LEN; // 1104
+/// What is written: the v2 layout and, behind it, the export mark (16 B). An image that does not know the mark reads the
+/// first `SNAP_LEN_V2` bytes and leaves the rest, so a fall-back keeps its history. Must stay under `seal::SEAL_MAX_PT`
+/// (3968).
+pub const SNAP_LEN: usize = SNAP_LEN_V2 + 16; // 1120
+
+/// Everything up to the alert kept under this time has gone to this collector. Without it every stored alert was sent
+/// again after each restart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sent {
+    /// The time the evidence log keeps that alert under (`mcstate::Det::stored_ms`); 0 = nothing sent yet.
+    pub ms: u64,
+    /// The collector (address and port): another one has not seen the earlier alerts.
+    pub to: u64,
+}
 
 /// The running counters the sensor loop owns; snapshotted verbatim.
 #[derive(Clone, Copy, Default)]
@@ -89,6 +102,8 @@ pub struct Snapshot {
     /// Ring of the most recent event images (16 B each, the M3 persist encoding).
     pub events: [[u8; export::EV_IMAGE_LEN]; SNAP_EVENTS],
     pub nev: usize,
+    /// How far the alerts have gone to the log server.
+    pub sent: Sent,
     /// Write cursor into `events` (ring; wraps). Persisted in v2.
     head: usize,
 }
@@ -154,6 +169,7 @@ impl Snapshot {
             evicted: 0,
             events: [[0u8; export::EV_IMAGE_LEN]; SNAP_EVENTS],
             nev: 0,
+            sent: Sent { ms: 0, to: 0 },
             head: 0,
         }
     }
@@ -201,6 +217,8 @@ impl Snapshot {
             let o = SNAP_HDR + i * export::EV_IMAGE_LEN;
             out[o..o + export::EV_IMAGE_LEN].copy_from_slice(&self.events[i]);
         }
+        put_u64(out, SNAP_LEN_V2, self.sent.ms);
+        put_u64(out, SNAP_LEN_V2 + 8, self.sent.to);
     }
 
     /// Parse a v2 (or legacy v1) snapshot. Fail-closed: a wrong magic/version/count/cursor
@@ -211,7 +229,7 @@ impl Snapshot {
         }
         let ver = u16::from_le_bytes([b[O_VER], b[O_VER + 1]]);
         let (hdr, len) = match ver {
-            SNAP_VERSION => (SNAP_HDR, SNAP_LEN),
+            SNAP_VERSION => (SNAP_HDR, SNAP_LEN_V2),
             SNAP_VERSION_V1 => (SNAP_HDR_V1, SNAP_LEN_V1),
             _ => return None,
         };
@@ -240,6 +258,9 @@ impl Snapshot {
             s.head = head;
             s.overruns = get_u32(b, O_OVERRUNS);
             s.evicted = get_u64(b, O_EVICTED);
+            if b.len() >= SNAP_LEN {
+                s.sent = Sent { ms: get_u64(b, SNAP_LEN_V2), to: get_u64(b, SNAP_LEN_V2 + 8) };
+            }
         } else {
             s.head = nev % SNAP_EVENTS; // the v1 rule (correct until the ring first wrapped)
         }
@@ -265,6 +286,7 @@ pub fn snapshot_selftest() -> bool {
         a.push_event(&ev(k));
     }
     a.overruns = 7;
+    a.sent = Sent { ms: 1_800_000_000_123, to: 0x0102_0304_0202 };
     let mut blob = [0u8; SNAP_LEN];
     a.serialize(&mut blob);
     let mut b = match Snapshot::parse(&blob) {
@@ -278,6 +300,10 @@ pub fn snapshot_selftest() -> bool {
     let after = b.event_in_order(0).map(ts_of) == Some(11)
         && b.event_in_order(SNAP_EVENTS - 1).map(ts_of) == Some(1000)
         && b.evicted == 11;
+
+    // the export mark comes back; a snapshot written before it existed has none and keeps its events
+    let mark = b.sent == a.sent
+        && Snapshot::parse(&blob[..SNAP_LEN_V2]).is_some_and(|s| s.sent == Sent::default() && s.nev == SNAP_EVENTS && s.event_in_order(0).map(ts_of) == Some(10));
 
     // Legacy v1 (unwrapped) still restores.
     let mut v1 = [0u8; SNAP_LEN_V1];
@@ -311,10 +337,10 @@ pub fn snapshot_selftest() -> bool {
         let second = b.timed_event(1).map(|(e, ms)| (e.rule_id, ms));
         first == Some((2, 1_800_000_001_000)) && second == Some((2_000u16, 1_800_000_002_000)) && b.timed_event(2).is_none()
     };
-    let pass = evicted && restored_order && after && legacy && bad_refused && timed;
+    let pass = evicted && restored_order && after && legacy && bad_refused && timed && mark;
     kprint!(
-        " [P-snapshot] {} — M3 evidence snapshot v2: wrapped ring restores IN ORDER across persist/restore={} post-restore push keeps order={} eviction+overruns counted={} legacy-v1-restores={} corrupt-cursor-refused={} wall-clock rows restore + unsynced never faked={}\n",
-        if pass { "PASS" } else { "FAIL" }, restored_order, after, evicted, legacy, bad_refused, timed
+        " [P-snapshot] {} — M3 evidence snapshot v2: wrapped ring restores IN ORDER across persist/restore={} post-restore push keeps order={} eviction+overruns counted={} legacy-v1-restores={} corrupt-cursor-refused={} wall-clock rows restore + unsynced never faked={} how far the log server was served={}\n",
+        if pass { "PASS" } else { "FAIL" }, restored_order, after, evicted, legacy, bad_refused, timed, mark
     );
     pass
 }

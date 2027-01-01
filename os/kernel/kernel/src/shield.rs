@@ -569,7 +569,8 @@ impl Verdict {
 /// The decision for one client: a blocklist hit becomes `Paused` while that client's Shield is paused.
 /// Never relaxes the system floor or the bypass controls.
 /// G22: the decision for a client device — its DEVICES.TXT Shield profile, then the session pause.
-///   off    — Shield never blocks for it (blocks become the pause verdict; encrypted DNS / Relay only reported)
+///   off    — the lists block nothing for it but malware / phishing (a hit becomes the pause verdict; encrypted DNS /
+///            Relay only reported); the owner's own block of a name still holds
 ///   strict — encrypted DNS / Private Relay that the global POLICY only reports are blocked for it
 pub fn decide_for_dev(name: &[u8], client: u32, mac: &[u8; 6]) -> Verdict {
     use crate::devpolicy::ShieldProfile;
@@ -600,6 +601,9 @@ pub fn decide_for_dev(name: &[u8], client: u32, mac: &[u8; 6]) -> Verdict {
     let v = match v {
         Verdict::Blocked if crate::ownerjournal::shield_allowed(name) && !cat_malicious(cat) && !crate::ioc::domain_listed(name) => Verdict::AllowRule,
         Verdict::Allowed | Verdict::LevelAllowed if crate::ownerjournal::shield_blocked(name) => Verdict::Blocked,
+        // `Paused` here = the device's Shield is off. That switches the lists off, not the owner's own block of a name
+        // (operator 2027-01-01); with an allow of the same name too, the allow wins, as it does for a listed name with Shield on.
+        Verdict::Paused if crate::ownerjournal::shield_blocked(name) && !crate::ownerjournal::shield_allowed(name) => Verdict::Blocked,
         v => v,
     };
     // the session pause (ADR 0053) is an ordinary-category relaxation too: never for malware / phishing
@@ -634,7 +638,9 @@ pub fn profile_selftest() -> bool {
 /// Fifth: the switch itself, at the frame a device sends and the answer it gets. With the device set to `off`, and
 /// during a pause, a listed ad name is forwarded and its answer delivered unchanged; malware and phishing names are
 /// still answered here; without either, and again when the pause ends, the ad name is blocked.
-fn alias_selftest(list: &[u8]) -> [bool; 5] {
+///
+/// Sixth: the owner's "Always block" on a device whose Shield is off.
+fn alias_selftest(list: &[u8]) -> [bool; 6] {
     use crate::ownerjournal::{clear, test_rule, Kind};
     const IP: u32 = 0x0a63_000a; // 10.99.0.10, the client of the test replies
     let (r, b, s, o) = ([0x02, 0, 0, 0, 0, 0x11], [0x02, 0, 0, 0, 0, 0x22], [0x02, 0, 0, 0, 0, 0x33], [0x02, 0, 0, 0, 0, 0x44]);
@@ -699,8 +705,25 @@ fn alias_selftest(list: &[u8]) -> [bool; 5] {
     load_text(b"", b"");
     blk &= t(&b, shop, b"cdn.fine.example") == yes && t(&b, shop, b"www.fine.example") == no;
     clear();
+    // the owner's block holds on a device whose Shield is off (operator 2027-01-01), asked for directly and behind an
+    // alias, and only for that name; the owner's allow of the same name still wins over it
+    load_text(list, b"");
+    test_rule(Kind::ShieldBlock, b"ads.example", Some(1));
+    let mut off = [&b"ads.example"[..], b"cdn.ads.example"].iter().all(|n| ask(&o, n) == yes && ask(&r, n) == yes && t(&o, shop, n) == yes);
+    off &= ask(&o, b"trk.example") == no && ask(&o, b"fine.example") == no && bad(&o);
+    // a pause is the owner's own wish for this hour: it lifts the block, as before, and the block is back when it ends
+    let id = crate::actions::add(crate::actions::Kind::ShieldPause, crate::actions::Target::Ip(IP), 60);
+    off &= id.is_some() && ask(&o, b"ads.example") == no && bad(&o);
+    if let Some(id) = id {
+        crate::actions::revoke(id);
+    }
+    off &= ask(&o, b"ads.example") == yes;
+    test_rule(Kind::ShieldAllow, b"cdn.ads.example", Some(1));
+    off &= ask(&o, b"cdn.ads.example") == no && ask(&b, b"cdn.ads.example") == no && ask(&o, b"ads.example") == yes;
+    clear();
+    off &= ask(&o, b"ads.example") == no;
     reset_flows();
-    [lv, paused && after, own, blk, sw]
+    [lv, paused && after, own, blk, sw, off]
 }
 
 /// `[P-shield-levels]` — ADR 0057: categories from the signed list, fixed level tables, D4 floor.
@@ -757,14 +780,14 @@ pub fn levels_selftest() -> bool {
     // memory: one u64 per name — the category costs no table space
     let one_per_name = block_len() == 7;
     let al = alias_selftest(list);
-    let alias = al == [true; 5];
+    let alias = al == [true; 6];
     reset_stats();
     dev(b"");
     load_text(b"", b"");
     let pass = parsed && cats && relaxed && balanced && strict_no_adult && strict_adult && off && netdef && explained && one_per_name && alias;
     arch_aarch64::_print(format_args!(
-        " [P-shield-levels] {} — ADR 0057 transparent protection levels (categories from the signed list, fixed tables): categories parsed (unknown -> general)={} relaxed blocks only malware/phishing={} balanced (default) adds general/ads/trackers={} strict w/o opt-in leaves adult={} strict_adult=block blocks adult on strict only={} off never relaxes malware/phishing={} #! level= sets the network default={} query log carries category+level={} one u64 per name={} | an answer behind an alias (CNAME) gets the same decision, over UDP, IPv6 and TCP: device level={} a pause never lets malware/phishing through={} an allow by owner or signed list, not for malware/phishing={} owner block={} | off and pause reach the DNS answer: ads forwarded and answered, malware/phishing not={}\n",
-        if pass { "PASS" } else { "FAIL" }, cats && parsed, relaxed, balanced, strict_no_adult, strict_adult, off, netdef, explained, one_per_name, al[0], al[1], al[2], al[3], al[4]
+        " [P-shield-levels] {} — ADR 0057 transparent protection levels (categories from the signed list, fixed tables): categories parsed (unknown -> general)={} relaxed blocks only malware/phishing={} balanced (default) adds general/ads/trackers={} strict w/o opt-in leaves adult={} strict_adult=block blocks adult on strict only={} off never relaxes malware/phishing={} #! level= sets the network default={} query log carries category+level={} one u64 per name={} | an answer behind an alias (CNAME) gets the same decision, over UDP, IPv6 and TCP: device level={} a pause never lets malware/phishing through={} an allow by owner or signed list, not for malware/phishing={} owner block={} | off and pause reach the DNS answer: ads forwarded and answered, malware/phishing not={} the owner's block holds with Shield off={}\n",
+        if pass { "PASS" } else { "FAIL" }, cats && parsed, relaxed, balanced, strict_no_adult, strict_adult, off, netdef, explained, one_per_name, al[0], al[1], al[2], al[3], al[4], al[5]
     ));
     pass
 }
