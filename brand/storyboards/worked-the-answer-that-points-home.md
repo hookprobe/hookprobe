@@ -147,8 +147,8 @@ Labels in the picture, four words at most each:
   "no such name", and an answer that was cut short. The name and address with which Windows tests its connection.
 - **How often.** One event for a device in five minutes, however many such answers it gets. An answer of `0.0.0.0`, which a filtering DNS service gives for a blocked name, is
   reported once for a device in a day at most. Every answer is counted.
-- **Which answers are read.** As I read `shield.rs`, the answers in plain DNS that pass the device on their way to a device of the house, also behind a second name (a CNAME).
-  A device that asks inside an encrypted connection is not seen in this way. The film does not show that case, and no text may say "every answer".
+- **Which answers are read.** The answers in plain DNS that pass the device on their way to a device of the house: port 53, over UDP and TCP, with addresses of both kinds, also
+  behind a second name (a CNAME). A device that asks inside an encrypted connection is not seen in this way (the kernel side, 2026-12-31). The film does not show that case, and no text may say "every answer".
 - **Everything in the picture is made up.** Both names lie under a domain reserved for examples, and `203.0.113.7` lies in a range reserved for them. `192.168.1.20` has to be a
   real private address, or the film would not show the rule.
 - **The page.** The event's own words are "A public name was answered with an address inside the home (DNS rebinding sign)" (`rulecat.rs`). I did not look at a page that shows it,

@@ -33,7 +33,7 @@ Forty stories for the three slots of [the five acts](template.md). Each stands o
 | 20 | [Knocks that nobody makes](scenarios-2.md#20--knocks-that-nobody-makes) | A connection that does not begin like the others | observes | `port-scan-detection`, proven on hardware | New |
 | 21 | [The update that went back](scenarios-2.md#21--the-update-that-went-back) | A new version gets one try, and the old one returns by itself | — | `update-goes-back`, proven on hardware | New |
 | 22 | [The setting that undid itself](scenarios-2.md#22--the-setting-that-undid-itself) | A change that cuts the connection goes back in two minutes | — | `signed-settings`, proven on hardware | New |
-| 23 | [Four kinds of welcome](scenarios-2.md#23--four-kinds-of-welcome) | Each device gets as much of the house as it needs | a person | `device-access-rules`, tested in QEMU | New |
+| 23 | [Four kinds of welcome](scenarios-2.md#23--four-kinds-of-welcome) | Each device gets as much of the house as it needs | a person | `device-access-rules`, `new-devices-wait`, tested in QEMU | New |
 | 24 | [The reading room](scenarios-2.md#24--the-reading-room) | The part that reads strangers' messages sits alone | — | `message-readers-without-kernel-rights`, proven on hardware | The kernel layers of section 1 |
 | 25 | [Agreed twice](scenarios-2.md#25--agreed-twice) | The page is sealed in two different ways | — | `post-quantum-https`, proven on hardware | New |
 | 26 | [Only where you send it](scenarios-2.md#26--only-where-you-send-it) | An alert goes only to the place you name | a person | `alert-export`, proven on hardware | New |
