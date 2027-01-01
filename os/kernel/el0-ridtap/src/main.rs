@@ -8,7 +8,7 @@
 //! watches for our own network names on an address outside our own set (`own_name::Watch`, U-6). Both keep marked places
 //! under the key of the setup, and no address and no foreign name; those too are gone at a reset.
 //!
-//! `receivers` reads ship positions, aircraft positions and a navigation module (U-3, U-4, U-5). Nothing but the kernel's
+//! `receivers` reads ship positions, aircraft positions, a navigation module (U-3, U-4, U-5), light aircraft (A-2) and our own clients (H-2). Nothing but the kernel's
 //! self-test hands it anything.
 //!
 //! The same program is the sensor-ingest service of the bench `sensorsvc` (`sensor.rs`, backlog I-1): the kernel loads a second
@@ -178,7 +178,7 @@ fn read(ing: &mut Ingest<TRACKS>, source: Source, event: &[u8], t_us: u64, sink:
         Source::Hci => ing.on_hci_event(event, t_us, sink),
         Source::Escan => ing.on_escan_result(event, t_us, sink),
         Source::NanFrame => ing.on_nan_action_frame(event, t_us, sink),
-        Source::ShipLine | Source::AirFrame | Source::NavBytes => 0,
+        Source::ShipLine | Source::AirFrame | Source::NavBytes | Source::LightPacket | Source::OwnClient => 0,
     }
 }
 
@@ -270,7 +270,7 @@ pub extern "C" fn _start() -> ! {
         });
         rec.as_expected = same && i == step.expect.len() && found == i;
         found
-    } else if cmd == CMD_EVENT && matches!(source, Source::ShipLine | Source::AirFrame | Source::NavBytes) {
+    } else if cmd == CMD_EVENT && matches!(source, Source::ShipLine | Source::AirFrame | Source::NavBytes | Source::LightPacket | Source::OwnClient) {
         receivers::on(source, event, t_us);
         0
     } else if cmd == CMD_EVENT {

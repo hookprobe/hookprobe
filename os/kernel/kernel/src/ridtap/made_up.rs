@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
-//! `[P-ridtap-recv]`: ship, aircraft and navigation-module messages built here, bit by bit, and read by `el0-ridtap`
-//! (backlog U-3, U-4, U-5). Every number and place is made up: no message was recorded, and the published examples in the
+//! `[P-ridtap-recv]`: ship, aircraft, navigation-module and 868 MHz messages built here, bit by bit, and read by
+//! `el0-ridtap` (backlog U-3, U-4, U-5, matrix A-2), and made-up joins and leaves of our own clients (matrix H-2). Every number and place is made up: no message was recorded, and the published examples in the
 //! readers' own tests are not used, since they name real senders. The layouts are those `os/rf/{ais-decoder,adsb-decoder,
-//! navigation-health}` state with their sources. **No driver is in front of this:** the bytes go straight to the server.
+//! navigation-health,adsl-decoder}` state with their sources. **No driver is in front of this:** the bytes go straight to the server.
 
 use super::el0;
 use hal::ridtap::*;
@@ -52,8 +52,14 @@ fn aircraft(who: u32, lat: i64, odd: bool) -> [u8; 14] {
     for (value, count) in [(17, 5), (5, 3), (who as i64, 24), (11, 5), (0, 2), (0, 1), (0x310, 12), (0, 1), (odd as i64, 1), (coded, 17), (0, 17)] {
         b.put(value, count);
     }
+    b.put(check(&b.0[..11]) as i64, 24);
+    b.0
+}
+
+/// The check sequence of aircraft frames, at 1090 and at 868 MHz.
+fn check(bytes: &[u8]) -> u32 {
     let mut rest = 0u32;
-    for byte in &b.0[..11] {
+    for byte in bytes {
         rest ^= (*byte as u32) << 16;
         for _ in 0..8 {
             rest <<= 1;
@@ -62,8 +68,36 @@ fn aircraft(who: u32, lat: i64, odd: bool) -> [u8; 14] {
             }
         }
     }
-    b.put(rest as i64, 24);
-    b.0
+    rest
+}
+
+/// A traffic report at 868 MHz from the made-up address `who`, whole degrees north and east, scrambled as a sender does.
+/// `header`: 1 = Issue 2, scrambled under the printed key of zeros.
+fn light(header: u8, who: u32, relayed: bool, lat: i64, lon: i64) -> [u8; 25] {
+    let (mut words, mut at) = ([0u32; 5], 0);
+    // each field with its lowest bit first. kind, table (one of the makers'), address, spare, relayed | quarter second, in
+    // flight, glider, no emergency, north, east, speed, altitude, climb, track, quality, spare
+    for (value, count) in [(2, 8), (9, 6), (who as i64, 24), (0, 1), (relayed as i64, 1), (17, 6), (2, 2), (4, 5), (1, 3), (lat * 93_206, 24), (lon * 46_603, 24), (0x45, 8), (0x528, 14), (0, 9), (128, 9), (0, 15), (1, 1)] {
+        for i in 0..count {
+            words[at / 32] |= ((value >> i & 1) as u32) << (at % 32);
+            at += 1;
+        }
+    }
+    let (mut sum, mut z) = (0u32, words[4]);
+    for _ in 0..6 {
+        sum = sum.wrapping_add(0x9E37_79B9);
+        for p in 0..5 {
+            let y = words[(p + 1) % 5];
+            z = words[p].wrapping_add(((z >> 5 ^ y << 2).wrapping_add(y >> 3 ^ z << 4)) ^ (sum ^ y).wrapping_add(z));
+            words[p] = z;
+        }
+    }
+    let mut b = [0u8; 25];
+    (b[0], b[1]) = (24, header);
+    b[2..22].as_chunks_mut::<4>().0.iter_mut().zip(words).for_each(|(four, w)| *four = w.to_le_bytes());
+    let rest = check(&b[1..22]);
+    b[22..].copy_from_slice(&rest.to_be_bytes()[1..]);
+    b
 }
 
 /// The serial bytes of a made-up module.
@@ -178,18 +212,105 @@ fn module() -> (bool, bool, bool) {
     (usual, short && both && rose && lost, refused)
 }
 
+fn lights() -> (bool, bool, bool) {
+    let t = |s: u64| s * S;
+    let give = |p: &[u8], s: u64| give(Source::LightPacket, p, t(s)).light;
+    // two senders far out in the South Atlantic that stay, then one ten degrees further north a minute later
+    give(&light(1, 1, false, -40, -20), 1);
+    give(&light(1, 2, false, -45, -10), 2);
+    give(&light(1, 1, false, -40, -20), 30);
+    let stay = give(&light(1, 2, false, -45, -10), 31) == [4, 0, 4, 2, 0];
+    let jump = give(&light(1, 1, false, -30, -20), 85) == [5, 0, 5, 2, 1];
+    // one that somebody else sent on is read, and its place is not held against the sender's own
+    let relayed = give(&light(1, 2, true, -20, -10), 86) == [6, 0, 5, 2, 1];
+    // cut anywhere, each bit changed, and a key set aside for encryption whose check sequence holds: refused
+    let packet = light(1, 1, false, -30, -20);
+    for n in 0..packet.len() {
+        give(&packet[..n], 87);
+    }
+    for bit in 0..8 * packet.len() {
+        let mut bad = packet;
+        bad[bit / 8] ^= 1 << (bit % 8);
+        give(&bad, 87);
+    }
+    let refused = give(&light(0x21, 1, false, -30, -20), 88);
+    (stay, jump && relayed, refused == [6, 9 * packet.len() as u16 + 1, 5, 2, 1])
+}
+
+/// Seconds in a window of the watch over our own clients (the service's made-up set-up).
+const WINDOW: u64 = 300;
+
+fn client(what: u8, n: u8, s: u64) -> [u16; 8] {
+    give(Source::OwnClient, &[what, 0x02, 0, 0x5E, 0, 0, n], s * S).own
+}
+
+/// `count` returns of five clients from second `from` on, each gone for two seconds.
+fn returns(from: u64, count: u64) -> [u16; 8] {
+    (0..count).fold([0; 8], |_, k| {
+        client(CLIENT_LEFT, (k % 5) as u8, from + 1 + 5 * k);
+        client(CLIENT_JOINED, (k % 5) as u8, from + 3 + 5 * k)
+    })
+}
+
+/// A service that knows five clients and one return in each of three windows; the next one starts at `3 * WINDOW`.
+fn usual_home() -> [u16; 8] {
+    el0::restart();
+    (0..5).for_each(|n| {
+        client(CLIENT_JOINED, n, 0);
+    });
+    (0..3).for_each(|w| {
+        returns(w * WINDOW, 1);
+    });
+    client(CLIENT_TIME, 0, 3 * WINDOW)
+}
+
+fn clients() -> (bool, bool, bool) {
+    let from = 3 * WINDOW;
+    let quiet = usual_home() == [8, 3, 0, 3, 0, 0, 0, 0];
+    // the eighth return says it, and no later one; the end is said once a whole window stayed under the limit
+    let seven = returns(from, 7)[4..7] == [0, 0, 0];
+    let eighth = returns(from + 35, 1)[3..7] == [11, 1, 0, 1];
+    let once = returns(from + 40, 12)[3..7] == [23, 1, 0, 1] && returns(from + WINDOW, 9)[3..7] == [32, 1, 0, 1] && returns(from + 2 * WINDOW, 2)[3..7] == [34, 1, 0, 1];
+    let end = client(CLIENT_TIME, 0, from + 3 * WINDOW)[3..7] == [34, 1, 1, 0] && client(CLIENT_TIME, 0, from + 9 * WINDOW)[3..7] == [34, 1, 1, 0];
+    // as after a reset of the radio: a hundred leaves of one that is not connected, then it joins
+    let before = usual_home();
+    (0..100).for_each(|k| {
+        client(CLIENT_LEFT, 200, from + k / 10);
+    });
+    let d = client(CLIENT_JOINED, 200, from + 11);
+    let strangers = d == [before[0] + 1, before[1], 100, before[3], 0, 0, 0, 0];
+    // the same seventeen returns, once with the node's own reset before the last ten and once without it
+    let run = |reset: bool| {
+        usual_home();
+        returns(from, 7);
+        if reset {
+            client(CLIENT_OWN_DOING, 0, from + 100);
+        }
+        (0..5).for_each(|n| {
+            client(CLIENT_JOINED, n, from + 101);
+        });
+        returns(from + 105, 10);
+        client(CLIENT_TIME, 0, from + WINDOW)
+    };
+    let (told, untold) = (run(true), run(false));
+    let own = told[3..] == [10, 0, 0, 0, 1] && untold[3..] == [20, 1, 0, 1, 0];
+    (quiet && seven && eighth && once && end, strangers, own)
+}
+
 pub fn receivers() -> bool {
     el0::restart();
     let before = super::st().h.restarts;
-    let (s, a, m) = (ships(), planes(), module());
+    let (s, a, m, l, c) = (ships(), planes(), module(), lights(), clients());
     let whole = super::st().h.restarts == before;
     // a reset leaves nothing of the senders behind
     el0::restart();
-    let gone = give(Source::ShipLine, &ship(1, 0, 0), S).ship == [1, 0, 1, 0];
-    let pass = s == (true, true, true) && a == (true, true, true) && m == (true, true, true) && whole && gone;
+    let gone = give(Source::ShipLine, &ship(1, 0, 0), S).ship == [1, 0, 1, 0]
+        && give(Source::LightPacket, &light(1, 1, false, -40, -20), S).light == [1, 0, 1, 1, 0]
+        && client(CLIENT_LEFT, 1, 1) == [0, 0, 1, 0, 0, 0, 0, 0];
+    let pass = s == (true, true, true) && a == (true, true, true) && m == (true, true, true) && l == (true, true, true) && c == (true, true, true) && whole && gone;
     arch_aarch64::_print(format_args!(
-        " [P-ridtap-recv] {} — bench: made-up messages straight to el0-ridtap, no driver in front, counts only | U-3 ships: reports read={}, implausible track={}, every cut or changed line refused={} | U-4 aircraft: places from pairs={}, implausible track={}, every cut or changed frame refused={} | U-5 navigation module: usual state={}, both figures fallen told apart from gain fallen with carrier risen, and a lost fix={}, damaged messages refused={} (no alert is raised) | no fault={}, a reset forgets the senders={}\n",
-        if pass { "PASS" } else { "FAIL" }, s.0, s.1, s.2, a.0, a.1, a.2, m.0, m.1, m.2, whole, gone
+        " [P-ridtap-recv] {} — bench: made-up messages straight to el0-ridtap, no driver in front, counts only | U-3 ships: reports read={}, implausible track={}, every cut or changed line refused={} | U-4 aircraft: places from pairs={}, implausible track={}, every cut or changed frame refused={} | U-5 navigation module: usual state={}, both figures fallen told apart from gain fallen with carrier risen, and a lost fix={}, damaged messages refused={} (no alert is raised) | A-2 light aircraft: reports read={}, implausible track and none from a relayed place={}, every cut or changed packet and a key for encryption refused={} | H-2 our own clients: far above usual said once and its end once={}, leaves of clients not connected count for nothing={}, not said after the node's own reset and said without it={} | no fault={}, a reset forgets the senders={}\n",
+        if pass { "PASS" } else { "FAIL" }, s.0, s.1, s.2, a.0, a.1, a.2, m.0, m.1, m.2, l.0, l.1, l.2, c.0, c.1, c.2, whole, gone
     ));
     pass
 }

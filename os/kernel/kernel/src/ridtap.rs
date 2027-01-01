@@ -604,7 +604,7 @@ pub fn selftest() -> bool {
 
     let pass = replayed && absent && missing && overflow && timeout && fault && after && hook && limit && env && recv && clear;
     arch_aarch64::_print(format_args!(
-        " [P-ridtap] {} — bench: made-up scan events through the drivers' calls, the rings and el0-ridtap (rid-ingest): {}/{} replay steps gave exactly their tracks, {} transmitters followed={} | Wi-Fi results told apart: Remote ID / none / refused={} | a missing event is noticed ({}/{} steps right)={} | overflow: {} queued + {} lost of {}, Wi-Fi not pushed out={} | contained: timeout={} fault={}, the next event is read={} | the blocking scan's hook empties the ring={}, and it ends by time={} | R0-4 and U-6 ([P-ridtap-env])={} | U-3, U-4 and U-5 ([P-ridtap-recv])={} | no event bytes left in the kernel={} | longest hand-over {} us (QEMU says nothing about the CM5)\n",
+        " [P-ridtap] {} — bench: made-up scan events through the drivers' calls, the rings and el0-ridtap (rid-ingest): {}/{} replay steps gave exactly their tracks, {} transmitters followed={} | Wi-Fi results told apart: Remote ID / none / refused={} | a missing event is noticed ({}/{} steps right)={} | overflow: {} queued + {} lost of {}, Wi-Fi not pushed out={} | contained: timeout={} fault={}, the next event is read={} | the blocking scan's hook empties the ring={}, and it ends by time={} | R0-4 and U-6 ([P-ridtap-env])={} | U-3, U-4, U-5, A-2 and H-2 ([P-ridtap-recv])={} | no event bytes left in the kernel={} | longest hand-over {} us (QEMU says nothing about the CM5)\n",
         if pass { "PASS" } else { "FAIL" }, good, handed, last.tracked, replayed, absent, g2, h2, missing, queued, lost, FLOOD, overflow, timeout, fault, after, hook, limit, env, recv, clear, us
     ));
     pass

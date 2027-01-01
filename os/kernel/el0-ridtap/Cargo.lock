@@ -10,6 +10,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "adsl-decoder"
+version = "0.0.26"
+dependencies = [
+ "track-check",
+]
+
+[[package]]
 name = "aead"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -179,6 +186,7 @@ name = "el0-ridtap"
 version = "0.0.26"
 dependencies = [
  "adsb-decoder",
+ "adsl-decoder",
  "ais-decoder",
  "boot-abi",
  "hal",

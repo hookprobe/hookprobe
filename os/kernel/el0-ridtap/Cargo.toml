@@ -25,6 +25,7 @@ rid-ingest = { path = "../../rf/rid-ingest", features = ["replay"] }
 radio-environment = { path = "../../rf/radio-environment" }
 ais-decoder = { path = "../../rf/ais-decoder" }
 adsb-decoder = { path = "../../rf/adsb-decoder" }
+adsl-decoder = { path = "../../rf/adsl-decoder" }
 navigation-health = { path = "../../rf/navigation-health" }
 # The sensor-ingest service (kernel feature `sensorsvc`, backlog I-1): a second instance of this program, src/sensor.rs
 sensor-ingest = { path = "../../rf/sensor-ingest" }
